@@ -103,28 +103,7 @@ public enum HDAError: Error, Equatable, Sendable {
     let after = regs.load16(Reg.statests) & 0x7FFF
     regs.store16(Reg.statests, after)  // write-1-to-clear
 
-    // The CORB: 256 entries, its read pointer reset.
-    let corbAt = corb.bus
-    regs.store32(Reg.corbLower, UInt32(truncatingIfNeeded: corbAt))
-    regs.store32(Reg.corbUpper, UInt32(truncatingIfNeeded: corbAt >> 32))
-    regs.store8(Reg.corbSize, 2)
-    regs.store16(Reg.corbRP, 0x8000)
-    _ = wait({ regs.load16(Reg.corbRP) & 0x8000 != 0 }, for: 10_000_000)
-    regs.store16(Reg.corbRP, 0)
-    _ = wait({ regs.load16(Reg.corbRP) & 0x8000 == 0 }, for: 10_000_000)
-    regs.store16(Reg.corbWP, 0)
-    corbWP = 0
-    // The RIRB: 256 entries, its write pointer reset; DMA on, its
-    // interrupt off (polled).
-    let rirbAt = rirb.bus
-    regs.store32(Reg.rirbLower, UInt32(truncatingIfNeeded: rirbAt))
-    regs.store32(Reg.rirbUpper, UInt32(truncatingIfNeeded: rirbAt >> 32))
-    regs.store8(Reg.rirbSize, 2)
-    regs.store16(Reg.rirbWP, 0x8000)
-    regs.store16(Reg.rintCnt, 0xFF)
-    rirbRP = 0
-    regs.store8(Reg.corbCtl, 0x02)
-    regs.store8(Reg.rirbCtl, 0x02, clearMask: HDARegisters.rirbStsMask)
+    setUpRings(corb: corb.bus, rirb: rirb.bus)
     regs.store32(Reg.gctl, regs.load32(Reg.gctl) | Reg.unsol)
 
     codecs = before | after
@@ -151,6 +130,31 @@ public enum HDAError: Error, Equatable, Sendable {
       timeout = probeWait
     }
     guard codecs != 0 else { throw .noCodec }
+  }
+
+  /// The CORB (256 entries, its read pointer reset) and the RIRB (256, its
+  /// write pointer reset), at bus addresses `corb` and `rirb`, both
+  /// running; the RIRB's interrupt off (polled).
+  func setUpRings(corb: UInt64, rirb: UInt64) {
+    regs.store8(Reg.corbCtl, 0)
+    regs.store8(Reg.rirbCtl, 0, clearMask: HDARegisters.rirbStsMask)
+    regs.store32(Reg.corbLower, UInt32(truncatingIfNeeded: corb))
+    regs.store32(Reg.corbUpper, UInt32(truncatingIfNeeded: corb >> 32))
+    regs.store8(Reg.corbSize, 2)
+    regs.store16(Reg.corbRP, 0x8000)
+    _ = wait({ regs.load16(Reg.corbRP) & 0x8000 != 0 }, for: 10_000_000)
+    regs.store16(Reg.corbRP, 0)
+    _ = wait({ regs.load16(Reg.corbRP) & 0x8000 == 0 }, for: 10_000_000)
+    regs.store16(Reg.corbWP, 0)
+    corbWP = 0
+    regs.store32(Reg.rirbLower, UInt32(truncatingIfNeeded: rirb))
+    regs.store32(Reg.rirbUpper, UInt32(truncatingIfNeeded: rirb >> 32))
+    regs.store8(Reg.rirbSize, 2)
+    regs.store16(Reg.rirbWP, 0x8000)
+    regs.store16(Reg.rintCnt, 0xFF)
+    rirbRP = 0
+    regs.store8(Reg.corbCtl, 0x02)
+    regs.store8(Reg.rirbCtl, 0x02, clearMask: HDARegisters.rirbStsMask)
   }
 
   /// RIRBSTS's flags cleared: a controller that counts responses toward

@@ -1214,3 +1214,37 @@ answer from `opi6plus` or .19), so the steps below are untried on it.
   ... --reboot`, check `update: passed`, the reboot and the new build's
   desktop, and return the board to FreeBSD (`echo reboot >/svc/machine/ctl` over
   `vx cpu`). It writes p8 only.
+
+### Audio and the board's new address, 2026-11-26
+
+- **The board is at `192.168.0.32`**, the same FreeBSD install (its host
+  key is the one this Mac knew at `.19`: `ssh -o HostKeyAlias=192.168.0.19
+  root@192.168.0.32`). A different FreeBSD briefly answered at `.32` with
+  other keys. COM2 is FreeBSD's `cuau2`. On the Mac, capture it with the
+  port held open at 115200: `stty -f` then `cat` loses the speed when the
+  device closes, and records nothing.
+- **The audio domain** (sky1-audss(3), hda(3)): devmgr turns on its six
+  SCMI parents (70, 71, 76-79), runs `\_SB_.ADSS.ACLK.PPRS._ON`, pulses
+  S5 reset 31 and writes the audio RCSU's `0x34` and `0x1000`
+  (`power-write`). Before those two words the CRU's gate and reset words
+  read 0 after every write; after them they hold what is written.
+- **The HDA's DMA:** memory at `0x95xxxxxx`, in the spec's 2 GiB window,
+  took none of it: the CORB's read pointer moved, nothing reached the RIRB
+  (at any of four offsets tried, `0x90000000`, 0, `0x80000000`,
+  `0x10000000`), and a stream ended in a FIFO error at once with its
+  interrupt pending but not delivered. With its window the 2 MiB carve-out
+  at `0xD0C00000` (free RAM in firmware's map, not reserved), commands
+  came back through the RIRB, the stream played and drained, and its
+  interrupt arrived once a period. AbyssBSD's FreeBSD plays through the
+  whole window, so the low end is what fails; why is unknown.
+- **The codec:** the ALC269 (`0x10EC0269`, 34 widgets) answers. Its pin
+  defaults as firmware leaves them put playback on the speaker pin
+  (0x14); AbyssBSD's driver writes the board's table (subsystem
+  `0x10EC129E`, headphones on 0x15, mics on 0x18 and 0x19, vendor
+  coefficients on 0x20) before it probes the codec.
+- **A devmgr bug the audio found:** the GPU's `_DSD` `power-domains`
+  names `{\_SB.SCMI.DVFS, 0}`, its DVFS domain, and devmgr took it for
+  SCMI power domain 0, the audio domain, which it then powered on before
+  mali: hda's next register read was an SError (reported now with the
+  process that took it). A reference to the performance protocol
+  (`reg` 0x13) is a performance domain now, which nothing powers.

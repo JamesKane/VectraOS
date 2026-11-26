@@ -59,7 +59,12 @@ get ordinary DMA memory.
 - devmgr reads `dma-window` from records now; the devicetree's
   `dma-ranges`, a host's bus description and `_DMA` come with V6d, V8 and
   the first firmware that has one.
-- Open: whether the Sky1 leaves enough free memory inside the HDA's
-  window for its allocations made late (the window is 2 GiB of 32), and
-  the HDA's coherence (its `_CCA` is 0; D168's record line if observed
-  otherwise).
+- On the board (2026-11-26) the HDA took no DMA from memory at
+  `0x95xxxxxx`, inside the 2 GiB window (commands fetched, no response
+  written, a stream's FIFO error at once), and all of it from its own
+  carve-out, 2 MiB at `0xD0C00000`, free RAM in the firmware's map: its
+  record's window is the carve-out, the same mechanism narrower.
+  AbyssBSD's FreeBSD plays through the whole window, so what fails is the
+  window's low end, cause unknown. Open still: the HDA's coherence (its
+  `_CCA` is 0; D168's record line if observed otherwise), and a late
+  allocation's room in a window this small.
