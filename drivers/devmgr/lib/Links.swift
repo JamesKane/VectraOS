@@ -29,6 +29,32 @@ public enum Links {
     return out
   }
 
+  /// Providers with no driver of their own whose registers are another's
+  /// (D167, one owner a register page): for each device `i` no driver
+  /// serves, the device a driver serves whose linked windows include the
+  /// first of `i`'s, so a link to `i` is served by that device's host. The
+  /// Sky1's audio reset unit (CIXH6062) is so: its registers are the audio
+  /// CRU's, which the clock unit's driver owns (sky1-audio 01). `windows`
+  /// are each device's linked windows' bases.
+  public static func sharedOwners(windows: [[UInt64]], served: [Bool]) -> [(device: Int, owner: Int)] {
+    var out: [(device: Int, owner: Int)] = []
+    var i = 0
+    while i < windows.count {
+      if !served[i], let first = windows[i].first {
+        var j = 0
+        while j < windows.count {
+          if j != i, served[j], windows[j].contains(first) {
+            out.append((i, j))
+            break
+          }
+          j += 1
+        }
+      }
+      i += 1
+    }
+    return out
+  }
+
   /// A consumer's `links` file: a line a link, `KIND NAME PROVIDER [NODE]
   /// CELLS...` (DeviceLink.summary), the provider named by its host's
   /// service, mounted at /dev/provider/SERVICE, or `-` where none runs.

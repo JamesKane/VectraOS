@@ -1,0 +1,46 @@
+page sky1-audss 3
+summary the CIX Sky1's audio clock and reset unit, whose clocks and resets the audio blocks are turned on through
+src drivers/clock/sky1-audss/Main.swift drivers/clock/sky1-audss/lib/Audss.swift drivers/clock/sky1-audss/driver.manifest
+keys cix sky1 orange pi 6 plus audio clock reset cru audss cixh6061 cixh6062 clka hda gate provider power domain pprs
+
+# DESCRIPTION
+
+sky1-audss owns the registers of the Sky1's audio clock and reset unit, one 64 KiB block at `0x07110000`, and turns its clock outputs and block resets on and off for the audio devices that name them.
+Firmware describes the unit as two devices that share the block: the clock half (`CIXH6061`, `\_SB_.ADSS.ACLK`), which sky1-audss is bound to, and the reset half (`CIXH6062`, `\_SB_.ADSS.ARST`), which has no driver of its own; each names the block's register window (`CIXHA018`) by its `_DSD` `audss_cru`.
+devmgr(8) grants the window to sky1-audss alone, and serves the reset half's links through it, since the window is the page of the one that owns it.
+
+```text
+driver sky1-audss
+class clock
+match acpi CIXH6061
+power-up graph
+```
+
+Everything in the audio subsystem is in one power domain, and touching any of its registers with it off is a fatal error, so devmgr powers the domain up before it starts sky1-audss, in the clock half's graph: its six parent clocks through scmi(3) (SCMI clocks 70, 71 and 76 to 79), its power resource `PPRS` (`_ON`), then the audio interconnect's reset (S5 reset 31, through sky1-reset(3)), pulsed.
+sky1-audss then sets the parents' rates through scmi(3): 294.912 MHz and 270.9504 MHz for the 48 kHz and 44.1 kHz families, 344.064 MHz and 316.1088 MHz for the other two, 800 MHz for the bus and 48 MHz for the HD Audio link.
+
+The unit has 41 clock outputs, numbered as firmware's `CLKA` table numbers them, and devmgr gives each consumer the outputs that table names for it: the HD Audio controller outputs 7 and 8, for instance.
+Several outputs share one gate bit (both of the HD Audio controller's on bit 14, an I2S port's register and core clocks on one bit each), so a bit is set while any of its outputs is on and cleared once none is; the fixed dividers (0, 1, 2) and the DSP's buses (4, 5) have no gate and are always running while the unit is.
+The 16 block resets are bits 0 to 15 of `SW_RST`, active low: I2S0 to I2S9, the watchdog, the timer, the two mailboxes, the HD Audio controller (14) and the DMA-350 (15).
+Each change reads its word and writes it back with its bit alone changed, and writes nothing where the bit is already as asked.
+
+# FILES
+
+The tree is served in devmgr(8)'s, at the clock half's directory under `drivers`, and at `/dev/provider/<service>` in the drivers of the devices that link to either half.
+
+: `ctl`
+  Takes a command a line: `clock <n> on` or `clock <n> off` for output <n>, 0 to 40, or `reset <n> assert`, `reset <n> deassert` or `reset <n> pulse <us>` for block <n>, 0 to 15, numbers in decimal or `0x` hexadecimal.
+  A pulse holds the block in reset for the microseconds, releases it, and waits as long again; the hold is at most 100000.
+  A line it can't parse, or an output or block the unit doesn't have, fails the write as invalid.
+: `status`
+  Read only: `audio CRU at 0x7110000`; `parent rates set <n> of 6`; the gate, reset, divider and mux words as they read; `wanted` and the outputs on, or `none`; `commands <n>, failed <n>`; and `last failure:` with the command and why, once one failed.
+
+# SEE ALSO
+
+hda(3), sky1-reset(3), scmi(3), devmgr(8), driver(6)
+
+# BUGS
+
+The dividers, the I2S ports' clock sources and the master clocks' dividers are left as firmware leaves them.
+The audio RCSU's two words (the DSP's address remap at `0x34` and the bus timeout at `0x1000`) aren't written.
+The unit's registers aren't saved when the domain is powered off, so a power-off and on through devmgr comes back with them at their reset values.

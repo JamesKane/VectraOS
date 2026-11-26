@@ -229,6 +229,7 @@ drivers/power/	all	SCMITests,FixedRegulatorTests,P1Tests	boot-board,boot-devicet
 drivers/rtc/	all	RX8900Tests	boot-board	man
 drivers/clock/	all	K1SysconTests	boot-devicetree-bus,boot-launch,boot-sdhci	man
 drivers/clock/sky1-reset/	all	Sky1ResetTests	boot-board	man
+drivers/clock/sky1-audss/	all	Sky1AudssTests	boot-board	man
 drivers/pinctrl/	all	K1PinctrlTests	boot-devicetree-bus,boot-launch	man
 drivers/gpio/	all	K1GpioTests,CdnsGpioTests	boot-devicetree-bus,boot-launch,boot-board	man
 drivers/phy/	all	K1PciePhyTests,K1Usb2PhyTests	boot-devicetree-bus,boot-launch	man

@@ -8,13 +8,21 @@ keys audio sound hda azalia intel high definition audio codec corb rirb bdl pin 
 # DESCRIPTION
 
 hda drives an HD Audio controller and the codec on its link (Intel High Definition Audio Specification, rev. 1.0a), and serves them as a sound device, audio(3).
-devmgr(8) starts one for each PCI function of the audio device class, as QEMU's ich9-intel-hda is, and binds its directory at `/dev/audio/`<n>:
+devmgr(8) starts one for each PCI function of the audio device class, as QEMU's ich9-intel-hda is, and for the CIX Sky1's controller (`CIXH6020`, at `0x070C0000`), and binds its directory at `/dev/audio/`<n>:
 
 ```text
 driver hda
 class audio
 match pci-class 04.03
+match acpi CIXH6020
+power-up graph
+reset-pulse 20
+dma-window 0x90000000 0x80000000 0
 ```
+
+The Sky1's controller is in the audio subsystem: devmgr turns on its two clocks (the audio clock unit's outputs 7 and 8) through sky1-audss(3) and pulses its block reset (14) for 20 µs before starting the driver.
+It reaches memory through the audio interconnect, which sees CPU addresses `0x90000000` to `0x10FFFFFFF` at bus addresses 0 to `0x7FFFFFFF`, with no IOMMU: its memory comes from inside that window and its pinned addresses are the bus's (bti(2)'s bus offset).
+Its registers are reached only a word at a time, a byte or 16-bit register read from its word and written by a read-modify-write that leaves the write-1-to-clear bits beside it alone, and its DMA is uncached (its `_CCA` is 0).
 
 The driver resets the controller and takes as its codecs those that `STATESTS` names before the reset or after it, or, if neither names one, those of addresses 0 to 7 that answer.
 Commands go through the CORB, 256 entries, and their responses are read by polling the RIRB, whose interrupt stays off; after each response the RIRB's status flags are cleared, so a controller that counts responses keeps taking commands.
@@ -54,11 +62,10 @@ The driver's tree is served in devmgr(8)'s, at `drivers/hda-<address>`.
 
 # SEE ALSO
 
-audio(3), virtio-snd(3), audio(4), devmgr(8), driver(6), audio-test(8)
+audio(3), virtio-snd(3), sky1-audss(3), audio(4), devmgr(8), driver(6), bti(2), audio-test(8)
 
 # BUGS
 
 Only the first codec, and on it one playback and one capture path, are used; HDMI and DisplayPort codecs, digital pins and a second output are not.
 Jacks are not sensed, so plugging headphones in moves nothing, and nothing is told.
 The codec's own volume isn't served: `volume` has no amplifier lines.
-The CIX Sky1's controller (`CIXH6020`) is not matched: the driver knows its word-only registers and DMA address window but not yet its clocks, its reset or its reserved DMA memory.

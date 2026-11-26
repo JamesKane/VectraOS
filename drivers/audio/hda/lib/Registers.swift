@@ -27,6 +27,8 @@ public enum Reg {
   public static let statests = 0x0E
   public static let intctl = 0x20
   public static let intsts = 0x24
+  /// Stream synchronization: a stream whose bit is set doesn't run.
+  public static let ssync = 0x38
   public static let corbLower = 0x40
   public static let corbUpper = 0x44
   public static let corbWP = 0x48
@@ -40,6 +42,12 @@ public enum Reg {
   public static let rirbCtl = 0x5C
   public static let rirbSts = 0x5D
   public static let rirbSize = 0x5E
+  /// The immediate command interface (§3.4): a command out, its response
+  /// in, and their status (bit 0 busy, bit 1 a response valid).
+  public static let icoi = 0x60
+  public static let icii = 0x64
+  public static let icis = 0x68
+  public static let corbSts = 0x4D
   /// Stream descriptor `n` (input streams first, then output), and its
   /// registers' offsets in it.
   public static func sd(_ n: Int) -> Int { 0x80 + 0x20 * n }

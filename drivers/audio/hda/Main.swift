@@ -2,7 +2,10 @@
 
 // bin/hda (D179, D180): the audio class over an HD Audio controller and
 // its codec (Intel High Definition Audio Specification rev. 1.0a): PCI's
-// (class 04.03; QEMU's ich9-intel-hda with an hda-duplex codec). It maps
+// (class 04.03; QEMU's ich9-intel-hda with an hda-duplex codec), and the
+// CIX Sky1's (CIXH6020, sky1-audio 02), powered up by devmgr through the
+// audio CRU's clocks and reset (sky1-audss(3)), its DMA window and bus
+// offset its BTI's (D182). It maps
 // BAR 0, takes memory the controller reaches through its BTI for the
 // CORB, the RIRB, each stream's cyclic buffer and its BDL, resets the
 // controller, reads the first codec's widget graph and sets its playback
@@ -45,30 +48,52 @@ final class BARWindow: HDAWindow, @unchecked Sendable {
     var lines: [String] = []
     var status: () -> String = { "" }
     do throws(Status) {
-      // Memory decoding and bus mastering on (a warm boot's devmgr
-      // turned bus mastering off, D101).
-      let config = try resources.mapConfig()
-      config.store16(4, config.load16(4) | 0x6)
-      let pci = try PCIInterrupt(resources, config: config)
-      let irq = try pci.handle.duplicate()
-      let msix = pci.msix
+      // A PCI function: memory decoding and bus mastering on (a warm
+      // boot's devmgr turned bus mastering off, D101), and MSI-X where
+      // there is one. A platform device (the CIX Sky1's, CIXH6020) has no
+      // configuration space: its level interrupt, its registers reached
+      // only a word at a time (sky1-audio 02 §2.2.1), and its DMA uncached
+      // where devmgr says it isn't coherent (`--noncoherent`, its _CCA 0).
+      let irq: Handle
+      let msix: Bool
+      var platform = false
+      if let config = try? resources.mapConfig() {
+        config.store16(4, config.load16(4) | 0x6)
+        let pci = try PCIInterrupt(resources, config: config)
+        irq = try pci.handle.duplicate()
+        msix = pci.msix
+      } else {
+        irq = try resources.interrupt()
+        msix = false
+        platform = true
+      }
+      let noncoherent = start.args.contains { $0.utf8.elementsEqual("--noncoherent".utf8) }
       guard let bti = resources.takeBTI() else { throw Status.notFound }
       let window = BARWindow(try resources.map(bar: 0))
-      let memory = PinnedMemory(bti: bti)
-      let controller = try HDAController(window, memory: memory)
+      let memory = PinnedMemory(bti: bti, coherent: !noncoherent)
+      let controller = try HDAController(window, memory: memory, wordOnly: platform)
       let audio: HDAAudio
       do throws(HDAError) {
         audio = try HDAAudio(controller: controller, memory: memory)
       } catch {
         lines.append("the controller or its codec didn't come up: " + error.what)
         lines.append(controller.registersLine)
+        // The immediate interface with the rings stopped (the
+        // specification leaves it undefined while they run): the codec's
+        // link without DMA.
+        controller.stopRings()
+        let vendor = Verb.command(codec: 0, node: 0, verb: Verb.getParameter, payload: Parameter.vendor)
+        lines.append("immediate, rings stopped: "
+          + (controller.immediate(vendor).map { "codec 0 vendor 0x" + String($0, radix: 16) } ?? "no answer")
+          + "; icis 0x" + String(controller.regs.load16(Reg.icis), radix: 16))
         throw Status.notFound
       }
       guard audio.paths.output != nil || audio.paths.input != nil else {
         lines.append("the codec has no analog path to a connected pin")
         throw Status.notSupported
       }
-      lines.append("codec \(audio.graph.codec), \(msix ? "MSI-X" : "INTx")")
+      lines.append("codec \(audio.graph.codec), \(msix ? "MSI-X" : "INTx")" + (platform ? ", word access" : "")
+        + (noncoherent ? ", uncached DMA" : ""))
 
       // The unit's directory and its data file each on a dispatcher of
       // their own, as virtio-snd's are.

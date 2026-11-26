@@ -38,6 +38,13 @@ A device no driver serves, on purpose or for now, has a `leave` record instead (
   A generic driver: any other driver's match wins over its.
 : `dma-bits`
   How many bits of address its device can reach by DMA, 12 to 64.
+: `power-write`
+  A word devmgr writes in the device's power-up (`power-up graph`), last, after its resets, through its own mapping of system memory: `power-write` <address> <value>, an aligned 32-bit word, for a register page no device's tables give (the CIX Sky1's audio RCSU, which sky1-audss(3)'s record writes).
+  Several are written in order; a power-off leaves them as they are.
+: `dma-window`
+  The physical memory a platform device reaches by DMA with no IOMMU, and the bus address it reaches that memory's first byte at: `dma-window` <cpu-base> <size> <bus-base>, numbers in decimal or `0x` hexadecimal, the bus base at or below the CPU base.
+  devmgr sets its BTI's window and bus offset from it (bti(2)), so the device's memory comes from inside the window and its pinned addresses are the bus's; the width of `dma-bits` still applies.
+  It is for a device firmware describes no other way.
 : `sd`
   A disk driver's sd(3) letter, a capital: devmgr binds its disks at `/dev/sd`<letter>`0`, `1`, and so on.
   A block driver's, or a USB host controller's, whose stick is its one disk.

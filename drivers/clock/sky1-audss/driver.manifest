@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# The CIX Sky1's audio clock and reset unit: bound to its clock half
+# (CIXH6061), the one owner of the CRU's page, its reset half's provider
+# too. devmgr powers the audio domain up first (sky1-audio 00 §0.5).
+driver sky1-audss
+class clock
+match acpi CIXH6061
+power-up graph
+# The audio RCSU's two words (sky1-soc 02 §2.4.2), on a page no device's
+# tables give, written by devmgr last in the power-up, after the NoC's
+# reset and before any CRU register: the address remap (0x34) and the bus
+# timeout (0x1000).
+power-write 0x07000034 0x20000000
+power-write 0x07001000 0x80000078

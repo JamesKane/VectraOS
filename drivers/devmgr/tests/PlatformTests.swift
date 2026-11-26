@@ -175,3 +175,36 @@ private func connectionNamespace() throws -> (ns: Namespace, rtc: Int, host: Mac
   // The RTC, then its controller and a GPIO controller, which have no links.
   #expect(Links.order([[1, 2], [], []]) == [1, 2, 0])
 }
+
+@Test func aClockControllersCLKANamesItsConsumers() {
+  let hda = 11, dma = 12
+  let clka = Datum.package(PackageObject([
+    .package(PackageObject([.integer(0x07), .string(Array("sysclk".utf8)), .reference(.node(hda))])),
+    .package(PackageObject([.integer(0x08), .string(Array("clk48m".utf8)), .reference(.node(hda))])),
+    .package(PackageObject([.integer(0x09), .string([]), .reference(.node(dma))])),
+    .package(PackageObject([.integer(0x0A), .string(Array("x".utf8)), .integer(4)])),  // not a reference: skipped
+  ]))
+  let lookups = PlatformTables.clockLookups(clka)
+  #expect(lookups.map { $0.index } == [7, 8, 9])
+  #expect(lookups.map { $0.name } == ["sysclk", "clk48m", ""])
+  #expect(lookups.map { $0.consumer } == [hda, hda, dma])
+}
+
+@Test func aProviderWithNoDriverIsServedByTheOwnerOfItsRegisters() {
+  // The audio clock unit (served) and reset unit (not) both name the CRU's
+  // window; a third device with its own window, unserved, is no one's.
+  let owned = Links.sharedOwners(windows: [[0x0711_0000], [0x0711_0000], [0x0400_0000], []],
+                                 served: [true, false, false, false])
+  #expect(owned.map { $0.device } == [1] && owned.map { $0.owner } == [0])
+}
+
+@Test func aReferenceToTheSCMIPerformanceProtocolIsNoPowerDomain() {
+  // \_SB.SCMI.DVFS's _DSD: `reg` 0x13 (sky1-soc 01 §1.2.2).
+  #expect(PlatformTables.isPerformanceProtocol([(Array("reg".utf8), .integer(0x13))]))
+  #expect(!PlatformTables.isPerformanceProtocol([(Array("reg".utf8), .integer(0x11))]))
+  #expect(!PlatformTables.isPerformanceProtocol([]))
+  // A performance domain's link isn't a power step.
+  let links = [DeviceLink(kind: "performance-domain", provider: "", cells: [0]),
+               DeviceLink(kind: "clock", name: "gpu_clk_core", provider: "", cells: [31])]
+  #expect(PowerOrder.steps(links: links, services: ["", ""], clocks: [], powered: false) == [.clock(31)])
+}

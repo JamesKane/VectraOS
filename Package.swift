@@ -247,6 +247,9 @@ let ipc: [Target] = [
   // The Sky1's reset controllers (bin/sky1-reset compiles them in).
   .target(name: "Sky1Reset", path: "drivers/clock/sky1-reset/lib", swiftSettings: tier0),
   .testTarget(name: "Sky1ResetTests", dependencies: ["Sky1Reset", "DriverHost"], path: "drivers/clock/sky1-reset/tests"),
+  // The Sky1's audio clock and reset unit (bin/sky1-audss compiles it in).
+  .target(name: "Sky1Audss", path: "drivers/clock/sky1-audss/lib", swiftSettings: tier0),
+  .testTarget(name: "Sky1AudssTests", dependencies: ["Sky1Audss"], path: "drivers/clock/sky1-audss/tests"),
   .target(name: "K1Pinctrl", path: "drivers/pinctrl/k1-pinctrl/lib", swiftSettings: tier0),
   .testTarget(name: "K1PinctrlTests", dependencies: ["K1Pinctrl", "DriverHost", "DeviceTreeBus", "Dtc", "Fdt"],
               path: "drivers/pinctrl/k1-pinctrl/tests"),

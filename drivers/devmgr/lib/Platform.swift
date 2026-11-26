@@ -38,6 +38,16 @@ public enum PlatformTables {
     return out
   }
 
+  /// Whether a node's _DSD properties say it is the SCMI agent's
+  /// performance protocol (`reg` 0x13): a `power-domains` reference to it
+  /// names a DVFS domain, not a power domain.
+  public static func isPerformanceProtocol(_ properties: [(name: [UInt8], value: Datum)]) -> Bool {
+    for p in properties where p.name.elementsEqual("reg".utf8) {
+      if p.value.integer == 0x13 { return true }
+    }
+    return false
+  }
+
   /// A _DSD `power-domains` value's SCMI domain ids: the integers in it, one
   /// level of packages deep (its references to the agent are left out).
   public static func powerDomains(_ value: Datum) -> [UInt32] {
@@ -53,6 +63,24 @@ public enum PlatformTables {
         }
       }
     default: break
+    }
+    return out
+  }
+
+  /// CLKA's clocks (sky1-audio 01 §1.6): a clock controller's table of
+  /// its outputs' consumers, packages of the output's index, the
+  /// connection's name (empty where it has none) and the consumer; the
+  /// consumer as its node, for the caller to link. An entry whose index
+  /// isn't an integer or whose consumer isn't a reference is skipped.
+  public static func clockLookups(_ table: Datum) -> [(index: UInt32, name: String, consumer: Int)] {
+    guard case .package(let p) = table else { return [] }
+    var out: [(index: UInt32, name: String, consumer: Int)] = []
+    for e in p.elements {
+      guard case .package(let c) = e, c.elements.count >= 3, let index = c.elements[0].integer,
+        let consumer = Namespace.referencedNodes(c.elements[2]).first
+      else { continue }
+      let name = c.elements[1].string.map { String(decoding: $0, as: UTF8.self) } ?? ""
+      out.append((UInt32(truncatingIfNeeded: index), name, consumer))
     }
     return out
   }

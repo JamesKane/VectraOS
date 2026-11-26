@@ -494,6 +494,7 @@ func composeOnTheCore(_ ns: Namespace, _ hosts: [String]) {
     vulkanOnTheCore(ns, hosts)
     glOnTheCore(ns, hosts)
     composeOnTheCore(ns, hosts)
+    audio(ns, hosts)
     network(ns, until: start + 90_000_000_000)
     for h in hosts {
       for l in lines(ns.readText("/svc/devmgr/drivers/\(h)/status") ?? "") { print("board-test: \(h): \(l)") }
@@ -501,6 +502,60 @@ func composeOnTheCore(_ ns: Namespace, _ hosts: [String]) {
     print("board-test: \(failures == 0 ? "passed" : "FAILED, \(failures) checks")")
     Process.exit(code: failures == 0 ? 0 : 1)
   }
+}
+
+/// The sound device (audio(3)), where devmgr bound one: a quarter of a
+/// second of silence (nothing to hear, whatever is plugged in) written to
+/// /dev/audio/0/data, and the stream drained by itself within 5 s, the
+/// device having played a period for each 1024 frames; its driver's
+/// interrupts no more than a few a period (one left raised would storm).
+func audio(_ ns: Namespace, _ hosts: [String]) {
+  guard let host = hosts.first(where: { $0.utf8.starts(with: "hda-".utf8) }) else { return }
+  var names: [String] = []
+  let deadline = Clock.monotonic() + 5_000_000_000
+  while Clock.monotonic() < deadline {
+    names = ((try? ns.list("/dev/audio")) ?? []).map { $0.name }
+    if !names.isEmpty { break }
+    sleep(until: Clock.monotonic() + 100_000_000)
+  }
+  check(names.contains { same($0, "0") }, "devmgr binds the sound device at /dev/audio/0")
+  guard names.contains(where: { same($0, "0") }) else { return }
+  var wrote = false
+  if var f = try? ns.open("/dev/audio/0/data") {
+    let frames = [UInt8](repeating: 0, count: 8192)
+    var done = 0
+    wrote = true
+    while wrote, done < 44100 {
+      let n = min(frames.count, 44100 - done)
+      wrote = (try? f.write(offset: 0, Array(frames[0..<n]))) == UInt32(n)
+      done += n
+    }
+  }
+  check(wrote, "a quarter of a second written to /dev/audio/0/data is taken")
+  var stat = ""
+  let end = Clock.monotonic() + 5_000_000_000
+  while Clock.monotonic() < end {
+    stat = ns.readText("/dev/audio/0/stat") ?? ""
+    if holds(stat, "\nout stopped runs 1 ") { break }
+    sleep(until: Clock.monotonic() + 20_000_000)
+  }
+  for l in lines(stat) where l.utf8.starts(with: "out ".utf8) || l.utf8.starts(with: "bufsize".utf8) {
+    print("board-test: audio: \(l)")
+  }
+  check(holds(stat, "\nout stopped runs 1 "), "the sound device plays and drains the stream by itself")
+  var periods = 0
+  for l in lines(stat) where l.utf8.starts(with: "out stopped".utf8) {
+    let w = l.utf8.split(separator: 0x20).map { String(decoding: $0, as: UTF8.self) }
+    if let i = w.firstIndex(where: { same($0, "periods") }), i + 1 < w.count { periods = Int(w[i + 1]) ?? 0 }
+  }
+  check(periods >= 11, "it played a period for each 1024 frames (\(periods))")
+  let status = ns.readText("/svc/devmgr/drivers/\(host)/status") ?? ""
+  var interrupts = Int.max
+  for l in lines(status) where l.utf8.starts(with: "interrupts ".utf8) {
+    let w = l.utf8.split(separator: 0x20).map { String(decoding: $0, as: UTF8.self) }
+    if w.count >= 2 { interrupts = Int(w[1]) ?? Int.max }
+  }
+  check(interrupts <= 4 * max(periods, 1) + 20, "its interrupts are cleared (\(interrupts) for \(periods) periods)")
 }
 
 /// gpu-test (gpu-test(8)) run once on a GPU that serves the `csf` capset:

@@ -212,7 +212,11 @@ import Sys
       + " widgets \(graph.widgets.count)\n"
     s += "output path " + Self.nodes(paths.output) + "\ninput path " + Self.nodes(paths.input) + "\n"
     let done = lock.withLock { periodsDone }
-    s += "periods out \(done[0]) in \(done[1])\ncommands \(controller.commands) refused \(refused)"
+    for i in 0..<2 {
+      if let st = lock.withLock({ streams[i] }), st.periods > 0 { s += controller.streamLine(sd: st.sd) + "\n" }
+    }
+    s += "periods out \(done[0]) in \(done[1])\ncommands \(controller.commands) by "
+      + (controller.immediateCommands ? "immediate" : "ring") + " refused \(refused)"
       + " unsolicited \(controller.unsolicited)\n"
     return s
   }

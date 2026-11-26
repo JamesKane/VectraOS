@@ -1,6 +1,14 @@
 # SPDX-License-Identifier: BSD-3-Clause
-# HD Audio controllers (PCI class 04.03: Intel's, QEMU's ich9-intel-hda)
-# and their codecs, serving the audio class (D179): /dev/audio/0, 1, ...
+# HD Audio controllers and their codecs, serving the audio class (D179):
+# /dev/audio/0, 1, ... PCI's (class 04.03: Intel's, QEMU's ich9-intel-hda),
+# and the CIX Sky1's IPbloq controller (CIXH6020), which devmgr powers up
+# through the audio CRU (its clocks 7 and 8, its reset 14) and whose DMA
+# reaches CPU 0x90000000-0x10FFFFFFF at bus 0 through the audio NoC, with
+# no IOMMU (sky1-audio 00 §0.3, 02 §2.3; D182).
 driver hda
 class audio
 match pci-class 04.03
+match acpi CIXH6020
+power-up graph
+reset-pulse 20
+dma-window 0x90000000 0x80000000 0

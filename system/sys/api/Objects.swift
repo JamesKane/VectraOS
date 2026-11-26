@@ -874,17 +874,22 @@ public enum DMA {
 
   /// A BTI's DMA properties (bti_set_properties): addresses below
   /// 2^addressBits, inside [windowBase, windowBase + windowSize) if the
-  /// size isn't 0, and the memory's coherency. Only ever narrowed.
+  /// size isn't 0, the memory's coherency, and without an IOMMU the bus
+  /// offset: a page's device address is its physical address less it
+  /// (D182). The width and window only ever narrow.
   public struct Properties: Equatable, Sendable {
     public var addressBits: UInt32
     public var coherent: Bool
     public var windowBase: UInt64
     public var windowSize: UInt64
-    public init(addressBits: UInt32 = 64, coherent: Bool = true, windowBase: UInt64 = 0, windowSize: UInt64 = 0) {
+    public var busOffset: UInt64
+    public init(addressBits: UInt32 = 64, coherent: Bool = true, windowBase: UInt64 = 0, windowSize: UInt64 = 0,
+                busOffset: UInt64 = 0) {
       self.addressBits = addressBits
       self.coherent = coherent
       self.windowBase = windowBase
       self.windowSize = windowSize
+      self.busOffset = busOffset
     }
   }
 

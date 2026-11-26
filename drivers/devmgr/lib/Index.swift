@@ -13,6 +13,9 @@
 //     match dt spacemit,k1-emac  # a devicetree compatible
 //     fallback                   # a generic driver: any other's match wins
 //     dma-bits 28                # its device's DMA address width
+//     power-write 0x07000034 0x20000000   # a word devmgr writes last in its power-up graph
+//     dma-window 0x90000000 0x80000000 0   # the physical memory it reaches, and that memory's first
+//                                #   bus address, where firmware says nothing (D182)
 //     sd F                       # a disk's sd(3) letter: /dev/sdF0, sdF1, ...
 //     poweroff                   # its ctl takes `poweroff`: the machine off
 //     coherence noncoherent SRC  # its device's DMA coherence as observed, and where
@@ -83,6 +86,10 @@ public struct DriverManifest: Sendable {
   public var fallback = false
   /// The device's DMA address width: its BTI is narrowed to it.
   public var addressBits: UInt32 = 64
+  /// The physical memory its device reaches without an IOMMU, and the bus
+  /// address of that memory's first byte (`dma-window CPU-BASE SIZE
+  /// BUS-BASE`, D182): its passthrough BTI's window and bus offset.
+  public var dmaWindow: DMAWindow?
   /// A block driver's sd(3) letter (D106): its units are /dev/sd<letter><n>.
   public var sdLetter = ""
   /// Its `ctl` takes `poweroff`, which turns the machine off: /dev/reboot's
@@ -104,6 +111,10 @@ public struct DriverManifest: Sendable {
   /// `power-resets NAME...`: only these of its resets (all where none).
   public var powerResets: [String] = []
   public var resetPulse: UInt32?
+  /// `power-write ADDRESS VALUE`: words devmgr writes last in its power-up,
+  /// in order, to a register page no device's tables give (the Sky1's
+  /// audio RCSU).
+  public var powerWrites: [(address: UInt64, value: UInt32)] = []
   /// `firmware PATH`: the files of bootfs's `lib/firmware/` its driver may read,
   /// mounted read only at the host's /lib/firmware (D164).
   public var firmware: [String] = []
@@ -168,7 +179,7 @@ public struct DriverIndex: Sendable {
   }
 
   /// The directives a driver's manifest takes (driver(6)).
-  public static let directives: [StaticString] = ["driver", "class", "fallback", "dma-bits", "sd", "poweroff", "coherence", "own-mmu", "power-up", "power-clocks", "power-resets", "reset-pulse", "firmware", "leave", "reason", "match"]
+  public static let directives: [StaticString] = ["driver", "class", "fallback", "dma-bits", "dma-window", "sd", "poweroff", "coherence", "own-mmu", "power-up", "power-clocks", "power-resets", "power-write", "reset-pulse", "firmware", "leave", "reason", "match"]
 
   /// Manifests, one after another (a driver starts at its `driver` line),
   /// read as directives (D86).
@@ -223,6 +234,18 @@ public struct DriverIndex: Sendable {
           throw fail("'dma-bits' takes 12 to 64")
         }
         drivers[i].addressBits = bits
+      } else if same(directive, "power-write") {
+        guard rest.count == 2, let a = Self.wide(rest[0]), let v = Self.wide(rest[1]), a & 3 == 0, v <= 0xFFFF_FFFF else {
+          throw fail("'power-write' takes a word's address and its value")
+        }
+        drivers[i].powerWrites.append((a, UInt32(v)))
+      } else if same(directive, "dma-window") {
+        guard rest.count == 3, let base = Self.wide(rest[0]), let size = Self.wide(rest[1]), let bus = Self.wide(rest[2]),
+          size > 0, bus <= base, !base.addingReportingOverflow(size).overflow
+        else {
+          throw fail("'dma-window' takes a CPU base, a size and a bus base at or below the CPU base")
+        }
+        drivers[i].dmaWindow = DMAWindow(base: base, size: size, busBase: bus)
       } else if same(directive, "sd") {
         guard rest.count == 1, rest[0].utf8.count == 1, let c = rest[0].utf8.first, c >= 0x41, c <= 0x5A else {
           throw fail("'sd' takes a capital letter")
@@ -289,6 +312,32 @@ public struct DriverIndex: Sendable {
   }
 
   /// `digits` as a number in `radix` (10 or 16), if they are all digits.
+  /// A 64-bit number, decimal or `0x` hexadecimal.
+  public static func wide(_ word: String) -> UInt64? {
+    var digits = Array(word.utf8)
+    var radix: UInt64 = 10
+    if digits.count > 2, digits[0] == UInt8(ascii: "0"), digits[1] == UInt8(ascii: "x") || digits[1] == UInt8(ascii: "X") {
+      digits.removeFirst(2)
+      radix = 16
+    }
+    guard !digits.isEmpty, digits.count <= 16 else { return nil }
+    var v: UInt64 = 0
+    for b in digits {
+      let d: UInt64
+      switch b {
+      case UInt8(ascii: "0")...UInt8(ascii: "9"): d = UInt64(b - UInt8(ascii: "0"))
+      case UInt8(ascii: "a")...UInt8(ascii: "f") where radix == 16: d = UInt64(b - UInt8(ascii: "a")) + 10
+      case UInt8(ascii: "A")...UInt8(ascii: "F") where radix == 16: d = UInt64(b - UInt8(ascii: "A")) + 10
+      default: return nil
+      }
+      let (m, o1) = v.multipliedReportingOverflow(by: radix)
+      let (a, o2) = m.addingReportingOverflow(d)
+      guard !o1, !o2 else { return nil }
+      v = a
+    }
+    return v
+  }
+
   static func number(_ digits: [UInt8], radix: UInt32) -> UInt32? {
     guard !digits.isEmpty, digits.count <= 8 else { return nil }
     var v: UInt32 = 0
@@ -448,4 +497,20 @@ extension MatchRule {
     default: false
     }
   }
+}
+
+/// A device's DMA reach without an IOMMU (D182): the physical memory
+/// [base, base + size) and the bus address of its first byte.
+public struct DMAWindow: Equatable, Sendable {
+  public var base: UInt64
+  public var size: UInt64
+  public var busBase: UInt64
+  public init(base: UInt64, size: UInt64, busBase: UInt64) {
+    self.base = base
+    self.size = size
+    self.busBase = busBase
+  }
+  /// The BTI's bus offset: a page's device address is its physical
+  /// address less it.
+  public var busOffset: UInt64 { base - busBase }
 }

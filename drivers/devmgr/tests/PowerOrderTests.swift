@@ -213,6 +213,42 @@ func gpu(_ r: Recorder, pulse: UInt32? = 20) -> PowerController {
   #expect(all.contains(.reset(service: "sky1-reset-RST0", index: 114)))
 }
 
+/// The Sky1's HDA as its tables give it (sky1-audio 01 §1.6, 02): two
+/// clocks from the audio clock unit's CLKA, its reset on the audio reset
+/// unit, both served by the audio CRU's driver.
+let hdaLinks: [DeviceLink] = [
+  DeviceLink(kind: "reset", name: "hda", provider: "\\_SB_.ADSS.ARST", cells: [14]),
+  DeviceLink(kind: "clock", name: "sysclk", provider: "\\_SB_.ADSS.ACLK", cells: [7]),
+  DeviceLink(kind: "clock", name: "clk48m", provider: "\\_SB_.ADSS.ACLK", cells: [8]),
+]
+
+@Test func aProvidersClocksAreTurnedOnThroughItBeforeTheResets() {
+  let audss = "sky1-audss-acpi-_SB_.ADSS.ACLK"
+  let steps = PowerOrder.steps(links: hdaLinks, services: [audss, audss, audss], clocks: [], powered: false)
+  #expect(steps == [.providerClock(service: audss, index: 7), .providerClock(service: audss, index: 8),
+                    .reset(service: audss, index: 14)])
+  #expect(PowerOrder.ups(steps, pulse: 20).map { $0.line } == ["clock 7 on", "clock 8 on", "reset 14 pulse 20"])
+  #expect(PowerOrder.cuts(steps).map { $0.line } == ["reset 14 assert", "clock 8 off", "clock 7 off"])
+  #expect(PowerOrder.ups(steps, pulse: nil)[0].target == .provider(audss))
+  // A provider's clock no driver serves isn't in the graph, and is named.
+  #expect(PowerOrder.unserved(links: hdaLinks, services: [audss, "", ""]) == ["sysclk", "clk48m"])
+}
+
+@Test func powerWritesComeLastAndAreNotUndone() throws {
+  let i = try DriverIndex(text: "driver sky1-audss\nclass clock\nmatch acpi CIXH6061\npower-up graph\n"
+                            + "power-write 0x07000034 0x20000000\npower-write 0x07001000 0x80000078\n", file: "t")
+  #expect(i.drivers[0].powerWrites.map { $0.address } == [0x0700_0034, 0x0700_1000])
+  let links = [DeviceLink(kind: "reset", name: "noc", provider: "\\_SB_.RST0", cells: [31]),
+               DeviceLink(kind: "clock", name: "audio_clk0", provider: "", cells: [76])]
+  let steps = PowerOrder.steps(links: links, services: ["sky1-reset-RST0", ""], clocks: [], powered: true,
+                               writes: i.drivers[0].powerWrites)
+  #expect(PowerOrder.ups(steps, pulse: 2).map { $0.line }
+    == ["clock 76 on", "on", "reset 31 pulse 2", "write 0x7000034 0x20000000", "write 0x7001000 0x80000078"])
+  #expect(PowerOrder.ups(steps, pulse: 2).last?.target == .memory)
+  #expect(PowerOrder.cuts(steps).map { $0.line } == ["reset 31 assert", "off", "clock 76 off"])
+  #expect(throws: (any Error).self) { _ = try DriverIndex(text: "driver x\nclass t\npower-write 0x7000033 1\n", file: "t") }
+}
+
 @Test func quiesceEndsEachDeviceThatIsOnAndCutsNothing() {
   let r = Recorder()
   var c = gpu(r)

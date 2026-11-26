@@ -3,7 +3,7 @@ summary Sys DMA: IOMMUs, bus transaction initiators and pinned memory
 names sys-dma DMA DMA.Pin DMA.Pin.rawValue DMA.Pin.init DMA.Pin.read DMA.Pin.write
 names DMA.Pin.execute DMA.Pin.compress DMA.Pin.contiguous DMA.Properties
 names DMA.Properties.addressBits DMA.Properties.coherent
-names DMA.Properties.windowBase DMA.Properties.windowSize
+names DMA.Properties.windowBase DMA.Properties.windowSize DMA.Properties.busOffset
 names DMA.Properties.init DMA.iommuSystemBase DMA.IOMMUType DMA.iommu
 names DMA.stubIOMMU DMA.bti DMA.setProperties DMA.contiguousVMO DMA.pin
 names DMA.unpin DMA.releaseQuarantine
@@ -30,8 +30,9 @@ enum DMA {
     var coherent: Bool
     var windowBase: UInt64
     var windowSize: UInt64
+    var busOffset: UInt64
     init(addressBits: UInt32 = 64, coherent: Bool = true,
-         windowBase: UInt64 = 0, windowSize: UInt64 = 0)
+         windowBase: UInt64 = 0, windowSize: UInt64 = 0, busOffset: UInt64 = 0)
   }
 
   enum IOMMUType: UInt32, Sendable {
