@@ -164,8 +164,9 @@ public enum BoardChecks {
 
   // MARK: Providers
 
-  /// Each link names a device that is there; the SCMI agent's clocks
-  /// (CIX's CLKT names none) go to the device that has shared memory; and
+  /// Each link names a device that is there; the SCMI agent's clocks,
+  /// power domains and performance domains (CIX's CLKT and DVFS name none)
+  /// go to the device that has shared memory; and
   /// no device is its own provider's provider, however far round.
   public static func providers(_ board: Board) -> [Finding] {
     var out: [Finding] = []
@@ -181,7 +182,7 @@ public enum BoardChecks {
         if l.provider.isEmpty, board.roots.contains(l.target) {
           continue  // a fixed clock: where the chain ends
         } else if l.provider.isEmpty {
-          if case .acpi = d.bus, l.kind == "clock" || l.kind == "power-domain" {
+          if case .acpi = d.bus, l.kind == "clock" || l.kind == "power-domain" || l.kind == "performance-domain" {
             if let agent { edges[i].append(agent) } else { out.append(Finding(.providers, paths[i], "link \(what): no SCMI agent to provide it")) }
           } else {
             out.append(Finding(.providers, paths[i], "link \(what) has no provider" + (l.target.isEmpty ? "" : " (it names \(l.target))")))
