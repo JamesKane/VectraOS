@@ -280,7 +280,7 @@ let ipc: [Target] = [
   .testTarget(name: "MaliCoreTests", dependencies: ["MaliCore", "Mali", "ValhallISA"], path: "graphics/mali/tests"),
   // The block class (D82, D106): a disk as Plan 9's sd(3) directory.
   .target(name: "Sd", dependencies: ["Node", "IPC", "Sys"], path: "drivers/block/lib", swiftSettings: tier0),
-  .testTarget(name: "BlockTests", dependencies: ["Sd", "FsServer", "ImageFormats", "Taisce", "Node", "IPC", "Sys"],
+  .testTarget(name: "BlockTests", dependencies: ["Sd", "FsServer", "Taisce", "Node", "IPC", "Sys"],
               path: "drivers/block/tests"),
   // An SD host controller's registers, commands, CSD and ADMA2 table
   // (bin/sdhci's lib; its controller code is the driver's alone).
@@ -775,7 +775,7 @@ let package = Package(
       .product(name: "SwiftSyntax", package: "swift-syntax"),
     ], path: "tools/man/lib"),
     .testTarget(name: "ManualTests", dependencies: ["Manual", "Guide"], path: "tools/man/tests"),
-    .executableTarget(name: "vx", dependencies: ["Bench", "BoardCheck", "CpuTerminal", "Dtc", "DeviceTreeBus", "DevMgr", "Fdt", "FirmwarePackages", "Guide", "Hardware", "HostSystem", "ImageFormats", "Manual", "Mutate", "Risk", "TDACPI", "UnsafeCount",
+    .executableTarget(name: "vx", dependencies: ["Bench", "BoardCheck", "CpuTerminal", "Dtc", "DeviceTreeBus", "DevMgr", "Fdt", "FirmwarePackages", "Guide", "Hardware", "HostSystem", "ImageFormats", "Manual", "Mutate", "Risk", "Sd", "TDACPI", "UnsafeCount",
                                                  "Taisce", "TaisceHost", "Themes", "TraceFormat", "TraceReader"], path: "tools/vx"),
   ] + ipc + text + compiler,
   cLanguageStandard: .gnu2x

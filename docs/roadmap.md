@@ -319,14 +319,17 @@ block it. Each item is tested in QEMU first (D76), then on the board.
 
 **Installing**
 
-1. **Partitions on the device.** sd(3)'s `ctl` takes `part` and
-   `delpart` and re-reads the table (its BUGS today). The GPT writer
-   that `vx disk` uses moves into the block library, so the device and
-   the host share it, with the protective MBR and the backup header. A
-   `disk` program lists a disk's partitions and its free space, deletes
-   and creates partitions, and sets their names and types. It installs
-   into free space, which a user may already have on a drive, and never
-   resizes another system's file system.
+1. **Partitions on the device** (D185; done 2026-11-28, in QEMU). The GPT reader and writer that
+   `vx disk` used moves into the block library, so the device and the
+   host share it: the protective MBR, the primary and backup headers and
+   entries, 512- or 4096-byte sectors, and an edit that keeps every
+   other entry's bytes. A `disk` program lists a disk's partitions and
+   its free space, deletes and creates partitions, and sets their names.
+   It writes the table through `data`, and sd(3)'s `ctl` takes `reread`
+   (refused while a partition is open); there is no `part` or `delpart`,
+   as the table on the disk is the one list. It installs into free
+   space, which a user may already have on a drive, and never moves or
+   resizes a partition, or touches another system's bytes.
 2. **FAT32, read and written** (D132), for the ESP. Its open questions
    are decided when the work starts: where the driver lives, long
    names, and a write's order against power loss.
