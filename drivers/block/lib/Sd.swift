@@ -5,7 +5,8 @@
 // requests:
 //
 //     ctl      inquiry, geometry, alignment, a `part NAME START END` line
-//              for each partition (data first); takes `flush`
+//              for each partition (data first); takes `flush`, and `reread`,
+//              which reads the table again (D185)
 //     data     the whole disk
 //     NAME     each GPT partition, by its name
 //
@@ -114,8 +115,13 @@ final class Waiter: @unchecked Sendable {
 
 public final class SdUnit: @unchecked Sendable {
   public let disk: Disk
-  public let partitions: [SdPartition]
+  /// The partitions served: `data`, then the table's. `reread` changes
+  /// them, on the dispatcher's thread.
+  public private(set) var partitions: [SdPartition]
   let dispatcher: IPCDispatcher
+  /// The sessions open on a partition of the table (not `data` or `ctl`):
+  /// a `reread` waits for none.
+  let opens = Atomic<Int>(0)
 
   /// The unit over `disk`, its partitions read from its GPT, served on
   /// `dispatcher`: one of its own, if a NodeTree mounts it, since a tree
@@ -136,7 +142,8 @@ public final class SdUnit: @unchecked Sendable {
   }
 
   func serve(_ channel: consuming Handle, at node: Int) throws(Status) {
-    try dispatcher.add(NodeIPC.NodeServer(channel: channel, impl: SdSession(unit: self, node: node, end: SdEnd())))
+    try dispatcher.add(NodeIPC.NodeServer(channel: channel,
+                                          impl: SdSession(unit: self, node: node, end: SdEnd(unit: self, node: node))))
   }
 
   /// ctl's text.
@@ -218,11 +225,27 @@ public final class SdUnit: @unchecked Sendable {
     }
   }
 
-  /// ctl's lines: `flush`.
+  /// ctl's lines: `flush`, `reread`.
   func command(_ text: String) throws(NodeIPC.NodeError) {
     let words = text.utf8.split(whereSeparator: { $0 == 0x20 || $0 == 0x0A || $0 == 0x09 })
-    guard words.count == 1, NodeIPC.same(String(decoding: words[0], as: UTF8.self), "flush") else { throw .invalid }
-    if let failure = wait({ done in disk.flush(done: done) }) { throw failure }
+    guard words.count == 1 else { throw .invalid }
+    let word = String(decoding: words[0], as: UTF8.self)
+    if NodeIPC.same(word, "flush") {
+      if let failure = wait({ done in disk.flush(done: done) }) { throw failure }
+    } else if NodeIPC.same(word, "reread") {
+      try reread()
+    } else {
+      throw .invalid
+    }
+  }
+
+  /// Reads the table again, and serves its partitions as it now has them.
+  /// A partition open keeps it: its place in the table might have moved
+  /// from under whoever has it. `data` and `ctl` may be open, as the
+  /// program that writes the table has them.
+  func reread() throws(NodeIPC.NodeError) {
+    guard opens.load(ordering: .acquiring) == 0 else { throw .denied }
+    partitions = [SdPartition(name: "data", start: 0, end: disk.sectors)] + GPT.partitions(disk)
   }
 
   /// A node's name and kind: 0 the directory, 1 ctl, then the partitions.
@@ -244,7 +267,19 @@ public final class SdUnit: @unchecked Sendable {
 /// Held only by a session's server: the ring goes with the channel.
 final class SdEnd: @unchecked Sendable {
   var ring: NodeRing?
-  deinit { ring?.close() }
+  let unit: SdUnit?
+
+  /// A session at `node`: one on a partition of the table is counted open
+  /// until its channel goes.
+  init(unit: SdUnit, node: Int) {
+    self.unit = node >= 3 ? unit : nil
+    self.unit?.opens.wrappingAdd(1, ordering: .acquiringAndReleasing)
+  }
+
+  deinit {
+    ring?.close()
+    unit?.opens.wrappingSubtract(1, ordering: .acquiringAndReleasing)
+  }
 }
 
 struct SdSession: NodeIPC.NodeHandler {
@@ -353,47 +388,27 @@ struct SdSession: NodeIPC.NodeHandler {
   func clone(_ channel: consuming Handle) { _ = try? unit.serve(channel, at: node) }
 }
 
+
 // MARK: GPT
 
-/// A disk's GUID partition table (UEFI 2.10 §5.3): the header at sector 1
-/// and its entries, each named by its UTF-16 name. A name sd can't hold,
-/// or none, is `partN` (its entry's number); a second of one name, and
-/// `data` and `ctl`, get the entry's number after them. A header or table
-/// whose CRC is wrong is no table.
-public enum GPT {
+extension GPT {
+  /// A disk's partitions, from its table (`Table`): each named by its
+  /// entry's name. A name sd can't hold, or none, is `partN` (its entry's
+  /// number); a second of one name, and `data` and `ctl`, get the entry's
+  /// number after them. A header or table whose CRC is wrong is no table.
   public static func partitions(_ disk: Disk) -> [SdPartition] {
-    let size = disk.sectorSize
-    guard disk.sectors > 2, var header = read(disk, sector: 1, count: 1),
-      header.count >= 92, Array(header[0..<8]) == Array("EFI PART".utf8)
-    else { return [] }
-    let headerSize = Int(le(header, 12, 4)), headerCRC = UInt32(le(header, 16, 4))
-    guard headerSize >= 92, headerSize <= header.count else { return [] }
-    header.replaceSubrange(16..<20, with: [0, 0, 0, 0])
-    guard crc32(header[0..<headerSize]) == headerCRC else { return [] }
-    let entriesAt = le(header, 72, 8), count = Int(le(header, 80, 4)), entrySize = Int(le(header, 84, 4))
-    guard entrySize >= 128, count > 0, count <= 1024, entriesAt > 1, entriesAt < disk.sectors else { return [] }
-    let sectors = (count * entrySize + size - 1) / size
-    guard let table = read(disk, sector: entriesAt, count: sectors),
-      crc32(table[0..<(count * entrySize)]) == UInt32(le(header, 88, 4))
+    guard disk.sectors > 2,
+      let table = Table.read(sectorSize: disk.sectorSize, sectors: disk.sectors, { read(disk, sector: $0, count: $1) })
     else { return [] }
     var out: [SdPartition] = []
-    for i in 0..<count {
-      let e = Array(table[(i * entrySize)..<(i * entrySize + 128)])
-      guard e[0..<16].contains(where: { $0 != 0 }) else { continue }  // unused
-      let first = le(e, 32, 8), last = le(e, 40, 8)
-      guard first <= last, last < disk.sectors else { continue }
-      var units: [UInt16] = []
-      for j in 0..<36 {
-        let u = UInt16(e[56 + 2 * j]) | UInt16(e[57 + 2 * j]) << 8
-        if u == 0 { break }
-        units.append(u)
-      }
-      var name = String(decoding: units, as: UTF16.self)
+    for e in table.used {
+      guard e.first <= e.last, e.last < disk.sectors else { continue }
+      var name = e.name
       let taken = NodeIPC.same(name, "data") || NodeIPC.same(name, "ctl")
         || out.contains { NodeIPC.same($0.name, name) }
-      if !NodeIPC.isValidName(name) || NodeIPC.same(name, "..") { name = "part\(i + 1)" }
-      else if taken { name += "\(i + 1)" }
-      out.append(SdPartition(name: name, start: first, end: last + 1))
+      if !NodeIPC.isValidName(name) || NodeIPC.same(name, "..") { name = "part\(e.index + 1)" }
+      else if taken { name += "\(e.index + 1)" }
+      out.append(SdPartition(name: name, start: e.first, end: e.last + 1))
     }
     return out
   }
@@ -406,22 +421,5 @@ public enum GPT {
       _ = w.wait()
     }
     return w.failure == nil ? bytes : nil
-  }
-
-  /// A little-endian number of `width` bytes at `at`.
-  static func le(_ b: [UInt8], _ at: Int, _ width: Int) -> UInt64 {
-    var v: UInt64 = 0
-    for i in (0..<width).reversed() { v = v << 8 | UInt64(b[at + i]) }
-    return v
-  }
-
-  /// CRC-32 (IEEE 802.3, reflected), as GPT's checksums are.
-  static func crc32(_ bytes: ArraySlice<UInt8>) -> UInt32 {
-    var crc: UInt32 = 0xFFFF_FFFF
-    for b in bytes {
-      crc ^= UInt32(b)
-      for _ in 0..<8 { crc = crc & 1 != 0 ? crc >> 1 ^ 0xEDB8_8320 : crc >> 1 }
-    }
-    return ~crc
   }
 }

@@ -1,0 +1,46 @@
+page disk-test 8
+summary check that disk makes, names and deletes a partition beside another system's, and sd serves it
+src drivers/block/disk/tests/native/Main.swift drivers/block/disk/tests/native/disk-test.manifest drivers/block/disk/lib/DiskTool.swift
+keys disk partition gpt sd virtio-blk test devmgr qemu free space reread create delete
+
+# SYNOPSIS
+
+```text
+userboot.next=bin/launcher launcher.until=disk-test
+```
+
+# DESCRIPTION
+
+disk-test is the last service of the disk image, `bootfs-disk-test.img`, which holds devmgr(8) with its drivers and the services its manifest mounts.
+The boot-disk test boots it in QEMU with its usual virtio-blk disk, 256 MiB, made by vx-disk(1) with a taisce partition.
+The launcher runs until disk-test ends and exits with its code (launcher(8)).
+
+It waits up to 60 seconds for devmgr to bind `/dev/sdF0`, then gives the disk another system's table: an EFI system partition of 16 MiB, a basic data partition of 64 MiB and a UFS partition of 16 MiB, with types and unique GUIDs that aren't ours, and 64 KiB of random bytes written at the start and the end of each; it tells `ctl` to `reread` and checks that sd(3) serves them.
+Then it runs disk(1), its own code and not a copy of it, on `/dev/sdF0`:
+
+: lists
+  three partitions and the free space after them.
+: `create taisce taisce rest`
+  Makes the partition in that free space, to the last sector the table allows.
+  The test checks the other partitions' three entries, as the table reads them and as bytes, their unique GUIDs included, and their bytes at the start and the end; that sd(3) serves `taisce` after the re-read, its size the free space's, and that 64 KiB written at its start and at its end are the disk's, where the table puts them, and leave the other partitions' bytes as they were.
+: `name taisce taisce2`
+  With `taisce` open: the table on the disk has the new name, disk says the re-read was refused because a partition is open, and sd(3) still serves `taisce`.
+  Once it is closed, `reread` is accepted (the test tries again until its 60 seconds, counted from its start, are used, as sd(3) learns of the close on its own thread) and sd(3) serves `taisce2`.
+: `delete taisce2`
+  Leaves the table, and its free space, as the test wrote them before disk's first change.
+: refusals
+  A size past the free space, a name in use, and a partition that isn't there.
+
+A line for each check is `disk-test: ok:` or `disk-test: FAILED:` and what it checks; its last line is `disk-test: passed` or `disk-test: <n> failed`.
+It exits 0 if every check passed.
+
+# FILES
+
+: `build/<arch>/esp-disk-test`
+  The ESP boot-disk boots: the loader, the kernel, the disk image and a command line that powers off when disk-test ends.
+: `build/<arch>/qemu-disk/disk.img`
+  The disk, made anew each run.
+
+# SEE ALSO
+
+disk(1), sd(3), virtio-blk(3), devmgr(8), launcher(8), vx-disk(1), sd-test(8)

@@ -9,7 +9,6 @@
 
 import Foundation
 import FsServer
-import ImageFormats
 import IPC
 import Node
 import Sd
@@ -129,8 +128,8 @@ func writeGPT(_ disk: RecordedDisk, _ parts: [(String, UInt64, UInt64)]) {
     put(&table, e + 40, p.2, 8)
     for (j, u) in p.0.utf16.enumerated() { put(&table, e + 56 + 2 * j, UInt64(u), 2) }
   }
-  put(&header, 88, UInt64(ImageFormats.GPT.crc32(table)), 4)
-  put(&header, 16, UInt64(ImageFormats.GPT.crc32(Array(header[0..<92]))), 4)
+  put(&header, 88, UInt64(GPT.crc32(table)), 4)
+  put(&header, 16, UInt64(GPT.crc32(Array(header[0..<92]))), 4)
   disk.storage.withLock { s in
     s.replaceSubrange(512..<1024, with: header)
     s.replaceSubrange(1024..<(1024 + table.count), with: table)
