@@ -9,6 +9,8 @@
 // and the mappings it may run. Given `info`, it serves /proc/cpu (D114):
 // how busy the CPUs are, sampled once a second while it is open.
 
+import CrashD
+import CrashLog
 import IPC
 import Node
 import Proc
@@ -160,11 +162,34 @@ final class Processes: @unchecked Sendable {
   func status(_ koid: UInt64) -> ProcStatus? {
     with(koid) { p -> ProcStatus? in
       guard let info = try? Process.info(p) else { return nil }
-      let state = info.exited ? "Moribund" : info.started ? "Running" : "New"
+      let state = info.exited ? "Moribund" : info.started ? (Self.broken(p) ? "Broken" : "Running") : "New"
       let cpu = (try? Process.runtime(p))?.cpuTime ?? 0
       let memory = (try? Process.stats(p)).map { ($0.privateBytes + $0.scaledShared) / 1024 } ?? 0
       return ProcStatus(name: (try? p.name()) ?? "", state: state, userMilliseconds: UInt64(max(0, cpu)) / 1_000_000,
                         realMilliseconds: 0, memoryKiB: memory)
+    }
+  }
+
+  /// Whether a thread of `p` is stopped in an exception: crashd holds a crashed process so (D191).
+  static func broken(_ p: borrowing Handle) -> Bool {
+    for tid in (try? Process.threads(p)) ?? [] {
+      if let t = try? p.child(tid), let s = try? Thread.state(t), s.rawValue == 0x0103 { return true }  // BLOCKED_EXCEPTION
+    }
+    return false
+  }
+
+  /// Each stopped thread's general registers (proc(4)'s `regs`), named for the architecture.
+  func registers(_ koid: UInt64) -> String? {
+    with(koid) { p -> String? in
+      var text = ""
+      for tid in (try? Process.threads(p)) ?? [] {
+        guard let t = try? p.child(tid), let s = try? Thread.state(t), s.rawValue == 0x0103 || s.rawValue == 2,
+          let words = try? Thread.registers(t)
+        else { continue }
+        text += "thread \(tid)\n"
+        for (n, v) in CrashFile.registers(words, arch: CrashFile.hostArch) { text += n + " " + CrashFile.hex(v) + "\n" }
+      }
+      return text.isEmpty ? nil : text
     }
   }
 
@@ -267,6 +292,7 @@ final class Ending: @unchecked Sendable {
       status: { processes.status($0) },
       kill: { processes.kill($0) },
       post: { (koid: UInt64, text: String) throws(Status) in try processes.post(koid, text) },
+      registers: { processes.registers($0) },
       trace: tracer.map { t in
         TraceHost(start: { (hz: UInt64, pages: Int, categories: UInt32) throws(Status) in try t.start(hz, pages, categories) },
                   stop: { t.stop() }, describe: { processes.describe($0) }, watch: { processes.watch($0) })

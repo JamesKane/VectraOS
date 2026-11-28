@@ -101,10 +101,19 @@ enum Power {
     }
 
     /// system_powerctl(power resource, cmd, const croi_system_powerctl_arg_t *).
-    static func call(_ a: InlineArray<6, UInt64>, _ table: borrowing HandleTable) throws(Status) -> Never {
+    static func call(_ a: InlineArray<6, UInt64>, _ table: borrowing HandleTable) throws(Status) {
         let started = Clock.now()
         try Resources.check(table, UInt32(truncatingIfNeeded: a[0]), system: UInt64(CROI_RSRC_SYSTEM_POWER_BASE))
         let command = UInt32(truncatingIfNeeded: a[1])
+        // The crash-log region (D191): the one pair of commands that return.
+        if command == UInt32(CROI_SYSTEM_POWERCTL_CLEAR_CRASHLOG) {
+            PanicRecord.clear()
+            return
+        }
+        if command == UInt32(CROI_SYSTEM_POWERCTL_TEST_PANIC) {
+            guard Syscalls.debuggingEnabled else { throw .notSupported }
+            panic("test panic (system_powerctl TEST_PANIC)")
+        }
         var argument = croi_system_powerctl_arg_t()
         if command == UInt32(CROI_SYSTEM_POWERCTL_WARMBOOT) {
             guard unsafe UserCopy.from(&argument, a[2], UInt64(MemoryLayout<croi_system_powerctl_arg_t>.size)) == 0 else {
@@ -158,7 +167,7 @@ enum Power {
             #else
             throw .notSupported
             #endif
-        case 1...9:
+        case 1...9, 11, 12:
             throw .notSupported
         default:
             throw .invalidArgs

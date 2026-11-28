@@ -49,13 +49,22 @@ import CHandoff
         }
     }
 
+    /// The lowest address of any RAM descriptor: where this machine's memory starts.
+    func lowestRam() -> UInt64 {
+        var lowest = UInt64.max
+        forEach { (type: UInt32, base: UInt64, size: UInt64) in
+            if Self.isRam(type), size > 0 { lowest = min(lowest, base) }
+        }
+        return lowest == UInt64.max ? 0 : lowest
+    }
+
     /// Whether memory of this firmware type is RAM (as opposed to MMIO or holes).
     static func isRam(_ type: UInt32) -> Bool {
         switch type {
         case EfiLoaderCode, EfiLoaderData, EfiBootServicesCode, EfiBootServicesData,
              EfiRuntimeServicesCode, EfiRuntimeServicesData, EfiConventionalMemory,
              EfiACPIReclaimMemory, EfiACPIMemoryNVS, EfiPersistentMemory,
-             CroiMemoryType.kernel, CroiMemoryType.handoff, CroiMemoryType.bootfs:
+             CroiMemoryType.kernel, CroiMemoryType.handoff, CroiMemoryType.bootfs, CroiMemoryType.crashlog:
             return true
         default:
             return false
@@ -77,6 +86,7 @@ import CHandoff
         case CroiMemoryType.kernel: return CROI_MEM_KERNEL
         case CroiMemoryType.handoff: return CROI_MEM_HANDOFF
         case CroiMemoryType.bootfs: return CROI_MEM_BOOTFS
+        case CroiMemoryType.crashlog: return CROI_MEM_CRASHLOG
         default: return CROI_MEM_RESERVED  // includes unaccepted memory
         }
     }

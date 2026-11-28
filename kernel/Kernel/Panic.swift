@@ -21,6 +21,7 @@ func panic(_ message: StaticString) -> Never {
         KernelLayout.describeImage(to: console)  // to symbolize what came before
         console.write("\n")
     }
+    PanicRecord.write(message)  // D191: the next boot finds it, after a reset too
     if BootOptions.has("croi.halt_on_panic=false") {
         panicConsole?.write("croi kernel: resetting (croi.halt_on_panic=false)\n")
         Power.resetAfterPanic()

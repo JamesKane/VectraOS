@@ -9,6 +9,8 @@ enum CroiMemoryType {
     static let handoff: EFI_MEMORY_TYPE = 0x8000_0002
     /// The boot filesystem image.
     static let bootfs: EFI_MEMORY_TYPE = 0x8000_0003
+    /// The crash-log region (D191): the last panic, kept across a reset.
+    static let crashlog: EFI_MEMORY_TYPE = 0x8000_0004
 }
 
 let pageSize: UInt64 = 0x1000
@@ -134,6 +136,13 @@ extension EFI_GUID {
         unsafe UnsafeMutableRawPointer(bitPattern: UInt(address))!
             .initializeMemory(as: UInt8.self, repeating: 0, count: Int(count * pageSize))
         return address
+    }
+
+    /// Takes the pages at `address` as `type` if firmware has them free, and
+    /// leaves their contents alone: a crash-log region holds what the last
+    /// boot wrote there.
+    func claimPages(at address: UInt64, count: UInt64, type: EFI_MEMORY_TYPE) -> Bool {
+        unsafe croi_efi_allocate_pages_at(bs, type, UInt(count), address) == EFI_SUCCESS
     }
 
     /// Allocates loader-private pool memory (not passed to the kernel).

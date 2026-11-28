@@ -61,6 +61,9 @@
 # through QEMU's bridge helper (/etc/qemu/bridge.conf must allow it): the
 # guest is a host on that network, its address from the network's DHCP
 # (D149: a node on the LAN beside the board); --forward is ignored then.
+# --reboot lets the guest reset itself and go on, as a machine does: its RAM
+# keeps what it held, which boot-crash needs to see a panic's record at the
+# next boot (test runs otherwise pass -no-reboot, which ends QEMU at a reset).
 # --timeout ends QEMU after <seconds> in test mode (90 by default; boot-cpu,
 # which copies a bootfs over the link to warm-boot, needs more).
 
@@ -81,6 +84,7 @@ acpi=on
 then=
 forwards=() relays=()
 bridge=
+noreboot=(-no-reboot)
 datadisk=
 nvmedisk=
 sddisk=
@@ -105,6 +109,7 @@ while [[ ${1:-} == --* ]]; do
     --sd) sddisk=${2:?--sd needs a file}; shift 2 ;;
     --emmc) emmcdisk=${2:?--emmc needs a file}; shift 2 ;;
     --usb) usb=1; shift ;;
+    --reboot) noreboot=(); shift ;;
     --timeout) limit=${2:?--timeout needs seconds}; shift 2 ;;
     *) echo "qemu.sh: unknown option $1" >&2; exit 2 ;;
   esac
@@ -262,7 +267,7 @@ if [[ -n $expect ]]; then
   # A guest power-off pauses QEMU instead of ending it, so the screen can
   # still be read once the line is seen.
   [[ -n $screendump ]] && monitor+=(-action shutdown=pause)
-  coproc vm { exec timeout "$limit" "${qemu[@]}" -display none -serial stdio "${second_serial[@]}" "${monitor[@]}" -no-reboot "$@" 2>&1; }
+  coproc vm { exec timeout "$limit" "${qemu[@]}" -display none -serial stdio "${second_serial[@]}" "${monitor[@]}" ${noreboot[@]+"${noreboot[@]}"} "$@" 2>&1; }
   pid=$vm_PID  # bash unsets vm_PID when the coproc ends
   # Its output, kept: bash unsets vm as well when it sees the coproc change
   # state, which a monitor command run meanwhile made it see on rv64.

@@ -68,6 +68,10 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   audio(4), mixes push streams into the leased device in
   boot-audio-service; hda(3) does both on QEMU's HD Audio. Next: the
   Sky1's HDA on the board.
+- **Crash records** (V6g item 12, D191, 2026-11-29): a crashed process is held
+  by crashd, recorded in `/data/crash` and announced as a notice; a kernel
+  panic leaves a checked record in a RAM region the loader reserves, which
+  the next boot prints and crashd publishes (crash(6), crashlog(6)).
 - **Paused:** V6b, the Orange Pi RV2 (the owner, 2026-11-20). Its
   kernel runs on the board's harts from our own devicetree (D154), V3's
   link and the native suite pass there, 8 of its budgets over their
@@ -387,6 +391,12 @@ block it. Each item is tested in QEMU first (D76), then on the board.
     with its first user (D138). V11's `webfs` is the first.
 12. **Crash records,** the design V11's debugger waits for: a held
     crashed process, and a kernel panic record that survives a reboot.
+    Done in QEMU (D191, 2026-11-29): crashd holds a crashed process (30 s,
+    or for a debugger), writes `/data/crash/N` with typed attributes and
+    posts a notice; the kernel's panic record is in a RAM region the
+    loader reserves and crashd publishes it at the next boot. boot-crash
+    passes on arm64. The Sky1's DRAM did not keep it across PSCI SYSTEM_RESET
+    (measured from FreeBSD after the reset); D191 proposes the fallback.
 13. **The developer loop** onto the installed board: build on the Mac,
     push to the volume, run from the desktop, hot reload.
 

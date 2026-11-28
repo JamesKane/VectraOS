@@ -1,0 +1,17 @@
+# crashd (crash(6), D191): crash records. It holds the exception channel of
+# the launcher's job (`jobs`: every service and what each starts), so a
+# thread that faults unhandled is stopped, recorded in /data/crash with
+# its registers, backtrace and objects, announced as a notice, and kept
+# held for proc(4) and a debugger. The previous boot's kernel panic comes
+# in the boot data (`bootdata`) and goes to the same directory; the
+# system resource lets it clear the crash-log region afterward.
+# Manifests mount its tree at /crash.
+service crashd
+program crashd
+export
+jobs
+bootdata
+resource system
+use notices optional
+mount /data fs/volume optional
+restart on-failure

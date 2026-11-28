@@ -58,6 +58,7 @@ add_subdirectory(lib/handoff)
 add_subdirectory(lib/fmt)
 add_subdirectory(lib/pagetables)
 add_subdirectory(lib/acpi)
+add_subdirectory(lib/crashlog)
 add_subdirectory(lib/fdt)
 add_subdirectory(lib/dtacpi)
 add_subdirectory(lib/bootentry)
@@ -390,6 +391,17 @@ if(_tier1_built)
             ${_swarm_unlock_port_${CROI_ARCH}} ${CROI_ARCH} ${CMAKE_BINARY_DIR}/esp-cpu-test
             ${CMAKE_BINARY_DIR}/qemu-swarm-unlock ${CROI_EDK2_DIR})
   set_tests_properties(boot-swarm-unlock PROPERTIES TIMEOUT 300)
+  # Crash records (D191): the cpu image on a disk, a program crashes, the kernel
+  # panics on purpose and the machine resets (croi.halt_on_panic=false); the
+  # records are read through a cpu session (services/crashd/tests/boot-crash.sh).
+  croi_esp(crash-test "userboot.next=bin/launcher croi.debug_syscalls=on croi.halt_on_panic=false" BOOTFS bootfs-cpu-test ALL)
+  set(_crash_port_amd64 27040)
+  set(_crash_port_arm64 27041)
+  set(_crash_port_rv64 27042)
+  add_test(NAME boot-crash
+    COMMAND ${CMAKE_SOURCE_DIR}/services/crashd/tests/boot-crash.sh ${VX} ${CROI_QEMU} ${_crash_port_${CROI_ARCH}}
+            ${CROI_ARCH} ${CMAKE_BINARY_DIR}/esp-crash-test ${CMAKE_BINARY_DIR}/qemu-crash ${CROI_EDK2_DIR})
+  set_tests_properties(boot-crash PROPERTIES TIMEOUT 300)
   # Hot reload (hotreload(2), D122): the tests' terminal reloads minimal's
   # frame in minimal-hot through vx reload (sdk/tests/hot/boot-reload.sh).
   set(_reload_port_amd64 27025)

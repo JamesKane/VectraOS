@@ -167,7 +167,13 @@ sdk/	all	-	boot-sdk,boot-venus,boot-kit,boot-rio,boot-rio-kvm,boot-vt,boot-track
 sdk/hot/	all	-	boot-reload	man
 sdk/examples/minimal/hot/	all	-	boot-reload	man
 sdk/tests/hot/	all	-	boot-reload	-
-services/proc/	all	ProcTests	boot-launch,boot-cpu,boot-deskbar,boot-settings	man
+services/proc/	all	ProcTests	boot-launch,boot-cpu,boot-deskbar,boot-settings,boot-crash	man
+services/crashd/	all	CrashDTests,CrashLogTests	boot-launch,boot-crash	man
+services/crashd/tests/	all	CrashDTests	boot-crash	-
+lib/crashlog/	all	CrashLogTests	boot-smoke,boot-crash	man
+lib/crashlog/tests/	-	CrashLogTests	-	-
+kernel/Kernel/PanicRecord.swift	all	CrashLogTests	boot-smoke,boot-launch,boot-crash	man
+kernel/Kernel/Panic.swift	all	CrashLogTests	boot-smoke,boot-launch,boot-crash	man
 services/console/	all	ConsoleTests	boot-launch,boot-cpu,boot-desktop,desktop-pixels	man
 services/plumber/	all	PlumberTests	boot-launch,boot-sdk,boot-kit,boot-rio,boot-rio-kvm,boot-vt,boot-tracker,boot-deskbar,boot-guide	man
 services/ndb/	all	NdbTests	boot-launch	man

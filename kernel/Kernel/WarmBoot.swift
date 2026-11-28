@@ -114,7 +114,7 @@ enum WarmBoot {
     static func isRam(_ type: UInt32) -> Bool {
         switch type {
         case CROI_MEM_FREE, CROI_MEM_ACPI_RECLAIM, CROI_MEM_ACPI_NVS, CROI_MEM_FIRMWARE_RUNTIME, CROI_MEM_PERSISTENT,
-             CROI_MEM_KERNEL, CROI_MEM_HANDOFF, CROI_MEM_BOOTFS:
+             CROI_MEM_KERNEL, CROI_MEM_HANDOFF, CROI_MEM_BOOTFS, CROI_MEM_CRASHLOG:
             return true
         default:
             return false

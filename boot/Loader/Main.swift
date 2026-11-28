@@ -48,6 +48,10 @@ nonisolated(unsafe) private var loaderCounter: UInt64 = 0
     let boot = unsafe BootServices(systemTable.pointee.BootServices)
     boot.disableWatchdog()
 
+    // The crash-log region (D191), before anything else is allocated so that
+    // the same place is free on every boot of this machine.
+    let (crashlog, crashlogSize) = unsafe claimCrashLog(boot)
+
     let unsupported = croi_arch_unsupported()
     guard unsupported == 0 else { throw .unsupported("CPU state left by firmware", unsupported) }
 
@@ -305,7 +309,9 @@ nonisolated(unsafe) private var loaderCounter: UInt64 = 0
         entropy_size: entropySize,
         loader_counter: loaderCounter,
         devicetree: devicetreeSize > 0 ? devicetreePhys : 0,
-        devicetree_size: UInt64(devicetreeSize))
+        devicetree_size: UInt64(devicetreeSize),
+        crashlog: crashlog,
+        crashlog_size: crashlogSize)
 
     // Everything the kernel reads early must be visible with the MMU off.
     for i in 0..<rangeCount {
@@ -394,4 +400,25 @@ private func mapping(
         start = end + 1
     }
     return false
+}
+
+/// Reserves the crash-log region: 128 KiB of RAM at a place derived from
+/// where this machine's memory starts, so the next boot finds the last
+/// panic where the kernel left it. Tries a few places in case firmware
+/// holds the first; (0, 0) if none is free. The pages keep their
+/// contents (the kernel checks them) and are typed for the kernel to
+/// leave alone.
+@unsafe private func claimCrashLog(_ boot: BootServices) -> (UInt64, UInt64) {
+    guard let map = try? MemoryMap(boot: boot) else { return (0, 0) }
+    let start = map.lowestRam()
+    let size: UInt64 = 128 << 10
+    for megabytes: UInt64 in [128, 64, 32, 16] {
+        for step: UInt64 in 0..<8 {
+            let address = start + (megabytes + 2 * step) << 20
+            if boot.claimPages(at: address, count: size / pageSize, type: CroiMemoryType.crashlog) {
+                return (address, size)
+            }
+        }
+    }
+    return (0, 0)
 }

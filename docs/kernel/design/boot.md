@@ -323,3 +323,42 @@ warm-boots into its own build's kernel (bootfs-warmboot.img holds it) and
 bootfs with `warmboot.second=1`; its second boot exits 0. boot-cpu
 warm-boots the node from a cpu session. Devices doing DMA are the
 caller's to stop (devmgr clears bus mastering, and resets the tree's).
+
+## The panic record (D191)
+
+A panic leaves a record the next boot reads (`Kernel/PanicRecord.swift`,
+format in `lib/crashlog`, crashlog(6)).
+
+- **The region.** Handoff v8 adds `crashlog` and `crashlog_size`. The loader
+  (`claimCrashLog`, the first thing after the watchdog is off) takes 128 KiB
+  with `AllocatePages(AllocateAddress)` at 128 MiB above the lowest RAM
+  descriptor's base, or the following 2 MiB steps (eight), then 64, 32 and 16
+  MiB; the type is `CroiMemoryType.crashlog` (0x80000004), which the final map
+  turns into `CROI_MEM_CRASHLOG`. It is identity-mapped (`isRam`), in the
+  kernel's physmap (`KernelPageTables.isRam`) and in a warm boot's tables, never
+  managed by the PMM, and on the PMM's deny list for user mappings. The loader
+  doesn't zero it. A warm boot copies the handoff, so the region and its record
+  go on.
+- **Writing.** `panic()` calls `PanicRecord.write` after the console report and
+  before halting or resetting. `arch_exception` first notes the frame
+  (`PanicRecord.note`), so the record has the registers and the program counter;
+  other panics have the frame-pointer walk from `panic`. The log tail is
+  `DebugLog.tail(lines:)`: it reads the ring with a reader of its own, no lock.
+  The writer stores the magic after the CRC, then `arch_cache_op` cleans the
+  region to RAM.
+- **Reading.** `PanicRecord.boot` runs between `WarmBoot.capture` and
+  `BootData.build` (so before the PMM and the heap): it parses the region, prints
+  a fresh record (message, registers, backtrace, the log's tail) with
+  `THE PREVIOUS BOOT PANICKED` as its first line, marks it shown, and
+  `BootData.build` copies it into a `CROI_ZBI_TYPE_CRASHLOG` item. A record
+  that is already `shown` and still there prints one line, and is copied
+  too, until `CLEAR_CRASHLOG` clears it: a crashd that couldn't publish it
+  last boot gets it again.
+- **Clearing.** `system_powerctl` `CLEAR_CRASHLOG` (11), under the power system
+  resource, zeroes the magic. `TEST_PANIC` (12) is `panic` on purpose, only with
+  `croi.debug_syscalls=on`.
+- **What survives.** QEMU keeps guest RAM across `system_reset` (tools/qemu.sh
+  `--reboot` leaves out `-no-reboot` for the test). The Orange Pi 6 Plus is
+  measured in the D191 note on the board.
+- Tests: CrashLogTests (host); `boot-crash` (a forced panic, the reset, the next
+  boot's console and `/data/crash`).
