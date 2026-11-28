@@ -6,7 +6,7 @@ src services/radharc/lib/Protocol.swift
 # SYNOPSIS
 
 ```text
-protocol todhchai.radharc.Window version 11
+protocol todhchai.radharc.Window version 12
 call setTitle(title: String)
 call addImage(
     id: UInt32,
@@ -57,11 +57,12 @@ event chosen(chosen: Bool)
 call takeChosen() throws(WindowError) -> Handle
 call showClock(area: Area, hours24: Bool) throws(WindowError)
 call drawnIn(generation: UInt64)
+call setPresentMode(mode: PresentMode)
 ```
 
 # DESCRIPTION
 
-Protocol `todhchai.radharc.Window`, version 11, of library `RadharcIPC`, its messages in the one wire format (wire(6)).
+Protocol `todhchai.radharc.Window`, version 12, of library `RadharcIPC`, its messages in the one wire format (wire(6)).
 
 | Method | Kind | Since | Ordinal |
 | `setTitle` | call | 1 | `0x12b80717e2059442` |
@@ -96,6 +97,7 @@ Protocol `todhchai.radharc.Window`, version 11, of library `RadharcIPC`, its mes
 | `takeChosen` | call | 7 | `0x69b6c6654c66f435` |
 | `showClock` | call | 8 | `0x3557e3c8e044b78d` |
 | `drawnIn` | call | 10 | `0x6955f9aefa470b2f` |
+| `setPresentMode` | call | 12 | `0x518b8608b9cf2430` |
 
 : `addImage`
   Image `id`: `width` by `height` 32-bit 0x00RRGGBB pixels in `vmo`,
@@ -202,6 +204,12 @@ Protocol `todhchai.radharc.Window`, version 11, of library `RadharcIPC`, its mes
   (the theme tree's): a window that says so is one that follows the
   theme, and a switch of theme is done once each such window shows a
   present drawn in it.
+: `setPresentMode`
+  FIFO (at first) or mailbox, from the next present on. Mailbox: at a
+  present and at each vblank, the queued presents before the newest
+  drawn one are replaced, never shown and with no `frame`, and their
+  images' release counters raised at once; a vblank shows the newest
+  drawn present. Up to 3 may be queued, the latency aside.
 
 @node layouts Message layouts
 
@@ -502,6 +510,15 @@ Request body, 8 bytes inline:
 
 Reply body: empty.
 
+## setPresentMode
+
+Request body, 8 bytes inline:
+
+| Offset | Size | Field | Type |
+| 0 | 1 | `mode` | PresentMode (UInt8) |
+
+Reply body: empty.
+
 @node types Types
 
 ## struct PixelTag
@@ -567,6 +584,16 @@ Moves (carries handles); aligned to 8, 40 bytes inline:
 | 4 | 4 | `input` | Handle (in the handle array) |
 | 8 | 4 | `doorbell` | Handle (in the handle array) |
 | 16 | 24 | `first` | Configure (inline) |
+
+## enum PresentMode
+
+How a window's presents reach the screen.
+
+UInt8; receivers reject other values.
+
+| Case | Value |
+| `fifo` | 0 |
+| `mailbox` | 1 |
 
 ## enum ChooseMode
 

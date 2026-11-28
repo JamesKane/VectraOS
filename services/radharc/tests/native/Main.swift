@@ -7,9 +7,10 @@
 // (qemu.sh's `qemu: sendkey` and `qemu: mouse_move`) and reads them from
 // the window's ring; asks the trusted prompt questions and answers them
 // with the same keys and clicks, and has factotum ask one for a pass
-// key; checks that the console moved into a window; and works
-// the theme tree: Platinum Indigo in force and mapped, Neon Tab loaded
-// through ctl, heard on events and drawn, a missing theme refused. The
+// key; checks that the console moved into a window; presents mailbox in a
+// second window, faster than the vblank (D184); and works the theme tree:
+// Platinum Indigo in force and mapped, Neon Tab loaded through ctl, heard
+// on events and drawn, a missing theme refused. The
 // boot's screendump is checked after it (vx check-pixels): the window's
 // layers where it placed them, on Platinum Indigo's desk.
 
@@ -72,6 +73,100 @@ func waitFor(_ ring: inout InputConsumer, _ doorbell: borrowing Handle, seconds:
     ring.endSleep()
   }
   return false
+}
+
+/// The numbers on Radharc's status line `word ...`.
+func statusNumbers(_ ns: Namespace, _ word: String) -> [Int] {
+  let line = Array((ns.readText("/svc/windows/status") ?? "").utf8).split(separator: 0x0A)
+    .first { $0.starts(with: Array((word + " ").utf8)) } ?? []
+  return line.split(separator: 0x20).dropFirst().filter { $0.allSatisfy { $0 >= 0x30 && $0 <= 0x39 } }
+    .map { $0.reduce(0) { $0 * 10 + Int($1) - 0x30 } }
+}
+
+/// An image of one colour for the mailbox window, with its counters.
+final class SolidImage {
+  let mapping: Mapping
+  let acquire: Handle
+  let release: Handle
+  init(mapping: consuming Mapping, acquire: consuming Handle, release: consuming Handle) {
+    self.mapping = mapping
+    self.acquire = acquire
+    self.release = release
+  }
+}
+
+/// Mailbox (D184): a window presenting faster than the vblank is never refused, and each present drawn replaces the one
+/// queued before it, whose image is free when the call returns; a present not yet drawn leaves the drawn one before it to
+/// be shown, and is shown once drawn. The window is closed after.
+func mailboxChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClient) {
+  let size = 64
+  guard let opened = try? compositor.open(title: "mailbox", width: UInt32(size), height: UInt32(size)) else {
+    check(false, "a mailbox window opens")
+    return
+  }
+  let first = opened.first
+  var window = RadharcIPC.WindowClient(channel: opened.takeWindow())
+  check((try? window.place(x: 400, y: 300)) != nil && (try? window.setPresentMode(.mailbox)) != nil,
+        "it places itself and presents mailbox")
+  // Three images: red, green and blue.
+  var made: [SolidImage] = []
+  for (k, colour) in [0x00C0_1010, 0x0010_C010, 0x0010_10C0].enumerated() {
+    guard let vmo = try? VMO.create(size: size * size * 4), let m = try? VMO.map(vmo, length: size * size * 4),
+      let acquire = try? Counter.create(), let release = try? Counter.create(), let a = try? acquire.duplicate(),
+      let r = try? release.duplicate(), let shared = try? vmo.duplicate()
+    else {
+      check(false, "the mailbox window's images")
+      return
+    }
+    let p = unsafe m.address.assumingMemoryBound(to: UInt32.self)
+    for i in 0..<(size * size) { unsafe p[i] = UInt32(colour) }
+    guard (try? window.addImage(id: UInt32(k + 1), vmo: shared, width: UInt32(size), height: UInt32(size),
+                                stride: UInt32(size), acquire: a, release: r)) != nil
+    else {
+      check(false, "the mailbox window takes its images")
+      return
+    }
+    made.append(SolidImage(mapping: m, acquire: acquire, release: release))
+  }
+  let images = made
+  let all = RadharcIPC.Area(x: 0, y: 0, width: Int32(size), height: Int32(size))
+  /// Present `number` of image `k` (0 to 2), drawn now or not.
+  func present(_ window: inout RadharcIPC.WindowClient, _ k: Int, _ number: Int64, drawn: Bool) -> Bool {
+    if drawn, let now = try? Counter.read(images[k].acquire), now < number { try? Counter.add(images[k].acquire, number - now) }
+    return (try? window.present(seq: first.seq, width: UInt32(size), height: UInt32(size),
+                                layers: [RadharcIPC.Layer(image: UInt32(k + 1), color: 0, area: all)], damage: [],
+                                acquire: number, number: number)) != nil
+  }
+  func released(_ k: Int) -> Int64 { (try? Counter.read(images[k].release)) ?? 0 }
+  func frame(_ window: inout RadharcIPC.WindowClient, _ number: Int64) -> Bool {
+    waitFor(&window, seconds: 10) { e in
+      if case .frame(let f) = e { return f.presented == number }
+      return false
+    }
+  }
+  check(present(&window, 0, 1, drawn: true) && frame(&window, 1), "red is shown")
+  // Green and blue in turn, as fast as the calls go: none refused, and the other one free at once, almost always (a
+  // vblank between two takes the first instead of its being replaced).
+  var refused = 0, freed = 0
+  for n in Int64(2)...31 {
+    let k = 1 + Int(n % 2)
+    if !present(&window, k, n, drawn: true) { refused += 1 }
+    if n > 2 && released(k == 1 ? 2 : 1) >= n - 1 { freed += 1 }
+  }
+  check(refused == 0, "no mailbox present is refused (noCredit)")
+  check(freed >= 20, "a replaced present's image is free when the next present returns")
+  check(frame(&window, 31) && pixel(ns, 420, 320, is: "1010c0"), "the last is shown")
+  check((statusNumbers(ns, "mailbox").first ?? 0) >= 1 && (statusNumbers(ns, "mailbox").dropFirst().first ?? 0) >= 20,
+        "status counts the mailbox window and the presents replaced")
+  // Green drawn and red not yet: green is shown, red waits; drawn, red is shown and green is free.
+  check(present(&window, 1, 32, drawn: true) && present(&window, 0, 33, drawn: false), "a drawn present and one not")
+  check(frame(&window, 32) && pixel(ns, 420, 320, is: "10c010"), "the drawn one is shown")
+  sleep(until: Clock.monotonic() + 100_000_000)
+  check(pixel(ns, 420, 320, is: "10c010") && released(0) < 33, "the one not drawn waits")
+  if let now = try? Counter.read(images[0].acquire), now < 33 { try? Counter.add(images[0].acquire, 33 - now) }
+  check(frame(&window, 33) && pixel(ns, 420, 320, is: "c01010") && released(1) >= 32, "drawn, it is shown")
+  _ = consume window
+  withExtendedLifetime(images) {}
 }
 
 @main struct DesktopTest {
@@ -402,6 +497,8 @@ func waitFor(_ ring: inout InputConsumer, _ doorbell: borrowing Handle, seconds:
     } else {
       check(false, "another window to focus")
     }
+
+    mailboxChecks(ns, &compositor)
 
     // The theme: Platinum Indigo in force, its resolved form mapped, the
     // desk in its colour; another loaded through ctl, heard on events and

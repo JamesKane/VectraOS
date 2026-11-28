@@ -11,7 +11,8 @@ import TDVulkan
 @testable import VulkanCoreDriver
 
 /// A window that models the compositor's side: one present may be queued, a vblank shows it (and frees the image it
-/// replaces), and a present made while one is queued waits for that vblank first (Radharc's credit).
+/// replaces), and a present made while one is queued waits for that vblank first (Radharc's credit); in mailbox, it
+/// replaces the queued one instead, whose image is free at once.
 final class FakeWindow: PresentWindow {
   var width: Int32
   var height: Int32
@@ -34,6 +35,9 @@ final class FakeWindow: PresentWindow {
   var refuse = false
   /// The compositor shows nothing (a window nobody can see: Radharc latches a hidden window's presents about once a second).
   var stall = false
+  var mailbox = false
+  /// It reads no image after its present returns (a compositor that gave it back at once).
+  var givesBack = false
 
   init(width: Int32, height: Int32) {
     self.width = width
@@ -78,11 +82,16 @@ final class FakeWindow: PresentWindow {
     log.append("remove \(image)")
   }
 
-  func isFree(_ image: UInt32) -> Bool { image != pending && image != shown }
+  func isFree(_ image: UInt32) -> Bool { givesBack || (image != pending && image != shown) }
+
+  func setMailbox(_ on: Bool) {
+    mailbox = on
+    log.append(on ? "mailbox" : "fifo")
+  }
 
   func present(_ image: UInt32, drawnAt: UInt64?) -> PresentOutcome {
     if let drawnAt { drawnAts.append(drawnAt) }
-    if pending != nil {
+    if mailbox, let p = pending { log.append("replaced \(p)") } else if pending != nil {
       creditWaits += 1
       vblank()
     }
@@ -226,7 +235,7 @@ extension VulkanCoreDriverTests {
     var caps = VkSurfaceCapabilitiesKHR()
     #expect(p.vk.fn("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR.self)(p.vk.physical, p.surface, &caps) == VK_SUCCESS)
     #expect(caps.currentExtent.width == 640 && caps.currentExtent.height == 480)
-    #expect(caps.minImageCount == 2 && caps.maxImageCount == 3)
+    #expect(caps.minImageCount == 2 && caps.maxImageCount == 4)
     #expect(caps.supportedCompositeAlpha == VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR.rawValue | VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR.rawValue)
     #expect(caps.supportedUsageFlags & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT.rawValue != 0)
     var n: UInt32 = 0
@@ -236,10 +245,11 @@ extension VulkanCoreDriverTests {
     #expect(formats.map { $0.format } == [VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_B8G8R8A8_SRGB])
     var modes = 0 as UInt32
     #expect(p.vk.fn("vkGetPhysicalDeviceSurfacePresentModesKHR", PFN_vkGetPhysicalDeviceSurfacePresentModesKHR.self)(p.vk.physical, p.surface, &modes, nil) == VK_SUCCESS)
-    var mode = VK_PRESENT_MODE_IMMEDIATE_KHR
-    modes = 1
+    #expect(modes == 2)
+    var mode = [VkPresentModeKHR](repeating: VK_PRESENT_MODE_IMMEDIATE_KHR, count: 2)
     _ = p.vk.fn("vkGetPhysicalDeviceSurfacePresentModesKHR", PFN_vkGetPhysicalDeviceSurfacePresentModesKHR.self)(p.vk.physical, p.surface, &modes, &mode)
-    #expect(modes == 1 && mode == VK_PRESENT_MODE_FIFO_KHR)
+    // Radharc's two; it composes at its vblank, so there is no IMMEDIATE.
+    #expect(modes == 2 && mode == [VK_PRESENT_MODE_FIFO_KHR, VK_PRESENT_MODE_MAILBOX_KHR])
     var supported: VkBool32 = 0
     _ = p.vk.fn("vkGetPhysicalDeviceSurfaceSupportKHR", PFN_vkGetPhysicalDeviceSurfaceSupportKHR.self)(p.vk.physical, 0, p.surface, &supported)
     #expect(supported == 1)
@@ -324,7 +334,7 @@ extension VulkanCoreDriverTests {
   @Test func whatTheSwapchainCantDoIsRefused() throws {
     let p = Presenter()
     #expect(p.swapchain(format: VK_FORMAT_R8G8B8A8_UNORM).0 == VK_ERROR_FORMAT_NOT_SUPPORTED)
-    #expect(p.swapchain(mode: VK_PRESENT_MODE_MAILBOX_KHR).0 == VK_ERROR_FEATURE_NOT_PRESENT)
+    #expect(p.swapchain(mode: VK_PRESENT_MODE_FIFO_RELAXED_KHR).0 == VK_ERROR_FEATURE_NOT_PRESENT)
     #expect(p.swapchain(mode: VK_PRESENT_MODE_IMMEDIATE_KHR).0 == VK_ERROR_FEATURE_NOT_PRESENT)
     #expect(p.swapchain(extent: (100, 100)).0 == VK_ERROR_INITIALIZATION_FAILED)
     p.window.refuse = true
@@ -406,6 +416,58 @@ extension VulkanCoreDriverTests {
     // Every present but the first waited for the one before it to be shown, and no present was lost or doubled.
     #expect(p.window.log.filter { $0.hasPrefix("present") }.count == 12)
     #expect(p.window.creditWaits == 11)
+    p.destroy(s)
+  }
+
+  @Test func mailboxNeverWaitsForAFrameAndKeepsOnePresentNotYetDrawn() throws {
+    // A device whose timeline is the windows' acquire counter, and whose work isn't done until the CPU waits for it.
+    let gpu = FakeGPU()
+    gpu.givesTimeline = true
+    gpu.autoComplete = false
+    let p = Presenter(gpu: gpu)
+    let (r, s) = p.swapchain(count: 3, mode: VK_PRESENT_MODE_MAILBOX_KHR)
+    // Four images, whatever was asked: one on the screen, one drawn and one not at the compositor, one free.
+    #expect(r == VK_SUCCESS && p.images(s).count == 4 && p.window.mailbox && p.window.log.contains("mailbox"))
+    for _ in 0..<12 {
+      // An image is always free: acquire never waits.
+      let (ra, i) = p.acquire(s, timeout: 0)
+      #expect(ra == VK_SUCCESS)
+      let draw = p.vk.semaphore()
+      #expect(p.vk.submit([], signal: [draw]) == VK_SUCCESS)
+      #expect(p.present(s, i, wait: [draw]) == VK_SUCCESS)
+    }
+    // No present waited for a frame; each but the first replaced the one before it.
+    #expect(p.window.creditWaits == 0)
+    #expect(p.window.log.filter { $0.hasPrefix("replaced") }.count == 11)
+    // Each present but the first waited on the CPU for the one before it to be drawn, and only that.
+    #expect(gpu.waited == Array(p.window.drawnAts.dropLast()))
+    p.destroy(s)
+    // FIFO again on another swapchain.
+    let (_, f) = p.swapchain(count: 3)
+    #expect(!p.window.mailbox && p.images(f).count == 3)
+    p.destroy(f)
+  }
+
+  @Test func anImageGivenBackBeforeTheGPUIsDoneSignalsItsAcquireLater() throws {
+    let gpu = FakeGPU()
+    gpu.givesTimeline = true
+    gpu.autoComplete = false
+    let p = Presenter(gpu: gpu)
+    p.window.givesBack = true
+    let (_, s) = p.swapchain(count: 2)
+    let a = p.acquire(s), b = p.acquire(s)
+    #expect(a.0 == VK_SUCCESS && b.0 == VK_SUCCESS)
+    let draw = p.vk.semaphore()
+    #expect(p.vk.submit([], signal: [draw]) == VK_SUCCESS)
+    #expect(p.present(s, a.1, wait: [draw]) == VK_SUCCESS)
+    let value = p.window.drawnAts.last!
+    // Given back while the GPU is still on its present: the acquire's fence waits for that work.
+    let fence = p.vk.fence()
+    let (r, i) = p.acquire(s, fence: fence)
+    #expect(r == VK_SUCCESS && i == a.1)
+    #expect(p.vk.fn("vkGetFenceStatus", PFN_vkGetFenceStatus.self)(p.vk.device, fence) == VK_NOT_READY)
+    gpu.finish(value)
+    #expect(p.vk.fn("vkGetFenceStatus", PFN_vkGetFenceStatus.self)(p.vk.device, fence) == VK_SUCCESS)
     p.destroy(s)
   }
 
@@ -579,7 +641,7 @@ extension VulkanCoreDriverTests {
     #expect(p.vk.fn("vkGetPhysicalDeviceSurfaceCapabilitiesKHR", PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR.self)(p.vk.physical, p.surface, &caps) == VK_SUCCESS)
     // The special value: the swapchain's extent is the surface's size.
     #expect(caps.currentExtent.width == UInt32.max && caps.currentExtent.height == UInt32.max)
-    #expect(caps.minImageCount == 2 && caps.maxImageCount == 3)
+    #expect(caps.minImageCount == 2 && caps.maxImageCount == 4)
     var n: UInt32 = 0
     #expect(p.vk.fn("vkGetPhysicalDeviceSurfacePresentModesKHR", PFN_vkGetPhysicalDeviceSurfacePresentModesKHR.self)(p.vk.physical, p.surface, &n, nil) == VK_SUCCESS)
     var modes = [VkPresentModeKHR](repeating: VK_PRESENT_MODE_FIFO_RELAXED_KHR, count: Int(n))

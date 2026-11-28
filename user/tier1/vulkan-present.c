@@ -556,7 +556,7 @@ int main(void) {
          caps.minImageCount, caps.maxImageCount);
   check(caps.currentExtent.width == window_width && caps.currentExtent.height == window_height,
         "the surface's extent is the window's size");
-  check(caps.minImageCount >= 2 && caps.maxImageCount <= 3, "two to three images");
+  check(caps.minImageCount >= 2 && caps.maxImageCount <= 4, "two to four images");
   uint32_t format_count = 0;
   vk.vkGetPhysicalDeviceSurfaceFormatsKHR(physical, surface, &format_count, NULL);
   VkSurfaceFormatKHR formats[8];
@@ -573,7 +573,8 @@ int main(void) {
   VkPresentModeKHR modes[4];
   if (mode_count > 4) mode_count = 4;
   vk.vkGetPhysicalDeviceSurfacePresentModesKHR(physical, surface, &mode_count, modes);
-  check(mode_count == 1 && modes[0] == VK_PRESENT_MODE_FIFO_KHR, "FIFO is the surface's present mode");
+  check(mode_count == 2 && modes[0] == VK_PRESENT_MODE_FIFO_KHR && modes[1] == VK_PRESENT_MODE_MAILBOX_KHR,
+        "FIFO and MAILBOX are the surface's present modes");
 
   // The device, with the swapchain.
   uint32_t device_extension_count = 0;

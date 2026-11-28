@@ -28,7 +28,7 @@ Its window systems are compiled in, not loaded as plugins.
 The manifest must say `use windows`.
 `--fullscreen` asks for the screen and makes the swapchain at the size the window then has.
 Closing the window or pressing Escape ends the run.
-Radharc presents FIFO and nothing else, so a run that asks for mailbox (vkmark's default) gets FIFO, and its frames are paced by the display's vblank.
+Radharc presents FIFO and mailbox: a run presents mailbox unless `-p` says otherwise, so a scene's frames are as fast as the GPU and the CPU make them and Radharc shows the newest at each vblank; with `-p fifo` they are paced by Radharc's vblank.
 `--winsys headless` is vkmark's own, over `VK_EXT_headless_surface`: a swapchain of images of the size `-s` gives, drawn and shown nowhere, which needs no compositor; each image is acquired again once the GPU is past the frame last presented from it, so a scene's frames are as fast as the GPU and the CPU make them.
 With neither, it takes ours where the namespace has `/svc/windows`, and headless otherwise.
 
@@ -65,8 +65,8 @@ A failure is vkmark's message, `Error:` and what failed, and the exit code 1: fo
 
 # BUGS
 
-There is no MAILBOX or IMMEDIATE in a window: Radharc's protocol takes one present at a time, so a windowed run measures at most the display's rate.
+There is no IMMEDIATE in a window: Radharc composes at its vblank, so `-p immediate` fails there.
 On a headless surface a finite acquire timeout is not kept: an acquire always returns at once, with a fence and semaphore that the GPU signals.
 A window doesn't follow a resize: vkmark makes its swapchain once.
-In a window there, every scene runs at 12 to 15 frames a second, well below the display's 60.
+In a window a frame costs a present call to Radharc and a wait for the GPU to finish the frame before, which headless doesn't: on the Orange Pi 6 Plus the window keeps about two thirds of the headless score.
 There are no signals, so nothing but the end of its benchmarks, Escape or closing the window stops a run (`--run-forever` runs until then).

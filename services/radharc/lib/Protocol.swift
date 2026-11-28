@@ -63,6 +63,10 @@
 // its next present is drawn in (`drawnIn`), so Radharc can time a theme's
 // switch over every window that follows it.
 //
+// Present modes (D184): a window presents FIFO, each present shown in
+// order at a vblank of its own, or mailbox, where a present drawn replaces
+// those queued before it, whose images are free at once (Presents.swift).
+//
 // Not here yet: the other gated services (capture, inject, observe) and
 // secure surfaces; buffer collections and direct scanout, with the
 // display class.
@@ -70,7 +74,7 @@
 import IPC
 import Node
 
-@IPCLibrary(id: "todhchai.radharc", version: 11)
+@IPCLibrary(id: "todhchai.radharc", version: 12)
 public enum RadharcIPC {
   public enum WindowError: Int32, IPCErrorCode, Sendable {
     case invalid = 1
@@ -82,6 +86,16 @@ public enum RadharcIPC {
     case transfer
     /// An image tagged with primaries other than BT.709's.
     case primaries
+  }
+
+  /// How a window's presents reach the screen.
+  public enum PresentMode: UInt8, Sendable {
+    /// Each present shown, in order, one a vblank; a window queues its
+    /// latency of them.
+    case fifo = 0
+    /// The newest drawn present shown at each vblank: it replaces those
+    /// queued before it, never shown, their images free at once.
+    case mailbox = 1
   }
 
   /// What a window asks the file chooser for.
@@ -455,6 +469,12 @@ public enum RadharcIPC {
     /// theme, and a switch of theme is done once each such window shows a
     /// present drawn in it.
     @since(10) func drawnIn(generation: UInt64)
+    /// FIFO (at first) or mailbox, from the next present on. Mailbox: at a
+    /// present and at each vblank, the queued presents before the newest
+    /// drawn one are replaced, never shown and with no `frame`, and their
+    /// images' release counters raised at once; a vblank shows the newest
+    /// drawn present. Up to 3 may be queued, the latency aside.
+    @since(12) func setPresentMode(_ mode: PresentMode)
   }
 
   /// Tracker's registration of the file chooser with Radharc

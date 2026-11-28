@@ -19,8 +19,11 @@ FreeBSD:
   The swapchain is the layer's `VK_EXT_headless_surface` one: nothing is
   shown, and a frame waits only for the GPU's work three frames back.
 - `esp-board-vkmark-window`: Radharc on the display, and `vkmark -s 800x600`
-  in a window of it. Radharc presents FIFO only, so this run is paced by the
-  display (60 Hz at 1080p60) and measures at most that rate per scene.
+  in a window of it, presented mailbox, vkmark's default (D184): a frame
+  never waits for the display, and Radharc shows the newest drawn at each
+  vblank. With `arg -p` and `arg fifo` added to
+  `ports/vkmark/vkmark-window.manifest`, the run is FIFO, paced by the
+  display (60 Hz at 1080p60), and measures at most that rate per scene.
 
 The serial console carries each scene's line, `[scene] options: FPS: N
 FrameTime: T ms`, and the end's `vkmark Score: N`.
@@ -78,6 +81,49 @@ vkmark score: **13**. Every scene runs, at 12 to 15 frames a second whatever
 its GPU work (the same scenes run at 600 to 16000 frames a second headless):
 the window's presents are paced at about one in four or five of the
 display's vblanks, not at each one. The cause is below.
+
+## In a window, mailbox, 2026-11-28 (D184)
+
+Radharc presents mailbox as well as FIFO (D184): a drawn present replaces the
+one queued before it, whose image is free when the call returns, and a
+vblank shows the newest drawn. vkmark asks for mailbox by default and now
+gets it. `esp-board-vkmark-window`, the default list, 800x600 on the
+1920x1080 display, against FIFO's run of the same build (`-p fifo`):
+
+| Scene | Mailbox, first | Mailbox | FIFO |
+|---|---:|---:|---:|
+| vertex device-local=true | 2139 | 6717 | 56 |
+| vertex device-local=false | 4290 | 6570 | 60 |
+| texture anisotropy=0 | 2957 | 7406 | 60 |
+| texture anisotropy=16 | 4052 | 7245 | 57 |
+| shading gouraud | 2631 | 5337 | 60 |
+| shading blinn-phong-inf | 2282 | 5206 | 57 |
+| shading phong | 2410 | 4100 | 60 |
+| shading cel | 1295 | 4094 | 57 |
+| effect2d edge | 4570 | 6908 | 60 |
+| effect2d blur | 1503 | 6093 | 57 |
+| desktop | 3237 | 4322 | 60 |
+| cube | 1758 | 6872 | 57 |
+| clear | 5589 | 7802 | 59 |
+| **Score** | **2977** | **6051** | **58** |
+
+Headless, the same build: 9312 (main's 9283).
+
+- **The first run, 2977.** Lines the Vulkan layer and Radharc printed every
+  2 s (dropped since) showed the layer's CPU wait for the GPU at 4 to 160 us
+  a present, its acquire 1 to 2 us, and its present call to Radharc taking
+  from 50 us up to 1.7 ms, rising through a scene and falling back. Radharc's
+  latch held its lock 2 to 16 ms a frame, rising by about 13 us a frame,
+  while the GPU's own frame stayed at 0.5 to 0.9 ms: the latch waited, under
+  the lock, for linlon's `present`, which returns at the display's latch, and
+  Radharc's own 60.0 Hz vblank drifts against the display's 59.9 Hz (Known
+  problems). Every window present waited for that lock.
+- **Fixed:** the latch now gives the display its target after dropping the
+  lock (D184, "As built"). 6051, 2.0 times; FIFO unchanged at 58.
+- **Against headless** the window keeps 65% (6051 against 9312): each frame
+  is a present call to Radharc and a CPU wait for the frame before, where
+  headless does neither; phong and cel keep 77% and 72%, desktop 74%, clear
+  48%.
 
 ## The windowed rate: Radharc's frame took 62 ms (fixed, 2026-11-28)
 
@@ -256,8 +302,9 @@ gl.md's last 4861, 4755, 3690 and 3763.
   groups, endpoints, or the firmware's.
 - **Radharc's vblank is its own.** 60.0 Hz against the display's 59.9 Hz,
   so a window at the display's rate loses a frame now and then (57 to 60 in
-  vkmark's scenes); linlon's `present` returns at the display's latch,
-  which Radharc doesn't follow.
+  vkmark's FIFO scenes); linlon's `present` returns at the display's latch,
+  which Radharc doesn't follow. Its wait no longer holds Radharc's lock, so
+  a window's present doesn't wait for it (D184).
 - **One whole-board hang at phong's start**, 2026-11-28, on the first run of
   the fixed build (the shading scenes alone). The console stopped at
   `[shading] shading=phong:`, with no mali message, and the watchdog reset the
@@ -344,32 +391,33 @@ Linux 7.0.0-41-cix with panthor, Mesa 26.0.8-1ubuntu0.3's panvk (the
 Mali-G720 MC10; panvk warns it is not conformant), GNOME on Wayland,
 vkmark 2025.01 unpatched at the port's pin (2bf2ca7f), 800x600, nothing
 else on the GPU. VectraOS's columns are main's (headless at d555ee9a,
-windowed at 4fef477e).
+windowed at 4fef477e; in Radharc, mailbox, D184's branch).
 
 | Scene | Ubuntu panvk headless | FreeBSD panvk headless | VectraOS headless | Ubuntu panvk in GNOME | FreeBSD panvk in sway | VectraOS in Radharc |
 |---|---:|---:|---:|---:|---:|---:|
-| vertex device-local=true | 968 | 1191 | 11398 | 1019 | 1145 | 59 |
-| vertex device-local=false | 1041 | 1137 | 10919 | 834 | 1167 | 57 |
-| texture anisotropy=0 | 5940 | 4103 | 10281 | 3873 | 5655 | 60 |
-| texture anisotropy=16 | 5833 | 4083 | 9983 | 3962 | 5784 | 57 |
-| shading gouraud | 584 | 688 | 7481 | 590 | 615 | 60 |
-| shading blinn-phong-inf | 216 | 334 | 7235 | 228 | 357 | 57 |
-| shading phong | 191 | 279 | 5240 | 225 | 259 | 60 |
-| shading cel | 550 | 819 | 5606 | 501 | 758 | 57 |
-| effect2d edge | 1280 | 1351 | 11970 | 1221 | 790 | 60 |
-| effect2d blur | 1209 | 1272 | 6384 | 252 | 1259 | 57 |
-| desktop | 6607 | 4245 | 5847 | 3993 | 5585 | 60 |
-| cube | 8145 | 4815 | 12058 | 5470 | 5478 | 59 |
-| clear | 5127 | 5242 | 16280 | 4987 | 4155 | 57 |
-| **Score** | **2899** | **2273** | **9283** | **2088** | **2539** | **58** |
+| vertex device-local=true | 968 | 1191 | 11398 | 1019 | 1145 | 6717 |
+| vertex device-local=false | 1041 | 1137 | 10919 | 834 | 1167 | 6570 |
+| texture anisotropy=0 | 5940 | 4103 | 10281 | 3873 | 5655 | 7406 |
+| texture anisotropy=16 | 5833 | 4083 | 9983 | 3962 | 5784 | 7245 |
+| shading gouraud | 584 | 688 | 7481 | 590 | 615 | 5337 |
+| shading blinn-phong-inf | 216 | 334 | 7235 | 228 | 357 | 5206 |
+| shading phong | 191 | 279 | 5240 | 225 | 259 | 4100 |
+| shading cel | 550 | 819 | 5606 | 501 | 758 | 4094 |
+| effect2d edge | 1280 | 1351 | 11970 | 1221 | 790 | 6908 |
+| effect2d blur | 1209 | 1272 | 6384 | 252 | 1259 | 6093 |
+| desktop | 6607 | 4245 | 5847 | 3993 | 5585 | 4322 |
+| cube | 8145 | 4815 | 12058 | 5470 | 5478 | 6872 |
+| clear | 5127 | 5242 | 16280 | 4987 | 4155 | 7802 |
+| **Score** | **2899** | **2273** | **9283** | **2088** | **2539** | **6051** |
 
 - **Headless:** VectraOS scores 3.2 times Ubuntu's panvk, and is ahead in
   every scene but desktop (5847 against 6607, 88%).
-- **In a window the two aren't alike:** GNOME presents mailbox, so a frame
-  never waits for the display, while Radharc presents FIFO only and is held
-  to the display's 60 Hz (radharc(4)). The windowed columns compare how
-  each composites, not the GPU; a like-for-like windowed comparison waits
-  for Radharc to present mailbox, or for GNOME to be run FIFO.
+- **In a window, like for like:** all three present mailbox (GNOME and
+  sway by vkmark's default, Radharc since D184). VectraOS scores 6051 in
+  Radharc, 2.9 times GNOME's 2088 and 2.4 times sway's 2539, and is ahead
+  in every scene but desktop against sway; its closest are desktop (4322 against sway's 5585 and
+  GNOME's 3993: behind sway, 77%) and texture anisotropy=16 (7245 against sway's 5784). FIFO, at
+  the display's 60 Hz, scores 58.
 - `ports/vkmark/reference.sh` makes the run again on the board's Ubuntu
   (firmware entry Boot0004, booted once by BootNext from FreeBSD).
 

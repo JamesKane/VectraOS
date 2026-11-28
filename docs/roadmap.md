@@ -45,14 +45,17 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   (`gl.glmark2.*`, V6f's), printed by glmark2 and checked by the board's
   run of `esp-board-glmark2`.
   vkmark 2025.01, a tier 1 port, runs every scene on the board headless
-  (score 9283 at 800x600) and in a Radharc window (score 58 at the
-  display's 60 Hz, from 13: Radharc's scanout direct never attached, and
-  each frame re-uploaded the windows' chrome;
-  docs/boards/orangepi-6-plus/vk.md); its reference, panvk on the board's
-  Ubuntu with GNOME (D177), scores 2899 headless (VectraOS 3.2 times it,
-  with the same frames: frame 100 of every scene matches lavapipe's and
-  panvk's, and panvk's GPU takes up to twenty times as long for them)
-  and 2088 windowed, presented mailbox where Radharc presents FIFO. The texture scenes'
+  (score 9283 at 800x600) and in a Radharc window: 6051 presented mailbox
+  (D184, 2026-11-28: Radharc and the Vulkan layer present mailbox as well
+  as FIFO, and the display's present no longer holds Radharc's lock), 58
+  FIFO at the display's 60 Hz (from 13: Radharc's scanout direct never
+  attached, and each frame re-uploaded the windows' chrome;
+  docs/boards/orangepi-6-plus/vk.md); its references, panvk on the board's
+  Ubuntu with GNOME (D177) and on its FreeBSD with sway, score 2899 and
+  2273 headless (VectraOS 3.2 and 4.1 times them, with the same frames:
+  frame 100 of every scene matches lavapipe's and panvk's, and panvk's GPU
+  takes up to twenty times as long for them) and 2088 and 2539 in a
+  window, mailbox as Radharc's (VectraOS 2.9 and 2.4 times them). The texture scenes'
   GPU hang is fixed (no empty tile read), and phong (598 to 5240 FPS: an
   inlined callee's variables were left in memory). Open: a copy before a
   pass takes 17 ms beside another GPU context. Next:

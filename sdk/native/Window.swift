@@ -159,6 +159,7 @@ final class NativeWindow {
   var frameSeq: UInt64 = 0
   /// What it asked of Radharc, replayed to a restarted compositor.
   var fullscreen = false
+  var mailbox = false
   var placedAt: (x: Int32, y: Int32)?
   var desktop = false
   var panel = false
@@ -421,6 +422,7 @@ final class WindowSystem {
       guard b.add(to: &client) else { return false }
     }
     if w.fullscreen { try? client.setFullscreen(true) }
+    if w.mailbox { try? client.setPresentMode(.mailbox) }
     if w.desktop { try? client.setRole(.desktop) }
     if w.panel { try? client.setPanel(true) }
     if !w.app.isEmpty { try? client.setApp(w.app) }
@@ -914,11 +916,28 @@ extension Loop {
     return b.free
   }
 
-  /// Whether `presentImage` would be taken now: Radharc has a credit for the window (its last present has been shown), or
-  /// the compositor is away.
+  /// Whether `presentImage` would be taken now: Radharc has a credit for the window (its last present has been shown), the
+  /// window presents mailbox, or the compositor is away.
   public func canPresent(_ id: WindowID) -> Bool {
     guard let system = windows, let w = system.window(id) else { return true }
-    return !w.connected || !w.inFlight
+    return !w.connected || !w.inFlight || w.mailbox
+  }
+
+  /// How a window's presents reach the screen (radharc(4)).
+  public enum PresentMode: Sendable {
+    /// Each shown in order, one a vblank: a present waits for the last one's frame (the default).
+    case fifo
+    /// The newest drawn shown at each vblank: a present drawn replaces those not yet shown, whose images are free
+    /// again when it returns, and needs no frame first.
+    case mailbox
+  }
+
+  /// Sets how window `id`'s presents reach the screen, from its next present on.
+  public mutating func setPresentMode(_ id: WindowID, _ mode: PresentMode) {
+    guard let system = windows, let w = system.window(id) else { return }
+    w.mailbox = mode == .mailbox
+    if w.connected { try? w.client.setPresentMode(w.mailbox ? .mailbox : .fifo) }
+    system.drainEvents(w, loop: &self)
   }
 
   /// Shows image `image` (drawn for `configSeq`) at the next vblank at which it is drawn: now, for an image with the SDK's

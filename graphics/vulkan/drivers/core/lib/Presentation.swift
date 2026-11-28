@@ -7,8 +7,12 @@
 //  - A swapchain is a ring of the core's present images (`GPUDevice.makePresentImage`): ordinary images the application
 //    renders into, whose pages are given to the window as its images. Presenting one is the GPU's copy for the window (where
 //    the device can't share the image's own pages), the wait for the GPU, and a present of that image of the window's.
-//  - FIFO is the one present mode: the window's protocol has no way to replace a present Radharc has queued (MAILBOX), and
-//    pacing is Radharc's: a present waits for the credit the last one's frame gives back.
+//  - A window's present modes are FIFO and MAILBOX (D184), Radharc's two. FIFO's pacing is Radharc's: a present waits for
+//    the credit the last one's frame gives back. MAILBOX never waits for a frame: Radharc's present replaces the window's
+//    queued one once it is drawn, and a vblank shows the newest drawn. A MAILBOX swapchain has at least four images and
+//    keeps one present not yet drawn at Radharc at most, so one image is always free: before it presents, the CPU waits
+//    for the GPU to finish the swapchain's last present (a frame behind), which then replaces the one before it.
+//    IMMEDIATE is not offered: Radharc composes at its vblank, and nothing reaches the screen between two.
 //  - A window that changed size makes the swapchain out of date (`VK_ERROR_OUT_OF_DATE_KHR`); the application makes another
 //    with `oldSwapchain`. A size is never stretched.
 //  - A headless surface (VK_EXT_headless_surface) has no window: its swapchain is a ring of plain images of any size, shown
@@ -57,9 +61,11 @@ public protocol PresentWindow: AnyObject {
   /// Whether the compositor reads the image no more.
   func isFree(_ image: UInt32) -> Bool
   /// Shows the image at the next vblank at which it is drawn: drawn by the GPU already, or (an image given `acquire`) once
-  /// the device's timeline reaches `drawnAt`. Waits for the window's credit first (the last present's frame). An image of
-  /// another size than the window's is `outOfDate`.
+  /// the device's timeline reaches `drawnAt`. FIFO waits for the window's credit first (the last present's frame); mailbox
+  /// doesn't. An image of another size than the window's is `outOfDate`.
   func present(_ image: UInt32, drawnAt: UInt64?) -> PresentOutcome
+  /// Mailbox (true) or FIFO, from the next present on: Radharc's present mode for the window.
+  func setMailbox(_ on: Bool)
   /// The events that arrived and were not taken, oldest first.
   func takeEvents() -> [WindowEvent]
   /// Puts events back at the front (a poll that took fewer than there were, or only counted them).
@@ -115,6 +121,9 @@ final class SwapchainObject: CoreObject {
   var retired = false
   /// How many presents it has had.
   var presents: UInt64 = 0
+  /// MAILBOX on a window: a present waits for the GPU to finish the last one (`lastDrawn`), never for a frame.
+  var mailbox = false
+  var lastDrawn: UInt64 = 0
 
   init(device: DeviceObject, surface: SurfaceObject, width: Int32, height: Int32, format: PixelFormat) {
     self.device = device
@@ -293,7 +302,7 @@ func swapchainUsages(_ gpu: any GPUDevice) -> UInt32 {
   return u
 }
 
-let maxSwapchainImages = 3
+let maxSwapchainImages = 4
 
 /// The surface's formats: the four-byte blue-first ones the window reads, where the device draws into them.
 func surfaceFormats(_ gpu: any GPUDevice) -> [VkSurfaceFormatKHR] {
@@ -337,11 +346,12 @@ func core_vkGetPhysicalDeviceSurfacePresentModesKHR(_ physicalDevice: VkPhysical
   return n < modes.count ? VK_INCOMPLETE : VK_SUCCESS
 }
 
-/// A window's one present mode is FIFO, paced by Radharc. A headless surface shows nothing, so nothing waits for a display:
-/// FIFO, MAILBOX and IMMEDIATE are the same there, and a present only marks the image free once the GPU is done with it.
+/// A window's present modes are Radharc's, FIFO and MAILBOX; it composes at its vblank, so there is no IMMEDIATE. A headless
+/// surface shows nothing, so nothing waits for a display: FIFO, MAILBOX and IMMEDIATE are the same there, and a present only
+/// marks the image free once the GPU is done with it.
 func presentModes(_ s: SurfaceObject) -> [VkPresentModeKHR] {
   if s.window == nil { return [VK_PRESENT_MODE_FIFO_KHR, VK_PRESENT_MODE_MAILBOX_KHR, VK_PRESENT_MODE_IMMEDIATE_KHR] }
-  return [VK_PRESENT_MODE_FIFO_KHR]
+  return [VK_PRESENT_MODE_FIFO_KHR, VK_PRESENT_MODE_MAILBOX_KHR]
 }
 
 // MARK: Swapchains
@@ -368,7 +378,7 @@ func core_vkCreateSwapchainKHR(_ device: VkDevice?, _ pCreateInfo: UnsafePointer
     alpha == VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR || alpha == VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR,
     transform == VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR || transform.rawValue == 0, flags == 0
   else {
-    say("unsupported: a swapchain's layers, present mode (a window's is FIFO only), composite alpha, transform or flags")
+    say("unsupported: a swapchain's layers, present mode (a window's are FIFO and MAILBOX), composite alpha, transform or flags")
     return VK_ERROR_FEATURE_NOT_PRESENT
   }
   guard usageBits & ~swapchainUsages(d.gpu) == 0, let appUsage = imageUsage(usageBits, format: format, d.gpu) else {
@@ -387,13 +397,16 @@ func core_vkCreateSwapchainKHR(_ device: VkDevice?, _ pCreateInfo: UnsafePointer
       return VK_ERROR_INITIALIZATION_FAILED
     }
   }
-  let count = Int(min(max(minCount, 2), UInt32(maxSwapchainImages)))
+  // A window's MAILBOX swapchain has four: one on the screen, one drawn and one not yet at Radharc, and one free.
+  let mailbox = surface.window != nil && mode == VK_PRESENT_MODE_MAILBOX_KHR
+  let count = mailbox ? maxSwapchainImages : Int(min(max(minCount, 2), UInt32(maxSwapchainImages)))
   let premultiplied = alpha == VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR
   let usage = appUsage | .renderTarget | .copySource | (d.gpu.limits.features.sampledImages ? .sampled : ImageUsage(rawValue: 0))
 
   // The old swapchain stops presenting; its images stay with the window until it is destroyed.
   if let old = unsafe Handle.get(oldSwapchain, SwapchainObject.self) { old.retired = true }
   let swapchain = SwapchainObject(device: d, surface: surface, width: width, height: height, format: format)
+  swapchain.mailbox = mailbox
   for _ in 0..<count {
     guard let window = surface.window else {
       // Headless: an ordinary image of the core's, shown nowhere.
@@ -429,6 +442,7 @@ func core_vkCreateSwapchainKHR(_ device: VkDevice?, _ pCreateInfo: UnsafePointer
     let handle = unsafe Handle.make(ImageObject(image: frame.image, device: d))
     swapchain.images.append(unsafe SwapImage(handle: handle, image: frame.image, frame: frame, window: number, timeline: timeline != nil))
   }
+  surface.window?.setMailbox(mailbox)
   surface.current = swapchain
   unsafe out.pointee = Handle.make(swapchain)
   return VK_SUCCESS
@@ -457,7 +471,9 @@ func core_vkGetSwapchainImagesKHR(_ device: VkDevice?, _ swapchain: VkSwapchainK
   return n < s.images.count ? VK_INCOMPLETE : VK_SUCCESS
 }
 
-/// The next image the application may draw: one it doesn't hold that the compositor reads no more. A timeout of 0 only looks.
+/// The next image the application may draw: one it doesn't hold that the compositor reads no more. Its semaphore and fence
+/// are signalled when the timeline reaches the work its last present waited for: at once for one shown and taken off the
+/// screen, maybe later for one a MAILBOX present replaced. A timeout of 0 only looks.
 func acquireNext(_ s: SwapchainObject, timeout: UInt64, semaphore: VkSemaphore?, fence: VkFence?, index: UnsafeMutablePointer<UInt32>?) -> VkResult {
   if s.retired { return VK_ERROR_OUT_OF_DATE_KHR }
   if !s.matchesWindow() {
@@ -469,11 +485,12 @@ func acquireNext(_ s: SwapchainObject, timeout: UInt64, semaphore: VkSemaphore?,
   while true {
     if let i = s.images.indices.first(where: { !s.images[$0].acquired && window.isFree(s.images[$0].window) }) {
       s.images[i].acquired = true
-      // Nothing of the GPU's is outstanding on a free image (a present waited for its copy): signalled already.
-      if let sem = unsafe Handle.get(semaphore, SemaphoreObject.self) { sem.value = 0 }
+      let drawn = s.images[i].drawn
+      let done = drawn == 0 || s.device.gpu.completed >= drawn
+      if let sem = unsafe Handle.get(semaphore, SemaphoreObject.self) { sem.value = done ? 0 : drawn }
       if let f = unsafe Handle.get(fence, FenceObject.self) {
-        f.signaled = true
-        f.value = 0
+        f.signaled = done
+        f.value = done ? 0 : drawn
       }
       unsafe index?.pointee = UInt32(i)
       return VK_SUCCESS
@@ -556,9 +573,13 @@ func presentImage(_ q: QueueObject, _ s: SwapchainObject, index: Int, wait: UInt
       drawn = signal
     }
     if !timeline && drawn > 0 { try d.gpu.wait(drawn) }
+    // MAILBOX: the last present drawn before this one reaches Radharc, so it replaces the one before it at once.
+    if s.mailbox && s.lastDrawn > 0 { try d.gpu.wait(s.lastDrawn) }
   } catch { return vkResult(error) }
   d.retire()
   s.images[index].acquired = false
+  s.images[index].drawn = drawn
+  s.lastDrawn = drawn
   let outcome = window.present(s.images[index].window, drawnAt: timeline ? drawn : nil)
   // An image the window did not take is free at once: the GPU must be done with it first.
   if outcome != .shown, timeline, drawn > 0 { try? d.gpu.wait(drawn) }
