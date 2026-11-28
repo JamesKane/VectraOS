@@ -25,6 +25,7 @@ its data into bootfs's `lib/vkmark`. vkmark(8) is its page.
 | 0001 | Models read without assimp: a small loader for 3DS, PLY and OBJ, giving what assimp's steps gave `Model::to_mesh` (vkmark's `tests/model_test.cpp` passes unchanged) |
 | 0002 | One program over a loader that exports `vkGetInstanceProcAddr`: window systems compiled in (`VKMARK_STATIC_WINDOW_SYSTEMS`), `vulkan.hpp`'s dynamic dispatcher, `--list-devices` without `VK_KHR_display`, no signal handlers, and `format_map_gen.h` committed |
 | 0003 | A window system for VectraOS: a window of Radharc's through `VK_VECTRA_window_surface` (the layer's `vulkan_vectra.h`) and a swapchain; Escape or closing the window ends the run; mailbox becomes FIFO |
+| 0004 | A frame dump and GPU times, off by default: with `VKMARK_DUMP_FRAME=N` each scene animates on a fixed clock and its frame N is read back and printed (downsampled, as `vkd` lines a serial console carries) or written as a PPM; with `VKMARK_GPU_TIME=K:E` sampled frames are timed alone with timestamp queries (vkmark(8)). It applies to upstream with 0001 alone, for the same frames from Mesa on Linux (docs/boards/orangepi-6-plus/vk.md, "Correctness of the frames") |
 
 To change a patch: commit in `.cache/ports/vkmark` (amend, or reset to
 `vectraos-base` and re-apply), then write the series again with
