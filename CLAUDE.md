@@ -149,6 +149,10 @@ board until every device on it is driven, the GPU, the video codec and
 the NPU included (the owner, 2026-11-20; the roadmap's V6f). Its
 drivers are written from chinese-wall's functional specs
 (`../chinese-wall/specs`), never from the source those were read from.
+Beside it, V6g (the owner, 2026-11-28): VectraOS installed on the
+board from a USB stick, beside what is on the NVMe, with its own boot
+entry, applications from the desktop on the GPU, and TLS 1.3 brought
+ahead of V10, ready for the native applications (the roadmap's V6g).
 V6b, the Orange Pi RV2, is paused: where it stands and what is open
 are in its notebook's "Handoff, 2026-11-02"
 (`docs/boards/orangepi-rv2/README.md`).

@@ -5,7 +5,7 @@ under `vx ci` and every budget it introduces has a running check
 (principle 13). This file looks ahead: a finished milestone keeps a brief
 here, and its history, step by step, is in git and `docs/decisions/`.
 
-## Where things stand (2026-11-26)
+## Where things stand (2026-11-28)
 
 - **V0 to V7 are done**: the kernel, the userland, the bring-up link,
   Taisce, the desktop, the Orange Pi 6 Plus and the swarm. amd64 and arm64
@@ -71,7 +71,11 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   limits (the ring's two accepted), its microSD is /data, and power(8)
   keeps its thermal zones and steps its CPUs (D160-D162). The RV2
   notebook's "Handoff, 2026-11-02" is where to pick it up.
-- **Next:** V6b's rest, then the amd64 board (V6c), which waits (the owner),
+- **Next, beside V6f:** V6g, VectraOS installed on the board (the
+  owner, 2026-11-28): from a USB stick onto the NVMe beside what is
+  there, with its own boot entry, applications from the desktop on the
+  GPU, and TLS 1.3 ahead of V10, ready for the native applications.
+- **Then:** V6b's rest, then the amd64 board (V6c), which waits (the owner),
   then the devicetree boards (V6d, V6e: D154, D155); then compute (V8). Below, after the briefs: what the finished
   milestones left open, then the milestones ahead.
 - **Backlog (proposed):** eight items from a review of the Rust
@@ -294,12 +298,97 @@ checked on the board through the cpu image and a warm boot.
    decode, H.264 and HEVC encode.
 8. **NPU:** the Zhouyi X2 (`CIXH4000`, `CIXH4010`) as a backend of V8's
    `/dev/accel`, whose protocol and CPU executor come forward for it.
-9. **USB:** mass storage (V6c's item 1 needs it too) and devices beyond
-   HID boot devices.
+9. **USB:** devices beyond HID boot devices. Mass storage moved to
+   V6g's item 5.
 
 **Exit:** each device on the board is experimental in
 `docs/hardware/support.tsv` with its test, or moved out by the owner;
 the native suite and V3's exit commands pass on the board.
+
+## V6g. VectraOS installed on the Orange Pi 6 Plus (arm64; the owner, 2026-11-28)
+
+A subset of the work ahead, taken out of order so that the board runs
+VectraOS as an installed system. It installs from a USB stick onto the
+NVMe beside what is there, boots from its own boot entry, runs
+applications from the desktop on the GPU, and is ready for the native
+applications (V11). It runs beside V6f, whose remaining devices don't
+block it. Each item is tested in QEMU first (D76), then on the board.
+
+**Installing**
+
+1. **Partitions on the device.** sd(3)'s `ctl` takes `part` and
+   `delpart` and re-reads the table (its BUGS today). The GPT writer
+   that `vx disk` uses moves into the block library, so the device and
+   the host share it, with the protective MBR and the backup header. A
+   `disk` program lists a disk's partitions and its free space, deletes
+   and creates partitions, and sets their names and types. It installs
+   into free space, which a user may already have on a drive, and never
+   resizes another system's file system.
+2. **FAT32, read and written** (D132), for the ESP. Its open questions
+   are decided when the work starts: where the driver lives, long
+   names, and a write's order against power loss.
+3. **The installer image** (`esp-board-install`): a FAT32 stick that the
+   firmware boots by its removable path (`\EFI\BOOT\BOOTAA64.EFI`).
+   The files it installs are in its bootfs, which the loader loads
+   through UEFI, so installing needs no USB mass storage. The installer
+   picks a disk with free space, or an existing ESP, makes the
+   `taisce` partition there, and writes the loader, kernel, bootfs and
+   cmdline into the ESP's `\EFI\vectra` and `\croi`. Before item 3,
+   check once that the board's firmware boots a stick.
+4. **A boot entry.** The kernel calls no firmware after
+   ExitBootServices (the kernel rules), so the loader adds the entry.
+   When a request file is on its ESP, it writes its own `Boot####` and
+   puts it in BootOrder, before ExitBootServices, then removes the
+   request. The installer writes the request. Other systems' entries
+   are kept.
+5. **USB mass storage:** bulk-only transport and SCSI under xhci(3),
+   into the block class (from V6f's item 9; V6c's item 1 needs it
+   too). It reads the stick after boot, for logs and payloads larger
+   than a bootfs.
+6. **The test:** boot-install in QEMU installs from a `usb-storage`
+   stick onto an emulated NVMe disk that already has another system's
+   partitions and free space, then boots the disk alone. On the board,
+   one install goes into free space on the 990 PRO, beside FreeBSD,
+   which stays the board's home for board runs.
+
+**Applications on the GPU**
+
+7. **Mailbox presents** in Radharc windows (D184; under way
+   2026-11-28).
+8. **Programs from the volume.** An installed app is on Taisce, not in
+   bootfs: the launcher starts a program from the volume, its manifest
+   there too, and Deskbar lists it. `start` takes arguments (launcher(8)
+   BUGS). A pushed program is no longer lost at a reboot.
+9. **Two GPU applications at once:** the 17 ms copy before a pass beside
+   another GPU context, then UIGPU (D121 part 8), so Kit applications
+   draw on the GPU (`theme.compose.4k`, 6-7 ms against 1.5).
+10. **What daily use needs:** Restart and Shut down in Deskbar, key
+    repeat and the keymap (radharc(4) BUGS).
+
+**Ready for the native applications**
+
+11. **TLS 1.3**, moved ahead of V10 (the owner, 2026-11-28): a
+    first-party client, with the ciphers D89's library lacks (AES-GCM,
+    P-256 and RSA signatures) checked against libsec as D89's are, each
+    with its first user (D138). V11's `webfs` is the first.
+12. **Crash records,** the design V11's debugger waits for: a held
+    crashed process, and a kernel panic record that survives a reboot.
+13. **The developer loop** onto the installed board: build on the Mac,
+    push to the volume, run from the desktop, hot reload.
+
+System updates and rollback come later (the owner, 2026-11-28): their
+row stays in "Designs waiting for a trigger".
+
+**Exit:**
+- On a board with free space on its NVMe, the stick installs VectraOS
+  beside the other system. With the stick removed and the board power
+  cycled, the board boots VectraOS's desktop from its own entry, with
+  `/data` on Taisce, and the other system still boots from its entry.
+- glmark2, vkmark and a Kit application start from Deskbar, installed
+  on the volume, and two GPU applications run at once at the display's
+  rate, judged by budgets.
+- TLS 1.3 reaches a reference server on the host.
+- boot-install passes in QEMU.
 
 ## V6b. Orange Pi RV2 (rv64)
 
@@ -469,11 +558,7 @@ executor's decoding ops in V8's `.vxm` format.
 2. The CPU runner and local models, as `.vxm` from `vxc`.
 3. The GPU and NPU runners, and placement.
 4. Evolution and automation (and the time trigger, `docs/ghost.md` §13).
-5. Frontier providers, with a first-party TLS 1.3 client.
-
-**Designs to write when V10 starts** (placeholder): the ciphers TLS 1.3
-needs that D89's library lacks (AES-GCM, P-256 and RSA signatures),
-checked against libsec as D89's are.
+5. Frontier providers, over V6g's TLS 1.3 client.
 
 **Exit:**
 - On the Orange Pi 6 Plus, a planted driver failure yields a cited
