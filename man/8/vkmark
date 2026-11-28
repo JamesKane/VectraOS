@@ -39,6 +39,13 @@ The models are read by a loader of the port's own (patch 0001), not assimp: the 
 assimp is a large library for many formats, and a port of it would be far bigger than what the scenes read.
 ports/vkmark/README.md says which releases are fetched, and why each dependency is carried the way it is.
 
+Two probes, off unless their environment variables are set (the manifest's `env`), check a driver's frames and time them on the GPU (patch 0004).
+With `VKMARK_DUMP_FRAME=N`, every scene animates on a fixed clock, `VKMARK_DUMP_STEP_US` a frame (16667 by default) in place of the time, so that two systems draw the same frame N; that frame is read back from the presented image and the scene ends there, so its frames a second mean nothing.
+The frame is printed on standard output averaged over boxes of `VKMARK_DUMP_SCALE` pixels a side (4 by default; 0 prints nothing) as `vkd` lines: `vkd B` with the scene, the sizes, the format and an FNV-1a hash of the whole frame's RGB bytes, then each row as `vkd R` lines (PackBits runs of RGB pixels in base64, at most 180 characters a line, each with a CRC-16), then `vkd E`.
+A pause of `VKMARK_DUMP_PACE_US` (25000 by default) follows each line, so that a serial console at 115200 baud keeps up with them.
+With `VKMARK_DUMP_DIR`, the frame is also written there in full as a PPM.
+With `VKMARK_GPU_TIME=K:E`, K frames of each scene, every E-th, are each timed alone with two timestamp queries, the queue idle before and after it, and a `vkg` line gives their median, least and most in microseconds and the time of an empty pair; the waits slow the scene a little.
+
 On the Orange Pi 6 Plus it is an app of the desktop image, started by the launcher (`echo start vkmark >/svc/launcher/ctl`) once Radharc is up.
 Two images run it on the board until it ends, then reboot, both built on request: `esp-board-vkmark`, the board image's drivers with no desktop, runs it headless at 800 by 600 (`vkmark-offscreen.manifest`); `esp-board-vkmark-window` adds Radharc on the display and runs it in a window of 800 by 600 (`vkmark-window.manifest`).
 docs/boards/orangepi-6-plus/vk.md has what they measured.

@@ -372,3 +372,106 @@ windowed at 4fef477e).
   for Radharc to present mailbox, or for GNOME to be run FIFO.
 - `ports/vkmark/reference.sh` makes the run again on the board's Ubuntu
   (firmware entry Boot0004, booted once by BootNext from FreeBSD).
+
+## Correctness of the frames
+
+Headless, nothing is shown and vkmark checks nothing it draws, so a driver
+that dropped draws or tiles would look fast. Checked 2026-11-28: frame 100 of
+every scene on VectraOS against the same frame from Mesa's lavapipe (the
+CPU, conformant) and panvk on the board's Ubuntu, and each frame's GPU time.
+VectraOS draws the same frames as both, and its GPU does each one in 0.1 to
+0.3 ms; panvk's GPU takes 0.2 to 3.7 ms for the same frames. **The headless
+lead is real work.**
+
+**How.** Patch 0004 of the port (vkmark(8)): with `VKMARK_DUMP_FRAME=100`
+each scene animates on a fixed clock of 16667 µs a frame, not the time, so
+every system draws the same frame 100; that frame is read back from the
+presented image and the scene ends. On VectraOS it goes out on the serial
+console, averaged over 4x4 boxes (200x150), as PackBits and base64 lines
+with a CRC each, and an FNV-1a hash of the whole 800x600 frame; on Linux it
+is also written in full as a PPM. The references are vkmark at the port's pin
+with patches 0001 (the same model loader, so the same meshes) and 0004 only,
+built on the board's Ubuntu 26.04 (Mesa 26.0.8: panvk, and lavapipe on LLVM
+21.1.8). All runs: `--winsys headless -s 800x600 --pixel-format
+B8G8R8A8_SRGB`, VectraOS from `esp-board-vkmark` with the dump's `env` added
+to its manifest. The comparison takes per pixel the largest difference of its
+three channels (0 to 255) on the 200x150 frames; a check of the encoding
+(panvk's console frames against its PPMs averaged the same way) found no
+difference.
+
+| Scene | VectraOS = panvk, whole frame | vs panvk: max, PSNR (dB) | vs lavapipe: max, pixels > 8, PSNR (dB) |
+|---|:---:|---:|---:|
+| vertex device-local=true | identical | 0, — | 1, 0, 70.6 |
+| vertex device-local=false | identical | 0, — | 1, 0, 70.6 |
+| texture anisotropy=0 | no | 1, 92.9 | 1, 0, 60.3 |
+| texture anisotropy=16 | no | 8, 63.3 | 7, 0, 57.6 |
+| shading gouraud | no (identical at 200x150) | 0, — | 1, 0, 71.9 |
+| shading blinn-phong-inf | no (identical at 200x150) | 0, — | 1, 0, 70.8 |
+| shading phong | no (identical at 200x150) | 0, — | 1, 0, 70.9 |
+| shading cel | identical | 0, — | 10, 1, 76.7 |
+| effect2d edge | identical | 0, — | 1, 0, 73.5 |
+| effect2d blur | identical | 0, — | 1, 0, 70.9 |
+| desktop | identical | 0, — | 2, 0, 61.3 |
+| cube | no (identical at 200x150) | 0, — | 1, 0, 67.0 |
+| clear | identical (lavapipe's too) | 0, — | 0, 0, — |
+
+- Every scene matches both within rounding: no pixel of any frame is more
+  than 10 from lavapipe's. panvk and lavapipe differ from each other by as
+  much (full resolution: at most 1 in seven scenes, 39 on 573 pixels in
+  texture anisotropy=16, 160 on 2 pixels of cel's outline).
+- The two texture scenes differ most, by filtering (anisotropy 16 most),
+  as panvk's do from lavapipe's.
+- The images, the diffs and the logs are kept outside the tree (the
+  session's scratch `vkmark-frames/`): `sheet-final.png` has the three
+  side by side.
+
+**GPU time.** `VKMARK_GPU_TIME=32:64`: every 64th frame of each scene, 32 of
+them, is timed alone, the queue idle before and after it, by timestamp
+queries in submissions of their own before and after the scene's. The time
+includes laying out the scene's submission and the timestamps' own cost; the
+floor, an empty pair alone, was 18 to 28 µs on VectraOS. A frame alone
+can't overlap the one before it, as frames do in the benchmark, so it is an
+upper bound on a pipelined frame's GPU time. The frame times are the same
+runs' (VectraOS's score 8676 with the probe, against 9283 without; panvk's
+the plain run, 2727).
+
+| Scene | VectraOS GPU (µs, median of 32) | VectraOS frame (ms) | panvk GPU (µs, median) | panvk frame (ms) |
+|---|---:|---:|---:|---:|
+| vertex device-local=true | 122 | 0.088 | 1368 | 1.538 |
+| vertex device-local=false | 122 | 0.092 | 1293 | 1.395 |
+| texture anisotropy=0 | 112 | 0.097 | 240 | 0.170 |
+| texture anisotropy=16 | 115 | 0.100 | 242 | 0.172 |
+| shading gouraud | 185 | 0.133 | 2398 | 2.457 |
+| shading blinn-phong-inf | 188 | 0.137 | 3660 | 5.682 |
+| shading phong | 260 | 0.189 | | 6.173 |
+| shading cel | 247 | 0.177 | | 2.513 |
+| effect2d edge | 114 | 0.084 | | 1.314 |
+| effect2d blur | 189 | 0.157 | | 0.899 |
+| desktop | 183 | 0.170 | | 0.151 |
+| cube | 120 | 0.114 | | 0.129 |
+| clear | 75 | 0.087 | | 0.200 |
+
+- **VectraOS is bound by the GPU.** A frame alone, less the floor, takes
+  0.9 to 1.3 times the benchmark's frame time in every scene but clear
+  (0.66, the least GPU work of all, where the CPU counts for more); frames in a row overlap
+  (vertex and fragment work of neighbours, two submissions on the GPU), so
+  the rate is the GPU's work and not the CPU racing ahead. The timestamps
+  are the GPU's own counter, so the GPU really finishes each frame.
+- **So is panvk, at ten to twenty times the GPU time.** Its frame alone is
+  close to its frame time (vertex 1.37 against 1.54 ms, gouraud 2.40
+  against 2.46): panvk's frames are slow on the GPU, not in its CPU or its
+  waits. Most of the gap is in the scenes with a model of many vertices
+  (vertex, shading) and in effect2d's fragment shaders; desktop, cube and
+  texture, with few vertices, are within two times. Why panvk's GPU work
+  takes this long is not ours to find (its shaders, or its clocks: the
+  devfreq state under Ubuntu wasn't looked at).
+- panvk lost its device (`ErrorDeviceLost` in `waitIdle`) in shading phong
+  with the probe's idle waits, so its last seven scenes have no GPU time.
+
+**A stale build, found on the way.** The first dump from VectraOS differed
+from both references in seven scenes, by animation, not by drawing: the
+build had linked scene objects compiled before patch 0004 changed them, so
+those scenes animated on the real clock. cmake/Vkmark.cmake compiled each
+source with no record of its headers, and an edit made while a compile ran
+looked current. Each source now has its depfile (`-MD`), and after a clean
+rebuild the frames match.

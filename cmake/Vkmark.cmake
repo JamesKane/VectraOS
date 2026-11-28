@@ -25,7 +25,7 @@ function(croi_tier1_vkmark)
   set(_s ${_v}/src)
   set(_o ${_out}/vkmark.dir)
   set(_name vkmark)
-  set(_sources benchmark.cpp benchmark_collection.cpp default_benchmarks.cpp device_uuid.cpp log.cpp main_loop.cpp
+  set(_sources benchmark.cpp benchmark_collection.cpp default_benchmarks.cpp device_uuid.cpp frame_probe.cpp log.cpp main_loop.cpp
       mesh.cpp model.cpp options.cpp scene.cpp scene_collection.cpp util.cpp vulkan_state.cpp window_system_loader.cpp
       main.cpp
       vkutil/buffer_builder.cpp vkutil/copy_buffer.cpp vkutil/descriptor_set_builder.cpp
@@ -64,7 +64,10 @@ function(croi_tier1_vkmark)
     endif()
     add_custom_command(OUTPUT ${_o}/${_b}
       COMMAND ${CMAKE_COMMAND} -E make_directory ${_o}
-      COMMAND ${_toolchain_bin}/clang++ ${_cflags} ${_defines} ${_ws} ${_includes} -c ${_s}/${_f} -o ${_o}/${_b}
+      COMMAND ${_toolchain_bin}/clang++ ${_cflags} ${_defines} ${_ws} ${_includes} -MD -MF ${_o}/${_b}.d
+              -c ${_s}/${_f} -o ${_o}/${_b}
+      # Its headers too (a patch that changes one rebuilds what includes it).
+      DEPFILE ${_o}/${_b}.d
       DEPENDS cxx ${_s}/${_f} ${_sysroot}/usr/lib/libsys.a ${PROJECT_SOURCE_DIR}/graphics/vulkan/c/include/vulkan_vectra.h
       COMMENT "vkmark: ${_f}" VERBATIM)
     list(APPEND _objects ${_o}/${_b})

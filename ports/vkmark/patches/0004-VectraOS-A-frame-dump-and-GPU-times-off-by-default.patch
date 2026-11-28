@@ -1,0 +1,764 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: VectraOS port <port@vectraos.invalid>
+Date: Sat, 28 Nov 2026 07:18:15 -0600
+Subject: [VectraOS] A frame dump and GPU times, off by default
+
+With VKMARK_DUMP_FRAME=N each scene animates on a fixed clock, its frame N is read back from the presented image, written as a PPM (VKMARK_DUMP_DIR) and printed downsampled on stdout (VKMARK_DUMP_SCALE), and the scene ends there. With VKMARK_GPU_TIME=K:E, K frames of each scene, every E-th, are timed alone on the GPU with timestamp queries. For checking a driver's frames against a reference rendering (src/frame_probe.h).
+---
+ src/dynamic.list                   |   1 +
+ src/frame_probe.cpp                | 442 +++++++++++++++++++++++++++++
+ src/frame_probe.h                  |  48 ++++
+ src/main_loop.cpp                  |  39 ++-
+ src/meson.build                    |   1 +
+ src/scene.cpp                      |  13 +
+ src/scene.h                        |   5 +
+ src/scenes/clear_scene.cpp         |   2 +-
+ src/scenes/cube_scene.cpp          |   2 +-
+ src/scenes/desktop_scene.cpp       |   2 +-
+ src/scenes/shading_scene.cpp       |   2 +-
+ src/scenes/texture_scene.cpp       |   2 +-
+ src/scenes/vertex_scene.cpp        |   2 +-
+ src/ws/swapchain_window_system.cpp |   5 +-
+ 14 files changed, 557 insertions(+), 9 deletions(-)
+ create mode 100644 src/frame_probe.cpp
+ create mode 100644 src/frame_probe.h
+
+diff --git a/src/dynamic.list b/src/dynamic.list
+index 0c8af27..217ec5c 100644
+--- a/src/dynamic.list
++++ b/src/dynamic.list
+@@ -2,5 +2,6 @@
+   extern "C++" {
+     Log::*;
+     Options::*;
++    FrameProbe::*;
+   };
+ };
+diff --git a/src/frame_probe.cpp b/src/frame_probe.cpp
+new file mode 100644
+index 0000000..62e194e
+--- /dev/null
++++ b/src/frame_probe.cpp
+@@ -0,0 +1,442 @@
++/*
++ * A frame dump and GPU times (frame_probe.h).
++ */
++
++#include "frame_probe.h"
++
++#include "vulkan_state.h"
++#include "vulkan_image.h"
++#include "managed_resource.h"
++
++#include <algorithm>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <ctime>
++#include <stdexcept>
++#include <vector>
++
++namespace
++{
++
++uint64_t env_u64(char const* name, uint64_t fallback)
++{
++    char const* v = std::getenv(name);
++    if (!v || !*v)
++        return fallback;
++    return std::strtoull(v, nullptr, 10);
++}
++
++void pause_us(uint64_t us)
++{
++    if (us == 0)
++        return;
++    struct timespec ts;
++    ts.tv_sec = us / 1000000;
++    ts.tv_nsec = (us % 1000000) * 1000;
++    nanosleep(&ts, nullptr);
++}
++
++char const b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
++
++std::string base64(uint8_t const* p, size_t n)
++{
++    std::string out;
++    for (size_t i = 0; i < n; i += 3)
++    {
++        uint32_t v = p[i] << 16;
++        if (i + 1 < n) v |= p[i + 1] << 8;
++        if (i + 2 < n) v |= p[i + 2];
++        out += b64[(v >> 18) & 63];
++        out += b64[(v >> 12) & 63];
++        out += i + 1 < n ? b64[(v >> 6) & 63] : '=';
++        out += i + 2 < n ? b64[v & 63] : '=';
++    }
++    return out;
++}
++
++// PackBits over RGB pixels: a header h below 128 is followed by h+1
++// literal pixels, one of 128 or more by one pixel repeated h-126 times.
++std::vector<uint8_t> packbits(uint8_t const* rgb, size_t pixels)
++{
++    std::vector<uint8_t> out;
++    auto same = [&] (size_t a, size_t b) { return std::memcmp(rgb + 3 * a, rgb + 3 * b, 3) == 0; };
++    size_t i = 0;
++    while (i < pixels)
++    {
++        size_t run = 1;
++        while (i + run < pixels && run < 129 && same(i, i + run))
++            ++run;
++        if (run >= 2)
++        {
++            out.push_back(static_cast<uint8_t>(run + 126));
++            out.insert(out.end(), rgb + 3 * i, rgb + 3 * i + 3);
++            i += run;
++            continue;
++        }
++        size_t lit = 1;
++        while (i + lit < pixels && lit < 128 && !(i + lit + 1 < pixels && same(i + lit, i + lit + 1)))
++            ++lit;
++        out.push_back(static_cast<uint8_t>(lit - 1));
++        out.insert(out.end(), rgb + 3 * i, rgb + 3 * (i + lit));
++        i += lit;
++    }
++    return out;
++}
++
++uint16_t crc16(char const* p, size_t n)
++{
++    uint16_t c = 0xffff;
++    for (size_t i = 0; i < n; ++i)
++    {
++        c ^= static_cast<uint8_t>(p[i]) << 8;
++        for (int k = 0; k < 8; ++k)
++            c = (c & 0x8000) ? (c << 1) ^ 0x1021 : c << 1;
++    }
++    return c;
++}
++
++// Where R, G and B are in a pixel of four bytes, or false.
++bool channel_order(vk::Format f, int& r, int& g, int& b)
++{
++    switch (f)
++    {
++        case vk::Format::eB8G8R8A8Unorm:
++        case vk::Format::eB8G8R8A8Srgb:
++            r = 2; g = 1; b = 0; return true;
++        case vk::Format::eR8G8B8A8Unorm:
++        case vk::Format::eR8G8B8A8Srgb:
++        case vk::Format::eA8B8G8R8UnormPack32:
++        case vk::Format::eA8B8G8R8SrgbPack32:
++            r = 0; g = 1; b = 2; return true;
++        default:
++            return false;
++    }
++}
++
++uint64_t scene_index = 0;
++// What a dumped frame's present waits for: made once and kept to the end (a
++// static destructor would run after the device is gone).
++vk::Semaphore dump_semaphore;
++
++// Sampled frames, each timed alone: the queue idle before it, a timestamp
++// before its work and one after, and the queue idle again. Slot `count`
++// times an empty pair, the floor a sample includes.
++struct GpuTimes
++{
++    uint64_t every = 0;
++    uint64_t count = 0;
++    uint64_t taken = 0;
++    bool active = false;
++    ManagedResource<vk::QueryPool> pool;
++    std::vector<vk::CommandBuffer> before;
++    std::vector<vk::CommandBuffer> after;
++
++    bool sampled(uint64_t frame) const
++    {
++        return active && frame > 0 && frame % every == 0 && frame / every <= count;
++    }
++};
++
++GpuTimes gpu;
++
++void submit_one(VulkanState& vulkan, vk::CommandBuffer cb)
++{
++    auto const info = vk::SubmitInfo{}.setCommandBufferCount(1).setPCommandBuffers(&cb);
++    vulkan.graphics_queue().submit(info, {});
++}
++
++}
++
++bool FrameProbe::dumping()
++{
++    return std::getenv("VKMARK_DUMP_FRAME") != nullptr;
++}
++
++uint64_t FrameProbe::dump_frame()
++{
++    return env_u64("VKMARK_DUMP_FRAME", 0);
++}
++
++uint64_t FrameProbe::fixed_step_us()
++{
++    return dumping() ? env_u64("VKMARK_DUMP_STEP_US", 16667) : 0;
++}
++
++VulkanImage FrameProbe::dump(VulkanState& vulkan, VulkanImage const& image, std::string const& scene)
++{
++    auto const w = image.extent.width;
++    auto const h = image.extent.height;
++    auto const id = scene_index++;
++    int ri, gi, bi;
++    if (!channel_order(image.format, ri, gi, bi))
++    {
++        std::printf("vkd X %llu %s: format %s not read back\n", (unsigned long long)id, scene.c_str(),
++                    vk::to_string(image.format).c_str());
++        std::fflush(stdout);
++        return image;
++    }
++
++    auto const size = vk::DeviceSize{w} * h * 4;
++    // Made here, not with vkutil: vkmark-core, which this is part of, is linked without it in upstream's tests.
++    auto& device = vulkan.device();
++    auto buffer = ManagedResource<vk::Buffer>{
++        device.createBuffer(vk::BufferCreateInfo{}.setSize(size).setUsage(vk::BufferUsageFlagBits::eTransferDst)),
++        [vptr=&vulkan] (auto& b) { vptr->device().destroyBuffer(b); }};
++    auto const req = device.getBufferMemoryRequirements(buffer);
++    auto const props = vulkan.physical_device().getMemoryProperties();
++    auto const want = vk::MemoryPropertyFlagBits::eHostVisible | vk::MemoryPropertyFlagBits::eHostCoherent;
++    uint32_t type = 0;
++    while (type < props.memoryTypeCount &&
++           !((req.memoryTypeBits & (1u << type)) && (props.memoryTypes[type].propertyFlags & want) == want))
++        ++type;
++    if (type == props.memoryTypeCount)
++        throw std::runtime_error("frame dump: no host-visible coherent memory");
++    auto memory = ManagedResource<vk::DeviceMemory>{
++        device.allocateMemory(vk::MemoryAllocateInfo{}.setAllocationSize(req.size).setMemoryTypeIndex(type)),
++        [vptr=&vulkan] (auto& m) { vptr->device().freeMemory(m); }};
++    device.bindBufferMemory(buffer, memory, 0);
++
++    if (!dump_semaphore)
++        dump_semaphore = vulkan.device().createSemaphore(vk::SemaphoreCreateInfo{});
++
++    auto const alloc = vk::CommandBufferAllocateInfo{}
++        .setCommandPool(vulkan.command_pool())
++        .setCommandBufferCount(1)
++        .setLevel(vk::CommandBufferLevel::ePrimary);
++    auto cb = vulkan.device().allocateCommandBuffers(alloc)[0];
++    cb.begin(vk::CommandBufferBeginInfo{}.setFlags(vk::CommandBufferUsageFlagBits::eOneTimeSubmit));
++
++    auto const range = vk::ImageSubresourceRange{vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1};
++    auto const to_src = vk::ImageMemoryBarrier{}
++        .setSrcAccessMask(vk::AccessFlagBits::eColorAttachmentWrite | vk::AccessFlagBits::eTransferWrite)
++        .setDstAccessMask(vk::AccessFlagBits::eTransferRead)
++        .setOldLayout(vk::ImageLayout::ePresentSrcKHR)
++        .setNewLayout(vk::ImageLayout::eTransferSrcOptimal)
++        .setSrcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
++        .setDstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
++        .setImage(image.image)
++        .setSubresourceRange(range);
++    cb.pipelineBarrier(vk::PipelineStageFlagBits::eAllCommands, vk::PipelineStageFlagBits::eTransfer, {},
++                       {}, {}, to_src);
++    auto const region = vk::BufferImageCopy{}
++        .setImageSubresource(vk::ImageSubresourceLayers{vk::ImageAspectFlagBits::eColor, 0, 0, 1})
++        .setImageExtent(vk::Extent3D{w, h, 1});
++    cb.copyImageToBuffer(image.image, vk::ImageLayout::eTransferSrcOptimal, buffer, region);
++    auto const to_present = vk::ImageMemoryBarrier{}
++        .setSrcAccessMask(vk::AccessFlagBits::eTransferRead)
++        .setDstAccessMask({})
++        .setOldLayout(vk::ImageLayout::eTransferSrcOptimal)
++        .setNewLayout(vk::ImageLayout::ePresentSrcKHR)
++        .setSrcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
++        .setDstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
++        .setImage(image.image)
++        .setSubresourceRange(range);
++    auto const to_host = vk::BufferMemoryBarrier{}
++        .setSrcAccessMask(vk::AccessFlagBits::eTransferWrite)
++        .setDstAccessMask(vk::AccessFlagBits::eHostRead)
++        .setSrcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
++        .setDstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
++        .setBuffer(buffer)
++        .setSize(VK_WHOLE_SIZE);
++    cb.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer,
++                       vk::PipelineStageFlagBits::eBottomOfPipe | vk::PipelineStageFlagBits::eHost, {},
++                       {}, to_host, to_present);
++    cb.end();
++
++    vk::PipelineStageFlags const wait_stage = vk::PipelineStageFlagBits::eAllCommands;
++    auto const submit = vk::SubmitInfo{}
++        .setWaitSemaphoreCount(image.semaphore ? 1 : 0)
++        .setPWaitSemaphores(&image.semaphore)
++        .setPWaitDstStageMask(&wait_stage)
++        .setCommandBufferCount(1)
++        .setPCommandBuffers(&cb)
++        .setSignalSemaphoreCount(1)
++        .setPSignalSemaphores(&dump_semaphore);
++    vulkan.graphics_queue().submit(submit, {});
++    vulkan.graphics_queue().waitIdle();
++    vulkan.device().freeCommandBuffers(vulkan.command_pool(), cb);
++
++    std::vector<uint8_t> rgb(size_t{w} * h * 3);
++    {
++        auto const* p = static_cast<uint8_t const*>(device.mapMemory(memory, 0, size));
++        for (size_t i = 0; i < size_t{w} * h; ++i)
++        {
++            rgb[3 * i + 0] = p[4 * i + ri];
++            rgb[3 * i + 1] = p[4 * i + gi];
++            rgb[3 * i + 2] = p[4 * i + bi];
++        }
++        device.unmapMemory(memory);
++    }
++
++    uint64_t fnv = 0xcbf29ce484222325ull;
++    for (auto const v : rgb)
++        fnv = (fnv ^ v) * 0x100000001b3ull;
++
++    if (char const* dir = std::getenv("VKMARK_DUMP_DIR"))
++    {
++        auto const path = std::string{dir} + "/" + scene + ".ppm";
++        if (FILE* f = std::fopen(path.c_str(), "wb"))
++        {
++            std::fprintf(f, "P6\n%u %u\n255\n", w, h);
++            std::fwrite(rgb.data(), 1, rgb.size(), f);
++            std::fclose(f);
++        }
++    }
++
++    auto const s = env_u64("VKMARK_DUMP_SCALE", 4);
++    auto const pace = env_u64("VKMARK_DUMP_PACE_US", 25000);
++    if (s > 0)
++    {
++        auto const sw = w / s;
++        auto const sh = h / s;
++        std::printf("vkd B %llu %s %u %u %llu %llu %s %016llx\n", (unsigned long long)id, scene.c_str(), w, h,
++                    (unsigned long long)sw, (unsigned long long)sh, vk::to_string(image.format).c_str(),
++                    (unsigned long long)fnv);
++        std::fflush(stdout);
++        pause_us(pace);
++        std::vector<uint8_t> row(sw * 3);
++        size_t const per_line = 180; // base64 characters a line
++        for (uint64_t y = 0; y < sh; ++y)
++        {
++            for (uint64_t x = 0; x < sw; ++x)
++            {
++                for (int c = 0; c < 3; ++c)
++                {
++                    uint64_t sum = 0;
++                    for (uint64_t dy = 0; dy < s; ++dy)
++                        for (uint64_t dx = 0; dx < s; ++dx)
++                            sum += rgb[3 * ((y * s + dy) * w + x * s + dx) + c];
++                    row[3 * x + c] = static_cast<uint8_t>((sum + s * s / 2) / (s * s));
++                }
++            }
++            auto const packed = packbits(row.data(), sw);
++            auto const text = base64(packed.data(), packed.size());
++            auto const parts = (text.size() + per_line - 1) / per_line;
++            for (size_t k = 0; k < parts; ++k)
++            {
++                auto const piece = text.substr(k * per_line, per_line);
++                std::printf("vkd R %llu %llu %zu %zu %04x %s\n", (unsigned long long)id, (unsigned long long)y, k,
++                            parts, crc16(piece.data(), piece.size()), piece.c_str());
++                std::fflush(stdout);
++                pause_us(pace);
++            }
++        }
++        std::printf("vkd E %llu\n", (unsigned long long)id);
++        std::fflush(stdout);
++        pause_us(pace);
++    }
++
++    return image.copy_with_semaphore(dump_semaphore);
++}
++
++bool FrameProbe::timing()
++{
++    return std::getenv("VKMARK_GPU_TIME") != nullptr;
++}
++
++void FrameProbe::gpu_scene_start(VulkanState& vulkan)
++{
++    gpu.active = false;
++    gpu.taken = 0;
++    if (!timing())
++        return;
++    char const* v = std::getenv("VKMARK_GPU_TIME");
++    char* end = nullptr;
++    gpu.count = std::strtoull(v, &end, 10);
++    gpu.every = (end && *end == ':') ? std::strtoull(end + 1, nullptr, 10) : 256;
++    if (gpu.count == 0 || gpu.every == 0)
++        return;
++
++    auto const slots = gpu.count + 1;
++    gpu.pool = ManagedResource<vk::QueryPool>{
++        vulkan.device().createQueryPool(vk::QueryPoolCreateInfo{}
++            .setQueryType(vk::QueryType::eTimestamp)
++            .setQueryCount(static_cast<uint32_t>(2 * slots))),
++        [vptr=&vulkan] (auto& p) { vptr->device().destroyQueryPool(p); }};
++
++    auto const alloc = vk::CommandBufferAllocateInfo{}
++        .setCommandPool(vulkan.command_pool())
++        .setCommandBufferCount(static_cast<uint32_t>(slots))
++        .setLevel(vk::CommandBufferLevel::ePrimary);
++    gpu.before = vulkan.device().allocateCommandBuffers(alloc);
++    gpu.after = vulkan.device().allocateCommandBuffers(alloc);
++    for (uint64_t i = 0; i < slots; ++i)
++    {
++        auto const q = static_cast<uint32_t>(2 * i);
++        auto& b = gpu.before[i];
++        b.begin(vk::CommandBufferBeginInfo{});
++        b.resetQueryPool(gpu.pool, q, 2);
++        b.writeTimestamp(vk::PipelineStageFlagBits::eTopOfPipe, gpu.pool, q);
++        b.end();
++        auto& a = gpu.after[i];
++        a.begin(vk::CommandBufferBeginInfo{});
++        a.writeTimestamp(vk::PipelineStageFlagBits::eBottomOfPipe, gpu.pool, q + 1);
++        a.end();
++    }
++
++    // The floor: the empty pair alone.
++    vulkan.device().waitIdle();
++    submit_one(vulkan, gpu.before[gpu.count]);
++    submit_one(vulkan, gpu.after[gpu.count]);
++    vulkan.device().waitIdle();
++    gpu.active = true;
++}
++
++void FrameProbe::gpu_before_draw(VulkanState& vulkan, uint64_t frame)
++{
++    if (!gpu.sampled(frame))
++        return;
++    vulkan.device().waitIdle();
++    submit_one(vulkan, gpu.before[frame / gpu.every - 1]);
++}
++
++void FrameProbe::gpu_after_draw(VulkanState& vulkan, uint64_t frame)
++{
++    if (!gpu.sampled(frame))
++        return;
++    submit_one(vulkan, gpu.after[frame / gpu.every - 1]);
++    vulkan.device().waitIdle();
++    ++gpu.taken;
++}
++
++void FrameProbe::gpu_scene_end(VulkanState& vulkan, std::string const& scene, uint64_t)
++{
++    if (!gpu.active)
++        return;
++    gpu.active = false;
++    vulkan.device().waitIdle();
++    auto const n = gpu.taken;
++    auto const slots = gpu.count + 1;
++    std::vector<uint64_t> t(2 * slots);
++    (void)vulkan.device().getQueryPoolResults(gpu.pool, 0, static_cast<uint32_t>(2 * slots),
++        t.size() * sizeof(uint64_t), t.data(), sizeof(uint64_t),
++        vk::QueryResultFlagBits::e64 | vk::QueryResultFlagBits::eWait);
++    double const period_ns = vulkan.physical_device().getProperties().limits.timestampPeriod;
++    auto const bits = vulkan.physical_device().getQueueFamilyProperties()[vulkan.graphics_queue_family_index()].timestampValidBits;
++    uint64_t const mask = bits >= 64 ? ~0ull : ((1ull << bits) - 1);
++    auto us = [&] (size_t slot) {
++        auto const s = t[2 * slot] & mask;
++        auto const e = t[2 * slot + 1] & mask;
++        return e > s ? (e - s) * period_ns / 1000.0 : 0.0;
++    };
++    std::vector<double> d;
++    for (size_t i = 0; i < n; ++i)
++        d.push_back(us(i));
++    std::sort(d.begin(), d.end());
++    if (!d.empty())
++    {
++        std::printf("vkg %s samples=%llu gpu_us median=%.1f min=%.1f max=%.1f floor=%.1f\n", scene.c_str(),
++                    (unsigned long long)n, d[d.size() / 2], d.front(), d.back(), us(gpu.count));
++    }
++    else
++    {
++        std::printf("vkg %s samples=0\n", scene.c_str());
++    }
++    std::fflush(stdout);
++    vulkan.device().freeCommandBuffers(vulkan.command_pool(), gpu.before);
++    vulkan.device().freeCommandBuffers(vulkan.command_pool(), gpu.after);
++    gpu.before.clear();
++    gpu.after.clear();
++    gpu.pool = {};
++}
+diff --git a/src/frame_probe.h b/src/frame_probe.h
+new file mode 100644
+index 0000000..d56b550
+--- /dev/null
++++ b/src/frame_probe.h
+@@ -0,0 +1,48 @@
++/*
++ * A frame dump and GPU times, for checking a driver's frames against a
++ * reference rendering. Off unless its environment variables are set:
++ *
++ *   VKMARK_DUMP_FRAME=N      each scene's animation runs on a fixed clock
++ *                            (VKMARK_DUMP_STEP_US a frame, 16667 by
++ *                            default), its frame N is read back from the
++ *                            presented image, and the scene ends there
++ *   VKMARK_DUMP_DIR=DIR      frame N written as DIR/<scene>.ppm
++ *   VKMARK_DUMP_SCALE=S      frame N printed on stdout, averaged over SxS
++ *                            boxes, as "vkd" lines (0: not printed; 4 by
++ *                            default), with an FNV-1a hash of the whole
++ *                            frame
++ *   VKMARK_DUMP_PACE_US=U    a pause after each printed line (25000 by
++ *                            default), for a serial console
++ *   VKMARK_GPU_TIME=K:E      K frames of each scene, every E-th, are timed
++ *                            alone on the GPU (the queue idle before and
++ *                            after) with timestamp queries; a "vkg" line
++ *                            gives their median, least and most, and the
++ *                            time of an empty pair (the floor)
++ */
++
++#pragma once
++
++#include <cstdint>
++#include <string>
++
++class VulkanState;
++struct VulkanImage;
++
++namespace FrameProbe
++{
++
++bool dumping();
++uint64_t dump_frame();
++uint64_t fixed_step_us();
++
++// Reads back the image once its semaphore is signalled; the image to
++// present waits for the read.
++VulkanImage dump(VulkanState& vulkan, VulkanImage const& image, std::string const& scene);
++
++bool timing();
++void gpu_scene_start(VulkanState& vulkan);
++void gpu_before_draw(VulkanState& vulkan, uint64_t frame);
++void gpu_after_draw(VulkanState& vulkan, uint64_t frame);
++void gpu_scene_end(VulkanState& vulkan, std::string const& scene, uint64_t frames);
++
++}
+diff --git a/src/main_loop.cpp b/src/main_loop.cpp
+index 5a6383b..3cbeadf 100644
+--- a/src/main_loop.cpp
++++ b/src/main_loop.cpp
+@@ -30,6 +30,10 @@
+ #include "log.h"
+ #include "options.h"
+ #include "util.h"
++#include "frame_probe.h"
++
++#include <cctype>
++#include <cstdio>
+ 
+ namespace
+ {
+@@ -117,17 +121,48 @@ void MainLoop::run()
+ 
+         bool should_quit = false;
+ 
++        // The name a frame dump and GPU times are given (frame_probe.h).
++        std::string probe_name;
++        {
++            char index[8];
++            std::snprintf(index, sizeof index, "%02u", total_benchmarks);
++            probe_name = index;
++            probe_name += '-';
++            for (auto const c : scene.info_string(false))
++            {
++                if (std::isalnum(static_cast<unsigned char>(c)) || c == '=' || c == '.' || c == '-')
++                    probe_name += c;
++                else if (c == ':' && probe_name.back() != '-')
++                    probe_name += '-';
++            }
++            while (probe_name.back() == '-')
++                probe_name.pop_back();
++        }
++        uint64_t probe_frame = 0;
++        FrameProbe::gpu_scene_start(vulkan);
++
+         scene.start();
+ 
+         while (scene.is_running() &&
+                !(should_quit = ws.should_quit()) &&
+                !should_stop)
+         {
+-            ws.present_vulkan_image(
+-                scene.draw(ws.next_vulkan_image()));
++            auto image = ws.next_vulkan_image();
++            FrameProbe::gpu_before_draw(vulkan, probe_frame);
++            image = scene.draw(image);
++            FrameProbe::gpu_after_draw(vulkan, probe_frame);
++            bool const dumped = FrameProbe::dumping() && probe_frame == FrameProbe::dump_frame();
++            if (dumped)
++                image = FrameProbe::dump(vulkan, image, probe_name);
++            ws.present_vulkan_image(image);
+             scene.update();
++            ++probe_frame;
++            if (dumped)
++                break;
+         }
+ 
++        FrameProbe::gpu_scene_end(vulkan, probe_name, probe_frame);
++
+         auto const scene_fps = scene.average_fps();
+ 
+         log_scene_fps(scene_fps);
+diff --git a/src/meson.build b/src/meson.build
+index 99d607b..39c613a 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -18,6 +18,7 @@ core_sources = files(
+     'benchmark_collection.cpp',
+     'default_benchmarks.cpp',
+     'device_uuid.cpp',
++    'frame_probe.cpp',
+     'log.cpp',
+     'main_loop.cpp',
+     'mesh.cpp',
+diff --git a/src/scene.cpp b/src/scene.cpp
+index 83c1d45..fd4c02e 100644
+--- a/src/scene.cpp
++++ b/src/scene.cpp
+@@ -24,6 +24,7 @@
+ #include "vulkan_image.h"
+ #include "util.h"
+ #include "options.h"
++#include "frame_probe.h"
+ 
+ SceneOption::SceneOption(std::string const& name,
+                          std::string const& value,
+@@ -128,6 +129,18 @@ unsigned int Scene::average_fps() const
+            current_frame * 1000000 / (last_update_time - start_time) : 0;
+ }
+ 
++uint64_t Scene::animation_time_us() const
++{
++    auto const step = FrameProbe::fixed_step_us();
++    return step ? start_time + (current_frame + 1) * step : Util::get_timestamp_us();
++}
++
++uint64_t Scene::animation_last_us() const
++{
++    auto const step = FrameProbe::fixed_step_us();
++    return step ? start_time + current_frame * step : last_update_time;
++}
++
+ bool Scene::is_running() const
+ {
+     return running;
+diff --git a/src/scene.h b/src/scene.h
+index d82cf22..7a694ef 100644
+--- a/src/scene.h
++++ b/src/scene.h
+@@ -75,6 +75,11 @@ public:
+ protected:
+     Scene(std::string const& name);
+ 
++    // The animation's clock: the time now, or a fixed step a frame when
++    // frames are dumped (frame_probe.h); and its time at the last update.
++    uint64_t animation_time_us() const;
++    uint64_t animation_last_us() const;
++
+     std::string const name_;
+     std::unordered_map<std::string,SceneOption> options_;
+     uint64_t start_time;
+diff --git a/src/scenes/clear_scene.cpp b/src/scenes/clear_scene.cpp
+index c95677c..5569228 100644
+--- a/src/scenes/clear_scene.cpp
++++ b/src/scenes/clear_scene.cpp
+@@ -183,7 +183,7 @@ VulkanImage ClearScene::draw(VulkanImage const& image)
+ 
+ void ClearScene::update()
+ {
+-    auto const elapsed = Util::get_timestamp_us() - start_time;
++    auto const elapsed = animation_time_us() - start_time;
+ 
+     if (cycle)
+     {
+diff --git a/src/scenes/cube_scene.cpp b/src/scenes/cube_scene.cpp
+index 1a3967b..d6fc891 100644
+--- a/src/scenes/cube_scene.cpp
++++ b/src/scenes/cube_scene.cpp
+@@ -122,7 +122,7 @@ VulkanImage CubeScene::draw(VulkanImage const& image)
+ 
+ void CubeScene::update()
+ {
+-    auto const t = (Util::get_timestamp_us() - start_time) / 5000.0;
++    auto const t = (animation_time_us() - start_time) / 5000.0;
+ 
+     rotation = {45.0f + (0.25f * t), 45.0f + (0.5f * t), 10.0f + (0.15f * t)};
+ 
+diff --git a/src/scenes/desktop_scene.cpp b/src/scenes/desktop_scene.cpp
+index 4108e16..bc8a8ca 100644
+--- a/src/scenes/desktop_scene.cpp
++++ b/src/scenes/desktop_scene.cpp
+@@ -258,7 +258,7 @@ VulkanImage DesktopScene::draw(VulkanImage const& image)
+ 
+ void DesktopScene::update()
+ {
+-    auto const dt = (Util::get_timestamp_us() - last_update_time) / 1000000.0f;
++    auto const dt = (animation_time_us() - animation_last_us()) / 1000000.0f;
+ 
+     for (auto const& window : windows)
+         window->update(dt);
+diff --git a/src/scenes/shading_scene.cpp b/src/scenes/shading_scene.cpp
+index af93abc..b46fce5 100644
+--- a/src/scenes/shading_scene.cpp
++++ b/src/scenes/shading_scene.cpp
+@@ -139,7 +139,7 @@ VulkanImage ShadingScene::draw(VulkanImage const& image)
+ 
+ void ShadingScene::update()
+ {
+-    auto const t = (Util::get_timestamp_us() - start_time) / 1000000.0f;
++    auto const t = (animation_time_us() - start_time) / 1000000.0f;
+ 
+     rotation = 36.0f * t;
+ 
+diff --git a/src/scenes/texture_scene.cpp b/src/scenes/texture_scene.cpp
+index 4f4ac5b..a680e4f 100644
+--- a/src/scenes/texture_scene.cpp
++++ b/src/scenes/texture_scene.cpp
+@@ -143,7 +143,7 @@ VulkanImage TextureScene::draw(VulkanImage const& image)
+ 
+ void TextureScene::update()
+ {
+-    auto const t = (Util::get_timestamp_us() - start_time) / 1000000.0f;
++    auto const t = (animation_time_us() - start_time) / 1000000.0f;
+ 
+     rotation = 36.0f * t;
+ 
+diff --git a/src/scenes/vertex_scene.cpp b/src/scenes/vertex_scene.cpp
+index a9b20fb..4eafe1f 100644
+--- a/src/scenes/vertex_scene.cpp
++++ b/src/scenes/vertex_scene.cpp
+@@ -141,7 +141,7 @@ VulkanImage VertexScene::draw(VulkanImage const& image)
+ 
+ void VertexScene::update()
+ {
+-    auto const t = (Util::get_timestamp_us() - start_time) / 1000000.0f;
++    auto const t = (animation_time_us() - start_time) / 1000000.0f;
+ 
+     rotation = 36.0f * t;
+ 
+diff --git a/src/ws/swapchain_window_system.cpp b/src/ws/swapchain_window_system.cpp
+index 0c70e8d..b0664ac 100644
+--- a/src/ws/swapchain_window_system.cpp
++++ b/src/ws/swapchain_window_system.cpp
+@@ -26,6 +26,7 @@
+ #include "vulkan_state.h"
+ #include "vulkan_image.h"
+ #include "log.h"
++#include "frame_probe.h"
+ 
+ #include <stdexcept>
+ #include <algorithm>
+@@ -256,7 +257,9 @@ ManagedResource<vk::SwapchainKHR> SwapchainWindowSystem::create_vk_swapchain()
+         .setImageExtent(vk_extent)
+         .setImageArrayLayers(1)
+         .setImageUsage(vk::ImageUsageFlagBits::eColorAttachment |
+-                       vk::ImageUsageFlagBits::eTransferDst)
++                       vk::ImageUsageFlagBits::eTransferDst |
++                       (FrameProbe::dumping() ? vk::ImageUsageFlagBits::eTransferSrc
++                                              : vk::ImageUsageFlags{}))
+         .setImageSharingMode(vk::SharingMode::eExclusive)
+         .setQueueFamilyIndexCount(1)
+         .setPQueueFamilyIndices(&vk_present_queue_family_index)
