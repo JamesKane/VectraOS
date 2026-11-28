@@ -388,8 +388,12 @@ block it. Each item is tested in QEMU first (D76), then on the board.
 9. **Two GPU applications at once:** the 17 ms copy before a pass beside
    another GPU context, then UIGPU (D121 part 8), so Kit applications
    draw on the GPU (`theme.compose.4k`, 6-7 ms against 1.5).
-10. **What daily use needs:** Restart and Shut down in Deskbar, key
-    repeat and the keymap (radharc(4) BUGS).
+10. **What daily use needs** (D186; done on arm64 in QEMU, the board
+    run at its merge): Restart and Shut down in Deskbar, through the
+    launcher's `machine` tree (the services told, fs's volume committed,
+    the devices quiesced, then PSCI or ACPI); key repeat by Settings'
+    delay and rate; and the US, UK and German layouts, chosen in
+    Preferences. Left: About, a question before Restart, dead keys.
 
 **Ready for the native applications**
 

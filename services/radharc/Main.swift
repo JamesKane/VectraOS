@@ -220,6 +220,8 @@ final class WindowState: @unchecked Sendable {
   var replacedPresents = 0
   /// Input read, and events the windows' rings had no room for.
   var keys = 0
+  /// The keyboard's repeat and layout (Desk.swift), once it is made.
+  var kit: KeyboardKit? = nil
   var pointer = 0
   /// The `windows` service's subscribers (a server each), the list they
   /// were last told of, and its generation.
@@ -2194,10 +2196,15 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
     }
 
     // Input: kbdfs's keys and the mouse's pointer, routed.
-    let keyboard = Locked(KeyboardDecoder())
+    guard let kit = try? KeyboardKit() else { Process.fail("can't make the keyboard's repeat") }
+    state.kit = kit
+    let keyboard = kit.decoder
     let haveKeys = reading(ns, "/dev/kbd", state) { bytes in
       let events = keyboard.withLock { $0.decode(bytes, time: Clock.monotonic()) }
-      for e in events { route(e, state) }
+      for e in events {
+        route(e, state)
+        kit.noted(e)
+      }
       for rune in KeyboardDecoder.typed(bytes) where state.scene.prompts.showing != nil {
         state.prompted(state.scene.promptTyped(rune, now: Clock.monotonic()))
         state.wake()
@@ -2248,7 +2255,10 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
       state.desk.ask(.theme)
     }
     _ = try? Thread.spawn { runDesk(state, ns) }.release()
-    _ = try? Thread.spawn { followGrants(state, ns) }.release()
+    // The keyboard: Settings' repeat and layout, now and as they change.
+    kit.apply(state, ns)
+    _ = try? Thread.spawn { runRepeat(state, kit) }.release()
+    _ = try? Thread.spawn { followGrants(state, ns, kit) }.release()
     // `prompt`, in the tree of a client granted it: each open asks one
     // question, which a read then waits to hear answered.
     func promptFile(_ tree: NodeTree, client: String, unlocks: Bool) {
@@ -2310,6 +2320,7 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
             + timing(state, admitted)
             + "windows \(state.windows.count)\nfocused \(state.scene.focused)\nframes \(state.frames)\n"
             + "pointer \(state.scene.pointer.x) \(state.scene.pointer.y)\nkeys \(state.keys) pointer events \(state.pointer)\n"
+            + (state.kit?.summary ?? "")
             + "prompts \(state.scene.prompts.queue.count) asked \(state.asked) ignored \(state.scene.prompts.ignored)\n"
             + "clip commits \(state.clip.commits) refused \(state.clipRefused) fed \(state.clipFeed.fed)\n"
             + "drags \(state.drags) drops \(state.drops)\n"

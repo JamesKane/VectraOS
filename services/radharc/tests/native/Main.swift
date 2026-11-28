@@ -19,6 +19,7 @@ import IPC
 import Light
 import Node
 import Radharc
+import Settings
 import Sys
 import Themes
 
@@ -93,6 +94,120 @@ final class SolidImage {
     self.acquire = acquire
     self.release = release
   }
+}
+
+/// What the window's ring gets while a key is held `hold` ms: the press, the repeats and whether the release came.
+func holdKey(_ name: String, _ hold: Int, _ ring: inout InputConsumer, _ doorbell: borrowing Handle)
+  -> (press: InputEvent?, repeats: [InputEvent], released: Bool)
+{
+  print("qemu: holdkey \(name) \(hold)")
+  var press: InputEvent? = nil
+  var repeats: [InputEvent] = []
+  var released = false
+  _ = waitFor(&ring, doorbell, seconds: 20) { e in
+    if e.kind == .keyDown && e.flags & InputEvent.isRepeat == 0 && press == nil {
+      press = e
+    } else if e.kind == .keyDown {
+      repeats.append(e)
+    } else if e.kind == .keyUp {
+      released = true
+      return true
+    }
+    return false
+  }
+  return (press, repeats, released)
+}
+
+/// Key repeat and the keyboard's layout (radharc(4)): a held key repeats after Settings' delay at its rate and stops on
+/// release, nothing repeats with no key held, and a layout chosen in Settings changes what a key gives.
+func keyboardChecks(_ ns: Namespace, _ ring: inout InputConsumer, _ doorbell: borrowing Handle) {
+  func keyboard() -> [Int] {
+    let line = Array((ns.readText("/svc/windows/status") ?? "").utf8).split(separator: 0x0A)
+      .first { $0.starts(with: Array("keyboard ".utf8)) } ?? []
+    return line.split(separator: 0x20).filter { $0.allSatisfy { $0 >= 0x30 && $0 <= 0x39 } }
+      .map { $0.reduce(0) { $0 * 10 + Int($1) - 0x30 } }  // delay, rate, repeats sent
+  }
+  func until(_ done: () -> Bool) -> Bool {
+    let deadline = Clock.monotonic() + 15_000_000_000
+    while !done() {
+      if Clock.monotonic() > deadline { return false }
+      sleep(until: Clock.monotonic() + 20_000_000)
+    }
+    return true
+  }
+  // The earlier key's release, then nothing is held: no repeat, however long.
+  _ = waitFor(&ring, doorbell, seconds: 5) { $0.kind == .keyUp }
+  let idle = keyboard()
+  check(idle.count == 3 && idle[0] == 500 && idle[1] == 30, "Radharc says the default repeat: 500 ms, 30 a second")
+  check(!waitFor(&ring, doorbell, seconds: 2) { $0.kind == .keyDown } && keyboard().last == idle.last,
+        "with no key held nothing repeats")
+
+  // Held 1.7 s at 500 ms and 30 a second: the first repeat after the delay, then every 1/30 s, the last before the release.
+  let held = holdKey("a", 1700, &ring, doorbell)
+  check(held.released && held.press?.code == 0x04, "a held key goes down once and comes up")
+  check(held.repeats.count >= 10 && held.repeats.count <= 45 && held.repeats.allSatisfy { $0.code == 0x04 && $0.character == 0x61 }
+          && held.repeats.allSatisfy { $0.flags & InputEvent.isRepeat != 0 && $0.ax == 0x61 }, "it repeats while held, flagged, with its character")
+  if let p = held.press, let first = held.repeats.first, let last = held.repeats.last, held.repeats.count > 1 {
+    let wait = first.time - p.time
+    check(wait >= 500_000_000 && wait < 800_000_000, "the first repeat comes after the 500 ms delay")
+    let every = (last.time - first.time) / Int64(held.repeats.count - 1)
+    check(every >= 30_000_000 && every <= 37_000_000, "the repeats are 1/30 s apart")
+  } else {
+    check(false, "the repeats have times")
+  }
+  let sent = keyboard().last ?? 0
+  check(sent >= held.repeats.count, "Radharc counts the repeats it sent")
+  check(!waitFor(&ring, doorbell, seconds: 2) { $0.kind == .keyDown } && keyboard().last == sent,
+        "after the release nothing repeats")
+
+  // Settings' delay and rate: 300 ms and 10 a second.
+  check(Settings.set(Settings.repeatDelay, .int(300), ns) && Settings.set(Settings.repeatRate, .int(10), ns),
+        "the repeat's delay and rate set in Settings")
+  check(until { keyboard().prefix(2) == [300, 10] }, "Radharc follows them")
+  let slow = holdKey("b", 1500, &ring, doorbell)
+  check(slow.released && slow.repeats.count >= 5 && slow.repeats.count <= 14, "at 10 a second a 1.5 s hold repeats a few times")
+  if let p = slow.press, let first = slow.repeats.first, let last = slow.repeats.last, slow.repeats.count > 1 {
+    check(first.time - p.time >= 300_000_000 && first.time - p.time < 480_000_000, "the first comes after 300 ms")
+    let every = (last.time - first.time) / Int64(slow.repeats.count - 1)
+    check(every >= 95_000_000 && every <= 110_000_000, "and they are 1/10 s apart")
+  } else {
+    check(false, "the slower repeats have times")
+  }
+  _ = Settings.set(Settings.repeatDelay, .int(500), ns)
+  _ = Settings.set(Settings.repeatRate, .int(30), ns)
+  check(until { keyboard().prefix(2) == [500, 30] }, "the defaults again")
+
+  // The layout: the same key, another character. QEMU's `y` is the key at usage 0x1C.
+  func typed(_ keys: String, want: @escaping (InputEvent) -> Bool) -> InputEvent? {
+    var got: InputEvent? = nil
+    print("qemu: sendkey \(keys)")
+    _ = waitFor(&ring, doorbell, seconds: 20) { e in
+      guard e.kind == .keyDown, e.flags & InputEvent.isRepeat == 0, want(e) else { return false }
+      got = e
+      return true
+    }
+    return got
+  }
+  func layout(_ name: String) -> Bool {
+    let want = Array((name + "\n").utf8)
+    let status = Array(("keyboard " + name + " ").utf8)
+    return Settings.set(Settings.layout, .string(name), ns) && until { Array((ns.readText("/svc/kbdfs/layout") ?? "").utf8) == want }
+      && until { Array((ns.readText("/svc/windows/status") ?? "").utf8).split(separator: 0x0A).contains { $0.starts(with: status) } }
+  }
+  let us = typed("y") { $0.code == 0x1C }
+  check(us?.character == 0x79 && us?.ax == 0x79, "US: the key at usage 0x1C gives y")
+  check(layout("de"), "German chosen: kbdfs and Radharc are on it")
+  let de = typed("y") { $0.code == 0x1C }
+  check(de?.character == 0x7A && de?.ax == 0x7A, "German: the same key gives z")
+  let quote = typed("shift-2") { $0.code == 0x1F }
+  check(quote?.ax == 0x22 && quote?.modifiers == InputEvent.Modifier.shift, "German: shift-2 types a double quote")
+  check(layout("uk"), "British chosen")
+  let pound = typed("shift-3") { $0.code == 0x20 }
+  check(pound?.ax == 0xA3, "British: shift-3 types the pound sign")
+  check(layout("us"), "US chosen again")
+  let back = typed("shift-3") { $0.code == 0x20 }
+  check(back?.ax == 0x23, "US: shift-3 types #")
+  _ = waitFor(&ring, doorbell, seconds: 1) { _ in false }
 }
 
 /// Mailbox (D184): a window presenting faster than the vblank is never refused, and each present drawn replaces the one
@@ -307,6 +422,8 @@ func mailboxChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorCli
     }
     if !typed { print("desktop-test: radharc after the key: \(ns.readText("/svc/windows/status") ?? "")") }
     check(typed && key?.code == 0x04 && key?.character == 0x61, "a key typed comes to the focused window: a, usage 4")
+    keyboardChecks(ns, &ring, doorbell)
+
     // The pointer from where Radharc has it to (150, 160): over the
     // window's content, at (50, 60) in it.
     let pointer = Array((ns.readText("/svc/windows/status") ?? "").utf8).split(separator: 0x0A)

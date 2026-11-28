@@ -5,8 +5,10 @@
 // layout; the pointer in the window's content; buttons and wheels. Each 40
 // bytes in the window's ring (WindowInput.swift). Radharc makes them from
 // kbdfs's /dev/kbd and the mouse's /dev/mouse (Devices.swift), which give
-// no repeat and no relative motion: `isRepeat` is never set, and the
-// pointer comes as `pointerAbsolute` in pixels.
+// no relative motion: the pointer comes as `pointerAbsolute` in pixels.
+// A held key's repeats are Radharc's own (KeyRepeat.swift): `keyDown` events
+// with `isRepeat` set. A key event's `ax` is what the key typed with the
+// modifiers held, by the layout in force (kbdfs's `c`; 0 for none).
 
 public struct InputEvent: Equatable, Sendable {
   public enum Kind: UInt8, Sendable {

@@ -163,6 +163,10 @@ public final class Launcher: @unchecked Sendable {
   /// tree forwards walks to it from the launcher's dispatcher, which can't
   /// wait on itself).
   var control: (dispatcher: IPCDispatcher, tree: NodeTree, nodes: [TreeNode], thread: UInt32)?
+  /// What `machine` grants (Machine.swift), made the same way.
+  var machine: (dispatcher: IPCDispatcher, tree: NodeTree, nodes: [TreeNode], thread: UInt32)?
+  /// A restart or power-off has been asked: once.
+  var machineAsked = false
   let mutex = Lock()
   /// One install at a time: the check that a name is free and its service.
   let installing = Lock()
@@ -400,7 +404,7 @@ public final class Launcher: @unchecked Sendable {
         throw LaunchError("\(m.file): can't make a job: \(error.rawValue)")
       }
       locked { services.append(service) }
-      if m.grants.contains(where: { $0.viaSvc }) || m.launcherLine != 0 { try buildSvc(service) }
+      if m.grants.contains(where: { $0.viaSvc }) || m.launcherLine != 0 || m.machineLine != 0 { try buildSvc(service) }
       // An app waits to be asked for.
       if m.app != nil {
         locked { service.state = "stopped" }
@@ -475,6 +479,13 @@ public final class Launcher: @unchecked Sendable {
         svc.mount("launcher", try controlChannel(), removeWhenGone: false)
       } catch {
         throw s.manifest.error(s.manifest.launcherLine, "can't serve the launcher's tree: \(error.rawValue)")
+      }
+    }
+    if s.manifest.machineLine != 0 {
+      do throws(Status) {
+        svc.mount("machine", try machineChannel(), removeWhenGone: false)
+      } catch {
+        throw s.manifest.error(s.manifest.machineLine, "can't serve the machine's tree: \(error.rawValue)")
       }
     }
     locked { s.svc = svc }
@@ -1046,12 +1057,9 @@ public final class Launcher: @unchecked Sendable {
   /// How long `stop` waits for each service's `shutdown` line.
   public static let shutdownPatience: Int64 = 5_000_000_000
 
-  /// Ends every service and the launcher's threads. First, each running
-  /// service's `shutdown` line is written to its file, the last started
-  /// first, while every service still runs (devmgr's stops the devices):
-  /// each on a thread of its own, waited for `shutdownPatience` at most.
-  public func stop() {
-    locked { stopping = true }
+  /// Writes each running service's `shutdown` line, the last started first
+  /// (`stop`'s first part, and a restart's or power-off's, Machine.swift).
+  func announceShutdown() {
     let asked = locked {
       services.reversed().compactMap { s -> (service: String, file: String, text: String)? in
         guard let d = s.manifest.shutdown, s.process != nil, s.export != nil else { return nil }
@@ -1065,6 +1073,16 @@ public final class Launcher: @unchecked Sendable {
       }) else { continue }
       _ = try? thread.wait(for: Signals.terminated, deadline: Clock.monotonic() + Launcher.shutdownPatience)
     }
+  }
+
+  /// Ends every service and the launcher's threads. First, each running
+  /// service's `shutdown` line is written to its file, the last started
+  /// first, while every service still runs (devmgr's stops the devices):
+  /// each on a thread of its own, waited for `shutdownPatience` at most.
+  public func stop() {
+    locked { stopping = true }
+    announceShutdown()
+    stopMachineTree()
     if let statusNode { tree.remove(statusNode) }
     statusNode = nil
     if let c = locked({ control }) {

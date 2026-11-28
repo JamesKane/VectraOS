@@ -4,6 +4,8 @@
 service desktop-test
 program desktop-test
 use windows
+use kbdfs
+mount /data fs/volume
 grant windows prompt
 use factotum
 grant factotum admin

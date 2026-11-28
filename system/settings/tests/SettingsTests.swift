@@ -143,6 +143,8 @@ func runRc(_ script: String, _ ns: Namespace) -> (out: String, err: String, stat
   #expect(Settings.set(Settings.repeatRate, .int(500), rig.ns))
   #expect(Settings.value(Settings.repeatRate, rig.ns) == .int(30))
   #expect(Settings.repeatRate.accept(.string("fast")) == .int(30)
+  // A layout kbdfs does not have is the default.
+  #expect(Settings.layout.accept(.string("fr")) == .string("us") && Settings.layout.accept(.string("de")) == .string("de"))
             && Settings.theme.accept(.string("Pink")) == .string("platinum-indigo"))
 }
 

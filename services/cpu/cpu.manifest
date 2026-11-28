@@ -47,4 +47,5 @@ mount /dev/kprint console/kprint
 mount /data fs/volume create optional
 mount /dev/bin fs/volume/bin create optional
 launcher
+machine
 restart on-failure
