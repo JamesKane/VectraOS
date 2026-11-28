@@ -1,7 +1,7 @@
 page vulkan-present 8
 summary present 120 frames of a Vulkan swapchain to a window of Radharc's, through Vulkan's C interface and our window surface
 src user/tier1/vulkan-present.c user/tier1/vulkan-present.manifest user/tier1/vulkan-present-board.manifest graphics/vulkan/drivers/core/registry/Windows.swift graphics/vulkan/drivers/core/lib/Presentation.swift
-keys vulkan present swapchain surface window radharc frame fifo resize fullscreen pixel c tier 1 ok
+keys vulkan present swapchain surface window radharc frame fifo mailbox resize fullscreen pixel c tier 1 ok
 
 # SYNOPSIS
 
@@ -16,7 +16,7 @@ It is linked against the Vulkan layer's registry (vulkancore(2)) and the SDK's l
 Like vulkan-test(8) it asks the loader for each command by name.
 
 It checks that the instance offers the two instance extensions and the device the swapchain; makes an instance with them, and a surface: a window of 320 by 240 titled `vulkan-present`.
-The surface's extent must be that size, with two to three images; its formats `B8G8R8A8_UNORM` and `B8G8R8A8_SRGB`; its one present mode FIFO.
+The surface's extent must be that size, with two to four images; its formats `B8G8R8A8_UNORM` and `B8G8R8A8_SRGB`; its present modes FIFO and MAILBOX.
 It makes a swapchain of three `B8G8R8A8_UNORM` images, and a render pass, framebuffers and a pipeline for them.
 
 It then draws 120 frames.

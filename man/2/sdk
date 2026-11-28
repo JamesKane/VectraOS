@@ -42,6 +42,7 @@ struct Loop: ~Copyable {
   mutating func removeImage(_ id: WindowID, image: UInt32)
   func imageIsFree(_ id: WindowID, image: UInt32) -> Bool
   func canPresent(_ id: WindowID) -> Bool
+  mutating func setPresentMode(_ id: WindowID, _ mode: PresentMode)
   mutating func presentImage(_ id: WindowID, image: UInt32, configSeq: UInt64,
                              damage: (x: Int32, y: Int32, width: Int32,
                              height: Int32)? = nil,
@@ -113,7 +114,8 @@ A frame's `target` is when the next present should reach the screen, `presentedA
 A program that draws its pixels elsewhere (a GPU: Loinnir's window, a Vulkan swapchain) gives the window images of its own instead: `addImage` gives the window an image of `width` by `height` pixels (0x00RRGGBB words, sRGB, `stride` pixels a row) in a VMO the program made, and returns its number; the SDK keeps a reference of its own to the VMO and never reads or writes the pixels, and `alpha` says how Radharc reads their top byte (`.opaque` unless the image says otherwise).
 `addImage`'s `acquire` is a counter the program's GPU raises as its timeline (gpucore(2)'s `timelineHandle`), which the window takes as the image's acquire counter; without it the SDK keeps one of its own.
 `presentImage` shows it at the first vblank at which it is drawn: at once for an image with the SDK's counter (the program has waited for the GPU), and once the timeline reaches `drawnAt` for one given the GPU's (which must name it; the program does not wait), with the same rules as `present`: `staleConfig` for another configure, and `noCredit` where Radharc has not yet answered the window's last present; `canPresent` says whether it would be taken now.
-`imageIsFree` says whether Radharc reads the image no more, which is true until it is first presented and again once a later present has been shown, and `removeImage` takes it back from the window.
+`setPresentMode` makes the window's presents `.fifo`, as it starts, or `.mailbox` (radharc(4)): a present of a mailbox window doesn't wait for the last one's answer, and a present drawn replaces the one Radharc hasn't shown yet, whose image is free when the present returns; `canPresent` is then always true, and Radharc shows the newest drawn at each vblank. A restarted Radharc is told it again.
+`imageIsFree` says whether Radharc reads the image no more, which is true until it is first presented and again once a later present has been shown or has replaced it, and `removeImage` takes it back from the window.
 The images are added again, and the last present shown, to a restarted Radharc, as the surface's buffers are.
 Keys come as `.keyDown` and `.keyUp` with the key's HID usage (`KeyUsage`), its unshifted character in the layout and the modifiers after it, the pointer as `.pointer` in the window's points with its buttons, and the wheel as `.wheel`, a notch 10 points; only the focused window has keys.
 The close box is `.close`, and the program decides; so is a popup's owner closing.

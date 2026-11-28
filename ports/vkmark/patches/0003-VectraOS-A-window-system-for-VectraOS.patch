@@ -9,14 +9,14 @@ Khronos's headers), presented to through VK_KHR_swapchain. --size is the
 window's size in points and the swapchain's extent the surface's current
 one in pixels; --fullscreen asks for the screen and waits for the resize.
 Closing the window or pressing Escape ends the run. The probe is good
-where the program's namespace has /svc/windows. Radharc presents FIFO
-only, so mailbox, vkmark's default, becomes FIFO.
+where the program's namespace has /svc/windows. The present mode is
+the one asked for, mailbox by default, as Radharc presents both.
 ---
  src/ws/vectraos_native_system.cpp        | 163 +++++++++++++++++++++++
  src/ws/vectraos_native_system.h          |  47 +++++++
- src/ws/vectraos_window_system_plugin.cpp |  52 ++++++++
+ src/ws/vectraos_window_system_plugin.cpp |  43 ++++++
  src/ws/window_system_priority.h          |   1 +
- 4 files changed, 263 insertions(+)
+ 4 files changed, 254 insertions(+)
  create mode 100644 src/ws/vectraos_native_system.cpp
  create mode 100644 src/ws/vectraos_native_system.h
  create mode 100644 src/ws/vectraos_window_system_plugin.cpp
@@ -245,10 +245,10 @@ index 0000000..13a43ec
 +};
 diff --git a/src/ws/vectraos_window_system_plugin.cpp b/src/ws/vectraos_window_system_plugin.cpp
 new file mode 100644
-index 0000000..4a43129
+index 0000000..781cf83
 --- /dev/null
 +++ b/src/ws/vectraos_window_system_plugin.cpp
-@@ -0,0 +1,52 @@
+@@ -0,0 +1,43 @@
 +/*
 + * SPDX-License-Identifier: LGPL-2.1-or-later
 + *
@@ -260,9 +260,8 @@ index 0000000..4a43129
 + * version 2.1 of the License, or (at your option) any later version.
 + *
 + * The VectraOS window system: a swapchain on a window of Radharc's
-+ * (vectraos_native_system.h). Radharc presents FIFO and nothing else, so a
-+ * run asking for mailbox, vkmark's default, gets FIFO; a run asking for
-+ * another mode the surface lacks fails as it would elsewhere.
++ * (vectraos_native_system.h). Radharc presents FIFO and mailbox; a run
++ * asking for another mode the surface lacks fails as it would elsewhere.
 + */
 +
 +#include "window_system_plugin.h"
@@ -270,7 +269,6 @@ index 0000000..4a43129
 +#include "vectraos_native_system.h"
 +#include "window_system_priority.h"
 +
-+#include "log.h"
 +#include "options.h"
 +
 +#include <unistd.h>
@@ -289,16 +287,9 @@ index 0000000..4a43129
 +
 +std::unique_ptr<WindowSystem> vkmark_window_system_create(Options const& options)
 +{
-+    auto present_mode = options.present_mode;
-+    if (present_mode == vk::PresentModeKHR::eMailbox)
-+    {
-+        Log::info("VectraOSWindowSystemPlugin: Radharc presents FIFO only: using fifo\n");
-+        present_mode = vk::PresentModeKHR::eFifo;
-+    }
-+
 +    return std::make_unique<SwapchainWindowSystem>(
 +        std::make_unique<VectraOSNativeSystem>(options.size.first, options.size.second),
-+        present_mode,
++        options.present_mode,
 +        options.pixel_format);
 +}
 diff --git a/src/ws/window_system_priority.h b/src/ws/window_system_priority.h

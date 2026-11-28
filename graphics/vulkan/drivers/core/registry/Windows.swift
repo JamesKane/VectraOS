@@ -136,7 +136,7 @@ final class VXWindow: PresentWindow, @unchecked Sendable {
   func present(_ image: UInt32, drawnAt: UInt64?) -> PresentOutcome {
     var waited: UInt64 = 0
     while true {
-      // Radharc takes one present of a window at a time until its frame comes back: FIFO.
+      // FIFO: Radharc takes one present of a window at a time until its frame comes back. Mailbox: any time.
       pump()
       if closed { return .lost }
       if system.box!.loop.canPresent(id) {
@@ -158,6 +158,8 @@ final class VXWindow: PresentWindow, @unchecked Sendable {
       waited += 20_000_000
     }
   }
+
+  func setMailbox(_ on: Bool) { system.box!.loop.setPresentMode(id, on ? .mailbox : .fifo) }
 
   func takeEvents() -> [WindowEvent] {
     defer { queue = [] }

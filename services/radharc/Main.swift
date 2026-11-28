@@ -21,10 +21,11 @@
 // periods slept to (D27: there is no display timeline). It latches
 // `latchLead` before the vblank, so that what it composes is out by the
 // vblank: it takes each window's oldest present whose images are drawn
-// (their acquire counters read, never waited on), composes the damage
-// once, copies it out, and sends each of those windows a `frame`: when it
-// was shown, the next vblank, its credit back. A window may queue its
-// latency's worth of presents (1 to 3). A hidden one's are latched about
+// (their acquire counters read, never waited on), or a mailbox window's
+// newest drawn (D184, Presents.swift), composes the damage once, copies it
+// out, and sends each of those windows a `frame`: when it was shown, the
+// next vblank, its credit back. A window may queue its latency's worth of
+// presents (1 to 3). A hidden one's are latched about
 // once a second. With nothing changing, it never wakes.
 //
 // Its tree, each client's own (`export per-client`: the launcher names the
@@ -95,19 +96,6 @@ final class InputOut: @unchecked Sendable {
   }
 }
 
-/// A present waiting for a vblank.
-struct Queued {
-  var seq: UInt64
-  var size: (width: Int, height: Int)
-  var layers: [Layer]
-  var damage: Radharc.Rect?
-  var acquire: Int64
-  var number: Int64
-  var used: [UInt32]
-  /// The theme generation it is drawn in (D119; 0: the window never said).
-  var theme: UInt64 = 0
-}
-
 /// The output on the boot framebuffer: write-combining, written in runs.
 @safe final class FramebufferOut: @unchecked Sendable {
   let address: UInt
@@ -149,11 +137,8 @@ final class WindowState: @unchecked Sendable {
   let io: InputOut
   var server: UInt64 = 0
   var pending: [RadharcIPC.Configure] = []
-  /// Presents not yet latched, oldest first; at most `latency`.
-  var queue: [Queued] = []
-  var latency = 1
-  /// The present on screen: its number and the images it reads.
-  var shown: (number: Int64, used: [UInt32])?
+  /// Its presents: those queued, the one on screen, its mode and latency (Presents.swift).
+  var presents = WindowPresents()
   var lastLatched: Int64 = 0
   /// The theme generation its presents are drawn in, and the one shown
   /// (D119; 0: it doesn't follow the theme).
@@ -231,6 +216,8 @@ final class WindowState: @unchecked Sendable {
   var deskShown = false, panelShown = false, desktopUp = false
   var shownAfter: [Int64] = []
   var latches = 0
+  /// Mailbox windows' presents replaced, never shown (D184).
+  var replacedPresents = 0
   /// Input read, and events the windows' rings had no room for.
   var keys = 0
   var pointer = 0
@@ -278,6 +265,10 @@ final class WindowState: @unchecked Sendable {
   /// Whether the GPU's frames are shown as they are (its two targets attached to the display's one output): nothing on
   /// the CPU copies or reads them.
   var directOn = false
+  /// The target the last latch drew for the display to show, after the lock (`showDirect`); and whether the display
+  /// refused the last, so that the CPU's path draws the next whole.
+  var directShow: Int?
+  var directFailed = false
   /// Where the GPU is found (Radharc's namespace), once there is a display driver to show on.
   var gpuNamespace: Namespace?
   /// A GPU that comes after Radharc does (devmgr is still binding drivers when the display is found): tried again
@@ -409,17 +400,15 @@ final class WindowState: @unchecked Sendable {
   func latch(vblank: Int64, now: Int64) {
     var latched: [(WindowState, Int64)] = []
     for ws in windows {
-      guard let q = ws.queue.first else { continue }
+      guard !ws.presents.queue.isEmpty else { continue }
       if scene.isHidden(ws.id) && vblank - ws.lastLatched < 1_000_000_000 - period / 2 { continue }
-      let drawn = ws.images.allSatisfy { i in !q.used.contains(i.id) || ((try? Counter.read(i.acquire)) ?? 0) >= q.acquire }
-      guard drawn else { continue }
-      ws.queue.removeFirst()
+      // FIFO's oldest present once drawn, mailbox's newest drawn; what the last one read and nothing reads now is free.
+      var releases: [ImageRelease] = []
+      let before = ws.presents.replaced
+      guard let q = ws.presents.latch(drawn: { isDrawn($0, ws) }, releases: &releases) else { continue }
+      apply(releases, ws)
+      replacedPresents += ws.presents.replaced - before
       scene.present(ws.id, seq: q.seq, size: q.size, layers: q.layers, damage: q.damage)
-      // What the last present read and this one doesn't is free.
-      if let shown = ws.shown {
-        for i in ws.images where shown.used.contains(i.id) && !q.used.contains(i.id) { release(i, to: shown.number) }
-      }
-      ws.shown = (q.number, q.used)
       ws.lastLatched = vblank
       if q.theme != 0 { ws.shownTheme = q.theme }
       latched.append((ws, q.number))
@@ -459,9 +448,37 @@ final class WindowState: @unchecked Sendable {
     for (ws, number) in latched {
       ws.frames.append(RadharcIPC.Frame(presented: number, presentedAt: max(done, vblank), vblank: vblank,
                                         target: vblank + period,
-                                        credits: UInt32(ws.latency - ws.queue.count)))
+                                        credits: UInt32(ws.presents.credits)))
       if ws.server != 0 { dispatcher.wake(ws.server) }
     }
+  }
+
+  /// Whether every image a present reads is drawn: its acquire counter at the present's value.
+  func isDrawn(_ q: QueuedPresent, _ ws: WindowState) -> Bool {
+    ws.images.allSatisfy { i in !q.used.contains(i.id) || ((try? Counter.read(i.acquire)) ?? 0) >= q.acquire }
+  }
+
+  /// Raises the release counters of a window's images that nothing reads now.
+  func apply(_ releases: [ImageRelease], _ ws: WindowState) {
+    for r in releases {
+      for i in ws.images where i.id == r.image { release(i, to: r.value) }
+    }
+  }
+
+  /// Shows the target the latch drew, on the latch thread with the state's lock dropped. If the display refuses it,
+  /// the next latch draws the whole desk on the CPU's path, as a frame that fails on the GPU is.
+  func showDirect() {
+    guard let i = lock.withLock({ () -> Int? in
+      defer { directShow = nil }
+      return directShow
+    }), let sink = framebuffer.display
+    else { return }
+    if sink.presentDirect(i) { return }
+    lock.withLock {
+      directFailed = true
+      scene.damageAll()
+    }
+    wake()
   }
 
   /// Raises an image's release counter to `value` (counters only add, D25).
@@ -479,7 +496,7 @@ final class WindowState: @unchecked Sendable {
     var next: Int64? = idle ? nextMinute : min(lastInput + idleAfter, nextMinute ?? .max)
     // The lock's (D118).
     if lockAfter > 0, !scene.locked, canUnlock { next = min(next ?? .max, lastInput + lockAfter) }
-    for ws in windows where !ws.queue.isEmpty {
+    for ws in windows where !ws.presents.queue.isEmpty {
       guard scene.isHidden(ws.id) else { return 0 }
       let at = ws.lastLatched + 1_000_000_000 - period / 2
       if at <= vblank { return 0 }
@@ -536,15 +553,19 @@ final class WindowState: @unchecked Sendable {
     lateGPU()
     var d = scene.takeDamage()
     guard !d.isEmpty else { return }
-    // A frame the GPU draws into a target the display shows as it is: no copy, nothing read by the CPU.
-    if directOn, let g = gpu, let sink = framebuffer.display {
-      if let i = g.renderDirect(scene), sink.presentDirect(i) {
+    // A frame the GPU draws into a target the display shows as it is: no copy, nothing read by the CPU. It is shown
+    // after the state's lock is dropped (`showDirect`): the driver's present returns at the display's latch, up to a
+    // frame later, and a window's present waits for the lock.
+    if directOn, !directFailed, let g = gpu, framebuffer.display != nil {
+      if let i = g.renderDirect(scene) {
+        directShow = i
         frames += 1
         return
       }
       // It failed: the shadow wasn't kept up, so the CPU path draws the whole desk this time.
       d = Radharc.Rect(x: 0, y: 0, width: scene.width, height: scene.height)
     }
+    directFailed = false
     // The GPU's (D121) where there is one, else the CPU's.
     if !(unsafe gpu?.render(scene, damage: d, into: shadow) ?? false) {
       let font = Font.spleen8x16
@@ -1173,9 +1194,7 @@ struct WindowSession: RadharcIPC.WindowHandler {
   func removeImage(id: UInt32) {
     state.lock.withLock {
       // Shown: free from that present on (it's read no more).
-      if let shown = ws.shown, shown.used.contains(id) {
-        for i in ws.images where i.id == id { state.release(i, to: shown.number) }
-      }
+      if let r = ws.presents.remove(image: id) { state.apply([r], ws) }
       ws.images.removeAll { $0.id == id }
       state.scene.window(ws.id)?.images.removeAll { $0.id == id }
     }
@@ -1197,14 +1216,18 @@ struct WindowSession: RadharcIPC.WindowHandler {
                acquire: Int64, number: Int64) throws(RadharcIPC.WindowError)
   {
     let d: Radharc.Rect? = damage.isEmpty ? nil : damage.dropFirst().reduce(rect(damage[0])) { $0.union(rect($1)) }
-    let q = Queued(seq: seq, size: (Int(width), Int(height)),
-                   layers: layers.map { Layer(image: $0.image, color: $0.color, rect: rect($0.area)) }, damage: d,
-                   acquire: acquire, number: number, used: layers.map { $0.image }.filter { $0 != 0 })
+    let q = QueuedPresent(seq: seq, size: (Int(width), Int(height)),
+                          layers: layers.map { Layer(image: $0.image, color: $0.color, rect: rect($0.area)) }, damage: d,
+                          acquire: acquire, number: number, used: layers.map { $0.image }.filter { $0 != 0 })
     let taken = state.lock.withLock { () -> Bool in
-      guard ws.queue.count < ws.latency else { return false }
       var q = q
       q.theme = ws.drawingTheme
-      ws.queue.append(q)
+      // A mailbox window's presents before the newest drawn are replaced here, their images free at once.
+      var releases: [ImageRelease] = []
+      let before = ws.presents.replaced
+      guard ws.presents.take(q, drawn: { state.isDrawn($0, ws) }, releases: &releases) else { return false }
+      state.apply(releases, ws)
+      state.replacedPresents += ws.presents.replaced - before
       if let k = ws.keyAt, ws.keyDrawn == nil { ws.keyDrawn = Clock.monotonic() - k.time }
       return true
     }
@@ -1372,7 +1395,11 @@ struct WindowSession: RadharcIPC.WindowHandler {
 
   func setLatency(frames: UInt32) throws(RadharcIPC.WindowError) {
     guard frames >= 1 && frames <= 3 else { throw .invalid }
-    state.lock.withLock { ws.latency = Int(frames) }
+    state.lock.withLock { ws.presents.latency = Int(frames) }
+  }
+
+  func setPresentMode(_ mode: RadharcIPC.PresentMode) {
+    state.lock.withLock { ws.presents.mode = mode }
   }
 }
 
@@ -1753,6 +1780,15 @@ func pointerToWindow(_ e: InputEvent, _ state: State) {
     state.scene.gave(ws.id)
     state.inputReached(ws.id)
   }
+}
+
+/// The mailbox windows for `status` (D184): how many, the presents they had replaced, and a line each, its presents
+/// taken and replaced. Under the state's lock.
+func mailboxStatus(_ state: State) -> String {
+  let mailbox = state.windows.filter { $0.presents.mode == .mailbox }
+  var out = "mailbox windows \(mailbox.count) replaced \(state.replacedPresents)\n"
+  for ws in mailbox { out += "mailbox \(ws.id) presents \(ws.presents.taken) replaced \(ws.presents.replaced)\n" }
+  return out
 }
 
 /// The latch's timing for `status`: medians and maxima of recent frames.
@@ -2138,6 +2174,7 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
           sleep(until: vblank - state.latchLead)
           let woke = Clock.monotonic()
           state.lock.withLock { state.latch(vblank: vblank, now: woke) }
+          state.showDirect()
         }
       }
     } catch {
@@ -2289,6 +2326,7 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
             + "theme switch \(state.themeSwitchFrames) frames switches \(state.themeSwitches)\n"
             + "key draw \(state.keyDraw.last / 1000) us most \(state.keyDraw.most / 1000) us shown \(state.keyDraw.frames) frames"
             + " most \(state.keyDraw.mostFrames) timed \(state.keyDraw.timed)\n"
+            + mailboxStatus(state)
             + (state.firstShown.map { "first frame at \($0.at) \($0.title)\n" } ?? "")
             + (state.gpu.map { "renderer gpu frames \($0.frames) last \($0.lastFrame / 1000) us on \($0.backend)\(state.directOn ? " scanout direct" : "")\n" } ?? "renderer cpu\n")
         }

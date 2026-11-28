@@ -50,7 +50,12 @@ final class OutputImage {
 }
 
 /// The outputs of a display driver, as one desk.
+///
+/// Its own lock is held over each use of the driver's channel and the outputs: the latch thread shows a direct frame
+/// (`presentDirect`) after it drops the state's lock, since the driver's present returns at the display's latch, and
+/// a window's present must not wait for that; everything else here is called under the state's lock, which comes first.
 final class DisplaySink: @unchecked Sendable {
+  let lock = Lock()
   var client: DisplayDeviceIPC.DisplayClient
   var outputs: [OutputImage]
   /// Images of outputs before a resize: detached once the new ones have
@@ -123,7 +128,9 @@ final class DisplaySink: @unchecked Sendable {
 
   /// Attaches the GPU's two targets to the output, so that frames drawn into them are shown with no copy: the driver
   /// pins each target's pages and reads them as they are. False (nothing attached) if it cannot.
-  func attachDirect(_ gpu: GPURenderer) -> Bool {
+  func attachDirect(_ gpu: GPURenderer) -> Bool { lock.withLock { attachDirectLocked(gpu) } }
+
+  func attachDirectLocked(_ gpu: GPURenderer) -> Bool {
     guard gpu.direct, canShowDirect(width: gpu.width, height: gpu.height) else { return false }
     let o = outputs[0]
     var ids: [UInt32] = []
@@ -142,7 +149,9 @@ final class DisplaySink: @unchecked Sendable {
 
   /// Shows target `i` of the GPU as it is: the driver is told of no damage, so it writes nothing back from the CPU's
   /// caches (nothing on the CPU touched the pixels), and the frame is the GPU's, finished, in memory.
-  func presentDirect(_ i: Int) -> Bool {
+  func presentDirect(_ i: Int) -> Bool { lock.withLock { presentDirectLocked(i) } }
+
+  func presentDirectLocked(_ i: Int) -> Bool {
     guard let o = outputs.first, i < o.direct.count else { return false }
     let none = DisplayDeviceIPC.Area(x: 0, y: 0, width: 0, height: 0)
     if (try? client.present(output: o.id, image: o.direct[i], damage: [none])) != nil {
@@ -160,7 +169,9 @@ final class DisplaySink: @unchecked Sendable {
 
   /// New images for the outputs as `all` has them, where their sizes
   /// changed; the old retired. Whether the outputs are new.
-  func reattach(_ all: [DisplayDeviceIPC.Output]) -> Bool {
+  func reattach(_ all: [DisplayDeviceIPC.Output]) -> Bool { lock.withLock { reattachLocked(all) } }
+
+  func reattachLocked(_ all: [DisplayDeviceIPC.Output]) -> Bool {
     guard Self.sizes(all) != outputs.flatMap({ [Int($0.id), $0.width, $0.height] }) else { return false }
     let fresh = Self.attach(&client, all)
     guard !fresh.isEmpty else { return false }
@@ -186,6 +197,10 @@ final class DisplaySink: @unchecked Sendable {
   /// image not shown, with what the last frames put only in the other,
   /// and presented.
   func copy(_ d: Radharc.Rect, from shadow: UnsafeMutablePointer<UInt32>, width: Int) {
+    lock.withLock { unsafe copyLocked(d, from: shadow, width: width) }
+  }
+
+  func copyLocked(_ d: Radharc.Rect, from shadow: UnsafeMutablePointer<UInt32>, width: Int) {
     for o in outputs {
       let r = d.intersection(Radharc.Rect(x: o.x, y: 0, width: o.width, height: o.height))
       guard !r.isEmpty else { continue }
