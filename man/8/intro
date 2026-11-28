@@ -1,6 +1,7 @@
 page intro 8
 summary introduction to administration
-keys administration booting section
+src boot/Loader/BootEntryRequest.swift lib/bootentry/BootEntry/BootEntry.swift
+keys administration booting section boot entry bootentry bootorder uefi
 
 # DESCRIPTION
 
@@ -22,11 +23,41 @@ The loader says on the console which way it went: `acpi: made from the devicetre
 It passes the tree itself on: the kernel copies it into the boot data unread, and says its size on its `ACPI:` line, and devmgr(8) reads the devices from it.
 When firmware gives ACPI tables, any devicetree it also gives is not passed on.
 
+## The boot entry
+
+A system installed on a machine boots from an entry of its own in the firmware's boot menu, which the loader makes: the kernel calls no firmware after the loader hands over.
+The entry is asked for by a file on the boot volume, `\croi\bootentry`: ASCII lines, blank lines and `#` comments allowed, and exactly one of
+
+: `place=first`
+  Add the entry and put it first in `BootOrder`: the installed system's default.
+: `place=last`
+  Add it after every other entry, for a machine where another system stays the default.
+: `list`
+  Change nothing; print `BootOrder` and each entry in it.
+
+Before it reads the kernel the loader reads the request.
+For `place=` it makes a `Boot####` load option described `VectraOS`, active, whose file is the loader's own: the path of the device it was started from followed by its file path, so the entry starts the same file and a boot from the entry finds the same request file.
+It writes the option and `BootOrder` with the variables the firmware keeps (non-volatile, boot and runtime services), puts the number in `BootOrder` where the request says, and says so: `boot entry: Boot0008 added, first` and `boot entry: BootOrder 0008 0000 0001`.
+Then it removes the request and says `boot entry: request removed`, so a request acts once, and goes on to boot as usual.
+
+An entry for the same file, found in `BootOrder` or among the numbers from `Boot0000` up to the first unused one, is reused: it is rewritten if it differs, never made twice, and `boot entry: Boot0008 reused, last` says so.
+A reused entry moves to the place the request names, whatever its place was.
+No other entry is changed, and the others' order is kept.
+A request that is malformed is reported and removed, and changes nothing.
+A variable the firmware refuses to write is reported with its status; the request is then kept, so the next boot tries again, and the boot goes on.
+`list` prints each entry as `boot entry: Boot0008 active "VectraOS" \EFI\BOOT\BOOTAA64.EFI`: its number, whether it is active, its description and the last file name in its path.
+Without a request file the loader says nothing of it and touches no variable.
+
 # SEE ALSO
 
 launcher(8), devmgr(8), power(8), shell(8), manifest(6)
 
 # BUGS
+
+The boot entry holds at most 128 numbers in `BootOrder` and options of 1024 bytes; a firmware with more is refused and left as it is.
+It looks for an entry to reuse only among those in `BootOrder` and those numbered without a gap from 0, so an entry for the same file in neither, beyond a gap in the numbers, is not found, and a second is made.
+A volume that cannot delete a file leaves the request, which then acts again at every boot (the entry is reused, so the effect is the same).
+The loader's own path must fit in 1024 bytes.
 
 Tables made from a devicetree describe no PCI (no MCFG) and no devices beyond the console (the DSDT is empty); devmgr(8) finds the devices in the tree the boot data carries.
 A tree whose ISA string is longer than 2 KiB is refused.

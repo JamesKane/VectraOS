@@ -17,6 +17,9 @@ cmake/arch/	all	-	boot-smoke,boot-baseline,boot-below-baseline,boot-launch,boot-
 ld/	all	-	all	-
 boot/	all	-	all	-
 boot/Loader/Baseline.swift	all	-	boot-smoke,boot-baseline,boot-below-baseline	-
+boot/Loader/BootEntryRequest.swift	all	-	boot-entry,boot-smoke	man
+boot/tests/	all	-	boot-entry	-
+lib/bootentry/	all	BootEntryTests	boot-entry,boot-smoke	man
 boot/Loader/Devicetree.swift	rv64	-	boot-devicetree,boot-smoke	-
 tools/qemu.sh	all	-	all	-
 tools/peer-bench/	arm64	-	-	-
