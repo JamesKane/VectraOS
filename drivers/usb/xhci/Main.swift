@@ -10,11 +10,16 @@
 // interrupt (MSI-X where it has it, else its INTx or GSI), and runs the
 // USB bus on a thread of its own (drivers/usb/bus, over Host.swift): hubs, and HID's boot keyboards
 // and mice, whose keys go to the /dev/kbin and pointer records to the
-// /dev/mousein devmgr mounted for it (D83). Its tree: `status`.
+// /dev/mousein devmgr mounted for it (D83). A mass storage stick (USB's
+// Bulk-Only Transport and SCSI, drivers/usb/lib/Mass.swift, run by the bus's
+// thread) is the one removable disk of the unit it serves at `sd`, which
+// devmgr binds at /dev/sdU<n> (sd(3)): its medium comes and goes with the
+// stick. Its tree: `sd` and `status`.
 
 import DriverHost
 import IPC
 import Node
+import Sd
 import Sys
 
 @main struct XHCIDriver {
@@ -24,6 +29,14 @@ import Sys
     let noncoherent = start.args.contains { $0.utf8.elementsEqual("--noncoherent".utf8) }
     let counts = BusCounts()
     var lines: [String] = []
+    let dispatcher: IPCDispatcher
+    do throws(Status) {
+      dispatcher = try IPCDispatcher()
+    } catch {
+      Process.exit(code: 1)
+    }
+    let tree = NodeTree(dispatcher: dispatcher)
+    var sticks: StickSlot?
     let namespace = try? Namespace(start)
     let links = namespace?.readText("/dev/dt/links").map { ProvidedLink.parse($0) }
     do throws(Status) {
@@ -61,7 +74,15 @@ import Sys
       if let h = try? namespace?.connect("/dev/mousein") { mousein = h.release() }
       if kbin == 0 { lines.append("no /dev/kbin: keys go nowhere") }
       if mousein == 0 { lines.append("no /dev/mousein: the pointer goes nowhere") }
-      let bus = Bus(XHCIHost(hc), counts: counts, kbin: kbin, mousein: mousein)
+      // The one disk a stick is: its unit on a dispatcher of its own, since
+      // the tree waits on its thread for a mount's answers.
+      let disks = try IPCDispatcher()
+      let unit = SdUnit(dispatcher: disks)
+      _ = try Thread.spawn { try? disks.run() }.release()
+      _ = tree.mount("sd", try unit.channel())
+      let slot = StickSlot(unit)
+      sticks = slot
+      let bus = Bus(XHCIHost(hc), counts: counts, kbin: kbin, mousein: mousein, sink: slot)
       _ = try Thread.spawn { bus.run() }.release()
     } catch {
       lines.append("FAILED: status \(error.rawValue)")
@@ -70,13 +91,13 @@ import Sys
     print("xhci: " + lines.joined(separator: "; "))
 
     do throws(Status) {
-      let dispatcher = try IPCDispatcher()
-      let tree = NodeTree(dispatcher: dispatcher)
+      let slot = sticks
       tree.text("status", read: {
         counts.lock.withLock {
           head + (counts.ready ? "bus ready\n" : "bus starting\n") + counts.devices.map { $0 + "\n" }.joined()
             + "keys to kbdfs \(counts.keys), refused \(counts.keysRefused)\n"
             + "pointer reports to mouse \(counts.reports), refused \(counts.reportsRefused)\n"
+            + (slot.map { $0.status } ?? "")
             + "transfer errors \(counts.transferErrors), attach failures \(counts.attachFailures)\n"
             + "interrupts \(counts.interrupts)\n"
         }
@@ -134,5 +155,90 @@ enum DWC3Host {
     regs.store32(DWC3.gusb3pipectl, dwc3.usb3(regs.load32(DWC3.gusb3pipectl)))
     regs.store32(DWC3.gusb2phycfg, dwc3.usb2(regs.load32(DWC3.gusb2phycfg)))
     lines.append("DWC3 core 0x\(String(id, radix: 16)), a host")
+  }
+}
+
+/// The sd(3) disk a stick is: requests go to the bus's thread, which runs
+/// them a piece at a time and answers each as it ends.
+final class StickDisk: Disk, @unchecked Sendable {
+  let storage: MassStorage
+
+  init(_ storage: MassStorage) { self.storage = storage }
+
+  var name: String { storage.name }
+  var sectors: UInt64 { storage.sectors }
+  var sectorSize: Int { storage.sectorSize }
+  var readOnly: Bool { storage.readOnly }
+
+  static func failure(_ e: SCSIError?) -> NodeIPC.NodeError? {
+    switch e {
+    case nil: nil
+    case .protect?: .denied
+    case .invalid?, .notSupported?: .invalid
+    case .io?, .noMedium?, .gone?: .io
+    }
+  }
+
+  func start(_ op: SdOp, sector: UInt64, _ data: SectorBuffer, done: @escaping @Sendable (NodeIPC.NodeError?) -> Void) {
+    storage.submit(unsafe MassRequest(op == .read ? .read : .write, sector: sector, buffer: data.bytes) { done(Self.failure($0)) })
+  }
+
+  func flush(done: @escaping @Sendable (NodeIPC.NodeError?) -> Void) {
+    storage.submit(unsafe MassRequest(.flush, sector: 0, buffer: UnsafeMutableRawBufferPointer(start: nil, count: 0)) {
+      done(Self.failure($0))
+    })
+  }
+}
+
+/// Where a stick goes: the unit's one disk. A second stick on the bus has
+/// no disk, and says so in the status.
+final class StickSlot: MassSink, @unchecked Sendable {
+  let unit: SdUnit
+  let lock = Lock()
+  var current: MassStorage?
+  var seen = 0, refused = 0
+
+  init(_ unit: SdUnit) { self.unit = unit }
+
+  func appeared(_ storage: MassStorage) -> Bool {
+    let taken = lock.withLock { () -> Bool in
+      seen += 1
+      guard current == nil else {
+        refused += 1
+        return false
+      }
+      current = storage
+      return true
+    }
+    guard taken else { return false }
+    // Its table is read through requests the bus's thread runs: not here.
+    let slot = self
+    let started = (try? Thread.spawn {
+      slot.unit.change(to: StickDisk(storage), while: { slot.lock.withLock { slot.current === storage } })
+    })?.release()
+    if started == nil { gone(storage) }
+    return started != nil
+  }
+
+  func gone(_ storage: MassStorage) {
+    let was = lock.withLock { () -> Bool in
+      guard current === storage else { return false }
+      current = nil
+      return true
+    }
+    if was { unit.change(to: nil) }
+  }
+
+  var status: String {
+    lock.withLock {
+      var text = "sticks seen \(seen), without a disk \(refused)\n"
+      if let s = current {
+        text += "disk: \(s.name), \(s.sectors) sectors of \(s.sectorSize)\(s.readOnly ? ", read only" : "")\n"
+        text += "disk: \(s.summary)\n"
+      } else {
+        text += "disk: no stick\n"
+      }
+      return text
+    }
   }
 }

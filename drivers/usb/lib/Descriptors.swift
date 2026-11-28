@@ -248,9 +248,12 @@ public enum EndpointRules {
     e.type == 0 ? 4 : UInt32(e.type) + (e.isIn ? 4 : 0)
   }
 
-  /// The most bytes it moves in one service interval (Max ESIT Payload).
+  /// The most bytes it moves in one service interval (Max ESIT Payload):
+  /// only an interrupt or isochronous endpoint has one, a bulk
+  /// endpoint's is 0.
   public static func esitPayload(_ e: Endpoint) -> UInt32 {
-    UInt32(e.maxPacket * (e.extra + 1) * (Int(e.burst) + 1))
+    guard e.type == 1 || e.type == 3 else { return 0 }
+    return UInt32(e.maxPacket * (e.extra + 1) * (Int(e.burst) + 1))
   }
 }
 

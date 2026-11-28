@@ -7,6 +7,8 @@
 // Configure Endpoint (§4.6.6). Transfers end as the event ring's
 // transfer events.
 
+import CroiMMIO
+import DriverHost
 import Sys
 
 /// A slot: its device's contexts and rings.
@@ -19,6 +21,9 @@ final class XHCISlot {
   var packetSize0: Int
   var hubPorts = 0, thinkTime: UInt32 = 0
   var pipes: [XHCIPipe] = []
+  /// A stick's data buffer: 64 KiB the controller reaches, aligned to
+  /// 64 KiB so that no TRB's buffer crosses one (§4.11.5.1).
+  var window: Page?
 
   init(slot: Int, speed: Speed, placement: Placement, packetSize0: Int, output: Page, input: Page, buffer: Page,
        ep0: ProducerRing) {
@@ -54,11 +59,15 @@ final class XHCIHost: USBHost {
   let hc: Controller
   var slots: [XHCISlot] = []
   var lastDetail: String?
+  /// Data buffers given back by sticks that left, for the next.
+  var windows: [Page] = []
 
   init(_ hc: Controller) { self.hc = hc }
 
   var rootPorts: Int { hc.ports }
   var interrupts: Int { hc.interrupts }
+  var supportsBulk: Bool { true }
+  func wake() { hc.interrupt.wake() }
 
   /// `root port 2: USB 3, connected, link 0`: its protocol, connection
   /// and link state (PORTSC's PLS: 0 U0, 3 U3, 4 disabled, 5 Rx.Detect,
@@ -143,6 +152,8 @@ final class XHCIHost: USBHost {
     _ = try? hc.command(TRBType.disableSlot, slot: s.slot)
     hc.setDeviceContext(s.slot, nil)
     for p in [s.output, s.input, s.buffer, s.ep0.page] { hc.pages.give(p) }
+    if let w = s.window { windows.append(w) }
+    s.window = nil
     for p in s.pipes {
       hc.pages.give(p.ring.page)
       hc.pages.give(p.buffer)
@@ -182,6 +193,7 @@ final class XHCIHost: USBHost {
   /// is one, and each endpoint added with its ring.
   func open(_ s: XHCISlot, _ endpoints: [Endpoint], hub: (ports: Int, thinkTime: UInt32)?) throws(Status) -> [Int] {
     if let hub { (s.hubPorts, s.thinkTime) = (hub.ports, hub.thinkTime) }
+    if endpoints.contains(where: { $0.type == 2 }), s.window == nil { s.window = try takeWindow() }
     var added: [(Endpoint, XHCIPipe)] = []
     for e in endpoints {
       added.append((e, XHCIPipe(index: e.contextIndex, ring: ProducerRing(try hc.pages.take()),
@@ -201,7 +213,7 @@ final class XHCIHost: USBHost {
       let esit = EndpointRules.esitPayload(e)
       fillEndpoint(s, index: p.index, type: EndpointRules.type(e), packet: e.maxPacket,
                    interval: EndpointRules.interval(e, speed: s.speed), burst: UInt32(e.burst), esit: esit,
-                   average: esit, ring: p.ring)
+                   average: e.type == 2 ? 3072 : esit, ring: p.ring)
     }
     try hc.command(TRBType.configureEndpoint, slot: s.slot, parameter: s.input.bus)
     return added.map { $0.1.index }
@@ -243,6 +255,56 @@ final class XHCIHost: USBHost {
       guard e.parameter == at[at.count - 1] else { continue }
       return reads ? s.buffer.bytes(0, length - residual) : []
     }
+  }
+
+  /// 64 KiB of the controller's memory, 64 KiB aligned, for a stick's data.
+  func takeWindow() throws(Status) -> Page {
+    if let w = windows.popLast() { return w }
+    let a = try unsafe hc.pages.memory.allocate(bytes: 128 * 1024)
+    let skew = unsafe (65536 - Int(a.bus & 0xFFFF)) & 0xFFFF
+    return unsafe Page(address: UInt(bitPattern: a.pointer) + UInt(skew), bus: a.bus + UInt64(skew))
+  }
+
+  /// A bulk transfer of `length` bytes at the slot's window, one TRB, waited
+  /// for until `timeout` ns have passed (§4.11.2.1): the bytes moved, or
+  /// that the endpoint stalled or failed. A halted endpoint (a stall or a
+  /// transfer error) is reset and its ring emptied; one that never ended
+  /// is stopped and its ring emptied.
+  func bulk(_ s: XHCISlot, pipe: Int, length: Int, isIn: Bool, timeout: Int64) -> BulkResult {
+    guard let p = s.pipes.first(where: { $0.index == pipe }), let w = s.window, length <= 65536 else { return .failed }
+    let at = p.ring.push([TRB(parameter: w.bus, status: UInt32(length),
+                              control: TRBType.normal << 10 | 1 << 5 | (isIn ? 1 << 2 : 0))])[0]
+    hc.ring(s.slot, p.index)
+    guard let e = hc.wait(until: Clock.monotonic() + timeout, {
+      $0.type == TRBType.transferEvent && $0.slot == s.slot && $0.endpoint == p.index && $0.parameter == at
+    }) else {
+      hc.recover(slot: s.slot, endpoint: p.index, ring: p.ring, halted: false)
+      return .failed
+    }
+    switch e.completion {
+    case CompletionCode.success, CompletionCode.shortPacket:
+      return .moved(max(length - Int(e.status & 0xFF_FFFF), 0))
+    case CompletionCode.stall:
+      hc.recover(slot: s.slot, endpoint: p.index, ring: p.ring, halted: true)
+      return .stalled
+    default:
+      hc.recover(slot: s.slot, endpoint: p.index, ring: p.ring, halted: true)
+      return .failed
+    }
+  }
+
+  func bulkOut(_ s: XHCISlot, pipe: Int, _ bytes: [UInt8], timeout: Int64) -> BulkResult {
+    guard let w = s.window else { return .failed }
+    w.write(0, bytes)
+    croi_dma_barrier()  // the data before the TD that names it
+    return bulk(s, pipe: pipe, length: bytes.count, isIn: false, timeout: timeout)
+  }
+
+  func bulkIn(_ s: XHCISlot, pipe: Int, count: Int, timeout: Int64) -> (BulkResult, [UInt8]) {
+    let r = bulk(s, pipe: pipe, length: count, isIn: true, timeout: timeout)
+    guard case .moved(let n) = r, let w = s.window else { return (r, []) }
+    croi_dma_barrier()
+    return (r, w.bytes(0, n))
   }
 
   /// A pipe's next transfer, its buffer whole.

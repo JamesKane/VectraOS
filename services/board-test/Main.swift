@@ -157,6 +157,44 @@ func usb(_ ns: Namespace, _ hosts: [String], until deadline: Int64) {
   }
 }
 
+/// Each USB stick a host controller found (xhci(3)): its disk at /dev/sdU<n>
+/// serves its geometry, partition table and first sector. Read only: nothing
+/// is ever written to a stick here.
+func sticks(_ ns: Namespace, _ hosts: [String]) {
+  var found = 0
+  for h in hosts where h.utf8.starts(with: "xhci-".utf8) {
+    for l in lines(ns.readText("/svc/devmgr/drivers/\(h)/status") ?? "") where holds(l, ": mass storage") {
+      print("board-test: \(h): \(l)")
+      if holds(l, ": mass storage,") && !holds(l, "no free sd") { found += 1 }
+    }
+  }
+  guard found > 0 else {
+    print("board-test: no USB stick is plugged in")
+    return
+  }
+  let names = ((try? ns.list("/dev")) ?? []).map { $0.name }.filter { $0.utf8.starts(with: "sdU".utf8) }
+  // Their tables are read once the driver has found them: up to 10 s.
+  let deadline = Clock.monotonic() + 10_000_000_000
+  var live: [(name: String, ctl: String)] = []
+  while true {
+    live = names.compactMap { d in
+      let ctl = ns.readText("/dev/\(d)/ctl") ?? ""
+      return ctl.isEmpty || holds(ctl, "geometry 0 ") ? nil : (d, ctl)
+    }
+    if live.count >= found || Clock.monotonic() > deadline { break }
+    sleep(until: Clock.monotonic() + 100_000_000)
+  }
+  let served = live.count
+  for (d, ctl) in live {
+    for l in lines(ctl) { print("board-test: \(d): \(l)") }
+    check(lines(ctl).contains { $0.utf8.starts(with: "part data 0 ".utf8) }, "the stick at \(d) has its disk")
+    var sector: [UInt8] = []
+    if var f = try? ns.open("/dev/\(d)/data"), let b = try? f.read(offset: 0, max: 512) { sector = b }
+    check(sector.count == 512, "its first sector reads")
+  }
+  check(found == served, "each stick the hosts found is a disk at /dev/sdU*")
+}
+
 /// Each GPU (mali(3)): powered up in its order, its GPU_ID read and its
 /// read; and the SCMI agent it went through answering.
 func gpus(_ ns: Namespace, _ hosts: [String], until deadline: Int64) {
@@ -434,6 +472,7 @@ func composeOnTheCore(_ ns: Namespace, _ hosts: [String]) {
     disks(ns)
     volume(ns)
     usb(ns, hosts, until: Clock.monotonic() + 20_000_000_000)
+    sticks(ns, hosts)
     gpus(ns, hosts, until: Clock.monotonic() + 10_000_000_000)
     displays(ns, hosts, until: Clock.monotonic() + 10_000_000_000)
     power(ns, until: Clock.monotonic() + 10_000_000_000)
