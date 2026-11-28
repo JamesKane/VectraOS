@@ -124,6 +124,11 @@ Headless, the same build: 9312 (main's 9283).
   is a present call to Radharc and a CPU wait for the frame before, where
   headless does neither; phong and cel keep 77% and 72%, desktop 74%, clear
   48%.
+- **At the merge, 5610.** The same code rebased onto main, with vkmark's
+  patch 0004 in it, scored 5610 in one run: most scenes within a few
+  percent, cube 4675 (against 6872) and texture anisotropy=16 6258 (against
+  7245) lowest. Not yet studied: one run each, so the spread between runs
+  isn't known.
 
 ## The windowed rate: Radharc's frame took 62 ms (fixed, 2026-11-28)
 
