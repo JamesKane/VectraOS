@@ -365,8 +365,9 @@ enum AESCore {
   }
 
   static func encrypt(_ s: inout State, _ w: [UInt32]) {
+    let nr = w.count / 4 &- 1  // 10 rounds for AES-128, 14 for AES-256
     addRoundKey(&s, w, 0)
-    for round in 1..<14 {
+    for round in 1..<nr {
       subBytes(&s, inverse: false)
       shiftRows(&s, inverse: false)
       for i in 0..<16 { s[i] = mixColumn(s[i]) }
@@ -374,7 +375,27 @@ enum AESCore {
     }
     subBytes(&s, inverse: false)
     shiftRows(&s, inverse: false)
-    addRoundKey(&s, w, 14)
+    addRoundKey(&s, w, nr)
+  }
+
+  /// FIPS 197 §5.2's key expansion of a 16- or 32-byte key: 44 or 60 words.
+  static func expand(_ key: [UInt8]) -> [UInt32] {
+    let nk = key.count / 4
+    let total = 4 &* (nk &+ 7)
+    var w = [UInt32](repeating: 0, count: total)
+    for i in 0..<nk { w[i] = word(key, 4 &* i) }
+    var rcon: UInt32 = 1
+    for i in nk..<total {
+      var t = w[i &- 1]
+      if i % nk == 0 {
+        t = subWord(t >> 8 | t << 24) ^ rcon
+        rcon = xtime(rcon)
+      } else if nk > 6 && i % nk == 4 {
+        t = subWord(t)
+      }
+      w[i] = w[i &- nk] ^ t
+    }
+    return w
   }
 
   /// The inverse cipher (FIPS 197 §5.3), with the encryption's round keys.

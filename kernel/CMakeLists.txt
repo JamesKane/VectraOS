@@ -392,6 +392,11 @@ croi_user_program(${_radharc} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/r
   INCLUDES ${PROJECT_SOURCE_DIR}/graphics/vulkan/c/include ${PROJECT_SOURCE_DIR}/graphics/venus/c/include)
 # Every desktop test program's checks (check, within; user/test/native).
 set(_native_check ${PROJECT_SOURCE_DIR}/user/test/native/Check.swift)
+# bin/tls-test (D190): the TLS 1.3 client against openssl s_server on the
+# host, the roots and the other root it is told to distrust in lib/tls (boot-tls).
+set(_tls_tests ${PROJECT_SOURCE_DIR}/system/tls/tests)
+set(_tls_test ${CMAKE_CURRENT_BINARY_DIR}/tlstest.elf)
+croi_user_program(${_tls_test} PIE SYS IPC SWIFT ${_tls_tests}/native/Main.swift ${_native_check})
 set(_desktop_test ${CMAKE_CURRENT_BINARY_DIR}/desktoptest.elf)
 croi_user_program(${_desktop_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/radharc/tests/native/Main.swift)
 # bin/minimal, the SDK's reference app, and bin/sdk-test (boot-sdk).
@@ -751,6 +756,8 @@ set(_bootfs_entries bin/m2=${_m2} bin/sys-test=${_sys_test} bin/dl-test=${_dl_te
           bin/launcher=${_launcher} etc/launcher/apps=${_launch}/launcher/apps
           bin/launch-service=${_launch_service} bin/launch-app=${_launch_app}
           bin/launch-test=${_launch_test} etc/manifests/a.manifest=${_manifests}/a.manifest
+          bin/tls-test=${_tls_test} etc/manifests/tls-test.manifest=${_tls_tests}/native/tls-test.manifest
+          lib/tls/roots.pem=${_tls_tests}/pki/roots.pem lib/tls/other-root.pem=${_tls_tests}/pki/other-root.pem
           etc/manifests/b.manifest=${_manifests}/b.manifest
           etc/manifests/launch-test.manifest=${_launch_test_manifest} ${_time_bootfs}
           bin/bootfs=${_bootfs_service} etc/manifests/bootfs.manifest=${_manifests}/bootfs.manifest

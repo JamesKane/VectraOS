@@ -47,3 +47,15 @@ int libsec_aes_decrypt(const uint8_t *key, size_t keyLength, const uint8_t in[16
 /// AES-256-XTS over one data unit, `n` bytes (a multiple of 16): `key`'s
 /// first half the data key, its second the tweak key; 0 on success.
 int libsec_aes_xts(const uint8_t key[64], uint64_t unit, int decrypt, const uint8_t *in, size_t n, uint8_t *out);
+
+/// SHA-384 of `in`: 48 bytes into `out`; 0 on success.
+int libsec_sha384(const uint8_t *in, size_t n, uint8_t *out);
+
+/// AES-GCM with a 96-bit nonce and a 16-byte tag: `seal` writes the
+/// ciphertext (n bytes) then the tag to `out`; `open` takes the
+/// ciphertext in `in` and the tag after it (n + 16 bytes), writes n
+/// bytes to `out`, and returns nonzero if the tag is wrong.
+int libsec_aes_gcm_seal(const uint8_t *key, size_t keyLength, const uint8_t nonce[12], const uint8_t *aad,
+                        size_t aadLength, const uint8_t *in, size_t n, uint8_t *out);
+int libsec_aes_gcm_open(const uint8_t *key, size_t keyLength, const uint8_t nonce[12], const uint8_t *aad,
+                        size_t aadLength, const uint8_t *in, size_t n, uint8_t *out);

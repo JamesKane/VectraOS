@@ -309,6 +309,18 @@ set_tests_properties(boot-warmboot PROPERTIES TIMEOUT 120)
 # The launcher (V2's item 4): bootfs's manifests, run until bin/launch-test
 # ends; it exits with its code.
 croi_boot_program_test(launch launcher launcher.until=launch-test)
+# The TLS 1.3 client (D190) against `openssl s_server` on the host: bin/tls-test
+# dials 10.0.2.100's 4433 to 4435, which QEMU relays to three servers the
+# script starts on these host ports (three per arch) and stops. No openssl
+# on the host, no test: it fails, as a missing reference would be a hole.
+set(_tls_port_amd64 28100)
+set(_tls_port_arm64 28104)
+set(_tls_port_rv64 28108)
+croi_esp(tls "userboot.next=bin/launcher${_shutdown} croi.debug_syscalls=on launcher.until=tls-test" ALL)
+add_test(NAME boot-tls
+  COMMAND ${CMAKE_SOURCE_DIR}/system/tls/tests/boot-tls.sh ${CROI_QEMU} ${_tls_port_${CROI_ARCH}} ${CROI_ARCH}
+          ${CMAKE_BINARY_DIR}/esp-tls ${CMAKE_BINARY_DIR}/qemu-tls ${CROI_EDK2_DIR} ${CMAKE_SOURCE_DIR}/system/tls/tests/pki)
+set_tests_properties(boot-tls PROPERTIES TIMEOUT 240)
 # The board images (kernel/CMakeLists.txt's bootfs-board*.img): bootfs-board run until
 # bin/board-test ends: esp-board is the Orange Pi 6 Plus's, rebooting into
 # its own OS when done; boot-board runs it in QEMU, which keeps it working.

@@ -127,9 +127,14 @@ let ipc: [Target] = [
   .target(name: "TDCryptoAccel", path: "crypto/accel", cSettings: [.unsafeFlags(["-O2"])]),
   .target(name: "TDCrypto", dependencies: ["TDCryptoAccel"], path: "crypto/lib",
           swiftSettings: tier0 + [.unsafeFlags(["-O"])]),
-  .target(name: "LibsecOracle", path: "crypto/oracles/9front", exclude: ["LICENSE", "NOTICE"],
+  .target(name: "LibsecOracle", path: "crypto/oracles/9front", exclude: ["LICENSE", "NOTICE", "aes_gcm.c","jacobian.mp", "secp256r1.mp"],
           cSettings: [.headerSearchPath("."), .unsafeFlags(["-std=gnu99", "-fms-extensions", "-w"])]),
   .testTarget(name: "CryptoTests", dependencies: ["TDCrypto", "LibsecOracle"], path: "crypto/tests"),
+  // The TLS 1.3 client (D190): a library a protocol service links, tier 0.
+  // Its tests run RFC 8448's trace and a handshake with `openssl s_server`.
+  .target(name: "TLS", dependencies: ["TDCrypto", "Node", "IPC"], path: "system/tls/lib", swiftSettings: tier0),
+  .testTarget(name: "TLSTests", dependencies: ["TLS", "TDCrypto"], path: "system/tls/tests",
+              exclude: ["native", "pki", "boot-tls.sh"]),
   // Unicode (text/unicode, todhchai's): normalization, case folding and
   // segmentation over tables ucdgen writes from data/unicode; tier 0.
   // Taisce's attribute names and caseless keys are its first users.
