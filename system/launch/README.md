@@ -43,6 +43,18 @@ The bootfs service (`services/bootfs`, D71) serves the image as a tree; a
 manifest that starts programs mounts its bin/ at /bin (`mount /bin
 bootfs/bin`), and starts what it finds there.
 
+## Apps on the volume (D188)
+
+An image whose bootfs has `etc/launcher/apps` (`fs volume/apps`) installs
+apps from fs's volume: `apps/NAME/manifest` and `apps/NAME/bin/PROGRAM`.
+`launcher/Volume.swift` reads them through fs's tree and makes the
+program runnable with the VMEX range push and run holds (a copy, named
+`app:NAME`); `Launcher.install`, `remove` and `start` with arguments,
+and `Manifest.volumeProblem`'s list of what such a manifest may not ask
+for, are in the library and tested hosted (`VolumeTests`). A file runs only
+if its boolean attribute `Program:Executable` is true. A tier 1 program finds
+bootfs's `lib/` through `ProgramEntry.libraries`.
+
 ## Tests
 
 `LaunchTests` (hosted) check manifests and their errors, what each process
@@ -53,3 +65,7 @@ launcher with `tests/native/manifests` (services `a` and `b`, which are
 `bin/launch-service`, the same service) until `bin/launch-test` ends:
 it reads every `/svc/*/status`, reaches `a` through `b`, kills `a` through
 `/svc/launcher/ctl` and reaches its next instance by the same paths.
+`tests/native/Apps.swift` puts `bin/launch-app` on the volume and installs
+it, starts it with arguments, restarts it across fs's restart and checks
+what is refused; boot-persist installs one in a cpu session and finds it
+after a power-off.

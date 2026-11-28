@@ -93,6 +93,10 @@ A file takes `map`: a read-only child of the file's VMO, its bytes at their own 
 A rename anywhere or the file's removal marks the slot gone, and its reader looks the file up again, as it does for bytes past what it mapped; a removed file's VMO stays while a child of it is held.
 A file also takes `capability(writable:)`: a confined channel to that file alone, read-only when `writable` is false, which walks nowhere but to itself (a walk of no names) and cannot remove or rename the file, as tracker(4)'s file chooser returns to a calling window.
 
+A file's `memory` is a copy of its bytes that can't run, and its `map` a child without the right to execute: fs makes nothing runnable.
+Programs on the volume run through launcher(8), which reads a file the volume holds under `apps/<name>/` and makes its own copy runnable, if the file's boolean attribute `Program:Executable` is true.
+The volume has no modes; the attribute is a typed one, set and removed like any other.
+
 Every change is in memory at once.
 A transaction group commits a second after the first change since the last, sooner when many blocks or pages written behind wait, and at once on a directory's sync; a file's sync writes the intent log instead.
 Either writes back every file's pages first.
@@ -104,6 +108,17 @@ Copy a build from the dev machine in a cpu session:
 
 ```rc
 cp /mnt/term/root/tmp/prog /data/prog
+```
+
+Install a program as an app, from a cpu session, and start it with arguments (launcher(8)):
+
+```rc
+mkdir -p /data/apps/notes/bin
+cp /mnt/term/root/tmp/notes /data/apps/notes/bin/notes
+cp /mnt/term/root/tmp/notes.manifest /data/apps/notes/manifest
+attr /data/apps/notes/bin/notes Program:Executable true
+echo install notes >/svc/launcher/ctl
+echo start notes /data/readme >/svc/launcher/ctl
 ```
 
 Take a snapshot, see a file as it was, and delete the snapshot:

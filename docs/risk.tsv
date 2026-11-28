@@ -98,7 +98,7 @@ system/ipc/	all	IPCWireTests,IPCMacrosTests,IDLTests,IPCTests,RadharcTests	boot-
 system/ipc/macros/HotStateMacro.swift	all	IPCMacrosTests	boot-reload	man
 system/node/	all	NodeTests,IDLTests,IPTests,NdbTests,CpuTests,FsTests,SettingsTests,FDIOTests,CommandsTests,GateTests,RadharcTests	boot-node,boot-node-test-t1,boot-launch,boot-cpu,boot-desktop,boot-sdk,boot-deskbar,boot-settings,boot-venus	man
 system/fdio/	all	FDIOTests	boot-fdio-test,boot-launch,boot-cpu	man
-system/launch/	all	LaunchTests	boot-launch,boot-cpu,boot-desktop,boot-deskbar,boot-settings,boot-reload	man
+system/launch/	all	LaunchTests	boot-launch,boot-cpu,boot-persist,boot-desktop,boot-deskbar,boot-settings,boot-reload	man
 system/directives/	all	DirectivesTests,LaunchTests,DevMgrTests,GuideTests,ManualTests	boot-launch	man
 system/guide/	all	GuideTests,ManualTests,GuideViewerTests	boot-launch,boot-guide	man
 system/ndb/	all	NdbFileTests,NdbTests,ThemesTests,UICoreTests,RadharcTests,KitTests	boot-launch,boot-desktop,boot-kit,boot-rio,boot-rio-kvm,boot-vt	man

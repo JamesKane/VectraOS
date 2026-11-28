@@ -327,12 +327,15 @@ croi_user_program(${_pci_test} PIE SYS SWIFT ${PROJECT_SOURCE_DIR}/drivers/bus/p
 # b) and bin/launch-test, its client (the boot-launch test).
 set(_launch ${PROJECT_SOURCE_DIR}/system/launch)
 set(_launcher ${CMAKE_CURRENT_BINARY_DIR}/launcher.elf)
-croi_user_program(${_launcher} PIE SYS SWIFT ${_launch}/launcher/Main.swift)
+croi_user_program(${_launcher} PIE SYS SWIFT ${_launch}/launcher/Main.swift ${_launch}/launcher/Volume.swift)
 set(_launch_service ${CMAKE_CURRENT_BINARY_DIR}/launchservice.elf)
 croi_user_program(${_launch_service} PIE SYS SWIFT ${_launch}/tests/native/Service.swift
                   ${_launch}/tests/TreeService.swift)
+# bin/launch-app: the program the boot test installs on the volume (D188).
+set(_launch_app ${CMAKE_CURRENT_BINARY_DIR}/launchapp.elf)
+croi_user_program(${_launch_app} PIE SYS IPC SWIFT ${_launch}/tests/native/App.swift)
 set(_launch_test ${CMAKE_CURRENT_BINARY_DIR}/launchtest.elf)
-croi_user_program(${_launch_test} PIE SYS IPC SWIFT ${_launch}/tests/native/Main.swift)
+croi_user_program(${_launch_test} PIE SYS IPC SWIFT ${_launch}/tests/native/Main.swift ${_launch}/tests/native/Apps.swift)
 # bin/board-test: the board image's client, what a stable board shows.
 set(_board_test ${CMAKE_CURRENT_BINARY_DIR}/boardtest.elf)
 croi_user_program(${_board_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/board-test/Main.swift)
@@ -745,7 +748,8 @@ set(_bootfs_entries bin/m2=${_m2} bin/sys-test=${_sys_test} bin/dl-test=${_dl_te
           lib/libdltest.so=${_dl_c} lib/libdlswift.so=${_dl_swift} bin/link-test=${_link_test} bin/link-stale=${_link_stale}
           lib/liblinka.so=${_link_a} lib/liblinkb.so=${_link_b} bin/trace-test=${_trace_test} bin/ipc-test=${_ipc_test}
           bin/node-test=${_node_test} bin/acpi-test=${_acpi_test} bin/irq-test=${_irq_test} bin/pci-test=${_pci_test} bin/warmboot-test=${_warmboot_test} bin/wedge=${_wedge}
-          bin/launcher=${_launcher} bin/launch-service=${_launch_service}
+          bin/launcher=${_launcher} etc/launcher/apps=${_launch}/launcher/apps
+          bin/launch-service=${_launch_service} bin/launch-app=${_launch_app}
           bin/launch-test=${_launch_test} etc/manifests/a.manifest=${_manifests}/a.manifest
           etc/manifests/b.manifest=${_manifests}/b.manifest
           etc/manifests/launch-test.manifest=${_launch_test_manifest} ${_time_bootfs}
@@ -835,7 +839,7 @@ croi_bootfs(bootfs-cpu "Building bootfs for vx boot --cpu"
 # a cpu server for this terminal (the keys `vx cpu-keys` writes), which
 # vx remote boot --image board-cpu sends.
 set(_board_entries ${_bootfs_entries})
-list(FILTER _board_entries EXCLUDE REGEX "^(bin/(m2|sys-test|dl-test|link-test|link-stale|trace-test|ipc-test|node-test|acpi-test|irq-test|pci-test|warmboot-test|launch-service|launch-test)|lib/lib(dltest|dlswift|linka|linkb)\\.so|lib/factotum/keys|etc/manifests/(launch-test|a|b|fs)\\.manifest)=")
+list(FILTER _board_entries EXCLUDE REGEX "^(bin/(m2|sys-test|dl-test|link-test|link-stale|trace-test|ipc-test|node-test|acpi-test|irq-test|pci-test|warmboot-test|launch-service|launch-app|launch-test)|lib/lib(dltest|dlswift|linka|linkb)\\.so|lib/factotum/keys|etc/manifests/(launch-test|a|b|fs)\\.manifest)=")
 list(APPEND _board_entries etc/manifests/fs.manifest=${PROJECT_SOURCE_DIR}/services/fs/fs-nvme.manifest
   bin/gpu-test=${_gpu_test} etc/manifests/gpu-test.manifest=${PROJECT_SOURCE_DIR}/drivers/gpu/tests/native/gpu-test.manifest
   bin/loinnir-test=${_loinnir_test} etc/manifests/loinnir-test.manifest=${_loinnir_tests}/loinnir-test-board.manifest
