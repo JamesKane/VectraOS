@@ -1,6 +1,6 @@
 page manifest 6
 summary the launcher's service manifests
-src system/launch/lib/Manifest.swift
+src system/launch/lib/Manifest.swift system/launch/lib/Launcher.swift
 keys launcher service grant namespace app
 
 # SYNOPSIS
@@ -15,6 +15,9 @@ program NAME
 
 A manifest tells launcher(8) how to run one service: what program runs, what the process is given, and what it serves.
 The launcher reads every manifest in bootfs's `etc/manifests/`, checks them against each other, and starts the services in an order in which each comes after what it uses.
+An app may also have its manifest on fs(4)'s volume, in `apps/<name>/manifest` (an installed app, launcher(8)): then `service` is `<name>`, the directory's name, and `app` is required, `program` is the file `apps/<name>/bin/<program>` rather than bootfs's `bin/<name>`, and the launcher reads it when the app is installed, not at boot.
+Its directives are the program's own: `arg`, `env`, `export`, `grant`, `mount`, `preferences`, `restart`, `srv` and `use` (of services the image has, which aren't apps).
+Any other directive is refused with its line and the reason `isn't allowed in an app on the volume`: `resource`, `programs`, `jobs`, `tracing`, `info`, `reload`, `libraries`, `bootfs`, `bootdata`, `debuglog`, `launcher`, `clock`, `notegroup`, `shutdown` and `early` grant hardware, boot data, other programs' memory or the launcher's own tree, and stay with bootfs's manifests.
 
 A manifest is directives, one a line, read as every directive file is: a name, then words split at spaces and tabs; `#` and what follows it are a comment, and blank lines are skipped.
 `service` comes first.
@@ -23,7 +26,7 @@ Anything wrong stops the launch with the file and the line; nothing is skipped.
 : `service`
   The service's name, one word, unique among the manifests.
 : `program`
-  What runs: bootfs's `bin/<name>`.
+  What runs: bootfs's `bin/<name>`; for an app on the volume, its directory's `bin/<name>`, which must be marked `Program:Executable` (launcher(8)).
 : `arg`
   Arguments for the program, in order; each `arg` line adds its words.
 : `env`
@@ -76,9 +79,9 @@ Anything wrong stops the launch with the file and the line; nothing is skipped.
 : `bootfs`
   The boot image itself, read only, for the service that serves it.
 : `launcher`
-  The launcher's own tree at `/svc/launcher`: `status`; `memory`, a line for each service, `<name> processes <n> private <p> shared <s> scaled <x>` in bytes over its processes and those it started, then the launcher's own; `apps`; and `ctl`, which takes `kill`, `restart` and `start` (launcher(8)).
+  The launcher's own tree at `/svc/launcher`: `status`; `memory`, a line for each service, `<name> processes <n> private <p> shared <s> scaled <x>` in bytes over its processes and those it started, then the launcher's own; `apps`; and `ctl`, which takes `kill`, `restart`, `start`, `install` and `remove` (launcher(8)).
 : `app`
-  `app <name>`: the service is an app, listed in the launcher's `apps` by that name (several words are one name), started only when `start` asks for it, never at boot. No service may `use` an app.
+  `app <name>`: the service is an app, listed in the launcher's `apps` by that name (several words are one name), started only when `start` asks for it, never at boot. No service may `use` an app. `arg` lines come before the arguments `start` gives.
 : `preferences`
   With `app`: a preference app, in Deskbar's Preferences submenu.
 : `clock`
@@ -101,10 +104,21 @@ mount /lib bootfs/lib
 restart on-failure
 ```
 
+An app installed on the volume, `/data/apps/notes/manifest`, for a program `/data/apps/notes/bin/notes` (marked `Program:Executable`), which keeps its files on `/data`, and is started with `start notes`:
+
+```text
+service notes
+program notes
+app Notes
+mount /data fs/volume create
+```
+
 # FILES
 
 : `etc/manifests/*.manifest`
   In bootfs, the manifests the launcher reads.
+: `/data/apps/<name>/manifest`
+  An installed app's manifest, in an image that installs apps (launcher(8)).
 
 # SEE ALSO
 

@@ -852,7 +852,7 @@ func runRc(_ start: Startup, _ ns: Namespace, _ names: [String]) {
          job: job, "the board tools are rc scripts in /bin")
   // Files on fs(4)'s volume (D8): made, copied, moved, listed and removed.
   rcRuns(rc, "echo hello >/data/x; cp /data/x /data/y; mv /data/y /data/z; mkdir /data/d; cp /data/z /data/d; ls /data /data/d; cat /data/d/z; rm /data/x /data/z /data/d/z; rm /data/d; ls /data",
-         Array("/data/d\n/data/lib\n/data/x\n/data/z\n/data/d/z\nhello\n/data/lib\n".utf8), ns, job: job, data: true,
+         Array("/data/apps\n/data/d\n/data/lib\n/data/x\n/data/z\n/data/d/z\nhello\n/data/apps\n/data/lib\n".utf8), ns, job: job, data: true,
          "rc makes, copies, moves and removes files on /data")
   // Settings on /data/Settings (D113) and recorded grants in Grants
   // (D111): written, then read, changed, listed and revoked by rc's attr.
@@ -981,6 +981,7 @@ func contains(_ bytes: [UInt8], _ part: [UInt8]) -> Bool {
     files(ns)
     queries(ns)
     volumeManual(ns)
+    volumeApps(ns)
     procs(ns)
     servicesMemory(ns)
     fileCopy()

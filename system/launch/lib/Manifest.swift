@@ -58,8 +58,17 @@ import Sys
 
 /// A manifest error, with where it is.
 public struct LaunchError: Error, Equatable, CustomStringConvertible, Sendable {
+  /// Why a request was refused, for the control file to say it as Node
+  /// does: a name or a manifest that is wrong, a file or an app that isn't
+  /// there, or a request nothing here permits.
+  public enum Kind: Sendable { case other, invalid, notFound, denied }
+
   public let description: String
-  public init(_ description: String) { self.description = description }
+  public let kind: Kind
+  public init(_ description: String, kind: Kind = .other) {
+    self.description = description
+    self.kind = kind
+  }
 
   public static func == (a: LaunchError, b: LaunchError) -> Bool { NodeIPC.same(a.description, b.description) }
 }
@@ -340,20 +349,13 @@ public struct Manifest: Sendable {
   }
 }
 
-/// Checks a set of manifests against each other and the programs there
-/// are: every service named exists and exports, no name is taken twice,
-/// nothing depends on itself. The order to start them in.
-public func launchOrder(_ manifests: [Manifest], programs: [String]) throws(LaunchError) -> [Manifest] {
-  func named(_ name: String) -> Manifest? { manifests.first { NodeIPC.same($0.service, name) } }
-  for (i, m) in manifests.enumerated() {
-    if let other = manifests[..<i].first(where: { NodeIPC.same($0.service, m.service) }) {
-      throw m.error(m.serviceLine, "service '\(m.service)' is also defined at \(other.file):\(other.serviceLine)")
-    }
-    // env is the launcher's (D81): granted with `use env`, never a service.
-    if NodeIPC.same(m.service, "env") { throw m.error(m.serviceLine, "'env' is the launcher's, not a service") }
-    guard programs.contains(where: { NodeIPC.same($0, m.program) }) else {
-      throw m.error(m.programLine, "no program '\(m.program)'")
-    }
+extension Manifest {
+  /// What this manifest's `use`, `mount` and `grant` lines name must be
+  /// there: a service that exports, is no app, and serves each client a
+  /// tree of its own only to those that `use` it. `named` finds a
+  /// manifest by service name.
+  func checkUses(_ named: (String) -> Manifest?) throws(LaunchError) {
+    let m = self
     for g in m.grants {
       if NodeIPC.same(g.service, "env") {
         guard g.viaSvc else { throw m.error(g.line, "env is granted with `use env`") }
@@ -381,6 +383,55 @@ public func launchOrder(_ manifests: [Manifest], programs: [String]) throws(Laun
         throw m.error(g.line, "service '\(g.service)' doesn't serve each client its own tree")
       }
     }
+  }
+
+  /// What an app on the volume may ask of its manifest: what a program
+  /// needs to run, to use the services it is granted, and to be started by
+  /// name. Not hardware, boot data, the launcher's own tree, other
+  /// programs' jobs or memory that runs: installing an app is not editing
+  /// bootfs's manifests. Each refusal says which line, as a manifest's own
+  /// errors do.
+  public func volumeProblem(app name: String) -> LaunchError? {
+    func refuse(_ line: Int, _ what: String) -> LaunchError {
+      LaunchError("\(file):\(line): \(what) isn't allowed in an app on the volume", kind: .denied)
+    }
+    guard NodeIPC.same(service, name) else {
+      return LaunchError("\(file):\(serviceLine): service '\(service)' in the directory of app '\(name)'", kind: .invalid)
+    }
+    guard app != nil else {
+      return LaunchError("\(file):\(serviceLine): an app on the volume needs 'app'", kind: .invalid)
+    }
+    guard NodeIPC.isValidName(program), !NodeIPC.same(program, "..") else {
+      return LaunchError("\(file):\(programLine): bad program name '\(program)'", kind: .invalid)
+    }
+    if let r = resources.first { return refuse(r.line, "'resource'") }
+    let lines: [(Int, String)] = [
+      (programsLine, "'programs'"), (jobsLine, "'jobs'"), (tracingLine, "'tracing'"), (infoLine, "'info'"),
+      (reloadLine, "'reload'"), (librariesLine, "'libraries'"), (bootfsLine, "'bootfs'"),
+      (bootDataLine, "'bootdata'"), (debuglogLine, "'debuglog'"), (launcherLine, "'launcher'"),
+      (clockLine, "'clock'"), (noteGroupLine, "'notegroup'"), (shutdownLine, "'shutdown'"),
+    ]
+    for (line, what) in lines where line != 0 { return refuse(line, what) }
+    if early { return refuse(serviceLine, "'early'") }
+    return nil
+  }
+}
+
+/// Checks a set of manifests against each other and the programs there
+/// are: every service named exists and exports, no name is taken twice,
+/// nothing depends on itself. The order to start them in.
+public func launchOrder(_ manifests: [Manifest], programs: [String]) throws(LaunchError) -> [Manifest] {
+  func named(_ name: String) -> Manifest? { manifests.first { NodeIPC.same($0.service, name) } }
+  for (i, m) in manifests.enumerated() {
+    if let other = manifests[..<i].first(where: { NodeIPC.same($0.service, m.service) }) {
+      throw m.error(m.serviceLine, "service '\(m.service)' is also defined at \(other.file):\(other.serviceLine)")
+    }
+    // env is the launcher's (D81): granted with `use env`, never a service.
+    if NodeIPC.same(m.service, "env") { throw m.error(m.serviceLine, "'env' is the launcher's, not a service") }
+    guard programs.contains(where: { NodeIPC.same($0, m.program) }) else {
+      throw m.error(m.programLine, "no program '\(m.program)'")
+    }
+    try m.checkUses(named)
     if !m.noteGroup.isEmpty {
       guard named(m.noteGroup) != nil else { throw m.error(m.noteGroupLine, "no service '\(m.noteGroup)'") }
       guard !NodeIPC.same(m.noteGroup, m.service) else {

@@ -44,6 +44,16 @@ extension EFI_GUID {
         EFI_GUID(Data1: 0x3152_BCA5, Data2: 0xEADE, Data3: 0x433D,
                  Data4: (0x86, 0x2E, 0xC0, 0x1C, 0xDC, 0x29, 0x1F, 0x44))
     }
+    /// EFI_DEVICE_PATH_PROTOCOL_GUID.
+    static var devicePath: EFI_GUID {
+        EFI_GUID(Data1: 0x0957_6E91, Data2: 0x6D3F, Data3: 0x11D2,
+                 Data4: (0x8E, 0x39, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B))
+    }
+    /// EFI_GLOBAL_VARIABLE: BootOrder and Boot####.
+    static var globalVariable: EFI_GUID {
+        EFI_GUID(Data1: 0x8BE4_DF61, Data2: 0x93CA, Data3: 0x11D2,
+                 Data4: (0xAA, 0x0D, 0x00, 0xE0, 0x98, 0x03, 0x2B, 0x8C))
+    }
     static var riscvBoot: EFI_GUID {
         EFI_GUID(Data1: 0xCCD1_5FEC, Data2: 0x6F73, Data3: 0x4EEC,
                  Data4: (0x83, 0x95, 0x3E, 0x69, 0xE4, 0xB9, 0x40, 0xBF))
@@ -69,6 +79,43 @@ extension EFI_GUID {
         if unsafe entry.VendorGuid.matches(guid) { return unsafe UInt64(UInt(bitPattern: entry.VendorTable)) }
     }
     return nil
+}
+
+/// The UEFI variable services (the runtime services' GetVariable and
+/// SetVariable), called before ExitBootServices.
+@safe struct Variables {
+    /// NON_VOLATILE | BOOTSERVICE_ACCESS | RUNTIME_ACCESS: what the boot
+    /// variables carry.
+    static let bootAttributes: UInt32 = 7
+
+    private let rt: UnsafeMutablePointer<EFI_RUNTIME_SERVICES>
+
+    @unsafe init(_ rt: UnsafeMutablePointer<EFI_RUNTIME_SERVICES>) {
+        unsafe self.rt = rt
+    }
+
+    /// Reads variable `name` of the global variable GUID into `buffer`
+    /// (`capacity` bytes). The status is EFI_SUCCESS (`size` bytes read),
+    /// EFI_BUFFER_TOO_SMALL (`size` is what it needs) or EFI_NOT_FOUND.
+    @unsafe func get(
+        _ name: UnsafeMutablePointer<CHAR16>, into buffer: UnsafeMutableRawPointer, capacity: Int, size: inout Int
+    ) -> EFI_STATUS {
+        var guid = EFI_GUID.globalVariable
+        var attributes: UInt32 = 0
+        var count = UInt(capacity)
+        let status = unsafe croi_efi_get_variable(rt, name, &guid, &attributes, &count, buffer)
+        size = Int(count)
+        return status
+    }
+
+    /// Writes variable `name` of the global variable GUID: `size` bytes
+    /// at `data`, with the boot variables' attributes.
+    @unsafe func set(
+        _ name: UnsafeMutablePointer<CHAR16>, from data: UnsafeMutableRawPointer, size: Int
+    ) -> EFI_STATUS {
+        var guid = EFI_GUID.globalVariable
+        return unsafe croi_efi_set_variable(rt, name, &guid, Self.bootAttributes, UInt(size), data)
+    }
 }
 
 /// The UEFI boot services the loader uses. Invalid after ExitBootServices.

@@ -33,6 +33,7 @@ enum : EFI_STATUS {
   EFI_INVALID_PARAMETER = EFI_ERROR_BIT | 2,
   EFI_BUFFER_TOO_SMALL = EFI_ERROR_BIT | 5,
   EFI_NOT_FOUND = EFI_ERROR_BIT | 14,
+  EFI_WARN_DELETE_FAILURE = 4,
 };
 
 typedef struct {
@@ -169,9 +170,9 @@ typedef struct {
   void *SetWakeupTime;
   void *SetVirtualAddressMap;
   void *ConvertPointer;
-  void *GetVariable;
+  EFI_STATUS (EFIAPI *GetVariable)(CHAR16 *name, EFI_GUID *vendor, uint32_t *attributes, UINTN *size, void *data);
   void *GetNextVariableName;
-  void *SetVariable;
+  EFI_STATUS (EFIAPI *SetVariable)(CHAR16 *name, EFI_GUID *vendor, uint32_t attributes, UINTN size, void *data);
   void *GetNextHighMonotonicCount;
   void (EFIAPI *ResetSystem)(EFI_RESET_TYPE type, EFI_STATUS status, UINTN data_size, void *data);
   void *UpdateCapsule;
@@ -225,7 +226,7 @@ struct EFI_FILE_PROTOCOL {
   EFI_STATUS (EFIAPI *Open)(EFI_FILE_PROTOCOL *self, EFI_FILE_PROTOCOL **new_handle, CHAR16 *name,
                             uint64_t mode, uint64_t attributes);
   EFI_STATUS (EFIAPI *Close)(EFI_FILE_PROTOCOL *self);
-  void *Delete;
+  EFI_STATUS (EFIAPI *Delete)(EFI_FILE_PROTOCOL *self);
   EFI_STATUS (EFIAPI *Read)(EFI_FILE_PROTOCOL *self, UINTN *size, void *buffer);
   void *Write;
   EFI_STATUS (EFIAPI *GetPosition)(EFI_FILE_PROTOCOL *self, uint64_t *position);
@@ -236,6 +237,7 @@ struct EFI_FILE_PROTOCOL {
 };
 
 #define EFI_FILE_MODE_READ UINT64_C(1)
+#define EFI_FILE_MODE_WRITE UINT64_C(2)
 
 // CCD15FEC-6F73-4EEC-8395-3E69E4B940BF
 typedef struct RISCV_EFI_BOOT_PROTOCOL RISCV_EFI_BOOT_PROTOCOL;
@@ -339,6 +341,17 @@ static inline EFI_STATUS croi_efi_locate_protocol(EFI_BOOT_SERVICES *bs, const E
   return bs->LocateProtocol(protocol, nullptr, interface);
 }
 
+// Variable services (UEFI 2.10, 8.2): the whole name is UCS-2 and NUL-terminated.
+static inline EFI_STATUS croi_efi_get_variable(EFI_RUNTIME_SERVICES *rt, CHAR16 *name, EFI_GUID *vendor,
+                                               uint32_t *attributes, UINTN *size, void *data) {
+  return rt->GetVariable(name, vendor, attributes, size, data);
+}
+
+static inline EFI_STATUS croi_efi_set_variable(EFI_RUNTIME_SERVICES *rt, CHAR16 *name, EFI_GUID *vendor,
+                                               uint32_t attributes, UINTN size, void *data) {
+  return rt->SetVariable(name, vendor, attributes, size, data);
+}
+
 // 3152BCA5-EADE-433D-862E-C01CDC291F44
 typedef struct EFI_RNG_PROTOCOL EFI_RNG_PROTOCOL;
 struct EFI_RNG_PROTOCOL {
@@ -365,6 +378,16 @@ static inline EFI_STATUS croi_efi_open_volume(EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *f
 
 static inline EFI_STATUS croi_efi_file_open(EFI_FILE_PROTOCOL *dir, EFI_FILE_PROTOCOL **file, CHAR16 *name) {
   return dir->Open(dir, file, name, EFI_FILE_MODE_READ, 0);
+}
+
+static inline EFI_STATUS croi_efi_file_open_write(EFI_FILE_PROTOCOL *dir, EFI_FILE_PROTOCOL **file, CHAR16 *name) {
+  return dir->Open(dir, file, name, EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0);
+}
+
+// Deletes the file and closes the handle: EFI_SUCCESS, or EFI_WARN_DELETE_FAILURE (4) when
+// the file is still there (the handle is closed either way).
+static inline EFI_STATUS croi_efi_file_delete(EFI_FILE_PROTOCOL *file) {
+  return file->Delete(file);
 }
 
 static inline EFI_STATUS croi_efi_file_close(EFI_FILE_PROTOCOL *file) {

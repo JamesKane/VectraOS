@@ -734,6 +734,10 @@ let package = Package(
     // with the ACPI bus driver's parser.
     .target(name: "DtAcpi", dependencies: ["Fdt"], path: "lib/dtacpi/DtAcpi", swiftSettings: tier0),
     .testTarget(name: "DtAcpiTests", dependencies: ["DtAcpi", "Dtc", "Fdt", "TDACPI"], path: "lib/dtacpi/tests"),
+    // The loader's boot entry (lib/bootentry, D187): the request, the load
+    // option and BootOrder, as bytes.
+    .target(name: "BootEntry", path: "lib/bootentry/BootEntry", swiftSettings: tier0),
+    .testTarget(name: "BootEntryTests", dependencies: ["BootEntry"], path: "lib/bootentry/tests"),
     .target(name: "Ld", path: "system/ld", exclude: ["native", "tests"], sources: ["lib"], swiftSettings: tier0),
     .testTarget(name: "LdTests", dependencies: ["Ld", "Elf"], path: "system/ld/tests", exclude: ["native", "linked"]),
     // Firmware packages (D164): firmware/packages/*.pkg, their hashes and licences; vx firmware.

@@ -21,6 +21,31 @@ import Directives
 import IPC
 import Node
 
+/// Where the apps installed on a volume are (D188). The launcher reads
+/// each app's manifest and its program through these, as the one that
+/// holds the right to make memory run, so what runs is what the launcher
+/// made runnable of a file it was allowed to run, never a file some other
+/// service made runnable.
+public struct AppSource: Sendable {
+  /// App `app`'s manifest text.
+  public var manifest: @Sendable (_ app: String) throws(LaunchError) -> String
+  /// App `app`'s program `program`, as memory the launcher made runnable:
+  /// refused unless the file is allowed to run.
+  public var program: @Sendable (_ app: String, _ program: String) throws(LaunchError) -> ProgramEntry
+  /// Whether the program is there and allowed to run, without making it
+  /// runnable: what `install` asks, so that the installer hears it refused
+  /// rather than the first start failing.
+  public var allowed: @Sendable (_ app: String, _ program: String) throws(LaunchError) -> Void
+
+  public init(manifest: @escaping @Sendable (String) throws(LaunchError) -> String,
+              program: @escaping @Sendable (String, String) throws(LaunchError) -> ProgramEntry,
+              allowed: @escaping @Sendable (String, String) throws(LaunchError) -> Void) {
+    self.manifest = manifest
+    self.program = program
+    self.allowed = allowed
+  }
+}
+
 public final class Launcher: @unchecked Sendable {
   /// The channel to a running service's tree, used one caller at a time,
   /// each call bounded by `readyTimeout` (a hung service can't hang the
@@ -44,8 +69,16 @@ public final class Launcher: @unchecked Sendable {
 
   /// A service and its current instance.
   final class Service: @unchecked Sendable {
-    let manifest: Manifest
+    /// Replaced only for an app on the volume that is installed again.
+    var manifest: Manifest
     let index: Int
+    /// An app installed from the volume (D188): its program is read from
+    /// there at each start, and a `remove` takes it out of the lists.
+    var volume = false
+    var removed = false
+    /// The words after `start SERVICE` that started the current instance,
+    /// given to it after its manifest's `arg` lines, and to a restart.
+    var startArgs: [String] = []
     var job: Handle
     var process: Handle?
     var export: Export?
@@ -109,6 +142,10 @@ public final class Launcher: @unchecked Sendable {
   public var pushed: (@Sendable (String) -> ProgramEntry?)?
   /// Called with a service's name once it has answered on its export.
   public var readied: (@Sendable (String) -> Void)?
+  /// Where apps installed on the volume are (D188): their manifests and
+  /// programs, read from the volume. Nil where an image has no volume to
+  /// install from, which refuses `install`.
+  public var volume: AppSource?
   /// A line for the log: a service that exited, and what was done.
   public var log: (@Sendable (String) -> Void)?
   let dispatcher: IPCDispatcher
@@ -127,6 +164,8 @@ public final class Launcher: @unchecked Sendable {
   /// wait on itself).
   var control: (dispatcher: IPCDispatcher, tree: NodeTree, nodes: [TreeNode], thread: UInt32)?
   let mutex = Lock()
+  /// One install at a time: the check that a name is free and its service.
+  let installing = Lock()
   var services: [Service] = []
   var stopping = false
   /// What `resource`, `programs` and `bootdata` grant (natively, from
@@ -246,8 +285,8 @@ public final class Launcher: @unchecked Sendable {
   /// One line a service: its name, state and restart count.
   public var status: String {
     locked {
-      services.map {
-        "\($0.manifest.service) \($0.state) restarts \($0.instances > 0 ? $0.instances - 1 : 0)\($0.pushed ? " pushed" : "")\n"
+      services.filter { !$0.removed }.map {
+        "\($0.manifest.service) \($0.state) restarts \($0.instances > 0 ? $0.instances - 1 : 0)\($0.pushed ? " pushed" : "")\($0.volume ? " volume" : "")\n"
       }
         .joined()
     }
@@ -258,7 +297,7 @@ public final class Launcher: @unchecked Sendable {
   public var apps: String {
     locked {
       services.compactMap { s -> String? in
-        guard let name = s.manifest.app else { return nil }
+        guard let name = s.manifest.app, !s.removed else { return nil }
         return "\(s.manifest.service)\t\(name)\t\(s.process == nil ? "stopped" : "running")\t"
           + (s.manifest.preferences ? "preferences" : "app") + "\n"
       }
@@ -455,7 +494,11 @@ public final class Launcher: @unchecked Sendable {
     // Its name first, as argv[0].
     // Its environment is its /env (D81), made from its manifest's `env`
     // lines; the Startup carries none.
-    let startup = Startup(args: [m.service] + m.args)
+    let asked = locked { s.startArgs }
+    let startup = Startup(args: [m.service] + m.args + asked)
+    // An app on the volume builds its /svc when it first starts: the
+    // services it uses may not have been there when it was installed.
+    if s.volume, locked({ s.svc }) == nil, m.grants.contains(where: { $0.viaSvc }) { try buildSvc(s) }
     startup.mount(try sys("its /env") { () throws(Status) in try env.channel(EnvGroups.variables(m.environment)) }, at: "/env")
     var export: Export?
     if m.exports {
@@ -466,11 +509,16 @@ public final class Launcher: @unchecked Sendable {
     try mounts(for: s, into: startup)
     try granted(s, into: startup)
     extraStartup?(m.service, startup)
-    let process = try sys("process_create") { () throws(Status) in try Process.create(job: s.job, name: m.service) }
-    // A pushed build first, then bootfs's.
+    // An installed app's program first, from the volume; else a pushed
+    // build, then bootfs's.
     let entry: ProgramEntry
     var fromPush = false
-    if let p = pushed?(m.program) {
+    if s.volume {
+      guard let volume else { throw failed("no volume to start it from") }
+      do throws(LaunchError) { entry = try volume.program(m.service, m.program) } catch {
+        throw failed(error.description)
+      }
+    } else if let p = pushed?(m.program) {
       entry = p
       fromPush = true
     } else if let program = programs.first(where: { NodeIPC.same($0.name, m.program) }) {
@@ -479,6 +527,7 @@ public final class Launcher: @unchecked Sendable {
       throw failed("no program '\(m.program)'")
     }
     locked { s.pushed = fromPush }
+    let process = try sys("process_create") { () throws(Status) in try Process.create(job: s.job, name: m.service) }
     _ = try sys("process_start") { () throws(Status) in try Process.start(process, entry: entry, startup) }
     // The instance is recorded before its end can be seen: one that ends
     // at once is the supervisor's to mark, not ours to call running.
@@ -772,15 +821,28 @@ public final class Launcher: @unchecked Sendable {
           for line in Directives.lines(Array(text.utf8)) {
             let words = Directives.words(line)
             if words.isEmpty { continue }
-            guard words.count == 2 else { throw .invalid }
-            if `is`(words[0], "kill") {
-              do throws(LaunchError) { try kill(words[1]) } catch { throw .notFound }
-            } else if `is`(words[0], "restart") {
-              do throws(LaunchError) { try restart(words[1]) } catch { throw .notFound }
-            } else if `is`(words[0], "start") {
-              do throws(LaunchError) { try start(words[1]) } catch { throw .notFound }
-            } else {
-              throw .invalid
+            // `start` takes arguments for the app; the rest take one name.
+            guard words.count >= 2, words.count == 2 || `is`(words[0], "start") else { throw .invalid }
+            do throws(LaunchError) {
+              if `is`(words[0], "kill") {
+                try kill(words[1])
+              } else if `is`(words[0], "restart") {
+                try restart(words[1])
+              } else if `is`(words[0], "start") {
+                try start(words[1], args: Array(words.dropFirst(2)))
+              } else if `is`(words[0], "install") {
+                try install(words[1])
+              } else if `is`(words[0], "remove") {
+                try remove(app: words[1])
+              } else {
+                throw LaunchError("bad command", kind: .invalid)
+              }
+            } catch {
+              switch error.kind {
+              case .invalid: throw .invalid
+              case .denied: throw .denied
+              default: throw .notFound
+              }
             }
           }
         }),
@@ -874,16 +936,89 @@ public final class Launcher: @unchecked Sendable {
 
   /// Starts app `service` if it isn't running (D114), on the supervisor's
   /// thread as a restart is; one already running is left as it is.
-  public func start(_ service: String) throws(LaunchError) {
+  /// `args` follow the manifest's `arg` lines in the instance's arguments,
+  /// and in those of each restart of it; a start of one that runs is
+  /// ignored, its arguments too.
+  public func start(_ service: String, args: [String] = []) throws(LaunchError) {
     let index = try locked { () throws(LaunchError) -> Int? in
-      guard let s = services.first(where: { NodeIPC.same($0.manifest.service, service) && $0.manifest.app != nil }) else {
-        throw LaunchError("no app '\(service)'")
+      guard let s = services.first(where: { NodeIPC.same($0.manifest.service, service) && $0.manifest.app != nil && !$0.removed })
+      else {
+        throw LaunchError("no app '\(service)'", kind: .notFound)
       }
       guard s.process == nil, !s.startAsked else { return nil }
       s.startAsked = true
+      s.startArgs = args
       return s.index
     }
     if let index { try? Port.queue(supervisor, Packet(key: UInt64(index + 1))) }
+  }
+
+  /// Makes app `name` of the volume (D188) startable: its manifest is read
+  /// from there, checked as bootfs's are, against the services there are,
+  /// and for what an app on the volume may ask; its program is read, and
+  /// must be allowed to run, each time it starts. An app already installed
+  /// that isn't running is replaced by what the volume holds now.
+  public func install(_ name: String) throws(LaunchError) {
+    guard let volume else { throw LaunchError("this image has no volume to install from", kind: .notFound) }
+    guard NodeIPC.isValidName(name), !NodeIPC.same(name, "..") else {
+      throw LaunchError("bad app name '\(name)'", kind: .invalid)
+    }
+    let text = try volume.manifest(name)
+    try add(app: name, manifest: text)
+  }
+
+  /// The checks and the bookkeeping of `install`, given the manifest.
+  public func add(app name: String, manifest text: String) throws(LaunchError) {
+    installing.lock()
+    defer { installing.unlock() }
+    let m = try Manifest(file: "apps/\(name)/manifest", text: text)
+    if let problem = m.volumeProblem(app: name) { throw problem }
+    // The services there are now: not those a boot has yet to start, and
+    // never another app on the volume that isn't installed.
+    try m.checkUses { n in self.locked { self.services.first { !$0.removed && NodeIPC.same($0.manifest.service, n) }?.manifest } }
+    if let volume { try volume.allowed(name, m.program) }
+    let existing = locked { services.first { NodeIPC.same($0.manifest.service, name) } }
+    if let existing {
+      guard existing.volume else {
+        throw LaunchError("\(m.file):\(m.serviceLine): service '\(name)' is bootfs's", kind: .denied)
+      }
+      let busy = locked { existing.process != nil || existing.startAsked }
+      guard !busy else { throw LaunchError("app '\(name)' is running", kind: .denied) }
+      locked {
+        existing.manifest = m
+        existing.removed = false
+        existing.svc = nil
+        existing.startArgs = []
+        existing.state = "stopped"
+      }
+      return
+    }
+    let made: Handle
+    do throws(Status) {
+      made = try Job.create(parent: job)
+      try? made.setName(name)
+    } catch {
+      throw LaunchError("\(m.file): can't make a job: \(error.rawValue)")
+    }
+    mutex.lock()
+    let s = Service(m, index: services.count, job: made)
+    s.volume = true
+    s.state = "stopped"
+    services.append(s)
+    mutex.unlock()
+  }
+
+  /// Takes the stopped app `name` out of `apps` and `status`, until it is
+  /// installed again.
+  public func remove(app name: String) throws(LaunchError) {
+    try locked { () throws(LaunchError) in
+      guard let s = services.first(where: { $0.volume && !$0.removed && NodeIPC.same($0.manifest.service, name) }) else {
+        throw LaunchError("no installed app '\(name)'", kind: .notFound)
+      }
+      guard s.process == nil, !s.startAsked else { throw LaunchError("app '\(name)' is running", kind: .denied) }
+      s.removed = true
+      s.state = "removed"
+    }
   }
 
   /// Starts a service again whatever its restart policy says, from a
