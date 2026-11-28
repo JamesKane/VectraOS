@@ -642,6 +642,10 @@ set(_fs_manifest ${PROJECT_SOURCE_DIR}/services/fs/fs.manifest)
 # bin/send (send(1), D153): a snapshot's stream from fs's send to a receive.
 set(_send ${CMAKE_CURRENT_BINARY_DIR}/sendcmd.elf)
 croi_user_program(${_send} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/fs/send/Main.swift)
+# bin/disk (disk(1), D185): a disk's partitions, listed and changed through sd(3).
+set(_disk ${CMAKE_CURRENT_BINARY_DIR}/diskcmd.elf)
+croi_user_program(${_disk} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/block/disk/Main.swift
+                  ${PROJECT_SOURCE_DIR}/drivers/block/disk/lib/DiskTool.swift)
 # bin/crash-test (crash-test(8)): Taisce through power cuts, in the board's desktop image.
 set(_crash_test ${CMAKE_CURRENT_BINARY_DIR}/crashtest.elf)
 croi_user_program(${_crash_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/fs/crash-test/Main.swift
@@ -774,7 +778,7 @@ set(_bootfs_entries bin/m2=${_m2} bin/sys-test=${_sys_test} bin/dl-test=${_dl_te
           bin/factotum=${_factotum} etc/manifests/factotum.manifest=${_factotum_manifest}
           lib/factotum/keys=${PROJECT_SOURCE_DIR}/services/factotum/keys
           bin/ramdisk=${_ramdisk}
-          bin/fs=${_fs} etc/manifests/fs.manifest=${_fs_manifest} bin/send=${_send}
+          bin/fs=${_fs} etc/manifests/fs.manifest=${_fs_manifest} bin/send=${_send} bin/disk=${_disk}
           bin/log=${_scripts}/log bin/restart=${_scripts}/restart bin/reboot=${_scripts}/reboot
           bin/poweroff=${_scripts}/poweroff bin/warmboot=${_scripts}/warmboot bin/trace=${_scripts}/trace
           ${_tier1_bootfs})
@@ -927,6 +931,14 @@ croi_user_program(${_usb_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/u
 croi_bootfs(bootfs-usb-storage-test "Building bootfs for boot-usb-storage"
   ${_sdhci_entries} bin/usb-test=${_usb_test}
   etc/manifests/usb-test.manifest=${PROJECT_SOURCE_DIR}/drivers/usb/tests/native/usb-test.manifest)
+# bootfs-disk-test.img: the same, run until bin/disk-test ends: boot-disk, disk(1)
+# on the virtio-blk disk given another system's partition table (D185).
+set(_disk_test ${CMAKE_CURRENT_BINARY_DIR}/disktest.elf)
+croi_user_program(${_disk_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/block/disk/tests/native/Main.swift
+                  ${PROJECT_SOURCE_DIR}/drivers/block/disk/lib/DiskTool.swift)
+croi_bootfs(bootfs-disk-test "Building bootfs for boot-disk"
+  ${_sdhci_entries} bin/disk-test=${_disk_test}
+  etc/manifests/disk-test.manifest=${PROJECT_SOURCE_DIR}/drivers/block/disk/tests/native/disk-test.manifest)
 # bootfs-audio-test.img: devmgr, its drivers and the services its manifest
 # mounts, run until bin/audio-test ends: boot-audio, a sound device in
 # QEMU's virtio-sound-pci (D179).

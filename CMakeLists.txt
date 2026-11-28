@@ -476,6 +476,10 @@ croi_launcher_test(sdhci UNTIL sd-test TIMEOUT 180
 # put back, and a write protected one after it.
 croi_launcher_test(usb-storage UNTIL usb-test TIMEOUT 180
   OPTIONS --usb-storage ${CMAKE_BINARY_DIR}/qemu-usb-storage/stick.img)
+# Partitions on the device (disk(1), D185): bin/disk-test gives the virtio-blk
+# disk another system's table, and disk makes, renames and deletes partitions
+# in the free space beside them.
+croi_launcher_test(disk TIMEOUT 180)
 # Sound (audio(3), D179): bin/audio-test plays and records through bin/virtio-snd
 # on a virtio-sound-pci (an output and an input stream) at slot 0x1a, through
 # the IOMMU, on QEMU's silent backend, which takes and gives frames at the

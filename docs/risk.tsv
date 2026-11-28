@@ -212,8 +212,9 @@ services/radharc/gpu/	all	-	boot-venus,boot-board	man
 services/radharc/shaders/	all	-	boot-venus,boot-board	man
 services/radharc/tests/gpu/	all	-	boot-venus,boot-board	man
 drivers/net/	all	NetClassTests,K1EmacTests	boot-launch,boot-cpu,boot-board,boot-devicetree-bus	man
-drivers/block/	all	BlockTests,FsTests,VirtioTests,USBTests	boot-launch,boot-cpu,boot-persist,boot-board,boot-sdhci,boot-usb-storage	man
+drivers/block/	all	BlockTests,FsTests,VirtioTests,USBTests	boot-launch,boot-cpu,boot-persist,boot-board,boot-sdhci,boot-usb-storage,boot-disk	man
 drivers/block/sdhci/	all	SdhciTests,BlockTests	boot-sdhci	man
+drivers/block/disk/	all	BlockTests	boot-disk	man,loc
 drivers/audio/	all	AudioTests,AudioServiceTests,HDATests	boot-audio,boot-audio-hda,boot-audio-service,boot-audio-service-hda	man,loc
 drivers/audio/hda/	all	HDATests	boot-audio-hda,boot-audio-service-hda	man,loc
 services/audio/	all	AudioServiceTests	boot-audio-service,boot-audio-service-hda	man
