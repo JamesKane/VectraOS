@@ -227,6 +227,10 @@ not history; the measurements behind them are in git.
   DisplayPort outputs.
 
 **Network and the swarm**
+- A held read on /net must not wake itself (fixed in f89b9ea8): IPTests'
+  check of it read the process's CPU time, which counts the tests run beside
+  it, and failed on a loaded brimstone (2026-11-28); it was removed, and
+  returns as a count of the read's wakeups.
 - The LAN bulk read, accepted below 112 MB/s (the owner, 2026-10-30):
   84-86 MB/s off the board's export, 111-112 onto it. The board's send
   path is the work: one connection's serial chain (encrypt, write into
