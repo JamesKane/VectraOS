@@ -75,12 +75,12 @@ func exchange(_ ns: Namespace, port: StaticString, name: StaticString, trust: Tr
 
     // A P-256 chain through an intermediate.
     var r = exchange(ns, port: "4433", name: "tls.vectraos.test", trust: store, protocols: [text("http/1.1")])
-    check(r.error == nil && r.reply.map { Array($0) == text("\nolleh") } == true, "a P-256 chain through an intermediate, data both ways")
+    check(r.error == nil && r.reply.map { Array($0) == text("olleh\n") } == true, "a P-256 chain through an intermediate, data both ways")
     check(r.protocolName == nil, "no ALPN from a server that has none")
 
     // An RSA-2048 certificate (PKCS#1 v1.5 issuer signature, PSS handshake signature).
     r = exchange(ns, port: "4434", name: "tls.vectraos.test", trust: store)
-    check(r.error == nil && r.reply.map { Array($0) == text("\nolleh") } == true, "an RSA-2048 certificate")
+    check(r.error == nil && r.reply.map { Array($0) == text("olleh\n") } == true, "an RSA-2048 certificate")
 
     // The server's address as the name, which its certificate covers.
     r = exchange(ns, port: "4433", name: "10.0.2.100", trust: store)

@@ -271,3 +271,11 @@ README.md	-	-	-	-
 LICENSE	-	-	-	-
 IMPORTS.tsv	-	-	-	-
 .gitignore	-	-	-	-
+system/tls/	all	TLSTests	boot-tls	man
+system/tls/tests/	all	TLSTests	boot-tls	-
+crypto/lib/AESGCM.swift	all	CryptoTests,TLSTests	boot-smoke,boot-tls	-
+crypto/lib/HKDF.swift	all	CryptoTests,TLSTests	boot-smoke,boot-tls	-
+crypto/lib/SHA384.swift	all	CryptoTests,TLSTests	boot-smoke,boot-tls	-
+crypto/lib/P256.swift	all	CryptoTests,TLSTests	boot-smoke,boot-tls	-
+crypto/lib/Field256.swift	all	CryptoTests,TLSTests	boot-smoke,boot-tls	-
+crypto/lib/RSA.swift	all	CryptoTests,TLSTests	boot-smoke,boot-tls	-

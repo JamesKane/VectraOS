@@ -202,6 +202,8 @@ public struct TLSClient {
       } else {
         guard length <= 16384 else { throw TLSError.recordOverflow }
         if type == 23 { throw TLSError.unexpectedMessage }
+        // Once the handshake is encrypted, nothing else may arrive in the clear (§5.1, §5.2).
+        if reader != nil, type != 20 { throw TLSError.unexpectedMessage }
       }
       switch type {
       case 20:  // change_cipher_spec: middlebox compatibility, before the handshake ends

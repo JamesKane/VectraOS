@@ -126,3 +126,20 @@ func traceClient() -> TLSClient {
   _ = client.hello()
   #expect(throws: TLSError.alert(40)) { _ = try client.receive([21, 3, 3, 0, 2, 2, 40]) }
 }
+
+@Test func rfc8448NothingArrivesInTheClearAfterTheServerHello() throws {
+  var client = traceClient()
+  _ = client.hello()
+  _ = try client.receive(unhex(RFC8448.serverHelloRecord))
+  // A plaintext Finished, or alert, once the handshake is encrypted, is refused.
+  #expect(throws: TLSError.unexpectedMessage) { _ = try client.receive([22, 3, 3, 0, 4, 20, 0, 0, 0]) }
+  var other = traceClient()
+  _ = other.hello()
+  _ = try other.receive(unhex(RFC8448.serverHelloRecord))
+  #expect(throws: TLSError.unexpectedMessage) { _ = try other.receive([21, 3, 3, 0, 2, 1, 0]) }
+  // A change_cipher_spec is the compatibility record's, and ignored.
+  var third = traceClient()
+  _ = third.hello()
+  _ = try third.receive(unhex(RFC8448.serverHelloRecord))
+  #expect(try third.receive([20, 3, 3, 0, 1, 1]).send.isEmpty)
+}
