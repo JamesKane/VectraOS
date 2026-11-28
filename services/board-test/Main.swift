@@ -162,10 +162,22 @@ func usb(_ ns: Namespace, _ hosts: [String], until deadline: Int64) {
 /// is ever written to a stick here.
 func sticks(_ ns: Namespace, _ hosts: [String]) {
   var found = 0
+  // A stick may be found a little after its host says its bus is ready (a
+  // port that connects late): looked for up to 8 s.
+  let until = Clock.monotonic() + 8_000_000_000
+  while true {
+    found = 0
+    for h in hosts where h.utf8.starts(with: "xhci-".utf8) {
+      for l in lines(ns.readText("/svc/devmgr/drivers/\(h)/status") ?? "") where holds(l, ": mass storage,") && !holds(l, "no free sd") {
+        found += 1
+      }
+    }
+    if found > 0 || Clock.monotonic() > until { break }
+    sleep(until: Clock.monotonic() + 200_000_000)
+  }
   for h in hosts where h.utf8.starts(with: "xhci-".utf8) {
     for l in lines(ns.readText("/svc/devmgr/drivers/\(h)/status") ?? "") where holds(l, ": mass storage") {
       print("board-test: \(h): \(l)")
-      if holds(l, ": mass storage,") && !holds(l, "no free sd") { found += 1 }
     }
   }
   guard found > 0 else {
