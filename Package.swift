@@ -147,7 +147,8 @@ let ipc: [Target] = [
   // written, tier 0; Fat32Host is its device on the host (an image file).
   .target(name: "Fat32", path: "fs/fat32/lib", swiftSettings: tier0),
   .target(name: "Fat32Host", dependencies: ["HostSystem", "Fat32"], path: "fs/fat32/host"),
-  .testTarget(name: "Fat32Tests", dependencies: ["Fat32", "Fat32Host"], path: "fs/fat32/tests"),
+  .testTarget(name: "Fat32Tests", dependencies: ["Fat32", "Fat32Host"], path: "fs/fat32/tests",
+              exclude: ["fixtures"]),
   // The fatfs service's volume (services/fatfs, fatfs(4)): Fat32 on a disk's partition, served as Node.
   .target(name: "FatFsServer", dependencies: ["Fat32", "IPC", "Node", "Sys"], path: "services/fatfs/server",
           swiftSettings: tier0),
@@ -285,7 +286,7 @@ let ipc: [Target] = [
   .testTarget(name: "MaliCoreTests", dependencies: ["MaliCore", "Mali", "ValhallISA"], path: "graphics/mali/tests"),
   // The block class (D82, D106): a disk as Plan 9's sd(3) directory.
   .target(name: "Sd", dependencies: ["Node", "IPC", "Sys"], path: "drivers/block/lib", swiftSettings: tier0),
-  .testTarget(name: "BlockTests", dependencies: ["Sd", "FsServer", "ImageFormats", "Taisce", "Node", "IPC", "Sys"],
+  .testTarget(name: "BlockTests", dependencies: ["Sd", "FsServer", "Taisce", "Node", "IPC", "Sys"],
               path: "drivers/block/tests"),
   // An SD host controller's registers, commands, CSD and ADMA2 table
   // (bin/sdhci's lib; its controller code is the driver's alone).
@@ -744,6 +745,10 @@ let package = Package(
     // with the ACPI bus driver's parser.
     .target(name: "DtAcpi", dependencies: ["Fdt"], path: "lib/dtacpi/DtAcpi", swiftSettings: tier0),
     .testTarget(name: "DtAcpiTests", dependencies: ["DtAcpi", "Dtc", "Fdt", "TDACPI"], path: "lib/dtacpi/tests"),
+    // The loader's boot entry (lib/bootentry, D187): the request, the load
+    // option and BootOrder, as bytes.
+    .target(name: "BootEntry", path: "lib/bootentry/BootEntry", swiftSettings: tier0),
+    .testTarget(name: "BootEntryTests", dependencies: ["BootEntry"], path: "lib/bootentry/tests"),
     .target(name: "Ld", path: "system/ld", exclude: ["native", "tests"], sources: ["lib"], swiftSettings: tier0),
     .testTarget(name: "LdTests", dependencies: ["Ld", "Elf"], path: "system/ld/tests", exclude: ["native", "linked"]),
     // Firmware packages (D164): firmware/packages/*.pkg, their hashes and licences; vx firmware.
@@ -776,7 +781,7 @@ let package = Package(
       .product(name: "SwiftSyntax", package: "swift-syntax"),
     ], path: "tools/man/lib"),
     .testTarget(name: "ManualTests", dependencies: ["Manual", "Guide"], path: "tools/man/tests"),
-    .executableTarget(name: "vx", dependencies: ["Bench", "BoardCheck", "CpuTerminal", "Dtc", "DeviceTreeBus", "DevMgr", "Fdt", "FirmwarePackages", "Guide", "Hardware", "HostSystem", "ImageFormats", "Manual", "Mutate", "Risk", "TDACPI", "UnsafeCount",
+    .executableTarget(name: "vx", dependencies: ["Bench", "BoardCheck", "CpuTerminal", "Dtc", "DeviceTreeBus", "DevMgr", "Fdt", "FirmwarePackages", "Guide", "Hardware", "HostSystem", "ImageFormats", "Manual", "Mutate", "Risk", "Sd", "TDACPI", "UnsafeCount",
                                                  "Fat32", "Fat32Host", "Taisce", "TaisceHost", "Themes", "TraceFormat", "TraceReader"], path: "tools/vx"),
   ] + ipc + text + compiler,
   cLanguageStandard: .gnu2x

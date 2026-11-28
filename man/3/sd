@@ -1,7 +1,7 @@
 page sd 3
 summary disks: the block class's directory
-src drivers/block/lib/Sd.swift
-keys disk block storage sd partition gpt sector flush ctl block class
+src drivers/block/lib/Sd.swift drivers/block/lib/GPT.swift
+keys disk block storage sd partition gpt sector flush reread ctl block class
 
 # SYNOPSIS
 
@@ -18,14 +18,18 @@ Each disk is a directory, as Plan 9's sd(3) has it: a disk service, or a driver 
 : `ctl`
   Reads as Plan 9's: `inquiry` and the disk's name, `geometry` with the number of sectors and the sector size, `alignment` with the sector size and 0, and a `part` <name> <start> <end> line for each partition, `data` first, <end> the sector after its last.
   It takes `flush`: what was written and answered before it is made durable (the device's cache flushed); on a disk with no cache, it is answered at once.
+  It takes `reread`: the partition table is read again, and the partitions served are the table's now, as they are named and bounded there.
+  It is refused with `permission denied` while any partition (not `data`, which the program that writes the table has open) is open, as a partition's place in the table might have moved from under whoever holds it; and a disk whose table now fails its checks has only `data`.
+  A partition's channel is open until its holder closes it, and sd(3) learns of that when it next serves the channel, so a `reread` right after a close can be refused once more.
 : `data`
   The whole disk, its length the disk's.
 : <name>
-  A partition, from the disk's GUID partition table, read when the disk is first served: a file named by the partition's name.
+  A partition, from the disk's GUID partition table, read when the disk is first served and when `ctl` is told to `reread`: a file named by the partition's name.
   A partition whose name a file can't have, or with none, is `part`<n>, its entry's number; a second of one name, or one named `data` or `ctl`, has the number after it.
   A disk with no GUID partition table, or one whose header or entries fail their CRC, has only `data`.
 
 A read of `data` or a partition may start anywhere and be any length; it is cut at the partition's end.
+The table is changed by writing it through `data` (disk(1) does, with its checksums and the backup copy) and a `reread`: sd(3) itself changes no partition.
 A write must be whole sectors, at a sector's start, or it fails with `bad arg in system call`; one that runs past the partition's end is cut short there, and one at or past it writes nothing.
 On a read-only disk a write fails with `permission denied`.
 Each read and write is answered when the disk has done it, so a `flush` after them covers them all.
@@ -44,11 +48,27 @@ part taisce 2048 131039
 % echo flush >/dev/sdF0/ctl
 ```
 
+The table changed, and read again:
+
+```rc
+% disk /dev/sdF0 delete taisce
+deleted part 1 taisce 2048 131039 66043904 taisce
+% disk /dev/sdF0 create taisce taisce 32M
+part 1 taisce 2048 67583 32M taisce
+% cat /dev/sdF0/ctl
+inquiry virtio-blk
+geometry 131072 512
+alignment 512 0
+part data 0 131072
+part taisce 2048 67584
+```
+
 # SEE ALSO
 
-ramdisk(4), virtio-blk(3), nvme(3), sdhci(3), fs(4), fatfs(4), devmgr(8), node(5), vx-disk(1)
+ramdisk(4), virtio-blk(3), nvme(3), sdhci(3), fs(4), fatfs(4), devmgr(8), node(5), disk(1), vx-disk(1)
 
 # BUGS
 
-`ctl` takes only `flush`: there is no `part` or `delpart`, and the partition table is read once, when the disk is first served.
+`ctl` has no `part` or `delpart`: the table on the disk is the one list of partitions, and a change to it is written and read again.
+A table read whole is no table if either its header or its entries fail their checksum, even when the backup copy is good; sd(3) doesn't repair one from the other.
 There is no `raw`.

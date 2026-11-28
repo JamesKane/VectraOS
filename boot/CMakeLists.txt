@@ -4,6 +4,7 @@ add_library(loader-swift OBJECT
   Loader/Acpi.swift
   Loader/Baseline.swift
   Loader/BoardEeprom.swift
+  Loader/BootEntryRequest.swift
   Loader/BootPageTables.swift
   Loader/BootVolume.swift
   Loader/Console.swift
@@ -15,7 +16,7 @@ add_library(loader-swift OBJECT
   Loader/Physical.swift)
 set_target_properties(loader-swift PROPERTIES Swift_MODULE_NAME Loader)
 target_include_directories(loader-swift PRIVATE include)
-target_link_libraries(loader-swift PRIVATE croi-fmt croi-handoff croi-pagetables croi-elf croi-acpi croi-fdt croi-dtacpi)
+target_link_libraries(loader-swift PRIVATE croi-fmt croi-handoff croi-pagetables croi-elf croi-acpi croi-fdt croi-dtacpi croi-bootentry)
 
 add_executable(loader entry.c arch/${CROI_ARCH}/enter.S)
 target_include_directories(loader PRIVATE include)

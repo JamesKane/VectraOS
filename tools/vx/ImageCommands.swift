@@ -10,6 +10,7 @@
 import HostSystem
 import ImageFormats
 import Manual
+import enum Sd.GPT
 import Taisce
 import TaisceHost
 
@@ -143,10 +144,7 @@ func diskCommand(_ arguments: [String]) -> Bool {
   let writes: [(offset: UInt64, bytes: [UInt8])]
   do throws(GPT.Failure) {
     writes = try GPT.table(parts, sectors: size / UInt64(GPT.sectorSize)) {
-      var g = (0..<16).map { _ in UInt8.random(in: 0...255) }
-      g[6] = g[6] & 0x0F | 0x40  // version 4
-      g[8] = g[8] & 0x3F | 0x80
-      return g
+      GPT.random(from: (0..<16).map { _ in UInt8.random(in: 0...255) })
     }
   } catch {
     fail("disk: \(error.description)")
@@ -246,13 +244,14 @@ func partitions(_ path: String) -> [(name: String, type: [UInt8], first: UInt64,
   let fd = open(path, O_RDONLY)
   guard fd >= 0 else { fail("\(path): can't open") }
   defer { close(fd) }
-  let read = { (offset: UInt64, count: Int) -> [UInt8]? in
-    var b = [UInt8](repeating: 0, count: count)
-    let n = b.withUnsafeMutableBytes { pread(fd, $0.baseAddress, count, off_t(offset)) }
-    return n == count ? b : nil
+  let size = lseek(fd, 0, SEEK_END)
+  let table = GPT.Table.read(sectorSize: GPT.sectorSize, sectors: UInt64(max(size, 0)) / UInt64(GPT.sectorSize)) { sector, count in
+    var b = [UInt8](repeating: 0, count: count * GPT.sectorSize)
+    let n = b.withUnsafeMutableBytes { pread(fd, $0.baseAddress, $0.count, off_t(sector) * off_t(GPT.sectorSize)) }
+    return n == b.count ? b : nil
   }
-  guard let parts = GPT.read(read) else { fail("\(path): no GUID partition table") }
-  return parts
+  guard let table else { fail("\(path): no GUID partition table") }
+  return table.used.map { (name: $0.name, type: $0.type, first: $0.first, last: $0.last) }
 }
 
 /// A partition of the image as a device, in Taisce's blocks.

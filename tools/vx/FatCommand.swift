@@ -10,6 +10,7 @@ import Fat32
 import Fat32Host
 import HostSystem
 import ImageFormats
+import enum Sd.GPT
 
 /// The window of `spec` ("IMAGE" or "IMAGE@NAME") a volume is on: its
 /// path, byte offset and length.
@@ -18,16 +19,14 @@ func fatWindow(_ spec: String) -> (path: String, offset: UInt64, length: UInt64?
   let path = parts[0]
   let fd = open(path, O_RDONLY)
   guard fd >= 0 else { fail("fat: can't open \(path)") }
-  defer { close(fd) }
-  let read = { (offset: UInt64, count: Int) -> [UInt8]? in
-    var b = [UInt8](repeating: 0, count: count)
-    let n = b.withUnsafeMutableBytes { pread(fd, $0.baseAddress, count, off_t(offset)) }
-    return n == count ? b : nil
-  }
-  guard let table = GPT.read(read) else {
+  var header = [UInt8](repeating: 0, count: 8)
+  let got = header.withUnsafeMutableBytes { pread(fd, $0.baseAddress, 8, 512) }
+  close(fd)
+  guard got == 8, header == Array("EFI PART".utf8) else {
     guard parts.count == 1 else { fail("fat: \(path) has no partition table") }
     return (path, 0, nil)
   }
+  let table = partitions(path)
   let pick = parts.count == 2 ? table.first { $0.name == parts[1] } : table.first { $0.type == GPT.efiType }
   guard let p = pick else { fail("fat: \(path): no \(parts.count == 2 ? "partition \(parts[1])" : "EFI system partition")") }
   let size = UInt64(GPT.sectorSize)

@@ -1,0 +1,6 @@
+# bin/disk-test (launcher.until=disk-test): disk(1) on the virtio-blk disk
+# at /dev/sdF0, given another system's partition table first.
+service disk-test
+program disk-test
+use devmgr
+mount /dev devmgr/dev

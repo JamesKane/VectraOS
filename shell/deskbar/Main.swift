@@ -221,7 +221,12 @@ final class CPUFile: @unchecked Sendable {
   /// Before each frame: what the threads brought.
   func refresh() {
     if bar.open == .apps {
-      if !recentRead { readRecent() }
+      // The apps again as the menu opens: one installed since the desk came
+      // up (launcher(8)) is in it.
+      if !recentRead {
+        readRecent()
+        readApps()
+      }
       recentRead = true
     } else if bar.open == nil {
       recentRead = false

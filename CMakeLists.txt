@@ -60,6 +60,7 @@ add_subdirectory(lib/pagetables)
 add_subdirectory(lib/acpi)
 add_subdirectory(lib/fdt)
 add_subdirectory(lib/dtacpi)
+add_subdirectory(lib/bootentry)
 add_subdirectory(lib/elf)
 add_subdirectory(kernel)
 add_subdirectory(boot)
@@ -222,6 +223,15 @@ add_test(NAME boot-below-baseline
           ${CROI_ARCH} ${CROI_ESP_DIR} ${CMAKE_BINARY_DIR}/qemu-below-baseline ${CROI_EDK2_DIR}
           -cpu ${_below_cpu_${CROI_ARCH}})
 set_tests_properties(boot-below-baseline PROPERTIES TIMEOUT 120)
+
+# The loader's boot entry (D187): six boots of the loader alone on one
+# firmware variable store, a request on its ESP each; the entry is added,
+# found by a later boot, reused and moved, the firmware's own entries kept.
+add_test(NAME boot-entry
+  COMMAND ${CMAKE_SOURCE_DIR}/boot/tests/boot-entry.sh ${CROI_QEMU} ${CROI_ARCH}
+          $<TARGET_PROPERTY:loader-efi,CROI_EFI_FILE> ${CROI_EFI_BOOT_NAME}
+          ${CMAKE_BINARY_DIR}/qemu-entry ${CROI_EDK2_DIR})
+set_tests_properties(boot-entry PROPERTIES TIMEOUT 300)
 
 # Self-tests off, as Todhchai boots (K9f): user space must still come up.
 set(_esp_lean ${CMAKE_BINARY_DIR}/esp-lean)
@@ -473,6 +483,10 @@ croi_launcher_test(fat TIMEOUT 180 OPTIONS --disk ${_fat_disk})
 set_tests_properties(boot-fat PROPERTIES FIXTURES_REQUIRED fat-disk FIXTURES_SETUP fat-booted)
 add_test(NAME fat-disk-check COMMAND ${CMAKE_SOURCE_DIR}/services/fatfs/tests/check-disk.sh ${VX} ${_fat_disk})
 set_tests_properties(fat-disk-check PROPERTIES FIXTURES_REQUIRED fat-booted)
+# Partitions on the device (disk(1), D185): bin/disk-test gives the virtio-blk
+# disk another system's table, and disk makes, renames and deletes partitions
+# in the free space beside them.
+croi_launcher_test(disk TIMEOUT 180)
 # Sound (audio(3), D179): bin/audio-test plays and records through bin/virtio-snd
 # on a virtio-sound-pci (an output and an input stream) at slot 0x1a, through
 # the IOMMU, on QEMU's silent backend, which takes and gives frames at the

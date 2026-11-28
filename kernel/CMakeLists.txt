@@ -327,12 +327,15 @@ croi_user_program(${_pci_test} PIE SYS SWIFT ${PROJECT_SOURCE_DIR}/drivers/bus/p
 # b) and bin/launch-test, its client (the boot-launch test).
 set(_launch ${PROJECT_SOURCE_DIR}/system/launch)
 set(_launcher ${CMAKE_CURRENT_BINARY_DIR}/launcher.elf)
-croi_user_program(${_launcher} PIE SYS SWIFT ${_launch}/launcher/Main.swift)
+croi_user_program(${_launcher} PIE SYS SWIFT ${_launch}/launcher/Main.swift ${_launch}/launcher/Volume.swift)
 set(_launch_service ${CMAKE_CURRENT_BINARY_DIR}/launchservice.elf)
 croi_user_program(${_launch_service} PIE SYS SWIFT ${_launch}/tests/native/Service.swift
                   ${_launch}/tests/TreeService.swift)
+# bin/launch-app: the program the boot test installs on the volume (D188).
+set(_launch_app ${CMAKE_CURRENT_BINARY_DIR}/launchapp.elf)
+croi_user_program(${_launch_app} PIE SYS IPC SWIFT ${_launch}/tests/native/App.swift)
 set(_launch_test ${CMAKE_CURRENT_BINARY_DIR}/launchtest.elf)
-croi_user_program(${_launch_test} PIE SYS IPC SWIFT ${_launch}/tests/native/Main.swift)
+croi_user_program(${_launch_test} PIE SYS IPC SWIFT ${_launch}/tests/native/Main.swift ${_launch}/tests/native/Apps.swift)
 # bin/board-test: the board image's client, what a stable board shows.
 set(_board_test ${CMAKE_CURRENT_BINARY_DIR}/boardtest.elf)
 croi_user_program(${_board_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/board-test/Main.swift)
@@ -637,6 +640,10 @@ set(_fs_manifest ${PROJECT_SOURCE_DIR}/services/fs/fs.manifest)
 # bin/send (send(1), D153): a snapshot's stream from fs's send to a receive.
 set(_send ${CMAKE_CURRENT_BINARY_DIR}/sendcmd.elf)
 croi_user_program(${_send} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/fs/send/Main.swift)
+# bin/disk (disk(1), D185): a disk's partitions, listed and changed through sd(3).
+set(_disk ${CMAKE_CURRENT_BINARY_DIR}/diskcmd.elf)
+croi_user_program(${_disk} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/block/disk/Main.swift
+                  ${PROJECT_SOURCE_DIR}/drivers/block/disk/lib/DiskTool.swift)
 # bin/crash-test (crash-test(8)): Taisce through power cuts, in the board's desktop image.
 set(_crash_test ${CMAKE_CURRENT_BINARY_DIR}/crashtest.elf)
 croi_user_program(${_crash_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/fs/crash-test/Main.swift
@@ -745,7 +752,8 @@ set(_bootfs_entries bin/m2=${_m2} bin/sys-test=${_sys_test} bin/dl-test=${_dl_te
           lib/libdltest.so=${_dl_c} lib/libdlswift.so=${_dl_swift} bin/link-test=${_link_test} bin/link-stale=${_link_stale}
           lib/liblinka.so=${_link_a} lib/liblinkb.so=${_link_b} bin/trace-test=${_trace_test} bin/ipc-test=${_ipc_test}
           bin/node-test=${_node_test} bin/acpi-test=${_acpi_test} bin/irq-test=${_irq_test} bin/pci-test=${_pci_test} bin/warmboot-test=${_warmboot_test} bin/wedge=${_wedge}
-          bin/launcher=${_launcher} bin/launch-service=${_launch_service}
+          bin/launcher=${_launcher} etc/launcher/apps=${_launch}/launcher/apps
+          bin/launch-service=${_launch_service} bin/launch-app=${_launch_app}
           bin/launch-test=${_launch_test} etc/manifests/a.manifest=${_manifests}/a.manifest
           etc/manifests/b.manifest=${_manifests}/b.manifest
           etc/manifests/launch-test.manifest=${_launch_test_manifest} ${_time_bootfs}
@@ -768,7 +776,7 @@ set(_bootfs_entries bin/m2=${_m2} bin/sys-test=${_sys_test} bin/dl-test=${_dl_te
           bin/factotum=${_factotum} etc/manifests/factotum.manifest=${_factotum_manifest}
           lib/factotum/keys=${PROJECT_SOURCE_DIR}/services/factotum/keys
           bin/ramdisk=${_ramdisk}
-          bin/fs=${_fs} etc/manifests/fs.manifest=${_fs_manifest} bin/send=${_send}
+          bin/fs=${_fs} etc/manifests/fs.manifest=${_fs_manifest} bin/send=${_send} bin/disk=${_disk}
           bin/log=${_scripts}/log bin/restart=${_scripts}/restart bin/reboot=${_scripts}/reboot
           bin/poweroff=${_scripts}/poweroff bin/warmboot=${_scripts}/warmboot bin/trace=${_scripts}/trace
           ${_tier1_bootfs})
@@ -835,7 +843,7 @@ croi_bootfs(bootfs-cpu "Building bootfs for vx boot --cpu"
 # a cpu server for this terminal (the keys `vx cpu-keys` writes), which
 # vx remote boot --image board-cpu sends.
 set(_board_entries ${_bootfs_entries})
-list(FILTER _board_entries EXCLUDE REGEX "^(bin/(m2|sys-test|dl-test|link-test|link-stale|trace-test|ipc-test|node-test|acpi-test|irq-test|pci-test|warmboot-test|launch-service|launch-test)|lib/lib(dltest|dlswift|linka|linkb)\\.so|lib/factotum/keys|etc/manifests/(launch-test|a|b|fs)\\.manifest)=")
+list(FILTER _board_entries EXCLUDE REGEX "^(bin/(m2|sys-test|dl-test|link-test|link-stale|trace-test|ipc-test|node-test|acpi-test|irq-test|pci-test|warmboot-test|launch-service|launch-app|launch-test)|lib/lib(dltest|dlswift|linka|linkb)\\.so|lib/factotum/keys|etc/manifests/(launch-test|a|b|fs)\\.manifest)=")
 list(APPEND _board_entries etc/manifests/fs.manifest=${PROJECT_SOURCE_DIR}/services/fs/fs-nvme.manifest
   bin/gpu-test=${_gpu_test} etc/manifests/gpu-test.manifest=${PROJECT_SOURCE_DIR}/drivers/gpu/tests/native/gpu-test.manifest
   bin/loinnir-test=${_loinnir_test} etc/manifests/loinnir-test.manifest=${_loinnir_tests}/loinnir-test-board.manifest
@@ -930,6 +938,14 @@ croi_bootfs(bootfs-fat-test "Building bootfs for boot-fat"
   ${_sdhci_entries} bin/fatfs=${_fatfs} etc/manifests/fatfs.manifest=${PROJECT_SOURCE_DIR}/services/fatfs/fatfs.manifest
   bin/fat-test=${_fat_test}
   etc/manifests/fat-test.manifest=${PROJECT_SOURCE_DIR}/services/fatfs/tests/native/fat-test.manifest)
+# bootfs-disk-test.img: the same, run until bin/disk-test ends: boot-disk, disk(1)
+# on the virtio-blk disk given another system's partition table (D185).
+set(_disk_test ${CMAKE_CURRENT_BINARY_DIR}/disktest.elf)
+croi_user_program(${_disk_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/block/disk/tests/native/Main.swift
+                  ${PROJECT_SOURCE_DIR}/drivers/block/disk/lib/DiskTool.swift)
+croi_bootfs(bootfs-disk-test "Building bootfs for boot-disk"
+  ${_sdhci_entries} bin/disk-test=${_disk_test}
+  etc/manifests/disk-test.manifest=${PROJECT_SOURCE_DIR}/drivers/block/disk/tests/native/disk-test.manifest)
 # bootfs-audio-test.img: devmgr, its drivers and the services its manifest
 # mounts, run until bin/audio-test ends: boot-audio, a sound device in
 # QEMU's virtio-sound-pci (D179).

@@ -227,6 +227,10 @@ not history; the measurements behind them are in git.
   DisplayPort outputs.
 
 **Network and the swarm**
+- A held read on /net must not wake itself (fixed in f89b9ea8): IPTests'
+  check of it read the process's CPU time, which counts the tests run beside
+  it, and failed on a loaded brimstone (2026-11-28); it was removed, and
+  returns as a count of the read's wakeups.
 - The LAN bulk read, accepted below 112 MB/s (the owner, 2026-10-30):
   84-86 MB/s off the board's export, 111-112 onto it. The board's send
   path is the work: one connection's serial chain (encrypt, write into
@@ -319,14 +323,17 @@ block it. Each item is tested in QEMU first (D76), then on the board.
 
 **Installing**
 
-1. **Partitions on the device.** sd(3)'s `ctl` takes `part` and
-   `delpart` and re-reads the table (its BUGS today). The GPT writer
-   that `vx disk` uses moves into the block library, so the device and
-   the host share it, with the protective MBR and the backup header. A
-   `disk` program lists a disk's partitions and its free space, deletes
-   and creates partitions, and sets their names and types. It installs
-   into free space, which a user may already have on a drive, and never
-   resizes another system's file system.
+1. **Partitions on the device** (D185; done 2026-11-28, in QEMU). The GPT reader and writer that
+   `vx disk` used moves into the block library, so the device and the
+   host share it: the protective MBR, the primary and backup headers and
+   entries, 512- or 4096-byte sectors, and an edit that keeps every
+   other entry's bytes. A `disk` program lists a disk's partitions and
+   its free space, deletes and creates partitions, and sets their names.
+   It writes the table through `data`, and sd(3)'s `ctl` takes `reread`
+   (refused while a partition is open); there is no `part` or `delpart`,
+   as the table on the disk is the one list. It installs into free
+   space, which a user may already have on a drive, and never moves or
+   resizes a partition, or touches another system's bytes.
 2. **FAT32, read and written** (D132, D186), for the ESP: done in QEMU.
    `fs/fat32` is the engine (long names, writes ordered with the
    device's flush, the dirty bit, mkfs), `bin/fatfs` serves a partition
@@ -365,10 +372,17 @@ block it. Each item is tested in QEMU first (D76), then on the board.
 
 7. **Mailbox presents** in Radharc windows (D184; under way
    2026-11-28).
-8. **Programs from the volume.** An installed app is on Taisce, not in
-   bootfs: the launcher starts a program from the volume, its manifest
-   there too, and Deskbar lists it. `start` takes arguments (launcher(8)
-   BUGS). A pushed program is no longer lost at a reboot.
+8. **Programs from the volume** (D188; done in QEMU 2026-11-28, the board
+   at the merge). An installed app is `apps/NAME/` on Taisce, not in
+   bootfs: the launcher reads its manifest and program there, makes the
+   program runnable with the VMEX range it holds for push and run (no
+   kernel change), and starts it if the file is marked `Program:Executable`;
+   Deskbar lists it, and `start` takes arguments. A pushed program is
+   kept by installing it as an app, which a reboot finds again. Tier 1
+   programs find bootfs's `lib/`. Boot-launch installs, starts with
+   arguments and restarts one across fs's restart, with the refusals
+   (unmarked, outside `apps/`, asking for hardware); boot-persist
+   installs one in a cpu session and finds it after a power-off.
 9. **Two GPU applications at once:** the 17 ms copy before a pass beside
    another GPU context, then UIGPU (D121 part 8), so Kit applications
    draw on the GPU (`theme.compose.4k`, 6-7 ms against 1.5).

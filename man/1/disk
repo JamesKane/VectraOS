@@ -1,0 +1,96 @@
+page disk 1
+summary list a disk's partitions and free space, and make, delete and name partitions
+src drivers/block/disk/Main.swift drivers/block/disk/lib/DiskTool.swift drivers/block/lib/GPT.swift
+names disk
+keys disk partition gpt free space create delete name rename esp taisce guid sd block table install
+
+# SYNOPSIS
+
+```text
+disk sd [list]
+disk sd create name type size
+disk sd delete name
+disk sd name name newname
+```
+
+# DESCRIPTION
+
+disk edits a disk's GUID partition table through the sd(3) directory <sd> that serves it (`/dev/sdN0`): it reads the table from `data`, changes it, writes it back through `data`, has `ctl` flush it, reads it again to see that the disk holds what was meant, and tells `ctl` to `reread`, so that sd(3) serves the partitions as they now are.
+It makes no table; a disk with none, or whose checksums are wrong, is refused.
+It never moves or resizes a partition and writes no sector but the table's (the protective MBR, the primary header and entries, the backup entries and the backup header at the disk's last sector), so another system's partitions, and the entries it doesn't change, keep every byte: their types, unique GUIDs and attributes too.
+It won't edit a table whose backup header isn't at the disk's last sector, as after a disk was cloned onto a larger one.
+The two copies are written backup first, so a power cut leaves a table that is good, as it was or as it is now.
+
+With no command, or `list`, it prints the disk, each partition and each run of free space:
+
+: `disk` <sd> <sectors> `sectors of` <size> `bytes`
+: `part` <n> <type> <first> <last> <bytes> <name>
+  A partition in use: <n> its place in the table from 1, which a partition without a name, or whose name is not unique, is known by (`#`<n>); <type> `esp`, `taisce`, or the type's GUID; <first> and <last> its sectors, <last> included; <bytes> its size, as `16M` when exact; and its name, the rest of the line.
+: `free` <first> <last> <bytes>
+  Free space: what no partition covers, from 1 MiB boundaries, at least 1 MiB long.
+
+: `create` <name> <type> <size>
+  Makes a partition in free space and prints its `part` line.
+  <type> is `esp` (an EFI system partition), `taisce` (Taisce's, taisce(4)), or a GUID as `ebd0a0a2-b9e5-4433-87c0-68b6b72699c7`.
+  <size> is a number of bytes, a whole number of sectors, with `K`, `M`, `G` or `T` (binary), or `rest` (or `*`).
+  A size takes the first free run that holds it, from the run's start, and `rest` all of the largest run.
+  The partition's GUID is new and random.
+  <name> is 1 to 36 characters, not in use, and not `data` or `ctl`, which sd(3) would number.
+: `delete` <name>
+  Zeroes the partition's entry.
+  Its sectors keep what they held; the space is free to be made again.
+: `name` <name> <newname>
+  Names the partition anew and changes nothing else about its entry.
+
+A <name> may be `#`<n>, the partition at place <n> in the table, as `list` says it.
+A name that two partitions have is found by its number only.
+
+# EXAMPLES
+
+What is on a disk, and the free space beside it:
+
+```rc
+% disk /dev/sdN0
+disk /dev/sdN0 1953525168 sectors of 512 bytes
+part 1 esp 2048 1050623 512M EFI System Partition
+part 2 6a898cc3-1dd2-11b2-99a6-080020736631 1050624 1200000000 572G freebsd-ufs
+free 1200001024 1953523711 358G
+```
+
+A Taisce partition in the rest of it, and the other system untouched:
+
+```rc
+% disk /dev/sdN0 create taisce taisce rest
+part 3 taisce 1200001024 1953525134 358G taisce
+```
+
+# FILES
+
+: `/dev/sdN0/data`
+  The disk, whose table sectors it reads and writes.
+: `/dev/sdN0/ctl`
+  Where `flush` and `reread` go, and the disk's geometry is read.
+
+# SEE ALSO
+
+sd(3), taisce(4), vx-disk(1), disk-test(8)
+
+# DIAGNOSTICS
+
+`disk:` and why it stopped, nothing changed unless it says so:
+`has no GUID partition table, or its checksums are wrong`;
+`the table's backup isn't at the disk's end`;
+`the table is full: 128 partitions`;
+`no free space of <n> sectors`, `no free space`;
+`there is a partition named '<name>' already`;
+`no partition '<name>'`, `more than one partition is named '<name>': use #N`;
+`a size is a number of bytes, a whole number of <n>-byte sectors`;
+`permission denied` from a disk that is read-only.
+`table written, but <sd> can't read it while a partition is open` means that the table is changed on the disk and sd(3) still serves the partitions as they were; close the partitions and write `reread` to `ctl`.
+`the table may be half written` after a write failed: the copy not being written is whole, and the other is checked by the next reader.
+
+# BUGS
+
+There is no `init`: a disk with no table can't be given one here (`vx disk` makes one for an image).
+It can't change a partition's type or its attributes, or move one.
+A partition's GUID is not shown.

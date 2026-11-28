@@ -1,0 +1,3 @@
+# Apps on the volume (launcher(8)): an image with this file runs the apps
+# installed in `apps/NAME/` of fs's volume, beside bootfs's.
+fs volume/apps
