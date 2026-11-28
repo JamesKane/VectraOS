@@ -35,6 +35,17 @@ func openssl() -> String? {
   return nil
 }
 
+/// The calls whose types differ between Darwin and Glibc, in one place.
+func tcpSocket() -> Int32 {
+  #if canImport(Darwin)
+  return socket(AF_INET, SOCK_STREAM, 0)
+  #else
+  return socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
+  #endif
+}
+
+func closeDescriptor(_ descriptor: Int32) { _ = close(descriptor) }
+
 func tcpConnect(_ s: Int32, _ address: UnsafePointer<sockaddr>, _ length: socklen_t) -> Int32 { connect(s, address, length) }
 
 /// A blocking TCP stream.
@@ -43,7 +54,7 @@ struct SocketTransport: TLSTransport {
 
   static func open(port: UInt16) -> SocketTransport? {
     for _ in 0..<100 {
-      let s = socket(AF_INET, SOCK_STREAM, 0)
+      let s = tcpSocket()
       var address = sockaddr_in()
       address.sin_family = sa_family_t(AF_INET)
       address.sin_port = port.bigEndian
@@ -56,13 +67,13 @@ struct SocketTransport: TLSTransport {
         setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         return SocketTransport(descriptor: s)
       }
-      _ = Foundation.close(s)
+      closeDescriptor(s)
       usleep(50_000)
     }
     return nil
   }
 
-  func close() { _ = Foundation.close(descriptor) }
+  func close() { closeDescriptor(descriptor) }
 
   mutating func receive(max: Int) throws(TLSError) -> [UInt8] {
     var buffer = [UInt8](repeating: 0, count: max)
@@ -89,7 +100,7 @@ final class ReferenceServer {
   init?(chain: String, key: String, extra: [String] = []) {
     guard let tool = openssl() else { return nil }
     // A free port: bound and let go.
-    let probe = socket(AF_INET, SOCK_STREAM, 0)
+    let probe = tcpSocket()
     var address = sockaddr_in()
     address.sin_family = sa_family_t(AF_INET)
     address.sin_addr.s_addr = UInt32(0x7f00_0001).bigEndian
@@ -97,7 +108,7 @@ final class ReferenceServer {
     var length = socklen_t(MemoryLayout<sockaddr_in>.size)
     _ = withUnsafeMutablePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(probe, $0, &length) } }
     port = UInt16(bigEndian: address.sin_port)
-    close(probe)
+    closeDescriptor(probe)
     process.executableURL = URL(fileURLWithPath: tool)
     // The intermediate, if the certificate has one, follows the leaf.
     let intermediate = FileManager.default.fileExists(atPath: pki + chain + "-extra.pem") ? ["-cert_chain", pki + chain + "-extra.pem"] : []
