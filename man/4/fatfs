@@ -1,0 +1,79 @@
+page fatfs 4
+summary a FAT32 volume: an EFI system partition or a stick
+names fatfs
+src services/fatfs/Main.swift services/fatfs/server/Server.swift services/fatfs/fatfs.manifest fs/fat32/lib/Volume.swift fs/fat32/lib/Files.swift fs/fat32/lib/Directory.swift fs/fat32/lib/Names.swift
+keys fat fat32 vfat esp efi system partition stick long name lfn volume mount flush dirty
+
+# SYNOPSIS
+
+```text
+fatfs [--read-only] PARTITION ...
+
+status
+volume/...
+```
+
+# DESCRIPTION
+
+The fatfs service serves a FAT32 volume kept on a disk's partition in its namespace (fat32(6)): the ESP that firmware boots from, or a stick other systems read.
+It is for interchange; the system's own data is Taisce's (fs(4), taisce(4)).
+It serves the first of the partitions named that is there, waiting up to 10 s for devmgr to bind its disk (`/dev/sdF0/esp`, sd(3)), reading and writing its `data` file in whole sectors and writing `flush` to its unit's `ctl` where an ordering needs one.
+A partition that holds no FAT32 volume (FAT12, FAT16 or exFAT, or another file system, or nothing) is an error, `no FAT32 volume on <partition>`: fatfs never formats or repairs one.
+`vx fat format`, vx-disk(1)'s `:efi` partitions and the installer make a volume.
+
+Its tree holds:
+
+: `volume`
+  The volume's root directory, in node(5): walks, stats, listings, reads, writes, creating files and directories, removing them, and wstat's rename within a directory, modification time and length.
+  A manifest mounts it, `mount /mnt/esp fatfs/volume create` (manifest(6)), so that `cp`, `mkdir` and `>` make files there.
+: `status`
+  The volume's label, its device, `read-write` or `read-only`, whether it was `mounted clean` or `mounted dirty` (the volume was not marked clean when it was mounted, so that its free space is counted, not believed), the channels open (`sessions`), `clusters` and their `size`, the `free` bytes of the `total`, the batches that changed the volume (`writes`) and the operations that failed (`failures`), and what the last failure was.
+
+Names are as fat32(6) has them: up to 255 characters of UTF-8, matched with ASCII case ignored and kept as they were made; a file may be found by its 8.3 alias too.
+A listing gives each entry's name, size (a directory's is 0) and modification time, with no attributes.
+A name that FAT can't hold (one with `"*/:<>?\|` or a control character, or ending in a space or a period) fails with `bad name`; one that is there already, with `file already exists`; a directory with entries, removing it, `directory not empty`.
+A volume with no room fails a write or a create with `i/o error`, the bytes that fitted in the steps before kept; a file past 4 GiB less one byte, `invalid`; a file with the read-only attribute, or any change on a `--read-only` volume, `permission denied`.
+A write at an offset past the end of the file makes the gap zeros.
+A file's channel keeps no size of its own: another channel's write shows in it.
+
+A batch that changed the volume ends with the volume synced: its writes durable, the volume marked clean, FSInfo's free count current.
+Each change is ordered so that a power cut loses nothing that was there (D186): data before the FAT that reaches it, the FAT before the directory entry; the entry before the FAT for what is let go.
+What a cut leaves is clusters no file owns, a chain longer than its file, or two names for one file after a rename to a name of another length; the dirty bit is set, and the host's fsck repairs them.
+Nothing of another system's files is read or written but what a request names, and a file is never changed by a write to another.
+
+# EXAMPLES
+
+```rc
+% cat /svc/fatfs/status
+volume ESP
+device /dev/sdF0/esp
+read-write
+mounted clean
+sessions 3
+clusters 128435 size 512
+free 65751040 of 65758720 bytes
+writes 0 failures 0
+% ls /mnt/esp/croi
+croi.20261031
+BOOTAA64.EFI.20261031
+% mkdir /mnt/esp/EFI/vectra
+% cp loader.efi /mnt/esp/EFI/vectra/BOOTAA64.EFI
+```
+
+# FILES
+
+: `bin/fatfs`
+  In bootfs: the program. The image's manifest names the partition, as `arg /dev/sdF0/esp`.
+
+# SEE ALSO
+
+fat32(6), sd(3), fs(4), node(5), manifest(6), vx-fat(1), vx-disk(1)
+
+# BUGS
+
+There is no bulk ring (`attach` fails with `unsupported`, and clients move bytes in batches), no fids and no `memory`; `cp` of a big file is slower than to Taisce.
+Case is folded for ASCII only, so `É` and `é` are two names; short names' bytes above 0x7F read as Latin-1, whatever code page wrote them.
+A file name can't be moved to another directory, only renamed in its own.
+A volume mounted dirty keeps its lost clusters (it never repairs them), and counts its free space on the first `status`, which on a big volume takes a while.
+A volume is not unmounted: sessions end with the service, and a stick pulled while it is mounted fails every operation with `i/o error`.
+There are no attributes (hidden, system, read-only) to set, and none are listed; an entry's are kept as other systems made them.

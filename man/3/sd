@@ -46,7 +46,7 @@ part taisce 2048 131039
 
 # SEE ALSO
 
-ramdisk(4), virtio-blk(3), nvme(3), sdhci(3), fs(4), devmgr(8), node(5), vx-disk(1)
+ramdisk(4), virtio-blk(3), nvme(3), sdhci(3), fs(4), fatfs(4), devmgr(8), node(5), vx-disk(1)
 
 # BUGS
 

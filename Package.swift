@@ -143,6 +143,16 @@ let ipc: [Target] = [
   .target(name: "Taisce", dependencies: ["TDUnicode", "TDCrypto"], path: "fs/taisce/lib", swiftSettings: tier0),
   .target(name: "TaisceHost", dependencies: ["HostSystem", "Taisce"], path: "fs/taisce/host"),
   .testTarget(name: "TaisceTests", dependencies: ["Taisce", "TaisceHost", "TDCrypto"], path: "fs/taisce/tests/core"),
+  // FAT32 (fs/fat32, D132, D186): the ESP's and the sticks' file system, read and
+  // written, tier 0; Fat32Host is its device on the host (an image file).
+  .target(name: "Fat32", path: "fs/fat32/lib", swiftSettings: tier0),
+  .target(name: "Fat32Host", dependencies: ["HostSystem", "Fat32"], path: "fs/fat32/host"),
+  .testTarget(name: "Fat32Tests", dependencies: ["Fat32", "Fat32Host"], path: "fs/fat32/tests"),
+  // The fatfs service's volume (services/fatfs, fatfs(4)): Fat32 on a disk's partition, served as Node.
+  .target(name: "FatFsServer", dependencies: ["Fat32", "IPC", "Node", "Sys"], path: "services/fatfs/server",
+          swiftSettings: tier0),
+  .testTarget(name: "FatFsTests", dependencies: ["FatFsServer", "Fat32", "Sd", "Node", "IPC", "Sys"],
+              path: "services/fatfs/tests/host"),
   // The fs service's volume (services/fs/server, fs(4)): Taisce on a
   // disk's partition over Node, served as the fs protocol's Directory and
   // File.
@@ -767,7 +777,7 @@ let package = Package(
     ], path: "tools/man/lib"),
     .testTarget(name: "ManualTests", dependencies: ["Manual", "Guide"], path: "tools/man/tests"),
     .executableTarget(name: "vx", dependencies: ["Bench", "BoardCheck", "CpuTerminal", "Dtc", "DeviceTreeBus", "DevMgr", "Fdt", "FirmwarePackages", "Guide", "Hardware", "HostSystem", "ImageFormats", "Manual", "Mutate", "Risk", "TDACPI", "UnsafeCount",
-                                                 "Taisce", "TaisceHost", "Themes", "TraceFormat", "TraceReader"], path: "tools/vx"),
+                                                 "Fat32", "Fat32Host", "Taisce", "TaisceHost", "Themes", "TraceFormat", "TraceReader"], path: "tools/vx"),
   ] + ipc + text + compiler,
   cLanguageStandard: .gnu2x
 )

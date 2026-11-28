@@ -461,6 +461,18 @@ croi_launcher_test(venus UNTIL compose-test
 # at /dev/sdM0 and /dev/sdM1.
 croi_launcher_test(sdhci UNTIL sd-test TIMEOUT 180
   OPTIONS --sd ${CMAKE_BINARY_DIR}/qemu-sdhci/sd.img --emmc ${CMAKE_BINARY_DIR}/qemu-sdhci/emmc.img)
+# FAT32 (fatfs(4), D132, D186): bin/fat-test adds VectraOS's files to an ESP
+# that holds other systems' files (a disk of the host's making, with an EFI
+# system partition, at the virtio disk's slot), has fatfs mounted anew, and
+# checks all of it; the host then checks the image: the other files byte for
+# byte, and fsck where it has it.
+set(_fat_disk ${CMAKE_BINARY_DIR}/fat-disk/esp.img)
+add_test(NAME fat-disk-make COMMAND ${CMAKE_SOURCE_DIR}/services/fatfs/tests/make-disk.sh ${VX} ${_fat_disk})
+set_tests_properties(fat-disk-make PROPERTIES FIXTURES_SETUP fat-disk)
+croi_launcher_test(fat TIMEOUT 180 OPTIONS --disk ${_fat_disk})
+set_tests_properties(boot-fat PROPERTIES FIXTURES_REQUIRED fat-disk FIXTURES_SETUP fat-booted)
+add_test(NAME fat-disk-check COMMAND ${CMAKE_SOURCE_DIR}/services/fatfs/tests/check-disk.sh ${VX} ${_fat_disk})
+set_tests_properties(fat-disk-check PROPERTIES FIXTURES_REQUIRED fat-booted)
 # Sound (audio(3), D179): bin/audio-test plays and records through bin/virtio-snd
 # on a virtio-sound-pci (an output and an input stream) at slot 0x1a, through
 # the IOMMU, on QEMU's silent backend, which takes and gives frames at the

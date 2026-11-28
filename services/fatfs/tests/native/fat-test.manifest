@@ -1,0 +1,9 @@
+# bin/fat-test (launcher.until=fat-test): other systems' files on an ESP,
+# VectraOS's added beside them, and the volume mounted anew.
+service fat-test
+program fat-test
+use fatfs
+use devmgr
+launcher
+mount /dev devmgr/dev
+mount /mnt/esp fatfs/volume create
