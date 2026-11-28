@@ -333,8 +333,9 @@ block it. Each item is tested in QEMU first (D76), then on the board.
    through UEFI, so installing needs no USB mass storage. The installer
    picks a disk with free space, or an existing ESP, makes the
    `taisce` partition there, and writes the loader, kernel, bootfs and
-   cmdline into the ESP's `\EFI\vectra` and `\croi`. Before item 3,
-   check once that the board's firmware boots a stick.
+   cmdline into the ESP's `\EFI\vectra` and `\croi`. The board's
+   firmware boots a stick, chosen from its UEFI boot menu (the owner,
+   2026-11-28).
 4. **A boot entry.** The kernel calls no firmware after
    ExitBootServices (the kernel rules), so the loader adds the entry.
    When a request file is on its ESP, it writes its own `Boot####` and
