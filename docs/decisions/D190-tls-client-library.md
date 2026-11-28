@@ -27,9 +27,11 @@ V6g's item 11 brings a first-party TLS 1.3 client ahead of V10: `webfs`
 
 ## Primitives: with their first user (D138), checked as D89's are
 
-AES-128-GCM and AES-256-GCM (the AES core of D153 is reused), SHA-384,
-HKDF, P-256 (ECDH, and ECDSA verification), RSA verification (PKCS#1 v1.5
-and PSS) join `crypto/lib` in this change, each checked on the host
+AES-GCM (128- and 256-bit keys, on the AES core of D153; the client offers
+the 128-bit suite and ChaCha20-Poly1305), SHA-384 (for certificate
+signatures only: the transcript is SHA-256's), HKDF, P-256 (ECDH, and
+ECDSA verification) and RSA verification (PKCS#1 v1.5 and PSS) join
+`crypto/lib` in this change, each checked on the host
 against 9front's libsec (vendored unchanged with its libmp, MIT) and
 Wycheproof's vectors (committed subsets in `data/wycheproof`). Secrets go
 through constant-time code only: AES is the bitsliced core, GHASH is
@@ -48,10 +50,39 @@ constant time.
   trusts is the owner's policy, not the library's; the test image adds
   the test root alone. `vx` takes the file the owner chooses.
 
+## The profile, in short
+
+TLS 1.3 only; `TLS_AES_128_GCM_SHA256` and `TLS_CHACHA20_POLY1305_SHA256`;
+x25519 and secp256r1, both shares in the first message, so no
+HelloRetryRequest is needed (and none is handled); server signatures
+`ecdsa_secp256r1_sha256` and `rsa_pss_rsae_sha256/384/512`; certificate
+signatures RSA PKCS#1 v1.5 and ECDSA over SHA-256/384/512 with RSA or P-256
+issuers; server name (not for an IP address) and ALPN; no 0-RTT, no
+resumption, no client certificates, no renegotiation. The full list, and
+what is unsupported (P-384, AES-256-GCM, TLS 1.2, revocation, name
+constraints), is tls(2).
+
+## Checks
+
+- Host: RFC 8448's simple 1-RTT trace (the traffic secrets, the server's
+  RSA-PSS CertificateVerify and Finished, the client Finished record and the
+  application records, byte for byte); `openssl s_server` as the reference
+  server for each group and suite, P-256 and RSA certificates, an
+  intermediate, ALPN, and each failure for its own reason (name, root, expiry,
+  no common group); a chain test over a committed PKI for the chain's other
+  faults (changed signature, no CA, path length, order, depth, time).
+- The primitives: Wycheproof (AES-GCM, ECDH, ECDSA, RSA PKCS#1 and PSS) and
+  libsec, as above.
+- Target: `boot-tls` runs the same client as Embedded Swift (bin/tls-test)
+  against three `openssl s_server` on the host through QEMU's user network:
+  data both ways, a wrong name, an untrusted root and the same server once
+  its root is trusted.
+
 ## Not decided here
 
 Revocation (OCSP, CRLs), certificate transparency, session tickets and
-0-RTT, the system's list of roots.
+0-RTT, and the system's list of roots, which is the owner's policy: the
+library takes whatever PEM it is given.
 
 Rejected: a `/net/tls` file service; a TLS library per service; roots
 compiled into the library; OpenSSL or BearSSL on the device (D4).
