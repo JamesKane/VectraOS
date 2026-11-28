@@ -60,6 +60,7 @@ add_subdirectory(lib/pagetables)
 add_subdirectory(lib/acpi)
 add_subdirectory(lib/fdt)
 add_subdirectory(lib/dtacpi)
+add_subdirectory(lib/bootentry)
 add_subdirectory(lib/elf)
 add_subdirectory(kernel)
 add_subdirectory(boot)
@@ -222,6 +223,15 @@ add_test(NAME boot-below-baseline
           ${CROI_ARCH} ${CROI_ESP_DIR} ${CMAKE_BINARY_DIR}/qemu-below-baseline ${CROI_EDK2_DIR}
           -cpu ${_below_cpu_${CROI_ARCH}})
 set_tests_properties(boot-below-baseline PROPERTIES TIMEOUT 120)
+
+# The loader's boot entry (D187): six boots of the loader alone on one
+# firmware variable store, a request on its ESP each; the entry is added,
+# found by a later boot, reused and moved, the firmware's own entries kept.
+add_test(NAME boot-entry
+  COMMAND ${CMAKE_SOURCE_DIR}/boot/tests/boot-entry.sh ${CROI_QEMU} ${CROI_ARCH}
+          $<TARGET_PROPERTY:loader-efi,CROI_EFI_FILE> ${CROI_EFI_BOOT_NAME}
+          ${CMAKE_BINARY_DIR}/qemu-entry ${CROI_EDK2_DIR})
+set_tests_properties(boot-entry PROPERTIES TIMEOUT 300)
 
 # Self-tests off, as Todhchai boots (K9f): user space must still come up.
 set(_esp_lean ${CMAKE_BINARY_DIR}/esp-lean)

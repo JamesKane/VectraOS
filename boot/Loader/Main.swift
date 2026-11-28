@@ -54,6 +54,8 @@ nonisolated(unsafe) private var loaderCounter: UInt64 = 0
     // Kernel image, loaded at a random base (KASLR) unless the command
     // line says croi.kaslr=off, then at its link address.
     let volume = try unsafe BootVolume(image: image, boot: boot)
+    // The boot entry, when the volume holds a request for one (D187).
+    unsafe BootEntryRequest.run(image: image, systemTable: systemTable, boot: boot, volume: volume, console: console)
     let cmdline = try unsafe volume.readIntoPool("\\croi\\cmdline")
     let kaslr = unsafe !(cmdline.map { unsafe commandLine($0.buffer, $0.size, has: "croi.kaslr=off") } ?? false)
     guard let file = try unsafe volume.readIntoPool("\\croi\\kernel.elf") else {
