@@ -61,30 +61,17 @@ final class Push: @unchecked Sendable {
     guard NodeIPC.isValidName(name), var root = try? launcher.open(service),
       var file = try? root.open(path + "/" + name)
     else { return nil }
-    do throws(IPCError<NodeIPC.NodeError>) {
-      let memory = try file.memory(executable: false)
-      let size = Int(memory.size)
-      let vmex = Handle(raw: self.vmex)  // borrowed
-      var made: UInt32?
-      do throws(Status) { made = try VMO.executable(try memory.vmo.duplicate(), vmex: vmex).release() } catch {}
-      _ = vmex.release()
-      guard let image = made else { return nil }
-      // Named, so its mappings say they are a pushed build's (D102).
-      let named = Handle(raw: image)
-      try? named.setName("push:" + name)
-      _ = named.release()
-      let old = held.withLock { h -> UInt32? in
-        let i = h.firstIndex { NodeIPC.same($0.name, name) }
-        let old = i.map { h[$0].vmo }
-        if let i { h.remove(at: i) }
-        h.append((name, image))
-        return old
-      }
-      if let old { _ = Handle(raw: old) }  // closed: what started from it maps it still
-      return ProgramEntry(image: image, offset: 0, length: size, name: name)
-    } catch {
-      return nil
+    // Named, so its mappings say they are a pushed build's (D102).
+    guard let (image, size) = runnable(&file, vmex: vmex, label: "push:" + name) else { return nil }
+    let old = held.withLock { h -> UInt32? in
+      let i = h.firstIndex { NodeIPC.same($0.name, name) }
+      let old = i.map { h[$0].vmo }
+      if let i { h.remove(at: i) }
+      h.append((name, image))
+      return old
     }
+    if let old { _ = Handle(raw: old) }  // closed: what started from it maps it still
+    return ProgramEntry(image: image, offset: 0, length: size, name: name)
   }
 }
 
@@ -105,6 +92,10 @@ func dropping(_ prefix: StaticString, _ name: String) -> String? {
     var programs: [(name: String, entry: ProgramEntry)] = []
     var manifests: [(path: String, text: String)] = []
     var push: String?
+    // `etc/launcher/apps`: apps installed on the volume (D188); bootfs's
+    // `lib/` files, which a tier 1 program installed there links against.
+    var appsText: String?
+    var libraries: [ProgramEntry] = []
     do throws(Status) {
       for file in try ProgramEntry.bootfs(bootfs) {
         // Read through a mapping of its pages (V1 cut vmo_read, D37).
@@ -119,6 +110,10 @@ func dropping(_ prefix: StaticString, _ name: String) -> String? {
           manifests.append((file.name, try text()))
         } else if dropping("etc/launcher/push", file.name).map({ $0.isEmpty }) ?? false {
           push = try text()
+        } else if dropping("etc/launcher/apps", file.name).map({ $0.isEmpty }) ?? false {
+          appsText = try text()
+        } else if dropping("lib/", file.name) != nil {
+          libraries.append(file)
         }
       }
     } catch {
@@ -133,6 +128,7 @@ func dropping(_ prefix: StaticString, _ name: String) -> String? {
     // Named, so a process's mappings of its programs say where they are
     // from (/proc/trace's procs, D102).
     try? bootfs.setName("bootfs")
+    let bootfsRaw = bootfs.raw
     let grantable = try? bootfs.duplicate()
     let launcher: Launcher
     do throws(Status) {
@@ -146,12 +142,15 @@ func dropping(_ prefix: StaticString, _ name: String) -> String? {
     for kind in [ResourceKind.mmio, .irq, .ioport, .smc, .system] {
       guard let r = start.take(HandleType.info(HandleType.resource(kind))) else { continue }
       // Push and run's: VMEX alone, to make a pushed build runnable.
-      if kind == .system, push != nil {
+      // The same right makes an app installed on the volume runnable (D188).
+      if kind == .system, push != nil || appsText != nil {
         vmex = (try? Resource.create(parent: r, kind: .system, base: SystemResource.vmex, size: 1, name: "push"))?.release()
-        // `reload`'s, in the same images: hot reload (D122).
-        if let reload = try? Resource.create(parent: r, kind: .system, base: SystemResource.vmex, size: 1, name: "reload") {
-          launcher.allow(reload: reload)
-        }
+      }
+      // `reload`'s, in the cpu images: hot reload (D122).
+      if kind == .system, push != nil,
+        let reload = try? Resource.create(parent: r, kind: .system, base: SystemResource.vmex, size: 1, name: "reload")
+      {
+        launcher.allow(reload: reload)
       }
       // `tracing`'s: the kernel's trace and samples alone (D102).
       if kind == .system,
@@ -168,6 +167,12 @@ func dropping(_ prefix: StaticString, _ name: String) -> String? {
       launcher.allow(resource: kind, r)
     }
     if let push, let vmex { Push(push, vmex: vmex, launcher: launcher) }
+    var volume: Volume?
+    if let appsText, let vmex {
+      let v = Volume(appsText, vmex: vmex, launcher: launcher, bootfs: bootfsRaw, libraries: libraries)
+      launcher.volume = v.source
+      volume = v
+    }
     if let copy = grantable { launcher.allow(bootfs: copy) }
     if let data = start.take(HandleType.info(HandleType.vmoBootData)) { launcher.allow(bootData: data) }
     if let ring = start.take(HandleType.info(HandleType.vmoDebuglog)),
@@ -189,6 +194,7 @@ func dropping(_ prefix: StaticString, _ name: String) -> String? {
       Process.fail(error.description)
     }
     print("launcher: started")
+    volume?.scan()
     for line in Directives.lines(launcher.status) { print("launcher:   \(line)") }
 
     guard let until = BootOptions.value("launcher.until") else {

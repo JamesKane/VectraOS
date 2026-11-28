@@ -359,10 +359,17 @@ block it. Each item is tested in QEMU first (D76), then on the board.
 
 7. **Mailbox presents** in Radharc windows (D184; under way
    2026-11-28).
-8. **Programs from the volume.** An installed app is on Taisce, not in
-   bootfs: the launcher starts a program from the volume, its manifest
-   there too, and Deskbar lists it. `start` takes arguments (launcher(8)
-   BUGS). A pushed program is no longer lost at a reboot.
+8. **Programs from the volume** (D188; done in QEMU 2026-11-28, the board
+   at the merge). An installed app is `apps/NAME/` on Taisce, not in
+   bootfs: the launcher reads its manifest and program there, makes the
+   program runnable with the VMEX range it holds for push and run (no
+   kernel change), and starts it if the file is marked `Program:Executable`;
+   Deskbar lists it, and `start` takes arguments. A pushed program is
+   kept by installing it as an app, which a reboot finds again. Tier 1
+   programs find bootfs's `lib/`. Boot-launch installs, starts with
+   arguments and restarts one across fs's restart, with the refusals
+   (unmarked, outside `apps/`, asking for hardware); boot-persist
+   installs one in a cpu session and finds it after a power-off.
 9. **Two GPU applications at once:** the 17 ms copy before a pass beside
    another GPU context, then UIGPU (D121 part 8), so Kit applications
    draw on the GPU (`theme.compose.4k`, 6-7 ms against 1.5).

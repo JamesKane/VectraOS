@@ -20,7 +20,7 @@ From the top:
 
 : The VECTRAOS menu
   Find… (tracker(4)'s query window, through the plumber's `tracker/find`), Drawer (notices(4)'s drawer, opened or closed through its `ctl`, where the image has notices), Lock (radharc(4)'s lock screen, through `/svc/windows/ctl`), the Recent documents, folders and apps (settings(2)'s `Recent`), the launcher's apps to start, and Preferences →, the preference apps.
-  An app is a manifest's `app` (manifest(6)), listed in `/svc/launcher/apps` and started by writing `start <service>` to `/svc/launcher/ctl`; the panel draws its menus inside itself, so a submenu takes the menu's place rather than cascading beside it.
+  An app is a manifest's `app` (manifest(6)), bootfs's or one installed on the volume (launcher(8)), listed in `/svc/launcher/apps` and started by writing `start <service>` to `/svc/launcher/ctl`, with no arguments; the panel draws its menus inside itself, so a submenu takes the menu's place rather than cascading beside it.
 : The tray
   A button for each of Radharc's workspaces, `T` for one that is tiled and `S` for one in `space`, the one shown in the focus colour; a click shows that workspace (radharc-windows(5)'s `workspace`).
   Then the clock's place, which Radharc draws in (`showClock`, radharc-window(5)): the time, UTC, in 24 hours or 12 as `Deskbar:Clock24` says.
@@ -32,6 +32,7 @@ From the top:
   A click opens Be's app menu: its windows (a hidden one marked), then Hide all, Show all and Close all.
 
 Deskbar wakes only when something it shows changes.
+The launcher's apps are read again whenever the menu opens, so an app installed since the desk came up is in it.
 Each source is a file whose reads are answered when its value changes, read on a thread of its own: Radharc's window list (its `changed` event), `idle`, `pacing`, `/proc/cpu`, and a watch on `/data/Settings`.
 It keeps `/proc/cpu` open only while Radharc's `idle` reads `active`, someone having used the keyboard or pointer in the last 10 seconds, and while the gauges are on, so with nobody at the desktop proc(4) samples nothing and nothing wakes Deskbar.
 The clock is Radharc's to change each minute, not Deskbar's.

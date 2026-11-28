@@ -1,7 +1,7 @@
 page launcher 8
 summary start and supervise the system's services
-src system/launch/launcher/Main.swift system/launch/lib/Launcher.swift system/launch/lib/Manifest.swift
-keys services manifest restart svc supervise app start
+src system/launch/launcher/Main.swift system/launch/launcher/Volume.swift system/launch/lib/Launcher.swift system/launch/lib/Manifest.swift
+keys services manifest restart svc supervise app start install volume arguments executable
 
 # SYNOPSIS
 
@@ -33,6 +33,18 @@ It reads the file's bytes and makes them runnable itself, so no other service ho
 Such an instance is marked `pushed` in `status`; removing the file and restarting the service runs bootfs's again.
 In the same images, a manifest's `reload` gives its service a VMEX range of its own, to load fresh copies of its code (hotreload(2)).
 
+In an image whose bootfs has `etc/launcher/apps`, apps can be installed on fs(4)'s volume: `apps/<name>/manifest`, a manifest (manifest(6)) whose `service` is `<name>` and which has `app`, and the program it names, `apps/<name>/bin/<program>`.
+Once fs answers the launcher makes `apps` there if the volume has none, and installs each app it finds, so that a reboot keeps them; `install <name>` installs one, or installs it again from what the volume holds now.
+Installing reads the manifest and checks it as bootfs's are, against the services the image has, and for what an app on the volume may ask: not hardware, boot data, the launcher's tree, other programs' jobs, memory that runs, or a note group (manifest(6)).
+It refuses a name that isn't an app's directory name, a service bootfs's manifests have, and a program that isn't a file marked `Program:Executable`.
+The volume has no owners or modes; a file runs only if its boolean attribute `Program:Executable` is true (`attr <file> Program:Executable true` in rc(1)), so bytes that were copied, received or restored aren't a program until that is said.
+An installed app is an app in every way: listed in `apps`, started by `start`, and marked `volume` in `status`.
+Each start reads the program from the volume afresh, copies it into memory of the launcher's own and makes that runnable with the right push and run uses, so no other service holds it and a later write to the file doesn't change what runs.
+That memory is named `app:<name>`.
+A program that needs shared libraries (linkmap(6)) finds them in bootfs's `lib/`, as a bootfs program does.
+An installed app survives fs restarting: it starts from the new fs.
+`remove <name>` takes a stopped one out of `apps` and `status`; its files are the volume's.
+
 Given `launcher.until=<service>` on the kernel's command line, the launcher runs until that service ends, and exits with its exit code: how a boot test runs a client to its end.
 It then stops: first each running service's `shutdown` line is written (manifest(6)), the last started first, each waited for 5 s at most, so devmgr(8) quiesces the devices while every service still runs; then every service ends.
 Without it, it supervises the services for good.
@@ -40,7 +52,7 @@ Without it, it supervises the services for good.
 # FILES
 
 : `/svc/launcher/status`
-  A line for each service: its name, its state (`not started`, `starting`, `running`, `failed`, or `exited` and its code) and how many times it has been restarted, as `restarts <n>`, then `pushed` if it runs a pushed build.
+  A line for each service: its name, its state (`not started`, `starting`, `running`, `failed`, or `exited` and its code) and how many times it has been restarted, as `restarts <n>`, then `pushed` if it runs a pushed build, or `volume` for an app installed from the volume.
 : `/svc/launcher/memory`
   A line for each service, `<name> processes <n> private <p> shared <s> scaled <x>`, the bytes its processes and those it started hold, then the launcher's own as `launcher`.
   A service's resident memory is its private and scaled bytes.
@@ -48,11 +60,17 @@ Without it, it supervises the services for good.
   A line for each app, its fields separated by tabs: its service, its name, `running` or `stopped`, and `app` or `preferences` (a preference app).
   Deskbar's menu lists them, and Tracker's add-ons come from them.
 : `/svc/launcher/ctl`
-  Takes a command a line: `kill <service>` ends the service's process as a crash would, and its restart policy then applies; `restart <service>` starts it again whatever its policy, ending it first if it runs, and isn't counted against it; `start <service>` starts an app that isn't running, and does nothing to one that is.
+  Takes a command a line: `kill <service>` ends the service's process as a crash would, and its restart policy then applies; `restart <service>` starts it again whatever its policy, ending it first if it runs, and isn't counted against it; `start <service> [<argument> ...]` starts an app that isn't running, giving it the words after its name as arguments, after its manifest's `arg` lines (the words are split at spaces and tabs, with no quoting), and does nothing to one that is; `install <app>` and `remove <app>` as above.
+  A line that can't be done fails the write (rc's `write error`): a name that isn't one, an app that isn't there, one refused (not allowed to run, asking for more than an app may, or running), a manifest that is wrong.
+  The reason is in the launcher's log as `launcher:` <service> `didn't start:` for a start; an install's reason is only the error.
 : `etc/manifests/*.manifest`
   In bootfs, the services to run.
 : `etc/launcher/push`
   In a cpu image's bootfs: `SERVICE PATH`, where pushed programs are (`fs volume/bin`).
+: `etc/launcher/apps`
+  In an image whose bootfs has it: `SERVICE PATH`, where installed apps are (`fs volume/apps`).
+: `/data/apps/<name>/manifest`, `/data/apps/<name>/bin/<program>`
+  An installed app's manifest and program.
 
 # SEE ALSO
 
@@ -61,6 +79,11 @@ manifest(6), restart(8), cpu(8), intro(4), intro(8)
 # BUGS
 
 There is no scripting.
-`start` takes no arguments, so Tracker's add-ons, which would pass the selected paths, have nothing to start.
+Arguments are words: one with a space in it can't be given.
+Tracker's add-ons, which would pass the selected paths, aren't there yet.
 A request a process had sent when its mounted service ended is sent once more, to the new instance, so a write may be done twice.
-A pushed program runs only as a service: rc's `/bin` stays bootfs's, and a pushed build is on fs(4)'s RAM disk, gone at a reboot.
+A pushed program runs only as a service, and only from that service's next start: rc's `/bin` stays bootfs's, and a service started before fs answered at a boot runs bootfs's build until it restarts.
+To keep a pushed program, install it as an app.
+`Program:Executable` isn't tied to the file's bytes: a file written after it was marked runs, and a manifest that `mount`s `fs/volume` or `use`s a service gives the app that service's tree.
+An installed app is only started by the launcher: rc's `/bin` doesn't hold it.
+Installed apps are never updated by themselves, and `install` of one that runs is refused.
