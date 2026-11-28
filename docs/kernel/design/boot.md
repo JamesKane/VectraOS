@@ -27,6 +27,61 @@ ExitBootServices, including deinits: `BootVolume` (whose deinit closes the
 volume) is consumed explicitly, because `bootKernel` never returns and
 Swift may otherwise run the deinit at the very end.
 
+## Boot entry (D187)
+
+`BootEntryRequest.run` (`boot/Loader/BootEntryRequest.swift`) is called in
+`bootKernel` right after the volume opens, before `\croi\cmdline` and the
+kernel are read, so a request is acted on even if the rest of the boot
+fails. No `\croi\bootentry`: nothing happens, nothing is printed (the
+board's ordinary boot is as it was). With one, `lib/bootentry` parses it
+(`place=first`, `place=last`, `list`; a second line, an unknown word or
+over 256 bytes is malformed: reported, removed, nothing changed) and the
+loader, before ExitBootServices:
+
+- takes its own file's path from its loaded image: the device path of
+  `DeviceHandle` plus `FilePath`, or `FilePath` alone when its first node
+  isn't a file path node (edk2's BDS passes a whole path when it starts
+  an image from a boot option or the removable fallback; the join is for
+  firmware that doesn't). A device path's pointer has no length, so both
+  are read through a 2 KiB window and the library stops at the end node;
+- makes the `EFI_LOAD_OPTION` (active, `VectraOS`, that list, no optional
+  data);
+- reads `BootOrder` (absent: empty; odd, or over 128 numbers: refused,
+  nothing written), finds the entry for that list in `BootOrder`, then in
+  the numbers from `Boot0000` to the first `EFI_NOT_FOUND` (that number
+  is the free one), and writes `Boot####` if it is new or its bytes
+  differ;
+- puts the number first or last in `BootOrder` (`BootOrder.place`: the
+  rest keep their order) and writes it back only if the order changed;
+- prints `boot entry: Boot0008 added, first` (or `reused, last`), then
+  `boot entry: BootOrder 0008 0000 0001`;
+- removes the request through `EFI_FILE_PROTOCOL.Delete` and opens it
+  again to see that it is gone: `boot entry: request removed`.
+
+`list` prints `BootOrder` and each entry (`Boot0008 active "VectraOS"
+\EFI\BOOT\BOOTAA64.EFI`) and removes the request. A failed variable call
+prints `boot entry: <call> failed: EFI status ...` and `request kept`,
+and the loader goes on to boot.
+
+Everything is in one 8 KiB pool block, freed at the end; there is no
+`withTemporaryAllocation` and no Array, so `--why-live=swift_slowAlloc`
+finds nothing. The variable and file-delete calls are `croi_efi_*` shims
+in `efi.h` like the other firmware calls.
+
+Tests: `BootEntryTests` (host: the request, device paths, the option's
+layout and reading, `BootOrder`'s edits, names) and `boot-entry`
+(`boot/tests/boot-entry.sh`, every arch): six boots of one writable
+firmware variable store, the ESP only the loader and a request each boot.
+The firmware's own entries (edk2's BDS makes `UiApp`, `UEFI Misc Device`,
+the PXE and HTTP boots and the Shell before it runs the loader) are the
+"other systems": the test needs them, and shows they stay in order and
+the entry isn't made twice, across a `first`, a `list`, a `last`, a
+`list`, a malformed request and a `first`. Found while writing it:
+QEMU's `fat:rw:` drive keeps no deletion (the host directory's file is
+back at the next boot), so the test rewrites its request each boot and
+trusts the loader's re-open for "acts once"; a real FAT volume is tried
+only on a machine.
+
 ## Memory types
 
 Memory types (`CachePolicy` in lib/pagetables): cached, uncached,

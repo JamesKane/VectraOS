@@ -27,6 +27,25 @@ import CEFI
         _ = unsafe croi_efi_file_close(root)
     }
 
+    /// Deletes the file `path`, opening it for writing: EFI_SUCCESS,
+    /// EFI_NOT_FOUND, or the failure's status (EFI_WARN_DELETE_FAILURE when
+    /// firmware kept the file).
+    func remove(_ path: StaticString) -> EFI_STATUS {
+        var file: UnsafeMutablePointer<EFI_FILE_PROTOCOL>? = nil
+        let status = unsafe withUCS2(path) { name in unsafe croi_efi_file_open_write(root, &file, name) }
+        guard status == EFI_SUCCESS, let file = unsafe file else { return status }
+        let deleted = unsafe croi_efi_file_delete(file)
+        guard deleted == EFI_SUCCESS else { return deleted }
+        // Firmware says it is gone: ask.
+        var again: UnsafeMutablePointer<EFI_FILE_PROTOCOL>? = nil
+        let found = unsafe withUCS2(path) { name in unsafe croi_efi_file_open(root, &again, name) }
+        if found == EFI_SUCCESS, let again = unsafe again {
+            _ = unsafe croi_efi_file_close(again)
+            return EFI_WARN_DELETE_FAILURE
+        }
+        return EFI_SUCCESS
+    }
+
     /// Reads `path` into memory from `allocate(size)`, which must return at
     /// least `size` bytes. Returns nil if the file doesn't exist.
     func read(
