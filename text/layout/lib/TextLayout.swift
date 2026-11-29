@@ -202,6 +202,10 @@ public struct Canvas: Sendable {
 public protocol PixelTarget {
   var width: Int { get }
   var height: Int { get }
+  /// The first pixel drawing may land on (0, but a view of a window's buffer from
+  /// a corner: a menu's popup beside the window, whose area starts before it).
+  var originX: Int { get }
+  var originY: Int { get }
   var contrast: TextContrast { get set }
   mutating func blend(_ x: Int, _ y: Int, _ color: UInt32, _ coverage: Int)
   mutating func blendText(_ x: Int, _ y: Int, _ color: UInt32, _ coverage: Int, alpha: UInt32)
@@ -212,6 +216,11 @@ public protocol PixelTarget {
   /// `ink` (its colour, alpha and contrast set by the caller).
   mutating func blendText(rows y: Int, _ count: Int, _ x0: Int, _ x1: Int, coverage: UnsafePointer<UInt8>,
                           stride: Int, ink: inout PixelKernels.TextInk)
+}
+
+extension PixelTarget {
+  public var originX: Int { 0 }
+  public var originY: Int { 0 }
 }
 
 extension Canvas: PixelTarget {}
@@ -227,6 +236,8 @@ extension Canvas: PixelTarget {}
   let stride: Int
   public let x0: Int, y0: Int
   public let width: Int
+  public var originX: Int { x0 }
+  public var originY: Int { y0 }
   public let height: Int
   public var contrast = TextContrast.standard
 

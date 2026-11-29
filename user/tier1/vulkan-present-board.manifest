@@ -4,5 +4,6 @@
 service vulkan-present
 program vulkan-present
 app vulkan-present
+test
 use windows
 mount /dev devmgr/dev

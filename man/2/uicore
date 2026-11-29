@@ -82,6 +82,7 @@ A focused field or text area takes Undo and Redo (Control-Z, Control-Shift-Z) on
 With no clipboard set, they do nothing.
 `begin` takes the frame's input (the pointer, keys, wheel); `end` compares the frame's display list with the last, and `changed` is false if nothing differs, so an idle app presents nothing.
 `pending` asks for another frame: for an invocation waiting, or when the frame changed what the next one builds (the box under the pointer, a submenu opened by resting on its item), so a hover shows without the pointer moving again.
+A menu is kept inside the window unless the UI's `overlayRoom` says how far past each edge it may go; `menu`'s `leftward` has its submenus open to the left of their parents from the first. A menu's rows are flat (lit only under the pointer), a submenu's item has a triangle, and the groups of a menu are separated by a rule drawn as a darker line over a lighter one when the theme's `menu.rule` has a fill that differs from its ink, else as one line.
 
 Every widget takes a style class (`button.primary`, `table.row.selected`), looked up in the theme with dot fallback; pressed is the class with `.held`.
 `Chrome` draws the system's decorations from the theme: windows' tabs and bodies, desktop icons, the Deskbar.

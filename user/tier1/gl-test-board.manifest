@@ -4,4 +4,5 @@
 service gl-test
 program gl-test
 app gl-test
+test
 mount /dev devmgr/dev

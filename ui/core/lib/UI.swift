@@ -331,6 +331,11 @@ public struct UI: Sendable {
   /// The last frame's open overlays (menus) and their outlines, in
   /// points; nil if none (M6m).
   public internal(set) var overlayArea: Rect? = nil
+  /// How far past the window's edges its menus may go, in points: for a
+  /// window the platform shows a menu's popup for beside it rather than
+  /// inside it (Deskbar's, whose menu opens at its left). None by default,
+  /// so a menu is kept inside the window.
+  public var overlayRoom: (left: Float, top: Float, right: Float, bottom: Float) = (0, 0, 0, 0)
   public internal(set) var layoutPaintAllocations: UInt64 = 0
   /// Lines the last frame shaped (0: its text is all as before; M6m's
   /// steady state).

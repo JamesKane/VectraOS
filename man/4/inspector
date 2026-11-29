@@ -15,6 +15,7 @@ inspector
 `inspector` shows every process proc(4) serves, which is every service and what each started, as a table: its name, its state, its share of the CPUs over the last second, its memory and its pid.
 It is what ps(1) lists, kept current.
 A click selects a row.
+Its one menu holds Deselect process (dimmed while none is selected) and, below a rule, Quit Inspector.
 Its manifest makes it an `app` (manifest(6)), started from deskbar(4)'s menu.
 
 A thread reads each `/proc/<pid>/status` once a second while someone is at the desktop, radharc(4)'s `idle` reading `active`.

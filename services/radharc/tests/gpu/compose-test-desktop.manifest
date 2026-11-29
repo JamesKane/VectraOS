@@ -6,6 +6,7 @@ service compose-test
 program compose-test
 arg desktop
 app compose-test
+test
 use windows
 launcher
 mount /dev devmgr/dev

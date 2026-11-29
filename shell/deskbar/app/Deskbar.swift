@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// Deskbar (deskbar(4), board 01): the VECTRAOS menu (Find, the Recent
+// Deskbar (deskbar(4), board 01): the VectraOS menu (Find, the Recent
 // lists, the launcher's apps to start, the preference apps), the tray with
 // the clock's place, which Radharc draws in (D114), and the workspaces'
 // buttons (D116), the gauges, and the running apps (Radharc's windows grouped by the app each says it belongs
-// to, with how many; the focused app's in cyan), in the storyboard's
+// to; the focused app bold), in the storyboard's
 // Deskbar styles, as a Kit app in a panel. A click on a running app opens
 // Be's menu of its windows. Its host feeds it the window list, the apps
-// and the gauges, and sizes the panel to what it shows (`height`), menus
-// included.
+// and the gauges, and sizes the panel to what it shows (`height`); its menus open
+// beside it, outside its window (`menuOrigin`).
 
 import Kit
 import UICore
@@ -20,21 +20,25 @@ public struct AppEntry: Equatable, Sendable {
   public var running: Bool
   /// A preference app (the Preferences submenu's, as Be's).
   public var preferences: Bool
-  public init(service: String, name: String, running: Bool, preferences: Bool = false) {
+  /// A test or a benchmark (manifest(6)'s `test`): not in the menu.
+  public var test: Bool
+  public init(service: String, name: String, running: Bool, preferences: Bool = false, test: Bool = false) {
     self.service = service
     self.name = name
     self.running = running
     self.preferences = preferences
+    self.test = test
   }
 
   /// The launcher's `apps` leaf: "SERVICE<TAB>NAME<TAB>running|stopped
-  /// <TAB>app|preferences[<TAB>ADDON]" a line (an add-on's label, M6l:
+  /// <TAB>app|preferences|test[<TAB>ADDON]" a line (an add-on's label, M6l:
   /// Tracker's; the app is listed here as any).
   public static func parse(_ text: String) -> [AppEntry] {
     text.split(separator: "\n").compactMap { line in
       let f = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
       guard f.count >= 3 && f.count <= 5 else { return nil }
-      return AppEntry(service: f[0], name: f[1], running: f[2] == "running", preferences: f.count >= 4 && f[3] == "preferences")
+      return AppEntry(service: f[0], name: f[1], running: f[2] == "running", preferences: f.count >= 4 && f[3] == "preferences",
+                      test: f.count >= 4 && f[3] == "test")
     }
   }
 }
@@ -128,16 +132,35 @@ public enum RecentKind: String, Sendable {
   public static func clockWidth(_ painter: Painter) -> Float {
     painter.measure("12:00 PM", painter.theme.style("deskbar.clock")).rounded(.up)
   }
-  /// The menu open: the apps', or a running app's windows'.
+  /// The menu open: the apps', or a running app's windows'. It opens
+  /// beside the panel, at its left (`menuOrigin`), with its submenus
+  /// cascading beside it.
   public private(set) var open: Menu?
   public enum Menu: Equatable, Sendable {
     case apps
-    /// The Preferences submenu (Be's): the preference apps.
-    case preferences
-    /// A Recent submenu (M6l). Deskbar's menus are drawn in its panel, so
-    /// a submenu takes the menu's place rather than cascading beside it.
-    case recent(RecentKind)
     case windows(String)
+  }
+
+  /// Where the panel is on the screen and how big the screen is, as the
+  /// host knows it: how far a menu may go past the panel's edges.
+  public var place: (x: Float, y: Float, width: Float, height: Float, screenWidth: Float, screenHeight: Float)?
+  public var room: (left: Float, top: Float, right: Float, bottom: Float) {
+    guard let p = place else { return (0, 0, 0, 0) }
+    return (max(p.x, 0), max(p.y, 0), max(p.screenWidth - p.x - p.width, 0), max(p.screenHeight - p.y - p.height, 0))
+  }
+
+  /// Where the panel opens: flush in the screen's top right corner, which
+  /// is the easiest place to hit (Fitts's law), with no margin round it.
+  public static func corner(screenWidth: Int32, width: Int32) -> (x: Int32, y: Int32) {
+    (screenWidth - width, 0)
+  }
+
+  /// A menu's top left in the panel's coordinates: Haiku's DeskbarMenu
+  /// puts the menu at the bar's left edge less its own width, a little
+  /// below the bar's top (`ScreenLocation`), never over the bar. `top` is
+  /// where the item is, for a running app's menu.
+  public static func menuOrigin(width: Float, top: Float = 0) -> (x: Float, y: Float) {
+    (-width, top + 3)
   }
 
   /// What was opened lately (Settings' `Recent`, read by the host):
@@ -154,18 +177,23 @@ public enum RecentKind: String, Sendable {
     }
   }
 
-  /// The VECTRAOS menu (Be's leaf menu): Find, the drawer, Lock, the
-  /// Recent lists, the apps, Preferences, Restart and Shut down.
+  /// The VectraOS menu (Be's leaf menu): Find, the drawer, Lock, the
+  /// Recent lists (submenus, a rule before them), the apps, Preferences
+  /// (a submenu), Restart and Shut down.
   public func leafMenu() -> [MenuItem] {
     var out = [MenuItem("deskbar.find"), MenuItem("deskbar.drawer"), MenuItem("deskbar.lock")]
-    for (n, (kind, label)) in [(RecentKind.documents, "Recent documents →"), (.folders, "Recent folders →"),
-                               (.apps, "Recent applications →")].enumerated() {
-      out.append(MenuItem("deskbar.recents", label: label, arguments: [.string(kind.rawValue)], ruleBefore: n == 0))
+    for (n, (kind, label)) in [(RecentKind.documents, "Recent documents"), (.folders, "Recent folders"),
+                               (.apps, "Recent applications")].enumerated() {
+      out.append(.submenu(label, ruleBefore: n == 0, holds: ["deskbar.recent"]) { [self] in recentMenu(kind) })
     }
     for (n, a) in ordinaryApps.enumerated() {
       out.append(MenuItem("deskbar.start", label: a.name, arguments: [.string(a.service)], ruleBefore: n == 0))
     }
-    if !preferenceApps.isEmpty { out.append(MenuItem("deskbar.preferences", ruleBefore: ordinaryApps.isEmpty)) }
+    if !preferenceApps.isEmpty {
+      out.append(.submenu("Preferences", ruleBefore: true, holds: ["deskbar.start"]) { [self] in
+        preferenceApps.map { MenuItem("deskbar.start", label: $0.name, arguments: [.string($0.service)]) }
+      })
+    }
     out.append(MenuItem("deskbar.restart", ruleBefore: true))
     out.append(MenuItem("deskbar.shutdown"))
     return out
@@ -178,9 +206,20 @@ public enum RecentKind: String, Sendable {
     return items.map { MenuItem("deskbar.recent", label: label($0, kind), arguments: [.string(kind.rawValue), .string($0)]) }
   }
 
-  /// The menu's apps, and the Preferences submenu's.
-  public var ordinaryApps: [AppEntry] { apps.filter { !$0.preferences } }
-  public var preferenceApps: [AppEntry] { apps.filter { $0.preferences } }
+  /// The menu's apps, and the Preferences submenu's, each by name: a test
+  /// or a benchmark (manifest(6)'s `test`) is in neither, though the
+  /// launcher starts it when asked.
+  public var ordinaryApps: [AppEntry] { Self.byName(apps.filter { !$0.preferences && !$0.test }) }
+  public var preferenceApps: [AppEntry] { Self.byName(apps.filter { $0.preferences && !$0.test }) }
+
+  /// Names in order, letters' case aside, then as written, then by service.
+  static func byName(_ list: [AppEntry]) -> [AppEntry] {
+    list.sorted { a, b in
+      let x = a.name.lowercased(), y = b.name.lowercased()
+      if x != y { return x < y }
+      return a.name != b.name ? a.name < b.name : a.service < b.service
+    }
+  }
 
   public init(host: DeskbarHost?) { self.host = host }
 
@@ -214,22 +253,15 @@ public enum RecentKind: String, Sendable {
   public var actions: [ActionHandler] {
     [
       ActionHandler(Action("deskbar.start", label: "Start", arguments: [ActionArgument("service", .string)],
-                           gesture: "the VECTRAOS menu")) { [self] i in
+                           gesture: "the VectraOS menu")) { [self] i in
         if case .string(let s)? = i.arguments.first { host?.start(s) }
       },
-      ActionHandler(Action("deskbar.preferences", label: "Preferences →", gesture: "the VECTRAOS menu")) { [self] _ in
-        open = .preferences
-      },
       // Be's leaf menu (M6l).
-      ActionHandler(Action("deskbar.find", label: "Find…", gesture: "the VECTRAOS menu")) { [self] _ in host?.find() },
-      ActionHandler(Action("deskbar.drawer", label: "Drawer", gesture: "the VECTRAOS menu")) { [self] _ in host?.drawer() },
-      ActionHandler(Action("deskbar.lock", label: "Lock", gesture: "the VECTRAOS menu")) { [self] _ in host?.lock() },
-      ActionHandler(Action("deskbar.restart", label: "Restart", gesture: "the VECTRAOS menu")) { [self] _ in host?.restart() },
-      ActionHandler(Action("deskbar.shutdown", label: "Shut down", gesture: "the VECTRAOS menu")) { [self] _ in host?.powerOff() },
-      ActionHandler(Action("deskbar.recents", label: "Recent", arguments: [ActionArgument("kind", .string)],
-                           gesture: "the VECTRAOS menu")) { [self] i in
-        if case .string(let k)? = i.arguments.first, let kind = RecentKind(rawValue: k) { open = .recent(kind) }
-      },
+      ActionHandler(Action("deskbar.find", label: "Find…", gesture: "the VectraOS menu")) { [self] _ in host?.find() },
+      ActionHandler(Action("deskbar.drawer", label: "Drawer", gesture: "the VectraOS menu")) { [self] _ in host?.drawer() },
+      ActionHandler(Action("deskbar.lock", label: "Lock", gesture: "the VectraOS menu")) { [self] _ in host?.lock() },
+      ActionHandler(Action("deskbar.restart", label: "Restart", gesture: "the VectraOS menu")) { [self] _ in host?.restart() },
+      ActionHandler(Action("deskbar.shutdown", label: "Shut down", gesture: "the VectraOS menu")) { [self] _ in host?.powerOff() },
       ActionHandler(Action("deskbar.recent", label: "Open", arguments: [ActionArgument("kind", .string),
                                                                          ActionArgument("item", .string)],
                            gesture: "a Recent menu")) { [self] i in
@@ -300,7 +332,8 @@ public enum RecentKind: String, Sendable {
 
   static let c = Theme.cqw
 
-  /// The bar's height, and with an open menu below it, the panel's.
+  /// The panel's height: its rows. A menu is not in it: it opens beside
+  /// the panel, in a popup of its own.
   public func height(_ painter: Painter) -> Float {
     let t = painter.theme
     let menu = t.style("deskbar.menu"), tray = t.style("deskbar.tray"), a = t.style("deskbar.app")
@@ -310,22 +343,23 @@ public enum RecentKind: String, Sendable {
     var h = 2 + menuH + 1 + trayH
     if !gauges.isEmpty { h += 1 + DeskbarView.gaugesHeight(gauges.count, painter) }
     if !running.isEmpty { h += 1 + Float(running.count) * rowH + 2 * Self.c(0.3) }
-    // An open menu hangs below the bar's top row.
-    let items: Int
-    switch open {
-    case .apps?: items = leafMenu().count
-    case .preferences?: items = max(preferenceApps.count, 1)
-    case .recent(let k)?: items = max(recent[k]?.count ?? 0, 1)
-    case .windows(let n)?: items = max(running.first { $0.name == n }?.windows.count ?? 0, 1) + 3
-    case nil: items = 0
-    }
-    if items > 0 {
-      let item = t.style("menu.item")
-      let itemH = item.padding.top + painter.lineHeight(item) + item.padding.bottom
-      let rules: Float = open == .apps ? Float(leafMenu().filter { $0.ruleBefore }.count) : 0
-      h = max(h, menuH + 4 + Float(items) * itemH + 1 + rules + Self.c(0.5))
-    }
     return h
+  }
+
+  /// A running app's menu as entries: its windows, a rule, Hide all, Show
+  /// all and Close all.
+  public func appMenuEntries(_ name: String) -> [MenuItem] {
+    let m = appMenu(name)
+    return m.items.enumerated().map { n, action in
+      MenuItem(action, label: m.labels[n], arguments: m.arguments[n], dimmed: m.dimmed.contains(n), ruleBefore: n == m.rule)
+    }
+  }
+
+  /// The menus' actions, for the frames where no menu is open: each is
+  /// reachable (by `holds` where a submenu has it).
+  func reachableMenu() -> [MenuItem] {
+    ["deskbar.start", "deskbar.find", "deskbar.drawer", "deskbar.lock", "deskbar.restart", "deskbar.shutdown"]
+      .map { MenuItem($0) } + [MenuItem.submenu("Recent", holds: ["deskbar.recent"]) { [] }]
   }
 
   public var body: Group { DeskbarView(bar: self) }
@@ -338,30 +372,38 @@ struct DeskbarView: View {
     let b = bar
     let theme = c.ui.theme
     let cq = Theme.cqw
+    // Menus open beside the panel, outside its window.
+    c.ui.overlayRoom = b.room
     c.ui.open("bar", class: "deskbar.body", width: .percent(1), height: .children(), axis: .vertical, flags: [.background])
-    // VECTRAOS: the apps' menu.
+    // VectraOS: the apps' menu.
     let m = c.ui.open("menu", class: "deskbar.menu", width: .percent(1), height: .children(), axis: .horizontal,
                       flags: [.clickable, .focusable])
-    c.ui.accessible(.menu, label: "VECTRAOS")
+    c.ui.accessible(.menu, label: "VectraOS")
     let icon = cq(1.6)
     c.ui.custom("cube", width: .pixels(icon + cq(0.6)), height: .pixels(icon)) { p, r in
       p.icon("cube", r.x, r.y, size: icon, color: theme.color("focus"))
     }
-    c.ui.box("name", class: "deskbar.menu.text", text: "VECTRAOS", flags: [.text])
+    c.ui.box("name", class: "deskbar.menu.text", text: "VectraOS", flags: [.text])
     c.ui.close()
     if m.pressed || (m.clicked && !c.ui.frameInput.released) { b.toggleApps() }
     c.ui.box("rule1", class: "deskbar.rule", width: .percent(1), height: .pixels(1), flags: [.background])
     // The tray: the clock's place, which Radharc draws in (D114): its host
     // gives Radharc where it was laid out (the "Clock" node's place).
     c.ui.open("tray", class: "deskbar.tray", width: .percent(1), height: .children(), axis: .horizontal)
-    // The workspaces (D116): a button each, T for tile, S for space, the
-    // one shown in the focused app's style.
+    // The workspaces (D116): a button each, its number and a miniature of
+    // its layout (tiled windows, or windows placed freely); the one shown
+    // is pressed in.
     for w in b.workspaces {
-      let style = w.current ? "deskbar.app.on.text" : "deskbar.app.text"
-      let k = c.ui.box("workspace.\(w.number)", class: style, text: w.tiled ? "T" : "S", width: .pixels(cq(1.3)),
-                       height: .pixels(icon), flags: [.text, .clickable, .focusable])
+      let style = theme.style(w.current ? "deskbar.workspace.on" : "deskbar.workspace")
+      let number = "\(w.number)", tiled = w.tiled
+      let k = c.ui.custom("workspace.\(w.number)", class: w.current ? "deskbar.workspace.on" : "deskbar.workspace",
+                          width: .pixels(DeskbarView.workspaceWidth), height: .pixels(icon),
+                          flags: [.clickable, .background, .focusable]) { p, r in
+        DeskbarView.drawWorkspace(&p, r, number: number, tiled: tiled, style)
+      }
       c.ui.accessible(.button, label: "Workspace \(w.number)", value: w.tiled ? "tile" : "space")
       if k.clicked { b.host?.workspace(w.number) }
+      c.ui.box("workspace.\(w.number).gap", width: .pixels(2), height: .pixels(0))
     }
     c.ui.spacer("gap")
     c.ui.box("clock", width: .pixels(Deskbar.clockWidth(c.ui.painter)), height: .pixels(icon))
@@ -393,9 +435,8 @@ struct DeskbarView: View {
         c.ui.custom("icon", width: .pixels(size + cq(0.4)), height: .pixels(line)) { p, r in
           p.icon(ref.name, r.x, r.y + (r.height - size) / 2, size: size, color: ref.color, emblem: ref.emblem)
         }
+        // (No count: its menu has the windows.)
         c.ui.box("name", class: style + ".text", text: app.name, height: .pixels(line), flags: [.text])
-        c.ui.spacer("gap")
-        c.ui.box("count", class: "deskbar.app.count", text: "\(app.windows.count)", height: .pixels(line), flags: [.text])
         c.ui.close()
         if s.clicked { b.pick(app) }
       }
@@ -403,35 +444,45 @@ struct DeskbarView: View {
       c.ui.close()
     }
     c.ui.close()
-    // The open menu, under the VECTRAOS row.
-    let t = c.ui.theme.style("deskbar.menu")
-    let below = t.padding.top + c.ui.painter.lineHeight(t) + t.padding.bottom + 2
+    // The open menu, beside the panel at its left (Haiku's DeskbarMenu):
+    // the VectraOS menu at the panel's top, a running app's by its row.
     switch b.open {
     case .apps?:
-      let closed = c.ui.menu("appsMenu", shown: true, at: (cq(0.4), below), entries: b.leafMenu(), hasDefault: false)
-      // (Choosing Preferences or a Recent list opens it: not a close.)
+      let entries = b.leafMenu()
+      let at = Deskbar.menuOrigin(width: c.ui.menuWidth(entries))
+      let closed = c.ui.menu("appsMenu", shown: true, at: at, entries: entries, hasDefault: false, leftward: true)
       if closed && b.open == .apps { b.closeMenu() }
-    case .recent(let kind)?:
-      let closed = c.ui.menu("recentMenu", shown: true, at: (cq(0.4), below), entries: b.recentMenu(kind), hasDefault: false)
-      if closed && b.open == .recent(kind) { b.closeMenu() }
-    case .preferences?:
-      let prefs = b.preferenceApps
-      let closed = c.ui.menu("preferencesMenu", shown: true, at: (cq(0.4), below),
-                             items: Array(repeating: "deskbar.start", count: prefs.count), hasDefault: false,
-                             labels: prefs.map { $0.name }, arguments: prefs.map { [.string($0.service)] })
-      if closed { b.closeMenu() }
     case .windows(let name)?:
-      let m = b.appMenu(name)
-      let closed = c.ui.menu("windowsMenu", shown: true, at: (cq(0.4), below), items: m.items, hasDefault: false,
-                             labels: m.labels, arguments: m.arguments, rules: [m.rule], dimmed: m.dimmed)
+      let entries = b.appMenuEntries(name)
+      let row = c.ui.rect("app." + name, in: UI.key("apps", in: UI.key("bar", in: UI.key("#root"))))
+      let at = Deskbar.menuOrigin(width: c.ui.menuWidth(entries), top: row?.y ?? 0)
+      let closed = c.ui.menu("windowsMenu", shown: true, at: at, entries: entries, hasDefault: false, leftward: true)
       if closed { b.closeMenu() }
     case nil:
-      _ = c.ui.menu("appsMenu", shown: false, at: (0, 0),
-                    items: ["deskbar.start", "deskbar.preferences", "deskbar.find", "deskbar.drawer", "deskbar.lock",
-                            "deskbar.recents", "deskbar.restart", "deskbar.shutdown"])
-      _ = c.ui.menu("recentMenu", shown: false, at: (0, 0), items: ["deskbar.recent"])
+      _ = c.ui.menu("appsMenu", shown: false, at: (0, 0), entries: b.reachableMenu(), hasDefault: false)
       _ = c.ui.menu("windowsMenu", shown: false, at: (0, 0),
                     items: ["deskbar.top", "deskbar.hideAll", "deskbar.showAll", "deskbar.closeAll", "deskbar.noWindows"])
+    }
+  }
+
+  /// A workspace button's width: its number and the layout's miniature.
+  static var workspaceWidth: Float { Theme.cqw(2) }
+
+  /// A workspace's number at the button's left, and at its right a
+  /// miniature of its layout: tiled windows (one master, two beside it)
+  /// or windows placed freely (two overlapping).
+  nonisolated static func drawWorkspace(_ p: inout Painter, _ r: Rect, number: String, tiled: Bool, _ s: Style) {
+    let lh = p.lineHeight(s)
+    p.text(number, r.x + 4, r.y + (r.height - lh) / 2, s)
+    let gx = (r.x + r.width - 11).rounded(), gy = (r.y + (r.height - 9) / 2).rounded()
+    let ink = s.ink
+    if tiled {
+      p.fill(gx, gy, 5, 9, ink)
+      p.fill(gx + 6, gy, 4, 4, ink)
+      p.fill(gx + 6, gy + 5, 4, 4, ink)
+    } else {
+      p.fill(gx, gy, 7, 5, (ink & 0x00FF_FFFF) | 0x8000_0000)
+      p.fill(gx + 3, gy + 4, 7, 5, ink)
     }
   }
 
@@ -440,33 +491,40 @@ struct DeskbarView: View {
     return g.padding.top + Float(n) * p.lineHeight(g) + Float(max(n - 1, 0)) * Theme.cqw(0.35) + g.padding.bottom
   }
 
-  /// Each gauge's name, bar and reading.
+  /// Each gauge's name, bar and reading: the name, then the bar (its
+  /// height `gauge.bar`'s top padding, or half the line's if the theme
+  /// sets none), then the reading at the right.
   nonisolated static func drawGauges(_ gauges: [Gauge], _ r: Rect, _ p: inout Painter) {
     let t = p.theme
     let g = t.style("gauge"), barStyle = t.style("gauge.bar"), value = t.style("gauge.value")
     let rowH = p.lineHeight(g), gap = Theme.cqw(0.35)
+    let barH = barStyle.padding.top > 0 ? barStyle.padding.top : (rowH / 2).rounded()
+    // The names share one column, as wide as the longest (or what the theme asks).
+    var column = barStyle.padding.left
+    for gauge in gauges { column = max(column, p.measure(gauge.name, g)) }
     var y = r.y + g.padding.top
     for gauge in gauges {
       p.text(gauge.name, r.x + g.padding.left, y, g)
       let w = p.measure(gauge.reading, value)
       p.text(gauge.reading, r.x + r.width - g.padding.right - w, y, value)
-      let bx = r.x + g.padding.left + barStyle.padding.left + Theme.cqw(0.4)
-      let bw = r.x + r.width - g.padding.right - w - Theme.cqw(0.4) - bx
-      let by = y + (rowH - barStyle.padding.top) / 2
-      p.fill(bx, by, bw, barStyle.padding.top, barStyle.fill)
-      p.fill(bx, by, bw * min(max(gauge.fraction, 0), 1), barStyle.padding.top, barStyle.ink)
+      let bx = r.x + g.padding.left + column + Theme.cqw(0.4)
+      let bw = max(0, r.x + r.width - g.padding.right - w - Theme.cqw(0.4) - bx)
+      let by = y + ((rowH - barH) / 2).rounded()
+      p.fill(bx, by, bw, barH, barStyle.fill)
+      p.fill(bx, by, bw * min(max(gauge.fraction, 0), 1), barH, barStyle.ink)
       y += rowH + gap
     }
   }
 
   /// An app's icon (board 01's: Tracker a folder in focus, Terminal its
-  /// own, Mail in warning); others a document, in the theme's roles.
+  /// own, Mail in warning); the rest the app's own cube, in the theme's
+  /// roles.
   static func icon(_ app: String, _ t: Theme) -> IconRef {
     switch app {
     case "Tracker": return IconRef("folder", color: t.color("focus"))
-    case "Terminal": return IconRef("terminal", color: t.color("ink"), emblem: t.color("live"))
+    case "Terminal", "rio", "console": return IconRef("terminal", color: t.color("ink"), emblem: t.color("live"))
     case "Mail": return IconRef("mail", color: t.color("warning"))
-    default: return IconRef("doc", color: t.color("ink"))
+    default: return IconRef("cube", color: t.color("ink"))
     }
   }
 }

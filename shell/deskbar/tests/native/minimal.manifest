@@ -4,3 +4,4 @@ service minimal
 program minimal
 use windows
 app Minimal
+test

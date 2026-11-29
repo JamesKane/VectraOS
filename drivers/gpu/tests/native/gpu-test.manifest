@@ -5,4 +5,5 @@
 service gpu-test
 program gpu-test
 app gpu-test
+test
 mount /dev devmgr/dev

@@ -214,8 +214,9 @@ public struct CPURenderer: Sendable {
   {
     var c = 0
     // Nothing outside `region` is drawn (M6m: a frame's damage).
-    let limit = region.map { (max($0.x0, 0), max($0.y0, 0), min($0.x1, canvas.width), min($0.y1, canvas.height)) }
-      ?? (0, 0, canvas.width, canvas.height)
+    let ox = canvas.originX, oy = canvas.originY
+    let limit = region.map { (max($0.x0, ox), max($0.y0, oy), min($0.x1, canvas.width), min($0.y1, canvas.height)) }
+      ?? (ox, oy, canvas.width, canvas.height)
     var clip = Clip(x0: limit.0, y0: limit.1, x1: limit.2, y1: limit.3)
     // Kept through the frame: text on one ground blends each coverage
     // once, and a glyph met again over one ground is copied whole (the
@@ -225,9 +226,9 @@ public struct CPURenderer: Sendable {
     for (i, q) in list.quads.enumerated() {
       while c < list.clips.count && list.clips[c].first <= i {
         let r = list.clips[c]
-        func px(_ v: Float, _ limit: Int) -> Int { v <= 0 ? 0 : v >= Float(limit) ? limit : Int(v + 0.5) }
-        clip = Clip(x0: max(px(r.x0, canvas.width), limit.0), y0: max(px(r.y0, canvas.height), limit.1),
-                    x1: min(px(r.x1, canvas.width), limit.2), y1: min(px(r.y1, canvas.height), limit.3))
+        func px(_ v: Float, _ low: Int, _ high: Int) -> Int { v <= Float(low) ? low : v >= Float(high) ? high : Int((v + 0.5).rounded(.down)) }
+        clip = Clip(x0: max(px(r.x0, ox, canvas.width), limit.0), y0: max(px(r.y0, oy, canvas.height), limit.1),
+                    x1: min(px(r.x1, ox, canvas.width), limit.2), y1: min(px(r.y1, oy, canvas.height), limit.3))
         c += 1
       }
       guard clip.x0 < clip.x1 && clip.y0 < clip.y1 else { continue }

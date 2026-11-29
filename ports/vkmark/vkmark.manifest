@@ -4,6 +4,7 @@
 service vkmark
 program vkmark
 app vkmark
+test
 use windows
 mount /dev devmgr/dev
 mount /lib/vkmark bootfs/lib/vkmark

@@ -303,13 +303,13 @@ public final class Launcher: @unchecked Sendable {
   }
 
   /// One line an app (D114): its service, its name, whether it runs, and
-  /// its kind (`SERVICE<TAB>NAME<TAB>running|stopped<TAB>app|preferences`).
+  /// its kind (`SERVICE<TAB>NAME<TAB>running|stopped<TAB>app|preferences|test`).
   public var apps: String {
     locked {
       services.compactMap { s -> String? in
         guard let name = s.manifest.app, !s.removed else { return nil }
         return "\(s.manifest.service)\t\(name)\t\(s.process == nil ? "stopped" : "running")\t"
-          + (s.manifest.preferences ? "preferences" : "app") + "\n"
+          + (s.manifest.preferences ? "preferences" : s.manifest.test ? "test" : "app") + "\n"
       }
       .joined()
     }

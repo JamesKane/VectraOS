@@ -461,21 +461,28 @@ func launchError(_ files: [(String, String)]) -> String {
     == "b.m:3: service 'a' is an app, started only when asked")
   #expect(launchError([("a.m", "service a\nprogram tree\npreferences\n")]) == "a.m:3: 'preferences' needs 'app'")
   #expect(launchError([("a.m", "service a\nprogram tree\napp\n")]) == "a.m:3: 'app' needs a name")
+  #expect(launchError([("a.m", "service a\nprogram tree\ntest\n")]) == "a.m:3: 'test' needs 'app'")
+  #expect(launchError([("a.m", "service a\nprogram tree\napp A\npreferences\ntest\n")])
+    == "a.m:5: 'test' and 'preferences' are both kinds of app: one")
   let l = try launcher()
   defer { l.stop() }
   try l.start([
     ("ed.m", "service ed\nprogram tree\nexport\napp Text Editor\n"),
     ("mouse.m", "service mouse\nprogram tree\nexport\napp Mouse\npreferences\n"),
+    ("bench.m", "service bench\nprogram tree\nexport\napp Bench\ntest\n"),
     ("c.m", "service c\nprogram tree\nexport\nlauncher\n"),
   ])
   #expect(waitFor(l, "ed stopped restarts 0"))
-  #expect(l.apps == "ed\tText Editor\tstopped\tapp\nmouse\tMouse\tstopped\tpreferences\n")
+  #expect(l.apps == "ed\tText Editor\tstopped\tapp\nmouse\tMouse\tstopped\tpreferences\nbench\tBench\tstopped\ttest\n")
   var control = NodeIPC.NodeClient(channel: try l.controlChannel())
   #expect(try control.readText("apps") == l.apps)
   try control.write("ctl", offset: 0, Array("start ed\n".utf8))
   try control.write("ctl", offset: 0, Array("start ed\n".utf8))
   #expect(waitFor(l, "ed running restarts 0"))
   #expect(l.apps.hasPrefix("ed\tText Editor\trunning\tapp\n"))
+  // A test app is started when asked, like any other.
+  try control.write("ctl", offset: 0, Array("start bench\n".utf8))
+  #expect(waitFor(l, "bench running restarts 0"))
   #expect(try read(l, "ed", "status") != "")
   // Not an app: refused.
   #expect(throws: (any Error).self) { try control.write("ctl", offset: 0, Array("start c\n".utf8)) }
