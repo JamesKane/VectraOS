@@ -200,6 +200,9 @@ enum Kernel {
     return pages > 0 && size > 0 ? UInt64(pages) * UInt64(size) : 0
   }
   static func powerctl(_ resource: UInt32, _ command: UInt32) throws(Status) { throw .notSupported }
+  static func powerctlQuiesce(_ resource: UInt32, _ key: UInt32, _ mmio: UInt32, _ steps: [Power.QuiesceStep]) throws(Status) {
+    throw .notSupported
+  }
   static func powerctlS5(_ resource: UInt32, _ a: UInt8, _ b: UInt8) throws(Status) { throw .notSupported }
   static func profileCreate(_ resource: UInt32, deadline: (Int64, Int64, Int64)) throws(Status) -> UInt32 {
     throw .notSupported

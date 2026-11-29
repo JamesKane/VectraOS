@@ -501,6 +501,9 @@ enum WarmBoot {
             console?.write("croi kernel: a CPU didn't stop: resetting\n")
             return
         }
+        // What user space registered ahead (D196): the devices' stopping writes,
+        // which the next kernel's start can't survive otherwise on some boards.
+        PanicQuiesce.replay()
         console?.write("croi kernel: panic: warm boot into the next kernel at ")
         console?.write(hex: armed.base)
         console?.write("\n")

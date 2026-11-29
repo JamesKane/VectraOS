@@ -151,6 +151,7 @@ Also: `docs/kernel/roadmap.md` (order, open items, decisions) and
   dropped before an ending takes the others, so nothing takes it under them;
   D169); IRQ table ->
   object -> controller; MSI frame -> object (its mask lock a leaf); IOMMU unitsLock -> unit -> table, domain -> unit;
+  the panic quiesce list's lock -> aspace -> heap -> pmm (a panic's replay takes none, D196);
   `Loans.mutex` outermost; the reclaim registry lock and the timer queue
   locks are leaves. Nothing takes an object lock under the scheduler lock.
 - Nothing calls firmware after ExitBootServices, including deinits.
