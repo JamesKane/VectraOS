@@ -160,15 +160,15 @@ vkmark). The "before" is the same tree with the renderer's queue left at
 medium (the one line that asks for realtime removed, not built from main:
 main has no such budget lines, and the groups of main are all medium, which
 is what this leaves), the "after" is the branch as it stands. One run each
-(2026-11-29, branch at 1d67e750, board at root@192.168.0.16); the time is
+(2026-11-29, glmark2 on the branch merged with main 1d06b2ac, vkmark before that merge, board at root@192.168.0.16); the time is
 reported, not judged.
 
 | Radharc's GPU compose, microseconds | before (medium) | after (realtime) |
 |---|---:|---:|
-| glmark2 running: median of the medians | 5596 | 528 |
-| glmark2 running: median of the mosts | 10529 | 554 |
-| glmark2 running: the worst of the mosts | 13918 | 1897 |
-| glmark2 Score | 5674 | 5659 |
+| glmark2 running: median of the medians | 5565 | 526 |
+| glmark2 running: median of the mosts | 10549 | 551 |
+| glmark2 running: the worst of the mosts | 14788 | 1254 |
+| glmark2 Score | 5729 | 5698 |
 | vkmark (mailbox) running: median of the medians | 607 | 530 |
 | vkmark running: median of the mosts | 700 | 557 |
 | vkmark running: the worst of the mosts | 930 | 690 |
@@ -176,11 +176,11 @@ reported, not judged.
 
 - **The report reproduced.** With glmark2 in a window and the compositor at
   medium, Radharc's GPU compose took 5.6 ms at the median of its frames and
-  10.5 ms at the most, up to 13.9 ms: the 9 to 10 ms of the installed system,
+  10.5 ms at the most, up to 14.8 ms: the 9 to 10 ms of the installed system,
   against about 0.5 ms with nothing else on the GPU.
 - **With realtime** the compose stays at 0.53 ms at the median and 0.55 ms
-  at the most (the worst 120-frame most of the run was 1.9 ms, once), and
-  glmark2's score is within 0.3% of before (5659 against 5674; the run's
+  at the most (the worst 120-frame most of the run was 1.3 ms), and
+  glmark2's score is within 0.6% of before (5698 against 5729; the run's
   noise is not known, one run each). The compositor's share is small, as
   designed, and the application keeps the rest.
 - **vkmark's frames are small** (0.15 ms of GPU time a frame at its
