@@ -181,7 +181,7 @@ new one (principle 1).
   links and forms, and nothing more (§1). It also reads
   CommonMark, Gemini's gemtext, Gopher and plain text (NeoVectra). Its
   fetching is `webfs`: HTTP/1.1 over TLS 1.3, Gemini and Gopher served
-  as files, after Plan 9's webfs, on V10's TLS client. `<video>` and
+  as files, after Plan 9's webfs, on V6g's TLS client. `<video>` and
   `<audio>` plumb to the player.
 - **The editor.** One editor, with Acme's architecture: it is a file
   server (each window's body, tag, address and events are files),

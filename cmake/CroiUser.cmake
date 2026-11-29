@@ -504,6 +504,8 @@ function(croi_user_sys)
   file(GLOB _ninep CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/services/9gate/p9/*.swift)
   file(GLOB _noise CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/services/9gate/noise/*.swift)
   file(GLOB _gate CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/services/9gate/lib/*.swift)
+  # The TLS 1.3 client (D190), over the crypto and dialed connections.
+  file(GLOB _tls CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/system/tls/lib/*.swift)
   # factotum (D75): keys, and the protocols run with them; 9gate's noise-ik.
   file(GLOB _factotum CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/services/factotum/lib/*.swift)
   # cpu (D77): the session's wire, shared with vx cpu, and the node's server.
@@ -666,6 +668,8 @@ function(croi_user_sys)
             -c ${_ninep} -o ${_dir}/ninep.o
     COMMAND ${_swiftc} -module-name Noise -emit-module -emit-module-path ${_dir}/Noise.swiftmodule
             -c ${_noise} -o ${_dir}/noise.o
+    COMMAND ${_swiftc} -module-name TLS -emit-module -emit-module-path ${_dir}/TLS.swiftmodule
+            -c ${_tls} -o ${_dir}/tls.o
     COMMAND ${_swiftc} -load-plugin-executable "${CROI_IPC_PLUGIN}\#IPCMacros" -module-name Factotum -emit-module
             -emit-module-path ${_dir}/Factotum.swiftmodule
             -c ${_factotum} -o ${_dir}/factotum.o
@@ -756,9 +760,9 @@ function(croi_user_sys)
     COMMAND ${CMAKE_AR} rcs ${_dir}/libsys.a ${_dir}/sysabi.o ${_dir}/loader.o ${_dir}/sys.o ${_dir}/ld.o
             ${_dir}/ring.o ${_dir}/traceformat.o ${_dir}/trace.o ${_dir}/tracesession.o
             ${_dir}/ipcwire.o ${_dir}/ipc.o ${_dir}/node.o ${_dir}/directives.o ${_dir}/guide.o ${_dir}/launch.o ${_dir}/acpi.o ${_dir}/pci.o
-            ${_dir}/fdt.o ${_dir}/dtbus.o ${_dir}/driverhost.o ${_dir}/devmgr.o ${_dir}/virtio.o ${_dir}/input.o ${_dir}/sd.o ${_dir}/audiodevice.o ${_dir}/displaydevice.o ${_dir}/virtiogpu.o ${_dir}/gpudevice.o ${_dir}/i2cbus.o ${_dir}/netclass.o ${_dir}/tdcrypto.o ${_dir}/tdcryptoaccel.o ${_dir}/net.o ${_dir}/ip.o ${_dir}/ndbfile.o ${_dir}/ndb.o ${_dir}/ninep.o ${_dir}/noise.o ${_dir}/factotum.o ${_dir}/gate.o ${_dir}/cpuprotocol.o ${_dir}/cpuserver.o ${_dir}/swarm.o ${_dir}/tdunicode.o ${_dir}/taisce.o ${_dir}/opentype.o ${_dir}/shape.o ${_dir}/raster.o ${_dir}/msdf.o ${_dir}/glyphatlas.o ${_dir}/light.o ${_dir}/pixelkernels.o ${_dir}/textlayout.o ${_dir}/themes.o ${_dir}/accesstree.o ${_dir}/uicore.o ${_dir}/fs.o ${_dir}/fsserver.o ${_dir}/settings.o ${_dir}/kbdfs.o ${_dir}/mouse.o ${_dir}/audiomix.o ${_dir}/radharc.o ${_dir}/console.o ${_dir}/plumber.o ${_dir}/proc.o ${_dir}/vx.o ${_dir}/hot.o ${_dir}/codecs.o ${_dir}/gpuclient.o ${_dir}/vulkanloader.o ${_dir}/vulkan.o ${_dir}/venus.o ${_dir}/venusdriver.o ${_dir}/vulkandrivers.o ${_dir}/gpucore.o ${_dir}/gpucorevulkan.o ${_dir}/gpucoremali.o ${_dir}/loinnir.o ${_dir}/radharcgpu.o
+            ${_dir}/fdt.o ${_dir}/dtbus.o ${_dir}/driverhost.o ${_dir}/devmgr.o ${_dir}/virtio.o ${_dir}/input.o ${_dir}/sd.o ${_dir}/audiodevice.o ${_dir}/displaydevice.o ${_dir}/virtiogpu.o ${_dir}/gpudevice.o ${_dir}/i2cbus.o ${_dir}/netclass.o ${_dir}/tdcrypto.o ${_dir}/tdcryptoaccel.o ${_dir}/net.o ${_dir}/ip.o ${_dir}/ndbfile.o ${_dir}/ndb.o ${_dir}/ninep.o ${_dir}/noise.o ${_dir}/tls.o ${_dir}/factotum.o ${_dir}/gate.o ${_dir}/cpuprotocol.o ${_dir}/cpuserver.o ${_dir}/swarm.o ${_dir}/tdunicode.o ${_dir}/taisce.o ${_dir}/opentype.o ${_dir}/shape.o ${_dir}/raster.o ${_dir}/msdf.o ${_dir}/glyphatlas.o ${_dir}/light.o ${_dir}/pixelkernels.o ${_dir}/textlayout.o ${_dir}/themes.o ${_dir}/accesstree.o ${_dir}/uicore.o ${_dir}/fs.o ${_dir}/fsserver.o ${_dir}/settings.o ${_dir}/kbdfs.o ${_dir}/mouse.o ${_dir}/audiomix.o ${_dir}/radharc.o ${_dir}/console.o ${_dir}/plumber.o ${_dir}/proc.o ${_dir}/vx.o ${_dir}/hot.o ${_dir}/codecs.o ${_dir}/gpuclient.o ${_dir}/vulkanloader.o ${_dir}/vulkan.o ${_dir}/venus.o ${_dir}/venusdriver.o ${_dir}/vulkandrivers.o ${_dir}/gpucore.o ${_dir}/gpucorevulkan.o ${_dir}/gpucoremali.o ${_dir}/loinnir.o ${_dir}/radharcgpu.o
     DEPENDS ${_abi} ${_loader} ${_api} ${_ld} ${_ring} ${_trace_format} ${_trace_writer} ${_trace_session} ${_ipc_wire}
-            ${_ipc} ${_node} ${_directives} ${_guide} ${_launch} ${_acpi} ${_pci} ${_fdt} ${_dtbus} ${_driver_host} ${_devmgr} ${_virtio} ${_input} ${_sd} ${_audio} ${_display} ${_virtio_gpu} ${_gpu_device} ${_i2c_bus} ${_netclass} ${_crypto} ${_crypto_accel} ${_net} ${_ip} ${_ndbfile} ${_ndb} ${_ninep} ${_noise} ${_factotum} ${_gate} ${_cpu_protocol} ${_cpu_server} ${_swarm} ${_unicode} ${_taisce} ${_opentype} ${_shape} ${_raster} ${_msdf} ${_atlas} ${_light} ${_pixelkernels} ${_textlayout} ${_themes} ${_accesstree} ${_uicore} ${_fs} ${_fs_server} ${_settings} ${_kbdfs} ${_mouse} ${_audio_mix} ${_radharc} ${_console} ${_plumber} ${_proc} ${_vx} ${_hot} ${_codecs} ${_gpu_client} ${_vulkan_loader} ${_vulkan} ${_venus} ${_venus_driver} ${_vulkan_drivers} ${_gpu_core} ${_gpu_core_vulkan} ${_gpu_core_mali} ${_loinnir} ${_radharc_gpu}
+            ${_ipc} ${_node} ${_directives} ${_guide} ${_launch} ${_acpi} ${_pci} ${_fdt} ${_dtbus} ${_driver_host} ${_devmgr} ${_virtio} ${_input} ${_sd} ${_audio} ${_display} ${_virtio_gpu} ${_gpu_device} ${_i2c_bus} ${_netclass} ${_crypto} ${_crypto_accel} ${_net} ${_ip} ${_ndbfile} ${_ndb} ${_ninep} ${_noise} ${_tls} ${_factotum} ${_gate} ${_cpu_protocol} ${_cpu_server} ${_swarm} ${_unicode} ${_taisce} ${_opentype} ${_shape} ${_raster} ${_msdf} ${_atlas} ${_light} ${_pixelkernels} ${_textlayout} ${_themes} ${_accesstree} ${_uicore} ${_fs} ${_fs_server} ${_settings} ${_kbdfs} ${_mouse} ${_audio_mix} ${_radharc} ${_console} ${_plumber} ${_proc} ${_vx} ${_hot} ${_codecs} ${_gpu_client} ${_vulkan_loader} ${_vulkan} ${_venus} ${_venus_driver} ${_vulkan_drivers} ${_gpu_core} ${_gpu_core_vulkan} ${_gpu_core_mali} ${_loinnir} ${_radharc_gpu}
             ${_headers} vx ${CROI_IPC_PLUGIN}
     COMMENT "Building Sys")
   set(CROI_USER_SYS_DIR ${_dir} PARENT_SCOPE)

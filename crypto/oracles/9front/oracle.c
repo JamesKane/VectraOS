@@ -125,3 +125,33 @@ int libsec_aes_xts(const uint8_t key[64], uint64_t unit, int decrypt, const uint
     aes_xts_encrypt(&tweak, &data, unit, (uchar *)in, out, n);
   return 0;
 }
+
+int libsec_sha384(const uint8_t *in, size_t n, uint8_t *out) {
+  sha2_384((uchar *)in, n, out, nil);
+  return 0;
+}
+
+// AESGCMstate holds a 128 KiB table: off the stack.
+int libsec_aes_gcm_seal(const uint8_t *key, size_t keyLength, const uint8_t nonce[12], const uint8_t *aad,
+                        size_t aadLength, const uint8_t *in, size_t n, uint8_t *out) {
+  AESGCMstate *s = malloc(sizeof *s);
+  if (s == nil) return -1;
+  setupAESGCMstate(s, (uchar *)key, keyLength, (uchar *)nonce, 12);
+  if (n > 0) memmove(out, in, n);
+  aesgcm_encrypt(out, n, (uchar *)aad, aadLength, out + n, s);
+  free(s);
+  return 0;
+}
+
+int libsec_aes_gcm_open(const uint8_t *key, size_t keyLength, const uint8_t nonce[12], const uint8_t *aad,
+                        size_t aadLength, const uint8_t *in, size_t n, uint8_t *out) {
+  AESGCMstate *s = malloc(sizeof *s);
+  if (s == nil) return -1;
+  setupAESGCMstate(s, (uchar *)key, keyLength, (uchar *)nonce, 12);
+  if (n > 0) memmove(out, in, n);
+  uchar tag[16];
+  memmove(tag, in + n, 16);
+  int r = aesgcm_decrypt(out, n, (uchar *)aad, aadLength, tag, s);
+  free(s);
+  return r;
+}

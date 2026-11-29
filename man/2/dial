@@ -70,7 +70,7 @@ while true {
 
 # SEE ALSO
 
-ip(4), node(5), ndb(6), ndb(8)
+ip(4), node(5), ndb(6), ndb(8), tls(2)
 
 # BUGS
 

@@ -1,0 +1,17 @@
+# bin/tls-test (D190): the TLS 1.3 client's boot test, run until it ends
+# (launcher.until=tls-test, boot-tls). It dials the host's reference
+# servers by their relayed addresses through /net, so it needs the network
+# as launch-test does: devmgr's ether directory, then net's protocols, cs
+# and dns. Its roots are /lib/tls/roots.pem, bootfs's.
+service tls-test
+program tls-test
+use devmgr
+use net
+use cs
+use dns
+mount /bin bootfs/bin
+mount /lib bootfs/lib
+mount /net devmgr/net
+mount /net net/net after
+mount /net cs/net after
+mount /net dns/net after

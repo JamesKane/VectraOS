@@ -396,7 +396,14 @@ block it. Each item is tested in QEMU first (D76), then on the board.
 11. **TLS 1.3**, moved ahead of V10 (the owner, 2026-11-28): a
     first-party client, with the ciphers D89's library lacks (AES-GCM,
     P-256 and RSA signatures) checked against libsec as D89's are, each
-    with its first user (D138). V11's `webfs` is the first.
+    with its first user (D138). V11's `webfs` is the first. Done
+    2026-11-28 (D190): `system/tls`, a library a protocol service links
+    over a dialed connection, tls(2); AES-GCM, SHA-384, HKDF, P-256,
+    ECDSA and RSA verification in `crypto/lib` against libsec and
+    Wycheproof; RFC 8448 and `openssl s_server` on the host, and
+    boot-tls against three of them in QEMU. Open: the system's roots
+    (the owner's policy; an image ships none), P-384 for the public
+    web's intermediates, and a first service that links it.
 12. **Crash records,** the design V11's debugger waits for: a held
     crashed process, and a kernel panic record that survives a reboot.
 13. **The developer loop** onto the installed board: build on the Mac,
@@ -413,7 +420,7 @@ row stays in "Designs waiting for a trigger".
 - glmark2, vkmark and a Kit application start from Deskbar, installed
   on the volume, and two GPU applications run at once at the display's
   rate, judged by budgets.
-- TLS 1.3 reaches a reference server on the host.
+- TLS 1.3 reaches a reference server on the host (boot-tls; met 2026-11-28).
 - boot-install passes in QEMU.
 
 ## V6b. Orange Pi RV2 (rv64)
