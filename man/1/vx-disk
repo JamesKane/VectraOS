@@ -6,7 +6,7 @@ keys disk image gpt partition taisce virtio qemu
 # SYNOPSIS
 
 ```usage
-vx disk file size [name:size[:efi] | name:*[:efi] ...]
+vx disk file size [name:size[:type] | name:*[:type] ...]
         [--man root] [--encrypt] [--device] [--blank]
 ```
 
@@ -14,7 +14,7 @@ vx disk file size [name:size[:efi] | name:*[:efi] ...]
 
 `vx disk` makes <file> anew, a disk image of <size> bytes, with a GUID partition table holding the partitions named, in order: what sd(3) serves a disk's partitions from.
 A size is a number of bytes, or with `K`, `M` or `G` (binary), and a whole number of 512-byte sectors; the last partition may take `*`, the rest of the disk.
-Each partition starts on a 1 MiB boundary, the first at sector 2048, and is typed as Taisce's, or with `:efi` as an EFI system partition, which is made a FAT32 volume (fat32(6)) labelled `ESP`, or with `--blank` left for a formatter (`vx fat format`, `newfs_msdos`); its name is at most 36 characters.
+Each partition starts on a 1 MiB boundary, the first at sector 2048, and is typed as Taisce's, or with `:efi` as an EFI system partition, which is made a FAT32 volume (fat32(6)) labelled `ESP`, or with `--blank` left for a formatter (`vx fat format`, `newfs_msdos`), or with `:`<GUID> as a partition of that type, such as another system's (`516e7cb6-6ecf-11d6-8ff8-00022d09712b`, FreeBSD's UFS), left as it is, its bytes zero; its name is at most 36 characters.
 The table is written as UEFI has it: a protective MBR, the primary header and its 128 entries, and their backup at the disk's end, with their checksums; the disk's and each partition's GUID are random; disk(1) edits such a table on a disk in a running system, with the same writer.
 Each Taisce partition then holds a new Taisce volume, labelled with its name, as fs(4) mounts it; with `--blank`, none is made, for fs(4)'s `--format` to make.
 With `--encrypt`, each volume is encrypted (taisce(4)), with a volume key of its own and one slot, opened by the passphrase on the first line of standard input; fs(4) mounts it once `unlock` gives that passphrase.

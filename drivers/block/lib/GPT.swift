@@ -514,6 +514,41 @@ public enum GPT {
     return g
   }
 
+  // MARK: Sizes
+
+  /// A size of bytes: digits, then `K`, `M`, `G` or `T` (binary), or none.
+  public static func bytes(_ text: String) -> UInt64? {
+    var digits = Array(text.utf8)
+    var unit: UInt64 = 1
+    if let last = digits.last, last > 0x39 {
+      switch last {
+      case 0x4B, 0x6B: unit = 1 << 10
+      case 0x4D, 0x6D: unit = 1 << 20
+      case 0x47, 0x67: unit = 1 << 30
+      case 0x54, 0x74: unit = 1 << 40
+      default: return nil
+      }
+      digits.removeLast()
+    }
+    guard !digits.isEmpty, digits.count <= 15 else { return nil }
+    var n: UInt64 = 0
+    for d in digits {
+      guard d >= 0x30, d <= 0x39 else { return nil }
+      n = n * 10 + UInt64(d - 0x30)
+    }
+    let (product, overflow) = n.multipliedReportingOverflow(by: unit)
+    return overflow ? nil : product
+  }
+
+  /// Bytes as `16M`, when exact, else as they are.
+  public static func sizeText(_ n: UInt64) -> String {
+    if n == 0 { return "0" }
+    for (unit, letter) in [(UInt64(1) << 40, "T"), (1 << 30, "G"), (1 << 20, "M"), (1 << 10, "K")] where n % unit == 0 {
+      return "\(n / unit)\(letter)"
+    }
+    return "\(n)"
+  }
+
   // MARK: Bytes
 
   /// A little-endian number of `width` bytes at `at`.

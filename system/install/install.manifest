@@ -1,0 +1,13 @@
+# bin/install (install(8), D192): the installer image's one service. It
+# lists the disks devmgr binds, at /dev with kbdfs's keyboard, and asks on
+# the console what its command line and the stick's \croi\install don't say;
+# the system it installs is bootfs's lib/install.
+service install
+program install
+use devmgr
+use bootfs
+use kbdfs optional
+mount /dev kbdfs optional
+mount /dev devmgr/dev after
+mount /mnt/devmgr devmgr
+mount /lib bootfs/lib

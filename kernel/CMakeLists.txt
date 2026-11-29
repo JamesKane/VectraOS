@@ -960,7 +960,7 @@ croi_bootfs(bootfs-usb-storage-test "Building bootfs for boot-usb-storage"
 file(GLOB _fat32_lib CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/fs/fat32/lib/*.swift)
 set(_fatfs ${CMAKE_CURRENT_BINARY_DIR}/fatfs.elf)
 croi_user_program(${_fatfs} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/fatfs/Main.swift
-                  ${PROJECT_SOURCE_DIR}/services/fatfs/server/Server.swift ${_fat32_lib})
+                  ${PROJECT_SOURCE_DIR}/services/fatfs/server/Server.swift ${PROJECT_SOURCE_DIR}/services/fatfs/server/NodeFatDevice.swift ${_fat32_lib})
 set(_fat_test ${CMAKE_CURRENT_BINARY_DIR}/fattest.elf)
 croi_user_program(${_fat_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/fatfs/tests/native/Main.swift)
 croi_bootfs(bootfs-fat-test "Building bootfs for boot-fat"
@@ -975,6 +975,35 @@ croi_user_program(${_disk_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/
 croi_bootfs(bootfs-disk-test "Building bootfs for boot-disk"
   ${_sdhci_entries} bin/disk-test=${_disk_test}
   etc/manifests/disk-test.manifest=${PROJECT_SOURCE_DIR}/drivers/block/disk/tests/native/disk-test.manifest)
+# bin/install (install(8), D192): the installer's program: its plan, its work, disk(1)'s table editing, and the
+# FAT32 engine and device the fatfs service has.
+set(_install ${CMAKE_CURRENT_BINARY_DIR}/install.elf)
+set(_install_dir ${PROJECT_SOURCE_DIR}/system/install)
+croi_user_program(${_install} PIE SYS IPC SWIFT ${_install_dir}/Main.swift ${_install_dir}/Installer.swift
+                  ${_install_dir}/lib/Plan.swift ${PROJECT_SOURCE_DIR}/drivers/block/disk/lib/DiskTool.swift
+                  ${PROJECT_SOURCE_DIR}/services/fatfs/server/NodeFatDevice.swift ${_fat32_lib})
+# The installer images and their payload (boot-install, arm64: the Orange Pi 6 Plus's stick is the same
+# program, built below). lib/install/files says what the stick carries and where each file goes.
+if(CROI_ARCH STREQUAL arm64)
+  set(_install_files ${CMAKE_BINARY_DIR}/install-files)
+  file(WRITE ${_install_files}
+    "loader.efi EFI/vectra/${CROI_EFI_BOOT_NAME}\nkernel.elf croi/kernel.elf\nbootfs.img croi/bootfs.img\ncmdline croi/cmdline\n")
+  # The system boot-install installs: fs on the NVMe disk's taisce partition, and bin/install-check, which says it is up.
+  set(_install_check ${CMAKE_CURRENT_BINARY_DIR}/installcheck.elf)
+  croi_user_program(${_install_check} PIE SYS IPC SWIFT ${_install_dir}/tests/native/Main.swift)
+  croi_bootfs(bootfs-install-payload "Building bootfs for the system boot-install installs"
+    ${_sdhci_entries} bin/fs=${_fs} etc/manifests/fs.manifest=${PROJECT_SOURCE_DIR}/services/fs/fs-nvme.manifest
+    bin/install-check=${_install_check}
+    etc/manifests/install-check.manifest=${_install_dir}/tests/native/install-check.manifest)
+  # The stick: the drivers, bootfs's tree and the installer, with the system to install in lib/install.
+  croi_bootfs(bootfs-install-test "Building bootfs for boot-install's stick"
+    ${_sdhci_entries} bin/bootfs=${_bootfs_service} etc/manifests/bootfs.manifest=${_manifests}/bootfs.manifest
+    bin/install=${_install} etc/manifests/install.manifest=${_install_dir}/install.manifest
+    lib/install/files=${_install_files} lib/install/loader.efi=$<TARGET_PROPERTY:loader-efi,CROI_EFI_FILE>
+    lib/install/kernel.elf=$<TARGET_FILE:kernel> lib/install/bootfs.img=${CMAKE_BINARY_DIR}/bootfs-install-payload.img
+    lib/install/cmdline=${CMAKE_BINARY_DIR}/cmdline-install-payload)
+  add_dependencies(bootfs-install-test bootfs-install-payload loader-efi kernel)
+endif()
 # bootfs-audio-test.img: devmgr, its drivers and the services its manifest
 # mounts, run until bin/audio-test ends: boot-audio, a sound device in
 # QEMU's virtio-sound-pci (D179).
@@ -1236,6 +1265,26 @@ croi_bootfs(bootfs-board-desktop "Building bootfs for the board's desktop"
   etc/manifests/compose-test.manifest=${PROJECT_SOURCE_DIR}/services/radharc/tests/gpu/compose-test-desktop.manifest
   ${_vulkan_present_board_entries} ${_glmark2_entries} ${_vkmark_entries})
 add_dependencies(bootfs-board-desktop cpu-keys)
+# The Orange Pi 6 Plus's installer stick (install(8), D192): the board image's drivers and console, the keyboard,
+# and no service that holds a disk's partition open (fs would) or needs the network; bin/install asks on the
+# console, and lib/install carries the board's desktop (bootfs-board-desktop.img, esp-board-desktop's cmdline),
+# the kernel and the loader. Run until the installer ends.
+if(CROI_ARCH STREQUAL arm64)
+  set(_install_stick_entries)
+  foreach(_entry ${_board_entries})
+    if(_entry MATCHES "^etc/manifests/" AND NOT _entry MATCHES "^etc/manifests/(bootfs|devmgr|kbdfs|console|proc)\\.manifest=")
+      continue()
+    endif()
+    list(APPEND _install_stick_entries ${_entry})
+  endforeach()
+  croi_bootfs(bootfs-board-install "Building bootfs for the board's installer stick"
+    ${_install_stick_entries}
+    bin/install=${_install} etc/manifests/install.manifest=${PROJECT_SOURCE_DIR}/system/install/install.manifest
+    lib/install/files=${_install_files} lib/install/loader.efi=$<TARGET_PROPERTY:loader-efi,CROI_EFI_FILE>
+    lib/install/kernel.elf=$<TARGET_FILE:kernel> lib/install/bootfs.img=${CMAKE_BINARY_DIR}/bootfs-board-desktop.img
+    lib/install/cmdline=${CMAKE_BINARY_DIR}/cmdline-board-desktop)
+  add_dependencies(bootfs-board-install bootfs-board-desktop loader-efi kernel)
+endif()
 # glmark2 off-screen on the board (glmark2(8)): the board image with the port, run until glmark2 ends.
 if(_glmark2_entries)
   set(_glmark2_offscreen_entries ${_glmark2_entries})

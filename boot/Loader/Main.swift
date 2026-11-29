@@ -59,7 +59,14 @@ nonisolated(unsafe) private var loaderCounter: UInt64 = 0
     // line says croi.kaslr=off, then at its link address.
     let volume = try unsafe BootVolume(image: image, boot: boot)
     // The boot entry, when the volume holds a request for one (D187).
-    unsafe BootEntryRequest.run(image: image, systemTable: systemTable, boot: boot, volume: volume, console: console)
+    if unsafe BootEntryRequest.run(image: image, systemTable: systemTable, boot: boot, volume: volume, console: console) {
+        // The request made another system's entry the next boot's (D192): the volume closed, the
+        // machine resets into it.
+        _ = consume volume
+        console.write("boot entry: resetting\n")
+        boot.stall(200_000)
+        unsafe Variables(systemTable.pointee.RuntimeServices).resetCold()
+    }
     let cmdline = try unsafe volume.readIntoPool("\\croi\\cmdline")
     let kaslr = unsafe !(cmdline.map { unsafe commandLine($0.buffer, $0.size, has: "croi.kaslr=off") } ?? false)
     guard let file = try unsafe volume.readIntoPool("\\croi\\kernel.elf") else {

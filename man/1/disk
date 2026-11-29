@@ -73,7 +73,7 @@ part 3 taisce 1200001024 1953525134 358G taisce
 
 # SEE ALSO
 
-sd(3), taisce(4), vx-disk(1), disk-test(8)
+sd(3), taisce(4), vx-disk(1), disk-test(8), install(8)
 
 # DIAGNOSTICS
 

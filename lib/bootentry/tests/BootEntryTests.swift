@@ -7,12 +7,22 @@
 import BootEntry
 import Testing
 
-private func placement(_ text: String) -> BootEntry.Request? {
+private func request(_ text: String) -> BootEntry.Request? {
     let raw = Array(text.utf8)
     return BootEntry.parseRequest(raw.span.bytes)
 }
 
+/// A request that asks no target and no `next`: what it asks to do.
+private func placement(_ text: String) -> BootEntry.Request.Kind? {
+    guard let r = request(text), r.target == nil, !r.next else { return nil }
+    return r.kind
+}
+
 private func parse(_ raw: [UInt8]) -> BootEntry.Request? { BootEntry.parseRequest(raw.span.bytes) }
+
+private let installedGUID = "2c2d6ae0-1f3b-4a4e-9c0d-0123456789ab"
+/// The same GUID as the GPT and device paths hold it.
+private let installedBytes: [UInt8] = [0xE0, 0x6A, 0x2D, 0x2C, 0x3B, 0x1F, 0x4E, 0x4A, 0x9C, 0x0D, 0x01, 0x23, 0x45, 0x67, 0x89, 0xAB]
 
 /// A device path node.
 private func node(_ type: UInt8, _ subtype: UInt8, _ body: [UInt8]) -> [UInt8] {
@@ -113,6 +123,43 @@ struct RequestTests {
         #expect(placement("list\nplace=last\n") == nil)
         #expect(placement("lists\n") == nil)
         #expect(parse([0xFF, 0x00, 0x80]) == nil)
+    }
+
+    @Test func targets() throws {
+        let r = try #require(request("place=last\ntarget=\(installedGUID):\\EFI\\vectra\\BOOTAA64.EFI\nnext\n"))
+        #expect(r.kind == .place(.last))
+        #expect(r.next)
+        let t = try #require(r.target)
+        #expect(Array((0..<16).map { t.guid[$0] }) == installedBytes)
+        #expect(Array((0..<t.pathCount).map { t.path[$0] }) == Array("\\EFI\\vectra\\BOOTAA64.EFI".utf8))
+        // A target alone, or next alone, with a place.
+        #expect(request("place=first\nnext\n")?.next == true)
+        #expect(request("place=first\nnext\n")?.target == nil)
+        #expect(request("target=\(installedGUID):\\a\nplace=first")?.target?.pathCount == 2)
+        // A GUID in capitals is the same.
+        let up = try #require(request("place=first\ntarget=\(installedGUID.uppercased()):\\a")?.target)
+        #expect(Array((0..<16).map { up.guid[$0] }) == installedBytes)
+    }
+
+    @Test func malformedTargets() {
+        let g = installedGUID
+        #expect(request("place=first\ntarget=\(g)\\a") == nil)  // no colon
+        #expect(request("place=first\ntarget=\(g):a") == nil)  // no backslash
+        #expect(request("place=first\ntarget=\(g):\\") == nil)  // a file is named
+        #expect(request("place=first\ntarget=\(g):") == nil)
+        #expect(request("place=first\ntarget=\(g.dropLast()):\\a") == nil)  // a digit short
+        #expect(request("place=first\ntarget=2c2d6ae0_1f3b-4a4e-9c0d-0123456789ab:\\a") == nil)
+        #expect(request("place=first\ntarget=2c2d6ae0-1f3b-4a4e-9c0d-0123456789ag:\\a") == nil)
+        #expect(request("place=first\ntarget=\(g):\\a\ntarget=\(g):\\b") == nil)  // two
+        #expect(request("place=first\nnext\nnext") == nil)
+        #expect(request("place=first\ntarget=\(g):\\a/b") == nil)  // a slash
+        #expect(request("place=first\ntarget=\(g):\\a\u{7F}") == nil)
+        #expect(request("list\nnext") == nil)  // nothing to make an entry of
+        #expect(request("list\ntarget=\(g):\\a") == nil)
+        #expect(request("next\n") == nil)  // no place
+        #expect(request("target=\(g):\\a\n") == nil)
+        #expect(request("place=first\ntarget=\(g):\\\(String(repeating: "a", count: 160))") == nil)  // too long
+        #expect(request("place=first\ntarget=\(g):\\\(String(repeating: "a", count: 158))") != nil)
     }
 }
 
@@ -306,5 +353,69 @@ struct BootOrderTests {
         #expect(write(o, capacity: 6) == [0x02, 0x01, 3, 0])
         #expect(write(o, capacity: 4) == [0x02, 0x01, 3, 0])
         #expect(write(o, capacity: 3) == nil)
+    }
+}
+
+
+/// A hard drive node of a GPT partition with `guid`.
+private func hardDrive(_ guid: [UInt8], format: UInt8 = 2, signatureType: UInt8 = 2) -> [UInt8] {
+    node(4, 1, [1, 0, 0, 0] + [UInt8](repeating: 0, count: 8) + [0, 8, 0, 0, 0, 0, 0, 0] + guid + [format, signatureType])
+}
+
+private func guidOf(path: [UInt8]) -> [UInt8]? {
+    guard let g = BootEntry.partitionGUID(ofPath: path.span.bytes) else { return nil }
+    return (0..<16).map { g[$0] }
+}
+
+private func guidOf(text: String, length: Int = 36) -> [UInt8]? {
+    let raw = Array(text.utf8)
+    guard let g = BootEntry.parseGUID(raw.span.bytes, 0, length) else { return nil }
+    return (0..<16).map { g[$0] }
+}
+
+private func target(_ path: String) -> BootEntry.Target {
+    var t = BootEntry.Target()
+    for (i, c) in path.utf8.enumerated() { t.path[i] = c }
+    t.pathCount = path.utf8.count
+    return t
+}
+
+private func targetPath(_ part: [UInt8], _ file: String, capacity: Int = 256) -> [UInt8]? {
+    written(capacity) { out in
+        BootEntry.targetPath(partition: part.span.bytes, target: target(file), into: &out)
+    }
+}
+
+@Suite("a target on another partition")
+struct TargetTests {
+    @Test func partitionGUIDs() {
+        let nvme = node(2, 1, [0, 0, 0, 0, 0, 0, 0, 0]) + node(1, 1, [0, 3]) + node(3, 23, [UInt8](repeating: 0, count: 29))
+        #expect(guidOf(path: nvme + hardDrive(installedBytes) + end) == installedBytes)
+        // The whole disk has no hard drive node; a partition of an MBR or a
+        // signature of another kind is not a GPT's; a hard drive node that is
+        // not last is another device's.
+        #expect(guidOf(path: nvme + end) == nil)
+        #expect(guidOf(path: nvme + hardDrive(installedBytes, format: 1) + end) == nil)
+        #expect(guidOf(path: nvme + hardDrive(installedBytes, signatureType: 1) + end) == nil)
+        #expect(guidOf(path: hardDrive(installedBytes) + fileNode("\\a") + end) == nil)
+        #expect(guidOf(path: Array((nvme + hardDrive(installedBytes) + end).dropLast(2))) == nil)  // no end node
+    }
+
+    @Test func pathOfTheTargetsFile() throws {
+        let part = node(1, 1, [0, 4]) + hardDrive(installedBytes) + end
+        let made = try #require(targetPath(part, "\\EFI\\vectra\\BOOTAA64.EFI"))
+        // The partition's nodes, the file's node, one end node: what firmware makes of a boot option.
+        #expect(made == Array(part.dropLast(4)) + fileNode("\\EFI\\vectra\\BOOTAA64.EFI") + end)
+        #expect(pathLength(made) == made.count)
+        // Too small, and no partition path.
+        #expect(targetPath(part, "\\EFI\\vectra\\BOOTAA64.EFI", capacity: made.count - 1) == nil)
+        #expect(targetPath(part, "\\EFI\\vectra\\BOOTAA64.EFI", capacity: made.count) != nil)
+        #expect(targetPath(end, "\\a") == nil)
+        #expect(targetPath(Array(part.dropLast(4)), "\\a") == nil)
+    }
+
+    @Test func guidText() {
+        #expect(guidOf(text: installedGUID) == installedBytes)
+        #expect(guidOf(text: installedGUID, length: 35) == nil)
     }
 }

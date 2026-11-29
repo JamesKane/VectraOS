@@ -1,0 +1,27 @@
+page install-check 8
+summary check that the system install installed has come up, with fs on the taisce partition the installer made
+src system/install/tests/native/Main.swift system/install/tests/native/install-check.manifest boot/tests/boot-install.sh
+keys install installer test nvme taisce fs stick boot entry qemu bootnext esp
+
+# SYNOPSIS
+
+```text
+userboot.next=bin/launcher launcher.until=install-check
+```
+
+# DESCRIPTION
+
+install-check is the last service of the system boot-install installs: `bootfs-install-payload.img`, which holds devmgr(8) with its drivers, fs(4) with the NVMe manifest and this program.
+It is in no other image, so a line of it says that the installed system is the one running, not the stick that installed it.
+The launcher runs until it ends and exits with its code (launcher(8)).
+
+It says `install-check: the installed system is up`, waits up to 60 s for fs's volume at `/data`, prints fs's `status` and checks that the volume is on `/dev/sdN0/taisce` and unlocked, writes a file there and reads it back.
+If the file is there already, because an earlier boot of the installed system wrote it, it says `install-check: the volume held the file written at the last boot` first.
+Each check is a line `install-check: ok:` or `install-check: FAILED:`; the last is `install-check: passed` or `install-check: <n> failed`, and its exit code is 0 if all passed.
+
+boot-install (boot/tests/boot-install.sh) runs it twice: once from the stick's request, through the boot entry the stick's loader makes and the reset it asks for, and once with the disk alone.
+The second run finds the file the first wrote, which shows that fs mounted the same Taisce volume.
+
+# SEE ALSO
+
+install(8), fs(4), taisce(4), launcher(8), disk-test(8), intro(8)

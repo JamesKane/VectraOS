@@ -35,6 +35,20 @@ The entry is asked for by a file on the boot volume, `\croi\bootentry`: ASCII li
 : `list`
   Change nothing; print `BootOrder` and each entry in it.
 
+With a `place=` line, the request may also have each of these, once:
+
+: `target=`<GUID>`:`<path>
+  The entry is for the file <path> (ASCII, from `\`, at most 160 characters, no `/`) on the GPT partition whose unique GUID is <GUID>, not for the loader's own file.
+  The loader finds the partition among the devices that have a device path, by the hard drive node that ends a partition's path, and makes the option's path from the partition's path and a file node.
+  It is how the installer's stick (install(8)) makes the installed system's entry, which that system's loader, never started by firmware, cannot.
+  A GUID that no device has fails the request: `boot entry: no partition with the target's GUID among <n> devices`, and the request is kept.
+: `next`
+  After the entry is made, set `BootNext` to it, remove the request, and reset the machine (`boot entry: BootNext Boot0008`, `boot entry: resetting`), so that the firmware starts the entry once, and the order it keeps after that.
+  The loader does not read its kernel.
+  If `BootNext` can't be written the request is kept and the boot goes on.
+
+`list` allows neither.
+
 Before it reads the kernel the loader reads the request.
 For `place=` it makes a `Boot####` load option described `VectraOS`, active, whose file is the loader's own: the path of the device it was started from followed by its file path, so the entry starts the same file and a boot from the entry finds the same request file.
 It writes the option and `BootOrder` with the variables the firmware keeps (non-volatile, boot and runtime services), puts the number in `BootOrder` where the request says, and says so: `boot entry: Boot0008 added, first` and `boot entry: BootOrder 0008 0000 0001`.
@@ -57,7 +71,9 @@ launcher(8), devmgr(8), power(8), shell(8), manifest(6)
 The boot entry holds at most 128 numbers in `BootOrder` and options of 1024 bytes; a firmware with more is refused and left as it is.
 It looks for an entry to reuse only among those in `BootOrder` and those numbered without a gap from 0, so an entry for the same file in neither, beyond a gap in the numbers, is not found, and a second is made.
 A volume that cannot delete a file leaves the request, which then acts again at every boot (the entry is reused, so the effect is the same).
-The loader's own path must fit in 1024 bytes.
+The loader's own path, or the target's with its partition's, must fit in 1024 bytes.
+A target's file isn't looked for: the entry is made for a path that may not exist.
+`next` asks the firmware for a cold reset, and what a board's firmware does with one is its own (the Orange Pi 6 Plus's has not been tried; a `BootNext` and a reboot from the system that is there do the same).
 
 Tables made from a devicetree describe no PCI (no MCFG) and no devices beyond the console (the DSDT is empty); devmgr(8) finds the devices in the tree the boot data carries.
 A tree whose ISA string is longer than 2 KiB is refused.
