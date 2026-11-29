@@ -43,6 +43,7 @@ func gpuError(_ e: CSFServiceError) -> GPUCSFIPC.GPUError {
   case .unavailable: .unavailable
   case .noMemory: .noMemory
   case .lost: .lost
+  case .notPermitted: .notPermitted
   }
 }
 
@@ -54,13 +55,17 @@ public final class CSFServer<Backend: CSFBackend>: @unchecked Sendable {
   let bufferVMO: (Int) -> Handle?
   /// Pins a client's VMO of `size` bytes as a buffer, and gives its backend key.
   let importVMO: (consuming Handle, UInt64) -> Int?
+  /// Whether a handle is the right to the privileged priorities (D198): the host asks the kernel what it is.
+  let holdsPriorityRight: (borrowing Handle) -> Bool
 
   public init(service: consuming CSFService<Backend>, dispatcher: IPCDispatcher, bufferVMO: @escaping (Int) -> Handle?,
-              importVMO: @escaping (consuming Handle, UInt64) -> Int? = { _, _ in nil }) {
+              importVMO: @escaping (consuming Handle, UInt64) -> Int? = { _, _ in nil },
+              holdsPriorityRight: @escaping (borrowing Handle) -> Bool = { _ in false }) {
     self.service = service
     self.dispatcher = dispatcher
     self.bufferVMO = bufferVMO
     self.importVMO = importVMO
+    self.holdsPriorityRight = holdsPriorityRight
   }
 
   /// The class's Device for this GPU.
@@ -241,6 +246,23 @@ public final class CSFContextSession<Backend: CSFBackend>: GPUCSFIPC.ContextHand
     do {
       let s = try server.service.groupState(context, group)
       return GPUCSFIPC.GroupState(state: s.state, fatalQueues: s.fatalQueues, resident: s.resident)
+    } catch { throw gpuError(error) }
+  }
+
+  public func grantPriorities(right: consuming Handle) throws(GPUCSFIPC.GPUError) -> UInt32 {
+    // The kernel says what the handle is; the handle goes when this call ends, whichever way it does.
+    guard server.holdsPriorityRight(right) else { throw .notPermitted }
+    server.lock.lock()
+    defer { server.lock.unlock() }
+    do { return try server.service.grantPriorities(context) } catch { throw gpuError(error) }
+  }
+
+  public func groupPriority(group: UInt32) throws(GPUCSFIPC.GPUError) -> GPUCSFIPC.GroupPriority {
+    server.lock.lock()
+    defer { server.lock.unlock() }
+    do {
+      let p = try server.service.groupPriority(context, group)
+      return GPUCSFIPC.GroupPriority(priority: p.priority, slotPriority: p.slot ?? 0xFFFF)
     } catch { throw gpuError(error) }
   }
 

@@ -2084,6 +2084,17 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
     } catch { Process.fail("can't make a dispatcher") }
     let workRaw = work.raw
 
+    // The system resource's profile range: the right to scheduling profiles, which the latch thread's deadline uses below
+    // and which is also the right to the compositor's priority on the GPU (D198, mali(3)): offered to the GPU driver
+    // for each context the renderer opens, before it opens one.
+    var profileResource: Handle?
+    if let system = start.take(HandleType.info(HandleType.resource(.system))) {
+      profileResource = try? Sys.Resource.create(parent: system, kind: .system, base: Profile.systemBase, size: 1, name: "radharc")
+    }
+    if let right = profileResource, let offered = try? right.duplicate([.transfer, .inspect]) {
+      GPURenderer.offerPriorityRight(offered)
+    }
+
     // The boot framebuffer, as the console maps it.
     guard let mmio = start.take(HandleType.info(HandleType.resource(.mmio))) else {
       Process.fail("no MMIO resource (its manifest's `resource mmio`)")
@@ -2184,10 +2195,8 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
     }
     // A deadline profile on its periods: 4 ms of each frame.
     var admission = "none (no system resource)"
-    if let system = start.take(HandleType.info(HandleType.resource(.system))) {
-      if let r = try? Sys.Resource.create(parent: system, kind: .system, base: Profile.systemBase, size: 1, name: "radharc"),
-        let profile = try? Profile.deadline(resource: r, capacity: 4_000_000, deadline: state.period, period: state.period)
-      {
+    if let r = profileResource {
+      if let profile = try? Profile.deadline(resource: r, capacity: 4_000_000, deadline: state.period, period: state.period) {
         let refusal = (try? Profile.apply(profile, to: latchThread)) ?? 0xFFFF
         admission = refusal == 0 ? "deadline 4 ms of each 16.7 ms, admitted" : "refused (\(refusal))"
       } else {
@@ -2340,6 +2349,11 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
             + mailboxStatus(state)
             + (state.firstShown.map { "first frame at \($0.at) \($0.title)\n" } ?? "")
             + (state.gpu.map { "renderer gpu frames \($0.frames) last \($0.lastFrame / 1000) us on \($0.backend)\(state.directOn ? " scanout direct" : "")\n" } ?? "renderer cpu\n")
+            + (state.gpu.map { g in
+              let t = g.composeTimes
+              return "renderer compose median \(t.median / 1000) us most \(t.most / 1000) us of \(t.count) frames, queue priority \(g.priority)"
+                + (g.priorityRefusal.map { " (refused: \($0))" } ?? "") + "\n"
+            } ?? "")
         }
       })
       // D114: whether someone is at the desktop, and the pacing, each read

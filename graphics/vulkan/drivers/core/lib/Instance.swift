@@ -77,6 +77,11 @@ func extensions(of gpu: (any GPUDevice)?) -> [(name: String, version: UInt32)] {
   var out: [(name: String, version: UInt32)] = [("VK_EXT_descriptor_buffer", 1)]
   out.append(("VK_KHR_swapchain", 70))
   if let gpu, gpu.limits.features.customBorderColor { out.append(("VK_EXT_custom_border_color", 12)) }
+  // Queue priorities (D198), where the device has more than one.
+  if let gpu, hasGlobalPriorities(gpu) {
+    out.append(("VK_KHR_global_priority", 1))
+    out.append(("VK_EXT_global_priority", 2))
+  }
   return out
 }
 
@@ -329,7 +334,10 @@ func core_vkGetPhysicalDeviceQueueFamilyProperties2(_ physicalDevice: VkPhysical
     unsafe pCount.pointee = 1
     return
   }
-  if unsafe pCount.pointee >= 1 { unsafe fillQueueFamily(&out[0].queueFamilyProperties, d.gpu) }
+  if unsafe pCount.pointee >= 1 {
+    unsafe fillQueueFamily(&out[0].queueFamilyProperties, d.gpu)
+    unsafe fillQueueFamilyGlobalPriorities(UnsafeMutableRawPointer(out[0].pNext), d.gpu)
+  }
   unsafe pCount.pointee = min(unsafe pCount.pointee, 1)
 }
 
@@ -489,6 +497,9 @@ func core_vkCreateDevice(_ physicalDevice: VkPhysicalDevice?, _ pCreateInfo: Uns
   for i in 0..<Int(unsafe info.pointee.queueCreateInfoCount) {
     let q = unsafe info.pointee.pQueueCreateInfos[i]
     if unsafe q.queueFamilyIndex != 0 || q.queueCount > 1 { return VK_ERROR_INITIALIZATION_FAILED }
+    // D198: the queue is made at the priority its create info asks for, or is refused.
+    let made = applyQueuePriority(requestedQueuePriority(q), phys.gpu)
+    if made != VK_SUCCESS { return made }
   }
   // What it is asked to enable must be what it has.
   if let enabled = unsafe info.pointee.pEnabledFeatures {

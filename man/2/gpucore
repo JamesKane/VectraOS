@@ -15,6 +15,7 @@ names GraphicsPipelineDescriptor.check ImageView.check Viewport SparseFlags Spar
 names SparseImageFormatProperties SparseImageRequirements SparseBufferBind SparseImageOpaqueBind SparseImageBind SparseBindings
 names SparseBindings.validate GPUQueue.bindSparse GPUDevice.makeSparseBuffer GPUDevice.sparseRequirements
 names VulkanDevice VulkanDeviceChoice MaliDevice CSFTransport MaliTransport MaliBuffer MaliJob MaliGPUInfo
+names GPUPriority GPUDevice.priority GPUDevice.grantedPriorities GPUDevice.requestPriority GPUError.isNotPermitted
 src graphics/core/Types.swift graphics/core/Formats.swift graphics/core/Images.swift graphics/core/PipelineState.swift
 src graphics/core/Commands.swift graphics/core/Rules.swift graphics/core/Device.swift graphics/core/Sparse.swift graphics/core/vulkan/Sparse.swift
 src graphics/core/vulkan/VulkanDevice.swift graphics/core/vulkan/Resources.swift graphics/core/vulkan/Pipelines.swift
@@ -33,6 +34,9 @@ protocol GPUDevice: AnyObject {
   var limits: DeviceLimits { get }
   var graphicsQueue: any GPUQueue { get }
   var computeQueue: (any GPUQueue)? { get }
+  var priority: GPUPriority { get }
+  var grantedPriorities: [GPUPriority] { get }
+  func requestPriority(_ priority: GPUPriority) throws(GPUError)
   func allocate(_ intent: MemoryIntent,
                 bytes: Int) throws(GPUError) -> GPUMemory
   func free(_ memory: GPUMemory)
@@ -141,6 +145,10 @@ It has one model, whatever a GPU can do:
 What a GPU can do, the core says, and a backend that lacks something says so in `DeviceFeatures` or `DeviceLimits`.
 It names no graphics API.
 It is Swift, tier 0.
+A device's work runs at a priority, `GPUPriority`'s `low`, `medium`, `high` or `realtime`: `medium` unless `requestPriority` says another, before the first submit (a request after work has run at another priority is `.invalid`; one for what the device already has changes nothing).
+`grantedPriorities` are the ones the process may ask for: `low` and `medium` always, and `high` and `realtime` for a process that holds the right to them, which the compositor does and an application doesn't (mali(3), THE PRIORITIES).
+A request for another is refused with `.failed` whose code is `GPUError.notPermittedCode`, which `isNotPermitted` names, and changes nothing; a device with no priorities, Venus's or a host's, has `medium` only and answers `.unsupported`.
+A device's `priority` says how soon its queue's work runs when the GPU has more than it can do: a realtime device's work runs ahead of the other devices', and theirs gets what its share leaves.
 A backend is a class that conforms to `GPUDevice` and is its own `GPUQueue`; there are two:
 
 - `VulkanDevice` (graphics/core/vulkan) runs the core over Vulkan: Venus's under QEMU, or a host's own.

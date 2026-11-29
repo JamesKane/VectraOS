@@ -74,6 +74,7 @@ func vkResult(_ e: GPUError) -> VkResult {
     return VK_ERROR_UNKNOWN
   case .outOfMemory: return VK_ERROR_OUT_OF_DEVICE_MEMORY
   case .failed(let what, _):
+    if e.isNotPermitted { return VK_ERROR_NOT_PERMITTED }
     say("failed: \(what)")
     return VK_ERROR_UNKNOWN
   case .noDevice: return VK_ERROR_INITIALIZATION_FAILED

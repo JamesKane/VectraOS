@@ -105,8 +105,11 @@ public protocol MaliTransport: AnyObject {
   func bindDummy(vm: UInt32, address: UInt64, size: Int, gpuCacheable: Bool) throws(GPUError)
   func unbind(vm: UInt32, address: UInt64, size: Int)
 
-  /// A group over `vm` with one queue per ring size.
-  func createGroup(vm: UInt32, ringSizes: [UInt32]) throws(GPUError) -> UInt32
+  /// A group over `vm` with one queue per ring size, at `priority` (0 low, 1 medium, 2 high, 3 realtime; D198), which the
+  /// driver refuses (`GPUError.notPermitted`) above what `grantedPriorities` has.
+  func createGroup(vm: UInt32, ringSizes: [UInt32], priority: UInt32) throws(GPUError) -> UInt32
+  /// The priorities a group of this transport's context may have (bit p: priority p).
+  var grantedPriorities: UInt32 { get }
   func destroyGroup(_ group: UInt32)
   /// Zero while it runs; not zero once a fault or a timeout ended it.
   func groupState(_ group: UInt32) -> UInt32
@@ -137,6 +140,11 @@ public protocol MaliTransport: AnyObject {
 }
 
 extension MaliTransport {
+  public var grantedPriorities: UInt32 { 0b0011 }
+  public func createGroup(vm: UInt32, ringSizes: [UInt32]) throws(GPUError) -> UInt32 {
+    try createGroup(vm: vm, ringSizes: ringSizes, priority: 1)
+  }
+
   public func bind(vm: UInt32, buffer: any MaliBuffer, offset: Int, size: Int, address: UInt64, gpuCacheable: Bool) throws(GPUError) {
     throw .unsupported("binding part of a buffer")
   }

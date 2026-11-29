@@ -29,6 +29,18 @@ public enum CSFServiceError: Error, Equatable, Sendable {
   case unavailable
   case noMemory
   case lost
+  /// The context lacks the right the request needs (D198).
+  case notPermitted
+}
+
+/// The right to groups of high and realtime priority (D198): a resource of the system kind whose range is the profile
+/// range, which is the right to make scheduling profiles. The kernel made it from the system resource of a program whose
+/// bootfs manifest says `resource system`; a ranged root (size 0) or another range is not it. The host passes what the
+/// kernel reported of the handle and the two constants the kernel's headers give.
+public enum PriorityRight {
+  public static func holds(kind: UInt32, base: UInt64, size: UInt64, systemKind: UInt32, profileBase: UInt64) -> Bool {
+    kind == systemKind && base == profileBase && size >= 1
+  }
 }
 
 /// What the device and its firmware report.
@@ -301,6 +313,9 @@ public struct CSFService<Backend: CSFBackend> {
     var syncs: [Sync] = []
     var nextSync: UInt32 = 1
     var lost = false
+    /// The group priorities this context may have (bit p: priority p): the service's, and the privileged ones after
+    /// `grantPriorities`.
+    var allowed: UInt32 = 0
     /// The backend's key of the client's dummy (`CSFBindFlags.sparse`), made at its first sparse bind.
     var dummy: Int?
   }
@@ -320,9 +335,10 @@ public struct CSFService<Backend: CSFBackend> {
   }
 
   public var scheduler: GroupScheduler<Backend>
-  /// The group priorities a context may have (bit p: priority p). A
-  /// context holds no privilege here, so high and realtime wait for one.
+  /// The group priorities every context may have (bit p: priority p): low and medium.
   public var allowedPriorities: UInt32 = 0b0011
+  /// The ones a context has once it has shown the right (`grantPriorities`, D198): high and realtime.
+  public var privilegedPriorities: UInt32 = 0b1100
   var contexts: [Context?] = []
   var vms: [VMRecord] = []
   /// Groups their client let go of, until the scheduler has too.
@@ -359,12 +375,28 @@ public struct CSFService<Backend: CSFBackend> {
   // MARK: Contexts
 
   public mutating func openContext() -> Int {
+    var made = Context()
+    made.allowed = allowedPriorities
     for i in 0..<contexts.count where contexts[i] == nil {
-      contexts[i] = Context()
+      contexts[i] = made
       return i
     }
-    contexts.append(Context())
+    contexts.append(made)
     return contexts.count - 1
+  }
+
+  /// The priorities context `c` may ask for now.
+  public func priorities(of c: Int) -> UInt32 {
+    guard c >= 0, c < contexts.count, let x = contexts[c] else { return 0 }
+    return x.allowed
+  }
+
+  /// A context that showed the right (the caller has checked it with the kernel: `CSFServer`) may have the privileged
+  /// priorities from now on, for groups it makes after this. Returns what it may ask for.
+  public mutating func grantPriorities(_ c: Int) throws(CSFServiceError) -> UInt32 {
+    _ = try context(c)
+    contexts[c]!.allowed |= privilegedPriorities
+    return contexts[c]!.allowed
   }
 
   /// Everything of the context goes: its groups end, its VMs and buffers
@@ -624,7 +656,7 @@ public struct CSFService<Backend: CSFBackend> {
     let d = scheduler.link.device
     if queues.count < 1 || queues.count > 32 { throw .invalid }
     if priority > 3 { throw .invalid }
-    if allowedPriorities >> priority & 1 == 0 { throw .invalid }
+    if contexts[c]!.allowed >> priority & 1 == 0 { throw .notPermitted }
     if queues.count > min(32, d.queuesPerGroup) { throw .invalid }
     let vm = try vmID(c, handle)
     for q in queues {
@@ -695,6 +727,13 @@ public struct CSFService<Backend: CSFBackend> {
     if i.innocent { s |= 4 }
     if g.refused { s |= 8 }
     return (s, i.fatalQueues, i.csg != nil)
+  }
+
+  /// D198: the priority the group was made at, and the CSG priority its slot holds (nil off a slot).
+  public func groupPriority(_ c: Int, _ handle: UInt32) throws(CSFServiceError) -> (priority: UInt32, slot: UInt32?) {
+    let g = try groupRecord(c, handle)
+    guard let i = scheduler.info(g.sched) else { throw .invalid }
+    return (UInt32(i.priority), i.csg != nil ? UInt32(i.csgPriority) : nil)
   }
 
   // MARK: Tiler heaps (panthor 08, 10 section 10.7)
@@ -860,6 +899,28 @@ public struct CSFService<Backend: CSFBackend> {
     }
     return ["tiler heaps: \(heaps) in \(pools) VMs, \(bytes >> 10) KiB (pools and chunks); OOM events \(oomEvents):"
       + " granted \(oomGranted), refused \(oomRefused), invalid \(oomInvalid)"]
+  }
+
+  /// The groups by priority, who holds the right, and each high or realtime group's slot and CSG priority (D198), for status.
+  public var priorityStatusLines: [String] {
+    var counts = [0, 0, 0, 0]
+    var privileged = 0
+    var lines: [String] = []
+    let names = ["low", "medium", "high", "realtime"]
+    for (c, x) in contexts.enumerated() {
+      guard let x else { continue }
+      if x.allowed != allowedPriorities { privileged += 1 }
+      for (h, g) in x.groups.enumerated() {
+        guard let g, let i = scheduler.info(g.sched), i.priority >= 0, i.priority < 4 else { continue }
+        counts[i.priority] += 1
+        if i.priority >= 2 {
+          let slot = i.csg.map { "slot \($0) at CSG priority \(i.csgPriority)" } ?? "no slot"
+          lines.append("  group \(c).\(h + 1) \(names[i.priority]): \(slot)")
+        }
+      }
+    }
+    return ["priorities: contexts with the right \(privileged); groups low \(counts[0]), medium \(counts[1]),"
+      + " high \(counts[2]), realtime \(counts[3])"] + lines
   }
 
   // MARK: Syncs

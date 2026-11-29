@@ -393,6 +393,19 @@ func compose1080(_ ns: Namespace) {
 func desktop(_ ns: Namespace) -> Never {
   check(within(10) { lines(ns, "/svc/windows/status").contains { $0.starts(with: Array("renderer gpu frames ".utf8)) } },
         "Radharc composes on the GPU")
+  // The compositor's GPU queue has its priority (D198): state, no time. Where the driver is the native Mali one, the desk's
+  // renderer is realtime, which Radharc's manifest's system resource gave it the right to.
+  func hasBytes(_ line: [UInt8], _ needle: String) -> Bool {
+    let n = Array(needle.utf8)
+    if line.count < n.count { return false }
+    for i in 0...(line.count - n.count) where line[i..<(i + n.count)].elementsEqual(n) { return true }
+    return false
+  }
+  let composing = lines(ns, "/svc/windows/status")
+  if composing.contains(where: { $0.starts(with: Array("renderer gpu frames ".utf8)) && hasBytes($0, " on mali") }) {
+    check(composing.contains { $0.starts(with: Array("renderer compose ".utf8)) && hasBytes($0, "queue priority realtime") },
+          "Radharc's GPU queue is realtime on the Mali driver")
+  }
   if has(ns, "/svc/launcher/status", prefix: "vulkan-present ") {
     var ctl = try? ns.open("/svc/launcher/ctl")
     _ = try? ctl?.writeText("start vulkan-present")

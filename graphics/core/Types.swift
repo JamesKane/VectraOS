@@ -26,6 +26,33 @@ public enum GPUError: Error, Equatable, Sendable {
   case lost
 }
 
+/// How soon a device's work is run when the GPU has more to do than it can (D198): what the Vulkan layer's
+/// `VK_EXT_global_priority` and the compositor's own queue ask for. A device runs at `.medium` unless it asks for another.
+/// `.high` and `.realtime` need the right the process holds or doesn't (`GPUDevice.grantedPriorities`).
+public enum GPUPriority: Int, Sendable, Comparable, CaseIterable {
+  case low = 0
+  case medium = 1
+  case high = 2
+  case realtime = 3
+
+  public static func < (a: GPUPriority, b: GPUPriority) -> Bool { a.rawValue < b.rawValue }
+}
+
+extension GPUError {
+  /// The code of a `.failed` answer for a request the caller has no right to (a priority above medium, D198): every backend
+  /// that refuses one for want of the right uses it, whatever its own codes are.
+  public static let notPermittedCode: Int32 = 6
+
+  /// A refusal for want of a right (`notPermittedCode`).
+  public static func notPermitted(_ what: String) -> GPUError { .failed(what, code: notPermittedCode) }
+
+  /// Whether this is such a refusal.
+  public var isNotPermitted: Bool {
+    if case .failed(_, let code) = self { return code == Self.notPermittedCode }
+    return false
+  }
+}
+
 // MARK: Memory
 
 /// Where an allocation lives, by what it is for (D56).

@@ -117,10 +117,18 @@ import Sys
       var server: CSFServer<MaliDevice>?
       if let core {
         var service = CSFService(backend: MaliDevice(core: core))
-        // Realtime and high priority wait for a privilege a context doesn't hold: 0 and 1.
+        // A context asks for low and medium; high and realtime are for one that shows the right (D198): a handle to a
+        // system resource of the profile range, which the kernel made for a program whose manifest says `resource
+        // system`. The kernel says what a handle is; no name or claim of the client's counts.
         service.allowedPriorities = 0b0011
+        service.privilegedPriorities = 0b1100
         let made = CSFServer(service: service, dispatcher: dispatcher, bufferVMO: { core.bufferVMO($0) },
-                              importVMO: { (vmo: consuming Handle, size: UInt64) in core.importBuffer(vmo: vmo, size: size) })
+                              importVMO: { (vmo: consuming Handle, size: UInt64) in core.importBuffer(vmo: vmo, size: size) },
+                              holdsPriorityRight: { (right: borrowing Handle) in
+                                guard let info = try? Sys.Resource.info(right) else { return false }
+                                return PriorityRight.holds(kind: info.kind, base: info.base, size: info.size,
+                                                           systemKind: ResourceKind.system.rawValue, profileBase: Profile.systemBase)
+                              })
         server = made
         tree.service("gpu") { (channel: consuming Handle) throws(Status) in
           try dispatcher.add(GPUDeviceIPC.DeviceServer(channel: channel, impl: made.deviceSession))
@@ -134,7 +142,7 @@ import Sys
       tree.text("status", read: {
         guard let core, let served else { return text }
         served.lock.lock()
-        let more = (core.statusLines() + served.service.heapStatusLines + served.service.submitStatusLines).map { $0 + "\n" }.joined()
+        let more = (core.statusLines() + served.service.heapStatusLines + served.service.priorityStatusLines + served.service.submitStatusLines).map { $0 + "\n" }.joined()
         served.lock.unlock()
         return text + more
       })

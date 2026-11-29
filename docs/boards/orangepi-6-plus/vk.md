@@ -130,6 +130,37 @@ Headless, the same build: 9312 (main's 9283).
   7245) lowest. Not yet studied: one run each, so the spread between runs
   isn't known.
 
+## Does a busy GPU application slow the compositor? (D198, 2026-11-29)
+
+On the installed system (main 055cf735), with glmark2 running in a window,
+typing in an rc window was janky. The keys arrived (xhci passed 180 to
+kbdfs, and Radharc counted them); Radharc's GPU compose, which is one draw
+a frame, read `renderer gpu ... last 10363 us`, then `9144 us`, against about
+0.8 ms with the GPU idle, with `missed 1 frames` and the latch up to 0.7 ms
+late. Radharc waited behind glmark2's work: both were medium groups, and the
+firmware had no reason to prefer the compositor.
+
+D198 gives Radharc's renderer a realtime group (high and realtime are for a
+context that shows the right, which Radharc's manifest gives it) and leaves
+the applications at medium. The measurement is Radharc's own, from
+`/svc/windows/status`: the line `renderer compose median <us> us most <us> us
+of <n> frames, queue priority <name>` (the median and the most of the last
+120 frames' GPU time, submit to done), read while the application runs, and
+`missed <n> frames`. It is reported, not judged: a time is no test's.
+
+Method: the installed system's desktop (or `esp-board-vkmark-window` for
+vkmark), the application started in a window, and `status` read five times
+five seconds apart once its first scene is running; the application's own
+score with and without the right (the renderer's queue at medium is the
+"before"). The pending result is the table below.
+
+| Radharc's compose | idle GPU | glmark2 running | vkmark running |
+|---|---:|---:|---:|
+| before (queue priority medium): median, most (us) | to be measured | to be measured | to be measured |
+| after (queue priority realtime): median, most (us) | to be measured | to be measured | to be measured |
+| `missed` frames while it ran, before and after | | | |
+| the application's score, before and after | | | |
+
 ## The windowed rate: Radharc's frame took 62 ms (fixed, 2026-11-28)
 
 Measured on the board with lines Radharc and the Vulkan layer printed every
