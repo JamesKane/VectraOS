@@ -476,12 +476,11 @@ final class Bus<Host: USBHost> {
       + (disk.readOnly ? ", read only" : "")
   }
 
-  /// HID's boot keyboards and mice: configured, each such interface put
-  /// in the boot protocol (a mouse whose report descriptor lays out a
-  /// pointer, in the report protocol) and its interrupt endpoint read.
+  /// HID's boot keyboards and mice, and the interfaces beside a mouse's that
+  /// lay out a pointer: configured, and each one's interrupt endpoint read.
   func setUpHID(_ d: Device, _ config: Configuration) throws(Status) {
-    let hids = config.interfaces.filter { ($0.isBootKeyboard || $0.isBootMouse) && $0.interruptIn != nil }
-    guard !hids.isEmpty else {
+    let candidates = config.interfaces.filter { $0.interfaceClass == 3 && $0.interruptIn != nil }
+    guard candidates.contains(where: { $0.isBootKeyboard || $0.isBootMouse }) else {
       let classes = config.interfaces.map { hexText(UInt32($0.interfaceClass), digits: 2) }.joined(separator: ",")
       d.what = "no driver (class \(hexText(UInt32(d.descriptor?.deviceClass ?? 0), digits: 2)), interfaces \(classes))"
       return
@@ -490,19 +489,31 @@ final class Bus<Host: USBHost> {
     var endpoints: [Endpoint] = []
     var roles: [Pipe.Role] = []
     var names: [String] = []
-    for i in hids {
+    // As FreeBSD's usbhid does for each HID interface: told to report only
+    // on a change, its report descriptor read. A boot keyboard is a
+    // keyboard; any other interface whose descriptor lays out a pointer (a
+    // mouse's boot interface, or the report-ID one beside it that has the
+    // real X and Y) is read as a mouse, in the report protocol: not every
+    // mouse honours the boot protocol. A boot mouse whose descriptor has no
+    // pointer is read in the boot protocol. Not every device takes these
+    // requests; a stall is no failure.
+    for i in config.interfaces where i.interfaceClass == 3 {
+      _ = try? control(d, .setIdle(interface: i.number))
+      let descriptor = try? control(d, .getReportDescriptor(interface: i.number, length: 1024))
       guard let e = i.interruptIn else { continue }
-      // A mouse's reports as its descriptor lays them out, in the report
-      // protocol: not every mouse honours the boot protocol. Else, and for
-      // keyboards, the boot protocol. Not every device takes these
-      // requests; a stall is no failure.
-      let layout = i.isBootKeyboard
-        ? nil : (try? control(d, .getReportDescriptor(interface: i.number, length: 1024))).flatMap { MouseLayout.parse($0) }
-      _ = try? control(d, .setProtocol(layout == nil ? 0 : 1, interface: i.number))
-      if i.isBootKeyboard { _ = try? control(d, .setIdle(interface: i.number)) }
+      if i.isBootKeyboard {
+        _ = try? control(d, .setProtocol(0, interface: i.number))
+        endpoints.append(e)
+        roles.append(.keyboard(BootKeyboard()))
+        names.append("keyboard")
+        continue
+      }
+      let layout = descriptor.flatMap { MouseLayout.parse($0) }
+      guard layout != nil || i.isBootMouse else { continue }
+      if i.subclass == 1 { _ = try? control(d, .setProtocol(layout == nil ? 0 : 1, interface: i.number)) }
       endpoints.append(e)
-      roles.append(i.isBootKeyboard ? .keyboard(BootKeyboard()) : .mouse(HIDMouse(layout: layout ?? .boot)))
-      names.append(i.isBootKeyboard ? "keyboard" : layout == nil ? "mouse" : "mouse (its report descriptor's)")
+      roles.append(.mouse(HIDMouse(layout: layout ?? .boot)))
+      names.append(layout == nil ? "mouse" : "mouse (its report descriptor's)")
     }
     let ids = try host.open(d.slot, endpoints, hub: nil)
     d.pipes = zip(ids, roles).map { Pipe(id: $0.0, role: $0.1) }
