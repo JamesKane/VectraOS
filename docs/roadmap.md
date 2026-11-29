@@ -401,7 +401,8 @@ block it. Each item is tested in QEMU first (D76), then on the board.
    partition; the entry is reused and moved first; the disk alone starts
    it, its volume keeping a file. The other system's bytes, files, table
    entries and the firmware's own entries are checked unchanged. **The
-   board: prepared, not run** (the owner approves the disk write): the
+   board: prepared, not run** (the owner approves the disk write; the
+   stick is written, and board-test passed with the new loader): the
    plan, with the board's disks and entries as read from FreeBSD, is in
    its notebook ("The installer stick"); the 990 PRO's free space is
    530 GiB, and its `taisce` p7 (the dev volume) is in the way of making

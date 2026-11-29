@@ -1050,8 +1050,24 @@ the kernel and a bootfs of the board's drivers, console and keyboard with
 bootfs and command line), the kernel and the loader in `lib/install`
 (about 260 MB in all). `tools/install-stick.sh` makes a disk image of it, a
 GPT with one FAT32 ESP and, as `\croi\install`, the answers the owner gives
-it. No stick has been run on the board's disks yet (the owner approves that);
-install(8) says what it does, and the QEMU run is boot-install.
+it. The stick has not been run on the board's disks (the owner approves
+that); install(8) says what it does, and the QEMU run is boot-install.
+
+**The Kingston is written** (2026-11-29, from FreeBSD, `dd` to da0 only,
+after `diskinfo -v da0` and `camcontrol devlist` showed the Kingston
+DataTraveler SE9, ident `000AEB5DB7AAECC087B00062`, 30489408 sectors): its
+old table was destroyed (`gpart destroy -F da0`; GEOM refuses a write over
+a table in use), the image's first 1026 MiB and its last 2048 sectors (the
+table's backup) were written, and both read back whole (SHA-256 of the
+head `d2a4e729...`, of the tail `2557903f...`): a GPT with one 1 GiB ESP
+holding `\EFI\BOOT\BOOTAA64.EFI` and `\croi` (kernel, bootfs, cmdline), and
+`\croi\install`: `--esp new --taisce keep --place last`. The image is
+`build/arm64/install-board.img` (`tools/install-stick.sh <vx>
+build/arm64/esp-board-install build/arm64/install-board.img 15610576896 1G
+answers`). No EFI variable was set and BootOrder is as above.
+
+**The board run** of the loader with D192's changes, `esp-board` built at
+`d4129d48`, no request on its ESP: `board-test: passed`, as before.
 
 The board read-only from FreeBSD, 2026-11-29 (`gpart show`, `efibootmgr -v`,
 `camcontrol devlist`, `usbconfig`; nothing written):
