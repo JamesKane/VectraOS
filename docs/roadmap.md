@@ -510,8 +510,10 @@ row stays in "Designs waiting for a trigger".
   `/data` on Taisce, and the other system still boots from its entry.
   Met on the board 2026-11-29 (item 6), the entry last at the owner's
   choice, so the installed system starts from its entry when chosen
-  (BootNext or the firmware's menu); FreeBSD's return after the
-  installed system's own reset is to be seen.
+  (BootNext or the firmware's menu); and its own restart, through
+  `/svc/machine/ctl` as Deskbar's Restart does, returned the board to
+  FreeBSD in 60 s (2026-11-29). A mouse plugged in after boot attached
+  there but delivered no input (xhci, being fixed).
 - glmark2, vkmark and a Kit application start from Deskbar, installed
   on the volume, and two GPU applications run at once at the display's
   rate, judged by budgets. Open: the parts are in (items 8, 9, 13) and two
