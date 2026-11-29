@@ -19,6 +19,17 @@
 #include <td_native.h>
 #include <unistd.h>
 
+// The hint instructions a spin loop uses (Swift's Synchronization Mutex spins
+// with wfe): arm64 EL0 runs them rather than trapping; elsewhere pause or
+// nothing. Swift has no way to emit them. 1 if they ran and came back.
+int libc_suite_wait_hints(void) {
+#if defined(__aarch64__)
+  for (int i = 0; i < 4; i++) __asm__ volatile("sev\n\twfe\n\twfe\n\tnop" ::: "memory");
+  __asm__ volatile("sev\n\twfe\n\twfi" ::: "memory");  // the timer tick or the event stream ends the wfi
+#endif
+  return 1;
+}
+
 /// snprintf with a mix of conversions: what it wrote, or its error.
 // Anonymous mappings: zeroed, written and read across pages, 2 MiB too,
 // unmapped; MAP_FIXED, file mappings and PROT_EXEC refused. 1 if all hold.
