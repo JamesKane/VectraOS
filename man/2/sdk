@@ -19,7 +19,7 @@ struct Loop: ~Copyable {
   mutating func poll() -> Events
   var remote: LoopRemote { get }        // wake() and post(_:) from any thread
   var wakeups: UInt64 { get }
-  var hasDeadline: Bool { get }         // whether the next wait ends at a deadline
+  var hasDeadline: Bool { get }         // the next wait ends at a deadline
 
   mutating func timer(at: Deadline, leeway: Duration = .zero,
                       repeating: Duration? = nil) -> TimerID
