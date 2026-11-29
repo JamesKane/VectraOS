@@ -45,6 +45,25 @@ public struct Options: Equatable {
 
   public init() {}
 
+  /// These answers, and where one is missing, `other`'s: the command line's
+  /// over the stick's `\croi\install`.
+  public func filling(from other: Options) -> Options {
+    var o = self
+    if o.disk == nil { o.disk = other.disk }
+    if o.esp == nil { o.esp = other.esp }
+    if o.espSize == nil { o.espSize = other.espSize }
+    if o.taisce == nil { o.taisce = other.taisce }
+    if o.place == nil { o.place = other.place }
+    if o.stick == nil { o.stick = other.stick }
+    o.yes = yes || other.yes
+    return o
+  }
+
+  /// The words of a file of answers: separated by spaces, tabs and newlines.
+  public static func words(_ text: [UInt8]) -> [String] {
+    text.split(whereSeparator: { $0 == 0x20 || $0 == 0x09 || $0 == 0x0A || $0 == 0x0D }).map { String(decoding: $0, as: UTF8.self) }
+  }
+
   public static let usage = """
     usage: install [--disk SD] [--esp new|NAME|#N] [--esp-size SIZE] [--taisce SIZE|rest]
                    [--place first|last] [--stick SD] [--yes]

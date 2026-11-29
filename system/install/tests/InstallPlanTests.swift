@@ -190,6 +190,19 @@ struct OptionTests {
     #expect(try Options.parse([]) == Options())
   }
 
+  @Test func theSticksAnswersFillWhatTheLineLeaves() throws {
+    let line = try Options.parse(["--place", "first", "--taisce", "1G"])
+    let file = try Options.parse(Options.words(Array("--disk /dev/sdN0 --esp new\n--place last\t--yes\r\n".utf8)))
+    #expect(file.disk == "/dev/sdN0" && file.esp == .made && file.place == "last" && file.yes)
+    let both = line.filling(from: file)
+    // The line wins; the file gives the rest, `--yes` included.
+    #expect(both.place == "first" && both.taisce == 1 << 30)
+    #expect(both.disk == "/dev/sdN0" && both.esp == .made && both.yes)
+    // Nothing on the line and nothing in the file is nothing.
+    #expect(Options().filling(from: Options()) == Options())
+    #expect(Options.words(Array("  \n".utf8)).isEmpty)
+  }
+
   @Test func refused() {
     func text(_ args: [String]) -> String? {
       do { _ = try Options.parse(args) } catch { return error.text }

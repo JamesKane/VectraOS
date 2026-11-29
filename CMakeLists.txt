@@ -530,6 +530,24 @@ set_tests_properties(fat-disk-check PROPERTIES FIXTURES_REQUIRED fat-booted)
 # disk another system's table, and disk makes, renames and deletes partitions
 # in the free space beside them.
 croi_launcher_test(disk TIMEOUT 180)
+# The installer (install(8), D192), arm64: boot-install installs from a usb-storage stick onto an
+# NVMe disk that holds another system, and starts the installed system from its own boot entry
+# (boot/tests/boot-install.sh). esp-install-test is the stick's files; esp-install-payload's cmdline
+# and bootfs are the installed system's; esp-board-install is the Orange Pi 6 Plus's stick
+# (docs/boards/orangepi-6-plus/README.md, "The installer stick").
+if(CROI_ARCH STREQUAL arm64)
+  croi_esp(install-payload "userboot.next=bin/launcher${_shutdown} croi.debug_syscalls=on launcher.until=install-check"
+    BOOTFS bootfs-install-payload)
+  croi_esp(install-test "userboot.next=bin/launcher${_shutdown} croi.debug_syscalls=on launcher.until=install"
+    BOOTFS bootfs-install-test ALL)
+  croi_esp(board-install "userboot.next=bin/launcher croi.debug_syscalls=on croi.halt_on_panic=false launcher.until=install"
+    BOOTFS bootfs-board-install)
+  add_test(NAME boot-install
+    COMMAND ${CMAKE_SOURCE_DIR}/boot/tests/boot-install.sh ${CROI_QEMU} ${VX} ${CROI_ARCH} ${CMAKE_BINARY_DIR}/esp-install-test
+            ${CROI_EDK2_DIR} ${CMAKE_BINARY_DIR}/qemu-install ${CMAKE_BINARY_DIR}/bootfs-install-payload.img
+            ${CMAKE_BINARY_DIR}/cmdline-install-payload)
+  set_tests_properties(boot-install PROPERTIES TIMEOUT 400)
+endif()
 # Sound (audio(3), D179): bin/audio-test plays and records through bin/virtio-snd
 # on a virtio-sound-pci (an output and an input stream) at slot 0x1a, through
 # the IOMMU, on QEMU's silent backend, which takes and gives frames at the

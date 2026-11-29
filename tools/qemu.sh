@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Boot a croi EFI system partition under QEMU with edk2 firmware.
 #
-#   qemu.sh [--test <text>] [--exits] [--then <command>] [--forward <host>:<guest>]... [--relay <guest>:<host>]... [--bridge <bridge>] [--disk <file>] [--nvme <file>] [--sd <file>] [--emmc <file>] [--usb] [--usb-storage <file>] [--timeout <seconds>] [--screendump <file.ppm> [--screendump-device <id>]] [--registers-on <text>] [--iommu intel|amd] [--aia] [--no-acpi] <amd64|arm64|rv64> <esp-dir> <work-dir> <edk2-dir> [qemu args...]
+#   qemu.sh [--test <text>] [--exits] [--then <command>] [--forward <host>:<guest>]... [--relay <guest>:<host>]... [--bridge <bridge>] [--disk <file>] [--nvme <file>] [--sd <file>] [--emmc <file>] [--usb] [--usb-storage <file>] [--keep] [--timeout <seconds>] [--screendump <file.ppm> [--screendump-device <id>]] [--registers-on <text>] [--iommu intel|amd] [--aia] [--no-acpi] <amd64|arm64|rv64> <esp-dir> <work-dir> <edk2-dir> [qemu args...]
 #
 # The ESP directory is served as a virtual FAT drive. Writable firmware
 # variable stores are copied into <work-dir> on first use. With --test the
@@ -58,6 +58,9 @@
 # stick.ro.img in the work directory, is declared as block node stickro,
 # to plug in. The guest plugs and pulls devices out by printing `qemu:
 # device_add ARGS` and `qemu: device_del ID`.
+# --keep (test mode) keeps the --nvme, --sd, --emmc and --usb-storage files as
+# they are, made by the caller, where a test otherwise makes them anew (boot-install: another
+# system's disk, the installer's stick, and the same disks across its boots).
 # --forward connects TCP port <host> on 127.0.0.1 to the guest's port
 # <guest> (vx boot --cpu, boot-cpu); it may be given more than once.
 # --relay is the other way: the guest's calls to 10.0.2.100!<guest> reach
@@ -97,6 +100,7 @@ sddisk=
 emmcdisk=
 usb=
 stickdisk=
+keep=
 while [[ ${1:-} == --* ]]; do
   case $1 in
     --test) expect=${2:?--test needs the text to wait for}; shift 2 ;;
@@ -117,6 +121,7 @@ while [[ ${1:-} == --* ]]; do
     --emmc) emmcdisk=${2:?--emmc needs a file}; shift 2 ;;
     --usb) usb=1; shift ;;
     --usb-storage) stickdisk=${2:?--usb-storage needs a file}; shift 2 ;;
+    --keep) keep=1; shift ;;
     --reboot) noreboot=(); shift ;;
     --timeout) limit=${2:?--timeout needs seconds}; shift 2 ;;
     *) echo "qemu.sh: unknown option $1" >&2; exit 2 ;;
@@ -243,18 +248,18 @@ fi
 qemu+=(-drive "if=none,format=raw,file=$datadisk,id=data"
        -device virtio-blk-pci,drive=data,addr=0x13,disable-legacy=on,iommu_platform=on)
 if [[ -n $nvmedisk ]]; then
-  [[ -n $expect ]] && rm -f "$nvmedisk"
+  [[ -n $expect && -z $keep ]] && rm -f "$nvmedisk"
   [[ -f $nvmedisk ]] || "$vx" disk "$nvmedisk" 256M 'taisce:*'
   qemu+=(-drive "if=none,format=raw,file=$nvmedisk,id=nvme" -device nvme,drive=nvme,serial=vectraos,addr=0x16)
 fi
 if [[ -n $sddisk ]]; then
-  [[ -n $expect ]] && rm -f "$sddisk"
+  [[ -n $expect && -z $keep ]] && rm -f "$sddisk"
   [[ -f $sddisk ]] || "$vx" disk "$sddisk" 64M 'taisce:*'
   qemu+=(-drive "if=none,format=raw,file=$sddisk,id=sd" -device sdhci-pci,sd-spec-version=3,addr=0x18
          -device sd-card,drive=sd)
 fi
 if [[ -n $emmcdisk ]]; then
-  [[ -n $expect ]] && rm -f "$emmcdisk"
+  [[ -n $expect && -z $keep ]] && rm -f "$emmcdisk"
   [[ -f $emmcdisk ]] || "$vx" disk "$emmcdisk" 64M 'taisce:*'
   qemu+=(-drive "if=none,format=raw,file=$emmcdisk,id=emmc" -device sdhci-pci,sd-spec-version=3,addr=0x19
          -device emmc,drive=emmc)
@@ -266,7 +271,7 @@ if [[ -n $usb ]]; then
   qemu+=(-device usb-hub,bus=usb.0,port=1 -device usb-mouse,bus=usb.0,port=1.1)
 fi
 if [[ -n $stickdisk ]]; then
-  [[ -n $expect ]] && rm -f "$stickdisk"
+  [[ -n $expect && -z $keep ]] && rm -f "$stickdisk"
   [[ -f $stickdisk ]] || "$vx" disk "$stickdisk" 64M 'taisce:*'
   # The stick is plugged in at the start; the other waits to be, and is
   # write protected (the drive's, as a card's switch would be).

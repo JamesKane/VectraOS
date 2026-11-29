@@ -1,0 +1,127 @@
+page install 8
+summary install the system a stick carries into free space on a disk, beside the systems already there
+src system/install/Main.swift system/install/Installer.swift system/install/lib/Plan.swift system/install/install.manifest
+keys install installer stick usb esp efi system partition taisce free space boot entry bootentry first last bootnext partition gpt orange pi
+
+# SYNOPSIS
+
+```text
+install [--disk SD] [--esp new|NAME|#N] [--esp-size SIZE] [--taisce SIZE|rest]
+        [--place first|last] [--stick SD|none] [--yes]
+```
+
+# DESCRIPTION
+
+The installer is the one service of an installer image, a stick the firmware boots by its removable path (`\EFI\BOOT\BOOTAA64.EFI`; the Orange Pi 6 Plus's firmware boots a stick chosen from its boot menu).
+The image holds devmgr(8) with its drivers, the console and the keyboard, and the system to install as files in bootfs's `lib/install`: the loader (`loader.efi`), the kernel, the system's bootfs and its command line, and `files`, a line for each, its name in `lib/install` and where it goes in the ESP.
+The loader loads that bootfs through UEFI, so reading the system needs no USB storage.
+
+It waits up to 30 s for devmgr(8) to bind the devices and for the disks and the stick to appear, then lists each disk as disk(1) does: its partitions and its free space.
+It works in free space, never moves, resizes or reads another system's partition, and never gives a disk a table.
+The stick it booted from is the removable disk (`/dev/sdU`<n>, sd(3)) whose EFI system partition holds a `\croi\bootfs.img`, or the one `--stick` names; it is never a target.
+
+: `--disk` <sd>
+  The disk to install on, `/dev/sdN0`.
+  Without it the installer asks, naming the disks with free space.
+: `--esp` `new`, <name> or `#`<n>
+  Where the system's files go.
+  `new` makes an EFI system partition in free space and formats it FAT32 (fat32(6)).
+  A name or `#`<n> (disk(1)'s) is a partition of the disk that is an ESP: its FAT32 volume is mounted and its other files are not read or written; the installer never formats a partition that was there.
+  Without it, the disk's only ESP, or a new one if it has none, and a disk with two or more is refused until one is named.
+: `--esp-size` <size>
+  A new ESP's size: a quarter more than the files and 64 MiB, in whole MiB, and at least 128 MiB, if not said.
+: `--taisce` <size> or `rest`
+  The `taisce` partition's size, which `rest` (the default) makes the largest free run left once the ESP is made.
+  Taisce needs 64 MiB at least.
+  The partition has Taisce's type and the name fs(4)'s manifests look for; its first and last MiB are zeroed, and fs makes the volume when the installed system first boots.
+: `--place` `first` or `last`
+  Where the boot entry goes in the firmware's order (below).
+  `first` is the default: the installed system becomes the machine's.
+  `last` leaves the other systems as they are, and the system is started by choosing it, or by BootNext.
+: `--stick` <sd> or `none`
+  The stick the request is written to, instead of the one found; `none` says there is none, and the installer then prints the request and ends well.
+: `--yes`
+  Asks nothing: what the line doesn't say is an error (`--yes needs --disk`), and a plan that is fine is carried out.
+
+The stick's ESP may hold `\croi\install`, a file of the same words (spaces, tabs and newlines between them, 4096 bytes at most): what the command line doesn't say, it does, and the installer prints it (`install: answers on the stick`).
+It is how a stick installs without a person at it, and how a stick that was made for one disk says which.
+A stick with no such file asks.
+
+What the line and the file leave open is asked on the console, the keyboard's `/dev/cons`, and the plan is shown before anything is written: `plan:` and a line for each partition it will make.
+Then it asks to be told `yes`.
+
+## What it does
+
+In this order, so that a failure leaves nothing that matters half done:
+
+- An existing ESP is mounted and its room checked, before any table is written; a volume that isn't FAT32 is refused.
+- The table is edited as disk(1) edits it: the partitions are made in free space, other systems' entries keep every byte, the backup copy is written first, and sd(3) reads the table again.
+- `taisce`'s first and last MiB are zeroed.
+- A new ESP is formatted.
+  `\EFI\vectra\BOOTAA64.EFI`, `\croi\kernel.elf`, `\croi\bootfs.img` and `\croi\cmdline` are written, a file there replaced, and each is read back against the image: `install: croi/kernel.elf: <n> bytes, read back whole`.
+  Directories are made if they are not there.
+- Last, `\croi\bootentry` on the stick's ESP: `place=`<where>, `target=`<the ESP's partition GUID>`:\EFI\vectra\BOOTAA64.EFI`, and `next` (intro(8), "The boot entry").
+
+The last line is `install: passed`, or `install: FAILED:` and why, with exit code 1.
+The system is installed once it says `done`, but it isn't started: boot the stick again.
+Its loader makes the entry, sets BootNext to it and resets, so that the machine starts the installed system; from then on the stick is not needed, and the entry stays in the firmware's list.
+The boot after that is the firmware's: the first entry in its order that starts.
+A failure before step 4 leaves the table as it was or with the new partitions (empty, free for disk(1) to delete); one in step 4 leaves a system that isn't whole, and no request, so nothing starts it; the stick is as it was.
+
+# EXAMPLES
+
+On the Orange Pi 6 Plus, from the stick, asking:
+
+```text
+install: the image carries 4 files, 116M
+install: disk /dev/sdN0 1953525168 sectors of 512 bytes
+install: part 1 esp 2048 1050623 512M EFI System Partition
+install: part 2 6a898cc3-1dd2-11b2-99a6-080020736631 1050624 1200000000 572G ufs
+install: free 1200001024 1953523711 358G
+install: which disk? (/dev/sdN0)
+```
+
+Unattended, a new ESP, a Taisce volume of 64 GiB, FreeBSD staying first:
+
+```text
+install --disk /dev/sdN0 --esp new --taisce 64G --place last --yes
+```
+
+# FILES
+
+: `/lib/install/files`, `/lib/install/loader.efi`, `kernel.elf`, `bootfs.img`, `cmdline`
+  The system to install, in the stick's bootfs.
+: `\croi\install` on the stick's ESP
+  The answers, if any.
+: `\croi\bootentry` on the stick's ESP
+  The request the installer leaves for the stick's loader.
+: `build/<arch>/esp-board-install`
+  The Orange Pi 6 Plus's stick, in files, as `esp-board` is its board image.
+: `build/arm64/esp-install-test`
+  boot-install's stick, whose `\croi\install` the test writes.
+
+# SEE ALSO
+
+intro(8), disk(1), sd(3), xhci(3), fs(4), fatfs(4), fat32(6), taisce(4), devmgr(8), launcher(8), install-check(8)
+
+# DIAGNOSTICS
+
+`install: FAILED:` and one of:
+`no /lib/install/files: this image carries nothing to install`;
+`no disk <name>`, `no disk has free space: nothing is installed`, `no disk chosen`;
+`<sd> is the stick this booted from`, `<sd> has no GUID partition table, or its checksums are wrong: it won't be given one`;
+`<sd> has no free space`, `a Taisce volume of <size> is under the 64M it needs`, `no free space of <n> sectors`, `the largest free run left is <size> for a Taisce volume`;
+`<sd> has a partition named 'taisce' already`: fs would find one of the two;
+`<sd> has no EFI system partition: --esp new makes one`, `<sd> has <n> EFI system partitions: --esp NAME`, `'<name>' is not an EFI system partition`, `the ESP '<name>' is <size>, too small for <size> of files`, `holds no FAT32 volume`;
+`not confirmed: nothing was changed`;
+`table written, but <sd> can't read it while a partition is open`;
+`<file> reads back other than it was written, near byte <n>`;
+`installed, but the boot entry's request has nowhere to go`.
+
+# BUGS
+
+The installer finds the stick by its ESP having a `\croi\bootfs.img`; two sticks like it are told apart only by `--stick`.
+It formats and writes the ESP with fatfs(4)'s engine one file at a time through sd(3) and flushes at each step, so a 100 MiB system is written in minutes, not seconds.
+Only a disk with a GUID partition table is installed on, in free space on 1 MiB boundaries that disk(1) lists; a disk of MBR partitions is refused, and free space inside an extended partition is not seen.
+There is no uninstall: delete the partitions with disk(1), and the entry with the firmware's own tool.
+The boot entry's second boot of the stick is a person's: the installer can't start it.

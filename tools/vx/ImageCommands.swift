@@ -97,17 +97,18 @@ func byteSize(_ text: String) -> UInt64? {
   return UInt64(text)
 }
 
-/// vx disk FILE SIZE [NAME:SIZE[:efi]|NAME:*[:efi] ...] (vx-disk(1)): a
+/// vx disk FILE SIZE [NAME:SIZE[:TYPE]|NAME:*[:TYPE] ...] (vx-disk(1)): a
 /// disk image of SIZE bytes, made anew, with a GUID partition table of
-/// those partitions, each a Taisce partition on a 1 MiB boundary, or an
-/// EFI system partition left for a FAT formatter; `*` the rest. With
+/// those partitions, each a Taisce partition on a 1 MiB boundary, or of
+/// TYPE: `efi` an EFI system partition, made a FAT32 volume, or a GUID, a
+/// partition of another system's, left as it is; `*` the rest. With
 /// --encrypt, each volume is encrypted (D153 §3), with a key of its own
 /// and one slot, opened by the passphrase on standard input. With
 /// --device, FILE is a disk (a card in a reader), whose table is
 /// rewritten and each partition's first and last MiB zeroed; with
 /// --blank, the Taisce partitions are left for fs(4) to format.
 func diskCommand(_ arguments: [String]) -> Bool {
-  let usage = "usage: vx disk FILE SIZE [NAME:SIZE[:efi]|NAME:*[:efi] ...] [--man ROOT] [--encrypt] [--device] [--blank]"
+  let usage = "usage: vx disk FILE SIZE [NAME:SIZE[:TYPE]|NAME:*[:TYPE] ...] [--man ROOT] [--encrypt] [--device] [--blank]"
   var args = arguments
   let device = args.contains("--device"), blank = args.contains("--blank")
   args.removeAll { $0 == "--device" || $0 == "--blank" }
@@ -127,11 +128,11 @@ func diskCommand(_ arguments: [String]) -> Bool {
   var parts: [GPT.Partition] = []
   for spec in args.dropFirst(2) {
     let fields = spec.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
-    guard fields.count == 2 || fields.count == 3 && fields[2] == "efi" else {
-      fail("disk: bad partition \(spec) (want name:size or name:size:efi)")
+    guard fields.count == 2 || fields.count == 3, fields.count == 2 || GPT.type(named: fields[2]) != nil else {
+      fail("disk: bad partition \(spec) (want name:size or name:size:efi, or :taisce or a type's GUID)")
     }
     let name = fields[0], amount = fields[1]
-    let type = fields.count == 3 ? GPT.efiType : GPT.taisceType
+    let type = fields.count == 3 ? GPT.type(named: fields[2])! : GPT.taisceType
     if amount == "*" {
       parts.append(GPT.Partition(name: name, sectors: nil, type: type))
     } else {
