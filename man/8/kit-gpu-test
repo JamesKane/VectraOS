@@ -12,10 +12,10 @@ echo start kit-gpu-test >/svc/launcher/ctl
 
 # DESCRIPTION
 
-kit-gpu-test is a program of tier 1, in full Swift over Kit, KitGPU and Loinnir: a Kit window of 320 by 160 pixels at (100, 100), drawn on the GPU (uigpu(2)).
+kit-gpu-test is a program of tier 1, in full Swift over Kit, KitGPU and Loinnir: a Kit window of 320 by 160 pixels at (600, 300), drawn on the GPU (uigpu(2)).
 Its manifest says `use windows` and mounts `/dev` from devmgr: it needs Radharc and a GPU.
 
-It checks that the window has a GPU to draw on (`drawsOnGPU`) and that, once the GPU has drawn a frame of it, a point of its background on the screen (Radharc's `pixel`, read until it is right for up to three seconds) is the theme's `chrome` colour, within a step in each channel: the frame went from the GPU's image to Radharc's, and no frame was refused.
+It checks that the window has a GPU to draw on (`drawsOnGPU`) and that, once the GPU has drawn a frame of it, a point of its background on the screen (Radharc's `pixel`, read until it is right for up to twenty seconds, other windows of the boot coming and going over the screen) is the theme's `chrome` colour, within a step in each channel: the frame went from the GPU's image to Radharc's, and no frame was refused.
 It loads Neon Tab through `theme/ctl`, and checks that the session follows, that the window is drawn on the GPU again, and that its pixel is Neon Tab's.
 It then lowers `KitGPU.maxQuads` to 2, which no frame of a window's can meet, and loads Platinum Indigo again: the window's frame is the GPU's refused, so `gpuRefused` counts it and the CPU draws the window, and its pixel on the screen is Platinum Indigo's.
 

@@ -30,7 +30,7 @@ func hex(_ c: UInt32) -> String {
   return String(repeating: "0", count: 6 - s.count) + s
 }
 
-/// Until the screen's pixel at x, y is within `slack` steps of `want` (six hex digits) in each channel, or 3 s. The
+/// Until the screen's pixel at x, y is within `slack` steps of `want` (six hex digits) in each channel, or 20 s (other windows of the boot, vulkan-present's, come and go over the screen). The
 /// GPU's blend of a window's opaque background is the colour to a step, sRGB's rounding.
 func shows(_ ns: Namespace, _ x: Int, _ y: Int, _ want: String, slack: Int = 1) -> Bool {
   func near(_ a: String, _ b: String) -> Bool {
@@ -43,7 +43,7 @@ func shows(_ ns: Namespace, _ x: Int, _ y: Int, _ want: String, slack: Int = 1) 
     }
     return true
   }
-  for _ in 0..<150 {
+  for _ in 0..<1000 {
     if near(pixel(ns, x, y), want) { return true }
     sleep(until: .now + .milliseconds(20))
   }
@@ -81,13 +81,13 @@ enum Step { case shown, neon, refused, done }
     }
     session.drawOnGPU()
     let window: KitWindow
-    do { window = try session.open(Form(), width: 320, height: 160, at: (100, 100)) } catch {
+    do { window = try session.open(Form(), width: 320, height: 160, at: (600, 300)) } catch {
       print("kit-gpu-test: FAILED: a window: \(error)")
       exit(1)
     }
     check(window.drawsOnGPU, "the window has a GPU to draw on")
     // A point of the window's background, on the screen.
-    let (bx, by) = (100 + 316, 100 + 156)
+    let (bx, by) = (600 + 316, 300 + 156)
     var step = Step.shown
     var framesBefore = 0
     session.afterFrame = { w in

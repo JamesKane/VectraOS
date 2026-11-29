@@ -571,7 +571,7 @@ let text: [Target] = [
   .target(name: "Kit", dependencies: ["UICore", "AccessTree"], path: "ui/kit/lib"),
   .target(name: "KitSample", dependencies: ["Kit", "GlyphAtlas", "TextLayout"], path: "ui/kit/sample"),
   .testTarget(name: "KitTests", dependencies: ["Kit", "KitSample", "GlyphAtlas", "OpenType", "TextLayout"],
-              path: "ui/kit/tests", exclude: ["native", "kit-sample.tsv"],
+              path: "ui/kit/tests", exclude: ["native", "native-gpu", "kit-sample.tsv"],
               swiftSettings: [.unsafeFlags(["-O"], .when(configuration: .debug))]),
   // rio (shell/rio, D75, D107): a window's text, its files and wctl's
   // verbs, and the window as a Kit app; bin/rio serves them on the device.
