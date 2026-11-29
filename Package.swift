@@ -363,6 +363,12 @@ let ipc: [Target] = [
   // /proc (V3, D79): a directory a process, notes posted through it (D87).
   .target(name: "Proc", dependencies: ["Node", "IPC"], path: "services/proc/lib", swiftSettings: tier0),
   .testTarget(name: "ProcTests", dependencies: ["Proc", "Node", "IPC"], path: "services/proc/tests"),
+  // Crash records (D191): the kernel panic record's format, shared by the
+  // kernel and crashd, and crashd's files and policy.
+  .target(name: "CrashLog", path: "lib/crashlog/CrashLog", swiftSettings: tier0),
+  .testTarget(name: "CrashLogTests", dependencies: ["CrashLog"], path: "lib/crashlog/tests"),
+  .target(name: "CrashD", dependencies: ["CrashLog"], path: "services/crashd/lib", swiftSettings: tier0),
+  .testTarget(name: "CrashDTests", dependencies: ["CrashD", "CrashLog", "Notices"], path: "services/crashd/tests"),
   // The console (V2 item 8): its text grid and renderer, and fontgen,
   // which writes its font from data/fonts/spleen (third-party data, D4's
   // data not code).

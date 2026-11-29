@@ -1,0 +1,75 @@
+page crashd 8
+summary the crash service: holds a crashed process, writes its record to /data/crash, publishes the kernel's last panic
+src services/crashd/Main.swift services/crashd/lib/CrashFile.swift services/crashd/lib/CrashPolicy.swift services/crashd/crashd.manifest
+keys crash crashed fault exception record held broken backtrace registers debugger panic notice post-mortem
+
+# SYNOPSIS
+
+```text
+/crash/status
+/crash/ctl
+/data/crash/<n>
+```
+
+# DESCRIPTION
+
+crashd records crashes.
+It is a service, started by launcher(8) from its manifest (manifest(6)), which gives it the launcher's job (`jobs`), the boot data (`bootdata`), the system resource, notices(4) and the volume at `/data` when the image has them.
+Manifests mount its tree at `/crash`.
+
+## A user crash
+
+crashd holds the exception channel of the launcher's job (exception(2)), so a thread of any service, or of anything a service started, that faults and that no thread's or process's handler took is offered to it.
+For each such crash it
+
+- suspends the process's other threads, so that what it reads is one moment's;
+- reads every thread's registers, the fault (its type, and the faulting address), the faulting thread's frame chain, and the process's mappings;
+- writes them to `/data/crash/<n>`, a file in crash(6)'s format, with the attributes `Crash:Kind` (`user`), `Crash:Program`, `Crash:Pid`, `Crash:Time`, `Crash:Fault`, `Crash:Address` and `Crash:Count`, which tracker(4) can query;
+- posts a notice naming the program and the record (notices(4)), and says the same on the console;
+- holds the process: its faulting thread stays in the exception and the others suspended, for 30 seconds.
+
+A held process is `Broken` in proc(4), whose `regs` file gives its registers, and a program with the right handles reads its memory (process_read_memory(2)).
+A debugger attaches to it by making a debugger exception channel on the process (sys-process(2)); while that is open crashd holds the process without a limit, and it lets go when the debugger's channel closes or the process ends.
+`release <pid>` or `release all` written to `ctl`, and `kill` written to proc(4)'s `ctl`, end the hold sooner.
+When the hold ends the exception goes on to the next handler: with none left the process is killed with `CROI_TASK_RETCODE_EXCEPTION_KILL`, as it is on a machine without crashd.
+
+What a crash that repeats may cost is bounded:
+
+- a crash of the same program, with the same fault at the same address, within 10 seconds of the last one is not a new record: it adds one to that record's `Crash:Count`, posts no notice, and is not held;
+- at most 4 processes are held at once; a crash past that is recorded, and its process ends at once;
+- at most 32 records and 4 MiB are kept; a new record past them removes the oldest.
+
+Crashes in crashd itself are not recorded.
+
+## The kernel's panic
+
+The kernel writes a record when it panics, in a region of RAM the loader reserves, and the next boot finds it (crashlog(6)).
+At start crashd takes it from the boot data, writes it to `/data/crash/<n>` as a record of kind `kernel` (`Crash:Kind` `kernel`, `Crash:Fault` `panic`, `Crash:Message` the panic's message), waits for the directory to reach the disk, and only then clears the region (system_powerctl(2)) and posts a notice.
+The record stays in the region while there is no volume, or a write fails, and is tried again at the next boot; a later panic replaces it, and counts it as overwritten.
+
+# FILES
+
+: `/crash/status`
+  Read only: `ready`; `volume yes` or `no`; a line `held <pid> <program> record <n> <seconds>s` for each held process (`debugger` where a debugger holds it); `crashes <n> merged <n> released <n>`; `kernel <n>`, the kernel records published since start; and `records <n> bytes <n>`.
+: `/crash/ctl`
+  Write only: `release <pid>` lets a held process go (`not found` if none is held), and `release all` every one; `panic` panics the kernel on purpose, which the kernel refuses unless it runs with `croi.debug_syscalls=on`.
+: `/data/crash/<n>`
+  The records, numbered from 1 on, continuing from the highest on the volume.
+  The directory, and the indexes on `Crash:Kind`, `Crash:Program`, `Crash:Fault` and `Crash:Time`, are made when the first record is written: a volume without a crash has neither.
+
+# SEE ALSO
+
+crash(6), crashlog(6), proc(4), notices(4), exception(2), launcher(8), crash-victim(8)
+
+# DIAGNOSTICS
+
+A write to `ctl` fails with `invalid` for anything but its two commands, `not found` for a `release` of a process that isn't held, and `permission denied` for `panic` when the kernel refuses it.
+Without `/data`, a crash is held and described on the console, and no file is written.
+
+# BUGS
+
+Backtraces follow frame pointers: code compiled without them, and a function that saved no frame record and called nothing, show their caller only by the link register on arm64 and rv64, and not at all on amd64.
+Return addresses are shown as an object and an offset (`bin/crash-victim+0x1a4`): programs carry no symbol tables, and the offset is symbolized on the dev machine against the build.
+The record lists a thread's general registers only, not its floating-point or vector state.
+A crash while no volume holds the record is lost once the console scrolls.
+The count of a merged record is in its attribute; its first line keeps the count of the first crash.

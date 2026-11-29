@@ -31,6 +31,12 @@ enum : uint32_t {
   // line VMO of 0 (or an empty one) keeps the running kernel's. Returns
   // only on a refusal (a bad ELF, no memory for the copies).
   CROI_SYSTEM_POWERCTL_WARMBOOT = 10,
+  // croi's (D191): the crash-log region is cleared once its record is
+  // published (the power resource); it returns 0, with or without a record.
+  CROI_SYSTEM_POWERCTL_CLEAR_CRASHLOG = 11,
+  // A kernel panic on purpose, for the tests of the panic record: only
+  // with croi.debug_syscalls=on (or a croi.test=); NOT_SUPPORTED otherwise.
+  CROI_SYSTEM_POWERCTL_TEST_PANIC = 12,
 };
 
 // zx_system_powerctl_arg_t: 12 bytes, 4-aligned.

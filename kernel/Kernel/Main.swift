@@ -124,6 +124,7 @@ func kernel_main(_ handoffAddress: UInt64) -> Never {
     if SelfTests.boot, !BootOptions.has("croi.kaslr=off"), !KernelLayout.randomized {
         panic("kaslr: the image is at its link address, croi.kaslr=off not given")
     }
+    PanicRecord.boot(handoff, console)  // the last panic, if it left a record (D191)
     BootData.build(handoff, &allocator)
     console.write("  boot:   cmdline \"")
     BootOptions.write(to: console)

@@ -33,6 +33,8 @@ enum BootData {
             bytes += header + MemoryLayout<croi_zbi_swfb_t>.size
         }
         bytes += header + ranges * range
+        let panicBytes = PanicRecord.previousBytes
+        if panicBytes > 0 { bytes += header + ((panicBytes + 7) & ~7) }
         let tree = Int(handoff.devicetree_size)
         if handoff.devicetree != 0, tree > 0 { bytes += header + ((tree + 7) & ~7) }
         let page = KernelLayout.pageSize
@@ -64,6 +66,10 @@ enum BootData {
         if handoff.devicetree != 0, tree > 0 {  // copied: the handoff's pages are reclaimed
             let from = unsafe UnsafeRawPointer(bitPattern: boot.tableAddress(handoff.devicetree))!
             unsafe item(UInt32(CROI_ZBI_TYPE_DEVICETREE), tree).copyMemory(from: from, byteCount: tree)
+        }
+
+        if panicBytes > 0, let record = unsafe PanicRecord.previous {  // the previous boot's panic, for crashd
+            unsafe item(UInt32(CROI_ZBI_TYPE_CRASHLOG), panicBytes).copyMemory(from: record, byteCount: panicBytes)
         }
 
         var container = itemHeader(UInt32(CROI_ZBI_TYPE_CONTAINER), at - header)

@@ -58,6 +58,7 @@ add_subdirectory(lib/handoff)
 add_subdirectory(lib/fmt)
 add_subdirectory(lib/pagetables)
 add_subdirectory(lib/acpi)
+add_subdirectory(lib/crashlog)
 add_subdirectory(lib/fdt)
 add_subdirectory(lib/dtacpi)
 add_subdirectory(lib/bootentry)
@@ -335,6 +336,10 @@ if(CROI_ARCH STREQUAL arm64)
   # The board's V3 link: its cpu server for this terminal, running for good.
   croi_esp(board-cpu "userboot.next=bin/launcher croi.debug_syscalls=on croi.halt_on_panic=false"
     BOOTFS bootfs-board-cpu)
+  # The same with the panic warm boot (D191): a forced panic goes into the next kernel, whose
+  # record crashd publishes (docs/kernel/design/boot.md, "The panic record").
+  croi_esp(board-cpu-panic "userboot.next=bin/launcher croi.debug_syscalls=on croi.panic=warmboot"
+    BOOTFS bootfs-board-cpu)
   # glmark2 started by userboot, in QEMU (glmark2(8)): built on request, not a test.
   if(TARGET bootfs-glmark2)
     croi_esp(glmark2 "userboot.next=bin/glmark2-es2-vectraos${_shutdown} croi.debug_syscalls=on" BOOTFS bootfs-glmark2)
@@ -402,6 +407,27 @@ if(_tier1_built)
             ${_swarm_unlock_port_${CROI_ARCH}} ${CROI_ARCH} ${CMAKE_BINARY_DIR}/esp-cpu-test
             ${CMAKE_BINARY_DIR}/qemu-swarm-unlock ${CROI_EDK2_DIR})
   set_tests_properties(boot-swarm-unlock PROPERTIES TIMEOUT 300)
+  # Crash records (D191): the cpu image on a disk, a program crashes, the kernel
+  # panics on purpose and the machine resets (croi.halt_on_panic=false); the
+  # records are read through a cpu session (services/crashd/tests/boot-crash.sh).
+  croi_esp(crash-test "userboot.next=bin/launcher croi.debug_syscalls=on croi.halt_on_panic=false" BOOTFS bootfs-cpu-test ALL)
+  set(_crash_port_amd64 27040)
+  set(_crash_port_arm64 27041)
+  set(_crash_port_rv64 27042)
+  add_test(NAME boot-crash
+    COMMAND ${CMAKE_SOURCE_DIR}/services/crashd/tests/boot-crash.sh ${VX} ${CROI_QEMU} ${_crash_port_${CROI_ARCH}}
+            ${CROI_ARCH} ${CMAKE_BINARY_DIR}/esp-crash-test ${CMAKE_BINARY_DIR}/qemu-crash ${CROI_EDK2_DIR})
+  set_tests_properties(boot-crash PROPERTIES TIMEOUT 300)
+  # The same panic with croi.panic=warmboot: no reset, the next kernel from RAM (D191).
+  croi_esp(crash-warm-test "userboot.next=bin/launcher croi.debug_syscalls=on croi.panic=warmboot" BOOTFS bootfs-cpu-test ALL)
+  set(_crash_warm_port_amd64 27043)
+  set(_crash_warm_port_arm64 27044)
+  if(NOT CROI_ARCH STREQUAL rv64)  # a warm boot is amd64's and arm64's
+    add_test(NAME boot-crash-warm
+      COMMAND ${CMAKE_SOURCE_DIR}/services/crashd/tests/boot-crash-warm.sh ${VX} ${CROI_QEMU} ${_crash_warm_port_${CROI_ARCH}}
+              ${CROI_ARCH} ${CMAKE_BINARY_DIR}/esp-crash-warm-test ${CMAKE_BINARY_DIR}/qemu-crash-warm ${CROI_EDK2_DIR})
+    set_tests_properties(boot-crash-warm PROPERTIES TIMEOUT 300)
+  endif()
   # Hot reload (hotreload(2), D122): the tests' terminal reloads minimal's
   # frame in minimal-hot through vx reload (sdk/tests/hot/boot-reload.sh).
   set(_reload_port_amd64 27025)
