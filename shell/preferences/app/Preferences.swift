@@ -3,8 +3,8 @@
 // A preference app (preferences(4), D115; as Be had them: a small app an
 // area, not one app with panes). It shows its area's settings
 // (`Settings.all`'s), each with its control: − and + for a number (in
-// steps that suit its range), On and Off for a bool, a button a choice for
-// a string; a change is written at once (each area is a file, each
+// steps that suit its range), a check box for a bool, radio buttons in a
+// group for a string's choices; a change is written at once (each area is a file, each
 // setting an attribute: rc's `attr` reaches them too). Defaults sets the
 // area's defaults; Revert, what it had when the app opened. Grants is an
 // area of its own: the recorded grants (D111), each with Revoke. Another's
@@ -73,6 +73,21 @@ import UICore
     grants = store.grants()
   }
 
+  /// A choice as the person reads it: a theme's id is its name.
+  static func shown(_ choice: String) -> String {
+    switch choice {
+    case "platinum-indigo": return "Platinum Indigo"
+    case "neon-tab": return "Neon Tab"
+    case "theme": return "The theme's own"
+    case "cool": return "Cool"
+    case "warm": return "Warm"
+    case "us": return "US English"
+    case "uk": return "UK English"
+    case "de": return "German"
+    default: return choice
+    }
+  }
+
   /// A number's step: 50 for ranges over a few hundred (milliseconds), else 1.
   static func step(_ s: Setting) -> Int64 {
     guard let r = s.range else { return 1 }
@@ -124,26 +139,33 @@ struct SettingRow: View {
     let i = index
     let a = app
     let cq = Theme.cqw
-    c.ui.open(id, class: "pane.row", width: .percent(1), height: .children(), axis: .horizontal)
-    c.ui.label("label", s.label)
-    c.ui.spacer("gap")
     switch v {
     case .int(let n):
+      c.ui.open(id, class: "pane.row", width: .percent(1), height: .children(), axis: .horizontal)
+      c.ui.label("label", s.label)
+      c.ui.spacer("gap")
       let step = PreferenceApp.step(s)
       if c.ui.button("minus", "−") { a.set(i, .int(n - step)) }
       c.ui.box("value", class: "pane.value", text: "\(n)", width: .pixels(cq(4.5)), height: .percent(1),
                flags: [.text, .centred])
       c.ui.accessible(.label, label: s.label, value: "\(n)")
       if c.ui.button("plus", "+") { a.set(i, .int(n + step)) }
+      c.ui.close()
     case .bool(let on):
-      if c.ui.button("toggle", on ? "On" : "Off", class: on ? "button.primary" : "button") { a.set(i, .bool(!on)) }
+      // A switch is a check box that carries its label (not a button that
+      // says Off).
+      c.ui.open(id, class: "pane.row", width: .percent(1), height: .children(), axis: .horizontal)
+      if c.ui.checkbox("toggle", s.label, isOn: on) { a.set(i, .bool(!on)) }
+      c.ui.close()
     case .string(let chosen):
+      // One of several: radio buttons in a group under the setting's name.
+      c.ui.openGroup(id, legend: s.label)
       for (k, choice) in s.choices.enumerated() {
-        if k > 0 { c.ui.box("g\(k)", width: .pixels(cq(0.5)), height: .pixels(0)) }
-        if c.ui.button("c\(k)", choice, class: choice == chosen ? "button.primary" : "button") { a.set(i, .string(choice)) }
+        if c.ui.radio("c\(k)", PreferenceApp.shown(choice), isOn: choice == chosen) { a.set(i, .string(choice)) }
       }
+      c.ui.close()
+      c.ui.box(id + ".space", width: .pixels(0), height: .pixels(cq(0.6)))
     }
-    c.ui.close()
   }
 }
 

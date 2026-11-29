@@ -91,7 +91,7 @@ final class Rig: @unchecked Sendable {
   let notes = Entry(name: "render-notes.md", node: 3, isDirectory: false, size: 14 * 1024, modified: 0,
                     attributes: [Column.type: .type("text/markdown")])
   #expect(notes.text(Column.type) == "text/markdown" && notes.text("Audio:Year") == "—")
-  #expect(Column.title(Column.modified) == "Modified" && Column.title("sys:type") == "sys:type")
+  #expect(Column.title(Column.modified) == "Modified" && Column.title("sys:type") == "Kind" && Column.title("Audio:ReleaseYear") == "Release year" && Column.title("Audio:Year") == "Year")
 }
 
 @Test func valuesRoundTripTheirEncoding() {

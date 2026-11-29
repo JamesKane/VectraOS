@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+// A text area scrolls by whole lines (the HIG audit's RC1): the first line
+// in view is whole, under the top padding, whatever moved the view (the
+// caret, the wheel, the bar), as a terminal's is.
+
+import GlyphAtlas
+import Testing
+import TextLayout
+import UICore
+
+/// The rows of the area's glyphs: where each distinct row's quads start.
+private func glyphTops(_ a: Area) -> [Float] {
+  Array(Set(a.u.painter.list.quads.filter { $0.isGlyph }.map { $0.y })).sorted()
+}
+
+@Test func aScrolledAreaShowsWholeLines() throws {
+  var a = try Area((0..<200).map { "line \($0)" }.joined(separator: "\n"), height: 250)
+  let style = a.u.theme.style("editor")
+  // The caret on the last line: the view follows it, its first line whole
+  // below the top padding.
+  a.keys(KeyPress(.end, control: true))
+  a.frame(FrameInput())
+  a.frame(FrameInput())
+  var tops = glyphTops(a)
+  #expect(!tops.isEmpty && tops[0] >= style.padding.top - 1.5)
+  // The wheel, a notch of a few pixels: a line's step, and still whole.
+  var steps: [Float] = []
+  for notch: Float in [-3, -30, 7] {
+    let before = a.u.access.first { $0.label == "vertical scroll thumb" }?.y ?? 0
+    a.frame(FrameInput(pointerX: 100, pointerY: 100, scroll: notch))
+    a.frame(FrameInput(pointerX: 100, pointerY: 100))
+    tops = glyphTops(a)
+    #expect(tops[0] >= style.padding.top - 1.5, "a notch of \(notch): the first line starts at \(tops[0])")
+    steps.append((a.u.access.first { $0.label == "vertical scroll thumb" }?.y ?? 0) - before)
+  }
+  #expect(steps[0] != 0, "a notch of 3 pixels moves a line")
+}

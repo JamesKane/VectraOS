@@ -160,6 +160,21 @@ extension UI {
     return room > 0 && total > room ? .pixels(total) : .percent(1)
   }
 
+  /// `widths` with room for the rows' bar: columns laid to fill the box
+  /// (a name column that takes what the others leave) run under a vertical
+  /// bar, which would lie over the last column's data, so the first gives
+  /// up the bar's width. (Be's BScrollView keeps its bars beside the
+  /// target, never over it.)
+  func fitColumns(_ scrollKey: UInt64, _ widths: [Float]) -> [Float] {
+    guard widths.count > 1, let s = slot(scrollKey), slots[s].content > slots[s].rect.height + 0.5 else { return widths }
+    let bar = Theme.cqw(1)
+    let over = widths.reduce(0, +) - (slots[s].rect.width - bar)
+    guard over > 0.5, over <= bar + 0.5, widths[0] - over >= Theme.cqw(4) else { return widths }
+    var fitted = widths
+    fitted[0] -= over
+    return fitted
+  }
+
   /// Opens a table's header row (closed by `close()`): clipped, and moved
   /// across with the rows' scroll box `following`.
   mutating func openHeader(_ id: String, following scrollKey: UInt64) {
@@ -278,10 +293,11 @@ extension UI {
   /// gives each row's cells; `state` a row's class beyond selection, as
   /// "new" for one that just arrived); clicking a row selects it.
   public mutating func list(_ id: String, label: String = "", count: Int, rowHeight: Float, columns: [String] = [],
-                            widths: [Float], numeric: [Bool] = [], selection: inout Int?,
+                            widths columnWidths: [Float], numeric: [Bool] = [], selection: inout Int?,
                             state: (Int) -> String = { _ in "" }, row: (Int) -> [String])
   {
     let scrollKey = UI.hash(parentKey, id)
+    let widths = fitColumns(scrollKey, columnWidths)
     let rowWidth = columnsWidth(scrollKey, widths)
     if !columns.isEmpty {
       // The headers, then the storyboard's rule under them; the headers
@@ -289,7 +305,7 @@ extension UI {
       openHeader(id + ".header", following: scrollKey)
       for (c, name) in columns.enumerated() {
         let w = c < widths.count ? widths[c] : 0
-        box("h\(c)", class: "table.header", text: name, width: .pixels(w), height: .text(), flags: [.text])
+        headerCell("h\(c)", name, width: w, numeric: c < numeric.count && numeric[c], clickable: false)
         accessible(.columnHeader)
       }
       close()

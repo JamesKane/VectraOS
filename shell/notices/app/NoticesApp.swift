@@ -47,12 +47,21 @@ public func lampRole(_ lamp: Lamp) -> String {
   /// The panel's width.
   public static var width: Float { c(18) }
 
-  /// The panel's height for what it shows.
+  /// The panel's height for what it shows: each slip is its panel's frame
+  /// and padding around its lines (the body's only if it has one), after
+  /// a gap. (Short of that, the last slip's text is cut by the window's
+  /// edge.)
   public func height(_ painter: Painter) -> Float {
     let t = painter.theme
-    let h = t.style("panel.heading"), l = t.style("label"), d = t.style("label.dim")
-    let slip = h.padding.top + painter.lineHeight(h) + painter.lineHeight(l) + painter.lineHeight(d) + h.padding.bottom
-    return Float(notices.count) * (slip + Self.c(0.6)) + Self.c(0.2)
+    let frame = t.style("panel"), h = t.style("panel.heading"), l = t.style("label"), d = t.style("label.dim")
+    let around = frame.padding.top + frame.padding.bottom + 2 * frame.border
+    var total = Self.c(0.2)
+    for n in notices {
+      let lines = painter.lineHeight(h) + painter.lineHeight(l) + (n.body.isEmpty ? 0 : painter.lineHeight(d))
+      // (The lamp, 3cqw tall, may be taller than two lines.)
+      total += Self.c(0.3) + around + max(lines, Self.c(3))
+    }
+    return total
   }
 
   public var body: Group { SlipsView(slips: self) }

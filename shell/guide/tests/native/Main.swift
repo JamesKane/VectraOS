@@ -2,7 +2,7 @@
 
 // guide-test (boot-guide): the manual as hypertext on the desktop.
 // guide reads the manual and shows its Contents;
-// `rc(1)` plumbed opens that page (the plumber's `man` rule); Browse goes
+// `rc(1)` plumbed opens that page (the plumber's `man` rule); Next page goes
 // to the next page of section 1, Retrace comes back, the Index shows, and
 // `ctl`'s `go` follows a link.
 
@@ -45,8 +45,8 @@ func write(_ ns: Namespace, _ path: String, _ bytes: [UInt8]) -> Bool {
     check(write(ns, "/mnt/plumb/send", message), "rc(1) is plumbed")
     check(within(10) { says(ns, "page rc(1)") }, "guide opens rc(1)")
 
-    // Browse, Retrace, the Index, a link followed.
-    check(write(ns, "/svc/guide/ctl", Array("next".utf8)), "Browse ▶")
+    // Next page, Retrace, the Index, a link followed.
+    check(write(ns, "/svc/guide/ctl", Array("next".utf8)), "Next page")
     check(within(10) { !says(ns, "page rc(1)") && line(ns, "page").map { $0.last == UInt8(ascii: ")") } ?? false },
           "the next page of section 1")
     check(write(ns, "/svc/guide/ctl", Array("retrace".utf8)) && within(10) { says(ns, "page rc(1)") }, "Retrace: rc(1) again")
