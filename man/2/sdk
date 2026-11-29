@@ -19,6 +19,7 @@ struct Loop: ~Copyable {
   mutating func poll() -> Events
   var remote: LoopRemote { get }        // wake() and post(_:) from any thread
   var wakeups: UInt64 { get }
+  var hasDeadline: Bool { get }         // the next wait ends at a deadline
 
   mutating func timer(at: Deadline, leeway: Duration = .zero,
                       repeating: Duration? = nil) -> TimerID
@@ -104,7 +105,7 @@ A `Loop` is one port, and `wait` returns what happened since the last as `Events
 A timer fires at its deadline, never before, and may be up to its leeway late so that nearby timers share a wakeup; a repeating one is re-armed from its deadline, not from when it fired, so it does not drift, and `missed` says how many repeats a late loop skipped.
 `wait(until:)` returns at its deadline if nothing comes sooner.
 Another thread reaches the loop through its `remote`: `post` delivers a `Message`, two words, as a `.message` event, in order, and `wake` a `.wake`, wakes before the loop runs making one.
-Timers and frames are the port wait's deadline, so a loop with nothing due waits with none and wakes no times; `wakeups` counts its waits that blocked, each a `loop.wait` zone in the trace.
+Timers and frames are the port wait's deadline, so a loop with nothing due waits with none and wakes no times; `wakeups` counts its waits that blocked, each a `loop.wait` zone in the trace; `hasDeadline` is whether the next wait would end at one (a timer's or a frame's) rather than only at an event.
 
 `openWindow` opens a window of Radharc's (radharc(4)) at `/svc/windows/compositor`, which a manifest reaches with `use windows`; its first `.configure` comes as an event, with its size in points and in pixels, its scale (120 is 1×), whether it has focus, and the `configSeq` to present for.
 `requestFrame` asks for one `.frame`: Radharc's answer to the present in flight, or, with none in flight, the loop's own at once (`estimated`), aimed at the next vblank it can still make.

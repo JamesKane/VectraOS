@@ -89,8 +89,8 @@ func attributes(_ ns: Namespace, _ name: String) -> [NodeIPC.Attribute] {
     // One that stays, clicked away.
     check(ns.writeText("/svc/notices/post", "title=Failed lamp=fail\n"), "a failure is posted")
     check(within(10) { says(ns, "slip 2 notices-test fail Failed") }, "its slip shows")
-    sleep(until: Clock.monotonic() + 8_000_000_000)
-    check(says(ns, "slips 1"), "a failure's slip stays past a slip's life")
+    // (That a failure's slip stays past a slip's life is NoticesTests', on a clock it moves.)
+    check(says(ns, "slips 1"), "the failure's slip is the one shown")
     if let w = window(ns, "Notices"), w.count == 5 {
       check(click(ns, w[1] + w[3] / 2, w[2] + w[4] / 2), "the slip is clicked")
       check(within(10) { says(ns, "slips 0") }, "a click dismisses it")
@@ -144,11 +144,8 @@ func attributes(_ ns: Namespace, _ name: String) -> [NodeIPC.Attribute] {
     check((try? ns.open("/data/Clips/1")) == nil, "the older clip's file is removed")
 
     // With no slips, nothing wakes it.
-    sleep(until: Clock.monotonic() + 1_000_000_000)
-    let before = numbers(ns, "/svc/notices/status", "wakeups")
-    sleep(until: Clock.monotonic() + 10_000_000_000)
-    let after = numbers(ns, "/svc/notices/status", "wakeups")
-    check(!before.isEmpty && before == after, "with no slips, its loop wakes 0 times in 10 s")
+    // Its loop's next wait has no deadline: it sleeps until an event, so nothing wakes it.
+    check(within(10) { says(ns, "slips 0") && says(ns, "wake none") }, "with no slips, its loop waits for an event, with no deadline")
 
     check(ns.writeText("/svc/notices/ctl", "clear"), "the clips are cleared")
     check(within(10) { says(ns, "clips 0") } && (try? ns.list("/data/Clips"))?.isEmpty == true,

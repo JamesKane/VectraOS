@@ -115,6 +115,16 @@ func sharing(_ ns: Namespace) {
   print("rio-test: budget name=desktop.shared_rss value=\(kib * 1024) unit=bytes")
 }
 
+/// Whether a process called `name` is in /proc (its status's first word; compared as bytes).
+func running(_ ns: Namespace, _ name: String) -> Bool {
+  let want = Array(name.utf8)
+  for p in (try? ns.list("/proc")) ?? [] {
+    guard let status = ns.readText("/proc/" + p.name + "/status") else { continue }
+    if Array(Array(status.utf8).prefix { $0 != 0x20 }) == want { return true }
+  }
+  return false
+}
+
 /// The six fields of a wctl read: four numbers, the focus, the visibility.
 func wctl(_ ns: Namespace, _ w: Int) -> [Substring] {
   guard var f = try? ns.open("/mnt/wsys/wsys/\(w)/wctl"), let b = try? f.read(offset: 0, max: 128) else { return [] }
@@ -154,7 +164,7 @@ func wctl(_ ns: Namespace, _ w: Int) -> [Substring] {
           "and is the window's title")
 
     type("sleep 100\n")
-    sleep(until: Clock.monotonic() + 1_000_000_000)
+    check(within(20) { running(ns, "sleep") }, "rc runs sleep")
     print("qemu: sendkey delete")
     checkText(within(5) { text().hasSuffix("sleep 100\n% ") }, "Delete interrupts sleep")
 
