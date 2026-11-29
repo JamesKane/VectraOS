@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // vt-test (boot-vt): vt taking over a rio window to run a program that
-// wants xterm, which is vt-test itself, as `vt-test child`.
-// - The driver types `vt vt-test child` into rio's first window, through
+// wants xterm, which is vt-test itself, as `/boot/bin/vt-test child`.
+// - The driver types `vt /boot/bin/vt-test child` into rio's first window, through
 //   QEMU's keys; while vt runs, Radharc lists no new window (vt draws in
 //   the window's surface), and the window's text is unchanged; it types
 //   the Up arrow and `q`.
@@ -27,6 +27,7 @@ func type(_ text: String) {
     switch c {
     case " ": keys.append("spc")
     case "-": keys.append("minus")
+    case "/": keys.append("slash")
     case "\n": keys.append("ret")
     default: keys.append(String(c))
     }
@@ -110,15 +111,15 @@ func child() -> Never {
     func listed() -> Int { (ns.readText("/svc/windows/list") ?? "").split(separator: "\n").count }
     check(within(30) { text().hasSuffix("% ") }, "rc prompts in rio's window")
     let windows = listed()
-    type("vt vt-test child\n")
-    check(within(10) { text().hasSuffix("% vt vt-test child\n") }, "vt is run")
+    type("vt /boot/bin/vt-test child\n")
+    check(within(10) { text().hasSuffix("% vt /boot/bin/vt-test child\n") }, "vt is run")
     // The child says in the window's label that it is in its alternate screen, reading keys.
     func labelIs(_ state: String) -> Bool {
       Array((ns.readText(w1 + "/label") ?? "").utf8.filter { $0 != 0x0A }) == Array(("vt-test " + state).utf8)
     }
     check(within(30) { labelIs("alternate") }, "the child is in its alternate screen")
     check(listed() == windows, "vt opens no window of its own")
-    check(text().hasSuffix("% vt vt-test child\n"), "the window's text is untouched while vt has it")
+    check(text().hasSuffix("% vt /boot/bin/vt-test child\n"), "the window's text is untouched while vt has it")
     // The window resized while vt has it: the view takes the new size.
     check(ns.writeText(w1 + "/wctl", "resize -dx 400 -dy 260"), "the window is resized")
     print("qemu: sendkey r")

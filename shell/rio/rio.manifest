@@ -14,6 +14,7 @@ use env
 use factotum optional
 grant factotum proto=noise-ik
 mount /bin bootfs/commands
+mount /boot/bin bootfs/bin
 mount /lib bootfs/lib
 mount /lib/fonts bootfs/lib/fonts
 mount /lib/man bootfs/lib/man
