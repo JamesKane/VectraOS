@@ -159,6 +159,16 @@ func wctl(_ ns: Namespace, _ w: Int) -> [Substring] {
     type("cat /dev/snarf\n")
     check(within(10) { text().hasSuffix("% cat /dev/snarf\nsnarfed\n% ") }, "rc writes /dev/snarf and reads it back")
 
+    // Its /bin holds the commands a person types (programs with a page in
+    // the manual's section 1), not the system's drivers, services and tests.
+    type("ls /bin\n")
+    check(within(10) { text().hasSuffix("\n% ") && text().contains("\nsleep\n") }, "rc's /bin lists its commands")
+    let bin = text()
+    checkText(bin.contains("\nrc\n") && bin.contains("\nls\n") && bin.contains("\nplumb\n"), "rc's /bin has rc, ls and plumb")
+    for hidden in ["virtio-blk", "virtio-gpu", "xhci", "devmgr", "sys-test", "trace-test", "warmboot-test"] {
+      checkText(!bin.contains("\n" + hidden + "\n"), "rc's /bin has no \(hidden)")
+    }
+
     check(ns.writeText(w1 + "/label", "rio test"), "label is written")
     check(within(5) { (ns.readText("/svc/windows/list") ?? "").split(separator: "\n").contains { $0.hasSuffix(" rio test") } },
           "and is the window's title")

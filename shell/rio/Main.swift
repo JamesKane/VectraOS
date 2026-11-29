@@ -188,7 +188,7 @@ final class Streams: @unchecked Sendable {
     nextID += 1
     let streams = Streams()
     let tree = tree
-    let files = WindowFiles(id: id, label: command.isEmpty ? "rc" : command, wdir: directory, screen: screen,
+    let files = WindowFiles(id: id, label: command.isEmpty ? "Terminal" : command, wdir: directory, screen: screen,
                             cascade: cascade,
                             ready: { file in
                               let node: TreeNode? = switch file {

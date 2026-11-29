@@ -27,6 +27,18 @@ import Sys
       let dispatcher = try IPCDispatcher()
       let tree = NodeTree(dispatcher: dispatcher)
       let files = try ProgramEntry.bootfs(bootfs)
+      // commands/ (below): the programs of bin/ that the manual's section 1
+      // has a page for, which are what a person types; the rest of bin/
+      // (services, drivers, tests) are the system's to run.
+      /// `bin/NAME`'s NAME, if the image has `lib/man/1/NAME`. (Bytes:
+      /// tier 0's String has no prefix test.)
+      func command(_ name: String) -> String? {
+        let b = Array(name.utf8)
+        guard b.count > 4, b[0] == 0x62, b[1] == 0x69, b[2] == 0x6E, b[3] == 0x2F else { return nil }
+        let base = String(decoding: b[4...], as: UTF8.self)
+        let page = "lib/man/1/" + base
+        return files.contains { $0.name == page } ? base : nil
+      }
       for f in files {
         // Its pages (each file starts on a page, padded to one), read only:
         // NO_WRITE keeps EXECUTE, which the image has.
@@ -40,6 +52,13 @@ import Sys
         // is (/proc/trace's procs, D102).
         try? file.setName(f.name)
         tree.memory(f.name, file, size: UInt64(f.length), executable: true)
+        if let base = command(f.name) {
+          // The same pages again, under commands/.
+          let again = try VMO.child(bootfs, options: VMO.ChildOptions.slice | VMO.ChildOptions.noWrite,
+                                    offset: UInt64(f.offset), size: (f.length + 4095) & ~4095)
+          try? again.setName(f.name)
+          tree.memory("commands/" + base, again, size: UInt64(f.length), executable: true)
+        }
       }
       let count = files.count
       tree.text("status", read: { "serving \(count) files\n" })

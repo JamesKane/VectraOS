@@ -36,3 +36,32 @@ private func glyphTops(_ a: Area) -> [Float] {
   }
   #expect(steps[0] != 0, "a notch of 3 pixels moves a line")
 }
+
+/// rio's window: the `terminal` part, many lines, the caret on the last.
+@Test func aTerminalsFirstLineIsWholeAndItsBarIsAtTheEnd() throws {
+  var a = try Area((0..<120).map { "line \($0)" }.joined(separator: "\n"), height: 250, class: "terminal")
+  let style = a.u.theme.style("terminal")
+  a.keys(KeyPress(.end, control: true))
+  a.frame(FrameInput())
+  a.frame(FrameInput())
+  // The first line's top is at the content's top (under the padding): no
+  // line's glyphs start above it.
+  let tops = glyphTops(a)
+  #expect(!tops.isEmpty && tops[0] >= style.padding.top - 1.5)
+  // The bar: beside the text, its thumb at the end of its track, for the
+  // caret on the last line.
+  let track = try #require(a.u.access.first { $0.label == "vertical scrollbar" })
+  let thumb = try #require(a.u.access.first { $0.label == "vertical scroll thumb" })
+  #expect(thumb.y + thumb.height > track.y + track.height - Theme.cqw(1) - 1)
+  #expect(track.x + track.width <= a.u.width + 0.5)
+  // The last line is in view: its glyphs are within the box.
+  let bottoms = a.u.painter.list.quads.filter { $0.isGlyph }.map { $0.y + $0.height }
+  #expect((bottoms.max() ?? 0) <= a.u.height - style.padding.bottom + 1.5)
+  // Home: the thumb at the start, the first line at the top.
+  a.keys(KeyPress(.home, control: true))
+  a.frame(FrameInput())
+  a.frame(FrameInput())
+  let first = try #require(a.u.access.first { $0.label == "vertical scroll thumb" })
+  #expect(first.y < thumb.y)
+  #expect(glyphTops(a)[0] >= style.padding.top - 1.5)
+}

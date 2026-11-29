@@ -99,5 +99,5 @@ A request a process had sent when its mounted service ended is sent once more, t
 A pushed program runs only as a service, and only from that service's next start: rc's `/bin` stays bootfs's, and a service started before fs answered at a boot runs bootfs's build until it restarts.
 To keep a pushed program, install it as an app.
 `Program:Executable` isn't tied to the file's bytes: a file written after it was marked runs, and a manifest that `mount`s `fs/volume` or `use`s a service gives the app that service's tree.
-An installed app is only started by the launcher: rc's `/bin` doesn't hold it.
+An installed app is only started by the launcher: rc's `/bin` doesn't hold it, nor any service, driver or test of bootfs's (bootfs(6) tells which programs a window's `/bin` has).
 Installed apps are never updated by themselves, and `install` of one that runs is refused.

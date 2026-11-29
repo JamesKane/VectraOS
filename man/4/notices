@@ -25,6 +25,7 @@ At most three show at once.
 A slip of `info` or `done` goes after 6 seconds; one of `warn` or `fail` stays until it is clicked, and a click dismisses any slip.
 Past three, the oldest slip that would go anyway goes now; if all three stay, the new one waits for room, and its 6 seconds start when it shows.
 More than 10 notices from one app in 10 seconds are kept in the history but not shown.
+The panel is as tall as its slips, each its frame and padding around its lines, so no slip's text is cut at the window's edge.
 The slips' panel is open only while there are slips, and their end is the only deadline `notices` waits for, so it never wakes on an empty desk.
 The history is the last 100 notices, kept in memory.
 

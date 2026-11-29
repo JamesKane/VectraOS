@@ -16,6 +16,8 @@ rio
 `rio` shows text windows in Radharc (radharc(4)), each running rc(1), as Plan 9's rio does.
 Radharc stays the window manager: it draws the windows' decorations and moves, sizes, raises and hides them.
 `rio` opens one window at the start, running an interactive `rc` in the directory `$PWD` names, or `/`.
+Its title is Terminal, and its `/bin` is bootfs's `commands` (bootfs(6)): the programs a person types, not the system's services, drivers and tests.
+What a window shows is whole lines, never one cut by the window's top, and a bar beside the text shows where it is in what has been written.
 More are opened through wctl's `new` (rio(4)).
 It keeps running when the last window has closed.
 
