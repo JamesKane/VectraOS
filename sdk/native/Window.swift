@@ -231,7 +231,7 @@ final class NativeWindow {
     case .keyDown, .keyUp:
       let key = Key(usage: KeyUsage(rawValue: e.code), modifiers: m, character: e.character,
                     isRepeat: e.flags & InputEvent.isRepeat != 0,
-                    time: e.time > 0 ? Deadline(ns: UInt64(e.time)) : nil)
+                    time: e.time > 0 ? Deadline(ns: UInt64(e.time)) : nil, typed: UInt32(clamping: e.ax))
       loop.append(e.kind == .keyDown ? .keyDown(key) : .keyUp(key), window: id)
     case .pointerAbsolute, .pointerMotion:
       pointer = (Double(e.x), Double(e.y))

@@ -6,10 +6,13 @@
 # An encrypted volume's passphrase is asked for on the console, read from
 # kbdfs's cons (D153), where an image has kbdfs, and its swarm slots'
 # members are asked through /net, where it has net.
+# At the launcher's stop (a restart, a power-off) it commits the volume
+# first (fs(4)'s `sync`), before devmgr ends the disk's driver.
 service fs
 program fs
 arg --format data /dev/sdF0/taisce
 export
+shutdown ctl sync
 mount /dev devmgr/dev
 mount /mnt/kbdfs kbdfs optional
 mount /net net/net optional

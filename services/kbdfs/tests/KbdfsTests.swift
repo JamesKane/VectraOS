@@ -111,3 +111,52 @@ let shiftRune = String(Character(Unicode.Scalar(KeyRune.shift)!))
   k.kbdin(Array("kx\0".utf8))
   #expect(messages(k.takeKbd(64) ?? []) == ["kx"])
 }
+
+/// What the keys at `usages` type on `k` (raw), shifted or with AltGr held.
+func typedBy(_ k: Keyboard, _ usages: [UInt8], shift: Bool = false, altgr: Bool = false) -> String {
+  var out: [UInt8] = []
+  for u in usages {
+    if shift { k.kbin([0xE1, 1]) }
+    if altgr { k.kbin([0xE6, 1]) }
+    k.kbin([u, 1, u, 0])
+    if altgr { k.kbin([0xE6, 0]) }
+    if shift { k.kbin([0xE1, 0]) }
+    out += k.takeCons(64) ?? []
+  }
+  return String(decoding: out, as: UTF8.self)
+}
+
+@Test func aLayoutChangesWhatTheSameKeysType() {
+  let k = Keyboard()
+  _ = k.control("rawon")
+  // US: Y then Z; shifted 2 and shifted quote.
+  #expect(typedBy(k, [0x1C, 0x1D]) == "yz")
+  #expect(typedBy(k, [0x1F, 0x34], shift: true) == "@\"")
+  #expect(k.layout == "us")
+  // German: Y and Z swap, shifted 2 is a double quote, ä is on the quote key, AltGr Q is @.
+  #expect(k.setLayout("de") && k.layout == "de")
+  #expect(typedBy(k, [0x1C, 0x1D]) == "zy")
+  #expect(typedBy(k, [0x1F], shift: true) == "\"")
+  #expect(typedBy(k, [0x34]) == "ä" && typedBy(k, [0x14], altgr: true) == "@")
+  // British: shifted 3 is the pound sign, shifted quote is @.
+  #expect(k.setLayout("uk"))
+  #expect(typedBy(k, [0x20], shift: true) == "£" && typedBy(k, [0x34], shift: true) == "@")
+  #expect(typedBy(k, [0x1C, 0x1D]) == "yz")
+  // A layout kbdfs hasn't is refused and changes nothing.
+  #expect(!k.setLayout("fr") && k.layout == "uk")
+  #expect(typedBy(k, [0x20], shift: true) == "£")
+  // A kbmap write changes a key; a layout then loads its map whole.
+  #expect(k.map.apply("none 4 'x\n") && typedBy(k, [0x04]) == "x")
+  #expect(k.setLayout("us") && typedBy(k, [0x04]) == "a")
+}
+
+@Test func everyLayoutIsCompleteAndDistinct() {
+  for name in Keymap.layouts {
+    let m = Keymap.named(name)
+    #expect(m != nil)
+    // A rune for every letter and digit, and the space, in the plain layer.
+    for u in 0x04...0x27 { #expect((m?[.none, UInt8(u)] ?? 0) != 0) }
+    #expect(m?[.none, 0x2C] == 0x20)
+  }
+  #expect(Keymap.us != Keymap.uk && Keymap.us != Keymap.de && Keymap.uk != Keymap.de)
+}

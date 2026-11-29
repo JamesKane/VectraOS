@@ -66,7 +66,9 @@ func typed(_ k: VX.Key) -> String? {
   guard !modifiers.contains(.control), !modifiers.contains(.alt), k.usage.rawValue < 256 else { return nil }
   let isLetter = k.usage.rawValue >= KeyUsage.a.rawValue && k.usage.rawValue <= KeyUsage.z.rawValue
   let shift = isLetter ? modifiers.contains(.shift) != modifiers.contains(.capsLock) : modifiers.contains(.shift)
-  let c = shift ? Keymap.us[.shift, UInt8(k.usage.rawValue)] : k.character
+  // The layout's own typed character, where Radharc gave one; else the
+  // US map shifts the key's character.
+  let c = k.typed != 0 ? k.typed : (shift ? Keymap.us[.shift, UInt8(k.usage.rawValue)] : k.character)
   guard c >= 0x20, c != 0x7F, !isKeyRune(c), let scalar = Unicode.Scalar(c) else { return nil }
   return String(Character(scalar))
 }

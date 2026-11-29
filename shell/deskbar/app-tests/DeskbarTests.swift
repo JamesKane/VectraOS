@@ -29,9 +29,11 @@ import UICore
   func open(recent item: String, kind: RecentKind) { opened.append((item, kind)) }
   var shownWorkspaces: [Int] = []
   func workspace(_ n: Int) { shownWorkspaces.append(n) }
-  var drawers = 0, locks = 0
+  var drawers = 0, locks = 0, restarts = 0, powerOffs = 0
   func drawer() { drawers += 1 }
   func lock() { locks += 1 }
+  func restart() { restarts += 1 }
+  func powerOff() { powerOffs += 1 }
 }
 
 let repository = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -178,7 +180,7 @@ let windows = [
   try await press(r, "VECTRAOS", role: .menu)
   #expect(r.ui.access.filter { $0.role == .menuItem }.map(\.label)
             == ["Find…", "Drawer", "Lock", "Recent documents →", "Recent folders →", "Recent applications →", "Terminal",
-                "Preferences →"])
+                "Preferences →", "Restart", "Shut down"])
   try await press(r, "Preferences →", role: .menuItem)
   #expect(bar.open == .preferences)
   #expect(r.ui.access.filter { $0.role == .menuItem }.map(\.label) == ["Keyboard", "Mouse"])
@@ -233,6 +235,13 @@ let windows = [
   try await press(r, "VECTRAOS", role: .menu)
   try await press(r, "Lock", role: .menuItem)
   #expect(host.locks == 1 && bar.open == nil)
+  // Restart and Shut down each ask the host once, and only their own.
+  try await press(r, "VECTRAOS", role: .menu)
+  try await press(r, "Restart", role: .menuItem)
+  #expect(host.restarts == 1 && host.powerOffs == 0 && bar.open == nil)
+  try await press(r, "VECTRAOS", role: .menu)
+  try await press(r, "Shut down", role: .menuItem)
+  #expect(host.restarts == 1 && host.powerOffs == 1 && bar.open == nil)
   try await press(r, "VECTRAOS", role: .menu)
   try await press(r, "Recent documents →", role: .menuItem)
   #expect(bar.open == .recent(.documents))

@@ -387,6 +387,16 @@ if(_tier1_built)
     COMMAND ${CMAKE_SOURCE_DIR}/services/cpu/tests/boot-persist.sh ${VX} ${CROI_QEMU} ${_persist_port_${CROI_ARCH}}
             ${CROI_ARCH} ${CMAKE_BINARY_DIR}/esp-cpu-test ${CMAKE_BINARY_DIR}/qemu-persist ${CROI_EDK2_DIR})
   set_tests_properties(boot-persist PROPERTIES TIMEOUT 300)
+  # Restart and Shut down (launcher(8)'s `machine`, which Deskbar's menu
+  # holds): the cpu image resets and powers off at once after a write, and
+  # finds the files after, its volume clean.
+  set(_power_port_amd64 27040)
+  set(_power_port_arm64 27041)
+  set(_power_port_rv64 27042)
+  add_test(NAME boot-power
+    COMMAND ${CMAKE_SOURCE_DIR}/services/cpu/tests/boot-power.sh ${VX} ${CROI_QEMU} ${_power_port_${CROI_ARCH}}
+            ${CROI_ARCH} ${CMAKE_BINARY_DIR}/esp-cpu-test ${CMAKE_BINARY_DIR}/qemu-power ${CROI_EDK2_DIR})
+  set_tests_properties(boot-power PROPERTIES TIMEOUT 300)
   # An encrypted volume unlocked at the console's prompt (D153): the cpu
   # image on a disk vx disk --encrypt makes, its keys typed through the
   # monitor.

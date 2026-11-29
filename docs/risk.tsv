@@ -101,11 +101,11 @@ system/ipc/	all	IPCWireTests,IPCMacrosTests,IDLTests,IPCTests,RadharcTests	boot-
 system/ipc/macros/HotStateMacro.swift	all	IPCMacrosTests	boot-reload	man
 system/node/	all	NodeTests,IDLTests,IPTests,NdbTests,CpuTests,FsTests,SettingsTests,FDIOTests,CommandsTests,GateTests,RadharcTests	boot-node,boot-node-test-t1,boot-launch,boot-cpu,boot-desktop,boot-sdk,boot-deskbar,boot-settings,boot-venus	man
 system/fdio/	all	FDIOTests	boot-fdio-test,boot-launch,boot-cpu	man
-system/launch/	all	LaunchTests	boot-launch,boot-cpu,boot-persist,boot-desktop,boot-deskbar,boot-settings,boot-reload	man
+system/launch/	all	LaunchTests	boot-launch,boot-cpu,boot-persist,boot-desktop,boot-deskbar,boot-settings,boot-reload,boot-power	man
 system/directives/	all	DirectivesTests,LaunchTests,DevMgrTests,GuideTests,ManualTests	boot-launch	man
 system/guide/	all	GuideTests,ManualTests,GuideViewerTests	boot-launch,boot-guide	man
 system/ndb/	all	NdbFileTests,NdbTests,ThemesTests,UICoreTests,RadharcTests,KitTests	boot-launch,boot-desktop,boot-kit,boot-rio,boot-rio-kvm,boot-vt	man
-system/settings/	all	SettingsTests,TrackerTests,PreferencesAppTests	boot-launch,boot-tracker,boot-deskbar,boot-settings,boot-workspaces	man
+system/settings/	all	SettingsTests,TrackerTests,PreferencesAppTests	boot-launch,boot-desktop,boot-tracker,boot-deskbar,boot-settings,boot-workspaces	man
 codecs/	all	CodecsTests,TrackerTests	boot-tracker	man
 ui/theme/	all	ThemesTests,UICoreTests,RadharcTests,KitTests,RioTests,TerminalAppTests,TrackerAppTests,DeskbarAppTests,PreferencesAppTests,InspectorAppTests,NoticesTests	boot-launch,boot-desktop,desktop-pixels,boot-kit,boot-rio,boot-rio-kvm,boot-vt,boot-sdk,boot-tracker,boot-deskbar,boot-settings,boot-notices	man
 ui/core/	all	UICoreTests,KitTests,RioTests,TerminalAppTests,TrackerAppTests,RadharcTests,DeskbarAppTests,PreferencesAppTests,InspectorAppTests,NoticesTests	boot-launch,boot-kit,boot-rio,boot-rio-kvm,boot-vt,boot-desktop,desktop-pixels,boot-sdk,boot-tracker,boot-deskbar,boot-settings,boot-notices	man
@@ -163,7 +163,7 @@ shell/drive/	all	DriveTests	boot-launch	man
 services/kbdfs/	all	KbdfsTests,RadharcTests	boot-launch,boot-desktop,boot-sdk,boot-kit,boot-rio,boot-rio-kvm,boot-vt	man
 services/mouse/	all	MouseTests	boot-launch,boot-desktop,boot-sdk	man
 services/radharc/	all	RadharcTests,MasterStackTests,ChordMapTests,NoticesTests	boot-desktop,desktop-pixels,boot-sdk,boot-kit,boot-rio,boot-rio-kvm,boot-vt,boot-tracker,boot-deskbar,boot-settings,boot-workspaces,boot-notices,boot-lock,boot-display,display-pixels,boot-venus	man
-sdk/	all	-	boot-sdk,boot-venus,boot-kit,boot-rio,boot-rio-kvm,boot-vt,boot-tracker,boot-deskbar,boot-settings,boot-notices,boot-reload	man
+sdk/	all	-	boot-sdk,boot-desktop,boot-venus,boot-kit,boot-rio,boot-rio-kvm,boot-vt,boot-tracker,boot-deskbar,boot-settings,boot-notices,boot-reload	man
 sdk/hot/	all	-	boot-reload	man
 sdk/examples/minimal/hot/	all	-	boot-reload	man
 sdk/tests/hot/	all	-	boot-reload	-
@@ -181,7 +181,7 @@ services/net/	all	NetTests,IPTests,NdbTests	boot-launch,boot-cpu	man
 services/9gate/	all	GateTests,CpuTests	boot-smoke,boot-launch,boot-cpu	man
 services/factotum/	all	FactotumTests,GateTests,CpuTests	boot-launch,boot-cpu,boot-desktop,boot-lock,boot-swarm-unlock	man
 services/factotum/tests/	-	FactotumTests	-	-
-services/fs/	all	FsTests,SettingsTests,TrackerTests,TrackerAppTests,BlockTests,FDIOTests,CommandsTests	boot-launch,boot-cpu,boot-persist,boot-tracker,boot-deskbar,boot-unlock,boot-swarm-unlock	man
+services/fs/	all	FsTests,SettingsTests,TrackerTests,TrackerAppTests,BlockTests,FDIOTests,CommandsTests	boot-launch,boot-cpu,boot-persist,boot-tracker,boot-deskbar,boot-unlock,boot-swarm-unlock,boot-power	man
 services/fs/tests/	-	FsTests	-	-
 services/fs/crash-test/	arm64	CrashPlanTests	-	man
 services/ramdisk/	all	BlockTests	boot-launch,boot-cpu	man
@@ -191,8 +191,8 @@ services/fatfs/	all	Fat32Tests,FatFsTests	boot-fat,fat-disk-make,fat-disk-check	
 services/fatfs/tests/host/	-	FatFsTests	-	-
 services/fatfs/tests/	all	-	boot-fat,fat-disk-make,fat-disk-check	-
 tools/vx/FatCommand.swift	all	Fat32Tests	boot-fat,fat-disk-make,fat-disk-check	man
-services/cpu/	all	CpuTests	boot-cpu,boot-launch,boot-persist,boot-reload	man
-services/cpu/tests/	all	CpuTests	boot-cpu,boot-persist,boot-unlock,boot-swarm-unlock	-
+services/cpu/	all	CpuTests	boot-cpu,boot-launch,boot-persist,boot-reload,boot-power	man
+services/cpu/tests/	all	CpuTests	boot-cpu,boot-persist,boot-unlock,boot-swarm-unlock,boot-power	-
 services/9gate/oracles/	-	GateTests	-	-
 services/9gate/tests/	-	GateTests	-	-
 services/swarm/	all	GateTests	boot-cpu,boot-launch,boot-swarm-unlock	man

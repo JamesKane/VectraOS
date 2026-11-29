@@ -1,7 +1,7 @@
 page launcher 8
 summary start and supervise the system's services
-src system/launch/launcher/Main.swift system/launch/launcher/Volume.swift system/launch/lib/Launcher.swift system/launch/lib/Manifest.swift
-keys services manifest restart svc supervise app start install volume arguments executable
+src system/launch/launcher/Main.swift system/launch/launcher/Volume.swift system/launch/lib/Launcher.swift system/launch/lib/Machine.swift system/launch/lib/Manifest.swift
+keys services manifest restart svc supervise app start install volume arguments executable machine reboot poweroff shutdown power
 
 # SYNOPSIS
 
@@ -49,6 +49,12 @@ Given `launcher.until=<service>` on the kernel's command line, the launcher runs
 It then stops: first each running service's `shutdown` line is written (manifest(6)), the last started first, each waited for 5 s at most, so devmgr(8) quiesces the devices while every service still runs; then every service ends.
 Without it, it supervises the services for good.
 
+A manifest with `machine` (manifest(6)) holds the right to restart the machine and power it off: its `/svc/machine/ctl` takes `reboot` and `poweroff`, and nothing else the launcher serves does.
+The launcher tells the services as it does at its stop: each running service's `shutdown` line is written, the last started first and each waited for 5 s at most, so fs(4) commits its volume and then devmgr(8) quiesces the devices while every service still runs; then it writes the command to devmgr's `dev/reboot`, which resets the machine or powers it off (reboot(8)).
+No service is ended first, and a request after the first does nothing.
+The write to `ctl` returns at once; one that devmgr refuses (`poweroff` where there is no S5) is logged, and a later request is tried again.
+Deskbar's menu holds it for Restart and Shut down, and so does cpu(8)'s server, whose sessions can `echo reboot >/svc/machine/ctl`.
+
 # FILES
 
 : `/svc/launcher/status`
@@ -63,6 +69,8 @@ Without it, it supervises the services for good.
   Takes a command a line: `kill <service>` ends the service's process as a crash would, and its restart policy then applies; `restart <service>` starts it again whatever its policy, ending it first if it runs, and isn't counted against it; `start <service> [<argument> ...]` starts an app that isn't running, giving it the words after its name as arguments, after its manifest's `arg` lines (the words are split at spaces and tabs, with no quoting), and does nothing to one that is; `install <app>` and `remove <app>` as above.
   A line that can't be done fails the write (rc's `write error`): a name that isn't one, an app that isn't there, one refused (not allowed to run, asking for more than an app may, or running), a manifest that is wrong.
   The reason is in the launcher's log as `launcher:` <service> `didn't start:` for a start; an install's reason is only the error.
+: `/svc/machine/ctl`
+  Only for a service whose manifest says `machine`. Takes `reboot` or `poweroff` a line, and refuses anything else as invalid, and either where no devmgr runs as not found.
 : `etc/manifests/*.manifest`
   In bootfs, the services to run.
 : `etc/launcher/push`
@@ -81,6 +89,8 @@ manifest(6), restart(8), cpu(8), intro(4), intro(8)
 There is no scripting.
 Arguments are words: one with a space in it can't be given.
 Tracker's add-ons, which would pass the selected paths, aren't there yet.
+A restart or power-off tells only the services whose manifests have a `shutdown` line (devmgr and fs), not the apps: what an app holds unsaved is lost, as at a power cut, and a request can't be taken back once the services are told.
+A service that is slow to answer its `shutdown` line delays the machine by up to 5 s.
 A request a process had sent when its mounted service ended is sent once more, to the new instance, so a write may be done twice.
 A pushed program runs only as a service, and only from that service's next start: rc's `/bin` stays bootfs's, and a service started before fs answered at a boot runs bootfs's build until it restarts.
 To keep a pushed program, install it as an app.

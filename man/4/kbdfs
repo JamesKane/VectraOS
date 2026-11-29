@@ -1,7 +1,7 @@
 page kbdfs 4
 summary the keyboard and the console, /dev/kbd and /dev/cons
 src services/kbdfs/Main.swift services/kbdfs/lib/Keyboard.swift services/kbdfs/lib/Keymap.swift
-keys keyboard keys cons kbd consctl kbmap kbin kbdin input raw cooked
+keys keyboard keys cons kbd consctl kbmap kbin kbdin input raw cooked layout layouts uk de german british qwertz
 
 # DESCRIPTION
 
@@ -15,7 +15,7 @@ A read of `kbd` or `cons` waits until there is something to return.
 
 A key is a HID usage of the keyboard page.
 Its rune comes from the keymap's layer for the modifiers held: `altgrmod4` for AltGr with the Mod4 key, `mod4`, `shiftaltgr`, `shift`, `altgr`, `ctl`, or else `none`; the first three apply only to keys that have a rune in that layer.
-The keymap is a US keyboard.
+The keymap starts as a US keyboard, and `layout` (below) changes it to another layout.
 As in 9front's, Enter is a newline, Backspace is `^H`, Delete is the key Kdel, and CapsLock is Ctl.
 The keypad moves the cursor (Home, End, the arrows and the others) until NumLock is pressed, then types digits.
 The keys that are not characters, such as the arrows and the function keys, are runes of Unicode's private use area, as in Plan 9's keyboard.h.
@@ -68,6 +68,14 @@ The layer may be a name or a number; the usage is a number below 256; the rune i
 Blank lines and lines starting `#` are skipped.
 The first line that is not understood stops the write with an error, the lines before it kept.
 
+## layout
+
+A read of `layout` returns the name of the layout the keymap started as or was last set to, and a newline: `us` at first.
+A write of a name loads that layout's keymap whole, in place of the one in use, whatever `kbmap` had changed; a name kbdfs doesn't have is refused as invalid, and changes nothing.
+The keys held and the modifiers are as they were.
+`layouts` reads as the names kbdfs has, a line each: `us`, `uk` (a British ISO keyboard: `"` on 2, the pound sign on 3, `@` on the quote key, `#` and `~` on the key before Enter, the euro sign on AltGr 4) and `de` (a German QWERTZ keyboard: Y and Z swapped, the digits' symbols moved, the umlauts and ß on their keys, `@`, the brackets, braces, backslash, tilde, bar and the euro sign on AltGr), neither with dead keys.
+Radharc (radharc(4)) writes `layout` as `Keyboard:Layout` changes (settings(2)), and then reads `kbmap`.
+
 ## kbin and kbdin
 
 `kbin` is for keyboard drivers.
@@ -88,6 +96,8 @@ A write is messages ending in NUL: `r<rune>` presses and `R<rune>` releases the 
   `rawon` and `rawoff`.
 : `/dev/kbmap`
   The keymap, read and written as text.
+: `/dev/layout`, `/dev/layouts`
+  The layout in use, written to change it, and the layouts there are.
 : `/dev/kbin`
   Usages from keyboard drivers.
 : `/dev/kbdin`
@@ -103,7 +113,8 @@ A write that kbdfs cannot make sense of fails as invalid: to `consctl` one that 
 
 # BUGS
 
-The Alt key does not compose characters, and a held key does not repeat.
+The Alt key does not compose characters, and a held key does not repeat on `cons` or `kbd`: Radharc repeats the keys it gives its windows (radharc(4)), and nothing repeats for a program reading `cons`.
+There are three layouts, with no dead keys.
 Control-Alt-Delete does not reboot.
 A write of `kbmap` does not clear the map first.
 The modifiers held are kept for all keyboards together, not for each.

@@ -7,6 +7,7 @@
 //   cons      what was typed, cooked into lines or raw; writes go to the console
 //   consctl   `rawon`, `rawoff` (raw lasts while it is open)
 //   kbmap     the keymap by usage, `layer usage rune` lines
+//   layout    the layout's name; a write of one of `layouts` loads its keymap
 //   kbin      usages pushed by drivers: a usage, then 1 pressed or 0 released
 //   kbdin     `k`, `K`, `c`, `r` and `R` messages typed for someone else
 // Everything runs on its dispatcher's thread, the Keyboard's state with it.
@@ -95,6 +96,13 @@ final class Screen: @unchecked Sendable {
               write: { (text: String) throws(NodeError) in
                 guard lock.withLock({ keyboard.map.apply(text) }) else { throw .invalid }
               })
+    // The layout: its name, and a write of one's name loads that layout's map.
+    tree.text("layout", read: { lock.withLock { keyboard.layout + "\n" } },
+              write: { (text: String) throws(NodeError) in
+                let name = String(decoding: text.utf8.filter { $0 != 0x0A && $0 != 0x20 }, as: UTF8.self)
+                guard lock.withLock({ keyboard.setLayout(name) }) else { throw .invalid }
+              })
+    tree.text("layouts", read: { Keymap.layouts.map { $0 + "\n" }.joined() })
     tree.stream("kbin", NodeStream(
       take: { _ in [] },
       write: { (data: [UInt8]) throws(NodeError) -> UInt32 in

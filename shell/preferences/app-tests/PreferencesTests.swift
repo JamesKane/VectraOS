@@ -68,22 +68,22 @@ func fonts() throws -> Fonts {
 @MainActor @Test func keyboardsNumbersMoveInStepsAndAreWrittenAtOnce() throws {
   let store = Store()
   let app = PreferenceApp(area: "Keyboard", store: store)
-  #expect(app.title == "Keyboard" && app.settings.map { $0.name } == ["Keyboard:RepeatDelay", "Keyboard:RepeatRate"])
-  #expect(app.values == [.int(500), .int(30)])
+  #expect(app.title == "Keyboard" && app.settings.map { $0.name } == ["Keyboard:RepeatDelay", "Keyboard:RepeatRate", "Keyboard:Layout"])
+  #expect(app.values == [.int(500), .int(30), .string("us")])
   let r = try runner(app)
   r.frame(FrameInput())
   try press(r, "+")  // the delay: 50 ms a step
   try press(r, "−", 1)  // the rate: 1 a step
-  #expect(app.values == [.int(550), .int(29)] && store.values["Keyboard:RepeatDelay"] == .int(550))
+  #expect(app.values == [.int(550), .int(29), .string("us")] && store.values["Keyboard:RepeatDelay"] == .int(550))
   // Revert: as it opened; Defaults: the defaults.
   store.values["Keyboard:RepeatDelay"] = .int(800)
   app.reload()
   #expect(app.values[0] == .int(800))
   try press(r, "Revert")
-  #expect(app.values == [.int(500), .int(30)] && store.values["Keyboard:RepeatRate"] == .int(30))
+  #expect(app.values == [.int(500), .int(30), .string("us")] && store.values["Keyboard:RepeatRate"] == .int(30))
   try press(r, "+")
   try press(r, "Defaults")
-  #expect(app.values == [.int(500), .int(30)])
+  #expect(app.values == [.int(500), .int(30), .string("us")])
   // Never past the range.
   for _ in 0..<40 { app.set(0, .int(app.values[0].int! + 50)) }
   #expect(app.values[0] == .int(2000))

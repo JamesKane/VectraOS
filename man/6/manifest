@@ -56,7 +56,7 @@ Anything wrong stops the launch with the file and the line; nothing is skipped.
   `notegroup <service>`: the service's job is made under that service's, which starts first, so a note posted to that service's note group (proc(4)'s `notepg`) reaches it and what it starts too.
   The console's shell is in kbdfs(4)'s, whose Delete interrupts it.
 : `shutdown`
-  `shutdown <file> <text>`: when the launcher stops (launcher(8)), before it ends any service, it writes <text> and a newline to <file> in this service's tree, and waits for the write, 5 s at most. Services with it are asked the last started first. It needs `export`. devmgr(8)'s is `shutdown dev/reboot quiesce`, which stops the devices before the machine resets (reboot(8)).
+  `shutdown <file> <text>`: when the launcher stops (launcher(8)), before it ends any service, or the machine is restarted or powered off through `machine`, it writes <text> and a newline to <file> in this service's tree, and waits for the write, 5 s at most. Services with it are asked the last started first. It needs `export`. devmgr(8)'s is `shutdown dev/reboot quiesce`, which stops the devices before the machine resets (reboot(8)), and fs(4)'s is `shutdown ctl sync`, which commits the volume first.
 : `resource`
   One kind of hardware: `mmio`, `irq`, `ioport`, `smc` or `system`, a range of the launcher's own root resource of that kind.
 : `programs`
@@ -80,6 +80,8 @@ Anything wrong stops the launch with the file and the line; nothing is skipped.
   The boot image itself, read only, for the service that serves it.
 : `launcher`
   The launcher's own tree at `/svc/launcher`: `status`; `memory`, a line for each service, `<name> processes <n> private <p> shared <s> scaled <x>` in bytes over its processes and those it started, then the launcher's own; `apps`; and `ctl`, which takes `kill`, `restart`, `start`, `install` and `remove` (launcher(8)).
+: `machine`
+  The machine's own tree at `/svc/machine`, whose `ctl` takes `reboot` and `poweroff` (launcher(8)): the right to restart the machine and to power it off, which `launcher` doesn't carry.
 : `app`
   `app <name>`: the service is an app, listed in the launcher's `apps` by that name (several words are one name), started only when `start` asks for it, never at boot. No service may `use` an app. `arg` lines come before the arguments `start` gives.
 : `preferences`

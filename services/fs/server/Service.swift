@@ -60,6 +60,9 @@ public final class FsService: @unchecked Sendable {
   /// (Control.swift).
   var requests: [ControlRequest] = []
   let requestBell: Handle
+  /// Rung each time a `sync` has been run (Control.swift).
+  let syncDone: Handle
+  static let syncPatience: Int64 = 4_000_000_000
   /// An encrypted volume's key, which a new slot wraps; nil for a plain one.
   let volumeKey: VolumeKey?
   static let residentEvery: Int64 = 1_000_000_000
@@ -108,6 +111,7 @@ public final class FsService: @unchecked Sendable {
     committer = try Committer(bell: try bell.duplicate(), delay: Self.commitDelay)
     let asked = try Counter.create()
     requestBell = try asked.duplicate()
+    syncDone = try Counter.create()
     // A strong capture (no weak references in tier 0): the service lasts
     // as long as its process.
     try dispatcher.watch(bell, signals: Signals.positive) { [self] _ in

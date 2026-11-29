@@ -10,7 +10,7 @@
 // interrupts (lineproc). Reads take queued messages as reqproc gives
 // them: kbd's whole and NUL-terminated, as many as fit; cons's bytes, up
 // to an end of input. Not yet: Alt's compose sequences (runeproc), the
-// `c` repeat (USB keyboards repeat in software) and Ctl-Alt-Del's reboot
+// `c` repeat (Radharc repeats the keys it gives its windows) and Ctl-Alt-Del's reboot
 // (/dev/reboot, V3).
 
 import TDUnicode
@@ -22,6 +22,9 @@ public final class Keyboard: @unchecked Sendable {
   }
 
   public var map = Keymap.us
+  /// The layout `map` started as, or was last set to (`layout`); a write of
+  /// `kbmap` changes the map but not this name.
+  public private(set) var layout = Keymap.layouts[0]
   var mods = Modifiers()
   /// The keys held, unshifted, in the order pressed.
   var held: [UInt32] = []
@@ -48,6 +51,15 @@ public final class Keyboard: @unchecked Sendable {
   public init(echo: @escaping ([UInt8]) -> Void = { _ in }, interrupt: @escaping () -> Void = {}) {
     self.echo = echo
     self.interrupt = interrupt
+  }
+
+  /// `layout`'s writes: the map becomes a layout's whole, the keys held and
+  /// the modifiers as they were. False for a name kbdfs has not.
+  public func setLayout(_ name: String) -> Bool {
+    guard let m = Keymap.named(name) else { return false }
+    map = m
+    layout = name
+    return true
   }
 
   // MARK: Keys
