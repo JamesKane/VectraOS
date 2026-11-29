@@ -48,7 +48,7 @@ public enum Commands {
   }
 
   public static let names = ["ls", "cat", "mkdir", "rm", "mv", "cp", "touch", "man", "lookman", "sig", "ps", "kill",
-                              "sleep"]
+                              "sleep", "plumb"]
 
   /// Runs command `name` with `args` from directory `pwd`: its exit string.
   public static func run(_ name: String, _ args: [String], pwd: String, in ns: Namespace, _ io: IO) -> String {
@@ -67,6 +67,7 @@ public enum Commands {
     case "ps": return c.ps(args)
     case "kill": return c.kill(args)
     case "sleep": return c.sleep(args)
+    case "plumb": return c.plumb(args)
     default:
       io.err(name + ": not a command")
       return "not a command"
@@ -795,6 +796,32 @@ struct Command {
       try? ns.wstat(at(f), change)
     }
     return failed > 0 ? "touch" : ""
+  }
+
+  /// plumb(1): sends the words as one message to the plumber's `send`
+  /// (plumb(6)): its type `text` and its directory this one, unless said.
+  /// The plumber's ports are for reading, so a program opens a folder or a
+  /// file by plumbing its name, not by writing to a port.
+  func plumb(_ args: [String]) -> String {
+    let a = Flags(args, valued: "dtaw")
+    if a.unknown("dtaw") != nil || a.rest.isEmpty { return usage(Usage.plumb) }
+    func flag(_ c: Character, _ fallback: String) -> String? {
+      guard let v = a.value(c) else { return fallback }
+      return v
+    }
+    guard let port = flag("d", ""), let type = flag("t", "text"), let attributes = flag("a", ""),
+      let directory = flag("w", pwd)
+    else { return usage(Usage.plumb) }
+    let data = Array(a.rest.joined(separator: " ").utf8)
+    let message = Array("plumb\n\(port)\n\(directory)\n\(type)\n\(attributes)\n\(data.count)\n".utf8) + data
+    do {
+      var send = try ns.open("/mnt/plumb/send")
+      try send.write(offset: 0, message)
+    } catch {
+      complain("plumb: nothing takes \(a.rest.joined(separator: " ")); no program is listening for it")
+      return "plumb"
+    }
+    return ""
   }
 
   /// sleep(1): waits `time` seconds, a decimal fraction allowed; as

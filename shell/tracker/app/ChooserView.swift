@@ -174,7 +174,7 @@ import UICore
     let c = Theme.cqw
     VStack(width: .percent(1), height: .percent(1)) {
       HStack(class: "query", width: .percent(1)) {
-        Text("Taisce · \(path.isEmpty ? "/" : "/" + path)", class: "query.label")
+        Text(path.isEmpty ? "/" : "/" + path, class: "query.label")
         Spacer()
         if !path.isEmpty {
           Button(action: "chooser.parent")

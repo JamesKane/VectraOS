@@ -119,6 +119,13 @@ final class Machine: RcSystem {
     return true
   }
 
+  /// A clock that moves 1.234 seconds each time it is read (`time`'s).
+  var ticks: UInt64 = 0
+  var nanoseconds: UInt64 {
+    ticks += 1_234_000_000
+    return ticks
+  }
+
   /// Notes sent to rc (by `notify NAME`), not yet taken.
   var notes: [String] = []
   func takeNotes() -> [String] {

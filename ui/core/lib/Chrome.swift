@@ -693,7 +693,21 @@ public enum Chrome {
     let size = Theme.cqw(3.8), column = Theme.cqw(7)
     p.icon(icon.name, x + (column - size) / 2, y, size: size, color: icon.color, emblem: icon.emblem,
            selected: selected)
+    // A label that reads on any desk: a shadow under its text, and, when
+    // its icon is selected, a chip of the selection's colours behind it
+    // (the storyboard's `.desk .lbl`).
     let lw = p.measure(label, s)
-    p.text(label, x + (column - lw) / 2, y + size + Theme.cqw(0.3), s)
+    let lx = x + (column - lw) / 2, ly = y + size + Theme.cqw(0.3)
+    if selected {
+      let chip = p.theme.style("desktop.icon.selected")
+      let pad = Theme.cqw(0.3)
+      p.shape(lx - pad, ly - 1, lw + 2 * pad, p.lineHeight(s) + 2, chip)
+      p.text(label, lx, ly, s, color: chip.ink)
+    } else {
+      // (Pale text, which is for a dark desk: dark text on a light
+      // window has no need of one.)
+      if Contrast.luminance(s.ink) > 0.5 { p.text(label, lx + 1, ly + 1, s, color: 0xB000_0000) }
+      p.text(label, lx, ly, s)
+    }
   }
 }

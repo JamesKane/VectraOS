@@ -11,15 +11,25 @@ import IPC
 import Node
 import Testing
 
+/// What the stand-in plumber's `send` was written.
+final class Sent: @unchecked Sendable {
+  var messages: [String] = []
+}
+
 final class Rig: @unchecked Sendable {
   let dispatcher: IPCDispatcher
   let tree: NodeTree
+  let plumbTree: NodeTree
+  let sent = Sent()
   let ns = Namespace()
   var thread = pthread_t()
 
   init() throws {
     dispatcher = try IPCDispatcher()
     tree = NodeTree(dispatcher: dispatcher)
+    plumbTree = NodeTree(dispatcher: dispatcher)
+    let box = sent
+    plumbTree.text("send", read: { "" }, write: { message in box.messages.append(message) })
     tree.text("status", read: { "running\n" })
     tree.file("data/hello", Array("hello\n".utf8))
     tree.directory("box", allowsCreate: true)
@@ -31,6 +41,9 @@ final class Rig: @unchecked Sendable {
     let ends = try Channel.create()
     try tree.serve(ends.b)
     try ns.mount(ends.a, at: "/t", create: true)
+    let plumbEnds = try Channel.create()
+    try plumbTree.serve(plumbEnds.b)
+    try ns.mount(plumbEnds.a, at: "/mnt/plumb", create: true)
   }
 
   func run(_ name: String, _ args: String..., pwd: String = "/t") -> Commands.Result {

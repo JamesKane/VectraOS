@@ -1,0 +1,45 @@
+page plumb 1
+summary open a file, a folder or a page by sending its name to the plumber
+src shell/commands/lib/Commands.swift
+names plumb
+keys plumb open folder file send message plumber port tracker
+
+# SYNOPSIS
+
+```usage
+plumb [-d port] [-t type] [-a attributes] [-w directory] data ...
+```
+
+# DESCRIPTION
+
+`plumb` sends <data>, its words joined by blanks, as one message to the plumber's `send` (plumber(4)), and the plumber's rules choose the program that opens it: a folder's path opens in Tracker, a page of the manual, `name(N)`, in Guide, a source file in the editor.
+The message has the type `text`, comes from `plumb`, and is from the directory the command runs in, so a rule that tests a file's name looks for it there.
+
+: `-d` <port>
+  Names the port wanted, so no rule chooses.
+: `-t` <type>
+  The message's type instead of `text`; `folder` sends a folder to Tracker whatever its name.
+: `-a` <attributes>
+  The message's attributes, `name=value` pairs apart by blanks (plumber(4)).
+: `-w` <directory>
+  The directory the message is from.
+
+The plumber's ports are files for programs to read, so writing a name to `/mnt/plumb/folder` is refused: use `plumb`.
+
+# EXAMPLES
+
+Open the volume's folder in Tracker, and a page in Guide:
+
+```rc
+plumb /data
+plumb 'rc(1)'
+```
+
+# SEE ALSO
+
+plumber(4), tracker(4), guide(4), rio(1)
+
+# DIAGNOSTICS
+
+If no rule takes the message, or the program for it isn't listening, `plumb` says that nothing takes it and the exit string is `plumb`.
+Otherwise it is empty.

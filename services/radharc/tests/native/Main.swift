@@ -482,7 +482,7 @@ func floodChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClien
     // The console in a window: Radharc's first client.
     var consoleWindow = false
     for _ in 0..<200 where !consoleWindow {
-      consoleWindow = holds(ns.readText("/svc/windows/list") ?? "", " console\n")
+      consoleWindow = holds(ns.readText("/svc/windows/list") ?? "", " System log\n")
         && holds(ns.readText("/mnt/console/status") ?? "", "window ")
       if !consoleWindow { sleep(until: Clock.monotonic() + 50_000_000) }
     }

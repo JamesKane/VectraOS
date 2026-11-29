@@ -215,7 +215,7 @@ final class ConsoleWindow: @unchecked Sendable {
     let bytes = (width * height * 4 + 4095) & ~4095
     do throws(Status) {
       let opened: RadharcIPC.Opened
-      do { opened = try compositor.open(title: "console", width: UInt32(width), height: UInt32(height)) } catch {
+      do { opened = try compositor.open(title: "System log", width: UInt32(width), height: UInt32(height)) } catch {
         print("console: opening a window: \(error)")
         return nil
       }

@@ -87,6 +87,8 @@ public protocol RcSystem: AnyObject {
   func setAttribute(_ path: String, _ name: String, _ value: AttributeText?) -> Bool
   /// rc's own process's number ($pid).
   var processID: UInt64 { get }
+  /// A clock that only goes forward, in nanoseconds.
+  var nanoseconds: UInt64 { get }
   /// Runs `body` on a thread of its own, its job waiting for it: a
   /// background command that isn't one program (9front forks it). Nil if
   /// the system can't, and it runs in the foreground.
@@ -122,6 +124,9 @@ public protocol RcSystem: AnyObject {
 
 extension RcSystem {
   public var processID: UInt64 { 1 }
+  /// A clock that only goes forward, in nanoseconds (`time`'s); a system
+  /// with none reads 0 and every command takes no time.
+  public var nanoseconds: UInt64 { 0 }
   public func takeNotes() -> [String] { [] }
   /// A system with nothing a process holds alone is its forks'.
   public func fork() -> RcSystem { self }
@@ -1242,6 +1247,22 @@ public final class Rc {
     "pwd": { rc, _, fds in
       fds[1]?.write(Array((rc.system.directory + "\n").utf8))
       rc.setStatus("")
+    },
+    // time COMMAND [ARGUMENT ...]: runs the command (a program, a builtin
+    // or a function) and then says how long it took, on stderr. The status
+    // is the command's. 9front's time is a program that also gives the
+    // user and system times; only the time that passed is measured here.
+    "time": { rc, argv, fds in
+      guard argv.count > 1 else {
+        fds[2]?.write(Array("time: name the command to time, as in: time ls /lib\n".utf8))
+        return rc.setStatus("usage")
+      }
+      let start = rc.system.nanoseconds
+      if let job = try rc.call(Array(argv.dropFirst()), fds) { rc.setStatus(job.wait()) }
+      let hundredths = (rc.system.nanoseconds &- start &+ 5_000_000) / 10_000_000
+      let digits = hundredths % 100
+      let took = "\(hundredths / 100).\(digits < 10 ? "0" : "")\(digits) seconds"
+      fds[2]?.write(Array(("time: " + argv.dropFirst().joined(separator: " ") + " took " + took + "\n").utf8))
     },
     // sigexit first (9front's Xexit), then exit runs again: `exit N` exits
     // N whatever sigexit did, a bare `exit` with sigexit's status.

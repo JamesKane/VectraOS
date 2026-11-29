@@ -209,6 +209,27 @@ let repository = URL(filePath: #filePath).deletingLastPathComponent().deletingLa
   for l in Lamp.allCases { #expect(p.theme.hasRole(lampRole(l))) }
 }
 
+/// The window is as tall as the slips are (KC7): none is cut at its
+/// bottom, with a body or without one.
+@MainActor @Test func everySlipIsWithinThePanelsHeight() throws {
+  var b = NoticeBoard()
+  try b.post("title=one body=first", app: "a", now: 0)
+  try b.post("title=two lamp=fail", app: "b", now: 0)
+  try b.post("title=three body=third lamp=warn", app: "c", now: 0)
+  let slips = Slips(host: Host())
+  slips.notices = b.shown
+  let p = try painter()
+  let height = slips.height(p).rounded(.up)
+  let r = Runner(app: slips, painter: p, width: Slips.width, height: height)
+  for _ in 0..<3 { r.frame(FrameInput()) }
+  let rows = r.ui.access.filter { $0.role == .button && ["one", "two", "three"].contains($0.label) }
+  #expect(rows.count == 3)
+  for s in rows { #expect(s.y + s.height <= height + 0.5, "\(s.label) ends at \(s.y + s.height) in \(height)") }
+  // And none taller than it needs: the last ends within a gap of the end.
+  let bottom = rows.map { $0.y + $0.height }.max() ?? 0
+  #expect(height - bottom < Theme.cqw(1))
+}
+
 @MainActor @Test func theDrawerPastesForgetsAndClears() async throws {
   let host = Host()
   let d = Drawer(host: host)

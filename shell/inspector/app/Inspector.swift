@@ -106,7 +106,7 @@ public struct ProcLine: Equatable, Sendable {
       HStack(class: "status", width: .percent(1)) {
         Text(counts, class: "status")
         Spacer()
-        Text(paused ? "paused: nobody at the desktop" : "/proc · once a second", class: "status")
+        Text(paused ? "Paused while no one is at the desktop" : "Updates every second", class: "status")
       }
     }
   }

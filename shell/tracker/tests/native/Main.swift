@@ -154,7 +154,7 @@ func waitChosen(_ loop: inout Loop, _ wid: WindowID, seconds: Int) -> Bool? {
           "Tracker opens home's folder window")
     check((try? loop.route(RouteMessage(src: "tracker-test", wdir: "/data", type: "tracker/find", data: "find"))) != nil,
           "plumb tracker/find to find")
-    check(within(10) { (ns.readText("/svc/windows/list") ?? "").contains(" Find · query\n") },
+    check(within(10) { (ns.readText("/svc/windows/list") ?? "").contains(" Find\n") },
           "Tracker opens a Find query window")
 
     // 5. The 100k-entry warm listing check (`tracker.list_100k`), where timing is real.

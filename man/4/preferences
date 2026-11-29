@@ -20,10 +20,10 @@ Each area has a manifest of its own, which names the area in `PREFS_AREA` and ma
 The areas are:
 
 : Appearance
-  `Appearance:Theme`, a button a theme; `Appearance:HighContrast`, On or Off; `Appearance:Accent`, the theme's own accent or its cool or warm one.
+  `Appearance:Theme`, a radio button for each theme, by its name; `Appearance:HighContrast`, a check box; `Appearance:Accent`, the theme's own accent or its cool or warm one.
   radharc(4) puts them in force as they change.
 : Keyboard
-  `Keyboard:RepeatDelay`, in milliseconds, `Keyboard:RepeatRate`, repeats a second, and `Keyboard:Layout`, a button each for `us`, `uk` and `de`.
+  `Keyboard:RepeatDelay`, in milliseconds, `Keyboard:RepeatRate`, repeats a second, and `Keyboard:Layout`, a radio button each for US English, UK English and German (`us`, `uk`, `de`).
   radharc(4) puts them in force as they change: a held key repeats at that delay and rate, and kbdfs(4) takes the layout.
 : Mouse
   `Mouse:Speed`, from 1 to 10.
@@ -32,7 +32,7 @@ The areas are:
 : Grants
   The grants recorded at radharc(4)'s trusted prompt, each as its app, its service and its answer, Allowed or Refused.
 
-A setting shows its label and its control: − and + for a number, stepping 50 for a range wider than 300 and 1 otherwise, and stopping at the range's ends; On or Off for a switch; a button a choice for a choice, the chosen one marked.
+A setting shows its label and its control: − and + for a number, stepping 50 for a range wider than 300 and 1 otherwise, and stopping at the range's ends; a check box for a switch, which carries the setting's label; for a choice, radio buttons in a group under the setting's label, the chosen one marked.
 A change is written to `/data/Settings/<area>` at once.
 Defaults sets each of the area's settings to its default, and Revert to what it was when the window opened.
 In Grants, Revoke removes a recorded grant, so the app is asked again the next time; Grants has no Defaults or Revert.
