@@ -293,6 +293,9 @@ let ipc: [Target] = [
   .target(name: "Sd", dependencies: ["Node", "IPC", "Sys"], path: "drivers/block/lib", swiftSettings: tier0),
   .testTarget(name: "BlockTests", dependencies: ["Sd", "FsServer", "Taisce", "Node", "IPC", "Sys"],
               path: "drivers/block/tests"),
+  // The installer's plan (install(8), D192): what it asks and does to a disk's table, decided from the table alone.
+  .target(name: "InstallPlan", dependencies: ["Sd", "Node"], path: "system/install/lib", swiftSettings: tier0),
+  .testTarget(name: "InstallPlanTests", dependencies: ["InstallPlan", "Sd", "Node"], path: "system/install/tests"),
   // An SD host controller's registers, commands, CSD and ADMA2 table
   // (bin/sdhci's lib; its controller code is the driver's alone).
   .target(name: "SdHostController", path: "drivers/block/sdhci/lib", exclude: ["Host.swift"], swiftSettings: tier0),

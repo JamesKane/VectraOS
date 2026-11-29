@@ -8,6 +8,11 @@ import Fmt
 /// ExitBootServices, since the kernel calls no firmware after it. The
 /// library BootEntry builds and edits the bytes; this is the firmware around
 /// them. It allocates one pool block and frees it.
+///
+/// A request may name a target file on another partition (`target=`, D192),
+/// where the entry's file is that one, and `next`, where the entry is made
+/// the next boot's and the machine resets: the way an installer's stick
+/// makes the entry of the system it has just installed.
 enum BootEntryRequest {
     static let path: StaticString = "\\croi\\bootentry"
 
@@ -21,39 +26,46 @@ enum BootEntryRequest {
     private static let bufferCapacity = 1024
 
     /// Acts on the request, if there is one, and reports on the console.
-    /// A failure is reported and the boot goes on.
+    /// A failure is reported and the boot goes on. Returns true when the
+    /// request asked for the reset (`next`) and it is made and removed: the
+    /// caller closes the volume and resets.
     @unsafe static func run(
         image: EFI_HANDLE?, systemTable: UnsafeMutablePointer<EFI_SYSTEM_TABLE>, boot: BootServices,
         volume: borrowing BootVolume, console: Console
-    ) {
+    ) -> Bool {
         let request: (buffer: UnsafeMutableRawPointer, size: Int)?
         do throws(LoaderError) {
             unsafe request = try unsafe volume.readIntoPool(path)
         } catch {
             console.write("boot entry: ")
             error.report(to: console)
-            return
+            return false
         }
-        guard let request = unsafe request else { return }
+        guard let request = unsafe request else { return false }
         let ask = unsafe request.size <= 256
             ? BootEntry.parseRequest(unsafe RawSpan(_unsafeStart: request.buffer, byteCount: request.size)) : nil
         unsafe boot.freePool(request.buffer)
         guard let ask else {
             console.write("boot entry: malformed request \\croi\\bootentry, removed\n")
             removeRequest(volume, console)
-            return
+            return false
         }
 
         var keep = false
+        var reset = false
         do throws(LoaderError) {
             let block = try unsafe boot.allocatePool(blockSize)
             defer { unsafe boot.freePool(block) }
             let variables = unsafe Variables(systemTable.pointee.RuntimeServices)
-            switch ask {
+            switch ask.kind {
             case .list:
                 try unsafe list(variables, block, console)
             case .place(let placement):
-                try unsafe place(placement, image: image, boot: boot, variables, block, console)
+                let number = try unsafe place(placement, target: ask.target, image: image, boot: boot, variables, block, console)
+                if ask.next {
+                    try unsafe setBootNext(number, variables, block, console)
+                    reset = true
+                }
             }
         } catch {
             keep = true  // a later boot may do it
@@ -62,6 +74,7 @@ enum BootEntryRequest {
             console.write("boot entry: request kept\n")
         }
         if !keep { removeRequest(volume, console) }
+        return reset && !keep
     }
 
     private static func removeRequest(_ volume: borrowing BootVolume, _ console: Console) {
@@ -96,25 +109,15 @@ enum BootEntryRequest {
     // MARK: Making the entry
 
     @unsafe private static func place(
-        _ placement: BootEntry.Placement, image: EFI_HANDLE?, boot: BootServices,
+        _ placement: BootEntry.Placement, target: BootEntry.Target?, image: EFI_HANDLE?, boot: BootServices,
         _ variables: Variables, _ block: UnsafeMutableRawPointer, _ console: Console
-    ) throws(LoaderError) {
-        // The loader's own file: its device's path and its file path.
-        guard let image = unsafe image else { throw .unsupported("no loader image handle", 0) }
-        let loaded = try unsafe boot.handleProtocol(.loadedImage, on: image, as: EFI_LOADED_IMAGE_PROTOCOL.self)
-        guard let filePath = unsafe loaded.pointee.FilePath else { throw .unsupported("loader image has no file path", 0) }
-        // A device path's pointer has no length, so a window over it: the
-        // library reads to the end node and no farther.
-        let file = unsafe RawSpan(_unsafeStart: filePath, byteCount: 2048)
-        var device: UnsafeMutablePointer<UInt8>? = nil
-        if let handle = unsafe loaded.pointee.DeviceHandle {
-            unsafe device = try? unsafe boot.handleProtocol(.devicePath, on: handle, as: UInt8.self)
-        }
-        let deviceStart = unsafe device.map { UnsafeRawPointer($0) } ?? UnsafeRawPointer(block)
-        let deviceSpan = unsafe RawSpan(_unsafeStart: deviceStart, byteCount: device == nil ? 0 : 2048)
-        var ownPath = unsafe MutableRawSpan(_unsafeStart: block + ownPathOffset, byteCount: bufferCapacity)
-        guard let pathSize = BootEntry.ownPath(device: deviceSpan, file: file, into: &ownPath) else {
-            throw .unsupported("loader's device path", 0)
+    ) throws(LoaderError) -> UInt16 {
+        // The entry's file: the target's, or the loader's own.
+        var pathSize = 0
+        if let target {
+            pathSize = try unsafe targetPath(target, boot: boot, block, console)
+        } else {
+            pathSize = try unsafe ownPath(image: image, boot: boot, block)
         }
         let path = unsafe RawSpan(_unsafeStart: block + ownPathOffset, byteCount: pathSize)
         var option = unsafe MutableRawSpan(_unsafeStart: block + optionOffset, byteCount: bufferCapacity)
@@ -177,6 +180,73 @@ enum BootEntryRequest {
         console.write(reused ? " reused, " : " added, ")
         console.write(placement == .first ? "first\n" : "last\n")
         writeOrder(console, order)
+        return chosen
+    }
+
+    /// The loader's own file's device path, in the block's path buffer:
+    /// its device's path and its file path.
+    @unsafe private static func ownPath(
+        image: EFI_HANDLE?, boot: BootServices, _ block: UnsafeMutableRawPointer
+    ) throws(LoaderError) -> Int {
+        guard let image = unsafe image else { throw .unsupported("no loader image handle", 0) }
+        let loaded = try unsafe boot.handleProtocol(.loadedImage, on: image, as: EFI_LOADED_IMAGE_PROTOCOL.self)
+        guard let filePath = unsafe loaded.pointee.FilePath else { throw .unsupported("loader image has no file path", 0) }
+        // A device path's pointer has no length, so a window over it: the
+        // library reads to the end node and no farther.
+        let file = unsafe RawSpan(_unsafeStart: filePath, byteCount: 2048)
+        var device: UnsafeMutablePointer<UInt8>? = nil
+        if let handle = unsafe loaded.pointee.DeviceHandle {
+            unsafe device = try? unsafe boot.handleProtocol(.devicePath, on: handle, as: UInt8.self)
+        }
+        let deviceStart = unsafe device.map { UnsafeRawPointer($0) } ?? UnsafeRawPointer(block)
+        let deviceSpan = unsafe RawSpan(_unsafeStart: deviceStart, byteCount: device == nil ? 0 : 2048)
+        var ownPath = unsafe MutableRawSpan(_unsafeStart: block + ownPathOffset, byteCount: bufferCapacity)
+        guard let pathSize = BootEntry.ownPath(device: deviceSpan, file: file, into: &ownPath) else {
+            throw .unsupported("loader's device path", 0)
+        }
+        return pathSize
+    }
+
+    /// The device path of `target`'s file, in the block's path buffer: the
+    /// path of the partition whose unique GUID it names, found among the
+    /// handles that have a device path, then the file's node.
+    @unsafe private static func targetPath(
+        _ target: BootEntry.Target, boot: BootServices, _ block: UnsafeMutableRawPointer, _ console: Console
+    ) throws(LoaderError) -> Int {
+        let (list, count) = try unsafe boot.handles(with: .devicePath)
+        defer { unsafe boot.freePool(UnsafeMutableRawPointer(list)) }
+        for i in 0..<count {
+            guard let handle = unsafe list[i],
+                  let path = try? unsafe boot.handleProtocol(.devicePath, on: handle, as: UInt8.self)
+            else { continue }
+            let partition = unsafe RawSpan(_unsafeStart: path, byteCount: 2048)
+            guard let guid = BootEntry.partitionGUID(ofPath: partition) else { continue }
+            var same = true
+            for k in 0..<16 where guid[k] != target.guid[k] { same = false }
+            guard same else { continue }
+            var out = unsafe MutableRawSpan(_unsafeStart: block + ownPathOffset, byteCount: bufferCapacity)
+            guard let size = BootEntry.targetPath(partition: partition, target: target, into: &out) else {
+                throw .unsupported("target's device path", 0)
+            }
+            return size
+        }
+        console.write("boot entry: no partition with the target's GUID among ")
+        console.write(decimal: UInt64(count))
+        console.write(" devices\n")
+        throw .unsupported("target partition", 0)
+    }
+
+    /// BootNext: the entry the firmware starts at the next boot, once.
+    @unsafe private static func setBootNext(
+        _ number: UInt16, _ variables: Variables, _ block: UnsafeMutableRawPointer, _ console: Console
+    ) throws(LoaderError) {
+        let at = unsafe block + probeOffset
+        unsafe at.storeBytes(of: number.littleEndian, as: UInt16.self)
+        let status = unsafe withUCS2("BootNext") { name in unsafe variables.set(name, from: at, size: 2) }
+        guard status == EFI_SUCCESS else { throw .firmware("SetVariable BootNext", status) }
+        console.write("boot entry: BootNext ")
+        writeBootName(console, number)
+        console.write("\n")
     }
 
     // MARK: Listing

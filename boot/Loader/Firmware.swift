@@ -120,6 +120,12 @@ extension EFI_GUID {
         var guid = EFI_GUID.globalVariable
         return unsafe croi_efi_set_variable(rt, name, &guid, Self.bootAttributes, UInt(size), data)
     }
+
+    /// Resets the machine (a cold reset, as a power cycle does). It
+    /// doesn't return; firmware boots what BootNext and BootOrder say.
+    func resetCold() -> Never {
+        unsafe croi_efi_reset_cold(rt)
+    }
 }
 
 /// The UEFI boot services the loader uses. Invalid after ExitBootServices.
@@ -199,6 +205,17 @@ extension EFI_GUID {
             throw .firmware("LocateProtocol", status)
         }
         return unsafe interface.assumingMemoryBound(to: T.self)
+    }
+
+    /// Every handle that has the protocol `guid`, in a pool block (`count`
+    /// handles) the caller frees with `freePool`.
+    @unsafe func handles(with guid: EFI_GUID) throws(LoaderError) -> (list: UnsafeMutablePointer<EFI_HANDLE?>, count: Int) {
+        var guid = guid
+        var count: UInt = 0
+        var list: UnsafeMutablePointer<EFI_HANDLE?>? = nil
+        let status = unsafe croi_efi_locate_handles(bs, &guid, &count, &list)
+        guard status == EFI_SUCCESS, let list = unsafe list else { throw .firmware("LocateHandleBuffer", status) }
+        return unsafe (list, Int(count))
     }
 
     func exitBootServices(image: EFI_HANDLE?, key: UInt) -> EFI_STATUS {

@@ -13,21 +13,59 @@ public enum BootEntry {
         case last
     }
 
+    /// The longest file name a target has, in ASCII characters.
+    public static let targetPathCapacity = 160
+
+    /// A file on another partition than the loader's own (D192): the
+    /// partition's unique GUID, as the GPT and `EFI_DEVICE_PATH` hold it
+    /// (the first three fields little-endian), and the file's path in it.
+    public struct Target: Equatable {
+        public var guid = InlineArray<16, UInt8>(repeating: 0)
+        public var path = InlineArray<160, UInt8>(repeating: 0)
+        public var pathCount = 0
+
+        public init() {}
+
+        public static func == (a: Target, b: Target) -> Bool {
+            guard a.pathCount == b.pathCount else { return false }
+            for i in 0..<16 where a.guid[i] != b.guid[i] { return false }
+            for i in 0..<a.pathCount where a.path[i] != b.path[i] { return false }
+            return true
+        }
+    }
+
     /// What a request file asks.
-    public enum Request: Equatable {
-        /// Make the entry and put it first or last in `BootOrder`.
-        case place(Placement)
-        /// Change nothing: report `BootOrder` and its entries.
-        case list
+    public struct Request: Equatable {
+        public enum Kind: Equatable {
+            /// Make the entry and put it first or last in `BootOrder`.
+            case place(Placement)
+            /// Change nothing: report `BootOrder` and its entries.
+            case list
+        }
+
+        public var kind: Kind
+        /// The entry's file is this one, not the loader's own (`place=` only).
+        public var target: Target?
+        /// Make the entry the next boot's, and reset at once (`place=` only).
+        public var next: Bool
+
+        public init(_ kind: Kind, target: Target? = nil, next: Bool = false) {
+            self.kind = kind
+            self.target = target
+            self.next = next
+        }
     }
 
     /// The request file's ask, or nil if it is malformed.
     ///
-    /// The file is ASCII lines: blank lines, `#` comments and exactly one
-    /// of `place=first`, `place=last` and `list` (spaces around a line are
-    /// ignored).
+    /// The file is ASCII lines (spaces around a line are ignored): blank
+    /// lines, `#` comments, exactly one of `place=first`, `place=last` and
+    /// `list`, and with a `place=` line, at most one `target=GUID:\PATH` and
+    /// at most one `next`.
     public static func parseRequest(_ bytes: RawSpan) -> Request? {
-        var request: Request? = nil
+        var kind: Request.Kind? = nil
+        var target: Target? = nil
+        var next = false
         var start = 0
         let count = bytes.byteCount
         while start <= count {
@@ -38,20 +76,139 @@ public enum BootEntry {
             while from < to, isBlank(u8(bytes, from)) { from += 1 }
             while to > from, isBlank(u8(bytes, to - 1)) { to -= 1 }
             if from < to, u8(bytes, from) != UInt8(ascii: "#") {
-                guard request == nil else { return nil }
-                if matches(bytes, from, to, "place=first") {
-                    request = .place(.first)
-                } else if matches(bytes, from, to, "place=last") {
-                    request = .place(.last)
+                if matches(bytes, from, to, "place=first") || matches(bytes, from, to, "place=last") {
+                    guard kind == nil else { return nil }
+                    kind = .place(matches(bytes, from, to, "place=first") ? .first : .last)
                 } else if matches(bytes, from, to, "list") {
-                    request = .list
+                    guard kind == nil else { return nil }
+                    kind = .list
+                } else if matches(bytes, from, to, "next") {
+                    guard !next else { return nil }
+                    next = true
+                } else if hasPrefix(bytes, from, to, "target=") {
+                    guard target == nil, let parsed = parseTarget(bytes, from + 7, to) else { return nil }
+                    target = parsed
                 } else {
                     return nil
                 }
             }
             start = end + 1
         }
-        return request
+        guard let kind else { return nil }
+        if kind == .list, target != nil || next { return nil }
+        return Request(kind, target: target, next: next)
+    }
+
+    /// `GUID:\PATH` in [from, to): 36 characters of GUID in the text form
+    /// (8-4-4-4-12 hex digits), a colon, and a path of 2 to
+    /// `targetPathCapacity` printable ASCII characters that starts with a
+    /// backslash and has no `/`.
+    static func parseTarget(_ bytes: RawSpan, _ from: Int, _ to: Int) -> Target? {
+        guard to - from >= 36 + 1 + 2, to - from <= 37 + targetPathCapacity, u8(bytes, from + 36) == UInt8(ascii: ":")
+        else { return nil }
+        var result = Target()
+        guard let guid = parseGUID(bytes, from, from + 36) else { return nil }
+        result.guid = guid
+        let pathFrom = from + 37
+        guard u8(bytes, pathFrom) == UInt8(ascii: "\\") else { return nil }
+        for i in pathFrom..<to {
+            let c = u8(bytes, i)
+            guard c >= 0x20, c < 0x7F, c != UInt8(ascii: "/") else { return nil }
+            result.path[i - pathFrom] = c
+        }
+        result.pathCount = to - pathFrom
+        return result
+    }
+
+    /// The 16 bytes of the GUID written as text in [from, to), as the GPT
+    /// stores it: the first three fields little-endian. Nil unless it is
+    /// exactly 8-4-4-4-12 hex digits.
+    public static func parseGUID(_ bytes: RawSpan, _ from: Int, _ to: Int) -> InlineArray<16, UInt8>? {
+        guard to - from == 36 else { return nil }
+        var digits = InlineArray<32, UInt8>(repeating: 0)
+        var n = 0
+        for i in 0..<36 {
+            let c = u8(bytes, from + i)
+            if i == 8 || i == 13 || i == 18 || i == 23 {
+                guard c == UInt8(ascii: "-") else { return nil }
+                continue
+            }
+            switch c {
+            case 0x30...0x39: digits[n] = c - 0x30
+            case 0x41...0x46: digits[n] = c - 0x41 + 10
+            case 0x61...0x66: digits[n] = c - 0x61 + 10
+            default: return nil
+            }
+            n += 1
+        }
+        var text = InlineArray<16, UInt8>(repeating: 0)
+        for i in 0..<16 { text[i] = digits[2 * i] << 4 | digits[2 * i + 1] }
+        // Text order is the big-endian reading of the first three fields.
+        var out = InlineArray<16, UInt8>(repeating: 0)
+        out[0] = text[3]; out[1] = text[2]; out[2] = text[1]; out[3] = text[0]
+        out[4] = text[5]; out[5] = text[4]
+        out[6] = text[7]; out[7] = text[6]
+        for i in 8..<16 { out[i] = text[i] }
+        return out
+    }
+
+    /// The unique GUID of the partition `path` names, when `path` is a
+    /// partition's device path: its last node before the end is a hard
+    /// drive node (type 4, subtype 1) of a GPT partition (format 2,
+    /// signature type 2). Nil for the whole disk's path, an MBR partition's
+    /// or a malformed one.
+    public static func partitionGUID(ofPath path: RawSpan) -> InlineArray<16, UInt8>? {
+        guard devicePathLength(path) != nil else { return nil }
+        var offset = 0
+        var lastType: UInt8 = 0, lastSubtype: UInt8 = 0, lastAt = 0, lastLength = 0
+        while true {
+            let type = u8(path, offset), subtype = u8(path, offset + 1)
+            let length = Int(readU16(path, offset + 2))
+            if type == 0x7F && subtype == 0xFF { break }
+            lastType = type; lastSubtype = subtype; lastAt = offset; lastLength = length
+            offset += length
+        }
+        guard lastType == 4, lastSubtype == 1, lastLength == 42, u8(path, lastAt + 40) == 2, u8(path, lastAt + 41) == 2
+        else { return nil }
+        var guid = InlineArray<16, UInt8>(repeating: 0)
+        for i in 0..<16 { guid[i] = u8(path, lastAt + 24 + i) }
+        return guid
+    }
+
+    /// The device path of `target`'s file: `partition` (a partition's device
+    /// path, its end node dropped) followed by one file path node with the
+    /// target's path, and the end node. Writes it to `out` and returns its
+    /// length; nil if `partition` is no device path or `out` is too small.
+    public static func targetPath(partition: RawSpan, target: Target, into out: inout MutableRawSpan) -> Int? {
+        guard let partitionLength = devicePathLength(partition), partitionLength > 4 else { return nil }
+        let head = partitionLength - 4
+        let nodeLength = 4 + 2 * (target.pathCount + 1)
+        let total = head + nodeLength + 4
+        guard total <= out.byteCount, nodeLength <= Int(UInt16.max) else { return nil }
+        copy(from: partition, to: &out, at: 0, count: head)
+        out.storeBytes(of: 4, toByteOffset: head, as: UInt8.self)
+        out.storeBytes(of: 4, toByteOffset: head + 1, as: UInt8.self)
+        out.storeBytes(of: UInt16(nodeLength).littleEndian, toByteOffset: head + 2, as: UInt16.self)
+        for i in 0..<target.pathCount {
+            out.storeBytes(of: UInt16(target.path[i]).littleEndian, toByteOffset: head + 4 + 2 * i, as: UInt16.self)
+        }
+        out.storeBytes(of: 0, toByteOffset: head + nodeLength - 2, as: UInt16.self)
+        out.storeBytes(of: 0x7F, toByteOffset: head + nodeLength, as: UInt8.self)
+        out.storeBytes(of: 0xFF, toByteOffset: head + nodeLength + 1, as: UInt8.self)
+        out.storeBytes(of: 4, toByteOffset: head + nodeLength + 2, as: UInt8.self)
+        out.storeBytes(of: 0, toByteOffset: head + nodeLength + 3, as: UInt8.self)
+        return total
+    }
+
+    private static func hasPrefix(_ bytes: RawSpan, _ from: Int, _ to: Int, _ text: StaticString) -> Bool {
+        guard to - from >= text.utf8CodeUnitCount else { return false }
+        return text.withUTF8Buffer { utf8 in
+            for i in 0..<utf8.count {
+                let expected = unsafe utf8[i]
+                if u8(bytes, from + i) != expected { return false }
+            }
+            return true
+        }
     }
 
     private static func isBlank(_ byte: UInt8) -> Bool { byte == 0x20 || byte == 0x09 || byte == 0x0D }

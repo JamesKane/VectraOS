@@ -145,7 +145,8 @@ typedef struct {
   void *CloseProtocol;
   void *OpenProtocolInformation;
   void *ProtocolsPerHandle;
-  void *LocateHandleBuffer;
+  EFI_STATUS (EFIAPI *LocateHandleBuffer)(uint32_t search_type, const EFI_GUID *protocol, void *key, UINTN *count,
+                                         EFI_HANDLE **buffer);
   EFI_STATUS (EFIAPI *LocateProtocol)(const EFI_GUID *protocol, void *registration, void **interface);
   void *InstallMultipleProtocolInterfaces;
   void *UninstallMultipleProtocolInterfaces;
@@ -344,6 +345,18 @@ static inline EFI_STATUS croi_efi_handle_protocol(EFI_BOOT_SERVICES *bs, EFI_HAN
 static inline EFI_STATUS croi_efi_locate_protocol(EFI_BOOT_SERVICES *bs, const EFI_GUID *protocol,
                                                   void **interface) {
   return bs->LocateProtocol(protocol, nullptr, interface);
+}
+
+// Every handle that has `protocol` (search type ByProtocol, 2), in a pool block FreePool takes.
+static inline EFI_STATUS croi_efi_locate_handles(EFI_BOOT_SERVICES *bs, const EFI_GUID *protocol, UINTN *count,
+                                                 EFI_HANDLE **handles) {
+  return bs->LocateHandleBuffer(2, protocol, nullptr, count, handles);
+}
+
+// Resets the machine as a power cycle does (D192: after the boot entry's BootNext is set).
+[[noreturn]] static inline void croi_efi_reset_cold(EFI_RUNTIME_SERVICES *rt) {
+  rt->ResetSystem(EfiResetCold, EFI_SUCCESS, 0, nullptr);
+  __builtin_unreachable();
 }
 
 // Variable services (UEFI 2.10, 8.2): the whole name is UCS-2 and NUL-terminated.
