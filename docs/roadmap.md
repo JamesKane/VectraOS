@@ -85,8 +85,9 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   there, with its own boot entry, applications from the desktop on the
   GPU, and TLS 1.3 ahead of V10, ready for the native applications.
   Every item is in (2026-11-29), and VectraOS is installed on the
-  board's 990 PRO beside FreeBSD, its own entry last; left for the exit:
-  GPU applications installed on the volume started from Deskbar there.
+  board's 990 PRO beside FreeBSD, its own entry last, and its exit is
+  met on the board (2026-11-29); open: a mailbox window starves
+  Radharc's input, and rio's crash at the desktop's start.
 - **Then:** V6b's rest, then the amd64 board (V6c), which waits (the owner),
   then the devicetree boards (V6d, V6e: D154, D155); then compute (V8). Below, after the briefs: what the finished
   milestones left open, then the milestones ahead.
@@ -516,10 +517,15 @@ row stays in "Designs waiting for a trigger".
   there but delivered no input (xhci, being fixed).
 - glmark2, vkmark and a Kit application start from Deskbar, installed
   on the volume, and two GPU applications run at once at the display's
-  rate, judged by budgets. Open: the parts are in (items 8, 9, 13) and two
-  vkmarks run at once on the board, but glmark2, vkmark and a Kit
-  application installed on the volume and started from Deskbar on the
-  installed board are not yet shown.
+  rate, judged by budgets. Met on the installed board 2026-11-29:
+  vkmark-vol, glmark2-vol and inspector-vol, installed with `vx install`,
+  were started from Deskbar by the owner; vkmark and glmark2 ran at once,
+  each in its window (vkmark 2772 beside glmark2, which met its scenes'
+  frame times far under the display's period), Radharc missing no frame.
+  It showed a bug: vkmark's mailbox presents, thousands a second, flood
+  Radharc's loop, so the pointer and a Deskbar click stalled for a while
+  (being fixed); rio crashed twice at the installed desktop's start and
+  was restarted (being looked into).
 - TLS 1.3 reaches a reference server on the host (boot-tls; met 2026-11-28).
 - boot-install passes in QEMU (met 2026-11-29).
 
