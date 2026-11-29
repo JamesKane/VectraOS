@@ -50,7 +50,7 @@ enum LibcSuite {
         timeouts()
         tls()
         check(libcSuiteMappings() != 0, "mmap, munmap and mprotect: anonymous mappings, and what they refuse")
-        check(libcSuiteWaitHints() != 0, "wfe, sev and wfi run in user mode: Swift's Mutex spins with wfe")
+        check(libcSuiteWaitHints() != 0, "sev and wfe run in user mode: Swift's Mutex spins with wfe")
         check(libcSuiteAffinity() != 0, "sched_setaffinity and pthread_setaffinity_np keep the thread to its CPUs")
         text()
         print("swift: libc passed")

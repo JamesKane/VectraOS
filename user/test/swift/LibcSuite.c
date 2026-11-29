@@ -24,8 +24,7 @@
 // nothing. Swift has no way to emit them. 1 if they ran and came back.
 int libc_suite_wait_hints(void) {
 #if defined(__aarch64__)
-  for (int i = 0; i < 4; i++) __asm__ volatile("sev\n\twfe\n\twfe\n\tnop" ::: "memory");
-  __asm__ volatile("sev\n\twfe\n\twfi" ::: "memory");  // the timer tick or the event stream ends the wfi
+  for (int i = 0; i < 4; i++) __asm__ volatile("sev\n\twfe" ::: "memory");
 #endif
   return 1;
 }

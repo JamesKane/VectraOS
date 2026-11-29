@@ -219,7 +219,7 @@ to code in this tree. The rest come back with the code they concern.
   frame records' return addresses, to symbolize such a fault.
 - **Swift's `Mutex` spins with `wfe` on arm64.** Its contended path runs
   `wfe` in user mode, so EL0 must run it: the kernel sets SCTLR_EL1.nTWE
-  and nTWI (and the event stream) per CPU. Left trapping, a program crashes
+  (and the event stream) per CPU. Left trapping, a program crashes
   only when its lock is contended (rio, ESR EC 1, "general"), which depends
   on timing, so one host passes and another doesn't.
 - **Generic SIMD conversions don't inline across files.** Load and store

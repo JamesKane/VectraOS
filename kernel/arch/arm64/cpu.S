@@ -542,9 +542,10 @@ arch_has_poe:
 // and CNTFRQ_EL0, not the timers themselves); MDSCR_EL1 = TDCC (bit 12:
 // no debug comms channel from EL0); PMUSERENR_EL0 = 0 (the PMU code opens
 // what it needs); SCTLR_EL1.UMA (bit 9) clear (EL0 can't mask interrupts);
-// SCTLR_EL1.nTWE (bit 18) and nTWI (bit 16) set, so EL0's wfe and wfi
-// run instead of trapping (EC 1) into a fatal "general" exception: Swift's
-// Synchronization Mutex spins with wfe, and a program is entitled to it.
+// SCTLR_EL1.nTWE (bit 18) set, so EL0's wfe runs instead of
+// trapping (EC 1) into a fatal "general" exception: Swift's Synchronization
+// Mutex spins with wfe. wfi still traps: with no timer armed it would stop a
+// lone thread for good.
 // CNTKCTL_EL1 also gets the event stream (EVNTEN, bit 2, EVNTI 11, event
 // on the 0 to 1 edge: every 4096 counts), so a wfe whose waker sends no
 // event ends within about a hundred microseconds.
@@ -559,7 +560,6 @@ arch_user_counter_enable:
     mrs     x0, sctlr_el1
     bic     x0, x0, #(1 << 9)
     orr     x0, x0, #(1 << 18)      // nTWE
-    orr     x0, x0, #(1 << 16)      // nTWI
     msr     sctlr_el1, x0
     isb
     ret
