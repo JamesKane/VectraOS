@@ -24,11 +24,11 @@ import Sys
 
 /// The handle of the right to the compositor's GPU priority, kept for the contexts' opening to duplicate (a handle given to
 /// the driver is gone from this process).
-final class PriorityRightHolder: @unchecked Sendable {
-  let handle: Handle
-  init(_ handle: consuming Handle) { self.handle = handle }
+public final class PriorityRightHolder: @unchecked Sendable {
+  public let handle: Handle
+  public init(_ handle: consuming Handle) { self.handle = handle }
   /// A new handle to the same resource, with the rights to be transferred and inspected.
-  func fresh() -> Handle? { try? handle.duplicate([.transfer, .inspect]) }
+  public func fresh() -> Handle? { try? handle.duplicate([.transfer, .inspect]) }
 }
 
 public final class GPURenderer {
@@ -80,8 +80,7 @@ public final class GPURenderer {
   /// Gives the GPU driver the right to the compositor's priority (D198) for every context this process opens from now on:
   /// a handle to a system resource of the profile range, which the program holds by its manifest's `resource system`. The
   /// driver checks it with the kernel; a process without one composes at medium.
-  public static func offerPriorityRight(_ right: consuming Handle) {
-    let holder = PriorityRightHolder(right)
+  public static func offerPriorityRight(_ holder: PriorityRightHolder) {
     CSFContext.priorityRight = { holder.fresh() }
   }
 

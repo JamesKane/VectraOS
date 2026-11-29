@@ -2095,13 +2095,13 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
     // The system resource's profile range: the right to scheduling profiles, which the latch thread's deadline uses below
     // and which is also the right to the compositor's priority on the GPU (D198, mali(3)): offered to the GPU driver
     // for each context the renderer opens, before it opens one.
-    var profileResource: Handle?
-    if let system = start.take(HandleType.info(HandleType.resource(.system))) {
-      profileResource = try? Sys.Resource.create(parent: system, kind: .system, base: Profile.systemBase, size: 1, name: "radharc")
+    var profileResource: PriorityRightHolder?
+    if let system = start.take(HandleType.info(HandleType.resource(.system))),
+      let made = try? Sys.Resource.create(parent: system, kind: .system, base: Profile.systemBase, size: 1, name: "radharc")
+    {
+      profileResource = PriorityRightHolder(made)
     }
-    if let right = profileResource, let offered = try? right.duplicate([.transfer, .inspect]) {
-      GPURenderer.offerPriorityRight(offered)
-    }
+    if let holder = profileResource { GPURenderer.offerPriorityRight(holder) }
 
     // The boot framebuffer, as the console maps it.
     guard let mmio = start.take(HandleType.info(HandleType.resource(.mmio))) else {
@@ -2204,7 +2204,7 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
     // A deadline profile on its periods: 4 ms of each frame.
     var admission = "none (no system resource)"
     if let r = profileResource {
-      if let profile = try? Profile.deadline(resource: r, capacity: 4_000_000, deadline: state.period, period: state.period) {
+      if let profile = try? Profile.deadline(resource: r.handle, capacity: 4_000_000, deadline: state.period, period: state.period) {
         let refusal = (try? Profile.apply(profile, to: latchThread)) ?? 0xFFFF
         admission = refusal == 0 ? "deadline 4 ms of each 16.7 ms, admitted" : "refused (\(refusal))"
       } else {
