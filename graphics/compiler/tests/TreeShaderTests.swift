@@ -53,6 +53,8 @@ let treeNeeds: [(path: String, needs: [String], refusal: String?)] = [
   ("graphics/loinnir/tests/shaders/triangle.frag.spv", [], nil),
   ("graphics/loinnir/tests/shaders/textured.vert.spv", [], nil),
   ("graphics/loinnir/tests/shaders/textured.frag.spv", [], nil),
+  ("ui/gpu/shaders/ui.vert.spv", [], nil),
+  ("ui/gpu/shaders/ui.frag.spv", [], nil),
 ]
 
 @Suite struct TreeShaderTests {

@@ -1,0 +1,8 @@
+# Kit's GPU test (boot-venus, D193): kit-gpu-test, in full Swift over tier 1's Kit and UIGPU, opens a window of Radharc's
+# and draws it on the GPU through /dev, follows the theme, and draws a frame the GPU won't on the CPU, reading what Radharc
+# composed. compose-test waits for it and judges its exit code. It starts after Radharc, which it needs.
+service kit-gpu-test
+program kit-gpu-test
+use windows
+mount /dev devmgr/dev
+mount /lib/fonts bootfs/lib/fonts

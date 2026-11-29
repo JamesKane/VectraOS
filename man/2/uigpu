@@ -1,0 +1,88 @@
+page uigpu 2
+summary UICore's display list drawn on the GPU by Loinnir, into a window's own frame, with the CPU renderer as its reference and its fallback
+names uigpu UIGPU UIGPURenderer UIGPULowering UILowering KitGPU WindowGPU GPUFrame drawOnGPU
+src ui/gpu/lib/UIGPU.swift ui/gpu/lowering/Lowering.swift ui/kit/gpu/KitGPU.swift ui/kit/platform/Run.swift
+keys gpu ui kit display list shader draw render window glyph atlas msdf text contrast clip fallback
+lang swift
+
+# SYNOPSIS
+
+```swift
+import UIGPU          // and Loinnir, UICore
+import KitGPU         // Kit's windows on it
+
+final class UIGPURenderer {
+  init(_ gpu: Loinnir, target: TextureFormat = .bgra8srgb) throws(LoinnirError)
+  func draw(_ painter: Painter, width: Int, height: Int, background: UInt32,
+            clear: Bool = true, to target: RenderTarget)
+            throws(LoinnirError) -> UInt64
+  var maxInstances: Int
+  var frames: Int { get }
+  var uploads: Int { get }
+  var lastInstances: Int { get }
+  func release()
+}
+
+enum UILowering {                       // import UIGPULowering
+  static func lower(_ list: DisplayList, width: Int, height: Int, heap: Heap,
+                    ground: UInt32, clear: Bool = true,
+                    into buffer: UnsafeMutableRawPointer, capacity: Int) -> Int?
+  static func bytes(quads: Int) -> Int
+}
+
+extension Session {                     // import KitGPU
+  func drawOnGPU()
+}
+enum KitGPU { static var maxQuads: Int }
+
+protocol WindowGPU {                    // import KitPlatform
+  func draw(_ painter: Painter, size: (width: Int, height: Int),
+            background: UInt32, config: Configure,
+            loop: inout Loop) -> GPUFrame
+}
+enum GPUFrame { case presented, dropped, failed }
+```
+
+# DESCRIPTION
+
+UIGPU draws the display list a `Painter` built (uicore(2)) on the GPU, where the CPU renderer draws it into memory: the same quads in the same order, for the same pixels.
+A frame is one draw of one pipeline: the quads become instances, a vertex shader gives each the pixels the CPU renderer's loop for its kind visits within its clip, and a fragment shader finds each pixel's colour and coverage as that renderer does, a shape's from its signed distance, a glyph's from the glyph atlas, an image's from the colour atlas, a material's from its rule.
+The target is sRGB, so the blender works in linear light as light(2) does; coverage and alpha are rounded to the 255 steps the CPU blends at.
+`draw` takes the painter as `UI.end` left it, whole: the GPU draws the entire frame each time, over `background`, never a region of it.
+It returns the timeline value at which the GPU is done, for Loinnir's `present`.
+
+`UILowering` is the part that needs no GPU: it writes a header (the target's size, the heap indices of the atlases, the text contrast's step, the distance fields' range) and an instance of 80 bytes for each quad that draws, the quad's own 64 bytes in `UIQuad`'s layout and then its clip.
+A clip is found as the CPU renderer finds it, its rectangle rounded to pixels and within the target, and is part of the instance, so the whole frame is one draw: the Mali driver takes one scissor a pass and sixteen draws (loinnir(2)).
+A quad whose clip is empty, of a kind the renderer skips, or of a glyph with no pixels, is left out.
+With `clear`, the window's colour is the first instance, filling the target.
+
+Glyphs and images are read from the painter's own atlases (GlyphCache, ImageCache), the ones the CPU renderer reads.
+Each is mirrored in a texture the first time a quad of its kind is drawn, and uploaded whole through a staging allocation when its generation or its count has changed since, which is when a glyph has been added or the atlas cleared; the staging memory is not written again until the GPU has finished the copy it made.
+Coverage glyphs are a byte a texel; distance fields' four bytes (the median of the three channels, filtered bilinearly in the shader as the CPU's is); images' straight RGBA.
+Text's contrast curve (light(2)'s `TextContrast`) goes the way the ground under a glyph says: the CPU compares the ink with each pixel beneath it, which a blender can't read, so the lowering finds the ground instead, the fill of the latest opaque shape before the glyph in the list that holds the glyph's centre (looking back 64 quads), or the window's colour.
+
+A frame the GPU can't draw makes `draw` throw (a texture that can't be made, a submit refused, more quads than `maxInstances`, 262144 at first), and its caller draws it on the CPU.
+Kit does so: with `drawOnGPU` on its session, each window it opens takes the first GPU in `/dev` (a program reaches it through `mount /dev devmgr/dev`) and `Loinnir.open(window:loop:format:)` gives it a ring of sRGB frames that are the window's own images, so nothing is copied and the CPU reads no pixel.
+A frame to draw is built as it is without a GPU; where the window's GPU draws it, it is presented from the GPU's image, and where it can't (the GPU refuses the frame, or a window is a popup, which is always drawn on the CPU), the CPU draws it, all of it, since its buffers did not see the GPU's frames.
+A window whose GPU fails three frames in a row draws on the CPU from then on.
+A frame for which none of the window's images is free, or Radharc has no credit for another present, is not drawn and comes again.
+`KitWindow.drawsOnGPU` says whether a window is on the GPU now, and `gpuFrames` and `gpuRefused` count the frames the GPU drew and those it was given and the CPU drew.
+A program that doesn't ask doesn't link the GPU stack: KitGPU is a library of its own.
+
+## Against the CPU renderer
+
+The CPU renderer is the reference.
+The shader draws a shape's distance in single precision where the CPU's is double, and blends in the hardware's linear light where the CPU's is a table of 4096 entries, so the GPU's frame is the CPU's within 3 steps in every channel (compose-test checks it, in each shipped theme at 100% and 200%, on the native Mali driver); under Venus the host GPU rounds as it likes and the difference is reported, and a frame past one pixel in fifty beyond 3 steps fails.
+It is not the CPU's bytes, so the pixel digests of uicore(2) and kit(2) are the CPU's.
+
+# SEE ALSO
+
+loinnir(2), uicore(2), kit(2), light(2), pixelkernels(2), sdk(2), radharc(4), loinnir-test(8)
+
+# BUGS
+
+An atlas that has changed is uploaded whole: a new glyph on a 1024-texel coverage atlas copies 1 MiB, and one on a distance-field or image atlas 4 MiB.
+The ground under a glyph is the fill of an opaque shape that holds its centre: text over a gradient, a picture or a translucent shape, or beyond 64 quads from its ground, takes the ground the lowering finds, and where that is on the other side of the ink's luminance from the real ground, its weight differs from the CPU's.
+A window is drawn whole each frame, not the region that changed.
+A popup is drawn on the CPU.
+The shader's gradients, bevels and dots are the CPU's formulas in single precision, so a pixel at a shape's edge may be a step off.

@@ -71,6 +71,26 @@ func typed(_ k: VX.Key) -> String? {
   return String(Character(scalar))
 }
 
+/// What became of a frame a window's GPU was given.
+public enum GPUFrame: Sendable {
+  /// Drawn and presented.
+  case presented
+  /// Not drawn: no image of the window's was free, or Radharc had no credit for another present. The frame comes
+  /// again.
+  case dropped
+  /// The GPU couldn't draw it: the CPU does (and the window has its next frames from the CPU if that goes on).
+  case failed
+}
+
+/// A GPU that draws a window's frames in place of the CPU (UIGPU, in KitGPU: D193; a program links it and asks with
+/// `Session.drawOnGPU`). It takes the painter as `UI.end` left it, whole, and presents the frame itself.
+@MainActor public protocol WindowGPU: AnyObject {
+  /// Draws `painter`'s display list into the window's next frame, `size` pixels, over `background` (0x00RRGGBB), and
+  /// presents it.
+  func draw(_ painter: Painter, size: (width: Int, height: Int), background: UInt32, config: Configure,
+            loop: inout Loop) -> GPUFrame
+}
+
 /// One window of a session: its app, the runner building its frames, and
 /// what its next frame takes.
 @MainActor public final class KitWindow {
@@ -134,6 +154,14 @@ func typed(_ k: VX.Key) -> String? {
   public internal(set) var renderedAt: Deadline?
   public internal(set) var lastPresent: (target: Deadline, at: Deadline)?
   public internal(set) var renderTime: UInt64 = 0
+  /// What draws this window's frames besides the CPU, if anything (`Session.gpu`).
+  var gpu: (any WindowGPU)?
+  /// Frames the GPU drew, and the frames it was given and the CPU drew (the GPU couldn't).
+  public internal(set) var gpuFrames = 0
+  public internal(set) var gpuRefused = 0
+  var gpuFailures = 0
+  /// Whether this window's frames are drawn on the GPU now.
+  public var drawsOnGPU: Bool { gpu != nil }
   /// Two damages as one (nil, all, wins).
   static func union(_ a: Rect?, _ b: Rect?) -> Rect? {
     guard let a else { return b }
@@ -207,6 +235,9 @@ func typed(_ k: VX.Key) -> String? {
   /// Each key down and up as the SDK gives it, before the app sees it:
   /// true takes it (rio's kbd, which hears the keys held).
   public var onKey: ((KitWindow, VX.Key, _ down: Bool) -> Bool)? = nil
+  /// What makes a window's GPU, if its frames are to be drawn on one (KitGPU's `Session.drawOnGPU`): given the window
+  /// and the loop; nil draws that window's frames on the CPU, as every window's are with none.
+  public var gpu: ((WindowID, inout Loop) -> (any WindowGPU)?)? = nil
 
   /// A session in `theme`, or in the theme Radharc has in force, followed
   /// as it changes; with `fonts`, or the faces the theme's typefaces name.
@@ -334,6 +365,7 @@ func typed(_ k: VX.Key) -> String? {
     runner.wake = { remote.wake() }
     runner.router = { [weak self] r in _ = try? self?.route(r) }
     let w = KitWindow(id: wid, app: app, runner: runner)
+    if let makeGPU = gpu { w.gpu = makeGPU(wid, &loop) }
     windows.append(w)
     loop.requestFrame(wid)
     return w
@@ -627,6 +659,41 @@ func typed(_ k: VX.Key) -> String? {
     }
   }
 
+  /// Draws `w`'s frame on its GPU, whole, and presents it. True if that is the frame's end: it was presented, or it
+  /// is to come again (no image free); false if the GPU couldn't draw it, which the CPU then does. A window whose
+  /// GPU fails three frames running draws on the CPU from then on.
+  func drawFrameOnGPU(_ w: KitWindow, _ c: Configure, began: Deadline) -> Bool {
+    guard let gpu = w.gpu else { return false }
+    let renderBegan = Deadline.now
+    let size = (width: Int(c.pixelWidth), height: Int(c.pixelHeight))
+    switch gpu.draw(w.runner.ui.painter, size: size, background: theme.color("chrome") & 0xFF_FFFF, config: c, loop: &loop) {
+    case .presented:
+      w.gpuFailures = 0
+      w.gpuFrames += 1
+      w.unpresented = false
+      w.pendingDamage = nil
+      // The CPU's buffers are as they were before these frames: its next frame draws all of it.
+      w.wholeNext = true
+      w.catchUp = false
+      w.presentedFor = w.target
+      w.renderTime = Deadline.now.since(renderBegan).nanoseconds
+      w.renderedAt = Deadline.now
+      w.frameTime = Deadline.now.since(began).nanoseconds
+      syncPopup(w)
+      return true
+    case .dropped:
+      w.unpresented = true
+      w.due = true
+      return true
+    case .failed:
+      w.gpuRefused += 1
+      w.gpuFailures += 1
+      if w.gpuFailures >= 3 { w.gpu = nil }
+      w.wholeNext = true
+      return false
+    }
+  }
+
   func frame(_ w: KitWindow, force: Bool = false) {
     let r = w.runner
     guard let c = w.config else { return }
@@ -657,7 +724,9 @@ func typed(_ k: VX.Key) -> String? {
         loop.requestFrame(w.id)
         return
       }
-      if changed || w.unpresented, let surface = loop.cpuSurface(w.id) {
+      if (changed || w.unpresented) && w.gpu != nil && drawFrameOnGPU(w, c, began: began) {
+        // Handled: drawn and presented, or to come again.
+      } else if changed || w.unpresented, let surface = loop.cpuSurface(w.id) {
         w.unpresented = false
         // Only what changed (M6m): this frame's damage and any unpresented
         // frames', or all of it.

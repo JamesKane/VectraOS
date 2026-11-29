@@ -24,6 +24,7 @@ func shaderSources() -> [String] {
 let shaderArrays = [
   ("graphics/loinnir/tests/shaders", "graphics/loinnir/tests/native/generated/LoinnirShaders.swift", "LoinnirShaders"),
   ("services/radharc/shaders", "services/radharc/gpu/generated/Shaders.swift", "RadharcShaders"),
+  ("ui/gpu/shaders", "ui/gpu/generated/Shaders.swift", "UIShaders"),
   ("drivers/gpu/tests/native/shaders", "drivers/gpu/tests/native/generated/CeilingShaders.swift", "CeilingShaders"),
   ("graphics/core/mali/shaders", "graphics/core/mali/lib/MaliShaders.swift", "MaliShaders"),
   ("graphics/gles/shaders", "graphics/gles/lib/generated/GLESShaders.swift", "GLESShaders"),
