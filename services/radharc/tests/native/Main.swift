@@ -142,16 +142,14 @@ func keyboardChecks(_ ns: Namespace, _ ring: inout InputConsumer, _ doorbell: bo
   check(!waitFor(&ring, doorbell, seconds: 2) { $0.kind == .keyDown } && keyboard().last == idle.last,
         "with no key held nothing repeats")
 
-  // Held 1.7 s at 500 ms and 30 a second: the first repeat after the delay, then every 1/30 s, the last before the release.
+  // Held 1.7 s at 500 ms and 30 a second: repeats while held, none before the delay. How
+  // many, and how far apart, are timings a loaded host changes; KeyRepeatTests judges them.
   let held = holdKey("a", 1700, &ring, doorbell)
   check(held.released && held.press?.code == 0x04, "a held key goes down once and comes up")
-  check(held.repeats.count >= 10 && held.repeats.count <= 45 && held.repeats.allSatisfy { $0.code == 0x04 && $0.character == 0x61 }
+  check(!held.repeats.isEmpty && held.repeats.allSatisfy { $0.code == 0x04 && $0.character == 0x61 }
           && held.repeats.allSatisfy { $0.flags & InputEvent.isRepeat != 0 && $0.ax == 0x61 }, "it repeats while held, flagged, with its character")
-  if let p = held.press, let first = held.repeats.first, let last = held.repeats.last, held.repeats.count > 1 {
-    let wait = first.time - p.time
-    check(wait >= 500_000_000 && wait < 800_000_000, "the first repeat comes after the 500 ms delay")
-    let every = (last.time - first.time) / Int64(held.repeats.count - 1)
-    check(every >= 30_000_000 && every <= 37_000_000, "the repeats are 1/30 s apart")
+  if let p = held.press, let first = held.repeats.first {
+    check(first.time - p.time >= 500_000_000, "no repeat comes before the 500 ms delay")
   } else {
     check(false, "the repeats have times")
   }
@@ -165,11 +163,9 @@ func keyboardChecks(_ ns: Namespace, _ ring: inout InputConsumer, _ doorbell: bo
         "the repeat's delay and rate set in Settings")
   check(until { keyboard().prefix(2) == [300, 10] }, "Radharc follows them")
   let slow = holdKey("b", 1500, &ring, doorbell)
-  check(slow.released && slow.repeats.count >= 5 && slow.repeats.count <= 14, "at 10 a second a 1.5 s hold repeats a few times")
-  if let p = slow.press, let first = slow.repeats.first, let last = slow.repeats.last, slow.repeats.count > 1 {
-    check(first.time - p.time >= 300_000_000 && first.time - p.time < 480_000_000, "the first comes after 300 ms")
-    let every = (last.time - first.time) / Int64(slow.repeats.count - 1)
-    check(every >= 95_000_000 && every <= 110_000_000, "and they are 1/10 s apart")
+  check(slow.released && !slow.repeats.isEmpty, "at 10 a second a 1.5 s hold repeats")
+  if let p = slow.press, let first = slow.repeats.first {
+    check(first.time - p.time >= 300_000_000, "none comes before the 300 ms delay")
   } else {
     check(false, "the slower repeats have times")
   }
