@@ -1312,6 +1312,11 @@ if(_glmark2_entries)
   croi_bootfs(bootfs-board-glmark2 "Building bootfs for glmark2 on the board"
     ${_board_entries} lib/factotum/keys=${PROJECT_SOURCE_DIR}/services/factotum/keys ${_glmark2_offscreen_entries}
     etc/manifests/glmark2-offscreen.manifest=${PROJECT_SOURCE_DIR}/ports/glmark2/glmark2-offscreen.manifest)
+  # And in a window of Radharc's on the display, the GPU application the compositor's composing is measured against.
+  croi_bootfs(bootfs-board-glmark2-window "Building bootfs for glmark2 in a window on the board"
+    ${_board_entries} lib/factotum/keys=${PROJECT_SOURCE_DIR}/services/factotum/keys ${_radharc_entries}
+    ${_glmark2_offscreen_entries}
+    etc/manifests/glmark2-window.manifest=${PROJECT_SOURCE_DIR}/ports/glmark2/glmark2-window.manifest)
 endif()
 # vkmark on the board (vkmark(8)): the board image with the port, run off-screen until vkmark ends; and Radharc on the
 # display with vkmark in a window of it, until vkmark ends.

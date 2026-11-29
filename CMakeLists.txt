@@ -345,6 +345,10 @@ if(CROI_ARCH STREQUAL arm64)
     croi_esp(board-glmark2 "userboot.next=bin/launcher userboot.shutdown=reboot croi.halt_on_panic=false launcher.until=glmark2-offscreen"
       BOOTFS bootfs-board-glmark2)
   endif()
+  if(TARGET bootfs-board-glmark2-window)
+    croi_esp(board-glmark2-window "userboot.next=bin/launcher userboot.shutdown=reboot croi.halt_on_panic=false launcher.until=glmark2-window"
+      BOOTFS bootfs-board-glmark2-window)
+  endif()
   # vkmark on the board (vkmark(8)), off-screen and in a window of Radharc's, rebooting into its own OS when done.
   if(TARGET bootfs-board-vkmark)
     croi_esp(board-vkmark "userboot.next=bin/launcher userboot.shutdown=reboot croi.halt_on_panic=false launcher.until=vkmark-offscreen"
