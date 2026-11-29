@@ -317,7 +317,7 @@ croi_boot_program_test(launch launcher launcher.until=launch-test)
 set(_tls_port_amd64 28100)
 set(_tls_port_arm64 28104)
 set(_tls_port_rv64 28108)
-croi_esp(tls "userboot.next=bin/launcher${_shutdown} croi.debug_syscalls=on launcher.until=tls-test" ALL)
+croi_esp(tls "userboot.next=bin/launcher${_shutdown} croi.debug_syscalls=on launcher.until=tls-test" BOOTFS bootfs-tls ALL)
 add_test(NAME boot-tls
   COMMAND ${CMAKE_SOURCE_DIR}/system/tls/tests/boot-tls.sh ${CROI_QEMU} ${_tls_port_${CROI_ARCH}} ${CROI_ARCH}
           ${CMAKE_BINARY_DIR}/esp-tls ${CMAKE_BINARY_DIR}/qemu-tls ${CROI_EDK2_DIR} ${CMAKE_SOURCE_DIR}/system/tls/tests/pki)

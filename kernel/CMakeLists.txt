@@ -768,8 +768,6 @@ set(_bootfs_entries bin/m2=${_m2} bin/sys-test=${_sys_test} bin/dl-test=${_dl_te
           bin/launcher=${_launcher} etc/launcher/apps=${_launch}/launcher/apps
           bin/launch-service=${_launch_service} bin/launch-app=${_launch_app}
           bin/launch-test=${_launch_test} etc/manifests/a.manifest=${_manifests}/a.manifest
-          bin/tls-test=${_tls_test} etc/manifests/tls-test.manifest=${_tls_tests}/native/tls-test.manifest
-          lib/tls/roots.pem=${_tls_tests}/pki/roots.pem lib/tls/other-root.pem=${_tls_tests}/pki/other-root.pem
           etc/manifests/b.manifest=${_manifests}/b.manifest
           etc/manifests/launch-test.manifest=${_launch_test_manifest} ${_time_bootfs}
           bin/bootfs=${_bootfs_service} etc/manifests/bootfs.manifest=${_manifests}/bootfs.manifest
@@ -815,6 +813,13 @@ function(croi_bootfs name comment)
 endfunction()
 croi_bootfs(bootfs "Building bootfs"
   ${_bootfs_entries})
+# boot-tls's (D190): bootfs and bin/tls-test with the test PKI's roots in
+# lib/tls. Only this image has them: the roots' keys are in the tree
+# (system/tls/tests/pki), and an image ships no roots (tls(2)).
+croi_bootfs(bootfs-tls "Building bootfs for boot-tls"
+  ${_bootfs_entries}
+  bin/tls-test=${_tls_test} etc/manifests/tls-test.manifest=${_tls_tests}/native/tls-test.manifest
+  lib/tls/roots.pem=${_tls_tests}/pki/roots.pem lib/tls/other-root.pem=${_tls_tests}/pki/other-root.pem)
 # glmark2 started by userboot in QEMU (glmark2(8)): how far it gets without a GPU's EGL.
 if(_glmark2_entries)
   croi_bootfs(bootfs-glmark2 "Building bootfs for glmark2 in QEMU" ${_bootfs_entries} ${_glmark2_entries})
