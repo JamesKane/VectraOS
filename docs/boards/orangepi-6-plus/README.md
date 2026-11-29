@@ -454,6 +454,18 @@ the address the node took by DHCP (its console prints it). A tier 1 program is
 checked against the `lib/` of the image the board runs, so build both from the
 one tree.
 
+UIGPU (D193, 2026-11-28): compose-test's check draws UICore's kit frame in
+both shipped themes at 100% and 200% on the Mali driver (`UIGPU: ...`
+lines) and compares it with the CPU renderer's: at most 2 steps in a
+channel, no pixel beyond 3, the frame in 0.48 to 1.42 ms of GPU time,
+submit to done, against 1.23 to 5.24 ms on the CPU (the same line).. `esp-board-kit-gpu` is the board image with Radharc on the display
+and kit-gpu-test in a window of it (a Kit window drawn on the GPU, the
+theme followed, a refused frame drawn on the CPU), run until it ends and
+judged by its last line:
+
+    BOARD_PASS="kit-gpu-test: passed" BOARD_DEADLINE=420 \
+      .claude/skills/board-run/board-run.sh build/arm64/esp-board-kit-gpu LOG
+
 The desktop: `build/arm64/esp-board-desktop` is the cpu image with
 Radharc, rio and its apps, on linlon(3)'s HDMI output (1080p60, CPU
 composited). The keyboard and mouse on USB1's Terminus hub are a

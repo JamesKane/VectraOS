@@ -108,9 +108,12 @@ system/ndb/	all	NdbFileTests,NdbTests,ThemesTests,UICoreTests,RadharcTests,KitTe
 system/settings/	all	SettingsTests,TrackerTests,PreferencesAppTests	boot-launch,boot-desktop,boot-tracker,boot-deskbar,boot-settings,boot-workspaces	man
 codecs/	all	CodecsTests,TrackerTests	boot-tracker	man
 ui/theme/	all	ThemesTests,UICoreTests,RadharcTests,KitTests,RioTests,TerminalAppTests,TrackerAppTests,DeskbarAppTests,PreferencesAppTests,InspectorAppTests,NoticesTests	boot-launch,boot-desktop,desktop-pixels,boot-kit,boot-rio,boot-rio-kvm,boot-vt,boot-sdk,boot-tracker,boot-deskbar,boot-settings,boot-notices	man
-ui/core/	all	UICoreTests,KitTests,RioTests,TerminalAppTests,TrackerAppTests,RadharcTests,DeskbarAppTests,PreferencesAppTests,InspectorAppTests,NoticesTests	boot-launch,boot-kit,boot-rio,boot-rio-kvm,boot-vt,boot-desktop,desktop-pixels,boot-sdk,boot-tracker,boot-deskbar,boot-settings,boot-notices	man
+ui/core/	all	UICoreTests,KitTests,RioTests,TerminalAppTests,TrackerAppTests,RadharcTests,DeskbarAppTests,PreferencesAppTests,InspectorAppTests,NoticesTests,UIGPUTests	boot-launch,boot-kit,boot-rio,boot-rio-kvm,boot-vt,boot-desktop,desktop-pixels,boot-sdk,boot-tracker,boot-deskbar,boot-settings,boot-notices,boot-venus,boot-board	man
 ui/access/	all	AccessTreeTests,UICoreTests,KitTests	boot-launch,boot-kit,boot-rio,boot-rio-kvm,boot-vt	man
 ui/kit/	all	KitTests,RioTests,TerminalAppTests,TrackerAppTests,DeskbarAppTests,PreferencesAppTests,InspectorAppTests	boot-kit,boot-rio,boot-rio-kvm,boot-vt,boot-tracker,boot-deskbar,boot-settings	man
+ui/kit/gpu/	all	KitTests	boot-kit,boot-venus,boot-board	man
+ui/kit/platform/	all	KitTests,RioTests,TerminalAppTests,TrackerAppTests,DeskbarAppTests,PreferencesAppTests,InspectorAppTests	boot-kit,boot-venus,boot-rio,boot-rio-kvm,boot-vt,boot-tracker,boot-deskbar,boot-settings	man
+ui/kit/tests/native-gpu/	all	-	boot-venus	man
 shell/rio/	all	RioTests	boot-rio,boot-rio-kvm,boot-vt	man
 shell/vt/	all	TerminalCoreTests,TerminalAppTests	boot-vt	man
 shell/tracker/	all	TrackerTests,TrackerAppTests	boot-tracker	man
@@ -230,6 +233,7 @@ drivers/display/linlon/	all	LinlonTests	boot-board	man
 drivers/display/dptx/	all	DPTXTests	boot-board	man
 drivers/gpu/	all	MaliTests,MaliCheckTests	boot-venus,boot-board	man
 services/radharc/gpu/	all	-	boot-venus,boot-board	man
+ui/gpu/	all	UIGPUTests,ValhallBackendTests,ShaderCompilerTests	boot-venus,boot-board,boot-kit	man
 services/radharc/shaders/	all	-	boot-venus,boot-board	man
 services/radharc/tests/gpu/	all	-	boot-venus,boot-board	man
 drivers/net/	all	NetClassTests,K1EmacTests	boot-launch,boot-cpu,boot-board,boot-devicetree-bus	man

@@ -12,11 +12,14 @@
 //   `qemu: mouse_button`).
 // - Neon Tab loaded through theme/ctl: the window redrawn in it, the
 //   sample drawn as recorded in it and its own faces; then Platinum Indigo.
+// - A session asked to draw on the GPU, with none to draw on: the CPU draws, and everything above is as
+//   without the ask.
 // - An idle Kit window: its loop wakes only for a wake.
 // - A second window opened: the first, losing the focus, isn't drawn
 //   again.
 
 import Kit
+import KitGPU
 import KitPlatform
 import KitSample
 import Node
@@ -118,6 +121,8 @@ enum Step { case shown, focused, typed, submitted, pasted, sent, clicked, neon, 
       print("kit-test: FAILED: a session: \(error)")
       exit(1)
     }
+    // Asked to draw on the GPU, with none in /dev (this manifest mounts none): the CPU draws the windows.
+    session.drawOnGPU()
     check(session.theme.name == "platinum-indigo", "the session is in the theme in force, Platinum Indigo")
     check([FontRole.display, .body, .mono, .ui].allSatisfy { session.fonts.has($0) },
           "its typefaces name a face for each role")
@@ -141,6 +146,7 @@ enum Step { case shown, focused, typed, submitted, pasted, sent, clicked, neon, 
       print("kit-test: FAILED: a window: \(error)")
       exit(1)
     }
+    check(!window.drawsOnGPU, "a window asked to draw on the GPU, with none, is drawn on the CPU")
     // A point of the window's background, on the screen.
     let (bx, by) = (100 + 316, 100 + 156)
     var step = Step.shown

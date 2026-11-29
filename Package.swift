@@ -566,13 +566,20 @@ let text: [Target] = [
   .testTarget(name: "UICoreTests", dependencies: ["UICore", "AccessTree", "IconGen", "Light", "PixelKernels", "Raster", "TextLayout", "GlyphAtlas",
                                                  "OpenType"],
               path: "ui/core/tests", swiftSettings: [.unsafeFlags(["-O"], .when(configuration: .debug))]),
+  // UIGPU (D193): UICore's display list drawn by Loinnir. Its lowering, which needs no GPU, is tested here; its shader's
+  // pixels are checked on a GPU (uigpu-test: Venus, the board).
+  .target(name: "UIGPULowering", dependencies: ["UICore"], path: "ui/gpu/lowering", swiftSettings: tier0),
+  .target(name: "UIGPU", dependencies: ["UIGPULowering", "UICore", "Loinnir", "GlyphAtlas", "Light"], path: "ui/gpu",
+          exclude: ["lowering", "tests", "shaders"], sources: ["lib", "generated"], swiftSettings: tier0),
+  .testTarget(name: "UIGPUTests", dependencies: ["UIGPULowering", "UICore", "GlyphAtlas", "OpenType", "TextLayout"],
+              path: "ui/gpu/tests"),
   // Kit (ui/kit, todhchai's, D107): views written with result builders
   // over UICore, bindings and async actions; full Swift, tier 1 on the
   // device. Its platform (ui/kit/platform) is the device's, over the SDK.
   .target(name: "Kit", dependencies: ["UICore", "AccessTree"], path: "ui/kit/lib"),
   .target(name: "KitSample", dependencies: ["Kit", "GlyphAtlas", "TextLayout"], path: "ui/kit/sample"),
   .testTarget(name: "KitTests", dependencies: ["Kit", "KitSample", "GlyphAtlas", "OpenType", "TextLayout"],
-              path: "ui/kit/tests", exclude: ["native", "kit-sample.tsv"],
+              path: "ui/kit/tests", exclude: ["native", "native-gpu", "kit-sample.tsv"],
               swiftSettings: [.unsafeFlags(["-O"], .when(configuration: .debug))]),
   // rio (shell/rio, D75, D107): a window's text, its files and wctl's
   // verbs, and the window as a Kit app; bin/rio serves them on the device.

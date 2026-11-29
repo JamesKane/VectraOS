@@ -333,6 +333,18 @@ function(croi_tier1 bootfs_var depends_var)
   croi_tier1_library(GPUCoreMali SOURCES ${_gpu_core_mali_t1} USES GPUCore MaliCore ValhallBackend ShaderCompiler ValhallISA GPUClient
                      GPUDevice IPC Node Sys INCLUDES system/trace/c/include)
   croi_tier1_library(VulkanLowering SOURCES ${_vulkan_lowering_t1} USES ShaderCompiler)
+  # Loinnir (loinnir(2)) and UIGPU (uigpu(2), D193), for Kit programs that draw their windows on the GPU (KitGPU, below):
+  # the SDK's GPU library on the core, and UICore's display list drawn by it.
+  file(GLOB _loinnir_t1 RELATIVE ${PROJECT_SOURCE_DIR} CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/graphics/loinnir/lib/*.swift
+       ${PROJECT_SOURCE_DIR}/graphics/loinnir/native/*.swift)
+  file(GLOB _ui_gpu_lowering_t1 RELATIVE ${PROJECT_SOURCE_DIR} CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/ui/gpu/lowering/*.swift)
+  file(GLOB _ui_gpu_t1 RELATIVE ${PROJECT_SOURCE_DIR} CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/ui/gpu/lib/*.swift
+       ${PROJECT_SOURCE_DIR}/ui/gpu/generated/*.swift)
+  croi_tier1_library(Loinnir SOURCES ${_loinnir_t1} USES GPUCore GPUCoreMali GPUCoreVulkan GPUClient GPUDevice VX Sys
+                     INCLUDES ${_gpu_c_includes} system/trace/c/include)
+  croi_tier1_library(UIGPULowering SOURCES ${_ui_gpu_lowering_t1} USES UICore)
+  croi_tier1_library(UIGPU SOURCES ${_ui_gpu_t1} USES UIGPULowering UICore Loinnir GlyphAtlas Light
+                     INCLUDES ${_gpu_c_includes} system/trace/c/include)
   # The GLSL ES 1.00 front end (graphics/glsl, D183): the GLES library's shaders into the SPIR-V the lowering takes.
   file(GLOB _glsl_t1 RELATIVE ${PROJECT_SOURCE_DIR} CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/graphics/glsl/*.swift)
   croi_tier1_library(GLSL SOURCES ${_glsl_t1})
@@ -535,14 +547,29 @@ function(croi_tier1 bootfs_var depends_var)
   croi_tier1_library(Kit SOURCES ui/kit/lib/Kit.swift USES UICore AccessTree)
   croi_tier1_library(KitSample SOURCES ui/kit/sample/Sample.swift USES Kit)
   croi_tier1_library(KitPlatform SOURCES ui/kit/platform/Run.swift USES Kit VX Kbdfs Node Sys INCLUDES system/trace/c/include)
+  # Kit's windows on the GPU (kit(2), D193): a library of its own, so that Kit programs that don't ask don't link the GPU.
+  croi_tier1_library(KitGPU SOURCES ui/kit/gpu/KitGPU.swift USES Kit KitPlatform Loinnir UIGPU UIGPULowering UICore VX
+                     INCLUDES ${_gpu_c_includes} system/trace/c/include)
   set(_kit_libs KitPlatform KitSample Kit VX Plumber Radharc Kbdfs UICore AccessTree Themes NdbFile TextLayout PixelKernels Light
                 GlyphAtlas MSDF Raster Shape OpenType TDUnicode)
   set(_kit_so ${_kit_libs})
   list(TRANSFORM _kit_so PREPEND ${_lib}/lib)
   list(TRANSFORM _kit_so APPEND .so)
+  # The GPU a Kit program that asks for it links (KitGPU and what it draws with): kit-test asks, and finds none in
+  # boot-kit's image; kit-gpu-test (boot-venus) draws on one.
+  set(_kitgpu_libs KitGPU UIGPU UIGPULowering Loinnir ${_gpu_libs})
+  set(_kitgpu_so ${_kitgpu_libs})
+  list(TRANSFORM _kitgpu_so PREPEND ${_lib}/lib)
+  list(TRANSFORM _kitgpu_so APPEND .so)
+  set(_kitgpu_flags -I ${PROJECT_SOURCE_DIR}/graphics/vulkan/c/include -I ${PROJECT_SOURCE_DIR}/graphics/venus/c/include)
+  # The Vulkan loader names its driver registry's symbol (td_vulkan_driver), which no code of the program uses: needed whole.
+  set(_kitgpu_link --no-as-needed ${_lib}/libVulkanDriversNative.so --as-needed)
   croi_tier1_dynamic(kit-test SOURCES ${PROJECT_SOURCE_DIR}/ui/kit/tests/native/Main.swift ${_native_check}
-                     FLAGS -parse-as-library ${_t1_flags} LIBS ${_kit_so} ${_t1_so} ${_fdio})
+                     FLAGS -parse-as-library ${_t1_flags} ${_kitgpu_flags} LINK ${_kitgpu_link} LIBS ${_kitgpu_so} ${_kit_so} ${_t1_so} ${_fdio})
   set_property(GLOBAL PROPERTY CROI_TIER1_KIT_TEST ${_out}/kit-test)
+  croi_tier1_dynamic(kit-gpu-test SOURCES ${PROJECT_SOURCE_DIR}/ui/kit/tests/native-gpu/Main.swift ${_native_check}
+                     FLAGS -parse-as-library ${_t1_flags} ${_kitgpu_flags} LINK ${_kitgpu_link} LIBS ${_kitgpu_so} ${_kit_so} ${_t1_so} ${_fdio})
+  set_property(GLOBAL PROPERTY CROI_TIER1_KIT_GPU_TEST ${_out}/kit-gpu-test)
   # rio (shell/rio, rio(1)): text windows in Radharc running rc, in the
   # desktop's images (kernel/CMakeLists.txt); rio-test, which boot-rio boots.
   # vt (shell/vt, vt(1)): TerminalCore and its screen as a Kit app, in a
@@ -619,7 +646,7 @@ function(croi_tier1 bootfs_var depends_var)
     croi_tier1_vkmark()
   endif()
   # Every library tier 1 built, shared, in bootfs's lib/.
-  foreach(_so ${_t1_so} ${_kit_so} ${_app_so} ${_gpu_so} ${_gles_so} ${_lib}/libRc.so ${_lib}/libCommands.so ${_lib}/libLd.so)
+  foreach(_so ${_t1_so} ${_kit_so} ${_kitgpu_so} ${_app_so} ${_gpu_so} ${_gles_so} ${_lib}/libRc.so ${_lib}/libCommands.so ${_lib}/libLd.so)
     get_filename_component(_n ${_so} NAME)
     set_property(GLOBAL APPEND PROPERTY CROI_TIER1_SHARED lib/${_n}=${_so})
     set_property(GLOBAL APPEND PROPERTY CROI_TIER1_SHARED_FILES ${_so})
@@ -647,7 +674,7 @@ function(croi_tier1 bootfs_var depends_var)
   list(REMOVE_DUPLICATES _t1_shared_files)
   list(APPEND _entries ${_t1_shared})
   list(APPEND _files ${_t1_shared_files})
-  add_custom_target(tier1 ALL DEPENDS ${_files} ${_devloop_t1} ${_out}/kit-test ${_out}/vulkan-test ${_vulkan_test} ${_vulkan_present} ${_out}/gl-test ${_shell_outputs})
+  add_custom_target(tier1 ALL DEPENDS ${_files} ${_devloop_t1} ${_out}/kit-test ${_out}/kit-gpu-test ${_out}/vulkan-test ${_vulkan_test} ${_vulkan_present} ${_out}/gl-test ${_shell_outputs})
   set(${bootfs_var} ${_entries} PARENT_SCOPE)
   set(${depends_var} ${_files} PARENT_SCOPE)
   # The top level boots each (CMakeLists.txt).

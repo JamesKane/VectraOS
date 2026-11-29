@@ -57,7 +57,7 @@ public enum KitFrame {
       if on {
         // A check's mark is a square in its ink; a radio's a disc.
         var mark = Style(fill: s.ink, ink: s.ink)
-        mark.radius = name == "radio" ? 4 : 0
+        mark.radius = name.utf8.first == UInt8(ascii: "r") ? 4 : 0  // bytes: tier 0 has no string comparison
         p.shape(x + 3, y + 3, 8, 8, mark)
       }
       x += 20
@@ -109,8 +109,8 @@ public enum KitFrame {
     let th = tab.padding.top + p.lineHeight(tab) + tab.padding.bottom
     var tabs: [(x: Float, w: Float, title: String)] = []
     x = x0
-    for title in ["Threads", "Rings", "Budgets"] {
-      let w = tab.padding.left + p.measure(title, title == "Threads" ? chosen : tab) + tab.padding.right
+    for (i, title) in ["Threads", "Rings", "Budgets"].enumerated() {
+      let w = tab.padding.left + p.measure(title, i == 0 ? chosen : tab) + tab.padding.right
       tabs.append((x, w, title))
       x += w - 1
     }

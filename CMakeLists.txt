@@ -357,6 +357,12 @@ if(CROI_ARCH STREQUAL arm64)
     croi_esp(board-vkmark-window "userboot.next=bin/launcher userboot.shutdown=reboot croi.halt_on_panic=false launcher.until=vkmark-window"
       BOOTFS bootfs-board-vkmark-window)
   endif()
+  # A Kit window drawn on the GPU, on the board (kit-gpu-test(8)): Radharc on the display, the test in a window of it,
+  # until it ends, then rebooting into the board's own OS.
+  if(TARGET bootfs-board-kit-gpu)
+    croi_esp(board-kit-gpu "userboot.next=bin/launcher userboot.shutdown=reboot croi.halt_on_panic=false launcher.until=kit-gpu-test"
+      BOOTFS bootfs-board-kit-gpu)
+  endif()
   # The board's desktop: Radharc on its display, and the cpu server.
   croi_esp(board-desktop "userboot.next=bin/launcher croi.debug_syscalls=on croi.halt_on_panic=false"
     BOOTFS bootfs-board-desktop)

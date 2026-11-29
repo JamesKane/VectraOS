@@ -46,13 +46,18 @@ final class NativePresentation: LoinnirPresentation {
   /// Images in the ring: one on the glass, one being read by Radharc's next frame, one to draw.
   static let ringSize = 3
   let window: WindowID
+  /// The ring's images' format: `.bgra8`, or `.bgra8srgb` for a program whose blends are in linear light (UIGPU's).
+  let format: TextureFormat
   var ring: [PresentSlot] = []
   /// The ring's slot being drawn into, until it is presented.
   var drawing: Int?
   /// Frames presented, and frames that found no free image or no credit and were dropped.
   var presented = 0
   var dropped = 0
-  init(window: WindowID) { self.window = window }
+  init(window: WindowID, format: TextureFormat) {
+    self.window = window
+    self.format = format
+  }
 }
 
 extension Loinnir {
@@ -70,10 +75,12 @@ extension Loinnir {
     return Handle(raw: raw)
   }
 
-  /// A GPU for drawing into `window`.
-  public static func open(window: WindowID, loop: inout Loop) throws(LoinnirError) -> Loinnir {
+  /// A GPU for drawing into `window`, whose frames' format is `format`: `.bgra8`, or `.bgra8srgb`, whose bytes are
+  /// sRGB, for blending in linear light.
+  public static func open(window: WindowID, loop: inout Loop, format: TextureFormat = .bgra8) throws(LoinnirError) -> Loinnir {
+    guard format == .bgra8 || format == .bgra8srgb else { throw .unsupported("a window's frames of this format") }
     let gpu = try Loinnir(gpu: try GPUContext())
-    gpu.presentation = NativePresentation(window: window)
+    gpu.presentation = NativePresentation(window: window, format: format)
     return gpu
   }
 
@@ -102,7 +109,7 @@ extension Loinnir {
   func makeRing(_ p: NativePresentation, _ loop: inout Loop, width: Int32, height: Int32) throws(LoinnirError) {
     for _ in 0..<NativePresentation.ringSize {
       let frame: PresentImage
-      do { frame = try core.makePresentImage(format: .bgra8, width: width, height: height, usage: .renderTarget) } catch {
+      do { frame = try core.makePresentImage(format: p.format.core, width: width, height: height, usage: .renderTarget) } catch {
         throw LoinnirError(error)
       }
       guard let raw = frame.exportHandle(core) else {
@@ -123,7 +130,7 @@ extension Loinnir {
         core.destroy(frame)
         throw .window("\(error)")
       }
-      p.ring.append(PresentSlot(frame: frame, texture: adopt(frame.image, format: .bgra8), image: image, timeline: timeline != nil))
+      p.ring.append(PresentSlot(frame: frame, texture: adopt(frame.image, format: p.format), image: image, timeline: timeline != nil))
     }
   }
 

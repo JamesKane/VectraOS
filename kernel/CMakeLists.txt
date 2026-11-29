@@ -868,6 +868,16 @@ get_property(_peer_bench GLOBAL PROPERTY CROI_TIER1_PEER_BENCH)
 croi_bootfs(bootfs-cpu "Building bootfs for vx boot --cpu"
   ${_cpu_image_entries} ${_cpu_entries} ${_peer_bench}
   lib/cpu/terminal=${CMAKE_BINARY_DIR}/cpu/terminal lib/factotum/keys=${PROJECT_SOURCE_DIR}/services/factotum/keys)
+# The faces Kit's programs choose from (data/fonts, with their licences):
+# lib/fonts/<family>/<file>.
+file(GLOB _font_files RELATIVE ${PROJECT_SOURCE_DIR}/data/fonts CONFIGURE_DEPENDS
+     ${PROJECT_SOURCE_DIR}/data/fonts/*/*.ttf ${PROJECT_SOURCE_DIR}/data/fonts/*/*.otf
+     ${PROJECT_SOURCE_DIR}/data/fonts/*/OFL.txt ${PROJECT_SOURCE_DIR}/data/fonts/*/LICENSE.md)
+list(FILTER _font_files EXCLUDE REGEX "^spleen/")
+set(_font_entries)
+foreach(_f ${_font_files})
+  list(APPEND _font_entries lib/fonts/${_f}=${PROJECT_SOURCE_DIR}/data/fonts/${_f})
+endforeach()
 # The board images: every service, the console and its shell among them,
 # with fs on an NVMe disk's taisce partition
 # (services/fs/fs-nvme.manifest), and without the test programs or the
@@ -926,7 +936,8 @@ croi_bootfs(bootfs-board "Building bootfs for the board"
   bin/compose-test=${_compose_test}
   etc/manifests/compose-test.manifest=${PROJECT_SOURCE_DIR}/services/radharc/tests/gpu/compose-test-board.manifest
   lib/theme/platinum-indigo=${PROJECT_SOURCE_DIR}/ui/theme/themes/platinum-indigo
-  lib/theme/neon-tab=${PROJECT_SOURCE_DIR}/ui/theme/themes/neon-tab)
+  lib/theme/neon-tab=${PROJECT_SOURCE_DIR}/ui/theme/themes/neon-tab
+  ${_font_entries})
 # The board image with bin/wedge and its manifest, run until the wedge ends (it
 # never does): a board run wedged on purpose, which croi.watchdog_limit= ends.
 croi_bootfs(bootfs-board-wedge "Building bootfs for a wedged board run"
@@ -1071,16 +1082,6 @@ add_dependencies(bootfs-board-cpu cpu-keys)
 # framebuffer from the console and /dev/kbd from its shell, without the
 # launcher's own test and its services. bootfs-desktop-test.img has
 # desktop-test (boot-desktop); bootfs-desktop.img is vx boot --desktop's.
-# The faces Kit's programs choose from (data/fonts, with their licences):
-# lib/fonts/<family>/<file>.
-file(GLOB _font_files RELATIVE ${PROJECT_SOURCE_DIR}/data/fonts CONFIGURE_DEPENDS
-     ${PROJECT_SOURCE_DIR}/data/fonts/*/*.ttf ${PROJECT_SOURCE_DIR}/data/fonts/*/*.otf
-     ${PROJECT_SOURCE_DIR}/data/fonts/*/OFL.txt ${PROJECT_SOURCE_DIR}/data/fonts/*/LICENSE.md)
-list(FILTER _font_files EXCLUDE REGEX "^spleen/")
-set(_font_entries)
-foreach(_f ${_font_files})
-  list(APPEND _font_entries lib/fonts/${_f}=${PROJECT_SOURCE_DIR}/data/fonts/${_f})
-endforeach()
 # Radharc, its themes and its faces: the desktop's images', and the board's.
 set(_radharc_entries bin/radharc=${_radharc} etc/manifests/radharc.manifest=${PROJECT_SOURCE_DIR}/services/radharc/radharc.manifest
           lib/theme/platinum-indigo=${PROJECT_SOURCE_DIR}/ui/theme/themes/platinum-indigo
@@ -1122,6 +1123,7 @@ croi_bootfs(bootfs-display-test "Building bootfs for boot-display"
 set(_compose_test ${CMAKE_CURRENT_BINARY_DIR}/composetest.elf)
 croi_user_program(${_compose_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/radharc/tests/gpu/Main.swift
   ${PROJECT_SOURCE_DIR}/services/radharc/tests/gpu/LoinnirPresent.swift ${PROJECT_SOURCE_DIR}/services/radharc/tests/gpu/ImportedWindow.swift
+  ${PROJECT_SOURCE_DIR}/ui/gpu/tests/native/UIGPUCheck.swift
   ${_native_check}
   INCLUDES ${PROJECT_SOURCE_DIR}/graphics/vulkan/c/include ${PROJECT_SOURCE_DIR}/graphics/venus/c/include)
 set(_compose_tests ${PROJECT_SOURCE_DIR}/services/radharc/tests/gpu)
@@ -1133,8 +1135,14 @@ set(_compose_cpu_manifest ${PROJECT_SOURCE_DIR}/services/radharc/tests/cpu/compo
 set(_twenty ${CMAKE_CURRENT_BINARY_DIR}/twenty.elf)
 croi_user_program(${_twenty} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/shell/layouts/tests/board/Main.swift)
 set(_twenty_manifest ${PROJECT_SOURCE_DIR}/shell/layouts/tests/board/twenty.manifest)
+get_property(_kit_gpu_test GLOBAL PROPERTY CROI_TIER1_KIT_GPU_TEST)
+set(_kit_gpu_entries)
+if(_kit_gpu_test)
+  set(_kit_gpu_entries bin/kit-gpu-test=${_kit_gpu_test}
+      etc/manifests/kit-gpu-test.manifest=${PROJECT_SOURCE_DIR}/ui/kit/tests/native-gpu/kit-gpu-test.manifest)
+endif()
 croi_bootfs(bootfs-venus-test "Building bootfs for boot-venus"
-  ${_desktop_entries}
+  ${_desktop_entries} ${_kit_gpu_entries}
   bin/loinnir-test=${_loinnir_test} etc/manifests/loinnir-test.manifest=${_loinnir_tests}/loinnir-test.manifest
   ${_vulkan_test_entries}
   bin/compose-test=${_compose_test} etc/manifests/compose-test.manifest=${_compose_tests}/compose-test.manifest)
@@ -1315,6 +1323,15 @@ if(_vkmark_entries)
   croi_bootfs(bootfs-board-vkmark-window "Building bootfs for vkmark in a window on the board"
     ${_board_entries} lib/factotum/keys=${PROJECT_SOURCE_DIR}/services/factotum/keys ${_radharc_entries}
     ${_vkmark_run_entries} etc/manifests/vkmark-window.manifest=${PROJECT_SOURCE_DIR}/ports/vkmark/vkmark-window.manifest)
+endif()
+
+# kit-gpu-test on the board (kit-gpu-test(8)): the board image with Radharc on the display and the test in a window of
+# it, run until it ends.
+if(_kit_gpu_test)
+  croi_bootfs(bootfs-board-kit-gpu "Building bootfs for a Kit window on the GPU, on the board"
+    ${_board_entries} lib/factotum/keys=${PROJECT_SOURCE_DIR}/services/factotum/keys ${_radharc_entries}
+    bin/kit-gpu-test=${_kit_gpu_test}
+    etc/manifests/kit-gpu-test.manifest=${PROJECT_SOURCE_DIR}/ui/kit/tests/native-gpu/kit-gpu-test.manifest)
 endif()
 
 # Atomics count with one AMO, never a checked add's LR/SC loop
