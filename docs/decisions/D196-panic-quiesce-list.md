@@ -72,7 +72,41 @@ replaces.
 - devmgr's `enumeration` file says `bus mastering on at start: N` (read before
   any driver binds) and `panic quiesce list: N registered, M refused`.
 
-<!-- BOARD -->
+## On the board
+
+`esp-board-cpu-panic` (`croi.panic=warmboot croi.debug_syscalls=on`), built on
+the Mac at ddbab564, with the GPU running (mali `on`): devmgr found 8 PCI
+functions, 6 with bus mastering on when it found them, and registered 8
+sets. A panic forced over `vx cpu` (`echo panic >/crash/ctl`), three times:
+the kernel printed `panic quiesce: 8 sets, 8 writes, 0 polls, 0 timed out,
+5750 us`, `warm boot into the next kernel`, the new kernel printed `THE
+PREVIOUS BOOT PANICKED`, crashd published the record to `/data/crash/N`
+(`kernel 1`), the new devmgr found `bus mastering on at start: 0` and
+registered its list again, and `reboot` returned the board to FreeBSD. No reset
+followed a jump. D191's three resets came with the same devices running, so
+**bus mastering was the device left running that killed the next kernel**; the
+GPU's MCU halt and the other writes the owner allowed for were not needed
+here, and nothing was added for them: the list's format takes them
+(a `WRITE` and a `POLL` through a resource devmgr holds for the GPU) when a
+board shows one is.
+
+The replay takes 5.75 ms for 8 sets on the board, almost all of it config
+reads and writes through the ECAM (about 0.7 ms a function); a machine with
+the 128 sets the list allows would take about 90 ms.
+
+## What is left
+
+- **A device that is not a PCI function** has no set: the GPU (an ACPI device)
+  is left running, as the other platform devices are. If one needs a write
+  (the GPU's MCU disable and soft reset are plain register writes and polls),
+  the manifest would name them (`quiesce` lines in `driver.manifest`, offsets
+  from the device's first region) and devmgr would register them when the
+  device is `on` and remove them before it is powered down, since a register
+  read after a provider cut the power is an SError (D169). Not built: no
+  evidence asks for it.
+- **A function behind a controller devmgr powers down** keeps its set; the
+  replay reads its configuration space as the hardware answers.
+- **A panic that resets** (no `croi.panic=warmboot`) doesn't replay the list.
 
 ## Alternatives that lost
 
