@@ -77,7 +77,7 @@ func fonts() throws -> Fonts {
                  width: 640, height: 420)
   r.frame(FrameInput())
   #expect(r.ui.access.contains { $0.role == .cell && $0.label == "devmgr" })
-  #expect(r.ui.access.contains { $0.label == "/proc · once a second" })
+  #expect(r.ui.access.contains { $0.label == "Updates every second" })
   let row = try #require(r.ui.access.first { $0.role == .cell && $0.label == "devmgr" })
   let at = (row.x + row.width / 2, row.y + row.height / 2)
   r.frame(FrameInput(pointerX: at.0, pointerY: at.1))
@@ -88,7 +88,7 @@ func fonts() throws -> Fonts {
   #expect(a.selected == nil)
   a.paused = true
   r.frame(FrameInput())
-  #expect(r.ui.access.contains { $0.label == "paused: nobody at the desktop" })
+  #expect(r.ui.access.contains { $0.label == "Paused while no one is at the desktop" })
   guard let path = ProcessInfo.processInfo.environment["VECTRAOS_INSPECTOR_SAMPLE"] else { return }
   var canvas = Canvas(width: 1280, height: 840, color: 0x0A0A12)
   r.ui.painter.render(into: &canvas)

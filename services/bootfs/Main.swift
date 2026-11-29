@@ -37,7 +37,7 @@ import Sys
         guard b.count > 4, b[0] == 0x62, b[1] == 0x69, b[2] == 0x6E, b[3] == 0x2F else { return nil }
         let base = String(decoding: b[4...], as: UTF8.self)
         let page = "lib/man/1/" + base
-        return files.contains { $0.name == page } ? base : nil
+        return files.contains { $0.name.utf8.elementsEqual(page.utf8) } ? base : nil
       }
       for f in files {
         // Its pages (each file starts on a page, padded to one), read only:

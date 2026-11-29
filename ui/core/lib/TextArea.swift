@@ -326,7 +326,8 @@ extension UI {
       widest = max(widest, Float(l.count) * style.textSize * 0.62)
     }
     let contentHeight = Float(document.lines.count) * lh
-    _ = scrollBox(id, class: classes, width: width, height: height, flags: [.clickable, .background, .focusable, .editable])
+    _ = scrollBox(id, class: classes, width: width, height: height, flags: [.clickable, .background, .focusable, .editable],
+                    barsAfter: true)
     // A text area scrolls by whole lines: the first line in view is whole
     // at the top of the content, never cut by the box's edge (a terminal
     // shows whole lines, as Be's Terminal does). The wheel, the bar and
@@ -346,6 +347,11 @@ extension UI {
     box("content", width: .pixels(widest + style.padding.left + style.padding.right + Theme.cqw(1)),
         height: .pixels(contentHeight + style.padding.top + style.padding.bottom))
     close()
+    // The bars, over the area's ground, beside its text.
+    if let r = last, let s = slot(key) {
+      let content = (height: slots[s].content, width: slots[s].contentWidth)
+      drawBars(id, r, UI.bars(rect: r, content: content), content: content, offset: (slots[s].scrollX, slots[s].scroll))
+    }
     // Keep the caret in view after a key moved it or text came.
     if (result.focused && (moved || changedText) || programMoved || !areaHistories[h].shown), let r = last,
       let s = slot(key)

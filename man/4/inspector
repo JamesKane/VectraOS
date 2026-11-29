@@ -18,6 +18,7 @@ A click selects a row.
 Its manifest makes it an `app` (manifest(6)), started from deskbar(4)'s menu.
 
 A thread reads each `/proc/<pid>/status` once a second while someone is at the desktop, radharc(4)'s `idle` reading `active`.
+Its status line says Updates every second, or Paused while no one is at the desktop.
 While nobody is, it reads nothing and waits until someone is, and the window says it is paused.
 A CPU share is the process's CPU time between two readings over the time between them, all the CPUs' time counting as one, so one process can show at most 100%; a process's first reading shows none.
 Control-Q quits it.

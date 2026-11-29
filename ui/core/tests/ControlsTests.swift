@@ -10,7 +10,7 @@ import Testing
 import TextLayout
 import UICore
 
-private func ui(width: Float = 500, height: Float = 200) throws -> UI {
+private func controlsUI(width: Float = 500, height: Float = 200) throws -> UI {
   UI(painter: Painter(theme: .neonTab, fonts: try storyboardFonts(), scale: 1,
                       cache: GlyphCache(coverageSize: 1024, fieldSize: 128)),
      width: width, height: height)
@@ -31,7 +31,7 @@ private func tableFrame(_ u: inout UI, _ input: FrameInput = FrameInput()) {
 }
 
 @Test func aTablesBarLiesBesideItsLastColumn() throws {
-  var u = try ui()
+  var u = try controlsUI()
   for _ in 0..<4 { tableFrame(&u) }
   let track = try #require(u.access.first { $0.label == "vertical scrollbar" })
   let cells = u.access.filter { $0.role == .cell }
@@ -42,7 +42,7 @@ private func tableFrame(_ u: inout UI, _ input: FrameInput = FrameInput()) {
 }
 
 @Test func aNumericColumnsHeaderEndsWhereItsNumbersDo() throws {
-  var u = try ui()
+  var u = try controlsUI()
   for _ in 0..<4 { tableFrame(&u) }
   let headers = u.access.filter { $0.role == .columnHeader }
   let cells = u.access.filter { $0.role == .cell }
@@ -56,7 +56,7 @@ private func tableFrame(_ u: inout UI, _ input: FrameInput = FrameInput()) {
 }
 
 @Test func radioButtonsInAGroupChooseOneAndACheckBoxFlips() throws {
-  var u = try ui(width: 300, height: 220)
+  var u = try controlsUI(width: 300, height: 220)
   var chosen = 0
   var on = false
   func frame(_ input: FrameInput = FrameInput()) {

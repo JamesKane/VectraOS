@@ -50,7 +50,8 @@ extension UI {
 
   /// `openScroll`'s box, with more flags (`.clickable`: its ground is
   /// pressed), its signal and both offsets.
-  mutating func scrollBox(_ id: String, class name: String, width: Size, height: Size, flags: BoxFlags = [])
+  mutating func scrollBox(_ id: String, class name: String, width: Size, height: Size, flags: BoxFlags = [],
+                          barsAfter: Bool = false)
     -> (signal: Signal, offset: Float, offsetX: Float, view: Float)
   {
     let key = UI.hash(parentKey, id)
@@ -94,16 +95,9 @@ extension UI {
       slots[s].scrollX = offsetX
     }
     // The bars first, floating beside the box (not in it: its content is
-    // clipped short of them), at last frame's places.
-    if bars.vertical {
-      drawBar(id + ".v", along: false, at: ((last.x + last.width) - bar, last.y),
-              length: last.height - (bars.horizontal ? bar : 0), bar: bar, view: view, content: content.height,
-              offset: offset)
-    }
-    if bars.horizontal {
-      drawBar(id + ".h", along: true, at: (last.x, (last.y + last.height) - bar), length: last.width - (bars.vertical ? bar : 0),
-              bar: bar, view: last.width - (bars.vertical ? bar : 0), content: content.width, offset: offsetX)
-    }
+    // clipped short of them), at last frame's places. (A box with a ground
+    // of its own draws them after, `barsAfter`, or its ground covers them.)
+    if !barsAfter { drawBars(id, last, bars, content: content, offset: (offsetX, offset)) }
     let signal = open(id, class: name, width: width, height: height, axis: .vertical, flags: flags.union(.clip))
     let me = boxes.count - 1
     boxes[me].scrollY = offset
@@ -114,6 +108,23 @@ extension UI {
     boxes[me].barInset = (bars.vertical ? bar : 0, bars.horizontal ? bar : 0)
     boxes[me].scroller = true
     return (signal, offset, offsetX, view)
+  }
+
+  /// The bars of scroll box `id`, which was `last` in size, as `bars` says,
+  /// over `content`, at `offset` (across, down).
+  mutating func drawBars(_ id: String, _ last: Rect, _ bars: (vertical: Bool, horizontal: Bool),
+                         content: (height: Float, width: Float), offset: (Float, Float))
+  {
+    let bar = Theme.cqw(1)
+    if bars.vertical {
+      drawBar(id + ".v", along: false, at: ((last.x + last.width) - bar, last.y),
+              length: last.height - (bars.horizontal ? bar : 0), bar: bar, view: last.height - (bars.horizontal ? bar : 0),
+              content: content.height, offset: offset.1)
+    }
+    if bars.horizontal {
+      drawBar(id + ".h", along: true, at: (last.x, (last.y + last.height) - bar), length: last.width - (bars.vertical ? bar : 0),
+              bar: bar, view: last.width - (bars.vertical ? bar : 0), content: content.width, offset: offset.0)
+    }
   }
 
   /// A scrollbar of its own, in the flow, for content that isn't boxes (a
@@ -305,7 +316,7 @@ extension UI {
       openHeader(id + ".header", following: scrollKey)
       for (c, name) in columns.enumerated() {
         let w = c < widths.count ? widths[c] : 0
-        headerCell("h\(c)", name, width: w, numeric: c < numeric.count && numeric[c], clickable: false)
+        headerCell("h\(c)", name, width: w, numeric: false, clickable: false)
         accessible(.columnHeader)
       }
       close()
