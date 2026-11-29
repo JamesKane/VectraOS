@@ -191,6 +191,29 @@ public enum DynamicLinker {
     }
   }
 
+  /// Loads the image in `vmo`, `size` bytes from its start, which is
+  /// memory that already runs (another process made it so, and gave this one
+  /// the handle: the launcher's for an app of the volume, D195): taken as
+  /// it is, with no right of this process's to make memory run, and linked
+  /// against what's loaded and never unloaded. The handle is the linker's
+  /// from here, kept mapped. Nil with `failure` set if it can't.
+  public static func openRunnable(_ vmo: UInt32, size: UInt64, name: String) -> Int? {
+    lock.withLock { () -> Int? in
+      do throws(LinkFailure) {
+        guard let source = source(vmo), size > 0, size <= source.size else {
+          throw LinkFailure(message: "\(name): can't be read")
+        }
+        let image = unsafe RawSpan(_unsafeStart: UnsafeRawPointer(bitPattern: UInt(source.base))!, byteCount: Int(size))
+        fresh += 1
+        return try link("\(name)#\(fresh)", file: Bootfs.File(offset: 0, length: size), fileBytes: image,
+                        source: source)
+      } catch {
+        failure = error.message
+        return nil
+      }
+    }
+  }
+
   /// Fresh copies loaded so far.
   nonisolated(unsafe) static var fresh = 0
 

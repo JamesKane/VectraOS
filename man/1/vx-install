@@ -1,6 +1,6 @@
 page vx-install 1
 summary put a program built here on a node's volume as an app, start it, and replace it by a new build
-src tools/vx/InstallCommand.swift tools/install/lib/Install.swift
+src tools/vx/InstallCommand.swift tools/install/lib/Install.swift sdk/tests/install/boot-devloop.sh
 keys install app program volume apps start run arguments replace reinstall developer loop cpu launcher executable manifest
 host
 
@@ -36,8 +36,9 @@ After `--run` starts the app, `vx install` waits for its state to leave `stopped
 Every process's lines are in it, so on a busy node others' lines come with the app's.
 It ends with the app's line of the launcher's `status`, such as `devloop running restarts 0 volume`, and exits 0 if the app is running, or has ended with 0.
 
-Hot reload (hotreload(2)) is not available to an app on the volume: its manifest may not say `reload`, which gives the VMEX range that makes a new image runnable, and the launcher refuses it.
-The loop for such an app is this command: a build takes the time a build takes, an install a copy and a restart.
+An app that hot reloads (hotreload(2)) says `hot` in its manifest, so that the launcher makes its images runnable (manifest(6)): install it once with `-m`, then put each build with vx-reload(1), to a file of `/data/apps/<name>/hot`.
+Its manifest may not say `reload`, which would give it the right to make memory run; the launcher refuses that.
+An app that doesn't hot reload is iterated with this command: a copy and a restart.
 
 # EXAMPLES
 

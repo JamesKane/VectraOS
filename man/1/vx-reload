@@ -1,6 +1,6 @@
 page vx-reload 1
 summary put a hot image on a node, through a cpu session, and time it running
-src tools/vx/ReloadCommand.swift sdk/tests/hot/boot-reload.sh
+src tools/vx/ReloadCommand.swift sdk/tests/hot/boot-reload.sh tools/install/lib/Install.swift sdk/tests/install/boot-devloop.sh
 keys hot reload image cpu remote build
 host
 
@@ -17,6 +17,9 @@ vx reload [-k nodekey] [--key file] [--build dir target] [--status file]
 Then it calls <node>'s cpu server, as vx-cpu(1) does, with <image>'s directory as `/mnt/term/root`.
 The session copies <image> to `<to>.new` and renames it to <to>, which the program's HotHost (hotreload(2)) sees and loads.
 
+A <to> under `/data/apps/` is an image of an app on the volume (manifest(6)'s `hot`): the session makes its directory if there is none, and marks the new file `Program:Executable` before it renames it into place, since the launcher offers the app only images so marked.
+The app then loads it from `/svc/hot` (hotreload(2)); a name for <to> is the file the app names, such as `/data/apps/<name>/hot/libframe.so`.
+
 With `--status`, <file> is the program's status line, `image <v> loads <n> ...` (minimal-hot(4)'s `<image>.status`): the session waits, up to 3 s, for its load count to change or for a refusal, and prints `hot:` and the line.
 vx then says how long it took from its start, the build included, to the new code running, as `reload.module_10k`, and fails if the image was refused or not taken.
 
@@ -32,7 +35,7 @@ vx reload --build build/amd64 $PWD/build/amd64/kernel/libhot10k.so \
 
 # SEE ALSO
 
-vx-cpu(1), hotreload(2), minimal-hot(4)
+vx-cpu(1), vx-install(1), hotreload(2), minimal-hot(4), manifest(6), launcher(8)
 
 # DIAGNOSTICS
 

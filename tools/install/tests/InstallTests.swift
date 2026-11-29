@@ -64,6 +64,15 @@ import Testing
     #expect(Install.ctl("start n a b") == "echo start n a b >/svc/launcher/ctl")
   }
 
+  @Test func reloadCommands() {
+    #expect(Install.reloadCommand(name: "f.so", to: "/data/hot/f.so")
+              == "cp /mnt/term/root/f.so /data/hot/f.so.new && mv /data/hot/f.so.new /data/hot/f.so")
+    #expect(Install.reloadCommand(name: "f.so", to: "/data/apps/a/hot/f.so")
+              == "mkdir -p /data/apps/a/hot && cp /mnt/term/root/f.so /data/apps/a/hot/f.so.new"
+              + " && attr /data/apps/a/hot/f.so.new Program:Executable true"
+              + " && mv /data/apps/a/hot/f.so.new /data/apps/a/hot/f.so")
+  }
+
   @Test func log() {
     let log = "[    3.100] 1:2> early\r\n[   12.250] 5:6> hello 1\n[   12.251] 5:6> hello 2\nnot a record\n"
     #expect(Install.lastTime(log) == 12251)

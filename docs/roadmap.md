@@ -400,14 +400,14 @@ block it. Each item is tested in QEMU first (D76), then on the board.
     start) and with `--run` starts it with arguments and shows the log
     and status; Deskbar lists and starts it. A tier 1 program loading
     bootfs's `lib/` runs from the volume (D188's untested case), boot-devloop
-    in QEMU. **Hot reload is not there for an app of the volume:** its
-    manifest may not say `reload` (D188), which gives the launcher's VMEX
-    range that makes a new image runnable, and hotreload(2)'s host needs
-    it. Allowing it would be the owner's call: either `reload` in a volume
-    manifest (an app that can make any memory it holds runnable, which D188
-    kept out), or `vx reload` through the launcher, which makes the image
-    runnable for the app (a copy the launcher holds, as for `start`), so the
-    app keeps no right of its own. Until then the loop is `vx install
+    in QEMU. **Hot reload for an app of the volume (D195, the owner's
+    choice):** its manifest says `hot`, not `reload` (still refused), and the
+    launcher serves `/svc/hot`, the app's images in `apps/NAME/hot` made
+    runnable by the launcher as it does the program at `start`, so the app's
+    HotHost links them and the app holds no VMEX. `vx reload NODE IMAGE
+    /data/apps/NAME/hot/IMAGE` is the push (it marks the build before the
+    rename). boot-devloop reloads a volume app from the Mac with its state
+    kept. An app that doesn't hot reload is iterated with `vx install
     --run`: a copy and a restart.
 
 System updates and rollback come later (the owner, 2026-11-28): their

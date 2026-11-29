@@ -43,6 +43,9 @@ An installed app is an app in every way: listed in `apps`, started by `start`, a
 Each start reads the program from the volume afresh, copies it into memory of the launcher's own and makes that runnable with the right push and run uses, so no other service holds it and a later write to the file doesn't change what runs.
 That memory is named `app:<name>`.
 A program that needs shared libraries (linkmap(6)) finds them in bootfs's `lib/`, as a bootfs program does.
+A manifest on the volume may say `hot` (manifest(6)): the launcher then serves the app a tree at `/svc/hot`, a file for each file of `apps/<name>/hot` marked `Program:Executable`, whose memory is a copy the launcher made runnable as it does the program.
+It reads the directory again when the app looks (before each walk into the tree and each listing of it) and makes a new copy of a file whose size or time changed, so a build written there is the next one the app's hot reload (hotreload(2)) loads, though the app holds no VMEX range; vx-reload(1) puts one there.
+A name ending in `.new` isn't offered.
 An installed app survives fs restarting: it starts from the new fs.
 `remove <name>` takes a stopped one out of `apps` and `status`; its files are the volume's.
 

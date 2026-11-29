@@ -112,6 +112,19 @@ public enum Install {
     return steps.joined(separator: " && ")
   }
 
+  /// The rc command that puts a hot image, `name` in the session's
+  /// `/mnt/term/root`, at `to`: copied beside it under another name, then
+  /// renamed over (hotreload(2)). An app of the volume (`/data/apps/...`,
+  /// D195) is offered images by the launcher only if they are marked
+  /// `Program:Executable`, so the new build is marked before it is renamed
+  /// in, and its directory is made if it isn't there.
+  public static func reloadCommand(name: String, to: String) -> String {
+    let app = to.hasPrefix("/data/apps/")
+    let directory = String(to[..<(to.lastIndex(of: "/") ?? to.endIndex)])
+    return (app ? "mkdir -p \(directory) && " : "") + "cp /mnt/term/root/\(name) \(to).new"
+      + (app ? " && attr \(to).new Program:Executable true" : "") + " && mv \(to).new \(to)"
+  }
+
   /// A line for the launcher's ctl.
   public static func ctl(_ line: String) -> String { "echo \(line) >/svc/launcher/ctl" }
 

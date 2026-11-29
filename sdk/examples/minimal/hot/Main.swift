@@ -7,7 +7,7 @@
 // draws in a window, as minimal does; without, 320x180 pixels of its own,
 // at 60 frames a second. Its `status` says which image runs and how the
 // last reload went; so does IMAGE.status beside the image, written at each
-// load or refusal, for a cpu session, which can't see the app's tree.
+// load or refusal, or STATUS if given, for a cpu session, which can't see the app's tree.
 
 import Hot
 import IPC
@@ -30,7 +30,7 @@ func write(_ ns: Namespace, _ path: String, _ text: String) {
   static func main() {
     let start = Startup.current
     let args = processArguments()
-    guard args.count > 1 else { Process.fail("usage: minimal-hot IMAGE") }
+    guard args.count > 1 else { Process.fail("usage: minimal-hot IMAGE [STATUS]") }
     let ns: Namespace
     do throws(NamespaceError) { ns = try Namespace(start) } catch { Process.fail("no namespace") }
     var host: HotHost
@@ -76,7 +76,7 @@ func write(_ ns: Namespace, _ path: String, _ text: String) {
         refusal = host.refused
         print("minimal-hot: image \(version), load \(loads) in \(host.lastLoad / 1000) us")
         if let why = host.refused { print("minimal-hot: refused: \(why)") }
-        write(ns, args[1] + ".status", line)
+        write(ns, args.count > 2 ? args[2] : args[1] + ".status", line)
       }
     }
 

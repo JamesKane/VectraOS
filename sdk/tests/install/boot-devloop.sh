@@ -14,8 +14,12 @@
 #    manifest of its own: the same, the program from the volume loading
 #    lib/ from bootfs.
 # 4. What isn't taken: a manifest for another app, a name bootfs has (fs), a
-#    manifest that asks to hot reload (D188: an app of the volume has no
-#    VMEX of its own).
+#    manifest with a raw `reload` (D188: an app of the volume has no VMEX).
+# 5. Hot reload for an app of the volume (D195): minimal-hot installed with
+#    a manifest that says `hot`, version 1 of its frame put in its hot
+#    directory with vx reload and the app started, version 2 reloaded over
+#    it from here: it runs image 2, its state, the frames drawn, carried
+#    on. The launcher makes each image runnable; the app holds no VMEX.
 
 set -euo pipefail
 vx=$1 port=$2 work=$3 build=$4
@@ -49,6 +53,22 @@ service devloop-hot
 program devloop-app
 app Hot
 reload
+EOF
+mkdir -p "$work/in/hotvol"
+cp "$build/kernel/minimalhot.elf" "$work/in/hotvol/minimal-hot"
+cp "$build/kernel/libminimalframe.so" "$build/kernel/libminimalframe2.so" "$work/in/"
+cat > "$work/in/hotvol.manifest" <<'EOF'
+# minimal-hot as an app of the volume: its images are the launcher's to make
+# runnable (`hot`), served at /svc/hot; its status goes to the volume.
+service hotvol
+program minimal-hot
+app HotVol
+arg /svc/hot/libminimalframe.so
+arg /data/apps/hotvol/hot.status
+hot
+export
+mount /data fs/volume create
+use windows optional
 EOF
 
 fail() {
@@ -109,4 +129,29 @@ inst "$out" -n devloop-hot -m "$work/in/hot.manifest" "$at" "$work/in/t0/v1/devl
 grep -q 'refused devloop-hot' "$out" || fail "the launcher's refusal isn't said" "$out"
 out=$work/bad4.out
 inst "$out" "$at" "$work/in/t0/v1/devloop-app" with args && fail "arguments without --run were taken" "$out"
+echo "boot-devloop: a raw reload, a wrong manifest and a bootfs name are refused"
+
+# 5. Hot reload for an app of the volume.
+hot=/data/apps/hotvol/hot.status image=/data/apps/hotvol/hot/libminimalframe.so
+status() { session "cat $hot" "$work/hot.status"; cat "$work/hot.status"; }
+out=$work/hot0.out
+inst "$out" -n hotvol -m "$work/in/hotvol.manifest" "$at" "$work/in/hotvol/minimal-hot" || fail "vx install of minimal-hot as hotvol failed" "$out"
+out=$work/hot1.out
+timeout 60 "$vx" reload --key "$key" -k "$node" "$at" "$work/in/libminimalframe.so" "$image" > "$out" 2>&1 || fail "vx reload of version 1 failed" "$out"
+session 'echo start hotvol >/svc/launcher/ctl' "$work/hotstart.out"
+for _ in $(seq 50); do
+  status | grep -q '^image 1 ' && break
+  sleep 0.2
+done
+status | grep -q '^image 1 loads 1 ' || fail "hotvol doesn't run image 1" "$work/hot.status"
+session 'cat /svc/launcher/status' "$work/hotlauncher.out"
+grep -q '^hotvol running .*volume' "$work/hotlauncher.out" || fail "hotvol isn't running from the volume" "$work/hotlauncher.out"
+echo "boot-devloop: hotvol, an app of the volume, runs image 1"
+sleep 0.5
+out=$work/hot2.out
+timeout 60 "$vx" reload --key "$key" -k "$node" --status $hot "$at" "$work/in/libminimalframe2.so" "$image" > "$out" 2>&1 || fail "vx reload of version 2 failed" "$out"
+grep -q 'hot: image 2 loads 2 ' "$out" || fail "version 2 isn't running" "$out"
+drawn=$(status | sed -n 's/.* drawn \([0-9]*\).*/\1/p')
+(( drawn > 20 )) || fail "the frames drawn didn't carry on (${drawn:-none} drawn)" "$work/hot.status"
+echo "boot-devloop: image 2 runs in the app, its state kept ($drawn frames drawn)"
 echo "boot-devloop: all passed"
