@@ -35,6 +35,7 @@
 //     app Tracker             # an app (D114): not started at boot; started by ctl's `start`, listed in `apps`
 //                             # by this name
 //     preferences             # an app that's a preference app (Deskbar's Preferences submenu, as Be's)
+//     test                    # an app that's a test or a benchmark: not in Deskbar's menu, still started by `start`
 //     shutdown dev/reboot quiesce   # at the launcher's stop, before any service ends: TEXT written to FILE
 //                             # in its own tree, waited for (5 s at most); devmgr's quiesces the devices
 //
@@ -144,6 +145,9 @@ public struct Manifest: Sendable {
   /// `preferences`: the app is a preference app.
   public var preferences = false
   public var preferencesLine = 0
+  /// `test`: the app is a test or benchmark, kept out of Deskbar's menu.
+  public var test = false
+  public var testLine = 0
   /// `libraries`: its line, or 0.
   public var librariesLine = 0
   /// `bootfs`: its line, or 0.
@@ -180,7 +184,7 @@ public struct Manifest: Sendable {
   public static let directives: [StaticString] = [
     "service", "program", "arg", "env", "export", "use", "mount", "srv", "restart", "resource", "programs",
     "bootdata", "debuglog", "libraries", "bootfs", "launcher", "machine", "clock", "early", "jobs", "tracing",
-    "notegroup", "grant", "info", "reload", "hot", "app", "preferences", "shutdown",
+    "notegroup", "grant", "info", "reload", "hot", "app", "preferences", "test", "shutdown",
   ]
 
   public init(file: String, text: String) throws(LaunchError) {
@@ -351,6 +355,10 @@ public struct Manifest: Sendable {
         try count(0...0)
         preferences = true
         preferencesLine = lineNumber
+      } else if `is`(directive, "test") {
+        try count(0...0)
+        test = true
+        testLine = lineNumber
       } else if `is`(directive, "shutdown") {
         guard rest.count >= 2 else { throw error(lineNumber, "'shutdown' takes a file and what to write to it") }
         guard shutdown == nil else { throw error(lineNumber, "a second 'shutdown'") }
@@ -363,6 +371,8 @@ public struct Manifest: Sendable {
     guard !service.isEmpty else { throw LaunchError("\(file): no 'service'") }
     guard !program.isEmpty else { throw LaunchError("\(file): no 'program'") }
     if preferences && app == nil { throw error(preferencesLine, "'preferences' needs 'app'") }
+    if test && app == nil { throw error(testLine, "'test' needs 'app'") }
+    if test && preferences { throw error(testLine, "'test' and 'preferences' are both kinds of app: one") }
     if shutdown != nil && !exports { throw error(shutdownLine, "'shutdown' needs 'export'") }
   }
 }

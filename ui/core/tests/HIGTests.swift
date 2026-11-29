@@ -339,3 +339,34 @@ func contrast(_ a: UInt32, _ b: UInt32) -> Double {
   frame(FrameInput(pointerX: desktop.x + 8, pointerY: desktop.y + 4, released: true))
   #expect(went == [.string("")])
 }
+
+/// A menu given room past its window's left edge (Deskbar's, beside its
+/// panel) opens there, and its submenus cascade to its left from the first,
+/// beside their parent; with no room it is kept inside the window.
+@Test func aMenuBesideItsWindowCascadesLeftward() throws {
+  func open(room: Float) throws -> (menu: Rect, child: Rect?) {
+    var u = try ui(200, 300)
+    u.declare(Action("a", label: "Alpha"))
+    u.declare(Action("b", label: "Beta"))
+    func frame(_ input: FrameInput) {
+      u.begin(input)
+      u.overlayRoom = (room, 0, 0, 0)
+      let entries = [MenuItem("a"),
+                     MenuItem.submenu("More", ruleBefore: true, holds: ["b"]) { [MenuItem("b")] }]
+      _ = u.menu("m", shown: true, at: (-150, 3), entries: entries, hasDefault: false, leftward: true)
+      u.end()
+    }
+    frame(FrameInput())
+    frame(FrameInput())
+    let more = try #require(u.access.first { $0.label == "More" })
+    for _ in 0..<4 { frame(FrameInput(pointerX: more.x + 8, pointerY: more.y + 4)) }
+    let levels = u.access.filter { $0.role == .menu }.map { Rect(x: $0.x, y: $0.y, width: $0.width, height: $0.height) }
+    return (levels[0], levels.count > 1 ? levels[1] : nil)
+  }
+  let with = try open(room: 400)
+  #expect(with.menu.x < 0 && with.menu.x + with.menu.width <= 0.01, "left of the window's edge")
+  let child = try #require(with.child)
+  #expect(child.x + child.width <= with.menu.x + 2.01 && child.x + child.width > with.menu.x, "beside its parent, to its left")
+  let without = try open(room: 0)
+  #expect(without.menu.x >= 0, "with no room it is kept inside")
+}

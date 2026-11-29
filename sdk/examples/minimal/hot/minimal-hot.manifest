@@ -5,6 +5,7 @@ service minimal-hot
 program minimal-hot
 arg /data/hot/libminimalframe.so
 app MinimalHot
+test
 reload
 mount /data fs/volume
 use windows optional

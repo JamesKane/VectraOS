@@ -299,8 +299,10 @@ extension UI {
   /// A menu of entries (M6l): actions, and submenus Be's way, opened by
   /// the pointer resting on their item (or a press on it) beside it, each
   /// built only while it's open. Whether it closed this frame.
+  /// With `leftward`, the submenus open to the left of their parents from
+  /// the first (a menu beside a window's left edge).
   public mutating func menu(_ id: String, shown: Bool, at position: (Float, Float), entries: [MenuItem],
-                            hasDefault: Bool = true) -> Bool
+                            hasDefault: Bool = true, leftward startsLeft: Bool = false) -> Bool
   {
     let key = UI.hash(parentKey, id)
     // Every action it holds is reachable, open or not.
@@ -323,7 +325,7 @@ extension UI {
     var depth = 0
     // A cascade keeps going the way it turned (Be's): once a level opens
     // to the left, the deeper ones do too.
-    var leftward = false
+    var leftward = startsLeft
     while true {
       let (opened, rect) = menuLevel(depth == 0 ? id : id + ".sub\(depth)", level, depth: depth, at: at,
                                      hasDefault: hasDefault && depth == 0, closed: &closed)
@@ -335,10 +337,12 @@ extension UI {
         .map { slots[$0].rect }
       let width = menuWidth(children)
       let right = rect.x + rect.width - 2, left = rect.x - width + 2
-      if leftward ? left >= 0 : right + width > self.width {
-        leftward = left >= 0 || leftward
+      let room = overlayRoom
+      if leftward ? left >= -room.left : right + width > self.width + room.right {
+        leftward = left >= -room.left || leftward
       }
-      let x = leftward && left >= 0 ? left : right + width <= self.width ? right : max(0, left)
+      let x = leftward && left >= -room.left ? left
+        : right + width <= self.width + room.right ? right : max(-room.left, left)
       at = (x, (item?.y ?? rect.y) - theme.style("menu").padding.top)
       level = children
       depth += 1
@@ -359,8 +363,26 @@ extension UI {
     return closed
   }
 
+  /// A separator between a menu's groups: Be's two lines, the style's ink
+  /// over its fill (a darker line over a lighter one), inset by its
+  /// side padding and apart from the rows by its top and bottom. A style
+  /// whose fill is its ink, or none, is the one line of that ink.
+  mutating func menuRule(_ id: String) {
+    let s = theme.style("menu.rule")
+    let double = s.fill != s.ink && s.fill >> 24 != 0
+    let thickness: Float = double ? 2 : 1
+    let inset = double ? s.padding.left : 0, above = double ? s.padding.top : 0, below = double ? s.padding.bottom : 0
+    let dark = s.ink, light = s.fill
+    custom(id, class: "menu.rule", width: .percent(1), height: .pixels(above + thickness + below)) {
+      p, r in
+      let x = r.x + inset, w = r.width - inset - (double ? s.padding.right : 0), y = r.y + above
+      p.fill(x, y, w, 1, dark)
+      if double { p.fill(x, y + 1, w, 1, light) }
+    }
+  }
+
   /// A menu's width: the widest item's label and key, at least 12cqw.
-  func menuWidth(_ entries: [MenuItem]) -> Float {
+  public func menuWidth(_ entries: [MenuItem]) -> Float {
     let item = theme.style("menu.item"), keyStyle = theme.style("menu.key")
     var width = Theme.cqw(12)
     for e in entries {
@@ -385,8 +407,8 @@ extension UI {
     var at = position
     if let s = slot(levelKey) {
       let r = slots[s].rect
-      at.0 = max(0, min(at.0, width - r.width))
-      at.1 = max(0, min(at.1, height - r.height))
+      at.0 = max(-overlayRoom.left, min(at.0, width + overlayRoom.right - r.width))
+      at.1 = max(-overlayRoom.top, min(at.1, height + overlayRoom.bottom - r.height))
     }
     open(id, class: "menu", width: .pixels(menuWidth(entries)), height: .children(), axis: .vertical,
          flags: [.background, .overlay], at: at)
@@ -398,7 +420,7 @@ extension UI {
       let itemID = e.itemID(n, in: entries)
       let key = UI.hash(menuKey, itemID)
       if e.ruleBefore {
-        box("rule.\(n)", class: "menu.rule", width: .percent(1), height: .pixels(1), flags: [.background])
+        menuRule("rule.\(n)")
       }
       let open = depth < submenus.path.count && submenus.path[depth] == n
       let dim = e.dimmed || (i == nil && e.submenu == nil)
@@ -423,7 +445,7 @@ extension UI {
           }
         }
       } else if let i, let k = bindings[i] {
-        box("key", class: "menu.key", text: k.description, flags: [.text, .end])
+        box("key", class: lit ? "menu.key.hot" : "menu.key", text: k.description, flags: [.text, .end])
       }
       close()
       // The pointer resting on an item opens its submenu, or closes a
@@ -443,7 +465,7 @@ extension UI {
         closed = true
       }
       if n == 0 && hasDefault && entries.count > 1 {
-        box("rule", class: "menu.rule", width: .percent(1), height: .pixels(1), flags: [.background])
+        menuRule("rule")
       }
     }
     close()

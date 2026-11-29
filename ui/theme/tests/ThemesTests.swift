@@ -265,3 +265,47 @@ func errorsNameTheLine(_ text: String, _ message: String) {
   #expect(t.style("window.body").stroke & 0xFF_FFFF == 0x2B_2618)
   #expect(t.typeface(.ui) == Typeface(family: "Archivo", weight: 600, width: 92))
 }
+
+/// The parts menus, menu bars, tables, Deskbar and its gauges draw (D24's
+/// audit): each shipped theme defines them itself, so none takes a box from
+/// its dotted parent (`menu`, `menubar`, `deskbar`, `table`).
+let drawnParts = [
+  "menu.row", "menu.row.hot", "menu.rule", "menubar.title", "menubar.title.open", "menubar.rule", "table.cell",
+  "deskbar", "deskbar.body", "deskbar.menu", "deskbar.menu.text", "deskbar.rule", "deskbar.tray", "deskbar.clock",
+  "deskbar.app", "deskbar.app.text", "deskbar.app.on", "deskbar.app.on.text", "deskbar.app.count",
+  "deskbar.workspace", "deskbar.workspace.on", "gauge", "gauge.bar", "gauge.value",
+]
+
+@Test(arguments: shipped) func theMenuTableDeskbarAndGaugePartsAreDefined(_ name: String) throws {
+  let t = try Theme.resolve(ThemeStack(theme: name), installed: installed)
+  for part in drawnParts { #expect(t.defines(part), "\(name) defines \(part)") }
+}
+
+@Test func platinumIndigoMenusAreFlatRowsAndPaddedTitles() throws {
+  let t = try Theme.resolve(ThemeStack(theme: "platinum-indigo"), installed: installed)
+  // A row is no box: no border, no shadow, no bevel; it fills only when lit.
+  let row = t.style("menu.row")
+  #expect(row.border == 0 && row.fill >> 24 == 0 && row.stroke >> 24 == 0)
+  #expect(row.materials.isEmpty, "a row has no shadow or bevel of its own")
+  #expect(t.style("menu.row.hot").fill == t.color("selection"))
+  #expect(t.style("menu.item.hot").fill >> 24 == 0, "the lit row, not its label, is filled")
+  // A rule is two lines: a darker over a lighter.
+  let rule = t.style("menu.rule")
+  #expect(rule.fill != rule.ink && rule.fill >> 24 != 0)
+  // A bar's titles are padded text, not boxes; the open one is lit.
+  let title = t.style("menubar.title")
+  #expect(title.border == 0 && title.fill >> 24 == 0 && title.materials.isEmpty)
+  #expect(title.padding.left >= 6 && title.padding.right >= 6)
+  #expect(t.style("menubar.title.open").fill == t.color("selection"))
+  // A cell is padded.
+  let cell = t.style("table.cell")
+  #expect(cell.padding.left >= 6 && cell.padding.right >= 6)
+  // Deskbar's rows are padded off its border, and a gauge has a bar to draw.
+  for part in ["deskbar.menu", "deskbar.tray", "deskbar.app", "gauge"] {
+    let p = t.style(part)
+    #expect(p.padding.left >= 8 && p.padding.right >= 8, "\(part) keeps off the panel's border")
+    #expect(p.border == 0, "\(part) is no box")
+  }
+  #expect(t.style("gauge.bar").padding.top >= 4)
+  #expect(t.style("gauge.bar").fill == t.color("lcd"))
+}

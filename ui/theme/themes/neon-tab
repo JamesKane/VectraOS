@@ -127,6 +127,10 @@ part=deskbar.rule fill=outline stroke=none ink=outline border=0
 	cuts=0,0,0,0 padding=0,0,0,0
 part=deskbar.tray fill=none ink=ink.dim border=0 cuts=0,0,0,0 font=mono
 	size=12.16 lineheight=1 padding=6.4,10.24,6.4,10.24
+# A workspace's button: an outline with its number, the one shown in cyan.
+part=deskbar.workspace fill=none stroke=outline ink=ink.dim border=1
+	cuts=0,0,0,0 font=mono weight=500 size=11 lineheight=1 padding=0,0,0,0
+part=deskbar.workspace.on stroke=neon.cyan ink=neon.cyan
 part=desktop fill=desk ink=ink
 part=desktop.grid fill=neon.cyan@3.5 size=14.7
 	padding=51.2,51.2,51.2,51.2

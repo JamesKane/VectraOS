@@ -6,4 +6,5 @@
 service vulkan-test
 program vulkan-test
 app vulkan-test
+test
 mount /dev devmgr/dev

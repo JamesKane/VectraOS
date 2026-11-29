@@ -6,4 +6,5 @@
 service loinnir-test
 program loinnir-test
 app loinnir-test
+test
 mount /dev devmgr/dev

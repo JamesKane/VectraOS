@@ -77,15 +77,28 @@ part=window.tab.focused fill=tab.focus ink=ink
 part=window.body fill=chrome stroke=outline border=1 radius=3
 	padding=3,3,3,3 bevel=raised
 part=window.body.focused stroke=outline
-part=menubar fill=menu stroke=bevel.dark border=1
+# A menu bar is one fill (a plain strip, Be's) with a line under it; its
+# titles are not boxes: padded text, the open one lit in the selection.
+part=menubar fill=menu border=0 stroke=none
 	gradient=0xf3f1eb,0xdcd8cf angle=90
-# A menu that opens: square, its shadow solid, down and to the right.
+part=menubar.rule fill=bevel.dark stroke=none ink=bevel.dark border=0
+	gradient=none
+part=menubar.title fill=none stroke=none border=0 radius=0 gradient=none
+	bevel=none shadow=none padding=3,8,3,8
+part=menubar.title.open fill=selection ink=ink.on-select
+# A menu that opens: square, its shadow solid, down and to the right. Its
+# rows are not boxes: one flat fill, lit for the row the pointer is on, and
+# a group ends in Be's rule, a darker line over a lighter one.
 part=menu fill=menu stroke=ink border=1 shadow=0x00000040 shadowoffset=3,3
-	blur=0
-part=menu.key font=mono weight=400 size=11.5
-part=menu.rule fill=0xa7a296 ink=0xa7a296
+	blur=0 padding=1,1,1,1
+part=menu.row fill=none stroke=none border=0 radius=0 shadow=none bevel=none
+	gradient=none padding=0,0,0,0
+part=menu.row.hot fill=selection ink=ink.on-select
+part=menu.key font=mono weight=400 size=11.5 padding=0,8,0,16
+part=menu.key.hot ink=ink.on-select
+part=menu.rule fill=bevel.light ink=0xa7a296 padding=1,1,1,1
 part=menu.item fill=none padding=3,10,3,10
-part=menu.item.hot fill=selection ink=ink.on-select
+part=menu.item.hot fill=none ink=ink.on-select
 part=button fill=face stroke=outline border=1 radius=4 weight=600
 	size=12.5 padding=0,14,0,14 gradient=well,0xd6d2c8 angle=90 bevel=raised
 part=button.primary stroke=outline border=2
@@ -105,8 +118,43 @@ part=lcd fill=lcd stroke=0x57524a ink=lcd.ink border=1 font=mono
 	bevel=inset
 part=heading fill=none font=ui weight=800 size=13 tracking=0.08 case=upper
 	ink=0x3a372f
-part=deskbar fill=panel stroke=outline border=1 bevel=raised
+# A table's cells: the text a little in from the cell's edge, the icons
+# too (the rules between rows are the base's).
+part=table.cell padding=0,8,0,8
+# Deskbar's panel, sitting in the corner: rows padded like the storyboard's
+# (its `.dbrow`, a light line over a dark one), nothing against the border.
+part=deskbar fill=panel stroke=outline border=1 bevel=raised size=13
 part=deskbar.row fill=none padding=0,10,0,10
+part=deskbar.body padding=0,0,0,0
+part=deskbar.menu fill=none stroke=none border=0 bevel=none radius=0 ink=ink
+	font=display weight=800 size=13 lineheight=1.1 tracking=0.04
+	padding=6,10,6,10
+part=deskbar.menu.text padding=0,0,0,0
+part=deskbar.rule fill=bevel.dark stroke=none ink=bevel.dark border=0
+	bevel=none padding=0,0,0,0
+part=deskbar.tray fill=none stroke=none border=0 bevel=none ink=ink.dim
+	font=mono weight=400 size=12 lineheight=1 padding=5,10,5,10
+part=deskbar.clock fill=none stroke=none border=0 bevel=none font=mono
+	size=12 lineheight=1 padding=0,0,0,0
+part=deskbar.app fill=none stroke=none border=0 bevel=none radius=0 ink=ink
+	font=ui weight=600 size=12.5 lineheight=1.3 padding=3,10,3,10
+part=deskbar.app.text padding=0,0,0,0
+part=deskbar.app.on ink=ink weight=800
+part=deskbar.app.on.text padding=0,0,0,0
+part=deskbar.app.count ink=ink.dim font=mono weight=400 size=10.5
+	padding=0,0,0,0
+# A workspace's button: raised, and the one shown pressed in.
+part=deskbar.workspace fill=face stroke=control border=1 radius=2 ink=ink
+	font=ui weight=700 size=11 lineheight=1 padding=0,0,0,0
+	gradient=well,0xd6d2c8 angle=90 bevel=raised
+part=deskbar.workspace.on fill=selection stroke=outline ink=ink.on-select
+	gradient=none bevel=inset
+# Gauges, on a green well: the name, the bar and the reading.
+part=gauge fill=none stroke=none border=0 bevel=none ink=ink.dim font=ui
+	weight=600 size=11 lineheight=1 padding=6,10,6,10
+part=gauge.bar fill=lcd stroke=none ink=lcd.ink border=0 bevel=none
+	padding=7,0,0,0
+part=gauge.value fill=none ink=ink font=mono weight=400 size=11 padding=0,0,0,0
 
 # The kit frame's other controls: checks and radios hold data, so are
 # inset; the pop-up and the slider's knob are pressed, so raised.

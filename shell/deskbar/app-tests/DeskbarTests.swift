@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // Deskbar (deskbar(4)), hosted: the launcher's apps read, windows
-// grouped into running apps, the VECTRAOS menu starting one, a running
+// grouped into running apps, the VectraOS menu starting one, a running
 // app's windows' menu, the panel's height following, the gauges read from
 // /proc/cpu and Radharc's pacing, and the clock's place left for Radharc.
 // VECTRAOS_DESKBAR_SAMPLE=FILE draws board 01's Deskbar through the app.
@@ -57,11 +57,17 @@ func storyboardFonts() throws -> Fonts {
   return fonts
 }
 
-@MainActor func deskbar(scale: Float = 1) throws -> (Deskbar, Runner, Host) {
+/// A Deskbar and its runner, in the top right corner of a 1280 by 800
+/// screen, as the host places it, so its menus have the room they have
+/// there: to its left.
+@MainActor func deskbar(scale: Float = 1, theme: String = "neon-tab") throws -> (Deskbar, Runner, Host) {
   let host = Host()
   let bar = Deskbar(host: host)
-  let painter = Painter(theme: try shipped("neon-tab"), fonts: try storyboardFonts(), scale: scale,
+  let painter = Painter(theme: try shipped(theme), fonts: try storyboardFonts(), scale: scale,
                         cache: GlyphCache(coverageSize: 1024, fieldSize: 128))
+  let width = Int32(Theme.cqw(15))
+  let corner = Deskbar.corner(screenWidth: 1280, width: width)
+  bar.place = (Float(corner.x), Float(corner.y), Float(width), 400, 1280, 800)
   return (bar, Runner(app: bar, painter: painter, width: Theme.cqw(15), height: 400), host)
 }
 
@@ -73,8 +79,11 @@ let windows = [
   WindowItem(id: 5, title: "Deskbar", app: "Deskbar", focused: false, furniture: true),
 ]
 
-@MainActor func press(_ r: Runner, _ label: String, role: Role? = nil) async throws {
-  let n = try #require(r.ui.access.first { $0.label == label && (role == nil || $0.role == role!) })
+/// Presses the node labelled `label`: the first, or the last (a submenu's
+/// item named as one of its parent's).
+@MainActor func press(_ r: Runner, _ label: String, role: Role? = nil, last: Bool = false) async throws {
+  let matches = r.ui.access.filter { $0.label == label && (role == nil || $0.role == role!) }
+  let n = try #require(last ? matches.last : matches.first)
   let at = (n.x + n.width / 2, n.y + n.height / 2)
   r.frame(FrameInput(pointerX: at.0, pointerY: at.1))
   r.frame(FrameInput(pointerX: at.0, pointerY: at.1, down: true, pressed: true))
@@ -109,8 +118,8 @@ let windows = [
   bar.update(windows)
   r.frame(FrameInput())
   let closed = bar.height(r.ui.painter)
-  try await press(r, "VECTRAOS", role: .menu)
-  #expect(bar.open == .apps && bar.height(r.ui.painter) >= closed)
+  try await press(r, "VectraOS", role: .menu)
+  #expect(bar.open == .apps && bar.height(r.ui.painter) == closed, "the menu is not in the panel")
   try await press(r, "Terminal", role: .menuItem)
   #expect(host.started == ["terminal"] && bar.open == nil)
   // An app's menu (Be's, M6l), its window chosen.
@@ -134,7 +143,7 @@ let windows = [
 @MainActor @Test func boardOnesDeskbar() throws {
   let scale: Float = 2
   let (bar, r, _) = try deskbar(scale: scale)
-  bar.gauges = [Gauge(name: "CPU", fraction: 0.03, reading: "3%"), Gauge(name: "PACING", fraction: 0.08, reading: "p99 0.4")]
+  bar.gauges = [Gauge(name: "Processor", fraction: 0.03, reading: "3%"), Gauge(name: "Frame delay", fraction: 0.08, reading: "0.4 ms")]
   bar.update([WindowItem(id: 2, title: "home", app: "Tracker", focused: true, furniture: false),
               WindowItem(id: 4, title: "Music", app: "Tracker", focused: false, furniture: false),
               WindowItem(id: 3, title: "Terminal", app: "Terminal", focused: false, furniture: false),
@@ -150,7 +159,7 @@ let windows = [
   let withGauges = bar.height(r.ui.painter)
   bar.gauges = []
   #expect(bar.height(r.ui.painter) < withGauges)
-  bar.gauges = [Gauge(name: "CPU", fraction: 0.03, reading: "3%"), Gauge(name: "PACING", fraction: 0.08, reading: "p99 0.4")]
+  bar.gauges = [Gauge(name: "Processor", fraction: 0.03, reading: "3%"), Gauge(name: "Frame delay", fraction: 0.08, reading: "0.4 ms")]
   guard let path = ProcessInfo.processInfo.environment["VECTRAOS_DESKBAR_SAMPLE"] else { return }
   var canvas = Canvas(width: Int(Theme.cqw(15) * scale), height: Int(r.ui.height * scale), color: 0x0A0A12)
   r.ui.painter.render(into: &canvas)
@@ -162,9 +171,11 @@ let windows = [
 // The gauges (D114), read from the files answered on change.
 
 @Test func theGaugesReadTheirFiles() {
-  #expect(Gauges.cpu("busy 3\n") == Gauge(name: "CPU", fraction: 0.03, reading: "3%"))
+  #expect(Gauges.cpu("busy 3\n") == Gauge(name: "Processor", fraction: 0.03, reading: "3%"))
   #expect(Gauges.cpu("busy 100\n").fraction == 1 && Gauges.cpu("").reading == "—")
-  #expect(Gauges.pacing("p99 412\n").reading == "p99 0.4" && Gauges.pacing("p99 -1234\n").reading == "p99 0.0")
+  // (Names and units in words, not p99 and PACING.)
+  #expect(Gauges.pacing("p99 412\n").reading == "0.4 ms" && Gauges.pacing("p99 -1234\n").reading == "0.0 ms")
+  #expect(Gauges.pacing("").name == "Frame delay")
   #expect(Gauges.pacing("").reading == "—")
   let late = Gauges.pacing("p99 8333\n")
   #expect(late.fraction > 0.49 && late.fraction < 0.51)
@@ -177,15 +188,85 @@ let windows = [
     + "prefs-mouse\tMouse\tstopped\tpreferences\n")
   #expect(bar.ordinaryApps.map(\.name) == ["Terminal"] && bar.preferenceApps.map(\.name) == ["Keyboard", "Mouse"])
   r.frame(FrameInput())
-  try await press(r, "VECTRAOS", role: .menu)
+  try await press(r, "VectraOS", role: .menu)
   #expect(r.ui.access.filter { $0.role == .menuItem }.map(\.label)
-            == ["Find…", "Drawer", "Lock", "Recent documents →", "Recent folders →", "Recent applications →", "Terminal",
-                "Preferences →", "Restart", "Shut down"])
-  try await press(r, "Preferences →", role: .menuItem)
-  #expect(bar.open == .preferences)
-  #expect(r.ui.access.filter { $0.role == .menuItem }.map(\.label) == ["Keyboard", "Mouse"])
+            == ["Find…", "Drawer", "Lock", "Recent documents", "Recent folders", "Recent applications", "Terminal",
+                "Preferences", "Restart", "Shut down"])
+  // A submenu cascades beside the menu, which stays.
+  try await press(r, "Preferences", role: .menuItem)
+  r.frame(FrameInput())
+  #expect(bar.open == .apps)
+  let items = r.ui.access.filter { $0.role == .menuItem }.map(\.label)
+  #expect(items.suffix(2) == ["Keyboard", "Mouse"] && items.contains("Shut down"))
   try await press(r, "Mouse", role: .menuItem)
   #expect(host.started == ["prefs-mouse"] && bar.open == nil)
+}
+
+/// A test or a benchmark (manifest(6)'s `test`) is not in the menu, though
+/// the launcher lists it; the rest are in order by name, letters' case aside.
+@MainActor @Test func aTestAppIsNotInTheMenuAndTheRestAreSorted() async throws {
+  let (bar, r, host) = try deskbar()
+  bar.apps = AppEntry.parse("zed\tZed\tstopped\tapp\ngpu-test\tgpu-test\tstopped\ttest\nalpha\talpha\tstopped\tapp\n"
+    + "Twenty\tTwenty\tstopped\ttest\nbeta\tBeta\tstopped\tapp\nprefs-b\tMouse\tstopped\tpreferences\n"
+    + "prefs-a\tAppearance\tstopped\tpreferences\nvkmark\tvkmark\tstopped\ttest\n")
+  #expect(bar.apps.filter(\.test).map(\.name) == ["gpu-test", "Twenty", "vkmark"])
+  #expect(bar.ordinaryApps.map(\.name) == ["alpha", "Beta", "Zed"])
+  #expect(bar.preferenceApps.map(\.name) == ["Appearance", "Mouse"])
+  r.frame(FrameInput())
+  try await press(r, "VectraOS", role: .menu)
+  let labels = r.ui.access.filter { $0.role == .menuItem }.map(\.label)
+  #expect(labels == ["Find…", "Drawer", "Lock", "Recent documents", "Recent folders", "Recent applications", "alpha", "Beta",
+                     "Zed", "Preferences", "Restart", "Shut down"])
+  #expect(!labels.contains("gpu-test") && !labels.contains("Twenty") && !labels.contains("vkmark"))
+  // Asked for directly, the launcher would still start one: the host is
+  // told what the menu doesn't list, by the same action.
+  bar.closeMenu()
+  r.frame(FrameInput())
+  #expect(host.started.isEmpty)
+}
+
+/// The menu opens beside the panel, at its left, never over it (Haiku's
+/// DeskbarMenu): its frame, and each row's, are outside the panel's; its
+/// submenus cascade further left, beside their parent.
+@MainActor @Test(arguments: ["neon-tab", "platinum-indigo"]) func theMenuOpensBesideThePanel(_ theme: String) async throws {
+  let (bar, r, _) = try deskbar(theme: theme)
+  bar.apps = AppEntry.parse("terminal\tTerminal\tstopped\tapp\nprefs-mouse\tMouse\tstopped\tpreferences\n")
+  bar.recent = [.documents: ["text/markdown\t/data/home/notes.md"], .folders: [], .apps: []]
+  r.frame(FrameInput())
+  let panel = Rect(x: 0, y: 0, width: Theme.cqw(15), height: r.ui.height)
+  try await press(r, "VectraOS", role: .menu)
+  func levels() -> [Rect] {
+    r.ui.access.filter { $0.role == .menu && $0.label != "VectraOS" }.map { Rect(x: $0.x, y: $0.y, width: $0.width, height: $0.height) }
+  }
+  let menu = try #require(levels().first)
+  #expect(menu.width > 0 && menu.x + menu.width <= panel.x, "the menu is left of the panel")
+  #expect(r.ui.overlayArea.map { $0.x + $0.width <= panel.x + 3 } ?? false)
+  for n in r.ui.access where n.role == .menuItem { #expect(n.x + n.width <= panel.x, "\(n.label) is outside the panel") }
+  // Nothing of the panel is covered: its rows are where they were.
+  #expect(r.ui.access.first { $0.label == "VectraOS" && $0.role == .menu }.map { $0.x >= panel.x } ?? false)
+  // A submenu opens beside its parent, to the left of it (with Be's 2
+  // pixels of overlap), at the height of its item.
+  let parentItem = try #require(r.ui.access.first { $0.label == "Preferences" && $0.role == .menuItem })
+  try await press(r, "Preferences", role: .menuItem)
+  r.frame(FrameInput())
+  let child = try #require(levels().dropFirst().first)
+  #expect(child.x + child.width <= menu.x + 2 + 0.01, "the submenu is left of its parent")
+  #expect(child.x + child.width > menu.x, "and touches it")
+  #expect(child.y <= parentItem.y && child.y + child.height >= parentItem.y, "at the item's height")
+  // A second level goes on the same way.
+  let mouse = try #require(r.ui.access.first { $0.label == "Mouse" && $0.role == .menuItem })
+  #expect(mouse.x + mouse.width <= menu.x + 2 + 0.01)
+}
+
+/// The panel opens flush in the corner: no margin above or at its right.
+@MainActor @Test func thePanelSitsInTheCorner() {
+  let c = Deskbar.corner(screenWidth: 1280, width: 192)
+  #expect(c.x + 192 == 1280 && c.y == 0)
+  #expect(Deskbar.corner(screenWidth: 1680, width: 192).x == 1488)
+  // Its menu's origin: its own width left of the panel, a little below the top.
+  let o = Deskbar.menuOrigin(width: 150)
+  #expect(o.x == -150 && o.y == 3)
+  #expect(Deskbar.menuOrigin(width: 150, top: 40).y == 43)
 }
 
 /// Be's app menu (M6l): an app's windows, a hidden one marked, then Hide
@@ -219,44 +300,46 @@ let windows = [
   #expect(bar.open == .windows("Tracker"))
 }
 
-/// Be's leaf menu (M6l): Find, and the Recent lists, each swapped in for
-/// the menu (the panel can't hold a cascade).
+/// Be's leaf menu (M6l): Find, and the Recent lists, each a submenu.
 @MainActor @Test func theLeafMenuFindsAndOpensRecents() async throws {
   let (bar, r, host) = try deskbar()
   bar.apps = AppEntry.parse("terminal\tTerminal\tstopped\tapp\n")
   bar.recent = [.documents: ["text/markdown\t/data/home/notes.md"], .folders: [], .apps: ["terminal"]]
   r.frame(FrameInput())
-  try await press(r, "VECTRAOS", role: .menu)
+  try await press(r, "VectraOS", role: .menu)
   try await press(r, "Find…", role: .menuItem)
   #expect(host.found == 1)
-  try await press(r, "VECTRAOS", role: .menu)
+  try await press(r, "VectraOS", role: .menu)
   try await press(r, "Drawer", role: .menuItem)
   #expect(host.drawers == 1 && bar.open == nil)
-  try await press(r, "VECTRAOS", role: .menu)
+  try await press(r, "VectraOS", role: .menu)
   try await press(r, "Lock", role: .menuItem)
   #expect(host.locks == 1 && bar.open == nil)
   // Restart and Shut down each ask the host once, and only their own.
-  try await press(r, "VECTRAOS", role: .menu)
+  try await press(r, "VectraOS", role: .menu)
   try await press(r, "Restart", role: .menuItem)
   #expect(host.restarts == 1 && host.powerOffs == 0 && bar.open == nil)
-  try await press(r, "VECTRAOS", role: .menu)
+  try await press(r, "VectraOS", role: .menu)
   try await press(r, "Shut down", role: .menuItem)
   #expect(host.restarts == 1 && host.powerOffs == 1 && bar.open == nil)
-  try await press(r, "VECTRAOS", role: .menu)
-  try await press(r, "Recent documents →", role: .menuItem)
-  #expect(bar.open == .recent(.documents))
-  #expect(r.ui.access.filter { $0.role == .menuItem }.map(\.label) == ["notes.md"])
+  try await press(r, "VectraOS", role: .menu)
+  try await press(r, "Recent documents", role: .menuItem)
+  r.frame(FrameInput())
+  #expect(bar.open == .apps)
+  #expect(r.ui.access.filter { $0.role == .menuItem }.last?.label == "notes.md")
   try await press(r, "notes.md", role: .menuItem)
   #expect(host.opened.map(\.0) == ["text/markdown\t/data/home/notes.md"] && bar.open == nil)
-  try await press(r, "VECTRAOS", role: .menu)
-  try await press(r, "Recent folders →", role: .menuItem)
+  try await press(r, "VectraOS", role: .menu)
+  try await press(r, "Recent folders", role: .menuItem)
+  r.frame(FrameInput())
   #expect(r.ui.access.contains { $0.label == "Nothing yet" && $0.action < 0 })
   bar.closeMenu()
   r.frame(FrameInput())
-  try await press(r, "VECTRAOS", role: .menu)
-  try await press(r, "Recent applications →", role: .menuItem)
-  #expect(r.ui.access.filter { $0.role == .menuItem }.map(\.label) == ["Terminal"])
-  try await press(r, "Terminal", role: .menuItem)
+  try await press(r, "VectraOS", role: .menu)
+  try await press(r, "Recent applications", role: .menuItem)
+  r.frame(FrameInput())
+  #expect(r.ui.access.filter { $0.role == .menuItem }.last?.label == "Terminal")
+  try await press(r, "Terminal", role: .menuItem, last: true)
   #expect(host.opened.last?.0 == "terminal" && host.opened.last?.1 == .apps)
 }
 

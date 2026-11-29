@@ -4,6 +4,7 @@
 service glmark2
 program glmark2-es2-vectraos
 app glmark2
+test
 use windows
 mount /dev devmgr/dev
 mount /lib/glmark2 bootfs/lib/glmark2
