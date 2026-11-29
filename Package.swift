@@ -371,6 +371,10 @@ let ipc: [Target] = [
   // kernel and crashd, and crashd's files and policy.
   .target(name: "CrashLog", path: "lib/crashlog/CrashLog", swiftSettings: tier0),
   .testTarget(name: "CrashLogTests", dependencies: ["CrashLog"], path: "lib/crashlog/tests"),
+  // The panic quiesce list (D196): devmgr's registered writes, replayed by the
+  // kernel's panic before a warm boot.
+  .target(name: "Quiesce", path: "lib/quiesce/Quiesce", swiftSettings: tier0),
+  .testTarget(name: "QuiesceTests", dependencies: ["Quiesce"], path: "lib/quiesce/tests"),
   .target(name: "CrashD", dependencies: ["CrashLog"], path: "services/crashd/lib", swiftSettings: tier0),
   .testTarget(name: "CrashDTests", dependencies: ["CrashD", "CrashLog", "Notices"], path: "services/crashd/tests"),
   // The console (V2 item 8): its text grid and renderer, and fontgen,

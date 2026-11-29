@@ -38,6 +38,17 @@ if [[ ${1:-} == --run ]]; then
     (( $(count 'croi loader (') == loaders )) || fail "panic $n reset the machine: the loader ran again"
     (( $(count 'panic: warm boot into the next kernel') == n )) || fail "panic $n didn't warm boot"
     (( $(count 'THE PREVIOUS BOOT PANICKED') == n )) || fail "the kernel after panic $n didn't print its record"
+    # D196: the panic replayed the quiesce list devmgr registered (every PCI function's bus
+    # mastering off, no poll timed out), so the next kernel's devmgr finds none on.
+    (( $(count 'croi kernel: panic quiesce: [1-9][0-9]* sets, [1-9][0-9]* writes, [0-9]* polls, 0 timed out') == n )) \
+      || fail "panic $n didn't replay the quiesce list"
+    for _ in $(seq 1 30); do
+      out=$(call 'cat /svc/devmgr/enumeration' 30)
+      grep -q '^bus mastering on at start' <<< "$out" && break
+      sleep 2
+    done
+    grep -q '^bus mastering on at start: 0$' <<< "$out" || { echo "$out"; fail "bus mastering was on after panic $n's warm boot"; }
+    grep -q '^panic quiesce list: [1-9][0-9]* registered, 0 refused$' <<< "$out" || { echo "$out"; fail "the next kernel's devmgr registered no list"; }
     for _ in $(seq 1 30); do
       out=$(call 'cat /crash/status' 30)
       grep -q '^kernel 1$' <<< "$out" && break

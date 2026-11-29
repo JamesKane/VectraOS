@@ -8,7 +8,9 @@ names CPUStats.contextSwitches CPUStats.interrupts CPUStats.timerInterrupts
 names CPUStats.timers CPUStats.syscalls CPUStats.rescheduleIPIs
 names CPUStats.genericIPIs CPUStats.systemBase CPUStats.read CPUStats.wakeups
 names Power Power.reboot Power.poweroff Power.warmboot Power.systemBase Power.clearCrashLog
-names Power.panicOnPurpose BootCrashLog BootCrashLog.read Debuglog Debuglog.waitForConsole
+names Power.panicOnPurpose Power.quiesceSet Power.QuiesceStep Power.QuiesceStep.Kind Power.QuiesceStep.kind
+names Power.QuiesceStep.width Power.QuiesceStep.address Power.QuiesceStep.mask Power.QuiesceStep.value
+names Power.QuiesceStep.timeoutMicros Power.QuiesceStep.init BootCrashLog BootCrashLog.read Debuglog Debuglog.waitForConsole
 names CPRNG CPRNG.draw
 src system/sys/api/Objects.swift system/sys/backend/native/Kernel.swift
 keys memory stats cpu reboot poweroff power debuglog random entropy cprng wakeups
@@ -61,6 +63,20 @@ enum Power {
                        cmdline: borrowing Handle) throws(Status)
   static func warmboot(_ resource: borrowing Handle, kernel: borrowing Handle,
                        bootfs: borrowing Handle) throws(Status)
+  static func quiesceSet(_ resource: borrowing Handle, key: UInt32,
+                         mmio: borrowing Handle,
+                         steps: [QuiesceStep]) throws(Status)
+  struct QuiesceStep: Equatable, Sendable {
+    enum Kind: UInt8, Sendable { case write = 1, update = 2, poll = 3 }
+    var kind: Kind
+    var width: UInt8
+    var address: UInt64
+    var mask: UInt64
+    var value: UInt64
+    var timeoutMicros: UInt32
+    init(_ kind: Kind, width: UInt8, address: UInt64, mask: UInt64 = 0,
+         value: UInt64, timeoutMicros: UInt32 = 0)
+  }
   static var systemBase: UInt64 { get }
 }
 
@@ -102,6 +118,8 @@ It runs on amd64 and arm64; on rv64 it is `notSupported`.
 None of these returns if it succeeds.
 All are `system_powerctl(2)`.
 `Power.clearCrashLog` forgets the last kernel panic's record once it is published, and `Power.panicOnPurpose` panics the kernel (notSupported unless the kernel runs with `croi.debug_syscalls=on`); these two return.
+`Power.quiesceSet` makes `key`'s panic quiesce set `steps`, or removes it with none: the register writes and polls that the kernel's panic replays before a warm boot (crashlog(6)), each address inside the resource `mmio`, which the kernel checks (`system_powerctl(2)`, `QUIESCE_SET`, which says the limits).
+A `write` stores `value`; an `update` stores `(old & ~mask) | (value & mask)`; a `poll` reads until `(read & mask) == value`, at most `timeoutMicros`.
 `Power.systemBase` is the system resource's base for the power resource, to make one from the system resource (sys-resource(2)).
 
 `BootCrashLog.read` takes the boot data (a manifest's `bootdata`) and returns the record of the last kernel panic that the kernel found in the crash log region at boot, whole, or nil (crashlog(6)).

@@ -920,6 +920,22 @@ enum Kernel {
     try check(r)
   }
 
+  /// system_powerctl(QUIESCE_SET) (D196).
+  static func powerctlQuiesce(_ resource: UInt32, _ key: UInt32, _ mmio: UInt32, _ steps: [Power.QuiesceStep]) throws(Status) {
+    var ops = steps.map {
+      croi_quiesce_op_t(kind: $0.kind.rawValue, width: $0.width, reserved: 0, timeout_us: $0.timeoutMicros,
+                        address: $0.address, mask: $0.mask, value: $0.value)
+    }
+    let count = UInt32(ops.count)
+    let r = unsafe ops.withUnsafeMutableBytes { raw in
+      var arg = unsafe croi_quiesce_set_t(key: key, count: count, resource: mmio, reserved: 0, ops: address(raw.baseAddress))
+      return unsafe withUnsafeMutablePointer(to: &arg) { p in
+        unsafe croi_syscall(CROI_SYS_SYSTEM_POWERCTL, UInt64(resource), UInt64(CROI_SYSTEM_POWERCTL_QUIESCE_SET), address(p), 0, 0)
+      }
+    }
+    try check(r)
+  }
+
   static func powerctl(_ resource: UInt32, _ command: UInt32) throws(Status) {
     var arg = croi_system_powerctl_arg_t()
     let r = unsafe withUnsafeMutablePointer(to: &arg) { a in

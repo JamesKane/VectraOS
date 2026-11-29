@@ -634,6 +634,43 @@ public enum Power {
     try Kernel.powerctl(resource.raw, CROI_SYSTEM_POWERCTL_TEST_PANIC)
   }
 
+  /// One step of a panic quiesce set (D196): an access of one device register.
+  public struct QuiesceStep: Equatable, Sendable {
+    public enum Kind: UInt8, Sendable {
+      /// Stores `value`.
+      case write = 1
+      /// Reads, then stores `(old & ~mask) | (value & mask)`.
+      case update = 2
+      /// Reads until `(read & mask) == value`, up to `timeoutMicros`.
+      case poll = 3
+    }
+    public var kind: Kind
+    /// 1, 2, 4 or 8, the address aligned to it.
+    public var width: UInt8
+    public var address: UInt64
+    public var mask: UInt64
+    public var value: UInt64
+    public var timeoutMicros: UInt32
+
+    public init(_ kind: Kind, width: UInt8, address: UInt64, mask: UInt64 = 0, value: UInt64, timeoutMicros: UInt32 = 0) {
+      self.kind = kind
+      self.width = width
+      self.address = address
+      self.mask = mask
+      self.value = value
+      self.timeoutMicros = timeoutMicros
+    }
+  }
+
+  /// Makes `key`'s panic quiesce set `steps` (none removes it): the writes and polls the kernel's
+  /// panic replays before a warm boot to stop one device (D196). `mmio` is a resource that grants
+  /// every address, which the kernel checks; a set is all or nothing.
+  public static func quiesceSet(_ resource: borrowing Handle, key: UInt32, mmio: borrowing Handle, steps: [QuiesceStep])
+    throws(Status)
+  {
+    try Kernel.powerctlQuiesce(resource.raw, key, mmio.raw, steps)
+  }
+
   /// The system resource's base that grants power control.
   public static var systemBase: UInt64 { UInt64(CROI_RSRC_SYSTEM_POWER_BASE) }
 }

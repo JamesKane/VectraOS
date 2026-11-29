@@ -37,7 +37,51 @@ enum : uint32_t {
   // A kernel panic on purpose, for the tests of the panic record: only
   // with croi.debug_syscalls=on (or a croi.test=); NOT_SUPPORTED otherwise.
   CROI_SYSTEM_POWERCTL_TEST_PANIC = 12,
+  // croi's (D196): the panic quiesce list. arg.quiesce_set: a device's writes
+  // and polls, which a panic with croi.panic=warmboot replays before the jump
+  // (the power resource; the set's own MMIO resource grants every address).
+  CROI_SYSTEM_POWERCTL_QUIESCE_SET = 13,
 };
+
+// The list's bounds (lib/quiesce): a set's operations, the sets, and how long
+// one poll, and all the polls together, may wait in a panic.
+enum : uint32_t {
+  CROI_QUIESCE_OPS_PER_SET = 8,
+  CROI_QUIESCE_SETS = 128,
+  CROI_QUIESCE_POLL_US = 1000,
+  CROI_QUIESCE_POLL_TOTAL_US = 20000,
+};
+
+// croi_quiesce_op_t: one access of one device register, 32 bytes.
+enum : uint8_t {
+  CROI_QUIESCE_WRITE = 1,   // store value
+  CROI_QUIESCE_UPDATE = 2,  // read, store (old & ~mask) | (value & mask)
+  CROI_QUIESCE_POLL = 3,    // read until (read & mask) == value, up to timeout_us
+};
+
+typedef struct {
+  uint8_t kind;          // CROI_QUIESCE_*
+  uint8_t width;         // 1, 2, 4 or 8, the address aligned to it, inside one page
+  uint16_t reserved;     // 0
+  uint32_t timeout_us;   // POLL: 1..CROI_QUIESCE_POLL_US; else 0
+  uint64_t address;      // physical, in the set's resource
+  uint64_t mask;         // UPDATE and POLL: nonzero, within the width
+  uint64_t value;        // within mask (UPDATE, POLL) and the width
+} croi_quiesce_op_t;
+
+// QUIESCE_SET replaces the set `key` names with `count` operations at `ops` (a
+// user address); count 0 removes it. All or nothing: a refusal leaves the old
+// set. INVALID_ARGS for a malformed operation or more than
+// CROI_QUIESCE_OPS_PER_SET, ACCESS_DENIED where `resource` (an MMIO resource
+// handle) doesn't grant an address, NO_RESOURCES when the sets or the polls'
+// waits are all used, NO_MEMORY if a register can't be mapped.
+typedef struct {
+  uint32_t key;
+  uint32_t count;
+  uint32_t resource;
+  uint32_t reserved;
+  uint64_t ops;
+} croi_quiesce_set_t;
 
 // zx_system_powerctl_arg_t: 12 bytes, 4-aligned.
 typedef struct {

@@ -369,5 +369,7 @@ format in `lib/crashlog`, crashlog(6)).
   of Userboot, and after `CLEAR_CRASHLOG`, never while a record waits), reusing the
   bootfs pages in place (Userboot holds a reference); `Panic` calls
   `WarmBoot.enterAfterPanic` after the record: stop the CPUs, `quiesce`, `jump`, or
-  return to the reset. `boot-crash-warm` tests it. The Orange Pi 6 Plus resets
-  within ms of the jump with devices running (D191).
+  return to the reset. `boot-crash-warm` tests it. Before the jump the panic
+  replays the quiesce list (`PanicQuiesce.replay`, D196: the writes that stop
+  devices, which devmgr registered ahead; drivers.md), because the Orange Pi 6 Plus
+  resets within ms of the jump with devices running (D191).

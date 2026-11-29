@@ -110,6 +110,11 @@ enum Power {
             PanicRecord.clear()
             return
         }
+        // The panic quiesce list (D196): a device's writes, kept for a panic's warm boot.
+        if command == UInt32(CROI_SYSTEM_POWERCTL_QUIESCE_SET) {
+            try PanicQuiesce.call(a, table)
+            return
+        }
         if command == UInt32(CROI_SYSTEM_POWERCTL_TEST_PANIC) {
             guard Syscalls.debuggingEnabled else { throw .notSupported }
             // As a warm boot does: from CPU 0, which amd64's next kernel needs for its boot CPU.
