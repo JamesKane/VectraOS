@@ -300,8 +300,18 @@ public final class GPURenderer {
     // running (docs/boards/orangepi-6-plus/vk.md): the median and the most of the last 120, and the queue's priority.
     if frames % 240 == 239 {
       let t = composeTimes
-      print("budget name=radharc.gpu_compose_median value=\(t.median / 1000) unit=us priority=\(priority)")
-      print("budget name=radharc.gpu_compose_most value=\(t.most / 1000) unit=us priority=\(priority)")
+      print("budget name=radharc.gpu_compose_median value=\(t.median / 1000) unit=us priority=\(priorityName)")
+      print("budget name=radharc.gpu_compose_most value=\(t.most / 1000) unit=us priority=\(priorityName)")
+    }
+  }
+
+  /// The queue's priority by name (Embedded Swift can't print an enum).
+  public var priorityName: String {
+    switch priority {
+    case .low: "low"
+    case .medium: "medium"
+    case .high: "high"
+    case .realtime: "realtime"
     }
   }
 

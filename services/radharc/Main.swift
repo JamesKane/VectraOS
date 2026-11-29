@@ -2359,7 +2359,7 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
             + (state.gpu.map { "renderer gpu frames \($0.frames) last \($0.lastFrame / 1000) us on \($0.backend)\(state.directOn ? " scanout direct" : "")\n" } ?? "renderer cpu\n")
             + (state.gpu.map { g in
               let t = g.composeTimes
-              return "renderer compose median \(t.median / 1000) us most \(t.most / 1000) us of \(t.count) frames, queue priority \(g.priority)"
+              return "renderer compose median \(t.median / 1000) us most \(t.most / 1000) us of \(t.count) frames, queue priority \(g.priorityName)"
                 + (g.priorityRefusal.map { " (refused: \($0))" } ?? "") + "\n"
             } ?? "")
         }
