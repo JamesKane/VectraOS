@@ -11,14 +11,17 @@
 #      writes the loader, kernel, bootfs and cmdline, checks each, and
 #      leaves a request on the stick: place=last, the new ESP's GUID, next.
 #   D. (beside A, a variable store of its own) the same install into the other
-#      system's ESP instead, beside its files: place=first.
+#      system's ESP instead, beside its files, with the taisce partition that is
+#      there kept (so that the table is not written at all): place=first.
 #   B. the stick boots again: its loader makes the entry (last), sets BootNext
 #      and resets, and the installed system comes up: its fs is on the new
 #      taisce partition, which it writes a file to.
-#   C. the disk alone, no stick: the firmware starts the installed system from
-#      its own entry, and fs's volume still holds the file.
 #   E. the stick again, asked to list the firmware's boot entries: those of
 #      A are all there, unchanged, and VectraOS's is after them.
+#   G. a request whose target no partition has: reported and kept, no entry, no reset.
+#   F. a request for the same target, first: the entry is reused and moves.
+#   C. the disk alone, no stick: the firmware starts the installed system from
+#      its own entry, and fs's volume still holds the file.
 #
 # The host checks the disk image after A and D: the other system's partitions
 # and files byte for byte, its table's entries as they were, the new files
@@ -246,6 +249,18 @@ after=$(order e)
 tail=${after#"$(<"$work/order-before")"}
 [[ ${after%"$tail"} == "$(<"$work/order-before")" && ${tail# } == *"$vectra"* ]] || fail "E: BootOrder is '$after': ours isn't after the entries of before"
 echo "boot-install: E: the firmware's entries kept: $(<"$work/order-before"), then $vectra"
+# --- G: a target no partition has: reported, the request kept, nothing made -------------------------
+
+printf 'place=first\ntarget=00000000-1111-2222-3333-444444444444:\\EFI\\vectra\\BOOTAA64.EFI\nnext\n' > "$work/nowhere.txt"
+"$vx" fat "$stickA@esp" put "$work/nowhere.txt" croi/bootentry
+"$qemu" --keep --test "boot entry: request kept" --timeout 120 --usb-storage "$stickA" --nvme "$nvme" --disk "$dataA" \
+  "$arch" "$work/empty-esp" "$work/qemu" "$edk2" > "$work/g.raw" 2>&1 \
+  || { log g | tail -30; fail "G: the loader didn't keep a request it couldn't act on"; }
+need g "boot entry: no partition with the target's GUID"
+log g | grep -aqE "boot entry: Boot[0-9A-F]+ (added|reused)" && fail "G: an entry was made for a target that isn't there"
+said g "boot entry: resetting" && fail "G: the loader reset with no entry to start"
+echo "boot-install: G: a target no partition has: reported, the request kept, no entry made, no reset"
+
 # --- F: the same request again, first: the entry is reused and moves ---------------------------------
 
 # The firmware tries its own entries (PXE, HTTP, its shell) before one that is last: the disk alone
