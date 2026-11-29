@@ -564,6 +564,7 @@ croi_user_program(${_loinnir_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/graph
   ${PROJECT_SOURCE_DIR}/graphics/loinnir/tests/native/generated/LoinnirShaders.swift
   ${PROJECT_SOURCE_DIR}/graphics/loinnir/tests/native/CoreFeatures.swift
   ${PROJECT_SOURCE_DIR}/graphics/loinnir/tests/native/CoreFrames.swift
+  ${PROJECT_SOURCE_DIR}/graphics/loinnir/tests/native/CoreBeside.swift
   ${PROJECT_SOURCE_DIR}/graphics/loinnir/tests/native/ResourceCases.swift
   ${PROJECT_SOURCE_DIR}/graphics/loinnir/tests/native/TransferCases.swift
   ${PROJECT_SOURCE_DIR}/graphics/loinnir/tests/native/CoreTexelBuffers.swift
@@ -1323,6 +1324,10 @@ if(_vkmark_entries)
   croi_bootfs(bootfs-board-vkmark-window "Building bootfs for vkmark in a window on the board"
     ${_board_entries} lib/factotum/keys=${PROJECT_SOURCE_DIR}/services/factotum/keys ${_radharc_entries}
     ${_vkmark_run_entries} etc/manifests/vkmark-window.manifest=${PROJECT_SOURCE_DIR}/ports/vkmark/vkmark-window.manifest)
+  croi_bootfs(bootfs-board-vkmark-two "Building bootfs for two vkmark clients in windows on the board"
+    ${_board_entries} lib/factotum/keys=${PROJECT_SOURCE_DIR}/services/factotum/keys ${_radharc_entries}
+    ${_vkmark_run_entries} etc/manifests/vkmark-window.manifest=${PROJECT_SOURCE_DIR}/ports/vkmark/vkmark-window.manifest
+    etc/manifests/vkmark-second.manifest=${PROJECT_SOURCE_DIR}/ports/vkmark/vkmark-second.manifest)
 endif()
 
 # kit-gpu-test on the board (kit-gpu-test(8)): the board image with Radharc on the display and the test in a window of

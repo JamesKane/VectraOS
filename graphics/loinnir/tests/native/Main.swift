@@ -205,6 +205,8 @@ import Sys
       // What a frame costs (CoreFrames.swift): the budgets of a GL program's frame loop.
       let frames = try FrameBudgets(context.core, signalled: checks.signalled)
       if frames.all() != 0 { fail("frame budgets: a frame drew the wrong pixels or failed") }
+      // A copy before a pass beside another context (CoreBeside.swift).
+      if try BesideBudgets().all() != 0 { fail("beside: a copy beside another context failed") }
     } catch {
       switch error {
       case .unsupported(let why): fail("core features: unsupported: " + why)

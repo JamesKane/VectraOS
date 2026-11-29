@@ -323,6 +323,12 @@ ideas and shadow (85%).
 | `gl.glmark2.loop.uniform` | 4713 | 216509 | 4619 | 128351 | 7791 | 59% |
 | `gl.glmark2.score` | 3064 | 333031 | 3003 | 206696 | 4838 | 62% |
 
+After the copy kernel's fix (branch at 6bf69a90, 2026-11-29): `glmark2:
+budgets met`, score 4816 (4838 at the first run); texture.nearest, linear and
+mipmap 158650, 160661 and 154455 ns (158501, 160799 and 155153), and the
+buffer scenes 764559, 765912 and 567899 ns (758813, 757178 and 567844): GL's
+uploads are copies too, and they moved by no more than the runs' spread.
+
 ## The shaders glmark2 compiles
 
 `MESA_SHADER_DUMP_PATH` on the same run, every scene at 0.3 s: 69 distinct
