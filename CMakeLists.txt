@@ -488,6 +488,18 @@ croi_launcher_test(sdhci UNTIL sd-test TIMEOUT 180
 # put back, and a write protected one after it.
 croi_launcher_test(usb-storage UNTIL usb-test TIMEOUT 180
   OPTIONS --usb-storage ${CMAKE_BINARY_DIR}/qemu-usb-storage/stick.img)
+# FAT32 (fatfs(4), D132, D186): bin/fat-test adds VectraOS's files to an ESP
+# that holds other systems' files (a disk of the host's making, with an EFI
+# system partition, at the virtio disk's slot), has fatfs mounted anew, and
+# checks all of it; the host then checks the image: the other files byte for
+# byte, and fsck where it has it.
+set(_fat_disk ${CMAKE_BINARY_DIR}/fat-disk/esp.img)
+add_test(NAME fat-disk-make COMMAND ${CMAKE_SOURCE_DIR}/services/fatfs/tests/make-disk.sh ${VX} ${_fat_disk})
+set_tests_properties(fat-disk-make PROPERTIES FIXTURES_SETUP fat-disk)
+croi_launcher_test(fat TIMEOUT 180 OPTIONS --disk ${_fat_disk})
+set_tests_properties(boot-fat PROPERTIES FIXTURES_REQUIRED fat-disk FIXTURES_SETUP fat-booted)
+add_test(NAME fat-disk-check COMMAND ${CMAKE_SOURCE_DIR}/services/fatfs/tests/check-disk.sh ${VX} ${_fat_disk})
+set_tests_properties(fat-disk-check PROPERTIES FIXTURES_REQUIRED fat-booted)
 # Partitions on the device (disk(1), D185): bin/disk-test gives the virtio-blk
 # disk another system's table, and disk makes, renames and deletes partitions
 # in the free space beside them.

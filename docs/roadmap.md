@@ -334,9 +334,15 @@ block it. Each item is tested in QEMU first (D76), then on the board.
    as the table on the disk is the one list. It installs into free
    space, which a user may already have on a drive, and never moves or
    resizes a partition, or touches another system's bytes.
-2. **FAT32, read and written** (D132), for the ESP. Its open questions
-   are decided when the work starts: where the driver lives, long
-   names, and a write's order against power loss.
+2. **FAT32, read and written** (D132, D186), for the ESP: done in QEMU.
+   `fs/fat32` is the engine (long names, writes ordered with the
+   device's flush, the dirty bit, mkfs), `bin/fatfs` serves a partition
+   at `/mnt/<name>` (fatfs(4)), `vx fat` and `vx disk`'s EFI partitions
+   use it on the host. boot-fat adds `\EFI\vectra` and `\croi` to an ESP
+   that holds other systems' files and checks them whole after a new
+   mount; the host's fsck_msdos checks the cuts. On the board it is
+   untried: item 3 is its first user, and nothing on the board mounts
+   an ESP yet.
 3. **The installer image** (`esp-board-install`): a FAT32 stick that the
    firmware boots by its removable path (`\EFI\BOOT\BOOTAA64.EFI`).
    The files it installs are in its bootfs, which the loader loads

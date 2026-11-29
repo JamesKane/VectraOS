@@ -28,3 +28,9 @@ mounts at `/mnt/<name>`), long names (VFAT's LFN entries) and their
 case rules, and how a write is made safe against power loss (FAT has no
 journal: order the FAT, the data and the directory entry, and mark the
 volume dirty).
+
+**Decided in D186 (2026-11-28):** the driver is a library (`fs/fat32`)
+and a service beside fs(4) (`fatfs`, a node at `/mnt/<name>`); long names
+are read and written, ASCII case ignored; a write is ordered data, FAT,
+entry with the device's flush between, and the dirty bit marks a volume a
+cut found mid-write.

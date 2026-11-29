@@ -938,6 +938,22 @@ croi_user_program(${_usb_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/u
 croi_bootfs(bootfs-usb-storage-test "Building bootfs for boot-usb-storage"
   ${_sdhci_entries} bin/usb-test=${_usb_test}
   etc/manifests/usb-test.manifest=${PROJECT_SOURCE_DIR}/drivers/usb/tests/native/usb-test.manifest)
+# bin/fatfs (fatfs(4), D132, D186): a FAT32 volume on a disk's partition,
+# fs/fat32's engine (its sources built into the program) served as Node;
+# bootfs-fat-test.img: devmgr, its drivers, bin/fatfs and bin/fat-test, run
+# until bin/fat-test ends: boot-fat, an ESP holding other systems' files on
+# the virtio disk, VectraOS's added beside them (the disk is made by
+# services/fatfs/tests/make-disk.sh).
+file(GLOB _fat32_lib CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/fs/fat32/lib/*.swift)
+set(_fatfs ${CMAKE_CURRENT_BINARY_DIR}/fatfs.elf)
+croi_user_program(${_fatfs} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/fatfs/Main.swift
+                  ${PROJECT_SOURCE_DIR}/services/fatfs/server/Server.swift ${_fat32_lib})
+set(_fat_test ${CMAKE_CURRENT_BINARY_DIR}/fattest.elf)
+croi_user_program(${_fat_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/fatfs/tests/native/Main.swift)
+croi_bootfs(bootfs-fat-test "Building bootfs for boot-fat"
+  ${_sdhci_entries} bin/fatfs=${_fatfs} etc/manifests/fatfs.manifest=${PROJECT_SOURCE_DIR}/services/fatfs/fatfs.manifest
+  bin/fat-test=${_fat_test}
+  etc/manifests/fat-test.manifest=${PROJECT_SOURCE_DIR}/services/fatfs/tests/native/fat-test.manifest)
 # bootfs-disk-test.img: the same, run until bin/disk-test ends: boot-disk, disk(1)
 # on the virtio-blk disk given another system's partition table (D185).
 set(_disk_test ${CMAKE_CURRENT_BINARY_DIR}/disktest.elf)
