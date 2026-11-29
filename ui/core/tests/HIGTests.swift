@@ -348,12 +348,14 @@ func contrast(_ a: UInt32, _ b: UInt32) -> Double {
     var u = try ui(200, 300)
     u.declare(Action("a", label: "Alpha"))
     u.declare(Action("b", label: "Beta"))
+    let entries = [MenuItem("a"),
+                   MenuItem.submenu("More", ruleBefore: true, holds: ["b"]) { [MenuItem("b")] }]
+    // Its left edge at the window's minus its own width: the menu is wider than 150 points.
+    let left = -u.menuWidth(entries)
     func frame(_ input: FrameInput) {
       u.begin(input)
       u.overlayRoom = (room, 0, 0, 0)
-      let entries = [MenuItem("a"),
-                     MenuItem.submenu("More", ruleBefore: true, holds: ["b"]) { [MenuItem("b")] }]
-      _ = u.menu("m", shown: true, at: (-150, 3), entries: entries, hasDefault: false, leftward: true)
+      _ = u.menu("m", shown: true, at: (left, 3), entries: entries, hasDefault: false, leftward: true)
       u.end()
     }
     frame(FrameInput())

@@ -139,8 +139,15 @@ extension UI {
   /// `previous`) on a whole line of `line`: the nearest, a notch too small
   /// to reach the next one still a line's step, and past `most` (the box's
   /// end) to the last line that holds the end.
-  static func snapToLines(_ offset: Float, line: Float, previous: Float, most: Float) -> Float {
+  static func snapToLines(_ offset: Float, line: Float, previous: Float, most: Float, wheel: Float = 0) -> Float {
     guard line > 0 else { return offset }
+    // Up from the end: the box clamped the offset to its own end, which the
+    // last whole line lies past, so a notch smaller than that gap was lost.
+    // It still moves a line.
+    if wheel < 0 && previous >= most - 0.5 {
+      let was = (previous / line).rounded()
+      return max(0, min(((previous + wheel) / line).rounded(), was - 1) * line)
+    }
     let end = (most / line).rounded(.up) * line
     if offset >= most - 0.5 { return max(0, end) }
     var lines = (offset / line).rounded()
@@ -335,9 +342,11 @@ extension UI {
     let areaBox = boxes.count - 1
     let barBottom = boxes[areaBox].barInset.bottom
     var shownScroll = scroll.1
+    // (The wheel this box takes, down positive.)
+    let wheel: Float = boxes[areaBox].key == wheelTarget.y && !(input.shift && input.scrollX == 0) ? input.scroll : 0
     if let s = slot(key) {
       let most = max(0, slots[s].content - (last?.height ?? 0) + barBottom)
-      var snapped = UI.snapToLines(slots[s].scroll, line: lh, previous: scroll.1, most: most)
+      var snapped = UI.snapToLines(slots[s].scroll, line: lh, previous: scroll.1, most: most, wheel: wheel)
       snapped = Float(Int(snapped * painter.scale + 0.5)) / painter.scale
       slots[s].scroll = snapped
       boxes[areaBox].scrollY = snapped

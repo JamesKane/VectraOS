@@ -97,20 +97,20 @@ import Testing
   #expect(s.cursorKind == 4)
   _ = s.moveTo(mx, my)
   #expect(s.cursorKind == 0)
-  // The left edge dragged left: wider, and its left moves with the pointer once released.
+  // The left edge dragged left (not past the screen's edge, which stops the pointer): wider, and its left moves with the pointer once released.
   _ = s.moveTo(c.x - 1, my)
   _ = s.button(down: true)
-  let e = s.moveBy(-40, 0)
-  #expect(e == [.configure(window: w.id, width: 340, height: 200, seq: 2, focused: true)])
+  let e = s.moveBy(-35, 0)
+  #expect(e == [.configure(window: w.id, width: 335, height: 200, seq: 2, focused: true)])
   _ = s.button(down: false)
-  #expect(w.content == Rect(x: c.x - 40, y: c.y, width: 340, height: 200))
+  #expect(w.content == Rect(x: c.x - 35, y: c.y, width: 335, height: 200))
   // The top edge dragged down: shorter, its top moving down.
   let d = w.content
   _ = s.moveTo(d.x + 50, d.y - 1)
   _ = s.button(down: true)
   _ = s.moveBy(0, 30)
   _ = s.button(down: false)
-  #expect(w.content == Rect(x: d.x, y: d.y + 30, width: 340, height: 170))
+  #expect(w.content == Rect(x: d.x, y: d.y + 30, width: 335, height: 170))
 }
 
 /// A second click on the tab within the double-click time hides the window; a slower one, or one on another window, doesn't.
@@ -355,7 +355,7 @@ import Testing
   #expect(s.place(w.id, x: 420, y: 260) == [.moved(window: w.id, x: 420, y: 260)])
   #expect(w.content.x == 420 && w.content.y == 260 && w.placed)
   // Kept where its tab can be grabbed.
-  #expect(s.place(w.id, x: 5000, y: -50) == [.moved(window: w.id, x: 800 - 21, y: 21)])
+  #expect(s.place(w.id, x: 5000, y: -50) == [.moved(window: w.id, x: 800 - (w.tabHeight + w.border), y: w.tabHeight + w.border)])
   _ = s.place(w.id, x: 100, y: 100)
   // The tab dragged: one `moved`, on release.
   _ = s.top(w.id)

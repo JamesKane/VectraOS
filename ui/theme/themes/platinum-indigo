@@ -197,6 +197,9 @@ variant=high-contrast title="Platinum Indigo, high contrast"
 	role=track color=0x000000
 	role=thumb color=0x000000
 	part=window.tab.focused ink=ink.on-focus
+	# Between groups, the one line of the control colour (a bevel pair is
+	# two near-white lines on white).
+	part=menu.rule fill=control ink=control
 	# The gradients name colours, not roles: flat in high contrast, as
 	# the base theme's parts are, and the field is a well.
 	part=window.tab gradient=none
