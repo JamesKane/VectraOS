@@ -132,7 +132,7 @@ func installCommand(_ args: [String]) -> Bool {
   guard let seen = node.session("cat \(apps); echo ---; cat \(status); echo ---; ls /data/apps/\(app)") else { return false }
   let parts = seen.components(separatedBy: "---\n")
   guard parts.count == 3, parts[1].contains("restarts") else {
-    complain("install: \(host) has no launcher with apps here: \(seen.split(whereSeparator: \.isNewline).first.map(String.init) ?? "no answer")")
+    complain("install: \(host) has no launcher with apps here: \(seen.split(whereSeparator: { $0.isNewline }).first.map(String.init) ?? "no answer")")
     return false
   }
   let known = Install.status(of: app, in: parts[1])
@@ -140,7 +140,7 @@ func installCommand(_ args: [String]) -> Bool {
     complain("install: \(app) is a service of the node's bootfs, not an app of its volume: another name with -n")
     return false
   }
-  let onVolume = parts[2].split(whereSeparator: \.isNewline).contains { $0 == "manifest" || $0.hasSuffix("/manifest") }
+  let onVolume = parts[2].split(whereSeparator: { $0.isNewline }).contains { $0 == "manifest" || $0.hasSuffix("/manifest") }
   // The manifest: the one given, else the one the volume has, else a plain one.
   if manifest == nil && !onVolume { manifest = Install.defaultManifest(name: app, program: program) }
   if let manifest {
@@ -152,9 +152,9 @@ func installCommand(_ args: [String]) -> Bool {
 
   // The files, then the stop of what runs, then the install.
   guard let put = node.session(Install.putCommand(name: app, program: program, manifest: manifest != nil)) else { return false }
-  guard let check = node.session("ls /data/apps/\(app)/bin"), check.split(whereSeparator: \.isNewline).contains(where: { $0 == program || $0.hasSuffix("/" + program) })
+  guard let check = node.session("ls /data/apps/\(app)/bin"), check.split(whereSeparator: { $0.isNewline }).contains(where: { $0 == program || $0.hasSuffix("/" + program) })
   else {
-    complain("install: the files didn't reach the node's volume: \(put.split(whereSeparator: \.isNewline).last.map(String.init) ?? "no reason")")
+    complain("install: the files didn't reach the node's volume: \(put.split(whereSeparator: { $0.isNewline }).last.map(String.init) ?? "no reason")")
     return false
   }
   var replaced = false
@@ -168,7 +168,7 @@ func installCommand(_ args: [String]) -> Bool {
   }
   let asked = node.session(Install.ctl("install \(app)")) ?? ""
   guard let installed = node.session("cat \(status)"), let now = Install.status(of: app, in: installed), now.volume else {
-    complain("install: the launcher refused \(app)\(asked.isEmpty ? "" : ": " + asked.split(whereSeparator: \.isNewline).joined(separator: "; ")) (launcher(8) says what an app may ask)")
+    complain("install: the launcher refused \(app)\(asked.isEmpty ? "" : ": " + asked.split(whereSeparator: { $0.isNewline }).joined(separator: "; ")) (launcher(8) says what an app may ask)")
     return false
   }
   print("install: \(app): \(replaced ? "replaced" : "installed") at /data/apps/\(app) (\(now.line))")
