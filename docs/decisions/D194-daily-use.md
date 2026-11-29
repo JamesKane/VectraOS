@@ -1,4 +1,4 @@
-# D186. Restart and Shut down are the launcher's `machine` tree, which tells the services and then asks devmgr's `/dev/reboot`; a held key repeats in Radharc, by Settings' delay and rate; a keyboard layout is a name kbdfs loads whole, which Radharc writes as `Keyboard:Layout` changes (2026-11-28, V6g's item 10)
+# D194. Restart and Shut down are the launcher's `machine` tree, which tells the services and then asks devmgr's `/dev/reboot`; a held key repeats in Radharc, by Settings' delay and rate; a keyboard layout is a name kbdfs loads whole, which Radharc writes as `Keyboard:Layout` changes (2026-11-28, V6g's item 10)
 
 The desktop had no way to restart or power off (deskbar(4)'s BUGS), a
 held key didn't repeat, and the keyboard was a US one whatever the
