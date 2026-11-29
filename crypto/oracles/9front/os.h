@@ -37,3 +37,24 @@ typedef int Rune;
 void sysfatal(char *, ...);
 
 static inline void *mallocz(ulong n, int clear) { return clear ? calloc(1, n) : malloc(n); }
+
+// libmp (the public-key oracle's big integers, 9front's own files, unchanged):
+// its limb type is 32 bits, as on 386, and its port code does the
+// double-width arithmetic in uvlong.
+typedef u32int mpdigit;
+#define setmalloctag(p, t) ((void)(p), (void)(t))
+#define setrealloctag(p, t) ((void)(p), (void)(t))
+#define getcallerpc(x) ((uintptr_t)0)
+typedef struct Fmt Fmt;
+// libc's character decoders: strtomp reads hex; its base 32 and 64 are never used here.
+static inline int dec16chr(int c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return 255 + 256;
+}
+static inline int dec32chr(int c) { (void)c; return -1; }
+static inline int dec64chr(int c) { (void)c; return -1; }
+static inline int dec32(uchar *o, int n, char *s, int m) { (void)o; (void)n; (void)s; (void)m; return -1; }
+static inline int dec64(uchar *o, int n, char *s, int m) { (void)o; (void)n; (void)s; (void)m; return -1; }
+static inline int werrstr(const char *f, ...) { (void)f; return -1; }

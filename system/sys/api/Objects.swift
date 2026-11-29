@@ -624,6 +624,16 @@ public enum Power {
     try Kernel.powerctlWarmboot(resource.raw, kernel.raw, bootfs.raw, 0)
   }
 
+  /// Clears the previous boot's panic record from the crash-log region (D191), once it is published; 0 with or without one.
+  public static func clearCrashLog(_ resource: borrowing Handle) throws(Status) {
+    try Kernel.powerctl(resource.raw, CROI_SYSTEM_POWERCTL_CLEAR_CRASHLOG)
+  }
+
+  /// A kernel panic on purpose, for the panic record's tests: the kernel refuses it (notSupported) without croi.debug_syscalls=on.
+  public static func panicOnPurpose(_ resource: borrowing Handle) throws(Status) {
+    try Kernel.powerctl(resource.raw, CROI_SYSTEM_POWERCTL_TEST_PANIC)
+  }
+
   /// The system resource's base that grants power control.
   public static var systemBase: UInt64 { UInt64(CROI_RSRC_SYSTEM_POWER_BASE) }
 }
@@ -1055,6 +1065,59 @@ public enum Exception {
   public static func process(_ exception: borrowing Handle) throws(Status) -> Handle {
     Handle(raw: try Kernel.exceptionProcess(exception.raw))
   }
+
+  /// What a thread does when the exception's last handle closes.
+  public enum State: UInt32, Sendable {
+    /// Offered to the next handler, and with none left, the process is killed.
+    case tryNext = 0
+    /// It goes on, with the registers a handler wrote.
+    case handled = 1
+    /// The thread exits.
+    case threadExit = 2
+  }
+
+  /// An exception message's header (croi_exception_info_t): the process and thread that took it, and its type.
+  public struct Info: Equatable, Sendable {
+    public var pid: UInt64
+    public var tid: UInt64
+    public var type: UInt32
+    public init?(_ bytes: [UInt8]) {
+      guard bytes.count >= 24 else { return nil }
+      func word(_ at: Int, _ n: Int) -> UInt64 {
+        var v: UInt64 = 0
+        for i in 0..<n { v |= UInt64(bytes[at + i]) << UInt64(8 * i) }
+        return v
+      }
+      pid = word(0, 8)
+      tid = word(8, 8)
+      type = UInt32(word(16, 4))
+    }
+  }
+
+  /// The task's own exception channel (INSPECT, ENUMERATE, DUPLICATE,
+  /// TRANSFER, MANAGE_THREAD): each exception its threads' and processes'
+  /// handlers left unhandled, as a message with a handle to the exception.
+  /// One at a time (`alreadyBound` while its user end is open).
+  public static func channel(of task: borrowing Handle) throws(Status) -> Handle {
+    Handle(raw: try Kernel.exceptionChannel(task.raw))
+  }
+
+  /// The thread that took it.
+  public static func thread(_ exception: borrowing Handle) throws(Status) -> Handle {
+    Handle(raw: try Kernel.exceptionThread(exception.raw))
+  }
+
+  /// What its thread does once the last handle to it closes.
+  public static func setState(_ exception: borrowing Handle, _ state: State) throws(Status) {
+    try Kernel.exceptionSetState(exception.raw, state.rawValue)
+  }
+
+  /// The exception's type, the architecture's fault code (amd64's vector,
+  /// arm64's ESR, rv64's scause) and the faulting address (cr2, FAR, stval),
+  /// of a thread that is in one (INSPECT).
+  public static func report(_ thread: borrowing Handle) throws(Status) -> (type: UInt32, code: UInt64, address: UInt64) {
+    try Kernel.exceptionReport(thread.raw)
+  }
 }
 
 /// A process's memory (croi_info_task_stats_t): bytes mapped, committed in
@@ -1117,6 +1180,9 @@ public struct ProcessMapping: Equatable, Sendable {
 
   /// Whether it may run.
   public var executable: Bool { flags & UInt32(CROI_VM_PERM_EXECUTE) != 0 }
+
+  public var readable: Bool { flags & UInt32(CROI_VM_PERM_READ) != 0 }
+  public var writable: Bool { flags & UInt32(CROI_VM_PERM_WRITE) != 0 }
 }
 
 /// A task's time (croi_info_task_runtime_t): on a CPU, ready and waiting
@@ -1156,10 +1222,13 @@ public struct ProcessInfo: Equatable, Sendable {
   public var returnCode: Int64
   public var started: Bool
   public var exited: Bool
-  public init(returnCode: Int64, started: Bool, exited: Bool) {
+  /// A debugger exception channel is open on it.
+  public var debuggerAttached: Bool
+  public init(returnCode: Int64, started: Bool, exited: Bool, debuggerAttached: Bool = false) {
     self.returnCode = returnCode
     self.started = started
     self.exited = exited
+    self.debuggerAttached = debuggerAttached
   }
 }
 
@@ -1274,6 +1343,17 @@ public enum Process {
   public static func handles(_ process: borrowing Handle) throws(Status) -> [HandleEntry] {
     try Kernel.handleTable(process.raw)
   }
+
+  /// Up to `count` bytes of its memory from `address`, fewer where the
+  /// mapping ends (READ and WRITE).
+  public static func readMemory(_ process: borrowing Handle, at address: UInt64, count: Int) throws(Status) -> [UInt8] {
+    try Kernel.processReadMemory(process.raw, address, count)
+  }
+
+  /// Suspends every thread (WRITE); closing the token resumes them.
+  public static func suspend(_ process: borrowing Handle) throws(Status) -> Handle {
+    Handle(raw: try Kernel.suspend(process.raw))
+  }
 }
 
 /// Threads: more threads in a process (a process's first comes with
@@ -1287,6 +1367,13 @@ public enum Thread {
   /// state, the high one what a blocked thread waits on).
   public static func state(_ thread: borrowing Handle) throws(Status) -> ThreadState {
     ThreadState(rawValue: try Kernel.threadState(thread.raw))
+  }
+
+  /// Its general registers, as the words of the kernel's
+  /// croi_thread_state_general_regs_t for this architecture, while it is
+  /// stopped in an exception or suspended.
+  public static func registers(_ thread: borrowing Handle) throws(Status) -> [UInt64] {
+    try Kernel.threadRegisters(thread.raw)
   }
 
   /// Its time on and waiting for a CPU.

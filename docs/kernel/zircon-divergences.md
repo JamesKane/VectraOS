@@ -486,3 +486,17 @@ matches the pinned tree where upstream docs or expectations say otherwise).
   interrupt and BTI each gain a revoked state (a VMO can't be mapped or
   faulted, an interrupt drops fires and refuses acks, a BTI refuses pins),
   and a BTI with no IOMMU quarantines pins an unpin would release.
+
+## Crash records (D191)
+
+- `system_powerctl` `CLEAR_CRASHLOG` (11) and `TEST_PANIC` (12), and a
+  `CROI_ZBI_TYPE_CRASHLOG` boot-data item — the kernel's panic record, kept
+  in a RAM region the loader reserves (`CROI_MEM_CRASHLOG`, handoff v8) and
+  read by the next boot. Fuchsia's crashlog is the same idea (a reserved
+  range the next boot's `crashlog` reads); croi's is checked by a CRC-32C
+  and cleared by the service that published it, rather than read once by the
+  kernel's `crashlog_render`. Kind: deliberate.
+- The crash service holds the process through the exception channel of a
+  job, as Fuchsia's crash reporter ("Limbo") does, with bounds Fuchsia's
+  doesn't state (30 s, 4 held, 32 records, a merge window). Kind: deliberate.
+- `croi.panic=warmboot` — a panic warm boots into the next kernel (D101's mechanism) and keeps RAM, where Zircon's `kernel.halt-on-panic=false` reboots. Kind: deliberate (D191).

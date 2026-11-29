@@ -97,6 +97,7 @@ func arch_exception(_ frame: UnsafeMutablePointer<arch_exception_frame_t>) {
         }
         unsafe ExceptionFrame.report(frame.pointee, to: console)
     }
+    unsafe PanicRecord.note(frame.pointee)
     panic("unhandled exception")
 }
 

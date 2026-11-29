@@ -655,7 +655,8 @@ enum Kernel {
   static func processInfo(_ h: UInt32) throws(Status) -> ProcessInfo {
     let p = try getInfo(h, CROI_INFO_PROCESS, croi_info_process_t())
     return ProcessInfo(returnCode: p.return_code, started: p.flags & CROI_INFO_PROCESS_FLAG_STARTED != 0,
-                       exited: p.flags & CROI_INFO_PROCESS_FLAG_EXITED != 0)
+                       exited: p.flags & CROI_INFO_PROCESS_FLAG_EXITED != 0,
+                       debuggerAttached: p.flags & CROI_INFO_PROCESS_FLAG_DEBUGGER_ATTACHED != 0)
   }
 
   static func taskStats(_ h: UInt32) throws(Status) -> TaskStats {
@@ -760,6 +761,72 @@ enum Kernel {
 
   static func exceptionProcess(_ h: UInt32) throws(Status) -> UInt32 {
     try out(UInt32(0)) { croi_syscall(CROI_SYS_EXCEPTION_GET_PROCESS, UInt64(h), $0, 0, 0, 0) }
+  }
+
+  // MARK: Crash records (D191)
+
+  /// task_create_exception_channel(task, 0): the task's own exception
+  /// channel, which is offered what no thread's or process's handled.
+  static func exceptionChannel(_ h: UInt32) throws(Status) -> UInt32 {
+    try out(UInt32(0)) { croi_syscall(CROI_SYS_TASK_CREATE_EXCEPTION_CHANNEL, UInt64(h), 0, $0, 0, 0) }
+  }
+
+  static func exceptionThread(_ h: UInt32) throws(Status) -> UInt32 {
+    try out(UInt32(0)) { croi_syscall(CROI_SYS_EXCEPTION_GET_THREAD, UInt64(h), $0, 0, 0, 0) }
+  }
+
+  /// CROI_PROP_EXCEPTION_STATE: what the thread does when the exception's
+  /// last handle closes (0 try next, 1 handled, 2 thread exit).
+  static func exceptionSetState(_ h: UInt32, _ state: UInt32) throws(Status) {
+    var value = state
+    let r = unsafe withUnsafeMutablePointer(to: &value) {
+      unsafe croi_syscall(CROI_SYS_OBJECT_SET_PROPERTY, UInt64(h), UInt64(CROI_PROP_EXCEPTION_STATE), address($0), 4, 0)
+    }
+    try check(r)
+  }
+
+  /// thread_read_state(GENERAL_REGS): the words of croi_thread_state_general_regs_t.
+  static func threadRegisters(_ h: UInt32) throws(Status) -> [UInt64] {
+    var words = [UInt64](repeating: 0, count: MemoryLayout<croi_thread_state_general_regs_t>.size / 8)
+    let r = unsafe words.withUnsafeMutableBytes { b in
+      unsafe croi_syscall(CROI_SYS_THREAD_READ_STATE, UInt64(h), UInt64(CROI_THREAD_STATE_GENERAL_REGS), address(b.baseAddress),
+                          UInt64(b.count), 0)
+    }
+    try check(r)
+    return words
+  }
+
+  /// A thread's exception report: its type, the architecture's fault code
+  /// (amd64 the vector, arm64 ESR, rv64 scause) and the faulting address
+  /// (cr2, FAR, stval).
+  static func exceptionReport(_ h: UInt32) throws(Status) -> (type: UInt32, code: UInt64, address: UInt64) {
+    let r = try getInfo(h, CROI_INFO_THREAD_EXCEPTION_REPORT, croi_exception_report_t())
+    #if arch(x86_64)
+    return (r.header.type, r.context.arch.vector, r.context.arch.cr2)
+    #elseif arch(arm64)
+    return (r.header.type, UInt64(r.context.arch.esr), r.context.arch.far)
+    #else
+    return (r.header.type, r.context.arch.cause, r.context.arch.tval)
+    #endif
+  }
+
+  /// process_read_memory: up to `count` bytes at `address`, fewer where the mapping ends.
+  static func processReadMemory(_ h: UInt32, _ at: UInt64, _ count: Int) throws(Status) -> [UInt8] {
+    var bytes = [UInt8](repeating: 0, count: count)
+    var actual: UInt64 = 0
+    let r = unsafe bytes.withUnsafeMutableBytes { b in
+      unsafe withUnsafeMutablePointer(to: &actual) { a in
+        unsafe croi_syscall(CROI_SYS_PROCESS_READ_MEMORY, UInt64(h), at, address(b.baseAddress), UInt64(b.count),
+                            address(a))
+      }
+    }
+    try check(r)
+    return Array(bytes.prefix(Int(actual)))
+  }
+
+  /// task_suspend: a token that resumes the task when it is closed.
+  static func suspend(_ h: UInt32) throws(Status) -> UInt32 {
+    try out(UInt32(0)) { croi_syscall(CROI_SYS_TASK_SUSPEND, UInt64(h), $0, 0, 0, 0) }
   }
 
   static func threadTraceID(_ h: UInt32) throws(Status) -> UInt32 {

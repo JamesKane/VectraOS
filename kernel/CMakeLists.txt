@@ -20,6 +20,7 @@ add_library(kernel-swift OBJECT
   Kernel/KernelStack.swift
   Kernel/Main.swift
   Kernel/Panic.swift
+  Kernel/PanicRecord.swift
   Kernel/Power.swift
   Kernel/WarmBoot.swift
   Kernel/Random.swift
@@ -135,7 +136,7 @@ add_library(kernel-swift OBJECT
   Kernel/Vm/JitSelfTest.swift)
 set_target_properties(kernel-swift PROPERTIES Swift_MODULE_NAME Kernel)
 target_include_directories(kernel-swift PRIVATE include)
-target_link_libraries(kernel-swift PRIVATE croi-fmt croi-handoff croi-pagetables croi-elf croi-acpi)
+target_link_libraries(kernel-swift PRIVATE croi-fmt croi-handoff croi-pagetables croi-elf croi-acpi croi-crashlog)
 
 # Flag types are BitFlags, never OptionSet (cmake/CheckNoOptionSet.cmake).
 get_target_property(_kernel_sources kernel-swift SOURCES)
@@ -363,6 +364,11 @@ croi_user_program(${_edu} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/test/e
 # bin/proc (V3, D79): /proc, a directory a process, every arch.
 set(_proc ${CMAKE_CURRENT_BINARY_DIR}/proc.elf)
 croi_user_program(${_proc} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/proc/Main.swift)
+# bin/crashd (D191): crash records, and bin/crash-victim, which crashes for its tests; every arch.
+set(_crashd_service ${CMAKE_CURRENT_BINARY_DIR}/crashd.elf)
+croi_user_program(${_crashd_service} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/crashd/Main.swift)
+set(_crash_victim ${CMAKE_CURRENT_BINARY_DIR}/crashvictim.elf)
+croi_user_program(${_crash_victim} PIE SYS SWIFT ${PROJECT_SOURCE_DIR}/services/crashd/victim/Main.swift)
 # bin/plumber (V2 item 8, D85): plumber(4)'s files, every arch.
 set(_plumber ${CMAKE_CURRENT_BINARY_DIR}/plumber.elf)
 croi_user_program(${_plumber} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/plumber/Main.swift)
@@ -392,6 +398,11 @@ croi_user_program(${_radharc} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/r
   INCLUDES ${PROJECT_SOURCE_DIR}/graphics/vulkan/c/include ${PROJECT_SOURCE_DIR}/graphics/venus/c/include)
 # Every desktop test program's checks (check, within; user/test/native).
 set(_native_check ${PROJECT_SOURCE_DIR}/user/test/native/Check.swift)
+# bin/tls-test (D190): the TLS 1.3 client against openssl s_server on the
+# host, the roots and the other root it is told to distrust in lib/tls (boot-tls).
+set(_tls_tests ${PROJECT_SOURCE_DIR}/system/tls/tests)
+set(_tls_test ${CMAKE_CURRENT_BINARY_DIR}/tlstest.elf)
+croi_user_program(${_tls_test} PIE SYS IPC SWIFT ${_tls_tests}/native/Main.swift ${_native_check})
 set(_desktop_test ${CMAKE_CURRENT_BINARY_DIR}/desktoptest.elf)
 croi_user_program(${_desktop_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/radharc/tests/native/Main.swift)
 # bin/minimal, the SDK's reference app, and bin/sdk-test (boot-sdk).
@@ -757,6 +768,8 @@ set(_bootfs_entries bin/m2=${_m2} bin/sys-test=${_sys_test} bin/dl-test=${_dl_te
           bin/launcher=${_launcher} etc/launcher/apps=${_launch}/launcher/apps
           bin/launch-service=${_launch_service} bin/launch-app=${_launch_app}
           bin/launch-test=${_launch_test} etc/manifests/a.manifest=${_manifests}/a.manifest
+          bin/tls-test=${_tls_test} etc/manifests/tls-test.manifest=${_tls_tests}/native/tls-test.manifest
+          lib/tls/roots.pem=${_tls_tests}/pki/roots.pem lib/tls/other-root.pem=${_tls_tests}/pki/other-root.pem
           etc/manifests/b.manifest=${_manifests}/b.manifest
           etc/manifests/launch-test.manifest=${_launch_test_manifest} ${_time_bootfs}
           bin/bootfs=${_bootfs_service} etc/manifests/bootfs.manifest=${_manifests}/bootfs.manifest
@@ -770,6 +783,8 @@ set(_bootfs_entries bin/m2=${_m2} bin/sys-test=${_sys_test} bin/dl-test=${_dl_te
           bin/plumber=${_plumber} etc/manifests/plumber.manifest=${PROJECT_SOURCE_DIR}/services/plumber/plumber.manifest
           ${_man_bootfs} lib/man/index=${_man_index}
           bin/proc=${_proc} etc/manifests/proc.manifest=${PROJECT_SOURCE_DIR}/services/proc/proc.manifest
+          bin/crashd=${_crashd_service} etc/manifests/crashd.manifest=${PROJECT_SOURCE_DIR}/services/crashd/crashd.manifest
+          bin/crash-victim=${_crash_victim}
           bin/net=${_net} etc/manifests/net.manifest=${PROJECT_SOURCE_DIR}/services/net/net.manifest
           bin/cs=${_cs} etc/manifests/cs.manifest=${_ndb}/cs/cs.manifest
           bin/dns=${_dns} etc/manifests/dns.manifest=${_ndb}/dns/dns.manifest
@@ -931,6 +946,22 @@ croi_user_program(${_usb_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/u
 croi_bootfs(bootfs-usb-storage-test "Building bootfs for boot-usb-storage"
   ${_sdhci_entries} bin/usb-test=${_usb_test}
   etc/manifests/usb-test.manifest=${PROJECT_SOURCE_DIR}/drivers/usb/tests/native/usb-test.manifest)
+# bin/fatfs (fatfs(4), D132, D186): a FAT32 volume on a disk's partition,
+# fs/fat32's engine (its sources built into the program) served as Node;
+# bootfs-fat-test.img: devmgr, its drivers, bin/fatfs and bin/fat-test, run
+# until bin/fat-test ends: boot-fat, an ESP holding other systems' files on
+# the virtio disk, VectraOS's added beside them (the disk is made by
+# services/fatfs/tests/make-disk.sh).
+file(GLOB _fat32_lib CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/fs/fat32/lib/*.swift)
+set(_fatfs ${CMAKE_CURRENT_BINARY_DIR}/fatfs.elf)
+croi_user_program(${_fatfs} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/fatfs/Main.swift
+                  ${PROJECT_SOURCE_DIR}/services/fatfs/server/Server.swift ${_fat32_lib})
+set(_fat_test ${CMAKE_CURRENT_BINARY_DIR}/fattest.elf)
+croi_user_program(${_fat_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/fatfs/tests/native/Main.swift)
+croi_bootfs(bootfs-fat-test "Building bootfs for boot-fat"
+  ${_sdhci_entries} bin/fatfs=${_fatfs} etc/manifests/fatfs.manifest=${PROJECT_SOURCE_DIR}/services/fatfs/fatfs.manifest
+  bin/fat-test=${_fat_test}
+  etc/manifests/fat-test.manifest=${PROJECT_SOURCE_DIR}/services/fatfs/tests/native/fat-test.manifest)
 # bootfs-disk-test.img: the same, run until bin/disk-test ends: boot-disk, disk(1)
 # on the virtio-blk disk given another system's partition table (D185).
 set(_disk_test ${CMAKE_CURRENT_BINARY_DIR}/disktest.elf)

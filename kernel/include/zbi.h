@@ -43,6 +43,7 @@ enum : uint32_t {
   CROI_ZBI_TYPE_ACPI_RSDP = 0x50445352,    // "RSDP"
   CROI_ZBI_TYPE_SMBIOS = 0x49424d53,       // "SMBI"
   CROI_ZBI_TYPE_FRAMEBUFFER = 0x42465753,  // "SWFB"
+  CROI_ZBI_TYPE_CRASHLOG = 0x48535243,     // "CRSH": the previous boot's panic record (lib/crashlog), if it left one
   CROI_ZBI_TYPE_DEVICETREE = 0xd00dfeed,   // the FDT's own magic
 
   CROI_ZBI_CONTAINER_MAGIC = 0x868cf7e6,  // the container header's extra

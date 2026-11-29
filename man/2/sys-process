@@ -16,7 +16,11 @@ names Thread.runtime Thread.start Thread.spawn Thread.exit Thread.join
 names Sys.kill Process.mappings Thread.traceID ProcessMapping
 names ProcessMapping.name ProcessMapping.base ProcessMapping.size
 names ProcessMapping.flags ProcessMapping.vmoKoid ProcessMapping.vmoOffset
-names ProcessMapping.init ProcessMapping.executable
+names ProcessMapping.init ProcessMapping.executable ProcessMapping.readable
+names ProcessMapping.writable ProcessInfo.debuggerAttached Process.readMemory
+names Process.suspend Thread.registers Exception.State Exception.Info
+names Exception.Info.pid Exception.Info.tid Exception.Info.type Exception.Info.init
+names Exception.channel Exception.thread Exception.setState Exception.report
 src system/sys/api/Objects.swift system/sys/backend/native/Kernel.swift
 keys job process thread task kill exit join spawn stats runtime koid
 lang swift
@@ -33,6 +37,19 @@ enum Job {
 
 enum Exception {
   static func process(_ exception: borrowing Handle) throws(Status) -> Handle
+  static func thread(_ exception: borrowing Handle) throws(Status) -> Handle
+  static func channel(of task: borrowing Handle) throws(Status) -> Handle
+  static func setState(_ exception: borrowing Handle, _ state: State)
+    throws(Status)
+  static func report(_ thread: borrowing Handle) throws(Status)
+    -> (type: UInt32, code: UInt64, address: UInt64)
+  enum State: UInt32 { case tryNext = 0, handled = 1, threadExit = 2 }
+  struct Info: Equatable, Sendable {
+    var pid: UInt64
+    var tid: UInt64
+    var type: UInt32
+    init?(_ bytes: [UInt8])
+  }
 }
 
 enum Process {
@@ -56,6 +73,9 @@ enum Process {
     -> [ProcessMapping]
   static func handles(_ process: borrowing Handle) throws(Status)
     -> [HandleEntry]
+  static func readMemory(_ process: borrowing Handle, at address: UInt64,
+                         count: Int) throws(Status) -> [UInt8]
+  static func suspend(_ process: borrowing Handle) throws(Status) -> Handle
 }
 
 enum Thread {
@@ -79,7 +99,9 @@ struct ProcessInfo: Equatable, Sendable {
   var returnCode: Int64
   var started: Bool
   var exited: Bool
-  init(returnCode: Int64, started: Bool, exited: Bool)
+  var debuggerAttached: Bool
+  init(returnCode: Int64, started: Bool, exited: Bool,
+       debuggerAttached: Bool = false)
 }
 
 struct ProcessMapping: Equatable, Sendable {
@@ -147,6 +169,9 @@ They need the enumerate right.
 Each process that starts under the job, or under a job below it, sends each such channel a message as its first thread starts: a `croi_exception_info_t` (type `CROI_EXCP_PROCESS_STARTING`) and one handle, the exception.
 The process waits at its start, its code mapped, until the exception is closed, so a reader can see it before it runs; closing the channel lets the processes waiting on it go on.
 `Exception.process` gives the process an exception is in.
+`Exception.thread` gives the thread that took it, and `Exception.report` that thread's `type`, the architecture's fault `code` (amd64's vector, arm64's ESR, rv64's scause) and the faulting `address` (cr2, FAR, stval), while it is in the exception.
+`Exception.channel` makes the task's own exception channel (`task_create_exception_channel(2)` with no option): each exception its threads' and processes' handlers left unhandled arrives as a message, `Exception.Info` (process, thread, type) and one handle, the exception; the thread waits until that handle closes, and then does what `Exception.setState` said (`tryNext` at first: the next handler, and with none left the process is killed; `handled`: it goes on; `threadExit`).
+crashd(8) holds such a channel on the launcher's job.
 
 ## Processes
 
@@ -164,7 +189,7 @@ It is `process_start(2)`.
 `Process.exit` ends the calling process with `code`; it does not return.
 `exits` ends it with `message` as its exit string (the parent's `ExitString` page, sys-startup(2), when it gave one), code 0 for none and 1 otherwise; `fail` prints `why` on the console after the program's name (its first argument's last element) and ends with `why` as its exit string.
 `current` returns a new handle to the calling process, with the same rights.
-`info` returns a `ProcessInfo`: whether it has `started` and `exited`, and its `returnCode`.
+`info` returns a `ProcessInfo`: whether it has `started` and `exited`, whether a debugger exception channel is open on it (`debuggerAttached`), and its `returnCode`.
 
 `stats` returns its memory in bytes: what is `mapped`; what is committed in VMOs that only this process maps (`privateBytes`); what is committed in VMOs that other processes map too (`shared`); and this process's share of those, each shared range divided by the number of processes that map it (`scaledShared`).
 Device memory counts for nothing.
@@ -173,7 +198,8 @@ Device memory counts for nothing.
 
 `runtime` returns the time its threads have spent, in nanoseconds: on a CPU (`cpuTime`), ready and waiting for one (`queueTime`), in page faults and in lock contention.
 `threads` lists its threads' koids, and needs the enumerate right.
-`mappings` lists its mappings by address, and needs the inspect right: each one's `base` and `size`, its permissions in `flags` (`executable` says whether it may run), the koid of the VMO it maps, where in that VMO it starts (`vmoOffset`), and that VMO's name, which says where a program's code came from: `bootfs` for the boot image, a file's path for one of bootfs(4)'s, `push:<name>` for a pushed build (launcher(8)).
+`mappings` lists its mappings by address, and needs the inspect right: each one's `base` and `size`, its permissions in `flags` (`readable`, `writable` and `executable` say what it permits), the koid of the VMO it maps, where in that VMO it starts (`vmoOffset`), and that VMO's name, which says where a program's code came from: `bootfs` for the boot image, a file's path for one of bootfs(4)'s, `push:<name>` for a pushed build (launcher(8)).
+`readMemory` copies up to `count` bytes of its memory from `address` (`process_read_memory(2)`; the handle needs the read and write rights), fewer where the mapping ends; `suspend` suspends every thread, and closing the token it returns resumes them (`task_suspend(2)`).
 `handles` returns its handle table, which needs the inspect, manage-process and manage-thread rights: each entry gives a handle's `value` (number), `rights`, its object's `type` (an `ObjectType`) and `koid`, and for a channel the peer's koid in `relatedKoid`.
 
 ## Threads
@@ -187,6 +213,7 @@ The floor gives the thread a stack of its own, which is unmapped when it ends.
 `state` returns a `ThreadState`, from the thread's info: the low byte of `rawValue` is the state and the next byte says what a blocked thread waits on.
 `text` renders it as "new", "running", "suspended", "dying", "dead", or "blocked" followed by a colon and the cause (exception, futex, port, channel or pager), or plain "blocked", or "unknown".
 `runtime` is as for a process, for one thread.
+`registers` returns a thread's general registers as the words of the kernel's `croi_thread_state_general_regs_t` for this architecture (thread_read_state(2)), while it is stopped in an exception or suspended.
 `traceID` is the number the kernel's trace records name the thread by, which needs the inspect right: its process's task number shifted left 12 bits, or'd with its index in the process; the kernel's own threads have task 0.
 
 ## Killing

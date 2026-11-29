@@ -42,6 +42,7 @@ mount /net net/net after
 mount /net cs/net after
 mount /net dns/net after
 mount /proc proc
+mount /crash crashd optional
 mount /mnt/plumb plumber
 mount /dev/kprint console/kprint
 mount /data fs/volume create optional

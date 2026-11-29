@@ -309,6 +309,11 @@ static inline EFI_STATUS croi_efi_allocate_pages(EFI_BOOT_SERVICES *bs, EFI_MEMO
   return bs->AllocatePages(AllocateAnyPages, type, pages, memory);
 }
 
+static inline EFI_STATUS croi_efi_allocate_pages_at(EFI_BOOT_SERVICES *bs, EFI_MEMORY_TYPE type, UINTN pages,
+                                                    EFI_PHYSICAL_ADDRESS memory) {
+  return bs->AllocatePages(AllocateAddress, type, pages, &memory);
+}
+
 static inline EFI_STATUS croi_efi_allocate_pool(EFI_BOOT_SERVICES *bs, UINTN size, void **buffer) {
   return bs->AllocatePool(EfiLoaderData, size, buffer);
 }

@@ -22,6 +22,7 @@ let syscallCeiling = 94
 /// of any change; raising it is a decision entry.
 let sizeCeilings: [(directory: String, lines: Int, decision: String)] = [
   ("system/guide/lib/", 1500, "D86"),  // the manual's parser and renderer
+  ("system/tls/lib/", 2000, "D190"),  // the TLS 1.3 client: records, handshake, X.509 (its primitives are crypto/lib)
 ]
 
 private let languages: [(suffix: String, name: String)] = [

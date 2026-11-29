@@ -9,6 +9,7 @@ keys process status note kill ps trace profile sample cpu load busy sysstat wake
 ```text
 /proc/<pid>/status
 /proc/<pid>/args
+/proc/<pid>/regs
 /proc/<pid>/ctl
 /proc/<pid>/note
 /proc/<pid>/notepg
@@ -28,10 +29,13 @@ Each process's directory holds:
 
 : `status`
   One line, as Plan 9's: the process's name, its user and its state, padded to 27, 27 and 11 columns, then nine numbers of 11: milliseconds in user mode, in the system and in real time, the same three for its children, its memory in KiB, and its base and current priority.
-  The state is `New` before it starts, `Running` while it runs.
+  The state is `New` before it starts, `Running` while it runs, and `Broken` while a thread of it is stopped in an exception, which crashd(8) holds a crashed process in.
   The memory is what the process alone holds plus its share of what it shares.
 : `args`
   Its name.
+: `regs`
+  The general registers of each of its threads that is stopped, in an exception or suspended, as `thread <koid>` and then a line `<name> <value>` for each register, named for the architecture (`pc`, `sp`, `x0` and on for arm64; `rip`, `rsp`, `rax` for amd64; `pc`, `ra`, `sp` for rv64).
+  Empty when none is stopped.
 : `ctl`
   Takes `kill`, which ends the process.
 : `note`
@@ -89,6 +93,8 @@ cp /proc/trace/kernel.trace /proc/trace/procs /mnt/term/root
   The process's status line.
 : `/proc/<pid>/args`
   Its name.
+: `/proc/<pid>/regs`
+  The registers of its stopped threads.
 : `/proc/<pid>/ctl`
   Commands: `kill`.
 : `/proc/<pid>/note`
@@ -106,7 +112,7 @@ Without the tracing resource there is no `trace`, and without the INFO range no 
 
 # SEE ALSO
 
-note(2), manifest(6), intro(4), trace(8), vx-trace(1), trace(6), deskbar(4), inspector(4)
+note(2), manifest(6), intro(4), crashd(8), trace(8), vx-trace(1), trace(6), deskbar(4), inspector(4)
 
 # DIAGNOSTICS
 
@@ -115,7 +121,7 @@ A write to `trace/ctl` fails for anything else than its two commands, a number o
 
 # BUGS
 
-Plan 9's `ns`, `fd`, `wait`, `mem` and `regs` aren't served, and `ctl` takes neither `stop` nor `start`: a process's namespace and descriptors live in the process, and the kernel keeps neither its children nor its start time, so real time reads 0, as do system time and the priorities.
+Plan 9's `ns`, `fd`, `wait` and `mem` aren't served, and `regs` is read only: a debugger reads memory with process_read_memory(2) and writes registers with thread_write_state(2) through handles of its own, and `ctl` takes neither `stop` nor `start`: a process's namespace and descriptors live in the process, and the kernel keeps neither its children nor its start time, so real time reads 0, as do system time and the priorities.
 `args` is the name alone, for the same reason.
 
 `trace/procs` describes a process when it first sees it: code mapped after that, such as a library loaded at run time, is unnamed.

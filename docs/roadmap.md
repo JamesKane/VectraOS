@@ -68,6 +68,10 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   audio(4), mixes push streams into the leased device in
   boot-audio-service; hda(3) does both on QEMU's HD Audio. Next: the
   Sky1's HDA on the board.
+- **Crash records** (V6g item 12, D191, 2026-11-29): a crashed process is held
+  by crashd, recorded in `/data/crash` and announced as a notice; a kernel
+  panic leaves a checked record in a RAM region the loader reserves, which
+  the next boot prints and crashd publishes (crash(6), crashlog(6)).
 - **Paused:** V6b, the Orange Pi RV2 (the owner, 2026-11-20). Its
   kernel runs on the board's harts from our own devicetree (D154), V3's
   link and the native suite pass there, 8 of its budgets over their
@@ -334,9 +338,15 @@ block it. Each item is tested in QEMU first (D76), then on the board.
    as the table on the disk is the one list. It installs into free
    space, which a user may already have on a drive, and never moves or
    resizes a partition, or touches another system's bytes.
-2. **FAT32, read and written** (D132), for the ESP. Its open questions
-   are decided when the work starts: where the driver lives, long
-   names, and a write's order against power loss.
+2. **FAT32, read and written** (D132, D186), for the ESP: done in QEMU.
+   `fs/fat32` is the engine (long names, writes ordered with the
+   device's flush, the dirty bit, mkfs), `bin/fatfs` serves a partition
+   at `/mnt/<name>` (fatfs(4)), `vx fat` and `vx disk`'s EFI partitions
+   use it on the host. boot-fat adds `\EFI\vectra` and `\croi` to an ESP
+   that holds other systems' files and checks them whole after a new
+   mount; the host's fsck_msdos checks the cuts. On the board it is
+   untried: item 3 is its first user, and nothing on the board mounts
+   an ESP yet.
 3. **The installer image** (`esp-board-install`): a FAT32 stick that the
    firmware boots by its removable path (`\EFI\BOOT\BOOTAA64.EFI`).
    The files it installs are in its bootfs, which the loader loads
@@ -388,7 +398,7 @@ block it. Each item is tested in QEMU first (D76), then on the board.
 9. **Two GPU applications at once:** the 17 ms copy before a pass beside
    another GPU context, then UIGPU (D121 part 8), so Kit applications
    draw on the GPU (`theme.compose.4k`, 6-7 ms against 1.5).
-10. **What daily use needs** (D194; done on arm64 in QEMU, the board
+10. **What daily use needs** (D194; done: tested in QEMU on arm64 and amd64, the board
     run at its merge): Restart and Shut down in Deskbar, through the
     launcher's `machine` tree (the services told, fs's volume committed,
     the devices quiesced, then PSCI or ACPI); key repeat by Settings'
@@ -400,9 +410,22 @@ block it. Each item is tested in QEMU first (D76), then on the board.
 11. **TLS 1.3**, moved ahead of V10 (the owner, 2026-11-28): a
     first-party client, with the ciphers D89's library lacks (AES-GCM,
     P-256 and RSA signatures) checked against libsec as D89's are, each
-    with its first user (D138). V11's `webfs` is the first.
+    with its first user (D138). V11's `webfs` is the first. Done
+    2026-11-28 (D190): `system/tls`, a library a protocol service links
+    over a dialed connection, tls(2); AES-GCM, SHA-384, HKDF, P-256,
+    ECDSA and RSA verification in `crypto/lib` against libsec and
+    Wycheproof; RFC 8448 and `openssl s_server` on the host, and
+    boot-tls against three of them in QEMU. Open: the system's roots
+    (the owner's policy; an image ships none), P-384 for the public
+    web's intermediates, and a first service that links it.
 12. **Crash records,** the design V11's debugger waits for: a held
     crashed process, and a kernel panic record that survives a reboot.
+    Done in QEMU (D191, 2026-11-29): crashd holds a crashed process (30 s,
+    or for a debugger), writes `/data/crash/N` with typed attributes and
+    posts a notice; the kernel's panic record is in a RAM region the
+    loader reserves and crashd publishes it at the next boot. boot-crash
+    passes on arm64. The Sky1's DRAM did not keep it across PSCI SYSTEM_RESET
+    (measured from FreeBSD after the reset); D191 proposes the fallback.
 13. **The developer loop** onto the installed board: build on the Mac,
     push to the volume, run from the desktop, hot reload.
 
@@ -417,7 +440,7 @@ row stays in "Designs waiting for a trigger".
 - glmark2, vkmark and a Kit application start from Deskbar, installed
   on the volume, and two GPU applications run at once at the display's
   rate, judged by budgets.
-- TLS 1.3 reaches a reference server on the host.
+- TLS 1.3 reaches a reference server on the host (boot-tls; met 2026-11-28).
 - boot-install passes in QEMU.
 
 ## V6b. Orange Pi RV2 (rv64)
@@ -616,7 +639,10 @@ directly; that is the owner's call (`docs/apps.md` §9).
 - **The browser:** its own engine, from the WHATWG specifications,
   with a stated CSS profile and no JavaScript: links and forms are its
   only interactivity. It also reads Gemini, Gopher and CommonMark.
-  `webfs` serves HTTP/1.1 over V10's TLS 1.3.
+  `webfs` serves HTTP/1.1 over V6g's TLS 1.3 (D190). With it come two
+  of TLS's choices (the owner, 2026-11-28): which roots an image trusts
+  (it ships none until then), and P-384, which Let's Encrypt's ECDSA
+  chains need.
 - **The editor:** Acme's architecture, sam's structural regular
   expressions, LSP to language servers on the developer's host over
   cpu (none on the device, D4), and Git written first-party.

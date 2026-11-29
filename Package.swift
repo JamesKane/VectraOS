@@ -127,9 +127,14 @@ let ipc: [Target] = [
   .target(name: "TDCryptoAccel", path: "crypto/accel", cSettings: [.unsafeFlags(["-O2"])]),
   .target(name: "TDCrypto", dependencies: ["TDCryptoAccel"], path: "crypto/lib",
           swiftSettings: tier0 + [.unsafeFlags(["-O"])]),
-  .target(name: "LibsecOracle", path: "crypto/oracles/9front", exclude: ["LICENSE", "NOTICE"],
+  .target(name: "LibsecOracle", path: "crypto/oracles/9front", exclude: ["LICENSE", "NOTICE", "aes_gcm.c","jacobian.mp", "secp256r1.mp"],
           cSettings: [.headerSearchPath("."), .unsafeFlags(["-std=gnu99", "-fms-extensions", "-w"])]),
   .testTarget(name: "CryptoTests", dependencies: ["TDCrypto", "LibsecOracle"], path: "crypto/tests"),
+  // The TLS 1.3 client (D190): a library a protocol service links, tier 0.
+  // Its tests run RFC 8448's trace and a handshake with `openssl s_server`.
+  .target(name: "TLS", dependencies: ["TDCrypto", "Node", "IPC"], path: "system/tls/lib", swiftSettings: tier0),
+  .testTarget(name: "TLSTests", dependencies: ["TLS", "TDCrypto"], path: "system/tls/tests",
+              exclude: ["native", "pki", "boot-tls.sh"]),
   // Unicode (text/unicode, todhchai's): normalization, case folding and
   // segmentation over tables ucdgen writes from data/unicode; tier 0.
   // Taisce's attribute names and caseless keys are its first users.
@@ -143,6 +148,17 @@ let ipc: [Target] = [
   .target(name: "Taisce", dependencies: ["TDUnicode", "TDCrypto"], path: "fs/taisce/lib", swiftSettings: tier0),
   .target(name: "TaisceHost", dependencies: ["HostSystem", "Taisce"], path: "fs/taisce/host"),
   .testTarget(name: "TaisceTests", dependencies: ["Taisce", "TaisceHost", "TDCrypto"], path: "fs/taisce/tests/core"),
+  // FAT32 (fs/fat32, D132, D186): the ESP's and the sticks' file system, read and
+  // written, tier 0; Fat32Host is its device on the host (an image file).
+  .target(name: "Fat32", path: "fs/fat32/lib", swiftSettings: tier0),
+  .target(name: "Fat32Host", dependencies: ["HostSystem", "Fat32"], path: "fs/fat32/host"),
+  .testTarget(name: "Fat32Tests", dependencies: ["Fat32", "Fat32Host"], path: "fs/fat32/tests",
+              exclude: ["fixtures"]),
+  // The fatfs service's volume (services/fatfs, fatfs(4)): Fat32 on a disk's partition, served as Node.
+  .target(name: "FatFsServer", dependencies: ["Fat32", "IPC", "Node", "Sys"], path: "services/fatfs/server",
+          swiftSettings: tier0),
+  .testTarget(name: "FatFsTests", dependencies: ["FatFsServer", "Fat32", "Sd", "Node", "IPC", "Sys"],
+              path: "services/fatfs/tests/host"),
   // The fs service's volume (services/fs/server, fs(4)): Taisce on a
   // disk's partition over Node, served as the fs protocol's Directory and
   // File.
@@ -347,6 +363,12 @@ let ipc: [Target] = [
   // /proc (V3, D79): a directory a process, notes posted through it (D87).
   .target(name: "Proc", dependencies: ["Node", "IPC"], path: "services/proc/lib", swiftSettings: tier0),
   .testTarget(name: "ProcTests", dependencies: ["Proc", "Node", "IPC"], path: "services/proc/tests"),
+  // Crash records (D191): the kernel panic record's format, shared by the
+  // kernel and crashd, and crashd's files and policy.
+  .target(name: "CrashLog", path: "lib/crashlog/CrashLog", swiftSettings: tier0),
+  .testTarget(name: "CrashLogTests", dependencies: ["CrashLog"], path: "lib/crashlog/tests"),
+  .target(name: "CrashD", dependencies: ["CrashLog"], path: "services/crashd/lib", swiftSettings: tier0),
+  .testTarget(name: "CrashDTests", dependencies: ["CrashD", "CrashLog", "Notices"], path: "services/crashd/tests"),
   // The console (V2 item 8): its text grid and renderer, and fontgen,
   // which writes its font from data/fonts/spleen (third-party data, D4's
   // data not code).
@@ -771,7 +793,7 @@ let package = Package(
     ], path: "tools/man/lib"),
     .testTarget(name: "ManualTests", dependencies: ["Manual", "Guide"], path: "tools/man/tests"),
     .executableTarget(name: "vx", dependencies: ["Bench", "BoardCheck", "CpuTerminal", "Dtc", "DeviceTreeBus", "DevMgr", "Fdt", "FirmwarePackages", "Guide", "Hardware", "HostSystem", "ImageFormats", "Manual", "Mutate", "Risk", "Sd", "TDACPI", "UnsafeCount",
-                                                 "Taisce", "TaisceHost", "Themes", "TraceFormat", "TraceReader"], path: "tools/vx"),
+                                                 "Fat32", "Fat32Host", "Taisce", "TaisceHost", "Themes", "TraceFormat", "TraceReader"], path: "tools/vx"),
   ] + ipc + text + compiler,
   cLanguageStandard: .gnu2x
 )
