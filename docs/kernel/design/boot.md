@@ -362,3 +362,12 @@ format in `lib/crashlog`, crashlog(6)).
   measured in the D191 note on the board.
 - Tests: CrashLogTests (host); `boot-crash` (a forced panic, the reset, the next
   boot's console and `/data/crash`).
+
+- **After a panic: a warm boot (opt-in).** `croi.panic=warmboot` (D191): the
+  loader keeps the kernel ELF (handoff v9 `kernel_file`, `CROI_MEM_KERNEL_FILE`);
+  `WarmBoot.prepare` builds the next kernel, `arm` does so ahead of any panic (end
+  of Userboot, and after `CLEAR_CRASHLOG`, never while a record waits), reusing the
+  bootfs pages in place (Userboot holds a reference); `Panic` calls
+  `WarmBoot.enterAfterPanic` after the record: stop the CPUs, `quiesce`, `jump`, or
+  return to the reset. `boot-crash-warm` tests it. The Orange Pi 6 Plus resets
+  within ms of the jump with devices running (D191).

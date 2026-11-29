@@ -92,6 +92,17 @@ nonisolated(unsafe) private var loaderCounter: UInt64 = 0
         }
         return (elf, phys, base)
     }
+    // croi.panic=warmboot (D191): the ELF as read stays, for the kernel to warm boot
+    // into after a panic; the pages are the kernel's to leave alone.
+    var kernelFile: UInt64 = 0
+    var kernelFileSize: UInt64 = 0
+    if unsafe cmdline.map({ unsafe commandLine($0.buffer, $0.size, has: "croi.panic=warmboot") }) ?? false {
+        if let at = try? unsafe boot.allocatePages(roundUp(UInt64(file.size), to: pageSize) / pageSize, type: CroiMemoryType.kernelFile) {
+            unsafe UnsafeMutableRawPointer(bitPattern: UInt(at))!.copyMemory(from: file.buffer, byteCount: file.size)
+            kernelFile = at
+            kernelFileSize = UInt64(unsafe file.size)
+        }
+    }
     unsafe boot.freePool(file.buffer)
     console.write("kernel: ")
     console.write(decimal: elf.size / 1024)
@@ -311,7 +322,9 @@ nonisolated(unsafe) private var loaderCounter: UInt64 = 0
         devicetree: devicetreeSize > 0 ? devicetreePhys : 0,
         devicetree_size: UInt64(devicetreeSize),
         crashlog: crashlog,
-        crashlog_size: crashlogSize)
+        crashlog_size: crashlogSize,
+        kernel_file: kernelFile,
+        kernel_file_size: kernelFileSize)
 
     // Everything the kernel reads early must be visible with the MMU off.
     for i in 0..<rangeCount {

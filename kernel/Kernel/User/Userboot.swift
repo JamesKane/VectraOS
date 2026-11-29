@@ -58,6 +58,7 @@ enum Userboot {
         do throws(Status) {
             let bootfsObject = try VmoObject.wrap(bootfs.record)
             defer { bootfsObject.release() }
+            if WarmBoot.wanted { bootfsObject.retain() }  // the pages stay for a warm boot after a panic (D191)
             let (stdout, stdoutRights) = try DebugLogs.create()
             defer { stdout.release() }
             var handles = InlineArray<13, ProgramLoader.StartupHandle>(repeating: ProgramLoader.StartupHandle(
@@ -110,5 +111,6 @@ enum Userboot {
         console.write("  userboot: started, bootfs ")
         console.write(decimal: size / 1024)
         console.write(" KiB\n")
+        WarmBoot.arm()
     }
 }

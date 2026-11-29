@@ -3,6 +3,7 @@ import CKernel
 import Elf
 import Fmt
 import PageTables
+import Synchronization
 
 /// Warm boot (D101): the loader's work, done by the running kernel from
 /// a kernel ELF and a bootfs held in VMOs, then its jump. The firmware is
@@ -114,7 +115,7 @@ enum WarmBoot {
     static func isRam(_ type: UInt32) -> Bool {
         switch type {
         case CROI_MEM_FREE, CROI_MEM_ACPI_RECLAIM, CROI_MEM_ACPI_NVS, CROI_MEM_FIRMWARE_RUNTIME, CROI_MEM_PERSISTENT,
-             CROI_MEM_KERNEL, CROI_MEM_HANDOFF, CROI_MEM_BOOTFS, CROI_MEM_CRASHLOG:
+             CROI_MEM_KERNEL, CROI_MEM_HANDOFF, CROI_MEM_BOOTFS, CROI_MEM_CRASHLOG, CROI_MEM_KERNEL_FILE:
             return true
         default:
             return false
@@ -214,6 +215,26 @@ enum WarmBoot {
         return merged
     }
 
+    /// What `prepare` builds: the new kernel's tables, entry and handoff,
+    /// and the runs they live in.
+    struct Prepared {
+        var rootLow: UInt64 = 0
+        var rootHigh: UInt64 = 0
+        var entry: UInt64 = 0
+        var handoffRun: UInt64 = 0
+        var handoffBytes: UInt64 = 0
+        var image: UInt64 = 0
+        var imageBytes: UInt64 = 0
+        var base: UInt64 = 0
+    }
+
+    /// The warm boot after a panic (D191), built ahead of it by `arm`: its
+    /// `rootLow` is 0 until there is one.
+    nonisolated(unsafe) private static var armed = Prepared()
+    /// Set once by the first panic to try it: a second panic, or one in
+    /// the warm-boot path itself, goes to the reset instead of round again.
+    private static let entering = Atomic<UInt32>(0)
+
     /// The warm boot itself: returns only by throwing, with nothing
     /// stopped.
     static func boot(kernel: VmoPointer, bootfs: VmoPointer, cmdline: VmoPointer?, started: UInt64) throws(Status) -> Never {
@@ -225,10 +246,6 @@ enum WarmBoot {
         // The ELF, in a run of its own to parse and load from.
         guard let file = pmm.allocateContiguous(pages(kernelBytes)) else { throw .noMemory }
         copy(kernel, kernelBytes, to: file)
-        let fileSpan = unsafe RawSpan(_unsafeStart: physmap(file), byteCount: Int(kernelBytes))
-        let elf: ElfImage
-        do throws(ElfImage.Error) { elf = try ElfImage(parsing: fileSpan) } catch { throw .invalidArgs }
-        guard elf.kind == .pie, elf.size % page == 0 else { throw .invalidArgs }
 
         // The command line: the one given, else this boot's.
         let commandRun = commandBytes > 0 ? commandBytes : UInt64(savedCmdline)
@@ -242,6 +259,70 @@ enum WarmBoot {
         } else {
             for i in 0..<savedCmdline { commandText[i] = unsafe physmap(commandFrom).load(fromByteOffset: i, as: UInt8.self) }
         }
+
+        let p = try prepare(file: file, kernelBytes: kernelBytes, bootfs: bootfs, bootfsRun: 0, bootfsBytes: bootfsBytes,
+                            commandText: commandText, commandRun: commandRun)
+
+        // From the boot CPU, as firmware boots: the new kernel takes the
+        // CPU it starts on for its boot CPU and starts the others, which
+        // must not include firmware's boot CPU (its APIC's BSP bit, CPU 0's
+        // record). This thread moves there first.
+        Scheduler.applyProfile(Scheduler.current, weight: nil, context: nil, affinity: 1)
+        for _ in 0..<100 where Cpu.current != 0 { Scheduler.sleep(until: Clock.now() + 1_000_000) }  // a wakeup moves it
+        guard Cpu.current == 0 else { throw .badState }
+
+        // No way back from here: the other CPUs stop (arm64: off, for the
+        // next kernel's CPU_ON), and what writes memory goes off.
+        let (draining, drained, stopped) = Power.leave(offline: true)
+        quiesce(p)
+        if let console = panicConsole {
+            console.write("croi kernel: warm boot, ")
+            console.write(decimal: UInt64(stopped))
+            console.write(" other CPUs stopped, into a new kernel at ")
+            console.write(hex: p.base)
+            console.write("\n")
+            Budgets.report(console, "power.warmboot_kernel", (draining - started) + (Clock.now() - drained))
+            console.drain(patience: 100_000_000)
+        }
+        jump(p)
+    }
+
+    /// What goes off before the jump: the interrupt controllers' and
+    /// IOMMUs' state, and the caches' last writes of what the new kernel
+    /// reads with the MMU off. Interrupts masked, the other CPUs stopped.
+    private static func quiesce(_ p: Prepared) {
+        #if arch(x86_64)
+        LocalApic.quiesceThisCpu()
+        Vtd.turnOff()
+        Amdvi.turnOff()
+        #elseif arch(arm64)
+        Its.turnOff()
+        SmmuV3.turnOff()
+        // What the new kernel reads with the MMU off, at PoC.
+        arch_clean_dcache(KernelLayout.physmap(p.image), p.imageBytes)
+        arch_clean_dcache(KernelLayout.physmap(p.handoffRun), p.handoffBytes)
+        #endif
+    }
+
+    private static func jump(_ p: Prepared) -> Never {
+        let trampoline = arch_warmboot_address()
+        arch_warmboot_enter(p.rootLow, p.rootHigh, p.entry, p.handoffRun,
+                            bootHandoff.kernel_phys + (trampoline - bootHandoff.kernel_virt))
+    }
+
+    /// Builds the new kernel: the ELF at `file` (kernelBytes of it) loaded
+    /// and relocated at a new KASLR base, a handoff with the saved memory
+    /// map (this kernel's, the loader's and the old bootfs's ranges freed,
+    /// the new runs and the bootfs at `bootfsRun` overlaid), the command
+    /// line, and boot page tables. Nothing stopped; throws before it
+    /// changes anything but the pages it takes.
+    private static func prepare(file: UInt64, kernelBytes: UInt64, bootfs: VmoPointer?, bootfsRun inPlace: UInt64, bootfsBytes: UInt64,
+                                commandText: InlineArray<4096, UInt8>, commandRun: UInt64) throws(Status) -> Prepared {
+        let fileSpan = unsafe RawSpan(_unsafeStart: physmap(file), byteCount: Int(kernelBytes))
+        let elf: ElfImage
+        do throws(ElfImage.Error) { elf = try ElfImage(parsing: fileSpan) } catch { throw .invalidArgs }
+        guard elf.kind == .pie, elf.size % page == 0 else { throw .invalidArgs }
+        let commandFrom = saved + UInt64(savedRanges * rangeSize)
         let kaslrOff = commandText.span.withUnsafeBytes { unsafe has(UnsafeRawBufferPointer(rebasing: $0[0..<Int(commandRun)]), "croi.kaslr=off") }
 
         // The image, at its new base.
@@ -251,9 +332,14 @@ enum WarmBoot {
         do throws(ElfImage.Error) { try elf.load(from: fileSpan, into: &imageSpan, runningAt: base) } catch { throw .invalidArgs }
         let entry = base + (elf.entry - elf.base)
 
-        // The bootfs.
-        guard let bootfsRun = pmm.allocateContiguous(pages(bootfsBytes)) else { throw .noMemory }
-        copy(bootfs, bootfsBytes, to: bootfsRun)
+        // The bootfs: copied from its VMO into a run of its own, or (after a
+        // panic) the pages it is in already.
+        var bootfsRun = inPlace
+        if let bootfs {
+            guard let run = pmm.allocateContiguous(pages(bootfsBytes)) else { throw .noMemory }
+            copy(bootfs, bootfsBytes, to: run)
+            bootfsRun = run
+        }
 
         // The handoff run: the block, its ranges, the command line, then
         // the table pages.
@@ -347,40 +433,78 @@ enum WarmBoot {
         handoff.entropy_size = 32
         handoff.loader_counter = 0  // no firmware ran
         unsafe physmap(handoffRun).storeBytes(of: handoff, as: croi_handoff_t.self)
+        return Prepared(rootLow: tables.rootLow, rootHigh: tables.rootHigh, entry: entry, handoffRun: handoffRun,
+                        handoffBytes: (dataPages + tablePages) * page, image: image, imageBytes: elf.size, base: base)
+    }
 
-        // From the boot CPU, as firmware boots: the new kernel takes the
-        // CPU it starts on for its boot CPU and starts the others, which
-        // must not include firmware's boot CPU (its APIC's BSP bit, CPU 0's
-        // record). This thread moves there first.
-        Scheduler.applyProfile(Scheduler.current, weight: nil, context: nil, affinity: 1)
-        for _ in 0..<100 where Cpu.current != 0 { Scheduler.sleep(until: Clock.now() + 1_000_000) }  // a wakeup moves it
-        guard Cpu.current == 0 else { throw .badState }
+    // MARK: After a panic (D191)
 
-        // No way back from here: the other CPUs stop (arm64: off, for the
-        // next kernel's CPU_ON), and what writes memory goes off.
-        let (draining, drained, stopped) = Power.leave(offline: true)
-        #if arch(x86_64)
-        LocalApic.quiesceThisCpu()
-        Vtd.turnOff()
-        Amdvi.turnOff()
-        #elseif arch(arm64)
-        Its.turnOff()
-        SmmuV3.turnOff()
-        // What the new kernel reads with the MMU off, at PoC.
-        arch_clean_dcache(KernelLayout.physmap(image), elf.size)
-        arch_clean_dcache(KernelLayout.physmap(handoffRun), (dataPages + tablePages) * page)
+    /// Whether this boot may warm boot after a panic: asked for on the
+    /// command line (`croi.panic=warmboot`), a kernel file to boot from, a
+    /// warm boot the architecture does, and no panic record still waiting
+    /// to be published (a panic that comes before crashd has it is a reset's,
+    /// so a panic that repeats can't loop). The command line's word is the
+    /// opt-in: reset stays the default.
+    static var wanted: Bool {
+        #if arch(riscv64)
+        return false
+        #else
+        return saved != 0 && bootHandoff.kernel_file != 0 && BootOptions.has("croi.panic=warmboot")
         #endif
-        if let console = panicConsole {
-            console.write("croi kernel: warm boot, ")
-            console.write(decimal: UInt64(stopped))
-            console.write(" other CPUs stopped, into a new kernel at ")
-            console.write(hex: base)
-            console.write("\n")
-            Budgets.report(console, "power.warmboot_kernel", (draining - started) + (Clock.now() - drained))
-            console.drain(patience: 100_000_000)
+    }
+
+    /// Builds the next kernel now, while memory and locks are ordinary, so
+    /// that the panic has only to stop the machine and jump: a copy of this
+    /// kernel's ELF loaded at a new base, the handoff and the tables, and
+    /// this boot's bootfs where it already is. Called when user space has
+    /// started, and again whenever the crash-log region is cleared. A
+    /// refusal leaves it unarmed, which is a reset after a panic.
+    static func arm() {
+        guard wanted, armed.rootLow == 0, PanicRecord.previousBytes == 0 else { return }
+        let from = bootHandoff.kernel_file
+        let bytes = bootHandoff.kernel_file_size
+        let commandFrom = saved + UInt64(savedRanges * rangeSize)
+        var commandText = InlineArray<4096, UInt8>(repeating: 0)
+        for i in 0..<min(savedCmdline, 4096) { commandText[i] = unsafe physmap(commandFrom).load(fromByteOffset: i, as: UInt8.self) }
+        do throws(Status) {
+            armed = try prepare(file: from, kernelBytes: bytes, bootfs: nil, bootfsRun: bootHandoff.bootfs, bootfsBytes: bootHandoff.bootfs_size,
+                                commandText: commandText, commandRun: UInt64(min(savedCmdline, 4096)))
+        } catch {
+            panicConsole?.write("croi kernel: panic warm boot not armed\n")
+            return
         }
-        let trampoline = arch_warmboot_address()
-        arch_warmboot_enter(tables.rootLow, tables.rootHigh, entry, handoffRun,
-                            bootHandoff.kernel_phys + (trampoline - bootHandoff.kernel_virt))
+        panicConsole?.write("croi kernel: panic warm boot armed (kernel at ")
+        panicConsole?.write(hex: armed.base)
+        panicConsole?.write(")\n")
+    }
+
+    /// The panic's way into the next kernel; returns, to let the panic
+    /// reset, when it can't be done: not armed, a second panic, a CPU that
+    /// won't stop (a warm boot over a running CPU corrupts the next
+    /// kernel), or amd64's other-than-boot CPU (the new kernel's boot CPU
+    /// must be the firmware's). The registers and the record are written
+    /// already.
+    static func enterAfterPanic() {
+        guard armed.rootLow != 0, entering.exchange(1, ordering: .acquiringAndReleasing) == 0 else { return }
+        let console = panicConsole
+        #if arch(x86_64)
+        guard Cpu.current == 0 else {
+            console?.write("croi kernel: panic on a CPU that isn't the boot CPU: resetting\n")
+            return
+        }
+        #endif
+        _ = arch_interrupts_save()  // masked from here on
+        var targets = 0
+        for i in 0..<Smp.count where UInt32(i) != Cpu.current && Ipi.isReady(i) { targets += 1 }
+        let stopped = Ipi.stopOthers(patience: 100_000_000, offline: true)
+        guard stopped >= targets else {
+            console?.write("croi kernel: a CPU didn't stop: resetting\n")
+            return
+        }
+        console?.write("croi kernel: panic: warm boot into the next kernel at ")
+        console?.write(hex: armed.base)
+        console?.write("\n")
+        quiesce(armed)
+        jump(armed)
     }
 }

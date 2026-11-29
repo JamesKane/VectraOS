@@ -64,7 +64,7 @@ import CHandoff
         case EfiLoaderCode, EfiLoaderData, EfiBootServicesCode, EfiBootServicesData,
              EfiRuntimeServicesCode, EfiRuntimeServicesData, EfiConventionalMemory,
              EfiACPIReclaimMemory, EfiACPIMemoryNVS, EfiPersistentMemory,
-             CroiMemoryType.kernel, CroiMemoryType.handoff, CroiMemoryType.bootfs, CroiMemoryType.crashlog:
+             CroiMemoryType.kernel, CroiMemoryType.handoff, CroiMemoryType.bootfs, CroiMemoryType.crashlog, CroiMemoryType.kernelFile:
             return true
         default:
             return false
@@ -87,6 +87,7 @@ import CHandoff
         case CroiMemoryType.handoff: return CROI_MEM_HANDOFF
         case CroiMemoryType.bootfs: return CROI_MEM_BOOTFS
         case CroiMemoryType.crashlog: return CROI_MEM_CRASHLOG
+        case CroiMemoryType.kernelFile: return CROI_MEM_KERNEL_FILE
         default: return CROI_MEM_RESERVED  // includes unaccepted memory
         }
     }

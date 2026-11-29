@@ -1,4 +1,4 @@
-// Boot handoff from the croi loader to the kernel (version 8).
+// Boot handoff from the croi loader to the kernel (version 9).
 //
 // The loader fills one croi_handoff_t and passes its physical address to the
 // kernel entry point. All addresses here are physical. On entry the boot
@@ -13,7 +13,7 @@
 
 // Enum constants rather than macros so Swift imports them.
 enum : uint64_t { CROI_HANDOFF_MAGIC = 0x31464f444e414843 };  // "CHANDOF1"
-enum : uint32_t { CROI_HANDOFF_VERSION = 8 };
+enum : uint32_t { CROI_HANDOFF_VERSION = 9 };
 
 // KASLR: the loader maps the kernel at a random CROI_KASLR_ALIGN-aligned
 // base in [CROI_KASLR_BASE, CROI_KASLR_BASE + CROI_KASLR_SIZE), the whole
@@ -51,6 +51,7 @@ enum : uint32_t {
   CROI_MEM_BOOTFS,            // the boot filesystem image, until userboot is done with it
   CROI_MEM_FRAMEBUFFER,       // the boot framebuffer: never cached, never allocated
   CROI_MEM_CRASHLOG,          // the crash-log region (v8, D191): never allocated, holds the last panic across a reset
+  CROI_MEM_KERNEL_FILE,       // the kernel's ELF as read, kept for a warm boot after a panic (v9, D191); never allocated
 };
 
 typedef struct {
@@ -156,9 +157,15 @@ typedef struct {
   // and the checksum (lib/crashlog). 0/0 if the loader found no place.
   uint64_t crashlog;
   uint64_t crashlog_size;
+
+  // The kernel's ELF as the loader read it, in CROI_MEM_KERNEL_FILE pages
+  // (v9, D191): only with croi.panic=warmboot on the command line, the next
+  // kernel's source after a panic. 0/0 otherwise.
+  uint64_t kernel_file;
+  uint64_t kernel_file_size;
 } croi_handoff_t;
 
 static_assert(sizeof(croi_mem_range_t) == 24);
 static_assert(sizeof(croi_uart_t) == 24);
 static_assert(sizeof(croi_framebuffer_t) == 48);
-static_assert(sizeof(croi_handoff_t) == 272);
+static_assert(sizeof(croi_handoff_t) == 288);

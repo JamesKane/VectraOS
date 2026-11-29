@@ -11,6 +11,8 @@ enum CroiMemoryType {
     static let bootfs: EFI_MEMORY_TYPE = 0x8000_0003
     /// The crash-log region (D191): the last panic, kept across a reset.
     static let crashlog: EFI_MEMORY_TYPE = 0x8000_0004
+    /// The kernel's ELF as read, kept for a warm boot after a panic (D191).
+    static let kernelFile: EFI_MEMORY_TYPE = 0x8000_0005
 }
 
 let pageSize: UInt64 = 0x1000

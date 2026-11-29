@@ -499,3 +499,4 @@ matches the pinned tree where upstream docs or expectations say otherwise).
 - The crash service holds the process through the exception channel of a
   job, as Fuchsia's crash reporter ("Limbo") does, with bounds Fuchsia's
   doesn't state (30 s, 4 held, 32 records, a merge window). Kind: deliberate.
+- `croi.panic=warmboot` — a panic warm boots into the next kernel (D101's mechanism) and keeps RAM, where Zircon's `kernel.halt-on-panic=false` reboots. Kind: deliberate (D191).

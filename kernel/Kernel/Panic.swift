@@ -22,6 +22,13 @@ func panic(_ message: StaticString) -> Never {
         console.write("\n")
     }
     PanicRecord.write(message)  // D191: the next boot finds it, after a reset too
+    // croi.panic=warmboot (D191): into the next kernel, which keeps RAM; it returns only
+    // when that can't be done, and the reset below is the way out.
+    WarmBoot.enterAfterPanic()
+    if WarmBoot.wanted {  // asked for, and it didn't go: a reset is the fallback, not a halt
+        panicConsole?.write("croi kernel: resetting (the warm boot after the panic did not happen)\n")
+        Power.resetAfterPanic()
+    }
     if BootOptions.has("croi.halt_on_panic=false") {
         panicConsole?.write("croi kernel: resetting (croi.halt_on_panic=false)\n")
         Power.resetAfterPanic()

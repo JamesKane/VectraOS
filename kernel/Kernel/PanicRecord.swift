@@ -130,6 +130,7 @@ enum PanicRecord {
         unsafe CrashLog.clear(base)
         previousBytes = 0
         clean(CrashLog.headerSize)
+        WarmBoot.arm()  // with nothing waiting, the next panic may warm boot
     }
 
     /// The registers of the exception about to end in a panic.

@@ -181,7 +181,8 @@ ran for a minute before the read. The owner can settle it: panic the image,
 BootNext VectraOS again after the reset, and read `crash log: ..., no record`
 or the record on the next boot's console.
 
-**The fallback** this decision proposes, if the owner confirms it:
+**The fallbacks** this decision proposed, and what became of the first (the
+owner chose it, 2026-11-28; see "The panic warm boot" below):
 
 - **Panic to warm boot, not to reset.** The kernel's own warm boot (D101)
   keeps DRAM. On `croi.halt_on_panic=false` the panic would warm-boot into a
@@ -189,6 +190,7 @@ or the record on the next boot's console.
   a bootfs copied into reserved pages at boot), whose first boot publishes
   the record and then resets. A panic leaves the first kernel untrusted, so
   the second reads only the region and the handoff, which it does anyway.
+  *Built; works in QEMU, not yet on the board.*
 - **Or a place that survives a reset:** a SoC register or SRAM that the
   firmware doesn't clear (the Sky1's scratch registers, if the manuals name
   any), which holds a few words (a code and where in the log), with the text
@@ -201,3 +203,74 @@ or the record on the next boot's console.
 Until then, a panic on the board is the console's report (the UART's), and
 `croi.halt_on_panic` at its default stops the board with that report on the
 screen and the UART.
+
+## The panic warm boot (the owner's choice, 2026-11-28)
+
+`croi.panic=warmboot` on the command line: after the record is written, the
+panic warm boots into the next kernel instead of resetting, so the record
+survives where a reset clears DRAM. It reuses D101's warm boot, not a second
+way to start a kernel: `WarmBoot.boot` is now `prepare` (build the next
+kernel: image, handoff, tables) and `jump`, and the panic uses the same two.
+
+- **What it boots: the same kernel and bootfs.** A running kernel's image is
+  relocated and written to, so a pristine ELF has to be kept. The loader
+  keeps the file it read (handoff v9 `kernel_file`, `CROI_MEM_KERNEL_FILE`
+  pages the PMM never gives out), only when the command line has the word. The
+  bootfs is not copied: the original pages are overlaid again as `BOOTFS` in
+  the next kernel's map, and Userboot takes an extra reference on the bootfs
+  VMO so its pages can't be freed whatever user space closes. They are
+  trusted to be as the loader left them (read only to every program; a CRC of
+  107 MB at a panic would take seconds). **Cost, with the option:** the file
+  (9 MiB) and the prepared image (9 MiB) and the handoff run with its tables
+  (about 1.5 MiB), so about 20 MiB; without it, nothing.
+- **Built ahead (`WarmBoot.arm`).** At the end of Userboot, and again whenever
+  `CLEAR_CRASHLOG` empties the region, in ordinary context, the kernel runs
+  `prepare` and keeps the result. The panic allocates nothing, takes no
+  lock beyond `Ipi`'s, and has only to stop and jump.
+- **When it may run, and what stops a loop.** Only when it is armed, and
+  `arm` refuses while a record waits unpublished in the region (a panic before
+  crashd has published the last one resets: a panic that repeats can't become
+  warm boots that never reach crashd). A second panic, or a panic inside the
+  jump, finds `entering` set and resets. The CPUs must stop (`Ipi.stopOthers`
+  within 100 ms, arm64's off through PSCI): a CPU that doesn't means reset,
+  since a running CPU would corrupt the next kernel. amd64's next kernel
+  needs the boot CPU to be the BSP, so a panic on another CPU resets there
+  (arm64 starts on any CPU). rv64 has no warm boot: the word does nothing.
+  When asked for and not done, the panic resets even without
+  `croi.halt_on_panic=false`: the opt-in means not to halt.
+- **Opt-in, reset the default,** because the next kernel starts over devices
+  that a panic couldn't stop (below) and over memory a panicking kernel may
+  have damaged; a reset is the safe thing, and the board can't use this yet.
+- **Hardware.** The kernel does what the warm boot does of itself: other CPUs
+  off, ITS and SMMUv3 off, the caches' last writes. It cannot do devmgr's
+  quiesce (supplies and drivers ended, bus mastering off, the GPU's MCU
+  halted): that is user space, and a panic has none.
+
+**Tests.** QEMU `boot-crash-warm` (arm64 here; amd64 for the gate): a forced
+panic warm boots (no firmware: the loader's line doesn't come again), the new
+kernel prints the record, crashd publishes and clears it, the kernel arms
+again, and a second panic does the same: two records, no reset. boot-crash's
+reset variant stays. No host test: the new code is the kernel's, and what is
+pure (the record) is host-tested already.
+
+**On the board: not working with devices running.** `esp-board-cpu-panic`
+(`croi.panic=warmboot`, `croi.debug_syscalls=on`), a panic forced with
+`vx cpu`: the old kernel printed `warm boot into the next kernel`, the new one
+started (`croi kernel (arm64)`, image, paging, `memory:` lines) and the
+hardware reset 20 ms after the last byte, in the middle of a line, three
+times (BL2 follows at once; no panic message, so it isn't the kernel's own
+reset). With `echo quiesce >/dev/reboot` before the panic, in the same rc
+command, it worked: the new kernel printed `THE PREVIOUS BOOT PANICKED`,
+crashd published the record to `/data/crash/1` on the NVMe's volume, and
+`reboot` ended the run. Setting each SMMU's unmatched DMA to abort while it is
+off (GBPA) did not help (the reset came earlier), so it was taken out again.
+So some device left running makes the SoC reset: a DMA, an interrupt or an
+error escalated by firmware (SError from an aborted PCIe transaction is the
+suspect; not shown). **What would fix it** and is the owner's call: a
+panic-time quiesce the kernel can do alone, which means devmgr telling the
+kernel ahead of time what to write (a list of config-space and MMIO writes:
+bus mastering off per PCI function, the GPU MCU's halt) or the kernel owning
+PCI's bus-master bits; or asking devmgr to quiesce first when the panic is
+one a running user space survives (the forced test panic, a driver bug), with
+a timeout. Until one of these, on the Orange Pi 6 Plus `croi.panic=warmboot`
+ends in a reset like the default, and the record is lost.

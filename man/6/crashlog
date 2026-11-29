@@ -34,6 +34,22 @@ A new panic replaces whatever is there.
 
 A warm boot (warmboot(8)) keeps the region, and the record in it.
 
+## After a panic: a warm boot
+
+A machine whose reset clears RAM, as the Orange Pi 6 Plus's does, loses the record with the reset.
+With `croi.panic=warmboot` on the kernel's command line the panic goes into a new kernel instead, without a reset: RAM stays, and the new kernel prints the record, hands it to crashd(8) and carries on.
+Reset stays the default.
+It needs the loader to keep the kernel's file (`croi.panic=warmboot` is read by the loader too, which keeps a copy of the ELF in `CROI_MEM_KERNEL_FILE` pages), and amd64 or arm64.
+
+User space has started and the kernel has built the next kernel ahead of the panic: its image loaded at a new random base, its handoff and page tables, and this boot's bootfs where it is, unchanged.
+That costs about 20 MiB of RAM: the kept ELF, the next image (each about 9 MiB) and the handoff run with its tables, and none for the bootfs.
+When a panic comes it writes the record, stops the other CPUs (arm64: turns them off), turns off the interrupt controller's tables and the IOMMUs, as a warm boot does, and jumps.
+The panic resets the machine as before if it can't: the kernel isn't armed, a second panic comes while it jumps, a CPU doesn't stop, the panic is on amd64's other-than-boot CPU, or the record from the last panic is still waiting in the region, which is so until crashd(8) has published it: a panic that repeats before then resets, so a loop of panics can't become a loop of warm boots that never reaches crashd.
+After crashd clears the record the kernel builds the next one again.
+
+The devices aren't stopped: nothing in a panic can ask devmgr(8) to.
+On the Orange Pi 6 Plus the new kernel does not survive that: with devices running, the hardware resets within milliseconds of the jump (BUGS).
+
 # SEE ALSO
 
 crash(6), crashd(8), system_powerctl(2), reboot(8)
@@ -45,4 +61,8 @@ The Orange Pi 6 Plus's reset isn't one: its firmware runs again and RAM reads ze
 QEMU's reset (`system_reset`) and a warm boot keep RAM.
 A reset that clears memory, a power cut, and a firmware that uses the region's pages before the loader runs again lose the record, and nothing says so but the record's absence.
 A machine whose memory map changes between boots (memory added or removed, or firmware that allocates differently) may find the region elsewhere, and miss a record that is there.
+The warm boot after a panic leaves the devices running.
+On the Orange Pi 6 Plus the hardware resets within milliseconds of the jump, before the new kernel has printed its memory line, unless devmgr(8) had quiesced the devices first (`reboot` and `warmboot` do; a panic can't ask).
+Setting the IOMMUs to abort what arrives while they are off made it no better.
+So on that board `croi.panic=warmboot` ends in a reset, as the default does, and the record is lost; it works in QEMU.
 A panic before the kernel has set up its page tables, or inside the writing of the record, leaves none; the console report is the only one.
