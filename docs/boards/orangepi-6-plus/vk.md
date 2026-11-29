@@ -148,18 +148,48 @@ of <n> frames, queue priority <name>` (the median and the most of the last
 120 frames' GPU time, submit to done), read while the application runs, and
 `missed <n> frames`. It is reported, not judged: a time is no test's.
 
-Method: the installed system's desktop (or `esp-board-vkmark-window` for
-vkmark), the application started in a window, and `status` read five times
-five seconds apart once its first scene is running; the application's own
-score with and without the right (the renderer's queue at medium is the
-"before"). The pending result is the table below.
+Method: two images of the board's drivers with Radharc on the display and the
+application in a window of 800x600 of it, run until the application ends:
+`esp-board-glmark2-window` (glmark2's default run, FIFO as it is) and
+`esp-board-vkmark-window` (vkmark's default run, mailbox). Radharc prints
+the median and the most of its last 120 frames' GPU time (submit to done)
+every 240 frames as `budget name=radharc.gpu_compose_median` and
+`radharc.gpu_compose_most`, with no limit; the table has the median and the
+most of those lines over the whole run (66 to 79 lines for glmark2, 31 for
+vkmark). The "before" is the same tree with the renderer's queue left at
+medium (the one line that asks for realtime removed, not built from main:
+main has no such budget lines, and the groups of main are all medium, which
+is what this leaves), the "after" is the branch as it stands. One run each
+(2026-11-29, branch at 1d67e750, board at root@192.168.0.16); the time is
+reported, not judged.
 
-| Radharc's compose | idle GPU | glmark2 running | vkmark running |
-|---|---:|---:|---:|
-| before (queue priority medium): median, most (us) | to be measured | to be measured | to be measured |
-| after (queue priority realtime): median, most (us) | to be measured | to be measured | to be measured |
-| `missed` frames while it ran, before and after | | | |
-| the application's score, before and after | | | |
+| Radharc's GPU compose, microseconds | before (medium) | after (realtime) |
+|---|---:|---:|
+| glmark2 running: median of the medians | 5596 | 528 |
+| glmark2 running: median of the mosts | 10529 | 554 |
+| glmark2 running: the worst of the mosts | 13918 | 1897 |
+| glmark2 Score | 5674 | 5659 |
+| vkmark (mailbox) running: median of the medians | 607 | 530 |
+| vkmark running: median of the mosts | 700 | 557 |
+| vkmark running: the worst of the mosts | 930 | 690 |
+| vkmark Score | 5587 | 5649 |
+
+- **The report reproduced.** With glmark2 in a window and the compositor at
+  medium, Radharc's GPU compose took 5.6 ms at the median of its frames and
+  10.5 ms at the most, up to 13.9 ms: the 9 to 10 ms of the installed system,
+  against about 0.5 ms with nothing else on the GPU.
+- **With realtime** the compose stays at 0.53 ms at the median and 0.55 ms
+  at the most (the worst 120-frame most of the run was 1.9 ms, once), and
+  glmark2's score is within 0.3% of before (5659 against 5674; the run's
+  noise is not known, one run each). The compositor's share is small, as
+  designed, and the application keeps the rest.
+- **vkmark's frames are small** (0.15 ms of GPU time a frame at its
+  fastest), so there is less to wait behind: 607 to 530 at the median, 700
+  to 557 at the most. Its score, 5587 and 5649, differs by the run-to-run
+  spread of the last measurements (5610 and 6051).
+- **Not measured here:** the missed frames and the key latency, which need
+  the desktop and a person typing; the compose time is the cause the
+  installed system showed, and it is the number the mechanism acts on.
 
 ## Does a mailbox window starve input? Measured on the board, 2026-11-29
 

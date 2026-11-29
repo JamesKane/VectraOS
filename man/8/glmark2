@@ -28,6 +28,7 @@ It carries libpng, libjpeg-turbo and zlib, compiled into it alone (ports/glmark2
 
 On the Orange Pi 6 Plus it is an app of the desktop image, started by the launcher (`echo start glmark2 >/svc/launcher/ctl`) once Radharc is up.
 On the board, `esp-board-glmark2` (built on request) runs it off-screen at 800 by 600 with the board image's drivers and no desktop, until it ends, then reboots: the run the reference on AbyssBSD is compared with (docs/boards/orangepi-6-plus/gl.md), and the run that judges its budgets (below).
+`esp-board-glmark2-window` runs it the same way in a window of Radharc's on the display: the GPU application the compositor's composing is measured against, whose time Radharc reports as `budget name=radharc.gpu_compose_median` and `radharc.gpu_compose_most` (microseconds, every 240 frames; radharc(4)).
 The launcher exits with its code (`launcher: glmark2-offscreen exited with <code>`).
 In QEMU, `esp-glmark2` (built on request: `ninja -C build/arm64 esp-glmark2`) has userboot start it with no arguments; with no manifest there is no `/lib/glmark2`, so it says it can't open the models and textures directories, and with no GPU's EGL it stops at loading the EGL library.
 
