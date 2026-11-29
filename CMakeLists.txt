@@ -338,6 +338,8 @@ if(CROI_ARCH STREQUAL arm64)
       BOOTFS bootfs-board-vkmark)
     croi_esp(board-vkmark-window "userboot.next=bin/launcher userboot.shutdown=reboot croi.halt_on_panic=false launcher.until=vkmark-window"
       BOOTFS bootfs-board-vkmark-window)
+    croi_esp(board-vkmark-two "userboot.next=bin/launcher userboot.shutdown=reboot croi.halt_on_panic=false launcher.until=vkmark-window"
+      BOOTFS bootfs-board-vkmark-two)
   endif()
   # The board's desktop: Radharc on its display, and the cpu server.
   croi_esp(board-desktop "userboot.next=bin/launcher croi.debug_syscalls=on croi.halt_on_panic=false"

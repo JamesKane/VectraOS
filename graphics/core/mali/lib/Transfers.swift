@@ -249,6 +249,9 @@ extension MaliDevice {
     }
   }
 
+  /// The workgroups a `copy` dispatch has at most, a slice's worth each (the board's 128 moved an 8 MiB copy fastest of 16 to 8192).
+  static let copyGroups = 128
+
   /// A dispatch of the `copy` kernel over `jobs`: their words, then the table of workgroup z to job, in memory of the step's.
   func copySteps(_ all: [CopyJob], held: inout [Region]) throws(GPUError) -> [Step] {
     let jobs = all.filter { $0.rowUnits > 0 && $0.rows > 0 && $0.slices > 0 && $0.layers > 0 }
@@ -271,18 +274,26 @@ extension MaliDevice {
       x = max(x, (j.rowUnits + 63) / 64)
       y = max(y, j.rows)
     }
-    return [try kernelStep(.copy, jobs: words, count: jobs.count, table: table, grid: Dim3(UInt32(x), UInt32(y), UInt32(z)), heap: nil,
-                           held: &held)]
+    // A thread's start (its job's words, read from memory the GPU doesn't cache) costs some 17 ns on the board, and moving a
+    // unit under 1: a thread an 800 x 600 image's unit took 8.8 ms, and a grid of at most `Self.copyGroups` workgroups, each
+    // thread looping over its row's units and over rows `gridY` apart, 0.8 ms. A job small enough keeps a workgroup for each
+    // of its rows and units' 64.
+    let groups = max(min(x * y * z, Self.copyGroups) / max(z, 1), 1)
+    let gridY = min(y, groups, 4095)
+    let gridX = min(x, max(groups / gridY, 1), 16383)
+    let stride = UInt32(gridX * 64) | UInt32(gridY) << 20
+    return [try kernelStep(.copy, jobs: words, count: jobs.count, table: table, grid: Dim3(UInt32(gridX), UInt32(gridY), UInt32(z)), heap: nil,
+                           held: &held, stride: stride)]
   }
 
   /// The parameters' memory (a header of the table's address and the count, the jobs, the table) and the dispatch that reads it.
   func kernelStep(_ k: TransferKernel, jobs: [UInt32], count: Int, table: [UInt32], grid: Dim3,
-                  heap: (address: UInt64, bytes: Int)?, held: inout [Region]) throws(GPUError) -> Step {
+                  heap: (address: UInt64, bytes: Int)?, held: inout [Region], stride: UInt32 = 0) throws(GPUError) -> Step {
     let program = try transferProgram(k)
     let tableAt = 16 + jobs.count * 4
     let region = try scratch(tableAt + table.count * 4 + 8, held: &held)
     let tableAddress = region.address + UInt64(tableAt)
-    var words: [UInt32] = [UInt32(truncatingIfNeeded: tableAddress), UInt32(truncatingIfNeeded: tableAddress >> 32), UInt32(count), 0]
+    var words: [UInt32] = [UInt32(truncatingIfNeeded: tableAddress), UInt32(truncatingIfNeeded: tableAddress >> 32), UInt32(count), stride]
     words += jobs
     words += table
     if words.count % 2 == 1 { words.append(0) }
