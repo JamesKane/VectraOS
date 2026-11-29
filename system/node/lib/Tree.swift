@@ -516,8 +516,8 @@ public final class NodeTree: @unchecked Sendable {
   /// Replaces a read-only memory file's VMO (a resolved theme, made again
   /// at each change): those who mapped the old one keep it, and watchers
   /// hear of the new one.
-  public func setMemory(_ node: TreeNode, _ vmo: consuming Handle, size: UInt64) {
-    let backing = Backing(vmo, size: size, executable: false)
+  public func setMemory(_ node: TreeNode, _ vmo: consuming Handle, size: UInt64, executable: Bool = false) {
+    let backing = Backing(vmo, size: size, executable: executable)
     let woken = locked {
       if case .memory = node.content { node.content = .memory(backing) }
       return modifiedLocked(node)

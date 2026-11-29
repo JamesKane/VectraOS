@@ -131,6 +131,14 @@ function(croi_tier1 bootfs_var depends_var)
     DEPENDS swift-stdlib ${_swift_core} ${_src}/Start.swift ${_sysroot}/usr/lib/libsys.a
     COMMENT "swift-start, the smallest full Swift program")
   croi_tier1_dynamic(swift-async SOURCES ${_src}/Async.swift FLAGS -parse-as-library)
+  # boot-devloop's tier 1 app (sdk/tests/install): two builds of one program, put on a node's volume
+  # by vx install, one over the other; in no image.
+  set(_devloop_t1)
+  foreach(_v 1 2)
+    croi_tier1_dynamic(devloop-t1-v${_v} SOURCES ${PROJECT_SOURCE_DIR}/sdk/tests/install/Tier1.swift
+                       ${PROJECT_SOURCE_DIR}/sdk/tests/install/Version${_v}.swift FLAGS -parse-as-library)
+    list(APPEND _devloop_t1 ${_out}/devloop-t1-v${_v})
+  endforeach()
   # FoundationEssentials (tools/toolchain/build_foundation.sh, after the
   # stdlib, into the same place), then foundation-test.
   set(_foundation ${_static}/libFoundationEssentials.a ${_static}/lib_FoundationCShims.a
@@ -639,7 +647,7 @@ function(croi_tier1 bootfs_var depends_var)
   list(REMOVE_DUPLICATES _t1_shared_files)
   list(APPEND _entries ${_t1_shared})
   list(APPEND _files ${_t1_shared_files})
-  add_custom_target(tier1 ALL DEPENDS ${_files} ${_out}/kit-test ${_out}/vulkan-test ${_vulkan_test} ${_vulkan_present} ${_out}/gl-test ${_shell_outputs})
+  add_custom_target(tier1 ALL DEPENDS ${_files} ${_devloop_t1} ${_out}/kit-test ${_out}/vulkan-test ${_vulkan_test} ${_vulkan_present} ${_out}/gl-test ${_shell_outputs})
   set(${bootfs_var} ${_entries} PARENT_SCOPE)
   set(${depends_var} ${_files} PARENT_SCOPE)
   # The top level boots each (CMakeLists.txt).

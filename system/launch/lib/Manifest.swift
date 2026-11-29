@@ -24,6 +24,7 @@
 //     tracing                 # the kernel's trace and samples: the system resource's tracing range (proc's, D102)
 //     info                    # the CPUs' counts: the system resource's INFO range (proc's /proc/cpu, D114)
 //     reload                  # it hot reloads its own code: VMEX alone, in images that push (D122)
+//     hot [DIR]               # an app on the volume: its DIR (default hot) of images, at /svc/hot, made runnable by the launcher for hot reload (D195)
 //     bootdata                # firmware's boot data (croi's ZBI items: RSDP, framebuffer, memory)
 //     debuglog                # the debuglog's ring and its doorbell, to read (D38; the console's)
 //     libraries               # it loads shared objects (dlopen) from bootfs's lib/ (M5k)
@@ -134,6 +135,9 @@ public struct Manifest: Sendable {
   public var infoLine = 0
   /// `reload`: its line, or 0.
   public var reloadLine = 0
+  /// `hot [DIR]`: its line, or 0, and the directory of the app's own directory.
+  public var hotLine = 0
+  public var hotDirectory = "hot"
   /// `app NAME`: an app (D114, Deskbar's menu), by this name; started on
   /// request, not at boot.
   public var app: String? = nil
@@ -176,7 +180,7 @@ public struct Manifest: Sendable {
   public static let directives: [StaticString] = [
     "service", "program", "arg", "env", "export", "use", "mount", "srv", "restart", "resource", "programs",
     "bootdata", "debuglog", "libraries", "bootfs", "launcher", "machine", "clock", "early", "jobs", "tracing",
-    "notegroup", "grant", "info", "reload", "app", "preferences", "shutdown",
+    "notegroup", "grant", "info", "reload", "hot", "app", "preferences", "shutdown",
   ]
 
   public init(file: String, text: String) throws(LaunchError) {
@@ -331,6 +335,14 @@ public struct Manifest: Sendable {
       } else if `is`(directive, "reload") {
         try count(0...0)
         reloadLine = lineNumber
+      } else if `is`(directive, "hot") {
+        try count(0...1)
+        guard hotLine == 0 else { throw error(lineNumber, "a second 'hot'") }
+        if let d = rest.first {
+          guard NodeIPC.isValidName(d), !NodeIPC.same(d, "..") else { throw error(lineNumber, "bad directory '\(d)'") }
+          hotDirectory = d
+        }
+        hotLine = lineNumber
       } else if `is`(directive, "app") {
         guard !rest.isEmpty else { throw error(lineNumber, "'app' needs a name") }
         guard app == nil else { throw error(lineNumber, "a second 'app'") }

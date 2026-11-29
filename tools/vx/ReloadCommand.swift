@@ -9,6 +9,7 @@
 //
 //   vx reload [-k NODEKEY] [--key FILE] [--build DIR TARGET] [--status FILE] NODE IMAGE TO
 
+import AppInstall
 import CpuProtocol
 import CpuTerminal
 import HostSystem
@@ -67,7 +68,7 @@ func reloadCommand(_ args: [String]) -> Bool {
   do throws(TerminalError) { key = try TerminalKey.load(keyPath) } catch { fail("reload: \(error)") }
   // The copy and the rename; then, with --status, a wait of up to 3 s for
   // its fourth word (`loads N`'s N) to change or a refusal.
-  var command = "cp /mnt/term/root/\(name) \(to).new && mv \(to).new \(to)"
+  var command = Install.reloadCommand(name: name, to: to)
   if let status {
     command = "s=`{cat \(status)}; n=$s(4); \(command) && { i=(); t=$s; "
       + "while(~ $t(4) $n && ! ~ $t refused && ! ~ $#i 300){ sleep 0.01; i=($i x); t=`{cat \(status)} }; echo hot: $t }"

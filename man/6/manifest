@@ -16,7 +16,7 @@ program NAME
 A manifest tells launcher(8) how to run one service: what program runs, what the process is given, and what it serves.
 The launcher reads every manifest in bootfs's `etc/manifests/`, checks them against each other, and starts the services in an order in which each comes after what it uses.
 An app may also have its manifest on fs(4)'s volume, in `apps/<name>/manifest` (an installed app, launcher(8)): then `service` is `<name>`, the directory's name, and `app` is required, `program` is the file `apps/<name>/bin/<program>` rather than bootfs's `bin/<name>`, and the launcher reads it when the app is installed, not at boot.
-Its directives are the program's own: `arg`, `env`, `export`, `grant`, `mount`, `preferences`, `restart`, `srv` and `use` (of services the image has, which aren't apps).
+Its directives are the program's own: `arg`, `env`, `export`, `grant`, `hot`, `mount`, `preferences`, `restart`, `srv` and `use` (of services the image has, which aren't apps).
 Any other directive is refused with its line and the reason `isn't allowed in an app on the volume`: `resource`, `programs`, `jobs`, `tracing`, `info`, `reload`, `libraries`, `bootfs`, `bootdata`, `debuglog`, `launcher`, `clock`, `notegroup`, `shutdown` and `early` grant hardware, boot data, other programs' memory or the launcher's own tree, and stay with bootfs's manifests.
 
 A manifest is directives, one a line, read as every directive file is: a name, then words split at spaces and tabs; `#` and what follows it are a comment, and blank lines are skipped.
@@ -70,6 +70,10 @@ Anything wrong stops the launch with the file and the line; nothing is skipped.
 : `reload`
   The VMEX range of the launcher's system resource, which alone lets the service make memory runnable: a program that hot reloads its own code (hotreload(2)).
   Only a cpu image, whose bootfs has `etc/launcher/push`, gives the launcher one; elsewhere a manifest that says `reload` fails to start.
+: `hot`
+  `hot [<dir>]`: for an app on the volume that hot reloads (hotreload(2)): `/svc/hot`, a tree of the launcher's whose files are those of `apps/<name>/<dir>` (`hot` by default, one name) marked `Program:Executable`, each as memory the launcher has made runnable.
+  The app has no right to make memory run: a manifest on the volume may not say `reload`.
+  Only an app on the volume, in an image that runs apps from it, may say `hot`; elsewhere the service fails to start.
 : `bootdata`
   The firmware's boot data: the RSDP, the framebuffer, the memory map, and the devicetree on a machine whose loader made the ACPI tables from one (intro(8)).
 : `debuglog`
@@ -124,7 +128,7 @@ mount /data fs/volume create
 
 # SEE ALSO
 
-launcher(8), driver(6) for devmgr's drivers
+launcher(8), vx-install(1) (which writes an app's files and manifest to the volume), driver(6) for devmgr's drivers
 
 # BUGS
 

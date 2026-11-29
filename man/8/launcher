@@ -38,10 +38,14 @@ Once fs answers the launcher makes `apps` there if the volume has none, and inst
 Installing reads the manifest and checks it as bootfs's are, against the services the image has, and for what an app on the volume may ask: not hardware, boot data, the launcher's tree, other programs' jobs, memory that runs, or a note group (manifest(6)).
 It refuses a name that isn't an app's directory name, a service bootfs's manifests have, and a program that isn't a file marked `Program:Executable`.
 The volume has no owners or modes; a file runs only if its boolean attribute `Program:Executable` is true (`attr <file> Program:Executable true` in rc(1)), so bytes that were copied, received or restored aren't a program until that is said.
+An app can be put there from the dev machine, and started with arguments, by `vx install` (vx-install(1)).
 An installed app is an app in every way: listed in `apps`, started by `start`, and marked `volume` in `status`.
 Each start reads the program from the volume afresh, copies it into memory of the launcher's own and makes that runnable with the right push and run uses, so no other service holds it and a later write to the file doesn't change what runs.
 That memory is named `app:<name>`.
 A program that needs shared libraries (linkmap(6)) finds them in bootfs's `lib/`, as a bootfs program does.
+A manifest on the volume may say `hot` (manifest(6)): the launcher then serves the app a tree at `/svc/hot`, a file for each file of `apps/<name>/hot` marked `Program:Executable`, whose memory is a copy the launcher made runnable as it does the program.
+It reads the directory again when the app looks (before each walk into the tree and each listing of it) and makes a new copy of a file whose size or time changed, so a build written there is the next one the app's hot reload (hotreload(2)) loads, though the app holds no VMEX range; vx-reload(1) puts one there.
+A name ending in `.new` isn't offered.
 An installed app survives fs restarting: it starts from the new fs.
 `remove <name>` takes a stopped one out of `apps` and `status`; its files are the volume's.
 
@@ -82,7 +86,7 @@ Deskbar's menu holds it for Restart and Shut down, and so does cpu(8)'s server, 
 
 # SEE ALSO
 
-manifest(6), restart(8), cpu(8), intro(4), intro(8)
+manifest(6), restart(8), cpu(8), vx-install(1), intro(4), intro(8)
 
 # BUGS
 

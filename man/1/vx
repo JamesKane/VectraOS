@@ -28,6 +28,8 @@ Its commands are:
 | `boot [arch] [--cpu [key] \| --desktop]` | build and boot interactively, with a cpu server or the desktop if asked | vx-build(1) |
 | `cpu` | rc on a node, with this terminal | vx-cpu(1) |
 | `fat` | list, read, write and make FAT32 volumes in an image | vx-fat(1) |
+| `install` | put a program built here on a node's volume as an app, start it, replace it | vx-install(1) |
+| `reload` | put a hot image on a node and time it running | vx-reload(1) |
 | `bench` | the boot budgets, judged against this machine's history | vx-bench(1) |
 | `trace` | collect, print and summarise traces | vx-trace(1) |
 | `loc` | lines per component, and the size budgets | vx-loc(1) |
@@ -58,7 +60,7 @@ Every command exits 0 on success and 1 on failure.
 
 # SEE ALSO
 
-vx-build(1), vx-cpu(1), vx-ci(1), vx-mutate(1), vx-steps(1), vx-man(1)
+vx-build(1), vx-cpu(1), vx-install(1), vx-ci(1), vx-mutate(1), vx-steps(1), vx-man(1)
 
 # DIAGNOSTICS
 

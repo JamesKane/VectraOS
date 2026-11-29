@@ -30,6 +30,9 @@ The image exports `hot_frame(state, frame)`, which the host calls once a frame w
 `HotFrame`'s `set` and `fill` draw.
 
 `HotHost(image:namespace:)` maps the block and loads the image; it needs the VMEX resource a manifest's `reload` grants (manifest(6)), which only cpu images give.
+An app installed on the volume (launcher(8)) has no VMEX range, and a manifest there may not say `reload`; with `hot` instead (manifest(6)), its images are files at `/svc/hot` that the launcher has made runnable, and `HotHost(image: "/svc/hot/libframe.so", ...)` links those as they are, with no copy and no right of its own to make memory run.
+The launcher offers each file of the app's `apps/<name>/hot` marked `Program:Executable`, made again when the file changes, and no name ending in `.new`.
+Everything else, the state block, the hash, `hot_migrate` and the 50 ms look, is as described here.
 `frame` calls the running image, then, at most every 50 ms, looks at the image's file (its qid, size and time); if it has changed, it loads a fresh copy: the file's bytes copied into new memory, made runnable, linked against the program's exports (it must be linked to export them) and placed at an address of its own.
 The new copy runs from the next frame.
 Old copies are never unloaded, so a string or a function an old image left in the state still works.
@@ -48,4 +51,6 @@ sdk(2), minimal-hot(4), vx-reload(1), manifest(6), launcher(8)
 
 Rebuilding a 10,000-line image takes the dev machine's swiftc about 1.2 s unoptimized, so reloading one takes about 1.5 s, against the 1 s it is meant to take.
 An image can't use thread-local storage: the loader refuses one that has it.
+An app on the volume (launcher(8)) reloads only images in its `hot` directory marked `Program:Executable`; another image isn't offered, and the host keeps the old one.
+The host is tier 0: a tier 1 program has no HotHost.
 `HotFrame` passes keys, but no pointer or text input.

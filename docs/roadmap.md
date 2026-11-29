@@ -455,7 +455,23 @@ block it. Each item is tested in QEMU first (D76), then on the board.
     passes on arm64. The Sky1's DRAM did not keep it across PSCI SYSTEM_RESET
     (measured from FreeBSD after the reset); D191 proposes the fallback.
 13. **The developer loop** onto the installed board: build on the Mac,
-    push to the volume, run from the desktop, hot reload.
+    push to the volume, run from the desktop, hot reload. `vx install
+    [--run] NODE PROGRAM [ARG...]` (vx-install(1)) is the push: it copies
+    a built program to `/data/apps/NAME/` through a cpu session, writes or
+    keeps its manifest, marks it `Program:Executable`, asks the launcher
+    to `install` it, replaces a copy that runs (files, stop, install,
+    start) and with `--run` starts it with arguments and shows the log
+    and status; Deskbar lists and starts it. A tier 1 program loading
+    bootfs's `lib/` runs from the volume (D188's untested case), boot-devloop
+    in QEMU. **Hot reload for an app of the volume (D195, the owner's
+    choice):** its manifest says `hot`, not `reload` (still refused), and the
+    launcher serves `/svc/hot`, the app's images in `apps/NAME/hot` made
+    runnable by the launcher as it does the program at `start`, so the app's
+    HotHost links them and the app holds no VMEX. `vx reload NODE IMAGE
+    /data/apps/NAME/hot/IMAGE` is the push (it marks the build before the
+    rename). boot-devloop reloads a volume app from the Mac with its state
+    kept. An app that doesn't hot reload is iterated with `vx install
+    --run`: a copy and a restart.
 
 System updates and rollback come later (the owner, 2026-11-28): their
 row stays in "Designs waiting for a trigger".

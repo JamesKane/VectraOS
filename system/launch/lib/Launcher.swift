@@ -36,10 +36,16 @@ public struct AppSource: Sendable {
   /// runnable: what `install` asks, so that the installer hears it refused
   /// rather than the first start failing.
   public var allowed: @Sendable (_ app: String, _ program: String) throws(LaunchError) -> Void
+  /// A new channel to the tree of app `app`'s hot directory `directory`: its
+  /// files, made runnable by the launcher for the app's hot reload (D195).
+  /// nil if the image has none.
+  public var hot: (@Sendable (_ app: String, _ directory: String) throws(LaunchError) -> Handle)?
 
   public init(manifest: @escaping @Sendable (String) throws(LaunchError) -> String,
               program: @escaping @Sendable (String, String) throws(LaunchError) -> ProgramEntry,
-              allowed: @escaping @Sendable (String, String) throws(LaunchError) -> Void) {
+              allowed: @escaping @Sendable (String, String) throws(LaunchError) -> Void,
+              hot: (@Sendable (String, String) throws(LaunchError) -> Handle)? = nil) {
+    self.hot = hot
     self.manifest = manifest
     self.program = program
     self.allowed = allowed
@@ -404,7 +410,7 @@ public final class Launcher: @unchecked Sendable {
         throw LaunchError("\(m.file): can't make a job: \(error.rawValue)")
       }
       locked { services.append(service) }
-      if m.grants.contains(where: { $0.viaSvc }) || m.launcherLine != 0 || m.machineLine != 0 { try buildSvc(service) }
+      if m.grants.contains(where: { $0.viaSvc }) || m.launcherLine != 0 || m.machineLine != 0 || m.hotLine != 0 { try buildSvc(service) }
       // An app waits to be asked for.
       if m.app != nil {
         locked { service.state = "stopped" }
@@ -488,6 +494,17 @@ public final class Launcher: @unchecked Sendable {
         throw s.manifest.error(s.manifest.machineLine, "can't serve the machine's tree: \(error.rawValue)")
       }
     }
+    // `hot`: an app on the volume's own images, made runnable here (D195).
+    if s.manifest.hotLine != 0 {
+      guard s.volume, let hot = volume?.hot else {
+        throw s.manifest.error(s.manifest.hotLine, "'hot' is for an app on the volume of an image that runs apps from it")
+      }
+      do throws(LaunchError) {
+        svc.mount("hot", try hot(s.manifest.service, s.manifest.hotDirectory), removeWhenGone: false)
+      } catch {
+        throw s.manifest.error(s.manifest.hotLine, "can't serve /svc/hot: \(error.description)")
+      }
+    }
     locked { s.svc = svc }
   }
 
@@ -509,7 +526,7 @@ public final class Launcher: @unchecked Sendable {
     let startup = Startup(args: [m.service] + m.args + asked)
     // An app on the volume builds its /svc when it first starts: the
     // services it uses may not have been there when it was installed.
-    if s.volume, locked({ s.svc }) == nil, m.grants.contains(where: { $0.viaSvc }) { try buildSvc(s) }
+    if s.volume, locked({ s.svc }) == nil, m.grants.contains(where: { $0.viaSvc }) || m.hotLine != 0 { try buildSvc(s) }
     startup.mount(try sys("its /env") { () throws(Status) in try env.channel(EnvGroups.variables(m.environment)) }, at: "/env")
     var export: Export?
     if m.exports {
