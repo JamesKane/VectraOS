@@ -41,7 +41,7 @@ Its commands are:
 | `acpi` | the corpus of firmware tables | vx-acpi(1) |
 | `dtc` | compile a devicetree source | vx-dtc(1) |
 | `ci` | everything above that checks, in order | vx-ci(1) |
-| `elf2efi`, `mkbootfs`, `check-pixels`, `qemu-monitor`, `mathgen` | build steps | vx-steps(1) |
+| `elf2efi`, `mkbootfs`, `qemu-monitor`, `mathgen` | build steps | vx-steps(1) |
 
 An <arch> is `amd64`, `arm64` or `rv64`.
 Any other word is refused with the three names.

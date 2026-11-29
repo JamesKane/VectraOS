@@ -769,8 +769,8 @@ private func kernelStackSelfTest() {
     guard pmm.freePages == freeBefore else { panic("stack self-test: stack not reclaimed") }
 }
 
-/// Maps the GOP framebuffer write-combining and draws a pattern the boot
-/// test checks with a QEMU screendump: background (16, 48, 96), and a
+/// Maps the GOP framebuffer write-combining, draws a pattern and reads it
+/// back: background (16, 48, 96), and a
 /// (240, 192, 32) block at (16, 16) sized 64x32.
 private func framebufferSelfTest(_ console: Uart) {
     let framebuffer: Framebuffer?
@@ -804,7 +804,9 @@ private func framebufferSelfTest(_ console: Uart) {
     let block = framebuffer.pixel(red: 240, green: 192, blue: 32)
     framebuffer.fill(x: 0, y: 0, width: framebuffer.width, height: framebuffer.height, background)
     framebuffer.fill(x: 16, y: 16, width: 64, height: 32, block)
-    guard framebuffer.read(x: 40, y: 30) == block, framebuffer.read(x: 0, y: 0) == background else {
+    guard framebuffer.read(x: 40, y: 30) == block, framebuffer.read(x: 0, y: 0) == background,
+          framebuffer.read(x: 100, y: 100) == background, framebuffer.read(x: 16, y: 16) == block,
+          framebuffer.read(x: 79, y: 47) == block, framebuffer.read(x: 80, y: 48) == background else {
         panic("framebuffer: pixels did not stick")
     }
     console.write("  fb:     ")

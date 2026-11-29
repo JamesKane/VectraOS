@@ -1,8 +1,8 @@
 page vx-steps 1
 summary the build steps CMake runs
-names vx-steps vx-elf2efi vx-mkbootfs vx-library-note vx-check-pixels vx-qemu-monitor vx-mathgen vx-cpu-keys
+names vx-steps vx-elf2efi vx-mkbootfs vx-library-note vx-qemu-monitor vx-mathgen vx-cpu-keys
 src tools/vx/ImageCommands.swift tools/vx/MonitorCommand.swift tools/vx/MathgenCommand.swift tools/vx/CpuCommand.swift tools/image/lib
-keys efi pe bootfs image ppm screendump monitor libm constants shared library build id note
+keys efi pe bootfs image monitor libm constants shared library build id note
 
 # SYNOPSIS
 
@@ -10,7 +10,6 @@ keys efi pe bootfs image ppm screendump monitor libm constants shared library bu
 vx elf2efi in.elf out.efi
 vx mkbootfs out.img name=file ...
 vx library-note out.c lib.so ...
-vx check-pixels file.ppm x,y,r,g,b ...
 vx qemu-monitor socket command ...
 vx mathgen [out.swift]
 vx cpu-keys dir [key ...]
@@ -51,13 +50,6 @@ The board's images take their <key>s from CMake's `CROI_CPU_PEERS`, `;`-separate
 Each is written only if it changed, so the image isn't rebuilt.
 The board's cpu and desktop images, `bootfs-board-cpu.img` and `bootfs-board-desktop.img`, are built with them.
 
-## check-pixels
-
-`vx check-pixels` reads a binary PPM (`P6`, 8 bits a channel, as QEMU's `screendump` writes) and compares pixels.
-Each <x,y,r,g,b> expects the pixel at column x, row y to be the colour r, g, b.
-It prints a line for each pixel that is off the screen or different, then `<width>x<height>: ok` or `<width>x<height>: FAILED`.
-It exits 0 only if every pixel matched.
-
 ## qemu-monitor
 
 `vx qemu-monitor` connects to QEMU's human monitor on the Unix <socket>, sends the rest of its arguments as one command line, waits for the `(qemu) ` prompt, and prints the reply.
@@ -81,7 +73,6 @@ It prints `vx mathgen: wrote <path>`.
 ```rc
 % vx mkbootfs boot.img bin/hello=hello
 % vx qemu-monitor /tmp/mon.sock screendump /tmp/screen.ppm
-% vx check-pixels /tmp/screen.ppm 0,0,0,0,0
 ```
 
 # SEE ALSO

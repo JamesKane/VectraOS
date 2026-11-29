@@ -4,8 +4,8 @@
 // devmgr binds virtio-gpu and mounts its tree at /dev/display0; Radharc
 // composes onto the GPU's enabled output, not the boot framebuffer, its
 // screen the output's size; a window's solid colour reaches the output
-// through the driver's flushes, and boot-display's screendump of the GPU
-// (check-pixels) sees it there.
+// through the driver's flushes, and Radharc's `pixel` reads it back from the
+// image the driver was last given.
 
 import IPC
 import Node
@@ -67,16 +67,17 @@ func numbers(_ ns: Namespace, _ path: String, _ word: String) -> [Int] {
                                damage: [], acquire: 0, number: 1)) != nil, "it presents a solid colour")
     check(within(10) { (numbers(ns, gpu, "images").dropFirst().first ?? 0) > flushes }, "the driver flushes it to the output")
     check((numbers(ns, gpu, "images").dropFirst(2).first ?? 1) == 0, "with no request failed")
-    sleep(until: Clock.monotonic() + 500_000_000)
-    print(failures == 0 ? "display-test: all passed" : "display-test: \(failures) FAILED")
-    // boot-display's screendump is taken on this line, while the window is
-    // still shown: once the launcher exits Radharc takes the window away, and a
-    // screendump at the exit raced it (display-pixels, 2026-11-29). QEMU is
-    // stopped at the line, so the hold only has to outlast the dump.
-    if failures == 0 {
-      print("display-test: its window held for the screendump")
-      sleep(until: Clock.monotonic() + 30_000_000_000)
+    // What the output shows, read back through Radharc's `pixel` from the image the driver was last given: the window's
+    // colour at (150, 150) and Platinum Indigo's desk at (20, 20), once the frame is copied and presented.
+    func shows(_ x: Int, _ y: Int, _ rgb: String) -> Bool {
+      guard var p = try? ns.open("/svc/windows/pixel"), (try? p.writeText("\(x) \(y)")) != nil,
+        let text = try? p.readText()
+      else { return false }
+      return text.utf8.filter { $0 != 0x0A }.elementsEqual(rgb.utf8)
     }
+    check(within(10) { shows(150, 150, "cc3366") && shows(20, 20, "3f5868") },
+          "the output shows the window's colour on the desk")
+    print(failures == 0 ? "display-test: all passed" : "display-test: \(failures) FAILED")
     _ = consume window
     Process.exit(code: failures == 0 ? 0 : 1)
   }

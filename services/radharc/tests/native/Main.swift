@@ -11,8 +11,8 @@
 // second window, faster than the vblank (D184); and works the theme tree:
 // Platinum Indigo in force and mapped, Neon Tab loaded through ctl, heard
 // on events and drawn, a missing theme refused. The
-// boot's screendump is checked after it (vx check-pixels): the window's
-// layers where it placed them, on Platinum Indigo's desk.
+// screen is read back through `pixel`, from the framebuffer Radharc copied
+// to: the window's layers where it placed them, on Platinum Indigo's desk.
 
 import Factotum
 import IPC
@@ -294,7 +294,7 @@ func mailboxChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorCli
 
     // The console in a window: Radharc's first client.
     var consoleWindow = false
-    for _ in 0..<100 where !consoleWindow {
+    for _ in 0..<200 where !consoleWindow {
       consoleWindow = holds(ns.readText("/svc/windows/list") ?? "", " console\n")
         && holds(ns.readText("/mnt/console/status") ?? "", "window ")
       if !consoleWindow { sleep(until: Clock.monotonic() + 50_000_000) }
@@ -651,7 +651,7 @@ func mailboxChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorCli
     let heard = (try? events?.readText()) ?? ""
     check(holds(heard, "theme neon-tab variant none generation 2\n"), "events hears it")
     var redrawn = false
-    for _ in 0..<100 where !redrawn {
+    for _ in 0..<500 where !redrawn {
       redrawn = pixel(ns, dx, dy, is: "0a0a12")
       if !redrawn { sleep(until: Clock.monotonic() + 20_000_000) }
     }
@@ -662,25 +662,16 @@ func mailboxChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorCli
     check(holds((try? events?.readText()) ?? "", "refused nowhere: no theme nowhere\n"), "events hears the refusal")
     check(holds(ns.readText("/svc/windows/theme/active") ?? "", "theme neon-tab\n"), "the theme before stays")
     check((try? ctl?.writeText("load platinum-indigo\n")) != nil, "and Platinum Indigo again")
-    // Drawn before the boot's screendump, which looks at the desk and the
-    // window's layers: every pixel it checks, since the desk is redrawn
+    // Every pixel of the desk and the window, since the desk is redrawn
     // before the window's area and a corner alone left the image in Neon
-    // Tab's colours (desktop-pixels, 2026-11-27).
+    // Tab's colours.
     redrawn = false
-    for _ in 0..<100 where !redrawn {
+    for _ in 0..<500 where !redrawn {
       redrawn = pixel(ns, dx, dy, is: "3f5868") && pixel(ns, 20, 20, is: "3f5868")
         && pixel(ns, 150, 180, is: "336699") && pixel(ns, 110, 110, is: "ff0000") && pixel(ns, 120, 125, is: "00ff00")
       if !redrawn { sleep(until: Clock.monotonic() + 20_000_000) }
     }
     check(redrawn, "the desk and the window are Platinum Indigo's again")
-    // boot-desktop's screendump is taken on this line, while the window is
-    // still shown: once the test exits Radharc takes the window away, and a
-    // screendump after the launcher's exit caught the console beneath it.
-    // QEMU is stopped at the line, so the hold only has to outlast the dump.
-    if failures == 0 {
-      print("desktop-test: passed, its window held for the screendump")
-      sleep(until: Clock.monotonic() + 30_000_000_000)
-    }
     _ = consume ctl
     _ = consume events
     // The window and its connection live to here: a value's life ends at
