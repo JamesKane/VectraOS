@@ -349,7 +349,8 @@ struct NoticesClients: LaunchIPC.ClientsHandler {
     }
     said = text
     let wakeups = session.wakeups
-    model.lock.withLock { model.status = text + "wakeups \(wakeups)\n" }
+    let wake = session.hasDeadline ? "pending" : "none"
+    model.lock.withLock { model.status = text + "wakeups \(wakeups)\nwake \(wake)\n" }
   }
 
   /// After a frame: the slips' panel sized to them.

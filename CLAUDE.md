@@ -44,7 +44,7 @@ anything that a decision covers.
   (`cmake/Edk2.cmake`; `-DCROI_EDK2_DIR=` overrides). Tier 1's toolchain
   builds on a Mac too (`tools/toolchain/README.md`, "On macOS"; no Homebrew
   libraries linked). CMake runs `vx`
-  for its build steps (elf2efi, mkbootfs, check-pixels)
+  for its build steps (elf2efi, mkbootfs)
   and builds it with SwiftPM first, so nothing outside the Swift toolchain,
   CMake, Ninja, QEMU and bash is needed. There is no Python.
 - SwiftPM's one dependency is swift-syntax (the IPC macro and idlc,
@@ -217,6 +217,11 @@ to code in this tree. The rest come back with the code they concern.
   faulted in `getSharedUTF8Start` (FAR `0x0300000000000018`). Build
   short Strings in loops; the arm64 kernel's fault report now has the
   frame records' return addresses, to symbolize such a fault.
+- **Swift's `Mutex` spins with `wfe` on arm64.** Its contended path runs
+  `wfe` in user mode, so EL0 must run it: the kernel sets SCTLR_EL1.nTWE
+  (and the event stream) per CPU. Left trapping, a program crashes
+  only when its lock is contended (rio, ESR EC 1, "general"), which depends
+  on timing, so one host passes and another doesn't.
 - **Generic SIMD conversions don't inline across files.** Load and store
   whole vectors through spans, and convert lanes by hand.
 - **A CMake option meant for Swift must be guarded in a target that has

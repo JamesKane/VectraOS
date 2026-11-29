@@ -9,7 +9,8 @@
 //
 // Its tree's `status` says what it shows, for its boot test: `ready`,
 // `processes N`, `reads N`, `desktop idle` or `active`, a line a process
-// (`process PID NAME`), and `wakeups N`, its loop's. With INSPECTOR_TEST
+// (`process PID NAME`), `wakeups N` and `wake pending|none` (whether its loop's next wait ends at a deadline), and
+// `reader parked|reading N`, the thread that reads /proc and the reads it has made. With INSPECTOR_TEST
 // in its environment it logs `processes` and `desktop` as they change.
 
 import IPC
@@ -32,6 +33,9 @@ final class Inbox: Sendable {
   let lines = Mutex<([ProcLine], Int64)?>(nil)
   let idle = Mutex<Bool?>(nil)
   let status = Mutex("")
+  /// The reader's /proc reads made, and whether it waits for the desk to be busy again.
+  let performed = Atomic<Int>(0)
+  let parked = Atomic<Bool>(false)
 }
 
 /// Every process's status line under /proc.
@@ -55,7 +59,9 @@ func readProc(_ ns: Namespace) -> [ProcLine] {
     let inbox = Inbox()
     if let export = start.export(), let dispatcher = try? IPCDispatcher() {
       let tree = NodeTree(dispatcher: dispatcher)
-      tree.text("status", read: { inbox.status.withLock { $0 } })
+      tree.text("status", read: {
+        inbox.status.withLock { $0 } + "reader \(inbox.parked.load(ordering: .sequentiallyConsistent) ? "parked" : "reading") \(inbox.performed.load(ordering: .sequentiallyConsistent))\n"
+      })
       if (try? tree.serve(export)) != nil { _ = try? Thread.spawn { try? dispatcher.run() }.release() }
     }
     guard (try? ns.list("/proc")) != nil else { fail("no /proc (its manifest's `mount /proc proc`)") }
@@ -90,9 +96,13 @@ func readProc(_ ns: Namespace) -> [ProcLine] {
       var seen = (try? Counter.read(bell)) ?? 0
       while true {
         if idle.load(ordering: .sequentiallyConsistent) {
+          inbox.parked.store(true, ordering: .sequentiallyConsistent)
           try? Counter.wait(bell, until: seen + 1)
+          inbox.parked.store(false, ordering: .sequentiallyConsistent)
         } else {
-          inbox.lines.withLock { $0 = (readProc(ns), Clock.monotonic()) }
+          let lines = readProc(ns)
+          inbox.performed.wrappingAdd(1, ordering: .sequentiallyConsistent)
+          inbox.lines.withLock { $0 = (lines, Clock.monotonic()) }
           wake()
           try? Counter.wait(bell, until: seen + 1, deadline: Clock.monotonic() + 1_000_000_000)
         }
@@ -115,7 +125,8 @@ func readProc(_ ns: Namespace) -> [ProcLine] {
       lines.append("reads \(reads)")
       for p in app.processes { lines.append("process \(p.pid) \(p.name)") }
       let wakeups = session.wakeups
-      inbox.status.withLock { $0 = lines.joined(separator: "\n") + "\nwakeups \(wakeups)\n" }
+      let wake = session.hasDeadline ? "pending" : "none"
+      inbox.status.withLock { $0 = lines.joined(separator: "\n") + "\nwakeups \(wakeups)\nwake \(wake)\n" }
     }
     session.beforeFrame = { _ in
       if let i = inbox.idle.withLock({ i in defer { i = nil }; return i }) {

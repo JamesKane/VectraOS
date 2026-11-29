@@ -51,14 +51,6 @@ import Testing
   #expect(throws: FormatError("expected ET_DYN (link with -static -pie)")) { try elfToEfi(exec) }
 }
 
-@Test func ppmPixels() throws {
-  let header = Array("P6\n# QEMU\n2 1\n255\n".utf8)
-  let ppm = try PPM(header + [10, 20, 30, 40, 50, 60])
-  #expect(ppm.width == 2 && ppm.height == 1)
-  #expect(ppm.pixel(1, 0).map { [$0.r, $0.g, $0.b] } == [40, 50, 60])
-  #expect(ppm.pixel(2, 0) == nil)
-  #expect(throws: FormatError.self) { try PPM(Array("P5\n1 1\n255\n".utf8) + [0]) }
-}
 
 /// A little-endian ELF64 with one PT_LOAD (file offset 0x1000 at
 /// `vaddr`) and a .symtab of `symbols` (name, value, size, type).

@@ -1,7 +1,7 @@
 page vkmark 8
 summary the Vulkan benchmark vkmark, ported: its scenes' frames a second over our Vulkan layer, in a window of Radharc's or headless
-names vkmark vkmark-offscreen vkmark-window
-src ports/vkmark/README.md ports/vkmark/fetch.sh ports/vkmark/apply-patches.sh ports/vkmark/patches ports/vkmark/vkmark.manifest ports/vkmark/vkmark-offscreen.manifest ports/vkmark/vkmark-window.manifest cmake/Vkmark.cmake
+names vkmark vkmark-offscreen vkmark-window vkmark-second
+src ports/vkmark/README.md ports/vkmark/fetch.sh ports/vkmark/apply-patches.sh ports/vkmark/patches ports/vkmark/vkmark.manifest ports/vkmark/vkmark-offscreen.manifest ports/vkmark/vkmark-window.manifest ports/vkmark/vkmark-second.manifest cmake/Vkmark.cmake
 keys vulkan benchmark score frames fps vkmark port gpu mali swapchain headless surface window radharc tier 1
 
 # SYNOPSIS
@@ -47,7 +47,7 @@ With `VKMARK_DUMP_DIR`, the frame is also written there in full as a PPM.
 With `VKMARK_GPU_TIME=K:E`, K frames of each scene, every E-th, are each timed alone with two timestamp queries, the queue idle before and after it, and a `vkg` line gives their median, least and most in microseconds and the time of an empty pair; the waits slow the scene a little.
 
 On the Orange Pi 6 Plus it is an app of the desktop image, started by the launcher (`echo start vkmark >/svc/launcher/ctl`) once Radharc is up.
-Two images run it on the board until it ends, then reboot, both built on request: `esp-board-vkmark`, the board image's drivers with no desktop, runs it headless at 800 by 600 (`vkmark-offscreen.manifest`); `esp-board-vkmark-window` adds Radharc on the display and runs it in a window of 800 by 600 (`vkmark-window.manifest`).
+Three images run it on the board until it ends, then reboot, built on request: `esp-board-vkmark`, the board image's drivers with no desktop, runs it headless at 800 by 600 (`vkmark-offscreen.manifest`); `esp-board-vkmark-window` adds Radharc on the display and runs it in a window of 800 by 600 (`vkmark-window.manifest`); `esp-board-vkmark-two` runs a second vkmark beside it, paced by the display (`-p fifo`, `vkmark-second.manifest`), so each scene is two GPU applications at once and the score is the first's, at the rate the other leaves it.
 docs/boards/orangepi-6-plus/vk.md has what they measured.
 
 # FILES

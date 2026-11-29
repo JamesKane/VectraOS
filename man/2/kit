@@ -68,6 +68,7 @@ struct Binding<Value> {
                  height: Int32, hours24: Bool)
   var waker: @Sendable () -> Void { get }
   var wakeups: UInt64 { get }
+  var hasDeadline: Bool { get }
   static func installedFonts() -> [Font]
 }
 ```

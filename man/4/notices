@@ -72,7 +72,7 @@ attr /data/Settings/Drawer Drawer:Clips 10
   Write only: `drawer` opens the drawer, or closes it; `dismiss <id>` dismisses a slip; `paste <n>` puts clip `n` on the clipboard again; `forget <n>` removes clip `n`; `clear` removes every clip.
   A verb that names nothing there fails with `invalid`.
 : `/svc/notices/status`
-  Read only, a line each: `ready`; `slips <n>`; `slip <id> <app> <lamp> <title>` for each slip shown, newest first; `waiting <n>`; `history <n>`; `clips <n>`; `clip <n> <source> <types>` for each clip, oldest first; `drawer open` or `closed`; `clipboard open` or `none`, whether it reads Radharc's; and `wakeups <n>`, how many times its loop has woken.
+  Read only, a line each: `ready`; `slips <n>`; `slip <id> <app> <lamp> <title>` for each slip shown, newest first; `waiting <n>`; `history <n>`; `clips <n>`; `clip <n> <source> <types>` for each clip, oldest first; `drawer open` or `closed`; `clipboard open` or `none`, whether it reads Radharc's; `wakeups <n>`, how many times its loop has woken; and `wake pending` or `wake none`, whether its loop's next wait ends at a deadline (none: it sleeps until an event).
 : `/data/Clips`
   The clips, a file each.
 

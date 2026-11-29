@@ -278,6 +278,9 @@ public enum GPUFrame: Sendable {
   /// The loop's waits that blocked (the SDK's `wakeups`).
   public var wakeups: UInt64 { loop.wakeups }
 
+  /// Whether the loop's next wait ends at a deadline (the SDK's `hasDeadline`).
+  public var hasDeadline: Bool { loop.hasDeadline }
+
   /// What wakes the loop from any thread.
   public var waker: @Sendable () -> Void {
     let remote = loop.remote
