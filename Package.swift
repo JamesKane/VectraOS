@@ -572,7 +572,7 @@ let text: [Target] = [
   .target(name: "UIGPU", dependencies: ["UIGPULowering", "UICore", "Loinnir", "GlyphAtlas", "Light"], path: "ui/gpu",
           exclude: ["lowering", "tests", "shaders"], sources: ["lib", "generated"], swiftSettings: tier0),
   .testTarget(name: "UIGPUTests", dependencies: ["UIGPULowering", "UICore", "GlyphAtlas", "OpenType", "TextLayout"],
-              path: "ui/gpu/tests"),
+              path: "ui/gpu/tests", exclude: ["native"]),
   // Kit (ui/kit, todhchai's, D107): views written with result builders
   // over UICore, bindings and async actions; full Swift, tier 1 on the
   // device. Its platform (ui/kit/platform) is the device's, over the SDK.
