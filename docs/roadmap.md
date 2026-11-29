@@ -355,13 +355,26 @@ block it. Each item is tested in QEMU first (D76), then on the board.
    `taisce` partition there, and writes the loader, kernel, bootfs and
    cmdline into the ESP's `\EFI\vectra` and `\croi`. The board's
    firmware boots a stick, chosen from its UEFI boot menu (the owner,
-   2026-11-28).
+   2026-11-28). **Done in QEMU (D192, 2026-11-29):** `bin/install`
+   (install(8)) lists the disks, plans in free space (a pure plan,
+   host-tested: it refuses no free space, a gap under Taisce's 64 MiB, a
+   `taisce` already there unless `--taisce keep`, an ESP that isn't
+   FAT32 or is too small), makes a new ESP and `taisce` or uses an
+   ESP that is there, copies and reads back the files, and asks on the
+   console what the command line and the stick's `\croi\install` leave
+   open. `esp-board-install` is the Orange Pi's stick, carrying the
+   board's desktop (260 MB); `tools/install-stick.sh` makes its disk image.
 4. **A boot entry.** The kernel calls no firmware after
    ExitBootServices (the kernel rules), so the loader adds the entry.
    When a request file is on its ESP, it writes its own `Boot####` and
    puts it in BootOrder, before ExitBootServices, then removes the
    request. The installer writes the request. Other systems' entries
-   are kept.
+   are kept. **Done (D187, amended by D192):** the installed loader has
+   never been started by firmware, so the installer's request is on the
+   *stick's* ESP, naming the installed ESP by its GUID (`target=`) and
+   asking for BootNext and a reset (`next`): the stick's second boot makes
+   the entry, `place=last` where another system stays first, and starts the
+   installed system.
 5. **USB mass storage:** bulk-only transport and SCSI under xhci(3),
    into the block class (from V6f's item 9; V6c's item 1 needs it
    too). It reads the stick after boot, for logs and payloads larger
@@ -378,7 +391,21 @@ block it. Each item is tested in QEMU first (D76), then on the board.
    stick onto an emulated NVMe disk that already has another system's
    partitions and free space, then boots the disk alone. On the board,
    one install goes into free space on the 990 PRO, beside FreeBSD,
-   which stays the board's home for board runs.
+   which stays the board's home for board runs. **QEMU done (D192,
+   2026-11-29, 64 s, arm64):** the stick lists the firmware's entries and
+   installs into a new ESP and `taisce` on an NVMe disk holding another
+   system's ESP (with files), a partition of known bytes and free space;
+   the same install into the other system's ESP beside its files with a
+   `taisce` kept and the table unwritten; the stick again (entry last,
+   BootNext, reset) starts the installed system with fs on the new
+   partition; the entry is reused and moved first; the disk alone starts
+   it, its volume keeping a file. The other system's bytes, files, table
+   entries and the firmware's own entries are checked unchanged. **The
+   board: prepared, not run** (the owner approves the disk write): the
+   plan, with the board's disks and entries as read from FreeBSD, is in
+   its notebook ("The installer stick"); the 990 PRO's free space is
+   530 GiB, and its `taisce` p7 (the dev volume) is in the way of making
+   one, so the plan keeps it.
 
 **Applications on the GPU**
 

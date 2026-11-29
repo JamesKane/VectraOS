@@ -42,11 +42,12 @@ ufs=516e7cb6-6ecf-11d6-8ff8-00022d09712b
 fail() { echo "boot-install: $*" >&2; exit 1; }
 
 # The other system's disk: an ESP with files, a partition of known bytes, and
-# free space after them (and room for ours). $1 is the image, $2 the ESP's name.
+# free space after them (and room for ours). $1 is the image, $2 the ESP's name, $3 its size, and
+# $4, if there, makes a taisce partition of 64 MiB after the other one (a volume of ours that is kept).
 make_other() {
   local img=$1 esp=$2 size=$3 tmp=$work/make.$$
   mkdir -p "$tmp"
-  "$vx" disk "$img" 512M "$esp:$size:efi" "other:128M:$ufs"
+  "$vx" disk "$img" 512M "$esp:$size:efi" "other:128M:$ufs" ${4:+taisce:64M}
   for d in EFI EFI/BOOT EFI/FreeBSD EFI/ubuntu croi; do "$vx" fat "$img@$esp" mkdir "$d"; done
   "$vx" fat "$img@$esp" put-pattern 1 150000 EFI/BOOT/BOOTAA64.EFI
   "$vx" fat "$img@$esp" put-pattern 2 70000 EFI/FreeBSD/loader.efi
@@ -61,15 +62,11 @@ make_other() {
   rm -rf "$tmp"
 }
 
-# The stick: a GPT disk with one ESP, the installer's image as \croi and the
-# loader as the removable-media fallback (what the Orange Pi's menu boots).
+# The stick (tools/install-stick.sh): a GPT disk with one ESP, the installer's image as \croi and
+# the loader as the removable-media fallback, as the Orange Pi's menu boots one; $2 is what the
+# installer is asked, as a stick made for a disk has it.
 make_stick() {
-  local img=$1
-  "$vx" disk "$img" 256M 'esp:*:efi'
-  for d in EFI EFI/BOOT croi; do "$vx" fat "$img@esp" mkdir "$d"; done
-  for f in EFI/BOOT/BOOTAA64.EFI croi/kernel.elf croi/bootfs.img croi/cmdline; do
-    "$vx" fat "$img@esp" put "$stick_esp/$f" "$f"
-  done
+  "$(dirname "$0")/../../tools/install-stick.sh" "$vx" "$stick_esp" "$1" 256M '*' "$2"
 }
 
 # The text of the GUID whose 16 bytes (as hex) a table stores.
@@ -138,21 +135,21 @@ check_installed() { # IMG ESP-NAME WHAT
 nvme=$work/nvme.img
 make_other "$nvme" esp 64M
 stickA=$work/stick-a.img
-make_stick "$stickA"
+printf -- '--disk /dev/sdN0 --esp new --place last --yes\n' > "$work/answers-a.txt"
+make_stick "$stickA" "$work/answers-a.txt"
 printf 'list\n' > "$work/list.txt"
 "$vx" fat "$stickA@esp" put "$work/list.txt" croi/bootentry
-# What the installer is asked, on the stick, as a stick made for a disk has it.
-printf -- '--disk /dev/sdN0 --esp new --place last --yes\n' > "$work/answers-a.txt"
-"$vx" fat "$stickA@esp" put "$work/answers-a.txt" croi/install
 for n in 1 2; do entry_hex "$nvme" $n 0 128 > "$work/before.entry$n"; done
 
 nvmeD=$work/nvme-d.img
-make_other "$nvmeD" esp 128M
+make_other "$nvmeD" esp 128M taisce
+# The table's sectors (the protective MBR, the header, the entries) and the taisce partition, as they are.
+dd if="$nvmeD" bs=512 count=34 status=none > "$work/table-d.before"
+dd if="$nvmeD" bs=1048576 skip=257 count=64 status=none > "$work/taisce-d.before"
 stickD=$work/stick-d.img
-make_stick "$stickD"
-printf -- '--disk /dev/sdN0 --esp esp --place first --yes\n' > "$work/answers-d.txt"
-"$vx" fat "$stickD@esp" put "$work/answers-d.txt" croi/install
-for n in 1 2; do entry_hex "$nvmeD" $n 0 128 > "$work/before-d.entry$n"; done
+printf -- '--disk /dev/sdN0 --esp esp --taisce keep --place first --yes\n' > "$work/answers-d.txt"
+make_stick "$stickD" "$work/answers-d.txt"
+for n in 1 2 3; do entry_hex "$nvmeD" $n 0 128 > "$work/before-d.entry$n"; done
 
 # --- A and D: the installs ----------------------------------------------------
 
@@ -189,16 +186,22 @@ echo "boot-install: A: installed on a new ESP ($espguid) and taisce, the other s
 
 # D: into the other system's ESP, beside its files.
 need d "install: plan: use the ESP 'esp'"
+need d "install: plan: keep the partition 'taisce'"
 need d "install: ESP 'esp': FAT32"
+need d "install: kept /dev/sdN0/taisce"
 check_other "$nvmeD" esp "D" 128 before-d
 check_installed "$nvmeD" esp "D"
+# Nothing to make: the table is not written at all, and the Taisce volume is as it was.
 [[ $(entry_name "$nvmeD" 3) == taisce && $(guid_text "$(entry_hex "$nvmeD" 3 0 16)") == "$taisce_type" ]] \
   || fail "D: the table's third entry isn't taisce"
+[[ $(entry_hex "$nvmeD" 3 0 128) == "$(<"$work/before-d.entry3")" ]] || fail "D: the taisce entry changed"
 [[ -z $(entry_name "$nvmeD" 4) ]] || fail "D: a fourth partition was made: $(entry_name "$nvmeD" 4)"
+dd if="$nvmeD" bs=512 count=34 status=none | cmp -s - "$work/table-d.before" || fail "D: the table was written, though there was nothing to make"
+dd if="$nvmeD" bs=1048576 skip=257 count=64 status=none | cmp -s - "$work/taisce-d.before" || fail "D: the kept Taisce volume's bytes changed"
 espD=$(guid_text "$(entry_hex "$nvmeD" 1 16 16)")
 [[ $("$vx" fat "$stickD@esp" cat croi/bootentry) == "$(printf 'place=first\ntarget=%s:\\EFI\\vectra\\BOOTAA64.EFI\nnext\n' "$espD")" ]] \
   || fail "D: the request doesn't say place=first and the ESP it used ($espD)"
-echo "boot-install: D: installed into the other system's ESP beside its files, none of them changed"
+echo "boot-install: D: installed into the other system's ESP beside its files, none of them changed, the kept taisce and the table untouched"
 
 # --- B: the stick again: the entry is made, and the installed system comes up -----
 

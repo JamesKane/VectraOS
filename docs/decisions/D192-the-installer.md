@@ -43,10 +43,20 @@ the two), an ESP that isn't an ESP, isn't FAT32 or is too small, and a table
 it won't edit. A disk it was not told to use is never touched.
 
 Its interface is a command line (`--disk`, `--esp new|NAME|#N`,
-`--esp-size`, `--taisce`, `--place first|last`, `--stick`, `--yes`). What
-the line leaves open is asked on the console (`/dev/cons`), after the disks,
-their partitions and free space are listed; `--yes` asks nothing and makes a
-missing answer an error, which is how boot-install runs it. The program is
+`--esp-size`, `--taisce SIZE|rest|keep`, `--place first|last`, `--stick`,
+`--yes`), and the same words in `\croi\install` on the stick, which the
+line overrides. What both leave open is asked on the console
+(`/dev/cons`), after the disks, their partitions and free space are listed;
+`--yes` asks nothing and makes a missing answer an error, which is how
+boot-install runs it, its answers on its stick. A stick without answers asks
+for everything and never writes a disk without a typed `yes`.
+
+`--taisce keep` uses the `taisce` partition that is there. A second
+partition of that name is never found (fs takes the first, sd(3) numbers the
+other), so the plan refuses it; `keep` is the way to install beside a
+system's Taisce volume, the Orange Pi's dev volume (p7 of the Samsung) being
+the case: nothing is made or written for Taisce, and a table is written only if
+a new ESP needs it. The program is
 tier 0 because the stick has no tier 1 on a Mac's build, and a program that
 reads a disk, formats one and copies files needs none of rc.
 
@@ -92,10 +102,10 @@ installer says so and fails, unless `--stick none` says there is none.
 BootNext is one boot, consumed by the stick's boot; the firmware returns to
 BootOrder when the installer ends. There is no way to start the stick again
 from the stick without an entry for it, and an entry for the stick would
-stay in a menu after the stick is gone. The second boot is the person's (or,
-on the Orange Pi, FreeBSD's `efibootmgr -n`, which is how the first one is
-made, since the firmware's menu is at the console): one more choice of the
-stick at the firmware's menu.
+stay in a menu after the stick is gone. The second boot is the person's, as
+the first is: one more choice of the stick at the firmware's menu, or, on the
+Orange Pi, FreeBSD's `efibootmgr -n -b <the firmware's own entry for the
+stick>` and a reboot, which sets BootNext and changes nothing else.
 
 ### Rejected
 

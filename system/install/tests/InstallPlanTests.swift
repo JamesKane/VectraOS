@@ -139,6 +139,37 @@ struct PlanTests {
     #expect(has(refusal(t), "'taisce' already"))
   }
 
+  @Test func aTaisceKept() throws {
+    // The board's: an ESP of another system's, a Taisce partition of the dev volume's, and free space after them.
+    var t = try disk(2048, [("EFI System", 64, GPT.efiType), ("taisce", 256, GPT.taisceType)])
+    let taisce0 = t.used[1]
+    let p = try plan(t, ["--esp", "new", "--taisce", "keep"])
+    #expect(p.keepTaisce == taisce0)
+    #expect(p.changesTable)
+    let (esp, taisce) = try p.apply(&t, guid: guids())
+    #expect(taisce == taisce0)
+    #expect(esp.name == "vectraos-esp")
+    // The partition that was there is as it was, and the only one made is the ESP.
+    #expect(t.used.count == 3 && t.used[1] == taisce0)
+    #expect(has(p.lines(sectorSize: 512)[1], "keep the partition 'taisce' (part 2, 256M)"))
+    // Beside an ESP that is there, the table needs no change at all, and so no free space.
+    let full = try disk(256, [("EFI System", 128, GPT.efiType), ("taisce", 126, GPT.taisceType)])
+    #expect(full.free().isEmpty)
+    let q = try plan(full, ["--taisce", "keep"])
+    #expect(!q.changesTable)
+    var same = full
+    let (_, kept) = try q.apply(&same, guid: guids())
+    #expect(same == full && kept == full.used[1])
+    // A new ESP does need it.
+    #expect(has(refusal(full, ["--taisce", "keep", "--esp", "new"]), "no free space"))
+    // Kept only if there, and Taisce's.
+    #expect(has(refusal(try other(), ["--taisce", "keep"]), "no 'taisce' partition of Taisce's type to keep"))
+    let wrong = try disk(1024, [("EFI System", 64, GPT.efiType), ("taisce", 64, basic)])
+    #expect(has(refusal(wrong, ["--taisce", "keep"]), "of Taisce's type to keep"))
+    // Without keep it is in the way, and says how to keep it.
+    #expect(has(refusal(t), "--taisce keep uses it"))
+  }
+
   @Test func espChoices() throws {
     let t = try disk(2048, [("EFI System", 64, GPT.efiType), ("data", 64, basic), ("EFI Two", 16, GPT.efiType)])
     // Two ESPs: one must be named.
@@ -187,6 +218,10 @@ struct OptionTests {
     #expect(o.place == "last" && o.stick == "/dev/sdU0" && o.yes)
     #expect(try Options.parse(["--esp", "EFI System"]).esp == .existing("EFI System"))
     #expect(try Options.parse(["--taisce", "rest"]).taisce == nil)
+    #expect(try Options.parse(["--taisce", "keep"]).keepTaisce)
+    // The last word on Taisce is the one.
+    #expect(try Options.parse(["--taisce", "keep", "--taisce", "1G"]).keepTaisce == false)
+    #expect(try Options.parse(["--taisce", "1G", "--taisce", "keep"]).taisce == nil)
     #expect(try Options.parse([]) == Options())
   }
 

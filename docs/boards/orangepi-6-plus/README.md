@@ -1040,3 +1040,83 @@ layout above where they differ.
     has `storageTexelBufferAtomic`, and vulkan-test's texel-buffer case
     stays skipped. This is atomics on the board generally, not texel
     buffers'; what the GPU needs beyond the instruction is the dirty room's.
+
+### The installer stick (V6g items 3 and 6, D192), 2026-11-29
+
+`build/arm64/esp-board-install` is the stick's files (`ninja -C build/arm64
+esp-board-install`): the loader as `\EFI\BOOT\BOOTAA64.EFI`, and in `\croi`
+the kernel and a bootfs of the board's drivers, console and keyboard with
+`bin/install`, which carries the board's desktop (`esp-board-desktop`'s
+bootfs and command line), the kernel and the loader in `lib/install`
+(about 260 MB in all). `tools/install-stick.sh` makes a disk image of it, a
+GPT with one FAT32 ESP and, as `\croi\install`, the answers the owner gives
+it. No stick has been run on the board's disks yet (the owner approves that);
+install(8) says what it does, and the QEMU run is boot-install.
+
+The board read-only from FreeBSD, 2026-11-29 (`gpart show`, `efibootmgr -v`,
+`camcontrol devlist`, `usbconfig`; nothing written):
+
+- **nda0**, the Crucial P3 (466 GiB): p1 an ESP of 1.0 GiB (GPT id
+  `bbec220e-a11b-4b8d-82b0-6aadb2cfbe9f`: FreeBSD's `\EFI\freebsd`, Ubuntu's
+  shim, `\EFI\planar`, and our `\EFI\vectra` and `\croi` that board runs
+  copy to), p2 98 GiB `linux-data`, p3 swap, p4 `rootfs` (FreeBSD's UFS,
+  335 GiB), p5 `vectra` (an MBR slice of 56 MiB). It has no free space.
+- **nda1**, the Samsung 990 PRO (932 GiB): p1 `abyssefi` 512 MiB, p2
+  `abyssroot` 255 GiB, p3 `kyuawork` 64 GiB, p4 `abyssbench` 16 GiB, p5
+  `vectraesp` 1 GiB (an ESP), p6 `vectrastore` 1 GiB, p7 `taisce` 64 GiB
+  (Taisce's type: the dev volume fs finds), and **530 GiB free** after it
+  (sectors 842008576 to 1953525127). VectraOS names the Crucial
+  `/dev/sdN0` and the Samsung `/dev/sdN1` (fs-nvme.manifest's order); the
+  installer lists both with their partitions, which tells them apart.
+- **da0**, the Kingston DataTraveler SE9 (15 GiB, ident
+  `000AEB5DB7AAECC087B00062`): a FreeBSD memstick's table, an ESP of 40 MiB,
+  `freebsd-boot` and a 3 GiB UFS. The owner left it to be wiped.
+- **The firmware's entries**: BootOrder `0005 0004 0000 0002 0003 0001
+  0006`: FreeBSD (nda0p1), Ubuntu, UiApp, UEFI Shell, the Crucial, the
+  Samsung and, last, **Boot0006, the Kingston** (`VenHw(...)/USB(0x0,0x0)`:
+  the firmware's own entry for the stick, which starts the removable path
+  `\EFI\BOOT\BOOTAA64.EFI` of whatever is in it). Not in the order:
+  `0007` AbyssBSD (Samsung), `0008` and `0009` Vectra M7, `000A` VectraOS
+  (nda0p1, which board runs set as BootNext) and `0050` Planar.
+
+**The plan for the owner** (nothing of it has been done; it writes the
+Samsung's table and an ESP, and later a firmware entry):
+
+1. **Which disk and which space**: the Samsung, `/dev/sdN1` in the stick,
+   its 530 GiB of free space. The installer makes a new ESP there, `vectraos-esp`,
+   as large as the files need (257 MiB), and no other partition of
+   the Samsung or the Crucial is changed or read.
+2. **A new ESP, not one of the existing ones**: `abyssefi` and `vectraesp`
+   are AbyssBSD's and the dev loader's, and the Crucial's ESP is FreeBSD's
+   and holds what board runs copy to; a new one keeps the installed system
+   apart from all of them, and costs 257 MiB of the 530 GiB.
+3. **Taisce**: `p7 taisce` is in the way: a second partition named `taisce`
+   would never be found by fs (it takes the first), and the installer
+   refuses it. Either `--taisce keep`, which makes no Taisce partition and
+   lets the installed system mount the board's dev volume as the board
+   images do (this plan; the installer then writes the Samsung's table once,
+   for the ESP, and not the Taisce volume), or `disk` in a board image
+   deletes p7 first, and the installer makes `taisce` of the rest.
+4. **`place=last`**: the entry goes after `0006` in BootOrder, so FreeBSD
+   stays first and every reset returns to it.
+5. **Booting the stick without the menu**: Boot0006 is there already, so
+   FreeBSD sets it as the next boot and reboots: `efibootmgr -n -b 0006`,
+   then `shutdown -r now`. No `efibootmgr -c` is needed, and BootOrder is
+   not touched. The stick's own entries are only BootNext's one use.
+6. **The stick**: its console is the display (the Keychron keyboard on
+   USB) and COM2. It lists the disks, asks which (only the Samsung has free
+   space), and asks for `yes`; answers on the stick, `--esp new --taisce
+   keep --place last`, spare the questions that matter, and `--yes` would
+   spare those too. It writes the table, the ESP and the files, reads them
+   back, writes `\croi\bootentry` to the stick, and ends, rebooting into
+   FreeBSD (`userboot.shutdown=reboot`).
+7. **The second boot of the stick**, again `efibootmgr -n -b 0006` and a
+   reboot: its loader makes `Boot000B VectraOS` (last), sets BootNext to it
+   and resets the machine through the firmware, and the installed desktop
+   starts. The firmware's cold reset has not been tried on this board; if it
+   hangs or goes to the menu, a power cycle and `efibootmgr -n -b 000B` from
+   FreeBSD do the same. The stick can go after this.
+8. **Afterwards**: `reboot` in VectraOS returns to FreeBSD (first in
+   BootOrder); `efibootmgr -n -b 000B` and a reboot start the installed
+   system again. To take it away: delete `vectraos-esp` with disk(1) or
+   gpart, and `efibootmgr -B -b 000B`.

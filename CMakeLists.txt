@@ -540,7 +540,7 @@ if(CROI_ARCH STREQUAL arm64)
     BOOTFS bootfs-install-payload)
   croi_esp(install-test "userboot.next=bin/launcher${_shutdown} croi.debug_syscalls=on launcher.until=install"
     BOOTFS bootfs-install-test ALL)
-  croi_esp(board-install "userboot.next=bin/launcher croi.debug_syscalls=on croi.halt_on_panic=false launcher.until=install"
+  croi_esp(board-install "userboot.next=bin/launcher userboot.shutdown=reboot croi.halt_on_panic=false launcher.until=install"
     BOOTFS bootfs-board-install)
   add_test(NAME boot-install
     COMMAND ${CMAKE_SOURCE_DIR}/boot/tests/boot-install.sh ${CROI_QEMU} ${VX} ${CROI_ARCH} ${CMAKE_BINARY_DIR}/esp-install-test

@@ -36,6 +36,8 @@ public struct Options: Equatable {
   public var espSize: UInt64?
   /// The `taisce` partition's size in bytes; nil for the rest of the disk's free space.
   public var taisce: UInt64?
+  /// Use the `taisce` partition that is there, and make none.
+  public var keepTaisce = false
   /// Where the boot entry goes: `first` or `last` (D187).
   public var place: String?
   /// The stick's sd(3) directory, where the request goes; nil to find it.
@@ -52,7 +54,10 @@ public struct Options: Equatable {
     if o.disk == nil { o.disk = other.disk }
     if o.esp == nil { o.esp = other.esp }
     if o.espSize == nil { o.espSize = other.espSize }
-    if o.taisce == nil { o.taisce = other.taisce }
+    if o.taisce == nil, !o.keepTaisce {
+      o.taisce = other.taisce
+      o.keepTaisce = other.keepTaisce
+    }
     if o.place == nil { o.place = other.place }
     if o.stick == nil { o.stick = other.stick }
     o.yes = yes || other.yes
@@ -65,7 +70,7 @@ public struct Options: Equatable {
   }
 
   public static let usage = """
-    usage: install [--disk SD] [--esp new|NAME|#N] [--esp-size SIZE] [--taisce SIZE|rest]
+    usage: install [--disk SD] [--esp new|NAME|#N] [--esp-size SIZE] [--taisce SIZE|rest|keep]
                    [--place first|last] [--stick SD] [--yes]
     """
 
@@ -95,10 +100,12 @@ public struct Options: Equatable {
         o.espSize = n
       } else if NodeIPC.same(a, "--taisce") {
         let v = try value(a)
-        if NodeIPC.same(v, "rest") || NodeIPC.same(v, "*") {
-          o.taisce = nil
-        } else {
-          guard let n = GPT.bytes(v), n > 0 else { throw InstallFailure("'\(v)' is not a size, or `rest`") }
+        o.taisce = nil
+        o.keepTaisce = false
+        if NodeIPC.same(v, "keep") {
+          o.keepTaisce = true
+        } else if !NodeIPC.same(v, "rest"), !NodeIPC.same(v, "*") {
+          guard let n = GPT.bytes(v), n > 0 else { throw InstallFailure("'\(v)' is not a size, `rest` or `keep`") }
           o.taisce = n
         }
       } else if NodeIPC.same(a, "--place") {
@@ -128,6 +135,14 @@ public struct Plan: Equatable {
   public var esp: Esp
   /// The `taisce` partition's sectors, or nil for the largest free run left.
   public var taisceSectors: UInt64?
+  /// The `taisce` partition that is there, kept: none is made.
+  public var keepTaisce: GPT.Entry?
+
+  /// Whether the plan changes the disk's table at all.
+  public var changesTable: Bool {
+    if case .made = esp { return true }
+    return keepTaisce == nil
+  }
 
   public static let taisceName = "taisce"
   /// The least a Taisce volume gets: below it fs's own structures don't fit usefully.
@@ -149,16 +164,27 @@ public struct Plan: Equatable {
   public static func make(table: GPT.Table, disk: String, options: Options, payload: UInt64) throws(InstallFailure) -> Plan {
     do throws(GPT.Failure) { try table.checkEditable() } catch { throw InstallFailure("\(disk): \(error.description)") }
     let size = UInt64(table.sectorSize)
-    for e in table.used where NodeIPC.same(e.name, taisceName) {
-      throw InstallFailure("\(disk) has a partition named '\(taisceName)' already (part \(e.index + 1)): "
-        + "fs would find one of the two; delete it with disk(1) or install on another disk")
+    // A `taisce` partition that is there is kept (`--taisce keep`), or is in the way: fs would find
+    // one of the two.
+    var keep: GPT.Entry? = nil
+    let there = table.used.first { NodeIPC.same($0.name, taisceName) }
+    if options.keepTaisce {
+      guard let there, there.type == GPT.taisceType else {
+        throw InstallFailure("\(disk) has no '\(taisceName)' partition of Taisce's type to keep")
+      }
+      keep = there
+    } else if let there {
+      throw InstallFailure("\(disk) has a partition named '\(taisceName)' already (part \(there.index + 1)): "
+        + "--taisce keep uses it; or delete it with disk(1), or install on another disk")
     }
-    if table.free().isEmpty {
+    // Without an answer: the disk's ESP if it has one, else a new one.
+    let choice = options.esp ?? (table.used.contains { $0.type == GPT.efiType } ? .existing(nil) : .made)
+    var makesEsp = true
+    if case .existing = choice { makesEsp = false }
+    if makesEsp || keep == nil, table.free().isEmpty {
       throw InstallFailure("\(disk) has no free space: the installer works in free space, and never moves or resizes a partition")
     }
     let esp: Esp
-    // Without an answer: the disk's ESP if it has one, else a new one.
-    let choice = options.esp ?? (table.used.contains { $0.type == GPT.efiType } ? .existing(nil) : .made)
     switch choice {
     case .existing(let spec):
       esp = .existing(try existing(table, disk, spec, payload: payload))
@@ -177,14 +203,14 @@ public struct Plan: Equatable {
       esp = .made(name: name, sectors: bytes / size)
     }
     var sectors: UInt64? = nil
-    if let want = options.taisce {
+    if keep == nil, let want = options.taisce {
       guard want % size == 0 else { throw InstallFailure("a size is a whole number of \(size)-byte sectors") }
       guard want >= minTaisce else {
         throw InstallFailure("a Taisce volume of \(GPT.sizeText(want)) is under the \(GPT.sizeText(minTaisce)) it needs")
       }
       sectors = want / size
     }
-    let plan = Plan(esp: esp, taisceSectors: sectors)
+    let plan = Plan(esp: esp, taisceSectors: sectors, keepTaisce: keep)
     // Try it on a copy: the space is there, in runs that hold both.
     var trial = table
     do throws(InstallFailure) {
@@ -234,6 +260,7 @@ public struct Plan: Equatable {
     } catch {
       throw InstallFailure(error.description)
     }
+    if let keepTaisce { return (espEntry, keepTaisce) }
     // The room that is left for Taisce.
     let size = UInt64(table.sectorSize)
     let largest = table.free().map { $0.sectors }.max() ?? 0
@@ -260,6 +287,10 @@ public struct Plan: Equatable {
       out.append("use the ESP '\(e.name)' (part \(e.index + 1), \(GPT.sizeText(e.sectors * size))): add \\EFI\\vectra and \\croi, keep its other files")
     case .made(let name, let sectors):
       out.append("make an ESP '\(name)' of \(GPT.sizeText(sectors * size)) in free space and format it FAT32")
+    }
+    if let keepTaisce {
+      out.append("keep the partition 'taisce' (part \(keepTaisce.index + 1), \(GPT.sizeText(keepTaisce.sectors * size))): fs mounts its volume as it is")
+      return out
     }
     out.append(taisceSectors.map { "make a partition 'taisce' of \(GPT.sizeText($0 * size)) in free space" }
       ?? "make a partition 'taisce' of the largest free space left")

@@ -422,8 +422,10 @@ enum Installer {
       return GPT.random(from: Array(random[at..<(at + 16)]))
     }
     do throws(DiskFailure) {
-      var dev = try DiskTool.open(target.path, in: ns)
-      try DiskTool.commit(&dev, table, target.path)
+      if plan.changesTable {
+        var dev = try DiskTool.open(target.path, in: ns)
+        try DiskTool.commit(&dev, table, target.path)
+      }
     } catch {
       // The table is written; sd(3) learns of a closed partition when it next serves it, so
       // a `reread` right after one is refused once more: it is asked again.
@@ -441,10 +443,13 @@ enum Installer {
     if case .made = plan.esp {
       say("made \(partitionPath(target.path, espEntry, ns)): EFI system partition, \(GPT.sizeText(espEntry.sectors * sectorBytes))")
     }
-    say("made \(taiscePath): taisce, \(GPT.sizeText(taisce.sectors * sectorBytes))")
-
-    // Taisce: its first and last MiB zeroed, so that no old volume's superblocks are mounted; fs formats it at its first boot.
-    try wipe(taiscePath, sectors: taisce.sectors, sectorSize: target.sectorSize, ns)
+    if plan.keepTaisce == nil {
+      say("made \(taiscePath): taisce, \(GPT.sizeText(taisce.sectors * sectorBytes))")
+      // Its first and last MiB zeroed, so that no old volume's superblocks are mounted; fs formats it at its first boot.
+      try wipe(taiscePath, sectors: taisce.sectors, sectorSize: target.sectorSize, ns)
+    } else {
+      say("kept \(taiscePath): taisce, \(GPT.sizeText(taisce.sectors * sectorBytes)), as it is")
+    }
 
     // The ESP: made and formatted, or the one that is there; then the files.
     var volume: Volume<NodeFatDevice>

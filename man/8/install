@@ -6,7 +6,8 @@ keys install installer stick usb esp efi system partition taisce free space boot
 # SYNOPSIS
 
 ```text
-install [--disk SD] [--esp new|NAME|#N] [--esp-size SIZE] [--taisce SIZE|rest]
+install [--disk SD] [--esp new|NAME|#N] [--esp-size SIZE]
+        [--taisce SIZE|rest|keep]
         [--place first|last] [--stick SD|none] [--yes]
 ```
 
@@ -30,10 +31,11 @@ The stick it booted from is the removable disk (`/dev/sdU`<n>, sd(3)) whose EFI 
   Without it, the disk's only ESP, or a new one if it has none, and a disk with two or more is refused until one is named.
 : `--esp-size` <size>
   A new ESP's size: a quarter more than the files and 64 MiB, in whole MiB, and at least 128 MiB, if not said.
-: `--taisce` <size> or `rest`
+: `--taisce` <size>, `rest` or `keep`
   The `taisce` partition's size, which `rest` (the default) makes the largest free run left once the ESP is made.
   Taisce needs 64 MiB at least.
   The partition has Taisce's type and the name fs(4)'s manifests look for; its first and last MiB are zeroed, and fs makes the volume when the installed system first boots.
+  A disk that has a partition named `taisce` already is refused, since fs takes the first of that name and the new one would never be used; `keep` says to use the one there: none is made, nothing of it is read or written, and the table is written only if a new ESP needs it.
 : `--place` `first` or `last`
   Where the boot entry goes in the firmware's order (below).
   `first` is the default: the installed system becomes the machine's.
@@ -111,7 +113,8 @@ intro(8), disk(1), sd(3), xhci(3), fs(4), fatfs(4), fat32(6), taisce(4), devmgr(
 `no disk <name>`, `no disk has free space: nothing is installed`, `no disk chosen`;
 `<sd> is the stick this booted from`, `<sd> has no GUID partition table, or its checksums are wrong: it won't be given one`;
 `<sd> has no free space`, `a Taisce volume of <size> is under the 64M it needs`, `no free space of <n> sectors`, `the largest free run left is <size> for a Taisce volume`;
-`<sd> has a partition named 'taisce' already`: fs would find one of the two;
+`<sd> has a partition named 'taisce' already`: fs would find one of the two, and `--taisce keep` uses it;
+`<sd> has no 'taisce' partition of Taisce's type to keep`;
 `<sd> has no EFI system partition: --esp new makes one`, `<sd> has <n> EFI system partitions: --esp NAME`, `'<name>' is not an EFI system partition`, `the ESP '<name>' is <size>, too small for <size> of files`, `holds no FAT32 volume`;
 `not confirmed: nothing was changed`;
 `table written, but <sd> can't read it while a partition is open`;
