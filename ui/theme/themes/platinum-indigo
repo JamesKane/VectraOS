@@ -95,8 +95,8 @@ part=menu.row fill=none stroke=none border=0 radius=0 shadow=none bevel=none
 	gradient=none padding=0,0,0,0
 part=menu.row.hot fill=selection ink=ink.on-select
 part=menu.key font=mono weight=400 size=11.5 padding=0,8,0,16
-part=menu.key.hot ink=ink.on-select
-part=menu.rule fill=bevel.light ink=0xa7a296 padding=1,1,1,1
+part=menu.key.hot fill=selection ink=ink.on-select
+part=menu.rule fill=bevel.light ink=control padding=1,1,1,1
 part=menu.item fill=none padding=3,10,3,10
 part=menu.item.hot fill=none ink=ink.on-select
 part=button fill=face stroke=outline border=1 radius=4 weight=600

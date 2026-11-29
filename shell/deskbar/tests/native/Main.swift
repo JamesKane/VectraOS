@@ -64,9 +64,11 @@ func line(_ ns: Namespace, _ word: String) -> [String]? {
     check(says(ns, "menu 0"), "its menu doesn't list a test")
     // Flush in the corner.
     check(within(10) { numbers(ns, "panel").count == 4 && numbers(ns, "screen").count == 2 }, "Deskbar says where its panel is")
-    let panel = numbers(ns, "panel"), screen = numbers(ns, "screen")
+    let screen = numbers(ns, "screen")
+    check(within(10) { numbers(ns, "panel").count == 4 && numbers(ns, "panel")[1] == 0 }, "the panel is at the screen's top")
+    let panel = numbers(ns, "panel")
     if panel.count == 4 && screen.count == 2 {
-      check(panel[1] == 0 && panel[0] + panel[2] == screen[0], "the panel is flush in the top right corner")
+      check(panel[0] + panel[2] == screen[0], "the panel is flush in the top right corner")
       // A click on its first row opens the menu: beside the panel, not over it.
       check(click(ns, panel[0] + 40, 12), "the pointer goes to the VectraOS row")
       check(within(10) { numbers(ns, "menu open").count == 4 }, "a click opens the menu")

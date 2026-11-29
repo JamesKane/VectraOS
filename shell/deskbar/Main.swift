@@ -302,6 +302,10 @@ final class CPUFile: @unchecked Sendable {
     }
     // Where the panel is, for its menu's room, and where the menu is.
     if let me = try? windows?.entries().first(where: { $0.app == "Deskbar" && $0.panel }) {
+      // Radharc keeps a window a tab's height down where it can be grabbed
+      // (`place`), which a panel has no tab to need: moved to the corner it asked for.
+      let corner = Deskbar.corner(screenWidth: screen.width, width: me.area.width)
+      if me.area.x != corner.x || me.area.y != corner.y { _ = try? windows?.move(id: me.id, x: corner.x, y: corner.y) }
       let a = me.area
       panelAt = (Int32(a.x), Int32(a.y), Int32(a.width), Int32(a.height))
       bar.place = (Float(a.x), Float(a.y), Float(a.width), Float(a.height), Float(screen.width), Float(screen.height))
