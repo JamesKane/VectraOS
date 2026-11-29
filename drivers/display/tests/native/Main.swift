@@ -69,6 +69,14 @@ func numbers(_ ns: Namespace, _ path: String, _ word: String) -> [Int] {
     check((numbers(ns, gpu, "images").dropFirst(2).first ?? 1) == 0, "with no request failed")
     sleep(until: Clock.monotonic() + 500_000_000)
     print(failures == 0 ? "display-test: all passed" : "display-test: \(failures) FAILED")
+    // boot-display's screendump is taken on this line, while the window is
+    // still shown: once the launcher exits Radharc takes the window away, and a
+    // screendump at the exit raced it (display-pixels, 2026-11-29). QEMU is
+    // stopped at the line, so the hold only has to outlast the dump.
+    if failures == 0 {
+      print("display-test: its window held for the screendump")
+      sleep(until: Clock.monotonic() + 30_000_000_000)
+    }
     _ = consume window
     Process.exit(code: failures == 0 ? 0 : 1)
   }
