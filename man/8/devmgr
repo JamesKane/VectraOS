@@ -25,6 +25,10 @@ It works in this order.
   A device with no match is `unbound`; one with two drivers tied at the deciding level is `ambiguous`, and neither runs.
 - For each bound PCI function it turns on decoding of the function's memory and I/O ranges.
   Bus mastering is left to the driver.
+- It gives the kernel, for each PCI function it finds, the write that turns off the function's bus mastering, with system_powerctl(2) `QUIESCE_SET`, each through a resource for the register's page that it makes from the MMIO resource it holds.
+  A kernel started with `croi.panic=warmboot` (crashlog(6)) replays them if it panics, before it starts the next kernel, because a panic has no user space to ask devmgr to quiesce.
+  It is the same write as `quiesce`'s last step (`/dev/reboot`), for the panic only; `reboot`, `warmboot` and the launcher's shutdown still stop the drivers first.
+  A function it can't register (the list holds 128) is counted as refused in `enumeration`.
 - It runs each bound device's driver as a service of its own, called `<driver>-<device>` (`edu-00:10.0`), with the manifest `export` and `restart on-failure`, so that a driver that fails is restarted.
   The device is named `pci-<bus>:<device>.<function>`, `acpi-` and its namespace path without the leading backslash, or `dt-` and its node's name (`dt-ethernet@cac80000`; where two devices' nodes share a name, their paths' components joined by dots).
   Drivers whose class is `power` start first.
@@ -77,7 +81,7 @@ The SCMI agent's tree is also mounted in devmgr's own at `dev/scmi`, where power
 A driver of any class whose tree has an `rtc`, a real-time clock (p1(3)), is mounted at `dev/rtc<n>` too, the first `dev/rtc0`, the time service's (time(4)).
 A driver whose class is `input` or `usb` is also given a channel to kbdfs(4)'s `kbin`, at `/dev/kbin`, and one to mouse(4)'s `mousein`, at `/dev/mousein`.
 A driver whose class is `net` serves an `ether` directory in its tree (ether(3)), which devmgr binds in its `net` directory as `ether0`, `ether1` and so on, in the order the drivers start.
-A driver whose class is `block` and whose records name an `sd` letter serves an `sd` directory (sd(3)), which devmgr binds in its `dev` directory as `sd`<letter>`0`, `1` and so on, each letter counted apart, in the order the drivers start; one that fails to start its disk serves none, and takes no number.
+A driver whose records name an `sd` letter (a `block` driver's, or a USB host's, whose stick is its disk) serves an `sd` directory (sd(3)), which devmgr binds in its `dev` directory as `sd`<letter>`0`, `1` and so on, each letter counted apart, in the order the drivers start; one that fails to start its disk serves none, and takes no number.
 
 A device whose driver's record says `power-up graph` (driver(6)) is powered up before its driver starts, in the order of its links: its SCMI power domains, its clocks, its power resources, then its resets (released, or pulsed where the record says `reset-pulse`), each through its owner, a step at a time; the driver is not started if one is not taken, and the device's state is `failed: power-up`.
 A reset needs a driver that serves it: a device whose reset has none is not powered up.
@@ -134,7 +138,7 @@ The devices and what became of them:
   A line for each IOMMU unit, `<name> ok` or `<name> refused <n>`; `no system resource: no DMA`, and `no IOMMU: DMA is passthrough (WARNING)` where there is none.
   `not yet` until devmgr gets there.
 : `/svc/devmgr/enumeration`
-  How many PCI functions it found, in how many microseconds, and the buses it mapped.
+  How many PCI functions it found, in how many microseconds, and the buses it mapped; `bus mastering on at start: <n>`, the functions whose Bus Master Enable was on when it found them (firmware's, before any driver); and `panic quiesce list: <n> registered, <m> refused`, the functions whose bus mastering the kernel's panic will turn off (below).
   `not yet` until then.
 : `/svc/devmgr/acpi`
   The tables read, the time to load the namespace, run `_INI` and `_STA`, `_PIC` and `_PRT`, with the failures, `\_S5` and its sleep types (or `no \_S5`), each PCI root bridge's buses and memory windows (`root bridge buses 96-127 0x40000000-0x4fffffff`, a window's translation after it as `+0x...`), and the pages of physical memory mapped.

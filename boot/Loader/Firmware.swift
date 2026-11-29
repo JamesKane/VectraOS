@@ -9,6 +9,10 @@ enum CroiMemoryType {
     static let handoff: EFI_MEMORY_TYPE = 0x8000_0002
     /// The boot filesystem image.
     static let bootfs: EFI_MEMORY_TYPE = 0x8000_0003
+    /// The crash-log region (D191): the last panic, kept across a reset.
+    static let crashlog: EFI_MEMORY_TYPE = 0x8000_0004
+    /// The kernel's ELF as read, kept for a warm boot after a panic (D191).
+    static let kernelFile: EFI_MEMORY_TYPE = 0x8000_0005
 }
 
 let pageSize: UInt64 = 0x1000
@@ -116,6 +120,12 @@ extension EFI_GUID {
         var guid = EFI_GUID.globalVariable
         return unsafe croi_efi_set_variable(rt, name, &guid, Self.bootAttributes, UInt(size), data)
     }
+
+    /// Resets the machine (a cold reset, as a power cycle does). It
+    /// doesn't return; firmware boots what BootNext and BootOrder say.
+    func resetCold() -> Never {
+        unsafe croi_efi_reset_cold(rt)
+    }
 }
 
 /// The UEFI boot services the loader uses. Invalid after ExitBootServices.
@@ -134,6 +144,13 @@ extension EFI_GUID {
         unsafe UnsafeMutableRawPointer(bitPattern: UInt(address))!
             .initializeMemory(as: UInt8.self, repeating: 0, count: Int(count * pageSize))
         return address
+    }
+
+    /// Takes the pages at `address` as `type` if firmware has them free, and
+    /// leaves their contents alone: a crash-log region holds what the last
+    /// boot wrote there.
+    func claimPages(at address: UInt64, count: UInt64, type: EFI_MEMORY_TYPE) -> Bool {
+        unsafe croi_efi_allocate_pages_at(bs, type, UInt(count), address) == EFI_SUCCESS
     }
 
     /// Allocates loader-private pool memory (not passed to the kernel).
@@ -188,6 +205,17 @@ extension EFI_GUID {
             throw .firmware("LocateProtocol", status)
         }
         return unsafe interface.assumingMemoryBound(to: T.self)
+    }
+
+    /// Every handle that has the protocol `guid`, in a pool block (`count`
+    /// handles) the caller frees with `freePool`.
+    @unsafe func handles(with guid: EFI_GUID) throws(LoaderError) -> (list: UnsafeMutablePointer<EFI_HANDLE?>, count: Int) {
+        var guid = guid
+        var count: UInt = 0
+        var list: UnsafeMutablePointer<EFI_HANDLE?>? = nil
+        let status = unsafe croi_efi_locate_handles(bs, &guid, &count, &list)
+        guard status == EFI_SUCCESS, let list = unsafe list else { throw .firmware("LocateHandleBuffer", status) }
+        return unsafe (list, Int(count))
     }
 
     func exitBootServices(image: EFI_HANDLE?, key: UInt) -> EFI_STATUS {

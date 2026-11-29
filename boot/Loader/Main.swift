@@ -48,6 +48,10 @@ nonisolated(unsafe) private var loaderCounter: UInt64 = 0
     let boot = unsafe BootServices(systemTable.pointee.BootServices)
     boot.disableWatchdog()
 
+    // The crash-log region (D191), before anything else is allocated so that
+    // the same place is free on every boot of this machine.
+    let (crashlog, crashlogSize) = unsafe claimCrashLog(boot)
+
     let unsupported = croi_arch_unsupported()
     guard unsupported == 0 else { throw .unsupported("CPU state left by firmware", unsupported) }
 
@@ -55,7 +59,14 @@ nonisolated(unsafe) private var loaderCounter: UInt64 = 0
     // line says croi.kaslr=off, then at its link address.
     let volume = try unsafe BootVolume(image: image, boot: boot)
     // The boot entry, when the volume holds a request for one (D187).
-    unsafe BootEntryRequest.run(image: image, systemTable: systemTable, boot: boot, volume: volume, console: console)
+    if unsafe BootEntryRequest.run(image: image, systemTable: systemTable, boot: boot, volume: volume, console: console) {
+        // The request made another system's entry the next boot's (D192): the volume closed, the
+        // machine resets into it.
+        _ = consume volume
+        console.write("boot entry: resetting\n")
+        boot.stall(200_000)
+        unsafe Variables(systemTable.pointee.RuntimeServices).resetCold()
+    }
     let cmdline = try unsafe volume.readIntoPool("\\croi\\cmdline")
     let kaslr = unsafe !(cmdline.map { unsafe commandLine($0.buffer, $0.size, has: "croi.kaslr=off") } ?? false)
     guard let file = try unsafe volume.readIntoPool("\\croi\\kernel.elf") else {
@@ -87,6 +98,17 @@ nonisolated(unsafe) private var loaderCounter: UInt64 = 0
             }
         }
         return (elf, phys, base)
+    }
+    // croi.panic=warmboot (D191): the ELF as read stays, for the kernel to warm boot
+    // into after a panic; the pages are the kernel's to leave alone.
+    var kernelFile: UInt64 = 0
+    var kernelFileSize: UInt64 = 0
+    if unsafe cmdline.map({ unsafe commandLine($0.buffer, $0.size, has: "croi.panic=warmboot") }) ?? false {
+        if let at = try? unsafe boot.allocatePages(roundUp(UInt64(file.size), to: pageSize) / pageSize, type: CroiMemoryType.kernelFile) {
+            unsafe UnsafeMutableRawPointer(bitPattern: UInt(at))!.copyMemory(from: file.buffer, byteCount: file.size)
+            kernelFile = at
+            kernelFileSize = UInt64(unsafe file.size)
+        }
     }
     unsafe boot.freePool(file.buffer)
     console.write("kernel: ")
@@ -305,7 +327,11 @@ nonisolated(unsafe) private var loaderCounter: UInt64 = 0
         entropy_size: entropySize,
         loader_counter: loaderCounter,
         devicetree: devicetreeSize > 0 ? devicetreePhys : 0,
-        devicetree_size: UInt64(devicetreeSize))
+        devicetree_size: UInt64(devicetreeSize),
+        crashlog: crashlog,
+        crashlog_size: crashlogSize,
+        kernel_file: kernelFile,
+        kernel_file_size: kernelFileSize)
 
     // Everything the kernel reads early must be visible with the MMU off.
     for i in 0..<rangeCount {
@@ -394,4 +420,25 @@ private func mapping(
         start = end + 1
     }
     return false
+}
+
+/// Reserves the crash-log region: 128 KiB of RAM at a place derived from
+/// where this machine's memory starts, so the next boot finds the last
+/// panic where the kernel left it. Tries a few places in case firmware
+/// holds the first; (0, 0) if none is free. The pages keep their
+/// contents (the kernel checks them) and are typed for the kernel to
+/// leave alone.
+@unsafe private func claimCrashLog(_ boot: BootServices) -> (UInt64, UInt64) {
+    guard let map = try? MemoryMap(boot: boot) else { return (0, 0) }
+    let start = map.lowestRam()
+    let size: UInt64 = 128 << 10
+    for megabytes: UInt64 in [128, 64, 32, 16] {
+        for step: UInt64 in 0..<8 {
+            let address = start + (megabytes + 2 * step) << 20
+            if boot.claimPages(at: address, count: size / pageSize, type: CroiMemoryType.crashlog) {
+                return (address, size)
+            }
+        }
+    }
+    return (0, 0)
 }

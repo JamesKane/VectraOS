@@ -18,7 +18,8 @@ import Sys
 /// What /proc says of a process.
 public struct ProcStatus: Equatable, Sendable {
   public var name: String
-  /// Plan 9's state names: `New` before it starts, `Running`, then
+  /// Plan 9's state names: `New` before it starts, `Running`, `Broken` when a
+  /// thread is stopped in an exception (crashd holds it), then
   /// `Moribund` once it has ended.
   public var state: String
   public var userMilliseconds: UInt64
@@ -52,12 +53,15 @@ public struct ProcHost: @unchecked Sendable {
   /// Whether it was killed (false: it's gone).
   public var kill: (UInt64) -> Bool
   public var post: (UInt64, String) throws(Status) -> Void
+  /// A stopped process's threads' registers as text (`regs`); nil if it has none stopped.
+  public var registers: (UInt64) -> String?
   /// The kernel's trace, for /proc/trace; nil without the tracing resource.
   public var trace: TraceHost?
 
   public init(processes: @escaping () -> [ProcEntry], status: @escaping (UInt64) -> ProcStatus?,
               kill: @escaping (UInt64) -> Bool, post: @escaping (UInt64, String) throws(Status) -> Void,
-              trace: TraceHost? = nil) {
+              registers: @escaping (UInt64) -> String? = { _ in nil }, trace: TraceHost? = nil) {
+    self.registers = registers
     self.processes = processes
     self.status = status
     self.kill = kill
@@ -147,6 +151,7 @@ public final class ProcFiles: @unchecked Sendable {
     let node = tree.directory(name)
     tree.text(name + "/status", read: { host.status(koid).map(Proc.statusLine) ?? "" })
     tree.text(name + "/args", read: { host.status(koid)?.name ?? "" })
+    tree.text(name + "/regs", read: { host.registers(koid) ?? "" })
     tree.text(name + "/ctl", read: { "" }, write: { (text: String) throws(NodeError) in
       let words = Array(Proc.note(text).utf8).split(separator: 0x20).map { Array($0) }
       guard words.count == 1, words[0] == Array("kill".utf8) else { throw .invalid }

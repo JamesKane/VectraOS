@@ -105,6 +105,9 @@ public struct RunningApp: Equatable, Sendable {
   func drawer()
   /// Locks the screen (Radharc's).
   func lock()
+  /// Restarts or powers off the machine (the launcher's `machine` grant).
+  func restart()
+  func powerOff()
 }
 
 /// Which Recent list (M6l).
@@ -152,7 +155,7 @@ public enum RecentKind: String, Sendable {
   }
 
   /// The VECTRAOS menu (Be's leaf menu): Find, the drawer, Lock, the
-  /// Recent lists, the apps and Preferences.
+  /// Recent lists, the apps, Preferences, Restart and Shut down.
   public func leafMenu() -> [MenuItem] {
     var out = [MenuItem("deskbar.find"), MenuItem("deskbar.drawer"), MenuItem("deskbar.lock")]
     for (n, (kind, label)) in [(RecentKind.documents, "Recent documents →"), (.folders, "Recent folders →"),
@@ -163,6 +166,8 @@ public enum RecentKind: String, Sendable {
       out.append(MenuItem("deskbar.start", label: a.name, arguments: [.string(a.service)], ruleBefore: n == 0))
     }
     if !preferenceApps.isEmpty { out.append(MenuItem("deskbar.preferences", ruleBefore: ordinaryApps.isEmpty)) }
+    out.append(MenuItem("deskbar.restart", ruleBefore: true))
+    out.append(MenuItem("deskbar.shutdown"))
     return out
   }
 
@@ -219,6 +224,8 @@ public enum RecentKind: String, Sendable {
       ActionHandler(Action("deskbar.find", label: "Find…", gesture: "the VECTRAOS menu")) { [self] _ in host?.find() },
       ActionHandler(Action("deskbar.drawer", label: "Drawer", gesture: "the VECTRAOS menu")) { [self] _ in host?.drawer() },
       ActionHandler(Action("deskbar.lock", label: "Lock", gesture: "the VECTRAOS menu")) { [self] _ in host?.lock() },
+      ActionHandler(Action("deskbar.restart", label: "Restart", gesture: "the VECTRAOS menu")) { [self] _ in host?.restart() },
+      ActionHandler(Action("deskbar.shutdown", label: "Shut down", gesture: "the VECTRAOS menu")) { [self] _ in host?.powerOff() },
       ActionHandler(Action("deskbar.recents", label: "Recent", arguments: [ActionArgument("kind", .string)],
                            gesture: "the VECTRAOS menu")) { [self] i in
         if case .string(let k)? = i.arguments.first, let kind = RecentKind(rawValue: k) { open = .recent(kind) }
@@ -421,7 +428,7 @@ struct DeskbarView: View {
     case nil:
       _ = c.ui.menu("appsMenu", shown: false, at: (0, 0),
                     items: ["deskbar.start", "deskbar.preferences", "deskbar.find", "deskbar.drawer", "deskbar.lock",
-                            "deskbar.recents"])
+                            "deskbar.recents", "deskbar.restart", "deskbar.shutdown"])
       _ = c.ui.menu("recentMenu", shown: false, at: (0, 0), items: ["deskbar.recent"])
       _ = c.ui.menu("windowsMenu", shown: false, at: (0, 0),
                     items: ["deskbar.top", "deskbar.hideAll", "deskbar.showAll", "deskbar.closeAll", "deskbar.noWindows"])

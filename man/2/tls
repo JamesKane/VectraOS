@@ -1,0 +1,132 @@
+page tls 2
+summary a TLS 1.3 client over a dialed connection
+names tls TLS TLSConnection TLSClient TLSConfig TLSOutput TLSError TLSTransport NetTransport TrustStore Certificate CertificateError
+src system/tls/lib/Client.swift system/tls/lib/Connection.swift system/tls/lib/NetTransport.swift system/tls/lib/Trust.swift system/tls/lib/X509.swift system/tls/lib/Record.swift system/tls/lib/DER.swift
+keys tls https ssl certificate x509 chain root trust store alpn sni handshake aes-gcm chacha20 p-256 x25519 rsa ecdsa client
+lang swift
+
+# SYNOPSIS
+
+```swift
+import TLS
+
+struct TLSConfig {
+  init(serverName: [UInt8], protocols: [[UInt8]] = [], trust: TrustStore,
+       now: Int64, entropy: [UInt8])
+}
+
+struct TrustStore {
+  init(roots: [Certificate] = [])
+  init(pem: [UInt8]) throws(CertificateError)
+  var count: Int { get }
+  func validate(chain: [[UInt8]], name: [UInt8], now: Int64)
+    throws(CertificateError) -> Certificate
+}
+
+protocol TLSTransport: ~Copyable {
+  mutating func receive(max: Int) throws(TLSError) -> [UInt8]
+  mutating func send(_ bytes: [UInt8]) throws(TLSError)
+}
+struct NetTransport: TLSTransport, ~Copyable {
+  init(_ connection: consuming NetConnection)
+}
+
+struct TLSConnection<Transport: TLSTransport & ~Copyable>: ~Copyable {
+  init(transport: consuming Transport, config: TLSConfig) throws(TLSError)
+  var selectedProtocol: [UInt8]? { get }
+  mutating func read(max: Int) throws(TLSError) -> [UInt8]
+  mutating func write(_ bytes: [UInt8]) throws(TLSError)
+  mutating func close()
+}
+
+struct TLSClient {
+  init(config: TLSConfig)
+  mutating func hello() -> [UInt8]
+  mutating func receive(_ bytes: [UInt8]) throws(TLSError) -> TLSOutput
+  mutating func seal(_ data: [UInt8]) throws(TLSError) -> [UInt8]
+  mutating func closeNotify() -> [UInt8]
+  mutating func fatalAlert(_ error: TLSError) -> [UInt8]
+}
+```
+
+# DESCRIPTION
+
+TLS is a library that a protocol service links (a protocol service, never an application): it makes the client side of RFC 8446 over a connection the service has dialed.
+It is a library, not a file service: the records and the keys stay in the service's own process.
+
+`TLSConnection` runs the handshake in `init` over a `TLSTransport`, then `read` and `write` carry application data.
+`NetTransport` is the transport for `Namespace.dial`'s connection (dial(2)): its `data` is the stream, and the connection lives as long as the TLS one.
+`read` gives up to `max` bytes, and empty bytes once the server said close_notify; a stream that ends without it is `.transport`, so a truncation never reads as the end of the data.
+`close` sends close_notify; the dialed connection is closed by dropping it.
+When the handshake or a record fails, the client sends the alert for it (`fatalAlert`) before the error is thrown.
+
+`TLSClient` is the same without a stream: `hello` gives the bytes to send first, `receive` takes what the server sent and returns what to send back and the application data it carried, `seal` protects application data.
+Tests and services that do their own I/O use it.
+
+A `TLSConfig` holds:
+
+: `serverName`
+  The name the server's certificate must cover, a host name or a dotted IPv4 address, as bytes.
+  It is sent as the server name unless it is an address.
+: `protocols`
+  The ALPN names offered, in preference order; none sends no extension.
+  The server's choice is `selectedProtocol`.
+  A server that answers with a name not offered fails the handshake.
+: `trust`
+  The roots, below.
+: `now`
+  The time for certificates' validity, in Unix seconds; a service passes `Clock.realtime() / 1_000_000_000`.
+: `entropy`
+  At least 128 bytes from the kernel's CPRNG (`CPRNG.draw`), fresh for each connection: the client random, the session id and the two ephemeral private keys.
+
+## The profile
+
+: Version
+  TLS 1.3 only.
+  A server that answers with an older version fails the handshake, and none is offered.
+: Cipher suites
+  `TLS_AES_128_GCM_SHA256` and `TLS_CHACHA20_POLY1305_SHA256`.
+: Key exchange
+  ECDHE on x25519 and secp256r1, a key share for each in the first message, so a server that supports either answers at once.
+  Ephemeral keys are made for each handshake and dropped when it is done.
+: Server signatures
+  `ecdsa_secp256r1_sha256`, and `rsa_pss_rsae_sha256`, `rsa_pss_rsae_sha384` and `rsa_pss_rsae_sha512` (RSA keys of 1024 to 4096 bits).
+: Certificate signatures
+  RSA PKCS#1 v1.5 and ECDSA with SHA-256, SHA-384 or SHA-512; the issuer's key is RSA or ECDSA on P-256.
+: Server name, ALPN
+  As `TLSConfig` says.
+: Resumption
+  None: a NewSessionTicket is read and dropped.
+: Key updates
+  The server's KeyUpdate is followed, and answered when it asks.
+
+## Certificates and the root store
+
+A `TrustStore` is a PEM bundle's certificates (`init(pem:)`); a service reads its file and gives it to each connection.
+The system's store is `/lib/tls/roots.pem`, a file of bootfs's (and of the volume's lib where one is mounted over it); an image with no such file trusts nothing, and every handshake fails with `.untrusted`.
+
+The server's chain, leaf first and each certificate issued by the next, is checked against the store: the last certificate must be a root of the store or issued by one, by the issuer's name matching the subject's byte for byte and the signature verifying.
+Every certificate must be valid at `now`; every issuer must be a CA by basicConstraints, with keyCertSign if it has a key usage, and within its path length.
+The leaf's extended key usage, if it has one, must allow server authentication, and its subjectAltName must cover the name: a DNS name, case-insensitively, with `*` standing for the whole first label (`*.example.org` covers `a.example.org` and not `a.b.example.org` or `example.org`), or an IPv4 address for an address.
+The subject's common name is never read.
+A critical extension the reader doesn't process fails the certificate.
+
+`CertificateError` says why a chain failed: `.untrusted`, `.wrongName`, `.expired`, `.notYetValid`, `.badSignature`, `.notCA`, `.wrongUse`, `.unsupportedKey`, `.unsupportedSignature`, `.criticalExtension`, `.malformed` or `.tooDeep` (more than 8 certificates).
+A failure is a `TLSError`: `.certificate(why)`, `.alert(code)` (the server's), `.badSignature` (CertificateVerify or Finished), `.badRecordMAC`, `.decode`, `.unexpectedMessage`, `.illegalParameter`, `.unsupported`, `.closed` or `.transport`.
+
+## Secrets
+
+The client holds no long-term secret: there are no client certificates, so factotum has no part in it.
+Everything secret in a handshake, the ephemeral keys, the traffic secrets and the record keys, goes through code that doesn't branch or index on it; the verification of certificates and signatures handles only public values.
+Keys are dropped with the connection.
+
+# SEE ALSO
+
+dial(2), ip(4), ndb(8), factotum(4), noise(2)
+
+# BUGS
+
+Not supported: client certificates (a server that asks gets an empty Certificate), 0-RTT and session tickets, renegotiation (TLS 1.3 has none), TLS 1.2 and older, HelloRetryRequest (both groups' shares are sent, so only a server with neither fails), AES-256-GCM and the SHA-384 suites, P-384 and P-521 keys (a chain through a P-384 intermediate fails with `.unsupportedKey`), RSA-PSS keys in certificates, signatures with SHA-1, name constraints and policies (fail if critical), revocation (OCSP and CRLs), certificate transparency, and internationalized names (the name is compared as given, ASCII).
+Which authorities a system trusts is the owner's policy: no image ships a bundle of public roots.
+`now` is the system's UTC, which is the build's backstop until the time service sets it: where no clock is set, certificates read as not yet valid or valid for too long.
+The record layer allocates a record at a time; a connection's memory isn't bounded beyond the record size.

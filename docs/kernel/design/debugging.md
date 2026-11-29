@@ -109,3 +109,32 @@ cpu.S `arch_debug_*`; task.h):
 - Mode 17's `stepping`: from a software breakpoint, one stepped
   instruction and a hardware breakpoint on a function (QEMU TCG delivers
   both on amd64 and arm64).
+
+## Crash records (D191)
+
+The post-mortem freeze above is user space's, and crashd (`services/crashd`)
+is the user space that does it: it holds the exception channel of the
+launcher's job, so a thread's unhandled exception is offered to it after
+every nearer handler. For each it suspends the process's other threads
+(`task_suspend`), reads every thread's registers (`thread_read_state`),
+the report (`CROI_INFO_THREAD_EXCEPTION_REPORT`), the frame chain
+(`process_read_memory` along the frame pointers, plus the link register for
+a leaf function) and the mappings, writes `/data/crash/<n>`, and keeps the
+exception handle for 30 seconds. No kernel mechanism was added for it.
+
+- Exercised paths: the exception channel on a job with no option (`Exception.
+  channel`), `exception_get_thread`, setting `CROI_PROP_EXCEPTION_STATE` to
+  TRY_NEXT before the handle closes, `task_suspend` on a process with a thread
+  in an exception, `thread_read_state` on a suspended thread, which fails
+  `BAD_STATE` until the suspension has taken (crashd retries 5 times, 5 ms
+  apart), and `ZX_INFO_PROCESS`'s DEBUGGER_ATTACHED, which it polls (250 ms,
+  only while it holds a process) to tell a debugger from a hold's end.
+- A crashed thread in the exception reads `BLOCKED_EXCEPTION`
+  (`0x0103`); proc(4) shows a process with one as `Broken`.
+- The bounds (merge window, at most 4 holds, 32 records and 4 MiB) are
+  `CrashPolicy`'s, pure and host-tested.
+- A crash inside crashd isn't held (its own thread is the one that
+  faulted), and one while crashd isn't running is killed as it always was.
+- Tests: `boot-crash` (services/crashd/tests/boot-crash.sh) crashes
+  `bin/crash-victim` through the cpu image and reads the record, `/proc` and
+  `/crash/status`.

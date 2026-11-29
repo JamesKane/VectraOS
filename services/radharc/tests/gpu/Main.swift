@@ -239,6 +239,13 @@ func compose1080(_ ns: Namespace) {
       check(lines(ns, "/svc/launcher/status").contains { $0.starts(with: Array("vulkan-present exited 0 ".utf8)) },
             "vulkan-present presented 120 frames of a swapchain to a window of Radharc's and read what it composed")
     }
+    // And kit-gpu-test (a Kit window drawn by UIGPU, D193, where tier 1 is built): its frames on the GPU, its pixels on the
+    // screen, the theme followed, and a frame the GPU won't draw drawn on the CPU; it must have exited 0.
+    if has(ns, "/svc/launcher/status", prefix: "kit-gpu-test ") && !has(ns, "/svc/launcher/status", prefix: "kit-gpu-test not started") {
+      _ = within(240) { has(ns, "/svc/launcher/status", prefix: "kit-gpu-test exited") }
+      check(lines(ns, "/svc/launcher/status").contains { $0.starts(with: Array("kit-gpu-test exited 0 ".utf8)) },
+            "kit-gpu-test drew a Kit window on the GPU, followed the theme, and drew a refused frame on the CPU")
+    }
     // And gl-test (OpenGL ES and EGL, D183, where tier 1 is built): a pbuffer's checks and a window of Radharc's; it must
     // have exited 0, having printed `gl-test: all checks passed`.
     if has(ns, "/svc/launcher/status", prefix: "gl-test ") && !has(ns, "/svc/launcher/status", prefix: "gl-test not started") {
@@ -271,6 +278,8 @@ func compose1080(_ ns: Namespace) {
     matchTheCPU(ns)
     // A window's GPU frame, which the renderer samples where it lies (the native driver's import).
     importedWindowCheck(ns)
+    // UICore's display list drawn by UIGPU, against the CPU renderer's (D193).
+    uiGPUChecks(ns)
     compose1080(ns)
 
     // A 4K scene in each shipped theme, composed offscreen on the GPU.

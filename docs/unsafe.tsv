@@ -21,6 +21,7 @@ drivers/net/k1-emac	19
 drivers/net/rge	19
 drivers/net/virtio-net	11
 drivers/test/edu	5
-drivers/usb/bus	9
+drivers/usb/bus	13
 drivers/usb/ehci	1
+drivers/usb/xhci	5
 drivers/virtio/lib	6

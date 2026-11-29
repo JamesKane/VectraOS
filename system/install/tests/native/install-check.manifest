@@ -1,0 +1,8 @@
+# bin/install-check (launcher.until=install-check): the installed system's
+# fs on the taisce partition the installer made (boot-install).
+service install-check
+program install-check
+use devmgr
+use fs
+mount /dev devmgr/dev
+mount /data fs/volume create

@@ -178,6 +178,18 @@ final class CPUFile: @unchecked Sendable {
     say("lock")
   }
 
+  /// Restarts or powers off the machine: `reboot` or `poweroff` to the
+  /// launcher's `machine` tree, which tells the services first.
+  func restart() { power("reboot") }
+  func powerOff() { power("poweroff") }
+  func power(_ command: String) {
+    guard var ctl = try? ns.open("/svc/machine/ctl"), (try? ctl.writeText(command)) != nil else {
+      say("\(command): refused")
+      return
+    }
+    say(command)
+  }
+
   /// The drawer, notices' (D117), where the image has notices.
   func drawer() {
     guard var ctl = try? ns.open("/svc/notices/ctl"), (try? ctl.writeText("drawer")) != nil else {

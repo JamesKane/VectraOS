@@ -164,6 +164,13 @@ enum Kernel {
   static func threadTraceID(_ h: UInt32) throws(Status) -> UInt32 { throw .notSupported }
   static func debugChannel(_ h: UInt32) throws(Status) -> UInt32 { throw .notSupported }
   static func exceptionProcess(_ h: UInt32) throws(Status) -> UInt32 { throw .notSupported }
+  static func exceptionChannel(_ h: UInt32) throws(Status) -> UInt32 { throw .notSupported }
+  static func exceptionThread(_ h: UInt32) throws(Status) -> UInt32 { throw .notSupported }
+  static func exceptionSetState(_ h: UInt32, _ state: UInt32) throws(Status) { throw .notSupported }
+  static func threadRegisters(_ h: UInt32) throws(Status) -> [UInt64] { throw .notSupported }
+  static func exceptionReport(_ h: UInt32) throws(Status) -> (type: UInt32, code: UInt64, address: UInt64) { throw .notSupported }
+  static func processReadMemory(_ h: UInt32, _ address: UInt64, _ count: Int) throws(Status) -> [UInt8] { throw .notSupported }
+  static func suspend(_ h: UInt32) throws(Status) -> UInt32 { throw .notSupported }
   static func processMappings(_ h: UInt32) throws(Status) -> [ProcessMapping] { throw .notSupported }
   static func child(_ h: UInt32, _ koid: UInt64, _ rights: UInt32) throws(Status) -> UInt32 { throw .notSupported }
   static func name(_ h: UInt32) throws(Status) -> String { throw .notSupported }
@@ -193,6 +200,9 @@ enum Kernel {
     return pages > 0 && size > 0 ? UInt64(pages) * UInt64(size) : 0
   }
   static func powerctl(_ resource: UInt32, _ command: UInt32) throws(Status) { throw .notSupported }
+  static func powerctlQuiesce(_ resource: UInt32, _ key: UInt32, _ mmio: UInt32, _ steps: [Power.QuiesceStep]) throws(Status) {
+    throw .notSupported
+  }
   static func powerctlS5(_ resource: UInt32, _ a: UInt8, _ b: UInt8) throws(Status) { throw .notSupported }
   static func profileCreate(_ resource: UInt32, deadline: (Int64, Int64, Int64)) throws(Status) -> UInt32 {
     throw .notSupported

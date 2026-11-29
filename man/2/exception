@@ -59,7 +59,7 @@ The handle <exception> must be an exception object; it needs no right.
 
 # SEE ALSO
 
-syscall(2), thread(2), task(2), job(2), process(2), channel(2), object(2)
+syscall(2), thread(2), task(2), job(2), process(2), channel(2), object(2), crashd(8)
 
 # DIAGNOSTICS
 

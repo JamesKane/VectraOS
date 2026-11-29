@@ -61,6 +61,9 @@ let volumeApp = "service va\nprogram tree\nexport\napp Volume App\n"
   #expect(try problem(volumeApp + "resource mmio\n") == "apps/va/manifest:5: 'resource' isn't allowed in an app on the volume")
   #expect(try problem(volumeApp + "programs\n") == "apps/va/manifest:5: 'programs' isn't allowed in an app on the volume")
   #expect(try problem(volumeApp + "reload\n") == "apps/va/manifest:5: 'reload' isn't allowed in an app on the volume")
+  // `hot` is the app's own directory of images, which the launcher makes runnable (D195), not a right.
+  #expect(try problem(volumeApp + "hot\n") == "ok")
+  #expect(try problem(volumeApp + "hot images\nreload\n") == "apps/va/manifest:6: 'reload' isn't allowed in an app on the volume")
   #expect(try problem(volumeApp + "launcher\n") == "apps/va/manifest:5: 'launcher' isn't allowed in an app on the volume")
   #expect(try problem(volumeApp + "bootdata\n") == "apps/va/manifest:5: 'bootdata' isn't allowed in an app on the volume")
   #expect(try problem(volumeApp + "early\n") == "apps/va/manifest:1: 'early' isn't allowed in an app on the volume")
@@ -68,6 +71,18 @@ let volumeApp = "service va\nprogram tree\nexport\napp Volume App\n"
   #expect(try problem("service va\nprogram tree\n") == "apps/va/manifest:1: an app on the volume needs 'app'")
   #expect(try problem(volumeApp, app: "vb") == "apps/vb/manifest:1: service 'va' in the directory of app 'vb'")
   #expect(try problem("service va\nprogram ../x\napp V\n") == "apps/va/manifest:2: bad program name '../x'")
+}
+
+/// `hot [DIR]` names one directory of the app's own, `hot` by default; a second
+/// `hot`, a path and `..` are refused.
+@Test func hotNamesTheAppsImageDirectory() throws {
+  #expect(try Manifest(file: "m", text: volumeApp + "hot\n").hotDirectory == "hot")
+  #expect(try Manifest(file: "m", text: volumeApp + "hot images\n").hotDirectory == "images")
+  #expect(try Manifest(file: "m", text: volumeApp).hotLine == 0)
+  #expect(try Manifest(file: "m", text: volumeApp + "hot images\n").hotLine == 5)
+  for bad in ["hot a/b\n", "hot ..\n", "hot a b\n", "hot\nhot\n"] {
+    #expect(throws: LaunchError.self) { try Manifest(file: "m", text: volumeApp + bad) }
+  }
 }
 
 /// `install NAME` reads the app from the volume and lists it; `start`

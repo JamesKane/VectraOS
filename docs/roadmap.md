@@ -70,6 +70,10 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   audio(4), mixes push streams into the leased device in
   boot-audio-service; hda(3) does both on QEMU's HD Audio. Next: the
   Sky1's HDA on the board.
+- **Crash records** (V6g item 12, D191, 2026-11-29): a crashed process is held
+  by crashd, recorded in `/data/crash` and announced as a notice; a kernel
+  panic leaves a checked record in a RAM region the loader reserves, which
+  the next boot prints and crashd publishes (crash(6), crashlog(6)).
 - **Paused:** V6b, the Orange Pi RV2 (the owner, 2026-11-20). Its
   kernel runs on the board's harts from our own devicetree (D154), V3's
   link and the native suite pass there, 8 of its budgets over their
@@ -193,8 +197,9 @@ not history; the measurements behind them are in git.
 
 **Desktop and GPU**
 - The GPU: hotplug acted on; per-output scale, EDID names and colour;
-  suspend in devmgr's protocol; UIGPU and buffer objects (D121);
-  `theme.compose.4k` 6-7 ms against 1.5.
+  suspend in devmgr's protocol; buffer objects (D121); which desktop
+  programs draw on the GPU (UIGPU, D193); `theme.compose.4k` reported
+  on the board, 1.47 ms there with direct targets (2026-11-28).
 - The shell: Deskbar's tray replicants, GPU and AUDIO gauges, Restart and
   Shut down, and its idle wakeups untested; the Inspector's jobs,
   threads, handles, IPC graph and tracer; Do not disturb.
@@ -336,9 +341,15 @@ block it. Each item is tested in QEMU first (D76), then on the board.
    as the table on the disk is the one list. It installs into free
    space, which a user may already have on a drive, and never moves or
    resizes a partition, or touches another system's bytes.
-2. **FAT32, read and written** (D132), for the ESP. Its open questions
-   are decided when the work starts: where the driver lives, long
-   names, and a write's order against power loss.
+2. **FAT32, read and written** (D132, D186), for the ESP: done in QEMU.
+   `fs/fat32` is the engine (long names, writes ordered with the
+   device's flush, the dirty bit, mkfs), `bin/fatfs` serves a partition
+   at `/mnt/<name>` (fatfs(4)), `vx fat` and `vx disk`'s EFI partitions
+   use it on the host. boot-fat adds `\EFI\vectra` and `\croi` to an ESP
+   that holds other systems' files and checks them whole after a new
+   mount; the host's fsck_msdos checks the cuts. On the board it is
+   untried: item 3 is its first user, and nothing on the board mounts
+   an ESP yet.
 3. **The installer image** (`esp-board-install`): a FAT32 stick that the
    firmware boots by its removable path (`\EFI\BOOT\BOOTAA64.EFI`).
    The files it installs are in its bootfs, which the loader loads
@@ -347,22 +358,58 @@ block it. Each item is tested in QEMU first (D76), then on the board.
    `taisce` partition there, and writes the loader, kernel, bootfs and
    cmdline into the ESP's `\EFI\vectra` and `\croi`. The board's
    firmware boots a stick, chosen from its UEFI boot menu (the owner,
-   2026-11-28).
+   2026-11-28). **Done in QEMU (D192, 2026-11-29):** `bin/install`
+   (install(8)) lists the disks, plans in free space (a pure plan,
+   host-tested: it refuses no free space, a gap under Taisce's 64 MiB, a
+   `taisce` already there unless `--taisce keep`, an ESP that isn't
+   FAT32 or is too small), makes a new ESP and `taisce` or uses an
+   ESP that is there, copies and reads back the files, and asks on the
+   console what the command line and the stick's `\croi\install` leave
+   open. `esp-board-install` is the Orange Pi's stick, carrying the
+   board's desktop (260 MB); `tools/install-stick.sh` makes its disk image.
 4. **A boot entry.** The kernel calls no firmware after
    ExitBootServices (the kernel rules), so the loader adds the entry.
    When a request file is on its ESP, it writes its own `Boot####` and
    puts it in BootOrder, before ExitBootServices, then removes the
    request. The installer writes the request. Other systems' entries
-   are kept.
+   are kept. **Done (D187, amended by D192):** the installed loader has
+   never been started by firmware, so the installer's request is on the
+   *stick's* ESP, naming the installed ESP by its GUID (`target=`) and
+   asking for BootNext and a reset (`next`): the stick's second boot makes
+   the entry, `place=last` where another system stays first, and starts the
+   installed system.
 5. **USB mass storage:** bulk-only transport and SCSI under xhci(3),
    into the block class (from V6f's item 9; V6c's item 1 needs it
    too). It reads the stick after boot, for logs and payloads larger
-   than a bootfs.
+   than a bootfs. **Done in QEMU (D189, 2026-11-28):** a stick is the
+   removable disk of its controller's sd(3) unit, `/dev/sdU<n>`, read
+   and written through its GPT's partitions and flushed; boot-usb-storage
+   pulls it out, puts it back, and plugs a write protected one in.
+   Bulk-Only Transport only (no UAS), the first logical unit, one stick
+   for each controller. On the board no stick was plugged in (its
+   FreeBSD showed a keyboard and a mouse only): board-test reads a
+   stick's table and first sector, never writing it, when one is there,
+   and that check waits for the owner to plug one in.
 6. **The test:** boot-install in QEMU installs from a `usb-storage`
    stick onto an emulated NVMe disk that already has another system's
    partitions and free space, then boots the disk alone. On the board,
    one install goes into free space on the 990 PRO, beside FreeBSD,
-   which stays the board's home for board runs.
+   which stays the board's home for board runs. **QEMU done (D192,
+   2026-11-29, 64 s, arm64):** the stick lists the firmware's entries and
+   installs into a new ESP and `taisce` on an NVMe disk holding another
+   system's ESP (with files), a partition of known bytes and free space;
+   the same install into the other system's ESP beside its files with a
+   `taisce` kept and the table unwritten; the stick again (entry last,
+   BootNext, reset) starts the installed system with fs on the new
+   partition; the entry is reused and moved first; the disk alone starts
+   it, its volume keeping a file. The other system's bytes, files, table
+   entries and the firmware's own entries are checked unchanged. **The
+   board: prepared, not run** (the owner approves the disk write; the
+   stick is written, and board-test passed with the new loader): the
+   plan, with the board's disks and entries as read from FreeBSD, is in
+   its notebook ("The installer stick"); the 990 PRO's free space is
+   530 GiB, and its `taisce` p7 (the dev volume) is in the way of making
+   one, so the plan keeps it.
 
 **Applications on the GPU**
 
@@ -379,24 +426,71 @@ block it. Each item is tested in QEMU first (D76), then on the board.
    arguments and restarts one across fs's restart, with the refusals
    (unmarked, outside `apps/`, asking for hardware); boot-persist
    installs one in a cpu session and finds it after a power-off.
-9. **Two GPU applications at once:** the copy before a pass is done
-   (the 17 ms was the copy kernel's, not the other context's; fixed and
-   judged beside another context in board-test, vk.md), then UIGPU (D121
-   part 8), so Kit applications draw on the GPU (`theme.compose.4k`, 6-7 ms
-   against 1.5).
-10. **What daily use needs:** Restart and Shut down in Deskbar, key
-    repeat and the keymap (radharc(4) BUGS).
+9. **Two GPU applications at once** (done 2026-11-29): the copy before a
+   pass, and UIGPU (D193, D121 part 8), so Kit applications draw on the
+   GPU. The 17 ms was the copy kernel's own, one thread a unit each
+   reading its job from uncached memory, not the other context's: each
+   thread now loops over its row, and an 800x600 copy is 0.71 ms (0.83
+   beside another context), judged in board-test by loinnir-test's
+   `gpu.mali.beside_copy_800x600_us` (vk.md); a mailbox vkmark beside a
+   FIFO one scores 5318, the FIFO one at 55 to 60 FPS, and glmark2's
+   budgets are met. UICore's display list is one draw of one shader into
+   the window's own sRGB frame, the CPU renderer the reference and the
+   fallback; `Session.drawOnGPU()` in KitGPU asks for it. On the board the
+   kit frame in both shipped themes at 100% and 200% matches the CPU's
+   within 3 steps in a channel, in 0.5 to 1.4 ms of GPU time against the
+   CPU's 1.2 to 5.2 ms (compose-test); kit-gpu-test, a Kit window in
+   Radharc, passes on the board (`esp-board-kit-gpu`) and in boot-venus.
+   `theme.compose.4k` is Radharc's compose, which UIGPU doesn't touch:
+   1.47 and 1.49 ms on the board, under its 1.5 ms. Open: which desktop
+   programs ask for the GPU, damage regions, and the blit kernels' one
+   unit a thread.
+10. **What daily use needs** (D194; done: tested in QEMU on arm64 and amd64, the board
+    run at its merge): Restart and Shut down in Deskbar, through the
+    launcher's `machine` tree (the services told, fs's volume committed,
+    the devices quiesced, then PSCI or ACPI); key repeat by Settings'
+    delay and rate; and the US, UK and German layouts, chosen in
+    Preferences. Left: About, a question before Restart, dead keys.
 
 **Ready for the native applications**
 
 11. **TLS 1.3**, moved ahead of V10 (the owner, 2026-11-28): a
     first-party client, with the ciphers D89's library lacks (AES-GCM,
     P-256 and RSA signatures) checked against libsec as D89's are, each
-    with its first user (D138). V11's `webfs` is the first.
+    with its first user (D138). V11's `webfs` is the first. Done
+    2026-11-28 (D190): `system/tls`, a library a protocol service links
+    over a dialed connection, tls(2); AES-GCM, SHA-384, HKDF, P-256,
+    ECDSA and RSA verification in `crypto/lib` against libsec and
+    Wycheproof; RFC 8448 and `openssl s_server` on the host, and
+    boot-tls against three of them in QEMU. Open: the system's roots
+    (the owner's policy; an image ships none), P-384 for the public
+    web's intermediates, and a first service that links it.
 12. **Crash records,** the design V11's debugger waits for: a held
     crashed process, and a kernel panic record that survives a reboot.
+    Done in QEMU (D191, 2026-11-29): crashd holds a crashed process (30 s,
+    or for a debugger), writes `/data/crash/N` with typed attributes and
+    posts a notice; the kernel's panic record is in a RAM region the
+    loader reserves and crashd publishes it at the next boot. boot-crash
+    passes on arm64. The Sky1's DRAM did not keep it across PSCI SYSTEM_RESET
+    (measured from FreeBSD after the reset); D191 proposes the fallback.
 13. **The developer loop** onto the installed board: build on the Mac,
-    push to the volume, run from the desktop, hot reload.
+    push to the volume, run from the desktop, hot reload. `vx install
+    [--run] NODE PROGRAM [ARG...]` (vx-install(1)) is the push: it copies
+    a built program to `/data/apps/NAME/` through a cpu session, writes or
+    keeps its manifest, marks it `Program:Executable`, asks the launcher
+    to `install` it, replaces a copy that runs (files, stop, install,
+    start) and with `--run` starts it with arguments and shows the log
+    and status; Deskbar lists and starts it. A tier 1 program loading
+    bootfs's `lib/` runs from the volume (D188's untested case), boot-devloop
+    in QEMU. **Hot reload for an app of the volume (D195, the owner's
+    choice):** its manifest says `hot`, not `reload` (still refused), and the
+    launcher serves `/svc/hot`, the app's images in `apps/NAME/hot` made
+    runnable by the launcher as it does the program at `start`, so the app's
+    HotHost links them and the app holds no VMEX. `vx reload NODE IMAGE
+    /data/apps/NAME/hot/IMAGE` is the push (it marks the build before the
+    rename). boot-devloop reloads a volume app from the Mac with its state
+    kept. An app that doesn't hot reload is iterated with `vx install
+    --run`: a copy and a restart.
 
 System updates and rollback come later (the owner, 2026-11-28): their
 row stays in "Designs waiting for a trigger".
@@ -409,7 +503,7 @@ row stays in "Designs waiting for a trigger".
 - glmark2, vkmark and a Kit application start from Deskbar, installed
   on the volume, and two GPU applications run at once at the display's
   rate, judged by budgets.
-- TLS 1.3 reaches a reference server on the host.
+- TLS 1.3 reaches a reference server on the host (boot-tls; met 2026-11-28).
 - boot-install passes in QEMU.
 
 ## V6b. Orange Pi RV2 (rv64)
@@ -608,7 +702,10 @@ directly; that is the owner's call (`docs/apps.md` §9).
 - **The browser:** its own engine, from the WHATWG specifications,
   with a stated CSS profile and no JavaScript: links and forms are its
   only interactivity. It also reads Gemini, Gopher and CommonMark.
-  `webfs` serves HTTP/1.1 over V10's TLS 1.3.
+  `webfs` serves HTTP/1.1 over V6g's TLS 1.3 (D190). With it come two
+  of TLS's choices (the owner, 2026-11-28): which roots an image trusts
+  (it ships none until then), and P-384, which Let's Encrypt's ECDSA
+  chains need.
 - **The editor:** Acme's architecture, sam's structural regular
   expressions, LSP to language servers on the developer's host over
   cpu (none on the device, D4), and Git written first-party.

@@ -306,7 +306,7 @@ final class Controller {
 
   /// Waits for the interrupt, until `deadline`; the events.
   func waitForEvents(until deadline: Int64) -> [TRB] {
-    if (try? interrupt.wait(deadline: deadline)) != nil { interrupts += 1 }
+    if (try? interrupt.waitKey(deadline: deadline)) == 1 { interrupts += 1 }
     let out = drain()
     try? interrupt.ack()
     return out
@@ -323,7 +323,7 @@ final class Controller {
       }
       if let found { return found }
       guard Clock.monotonic() < deadline else { return nil }
-      if (try? interrupt.wait(deadline: deadline)) != nil { interrupts += 1 }
+      if (try? interrupt.waitKey(deadline: deadline)) == 1 { interrupts += 1 }
       try? interrupt.ack()
     }
   }

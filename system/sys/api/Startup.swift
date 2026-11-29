@@ -157,3 +157,25 @@ public struct BootFramebuffer: Sendable {
     return nil
   }
 }
+
+/// The previous boot's kernel panic record (D191, lib/crashlog), a copy the
+/// kernel put in the boot data (zbi.h's CRSH item), whole as it was in the
+/// crash-log region: nil if that boot didn't panic or left nothing a
+/// checksum would pass.
+public enum BootCrashLog {
+  public static func read(bootData: borrowing Handle) -> [UInt8]? {
+    guard let size = try? VMO.size(bootData), let m = try? VMO.map(bootData, length: size, writable: false) else {
+      return nil
+    }
+    var at = 32  // past the container's header
+    while at + 32 <= size {
+      let type = m.load(UInt32.self, at: at)
+      let length = Int(m.load(UInt32.self, at: at + 4))
+      if type == 0x4853_5243, at + 32 + length <= size {  // "CRSH"
+        return m.read(at: at + 32, count: length)
+      }
+      at += 32 + ((length + 7) & ~7)
+    }
+    return nil
+  }
+}

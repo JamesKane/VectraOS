@@ -22,8 +22,13 @@ struct Page {
     unsafe UnsafeMutableRawPointer(bitPattern: address + UInt(o))!.storeBytes(of: v, as: UInt64.self)
   }
   func bytes(_ o: Int, _ n: Int) -> [UInt8] {
-    let p = unsafe UnsafeRawPointer(bitPattern: address + UInt(o))!
-    return (0..<n).map { unsafe p.load(fromByteOffset: $0, as: UInt8.self) }
+    guard n > 0 else { return [] }
+    return unsafe Array(UnsafeRawBufferPointer(start: UnsafeRawPointer(bitPattern: address + UInt(o))!, count: n))
+  }
+  /// `b` at offset `o`.
+  func write(_ o: Int, _ b: [UInt8]) {
+    guard !b.isEmpty else { return }
+    b.withUnsafeBytes { unsafe UnsafeMutableRawPointer(bitPattern: address + UInt(o))!.copyMemory(from: $0.baseAddress!, byteCount: b.count) }
   }
   func zero() { unsafe UnsafeMutableRawPointer(bitPattern: address)!.initializeMemory(as: UInt8.self, repeating: 0, count: 4096) }
 }

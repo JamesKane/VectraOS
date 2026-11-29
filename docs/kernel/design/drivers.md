@@ -456,3 +456,30 @@ the kernel.
   second end), ended with a holder that lets go (no forced path), a BTI and
   an interrupt revoked; budget `supply.end_to_clear` (limit not yet set,
   D169 §8).
+
+## The panic quiesce list (D196)
+
+`system_powerctl(QUIESCE_SET)` (Kernel/PanicQuiesce.swift; the format, checks,
+store and replay are lib/quiesce, host-tested by QuiesceTests with a model
+machine). Zircon has nothing like it; it exists because a panic warm boot
+(D191) starts a kernel over devices that nobody stopped, and on the Orange
+Pi 6 Plus that resets the SoC.
+
+- A set is up to 8 operations (write, read-modify-write, poll with a timeout)
+  under a key devmgr chooses; 128 sets; polls 1 ms each and 20 ms together,
+  checked at registration. Storage: 11 PMM pages, taken at the first call.
+- Every address must lie in the MMIO resource the call names
+  (`Resources.validate`); the page of each register is mapped then (device
+  memory, `shared`: the driver that owns it maps it too), so the replay maps
+  and allocates nothing and takes no lock. Lock order: list lock -> aspace
+  -> heap -> pmm.
+- A replacement is built and published (`active` stored last, behind a
+  barrier) before the old set is deactivated and unmapped, so a CPU stopped
+  by the panic's IPI in the middle of a registration leaves a list whose
+  sets are whole.
+- `WarmBoot.enterAfterPanic` replays after `Ipi.stopOthers` and before the
+  controllers and IOMMUs go off. A fault in the replay is a second panic,
+  which resets (`entering`).
+- Tests: QuiesceTests (host); `boot-crash-warm` checks the console's replay
+  line and that the next devmgr finds no function with bus mastering on.
+

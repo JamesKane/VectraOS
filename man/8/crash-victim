@@ -1,0 +1,33 @@
+page crash-victim 8
+summary a program that crashes on purpose, to test crash records
+src services/crashd/victim/Main.swift
+keys crash fault null jump site test victim
+
+# SYNOPSIS
+
+```usage
+crash-victim [null|jump|threads|site N|ok]
+```
+
+# DESCRIPTION
+
+`crash-victim` crashes in a way crashd(8) records.
+It is in bootfs's `bin/`, for the tests of the crash records; nothing starts it but a person or a test.
+
+`null`, the default, stores through the address `0x10`, three calls deep, so that the record's fault is a page fault at `0x10` and its backtrace has the three callers' return addresses in this program.
+`jump` calls through a pointer to `0x20`, a fault on fetching the instruction.
+`threads` starts a second thread that spins, then does `null`: the record has both threads' registers.
+`site` <N>, for N from 1 to 6, stores through `0x10` from one of six functions: six crashes that crashd(8) doesn't take for one.
+`ok` exits at once with status 0.
+
+# EXAMPLES
+
+```rc
+crash-victim null
+cat /crash/status
+ls /data/crash
+```
+
+# SEE ALSO
+
+crashd(8), crash(6), proc(4)

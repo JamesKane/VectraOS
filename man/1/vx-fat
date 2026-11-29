@@ -1,0 +1,62 @@
+page vx-fat 1
+summary list, read, write and make FAT32 volumes in an image
+src tools/vx/FatCommand.swift fs/fat32/host/FileDevice.swift fs/fat32/host/SparseImage.swift
+keys fat fat32 esp image efi partition mkfs format sparse
+
+# SYNOPSIS
+
+```usage
+vx fat image[@partition] ls [path] | cat path | put local path
+        | put-pattern seed size path | mkdir path | rm path
+        | format [label] | extract out
+vx fat image pack out | unpack in
+vx fat pattern out seed size
+```
+
+# DESCRIPTION
+
+`vx fat` works on a FAT32 volume (fat32(6)) in <image>: a file that is the volume itself, or a disk image with a GUID partition table, where it takes the partition named after `@`, or the first EFI system partition.
+It is the engine of fatfs(4), run on the host over a file, so that an image can be made with an ESP's files, or looked into, without booting.
+Paths are `/`-separated names from the volume's root, long names and spaces as they are.
+Each verb that changes the volume ends with it synced and marked clean.
+
+: `ls`
+  A line for each entry of the directory, `d` or `-`, its size and its name.
+: `cat`
+  The file's bytes on standard output.
+: `put`
+  The local file as <path>, replacing the file there if there is one. Its directory must be there.
+: `put-pattern`
+  <size> bytes of a pattern made from <seed> as <path>: byte i is (31 i + 7 seed) mod 251, which tests make again without a file (boot-fat's).
+: `mkdir`
+  A directory.
+: `rm`
+  A file, or a directory with nothing in it.
+: `format`
+  Makes a new volume on the whole image or partition, its label <label> (`VECTRA`): everything the partition held is gone. It fails on a partition under about 33 MiB.
+: `extract`
+  The partition's bytes, which are the volume, as a file, for fsck_msdos.
+: `pack`, `unpack`
+  <image>'s non-zero 4 KiB pieces as a file and back, how a fixture the host's own tools made is kept small.
+: `pattern`
+  What `put-pattern` writes, as a local file.
+
+vx-disk(1) makes an image's EFI system partitions volumes this way.
+
+# EXAMPLES
+
+```text
+% vx disk build/esp.img 128M esp:64M:efi 'taisce:*'
+% vx fat build/esp.img@esp mkdir EFI
+% vx fat build/esp.img@esp mkdir EFI/vectra
+% vx fat build/esp.img@esp put bootfs.img croi/bootfs.img
+% vx fat build/esp.img ls EFI
+```
+
+# SEE ALSO
+
+vx(1), vx-disk(1), fatfs(4), fat32(6)
+
+# DIAGNOSTICS
+
+`fat: <file> has no partition table` for an `@partition` on a bare volume, `fat: <file>: no partition <name>` or `no EFI system partition`, `fat: no such file` or `no such directory`, and `fat: <error>` for what the volume refused (`notFound`, `exists`, `notEmpty`, `badName`, `noSpace`, `notFat32`, `tooSmall`); each exits 1.

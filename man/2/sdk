@@ -117,7 +117,7 @@ A program that draws its pixels elsewhere (a GPU: Loinnir's window, a Vulkan swa
 `setPresentMode` makes the window's presents `.fifo`, as it starts, or `.mailbox` (radharc(4)): a present of a mailbox window doesn't wait for the last one's answer, and a present drawn replaces the one Radharc hasn't shown yet, whose image is free when the present returns; `canPresent` is then always true, and Radharc shows the newest drawn at each vblank. A restarted Radharc is told it again.
 `imageIsFree` says whether Radharc reads the image no more, which is true until it is first presented and again once a later present has been shown or has replaced it, and `removeImage` takes it back from the window.
 The images are added again, and the last present shown, to a restarted Radharc, as the surface's buffers are.
-Keys come as `.keyDown` and `.keyUp` with the key's HID usage (`KeyUsage`), its unshifted character in the layout and the modifiers after it, the pointer as `.pointer` in the window's points with its buttons, and the wheel as `.wheel`, a notch 10 points; only the focused window has keys.
+Keys come as `.keyDown` and `.keyUp` with the key's HID usage (`KeyUsage`), its unshifted character in the layout, what it typed with the modifiers held (`typed`; 0 where there is none) and the modifiers after it, a key held down as further `.keyDown`s with `isRepeat` set (radharc(4)), the pointer as `.pointer` in the window's points with its buttons, and the wheel as `.wheel`, a notch 10 points; only the focused window has keys.
 The close box is `.close`, and the program decides; so is a popup's owner closing.
 A window that placed itself hears `.moved`.
 `listID` is the window's id in Radharc's window list (radharc-windows(5)), whose verbs take it; nil while Radharc is gone, and new once it is back.
@@ -165,5 +165,5 @@ radharc(4), radharc-window(5), radharc-chooser(5), tracker(4), plumber(4), uicor
 
 A port listened on stays open, and its thread blocked in a read, until the program ends: there is no `stopListening`.
 Secure surfaces, accessibility trees and a program's own buffers are not in the SDK yet, and neither are audio, threads with intents, or drag and drop.
-Key repeat is not given (`isRepeat` is never set), since Radharc has none.
+A repeat is a `.keyDown` again: an app that acts once on a press (a shortcut) ignores those with `isRepeat`.
 Every window is at 1×.

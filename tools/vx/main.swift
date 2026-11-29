@@ -15,6 +15,8 @@
 //                             with --desktop, the launcher and Radharc
 //   vx cpu -k NODEKEY [-r ROOT] [-c CMD] NODE
 //                             rc on a node, with this terminal (CpuCommand.swift, D77)
+//   vx install [-k NODEKEY] [-n NAME] [-m MANIFEST] [--run] NODE PROGRAM [ARG...]
+//                             a program onto a node's volume as an app, started there (InstallCommand.swift, D188)
 //   vx bench [--runs N] [--record [--accept]] [--enforce] [--compare REF]
 //                             the boot budgets under KVM, judged against
 //                             this machine's history (BenchCommand.swift)
@@ -50,6 +52,7 @@
 //   vx library-note OUT.c LIB.so...           a program's note of its libraries' builds (D124)
 //   vx disk FILE SIZE [NAME:SIZE|NAME:* ...]  a disk image with a GPT and Taisce volumes (vx-disk(1))
 //   vx fsck FILE [PARTITION]                  checks an image's Taisce volume
+//   vx fat IMAGE[@PARTITION] ls|cat|put|mkdir|rm|format  a FAT32 volume in an image (vx-fat(1))
 //   vx check-pixels FILE.ppm X,Y,R,G,B...
 //   vx dtc IN.dts -o OUT.dtb [-I DIR]... [--cc CLANG] [--check]   a devicetree (DtcCommand.swift, D154)
 //   vx qemu-monitor SOCKET COMMAND...         (MonitorCommand.swift)
@@ -70,7 +73,7 @@ func arches(_ args: [String]) -> [String] {
 
 var args = Array(CommandLine.arguments.dropFirst())
 guard let command = args.first else {
-  fail("usage: vx build|test|boot|cpu|remote|reload|bench|trace|loc|mutate|man|hardware|rc-oracle|acpi|theme|shaders|ci [options]")
+  fail("usage: vx build|test|boot|cpu|remote|reload|install|bench|trace|loc|mutate|man|hardware|rc-oracle|acpi|theme|shaders|ci [options]")
 }
 args.removeFirst()
 
@@ -79,6 +82,7 @@ case "elf2efi": exit(elf2efiCommand(args) ? 0 : 1)
 case "mkbootfs": exit(mkbootfsCommand(args) ? 0 : 1)
 case "library-note": exit(libraryNoteCommand(args) ? 0 : 1)
 case "disk": exit(diskCommand(args) ? 0 : 1)
+case "fat": exit(fatCommand(args) ? 0 : 1)
 case "fsck": exit(fsckCommand(args) ? 0 : 1)
 case "check-pixels": exit(checkPixelsCommand(args) ? 0 : 1)
 case "dtc": exit(dtcCommand(args) ? 0 : 1)
@@ -89,6 +93,7 @@ case "mathgen": exit(mathgenCommand(args) ? 0 : 1)
 case "cpu": exit(cpuCommand(args) ? 0 : 1)
 case "remote": exit(remoteCommand(args) ? 0 : 1)
 case "reload": exit(reloadCommand(args) ? 0 : 1)
+case "install": exit(installCommand(args) ? 0 : 1)
 default: break
 }
 
@@ -111,5 +116,5 @@ case "acpi": exit(acpiCommand(args) ? 0 : 1)
 case "theme": exit(themeCommand(args) ? 0 : 1)
 case "shaders": exit(shadersCommand(args) ? 0 : 1)
 case "ci": exit(ci(args) ? 0 : 1)
-default: fail("unknown command \(command); vx has build, test, boot, cpu, remote, bench, trace, loc, mutate, man, hardware, firmware, rc-oracle, acpi, theme, shaders and ci")
+default: fail("unknown command \(command); vx has build, test, boot, cpu, remote, reload, install, bench, trace, loc, mutate, man, hardware, firmware, rc-oracle, acpi, theme, shaders and ci")
 }

@@ -1,0 +1,70 @@
+page crashlog 6
+summary the kernel's panic record: a region of RAM that holds the last panic across a reset
+src lib/crashlog/CrashLog/CrashLog.swift kernel/Kernel/PanicRecord.swift boot/Loader/Main.swift lib/handoff/include/handoff.h
+keys crash panic record region reset warm checksum crc loader handoff persist survive
+
+# SYNOPSIS
+
+```text
+croi_handoff_t.crashlog, .crashlog_size
+CROI_MEM_CRASHLOG
+CROI_ZBI_TYPE_CRASHLOG
+system_powerctl(CLEAR_CRASHLOG)
+```
+
+# DESCRIPTION
+
+When the kernel panics it writes a record of the panic to a region of RAM that the next boot reads, so that a panic after which the machine resets leaves its cause behind.
+
+The loader reserves the region, 128 KiB, before it allocates anything else: at a place derived from where the machine's memory starts (128 MiB above it, or a little further when firmware holds that), which is the same on every boot of one machine and firmware.
+It passes the region in the handoff, and types it `CROI_MEM_CRASHLOG` in the memory map, so that the kernel never allocates it and nothing maps it for a process.
+It doesn't clear it: whatever was there is the last boot's, or RAM's after power-on, and the kernel checks.
+
+The record is a 128-byte header and sections of text.
+The header holds a magic, a version, a state, the length of the sections, a CRC-32C, the panic's sequence number and count of those replaced unread, the CPU, the time since boot, the address the kernel image ran at and was linked at, and the architecture.
+The CRC covers the header but for the state, and the sections: no byte of a record that doesn't check is believed, and the contents of RAM after a power cut, or a reset that cleared it, are never taken for one.
+The sections are the panic's message, the exception report with the registers when the panic was an exception, the return addresses, and the last 120 lines of the debuglog.
+The writer stores the magic last, after the CRC, so a panic that dies while writing leaves no record; it needs no lock and allocates nothing, and writes the lines back out of the CPU's caches before the machine resets.
+A second panic inside the writing of the first is dropped.
+
+At the next boot the kernel prints a record it finds on the console (its message, registers, backtrace and the end of the log) and marks it shown, which the CRC leaves out, so that the next boot after that doesn't print it again.
+It puts a copy in the boot data, as an item of type `CROI_ZBI_TYPE_CRASHLOG`, which crashd(8) reads and publishes to `/data/crash`.
+Only then does `system_powerctl` with `CROI_SYSTEM_POWERCTL_CLEAR_CRASHLOG` clear the region, so that a boot that dies before the record is on the disk still has it.
+A new panic replaces whatever is there.
+
+A warm boot (warmboot(8)) keeps the region, and the record in it.
+
+## After a panic: a warm boot
+
+A machine whose reset clears RAM, as the Orange Pi 6 Plus's does, loses the record with the reset.
+With `croi.panic=warmboot` on the kernel's command line the panic goes into a new kernel instead, without a reset: RAM stays, and the new kernel prints the record, hands it to crashd(8) and carries on.
+Reset stays the default.
+It needs the loader to keep the kernel's file (`croi.panic=warmboot` is read by the loader too, which keeps a copy of the ELF in `CROI_MEM_KERNEL_FILE` pages), and amd64 or arm64.
+
+User space has started and the kernel has built the next kernel ahead of the panic: its image loaded at a new random base, its handoff and page tables, and this boot's bootfs where it is, unchanged.
+That costs about 20 MiB of RAM: the kept ELF, the next image (each about 9 MiB) and the handoff run with its tables, and none for the bootfs.
+When a panic comes it writes the record, stops the other CPUs (arm64: turns them off), turns off the interrupt controller's tables and the IOMMUs, as a warm boot does, and jumps.
+The panic resets the machine as before if it can't: the kernel isn't armed, a second panic comes while it jumps, a CPU doesn't stop, the panic is on amd64's other-than-boot CPU, or the record from the last panic is still waiting in the region, which is so until crashd(8) has published it: a panic that repeats before then resets, so a loop of panics can't become a loop of warm boots that never reaches crashd.
+After crashd clears the record the kernel builds the next one again.
+
+The devices aren't stopped by devmgr(8): nothing in a panic can ask it to.
+devmgr hands the kernel the writes that stop them ahead of time (system_powerctl(2) `QUIESCE_SET`): for each PCI function it finds, the write that turns off its bus mastering.
+Before the jump, with the other CPUs stopped, the panic replays them in the order they were registered and says so on the console (`panic quiesce: <n> sets, <w> writes, <p> polls, <t> timed out`).
+A replay that faults is a second panic, and resets.
+The Orange Pi 6 Plus needs it: with devices running, the hardware resets within milliseconds of the jump, and with their bus mastering off it doesn't.
+
+# SEE ALSO
+
+crash(6), crashd(8), system_powerctl(2), reboot(8)
+
+# BUGS
+
+The region survives only what leaves RAM alone.
+The Orange Pi 6 Plus's reset isn't one: its firmware runs again and RAM reads zero afterward, so a panic there leaves the console's report and nothing in the region.
+QEMU's reset (`system_reset`) and a warm boot keep RAM.
+A reset that clears memory, a power cut, and a firmware that uses the region's pages before the loader runs again lose the record, and nothing says so but the record's absence.
+A machine whose memory map changes between boots (memory added or removed, or firmware that allocates differently) may find the region elsewhere, and miss a record that is there.
+The warm boot after a panic stops only what devmgr registered: bus mastering of PCI functions.
+A device that runs on its own memory accesses after that, or one that devmgr gave no function for (a platform device), is left running; the Orange Pi 6 Plus's GPU, running, did not stop the warm boot.
+The replay's writes reach a function through its configuration space: a function behind a link that is down, or a controller that has been powered off, is read as the hardware answers.
+A panic before the kernel has set up its page tables, or inside the writing of the record, leaves none; the console report is the only one.

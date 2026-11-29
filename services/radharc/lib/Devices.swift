@@ -28,6 +28,12 @@ public struct KeyboardDecoder: Sendable {
     runes = (0..<Keymap.usages).map { map[.none, UInt8($0)] }
   }
 
+  /// A new layout's keymap: the usage of a held rune comes from it from now
+  /// on (a key held across the change keeps the rune it went down as).
+  public mutating func use(_ map: Keymap) {
+    runes = (0..<Keymap.usages).map { map[.none, UInt8($0)] }
+  }
+
   /// The usage a held rune comes from (0: none known).
   public func usage(of rune: UInt32) -> UInt16 {
     if let u = runes.firstIndex(of: rune) { return UInt16(u) }
@@ -42,7 +48,7 @@ public struct KeyboardDecoder: Sendable {
       switch r {
       case KeyRune.shift: m |= InputEvent.Modifier.shift
       case KeyRune.ctl: m |= InputEvent.Modifier.control
-      case KeyRune.alt, KeyRune.altgr: m |= InputEvent.Modifier.alt
+      case KeyRune.alt: m |= InputEvent.Modifier.alt  // AltGr is no Alt: it makes characters (`typed`)
       case KeyRune.mod4: m |= InputEvent.Modifier.superKey
       default: break
       }
@@ -66,6 +72,14 @@ public struct KeyboardDecoder: Sendable {
       while end < bytes.count && bytes[end] != 0 { end += 1 }
       let message = bytes[start..<end]
       start = end + 1
+      // `c`: what the press just decoded typed, with the modifiers and the
+      // layout; the event carries it in `ax` (InputEvent.swift).
+      if message.first == UInt8(ascii: "c"), let (rune, _) = UTF8Text.first(message.dropFirst()),
+        let i = out.indices.last, out[i].kind == .keyDown, out[i].ax == 0
+      {
+        out[i].ax = Int32(bitPattern: rune)
+        continue
+      }
       guard let kind = message.first, kind == UInt8(ascii: "k") || kind == UInt8(ascii: "K") else { continue }
       var now: [UInt32] = []
       var rest = message.dropFirst()

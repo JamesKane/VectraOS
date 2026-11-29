@@ -1,0 +1,86 @@
+page crash 6
+summary crash records: the files in /data/crash, a user crash's and a kernel panic's
+src services/crashd/lib/CrashFile.swift services/crashd/lib/CrashPolicy.swift
+keys crash record panic fault backtrace registers objects attributes Crash tracker
+
+# SYNOPSIS
+
+```text
+/data/crash/<n>
+```
+
+# DESCRIPTION
+
+A crash record is a text file in `/data/crash`, written by crashd(8).
+Its name is its number, in the order the records were made; its attributes, which tracker(4) can query, say what it is:
+
+: `Crash:Kind`
+  `user` or `kernel`.
+: `Crash:Program`
+  The program's name; `kernel` for a panic.
+: `Crash:Pid`
+  The process's koid (user).
+: `Crash:Time`
+  Seconds since the epoch, UTC.
+  For a kernel record, when it was published, not when the machine panicked, which the text says.
+: `Crash:Fault`
+  `fatal-page-fault`, `undefined-instruction`, `unaligned-access`, `sw-breakpoint`, `hw-breakpoint`, `policy-error` or `general`; `panic` for the kernel.
+: `Crash:Address`
+  The faulting address (user), as `0x` and hex.
+: `Crash:Count`
+  How many times this crash happened, within the window crashd(8) merges them in.
+: `Crash:Message`
+  A kernel panic's message.
+
+The file begins with an ndb(6) line of the same facts, then sections, each opened by a line `[name]`.
+
+A user record (the first line is one line: the fields after `...` are cut here, to fit):
+
+```text
+crash=user pid=42 tid=43 program=crash-victim time=1700000000 exception=...
+[registers]
+thread 43 (faulted)
+x0=0x1 x1=0x10 ...
+[backtrace]
+0 0x4011a4 bin/crash-victim+0x11a4
+1 0x4011d8 bin/crash-victim+0x11d8
+[objects]
+0x400000 0x2000 r-x 0x0 bin/crash-victim
+```
+
+`[registers]` has a `thread <koid>` line for each thread, and its registers as `name=value` words, in the architecture's names; the faulting thread is marked.
+`[backtrace]` lists the faulting thread's program counter, the link register's value where the architecture has one and the function didn't save it, and the return addresses of its frame chain, innermost first, each as an object and an offset where it is in one of `[objects]`.
+`[objects]` is the process's mappings: base, size, permissions, the offset into the object, and its name (the file's path for one of bootfs(4)'s), which is linkmap(6)'s view of what the process had loaded.
+
+A kernel record:
+
+```text
+crash=kernel arch=arm64 sequence=1 overwritten=0 cpu=0 uptime_ms=15240 ...
+[message]
+test panic (system_powerctl TEST_PANIC)
+[registers]
+...
+[backtrace]
+0xffffff8000214c3c
+[log]
+[00014.870]     0:    0> ...
+```
+
+`[registers]` is the exception's registers as the console printed them, or for a panic that was not an exception the panicking call's frame and stack pointers; `[backtrace]` the program counter and return addresses, as they were at run time: subtract `image` and add `link` to symbolize against the kernel's link map; `[log]` the debuglog's last lines.
+`sequence` counts the panics the crash log region has held since power-on and `overwritten` those a later panic replaced before they were published.
+
+# EXAMPLES
+
+Every crash of one program, newest first (`Crash:Kind`, `Crash:Program`, `Crash:Fault` and `Crash:Time` are indexed):
+
+```rc
+query 'Crash:Program == "crash-victim" order by Crash:Time desc'
+```
+
+# SEE ALSO
+
+crashd(8), crashlog(6), proc(4), tracker(4), ndb(6), linkmap(6)
+
+# BUGS
+
+A record can't say which of its fields an unusual kernel left out: a panic before the kernel had the region, or in the first moments of boot, leaves none.

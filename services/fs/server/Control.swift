@@ -19,6 +19,8 @@ enum ControlRequest {
   /// A swarm member's address and mcr key.
   case addSwarm(String, [UInt8])
   case removeSlot(Int)
+  /// `sync`: commit now, and ring `syncDone` once it has been.
+  case sync
 }
 
 extension FsService {
@@ -26,7 +28,18 @@ extension FsService {
   public func control(_ line: String) throws(NodeError) {
     let words = Self.words(line)
     let request: ControlRequest
-    if words == [Array("snap".utf8)] {
+    if words == [Array("sync".utf8)] {
+      // Waits for the commit, so a write that returns says it is on the disk.
+      let before = (try? Counter.read(syncDone)) ?? 0
+      lock.withLock { requests.append(.sync) }
+      try? Counter.add(requestBell, 1)
+      do throws(Status) {
+        try Counter.wait(syncDone, until: before + 1, deadline: Clock.monotonic() + Self.syncPatience)
+      } catch {
+        throw .io
+      }
+      return
+    } else if words == [Array("snap".utf8)] {
       request = .snap
     } else if words.count == 2, words[0] == Array("unsnap".utf8) {
       request = .unsnap(words[1])
@@ -97,6 +110,10 @@ extension FsService {
     }
     for request in asked {
       switch request {
+      case .sync:
+        let failed: TaisceError? = { do throws(TaisceError) { try commit(); return nil } catch { return error } }()
+        noteRequest(failed == nil ? "sync done" : "sync failed: " + Self.words(failed!))
+        try? Counter.add(syncDone, 1)
       case .snap:
         // Writes behind first: a snapshot is what's committed.
         let failed = writeBackAll()

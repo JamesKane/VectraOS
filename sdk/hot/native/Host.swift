@@ -31,7 +31,10 @@ import Sys
   public let block: UnsafeMutableRawPointer
   let namespace: Namespace
   let directory: String, name: String
-  let vmex: UInt32
+  /// The right to make memory run, if the manifest's `reload` gave it (a
+  /// cpu image's program): otherwise the images come as memory that already
+  /// runs, from the launcher (the manifest's `hot`, D195).
+  let vmex: UInt32?
   /// The file as last seen, and when it was looked at.
   var seen: NodeIPC.Stat?
   var looked: Int64 = 0
@@ -51,8 +54,7 @@ import Sys
   /// A host for the image at `path` in `namespace`, its state block mapped
   /// (zeroed the first time), and the image loaded.
   public init(image path: String, namespace: Namespace) throws(Failure) {
-    guard let vmex = Startup.current.take(HandleType.info(HandleType.resource(.system), 3))?.release() else { throw .noVmex }
-    self.vmex = vmex
+    vmex = Startup.current.take(HandleType.info(HandleType.resource(.system), 3))?.release()
     self.namespace = namespace
     let bytes = Array(path.utf8)
     let slash = bytes.lastIndex(of: UInt8(ascii: "/")) ?? -1
@@ -88,14 +90,25 @@ import Sys
   mutating func load(_ stat: NodeIPC.Stat) throws(Failure) {
     seen = stat
     let path = directory + "/" + name
-    let memory: NodeIPC.Memory
-    do throws(NamespaceError) { memory = try namespace.memory(path, executable: false) } catch {
-      throw .image("\(path): can't be read")
+    // With a VMEX range the image is a copy made runnable here; without,
+    // the launcher's memory, which runs already (D195).
+    var memory: NodeIPC.Memory
+    do throws(NamespaceError) { memory = try namespace.memory(path, executable: vmex == nil) } catch {
+      throw .image("\(path): can't be read\(vmex == nil ? " as memory that runs (no `reload` or `hot` in the manifest?)" : "")")
     }
-    guard let index = DynamicLinker.openFresh(memory.vmo.raw, size: memory.size, name: name, vmex: vmex) else {
+    let opened: Int?
+    if let vmex {
+      opened = DynamicLinker.openFresh(memory.vmo.raw, size: memory.size, name: name, vmex: vmex)
+      _ = consume memory
+    } else {
+      // The linker keeps the handle it is given for good: a duplicate.
+      guard let kept = try? memory.vmo.duplicate() else { throw .image("\(name): can't be kept") }
+      opened = DynamicLinker.openRunnable(kept.release(), size: memory.size, name: name)
+      _ = consume memory
+    }
+    guard let index = opened else {
       throw .image(DynamicLinker.takeFailure() ?? "\(name): can't be loaded")
     }
-    _ = consume memory
     guard let size = DynamicLinker.symbol("hot_state_size", in: index),
       let hash = DynamicLinker.symbol("hot_state_hash", in: index),
       let frame = DynamicLinker.symbol("hot_frame", in: index)

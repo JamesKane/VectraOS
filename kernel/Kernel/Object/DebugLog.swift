@@ -151,6 +151,29 @@ enum DebugLog {
         }
     }
 
+    /// The last `lines` records, formatted as the console prints them, one
+    /// byte at a time to `out` (a panic's record, D191). It takes no lock and
+    /// allocates nothing: a panic may come from anywhere.
+    static func tail(lines: Int, _ out: (UInt8) -> Void) {
+        var ring = reader()
+        let present = Int(truncatingIfNeeded: written.load(ordering: .acquiring) &- ring.position)
+        var record = InlineArray<256, UInt8>(repeating: 0)
+        var line = InlineArray<320, UInt8>(repeating: 0)
+        var skip = max(0, present - lines)
+        var dropped: UInt64 = 0
+        var span = record.mutableSpan
+        while true {
+            let got = span.withUnsafeMutableBytes { unsafe ring.read(to: $0.baseAddress!, dropped: &dropped) }
+            guard got else { break }
+            if skip > 0 {
+                skip -= 1
+                continue
+            }
+            let length = span.withUnsafeMutableBytes { unsafe format(UInt64(UInt(bitPattern: $0.baseAddress!)), into: &line) }
+            for i in 0..<length { out(line[i]) }
+        }
+    }
+
     /// `[sssss.mmm] ppppp:ttttt> text\n`, as Zircon's dumper prints it.
     private static func format(_ at: UInt64, into line: inout InlineArray<320, UInt8>) -> Int {
         let record = unsafe UnsafePointer<croi_log_record_t>(bitPattern: UInt(at))!.pointee

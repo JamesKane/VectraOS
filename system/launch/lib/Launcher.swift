@@ -36,10 +36,16 @@ public struct AppSource: Sendable {
   /// runnable: what `install` asks, so that the installer hears it refused
   /// rather than the first start failing.
   public var allowed: @Sendable (_ app: String, _ program: String) throws(LaunchError) -> Void
+  /// A new channel to the tree of app `app`'s hot directory `directory`: its
+  /// files, made runnable by the launcher for the app's hot reload (D195).
+  /// nil if the image has none.
+  public var hot: (@Sendable (_ app: String, _ directory: String) throws(LaunchError) -> Handle)?
 
   public init(manifest: @escaping @Sendable (String) throws(LaunchError) -> String,
               program: @escaping @Sendable (String, String) throws(LaunchError) -> ProgramEntry,
-              allowed: @escaping @Sendable (String, String) throws(LaunchError) -> Void) {
+              allowed: @escaping @Sendable (String, String) throws(LaunchError) -> Void,
+              hot: (@Sendable (String, String) throws(LaunchError) -> Handle)? = nil) {
+    self.hot = hot
     self.manifest = manifest
     self.program = program
     self.allowed = allowed
@@ -163,6 +169,10 @@ public final class Launcher: @unchecked Sendable {
   /// tree forwards walks to it from the launcher's dispatcher, which can't
   /// wait on itself).
   var control: (dispatcher: IPCDispatcher, tree: NodeTree, nodes: [TreeNode], thread: UInt32)?
+  /// What `machine` grants (Machine.swift), made the same way.
+  var machine: (dispatcher: IPCDispatcher, tree: NodeTree, nodes: [TreeNode], thread: UInt32)?
+  /// A restart or power-off has been asked: once.
+  var machineAsked = false
   let mutex = Lock()
   /// One install at a time: the check that a name is free and its service.
   let installing = Lock()
@@ -400,7 +410,7 @@ public final class Launcher: @unchecked Sendable {
         throw LaunchError("\(m.file): can't make a job: \(error.rawValue)")
       }
       locked { services.append(service) }
-      if m.grants.contains(where: { $0.viaSvc }) || m.launcherLine != 0 { try buildSvc(service) }
+      if m.grants.contains(where: { $0.viaSvc }) || m.launcherLine != 0 || m.machineLine != 0 || m.hotLine != 0 { try buildSvc(service) }
       // An app waits to be asked for.
       if m.app != nil {
         locked { service.state = "stopped" }
@@ -477,6 +487,24 @@ public final class Launcher: @unchecked Sendable {
         throw s.manifest.error(s.manifest.launcherLine, "can't serve the launcher's tree: \(error.rawValue)")
       }
     }
+    if s.manifest.machineLine != 0 {
+      do throws(Status) {
+        svc.mount("machine", try machineChannel(), removeWhenGone: false)
+      } catch {
+        throw s.manifest.error(s.manifest.machineLine, "can't serve the machine's tree: \(error.rawValue)")
+      }
+    }
+    // `hot`: an app on the volume's own images, made runnable here (D195).
+    if s.manifest.hotLine != 0 {
+      guard s.volume, let hot = volume?.hot else {
+        throw s.manifest.error(s.manifest.hotLine, "'hot' is for an app on the volume of an image that runs apps from it")
+      }
+      do throws(LaunchError) {
+        svc.mount("hot", try hot(s.manifest.service, s.manifest.hotDirectory), removeWhenGone: false)
+      } catch {
+        throw s.manifest.error(s.manifest.hotLine, "can't serve /svc/hot: \(error.description)")
+      }
+    }
     locked { s.svc = svc }
   }
 
@@ -498,7 +526,7 @@ public final class Launcher: @unchecked Sendable {
     let startup = Startup(args: [m.service] + m.args + asked)
     // An app on the volume builds its /svc when it first starts: the
     // services it uses may not have been there when it was installed.
-    if s.volume, locked({ s.svc }) == nil, m.grants.contains(where: { $0.viaSvc }) { try buildSvc(s) }
+    if s.volume, locked({ s.svc }) == nil, m.grants.contains(where: { $0.viaSvc }) || m.hotLine != 0 { try buildSvc(s) }
     startup.mount(try sys("its /env") { () throws(Status) in try env.channel(EnvGroups.variables(m.environment)) }, at: "/env")
     var export: Export?
     if m.exports {
@@ -1046,12 +1074,9 @@ public final class Launcher: @unchecked Sendable {
   /// How long `stop` waits for each service's `shutdown` line.
   public static let shutdownPatience: Int64 = 5_000_000_000
 
-  /// Ends every service and the launcher's threads. First, each running
-  /// service's `shutdown` line is written to its file, the last started
-  /// first, while every service still runs (devmgr's stops the devices):
-  /// each on a thread of its own, waited for `shutdownPatience` at most.
-  public func stop() {
-    locked { stopping = true }
+  /// Writes each running service's `shutdown` line, the last started first
+  /// (`stop`'s first part, and a restart's or power-off's, Machine.swift).
+  func announceShutdown() {
     let asked = locked {
       services.reversed().compactMap { s -> (service: String, file: String, text: String)? in
         guard let d = s.manifest.shutdown, s.process != nil, s.export != nil else { return nil }
@@ -1065,6 +1090,16 @@ public final class Launcher: @unchecked Sendable {
       }) else { continue }
       _ = try? thread.wait(for: Signals.terminated, deadline: Clock.monotonic() + Launcher.shutdownPatience)
     }
+  }
+
+  /// Ends every service and the launcher's threads. First, each running
+  /// service's `shutdown` line is written to its file, the last started
+  /// first, while every service still runs (devmgr's stops the devices):
+  /// each on a thread of its own, waited for `shutdownPatience` at most.
+  public func stop() {
+    locked { stopping = true }
+    announceShutdown()
+    stopMachineTree()
     if let statusNode { tree.remove(statusNode) }
     statusNode = nil
     if let c = locked({ control }) {

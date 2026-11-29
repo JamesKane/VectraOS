@@ -564,8 +564,32 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
         saved.withLock { s in for (a, command) in zip(addresses, s) { ecam.write16(a, 4, command) } }
       })
     }
+    // For a panic's warm boot (D196): each function's bus mastering off, as the
+    // kernel's panic replays it, which a panic can't ask us to do. Registered through
+    // a resource for the register's page, made from the MMIO root devmgr holds.
+    var panicList = PanicList.Outcome()
+    if powerRaw != 0 {
+      let power = Handle(raw: powerRaw)  // borrowed: devmgr's for its life
+      let root = Handle(raw: mmioRaw)
+      for f in functions {
+        guard f.address.segment == 0, let w = ecam.window(f.address.bus) else { continue }
+        let register = PanicList.commandRegister(base: w.base, f.address)
+        do throws(Status) {
+          try PanicList.register(power: power, root: root, key: PanicList.key(f.address), register: register,
+                                 steps: PanicList.busMasterOff(register: register))
+          panicList.registered += 1
+        } catch {
+          panicList.refused += 1
+        }
+      }
+      _ = power.release()
+      _ = root.release()
+    }
+    let busMasters = addresses.filter { ecam.read16($0, Register.command) & Command.busMaster != 0 }.count
     let enumerated = Clock.monotonic() - t1
     let enumeration = "\(functions.count) functions in \(enumerated / 1000) us, \(ecam.mappedBuses) buses mapped\n"
+      + "bus mastering on at start: \(busMasters)\n"
+      + "panic quiesce list: \(panicList.text)\n"
     findings.lock.withLock { findings.enumeration = enumeration }
 
     // The IOMMUs, each named to the kernel; the stub where none covers a device.
@@ -1145,8 +1169,8 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
             clocks += 1
           }
         }
-        // A disk's sd(3) directory, at dev/sd<letter><n>.
-        if let d = e.driver, same(d.deviceClass, "block"), !d.sdLetter.isEmpty {
+        // A disk's sd(3) directory, at dev/sd<letter><n>: a block driver's, or a USB host's, for its stick.
+        if let d = e.driver, !d.sdLetter.isEmpty {
           var host = NodeIPC.NodeClient(channel: try launcher.channel(to: service))
           if let sd = try? host.open("sd") {
             let i = disks.firstIndex { same($0.letter, d.sdLetter) } ?? {

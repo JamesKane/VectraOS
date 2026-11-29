@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Boot a croi EFI system partition under QEMU with edk2 firmware.
 #
-#   qemu.sh [--test <text>] [--exits] [--then <command>] [--forward <host>:<guest>]... [--relay <guest>:<host>]... [--bridge <bridge>] [--disk <file>] [--nvme <file>] [--sd <file>] [--emmc <file>] [--timeout <seconds>] [--screendump <file.ppm> [--screendump-device <id>]] [--registers-on <text>] [--iommu intel|amd] [--aia] [--no-acpi] <amd64|arm64|rv64> <esp-dir> <work-dir> <edk2-dir> [qemu args...]
+#   qemu.sh [--test <text>] [--exits] [--then <command>] [--forward <host>:<guest>]... [--relay <guest>:<host>]... [--bridge <bridge>] [--disk <file>] [--nvme <file>] [--sd <file>] [--emmc <file>] [--usb] [--usb-storage <file>] [--keep] [--timeout <seconds>] [--screendump <file.ppm> [--screendump-device <id>]] [--registers-on <text>] [--iommu intel|amd] [--aia] [--no-acpi] <amd64|arm64|rv64> <esp-dir> <work-dir> <edk2-dir> [qemu args...]
 #
 # The ESP directory is served as a virtual FAT drive. Writable firmware
 # variable stores are copied into <work-dir> on first use. With --test the
@@ -28,6 +28,8 @@
 # KEYS` sends each of KEYS (QEMU's key names, separated by spaces) through
 # the monitor's sendkey, to the keyboard the guest's driver last activated
 # (V2 7d: launch-test's key through virtio-input); one holding `qemu:
+# holdkey KEY MS` holds KEY down for MS milliseconds (sendkey's hold time,
+# for key repeat); one holding `qemu:
 # mouse_move DX DY` or `qemu: mouse_button N` runs that command, for the
 # pointer (D83); one holding `qemu: device_add ARGS` adds that device, the
 # way a USB keyboard is plugged in.
@@ -52,6 +54,15 @@
 # --usb adds an xHCI controller (id usb) at slot 0x17, through the IOMMU,
 # with a hub on its port 1 and a mouse on the hub's port 1 (boot-board);
 # the hub's port 2 is free for a keyboard the guest asks for.
+# --usb-storage adds <file> as a USB stick (usb-storage, id stick) on the
+# xHCI controller, made by vx disk with a taisce partition, 64 MiB, as --nvme
+# makes its disk (boot-usb-storage); a write protected one, a copy of it as
+# stick.ro.img in the work directory, is declared as block node stickro,
+# to plug in. The guest plugs and pulls devices out by printing `qemu:
+# device_add ARGS` and `qemu: device_del ID`.
+# --keep (test mode) keeps the --nvme, --sd, --emmc and --usb-storage files as
+# they are, made by the caller, where a test otherwise makes them anew (boot-install: another
+# system's disk, the installer's stick, and the same disks across its boots).
 # --forward connects TCP port <host> on 127.0.0.1 to the guest's port
 # <guest> (vx boot --cpu, boot-cpu); it may be given more than once.
 # --relay is the other way: the guest's calls to 10.0.2.100!<guest> reach
@@ -61,6 +72,9 @@
 # through QEMU's bridge helper (/etc/qemu/bridge.conf must allow it): the
 # guest is a host on that network, its address from the network's DHCP
 # (D149: a node on the LAN beside the board); --forward is ignored then.
+# --reboot lets the guest reset itself and go on, as a machine does: its RAM
+# keeps what it held, which boot-crash needs to see a panic's record at the
+# next boot (test runs otherwise pass -no-reboot, which ends QEMU at a reset).
 # --timeout ends QEMU after <seconds> in test mode (90 by default; boot-cpu,
 # which copies a bootfs over the link to warm-boot, needs more).
 
@@ -81,11 +95,14 @@ acpi=on
 then=
 forwards=() relays=()
 bridge=
+noreboot=(-no-reboot)
 datadisk=
 nvmedisk=
 sddisk=
 emmcdisk=
 usb=
+stickdisk=
+keep=
 while [[ ${1:-} == --* ]]; do
   case $1 in
     --test) expect=${2:?--test needs the text to wait for}; shift 2 ;;
@@ -105,6 +122,9 @@ while [[ ${1:-} == --* ]]; do
     --sd) sddisk=${2:?--sd needs a file}; shift 2 ;;
     --emmc) emmcdisk=${2:?--emmc needs a file}; shift 2 ;;
     --usb) usb=1; shift ;;
+    --usb-storage) stickdisk=${2:?--usb-storage needs a file}; shift 2 ;;
+    --keep) keep=1; shift ;;
+    --reboot) noreboot=(); shift ;;
     --timeout) limit=${2:?--timeout needs seconds}; shift 2 ;;
     *) echo "qemu.sh: unknown option $1" >&2; exit 2 ;;
   esac
@@ -230,24 +250,39 @@ fi
 qemu+=(-drive "if=none,format=raw,file=$datadisk,id=data"
        -device virtio-blk-pci,drive=data,addr=0x13,disable-legacy=on,iommu_platform=on)
 if [[ -n $nvmedisk ]]; then
-  [[ -n $expect ]] && rm -f "$nvmedisk"
+  [[ -n $expect && -z $keep ]] && rm -f "$nvmedisk"
   [[ -f $nvmedisk ]] || "$vx" disk "$nvmedisk" 256M 'taisce:*'
   qemu+=(-drive "if=none,format=raw,file=$nvmedisk,id=nvme" -device nvme,drive=nvme,serial=vectraos,addr=0x16)
 fi
 if [[ -n $sddisk ]]; then
-  [[ -n $expect ]] && rm -f "$sddisk"
+  [[ -n $expect && -z $keep ]] && rm -f "$sddisk"
   [[ -f $sddisk ]] || "$vx" disk "$sddisk" 64M 'taisce:*'
   qemu+=(-drive "if=none,format=raw,file=$sddisk,id=sd" -device sdhci-pci,sd-spec-version=3,addr=0x18
          -device sd-card,drive=sd)
 fi
 if [[ -n $emmcdisk ]]; then
-  [[ -n $expect ]] && rm -f "$emmcdisk"
+  [[ -n $expect && -z $keep ]] && rm -f "$emmcdisk"
   [[ -f $emmcdisk ]] || "$vx" disk "$emmcdisk" 64M 'taisce:*'
   qemu+=(-drive "if=none,format=raw,file=$emmcdisk,id=emmc" -device sdhci-pci,sd-spec-version=3,addr=0x19
          -device emmc,drive=emmc)
 fi
+if [[ -n $usb || -n $stickdisk ]]; then
+  qemu+=(-device qemu-xhci,id=usb,addr=0x17)
+fi
 if [[ -n $usb ]]; then
-  qemu+=(-device qemu-xhci,id=usb,addr=0x17 -device usb-hub,bus=usb.0,port=1 -device usb-mouse,bus=usb.0,port=1.1)
+  qemu+=(-device usb-hub,bus=usb.0,port=1 -device usb-mouse,bus=usb.0,port=1.1)
+fi
+if [[ -n $stickdisk ]]; then
+  [[ -n $expect && -z $keep ]] && rm -f "$stickdisk"
+  [[ -f $stickdisk ]] || "$vx" disk "$stickdisk" 64M 'taisce:*'
+  # The stick is plugged in at the start; the other waits to be, and is
+  # write protected (the drive's, as a card's switch would be).
+  cp "$stickdisk" "$work/stick.ro.img"
+  # As nodes (-blockdev), which outlive the device that pulling out
+  # deletes, so the guest can plug the stick in again.
+  qemu+=(-blockdev "driver=raw,node-name=stick,file.driver=file,file.filename=$stickdisk"
+         -blockdev "driver=raw,node-name=stickro,read-only=on,file.driver=file,file.read-only=on,file.filename=$work/stick.ro.img"
+         -device usb-storage,bus=usb.0,drive=stick,id=stick)
 fi
 
 if [[ -n $expect ]]; then
@@ -262,7 +297,7 @@ if [[ -n $expect ]]; then
   # A guest power-off pauses QEMU instead of ending it, so the screen can
   # still be read once the line is seen.
   [[ -n $screendump ]] && monitor+=(-action shutdown=pause)
-  coproc vm { exec timeout "$limit" "${qemu[@]}" -display none -serial stdio "${second_serial[@]}" "${monitor[@]}" -no-reboot "$@" 2>&1; }
+  coproc vm { exec timeout "$limit" "${qemu[@]}" -display none -serial stdio "${second_serial[@]}" "${monitor[@]}" ${noreboot[@]+"${noreboot[@]}"} "$@" 2>&1; }
   pid=$vm_PID  # bash unsets vm_PID when the coproc ends
   # Its output, kept: bash unsets vm as well when it sees the coproc change
   # state, which a monitor command run meanwhile made it see on rv64.
@@ -280,7 +315,18 @@ if [[ -n $expect ]]; then
     fi
     # The guest plugs a device in.
     if [[ $line =~ qemu:\ device_add\ ([^[:space:]]+) ]]; then
-      "$vx" qemu-monitor "$socket" device_add "${BASH_REMATCH[1]}" > /dev/null || true
+      reply=$("$vx" qemu-monitor "$socket" device_add "${BASH_REMATCH[1]}" || true)
+      [[ -z $reply ]] || echo "qemu.sh: device_add: $reply" >&2
+    fi
+    # The guest pulls a device out.
+    if [[ $line =~ qemu:\ device_del\ ([^[:space:]]+) ]]; then
+      reply=$("$vx" qemu-monitor "$socket" device_del "${BASH_REMATCH[1]}" || true)
+      [[ -z $reply ]] || echo "qemu.sh: device_del: $reply" >&2
+    fi
+    # The guest holds a key down: `holdkey KEY MS` is the monitor's `sendkey KEY MS`,
+    # which presses it now and releases it MS milliseconds later (key repeat).
+    if [[ $line =~ qemu:\ holdkey\ ([^[:space:]]+)\ ([0-9]+) ]]; then
+      "$vx" qemu-monitor "$socket" sendkey "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" > /dev/null || true
     fi
     # The guest asks for keys: each through the monitor's sendkey.
     if [[ $line =~ qemu:\ sendkey\ (.+)$ ]]; then

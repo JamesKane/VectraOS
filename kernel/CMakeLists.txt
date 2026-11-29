@@ -20,6 +20,8 @@ add_library(kernel-swift OBJECT
   Kernel/KernelStack.swift
   Kernel/Main.swift
   Kernel/Panic.swift
+  Kernel/PanicQuiesce.swift
+  Kernel/PanicRecord.swift
   Kernel/Power.swift
   Kernel/WarmBoot.swift
   Kernel/Random.swift
@@ -135,7 +137,7 @@ add_library(kernel-swift OBJECT
   Kernel/Vm/JitSelfTest.swift)
 set_target_properties(kernel-swift PROPERTIES Swift_MODULE_NAME Kernel)
 target_include_directories(kernel-swift PRIVATE include)
-target_link_libraries(kernel-swift PRIVATE croi-fmt croi-handoff croi-pagetables croi-elf croi-acpi)
+target_link_libraries(kernel-swift PRIVATE croi-fmt croi-handoff croi-pagetables croi-elf croi-acpi croi-crashlog croi-quiesce)
 
 # Flag types are BitFlags, never OptionSet (cmake/CheckNoOptionSet.cmake).
 get_target_property(_kernel_sources kernel-swift SOURCES)
@@ -334,6 +336,16 @@ croi_user_program(${_launch_service} PIE SYS SWIFT ${_launch}/tests/native/Servi
 # bin/launch-app: the program the boot test installs on the volume (D188).
 set(_launch_app ${CMAKE_CURRENT_BINARY_DIR}/launchapp.elf)
 croi_user_program(${_launch_app} PIE SYS IPC SWIFT ${_launch}/tests/native/App.swift)
+# boot-devloop's apps (sdk/tests/install): two builds of one tier 0 program, which the
+# test puts on a node's volume with vx install, one over the other. Not in any image.
+set(_devloop ${PROJECT_SOURCE_DIR}/sdk/tests/install)
+set(_devloop_apps)
+foreach(_v 1 2)
+  set(_o ${CMAKE_CURRENT_BINARY_DIR}/devloop${_v}.elf)
+  croi_user_program(${_o} PIE SYS SWIFT ${_devloop}/App.swift ${_devloop}/Version${_v}.swift)
+  list(APPEND _devloop_apps ${_o})
+endforeach()
+add_custom_target(devloop-apps ALL DEPENDS ${_devloop_apps})
 set(_launch_test ${CMAKE_CURRENT_BINARY_DIR}/launchtest.elf)
 croi_user_program(${_launch_test} PIE SYS IPC SWIFT ${_launch}/tests/native/Main.swift ${_launch}/tests/native/Apps.swift)
 # bin/board-test: the board image's client, what a stable board shows.
@@ -363,6 +375,11 @@ croi_user_program(${_edu} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/test/e
 # bin/proc (V3, D79): /proc, a directory a process, every arch.
 set(_proc ${CMAKE_CURRENT_BINARY_DIR}/proc.elf)
 croi_user_program(${_proc} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/proc/Main.swift)
+# bin/crashd (D191): crash records, and bin/crash-victim, which crashes for its tests; every arch.
+set(_crashd_service ${CMAKE_CURRENT_BINARY_DIR}/crashd.elf)
+croi_user_program(${_crashd_service} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/crashd/Main.swift)
+set(_crash_victim ${CMAKE_CURRENT_BINARY_DIR}/crashvictim.elf)
+croi_user_program(${_crash_victim} PIE SYS SWIFT ${PROJECT_SOURCE_DIR}/services/crashd/victim/Main.swift)
 # bin/plumber (V2 item 8, D85): plumber(4)'s files, every arch.
 set(_plumber ${CMAKE_CURRENT_BINARY_DIR}/plumber.elf)
 croi_user_program(${_plumber} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/plumber/Main.swift)
@@ -392,6 +409,11 @@ croi_user_program(${_radharc} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/r
   INCLUDES ${PROJECT_SOURCE_DIR}/graphics/vulkan/c/include ${PROJECT_SOURCE_DIR}/graphics/venus/c/include)
 # Every desktop test program's checks (check, within; user/test/native).
 set(_native_check ${PROJECT_SOURCE_DIR}/user/test/native/Check.swift)
+# bin/tls-test (D190): the TLS 1.3 client against openssl s_server on the
+# host, the roots and the other root it is told to distrust in lib/tls (boot-tls).
+set(_tls_tests ${PROJECT_SOURCE_DIR}/system/tls/tests)
+set(_tls_test ${CMAKE_CURRENT_BINARY_DIR}/tlstest.elf)
+croi_user_program(${_tls_test} PIE SYS IPC SWIFT ${_tls_tests}/native/Main.swift ${_native_check})
 set(_desktop_test ${CMAKE_CURRENT_BINARY_DIR}/desktoptest.elf)
 croi_user_program(${_desktop_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/radharc/tests/native/Main.swift)
 # bin/minimal, the SDK's reference app, and bin/sdk-test (boot-sdk).
@@ -470,13 +492,15 @@ set(_xhci ${CMAKE_CURRENT_BINARY_DIR}/xhci.elf)
 croi_user_program(${_xhci} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/usb/xhci/Main.swift
                   ${PROJECT_SOURCE_DIR}/drivers/usb/xhci/lib/Controller.swift
                   ${PROJECT_SOURCE_DIR}/drivers/usb/xhci/lib/Host.swift ${PROJECT_SOURCE_DIR}/drivers/usb/bus/Bus.swift
-                  ${PROJECT_SOURCE_DIR}/drivers/usb/bus/Pages.swift
-                  ${PROJECT_SOURCE_DIR}/drivers/usb/lib/Descriptors.swift ${PROJECT_SOURCE_DIR}/drivers/usb/lib/DWC3.swift)
+                  ${PROJECT_SOURCE_DIR}/drivers/usb/bus/Pages.swift ${PROJECT_SOURCE_DIR}/drivers/usb/bus/Storage.swift
+                  ${PROJECT_SOURCE_DIR}/drivers/usb/lib/Descriptors.swift ${PROJECT_SOURCE_DIR}/drivers/usb/lib/DWC3.swift
+                  ${PROJECT_SOURCE_DIR}/drivers/usb/lib/Mass.swift)
 # bin/ehci: an EHCI host controller, its hubs and HID boot devices (ehci(3)).
 set(_ehci ${CMAKE_CURRENT_BINARY_DIR}/ehci.elf)
 croi_user_program(${_ehci} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/usb/ehci/Main.swift
                   ${PROJECT_SOURCE_DIR}/drivers/usb/ehci/lib/Controller.swift ${PROJECT_SOURCE_DIR}/drivers/usb/bus/Bus.swift
-                  ${PROJECT_SOURCE_DIR}/drivers/usb/bus/Pages.swift ${PROJECT_SOURCE_DIR}/drivers/usb/lib/Descriptors.swift)
+                  ${PROJECT_SOURCE_DIR}/drivers/usb/bus/Pages.swift ${PROJECT_SOURCE_DIR}/drivers/usb/bus/Storage.swift
+                  ${PROJECT_SOURCE_DIR}/drivers/usb/lib/Descriptors.swift ${PROJECT_SOURCE_DIR}/drivers/usb/lib/Mass.swift)
 # bin/scmi: the SCMI agent, the power class (scmi(3)).
 set(_scmi ${CMAKE_CURRENT_BINARY_DIR}/scmi.elf)
 croi_user_program(${_scmi} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/power/scmi/Main.swift
@@ -769,6 +793,8 @@ set(_bootfs_entries bin/m2=${_m2} bin/sys-test=${_sys_test} bin/dl-test=${_dl_te
           bin/plumber=${_plumber} etc/manifests/plumber.manifest=${PROJECT_SOURCE_DIR}/services/plumber/plumber.manifest
           ${_man_bootfs} lib/man/index=${_man_index}
           bin/proc=${_proc} etc/manifests/proc.manifest=${PROJECT_SOURCE_DIR}/services/proc/proc.manifest
+          bin/crashd=${_crashd_service} etc/manifests/crashd.manifest=${PROJECT_SOURCE_DIR}/services/crashd/crashd.manifest
+          bin/crash-victim=${_crash_victim}
           bin/net=${_net} etc/manifests/net.manifest=${PROJECT_SOURCE_DIR}/services/net/net.manifest
           bin/cs=${_cs} etc/manifests/cs.manifest=${_ndb}/cs/cs.manifest
           bin/dns=${_dns} etc/manifests/dns.manifest=${_ndb}/dns/dns.manifest
@@ -799,6 +825,13 @@ function(croi_bootfs name comment)
 endfunction()
 croi_bootfs(bootfs "Building bootfs"
   ${_bootfs_entries})
+# boot-tls's (D190): bootfs and bin/tls-test with the test PKI's roots in
+# lib/tls. Only this image has them: the roots' keys are in the tree
+# (system/tls/tests/pki), and an image ships no roots (tls(2)).
+croi_bootfs(bootfs-tls "Building bootfs for boot-tls"
+  ${_bootfs_entries}
+  bin/tls-test=${_tls_test} etc/manifests/tls-test.manifest=${_tls_tests}/native/tls-test.manifest
+  lib/tls/roots.pem=${_tls_tests}/pki/roots.pem lib/tls/other-root.pem=${_tls_tests}/pki/other-root.pem)
 # glmark2 started by userboot in QEMU (glmark2(8)): how far it gets without a GPU's EGL.
 if(_glmark2_entries)
   croi_bootfs(bootfs-glmark2 "Building bootfs for glmark2 in QEMU" ${_bootfs_entries} ${_glmark2_entries})
@@ -836,6 +869,16 @@ get_property(_peer_bench GLOBAL PROPERTY CROI_TIER1_PEER_BENCH)
 croi_bootfs(bootfs-cpu "Building bootfs for vx boot --cpu"
   ${_cpu_image_entries} ${_cpu_entries} ${_peer_bench}
   lib/cpu/terminal=${CMAKE_BINARY_DIR}/cpu/terminal lib/factotum/keys=${PROJECT_SOURCE_DIR}/services/factotum/keys)
+# The faces Kit's programs choose from (data/fonts, with their licences):
+# lib/fonts/<family>/<file>.
+file(GLOB _font_files RELATIVE ${PROJECT_SOURCE_DIR}/data/fonts CONFIGURE_DEPENDS
+     ${PROJECT_SOURCE_DIR}/data/fonts/*/*.ttf ${PROJECT_SOURCE_DIR}/data/fonts/*/*.otf
+     ${PROJECT_SOURCE_DIR}/data/fonts/*/OFL.txt ${PROJECT_SOURCE_DIR}/data/fonts/*/LICENSE.md)
+list(FILTER _font_files EXCLUDE REGEX "^spleen/")
+set(_font_entries)
+foreach(_f ${_font_files})
+  list(APPEND _font_entries lib/fonts/${_f}=${PROJECT_SOURCE_DIR}/data/fonts/${_f})
+endforeach()
 # The board images: every service, the console and its shell among them,
 # with fs on an NVMe disk's taisce partition
 # (services/fs/fs-nvme.manifest), and without the test programs or the
@@ -894,7 +937,8 @@ croi_bootfs(bootfs-board "Building bootfs for the board"
   bin/compose-test=${_compose_test}
   etc/manifests/compose-test.manifest=${PROJECT_SOURCE_DIR}/services/radharc/tests/gpu/compose-test-board.manifest
   lib/theme/platinum-indigo=${PROJECT_SOURCE_DIR}/ui/theme/themes/platinum-indigo
-  lib/theme/neon-tab=${PROJECT_SOURCE_DIR}/ui/theme/themes/neon-tab)
+  lib/theme/neon-tab=${PROJECT_SOURCE_DIR}/ui/theme/themes/neon-tab
+  ${_font_entries})
 # The board image with bin/wedge and its manifest, run until the wedge ends (it
 # never does): a board run wedged on purpose, which croi.watchdog_limit= ends.
 croi_bootfs(bootfs-board-wedge "Building bootfs for a wedged board run"
@@ -923,6 +967,29 @@ list(FILTER _sdhci_entries INCLUDE REGEX "^(bin/(launcher|devmgr|edu|virtio-.*|h
 croi_bootfs(bootfs-sdhci-test "Building bootfs for boot-sdhci"
   ${_sdhci_entries} bin/sd-test=${_sd_test}
   etc/manifests/sd-test.manifest=${PROJECT_SOURCE_DIR}/drivers/block/sdhci/tests/native/sd-test.manifest)
+# bootfs-usb-storage-test.img: the same, run until bin/usb-test ends:
+# boot-usb-storage, a stick in QEMU's usb-storage on a qemu-xhci.
+set(_usb_test ${CMAKE_CURRENT_BINARY_DIR}/usbtest.elf)
+croi_user_program(${_usb_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/usb/tests/native/Main.swift)
+croi_bootfs(bootfs-usb-storage-test "Building bootfs for boot-usb-storage"
+  ${_sdhci_entries} bin/usb-test=${_usb_test}
+  etc/manifests/usb-test.manifest=${PROJECT_SOURCE_DIR}/drivers/usb/tests/native/usb-test.manifest)
+# bin/fatfs (fatfs(4), D132, D186): a FAT32 volume on a disk's partition,
+# fs/fat32's engine (its sources built into the program) served as Node;
+# bootfs-fat-test.img: devmgr, its drivers, bin/fatfs and bin/fat-test, run
+# until bin/fat-test ends: boot-fat, an ESP holding other systems' files on
+# the virtio disk, VectraOS's added beside them (the disk is made by
+# services/fatfs/tests/make-disk.sh).
+file(GLOB _fat32_lib CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/fs/fat32/lib/*.swift)
+set(_fatfs ${CMAKE_CURRENT_BINARY_DIR}/fatfs.elf)
+croi_user_program(${_fatfs} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/fatfs/Main.swift
+                  ${PROJECT_SOURCE_DIR}/services/fatfs/server/Server.swift ${PROJECT_SOURCE_DIR}/services/fatfs/server/NodeFatDevice.swift ${_fat32_lib})
+set(_fat_test ${CMAKE_CURRENT_BINARY_DIR}/fattest.elf)
+croi_user_program(${_fat_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/fatfs/tests/native/Main.swift)
+croi_bootfs(bootfs-fat-test "Building bootfs for boot-fat"
+  ${_sdhci_entries} bin/fatfs=${_fatfs} etc/manifests/fatfs.manifest=${PROJECT_SOURCE_DIR}/services/fatfs/fatfs.manifest
+  bin/fat-test=${_fat_test}
+  etc/manifests/fat-test.manifest=${PROJECT_SOURCE_DIR}/services/fatfs/tests/native/fat-test.manifest)
 # bootfs-disk-test.img: the same, run until bin/disk-test ends: boot-disk, disk(1)
 # on the virtio-blk disk given another system's partition table (D185).
 set(_disk_test ${CMAKE_CURRENT_BINARY_DIR}/disktest.elf)
@@ -931,6 +998,35 @@ croi_user_program(${_disk_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/
 croi_bootfs(bootfs-disk-test "Building bootfs for boot-disk"
   ${_sdhci_entries} bin/disk-test=${_disk_test}
   etc/manifests/disk-test.manifest=${PROJECT_SOURCE_DIR}/drivers/block/disk/tests/native/disk-test.manifest)
+# bin/install (install(8), D192): the installer's program: its plan, its work, disk(1)'s table editing, and the
+# FAT32 engine and device the fatfs service has.
+set(_install ${CMAKE_CURRENT_BINARY_DIR}/install.elf)
+set(_install_dir ${PROJECT_SOURCE_DIR}/system/install)
+croi_user_program(${_install} PIE SYS IPC SWIFT ${_install_dir}/Main.swift ${_install_dir}/Installer.swift
+                  ${_install_dir}/lib/Plan.swift ${PROJECT_SOURCE_DIR}/drivers/block/disk/lib/DiskTool.swift
+                  ${PROJECT_SOURCE_DIR}/services/fatfs/server/NodeFatDevice.swift ${_fat32_lib})
+# The installer images and their payload (boot-install, arm64: the Orange Pi 6 Plus's stick is the same
+# program, built below). lib/install/files says what the stick carries and where each file goes.
+if(CROI_ARCH STREQUAL arm64)
+  set(_install_files ${CMAKE_BINARY_DIR}/install-files)
+  file(WRITE ${_install_files}
+    "loader.efi EFI/vectra/${CROI_EFI_BOOT_NAME}\nkernel.elf croi/kernel.elf\nbootfs.img croi/bootfs.img\ncmdline croi/cmdline\n")
+  # The system boot-install installs: fs on the NVMe disk's taisce partition, and bin/install-check, which says it is up.
+  set(_install_check ${CMAKE_CURRENT_BINARY_DIR}/installcheck.elf)
+  croi_user_program(${_install_check} PIE SYS IPC SWIFT ${_install_dir}/tests/native/Main.swift)
+  croi_bootfs(bootfs-install-payload "Building bootfs for the system boot-install installs"
+    ${_sdhci_entries} bin/fs=${_fs} etc/manifests/fs.manifest=${PROJECT_SOURCE_DIR}/services/fs/fs-nvme.manifest
+    bin/install-check=${_install_check}
+    etc/manifests/install-check.manifest=${_install_dir}/tests/native/install-check.manifest)
+  # The stick: the drivers, bootfs's tree and the installer, with the system to install in lib/install.
+  croi_bootfs(bootfs-install-test "Building bootfs for boot-install's stick"
+    ${_sdhci_entries} bin/bootfs=${_bootfs_service} etc/manifests/bootfs.manifest=${_manifests}/bootfs.manifest
+    bin/install=${_install} etc/manifests/install.manifest=${_install_dir}/install.manifest
+    lib/install/files=${_install_files} lib/install/loader.efi=$<TARGET_PROPERTY:loader-efi,CROI_EFI_FILE>
+    lib/install/kernel.elf=$<TARGET_FILE:kernel> lib/install/bootfs.img=${CMAKE_BINARY_DIR}/bootfs-install-payload.img
+    lib/install/cmdline=${CMAKE_BINARY_DIR}/cmdline-install-payload)
+  add_dependencies(bootfs-install-test bootfs-install-payload loader-efi kernel)
+endif()
 # bootfs-audio-test.img: devmgr, its drivers and the services its manifest
 # mounts, run until bin/audio-test ends: boot-audio, a sound device in
 # QEMU's virtio-sound-pci (D179).
@@ -987,16 +1083,6 @@ add_dependencies(bootfs-board-cpu cpu-keys)
 # framebuffer from the console and /dev/kbd from its shell, without the
 # launcher's own test and its services. bootfs-desktop-test.img has
 # desktop-test (boot-desktop); bootfs-desktop.img is vx boot --desktop's.
-# The faces Kit's programs choose from (data/fonts, with their licences):
-# lib/fonts/<family>/<file>.
-file(GLOB _font_files RELATIVE ${PROJECT_SOURCE_DIR}/data/fonts CONFIGURE_DEPENDS
-     ${PROJECT_SOURCE_DIR}/data/fonts/*/*.ttf ${PROJECT_SOURCE_DIR}/data/fonts/*/*.otf
-     ${PROJECT_SOURCE_DIR}/data/fonts/*/OFL.txt ${PROJECT_SOURCE_DIR}/data/fonts/*/LICENSE.md)
-list(FILTER _font_files EXCLUDE REGEX "^spleen/")
-set(_font_entries)
-foreach(_f ${_font_files})
-  list(APPEND _font_entries lib/fonts/${_f}=${PROJECT_SOURCE_DIR}/data/fonts/${_f})
-endforeach()
 # Radharc, its themes and its faces: the desktop's images', and the board's.
 set(_radharc_entries bin/radharc=${_radharc} etc/manifests/radharc.manifest=${PROJECT_SOURCE_DIR}/services/radharc/radharc.manifest
           lib/theme/platinum-indigo=${PROJECT_SOURCE_DIR}/ui/theme/themes/platinum-indigo
@@ -1038,6 +1124,7 @@ croi_bootfs(bootfs-display-test "Building bootfs for boot-display"
 set(_compose_test ${CMAKE_CURRENT_BINARY_DIR}/composetest.elf)
 croi_user_program(${_compose_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/radharc/tests/gpu/Main.swift
   ${PROJECT_SOURCE_DIR}/services/radharc/tests/gpu/LoinnirPresent.swift ${PROJECT_SOURCE_DIR}/services/radharc/tests/gpu/ImportedWindow.swift
+  ${PROJECT_SOURCE_DIR}/ui/gpu/tests/native/UIGPUCheck.swift
   ${_native_check}
   INCLUDES ${PROJECT_SOURCE_DIR}/graphics/vulkan/c/include ${PROJECT_SOURCE_DIR}/graphics/venus/c/include)
 set(_compose_tests ${PROJECT_SOURCE_DIR}/services/radharc/tests/gpu)
@@ -1049,8 +1136,14 @@ set(_compose_cpu_manifest ${PROJECT_SOURCE_DIR}/services/radharc/tests/cpu/compo
 set(_twenty ${CMAKE_CURRENT_BINARY_DIR}/twenty.elf)
 croi_user_program(${_twenty} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/shell/layouts/tests/board/Main.swift)
 set(_twenty_manifest ${PROJECT_SOURCE_DIR}/shell/layouts/tests/board/twenty.manifest)
+get_property(_kit_gpu_test GLOBAL PROPERTY CROI_TIER1_KIT_GPU_TEST)
+set(_kit_gpu_entries)
+if(_kit_gpu_test)
+  set(_kit_gpu_entries bin/kit-gpu-test=${_kit_gpu_test}
+      etc/manifests/kit-gpu-test.manifest=${PROJECT_SOURCE_DIR}/ui/kit/tests/native-gpu/kit-gpu-test.manifest)
+endif()
 croi_bootfs(bootfs-venus-test "Building bootfs for boot-venus"
-  ${_desktop_entries}
+  ${_desktop_entries} ${_kit_gpu_entries}
   bin/loinnir-test=${_loinnir_test} etc/manifests/loinnir-test.manifest=${_loinnir_tests}/loinnir-test.manifest
   ${_vulkan_test_entries}
   bin/compose-test=${_compose_test} etc/manifests/compose-test.manifest=${_compose_tests}/compose-test.manifest)
@@ -1192,6 +1285,26 @@ croi_bootfs(bootfs-board-desktop "Building bootfs for the board's desktop"
   etc/manifests/compose-test.manifest=${PROJECT_SOURCE_DIR}/services/radharc/tests/gpu/compose-test-desktop.manifest
   ${_vulkan_present_board_entries} ${_glmark2_entries} ${_vkmark_entries})
 add_dependencies(bootfs-board-desktop cpu-keys)
+# The Orange Pi 6 Plus's installer stick (install(8), D192): the board image's drivers and console, the keyboard,
+# and no service that holds a disk's partition open (fs would) or needs the network; bin/install asks on the
+# console, and lib/install carries the board's desktop (bootfs-board-desktop.img, esp-board-desktop's cmdline),
+# the kernel and the loader. Run until the installer ends.
+if(CROI_ARCH STREQUAL arm64)
+  set(_install_stick_entries)
+  foreach(_entry ${_board_entries})
+    if(_entry MATCHES "^etc/manifests/" AND NOT _entry MATCHES "^etc/manifests/(bootfs|devmgr|kbdfs|console|proc)\\.manifest=")
+      continue()
+    endif()
+    list(APPEND _install_stick_entries ${_entry})
+  endforeach()
+  croi_bootfs(bootfs-board-install "Building bootfs for the board's installer stick"
+    ${_install_stick_entries}
+    bin/install=${_install} etc/manifests/install.manifest=${PROJECT_SOURCE_DIR}/system/install/install.manifest
+    lib/install/files=${_install_files} lib/install/loader.efi=$<TARGET_PROPERTY:loader-efi,CROI_EFI_FILE>
+    lib/install/kernel.elf=$<TARGET_FILE:kernel> lib/install/bootfs.img=${CMAKE_BINARY_DIR}/bootfs-board-desktop.img
+    lib/install/cmdline=${CMAKE_BINARY_DIR}/cmdline-board-desktop)
+  add_dependencies(bootfs-board-install bootfs-board-desktop loader-efi kernel)
+endif()
 # glmark2 off-screen on the board (glmark2(8)): the board image with the port, run until glmark2 ends.
 if(_glmark2_entries)
   set(_glmark2_offscreen_entries ${_glmark2_entries})
@@ -1215,6 +1328,15 @@ if(_vkmark_entries)
     ${_board_entries} lib/factotum/keys=${PROJECT_SOURCE_DIR}/services/factotum/keys ${_radharc_entries}
     ${_vkmark_run_entries} etc/manifests/vkmark-window.manifest=${PROJECT_SOURCE_DIR}/ports/vkmark/vkmark-window.manifest
     etc/manifests/vkmark-second.manifest=${PROJECT_SOURCE_DIR}/ports/vkmark/vkmark-second.manifest)
+endif()
+
+# kit-gpu-test on the board (kit-gpu-test(8)): the board image with Radharc on the display and the test in a window of
+# it, run until it ends.
+if(_kit_gpu_test)
+  croi_bootfs(bootfs-board-kit-gpu "Building bootfs for a Kit window on the GPU, on the board"
+    ${_board_entries} lib/factotum/keys=${PROJECT_SOURCE_DIR}/services/factotum/keys ${_radharc_entries}
+    bin/kit-gpu-test=${_kit_gpu_test}
+    etc/manifests/kit-gpu-test.manifest=${PROJECT_SOURCE_DIR}/ui/kit/tests/native-gpu/kit-gpu-test.manifest)
 endif()
 
 # Atomics count with one AMO, never a checked add's LR/SC loop

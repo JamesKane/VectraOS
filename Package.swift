@@ -127,9 +127,14 @@ let ipc: [Target] = [
   .target(name: "TDCryptoAccel", path: "crypto/accel", cSettings: [.unsafeFlags(["-O2"])]),
   .target(name: "TDCrypto", dependencies: ["TDCryptoAccel"], path: "crypto/lib",
           swiftSettings: tier0 + [.unsafeFlags(["-O"])]),
-  .target(name: "LibsecOracle", path: "crypto/oracles/9front", exclude: ["LICENSE", "NOTICE"],
+  .target(name: "LibsecOracle", path: "crypto/oracles/9front", exclude: ["LICENSE", "NOTICE", "aes_gcm.c","jacobian.mp", "secp256r1.mp"],
           cSettings: [.headerSearchPath("."), .unsafeFlags(["-std=gnu99", "-fms-extensions", "-w"])]),
   .testTarget(name: "CryptoTests", dependencies: ["TDCrypto", "LibsecOracle"], path: "crypto/tests"),
+  // The TLS 1.3 client (D190): a library a protocol service links, tier 0.
+  // Its tests run RFC 8448's trace and a handshake with `openssl s_server`.
+  .target(name: "TLS", dependencies: ["TDCrypto", "Node", "IPC"], path: "system/tls/lib", swiftSettings: tier0),
+  .testTarget(name: "TLSTests", dependencies: ["TLS", "TDCrypto"], path: "system/tls/tests",
+              exclude: ["native", "pki", "boot-tls.sh"]),
   // Unicode (text/unicode, todhchai's): normalization, case folding and
   // segmentation over tables ucdgen writes from data/unicode; tier 0.
   // Taisce's attribute names and caseless keys are its first users.
@@ -143,6 +148,17 @@ let ipc: [Target] = [
   .target(name: "Taisce", dependencies: ["TDUnicode", "TDCrypto"], path: "fs/taisce/lib", swiftSettings: tier0),
   .target(name: "TaisceHost", dependencies: ["HostSystem", "Taisce"], path: "fs/taisce/host"),
   .testTarget(name: "TaisceTests", dependencies: ["Taisce", "TaisceHost", "TDCrypto"], path: "fs/taisce/tests/core"),
+  // FAT32 (fs/fat32, D132, D186): the ESP's and the sticks' file system, read and
+  // written, tier 0; Fat32Host is its device on the host (an image file).
+  .target(name: "Fat32", path: "fs/fat32/lib", swiftSettings: tier0),
+  .target(name: "Fat32Host", dependencies: ["HostSystem", "Fat32"], path: "fs/fat32/host"),
+  .testTarget(name: "Fat32Tests", dependencies: ["Fat32", "Fat32Host"], path: "fs/fat32/tests",
+              exclude: ["fixtures"]),
+  // The fatfs service's volume (services/fatfs, fatfs(4)): Fat32 on a disk's partition, served as Node.
+  .target(name: "FatFsServer", dependencies: ["Fat32", "IPC", "Node", "Sys"], path: "services/fatfs/server",
+          swiftSettings: tier0),
+  .testTarget(name: "FatFsTests", dependencies: ["FatFsServer", "Fat32", "Sd", "Node", "IPC", "Sys"],
+              path: "services/fatfs/tests/host"),
   // The fs service's volume (services/fs/server, fs(4)): Taisce on a
   // disk's partition over Node, served as the fs protocol's Directory and
   // File.
@@ -220,7 +236,7 @@ let ipc: [Target] = [
   // USB's descriptors, xHCI's endpoint rules and a DWC3's setup (bin/xhci
   // compiles them in).
   .target(name: "USB", path: "drivers/usb/lib", swiftSettings: tier0),
-  .testTarget(name: "USBTests", dependencies: ["USB"], path: "drivers/usb/tests"),
+  .testTarget(name: "USBTests", dependencies: ["USB"], path: "drivers/usb/tests", exclude: ["native"]),
   // SCMI's messages (bin/scmi compiles them in) and a Mali GPU's probe (bin/mali).
   .target(name: "SCMI", path: "drivers/power/scmi/lib", swiftSettings: tier0),
   .testTarget(name: "SCMITests", dependencies: ["SCMI"], path: "drivers/power/scmi/tests"),
@@ -277,6 +293,10 @@ let ipc: [Target] = [
   .target(name: "Sd", dependencies: ["Node", "IPC", "Sys"], path: "drivers/block/lib", swiftSettings: tier0),
   .testTarget(name: "BlockTests", dependencies: ["Sd", "FsServer", "Taisce", "Node", "IPC", "Sys"],
               path: "drivers/block/tests"),
+  // The installer's plan (install(8), D192): what it asks and does to a disk's table, decided from the table alone.
+  .target(name: "InstallPlan", dependencies: ["Sd", "Node"], path: "system/install/lib", swiftSettings: tier0),
+  .testTarget(name: "InstallPlanTests", dependencies: ["InstallPlan", "Sd", "Node"], path: "system/install/tests",
+              exclude: ["native"]),
   // An SD host controller's registers, commands, CSD and ADMA2 table
   // (bin/sdhci's lib; its controller code is the driver's alone).
   .target(name: "SdHostController", path: "drivers/block/sdhci/lib", exclude: ["Host.swift"], swiftSettings: tier0),
@@ -347,6 +367,16 @@ let ipc: [Target] = [
   // /proc (V3, D79): a directory a process, notes posted through it (D87).
   .target(name: "Proc", dependencies: ["Node", "IPC"], path: "services/proc/lib", swiftSettings: tier0),
   .testTarget(name: "ProcTests", dependencies: ["Proc", "Node", "IPC"], path: "services/proc/tests"),
+  // Crash records (D191): the kernel panic record's format, shared by the
+  // kernel and crashd, and crashd's files and policy.
+  .target(name: "CrashLog", path: "lib/crashlog/CrashLog", swiftSettings: tier0),
+  .testTarget(name: "CrashLogTests", dependencies: ["CrashLog"], path: "lib/crashlog/tests"),
+  // The panic quiesce list (D196): devmgr's registered writes, replayed by the
+  // kernel's panic before a warm boot.
+  .target(name: "Quiesce", path: "lib/quiesce/Quiesce", swiftSettings: tier0),
+  .testTarget(name: "QuiesceTests", dependencies: ["Quiesce"], path: "lib/quiesce/tests"),
+  .target(name: "CrashD", dependencies: ["CrashLog"], path: "services/crashd/lib", swiftSettings: tier0),
+  .testTarget(name: "CrashDTests", dependencies: ["CrashD", "CrashLog", "Notices"], path: "services/crashd/tests"),
   // The console (V2 item 8): its text grid and renderer, and fontgen,
   // which writes its font from data/fonts/spleen (third-party data, D4's
   // data not code).
@@ -536,13 +566,20 @@ let text: [Target] = [
   .testTarget(name: "UICoreTests", dependencies: ["UICore", "AccessTree", "IconGen", "Light", "PixelKernels", "Raster", "TextLayout", "GlyphAtlas",
                                                  "OpenType"],
               path: "ui/core/tests", swiftSettings: [.unsafeFlags(["-O"], .when(configuration: .debug))]),
+  // UIGPU (D193): UICore's display list drawn by Loinnir. Its lowering, which needs no GPU, is tested here; its shader's
+  // pixels are checked on a GPU (uigpu-test: Venus, the board).
+  .target(name: "UIGPULowering", dependencies: ["UICore"], path: "ui/gpu/lowering", swiftSettings: tier0),
+  .target(name: "UIGPU", dependencies: ["UIGPULowering", "UICore", "Loinnir", "GlyphAtlas", "Light"], path: "ui/gpu",
+          exclude: ["lowering", "tests", "shaders"], sources: ["lib", "generated"], swiftSettings: tier0),
+  .testTarget(name: "UIGPUTests", dependencies: ["UIGPULowering", "UICore", "GlyphAtlas", "OpenType", "TextLayout"],
+              path: "ui/gpu/tests", exclude: ["native"]),
   // Kit (ui/kit, todhchai's, D107): views written with result builders
   // over UICore, bindings and async actions; full Swift, tier 1 on the
   // device. Its platform (ui/kit/platform) is the device's, over the SDK.
   .target(name: "Kit", dependencies: ["UICore", "AccessTree"], path: "ui/kit/lib"),
   .target(name: "KitSample", dependencies: ["Kit", "GlyphAtlas", "TextLayout"], path: "ui/kit/sample"),
   .testTarget(name: "KitTests", dependencies: ["Kit", "KitSample", "GlyphAtlas", "OpenType", "TextLayout"],
-              path: "ui/kit/tests", exclude: ["native", "kit-sample.tsv"],
+              path: "ui/kit/tests", exclude: ["native", "native-gpu", "kit-sample.tsv"],
               swiftSettings: [.unsafeFlags(["-O"], .when(configuration: .debug))]),
   // rio (shell/rio, D75, D107): a window's text, its files and wctl's
   // verbs, and the window as a Kit app; bin/rio serves them on the device.
@@ -755,6 +792,9 @@ let package = Package(
     // Risk-based testing (D88): docs/risk.tsv, vx test --changed.
     .target(name: "Risk", path: "tools/risk/lib"),
     .testTarget(name: "RiskTests", dependencies: ["Risk"], path: "tools/risk/tests"),
+    // vx install's pure parts (vx-install(1)).
+    .target(name: "AppInstall", path: "tools/install/lib"),
+    .testTarget(name: "InstallTests", dependencies: ["AppInstall"], path: "tools/install/tests"),
     // The count of `unsafe` in drivers (D172): vx loc --check.
     .target(name: "UnsafeCount", path: "tools/unsafe/lib"),
     .testTarget(name: "UnsafeCountTests", dependencies: ["UnsafeCount"], path: "tools/unsafe/tests"),
@@ -770,8 +810,8 @@ let package = Package(
       .product(name: "SwiftSyntax", package: "swift-syntax"),
     ], path: "tools/man/lib"),
     .testTarget(name: "ManualTests", dependencies: ["Manual", "Guide"], path: "tools/man/tests"),
-    .executableTarget(name: "vx", dependencies: ["Bench", "BoardCheck", "CpuTerminal", "Dtc", "DeviceTreeBus", "DevMgr", "Fdt", "FirmwarePackages", "Guide", "Hardware", "HostSystem", "ImageFormats", "Manual", "Mutate", "Risk", "Sd", "TDACPI", "UnsafeCount",
-                                                 "Taisce", "TaisceHost", "Themes", "TraceFormat", "TraceReader"], path: "tools/vx"),
+    .executableTarget(name: "vx", dependencies: ["Bench", "BoardCheck", "CpuTerminal", "Dtc", "DeviceTreeBus", "DevMgr", "Fdt", "FirmwarePackages", "Guide", "Hardware", "HostSystem", "ImageFormats", "AppInstall", "Manual", "Mutate", "Risk", "Sd", "TDACPI", "UnsafeCount",
+                                                 "Fat32", "Fat32Host", "Taisce", "TaisceHost", "Themes", "TraceFormat", "TraceReader"], path: "tools/vx"),
   ] + ipc + text + compiler,
   cLanguageStandard: .gnu2x
 )

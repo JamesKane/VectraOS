@@ -39,7 +39,8 @@ A device no driver serves, on purpose or for now, has a `leave` record instead (
 : `dma-bits`
   How many bits of address its device can reach by DMA, 12 to 64.
 : `sd`
-  A block driver's sd(3) letter, a capital: devmgr binds its disks at `/dev/sd`<letter>`0`, `1`, and so on.
+  A disk driver's sd(3) letter, a capital: devmgr binds its disks at `/dev/sd`<letter>`0`, `1`, and so on.
+  A block driver's, or a USB host controller's, whose stick is its one disk.
 : `poweroff`
   Its `ctl` takes `poweroff`, which turns the machine off, as a PMIC's driver can where the firmware can't: devmgr sends `/dev/reboot`'s `poweroff` there before asking the firmware (reboot(8)).
 : `coherence`

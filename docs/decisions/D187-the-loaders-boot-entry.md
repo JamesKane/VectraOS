@@ -9,6 +9,11 @@ both the firmware and our image, and it already reads the ESP, so it
 makes the entry, when asked, and the installer's part is to write a file
 (V6g item 3).
 
+**Amended by D192** (the installer): a request may also say `target=GUID:\PATH`,
+an entry for a file on another partition, and `next`, which sets BootNext to
+the entry and resets. The stick's loader makes the installed system's entry
+with them. Everything below stands.
+
 ## The decision
 
 - **The request is a file, `\croi\bootentry`, on the volume the loader
