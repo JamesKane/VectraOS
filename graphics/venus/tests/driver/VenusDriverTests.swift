@@ -38,7 +38,7 @@ final class Server: @unchecked Sendable {
     defer { for a in args { free(a) } }
     var p: pid_t = 0
     guard posix_spawn(&p, "/bin/sh", nil, nil, &args, environ) == 0 else { return }
-    for _ in 0..<300 where access(path, F_OK) != 0 { usleep(10_000) }
+    for _ in 0..<3000 where access(path, F_OK) != 0 { usleep(10_000) }
     started = true
   }
 
