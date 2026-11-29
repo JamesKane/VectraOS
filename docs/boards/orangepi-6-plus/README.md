@@ -450,9 +450,8 @@ board stays in VectraOS until reset; a reset returns it to FreeBSD.
 UIGPU (D193, 2026-11-28): compose-test's check draws UICore's kit frame in
 both shipped themes at 100% and 200% on the Mali driver (`UIGPU: ...`
 lines) and compares it with the CPU renderer's: at most 2 steps in a
-channel, no pixel beyond 3, the frame in 0.49 to 1.43 ms of GPU time,
-submit to done (the CPU renderer's time for the same frame is on the same
-line). `esp-board-kit-gpu` is the board image with Radharc on the display
+channel, no pixel beyond 3, the frame in 0.48 to 1.42 ms of GPU time,
+submit to done, against 1.23 to 5.24 ms on the CPU (the same line).. `esp-board-kit-gpu` is the board image with Radharc on the display
 and kit-gpu-test in a window of it (a Kit window drawn on the GPU, the
 theme followed, a refused frame drawn on the CPU), run until it ends and
 judged by its last line:

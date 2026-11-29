@@ -122,7 +122,27 @@ it, the roadmap's item 9), and a window UIGPU draws is the GPU's own image,
 which Radharc's renderer samples where it lies where the device imports it
 (Mali's) and uploads where it can't (Venus). Item 9's other half, the 17 ms
 copy beside another GPU context, is the core's and mali(3)'s. The numbers
-this change measured on the board are in `docs/roadmap.md` (V6g, item 9).
+this change measured on the Orange Pi 6 Plus (compose-test, 2026-11-28, the
+Mali driver) are:
+
+| Kit frame (432 by 466 logical pixels) | GPU, submit to done | CPU renderer | Most a channel differs |
+|---|---|---|---|
+| Platinum Indigo, 100% | 0.68 ms | 1.23 ms | 2 steps |
+| Platinum Indigo, 200% | 1.42 ms | 3.34 ms | 3 steps |
+| Neon Tab, 100% | 0.48 ms | 1.57 ms | 2 steps |
+| Neon Tab, 200% | 1.19 ms | 5.24 ms | 2 steps |
+
+No pixel of the four is more than 3 steps from the CPU's (7, 41, 10 and 3
+pixels are more than 1). The GPU's time is the whole frame, atlas upload
+and the wait for the GPU included, and its first frame in each theme made
+the atlases. `theme.compose.4k` on the same runs was 1.474 ms
+(Platinum Indigo) and 1.494 ms (Neon Tab), the targets shown as they are:
+under its 1.5 ms, but not by UIGPU, which composes nothing; the 6-7 ms of
+the roadmap's old note was under Venus and before the native driver's
+direct targets. A run before this change, of the same Radharc, was not
+made: nothing in the compose's path changed. UIGPU has no budget of its
+own, since it makes no promise the bench can hold it to yet: a Kit
+desktop's frame time on the board (V6g's exit) is where it would.
 
 ## Not covered
 
