@@ -109,3 +109,31 @@ let receiver: [UInt8] = [
   // With nothing said: the interface and width as reset, the sleep signal on.
   #expect(DWC3().usb2(0x0000_2458) == 0x0000_2518 && DWC3().usb3(0x0004_0000) == 0x0004_0000)
 }
+
+// The Corsair 1b1c:1b3c's configuration (usbconfig in FreeBSD): a boot mouse
+// at interface 0 with an 8-byte interrupt endpoint, then two vendor HID
+// interfaces (one IN at 64 bytes, one OUT) that are left alone.
+let harpoon: [UInt8] = [
+  9, 2, 0x54, 0, 3, 1, 0, 0xA0, 0x96,
+  9, 4, 0, 0, 1, 3, 1, 2, 0,
+  9, 0x21, 0x11, 1, 0, 1, 0x22, 0x3A, 0,
+  7, 5, 0x81, 3, 8, 0, 8,
+  9, 4, 1, 0, 1, 3, 0, 0, 0,
+  9, 0x21, 0x11, 1, 0, 1, 0x22, 0x91, 0,
+  7, 5, 0x82, 3, 0x40, 0, 1,
+  9, 4, 2, 0, 1, 3, 0, 0, 0,
+  9, 0x21, 0x11, 1, 0, 1, 0x22, 0x19, 0,
+  7, 5, 0x03, 3, 0x40, 0, 1,
+]
+
+@Test func aMouseWithVendorInterfacesIsConfiguredByItsBootInterface() {
+  guard let c = Configuration(harpoon) else { Issue.record("not parsed"); return }
+  #expect(c.interfaces.count == 3)
+  let hids = c.interfaces.filter { ($0.isBootKeyboard || $0.isBootMouse) && $0.interruptIn != nil }
+  #expect(hids.count == 1 && hids[0].isBootMouse && hids[0].number == 0)
+  let e = hids[0].interruptIn
+  #expect(e?.contextIndex == 3 && e?.maxPacket == 8)
+  // 8 frames at full speed: 2^6 microframes.
+  if let e { #expect(EndpointRules.interval(e, speed: .full) == 6 && EndpointRules.esitPayload(e) == 8) }
+  #expect(c.interfaces[2].interruptIn == nil)  // an OUT endpoint
+}

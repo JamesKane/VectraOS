@@ -5,7 +5,6 @@
 //   vx elf2efi IN.elf OUT.efi                 the loader as a PE32+ EFI application
 //   vx mkbootfs OUT.img NAME=FILE...          a bootfs image
 //   vx library-note OUT.c LIB.so...           the libraries' build IDs, as a note to link with (D124)
-//   vx check-pixels FILE.ppm X,Y,R,G,B...     a screendump's pixels
 
 import HostSystem
 import ImageFormats
@@ -60,28 +59,6 @@ func mkbootfsCommand(_ args: [String]) -> Bool {
     fail("mkbootfs: \(error)")
   }
   return true
-}
-
-func checkPixelsCommand(_ args: [String]) -> Bool {
-  guard args.count >= 2 else { fail("usage: vx check-pixels FILE.ppm X,Y,R,G,B...") }
-  let ppm: PPM
-  do { ppm = try PPM(readBytes(args[0])) } catch { fail("\(args[0]): \(error)") }
-  var failed = false
-  for spec in args.dropFirst() {
-    let v = spec.split(separator: ",").compactMap { Int($0) }
-    guard v.count == 5 else { fail("bad pixel \(spec) (want x,y,r,g,b)") }
-    guard let p = ppm.pixel(v[0], v[1]) else {
-      say("(\(v[0]),\(v[1])) is outside the \(ppm.width)x\(ppm.height) screen")
-      failed = true
-      continue
-    }
-    if [Int(p.r), Int(p.g), Int(p.b)] != Array(v[2...]) {
-      say("(\(v[0]),\(v[1])) is (\(p.r), \(p.g), \(p.b)), expected (\(v[2]), \(v[3]), \(v[4]))")
-      failed = true
-    }
-  }
-  say("\(ppm.width)x\(ppm.height): \(failed ? "FAILED" : "ok")")
-  return !failed
 }
 
 /// "64M": 64 MiB (K, M or G, binary), or bytes.

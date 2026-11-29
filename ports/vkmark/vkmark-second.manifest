@@ -1,0 +1,12 @@
+# The second vkmark of esp-board-vkmark-two (vkmark(8)): a second client of Radharc's, started with the first
+# (vkmark-window.manifest) and drawing the same scenes in step, so each scene is two GPU applications at once: this one
+# paced by the display (FIFO, 60 a second), the other as fast as it can (mailbox). It is not what the run waits for.
+service vkmark-second
+program vkmark
+arg -s
+arg 800x600
+arg -p
+arg fifo
+use windows
+mount /dev devmgr/dev
+mount /lib/vkmark bootfs/lib/vkmark

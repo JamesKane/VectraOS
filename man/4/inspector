@@ -37,7 +37,7 @@ mount /lib/fonts bootfs/lib/fonts
 # FILES
 
 : `/svc/inspector/status`
-  Read only, a line each: `ready` once drawn; `processes <n>`; `desktop idle` or `desktop active`; `reads <n>`, how many times it has read /proc; `process <pid> <name>` for each process; and `wakeups <n>`, how many times its loop has woken.
+  Read only, a line each: `ready` once drawn; `processes <n>`; `desktop idle` or `desktop active`; `reads <n>`, how many times it has read /proc; `process <pid> <name>` for each process; `wakeups <n>`, how many times its loop has woken; `wake pending` or `wake none`, as for notices(4); and `reader parked <n>` or `reader reading <n>`, the thread that reads /proc, parked (waiting with no deadline, while nobody is at the desktop) or reading, and the reads it has made.
 : `/proc/<pid>/status`
   Each process's status line (proc(4)).
 

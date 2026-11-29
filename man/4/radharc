@@ -190,7 +190,8 @@ The first frame on the screen that has shown the desktop's window and a panel (T
   Read only: `p99 <n>`, the 99th percentile of how late the latch woke, in microseconds, over the last 120 frames.
   Read as `idle` is, when it has moved 100 microseconds; with nothing composing it doesn't change.
 : `pixel`
-  A write of `x y` chooses a pixel of the screen; a read gives the composed pixel there as six hex digits, `rrggbb`, or `outside`, and `000000` within the trusted prompt.
+  A write of `x y` chooses a pixel of the screen; a read gives the pixel there as six hex digits, `rrggbb`, or `outside`, and `000000` within the trusted prompt.
+  It is read back from the memory the output shows: the boot framebuffer, or the display driver's image last presented (the GPU's frame where it is shown as it is), so a frame is there only once it has been copied and presented; before the first, `000000`.
 : `prompt`
   Only with `grant windows prompt`.
   Each open asks one question: a write of one ndb(6) entry, a read that waits for its answer, and gives it once.

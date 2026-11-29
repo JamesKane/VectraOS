@@ -6,7 +6,7 @@ q35-apic	component	qemu-q35	amd64	supported	yes	V0	D2	-	-	boot-smoke	-	-	local A
 q35-timer	component	qemu-q35	amd64	supported	yes	V0	D2	-	-	boot-smoke,boot-smoke-apic-oneshot	-	-	APIC timer, TSC deadline and one-shot
 q35-vtd	component	qemu-q35	amd64	supported	no	V0	D2	-	-	boot-smoke,boot-intremap-off	-	-	VT-d, with and without interrupt remapping
 q35-amdvi	component	qemu-q35	amd64	supported	no	V0	D2	-	-	boot-amd-iommu,boot-amd-iommu-xt	-	-	AMD-Vi, with and without x2APIC (XT)
-q35-gop	component	qemu-q35	amd64	supported	no	V0	D2	-	-	framebuffer-pixels	-	-	GOP framebuffer
+q35-gop	component	qemu-q35	amd64	supported	no	V0	D2	-	-	boot-smoke	-	-	GOP framebuffer
 q35-kvm	component	qemu-q35	amd64	supported	no	V0	D2	-	-	boot-rio-kvm	-	-	KVM acceleration; the bench's machine
 qemu-q35-ivybridge	platform	-	amd64	planned	-	open	D52	yes	-	-	-	-	-cpu IvyBridge, the floor run beside -cpu max
 qemu-virt-arm64	platform	-	arm64	supported	-	V0	D2	yes	-	vx test arm64	-	-	QEMU virt, ACPI, GICv3, SMMUv3, -cpu max, edk2
@@ -16,7 +16,7 @@ virt-arm64-gic	component	qemu-virt-arm64	arm64	supported	yes	V0	D2	-	-	boot-smok
 virt-arm64-timer	component	qemu-virt-arm64	arm64	supported	yes	V0	D2	-	-	boot-smoke	-	-	generic timer
 virt-arm64-smmuv3	component	qemu-virt-arm64	arm64	supported	no	V0	D2	-	-	boot-smoke	-	-	SMMUv3, DMA from edu
 virt-arm64-el2	component	qemu-virt-arm64	arm64	supported	no	V0	D2	-	-	boot-smoke-el2	-	-	entry at EL2, dropped to EL1
-virt-arm64-ramfb	component	qemu-virt-arm64	arm64	supported	no	V0	D2	-	-	framebuffer-pixels	-	-	ramfb as the GOP framebuffer
+virt-arm64-ramfb	component	qemu-virt-arm64	arm64	supported	no	V0	D2	-	-	boot-smoke	-	-	ramfb as the GOP framebuffer
 qemu-virt-arm64-a76	platform	-	arm64	planned	-	open	D53	yes	-	-	-	-	-cpu cortex-a76, the floor run beside -cpu max
 qemu-virt-rv64	platform	-	rv64	experimental	-	V0	D2	yes	-	vx test rv64	7740a58 2026-10-25	-	QEMU virt, ACPI, -cpu max, edk2; tier 1 since 2026-10-25 (llvm 0005-0007, tools/toolchain/riscv64.md); its suite back in vx ci then
 virt-rv64-console	component	qemu-virt-rv64	rv64	experimental	yes	V0	D2	-	-	boot-smoke	d45240e 2026-10-17	-	serial console
@@ -25,7 +25,7 @@ virt-rv64-plic	component	qemu-virt-rv64	rv64	experimental	yes	V0	D2	-	-	boot-smo
 virt-rv64-aia	component	qemu-virt-rv64	rv64	experimental	no	V0	D2	-	-	boot-aia	d45240e 2026-10-17	-	APLIC and IMSICs
 virt-rv64-timer	component	qemu-virt-rv64	rv64	experimental	yes	V0	D2	-	-	boot-smoke	d45240e 2026-10-17	-	SBI timer, or Sstc where the hart has it
 virt-rv64-iommu	component	qemu-virt-rv64	rv64	experimental	no	V0	D2	-	-	boot-smoke,boot-riscv-iommu-base	d45240e 2026-10-17	-	RISC-V IOMMU, with and without interrupt remapping
-virt-rv64-ramfb	component	qemu-virt-rv64	rv64	experimental	no	V0	D2	-	-	framebuffer-pixels	d45240e 2026-10-17	-	ramfb as the GOP framebuffer
+virt-rv64-ramfb	component	qemu-virt-rv64	rv64	experimental	no	V0	D2	-	-	boot-smoke	d45240e 2026-10-17	-	ramfb as the GOP framebuffer
 qemu-virt-rv64-rva22	platform	-	rv64	planned	-	V6b	D51	deferred	-	-	-	-	-cpu rva22s64, the floor run beside -cpu max
 virtio-input	component	qemu-q35,qemu-virt-arm64,qemu-virt-rv64	all	planned	no	V2	D2	-	-	-	-	-	roadmap V2 item 7
 virtio-net	component	qemu-q35,qemu-virt-arm64,qemu-virt-rv64	all	planned	no	V3	D15	-	-	-	-	-	the V3 link's network in QEMU; required once V3 lands

@@ -44,7 +44,7 @@ anything that a decision covers.
   (`cmake/Edk2.cmake`; `-DCROI_EDK2_DIR=` overrides). Tier 1's toolchain
   builds on a Mac too (`tools/toolchain/README.md`, "On macOS"; no Homebrew
   libraries linked). CMake runs `vx`
-  for its build steps (elf2efi, mkbootfs, check-pixels)
+  for its build steps (elf2efi, mkbootfs)
   and builds it with SwiftPM first, so nothing outside the Swift toolchain,
   CMake, Ninja, QEMU and bash is needed. There is no Python.
 - SwiftPM's one dependency is swift-syntax (the IPC macro and idlc,
