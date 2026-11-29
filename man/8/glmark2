@@ -1,7 +1,7 @@
 page glmark2 8
 summary the OpenGL ES 2.0 benchmark glmark2, ported: its scenes' frames a second over our GLES library
-names glmark2 glmark2-es2-vectraos glmark2-offscreen
-src ports/glmark2/README.md ports/glmark2/fetch.sh ports/glmark2/apply-patches.sh ports/glmark2/patches ports/glmark2/glmark2.manifest ports/glmark2/glmark2-offscreen.manifest cmake/Glmark2.cmake
+names glmark2 glmark2-es2-vectraos glmark2-offscreen glmark2-window
+src ports/glmark2/README.md ports/glmark2/fetch.sh ports/glmark2/apply-patches.sh ports/glmark2/patches ports/glmark2/glmark2.manifest ports/glmark2/glmark2-offscreen.manifest ports/glmark2/glmark2-window.manifest cmake/Glmark2.cmake
 keys gles opengl egl benchmark score frames fps glmark2 port gpu mali panfrost tier 1 budget limit reference
 
 # SYNOPSIS
