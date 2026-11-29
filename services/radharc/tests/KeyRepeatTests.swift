@@ -18,10 +18,12 @@ let ms: Int64 = 1_000_000
 
 @Test func aHeldKeyRepeatsAfterTheDelayAtTheRate() {
   var r = KeyRepeat(delayMs: 400, rate: 20)  // every 50 ms
-  #expect(r.deadline == nil && r.take(now: 10_000 * ms).isEmpty)  // nothing held: nothing due, ever
+  let v2 = r.take(now: 10_000 * ms)
+  #expect(r.deadline == nil && v2.isEmpty)  // nothing held: nothing due, ever
   r.note(down(4), now: 1000 * ms)
   #expect(r.deadline == 1400 * ms)
-  #expect(r.take(now: 1399 * ms).isEmpty)  // not before the delay
+  let v4 = r.take(now: 1399 * ms)
+  #expect(v4.isEmpty)  // not before the delay
   let first = r.take(now: 1400 * ms)
   #expect(first.count == 1 && first[0].kind == .keyDown && first[0].code == 4 && first[0].flags & InputEvent.isRepeat != 0)
   #expect(r.deadline == 1450 * ms)
@@ -37,15 +39,20 @@ let ms: Int64 = 1_000_000
 @Test func releasingTheKeyStopsItAndNothingMoreIsDue() {
   var r = KeyRepeat(delayMs: 300, rate: 10)
   r.note(down(4), now: 0)
-  #expect(r.take(now: 300 * ms).count == 1)
-  #expect(r.note(up(4), now: 350 * ms))
-  #expect(r.deadline == nil && r.take(now: 10_000 * ms).isEmpty)
+  let v6 = r.take(now: 300 * ms)
+  #expect(v6.count == 1)
+  let v8 = r.note(up(4), now: 350 * ms)
+  #expect(v8)
+  let v10 = r.take(now: 10_000 * ms)
+  #expect(r.deadline == nil && v10.isEmpty)
   // A release of some other key changes nothing; a repeat's own event isn't a press.
   r.note(down(5), now: 400 * ms)
-  #expect(!r.note(up(4), now: 410 * ms) && r.deadline == 700 * ms)
+  let v12 = r.note(up(4), now: 410 * ms)
+  #expect(!v12 && r.deadline == 700 * ms)
   var again = down(5)
   again.flags = InputEvent.isRepeat
-  #expect(!r.note(again, now: 500 * ms) && r.deadline == 700 * ms)
+  let v14 = r.note(again, now: 500 * ms)
+  #expect(!v14 && r.deadline == 700 * ms)
 }
 
 @Test func theLastKeyPressedRepeatsAndModifiersNeverDo() {
@@ -53,7 +60,8 @@ let ms: Int64 = 1_000_000
   r.note(down(4), now: 0)
   r.note(down(5), now: 100 * ms)  // b takes over: its delay runs from its press
   #expect(r.deadline == 400 * ms)
-  #expect(r.take(now: 400 * ms).map(\.code) == [5])
+  let v16 = r.take(now: 400 * ms)
+  #expect(v16.map(\.code) == [5])
   // Releasing the first key, still down, changes nothing; the repeating key's release ends it.
   r.note(up(4), now: 450 * ms)
   #expect(r.deadline != nil)
@@ -69,9 +77,11 @@ let ms: Int64 = 1_000_000
   r.note(down(0xE1, mods: InputEvent.Modifier.shift), now: 50 * ms)
   #expect(r.deadline == 300 * ms)
   // The modifiers held now are the repeat's.
-  #expect(r.take(now: 300 * ms).map(\.modifiers) == [InputEvent.Modifier.shift])
+  let v18 = r.take(now: 300 * ms)
+  #expect(v18.map(\.modifiers) == [InputEvent.Modifier.shift])
   r.note(up(0xE1), now: 310 * ms)
-  #expect(r.take(now: 400 * ms).map(\.modifiers) == [0])
+  let v20 = r.take(now: 400 * ms)
+  #expect(v20.map(\.modifiers) == [0])
 }
 
 @Test func theDelayAndRateAreKeptWithinSettingsRanges() {
