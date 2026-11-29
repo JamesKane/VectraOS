@@ -57,8 +57,10 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   takes up to twenty times as long for them) and 2088 and 2539 in a
   window, mailbox as Radharc's (VectraOS 2.9 and 2.4 times them). The texture scenes'
   GPU hang is fixed (no empty tile read), and phong (598 to 5240 FPS: an
-  inlined callee's variables were left in memory). Open: a copy before a
-  pass takes 17 ms beside another GPU context. Next:
+  inlined callee's variables were left in memory). A copy before a pass,
+  17 ms in Radharc's frame, was the copy kernel's own cost (a thread a unit:
+  an 800x600 image 8.8 ms, now 0.7), alone as beside another context;
+  loinnir-test judges it beside one. Next:
   the CTS as a report (D174's step 7), then the video codec (the
   linlon-vpu spec), then the NPU.
 - **Audio, in QEMU while the board is allocated elsewhere** (V6f item 3,
@@ -377,9 +379,11 @@ block it. Each item is tested in QEMU first (D76), then on the board.
    arguments and restarts one across fs's restart, with the refusals
    (unmarked, outside `apps/`, asking for hardware); boot-persist
    installs one in a cpu session and finds it after a power-off.
-9. **Two GPU applications at once:** the 17 ms copy before a pass beside
-   another GPU context, then UIGPU (D121 part 8), so Kit applications
-   draw on the GPU (`theme.compose.4k`, 6-7 ms against 1.5).
+9. **Two GPU applications at once:** the copy before a pass is done
+   (the 17 ms was the copy kernel's, not the other context's; fixed and
+   judged beside another context in board-test, vk.md), then UIGPU (D121
+   part 8), so Kit applications draw on the GPU (`theme.compose.4k`, 6-7 ms
+   against 1.5).
 10. **What daily use needs:** Restart and Shut down in Deskbar, key
     repeat and the keymap (radharc(4) BUGS).
 

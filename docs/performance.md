@@ -149,6 +149,18 @@ frame's time. The reference and the runs are in
 | each scene of the default run (`gl.glmark2.<scene>`: its frame time, 33 scenes) | ≥ 98% of AbyssBSD's Panfrost's frames a second for the scene, on the same board |
 | the score (`gl.glmark2.score`: one second over the score) | ≥ 98% of Panfrost's score, 3064 (a limit of 3002.7) |
 
+### Two GPU applications at once on the Orange Pi 6 Plus (V6g)
+
+loinnir-test's CoreBeside (loinnir-test(8)) on the board: a device on a context of its own draws frames in a loop while
+another times what Radharc's frame asks, one every 2 ms, the median of 11; the test fails when a limit is passed, so
+board-test does (it takes 0.2 s).
+
+| Budget | Limit |
+|---|---|
+| an image of 800 x 600 filled from memory, beside another context's frames (`gpu.mali.beside_copy_800x600_us`; 0.83 ms measured, 9.3 ms when the copy moved a unit a thread) | < 3 ms |
+| that copy and a pass of one draw in one submission, beside (`gpu.mali.beside_copy_pass_us`; 1.0 ms measured) | < 3.5 ms |
+| the same copy alone (`gpu.mali.copy_800x600_us`), 8 MiB of memory copied alone (`gpu.mali.copy_8mib_us`) and the pass beside (`gpu.mali.beside_pass_us`) | reported |
+
 ### Edge (V7–V9, all *new*)
 
 | Budget | Limit |
