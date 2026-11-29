@@ -182,7 +182,7 @@ part=menubar.title fill=none size=12.8 lineheight=1
 part=menubar.title.open fill=neon.line ink=neon.cyan
 part=note fill=neon.amber ink=desk cuts=0,6,0,0 weight=600 size=12.8
 	lineheight=1.25 tracking=0.03 padding=4.48,7.68,4.48,7.68
-part=pane size=14.7 padding=12.8,15.36,12.8,15.36
+part=pane fill=desk size=14.7 padding=12.8,15.36,12.8,15.36
 part=pane.row fill=none padding=3.84,0,3.84,0
 part=pane.value fill=none font=mono weight=400 size=12.8 padding=0,0,0,0
 part=panel fill=chrome stroke=outline border=1 size=14.7
