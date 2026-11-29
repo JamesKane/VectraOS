@@ -1,0 +1,10 @@
+# fatfs (fatfs(4)): the FAT32 volume on the virtio disk's esp partition
+# (D132, D186), which vx disk makes. devmgr binds the disk at /dev/sdF0 a
+# moment into the boot: fatfs waits for the partition. Manifests mount the
+# volume at /mnt/esp: `mount /mnt/esp fatfs/volume create`.
+service fatfs
+program fatfs
+arg /dev/sdF0/esp
+export
+mount /dev devmgr/dev
+restart on-failure

@@ -1,0 +1,52 @@
+page fat32 6
+summary the FAT32 volume VectraOS reads, writes and makes
+src fs/fat32/lib/Support.swift fs/fat32/lib/Volume.swift fs/fat32/lib/Directory.swift fs/fat32/lib/Files.swift fs/fat32/lib/Names.swift fs/fat32/lib/Format.swift
+keys fat fat32 vfat lfn long name short name esp efi system partition cluster fsinfo dirty mkfs format
+
+# DESCRIPTION
+
+FAT32 is the file system firmware reads an EFI system partition by, and what other systems' sticks hold.
+VectraOS keeps it for those and for nothing else (D132): fatfs(4) serves one, `vx fat` and vx-disk(1) make and fill one on the host, and Taisce stays the file system for the system's own data (taisce(4)).
+The layout is Microsoft's FAT32 File System Specification's.
+
+## What is mounted
+
+A volume of 512, 1024, 2048 or 4096-byte sectors, 1 to 128 sectors to a cluster, one or two FATs (the FAT mirroring flags honoured: a volume with mirroring off is written in its active FAT only), the root directory in a cluster chain, and at least 65525 clusters, which is what makes it FAT32 and not FAT16.
+Anything else fails: FAT12 and FAT16 volumes (a root directory of its own, or fewer clusters), exFAT, and a volume whose boot sector, sizes or root cluster contradict each other.
+The partition must be as big as the volume says it is.
+A volume whose FAT entry 1 doesn't have both its clean-shutdown and no-errors bits set is `dirty`: FSInfo is not believed, and the free space is counted.
+
+## Names
+
+An entry's name is its long name if its long-name entries (up to 20, 13 UTF-16 units each) are complete and carry the checksum of its short name, else the short name: the base and extension without padding, in lower case where the case bits of the entry (8 for the base, 16 for the extension) say.
+Names are UTF-8 to us: up to 255 UTF-16 units; no `"*/:<>?\|` or control character; not ending in a space or a period; not `.` or `..`.
+A name is matched with ASCII case ignored, against the long name and against the 8.3 alias.
+
+A name is stored as one short entry when it is 8.3 (a base of up to 8 characters, an extension of up to 3, letters and digits and ``!#$%&'()-@^_`{}~``) and its letters in the base are all of one case, and in the extension all of one case; the case bits keep it (`croi` is `CROI` with the base bit).
+Any other name is stored as long-name entries, last first, before a short entry that is its alias: upper case, spaces and dots out of the base, anything else `_`, an extension cut to 3, and when anything was lost or the base was over 8 characters its first 6 and `~N`, the first N that is free in the directory (`croi.20261031` is `CROI~1.202`).
+
+## What a write does
+
+Every operation is ordered with the device's `flush` between its steps, so that a power cut leaves the volume as it was or as it will be, but for clusters no file owns, a chain longer than its file or two names for one file, which fsck_msdos repairs.
+The first write of a mount clears the dirty bit and flushes; `sync` makes everything durable, sets the bit again and brings FSInfo's free count and next-free hint up to date.
+The order is data, then the FAT (both copies, the first whole before the second), then the directory entry for what is made or grown, and the entry, then the FAT for what is removed or cut.
+A write of many clusters goes in steps of 2048, each leaving the file whole.
+A directory that is full grows by a zeroed cluster, to 65536 entries; a deleted entry's room is used before the directory grows.
+Times are written as UTC, with the creation time's tenths and the date of access.
+
+## A new volume
+
+A volume made on a whole partition (`vx fat IMAGE format`, vx-disk(1)'s EFI system partitions, the installer) has 32 reserved sectors; FSInfo in sector 1 and the backup boot sector, FSInfo and trailer in sectors 6 to 8; two FATs of just the size that holds the clusters; the root in cluster 2; the label and a random serial number.
+Clusters are 4 KiB up to 8 GiB, then 8, 16 and 32 KiB, and as small as the sector when 65525 clusters need it, so a partition of less than about 33 MiB (at 512-byte sectors) can't be one, and fails with `tooSmall`: no FAT16 is made instead.
+The partition's first and last sectors that the volume doesn't use are not touched except for the FAT and root, which are zeroed, so what the partition held before is not taken for files.
+
+# SEE ALSO
+
+fatfs(4), vx-fat(1), vx-disk(1), sd(3), taisce(4)
+
+# BUGS
+
+Case is folded for ASCII only, and an entry's short name bytes above 0x7F are read as Latin-1.
+The volume label entry in the root and the boot sector's label aren't changed after the volume is made.
+Attributes other than the directory bit are kept, not set: there is no way to make a file hidden or read-only.
+There are no check or repair: fsck_msdos on the host does that (`vx fat IMAGE extract` gives it a partition's volume as a file).

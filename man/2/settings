@@ -39,6 +39,7 @@ enum Settings {
   static let accent: Setting          // Appearance:Accent, "theme", cool, warm
   static let repeatDelay: Setting     // Keyboard:RepeatDelay, 500
   static let repeatRate: Setting      // Keyboard:RepeatRate, 30
+  static let layout: Setting          // Keyboard:Layout, "us", uk, de
   static let pointerSpeed: Setting    // Mouse:Speed, 5
   static let clock24: Setting         // Deskbar:Clock24, true
   static let gauges: Setting          // Deskbar:Gauges, true

@@ -113,43 +113,89 @@ final class Waiter: @unchecked Sendable {
   }
 }
 
+/// A removable unit's disk while it has no medium: no sectors, and every
+/// request fails.
+final class NoMedium: Disk, @unchecked Sendable {
+  let name = "none"
+  let sectors: UInt64 = 0
+  let sectorSize = 512
+  let readOnly = true
+  func start(_ op: SdOp, sector: UInt64, _ data: SectorBuffer, done: @escaping @Sendable (NodeIPC.NodeError?) -> Void) {
+    done(.invalid)
+  }
+  func flush(done: @escaping @Sendable (NodeIPC.NodeError?) -> Void) { done(.io) }
+}
+
 public final class SdUnit: @unchecked Sendable {
-  public let disk: Disk
-  /// The partitions served: `data`, then the table's. `reread` changes
-  /// them, on the dispatcher's thread.
-  public private(set) var partitions: [SdPartition]
+  /// What a unit serves at one time: a disk and its partitions. A removable
+  /// unit's changes with its medium; a session keeps the one its file was
+  /// opened on, so a file of a stick that went never reaches the next.
+  struct Medium: @unchecked Sendable {
+    let disk: Disk
+    let partitions: [SdPartition]
+  }
+
+  let lock = Lock()
+  var medium: Medium
   let dispatcher: IPCDispatcher
   /// The sessions open on a partition of the table (not `data` or `ctl`):
   /// a `reread` waits for none.
   let opens = Atomic<Int>(0)
 
+  public var disk: Disk { lock.withLock { medium.disk } }
+  public var partitions: [SdPartition] { lock.withLock { medium.partitions } }
+  var current: Medium { lock.withLock { medium } }
+
   /// The unit over `disk`, its partitions read from its GPT, served on
   /// `dispatcher`: one of its own, if a NodeTree mounts it, since a tree
   /// waits on its dispatcher's thread for a mount's answers.
   public init(_ disk: Disk, dispatcher: IPCDispatcher) {
-    self.disk = disk
     self.dispatcher = dispatcher
-    partitions = [SdPartition(name: "data", start: 0, end: disk.sectors)] + GPT.partitions(disk)
+    medium = Medium(disk: disk,
+                    partitions: [SdPartition(name: "data", start: 0, end: disk.sectors)] + GPT.partitions(disk))
+  }
+
+  /// A removable unit with no medium: a disk of no sectors, until
+  /// `change(to:)`.
+  public init(dispatcher: IPCDispatcher) {
+    self.dispatcher = dispatcher
+    medium = Medium(disk: NoMedium(), partitions: [SdPartition(name: "data", start: 0, end: 0)])
+  }
+
+  /// The unit's medium is now `disk`, its partitions read from its GPT, or
+  /// none (nil: it went). Files opened on the last one fail from now on.
+  /// The table is read through the disk's requests, so not on a thread
+  /// they need to be served on; `valid` says, once it is read and with the
+  /// unit locked, whether the change is still wanted (the medium may have
+  /// gone meanwhile).
+  public func change(to disk: Disk?, while valid: () -> Bool = { true }) {
+    let d: Disk = disk ?? NoMedium()
+    let parts = [SdPartition(name: "data", start: 0, end: d.sectors)] + (disk == nil ? [] : GPT.partitions(d))
+    lock.withLock { if valid() { medium = Medium(disk: d, partitions: parts) } }
   }
 
   /// A channel to the unit's directory, to mount.
-  public func channel() throws(Status) -> Handle { try channel(at: 0) }
+  public func channel() throws(Status) -> Handle { try channel(at: 0, current) }
 
-  func channel(at node: Int) throws(Status) -> Handle {
+  func channel(at node: Int, _ m: Medium) throws(Status) -> Handle {
     let ends = try Channel.create()
-    try serve(ends.b, at: node)
+    try serve(ends.b, at: node, m)
     return ends.a
   }
 
-  func serve(_ channel: consuming Handle, at node: Int) throws(Status) {
+  func serve(_ channel: consuming Handle, at node: Int, _ m: Medium) throws(Status) {
     try dispatcher.add(NodeIPC.NodeServer(channel: channel,
-                                          impl: SdSession(unit: self, node: node, end: SdEnd(unit: self, node: node))))
+                                          impl: SdSession(unit: self, node: node, medium: m,
+                                                          end: SdEnd(unit: self, node: node))))
   }
 
   /// ctl's text.
-  public var control: String {
+  public var control: String { Self.control(current) }
+
+  static func control(_ m: Medium) -> String {
+    let disk = m.disk
     var text = "inquiry \(disk.name)\ngeometry \(disk.sectors) \(disk.sectorSize)\nalignment \(disk.sectorSize) 0\n"
-    for p in partitions { text += "part \(p.name) \(p.start) \(p.end)\n" }
+    for p in m.partitions { text += "part \(p.name) \(p.start) \(p.end)\n" }
     return text
   }
 
@@ -161,7 +207,7 @@ public final class SdUnit: @unchecked Sendable {
   }
 
   /// Reads up to `max` bytes of partition `p` from `offset`.
-  func read(_ p: SdPartition, offset: UInt64, max: Int) throws(NodeIPC.NodeError) -> [UInt8] {
+  func read(_ p: SdPartition, on disk: Disk, offset: UInt64, max: Int) throws(NodeIPC.NodeError) -> [UInt8] {
     let size = UInt64(disk.sectorSize)
     let length = (p.end - p.start) * size
     guard offset < length, max > 0 else { return [] }
@@ -178,7 +224,7 @@ public final class SdUnit: @unchecked Sendable {
 
   /// Writes whole sectors of partition `p` from `offset`, cut short at
   /// its end: the bytes written.
-  func write(_ p: SdPartition, offset: UInt64, _ data: [UInt8]) throws(NodeIPC.NodeError) -> UInt32 {
+  func write(_ p: SdPartition, on disk: Disk, offset: UInt64, _ data: [UInt8]) throws(NodeIPC.NodeError) -> UInt32 {
     let size = UInt64(disk.sectorSize)
     guard !disk.readOnly else { throw .denied }
     guard offset % size == 0, UInt64(data.count) % size == 0 else { throw .invalid }
@@ -194,7 +240,7 @@ public final class SdUnit: @unchecked Sendable {
 
   /// A ring entry on partition `p`: whole sectors straight to and from
   /// the ring's data area; a read that isn't, through sectors of its own.
-  func start(_ p: SdPartition, _ op: UInt32, _ offset: UInt64, _ data: UnsafeMutableRawBufferPointer,
+  func start(_ p: SdPartition, on disk: Disk, _ op: UInt32, _ offset: UInt64, _ data: UnsafeMutableRawBufferPointer,
              _ done: @escaping @Sendable (Result<UInt32, NodeIPC.NodeError>) -> Void) {
     let size = UInt64(disk.sectorSize)
     let length = (p.end - p.start) * size
@@ -216,7 +262,7 @@ public final class SdUnit: @unchecked Sendable {
     } else {
       // Not on sectors: the dispatcher's thread reads them and cuts.
       do throws(NodeIPC.NodeError) {
-        let bytes = try read(p, offset: offset, max: n)
+        let bytes = try read(p, on: disk, offset: offset, max: n)
         unsafe bytes.withUnsafeBytes { b in unsafe data.baseAddress!.copyMemory(from: b.baseAddress!, byteCount: b.count) }
         done(.success(UInt32(bytes.count)))
       } catch {
@@ -226,14 +272,14 @@ public final class SdUnit: @unchecked Sendable {
   }
 
   /// ctl's lines: `flush`, `reread`.
-  func command(_ text: String) throws(NodeIPC.NodeError) {
+  func command(_ text: String, on m: Medium) throws(NodeIPC.NodeError) {
     let words = text.utf8.split(whereSeparator: { $0 == 0x20 || $0 == 0x0A || $0 == 0x09 })
     guard words.count == 1 else { throw .invalid }
     let word = String(decoding: words[0], as: UTF8.self)
     if NodeIPC.same(word, "flush") {
-      if let failure = wait({ done in disk.flush(done: done) }) { throw failure }
+      if let failure = wait({ done in m.disk.flush(done: done) }) { throw failure }
     } else if NodeIPC.same(word, "reread") {
-      try reread()
+      try reread(m)
     } else {
       throw .invalid
     }
@@ -243,23 +289,35 @@ public final class SdUnit: @unchecked Sendable {
   /// A partition open keeps it: its place in the table might have moved
   /// from under whoever has it. `data` and `ctl` may be open, as the
   /// program that writes the table has them.
-  func reread() throws(NodeIPC.NodeError) {
+  func reread(_ m: Medium) throws(NodeIPC.NodeError) {
     guard opens.load(ordering: .acquiring) == 0 else { throw .denied }
-    partitions = [SdPartition(name: "data", start: 0, end: disk.sectors)] + GPT.partitions(disk)
+    let parts = [SdPartition(name: "data", start: 0, end: m.disk.sectors)] + GPT.partitions(m.disk)
+    // A new medium for the same disk, unless the disk went meanwhile.
+    let installed = lock.withLock { () -> Bool in
+      guard medium.disk === m.disk else { return false }
+      medium = Medium(disk: m.disk, partitions: parts)
+      return true
+    }
+    if !installed { throw .io }
   }
 
   /// A node's name and kind: 0 the directory, 1 ctl, then the partitions.
-  func name(_ node: Int) -> String { node == 0 ? "" : node == 1 ? "ctl" : partitions[node - 2].name }
-
-  func stat(_ node: Int) -> NodeIPC.Stat {
-    let size: UInt64 = node < 2 ? 0 : (partitions[node - 2].end - partitions[node - 2].start) * UInt64(disk.sectorSize)
-    return NodeIPC.Stat(qid: NodeIPC.Qid(path: UInt64(node) + 1, version: 0, kind: node == 0 ? .directory : .file),
-                        name: name(node), size: size, modified: 0, attributes: [])
+  func name(_ node: Int, _ m: Medium) -> String {
+    node == 0 ? "" : node == 1 ? "ctl" : node - 2 < m.partitions.count ? m.partitions[node - 2].name : ""
   }
 
-  func child(_ name: String) -> Int? {
+  func stat(_ node: Int, _ m: Medium) -> NodeIPC.Stat {
+    var size: UInt64 = 0
+    if node >= 2, node - 2 < m.partitions.count {
+      size = (m.partitions[node - 2].end - m.partitions[node - 2].start) * UInt64(m.disk.sectorSize)
+    }
+    return NodeIPC.Stat(qid: NodeIPC.Qid(path: UInt64(node) + 1, version: 0, kind: node == 0 ? .directory : .file),
+                        name: name(node, m), size: size, modified: 0, attributes: [])
+  }
+
+  func child(_ name: String, _ m: Medium) -> Int? {
     if NodeIPC.same(name, "ctl") { return 1 }
-    for (i, p) in partitions.enumerated() where NodeIPC.same(p.name, name) { return i + 2 }
+    for (i, p) in m.partitions.enumerated() where NodeIPC.same(p.name, name) { return i + 2 }
     return nil
   }
 }
@@ -285,11 +343,15 @@ final class SdEnd: @unchecked Sendable {
 struct SdSession: NodeIPC.NodeHandler {
   let unit: SdUnit
   let node: Int
+  /// The medium its file was opened on (the directory's and ctl's: the one when it was made).
+  let medium: SdUnit.Medium
   let end: SdEnd
 
   mutating func batch(_ ops: [NodeIPC.Op], open: Bool) -> NodeIPC.Reply {
     var results: [NodeIPC.Outcome] = []
     guard ops.count <= NodeIPC.maxOps else { return failed(results, 0, .tooManyOps) }
+    // A file opened on a medium stays on it; the directory and ctl are the unit's.
+    let m = node >= 2 ? medium : unit.current
     var at = node
     for i in ops.indices {
       do throws(NodeIPC.NodeError) {
@@ -300,40 +362,40 @@ struct SdSession: NodeIPC.NodeHandler {
             if NodeIPC.same(name, "..") {
               at = 0
             } else {
-              guard at == 0, let c = unit.child(name) else { throw .notFound }
+              guard at == 0, let c = unit.child(name, m) else { throw .notFound }
               at = c
             }
-            qids.append(unit.stat(at).qid)
+            qids.append(unit.stat(at, m).qid)
           }
           results.append(.walked(qids))
         case .stat:
-          results.append(.stat(unit.stat(at)))
+          results.append(.stat(unit.stat(at, m)))
         case .readdir(let cursor, _, _):
           guard at == 0 else { throw .notDirectory }
-          let all = 1 + unit.partitions.count
+          let all = 1 + m.partitions.count
           let from = Int(Swift.min(cursor, UInt64(all)))
-          let entries = (from..<all).map { unit.stat($0 + 1) }
+          let entries = (from..<all).map { unit.stat($0 + 1, m) }
           results.append(.dir(NodeIPC.DirBatch(entries: entries, next: UInt64(all), done: true)))
         case .read(let offset, let max):
           switch at {
           case 0: throw .isDirectory
           case 1:
-            let text = Array(unit.control.utf8)
+            let text = Array(SdUnit.control(m).utf8)
             let from = Int(Swift.min(offset, UInt64(text.count)))
             results.append(.data(Array(text[from..<Swift.min(text.count, from + Int(max))])))
           default:
-            results.append(.data(try unit.read(unit.partitions[at - 2], offset: offset,
+            results.append(.data(try unit.read(m.partitions[at - 2], on: m.disk, offset: offset,
                                                max: Swift.min(Int(max), NodeIPC.maxIO))))
           }
         case .write(let offset, let data):
           switch at {
           case 0: throw .isDirectory
           case 1:
-            try unit.command(String(decoding: data, as: UTF8.self))
+            try unit.command(String(decoding: data, as: UTF8.self), on: m)
             results.append(.wrote(UInt32(data.count)))
           default:
             guard data.count <= NodeIPC.maxIO else { throw .invalid }
-            results.append(.wrote(try unit.write(unit.partitions[at - 2], offset: offset, data)))
+            results.append(.wrote(try unit.write(m.partitions[at - 2], on: m.disk, offset: offset, data)))
           }
         case .watch:
           throw .unsupported
@@ -346,7 +408,7 @@ struct SdSession: NodeIPC.NodeHandler {
     }
     guard open else { return NodeIPC.Reply(results: results, failure: nil, node: nil) }
     do throws(Status) {
-      return NodeIPC.Reply(results: results, failure: nil, node: try unit.channel(at: at))
+      return NodeIPC.Reply(results: results, failure: nil, node: try unit.channel(at: at, m))
     } catch {
       return failed(results, ops.count, .io)
     }
@@ -359,9 +421,9 @@ struct SdSession: NodeIPC.NodeHandler {
   mutating func attach(_ bulk: consuming NodeIPC.Bulk) throws(NodeIPC.NodeError) {
     guard node >= 2 else { throw .unsupported }
     guard end.ring == nil else { throw .exists }
-    let unit = self.unit, partition = unit.partitions[node - 2]
+    let unit = self.unit, partition = medium.partitions[node - 2], disk = medium.disk
     end.ring = unsafe try NodeRing(bulk, dispatcher: unit.dispatcher) { op, offset, data, done in
-      unsafe unit.start(partition, op, offset, data, done)
+      unsafe unit.start(partition, on: disk, op, offset, data, done)
     }
   }
 
@@ -385,7 +447,7 @@ struct SdSession: NodeIPC.NodeHandler {
 
   func clunk(_ fids: [UInt32]) throws(NodeIPC.NodeError) { throw .unsupported }
 
-  func clone(_ channel: consuming Handle) { _ = try? unit.serve(channel, at: node) }
+  func clone(_ channel: consuming Handle) { _ = try? unit.serve(channel, at: node, medium) }
 }
 
 

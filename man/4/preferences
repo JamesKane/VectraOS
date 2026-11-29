@@ -23,7 +23,8 @@ The areas are:
   `Appearance:Theme`, a button a theme; `Appearance:HighContrast`, On or Off; `Appearance:Accent`, the theme's own accent or its cool or warm one.
   radharc(4) puts them in force as they change.
 : Keyboard
-  `Keyboard:RepeatDelay`, in milliseconds, and `Keyboard:RepeatRate`, repeats a second.
+  `Keyboard:RepeatDelay`, in milliseconds, `Keyboard:RepeatRate`, repeats a second, and `Keyboard:Layout`, a button each for `us`, `uk` and `de`.
+  radharc(4) puts them in force as they change: a held key repeats at that delay and rate, and kbdfs(4) takes the layout.
 : Mouse
   `Mouse:Speed`, from 1 to 10.
 : Deskbar
@@ -86,6 +87,7 @@ It exits with 1, logging `preferences: FAILED:` and why, for an unknown area, or
 
 # BUGS
 
-Nothing yet reads Keyboard's and Mouse's settings: kbdfs(4) doesn't repeat keys, and Radharc moves the pointer at one speed.
+Nothing yet reads Mouse's setting: Radharc moves the pointer at one speed.
+The layouts are `us`, `uk` and `de`, with no dead keys, and a layout is named by its code, not its country.
 Appearance has no Edit and no Save as theme: roles are set over the theme only through radharc(4)'s `theme/ctl`.
 A choice is labelled with its value, not a name for it.

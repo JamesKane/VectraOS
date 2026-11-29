@@ -160,8 +160,8 @@ user's swarm, then a provider.
   `route` in the policy names it (§8.4).
 - **The key lives in factotum.** The adapter asks for it per session
   over factotum's RPC; no app and no session ever holds it.
-- **HTTPS needs a first-party TLS 1.3 client** on D89's crypto. Nothing
-  in the tree has one yet; it is a dependency (§11).
+- **HTTPS needs a first-party TLS 1.3 client** on D89's crypto: tls(2)
+  is that library, which the provider adapter links (§11).
 - **`usage`** says where every request ran, its tokens, and its cost
   against the policy's budget.
 

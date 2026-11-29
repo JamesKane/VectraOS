@@ -117,6 +117,8 @@ public enum Settings {
   public static let repeatDelay = Setting("Keyboard", "Keyboard:RepeatDelay", "Repeat after (ms)", .int(500),
                                           range: (150, 2000))
   public static let repeatRate = Setting("Keyboard", "Keyboard:RepeatRate", "Repeats a second", .int(30), range: (2, 60))
+  /// The keyboard's layout: a name kbdfs's `layout` takes (Keymap.layouts).
+  public static let layout = Setting("Keyboard", "Keyboard:Layout", "Layout", .string("us"), choices: ["us", "uk", "de"])
   public static let pointerSpeed = Setting("Mouse", "Mouse:Speed", "Pointer speed", .int(5), range: (1, 10))
   public static let highContrast = Setting("Appearance", "Appearance:HighContrast", "High contrast", .bool(false))
   /// The accent knob's choice (D119): the theme's own, or its cool or warm.
@@ -126,7 +128,7 @@ public enum Settings {
   public static let gauges = Setting("Deskbar", "Deskbar:Gauges", "Gauges", .bool(true))
 
   /// Every setting, by area, in Settings' order.
-  public static let all = [theme, highContrast, accent, repeatDelay, repeatRate, pointerSpeed, clock24, gauges]
+  public static let all = [theme, highContrast, accent, repeatDelay, repeatRate, layout, pointerSpeed, clock24, gauges]
   public static let areas = ["Appearance", "Keyboard", "Mouse", "Deskbar"]
 
   /// An area's file's attributes (none if it isn't there), as values.

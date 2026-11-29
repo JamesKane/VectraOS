@@ -50,6 +50,7 @@
 //   vx library-note OUT.c LIB.so...           a program's note of its libraries' builds (D124)
 //   vx disk FILE SIZE [NAME:SIZE|NAME:* ...]  a disk image with a GPT and Taisce volumes (vx-disk(1))
 //   vx fsck FILE [PARTITION]                  checks an image's Taisce volume
+//   vx fat IMAGE[@PARTITION] ls|cat|put|mkdir|rm|format  a FAT32 volume in an image (vx-fat(1))
 //   vx check-pixels FILE.ppm X,Y,R,G,B...
 //   vx dtc IN.dts -o OUT.dtb [-I DIR]... [--cc CLANG] [--check]   a devicetree (DtcCommand.swift, D154)
 //   vx qemu-monitor SOCKET COMMAND...         (MonitorCommand.swift)
@@ -79,6 +80,7 @@ case "elf2efi": exit(elf2efiCommand(args) ? 0 : 1)
 case "mkbootfs": exit(mkbootfsCommand(args) ? 0 : 1)
 case "library-note": exit(libraryNoteCommand(args) ? 0 : 1)
 case "disk": exit(diskCommand(args) ? 0 : 1)
+case "fat": exit(fatCommand(args) ? 0 : 1)
 case "fsck": exit(fsckCommand(args) ? 0 : 1)
 case "check-pixels": exit(checkPixelsCommand(args) ? 0 : 1)
 case "dtc": exit(dtcCommand(args) ? 0 : 1)

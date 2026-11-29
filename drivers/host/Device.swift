@@ -334,6 +334,16 @@ public struct InterruptPort: ~Copyable {
     Int64(bitPattern: try Port.wait(port, deadline: deadline).payload.0)
   }
 
+  /// Waits until it fires, or another thread's `wake`, or `deadline`
+  /// (timedOut): the packet's key, 1 for the interrupt, 2 for a wake.
+  public func waitKey(deadline: Int64 = infiniteDeadline) throws(Status) -> UInt64 {
+    try Port.wait(port, deadline: deadline).key
+  }
+
+  /// Ends a wait that has none to end it, or the next one at once: a packet
+  /// of its own, from any thread.
+  public func wake() { try? Port.queue(port, Packet(key: 2)) }
+
   /// Re-arms it once the device has been served.
   public func ack() throws(Status) { try Interrupt.ack(interrupt) }
 }

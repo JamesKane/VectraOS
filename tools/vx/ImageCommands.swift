@@ -186,6 +186,11 @@ func diskCommand(_ arguments: [String]) -> Bool {
     fsync(fd)
   }
   if blank { return true }
+  // Each EFI system partition a FAT32 volume (D132), labelled ESP.
+  for p in partitions(args[0]) where p.type == GPT.efiType {
+    fatFormat(args[0], offset: p.first * UInt64(GPT.sectorSize), length: (p.last + 1 - p.first) * UInt64(GPT.sectorSize),
+              label: "ESP", hidden: UInt32(truncatingIfNeeded: p.first))
+  }
   // Each partition a Taisce volume, labelled with its name (D105); the
   // first holds the manual, if asked.
   var first = true

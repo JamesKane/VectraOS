@@ -22,6 +22,7 @@
 // Grants) closes the channels it opened.
 
 import IPC
+import Kbdfs
 import Node
 import Radharc
 import Settings
@@ -567,7 +568,7 @@ func gated(_ tree: NodeTree, _ service: String, client: String, _ ns: Namespace,
 
 /// Follows Grants (Settings' watch): a recorded grant revoked, or changed
 /// to no, closes the channels it opened.
-func followGrants(_ state: State, _ ns: Namespace) {
+func followGrants(_ state: State, _ ns: Namespace, _ kit: KeyboardKit) {
   guard var watch = Settings.watch(ns) else {
     print("radharc: no /data/Settings: grants revoked close nothing until restart")
     return
@@ -577,6 +578,7 @@ func followGrants(_ state: State, _ ns: Namespace) {
     if Settings.touches(c, "Appearance") || Settings.touches(c, "Workspaces") {
       state.lock.withLock { state.desk.ask(.theme) }
     }
+    if Settings.touches(c, "Keyboard") { kit.apply(state, ns) }
     if Settings.touches(c, "Lock") {
       let after = lockMinutes(Settings.read("Lock", ns)) * 60_000_000_000
       state.lock.withLock { state.lockAfter = after }
@@ -587,6 +589,83 @@ func followGrants(_ state: State, _ ns: Namespace) {
     for (server, client) in held where Grants.recorded(client, "shortcuts", ns) != true {
       print("radharc: \(client)'s shortcuts revoked")
       state.dispatcher.unwatch(server)
+    }
+  }
+}
+
+// MARK: The keyboard: repeat and layout (radharc(4))
+
+/// What Radharc does with kbdfs's keys besides routing them: repeats the
+/// key held (KeyRepeat), by Settings' delay and rate, and follows the
+/// layout Settings chose into kbdfs and into its own decoding of /dev/kbd.
+final class KeyboardKit: @unchecked Sendable {
+  /// Under the state's lock.
+  var repeating = KeyRepeat()
+  /// The layout kbdfs is on, as Radharc last set it.
+  var layout = "us"
+  /// The repeats made since it started.
+  var sent = 0
+  /// Rung when the repeat's deadline changes: a key went down or came up.
+  let bell: Handle
+  /// /dev/kbd's decoder, which a new layout's keymap moves.
+  let decoder = Locked(KeyboardDecoder())
+
+  init() throws(Status) { bell = try Counter.create() }
+
+  /// A key event a window was given: starts, moves or ends the repeat.
+  /// Under the state's lock.
+  func noted(_ e: InputEvent) {
+    if repeating.note(e, now: Clock.monotonic()) { try? Counter.add(bell, 1) }
+  }
+
+  /// Settings' keyboard: the repeat's delay and rate, now, and the layout,
+  /// written to kbdfs's `layout` and its keymap read back for the decoder.
+  func apply(_ state: State, _ ns: Namespace) {
+    let delay = Settings.value(Settings.repeatDelay, ns).int ?? 500
+    let rate = Settings.value(Settings.repeatRate, ns).int ?? 30
+    state.lock.withLock { repeating.set(delayMs: Int(delay), rate: Int(rate)) }
+    let name = Settings.value(Settings.layout, ns).string ?? "us"
+    guard !same(name, layout) else { return }
+    guard ns.writeText("/dev/layout", name), let text = ns.readText("/dev/kbmap") else {
+      print("radharc: keyboard: kbdfs won't take the layout '\(name)'")
+      return
+    }
+    var map = Keymap()
+    guard map.apply(text) else {
+      print("radharc: keyboard: can't read kbdfs's keymap")
+      return
+    }
+    decoder.withLock { $0.use(map) }
+    state.lock.withLock { layout = name }
+    print("radharc: keyboard: layout \(name)")
+  }
+
+  /// `status`'s line.
+  var summary: String {
+    "keyboard \(layout) repeat \(repeating.delay / 1_000_000) ms \(1_000_000_000 / repeating.interval) a second sent \(sent)\n"
+  }
+}
+
+/// The repeat thread: asleep while no key is held, so an idle desktop has
+/// no wakeup from it; with one held, awake at each repeat due.
+func runRepeat(_ state: State, _ kit: KeyboardKit) {
+  while true {
+    let seen = (try? Counter.read(kit.bell)) ?? 0
+    let due = state.lock.withLock { kit.repeating.deadline }
+    do throws(Status) {
+      try Counter.wait(kit.bell, until: seen + 1, deadline: due ?? infiniteDeadline)
+      continue  // a key went down or came up: its deadline again
+    } catch {
+      guard error == .timedOut else {
+        print("radharc: keyboard: the repeat thread stopped: \(error.rawValue)")
+        return
+      }
+    }
+    state.lock.withLock {
+      for e in kit.repeating.take(now: Clock.monotonic()) {
+        route(e, state)
+        kit.sent += 1
+      }
     }
   }
 }

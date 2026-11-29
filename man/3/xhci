@@ -1,11 +1,11 @@
 page xhci 3
-summary the xHCI USB host controller driver, its hubs, and its keyboards and mice
-src drivers/usb/xhci/Main.swift drivers/usb/xhci/lib/Controller.swift drivers/usb/xhci/lib/Host.swift drivers/usb/bus/Bus.swift drivers/usb/lib/Descriptors.swift drivers/usb/lib/DWC3.swift drivers/input/lib/BootReports.swift drivers/input/lib/HIDReports.swift drivers/usb/xhci/driver.manifest
-keys usb xhci hub hid keyboard mouse input host controller dwc3 designware k1 spacemit orange pi rv2 devicetree
+summary the xHCI USB host controller driver, its hubs, its keyboards and mice, and its mass storage sticks
+src drivers/usb/xhci/Main.swift drivers/usb/xhci/lib/Controller.swift drivers/usb/xhci/lib/Host.swift drivers/usb/bus/Bus.swift drivers/usb/bus/Storage.swift drivers/usb/lib/Descriptors.swift drivers/usb/lib/Mass.swift drivers/usb/lib/DWC3.swift drivers/input/lib/BootReports.swift drivers/input/lib/HIDReports.swift drivers/usb/xhci/driver.manifest
+keys usb xhci hub hid keyboard mouse input host controller dwc3 designware k1 spacemit orange pi rv2 devicetree mass storage stick disk scsi bulk-only usb-storage sd
 
 # DESCRIPTION
 
-xhci drives a USB host controller (eXtensible Host Controller Interface 1.2) and the bus below it: its hubs, and the keyboards and mice on it that HID calls boot devices.
+xhci drives a USB host controller (eXtensible Host Controller Interface 1.2) and the bus below it: its hubs, the keyboards and mice on it that HID calls boot devices, and its mass storage sticks.
 devmgr(8) starts one for each controller that matches its record (driver(6)), on PCI, as an ACPI device, or as a devicetree's DWC3 (the SpacemiT K1's):
 
 ```text
@@ -14,6 +14,7 @@ class usb
 match pci-class 0c.03.30
 match acpi PNP0D10
 match dt spacemit,k1-dwc3
+sd U
 ```
 
 A DesignWare USB 3 controller (DWC3) is an xHCI with registers of its own past it, and is set up first.
@@ -33,10 +34,21 @@ What is configured:
 
 - A hub (class 9), USB 2's or a SuperSpeed one: its ports are powered and looked at, and its status change endpoint watched, so devices plugged in later are found and those unplugged let go, with whatever hangs below them.
 - A HID interface that has the boot protocol (class 3, subclass 1): a keyboard (protocol 1) or a mouse (2), several in one device if it has them. A keyboard is put in the boot protocol and told to report only changes. A mouse's report descriptor is read: where it has a report with relative X and Y, the mouse is left in the report protocol and its reports read as the descriptor lays them out (its buttons 1-3, X, Y and wheel, each a signed or unsigned field of up to 32 bits, after the report's ID byte if reports carry one; other reports are ignored), since not every mouse honours the boot protocol; else it is put in the boot protocol. Then its interrupt endpoint is read.
+- A mass storage interface (class 8, subclass 6 or 2, protocol 0x50: SCSI over the Bulk-Only Transport, which every stick answers): its bulk endpoints are opened, then it is looked at with INQUIRY (a direct-access device, or a reduced block device, with its medium connected), TEST UNIT READY (a stick spinning up is waited for, up to about 4 s), READ CAPACITY (the 16-byte form where the 10-byte one is full; sectors of 512 to 4096 bytes) and MODE SENSE, whose write-protect bit makes the disk read only.
+  A stick it can read is the disk of the controller's sd(3) unit, below.
 
 A keyboard's reports become kbdfs(4)'s `kbin` records, its usages as HID gives them, written to the `/dev/kbin` devmgr gives every `usb` driver: one write for each report that changed something, releases before presses.
 A report of rolled-over keys is ignored.
 A mouse's become mouse(4)'s `mousein` records, a write for each report that moved or changed a button, its wheel a record each notch, written to `/dev/mousein`.
+
+The controller has one sd(3) unit, which devmgr(8) binds at `/dev/sdU0` for the first xhci it starts, `/dev/sdU1` for the second, and so on.
+With no stick it is a disk of no sectors (`inquiry none`, `part data 0 0`); when a stick is found its partitions are read from its GUID partition table and served as files, and when it is pulled out the unit is empty again.
+A file opened on a stick fails once it is gone, and never reaches another stick put in its place.
+Writes reach the stick's blocks, 64 KiB at a command at most; `flush` in `ctl` is SYNCHRONIZE CACHE (a stick that doesn't have the command has no cache to flush).
+The bus's thread runs the stick's commands, one at a time, a command's worth between the events it handles; so a long read doesn't hold up a keyboard for more than a command's time.
+A transfer that stalls has the endpoint's halt cleared and its status read, as the Bulk-Only Transport has it; a status that is invalid, has the wrong tag or says phase error, a command that stalls, and a transfer that fails are answered with a Bulk-Only Mass Storage Reset and each endpoint's halt cleared, and the command is tried once more.
+A stick that can't be reset is let be: its requests fail until its port says it left.
+A check condition is read with REQUEST SENSE: a unit attention or a not-ready unit is waited for and tried again, a recovered error is a success, write protect makes the disk read only, and anything else is an i/o error.
 
 The root ports' changes come as the controller's events; each is handled in turn, by one thread, and a device's setup waits for its control transfers (2 s each) between them.
 
@@ -48,18 +60,22 @@ The driver's tree is served in devmgr(8)'s, at `drivers/xhci-<address>` (`xhci-a
   Read only.
   How the driver reached the controller (`pci, MSI-X`; `acpi, interrupt <n>`; `dt, interrupt <n>`, then `<n> PHYs on` and `DWC3 core 0x<id>, a host`), and `DMA not cache coherent: its memory uncached` where it isn't; the controller (`xHCI 1.10, 2 ports, 16 slots, 64-byte contexts`, and `32-bit DMA` if it can't address more); `legacy handoff:` and whether firmware let go of the controller; then `bus starting` until the devices there at the start have been set up, `bus ready` after.
   A line for each root port, `root port <n>: USB <2|3>, connected|empty, link <n>`, the link its port's state (PORTSC's PLS: 0 is U0, 5 Rx.Detect, 7 polling).
-  A line for each device, `port <path>: <vendor>:<product> <speed> speed, slot <n>: <what>`, the path its root port and then each hub port below, what it is `hub, <n> ports`, `keyboard`, `mouse` or `mouse (its report descriptor's)` (or several, comma separated), `no driver (class …)` or `failed: status <n>`.
+  A line for each device, `port <path>: <vendor>:<product> <speed> speed, slot <n>: <what>`, the path its root port and then each hub port below, what it is `hub, <n> ports`, `keyboard`, `mouse` or `mouse (its report descriptor's)` (or several, comma separated), `mass storage, <vendor> <product>, <n> sectors of <size> (<n> MiB)` and `, read only`, `mass storage: failed (<why>)` (INQUIRY or the capacity wasn't had), `mass storage, <name>: no free sd(3) disk`, `no driver (class …)` or `failed: status <n>`.
   Then up to eight lines for devices that failed before they were addressed and read, the latest last: `port <path>: <speed> speed: failed at <step>: status <n>`, the step `address device`, `device descriptor` or `configuration descriptor`, and `, completion <n>` the controller's completion code where a command failed (4 is a transaction error); or `port <n>: failed at its reset: not enabled`.
-  Then the counts: `keys to kbdfs <n>, refused <n>`, `pointer reports to mouse <n>, refused <n>`, `transfer errors <n>, attach failures <n>` and `interrupts <n>`.
+  Then the counts: `keys to kbdfs <n>, refused <n>`, `pointer reports to mouse <n>, refused <n>`, `sticks seen <n>, without a disk <n>`, the disk's line `disk: <name>, <n> sectors of <size>` (`, read only`) or `disk: no stick`, and its counters `disk: reads <n>, writes <n>, flushes <n>, failures <n>, resets <n>, halts cleared <n>, phase errors <n>, invalid statuses <n>` (`, gone` once it can't be reset), `transfer errors <n>, attach failures <n>` and `interrupts <n>`.
   If setup failed, `FAILED: status <n>`.
 
 # SEE ALSO
 
-kbdfs(4), mouse(4), devmgr(8), driver(6), virtio-input(3), k1-usb2-phy(3), k1-pcie-phy(3), regulator-fixed(3), intro(3)
+kbdfs(4), mouse(4), sd(3), devmgr(8), driver(6), virtio-input(3), nvme(3), k1-usb2-phy(3), k1-pcie-phy(3), regulator-fixed(3), intro(3)
 
 # BUGS
 
-Only hubs and HID's boot keyboards and mice are driven: no mass storage, audio or network devices, nor a keyboard or mouse without the boot protocol, nor isochronous or bulk endpoints at all.
+Only hubs, HID's boot keyboards and mice, and mass storage sticks are driven: no audio or network devices, nor a keyboard or mouse without the boot protocol, nor isochronous endpoints, and bulk ones only for a stick.
+A stick is driven over the Bulk-Only Transport, not USB Attached SCSI, and only its first logical unit; a card reader with no card in it gets no disk.
+A controller has one disk: a second stick on it (behind a hub) is left alone, and its status line says so.
+A stick pulled out while a transfer is under way fails the request when the transfer times out (5 s, 20 s for a flush) or the controller reports the device gone.
+A USB 2 controller (ehci(3)) drives no storage.
 A keyboard is read in the boot protocol only, so one that ignores it is misread; a mouse's buttons past the third and its horizontal wheel are ignored.
 A device's first configuration is the one used.
 A multi-TT hub runs with one transaction translator.

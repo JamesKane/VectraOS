@@ -58,6 +58,7 @@ add_subdirectory(lib/handoff)
 add_subdirectory(lib/fmt)
 add_subdirectory(lib/pagetables)
 add_subdirectory(lib/acpi)
+add_subdirectory(lib/crashlog)
 add_subdirectory(lib/fdt)
 add_subdirectory(lib/dtacpi)
 add_subdirectory(lib/bootentry)
@@ -309,6 +310,18 @@ set_tests_properties(boot-warmboot PROPERTIES TIMEOUT 120)
 # The launcher (V2's item 4): bootfs's manifests, run until bin/launch-test
 # ends; it exits with its code.
 croi_boot_program_test(launch launcher launcher.until=launch-test)
+# The TLS 1.3 client (D190) against `openssl s_server` on the host: bin/tls-test
+# dials 10.0.2.100's 4433 to 4435, which QEMU relays to three servers the
+# script starts on these host ports (three per arch) and stops. No openssl
+# on the host, no test: it fails, as a missing reference would be a hole.
+set(_tls_port_amd64 28100)
+set(_tls_port_arm64 28104)
+set(_tls_port_rv64 28108)
+croi_esp(tls "userboot.next=bin/launcher${_shutdown} croi.debug_syscalls=on launcher.until=tls-test" ALL)
+add_test(NAME boot-tls
+  COMMAND ${CMAKE_SOURCE_DIR}/system/tls/tests/boot-tls.sh ${CROI_QEMU} ${_tls_port_${CROI_ARCH}} ${CROI_ARCH}
+          ${CMAKE_BINARY_DIR}/esp-tls ${CMAKE_BINARY_DIR}/qemu-tls ${CROI_EDK2_DIR} ${CMAKE_SOURCE_DIR}/system/tls/tests/pki)
+set_tests_properties(boot-tls PROPERTIES TIMEOUT 240)
 # The board images (kernel/CMakeLists.txt's bootfs-board*.img): bootfs-board run until
 # bin/board-test ends: esp-board is the Orange Pi 6 Plus's, rebooting into
 # its own OS when done; boot-board runs it in QEMU, which keeps it working.
@@ -322,6 +335,10 @@ if(CROI_ARCH STREQUAL arm64)
     BOOTFS bootfs-board-wedge)
   # The board's V3 link: its cpu server for this terminal, running for good.
   croi_esp(board-cpu "userboot.next=bin/launcher croi.debug_syscalls=on croi.halt_on_panic=false"
+    BOOTFS bootfs-board-cpu)
+  # The same with the panic warm boot (D191): a forced panic goes into the next kernel, whose
+  # record crashd publishes (docs/kernel/design/boot.md, "The panic record").
+  croi_esp(board-cpu-panic "userboot.next=bin/launcher croi.debug_syscalls=on croi.panic=warmboot"
     BOOTFS bootfs-board-cpu)
   # glmark2 started by userboot, in QEMU (glmark2(8)): built on request, not a test.
   if(TARGET bootfs-glmark2)
@@ -376,6 +393,16 @@ if(_tier1_built)
     COMMAND ${CMAKE_SOURCE_DIR}/services/cpu/tests/boot-persist.sh ${VX} ${CROI_QEMU} ${_persist_port_${CROI_ARCH}}
             ${CROI_ARCH} ${CMAKE_BINARY_DIR}/esp-cpu-test ${CMAKE_BINARY_DIR}/qemu-persist ${CROI_EDK2_DIR})
   set_tests_properties(boot-persist PROPERTIES TIMEOUT 300)
+  # Restart and Shut down (launcher(8)'s `machine`, which Deskbar's menu
+  # holds): the cpu image resets and powers off at once after a write, and
+  # finds the files after, its volume clean.
+  set(_power_port_amd64 27040)
+  set(_power_port_arm64 27041)
+  set(_power_port_rv64 27042)
+  add_test(NAME boot-power
+    COMMAND ${CMAKE_SOURCE_DIR}/services/cpu/tests/boot-power.sh ${VX} ${CROI_QEMU} ${_power_port_${CROI_ARCH}}
+            ${CROI_ARCH} ${CMAKE_BINARY_DIR}/esp-cpu-test ${CMAKE_BINARY_DIR}/qemu-power ${CROI_EDK2_DIR})
+  set_tests_properties(boot-power PROPERTIES TIMEOUT 300)
   # An encrypted volume unlocked at the console's prompt (D153): the cpu
   # image on a disk vx disk --encrypt makes, its keys typed through the
   # monitor.
@@ -396,6 +423,27 @@ if(_tier1_built)
             ${_swarm_unlock_port_${CROI_ARCH}} ${CROI_ARCH} ${CMAKE_BINARY_DIR}/esp-cpu-test
             ${CMAKE_BINARY_DIR}/qemu-swarm-unlock ${CROI_EDK2_DIR})
   set_tests_properties(boot-swarm-unlock PROPERTIES TIMEOUT 300)
+  # Crash records (D191): the cpu image on a disk, a program crashes, the kernel
+  # panics on purpose and the machine resets (croi.halt_on_panic=false); the
+  # records are read through a cpu session (services/crashd/tests/boot-crash.sh).
+  croi_esp(crash-test "userboot.next=bin/launcher croi.debug_syscalls=on croi.halt_on_panic=false" BOOTFS bootfs-cpu-test ALL)
+  set(_crash_port_amd64 27040)
+  set(_crash_port_arm64 27041)
+  set(_crash_port_rv64 27042)
+  add_test(NAME boot-crash
+    COMMAND ${CMAKE_SOURCE_DIR}/services/crashd/tests/boot-crash.sh ${VX} ${CROI_QEMU} ${_crash_port_${CROI_ARCH}}
+            ${CROI_ARCH} ${CMAKE_BINARY_DIR}/esp-crash-test ${CMAKE_BINARY_DIR}/qemu-crash ${CROI_EDK2_DIR})
+  set_tests_properties(boot-crash PROPERTIES TIMEOUT 300)
+  # The same panic with croi.panic=warmboot: no reset, the next kernel from RAM (D191).
+  croi_esp(crash-warm-test "userboot.next=bin/launcher croi.debug_syscalls=on croi.panic=warmboot" BOOTFS bootfs-cpu-test ALL)
+  set(_crash_warm_port_amd64 27043)
+  set(_crash_warm_port_arm64 27044)
+  if(NOT CROI_ARCH STREQUAL rv64)  # a warm boot is amd64's and arm64's
+    add_test(NAME boot-crash-warm
+      COMMAND ${CMAKE_SOURCE_DIR}/services/crashd/tests/boot-crash-warm.sh ${VX} ${CROI_QEMU} ${_crash_warm_port_${CROI_ARCH}}
+              ${CROI_ARCH} ${CMAKE_BINARY_DIR}/esp-crash-warm-test ${CMAKE_BINARY_DIR}/qemu-crash-warm ${CROI_EDK2_DIR})
+    set_tests_properties(boot-crash-warm PROPERTIES TIMEOUT 300)
+  endif()
   # Hot reload (hotreload(2), D122): the tests' terminal reloads minimal's
   # frame in minimal-hot through vx reload (sdk/tests/hot/boot-reload.sh).
   set(_reload_port_amd64 27025)
@@ -477,6 +525,23 @@ croi_launcher_test(venus UNTIL compose-test
 # at /dev/sdM0 and /dev/sdM1.
 croi_launcher_test(sdhci UNTIL sd-test TIMEOUT 180
   OPTIONS --sd ${CMAKE_BINARY_DIR}/qemu-sdhci/sd.img --emmc ${CMAKE_BINARY_DIR}/qemu-sdhci/emmc.img)
+# USB mass storage (xhci(3)): bin/usb-test's stick, a usb-storage drive on a
+# qemu-xhci, served by bin/xhci at /dev/sdU0, read, written, pulled out and
+# put back, and a write protected one after it.
+croi_launcher_test(usb-storage UNTIL usb-test TIMEOUT 180
+  OPTIONS --usb-storage ${CMAKE_BINARY_DIR}/qemu-usb-storage/stick.img)
+# FAT32 (fatfs(4), D132, D186): bin/fat-test adds VectraOS's files to an ESP
+# that holds other systems' files (a disk of the host's making, with an EFI
+# system partition, at the virtio disk's slot), has fatfs mounted anew, and
+# checks all of it; the host then checks the image: the other files byte for
+# byte, and fsck where it has it.
+set(_fat_disk ${CMAKE_BINARY_DIR}/fat-disk/esp.img)
+add_test(NAME fat-disk-make COMMAND ${CMAKE_SOURCE_DIR}/services/fatfs/tests/make-disk.sh ${VX} ${_fat_disk})
+set_tests_properties(fat-disk-make PROPERTIES FIXTURES_SETUP fat-disk)
+croi_launcher_test(fat TIMEOUT 180 OPTIONS --disk ${_fat_disk})
+set_tests_properties(boot-fat PROPERTIES FIXTURES_REQUIRED fat-disk FIXTURES_SETUP fat-booted)
+add_test(NAME fat-disk-check COMMAND ${CMAKE_SOURCE_DIR}/services/fatfs/tests/check-disk.sh ${VX} ${_fat_disk})
+set_tests_properties(fat-disk-check PROPERTIES FIXTURES_REQUIRED fat-booted)
 # Partitions on the device (disk(1), D185): bin/disk-test gives the virtio-blk
 # disk another system's table, and disk makes, renames and deletes partitions
 # in the free space beside them.

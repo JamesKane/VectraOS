@@ -130,6 +130,83 @@ public struct Keymap: Equatable, Sendable {
     return m
   }()
 
+  // MARK: Layouts
+
+  /// The layouts `layout` takes, the first the starting one.
+  public static let layouts = ["us", "uk", "de"]
+
+  /// The keymap of a layout by name, nil for one kbdfs has.
+  public static func named(_ name: String) -> Keymap? {
+    let bytes = Array(name.utf8)  // bytes: tier 0 has no Unicode tables
+    if bytes == Array("us".utf8) { return us }
+    if bytes == Array("uk".utf8) { return uk }
+    if bytes == Array("de".utf8) { return de }
+    return nil
+  }
+
+  /// Sets one key's runes: plain, shifted and AltGr'd (0: none), its
+  /// control layer cleared (a symbol's control character is the US
+  /// keyboard's, not this one's).
+  mutating func key(_ usage: UInt8, _ plain: UInt32, _ shifted: UInt32, altgr: UInt32 = 0) {
+    self[.none, usage] = plain
+    self[.shift, usage] = shifted
+    self[.altgr, usage] = altgr
+    self[.ctl, usage] = 0
+  }
+
+  /// A British keyboard (ISO): the US map with the keys that differ. `"`
+  /// is on 2, the pound sign on 3, `@` on the quote key, `#` and `~` on
+  /// the key before Enter, the extra key beside Shift is the backslash,
+  /// and AltGr 4 is the euro sign.
+  public static let uk: Keymap = {
+    var m = Keymap.us
+    m.key(0x1F, 0x32, 0x22)  // 2 "
+    m.key(0x20, 0x33, 0xA3, altgr: 0)  // 3 £
+    m.key(0x21, 0x34, 0x24, altgr: 0x20AC)  // 4 $ €
+    m.key(0x34, 0x27, 0x40)  // ' @
+    m.key(0x35, 0x60, 0xAC)  // ` ¬
+    m.key(0x31, 0x23, 0x7E)  // the key before Enter: # ~
+    m.key(0x32, 0x23, 0x7E)
+    m.key(0x64, 0x5C, 0x7C)  // \ |
+    return m
+  }()
+
+  /// A German keyboard (QWERTZ, ISO), without dead keys: Y and Z swap, the
+  /// digits' symbols move, the umlauts and ß have keys, and AltGr gives
+  /// `@`, the euro sign, the brackets, braces, backslash, tilde and bar.
+  public static let de: Keymap = {
+    var m = Keymap.us
+    // Y and Z: in every layer, the letters of the other.
+    for layer in Layer.allCases {
+      let y = m[layer, 0x1C], z = m[layer, 0x1D]
+      m[layer, 0x1C] = z
+      m[layer, 0x1D] = y
+    }
+    m.key(0x1F, 0x32, 0x22)  // 2 "
+    m.key(0x20, 0x33, 0xA7)  // 3 §
+    m.key(0x23, 0x36, 0x26)  // 6 &
+    m.key(0x24, 0x37, 0x2F, altgr: 0x7B)  // 7 / {
+    m.key(0x25, 0x38, 0x28, altgr: 0x5B)  // 8 ( [
+    m.key(0x26, 0x39, 0x29, altgr: 0x5D)  // 9 ) ]
+    m.key(0x27, 0x30, 0x3D, altgr: 0x7D)  // 0 = }
+    m.key(0x2D, 0xDF, 0x3F, altgr: 0x5C)  // ß ? \
+    m.key(0x2E, 0xB4, 0x60)  // ´ `
+    m.key(0x2F, 0xFC, 0xDC)  // ü Ü
+    m.key(0x30, 0x2B, 0x2A, altgr: 0x7E)  // + * ~
+    m.key(0x31, 0x23, 0x27)  // the key before Enter: # '
+    m.key(0x32, 0x23, 0x27)
+    m.key(0x33, 0xF6, 0xD6)  // ö Ö
+    m.key(0x34, 0xE4, 0xC4)  // ä Ä
+    m.key(0x35, 0x5E, 0xB0)  // ^ °
+    m.key(0x36, 0x2C, 0x3B)  // , ;
+    m.key(0x37, 0x2E, 0x3A)  // . :
+    m.key(0x38, 0x2D, 0x5F)  // - _
+    m.key(0x64, 0x3C, 0x3E, altgr: 0x7C)  // < > |
+    m[.altgr, 0x14] = 0x40  // AltGr Q: @
+    m[.altgr, 0x08] = 0x20AC  // AltGr E: €
+    return m
+  }()
+
   /// The keypad's keys without NumLock: where they move.
   public static func navigation(_ usage: UInt8) -> UInt32? {
     switch usage {

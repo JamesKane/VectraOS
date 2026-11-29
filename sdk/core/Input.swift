@@ -26,6 +26,10 @@ public struct Key: Sendable, Equatable {
   public var isRepeat: Bool
   /// When it happened, if the device said.
   public var time: Deadline? = nil
+  /// What the key typed with the modifiers held, by the layout in force
+  /// (kbdfs's `c`): the shifted character, AltGr's. 0 where the device gave
+  /// none, and the key's `character` is then the one to shift.
+  public var typed: UInt32 = 0
 }
 
 public enum PointerButton: Sendable, Equatable {

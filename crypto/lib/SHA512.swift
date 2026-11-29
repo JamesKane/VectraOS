@@ -58,6 +58,9 @@ public struct SHA512 {
 
   public init() {}
 
+  /// A hash that starts from another initial value (SHA-384's).
+  init(state: Words8) { self.state = state }
+
   /// Adds `input` to the message.
   public mutating func update(_ input: borrowing Span<UInt8>) {
     length &+= UInt64(input.count)

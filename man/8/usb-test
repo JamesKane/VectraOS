@@ -1,0 +1,36 @@
+page usb-test 8
+summary check that xhci serves a USB stick as an sd disk: reads, writes, flush, pulling it out and putting it back, and a write protected one
+src drivers/usb/tests/native/Main.swift drivers/usb/tests/native/usb-test.manifest
+keys usb stick storage mass xhci test devmgr disk sd qemu usb-storage qemu-xhci hotplug write protect
+
+# SYNOPSIS
+
+```text
+userboot.next=bin/launcher launcher.until=usb-test
+```
+
+# DESCRIPTION
+
+usb-test is the last service of the USB storage image, `bootfs-usb-storage-test.img`, which holds devmgr(8) with its drivers and the services its manifest mounts.
+The boot-usb-storage test boots it in QEMU with a stick, a `usb-storage` drive on a `qemu-xhci` controller (`tools/qemu.sh --usb-storage`), 64 MiB, made by vx-disk(1) with a taisce partition, anew each run, and a write protected copy of it that the test plugs in later.
+The launcher runs until usb-test ends and exits with its code (launcher(8)).
+
+It waits up to a minute for the stick's disk at `/dev/sdU0` (xhci(3), sd(3)) to have its `taisce` partition, and prints its `ctl` and xhci's `status`, a line each.
+It checks that `ctl` names the device and has READ CAPACITY's geometry, that the protective MBR's signature and the GPT's header read back from `data` as vx-disk(1) wrote them, and that the first bytes of the partition are the disk's at the partition's first sector.
+It writes 160 KiB of random bytes to the partition 64 KiB in, and checks that they read back the same through the partition and through `data`, that 100 bytes read at an offset no sector starts at are the bytes written there, that a write that isn't whole sectors fails, that `flush` in `ctl` is answered, and that the driver counted the requests and none failed.
+It then prints `qemu: device_del stick`, which qemu.sh passes to QEMU's monitor, and checks that the disk is empty (`inquiry none`, `geometry 0 512`), that a file opened on the stick before fails, and that the driver says there is no stick; then `qemu: device_add usb-storage,...` puts it back, and it checks that the disk is the stick again, that what was written reads back, and that the file opened on the first plug still fails.
+It pulls the stick out again while it reads 32 KiB at a time from the partition, and checks that a read fails and the disk is empty.
+Last it plugs in the write protected one, and checks that its table reads, that the driver says it is read only, and that a write to its partition is refused.
+A line for each check is `usb-test: ok:` or `usb-test: FAILED:` and what it checks; its last line is `usb-test: passed` or `usb-test: <n> failed`.
+It exits 0 if every check passed.
+
+# FILES
+
+: `build/<arch>/esp-usb-storage-test`
+  The ESP boot-usb-storage boots: the loader, the kernel, the USB storage image and a command line that powers off when usb-test ends.
+: `build/<arch>/qemu-usb-storage/stick.img`, `stick.ro.img`
+  The stick, and the write protected one.
+
+# SEE ALSO
+
+xhci(3), sd(3), devmgr(8), launcher(8), vx-disk(1), sd-test(8)

@@ -151,6 +151,9 @@ public struct Manifest: Sendable {
   /// `launcher`: its line, or 0. The launcher's own tree at /svc/launcher,
   /// whose `ctl` ends a service as a crash would (tests of restarts).
   public var launcherLine = 0
+  /// `machine`: its line, or 0. The machine's tree at /svc/machine, whose
+  /// `ctl` restarts or powers off the machine (Machine.swift).
+  public var machineLine = 0
   /// `clock`: its line, or 0.
   public var clockLine = 0
   /// `early`: started first (the console, for its budget).
@@ -172,7 +175,7 @@ public struct Manifest: Sendable {
   /// The directives a manifest takes (manifest(6)).
   public static let directives: [StaticString] = [
     "service", "program", "arg", "env", "export", "use", "mount", "srv", "restart", "resource", "programs",
-    "bootdata", "debuglog", "libraries", "bootfs", "launcher", "clock", "early", "jobs", "tracing",
+    "bootdata", "debuglog", "libraries", "bootfs", "launcher", "machine", "clock", "early", "jobs", "tracing",
     "notegroup", "grant", "info", "reload", "app", "preferences", "shutdown",
   ]
 
@@ -229,7 +232,7 @@ public struct Manifest: Sendable {
         }
         guard NodeIPC.isValidName(rest[0]) else { throw error(lineNumber, "bad service name '\(rest[0])'") }
         let name = rest.count == 3 ? rest[2] : rest[0]
-        guard NodeIPC.isValidName(name), !`is`(name, "launcher") else { throw error(lineNumber, "bad name '\(name)'") }
+        guard NodeIPC.isValidName(name), !`is`(name, "launcher"), !`is`(name, "machine") else { throw error(lineNumber, "bad name '\(name)'") }
         guard !grants.contains(where: { $0.viaSvc && NodeIPC.same($0.name, name) }) else {
           throw error(lineNumber, "a second /svc/\(name)")
         }
@@ -307,6 +310,9 @@ public struct Manifest: Sendable {
       } else if `is`(directive, "launcher") {
         try count(0...0)
         launcherLine = lineNumber
+      } else if `is`(directive, "machine") {
+        try count(0...0)
+        machineLine = lineNumber
       } else if `is`(directive, "clock") {
         try count(0...0)
         clockLine = lineNumber
