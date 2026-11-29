@@ -126,6 +126,7 @@ enum : uint32_t { CROI_VDSO_MAGIC = 0x53445643 /* "CVDS" */ };
 
 // User access to the counter, per CPU: arm64 CNTKCTL_EL1.EL0VCTEN, rv64
 // scounteren.TM; amd64 nothing (rdtsc is allowed while CR4.TSD is clear).
+// arm64 also lets EL0 run wfe (SCTLR_EL1.nTWE).
 void arch_user_counter_enable(void);
 
 // Hardware debug (K13g). amd64: DR0-3, DR6, DR7 by number (0-3, 6, 7).

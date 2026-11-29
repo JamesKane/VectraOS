@@ -498,7 +498,7 @@ func core_vkCreateDevice(_ physicalDevice: VkPhysicalDevice?, _ pCreateInfo: Uns
     let q = unsafe info.pointee.pQueueCreateInfos[i]
     if unsafe q.queueFamilyIndex != 0 || q.queueCount > 1 { return VK_ERROR_INITIALIZATION_FAILED }
     // D198: the queue is made at the priority its create info asks for, or is refused.
-    let made = applyQueuePriority(requestedQueuePriority(q), phys.gpu)
+    let made = unsafe applyQueuePriority(requestedQueuePriority(q), phys.gpu)
     if made != VK_SUCCESS { return made }
   }
   // What it is asked to enable must be what it has.

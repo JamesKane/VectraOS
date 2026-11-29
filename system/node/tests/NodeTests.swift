@@ -263,7 +263,7 @@ func remoteError<R>(_ body: () throws(Client.Failure) -> R) -> NodeError? {
   // The other service going ends the forward: its node goes.
   _ = consume unserved
   var gone = false
-  for _ in 0..<200 where !gone {
+  for _ in 0..<3000 where !gone {
     gone = outer.tree.node("slow") == nil
     if !gone { usleep(10_000) }
   }

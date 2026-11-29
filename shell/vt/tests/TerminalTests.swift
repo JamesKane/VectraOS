@@ -36,10 +36,18 @@ func tmux(_ bytes: [UInt8], columns: Int, rows: Int, tag: Int) -> (lines: [Strin
   let t = "/usr/bin/tmux -L \(socket) -f /dev/null"
   _ = sh("\(t) new-session -d -x \(columns) -y \(rows) 'stty raw -echo onlcr opost; cat \(input); printf done > \(dir)/done; sleep 30' 2>&1")
   // Until cat has written it all.
-  for _ in 0..<200 where access("\(dir)/done", F_OK) != 0 { usleep(10_000) }
-  usleep(50_000)
-  let text = sh("\(t) capture-pane -p -t 0")
-  let cursor = sh("\(t) display-message -p -t 0 '#{cursor_x} #{cursor_y}'")
+  for _ in 0..<3000 where access("\(dir)/done", F_OK) != 0 { usleep(10_000) }
+  // tmux draws what cat wrote when it gets to it: the pane is read once two reads in a row agree (not after a
+  // fixed pause, which a loaded host outlasts).
+  var text = sh("\(t) capture-pane -p -t 0")
+  var cursor = sh("\(t) display-message -p -t 0 '#{cursor_x} #{cursor_y}'")
+  var agreed = 0
+  for _ in 0..<3000 where agreed < 3 {
+    usleep(10_000)
+    let t2 = sh("\(t) capture-pane -p -t 0")
+    let c2 = sh("\(t) display-message -p -t 0 '#{cursor_x} #{cursor_y}'")
+    if t2 == text && c2 == cursor { agreed += 1 } else { (text, cursor, agreed) = (t2, c2, 0) }
+  }
   _ = sh("\(t) kill-server 2>&1")
   _ = sh("rm -rf \(dir)")
   var lines = text.split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in

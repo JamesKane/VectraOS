@@ -215,7 +215,7 @@ public enum GPUCSFIPC {
     }
   }
 
-  /// A group's priority (D198): what was asked, and what the firmware's slot holds.
+  /// A group's priority: what was asked, and what the firmware's slot holds.
   public struct GroupPriority: Equatable, Sendable {
     /// 0 low, 1 medium, 2 high, 3 realtime.
     public var priority: UInt32
@@ -288,7 +288,7 @@ public enum GPUCSFIPC {
     func destroyGroup(group: UInt32) throws(GPUError)
     func groupState(group: UInt32) throws(GPUError) -> GroupState
 
-    /// The right to groups of high and realtime priority (D198): a handle to a system resource of the profile range
+    /// The right to groups of high and realtime priority: a handle to a system resource of the profile range
     /// (`Profile.systemBase`), which only a program whose bootfs manifest says `resource system` holds. The driver
     /// checks it with the kernel (its kind and range), keeps nothing of the handle, and gives this context the
     /// priorities of a privileged one from then on; the reply is the priorities it may now ask for (the bits of

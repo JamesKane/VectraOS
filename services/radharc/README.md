@@ -55,8 +55,8 @@ services/radharc/
 Every manifest in an image starts at boot, and Radharc takes `/dev/kbd`
 from the console's shell, so it is only in the desktop's images:
 `bootfs-desktop.img` (`vx boot --desktop`) and `bootfs-desktop-test.img`
-(boot-desktop, which runs desktop-test to its end and checks the
-screendump with `vx check-pixels`).
+(boot-desktop, which runs desktop-test to its end; the test reads the
+screen back through `pixel`, from the framebuffer).
 
 ## The theme tree
 

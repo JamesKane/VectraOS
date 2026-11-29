@@ -57,8 +57,10 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   takes up to twenty times as long for them) and 2088 and 2539 in a
   window, mailbox as Radharc's (VectraOS 2.9 and 2.4 times them). The texture scenes'
   GPU hang is fixed (no empty tile read), and phong (598 to 5240 FPS: an
-  inlined callee's variables were left in memory). Open: a copy before a
-  pass takes 17 ms beside another GPU context. Next:
+  inlined callee's variables were left in memory). A copy before a pass,
+  17 ms in Radharc's frame, was the copy kernel's own cost (a thread a unit:
+  an 800x600 image 8.8 ms, now 0.7), alone as beside another context;
+  loinnir-test judges it beside one. Next:
   the CTS as a report (D174's step 7), then the video codec (the
   linlon-vpu spec), then the NPU.
 - **Audio, in QEMU while the board is allocated elsewhere** (V6f item 3,
@@ -82,6 +84,10 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   owner, 2026-11-28): from a USB stick onto the NVMe beside what is
   there, with its own boot entry, applications from the desktop on the
   GPU, and TLS 1.3 ahead of V10, ready for the native applications.
+  Every item is in (2026-11-29), and VectraOS is installed on the
+  board's 990 PRO beside FreeBSD, its own entry last, and its exit is
+  met on the board (2026-11-29); open: a mailbox window starves
+  Radharc's input, and rio's crash at the desktop's start.
 - **Then:** V6b's rest, then the amd64 board (V6c), which waits (the owner),
   then the devicetree boards (V6d, V6e: D154, D155); then compute (V8). Below, after the briefs: what the finished
   milestones left open, then the milestones ahead.
@@ -401,13 +407,18 @@ block it. Each item is tested in QEMU first (D76), then on the board.
    BootNext, reset) starts the installed system with fs on the new
    partition; the entry is reused and moved first; the disk alone starts
    it, its volume keeping a file. The other system's bytes, files, table
-   entries and the firmware's own entries are checked unchanged. **The
-   board: prepared, not run** (the owner approves the disk write; the
-   stick is written, and board-test passed with the new loader): the
-   plan, with the board's disks and entries as read from FreeBSD, is in
-   its notebook ("The installer stick"); the 990 PRO's free space is
-   530 GiB, and its `taisce` p7 (the dev volume) is in the way of making
-   one, so the plan keeps it.
+   entries and the firmware's own entries are checked unchanged. **The board:
+   done 2026-11-29** (the owner approved it: unattended, `taisce` p7
+   kept, the entry last so FreeBSD stays first): from the Kingston stick,
+   booted by BootNext 0006 from FreeBSD, the installer made
+   `vectraos-esp` (249 MiB, p8) in the 990 PRO's free space, kept p7,
+   wrote and read back the loader, kernel, bootfs and cmdline, and
+   touched no other partition; the stick's second boot made `Boot000B
+   VectraOS` last in BootOrder, set BootNext and reset, and the installed
+   desktop came up from the NVMe (fs's check of p7 passed, the desktop
+   up at 1036 ms). It is started again by `efibootmgr -n -b 000B`. The
+   first attempt stopped before writing anything: the stick's image
+   lacked the mouse service devmgr mounts (fixed, b130773c).
 
 **Applications on the GPU**
 
@@ -424,22 +435,25 @@ block it. Each item is tested in QEMU first (D76), then on the board.
    arguments and restarts one across fs's restart, with the refusals
    (unmarked, outside `apps/`, asking for hardware); boot-persist
    installs one in a cpu session and finds it after a power-off.
-9. **Two GPU applications at once:** the 17 ms copy before a pass beside
-   another GPU context (the core's and mali(3)'s, begun beside UIGPU),
-   and UIGPU (D193, D121 part 8; done 2026-11-28: the lowering on the
-   host, the fallback in QEMU, the shader's frames and a Kit window on the
-   board; boot-venus's runs of both wait for the gate), so Kit
-   applications draw on the GPU. UICore's display list is one draw of one shader into the window's
-   own sRGB frame, the CPU renderer the reference and the fallback;
-   `Session.drawOnGPU()` in KitGPU asks for it. On the board the kit
-   frame in both shipped themes at 100% and 200% matches the CPU's within
-   2 steps in a channel (3 at most), no pixel beyond 3, in 0.5 to 1.4 ms of GPU
-   time against the CPU's 1.2 to 5.2 ms (compose-test); kit-gpu-test, a Kit window in Radharc, passes on the board
-   (`esp-board-kit-gpu`) and is in boot-venus. `theme.compose.4k` is
-   Radharc's compose, which UIGPU doesn't touch: 1.47 and 1.49 ms on the
-   board with direct targets (compose-test, 2026-11-28), under its 1.5 ms. Open:
-   which desktop programs ask for the GPU, damage regions, and the second
-   GPU context's copy stall.
+9. **Two GPU applications at once** (done 2026-11-29): the copy before a
+   pass, and UIGPU (D193, D121 part 8), so Kit applications draw on the
+   GPU. The 17 ms was the copy kernel's own, one thread a unit each
+   reading its job from uncached memory, not the other context's: each
+   thread now loops over its row, and an 800x600 copy is 0.71 ms (0.83
+   beside another context), judged in board-test by loinnir-test's
+   `gpu.mali.beside_copy_800x600_us` (vk.md); a mailbox vkmark beside a
+   FIFO one scores 5318, the FIFO one at 55 to 60 FPS, and glmark2's
+   budgets are met. UICore's display list is one draw of one shader into
+   the window's own sRGB frame, the CPU renderer the reference and the
+   fallback; `Session.drawOnGPU()` in KitGPU asks for it. On the board the
+   kit frame in both shipped themes at 100% and 200% matches the CPU's
+   within 3 steps in a channel, in 0.5 to 1.4 ms of GPU time against the
+   CPU's 1.2 to 5.2 ms (compose-test); kit-gpu-test, a Kit window in
+   Radharc, passes on the board (`esp-board-kit-gpu`) and in boot-venus.
+   `theme.compose.4k` is Radharc's compose, which UIGPU doesn't touch:
+   1.47 and 1.49 ms on the board, under its 1.5 ms. Open: which desktop
+   programs ask for the GPU, damage regions, and the blit kernels' one
+   unit a thread.
 10. **What daily use needs** (D194; done: tested in QEMU on arm64 and amd64, the board
     run at its merge): Restart and Shut down in Deskbar, through the
     launcher's `machine` tree (the services told, fs's volume committed,
@@ -495,11 +509,25 @@ row stays in "Designs waiting for a trigger".
   beside the other system. With the stick removed and the board power
   cycled, the board boots VectraOS's desktop from its own entry, with
   `/data` on Taisce, and the other system still boots from its entry.
+  Met on the board 2026-11-29 (item 6), the entry last at the owner's
+  choice, so the installed system starts from its entry when chosen
+  (BootNext or the firmware's menu); and its own restart, through
+  `/svc/machine/ctl` as Deskbar's Restart does, returned the board to
+  FreeBSD in 60 s (2026-11-29). A mouse plugged in after boot attached
+  there but delivered no input (xhci, being fixed).
 - glmark2, vkmark and a Kit application start from Deskbar, installed
   on the volume, and two GPU applications run at once at the display's
-  rate, judged by budgets.
+  rate, judged by budgets. Met on the installed board 2026-11-29:
+  vkmark-vol, glmark2-vol and inspector-vol, installed with `vx install`,
+  were started from Deskbar by the owner; vkmark and glmark2 ran at once,
+  each in its window (vkmark 2772 beside glmark2, which met its scenes'
+  frame times far under the display's period), Radharc missing no frame.
+  It showed a bug: vkmark's mailbox presents, thousands a second, flood
+  Radharc's loop, so the pointer and a Deskbar click stalled for a while
+  (being fixed); rio crashed twice at the installed desktop's start and
+  was restarted (being looked into).
 - TLS 1.3 reaches a reference server on the host (boot-tls; met 2026-11-28).
-- boot-install passes in QEMU.
+- boot-install passes in QEMU (met 2026-11-29).
 
 ## V6b. Orange Pi RV2 (rv64)
 

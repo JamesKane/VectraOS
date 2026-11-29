@@ -110,6 +110,14 @@ final class InputOut: @unchecked Sendable {
     self.display = display
   }
 
+  /// The pixel at (x, y) of the desk as the output last shown holds it, as 0x00RRGGBB: read back from the memory the
+  /// copies went to (the boot framebuffer, or the display driver's shown image), nil where nothing was shown yet.
+  func shown(x: Int, y: Int) -> UInt32? {
+    if let display { return display.shown(x: x, y: y) }
+    let p = unsafe UnsafePointer<UInt32>(bitPattern: address + UInt((y * stride + x) * 4))!.pointee
+    return swap ? (p >> 16 & 0xFF) | (p & 0xFF00) | (p & 0xFF) << 16 : p
+  }
+
   func copy(_ d: Radharc.Rect, from shadow: UnsafeMutablePointer<UInt32>, width: Int) {
     if let display {
       unsafe display.copy(d, from: shadow, width: width)
@@ -2449,6 +2457,9 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
           if state.directOn, let g = state.gpu {
             try? unsafe g.readFront(Radharc.Rect(x: 0, y: 0, width: state.scene.width, height: state.scene.height), into: state.shadow)
           }
+          // What the output shows, read back from where the frame was copied to (never the composed copy, which a
+          // frame not yet copied or lost on the way would leave right); black before the first frame is shown.
+          if !state.directOn { return hexColor(state.framebuffer.shown(x: x, y: y) ?? 0) + "\n" }
           return hexColor(unsafe state.shadow[y * state.scene.width + x]) + "\n"
         }
       }, write: { (text: String) throws(NodeError) in

@@ -110,10 +110,22 @@ struct EventRing {
   }
 
   var dequeuePointer: UInt64 { page.bus + UInt64(dequeue * 16) }
+
+  /// Whether an event is waiting (its cycle bit is the one expected).
+  var ready: Bool { page.load32(dequeue * 16 + 12) & 1 == cycle }
+}
+
+/// How often the bus polls the event ring behind the interrupt, in ms; 0 (the
+/// start) is never. Set by a write to `ctl`, read by the bus's thread.
+final class PollSetting: @unchecked Sendable {
+  let lock = Lock()
+  var ms = 0
+  var nanoseconds: Int64 { lock.withLock { Int64(ms) * 1_000_000 } }
 }
 
 /// The controller.
 final class Controller {
+  var poll = PollSetting()
   let regs: Registers
   let pages: Pages
   let interrupt: InterruptPort
@@ -129,6 +141,8 @@ final class Controller {
   var events: EventRing
   var pending: [TRB] = []
   var interrupts = 0
+  /// Events found by a poll that no interrupt announced.
+  var polled = 0
   var handoff = "no legacy capability"
 
   enum Op {
@@ -299,17 +313,36 @@ final class Controller {
     regs.store32(op + Op.status, 1 << 3)  // EINT
     regs.store32(ir, 3)  // IP, keeping IE
     var out: [TRB] = []
-    while let e = events.next() { out.append(e) }
-    Controller.store64(regs, ir + 0x18, events.dequeuePointer | 1 << 3)  // EHB cleared
+    while true {
+      while let e = events.next() { out.append(e) }
+      Controller.store64(regs, ir + 0x18, events.dequeuePointer | 1 << 3)  // EHB cleared
+      // An event posted after the last look, while the controller held its
+      // interrupt back (EHB, §5.5.2.3.3), may raise none: look again.
+      guard events.ready else { return out }
+    }
+  }
+
+  /// The events, waiting for the interrupt if there are none, until
+  /// `deadline`. The ring is read before the wait, so an event whose
+  /// interrupt an earlier wait took is not waited for again; with `poll`
+  /// (ns) the wait ends that soon too, and an event found then with no
+  /// interrupt for it is counted in `polled`.
+  func waitForEvents(until deadline: Int64, poll: Int64 = 0) -> [TRB] {
+    var out = drain()
+    if !out.isEmpty { return out }
+    let key = try? interrupt.waitKey(deadline: poll > 0 ? min(deadline, Clock.monotonic() + poll) : deadline)
+    if key == 1 { interrupts += 1 }
+    out = drain()
+    try? interrupt.ack()
+    if key == nil, !out.isEmpty { polled += 1 }
     return out
   }
 
-  /// Waits for the interrupt, until `deadline`; the events.
-  func waitForEvents(until deadline: Int64) -> [TRB] {
-    if (try? interrupt.waitKey(deadline: deadline)) == 1 { interrupts += 1 }
-    let out = drain()
-    try? interrupt.ack()
-    return out
+  /// The controller's status register and the interrupter's management
+  /// register (§5.4.2, §5.5.2.1), for the driver's status.
+  var statusLine: String {
+    "controller status 0x\(String(regs.load32(op + Op.status), radix: 16)), interrupter 0x"
+      + "\(String(regs.load32(runtime + 0x20), radix: 16)), events found by polling \(polled)"
   }
 
   /// The first event `match` takes, others kept in `pending`; nil at

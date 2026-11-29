@@ -193,6 +193,17 @@ final class DisplaySink: @unchecked Sendable {
     return nil
   }
 
+  /// The pixel at (x, y) of the desk in the image its output shows (the last one presented), nil where no output is
+  /// there or nothing has been shown on it.
+  func shown(x: Int, y: Int) -> UInt32? {
+    lock.withLock {
+      guard let o = outputs.first(where: { x >= $0.x && x < $0.x + $0.width && y >= 0 && y < $0.height }),
+        let front = o.buffers.front
+      else { return nil }
+      return unsafe UnsafePointer<UInt32>(bitPattern: o.addresses[front] + UInt((y * o.width + x - o.x) * 4))!.pointee
+    }
+  }
+
   /// `d` of the composed desk to each output it touches: copied into the
   /// image not shown, with what the last frames put only in the other,
   /// and presented.

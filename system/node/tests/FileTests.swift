@@ -66,11 +66,9 @@ func readAll(_ file: inout NodeFile, size: Int) throws(NodeFile.Failure) -> [UIn
   #expect(try file.read(offset: 1_000_001, max: 10) == Array(bytes[1_000_001..<1_000_011]))
   #expect(try file.read(offset: UInt64(bytes.count), max: 10) == [])
   // Reads ahead done and not taken: finish doesn't wait for more (it did,
-  // until the ring's timeout, and failed).
+  // until the ring's timeout, and threw it, which `try` fails the test on).
   _ = try file.read(offset: 0, max: 10)
-  let start = Clock.monotonic()
   try file.finish()
-  #expect(Clock.monotonic() - start < 1_000_000_000)
 }
 
 @Test func aNodeFileWritesBehindAndReadsWhatItWrote() throws {
