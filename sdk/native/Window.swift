@@ -160,6 +160,7 @@ final class NativeWindow {
   /// What it asked of Radharc, replayed to a restarted compositor.
   var fullscreen = false
   var mailbox = false
+  var limits: (flags: UInt32, minWidth: UInt32, minHeight: UInt32)?
   var placedAt: (x: Int32, y: Int32)?
   var desktop = false
   var panel = false
@@ -423,6 +424,7 @@ final class WindowSystem {
     }
     if w.fullscreen { try? client.setFullscreen(true) }
     if w.mailbox { try? client.setPresentMode(.mailbox) }
+    if let l = w.limits { try? client.setLimits(flags: l.flags, minWidth: l.minWidth, minHeight: l.minHeight) }
     if w.desktop { try? client.setRole(.desktop) }
     if w.panel { try? client.setPanel(true) }
     if !w.app.isEmpty { try? client.setApp(w.app) }
@@ -937,6 +939,24 @@ extension Loop {
     guard let system = windows, let w = system.window(id) else { return }
     w.mailbox = mode == .mailbox
     if w.connected { try? w.client.setPresentMode(w.mailbox ? .mailbox : .fifo) }
+    system.drainEvents(w, loop: &self)
+  }
+
+  /// What a window allows of its frame (`setLimits`).
+  public enum WindowFlags {
+    /// No edge or corner of its border resizes it.
+    public static let notResizable: UInt32 = 1
+    /// Its tab has no zoom box.
+    public static let notZoomable: UInt32 = 2
+  }
+
+  /// Says what window `id` allows: `flags` (`WindowFlags`) and the least its content may be made, in pixels (0: the
+  /// system's own least). A Radharc older than protocol 13 refuses the call, and the window keeps its frame as it was.
+  public mutating func setLimits(_ id: WindowID, flags: UInt32, minWidth: Int = 0, minHeight: Int = 0) {
+    guard let system = windows, let w = system.window(id) else { return }
+    let l = (flags: flags, minWidth: UInt32(max(0, minWidth)), minHeight: UInt32(max(0, minHeight)))
+    w.limits = l
+    if w.connected { try? w.client.setLimits(flags: l.flags, minWidth: l.minWidth, minHeight: l.minHeight) }
     system.drainEvents(w, loop: &self)
   }
 

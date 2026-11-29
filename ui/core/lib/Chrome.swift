@@ -557,16 +557,20 @@ public enum Chrome {
     public var tabHeight: Float
     public var border: Float
     public var box: Float
+    /// How far from a corner the border can be grabbed to resize, and where
+    /// the corner's marks are (`window.grip`'s size).
+    public var grip: Float
     public var closeBox: (x: Float, y: Float)
     public var zoomBox: (x: Float, y: Float)
     public static func == (a: WindowMetrics, b: WindowMetrics) -> Bool {
       a.tabWidth == b.tabWidth && a.tabHeight == b.tabHeight && a.border == b.border && a.box == b.box
-        && a.closeBox == b.closeBox && a.zoomBox == b.zoomBox
+        && a.grip == b.grip && a.closeBox == b.closeBox && a.zoomBox == b.zoomBox
     }
   }
 
-  /// The geometry `window` draws a frame titled `title` in.
-  public static func windowMetrics(_ p: Painter, title: String, focused: Bool) -> WindowMetrics {
+  /// The geometry `window` draws a frame titled `title` in; a window that
+  /// can't be zoomed has no zoom box, and a tab no wider for it.
+  public static func windowMetrics(_ p: Painter, title: String, focused: Bool, zoomable: Bool = true) -> WindowMetrics {
     let t = p.theme
     let tab = t.style(focused ? "window.tab.focused" : "window.tab")
     let widget = t.style(focused ? "window.tab.widget.focused" : "window.tab.widget")
@@ -574,30 +578,77 @@ public enum Chrome {
     let box = widget.textSize
     let gap = Theme.cqw(0.55), after = Theme.cqw(0.7)
     let titleWidth = p.measure(title, tab)
-    let tabWidth = tab.padding.left + box + gap + titleWidth + after + box + tab.padding.right
+    let end = zoomable ? after + box : 0
+    let tabWidth = tab.padding.left + box + gap + titleWidth + end + tab.padding.right
     let tabHeight = tab.padding.top + p.lineHeight(tab) + tab.padding.bottom + tab.border
     let boxY = tab.border + tab.padding.top + (p.lineHeight(tab) - box) / 2
     return WindowMetrics(tabWidth: tabWidth, tabHeight: tabHeight, border: body.border, box: box,
+                         grip: t.style("window.grip").textSize,
                          closeBox: (tab.padding.left, boxY),
                          zoomBox: (tab.padding.left + box + gap + titleWidth + after, boxY))
   }
 
-  /// A window at (x, y), `width` by `height` (tab and body), titled; its
-  /// body's inside (the content's frame), in logical pixels.
+  /// `a` toward `b`, `part` of 256, channel by channel.
+  static func mix(_ a: UInt32, _ b: UInt32, _ part: UInt32) -> UInt32 {
+    var out: UInt32 = 0xFF00_0000
+    for shift: UInt32 in [16, 8, 0] {
+      let x = a >> shift & 0xFF, y = b >> shift & 0xFF
+      out |= ((x * (256 - part) + y * part + 128) >> 8) << shift
+    }
+    return out
+  }
+
+  /// A frame's border, in the five shades of Haiku's default decorator
+  /// (`DefaultDecorator.cpp`, `_DrawFrame` and `GetComponentColors`): ring
+  /// i from the outside, one logical pixel each, lit from the top left; the
+  /// outermost pixel at the bottom and right is the darkest. (x, y, width,
+  /// height) is the whole border's outer edge.
+  static func frame(_ p: inout Painter, _ x: Float, _ y: Float, _ width: Float, _ height: Float, _ body: Style) {
+    let rings = Int(body.border.rounded(.up))
+    guard rings > 0 else { return }
+    let frame = body.fill | 0xFF00_0000, dark3 = body.stroke | 0xFF00_0000
+    // The frame's colour darkened by a quarter, and by a half; and lightened.
+    let d1 = mix(frame, dark3, 64), d2 = mix(frame, dark3, 128)
+    let l2 = p.theme.color("bevel.light") | 0xFF00_0000
+    let top = [d2, l2, frame, d1, d2], bottom = [dark3, d1, frame, l2, d2]
+    for i in 0..<rings {
+      let f = Float(i)
+      let w = width - 2 * f, h = height - 2 * f
+      guard w > 0, h > 0 else { break }
+      let shade = min(4, i * 5 / rings)
+      p.fill(x + f, y + f, w, 1, top[shade])
+      p.fill(x + f, y + f, 1, h, top[shade])
+      p.fill(x + f, y + height - 1 - f, w, 1, bottom[shade])
+      p.fill(x + width - 1 - f, y + f, 1, h, bottom[shade])
+    }
+  }
+
+  /// A close or zoom box: the theme's `window.tab.widget` part drawn as a
+  /// button, a `size` square, with Be's mark in it.
+  static func tabBox(_ p: inout Painter, _ x: Float, _ y: Float, _ size: Float, zoom: Bool, _ widget: Style) {
+    p.shape(x, y, size, size, widget)
+    let mark = (size * 0.625).rounded()
+    beBox(&p, x + ((size - mark) / 2).rounded(), y + ((size - mark) / 2).rounded(), mark, zoom: zoom, widget.ink)
+  }
+
+  /// A window at (x, y) (tab and body), `width` by `height`, titled; its
+  /// body's inside (the content's frame), in logical pixels. The tab sits
+  /// on the border, which lies outside the content.
   @discardableResult
   public static func window(_ p: inout Painter, _ x: Float, _ y: Float, _ width: Float, _ height: Float,
-                            title: String, focused: Bool) -> (x: Float, y: Float, width: Float, height: Float)
+                            title: String, focused: Bool, zoomable: Bool = true)
+    -> (x: Float, y: Float, width: Float, height: Float)
   {
     let t = p.theme
     let tab = t.style(focused ? "window.tab.focused" : "window.tab")
     let widget = t.style(focused ? "window.tab.widget.focused" : "window.tab.widget")
     let body = t.style(focused ? "window.body.focused" : "window.body")
-    let m = windowMetrics(p, title: title, focused: focused)
+    let m = windowMetrics(p, title: title, focused: focused, zoomable: zoomable)
     let box = m.box
     let gap = Theme.cqw(0.55), after = Theme.cqw(0.7)
     let tabWidth = m.tabWidth, tabHeight = m.tabHeight
-    // The glow under the tab (the body glows on its own), then the body,
-    // then the tab over the body's top edge.
+    // The glow under the tab (the body's own is drawn with it), then the
+    // body's ground and its border, then the tab over the border's top.
     if body.glow > 0 {
       var halo = Style(ink: 0)
       halo.cuts = tab.cuts
@@ -605,18 +656,31 @@ public enum Chrome {
       halo.glowColor = body.glowColor
       p.shape(x, y, tabWidth, tabHeight + 1, halo)
     }
-    p.shape(x, y + tabHeight, width, height - tabHeight, body)
+    var ground = body
+    ground.border = 0
+    ground.radius = 0
+    ground.materials = body.materials.filter { if case .bevel = $0 { false } else { true } }
+    p.shape(x, y + tabHeight, width, height - tabHeight, ground)
+    frame(&p, x, y + tabHeight, width, height - tabHeight, body)
+    if m.grip > 0 && m.border > 0 && m.grip < width - 2 * m.border && m.grip < height - tabHeight - 2 * m.border {
+      // Two short lines across the border, a grip's length from its corner:
+      // where the border can be grabbed, as Haiku marks it.
+      let b = m.border, right = x + width, bottom = y + height
+      let mark = mix(body.fill | 0xFF00_0000, body.stroke | 0xFF00_0000, 128)
+      p.fill(right - b, bottom - m.grip, b, 1, mark)
+      p.fill(right - m.grip, bottom - b, 1, b, mark)
+    }
     p.shape(x, y, tabWidth, tabHeight + 1, tab)
-    // The body's top edge runs under the tab: the tab has no bottom border.
+    // The border's top edge runs under the tab: the tab has no bottom border.
     p.fill(x + tab.border, y + tabHeight, tabWidth - 2 * tab.border, 1, tab.fill)
     let lineY = y + tab.border + tab.padding.top
     let boxY = lineY + (p.lineHeight(tab) - box) / 2
     var cx = x + tab.padding.left
-    beBox(&p, cx, boxY, box, zoom: false, widget.ink)
+    tabBox(&p, cx, boxY, box, zoom: false, widget)
     cx += box + gap
     cx += p.text(title, cx, lineY, tab)
     cx += after
-    beBox(&p, cx, boxY, box, zoom: true, widget.ink)
+    if zoomable { tabBox(&p, cx, boxY, box, zoom: true, widget) }
     return (x + body.border, y + tabHeight + body.border, width - 2 * body.border, height - tabHeight - 2 * body.border)
   }
 

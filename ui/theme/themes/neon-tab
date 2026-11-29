@@ -242,15 +242,18 @@ part=toggle fill=chrome stroke=control border=1 cuts=0,8,0,0 weight=600
 	size=14 lineheight=1 tracking=0.08 case=upper
 	padding=10,14,10,14
 part=toggle.on fill=chrome stroke=neon.cyan ink=neon.cyan
-part=window.body fill=desk stroke=outline border=1 cuts=0,0,12,0
+# The frame is Haiku's default decorator's, as Platinum Indigo's (D199):
+# a 5 px border, boxes 16 square, 22 px of border to resize by.
+part=window.body fill=desk stroke=outline border=5
 	size=14.7
 part=window.body.focused stroke=neon.cyan glow=5.76 glowcolor=neon.glow
+part=window.grip size=22
 part=window.tab fill=chrome stroke=outline ink=neon.amber border=1
 	cuts=0,9,0,0 weight=600 size=13.44 lineheight=1 tracking=0.04
 	padding=5.12,19.2,4.864,7.04
 part=window.tab.focused fill=neon.amber stroke=neon.amber ink=desk
 part=window.tab.widget fill=none stroke=none ink=ink.dim border=0
-	cuts=0,0,0,0 weight=500 size=10.88 lineheight=1.35 tracking=0
+	cuts=0,0,0,0 weight=500 size=16 lineheight=1.35 tracking=0
 	padding=0,8.96,0,7.04
 part=window.tab.widget.focused ink=desk
 

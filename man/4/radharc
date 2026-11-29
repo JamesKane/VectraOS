@@ -48,11 +48,17 @@ It runs under a deadline profile of 4 ms in every 16.7 ms when the manifest give
 
 Windows are managed as Be's were.
 A press selects a window at once, and it rises on release unless the press became a drag.
-Dragging its tab moves it, its corner grip resizes it, and a moved window snaps to the screen's edges within 12 pixels.
-The tab's close box asks the client to close the window, and its zoom box fills the screen less the decorations, or goes back.
+Dragging its tab moves it, and a moved window snaps to the screen's edges within 12 pixels.
+The frame's border lies outside the content, never over it, and the tab sits on the border: the content starts below both.
+Pressing the border resizes the window: an edge moves that edge, and the stretch of border within a grip's length of a corner (22 pixels in the shipped themes) moves both edges there, so that the pointer shows a left-right, up-down or diagonal arrow over it and while it is dragged.
+The left and top edges move the content's corner when the button is let go.
+A press in the content, its corner included, is the client's.
+A second click on the tab within 500 ms of the first, by the pointer events' own times, hides the window, as Deskbar's Hide does; the interval is a constant of Radharc's, no preference sets it.
+The tab's close box asks the client to close the window, and its zoom box makes it as large as the screen allows, or puts it back: the screen less what a panel (Deskbar) takes of it, the larger of what lies beside the panel and what lies below or above it.
+A window may say it is not resizable, not zoomable, or how small it may be made (`setLimits`, radharc-window(5)); the border of one that is not resizable is not grabbed, and its tab has no zoom box if it is not zoomable.
 A new window opens cascaded from the last and is focused.
 The desk and the cursor are drawn in the `desktop` part and the `desk` and `ink` roles of the theme in force (theme(6)).
-A window's frame, its tab with its title and Be's close and zoom boxes and its body, is drawn by UICore's `Chrome` (uicore(2)) in the `window.tab`, `window.tab.widget` and `window.body` parts and their `.focused` states, with their materials, corners and glow, and the title in the face the theme's `ui` typeface names, chosen from the faces in `/lib/fonts`; the tab's and the body's sizes, and where the boxes are, are the theme's too.
+A window's frame, its tab with its title and Be's close and zoom boxes and its body, is drawn by UICore's `Chrome` (uicore(2)) in the `window.tab`, `window.tab.widget`, `window.body` and `window.grip` parts and their `.focused` states, with their materials, corners and glow, and the title in the face the theme's `ui` typeface names, chosen from the faces in `/lib/fonts`; the tab's and the body's sizes, and where the boxes are, are the theme's too: the border's width is `window.body`'s `border`, drawn in five shades lit from the top left as Haiku's decorator draws it (the outermost pixel at the bottom and right the darkest), the close and zoom boxes' side is `window.tab.widget`'s `size`, and the length of border grabbed and marked at a corner is `window.grip`'s `size`; each in logical pixels, snapped to device pixels.
 A frame is drawn once for a window's title and focus, small, on a thread of Radharc's own, and made at the window's size from that in nine slices: its corners and tab as drawn, its edges their middle repeated; until it is drawn, the window keeps the frame it had, or a plain one of the theme's colours.
 Its edges are blended over what is beneath them, so the room beside the tab, round or cut corners and a glow show the windows under them.
 Without faces in `/lib/fonts`, every frame is the plain one.
@@ -82,7 +88,10 @@ Radharc draws the trusted prompt, which only the user's own keyboard and pointer
 A client whose manifest says `grant windows prompt` (factotum's does) asks a question by opening `prompt`, writing it, and reading the answer, which the read waits for; closing the file before then withdraws the question.
 Questions wait in turn, the oldest on screen.
 The prompt is a panel over every window, the rest of the screen dimmed to a quarter of its light, drawn in colours of its own that no theme reaches: a black strip, a seal, and its buttons.
-It names the app it asks for, as the question gives it, and the client that asked, as the launcher names it: `mail, through factotum`.
+Its lengths and its text are a whole number of times the face's 8 by 16 cells, 1 to 3 times as many on a screen 1920 pixels wide or wider by a step of 1920; the seal keeps its size.
+It names the app it asks for, as the question gives it, and, where the client that asked (as the launcher names it) is not that app, the client: `mail (from factotum)`; then what it asks for in words, `wants to use shortcuts`.
+The buttons are verbs: Deny, Always allow, Allow this session, Allow once.
+The default button, ringed, is the answer the Return key gives: Deny for a question that asks leave to do something, the one answer for a key to type or a file to choose.
 While it is up, no window gets a key, a click or the pointer; the pointer moves only the cursor.
 A click lands on a button only if the button went down and came up on it, half a second at least after the question showed, so that a click aimed at what was there before doesn't answer it; a key that answers waits the same half second.
 Escape is deny.
@@ -107,7 +116,7 @@ Showing another workspace hides the windows of the one shown and shows its own, 
 Each workspace is `space` or `tile`.
 In `space` a window is where it was put: stacking, with the edges snapping.
 In `tile` a layout places its windows: Radharc asks the workspace's layout, by name (master-stack(4) is the first), for a frame for each window in the workspace's order, and puts them there; a new window comes first in the order, and the zoom box makes a window first.
-A tiled window doesn't move or resize by its tab or grip, and `move` and `resize` change only the frame it will have in `space`.
+A tiled window doesn't move or resize by its tab or border, and `move` and `resize` change only the frame it will have in `space`.
 Fullscreen windows, hidden ones, the desktop, panels, views and popups are not tiled.
 Both arrangements are kept: a window keeps its `space` frame while it is tiled, and going back to `space` puts every window where it was, nothing worked out from the tiles.
 A window sent to another workspace takes that workspace's mode.
@@ -124,7 +133,7 @@ An app whose windows are documents keeps their frames itself, as tracker(4) does
 
 Radharc serves `shortcuts` (radharc-shortcuts(5)) to a client whose manifest says `grant windows shortcuts`, once the user allows it.
 A chord registered there is matched before the focused window hears a key, and taken with its key-up: the focused window never sees it.
-A recorded answer in Settings' `Grants` (`Grants:<app>.shortcuts`) serves or refuses it at once; with none, or none given this session, Radharc asks on the trusted prompt itself, holding the channel meanwhile: `always` serves it and records the grant, `This session` serves it until Radharc restarts, and deny closes it.
+A recorded answer in Settings' `Grants` (`Grants:<app>.shortcuts`) serves or refuses it at once; with none, or none given this session, Radharc asks on the trusted prompt itself, holding the channel meanwhile: `always` serves it and records the grant, `session` serves it until Radharc restarts, and deny closes it.
 A recorded grant revoked, as Grants in preferences(4) or `attr -d` does, closes the channels it let in.
 chords(4) holds the desktop's chords.
 
@@ -252,6 +261,10 @@ sdk(2), virtio-gpu(3), mali(3), linlon(3), radharc-compositor(5), radharc-window
 # BUGS
 
 Without a volume, the theme chosen isn't kept: each start puts Platinum Indigo in force.
+
+The prompt's scale follows the screen's width, not an output's scale, which Radharc doesn't have; its seal, a picture, doesn't scale.
+Dragging the left or top edge shows the window where it was until the button is let go.
+A window that says it is not zoomable keeps the zoom box in the plain frame drawn before its theme's first frame is ready.
 Apps can't have themes of their own, and there is no output's layer: one resolved theme is served to every client.
 The frame's edges are made from a small one's, so a body whose gradient or pattern changes along an edge has its middle repeated there.
 Every face in `/lib/fonts` is read whole when Radharc starts, those the theme doesn't name too.

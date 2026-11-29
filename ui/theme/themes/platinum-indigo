@@ -69,14 +69,21 @@ typeface=ui family="Archivo" weight=600 width=92
 part=default fill=chrome ink=ink size=13 lineheight=1.3
 part=desktop fill=desk ink=0xffffff
 part=desktop.icon.selected fill=selection ink=ink.on-select radius=2
+# The frame is Haiku's default decorator's (D199), in logical pixels: a
+# 5 px bevelled border, a tab as tall as its text and 1.4 borders (3 + 3,
+# and the tab's own line), close and zoom boxes 16 square, and 22 px of
+# the border at each corner to resize by.
 part=window.tab fill=chrome.behind stroke=outline ink=ink.dim border=1
-	radius=5 weight=700 size=13 padding=0,6,0,6
+	radius=5 weight=700 size=13 padding=3,5,3,5
 	gradient=face,chrome.behind angle=90 bevel=raised
 part=window.tab.focused fill=tab.focus ink=ink
 	gradient=tab.focus.light,tab.focus angle=90
-part=window.body fill=chrome stroke=outline border=1 radius=3
-	padding=3,3,3,3 bevel=raised
+part=window.tab.widget fill=chrome stroke=outline ink=ink border=1 radius=1
+	size=16 padding=0,0,0,0 gradient=bevel.light,face angle=45
+part=window.body fill=chrome stroke=outline border=5 radius=0
+	padding=3,3,3,3
 part=window.body.focused stroke=outline
+part=window.grip size=22
 part=menubar fill=menu stroke=bevel.dark border=1
 	gradient=0xf3f1eb,0xdcd8cf angle=90
 # A menu that opens: square, its shadow solid, down and to the right.
@@ -145,6 +152,7 @@ variant=high-contrast title="Platinum Indigo, high contrast"
 	# The gradients name colours, not roles: flat in high contrast, as
 	# the base theme's parts are, and the field is a well.
 	part=window.tab gradient=none
+	part=window.tab.widget gradient=none
 	part=menubar gradient=none
 	part=button gradient=none
 	part=popup gradient=none

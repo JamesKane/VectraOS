@@ -38,9 +38,9 @@ public enum PromptAnswer: Equatable, Sendable {
   /// Its button's label.
   public var label: String {
     switch self {
-    case .once: "Once"
-    case .session: "This session"
-    case .always: "Always"
+    case .once: "Allow once"
+    case .session: "Allow this session"
+    case .always: "Always allow"
     case .deny: "Deny"
     }
   }
@@ -89,6 +89,8 @@ public struct PromptQuestion: Equatable, Sendable {
   public let kind: Kind
   /// What it asks about, as written.
   public let shown: String
+  /// What it asks about as the prompt says it: `service=x` as the service's name, the rest as `name: value`.
+  public let details: String
   /// Its buttons, left to right: deny first, once last.
   public let answers: [PromptAnswer]
   public var fields: [PromptField]
@@ -106,6 +108,7 @@ public struct PromptQuestion: Equatable, Sendable {
     var app = asker
     var offered: [PromptAnswer] = [.once]
     var shown: [String] = []
+    var details: [String] = []
     var fields: [PromptField] = []
     for p in pairs {
       if same(p.attr, "ask") {
@@ -141,6 +144,7 @@ public struct PromptQuestion: Equatable, Sendable {
       } else {
         guard p.attr.utf8.first != UInt8(ascii: "!") else { throw PromptRefusal(reason: "a question holds no secret") }
         shown.append(p.value.isEmpty ? p.attr : p.attr + "=" + ndbQuoted(p.value))
+        details.append(p.value.isEmpty ? p.attr : same(p.attr, "service") ? p.value : p.attr + ": " + p.value)
       }
     }
     guard let kind else { throw PromptRefusal(reason: "no ask=") }
@@ -155,6 +159,7 @@ public struct PromptQuestion: Equatable, Sendable {
     self.app = app
     self.kind = kind
     self.shown = text
+    self.details = details.joined(separator: ", ")
     // Left to right: deny, then always, session, once; Unlock alone.
     answers = kind == .unlock ? [.once] : [.deny] + [PromptAnswer.always, .session, .once].filter { offered.contains($0) }
     self.fields = fields
@@ -169,9 +174,20 @@ public struct PromptQuestion: Equatable, Sendable {
     self.kind = .choose(save: save)
     let joined = types.joined(separator: ", ")
     self.shown = String(decoding: joined.utf8.prefix(Self.maxShown), as: UTF8.self)
+    self.details = self.shown
     self.answers = [.deny, .once]
     self.fields = []
     self.view = view
+  }
+
+  /// The answer Return gives, and the button drawn as the default: the least destructive of the likely ones. A
+  /// question whose answer is a key typed or a file chosen is answered by the user's doing it: once. One that
+  /// asks leave to do something is answered, if the user presses Return without reading it, by Deny.
+  public var defaultAnswer: PromptAnswer {
+    switch kind {
+    case .confirm: .deny
+    case .key, .choose, .unlock: .once
+    }
   }
 
   /// The label on button `a` for this question.
@@ -198,12 +214,22 @@ public struct PromptQuestion: Equatable, Sendable {
   }
 }
 
-/// Where a question's parts are on a screen of a size.
+/// Where a question's parts are on a screen of a size. The lengths are the prompt's at one scale, in pixels of
+/// its 8 by 16 face's cells; on a larger screen each is a whole number of times as much (`scale`, a lengths and
+/// the text), and the seal, a picture, keeps its size.
 public struct PromptLayout: Equatable, Sendable {
   public static let width = 448, strip = 24, margin = 16, line = 18, fieldHeight = 22, fieldGap = 6
   public static let buttonHeight = 28, buttonGap = 8, sealRadius = 30, chooserHeight = 200
   /// The text column: right of the seal.
   public static let textX = 88
+
+  /// The scale of a screen `width` pixels wide: 1 to 3, one for each 1920 (one at a 1080p screen, two at 4K).
+  public static func scale(screenWidth width: Int) -> Int { min(3, max(1, (width + 960) / 1920)) }
+
+  /// The scale this layout is made at.
+  public let scale: Int
+  /// The button the Return key answers, if there is one.
+  public let defaultButton: Int?
 
   public let panel: Rect
   /// Each answer's button, left to right as the question's `answers`.
@@ -221,52 +247,60 @@ public struct PromptLayout: Equatable, Sendable {
   }
 
   public init(_ q: PromptQuestion, screenWidth: Int, screenHeight: Int) {
-    let columns = (Self.width - Self.textX - Self.margin) / 8
-    var lines = [same(q.app, q.asker) ? q.app : q.app + ", through " + q.asker]
+    let k = Self.scale(screenWidth: screenWidth)
+    scale = k
+    let (strip, margin, line, fieldHeight, fieldGap) = (Self.strip * k, Self.margin * k, Self.line * k, Self.fieldHeight * k,
+                                                     Self.fieldGap * k)
+    let (buttonHeight, buttonGap, textX, chooserHeight) = (Self.buttonHeight * k, Self.buttonGap * k, Self.textX * k,
+                                                          Self.chooserHeight * k)
+    let columns = (Self.width * k - textX - margin) / (8 * k)
+    // Who asks, as the launcher names it, only where it isn't the app.
+    var lines = [same(q.app, q.asker) ? q.app : q.app + " (from " + q.asker + ")"]
     let askText: String
     switch q.kind {
-    case .confirm: askText = "asks to use " + q.shown
-    case .key: askText = "needs a key: " + q.shown
-    case .unlock: askText = "The screen is locked. Type the password of " + q.shown
+    case .confirm: askText = "wants to use " + q.details
+    case .key: askText = "needs a key: " + q.details
+    case .unlock: askText = "The screen is locked. Type the password of " + q.details
     case .choose(let save):
-      askText = (save ? "asks to save a file" : "asks to open a file") + (q.shown.isEmpty ? "" : " (" + q.shown + ")")
+      askText = (save ? "wants to save a file" : "wants to open a file") + (q.details.isEmpty ? "" : " (" + q.details + ")")
     }
     lines += Self.wrap(askText, columns, at: 5)
-    let text = lines.count * Self.line + q.fields.count * (Self.fieldHeight + Self.fieldGap)
-    let header = max(2 * Self.sealRadius + 8, text)
+    let text = lines.count * line + q.fields.count * (fieldHeight + fieldGap)
+    let header = max(2 * Self.sealRadius + 8 * k, text)
     let hasChooser: Bool
     if case .choose = q.kind { hasChooser = true } else { hasChooser = false }
-    let body = hasChooser ? header + 8 + Self.chooserHeight : header
-    let height = Self.strip + 12 + body + 12 + Self.buttonHeight + Self.margin
-    let w = min(Self.width, screenWidth), h = min(height, screenHeight)
+    let body = hasChooser ? header + 8 * k + chooserHeight : header
+    let height = strip + 12 * k + body + 12 * k + buttonHeight + margin
+    let w = min(Self.width * k, screenWidth), h = min(height, screenHeight)
     let p = Rect(x: (screenWidth - w) / 2, y: (screenHeight - h) / 2, width: w, height: h)
     panel = p
     self.lines = lines
-    seal = (p.x + 44, p.y + Self.strip + 12 + Self.sealRadius + 4)
-    var y = p.y + Self.strip + 12 + lines.count * Self.line + Self.fieldGap
+    seal = (p.x + 44 * k, p.y + strip + 12 * k + Self.sealRadius + 4 * k)
+    var y = p.y + strip + 12 * k + lines.count * line + fieldGap
     var fields: [(box: Rect, label: Int)] = []
     for _ in q.fields {
-      fields.append((Rect(x: p.x + Self.textX + 88, y: y, width: p.width - Self.textX - 88 - Self.margin,
-                          height: Self.fieldHeight), p.x + Self.textX))
-      y += Self.fieldHeight + Self.fieldGap
+      fields.append((Rect(x: p.x + textX + 88 * k, y: y, width: p.width - textX - 88 * k - margin, height: fieldHeight),
+                     p.x + textX))
+      y += fieldHeight + fieldGap
     }
     self.fields = fields
     if hasChooser {
-      chooser = Rect(x: p.x + Self.margin, y: p.y + Self.strip + 12 + header + 8,
-                     width: max(1, p.width - 2 * Self.margin), height: Self.chooserHeight)
+      chooser = Rect(x: p.x + margin, y: p.y + strip + 12 * k + header + 8 * k, width: max(1, p.width - 2 * margin),
+                     height: chooserHeight)
     } else {
       chooser = nil
     }
-    // Right aligned, once rightmost.
-    var x = p.maxX - Self.margin
+    // Right aligned, once rightmost; a button as wide as its label and 12 cells' worth of room.
+    var x = p.maxX - margin
     var buttons: [Rect] = []
     for a in q.answers.reversed() {
-      let bw = max(72, q.label(a).utf8.count * 8 + 24)
+      let bw = max(72 * k, q.label(a).utf8.count * 8 * k + 24 * k)
       x -= bw
-      buttons.insert(Rect(x: x, y: p.maxY - Self.margin - Self.buttonHeight, width: bw, height: Self.buttonHeight), at: 0)
-      x -= Self.buttonGap
+      buttons.insert(Rect(x: x, y: p.maxY - margin - buttonHeight, width: bw, height: buttonHeight), at: 0)
+      x -= buttonGap
     }
     self.buttons = buttons
+    defaultButton = q.answers.firstIndex(of: q.defaultAnswer)
   }
 
   /// `text` in lines of `columns`, broken at spaces where it can be, at
@@ -415,12 +449,14 @@ public struct Prompts: Sendable {
     let typing = q.kind == .key || q.kind == .unlock
     // (Escape clears an unlock's field: there is nothing to deny.)
     if rune == 0x1B && q.kind == .unlock { return clearFields() }
-    let answering = rune == 0x1B || (rune == 0x0A || rune == 0x0D) && typing
+    let confirming = q.kind == .confirm && (rune == 0x0A || rune == 0x0D)
+    let answering = rune == 0x1B || (rune == 0x0A || rune == 0x0D) && typing || confirming
     if answering && !armed(now) {
       ignored += 1
       return .none
     }
     if rune == 0x1B { return .answered(id: q.id, reply: q.reply(.deny)) }
+    if confirming { return .answered(id: q.id, reply: q.reply(q.defaultAnswer)) }
     guard typing else { return .none }
     switch rune {
     case 0x0A, 0x0D: return .answered(id: q.id, reply: q.reply(.once))
@@ -464,27 +500,48 @@ extension PromptLayout {
   /// What drawing `q` adds to `list` within `clip`, over a screen it dims
   /// first; `pressed` and `field` as `Prompts` keeps them.
   func draw(_ q: PromptQuestion, pressed: Int?, field: Int, screen: Rect, clip r: Rect, into list: inout DrawList) {
+    let k = scale
     func fill(_ rect: Rect, _ color: UInt32) {
       let c = rect.intersection(r)
       if !c.isEmpty { list.quads.append(Quad(c, kind: Quad.fill, color: color)) }
     }
+    /// A line of the 8 by 16 face, each pixel `k` square: as the face's glyphs at the first scale, and past it a
+    /// fill for each run of set pixels in a row of a glyph, so that nothing but the face's own bitmaps is drawn.
     func text(_ s: String, _ x: Int, _ y: Int, _ color: UInt32, until end: Int) {
       var tx = x
-      for scalar in s.unicodeScalars where tx + 8 <= end {
-        let cell = Rect(x: tx, y: y, width: 8, height: 16)
-        let c = cell.intersection(r)
-        if !c.isEmpty {
-          list.quads.append(Quad(c, sx: c.x - cell.x, sy: c.y - cell.y, texture: scalar.value, kind: Quad.glyph,
-                                 color: color))
+      for scalar in s.unicodeScalars where tx + 8 * k <= end {
+        let cell = Rect(x: tx, y: y, width: 8 * k, height: 16 * k)
+        if cell.intersection(r).isEmpty {
+          tx += 8 * k
+          continue
         }
-        tx += 8
+        if k == 1 {
+          let c = cell.intersection(r)
+          list.quads.append(Quad(c, sx: c.x - cell.x, sy: c.y - cell.y, texture: scalar.value, kind: Quad.glyph, color: color))
+        } else if let rows = unsafe Scene.glyphRows?(scalar.value) {
+          for row in 0..<16 {
+            let bits = rows[row]
+            var col = 0
+            while col < 8 {
+              guard bits & (0x80 >> UInt8(col)) != 0 else {
+                col += 1
+                continue
+              }
+              var run = 1
+              while col + run < 8 && bits & (0x80 >> UInt8(col + run)) != 0 { run += 1 }
+              fill(Rect(x: tx + col * k, y: y + row * k, width: run * k, height: k), color)
+              col += run
+            }
+          }
+        }
+        tx += 8 * k
       }
     }
     func bevel(_ b: Rect, sunk: Bool) {
       fill(b, Trusted.edge)
-      fill(Rect(x: b.x + 1, y: b.y + 1, width: b.width - 2, height: b.height - 2), sunk ? Trusted.light : Trusted.shade)
-      fill(Rect(x: b.x + 1, y: b.y + 1, width: b.width - 3, height: b.height - 3), sunk ? Trusted.shade : Trusted.light)
-      fill(Rect(x: b.x + 2, y: b.y + 2, width: b.width - 4, height: b.height - 4), Trusted.face)
+      fill(Rect(x: b.x + k, y: b.y + k, width: b.width - 2 * k, height: b.height - 2 * k), sunk ? Trusted.light : Trusted.shade)
+      fill(Rect(x: b.x + k, y: b.y + k, width: b.width - 3 * k, height: b.height - 3 * k), sunk ? Trusted.shade : Trusted.light)
+      fill(Rect(x: b.x + 2 * k, y: b.y + 2 * k, width: b.width - 4 * k, height: b.height - 4 * k), Trusted.face)
     }
     // The screen beneath, dimmed but for the panel; locked, black.
     let s = screen.intersection(r)
@@ -492,15 +549,16 @@ extension PromptLayout {
     let p = panel
     bevel(p, sunk: false)
     // The strip: black, its heading in white.
-    fill(Rect(x: p.x + 1, y: p.y + 1, width: p.width - 2, height: Self.strip - 1), Trusted.strip)
-    fill(Rect(x: p.x + 1, y: p.y + 1, width: p.width - 2, height: 1), Trusted.stripLine)
+    let strip = Self.strip * k, margin = Self.margin * k
+    fill(Rect(x: p.x + k, y: p.y + k, width: p.width - 2 * k, height: strip - k), Trusted.strip)
+    fill(Rect(x: p.x + k, y: p.y + k, width: p.width - 2 * k, height: k), Trusted.stripLine)
     let heading: String = switch q.kind {
     case .confirm: "Approval"
     case .key: "Key"
     case .choose(let save): save ? "Save file" : "Open file"
     case .unlock: "Locked"
     }
-    text(heading, p.x + 12, p.y + 4, Trusted.heading, until: p.maxX - 12)
+    text(heading, p.x + 12 * k, p.y + 4 * k, Trusted.heading, until: p.maxX - 12 * k)
     // The seal.
     let sr = Self.sealRadius
     let sealBox = Rect(x: seal.x - sr, y: seal.y - sr, width: 2 * sr + 1, height: 2 * sr + 1).intersection(r)
@@ -508,37 +566,39 @@ extension PromptLayout {
       list.quads.append(Quad(sealBox, sx: sealBox.x - seal.x, sy: sealBox.y - seal.y, kind: Quad.seal))
     }
     // The app, then what it asks.
-    let end = p.maxX - Self.margin
+    let end = p.maxX - margin
     for (i, line) in lines.enumerated() {
-      text(line, p.x + Self.textX, p.y + Self.strip + 12 + i * Self.line, i == 0 ? Trusted.ink : Trusted.dim, until: end)
+      text(line, p.x + Self.textX * k, p.y + strip + 12 * k + i * Self.line * k, i == 0 ? Trusted.ink : Trusted.dim, until: end)
     }
     // The fields: a label, a well, the text (a secret's as bullets).
     for (i, f) in fields.enumerated() where i < q.fields.count {
       let qf = q.fields[i]
-      text(qf.name, f.label, f.box.y + 3, Trusted.ink, until: f.box.x - 8)
+      text(qf.name, f.label, f.box.y + 3 * k, Trusted.ink, until: f.box.x - 8 * k)
       fill(f.box, i == field ? Trusted.edge : Trusted.shade)
-      fill(Rect(x: f.box.x + 1, y: f.box.y + 1, width: f.box.width - 2, height: f.box.height - 2), Trusted.well)
+      fill(Rect(x: f.box.x + k, y: f.box.y + k, width: f.box.width - 2 * k, height: f.box.height - 2 * k), Trusted.well)
       var shown = String.UnicodeScalarView()
       for r in qf.value { shown.append(qf.secret ? Unicode.Scalar(0x2022)! : Unicode.Scalar(r) ?? "?") }
       // The end of a long one shows.
-      let room = (f.box.width - 8) / 8 - 1
+      let room = (f.box.width - 8 * k) / (8 * k) - 1
       let tail = String(String.UnicodeScalarView(shown.suffix(room)))
-      text(tail, f.box.x + 4, f.box.y + 3, Trusted.ink, until: f.box.maxX - 4)
+      text(tail, f.box.x + 4 * k, f.box.y + 3 * k, Trusted.ink, until: f.box.maxX - 4 * k)
       if i == field {
-        fill(Rect(x: f.box.x + 4 + tail.unicodeScalars.count * 8, y: f.box.y + 3, width: 2, height: 16), Trusted.ink)
+        fill(Rect(x: f.box.x + 4 * k + tail.unicodeScalars.count * 8 * k, y: f.box.y + 3 * k, width: 2 * k, height: 16 * k),
+             Trusted.ink)
       }
     }
     if let c = chooser {
-      fill(Rect(x: c.x - 1, y: c.y - 1, width: c.width + 2, height: c.height + 2), Trusted.edge)
+      fill(Rect(x: c.x - k, y: c.y - k, width: c.width + 2 * k, height: c.height + 2 * k), Trusted.edge)
       fill(c, Trusted.well)
     }
-    // The buttons.
+    // The buttons; the default one, the answer Return gives, in a ring of its own.
     for (i, b) in buttons.enumerated() where i < q.answers.count {
+      if i == defaultButton { fill(Rect(x: b.x - 2 * k, y: b.y - 2 * k, width: b.width + 4 * k, height: b.height + 4 * k), Trusted.edge) }
       bevel(b, sunk: pressed == i)
       let label = q.label(q.answers[i])
-      let shift = pressed == i ? 1 : 0
-      text(label, b.x + (b.width - label.utf8.count * 8) / 2 + shift, b.y + (b.height - 16) / 2 + shift,
-           Trusted.ink, until: b.maxX - 2)
+      let shift = pressed == i ? k : 0
+      text(label, b.x + (b.width - label.utf8.count * 8 * k) / 2 + shift, b.y + (b.height - 16 * k) / 2 + shift,
+           Trusted.ink, until: b.maxX - 2 * k)
     }
   }
 }
