@@ -57,8 +57,10 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   takes up to twenty times as long for them) and 2088 and 2539 in a
   window, mailbox as Radharc's (VectraOS 2.9 and 2.4 times them). The texture scenes'
   GPU hang is fixed (no empty tile read), and phong (598 to 5240 FPS: an
-  inlined callee's variables were left in memory). Open: a copy before a
-  pass takes 17 ms beside another GPU context. Next:
+  inlined callee's variables were left in memory). A copy before a pass,
+  17 ms in Radharc's frame, was the copy kernel's own cost (a thread a unit:
+  an 800x600 image 8.8 ms, now 0.7), alone as beside another context;
+  loinnir-test judges it beside one. Next:
   the CTS as a report (D174's step 7), then the video codec (the
   linlon-vpu spec), then the NPU.
 - **Audio, in QEMU while the board is allocated elsewhere** (V6f item 3,
@@ -424,22 +426,25 @@ block it. Each item is tested in QEMU first (D76), then on the board.
    arguments and restarts one across fs's restart, with the refusals
    (unmarked, outside `apps/`, asking for hardware); boot-persist
    installs one in a cpu session and finds it after a power-off.
-9. **Two GPU applications at once:** the 17 ms copy before a pass beside
-   another GPU context (the core's and mali(3)'s, begun beside UIGPU),
-   and UIGPU (D193, D121 part 8; done 2026-11-28: the lowering on the
-   host, the fallback in QEMU, the shader's frames and a Kit window on the
-   board; boot-venus's runs of both wait for the gate), so Kit
-   applications draw on the GPU. UICore's display list is one draw of one shader into the window's
-   own sRGB frame, the CPU renderer the reference and the fallback;
-   `Session.drawOnGPU()` in KitGPU asks for it. On the board the kit
-   frame in both shipped themes at 100% and 200% matches the CPU's within
-   2 steps in a channel (3 at most), no pixel beyond 3, in 0.5 to 1.4 ms of GPU
-   time against the CPU's 1.2 to 5.2 ms (compose-test); kit-gpu-test, a Kit window in Radharc, passes on the board
-   (`esp-board-kit-gpu`) and is in boot-venus. `theme.compose.4k` is
-   Radharc's compose, which UIGPU doesn't touch: 1.47 and 1.49 ms on the
-   board with direct targets (compose-test, 2026-11-28), under its 1.5 ms. Open:
-   which desktop programs ask for the GPU, damage regions, and the second
-   GPU context's copy stall.
+9. **Two GPU applications at once** (done 2026-11-29): the copy before a
+   pass, and UIGPU (D193, D121 part 8), so Kit applications draw on the
+   GPU. The 17 ms was the copy kernel's own, one thread a unit each
+   reading its job from uncached memory, not the other context's: each
+   thread now loops over its row, and an 800x600 copy is 0.71 ms (0.83
+   beside another context), judged in board-test by loinnir-test's
+   `gpu.mali.beside_copy_800x600_us` (vk.md); a mailbox vkmark beside a
+   FIFO one scores 5318, the FIFO one at 55 to 60 FPS, and glmark2's
+   budgets are met. UICore's display list is one draw of one shader into
+   the window's own sRGB frame, the CPU renderer the reference and the
+   fallback; `Session.drawOnGPU()` in KitGPU asks for it. On the board the
+   kit frame in both shipped themes at 100% and 200% matches the CPU's
+   within 3 steps in a channel, in 0.5 to 1.4 ms of GPU time against the
+   CPU's 1.2 to 5.2 ms (compose-test); kit-gpu-test, a Kit window in
+   Radharc, passes on the board (`esp-board-kit-gpu`) and in boot-venus.
+   `theme.compose.4k` is Radharc's compose, which UIGPU doesn't touch:
+   1.47 and 1.49 ms on the board, under its 1.5 ms. Open: which desktop
+   programs ask for the GPU, damage regions, and the blit kernels' one
+   unit a thread.
 10. **What daily use needs** (D194; done: tested in QEMU on arm64 and amd64, the board
     run at its merge): Restart and Shut down in Deskbar, through the
     launcher's `machine` tree (the services told, fs's volume committed,

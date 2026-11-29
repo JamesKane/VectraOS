@@ -163,8 +163,8 @@ Measured on the board with lines Radharc and the Vulkan layer printed every
   changes only by being made again. Uploaded once for each chrome made, the
   frame takes 0.6 ms and Radharc latches at every vblank.
 
-Why a copy before the pass costs 17 ms only while another context (vkmark's)
-is on the GPU is not known; see Known problems.
+Why a copy before the pass cost 17 ms is found below ("A copy before a pass:
+the kernel's own cost"): not the other context.
 
 `esp-board-vkmark-window` after both, 2026-11-28 (branch at 29efb71e), the
 default list:
@@ -294,17 +294,77 @@ The shading scenes alone gave the same: 7417, 7269, 599 and 5640 before, and
 shading scenes on the same build gave 4927, 4838, 3759 and 3842 FPS, against
 gl.md's last 4861, 4755, 3690 and 3763.
 
+## A copy before a pass: the kernel's own cost (fixed, 2026-11-28)
+
+Radharc's desk with a staging copy before its pass took 17.5 ms while vkmark's
+context was on the GPU, and its readback copy of 1080p 37 ms; the same frame
+before vkmark started took 0.4 ms. It was taken for the other context's
+doing. It was the copy kernel's, alone as beside.
+
+How it was shown. loinnir-test's CoreBeside (loinnir-test(8)) times a copy on
+one device while another, a context of its own, draws frames in a loop on a
+thread (a frame, a wait, the next), against the same copy with nothing beside:
+
+| Copy (the kernel as it was) | Alone | Beside |
+|---|---:|---:|
+| image 64 x 64 from memory | 246 us | 681 us |
+| memory, 16 KiB | 178 us | 615 us |
+| image 800 x 600 | 8853 us | 9319 us |
+| memory, 1.9 MB | 2527 us | 3016 us |
+| image 1920 x 1080 | 37270 us | 38004 us |
+| memory, 8.3 MB | 10590 us | 11113 us |
+
+- **The other context costs a submission 0.3 to 0.45 ms, not 17.** A pass of
+  one draw takes 80 us alone and 300 us beside, whatever the copy.
+- **The copy alone takes the 17 ms.** An 800 x 600 image is 8.85 ms: the two
+  chromes of a window of Radharc's and a client's are 17.5 ms, and the 1080p
+  image 37.3 ms is the 37 ms of its readback. Before vkmark started the desk
+  had no window of a client's, so no chrome to copy.
+- **Why it is slow.** The kernel ran a thread for each unit, and a thread reads
+  its job's 20 words from memory the GPU doesn't cache before it moves a unit.
+  The 1080p image (2.07 million 4-byte units) with a thread taking n units:
+
+  | Units a thread | 1 | 1.9 | 3.75 | 7.5 | 15 |
+  |---|---:|---:|---:|---:|---:|
+  | ns a unit | 17.9 | 9.9 | 5.4 | 2.9 | 1.8 |
+
+  That is 17 ns a thread to start and 0.7 ns a unit to move (6 GB/s; README.md's
+  compute copy probe reached 6.9).
+- **The fix.** copy.comp loops over the units of its row and over rows, in at
+  most 128 workgroups (a job smaller than that keeps its own grid). The
+  grid's size, on the 1080p image and 8.3 MB of memory alone (us):
+
+  | Workgroups | 16 | 32 | 64 | 128 | 256 | 512 | 2048 | 8192 |
+  |---|---:|---:|---:|---:|---:|---:|---:|---:|
+  | image 1080p | 2944 | 2538 | 2514 | 2324 | 2754 | 2639 | 2983 | 10014 |
+  | memory 8.3 MB | 1451 | 977 | 829 | 631 | 1068 | 1228 | 3371 | 12240 |
+
+  More workgroups than the GPU holds are slower again; 128 was the best.
+- **After**, in board-test's loinnir-test (the check below): an image of
+  800 x 600 from memory 714 us alone and 828 us beside another context's
+  frames (8853 and 9319), the copy and a pass 1023 us beside, 8 MiB of memory
+  596 us (10.6 ms), and the 1080p image 2.3 ms alone (37.3), 2.7 beside. The
+  kernel's results are exact in images of 801 x 33, 800 x 600 and 3 x 5.
+- **The check.** `gpu.mali.beside_copy_800x600_us` (under 3000 us) and
+  `gpu.mali.beside_copy_pass_us` (under 3500 us) fail loinnir-test, so
+  board-test, when passed (docs/performance.md). The kernel's old time, 9319 us,
+  fails the first.
+
+## Runs after the copy kernel's fix (2026-11-29, branch at 6bf69a90)
+
+- **Headless, same session, back to back** (`esp-board-vkmark`): main (882f3755)
+  8238, the branch 8279 (8241 in the first run). The 8241 against vkmark's
+  9283 of the phong fix was the board's state that day, not the change: cube
+  and clear, which don't use the copy kernel, were the scenes that moved.
+- **One window, mailbox:** 5618 (5484 before the change).
+- **Two clients** (`esp-board-vkmark-two`: the mailbox vkmark beside one paced
+  by the display): the mailbox one 5318 (5351 on the build before the change),
+  98% of one client's rate; the FIFO one 55 to 60 in every scene. Two mailbox
+  vkmarks (built on the same image without `-p fifo`, run before the change
+  only) share the GPU, 2673 and 2819 against 5484 alone: the sum is one
+  client's, as it is for any GPU-bound pair.
+
 ## Known problems
-- **A copy before a pass: 17 ms beside another context.** Radharc's desk,
-  with a staging copy into a texture before its pass, took 17.5 ms while
-  vkmark's context was on the GPU, against 0.4 ms for the same frame
-  before vkmark started. Its GPU copy of the frame back to memory took
-  37 ms there, against 5.5 ms for a 4K one in compose-test alone. The
-  chain word only reached its value then, so the GPU's work, not the
-  wait, took that long. The chrome no longer needs the copy, but any
-  client that uploads before it draws, while another process uses the GPU,
-  should see the same. Not looked into: the mali scheduler's choice of
-  groups, endpoints, or the firmware's.
 - **Radharc's vblank is its own.** 60.0 Hz against the display's 59.9 Hz,
   so a window at the display's rate loses a frame now and then (57 to 60 in
   vkmark's FIFO scenes); linlon's `present` returns at the display's latch,
