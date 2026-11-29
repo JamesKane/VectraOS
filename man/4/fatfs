@@ -67,7 +67,7 @@ BOOTAA64.EFI.20261031
 
 # SEE ALSO
 
-fat32(6), sd(3), fs(4), node(5), manifest(6), vx-fat(1), vx-disk(1)
+fat32(6), sd(3), fs(4), node(5), manifest(6), vx-fat(1), vx-disk(1), install(8)
 
 # BUGS
 
