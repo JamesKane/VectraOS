@@ -711,8 +711,15 @@ func rcOnCons(_ rc: ProgramEntry, _ ns: Namespace, job: borrowing Handle) {
     let process = try Process.create(job: group, name: "rc")
     let pid = try process.info().koid
     let thread = try Process.start(process, entry: rc, startup)
+    /// Until a cat has started and is the program the terminal is lent to (/proc says; no guess at how long it takes).
+    func waitForCat() {
+      let until = Clock.monotonic() + 20_000_000_000
+      while processes(ns, named: "cat", started: true).isEmpty, Clock.monotonic() < until {
+        sleep(until: Clock.monotonic() + 10_000_000)
+      }
+    }
     func interrupt() {
-      sleep(until: Clock.monotonic() + 500_000_000)  // cat started
+      waitForCat()
       if var g = try? ns.open("/proc/\(pid)/notepg") { try? g.writeText("interrupt") }
     }
     func shows(_ bytes: [UInt8], _ text: String) -> Bool { contains(bytes, Array(text.utf8)) }
@@ -722,7 +729,7 @@ func rcOnCons(_ rc: ProgramEntry, _ ns: Namespace, job: borrowing Handle) {
     // A program given rc's stdin has the terminal while it runs; ^D ends
     // its input (it writes what it read at its end), not rc's.
     terminal.type("cat\n")
-    sleep(until: Clock.monotonic() + 500_000_000)  // cat started
+    waitForCat()
     terminal.type("typed\n")
     terminal.type("")
     check(shows(terminal.shown(until: "typed\n% "), "typed\n% "), "rc lends the terminal to the program it runs, until ^D")
