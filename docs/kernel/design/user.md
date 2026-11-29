@@ -57,7 +57,11 @@ thread's stack top.
   own: code read/execute, pages read only (`Vmo(sharedKernelPage:)`, the
   only RAM a physical VMO may cover, never writable). User counter
   access per CPU (`arch_user_counter_enable`: arm64 CNTKCTL_EL1.EL0VCTEN,
-  rv64 scounteren.TM). The vDSO's clock is user space's only monotonic
+  rv64 scounteren.TM). arm64 EL0 also runs `wfe` rather than
+  trapping (SCTLR_EL1.nTWE; `wfi` still traps), with the event stream on (CNTKCTL_EL1.EVNTEN)
+  so a `wfe` nobody signals still ends: Swift's Synchronization `Mutex`
+  spins with `wfe`, and a trap there was a fatal "general" exception (EC 1,
+  seen as rio's crash under contention). The vDSO's clock is user space's only monotonic
   clock since V1 cut the syscall (D26): the runtime's
   `croi_clock_monotonic` calls it. VdsoSelfTest (mode 2) checks it never
   behind a futex_wait deadline; the Swift `time` suite checks a kernel

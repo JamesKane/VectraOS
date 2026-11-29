@@ -66,16 +66,28 @@ func child() -> Never {
   out("\u{1B}[?1049h\u{1B}[?1h\u{1B}[Halternate\r\n")
   var keys: [UInt8] = []
   var measured: [String] = [measure()]
+  // What it has done, said in its window's label (the driver reads it): the driver types a key when this says the
+  // last one was taken, so no time is guessed.
+  func say(_ state: String) { _ = ns?.writeText("/dev/label", "vt-test " + state) }
+  say("alternate")
   var buffer = [UInt8](repeating: 0, count: 64)
   reading: while true {
     let n = buffer.withUnsafeMutableBytes { read(0, $0.baseAddress, $0.count) }
     guard n > 0 else { break }
     for b in buffer[0..<n] {
       if b == 0x72 {
-        measured.append(measure())
+        // The window was resized before this key: vt's view follows when it hears, so ask until the size differs.
+        var again = measure()
+        for _ in 0..<1000 where again == measured[0] {
+          sleep(until: Clock.monotonic() + 10_000_000)
+          again = measure()
+        }
+        measured.append(again)
+        say("measured")
         continue
       }
       keys.append(b)
+      say("keys \(keys.count)")
       if b == 0x71 { break reading }
     }
   }
@@ -100,18 +112,19 @@ func child() -> Never {
     let windows = listed()
     type("vt vt-test child\n")
     check(within(10) { text().hasSuffix("% vt vt-test child\n") }, "vt is run")
-    // (The child is in its alternate screen, reading keys, once vt has
-    // drawn: give it time.)
-    sleep(until: Clock.monotonic() + 3_000_000_000)
+    // The child says in the window's label that it is in its alternate screen, reading keys.
+    func labelIs(_ state: String) -> Bool {
+      Array((ns.readText(w1 + "/label") ?? "").utf8.filter { $0 != 0x0A }) == Array(("vt-test " + state).utf8)
+    }
+    check(within(30) { labelIs("alternate") }, "the child is in its alternate screen")
     check(listed() == windows, "vt opens no window of its own")
     check(text().hasSuffix("% vt vt-test child\n"), "the window's text is untouched while vt has it")
     // The window resized while vt has it: the view takes the new size.
     check(ns.writeText(w1 + "/wctl", "resize -dx 400 -dy 260"), "the window is resized")
-    sleep(until: Clock.monotonic() + 1_000_000_000)
     print("qemu: sendkey r")
-    sleep(until: Clock.monotonic() + 500_000_000)
+    check(within(30) { labelIs("measured") }, "the child measured the resized screen")
     print("qemu: sendkey up")
-    sleep(until: Clock.monotonic() + 500_000_000)
+    check(within(30) { labelIs("keys 3") }, "the child took Up's three bytes")
     print("qemu: sendkey q")
     check(within(15) { text().hasSuffix("% ") }, "the program ends, and so does vt")
     let lines = text().split(separator: "\n", omittingEmptySubsequences: false).map(String.init)

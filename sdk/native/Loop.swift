@@ -104,6 +104,10 @@ public struct Loop: ~Copyable {
   /// idle-wakeup budget counts.
   public private(set) var wakeups: UInt64 = 0
 
+  /// Whether the next wait ends at a deadline (a timer's, a frame's) or blocks until an event: an idle app's loop has
+  /// none, which is all that "it wakes for nothing" means.
+  public var hasDeadline: Bool { due() != nil }
+
   static let waitName = TraceName("loop.wait")
   static let sharedKey: UInt64 = 1
   /// Window keys: 0x100 + slot for its channel, 0x200 + slot for its

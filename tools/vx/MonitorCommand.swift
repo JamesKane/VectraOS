@@ -122,8 +122,61 @@ private func backtrace(_ monitor: Monitor, image: (start: UInt64, end: UInt64, l
   }
 }
 
+/// One key event through QMP's `input-send-event`, on the `.qmp` socket beside the monitor's (qemu.sh opens it), so a
+/// key is held until the guest has seen what it wanted and no longer. `key` is QEMU's key name (a qcode: `a`, `ret`).
+private func keyEvent(monitorPath: String, down: Bool, key: String) {
+  let path = monitorPath + ".qmp"
+  let fd = socket(AF_UNIX, streamSocket, 0)
+  guard fd >= 0 else { fail("qemu-monitor: socket: \(errno)") }
+  defer { close(fd) }
+  var timeout = timeval(tv_sec: 10, tv_usec: 0)
+  setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+  var address = sockaddr_un()
+  address.sun_family = sa_family_t(AF_UNIX)
+  let bytes = Array(path.utf8)
+  guard bytes.count < MemoryLayout.size(ofValue: address.sun_path) else { fail("qemu-monitor: socket path too long") }
+  withUnsafeMutableBytes(of: &address.sun_path) { buffer in
+    for (i, b) in bytes.enumerated() { buffer[i] = b }
+  }
+  let connected = withUnsafePointer(to: &address) {
+    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+  }
+  guard connected == 0 else { fail("qemu-monitor: can't connect to \(path)") }
+  var pending: [UInt8] = []
+  /// The next line QMP sends (a greeting, a reply or an event).
+  func line() -> String? {
+    var chunk = [UInt8](repeating: 0, count: 4096)
+    while !pending.contains(0x0A) {
+      let n = chunk.withUnsafeMutableBytes { recv(fd, $0.baseAddress, $0.count, 0) }
+      if n <= 0 { return nil }
+      pending += chunk[..<n]
+    }
+    let end = pending.firstIndex(of: 0x0A)!
+    defer { pending.removeSubrange(...end) }
+    return String(decoding: pending[..<end], as: UTF8.self)
+  }
+  /// Sends `json` and waits for its reply, skipping events.
+  func call(_ json: String) -> String? {
+    let out = Array((json + "\n").utf8)
+    _ = out.withUnsafeBytes { send(fd, $0.baseAddress, $0.count, 0) }
+    while let l = line() {
+      if l.contains("\"return\"") || l.contains("\"error\"") { return l }
+    }
+    return nil
+  }
+  _ = line()  // the greeting
+  guard call("{\"execute\":\"qmp_capabilities\"}") != nil else { fail("qemu-monitor: QMP gave no answer") }
+  let event = "{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[{\"type\":\"key\",\"data\":{\"down\":\(down),"
+    + "\"key\":{\"type\":\"qcode\",\"data\":\"\(key)\"}}}]}}"
+  guard let reply = call(event), !reply.contains("\"error\"") else { fail("qemu-monitor: key event refused") }
+}
+
 func qemuMonitorCommand(_ args: [String]) -> Bool {
   guard args.count >= 2 else { fail("usage: vx qemu-monitor SOCKET COMMAND...") }
+  if (args[1] == "keydown" || args[1] == "keyup"), args.count == 3 {
+    keyEvent(monitorPath: args[0], down: args[1] == "keydown", key: args[2])
+    return true
+  }
   let monitor = Monitor(path: args[0])
   defer { close(monitor.fd) }
   if args[1] == "backtrace" {

@@ -21,6 +21,7 @@ It writes 160 KiB of random bytes to the partition 64 KiB in, and checks that th
 It then prints `qemu: device_del stick`, which qemu.sh passes to QEMU's monitor, and checks that the disk is empty (`inquiry none`, `geometry 0 512`), that a file opened on the stick before fails, and that the driver says there is no stick; then `qemu: device_add usb-storage,...` puts it back, and it checks that the disk is the stick again, that what was written reads back, and that the file opened on the first plug still fails.
 It pulls the stick out again while it reads 32 KiB at a time from the partition, and checks that a read fails and the disk is empty.
 Last it plugs in the write protected one, and checks that its table reads, that the driver says it is read only, and that a write to its partition is refused.
+Then it pulls that one out too, plugs in a `usb-mouse` on the port the sticks were on (`qemu: device_add usb-mouse,...`), checks that xhci's status says it is a mouse, and has QEMU move the pointer (`qemu: mouse_move`, repeated until a report is counted) to check that its reports reach the driver.
 A line for each check is `usb-test: ok:` or `usb-test: FAILED:` and what it checks; its last line is `usb-test: passed` or `usb-test: <n> failed`.
 It exits 0 if every check passed.
 

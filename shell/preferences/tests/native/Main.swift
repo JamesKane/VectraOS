@@ -85,14 +85,13 @@ func focus(_ ns: Namespace, _ app: String) -> Bool {
           "among them the Inspector, proc and this test (\(names.joined(separator: " ")))")
     let r0 = number(ns, "inspector", "reads") ?? 0
     check(within(10) { (number(ns, "inspector", "reads") ?? 0) >= r0 + 2 }, "it reads again each second")
-    check(within(40) { says(ns, "inspector", "desktop idle") }, "with no input the desktop goes idle")
-    sleep(until: Clock.monotonic() + 1_000_000_000)
-    let idleReads = number(ns, "inspector", "reads")
-    sleep(until: Clock.monotonic() + 5_000_000_000)
-    check(idleReads != nil && idleReads == number(ns, "inspector", "reads"),
-          "while nobody is at the desktop it doesn't read /proc")
+    // With no input the desktop goes idle and the reader parks: it waits on its counter with no deadline, so it reads
+    // /proc no more until the idle file's thread rings it (the status's reader line says which, and the reads made).
+    check(within(40) { says(ns, "inspector", "desktop idle") && status(ns, "inspector").contains { $0.hasPrefix("reader parked ") } },
+          "with no input the desktop goes idle and the reader parks: nobody is there, so it doesn't read /proc")
+    let readsWhenParked = number(ns, "inspector", "reader") ?? Int.max
     print("qemu: sendkey shift")
-    check(within(15) { says(ns, "inspector", "desktop active") && (number(ns, "inspector", "reads") ?? 0) > (idleReads ?? 0) },
+    check(within(15) { says(ns, "inspector", "desktop active") && (number(ns, "inspector", "reader") ?? 0) > readsWhenParked },
           "a key makes it read again")
     check(within(10) { focus(ns, "Inspector") }, "its window has the keyboard")
     print("qemu: sendkey ctrl-q")

@@ -95,8 +95,8 @@ the fallback has no test since the loader refuses a hart below RVA22,
 which every hart without Svpbmt is (D51). The framebuffer
 (CROI_MEM_FRAMEBUFFER) is in no PMM arena and not in the cached physmap;
 `Framebuffer` maps it WC for the boot self-test, which draws a pattern
-and unmaps it (user space owns it from then on, K9b), checked with a QEMU
-screendump (`qemu.sh --screendump`, `vx check-pixels`); arm64/rv64
+and unmaps it (user space owns it from then on, K9b), reading the pattern
+back in the guest (`framebufferSelfTest`); arm64/rv64
 get a framebuffer from `-device ramfb`.
 
 ## Kernel entry and address space

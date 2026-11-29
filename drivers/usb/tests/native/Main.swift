@@ -87,6 +87,16 @@ func partitionStart(_ ctl: String, _ name: String) -> UInt64? {
 
 func hasStick(_ text: String) -> Bool { holds(text, "part taisce ") }
 
+/// What a status line `pointer reports to mouse <n>, refused <m>` counts together.
+func pointerReports(_ text: String) -> Int {
+  for l in lines(text) where l.utf8.starts(with: "pointer reports to mouse ".utf8) {
+    var total = 0
+    for w in l.utf8.split(whereSeparator: { $0 < 0x30 || $0 > 0x39 }) { total += Int(String(decoding: w, as: UTF8.self)) ?? 0 }
+    return total
+  }
+  return 0
+}
+
 @main struct USBTest {
   static func main() {
     let ns: Namespace
@@ -181,6 +191,24 @@ func hasStick(_ text: String) -> Bool { holds(text, "part taisce ") }
     check(holds(driverStatus(ns), ", read only\n"), "the driver says it is read only")
     check(read(ns, "\(disk)/data", at: 512, count: 8) == Array("EFI PART".utf8), "its table reads")
     check(!write(ns, "\(disk)/taisce", at: 0, [UInt8](repeating: 1, count: 512)), "a write to it is refused")
+
+    // A mouse plugged in where sticks were: its endpoint is armed, and the
+    // pointer's reports reach the driver (mousein has no reader in this
+    // image, so they are counted refused).
+    print("qemu: device_del stickro")
+    check(holds(waitFor(ns, driverPath(ns)) { holds($0, "disk: no stick") }, "disk: no stick"), "the last stick is pulled out")
+    print("qemu: device_add usb-mouse,bus=usb.0,id=mouse1")
+    let plugged = waitFor(ns, driverPath(ns)) { holds($0, ": mouse") }
+    check(holds(plugged, ": mouse"), "a mouse plugged in after the sticks is a mouse")
+    let before = pointerReports(plugged)
+    var moved = before
+    var tries = 0
+    while moved == before && tries < 40 {
+      print("qemu: mouse_move 5 5")
+      moved = pointerReports(waitFor(ns, driverPath(ns), seconds: 2) { pointerReports($0) != before })
+      tries += 1
+    }
+    check(moved != before, "its reports reach the driver")
 
     print("usb-test: \(failures == 0 ? "passed" : "\(failures) failed")")
     Process.exit(code: failures == 0 ? 0 : 1)
