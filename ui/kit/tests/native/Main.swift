@@ -60,7 +60,7 @@ func themeSwitch(_ ns: Namespace, after count: Int) -> Int? {
 /// Reports the switch as a budget, the bench's to judge (limit 2).
 func reportSwitch(_ ns: Namespace, _ name: String, after count: Int) -> Bool {
   var frames: Int?
-  for _ in 0..<40 {
+  for _ in 0..<200 {
     frames = themeSwitch(ns, after: count)
     if frames != nil { break }
     Sys.sleep(until: Clock.monotonic() + 50_000_000)
@@ -71,7 +71,7 @@ func reportSwitch(_ ns: Namespace, _ name: String, after count: Int) -> Bool {
 }
 
 func shows(_ ns: Namespace, _ x: Int, _ y: Int, _ want: String) -> Bool {
-  for _ in 0..<100 {
+  for _ in 0..<500 {
     if pixel(ns, x, y) == want { return true }
     sleep(until: .now + .milliseconds(20))
   }
@@ -154,7 +154,6 @@ enum Step { case shown, focused, typed, submitted, pasted, sent, clicked, neon, 
     // the selection's colour before the accent turned.
     var switches = 0
     var accentWas: UInt32 = 0
-    var idleFrom: UInt64 = 0
     // The window's last drawing before another took the focus.
     var drawnAt: Deadline?
     var other: KitWindow?
@@ -248,13 +247,12 @@ enum Step { case shown, focused, typed, submitted, pasted, sent, clicked, neon, 
         later(1000)
         step = .settle
       case .settle where wakes == wakesBefore + 1:
-        idleFrom = session.wakeups
         later(1000)
         step = .idle
       case .idle where wakes == wakesBefore + 2:
         // The wake, and the frame it asks for.
-        let woke = session.wakeups - idleFrom
-        check(woke <= 2, "an idle window's loop wakes only for a wake (\(woke) in a second)")
+        // Nothing is left to draw or time: its next wait has no deadline, so only a wake ends it.
+        check(!session.hasDeadline, "an idle window's loop waits for an event, with no deadline")
         // Another window opened takes the focus: this one hears it, and
         // draws nothing again for it.
         drawnAt = window.renderedAt

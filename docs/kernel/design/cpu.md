@@ -576,10 +576,8 @@ Todhchai M4's shutdown):
   by scanning the DSDT bytes, no AML). The build's cmdline has
   `CROI_USERBOOT_SHUTDOWN` (default poweroff), so boot tests pass
   `qemu.sh --exits`: after the expected line QEMU must exit by itself
-  (boot-smoke doesn't: its screendump is taken at that line).
+  (boot-smoke doesn't: it stops at that line).
   `boot-reboot` (lean) expects the reset; test runs use -no-reboot.
-  With --screendump, qemu.sh adds `-action shutdown=pause` so the screen
-  can still be read after the guest powers off.
   vx bench passes --exits to trees that support it and records the budget.
 - Boot test mode 17 checks the refusals (and, since K10f, kills a
   process with threads in port, counter and event waits plus a spinner

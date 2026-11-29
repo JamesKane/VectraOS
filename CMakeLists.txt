@@ -8,8 +8,8 @@ project(vectraos LANGUAGES C ASM Swift)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-# vx (Package.swift, SwiftPM) runs the build steps: elf2efi, mkbootfs,
-# check-pixels. Every build asks SwiftPM for it, which is a
+# vx (Package.swift, SwiftPM) runs the build steps (elf2efi, mkbootfs).
+# Every build asks SwiftPM for it, which is a
 # no-op when it is current; steps that use it rerun only when it changed.
 find_program(CROI_SWIFT swift REQUIRED)
 set(VX ${CMAKE_SOURCE_DIR}/.build/debug/vx)
@@ -172,17 +172,12 @@ set(CROI_BOOT_DONE "userboot: ${CROI_USERBOOT_NEXT} exited with 0")
 if(CROI_USERBOOT_SHUTDOWN)
   set(CROI_EXITS --exits)
 endif()
-# Boots through the loader into the kernel, which reports and idles; then
-# checks the pattern the kernel drew on the framebuffer.
-set(_fb_dump ${CMAKE_BINARY_DIR}/qemu/framebuffer.ppm)
+# Boots through the loader into the kernel, which reports and idles; the
+# kernel's self-test draws a pattern on the framebuffer and reads it back.
 add_test(NAME boot-smoke
-  COMMAND ${CROI_QEMU} --test "${CROI_BOOT_DONE}" --screendump ${_fb_dump}
+  COMMAND ${CROI_QEMU} --test "${CROI_BOOT_DONE}"
           ${CROI_ARCH} ${CROI_ESP_DIR} ${CMAKE_BINARY_DIR}/qemu ${CROI_EDK2_DIR})
-set_tests_properties(boot-smoke PROPERTIES TIMEOUT 120 FIXTURES_SETUP framebuffer)
-add_test(NAME framebuffer-pixels
-  COMMAND ${VX} check-pixels ${_fb_dump}
-          0,0,16,48,96 40,30,240,192,32 100,100,16,48,96)
-set_tests_properties(framebuffer-pixels PROPERTIES FIXTURES_REQUIRED framebuffer)
+set_tests_properties(boot-smoke PROPERTIES TIMEOUT 120)
 
 if(CROI_ARCH STREQUAL amd64)
   # No TSC-deadline mode: timers fall back to local APIC one-shot mode.
@@ -490,22 +485,11 @@ function(croi_launcher_test name)
   set_tests_properties(boot-${name} PROPERTIES TIMEOUT ${_t_TIMEOUT})
 endfunction()
 # The desktop (D107): Radharc on the boot framebuffer, run until
-# bin/desktop-test passes; the screendump, taken while it holds its
-# window (once it exits the window goes, D107), shows its window's layers
-# where it placed them (its content at 100, 100: a solid 0x336699, and an
-# image at 10, 10 of it, its first row red and the rest green), on
-# Platinum Indigo's desk (0x3f5868, at 20, 20).
-croi_esp(desktop-test "userboot.next=bin/launcher${_shutdown} croi.debug_syscalls=on launcher.until=desktop-test"
-  BOOTFS bootfs-desktop-test ALL)
-set(_desktop_dump ${CMAKE_BINARY_DIR}/qemu-desktop/desktop.ppm)
-add_test(NAME boot-desktop
-  COMMAND ${CROI_QEMU} --test "desktop-test: passed, its window held for the screendump" --screendump ${_desktop_dump}
-          ${CROI_ARCH} ${CMAKE_BINARY_DIR}/esp-desktop-test ${CMAKE_BINARY_DIR}/qemu-desktop ${CROI_EDK2_DIR})
-set_tests_properties(boot-desktop PROPERTIES TIMEOUT 180 FIXTURES_SETUP desktop)
-add_test(NAME desktop-pixels
-  COMMAND ${VX} check-pixels ${_desktop_dump} 150,180,51,102,153 110,110,255,0,0 120,125,0,255,0
-          20,20,63,88,104)
-set_tests_properties(desktop-pixels PROPERTIES FIXTURES_REQUIRED desktop)
+# bin/desktop-test passes. The test reads the screen back through Radharc's
+# `pixel`, from the framebuffer: its window's layers where it placed them
+# (its content at 100, 100: a solid 0x336699, and an image at 10, 10 of it,
+# its first row red and the rest green), on Platinum Indigo's desk (0x3f5868).
+croi_launcher_test(desktop TIMEOUT 180)
 # The SDK (sdk(2)): bin/sdk-test's loop, window and routing on Radharc,
 # with the reference app, minimal, beside it.
 croi_launcher_test(sdk TIMEOUT 180)
@@ -516,20 +500,10 @@ croi_launcher_test(sdk TIMEOUT 180)
 croi_launcher_test(workspaces TIMEOUT 180)
 # The display class (D120): bin/display-test with a virtio GPU of two
 # outputs, one enabled at 1024x768: Radharc composes onto it, not the boot
-# framebuffer, and the GPU's screendump has the window's colour (at
-# 150, 150) on Platinum Indigo's desk (at 20, 20).
-croi_esp(display-test "userboot.next=bin/launcher${_shutdown} croi.debug_syscalls=on launcher.until=display-test"
-  BOOTFS bootfs-display-test ALL)
-set(_display_dump ${CMAKE_BINARY_DIR}/qemu-display/display.ppm)
-add_test(NAME boot-display
-  COMMAND ${CROI_QEMU} --test "display-test: its window held for the screendump" --screendump ${_display_dump}
-          --screendump-device gpu0
-          ${CROI_ARCH} ${CMAKE_BINARY_DIR}/esp-display-test ${CMAKE_BINARY_DIR}/qemu-display ${CROI_EDK2_DIR}
-          -device virtio-gpu-pci,id=gpu0,iommu_platform=on,disable-legacy=on,max_outputs=2,edid=on,xres=1024,yres=768)
-set_tests_properties(boot-display PROPERTIES TIMEOUT 180 FIXTURES_SETUP display)
-add_test(NAME display-pixels
-  COMMAND ${VX} check-pixels ${_display_dump} 150,150,204,51,102 20,20,63,88,104)
-set_tests_properties(display-pixels PROPERTIES FIXTURES_REQUIRED display)
+# framebuffer; the test reads the window's colour (at 150, 150) on Platinum
+# Indigo's desk (at 20, 20) back from the image the driver was last given.
+croi_launcher_test(display TIMEOUT 180
+  QEMU -device virtio-gpu-pci,id=gpu0,iommu_platform=on,disable-legacy=on,max_outputs=2,edid=on,xres=1024,yres=768)
 # The GPU stack (D121): bin/loinnir-test draws through our loader, Venus and
 # the GPU class on virtio-gpu, rendered by QEMU on the host's GPU (egl-headless).
 croi_launcher_test(venus UNTIL compose-test

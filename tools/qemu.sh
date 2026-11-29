@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Boot a croi EFI system partition under QEMU with edk2 firmware.
 #
-#   qemu.sh [--test <text>] [--exits] [--then <command>] [--forward <host>:<guest>]... [--relay <guest>:<host>]... [--bridge <bridge>] [--disk <file>] [--nvme <file>] [--sd <file>] [--emmc <file>] [--usb] [--usb-storage <file>] [--keep] [--timeout <seconds>] [--screendump <file.ppm> [--screendump-device <id>]] [--registers-on <text>] [--iommu intel|amd] [--aia] [--no-acpi] <amd64|arm64|rv64> <esp-dir> <work-dir> <edk2-dir> [qemu args...]
+#   qemu.sh [--test <text>] [--exits] [--then <command>] [--forward <host>:<guest>]... [--relay <guest>:<host>]... [--bridge <bridge>] [--disk <file>] [--nvme <file>] [--sd <file>] [--emmc <file>] [--usb] [--usb-storage <file>] [--keep] [--timeout <seconds>] [--registers-on <text>] [--iommu intel|amd] [--aia] [--no-acpi] <amd64|arm64|rv64> <esp-dir> <work-dir> <edk2-dir> [qemu args...]
 #
 # The ESP directory is served as a virtual FAT drive. Writable firmware
 # variable stores are copied into <work-dir> on first use. With --test the
@@ -11,10 +11,7 @@
 # timeout. With
 # --exits (test mode only) the run goes on after that line until QEMU exits
 # by itself (a guest power-off, or a reset: test runs pass -no-reboot), and
-# fails if it doesn't within the timeout. With
-# --screendump (test mode only) the display is saved as a PPM at that point;
-# --screendump-device names the display device's id (`-device ...,id=`), so
-# a test with a virtio GPU dumps its output rather than the firmware's.
+# fails if it doesn't within the timeout.
 # With --registers-on (test mode only), the first line containing that text
 # prints every CPU's PC and frame-pointer backtrace (vx qemu-monitor): where
 # each CPU is when a lockup is reported. Alternatives are separated by '|'.
@@ -28,8 +25,8 @@
 # KEYS` sends each of KEYS (QEMU's key names, separated by spaces) through
 # the monitor's sendkey, to the keyboard the guest's driver last activated
 # (V2 7d: launch-test's key through virtio-input); one holding `qemu:
-# holdkey KEY MS` holds KEY down for MS milliseconds (sendkey's hold time,
-# for key repeat); one holding `qemu:
+# keydown KEY` presses KEY and one holding `qemu: keyup KEY` releases it
+# (QMP's input-send-event, for key repeat); one holding `qemu:
 # mouse_move DX DY` or `qemu: mouse_button N` runs that command, for the
 # pointer (D83); one holding `qemu: device_add ARGS` adds that device, the
 # way a USB keyboard is plugged in.
@@ -86,8 +83,6 @@ vx="${VX:-$(cd "$(dirname "$0")/.." && pwd)/.build/debug/vx}"
 expect=
 limit=90
 exits=
-screendump=
-screendump_device=
 registers_on=
 iommu=intel
 aia=
@@ -107,8 +102,6 @@ while [[ ${1:-} == --* ]]; do
   case $1 in
     --test) expect=${2:?--test needs the text to wait for}; shift 2 ;;
     --exits) exits=1; shift ;;
-    --screendump) screendump=${2:?--screendump needs a file}; shift 2 ;;
-    --screendump-device) screendump_device=${2:?--screendump-device needs an id}; shift 2 ;;
     --registers-on) registers_on=${2:?--registers-on needs the text to wait for}; shift 2 ;;
     --iommu) iommu=${2:?--iommu needs intel or amd}; shift 2 ;;
     --aia) aia=1; shift ;;
@@ -288,15 +281,12 @@ fi
 if [[ -n $expect ]]; then
   console=$work/console.log
   : > "$console"
-  # The monitor: screendumps, backtraces and the guest's keys.
+  # The monitor: backtraces and the guest's keys.
   socket=$work/monitor.sock
   # A Unix socket's path is under 108 bytes; a deep work dir's may not be.
-  (( ${#socket} < 100 )) || socket=$(mktemp -u "${TMPDIR:-/tmp}/qemu-monitor.XXXXXX")
-  rm -f "$socket"
-  monitor=(-monitor "unix:$socket,server=on,wait=off")
-  # A guest power-off pauses QEMU instead of ending it, so the screen can
-  # still be read once the line is seen.
-  [[ -n $screendump ]] && monitor+=(-action shutdown=pause)
+  (( ${#socket} < 95 )) || socket=$(mktemp -u "${TMPDIR:-/tmp}/qemu-monitor.XXXXXX")
+  rm -f "$socket" "$socket.qmp"
+  monitor=(-monitor "unix:$socket,server=on,wait=off" -qmp "unix:$socket.qmp,server=on,wait=off")
   coproc vm { exec timeout "$limit" "${qemu[@]}" -display none -serial stdio "${second_serial[@]}" "${monitor[@]}" ${noreboot[@]+"${noreboot[@]}"} "$@" 2>&1; }
   pid=$vm_PID  # bash unsets vm_PID when the coproc ends
   # Its output, kept: bash unsets vm as well when it sees the coproc change
@@ -323,10 +313,11 @@ if [[ -n $expect ]]; then
       reply=$("$vx" qemu-monitor "$socket" device_del "${BASH_REMATCH[1]}" || true)
       [[ -z $reply ]] || echo "qemu.sh: device_del: $reply" >&2
     fi
-    # The guest holds a key down: `holdkey KEY MS` is the monitor's `sendkey KEY MS`,
-    # which presses it now and releases it MS milliseconds later (key repeat).
-    if [[ $line =~ qemu:\ holdkey\ ([^[:space:]]+)\ ([0-9]+) ]]; then
-      "$vx" qemu-monitor "$socket" sendkey "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" > /dev/null || true
+    # The guest presses a key and releases it when it has seen what it wanted (key repeat): `keydown KEY`
+    # and `keyup KEY`, each one QMP input event.
+    if [[ $line =~ qemu:\ (keydown|keyup)\ ([^[:space:]]+) ]]; then
+      key=${BASH_REMATCH[2]%$'\r'}
+      "$vx" qemu-monitor "$socket" "${BASH_REMATCH[1]}" "$key" > /dev/null || true
     fi
     # The guest asks for keys: each through the monitor's sendkey.
     if [[ $line =~ qemu:\ sendkey\ (.+)$ ]]; then
@@ -360,10 +351,6 @@ if [[ -n $expect ]]; then
     fi
     if [[ $line == *"$expect"* ]]; then
       status=0
-      if [[ -n $screendump ]]; then
-        rm -f "$screendump"
-        "$vx" qemu-monitor "$socket" screendump "$screendump" ${screendump_device:+"$screendump_device"} || status=1
-      fi
       if [[ -n $then ]]; then
         # The console goes on being copied meanwhile, so the guest never
         # waits for it to be read.
