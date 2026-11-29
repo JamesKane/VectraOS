@@ -297,6 +297,13 @@ public final class GPURenderer {
   func note(_ frame: Int64) {
     if recent.count == 120 { recent.removeFirst() }
     recent.append(frame)
+    // A reported budget (no limit: a time is measured, not judged) every 240 frames, for the board's runs with an application
+    // running (docs/boards/orangepi-6-plus/vk.md): the median and the most of the last 120, and the queue's priority.
+    if frames % 240 == 239 {
+      let t = composeTimes
+      print("budget name=radharc.gpu_compose_median value=\(t.median / 1000) unit=us priority=\(priority)")
+      print("budget name=radharc.gpu_compose_most value=\(t.most / 1000) unit=us priority=\(priority)")
+    }
   }
 
   /// The median and the most of the last frames' GPU time (ns), and how many there were.
