@@ -84,6 +84,9 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   owner, 2026-11-28): from a USB stick onto the NVMe beside what is
   there, with its own boot entry, applications from the desktop on the
   GPU, and TLS 1.3 ahead of V10, ready for the native applications.
+  Every item is in (2026-11-29), and VectraOS is installed on the
+  board's 990 PRO beside FreeBSD, its own entry last; left for the exit:
+  GPU applications installed on the volume started from Deskbar there.
 - **Then:** V6b's rest, then the amd64 board (V6c), which waits (the owner),
   then the devicetree boards (V6d, V6e: D154, D155); then compute (V8). Below, after the briefs: what the finished
   milestones left open, then the milestones ahead.
@@ -403,13 +406,18 @@ block it. Each item is tested in QEMU first (D76), then on the board.
    BootNext, reset) starts the installed system with fs on the new
    partition; the entry is reused and moved first; the disk alone starts
    it, its volume keeping a file. The other system's bytes, files, table
-   entries and the firmware's own entries are checked unchanged. **The
-   board: prepared, not run** (the owner approves the disk write; the
-   stick is written, and board-test passed with the new loader): the
-   plan, with the board's disks and entries as read from FreeBSD, is in
-   its notebook ("The installer stick"); the 990 PRO's free space is
-   530 GiB, and its `taisce` p7 (the dev volume) is in the way of making
-   one, so the plan keeps it.
+   entries and the firmware's own entries are checked unchanged. **The board:
+   done 2026-11-29** (the owner approved it: unattended, `taisce` p7
+   kept, the entry last so FreeBSD stays first): from the Kingston stick,
+   booted by BootNext 0006 from FreeBSD, the installer made
+   `vectraos-esp` (249 MiB, p8) in the 990 PRO's free space, kept p7,
+   wrote and read back the loader, kernel, bootfs and cmdline, and
+   touched no other partition; the stick's second boot made `Boot000B
+   VectraOS` last in BootOrder, set BootNext and reset, and the installed
+   desktop came up from the NVMe (fs's check of p7 passed, the desktop
+   up at 1036 ms). It is started again by `efibootmgr -n -b 000B`. The
+   first attempt stopped before writing anything: the stick's image
+   lacked the mouse service devmgr mounts (fixed, b130773c).
 
 **Applications on the GPU**
 
@@ -500,11 +508,18 @@ row stays in "Designs waiting for a trigger".
   beside the other system. With the stick removed and the board power
   cycled, the board boots VectraOS's desktop from its own entry, with
   `/data` on Taisce, and the other system still boots from its entry.
+  Met on the board 2026-11-29 (item 6), the entry last at the owner's
+  choice, so the installed system starts from its entry when chosen
+  (BootNext or the firmware's menu); FreeBSD's return after the
+  installed system's own reset is to be seen.
 - glmark2, vkmark and a Kit application start from Deskbar, installed
   on the volume, and two GPU applications run at once at the display's
-  rate, judged by budgets.
+  rate, judged by budgets. Open: the parts are in (items 8, 9, 13) and two
+  vkmarks run at once on the board, but glmark2, vkmark and a Kit
+  application installed on the volume and started from Deskbar on the
+  installed board are not yet shown.
 - TLS 1.3 reaches a reference server on the host (boot-tls; met 2026-11-28).
-- boot-install passes in QEMU.
+- boot-install passes in QEMU (met 2026-11-29).
 
 ## V6b. Orange Pi RV2 (rv64)
 

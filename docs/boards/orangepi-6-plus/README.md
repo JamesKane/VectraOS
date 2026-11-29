@@ -1155,3 +1155,32 @@ Samsung's table and an ESP, and later a firmware entry):
    BootOrder); `efibootmgr -n -b 000B` and a reboot start the installed
    system again. To take it away: delete `vectraos-esp` with disk(1) or
    gpart, and `efibootmgr -B -b 000B`.
+
+### Installed on the 990 PRO (V6g item 6), 2026-11-29
+
+The owner approved it: unattended, `taisce` p7 kept, the entry last. The
+stick was built from main (b130773c) with `\croi\install` holding
+`--disk /dev/sdN1 --esp new --taisce keep --place last --yes`, and written
+to da0 from FreeBSD after its ident and size were checked; both its head
+and its backup table read back whole.
+
+- **Boot 1** (`efibootmgr -n -b 0006` from FreeBSD, BootOrder untouched):
+  the installer listed both NVMe disks and the stick (`/dev/sdU6`, "the
+  stick this booted from"), made `vectraos-esp`, 249 MiB, as p8 at
+  sector 842008576, formatted it FAT32, kept p7, and wrote and read back
+  `\EFI\vectra\BOOTAA64.EFI` (42496 bytes), `\croi\kernel.elf`,
+  `\croi\bootfs.img` (the board's desktop, 145 MB) and `\croi\cmdline`;
+  then the request on the stick (`place=last`, the new ESP's GUID
+  `c1a93f9e-4a28-5440-a066-8c866fb99fe7`, `next`), and a reset to FreeBSD.
+  No other partition changed; 530 GiB stay free after p8.
+- **Boot 2** (BootNext 0006 again): `boot entry: Boot000B added, last`,
+  BootOrder `0005 0004 0000 0002 0003 0001 0006 000B`, BootNext Boot000B,
+  the request removed, a reset; the installed system's loader started
+  from p8, fs checked `/dev/sdN1/taisce` (passed), and Radharc's desktop
+  was up at 1036 ms on the HDMI output, Deskbar running.
+- **To start it:** `efibootmgr -n -b 000B` and a reboot, or VectraOS in
+  the firmware's boot menu. Any reset returns to FreeBSD.
+- **The first attempt** stopped before writing anything: the stick's
+  launcher refused devmgr's manifest (`no service 'mouse'`), since the
+  installer image kept no mouse manifest. Fixed in b130773c; QEMU's
+  boot-install image had it, so only the board's image showed it.
