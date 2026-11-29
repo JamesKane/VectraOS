@@ -350,6 +350,20 @@ thread (a frame, a wait, the next), against the same copy with nothing beside:
   board-test, when passed (docs/performance.md). The kernel's old time, 9319 us,
   fails the first.
 
+## Runs after the copy kernel's fix (2026-11-29, branch at 6bf69a90)
+
+- **Headless, same session, back to back** (`esp-board-vkmark`): main (882f3755)
+  8238, the branch 8279 (8241 in the first run). The 8241 against vkmark's
+  9283 of the phong fix was the board's state that day, not the change: cube
+  and clear, which don't use the copy kernel, were the scenes that moved.
+- **One window, mailbox:** 5618 (5484 before the change).
+- **Two clients** (`esp-board-vkmark-two`: the mailbox vkmark beside one paced
+  by the display): the mailbox one 5318 (5351 on the build before the change),
+  98% of one client's rate; the FIFO one 55 to 60 in every scene. Two mailbox
+  vkmarks (built on the same image without `-p fifo`, run before the change
+  only) share the GPU, 2673 and 2819 against 5484 alone: the sum is one
+  client's, as it is for any GPU-bound pair.
+
 ## Known problems
 - **Radharc's vblank is its own.** 60.0 Hz against the display's 59.9 Hz,
   so a window at the display's rate loses a frame now and then (57 to 60 in
