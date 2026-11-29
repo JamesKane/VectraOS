@@ -101,7 +101,7 @@ system/ipc/	all	IPCWireTests,IPCMacrosTests,IDLTests,IPCTests,RadharcTests	boot-
 system/ipc/macros/HotStateMacro.swift	all	IPCMacrosTests	boot-reload	man
 system/node/	all	NodeTests,IDLTests,IPTests,NdbTests,CpuTests,FsTests,SettingsTests,FDIOTests,CommandsTests,GateTests,RadharcTests	boot-node,boot-node-test-t1,boot-launch,boot-cpu,boot-desktop,boot-sdk,boot-deskbar,boot-settings,boot-venus	man
 system/fdio/	all	FDIOTests	boot-fdio-test,boot-launch,boot-cpu	man
-system/launch/	all	LaunchTests	boot-launch,boot-cpu,boot-persist,boot-desktop,boot-deskbar,boot-settings,boot-reload	man
+system/launch/	all	LaunchTests	boot-launch,boot-cpu,boot-persist,boot-desktop,boot-deskbar,boot-settings,boot-reload,boot-devloop	man
 system/directives/	all	DirectivesTests,LaunchTests,DevMgrTests,GuideTests,ManualTests	boot-launch	man
 system/guide/	all	GuideTests,ManualTests,GuideViewerTests	boot-launch,boot-guide	man
 system/ndb/	all	NdbFileTests,NdbTests,ThemesTests,UICoreTests,RadharcTests,KitTests	boot-launch,boot-desktop,boot-kit,boot-rio,boot-rio-kvm,boot-vt	man
@@ -167,6 +167,8 @@ sdk/	all	-	boot-sdk,boot-venus,boot-kit,boot-rio,boot-rio-kvm,boot-vt,boot-track
 sdk/hot/	all	-	boot-reload	man
 sdk/examples/minimal/hot/	all	-	boot-reload	man
 sdk/tests/hot/	all	-	boot-reload	-
+sdk/tests/install/	all	-	boot-devloop	-
+tools/install/	all	InstallTests	boot-devloop	man
 services/proc/	all	ProcTests	boot-launch,boot-cpu,boot-deskbar,boot-settings	man
 services/console/	all	ConsoleTests	boot-launch,boot-cpu,boot-desktop,desktop-pixels	man
 services/plumber/	all	PlumberTests	boot-launch,boot-sdk,boot-kit,boot-rio,boot-rio-kvm,boot-vt,boot-tracker,boot-deskbar,boot-guide	man
@@ -179,7 +181,7 @@ services/fs/	all	FsTests,SettingsTests,TrackerTests,TrackerAppTests,BlockTests,F
 services/fs/tests/	-	FsTests	-	-
 services/fs/crash-test/	arm64	CrashPlanTests	-	man
 services/ramdisk/	all	BlockTests	boot-launch,boot-cpu	man
-services/cpu/	all	CpuTests	boot-cpu,boot-launch,boot-persist,boot-reload	man
+services/cpu/	all	CpuTests	boot-cpu,boot-launch,boot-persist,boot-reload,boot-devloop	man
 services/cpu/tests/	all	CpuTests	boot-cpu,boot-persist,boot-unlock,boot-swarm-unlock	-
 services/9gate/oracles/	-	GateTests	-	-
 services/9gate/tests/	-	GateTests	-	-
@@ -237,7 +239,7 @@ data/fonts/barlow-condensed/	all	OpenTypeTests,ShapeTests,UICoreTests,KitTests,R
 data/fonts/archivo/	all	UICoreTests,OpenTypeTests,KitTests,RadharcTests	boot-kit,boot-rio,boot-rio-kvm,boot-vt,boot-desktop,desktop-pixels,boot-sdk	-
 data/unicode/	-	UnicodeTests	-	-
 tools/ucdgen/	-	UnicodeTests	-	-
-tools/vx/	all	-	boot-smoke,framebuffer-pixels,boot-trace,trace-collect,boot-launch,boot-cpu,boot-persist,boot-reload	man,loc,hardware,risk
+tools/vx/	all	-	boot-smoke,framebuffer-pixels,boot-trace,trace-collect,boot-launch,boot-cpu,boot-persist,boot-reload,boot-devloop	man,loc,hardware,risk
 tools/image/	all	ImageFormatsTests	boot-smoke,boot-lean,boot-launch,boot-persist	man
 tools/dtc/	rv64	DtcTests,DtAcpiTests	boot-devicetree	man
 firmware/dts/	rv64	DtcTests	boot-devicetree	hardware

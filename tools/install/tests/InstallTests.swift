@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+import AppInstall
+import Testing
+
+@Suite struct InstallTests {
+  @Test func names() {
+    #expect(Install.validName("hello"))
+    #expect(Install.validName("my-app_2.x"))
+    #expect(!Install.validName(""))
+    #expect(!Install.validName(".hidden"))
+    #expect(!Install.validName(".."))
+    #expect(!Install.validName("a/b"))
+    #expect(!Install.validName("a b"))
+    #expect(!Install.validName("a;b"))
+    #expect(!Install.validName(String(repeating: "a", count: 65)))
+  }
+
+  @Test func arguments() {
+    #expect(Install.validArgument("--fast"))
+    #expect(Install.validArgument("one"))
+    #expect(!Install.validArgument("two words"))
+    #expect(!Install.validArgument(""))
+    #expect(!Install.validArgument("it's"))
+    #expect(!Install.validArgument("a\nb"))
+  }
+
+  @Test func manifests() {
+    let ok = "# an app\nservice notes\nprogram notes\napp Notes\nmount /data fs/volume create\n"
+    #expect(Install.manifestProblem(ok, name: "notes", program: "notes") == nil)
+    #expect(Install.manifestProblem(ok, name: "other", program: "notes") == "its `service` is `notes`, not `other`")
+    #expect(Install.manifestProblem(ok, name: "notes", program: "x") == "its `program` is `notes`, not `x`")
+    #expect(Install.manifestProblem("service notes\nprogram notes\n", name: "notes", program: "notes")
+              == "it has no `app` line")
+    #expect(Install.manifestProblem("", name: "notes", program: "notes") == "its `service` is missing, not `notes`")
+    // A commented-out app line isn't one.
+    #expect(Install.manifestProblem("service n\nprogram n\n# app N\n", name: "n", program: "n") == "it has no `app` line")
+    #expect(Install.manifestProblem(Install.defaultManifest(name: "n", program: "p"), name: "n", program: "p") == nil)
+  }
+
+  @Test func appsAndStatus() {
+    let apps = Install.parseApps("va\tVolume Test App\trunning\tapp\nb\tB\tstopped\tpreferences\nbad line\n")
+    #expect(apps.count == 2)
+    #expect(apps[0] == Install.AppLine(service: "va", name: "Volume Test App", running: true, kind: "app"))
+    #expect(!apps[1].running)
+
+    let text = "fs running restarts 0\nva stopped restarts 0 volume\nvb not started restarts 0\nvc exited 3 restarts 1 volume\n"
+    #expect(Install.status(of: "va", in: text)?.state == "stopped")
+    #expect(Install.status(of: "va", in: text)?.volume == true)
+    #expect(Install.status(of: "vb", in: text)?.state == "not started")
+    #expect(Install.status(of: "vb", in: text)?.volume == false)
+    #expect(Install.status(of: "vc", in: text)?.state == "exited 3")
+    #expect(Install.status(of: "vc", in: text)?.restarts == 1)
+    #expect(Install.status(of: "fs", in: text)?.live == true)
+    #expect(Install.status(of: "v", in: text) == nil)
+    #expect(Install.status(of: "va", in: "va running restarts 2 volume\r\n")?.line == "va running restarts 2 volume")
+  }
+
+  @Test func commands() {
+    #expect(Install.putCommand(name: "n", program: "p", manifest: true)
+              == "mkdir -p /data/apps/n/bin && cp /mnt/term/root/p /data/apps/n/bin/p"
+              + " && cp /mnt/term/root/manifest /data/apps/n/manifest && attr /data/apps/n/bin/p Program:Executable true")
+    #expect(!Install.putCommand(name: "n", program: "p", manifest: false).contains("manifest"))
+    #expect(Install.ctl("start n a b") == "echo start n a b >/svc/launcher/ctl")
+  }
+
+  @Test func log() {
+    let log = "[    3.100] 1:2> early\r\n[   12.250] 5:6> hello 1\n[   12.251] 5:6> hello 2\nnot a record\n"
+    #expect(Install.lastTime(log) == 12251)
+    #expect(Install.lastTime("") == -1)
+    #expect(Install.lines(after: 12250, in: log) == ["[   12.251] 5:6> hello 2"])
+    #expect(Install.lines(after: -1, in: log).count == 3)
+    #expect(Install.lines(after: 20000, in: log).isEmpty)
+    // The sessions that read the log are not part of it.
+    #expect(Install.lines(after: 0, in: "[    1.000] 5:6> cpu: session from 10.0.2.2!55514\n[    1.001] 5:6> cpu: session from 10.0.2.2!55514 ended\n[    1.002] 7:8> app\n") == ["[    1.002] 7:8> app"])
+  }
+}

@@ -392,7 +392,23 @@ block it. Each item is tested in QEMU first (D76), then on the board.
 12. **Crash records,** the design V11's debugger waits for: a held
     crashed process, and a kernel panic record that survives a reboot.
 13. **The developer loop** onto the installed board: build on the Mac,
-    push to the volume, run from the desktop, hot reload.
+    push to the volume, run from the desktop, hot reload. `vx install
+    [--run] NODE PROGRAM [ARG...]` (vx-install(1)) is the push: it copies
+    a built program to `/data/apps/NAME/` through a cpu session, writes or
+    keeps its manifest, marks it `Program:Executable`, asks the launcher
+    to `install` it, replaces a copy that runs (files, stop, install,
+    start) and with `--run` starts it with arguments and shows the log
+    and status; Deskbar lists and starts it. A tier 1 program loading
+    bootfs's `lib/` runs from the volume (D188's untested case), boot-devloop
+    in QEMU. **Hot reload is not there for an app of the volume:** its
+    manifest may not say `reload` (D188), which gives the launcher's VMEX
+    range that makes a new image runnable, and hotreload(2)'s host needs
+    it. Allowing it would be the owner's call: either `reload` in a volume
+    manifest (an app that can make any memory it holds runnable, which D188
+    kept out), or `vx reload` through the launcher, which makes the image
+    runnable for the app (a copy the launcher holds, as for `start`), so the
+    app keeps no right of its own. Until then the loop is `vx install
+    --run`: a copy and a restart.
 
 System updates and rollback come later (the owner, 2026-11-28): their
 row stays in "Designs waiting for a trigger".

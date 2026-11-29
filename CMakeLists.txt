@@ -400,6 +400,18 @@ if(_tier1_built)
             --then "${CMAKE_SOURCE_DIR}/sdk/tests/hot/boot-reload.sh ${VX} ${_reload_port_${CROI_ARCH}} ${CMAKE_BINARY_DIR}/qemu-reload ${CMAKE_BINARY_DIR}"
             ${CROI_ARCH} ${CMAKE_BINARY_DIR}/esp-cpu-test ${CMAKE_BINARY_DIR}/qemu-reload ${CROI_EDK2_DIR})
   set_tests_properties(boot-reload PROPERTIES TIMEOUT 300)
+  # The developer loop (vx-install(1), D188): the tests' terminal puts two
+  # programs, tier 0 and tier 1, on the node's volume with vx install,
+  # starts them with arguments and installs a changed build over each
+  # (sdk/tests/install/boot-devloop.sh).
+  set(_devloop_port_amd64 27040)
+  set(_devloop_port_arm64 27041)
+  set(_devloop_port_rv64 27042)
+  add_test(NAME boot-devloop
+    COMMAND ${CROI_QEMU} --test "cpu: listening on" --forward ${_devloop_port_${CROI_ARCH}}:17019 --timeout 240
+            --then "${CMAKE_SOURCE_DIR}/sdk/tests/install/boot-devloop.sh ${VX} ${_devloop_port_${CROI_ARCH}} ${CMAKE_BINARY_DIR}/qemu-devloop ${CMAKE_BINARY_DIR}"
+            ${CROI_ARCH} ${CMAKE_BINARY_DIR}/esp-cpu-test ${CMAKE_BINARY_DIR}/qemu-devloop ${CROI_EDK2_DIR})
+  set_tests_properties(boot-devloop PROPERTIES TIMEOUT 300)
 endif()
 # A launcher boot (bootfs-<name>-test.img) run until bin/<UNTIL> ends
 # (<name>-test unless said): boot-<name> passes when the launcher exits

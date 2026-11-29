@@ -122,7 +122,7 @@ mount /data fs/volume create
 
 # SEE ALSO
 
-launcher(8), driver(6) for devmgr's drivers
+launcher(8), vx-install(1) (which writes an app's files and manifest to the volume), driver(6) for devmgr's drivers
 
 # BUGS
 

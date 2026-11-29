@@ -755,6 +755,9 @@ let package = Package(
     // Risk-based testing (D88): docs/risk.tsv, vx test --changed.
     .target(name: "Risk", path: "tools/risk/lib"),
     .testTarget(name: "RiskTests", dependencies: ["Risk"], path: "tools/risk/tests"),
+    // vx install's pure parts (vx-install(1)).
+    .target(name: "AppInstall", path: "tools/install/lib"),
+    .testTarget(name: "InstallTests", dependencies: ["AppInstall"], path: "tools/install/tests"),
     // The count of `unsafe` in drivers (D172): vx loc --check.
     .target(name: "UnsafeCount", path: "tools/unsafe/lib"),
     .testTarget(name: "UnsafeCountTests", dependencies: ["UnsafeCount"], path: "tools/unsafe/tests"),
@@ -770,7 +773,7 @@ let package = Package(
       .product(name: "SwiftSyntax", package: "swift-syntax"),
     ], path: "tools/man/lib"),
     .testTarget(name: "ManualTests", dependencies: ["Manual", "Guide"], path: "tools/man/tests"),
-    .executableTarget(name: "vx", dependencies: ["Bench", "BoardCheck", "CpuTerminal", "Dtc", "DeviceTreeBus", "DevMgr", "Fdt", "FirmwarePackages", "Guide", "Hardware", "HostSystem", "ImageFormats", "Manual", "Mutate", "Risk", "Sd", "TDACPI", "UnsafeCount",
+    .executableTarget(name: "vx", dependencies: ["Bench", "BoardCheck", "CpuTerminal", "Dtc", "DeviceTreeBus", "DevMgr", "Fdt", "FirmwarePackages", "Guide", "Hardware", "HostSystem", "ImageFormats", "AppInstall", "Manual", "Mutate", "Risk", "Sd", "TDACPI", "UnsafeCount",
                                                  "Taisce", "TaisceHost", "Themes", "TraceFormat", "TraceReader"], path: "tools/vx"),
   ] + ipc + text + compiler,
   cLanguageStandard: .gnu2x

@@ -334,6 +334,16 @@ croi_user_program(${_launch_service} PIE SYS SWIFT ${_launch}/tests/native/Servi
 # bin/launch-app: the program the boot test installs on the volume (D188).
 set(_launch_app ${CMAKE_CURRENT_BINARY_DIR}/launchapp.elf)
 croi_user_program(${_launch_app} PIE SYS IPC SWIFT ${_launch}/tests/native/App.swift)
+# boot-devloop's apps (sdk/tests/install): two builds of one tier 0 program, which the
+# test puts on a node's volume with vx install, one over the other. Not in any image.
+set(_devloop ${PROJECT_SOURCE_DIR}/sdk/tests/install)
+set(_devloop_apps)
+foreach(_v 1 2)
+  set(_o ${CMAKE_CURRENT_BINARY_DIR}/devloop${_v}.elf)
+  croi_user_program(${_o} PIE SYS SWIFT ${_devloop}/App.swift ${_devloop}/Version${_v}.swift)
+  list(APPEND _devloop_apps ${_o})
+endforeach()
+add_custom_target(devloop-apps ALL DEPENDS ${_devloop_apps})
 set(_launch_test ${CMAKE_CURRENT_BINARY_DIR}/launchtest.elf)
 croi_user_program(${_launch_test} PIE SYS IPC SWIFT ${_launch}/tests/native/Main.swift ${_launch}/tests/native/Apps.swift)
 # bin/board-test: the board image's client, what a stable board shows.

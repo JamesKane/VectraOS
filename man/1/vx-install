@@ -1,0 +1,84 @@
+page vx-install 1
+summary put a program built here on a node's volume as an app, start it, and replace it by a new build
+src tools/vx/InstallCommand.swift tools/install/lib/Install.swift
+keys install app program volume apps start run arguments replace reinstall developer loop cpu launcher executable manifest
+host
+
+# SYNOPSIS
+
+```usage
+vx install [-k nodekey] [--key file] [-n name] [-m manifest] [--run]
+           node program [argument ...]
+```
+
+# DESCRIPTION
+
+`vx install` puts <program>, a file built on this machine, on <node>'s volume as an app (launcher(8)), and with `--run` starts it there and shows its log and status.
+It uses cpu sessions (vx-cpu(1)) and no other way in: the node's cpu server, its Noise key and `-k` and `--key` are as vx-cpu(1) describes.
+The program's directory is not served: a copy of the program (and of the manifest) is, in a directory of its own under `$TMPDIR`, removed afterwards.
+
+The app's name is the program file's name, or <name> given with `-n`: letters, digits, `.`, `_` and `-`, which are also what the program's file name may be.
+The program goes to `/data/apps/<name>/bin/<program>` and is marked `Program:Executable`, and the manifest to `/data/apps/<name>/manifest`; then the launcher is asked to `install <name>`, which reads the manifest from there and checks it as launcher(8) and manifest(6) say.
+The manifest is `-m`'s file if given, which must say `service <name>`, `program <file name>` and `app`; otherwise the one already on the volume, which is kept; otherwise a plain one: the service and the program, `app <name>`, nothing granted.
+A program that draws in a window or uses a service needs a manifest with the `use`, `mount` and `grant` lines its program's own manifest has, and `app`.
+
+With `--run`, the arguments after <program> are given to the app as `start <name> <argument>...` gives them: its name, the manifest's `arg` lines, then these.
+They are words: none may have a space, a quote or a newline in it.
+Without `--run` arguments are refused, and the app is installed and left stopped, to be started from Deskbar (deskbar(4)), from rc (`echo start <name> ... >/svc/launcher/ctl`) or by the next `vx install --run`.
+
+Installing again is how the loop goes round.
+A copy that runs is replaced: the files are written first (the running copy is a copy of the launcher's own, which a write to the file doesn't change), then the app is stopped, installed again from the volume and, with `--run`, started with the arguments given.
+`vx install` says `replaced` where it was `installed`.
+The manifest on the volume is read again by that install, so a changed `-m` takes effect.
+An app whose manifest says `restart always` or `on-failure` is started again by the launcher when it is stopped, from the new files, so the manifest it runs with is the old one until it is stopped by other means (launcher(8)).
+
+After `--run` starts the app, `vx install` waits for its state to leave `stopped`, then for a second, and shows the system's log since just before the start (the node's `/dev/kprint`, log(1)): the lines the launcher and the app wrote, among them whatever the app printed, one line each as the console shows them, without the cpu server's lines for the sessions that read it.
+Every process's lines are in it, so on a busy node others' lines come with the app's.
+It ends with the app's line of the launcher's `status`, such as `devloop running restarts 0 volume`, and exits 0 if the app is running, or has ended with 0.
+
+Hot reload (hotreload(2)) is not available to an app on the volume: its manifest may not say `reload`, which gives the VMEX range that makes a new image runnable, and the launcher refuses it.
+The loop for such an app is this command: a build takes the time a build takes, an install a copy and a restart.
+
+# EXAMPLES
+
+Build the arm64 tree, then put the tier 0 app `hello` from it on the board, start it with two arguments, and change it and again:
+
+```rc
+% vx build arm64
+% vx install --run -n hello -k 5c3f... opi6plus \
+      build/arm64/kernel/hello.elf one two
+install: hello: installed at /data/apps/hello (hello stopped restarts 0 volume)
+  [  412.108] launcher: hello started
+  [  412.140] 1043:1049> hello: arguments hello|one|two
+install: hello: hello running restarts 0 volume
+% vx install --run -n hello opi6plus build/arm64/kernel/hello.elf three
+```
+
+An app with a manifest of its own, and no start:
+
+```rc
+% vx install -m shell/notes/notes.manifest opi6plus build/arm64/tier1/notes
+```
+
+# FILES
+
+: `/data/apps/<name>/manifest`, `/data/apps/<name>/bin/<program>`
+  Where the app is put on the node's volume.
+: `/svc/launcher/ctl`, `/svc/launcher/status`, `/svc/launcher/apps`
+  What the sessions ask and read (launcher(8)).
+
+# SEE ALSO
+
+launcher(8), manifest(6), vx-cpu(1), vx-reload(1), hotreload(2), deskbar(4), linkmap(6)
+
+# DIAGNOSTICS
+
+It exits 1 for a bad word on its command line, a manifest that isn't the app's (`<file>: its service is ..., not ...`), a name that is a service of the node's bootfs, files that didn't reach the volume, an app that didn't stop, a launcher that refused the install (`the launcher refused <name>`, with what rc said of the write to its ctl), and an app that isn't running at the end.
+`<host> has no launcher with apps here` is a node whose image has no apps on the volume.
+
+# BUGS
+
+An app is made runnable with the program as it was installed: a tier 1 program is checked, when it starts, against the shared libraries in the node's bootfs (linkmap(6)), so one built against another build of `lib/` than the node's is refused until it is rebuilt.
+The log shown is the node's, not the app's alone.
+An app that prints more than the log's last 64 KiB between its start and the read loses its first lines.
+`--run` reads the log twice and polls the status through sessions of their own, each of which calls the node again: on a slow link it takes seconds.
