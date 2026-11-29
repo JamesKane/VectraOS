@@ -99,8 +99,9 @@ func installCommand(_ args: [String]) -> Bool {
   let app = name ?? program
   guard Install.validName(program) else { fail("install: \(program): the program's file name must be letters, digits, `.`, `_` and `-`") }
   guard Install.validName(app) else { fail("install: \(app): not a name for an app: letters, digits, `.`, `_` and `-`") }
-  var isDirectory: ObjCBool = false
-  guard FileManager.default.fileExists(atPath: programPath, isDirectory: &isDirectory), !isDirectory.boolValue else {
+  var st = stat()
+  // stat(2): FoundationEssentials, vx's on Linux, has no fileExists(atPath:isDirectory:).
+  guard stat(programPath, &st) == 0, UInt32(st.st_mode) & UInt32(S_IFMT) != UInt32(S_IFDIR) else {
     fail("install: \(programPath): not a file")
   }
   var manifest: String?
@@ -115,7 +116,7 @@ func installCommand(_ args: [String]) -> Bool {
   do throws(TerminalError) { key = try TerminalKey.load(keyPath) } catch { fail("install: \(error)") }
 
   // The files to serve, apart from the build tree: the program and the manifest.
-  let stage = NSTemporaryDirectory() + "/vx-install-\(getpid())"
+  let stage = (ProcessInfo.processInfo.environment["TMPDIR"] ?? "/tmp") + "/vx-install-\(getpid())"
   removeTree(stage)
   makeDirectory(stage)
   defer { removeTree(stage) }
