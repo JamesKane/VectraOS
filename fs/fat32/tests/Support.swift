@@ -15,7 +15,10 @@ let testTime = FatTime(unixNanoseconds: 1_793_000_000_000_000_000)
 func scratch(_ name: String) -> String {
   let dir = NSTemporaryDirectory() + "fat32-tests-\(getpid())"
   try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-  let path = dir + "/" + name
+  // A file of its own each call: tests run in parallel in one process, and
+  // five unpacked the Mac's image to one name, so one test read it while
+  // another was writing it (an empty root on a loaded host).
+  let path = dir + "/" + UUID().uuidString + "-" + name
   try? FileManager.default.removeItem(atPath: path)
   return path
 }
