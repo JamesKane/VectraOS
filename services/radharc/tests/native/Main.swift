@@ -8,7 +8,8 @@
 // the window's ring; asks the trusted prompt questions and answers them
 // with the same keys and clicks, and has factotum ask one for a pass
 // key; checks that the console moved into a window; presents mailbox in a
-// second window, faster than the vblank (D184); and works the theme tree:
+// second window, faster than the vblank (D184), and keeps a window presenting mailbox as fast as it can while the
+// pointer follows moves and another client's call is answered; and works the theme tree:
 // Platinum Indigo in force and mapped, Neon Tab loaded through ctl, heard
 // on events and drawn, a missing theme refused. The
 // boot's screendump is checked after it (vx check-pixels): the window's
@@ -346,31 +347,17 @@ func floodChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClien
   for (x, y) in targets {
     let at = pointerNow()
     guard at.count == 2 else { break }
-    let t0 = Clock.monotonic()
-    let n0 = floodPresents.load(ordering: .relaxed)
     print("qemu: mouse_move \(x - at[0]) \(y - at[1])")
     if until({ pointerNow() == [x, y] }) { followed += 1 }
-    print("desktop-test: flood: pointer to \(x) \(y) in \((Clock.monotonic() - t0) / 1000) us, \(floodPresents.load(ordering: .relaxed) - n0) presents")
   }
   check(followed == targets.count, "the pointer follows the moves made while a mailbox window floods presents")
   // Another client's call is answered: the list holds the flooding window.
-  let t1 = Clock.monotonic()
   let list = ns.readText("/svc/windows/list") ?? ""
-  print("desktop-test: flood: list in \((Clock.monotonic() - t1) / 1000) us")
   check(holds(list, " flood\n"), "another client's call is answered while a mailbox window floods presents")
   let count = floodPresents.load(ordering: .relaxed)
   check(until { floodPresents.load(ordering: .relaxed) > count + 100 }, "it keeps presenting")
   floodStop.store(1, ordering: .relaxed)
   if let flooder { _ = try? Thread.join(flooder) }
-  print("desktop-test: flood: \(floodPresents.load(ordering: .relaxed)) presents; mailbox \(statusNumbers(ns, "mailbox"))")
-  for (x, y) in targets {
-    let at = pointerNow()
-    guard at.count == 2 else { break }
-    let t0 = Clock.monotonic()
-    print("qemu: mouse_move \(x - at[0]) \(y - at[1])")
-    _ = until({ pointerNow() == [x, y] })
-    print("desktop-test: flood: BASE pointer to \(x) \(y) in \((Clock.monotonic() - t0) / 1000) us")
-  }
   withExtendedLifetime(m) {}
   _ = consume acquire
 }

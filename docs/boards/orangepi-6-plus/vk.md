@@ -130,6 +130,36 @@ Headless, the same build: 9312 (main's 9283).
   7245) lowest. Not yet studied: one run each, so the spread between runs
   isn't known.
 
+## Does a mailbox window starve input? Measured on the board, 2026-11-29
+
+The owner saw the pointer stop and a click on Deskbar's menu take about 30 s
+while vkmark presented mailbox in a window, with Radharc's status showing
+341412 presents replaced and nothing missed. The suspect was Radharc's
+loop: a present is an IPC call that takes the state's lock, whether or not
+it is ever shown.
+
+A throwaway probe in Radharc (not kept) ran through the whole default list
+of `esp-board-vkmark-window` (5000 to 12000 presents a second, 724484 in
+all, score 5623):
+
+- a thread that took the state's lock every 10 ms, as the input readers do,
+  waited 0 us on average and 5 us at most between latches; the latch
+  itself, drawing under the lock, held it up to 0.9 ms;
+- a message put on a channel the dispatcher serves, as another client's call
+  is, was handled 7 us later on average and 31 us at most;
+- Radharc composed in 0.5 to 0.8 ms, 7542 latches in 131 s, none late.
+
+So with Radharc, vkmark and the console on the board, a window presenting as
+fast as it can does not starve Radharc's lock or its dispatcher, and no
+change was made to them. What the probe did not have is a moving mouse, the
+desktop's other clients (Deskbar, rio, the GPU-drawn Kit windows) and the
+installed system's services; the stall seen was in that setting. Where it
+could be: the GPU shared by the compositor's frames and Kit's, whose work
+queues behind the flood in the Mali's time slices; or the input path
+before Radharc (the mouse's server, xhci). desktop-test now keeps a window
+presenting mailbox flat out while the pointer follows moves and another
+client's call is answered, in QEMU.
+
 ## The windowed rate: Radharc's frame took 62 ms (fixed, 2026-11-28)
 
 Measured on the board with lines Radharc and the Vulkan layer printed every
