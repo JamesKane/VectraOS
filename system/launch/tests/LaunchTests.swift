@@ -140,11 +140,16 @@ func launchError(_ files: [(String, String)]) -> String {
   ])
   l.stop()
   // b uses a, so a started first and is asked last.
-  let lines = written.lock.withLock { written.lines }
+  // (Only a's and b's lines: another test's services write to the same record.)
+  let lines = written.lock.withLock { written.lines }.filter { $0.hasPrefix("a: ") || $0.hasPrefix("b: ") }
   #expect(lines == ["b: quiesce now\n", "a: quiesce\n"])
 }
 
 @Test func aRestartTellsTheServicesLastStartedFirstThenAsksDevmgrOnce() throws {
+  // Only fs's and devmgr's lines: another test's services write to the same record.
+  func mine() -> [String] {
+    written.lock.withLock { written.lines }.filter { $0.hasPrefix("fs: ") || $0.hasPrefix("devmgr: ") }
+  }
   let l = try launcher()
   defer { l.stop() }
   try l.start([
@@ -152,16 +157,16 @@ func launchError(_ files: [(String, String)]) -> String {
     ("fs.m", "service fs\nprogram recorder\narg fs\nexport\nuse devmgr\nshutdown dev/reboot sync\n"),
     ("bar.m", "service bar\nprogram tree\nexport\nmachine\n"),
   ])
-  written.lock.withLock { written.lines = [] }
+  let before = mine().count
   #expect(throws: LaunchError.self) { try l.powerDown("explode") }
-  #expect(written.lock.withLock { written.lines } == [])
+  #expect(mine().count == before)
   try l.powerDown("reboot")
   // fs uses devmgr, so it is told first (its volume committed while the
   // disk's driver runs), then devmgr quiesces, then the command.
-  #expect(written.lock.withLock { written.lines } == ["fs: sync\n", "devmgr: quiesce\n", "devmgr: reboot\n"])
+  #expect(Array(mine().dropFirst(before)) == ["fs: sync\n", "devmgr: quiesce\n", "devmgr: reboot\n"])
   // One request: a second does nothing.
   try l.powerDown("poweroff")
-  #expect(written.lock.withLock { written.lines }.count == 3)
+  #expect(mine().count == before + 3)
 }
 
 @Test func machineIsAManifestGrantAndNotAServiceName() throws {
