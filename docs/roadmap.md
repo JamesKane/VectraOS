@@ -191,8 +191,9 @@ not history; the measurements behind them are in git.
 
 **Desktop and GPU**
 - The GPU: hotplug acted on; per-output scale, EDID names and colour;
-  suspend in devmgr's protocol; UIGPU and buffer objects (D121);
-  `theme.compose.4k` 6-7 ms against 1.5.
+  suspend in devmgr's protocol; buffer objects (D121); which desktop
+  programs draw on the GPU (UIGPU, D193); `theme.compose.4k` reported
+  on the board, 1.47 ms there with direct targets (2026-11-28).
 - The shell: Deskbar's tray replicants, GPU and AUDIO gauges, Restart and
   Shut down, and its idle wakeups untested; the Inspector's jobs,
   threads, handles, IPC graph and tracer; Do not disturb.
@@ -378,8 +379,20 @@ block it. Each item is tested in QEMU first (D76), then on the board.
    (unmarked, outside `apps/`, asking for hardware); boot-persist
    installs one in a cpu session and finds it after a power-off.
 9. **Two GPU applications at once:** the 17 ms copy before a pass beside
-   another GPU context, then UIGPU (D121 part 8), so Kit applications
-   draw on the GPU (`theme.compose.4k`, 6-7 ms against 1.5).
+   another GPU context (the core's and mali(3)'s, begun beside UIGPU),
+   and UIGPU (D193, D121 part 8; done 2026-11-28 in QEMU without Venus
+   and on the board's offscreen check), so Kit applications draw on the
+   GPU. UICore's display list is one draw of one shader into the window's
+   own sRGB frame, the CPU renderer the reference and the fallback;
+   `Session.drawOnGPU()` in KitGPU asks for it. On the board the kit
+   frame in both shipped themes at 100% and 200% matches the CPU's within
+   2 steps in a channel, no pixel beyond 3, in 0.5 to 1.4 ms of GPU time
+   (compose-test); kit-gpu-test, a Kit window in Radharc, runs under Venus
+   (boot-venus) and on the board (`esp-board-kit-gpu`). `theme.compose.4k`
+   is Radharc's compose, which UIGPU doesn't touch: 1.47 ms on the board
+   with direct targets (compose-test, 2026-11-28), under its 1.5 ms. Open:
+   which desktop programs ask for the GPU, damage regions, and the second
+   GPU context's copy stall.
 10. **What daily use needs:** Restart and Shut down in Deskbar, key
     repeat and the keymap (radharc(4) BUGS).
 

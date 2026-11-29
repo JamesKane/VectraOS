@@ -1220,6 +1220,15 @@ if(_vkmark_entries)
     ${_vkmark_run_entries} etc/manifests/vkmark-window.manifest=${PROJECT_SOURCE_DIR}/ports/vkmark/vkmark-window.manifest)
 endif()
 
+# kit-gpu-test on the board (kit-gpu-test(8)): the board image with Radharc on the display and the test in a window of
+# it, run until it ends.
+if(_kit_gpu_test)
+  croi_bootfs(bootfs-board-kit-gpu "Building bootfs for a Kit window on the GPU, on the board"
+    ${_board_entries} lib/factotum/keys=${PROJECT_SOURCE_DIR}/services/factotum/keys ${_radharc_entries}
+    bin/kit-gpu-test=${_kit_gpu_test}
+    etc/manifests/kit-gpu-test.manifest=${PROJECT_SOURCE_DIR}/ui/kit/tests/native-gpu/kit-gpu-test.manifest)
+endif()
+
 # Atomics count with one AMO, never a checked add's LR/SC loop
 # (cmake/CheckAtomicsAreAmos.cmake).
 add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/atomics-are-amos.stamp

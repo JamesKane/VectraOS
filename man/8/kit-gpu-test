@@ -25,6 +25,8 @@ The program exits 1 if any did, and prints `kit-gpu-test: passed` and exits 0 if
 In boot-venus's image it is a service that runs beside vulkan-present(8) and Radharc; compose-test waits for it, and fails if it did not exit with code 0.
 The window is closed when it exits.
 
+On the Orange Pi 6 Plus, the image `esp-board-kit-gpu` is the board's with Radharc on its display and kit-gpu-test as a service in a window of it, run until it ends; `kit-gpu-test: passed` is its last line, and the board then reboots into its own OS.
+
 # FILES
 
 : `/svc/windows/pixel`

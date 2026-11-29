@@ -554,11 +554,13 @@ function(croi_tier1 bootfs_var depends_var)
   list(TRANSFORM _kitgpu_so PREPEND ${_lib}/lib)
   list(TRANSFORM _kitgpu_so APPEND .so)
   set(_kitgpu_flags -I ${PROJECT_SOURCE_DIR}/graphics/vulkan/c/include -I ${PROJECT_SOURCE_DIR}/graphics/venus/c/include)
+  # The Vulkan loader names its driver registry's symbol (td_vulkan_driver), which no code of the program uses: needed whole.
+  set(_kitgpu_link --no-as-needed ${_lib}/libVulkanDriversNative.so --as-needed)
   croi_tier1_dynamic(kit-test SOURCES ${PROJECT_SOURCE_DIR}/ui/kit/tests/native/Main.swift ${_native_check}
-                     FLAGS -parse-as-library ${_t1_flags} ${_kitgpu_flags} LIBS ${_kitgpu_so} ${_kit_so} ${_t1_so} ${_fdio})
+                     FLAGS -parse-as-library ${_t1_flags} ${_kitgpu_flags} LINK ${_kitgpu_link} LIBS ${_kitgpu_so} ${_kit_so} ${_t1_so} ${_fdio})
   set_property(GLOBAL PROPERTY CROI_TIER1_KIT_TEST ${_out}/kit-test)
   croi_tier1_dynamic(kit-gpu-test SOURCES ${PROJECT_SOURCE_DIR}/ui/kit/tests/native-gpu/Main.swift ${_native_check}
-                     FLAGS -parse-as-library ${_t1_flags} ${_kitgpu_flags} LIBS ${_kitgpu_so} ${_kit_so} ${_t1_so} ${_fdio})
+                     FLAGS -parse-as-library ${_t1_flags} ${_kitgpu_flags} LINK ${_kitgpu_link} LIBS ${_kitgpu_so} ${_kit_so} ${_t1_so} ${_fdio})
   set_property(GLOBAL PROPERTY CROI_TIER1_KIT_GPU_TEST ${_out}/kit-gpu-test)
   # rio (shell/rio, rio(1)): text windows in Radharc running rc, in the
   # desktop's images (kernel/CMakeLists.txt); rio-test, which boot-rio boots.

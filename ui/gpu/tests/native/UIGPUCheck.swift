@@ -160,8 +160,19 @@ func uiGPUChecks(_ ns: Namespace) {
       for k in 0..<width * height where unsafe from[k] & 0xFF_FFFF != background { inked += 1 }
       check(inked * 4 > width * height / 10, "UIGPU: \(label): the frame has its controls drawn (\(inked) pixels of the window's colour)")
       times.sort()
+      // The same frame on the CPU, the whole of it into a canvas (Kit draws only what changed, but the first frame and a
+      // theme's change draw it all).
+      var cpu: [Int64] = []
+      for _ in 0..<5 {
+        var whole = Canvas(width: width, height: height, color: 0)
+        let began = Clock.monotonic()
+        painter.render(into: &whole)
+        cpu.append(Clock.monotonic() - began)
+      }
+      cpu.sort()
       print("compose-test: UIGPU: \(label): the frame, \(painter.list.quads.count) quads (\(ui.lastInstances) instances), "
-        + "takes \(times[times.count / 2]) ns on the GPU, submit to done; \(ui.uploads) atlas uploads so far")
+        + "takes \(times[times.count / 2]) ns on the GPU, submit to done, and \(cpu[cpu.count / 2]) ns on the CPU; "
+        + "\(ui.uploads) atlas uploads so far")
 
       // The frame the GPU refuses is drawn on the CPU, the CPU renderer's own: a frame past the renderer's bound.
       if name.utf8.elementsEqual("platinum-indigo".utf8) && scale == 1 {
