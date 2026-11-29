@@ -1,0 +1,6 @@
+# bin/usb-test (launcher.until=usb-test): the stick bin/xhci serves, at
+# /dev/sdU0, and its driver's status.
+service usb-test
+program usb-test
+use devmgr
+mount /dev devmgr/dev

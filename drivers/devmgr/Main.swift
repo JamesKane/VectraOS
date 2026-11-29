@@ -1145,8 +1145,8 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
             clocks += 1
           }
         }
-        // A disk's sd(3) directory, at dev/sd<letter><n>.
-        if let d = e.driver, same(d.deviceClass, "block"), !d.sdLetter.isEmpty {
+        // A disk's sd(3) directory, at dev/sd<letter><n>: a block driver's, or a USB host's, for its stick.
+        if let d = e.driver, !d.sdLetter.isEmpty {
           var host = NodeIPC.NodeClient(channel: try launcher.channel(to: service))
           if let sd = try? host.open("sd") {
             let i = disks.firstIndex { same($0.letter, d.sdLetter) } ?? {

@@ -1,7 +1,7 @@
 page sd 3
 summary disks: the block class's directory
-src drivers/block/lib/Sd.swift drivers/block/lib/GPT.swift
-keys disk block storage sd partition gpt sector flush reread ctl block class
+src drivers/block/lib/Sd.swift drivers/block/lib/GPT.swift drivers/usb/xhci/Main.swift
+keys disk block storage sd partition gpt sector flush reread ctl block class usb stick removable
 
 # SYNOPSIS
 
@@ -13,7 +13,7 @@ keys disk block storage sd partition gpt sector flush reread ctl block class
 
 # DESCRIPTION
 
-Each disk is a directory, as Plan 9's sd(3) has it: a disk service, or a driver of the `block` class, serves it, named for its kind and unit. ramdisk(4)'s is `sdZ0`; devmgr(8) binds a driver's at `/dev/sd`<letter><n>, virtio-blk(3)'s at `/dev/sdF0` and on, nvme(3)'s at `/dev/sdN0` and on, sdhci(3)'s at `/dev/sdM0` and on.
+Each disk is a directory, as Plan 9's sd(3) has it: a disk service, or a driver of the `block` class, serves it, named for its kind and unit. ramdisk(4)'s is `sdZ0`; devmgr(8) binds a driver's at `/dev/sd`<letter><n>, virtio-blk(3)'s at `/dev/sdF0` and on, nvme(3)'s at `/dev/sdN0` and on, sdhci(3)'s at `/dev/sdM0` and on, and a USB mass storage stick's, which xhci(3) serves, at `/dev/sdU0` and on, one for each controller.
 
 : `ctl`
   Reads as Plan 9's: `inquiry` and the disk's name, `geometry` with the number of sectors and the sector size, `alignment` with the sector size and 0, and a `part` <name> <start> <end> line for each partition, `data` first, <end> the sector after its last.
@@ -27,6 +27,10 @@ Each disk is a directory, as Plan 9's sd(3) has it: a disk service, or a driver 
   A partition, from the disk's GUID partition table, read when the disk is first served and when `ctl` is told to `reread`: a file named by the partition's name.
   A partition whose name a file can't have, or with none, is `part`<n>, its entry's number; a second of one name, or one named `data` or `ctl`, has the number after it.
   A disk with no GUID partition table, or one whose header or entries fail their CRC, has only `data`.
+
+A removable disk, a USB stick's, has its directory whether or not a stick is in: with none it is a disk of no sectors, `inquiry none` and `geometry 0 512`, with only `data`, empty, and a stick that is put in gives it the stick's geometry and partitions, its table read then.
+A file opened on one stick stays on it: once the stick is pulled out its requests fail, and they never reach the next one put in.
+A write to a stick that is write protected fails as on any read-only disk.
 
 A read of `data` or a partition may start anywhere and be any length; it is cut at the partition's end.
 The table is changed by writing it through `data` (disk(1) does, with its checksums and the backup copy) and a `reread`: sd(3) itself changes no partition.
@@ -65,7 +69,7 @@ part taisce 2048 67584
 
 # SEE ALSO
 
-ramdisk(4), virtio-blk(3), nvme(3), sdhci(3), fs(4), devmgr(8), node(5), disk(1), vx-disk(1)
+ramdisk(4), virtio-blk(3), nvme(3), sdhci(3), xhci(3), fs(4), devmgr(8), node(5), disk(1), vx-disk(1)
 
 # BUGS
 

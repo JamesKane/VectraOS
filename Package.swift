@@ -220,7 +220,7 @@ let ipc: [Target] = [
   // USB's descriptors, xHCI's endpoint rules and a DWC3's setup (bin/xhci
   // compiles them in).
   .target(name: "USB", path: "drivers/usb/lib", swiftSettings: tier0),
-  .testTarget(name: "USBTests", dependencies: ["USB"], path: "drivers/usb/tests"),
+  .testTarget(name: "USBTests", dependencies: ["USB"], path: "drivers/usb/tests", exclude: ["native"]),
   // SCMI's messages (bin/scmi compiles them in) and a Mali GPU's probe (bin/mali).
   .target(name: "SCMI", path: "drivers/power/scmi/lib", swiftSettings: tier0),
   .testTarget(name: "SCMITests", dependencies: ["SCMI"], path: "drivers/power/scmi/tests"),

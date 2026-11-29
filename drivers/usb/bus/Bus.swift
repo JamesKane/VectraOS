@@ -53,11 +53,30 @@ protocol USBHost: AnyObject {
   func queue(_ s: Slot, pipe: Int)
   /// Pipe `pipe` after a failed transfer, ready to be queued again.
   func recover(_ s: Slot, pipe: Int)
+  /// Whether it runs bulk endpoints (`open` takes them, with `bulkOut` and
+  /// `bulkIn`).
+  var supportsBulk: Bool { get }
+  /// Ends the wait in `events` (or the next one), from any thread.
+  func wake()
+  /// A transfer on a bulk OUT pipe of all of `bytes`, waited for
+  /// (`timeout` ns). A halted endpoint is reset on the controller's side
+  /// before this returns.
+  func bulkOut(_ s: Slot, pipe: Int, _ bytes: [UInt8], timeout: Int64) -> BulkResult
+  /// A transfer of up to `count` bytes from a bulk IN pipe, waited for.
+  func bulkIn(_ s: Slot, pipe: Int, count: Int, timeout: Int64) -> (BulkResult, [UInt8])
   /// Everything the controller keeps for it given back.
   func release(_ s: Slot)
   /// What the controller said of the last failure, if more than its
   /// status (`completion 4`).
   var lastDetail: String? { get }
+}
+
+/// A host that has no bulk endpoints (EHCI here) takes no storage.
+extension USBHost {
+  var supportsBulk: Bool { false }
+  func wake() {}
+  func bulkOut(_ s: Slot, pipe: Int, _ bytes: [UInt8], timeout: Int64) -> BulkResult { .failed }
+  func bulkIn(_ s: Slot, pipe: Int, count: Int, timeout: Int64) -> (BulkResult, [UInt8]) { (.failed, []) }
 }
 
 /// What the controller reports.
@@ -153,10 +172,14 @@ final class Bus<Host: USBHost> {
   var devices: [Device] = []
   var kbin: NodeIPC.NodeClient, mousein: NodeIPC.NodeClient
   let hasKbin: Bool, hasMousein: Bool
+  /// Where sticks go (nil: a bus that takes none), and the ones on the bus.
+  let sink: MassSink?
+  var sticks: [(device: Device, unit: MassUnit<Host>)] = []
 
-  init(_ host: Host, counts: BusCounts, kbin: UInt32, mousein: UInt32) {
+  init(_ host: Host, counts: BusCounts, kbin: UInt32, mousein: UInt32, sink: MassSink? = nil) {
     self.host = host
     self.counts = counts
+    self.sink = sink
     self.kbin = NodeIPC.NodeClient(channel: Handle(raw: kbin))
     self.mousein = NodeIPC.NodeClient(channel: Handle(raw: mousein))
     hasKbin = kbin != 0
@@ -169,7 +192,11 @@ final class Bus<Host: USBHost> {
     publish()
     counts.lock.withLock { counts.ready = true }
     while true {
-      for e in host.events(until: infiniteDeadline) { handle(e) }
+      // With a stick's request waiting, the events are only looked at, and
+      // one piece of the request run after them.
+      let busy = sticks.contains { $0.unit.hasWork }
+      for e in host.events(until: busy ? Clock.monotonic() : infiniteDeadline) { handle(e) }
+      for s in sticks { s.unit.serveOne() }
       counts.lock.withLock { counts.interrupts = host.interrupts }
     }
   }
@@ -293,6 +320,8 @@ final class Bus<Host: USBHost> {
       (made, listed) = (nil, d)
       if d.descriptor?.deviceClass == 9 {
         try setUpHub(d, config)
+      } else if sink != nil, host.supportsBulk, config.interfaces.contains(where: { $0.isBulkOnlyStorage }) {
+        try setUpStorage(d, config)
       } else {
         try setUpHID(d, config)
       }
@@ -312,6 +341,11 @@ final class Bus<Host: USBHost> {
   func detach(_ d: Device) {
     for child in devices where child.parent == d.number { detach(child) }
     devices.removeAll { $0 === d }
+    if let i = sticks.firstIndex(where: { $0.device === d }) {
+      let unit = sticks.remove(at: i).unit
+      unit.removed()
+      sink?.gone(unit)
+    }
     host.release(d.slot)
     d.pipes = []
   }
@@ -393,6 +427,36 @@ final class Bus<Host: USBHost> {
     publish()
     for p in 1...max(hub.ports, 1) where hub.ports > 0 { hubChanged(d, p) }
     host.queue(d.slot, pipe: pipe.id)
+  }
+
+  /// A stick (a Bulk-Only Transport interface that speaks SCSI): configured,
+  /// its bulk pipes opened, looked at (INQUIRY, its capacity, whether it is
+  /// write protected), and given to the sink as a disk. A stick the sink
+  /// has no room for is left alone.
+  func setUpStorage(_ d: Device, _ config: Configuration) throws(Status) {
+    guard let i = config.interfaces.first(where: { $0.isBulkOnlyStorage }), let bulkIn = i.bulkIn,
+          let bulkOut = i.bulkOut, let sink
+    else { throw Status.notSupported }
+    _ = try control(d, .setConfiguration(config.value))
+    let ids = try host.open(d.slot, [bulkIn, bulkOut], hub: nil)
+    let transport = MassTransport(host, d.slot, inPipe: ids[0], outPipe: ids[1], inAddress: bulkIn.address,
+                                  outAddress: bulkOut.address, interface: i.number)
+    let disk = SCSIDisk(transport, maxBytes: 65536)
+    do throws(SCSIError) {
+      try disk.probe()
+    } catch {
+      d.what = "mass storage: failed (\(error.text))"
+      return
+    }
+    let unit = MassUnit(host, transport, disk)
+    guard sink.appeared(unit) else {
+      d.what = "mass storage, \(disk.name): no free sd(3) disk"
+      return
+    }
+    sticks.append((d, unit))
+    let mib = (disk.sectors * UInt64(disk.sectorSize)) >> 20
+    d.what = "mass storage, \(disk.name), \(disk.sectors) sectors of \(disk.sectorSize) (\(mib) MiB)"
+      + (disk.readOnly ? ", read only" : "")
   }
 
   /// HID's boot keyboards and mice: configured, each such interface put

@@ -470,13 +470,15 @@ set(_xhci ${CMAKE_CURRENT_BINARY_DIR}/xhci.elf)
 croi_user_program(${_xhci} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/usb/xhci/Main.swift
                   ${PROJECT_SOURCE_DIR}/drivers/usb/xhci/lib/Controller.swift
                   ${PROJECT_SOURCE_DIR}/drivers/usb/xhci/lib/Host.swift ${PROJECT_SOURCE_DIR}/drivers/usb/bus/Bus.swift
-                  ${PROJECT_SOURCE_DIR}/drivers/usb/bus/Pages.swift
-                  ${PROJECT_SOURCE_DIR}/drivers/usb/lib/Descriptors.swift ${PROJECT_SOURCE_DIR}/drivers/usb/lib/DWC3.swift)
+                  ${PROJECT_SOURCE_DIR}/drivers/usb/bus/Pages.swift ${PROJECT_SOURCE_DIR}/drivers/usb/bus/Storage.swift
+                  ${PROJECT_SOURCE_DIR}/drivers/usb/lib/Descriptors.swift ${PROJECT_SOURCE_DIR}/drivers/usb/lib/DWC3.swift
+                  ${PROJECT_SOURCE_DIR}/drivers/usb/lib/Mass.swift)
 # bin/ehci: an EHCI host controller, its hubs and HID boot devices (ehci(3)).
 set(_ehci ${CMAKE_CURRENT_BINARY_DIR}/ehci.elf)
 croi_user_program(${_ehci} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/usb/ehci/Main.swift
                   ${PROJECT_SOURCE_DIR}/drivers/usb/ehci/lib/Controller.swift ${PROJECT_SOURCE_DIR}/drivers/usb/bus/Bus.swift
-                  ${PROJECT_SOURCE_DIR}/drivers/usb/bus/Pages.swift ${PROJECT_SOURCE_DIR}/drivers/usb/lib/Descriptors.swift)
+                  ${PROJECT_SOURCE_DIR}/drivers/usb/bus/Pages.swift ${PROJECT_SOURCE_DIR}/drivers/usb/bus/Storage.swift
+                  ${PROJECT_SOURCE_DIR}/drivers/usb/lib/Descriptors.swift ${PROJECT_SOURCE_DIR}/drivers/usb/lib/Mass.swift)
 # bin/scmi: the SCMI agent, the power class (scmi(3)).
 set(_scmi ${CMAKE_CURRENT_BINARY_DIR}/scmi.elf)
 croi_user_program(${_scmi} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/power/scmi/Main.swift
@@ -922,6 +924,13 @@ list(FILTER _sdhci_entries INCLUDE REGEX "^(bin/(launcher|devmgr|edu|virtio-.*|h
 croi_bootfs(bootfs-sdhci-test "Building bootfs for boot-sdhci"
   ${_sdhci_entries} bin/sd-test=${_sd_test}
   etc/manifests/sd-test.manifest=${PROJECT_SOURCE_DIR}/drivers/block/sdhci/tests/native/sd-test.manifest)
+# bootfs-usb-storage-test.img: the same, run until bin/usb-test ends:
+# boot-usb-storage, a stick in QEMU's usb-storage on a qemu-xhci.
+set(_usb_test ${CMAKE_CURRENT_BINARY_DIR}/usbtest.elf)
+croi_user_program(${_usb_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/usb/tests/native/Main.swift)
+croi_bootfs(bootfs-usb-storage-test "Building bootfs for boot-usb-storage"
+  ${_sdhci_entries} bin/usb-test=${_usb_test}
+  etc/manifests/usb-test.manifest=${PROJECT_SOURCE_DIR}/drivers/usb/tests/native/usb-test.manifest)
 # bootfs-disk-test.img: the same, run until bin/disk-test ends: boot-disk, disk(1)
 # on the virtio-blk disk given another system's partition table (D185).
 set(_disk_test ${CMAKE_CURRENT_BINARY_DIR}/disktest.elf)

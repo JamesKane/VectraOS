@@ -471,6 +471,11 @@ croi_launcher_test(venus UNTIL compose-test
 # at /dev/sdM0 and /dev/sdM1.
 croi_launcher_test(sdhci UNTIL sd-test TIMEOUT 180
   OPTIONS --sd ${CMAKE_BINARY_DIR}/qemu-sdhci/sd.img --emmc ${CMAKE_BINARY_DIR}/qemu-sdhci/emmc.img)
+# USB mass storage (xhci(3)): bin/usb-test's stick, a usb-storage drive on a
+# qemu-xhci, served by bin/xhci at /dev/sdU0, read, written, pulled out and
+# put back, and a write protected one after it.
+croi_launcher_test(usb-storage UNTIL usb-test TIMEOUT 180
+  OPTIONS --usb-storage ${CMAKE_BINARY_DIR}/qemu-usb-storage/stick.img)
 # Partitions on the device (disk(1), D185): bin/disk-test gives the virtio-blk
 # disk another system's table, and disk makes, renames and deletes partitions
 # in the free space beside them.

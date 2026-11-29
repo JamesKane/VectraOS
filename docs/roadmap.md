@@ -355,7 +355,15 @@ block it. Each item is tested in QEMU first (D76), then on the board.
 5. **USB mass storage:** bulk-only transport and SCSI under xhci(3),
    into the block class (from V6f's item 9; V6c's item 1 needs it
    too). It reads the stick after boot, for logs and payloads larger
-   than a bootfs.
+   than a bootfs. **Done in QEMU (D189, 2026-11-28):** a stick is the
+   removable disk of its controller's sd(3) unit, `/dev/sdU<n>`, read
+   and written through its GPT's partitions and flushed; boot-usb-storage
+   pulls it out, puts it back, and plugs a write protected one in.
+   Bulk-Only Transport only (no UAS), the first logical unit, one stick
+   for each controller. On the board no stick was plugged in (its
+   FreeBSD showed a keyboard and a mouse only): board-test reads a
+   stick's table and first sector, never writing it, when one is there,
+   and that check waits for the owner to plug one in.
 6. **The test:** boot-install in QEMU installs from a `usb-storage`
    stick onto an emulated NVMe disk that already has another system's
    partitions and free space, then boots the disk alone. On the board,

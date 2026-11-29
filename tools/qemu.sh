@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Boot a croi EFI system partition under QEMU with edk2 firmware.
 #
-#   qemu.sh [--test <text>] [--exits] [--then <command>] [--forward <host>:<guest>]... [--relay <guest>:<host>]... [--bridge <bridge>] [--disk <file>] [--nvme <file>] [--sd <file>] [--emmc <file>] [--timeout <seconds>] [--screendump <file.ppm> [--screendump-device <id>]] [--registers-on <text>] [--iommu intel|amd] [--aia] [--no-acpi] <amd64|arm64|rv64> <esp-dir> <work-dir> <edk2-dir> [qemu args...]
+#   qemu.sh [--test <text>] [--exits] [--then <command>] [--forward <host>:<guest>]... [--relay <guest>:<host>]... [--bridge <bridge>] [--disk <file>] [--nvme <file>] [--sd <file>] [--emmc <file>] [--usb] [--usb-storage <file>] [--timeout <seconds>] [--screendump <file.ppm> [--screendump-device <id>]] [--registers-on <text>] [--iommu intel|amd] [--aia] [--no-acpi] <amd64|arm64|rv64> <esp-dir> <work-dir> <edk2-dir> [qemu args...]
 #
 # The ESP directory is served as a virtual FAT drive. Writable firmware
 # variable stores are copied into <work-dir> on first use. With --test the
@@ -52,6 +52,12 @@
 # --usb adds an xHCI controller (id usb) at slot 0x17, through the IOMMU,
 # with a hub on its port 1 and a mouse on the hub's port 1 (boot-board);
 # the hub's port 2 is free for a keyboard the guest asks for.
+# --usb-storage adds <file> as a USB stick (usb-storage, id stick) on the
+# xHCI controller, made by vx disk with a taisce partition, 64 MiB, as --nvme
+# makes its disk (boot-usb-storage); a write protected one, a copy of it as
+# stick.ro.img in the work directory, is declared as block node stickro,
+# to plug in. The guest plugs and pulls devices out by printing `qemu:
+# device_add ARGS` and `qemu: device_del ID`.
 # --forward connects TCP port <host> on 127.0.0.1 to the guest's port
 # <guest> (vx boot --cpu, boot-cpu); it may be given more than once.
 # --relay is the other way: the guest's calls to 10.0.2.100!<guest> reach
@@ -86,6 +92,7 @@ nvmedisk=
 sddisk=
 emmcdisk=
 usb=
+stickdisk=
 while [[ ${1:-} == --* ]]; do
   case $1 in
     --test) expect=${2:?--test needs the text to wait for}; shift 2 ;;
@@ -105,6 +112,7 @@ while [[ ${1:-} == --* ]]; do
     --sd) sddisk=${2:?--sd needs a file}; shift 2 ;;
     --emmc) emmcdisk=${2:?--emmc needs a file}; shift 2 ;;
     --usb) usb=1; shift ;;
+    --usb-storage) stickdisk=${2:?--usb-storage needs a file}; shift 2 ;;
     --timeout) limit=${2:?--timeout needs seconds}; shift 2 ;;
     *) echo "qemu.sh: unknown option $1" >&2; exit 2 ;;
   esac
@@ -246,8 +254,23 @@ if [[ -n $emmcdisk ]]; then
   qemu+=(-drive "if=none,format=raw,file=$emmcdisk,id=emmc" -device sdhci-pci,sd-spec-version=3,addr=0x19
          -device emmc,drive=emmc)
 fi
+if [[ -n $usb || -n $stickdisk ]]; then
+  qemu+=(-device qemu-xhci,id=usb,addr=0x17)
+fi
 if [[ -n $usb ]]; then
-  qemu+=(-device qemu-xhci,id=usb,addr=0x17 -device usb-hub,bus=usb.0,port=1 -device usb-mouse,bus=usb.0,port=1.1)
+  qemu+=(-device usb-hub,bus=usb.0,port=1 -device usb-mouse,bus=usb.0,port=1.1)
+fi
+if [[ -n $stickdisk ]]; then
+  [[ -n $expect ]] && rm -f "$stickdisk"
+  [[ -f $stickdisk ]] || "$vx" disk "$stickdisk" 64M 'taisce:*'
+  # The stick is plugged in at the start; the other waits to be, and is
+  # write protected (the drive's, as a card's switch would be).
+  cp "$stickdisk" "$work/stick.ro.img"
+  # As nodes (-blockdev), which outlive the device that pulling out
+  # deletes, so the guest can plug the stick in again.
+  qemu+=(-blockdev "driver=raw,node-name=stick,file.driver=file,file.filename=$stickdisk"
+         -blockdev "driver=raw,node-name=stickro,read-only=on,file.driver=file,file.read-only=on,file.filename=$work/stick.ro.img"
+         -device usb-storage,bus=usb.0,drive=stick,id=stick)
 fi
 
 if [[ -n $expect ]]; then
@@ -280,7 +303,13 @@ if [[ -n $expect ]]; then
     fi
     # The guest plugs a device in.
     if [[ $line =~ qemu:\ device_add\ ([^[:space:]]+) ]]; then
-      "$vx" qemu-monitor "$socket" device_add "${BASH_REMATCH[1]}" > /dev/null || true
+      reply=$("$vx" qemu-monitor "$socket" device_add "${BASH_REMATCH[1]}" || true)
+      [[ -z $reply ]] || echo "qemu.sh: device_add: $reply" >&2
+    fi
+    # The guest pulls a device out.
+    if [[ $line =~ qemu:\ device_del\ ([^[:space:]]+) ]]; then
+      reply=$("$vx" qemu-monitor "$socket" device_del "${BASH_REMATCH[1]}" || true)
+      [[ -z $reply ]] || echo "qemu.sh: device_del: $reply" >&2
     fi
     # The guest asks for keys: each through the monitor's sendkey.
     if [[ $line =~ qemu:\ sendkey\ (.+)$ ]]; then
