@@ -55,6 +55,8 @@ The board's cpu and desktop images, `bootfs-board-cpu.img` and `bootfs-board-des
 `vx qemu-monitor` connects to QEMU's human monitor on the Unix <socket>, sends the rest of its arguments as one command line, waits for the `(qemu) ` prompt, and prints the reply.
 It waits at most 10 seconds for any one read, and 200 ms at the end for QEMU to finish writing any file the command made, as `screendump` does.
 
+The commands `keydown <key>` and `keyup <key>` are its own too: one key event, a press or a release, sent to the QMP socket `<socket>.qmp` that qemu.sh opens beside the monitor (`input-send-event`), so a key can be held until the guest has seen what it wanted. <key> is a QEMU qcode: `a`, `ret`, `shift`.
+
 The command `backtrace [start end link]` is its own.
 For every CPU it prints the program counter and the return addresses along the frame-pointer chain (rbp on amd64, x29 on arm64), at most 24 deep, read through the monitor with that CPU's page tables.
 With the kernel's randomised placement, give <start> and <end> of the kernel image and its <link> address (the numbers of the kernel's `kaslr:` console line, in hex): addresses inside the image are then printed as link addresses, which `llvm-symbolizer` can read against `build/<arch>/kernel/kernel.elf`.

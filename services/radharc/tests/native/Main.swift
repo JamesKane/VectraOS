@@ -96,19 +96,25 @@ final class SolidImage {
   }
 }
 
-/// What the window's ring gets while a key is held `hold` ms: the press, the repeats and whether the release came.
-func holdKey(_ name: String, _ hold: Int, _ ring: inout InputConsumer, _ doorbell: borrowing Handle)
+/// What the window's ring gets while a key is held until its first repeat has come (no time is guessed: the key is
+/// released when the repeat is seen): the press, the repeats and whether the release came.
+func holdKey(_ name: String, _ ring: inout InputConsumer, _ doorbell: borrowing Handle)
   -> (press: InputEvent?, repeats: [InputEvent], released: Bool)
 {
-  print("qemu: holdkey \(name) \(hold)")
+  print("qemu: keydown \(name)")
   var press: InputEvent? = nil
   var repeats: [InputEvent] = []
   var released = false
-  _ = waitFor(&ring, doorbell, seconds: 20) { e in
+  var letGo = false
+  _ = waitFor(&ring, doorbell, seconds: 60) { e in
     if e.kind == .keyDown && e.flags & InputEvent.isRepeat == 0 && press == nil {
       press = e
     } else if e.kind == .keyDown {
       repeats.append(e)
+      if !letGo {
+        letGo = true
+        print("qemu: keyup \(name)")
+      }
     } else if e.kind == .keyUp {
       released = true
       return true
@@ -142,9 +148,9 @@ func keyboardChecks(_ ns: Namespace, _ ring: inout InputConsumer, _ doorbell: bo
   check(!waitFor(&ring, doorbell, seconds: 2) { $0.kind == .keyDown } && keyboard().last == idle.last,
         "with no key held nothing repeats")
 
-  // Held 1.7 s at 500 ms and 30 a second: repeats while held, none before the delay. How
+  // Held at 500 ms and 30 a second, until its first repeat: repeats while held, none before the delay. How
   // many, and how far apart, are timings a loaded host changes; KeyRepeatTests judges them.
-  let held = holdKey("a", 1700, &ring, doorbell)
+  let held = holdKey("a", &ring, doorbell)
   check(held.released && held.press?.code == 0x04, "a held key goes down once and comes up")
   check(!held.repeats.isEmpty && held.repeats.allSatisfy { $0.code == 0x04 && $0.character == 0x61 }
           && held.repeats.allSatisfy { $0.flags & InputEvent.isRepeat != 0 && $0.ax == 0x61 }, "it repeats while held, flagged, with its character")
@@ -162,8 +168,8 @@ func keyboardChecks(_ ns: Namespace, _ ring: inout InputConsumer, _ doorbell: bo
   check(Settings.set(Settings.repeatDelay, .int(300), ns) && Settings.set(Settings.repeatRate, .int(10), ns),
         "the repeat's delay and rate set in Settings")
   check(until { keyboard().prefix(2) == [300, 10] }, "Radharc follows them")
-  let slow = holdKey("b", 1500, &ring, doorbell)
-  check(slow.released && !slow.repeats.isEmpty, "at 10 a second a 1.5 s hold repeats")
+  let slow = holdKey("b", &ring, doorbell)
+  check(slow.released && !slow.repeats.isEmpty, "at 10 a second a held key repeats")
   if let p = slow.press, let first = slow.repeats.first {
     check(first.time - p.time >= 300_000_000, "none comes before the 300 ms delay")
   } else {

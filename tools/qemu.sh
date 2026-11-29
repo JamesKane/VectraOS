@@ -25,8 +25,8 @@
 # KEYS` sends each of KEYS (QEMU's key names, separated by spaces) through
 # the monitor's sendkey, to the keyboard the guest's driver last activated
 # (V2 7d: launch-test's key through virtio-input); one holding `qemu:
-# holdkey KEY MS` holds KEY down for MS milliseconds (sendkey's hold time,
-# for key repeat); one holding `qemu:
+# keydown KEY` presses KEY and one holding `qemu: keyup KEY` releases it
+# (QMP's input-send-event, for key repeat); one holding `qemu:
 # mouse_move DX DY` or `qemu: mouse_button N` runs that command, for the
 # pointer (D83); one holding `qemu: device_add ARGS` adds that device, the
 # way a USB keyboard is plugged in.
@@ -284,9 +284,9 @@ if [[ -n $expect ]]; then
   # The monitor: backtraces and the guest's keys.
   socket=$work/monitor.sock
   # A Unix socket's path is under 108 bytes; a deep work dir's may not be.
-  (( ${#socket} < 100 )) || socket=$(mktemp -u "${TMPDIR:-/tmp}/qemu-monitor.XXXXXX")
-  rm -f "$socket"
-  monitor=(-monitor "unix:$socket,server=on,wait=off")
+  (( ${#socket} < 95 )) || socket=$(mktemp -u "${TMPDIR:-/tmp}/qemu-monitor.XXXXXX")
+  rm -f "$socket" "$socket.qmp"
+  monitor=(-monitor "unix:$socket,server=on,wait=off" -qmp "unix:$socket.qmp,server=on,wait=off")
   coproc vm { exec timeout "$limit" "${qemu[@]}" -display none -serial stdio "${second_serial[@]}" "${monitor[@]}" ${noreboot[@]+"${noreboot[@]}"} "$@" 2>&1; }
   pid=$vm_PID  # bash unsets vm_PID when the coproc ends
   # Its output, kept: bash unsets vm as well when it sees the coproc change
@@ -313,10 +313,11 @@ if [[ -n $expect ]]; then
       reply=$("$vx" qemu-monitor "$socket" device_del "${BASH_REMATCH[1]}" || true)
       [[ -z $reply ]] || echo "qemu.sh: device_del: $reply" >&2
     fi
-    # The guest holds a key down: `holdkey KEY MS` is the monitor's `sendkey KEY MS`,
-    # which presses it now and releases it MS milliseconds later (key repeat).
-    if [[ $line =~ qemu:\ holdkey\ ([^[:space:]]+)\ ([0-9]+) ]]; then
-      "$vx" qemu-monitor "$socket" sendkey "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" > /dev/null || true
+    # The guest presses a key and releases it when it has seen what it wanted (key repeat): `keydown KEY`
+    # and `keyup KEY`, each one QMP input event.
+    if [[ $line =~ qemu:\ (keydown|keyup)\ ([^[:space:]]+) ]]; then
+      key=${BASH_REMATCH[2]%$'\r'}
+      "$vx" qemu-monitor "$socket" "${BASH_REMATCH[1]}" "$key" > /dev/null || true
     fi
     # The guest asks for keys: each through the monitor's sendkey.
     if [[ $line =~ qemu:\ sendkey\ (.+)$ ]]; then
