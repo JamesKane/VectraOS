@@ -58,6 +58,9 @@ protocol USBHost: AnyObject {
   var supportsBulk: Bool { get }
   /// Ends the wait in `events` (or the next one), from any thread.
   func wake()
+  /// Lines for the status: what the controller says of itself and its
+  /// endpoints, read on the bus's thread.
+  var diagnostics: [String] { get }
   /// A transfer on a bulk OUT pipe of all of `bytes`, waited for
   /// (`timeout` ns). A halted endpoint is reset on the controller's side
   /// before this returns.
@@ -75,6 +78,7 @@ protocol USBHost: AnyObject {
 extension USBHost {
   var supportsBulk: Bool { false }
   func wake() {}
+  var diagnostics: [String] { [] }
   func bulkOut(_ s: Slot, pipe: Int, _ bytes: [UInt8], timeout: Int64) -> BulkResult { .failed }
   func bulkIn(_ s: Slot, pipe: Int, count: Int, timeout: Int64) -> (BulkResult, [UInt8]) { (.failed, []) }
 }
@@ -150,6 +154,11 @@ final class BusCounts: @unchecked Sendable {
   /// read: a line each.
   var failed: [String] = []
   var interrupts = 0
+  /// The host's own lines (`USBHost.diagnostics`), as of the bus's last turn.
+  var diagnostics: [String] = []
+  /// What the bus's thread is waiting on a service for, if it is: a write
+  /// that doesn't return stops every device on the bus.
+  var writing: String?
   /// Whether the devices there at the start have been looked at.
   var ready = false
 }
@@ -197,7 +206,11 @@ final class Bus<Host: USBHost> {
       let busy = sticks.contains { $0.unit.hasWork }
       for e in host.events(until: busy ? Clock.monotonic() : infiniteDeadline) { handle(e) }
       for s in sticks { s.unit.serveOne() }
-      counts.lock.withLock { counts.interrupts = host.interrupts }
+      let lines = host.diagnostics
+      counts.lock.withLock {
+        counts.interrupts = host.interrupts
+        counts.diagnostics = lines
+      }
     }
   }
 
@@ -382,14 +395,18 @@ final class Bus<Host: USBHost> {
       let records = k.take(report)
       pipe.role = .keyboard(k)
       if !records.isEmpty {
+        counts.lock.withLock { counts.writing = "a key record to kbdfs" }
         let wrote = hasKbin && (try? kbin.write(offset: 0, records)) != nil
+        counts.lock.withLock { counts.writing = nil }
         counts.lock.withLock { if wrote { counts.keys += records.count / 2 } else { counts.keysRefused += records.count / 2 } }
       }
     case .mouse(var m):
       let records = m.take(report)
       pipe.role = .mouse(m)
       if !records.isEmpty {
+        counts.lock.withLock { counts.writing = "a pointer record to mouse" }
         let wrote = hasMousein && (try? mousein.write(offset: 0, records)) != nil
+        counts.lock.withLock { counts.writing = nil }
         counts.lock.withLock { if wrote { counts.reports += 1 } else { counts.reportsRefused += 1 } }
       }
     case .hub:

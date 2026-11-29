@@ -122,3 +122,26 @@ let corsairMouse: [UInt8] = [
   // A keyboard's descriptor has no pointer.
   #expect(MouseLayout.parse([0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0xC0]) == nil)
 }
+
+// The Corsair 1b1c:1b3c (Harpoon RGB)'s mouse interface, read in FreeBSD
+// (`usbconfig do_request 0x81 0x06 0x2200 0`): five buttons and three bits of
+// padding, a signed byte each for X, Y and the wheel, and three constant bytes.
+let corsairHarpoon: [UInt8] = [
+  0x05, 0x01, 0x09, 0x02, 0xA1, 0x01, 0x09, 0x01, 0xA1, 0x00, 0x05, 0x09, 0x19, 0x01, 0x29, 0x05, 0x15, 0x00,
+  0x25, 0x01, 0x95, 0x05, 0x75, 0x01, 0x81, 0x02, 0x95, 0x01, 0x75, 0x03, 0x81, 0x01, 0x05, 0x01, 0x09, 0x30,
+  0x09, 0x31, 0x09, 0x38, 0x15, 0x81, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x03, 0x81, 0x06, 0x95, 0x03, 0x75, 0x08,
+  0x81, 0x01, 0xC0, 0xC0,
+]
+
+@Test func aSevenByteMouseWithConstantTailReportsItsMoves() {
+  let layout = MouseLayout.parse(corsairHarpoon)
+  #expect(layout == MouseLayout(reportID: nil, buttons: [0, 1, 2],
+                                x: .init(offset: 8, size: 8, signed: true), y: .init(offset: 16, size: 8, signed: true),
+                                wheel: .init(offset: 24, size: 8, signed: true)))
+  var m = HIDMouse(layout: layout ?? .boot)
+  func text(_ b: [UInt8]) -> String { String(decoding: b, as: UTF8.self) }
+  #expect(text(m.take([0, 3, 0xFD, 0, 0, 0, 0])) == "m3 -3 0\n")
+  #expect(text(m.take([1, 0, 0, 0, 0, 0, 0])) == "m0 0 1\n")
+  // A report as short as the interrupt endpoint's packets (8 bytes) allow.
+  #expect(text(m.take([0, 1, 1, 0, 0, 0, 0, 0])) == "m1 1 0\n")
+}

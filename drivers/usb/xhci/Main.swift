@@ -100,6 +100,8 @@ import Sys
             + (slot.map { $0.status } ?? "")
             + "transfer errors \(counts.transferErrors), attach failures \(counts.attachFailures)\n"
             + "interrupts \(counts.interrupts)\n"
+            + counts.diagnostics.map { $0 + "\n" }.joined()
+            + (counts.writing.map { "bus thread is writing \($0)\n" } ?? "")
         }
       })
       guard let export = start.export() else { Process.exit(code: 2) }

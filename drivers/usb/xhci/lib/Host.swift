@@ -46,8 +46,12 @@ final class XHCIPipe {
   let buffer: Page
   let length: Int
   var inFlight: UInt64 = 0
+  /// Whether it is an interrupt endpoint (a bulk one is waited for by its
+  /// own transfers).
+  let interrupt: Bool
 
-  init(index: Int, ring: ProducerRing, buffer: Page, length: Int) {
+  init(index: Int, ring: ProducerRing, buffer: Page, length: Int, interrupt: Bool) {
+    self.interrupt = interrupt
     self.index = index
     self.ring = ring
     self.buffer = buffer
@@ -69,6 +73,21 @@ final class XHCIHost: USBHost {
   var supportsBulk: Bool { true }
   func wake() { hc.interrupt.wake() }
 
+  /// The controller's registers, and the state the controller keeps for
+  /// each interrupt endpoint (§6.2.3: 0 disabled, 1 running, 2 halted,
+  /// 3 stopped, 4 error).
+  var diagnostics: [String] {
+    var lines = [hc.statusLine]
+    for s in slots {
+      for p in s.pipes where p.interrupt {
+        let state = Int(s.output.load32(cs * p.index) & 7)
+        let names = ["disabled", "running", "halted", "stopped", "error"]
+        lines.append("slot \(s.slot) endpoint \(p.index): \(state < names.count ? names[state] : "state \(state)")")
+      }
+    }
+    return lines
+  }
+
   /// `root port 2: USB 3, connected, link 0`: its protocol, connection
   /// and link state (PORTSC's PLS: 0 U0, 3 U3, 4 disabled, 5 Rx.Detect,
   /// 7 polling, 9 compliance).
@@ -87,7 +106,11 @@ final class XHCIHost: USBHost {
   func events(until deadline: Int64) -> [HostEvent] {
     var trbs = hc.pending
     hc.pending = []
-    if trbs.isEmpty { trbs = hc.waitForEvents(until: deadline) }
+    // A device that sends when it has something (a keyboard, a mouse, a
+    // hub) is waited for with a poll behind the interrupt, which an
+    // interrupt that never comes would leave deaf.
+    let poll: Int64 = slots.contains { $0.pipes.contains { $0.interrupt } } ? 100_000_000 : 0
+    if trbs.isEmpty { trbs = hc.waitForEvents(until: deadline, poll: poll) }
     var out: [HostEvent] = []
     for e in trbs {
       switch e.type {
@@ -197,7 +220,8 @@ final class XHCIHost: USBHost {
     var added: [(Endpoint, XHCIPipe)] = []
     for e in endpoints {
       added.append((e, XHCIPipe(index: e.contextIndex, ring: ProducerRing(try hc.pages.take()),
-                                buffer: try hc.pages.take(), length: min(e.maxPacket, 4096))))
+                                buffer: try hc.pages.take(), length: min(e.maxPacket, 4096),
+                                interrupt: e.type == 3)))
     }
     s.pipes += added.map { $0.1 }
     s.input.zero()

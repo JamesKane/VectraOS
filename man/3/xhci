@@ -51,6 +51,8 @@ A stick that can't be reset is let be: its requests fail until its port says it 
 A check condition is read with REQUEST SENSE: a unit attention or a not-ready unit is waited for and tried again, a recovered error is a success, write protect makes the disk read only, and anything else is an i/o error.
 
 The root ports' changes come as the controller's events; each is handled in turn, by one thread, and a device's setup waits for its control transfers (2 s each) between them.
+The thread reads the event ring before it waits for the interrupt, and again once it has told the controller it is done with it, so an event posted in between is not left until the next one.
+While a hub, keyboard or mouse is on the controller the wait also ends every 100 ms and the ring is read then: an interrupt that doesn't come leaves them working, if slowly, and the status counts it (`events found by polling`).
 
 # FILES
 
@@ -63,6 +65,7 @@ The driver's tree is served in devmgr(8)'s, at `drivers/xhci-<address>` (`xhci-a
   A line for each device, `port <path>: <vendor>:<product> <speed> speed, slot <n>: <what>`, the path its root port and then each hub port below, what it is `hub, <n> ports`, `keyboard`, `mouse` or `mouse (its report descriptor's)` (or several, comma separated), `mass storage, <vendor> <product>, <n> sectors of <size> (<n> MiB)` and `, read only`, `mass storage: failed (<why>)` (INQUIRY or the capacity wasn't had), `mass storage, <name>: no free sd(3) disk`, `no driver (class …)` or `failed: status <n>`.
   Then up to eight lines for devices that failed before they were addressed and read, the latest last: `port <path>: <speed> speed: failed at <step>: status <n>`, the step `address device`, `device descriptor` or `configuration descriptor`, and `, completion <n>` the controller's completion code where a command failed (4 is a transaction error); or `port <n>: failed at its reset: not enabled`.
   Then the counts: `keys to kbdfs <n>, refused <n>`, `pointer reports to mouse <n>, refused <n>`, `sticks seen <n>, without a disk <n>`, the disk's line `disk: <name>, <n> sectors of <size>` (`, read only`) or `disk: no stick`, and its counters `disk: reads <n>, writes <n>, flushes <n>, failures <n>, resets <n>, halts cleared <n>, phase errors <n>, invalid statuses <n>` (`, gone` once it can't be reset), `transfer errors <n>, attach failures <n>` and `interrupts <n>`.
+  Then the controller's own account: `controller status 0x<n>, interrupter 0x<n>, events found by polling <n>` (its USBSTS and IMAN registers in hex, and how many events a poll found that no interrupt had announced), `slot <n> endpoint <n>: running` for each interrupt endpoint (`disabled`, `halted`, `stopped` or `error` as the controller reports it), and `bus thread is writing a key record to kbdfs` or `a pointer record to mouse` while the thread waits for one of them, which holds up every device on the bus until it returns.
   If setup failed, `FAILED: status <n>`.
 
 # SEE ALSO
@@ -72,6 +75,8 @@ kbdfs(4), mouse(4), sd(3), devmgr(8), driver(6), virtio-input(3), nvme(3), k1-us
 # BUGS
 
 Only hubs, HID's boot keyboards and mice, and mass storage sticks are driven: no audio or network devices, nor a keyboard or mouse without the boot protocol, nor isochronous endpoints, and bulk ones only for a stick.
+On the Orange Pi 6 Plus a Corsair Harpoon RGB mouse (1b1c:1b3c) plugged into a port that had a stick attached, but sent no report: its endpoint was armed and the interrupt count stood still.
+The cause isn't known; the status's controller and endpoint lines, and the poll, are there to tell a lost interrupt from a mouse that sends nothing.
 A stick is driven over the Bulk-Only Transport, not USB Attached SCSI, and only its first logical unit; a card reader with no card in it gets no disk.
 A controller has one disk: a second stick on it (behind a hub) is left alone, and its status line says so.
 A stick pulled out while a transfer is under way fails the request when the transfer times out (5 s, 20 s for a flush) or the controller reports the device gone.
