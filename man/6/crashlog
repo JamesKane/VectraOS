@@ -47,8 +47,11 @@ When a panic comes it writes the record, stops the other CPUs (arm64: turns them
 The panic resets the machine as before if it can't: the kernel isn't armed, a second panic comes while it jumps, a CPU doesn't stop, the panic is on amd64's other-than-boot CPU, or the record from the last panic is still waiting in the region, which is so until crashd(8) has published it: a panic that repeats before then resets, so a loop of panics can't become a loop of warm boots that never reaches crashd.
 After crashd clears the record the kernel builds the next one again.
 
-The devices aren't stopped: nothing in a panic can ask devmgr(8) to.
-On the Orange Pi 6 Plus the new kernel does not survive that: with devices running, the hardware resets within milliseconds of the jump (BUGS).
+The devices aren't stopped by devmgr(8): nothing in a panic can ask it to.
+devmgr hands the kernel the writes that stop them ahead of time (system_powerctl(2) `QUIESCE_SET`): for each PCI function it finds, the write that turns off its bus mastering.
+Before the jump, with the other CPUs stopped, the panic replays them in the order they were registered and says so on the console (`panic quiesce: <n> sets, <w> writes, <p> polls, <t> timed out`).
+A replay that faults is a second panic, and resets.
+The Orange Pi 6 Plus needs it: with devices running, the hardware resets within milliseconds of the jump, and with their bus mastering off it doesn't.
 
 # SEE ALSO
 
@@ -61,8 +64,7 @@ The Orange Pi 6 Plus's reset isn't one: its firmware runs again and RAM reads ze
 QEMU's reset (`system_reset`) and a warm boot keep RAM.
 A reset that clears memory, a power cut, and a firmware that uses the region's pages before the loader runs again lose the record, and nothing says so but the record's absence.
 A machine whose memory map changes between boots (memory added or removed, or firmware that allocates differently) may find the region elsewhere, and miss a record that is there.
-The warm boot after a panic leaves the devices running.
-On the Orange Pi 6 Plus the hardware resets within milliseconds of the jump, before the new kernel has printed its memory line, unless devmgr(8) had quiesced the devices first (`reboot` and `warmboot` do; a panic can't ask).
-Setting the IOMMUs to abort what arrives while they are off made it no better.
-So on that board `croi.panic=warmboot` ends in a reset, as the default does, and the record is lost; it works in QEMU.
+The warm boot after a panic stops only what devmgr registered: bus mastering of PCI functions.
+A device that runs on its own memory accesses after that, or one that devmgr gave no function for (a platform device), is left running; the Orange Pi 6 Plus's GPU, running, did not stop the warm boot.
+The replay's writes reach a function through its configuration space: a function behind a link that is down, or a controller that has been powered off, is read as the hardware answers.
 A panic before the kernel has set up its page tables, or inside the writing of the record, leaves none; the console report is the only one.
