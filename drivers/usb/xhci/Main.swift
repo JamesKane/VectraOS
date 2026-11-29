@@ -28,6 +28,7 @@ import Sys
     var resources = DeviceResources(take: { start.take($0)?.release() })
     let noncoherent = start.args.contains { $0.utf8.elementsEqual("--noncoherent".utf8) }
     let counts = BusCounts()
+    let pollSetting = PollSetting()
     var lines: [String] = []
     let dispatcher: IPCDispatcher
     do throws(Status) {
@@ -82,6 +83,7 @@ import Sys
       _ = tree.mount("sd", try unit.channel())
       let slot = StickSlot(unit)
       sticks = slot
+      hc.poll = pollSetting
       let bus = Bus(XHCIHost(hc), counts: counts, kbin: kbin, mousein: mousein, sink: slot)
       _ = try Thread.spawn { bus.run() }.release()
     } catch {
@@ -91,6 +93,13 @@ import Sys
     print("xhci: " + lines.joined(separator: "; "))
 
     do throws(Status) {
+      tree.text("ctl", read: { "poll \(pollSetting.ms)\n" }, write: { (text: String) throws(NodeError) in
+        for line in text.utf8.split(separator: 0x0A).map({ String(decoding: $0, as: UTF8.self) }) {
+          let words = line.utf8.split(separator: 0x20).map { String(decoding: $0, as: UTF8.self) }
+          guard words.count == 2, words[0].utf8.elementsEqual("poll".utf8), let ms = Int(words[1]), ms >= 0, ms <= 10_000 else { throw .invalid }
+          pollSetting.lock.withLock { pollSetting.ms = ms }
+        }
+      })
       let slot = sticks
       tree.text("status", read: {
         counts.lock.withLock {

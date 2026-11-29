@@ -52,7 +52,7 @@ A check condition is read with REQUEST SENSE: a unit attention or a not-ready un
 
 The root ports' changes come as the controller's events; each is handled in turn, by one thread, and a device's setup waits for its control transfers (2 s each) between them.
 The thread reads the event ring before it waits for the interrupt, and again once it has told the controller it is done with it, so an event posted in between is not left until the next one.
-While a hub, keyboard or mouse is on the controller the wait also ends every 100 ms and the ring is read then: an interrupt that doesn't come leaves them working, if slowly, and the status counts it (`events found by polling`).
+The wait never ends without an interrupt, so an idle controller wakes for nothing; `poll <ms>` written to `ctl` makes it end every <ms> milliseconds too while a hub, keyboard or mouse is on the controller, and the ring is read then (for finding out whether an interrupt is being lost: the status counts what the poll found, `events found by polling`).
 
 # FILES
 
@@ -68,6 +68,9 @@ The driver's tree is served in devmgr(8)'s, at `drivers/xhci-<address>` (`xhci-a
   Then the controller's own account: `controller status 0x<n>, interrupter 0x<n>, events found by polling <n>` (its USBSTS and IMAN registers in hex, and how many events a poll found that no interrupt had announced), `slot <n> endpoint <n>: running` for each interrupt endpoint (`disabled`, `halted`, `stopped` or `error` as the controller reports it), and `bus thread is writing a key record to kbdfs` or `a pointer record to mouse` while the thread waits for one of them, which holds up every device on the bus until it returns.
   If setup failed, `FAILED: status <n>`.
 
+: `ctl`
+  Write `poll <ms>` (0 to 10000) to set how often the bus thread polls the event ring behind the interrupt; 0, the start, is never. It takes effect at the thread's next wait. A read gives the setting as `poll <ms>`.
+
 # SEE ALSO
 
 kbdfs(4), mouse(4), sd(3), devmgr(8), driver(6), virtio-input(3), nvme(3), k1-usb2-phy(3), k1-pcie-phy(3), regulator-fixed(3), intro(3)
@@ -76,7 +79,7 @@ kbdfs(4), mouse(4), sd(3), devmgr(8), driver(6), virtio-input(3), nvme(3), k1-us
 
 Only hubs, HID's boot keyboards and mice, and mass storage sticks are driven: no audio or network devices, nor a keyboard or mouse without the boot protocol, nor isochronous endpoints, and bulk ones only for a stick.
 On the Orange Pi 6 Plus a Corsair Harpoon RGB mouse (1b1c:1b3c) plugged into a port that had a stick attached, but sent no report: its endpoint was armed and the interrupt count stood still.
-The cause isn't known; the status's controller and endpoint lines, and the poll, are there to tell a lost interrupt from a mouse that sends nothing.
+The cause isn't known; the status's controller and endpoint lines, and the poll in ctl, are there to tell a lost interrupt from a mouse that sends nothing.
 A stick is driven over the Bulk-Only Transport, not USB Attached SCSI, and only its first logical unit; a card reader with no card in it gets no disk.
 A controller has one disk: a second stick on it (behind a hub) is left alone, and its status line says so.
 A stick pulled out while a transfer is under way fails the request when the transfer times out (5 s, 20 s for a flush) or the controller reports the device gone.

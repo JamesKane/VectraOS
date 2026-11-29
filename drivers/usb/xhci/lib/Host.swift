@@ -106,10 +106,8 @@ final class XHCIHost: USBHost {
   func events(until deadline: Int64) -> [HostEvent] {
     var trbs = hc.pending
     hc.pending = []
-    // A device that sends when it has something (a keyboard, a mouse, a
-    // hub) is waited for with a poll behind the interrupt, which an
-    // interrupt that never comes would leave deaf.
-    let poll: Int64 = slots.contains { $0.pipes.contains { $0.interrupt } } ? 100_000_000 : 0
+    // Off unless `ctl` says `poll <ms>`: an idle bus wakes for nothing.
+    let poll: Int64 = slots.contains { $0.pipes.contains { $0.interrupt } } ? hc.poll.nanoseconds : 0
     if trbs.isEmpty { trbs = hc.waitForEvents(until: deadline, poll: poll) }
     var out: [HostEvent] = []
     for e in trbs {

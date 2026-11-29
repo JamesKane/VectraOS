@@ -115,8 +115,17 @@ struct EventRing {
   var ready: Bool { page.load32(dequeue * 16 + 12) & 1 == cycle }
 }
 
+/// How often the bus polls the event ring behind the interrupt, in ms; 0 (the
+/// start) is never. Set by a write to `ctl`, read by the bus's thread.
+final class PollSetting: @unchecked Sendable {
+  let lock = Lock()
+  var ms = 0
+  var nanoseconds: Int64 { lock.withLock { Int64(ms) * 1_000_000 } }
+}
+
 /// The controller.
 final class Controller {
+  var poll = PollSetting()
   let regs: Registers
   let pages: Pages
   let interrupt: InterruptPort
