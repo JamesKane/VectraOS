@@ -15,7 +15,10 @@ let fixtureDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().app
 /// The Mac-made image, unpacked.
 func macImage() throws -> String {
   let packed = try Data(contentsOf: URL(fileURLWithPath: fixtureDir + "/mac.sparse"))
-  let path = scratch("mac.img")
+  // A file of its own each call: tests run in parallel in one process, and
+  // five unpacked the image to one name, so one read it while another was
+  // writing it (an empty root on a loaded host).
+  let path = scratch("mac-\(UUID().uuidString).img")
   try SparseImage.unpack(Array(packed), to: path)
   return path
 }
