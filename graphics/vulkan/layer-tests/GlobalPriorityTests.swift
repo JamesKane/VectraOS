@@ -18,7 +18,8 @@ private func call<T>(_ name: String, _ type: T.Type) -> T {
   return unsafeBitCast(p!, to: T.self)
 }
 
-@Suite(.serialized) struct VulkanGlobalPriorityTests {
+// In VulkanLayerTests' serialized suite: each test sets the process-wide CoreDriver.device, so a suite of its own would race the others.
+extension VulkanLayerTests {
   /// An instance over a Mali device on a fake transport that grants `granted` (bit p: priority p).
   private func open(granted: UInt32) throws -> (physical: VkPhysicalDevice?, mali: MaliDevice) {
     let transport = FakeTransport()
