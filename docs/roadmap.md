@@ -635,7 +635,10 @@ directly; that is the owner's call (`docs/apps.md` §9).
 - **The browser:** its own engine, from the WHATWG specifications,
   with a stated CSS profile and no JavaScript: links and forms are its
   only interactivity. It also reads Gemini, Gopher and CommonMark.
-  `webfs` serves HTTP/1.1 over V10's TLS 1.3.
+  `webfs` serves HTTP/1.1 over V6g's TLS 1.3 (D190). With it come two
+  of TLS's choices (the owner, 2026-11-28): which roots an image trusts
+  (it ships none until then), and P-384, which Let's Encrypt's ECDSA
+  chains need.
 - **The editor:** Acme's architecture, sam's structural regular
   expressions, LSP to language servers on the developer's host over
   cpu (none on the device, D4), and Git written first-party.
