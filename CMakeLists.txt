@@ -522,7 +522,7 @@ croi_esp(display-test "userboot.next=bin/launcher${_shutdown} croi.debug_syscall
   BOOTFS bootfs-display-test ALL)
 set(_display_dump ${CMAKE_BINARY_DIR}/qemu-display/display.ppm)
 add_test(NAME boot-display
-  COMMAND ${CROI_QEMU} --test "userboot: bin/launcher exited with 0" --screendump ${_display_dump}
+  COMMAND ${CROI_QEMU} --test "display-test: its window held for the screendump" --screendump ${_display_dump}
           --screendump-device gpu0
           ${CROI_ARCH} ${CMAKE_BINARY_DIR}/esp-display-test ${CMAKE_BINARY_DIR}/qemu-display ${CROI_EDK2_DIR}
           -device virtio-gpu-pci,id=gpu0,iommu_platform=on,disable-legacy=on,max_outputs=2,edid=on,xres=1024,yres=768)
