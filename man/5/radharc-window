@@ -6,7 +6,7 @@ src services/radharc/lib/Protocol.swift
 # SYNOPSIS
 
 ```text
-protocol todhchai.radharc.Window version 12
+protocol todhchai.radharc.Window version 13
 call setTitle(title: String)
 call addImage(
     id: UInt32,
@@ -58,11 +58,13 @@ call takeChosen() throws(WindowError) -> Handle
 call showClock(area: Area, hours24: Bool) throws(WindowError)
 call drawnIn(generation: UInt64)
 call setPresentMode(mode: PresentMode)
+call setLimits(flags: UInt32, minWidth: UInt32, minHeight: UInt32)
+  throws(WindowError)
 ```
 
 # DESCRIPTION
 
-Protocol `todhchai.radharc.Window`, version 12, of library `RadharcIPC`, its messages in the one wire format (wire(6)).
+Protocol `todhchai.radharc.Window`, version 13, of library `RadharcIPC`, its messages in the one wire format (wire(6)).
 
 | Method | Kind | Since | Ordinal |
 | `setTitle` | call | 1 | `0x12b80717e2059442` |
@@ -98,6 +100,7 @@ Protocol `todhchai.radharc.Window`, version 12, of library `RadharcIPC`, its mes
 | `showClock` | call | 8 | `0x3557e3c8e044b78d` |
 | `drawnIn` | call | 10 | `0x6955f9aefa470b2f` |
 | `setPresentMode` | call | 12 | `0x518b8608b9cf2430` |
+| `setLimits` | call | 13 | `0x1cd7228e064ba2bc` |
 
 : `addImage`
   Image `id`: `width` by `height` 32-bit 0x00RRGGBB pixels in `vmo`,
@@ -210,6 +213,13 @@ Protocol `todhchai.radharc.Window`, version 12, of library `RadharcIPC`, its mes
   drawn one are replaced, never shown and with no `frame`, and their
   images' release counters raised at once; a vblank shows the newest
   drawn present. Up to 3 may be queued, the latency aside.
+: `setLimits`
+  What the window allows, from now on: `flags` (1: not resizable, no
+  edge or corner of its border resizes it; 2: not zoomable, its tab has
+  no zoom box) and the least `minWidth` by `minHeight` its content may be
+  resized or zoomed to (0: the system's own least, 64 by 32); a window
+  smaller than its least is made as large. `invalid` for a least no
+  screen holds. A window that never calls it is resizable and zoomable.
 
 @node layouts Message layouts
 
@@ -516,6 +526,17 @@ Request body, 8 bytes inline:
 
 | Offset | Size | Field | Type |
 | 0 | 1 | `mode` | PresentMode (UInt8) |
+
+Reply body: empty.
+
+## setLimits
+
+Request body, 16 bytes inline:
+
+| Offset | Size | Field | Type |
+| 0 | 4 | `flags` | UInt32 |
+| 4 | 4 | `minWidth` | UInt32 |
+| 8 | 4 | `minHeight` | UInt32 |
 
 Reply body: empty.
 

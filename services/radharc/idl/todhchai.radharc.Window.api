@@ -1,5 +1,5 @@
 # API baseline for todhchai.radharc.Window, written by idlc. Commit it; idlc checks changes against it.
-protocol todhchai.radharc.Window version 12
+protocol todhchai.radharc.Window version 13
 struct Area (Int32,Int32,Int32,Int32)
 enum ChooseMode UInt8 (0,1)
 struct Configure (UInt64,UInt32,UInt32,Bool)
@@ -35,6 +35,7 @@ method removeImage call since 1 params (UInt32) result - throws -
 method setApp call since 1 params (String) result - throws -
 method setFullscreen call since 1 params (Bool) result - throws WindowError
 method setLatency call since 1 params (UInt32) result - throws WindowError
+method setLimits call since 13 params (UInt32,UInt32,UInt32) result - throws WindowError
 method setPanel call since 1 params (Bool) result - throws WindowError
 method setPopupArea call since 1 params (Int32,Int32,UInt32,UInt32) result - throws WindowError
 method setPresentMode call since 12 params (PresentMode) result - throws -

@@ -74,7 +74,7 @@
 import IPC
 import Node
 
-@IPCLibrary(id: "todhchai.radharc", version: 12)
+@IPCLibrary(id: "todhchai.radharc", version: 13)
 public enum RadharcIPC {
   public enum WindowError: Int32, IPCErrorCode, Sendable {
     case invalid = 1
@@ -475,6 +475,13 @@ public enum RadharcIPC {
     /// images' release counters raised at once; a vblank shows the newest
     /// drawn present. Up to 3 may be queued, the latency aside.
     @since(12) func setPresentMode(_ mode: PresentMode)
+    /// What the window allows, from now on: `flags` (1: not resizable, no
+    /// edge or corner of its border resizes it; 2: not zoomable, its tab has
+    /// no zoom box) and the least `minWidth` by `minHeight` its content may be
+    /// resized or zoomed to (0: the system's own least, 64 by 32); a window
+    /// smaller than its least is made as large. `invalid` for a least no
+    /// screen holds. A window that never calls it is resizable and zoomable.
+    @since(13) func setLimits(flags: UInt32, minWidth: UInt32, minHeight: UInt32) throws(WindowError)
   }
 
   /// Tracker's registration of the file chooser with Radharc

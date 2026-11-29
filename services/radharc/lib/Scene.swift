@@ -122,6 +122,31 @@ public struct Layer: Equatable, Sendable {
   }
 }
 
+/// Which edges of a window a resize moves.
+public struct Edges: Equatable, Sendable {
+  var bits: UInt8 = 0
+  public static let left = Edges(bits: 1), right = Edges(bits: 2), top = Edges(bits: 4), bottom = Edges(bits: 8)
+  init(bits: UInt8 = 0) { self.bits = bits }
+  public func contains(_ e: Edges) -> Bool { bits & e.bits != 0 }
+  mutating func insert(_ e: Edges) { bits |= e.bits }
+  public var horizontal: Bool { bits & 3 != 0 }
+  public var vertical: Bool { bits & 12 != 0 }
+}
+
+/// What a window says it allows (`setLimits`, since 13): flags, and the
+/// smallest content it may be resized to.
+public struct WindowLimits: Equatable, Sendable {
+  public static let notResizable: UInt32 = 1, notZoomable: UInt32 = 2
+  public var flags: UInt32
+  public var minWidth: Int
+  public var minHeight: Int
+  public init(flags: UInt32 = 0, minWidth: Int = 0, minHeight: Int = 0) {
+    self.flags = flags
+    self.minWidth = minWidth
+    self.minHeight = minHeight
+  }
+}
+
 public final class SceneWindow {
   public let id: UInt32
   public var title: String
@@ -132,6 +157,9 @@ public final class SceneWindow {
   public var configSeq: UInt64 = 0
   /// The size it has been asked to draw (a pending configure if it differs).
   public var asked: (width: Int, height: Int)
+  /// Where a resize under way puts the content's top left: its own place until the press, then what dragging an edge on
+  /// the left or top gives it.
+  var askedAt = (x: 0, y: 0)
   public var layers: [Layer] = []
   public var images: [(id: UInt32, pixels: Pixels)] = []
   /// Its frame as the theme draws it (UICore's Chrome, Frames.swift): its
@@ -205,8 +233,8 @@ public final class SceneWindow {
 
   /// Content, border and the tab above (just the content, fullscreen).
   /// The frame's border and tab's height: the theme's, or the scene's.
-  var border: Int { chrome?.border ?? Scene.border }
-  var tabHeight: Int { chrome?.tabHeight ?? Scene.tabHeight }
+  public var border: Int { chrome?.border ?? Scene.border }
+  public var tabHeight: Int { chrome?.tabHeight ?? Scene.tabHeight }
   public var frame: Rect {
     if undecorated { return content }
     return Rect(x: content.x - border, y: content.y - tabHeight - border,
@@ -238,9 +266,41 @@ public final class SceneWindow {
     guard !undecorated, t.width >= 2 * Scene.box + 12 else { return Rect(x: 0, y: 0, width: 0, height: 0) }
     return Rect(x: t.maxX - 5 - Scene.box, y: t.y + (Scene.tabHeight - Scene.box) / 2, width: Scene.box, height: Scene.box)
   }
-  public var grip: Rect {
-    if undecorated { return Rect(x: 0, y: 0, width: 0, height: 0) }
-    return Rect(x: content.maxX - 12, y: content.maxY - 12, width: 12 + Scene.border, height: 12 + Scene.border)
+  /// What the client said it allows (`setLimits`).
+  public var limits = WindowLimits()
+  public var resizable: Bool { limits.flags & WindowLimits.notResizable == 0 }
+  public var zoomable: Bool { limits.flags & WindowLimits.notZoomable == 0 }
+  /// The smallest content it may be resized to: the scene's floor, or what it asked.
+  var minimum: (width: Int, height: Int) { (max(Scene.minWidth, limits.minWidth), max(Scene.minHeight, limits.minHeight)) }
+  /// The length of border at a corner that resizes: the theme's, or the scene's.
+  var gripLength: Int { chrome?.grip ?? Scene.gripLength }
+  /// The border lies outside the content: the frame without its tab.
+  var borderRect: Rect {
+    Rect(x: content.x - border, y: content.y - border, width: content.width + 2 * border, height: content.height + 2 * border)
+  }
+  /// The edges of the window a press at (x, y) resizes, if it is on its
+  /// border (never on its content, so its corner is the client's): an edge,
+  /// or two at a corner, where the border within a grip's length of the
+  /// corner moves both.
+  public func resizeEdges(_ x: Int, _ y: Int) -> Edges? {
+    guard !undecorated, resizable else { return nil }
+    let b = borderRect
+    guard b.contains(x, y), !content.contains(x, y) else { return nil }
+    var e = Edges()
+    if x < content.x { e.insert(.left) }
+    if x >= content.maxX { e.insert(.right) }
+    if y < content.y { e.insert(.top) }
+    if y >= content.maxY { e.insert(.bottom) }
+    let g = gripLength
+    if e.contains(.left) || e.contains(.right) {
+      if y < b.y + g { e.insert(.top) }
+      if y >= b.maxY - g { e.insert(.bottom) }
+    }
+    if e.contains(.top) || e.contains(.bottom) {
+      if x < b.x + g { e.insert(.left) }
+      if x >= b.maxX - g { e.insert(.right) }
+    }
+    return e
   }
 }
 
@@ -316,7 +376,12 @@ public enum SceneEffect: Equatable, Sendable {
 }
 
 public final class Scene {
-  public static let tabHeight = 20, border = 1, snap = 12
+  public static let tabHeight = 24, border = 5, snap = 12
+  /// The scene's own frame's length of border at a corner that resizes, and the
+  /// smallest a window may be made.
+  public static let gripLength = 22, minWidth = 64, minHeight = 32
+  /// The longest between the two clicks of a double click, in nanoseconds: Haiku's default, as UICore's.
+  public static let doubleClickTime: Int64 = 500_000_000
   /// The image id a window's frame is drawn from (clients' are nonzero).
   public static let chromeImage: UInt32 = 0
   /// The frames set on windows so far: each one's `source` (above any client image's).
@@ -343,11 +408,12 @@ public final class Scene {
   public internal(set) var spaces: [Workspace] = Array(repeating: Workspace(), count: 4)
   public internal(set) var current = 1
   /// A press: on what, where, and whether it became a drag.
+  var lastTabClick: (window: UInt32, time: Int64)?
   var press: (window: UInt32, part: Part, x: Int, y: Int, origin: Rect, dragged: Bool)?
   /// The region that needs composing again.
   public private(set) var damage = Rect(x: 0, y: 0, width: 0, height: 0)
 
-  enum Part { case tab, grip, content, close, zoom }
+  enum Part: Equatable { case tab, resize(Edges), content, close, zoom }
 
   public init(width: Int, height: Int) {
     self.width = width
@@ -368,19 +434,19 @@ public final class Scene {
     width = w
     height = h
     pointer = (min(pointer.x, w - 1), min(pointer.y, h - 1))
-    let top = Scene.tabHeight + Scene.border
     var effects: [SceneEffect] = []
     for win in windows where !win.isView && win.popupOf == nil && !win.tiled {
+      let top = win.tabHeight + win.border
       if win.desktop || win.fullscreen {
         win.content = Rect(x: 0, y: 0, width: w, height: h)
       } else if win.zoomed {
-        win.content = Rect(x: Scene.border, y: top, width: w - 2 * Scene.border, height: h - top - Scene.border)
+        win.content = zoomArea(for: win)
       } else {
         let decorated = !win.undecorated
         win.content.x = Scene.keep(win.content.x, win.content.width, old: oldWidth, new: w,
-                                   low: decorated ? Scene.border : 0, margin: decorated ? Scene.border : 0)
+                                   low: decorated ? win.border : 0, margin: decorated ? win.border : 0)
         win.content.y = Scene.keep(win.content.y, win.content.height, old: oldHeight, new: h,
-                                   low: decorated ? top : 0, margin: decorated ? Scene.border : 0)
+                                   low: decorated ? top : 0, margin: decorated ? win.border : 0)
         if win.placed { effects.append(.moved(window: win.id, x: win.content.x, y: win.content.y)) }
         continue
       }
@@ -513,7 +579,7 @@ public final class Scene {
   /// if there's no such window.
   public func zoom(_ id: UInt32) -> [SceneEffect]? {
     guard let w = window(id) else { return nil }
-    guard !w.undecorated, !w.isView else { return [] }
+    guard !w.undecorated, !w.isView, w.zoomable || w.zoomed else { return [] }
     // Tiled, its zoom box makes it first in the order (the master).
     if w.tiled {
       spaces[w.workspace - 1].order.removeAll { $0 == id }
@@ -527,14 +593,36 @@ public final class Scene {
       w.zoomedFrom = nil
     } else {
       w.zoomedFrom = w.content
-      let top = Scene.tabHeight + Scene.border
-      w.content = Rect(x: Scene.border, y: top, width: width - 2 * Scene.border, height: height - top - Scene.border)
+      w.content = zoomArea(for: w)
     }
     w.asked = (w.content.width, w.content.height)
     w.hidden = false
     raise(id)
     add(damage: w.painted)
     return [configure(w)] + focus(id)
+  }
+
+  /// Where window `w`'s content goes zoomed: the screen less what a panel
+  /// takes from it (Be's zoom leaves the Deskbar its corner), inside the
+  /// window's own frame, and no smaller than it said it may be. Each panel
+  /// on the screen leaves the larger of what lies left, right, above and
+  /// below it.
+  public func zoomArea(for w: SceneWindow) -> Rect {
+    var area = Rect(x: 0, y: 0, width: width, height: height)
+    for p in windows where p.panel && p.shows && !p.isView && p !== w {
+      let f = p.frame
+      guard !area.intersection(f).isEmpty else { continue }
+      let sides = [Rect(x: area.x, y: area.y, width: f.x - area.x, height: area.height),
+                   Rect(x: f.maxX, y: area.y, width: area.maxX - f.maxX, height: area.height),
+                   Rect(x: area.x, y: area.y, width: area.width, height: f.y - area.y),
+                   Rect(x: area.x, y: f.maxY, width: area.width, height: area.maxY - f.maxY)]
+      var best = sides[0]
+      for s in sides where max(0, s.width) * max(0, s.height) > max(0, best.width) * max(0, best.height) { best = s }
+      if best.width > 0 && best.height > 0 { area = best }
+    }
+    let b = w.border, t = w.tabHeight
+    let (minW, minH) = (max(1, w.limits.minWidth), max(1, w.limits.minHeight))
+    return Rect(x: area.x + b, y: area.y + t + b, width: max(minW, area.width - 2 * b), height: max(minH, area.height - t - 2 * b))
   }
 
   // MARK: Views
@@ -740,9 +828,9 @@ public final class Scene {
     guard let w = window(id) else { return nil }
     w.placed = true
     guard !w.desktop, !w.fullscreen else { return [] }
-    let grab = Scene.tabHeight + Scene.border
+    let grab = w.tabHeight + w.border
     let nx = min(max(x, grab - w.content.width), width - grab)
-    let ny = min(max(y, grab), height - Scene.border)
+    let ny = min(max(y, grab), height - w.border)
     if w.tiled {
       w.spatial?.x = nx
       w.spatial?.y = ny
@@ -782,6 +870,19 @@ public final class Scene {
     let top = windows.last { !$0.desktop && !$0.isView }
     let focusing = on && focused == id && top != nil ? focus(top!.id) : !on ? focus(id) : []
     return [configure(w)] + focusing + arranging
+  }
+
+  /// Window `id` says what it allows (`setLimits`): no resizing, no zooming,
+  /// a least size. A window smaller than its least is made as large. nil if
+  /// there's no such window.
+  public func setLimits(_ id: UInt32, flags: UInt32, minWidth: Int, minHeight: Int) -> [SceneEffect]? {
+    guard let w = window(id) else { return nil }
+    w.limits = WindowLimits(flags: flags, minWidth: max(0, minWidth), minHeight: max(0, minHeight))
+    add(damage: w.painted)
+    guard !w.undecorated, !w.isView else { return [] }
+    let size = (max(w.content.width, w.limits.minWidth), max(w.content.height, w.limits.minHeight))
+    guard size != (w.content.width, w.content.height) else { return [] }
+    return resize(id, width: size.0, height: size.1)
   }
 
   /// Gives window `id` a new size at once, and its client a configure for
@@ -855,10 +956,8 @@ public final class Scene {
       if w.closeBox.contains(x, y) { return (w, .close) }
       if w.zoomBox.contains(x, y) { return (w, .zoom) }
       if w.tab.contains(x, y) { return (w, .tab) }
-      if w.grip.contains(x, y) { return (w, .grip) }
-      let body = Rect(x: w.content.x - Scene.border, y: w.content.y - Scene.border,
-                      width: w.content.width + 2 * Scene.border, height: w.content.height + 2 * Scene.border)
-      if body.contains(x, y) { return (w, .content) }
+      if let e = w.resizeEdges(x, y) { return (w, .resize(e)) }
+      if w.borderRect.contains(x, y) { return (w, .content) }
     }
     return nil
   }
@@ -905,6 +1004,7 @@ public final class Scene {
     add(damage: cursorRect)
     if drag != nil { add(damage: badgeRect) }
     pointer = (nx, ny)
+    cursorKind = cursorKindNow()
     add(damage: cursorRect)
     // A drag: the badge follows, and the window under it hears.
     if drag != nil {
@@ -925,11 +1025,14 @@ public final class Scene {
       w.content.y = snapY(p.origin.y + dy, w)
       add(damage: w.painted)
       return []
-    case .grip:
-      let nw = max(64, p.origin.width + dx), nh = max(32, p.origin.height + dy)
-      guard (nw, nh) != w.asked else { return [] }
-      w.asked = (nw, nh)
-      return [configure(w)]
+    case .resize(let e):
+      guard w.resizable else { return [] }
+      let r = resized(p.origin, e, dx, dy, w)
+      guard (r.width, r.height) != w.asked || (r.x, r.y) != w.askedAt else { return [] }
+      let sized = (r.width, r.height) != w.asked
+      w.asked = (r.width, r.height)
+      w.askedAt = (r.x, r.y)
+      return sized ? [configure(w)] : []
     case .content, .close, .zoom:
       return []
     }
@@ -937,14 +1040,37 @@ public final class Scene {
 
   public func moveBy(_ dx: Int, _ dy: Int) -> [SceneEffect] { moveTo(pointer.x + dx, pointer.y + dy) }
 
+  /// `origin`, a content, with the edges `e` dragged (dx, dy): never smaller
+  /// than the window allows, nor with its tab above the screen.
+  func resized(_ origin: Rect, _ e: Edges, _ dx: Int, _ dy: Int, _ w: SceneWindow) -> Rect {
+    let (minW, minH) = w.minimum
+    var r = origin
+    if e.contains(.right) { r.width = max(minW, origin.width + dx) }
+    if e.contains(.left) {
+      r.width = max(minW, origin.width - dx)
+      r.x = origin.maxX - r.width
+    }
+    if e.contains(.bottom) { r.height = max(minH, origin.height + dy) }
+    if e.contains(.top) {
+      r.height = max(minH, origin.height - dy)
+      r.y = origin.maxY - r.height
+      let least = w.tabHeight + w.border
+      if r.y < least {
+        r.y = least
+        r.height = origin.maxY - least
+      }
+    }
+    return r
+  }
+
   func snapX(_ x: Int, _ w: SceneWindow) -> Int {
-    let left = Scene.border, right = width - w.content.width - Scene.border
+    let left = w.border, right = width - w.content.width - w.border
     if abs(x - left) <= Scene.snap { return left }
     if abs(x - right) <= Scene.snap { return right }
     return x
   }
   func snapY(_ y: Int, _ w: SceneWindow) -> Int {
-    let top = Scene.tabHeight + Scene.border, bottom = height - w.content.height - Scene.border
+    let top = w.tabHeight + w.border, bottom = height - w.content.height - w.border
     if abs(y - top) <= Scene.snap { return top }
     if abs(y - bottom) <= Scene.snap { return bottom }
     return y
@@ -952,7 +1078,7 @@ public final class Scene {
 
   /// A button: the left one selects, moves and resizes, and its release
   /// ends a drag.
-  public func button(down: Bool) -> [SceneEffect] {
+  public func button(down: Bool, at time: Int64 = 0) -> [SceneEffect] {
     if !down, let d = drag {
       drag = nil
       press = nil
@@ -968,26 +1094,38 @@ public final class Scene {
         return []
       }
       press = (w.id, part, pointer.x, pointer.y, w.content, false)
+      w.askedAt = (w.content.x, w.content.y)
+      updateCursor()
       return focus(w.popupOf ?? w.id)  // press selects (a popup's, its owner)
     }
     guard let p = press else { return [] }
     press = nil
+    defer { updateCursor() }
     // A box clicked: released over it, not dragged off.
     if p.part == .close || p.part == .zoom, let w = window(p.window) {
       guard !p.dragged, (p.part == .close ? w.closeBox : w.zoomBox).contains(pointer.x, pointer.y) else { return [] }
       return p.part == .close ? [.closeRequested(window: w.id)] : (zoom(w.id) ?? [])
+    }
+    // A second click on the tab, within the double-click time of the first, hides the window (Be's minimize).
+    if p.part == .tab, !p.dragged, time > 0, let w = window(p.window), w.shows {
+      if let l = lastTabClick, l.window == w.id, time - l.time <= Scene.doubleClickTime {
+        lastTabClick = nil
+        return hide(w.id) ?? []
+      }
+      lastTabClick = (w.id, time)
     }
     // Release raises, unless the press became a drag out of the window.
     if !p.dragged || p.part != .content { raise(p.window) }
     if p.dragged && p.part == .tab, let w = window(p.window), w.placed {
       return [.moved(window: w.id, x: w.content.x, y: w.content.y)]
     }
-    if p.part == .grip, let w = window(p.window) {
-      add(damage: Rect(x: w.content.x - Scene.border, y: w.content.y - Scene.tabHeight - Scene.border,
-                       width: max(w.content.width, w.asked.width) + 2 * Scene.border,
-                       height: max(w.content.height, w.asked.height) + Scene.tabHeight + 2 * Scene.border))
-      w.content.width = w.asked.width
-      w.content.height = w.asked.height
+    if case .resize = p.part, let w = window(p.window), p.dragged {
+      add(damage: w.painted)
+      w.content = Rect(x: w.askedAt.x, y: w.askedAt.y, width: w.asked.width, height: w.asked.height)
+      add(damage: w.painted)
+      if w.placed && (w.content.x != p.origin.x || w.content.y != p.origin.y) {
+        return [.moved(window: w.id, x: w.content.x, y: w.content.y)]
+      }
     }
     return []
   }
@@ -1171,17 +1309,95 @@ public final class Scene {
 
   // MARK: Composing
 
-  static let cursorWidth = 11, cursorHeight = 16
-  /// An arrow: 1 outline, 2 fill, 0 clear.
+  /// The cursors' sheet: each a `cursorWidth` by `cursorHeight` cell, one under the next, in the order
+  /// of `CursorKind`: the arrow, then a pointer's resize shapes, left-right, up-down, and the two diagonals.
+  static let cursorWidth = 16, cursorHeight = 16, cursorKinds = 5
+  /// Where each cursor's point is in its cell: the arrow's at its tip, a resize's at its middle.
+  static func cursorHotspot(_ kind: Int) -> (x: Int, y: Int) { kind == 0 ? (0, 0) : (7, 7) }
+  /// 1 outline, 2 fill, 0 clear.
   static let cursorShape: [UInt8] = {
-    var s = [UInt8](repeating: 0, count: cursorWidth * cursorHeight)
-    for y in 0..<cursorHeight {
+    let w = cursorWidth, h = cursorHeight
+    var sheet = [UInt8](repeating: 0, count: w * h * cursorKinds)
+    // The arrow.
+    for y in 0..<h {
       let span = y < 11 ? y + 1 : max(0, 11 - (y - 10) * 2)
-      for x in 0..<min(span, cursorWidth) { s[y * cursorWidth + x] = (x == 0 || x == span - 1 || y == 10) ? 1 : 2 }
+      for x in 0..<min(span, 11) { sheet[y * w + x] = (x == 0 || x == span - 1 || y == 10) ? 1 : 2 }
     }
-    return s
+    // The resize shapes: a double arrow's fill, then its outline where an empty pixel touches it.
+    func shape(_ kind: Int, _ filled: (Int, Int) -> Bool) {
+      var fill = [Bool](repeating: false, count: w * h)
+      for y in 0..<h { for x in 0..<w { fill[y * w + x] = filled(x, y) } }
+      for y in 0..<h {
+        for x in 0..<w {
+          if fill[y * w + x] {
+            sheet[kind * w * h + y * w + x] = 2
+            continue
+          }
+          var near = false
+          for dy in -1...1 { for dx in -1...1 where x + dx >= 0 && x + dx < w && y + dy >= 0 && y + dy < h {
+            if fill[(y + dy) * w + x + dx] { near = true }
+          } }
+          if near { sheet[kind * w * h + y * w + x] = 1 }
+        }
+      }
+    }
+    // Along the x axis, rows 7 and 8: a shaft and a head at each end, 4 columns long.
+    func across(_ x: Int, _ y: Int) -> Bool {
+      guard y >= 3 && y <= 12 else { return false }
+      if x >= 5 && x <= 10 { return y == 7 || y == 8 }
+      let d = x < 8 ? x - 1 : 14 - x
+      guard d >= 0 && d <= 3 else { return false }
+      return y >= 7 - d && y <= 8 + d
+    }
+    shape(1) { x, y in across(x, y) }
+    shape(2) { x, y in across(y, x) }
+    // The diagonal, a head at each end in a corner.
+    func slant(_ x: Int, _ y: Int) -> Bool {
+      if abs(x - y) <= 1 && x >= 3 && x <= 12 { return true }
+      let nw = x >= 1 && y >= 1 && x + y <= 7
+      let se = x <= 14 && y <= 14 && x + y >= 23
+      return nw || se
+    }
+    shape(3) { x, y in slant(x, y) }
+    shape(4) { x, y in slant(15 - x, y) }
+    return sheet
   }()
-  var cursorRect: Rect { Rect(x: pointer.x, y: pointer.y, width: Scene.cursorWidth, height: Scene.cursorHeight) }
+  /// Which cursor shows: 0 the arrow, 1 left-right, 2 up-down, 3 and 4 the diagonals (`\` and `/`).
+  public internal(set) var cursorKind = 0
+  var cursorRect: Rect {
+    let h = Scene.cursorHotspot(cursorKind)
+    return Rect(x: pointer.x - h.x, y: pointer.y - h.y, width: Scene.cursorWidth, height: Scene.cursorHeight)
+  }
+  /// The quad that draws the cursor over `r`.
+  func cursorQuad(_ r: Rect) -> Quad? {
+    let c = cursorRect, cr = c.intersection(r)
+    guard !cr.isEmpty else { return nil }
+    return Quad(cr, sx: cr.x - c.x, sy: cursorKind * Scene.cursorHeight + cr.y - c.y, kind: Quad.cursor)
+  }
+  /// The cursor's kind at the pointer: a resize shape over a border that resizes, and while one is dragged.
+  func cursorKindNow() -> Int {
+    guard prompts.showing == nil, !prompts.locked, drag == nil else { return 0 }
+    var edges: Edges?
+    if let p = press {
+      if case .resize(let e) = p.part { edges = e }
+    } else if let (_, part) = hit(pointer.x, pointer.y), case .resize(let e) = part {
+      edges = e
+    }
+    guard let e = edges else { return 0 }
+    switch (e.horizontal, e.vertical) {
+    case (true, true): return e.contains(.left) == e.contains(.top) ? 3 : 4
+    case (true, false): return 1
+    default: return 2
+    }
+  }
+  /// The cursor's shape follows the pointer and a press: damaged where it was and is.
+  func updateCursor() {
+    let k = cursorKindNow()
+    guard k != cursorKind else { return }
+    add(damage: cursorRect)
+    cursorKind = k
+    add(damage: cursorRect)
+  }
 
   /// Window `id`'s frame, drawn by the theme (nil: the scene's own); its
   /// place, old and new, damaged.
@@ -1277,8 +1493,7 @@ public final class Scene {
         l.draw(q, pressed: prompts.pressed, field: prompts.field, screen: Rect(x: 0, y: 0, width: width, height: height),
                clip: r, into: &list)
       }
-      let cr = cursorRect.intersection(r)
-      if !cr.isEmpty { list.quads.append(Quad(cr, sx: cr.x - pointer.x, sy: cr.y - pointer.y, kind: Quad.cursor)) }
+      if let q = cursorQuad(r) { list.quads.append(q) }
       return
     }
     // What each window shows of the region: what it paints, less the
@@ -1458,8 +1673,7 @@ public final class Scene {
         if !c.isEmpty { list.quads.append(Quad(c, kind: Quad.fill, color: color)) }
       }
     }
-    let cr = cursorRect.intersection(r)
-    if !cr.isEmpty { list.quads.append(Quad(cr, sx: cr.x - pointer.x, sy: cr.y - pointer.y, kind: Quad.cursor)) }
+    if let q = cursorQuad(r) { list.quads.append(q) }
   }
 
   /// Whether a renderer's copy of a window's image, last taken at the window's `takenAt` presents (nil: never), must be
@@ -1560,10 +1774,14 @@ public final class Scene {
   }
 
   /// The cursor's pixels: 0 clear, 1 its outline, 2 its body.
-  public static var cursor: (width: Int, height: Int, shape: [UInt8]) { (cursorWidth, cursorHeight, cursorShape) }
+  public static var cursor: (width: Int, height: Int, shape: [UInt8]) { (cursorWidth, cursorHeight * cursorKinds, cursorShape) }
 
   /// The prompt's seal (D121's GPU renderer draws it from a texture): its
   /// radius, and its pixel at (dx, dy) from its centre, if it has one.
   public static var sealRadius: Int { PromptLayout.sealRadius }
+
+  /// The 8 by 16 face's rows of a character, a set bit a pixel from the high one: the trusted prompt's text, where it is drawn
+  /// larger than the face's own size, is made of its pixels. The service sets it at its start.
+  nonisolated(unsafe) public static var glyphRows: ((UInt32) -> InlineArray<16, UInt8>)?
   public static func sealPixel(_ dx: Int, _ dy: Int) -> UInt32? { Trusted.seal(dx, dy) }
 }

@@ -23,3 +23,5 @@ boxes, replicants and the trusted prompt.
 - **Kept from §6:** SDF-drawn chrome and MSDF text, the accessibility
   theme as one switch, and the composition budget. The glow, bloom, CRT
   and glitch passes go.
+
+**Amended (2026-11-29, D199):** the window frame is Haiku's default decorator's, a 5 px bevelled border outside the content with the tab on it, in place of the storyboard's 1 px outline and 3 px band.

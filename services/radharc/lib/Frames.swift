@@ -20,45 +20,51 @@ import Light
 import TextLayout
 import UICore
 
-/// How far into the body the edges are drawn: past a corner's radius or
-/// cut, and a bevel.
-let cornerDepth = 16
+/// How far into the body the edges are drawn, past the border: a corner's
+/// radius or cut, and the room for the resize marks, a grip's length from
+/// the corner (`window.grip`).
+func cornerDepth(grip: Int) -> Int { max(16, grip + 2) }
 
 /// A frame drawn for a title and a focus, at its smallest, premultiplied.
 @safe public final class FrameTemplate: @unchecked Sendable {
   public let title: String
   public let focused: Bool
+  /// Whether it has a zoom box.
+  public let zoomable: Bool
   let width: Int
   let height: Int
   let tabWidth: Int
   let tabHeight: Int
   let border: Int
   let margin: Int
+  /// The length of border at a corner that resizes, in pixels.
+  let grip: Int
   let closeBox: Rect
   let zoomBox: Rect
   /// The depth of the edges, from the image's side.
   let band: Int
   let pixels: [UInt32]
 
-  public init(_ painter: inout Painter, title: String, focused: Bool) {
-    let m = Chrome.windowMetrics(painter, title: title, focused: focused)
+  public init(_ painter: inout Painter, title: String, focused: Bool, zoomable: Bool = true) {
+    let m = Chrome.windowMetrics(painter, title: title, focused: focused, zoomable: zoomable)
     let th = Int(m.tabHeight.rounded(.up)), b = Int(m.border.rounded(.up))
     let t = painter.theme
     let glow = ["window.tab", "window.tab.focused", "window.body", "window.body.focused"].map { t.style($0).glow }.max() ?? 0
     let margin = Int(glow.rounded(.up))
     let tw = Int(m.tabWidth.rounded(.up))
-    let band = margin + b + cornerDepth
+    let grip = Int(m.grip.rounded(.up))
+    let band = margin + b + cornerDepth(grip: grip)
     // Room for the tab, then edge to repeat, then a corner; below the tab,
     // a row to repeat, then a corner.
     let iw = margin + tw + 2 * band + 1, ih = margin + th + 2 * band + 1
-    (self.title, self.focused, width, height, tabWidth, tabHeight, border, self.margin, self.band) =
-      (title, focused, iw, ih, tw, th, b, margin, band)
+    (self.title, self.focused, self.zoomable, width, height, tabWidth, tabHeight, border, self.margin, self.band, self.grip) =
+      (title, focused, zoomable, iw, ih, tw, th, b, margin, band, grip)
     let box = Int(m.box.rounded())
     closeBox = Rect(x: Int(m.closeBox.x), y: Int(m.closeBox.y), width: box, height: box)
     zoomBox = Rect(x: Int(m.zoomBox.x), y: Int(m.zoomBox.y), width: box, height: box)
     painter.list = DisplayList()
     Chrome.window(&painter, Float(margin), Float(margin), Float(iw - 2 * margin), Float(ih - 2 * margin), title: title,
-                  focused: focused)
+                  focused: focused, zoomable: zoomable)
     pixels = matte(&painter, width: iw, height: ih)
   }
 }
@@ -96,6 +102,8 @@ func matte(_ painter: inout Painter, width: Int, height: Int) -> [UInt32] {
   public let tabWidth: Int
   public let tabHeight: Int
   public let border: Int
+  /// The length of border at each corner that resizes.
+  public let grip: Int
   /// The room its glow takes past the frame, on each side.
   public let margin: Int
   /// Be's close and zoom boxes in the tab.
@@ -113,14 +121,15 @@ func matte(_ painter: inout Painter, width: Int, height: Int) -> [UInt32] {
 
   public var title: String { template.title }
   public var focused: Bool { template.focused }
+  public var zoomable: Bool { template.zoomable }
 
   /// The frame around content `cw` by `ch`, from `t`; a window narrower
   /// than its tab, or shorter than its corners, has its tab cut.
   public init(_ t: FrameTemplate, contentWidth cw: Int, contentHeight ch: Int) {
     let w = cw + 2 * t.border, h = ch + t.tabHeight + 2 * t.border
     let iw = w + 2 * t.margin, ih = h + 2 * t.margin
-    (width, height, border, margin, template) = (iw, ih, t.border, t.margin, t)
-    (tabWidth, tabHeight, closeBox, zoomBox) = (min(t.tabWidth, w), t.tabHeight, t.closeBox, t.zoomBox)
+    (width, height, border, grip, margin, template) = (iw, ih, t.border, t.grip, t.margin, t)
+    (tabWidth, tabHeight, closeBox, zoomBox) = (min(t.tabWidth, w), t.tabHeight, t.closeBox, t.zoomable ? t.zoomBox : Rect(x: 0, y: 0, width: 0, height: 0))
     (contentWidth, contentHeight) = (cw, ch)
     let band = t.band
     let top = Rect(x: 0, y: 0, width: iw, height: min(ih, t.margin + t.tabHeight + band))
@@ -172,7 +181,7 @@ func matte(_ painter: inout Painter, width: Int, height: Int) -> [UInt32] {
   public func pixel(_ i: Int) -> UInt32 { unsafe storage[i] }
 
   /// Whether it was made for this.
-  public func fits(title t: String, focused f: Bool, contentWidth cw: Int, contentHeight ch: Int) -> Bool {
-    t.utf8.elementsEqual(title.utf8) && f == focused && cw == contentWidth && ch == contentHeight
+  public func fits(title t: String, focused f: Bool, zoomable z: Bool, contentWidth cw: Int, contentHeight ch: Int) -> Bool {
+    t.utf8.elementsEqual(title.utf8) && f == focused && z == zoomable && cw == contentWidth && ch == contentHeight
   }
 }
