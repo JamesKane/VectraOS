@@ -20,6 +20,7 @@ import Light
 import Node
 import Radharc
 import Settings
+import Synchronization
 import Sys
 import Themes
 
@@ -282,6 +283,96 @@ func mailboxChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorCli
   check(frame(&window, 33) && pixel(ns, 420, 320, is: "c01010") && released(1) >= 32, "drawn, it is shown")
   _ = consume window
   withExtendedLifetime(images) {}
+}
+
+/// A window presenting mailbox as fast as the calls go must not starve input or other clients (D197): while a thread of
+/// this program presents in a loop, the pointer follows moves injected through QEMU, each applied (its position in
+/// status), and another client's call is answered. Waits on state; only a hang ends a wait.
+let floodStop = Atomic<Int>(0)
+let floodPresents = Atomic<Int>(0)
+
+func floodChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClient) {
+  let size = 64
+  guard let opened = try? compositor.open(title: "flood", width: UInt32(size), height: UInt32(size)) else {
+    check(false, "a flooding window opens")
+    return
+  }
+  let first = opened.first
+  var window = RadharcIPC.WindowClient(channel: opened.takeWindow())
+  guard (try? window.place(x: 500, y: 400)) != nil, (try? window.setPresentMode(.mailbox)) != nil,
+    let vmo = try? VMO.create(size: size * size * 4), let m = try? VMO.map(vmo, length: size * size * 4),
+    let acquire = try? Counter.create(), let release = try? Counter.create(), let a = try? acquire.duplicate(),
+    let r = try? release.duplicate(), let shared = try? vmo.duplicate(),
+    (try? window.addImage(id: 1, vmo: shared, width: UInt32(size), height: UInt32(size), stride: UInt32(size),
+                          acquire: a, release: r)) != nil
+  else {
+    check(false, "the flooding window's image")
+    return
+  }
+  let p = unsafe m.address.assumingMemoryBound(to: UInt32.self)
+  for i in 0..<(size * size) { unsafe p[i] = 0x00A0_A0A0 }
+  let raw = window.takeConnection().takeChannel().release()
+  let acquireRaw = acquire.raw
+  let seq = first.seq
+  let flooder = try? Thread.spawn {
+    var client = RadharcIPC.WindowClient(channel: Handle(raw: raw))
+    let counter = Handle(raw: acquireRaw)
+    let all = RadharcIPC.Area(x: 0, y: 0, width: Int32(size), height: Int32(size))
+    var number: Int64 = 0
+    while floodStop.load(ordering: .relaxed) == 0 {
+      number += 1
+      try? Counter.add(counter, 1)
+      _ = try? client.present(seq: seq, width: UInt32(size), height: UInt32(size),
+                              layers: [RadharcIPC.Layer(image: 1, color: 0, area: all)], damage: [],
+                              acquire: number, number: number)
+      floodPresents.add(1, ordering: .relaxed)
+    }
+    _ = counter.release()
+  }
+  check(flooder != nil, "a thread floods presents")
+  func pointerNow() -> [Int] { statusNumbers(ns, "pointer") }
+  func until(_ done: () -> Bool) -> Bool {
+    let deadline = Clock.monotonic() + 20_000_000_000
+    while !done() {
+      if Clock.monotonic() > deadline { return false }
+      sleep(until: Clock.monotonic() + 5_000_000)
+    }
+    return true
+  }
+  _ = until { floodPresents.load(ordering: .relaxed) > 100 }
+  // The pointer, moved a few times while the flood goes on, is where it was moved to each time.
+  var followed = 0
+  let targets = [(300, 300), (320, 310), (340, 320), (360, 330), (380, 340), (300, 300)]
+  for (x, y) in targets {
+    let at = pointerNow()
+    guard at.count == 2 else { break }
+    let t0 = Clock.monotonic()
+    let n0 = floodPresents.load(ordering: .relaxed)
+    print("qemu: mouse_move \(x - at[0]) \(y - at[1])")
+    if until({ pointerNow() == [x, y] }) { followed += 1 }
+    print("desktop-test: flood: pointer to \(x) \(y) in \((Clock.monotonic() - t0) / 1000) us, \(floodPresents.load(ordering: .relaxed) - n0) presents")
+  }
+  check(followed == targets.count, "the pointer follows the moves made while a mailbox window floods presents")
+  // Another client's call is answered: the list holds the flooding window.
+  let t1 = Clock.monotonic()
+  let list = ns.readText("/svc/windows/list") ?? ""
+  print("desktop-test: flood: list in \((Clock.monotonic() - t1) / 1000) us")
+  check(holds(list, " flood\n"), "another client's call is answered while a mailbox window floods presents")
+  let count = floodPresents.load(ordering: .relaxed)
+  check(until { floodPresents.load(ordering: .relaxed) > count + 100 }, "it keeps presenting")
+  floodStop.store(1, ordering: .relaxed)
+  if let flooder { _ = try? Thread.join(flooder) }
+  print("desktop-test: flood: \(floodPresents.load(ordering: .relaxed)) presents; mailbox \(statusNumbers(ns, "mailbox"))")
+  for (x, y) in targets {
+    let at = pointerNow()
+    guard at.count == 2 else { break }
+    let t0 = Clock.monotonic()
+    print("qemu: mouse_move \(x - at[0]) \(y - at[1])")
+    _ = until({ pointerNow() == [x, y] })
+    print("desktop-test: flood: BASE pointer to \(x) \(y) in \((Clock.monotonic() - t0) / 1000) us")
+  }
+  withExtendedLifetime(m) {}
+  _ = consume acquire
 }
 
 @main struct DesktopTest {
@@ -616,6 +707,7 @@ func mailboxChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorCli
     }
 
     mailboxChecks(ns, &compositor)
+    floodChecks(ns, &compositor)
 
     // The theme: Platinum Indigo in force, its resolved form mapped, the
     // desk in its colour; another loaded through ctl, heard on events and
