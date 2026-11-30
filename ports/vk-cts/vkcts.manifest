@@ -13,3 +13,5 @@ mount /proc proc
 mount /bin bootfs/bin
 mount /lib bootfs/lib
 mount /dev devmgr/dev
+use crashd
+mount /crash crashd

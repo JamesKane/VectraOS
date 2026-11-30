@@ -49,6 +49,8 @@ static int batch_limit = 120;
 static int single_limit = 30;
 static int spawned_batches, spawned_singles, crashed_batches, killed;
 
+static int release_if_held(pid_t pid);
+
 static long now_ms(void) {
   struct timespec ts;
   clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -86,6 +88,7 @@ static int run_deqp(const char *list, int limit) {
   long deadline = now_ms() + (long)limit * 1000;
   int status = 0;
   int killed_it = 0;
+  int ticks = 0;
   for (;;) {
     pid_t done = waitpid(pid, &status, WNOHANG);
     if (done == pid) break;
@@ -111,11 +114,38 @@ static int run_deqp(const char *list, int limit) {
       printf("vkcts: %d would not end\n", (int)pid);
       return -1;
     }
+    if (!killed_it && ++ticks % 10 == 0 && release_if_held(pid)) printf("vkcts: %d crashed, released\n", (int)pid);
     pause_ms(20);
   }
   if (killed_it) return -1;
   if (WIFEXITED(status)) return WEXITSTATUS(status);
   return 255;
+}
+
+// held_by_crashd: whether crashd (crash(6)) holds pid, from the `held <pid> ...` lines of /crash/status; if so it is
+// released at once, so the crash ends the process now rather than after crashd's 30 s hold (the record and backtrace
+// are written all the same).
+static int release_if_held(pid_t pid) {
+  int fd = open("/crash/status", O_RDONLY);
+  if (fd < 0) return 0;
+  static char text[8192];
+  ssize_t n = read(fd, text, sizeof text - 1);
+  close(fd);
+  if (n <= 0) return 0;
+  text[n] = 0;
+  char want[32];
+  int wl = snprintf(want, sizeof want, "held %d ", (int)pid);
+  for (char *p = text; p && *p; p = strchr(p, '\n'), p = p ? p + 1 : NULL) {
+    if (strncmp(p, want, (size_t)wl) != 0) continue;
+    int c = open("/crash/ctl", O_WRONLY);
+    if (c < 0) return 0;
+    char cmd[32];
+    int cl = snprintf(cmd, sizeof cmd, "release %d\n", (int)pid);
+    int ok = write(c, cmd, (size_t)cl) == cl;
+    close(c);
+    return ok;
+  }
+  return 0;
 }
 
 static void print_exit(const char *what, int index, int code) {

@@ -70,7 +70,7 @@ one() {
     # --test waits for the launcher's end; --exits lets the guest power off by itself.
     "$qemu_sh" --test "userboot: bin/launcher exited with" --exits --timeout "$limit" "$arch" "$work/esp" "$work/qemu" \
         "$edk2" "${qemu[@]}" >"$log" 2>&1 || echo "shards.sh: shard $n: qemu.sh failed" >&2
-    echo "vectraos: vk-cts: shard $n: $((SECONDS - start)) s, $(grep -c "^Test case '" "$log" || true) cases begun, log $log"
+    echo "vectraos: vk-cts: shard $n: $((SECONDS - start)) s, $(grep -c "Test case '" "$log" || true) cases begun, log $log"
     rm -rf "$work"
 }
 
