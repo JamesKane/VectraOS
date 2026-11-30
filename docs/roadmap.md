@@ -90,7 +90,8 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   (D198) and no service but the launcher holding the whole system
   resource (D201); the installed system updates itself through `vx
   update`, a new ESP holds two copies, and a volume app whose libraries
-  changed says "rebuild needed" (D202; A/B updates and rollback wait);
+  changed says "rebuild needed" (D202); A/B slots with trial boots and a
+  way back (D204, 2026-11-30, QEMU; the board run waits for the board);
   windows' shadows, a popup per menu level and panels at the screen's
   edge (D200), and apps' own icons in Deskbar (2026-11-29); one UI
   scale per output (D203, 2026-11-30; rio's windows aren't scaled, and a
