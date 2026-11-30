@@ -24,6 +24,10 @@ extension GPUInterrupt {
   /// What the pump handles with no line: the faults alone, since the control
   /// steps clear the completions they poll for.
   public static let faults: UInt32 = fault | protectedFault
+  /// MCU_STATUS_CHANGED (02 section 2.3.2): the MCU went from one status to another. The driver enables it beside
+  /// `enabled` where the line is served, so that an MCU that has gone fatal is seen when it does, not when a request
+  /// to it is not answered.
+  public static let mcuStatusChanged: UInt32 = 1 << 19
 }
 
 /// What serving the GPU block found.
@@ -34,6 +38,7 @@ public struct GPUInterruptResult: Equatable, Sendable {
   public var faults: [String] = []
   public var resetCompleted = false
   public var cachesCleaned = false
+  public var mcuStatusChanged = false
 
   public init() {}
 }
@@ -61,6 +66,7 @@ extension GPUControl {
     if raw & GPUInterrupt.protectedFault != 0 { result.faults.append(gpuFault(protected: true)) }
     result.resetCompleted = raw & GPUInterrupt.resetCompleted != 0
     result.cachesCleaned = raw & GPUInterrupt.cleanCachesCompleted != 0
+    result.mcuStatusChanged = raw & GPUInterrupt.mcuStatusChanged != 0
     return result
   }
 }

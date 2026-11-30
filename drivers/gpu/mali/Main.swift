@@ -196,7 +196,7 @@ func serveInterrupts(_ core: MaliCore, _ server: CSFServer<MaliDevice>, resource
     core.served = gpuMissing.isEmpty
       ? "JOB, MMU and GPU interrupts"
       : "JOB and MMU interrupts; the GPU's line is polled with them: no interrupt \(gpuMissing)"
-    if gpuMissing.isEmpty { core.gpuMask = GPUInterrupt.enabled }
+    if gpuMissing.isEmpty { core.gpuMask = GPUInterrupt.enabled | GPUInterrupt.mcuStatusChanged }
     core.enableInterrupts()
   } else {
     core.served = "polled every 2 ms: no interrupt for " + missing

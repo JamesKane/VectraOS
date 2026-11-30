@@ -47,7 +47,7 @@ The waits are polls of the raw interrupt status with every interrupt masked, eac
 13. Address space 0 programmed with those tables (an UPDATE, within 100 ms; its attributes and translation configuration are the non-coherent ones, since the record says `coherence noncoherent`).
 14. MCU_CONTROL set to auto, and the firmware's interrupt for the global interface (bit 31 of the job interrupt block) within 1 s.
 15. The interface discovered in the firmware's shared section: its version, the CSG and CS slots, each checked to lie inside the section and to agree with the others.
-16. The global interface configured (every shader core allowed, the power-off timer at 10 ms and the idle timer at 800 µs of GPU_TIMESTAMP, whose rate it measures over 2 ms, the progress timer, the idle and counter bits) and a ping, which the firmware must acknowledge within 100 ms. The configuration's acknowledge is waited for 100 ms too, but only reported.
+16. The global interface configured (every shader core allowed, the shader cores' power-off timer at 30 minutes (see BUGS) and the idle timer at 800 µs of GPU_TIMESTAMP, whose rate it measures over 2 ms, the progress timer, the idle and counter bits) and a ping, which the firmware must acknowledge within 100 ms. The configuration's acknowledge is waited for 100 ms too, but only reported.
 
 Its record names the CSF firmware, `firmware arm/mali/arch12.8/mali_csffw.bin` (driver(6), firmware(6)), so devmgr gives its host that one file at `/lib/firmware/arm/mali/arch12.8/mali_csffw.bin`, read only.
 On start mali reads it and checks its header and every section against the format's rules; an image that breaks one is refused whole and the status names the rule.
@@ -130,6 +130,7 @@ These reset the whole GPU, the firmware loaded and booted again, groups that wer
 - a ping not answered in 200 ms;
 - a command-stream error of the kind `CS_UNRECOVERABLE`, after which the firmware's state can't be trusted;
 - a group slot that acknowledges a state outside 0 to 3;
+- the MCU's status going to fatal (`MCU_STATUS` 3, which the GPU interrupt reports when it changes), after which the firmware answers nothing; the `event:` line says `MCU_STATUS is fatal` with `GLB_HALT_STATUS`;
 - a request to the firmware that is not acknowledged in 100 ms (a status update, a priority update, a group's start, suspend or terminate); a request not acknowledged within 0.5 ms is asked for again (see BUGS) before the 100 ms are up;
 - an address-space command or a cache flush that is still busy after 100 ms.
 
@@ -187,6 +188,9 @@ scmi(3), sky1-reset(3), devmgr(8), driver(6), firmware(6), intro(3), gpu-csf-con
 The power-up is the Sky1's alone.
 `power DEVICE off` and `on` in devmgr's `ctl` (devmgr(8)) cut the GPU and bring it back, each time with a new host that probes it, resets it and boots the firmware again; the halt before the cut is bounded at 300 ms and the host does not wait for the scheduler's lock, so a request in flight while it halts can be lost.
 The GPU block's power-change events are not served: power is polled.
+The firmware's power-off of the shader cores fails now and then, at the hysteresis the generic order uses (10 ms): in about one pass in twenty of a run that starts GPU clients and ends them one after another, the MCU's status went to 3 (fatal, `GLB_HALT_STATUS` 0, no fault anywhere) about 10 ms after the last job ended, or the GPU stopped with the MCU still enabled, an address-space command never finishing and the soft reset failing too; either way every request after went unanswered and the reset's cause was the first of them.
+The same run with the timer out of reach had no failure in 219 passes, so the timer is 30 minutes (the cores stay powered while the GPU is: a little idle power) and a power-off is still possible after a long idle.
+Why the firmware stops is not known: it keeps no log the driver reads.
 The firmware can drop a request to a group slot whose doorbell lands as the GPU goes idle (the global IDLE event is raised at that moment): it takes the doorbell and never reads the request until the next one; seen on status updates only, though every request shares the path, and why it drops it is not known.
 A status update is therefore written only after the global events are acknowledged and a doorbell has been rung and seen, which removed every drop in the runs made.
 Any request not answered in 0.5 ms is asked for again as a safety net: once the doorbell's acknowledge has caught up, its bit is toggled and the doorbell rung, every 0.5 ms until the 100 ms end in a reset.

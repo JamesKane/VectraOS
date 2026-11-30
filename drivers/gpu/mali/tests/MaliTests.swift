@@ -105,6 +105,18 @@ final class IRQRegisters: GPURegisterFile {
   #expect(GPUInterrupt.enabled == 0x0002_0103)
 }
 
+@Test func theGPUInterruptReportsTheMCUsStatusChangingOnlyWhereItWasGiven() {
+  let r = IRQRegisters()
+  let control = GPUControl(regs: r, clock: ModelClock())
+  r.raw = GPUInterrupt.mcuStatusChanged | 1 << 18
+  // The line without the MCU's bit leaves it raised, as it leaves the power changes.
+  #expect(!control.serveGPUInterrupt(mask: GPUInterrupt.enabled).mcuStatusChanged)
+  #expect(r.raw == GPUInterrupt.mcuStatusChanged | 1 << 18)
+  let seen = control.serveGPUInterrupt(mask: GPUInterrupt.enabled | GPUInterrupt.mcuStatusChanged)
+  #expect(seen.mcuStatusChanged && seen.handled == GPUInterrupt.mcuStatusChanged && seen.faults.isEmpty)
+  #expect(r.raw == 1 << 18)
+}
+
 @Test func whatNoGPUReadsAsIsntOne() {
   #expect(!GPUID(0).isPlausible)
   #expect(!GPUID(UInt32.max).isPlausible)

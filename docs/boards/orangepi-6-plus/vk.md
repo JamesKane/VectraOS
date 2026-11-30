@@ -456,19 +456,56 @@ thread (a frame, a wait, the next), against the same copy with nothing beside:
   client's, as it is for any GPU-bound pair.
 
 ## Known problems
-- **An intermittent GPU hang in loinnir-test, seen once, 2026-11-29.**
-  board-test's loinnir-test, at 02effe50 (the D198 branch, no Radharc in that
-  image and every group medium), failed once: `frame a new device's first
-  pass after a transfer: a pass ended its group (group state 1)`, then `GPU
-  was lost` in the two frame checks after it. mali's status read `CSG 0 did
-  not acknowledge SUSPEND in time` (7100 ms), `did not acknowledge
-  TERMINATE in time` for CSG 0 and CSG 1 (7200 to 7400 ms), one reset, and
-  `address space 2: AS_STATUS active before the command` every 100 ms until
-  the end. A rerun at the same commit passed. 20 clean runs followed: 8 on
-  main (1d06b2ac) and 12 on the D198 branch. **Main's rate is not measured**:
-  the failure was on the branch only once, and nothing in the branch changes
-  how medium groups are scheduled, so the cause is not known and not
-  attributed to either.
+- **The intermittent GPU hang is the firmware's power-off of the shader cores;
+  worked around 2026-11-30, the firmware's reason not known.** Seen twice in
+  board-test, both with `CSG 0 did not acknowledge SUSPEND in time`, then
+  TERMINATE, one reset and `the GPU was lost`, and no fault event: loinnir-test
+  at 02effe50 (`frame a new device's first pass after a transfer: a pass ended
+  its group`; `address space 2: AS_STATUS active before the command` every
+  100 ms after) and compose-test at f8373d34 (its first 1080p frame). The
+  first request unanswered was a status update, which looked like a lost
+  doorbell or one of the requests the firmware drops (mali(3), BUGS). It is
+  not either: the firmware had stopped.
+  - **What was done.** board-test's GPU part (power cycle, gpu-test,
+    loinnir-test, vulkan-test, gl-test, compose-test) repeated for 330 s a
+    boot, on the board, with a report of the GPU's registers, the interface's
+    words and the driver's last 64 operations taken when a request wasn't
+    answered or the MCU's status changed (commit 4c5ddfcc of the branch
+    `worktree-agent-ac0c1a3e9b2bbec5c`, kept apart from the fix: the diagnostic
+    build, not for main). A pass is 4.3 s.
+  - **What it showed.** With the firmware configured as the generic order has
+    it, 6 of 7 boots hung, after 9, 4, 10, 7, 15 and 17 passes (6 hangs in 112
+    passes; the seventh boot made 50). Of the 5 reports that are whole, 4 read
+    `MCU_STATUS` 3 (fatal) and one read it enabled; in all, `GLB_HALT_STATUS` 0,
+    no MMU or GPU fault, the cores' ready masks full, the rings consistent, and
+    the doorbells asked for after it unacknowledged. The two where the
+    MCU_STATUS_CHANGED interrupt was served in time (the same last operations
+    both times, at the end of a test's jobs) had the MCU go fatal 9.2 ms after
+    the last status update, with nothing asked of the GPU since: the firmware's
+    `GLB_PWROFF_TIMER` (10 ms) running out and the shader cores being powered
+    off. The one with the MCU enabled had a second group started on a slot
+    after the GPU had been idle for seconds, an address-space command that
+    never completed (sighting 1's `AS_STATUS active`) and a soft reset that
+    failed too (`no RESET_COMPLETED`): the cores powering on. gpu-test's
+    deliberate faults aren't needed: a boot without gpu-test in its passes hung
+    after 17.
+  - **The check.** With `GLB_PWROFF_TIMER` out of reach (the cores never powered
+    off) the same boots made 73, 73 and 73 passes without a hang: 219, where 6
+    in 112 predicts 11, and the chance of none is about 1 in 100 000. With the
+    fix as it is (30 minutes) two more made 73 and 73.
+  - **The fix.** The timer is 30 minutes (`Sky1GPU.powerOffMicroseconds`): the
+    shader cores stay powered while the GPU is, which costs some idle power
+    (not measured), and a power-off after a long idle is still possible.
+    mali also asks for the reset when `MCU_STATUS` goes fatal (the GPU
+    interrupt's MCU_STATUS_CHANGED), not when a request has gone unanswered
+    100 to 300 ms later, and says `MCU_STATUS is fatal` with the halt status.
+  - **Not known.** Why the power-off kills the firmware once in some hundreds
+    of idles; Linux's panthor uses the same 10 ms. The firmware keeps a log (its
+    `firmware trace` and `debug monitor out` entries; the image's strings have a
+    `CSFFW Oops!` dump with the exception and the fault address) in memory the
+    driver doesn't read, so reading it is what's left, or a longer hysteresis
+    that is shorter than 30 minutes. Whether the whole-board hang at phong's
+    start (below) is the same is not known.
 - **Radharc's vblank is its own.** 60.0 Hz against the display's 59.9 Hz,
   so a window at the display's rate loses a frame now and then (57 to 60 in
   vkmark's FIFO scenes); linlon's `present` returns at the display's latch,

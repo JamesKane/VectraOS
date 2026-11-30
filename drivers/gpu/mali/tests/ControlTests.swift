@@ -328,6 +328,15 @@ func rig() -> (ModelGPU, GPUControl<ModelGPU, ModelClock>, ModelClock) {
   #expect(unknown.pwroffTimer == 0xFFFF_FFFF && unknown.idleTimer == 0xFFFF_FFFF)
 }
 
+@Test func theSky1KeepsTheShaderCoresPoweredForHalfAnHour() {
+  // 30 minutes at 1 GHz: ceil(1_800_000_000 * 1e9 / 1.024e9) = 1_757_812_500 units of the system timestamp (bit 31 clear);
+  // the idle timer is the generic order's.
+  let sky1 = GlobalConfig.boot(shaderPresent: 0x55_0555, timestampFrequency: 1_000_000_000, coreFrequency: nil,
+                               powerOffMicroseconds: Sky1GPU.powerOffMicroseconds)
+  #expect(sky1.pwroffTimer == 1_757_812_500)
+  #expect(sky1.idleTimer == 782)
+}
+
 @Test func theInterfaceReadsAsLines() {
   var csg = CSGLayout(control: 0x1000, input: 0, output: 0, features: 0x7, suspendSize: 0x10000, protmSuspendSize: 0x2000,
                       streamStride: 0x100, streams: [])

@@ -201,11 +201,18 @@ final class MaliCore: @unchecked Sendable {
     }
     // The GPU block: faults are logged, no reset follows (03 section 3.8.5). With the line the
     // completions are cleared here too; without it only the faults are looked at.
-    let served = control.serveGPUInterrupt(mask: gpuMask != 0 ? GPUInterrupt.enabled : GPUInterrupt.faults)
+    let served = control.serveGPUInterrupt(mask: gpuMask != 0 ? gpuMask : GPUInterrupt.faults)
     if served.handled != 0 {
       gpuInterrupts += 1
       gpuFaults += served.faults.count
       for line in served.faults { note(line) }
+    }
+    // The MCU's own end: its status reads 3 when the firmware has stopped for good. Nothing in the interface says so, and
+    // no request is answered again, so the reset is asked for now and says why.
+    if served.mcuStatusChanged, window.load32(GPUControlRegister.mcuStatus) == 3 {
+      let halt = link.host.memory.load32(link.host.layout.output + CSF.GlobalOutput.haltStatus)
+      note("MCU_STATUS is fatal (3): GLB_HALT_STATUS \(hex(halt))")
+      out.append(.resetRequested(cause: "the MCU's status is fatal"))
     }
     let mmu = window.load32(GPUControlRegister.mmuIrqRawStat)
     if mmu != 0 {

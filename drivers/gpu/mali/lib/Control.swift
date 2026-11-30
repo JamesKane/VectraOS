@@ -141,6 +141,12 @@ public enum ControlTimeout {
 /// What the Sky1's order writes beyond the generic one (panthor 11
 /// section 11.4 to 11.8).
 extension Sky1GPU {
+  /// The firmware's hysteresis before it powers the shader cores off, 30 minutes where the generic order's is 10 ms: on this
+  /// board that power-off, in about one pass in twenty of a run that starts and ends clients, ended in the MCU
+  /// going fatal or the GPU stopping with no fault (mali(3), BUGS), and with the timer out of reach 219 rounds of it in
+  /// a row were clean. The cores stay powered while the GPU is.
+  public static let powerOffMicroseconds: UInt64 = 1_800_000_000
+
   /// The full part's shader mask (ten cores), which the RCSU's fuses reduce.
   public static let fullShaderMask: UInt32 = 0x0055_0555
 

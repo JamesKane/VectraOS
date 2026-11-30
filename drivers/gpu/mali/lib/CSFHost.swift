@@ -69,18 +69,18 @@ public struct GlobalConfig: Equatable, Sendable {
   }
 
   /// The policy's values (05 §5.6.3): every shader core, power-off after
-  /// 10 ms and idle after 800 us of the system timestamp when its frequency
+  /// `powerOffMicroseconds` (10 ms) and idle after 800 us of the system timestamp when its frequency
   /// is known, else of the GPU cycle counter at the core clock, else the
   /// maximum value.
-  public static func boot(shaderPresent: UInt64, timestampFrequency: UInt64?, coreFrequency: UInt64?)
-    -> GlobalConfig {
+  public static func boot(shaderPresent: UInt64, timestampFrequency: UInt64?, coreFrequency: UInt64?,
+                          powerOffMicroseconds: UInt64 = CSF.powerOffMicroseconds) -> GlobalConfig {
     var pwroff = CSF.timerUnknown
     var idle = CSF.timerUnknown
     if let f = timestampFrequency, f != 0 {
-      pwroff = CSF.timer(microseconds: CSF.powerOffMicroseconds, frequency: f, source: .timestamp)
+      pwroff = CSF.timer(microseconds: powerOffMicroseconds, frequency: f, source: .timestamp)
       idle = CSF.timer(microseconds: CSF.idleMicroseconds, frequency: f, source: .timestamp)
     } else if let f = coreFrequency, f != 0 {
-      pwroff = CSF.timer(microseconds: CSF.powerOffMicroseconds, frequency: f, source: .cycles)
+      pwroff = CSF.timer(microseconds: powerOffMicroseconds, frequency: f, source: .cycles)
       idle = CSF.timer(microseconds: CSF.idleMicroseconds, frequency: f, source: .cycles)
     }
     return GlobalConfig(allocEn: shaderPresent, pwroffTimer: pwroff, progressTimer: CSF.progressTimerDefault,

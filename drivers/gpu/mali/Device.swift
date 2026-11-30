@@ -390,7 +390,8 @@ func bringUp(window: GPUWindow, probe: Probe, rcsuHarvest: UInt32, memory: Pinne
   } else {
     status.append("GPU_TIMESTAMP does not count: the firmware's timers are at their maximum")
   }
-  let config = GlobalConfig.boot(shaderPresent: probe.shaderPresent, timestampFrequency: frequency, coreFrequency: nil)
+  let config = GlobalConfig.boot(shaderPresent: probe.shaderPresent, timestampFrequency: frequency, coreFrequency: nil,
+                                  powerOffMicroseconds: Sky1GPU.powerOffMicroseconds)
   let initWait = host.initGlobal(config, window)
   let configured = control.wait(timeout: ControlTimeout.ping, interval: 100_000) { host.isDone(initWait) }
   status.append("global interface configured: ALLOC_EN \(hex64(config.allocEn)), PWROFF_TIMER \(hex(config.pwroffTimer)),"
