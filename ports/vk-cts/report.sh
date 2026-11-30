@@ -26,6 +26,9 @@ BEGIN {
 }
 {
     line = $0
+    # The console cuts a long line in two: a case name that runs past it goes on in the next line, after its prefix.
+    if (held != "") { rest = line; sub(/^\[[0-9.]+\] [0-9]+:[0-9]+> /, "", rest); line = held rest; held = "" }
+    if (index(line, "Test case \047") && !index(line, "\047..")) { held = line; next }
     if (match(line, /Test case \047[^\047]+\047\.\./)) {
         if (cur != "") result(cur, "Crash", "no result before the next case")
         cur = substr(line, RSTART + 11, RLENGTH - 14)
