@@ -78,7 +78,7 @@ public final class GPURenderer {
   static let first: UInt32 = 0x20, glyphs = 95
 
   /// Gives the GPU driver the right to the compositor's priority (D198) for every context this process opens from now on:
-  /// a handle to a system resource of the profile range, which the program holds by its manifest's `resource system`. The
+  /// a handle to a system resource of the GPU priority range, which the program holds by its manifest's `gpupriority`. The
   /// driver checks it with the kernel; a process without one composes at medium.
   public static func offerPriorityRight(_ holder: PriorityRightHolder) {
     CSFContext.priorityRight = { holder.fresh() }
@@ -95,7 +95,7 @@ public final class GPURenderer {
   public init(width: Int, height: Int, direct: Bool = false) throws(LoinnirError) {
     gpu = try Loinnir.headless()
     // The compositor's queue runs ahead of applications' (D198): realtime, a right this process holds by its manifest's
-    // `resource system`. Without it the desk is composed at medium, as before.
+    // `gpupriority`. Without it the desk is composed at medium, as before.
     do throws(GPUError) {
       try gpu.gpu.core.requestPriority(.realtime)
       priority = .realtime

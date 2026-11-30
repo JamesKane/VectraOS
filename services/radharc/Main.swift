@@ -2107,16 +2107,17 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
     } catch { Process.fail("can't make a dispatcher") }
     let workRaw = work.raw
 
-    // The system resource's profile range: the right to scheduling profiles, which the latch thread's deadline uses below
-    // and which is also the right to the compositor's priority on the GPU (D198, mali(3)): offered to the GPU driver
-    // for each context the renderer opens, before it opens one.
+    // The profile range of the system resource (its manifest's `profile`), which the latch thread's deadline uses below; and
+    // the GPU priority range (its manifest's `gpupriority`), the right to the compositor's priority on the GPU (D198,
+    // mali(3)), offered to the GPU driver for each context the renderer opens, before it opens one. No other program's
+    // manifest names it.
     var profileResource: PriorityRightHolder?
-    if let system = start.take(HandleType.info(HandleType.resource(.system))),
-      let made = try? Sys.Resource.create(parent: system, kind: .system, base: Profile.systemBase, size: 1, name: "radharc")
-    {
+    if let made = start.take(HandleType.info(HandleType.resource(.system), 4)) {
       profileResource = PriorityRightHolder(made)
     }
-    if let holder = profileResource { GPURenderer.offerPriorityRight(holder) }
+    if let gpu = start.take(HandleType.info(HandleType.resource(.system), 5)) {
+      GPURenderer.offerPriorityRight(PriorityRightHolder(gpu))
+    }
 
     // The boot framebuffer, as the console maps it.
     guard let mmio = start.take(HandleType.info(HandleType.resource(.mmio))) else {

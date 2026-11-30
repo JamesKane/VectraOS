@@ -586,15 +586,19 @@ private struct ServiceRig {
   #expect(throws: CSFServiceError.invalid) { _ = try s.grantPriorities(3) }
 }
 
-@Test func onlyTheProfileRangeOfTheSystemResourceIsTheRight() {
-  // Kind 5 (system), range 10 (profile): the constants the host passes from the kernel's headers.
+@Test func onlyTheGPUPriorityRangeOfTheSystemResourceIsTheRight() {
+  // Kind 5 (system), range 18 (the GPU priority range): the constants the host passes from the kernel's headers.
   func holds(_ kind: UInt32, _ base: UInt64, _ size: UInt64) -> Bool {
-    PriorityRight.holds(kind: kind, base: base, size: size, systemKind: 5, profileBase: 10)
+    PriorityRight.holds(kind: kind, base: base, size: size, systemKind: 5, gpuBase: 18)
   }
-  #expect(holds(5, 10, 1))
-  #expect(!holds(5, 10, 0))  // the ranged root, not a range of it
-  #expect(!holds(5, 14, 1))  // another range of the system resource
-  #expect(!holds(0, 10, 1))  // an MMIO range that happens to start at 10
+  // Radharc's manifest says `gpupriority`: its resource is accepted.
+  #expect(holds(5, 18, 1))
+  // The audio service's says `profile` and nothing else: its resource, the profile range (10), is refused, and so is
+  // every other range, the ranged root, and another kind that happens to start at 18.
+  #expect(!holds(5, 10, 1))
+  #expect(!holds(5, 14, 1))
+  #expect(!holds(5, 18, 0))
+  #expect(!holds(0, 18, 1))
 }
 
 @Test func statusSaysWhoHoldsTheRightAndWhereTheHighGroupsAre() throws {

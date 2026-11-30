@@ -12,7 +12,8 @@
 service windows
 program radharc
 resource mmio
-resource system
+profile
+gpupriority
 bootdata
 export per-client
 use console

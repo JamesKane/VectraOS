@@ -146,11 +146,12 @@ So a realtime group's work runs ahead of the others' and they get what its small
 A job already running on the GPU's cores finishes the work it has begun before the firmware hands them over; how long that takes is the firmware's and is not bounded here.
 
 Low and medium are any context's.
-High and realtime are for a context that has shown the right, with `grantPriorities`: a handle to a system resource of the profile range, the right to make scheduling profiles, which the kernel makes from the system resource of a program whose bootfs manifest says `resource system` (manifest(6)); an app on the volume can't.
+High and realtime are for a context that has shown the right, with `grantPriorities`: a handle to a system resource of the GPU priority range, which the launcher makes for the one program whose bootfs manifest says `gpupriority` (manifest(6)), the compositor's; an app on the volume can't, and neither can the audio service, which has the profile range and no more.
 mali asks the kernel what the handle is and accepts a system resource of that range of size 1 or more, and no other (the system resource's ranged root and the other ranges are refused); it keeps nothing of the handle.
 The grant is the context's alone and ends with it.
 A group asked for above what its context may have is refused with `notPermitted`, and so is a handle that isn't the right, which changes nothing.
-The compositor, radharc(4), is such a program and makes its groups realtime; the audio service holds the same right and uses no GPU.
+The compositor, radharc(4), is such a program and makes its groups realtime.
+A program that holds the whole system resource (devmgr(8), crashd(8)) could make that range too, and has no GPU work.
 `groupPriority` says a group's priority and the one its slot holds.
 
 # FILES

@@ -192,6 +192,10 @@ public enum SystemResource {
   public static var tracing: UInt64 { UInt64(CROI_RSRC_SYSTEM_TRACING_BASE) }
   /// The kernel's counts: each CPU's (CPUStats.read).
   public static var info: UInt64 { UInt64(CROI_RSRC_SYSTEM_INFO_BASE) }
+  /// Scheduling profiles (Profile.deadline): the right to make them.
+  public static var profile: UInt64 { UInt64(CROI_RSRC_SYSTEM_PROFILE_BASE) }
+  /// A GPU group of high or realtime priority (mali(3)): shown to the GPU driver, which asks the kernel what it is.
+  public static var gpuPriority: UInt64 { UInt64(CROI_RSRC_SYSTEM_GPU_PRIORITY_BASE) }
 }
 
 /// Processargs handle types (processargs.h's CROI_PA_*): the low byte of

@@ -456,6 +456,19 @@ thread (a frame, a wait, the next), against the same copy with nothing beside:
   client's, as it is for any GPU-bound pair.
 
 ## Known problems
+- **An intermittent GPU hang in loinnir-test, seen once, 2026-11-29.**
+  board-test's loinnir-test, at 02effe50 (the D198 branch, no Radharc in that
+  image and every group medium), failed once: `frame a new device's first
+  pass after a transfer: a pass ended its group (group state 1)`, then `GPU
+  was lost` in the two frame checks after it. mali's status read `CSG 0 did
+  not acknowledge SUSPEND in time` (7100 ms), `did not acknowledge
+  TERMINATE in time` for CSG 0 and CSG 1 (7200 to 7400 ms), one reset, and
+  `address space 2: AS_STATUS active before the command` every 100 ms until
+  the end. A rerun at the same commit passed. 20 clean runs followed: 8 on
+  main (1d06b2ac) and 12 on the D198 branch. **Main's rate is not measured**:
+  the failure was on the branch only once, and nothing in the branch changes
+  how medium groups are scheduled, so the cause is not known and not
+  attributed to either.
 - **Radharc's vblank is its own.** 60.0 Hz against the display's 59.9 Hz,
   so a window at the display's rate loses a frame now and then (57 to 60 in
   vkmark's FIFO scenes); linlon's `present` returns at the display's latch,

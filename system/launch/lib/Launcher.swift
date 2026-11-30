@@ -188,6 +188,10 @@ public final class Launcher: @unchecked Sendable {
   var grantableTracing: UInt32 = 0
   /// Its INFO range, which `info` grants (D114).
   var grantableInfo: UInt32 = 0
+  /// Its profile range, which `profile` grants.
+  var grantableProfile: UInt32 = 0
+  /// Its GPU priority range, which `gpupriority` grants (D198).
+  var grantableGPUPriority: UInt32 = 0
   /// Its VMEX range, which `reload` grants (D122): only in images that
   /// push, the development ones.
   var grantableReload: UInt32 = 0
@@ -263,6 +267,18 @@ public final class Launcher: @unchecked Sendable {
   public func allow(info: consuming Handle) {
     let raw = info.release()
     locked { grantableInfo = raw }
+  }
+
+  /// The system resource's profile range, which manifests may grant with `profile`.
+  public func allow(profile: consuming Handle) {
+    let raw = profile.release()
+    locked { grantableProfile = raw }
+  }
+
+  /// The system resource's GPU priority range, which manifests may grant with `gpupriority` (D198).
+  public func allow(gpuPriority: consuming Handle) {
+    let raw = gpuPriority.release()
+    locked { grantableGPUPriority = raw }
   }
 
   /// The system resource's VMEX range, which manifests may grant with
@@ -391,6 +407,12 @@ public final class Launcher: @unchecked Sendable {
         throw m.error(m.tracingLine, "no tracing resource to grant")
       }
       if m.infoLine != 0 && locked({ grantableInfo }) == 0 { throw m.error(m.infoLine, "no info resource to grant") }
+      if m.profileLine != 0 && locked({ grantableProfile }) == 0 {
+        throw m.error(m.profileLine, "no profile resource to grant")
+      }
+      if m.gpuPriorityLine != 0 && locked({ grantableGPUPriority }) == 0 {
+        throw m.error(m.gpuPriorityLine, "no GPU priority resource to grant")
+      }
       if m.reloadLine != 0 && locked({ grantableReload }) == 0 {
         throw m.error(m.reloadLine, "no VMEX resource to grant (only images that push have one)")
       }
@@ -658,6 +680,15 @@ public final class Launcher: @unchecked Sendable {
     if m.infoLine != 0 {
       startup.add(raw: try duplicate(locked({ grantableInfo }), m.infoLine),
                   info: HandleType.info(HandleType.resource(.system), 2))
+    }
+    // `profile`: the profile range, as argument 4; `gpupriority`: the GPU priority range, as argument 5 (D198).
+    if m.profileLine != 0 {
+      startup.add(raw: try duplicate(locked({ grantableProfile }), m.profileLine),
+                  info: HandleType.info(HandleType.resource(.system), 4))
+    }
+    if m.gpuPriorityLine != 0 {
+      startup.add(raw: try duplicate(locked({ grantableGPUPriority }), m.gpuPriorityLine),
+                  info: HandleType.info(HandleType.resource(.system), 5))
     }
     // `reload`: the VMEX range, as argument 3.
     if m.reloadLine != 0 {

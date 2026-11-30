@@ -1,4 +1,4 @@
-# D198. The compositor's GPU work runs ahead of applications': a group's priority is the firmware's command stream group priority, high and realtime need a right the driver checks with the kernel (a system resource of the profile range), the core and Vulkan's `VK_KHR_global_priority` say the same four priorities (2026-11-29; amends D173 and D174)
+# D198. The compositor's GPU work runs ahead of applications': a group's priority is the firmware's command stream group priority, high and realtime need a right the driver checks with the kernel (a system resource range of its own, held by the compositor alone), the core and Vulkan's `VK_KHR_global_priority` say the same four priorities (2026-11-29; amends D173 and D174)
 
 With glmark2 running in a window, typing in an rc window was janky on the
 Orange Pi 6 Plus (the installed system, 2026-11-29). The keys arrived on
@@ -51,40 +51,53 @@ is idle, and the idle pass hands its slot back.
 
 A context asks for low and medium (the default, as before). High and
 realtime need a **right**: a handle to a resource of kind system and range
-`CROI_RSRC_SYSTEM_PROFILE_BASE` (the right to make scheduling profiles),
-which the kernel made from the system resource of a program whose bootfs
-manifest says `resource system` (an app on the volume can't say it,
-manifest(6)). The context shows it with one new call,
-`grantPriorities(right)` (since 6 of `todhchai.gpu.csf.Context`); mali asks
-the kernel what the handle is (`object_get_info`, RESOURCE: its kind, base
-and size), accepts only a system resource of that range and size at least
-1 (a ranged root, size 0, is not it), keeps nothing of the handle, and
-gives that one context the privileged priorities for its groups from then
-on, until it closes. The reply says what the context may ask for now. A
-refused handle changes nothing and answers `notPermitted`. `createGroup` at
-a priority above what the context may have answers `notPermitted` (it was
-`invalid`; `invalid` stays for a value above 3).
+`CROI_RSRC_SYSTEM_GPU_PRIORITY_BASE` (base 18, a range of its own, one
+wide), which the launcher makes for the one program whose bootfs manifest
+says `gpupriority` (an app on the volume can't say it, manifest(6)). The
+context shows it with one new call, `grantPriorities(right)` (since 6 of
+`todhchai.gpu.csf.Context`); mali asks the kernel what the handle is
+(`object_get_info`, RESOURCE: its kind, base and size), accepts only a
+system resource of that range and size at least 1 (a ranged root, size 0,
+the profile range and every other range are not it), keeps nothing of the
+handle, and gives that one context the privileged priorities for its
+groups from then on, until it closes. The reply says what the context may
+ask for now. A refused handle changes nothing and answers `notPermitted`.
+`createGroup` at a priority above what the context may have answers
+`notPermitted` (it was `invalid`; `invalid` stays for a value above 3).
 
 Why this and not another:
 
 - **The kernel says who holds it, not a name or a claim.** A resource
-  handle can't be forged or made by an app; the profile range is the right
-  to schedule, and raising a GPU group's priority is scheduling. The CPU
-  side of the same desk already uses it: Radharc's latch thread is on a
-  deadline profile under the same resource (D107).
-- **No new kernel object or syscall.** A new range of the system resource
-  would add a kernel object for one driver's check (principle 1). The right
-  is held already by the programs that schedule: Radharc and the audio
-  service (which mixes under a deadline profile). Audio holds the
-  right too and the check can't tell it from Radharc, but audio is a
-  service of bootfs's own, never an app, and uses no GPU. If the owner wants
-  the right narrower, the way is a range of its own (kernel) or mali's
-  manifest naming the holder (devmgr), and both are separate decisions.
+  handle can't be forged or made by an app, and mali's check is the kernel's
+  own answer about it.
+- **A range of its own, because the profile range was too wide.** The first
+  version used the profile range (the right to make scheduling profiles),
+  which the audio service holds for its mixer's deadline. The owner
+  (2026-11-29) wanted the compositor alone, so the right is its own range of
+  the system resource, 18, and no other program is given it.
+  `CROI_RSRC_SYSTEM_COUNT` is 19.
+- **One mechanism for handing out ranges, and the whole root is gone from
+  both.** `resource system` gave a program the system resource's ranged
+  root, from which it could make a child of any range, this one too. The
+  launcher already hands out single ranges by directive (`tracing`, `info`,
+  `reload`); it gets two more, `profile` (range 10) and `gpupriority`
+  (range 18), as arguments 4 and 5 of the program's system resource. Radharc's
+  manifest says both (its latch thread's deadline and the GPU right), the
+  audio service's says `profile` alone (its mixer's deadline), and neither
+  has the root any more. The code that made the profile child itself takes
+  the handed one.
+- **What stays wide.** devmgr (power), crashd (power) and the peer bench
+  still hold the whole system root and so could make range 18 too. They are
+  bootfs's own services with no GPU work, and narrowing them to the ranges
+  they use (`power`, and the others) is the same directive again, a change of
+  its own; it is listed under "Left open". Nothing an app on the volume can
+  say reaches any of this.
+
 - **Per context, not per process.** The grant is a context's: another
   context of the same process has to show the right again, so a library
   that opens a context can't inherit more than the program meant. A program
   that holds the right sets `CSFContext.priorityRight` once (Radharc does,
-  from its profile resource, before it opens a renderer), and every context
+  from its `gpupriority` handle, before it opens a renderer), and every context
   it opens shows it. An application sets nothing and has low and medium.
 - **An application can't raise its own priority.** It has no such
   handle to show; asking `createGroup` for 2 or 3 is refused with
@@ -128,13 +141,13 @@ context's group has the priority asked for; the CSG slot has the value the
 scheduler computed and the firmware acknowledged
 (`prioritiesAreWrittenForEverySlotThenAcknowledged` is the link's own); a
 request without the right is refused; the resource check accepts the
-profile range only. No test judges a time. The effect is a measurement
+GPU priority range only (the profile range, which audio has, is refused). No test judges a time. The effect is a measurement
 (`docs/boards/orangepi-6-plus/vk.md`, "Does a busy GPU application slow
 the compositor?"), reported, not judged.
 
 ## Left open
 
-- The right is the profile range, which audio holds too (above).
+- devmgr, crashd and the peer bench still hold the whole system root (above); narrowing them to the ranges they use is a change of its own.
 - A `VkDevice` after the first of an instance has its queue's priority
   fixed by the first submit; the layer makes one device per instance, so
   this only shows in a program that makes two devices of one instance at

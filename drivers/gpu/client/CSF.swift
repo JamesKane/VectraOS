@@ -85,9 +85,9 @@ public final class CSFContext: @unchecked Sendable {
   /// the right was shown (`priorityRight`).
   public let priorities: UInt32
 
-  /// The right to groups of high and realtime priority (D198): a handle to a system resource of the profile range, which a
-  /// program whose bootfs manifest says `resource system` makes (`Resource.create(parent:kind:base:name:)` with `.system`
-  /// and `Profile.systemBase`); it returns a new handle to it for each context. A program that sets it (the compositor) has
+  /// The right to groups of high and realtime priority (D198): a handle to a system resource of the GPU priority range, which
+  /// the launcher gives the one program whose bootfs manifest says `gpupriority` (`SystemResource.gpuPriority`); it returns a
+  /// new handle to it for each context. A program that sets it (the compositor) has
   /// each context it opens asked for the privileged priorities; a program that doesn't has low and medium. The driver checks
   /// the handle with the kernel: no claim of ours counts.
   nonisolated(unsafe) public static var priorityRight: (() -> Handle?)? = nil

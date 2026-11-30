@@ -34,7 +34,11 @@ signals and object types, so the ABI matches):
   needs map plus read/write/execute per access). `ResourceObject`: root
   (made at boot) mints system resources; the tracing one (base 14, as
   Zircon) gates `TraceControl` (start, stop, rewind, mark, rings as
-  read/map-only VMO handles).
+  read/map-only VMO handles). The GPU priority one (base 18, croi's, D198) is the right to a
+  GPU group of high or realtime priority: the launcher makes it for the
+  manifest that says `gpupriority`, and mali(3) asks the kernel what a
+  handle is (`CROI_INFO_RESOURCE`) before it grants a context the
+  priority.
 
 ## Processes (K7a)
 

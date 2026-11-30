@@ -44,9 +44,9 @@ Neither mode tears or shows a present between two vblanks: there is no immediate
 A window that is hidden, or covered by one above it, has its presents taken about once a second.
 With nothing changing, the thread sleeps.
 The same thread keeps two timers: the desktop goes idle 10 seconds after the last key or pointer event, and a window showing the clock has it changed at each minute.
-It runs under a deadline profile of 4 ms in every 16.7 ms when the manifest gives Radharc the system resource.
-The same resource is its right to the GPU's realtime priority: the renderer's contexts show it to mali(3), and the desk's one draw a frame runs ahead of the applications' work on the GPU, which gets what that small share leaves, so that a busy application doesn't slow the desktop.
-Without the resource, or on a driver that doesn't have priorities, the desk is composed at medium, with the applications.
+It runs under a deadline profile of 4 ms in every 16.7 ms when the manifest gives Radharc the profile range of the system resource (`profile`).
+The GPU priority range of the system resource (`gpupriority`), which no other program's manifest names, is its right to the GPU's realtime priority: the renderer's contexts show it to mali(3), and the desk's one draw a frame runs ahead of the applications' work on the GPU, which gets what that small share leaves, so that a busy application doesn't slow the desktop.
+Without the range, or on a driver that doesn't have priorities, the desk is composed at medium, with the applications.
 Every 240 frames the GPU composed, it prints the median and the most of the last 120 frames' GPU time as `budget name=radharc.gpu_compose_median value=<us> unit=us priority=<name>` and `radharc.gpu_compose_most`, with no limit: a time is reported, not judged.
 
 Windows are managed as Be's were.
@@ -158,7 +158,8 @@ The manifest:
 service windows
 program radharc
 resource mmio
-resource system
+profile
+gpupriority
 bootdata
 export per-client
 use console

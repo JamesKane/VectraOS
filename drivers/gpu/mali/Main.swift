@@ -118,8 +118,8 @@ import Sys
       if let core {
         var service = CSFService(backend: MaliDevice(core: core))
         // A context asks for low and medium; high and realtime are for one that shows the right (D198): a handle to a
-        // system resource of the profile range, which the kernel made for a program whose manifest says `resource
-        // system`. The kernel says what a handle is; no name or claim of the client's counts.
+        // system resource of the GPU priority range, which the launcher made for the one program whose manifest says
+        // `gpupriority`. The kernel says what a handle is; no name or claim of the client's counts.
         service.allowedPriorities = 0b0011
         service.privilegedPriorities = 0b1100
         let made = CSFServer(service: service, dispatcher: dispatcher, bufferVMO: { core.bufferVMO($0) },
@@ -127,7 +127,7 @@ import Sys
                               holdsPriorityRight: { (right: borrowing Handle) in
                                 guard let info = try? Sys.Resource.info(right) else { return false }
                                 return PriorityRight.holds(kind: info.kind, base: info.base, size: info.size,
-                                                           systemKind: ResourceKind.system.rawValue, profileBase: Profile.systemBase)
+                                                           systemKind: ResourceKind.system.rawValue, gpuBase: SystemResource.gpuPriority)
                               })
         server = made
         tree.service("gpu") { (channel: consuming Handle) throws(Status) in

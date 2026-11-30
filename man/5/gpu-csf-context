@@ -127,8 +127,8 @@ Protocol `todhchai.gpu.csf.Context`, version 6, of library `GPUCSFIPC`, its mess
   A group over `vm` with one queue for each of `queues`, at `priority`
   (0 low, 1 medium, 2 high, 3 realtime); its handle (1 to 128).
 : `grantPriorities`
-  The right to groups of high and realtime priority: a handle to a system resource of the profile range
-  (`Profile.systemBase`), which only a program whose bootfs manifest says `resource system` holds. The driver
+  The right to groups of high and realtime priority: a handle to a system resource of the GPU priority range
+  (`SystemResource.gpuPriority`), which only a program whose bootfs manifest says `gpupriority` holds. The driver
   checks it with the kernel (its kind and range), keeps nothing of the handle, and gives this context the
   priorities of a privileged one from then on; the reply is the priorities it may now ask for (the bits of
   `Info.priorities`). `notPermitted` for a handle that is not that right, and nothing changes.

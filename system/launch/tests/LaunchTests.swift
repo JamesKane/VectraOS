@@ -453,6 +453,30 @@ func launchError(_ files: [(String, String)]) -> String {
   #expect(waitFor(l, "p running restarts 0"))
 }
 
+/// `profile` and `gpupriority` (D198) each grant their own range of the system resource, which the launcher must have been
+/// allowed; a manifest that says one doesn't get the other.
+@Test func profileAndGPUPriorityAreEachTheLaunchersOwn() throws {
+  #expect(launchError([("p.m", "service p\nprogram tree\nprofile\n")]) == "p.m:3: no profile resource to grant")
+  #expect(launchError([("p.m", "service p\nprogram tree\ngpupriority\n")]) == "p.m:3: no GPU priority resource to grant")
+  #expect(launchError([("p.m", "service p\nprogram tree\ngpupriority now\n")]) == "p.m:3: 'gpupriority' takes 0 arguments")
+  // The audio service's grant: the profile range alone. With no GPU priority range allowed, `profile` starts and
+  // `gpupriority` is still refused.
+  let l = try launcher()
+  defer { l.stop() }
+  l.allow(profile: try Counter.create())
+  try l.start([(path: "p.m", text: "service p\nprogram tree\nprofile\nexport\n")])
+  #expect(waitFor(l, "p running restarts 0"))
+  #expect(launchError([("q.m", "service q\nprogram tree\ngpupriority\n")]) == "q.m:3: no GPU priority resource to grant")
+}
+
+/// An app on the volume may say neither (they stay with bootfs's manifests).
+@Test func anAppOnTheVolumeMayNotAskForTheProfileOrGPURange() throws {
+  for directive in ["profile", "gpupriority"] {
+    let e = launchError([("a.m", "service a\nprogram tree\napp a\n\(directive)\n")])
+    #expect(e != "started")
+  }
+}
+
 /// Apps (D114): not started at boot, listed in `apps`, started by ctl's
 /// `start` (once, however often asked); nothing may `use` one, and
 /// `preferences` needs `app`.

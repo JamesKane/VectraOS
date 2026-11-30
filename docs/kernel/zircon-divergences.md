@@ -469,6 +469,7 @@ matches the pinned tree where upstream docs or expectations say otherwise).
 - `croi_flow_id` — user-computable flow ids joining channel calls and
   replies in traces.
 - Display system resource (base 16).
+- GPU priority system resource (base 18, D198): the right to a GPU group of high or realtime priority, held by the compositor alone (the launcher's `gpupriority`, with `profile` for the profile range). Zircon has no GPU scheduling right; its `ZX_RSRC_SYSTEM_PROFILE_BASE` is the same as ours. Kind: deliberate. Impact: none outside mali.
 - Memory accounts and pressure packets (ext 6) — kernel-only today.
 - `croi.kill_watch=1` — lockup report after task_kill.
 - Notes (V3, D87) — Plan 9's: a queue of five texts on each process,

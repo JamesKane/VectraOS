@@ -33,13 +33,13 @@ public enum CSFServiceError: Error, Equatable, Sendable {
   case notPermitted
 }
 
-/// The right to groups of high and realtime priority (D198): a resource of the system kind whose range is the profile
-/// range, which is the right to make scheduling profiles. The kernel made it from the system resource of a program whose
-/// bootfs manifest says `resource system`; a ranged root (size 0) or another range is not it. The host passes what the
-/// kernel reported of the handle and the two constants the kernel's headers give.
+/// The right to groups of high and realtime priority (D198): a resource of the system kind whose range is the GPU priority
+/// range, which the launcher made for the one program whose bootfs manifest says `gpupriority` (the compositor's). A ranged
+/// root (size 0), the profile range and every other range are not it. The host passes what the kernel reported of the
+/// handle and the two constants the kernel's headers give.
 public enum PriorityRight {
-  public static func holds(kind: UInt32, base: UInt64, size: UInt64, systemKind: UInt32, profileBase: UInt64) -> Bool {
-    kind == systemKind && base == profileBase && size >= 1
+  public static func holds(kind: UInt32, base: UInt64, size: UInt64, systemKind: UInt32, gpuBase: UInt64) -> Bool {
+    kind == systemKind && base == gpuBase && size >= 1
   }
 }
 

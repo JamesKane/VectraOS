@@ -288,8 +288,8 @@ public enum GPUCSFIPC {
     func destroyGroup(group: UInt32) throws(GPUError)
     func groupState(group: UInt32) throws(GPUError) -> GroupState
 
-    /// The right to groups of high and realtime priority: a handle to a system resource of the profile range
-    /// (`Profile.systemBase`), which only a program whose bootfs manifest says `resource system` holds. The driver
+    /// The right to groups of high and realtime priority: a handle to a system resource of the GPU priority range
+    /// (`SystemResource.gpuPriority`), which only a program whose bootfs manifest says `gpupriority` holds. The driver
     /// checks it with the kernel (its kind and range), keeps nothing of the handle, and gives this context the
     /// priorities of a privileged one from then on; the reply is the priorities it may now ask for (the bits of
     /// `Info.priorities`). `notPermitted` for a handle that is not that right, and nothing changes.
