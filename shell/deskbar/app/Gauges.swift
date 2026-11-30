@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// Deskbar's gauges (D114, board 01's CPU 3% and PACING p99 0.4), each read
+// Deskbar's gauges (D114, board 01's Processor 3% and Frame delay 0.4 ms), each read
 // from a file answered when its value changes: proc(4)'s `/proc/cpu`
 // (`busy N`, the online CPUs' time not idle), and Radharc's `pacing`
-// (`p99 N`, its latch's lateness in microseconds). A bar's full: all the
-// CPUs, a frame's period late. GPU and AUDIO come with their sources.
+// (`p99 N`, its latch's lateness in microseconds, shown in milliseconds). A bar's full: all the
+// CPUs, a frame's period late. The graphics and audio come with their sources.
 
 /// A gauge: its name, how full its bar is (0 to 1), what it reads.
 public struct Gauge: Equatable, Sendable {
@@ -39,16 +39,16 @@ public enum Gauges {
 
   /// /proc/cpu's `busy N`; none read yet, or not served: a dash.
   public static func cpu(_ text: String) -> Gauge {
-    guard let p = value(text, ["busy"]) else { return Gauge(name: "CPU", fraction: 0, reading: "—") }
+    guard let p = value(text, ["busy"]) else { return Gauge(name: "Processor", fraction: 0, reading: "—") }
     let f = Float(min(max(p, 0), 100)) / 100
-    return Gauge(name: "CPU", fraction: f, reading: percent(f))
+    return Gauge(name: "Processor", fraction: f, reading: percent(f))
   }
 
   /// Radharc's `pacing`, `p99 N` microseconds late (a latch early is on
   /// time), against a frame's period.
   public static func pacing(_ text: String, period: Int64 = 16_666_667) -> Gauge {
-    guard let late = value(text, ["p99"]) else { return Gauge(name: "PACING", fraction: 0, reading: "—") }
+    guard let late = value(text, ["p99"]) else { return Gauge(name: "Frame delay", fraction: 0, reading: "—") }
     let us = max(0, late)
-    return Gauge(name: "PACING", fraction: Float(us * 1000) / Float(period), reading: "p99 " + tenths(us))
+    return Gauge(name: "Frame delay", fraction: Float(us * 1000) / Float(period), reading: tenths(us) + " ms")
   }
 }

@@ -77,7 +77,7 @@ These are choices of the design.
 - A program is a file of `rc`'s namespace that the server of the file will give as memory to run, and `rc` starts it in a job of its own; there is no `exec` that replaces `rc`, so `exec` runs its command and then ends `rc` with its status.
 - The environment is the files of `/env`, not strings, when the system has them (see {The environment|#environment}).
 - Notes come from the terminal and through proc(4); there is no alarm (see {Notes and interrupts|#notes}).
-- `pwd` and `attr` are builtins, which 9front's `rc` does not have, and it has no `limit`, `umask` or `newpgrp` (see {Builtins|#builtins}).
+- `pwd`, `attr` and `time` are builtins, which 9front's `rc` does not have (its `time` is a program), and it has no `limit`, `umask` or `newpgrp` (see {Builtins|#builtins}).
 - The prompt, `$home` and `$path` are set by `rc` itself, since there is no rcmain (see {On the device|#device}).
 - A program started with `rc`'s own standard input, when that is not a terminal, finds it empty: `rc` keeps reading it itself.
 
@@ -359,6 +359,10 @@ Every builtin sets `$status`, true unless it says. A function of the same name h
   Anything else prints `Usage: flag [letter] [+-]`.
 : `pwd`
   Prints the current directory.
+: `time command [argument ...]`
+  Runs the command (a program, a builtin or a function), then says on standard error how long it took, in seconds: `time: ls /lib took 0.02 seconds`.
+  The status is the command's.
+  It measures the time that passed, not the processor time 9front's also gives, and with no command it says how to use it.
 : `rfork [nNeEsfFm]`
   Forks parts of `rc`'s state, as Plan 9's `rfork` does, with the letters given; none means `ens`.
   `n` makes `rc`'s namespace a copy of itself; `N` an empty one, so `/bin` and every mount is gone; `m` seals the namespace, so that nothing can be mounted from elsewhere, for `rc`'s programs too.

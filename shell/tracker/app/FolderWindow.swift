@@ -547,7 +547,7 @@ extension TrackerHost {
       HStack(class: "status", width: .percent(1)) {
         Text(statusLeft, class: "status")
         Spacer()
-        Text("Taisce · \(path.isEmpty ? "/" : path)", class: "status")
+        Text(path.isEmpty ? "/" : path, class: "status")
       }
     }
   }

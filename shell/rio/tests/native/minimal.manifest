@@ -6,3 +6,4 @@ program minimal
 arg 30
 use windows
 app Minimal
+test

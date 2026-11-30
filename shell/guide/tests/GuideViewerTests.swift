@@ -92,7 +92,7 @@ let repository = URL(filePath: #filePath).deletingLastPathComponent().deletingLa
                                             cache: GlyphCache(coverageSize: 1024, fieldSize: 128)), width: 800, height: 600)
   r.frame(FrameInput())
   try await press(r, "rc(1)")
-  #expect(app.viewer.place == .page(app.library.find("rc")!) && app.title == "Guide: rc(1)")
+  #expect(app.viewer.place == .page(app.library.find("rc")!) && app.title == "Guide")
   try await press(r, "plumb(6)")
   #expect(app.viewer.place == .page(app.library.find("plumb")!))
   try await press(r, "Retrace")

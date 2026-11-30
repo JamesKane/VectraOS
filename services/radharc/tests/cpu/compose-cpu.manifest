@@ -4,4 +4,5 @@
 service compose-cpu
 program compose-cpu
 app ComposeCPU
+test
 mount /lib/theme bootfs/lib/theme

@@ -13,8 +13,10 @@ struct Area {
   var u: UI
   var doc: TextDocument
   var changes = 0
+  var name = "editor"
 
-  init(_ text: String, width: Float = 400, height: Float = 240, scale: Float = 1) throws {
+  init(_ text: String, width: Float = 400, height: Float = 240, scale: Float = 1, class name: String = "editor") throws {
+    self.name = name
     u = UI(painter: Painter(theme: .neonTab, fonts: try storyboardFonts(), scale: scale,
                             cache: GlyphCache(coverageSize: 1024, fieldSize: 128)),
            width: width, height: height)
@@ -28,7 +30,7 @@ struct Area {
 
   mutating func frame(_ input: FrameInput) {
     u.begin(input)
-    if u.textArea("text", document: &doc, label: "Text", width: .pixels(u.width), height: .pixels(u.height)).changed {
+    if u.textArea("text", document: &doc, class: name, label: "Text", width: .pixels(u.width), height: .pixels(u.height)).changed {
       changes += 1
     }
     u.end()

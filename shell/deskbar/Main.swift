@@ -14,9 +14,12 @@
 // for it, so no thread here wakes for the time.
 //
 // Its tree's `status` says what it shows, for its boot test: `ready`,
-// `clock X Y W H`, `apps N`, `running NAME N` an app, `desktop idle` or
-// `active`, `cpu open` or `closed`, the gauges' readings, and `wakeups N`,
-// its loop's. With DESKBAR_TEST in its environment it logs each change.
+// `screen W H`, `panel X Y W H` (where its window is, in the screen's
+// pixels), `clock X Y W H`, `apps N` (the launcher's), `menu N` (those its
+// menu lists: not a `test` app, manifest(6)), `menu open X Y W H` while
+// its menu is, in the screen's pixels, `running NAME N` an app,
+// `desktop idle` or `active`, `cpu open` or `closed`, the gauges'
+// readings, and `wakeups N`, its loop's. With DESKBAR_TEST in its environment it logs each change.
 
 import DeskbarApp
 import IPC
@@ -118,6 +121,11 @@ final class CPUFile: @unchecked Sendable {
   var cpuText = "", pacingText = ""
   var idle = false
   var clockAt: (x: Int32, y: Int32, width: Int32, height: Int32)?
+  /// The screen, and the panel's place on it.
+  var screen = (width: Int32(1280), height: Int32(800))
+  var panelAt: (x: Int32, y: Int32, width: Int32, height: Int32)?
+  /// The open menu's rectangle, in the screen's pixels.
+  var menuAt: (x: Int32, y: Int32, width: Int32, height: Int32)?
   var ready = false
   var said = ""
 
@@ -261,7 +269,11 @@ final class CPUFile: @unchecked Sendable {
     var lines: [String] = []
     if ready { lines.append("ready") }
     if let c = clockAt { lines.append("clock \(c.x) \(c.y) \(c.width) \(c.height) \(clock24 ? 24 : 12)") }
+    lines.append("screen \(screen.width) \(screen.height)")
+    if let p = panelAt { lines.append("panel \(p.x) \(p.y) \(p.width) \(p.height)") }
     lines.append("apps \(bar.apps.count)")
+    lines.append("menu \(bar.ordinaryApps.count + bar.preferenceApps.count)")
+    if let m = menuAt { lines.append("menu open \(m.x) \(m.y) \(m.width) \(m.height)") }
     if !bar.workspaces.isEmpty {
       lines.append("workspaces " + bar.workspaces.map { ($0.tiled ? "T" : "S") + ($0.current ? "*" : "") }.joined(separator: " "))
     }
@@ -288,6 +300,26 @@ final class CPUFile: @unchecked Sendable {
     if Int32(w.runner.ui.height) != h, let me = try? windows?.entries().first(where: { $0.app == "Deskbar" && $0.panel }) {
       _ = try? windows?.resize(id: me.id, width: UInt32(Theme.cqw(15)), height: UInt32(h))
     }
+    // Where the panel is, for its menu's room, and where the menu is.
+    if let me = try? windows?.entries().first(where: { $0.app == "Deskbar" && $0.panel }) {
+      // Radharc keeps a window a tab's height down where it can be grabbed
+      // (`place`), which a panel has no tab to need: moved to the corner it asked for.
+      let corner = Deskbar.corner(screenWidth: screen.width, width: me.area.width)
+      if me.area.x != corner.x || me.area.y != corner.y { _ = try? windows?.move(id: me.id, x: corner.x, y: corner.y) }
+      let a = me.area
+      panelAt = (Int32(a.x), Int32(a.y), Int32(a.width), Int32(a.height))
+      bar.place = (Float(a.x), Float(a.y), Float(a.width), Float(a.height), Float(screen.width), Float(screen.height))
+    }
+    var menu: (x: Int32, y: Int32, width: Int32, height: Int32)?
+    if let p = panelAt, bar.open != nil,
+      let n = w.runner.ui.access.first(where: { $0.role == .menu && $0.label != "VectraOS" }), n.width > 0
+    {
+      menu = (p.x + Int32(n.x.rounded()), p.y + Int32(n.y.rounded()), Int32(n.width.rounded()), Int32(n.height.rounded()))
+    }
+    if menu.map({ $0 != menuAt ?? (0, 0, 0, 0) }) ?? (menuAt != nil) {
+      menuAt = menu
+      report()
+    }
     if let n = w.runner.ui.access.first(where: { $0.label == "Clock" }) {
       let at = (x: Int32(n.x.rounded()), y: Int32(n.y.rounded()), width: Int32(n.width.rounded()),
                 height: Int32(n.height.rounded()))
@@ -307,11 +339,15 @@ final class CPUFile: @unchecked Sendable {
       let feed = try? ns.connect("/svc/windows/windows")
     else { throw Status.notFound }
     var compositor = RadharcIPC.CompositorClient(channel: cch)
-    let screenWidth = (try? compositor.screen()).map { Int32($0.width) } ?? 1280
+    if let info = try? compositor.screen() { screen = (Int32(info.width), Int32(info.height)) }
     windows = RadharcIPC.WindowsClient(channel: wch)
     readApps()
-    let width = Int32(Theme.cqw(15)), margin = Int32(Theme.cqw(1.2))
-    panel = try session.open(bar, width: width, height: 80, at: (screenWidth - width - margin, margin), panel: true)
+    // Flush in the corner (Fitts's law: a corner is the easiest place to hit).
+    let width = Int32(Theme.cqw(15))
+    let corner = Deskbar.corner(screenWidth: screen.width, width: width)
+    bar.place = (Float(corner.x), Float(corner.y), Float(width), 80, Float(screen.width), Float(screen.height))
+    panel = try session.open(bar, width: width, height: 80, at: Deskbar.corner(screenWidth: screen.width, width: width),
+                             panel: true)
     let wake = session.waker, inbox = self.inbox
     // The window list, as it changes.
     let feedRaw = feed.release()

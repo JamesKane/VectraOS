@@ -105,6 +105,10 @@ let baseTheme = """
   part=focus fill=none stroke=focus border=2
   part=panel fill=panel stroke=outline border=1 padding=10,10,10,10
   part=deskbar fill=chrome stroke=outline border=1
+  # A settings window's pane: its margin from the frame, and its rows.
+  part=pane fill=none padding=12,14,12,14
+  part=pane.row fill=none padding=3,0,3,0
+  part=pane.value fill=none font=mono weight=400 padding=0,0,0,0
   part=status fill=chrome stroke=outline ink=ink.dim border=1 font=mono weight=400
   # The rest of the kit frame's controls.
   part=check fill=well stroke=control border=1

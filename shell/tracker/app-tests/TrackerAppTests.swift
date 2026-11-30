@@ -402,19 +402,19 @@ func storyboardFonts() throws -> Fonts {
   let theme = try shipped("neon-tab")
   let painter = Painter(theme: theme, fonts: try storyboardFonts(), cache: GlyphCache(coverageSize: 1024, fieldSize: 128))
   let r = Runner(app: w, painter: painter, width: 700, height: 360)
-  #expect(w.title == "Trip-hop, 90s · query")
+  #expect(w.title == "Trip-hop, 90s")
   var live = try v.live(w.text)
   feed(w, &live, r)
   #expect(w.results.folder.entries.count == 2)
-  #expect(r.ui.access.contains { $0.label == "2 matches · 0.6 ms" })
-  #expect(r.ui.access.contains { $0.role == .columnHeader && $0.label == "Audio:Year" })
+  #expect(r.ui.access.contains { $0.label == "2 matches" })
+  #expect(r.ui.access.contains { $0.role == .columnHeader && $0.label == "Year" })
   // A file comes to match: its row is new, the status says so.
   try rig.file("music/Teardrop.flac")
   try v.setAttribute("music/Teardrop.flac", "Audio:Year", .int(1998))
   feed(w, &live, r)
   let tear = try #require(w.results.folder.entry(named: "Teardrop.flac"))
   #expect(w.results.arrived == [tear.node])
-  #expect(r.ui.access.contains { $0.label.hasPrefix("live · added \"Teardrop.flac\" at journal seq ") })
+  #expect(r.ui.access.contains { $0.label == "Added \"Teardrop.flac\"" })
   // Old changes are dropped once the bar runs new text, which the file keeps.
   let before = w.generation
   w.text = "Audio:Year < 1980"

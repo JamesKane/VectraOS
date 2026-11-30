@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // guide's window (guide(4)): AmigaGuide's buttons, Contents, Index,
-// Retrace and Browse's ◀ and ▶, over the place the viewer is at: the
+// Retrace and the page before and after, over the place the viewer is at: the
 // sections and their pages, the Index's words, or a page rendered as
 // man(1) prints it, each `name(N)` in it a link. A link, a page in the
 // Contents or a word in the Index only moves the viewer: nothing runs.
@@ -30,13 +30,9 @@ import UICore
     self.host = host
   }
 
-  public var title: String {
-    switch viewer.place {
-    case .contents: "Guide: Contents"
-    case .index: "Guide: Index"
-    case .page(let e): "Guide: " + e.title
-    }
-  }
+  /// The name of the menu item that opens it, never the place the viewer is at (the page
+  /// is shown in the window).
+  public var title: String { "Guide" }
 
   public var actions: [ActionHandler] { [] }
 
@@ -81,9 +77,9 @@ struct GuideView: View {
     c.ui.box("g2", width: .pixels(cq(0.4)), height: .pixels(0))
     if c.ui.button("retrace", "Retrace") { a.viewer.retrace() }
     c.ui.box("g3", width: .pixels(cq(0.4)), height: .pixels(0))
-    if c.ui.button("previous", "◀ Browse") { a.viewer.browse(forward: false, in: a.library) }
+    if c.ui.button("previous", "Previous page") { a.viewer.browse(forward: false, in: a.library) }
     c.ui.box("g4", width: .pixels(cq(0.2)), height: .pixels(0))
-    if c.ui.button("next", "Browse ▶") { a.viewer.browse(forward: true, in: a.library) }
+    if c.ui.button("next", "Next page") { a.viewer.browse(forward: true, in: a.library) }
     c.ui.close()
     c.ui.box("rule", class: "menu.rule", width: .percent(1), height: .pixels(1), flags: [.background])
     switch a.viewer.place {

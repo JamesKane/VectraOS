@@ -1,6 +1,6 @@
 page bootfs 6
 summary the boot image: a directory of files, page aligned
-src tools/image/lib/Bootfs.swift user/lib/loader/Bootfs.swift
+src tools/image/lib/Bootfs.swift user/lib/loader/Bootfs.swift services/bootfs/Main.swift
 keys boot image bootfs mkbootfs directory initial files
 
 # SYNOPSIS
@@ -54,6 +54,15 @@ It compares a name byte by byte with the entry's `name_len - 1` bytes.
 A bad header is `badHeader`, a bad entry `badEntry`, and a name not in the directory `notFound`.
 The lookup goes through the entries in order and does not check for duplicates, so the first of two equal names wins.
 Listing every file fails whole on the first bad entry.
+
+## The tree
+
+The bootfs service serves the image as a read only tree, each file at its path, which manifests mount (`mount /bin bootfs/bin`).
+Beside `bin/` it serves `commands/`: the same programs, those of `bin/` that the image has a page for in the manual's section 1 (`lib/man/1/<name>`), which are what a person types.
+The rest of `bin/`, the system's services, drivers and tests, is not there.
+A window's rc has `/bin` from `commands/` (rio(1)); the console's shell, which the boot tests drive, has all of `bin/`.
+A window's rc has all of `bin/` too at `/boot/bin`, which a program is run from by its path.
+The page is the mark: a program that gets a page in section 1 is a command, and one that doesn't is not.
 
 # SEE ALSO
 

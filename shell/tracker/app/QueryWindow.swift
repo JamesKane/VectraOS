@@ -53,7 +53,7 @@ import UICore
     began = clock()
   }
 
-  public var title: String { Path.name(path) + " · query" }
+  public var title: String { Path.name(path) }
 
   /// A run's changes (any thread); those of an older run are dropped.
   public nonisolated func deliver(_ changes: [FsIPC.QueryChange], generation: UInt64) {
@@ -189,9 +189,9 @@ import UICore
         if let m = message {
           Text(m, class: "status")
         } else if let a = results.lastAdded {
-          Text("live · added \"\(a.name)\" at journal seq \(a.seq)", class: "status.live")
+          Text("Added \"\(a.name)\"", class: "status.live")
         } else {
-          Text(results.current ? "live" : "running…", class: results.current ? "status.live" : "status")
+          Text(results.current ? "Up to date" : "Searching…", class: results.current ? "status.live" : "status")
         }
         Spacer()
         Text(countLine, class: "status")
@@ -202,9 +202,7 @@ import UICore
   var countLine: String {
     let n = results.folder.entries.count
     let matches = n == 1 ? "1 match" : "\(n) matches"
-    guard let ns = elapsed else { return matches }
-    let tenths = (ns + 50_000) / 100_000
-    return "\(matches) · \(tenths / 10).\(tenths % 10) ms"
+    return matches
   }
 }
 

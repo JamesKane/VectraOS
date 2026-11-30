@@ -96,17 +96,24 @@ public struct ProcLine: Equatable, Sendable {
 
   public var actions: [ActionHandler] {
     func ctrl(_ c: Character) -> KeyPress { KeyPress(.character(c.unicodeScalars.first!.value), control: true) }
-    return [ActionHandler(Action("inspector.quit", label: "Quit Inspector", key: ctrl("q"))) { [self] _ in onQuit?() }]
+    return [
+      ActionHandler(Action("inspector.deselect", label: "Deselect process")) { [self] _ in
+        selected = nil
+      },
+      ActionHandler(Action("inspector.quit", label: "Quit Inspector", key: ctrl("q"))) { [self] _ in onQuit?() },
+    ]
   }
 
   public var body: Group {
     VStack(width: .percent(1), height: .percent(1)) {
-      MenuBar([MenuSpec("Inspector", ["inspector.quit"])])
+      // The program's menu: Be's groups, Quit last below a rule.
+      MenuBar([MenuSpec("Inspector", entries: [MenuItem("inspector.deselect", dimmed: selected == nil),
+                                              MenuItem("inspector.quit", ruleBefore: true)])])
       InspectorTable(app: self)
       HStack(class: "status", width: .percent(1)) {
         Text(counts, class: "status")
         Spacer()
-        Text(paused ? "paused: nobody at the desktop" : "/proc · once a second", class: "status")
+        Text(paused ? "Paused while no one is at the desktop" : "Updates every second", class: "status")
       }
     }
   }

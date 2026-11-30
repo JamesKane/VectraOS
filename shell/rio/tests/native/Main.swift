@@ -159,6 +159,16 @@ func wctl(_ ns: Namespace, _ w: Int) -> [Substring] {
     type("cat /dev/snarf\n")
     check(within(10) { text().hasSuffix("% cat /dev/snarf\nsnarfed\n% ") }, "rc writes /dev/snarf and reads it back")
 
+    // Its /bin holds the commands a person types (programs with a page in
+    // the manual's section 1), not the system's drivers, services and tests.
+    type("ls /bin\n")
+    check(within(10) { text().hasSuffix("\n% ") && text().contains("\n/bin/sleep\n") }, "rc's /bin lists its commands")
+    let bin = text()
+    checkText(bin.contains("\n/bin/rc\n") && bin.contains("\n/bin/ls\n") && bin.contains("\n/bin/plumb\n"), "rc's /bin has rc, ls and plumb")
+    for hidden in ["virtio-blk", "virtio-gpu", "xhci", "devmgr", "sys-test", "trace-test", "warmboot-test"] {
+      checkText(!bin.contains("\n/bin/" + hidden + "\n"), "rc's /bin has no \(hidden)")
+    }
+
     check(ns.writeText(w1 + "/label", "rio test"), "label is written")
     check(within(5) { (ns.readText("/svc/windows/list") ?? "").split(separator: "\n").contains { $0.hasSuffix(" rio test") } },
           "and is the window's title")
@@ -176,12 +186,12 @@ func wctl(_ ns: Namespace, _ w: Int) -> [Substring] {
     print("qemu: sendkey esc")
     check(within(5) { text().hasSuffix("% echo held\nheld\n% ") }, "and Escape again sends it")
 
-    check(ns.writeText(w1 + "/wctl", "move -minx 200 -miny 150"), "wctl takes move")
+    check(ns.writeText(w1 + "/wctl", "move -minx 100 -miny 80"), "wctl takes move")
     check(within(5) {
       let s = wctl(ns, 1)
-      return s.count == 6 && s[0] == "200" && s[1] == "150"
+      return s.count == 6 && s[0] == "100" && s[1] == "80"
     }, "the window moves")
-    check((ns.readText("/svc/windows/list") ?? "").split(separator: "\n").contains { $0.contains(" 200 150 ") },
+    check((ns.readText("/svc/windows/list") ?? "").split(separator: "\n").contains { $0.contains(" 100 80 ") },
           "in Radharc's list too")
     check(ns.writeText(w1 + "/wctl", "resize -dx 500 -dy 300"), "wctl takes resize")
     check(within(5) {

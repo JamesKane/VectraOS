@@ -46,10 +46,25 @@ public enum Wctl {
   static let parameters = ["-cd", "-dx", "-dy", "-hide", "-id", "-maxx", "-maxy", "-minx", "-miny", "-pid", "-r",
                            "-scroll", "-noscroll"]
 
-  /// A new window's place: 600 by 400 or what fits, cascading 16 points
-  /// for each of ten (`cascade`), as rio's newrect.
+  /// A terminal's cell in logical pixels, as the theme's `terminal` part
+  /// sets it (13 point mono, a 0.6 em advance, a line 1.35 em), and what a
+  /// window keeps around its cells: the part's padding, and a scrollbar's
+  /// room at the right (1cqw).
+  public static let cell: (width: Float, height: Float) = (7.8, 17.55)
+  static let around: (width: Float, height: Float) = (12 + 12.8, 8)
+
+  /// A window's size for `columns` by `rows` cells, in whole pixels: a
+  /// terminal is sized in cells (Haiku's Terminal, TermWindow.cpp).
+  public static func size(columns: Int, rows: Int) -> (width: Int, height: Int) {
+    (Int((Float(columns) * cell.width + around.width).rounded(.up)),
+     Int((Float(rows) * cell.height + around.height).rounded(.up)))
+  }
+
+  /// A new window's place: 80 by 24 cells or what fits, cascading 16
+  /// points for each of ten (`cascade`), as rio's newrect.
   public static func newRect(screen: WctlRect, cascade: Int) -> WctlRect {
-    let dx = min(600, screen.width - 8), dy = min(400, screen.height - 8)
+    let cells = size(columns: 80, rows: 24)
+    let dx = min(cells.width, screen.width - 8), dy = min(cells.height, screen.height - 8)
     let at = 32 + 16 * (cascade % 10)
     return WctlRect(minX: screen.minX + at, minY: screen.minY + at, maxX: screen.minX + at + dx, maxY: screen.minY + at + dy)
   }

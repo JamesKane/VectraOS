@@ -15,9 +15,11 @@ inspector
 `inspector` shows every process proc(4) serves, which is every service and what each started, as a table: its name, its state, its share of the CPUs over the last second, its memory and its pid.
 It is what ps(1) lists, kept current.
 A click selects a row.
+Its one menu holds Deselect process (dimmed while none is selected) and, below a rule, Quit Inspector.
 Its manifest makes it an `app` (manifest(6)), started from deskbar(4)'s menu.
 
 A thread reads each `/proc/<pid>/status` once a second while someone is at the desktop, radharc(4)'s `idle` reading `active`.
+Its status line says Updates every second, or Paused while no one is at the desktop.
 While nobody is, it reads nothing and waits until someone is, and the window says it is paused.
 A CPU share is the process's CPU time between two readings over the time between them, all the CPUs' time counting as one, so one process can show at most 100%; a process's first reading shows none.
 Control-Q quits it.

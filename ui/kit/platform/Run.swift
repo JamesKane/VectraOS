@@ -419,9 +419,13 @@ public enum GPUFrame: Sendable {
       }
       return
     }
-    // Whole points, inside the window (a menu is laid out inside it).
-    let x0 = max(0, Int(r.x)), y0 = max(0, Int(r.y))
-    let x1 = min(Int(w.runner.ui.width), Int(r.x + r.width) + 1), y1 = min(Int(w.runner.ui.height), Int(r.y + r.height) + 1)
+    // Whole points, inside the window, or inside what it allows its menus
+    // past its edges (`overlayRoom`: a menu beside it, a menu's popup is
+    // a window of its own).
+    let room = w.runner.ui.overlayRoom
+    let x0 = max(-Int(room.left), Int(r.x.rounded(.down))), y0 = max(-Int(room.top), Int(r.y.rounded(.down)))
+    let x1 = min(Int(w.runner.ui.width + room.right), Int(r.x + r.width) + 1)
+    let y1 = min(Int(w.runner.ui.height + room.bottom), Int(r.y + r.height) + 1)
     guard x1 > x0, y1 > y0 else { return }
     let area = (x: x0, y: y0, width: x1 - x0, height: y1 - y0)
     if var p = w.popup {
@@ -454,7 +458,8 @@ public enum GPUFrame: Sendable {
     else { return }
     let scale = w.config.map { Float($0.pixelWidth) / Float(max($0.width, 1)) } ?? 1
     let sx = Int(Float(p.area.x) * scale), sy = Int(Float(p.area.y) * scale)
-    let rows = min(Int(surface.height), w.size.height - sy), cols = min(Int(surface.width), w.size.width - sx)
+    // (A popup may reach past the window: the whole of its surface is drawn, from the display list.)
+    let rows = Int(surface.height), cols = Int(surface.width)
     if rows > 0 && cols > 0 {
       var view = unsafe PixelView(surface.pixels.baseAddress!.assumingMemoryBound(to: UInt32.self),
                                   stride: surface.stride / 4, x0: sx, y0: sy, width: sx + cols, height: sy + rows)

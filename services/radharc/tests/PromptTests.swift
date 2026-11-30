@@ -98,9 +98,9 @@ func refusal(_ text: String) -> String? {
   let s = Scene(width: 800, height: 600)
   let c = try question("ask=confirm thing=x", id: s.newPromptID())
   s.ask(c, now: 0)
-  // Escape too soon is ignored; return answers no confirm, nor does text.
+  // Escape too soon is ignored; text answers no confirm (return gives its default, deny: see PromptScaleTests).
   #expect(s.promptTyped(0x1B, now: Prompts.arming - 1) == .none && s.prompts.ignored == 1)
-  #expect(s.promptTyped(0x0A, now: Prompts.arming) == .none && s.promptTyped(0x61, now: Prompts.arming) == .none)
+  #expect(s.promptTyped(0x61, now: Prompts.arming) == .none)
   #expect(s.promptTyped(0x1B, now: Prompts.arming) == .answered(id: c.id, reply: Array("deny\n".utf8)))
 
   let k = try question("ask=key proto=pass server=news user? !password?", id: s.newPromptID())

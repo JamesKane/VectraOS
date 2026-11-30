@@ -6,6 +6,37 @@ Tracker, rio, Kit and UICore, the two themes) measured against those
 guidelines, one numbered defect to an entry. Nothing is fixed here; the
 owner picks from the list.
 
+## Status, 2026-11-29
+
+Fixed on main (the merges at 2c485d4a, gated together: brimstone's
+amd64 and arm64 and the board's board-test):
+
+- **Window frame and tab:** WF1 to WF7 (Haiku's frame, D199).
+- **Deskbar and menus:** DB1 to DB7, MN1 to MN5.
+- **Kit controls:** KC1 to KC7.
+- **Tracker:** TR1, TR2.
+- **rc and rio:** RC1 to RC3.
+- **Dialogs and the trusted prompt:** DL1 to DL3.
+- **Text and language:** TL1 to TL4.
+- **Functional bugs:** FB1 to FB5. FB4 was not seen again after the EL0
+  wfe fix.
+
+Open:
+
+- **WF8, a window's shadow:** it needs alpha composition in Radharc's
+  scene (D110).
+- **DB7:** an app's own icon in Deskbar waits for a manifest `icon`
+  directive.
+- **Cascaded menus:** a cascaded menu's popup is the bounding box of
+  all its levels, so the chrome shows between a submenu and its parent;
+  one popup per level is needed.
+- **Deskbar's corner:** the panel reaches its corner by moving itself,
+  because `Scene.place` holds every window a tab's height below the top;
+  panels should skip that clamp.
+- **Not yet checked:**
+  - scales other than 1;
+  - a screenshot of the board at its own resolution.
+
 ## How to read it
 
 **Severity.** *Broken*: something is missing, clipped or unreadable, so the

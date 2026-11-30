@@ -18,4 +18,5 @@ enum Usage {
   static let ps = ["usage: ps [-anpr]"]
   static let kill = ["usage: kill name ..."]
   static let sleep = ["usage: sleep time"]
+  static let plumb = ["usage: plumb [-d port] [-t type] [-a attributes] [-w directory] data ..."]
 }

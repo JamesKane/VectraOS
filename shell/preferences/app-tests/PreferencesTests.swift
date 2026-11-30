@@ -55,8 +55,8 @@ func fonts() throws -> Fonts {
 }
 
 /// Presses the button labelled `label` (the n-th, from 0).
-@MainActor func press(_ r: Runner, _ label: String, _ n: Int = 0) throws {
-  let found = r.ui.access.filter { $0.role == .button && $0.label == label }
+@MainActor func press(_ r: Runner, _ label: String, _ n: Int = 0, role: Role = .button) throws {
+  let found = r.ui.access.filter { $0.role == role && $0.label == label }
   let b = try #require(n < found.count ? found[n] : nil)
   let at = (b.x + b.width / 2, b.y + b.height / 2)
   r.frame(FrameInput(pointerX: at.0, pointerY: at.1))
@@ -94,13 +94,13 @@ func fonts() throws -> Fonts {
   let look = PreferenceApp(area: "Appearance", store: store)
   let r = try runner(look)
   r.frame(FrameInput())
-  #expect(r.ui.access.filter { $0.role == .button }.map { $0.label }.prefix(2) == ["platinum-indigo", "neon-tab"])
-  try press(r, "neon-tab")
+  #expect(r.ui.access.filter { $0.role == .toggle }.map { $0.label }.prefix(2) == ["Platinum Indigo", "Neon Tab"])
+  try press(r, "Neon Tab", role: .toggle)
   #expect(store.values["Appearance:Theme"] == .string("neon-tab"))
   let bar = PreferenceApp(area: "Deskbar", store: store)
   let rb = try runner(bar)
   rb.frame(FrameInput())
-  try press(rb, "On", 1)  // the gauges
+  try press(rb, "Gauges", role: .toggle)
   #expect(store.values["Deskbar:Gauges"] == .bool(false) && bar.values == [.bool(true), .bool(false)])
 }
 

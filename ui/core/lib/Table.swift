@@ -43,17 +43,33 @@ public struct TableEvents: Sendable {
 }
 
 extension UI {
+  /// A column's header: over its data, so its text starts where its
+  /// cells' do (the cell's padding) and a numeric column's ends where the
+  /// numbers do.
+  @discardableResult
+  mutating func headerCell(_ id: String, _ text: String, width: Float, numeric: Bool, clickable: Bool) -> Signal {
+    var flags: BoxFlags = [.text]
+    if clickable { flags = flags.union(.clickable) }
+    if numeric { flags = flags.union(.end) }
+    let s = box(id, class: "table.header", text: text, width: .pixels(width), height: .text(), flags: flags)
+    let cell = theme.style("table.cell").padding, me = boxes.count - 1
+    boxes[me].style.padding.left = max(boxes[me].style.padding.left, cell.left)
+    boxes[me].style.padding.right = max(boxes[me].style.padding.right, cell.right)
+    return s
+  }
+
   /// A table of `count` rows under `columns`' headers (`sort`'s column's
   /// header marked ↑ or ↓); `editing`'s first cell is a text field over
   /// `editText`; `reveal` is scrolled into view.
   public mutating func table(_ id: String, label: String = "", count: Int, rowHeight: Float, columns: [String],
-                             widths: [Float], numeric: [Bool] = [], sort: (column: Int, descending: Bool)? = nil,
+                             widths columnWidths: [Float], numeric: [Bool] = [], sort: (column: Int, descending: Bool)? = nil,
                              editing: Int? = nil, editText: inout String, reveal: Int? = nil,
                              row: (Int) -> TableRow) -> TableEvents
   {
     var events = TableEvents()
     open(id, width: .percent(1), height: .grow(), axis: .vertical)
     let scrollKey = UI.hash(parentKey, "rows")
+    let widths = fitColumns(scrollKey, columnWidths)
     let rowWidth = columnsWidth(scrollKey, widths)
     // The headers, then the storyboard's rule under them; the headers
     // follow the rows across (M6l).
@@ -61,8 +77,7 @@ extension UI {
     for (c, name) in columns.enumerated() {
       let w = c < widths.count ? widths[c] : 0
       let mark = sort.map { $0.column == c ? ($0.descending ? " ↓" : " ↑") : "" } ?? ""
-      let s = box("h\(c)", class: "table.header", text: name + mark, width: .pixels(w), height: .text(),
-                  flags: [.text, .clickable])
+      let s = headerCell("h\(c)", name + mark, width: w, numeric: c < numeric.count && numeric[c], clickable: true)
       accessible(.columnHeader, label: name)
       if s.clicked { events.header = c }
     }

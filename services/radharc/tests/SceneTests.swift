@@ -54,7 +54,11 @@ import Testing
 @Test func theGripAsksForANewSize() {
   let s = Scene(width: 800, height: 600)
   let (w, _) = s.open(title: "w", width: 200, height: 100)
+  // The border's corner, not the content's: the content's own corner is the client's.
   _ = s.moveTo(w.content.maxX - 4, w.content.maxY - 4)
+  _ = s.button(down: true)
+  _ = s.button(down: false)
+  _ = s.moveTo(w.content.maxX + 1, w.content.maxY + 1)
   _ = s.button(down: true)
   let e = s.moveBy(50, 20)
   #expect(e == [.configure(window: w.id, width: 250, height: 120, seq: 2, focused: true)])
@@ -62,6 +66,116 @@ import Testing
   #expect(w.content.width == 200)
   _ = s.button(down: false)
   #expect(w.content.width == 250 && w.content.height == 120)
+}
+
+/// Every edge resizes, the left and top moving the content's corner, the cursor says so, a corner is two edges, and
+/// the content is never an edge.
+@Test func everyEdgeResizesAndTheCursorSaysSo() {
+  let s = Scene(width: 800, height: 600)
+  let (w, _) = s.open(title: "w", width: 300, height: 200)
+  let c = w.content, b = w.border
+  #expect(w.resizeEdges(c.x + 10, c.y + 10) == nil && w.resizeEdges(c.maxX - 1, c.maxY - 1) == nil)
+  func edges(_ x: Int, _ y: Int) -> (l: Bool, r: Bool, t: Bool, b: Bool)? {
+    w.resizeEdges(x, y).map { ($0.contains(.left), $0.contains(.right), $0.contains(.top), $0.contains(.bottom)) }
+  }
+  let mx = c.x + c.width / 2, my = c.y + c.height / 2
+  #expect(edges(mx, c.maxY + b - 1)?.b == true && edges(mx, c.maxY + b - 1)?.r == false)
+  #expect(edges(mx, c.y - 1)?.t == true && edges(c.x - 1, my)?.l == true && edges(c.maxX, my)?.r == true)
+  // A corner: within a grip's length along either border.
+  #expect(edges(c.maxX + 1, c.maxY + 1).map { $0.r && $0.b } == true)
+  #expect(edges(c.maxX + 1, c.maxY - 10).map { $0.r && $0.b } == true)
+  #expect(edges(c.x - 1, c.y + 3).map { $0.l && $0.t } == true)
+  #expect(edges(c.x + 3, c.maxY).map { $0.l && $0.b } == true)
+  // The cursor: left-right on the right edge, up-down on the bottom, a diagonal at corners.
+  _ = s.moveTo(c.maxX + 1, my)
+  #expect(s.cursorKind == 1)
+  _ = s.moveTo(mx, c.maxY + 1)
+  #expect(s.cursorKind == 2)
+  _ = s.moveTo(c.maxX + 1, c.maxY + 1)
+  #expect(s.cursorKind == 3)
+  _ = s.moveTo(c.x - 1, c.maxY + 1)
+  #expect(s.cursorKind == 4)
+  _ = s.moveTo(mx, my)
+  #expect(s.cursorKind == 0)
+  // The left edge dragged left (not past the screen's edge, which stops the pointer): wider, and its left moves with the pointer once released.
+  _ = s.moveTo(c.x - 1, my)
+  _ = s.button(down: true)
+  let e = s.moveBy(-35, 0)
+  #expect(e == [.configure(window: w.id, width: 335, height: 200, seq: 2, focused: true)])
+  _ = s.button(down: false)
+  #expect(w.content == Rect(x: c.x - 35, y: c.y, width: 335, height: 200))
+  // The top edge dragged down: shorter, its top moving down.
+  let d = w.content
+  _ = s.moveTo(d.x + 50, d.y - 1)
+  _ = s.button(down: true)
+  _ = s.moveBy(0, 30)
+  _ = s.button(down: false)
+  #expect(w.content == Rect(x: d.x, y: d.y + 30, width: 335, height: 170))
+}
+
+/// A second click on the tab within the double-click time hides the window; a slower one, or one on another window, doesn't.
+/// The clicks carry their own times, so nothing here waits.
+@Test func aDoubleClickOnTheTabHidesTheWindow() {
+  let s = Scene(width: 800, height: 600)
+  let (w, _) = s.open(title: "w", width: 300, height: 200)
+  func click(_ at: Int64) {
+    _ = s.moveTo(w.tab.x + w.tab.width / 2, w.tab.y + w.tab.height / 2)
+    _ = s.button(down: true, at: at)
+    _ = s.button(down: false, at: at + 1_000_000)
+  }
+  click(1_000_000_000)
+  click(1_000_000_000 + Scene.doubleClickTime + 10_000_000)  // too late: a first click again
+  #expect(!w.hidden)
+  click(1_000_000_000 + Scene.doubleClickTime + 200_000_000)
+  #expect(w.hidden)
+}
+
+@Test func aWindowThatIsNotResizableHasNoEdges() {
+  let s = Scene(width: 800, height: 600)
+  let (w, _) = s.open(title: "w", width: 300, height: 200)
+  _ = s.setLimits(w.id, flags: WindowLimits.notResizable, minWidth: 0, minHeight: 0)
+  #expect(w.resizeEdges(w.content.maxX + 1, w.content.maxY + 1) == nil)
+  _ = s.moveTo(w.content.maxX + 1, w.content.maxY + 1)
+  #expect(s.cursorKind == 0)
+}
+
+@Test func aLeastSizeHoldsAResizeAndAZoomAndEnlargesAWindow() {
+  let s = Scene(width: 800, height: 600)
+  let (w, _) = s.open(title: "w", width: 300, height: 200)
+  let e = s.setLimits(w.id, flags: 0, minWidth: 350, minHeight: 100) ?? []
+  #expect(w.content.width == 350 && e.contains { if case .configure(_, 350, 200, _, _) = $0 { true } else { false } })
+  _ = s.moveTo(w.content.maxX + 1, w.content.maxY + 1)
+  _ = s.button(down: true)
+  _ = s.moveBy(-200, -150)
+  _ = s.button(down: false)
+  #expect(w.content.width == 350 && w.content.height == 100)
+}
+
+@Test func aWindowThatIsNotZoomableDoesNotZoom() {
+  let s = Scene(width: 800, height: 600)
+  let (w, _) = s.open(title: "w", width: 300, height: 200)
+  _ = s.setLimits(w.id, flags: WindowLimits.notZoomable, minWidth: 0, minHeight: 0)
+  #expect(s.zoom(w.id) == [] && !w.zoomed)
+}
+
+/// Zoom leaves a panel in the corner its place: the larger of what is left of it and below it.
+@Test func zoomLeavesAPanelsCorner() {
+  let s = Scene(width: 1280, height: 800)
+  let (bar, _) = s.open(title: "bar", width: 200, height: 500)
+  _ = s.setPanel(bar.id, true)
+  _ = s.place(bar.id, x: 1280 - 200 - 8, y: 8)
+  let (w, _) = s.open(title: "w", width: 300, height: 200)
+  _ = s.zoom(w.id)
+  let f = bar.frame
+  #expect(w.zoomed && w.content.maxX + w.border <= f.x && w.content.y == w.tabHeight + w.border)
+  #expect(w.content.intersection(f).isEmpty && w.frame.intersection(f).isEmpty)
+  #expect(w.content.maxY + w.border == 800)
+  // A wide, short panel along the top: the window zooms below it.
+  _ = s.zoom(w.id)
+  _ = s.place(bar.id, x: 8, y: 8)
+  _ = s.resize(bar.id, width: 1200, height: 60)
+  _ = s.zoom(w.id)
+  #expect(w.frame.y >= bar.frame.maxY && w.content.maxX + w.border == 1280)
 }
 
 @Test func composingDrawsBackgroundDecorationsLayersAndCursor() {
@@ -110,7 +224,7 @@ import Testing
   let effects = s.setFullscreen(w.id, true) ?? []
   #expect(effects.contains { if case .configure(let id, 320, 240, _, true) = $0 { id == w.id } else { false } })
   #expect(effects.contains(.focus(window: w.id)))
-  #expect(w.content == Rect(x: 0, y: 0, width: 320, height: 240) && w.frame == w.content && w.tab.isEmpty && w.grip.isEmpty)
+  #expect(w.content == Rect(x: 0, y: 0, width: 320, height: 240) && w.frame == w.content && w.tab.isEmpty && w.resizeEdges(5, 5) == nil)
   #expect(s.fullscreenOnTop === w && s.windows.last === w)
   w.layers = [Layer(image: 0, color: 0x00AB_CDEF, rect: Rect(x: 0, y: 0, width: 320, height: 240))]
   var target = [UInt32](repeating: 0xDEAD, count: 320 * 240)
@@ -241,7 +355,7 @@ import Testing
   #expect(s.place(w.id, x: 420, y: 260) == [.moved(window: w.id, x: 420, y: 260)])
   #expect(w.content.x == 420 && w.content.y == 260 && w.placed)
   // Kept where its tab can be grabbed.
-  #expect(s.place(w.id, x: 5000, y: -50) == [.moved(window: w.id, x: 800 - 21, y: 21)])
+  #expect(s.place(w.id, x: 5000, y: -50) == [.moved(window: w.id, x: 800 - (w.tabHeight + w.border), y: w.tabHeight + w.border)])
   _ = s.place(w.id, x: 100, y: 100)
   // The tab dragged: one `moved`, on release.
   _ = s.top(w.id)
@@ -360,8 +474,8 @@ import Testing
   _ = s.moveTo(w.zoomBox.x + 2, w.zoomBox.y + 2)
   _ = s.button(down: true)
   let zoomed = s.button(down: false)
-  #expect(w.zoomed && w.content.width == 798 && w.content.y == Scene.tabHeight + Scene.border)
-  #expect(zoomed.contains { if case .configure(_, 798, 600 - Scene.tabHeight - 2 * Scene.border, _, _) = $0 { true } else { false } })
+  #expect(w.zoomed && w.content.width == 800 - 2 * Scene.border && w.content.y == Scene.tabHeight + Scene.border)
+  #expect(zoomed.contains { if case .configure(_, 800 - 2 * Scene.border, 600 - Scene.tabHeight - 2 * Scene.border, _, _) = $0 { true } else { false } })
   _ = s.zoom(w.id)
   #expect(!w.zoomed && w.content == before)
 }

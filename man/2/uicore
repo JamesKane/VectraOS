@@ -75,10 +75,14 @@ It calls nothing in the system, so a service or a host tool links it as an app d
 `UI` is immediate mode: each frame the app calls its widgets again (`label`, `button`, `open` and `close` around a container, `custom`, `spacer`, and the tables, menus, scrollbars, fields and text areas), each keyed by an id.
 What must outlive a frame, the rectangle a box had and whether it is hot or pressed, is kept by key underneath; a box not built in a frame loses it.
 Layout is two passes, sizes then positions, each box's size on an axis being pixels, its text's, a fraction of its parent's, or its children's, with a strictness that says how far it gives when there is too little room.
+A text area scrolls by whole lines, by the wheel, its bar or the caret, so the first line in view is whole under the area's top padding; a scroll box keeps its bars beside what it holds, never over it, and a table whose columns fill its box gives its first column the room a bar takes.
+A table's numeric columns have their headers ending where their numbers do.
+`checkbox` and `radio` draw a choice from the `check` and `radio` parts, each with its label, and say whether it was clicked, a click or Space on it; `openGroup` frames what follows, until `close`, under a legend over its top edge (`group`, `group.legend`).
 A focused field or text area takes Undo and Redo (Control-Z, Control-Shift-Z) on its own history, and Cut, Copy and Paste (`edit.cut`, `edit.copy` and `edit.paste`: Control-X, C and V) through the platform's `clipboard`, its text; a secure field never gives its text, and a field pastes a newline as a space.
 With no clipboard set, they do nothing.
 `begin` takes the frame's input (the pointer, keys, wheel); `end` compares the frame's display list with the last, and `changed` is false if nothing differs, so an idle app presents nothing.
 `pending` asks for another frame: for an invocation waiting, or when the frame changed what the next one builds (the box under the pointer, a submenu opened by resting on its item), so a hover shows without the pointer moving again.
+A menu is kept inside the window unless the UI's `overlayRoom` says how far past each edge it may go; `menu`'s `leftward` has its submenus open to the left of their parents from the first. A menu's rows are flat (lit only under the pointer), a submenu's item has a triangle, and the groups of a menu are separated by a rule drawn as a darker line over a lighter one when the theme's `menu.rule` has a fill that differs from its ink, else as one line.
 
 Every widget takes a style class (`button.primary`, `table.row.selected`), looked up in the theme with dot fallback; pressed is the class with `.held`.
 `Chrome` draws the system's decorations from the theme: windows' tabs and bodies, desktop icons, the Deskbar.

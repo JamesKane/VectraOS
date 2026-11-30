@@ -98,8 +98,27 @@ public enum Column {
     case name: return "Name"
     case size: return "Size"
     case modified: return "Modified"
-    default: return column
+    case type: return "Kind"
+    default: return attributeTitle(column)
     }
+  }
+
+  /// An attribute's name as a header says it: the part after its
+  /// namespace's colon, its words apart and lower case but the first
+  /// ("Audio:ReleaseYear" is "Release year").
+  static func attributeTitle(_ column: String) -> String {
+    var word: [UInt8] = []
+    var after = false
+    for b in column.utf8 {
+      if !after {
+        if b == UInt8(ascii: ":") { after = true }
+        continue
+      }
+      let upper = b >= UInt8(ascii: "A") && b <= UInt8(ascii: "Z")
+      if upper && !word.isEmpty { word.append(UInt8(ascii: " ")) }
+      word.append(upper && !word.isEmpty ? b + 32 : b)
+    }
+    return word.isEmpty ? column : String(decoding: word, as: UTF8.self)
   }
 
   /// Whether its values are numbers (right-aligned).

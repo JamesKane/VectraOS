@@ -15,20 +15,22 @@ deskbar
 # DESCRIPTION
 
 `deskbar` is the desktop's panel, after Be's Deskbar.
-Started by launcher(8) in the desktop's images, it opens a panel at the screen's top right (radharc(4): above every window, undecorated) and sizes it to what it shows, an open menu included.
+Started by launcher(8) in the desktop's images, it opens a panel flush in the screen's top right corner (radharc(4): above every window, undecorated, with no margin) and sizes it to what it shows.
+A menu is not part of the panel: it opens beside it, at its left, in a popup of its own (kit(2)), so it never covers the panel's rows, and its submenus cascade further to the left, beside their parent, marked with a triangle; the groups of a menu are separated by a rule.
 From the top:
 
-: The VECTRAOS menu
-  Find… (tracker(4)'s query window, through the plumber's `tracker/find`), Drawer (notices(4)'s drawer, opened or closed through its `ctl`, where the image has notices), Lock (radharc(4)'s lock screen, through `/svc/windows/ctl`), the Recent documents, folders and apps (settings(2)'s `Recent`), the launcher's apps to start, and Preferences →, the preference apps, then, below a rule, Restart and Shut down.
+: The VectraOS menu
+  Find… (tracker(4)'s query window, through the plumber's `tracker/find`), Drawer (notices(4)'s drawer, opened or closed through its `ctl`, where the image has notices), Lock (radharc(4)'s lock screen, through `/svc/windows/ctl`), the Recent documents, folders and applications (settings(2)'s `Recent`), each a submenu, the launcher's apps to start, by name, and Preferences, a submenu of the preference apps, then, below a rule, Restart and Shut down.
   Restart and Shut down ask the machine through the launcher's `machine` tree (launcher(8), reboot(8)): the services are told and given time to end, fs's volume is committed, the devices are quiesced, and the machine resets or powers off.
-  An app is a manifest's `app` (manifest(6)), bootfs's or one installed on the volume (launcher(8)), listed in `/svc/launcher/apps` and started by writing `start <service>` to `/svc/launcher/ctl`, with no arguments; the panel draws its menus inside itself, so a submenu takes the menu's place rather than cascading beside it.
+  An app is a manifest's `app` (manifest(6)), bootfs's or one installed on the volume (launcher(8)), listed in `/svc/launcher/apps` and started by writing `start <service>` to `/svc/launcher/ctl`, with no arguments.
+  An app whose manifest says `test` (a test or a benchmark) is not in the menu, but the launcher starts it when asked.
 : The tray
-  A button for each of Radharc's workspaces, `T` for one that is tiled and `S` for one in `space`, the one shown in the focus colour; a click shows that workspace (radharc-windows(5)'s `workspace`).
+  A button for each of Radharc's workspaces, its number and a small picture of its layout (windows tiled, or windows placed freely), the one shown pressed in; a click shows that workspace (radharc-windows(5)'s `workspace`).
   Then the clock's place, which Radharc draws in (`showClock`, radharc-window(5)): the time, UTC, in 24 hours or 12 as `Deskbar:Clock24` says.
 : The gauges
-  CPU, the percentage of the CPUs' time that wasn't idle over the last second (proc(4)'s `/proc/cpu`), and PACING, the 99th percentile of how late Radharc's latch woke, in milliseconds (radharc(4)'s `pacing`), each a bar and its reading; shown while `Deskbar:Gauges` is on.
+  Processor, the percentage of the CPUs' time that wasn't idle over the last second (proc(4)'s `/proc/cpu`), and Frame delay, the 99th percentile of how late Radharc's latch woke, in milliseconds ("0.4 ms") (radharc(4)'s `pacing`), each a bar and its reading; shown while `Deskbar:Gauges` is on.
 : The running apps
-  Radharc's windows grouped by the app each says it belongs to, or by its title, with how many; the focused one's in the theme's focus colour.
+  Radharc's windows grouped by the app each says it belongs to, or by its title; the focused one in bold. Each has its icon and name.
   An app whose desktop window is up, as Tracker's, is listed with no windows open.
   A click opens Be's app menu: its windows (a hidden one marked), then Hide all, Show all and Close all.
 
@@ -67,7 +69,7 @@ attr /data/Settings/Deskbar Deskbar:Clock24 false
 # FILES
 
 : `/svc/deskbar/status`
-  Read only, a line each: `ready` once the panel is up; `clock <x> <y> <w> <h> <24|12>`, the clock's place in the panel; `apps <n>`, the launcher's apps; `workspaces` and each workspace's letter, `*` after the one shown (`workspaces T* S S T`); `running <name> <n>` for each running app; `desktop idle` or `desktop active`; `gauges on` or `off`; `cpu open` or `closed`, whether it holds `/proc/cpu`; `gauge <name> <reading>` for each gauge shown; and `wakeups <n>`, how many times its loop has woken.
+  Read only, a line each: `ready` once the panel is up; `clock <x> <y> <w> <h> <24|12>`, the clock's place in the panel; `screen <w> <h>`; `panel <x> <y> <w> <h>`, where the panel is on the screen; `apps <n>`, the launcher's apps; `menu <n>`, those its menu lists (not the `test` ones); `menu open <x> <y> <w> <h>` while a menu is open, its place on the screen; `workspaces` and each workspace's mode, `T` tiled or `S` space, `*` after the one shown (`workspaces T* S S T`); `running <name> <n>` for each running app; `desktop idle` or `desktop active`; `gauges on` or `off`; `cpu open` or `closed`, whether it holds `/proc/cpu`; `gauge <name> <reading>` for each gauge shown; and `wakeups <n>`, how many times its loop has woken.
 : `/data/Settings/Deskbar`
   `Deskbar:Clock24` and `Deskbar:Gauges` (settings(2)), followed as they change.
 : `/data/Settings/Recent`
@@ -79,8 +81,8 @@ tracker(4), radharc(4), radharc-window(5), radharc-windows(5), proc(4), launcher
 
 # BUGS
 
-There are no GPU or AUDIO gauges: there is no GPU compositing or audio service to read them from.
-Only the last gauge, PACING, is named to assistive clients: the gauges are drawn as one box.
+There are no graphics or audio gauges: there is no GPU compositing or audio service to read them from.
+Only the last gauge, Frame delay, is named to assistive clients: the gauges are drawn as one box.
 The tray has no replicants, and the menu has no About.
 Restart and Shut down ask nothing first: a click on either at once ends the apps with what they hold unsaved, as at a power cut; and where the launcher has no devmgr (an image with no devices) they do nothing but say `refused` to the log.
 `/proc/cpu` reopened after an idle spell reads the percentage last shown until proc's next sample, a second later; if proc restarts while it is open, the CPU gauge stops changing until the desktop next goes idle and active again.

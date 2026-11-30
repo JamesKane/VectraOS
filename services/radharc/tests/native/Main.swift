@@ -213,6 +213,109 @@ func keyboardChecks(_ ns: Namespace, _ ring: inout InputConsumer, _ doorbell: bo
   check(back?.ax == 0x23, "US: shift-3 types #")
   _ = waitFor(&ring, doorbell, seconds: 1) { _ in false }
 }
+/// The frame (D199): Platinum Indigo's pixels at their documented offsets around the window placed at (100, 100), 200 by
+/// 120; the content's first row below the tab; a drag on an edge resizes, one in the client's own corner reaches the
+/// client; a window that says it is not resizable keeps its size; zoom leaves a panel's corner; and the window put back.
+/// Every check waits on state (the pixels drawn, the list's rectangle), never on a time.
+func frameChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClient, _ ring: inout InputConsumer,
+                 _ doorbell: borrowing Handle, _ window: inout RadharcIPC.WindowClient, screen: (Int, Int))
+{
+  func until(_ done: () -> Bool) -> Bool {
+    let deadline = Clock.monotonic() + 20_000_000_000
+    while !done() {
+      if Clock.monotonic() > deadline { return false }
+      sleep(until: Clock.monotonic() + 20_000_000)
+    }
+    return true
+  }
+  /// My window's id and its content (x, y, width, height), from the list.
+  func mine() -> (id: UInt32, rect: [Int])? {
+    for line in Array((ns.readText("/svc/windows/list") ?? "").utf8).split(separator: 0x0A) {
+      let s = String(decoding: line, as: UTF8.self)
+      guard holds(s, " desktop-test") else { continue }
+      let n = line.split(separator: 0x20).prefix(5).map { $0.reduce(0) { $0 * 10 + Int($1) - 0x30 } }
+      if n.count == 5 { return (UInt32(n[0]), Array(n.dropFirst())) }
+    }
+    return nil
+  }
+  func rect() -> [Int] { mine()?.rect ?? [] }
+  func move(_ x: Int, _ y: Int) -> Bool {
+    let p = statusNumbers(ns, "pointer")
+    guard p.count == 2 else { return false }
+    print("qemu: mouse_move \(x - p[0]) \(y - p[1])")
+    return until { statusNumbers(ns, "pointer") == [x, y] }
+  }
+  /// Press at (x, y), drag to (x2, y2), release.
+  func drag(_ x: Int, _ y: Int, to x2: Int, _ y2: Int) -> Bool {
+    guard move(x, y) else { return false }
+    print("qemu: mouse_button 1")
+    guard move(x2, y2) else { return false }
+    print("qemu: mouse_button 0")
+    return true
+  }
+  guard let me = mine(), let wch = try? ns.connect("/svc/windows/windows") else {
+    check(false, "the frame's checks find the window")
+    return
+  }
+  var windows = RadharcIPC.WindowsClient(channel: wch)
+  check(me.rect == [100, 100, 200, 120], "the window is where it placed itself")
+
+  // The frame's pixels: Platinum Indigo's 5 px border outside the content (95..99, 300..304; rows 95..99 and 220..224),
+  // lit from the top left, the outermost pixel darkest at the bottom and right.
+  check(until { pixel(ns, 96, 160, is: "f9f7f1") }, "the left border's second pixel is the light")
+  check(pixel(ns, 97, 160, is: "d8d4cb"), "its third is the frame's own colour")
+  check(pixel(ns, 304, 160, is: "2b2618") && pixel(ns, 302, 160, is: "d8d4cb"), "the right border's outermost pixel is the darkest")
+  check(pixel(ns, 200, 224, is: "2b2618") && pixel(ns, 200, 222, is: "d8d4cb"), "the bottom border's, the same")
+  // The corner's marks, a grip's length (22) from the corner, across the border.
+  check(pixel(ns, 302, 203, is: "827d72") && pixel(ns, 283, 222, is: "827d72"), "the corner is marked 22 pixels from it")
+  // The content starts below the tab and the border: its first row is the client's, the rows above are the frame's.
+  check(pixel(ns, 150, 100, is: "336699") && !pixel(ns, 150, 99, is: "336699") && !pixel(ns, 150, 95, is: "336699"),
+        "the content's first row is below the border and the tab")
+  check(!pixel(ns, 120, 90, is: "3f5868") && !pixel(ns, 120, 90, is: "336699"), "the tab is above the border, on the frame")
+
+  // A press in the client's own corner reaches the client, and resizes nothing.
+  check(move(298, 218), "the pointer goes to the content's last pixel")
+  print("qemu: mouse_button 1")
+  let pressed = waitFor(&ring, doorbell, seconds: 20) { $0.kind == .buttonDown }
+  print("qemu: mouse_button 0")
+  _ = waitFor(&ring, doorbell, seconds: 20) { $0.kind == .buttonUp }
+  check(pressed && rect() == [100, 100, 200, 120], "a press in the client's corner is the client's")
+
+  // A drag on an edge resizes: the right edge wider, the left one wider and moving the content's corner.
+  check(drag(302, 160, to: 342, 160) && until { rect() == [100, 100, 240, 120] }, "a drag on the right edge resizes")
+  check(drag(97, 160, to: 87, 160) && until { rect() == [90, 100, 250, 120] }, "a drag on the left edge resizes and moves it")
+  check(drag(150, 97, to: 150, 87) && until { rect() == [90, 90, 250, 130] }, "a drag on the top edge resizes")
+  check(drag(200, 223, to: 200, 233) && until { rect() == [90, 90, 250, 140] }, "a drag on the bottom edge resizes")
+
+  // Not resizable: the same drag does nothing.
+  check((try? window.setLimits(flags: 1, minWidth: 0, minHeight: 0)) != nil, "it says it is not resizable")
+  check(move(100, 100), "the pointer moves aside")
+  check(drag(342, 160, to: 380, 160), "the edge is dragged")
+  check(rect() == [90, 90, 250, 140], "a window that is not resizable keeps its size")
+  check((try? window.setLimits(flags: 0, minWidth: 0, minHeight: 0)) != nil, "and resizable again")
+
+  // Zoom leaves a panel's corner: a panel at the screen's top right, 150 by 300; the window zoomed lies left of it.
+  if let opened = try? compositor.open(title: "panel", width: 150, height: 300) {
+    var bar = RadharcIPC.WindowClient(channel: opened.takeWindow())
+    check((try? bar.setPanel(true)) != nil && (try? bar.place(x: Int32(screen.0 - 158), y: 8)) != nil,
+          "a panel opens in the corner")
+    check((try? windows.zoom(id: me.id)) != nil && until { rect().count == 4 && rect()[2] > 300 }, "the window zooms")
+    let z = rect()
+    check(z.count == 4 && z[0] + z[2] + 5 <= screen.0 - 158 && z[1] > 25 && z[1] < 35 && z[1] + z[3] + 5 == screen.1,
+          "zoomed, its frame is left of the panel and fills the screen's height")
+    check((try? windows.zoom(id: me.id)) != nil && until { rect() == [90, 90, 250, 140] }, "zoomed again, it is back")
+    _ = consume bar
+  } else {
+    check(false, "a panel opens")
+  }
+
+  // Put back where the rest of the checks have it.
+  check((try? windows.resize(id: me.id, width: 200, height: 120)) != nil && (try? windows.move(id: me.id, x: 100, y: 100)) != nil
+          && until { rect() == [100, 100, 200, 120] }, "the window is put back")
+  check(until { pixel(ns, 150, 180, is: "336699") }, "and drawn again")
+  _ = consume windows
+}
+
 
 /// Mailbox (D184): a window presenting faster than the vblank is never refused, and each present drawn replaces the one
 /// queued before it, whose image is free when the call returns; a present not yet drawn leaves the drawn one before it to
@@ -379,7 +482,7 @@ func floodChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClien
     // The console in a window: Radharc's first client.
     var consoleWindow = false
     for _ in 0..<200 where !consoleWindow {
-      consoleWindow = holds(ns.readText("/svc/windows/list") ?? "", " console\n")
+      consoleWindow = holds(ns.readText("/svc/windows/list") ?? "", " System log\n")
         && holds(ns.readText("/mnt/console/status") ?? "", "window ")
       if !consoleWindow { sleep(until: Clock.monotonic() + 50_000_000) }
     }
@@ -695,6 +798,7 @@ func floodChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClien
       check(false, "another window to focus")
     }
 
+    frameChecks(ns, &compositor, &ring, doorbell, &window, screen: (sw, sh))
     mailboxChecks(ns, &compositor)
     floodChecks(ns, &compositor)
 

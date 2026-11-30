@@ -135,6 +135,27 @@ struct AreaHistory: Sendable {
 }
 
 extension UI {
+  /// `offset` (what the wheel, a bar or the program made of the offset
+  /// `previous`) on a whole line of `line`: the nearest, a notch too small
+  /// to reach the next one still a line's step, and past `most` (the box's
+  /// end) to the last line that holds the end.
+  static func snapToLines(_ offset: Float, line: Float, previous: Float, most: Float, wheel: Float = 0) -> Float {
+    guard line > 0 else { return offset }
+    // Up from the end: the box clamped the offset to its own end, which the
+    // last whole line lies past, so a notch smaller than that gap was lost.
+    // It still moves a line.
+    if wheel < 0 && previous >= most - 0.5 {
+      let was = (previous / line).rounded()
+      return max(0, min(((previous + wheel) / line).rounded(), was - 1) * line)
+    }
+    let end = (most / line).rounded(.up) * line
+    if offset >= most - 0.5 { return max(0, end) }
+    var lines = (offset / line).rounded()
+    // (Positions are on whole pixels, so equal is within one.)
+    if abs(lines * line - previous) < 1 && abs(offset - previous) >= 1 { lines += offset > previous ? 1 : -1 }
+    return min(max(0, lines * line), end)
+  }
+
   /// A multi-line text area editing `document`, in class `name` (its
   /// lines' style; focused, `name.focused`), filling what it's given.
   @discardableResult
@@ -312,11 +333,34 @@ extension UI {
       widest = max(widest, Float(l.count) * style.textSize * 0.62)
     }
     let contentHeight = Float(document.lines.count) * lh
-    _ = scrollBox(id, class: classes, width: width, height: height, flags: [.clickable, .background, .focusable, .editable])
+    _ = scrollBox(id, class: classes, width: width, height: height, flags: [.clickable, .background, .focusable, .editable],
+                    barsAfter: true)
+    // A text area scrolls by whole lines: the first line in view is whole
+    // at the top of the content, never cut by the box's edge (a terminal
+    // shows whole lines, as Be's Terminal does). The wheel, the bar and
+    // the caret's keeping in view land on a line.
+    let areaBox = boxes.count - 1
+    let barBottom = boxes[areaBox].barInset.bottom
+    var shownScroll = scroll.1
+    // (The wheel this box takes, down positive.)
+    let wheel: Float = boxes[areaBox].key == wheelTarget.y && !(input.shift && input.scrollX == 0) ? input.scroll : 0
+    if let s = slot(key) {
+      let most = max(0, slots[s].content - (last?.height ?? 0) + barBottom)
+      var snapped = UI.snapToLines(slots[s].scroll, line: lh, previous: scroll.1, most: most, wheel: wheel)
+      snapped = Float(Int(snapped * painter.scale + 0.5)) / painter.scale
+      slots[s].scroll = snapped
+      boxes[areaBox].scrollY = snapped
+      shownScroll = snapped
+    }
     accessible(.textField, label: label.isEmpty ? id : label, value: document.text)
     box("content", width: .pixels(widest + style.padding.left + style.padding.right + Theme.cqw(1)),
         height: .pixels(contentHeight + style.padding.top + style.padding.bottom))
     close()
+    // The bars, over the area's ground, beside its text.
+    if let r = last, let s = slot(key) {
+      let content = (height: slots[s].content, width: slots[s].contentWidth)
+      drawBars(id, r, UI.bars(rect: r, content: content), content: content, offset: (slots[s].scrollX, slots[s].scroll))
+    }
     // Keep the caret in view after a key moved it or text came.
     if (result.focused && (moved || changedText) || programMoved || !areaHistories[h].shown), let r = last,
       let s = slot(key)
@@ -325,7 +369,8 @@ extension UI {
       let caretY = Float(document.caret.line) * lh
       let viewH = r.height - style.padding.top - style.padding.bottom - barRoom
       if caretY < slots[s].scroll { slots[s].scroll = caretY }
-      if caretY + lh > slots[s].scroll + viewH { slots[s].scroll = caretY + lh - viewH }
+      // (Up to a whole line: the one above is then clear of the view.)
+      if caretY + lh > slots[s].scroll + viewH { slots[s].scroll = ((caretY + lh - viewH) / lh).rounded(.up) * lh }
       let cx = painter.carets(document.lines[document.caret.line], style).last { $0.index <= document.caret.column }?.x ?? 0
       let viewW = r.width - style.padding.left - style.padding.right - barRoom
       if cx < slots[s].scrollX { slots[s].scrollX = max(0, cx - Theme.cqw(2)) }
@@ -341,12 +386,12 @@ extension UI {
     // The lines in view, the selection, the preedit and the caret, drawn
     // over the box after layout.
     guard let r = last else { return result }
-    let first = max(0, Int(scroll.1 / lh)), count = Int(r.height / lh) + 2
+    let first = max(0, Int(shownScroll / lh)), count = Int(r.height / lh) + 2
     let shownLines = Array(document.lines[first..<min(document.lines.count, first + count)])
     let (caret, anchor, focused) = (document.caret, document.anchor, result.focused)
     let preedit = focused ? input.preedit : ""
     let selection = theme.style(name + ".selection"), caretStyle = theme.style(name + ".caret")
-    let offset = scroll
+    let offset = (scroll.0, shownScroll)
     let caretXs = painter.carets(document.lines[caret.line], style)
     drawers.append((key, { p, rect in
       // Each line on whole pixels (M6m): wherever it's scrolled, it falls
@@ -358,6 +403,11 @@ extension UI {
       for (i, l) in shownLines.enumerated() {
         let n = first + i
         let y = whole(top + Float(n) * lh)
+        // Whole lines: none cut by the content's top (the padding is kept
+        // clear), nor, but the first, by its bottom.
+        let (clipTop, clipBottom) = (rect.y + style.padding.top, rect.y + rect.height - style.padding.bottom - barBottom)
+        if y < clipTop - 1.5 { continue }
+        if y + lh > clipBottom + 1.5 && y > clipTop + 1.5 { continue }
         if lo != hi && n >= lo.line && n <= hi.line {
           let xs = p.carets(l, style)
           func x(_ c: Int) -> Float { xs.last { $0.index <= c }?.x ?? 0 }

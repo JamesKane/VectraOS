@@ -47,12 +47,30 @@ public func lampRole(_ lamp: Lamp) -> String {
   /// The panel's width.
   public static var width: Float { c(18) }
 
-  /// The panel's height for what it shows.
+  /// The panel's height for what it shows, counting what UICore's layout
+  /// counts (a box's height along a vertical axis is its children's sum plus
+  /// its own padding; a border takes no room, it is drawn inside the padding):
+  ///   - a gap box of 0.3cqw before each slip;
+  ///   - the slip, a "panel" box: its padding, around the taller of the
+  ///     lamp (3cqw) and the text column;
+  ///   - the text column: one text box for each of app, title and body (the
+  ///     body only if there is one), each its line height plus ITS OWN
+  ///     style's padding (a class the theme doesn't define, such as
+  ///     "panel.heading", takes its parent's, here the panel's: 10 px a side);
+  ///   - 0.2cqw of slack at the end. (Short of the layout, the last slip's
+  ///     text is cut by the window's edge.)
   public func height(_ painter: Painter) -> Float {
     let t = painter.theme
-    let h = t.style("panel.heading"), l = t.style("label"), d = t.style("label.dim")
-    let slip = h.padding.top + painter.lineHeight(h) + painter.lineHeight(l) + painter.lineHeight(d) + h.padding.bottom
-    return Float(notices.count) * (slip + Self.c(0.6)) + Self.c(0.2)
+    let frame = t.style("panel")
+    let around = frame.padding.top + frame.padding.bottom
+    func line(_ style: Style) -> Float { painter.lineHeight(style) + style.padding.top + style.padding.bottom }
+    let h = line(t.style("panel.heading")), l = line(t.style("label")), d = line(t.style("label.dim"))
+    var total = Self.c(0.2)
+    for n in notices {
+      let column = h + l + (n.body.isEmpty ? 0 : d)
+      total += Self.c(0.3) + around + max(column, Self.c(3))
+    }
+    return total
   }
 
   public var body: Group { SlipsView(slips: self) }

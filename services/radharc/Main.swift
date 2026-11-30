@@ -177,7 +177,7 @@ final class WindowState: @unchecked Sendable {
   /// Its frame as drawn for its title, focused and not (Frames.swift),
   /// and those asked of the drawer and not yet drawn.
   var templates: [FrameTemplate] = []
-  var asked: [(title: String, focused: Bool)] = []
+  var asked: [(title: String, focused: Bool, zoomable: Bool)] = []
   /// Its clock's faces drawn (this minute's and the next's), and the
   /// texts asked of the drawer and not yet drawn (D114).
   var clockFaces: [ClockFace] = []
@@ -319,6 +319,13 @@ final class WindowState: @unchecked Sendable {
   init(width: Int, height: Int, framebuffer: FramebufferOut, dispatcher: IPCDispatcher, work: consuming Handle) {
     self.work = work
     scene = Scene(width: width, height: height)
+    unsafe Scene.glyphRows = { c in
+      let font = Font.spleen8x16
+      var rows = InlineArray<16, UInt8>(repeating: 0)
+      guard let g = font.glyph(c) else { return rows }
+      for y in 0..<16 { rows[y] = UInt8(truncatingIfNeeded: font.row(g, y) >> 24) }
+      return rows
+    }
     shadowAddress = UInt(bitPattern: UnsafeMutablePointer<UInt32>.allocate(capacity: width * height))
     self.framebuffer = framebuffer
     self.dispatcher = dispatcher
@@ -672,14 +679,15 @@ final class WindowState: @unchecked Sendable {
     guard let drawer else { return }
     for w in scene.windows where !w.undecorated && !w.isView {
       let focused = w.id == scene.focused
-      if let c = w.chrome, c.fits(title: w.title, focused: focused, contentWidth: w.content.width,
+      let zoomable = w.zoomable
+      if let c = w.chrome, c.fits(title: w.title, focused: focused, zoomable: zoomable, contentWidth: w.content.width,
                                   contentHeight: w.content.height) { continue }
       guard let ws = window(w.id) else { continue }
       func same(_ t: String) -> Bool { t.utf8.elementsEqual(w.title.utf8) }
-      guard let t = ws.templates.first(where: { $0.focused == focused && same($0.title) }) else {
-        if !ws.asked.contains(where: { $0.focused == focused && same($0.title) }) {
-          ws.asked.append((w.title, focused))
-          drawer.ask(window: w.id, title: w.title, focused: focused)
+      guard let t = ws.templates.first(where: { $0.focused == focused && $0.zoomable == zoomable && same($0.title) }) else {
+        if !ws.asked.contains(where: { $0.focused == focused && $0.zoomable == zoomable && same($0.title) }) {
+          ws.asked.append((w.title, focused, zoomable))
+          drawer.ask(window: w.id, title: w.title, focused: focused, zoomable: zoomable)
         }
         continue
       }
@@ -691,8 +699,8 @@ final class WindowState: @unchecked Sendable {
   /// the same (under the lock).
   func drawn(_ t: FrameTemplate, window id: UInt32) {
     guard let ws = window(id) else { return }
-    ws.asked.removeAll { $0.focused == t.focused && $0.title.utf8.elementsEqual(t.title.utf8) }
-    ws.templates = ws.templates.filter { $0.focused != t.focused } + [t]
+    ws.asked.removeAll { $0.focused == t.focused && $0.zoomable == t.zoomable && $0.title.utf8.elementsEqual(t.title.utf8) }
+    ws.templates = ws.templates.filter { $0.focused != t.focused || $0.zoomable != t.zoomable } + [t]
     wake()
   }
 
@@ -1286,9 +1294,10 @@ struct WindowSession: RadharcIPC.WindowHandler {
     }
     guard hasChooser else { throw .unavailable }
     let (w, h, app, qid) = state.lock.withLock {
-      let cw = max(1, min(PromptLayout.width, state.scene.width) - 2 * PromptLayout.margin)
+      let k = PromptLayout.scale(screenWidth: state.scene.width)
+      let cw = max(1, min(PromptLayout.width * k, state.scene.width) - 2 * PromptLayout.margin * k)
       let a = state.scene.window(ws.id)?.app ?? ""
-      return (UInt32(cw), UInt32(PromptLayout.chooserHeight), a.isEmpty ? client : a, state.scene.newPromptID())
+      return (UInt32(cw), UInt32(PromptLayout.chooserHeight * k), a.isEmpty ? client : a, state.scene.newPromptID())
     }
     var viewID: UInt32 = 0
     var opened: RadharcIPC.Opened? = try startWindow(state: state, client: "tracker",
@@ -1410,6 +1419,12 @@ struct WindowSession: RadharcIPC.WindowHandler {
 
   func setPresentMode(_ mode: RadharcIPC.PresentMode) {
     state.lock.withLock { ws.presents.mode = mode }
+  }
+
+  func setLimits(flags: UInt32, minWidth: UInt32, minHeight: UInt32) throws(RadharcIPC.WindowError) {
+    // A least that no screen could hold is no least.
+    guard Int(minWidth) <= state.scene.width, Int(minHeight) <= state.scene.height else { throw .invalid }
+    try change { state.scene.setLimits(ws.id, flags: flags, minWidth: Int(minWidth), minHeight: Int(minHeight)) }
   }
 }
 
@@ -1766,7 +1781,7 @@ func route(_ e: InputEvent, _ state: State) {
     pointerToWindow(e, state)
   case .buttonDown, .buttonUp:
     state.pointer += 1
-    if e.code == 1 { state.apply(scene.button(down: e.kind == .buttonDown)) }
+    if e.code == 1 { state.apply(scene.button(down: e.kind == .buttonDown, at: e.time != 0 ? e.time : Clock.monotonic())) }
     pointerToWindow(e, state)
   case .wheel:
     state.pointer += 1
@@ -1976,7 +1991,7 @@ final class FrameDrawer: @unchecked Sendable {
   /// A window's frame for a title and focus, or its clock's face for a
   /// time and an area's size (D114).
   enum Job {
-    case frame(window: UInt32, title: String, focused: Bool)
+    case frame(window: UInt32, title: String, focused: Bool, zoomable: Bool)
     case clock(window: UInt32, text: String, width: Int, height: Int)
   }
   let lock = Lock()
@@ -2006,8 +2021,8 @@ final class FrameDrawer: @unchecked Sendable {
         }
         var painter = p
         switch job {
-        case .frame(let window, let title, let focused):
-          let t = FrameTemplate(&painter, title: title, focused: focused)
+        case .frame(let window, let title, let focused, let zoomable):
+          let t = FrameTemplate(&painter, title: title, focused: focused, zoomable: zoomable)
           if keep(g, painter) { state.lock.withLock { state.drawn(t, window: window) } }
         case .clock(let window, let text, let width, let height):
           let f = ClockFace(&painter, text: text, width: width, height: height)
@@ -2037,8 +2052,8 @@ final class FrameDrawer: @unchecked Sendable {
     ring()
   }
 
-  func ask(window: UInt32, title: String, focused: Bool) {
-    lock.withLock { jobs.append(.frame(window: window, title: title, focused: focused)) }
+  func ask(window: UInt32, title: String, focused: Bool, zoomable: Bool) {
+    lock.withLock { jobs.append(.frame(window: window, title: title, focused: focused, zoomable: zoomable)) }
     ring()
   }
 

@@ -37,6 +37,8 @@ Every open folder and query is fed by a thread of its own (`Feed`), which lists 
 A file's media type is its `os:type` attribute, or inferred from its first 32 bytes and name through the codecs index (codecs(2)) and Tracker's table (`text/markdown`, `text/x-swift`, `application/x-taisce-query` and others).
 
 A file of type `application/x-taisce-query` holds a query string (query(6)) and opens in a `QueryWindow`: its feed declares any missing attribute index on the volume and opens a live query (`FsIPC.DirectoryClient.live`), streaming initial matches and then additions, updates and removals as files on the volume change.
+A query's window is named for the query's file, shows the matches' columns under headers in plain words (the attribute's name without its namespace, in words: `Audio:ReleaseYear` is Release year; the media type is Kind), and says how many items match; its status says Searching until the first listing is in, then Up to date, and Added with the name of a file that has just come to match.
+A folder window's status is its entry count or selection and its path.
 
 Opening a file routes its path in `/data` and its media type to plumber(4) and notes it in `Recent.documents` (settings(2)); opening a folder opens its window and notes it in `Recent.folders`.
 When `tracker` starts it adds rules to `/mnt/plumb/rules` for the `folder` and `find` ports if none are there, and listens on both: a message to `folder` opens that folder's window, and a message of type `tracker/find` to `find` makes a new query in `/data/Queries` and opens its `QueryWindow`.

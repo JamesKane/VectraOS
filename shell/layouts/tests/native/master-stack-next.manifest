@@ -6,4 +6,5 @@ program master-stack
 use windows
 grant windows layout
 app Layout
+test
 restart on-failure
