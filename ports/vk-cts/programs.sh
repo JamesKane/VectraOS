@@ -35,7 +35,7 @@ say() { echo "vectraos: vk-cts: $*"; }
 # patch 0002's qpReleaseInfo.inl, so PYTHON_EXECUTABLE only has to name something.
 if [[ ! -f "$BUILD/build.ninja" ]]; then
     say "configuring the host build in $BUILD"
-    cmake -S "$CTS" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release -DDEQP_TARGET=default -DPYTHON_EXECUTABLE=/usr/bin/false >"$BUILD.configure.log" 2>&1 \
+    cmake -S "$CTS" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release -DDEQP_TARGET=null -DPYTHON_EXECUTABLE=/usr/bin/false >"$BUILD.configure.log" 2>&1 \
         || { tail -20 "$BUILD.configure.log" >&2; exit 1; }
 fi
 say "building vk-build-programs"
