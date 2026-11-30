@@ -86,8 +86,15 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   GPU, and TLS 1.3 ahead of V10, ready for the native applications.
   Every item is in (2026-11-29), and VectraOS is installed on the
   board's 990 PRO beside FreeBSD, its own entry last, and its exit is
-  met on the board (2026-11-29); open: a mailbox window starves
-  Radharc's input, and rio's crash at the desktop's start.
+  met on the board (2026-11-29). Since: the GPU-priority right
+  (D198) and no service but the launcher holding the whole system
+  resource (D201); the installed system updates itself through `vx
+  update`, a new ESP holds two copies, and a volume app whose libraries
+  changed says "rebuild needed" (D202; A/B updates and rollback wait);
+  windows' shadows, a popup per menu level and panels at the screen's
+  edge (D200), and apps' own icons in Deskbar (2026-11-29). Open: one UI
+  scale per output (D203, on its branch), and a warm boot's third kernel
+  that hung in userboot once under load (boot-crash-warm).
 - **Then:** V6b's rest, then the amd64 board (V6c), which waits (the owner),
   then the devicetree boards (V6d, V6e: D154, D155); then compute (V8). Below, after the briefs: what the finished
   milestones left open, then the milestones ahead.
