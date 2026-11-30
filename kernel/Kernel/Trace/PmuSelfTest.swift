@@ -54,6 +54,18 @@ enum PmuSelfTest {
             console.write("; no overflow interrupt, tick sampling only\n")
             return
         }
+        // Rounds, each with a fresh trace (the oneshot buffer is finite),
+        // counts summed, until the mechanism is seen: how many overflows
+        // land in a round is the host's business, so only a dead counter
+        // (the hang guard) fails.
+        var mine = 0, withFrames = 0, bystanderSamples = 0, rounds = 0
+        var armedIdle: UInt64 = 0, overflows: UInt64 = 0
+        var source = 1 + UInt64(CROI_PMU_CYCLES)
+        var sampled: StaticString = "cycle"
+        let bystanderCpu = (0..<Smp.count).first { $0 != cpu && $0 != Int(Cpu.current) }
+        let giveUp = Clock.now() + 10_000_000_000
+        repeat {
+        rounds += 1
         // Overflow sampling on cycles (or branches, below): about every
         // 0.2-1 ms of busy CPU.
         do throws(VmError) {
@@ -62,8 +74,6 @@ enum PmuSelfTest {
             panic("pmu self-test: trace start")
         }
         let before = Pmu.overflows.load(ordering: .relaxed)
-        var source = 1 + UInt64(CROI_PMU_CYCLES)
-        var sampled: StaticString = "cycle"
         do throws(Status) {
             try Pmu.startSampling(event: UInt32(CROI_PMU_CYCLES), period: 1_000_000)
         } catch {
@@ -90,7 +100,6 @@ enum PmuSelfTest {
         // made this test fail whenever such a thread ran long enough to
         // overflow (rv64 under TCG, whose cycle counter follows host time:
         // about 1 boot in 6, 2026-10-15).
-        let bystanderCpu = (0..<Smp.count).first { $0 != cpu && $0 != Int(Cpu.current) }
         let bystander = bystanderCpu.map { spawn($0, bystand, 0) }
         _ = spinner.join()
         _ = bystander?.join()
@@ -99,11 +108,10 @@ enum PmuSelfTest {
         // is caught whichever CPU this thread now runs on.
         armedWhileIdle.store(0, ordering: .relaxed)
         Ipi.callOthers(checkIdleStopped, 0)
-        let armedIdle = armedWhileIdle.load(ordering: .relaxed)
+        armedIdle += armedWhileIdle.load(ordering: .relaxed)
         Pmu.stopSampling()
         Trace.stop()
-        let overflows = Pmu.overflows.load(ordering: .relaxed) - before
-        var mine = 0, withFrames = 0, bystanderSamples = 0
+        overflows += Pmu.overflows.load(ordering: .relaxed) - before
         for other in 0..<Smp.count {
             Trace.forEachRecord(other) { record in
                 if record.kind == UInt16(CROI_TK_SAMPLE), record.b & 0xFF == source {
@@ -116,6 +124,7 @@ enum PmuSelfTest {
                 }
             }
         }
+        } while (mine < 5 || (bystanderCpu != nil && bystanderSamples < 1)) && armedIdle == 0 && Clock.now() < giveUp
         guard mine >= 5, withFrames * 10 >= mine * 9, bystanderCpu == nil || bystanderSamples >= 1, armedIdle == 0 else {
             console.write("\n  pmu:    overflows ")
             console.write(decimal: overflows)

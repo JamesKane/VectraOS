@@ -152,6 +152,16 @@ thread's stack top.
   has no PMU; KVM on this AMD host covers the AMD backend; the Intel
   backend is unverified until it runs on an Intel machine. QEMU arm64
   counts instructions only with icount, so its tests use cycles.
+- The sampler self-tests judge state, not how much happens in a fixed
+  time (2026-11-29). The kernel and user spinners and the PMU test run
+  in rounds, each with a fresh oneshot trace (32 pages, about a second
+  of samples), counts summed, until the mechanism is seen: 20 samples
+  (user: also one taken in a syscall) for the tick sampler, 5 and a
+  bystander's one for overflow sampling. A malformed or foreign sample
+  fails at once; otherwise only a 10 s guard (a dead sampler, far past
+  any host load) fails. Under load four boots at a time, fewer samples
+  landed in one 80 ms round and none in a syscall, with no bug. The
+  pass line reports the rounds taken.
 - The self-test's overflow check (fixed 2026-10-15, VectraOS V0) asks
   every other CPU, through an IPI and while sampling is still on, whether
   it is idle with the counter running (`Pmu.samplingArmedHere`). That is
