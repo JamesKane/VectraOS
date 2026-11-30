@@ -1199,6 +1199,21 @@ croi_bootfs(bootfs-venus-test "Building bootfs for boot-venus"
   bin/loinnir-test=${_loinnir_test} etc/manifests/loinnir-test.manifest=${_loinnir_tests}/loinnir-test.manifest
   ${_vulkan_test_entries}
   bin/compose-test=${_compose_test} etc/manifests/compose-test.manifest=${_compose_tests}/compose-test.manifest)
+# The Vulkan CTS (vk-cts(8), cmake/VkCts.cmake), where tier 1, the Vulkan layer and its port are built: the runner and
+# deqp-vk, the SPIR-V of the cases and the run's manifest, in the venus image's drivers, for boot-vkcts (the smoke
+# cases) and for the report's one boot a shard (ports/vk-cts/shards.sh, which makes each shard's bootfs from the
+# entries it reads at vkcts-entries).
+get_property(_vkcts GLOBAL PROPERTY CROI_TIER1_VKCTS)
+if(_vkcts)
+  get_property(_vkcts_run GLOBAL PROPERTY CROI_TIER1_VKCTS_RUN)
+  get_property(_vkcts_data GLOBAL PROPERTY CROI_TIER1_VKCTS_DATA)
+  set(_vkcts_entries ${_desktop_entries} bin/deqp-vk=${_vkcts} bin/vkcts-run=${_vkcts_run} ${_vkcts_data}
+      etc/manifests/vkcts.manifest=${PROJECT_SOURCE_DIR}/ports/vk-cts/vkcts.manifest)
+  list(JOIN _vkcts_entries "\n" _vkcts_lines)
+  file(GENERATE OUTPUT ${CMAKE_BINARY_DIR}/vkcts-entries CONTENT "${_vkcts_lines}\n")
+  croi_bootfs(bootfs-vkcts-test "Building bootfs for boot-vkcts"
+    ${_vkcts_entries} lib/vk-cts/shard=${CMAKE_BINARY_DIR}/vk-cts-cases/smoke.txt)
+endif()
 # boot-lock's (D118): the desktop with factotum's keys the login key, and
 # lock-test.
 set(_lock_test ${CMAKE_CURRENT_BINARY_DIR}/locktest.elf)

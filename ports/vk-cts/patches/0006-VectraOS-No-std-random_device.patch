@@ -1,0 +1,51 @@
+From 652812f651afda64f7dc93b39e1156df87130d7e Mon Sep 17 00:00:00 2001
+From: VectraOS port <port@vectraos.invalid>
+Date: Mon, 30 Nov 2026 15:10:14 -0600
+Subject: [VectraOS] No std::random_device
+
+The libc++ of this system has none: the two shuffles and the cache control test's seed use a fixed seed.
+---
+ .../pipeline/vktPipelineCreationCacheControlTests.cpp       | 2 +-
+ .../modules/vulkan/pipeline/vktPipelineDualBlendTests.cpp   | 6 ++----
+ 2 files changed, 3 insertions(+), 5 deletions(-)
+
+diff --git a/external/vulkancts/modules/vulkan/pipeline/vktPipelineCreationCacheControlTests.cpp b/external/vulkancts/modules/vulkan/pipeline/vktPipelineCreationCacheControlTests.cpp
+index 09e6e4e..9a4c65e 100644
+--- a/external/vulkancts/modules/vulkan/pipeline/vktPipelineCreationCacheControlTests.cpp
++++ b/external/vulkancts/modules/vulkan/pipeline/vktPipelineCreationCacheControlTests.cpp
+@@ -333,7 +333,7 @@ void checkSupport(Context &context, const TestParams &params)
+ float randomFloat()
+ {
+ #if !defined(DE_DEBUG)
+-    static de::Random state = {::std::random_device{}()};
++    static de::Random state = {0xDEADBEEF}; // no std::random_device on this platform
+ #else
+     static de::Random state = {0xDEADBEEF};
+ #endif
+diff --git a/external/vulkancts/modules/vulkan/pipeline/vktPipelineDualBlendTests.cpp b/external/vulkancts/modules/vulkan/pipeline/vktPipelineDualBlendTests.cpp
+index 4eb3fb9..dac0b06 100644
+--- a/external/vulkancts/modules/vulkan/pipeline/vktPipelineDualBlendTests.cpp
++++ b/external/vulkancts/modules/vulkan/pipeline/vktPipelineDualBlendTests.cpp
+@@ -123,8 +123,7 @@ static std::vector<VkBlendFactor> getBlendFactors(bool dualSource, AlphaFactors
+     }
+     else
+     {
+-        std::random_device rd;
+-        std::mt19937 g(rd());
++        std::mt19937 g(0x5eed); // no std::random_device on this platform
+         std::shuffle(factors.begin(), factors.end(), g);
+     }
+ 
+@@ -152,8 +151,7 @@ static std::vector<VkBlendOp> getBlendOps(de::Random *rnd, bool excludeMinMax =
+     }
+     else
+     {
+-        std::random_device rd;
+-        std::mt19937 g(rd());
++        std::mt19937 g(0x5eed); // no std::random_device on this platform
+         std::shuffle(ops.begin(), ops.end(), g);
+     }
+ 
+-- 
+2.54.0 (Apple Git-157)
+
