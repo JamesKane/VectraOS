@@ -114,8 +114,10 @@ public final class CSFTransport: MaliTransport {
 
   public func unbind(vm: UInt32, address: UInt64, size: Int) { try? context.unbind(vm: vm, address: address, size: UInt64(size)) }
 
-  public func createGroup(vm: UInt32, ringSizes: [UInt32]) throws(GPUError) -> UInt32 {
-    do throws(CSFClientError) { return try context.createGroup(vm: vm, ringSizes: ringSizes) } catch {
+  public var grantedPriorities: UInt32 { context.priorities }
+
+  public func createGroup(vm: UInt32, ringSizes: [UInt32], priority: UInt32) throws(GPUError) -> UInt32 {
+    do throws(CSFClientError) { return try context.createGroup(vm: vm, ringSizes: ringSizes, priority: priority) } catch {
       throw Self.core(error, "createGroup")
     }
   }
@@ -165,4 +167,11 @@ public final class CSFTransport: MaliTransport {
 extension MaliDevice {
   /// A device on the first GPU in /dev that offers the `csf` capset.
   public convenience init() throws(GPUError) { try self.init(transport: try CSFTransport()) }
+
+  /// The same, whose queues run at `priority` (D198): `GPUError.notPermitted` when the process holds no right to it
+  /// (`CSFContext.priorityRight`).
+  public convenience init(priority: GPUPriority) throws(GPUError) {
+    try self.init(transport: try CSFTransport())
+    try requestPriority(priority)
+  }
 }

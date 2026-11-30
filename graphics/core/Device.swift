@@ -53,6 +53,16 @@ public protocol GPUDevice: AnyObject {
   var graphicsQueue: any GPUQueue { get }
   var computeQueue: (any GPUQueue)? { get }
 
+  /// The priority this device's queues run at (D198): `.medium` until `requestPriority` says otherwise.
+  var priority: GPUPriority { get }
+  /// The priorities the process may ask for: low and medium always, high and realtime when it holds the right (the
+  /// compositor does; an application doesn't). A device with no priorities has only `.medium`.
+  var grantedPriorities: [GPUPriority] { get }
+  /// Runs this device's queues at `priority` from now on: `GPUError.notPermitted` when the process has no right to it,
+  /// `.invalid` when work has been submitted already at another priority (a device takes one, before its first submit), and
+  /// `.unsupported` where the device has no priorities. A device asked for what it has succeeds and changes nothing.
+  func requestPriority(_ priority: GPUPriority) throws(GPUError)
+
   // Memory.
   func allocate(_ intent: MemoryIntent, bytes: Int) throws(GPUError) -> GPUMemory
   func free(_ memory: GPUMemory)
@@ -141,6 +151,12 @@ public protocol GPUDevice: AnyObject {
 }
 
 extension GPUDevice {
+  public var priority: GPUPriority { .medium }
+  public var grantedPriorities: [GPUPriority] { [.medium] }
+  public func requestPriority(_ priority: GPUPriority) throws(GPUError) {
+    if priority != .medium { throw .unsupported("queue priorities") }
+  }
+
   public func exportHandle(_ memory: GPUMemory) -> UInt32? { nil }
   public func exportHandle(_ image: GPUImage) -> UInt32? { nil }
   public func exportWindowHandle(_ image: GPUImage) -> (handle: UInt32, rowBytes: Int)? { nil }

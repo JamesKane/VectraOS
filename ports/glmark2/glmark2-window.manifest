@@ -1,0 +1,11 @@
+# glmark2 in a window of Radharc's on the board (glmark2(8)): the image esp-board-glmark2-window runs its default benchmark at
+# 800x600 in a window of the Radharc on the display, until it ends (launcher.until=glmark2-window), then reboots. It is the
+# GPU application whose work Radharc's composing is measured against (docs/boards/orangepi-6-plus/vk.md). It starts after
+# Radharc, which it needs.
+service glmark2-window
+program glmark2-es2-vectraos
+arg -s
+arg 800x600
+use windows
+mount /dev devmgr/dev
+mount /lib/glmark2 bootfs/lib/glmark2

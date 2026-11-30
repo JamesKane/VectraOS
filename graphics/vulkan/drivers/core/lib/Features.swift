@@ -156,6 +156,11 @@ private func b32(_ v: Bool) -> VkBool32 { v ? 1 : 0 }
       unsafe s.pointee.customBorderColorWithoutFormat = b32(d.customBorderColor)
     }
   }
+  if type == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GLOBAL_PRIORITY_QUERY_FEATURES {
+    return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceGlobalPriorityQueryFeatures>.size, flags: 1) { q, _ in
+      unsafe q.assumingMemoryBound(to: VkPhysicalDeviceGlobalPriorityQueryFeatures.self).pointee.globalPriorityQuery = 1
+    }
+  }
   if type == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_BUFFER_FEATURES_EXT {
     return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceDescriptorBufferFeaturesEXT>.size, flags: 4) { q, _ in
       let s = unsafe q.assumingMemoryBound(to: VkPhysicalDeviceDescriptorBufferFeaturesEXT.self)

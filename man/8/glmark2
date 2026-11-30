@@ -1,7 +1,7 @@
 page glmark2 8
 summary the OpenGL ES 2.0 benchmark glmark2, ported: its scenes' frames a second over our GLES library
-names glmark2 glmark2-es2-vectraos glmark2-offscreen
-src ports/glmark2/README.md ports/glmark2/fetch.sh ports/glmark2/apply-patches.sh ports/glmark2/patches ports/glmark2/glmark2.manifest ports/glmark2/glmark2-offscreen.manifest cmake/Glmark2.cmake
+names glmark2 glmark2-es2-vectraos glmark2-offscreen glmark2-window
+src ports/glmark2/README.md ports/glmark2/fetch.sh ports/glmark2/apply-patches.sh ports/glmark2/patches ports/glmark2/glmark2.manifest ports/glmark2/glmark2-offscreen.manifest ports/glmark2/glmark2-window.manifest cmake/Glmark2.cmake
 keys gles opengl egl benchmark score frames fps glmark2 port gpu mali panfrost tier 1 budget limit reference
 
 # SYNOPSIS
@@ -28,6 +28,7 @@ It carries libpng, libjpeg-turbo and zlib, compiled into it alone (ports/glmark2
 
 On the Orange Pi 6 Plus it is an app of the desktop image, started by the launcher (`echo start glmark2 >/svc/launcher/ctl`) once Radharc is up.
 On the board, `esp-board-glmark2` (built on request) runs it off-screen at 800 by 600 with the board image's drivers and no desktop, until it ends, then reboots: the run the reference on AbyssBSD is compared with (docs/boards/orangepi-6-plus/gl.md), and the run that judges its budgets (below).
+`esp-board-glmark2-window` runs it the same way in a window of Radharc's on the display: the GPU application the compositor's composing is measured against, whose time Radharc reports as `budget name=radharc.gpu_compose_median` and `radharc.gpu_compose_most` (microseconds, every 240 frames; radharc(4)).
 The launcher exits with its code (`launcher: glmark2-offscreen exited with <code>`).
 In QEMU, `esp-glmark2` (built on request: `ninja -C build/arm64 esp-glmark2`) has userboot start it with no arguments; with no manifest there is no `/lib/glmark2`, so it says it can't open the models and textures directories, and with no GPU's EGL it stops at loading the EGL library.
 

@@ -427,8 +427,9 @@ private struct ServiceRig {
   #expect(throws: CSFServiceError.invalid) { _ = try group([]) }
   #expect(throws: CSFServiceError.invalid) { _ = try group([(4096, 0), (4096, 0), (4096, 0), (4096, 0), (4096, 0)]) }
   #expect(throws: CSFServiceError.invalid) { _ = try group([(4096, 0)], 4) }
-  // High and realtime need a privilege no context has.
-  #expect(throws: CSFServiceError.invalid) { _ = try group([(4096, 0)], 3) }
+  // High and realtime need the right (D198), which this context hasn't shown.
+  #expect(throws: CSFServiceError.notPermitted) { _ = try group([(4096, 0)], 3) }
+  #expect(throws: CSFServiceError.notPermitted) { _ = try group([(4096, 0)], 2) }
   for size: UInt32 in [0, 2048, 3000, 4097, 8191, 131072] {
     #expect(throws: CSFServiceError.invalid) { _ = try group([(size, 0)]) }
   }
@@ -529,4 +530,84 @@ private struct ServiceRig {
   #expect(r.s.scheduler.link.ran.count == 20)
   #expect(r.s.scheduler.link.counters[ServiceRig.counter] == 20)  // raised to the greatest, never lowered
   #expect(!r.s.isLost(r.c))
+}
+
+// D198: who may ask for a high priority is a right, shown to the driver per context.
+
+@Test func aContextWithoutTheRightMayAskOnlyForLowAndMedium() throws {
+  var s = make()
+  let c = s.openContext()
+  #expect(s.priorities(of: c) == 0b0011)
+  let vm = try s.createVM(c, userRange: 0).id
+  _ = try s.createGroup(c, vm: vm, queues: [(4096, 0)], priority: 0)
+  _ = try s.createGroup(c, vm: vm, queues: [(4096, 0)], priority: 1)
+  #expect(throws: CSFServiceError.notPermitted) { _ = try s.createGroup(c, vm: vm, queues: [(4096, 0)], priority: 2) }
+  #expect(throws: CSFServiceError.notPermitted) { _ = try s.createGroup(c, vm: vm, queues: [(4096, 0)], priority: 3) }
+  // Above the range is still the argument's fault.
+  #expect(throws: CSFServiceError.invalid) { _ = try s.createGroup(c, vm: vm, queues: [(4096, 0)], priority: 4) }
+}
+
+@Test func theRightIsOneContextsAndItsGroupsHaveTheSlotPriorityAsked() throws {
+  var r = try ServiceRig()
+  let busy = r.group
+  let other = r.s.openContext()
+  let otherVM = try r.s.createVM(other, userRange: 0).id
+  // The right is shown on one context: the grant says what it may ask for now.
+  let compositor = r.s.openContext()
+  #expect(try r.s.grantPriorities(compositor) == 0b1111)
+  #expect(r.s.priorities(of: compositor) == 0b1111)
+  #expect(r.s.priorities(of: r.c) == 0b0011 && r.s.priorities(of: other) == 0b0011)
+  #expect(throws: CSFServiceError.notPermitted) { _ = try r.s.createGroup(other, vm: otherVM, queues: [(4096, 0)], priority: 3) }
+
+  let vm = try r.s.createVM(compositor, userRange: 0).id
+  let buffer = try r.s.createBuffer(compositor, size: 8192, flags: 0).id
+  try r.s.bind(compositor, vm: vm, buffer: buffer, offset: 0, size: 8192, address: ServiceRig.streamVA, flags: 0)
+  let sync = try r.s.addSync(compositor, counter: 101)
+  let group = try r.s.createGroup(compositor, vm: vm, queues: [(4096, 0)], priority: 3)
+  // Both have work; both are resident, the compositor's slot above the busy application's.
+  let job = [CSFJob(queue: 0, stream: ServiceRig.streamVA, size: 64, flush: 0)]
+  try r.s.submit(r.c, group: busy, jobs: job, waits: [], signals: [CSFSync(id: r.sync, value: 1)])
+  try r.s.submit(compositor, group: group, jobs: job, waits: [], signals: [CSFSync(id: sync, value: 1)])
+  r.s.pump()
+  let app = try r.s.groupPriority(r.c, busy)
+  let comp = try r.s.groupPriority(compositor, group)
+  #expect(app.priority == 1 && comp.priority == 3)
+  let appSlot = try #require(app.slot)
+  let compSlot = try #require(comp.slot)
+  #expect(compSlot > appSlot && compSlot == 15)
+  // A closed context's grant goes with it: the next context to take the slot has none.
+  r.s.closeContext(compositor)
+  let next = r.s.openContext()
+  #expect(r.s.priorities(of: next) == 0b0011)
+}
+
+@Test func aGrantNeedsAnOpenContext() throws {
+  var s = make()
+  #expect(throws: CSFServiceError.invalid) { _ = try s.grantPriorities(3) }
+}
+
+@Test func onlyTheGPUPriorityRangeOfTheSystemResourceIsTheRight() {
+  // Kind 5 (system), range 18 (the GPU priority range): the constants the host passes from the kernel's headers.
+  func holds(_ kind: UInt32, _ base: UInt64, _ size: UInt64) -> Bool {
+    PriorityRight.holds(kind: kind, base: base, size: size, systemKind: 5, gpuBase: 18)
+  }
+  // Radharc's manifest says `gpupriority`: its resource is accepted.
+  #expect(holds(5, 18, 1))
+  // The audio service's says `profile` and nothing else: its resource, the profile range (10), is refused, and so is
+  // every other range, the ranged root, and another kind that happens to start at 18.
+  #expect(!holds(5, 10, 1))
+  #expect(!holds(5, 14, 1))
+  #expect(!holds(5, 18, 0))
+  #expect(!holds(0, 18, 1))
+}
+
+@Test func statusSaysWhoHoldsTheRightAndWhereTheHighGroupsAre() throws {
+  var r = try ServiceRig()
+  let c = r.s.openContext()
+  _ = try r.s.grantPriorities(c)
+  let vm = try r.s.createVM(c, userRange: 0).id
+  _ = try r.s.createGroup(c, vm: vm, queues: [(4096, 0)], priority: 3)
+  let lines = r.s.priorityStatusLines
+  #expect(lines[0] == "priorities: contexts with the right 1; groups low 0, medium 1, high 0, realtime 1")
+  #expect(lines[1].hasSuffix("realtime: no slot"))
 }

@@ -755,3 +755,55 @@ private func resetCause(after event: LinkEvent) throws -> String {
   #expect(s.info(b)?.runnable == true && s.info(b)?.csg != nil)
   #expect(s.link.heapReplies.isEmpty)
 }
+
+// D198: the compositor's group (realtime) runs ahead of applications' (medium or low).
+
+@Test func aRealtimeGroupTakesASlotAtOnceFromBusyApplicationsAndHoldsTheTopPriority() throws {
+  var s = make(csgSlots: 2, asPresent: 0xFF)
+  var apps: [Int] = []
+  for _ in 0..<3 { apps.append(try addGroup(&s, priority: 1)) }
+  for g in apps { for _ in 0..<16 { try job(&s, g, at: 0) } }
+  s.run(now: 0)
+  #expect(s.residentCount() == 2)
+  // The compositor's group has work in the middle of the applications' slice: no tick period has passed.
+  let compositor = try addGroup(&s, priority: 3)
+  try job(&s, compositor, at: 2 * ms)
+  s.run(now: 2 * ms)
+  let c = try #require(s.info(compositor))
+  #expect(c.csg != nil && c.csgPriority == 15)
+  // An application was suspended for it, and the other keeps the next priority.
+  #expect(s.residentCount() == 2)
+  let resident = apps.compactMap { s.info($0) }.filter { $0.csg != nil }
+  #expect(resident.count == 1 && resident[0].csgPriority == 14)
+  // Over many ticks the applications rotate through the one slot left; the compositor keeps its slot and the top priority.
+  var t = 12 * ms
+  for _ in 0..<12 {
+    s.link.advance()
+    s.run(now: t)
+    let i = try #require(s.info(compositor))
+    #expect(i.csg != nil && i.csgPriority == 15 || i.state != .active)
+    t += 10 * ms
+  }
+}
+
+@Test func aRealtimeGroupWithNewWorkRunsAheadOfTwentyBusyApplicationsInOneTick() throws {
+  var s = make(csgSlots: 8, asPresent: 0xFFF)
+  let compositor = try addGroup(&s, priority: 3)
+  var apps: [Int] = []
+  for _ in 0..<20 { apps.append(try addGroup(&s, priority: 1)) }
+  for g in apps { for _ in 0..<20 { try job(&s, g, at: 0) } }
+  // The compositor is idle at first and has no slot to keep: the applications fill all eight.
+  s.run(now: 0)
+  #expect(s.residentCount() == 8 && s.info(compositor)?.csg == nil)
+  try job(&s, compositor, tag: 999, at: 3 * ms)
+  s.run(now: 3 * ms)
+  let c = try #require(s.info(compositor))
+  #expect(c.csg != nil && c.csgPriority == 15)
+  // Every resident application is below it, with distinct priorities.
+  let others = apps.compactMap { s.info($0) }.filter { $0.csg != nil }.map { $0.csgPriority }
+  #expect(others.count == 7 && others.allSatisfy { $0 < 15 } && Set(others).count == 7)
+  // Its job completes at the first step, among the applications' running.
+  s.link.advance()
+  s.run(now: 4 * ms)
+  #expect(s.drainCompletions().contains { $0.job.tag == 999 })
+}

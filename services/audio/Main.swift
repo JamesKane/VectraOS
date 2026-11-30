@@ -213,10 +213,9 @@ enum Mixer {
     } catch {
       Process.fail("can't start the mixer")
     }
-    if let system = start.take(HandleType.info(HandleType.resource(.system))) {
+    if let r = start.take(HandleType.info(HandleType.resource(.system), 4)) {
       let period: Int64 = 5_804_988
-      if let r = try? Sys.Resource.create(parent: system, kind: .system, base: Profile.systemBase, size: 1, name: "audio"),
-        let profile = try? Profile.deadline(resource: r, capacity: 1_000_000, deadline: period, period: period)
+      if let profile = try? Profile.deadline(resource: r, capacity: 1_000_000, deadline: period, period: period)
       {
         let refusal = (try? Profile.apply(profile, to: mixer)) ?? 0xFFFF
         let admitted = refusal == 0

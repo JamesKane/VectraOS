@@ -6,7 +6,7 @@ src drivers/gpu/lib/CSF.swift
 # SYNOPSIS
 
 ```text
-protocol todhchai.gpu.csf.Context version 5
+protocol todhchai.gpu.csf.Context version 6
 call info() -> Info
 call limits() -> Limits
 call textureFeatures() -> UInt32
@@ -36,6 +36,8 @@ call createGroup(vm: UInt32, queues: [QueueConfig], priority: UInt32)
   throws(GPUError) -> UInt32
 call destroyGroup(group: UInt32) throws(GPUError)
 call groupState(group: UInt32) throws(GPUError) -> GroupState
+call grantPriorities(right: Handle) throws(GPUError) -> UInt32
+call groupPriority(group: UInt32) throws(GPUError) -> GroupPriority
 call addSync(counter: Handle) throws(GPUError) -> UInt32
 call removeSync(id: UInt32)
 call submit(
@@ -54,7 +56,7 @@ one-way post(
 
 # DESCRIPTION
 
-Protocol `todhchai.gpu.csf.Context`, version 5, of library `GPUCSFIPC`, its messages in the one wire format (wire(6)).
+Protocol `todhchai.gpu.csf.Context`, version 6, of library `GPUCSFIPC`, its messages in the one wire format (wire(6)).
 
 | Method | Kind | Since | Ordinal |
 | `info` | call | 1 | `0x3a5cdeecc2a8b8c0` |
@@ -72,6 +74,8 @@ Protocol `todhchai.gpu.csf.Context`, version 5, of library `GPUCSFIPC`, its mess
 | `createGroup` | call | 1 | `0x7328e72b3a31a36b` |
 | `destroyGroup` | call | 1 | `0x2c00517eacced511` |
 | `groupState` | call | 1 | `0x7d4dd2c179fc1680` |
+| `grantPriorities` | call | 6 | `0xd63fd850fe00d1e` |
+| `groupPriority` | call | 6 | `0x4b37c85f8b7bcd7` |
 | `addSync` | call | 1 | `0x38cec41b4c23c800` |
 | `removeSync` | call | 1 | `0x6cacb6ed7ba76baf` |
 | `submit` | call | 1 | `0x6b64f57e128aca0c` |
@@ -122,6 +126,14 @@ Protocol `todhchai.gpu.csf.Context`, version 5, of library `GPUCSFIPC`, its mess
 : `createGroup`
   A group over `vm` with one queue for each of `queues`, at `priority`
   (0 low, 1 medium, 2 high, 3 realtime); its handle (1 to 128).
+: `grantPriorities`
+  The right to groups of high and realtime priority: a handle to a system resource of the GPU priority range
+  (`SystemResource.gpuPriority`), which only a program whose bootfs manifest says `gpupriority` holds. The driver
+  checks it with the kernel (its kind and range), keeps nothing of the handle, and gives this context the
+  priorities of a privileged one from then on; the reply is the priorities it may now ask for (the bits of
+  `Info.priorities`). `notPermitted` for a handle that is not that right, and nothing changes.
+: `groupPriority`
+  The priority `group` was made at and the one its firmware slot holds (`GroupPriority`).
 : `addSync`
   A counter of the client's to wait on and raise; its id.
 : `submit`
@@ -303,6 +315,30 @@ Reply body, 16 bytes inline:
 | Offset | Size | Field | Type |
 | 0 | 12 | `result` | GroupState (inline) |
 
+## grantPriorities
+
+Request body, 8 bytes inline:
+
+| Offset | Size | Field | Type |
+| 0 | 4 | `right` | Handle (in the handle array) |
+
+Reply body, 8 bytes inline:
+
+| Offset | Size | Field | Type |
+| 0 | 4 | `result` | UInt32 |
+
+## groupPriority
+
+Request body, 8 bytes inline:
+
+| Offset | Size | Field | Type |
+| 0 | 4 | `group` | UInt32 |
+
+Reply body, 8 bytes inline:
+
+| Offset | Size | Field | Type |
+| 0 | 8 | `result` | GroupPriority (inline) |
+
 ## addSync
 
 Request body, 8 bytes inline:
@@ -476,6 +512,16 @@ aligned to 4, 12 bytes inline:
 | 4 | 4 | `fatalQueues` | UInt32 |
 | 8 | 1 | `resident` | Bool |
 
+## struct GroupPriority
+
+A group's priority: what was asked, and what the firmware's slot holds.
+
+aligned to 4, 8 bytes inline:
+
+| Offset | Size | Field | Type |
+| 0 | 4 | `priority` | UInt32 |
+| 4 | 4 | `slotPriority` | UInt32 |
+
 ## errors GPUError
 
 | Case | Code |
@@ -484,3 +530,4 @@ aligned to 4, 12 bytes inline:
 | `unavailable` | 3 |
 | `noMemory` | 4 |
 | `lost` | 5 |
+| `notPermitted` | 6 |

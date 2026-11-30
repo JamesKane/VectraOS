@@ -23,6 +23,8 @@
 //     jobs                    # the launcher's job, holding every service and what each starts (proc's, D79)
 //     tracing                 # the kernel's trace and samples: the system resource's tracing range (proc's, D102)
 //     info                    # the CPUs' counts: the system resource's INFO range (proc's /proc/cpu, D114)
+//     profile                 # scheduling profiles: the system resource's profile range (the latch's and the mixer's deadlines)
+//     gpupriority             # the right to GPU groups of high and realtime priority: its own range of the system resource (D198)
 //     reload                  # it hot reloads its own code: VMEX alone, in images that push (D122)
 //     hot [DIR]               # an app on the volume: its DIR (default hot) of images, at /svc/hot, made runnable by the launcher for hot reload (D195)
 //     bootdata                # firmware's boot data (croi's ZBI items: RSDP, framebuffer, memory)
@@ -134,6 +136,10 @@ public struct Manifest: Sendable {
   public var tracingLine = 0
   /// `info`: its line, or 0.
   public var infoLine = 0
+  /// `profile`: its line, or 0.
+  public var profileLine = 0
+  /// `gpupriority`: its line, or 0.
+  public var gpuPriorityLine = 0
   /// `reload`: its line, or 0.
   public var reloadLine = 0
   /// `hot [DIR]`: its line, or 0, and the directory of the app's own directory.
@@ -184,7 +190,7 @@ public struct Manifest: Sendable {
   public static let directives: [StaticString] = [
     "service", "program", "arg", "env", "export", "use", "mount", "srv", "restart", "resource", "programs",
     "bootdata", "debuglog", "libraries", "bootfs", "launcher", "machine", "clock", "early", "jobs", "tracing",
-    "notegroup", "grant", "info", "reload", "hot", "app", "preferences", "test", "shutdown",
+    "notegroup", "grant", "info", "profile", "gpupriority", "reload", "hot", "app", "preferences", "test", "shutdown",
   ]
 
   public init(file: String, text: String) throws(LaunchError) {
@@ -336,6 +342,12 @@ public struct Manifest: Sendable {
       } else if `is`(directive, "info") {
         try count(0...0)
         infoLine = lineNumber
+      } else if `is`(directive, "profile") {
+        try count(0...0)
+        profileLine = lineNumber
+      } else if `is`(directive, "gpupriority") {
+        try count(0...0)
+        gpuPriorityLine = lineNumber
       } else if `is`(directive, "reload") {
         try count(0...0)
         reloadLine = lineNumber
@@ -435,6 +447,7 @@ extension Manifest {
     if let r = resources.first { return refuse(r.line, "'resource'") }
     let lines: [(Int, String)] = [
       (programsLine, "'programs'"), (jobsLine, "'jobs'"), (tracingLine, "'tracing'"), (infoLine, "'info'"),
+      (profileLine, "'profile'"), (gpuPriorityLine, "'gpupriority'"),
       (reloadLine, "'reload'"), (librariesLine, "'libraries'"), (bootfsLine, "'bootfs'"),
       (bootDataLine, "'bootdata'"), (debuglogLine, "'debuglog'"), (launcherLine, "'launcher'"),
       (clockLine, "'clock'"), (noteGroupLine, "'notegroup'"), (shutdownLine, "'shutdown'"),

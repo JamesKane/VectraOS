@@ -211,6 +211,8 @@ public struct GroupInfo: Equatable, Sendable {
   public var state: GroupState
   /// The CSG slot, if resident.
   public var csg: Int?
+  /// The priority the group was made at: 0 low, 1 medium, 2 high, 3 realtime.
+  public var priority: Int
   /// CSG_EP_REQ's priority last programmed.
   public var csgPriority: Int
   public var timedOut: Bool
@@ -390,7 +392,7 @@ public struct GroupScheduler<Link: FirmwareLink> {
   public func info(_ g: Int) -> GroupInfo? {
     guard g >= 0, g < groups.count, groups[g].exists else { return nil }
     let x = groups[g]
-    return GroupInfo(state: x.state, csg: x.csg >= 0 ? x.csg : nil, csgPriority: x.csgPriority,
+    return GroupInfo(state: x.state, csg: x.csg >= 0 ? x.csg : nil, priority: x.priority, csgPriority: x.csgPriority,
                      timedOut: x.timedOut, innocent: x.innocent, fatalQueues: x.fatalMask,
                      runnable: x.canRun)
   }

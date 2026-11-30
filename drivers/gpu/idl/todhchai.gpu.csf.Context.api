@@ -1,6 +1,7 @@
 # API baseline for todhchai.gpu.csf.Context, written by idlc. Commit it; idlc checks changes against it.
-protocol todhchai.gpu.csf.Context version 5
+protocol todhchai.gpu.csf.Context version 6
 struct Buffer (Handle,UInt32,UInt64)
+struct GroupPriority (UInt32,UInt32)
 struct GroupState (UInt32,UInt32,Bool)
 struct HeapInfo (UInt32,UInt64,UInt64)
 struct Info (UInt32,UInt32,UInt32,UInt64,UInt64,UInt64,UInt64,UInt32,UInt32,UInt32,UInt32,UInt32,UInt32,UInt32,UInt32,UInt32)
@@ -19,6 +20,8 @@ method destroyBuffer call since 1 params (UInt32) result - throws GPUError
 method destroyGroup call since 1 params (UInt32) result - throws GPUError
 method destroyHeap call since 3 params (UInt32) result - throws GPUError
 method destroyVM call since 1 params (UInt32) result - throws GPUError
+method grantPriorities call since 6 params (Handle) result UInt32 throws GPUError
+method groupPriority call since 6 params (UInt32) result GroupPriority throws GPUError
 method groupState call since 1 params (UInt32) result GroupState throws GPUError
 method importBuffer call since 4 params (Handle,UInt64) result UInt32 throws GPUError
 method info call since 1 params () result Info throws -

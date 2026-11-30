@@ -164,6 +164,17 @@ func dropping(_ prefix: StaticString, _ name: String) -> String? {
       {
         launcher.allow(info: info)
       }
+      // `profile`'s: scheduling profiles alone; `gpupriority`'s: the right to the GPU's high and realtime groups (D198).
+      if kind == .system,
+        let profile = try? Resource.create(parent: r, kind: .system, base: SystemResource.profile, size: 1, name: "profile")
+      {
+        launcher.allow(profile: profile)
+      }
+      if kind == .system,
+        let gpu = try? Resource.create(parent: r, kind: .system, base: SystemResource.gpuPriority, size: 1, name: "gpupriority")
+      {
+        launcher.allow(gpuPriority: gpu)
+      }
       launcher.allow(resource: kind, r)
     }
     if let push, let vmex { Push(push, vmex: vmex, launcher: launcher) }

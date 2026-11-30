@@ -27,7 +27,7 @@ The mix is summed as 32-bit floats and clipped to the device's format: `s16`, `s
 A stream with less than a quantum queued gives what it has, and the rest of that quantum is silence: an underrun of that stream, counted, which no other stream hears.
 After a second in which nothing plays, the service gives the lease back, and the device stops.
 
-The mixing thread runs on a deadline, 1 ms of each 5.8 ms, admitted under the system resource its manifest asks for (`resource system`), and lent by the device's counter as it wakes the thread.
+The mixing thread runs on a deadline, 1 ms of each 5.8 ms, admitted under the profile range of the system resource its manifest asks for (`profile`), which is the right to scheduling profiles and nothing else: it has no right to the GPU's priorities, and lent by the device's counter as it wakes the thread.
 Without the resource, or refused admission, it runs as an ordinary thread.
 
 : `status`

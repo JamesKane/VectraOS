@@ -85,7 +85,7 @@ The objects and their limits are panthor's, the Linux driver's, without its ioct
 : Group
   1 to 32 queues (and no more than the firmware's command-stream slots) over one VM; 128 to a context, handles 1 to 128.
   Each queue has a ring of 4 KiB to 64 KiB that only the driver writes.
-  A group's priority is 0 or 1: high and realtime are refused, since no context holds the privilege.
+  A group's priority is 0 low, 1 medium, 2 high or 3 realtime (THE PRIORITIES).
   More groups than the firmware has slots run in turn.
 : Submission
   Jobs, each a queue and a stream's address and size (64-byte aligned, a multiple of 8 bytes) in the VM, or no stream for a sync point.
@@ -136,6 +136,24 @@ These reset the whole GPU, the firmware loaded and booted again, groups that wer
 The `event:` line that opens the reset says which: `GPU reset <n>: cause <why>`, the reasons of every request that was merged into it in the order they came, joined by `; `.
 When devmgr(8) ends the GPU's supply, for a power cut or the quiesce before the machine resets (reboot(8)), mali first asks the MCU to halt (by the interface's version: a request bit before 4.1, a state from it), waits up to 300 ms for it, then disables it (`MCU_CONTROL` 0, `MCU_STATUS` 0 waited for up to 100 ms) and soft resets the GPU, whether or not the MCU halted, so no firmware runs and no address space is live: the power is not cut under a running MCU, and where a reset doesn't reset the GPU, as the Orange Pi 6 Plus's may not, the firmware does not run on into the next system from memory that system reuses. The line `mali: supply ending: ...` says how it went: the MCU's state before, whether it halted, and the time.
 
+# THE PRIORITIES
+
+A group has a priority, 0 low, 1 medium, 2 high or 3 realtime, the one `createGroup` takes; a client's groups are medium unless it says otherwise.
+The firmware arbitrates the groups that hold a slot by a 4-bit priority of the slot (`CSG_EP_REQ`, 15 the highest).
+On each pass the scheduler gives the groups it has chosen 15, 14, 13 and so on, those of higher priority first and, among equals, in the order they were chosen, and it rewrites a running group's slot priority when its place changes (the firmware says when it has taken it).
+A realtime group with new work gets its pass at once and is never taken off its slot in the middle of a time slice; high, medium and low groups share the slots in the 10 ms turns the scheduler takes, and a group with nothing to run gives its slot up.
+So a realtime group's work runs ahead of the others' and they get what its small share leaves.
+A job already running on the GPU's cores finishes the work it has begun before the firmware hands them over; how long that takes is the firmware's and is not bounded here.
+
+Low and medium are any context's.
+High and realtime are for a context that has shown the right, with `grantPriorities`: a handle to a system resource of the GPU priority range, which the launcher makes for the one program whose bootfs manifest says `gpupriority` (manifest(6)), the compositor's; an app on the volume can't, and neither can the audio service, which has the profile range and no more.
+mali asks the kernel what the handle is and accepts a system resource of that range of size 1 or more, and no other (the system resource's ranged root and the other ranges are refused); it keeps nothing of the handle.
+The grant is the context's alone and ends with it.
+A group asked for above what its context may have is refused with `notPermitted`, and so is a handle that isn't the right, which changes nothing.
+The compositor, radharc(4), is such a program and makes its groups realtime.
+A program that holds the whole system resource (devmgr(8), crashd(8)) could make that range too, and has no GPU work.
+`groupPriority` says a group's priority and the one its slot holds.
+
 # FILES
 
 The tree is served in devmgr(8)'s, at `drivers/mali-acpi-_SB_.GPU_`.
@@ -155,13 +173,14 @@ The tree is served in devmgr(8)'s, at `drivers/mali-acpi-_SB_.GPU_`.
   After it, from the running scheduler: `scheduler: JOB, MMU and GPU interrupts, JOB interrupts <n>, MMU faults <n>, resets <n>, GPU interrupts <n> (<n> faults)` (or `JOB and MMU interrupts; the GPU's line is polled with them: no interrupt (status <n>)`, or `polled every 2 ms: no interrupt for ...`); `interrupt JOB: <n> fired, <n> polls`, the MMU's and the GPU's; `address spaces: ` the first sixteen slots, `mcu`, `vm<n>` or `-`; the live buffers, VMs and groups; then the newest events, oldest first, each `event: ` (an MMU fault with its exception, access and address, a GPU-level fault, a reset and its cause, a control step that failed) or `firmware: ` (a command-stream error the firmware reported, a request it did not acknowledge, a ping it missed).
   Every event line opens with the time it was noted, as `[<ms> ms]`: milliseconds on the monotonic clock since the host started.
   The two kinds are each kept in order, and the times put one against the other.
+  `priorities: contexts with the right <n>; groups low <a>, medium <b>, high <c>, realtime <d>`, and a line for each high or realtime group, `  group <context>.<handle> realtime: slot <n> at CSG priority <p>` or `no slot`.
   `tiler heaps: <n> in <m> VMs, <k> KiB (pools and chunks); OOM events <e>: granted <g>, refused <r>, invalid <i>` counts what the heaps hold and what their OOM events came to.
   `submits: <n>; of the last <k>, the service's part (rings, doorbells, the pump) took <m> us at the median, <x> us at most` times a submit inside the service, from its checks to its end: a submit to a group on its slot puts the jobs on the rings and rings the doorbells, and leaves the firmware's events, the completions and the tick to the interrupt threads unless the scheduler wants a run now (a group off its slot, a reset) or a submission waits.
   The probe's lines include `threads <n> a core, workgroup <n>, barrier <n>; THREAD_FEATURES <hex>: <r> registers a core, <t> tasks a core` and `TEXTURE_FEATURES[0] <hex>`.
 
 # SEE ALSO
 
-scmi(3), sky1-reset(3), devmgr(8), driver(6), firmware(6), intro(3), gpu-csf-context(5), gpu-device-device(5), gpu-test(8)
+scmi(3), sky1-reset(3), devmgr(8), driver(6), firmware(6), intro(3), gpu-csf-context(5), gpu-device-device(5), gpu-test(8), radharc(4), manifest(6)
 
 # BUGS
 

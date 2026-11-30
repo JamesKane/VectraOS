@@ -130,6 +130,67 @@ Headless, the same build: 9312 (main's 9283).
   7245) lowest. Not yet studied: one run each, so the spread between runs
   isn't known.
 
+## Does a busy GPU application slow the compositor? (D198, 2026-11-29)
+
+On the installed system (main 055cf735), with glmark2 running in a window,
+typing in an rc window was janky. The keys arrived (xhci passed 180 to
+kbdfs, and Radharc counted them); Radharc's GPU compose, which is one draw
+a frame, read `renderer gpu ... last 10363 us`, then `9144 us`, against about
+0.8 ms with the GPU idle, with `missed 1 frames` and the latch up to 0.7 ms
+late. Radharc waited behind glmark2's work: both were medium groups, and the
+firmware had no reason to prefer the compositor.
+
+D198 gives Radharc's renderer a realtime group (high and realtime are for a
+context that shows the right, which Radharc's manifest gives it) and leaves
+the applications at medium. The measurement is Radharc's own, from
+`/svc/windows/status`: the line `renderer compose median <us> us most <us> us
+of <n> frames, queue priority <name>` (the median and the most of the last
+120 frames' GPU time, submit to done), read while the application runs, and
+`missed <n> frames`. It is reported, not judged: a time is no test's.
+
+Method: two images of the board's drivers with Radharc on the display and the
+application in a window of 800x600 of it, run until the application ends:
+`esp-board-glmark2-window` (glmark2's default run, FIFO as it is) and
+`esp-board-vkmark-window` (vkmark's default run, mailbox). Radharc prints
+the median and the most of its last 120 frames' GPU time (submit to done)
+every 240 frames as `budget name=radharc.gpu_compose_median` and
+`radharc.gpu_compose_most`, with no limit; the table has the median and the
+most of those lines over the whole run (66 to 79 lines for glmark2, 31 for
+vkmark). The "before" is the same tree with the renderer's queue left at
+medium (the one line that asks for realtime removed, not built from main:
+main has no such budget lines, and the groups of main are all medium, which
+is what this leaves), the "after" is the branch as it stands. One run each
+(2026-11-29, glmark2 on the branch merged with main 1d06b2ac, vkmark before that merge, board at root@192.168.0.16); the time is
+reported, not judged.
+
+| Radharc's GPU compose, microseconds | before (medium) | after (realtime) |
+|---|---:|---:|
+| glmark2 running: median of the medians | 5565 | 526 |
+| glmark2 running: median of the mosts | 10549 | 551 |
+| glmark2 running: the worst of the mosts | 14788 | 1254 |
+| glmark2 Score | 5729 | 5698 |
+| vkmark (mailbox) running: median of the medians | 607 | 530 |
+| vkmark running: median of the mosts | 700 | 557 |
+| vkmark running: the worst of the mosts | 930 | 690 |
+| vkmark Score | 5587 | 5649 |
+
+- **The report reproduced.** With glmark2 in a window and the compositor at
+  medium, Radharc's GPU compose took 5.6 ms at the median of its frames and
+  10.5 ms at the most, up to 14.8 ms: the 9 to 10 ms of the installed system,
+  against about 0.5 ms with nothing else on the GPU.
+- **With realtime** the compose stays at 0.53 ms at the median and 0.55 ms
+  at the most (the worst 120-frame most of the run was 1.3 ms), and
+  glmark2's score is within 0.6% of before (5698 against 5729; the run's
+  noise is not known, one run each). The compositor's share is small, as
+  designed, and the application keeps the rest.
+- **vkmark's frames are small** (0.15 ms of GPU time a frame at its
+  fastest), so there is less to wait behind: 607 to 530 at the median, 700
+  to 557 at the most. Its score, 5587 and 5649, differs by the run-to-run
+  spread of the last measurements (5610 and 6051).
+- **Not measured here:** the missed frames and the key latency, which need
+  the desktop and a person typing; the compose time is the cause the
+  installed system showed, and it is the number the mechanism acts on.
+
 ## Does a mailbox window starve input? Measured on the board, 2026-11-29
 
 The owner saw the pointer stop and a click on Deskbar's menu take about 30 s
@@ -395,6 +456,19 @@ thread (a frame, a wait, the next), against the same copy with nothing beside:
   client's, as it is for any GPU-bound pair.
 
 ## Known problems
+- **An intermittent GPU hang in loinnir-test, seen once, 2026-11-29.**
+  board-test's loinnir-test, at 02effe50 (the D198 branch, no Radharc in that
+  image and every group medium), failed once: `frame a new device's first
+  pass after a transfer: a pass ended its group (group state 1)`, then `GPU
+  was lost` in the two frame checks after it. mali's status read `CSG 0 did
+  not acknowledge SUSPEND in time` (7100 ms), `did not acknowledge
+  TERMINATE in time` for CSG 0 and CSG 1 (7200 to 7400 ms), one reset, and
+  `address space 2: AS_STATUS active before the command` every 100 ms until
+  the end. A rerun at the same commit passed. 20 clean runs followed: 8 on
+  main (1d06b2ac) and 12 on the D198 branch. **Main's rate is not measured**:
+  the failure was on the branch only once, and nothing in the branch changes
+  how medium groups are scheduled, so the cause is not known and not
+  attributed to either.
 - **Radharc's vblank is its own.** 60.0 Hz against the display's 59.9 Hz,
   so a window at the display's rate loses a frame now and then (57 to 60 in
   vkmark's FIFO scenes); linlon's `present` returns at the display's latch,

@@ -81,6 +81,16 @@ public final class CSFContext: @unchecked Sendable {
   public let textureFeatures: UInt32?
   /// The GPU's name in /dev.
   public let device: String
+  /// The group priorities this context may ask for (bit p: priority p; D198): low and medium, and high and realtime once
+  /// the right was shown (`priorityRight`).
+  public let priorities: UInt32
+
+  /// The right to groups of high and realtime priority (D198): a handle to a system resource of the GPU priority range, which
+  /// the launcher gives the one program whose bootfs manifest says `gpupriority` (`SystemResource.gpuPriority`); it returns a
+  /// new handle to it for each context. A program that sets it (the compositor) has
+  /// each context it opens asked for the privileged priorities; a program that doesn't has low and medium. The driver checks
+  /// the handle with the kernel: no claim of ours counts.
+  nonisolated(unsafe) public static var priorityRight: (() -> Handle?)? = nil
   var syncs: [(id: UInt32, counter: UInt32)] = []
 
   /// A context on the first GPU in /dev that offers `csf`. `GPUContext.namespace`
@@ -99,6 +109,12 @@ public final class CSFContext: @unchecked Sendable {
       client = GPUCSFIPC.ContextClient(channel: context)
       guard let info = try? client.info() else { throw .failed(0) }
       self.info = info
+      var allowed = info.priorities
+      if let right = Self.priorityRight?() {
+        // A driver that predates the grant, or refuses the handle, leaves the context with what it has.
+        if let granted = try? client.grantPriorities(right: right) { allowed = granted }
+      }
+      self.priorities = allowed
       self.limits = try? client.limits()
       self.textureFeatures = try? client.textureFeatures()
       self.device = name
@@ -260,6 +276,17 @@ public final class CSFContext: @unchecked Sendable {
       let queues = ringSizes.map { GPUCSFIPC.QueueConfig(ringSize: $0, priority: 0) }
       do throws(IPCError<GPUCSFIPC.GPUError>) { return try client.createGroup(vm: vm, queues: queues, priority: priority) }
       catch { throw CSFClientError.of(error) }
+    }
+  }
+
+  /// The priority `group` was made at and the one its firmware slot holds now (0 to 15, 15 the highest; nil off a slot): the
+  /// driver's own account of D198's mechanism.
+  public func groupPriority(_ group: UInt32) throws(CSFClientError) -> (priority: UInt32, slotPriority: UInt32?) {
+    try io.withLock { () throws(CSFClientError) in
+      do throws(IPCError<GPUCSFIPC.GPUError>) {
+        let p = try client.groupPriority(group: group)
+        return (p.priority, p.slotPriority == 0xFFFF ? nil : p.slotPriority)
+      } catch { throw CSFClientError.of(error) }
     }
   }
 

@@ -171,7 +171,8 @@ extension MaliDevice {
   /// The one group, made at first use.
   func workGroup() throws(GPUError) -> UInt32 {
     if let g = renderGroup { return g }
-    let g = try transport.createGroup(vm: vm, ringSizes: [Self.ringBytes, Self.ringBytes, Self.ringBytes])
+    let g = try transport.createGroup(vm: vm, ringSizes: [Self.ringBytes, Self.ringBytes, Self.ringBytes],
+                                      priority: UInt32(groupPriority.rawValue))
     renderGroup = g
     return g
   }

@@ -129,9 +129,15 @@ public final class FakeTransport: MaliTransport {
     }
   }
 
-  public func createGroup(vm: UInt32, ringSizes: [UInt32]) throws(GPUError) -> UInt32 {
+  /// The priorities the fake's context has (bit p), and the priority each group was made at.
+  public var grantedPriorities: UInt32 = 0b0011
+  public var groupPriorities: [UInt32: UInt32] = [:]
+
+  public func createGroup(vm: UInt32, ringSizes: [UInt32], priority: UInt32) throws(GPUError) -> UInt32 {
+    if priority > 3 || grantedPriorities >> priority & 1 == 0 { throw .notPermitted("createGroup at priority \(priority)") }
     nextID += 1
     groups[nextID] = ringSizes
+    groupPriorities[nextID] = priority
     return nextID
   }
 

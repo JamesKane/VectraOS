@@ -35,7 +35,9 @@ enum : uint32_t {
   CROI_RSRC_SYSTEM_SAMPLING_BASE = 15,
   // 16: display timelines (croi's, K10b), cut in V1 (D27).
   CROI_RSRC_SYSTEM_MEMORY_BASE = 17,   // croi's: memory accounts (K15a, account.h)
-  CROI_RSRC_SYSTEM_COUNT = 18,
+  // croi's: the right to a GPU group of high or realtime priority (D198, mali(3)): held by the compositor alone.
+  CROI_RSRC_SYSTEM_GPU_PRIORITY_BASE = 18,
+  CROI_RSRC_SYSTEM_COUNT = 19,
 
   // object_get_info topic.
   CROI_INFO_RESOURCE = 18,

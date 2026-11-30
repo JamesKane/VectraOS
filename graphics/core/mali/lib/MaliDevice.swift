@@ -302,6 +302,8 @@ public final class MaliDevice: GPUDevice, GPUQueue {
   /// The one group: queue 0 the vertex and tiler work, queue 1 the fragment work, queue 2 compute (dispatches, transfers and
   /// timestamps); a list's steps are ordered on them through the chain, with no wait of the CPU's.
   var renderGroup: UInt32?
+  /// The priority the group is made at (D198; `requestPriority`).
+  var groupPriority = GPUPriority.medium
   /// The colour targets of the pass `plan` is on (the draws are checked against them).
   var planTargets: [ImageRecord] = []
   /// The size of the pass `plan` is on: its attachments' views' level.
@@ -577,6 +579,24 @@ public final class MaliDevice: GPUDevice, GPUQueue {
 
   public var graphicsQueue: any GPUQueue { self }
   public var computeQueue: (any GPUQueue)? { nil }
+
+  public var priority: GPUPriority { groupPriority }
+
+  public var grantedPriorities: [GPUPriority] {
+    let granted = transport.grantedPriorities
+    return GPUPriority.allCases.filter { granted >> UInt32($0.rawValue) & 1 != 0 }
+  }
+
+  /// D198: the one group is made at this priority, so it is chosen before the first submit. The driver checks the right
+  /// again when the group is made: a request here is refused early, for want of it, with the same error.
+  public func requestPriority(_ priority: GPUPriority) throws(GPUError) {
+    if priority == groupPriority { return }
+    guard transport.grantedPriorities >> UInt32(priority.rawValue) & 1 != 0 else {
+      throw .notPermitted("queue priority \(priority)")
+    }
+    if renderGroup != nil { throw .invalid("the queue priority is chosen before the first submit") }
+    groupPriority = priority
+  }
 
   // MARK: Memory
 

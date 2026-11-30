@@ -16,10 +16,20 @@
 
 import Console
 import GPUClient
+import GPUCore
 import Loinnir
 import Node
 import Radharc
 import Sys
+
+/// The handle of the right to the compositor's GPU priority, kept for the contexts' opening to duplicate (a handle given to
+/// the driver is gone from this process).
+public final class PriorityRightHolder: @unchecked Sendable {
+  public let handle: Handle
+  public init(_ handle: consuming Handle) { self.handle = handle }
+  /// A new handle to the same resource, with the rights to be transferred and inspected.
+  public func fresh() -> Handle? { try? handle.duplicate([.transfer, .inspect]) }
+}
 
 public final class GPURenderer {
   let gpu: Loinnir
@@ -50,6 +60,11 @@ public final class GPURenderer {
   /// the uploads and the draw, the copy of the frame into the buffer the CPU reads, and (not in `lastFrame`) the CPU's
   /// copy of the damage from that buffer into the shadow.
   public private(set) var lastFrame: Int64 = 0
+  /// The GPU time of each of the last 120 frames, newest last (ns): the compositor's budget, `status`'s median and most.
+  public private(set) var recent: [Int64] = []
+  /// The priority the GPU's queue runs at (D198) and, when it isn't the one asked for, why: `status` says both.
+  public private(set) var priority = GPUPriority.medium
+  public private(set) var priorityRefusal: String?
   public private(set) var lastDraw: Int64 = 0
   public private(set) var lastReadback: Int64 = 0
   public private(set) var lastShadowCopy: Int64 = 0
@@ -62,6 +77,13 @@ public final class GPURenderer {
   /// The font atlas: printable ASCII, 8x16 each, in a row.
   static let first: UInt32 = 0x20, glyphs = 95
 
+  /// Gives the GPU driver the right to the compositor's priority (D198) for every context this process opens from now on:
+  /// a handle to a system resource of the GPU priority range, which the program holds by its manifest's `gpupriority`. The
+  /// driver checks it with the kernel; a process without one composes at medium.
+  public static func offerPriorityRight(_ holder: PriorityRightHolder) {
+    CSFContext.priorityRight = { holder.fresh() }
+  }
+
   /// A renderer for a screen of `width` by `height` on the first GPU in
   /// /dev, whichever driver it has (Venus's Vulkan, or a native one's), or nil (then the CPU renders).
   public static func open(_ ns: Namespace, width: Int, height: Int, direct: Bool = false) -> GPURenderer? {
@@ -72,6 +94,14 @@ public final class GPURenderer {
   /// With `direct`, two targets a display shows as they are (see `exportTarget`), if the driver makes them; else one.
   public init(width: Int, height: Int, direct: Bool = false) throws(LoinnirError) {
     gpu = try Loinnir.headless()
+    // The compositor's queue runs ahead of applications' (D198): realtime, a right this process holds by its manifest's
+    // `gpupriority`. Without it the desk is composed at medium, as before.
+    do throws(GPUError) {
+      try gpu.gpu.core.requestPriority(.realtime)
+      priority = .realtime
+    } catch {
+      priorityRefusal = "\(error)"
+    }
     self.width = width
     self.height = height
     pipeline = try gpu.pipeline(vertex: RadharcShaders.composeVert, fragment: RadharcShaders.composeFrag,
@@ -263,6 +293,34 @@ public final class GPURenderer {
       spent = []
   }
 
+  func note(_ frame: Int64) {
+    if recent.count == 120 { recent.removeFirst() }
+    recent.append(frame)
+    // A reported budget (no limit: a time is measured, not judged) every 240 frames, for the board's runs with an application
+    // running (docs/boards/orangepi-6-plus/vk.md): the median and the most of the last 120, and the queue's priority.
+    if frames % 240 == 239 {
+      let t = composeTimes
+      print("budget name=radharc.gpu_compose_median value=\(t.median / 1000) unit=us priority=\(priorityName)")
+      print("budget name=radharc.gpu_compose_most value=\(t.most / 1000) unit=us priority=\(priorityName)")
+    }
+  }
+
+  /// The queue's priority by name (Embedded Swift can't print an enum).
+  public var priorityName: String {
+    switch priority {
+    case .low: "low"
+    case .medium: "medium"
+    case .high: "high"
+    case .realtime: "realtime"
+    }
+  }
+
+  /// The median and the most of the last frames' GPU time (ns), and how many there were.
+  public var composeTimes: (median: Int64, most: Int64, count: Int) {
+    let sorted = recent.sorted()
+    return (sorted.isEmpty ? 0 : sorted[sorted.count / 2], sorted.last ?? 0, sorted.count)
+  }
+
   /// Draws the scene whole and copies `damage` of it into `shadow`
   /// (0x00RRGGBB, `width` a row), the CPU's copy; false if the GPU failed (then the CPU
   /// draws).
@@ -274,6 +332,7 @@ public final class GPURenderer {
       lastShadowCopy = 0
       try unsafe readFront(damage, into: shadow)
       lastFrame = lastDraw + lastReadback
+      note(lastFrame)
       frames += 1
       return true
     } catch {
@@ -291,6 +350,7 @@ public final class GPURenderer {
       try draw(scene, to: targets[into])
       front = into
       lastFrame = lastDraw
+      note(lastFrame)
       lastReadback = 0
       lastShadowCopy = 0
       frames += 1

@@ -31,7 +31,7 @@ public enum GPUCapset {
   public static let csf: UInt32 = 0x1000
 }
 
-@IPCLibrary(id: "todhchai.gpu.csf", version: 5)
+@IPCLibrary(id: "todhchai.gpu.csf", version: 6)
 public enum GPUCSFIPC {
   public enum GPUError: Int32, IPCErrorCode, Sendable {
     /// An argument breaks a rule of the object model.
@@ -43,6 +43,8 @@ public enum GPUCSFIPC {
     case noMemory
     /// The context's group ended, or the device failed: no more work runs.
     case lost
+    /// The context lacks the right the request needs: a group of high or realtime priority (`grantPriorities`).
+    case notPermitted
   }
 
   /// A sync to wait for or to raise.
@@ -213,6 +215,18 @@ public enum GPUCSFIPC {
     }
   }
 
+  /// A group's priority: what was asked, and what the firmware's slot holds.
+  public struct GroupPriority: Equatable, Sendable {
+    /// 0 low, 1 medium, 2 high, 3 realtime.
+    public var priority: UInt32
+    /// The CSG slot's, 0 to 15 (15 the highest), as last acknowledged by the firmware; 0xFFFF when the group holds no slot.
+    public var slotPriority: UInt32
+    public init(priority: UInt32, slotPriority: UInt32) {
+      self.priority = priority
+      self.slotPriority = slotPriority
+    }
+  }
+
   public protocol Context {
     func info() -> Info
 
@@ -273,6 +287,16 @@ public enum GPUCSFIPC {
     func createGroup(vm: UInt32, queues: [QueueConfig], priority: UInt32) throws(GPUError) -> UInt32
     func destroyGroup(group: UInt32) throws(GPUError)
     func groupState(group: UInt32) throws(GPUError) -> GroupState
+
+    /// The right to groups of high and realtime priority: a handle to a system resource of the GPU priority range
+    /// (`SystemResource.gpuPriority`), which only a program whose bootfs manifest says `gpupriority` holds. The driver
+    /// checks it with the kernel (its kind and range), keeps nothing of the handle, and gives this context the
+    /// priorities of a privileged one from then on; the reply is the priorities it may now ask for (the bits of
+    /// `Info.priorities`). `notPermitted` for a handle that is not that right, and nothing changes.
+    @since(6) func grantPriorities(right: consuming Handle) throws(GPUError) -> UInt32
+
+    /// The priority `group` was made at and the one its firmware slot holds (`GroupPriority`).
+    @since(6) func groupPriority(group: UInt32) throws(GPUError) -> GroupPriority
 
     /// A counter of the client's to wait on and raise; its id.
     func addSync(counter: consuming Handle) throws(GPUError) -> UInt32
