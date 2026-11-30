@@ -237,7 +237,8 @@ extension VulkanCoreDriverTests {
       #expect(p.optimalTilingFeatures != 0, "\(core) has no features on the full device")
       count += 1
     }
-    #expect(count == PixelFormat.all.count)
+    // The core's formats, and the five packed names of rgba8's bytes.
+    #expect(count == PixelFormat.all.count + 5)
     // Every core format has its Vulkan format and back.
     for f in PixelFormat.all { #expect(vulkanFormat(f).flatMap { pixelFormat($0) } == f, "\(f)") }
 
@@ -267,6 +268,103 @@ extension VulkanCoreDriverTests {
     p2.sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2
     vk.fn("vkGetPhysicalDeviceFormatProperties2", PFN_vkGetPhysicalDeviceFormatProperties2.self)(vk.physical, VK_FORMAT_BC7_SRGB_BLOCK, &p2)
     #expect(p2.formatProperties.optimalTilingFeatures == VkFormatFeatureFlags(formatFeatureBits(.bc7srgb, vk.gpu.limits)))
+  }
+
+  @Test func formatProperties3AgreeWithTheLegacyWordsForEveryFormat() throws {
+    let vk = fullVK()
+    let props = vk.fn("vkGetPhysicalDeviceFormatProperties", PFN_vkGetPhysicalDeviceFormatProperties.self)
+    let props2 = vk.fn("vkGetPhysicalDeviceFormatProperties2", PFN_vkGetPhysicalDeviceFormatProperties2.self)
+    for f in knownVulkanFormats + [VK_FORMAT_R8G8B8_UNORM, VK_FORMAT_UNDEFINED] {
+      var legacy = VkFormatProperties()
+      props(vk.physical, f, &legacy)
+      var p3 = VkFormatProperties3()
+      p3.sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3
+      var p2 = VkFormatProperties2()
+      p2.sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2
+      withUnsafeMutablePointer(to: &p3) { q in
+        p2.pNext = UnsafeMutableRawPointer(q)
+        props2(vk.physical, f, &p2)
+      }
+      // The 64-bit words hold every bit of the 32-bit ones, and the flags2-only bits of a format that has the feature.
+      #expect(p3.linearTilingFeatures & 0x7FFF_FFFF == UInt64(legacy.linearTilingFeatures), "\(f) linear")
+      #expect(p3.optimalTilingFeatures & 0x7FFF_FFFF == UInt64(legacy.optimalTilingFeatures), "\(f) optimal")
+      #expect(p3.bufferFeatures & 0x7FFF_FFFF == UInt64(legacy.bufferFeatures), "\(f) buffer")
+      #expect(p2.formatProperties.optimalTilingFeatures == legacy.optimalTilingFeatures, "\(f)")
+      if legacy.optimalTilingFeatures == 0 { #expect(p3.optimalTilingFeatures == 0, "\(f)") }
+    }
+    // A format a shader samples as depth is sampled with a comparison; a storage image reads and writes without a format.
+    var p3 = VkFormatProperties3()
+    p3.sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3
+    var p2 = VkFormatProperties2()
+    p2.sType = VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2
+    withUnsafeMutablePointer(to: &p3) { q in
+      p2.pNext = UnsafeMutableRawPointer(q)
+      props2(vk.physical, VK_FORMAT_D32_SFLOAT, &p2)
+    }
+    #expect(p3.optimalTilingFeatures & VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_DEPTH_COMPARISON_BIT != 0)
+    withUnsafeMutablePointer(to: &p3) { q in
+      p2.pNext = UnsafeMutableRawPointer(q)
+      props2(vk.physical, VK_FORMAT_R32_UINT, &p2)
+    }
+    let l = vk.gpu.limits.features
+    #expect((p3.optimalTilingFeatures & VK_FORMAT_FEATURE_2_STORAGE_READ_WITHOUT_FORMAT_BIT != 0) == l.shaderStorageImageReadWithoutFormat)
+    #expect((p3.optimalTilingFeatures & VK_FORMAT_FEATURE_2_STORAGE_WRITE_WITHOUT_FORMAT_BIT != 0) == l.shaderStorageImageWriteWithoutFormat)
+  }
+
+  @Test func theRequiredFormatSupportIsMetOnTheFullDevice() throws {
+    let vk = fullVK()
+    let props = vk.fn("vkGetPhysicalDeviceFormatProperties", PFN_vkGetPhysicalDeviceFormatProperties.self)
+    let sampled = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT.rawValue
+    let blitSrc = VK_FORMAT_FEATURE_BLIT_SRC_BIT.rawValue
+    let transfer = VK_FORMAT_FEATURE_TRANSFER_SRC_BIT.rawValue | VK_FORMAT_FEATURE_TRANSFER_DST_BIT.rawValue
+    let filter = VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT.rawValue
+    let color = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT.rawValue | VK_FORMAT_FEATURE_BLIT_DST_BIT.rawValue
+    let blend = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT.rawValue
+    let storage = VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT.rawValue
+    // The specification's mandatory support for the formats the core names (and their packed names), not the ones it doesn't.
+    let required: [(VkFormat, UInt32)] = [
+      (VK_FORMAT_R8_UNORM, sampled | blitSrc | transfer | filter | color | blend),
+      (VK_FORMAT_R8_SNORM, sampled | blitSrc | transfer | filter),
+      (VK_FORMAT_R8_UINT, sampled | blitSrc | transfer | color),
+      (VK_FORMAT_R8G8B8A8_UNORM, sampled | blitSrc | transfer | filter | color | blend | storage),
+      (VK_FORMAT_R8G8B8A8_SNORM, sampled | blitSrc | transfer | filter | storage),
+      (VK_FORMAT_R8G8B8A8_SRGB, sampled | blitSrc | transfer | filter | color | blend),
+      (VK_FORMAT_B8G8R8A8_UNORM, sampled | blitSrc | transfer | filter | color | blend),
+      (VK_FORMAT_B8G8R8A8_SRGB, sampled | blitSrc | transfer | filter | color | blend),
+      (VK_FORMAT_A8B8G8R8_UNORM_PACK32, sampled | blitSrc | transfer | filter | color | blend),
+      (VK_FORMAT_A8B8G8R8_SNORM_PACK32, sampled | blitSrc | transfer | filter),
+      (VK_FORMAT_A8B8G8R8_UINT_PACK32, sampled | blitSrc | transfer | color),
+      (VK_FORMAT_A8B8G8R8_SINT_PACK32, sampled | blitSrc | transfer | color),
+      (VK_FORMAT_A8B8G8R8_SRGB_PACK32, sampled | blitSrc | transfer | filter | color | blend),
+      (VK_FORMAT_A2B10G10R10_UNORM_PACK32, sampled | blitSrc | transfer | filter | color | blend),
+      (VK_FORMAT_R16_SFLOAT, sampled | blitSrc | transfer | filter | color | blend),
+      (VK_FORMAT_R16G16B16A16_SFLOAT, sampled | blitSrc | transfer | filter | color | blend | storage),
+      (VK_FORMAT_R32_UINT, sampled | blitSrc | transfer | color | storage | VK_FORMAT_FEATURE_STORAGE_IMAGE_ATOMIC_BIT.rawValue),
+      (VK_FORMAT_R32G32B32A32_SFLOAT, sampled | blitSrc | transfer | color | storage),
+      (VK_FORMAT_B10G11R11_UFLOAT_PACK32, sampled | blitSrc | transfer | filter),
+      (VK_FORMAT_E5B9G9R9_UFLOAT_PACK32, sampled | blitSrc | transfer | filter),
+      (VK_FORMAT_D16_UNORM, sampled | blitSrc | transfer | VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT.rawValue),
+    ]
+    for (f, bits) in required {
+      var p = VkFormatProperties()
+      props(vk.physical, f, &p)
+      #expect(p.optimalTilingFeatures & bits == bits, "\(f.rawValue) optimal missing \(bits & ~p.optimalTilingFeatures)")
+    }
+    // The buffer's: the texel buffers the specification requires, and the vertex formats the pipelines fetch.
+    let uniform = VK_FORMAT_FEATURE_UNIFORM_TEXEL_BUFFER_BIT.rawValue
+    let storageTexel = VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT.rawValue
+    let requiredBuffers: [(VkFormat, UInt32)] = [
+      (VK_FORMAT_R8_UNORM, uniform), (VK_FORMAT_R8G8B8A8_UNORM, uniform | storageTexel),
+      (VK_FORMAT_A8B8G8R8_UNORM_PACK32, uniform | storageTexel), (VK_FORMAT_B10G11R11_UFLOAT_PACK32, uniform),
+      (VK_FORMAT_R32_UINT, uniform | storageTexel | VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_ATOMIC_BIT.rawValue),
+      (VK_FORMAT_R32G32B32A32_SFLOAT, uniform | storageTexel | VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT.rawValue),
+      (VK_FORMAT_R32G32B32_SFLOAT, VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT.rawValue),
+    ]
+    for (f, bits) in requiredBuffers {
+      var p = VkFormatProperties()
+      props(vk.physical, f, &p)
+      #expect(p.bufferFeatures & bits == bits, "\(f.rawValue) buffer missing \(bits & ~p.bufferFeatures)")
+    }
   }
 
   @Test func imageFormatPropertiesFollowTheFormatsAndUsage() throws {
