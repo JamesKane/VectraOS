@@ -309,7 +309,15 @@ func answeringListener() throws -> UInt16 {
     } catch {
       return "dial: \(error.reason)"
     }
-    say(ns, netListing(ns) + "\n")
+    // The conversation's files are closed by the import's own thread
+    // once the channels are gone, so its directory goes a moment after
+    // `consume`: wait for that state, as many looks as it takes.
+    var after = netListing(ns)
+    while after.contains("0") && !after.hasPrefix("list:") {
+      sched_yield()
+      after = netListing(ns)
+    }
+    say(ns, after + "\n")
     do throws(DialError) {
       _ = try ns.announce("tcp!*!0")
       return "announced"
