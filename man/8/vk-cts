@@ -8,7 +8,8 @@ keys vulkan conformance cts deqp test report vk-cts runner shard venus mali
 
 ```text
 vkcts-run [-b BATCH] [-t SECONDS] [-s SECONDS] SHARD
-deqp-vk --deqp-archive-dir=/lib/vk-cts --deqp-log-filename=- --deqp-case=CASE[,CASE]...
+deqp-vk --deqp-archive-dir=/lib/vk-cts --deqp-log-filename=-
+        --deqp-case=CASE[,CASE]...
 ```
 
 # DESCRIPTION
