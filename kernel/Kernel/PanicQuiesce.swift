@@ -18,8 +18,15 @@ import Quiesce
 /// the checks and the replay are lib/quiesce's, which the host tests run.
 ///
 /// Lock order: `lock` -> aspace -> heap -> pmm. The replay takes none.
+///
+/// `lock` is a Mutex, not a SpinLock: registering maps pages, which takes the
+/// kernel aspace's vmLock, whose holder may wait for TLB shootdown
+/// acknowledgements from every CPU. A CPU spinning for vmLock with interrupts
+/// masked (inside a SpinLock) never acknowledges, and the two wait for each
+/// other for good (found on brimstone under host load: devmgr's
+/// registration against another CPU's unmap; D196).
 enum PanicQuiesce {
-    private static let lock = SpinLock()
+    private static let lock = Mutex()
     /// The list's memory (physical pages from the PMM, taken at the first
     /// registration), or 0.
     nonisolated(unsafe) private static var storage: UInt64 = 0
@@ -42,6 +49,9 @@ enum PanicQuiesce {
         }
 
         mutating func map(page: UInt64) -> UInt? {
+            // Never waited for with interrupts masked: vmLock's holder may be waiting for this CPU to
+            // acknowledge a shootdown (see `PanicQuiesce`).
+            guard arch_interrupts_enabled() else { panic("panic quiesce: mapping a register page with interrupts masked") }
             do throws(VmError) {
                 // The driver that owns the device maps it too: shared.
                 let virtual = try kernelAspace.mapPhysical(page, size: KernelLayout.pageSize,

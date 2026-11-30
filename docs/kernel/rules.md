@@ -143,6 +143,10 @@ Also: `docs/kernel/roadmap.md` (order, open items, decisions) and
 
 ## Rules that cut across subsystems
 
+- Don't wait for vmLock (`mapPhysical`, `free`, any kernel map or unmap) with
+  interrupts masked, as inside a SpinLock: its holder may be waiting for this CPU's
+  shootdown acknowledgement, which a masked CPU never gives. A list that maps
+  under its lock takes a Mutex (`PanicQuiesce`, D196).
 - Lock orders: job -> process -> thread object -> scheduler; debuglog ->
   object -> scheduler -> port packets; aspace -> vmo (child -> parent) ->
   account -> heap -> pmm, and vm -> heap -> pmm for the kernel aspace;

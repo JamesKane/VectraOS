@@ -472,7 +472,11 @@ Pi 6 Plus that resets the SoC.
   (`Resources.validate`); the page of each register is mapped then (device
   memory, `shared`: the driver that owns it maps it too), so the replay maps
   and allocates nothing and takes no lock. Lock order: list lock -> aspace
-  -> heap -> pmm.
+  -> heap -> pmm. The list lock is a Mutex, not a SpinLock: a registration
+  maps pages under vmLock, whose holder may wait for every CPU's shootdown
+  acknowledgement, and a CPU spinning for vmLock inside a SpinLock (interrupts
+  masked) never gives it (found as a hang: devmgr's registration against
+  another CPU's kernel unmap; `World.map` now panics if called masked).
 - A replacement is built and published (`active` stored last, behind a
   barrier) before the old set is deactivated and unmapped, so a CPU stopped
   by the panic's IPI in the middle of a registration leaves a list whose

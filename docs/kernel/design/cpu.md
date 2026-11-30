@@ -161,6 +161,23 @@ acknowledgements while holding vmLock, so it must run with interrupts on:
 the idle loop reaps dead threads (freeing their stacks) with interrupts
 enabled. Reaping masked deadlocked two reaping CPUs (the sched self-test
 stresses it: 6 of 6 KVM boots hung before the fix).
+The same holds for waiting on vmLock: a CPU that spins for it with interrupts
+masked (inside a SpinLock, whose wait restores only the caller's own,
+masked, state) can't acknowledge the shootdown its holder waits for. So
+nothing should wait for vmLock, or for a call that takes it (`mapPhysical`,
+`free`), with interrupts masked. `PanicQuiesce`'s list lock did, and
+under host load (12 busy host threads beside four 4-CPU KVM boots) the first
+devmgr registration deadlocked against another CPU's unmap: one CPU masked
+spinning for vmLock, the other holding it waiting for an acknowledgement,
+devmgr never finishing its start, the launcher's `net.manifest` giving up on
+it and powering off, and the stop at power-off finding one CPU that never
+answered (`2 of 3 other CPUs stopped`, no console output since devmgr's ACPI
+lines). The list lock is a Mutex now. A stop that is not answered now names
+each CPU and has it print its own PC, backtrace, interrupted thread and
+APIC state from an NMI (amd64: the one interrupt masking holds back), which
+is how this one was found: `cpu 3 NMI at ... IF=0, thread ...`, IRR holding
+the stop IPI (vector 0xf0) it could not take, frames ending in
+`SpinLock.acquire` under `PanicQuiesce.apply`.
 `lib/rt/int128.c` supplies `__udivti3`/`__umodti3`, which
 `dividingFullWidth` needs (there is no compiler-rt).
 
