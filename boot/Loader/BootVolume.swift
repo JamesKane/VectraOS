@@ -46,6 +46,29 @@ import CEFI
         return EFI_SUCCESS
     }
 
+    /// Whether `path` is a file of the volume.
+    func exists(_ path: StaticString) -> Bool {
+        var file: UnsafeMutablePointer<EFI_FILE_PROTOCOL>? = nil
+        let status = unsafe withUCS2(path) { name in unsafe croi_efi_file_open(root, &file, name) }
+        guard status == EFI_SUCCESS, let file = unsafe file else { return false }
+        _ = unsafe croi_efi_file_close(file)
+        return true
+    }
+
+    /// Writes `count` bytes over the start of the file `path`, which must be there, and flushes: EFI_SUCCESS,
+    /// or the failure's status (a short write is EFI_VOLUME_FULL). The file keeps any bytes after them.
+    func overwrite(_ path: StaticString, _ bytes: UnsafeRawPointer, count: Int) -> EFI_STATUS {
+        var file: UnsafeMutablePointer<EFI_FILE_PROTOCOL>? = nil
+        let opened = unsafe withUCS2(path) { name in unsafe croi_efi_file_open_write(root, &file, name) }
+        guard opened == EFI_SUCCESS, let file = unsafe file else { return opened }
+        var size = UInt(count)
+        let status = unsafe croi_efi_file_write_at(file, 0, &size, UnsafeMutableRawPointer(mutating: bytes))
+        let closed = unsafe croi_efi_file_close(file)
+        if status != EFI_SUCCESS { return status }
+        if size != UInt(count) { return EFI_VOLUME_FULL }
+        return closed
+    }
+
     /// Reads `path` into memory from `allocate(size)`, which must return at
     /// least `size` bytes. Returns nil if the file doesn't exist.
     func read(

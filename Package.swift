@@ -778,6 +778,9 @@ let package = Package(
     // option and BootOrder, as bytes.
     .target(name: "BootEntry", path: "lib/bootentry/BootEntry", swiftSettings: tier0),
     .testTarget(name: "BootEntryTests", dependencies: ["BootEntry"], path: "lib/bootentry/tests"),
+    // The ESP's slot record (lib/bootslot, D204): which copy of the system starts, the trial's tries and the way back.
+    .target(name: "BootSlot", path: "lib/bootslot/BootSlot", swiftSettings: tier0),
+    .testTarget(name: "BootSlotTests", dependencies: ["BootSlot"], path: "lib/bootslot/tests"),
     .target(name: "Ld", path: "system/ld", exclude: ["native", "tests"], sources: ["lib"], swiftSettings: tier0),
     .testTarget(name: "LdTests", dependencies: ["Ld", "Elf"], path: "system/ld/tests", exclude: ["native", "linked"]),
     // Firmware packages (D164): firmware/packages/*.pkg, their hashes and licences; vx firmware.

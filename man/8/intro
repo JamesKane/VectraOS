@@ -1,7 +1,7 @@
 page intro 8
 summary introduction to administration
-src boot/Loader/BootEntryRequest.swift lib/bootentry/BootEntry/BootEntry.swift
-keys administration booting section boot entry bootentry bootorder uefi
+src boot/Loader/BootEntryRequest.swift boot/Loader/Slots.swift lib/bootentry/BootEntry/BootEntry.swift lib/bootslot/BootSlot/BootSlot.swift
+keys administration booting section boot entry bootentry bootorder uefi slot slots trial fallback record
 
 # DESCRIPTION
 
@@ -62,9 +62,23 @@ A variable the firmware refuses to write is reported with its status; the reques
 `list` prints each entry as `boot entry: Boot0008 active "VectraOS" \EFI\BOOT\BOOTAA64.EFI`: its number, whether it is active, its description and the last file name in its path.
 Without a request file the loader says nothing of it and touches no variable.
 
+## The slots
+
+An ESP may hold two copies of the system's kernel, bootfs and command line.
+Slot `a` is where the installer put them, `\croi\kernel.elf`, `\croi\bootfs.img` and `\croi\cmdline`; slot `b` is the same three names in `\croi\b\`.
+`\croi\slot`, 16 bytes with a checksum, is the record: the slot that starts, the last slot known to be good, the slot that was started last, whether the next start is a trial and how many starts it has left, and whether the other slot holds the system before the last update.
+An ESP with no such file, or one that isn't a record (the loader says so), starts slot `a` and says nothing; so does every ESP the installer made before there were slots.
+
+Before it reads the kernel the loader reads the record and chooses.
+A system that is committed, or went back, starts as it is.
+A trial is counted before it starts: the record is written with one start fewer, and the console says `slot: b, on trial, 0 starts left after this one`.
+When no start is left the loader starts the last good slot, writes it into the record as the system and the trial as failed, and says `slot: the trial of b is out of starts, falling back to a`; so does a trial whose kernel or bootfs is not on the volume.
+A trial whose record can't be written (a read-only volume) is not started, since it could not be counted: the good slot starts, and the console says so.
+The trial's other states are changed by the running system through the esp service, update(8): `update` stages one, the launcher commits one when the boot comes up, and `update --commit` and `--rollback` do it by hand.
+
 # SEE ALSO
 
-launcher(8), devmgr(8), power(8), shell(8), manifest(6)
+launcher(8), devmgr(8), power(8), shell(8), manifest(6), update(8)
 
 # BUGS
 
@@ -74,6 +88,10 @@ A volume that cannot delete a file leaves the request, which then acts again at 
 The loader's own path, or the target's with its partition's, must fit in 1024 bytes.
 A target's file isn't looked for: the entry is made for a path that may not exist.
 `next` asks the firmware for a cold reset, and what a board's firmware does with one is its own (the Orange Pi 6 Plus's has not been tried; a `BootNext` and a reboot from the system that is there do the same).
+
+The slot record is one 16-byte write that the volume's driver is trusted to make whole; a record that doesn't read (its checksum, its version) is taken as none and slot `a` starts, which may be the older system.
+The loader counts a trial's starts and not the time it runs: a trial that hangs stays so until something resets the machine.
+Only the kernel, bootfs and command line are in a slot; the loader file is shared, and a loader that fails to start is not rolled back.
 
 Tables made from a devicetree describe no PCI (no MCFG) and no devices beyond the console (the DSDT is empty); devmgr(8) finds the devices in the tree the boot data carries.
 A tree whose ISA string is longer than 2 KiB is refused.

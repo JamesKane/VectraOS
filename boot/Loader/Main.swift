@@ -67,10 +67,12 @@ nonisolated(unsafe) private var loaderCounter: UInt64 = 0
         boot.stall(200_000)
         unsafe Variables(systemTable.pointee.RuntimeServices).resetCold()
     }
-    let cmdline = try unsafe volume.readIntoPool("\\croi\\cmdline")
+    // The slot to start (D204): A, where the installer put the files, unless the ESP has a record that says otherwise.
+    let slot = unsafe Slots.choose(boot: boot, volume: volume, console: console)
+    let cmdline = try unsafe volume.readIntoPool(Slots.cmdlinePath(slot))
     let kaslr = unsafe !(cmdline.map { unsafe commandLine($0.buffer, $0.size, has: "croi.kaslr=off") } ?? false)
-    guard let file = try unsafe volume.readIntoPool("\\croi\\kernel.elf") else {
-        throw .kernel("\\croi\\kernel.elf not found")
+    guard let file = try unsafe volume.readIntoPool(Slots.kernelPath(slot)) else {
+        throw .kernel("the slot's kernel.elf not found")
     }
     var kaslrSource: StaticString = "off"
     let (elf, kernelPhys, kernelBase) = try unsafe withPhysical(UInt64(UInt(bitPattern: file.buffer)), size: file.size) {
@@ -123,7 +125,7 @@ nonisolated(unsafe) private var loaderCounter: UInt64 = 0
     let entry = kernelBase + (elf.entry - elf.base)
 
     // Optional: the boot filesystem image and the kernel command line.
-    let bootfs = try volume.readIntoPages("\\croi\\bootfs.img", type: CroiMemoryType.bootfs)
+    let bootfs = try volume.readIntoPages(Slots.bootfsPath(slot), type: CroiMemoryType.bootfs)
     #if arch(riscv64)
     // A machine firmware gives only a devicetree: ours from the ESP, else
     // firmware's (D154), chosen while the volume is open.

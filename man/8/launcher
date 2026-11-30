@@ -1,12 +1,12 @@
 page launcher 8
 summary start and supervise the system's services
-src system/launch/launcher/Main.swift system/launch/launcher/Volume.swift system/launch/lib/Launcher.swift system/launch/lib/Machine.swift system/launch/lib/Manifest.swift
-keys services manifest restart svc supervise app start install volume arguments executable machine reboot poweroff shutdown power
+src system/launch/launcher/Main.swift system/launch/launcher/Volume.swift system/launch/lib/Launcher.swift system/launch/lib/Machine.swift system/launch/lib/Manifest.swift lib/bootslot/BootSlot/BootSlot.swift
+keys trial commit slot good boot update.commit services manifest restartsvc supervise app start install volume arguments executable machine reboot poweroff shutdown power
 
 # SYNOPSIS
 
 ```text
-userboot.next=bin/launcher [launcher.until=service]
+userboot.next=bin/launcher [launcher.until=service] [update.commit=manual]
 ```
 
 # DESCRIPTION
@@ -50,6 +50,12 @@ It reads the directory again when the app looks (before each walk into the tree 
 A name ending in `.new` isn't offered.
 An installed app survives fs restarting: it starts from the new fs.
 `remove <name>` takes a stopped one out of `apps` and `status`; its files are the volume's.
+
+When it has started every service the manifests name, and none failed to start, the boot is good.
+If the image has the esp service (update(8)) and the ESP holds a slot record whose trial is this boot, the launcher commits it through that service, which only the launcher and a cpu session reach, and says `launcher: slot b committed: the boot is good`.
+The slot is then the good one, and the system it replaced the spare.
+Given `update.commit=manual` on the command line, it leaves the trial alone and says `launcher: update.commit=manual: slot b stays on trial until update --commit`; the trial then goes back when its starts are spent (intro(8)).
+An image with no esp service, a machine with no installed system and an ESP with no record have nothing to commit, and the launcher says nothing.
 
 Given `launcher.until=<service>` on the kernel's command line, the launcher runs until that service ends, and exits with its exit code: how a boot test runs a client to its end.
 It then stops: first each running service's `shutdown` line is written (manifest(6)), the last started first, each waited for 5 s at most, so devmgr(8) quiesces the devices while every service still runs; then every service ends.

@@ -99,6 +99,38 @@ public enum UpdatePlan {
     return steps
   }
 
+  // MARK: Slots (D204)
+
+  /// The labels a slot holds: a slot is a whole system, the loader being the one file both share.
+  public static let slotLabels = ["kernel", "bootfs", "cmdline"]
+
+  /// Where a label's file is in slot B (`croi/b/NAME`), or in slot A, the installer's layout (`place`).
+  public static func place(_ label: String, slotB: Bool) -> [String]? {
+    guard var p = place(label) else { return nil }
+    if slotB, !same(label, "loader") { p.insert("b", at: p.count - 1) }
+    return p
+  }
+
+  /// Whether a second slot fits: the new files in the inactive slot, each over the old one there
+  /// (`File.old`) where there is one, given the ESP's `free` bytes, its `cluster` size and a `margin` to keep.
+  public struct SlotRoom: Equatable, Sendable {
+    /// Bytes the new files take, in whole clusters.
+    public var need: UInt64
+    /// Bytes there are to write them in: the free space, and what the old files there give back.
+    public var available: UInt64
+    public var fits: Bool
+  }
+
+  public static func slotRoom(_ files: [File], free: UInt64, cluster: UInt64, margin: UInt64) -> SlotRoom {
+    var need: UInt64 = 0, back: UInt64 = 0
+    for f in files {
+      need += clusters(f.size, of: cluster)
+      back += clusters(f.old ?? 0, of: cluster)
+    }
+    let available = free + back
+    return SlotRoom(need: need, available: available, fits: need + margin <= available)
+  }
+
   /// The FNV-1a hash over bytes, taken a piece at a time: the sum the program reads the source
   /// with and the file back with, so the source isn't read twice across a link.
   public struct Sum: Equatable, Sendable {

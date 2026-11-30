@@ -341,7 +341,7 @@ croi_user_program(${_pci_test} PIE SYS SWIFT ${PROJECT_SOURCE_DIR}/drivers/bus/p
 # b) and bin/launch-test, its client (the boot-launch test).
 set(_launch ${PROJECT_SOURCE_DIR}/system/launch)
 set(_launcher ${CMAKE_CURRENT_BINARY_DIR}/launcher.elf)
-croi_user_program(${_launcher} PIE SYS SWIFT ${_launch}/launcher/Main.swift ${_launch}/launcher/Volume.swift)
+croi_user_program(${_launcher} PIE SYS SWIFT ${_launch}/launcher/Main.swift ${_launch}/launcher/Volume.swift ${PROJECT_SOURCE_DIR}/lib/bootslot/BootSlot/BootSlot.swift)
 set(_launch_service ${CMAKE_CURRENT_BINARY_DIR}/launchservice.elf)
 croi_user_program(${_launch_service} PIE SYS SWIFT ${_launch}/tests/native/Service.swift
                   ${_launch}/tests/TreeService.swift)
@@ -866,7 +866,7 @@ list(FILTER _cpu_image_entries EXCLUDE REGEX "^(bin/launch-test|etc/manifests/(l
 list(APPEND _cpu_image_entries etc/manifests/fs.manifest=${PROJECT_SOURCE_DIR}/services/fs/fs-cpu.manifest)
 # bin/update (update(8), D202): the installed system's files replaced on its ESP, from a cpu session.
 set(_update ${CMAKE_CURRENT_BINARY_DIR}/update.elf)
-croi_user_program(${_update} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/system/update/Main.swift ${PROJECT_SOURCE_DIR}/system/update/lib/UpdatePlan.swift)
+croi_user_program(${_update} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/system/update/Main.swift ${PROJECT_SOURCE_DIR}/system/update/lib/UpdatePlan.swift ${PROJECT_SOURCE_DIR}/lib/bootslot/BootSlot/BootSlot.swift)
 set(_cpu_entries bin/update=${_update} bin/cpu=${_cpu} etc/manifests/cpu.manifest=${PROJECT_SOURCE_DIR}/services/cpu/cpu.manifest
           bin/swarm=${_swarm} etc/manifests/swarm.manifest=${PROJECT_SOURCE_DIR}/services/swarm/swarm/swarm.manifest
           etc/launcher/push=${PROJECT_SOURCE_DIR}/system/launch/launcher/push
@@ -1046,12 +1046,16 @@ if(CROI_ARCH STREQUAL arm64)
   list(FILTER _payload_entries INCLUDE REGEX "^(bin/(launcher|devmgr|edu|virtio-.*|hda|rge|nvme|sdhci|xhci|ehci|scmi|k1-syscon|sky1-reset|k1-emac|k1-pinctrl|k1-gpio|k1-pcie|k1-pcie-phy|k1-usb2-phy|k1-i2c|p1|k1-tsensor|regulator-fixed|mali|linlon|dptx|kbdfs|mouse|console|proc|bootfs|net|cs|dns|factotum|plumber|cpu|update|rc|ls|cat|mkdir|rm|mv|cp|touch|man|lookman|sig|ps|kill|sleep|plumb)|lib/lib(Rc|SysABI|Sys|IPC|Node|Fs|swiftVectraOSLibc|swiftCore|Commands|Loader|Ring|swiftSynchronization|IPCWire|Trace|Guide|TraceFormat|Directives)\\.so|etc/drivers|etc/launcher/(apps|push)|lib/ndb/|lib/man/|etc/manifests/(devmgr|kbdfs|mouse|console|proc|bootfs|net|cs|dns|factotum|plumber|cpu)\\.manifest)")
   set(_update_marker1 ${CMAKE_BINARY_DIR}/update-marker-1)
   set(_update_marker2 ${CMAKE_BINARY_DIR}/update-marker-2)
+  set(_update_marker3 ${CMAKE_BINARY_DIR}/update-marker-3)
+  set(_update_marker4 ${CMAKE_BINARY_DIR}/update-marker-4)
   file(WRITE ${_update_marker1} "build 1\n")
   file(WRITE ${_update_marker2} "build 2\n")
-  foreach(_n 1 2)
-    set(_name bootfs-install-payload)
-    if(_n EQUAL 2)
-      set(_name bootfs-install-payload2)
+  file(WRITE ${_update_marker3} "build 3\n")
+  file(WRITE ${_update_marker4} "build 4\n")
+  foreach(_n 1 2 3 4)
+    set(_name bootfs-install-payload${_n})
+    if(_n EQUAL 1)
+      set(_name bootfs-install-payload)
     endif()
     croi_bootfs(${_name} "Building bootfs ${_n} of the system boot-install installs"
       ${_payload_entries} ${_esp_entries}

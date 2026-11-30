@@ -1,12 +1,16 @@
 page update 8
 summary replace the installed system's loader, kernel, bootfs and command line on its ESP
-src system/update/Main.swift system/update/lib/UpdatePlan.swift services/fatfs/esp.manifest
-keys update upgrade esp efi system partition installed loader kernel bootfs cmdline beside rename in place read back cpu vx update
+src system/update/Main.swift system/update/lib/UpdatePlan.swift lib/bootslot/BootSlot/BootSlot.swift services/fatfs/esp.manifest
+keys update upgrade esp efi system partition installed loader kernel bootfs cmdline beside rename in place read back cpu vx update slot slots trial commit rollback a b boot good fallback tries
 
 # SYNOPSIS
 
 ```text
-update [--esp DIR] [--status FILE] [--in-place] LABEL=SOURCE ...
+update [--esp DIR] [--status FILE] [--tries N] [--no-slot] [--in-place]
+       LABEL=SOURCE ...
+update --commit
+update --rollback
+update --slots
 ```
 
 # DESCRIPTION
@@ -28,7 +32,44 @@ Each argument is <label>`=`<source>: <label> is one file of the installer's layo
 Nothing else on the ESP is read or written, and a partition of another system is never opened: the esp service serves the ESP of an installed VectraOS only.
 The files named are replaced, none created: a file that isn't on the ESP is written beside nothing, and needs room for it.
 
-## How a file is written
+## Slots
+
+An ESP holds up to two copies of the kernel, bootfs and command line: slot `a`, where the installer put them (`croi/`), and slot `b` (`croi/b/`).
+The record `croi/slot` says which one the loader starts, whether it is on trial, and which was the last good one (intro(8)); an ESP with no record starts slot `a`, and holds one system.
+The loader file `EFI/vectra/*.EFI` is the one file both share.
+
+An update that gives `kernel`, `bootfs` and `cmdline` together, which is a whole system, and where the inactive slot has the room for them (the free space and what the files there give back, with a megabyte over), writes them into the slot that isn't running.
+Nothing reads that slot, so the files are written straight into place, each read back whole, and a cut anywhere in that leaves the system that runs as it was.
+Only then is the record changed, which is one write of 16 bytes: the new slot is next, on trial, for `--tries` starts (1 to 9, 3 if not said).
+`update` says `slot b starts at the next boot, on trial`, and the last line is `update: passed: slot b written`.
+
+A trial that comes up is kept.
+The loader counts each start of a trial before it makes it, so a trial that hangs, panics or resets is started only `--tries` times; the start after the last one goes back to the last good slot, and says so (`slot: the trial of b is out of starts, falling back to a`).
+What makes a boot good is that the launcher (launcher(8)) started every service of the image: it then commits the trial itself, which makes the slot the good one and the one it replaced the spare, and says `launcher: slot b committed: the boot is good`.
+A kernel command line with `update.commit=manual` leaves the trial to `update --commit`, run by hand in a cpu session once the person has judged the system good; until then the slot is still a trial, and goes back when its starts are spent.
+
+: `--commit`
+  The running system is a trial: declare it good.
+  Refused where there is none, or where the trial is staged and the running system is the other one.
+: `--rollback`
+  A way back, by what the record says.
+  A trial staged and not started is cancelled; a trial running is given up, and the next boot starts the last good slot; otherwise the next boot starts the spare, the system before the last update, which is possible while the record says it is a complete system (`spare=yes`) and not after a trial failed or while a slot is being written.
+  It changes the record only, so it takes effect at the next boot.
+: `--slots`
+  Print the record: `update: slots: running=b active=b good=b state=committed tries=0 spare=yes`, in words of one letter or word each, or `none` for an ESP with no record.
+  `running` is the slot the loader started, `active` the one it starts next, `good` the last committed, `state` `committed`, `trial` or `failed` (the last trial ran out of starts), `tries` the starts a trial has left, and `spare` whether the slot that isn't `good` holds the system before it.
+: `--tries` <n>
+  The starts a new trial has: 1 to 9.
+: `--no-slot`
+  Replace the files of the system the next boot starts, as below, whatever room there is for a slot.
+
+The first update that makes a slot needs `loader=` in the same update, so that the loader that reads the record is the one on the ESP; one for an ESP that has a record doesn't.
+An update is refused while the running system is a trial that isn't committed: the other slot is then the only good system, and `--commit` or `--rollback` comes first.
+Giving some of the three files and not all is refused (`a slot holds a whole system`); `--no-slot` replaces some of the active slot's files.
+
+Where there is no room for a second slot, which is the case on an ESP the installer made before it sized one for two copies and on one it found (install(8)), `update` says `NO SLOT` and what it needs and has, and does what it did before slots, below, to the files of the slot the next boot starts: there is no way back to the system it replaces.
+
+## How a file is written without a slot
 
 The ESP's free space says how.
 For each file in the order above, if there is room for a whole new copy beside the old, with a megabyte over, the copy is written as `<name>.new`, summed as it is read from the source, and read back from the volume and compared.
@@ -50,27 +91,49 @@ The last line is `update: passed`, and the new system starts at the next boot: t
 : `--status` <file>
   The esp service's status, `/svc/esp/status`, which says how much room there is.
 : `--in-place`
-  Write every file over the old one.
+  Write every file over the old one, in the slot the next boot starts, and make no slot.
 
 # EXAMPLES
 
-From a cpu session on the node, the files of a build served by the terminal:
+From a cpu session on the node, the files of a build served by the terminal, into the slot that isn't running, as a trial of 3 starts:
 
 ```rc
-% update 'bootfs=/mnt/term/root/bootfs' 'kernel=/mnt/term/root/kernel' \
-      'cmdline=/mnt/term/root/cmdline'
-update: the ESP has 109051904 bytes free
-update: croi/kernel.elf: 5201880 bytes, beside the old (kernel.elf.new), ...
-update: croi/bootfs.img: 145313792 bytes, IN PLACE: no room beside the old; ...
+% update 'loader=/mnt/term/root/loader' 'kernel=/mnt/term/root/kernel' \
+      'bootfs=/mnt/term/root/bootfs' 'cmdline=/mnt/term/root/cmdline'
+update: slot b is the one not running: its new system is 145400000 bytes ...
+update: croi/b/kernel.elf: 5201880 bytes, written and read back whole
+...
+update: slots: running=a active=b good=a state=trial tries=3 spare=no
+update: slot b starts at the next boot, on trial: 3 starts; ...
+update: passed: slot b written; the new system starts at the next boot
+```
+
+After the reboot, and the way back:
+
+```rc
+% update --slots
+update: slots: running=b active=b good=b state=committed tries=0 spare=yes
+% update --rollback
+update: the next boot starts slot a, the system before the last update
+```
+
+One file of the running system, with no slot, beside the old or over it:
+
+```rc
+% update --no-slot 'cmdline=/mnt/term/root/cmdline'
 update: croi/cmdline: 214 bytes, beside the old (cmdline.new), then renamed
 ...
-update: passed: 3 files replaced; the new system starts at the next boot
+update: passed: 1 file replaced; the new system starts at the next boot
 ```
 
 # FILES
 
 : `/mnt/esp`
   The installed system's ESP, the esp service's volume, in a cpu session.
+: `/mnt/esp/croi/slot`
+  The slot record: 16 bytes, which the loader reads and writes before it starts a slot.
+: `/mnt/esp/croi/b`
+  Slot b's kernel.elf, bootfs.img and cmdline.
 : `/svc/esp/status`
   Its free space.
 : `/mnt/term/root`
@@ -90,12 +153,21 @@ vx-update(1), install(8), fatfs(4), cpu(8), launcher(8)
 `<source> ... ends at <n>, before its <n> bytes`;
 `<path> reads back other than it was written`;
 `no room on the ESP (<n> bytes free) for a file that has no old copy to write over`;
-`<path> is damaged, write it again` and `the old copy is gone, write it again`, when a file written in place failed.
+`<path> is damaged, write it again` and `the old copy is gone, write it again`, when a file written in place failed;
+`the running system is a trial that isn't committed, ...`, `there is no trial to commit`, `the trial is staged and not started, ...` and `there is no earlier system to go back to`, for a change to the record that is refused;
+`a slot holds a whole system: give kernel=, bootfs= and cmdline= together`, and `this ESP has no slot record, so its loader may not read one: give loader= in the same update`;
+`croi/slot isn't a slot record`, which is said and taken as no record, as the loader does (slot a starts);
+`<path> can't be cut ... slot b is damaged, which no boot reads: write it again`, when the files of a slot that isn't running failed.
 
 # BUGS
 
-A file written in place is lost to a cut (above); the ESP the installer makes now has room for two copies, and an ESP made before that, or one the installer found, may not.
-The files are replaced one after another and not as a set: a cut between the renames leaves a new kernel with an old bootfs, which may not start.
+A file written in place, or by `--no-slot` where there is no room beside, is lost to a cut (above).
+The ESP the installer makes now has room for two slots; an ESP made before that, or one the installer found, may not (the Orange Pi 6 Plus's, 249 MiB, holds one bootfs and not two), and is updated without a way back.
+The files of an update without a slot are replaced one after another and not as a set: a cut between the renames leaves a new kernel with an old bootfs, which may not start; the files of a slot are a set, since the record changes last.
+The loader is shared by both slots and replaced as one file: a loader that fails to start is not rolled back, and one that doesn't read the record starts slot a whatever it says.
+A trial is judged by the boot coming up, which is the launcher having started every service: a system that starts and fails later is committed, and `update.commit=manual` is how to judge it by hand.
+The loader counts starts and nothing counts time: a trial that hangs stays on trial until something resets the machine, and then it is started again, or goes back when its starts are spent.
+The record is one 16-byte write; one that is damaged is taken as none, and slot a starts, which may be the older system.
+The spare is the system before the last update and is overwritten by the next one.
 The sum is a hash for finding a wrong write, not for finding a forged file; the source is trusted as the cpu server's terminal is.
-There is no trial boot and no way back: an update that starts and then fails is repaired by another update.
 Apps of the node's volume that were linked against bootfs's libraries are refused by the new system when the libraries differ (launcher(8), linkmap(6)).

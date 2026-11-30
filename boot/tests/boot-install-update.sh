@@ -10,7 +10,7 @@
 #    status, and the ESP at /mnt/esp holding the system the installer wrote.
 # 2. The ESP is a right: an app of the volume that asks for the esp service is
 #    refused its install, and the same app without it is not.
-# 3. vx update puts the second build's loader, kernel, bootfs and command line
+# 3. vx update --no-slot puts the second build's loader, kernel, bootfs and command line
 #    on the ESP, all beside the old (the ESP the installer made has the room
 #    for two copies), read back, renamed; the output says passed.
 # 4. vx update --in-place puts the command line over the old one.
@@ -82,7 +82,7 @@ grep -q 'espfree' "$work/apps.out" && ! grep -q 'espgrab' "$work/apps.out" || fa
 echo "boot-install: update: an app of the volume that asks for the esp service is refused, the same app without it is installed"
 
 # 3. vx update, every file beside the old.
-timeout 280 "$vx" update --key "$key" -k "$node" --loader "$loader" --kernel "$kernel" --bootfs "$bootfs2" --cmdline "$cmdline2" "$at" \
+timeout 280 "$vx" update --key "$key" -k "$node" --no-slot --loader "$loader" --kernel "$kernel" --bootfs "$bootfs2" --cmdline "$cmdline2" "$at" \
   > "$work/update1.out" 2>&1 || fail "vx update failed" "$work/update1.out"
 grep -q '^update: passed: 4 files replaced' "$work/update1.out" || fail "the update didn't pass" "$work/update1.out"
 for f in croi/kernel.elf croi/bootfs.img croi/cmdline; do

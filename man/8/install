@@ -30,7 +30,7 @@ The stick it booted from is the removable disk (`/dev/sdU`<n>, sd(3)) whose EFI 
   A name or `#`<n> (disk(1)'s) is a partition of the disk that is an ESP: its FAT32 volume is mounted and its other files are not read or written; the installer never formats a partition that was there.
   Without it, the disk's only ESP, or a new one if it has none, and a disk with two or more is refused until one is named.
 : `--esp-size` <size>
-  A new ESP's size: two copies of the files and 64 MiB, in whole MiB, and at least 128 MiB, if not said, so that an update (update(8)) writes the new files beside the old and renames them, and a later one may keep both systems. A size given may be as small as the files and 4 MiB; an update to an ESP that small writes in place.
+  A new ESP's size: two copies of the files and 64 MiB, in whole MiB, and at least 128 MiB, if not said, so that an update (update(8)) writes the new system into a second slot, which the loader starts on trial and goes back from if it doesn't come up. A size given may be as small as the files and 4 MiB; an update to an ESP that small has no slot and writes in place.
 : `--taisce` <size>, `rest` or `keep`
   The `taisce` partition's size, which `rest` (the default) makes the largest free run left once the ESP is made.
   Taisce needs 64 MiB at least.
@@ -128,4 +128,4 @@ It formats and writes the ESP with fatfs(4)'s engine one file at a time through 
 Only a disk with a GUID partition table is installed on, in free space on 1 MiB boundaries that disk(1) lists; a disk of MBR partitions is refused, and free space inside an extended partition is not seen.
 There is no uninstall: delete the partitions with disk(1), and the entry with the firmware's own tool.
 The boot entry's second boot of the stick is a person's: the installer can't start it.
-An ESP that was there is used if it holds one copy of the files and 4 MiB: it may not hold two, and an update to it writes some files in place (update(8)).
+An ESP that was there is used if it holds one copy of the files and 4 MiB: it may not hold two, and an update to it has no second slot and writes some files in place, with no way back (update(8)).
