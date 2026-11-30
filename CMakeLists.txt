@@ -569,9 +569,9 @@ if(CROI_ARCH STREQUAL arm64)
   # The slots' test (D204) boots four builds in turn: the third and fourth are committed by hand, or never
   # (`update.commit=manual`, which the launcher reads), so a trial stays on trial until `update --commit`.
   croi_esp(install-payload3 "userboot.next=bin/launcher${_shutdown} croi.debug_syscalls=on update.build=3 update.commit=manual"
-    BOOTFS bootfs-install-payload3)
+    BOOTFS bootfs-install-payload3 ALL)
   croi_esp(install-payload4 "userboot.next=bin/launcher${_shutdown} croi.debug_syscalls=on update.build=4 update.commit=manual"
-    BOOTFS bootfs-install-payload4)
+    BOOTFS bootfs-install-payload4 ALL)
   croi_esp(install-test "userboot.next=bin/launcher${_shutdown} croi.debug_syscalls=on launcher.until=install"
     BOOTFS bootfs-install-test ALL)
   croi_esp(board-install "userboot.next=bin/launcher userboot.shutdown=reboot croi.halt_on_panic=false launcher.until=install"
