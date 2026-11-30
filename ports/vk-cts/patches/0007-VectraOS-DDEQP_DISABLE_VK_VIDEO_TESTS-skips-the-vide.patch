@@ -1,0 +1,27 @@
+From de8df128f188b73b13daf4aab02e128fa58ca96b Mon Sep 17 00:00:00 2001
+From: VectraOS port <port@vectraos.invalid>
+Date: Mon, 30 Nov 2026 15:26:06 -0600
+Subject: [VectraOS] -DDEQP_DISABLE_VK_VIDEO_TESTS skips the video libraries on
+ Unix too
+
+The video samples and the YUV generator are fetched only for the video tests, which the subset has none of; the host build of the SPIR-V (programs.sh) turns them off.
+---
+ CMakeLists.txt | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 2d5d10d..0c92405 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -153,7 +153,7 @@ include_directories(external/jsoncpp/src/include)
+ include_directories(external/renderdoc/src)
+ 
+ # Vulkan video support libraries
+-if (DE_OS_IS_WIN32 OR DE_OS_IS_UNIX)
++if ((DE_OS_IS_WIN32 OR DE_OS_IS_UNIX) AND NOT DEQP_DISABLE_VK_VIDEO_TESTS)
+    # Video parser and encoder library
+    add_subdirectory(external/vulkan-video-samples EXCLUDE_FROM_ALL)
+    # YUV Video generator library
+-- 
+2.54.0 (Apple Git-157)
+
