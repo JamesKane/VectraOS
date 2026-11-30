@@ -13,6 +13,7 @@
 #include "os.h"
 #include <mp.h>
 #include <libsec.h>
+#include <pthread.h>
 #include <stdint.h>
 
 #include "include/oracle_pk.h"
@@ -157,14 +158,16 @@ static void secp256r1(mpint *p, mpint *a, mpint *b, mpint *x, mpint *y, mpint *n
 
 // MARK: wrappers
 
+// The tests run in parallel, so the domain is made once under pthread_once: a
+// plain flag let two threads make it at once, one reading it while the other
+// wrote it (an all-zero product, or an abort in libmp).
 static ECdomain dom;
-static int ready;
+static pthread_once_t domOnce = PTHREAD_ONCE_INIT;
+
+static void makeDomain(void) { ecdominit(&dom, secp256r1); }
 
 static ECdomain *domain(void) {
-  if (!ready) {
-    ecdominit(&dom, secp256r1);
-    ready = 1;
-  }
+  pthread_once(&domOnce, makeDomain);
   return &dom;
 }
 
