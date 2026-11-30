@@ -11,7 +11,9 @@
 # timeout. With
 # --exits (test mode only) the run goes on after that line until QEMU exits
 # by itself (a guest power-off, or a reset: test runs pass -no-reboot), and
-# fails if it doesn't within the timeout.
+# fails if it doesn't within the timeout. On Linux, a test-mode QEMU that
+# has printed nothing 10 s before its timeout has its host threads' states and
+# stacks written to <work-dir>/qemu-stall.txt, and shown when the run fails.
 # With --registers-on (test mode only), the first line containing that text
 # prints every CPU's PC and frame-pointer backtrace (vx qemu-monitor): where
 # each CPU is when a lockup is reported. Alternatives are separated by '|'.
@@ -287,11 +289,29 @@ if [[ -n $expect ]]; then
   (( ${#socket} < 95 )) || socket=$(mktemp -u "${TMPDIR:-/tmp}/qemu-monitor.XXXXXX")
   rm -f "$socket" "$socket.qmp"
   monitor=(-monitor "unix:$socket,server=on,wait=off" -qmp "unix:$socket.qmp,server=on,wait=off")
-  coproc vm { exec timeout "$limit" "${qemu[@]}" -display none -serial stdio "${second_serial[@]}" "${monitor[@]}" ${noreboot[@]+"${noreboot[@]}"} "$@" 2>&1; }
+  coproc vm { exec timeout -k 5 "$limit" "${qemu[@]}" -display none -serial stdio "${second_serial[@]}" "${monitor[@]}" ${noreboot[@]+"${noreboot[@]}"} "$@" 2>&1; }
   pid=$vm_PID  # bash unsets vm_PID when the coproc ends
   # Its output, kept: bash unsets vm as well when it sees the coproc change
   # state, which a monitor command run meanwhile made it see on rv64.
   exec {out}<&"${vm[0]}"
+  # A QEMU that printed nothing by its limit's last 10 s never ran the guest
+  # (boot-venus's once stalled so on brimstone, in the host's EGL or GPU
+  # driver as far as can be told): its host threads' states and stacks go to
+  # <work-dir>/qemu-stall.txt before the timeout kills it, so such a stall
+  # names itself. Linux only (ps -L; eu-stack if installed).
+  # The watcher holds none of the run's output (ctest waits for its pipes to
+  # close) and ends with qemu.sh.
+  rm -f "$work/qemu-stall.txt"
+  if [[ $(uname) == Linux ]] && (( limit > 20 )); then
+    ( exec </dev/null >/dev/null 2>&1
+      sleep $(( limit - 10 ))
+      [[ -s $console ]] && exit 0
+      q=$(pgrep -P "$pid" | head -1); [[ -n $q ]] || exit 0
+      { date; ps -o pid,lwp,stat,wchan:32,comm -L -p "$q"
+        ! command -v eu-stack >/dev/null || DEBUGINFOD_URLS= eu-stack -p "$q"; } > "$work/qemu-stall.txt" 2>&1
+    ) & stall_watch=$!
+    trap 'kill "$stall_watch" 2>/dev/null || true' EXIT
+  fi
   kaslr_image=()
   status=1
   # What the guest asks of the monitor, in any line of its console,
@@ -371,6 +391,10 @@ if [[ -n $expect ]]; then
   fi
   if (( status != 0 )); then
     echo "qemu.sh: '$expect' not seen" >&2
+    if [[ -s $work/qemu-stall.txt ]]; then
+      echo "qemu.sh: QEMU printed nothing, so never ran the guest; its host threads:" >&2
+      cat "$work/qemu-stall.txt" >&2
+    fi
   elif [[ -n $exits ]]; then
     # The rest of the console, until QEMU exits (EOF) or the timeout kills it.
     while IFS= read -r line <&"$out"; do printf '%s\n' "$line"; printf '%s\n' "$line" >> "$console"; guest "$line"; done
