@@ -231,7 +231,7 @@ let windows = [
   let (bar, r, host) = try deskbar()
   bar.apps = AppEntry.parse("old\tOld\trebuild\tapp\nok\tOk\tstopped\tapp\n")
   #expect(bar.apps.map(\.rebuild) == [true, false])
-  let menu = bar.leafMenu().filter { $0.action == "deskbar.start" }
+  let menu = bar.leafMenu(r.ui.painter.theme).filter { $0.action == "deskbar.start" }
   #expect(menu.map(\.label) == ["Ok", "Old (rebuild needed)"] && menu.map(\.dimmed) == [false, true])
   r.frame(FrameInput())
   try await press(r, "VectraOS", role: .menu)
