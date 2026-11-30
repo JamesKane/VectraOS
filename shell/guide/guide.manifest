@@ -8,3 +8,4 @@ app Guide
 mount /lib/man bootfs/lib/man
 mount /lib/fonts bootfs/lib/fonts
 mount /mnt/plumb plumber
+icon guide.icon

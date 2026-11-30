@@ -1,0 +1,12 @@
+<!-- SPDX-License-Identifier: BSD-3-Clause
+
+  The icons of the shipped apps that the storyboard's sheet lacks (the Inspector, the Guide and the
+  preference apps), in the sheet's style: a slab in three faces at 40, 22 and 9 percent of the edge colour,
+  lit from the upper left, with the emblem on its front face (the mail icon's slab). iconsgen's icon mode (NAME
+  FILE apps.svg) writes each as the icon file the manifests' `icon` names (ui/icons/files/); UICoreTests
+  fails when a committed file differs. The same subset of SVG as the storyboard's sheet (iconsgen(1)). -->
+<svg class="icon-defs" width="0" height="0" aria-hidden="true" focusable="false"><defs>
+<symbol id="i-inspector" viewBox="0 0 32 32"><polygon points="8.5,6.5 24.5,14.5 22.5,15.5 6.5,7.5" style="fill:color-mix(in srgb,var(--ic) 40%,var(--bg0))"/><polygon points="6.5,17.5 22.5,25.5 22.5,15.5 6.5,7.5" style="fill:color-mix(in srgb,var(--ic) 22%,var(--bg0))"/><polygon points="24.5,24.5 22.5,25.5 22.5,15.5 24.5,14.5" style="fill:color-mix(in srgb,var(--ic) 9%,var(--bg0))"/><path transform="matrix(1 .5 0 -1 6.5 17.5)" d="M7 5.5m-3 0a3 3 0 1 0 6 0a3 3 0 1 0 -6 0M9.2 3.3L12.5 0.8" style="fill:none;stroke:var(--em,var(--ic))"/></symbol>
+<symbol id="i-guide" viewBox="0 0 32 32"><polygon points="8.5,6.5 24.5,14.5 22.5,15.5 6.5,7.5" style="fill:color-mix(in srgb,var(--ic) 40%,var(--bg0))"/><polygon points="6.5,17.5 22.5,25.5 22.5,15.5 6.5,7.5" style="fill:color-mix(in srgb,var(--ic) 22%,var(--bg0))"/><polygon points="24.5,24.5 22.5,25.5 22.5,15.5 24.5,14.5" style="fill:color-mix(in srgb,var(--ic) 9%,var(--bg0))"/><path transform="matrix(1 .5 0 -1 6.5 17.5)" d="M8 8.5V1.5M8 8.5C6 9.5 3.5 9.5 2 8.5V1.5C3.5 2.5 6 2.5 8 1.5C10 2.5 12.5 2.5 14 1.5V8.5C12.5 9.5 10 9.5 8 8.5" style="fill:none;stroke:var(--em,var(--ic))"/></symbol>
+<symbol id="i-preferences" viewBox="0 0 32 32"><polygon points="8.5,6.5 24.5,14.5 22.5,15.5 6.5,7.5" style="fill:color-mix(in srgb,var(--ic) 40%,var(--bg0))"/><polygon points="6.5,17.5 22.5,25.5 22.5,15.5 6.5,7.5" style="fill:color-mix(in srgb,var(--ic) 22%,var(--bg0))"/><polygon points="24.5,24.5 22.5,25.5 22.5,15.5 24.5,14.5" style="fill:color-mix(in srgb,var(--ic) 9%,var(--bg0))"/><path transform="matrix(1 .5 0 -1 6.5 17.5)" d="M2 8H14M2 5H14M2 2H14" style="fill:none;stroke:var(--em,var(--ic))"/><path transform="matrix(1 .5 0 -1 6.5 17.5)" d="M9 6.6V9.4H11V6.6ZM4 3.6V6.4H6V3.6ZM8 0.6V3.4H10V0.6Z" style="fill:var(--bg0);stroke:var(--em,var(--ic))"/></symbol>
+</defs></svg>

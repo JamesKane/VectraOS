@@ -20,6 +20,7 @@ The program's directory is not served: a copy of the program (and of the manifes
 The app's name is the program file's name, or <name> given with `-n`: letters, digits, `.`, `_` and `-`, which are also what the program's file name may be.
 The program goes to `/data/apps/<name>/bin/<program>` and is marked `Program:Executable`, and the manifest to `/data/apps/<name>/manifest`; then the launcher is asked to `install <name>`, which reads the manifest from there and checks it as launcher(8) and manifest(6) say.
 The manifest is `-m`'s file if given, which must say `service <name>`, `program <file name>` and `app`; otherwise the one already on the volume, which is kept; otherwise a plain one: the service and the program, `app <name>`, nothing granted.
+A manifest with an `icon <file>` (manifest(6), icon(6)) has the file copied too, from the manifest's own directory to `/data/apps/<name>/<file>`; `vx install` refuses a manifest whose icon isn't a file beside it.
 A program that draws in a window or uses a service needs a manifest with the `use`, `mount` and `grant` lines its program's own manifest has, and `app`.
 
 With `--run`, the arguments after <program> are given to the app as `start <name> <argument>...` gives them: its name, the manifest's `arg` lines, then these.

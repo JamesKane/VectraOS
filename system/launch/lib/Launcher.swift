@@ -319,13 +319,22 @@ public final class Launcher: @unchecked Sendable {
   }
 
   /// One line an app (D114): its service, its name, whether it runs, and
-  /// its kind (`SERVICE<TAB>NAME<TAB>running|stopped<TAB>app|preferences|test`).
+  /// its kind (`SERVICE<TAB>NAME<TAB>running|stopped<TAB>app|preferences|test`),
+  /// and, if its manifest has an `icon`, an empty field and the icon file's
+  /// path: `/lib/icons/NAME` for bootfs's service, `/data/apps/SERVICE/NAME`
+  /// for an app on the volume. A service with an icon and no `app` has a
+  /// line too, of the kind `service`, named by its service: Deskbar draws
+  /// its icon for the windows that are its own (Tracker's, rio's), and
+  /// leaves it out of its menus.
   public var apps: String {
     locked {
       services.compactMap { s -> String? in
-        guard let name = s.manifest.app, !s.removed else { return nil }
-        return "\(s.manifest.service)\t\(name)\t\(s.process == nil ? "stopped" : "running")\t"
-          + (s.manifest.preferences ? "preferences" : s.manifest.test ? "test" : "app") + "\n"
+        let m = s.manifest
+        guard !s.removed, m.app != nil || !m.icon.isEmpty else { return nil }
+        let kind = m.app == nil ? "service" : m.preferences ? "preferences" : m.test ? "test" : "app"
+        var line = "\(m.service)\t\(m.app ?? m.service)\t\(s.process == nil ? "stopped" : "running")\t\(kind)"
+        if !m.icon.isEmpty { line += "\t\t" + (s.volume ? "/data/apps/\(m.service)/" : "/lib/icons/") + m.icon }
+        return line + "\n"
       }
       .joined()
     }

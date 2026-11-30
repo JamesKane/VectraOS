@@ -17,7 +17,7 @@
 // `screen W H`, `panel X Y W H` (where its window is, in the screen's
 // pixels), `clock X Y W H`, `apps N` (the launcher's), `menu N` (those its
 // menu lists: not a `test` app, manifest(6)), `menu open X Y W H` while
-// its menu is, in the screen's pixels, `running NAME N` an app,
+// its menu is, in the screen's pixels, `running NAME N` an app, and `icon NAME own` or `cube` after it,
 // `desktop idle` or `active`, `cpu open` or `closed`, the gauges'
 // readings, and `wakeups N`, its loop's. With DESKBAR_TEST in its environment it logs each change.
 
@@ -128,6 +128,8 @@ final class CPUFile: @unchecked Sendable {
   var menuAt: (x: Int32, y: Int32, width: Int32, height: Int32)?
   var ready = false
   var said = ""
+  /// The icon files already said to be wrong.
+  var badIcons: [String] = []
 
   init(ns: Namespace, session: Session, testing: Bool) {
     self.ns = ns
@@ -210,6 +212,29 @@ final class CPUFile: @unchecked Sendable {
   func readApps() {
     guard var f = try? ns.open("/svc/launcher/apps"), let text = try? f.readText() else { return }
     bar.apps = AppEntry.parse(text)
+    readIcons()
+  }
+
+  /// Each app's icon file, read again with the list (an app installed since, or whose file changed): one that
+  /// can't be read or isn't an icon leaves the app its cube, and is said once in a test.
+  func readIcons() {
+    var wanted: [String] = []
+    for a in bar.apps where !a.icon.isEmpty && !wanted.contains(a.icon) { wanted.append(a.icon) }
+    for path in wanted {
+      var shape: IconShape?
+      var why = ""
+      if var f = try? ns.open(path), let bytes = try? f.readAll() {
+        do throws(IconFileError) { shape = try IconShape(file: bytes) } catch { why = "\(error)" }
+      } else {
+        why = "can't read it"
+      }
+      if shape == nil, !badIcons.contains(path) {
+        badIcons.append(path)
+        say("icon \(path): \(why)")
+      }
+      bar.setIcon(path, shape)
+    }
+    for old in bar.icons.map { $0.path } where !wanted.contains(old) { bar.setIcon(old, nil) }
   }
 
   func readSettings() {
@@ -277,7 +302,10 @@ final class CPUFile: @unchecked Sendable {
     if !bar.workspaces.isEmpty {
       lines.append("workspaces " + bar.workspaces.map { ($0.tiled ? "T" : "S") + ($0.current ? "*" : "") }.joined(separator: " "))
     }
-    for a in bar.running { lines.append("running \(a.name) \(a.windows.count)") }
+    for a in bar.running {
+      lines.append("running \(a.name) \(a.windows.count)")
+      lines.append("icon \(a.name) " + (bar.hasIcon(forApp: a.name) ? "own" : "cube"))
+    }
     lines.append("desktop " + (idle ? "idle" : "active"))
     lines.append("gauges " + (showGauges ? "on" : "off"))
     lines.append("cpu " + (cpuFile?.isOpen == true ? "open" : "closed"))

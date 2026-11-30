@@ -22,23 +22,34 @@ public struct AppEntry: Equatable, Sendable {
   public var preferences: Bool
   /// A test or a benchmark (manifest(6)'s `test`): not in the menu.
   public var test: Bool
-  public init(service: String, name: String, running: Bool, preferences: Bool = false, test: Bool = false) {
+  /// A service that is no app but has an icon (Tracker, rio): listed for
+  /// the icon of its windows, never in a menu.
+  public var isService: Bool
+  /// Where the icon file is, in Deskbar's namespace; empty for none.
+  public var icon: String
+  public init(service: String, name: String, running: Bool, preferences: Bool = false, test: Bool = false,
+              isService: Bool = false, icon: String = "")
+  {
     self.service = service
     self.name = name
     self.running = running
     self.preferences = preferences
     self.test = test
+    self.isService = isService
+    self.icon = icon
   }
 
   /// The launcher's `apps` leaf: "SERVICE<TAB>NAME<TAB>running|stopped
-  /// <TAB>app|preferences|test[<TAB>ADDON]" a line (an add-on's label, M6l:
-  /// Tracker's; the app is listed here as any).
+  /// <TAB>app|preferences|test|service[<TAB>ADDON[<TAB>ICON]]" a line (an
+  /// add-on's label, M6l: Tracker's, empty where the line goes on to the
+  /// icon file's path; a `service` is no app, and is listed for its icon).
   public static func parse(_ text: String) -> [AppEntry] {
     text.split(separator: "\n").compactMap { line in
       let f = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
-      guard f.count >= 3 && f.count <= 5 else { return nil }
+      guard f.count >= 3 && f.count <= 6 else { return nil }
       return AppEntry(service: f[0], name: f[1], running: f[2] == "running", preferences: f.count >= 4 && f[3] == "preferences",
-                      test: f.count >= 4 && f[3] == "test")
+                      test: f.count >= 4 && f[3] == "test", isService: f.count >= 4 && f[3] == "service",
+                      icon: f.count == 6 ? f[5] : "")
     }
   }
 }
@@ -122,6 +133,10 @@ public enum RecentKind: String, Sendable {
 @MainActor public final class Deskbar: App {
   public weak var host: DeskbarHost?
   public var apps: [AppEntry] = []
+  /// The icons read from the apps' icon files, by the path in `AppEntry.icon`, each with the number that names
+  /// it in the atlas (a changed file has a new one).
+  public private(set) var icons: [(path: String, shape: IconShape, id: UInt32)] = []
+  var nextIcon: UInt32 = 1 << 16
   public private(set) var running: [RunningApp] = []
   /// The gauges: CPU and PACING; none while they're off.
   public var gauges: [Gauge] = []
@@ -147,6 +162,43 @@ public enum RecentKind: String, Sendable {
   public var room: (left: Float, top: Float, right: Float, bottom: Float) {
     guard let p = place else { return (0, 0, 0, 0) }
     return (max(p.x, 0), max(p.y, 0), max(p.screenWidth - p.x - p.width, 0), max(p.screenHeight - p.y - p.height, 0))
+  }
+
+  /// The icon read from the file at `path` (`AppEntry.icon`), or none (nil: the file wasn't there or wasn't an icon).
+  /// The same shape again keeps its number.
+  public func setIcon(_ path: String, _ shape: IconShape?) {
+    let at = icons.firstIndex { $0.path == path }
+    guard let shape else {
+      if let at { icons.remove(at: at) }
+      return
+    }
+    if let at, icons[at].shape == shape { return }
+    nextIcon += 1
+    let entry = (path: path, shape: shape, id: nextIcon)
+    if let at { icons[at] = entry } else { icons.append(entry) }
+  }
+
+  /// The entry whose windows are called `name`: an app of that name, else the app or service of that name or
+  /// service name in any case (Tracker's windows are "Tracker", its service `tracker`).
+  func entry(forApp name: String) -> AppEntry? {
+    if let e = apps.first(where: { !$0.isService && $0.name == name }) { return e }
+    let lower = name.lowercased()
+    return apps.first { $0.name.lowercased() == lower || $0.service.lowercased() == lower }
+  }
+
+  /// Whether the app whose windows are called `name` has an icon of its own, read.
+  public func hasIcon(forApp name: String) -> Bool {
+    guard let e = entry(forApp: name), !e.icon.isEmpty else { return false }
+    return icons.contains { $0.path == e.icon }
+  }
+
+  /// An app's icon: its own, from its icon file, in the ink with the focus colour for its emblem; the cube
+  /// for an app with none (or whose file isn't an icon).
+  public func iconRef(forApp name: String, _ t: Theme) -> IconRef {
+    if let e = entry(forApp: name), let i = icons.first(where: { $0.path == e.icon }) {
+      return IconRef(name, shape: i.shape, id: i.id, color: t.color("ink"), emblem: t.color("focus"))
+    }
+    return IconRef("cube", color: t.color("ink"))
   }
 
   /// Where the panel opens: flush in the screen's top right corner, which
@@ -180,18 +232,21 @@ public enum RecentKind: String, Sendable {
   /// The VectraOS menu (Be's leaf menu): Find, the drawer, Lock, the
   /// Recent lists (submenus, a rule before them), the apps, Preferences
   /// (a submenu), Restart and Shut down.
-  public func leafMenu() -> [MenuItem] {
+  public func leafMenu(_ theme: Theme) -> [MenuItem] {
     var out = [MenuItem("deskbar.find"), MenuItem("deskbar.drawer"), MenuItem("deskbar.lock")]
     for (n, (kind, label)) in [(RecentKind.documents, "Recent documents"), (.folders, "Recent folders"),
                                (.apps, "Recent applications")].enumerated() {
       out.append(.submenu(label, ruleBefore: n == 0, holds: ["deskbar.recent"]) { [self] in recentMenu(kind) })
     }
     for (n, a) in ordinaryApps.enumerated() {
-      out.append(MenuItem("deskbar.start", label: a.name, arguments: [.string(a.service)], ruleBefore: n == 0))
+      out.append(MenuItem("deskbar.start", label: a.name, arguments: [.string(a.service)], ruleBefore: n == 0,
+                          icon: iconRef(forApp: a.name, theme)))
     }
     if !preferenceApps.isEmpty {
       out.append(.submenu("Preferences", ruleBefore: true, holds: ["deskbar.start"]) { [self] in
-        preferenceApps.map { MenuItem("deskbar.start", label: $0.name, arguments: [.string($0.service)]) }
+        preferenceApps.map {
+          MenuItem("deskbar.start", label: $0.name, arguments: [.string($0.service)], icon: iconRef(forApp: $0.name, theme))
+        }
       })
     }
     out.append(MenuItem("deskbar.restart", ruleBefore: true))
@@ -209,8 +264,8 @@ public enum RecentKind: String, Sendable {
   /// The menu's apps, and the Preferences submenu's, each by name: a test
   /// or a benchmark (manifest(6)'s `test`) is in neither, though the
   /// launcher starts it when asked.
-  public var ordinaryApps: [AppEntry] { Self.byName(apps.filter { !$0.preferences && !$0.test }) }
-  public var preferenceApps: [AppEntry] { Self.byName(apps.filter { $0.preferences && !$0.test }) }
+  public var ordinaryApps: [AppEntry] { Self.byName(apps.filter { !$0.preferences && !$0.test && !$0.isService }) }
+  public var preferenceApps: [AppEntry] { Self.byName(apps.filter { $0.preferences && !$0.test && !$0.isService }) }
 
   /// Names in order, letters' case aside, then as written, then by service.
   static func byName(_ list: [AppEntry]) -> [AppEntry] {
@@ -430,10 +485,10 @@ struct DeskbarView: View {
         c.ui.accessible(.button, label: app.name, value: "\(app.windows.count)")
         // Each part as tall as the row's line, its text centred in it.
         let line = c.ui.painter.lineHeight(c.ui.theme.style(style))
-        let ref = DeskbarView.icon(app.name, theme)
+        let ref = b.iconRef(forApp: app.name, theme)
         let size = cq(1.35)
         c.ui.custom("icon", width: .pixels(size + cq(0.4)), height: .pixels(line)) { p, r in
-          p.icon(ref.name, r.x, r.y + (r.height - size) / 2, size: size, color: ref.color, emblem: ref.emblem)
+          p.icon(ref, r.x, r.y + (r.height - size) / 2, size: size)
         }
         // (No count: its menu has the windows.)
         c.ui.box("name", class: style + ".text", text: app.name, height: .pixels(line), flags: [.text])
@@ -448,7 +503,7 @@ struct DeskbarView: View {
     // the VectraOS menu at the panel's top, a running app's by its row.
     switch b.open {
     case .apps?:
-      let entries = b.leafMenu()
+      let entries = b.leafMenu(theme)
       let at = Deskbar.menuOrigin(width: c.ui.menuWidth(entries))
       let closed = c.ui.menu("appsMenu", shown: true, at: at, entries: entries, hasDefault: false, leftward: true)
       if closed && b.open == .apps { b.closeMenu() }
@@ -513,18 +568,6 @@ struct DeskbarView: View {
       p.fill(bx, by, bw, barH, barStyle.fill)
       p.fill(bx, by, bw * min(max(gauge.fraction, 0), 1), barH, barStyle.ink)
       y += rowH + gap
-    }
-  }
-
-  /// An app's icon (board 01's: Tracker a folder in focus, Terminal its
-  /// own, Mail in warning); the rest the app's own cube, in the theme's
-  /// roles.
-  static func icon(_ app: String, _ t: Theme) -> IconRef {
-    switch app {
-    case "Tracker": return IconRef("folder", color: t.color("focus"))
-    case "Terminal", "rio", "console": return IconRef("terminal", color: t.color("ink"), emblem: t.color("live"))
-    case "Mail": return IconRef("mail", color: t.color("warning"))
-    default: return IconRef("cube", color: t.color("ink"))
     }
   }
 }

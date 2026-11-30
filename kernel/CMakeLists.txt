@@ -891,6 +891,14 @@ set(_font_entries)
 foreach(_f ${_font_files})
   list(APPEND _font_entries lib/fonts/${_f}=${PROJECT_SOURCE_DIR}/data/fonts/${_f})
 endforeach()
+# The apps' icons (ui/icons/files, iconsgen(1)): lib/icons/<file>, which manifests' `icon` names
+# and Deskbar reads.
+file(GLOB _icon_files RELATIVE ${PROJECT_SOURCE_DIR}/ui/icons/files CONFIGURE_DEPENDS
+     ${PROJECT_SOURCE_DIR}/ui/icons/files/*.icon)
+set(_icon_entries)
+foreach(_f ${_icon_files})
+  list(APPEND _icon_entries lib/icons/${_f}=${PROJECT_SOURCE_DIR}/ui/icons/files/${_f})
+endforeach()
 # The board images: every service, the console and its shell among them,
 # with fs on an NVMe disk's taisce partition
 # (services/fs/fs-nvme.manifest), and without the test programs or the
@@ -1213,7 +1221,7 @@ if(_rio)
   set(_tracker_entries bin/tracker=${_tracker}
       etc/manifests/tracker.manifest=${PROJECT_SOURCE_DIR}/shell/tracker/tracker.manifest)
   set(_deskbar_entries bin/deskbar=${_deskbar}
-      etc/manifests/deskbar.manifest=${PROJECT_SOURCE_DIR}/shell/deskbar/deskbar.manifest)
+      etc/manifests/deskbar.manifest=${PROJECT_SOURCE_DIR}/shell/deskbar/deskbar.manifest ${_icon_entries})
   # The Settings app (D115): a preference app a manifest, and the Inspector.
   set(_settings_entries bin/preferences=${_preferences} bin/inspector=${_inspector}
       etc/manifests/inspector.manifest=${PROJECT_SOURCE_DIR}/shell/inspector/inspector.manifest)
@@ -1250,7 +1258,8 @@ if(_rio)
     ${_desktop_entries}
     bin/deskbar=${_deskbar} etc/manifests/deskbar.manifest=${_deskbar_tests}/deskbar.manifest
     bin/minimal=${_minimal} etc/manifests/minimal.manifest=${_deskbar_tests}/minimal.manifest
-    bin/deskbar-test=${_deskbar_test} etc/manifests/deskbar-test.manifest=${_deskbar_tests}/deskbar-test.manifest)
+    bin/deskbar-test=${_deskbar_test} etc/manifests/deskbar-test.manifest=${_deskbar_tests}/deskbar-test.manifest
+    ${_icon_entries})
   # boot-settings's: Keyboard's and Grants' preference apps and the
   # Inspector, as plain services settings-test uses.
   set(_settings_tests ${PROJECT_SOURCE_DIR}/shell/preferences/tests/native)

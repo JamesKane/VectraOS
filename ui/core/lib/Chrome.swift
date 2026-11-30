@@ -37,10 +37,19 @@ public struct IconRef: Sendable {
   public var name: String
   public var color: UInt32
   public var emblem: UInt32
+  /// An icon of its own, from an icon file (`IconShape(file:)`), which `name` then only labels, and the number
+  /// that names it in the atlas (`ImageCache.icon`): a new number for a changed file.
+  public var shape: IconShape? = nil
+  public var shapeID: UInt32 = 0
   public init(_ name: String, color: UInt32, emblem: UInt32 = 0) {
     self.name = name
     self.color = color
     self.emblem = emblem
+  }
+  public init(_ name: String, shape: IconShape, id: UInt32, color: UInt32, emblem: UInt32 = 0) {
+    self.init(name, color: color, emblem: emblem)
+    self.shape = shape
+    shapeID = id
   }
 }
 

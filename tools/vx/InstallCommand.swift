@@ -104,13 +104,22 @@ func installCommand(_ args: [String]) -> Bool {
   guard stat(programPath, &st) == 0, UInt32(st.st_mode) & UInt32(S_IFMT) != UInt32(S_IFDIR) else {
     fail("install: \(programPath): not a file")
   }
-  var manifest: String?
+  var manifest: String?, icon: (name: String, path: String)?
   if let manifestPath {
     guard let text = try? String(contentsOfFile: manifestPath, encoding: .utf8) else { fail("install: can't read \(manifestPath)") }
     if let problem = Install.manifestProblem(text, name: app, program: program) {
       fail("install: \(manifestPath): \(problem)")
     }
     manifest = text
+    // An icon it names is a file beside it, which goes in the app's directory (manifest(6)).
+    if let name = Install.iconFile(text) {
+      let directory = manifestPath.split(separator: "/", omittingEmptySubsequences: false).dropLast().joined(separator: "/")
+      let path = (directory.isEmpty ? "." : directory) + "/" + name
+      guard stat(path, &st) == 0, UInt32(st.st_mode) & UInt32(S_IFMT) == UInt32(S_IFREG) else {
+        fail("install: \(manifestPath) names the icon \(name), which isn't a file beside it (\(path))")
+      }
+      icon = (name, path)
+    }
   }
   let key: StaticKey
   do throws(TerminalError) { key = try TerminalKey.load(keyPath) } catch { fail("install: \(error)") }
@@ -121,6 +130,7 @@ func installCommand(_ args: [String]) -> Bool {
   makeDirectory(stage)
   defer { removeTree(stage) }
   do {
+    if let icon { try FileManager.default.copyItem(atPath: icon.path, toPath: stage + "/" + icon.name) }
     try FileManager.default.copyItem(atPath: programPath, toPath: stage + "/" + program)
   } catch {
     complain("install: can't copy \(programPath): \(error)")
@@ -152,7 +162,7 @@ func installCommand(_ args: [String]) -> Bool {
   }
 
   // The files, then the stop of what runs, then the install.
-  guard let put = node.session(Install.putCommand(name: app, program: program, manifest: manifest != nil)) else { return false }
+  guard let put = node.session(Install.putCommand(name: app, program: program, manifest: manifest != nil, icon: icon?.name)) else { return false }
   guard let check = node.session("ls /data/apps/\(app)/bin"), check.split(whereSeparator: { $0.isNewline }).contains(where: { $0 == program || $0.hasSuffix("/" + program) })
   else {
     complain("install: the files didn't reach the node's volume: \(put.split(whereSeparator: { $0.isNewline }).last.map(String.init) ?? "no reason")")

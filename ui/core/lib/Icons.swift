@@ -40,7 +40,7 @@ public struct IconPaint: Equatable, Sendable {
 /// view box, y down: 0 move x y, 1 line x y, 2 cubic x1 y1 x2 y2 x y, 3
 /// close), its fill (from `fill` at the left of its box to `fillTo` at
 /// the right) and its stroke.
-public struct IconElement: Sendable {
+public struct IconElement: Equatable, Sendable {
   public var fill: IconPaint
   public var fillTo: IconPaint
   public var stroke: IconPaint
@@ -53,7 +53,7 @@ public struct IconElement: Sendable {
   }
 }
 
-public struct IconShape: Sendable {
+public struct IconShape: Equatable, Sendable {
   public var name: String
   public var elements: [IconElement]
   public init(name: String, elements: [IconElement]) {

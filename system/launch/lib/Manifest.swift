@@ -38,6 +38,7 @@
 //                             # by this name
 //     preferences             # an app that's a preference app (Deskbar's Preferences submenu, as Be's)
 //     test                    # an app that's a test or a benchmark: not in Deskbar's menu, still started by `start`
+//     icon folder.icon        # its icon file: bootfs's lib/icons/NAME, or the volume's apps/SERVICE/NAME; listed in `apps`
 //     shutdown dev/reboot quiesce   # at the launcher's stop, before any service ends: TEXT written to FILE
 //                             # in its own tree, waited for (5 s at most); devmgr's quiesces the devices
 //
@@ -154,6 +155,9 @@ public struct Manifest: Sendable {
   /// `test`: the app is a test or benchmark, kept out of Deskbar's menu.
   public var test = false
   public var testLine = 0
+  /// `icon FILE`: the name of the file of the service's icon, and its line.
+  public var icon = ""
+  public var iconLine = 0
   /// `libraries`: its line, or 0.
   public var librariesLine = 0
   /// `bootfs`: its line, or 0.
@@ -191,6 +195,7 @@ public struct Manifest: Sendable {
     "service", "program", "arg", "env", "export", "use", "mount", "srv", "restart", "resource", "programs",
     "bootdata", "debuglog", "libraries", "bootfs", "launcher", "machine", "clock", "early", "jobs", "tracing",
     "notegroup", "grant", "info", "profile", "gpupriority", "reload", "hot", "app", "preferences", "test", "shutdown",
+    "icon",
   ]
 
   public init(file: String, text: String) throws(LaunchError) {
@@ -371,6 +376,14 @@ public struct Manifest: Sendable {
         try count(0...0)
         test = true
         testLine = lineNumber
+      } else if `is`(directive, "icon") {
+        try count(1...1)
+        guard iconLine == 0 else { throw error(lineNumber, "a second 'icon'") }
+        guard NodeIPC.isValidName(rest[0]), rest[0].utf8.first != UInt8(ascii: ".") else {
+          throw error(lineNumber, "bad icon file '\(rest[0])'")
+        }
+        icon = rest[0]
+        iconLine = lineNumber
       } else if `is`(directive, "shutdown") {
         guard rest.count >= 2 else { throw error(lineNumber, "'shutdown' takes a file and what to write to it") }
         guard shutdown == nil else { throw error(lineNumber, "a second 'shutdown'") }

@@ -16,7 +16,7 @@ program NAME
 A manifest tells launcher(8) how to run one service: what program runs, what the process is given, and what it serves.
 The launcher reads every manifest in bootfs's `etc/manifests/`, checks them against each other, and starts the services in an order in which each comes after what it uses.
 An app may also have its manifest on fs(4)'s volume, in `apps/<name>/manifest` (an installed app, launcher(8)): then `service` is `<name>`, the directory's name, and `app` is required, `program` is the file `apps/<name>/bin/<program>` rather than bootfs's `bin/<name>`, and the launcher reads it when the app is installed, not at boot.
-Its directives are the program's own: `arg`, `env`, `export`, `grant`, `hot`, `mount`, `preferences`, `test`, `restart`, `srv` and `use` (of services the image has, which aren't apps).
+Its directives are the program's own: `arg`, `env`, `export`, `grant`, `hot`, `icon`, `mount`, `preferences`, `test`, `restart`, `srv` and `use` (of services the image has, which aren't apps).
 Any other directive is refused with its line and the reason `isn't allowed in an app on the volume`: `resource`, `programs`, `jobs`, `tracing`, `info`, `profile`, `gpupriority`, `reload`, `libraries`, `bootfs`, `bootdata`, `debuglog`, `launcher`, `clock`, `notegroup`, `shutdown` and `early` grant hardware, boot data, other programs' memory or the launcher's own tree, and stay with bootfs's manifests.
 
 A manifest is directives, one a line, read as every directive file is: a name, then words split at spaces and tabs; `#` and what follows it are a comment, and blank lines are skipped.
@@ -96,6 +96,12 @@ Anything wrong stops the launch with the file and the line; nothing is skipped.
   `app <name>`: the service is an app, listed in the launcher's `apps` by that name (several words are one name), started only when `start` asks for it, never at boot. No service may `use` an app. `arg` lines come before the arguments `start` gives.
 : `preferences`
   With `app`: a preference app, in Deskbar's Preferences submenu.
+: `icon`
+  `icon <file>`: the service's icon, a file of icon(6)'s format named by one plain name (not starting with a dot, no `/`), which Deskbar (deskbar(4)) draws for the service's windows and, for an app, in its menu.
+  The file is `lib/icons/<file>` in bootfs, and for an app on the volume `apps/<name>/<file>`, in the app's own directory.
+  The launcher lists the file's path in `apps` (launcher(8)) and doesn't open it: a file that isn't there, or isn't an icon, leaves the app Deskbar's cube.
+  A service that is no app may have one (Tracker's windows have their service's); it is then listed in `apps` for its icon alone.
+  A second `icon` is an error.
 : `test`
   With `app`: the program is a test or a benchmark. The launcher lists it in `apps` with the kind `test` and starts it when asked, as any app (`start`, by name); Deskbar's menu leaves it out, since a finished board has none. It can't go with `preferences`.
 : `clock`
@@ -136,7 +142,7 @@ mount /data fs/volume create
 
 # SEE ALSO
 
-launcher(8), vx-install(1) (which writes an app's files and manifest to the volume), driver(6) for devmgr's drivers
+launcher(8), icon(6) (the format of an icon file), vx-install(1) (which writes an app's files and manifest to the volume), driver(6) for devmgr's drivers
 
 # BUGS
 

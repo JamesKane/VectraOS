@@ -39,11 +39,14 @@ public struct MenuItem {
   public var arguments: [ActionValue]
   public var dimmed: Bool
   public var ruleBefore: Bool
+  /// An icon before the label (Deskbar's apps).
+  public var icon: IconRef?
   public var submenu: (() -> [MenuItem])?
   public var holds: [String]
   public init(_ action: String, label: String? = nil, arguments: [ActionValue] = [], dimmed: Bool = false,
-              ruleBefore: Bool = false, holds: [String] = [], submenu: (() -> [MenuItem])? = nil)
+              ruleBefore: Bool = false, icon: IconRef? = nil, holds: [String] = [], submenu: (() -> [MenuItem])? = nil)
   {
+    self.icon = icon
     self.action = action
     self.label = label
     self.arguments = arguments

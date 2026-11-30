@@ -1,5 +1,5 @@
 page iconsgen 1
-summary turn the storyboard's icon sheet into UICore's icon table
+summary turn the storyboard's icon sheet into UICore's icon table, or one icon into an icon file
 src tools/iconsgen/main.swift ui/icons/gen/IconGen.swift tools/xml/XML.swift ui/core/lib/generated/IconSheet.swift
 keys icons svg storyboard symbol table vector
 
@@ -7,6 +7,7 @@ keys icons svg storyboard symbol table vector
 
 ```usage
 iconsgen output.swift storyboard.html
+iconsgen --icon NAME output.icon sheet
 ```
 
 # DESCRIPTION
@@ -22,16 +23,19 @@ It runs on the dev machine and is built by SwiftPM (`.build/debug/iconsgen`).
 UICoreTests fails when the tree's table differs from what `iconsgen` would write.
 It prints `iconsgen: <n> icons, <n> elements`.
 
+With `--icon`, it writes the icon `NAME` of <sheet>, the storyboard or another file with the same `icon-defs` element (`ui/icons/apps.svg`, the icons of the shipped apps the storyboard lacks), as icon(6)'s file <output.icon>, and prints `iconsgen: <name>, <n> elements`. UICoreTests fails when a committed file in `ui/icons/files/` differs from what it would write.
+
 # EXAMPLES
 
 ```rc
 % .build/debug/iconsgen ui/core/lib/generated/IconSheet.swift \
 	docs/design/shell-storyboard.html
+% .build/debug/iconsgen --icon guide ui/icons/files/guide.icon ui/icons/apps.svg
 ```
 
 # SEE ALSO
 
-uicore(2), vx(1)
+uicore(2), icon(6), vx(1)
 
 # DIAGNOSTICS
 

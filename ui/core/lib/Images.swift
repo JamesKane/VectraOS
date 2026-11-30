@@ -53,15 +53,25 @@ public struct ImageCache: Sendable {
     }
   }
 
-  /// An icon at `size` pixels, in the atlas.
+  /// An icon of the sheet at `size` pixels, in the atlas.
   public mutating func icon(_ index: Int, size: Int, colors: IconColors, stroke: Float, glow: Float,
                             glowColor: UInt32) -> AtlasRegion?
   {
-    let key = ImageCache.key([1, UInt32(index), UInt32(size), colors.edge, colors.emblem, colors.background,
+    icon(IconData.all[index], id: UInt32(index), size: size, colors: colors, stroke: stroke, glow: glow,
+         glowColor: glowColor)
+  }
+
+  /// An icon at `size` pixels, in the atlas: the sheet's, or one a program loaded (an icon file); `id`
+  /// names it in the atlas, the sheet's by its index and a loaded one by a number of the program's,
+  /// from `IconShape.loadedBase` up.
+  public mutating func icon(_ shape: IconShape, id: UInt32, size: Int, colors: IconColors, stroke: Float,
+                            glow: Float, glowColor: UInt32) -> AtlasRegion?
+  {
+    let key = ImageCache.key([1, id, UInt32(size), colors.edge, colors.emblem, colors.background,
                               stroke.bitPattern, glow.bitPattern, glowColor])
     if let r = atlas.find(key) { return r }
-    let image = IconData.all[index].render(size: size, colors: colors, stroke: stroke, glow: glow,
-                                           glowColor: glowColor, rasterizer: &rasterizer, bitmap: &bitmap)
+    let image = shape.render(size: size, colors: colors, stroke: stroke, glow: glow, glowColor: glowColor,
+                             rasterizer: &rasterizer, bitmap: &bitmap)
     return place(key, image)
   }
 
@@ -141,12 +151,28 @@ extension Painter {
                             selected: Bool = false)
   {
     guard let index = IconData.index(name) else { return }
+    icon(IconData.all[index], id: UInt32(index), x, y, size: size, color: color, emblem: emblem, selected: selected)
+  }
+
+  /// An icon as an `IconRef` names it: its own shape if it has one (an icon file's), else the sheet's by name.
+  public mutating func icon(_ ref: IconRef, _ x: Float, _ y: Float, size: Float, selected: Bool = false) {
+    if let shape = ref.shape {
+      icon(shape, id: ref.shapeID, x, y, size: size, color: ref.color, emblem: ref.emblem, selected: selected)
+    } else {
+      icon(ref.name, x, y, size: size, color: ref.color, emblem: ref.emblem, selected: selected)
+    }
+  }
+
+  /// An icon of any shape, `id` naming it in the atlas (`ImageCache.icon`).
+  public mutating func icon(_ shape: IconShape, id: UInt32, _ x: Float, _ y: Float, size: Float, color: UInt32,
+                            emblem: UInt32 = 0, selected: Bool = false)
+  {
     let px = Int(size * scale + 0.5)
     guard px > 0 else { return }
     let accessible = theme.textScale > 1
     let glow = selected && !accessible ? Theme.cqw(0.35) * scale : 0
     let colors = IconColors(edge: color & 0xFF_FFFF, emblem: emblem & 0xFF_FFFF, background: theme.color("desk") & 0xFF_FFFF)
-    guard let r = images.icon(index, size: px, colors: colors, stroke: (accessible ? 1.6 : 1) * scale, glow: glow,
+    guard let r = images.icon(shape, id: id, size: px, colors: colors, stroke: (accessible ? 1.6 : 1) * scale, glow: glow,
                               glowColor: theme.style("desktop.icon.selected").glowColor)
     else { return }
     let pad = Float(Int(r.width) - px) / 2

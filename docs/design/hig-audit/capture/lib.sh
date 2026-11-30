@@ -1,6 +1,6 @@
 #!/bin/bash
 # Helpers for driving the desktop through QEMU's monitor (sourced by capture scripts).
-VX=/Users/jkane/Projects/OS/VectraOS/.claude/worktrees/agent-a55d54e154208eb52/.build/debug/vx
+VX=${VX:-.build/debug/vx}
 m() { "$VX" qemu-monitor "$QEMU_MONITOR" "$@" >/dev/null; }
 OUT=${OUT:-/tmp/claude-work}
 shot() { m screendump "$OUT/$1.ppm" ${GPU:-gpu0}; sips -s format png "$OUT/$1.ppm" --out "$OUT/$1.png" >/dev/null; }

@@ -48,11 +48,26 @@ public enum Install {
     if service != name { return "its `service` is \(service.map { "`\($0)`" } ?? "missing"), not `\(name)`" }
     if prog != program { return "its `program` is \(prog.map { "`\($0)`" } ?? "missing"), not `\(program)`" }
     if !app { return "it has no `app` line" }
+    if let icon = iconFile(text), !validName(icon) || icon == program || icon == "manifest" || icon == "bin" {
+      return "its `icon` file `\(icon)` isn't a plain file name for the app's directory"
+    }
+    return nil
+  }
+
+  /// The icon file a manifest names (`icon FILE`), or nil: the file is copied to the app's directory beside the
+  /// manifest, which is where the launcher lists it from (manifest(6)).
+  public static func iconFile(_ manifest: String) -> String? {
+    for raw in manifest.split(whereSeparator: \.isNewline) {
+      var line = Substring(raw)
+      if let hash = line.firstIndex(of: "#") { line = line[..<hash] }
+      let words = line.split(whereSeparator: { $0 == " " || $0 == "\t" })
+      if words.first == "icon", words.count == 2 { return String(words[1]) }
+    }
     return nil
   }
 
   /// One line of the launcher's `apps`: service, name, `running` or
-  /// `stopped`, kind.
+  /// `stopped`, kind (and, after an empty field, the icon file's path).
   public struct AppLine: Equatable {
     public var service: String, name: String, running: Bool, kind: String
     public init(service: String, name: String, running: Bool, kind: String) {
@@ -66,7 +81,7 @@ public enum Install {
   public static func parseApps(_ text: String) -> [AppLine] {
     text.split(whereSeparator: \.isNewline).compactMap { line in
       let f = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
-      guard f.count == 4 else { return nil }
+      guard f.count == 4 || f.count == 6 else { return nil }
       return AppLine(service: f[0], name: f[1], running: f[2] == "running", kind: f[3])
     }
   }
@@ -103,11 +118,12 @@ public enum Install {
   /// The rc command that puts the program, and the manifest if there is
   /// one, in `apps/<name>/` of the node's volume and marks the program
   /// (launcher(8)); the files are in the session's `/mnt/term/root`.
-  public static func putCommand(name: String, program: String, manifest: Bool) -> String {
+  public static func putCommand(name: String, program: String, manifest: Bool, icon: String? = nil) -> String {
     let dir = "/data/apps/\(name)"
     var steps = ["mkdir -p \(dir)/bin",
                  "cp /mnt/term/root/\(program) \(dir)/bin/\(program)"]
     if manifest { steps.append("cp /mnt/term/root/manifest \(dir)/manifest") }
+    if let icon { steps.append("cp /mnt/term/root/\(icon) \(dir)/\(icon)") }
     steps.append("attr \(dir)/bin/\(program) Program:Executable true")
     return steps.joined(separator: " && ")
   }
