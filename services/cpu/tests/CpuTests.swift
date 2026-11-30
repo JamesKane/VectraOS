@@ -146,6 +146,15 @@ func text(_ ns: Namespace, _ path: String) -> String {
   return (try? f.readText()) ?? "can't read \(path)"
 }
 
+/// The names in /net/tcp, or what its listing threw.
+func netListing(_ ns: Namespace) -> String {
+  do throws(NamespaceError) {
+    return try ns.list("/net/tcp").map { $0.name }.sorted().joined(separator: " ")
+  } catch {
+    return "list: \(error.text)"
+  }
+}
+
 func say(_ ns: Namespace, _ text: String) {
   guard var cons = try? ns.open("/dev/cons") else { return }
   _ = try? cons.write(offset: 0, Array(text.utf8))
@@ -295,12 +304,12 @@ func answeringListener() throws -> UInt16 {
       var got: [UInt8] = []
       while let b = try? c.data.read(offset: 0, max: 1024), !b.isEmpty { got += b }
       say(ns, String(decoding: got, as: UTF8.self) + "\n")
-      say(ns, ((try? ns.list("/net/tcp").map { $0.name }.sorted()) ?? []).joined(separator: " ") + "\n")
+      say(ns, netListing(ns) + "\n")
       _ = consume c
     } catch {
       return "dial: \(error.reason)"
     }
-    say(ns, ((try? ns.list("/net/tcp").map { $0.name }.sorted()) ?? []).joined(separator: " ") + "\n")
+    say(ns, netListing(ns) + "\n")
     do throws(DialError) {
       _ = try ns.announce("tcp!*!0")
       return "announced"
