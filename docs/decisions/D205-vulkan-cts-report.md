@@ -54,15 +54,18 @@ in QEMU on brimstone, which checks the layer without the board. This record is h
    stubs that fail and arithmetic over the libc's exp and log. The libc is unchanged; where
    it should grow, that is for its own milestone.
 6. **The runner** `vkcts-run` (C: it only starts processes, spawn(2)) runs a shard's list
-   25 cases to a `deqp-vk`; a batch that ends other than with the CTS's 0 or 1 (a fault, or
-   over 120 s: killed through `/proc/<pid>/ctl`) is run again a case to a process under
+   25 cases to a `deqp-vk`; a batch that ends other than with the CTS's 0 or 1 (3, a run the CTS
+   ended early after a fatal error such as running out of memory, patch 0008; a fault, which
+   the runner releases from crashd at once rather than after its 30 s hold; or over 120 s:
+   killed through `/proc/<pid>/ctl`) is run again a case to a process under
    30 s, so the case with no result is the one that crashed. The CTS prints each case's
    result on the console, `--deqp-log-filename=-` (patch 0005) drops the XML log (nothing
    under the program to write it to), and the runner's own `vkcts:` lines mark each process's
    end. No signals, no `fork`: those are why a batch's progress isn't known to the runner and the
    rerun is the way.
 7. **A shard is a boot**, within the five minutes of D88: `shards.sh` makes an image for
-   each of the 12 shards of 120 cases (the list is `lib/vk-cts/shard`, a bootfs file, which
+   each of the 12 shards of up to 120 cases, dealt to them in turn so a family
+   of slow cases spreads over all of them (the list is `lib/vk-cts/shard`, a bootfs file, which
    `vx mkbootfs` writes anew; the cmdline reaches only the launcher), boots it under QEMU with
    Venus, and keeps the console. `report.sh` turns the consoles into counts for each group (pass,
    fail, not supported, quality warning, crash, timeout, and missing for a case no console
@@ -85,7 +88,17 @@ in QEMU on brimstone, which checks the layer without the board. This record is h
 - **A process per case**: the CTS builds its whole test tree each time it starts. Batches
   are the speed; a process per case is the way back from a crash.
 
+## The first report (2026-11-30, under Venus)
+
+On brimstone, arm64 under TCG with Venus on its AMD iGPU, the 1361 cases ran in 12 boots,
+four at once, the longest 252 s, 8.5 minutes in all: 449 passed, 100 failed, 763 not
+supported, 7 quality warnings, 34 crashed and 8 timed out; every case has a result. The
+numbers and the cases are in `docs/boards/orangepi-6-plus/cts.md`. The console cuts a line
+longer than about 200 characters in two, which the report joins.
+
 ## Open
 
 - Shard numbers and thinning are the first guess; they are in `cases.sh`.
 - The report's board run is the owner's, on the board.
+- Amber's cases need their `.amber` files, which the image doesn't carry (two cases).
+- A timeout under TCG may be the emulator's speed, not a hang; the board's run tells.
