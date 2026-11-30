@@ -363,14 +363,11 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
     // The system resource: the IOMMUs, the MSI resource for the hosts'
     // allocations, and the power resource for /dev/reboot.
     var iommuResource: UInt32 = 0, msiRaw: UInt32 = 0, powerRaw: UInt32 = 0
-    if let system = start.take(HandleType.info(HandleType.resource(.system))) {
-      iommuResource = (try? Sys.Resource.create(parent: system, kind: .system, base: DMA.iommuSystemBase, size: 1,
-                                                name: "iommu"))?.release() ?? 0
-      msiRaw = (try? Sys.Resource.create(parent: system, kind: .system, base: Interrupt.msiSystemBase, size: 1,
-                                         name: "msi"))?.release() ?? 0
-      powerRaw = (try? Sys.Resource.create(parent: system, kind: .system, base: Power.systemBase, size: 1,
-                                           name: "power"))?.release() ?? 0
-    }
+    // Each is a range the launcher makes for its manifest's `iommu`, `msi` and `power` (D201): devmgr holds no
+    // wider system resource, so it can't make another range (the GPU priority's, for one).
+    iommuResource = start.take(HandleType.info(HandleType.resource(.system), 7))?.release() ?? 0
+    msiRaw = start.take(HandleType.info(HandleType.resource(.system), 8))?.release() ?? 0
+    powerRaw = start.take(HandleType.info(HandleType.resource(.system), 6))?.release() ?? 0
 
     // The tree, served at once.
     let findings = Findings()

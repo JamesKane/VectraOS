@@ -17,7 +17,7 @@ A manifest tells launcher(8) how to run one service: what program runs, what the
 The launcher reads every manifest in bootfs's `etc/manifests/`, checks them against each other, and starts the services in an order in which each comes after what it uses.
 An app may also have its manifest on fs(4)'s volume, in `apps/<name>/manifest` (an installed app, launcher(8)): then `service` is `<name>`, the directory's name, and `app` is required, `program` is the file `apps/<name>/bin/<program>` rather than bootfs's `bin/<name>`, and the launcher reads it when the app is installed, not at boot.
 Its directives are the program's own: `arg`, `env`, `export`, `grant`, `hot`, `mount`, `preferences`, `test`, `restart`, `srv` and `use` (of services the image has, which aren't apps).
-Any other directive is refused with its line and the reason `isn't allowed in an app on the volume`: `resource`, `programs`, `jobs`, `tracing`, `info`, `profile`, `gpupriority`, `reload`, `libraries`, `bootfs`, `bootdata`, `debuglog`, `launcher`, `clock`, `notegroup`, `shutdown` and `early` grant hardware, boot data, other programs' memory or the launcher's own tree, and stay with bootfs's manifests.
+Any other directive is refused with its line and the reason `isn't allowed in an app on the volume`: `resource`, `programs`, `jobs`, `tracing`, `info`, `profile`, `gpupriority`, `power`, `iommu`, `msi`, `reload`, `libraries`, `bootfs`, `bootdata`, `debuglog`, `launcher`, `clock`, `notegroup`, `shutdown` and `early` grant hardware, boot data, other programs' memory or the launcher's own tree, and stay with bootfs's manifests.
 
 A manifest is directives, one a line, read as every directive file is: a name, then words split at spaces and tabs; `#` and what follows it are a comment, and blank lines are skipped.
 `service` comes first.
@@ -73,6 +73,13 @@ Anything wrong stops the launch with the file and the line; nothing is skipped.
 : `gpupriority`
   The GPU priority range of the launcher's system resource, the right to make a GPU group of high or realtime priority, which mali(3) accepts from a context and from nothing else.
   Only radharc(4)'s manifest says it.
+: `power`
+  The power range of the launcher's system resource: restarting and powering off the machine, clearing the crash log and the kernel's panic on purpose (system(2)). crashd(8)'s and devmgr(8)'s manifests say it.
+: `iommu`
+  The IOMMU range of the launcher's system resource, which names the machine's IOMMUs (iommu(2)). devmgr(8)'s manifest says it.
+: `msi`
+  The MSI range of the launcher's system resource, which allocates message-signalled interrupt vectors (msi(2)). devmgr(8)'s manifest says it.
+  Like `profile` and `gpupriority`, each is the range alone: no manifest of bootfs gives a service the whole of the system resource (`resource system`), from which any range could be made.
 : `reload`
   The VMEX range of the launcher's system resource, which alone lets the service make memory runnable: a program that hot reloads its own code (hotreload(2)).
   Only a cpu image, whose bootfs has `etc/launcher/push`, gives the launcher one; elsewhere a manifest that says `reload` fails to start.

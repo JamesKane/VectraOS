@@ -4,14 +4,15 @@
 # its registers, backtrace and objects, announced as a notice, and kept
 # held for proc(4) and a debugger. The previous boot's kernel panic comes
 # in the boot data (`bootdata`) and goes to the same directory; the
-# system resource lets it clear the crash-log region afterward.
+# power range of the system resource (`power`, D201) lets it clear the
+# crash-log region afterward and, for the tests, panic the kernel.
 # Manifests mount its tree at /crash.
 service crashd
 program crashd
 export
 jobs
 bootdata
-resource system
+power
 use notices optional
 mount /data fs/volume optional
 restart on-failure

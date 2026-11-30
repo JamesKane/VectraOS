@@ -175,6 +175,18 @@ func dropping(_ prefix: StaticString, _ name: String) -> String? {
       {
         launcher.allow(gpuPriority: gpu)
       }
+      // `power`'s, `iommu`'s and `msi`'s: crashd's and devmgr's own ranges, in place of the whole root.
+      if kind == .system {
+        if let range = try? Resource.create(parent: r, kind: .system, base: Power.systemBase, size: 1, name: "power") {
+          launcher.allow(power: range)
+        }
+        if let range = try? Resource.create(parent: r, kind: .system, base: DMA.iommuSystemBase, size: 1, name: "iommu") {
+          launcher.allow(iommu: range)
+        }
+        if let range = try? Resource.create(parent: r, kind: .system, base: Interrupt.msiSystemBase, size: 1, name: "msi") {
+          launcher.allow(msi: range)
+        }
+      }
       launcher.allow(resource: kind, r)
     }
     if let push, let vmex { Push(push, vmex: vmex, launcher: launcher) }

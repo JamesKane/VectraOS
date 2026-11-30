@@ -192,6 +192,10 @@ public final class Launcher: @unchecked Sendable {
   var grantableProfile: UInt32 = 0
   /// Its GPU priority range, which `gpupriority` grants (D198).
   var grantableGPUPriority: UInt32 = 0
+  /// Its power, IOMMU and MSI ranges, which `power`, `iommu` and `msi` grant.
+  var grantablePower: UInt32 = 0
+  var grantableIOMMU: UInt32 = 0
+  var grantableMSI: UInt32 = 0
   /// Its VMEX range, which `reload` grants (D122): only in images that
   /// push, the development ones.
   var grantableReload: UInt32 = 0
@@ -279,6 +283,22 @@ public final class Launcher: @unchecked Sendable {
   public func allow(gpuPriority: consuming Handle) {
     let raw = gpuPriority.release()
     locked { grantableGPUPriority = raw }
+  }
+
+  /// The system resource's power, IOMMU and MSI ranges, which manifests may grant with `power`, `iommu` and `msi`.
+  public func allow(power: consuming Handle) {
+    let raw = power.release()
+    locked { grantablePower = raw }
+  }
+
+  public func allow(iommu: consuming Handle) {
+    let raw = iommu.release()
+    locked { grantableIOMMU = raw }
+  }
+
+  public func allow(msi: consuming Handle) {
+    let raw = msi.release()
+    locked { grantableMSI = raw }
   }
 
   /// The system resource's VMEX range, which manifests may grant with
@@ -413,6 +433,9 @@ public final class Launcher: @unchecked Sendable {
       if m.gpuPriorityLine != 0 && locked({ grantableGPUPriority }) == 0 {
         throw m.error(m.gpuPriorityLine, "no GPU priority resource to grant")
       }
+      if m.powerLine != 0 && locked({ grantablePower }) == 0 { throw m.error(m.powerLine, "no power resource to grant") }
+      if m.iommuLine != 0 && locked({ grantableIOMMU }) == 0 { throw m.error(m.iommuLine, "no IOMMU resource to grant") }
+      if m.msiLine != 0 && locked({ grantableMSI }) == 0 { throw m.error(m.msiLine, "no MSI resource to grant") }
       if m.reloadLine != 0 && locked({ grantableReload }) == 0 {
         throw m.error(m.reloadLine, "no VMEX resource to grant (only images that push have one)")
       }
@@ -689,6 +712,19 @@ public final class Launcher: @unchecked Sendable {
     if m.gpuPriorityLine != 0 {
       startup.add(raw: try duplicate(locked({ grantableGPUPriority }), m.gpuPriorityLine),
                   info: HandleType.info(HandleType.resource(.system), 5))
+    }
+    // `power`: the power range, as argument 6; `iommu`: the IOMMU range, 7; `msi`: the MSI range, 8.
+    if m.powerLine != 0 {
+      startup.add(raw: try duplicate(locked({ grantablePower }), m.powerLine),
+                  info: HandleType.info(HandleType.resource(.system), 6))
+    }
+    if m.iommuLine != 0 {
+      startup.add(raw: try duplicate(locked({ grantableIOMMU }), m.iommuLine),
+                  info: HandleType.info(HandleType.resource(.system), 7))
+    }
+    if m.msiLine != 0 {
+      startup.add(raw: try duplicate(locked({ grantableMSI }), m.msiLine),
+                  info: HandleType.info(HandleType.resource(.system), 8))
     }
     // `reload`: the VMEX range, as argument 3.
     if m.reloadLine != 0 {

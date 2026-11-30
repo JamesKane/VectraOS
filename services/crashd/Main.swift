@@ -405,7 +405,8 @@ final class Crashd: @unchecked Sendable {
     guard let job = start.take(HandleType.info(HandleType.jobDefault, 1)) else {
       Process.fail("no job to watch (its manifest's `jobs`)")
     }
-    let system = start.take(HandleType.info(HandleType.resource(.system)))?.release()
+    // The power range alone (its manifest's `power`, D201): the crash log's clearing and the test panic.
+    let system = start.take(HandleType.info(HandleType.resource(.system), 6))?.release()
     let bootData = start.take(HandleType.info(HandleType.vmoBootData))
     let crashd = Crashd(ns: Namespace.process, job: job.release(), system: system)
     crashd.load()

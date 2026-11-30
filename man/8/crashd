@@ -14,7 +14,7 @@ keys crash crashed fault exception record held broken backtrace registers debugg
 # DESCRIPTION
 
 crashd records crashes.
-It is a service, started by launcher(8) from its manifest (manifest(6)), which gives it the launcher's job (`jobs`), the boot data (`bootdata`), the system resource, notices(4) and the volume at `/data` when the image has them.
+It is a service, started by launcher(8) from its manifest (manifest(6)), which gives it the launcher's job (`jobs`), the boot data (`bootdata`), the power range of the system resource (`power`), notices(4) and the volume at `/data` when the image has them.
 Manifests mount its tree at `/crash`.
 
 ## A user crash

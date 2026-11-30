@@ -3,7 +3,8 @@
 # for each device a rule binds, given that device's MMIO, I/O ports,
 # interrupt and BTI. CMake adds `resource ioport` on amd64, which alone
 # has I/O ports, and `resource smc` on arm64, for firmware a board rule
-# names; the system resource names the IOMMUs and allocates MSIs.
+# names. Of the system resource it has three ranges and no more (D201):
+# `iommu` names the IOMMUs, `msi` allocates MSIs, `power` is /dev/reboot's.
 # kbdfs's kbin and the mouse service's mousein go to each input driver's
 # host (D83). At the launcher's stop, before any service ends, devmgr
 # quiesces the devices (reboot(8)): a reset may not reset them.
@@ -11,7 +12,9 @@ service devmgr
 program devmgr
 resource mmio
 resource irq
-resource system
+iommu
+msi
+power
 @CROI_DEVMGR_IOPORT@
 @CROI_DEVMGR_SMC@
 bootdata

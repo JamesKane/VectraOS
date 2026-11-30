@@ -294,10 +294,10 @@ enum Mappings {
 
 /// CPU affinity (<sched.h>): a thread kept to the CPUs of a mask by a
 /// profile that carries only the mask (object_set_profile), made from a
-/// profile resource carved, the first time, from the system resource the
-/// process was given (a manifest's `resource system`), or the root
-/// resource (the self-tests' suites). A process with neither may not pin
-/// its threads: EPERM.
+/// profile resource: the profile range a manifest's `profile` gave (used as
+/// it is), or one carved, the first time, from the system resource the
+/// process was given (`resource system`), or the root resource (the
+/// self-tests' suites). A process with none may not pin its threads: EPERM.
 enum Affinity {
   nonisolated(unsafe) static var profiles: UInt32 = 0
   nonisolated(unsafe) static var looked = false
@@ -307,6 +307,14 @@ enum Affinity {
     lock.locked { () -> UInt32 in
       if looked { return profiles }
       looked = true
+      // The profile range itself (`profile`, argument 4): a peek, so the program's own use of it stays.
+      if let range = ProcessStart.peek(croi_pa_hnd(UInt32(CROI_PA_SYSTEM_RESOURCE), 4)) {
+        var copy: UInt32 = 0
+        if unsafe croi_handle_duplicate(range, UInt32(CROI_RIGHT_SAME_RIGHTS), &copy, 0) == 0 {
+          profiles = copy
+          return profiles
+        }
+      }
       var system = td_startup_take(croi_pa_hnd(UInt32(CROI_PA_SYSTEM_RESOURCE), 0))
       if system == 0 {
         // The root resource stays the process's: a duplicate is used.
