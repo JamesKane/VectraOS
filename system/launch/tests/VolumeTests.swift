@@ -175,3 +175,34 @@ let volumeApp = "service va\nprogram tree\nexport\napp Volume App\n"
   #expect(!ctl("start va"))
   #expect(!l.status.contains("va "))
 }
+
+/// A start asked for on seeing the app `failed` is queued, not ignored as
+/// the failed one still in progress: the log line of the failure is written
+/// after the state is `failed`, so it is asked there, on the supervisor's
+/// own thread, where nothing else can have moved.
+@Test func aStartAfterAFailedStartIsNotIgnored() throws {
+  let volume = FakeVolume()
+  let l = try launcher()
+  defer { l.stop() }
+  volume.lock.withLock {
+    volume.manifests = [("va", volumeApp)]
+    volume.runnable = ["va/tree"]
+  }
+  try l.start([("a.m", "service a\nprogram tree\nexport\n")])
+  l.volume = volume.source
+  var control = NodeIPC.NodeClient(channel: try l.controlChannel())
+  func ctl(_ line: String) -> Bool { (try? control.write("ctl", offset: 0, Array((line + "\n").utf8))) != nil }
+  #expect(ctl("install va"))
+  volume.lock.withLock { volume.runnable = [] }
+  let asked = Lock()
+  nonisolated(unsafe) var done = false
+  l.log = { line in
+    guard line.hasPrefix("va didn't start") else { return }
+    let again = asked.withLock { () -> Bool in defer { done = true }; return !done }
+    guard again else { return }
+    volume.lock.withLock { volume.runnable = ["va/tree"] }
+    try? l.start("va")
+  }
+  #expect(ctl("start va"))
+  #expect(waitFor(l, "va running restarts 0 volume"))
+}
