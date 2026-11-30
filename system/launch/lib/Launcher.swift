@@ -111,6 +111,11 @@ public final class Launcher: @unchecked Sendable {
     var endAsked = false
     /// `start` was asked for (an app, D114): the supervisor starts it.
     var startAsked = false
+    /// The supervisor took that `start` and is launching: cleared with the
+    /// state the launch ends in, in the same lock, so a client that sees
+    /// `failed` or `running` and starts again is not ignored as a start
+    /// still in progress.
+    var starting = false
     var state = "not started"
     var instances = 0
     var restarts: [Int64] = []
@@ -572,7 +577,7 @@ public final class Launcher: @unchecked Sendable {
   func launch(_ s: Service) throws(LaunchError) {
     let m = s.manifest
     let failed = { (what: String) -> LaunchError in
-      self.locked { s.state = "failed" }
+      self.locked { s.state = "failed"; s.starting = false }
       return LaunchError("\(m.file):\(m.serviceLine): can't start '\(m.service)': \(what)")
     }
     func sys<R: ~Copyable>(_ what: String, _ body: () throws(Status) -> R) throws(LaunchError) -> R {
@@ -649,7 +654,7 @@ public final class Launcher: @unchecked Sendable {
       do throws(NodeIPC.NodeClient.Failure) { _ = try export.open([]) } catch { isReady = false }
     }
     let users = locked { () -> [(svc: NodeTree, name: String, client: String, grants: [String])] in
-      if !isReady, s.instances == instance && s.process != nil { s.state = "failed" }
+      if !isReady, s.instances == instance && s.process != nil { s.state = "failed"; s.starting = false }
       return s.usedBy
     }
     guard isReady else {
@@ -672,7 +677,7 @@ public final class Launcher: @unchecked Sendable {
     }
     // Running once all of them reach it: a client that waits for `running`
     // in status finds its mounts on the new instance, not the one gone.
-    locked { if s.instances == instance && s.process != nil { s.state = "running" } }
+    locked { if s.instances == instance && s.process != nil { s.state = "running"; s.starting = false } }
   }
 
   /// The handles `resource`, `bootdata`, `debuglog`, `programs`, `libraries` and
@@ -864,9 +869,17 @@ public final class Launcher: @unchecked Sendable {
     }
     while let packet = try? Port.wait(supervisor), packet.key != 0 {
       let s = locked { services[Int(packet.key) - 1] }
-      // An app asked for: started, not an end. Asked stays set until it
-      // has, so another `start` meanwhile queues nothing.
-      if locked({ s.startAsked }) {
+      // An app asked for: started, not an end. Asked is taken here, and
+      // `starting` stands for it until the launch ends in its state,
+      // so another `start` meanwhile queues nothing.
+      // (`failed` and `running` clear `starting` with the state, so a start
+      // made on seeing either is queued, not ignored).
+      if locked({ () -> Bool in
+        guard s.startAsked else { return false }
+        s.startAsked = false
+        s.starting = true
+        return true
+      }) {
         do throws(LaunchError) {
           try launch(s)
           log?("\(s.manifest.service) started")
@@ -874,7 +887,7 @@ public final class Launcher: @unchecked Sendable {
         } catch {
           log?("\(s.manifest.service) didn't start: \(error.description)")
         }
-        locked { s.startAsked = false }
+        locked { s.starting = false }
         continue
       }
       let code = locked { s.returnCode() } ?? -1
@@ -1065,7 +1078,7 @@ public final class Launcher: @unchecked Sendable {
       else {
         throw LaunchError("no app '\(service)'", kind: .notFound)
       }
-      guard s.process == nil, !s.startAsked else { return nil }
+      guard s.process == nil, !s.startAsked, !s.starting else { return nil }
       s.startAsked = true
       s.startArgs = args
       return s.index
@@ -1102,7 +1115,7 @@ public final class Launcher: @unchecked Sendable {
       guard existing.volume else {
         throw LaunchError("\(m.file):\(m.serviceLine): service '\(name)' is bootfs's", kind: .denied)
       }
-      let busy = locked { existing.process != nil || existing.startAsked }
+      let busy = locked { existing.process != nil || existing.startAsked || existing.starting }
       guard !busy else { throw LaunchError("app '\(name)' is running", kind: .denied) }
       locked {
         existing.manifest = m
@@ -1135,7 +1148,7 @@ public final class Launcher: @unchecked Sendable {
       guard let s = services.first(where: { $0.volume && !$0.removed && NodeIPC.same($0.manifest.service, name) }) else {
         throw LaunchError("no installed app '\(name)'", kind: .notFound)
       }
-      guard s.process == nil, !s.startAsked else { throw LaunchError("app '\(name)' is running", kind: .denied) }
+      guard s.process == nil, !s.startAsked, !s.starting else { throw LaunchError("app '\(name)' is running", kind: .denied) }
       s.removed = true
       s.state = "removed"
     }
