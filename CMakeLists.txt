@@ -528,6 +528,18 @@ set(CROI_VENUS_VK_DRIVER_FILES "" CACHE STRING "VK_DRIVER_FILES for QEMU in boot
 if(CROI_VENUS_VK_DRIVER_FILES AND TEST boot-venus)
   set_tests_properties(boot-venus PROPERTIES ENVIRONMENT "VK_DRIVER_FILES=${CROI_VENUS_VK_DRIVER_FILES}")
 endif()
+# The Vulkan CTS (vk-cts(8), D205), where tier 1 and its port are built: its smoke cases (dEQP-VK.info and
+# dEQP-VK.api.smoke) run through Venus by vkcts-run, which ends with them. It judges that the runner runs: the launcher
+# exits with 0 when the runner does, whatever the cases' results; they are the report's (ports/vk-cts/report.sh), which
+# no test judges.
+if(TARGET bootfs-vkcts-test)
+  croi_launcher_test(vkcts UNTIL vkcts TIMEOUT 300
+    QEMU -device virtio-gpu-gl-pci,id=gpu0,iommu_platform=on,disable-legacy=on,blob=on,venus=on,hostmem=1G
+         -display egl-headless -object memory-backend-memfd,id=mem,size=512M,share=on -machine memory-backend=mem)
+  if(CROI_VENUS_VK_DRIVER_FILES)
+    set_tests_properties(boot-vkcts PROPERTIES ENVIRONMENT "VK_DRIVER_FILES=${CROI_VENUS_VK_DRIVER_FILES}")
+  endif()
+endif()
 # SD cards and eMMC (sdhci(3)): bin/sd-test's card and eMMC, each in a
 # version 3 sdhci-pci host, brought up by bin/sdhci and read and written
 # at /dev/sdM0 and /dev/sdM1.

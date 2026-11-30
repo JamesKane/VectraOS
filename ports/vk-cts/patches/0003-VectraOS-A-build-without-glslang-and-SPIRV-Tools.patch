@@ -1,0 +1,118 @@
+From 823959d1147f6ac26a5295c08d5cb2e31ec78339 Mon Sep 17 00:00:00 2001
+From: VectraOS port <port@vectraos.invalid>
+Date: Mon, 30 Nov 2026 14:58:04 -0600
+Subject: [VectraOS] A build without glslang and SPIRV-Tools
+
+vkNoShaderTools.cpp stands for vkShaderToSpirV.cpp and vkSpirVAsm.cpp where the SPIR-V is made beforehand (vk-build-programs, --deqp-archive-dir): each call says NotSupported, as the headers say a build without a compiler does. DEQP_NO_SHADER_TOOLS drops vkPrograms.cpp's use of the optimizer.
+---
+ .../framework/vulkan/vkNoShaderTools.cpp      | 62 +++++++++++++++++++
+ .../vulkancts/framework/vulkan/vkPrograms.cpp |  9 +++
+ 2 files changed, 71 insertions(+)
+ create mode 100644 external/vulkancts/framework/vulkan/vkNoShaderTools.cpp
+
+diff --git a/external/vulkancts/framework/vulkan/vkNoShaderTools.cpp b/external/vulkancts/framework/vulkan/vkNoShaderTools.cpp
+new file mode 100644
+index 0000000..12db5a8
+--- /dev/null
++++ b/external/vulkancts/framework/vulkan/vkNoShaderTools.cpp
+@@ -0,0 +1,62 @@
++/*-------------------------------------------------------------------------
++ * Vulkan CTS Framework
++ * --------------------
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ *
++ *//*!
++ * \file
++ * \brief A build without glslang and SPIRV-Tools: no shader compiler, assembler or validator.
++ *
++ * What vkShaderToSpirV.cpp and vkSpirVAsm.cpp define, for a platform whose shaders are SPIR-V made on another
++ * machine (vk-build-programs, and --deqp-archive-dir): each asks for what isn't there, as the header says it does.
++ *//*--------------------------------------------------------------------*/
++
++#include "vkShaderToSpirV.hpp"
++#include "vkSpirVAsm.hpp"
++#include "tcuDefs.hpp"
++
++namespace vk
++{
++
++bool compileGlslToSpirV(const GlslSource &, std::vector<uint32_t> *, glu::ShaderProgramInfo *)
++{
++    TCU_THROW(NotSupportedError, "No GLSL compiler: this build has only the SPIR-V made beforehand");
++}
++
++bool compileHlslToSpirV(const HlslSource &, std::vector<uint32_t> *, glu::ShaderProgramInfo *)
++{
++    TCU_THROW(NotSupportedError, "No HLSL compiler: this build has only the SPIR-V made beforehand");
++}
++
++void stripSpirVDebugInfo(const size_t, const uint32_t *, std::vector<uint32_t> *, const SpirvValidatorOptions &)
++{
++    TCU_THROW(NotSupportedError, "No SPIR-V tools in this build");
++}
++
++bool assembleSpirV(const SpirVAsmSource *, std::vector<uint32_t> *, SpirVProgramInfo *, SpirvVersion)
++{
++    TCU_THROW(NotSupportedError, "No SPIR-V assembler: this build has only the SPIR-V made beforehand");
++}
++
++void disassembleSpirV(size_t, const uint32_t *, std::ostream *, SpirvVersion)
++{
++    TCU_THROW(NotSupportedError, "No SPIR-V disassembler in this build");
++}
++
++bool validateSpirV(size_t, const uint32_t *, std::ostream *, const SpirvValidatorOptions &)
++{
++    TCU_THROW(NotSupportedError, "No SPIR-V validator in this build");
++}
++
++} // namespace vk
+diff --git a/external/vulkancts/framework/vulkan/vkPrograms.cpp b/external/vulkancts/framework/vulkan/vkPrograms.cpp
+index 045cfac..dd25dfd 100644
+--- a/external/vulkancts/framework/vulkan/vkPrograms.cpp
++++ b/external/vulkancts/framework/vulkan/vkPrograms.cpp
+@@ -21,7 +21,9 @@
+  * \brief Program utilities.
+  *//*--------------------------------------------------------------------*/
+ 
++#ifndef DEQP_NO_SHADER_TOOLS
+ #include "spirv-tools/optimizer.hpp"
++#endif
+ 
+ #include "qpInfo.h"
+ 
+@@ -99,6 +101,12 @@ bool isSaneSpirVBinary(const ProgramBinary &binary)
+ 
+ void optimizeCompiledBinary(vector<uint32_t> &binary, int optimizationRecipe, const SpirvVersion spirvVersion)
+ {
++#ifdef DEQP_NO_SHADER_TOOLS
++    DE_UNREF(binary);
++    DE_UNREF(optimizationRecipe);
++    DE_UNREF(spirvVersion);
++    TCU_THROW(NotSupportedError, "No SPIR-V optimizer in this build");
++#else
+     spv_target_env targetEnv = SPV_ENV_VULKAN_1_0;
+ 
+     // Map SpirvVersion with spv_target_env:
+@@ -145,6 +153,7 @@ void optimizeCompiledBinary(vector<uint32_t> &binary, int optimizationRecipe, co
+ 
+     if (!ok)
+         TCU_THROW(InternalError, "Optimizer call failed");
++#endif // DEQP_NO_SHADER_TOOLS
+ }
+ 
+ ProgramBinary *createProgramBinaryFromSpirV(const vector<uint32_t> &binary)
+-- 
+2.54.0 (Apple Git-157)
+

@@ -645,6 +645,11 @@ function(croi_tier1 bootfs_var depends_var)
     include(${PROJECT_SOURCE_DIR}/cmake/Vkmark.cmake)
     croi_tier1_vkmark()
   endif()
+  # The Vulkan CTS (vk-cts(8), cmake/VkCts.cmake), where its port's source is fetched and patched (ports/vk-cts).
+  if(_vulkan_core_driver_t1 AND EXISTS ${PROJECT_SOURCE_DIR}/.cache/ports/vk-cts/framework/platform/vectraos/tcuVectraosPlatform.cpp)
+    include(${PROJECT_SOURCE_DIR}/cmake/VkCts.cmake)
+    croi_tier1_vkcts()
+  endif()
   # Every library tier 1 built, shared, in bootfs's lib/.
   foreach(_so ${_t1_so} ${_kit_so} ${_kitgpu_so} ${_app_so} ${_gpu_so} ${_gles_so} ${_lib}/libRc.so ${_lib}/libCommands.so ${_lib}/libLd.so)
     get_filename_component(_n ${_so} NAME)

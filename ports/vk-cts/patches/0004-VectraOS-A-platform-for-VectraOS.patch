@@ -1,0 +1,133 @@
+From 109f92c04e00c6b35d35261e29cac69d9a94ba78 Mon Sep 17 00:00:00 2001
+From: VectraOS port <port@vectraos.invalid>
+Date: Mon, 30 Nov 2026 14:58:04 -0600
+Subject: [VectraOS] A platform for VectraOS
+
+No window system. Vulkan is the layer's vkGetInstanceProcAddr, linked in, which every other command is asked of by name.
+---
+ .../platform/vectraos/tcuVectraosPlatform.cpp | 113 ++++++++++++++++++
+ 1 file changed, 113 insertions(+)
+ create mode 100644 framework/platform/vectraos/tcuVectraosPlatform.cpp
+
+diff --git a/framework/platform/vectraos/tcuVectraosPlatform.cpp b/framework/platform/vectraos/tcuVectraosPlatform.cpp
+new file mode 100644
+index 0000000..cccff43
+--- /dev/null
++++ b/framework/platform/vectraos/tcuVectraosPlatform.cpp
+@@ -0,0 +1,113 @@
++/*-------------------------------------------------------------------------
++ * drawElements Quality Program Tester Core
++ * ----------------------------------------
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ *
++ *//*!
++ * \file
++ * \brief VectraOS platform: Vulkan through the layer's vkGetInstanceProcAddr, no window system.
++ *//*--------------------------------------------------------------------*/
++
++#include "tcuPlatform.hpp"
++#include "tcuFunctionLibrary.hpp"
++#include "vkPlatform.hpp"
++#include "vkWsiPlatform.hpp"
++
++#include <ostream>
++#include <string>
++
++// The Vulkan layer's registry exports this (linked in, not loaded): the one entry point everything else is
++// asked for by name. Declared with opaque pointers, as the C ABI has them.
++extern "C" void *vkGetInstanceProcAddr(void *instance, const char *name);
++
++namespace tcu
++{
++namespace vectraos
++{
++
++// Every command is asked of vkGetInstanceProcAddr with no instance (the global ones), as a loader does for a
++// library that exports only that.
++class LayerFunctionLibrary : public FunctionLibrary
++{
++public:
++    deFunctionPtr getFunction(const char *funcName) const override
++    {
++        if (std::string(funcName) == "vkGetInstanceProcAddr")
++            return reinterpret_cast<deFunctionPtr>(&vkGetInstanceProcAddr);
++        return reinterpret_cast<deFunctionPtr>(vkGetInstanceProcAddr(nullptr, funcName));
++    }
++};
++
++class LayerLibrary : public vk::Library
++{
++public:
++    LayerLibrary(void) : m_driver(m_library)
++    {
++    }
++    const vk::PlatformInterface &getPlatformInterface(void) const override
++    {
++        return m_driver;
++    }
++    const tcu::FunctionLibrary &getFunctionLibrary(void) const override
++    {
++        return m_library;
++    }
++
++private:
++    const LayerFunctionLibrary m_library;
++    const vk::PlatformDriver m_driver;
++};
++
++class VulkanPlatform : public vk::Platform
++{
++public:
++    vk::wsi::Display *createWsiDisplay(vk::wsi::Type) const override
++    {
++        TCU_THROW(NotSupportedError, "No window system on this platform");
++    }
++    bool hasDisplay(vk::wsi::Type) const override
++    {
++        return false;
++    }
++    vk::Library *createLibrary(LibraryType libraryType, const char *) const override
++    {
++        if (libraryType != LIBRARY_TYPE_VULKAN)
++            TCU_THROW(InternalError, "Unknown library type requested");
++        return new LayerLibrary();
++    }
++    void describePlatform(std::ostream &dst) const override
++    {
++        dst << "OS: VectraOS\n";
++    }
++};
++
++class Platform : public tcu::Platform
++{
++public:
++    const vk::Platform &getVulkanPlatform(void) const override
++    {
++        return m_vkPlatform;
++    }
++
++private:
++    VulkanPlatform m_vkPlatform;
++};
++
++} // namespace vectraos
++} // namespace tcu
++
++tcu::Platform *createPlatform(void)
++{
++    return new tcu::vectraos::Platform();
++}
+-- 
+2.54.0 (Apple Git-157)
+

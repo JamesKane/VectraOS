@@ -1,0 +1,27 @@
+From 0ccaba84132bce42eef9b1b7adad1eca6dca908d Mon Sep 17 00:00:00 2001
+From: VectraOS port <port@vectraos.invalid>
+Date: Mon, 30 Nov 2026 14:57:57 -0600
+Subject: [VectraOS] The release info written by hand
+
+gen_release_info.py needs Python, which this tree has not; the build uses a qpReleaseInfo.inl beside qpInfo.c when there is one.
+---
+ framework/qphelper/qpReleaseInfo.inl | 7 +++++++
+ 1 file changed, 7 insertions(+)
+ create mode 100644 framework/qphelper/qpReleaseInfo.inl
+
+diff --git a/framework/qphelper/qpReleaseInfo.inl b/framework/qphelper/qpReleaseInfo.inl
+new file mode 100644
+index 0000000..8f5d515
+--- /dev/null
++++ b/framework/qphelper/qpReleaseInfo.inl
+@@ -0,0 +1,7 @@
++/* The release this build is, written by hand where the CTS's own build runs gen_release_info.py (no Python here). */
++
++#define DEQP_RELEASE_NAME                "vulkan-cts-1.4.5.5"
++#define DEQP_RELEASE_ID                    0x15236af1
++#define DEQP_RELEASE_GLSL_NAME            "7a47e2531cb3"
++#define DEQP_RELEASE_SPIRV_TOOLS_NAME    "8a67272ca6c2"
++#define DEQP_RELEASE_SPIRV_HEADERS_NAME    "b824a462d425"
+-- 
+2.54.0 (Apple Git-157)
+

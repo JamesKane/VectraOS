@@ -1,0 +1,335 @@
+From a40faf55e414765521599ac2acbeed3cf1239563 Mon Sep 17 00:00:00 2001
+From: VectraOS port <port@vectraos.invalid>
+Date: Mon, 30 Nov 2026 15:01:15 -0600
+Subject: [VectraOS] A log of none
+
+--deqp-log-filename=- drops the XML log: this system has no file system under the test program to write one to, and the console already carries each case's result.
+---
+ framework/qphelper/qpDiscard.h   | 49 ++++++++++++++++++++++++++++++++
+ framework/qphelper/qpTestLog.c   | 45 ++++++++++++++++-------------
+ framework/qphelper/qpXmlWriter.c | 29 ++++++++++---------
+ 3 files changed, 89 insertions(+), 34 deletions(-)
+ create mode 100644 framework/qphelper/qpDiscard.h
+
+diff --git a/framework/qphelper/qpDiscard.h b/framework/qphelper/qpDiscard.h
+new file mode 100644
+index 0000000..9e50516
+--- /dev/null
++++ b/framework/qphelper/qpDiscard.h
+@@ -0,0 +1,49 @@
++#ifndef _QPDISCARD_H
++#define _QPDISCARD_H
++/*-------------------------------------------------------------------------
++ * Quality Program Helper Library
++ * ------------------------------
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ *
++ *//*!
++ * \file
++ * \brief Writes to a log file that may be none (--deqp-log-filename=-): what is written is dropped.
++ *//*--------------------------------------------------------------------*/
++
++#include <stdarg.h>
++#include <stdio.h>
++
++static inline int qpFprintf(FILE *file, const char *format, ...)
++{
++    int n = 0;
++    va_list args;
++    if (!file)
++        return 0;
++    va_start(args, format);
++    n = vfprintf(file, format, args);
++    va_end(args);
++    return n;
++}
++
++static inline int qpFputs(const char *str, FILE *file)
++{
++    return file ? fputs(str, file) : 0;
++}
++
++static inline int qpFflush(FILE *file)
++{
++    return file ? fflush(file) : 0;
++}
++
++#endif /* _QPDISCARD_H */
+diff --git a/framework/qphelper/qpTestLog.c b/framework/qphelper/qpTestLog.c
+index b452949..d5c960c 100644
+--- a/framework/qphelper/qpTestLog.c
++++ b/framework/qphelper/qpTestLog.c
+@@ -23,6 +23,7 @@
+ 
+ #include "qpTestLog.h"
+ #include "qpXmlWriter.h"
++#include "qpDiscard.h"
+ #include "qpInfo.h"
+ #include "qpDebugOut.h"
+ 
+@@ -245,8 +246,8 @@ DE_STATIC_ASSERT(DE_LENGTH_OF_ARRAY(s_qpShaderTypeMap) == QP_SHADER_TYPE_LAST +
+ 
+ static void qpTestLog_flushFile(qpTestLog *log)
+ {
+-    DE_ASSERT(log && log->outputFile);
+-    fflush(log->outputFile);
++    DE_ASSERT(log);
++    qpFflush(log->outputFile);
+ #if (DE_OS == DE_OS_WIN32) && (DE_COMPILER == DE_COMPILER_MSC)
+     /* \todo [petri] Is this really necessary? */
+     FlushFileBuffers((HANDLE)_get_osfhandle(_fileno(log->outputFile)));
+@@ -295,10 +296,10 @@ static bool endSession(qpTestLog *log)
+ 
+     uint64_t duration = deGetMicroseconds() - sessionStartTime;
+ 
+-    fprintf(log->outputFile, "\nRun took %.2f seconds\n", (float)duration / 1000000.0f);
++    qpFprintf(log->outputFile, "\nRun took %.2f seconds\n", (float)duration / 1000000.0f);
+ 
+     /* Write out #endSession. */
+-    fprintf(log->outputFile, "\n#endSession\n");
++    qpFprintf(log->outputFile, "\n#endSession\n");
+     qpTestLog_flushFile(log);
+ 
+     log->isSessionOpen = false;
+@@ -323,12 +324,15 @@ qpTestLog *qpTestLog_createFileLog(const char *fileName, uint32_t flags)
+     ContainerStack_reset(&log->containerStack);
+ #endif
+ 
+-    if (!(flags & QP_TEST_LOG_NO_INITIAL_OUTPUT))
++    /* A file name of "-" is no file: the log is dropped (what the console shows is the results). */
++    const bool noFile = (fileName[0] == '-' && fileName[1] == 0);
++
++    if (!(flags & QP_TEST_LOG_NO_INITIAL_OUTPUT) && !noFile)
+         qpPrintf("Writing test log into %s\n", fileName);
+ 
+     /* Create output file. */
+-    log->outputFile = fopen(fileName, "wb");
+-    if (!log->outputFile)
++    log->outputFile = noFile ? NULL : fopen(fileName, "wb");
++    if (!log->outputFile && !noFile)
+     {
+         qpPrintf("ERROR: Unable to open test log output file '%s'.\n", fileName);
+         qpTestLog_destroy(log);
+@@ -372,21 +376,21 @@ bool qpTestLog_beginSession(qpTestLog *log, const char *additionalSessionInfo)
+         return true;
+ 
+     /* Write session info. */
+-    fprintf(log->outputFile, "#sessionInfo releaseName %s\n", qpGetReleaseName());
+-    fprintf(log->outputFile, "#sessionInfo releaseId 0x%08x\n", qpGetReleaseId());
+-    fprintf(log->outputFile, "#sessionInfo targetName \"%s\"\n", qpGetTargetName());
++    qpFprintf(log->outputFile, "#sessionInfo releaseName %s\n", qpGetReleaseName());
++    qpFprintf(log->outputFile, "#sessionInfo releaseId 0x%08x\n", qpGetReleaseId());
++    qpFprintf(log->outputFile, "#sessionInfo targetName \"%s\"\n", qpGetTargetName());
+     char *compactStr = "";
+     if (qpTestLog_isCompact(log))
+     {
+         compactStr = "-compact";
+     }
+-    fprintf(log->outputFile, "#sessionInfo logFormatVersion \"%s%s\"\n", LOG_FORMAT_VERSION, compactStr);
++    qpFprintf(log->outputFile, "#sessionInfo logFormatVersion \"%s%s\"\n", LOG_FORMAT_VERSION, compactStr);
+ 
+     if (strlen(additionalSessionInfo) > 1)
+-        fprintf(log->outputFile, "%s\n", additionalSessionInfo);
++        qpFprintf(log->outputFile, "%s\n", additionalSessionInfo);
+ 
+     /* Write out #beginSession. */
+-    fprintf(log->outputFile, "#beginSession\n");
++    qpFprintf(log->outputFile, "#beginSession\n");
+     qpTestLog_flushFile(log);
+     sessionStartTime = deGetMicroseconds();
+ 
+@@ -442,7 +446,7 @@ bool qpTestLog_startCase(qpTestLog *log, const char *testCasePath, qpTestCaseTyp
+     qpXmlWriter_flush(log->writer);
+     if (!qpTestLog_isCompact(log))
+     {
+-        fprintf(log->outputFile, "\n#beginTestCaseResult %s\n", testCasePath);
++        qpFprintf(log->outputFile, "\n#beginTestCaseResult %s\n", testCasePath);
+     }
+     if (!(log->flags & QP_TEST_LOG_NO_FLUSH))
+         qpTestLog_flushFile(log);
+@@ -505,7 +509,7 @@ bool qpTestLog_endCase(qpTestLog *log, qpTestResult result, const char *resultDe
+     qpXmlWriter_flush(log->writer);
+     if (!qpTestLog_isCompact(log))
+     {
+-        fprintf(log->outputFile, "\n#endTestCaseResult\n");
++        qpFprintf(log->outputFile, "\n#endTestCaseResult\n");
+     }
+     if (!(log->flags & QP_TEST_LOG_NO_FLUSH))
+         qpTestLog_flushFile(log);
+@@ -523,7 +527,7 @@ bool qpTestLog_startTestsCasesTime(qpTestLog *log)
+ 
+     /* Flush XML and write out #beginTestCaseResult. */
+     qpXmlWriter_flush(log->writer);
+-    fprintf(log->outputFile, "\n#beginTestsCasesTime\n");
++    qpFprintf(log->outputFile, "\n#beginTestsCasesTime\n");
+ 
+     log->isCaseOpen = true;
+ 
+@@ -555,7 +559,7 @@ bool qpTestLog_endTestsCasesTime(qpTestLog *log)
+ 
+     qpXmlWriter_flush(log->writer);
+ 
+-    fprintf(log->outputFile, "\n#endTestsCasesTime\n");
++    qpFprintf(log->outputFile, "\n#endTestsCasesTime\n");
+ 
+     log->isCaseOpen = false;
+ 
+@@ -586,7 +590,7 @@ bool qpTestLog_terminateCase(qpTestLog *log, qpTestResult result)
+ 
+     /* Flush XML and write #terminateTestCaseResult. */
+     qpXmlWriter_flush(log->writer);
+-    fprintf(log->outputFile, "\n#terminateTestCaseResult %s\n", resultStr);
++    qpFprintf(log->outputFile, "\n#terminateTestCaseResult %s\n", resultStr);
+     qpTestLog_flushFile(log);
+ 
+     log->isCaseOpen = false;
+@@ -1547,8 +1551,9 @@ bool qpTestLog_writeRaw(qpTestLog *log, const char *rawContents)
+ {
+     DE_ASSERT(log);
+ 
+-    fseek(log->outputFile, 0, SEEK_END);
+-    fprintf(log->outputFile, "%s", rawContents);
++    if (log->outputFile)
++        fseek(log->outputFile, 0, SEEK_END);
++    qpFprintf(log->outputFile, "%s", rawContents);
+     if (!(log->flags & QP_TEST_LOG_NO_FLUSH))
+         qpTestLog_flushFile(log);
+ 
+diff --git a/framework/qphelper/qpXmlWriter.c b/framework/qphelper/qpXmlWriter.c
+index 013cd6a..22b1e77 100644
+--- a/framework/qphelper/qpXmlWriter.c
++++ b/framework/qphelper/qpXmlWriter.c
+@@ -22,6 +22,7 @@
+  *//*--------------------------------------------------------------------*/
+ 
+ #include "qpXmlWriter.h"
++#include "qpDiscard.h"
+ 
+ #include "deMemory.h"
+ #include "deInt32.h"
+@@ -179,13 +180,13 @@ static bool writeEscaped(qpXmlWriter *writer, const char *str)
+         if (isEOS || ((d - &buf[0]) >= 4))
+         {
+             *d = 0;
+-            fputs(buf, writer->outputFile);
++            qpFputs(buf, writer->outputFile);
+             d = &buf[0];
+         }
+     } while (!isEOS);
+ 
+     if (writer->flushAfterWrite)
+-        fflush(writer->outputFile);
++        qpFflush(writer->outputFile);
+     DE_ASSERT(d == &buf[0]); /* buffer must be empty */
+     return true;
+ }
+@@ -215,7 +216,7 @@ static bool closePending(qpXmlWriter *writer)
+ {
+     if (writer->xmlPrevIsStartElement)
+     {
+-        fprintf(writer->outputFile, ">\n");
++        qpFprintf(writer->outputFile, ">\n");
+         writer->xmlPrevIsStartElement = false;
+     }
+ 
+@@ -235,7 +236,7 @@ bool qpXmlWriter_startDocument(qpXmlWriter *writer, bool writeXmlHeader)
+     writer->xmlPrevIsStartElement = false;
+     if (writeXmlHeader)
+     {
+-        fprintf(writer->outputFile, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
++        qpFprintf(writer->outputFile, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+     }
+     return true;
+ }
+@@ -261,7 +262,7 @@ bool qpXmlWriter_writeString(qpXmlWriter *writer, const char *str)
+ {
+     if (writer->xmlPrevIsStartElement)
+     {
+-        fprintf(writer->outputFile, ">");
++        qpFprintf(writer->outputFile, ">");
+         writer->xmlPrevIsStartElement = false;
+     }
+ 
+@@ -275,12 +276,12 @@ bool qpXmlWriter_startElement(qpXmlWriter *writer, const char *elementName, int
+ 
+     closePending(writer);
+ 
+-    fprintf(writer->outputFile, "%s<%s", getIndentStr(writer->xmlElementDepth), elementName);
++    qpFprintf(writer->outputFile, "%s<%s", getIndentStr(writer->xmlElementDepth), elementName);
+ 
+     for (ndx = 0; ndx < numAttribs; ndx++)
+     {
+         const qpXmlAttribute *attrib = &attribs[ndx];
+-        fprintf(writer->outputFile, " %s=\"", attrib->name);
++        qpFprintf(writer->outputFile, " %s=\"", attrib->name);
+         switch (attrib->type)
+         {
+         case QP_XML_ATTRIBUTE_STRING:
+@@ -302,7 +303,7 @@ bool qpXmlWriter_startElement(qpXmlWriter *writer, const char *elementName, int
+         default:
+             DE_ASSERT(false);
+         }
+-        fprintf(writer->outputFile, "\"");
++        qpFprintf(writer->outputFile, "\"");
+     }
+ 
+     writer->xmlElementDepth++;
+@@ -317,11 +318,11 @@ bool qpXmlWriter_endElement(qpXmlWriter *writer, const char *elementName)
+ 
+     if (writer->xmlPrevIsStartElement) /* leave flag as-is */
+     {
+-        fprintf(writer->outputFile, " />\n");
++        qpFprintf(writer->outputFile, " />\n");
+         writer->xmlPrevIsStartElement = false;
+     }
+     else
+-        fprintf(writer->outputFile, "</%s>\n", /*getIndentStr(writer->xmlElementDepth),*/ elementName);
++        qpFprintf(writer->outputFile, "</%s>\n", /*getIndentStr(writer->xmlElementDepth),*/ elementName);
+ 
+     return true;
+ }
+@@ -368,18 +369,18 @@ bool qpXmlWriter_writeBase64(qpXmlWriter *writer, const uint8_t *data, size_t nu
+         /* Write indent (if needed). */
+         if (writeIndent)
+         {
+-            fprintf(writer->outputFile, "%s", indentStr);
++            qpFprintf(writer->outputFile, "%s", indentStr);
+             writeIndent = false;
+         }
+ 
+         /* Write data. */
+-        fprintf(writer->outputFile, "%s", &d[0]);
++        qpFprintf(writer->outputFile, "%s", &d[0]);
+ 
+         /* EOL every now and then. */
+         numWritten += 4;
+         if (numWritten >= 64)
+         {
+-            fprintf(writer->outputFile, "\n");
++            qpFprintf(writer->outputFile, "\n");
+             numWritten  = 0;
+             writeIndent = true;
+         }
+@@ -387,7 +388,7 @@ bool qpXmlWriter_writeBase64(qpXmlWriter *writer, const uint8_t *data, size_t nu
+ 
+     /* Last EOL. */
+     if (numWritten > 0)
+-        fprintf(writer->outputFile, "\n");
++        qpFprintf(writer->outputFile, "\n");
+ 
+     DE_ASSERT(srcNdx == numBytes);
+     return true;
+-- 
+2.54.0 (Apple Git-157)
+
