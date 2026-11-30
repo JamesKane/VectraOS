@@ -194,7 +194,7 @@ func keyboardChecks(_ ns: Namespace, _ ring: inout InputConsumer, _ doorbell: bo
       .map { $0.reduce(0) { $0 * 10 + Int($1) - 0x30 } }  // delay, rate, repeats sent
   }
   func until(_ done: () -> Bool) -> Bool {
-    let deadline = Clock.monotonic() + 15_000_000_000
+    let deadline = Clock.monotonic() + 60_000_000_000
     while !done() {
       if Clock.monotonic() > deadline { return false }
       sleep(until: Clock.monotonic() + 20_000_000)
@@ -445,7 +445,7 @@ func mailboxChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorCli
     return true
   }
   func frame(_ window: inout RadharcIPC.WindowClient, _ number: Int64) -> Bool {
-    waitFor(&window, seconds: 10) { e in
+    waitFor(&window, seconds: 60) { e in
       if case .frame(let f) = e { return f.presented == number }
       return false
     }

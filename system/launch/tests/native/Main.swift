@@ -671,11 +671,15 @@ final class TestTerminal: @unchecked Sendable {
     if let cons { tree.ready(cons) }
   }
 
-  /// What it has shown since the last time, once that holds `want`, or
-  /// after 5 s.
-  func shown(until want: String) -> [UInt8] {
-    let end = Clock.monotonic() + 5_000_000_000
-    while !contains(shown.withLock { $0 }, Array(want.utf8)) && Clock.monotonic() < end {
+  /// What it has shown since the last time, once that holds every one of
+  /// `wants` (in any order); only a hang (60 s) ends the wait early.
+  func shown(untilAll wants: [String]) -> [UInt8] {
+    let end = Clock.monotonic() + 60_000_000_000
+    func holdsAll() -> Bool {
+      let bytes = shown.withLock { $0 }
+      return wants.allSatisfy { contains(bytes, Array($0.utf8)) }
+    }
+    while !holdsAll() && Clock.monotonic() < end {
       sleep(until: Clock.monotonic() + 10_000_000)
     }
     return shown.withLock { (s: inout [UInt8]) -> [UInt8] in
@@ -683,6 +687,10 @@ final class TestTerminal: @unchecked Sendable {
       return s
     }
   }
+
+  /// What it has shown since the last time, once that holds `want`; only a
+  /// hang (60 s) ends the wait early.
+  func shown(until want: String) -> [UInt8] { shown(untilAll: [want]) }
 
   deinit { dispatcher.stop() }
 }
@@ -711,16 +719,25 @@ func rcOnCons(_ rc: ProgramEntry, _ ns: Namespace, job: borrowing Handle) {
     let process = try Process.create(job: group, name: "rc")
     let pid = try process.info().koid
     let thread = try Process.start(process, entry: rc, startup)
-    /// Until a cat has started and is the program the terminal is lent to (/proc says; no guess at how long it takes).
+    /// Until a cat has started that no earlier wait took (/proc says: a cat killed before may still be listed, so each
+    /// pid is taken once; no guess at how long it takes; only a hang ends the wait).
+    var taken: [String] = []
     func waitForCat() {
-      let until = Clock.monotonic() + 20_000_000_000
-      while processes(ns, named: "cat", started: true).isEmpty, Clock.monotonic() < until {
+      let until = Clock.monotonic() + 60_000_000_000
+      while Clock.monotonic() < until {
+        if let fresh = processes(ns, named: "cat", started: true).first(where: { pid in !taken.contains { $0.utf8.elementsEqual(pid.utf8) } }) {
+          taken.append(fresh)
+          return
+        }
         sleep(until: Clock.monotonic() + 10_000_000)
       }
     }
+    func interruptRc() {
+      if var g = try? ns.open("/proc/\(pid)/notepg") { try? g.writeText("interrupt") }
+    }
     func interrupt() {
       waitForCat()
-      if var g = try? ns.open("/proc/\(pid)/notepg") { try? g.writeText("interrupt") }
+      interruptRc()
     }
     func shows(_ bytes: [UInt8], _ text: String) -> Bool { contains(bytes, Array(text.utf8)) }
     check(shows(terminal.shown(until: "% "), "% "), "rc on a cons prompts")
@@ -737,19 +754,30 @@ func rcOnCons(_ rc: ProgramEntry, _ ns: Namespace, job: borrowing Handle) {
     terminal.type("cat\n")
     interrupt()
     check(shows(terminal.shown(until: "% "), "% "), "an interrupt kills the program, and rc prompts")
-    // With no sigint function the rest of the line is abandoned.
-    terminal.type("cat; echo a^b\n")
-    interrupt()
-    check(!shows(terminal.shown(until: "% "), "ab\n"), "an interrupt abandons the rest of rc's line")
+    // With no sigint function an interrupt abandons what rc was doing. A line run by a child is not judged here: rc
+    // takes a note on a thread of its own, so whether it holds the note when the killed program lets rc go on is a
+    // race, and the interpreter's own tests (RcTests, notesInAnInteractiveRc) judge the abandoned rest of a line. At
+    // the prompt rc waits for the note, so this is judged here: a command left unfinished is dropped, and the prompt
+    // is a fresh one.
+    terminal.type("prompt=('% ' '>> ')\n")  // a prompt of its own for the rest of a command, to wait on
+    _ = terminal.shown(until: "% ")
+    terminal.type("echo dropped; {\n")  // not complete: rc prompts for the rest
+    check(shows(terminal.shown(until: ">> "), ">> "), "rc prompts for the rest of an unfinished command")
+    interruptRc()
+    check(shows(terminal.shown(until: "% "), "% "), "an interrupt at the prompt gives a fresh prompt")
+    terminal.type("}\n")  // alone, a syntax error: it didn't complete the dropped command
+    check(!shows(terminal.shown(until: "% "), "dropped\n"), "an interrupt abandons a command left unfinished")
     // With one, it runs, and the line goes on; sigexit runs as rc exits.
     terminal.type("fn sigint { echo caught }; fn sigexit { echo bye }\n")
     _ = terminal.shown(until: "% ")
     terminal.type("cat; echo a^c\n")
     interrupt()
-    check(shows(terminal.shown(until: "ac\n% "), "caught\nac\n% "), "rc runs its sigint for an interrupt")
+    // (Whether the function runs before the line's next command or after it is the race above: both are judged.)
+    let ran = terminal.shown(untilAll: ["caught\n", "ac\n"])
+    check(shows(ran, "caught\n") && shows(ran, "ac\n"), "rc runs its sigint for an interrupt, and the line goes on")
     terminal.type("exit ''\n")  // $status is the killed cat's
     check(shows(terminal.shown(until: "bye\n"), "bye\n"), "rc runs its sigexit")
-    _ = try process.wait(for: Signals.terminated, deadline: Clock.monotonic() + 5_000_000_000)
+    _ = try process.wait(for: Signals.terminated, deadline: Clock.monotonic() + 60_000_000_000)
     check(try Process.info(process).returnCode == 0, "rc on a cons exits")
     _ = consume thread
   } catch {
