@@ -92,9 +92,16 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   update`, a new ESP holds two copies, and a volume app whose libraries
   changed says "rebuild needed" (D202; A/B updates and rollback wait);
   windows' shadows, a popup per menu level and panels at the screen's
-  edge (D200), and apps' own icons in Deskbar (2026-11-29). Open: one UI
-  scale per output (D203, on its branch), and a warm boot's third kernel
-  that hung in userboot once under load (boot-crash-warm).
+  edge (D200), and apps' own icons in Deskbar (2026-11-29); one UI
+  scale per output (D203, 2026-11-30; rio's windows aren't scaled, and a
+  window across two outputs has no resampled view). Fixed on the way
+  (2026-11-30): the warm boot's timer storm (boot-crash-warm), the
+  sampler self-tests' fixed time, the Mali GPU hang (the firmware's
+  10 ms shader-core power-off: the cores now stay powered while the GPU
+  is, idle power unmeasured, and the firmware's own trace isn't read),
+  and amd64's stuck CPU (the panic quiesce list's lock). Open: boot-venus's
+  QEMU once printed nothing in 230 s on brimstone, its guest never
+  started; qemu.sh now records such a QEMU's host stacks.
 - **Then:** V6b's rest, then the amd64 board (V6c), which waits (the owner),
   then the devicetree boards (V6d, V6e: D154, D155); then compute (V8). Below, after the briefs: what the finished
   milestones left open, then the milestones ahead.
