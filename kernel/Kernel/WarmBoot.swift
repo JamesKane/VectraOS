@@ -296,6 +296,7 @@ enum WarmBoot {
         Vtd.turnOff()
         Amdvi.turnOff()
         #elseif arch(arm64)
+        arch_timer_disarm()  // its output low (the other CPUs' too, as they stop: Ipi)
         Its.turnOff()
         SmmuV3.turnOff()
         // What the new kernel reads with the MMU off, at PoC.

@@ -47,6 +47,7 @@ if [[ ${1:-} == --run ]]; then
       grep -q '^bus mastering on at start' <<< "$out" && break
       sleep 2
     done
+    grep -q '^bus mastering on at start: ' <<< "$out" || { echo "$out"; fail "no cpu session after panic $n's warm boot (the kernel after it didn't start the launcher, or the cpu link is down)"; }
     grep -q '^bus mastering on at start: 0$' <<< "$out" || { echo "$out"; fail "bus mastering was on after panic $n's warm boot"; }
     grep -q '^panic quiesce list: [1-9][0-9]* registered, 0 refused$' <<< "$out" || { echo "$out"; fail "the next kernel's devmgr registered no list"; }
     for _ in $(seq 1 30); do

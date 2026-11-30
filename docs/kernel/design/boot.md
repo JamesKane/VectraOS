@@ -280,13 +280,24 @@ zero whichever memory it lands in (the loader had relied on QEMU's zeroed
 RAM: AllocatePages doesn't zero).
 
 
-arm64 differs in five places, each found the hard way:
+arm64 differs in six places, each found the hard way:
 - The stopped CPUs call PSCI CPU_OFF (`Ipi.stopOthers(offline:)`), since
   the new kernel starts them with CPU_ON, which a halted CPU refuses. Each
   first ends the stop IPI it is handling (ICC_EOIR1): a GICv3 SGI's active
   state is the redistributor's, which the CPU's reset leaves, and an SGI
   left active is never delivered again, so the new kernel's first IPI
   call waited for good.
+- Each CPU turns its virtual timer off (`arch_timer_disarm`) before it goes
+  (the stopped ones in `Ipi`, the calling one in `quiesce`). A timer that
+  expired as a CPU was stopped leaves its output high, and QEMU's GIC keeps
+  the PPI's level through the CPU's reset: the next kernel took timer
+  interrupts at once with nothing asserted (ISTATUS clear), thousands a
+  millisecond on that CPU, until a timer there next fired and dropped the
+  level. A CPU with nothing to arm stayed in the storm, and the third kernel
+  (after two panics, under host load) never started `bin/launcher`:
+  boot-crash-warm hung, one run in about twelve with four boots at a time.
+  Found by sampling the CPUs and the redistributors' ISPENDR0/ISACTIVER0
+  (bit 27) in the hang.
 - `Its.turnOff` turns the ITS off (quiescent) and clears each
   redistributor's EnableLPIs, so neither writes its tables in memory the
   new kernel owns; `SmmuV3.turnOff` clears CR0. QEMU's GIC lets

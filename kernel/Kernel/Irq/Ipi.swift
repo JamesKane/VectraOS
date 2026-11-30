@@ -195,6 +195,11 @@ enum Ipi {
             // For a warm boot, off through PSCI, so the next kernel's
             // CPU_ON can start it again (a halted CPU is still on).
             if offline, Power.psci.available {
+                // The virtual timer off first, so its output is low when the
+                // CPU goes: a GIC that holds the PPI's level (QEMU's does)
+                // would otherwise go on raising it, through the next kernel,
+                // for a CPU whose timer asserted as it was stopped.
+                arch_timer_disarm()
                 // This IPI ended first: an SGI's active state is the
                 // redistributor's, which a CPU's reset leaves, and one left
                 // active is never delivered again (the next kernel's IPIs).
