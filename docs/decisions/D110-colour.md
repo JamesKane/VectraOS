@@ -123,3 +123,5 @@ The owner chose these (2026-10-18):
   matrix (the roadmap's "out of scope").
 - Dithering the encode's rounding: 12 bits of linear light in, 8 bits
   out, are judged by the pixel tests first.
+
+**Amended (2026-11-29, D200):** a window's shadow is alpha in its frame's image, drawn under the frame and blended in light over what lies below the window at its place in the stack, as the glow is; the rules above stand, and a window's own opacity still waits.

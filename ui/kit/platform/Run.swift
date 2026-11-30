@@ -117,11 +117,19 @@ public enum GPUFrame: Sendable {
   /// A present changed much (M6m): the next frame presents again at once,
   /// unchanged, so the other buffer is drawn then.
   var catchUp = false
-  /// Its open menus' popup (M6m: shown over other windows, the window's
-  /// pixels under its area drawn into it; its pointer is the window's, moved by
-  /// its place): the popup, its area in points, its configure, and whether
-  /// it shows what's drawn. `noPopups`: the platform has none (hosted).
-  var popup: (id: WindowID, area: (x: Int, y: Int, width: Int, height: Int), config: Configure?, stale: Bool)?
+  /// Its open menus' popups (M6m: shown over other windows, the window's
+  /// pixels under their areas drawn into them; their pointer is the window's,
+  /// moved by their place), one for each overlay, so that a cascaded menu's
+  /// levels are windows of their own, the first level first and each above
+  /// the one before it: the popup, its area in points, its configure, and
+  /// whether it shows what's drawn. `noPopups`: the platform has none (hosted).
+  struct Popup {
+    var id: WindowID
+    var area: (x: Int, y: Int, width: Int, height: Int)
+    var config: Configure?
+    var stale: Bool
+  }
+  var popups: [Popup] = []
   var noPopups = false
   var input = FrameInput()
   /// A frame to build.
@@ -380,23 +388,23 @@ public enum GPUFrame: Sendable {
   public func close(_ w: KitWindow) {
     guard let i = windows.firstIndex(where: { $0 === w }) else { return }
     windows.remove(at: i)
-    if let p = w.popup { loop.closeWindow(p.id) }
+    for p in w.popups { loop.closeWindow(p.id) }
     loop.closeWindow(w.id)
   }
 
   // MARK: Popups (M6m)
 
   /// A popup's events: its pointer the owner's, moved by its place.
-  func handlePopup(_ payload: Event.Payload, _ w: KitWindow) {
-    guard var p = w.popup else { return }
+  func handlePopup(_ payload: Event.Payload, _ w: KitWindow, _ id: WindowID) {
+    guard let n = w.popups.firstIndex(where: { $0.id == id }) else { return }
+    let p = w.popups[n]
     switch payload {
     case .configure(let c):
-      p.config = c
-      p.stale = true
-      w.popup = p
-      presentPopup(w)
+      w.popups[n].config = c
+      w.popups[n].stale = true
+      presentPopup(w, n)
     case .frame:
-      presentPopup(w)
+      presentPopup(w, n)
     case .pointer(var e):
       let scale = w.config.map { Double($0.pixelWidth) / Double(max($0.width, 1)) } ?? 1
       e.x += Double(p.area.x) * scale
@@ -408,52 +416,55 @@ public enum GPUFrame: Sendable {
     }
   }
 
-  /// After a frame of `w`: a popup over its open menus, at their place, or
-  /// none.
+  /// After a frame of `w`: a popup over each of its open menus' levels (an
+  /// overlay each), at their place, or none.
   func syncPopup(_ w: KitWindow) {
     guard !w.noPopups else { return }
-    guard let r = w.runner.ui.overlayArea else {
-      if let p = w.popup {
-        loop.closeWindow(p.id)
-        w.popup = nil
-      }
-      return
-    }
     // Whole points, inside the window, or inside what it allows its menus
     // past its edges (`overlayRoom`: a menu beside it, a menu's popup is
     // a window of its own).
     let room = w.runner.ui.overlayRoom
-    let x0 = max(-Int(room.left), Int(r.x.rounded(.down))), y0 = max(-Int(room.top), Int(r.y.rounded(.down)))
-    let x1 = min(Int(w.runner.ui.width + room.right), Int(r.x + r.width) + 1)
-    let y1 = min(Int(w.runner.ui.height + room.bottom), Int(r.y + r.height) + 1)
-    guard x1 > x0, y1 > y0 else { return }
-    let area = (x: x0, y: y0, width: x1 - x0, height: y1 - y0)
-    if var p = w.popup {
-      if p.area != area {
-        loop.setPopupArea(p.id, x: Int32(area.x), y: Int32(area.y), width: Int32(area.width), height: Int32(area.height))
-        p.area = area
-      }
-      p.stale = true
-      w.popup = p
-    } else {
-      do {
-        let id = try loop.openPopup(w.id, w.runner.app.title, x: Int32(area.x), y: Int32(area.y), width: Int32(area.width),
-                                    height: Int32(area.height))
-        w.popup = (id, area, nil, true)
-      } catch {
-        w.noPopups = true
-        return
+    var areas: [(x: Int, y: Int, width: Int, height: Int)] = []
+    for r in w.runner.ui.overlayAreas {
+      let x0 = max(-Int(room.left), Int(r.x.rounded(.down))), y0 = max(-Int(room.top), Int(r.y.rounded(.down)))
+      let x1 = min(Int(w.runner.ui.width + room.right), Int(r.x + r.width) + 1)
+      let y1 = min(Int(w.runner.ui.height + room.bottom), Int(r.y + r.height) + 1)
+      guard x1 > x0, y1 > y0 else { continue }
+      areas.append((x: x0, y: y0, width: x1 - x0, height: y1 - y0))
+    }
+    // The levels no longer open go, last first.
+    while w.popups.count > areas.count { loop.closeWindow(w.popups.removeLast().id) }
+    for (n, area) in areas.enumerated() {
+      if n < w.popups.count {
+        if w.popups[n].area != area {
+          loop.setPopupArea(w.popups[n].id, x: Int32(area.x), y: Int32(area.y), width: Int32(area.width),
+                            height: Int32(area.height))
+          w.popups[n].area = area
+        }
+        w.popups[n].stale = true
+      } else {
+        do {
+          let id = try loop.openPopup(w.id, w.runner.app.title, x: Int32(area.x), y: Int32(area.y),
+                                      width: Int32(area.width), height: Int32(area.height))
+          w.popups.append(KitWindow.Popup(id: id, area: area, config: nil, stale: true))
+        } catch {
+          w.noPopups = true
+          for p in w.popups { loop.closeWindow(p.id) }
+          w.popups = []
+          return
+        }
       }
     }
-    presentPopup(w)
+    for n in w.popups.indices { presentPopup(w, n) }
   }
 
-  /// The menus' pixels in its popup: the window's last frame drawn again
+  /// A menu level's pixels in its popup: the window's last frame drawn again
   /// over the popup's area, straight into the popup's buffer. An area of
   /// a new size waits for its configure: Radharc shows the popup where it
   /// was until it presents for where it is.
-  func presentPopup(_ w: KitWindow) {
-    guard var p = w.popup, p.stale, let c = p.config, Int(c.width) == p.area.width, Int(c.height) == p.area.height,
+  func presentPopup(_ w: KitWindow, _ n: Int) {
+    let p = w.popups[n]
+    guard p.stale, let c = p.config, Int(c.width) == p.area.width, Int(c.height) == p.area.height,
       let surface = loop.cpuSurface(p.id)
     else { return }
     let scale = w.config.map { Float($0.pixelWidth) / Float(max($0.width, 1)) } ?? 1
@@ -467,8 +478,7 @@ public enum GPUFrame: Sendable {
       w.runner.ui.painter.render(into: &view, region: (sx, sy, sx + cols, sy + rows))
     }
     // (Refused, it is drawn again with the next frame.)
-    p.stale = (try? loop.present(p.id, surface, configSeq: c.configSeq, damage: nil)) == nil
-    w.popup = p
+    w.popups[n].stale = (try? loop.present(p.id, surface, configSeq: c.configSeq, damage: nil)) == nil
   }
 
   /// Listens on the plumber's port `port`: its messages come to `onRouted`.
@@ -558,8 +568,8 @@ public enum GPUFrame: Sendable {
           continue
         default: break
         }
-        if let owner = windows.first(where: { $0.popup?.id == e.window }) {
-          handlePopup(e.payload, owner)
+        if let owner = windows.first(where: { $0.popups.contains { $0.id == e.window } }) {
+          handlePopup(e.payload, owner, e.window)
           continue
         }
         guard let w = windows.first(where: { $0.id == e.window }) else { continue }

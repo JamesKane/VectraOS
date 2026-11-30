@@ -38,7 +38,8 @@ public struct Decorations: Equatable, Sendable {
 
   /// The theme's: `desktop`'s fill, `window.body` and `window.tab` with
   /// their `.focused` states, and the cursor in `desk` and `ink`. Colours
-  /// are opaque (the scene composes no alpha yet, D110).
+  /// are opaque: they are what the scene draws when a window has no frame of the theme's own (the
+  /// frame's glow and shadow are alpha in its image, D200).
   public init(_ theme: Theme) {
     func rgb(_ c: UInt32) -> UInt32 { c & 0xFF_FFFF }
     let body = theme.style("window.body"), bodyFocused = theme.style("window.body.focused")

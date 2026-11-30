@@ -216,9 +216,20 @@ extension UI {
   /// frame's input.
   mutating func routeKeys() {
     var kept: [KeyPress] = []
+    menuKeys.removeAll(keepingCapacity: true)
+    menuStep = 0
     // A focused box that takes keys raw gets them all, as they came.
     if focus != 0, let s = slot(focus), slots[s].flags.contains(.rawKeys) { return }
     for k in input.keys {
+      // An open menu takes the arrows, Enter and Space, whatever has focus.
+      if submenus.menu != 0, !k.control, !k.alt {
+        switch k.key {
+        case .up, .down, .left, .right, .enter, .space:
+          menuKeys.append(k)
+          continue
+        default: break
+        }
+      }
       // (Tab may have moved focus since the last key.)
       let focused = focus != 0 ? slot(focus) : nil
       let editing = focused.map { slots[$0].flags.contains(.editable) } ?? false
@@ -314,11 +325,21 @@ extension UI {
     }
     reach(entries)
     guard shown else {
-      if submenus.menu == key { submenus = (0, []) }
+      if submenus.menu == key { submenus = (0, [], -1) }
       return false
     }
-    if submenus.menu != key { submenus = (key, []) }
+    if submenus.menu != key {
+      submenus = (key, [], -1)
+      if selectFirstOnOpen {
+        selectFirstOnOpen = false
+        submenus.sel = firstEnabled(entries)
+      }
+    }
     var closed = false
+    if !menuKeys.isEmpty {
+      if takeMenuKeys(entries) { closed = true }
+      menuKeys.removeAll(keepingCapacity: true)
+    }
     var rects: [Rect] = []
     var level = entries
     var at = position
@@ -357,10 +378,86 @@ extension UI {
     // (Drawn this frame; gone from the next, which it asks for: Escape
     // left it on screen until other input came, M6m.)
     if closed {
-      submenus = (0, [])
+      submenus = (0, [], -1)
       settling = true
     }
     return closed
+  }
+
+  /// Whether `e` can be chosen or opened: not dimmed, and an action or a
+  /// submenu.
+  func selectable(_ e: MenuItem) -> Bool { !(e.dimmed || (actionIndex(e.action) == nil && e.submenu == nil)) }
+
+  /// The first item a key can select (-1: none).
+  func firstEnabled(_ entries: [MenuItem]) -> Int { entries.firstIndex { selectable($0) } ?? -1 }
+
+  /// The keys of the frame in an open menu, Be's way (BMenu::KeyDown):
+  /// Up and Down move the selection through the open level's items,
+  /// wrapping and passing the dimmed ones (from none, Down takes the first
+  /// and Up the last); Right opens the selected item's submenu and selects
+  /// its first item, or, with no submenu at the first level, asks the bar
+  /// for its next menu; Left closes the deepest submenu, its item staying
+  /// selected, or, at the first level, asks the bar for its previous menu;
+  /// Enter and Space choose the selected item, or open its submenu. Whether
+  /// an item was chosen (the whole menu closes; Escape does that too).
+  mutating func takeMenuKeys(_ entries: [MenuItem]) -> Bool {
+    func level(_ path: [Int]) -> [MenuItem] {
+      var items = entries
+      for n in path {
+        guard n < items.count, let children = items[n].submenu?() else { break }
+        items = children
+      }
+      return items
+    }
+    func reach(_ es: [MenuItem]) {
+      for e in es {
+        if let i = actionIndex(e.action) { reached[i] = true }
+        for h in e.holds { if let i = actionIndex(h) { reached[i] = true } }
+      }
+    }
+    var chosen = false
+    for k in menuKeys {
+      menuByKeys = true
+      let items = level(submenus.path)
+      let sel = submenus.sel >= 0 && submenus.sel < items.count ? submenus.sel : -1
+      switch k.key {
+      case .up, .down:
+        guard !items.isEmpty else { continue }
+        var i = sel
+        for _ in 1..<max(items.count, 2) {
+          i += k.key == .down ? 1 : -1
+          if i < 0 { i = items.count - 1 } else if i >= items.count { i = 0 }
+          if selectable(items[i]) {
+            submenus.sel = i
+            break
+          }
+        }
+      case .right, .enter, .space:
+        guard sel >= 0, selectable(items[sel]) else {
+          if k.key == .right && submenus.path.isEmpty { menuStep = 1 }
+          continue
+        }
+        if let children = items[sel].submenu?() {
+          reach(children)
+          submenus.path.append(sel)
+          submenus.sel = firstEnabled(children)
+          again = true
+        } else if k.key == .right {
+          if submenus.path.isEmpty { menuStep = 1 }
+        } else if let i = actionIndex(items[sel].action) {
+          invoke(actions[i].name, items[sel].arguments, .key, building: true)
+          chosen = true
+        }
+      case .left:
+        if let top = submenus.path.popLast() {
+          submenus.sel = top
+        } else {
+          menuStep = -1
+        }
+      default: break
+      }
+    }
+    return chosen
   }
 
   /// A separator between a menu's groups: Be's two lines, the style's ink
@@ -424,7 +521,8 @@ extension UI {
       }
       let open = depth < submenus.path.count && submenus.path[depth] == n
       let dim = e.dimmed || (i == nil && e.submenu == nil)
-      let lit = (hot == key || open) && !dim
+      let selected = depth == submenus.path.count && submenus.sel == n
+      let lit = ((hot == key && !menuByKeys) || open || selected) && !dim
       let cls = dim ? "menu.item.dimmed" : lit ? "menu.item.hot" : n == 0 && hasDefault ? "menu.item.default" : "menu.item"
       let s = self.open(itemID, class: lit ? "menu.row.hot" : "menu.row", width: .percent(1), height: .children(),
                         axis: .horizontal, flags: dim ? [.clickable, .background] : [.clickable, .background, .focusable])
@@ -452,12 +550,16 @@ extension UI {
       // deeper one, a dimmed item's too (it opens none); a press on a
       // submenu's item does too. Built from the next frame, which it asks
       // for, so it shows without the pointer moving again.
-      if s.hovered || s.pressed {
+      // (Only as the pointer moves or presses: one at rest doesn't undo
+      // what the keys chose.)
+      if s.hovered && !menuByKeys || s.pressed {
         let path = Array(submenus.path.prefix(depth)) + (e.submenu != nil && !dim ? [n] : [])
         if path != submenus.path {
           submenus.path = path
           again = true
         }
+        // It selects the item it is on, where no submenu is open beside it.
+        submenus.sel = path.count == depth && !dim ? n : -1
       }
       // (A dimmed item is hovered, to close a submenu, never chosen.)
       if s.clicked, let i, !dim {

@@ -588,6 +588,25 @@ public enum Chrome {
                          zoomBox: (tab.padding.left + box + gap + titleWidth + after, boxY))
   }
 
+  /// The shadow a theme gives its windows (D200), from its `window.shadow`
+  /// part: a colour (its alpha is the shadow's darkness), its offset (x to
+  /// the right, y down) and its blur, all in logical pixels. nil where the
+  /// theme has no such part, or it says `shadow=none`: a window has none.
+  public static func windowShadow(_ t: Theme) -> (color: UInt32, x: Float, y: Float, blur: Float)? {
+    guard t.defines("window.shadow") else { return nil }
+    for case .shadow(let color, let x, let y, let blur) in t.style("window.shadow").materials where color >> 24 != 0 {
+      return (color, x, y, max(0, blur))
+    }
+    return nil
+  }
+
+  /// How far a window's shadow reaches past its frame on any side, in
+  /// logical pixels: the farther of its offsets, and its blur. 0 for none.
+  public static func shadowReach(_ t: Theme) -> Float {
+    guard let s = windowShadow(t) else { return 0 }
+    return max(abs(s.x), abs(s.y)) + s.blur
+  }
+
   /// `a` toward `b`, `part` of 256, channel by channel.
   static func mix(_ a: UInt32, _ b: UInt32, _ part: UInt32) -> UInt32 {
     var out: UInt32 = 0xFF00_0000
@@ -647,6 +666,14 @@ public enum Chrome {
     let box = m.box
     let gap = Theme.cqw(0.55), after = Theme.cqw(0.7)
     let tabWidth = m.tabWidth, tabHeight = m.tabHeight
+    // The shadow, under everything: the body's shape moved by the theme's
+    // offset (down and right), fading past its edge. (Its inside is hidden
+    // by the body drawn over it.)
+    if let s = windowShadow(t) {
+      var shade = Style(ink: 0)
+      shade.materials = [.shadow(s.color, x: s.x, y: s.y, blur: s.blur)]
+      p.shape(x, y + tabHeight, width, height - tabHeight, shade)
+    }
     // The glow under the tab (the body's own is drawn with it), then the
     // body's ground and its border, then the tab over the border's top.
     if body.glow > 0 {

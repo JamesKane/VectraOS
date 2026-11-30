@@ -21,18 +21,21 @@ amd64 and arm64 and the board's board-test):
 - **Functional bugs:** FB1 to FB5. FB4 was not seen again after the EL0
   wfe fix.
 
+Fixed on its branch (D200), for the gate:
+
+- **WF8, a window's shadow:** the theme's `window.shadow` part, drawn
+  into the frame's image (the scene already blended alpha: the glow);
+  both themes, off in high contrast.
+- **Cascaded menus (MN4's second half):** a popup for each level, so
+  the ground between a submenu and its parent is the desk or the
+  owner's window; Be's keys in menus.
+- **Deskbar's corner (DB3):** `Scene.place` keeps a panel on the screen,
+  not a tab's height down, and Deskbar no longer moves itself.
+
 Open:
 
-- **WF8, a window's shadow:** it needs alpha composition in Radharc's
-  scene (D110).
 - **DB7:** an app's own icon in Deskbar waits for a manifest `icon`
   directive.
-- **Cascaded menus:** a cascaded menu's popup is the bounding box of
-  all its levels, so the chrome shows between a submenu and its parent;
-  one popup per level is needed.
-- **Deskbar's corner:** the panel reaches its corner by moving itself,
-  because `Scene.place` holds every window a tab's height below the top;
-  panels should skip that clamp.
 - **Not yet checked:**
   - scales other than 1;
   - a screenshot of the board at its own resolution.

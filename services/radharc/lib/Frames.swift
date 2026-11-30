@@ -2,7 +2,7 @@
 
 // A window's frame (D107), drawn by UICore's Chrome in the theme's parts
 // and faces: the tab with its title and Be's boxes, and the body, with
-// the glow's room past it. Drawing costs, so a frame is drawn once for its
+// the room past it for the glow and the window's shadow (D200). Drawing costs, so a frame is drawn once for its
 // title and focus, small (`FrameTemplate`: around a content no bigger
 // than its corners and tab need), and a window of any size has it made
 // from that in nine slices: the corners and the tab as drawn, the edges
@@ -50,7 +50,8 @@ func cornerDepth(grip: Int) -> Int { max(16, grip + 2) }
     let th = Int(m.tabHeight.rounded(.up)), b = Int(m.border.rounded(.up))
     let t = painter.theme
     let glow = ["window.tab", "window.tab.focused", "window.body", "window.body.focused"].map { t.style($0).glow }.max() ?? 0
-    let margin = Int(glow.rounded(.up))
+    // The room past the frame: the glow's, or the shadow's reach if more (D200).
+    let margin = Int(max(glow, Chrome.shadowReach(t) * painter.scale).rounded(.up))
     let tw = Int(m.tabWidth.rounded(.up))
     let grip = Int(m.grip.rounded(.up))
     let band = margin + b + cornerDepth(grip: grip)
@@ -149,13 +150,14 @@ func matte(_ painter: inout Painter, width: Int, height: Int) -> [UInt32] {
     self.strips = strips
     unsafe storage = UnsafeMutablePointer<UInt32>.allocate(capacity: max(1, iw * ih))
     unsafe storage.initialize(repeating: 0, count: max(1, iw * ih))
-    // Nine slices: a column or row left of (above) the repeated one is the
-    // template's own, one right of (below) it the template's as far from
-    // its end; between, the repeated one. Narrower than the template, the
-    // right part is cut where it meets the left.
+    // Nine slices: a column or row within a band of the image's right
+    // (bottom) end is the template's as far from its end; left of (above)
+    // the repeated one, the template's own; between, the repeated one.
+    // Narrower than the template, the left part is cut where it meets the
+    // right band, which stays whole (the border and the room beyond it).
     let midX = t.width - band - 1, midY = t.height - band - 1
-    func sx(_ x: Int) -> Int { x < midX ? x : x >= iw - band ? x - (iw - t.width) : midX }
-    func sy(_ y: Int) -> Int { y < midY ? y : y >= ih - band ? y - (ih - t.height) : midY }
+    func sx(_ x: Int) -> Int { x >= iw - band ? x - (iw - t.width) : x < midX ? x : midX }
+    func sy(_ y: Int) -> Int { y >= ih - band ? y - (ih - t.height) : y < midY ? y : midY }
     for s in strips {
       for y in s.y..<s.maxY {
         let ty = min(max(sy(y), 0), t.height - 1)

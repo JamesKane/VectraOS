@@ -53,6 +53,27 @@ func pixel(_ ns: Namespace, _ x: Int, _ y: Int, is rgb: String) -> Bool {
   return text.utf8.filter { $0 != 0x0A }.elementsEqual(rgb.utf8)
 }
 
+/// The composed pixel at (x, y) as Radharc's `pixel` reads it, 0xRRGGBB.
+func composedPixel(_ ns: Namespace, _ x: Int, _ y: Int) -> UInt32? {
+  guard var p = try? ns.open("/svc/windows/pixel"), (try? p.writeText("\(x) \(y)")) != nil,
+    let text = try? p.readText()
+  else { return nil }
+  var v: UInt32 = 0
+  var digits = 0
+  for c in text.utf8 {
+    switch c {
+    case 0x30...0x39: v = v << 4 | UInt32(c - 0x30)
+    case 0x61...0x66: v = v << 4 | UInt32(c - 0x61 + 10)
+    default: continue
+    }
+    digits += 1
+  }
+  return digits == 6 ? v : nil
+}
+
+/// The brightest channel of a pixel.
+func brightest(_ p: UInt32) -> UInt32 { max(p >> 16 & 0xFF, p >> 8 & 0xFF, p & 0xFF) }
+
 /// Waits for `want` in the window's events, up to `seconds`.
 func waitFor(_ client: inout RadharcIPC.WindowClient, seconds: Int64, _ want: (RadharcIPC.WindowEvent) -> Bool) -> Bool {
   let deadline = Clock.monotonic() + seconds * 1_000_000_000
@@ -272,6 +293,18 @@ func frameChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClien
   check(pixel(ns, 150, 100, is: "336699") && !pixel(ns, 150, 99, is: "336699") && !pixel(ns, 150, 95, is: "336699"),
         "the content's first row is below the border and the tab")
   check(!pixel(ns, 120, 90, is: "3f5868") && !pixel(ns, 120, 90, is: "336699"), "the tab is above the border, on the frame")
+
+  // The window's shadow (D200, Platinum Indigo's `window.shadow`: 2 right, 3 down, blurred over 7): a pixel just outside
+  // the frame's bottom right (the frame is 95..304 by 70..224) is darker than the desk, one beside the bottom edge and
+  // one beside the right edge too, a pixel far away is the desk, and the room it takes is 10 pixels, not more.
+  let desk = brightest(0x3F_5868)
+  func darker(_ x: Int, _ y: Int) -> Bool { composedPixel(ns, x, y).map { brightest($0) < desk } ?? false }
+  check(until { darker(306, 225) }, "a pixel just outside the frame's bottom right is darker than the desk")
+  check(darker(306, 160) && darker(200, 226), "and beside its right edge and below its bottom one")
+  check(pixel(ns, 20, 20, is: "3f5868") && pixel(ns, 790, 10, is: "3f5868") && pixel(ns, 5, 5, is: "3f5868"),
+        "far from the window the desk is the desk")
+  check(composedPixel(ns, 306, 160).flatMap { a in composedPixel(ns, 312, 160).map { brightest(a) <= brightest($0) } } ?? false,
+        "the shadow is darker next to the frame than farther from it")
 
   // A press in the client's own corner reaches the client, and resizes nothing.
   check(move(298, 218), "the pointer goes to the content's last pixel")
