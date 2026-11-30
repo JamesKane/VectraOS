@@ -43,7 +43,7 @@ This repository joins three earlier projects, and when two of them solved the sa
 | [todhchai](../todhchai) | performance contracts, the Node protocol and typed IPC, the Taisce file system, the Radharc compositor and the SDK |
 | [NeoVectra](../NeoVectra) | the "one mechanism per job" rule, the ring and doorbell data plane, the swarm design and the Q8B hardware notes |
 
-## Status: the swarm is up; the first board is being finished
+## Status: installed on the first board, which is being finished
 
 **V0 to V5 are done in QEMU (2026-10-22), on amd64 and arm64.** The croi kernel boots on three architectures (V0). V1 cut it from 154 calls to 91, the audit's target ([docs/syscall-audit.md](docs/syscall-audit.md)), with `object_bind`, batched hot calls and the one ring. V2 lifted todhchai's userland onto it, V3 built the bring-up link, V4 put Taisce on disk, and V5 built the desktop. rv64 builds everything, and since 2026-10-25 its tier 1 and its whole QEMU suite run too.
 
@@ -62,9 +62,20 @@ This repository joins three earlier projects, and when two of them solved the sa
 - the Mali-G720 runs command streams under its own firmware, with its MMU and a job scheduler (mali(3));
 - the GPU's user side is our own: a SPIR-V compiler for Valhall, the core interface with its Mali backend, Loinnir and Radharc composing on it, and frames handed from GPU to display by ownership of one buffer, with no copies;
 - a Vulkan layer over the core, which `vulkan-test` passes on Mali and under Venus;
+- the full GPU feature set through that layer: multisampling, layers, multiview, sparse resources, and every transfer as a GPU kernel;
+- OpenGL ES 2.0 and EGL, our own library over the core: glmark2 scores 4879 on the board against 3064 for Panfrost under AbyssBSD, and vkmark 9283 against panvk's 2899 under Ubuntu;
+- audio: the audio class, a mixing audio service, and HD Audio, which plays through the board's ALC269;
 - the I2C buses, the RX8900 real-time clock, GPIO, the reset controllers and CPU frequency through CPPC.
 
-Next are the video codec, then the NPU.
+Next are the Vulkan conformance suite as a report, then the video codec, then the NPU.
+
+**V6g, VectraOS installed on the board, met its exit (2026-11-29).** A USB stick installs it onto the NVMe beside FreeBSD, with its own boot entry, and it boots from there to its desktop:
+
+- an installer that partitions only free space, with FAT32 and USB mass storage;
+- updates over the bring-up link, and on an ESP with room for two copies, A/B slots: an update is booted on trial and rolled back if it fails (the board's first install made its ESP too small for two, so its updates are written in place);
+- apps installed on the volume and started from Deskbar, two GPU apps at once at the display's rate;
+- the developer loop: build on the Mac, push to the board's volume, run, and hot reload;
+- TLS 1.3 for the native applications ahead, and crash records that outlive the crashed process.
 
 **The Orange Pi RV2 (rv64) runs, and waits.** Its kernel boots on all 8 harts from our own devicetree, the bring-up link and the native suite pass there, `/data` is on its microSD, and power(8) keeps its thermal zones and steps its CPUs. It is paused while the Sky1 is finished.
 
@@ -78,15 +89,18 @@ What runs today:
 - the bring-up link: `vx cpu`, an rc session on a node with your terminal's files at `/mnt/term`, warm boot and `vx remote boot`, and `trace`;
 - Taisce at `/data` on a virtio, NVMe or SD disk, across reboots, with typed attributes, queries, live queries, mapped files, snapshots, send and receive, and AES-256-XTS encryption unlocked by a passphrase or a swarm member;
 - the swarm: 9gate's exports (9P2000 to Linux and 9front, 9P2000.vx between nodes over Noise IK), `cpu -h`, factotum holding every key, and the swarm file and service;
-- drivers as user processes under devmgr: ACPI and devicetrees, PCI, virtio (input, block, net, GPU), NVMe, SDHCI, Realtek and K1 Ethernet, xHCI and EHCI with hubs and HID keyboards and mice, I2C, GPIO, SCMI, RTCs, thermal sensors and CPU frequency, through each IOMMU;
-- the GPU, natively on Mali: mali(3) under its CSF firmware, our own SPIR-V compiler for Valhall, the core interface, and a Vulkan layer for ports; under QEMU, through Venus;
+- drivers as user processes under devmgr: ACPI and devicetrees, PCI, virtio (input, block, net, GPU), NVMe, SDHCI, Realtek and K1 Ethernet, xHCI and EHCI with hubs, HID keyboards and mice, and USB sticks, I2C, GPIO, SCMI, RTCs, thermal sensors and CPU frequency, through each IOMMU;
+- the GPU, natively on Mali: mali(3) under its CSF firmware, our own SPIR-V compiler for Valhall, the core interface, a Vulkan layer and OpenGL ES 2.0 for ports; under QEMU, through Venus;
+- audio: the audio class and service, virtio-snd and HD Audio;
 - a text console on the UEFI framebuffer;
+- installing from a USB stick, updates with a way back, and crash records kept on the volume;
+- TLS 1.3, a first-party client;
 - the desktop: the Radharc compositor with tiled and spatial workspaces, composing on the GPU, the SDK and Kit, rio and vt, Tracker, Deskbar, Settings, notices, the lock screen, the guide to the manual, and the Platinum Indigo and Neon Tab themes, with high contrast and knobs;
 - hot reload: a program reloads its own code, with its state kept, from the dev machine through `vx reload`;
 - `vx`, the one front door: build, test, boot, cpu, reload, bench, trace, loc, man, hardware and CI, with each arch's QEMU suite under 5 minutes;
 - boot, size, desktop and GPU budgets reported on every run, judged against this machine's history.
 
-The road ([docs/roadmap.md](docs/roadmap.md)): V0 to V7 are behind us, and the Orange Pi 6 Plus is being finished (V6f): the video codec, the NPU, audio and the rest of its devices. Ahead are the rest of the Orange Pi RV2 (V6b), an AMD desktop (V6c), two devicetree boards (V6d, V6e), compute, starting with the Radxa Dragon Q8B (V8), and games (V9). What runs where, and how sure we are of it, is [docs/hardware/](docs/hardware/); support for hardware not on it needs a contribution from someone who has it, or donated test hardware (contact the BDFL, James Kane, first).
+The road ([docs/roadmap.md](docs/roadmap.md)): V0 to V7 are behind us, VectraOS is installed on the Orange Pi 6 Plus (V6g), and the board is being finished (V6f): the video codec, the NPU and the rest of its devices. Ahead are the rest of the Orange Pi RV2 (V6b), an AMD desktop (V6c), two devicetree boards (V6d, V6e), compute, starting with the Radxa Dragon Q8B (V8), and games (V9). What runs where, and how sure we are of it, is [docs/hardware/](docs/hardware/); support for hardware not on it needs a contribution from someone who has it, or donated test hardware (contact the BDFL, James Kane, first).
 
 ## Build it
 
