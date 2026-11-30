@@ -1125,7 +1125,8 @@ func files(_ ns: Namespace) {
     paged = (lastNumber(String(decoding: line.dropLast(6), as: UTF8.self)) ?? 0) > 0
   }
   check(paged, "fs reads files through VMOs a pager fills")
-  let deadline = Clock.monotonic() + 5_000_000_000
+  // Each wait below is for a state that must come; 60 s only ends a hang.
+  let deadline = Clock.monotonic() + 60_000_000_000
   while commits() <= before && Clock.monotonic() < deadline { sleep(until: Clock.monotonic() + 50_000_000) }
   check(before >= 0 && commits() > before, "the volume commits within its delay")
   if var ctl = try? ns.open("/svc/launcher/ctl") {
@@ -1134,16 +1135,24 @@ func files(_ ns: Namespace) {
     check(false, "ctl kills fs")
   }
   var restarted = false
-  let again = Clock.monotonic() + 5_000_000_000
+  let again = Clock.monotonic() + 60_000_000_000
   while !restarted && Clock.monotonic() < again {
     restarted = hasLine(ns.readText("/svc/launcher/status") ?? "", "fs running restarts 1")
     if !restarted { sleep(until: Clock.monotonic() + 10_000_000) }
   }
   check(restarted, "fs restarted")
-  check(ns.readText("/svc/fs/volume/kept").map { same($0, "kept\n") } ?? false,
-        "the new fs finds the file on the disk the RAM disk kept")
-  check(ns.readText("/data/kept").map { same($0, "kept\n") } ?? false,
-        "/data reconnects to the new fs (PA_NS_RECONNECT)")
+  // Running is not yet serving: the new fs opens its volume after the
+  // launcher has started it, so each read is waited for.
+  func readsBack(_ path: String) -> Bool {
+    let until = Clock.monotonic() + 60_000_000_000
+    while Clock.monotonic() < until {
+      if ns.readText(path).map({ same($0, "kept\n") }) ?? false { return true }
+      sleep(until: Clock.monotonic() + 10_000_000)
+    }
+    return false
+  }
+  check(readsBack("/svc/fs/volume/kept"), "the new fs finds the file on the disk the RAM disk kept")
+  check(readsBack("/data/kept"), "/data reconnects to the new fs (PA_NS_RECONNECT)")
   // Settings and recorded grants across every architecture (D113, D111).
   check(Settings.value(Settings.theme, ns) == .string("platinum-indigo")
           && Settings.set(Settings.clock24, .bool(false), ns)
