@@ -388,7 +388,8 @@ public enum RadharcIPC {
     /// a second.
     @event func frame(_ f: Frame)
     /// Its content's top left to (x, y) on the screen, kept where its tab
-    /// can still be grabbed (a spatial window opens where it was).
+    /// can still be grabbed (a spatial window opens where it was), or, for
+    /// a panel, which has no tab, kept on the screen: at 0 it is flush.
     /// From then on it hears `moved`.
     func place(x: Int32, y: Int32) throws(WindowError)
     /// Its role. `desktop`: undecorated, the screen's size (a
@@ -421,7 +422,8 @@ public enum RadharcIPC {
     /// window, panels too): `width` by `height` at (x, y) in this window's
     /// content, undecorated, following it, shown when it shows and gone
     /// when it goes; a press in it focuses this window, so keys stay here.
-    /// `invalid` for a view's or a popup's own.
+    /// A window may have several, each above the one opened before it (a
+    /// cascaded menu's levels). `invalid` for a view's or a popup's own.
     func openPopup(title: String, x: Int32, y: Int32, width: UInt32, height: UInt32) throws(WindowError) -> Opened
     /// A popup's place and size again (a configure follows a new size),
     /// taken with its first present of that size: until then it shows

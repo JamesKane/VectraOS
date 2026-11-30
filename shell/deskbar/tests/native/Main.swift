@@ -46,6 +46,18 @@ func line(_ ns: Namespace, _ word: String) -> [String]? {
   status(ns).first { $0.hasPrefix(word + " ") }.map { $0.split(separator: " ").map(String.init) }
 }
 
+/// Radharc's popups, a line each (`popup <owner> <x> <y> <w> <h>`, bottom to top): the places of a menu's levels.
+func popups(_ ns: Namespace) -> [[Int]] {
+  (ns.readText("/svc/windows/status") ?? "").split(separator: "\n").filter { $0.hasPrefix("popup ") }
+    .map { $0.split(separator: " ").dropFirst().compactMap { Int($0) } }
+}
+
+/// The composed pixel at (x, y), as Radharc's `pixel` reads it.
+func composed(_ ns: Namespace, _ x: Int, _ y: Int) -> String? {
+  guard var p = try? ns.open("/svc/windows/pixel"), (try? p.writeText("\(x) \(y)")) != nil else { return nil }
+  return try? p.readText()
+}
+
 @main struct DeskbarTest {
   static func main() {
     guard let ns = processNamespace() else {
@@ -74,8 +86,35 @@ func line(_ ns: Namespace, _ word: String) -> [String]? {
       check(within(10) { numbers(ns, "menu open").count == 4 }, "a click opens the menu")
       let m = numbers(ns, "menu open")
       if m.count == 4 { check(m[0] + m[2] <= panel[0] && m[2] > 0, "the menu is outside the panel's frame, at its left") }
+      check(within(10) { popups(ns).count == 1 }, "the menu's first level is a popup of its own")
       print("qemu: sendkey esc")
       check(within(10) { numbers(ns, "menu open").isEmpty }, "Escape closes it")
+      check(within(10) { popups(ns).isEmpty }, "and its popup goes")
+
+      // A cascaded menu is a popup for each of its levels (D200), and its keys are Be's: Down four times selects Recent
+      // documents, Right opens its submenu, Left closes it, Escape closes the rest.
+      check(click(ns, panel[0] + 40, 12), "the pointer goes to the VectraOS row again")
+      check(within(10) { numbers(ns, "menu open").count == 4 && popups(ns).count == 1 }, "a click opens the menu again")
+      for _ in 0..<4 { print("qemu: sendkey down") }
+      print("qemu: sendkey right")
+      check(within(10) { popups(ns).count == 2 }, "Right opens the selected item's submenu in a popup of its own")
+      let levels = popups(ns)
+      if levels.count == 2, levels[0].count == 5, levels[1].count == 5 {
+        let (a, b) = (levels[0], levels[1])
+        // The submenu is further left, beside its parent, and no higher than its item; the ground above it, beside the
+        // parent, is in neither popup, and is the desk, as it is a little further left.
+        check(b[1] < a[1] && b[1] + b[3] > a[1] && b[2] > a[2] + 2, "the submenu is beside its parent, lower than its top")
+        let gap = composed(ns, b[1] + b[3] / 2, a[2] + 1), desk = composed(ns, max(0, b[1] - 8), a[2] + 1)
+        check(gap != nil && gap == desk, "the pixel between the levels is the desk, not the menu's chrome")
+      } else {
+        check(false, "the two popups have places")
+      }
+      print("qemu: sendkey left")
+      check(within(10) { popups(ns).count == 1 }, "Left closes the submenu's popup, not the menu's")
+      print("qemu: sendkey right")
+      check(within(10) { popups(ns).count == 2 }, "Right opens it again")
+      print("qemu: sendkey esc")
+      check(within(10) { popups(ns).isEmpty && numbers(ns, "menu open").isEmpty }, "Escape closes every level and its popup")
     }
 
     // Nobody at the desktop: idle, and the CPU file closed.

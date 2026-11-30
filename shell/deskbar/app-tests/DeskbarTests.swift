@@ -256,6 +256,15 @@ let windows = [
   // A second level goes on the same way.
   let mouse = try #require(r.ui.access.first { $0.label == "Mouse" && $0.role == .menuItem })
   #expect(mouse.x + mouse.width <= menu.x + 2 + 0.01)
+  // Each level is an overlay of its own, so each is a popup of its own (kit(2)): two, the submenu's not the
+  // parent's, and what is between them, beside the parent above the submenu's top, is in neither (the one
+  // rectangle round both would have shown its chrome).
+  #expect(r.ui.overlayAreas.count == 2)
+  let (parentArea, childArea) = (r.ui.overlayAreas[0], r.ui.overlayAreas[1])
+  #expect(parentArea.x > childArea.x && childArea.y > parentArea.y, "the submenu is beside the parent and lower")
+  let between = (x: childArea.x + childArea.width / 2, y: parentArea.y + 1)
+  #expect(!parentArea.contains(between.x, between.y) && !childArea.contains(between.x, between.y))
+  #expect(r.ui.overlayArea.map { $0.contains(between.x, between.y) } ?? false, "though the union holds it")
 }
 
 /// The panel opens flush in the corner: no margin above or at its right.

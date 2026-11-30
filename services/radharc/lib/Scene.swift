@@ -822,15 +822,25 @@ public final class Scene {
   }
 
   /// Window `id` places itself (M6j): its content's top left to (x, y),
-  /// kept where its tab can be grabbed (a tab's height of it on screen);
-  /// from now on it hears where it's moved. nil if there's no such window.
+  /// kept where its tab can be grabbed (a tab's height of it on screen), or
+  /// for a panel, which has no tab, on the screen; from now on it hears
+  /// where it's moved. nil if there's no such window.
   public func place(_ id: UInt32, x: Int, y: Int) -> [SceneEffect]? {
     guard let w = window(id) else { return nil }
     w.placed = true
     guard !w.desktop, !w.fullscreen else { return [] }
-    let grab = w.tabHeight + w.border
-    let nx = min(max(x, grab - w.content.width), width - grab)
-    let ny = min(max(y, grab), height - w.border)
+    var nx: Int, ny: Int
+    if w.panel {
+      // A panel has no tab to grab, so it isn't held a tab's height down:
+      // it goes where it asks, kept on the screen as far as it fits (flush
+      // in a corner, at 0).
+      nx = min(max(x, 0), max(0, width - w.content.width))
+      ny = min(max(y, 0), max(0, height - w.content.height))
+    } else {
+      let grab = w.tabHeight + w.border
+      nx = min(max(x, grab - w.content.width), width - grab)
+      ny = min(max(y, grab), height - w.border)
+    }
     if w.tiled {
       w.spatial?.x = nx
       w.spatial?.y = ny

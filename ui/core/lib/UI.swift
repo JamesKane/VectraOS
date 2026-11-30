@@ -298,8 +298,22 @@ public struct UI: Sendable {
   var openMenuBar: UInt64 = 0
   var context: (key: UInt64, x: Float, y: Float, subject: String)? = nil
   /// The submenus open (M6l): in which menu, and the item opened at each
-  /// level.
-  var submenus: (menu: UInt64, path: [Int]) = (0, [])
+  /// level; and the item selected, at the deepest level open (Be's
+  /// selection, which the keys move: -1 for none).
+  var submenus: (menu: UInt64, path: [Int], sel: Int) = (0, [], -1)
+  /// The keys an open menu takes (Be's BMenu::KeyDown: the arrows, Enter
+  /// and Space), this frame's; and whether they, not the pointer, last
+  /// chose what is lit. Whether the pointer moved this frame, and where it
+  /// was: a pointer at rest on an item doesn't undo what the keys did.
+  var menuKeys: [KeyPress] = []
+  var menuByKeys = false
+  var pointerMoved = false
+  var lastPointer: (x: Float, y: Float) = (0, 0)
+  /// A Left or Right the open menu at the bar's level couldn't use: the
+  /// bar moves to the next or previous menu (-1 or 1), and selects its
+  /// first item.
+  var menuStep = 0
+  var selectFirstOnOpen = false
   /// The last click: on what, when and where (a double-click's first).
   var lastClick: (key: UInt64, time: Int64, x: Float, y: Float)? = nil
   /// Where the pointer went down on what's being dragged (an icon field's
@@ -329,8 +343,19 @@ public struct UI: Sendable {
   /// platform renders, copies and presents (M6m).
   public internal(set) var damage: Rect? = nil
   /// The last frame's open overlays (menus) and their outlines, in
-  /// points; nil if none (M6m).
-  public internal(set) var overlayArea: Rect? = nil
+  /// points, each overlay's own in the order they were built (a cascaded
+  /// menu's levels, the first level first); none if none (M6m).
+  public internal(set) var overlayAreas: [Rect] = []
+  /// All of them together: the smallest rectangle that holds every overlay
+  /// (nil if none).
+  public var overlayArea: Rect? {
+    overlayAreas.dropFirst().reduce(overlayAreas.first) { a, grown in
+      guard let a else { return grown }
+      let x0 = min(a.x, grown.x), y0 = min(a.y, grown.y)
+      return Rect(x: x0, y: y0, width: max(a.x + a.width, grown.x + grown.width) - x0,
+                  height: max(a.y + a.height, grown.y + grown.height) - y0)
+    }
+  }
   /// How far past the window's edges its menus may go, in points: for a
   /// window the platform shows a menu's popup for beside it rather than
   /// inside it (Deskbar's, whose menu opens at its left). None by default,
@@ -446,6 +471,9 @@ public struct UI: Sendable {
     requests.removeAll(keepingCapacity: true)
     activate = pressRequest
     pressRequest = 0
+    pointerMoved = input.pointerX != lastPointer.x || input.pointerY != lastPointer.y
+    lastPointer = (input.pointerX, input.pointerY)
+    if pointerMoved || input.pressed { menuByKeys = false }
     routeKeys()
   }
 
@@ -586,17 +614,14 @@ public struct UI: Sendable {
     defer { (scratch.overlays, scratch.clips, scratch.order) = (overlays, clips, order) }
     for i in boxes.indices where boxes[i].flags.contains(.overlay) { overlays.append(i) }
     // Where they are (M6m: a platform shows them in a popup of their own,
-    // over other windows), with room for an outline.
-    overlayArea = nil
-    for o in overlays {
+    // over other windows), with room for an outline: one area for each
+    // overlay that no other holds, so a cascaded menu's levels are each
+    // their own and the ground between them is nobody's.
+    overlayAreas.removeAll(keepingCapacity: true)
+    for o in overlays where !overlays.contains(where: { $0 < o && Int32(o) < boxes[$0].subtreeEnd }) {
       let r = boxes[o].rect
       guard r.width > 0, r.height > 0 else { continue }
-      let grown = Rect(x: r.x - 2, y: r.y - 2, width: r.width + 4, height: r.height + 4)
-      overlayArea = overlayArea.map { a in
-        let x0 = min(a.x, grown.x), y0 = min(a.y, grown.y)
-        return Rect(x: x0, y: y0, width: max(a.x + a.width, grown.x + grown.width) - x0,
-                    height: max(a.y + a.height, grown.y + grown.height) - y0)
-      } ?? grown
+      overlayAreas.append(Rect(x: r.x - 2, y: r.y - 2, width: r.width + 4, height: r.height + 4))
     }
     painter.clip(nil)
     var i = 0

@@ -1807,6 +1807,17 @@ func pointerToWindow(_ e: InputEvent, _ state: State) {
   }
 }
 
+/// The popups for `status` (D200): how many, and a line each, bottom to top: its owner's id and its content's place and
+/// size on the screen. A cascaded menu has a popup for each of its levels.
+func popupsText(_ scene: Scene) -> String {
+  let popups = scene.windows.filter { $0.popupOf != nil }
+  var out = "popups \(popups.count)\n"
+  for p in popups {
+    out += "popup \(p.popupOf ?? 0) \(p.content.x) \(p.content.y) \(p.content.width) \(p.content.height)\n"
+  }
+  return out
+}
+
 /// The mailbox windows for `status` (D184): how many, the presents they had replaced, and a line each, its presents
 /// taken and replaced. Under the state's lock.
 func mailboxStatus(_ state: State) -> String {
@@ -2351,7 +2362,8 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
             + (state.framebuffer.display.map { "\(displayName) outputs \($0.summary), resizes \($0.resizes)" } ?? display)
             + "\ninput \(inputs)\n"
             + timing(state, admitted)
-            + "windows \(state.windows.count)\nfocused \(state.scene.focused)\nframes \(state.frames)\n"
+            + "windows \(state.windows.count)\n" + popupsText(state.scene)
+            + "focused \(state.scene.focused)\nframes \(state.frames)\n"
             + "pointer \(state.scene.pointer.x) \(state.scene.pointer.y)\nkeys \(state.keys) pointer events \(state.pointer)\n"
             + (state.kit?.summary ?? "")
             + "prompts \(state.scene.prompts.queue.count) asked \(state.asked) ignored \(state.scene.prompts.ignored)\n"

@@ -89,7 +89,7 @@ extension UI {
       accessible(.menu, label: m.title)
       if s.pressed {
         openMenu = isOpen ? 0 : title
-      } else if openMenu != 0 && openMenu != title && s.hovered && openMenuBar == bar {
+      } else if openMenu != 0 && openMenu != title && s.hovered && !menuByKeys && openMenuBar == bar {
         openMenu = title  // sliding across the bar
       } else if s.clicked && !input.released && !isOpen {
         openMenu = title  // Enter or Space on it
@@ -101,6 +101,14 @@ extension UI {
       let shown = openMenu == titles[i] && r != nil
       let at = (r?.x ?? 0, (r?.y ?? 0) + (r?.height ?? 0))
       if menu("m\(i)", shown: shown, at: at, entries: m.entries, hasDefault: false) && openMenu == titles[i] { openMenu = 0 }
+    }
+    // The open menu couldn't use a Left or Right: the bar's next or
+    // previous menu opens, its first item selected (Be's BMenuBar).
+    if menuStep != 0, let open = titles.firstIndex(of: openMenu) {
+      openMenu = titles[(open + menuStep + titles.count) % titles.count]
+      selectFirstOnOpen = true
+      menuStep = 0
+      again = true
     }
     close()
     box(id + ".rule", class: "menubar.rule", width: .percent(1), height: .pixels(1), flags: [.background])

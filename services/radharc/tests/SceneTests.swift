@@ -453,6 +453,27 @@ import Testing
   #expect(s.windows.last === b && !p.panel)
 }
 
+/// A panel has no tab to grab, so `place` doesn't hold it a tab's height down: it stays where it asks, flush in a corner
+/// at 0, kept on the screen; a window with a tab is held as before.
+@Test func aPanelPlacedAtTheScreensTopStaysThere() {
+  let s = Scene(width: 800, height: 600)
+  let (p, _) = s.open(title: "deskbar", width: 200, height: 80)
+  _ = s.setPanel(p.id, true)
+  #expect(s.place(p.id, x: 600, y: 0) == [.moved(window: p.id, x: 600, y: 0)])
+  #expect(p.content == Rect(x: 600, y: 0, width: 200, height: 80) && p.frame.y == 0 && p.frame.maxX == 800)
+  // The bottom left corner too, and never off the screen.
+  #expect(s.place(p.id, x: -50, y: 9000) == [.moved(window: p.id, x: 0, y: 520)])
+  #expect(s.place(p.id, x: 9000, y: -50) == [.moved(window: p.id, x: 600, y: 0)])
+  // A window with a tab is still held a tab's height down.
+  let (w, _) = s.open(title: "notes", width: 200, height: 100)
+  _ = s.place(w.id, x: 300, y: 0)
+  #expect(w.content.y == w.tabHeight + w.border)
+  // Not a panel any more: held again.
+  _ = s.setPanel(p.id, false)
+  _ = s.place(p.id, x: 300, y: 0)
+  #expect(p.content.y == p.tabHeight + p.border)
+}
+
 /// Be's close box asks the client; the zoom box zooms and back (M6l).
 @Test func theTabsBoxesCloseAndZoom() {
   let s = Scene(width: 800, height: 600)

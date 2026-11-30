@@ -16,7 +16,7 @@ deskbar
 
 `deskbar` is the desktop's panel, after Be's Deskbar.
 Started by launcher(8) in the desktop's images, it opens a panel flush in the screen's top right corner (radharc(4): above every window, undecorated, with no margin) and sizes it to what it shows.
-A menu is not part of the panel: it opens beside it, at its left, in a popup of its own (kit(2)), so it never covers the panel's rows, and its submenus cascade further to the left, beside their parent, marked with a triangle; the groups of a menu are separated by a rule.
+A menu is not part of the panel: it opens beside it, at its left, in a popup of its own (kit(2)), so it never covers the panel's rows, and its submenus cascade further to the left, beside their parent, each level in a popup of its own, marked with a triangle; the groups of a menu are separated by a rule.
 From the top:
 
 : The VectraOS menu

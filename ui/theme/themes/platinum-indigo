@@ -84,6 +84,10 @@ part=window.body fill=chrome stroke=outline border=5 radius=0
 	padding=3,3,3,3
 part=window.body.focused stroke=outline
 part=window.grip size=22
+# The shadow under a window (D200): the body's shape moved 2 px right and
+# 3 down, black at 44%, fading over 7 px. No `window.shadow` part, or
+# `shadow=none`, is no shadow.
+part=window.shadow shadow=0x00000070 shadowoffset=2,3 blur=7
 # A menu bar is one fill (a plain strip, Be's) with a line under it; its
 # titles are not boxes: padded text, the open one lit in the selection.
 part=menubar fill=menu border=0 stroke=none
@@ -197,6 +201,7 @@ variant=high-contrast title="Platinum Indigo, high contrast"
 	role=track color=0x000000
 	role=thumb color=0x000000
 	part=window.tab.focused ink=ink.on-focus
+	part=window.shadow shadow=none
 	# Between groups, the one line of the control colour (a bevel pair is
 	# two near-white lines on white).
 	part=menu.rule fill=control ink=control
