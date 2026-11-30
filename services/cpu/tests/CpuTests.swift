@@ -146,6 +146,29 @@ func text(_ ns: Namespace, _ path: String) -> String {
   return (try? f.readText()) ?? "can't read \(path)"
 }
 
+/// The names in /net/tcp once exactly `conversations` conversations are
+/// in use, each conversation's number as `n` (which number a
+/// conversation gets depends on which earlier ones have ended), or what
+/// the listing threw. The import clunks a conversation's files on a
+/// thread of its own once its channels are gone, so an ended
+/// conversation's directory goes a moment later (the one a refused ::1
+/// left, the one `consume` ended): this waits for that state, as many
+/// looks as it takes.
+func netListing(_ ns: Namespace, conversations: Int) -> String {
+  while true {
+    let names: [String]
+    do throws(NamespaceError) {
+      names = try ns.list("/net/tcp").map { $0.name }.sorted()
+    } catch {
+      return "list: \(error.text)"
+    }
+    if names.count == conversations + 1 {
+      return names.map { $0 == "clone" ? $0 : "n" }.joined(separator: " ")
+    }
+    sched_yield()
+  }
+}
+
 func say(_ ns: Namespace, _ text: String) {
   guard var cons = try? ns.open("/dev/cons") else { return }
   _ = try? cons.write(offset: 0, Array(text.utf8))
@@ -295,12 +318,12 @@ func answeringListener() throws -> UInt16 {
       var got: [UInt8] = []
       while let b = try? c.data.read(offset: 0, max: 1024), !b.isEmpty { got += b }
       say(ns, String(decoding: got, as: UTF8.self) + "\n")
-      say(ns, ((try? ns.list("/net/tcp").map { $0.name }.sorted()) ?? []).joined(separator: " ") + "\n")
+      say(ns, netListing(ns, conversations: 1) + "\n")
       _ = consume c
     } catch {
       return "dial: \(error.reason)"
     }
-    say(ns, ((try? ns.list("/net/tcp").map { $0.name }.sorted()) ?? []).joined(separator: " ") + "\n")
+    say(ns, netListing(ns, conversations: 0) + "\n")
     do throws(DialError) {
       _ = try ns.announce("tcp!*!0")
       return "announced"
@@ -314,7 +337,7 @@ func answeringListener() throws -> UInt16 {
   #expect(seen == """
     remote 127.0.0.1!\(port)
     pong:ping
-    0 clone
+    n clone
     clone
     announce refused
 

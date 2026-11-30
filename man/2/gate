@@ -111,6 +111,7 @@ Where `9P2000.vx` was agreed, Trename moves a file between two directories throu
 Node's errors are sent as Plan 9's strings, in the spellings Linux's v9fs takes for errno values where Plan 9's servers differ: `file does not exist`, `permission denied`, `file already exists`, `not a directory`, `directory is not empty`, `Operation not supported`, `i/o error` and the rest.
 
 `Import.attach` attaches to the server's tree <aname> and returns a channel that serves it as Node, to mount in a namespace.
+A directory read in pages whose entries are removed between two pages ends where the shorter listing ends: the entries not yet given are not given, and the read doesn't fail.
 Each channel speaks fs(4)'s protocol as well, a directory's or a file's, as far as 9P carries it, so FDIO's rename, truncation and fsync work on an import: a rename within a directory is a Twstat of the name, one between directories a Trename (only where `9P2000.vx` was agreed: else `unsupported`), a resize a Twstat of the length, and a sync a Twstat that changes nothing; each runs on a thread of its own, its reply held.
 Typed attributes are `9P2000.vx`'s Tgetattrs, Tsetattr and Tdelattr: a stat asked for its attributes gets them, and fs's getAttribute, setAttribute and removeAttribute work, so Settings (settings(2)) lives on another node's volume as on its own; a `9P2000` server has none.
 fs's listings with attributes, its queries and its maps answer `unsupported`.

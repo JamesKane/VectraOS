@@ -387,7 +387,10 @@ public final class Import: @unchecked Sendable {
     var at: UInt64 = 0
     while at < skip {
       let passed = try call { () throws(GateError) in try client.read(listing, offset: at, count: client.iounit) }
-      guard !passed.isEmpty else { throw .invalid }  // past the end
+      // The directory shrank since the cursor was handed out (a file
+      // was removed meanwhile, as a net conversation ends): the end of
+      // the listing is before the cursor, so nothing is left to give.
+      guard !passed.isEmpty else { return NodeIPC.DirBatch(entries: [], next: cursor, done: true) }
       at += UInt64(passed.count)
     }
     guard at == skip else { throw .invalid }  // not where a read ended

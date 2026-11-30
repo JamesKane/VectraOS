@@ -366,3 +366,23 @@ final class Shared: @unchecked Sendable {
   #expect(!kept)
 }
 
+
+/// A directory read in pages loses its files between two pages: the
+/// shorter listing ends the read, which doesn't fail.
+@Test func importReadsADirectoryThatShrinksBetweenPages() throws {
+  let i = try Imported(sealed: false)
+  let ns = i.namespace
+  _ = try ns.create("/n/remote/tmp/one", kind: .file)
+  _ = try ns.create("/n/remote/tmp/two", kind: .file)
+  var dir = try ns.open("/n/remote/tmp")
+  let first = try dir.readdir(cursor: 0, max: 256)
+  #expect(first.entries.map { $0.name }.sorted() == ["one", "two"])
+  #expect(!first.done)
+  var one = try ns.open("/n/remote/tmp/one")
+  try one.remove()
+  var two = try ns.open("/n/remote/tmp/two")
+  try two.remove()
+  let rest = try dir.readdir(cursor: first.next, max: 256)
+  #expect(rest.entries.isEmpty)
+  #expect(rest.done)
+}
