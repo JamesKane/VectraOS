@@ -420,6 +420,20 @@ block it. Each item is tested in QEMU first (D76), then on the board.
    first attempt stopped before writing anything: the stick's image
    lacked the mouse service devmgr mounts (fixed, b130773c).
 
+   **Updating the installed system** (D202, 2026-11-29; QEMU; the board's run
+   below): the installed image runs the `esp` service (`fatfs --system`) over the
+   ESP the installer wrote, a right of the cpu server alone, and `vx update NODE
+   --from build/arm64/esp-board-desktop` replaces its loader, kernel, bootfs
+   and command line over the cpu link, read back, with no FreeBSD (update(8),
+   vx-update(1)). A new ESP is sized for two copies of the files and a margin
+   (the board's would be 364 MiB), so an update writes beside the old and
+   renames; the 249 MiB one on the board is written in place, which `update`
+   says. An app of the volume linked against libraries an update changed says
+   `rebuild needed: libraries changed` in status, apps, the log and Deskbar,
+   where it failed with `process_start: -42`. boot-install updates the disk it
+   installed and starts the second build. System updates as a design (A/B
+   slots, trial boot, rollback) still wait for their trigger.
+
 **Applications on the GPU**
 
 7. **Mailbox presents** in Radharc windows (D184; under way

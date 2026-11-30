@@ -187,6 +187,10 @@ func installCommand(_ args: [String]) -> Bool {
   for line in log { print("  \(line)") }
   let final = node.session("cat \(status)").flatMap { Install.status(of: app, in: $0) } ?? after
   print("install: \(app): \(final.line)")
+  if Install.needsRebuild(final) {
+    complain("install: \(app): rebuild needed: the node's libraries changed since \(program) was linked; build it against this node's build and install it again (vx-install(1), launcher(8))")
+    return false
+  }
   return final.state == "running" || final.state.hasPrefix("exited 0")
 }
 

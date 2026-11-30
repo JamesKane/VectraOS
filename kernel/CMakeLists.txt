@@ -864,7 +864,10 @@ set(_cpu_image_entries ${_bootfs_entries})
 list(FILTER _cpu_image_entries EXCLUDE REGEX "^(bin/launch-test|etc/manifests/(launch-test|a|b|fs)\\.manifest|lib/factotum/keys)=")
 # fs with a daily snapshot (D153).
 list(APPEND _cpu_image_entries etc/manifests/fs.manifest=${PROJECT_SOURCE_DIR}/services/fs/fs-cpu.manifest)
-set(_cpu_entries bin/cpu=${_cpu} etc/manifests/cpu.manifest=${PROJECT_SOURCE_DIR}/services/cpu/cpu.manifest
+# bin/update (update(8), D202): the installed system's files replaced on its ESP, from a cpu session.
+set(_update ${CMAKE_CURRENT_BINARY_DIR}/update.elf)
+croi_user_program(${_update} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/system/update/Main.swift ${PROJECT_SOURCE_DIR}/system/update/lib/UpdatePlan.swift)
+set(_cpu_entries bin/update=${_update} bin/cpu=${_cpu} etc/manifests/cpu.manifest=${PROJECT_SOURCE_DIR}/services/cpu/cpu.manifest
           bin/swarm=${_swarm} etc/manifests/swarm.manifest=${PROJECT_SOURCE_DIR}/services/swarm/swarm/swarm.manifest
           etc/launcher/push=${PROJECT_SOURCE_DIR}/system/launch/launcher/push
           bin/minimal-hot=${_minimal_hot}
@@ -996,6 +999,8 @@ file(GLOB _fat32_lib CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/fs/fat32/lib/*.swif
 set(_fatfs ${CMAKE_CURRENT_BINARY_DIR}/fatfs.elf)
 croi_user_program(${_fatfs} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/fatfs/Main.swift
                   ${PROJECT_SOURCE_DIR}/services/fatfs/server/Server.swift ${PROJECT_SOURCE_DIR}/services/fatfs/server/NodeFatDevice.swift ${_fat32_lib})
+# The esp service (esp.manifest, D202): the installed system's ESP, in the images that have a cpu server and an installed system's disk.
+set(_esp_entries bin/fatfs=${_fatfs} etc/manifests/esp.manifest=${PROJECT_SOURCE_DIR}/services/fatfs/esp.manifest)
 set(_fat_test ${CMAKE_CURRENT_BINARY_DIR}/fattest.elf)
 croi_user_program(${_fat_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/fatfs/tests/native/Main.swift)
 croi_bootfs(bootfs-fat-test "Building bootfs for boot-fat"
@@ -1026,10 +1031,28 @@ if(CROI_ARCH STREQUAL arm64)
   # The system boot-install installs: fs on the NVMe disk's taisce partition, and bin/install-check, which says it is up.
   set(_install_check ${CMAKE_CURRENT_BINARY_DIR}/installcheck.elf)
   croi_user_program(${_install_check} PIE SYS IPC SWIFT ${_install_dir}/tests/native/Main.swift)
-  croi_bootfs(bootfs-install-payload "Building bootfs for the system boot-install installs"
-    ${_sdhci_entries} bin/fs=${_fs} etc/manifests/fs.manifest=${PROJECT_SOURCE_DIR}/services/fs/fs-nvme.manifest
-    bin/install-check=${_install_check}
-    etc/manifests/install-check.manifest=${_install_dir}/tests/native/install-check.manifest)
+  # The installed system also has what an update needs (update(8), D202): a cpu server for the test's terminal, the
+  # network and keys it uses, and the esp service over the ESP it booted from. Two builds of it, which differ in a
+  # marker file and in their command lines: boot-install installs the first and updates it to the second.
+  set(_payload_entries ${_cpu_image_entries} ${_cpu_entries})
+  list(FILTER _payload_entries INCLUDE REGEX "^(bin/(launcher|devmgr|edu|virtio-.*|hda|rge|nvme|sdhci|xhci|ehci|scmi|k1-syscon|sky1-reset|k1-emac|k1-pinctrl|k1-gpio|k1-pcie|k1-pcie-phy|k1-usb2-phy|k1-i2c|p1|k1-tsensor|regulator-fixed|mali|linlon|dptx|kbdfs|mouse|console|proc|bootfs|net|cs|dns|factotum|plumber|cpu|update|rc|ls|cat|mkdir|rm|mv|cp|touch|man|lookman|sig|ps|kill|sleep|plumb)|lib/lib(Rc|SysABI|Sys|IPC|Node|Fs|swiftVectraOSLibc|swiftCore|Commands|Loader|Ring|swiftSynchronization|IPCWire|Trace|Guide|TraceFormat|Directives)\\.so|etc/drivers|etc/launcher/(apps|push)|lib/ndb/|lib/man/|etc/manifests/(devmgr|kbdfs|mouse|console|proc|bootfs|net|cs|dns|factotum|plumber|cpu)\\.manifest)")
+  set(_update_marker1 ${CMAKE_BINARY_DIR}/update-marker-1)
+  set(_update_marker2 ${CMAKE_BINARY_DIR}/update-marker-2)
+  file(WRITE ${_update_marker1} "build 1\n")
+  file(WRITE ${_update_marker2} "build 2\n")
+  foreach(_n 1 2)
+    set(_name bootfs-install-payload)
+    if(_n EQUAL 2)
+      set(_name bootfs-install-payload2)
+    endif()
+    croi_bootfs(${_name} "Building bootfs ${_n} of the system boot-install installs"
+      ${_payload_entries} ${_esp_entries}
+      bin/fs=${_fs} etc/manifests/fs.manifest=${PROJECT_SOURCE_DIR}/services/fs/fs-nvme.manifest
+      bin/install-check=${_install_check}
+      etc/manifests/install-check.manifest=${_install_dir}/tests/native/install-check.manifest
+      lib/cpu/terminal=${_cpu_test_key} lib/factotum/keys=${_cpu_test_node}
+      lib/update/marker=${_update_marker${_n}})
+  endforeach()
   # The stick: the drivers, bootfs's tree and the installer, with the system to install in lib/install.
   croi_bootfs(bootfs-install-test "Building bootfs for boot-install's stick"
     ${_sdhci_entries} bin/bootfs=${_bootfs_service} etc/manifests/bootfs.manifest=${_manifests}/bootfs.manifest
@@ -1037,7 +1060,7 @@ if(CROI_ARCH STREQUAL arm64)
     lib/install/files=${_install_files} lib/install/loader.efi=$<TARGET_PROPERTY:loader-efi,CROI_EFI_FILE>
     lib/install/kernel.elf=$<TARGET_FILE:kernel> lib/install/bootfs.img=${CMAKE_BINARY_DIR}/bootfs-install-payload.img
     lib/install/cmdline=${CMAKE_BINARY_DIR}/cmdline-install-payload)
-  add_dependencies(bootfs-install-test bootfs-install-payload loader-efi kernel)
+  add_dependencies(bootfs-install-test bootfs-install-payload bootfs-install-payload2 loader-efi kernel)
 endif()
 # bootfs-audio-test.img: devmgr, its drivers and the services its manifest
 # mounts, run until bin/audio-test ends: boot-audio, a sound device in
@@ -1287,6 +1310,7 @@ croi_bootfs(bootfs-desktop "Building bootfs for vx boot --desktop"
 croi_bootfs(bootfs-board-desktop "Building bootfs for the board's desktop"
   ${_board_entries} ${_cpu_entries} ${_peer_bench} bin/launch-test=${_launch_test}
   lib/cpu/terminal=${CMAKE_BINARY_DIR}/cpu/terminal lib/factotum/keys=${PROJECT_SOURCE_DIR}/services/factotum/keys
+  ${_esp_entries}
   ${_radharc_entries} ${_rio_entries} ${_tracker_entries} ${_deskbar_entries} ${_settings_entries}
   ${_workspaces_entries} ${_notices_entries} ${_guide_entries}
   bin/minimal=${_minimal} etc/manifests/minimal.manifest=${PROJECT_SOURCE_DIR}/shell/rio/tests/native/minimal.manifest

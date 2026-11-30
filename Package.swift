@@ -297,6 +297,9 @@ let ipc: [Target] = [
   .target(name: "InstallPlan", dependencies: ["Sd", "Node"], path: "system/install/lib", swiftSettings: tier0),
   .testTarget(name: "InstallPlanTests", dependencies: ["InstallPlan", "Sd", "Node"], path: "system/install/tests",
               exclude: ["native"]),
+  // The update's plan (update(8), D202): which of the ESP's files are written beside the old and which in place.
+  .target(name: "UpdatePlan", path: "system/update/lib", swiftSettings: tier0),
+  .testTarget(name: "UpdatePlanTests", dependencies: ["UpdatePlan"], path: "system/update/tests"),
   // An SD host controller's registers, commands, CSD and ADMA2 table
   // (bin/sdhci's lib; its controller code is the driver's alone).
   .target(name: "SdHostController", path: "drivers/block/sdhci/lib", exclude: ["Host.swift"], swiftSettings: tier0),

@@ -154,4 +154,29 @@ grep -q 'hot: image 2 loads 2 ' "$out" || fail "version 2 isn't running" "$out"
 drawn=$(status | sed -n 's/.* drawn \([0-9]*\).*/\1/p')
 (( drawn > 20 )) || fail "the frames drawn didn't carry on (${drawn:-none} drawn)" "$work/hot.status"
 echo "boot-devloop: image 2 runs in the app, its state kept ($drawn frames drawn)"
+
+# 6. A tier 1 app linked against other builds of bootfs's libraries than the node's, as after a system update
+# (D202): linkstale.elf is one, linktest.elf the same program linked against the node's. The first is refused
+# with the reason in the launcher's status, its apps line and the log, and vx install says what to do; installed
+# again from a build that matches, it starts.
+mkdir -p "$work/in/stale/old" "$work/in/stale/new"
+cp "$build/kernel/linkstale.elf" "$work/in/stale/old/stale-app"
+cp "$build/kernel/linktest.elf" "$work/in/stale/new/stale-app"
+out=$work/stale1.out
+inst "$out" --run "$at" "$work/in/stale/old/stale-app" && fail "an app linked against other libraries was said to run" "$out"
+grep -q 'install: stale-app: stale-app rebuild needed: libraries changed restarts 0 volume' "$out" || fail "the app's status line isn't the rebuild one" "$out"
+grep -q 'rebuild needed: the node.s libraries changed since stale-app was linked' "$out" || fail "vx install doesn't say to rebuild" "$out"
+grep -q 'stale-app: rebuild needed: its libraries changed since it was linked' "$out" || fail "the launcher's log line isn't shown" "$out"
+session 'cat /svc/launcher/status' "$work/stale.status"
+grep -q '^stale-app rebuild needed: libraries changed restarts 0 volume$' "$work/stale.status" || fail "status doesn't say the app needs a rebuild" "$work/stale.status"
+session 'cat /svc/launcher/apps' "$work/stale.apps"
+grep -qP '^stale-app\tstale-app\trebuild\tapp$' "$work/stale.apps" || grep -q 'stale-app.*rebuild' "$work/stale.apps" || fail "apps doesn't mark the app" "$work/stale.apps"
+echo "boot-devloop: an app linked against other libraries is refused, and says rebuild needed in status, apps and the log"
+out=$work/stale2.out
+inst "$out" --run "$at" "$work/in/stale/new/stale-app" || fail "the rebuilt app didn't start" "$out"
+grep -q 'install: stale-app: installed' "$out" || fail "the rebuilt app wasn't installed again" "$out"
+grep -q 'stale-app exited 0 restarts 0 volume' "$out" || fail "the rebuilt app didn't run to its end" "$out"
+session 'cat /svc/launcher/status' "$work/stale.status"
+grep -q 'rebuild needed' "$work/stale.status" && fail "the mark stayed after the rebuild" "$work/stale.status"
+echo "boot-devloop: installed again from a build that matches, it runs"
 echo "boot-devloop: all passed"

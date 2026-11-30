@@ -79,7 +79,7 @@ It exits 1 for a bad word on its command line, a manifest that isn't the app's (
 
 # BUGS
 
-An app is made runnable with the program as it was installed: a tier 1 program is checked, when it starts, against the shared libraries in the node's bootfs (linkmap(6)), so one built against another build of `lib/` than the node's is refused until it is rebuilt.
+An app is made runnable with the program as it was installed: a tier 1 program is checked, when it starts, against the shared libraries in the node's bootfs (linkmap(6)), so one built against another build of `lib/` than the node's, as after `vx update` (vx-update(1)), is refused until it is rebuilt and installed again: the launcher's status says `rebuild needed: libraries changed`, and `--run` ends with that and exit 1.
 The log shown is the node's, not the app's alone.
 An app that prints more than the log's last 64 KiB between its start and the read loses its first lines.
 `--run` reads the log twice and polls the status through sessions of their own, each of which calls the node again: on a slow link it takes seconds.

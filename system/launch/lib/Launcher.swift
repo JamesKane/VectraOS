@@ -134,6 +134,9 @@ public final class Launcher: @unchecked Sendable {
   /// A restart storm ends here: this many in `restartWindow`, and the
   /// service is left down.
   public static let maxRestarts = 5
+  /// The state of an app of the volume that the loader refused for the libraries it was linked
+  /// against (D202): the status line says it, and `apps` marks it `rebuild`.
+  public static let rebuildState = "rebuild needed: libraries changed"
   public static let restartWindow: Int64 = 30_000_000_000
   /// How long an exporting service has to answer on its export.
   public static let readyTimeout: Int64 = 5_000_000_000
@@ -319,12 +322,13 @@ public final class Launcher: @unchecked Sendable {
   }
 
   /// One line an app (D114): its service, its name, whether it runs, and
-  /// its kind (`SERVICE<TAB>NAME<TAB>running|stopped<TAB>app|preferences|test`).
+  /// its kind (`SERVICE<TAB>NAME<TAB>running|stopped|rebuild<TAB>app|preferences|test`).
   public var apps: String {
     locked {
       services.compactMap { s -> String? in
         guard let name = s.manifest.app, !s.removed else { return nil }
-        return "\(s.manifest.service)\t\(name)\t\(s.process == nil ? "stopped" : "running")\t"
+        let state = s.process != nil ? "running" : NodeIPC.same(s.state, Self.rebuildState) ? "rebuild" : "stopped"
+        return "\(s.manifest.service)\t\(name)\t\(state)\t"
           + (s.manifest.preferences ? "preferences" : s.manifest.test ? "test" : "app") + "\n"
       }
       .joined()
@@ -578,7 +582,18 @@ public final class Launcher: @unchecked Sendable {
     }
     locked { s.pushed = fromPush }
     let process = try sys("process_create") { () throws(Status) in try Process.create(job: s.job, name: m.service) }
-    _ = try sys("process_start") { () throws(Status) in try Process.start(process, entry: entry, startup) }
+    do throws(Status) {
+      try Process.start(process, entry: entry, startup)
+    } catch {
+      // A program of the volume linked against other builds of bootfs's libraries than the
+      // ones it holds now (linkmap(6)) is refused with ioDataIntegrity: it needs a rebuild (D202).
+      if s.volume, error == .ioDataIntegrity {
+        locked { s.state = Self.rebuildState }
+        log?("\(m.service): rebuild needed: its libraries changed since it was linked; build it again and `vx install` it")
+        throw LaunchError("\(m.file):\(m.serviceLine): can't start '\(m.service)': \(Self.rebuildState)")
+      }
+      throw failed("process_start: \(error.rawValue)")
+    }
     // The instance is recorded before its end can be seen: one that ends
     // at once is the supervisor's to mark, not ours to call running.
     let raw = process.raw

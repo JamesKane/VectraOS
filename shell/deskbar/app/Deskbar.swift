@@ -22,7 +22,10 @@ public struct AppEntry: Equatable, Sendable {
   public var preferences: Bool
   /// A test or a benchmark (manifest(6)'s `test`): not in the menu.
   public var test: Bool
-  public init(service: String, name: String, running: Bool, preferences: Bool = false, test: Bool = false) {
+  /// The launcher refused its start for the libraries it was linked against (D202): shown, not startable.
+  public var rebuild: Bool
+  public init(service: String, name: String, running: Bool, preferences: Bool = false, test: Bool = false, rebuild: Bool = false) {
+    self.rebuild = rebuild
     self.service = service
     self.name = name
     self.running = running
@@ -38,7 +41,7 @@ public struct AppEntry: Equatable, Sendable {
       let f = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
       guard f.count >= 3 && f.count <= 5 else { return nil }
       return AppEntry(service: f[0], name: f[1], running: f[2] == "running", preferences: f.count >= 4 && f[3] == "preferences",
-                      test: f.count >= 4 && f[3] == "test")
+                      test: f.count >= 4 && f[3] == "test", rebuild: f[2] == "rebuild")
     }
   }
 }
@@ -187,11 +190,12 @@ public enum RecentKind: String, Sendable {
       out.append(.submenu(label, ruleBefore: n == 0, holds: ["deskbar.recent"]) { [self] in recentMenu(kind) })
     }
     for (n, a) in ordinaryApps.enumerated() {
-      out.append(MenuItem("deskbar.start", label: a.name, arguments: [.string(a.service)], ruleBefore: n == 0))
+      out.append(MenuItem("deskbar.start", label: a.rebuild ? a.name + " (rebuild needed)" : a.name, arguments: [.string(a.service)],
+                          dimmed: a.rebuild, ruleBefore: n == 0))
     }
     if !preferenceApps.isEmpty {
       out.append(.submenu("Preferences", ruleBefore: true, holds: ["deskbar.start"]) { [self] in
-        preferenceApps.map { MenuItem("deskbar.start", label: $0.name, arguments: [.string($0.service)]) }
+        preferenceApps.map { MenuItem("deskbar.start", label: $0.rebuild ? $0.name + " (rebuild needed)" : $0.name, arguments: [.string($0.service)], dimmed: $0.rebuild) }
       })
     }
     out.append(MenuItem("deskbar.restart", ruleBefore: true))

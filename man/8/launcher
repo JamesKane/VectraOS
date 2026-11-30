@@ -35,14 +35,16 @@ In the same images, a manifest's `reload` gives its service a VMEX range of its 
 
 In an image whose bootfs has `etc/launcher/apps`, apps can be installed on fs(4)'s volume: `apps/<name>/manifest`, a manifest (manifest(6)) whose `service` is `<name>` and which has `app`, and the program it names, `apps/<name>/bin/<program>`.
 Once fs answers the launcher makes `apps` there if the volume has none, and installs each app it finds, so that a reboot keeps them; `install <name>` installs one, or installs it again from what the volume holds now.
-Installing reads the manifest and checks it as bootfs's are, against the services the image has, and for what an app on the volume may ask: not hardware, boot data, the launcher's tree, other programs' jobs, memory that runs, or a note group (manifest(6)).
+Installing reads the manifest and checks it as bootfs's are, against the services the image has, and for what an app on the volume may ask: not hardware, boot data, the launcher's tree, other programs' jobs, memory that runs, a note group or the installed system's ESP (manifest(6), fatfs(4)).
 It refuses a name that isn't an app's directory name, a service bootfs's manifests have, and a program that isn't a file marked `Program:Executable`.
 The volume has no owners or modes; a file runs only if its boolean attribute `Program:Executable` is true (`attr <file> Program:Executable true` in rc(1)), so bytes that were copied, received or restored aren't a program until that is said.
 An app can be put there from the dev machine, and started with arguments, by `vx install` (vx-install(1)).
 An installed app is an app in every way: listed in `apps`, started by `start`, and marked `volume` in `status`.
 Each start reads the program from the volume afresh, copies it into memory of the launcher's own and makes that runnable with the right push and run uses, so no other service holds it and a later write to the file doesn't change what runs.
 That memory is named `app:<name>`.
-A program that needs shared libraries (linkmap(6)) finds them in bootfs's `lib/`, as a bootfs program does.
+A program that needs shared libraries (linkmap(6)) finds them in bootfs's `lib/`, as a bootfs program does, and is refused if the libraries are other builds than the ones it was linked against, as after an update of the system (update(8)).
+The launcher then says what is the matter and what to do: the app's state in `status` is `rebuild needed: libraries changed`, its `apps` line says `rebuild` where it says `stopped`, and its log has `launcher: <name>: rebuild needed: its libraries changed since it was linked`; Deskbar lists it as `<name> (rebuild needed)`, not to be started.
+Building the app against the new system and `vx install` (vx-install(1)) of it, or `install <name>` once its files are replaced, starts it again; a start asked meanwhile tries once more.
 A manifest on the volume may say `hot` (manifest(6)): the launcher then serves the app a tree at `/svc/hot`, a file for each file of `apps/<name>/hot` marked `Program:Executable`, whose memory is a copy the launcher made runnable as it does the program.
 It reads the directory again when the app looks (before each walk into the tree and each listing of it) and makes a new copy of a file whose size or time changed, so a build written there is the next one the app's hot reload (hotreload(2)) loads, though the app holds no VMEX range; vx-reload(1) puts one there.
 A name ending in `.new` isn't offered.
@@ -67,7 +69,7 @@ Deskbar's menu holds it for Restart and Shut down, and so does cpu(8)'s server, 
   A line for each service, `<name> processes <n> private <p> shared <s> scaled <x>`, the bytes its processes and those it started hold, then the launcher's own as `launcher`.
   A service's resident memory is its private and scaled bytes.
 : `/svc/launcher/apps`
-  A line for each app, its fields separated by tabs: its service, its name, `running` or `stopped`, and `app`, `preferences` (a preference app) or `test` (a test or a benchmark, manifest(6)).
+  A line for each app, its fields separated by tabs: its service, its name, `running`, `stopped` or `rebuild` (an app of the volume whose libraries changed since it was linked), and `app`, `preferences` (a preference app) or `test` (a test or a benchmark, manifest(6)).
   Deskbar's menu lists them but for those marked `test`, and Tracker's add-ons come from them.
 : `/svc/launcher/ctl`
   Takes a command a line: `kill <service>` ends the service's process as a crash would, and its restart policy then applies; `restart <service>` starts it again whatever its policy, ending it first if it runs, and isn't counted against it; `start <service> [<argument> ...]` starts an app that isn't running, giving it the words after its name as arguments, after its manifest's `arg` lines (the words are split at spaces and tabs, with no quoting), and does nothing to one that is; `install <app>` and `remove <app>` as above.
@@ -86,7 +88,7 @@ Deskbar's menu holds it for Restart and Shut down, and so does cpu(8)'s server, 
 
 # SEE ALSO
 
-manifest(6), restart(8), cpu(8), vx-install(1), intro(4), intro(8)
+manifest(6), restart(8), cpu(8), vx-install(1), update(8), intro(4), intro(8)
 
 # BUGS
 
@@ -101,3 +103,4 @@ To keep a pushed program, install it as an app.
 `Program:Executable` isn't tied to the file's bytes: a file written after it was marked runs, and a manifest that `mount`s `fs/volume` or `use`s a service gives the app that service's tree.
 An installed app is only started by the launcher: rc's `/bin` doesn't hold it, nor any service, driver or test of bootfs's (bootfs(6) tells which programs a window's `/bin` has).
 Installed apps are never updated by themselves, and `install` of one that runs is refused.
+The launcher learns that an app needs a rebuild when its start is refused, not before: the first start after an update says so, and the app is marked until it is installed again.

@@ -203,7 +203,10 @@ tools/vx/ImageCommands.swift	all	Fat32Tests	boot-fat,boot-install,fat-disk-make,
 system/install/	all	InstallPlanTests	boot-install	man,loc
 tools/install-stick.sh	all	-	boot-install	-
 system/install/tests/	all	InstallPlanTests	boot-install	man
-services/cpu/	all	CpuTests	boot-cpu,boot-launch,boot-persist,boot-reload,boot-power,boot-devloop	man
+system/update/	all	UpdatePlanTests	boot-install	man,loc
+system/update/tests/	all	UpdatePlanTests	-	man
+tools/vx/UpdateCommand.swift	all	-	boot-install	man
+services/cpu/	all	CpuTests	boot-cpu,boot-launch,boot-persist,boot-reload,boot-power,boot-devloop,boot-install	man
 services/cpu/tests/	all	CpuTests	boot-cpu,boot-persist,boot-unlock,boot-swarm-unlock,boot-power	-
 services/9gate/oracles/	-	GateTests	-	-
 services/9gate/tests/	-	GateTests	-	-
