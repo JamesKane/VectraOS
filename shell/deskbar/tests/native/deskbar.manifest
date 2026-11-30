@@ -11,4 +11,5 @@ mount /data fs/volume
 mount /proc proc
 mount /mnt/plumb plumber
 mount /lib/fonts bootfs/lib/fonts
+mount /lib/icons bootfs/lib/icons optional
 restart on-failure

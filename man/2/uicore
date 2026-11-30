@@ -2,7 +2,7 @@ page uicore 2
 summary the UI kit's core: immediate-mode widgets, the display list and the CPU renderer, in a theme
 names uicore UICore UI Painter Chrome KitFrame DisplayList UIQuad CPURenderer Fonts Face FrameInput Rect Size TextDocument
 src ui/core/lib/UI.swift ui/core/lib/Chrome.swift ui/core/lib/KitFrame.swift ui/core/lib/DisplayList.swift ui/core/lib/Render.swift
-src ui/core/lib/Widgets.swift ui/core/lib/TextArea.swift ui/core/lib/Layout.swift ui/access/lib/AccessTree.swift
+src ui/core/lib/IconFile.swift ui/core/lib/Widgets.swift ui/core/lib/TextArea.swift ui/core/lib/Layout.swift ui/access/lib/AccessTree.swift
 keys ui kit widgets immediate mode display list quad renderer button label table menu scrollbar text field accessibility
 lang swift
 
@@ -105,11 +105,12 @@ A Painter sets text in `Fonts`, faces by role (`display`, `body`, `mono`, `ui`) 
 Kit's programs choose this way from `/lib/fonts` (kit(2)), and UICore's tests check that the faces chosen from data/fonts draw each shipped theme's kit frame as recorded.
 
 Icons are vectors from the storyboard's sheet (iconsgen(1)), drawn at their size in an edge and an emblem colour over the desk.
+An app's own icon is read from an icon file (icon(6): `IconShape(file:)`, which refuses a file that isn't one with the line), kept in an `IconRef` with the number that names it in the atlas, and drawn the same as the sheet's; a menu entry (`MenuItem`) may have one before its label.
 Each frame also builds an accessibility tree (AccessTree): every widget's role, label, value and states, and its packed form for a reader.
 
 # SEE ALSO
 
-theme(6), themes(2), text(2), light(2), pixelkernels(2), kit(2), uigpu(2), iconsgen(1)
+theme(6), themes(2), text(2), light(2), pixelkernels(2), kit(2), uigpu(2), iconsgen(1), icon(6)
 
 # BUGS
 

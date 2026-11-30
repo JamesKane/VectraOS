@@ -300,7 +300,7 @@ func paint(_ v: String) throws -> Paint {
 }
 
 /// An element's style properties.
-func style(_ e: XMLElement) -> [String: String] {
+func style(_ e: XMLReader.XMLElement) -> [String: String] {
   var out: [String: String] = [:]
   for decl in (e.attribute("style") ?? "").split(separator: ";") {
     let kv = decl.split(separator: ":", maxSplits: 1)
@@ -335,7 +335,7 @@ public func readIcons(storyboard html: String) throws -> [Icon] {
       throw IconGenError("unsupported symbol \(symbol.attribute("id") ?? "?")")
     }
     var elements: [Element] = []
-    func visit(_ e: XMLElement, _ outer: Affine) throws {
+    func visit(_ e: XMLReader.XMLElement, _ outer: Affine) throws {
       let t = try transform(e.attribute("transform")).then(outer)
       var b = PathBuilder()
       switch e.name {
@@ -383,12 +383,33 @@ public func readIcons(storyboard html: String) throws -> [Icon] {
   return icons
 }
 
+/// A coordinate to four places, with no trailing zeros.
+func num(_ v: Double) -> String {
+  let r = (v * 10000).rounded() / 10000
+  return r == r.rounded() ? String(Int(r)) : String(r)
+}
+
+/// An icon as an icon file (UICore's IconFile.swift has the format): what an app brings, and what bootfs's
+/// `lib/icons/` holds.
+public func iconFile(_ icon: Icon) -> String {
+  func p(_ x: Paint) -> String { "\(x.role.rawValue) \(x.percent)" }
+  var out = "icon 1\n"
+  for e in icon.elements {
+    var ops: [String] = []
+    var i = 0
+    while i < e.path.count {
+      let op = Int(e.path[i])
+      let n = op == 0 || op == 1 ? 2 : op == 2 ? 6 : 0
+      ops.append(e.path[i...(i + n)].map(num).joined(separator: " "))
+      i += 1 + n
+    }
+    out += "e \(p(e.fill)) \(p(e.fillTo)) \(p(e.stroke)) \(ops.joined(separator: " "))\n"
+  }
+  return out
+}
+
 /// The icons as UICore's generated table.
 public func swiftTable(_ icons: [Icon]) -> String {
-  func num(_ v: Double) -> String {
-    let r = (v * 10000).rounded() / 10000
-    return r == r.rounded() ? String(Int(r)) : String(r)
-  }
   func p(_ x: Paint) -> String { "IconPaint(.\(x.role.rawValue), \(x.percent))" }
   var out = """
     // SPDX-License-Identifier: BSD-3-Clause

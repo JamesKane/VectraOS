@@ -31,3 +31,4 @@ mount /mnt/plumb plumber
 mount /dev/kprint console/kprint
 mount /data fs/volume create
 restart on-failure
+icon terminal.icon

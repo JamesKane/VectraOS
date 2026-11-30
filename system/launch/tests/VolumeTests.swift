@@ -58,6 +58,10 @@ let volumeApp = "service va\nprogram tree\nexport\napp Volume App\n"
   }
   #expect(try problem(volumeApp) == "ok")
   #expect(try problem(volumeApp + "use env\nmount /data fs/volume create\nrestart on-failure\nenv A=b\narg x\n") == "ok")
+  // Its icon is a file in its own directory, never another's.
+  #expect(try problem(volumeApp + "icon mine.icon\n") == "ok")
+  #expect(throws: LaunchError.self) { _ = try Manifest(file: "apps/va/manifest", text: volumeApp + "icon ../vb/x.icon\n") }
+  #expect(throws: LaunchError.self) { _ = try Manifest(file: "apps/va/manifest", text: volumeApp + "icon ..\n") }
   #expect(try problem(volumeApp + "resource mmio\n") == "apps/va/manifest:5: 'resource' isn't allowed in an app on the volume")
   #expect(try problem(volumeApp + "programs\n") == "apps/va/manifest:5: 'programs' isn't allowed in an app on the volume")
   #expect(try problem(volumeApp + "reload\n") == "apps/va/manifest:5: 'reload' isn't allowed in an app on the volume")
@@ -148,6 +152,15 @@ let volumeApp = "service va\nprogram tree\nexport\napp Volume App\n"
   #expect(ctl("start va"))
   #expect(waitFor(l, "va running restarts 2 volume"))
   #expect(try read(l, "va", "status").contains("va --second\n"))
+  try l.end("va")
+  #expect(waitForPrefix(l, "va exited"))
+  // An icon: its path in the volume, listed once it runs again.
+  volume.lock.withLock { volume.manifests[0].1 = volumeApp + "icon mine.icon\n" }
+  #expect(ctl("install va"))
+  #expect(l.apps == "va\tVolume App\tstopped\tapp\t\t/data/apps/va/mine.icon\n")
+  #expect(ctl("start va"))
+  #expect(waitFor(l, "va running restarts 3 volume"))
+  #expect(l.apps == "va\tVolume App\trunning\tapp\t\t/data/apps/va/mine.icon\n")
   try l.end("va")
   #expect(waitForPrefix(l, "va exited"))
   #expect(!ctl("start nothing"))

@@ -38,6 +38,18 @@ import Testing
     #expect(Install.manifestProblem(Install.defaultManifest(name: "n", program: "p"), name: "n", program: "p") == nil)
   }
 
+  @Test func anIconTheManifestNames() {
+    let m = "service n\nprogram p\napp N\nicon n.icon # its own\n"
+    #expect(Install.iconFile(m) == "n.icon" && Install.iconFile("service n\n# icon x\n") == nil)
+    #expect(Install.manifestProblem(m, name: "n", program: "p") == nil)
+    for bad in ["../x.icon", ".hidden", "p", "manifest", "bin"] {
+      #expect(Install.manifestProblem("service n\nprogram p\napp N\nicon \(bad)\n", name: "n", program: "p")
+                == "its `icon` file `\(bad)` isn't a plain file name for the app's directory", "\(bad)")
+    }
+    // The launcher's list goes on with the icon's path for an app that has one.
+    #expect(Install.parseApps("n\tN\tstopped\tapp\t\t/data/apps/n/n.icon\n").count == 1)
+  }
+
   @Test func appsAndStatus() {
     let apps = Install.parseApps("va\tVolume Test App\trunning\tapp\nb\tB\tstopped\tpreferences\nbad line\n")
     #expect(apps.count == 2)
@@ -61,6 +73,11 @@ import Testing
               == "mkdir -p /data/apps/n/bin && cp /mnt/term/root/p /data/apps/n/bin/p"
               + " && cp /mnt/term/root/manifest /data/apps/n/manifest && attr /data/apps/n/bin/p Program:Executable true")
     #expect(!Install.putCommand(name: "n", program: "p", manifest: false).contains("manifest"))
+    // An icon the manifest names goes in the app's directory.
+    #expect(Install.putCommand(name: "n", program: "p", manifest: true, icon: "n.icon")
+              == "mkdir -p /data/apps/n/bin && cp /mnt/term/root/p /data/apps/n/bin/p"
+              + " && cp /mnt/term/root/manifest /data/apps/n/manifest && cp /mnt/term/root/n.icon /data/apps/n/n.icon"
+              + " && attr /data/apps/n/bin/p Program:Executable true")
     #expect(Install.ctl("start n a b") == "echo start n a b >/svc/launcher/ctl")
   }
 

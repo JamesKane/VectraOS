@@ -25,17 +25,22 @@ Open:
 
 - **WF8, a window's shadow:** it needs alpha composition in Radharc's
   scene (D110).
-- **DB7:** an app's own icon in Deskbar waits for a manifest `icon`
-  directive.
 - **Cascaded menus:** a cascaded menu's popup is the bounding box of
   all its levels, so the chrome shows between a submenu and its parent;
   one popup per level is needed.
 - **Deskbar's corner:** the panel reaches its corner by moving itself,
   because `Scene.place` holds every window a tab's height below the top;
   panels should skip that clamp.
-- **Not yet checked:**
-  - scales other than 1;
-  - a screenshot of the board at its own resolution.
+- **SC1 to SC4, scales and the board's mode** (section 10): Radharc has
+  no per-output scale, so D24's 100% to 300% can't be shown; at the
+  board's 1920x1080 the UI is two thirds of the storyboard's size, and
+  windows cluster at the top left.
+
+DB7 is fixed: a manifest's `icon` names an icon file (icon(6)) in bootfs
+or in a volume app's own directory, the launcher lists it with the app,
+and Deskbar draws it in the running list and the menu; Tracker, rio,
+Inspector, Guide and the preference apps have theirs, and an app with none
+keeps the cube. The count was already gone.
 
 ## How to read it
 
@@ -752,6 +757,115 @@ The rc window's missing frame is WF1.
 
 ---
 
+## 10. Scales, and the board's resolution
+
+Added 2026-11-29 (the first audit could not look at either).
+
+**What supports a scale today.**
+
+- *UICore.* `Painter.scale` maps logical pixels to device pixels. Shapes,
+  glyphs, icons, hairlines (`hairline`: one logical pixel snapped to whole
+  device pixels, as D24 says), clips and the pointer all go through it, and
+  `Theme.cqw` (a hundredth of a 1280-pixel logical screen: 12.8 logical
+  pixels) is in logical pixels. The hosted tests render Deskbar,
+  Preferences, Inspector, text areas, icons and the board's frame at scale
+  2 (`DeskbarTests.boardOnesDeskbar`, `DrawingTests`, `MaterialTests` for
+  1.5 and 3).
+- *Kit.* `Session` reads a window's configure as logical size and pixel
+  size and sets the painter's scale to their ratio
+  (`ui/kit/platform/Run.swift`, `.configure`), and divides the pointer by
+  it.
+- *The themes.* Every length is logical (`cqw`, `padding=...`), nothing is
+  in device pixels.
+- *The trusted prompt.* `PromptLayout.scale(screenWidth:)`: 1 to 3, one for
+  each 1920 pixels of the screen's width (one at 1080p, two from 2880).
+  It scales with the screen, not an output's scale.
+
+**What doesn't.**
+
+- *The protocol.* `RadharcIPC.Configure` is `seq, width, height, focused`:
+  no scale, no pixel size. The SDK's `configure(_:)` (`sdk/native/Window.swift`)
+  makes `pixelWidth = width` and `scale = 120` (1x) whatever Radharc says,
+  so a Kit window never sees a ratio other than 1. A window's size at
+  `open`, its place and its entry in `windows` are in the screen's pixels.
+- *The scene.* Everything in `Scene.swift` is device pixels: `tabHeight` 24,
+  `border` 5, `snap` 12, `gripLength` 22, `box` 10, `titleInset`, the
+  cascade (`60 + 32 n`), the 16 by 16 cursor, the clock's face
+  (`ClockFace`), the scene's own frame and the lock screen. Each window's
+  chrome is built for one size (`WindowChrome(theme, contentWidth:...)`).
+- *Placement.* Deskbar's corner, its menus' room, the workspaces' tiling
+  gaps and the apps' first sizes (`session.open(app, width: 420, ...)`) are
+  pixel constants.
+- *Outputs.* An output has a mode and no scale; `radharc`'s ctl and its
+  command line have no word for one; `man/4/radharc` says "every output is
+  at scale 1".
+
+**Size of the work.** Not small: *L*, about a week for one engineer who knows
+Radharc, and the scene's tests (which assert pixels) move with it, so it was
+not built here. The pieces, in order: (1) an output's scale (a setting in
+Radharc's ctl and the layout file, per output, 100% to 300% in whole
+percents, with a default from the mode and the EDID's size), (2) `Configure`
+carries the window's size in logical points, its buffer's in pixels and the
+scale; the SDK passes them through, and `open` and `place` take logical
+sizes, (3) the scene's constants and the window chrome become logical and
+are multiplied where they are drawn and hit-tested, (4) the cursor, the
+clock's face, the lock screen and the prompt take the output's scale, (5) a
+window that crosses outputs of two scales is configured again at each one.
+Kit and UICore need nothing but the SDK's pass-through. The two parts that
+can be done alone, first, are (2) with a scale of 1 (no change on screen)
+and the app-side defaults in SC3.
+
+### SC1. Radharc has no per-output scale
+
+- **Severity:** wrong. **Fix:** L.
+- **Rule:** D24: "one UI scale per output, 100% to 300%".
+- **Seen:** not showable; the code is above.
+- **Fix:** the five pieces above.
+
+### SC2. At the board's 1920x1080 the UI is two thirds of the storyboard's
+
+- **Severity:** wrong. **Fix:** S once SC1 is there (a default of 150% for
+  a 1080p-class mode); not before.
+- **Seen:** `1920x1080/deskbar-menu.png`, `guide-inspector.png`. Deskbar
+  is 190 px, a tenth of the screen's width (a seventh at 1280); body text
+  is 12 to 13 px; the close and zoom boxes are 10 px and the tab 24 px. The
+  storyboard's CSS is drawn at 1920 wide with the UI's logical pixel
+  1280-based, so at 1920x1080 and 100% the sizes are 2/3 of the
+  storyboard's.
+- **Rule:** the references are drawn to be read at the storyboard's size;
+  HIG sizes follow the font (`index.xml:397-418`).
+
+### SC3. Windows start at fixed sizes and places, in the top left of a large screen
+
+- **Severity:** polish. **Fix:** M.
+- **Seen:** `1920x1080/find-appearance.png`: Guide, Inspector, Find and
+  Appearance open at the same few hundred pixels from the top left (cascade
+  steps of 32 px), the terminal at 650x430 and the log at 800x490: the right
+  half and the bottom half of the screen are empty. The preference windows
+  are 420 px wide.
+- **Code:** `Scene.swift` (`60 + 32 * n`, the first place of a window),
+  each app's `session.open(... width:height:)`.
+- **Fix:** sizes in the font's units (cells for rc, columns for Guide), the
+  first place a fraction of the output's free area.
+
+### SC4. The prompt steps its scale by width
+
+- **Severity:** polish. **Fix:** S.
+- **Seen:** `1920x1080/prompt.png`: 448 px wide, a quarter of the screen
+  (fine). `PromptLayout.scale` is `(width + 960) / 1920`, so a 2559-pixel
+  screen has 1x and a 2560 one 2x: the dialog doubles for a third more
+  pixels. It follows the screen, not an output's scale (DL1's rule).
+- **Fix:** take the output's scale when SC1 has one.
+
+Seen again at this size, and already open: the cascaded menu's chrome
+between a submenu and its parent (`preferences-submenu.png`).
+
+At 1920x1080 nothing else was found: the panel's rows, the menu with each
+app's icon, the gauges, the workspace buttons, the group boxes of
+Appearance and the Guide's page fit and read as they do at 1280x800. The
+pictures are in `docs/design/hig-audit/1920x1080/`, taken with
+`capture/run.sh` and `capture/tour-1080.sh`.
+
 ## Counts
 
 Defects (the functional section is apart):
@@ -766,7 +880,8 @@ Defects (the functional section is apart):
 | rc and rio (RC) | 1 | 1 | 1 | 3 |
 | Dialogs and the trusted prompt (DL) | 0 | 2 | 1 | 3 |
 | Text and language (TL) | 0 | 3 | 1 | 4 |
-| **Total** | **10** | **21** | **8** | **39** |
+| Scales and the board's mode (SC, section 10) | 0 | 2 | 2 | 4 |
+| **Total** | **10** | **23** | **10** | **43** |
 
 Functional bugs: FB1 to FB3 (FB4 unconfirmed, FB5 is WF5).
 
@@ -800,12 +915,14 @@ code the missing parts are: `menu.row`, `menu.row.hot`, `menubar.title`,
 
 - **200% and other scales.** Radharc draws every output at scale 1
   (`man/4/radharc`, the display driver's outputs), so no run could show
-  a scale above 100%. The code reading says the prompt (DL1) and the
-  scene's fallback frame do not scale; Kit's windows were not seen above 1.
-- **The board.** Not used (the owner is on it). The 1280x800 QEMU capture
-  matches the photos closely (the same panel, menu, gauges, cut line, `time`
-  message), so the board's own differences (1680x1050, the Mali
-  composer) were not examined.
+  a scale above 100%. Section 10 says what supports a scale and what
+  doesn't. Kit's apps were drawn at scale 2 by the hosted tests (Deskbar,
+  Preferences and Inspector are rendered at 2 there) and look right; no
+  QEMU run has one.
+- **The board's own screen.** The 1280x800 QEMU capture matches the photos
+  closely (the same panel, menu, gauges, cut line, `time` message). The
+  board's mode was run in QEMU at 1920x1080 (section 10); its own
+  1680x1050 and its Mali composer were not.
 - **The photos' app list** came from the board's image (the `app`
   manifests in `kernel/CMakeLists.txt`'s board desktop); the QEMU image
   shows only Inspector, Guide and the preference apps.

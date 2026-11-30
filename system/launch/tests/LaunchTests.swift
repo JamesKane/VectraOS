@@ -537,6 +537,40 @@ func launchError(_ files: [(String, String)]) -> String {
   #expect(throws: (any Error).self) { try control.write("ctl", offset: 0, Array("start c\n".utf8)) }
 }
 
+/// `icon FILE` (manifest(6)): one plain file name, once; listed in `apps` after an empty field, with the
+/// file's place in bootfs; a service that is no app but has one is listed too, as a `service`.
+@Test func anIconIsListedWithItsApp() throws {
+  let base = "service a\nprogram tree\nexport\napp A\n"
+  #expect(launchError([("a.m", base + "icon\n")]) == "a.m:5: 'icon' takes 1 argument")
+  #expect(launchError([("a.m", base + "icon a.icon b.icon\n")]) == "a.m:5: 'icon' takes 1 argument")
+  #expect(launchError([("a.m", base + "icon a.icon\nicon b.icon\n")]) == "a.m:6: a second 'icon'")
+  for bad in ["..", ".", ".hidden", "x/y.icon", "/lib/icons/a.icon", "../a.icon"] {
+    #expect(launchError([("a.m", base + "icon \(bad)\n")]) == "a.m:5: bad icon file '\(bad)'", "\(bad)")
+  }
+  let l = try launcher()
+  defer { l.stop() }
+  try l.start([
+    ("ed.m", "service ed\nprogram tree\nexport\napp Text Editor\nicon ed.icon\n"),
+    ("mouse.m", "service mouse\nprogram tree\nexport\napp Mouse\npreferences\nicon prefs.icon\n"),
+    ("plain.m", "service plain\nprogram tree\nexport\napp Plain\n"),
+    ("tracker.m", "service tracker\nprogram tree\nexport\nicon folder.icon\nrestart on-failure\n"),
+    ("quiet.m", "service quiet\nprogram tree\nexport\n"),
+  ])
+  #expect(waitFor(l, "ed stopped restarts 0"))
+  let lines = l.apps.split(separator: "\n").map(String.init)
+  #expect(lines.contains("ed\tText Editor\tstopped\tapp\t\t/lib/icons/ed.icon"))
+  #expect(lines.contains("mouse\tMouse\tstopped\tpreferences\t\t/lib/icons/prefs.icon"))
+  // None: no more fields.
+  #expect(lines.contains("plain\tPlain\tstopped\tapp"))
+  // Not an app: its own line, of its kind, once it runs too; and the quiet one, nothing.
+  #expect(lines.contains { $0.hasPrefix("tracker\ttracker\t") && $0.hasSuffix("\tservice\t\t/lib/icons/folder.icon") })
+  #expect(!lines.contains { $0.hasPrefix("quiet\t") })
+  var control = NodeIPC.NodeClient(channel: try l.controlChannel())
+  #expect(try control.readText("apps") == l.apps)
+  // It is no app: it can't be started as one.
+  #expect(throws: (any Error).self) { try control.write("ctl", offset: 0, Array("start tracker\n".utf8)) }
+}
+
 /// `early` services start before the rest, whatever the files' order.
 @Test func earlyServicesStartFirst() throws {
   let manifests = try [("a.m", "service a\nprogram tree\nexport\n"), ("b.m", "service b\nprogram tree\nuse a\n"),

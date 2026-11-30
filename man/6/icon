@@ -1,0 +1,56 @@
+page icon 6
+summary an icon file: the vector icons of an app, which Deskbar draws
+src ui/core/lib/IconFile.swift ui/core/lib/Icons.swift ui/icons/gen/IconGen.swift tools/iconsgen/main.swift
+src ui/icons/apps.svg ui/icons/files/folder.icon ui/icons/files/terminal.icon ui/icons/files/inspector.icon
+src ui/icons/files/guide.icon ui/icons/files/preferences.icon
+keys icon vector svg app deskbar manifest paint role path element file
+
+# SYNOPSIS
+
+```text
+/lib/icons/NAME.icon
+/data/apps/APP/NAME.icon
+```
+
+# DESCRIPTION
+
+An icon file is the vector icon of an app, in the form uicore(2) draws every icon: elements in paint order, each a path in a 32 by 32 view box, y down, with a fill, a fill's far end and a stroke.
+A manifest's `icon` (manifest(6)) names one, in bootfs's `lib/icons/` or in an app's own directory on the volume, and deskbar(4) draws it for the app's windows and in its menu.
+Drawn at any size, as the icons of the system are: faces of the edge colour mixed over the desk, a stroke one device pixel wide.
+
+It is text, in lines split at newlines, words split at spaces and tabs.
+The first line is `icon 1`.
+Each line after it is one element:
+
+```text
+e FILL PCT TO PCT STROKE PCT OP ...
+```
+
+Each of the three paints is a role, `none`, `edge`, `emblem` or `background`, and the whole percent (0 to 100) of it mixed over the background; `TO` is the fill at the right of the element's box, the same as `FILL` for a flat one.
+The edge colour is the app's, the emblem colour the focus colour of Deskbar, and the background the desk.
+The path is its operations in order, each its number and its coordinates: `0 x y` moves, `1 x y` draws a line, `2 x1 y1 x2 y2 x y` draws a cubic curve, `3` closes the figure.
+The first must move.
+Coordinates are decimal numbers of at most nine digits, between -64 and 96.
+
+A file that isn't an icon is refused whole, with the line, and the app keeps the cube: an icon file of the wrong version or none, a line that isn't an element, a role or an operation that isn't one, a coordinate out of range, a path that doesn't start with a move, or a file over 64 KiB, 64 elements or 4096 numbers.
+Nothing in the file is run; it is a picture.
+
+iconsgen(1) makes them from SVG, the subset of the system's icon sheet: `iconsgen --icon NAME OUT.icon SHEET` writes the icon `NAME` of the sheet, and the shipped files are in `ui/icons/files/`.
+
+# EXAMPLES
+
+A flat square with a one-pixel edge:
+
+```text
+icon 1
+e edge 22 edge 22 edge 100 0 6 6 1 26 6 1 26 26 1 6 26 3
+```
+
+# SEE ALSO
+
+manifest(6), deskbar(4), uicore(2), iconsgen(1)
+
+# BUGS
+
+There is no colour of an icon's own: its edge is the ink and its emblem the focus colour in Deskbar, whatever the file says.
+There is no animation, and no way to say that an icon is for a window of the app rather than the app.

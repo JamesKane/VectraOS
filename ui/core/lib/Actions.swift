@@ -381,6 +381,11 @@ extension UI {
     }
   }
 
+  /// An item's icon: its size, and the room before its label (a gap at the left, then the icon; the label
+  /// has its own padding after it).
+  static var menuIconSize: Float { Theme.cqw(1.35) }
+  static var menuIconRoom: Float { Theme.cqw(0.6) + menuIconSize }
+
   /// A menu's width: the widest item's label and key, at least 12cqw.
   public func menuWidth(_ entries: [MenuItem]) -> Float {
     let item = theme.style("menu.item"), keyStyle = theme.style("menu.key")
@@ -390,7 +395,8 @@ extension UI {
       let label = e.label ?? i.map { actions[$0].label } ?? e.action
       let k = i.flatMap { bindings[$0] }.map { painter.measure($0.description, keyStyle) + keyStyle.padding.right } ?? 0
       let arrow = e.submenu != nil ? painter.measure(" ▸", keyStyle) + keyStyle.padding.right : 0
-      width = max(width, item.padding.left + painter.measure(label, item) + max(k, arrow) + item.padding.right + 2)
+      let icon = e.icon == nil ? 0 : UI.menuIconRoom
+      width = max(width, icon + item.padding.left + painter.measure(label, item) + max(k, arrow) + item.padding.right + 2)
     }
     return width
   }
@@ -433,6 +439,12 @@ extension UI {
       boxes[boxes.count - 1].action = dim ? -1 : i.map { Int32($0) } ?? -1
       let label = e.label ?? i.map { actions[$0].label } ?? e.action
       boxes[boxes.count - 1].label = label
+      if let icon = e.icon {
+        let size = UI.menuIconSize, room = UI.menuIconRoom
+        custom("icon", width: .pixels(room), height: .percent(1)) { p, r in
+          p.icon(icon, r.x + room - size, r.y + (r.height - size) / 2, size: size)
+        }
+      }
       box("label", class: cls, text: label, width: .grow(), flags: [.text])
       if e.submenu != nil {
         // A small triangle pointing right (the type has no ▸).

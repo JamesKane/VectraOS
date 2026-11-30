@@ -13,3 +13,4 @@ mount /data fs/volume
 mount /mnt/plumb plumber
 mount /lib/fonts bootfs/lib/fonts
 restart on-failure
+icon folder.icon

@@ -356,3 +356,106 @@ let windows = [
   try await press(r, "Workspace 2", role: .button)
   #expect(host.shownWorkspaces == [2])
 }
+
+// An app's own icon (manifest(6)'s `icon`, DB7): the launcher lists the file, the host reads it, and Deskbar
+// draws it in the running apps and the menu; an app with none keeps the cube.
+
+func icon(_ name: String) throws -> IconShape {
+  try IconShape(file: [UInt8](try Data(contentsOf: URL(filePath: "\(repository)/ui/icons/files/\(name).icon"))))
+}
+
+/// The image quads of the last frame, top to bottom.
+@MainActor func pictures(_ r: Runner) -> [UIQuad] {
+  r.ui.painter.list.quads.filter { $0.kind == UIQuad.image }.sorted { $0.y < $1.y }
+}
+
+/// Where each of those is in the atlas: two quads with one picture share it.
+func atlas(_ quads: [UIQuad]) -> [[UInt16]] { quads.map { [$0.atlasX, $0.atlasY] } }
+
+@Test func theLaunchersAppsAreReadWithTheirIcons() {
+  #expect(AppEntry.parse("tracker\ttracker\trunning\tservice\t\t/lib/icons/folder.icon\n"
+    + "va\tVolume App\tstopped\tapp\t\t/data/apps/va/mine.icon\nplain\tPlain\tstopped\tapp\n") == [
+    AppEntry(service: "tracker", name: "tracker", running: true, isService: true, icon: "/lib/icons/folder.icon"),
+    AppEntry(service: "va", name: "Volume App", running: false, icon: "/data/apps/va/mine.icon"),
+    AppEntry(service: "plain", name: "Plain", running: false),
+  ])
+}
+
+@MainActor @Test func aRunningAppsRowHasItsOwnIconAndAnAppWithNoneKeepsTheCube() throws {
+  let (bar, r, _) = try deskbar()
+  bar.update(windows)
+  r.frame(FrameInput())
+  // No apps listed: the VectraOS menu's own cube, and a cube for each of Tracker and Terminal.
+  let plain = atlas(pictures(r))
+  #expect(plain.count == 3 && plain[1] == plain[2] && plain[0] != plain[1])
+  bar.apps = AppEntry.parse("tracker\ttracker\trunning\tservice\t\t/lib/icons/folder.icon\n"
+    + "terminal\tTerminal\tstopped\tapp\n")
+  bar.setIcon("/lib/icons/folder.icon", try icon("folder"))
+  r.frame(FrameInput())
+  let drawn = atlas(pictures(r))
+  // Tracker's row (the service `tracker`, its windows' app "Tracker") has the folder; Terminal has no icon and
+  // keeps the cube.
+  #expect(drawn.count == 3 && drawn[0] == plain[0] && drawn[1] != plain[1] && drawn[2] == plain[1])
+  #expect(bar.hasIcon(forApp: "Tracker") && !bar.hasIcon(forApp: "Terminal") && !bar.hasIcon(forApp: "Mail"))
+  // Pixels: the row's icon is not the cube's, and it draws something.
+  var canvas = Canvas(width: Int(Theme.cqw(15)), height: Int(r.ui.height), color: 0x0A0A12)
+  r.ui.painter.render(into: &canvas)
+  let rows = pictures(r)
+  func block(_ q: UIQuad) -> [UInt32] {
+    var out: [UInt32] = []
+    for y in Int(q.y)..<Int(q.y + q.height) {
+      for x in Int(q.x)..<Int(q.x + q.width) { out.append(canvas.pixels[y * canvas.width + x]) }
+    }
+    return out
+  }
+  #expect(block(rows[1]) != block(rows[2]) && block(rows[1]).contains { $0 != 0x0A0A12 })
+  // The file read again with the same shape is the same rendering; a changed file is a new one.
+  let before = bar.icons[0].id
+  bar.setIcon("/lib/icons/folder.icon", try icon("folder"))
+  #expect(bar.icons[0].id == before)
+  bar.setIcon("/lib/icons/folder.icon", try icon("terminal"))
+  #expect(bar.icons[0].id != before)
+  r.frame(FrameInput())
+  #expect(atlas(pictures(r))[1] != drawn[1])
+  // A file that wasn't an icon leaves the cube.
+  bar.setIcon("/lib/icons/folder.icon", nil)
+  r.frame(FrameInput())
+  #expect(atlas(pictures(r)) == plain && !bar.hasIcon(forApp: "Tracker"))
+}
+
+@MainActor @Test func theMenuHasEachAppsIconAndAServiceIsNotInIt() async throws {
+  let (bar, r, host) = try deskbar()
+  bar.apps = AppEntry.parse("tracker\ttracker\trunning\tservice\t\t/lib/icons/folder.icon\n"
+    + "inspector\tInspector\tstopped\tapp\t\t/lib/icons/inspector.icon\n"
+    + "guide\tGuide\tstopped\tapp\t\t/lib/icons/missing.icon\n"
+    + "prefs-mouse\tMouse\tstopped\tpreferences\t\t/lib/icons/preferences.icon\n")
+  bar.setIcon("/lib/icons/folder.icon", try icon("folder"))
+  bar.setIcon("/lib/icons/inspector.icon", try icon("inspector"))
+  bar.setIcon("/lib/icons/preferences.icon", try icon("preferences"))
+  #expect(bar.ordinaryApps.map(\.name) == ["Guide", "Inspector"] && bar.preferenceApps.map(\.name) == ["Mouse"])
+  bar.update(windows)
+  r.frame(FrameInput())
+  let closed = atlas(pictures(r))
+  #expect(closed.count == 3)
+  try await press(r, "VectraOS", role: .menu)
+  r.frame(FrameInput())
+  let all = pictures(r)
+  // The menu, left of the panel, has a picture for each of its apps: Guide (its file is missing: the cube, as
+  // the row of an app with none), Inspector (its own).
+  let menu = all.filter { $0.x < 0 }
+  #expect(all.count == closed.count + 2 && menu.count == 2)
+  #expect(atlas(menu)[0] == closed[2] && atlas(menu)[1] != closed[2])
+  // Each is in its item's row, at its left.
+  let items = r.ui.access.filter { $0.role == .menuItem && ($0.label == "Guide" || $0.label == "Inspector") }
+  #expect(items.count == 2)
+  for (item, picture) in zip(items, menu) {
+    #expect(picture.x >= item.x && picture.x + picture.width <= item.x + item.width)
+    #expect(picture.y >= item.y - 1 && picture.y + picture.height <= item.y + item.height + 1)
+  }
+  // The submenu's apps have theirs, and choosing one starts it.
+  try await press(r, "Preferences", role: .menuItem)
+  r.frame(FrameInput())
+  #expect(pictures(r).count == all.count + 1)
+  try await press(r, "Mouse", role: .menuItem)
+  #expect(host.started == ["prefs-mouse"])
+}

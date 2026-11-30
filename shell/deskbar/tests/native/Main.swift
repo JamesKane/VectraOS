@@ -7,7 +7,7 @@
 // menu doesn't list it. The panel sits flush in the screen's top right
 // corner, and its menu, opened by a click, is wholly left of it. With no input the desktop goes idle: Deskbar
 // closes /proc/cpu and its loop doesn't wake at all; a key makes it active
-// again, and the CPU gauge reads. Gauges turned off in Settings close the
+// again, and the CPU gauge reads. minimal's manifest names an icon of bootfs's, which its row has. Gauges turned off in Settings close the
 // CPU file.
 
 import IPC
@@ -58,8 +58,8 @@ func line(_ ns: Namespace, _ word: String) -> [String]? {
     }
     let radharc = { (ns.readText("/svc/windows/status") ?? "").split(separator: "\n").map(String.init) }
     check(within(10) { radharc().contains { $0.hasPrefix("clocks 1 ") } }, "Radharc draws one clock")
-    check((ns.readText("/svc/launcher/apps") ?? "") == "minimal\tMinimal\tstopped\ttest\n",
-          "the launcher lists minimal as a test, stopped")
+    check((ns.readText("/svc/launcher/apps") ?? "") == "minimal\tMinimal\tstopped\ttest\t\t/lib/icons/guide.icon\n",
+          "the launcher lists minimal as a test, stopped, with its icon file")
     check(within(10) { says(ns, "apps 1") }, "Deskbar reads the launcher's apps")
     check(says(ns, "menu 0"), "its menu doesn't list a test")
     // Flush in the corner.
@@ -92,6 +92,7 @@ func line(_ ns: Namespace, _ word: String) -> [String]? {
     // An app started: listed running while its window is open.
     if var ctl = try? ns.open("/svc/launcher/ctl") { _ = try? ctl.writeText("start minimal") }
     check(within(30) { says(ns, "running minimal 1") }, "minimal, started, is listed running with its window")
+    check(says(ns, "icon minimal own"), "its row has the icon its manifest names, read from bootfs's lib/icons")
     check((ns.readText("/svc/launcher/apps") ?? "").hasPrefix("minimal\tMinimal\trunning\t"), "the launcher says it runs")
     let id = (ns.readText("/svc/windows/list") ?? "").split(separator: "\n")
       .first { $0.hasSuffix(" minimal") }.flatMap { $0.split(separator: " ").first.flatMap { UInt32($0) } }

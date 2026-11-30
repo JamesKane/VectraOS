@@ -10,3 +10,4 @@ export
 use windows
 mount /data fs/volume
 mount /lib/fonts bootfs/lib/fonts
+icon preferences.icon
