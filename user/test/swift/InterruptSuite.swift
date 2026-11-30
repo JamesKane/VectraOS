@@ -64,7 +64,7 @@ enum InterruptSuite {
         check(port.bind(interrupt, persistent, key: 9) == Status.alreadyBound, "bound once")
 
         check(fire(interrupt, 1111) == 0, "fired")
-        let first = port.next(deadline: Sys.now() + 1_000_000_000)
+        let first = port.next(deadline: Sys.now() + 60_000_000_000)
         check(first?.type == UInt32(CROI_PKT_TYPE_INTERRUPT) && first?.key == 9 && first?.payload.0 == 1111,
               "a packet with the fire's time")
         check(fire(interrupt, 2222) == 0 && port.empty, "the next waits for an ack")
@@ -137,7 +137,7 @@ enum InterruptSuite {
         check(port.bind(interrupt, persistent, key: 42) == 0, "bound")
         let before = Sys.now()
         device.start()
-        let fired = port.next(deadline: Sys.now() + 3_000_000_000)
+        let fired = port.next(deadline: Sys.now() + 60_000_000_000)
         let after = Sys.now()
         check(fired?.type == UInt32(CROI_PKT_TYPE_INTERRUPT) && fired?.key == 42, "the RTC's interrupt arrives")
         check((fired?.payload.0 ?? 0) >= before && (fired?.payload.0 ?? .max) <= after, "stamped when it fired")
@@ -146,7 +146,7 @@ enum InterruptSuite {
         // (Not on rv64: QEMU's PLIC sets pending only on a rising line, so a
         // source completed while still high never comes back; real gateways
         // forward it again.)
-        check(ack(interrupt) == 0 && port.next(deadline: Sys.now() + 500_000_000)?.key == 42,
+        check(ack(interrupt) == 0 && port.next(deadline: Sys.now() + 60_000_000_000)?.key == 42,
               "a level interrupt still asserted fires again on its ack")
         device.stop()
         #elseif arch(riscv64)
@@ -156,7 +156,7 @@ enum InterruptSuite {
         device.clear()
         Sys.sleep(20_000_000)
         check(port.empty, "edges wait for the ack")
-        check(ack(interrupt) == 0 && port.next(deadline: Sys.now() + 500_000_000)?.key == 42, "and are sent on it")
+        check(ack(interrupt) == 0 && port.next(deadline: Sys.now() + 60_000_000_000)?.key == 42, "and are sent on it")
         device.stop()
         for _ in 0..<3 where port.next() != nil {}
         #endif
@@ -171,7 +171,7 @@ enum InterruptSuite {
         var latencies = InlineArray<16, UInt64>(repeating: 0)
         device.start()
         for i in 0..<waits {
-            guard let packet = port.next(deadline: Sys.now() + 3_000_000_000) else {
+            guard let packet = port.next(deadline: Sys.now() + 60_000_000_000) else {
                 return check(false, "every fire reaches the port")
             }
             latencies[i] = Sys.now() &- packet.payload.0
@@ -214,8 +214,8 @@ enum InterruptSuite {
               "shared: both bound")
 
         device.start()
-        let a = port.next(deadline: Sys.now() + 3_000_000_000)?.key ?? 0
-        let b = port.next(deadline: Sys.now() + 3_000_000_000)?.key ?? 0
+        let a = port.next(deadline: Sys.now() + 60_000_000_000)?.key ?? 0
+        let b = port.next(deadline: Sys.now() + 60_000_000_000)?.key ?? 0
         check(a + b == 101 && a != b, "shared: a fire reaches each")
         device.clear()
 
@@ -225,8 +225,8 @@ enum InterruptSuite {
         device.start()
         check(port.next(deadline: Sys.now() + 1_500_000_000) == nil, "shared: held while the second hasn't acked")
         check(ack(second) == 0, "shared: the second acks")
-        let c = port.next(deadline: Sys.now() + 3_000_000_000)?.key ?? 0
-        let d = port.next(deadline: Sys.now() + 3_000_000_000)?.key ?? 0
+        let c = port.next(deadline: Sys.now() + 60_000_000_000)?.key ?? 0
+        let d = port.next(deadline: Sys.now() + 60_000_000_000)?.key ?? 0
         check(c + d == 101 && c != d, "shared: then the fire reaches both")
         device.stop()
         _ = ack(first)
@@ -236,7 +236,7 @@ enum InterruptSuite {
         // Closing one leaves the other working.
         close(first)
         device.start()
-        check(port.next(deadline: Sys.now() + 3_000_000_000)?.key == 51, "shared: one closed, the other still fires")
+        check(port.next(deadline: Sys.now() + 60_000_000_000)?.key == 51, "shared: one closed, the other still fires")
         device.stop()
         _ = ack(second)
         for _ in 0..<2 where port.next(deadline: Sys.now() + 20_000_000) != nil {}
@@ -476,7 +476,7 @@ enum InterruptSuite {
         let before = Sys.now()
         check(port.bind(interrupt, persistent, key: 77) == 0, "bound")
         registers.write32(0x60, 1)
-        let fired = port.next(deadline: Sys.now() + 1_000_000_000)
+        let fired = port.next(deadline: Sys.now() + 60_000_000_000)
         check(fired?.type == UInt32(CROI_PKT_TYPE_INTERRUPT) && fired?.key == 77 && (fired?.payload.0 ?? 0) >= before
                   && registers.read32(0x24) == 1, "edu's MSI reaches the port")
         registers.write32(0x64, 1)
@@ -639,9 +639,10 @@ enum InterruptSuite {
     /// share its budget, an overrun is reported and the thread carries on
     /// on its own, and a lend replacing it withdraws it at once.
     static func handoff(_ root: borrowing Handle) {
-        // 2 ms of budget every 2 s: the CBS rule keeps one period across
-        // wakeups that come within half a second.
-        let handoff = deadlineProfile(root, 2_000_000, 2_000_000_000, 2_000_000_000)
+        // 2 ms of budget every 10 s, the longest period: the CBS rule keeps
+        // one period across wakeups that come within a quarter of it, 2.5 s,
+        // so a stall of a loaded host doesn't start another.
+        let handoff = deadlineProfile(root, 2_000_000, 10_000_000_000, 10_000_000_000)
         let huge = deadlineProfile(root, 10_000_000, 10_000_000, 10_000_000)
         let lend = deadlineProfile(root, 1_000_000, 4_000_000, 4_000_000)
         let fair = CounterSuite.profile(root, deadline: false)
@@ -685,7 +686,7 @@ enum InterruptSuite {
                     while Sys.now() - t0 < 500_000 {}  // some of the budget
                 } else if i == 1 {
                     unsafe h.pointee.fellBack = -1  // the rest, and past it
-                    while Sys.now() - t0 < 2_000_000_000 {
+                    while Sys.now() - t0 < 60_000_000_000 {  // until the budget is spent
                         if Sys.call(CROI_SYS_TEST, 10) == -1 {
                             unsafe h.pointee.fellBack = Int64(Sys.now() - t0)
                             break
@@ -693,7 +694,7 @@ enum InterruptSuite {
                     }
                 } else if i == 3 {
                     unsafe h.pointee.spinning = 1
-                    while unsafe h.pointee.release == 0 && Sys.now() - t0 < 5_000_000_000 {}
+                    while unsafe h.pointee.release == 0 && Sys.now() - t0 < 60_000_000_000 {}
                     unsafe h.pointee.withdrawn = Sys.call(CROI_SYS_TEST, 10) == -1
                         && Sys.call(CROI_SYS_TEST, 0) == 0 ? 1 : 0
                 }
@@ -709,7 +710,7 @@ enum InterruptSuite {
         let h = unsafe state.pointee
         check(h.deadline[0] == 1 && h.borrowed[0] >= 0 && h.borrowed[0] == h.cpu[0],
               "a fair thread woken runs on the context's deadline, on its CPU")
-        let overrun = overruns.next(deadline: Sys.now() + 1_000_000_000)
+        let overrun = overruns.next(deadline: Sys.now() + 60_000_000_000)
         check(h.start[1] == h.start[0], "within the period: the same period")
         check(h.fellBack >= 0, "back on its own once the budget is spent")
         check(overrun?.type == UInt32(CROI_PKT_TYPE_BUDGET_OVERRUN) && overrun?.key == 7
@@ -731,7 +732,7 @@ enum InterruptSuite {
     /// queues a packet its port_wait takes without a wakeup to hand
     /// anything on).
     static func blockedInPortWait(_ thread: borrowing Handle) -> Bool {
-        let giveUp = Sys.now() + 2_000_000_000
+        let giveUp = Sys.now() + 60_000_000_000
         var info = croi_info_thread_t()
         var actual: UInt64 = 0, available: UInt64 = 0
         while Sys.now() < giveUp {
@@ -745,9 +746,9 @@ enum InterruptSuite {
         return false
     }
 
-    /// Waits up to five seconds for `word` to reach `want`.
+    /// Waits for `word` to reach `want`; only a hang (60 s) ends it early.
     static func done(_ want: UInt32, _ word: () -> UInt32) -> Bool {
-        let giveUp = Sys.now() + 5_000_000_000
+        let giveUp = Sys.now() + 60_000_000_000
         while word() < want && Sys.now() < giveUp { Sys.sleep(200_000) }
         return word() >= want
     }

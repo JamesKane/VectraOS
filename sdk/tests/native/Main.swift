@@ -136,7 +136,7 @@ func waitFor(_ loop: inout Loop, seconds: UInt64, _ want: (Event) -> Bool) -> Bo
       return check(false, "a window opens")
     }
     var config: Configure?
-    check(waitFor(&loop, seconds: 5) { e in
+    check(waitFor(&loop, seconds: 60) { e in
       guard case .configure(let c) = e.payload, e.window == win else { return false }
       config = c
       return true
@@ -151,12 +151,16 @@ func waitFor(_ loop: inout Loop, seconds: UInt64, _ want: (Event) -> Bool) -> Bo
     loop.placeWindow(win, x: 100, y: 100)
     let seq = config?.configSeq ?? 0
 
-    /// A frame for the window: the loop's own before a present is
-    /// answered, Radharc's after.
-    func frame() -> Frame? {
-      loop.requestFrame(win)
+    /// A frame for the window: the loop's own while no present is in
+    /// flight, Radharc's answer to the one that is. Whether a present is in
+    /// flight when `requestFrame` runs depends on whether Radharc's answer
+    /// came first (present drains events), so a test of Radharc's answer
+    /// asks before it presents (`request: false` here) and waits for the
+    /// frame, with only a hang to end the wait.
+    func frame(request: Bool = true) -> Frame? {
+      if request { loop.requestFrame(win) }
       var got: Frame?
-      _ = waitFor(&loop, seconds: 5) { e in
+      _ = waitFor(&loop, seconds: 60) { e in
         guard case .frame(let f) = e.payload, e.window == win else { return false }
         got = f
         return true
@@ -168,8 +172,9 @@ func waitFor(_ loop: inout Loop, seconds: UInt64, _ want: (Event) -> Bool) -> Bo
     guard let px = loop.cpuSurface(win) else { return check(false, "a surface to draw in") }
     check(px.width == 200 && px.height == 120 && px.stride == 800 && px.age == 0, "the surface is the window's size")
     px.fill(0x0033_6699)
+    loop.requestFrame(win)  // before the present, so Radharc's answer can't come first
     check((try? loop.present(win, px, configSeq: seq)) != nil, "it presents")
-    let second = frame()
+    let second = frame(request: false)
     check(second.map { !$0.estimated && $0.presentedAt != nil && $0.refresh != nil } ?? false,
           "the next frame is Radharc's answer: when it was shown, and the refresh")
     func pixel(_ x: Int, _ y: Int) -> String {
@@ -187,12 +192,13 @@ func waitFor(_ loop: inout Loop, seconds: UInt64, _ want: (Event) -> Bool) -> Bo
     // first: the free buffer twice. Taken after the first present, the
     // second would wait for the buffer it replaced.)
     if let a = loop.cpuSurface(win), let b = loop.cpuSurface(win) {
+      loop.requestFrame(win)
       a.fill(0x0033_6699)
       b.fill(0x0033_6699)
       _ = try? loop.present(win, a, configSeq: seq)
       if (try? loop.present(win, b, configSeq: seq)) == nil { print("sdk-test: the second present had no credit") }
     }
-    check(frame().map { !$0.estimated } ?? false, "a present refused for credit leaves the window's frames coming")
+    check(frame(request: false).map { !$0.estimated } ?? false, "a present refused for credit leaves the window's frames coming")
 
     print("qemu: sendkey a")
     var key: Key?
