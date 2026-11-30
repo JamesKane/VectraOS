@@ -1382,23 +1382,15 @@ enum Scheduler {
         thread.pointee.remaining = Int64(params.capacity)
     }
 
-    /// The CBS wakeup rule: keep the current period's budget only if using
-    /// it before the deadline wouldn't exceed the reserved utilization.
-    /// a x b > c x d without overflow (review fix: a 2 s budget in a 10 s
-    /// period made 2e19, past UInt64).
-    private static func exceedsShare(_ a: UInt64, _ b: UInt64, _ c: UInt64, _ d: UInt64) -> Bool {
-        let left = a.multipliedFullWidth(by: b), right = c.multipliedFullWidth(by: d)
-        return left.high != right.high ? left.high > right.high : left.low > right.low
-    }
-
+    /// The CBS wakeup rule (lib/cbs, host-tested with given times).
     private static func replenishOnWake(_ thread: ThreadPointer, _ now: UInt64) {
         let params = thread.pointee.effective.params
-        let deadline = thread.pointee.absoluteDeadline
-        if thread.pointee.remaining <= 0 {
-            if now >= thread.pointee.periodStart + params.period { startPeriod(thread, now) } else { nextPeriod(thread, now) }
-        } else if now >= deadline
-                    || exceedsShare(UInt64(thread.pointee.remaining), params.period, deadline - now, params.capacity) {
-            startPeriod(thread, now)
+        switch CbsRule.onWake(remaining: thread.pointee.remaining, periodStart: thread.pointee.periodStart,
+                              absoluteDeadline: thread.pointee.absoluteDeadline, period: params.period,
+                              capacity: params.capacity, now: now) {
+        case .keep: break
+        case .startNow: startPeriod(thread, now)
+        case .nextPeriod: nextPeriod(thread, now)
         }
     }
 

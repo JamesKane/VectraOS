@@ -718,7 +718,8 @@ enum InterruptSuite {
               "a fair thread woken runs on the context's deadline, on its CPU")
         let overrun = overruns.next(deadline: Sys.now() + 60_000_000_000)
         // Whether a wakeup keeps its period (the CBS rule) depends on how long
-        // after the last one it came, on the host's clock: not checked here.
+        // after the last one it came, on the host's clock: the rule is judged
+        // with given times by CbsRuleTests (lib/cbs), not here.
         check(h.fellBack >= 0, "back on its own once the budget is spent")
         check(overrun?.type == UInt32(CROI_PKT_TYPE_BUDGET_OVERRUN) && overrun?.key == 7
                   && (overrun?.payload.1 ?? 0) >= 1, "an overrun reported")

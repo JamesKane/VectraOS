@@ -60,6 +60,7 @@ lib/fmt/	all	-	boot-smoke,boot-lean,boot-smoke-el2	-
 lib/ring/	all	RingTests,RingCheckTests	boot-smoke,boot-ipc,boot-node,boot-launch,boot-trace,boot-sdk	-
 lib/check/	all	RingCheckTests,DmaLifeCheckTests,SupplyCheckTests,MaliCheckTests	-	-
 lib/dmalife/	all	DmaLifeCheckTests	boot-smoke,boot-launch,boot-board	-
+lib/cbs/	all	CbsRuleTests	boot-smoke,boot-launch,boot-board	-
 lib/supplylife/	all	SupplyCheckTests	boot-smoke,boot-launch	-
 crypto/	all	CryptoTests	boot-smoke	-
 crypto/accel/	all	CryptoTests,TaisceTests,FsTests	boot-smoke,boot-launch,boot-persist,boot-unlock,boot-swarm-unlock	-
