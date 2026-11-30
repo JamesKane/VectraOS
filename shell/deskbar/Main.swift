@@ -325,20 +325,24 @@ final class CPUFile: @unchecked Sendable {
   func fit(_ w: KitWindow) {
     guard w === panel else { return }
     let h = Int32(bar.height(w.runner.ui.painter).rounded(.up))
+    // The window list and the screen are in device pixels; the panel is laid out in logical ones (D203).
+    let k = Float(w.configuration?.scale ?? 120) / 120
     if Int32(w.runner.ui.height) != h, let me = try? windows?.entries().first(where: { $0.app == "Deskbar" && $0.panel }) {
-      _ = try? windows?.resize(id: me.id, width: UInt32(Theme.cqw(15)), height: UInt32(h))
+      _ = try? windows?.resize(id: me.id, width: UInt32((Theme.cqw(15) * k).rounded()), height: UInt32((Float(h) * k).rounded()))
     }
     // Where the panel is, for its menu's room, and where the menu is.
     if let me = try? windows?.entries().first(where: { $0.app == "Deskbar" && $0.panel }) {
       let a = me.area
       panelAt = (Int32(a.x), Int32(a.y), Int32(a.width), Int32(a.height))
-      bar.place = (Float(a.x), Float(a.y), Float(a.width), Float(a.height), Float(screen.width), Float(screen.height))
+      bar.place = (Float(a.x) / k, Float(a.y) / k, Float(a.width) / k, Float(a.height) / k, Float(screen.width) / k,
+                   Float(screen.height) / k)
     }
     var menu: (x: Int32, y: Int32, width: Int32, height: Int32)?
     if let p = panelAt, bar.open != nil,
       let n = w.runner.ui.access.first(where: { $0.role == .menu && $0.label != "VectraOS" }), n.width > 0
     {
-      menu = (p.x + Int32(n.x.rounded()), p.y + Int32(n.y.rounded()), Int32(n.width.rounded()), Int32(n.height.rounded()))
+      menu = (p.x + Int32((n.x * k).rounded()), p.y + Int32((n.y * k).rounded()), Int32((n.width * k).rounded()),
+              Int32((n.height * k).rounded()))
     }
     if menu.map({ $0 != menuAt ?? (0, 0, 0, 0) }) ?? (menuAt != nil) {
       menuAt = menu

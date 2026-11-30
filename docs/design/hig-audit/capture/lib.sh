@@ -2,7 +2,7 @@
 # Helpers for driving the desktop through QEMU's monitor (sourced by capture scripts).
 VX=${VX:-.build/debug/vx}
 m() { "$VX" qemu-monitor "$QEMU_MONITOR" "$@" >/dev/null; }
-OUT=${OUT:-/tmp/claude-work}
+OUT=${OUT:-${TMPDIR:-/tmp}/hig-shots}
 shot() { m screendump "$OUT/$1.ppm" ${GPU:-gpu0}; sips -s format png "$OUT/$1.ppm" --out "$OUT/$1.png" >/dev/null; }
 # key by QEMU name
 k() { m sendkey "$1"; sleep 0.15; }

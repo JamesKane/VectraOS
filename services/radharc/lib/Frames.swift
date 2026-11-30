@@ -45,26 +45,34 @@ func cornerDepth(grip: Int) -> Int { max(16, grip + 2) }
   let band: Int
   let pixels: [UInt32]
 
-  public init(_ painter: inout Painter, title: String, focused: Bool, zoomable: Bool = true) {
+  /// The UI scale it is drawn at, in 120ths (D203).
+  public let scale: Int
+
+  public init(_ painter: inout Painter, title: String, focused: Bool, zoomable: Bool = true, scale: Int = UIScale.one) {
+    painter.scale = Float(scale) / Float(UIScale.one)
+    self.scale = scale
     let m = Chrome.windowMetrics(painter, title: title, focused: focused, zoomable: zoomable)
-    let th = Int(m.tabHeight.rounded(.up)), b = Int(m.border.rounded(.up))
+    let s = painter.scale
+    // The metrics are logical pixels; the template is device pixels.
+    let th = Int((m.tabHeight * s).rounded(.up)), b = Int(painter.hairline(m.border))
     let t = painter.theme
-    let glow = ["window.tab", "window.tab.focused", "window.body", "window.body.focused"].map { t.style($0).glow }.max() ?? 0
+    let glow = (["window.tab", "window.tab.focused", "window.body", "window.body.focused"].map { t.style($0).glow }.max() ?? 0)
+      * painter.scale
     // The room past the frame: the glow's, or the shadow's reach if more (D200).
     let margin = Int(max(glow, Chrome.shadowReach(t) * painter.scale).rounded(.up))
-    let tw = Int(m.tabWidth.rounded(.up))
-    let grip = Int(m.grip.rounded(.up))
+    let tw = Int((m.tabWidth * s).rounded(.up))
+    let grip = Int((m.grip * s).rounded(.up))
     let band = margin + b + cornerDepth(grip: grip)
     // Room for the tab, then edge to repeat, then a corner; below the tab,
     // a row to repeat, then a corner.
     let iw = margin + tw + 2 * band + 1, ih = margin + th + 2 * band + 1
     (self.title, self.focused, self.zoomable, width, height, tabWidth, tabHeight, border, self.margin, self.band, self.grip) =
       (title, focused, zoomable, iw, ih, tw, th, b, margin, band, grip)
-    let box = Int(m.box.rounded())
-    closeBox = Rect(x: Int(m.closeBox.x), y: Int(m.closeBox.y), width: box, height: box)
-    zoomBox = Rect(x: Int(m.zoomBox.x), y: Int(m.zoomBox.y), width: box, height: box)
+    let box = Int((m.box * s).rounded())
+    closeBox = Rect(x: Int((m.closeBox.x * s).rounded()), y: Int((m.closeBox.y * s).rounded()), width: box, height: box)
+    zoomBox = Rect(x: Int((m.zoomBox.x * s).rounded()), y: Int((m.zoomBox.y * s).rounded()), width: box, height: box)
     painter.list = DisplayList()
-    Chrome.window(&painter, Float(margin), Float(margin), Float(iw - 2 * margin), Float(ih - 2 * margin), title: title,
+    Chrome.window(&painter, Float(margin) / s, Float(margin) / s, Float(iw - 2 * margin) / s, Float(ih - 2 * margin) / s, title: title,
                   focused: focused, zoomable: zoomable)
     pixels = matte(&painter, width: iw, height: ih)
   }
@@ -123,6 +131,7 @@ func matte(_ painter: inout Painter, width: Int, height: Int) -> [UInt32] {
   public var title: String { template.title }
   public var focused: Bool { template.focused }
   public var zoomable: Bool { template.zoomable }
+  public var scale: Int { template.scale }
 
   /// The frame around content `cw` by `ch`, from `t`; a window narrower
   /// than its tab, or shorter than its corners, has its tab cut.
@@ -183,7 +192,7 @@ func matte(_ painter: inout Painter, width: Int, height: Int) -> [UInt32] {
   public func pixel(_ i: Int) -> UInt32 { unsafe storage[i] }
 
   /// Whether it was made for this.
-  public func fits(title t: String, focused f: Bool, zoomable z: Bool, contentWidth cw: Int, contentHeight ch: Int) -> Bool {
-    t.utf8.elementsEqual(title.utf8) && f == focused && z == zoomable && cw == contentWidth && ch == contentHeight
+  public func fits(title t: String, focused f: Bool, zoomable z: Bool, scale s: Int = UIScale.one, contentWidth cw: Int, contentHeight ch: Int) -> Bool {
+    t.utf8.elementsEqual(title.utf8) && f == focused && z == zoomable && s == scale && cw == contentWidth && ch == contentHeight
   }
 }

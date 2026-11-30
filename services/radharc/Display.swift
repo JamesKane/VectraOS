@@ -29,6 +29,8 @@ final class OutputImage {
   let width: Int
   let height: Int
   let images: [UInt32]
+  /// The output's width in millimetres, from its EDID (0: not known), for its default UI scale (D203).
+  var millimetres = 0
   let addresses: [UInt]
   let mapping0: Mapping, mapping1: Mapping
   var buffers: Buffers
@@ -114,8 +116,10 @@ final class DisplaySink: @unchecked Sendable {
         _ = try? client.detach(image: image0)
         continue
       }
-      outputs.append(OutputImage(id: o.id, x: x, width: w, height: h, images: [image0, image1], mapping0: mapping0,
-                                 mapping1: mapping1))
+      let output = OutputImage(id: o.id, x: x, width: w, height: h, images: [image0, image1], mapping0: mapping0,
+                               mapping1: mapping1)
+      output.millimetres = UIScale.edidWidthMillimetres((try? client.edid(output: o.id)) ?? [])
+      outputs.append(output)
       x += w
     }
     return outputs

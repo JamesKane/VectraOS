@@ -297,6 +297,20 @@ func deskVerb(_ text: String, _ state: State) -> Bool {
     guard let n, same(name, "none") || state.desk.themes?.installed(name) == true else { return false }
     state.desk.ask(.store(area: "Workspaces", name: "Workspaces:\(n):Theme", value: .string(same(name, "none") ? "" : name)))
     state.desk.ask(.theme)
+  case _ where same(verb, "scale"):
+    // The UI scale (D203): `scale PERCENT` (100 to 300) or `scale auto` for every output, `scale ID PERCENT` or
+    // `scale ID auto` for one output, as `status` numbers them; kept in Settings, which sets it in force.
+    guard words.count == 2 || words.count == 3, let p = UIScale.percent(word: String(decoding: words[words.count - 1], as: UTF8.self))
+    else { return false }
+    if words.count == 3 {
+      guard words[1].count <= 9, words[1].allSatisfy({ $0 >= 0x30 && $0 <= 0x39 }) else { return false }
+      let id = UInt32(words[1].reduce(0) { $0 * 10 + Int($1 - 0x30) })
+      guard state.setScale(percent: p, output: id) else { return false }
+      state.desk.ask(.store(area: "Outputs", name: "Outputs:\(id):Scale", value: .int(Int64(p))))
+    } else {
+      _ = state.setScale(percent: p)
+      state.desk.ask(.store(area: "Appearance", name: Settings.scale.name, value: .string(p == 0 ? "automatic" : String(p))))
+    }
   case _ where same(verb, "lock"):
     // The lock screen (D118): refused if nothing could unlock it.
     guard words.count == 1 else { return false }
@@ -397,6 +411,32 @@ func settleTheme(_ state: State, _ ns: Namespace) {
   themes.settle(theme: theme, highContrast: contrast, knobs: same(accent, "theme") ? [] : [("accent", "accent." + accent)])
 }
 
+// MARK: UI scale (D203)
+
+/// The UI scale from Settings, off the lock: `Appearance:Scale` for every output, and any output's own
+/// `Outputs:<id>:Scale`. With no volume, the scales stay as `ctl` left them.
+func settleScale(_ state: State, _ ns: Namespace) {
+  guard (try? ns.open("/data")) != nil else { return }
+  var everywhere = 0
+  if case .string(let s) = Settings.value(Settings.scale, ns), let p = UIScale.percent(word: s) { everywhere = p }
+  var own: [(id: UInt32, percent: Int)] = []
+  for (name, value) in Settings.read("Outputs", ns) {
+    // `Outputs:<id>:Scale`.
+    let parts = name.utf8.split(separator: 0x3A)
+    guard parts.count == 3, same(String(decoding: parts[2], as: UTF8.self), "Scale"), case .int(let p) = value,
+      p >= 100 && p <= 300, parts[1].count <= 9, parts[1].allSatisfy({ $0 >= 0x30 && $0 <= 0x39 })
+    else { continue }
+    own.append((UInt32(parts[1].reduce(0) { $0 * 10 + Int($1 - 0x30) }), Int(p)))
+  }
+  state.lock.withLock {
+    let unchanged = own.count == state.scaleOf.count && own.allSatisfy { o in state.ownScale(o.id) == o.percent }
+    guard everywhere != state.scaleEverywhere || !unchanged else { return }
+    state.scaleEverywhere = everywhere
+    state.scaleOf = own
+    state.refreshOutputs()
+  }
+}
+
 // MARK: The lock screen (D118)
 
 /// `Lock:Minutes` (10 if unset; 0 never), and `Lock:Locked`: a lock that
@@ -417,13 +457,13 @@ func lockMinutes(_ kept: [(name: String, value: SettingValue)]) -> Int64 {
 // MARK: Spatial memory
 
 /// An app's window closing: its spatial frame kept in `Frames` (`APP` =
-/// `WORKSPACE X Y W H`), for the app's next window. Under the lock.
+/// `WORKSPACE X Y W H`: the place in device pixels, the size in logical ones, D203), for the app's next window. Under the lock.
 func keepFrame(_ w: SceneWindow, _ state: State) {
   guard !w.app.isEmpty, !w.isView, w.popupOf == nil, !w.desktop, !w.panel, w.workspace > 0 else { return }
   let f = w.spatial ?? (w.fullscreen ? nil : w.content)
   guard let f else { return }
   state.desk.ask(.store(area: "Frames", name: "Frames:" + w.app,
-                        value: .string("\(w.workspace) \(f.x) \(f.y) \(f.width) \(f.height)")))
+                        value: .string("\(w.workspace) \(f.x) \(f.y) \(UIScale.logical(f.width, w.scale)) \(UIScale.logical(f.height, w.scale))")))
 }
 
 /// An app's frame as kept, if any: read off the lock.
@@ -457,10 +497,11 @@ func placeAtKept(_ id: UInt32, _ app: String, _ kept: (workspace: Int, frame: Ra
   var effects: [SceneEffect] = []
   if kept.workspace != w.workspace, let e = scene.send(id, to: kept.workspace) { effects += e }
   let f = kept.frame
-  let x = min(max(f.x, 0), scene.width - 32), y = min(max(f.y, Scene.tabHeight), scene.height - 32)
+  let x = min(max(f.x, 0), scene.width - 32), y = min(max(f.y, w.tabHeight), scene.height - 32)
+  let size = (width: UIScale.device(f.width, w.scale), height: UIScale.device(f.height, w.scale))
   effects += scene.move(id, x: x, y: y) ?? []
-  if f.width != w.content.width || f.height != w.content.height {
-    effects += scene.resize(id, width: min(f.width, scene.width), height: min(f.height, scene.height)) ?? []
+  if size.width != w.content.width || size.height != w.content.height {
+    effects += scene.resize(id, width: min(size.width, scene.width), height: min(size.height, scene.height)) ?? []
   }
   state.apply(effects)
 }
@@ -578,6 +619,7 @@ func followGrants(_ state: State, _ ns: Namespace, _ kit: KeyboardKit) {
     if Settings.touches(c, "Appearance") || Settings.touches(c, "Workspaces") {
       state.lock.withLock { state.desk.ask(.theme) }
     }
+    if Settings.touches(c, "Appearance") || Settings.touches(c, "Outputs") { settleScale(state, ns) }
     if Settings.touches(c, "Keyboard") { kit.apply(state, ns) }
     if Settings.touches(c, "Lock") {
       let after = lockMinutes(Settings.read("Lock", ns)) * 60_000_000_000

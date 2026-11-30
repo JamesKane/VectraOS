@@ -74,7 +74,7 @@
 import IPC
 import Node
 
-@IPCLibrary(id: "todhchai.radharc", version: 13)
+@IPCLibrary(id: "todhchai.radharc", version: 14)
 public enum RadharcIPC {
   public enum WindowError: Int32, IPCErrorCode, Sendable {
     case invalid = 1
@@ -216,6 +216,24 @@ public enum RadharcIPC {
     }
   }
 
+  /// What the pixels of a configure are in the window's own units: `width` by `height` in logical pixels,
+  /// at `scale` in 120ths (120 is 100%, 180 is 150%: a logical pixel is `scale / 120` device pixels, snapped to
+  /// whole ones), the UI scale of the output that holds the window. `Configure.width` and `height` are the buffer's
+  /// size in device pixels.
+  public struct Scaling: Equatable, Sendable {
+    /// The configure it belongs to: it comes just before it.
+    public var seq: UInt64
+    public var width: UInt32
+    public var height: UInt32
+    public var scale: UInt32
+    public init(seq: UInt64, width: UInt32, height: UInt32, scale: UInt32) {
+      self.seq = seq
+      self.width = width
+      self.height = height
+      self.scale = scale
+    }
+  }
+
   /// A frame, after the compositor latched a window's present.
   public struct Frame: Equatable, Sendable {
     /// The present's `number`, and when it reached the screen: the
@@ -352,8 +370,11 @@ public enum RadharcIPC {
 
   public protocol Compositor {
     func screen() -> ScreenInfo
+    /// A window whose content is `width` by `height` logical pixels (that many device pixels at 100%, and
+    /// as many as the UI scale of the output it opens on makes of them), placed by the screen and not by pixels from
+    /// a corner: the first in the middle of what the panels leave of that output, the next ones cascaded.
     func open(title: String, width: UInt32, height: UInt32) throws(WindowError) -> Opened
-    /// A view, `width` by `height` until embedded: a window's
+    /// A view, `width` by `height` device pixels until embedded: a window's
     /// protocol and input, shown only where a window embeds its token.
     func openView(title: String, width: UInt32, height: UInt32) throws(WindowError) -> OpenedView
   }
@@ -484,6 +505,13 @@ public enum RadharcIPC {
     /// smaller than its least is made as large. `invalid` for a least no
     /// screen holds. A window that never calls it is resizable and zoomable.
     @since(13) func setLimits(flags: UInt32, minWidth: UInt32, minHeight: UInt32) throws(WindowError)
+    /// The client draws at the output's UI scale: from now on a `scaling` comes before each `configure`,
+    /// and one now for the configure in force. A window that never calls it is configured as before, `width` by
+    /// `height` device pixels of a window at 120, and draws at 1x on an output of any scale; an older Radharc
+    /// refuses the call and the window is that.
+    @since(14) func acceptScaling()
+    /// The scale of the configure that follows: its size in logical pixels and the output's scale (`Scaling`).
+    @since(14) @event func scaling(_ s: Scaling)
   }
 
   /// Tracker's registration of the file chooser with Radharc

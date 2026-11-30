@@ -45,6 +45,8 @@ public final class GPURenderer {
   let atlas: Texture
   var cursor: Texture
   var cursorColors: (UInt32, UInt32) = (0, 0)
+  /// The size the cursor's texture was drawn at (D203).
+  var cursorCell = 0
   let seal: Texture
   var quads: GPUAllocation
   var capacity: Int
@@ -139,7 +141,7 @@ public final class GPURenderer {
     for y in 0..<side {
       for x in 0..<side { unsafe sp[y * side + x] = Scene.sealPixel(x - r, y - r).map { 0xFF00_0000 | $0 } ?? 0 }
     }
-    let shape = Scene.cursor
+    let shape = Scene.cursorTexture
     cursor = try gpu.texture(.bgra8, width: Int32(shape.width), height: Int32(shape.height))
     var cmd = try gpu.commands()
     cmd.copy(atlasPixels, to: atlas)
@@ -155,13 +157,14 @@ public final class GPURenderer {
   /// The cursor in the theme's colours, drawn again when they change.
   func cursorTexture(_ scene: Scene, _ cmd: inout CommandList) throws(LoinnirError) {
     let colors = (scene.decorations.cursorOutline, scene.decorations.cursorFill)
-    guard colors != cursorColors else { return }
+    guard colors != cursorColors || scene.cursorCell != cursorCell else { return }
     cursorColors = colors
-    let shape = Scene.cursor
+    cursorCell = scene.cursorCell
+    let shape = Scene.cursorTexture, sheet = scene.cursorSheet
     let pixels = try gpu.alloc(.upload, bytes: shape.width * shape.height * 4)
     let cp = unsafe pixels.pointer!.assumingMemoryBound(to: UInt32.self)
     for i in 0..<shape.width * shape.height {
-      unsafe cp[i] = shape.shape[i] == 0 ? 0 : 0xFF00_0000 | (shape.shape[i] == 1 ? colors.0 : colors.1)
+      unsafe cp[i] = sheet[i] == 0 ? 0 : 0xFF00_0000 | (sheet[i] == 1 ? colors.0 : colors.1)
     }
     cmd.copy(pixels, to: cursor)
     spent.append(pixels)

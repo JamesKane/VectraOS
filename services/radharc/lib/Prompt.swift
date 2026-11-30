@@ -214,8 +214,8 @@ public struct PromptQuestion: Equatable, Sendable {
   }
 }
 
-/// Where a question's parts are on a screen of a size. The lengths are the prompt's at one scale, in pixels of
-/// its 8 by 16 face's cells; on a larger screen each is a whole number of times as much (`scale`, a lengths and
+/// Where a question's parts are on an output of the desk. The lengths are the prompt's at one scale, in pixels of
+/// its 8 by 16 face's cells; at a larger UI scale (D203) each is a whole number of times as much (`scale`, the lengths and
 /// the text), and the seal, a picture, keeps its size.
 public struct PromptLayout: Equatable, Sendable {
   public static let width = 448, strip = 24, margin = 16, line = 18, fieldHeight = 22, fieldGap = 6
@@ -223,8 +223,10 @@ public struct PromptLayout: Equatable, Sendable {
   /// The text column: right of the seal.
   public static let textX = 88
 
-  /// The scale of a screen `width` pixels wide: 1 to 3, one for each 1920 (one at a 1080p screen, two at 4K).
-  public static func scale(screenWidth width: Int) -> Int { min(3, max(1, (width + 960) / 1920)) }
+  /// The scale of an output at UI scale `s` (120ths, D203): the 8 by 16 face is a bitmap, so its pixels are a whole
+  /// number of device pixels, the output's scale to the nearest whole number, halves down: 1 up to 150%, 2 up to 250%,
+  /// 3 past it.
+  public static func scale(ui s: Int) -> Int { min(3, max(1, (s + 59) / UIScale.one)) }
 
   /// The scale this layout is made at.
   public let scale: Int
@@ -246,8 +248,15 @@ public struct PromptLayout: Equatable, Sendable {
     a.panel == b.panel && a.buttons == b.buttons && a.lines == b.lines && a.chooser == b.chooser
   }
 
+  /// On a screen of one output at 100%.
   public init(_ q: PromptQuestion, screenWidth: Int, screenHeight: Int) {
-    let k = Self.scale(screenWidth: screenWidth)
+    self.init(q, area: Rect(x: 0, y: 0, width: screenWidth, height: screenHeight))
+  }
+
+  /// Centred in `area`, an output of the desk, at its UI scale `ui`.
+  public init(_ q: PromptQuestion, area: Rect, ui: Int = UIScale.one) {
+    let (screenWidth, screenHeight) = (area.width, area.height)
+    let k = Self.scale(ui: ui)
     scale = k
     let (strip, margin, line, fieldHeight, fieldGap) = (Self.strip * k, Self.margin * k, Self.line * k, Self.fieldHeight * k,
                                                      Self.fieldGap * k)
@@ -272,7 +281,7 @@ public struct PromptLayout: Equatable, Sendable {
     let body = hasChooser ? header + 8 * k + chooserHeight : header
     let height = strip + 12 * k + body + 12 * k + buttonHeight + margin
     let w = min(Self.width * k, screenWidth), h = min(height, screenHeight)
-    let p = Rect(x: (screenWidth - w) / 2, y: (screenHeight - h) / 2, width: w, height: h)
+    let p = Rect(x: area.x + (screenWidth - w) / 2, y: area.y + (screenHeight - h) / 2, width: w, height: h)
     panel = p
     self.lines = lines
     seal = (p.x + 44 * k, p.y + strip + 12 * k + Self.sealRadius + 4 * k)

@@ -10,13 +10,16 @@ func ask(_ text: String, id: UInt64 = 1, asker: String = "factotum") throws -> P
   try PromptQuestion(parsing: Array(text.utf8), id: id, asker: asker)
 }
 
-/// The prompt's lengths are cells' worth times the screen's scale, so that it is no postage stamp at 4K (DL1).
-@Test func thePromptScalesWithTheScreen() throws {
-  #expect(PromptLayout.scale(screenWidth: 1280) == 1 && PromptLayout.scale(screenWidth: 1920) == 1)
-  #expect(PromptLayout.scale(screenWidth: 3840) == 2 && PromptLayout.scale(screenWidth: 7680) == 3)
+/// The prompt's lengths are cells' worth times the UI scale of the output it is on, a whole number of times (the
+/// face is a bitmap), not the screen's width (D203, SC4): 2559 and 2560 pixels wide at 100% are the same.
+@Test func thePromptScalesWithTheOutputsUIScale() throws {
+  #expect(PromptLayout.scale(ui: 120) == 1 && PromptLayout.scale(ui: 180) == 1 && PromptLayout.scale(ui: 210) == 2)
+  #expect(PromptLayout.scale(ui: 240) == 2 && PromptLayout.scale(ui: 300) == 2 && PromptLayout.scale(ui: 360) == 3)
+  #expect(PromptLayout(try ask("ask=confirm app=a service=b\n"), screenWidth: 2559, screenHeight: 1440).scale == 1)
+  #expect(PromptLayout(try ask("ask=confirm app=a service=b\n"), screenWidth: 2560, screenHeight: 1440).scale == 1)
   let q = try ask("ask=confirm app=mail service=mail\n")
-  let one = PromptLayout(q, screenWidth: 1920, screenHeight: 1080)
-  let two = PromptLayout(q, screenWidth: 3840, screenHeight: 2160)
+  let one = PromptLayout(q, area: Rect(x: 0, y: 0, width: 1920, height: 1080), ui: 150)
+  let two = PromptLayout(q, area: Rect(x: 0, y: 0, width: 3840, height: 2160), ui: 240)
   #expect(one.scale == 1 && two.scale == 2)
   #expect(two.panel.width == 2 * one.panel.width && two.buttons[0].height == 2 * one.buttons[0].height)
   #expect(two.buttons[0].width == 2 * one.buttons[0].width)

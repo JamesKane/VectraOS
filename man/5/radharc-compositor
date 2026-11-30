@@ -6,7 +6,7 @@ src services/radharc/lib/Protocol.swift
 # SYNOPSIS
 
 ```text
-protocol todhchai.radharc.Compositor version 13
+protocol todhchai.radharc.Compositor version 14
 call screen() -> ScreenInfo
 call open(title: String, width: UInt32, height: UInt32)
   throws(WindowError) -> Opened
@@ -16,15 +16,19 @@ call openView(title: String, width: UInt32, height: UInt32)
 
 # DESCRIPTION
 
-Protocol `todhchai.radharc.Compositor`, version 13, of library `RadharcIPC`, its messages in the one wire format (wire(6)).
+Protocol `todhchai.radharc.Compositor`, version 14, of library `RadharcIPC`, its messages in the one wire format (wire(6)).
 
 | Method | Kind | Since | Ordinal |
 | `screen` | call | 1 | `0x339e5385e28a8197` |
 | `open` | call | 1 | `0x510d202830667437` |
 | `openView` | call | 1 | `0x1c6ed9a4dbf88512` |
 
+: `open`
+  A window whose content is `width` by `height` logical pixels (that many device pixels at 100%, and
+  as many as the UI scale of the output it opens on makes of them), placed by the screen and not by pixels from
+  a corner: the first in the middle of what the panels leave of that output, the next ones cascaded.
 : `openView`
-  A view, `width` by `height` until embedded: a window's
+  A view, `width` by `height` device pixels until embedded: a window's
   protocol and input, shown only where a window embeds its token.
 
 @node layouts Message layouts

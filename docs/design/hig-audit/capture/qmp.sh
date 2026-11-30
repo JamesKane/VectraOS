@@ -1,6 +1,6 @@
 #!/bin/bash
 # QMP helpers: absolute pointer on the virtio tablet (0..32767 across the screen).
-QMP=${QMP:-/tmp/claude-work/qmp.sock}
+QMP=${QMP:-${TMPDIR:-/tmp}/hig-qmp.sock}
 W=${SCREEN_W:-1280}; H=${SCREEN_H:-800}
 qmp() { # JSON...
   { echo '{"execute":"qmp_capabilities"}'; for j in "$@"; do echo "$j"; sleep 0.05; done; sleep 0.2; } | nc -U "$QMP" >/dev/null 2>&1

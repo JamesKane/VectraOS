@@ -19,6 +19,7 @@ import Kit
 import Node
 import OpenType
 import enum Radharc.RadharcIPC
+import enum Radharc.UIScale
 import Sys
 import TextLayout
 import VX
@@ -406,7 +407,7 @@ public enum GPUFrame: Sendable {
     case .frame:
       presentPopup(w, n)
     case .pointer(var e):
-      let scale = w.config.map { Double($0.pixelWidth) / Double(max($0.width, 1)) } ?? 1
+      let scale = w.config.map { Double($0.scale) / 120 } ?? 1
       e.x += Double(p.area.x) * scale
       e.y += Double(p.area.y) * scale
       handle(.pointer(e), w)
@@ -467,7 +468,7 @@ public enum GPUFrame: Sendable {
     guard p.stale, let c = p.config, Int(c.width) == p.area.width, Int(c.height) == p.area.height,
       let surface = loop.cpuSurface(p.id)
     else { return }
-    let scale = w.config.map { Float($0.pixelWidth) / Float(max($0.width, 1)) } ?? 1
+    let scale = w.config.map { Float($0.scale) / 120 } ?? 1
     let sx = Int(Float(p.area.x) * scale), sy = Int(Float(p.area.y) * scale)
     // (A popup may reach past the window: the whole of its surface is drawn, from the display list.)
     let rows = Int(surface.height), cols = Int(surface.width)
@@ -590,7 +591,7 @@ public enum GPUFrame: Sendable {
     case .configure(let c):
       // Focus alone (the same size): nothing to draw again, but a frame,
       // so what follows a frame hears it.
-      if let old = w.config, old.width == c.width, old.height == c.height, old.pixelWidth == c.pixelWidth,
+      if let old = w.config, old.width == c.width, old.height == c.height, old.pixelWidth == c.pixelWidth, old.scale == c.scale,
         old.pixelHeight == c.pixelHeight
       {
         w.config = c
@@ -600,7 +601,7 @@ public enum GPUFrame: Sendable {
       w.config = c
       w.runner.ui.width = Float(c.width)
       w.runner.ui.height = Float(c.height)
-      w.runner.ui.painter.scale = Float(c.pixelWidth) / Float(max(c.width, 1))
+      w.runner.ui.painter.scale = UIScale.factor(Int(c.scale))
       w.size = (Int(c.pixelWidth), Int(c.pixelHeight))
       w.wholeNext = true
       w.due = true
@@ -608,7 +609,7 @@ public enum GPUFrame: Sendable {
       // the same: Radharc shows the old one at its own size meanwhile.
       w.unpresented = true
     case .pointer(let p):
-      let scale = w.config.map { Float($0.pixelWidth) / Float(max($0.width, 1)) } ?? 1
+      let scale = w.config.map { Float($0.scale) / 120 } ?? 1
       w.input.pointerX = Float(p.x) / scale
       w.input.pointerY = Float(p.y) / scale
       w.input.shift = p.modifiers.contains(.shift)

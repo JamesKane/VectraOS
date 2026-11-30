@@ -1,5 +1,5 @@
 # API baseline for todhchai.radharc.Window, written by idlc. Commit it; idlc checks changes against it.
-protocol todhchai.radharc.Window version 13
+protocol todhchai.radharc.Window version 14
 struct Area (Int32,Int32,Int32,Int32)
 enum ChooseMode UInt8 (0,1)
 struct Configure (UInt64,UInt32,UInt32,Bool)
@@ -10,9 +10,11 @@ enum PixelAlpha UInt8 (0,1,2)
 struct PixelTag (Transfer,Primaries,PixelAlpha)
 enum PresentMode UInt8 (0,1)
 enum Primaries UInt8 (0,1,2)
+struct Scaling (UInt64,UInt32,UInt32,UInt32)
 enum Transfer UInt8 (0,1,2,3)
 enum WindowRole UInt8 (0,1)
 method acceptDrag call since 5 params ([String]) result - throws -
+method acceptScaling call since 14 params () result - throws -
 method addImage call since 1 params (UInt32,Handle,UInt32,UInt32,UInt32,Handle,Handle) result - throws WindowError
 method choose call since 6 params (ChooseMode,[String],String) result - throws WindowError
 method chosen event since 7 params (Bool) result - throws -
@@ -32,6 +34,7 @@ method place call since 1 params (Int32,Int32) result - throws WindowError
 method placeEmbedding call since 4 params (UInt32,Area) result - throws WindowError
 method present call since 1 params (UInt64,UInt32,UInt32,[Layer],[Area],Int64,Int64) result - throws WindowError
 method removeImage call since 1 params (UInt32) result - throws -
+method scaling event since 14 params (Scaling) result - throws -
 method setApp call since 1 params (String) result - throws -
 method setFullscreen call since 1 params (Bool) result - throws WindowError
 method setLatency call since 1 params (UInt32) result - throws WindowError

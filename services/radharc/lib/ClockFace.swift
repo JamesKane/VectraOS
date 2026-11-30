@@ -30,12 +30,18 @@ public enum ClockText {
   public let height: Int
   let storage: UnsafeMutablePointer<UInt32>
 
-  public init(_ painter: inout Painter, text: String, width: Int, height: Int) {
+  /// The UI scale it is drawn at (D203): `width` and `height` are device pixels, and the theme's style logical.
+  public let scale: Int
+
+  public init(_ painter: inout Painter, text: String, width: Int, height: Int, scale: Int = UIScale.one) {
+    painter.scale = Float(scale) / Float(UIScale.one)
+    self.scale = scale
     (self.text, self.width, self.height) = (text, max(1, width), max(1, height))
     let style = painter.theme.style("deskbar.clock")
     painter.list = DisplayList()
     let w = painter.measure(text, style)
-    painter.text(text, Float(self.width) - w, (Float(self.height) - painter.lineHeight(style)) / 2, style)
+    let s = painter.scale
+    painter.text(text, Float(self.width) / s - w, (Float(self.height) / s - painter.lineHeight(style)) / 2, style)
     let pixels = matte(&painter, width: self.width, height: self.height)
     unsafe storage = UnsafeMutablePointer<UInt32>.allocate(capacity: pixels.count)
     for i in 0..<pixels.count { unsafe storage[i] = pixels[i] }
@@ -53,7 +59,7 @@ public enum ClockText {
   public func pixel(_ i: Int) -> UInt32 { unsafe storage[i] }
 
   /// Whether it was drawn for this.
-  public func fits(text t: String, width w: Int, height h: Int) -> Bool {
-    t.utf8.elementsEqual(text.utf8) && w == width && h == height
+  public func fits(text t: String, width w: Int, height h: Int, scale s: Int = UIScale.one) -> Bool {
+    t.utf8.elementsEqual(text.utf8) && w == width && h == height && s == scale
   }
 }

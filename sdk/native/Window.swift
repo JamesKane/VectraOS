@@ -140,6 +140,8 @@ final class NativeWindow {
   /// Open in the current compositor (false while it's gone).
   var connected = true
   var config: Configure
+  /// The scale Radharc last told of (`scaling`), which the next configure of its sequence takes (D203).
+  var scaling: RadharcIPC.Scaling?
   var buffers: [NativeBuffer] = []
   /// Images the program drew elsewhere and gave (`Loop.addImage`), by their image number.
   var external: [NativeBuffer] = []
@@ -255,11 +257,23 @@ final class CompositorLink {
   var closed: Bool { (try? client.connection.channel.wait(for: Signals.peerClosed, deadline: 0)) != nil }
 }
 
-/// What the SDK makes of a configure: logical points, at 1× (Radharc on
-/// the boot framebuffer has one scale).
-func configure(_ c: RadharcIPC.Configure) -> Configure {
-  Configure(width: Int32(c.width), height: Int32(c.height), pixelWidth: Int32(c.width), pixelHeight: Int32(c.height),
-            scale: 120, configSeq: c.seq, focused: c.focused)
+/// What the SDK makes of a configure: logical points and the scale where Radharc told them (D203: the `scaling`
+/// before it, for its sequence), else the buffer's pixels at 1×, as a Radharc before 14 configures.
+func configure(_ c: RadharcIPC.Configure, _ s: RadharcIPC.Scaling? = nil) -> Configure {
+  let u = c.units(s)
+  return Configure(width: Int32(u.width), height: Int32(u.height), pixelWidth: Int32(u.pixelWidth),
+                   pixelHeight: Int32(u.pixelHeight), scale: UInt32(u.scale), configSeq: c.seq, focused: c.focused)
+}
+
+extension NativeWindow {
+  /// `v` logical points at this window's scale, in whole device pixels (at least one for a length that isn't zero).
+  func device(_ v: Int32) -> Int32 { Int32(UIScale.device(Int(v), Int(config.scale))) }
+
+
+  /// A logical area as device pixels, at this window's scale: each length rounded to whole pixels.
+  func device(_ a: RadharcIPC.Area) -> RadharcIPC.Area {
+    RadharcIPC.Area(x: device(a.x), y: device(a.y), width: device(a.width), height: device(a.height))
+  }
 }
 
 /// Every window, and the compositor.
@@ -297,6 +311,10 @@ final class WindowSystem {
     let w = NativeWindow(id: id, slot: slot, title: title, client: client, input: input, config: configure(first))
     w.isPopup = popup
     slots[slot] = w
+    // Draw at the output's scale (D203): the scaling of this first configure comes back before the call does. A
+    // Radharc before 14 refuses it, and the window is configured in pixels as it was.
+    try? w.client.acceptScaling()
+    drainEvents(w, loop: &loop)
     loop.append(.configure(w.config), window: id)
     w.bind(loop: &loop)
     return id
@@ -446,6 +464,9 @@ final class WindowSystem {
     }
     if !w.inFlight && w.frameRequested { w.frameDue = Deadline.now } else if w.inFlight { w.frameDue = nil }
     w.config = configure(first)
+    w.scaling = nil
+    try? w.client.acceptScaling()
+    drainEvents(w, loop: &loop)
     loop.append(.configure(w.config), window: w.id)
     w.bind(loop: &loop)
     return true
@@ -457,8 +478,16 @@ final class WindowSystem {
   func drainEvents(_ w: NativeWindow, loop: inout Loop) {
     while let e = try? w.client.nextEvent(deadline: 0) {
       switch e {
+      case .scaling(let s):
+        // Before its configure; or, answering `acceptScaling`, the one in force: it is changed in place, for the
+        // configure not yet given to the program.
+        w.scaling = s
+        if s.seq == w.config.configSeq {
+          w.config = configure(RadharcIPC.Configure(seq: s.seq, width: UInt32(w.config.pixelWidth),
+                                                    height: UInt32(w.config.pixelHeight), focused: w.config.focused), s)
+        }
       case .configure(let c):
-        w.config = configure(c)
+        w.config = configure(c, w.scaling)
         loop.append(.configure(w.config), window: w.id)
       case .closeRequested:
         // Its close box: the program decides.
@@ -564,7 +593,9 @@ extension Loop {
     }
     let opened: RadharcIPC.Opened
     do {
-      opened = try o.client.openPopup(title: title, x: x, y: y, width: UInt32(width), height: UInt32(height))
+      // Points in the owner's content; the compositor places and sizes in device pixels (D203).
+      opened = try o.client.openPopup(title: title, x: o.device(x), y: o.device(y), width: UInt32(o.device(width)),
+                                      height: UInt32(o.device(height)))
     } catch {
       if case .remote(let e) = error { throw .unavailable("the compositor refused the popup (\(e.rawValue))") }
       throw .unavailable("the compositor failed")
@@ -612,7 +643,7 @@ extension Loop {
                              height: Int32) throws(WindowError)
   {
     guard let system = windows, let w = system.window(host), w.connected else { throw .unknownWindow }
-    do { try w.client.embed(token, id: id, area: RadharcIPC.Area(x: x, y: y, width: width, height: height)) } catch {
+    do { try w.client.embed(token, id: id, area: w.device(RadharcIPC.Area(x: x, y: y, width: width, height: height))) } catch {
       throw .unavailable("the compositor refused the view")
     }
     system.drainEvents(w, loop: &self)
@@ -623,7 +654,7 @@ extension Loop {
     throws(WindowError)
   {
     guard let system = windows, let w = system.window(host), w.connected else { throw .unknownWindow }
-    do { try w.client.placeEmbedding(id: id, area: RadharcIPC.Area(x: x, y: y, width: width, height: height)) } catch {
+    do { try w.client.placeEmbedding(id: id, area: w.device(RadharcIPC.Area(x: x, y: y, width: width, height: height))) } catch {
       throw .unavailable("the compositor has no such embedding")
     }
     system.drainEvents(w, loop: &self)
@@ -679,7 +710,7 @@ extension Loop {
   /// A popup's place in its owner's content and its size, again.
   public mutating func setPopupArea(_ id: WindowID, x: Int32, y: Int32, width: Int32, height: Int32) {
     guard let system = windows, let w = system.window(id), w.isPopup, w.connected else { return }
-    try? w.client.setPopupArea(x: x, y: y, width: UInt32(width), height: UInt32(height))
+    try? w.client.setPopupArea(x: w.device(x), y: w.device(y), width: UInt32(w.device(width)), height: UInt32(w.device(height)))
     system.drainEvents(w, loop: &self)
   }
 
@@ -721,7 +752,7 @@ extension Loop {
   /// program's. An empty area takes it away.
   public mutating func showClock(_ id: WindowID, x: Int32, y: Int32, width: Int32, height: Int32, hours24: Bool) {
     guard let system = windows, let w = system.window(id) else { return }
-    let area = RadharcIPC.Area(x: x, y: y, width: max(0, width), height: max(0, height))
+    let area = w.device(RadharcIPC.Area(x: x, y: y, width: max(0, width), height: max(0, height)))
     if let c = w.clock, c.area == area, c.hours24 == hours24 { return }
     w.clock = area.width > 0 && area.height > 0 ? (area, hours24) : nil
     if w.connected { try? w.client.showClock(area: area, hours24: hours24) }

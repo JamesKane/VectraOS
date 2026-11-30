@@ -214,10 +214,21 @@ final class ConsoleWindow: @unchecked Sendable {
     let width = columns * font.width, height = rows * font.height
     let bytes = (width * height * 4 + 4095) & ~4095
     do throws(Status) {
-      let opened: RadharcIPC.Opened
+      var opened: RadharcIPC.Opened
       do { opened = try compositor.open(title: "System log", width: UInt32(width), height: UInt32(height)) } catch {
         print("console: opening a window: \(error)")
         return nil
+      }
+      // A window is asked for in logical pixels, which are more than one device pixel on an output at more than 100%.
+      // The console draws a grid of cells in device pixels and doesn't ask to hear the scale, so it is opened again
+      // for the logical size that is as many pixels as its grid.
+      let made = Int(opened.first.width)
+      if made != width && made > 0 {
+        let logical = (width * width + made / 2) / made, lines = (height * width + made / 2) / made
+        do { opened = try compositor.open(title: "System log", width: UInt32(logical), height: UInt32(lines)) } catch {
+          print("console: opening a window: \(error)")
+          return nil
+        }
       }
       let vmo = try VMO.create(size: bytes)
       let mapping = try VMO.map(vmo, length: bytes)
@@ -280,7 +291,7 @@ final class ConsoleWindow: @unchecked Sendable {
         case .frame(let f):
           credits = Int(f.credits)
           frames += 1
-        case .moved, .viewGone: break  // it doesn't place itself, nor embed
+        case .moved, .viewGone, .scaling: break  // it doesn't place itself, nor embed, nor ask for its scale
         case .dragOver, .dragLeft, .drop, .dragEnded: break  // nor drag
         case .chosen: break  // nor choose
         case .closeRequested: break  // the system log stays (M6l)

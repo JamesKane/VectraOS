@@ -14,7 +14,10 @@ import Testing
   #expect(ea == [.configure(window: a.id, width: 200, height: 100, seq: 1, focused: true), .focus(window: a.id)])
   let (b, _) = s.open(title: "b", width: 200, height: 100)
   #expect(s.focused == b.id && s.windows.map { $0.id } == [a.id, b.id])
-  #expect(b.content.x == a.content.x + 32 && b.content.y == a.content.y + 32)
+  // Each a tab's height and a border down and right of the one before (D203), about the middle of the screen.
+  let step = Scene.tabHeight + Scene.border
+  #expect(b.content.x == a.content.x + step && b.content.y == a.content.y + step)
+  #expect(abs(a.content.x + a.content.width / 2 - 400 + 4 * step) <= step && a.content.y > 60)
 }
 
 @Test func pressSelectsAndReleaseRaises() {
@@ -39,13 +42,14 @@ import Testing
 @Test func theTabMovesAndEdgesSnap() {
   let s = Scene(width: 800, height: 600)
   let (w, _) = s.open(title: "editor", width: 200, height: 100)
+  let (x0, y0) = (w.content.x, w.content.y)
   let tab = w.tab
   _ = s.moveTo(tab.x + 4, tab.y + 4)
   _ = s.button(down: true)
   _ = s.moveBy(100, 50)
-  #expect(w.content.x == 140 && w.content.y == 110)
+  #expect(w.content.x == x0 + 100 && w.content.y == y0 + 50)
   // Within 12 pixels of the left edge: snapped to it.
-  _ = s.moveBy(-130, 0)
+  _ = s.moveBy(-(w.content.x - Scene.border) + 8, 0)
   #expect(w.content.x == Scene.border)
   _ = s.button(down: false)
   #expect(s.takeDamage().width > 0)

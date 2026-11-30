@@ -124,11 +124,15 @@ public enum Settings {
   /// The accent knob's choice (D119): the theme's own, or its cool or warm.
   public static let accent = Setting("Appearance", "Appearance:Accent", "Accent", .string("theme"),
                                      choices: ["theme", "cool", "warm"])
+  /// The UI scale of every output (D203): `automatic`, from each output's size and density, or a percent. One output
+  /// can be set apart from the others by Radharc's ctl (`Outputs:<id>:Scale`).
+  public static let scale = Setting("Appearance", "Appearance:Scale", "Size of the interface", .string("automatic"),
+                                    choices: ["automatic", "100", "125", "150", "175", "200", "250", "300"])
   public static let clock24 = Setting("Deskbar", "Deskbar:Clock24", "24-hour clock", .bool(true))
   public static let gauges = Setting("Deskbar", "Deskbar:Gauges", "Gauges", .bool(true))
 
   /// Every setting, by area, in Settings' order.
-  public static let all = [theme, highContrast, accent, repeatDelay, repeatRate, layout, pointerSpeed, clock24, gauges]
+  public static let all = [theme, highContrast, accent, scale, repeatDelay, repeatRate, layout, pointerSpeed, clock24, gauges]
   public static let areas = ["Appearance", "Keyboard", "Mouse", "Deskbar"]
 
   /// An area's file's attributes (none if it isn't there), as values.

@@ -764,6 +764,12 @@ The rc window's missing frame is WF1.
 
 Added 2026-11-29 (the first audit could not look at either).
 
+**Closed (2026-11-29, D203):** SC1 to SC4 are built: each output has a UI scale (100% to 300%, 150% by default at
+1920 by 1080), Radharc draws its chrome at it, a window is told it by a `scaling` event (RadharcIPC 14), the SDK and
+Kit draw at it, windows open in the middle of their output and cascade, and the prompt follows the output's scale.
+What is below is the audit's finding before the change; the pictures are
+`1920x1080/scale-*-100.png` and `scale-*-150.png`, taken with `capture/tour-scale.sh`.
+
 **What supports a scale today.**
 
 - *UICore.* `Painter.scale` maps logical pixels to device pixels. Shapes,

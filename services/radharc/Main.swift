@@ -145,6 +145,12 @@ final class WindowState: @unchecked Sendable {
   let io: InputOut
   var server: UInt64 = 0
   var pending: [RadharcIPC.Configure] = []
+  /// Each configure's scale (D203), by its sequence, and whether the client asked to hear them (`acceptScaling`); the
+  /// scaling of the configure in force is told once when it asks.
+  var scalings: [RadharcIPC.Scaling] = []
+  var lastScaling = RadharcIPC.Scaling(seq: 0, width: 0, height: 0, scale: 120)
+  var aware = false
+  var sendLast = false
   /// Its presents: those queued, the one on screen, its mode and latency (Presents.swift).
   var presents = WindowPresents()
   var lastLatched: Int64 = 0
@@ -177,11 +183,11 @@ final class WindowState: @unchecked Sendable {
   /// Its frame as drawn for its title, focused and not (Frames.swift),
   /// and those asked of the drawer and not yet drawn.
   var templates: [FrameTemplate] = []
-  var asked: [(title: String, focused: Bool, zoomable: Bool)] = []
+  var asked: [(title: String, focused: Bool, zoomable: Bool, scale: Int)] = []
   /// Its clock's faces drawn (this minute's and the next's), and the
   /// texts asked of the drawer and not yet drawn (D114).
   var clockFaces: [ClockFace] = []
-  var clockAsked: [String] = []
+  var clockAsked: [(text: String, scale: Int)] = []
   init(id: UInt32, io: InputOut) {
     self.id = id
     self.io = io
@@ -332,6 +338,66 @@ final class WindowState: @unchecked Sendable {
     t0 = Clock.monotonic()
   }
 
+  // MARK: UI scale (D203)
+
+  /// `status`'s lines for the scale: each output, `scale <id> <w>x<h>+<x> <percent>%` and how it was set (`auto`,
+  /// `set`), and the setting for every output (under the lock).
+  func scaleStatus() -> String {
+    var out = "scale \(scaleEverywhere == 0 ? "auto" : "\(scaleEverywhere)%")\n"
+    for (o, s) in zip(scene.outputs, outputList()) {
+      let how = ownScale(s.id) > 0 || scaleEverywhere > 0 ? "set" : "auto"
+      out += "output \(s.id) \(o.area.width)x\(o.area.height)+\(o.area.x) \(UIScale.word(o.scale)) \(how)\n"
+    }
+    return out
+  }
+
+  /// What sets an output's scale, in whole percents (0: not set): the one for every output (Settings'
+  /// `Appearance:Scale`, `ctl`'s `scale PERCENT`), and one output's own (`Outputs:<id>:Scale`, `ctl`'s `scale ID PERCENT`).
+  /// An output with neither is at the scale its size and density give (`UIScale.automatic`).
+  var scaleEverywhere = 0
+  /// (An array of pairs: tier 0 has no hashed collections.)
+  var scaleOf: [(id: UInt32, percent: Int)] = []
+  func ownScale(_ id: UInt32) -> Int { scaleOf.first { $0.id == id }?.percent ?? 0 }
+
+  /// The desk's outputs, each with its scale: the display driver's, left to right, or the boot framebuffer's one.
+  func outputList() -> [(id: UInt32, area: Radharc.Rect, millimetres: Int)] {
+    if let sink = framebuffer.display {
+      return sink.lock.withLock {
+        sink.outputs.map { (id: $0.id, area: Radharc.Rect(x: $0.x, y: 0, width: $0.width, height: $0.height), millimetres: $0.millimetres) }
+      }
+    }
+    return [(0, Radharc.Rect(x: 0, y: 0, width: scene.width, height: scene.height), 0)]
+  }
+
+  /// An output's scale, in 120ths: its own setting, else the one for every output, else the automatic one.
+  func scale(of o: (id: UInt32, area: Radharc.Rect, millimetres: Int)) -> Int {
+    let own = ownScale(o.id)
+    if own > 0 { return UIScale.scale(percent: own) }
+    if scaleEverywhere > 0 { return UIScale.scale(percent: scaleEverywhere) }
+    return UIScale.automatic(width: o.area.width, height: o.area.height, millimetres: o.millimetres)
+  }
+
+  /// The scene's outputs from the display's and the scales now (under the lock): windows at another scale are
+  /// configured again, and their frames drawn again.
+  func refreshOutputs() {
+    apply(scene.setOutputs(outputList().map { SceneOutput(area: $0.area, scale: scale(of: $0)) }))
+    noteChanges()
+    wake()
+  }
+
+  /// Sets the scale for every output (0: automatic), or one output's (under the lock); whether `id` is an output.
+  func setScale(percent: Int, output id: UInt32? = nil) -> Bool {
+    if let id {
+      guard outputList().contains(where: { $0.id == id }) else { return false }
+      scaleOf.removeAll { $0.id == id }
+      if percent > 0 { scaleOf.append((id, percent)) }
+    } else {
+      scaleEverywhere = percent
+    }
+    refreshOutputs()
+    return true
+  }
+
   /// The desk `width` by `height` (D147, under the lock): a new shadow,
   /// the scene resized and its effects applied, the GPU's target made
   /// again at the size, and everything composed at the next latch.
@@ -341,6 +407,7 @@ final class WindowState: @unchecked Sendable {
     shadowAddress = UInt(bitPattern: UnsafeMutablePointer<UInt32>.allocate(capacity: width * height))
     unsafe UnsafeMutablePointer<UInt32>(bitPattern: old)!.deallocate()
     apply(scene.resize(width: width, height: height))
+    refreshOutputs()
     if gpu != nil { gpu = makeGPU(width: width, height: height) }
     noteChanges()
     wake()
@@ -565,6 +632,8 @@ final class WindowState: @unchecked Sendable {
 
   /// Composes the damage into the shadow, and copies it to the framebuffer.
   func render() {
+    // A window moved to another output is at its scale (D203), and told.
+    apply(scene.settleScales())
     refreshFrames()
     refreshClocks()
     lateGPU()
@@ -604,6 +673,16 @@ final class WindowState: @unchecked Sendable {
       case .configure(let id, let w, let h, let seq, let focused):
         guard let ws = window(id) else { continue }
         ws.last = RadharcIPC.Configure(seq: seq, width: UInt32(w), height: UInt32(h), focused: focused)
+        // The size in logical pixels, for a client that asked (D203): the scale of the output it is on.
+        let sw = scene.window(id)
+        let scale = sw?.scale ?? UIScale.one
+        // What a client asked for is told back exactly (`logical`); a size that comes from the screen (the desktop, a
+        // fullscreen or a tiled window) is the fewest logical pixels that reach its pixels.
+        let exact = sw.map { !($0.desktop || $0.fullscreen || $0.tiled) } ?? true
+        ws.lastScaling = RadharcIPC.Scaling(
+          seq: seq, width: UInt32(exact ? UIScale.logical(w, scale) : UIScale.logicalCovering(w, scale)),
+          height: UInt32(exact ? UIScale.logical(h, scale) : UIScale.logicalCovering(h, scale)), scale: UInt32(scale))
+        ws.scalings.append(ws.lastScaling)
         queue(ws, ws.last)
       case .focus(let id):
         for ws in windows where ws.last.seq != 0 && ws.last.focused != (ws.id == id) {
@@ -680,14 +759,17 @@ final class WindowState: @unchecked Sendable {
     for w in scene.windows where !w.undecorated && !w.isView {
       let focused = w.id == scene.focused
       let zoomable = w.zoomable
-      if let c = w.chrome, c.fits(title: w.title, focused: focused, zoomable: zoomable, contentWidth: w.content.width,
-                                  contentHeight: w.content.height) { continue }
+      if let c = w.chrome, c.fits(title: w.title, focused: focused, zoomable: zoomable, scale: w.scale,
+                                  contentWidth: w.content.width, contentHeight: w.content.height) { continue }
       guard let ws = window(w.id) else { continue }
+      let scale = w.scale
       func same(_ t: String) -> Bool { t.utf8.elementsEqual(w.title.utf8) }
-      guard let t = ws.templates.first(where: { $0.focused == focused && $0.zoomable == zoomable && same($0.title) }) else {
-        if !ws.asked.contains(where: { $0.focused == focused && $0.zoomable == zoomable && same($0.title) }) {
-          ws.asked.append((w.title, focused, zoomable))
-          drawer.ask(window: w.id, title: w.title, focused: focused, zoomable: zoomable)
+      guard let t = ws.templates.first(where: {
+        $0.focused == focused && $0.zoomable == zoomable && $0.scale == scale && same($0.title)
+      }) else {
+        if !ws.asked.contains(where: { $0.focused == focused && $0.zoomable == zoomable && $0.scale == scale && same($0.title) }) {
+          ws.asked.append((w.title, focused, zoomable, scale))
+          drawer.ask(window: w.id, title: w.title, focused: focused, zoomable: zoomable, scale: scale)
         }
         continue
       }
@@ -699,7 +781,9 @@ final class WindowState: @unchecked Sendable {
   /// the same (under the lock).
   func drawn(_ t: FrameTemplate, window id: UInt32) {
     guard let ws = window(id) else { return }
-    ws.asked.removeAll { $0.focused == t.focused && $0.zoomable == t.zoomable && $0.title.utf8.elementsEqual(t.title.utf8) }
+    ws.asked.removeAll {
+      $0.focused == t.focused && $0.zoomable == t.zoomable && $0.scale == t.scale && $0.title.utf8.elementsEqual(t.title.utf8)
+    }
     ws.templates = ws.templates.filter { $0.focused != t.focused || $0.zoomable != t.zoomable } + [t]
     wake()
   }
@@ -712,18 +796,20 @@ final class WindowState: @unchecked Sendable {
       guard let c = w.clock, let ws = window(w.id) else { continue }
       let now = scene.clockString(w)
       let next = ClockText.text(minuteOfDay: (scene.clockText.minuteOfDay + 1) % (24 * 60), hours24: c.hours24)
-      let (width, height) = (c.area.width, c.area.height)
-      if !(w.clockFace?.fits(text: now, width: width, height: height) ?? false),
-        let f = ws.clockFaces.first(where: { $0.fits(text: now, width: width, height: height) })
+      let (width, height, scale) = (c.area.width, c.area.height, w.scale)
+      if !(w.clockFace?.fits(text: now, width: width, height: height, scale: scale) ?? false),
+        let f = ws.clockFaces.first(where: { $0.fits(text: now, width: width, height: height, scale: scale) })
       {
         scene.setClockFace(w.id, f)
       }
-      ws.clockFaces.removeAll { !$0.fits(text: now, width: width, height: height) && !$0.fits(text: next, width: width, height: height) }
-      for text in [now, next] where !ws.clockFaces.contains(where: { $0.fits(text: text, width: width, height: height) })
-        && !ws.clockAsked.contains(where: { $0.utf8.elementsEqual(text.utf8) })
+      ws.clockFaces.removeAll {
+        !$0.fits(text: now, width: width, height: height, scale: scale) && !$0.fits(text: next, width: width, height: height, scale: scale)
+      }
+      for text in [now, next] where !ws.clockFaces.contains(where: { $0.fits(text: text, width: width, height: height, scale: scale) })
+        && !ws.clockAsked.contains(where: { $0.scale == scale && $0.text.utf8.elementsEqual(text.utf8) })
       {
-        ws.clockAsked.append(text)
-        drawer.ask(clock: w.id, text: text, width: width, height: height)
+        ws.clockAsked.append((text, scale))
+        drawer.ask(clock: w.id, text: text, width: width, height: height, scale: scale)
       }
     }
   }
@@ -732,7 +818,7 @@ final class WindowState: @unchecked Sendable {
   /// the same (under the lock).
   func drawn(_ f: ClockFace, window id: UInt32) {
     guard let ws = window(id) else { return }
-    ws.clockAsked.removeAll { $0.utf8.elementsEqual(f.text.utf8) }
+    ws.clockAsked.removeAll { $0.scale == f.scale && $0.text.utf8.elementsEqual(f.text.utf8) }
     ws.clockFaces.append(f)
     refreshClocks()
     wake()
@@ -1294,8 +1380,9 @@ struct WindowSession: RadharcIPC.WindowHandler {
     }
     guard hasChooser else { throw .unavailable }
     let (w, h, app, qid) = state.lock.withLock {
-      let k = PromptLayout.scale(screenWidth: state.scene.width)
-      let cw = max(1, min(PromptLayout.width * k, state.scene.width) - 2 * PromptLayout.margin * k)
+      let out = state.scene.promptOutput
+      let k = PromptLayout.scale(ui: out.scale)
+      let cw = max(1, min(PromptLayout.width * k, out.area.width) - 2 * PromptLayout.margin * k)
       let a = state.scene.window(ws.id)?.app ?? ""
       return (UInt32(cw), UInt32(PromptLayout.chooserHeight * k), a.isEmpty ? client : a, state.scene.newPromptID())
     }
@@ -1426,6 +1513,15 @@ struct WindowSession: RadharcIPC.WindowHandler {
     guard Int(minWidth) <= state.scene.width, Int(minHeight) <= state.scene.height else { throw .invalid }
     try change { state.scene.setLimits(ws.id, flags: flags, minWidth: Int(minWidth), minHeight: Int(minHeight)) }
   }
+
+  /// The client draws at the UI scale (D203): it hears a `scaling` before each configure from now on, and one now.
+  func acceptScaling() {
+    state.lock.withLock {
+      ws.aware = true
+      ws.sendLast = true
+      if ws.server != 0 { state.dispatcher.wake(ws.server) }
+    }
+  }
 }
 
 /// Held by a window's server: when the client closes it, the window goes.
@@ -1544,6 +1640,7 @@ func startWindow(state: State, client: String, title: String, width: UInt32, hei
       state.windows.append(ws)
       state.apply(effects)
       let first = ws.pending.removeFirst()  // the first configure goes back in the reply
+      ws.scalings.removeAll()
       state.noteChanges()
       state.wake()
       return (ws, first)
@@ -1557,10 +1654,14 @@ func startWindow(state: State, client: String, title: String, width: UInt32, hei
                                          impl: WindowSession(state: state, ws: ws, end: WindowEnd(state: state, id: ws.id),
                                                              client: client))
     let id = try state.dispatcher.add(server) { (s: inout RadharcIPC.WindowServer<WindowSession>) throws(IPCError<Never>) in
+      var scaling: (aware: Bool, scalings: [RadharcIPC.Scaling], last: RadharcIPC.Scaling, sendLast: Bool) = (false, [], ws.lastScaling, false)
       let (pending, frames, moves, gone, closeAsked, drags, chosen) = state.lock.withLock {
         () -> ([RadharcIPC.Configure], [RadharcIPC.Frame], [(x: Int32, y: Int32)], [UInt32], Bool, [DragEvent], [Bool]) in
+        scaling = (ws.aware, ws.scalings, ws.lastScaling, ws.sendLast)
         defer {
           ws.pending = []
+          ws.scalings = []
+          ws.sendLast = false
           ws.frames = []
           ws.moves = []
           ws.viewsGone = []
@@ -1580,7 +1681,16 @@ func startWindow(state: State, client: String, title: String, width: UInt32, hei
       }
       for ch in chosen { try RadharcIPC.WindowEventSender.sendChosen(ch, on: s.connection) }
       for g in gone { try RadharcIPC.WindowEventSender.sendViewGone(g, on: s.connection) }
-      for c in pending { try RadharcIPC.WindowEventSender.sendConfigure(c, on: s.connection) }
+      // The configure in force again, for a client that has just asked to hear its scale (D203); then each configure, its scale first.
+      if scaling.aware && scaling.sendLast && !pending.contains(where: { $0.seq == scaling.last.seq }) {
+        try RadharcIPC.WindowEventSender.sendScaling(scaling.last, on: s.connection)
+      }
+      for c in pending {
+        if scaling.aware, let k = scaling.scalings.last(where: { $0.seq == c.seq }) ?? (scaling.last.seq == c.seq ? scaling.last : nil) {
+          try RadharcIPC.WindowEventSender.sendScaling(k, on: s.connection)
+        }
+        try RadharcIPC.WindowEventSender.sendConfigure(c, on: s.connection)
+      }
       for f in frames { try RadharcIPC.WindowEventSender.sendFrame(f, on: s.connection) }
       // Only where it is now.
       if let m = moves.last { try RadharcIPC.WindowEventSender.sendMoved(x: m.x, y: m.y, on: s.connection) }
@@ -2002,8 +2112,8 @@ final class FrameDrawer: @unchecked Sendable {
   /// A window's frame for a title and focus, or its clock's face for a
   /// time and an area's size (D114).
   enum Job {
-    case frame(window: UInt32, title: String, focused: Bool, zoomable: Bool)
-    case clock(window: UInt32, text: String, width: Int, height: Int)
+    case frame(window: UInt32, title: String, focused: Bool, zoomable: Bool, scale: Int)
+    case clock(window: UInt32, text: String, width: Int, height: Int, scale: Int)
   }
   let lock = Lock()
   var painter: Painter?
@@ -2032,11 +2142,11 @@ final class FrameDrawer: @unchecked Sendable {
         }
         var painter = p
         switch job {
-        case .frame(let window, let title, let focused, let zoomable):
-          let t = FrameTemplate(&painter, title: title, focused: focused, zoomable: zoomable)
+        case .frame(let window, let title, let focused, let zoomable, let scale):
+          let t = FrameTemplate(&painter, title: title, focused: focused, zoomable: zoomable, scale: scale)
           if keep(g, painter) { state.lock.withLock { state.drawn(t, window: window) } }
-        case .clock(let window, let text, let width, let height):
-          let f = ClockFace(&painter, text: text, width: width, height: height)
+        case .clock(let window, let text, let width, let height, let scale):
+          let f = ClockFace(&painter, text: text, width: width, height: height, scale: scale)
           if keep(g, painter) { state.lock.withLock { state.drawn(f, window: window) } }
         }
       }
@@ -2063,13 +2173,13 @@ final class FrameDrawer: @unchecked Sendable {
     ring()
   }
 
-  func ask(window: UInt32, title: String, focused: Bool, zoomable: Bool) {
-    lock.withLock { jobs.append(.frame(window: window, title: title, focused: focused, zoomable: zoomable)) }
+  func ask(window: UInt32, title: String, focused: Bool, zoomable: Bool, scale: Int) {
+    lock.withLock { jobs.append(.frame(window: window, title: title, focused: focused, zoomable: zoomable, scale: scale)) }
     ring()
   }
 
-  func ask(clock window: UInt32, text: String, width: Int, height: Int) {
-    lock.withLock { jobs.append(.clock(window: window, text: text, width: width, height: height)) }
+  func ask(clock window: UInt32, text: String, width: Int, height: Int, scale: Int) {
+    lock.withLock { jobs.append(.clock(window: window, text: text, width: width, height: height, scale: scale)) }
     ring()
   }
 
@@ -2181,6 +2291,7 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
       state.gpu = state.makeGPU(width: state.scene.width, height: state.scene.height)
       if state.gpu == nil { state.gpuLate = (ns, 0, Clock.monotonic() + 500_000_000) }
     }
+    state.lock.withLock { state.refreshOutputs() }
     // The faces windows' titles are drawn in (its manifest's /lib/fonts).
     state.faces = faces(ns)
     print("radharc: \(state.faces.count) faces for the windows' frames")
@@ -2293,6 +2404,7 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
       restoreWorkspaces(state, ns)
       restoreLock(state, ns)
     }
+    settleScale(state, ns)
     state.desk.themes = themes
     state.lock.withLock {
       state.desk.themedSpace = state.scene.current
@@ -2360,7 +2472,8 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
         return theme + state.lock.withLock {
           "screen \(state.scene.width)x\(state.scene.height)\ndisplay "
             + (state.framebuffer.display.map { "\(displayName) outputs \($0.summary), resizes \($0.resizes)" } ?? display)
-            + "\ninput \(inputs)\n"
+            + "\n" + state.scaleStatus()
+            + "input \(inputs)\n"
             + timing(state, admitted)
             + "windows \(state.windows.count)\n" + popupsText(state.scene)
             + "focused \(state.scene.focused)\nframes \(state.frames)\n"

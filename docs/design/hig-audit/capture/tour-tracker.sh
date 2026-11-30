@@ -1,6 +1,7 @@
 #!/bin/bash
-source /tmp/claude-work/lib.sh
-source /tmp/claude-work/qmp.sh
+D=$(cd "$(dirname "$0")" && pwd)
+source "$D/lib.sh"
+source "$D/qmp.sh"
 sleep 33
 tap 788 449
 sleep 2

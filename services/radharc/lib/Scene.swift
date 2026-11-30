@@ -233,8 +233,11 @@ public final class SceneWindow {
 
   /// Content, border and the tab above (just the content, fullscreen).
   /// The frame's border and tab's height: the theme's, or the scene's.
-  public var border: Int { chrome?.border ?? Scene.border }
-  public var tabHeight: Int { chrome?.tabHeight ?? Scene.tabHeight }
+  public var border: Int { chrome?.border ?? UIScale.device(Scene.border, scale) }
+  public var tabHeight: Int { chrome?.tabHeight ?? UIScale.device(Scene.tabHeight, scale) }
+  /// The UI scale it is at (D203), in 120ths: the output that holds most of it. Its frame, its configures' logical
+  /// sizes and its popups are at it.
+  public internal(set) var scale = UIScale.one
   public var frame: Rect {
     if undecorated { return content }
     return Rect(x: content.x - border, y: content.y - tabHeight - border,
@@ -242,7 +245,7 @@ public final class SceneWindow {
   }
   public var tab: Rect {
     if undecorated { return Rect(x: 0, y: 0, width: 0, height: 0) }
-    let w = min(chrome?.tabWidth ?? Scene.tabWidth(title), content.width + 2 * border)
+    let w = min(chrome?.tabWidth ?? Scene.tabWidth(title, scale: scale), content.width + 2 * border)
     return Rect(x: content.x - border, y: content.y - tabHeight - border, width: w, height: tabHeight)
   }
   /// What the window covers: its frame less the space right of the tab.
@@ -257,23 +260,27 @@ public final class SceneWindow {
   public var closeBox: Rect {
     let t = tab
     if !undecorated, let c = chrome { return Rect(x: t.x + c.closeBox.x, y: t.y + c.closeBox.y, width: c.closeBox.width, height: c.closeBox.height) }
-    guard !undecorated, t.width >= 2 * Scene.box + 12 else { return Rect(x: 0, y: 0, width: 0, height: 0) }
-    return Rect(x: t.x + 5, y: t.y + (Scene.tabHeight - Scene.box) / 2, width: Scene.box, height: Scene.box)
+    let box = UIScale.device(Scene.box, scale), th = UIScale.device(Scene.tabHeight, scale)
+    guard !undecorated, t.width >= 2 * box + UIScale.device(12, scale) else { return Rect(x: 0, y: 0, width: 0, height: 0) }
+    return Rect(x: t.x + UIScale.device(5, scale), y: t.y + (th - box) / 2, width: box, height: box)
   }
   public var zoomBox: Rect {
     let t = tab
     if !undecorated, let c = chrome { return Rect(x: t.x + c.zoomBox.x, y: t.y + c.zoomBox.y, width: c.zoomBox.width, height: c.zoomBox.height) }
-    guard !undecorated, t.width >= 2 * Scene.box + 12 else { return Rect(x: 0, y: 0, width: 0, height: 0) }
-    return Rect(x: t.maxX - 5 - Scene.box, y: t.y + (Scene.tabHeight - Scene.box) / 2, width: Scene.box, height: Scene.box)
+    let box = UIScale.device(Scene.box, scale), th = UIScale.device(Scene.tabHeight, scale)
+    guard !undecorated, t.width >= 2 * box + UIScale.device(12, scale) else { return Rect(x: 0, y: 0, width: 0, height: 0) }
+    return Rect(x: t.maxX - UIScale.device(5, scale) - box, y: t.y + (th - box) / 2, width: box, height: box)
   }
   /// What the client said it allows (`setLimits`).
   public var limits = WindowLimits()
   public var resizable: Bool { limits.flags & WindowLimits.notResizable == 0 }
   public var zoomable: Bool { limits.flags & WindowLimits.notZoomable == 0 }
-  /// The smallest content it may be resized to: the scene's floor, or what it asked.
-  var minimum: (width: Int, height: Int) { (max(Scene.minWidth, limits.minWidth), max(Scene.minHeight, limits.minHeight)) }
+  /// The least its content may be, in device pixels: the system's and the client's (`limits`, logical).
+  var minimum: (width: Int, height: Int) {
+    (max(UIScale.device(Scene.minWidth, scale), UIScale.device(limits.minWidth, scale)), max(UIScale.device(Scene.minHeight, scale), UIScale.device(limits.minHeight, scale)))
+  }
   /// The length of border at a corner that resizes: the theme's, or the scene's.
-  var gripLength: Int { chrome?.grip ?? Scene.gripLength }
+  var gripLength: Int { chrome?.grip ?? UIScale.device(Scene.gripLength, scale) }
   /// The border lies outside the content: the frame without its tab.
   var borderRect: Rect {
     Rect(x: content.x - border, y: content.y - border, width: content.width + 2 * border, height: content.height + 2 * border)
@@ -375,7 +382,19 @@ public enum SceneEffect: Equatable, Sendable {
   case arrange(workspace: Int)
 }
 
+/// An output of the desk: where it is, and its UI scale in 120ths (D203).
+public struct SceneOutput: Equatable, Sendable {
+  public var area: Rect
+  public var scale: Int
+  public init(area: Rect, scale: Int) {
+    self.area = area
+    self.scale = UIScale.clamp(scale)
+  }
+}
+
 public final class Scene {
+  /// The scene's own frame's lengths, in logical pixels: a window's frame is the theme's (`window.*`, at its scale),
+  /// and these are what is drawn where it has none. Every one is multiplied by the window's scale (`UIScale.device`).
   public static let tabHeight = 24, border = 5, snap = 12
   /// The scene's own frame's length of border at a corner that resizes, and the
   /// smallest a window may be made.
@@ -392,12 +411,18 @@ public final class Scene {
   public static let box = 10
   /// The title, and room for the close box before it and the zoom box
   /// after.
-  public static func tabWidth(_ title: String) -> Int { title.utf8.count * 8 + 24 + 2 * (box + 6) }
+  public static func tabWidth(_ title: String, scale: Int = UIScale.one) -> Int {
+    title.utf8.count * 8 * scaleCell(scale) + UIScale.device(24 + 2 * (box + 6), scale)
+  }
+  /// The 8 by 16 face's pixel, a whole number of device pixels, where the scene draws its own titles.
+  static func scaleCell(_ scale: Int) -> Int { max(1, (scale + 59) / UIScale.one) }
   /// Where a tab's title starts: past its close box.
   public static let titleInset = 5 + box + 7
 
   public private(set) var width: Int
   public private(set) var height: Int
+  /// The outputs, left to right, each with its scale; the desk is one at scale 1 until the service says (`setOutputs`).
+  public private(set) var outputs: [SceneOutput]
   /// Bottom to top.
   public private(set) var windows: [SceneWindow] = []
   public private(set) var focused: UInt32 = 0
@@ -418,8 +443,86 @@ public final class Scene {
   public init(width: Int, height: Int) {
     self.width = width
     self.height = height
+    outputs = [SceneOutput(area: Rect(x: 0, y: 0, width: width, height: height), scale: UIScale.one)]
     pointer = (width / 2, height / 2)
     damageAll()
+  }
+
+  // MARK: Scale (D203)
+
+  /// The output holding most of `r`, or the nearest to its middle where it is off every one.
+  func output(holding r: Rect) -> SceneOutput {
+    var best = outputs[0], most = -1
+    for o in outputs {
+      let i = o.area.intersection(r)
+      let size = max(0, i.width) * max(0, i.height)
+      if size > most {
+        best = o
+        most = size
+      }
+    }
+    if most > 0 { return best }
+    let cx = r.x + r.width / 2
+    return outputs.min { abs(($0.area.x + $0.area.width / 2) - cx) < abs(($1.area.x + $1.area.width / 2) - cx) } ?? best
+  }
+
+  /// The scale of the output the pointer is on.
+  public var pointerScale: Int { output(holding: Rect(x: pointer.x, y: pointer.y, width: 1, height: 1)).scale }
+
+  /// The outputs now (their places in the desk, and their scales): each window is at the scale of the one that
+  /// holds most of it, and a window whose scale changed has its content sized again to keep its logical size, and a
+  /// configure.
+  public func setOutputs(_ new: [SceneOutput]) -> [SceneEffect] {
+    guard !new.isEmpty, new != outputs else { return [] }
+    outputs = new
+    updateCursorSize()
+    damageAll()
+    return settleScales()
+  }
+
+  /// Each window at the scale of its output (the service calls it before each frame). A window keeps its logical
+  /// size across a change (its content is that many device pixels at the new scale), and its top left corner; the
+  /// desktop and a fullscreen window keep the screen, and a popup takes its owner's scale and its place and size in it.
+  public func settleScales() -> [SceneEffect] {
+    var effects: [SceneEffect] = []
+    for w in windows where !w.isView {
+      let owner = w.popupOf.flatMap { window($0) }
+      let now = owner?.scale ?? (w.desktop || w.fullscreen ? output(holding: w.content).scale : output(holding: w.frame).scale)
+      guard now != w.scale else { continue }
+      effects += rescale(w, to: now)
+    }
+    // A view shown by a window is at its scale.
+    for v in windows where v.isView {
+      guard let h = v.embedding.flatMap({ window($0.host) }), h.scale != v.scale else { continue }
+      v.scale = h.scale
+      effects.append(configure(v))
+    }
+    return effects
+  }
+
+  func rescale(_ w: SceneWindow, to now: Int) -> [SceneEffect] {
+    add(damage: w.painted)
+    let old = w.scale
+    w.scale = now
+    func conv(_ v: Int) -> Int { UIScale.device(UIScale.logical(v, old), now) }
+    if !(w.desktop || w.fullscreen || w.tiled) {
+      w.content.width = conv(w.content.width)
+      w.content.height = conv(w.content.height)
+      if let back = w.zoomedFrom {
+        w.zoomedFrom = Rect(x: back.x, y: back.y, width: conv(back.width), height: conv(back.height))
+        w.content = zoomArea(for: w)
+      }
+      if w.popupOf != nil {
+        // Its place in the owner is a position, rounded like a size.
+        w.popupAt = ((w.popupAt.x * now + old / 2) / old, (w.popupAt.y * now + old / 2) / old)
+        if let n = w.popupNext {
+          w.popupNext = ((n.x * now + old / 2) / old, (n.y * now + old / 2) / old, conv(n.width), conv(n.height))
+        }
+      }
+    }
+    w.asked = (w.content.width, w.content.height)
+    add(damage: w.painted)
+    return [configure(w)]
   }
 
   /// The screen `w` by `h` now (D147: an output's mode changed): the
@@ -434,6 +537,8 @@ public final class Scene {
     width = w
     height = h
     pointer = (min(pointer.x, w - 1), min(pointer.y, h - 1))
+    // One output is the desk; the service sets several again once it has them (`setOutputs`).
+    if outputs.count == 1 { outputs[0].area = Rect(x: 0, y: 0, width: w, height: h) }
     var effects: [SceneEffect] = []
     for win in windows where !win.isView && win.popupOf == nil && !win.tiled {
       let top = win.tabHeight + win.border
@@ -478,12 +583,47 @@ public final class Scene {
 
   public func window(_ id: UInt32) -> SceneWindow? { windows.first { $0.id == id } }
 
-  /// A new window, cascaded, on top and focused; its first configure.
+  /// The part of `r` a panel leaves free: where a window is zoomed to, and where a new one opens. Each panel on the
+  /// screen takes the larger of what lies left, right, above and below it.
+  func freeArea(of r: Rect, excluding w: SceneWindow? = nil) -> Rect {
+    var area = r
+    for p in windows where p.panel && p.shows && !p.isView && p !== w {
+      let f = p.frame
+      guard !area.intersection(f).isEmpty else { continue }
+      let sides = [Rect(x: area.x, y: area.y, width: f.x - area.x, height: area.height),
+                   Rect(x: f.maxX, y: area.y, width: area.maxX - f.maxX, height: area.height),
+                   Rect(x: area.x, y: area.y, width: area.width, height: f.y - area.y),
+                   Rect(x: area.x, y: f.maxY, width: area.width, height: area.maxY - f.maxY)]
+      var best = sides[0]
+      for s in sides where max(0, s.width) * max(0, s.height) > max(0, best.width) * max(0, best.height) { best = s }
+      if best.width > 0 && best.height > 0 { area = best }
+    }
+    return area
+  }
+
+  /// A new window `w` by `h` logical pixels, cascaded in the output the pointer is on, on top and focused; its
+  /// first configure. A window opens where Be's do: the first one in the middle of what a panel leaves of the
+  /// output, the next each a tab's height down and right, and past the room for a few, back to the start. So
+  /// it is placed by the output's size and its scale, never by pixels from a corner (D203).
   public func open(title: String, width w: Int, height h: Int) -> (SceneWindow, [SceneEffect]) {
-    let n = windows.filter { !$0.isView }.count
-    let x = min(max(40 + 32 * n, Scene.border), max(Scene.border, width - w - Scene.border))
-    let y = min(max(60 + 32 * n, Scene.tabHeight + Scene.border), max(Scene.tabHeight + Scene.border, height - h - Scene.border))
-    let win = SceneWindow(id: nextID, title: title, content: Rect(x: x, y: y, width: w, height: h))
+    let n = windows.filter { !$0.isView && !$0.desktop && !$0.panel && $0.popupOf == nil && !$0.fullscreen }.count
+    let out = output(holding: Rect(x: pointer.x, y: pointer.y, width: 1, height: 1))
+    let s = out.scale
+    let (cw, ch) = (UIScale.device(w, s), UIScale.device(h, s))
+    let (b, tab) = (UIScale.device(Scene.border, s), UIScale.device(Scene.tabHeight, s))
+    let frame = (width: cw + 2 * b, height: ch + tab + 2 * b)
+    let area = freeArea(of: out.area)
+    let step = tab + b
+    // How many steps of cascade the area has room for, at most eight; the run is centred on the middle.
+    let room = max(0, min((area.width - frame.width) / max(1, step), (area.height - frame.height) / max(1, step)))
+    let run = min(room, 8)
+    let k = n % (run + 1) - run / 2
+    let fx = area.x + (area.width - frame.width) / 2 + k * step
+    let fy = area.y + (area.height - frame.height) / 2 + k * step
+    let x = min(max(fx, area.x), max(area.x, area.maxX - frame.width)) + b
+    let y = min(max(fy, area.y), max(area.y, area.maxY - frame.height)) + tab + b
+    let win = SceneWindow(id: nextID, title: title, content: Rect(x: x, y: y, width: cw, height: ch))
+    win.scale = s
     nextID += 1
     win.workspace = current
     insertOnTop(win)
@@ -608,21 +748,11 @@ public final class Scene {
   /// on the screen leaves the larger of what lies left, right, above and
   /// below it.
   public func zoomArea(for w: SceneWindow) -> Rect {
-    var area = Rect(x: 0, y: 0, width: width, height: height)
-    for p in windows where p.panel && p.shows && !p.isView && p !== w {
-      let f = p.frame
-      guard !area.intersection(f).isEmpty else { continue }
-      let sides = [Rect(x: area.x, y: area.y, width: f.x - area.x, height: area.height),
-                   Rect(x: f.maxX, y: area.y, width: area.maxX - f.maxX, height: area.height),
-                   Rect(x: area.x, y: area.y, width: area.width, height: f.y - area.y),
-                   Rect(x: area.x, y: f.maxY, width: area.width, height: area.maxY - f.maxY)]
-      var best = sides[0]
-      for s in sides where max(0, s.width) * max(0, s.height) > max(0, best.width) * max(0, best.height) { best = s }
-      if best.width > 0 && best.height > 0 { area = best }
-    }
+    let area = freeArea(of: output(holding: w.frame).area, excluding: w)
     let b = w.border, t = w.tabHeight
-    let (minW, minH) = (max(1, w.limits.minWidth), max(1, w.limits.minHeight))
-    return Rect(x: area.x + b, y: area.y + t + b, width: max(minW, area.width - 2 * b), height: max(minH, area.height - t - 2 * b))
+    let (minW, minH) = (max(1, UIScale.device(w.limits.minWidth, w.scale)), max(1, UIScale.device(w.limits.minHeight, w.scale)))
+    return Rect(x: area.x + b, y: area.y + t + b, width: UIScale.fit(max(minW, area.width - 2 * b), w.scale),
+                height: UIScale.fit(max(minH, area.height - t - 2 * b), w.scale))
   }
 
   // MARK: Views
@@ -651,7 +781,10 @@ public final class Scene {
     v.content.width = area.width
     v.content.height = area.height
     if let r = screenRect(v) { add(damage: r) }
-    guard v.asked != (area.width, area.height) else { return [] }
+    // A view is at its host's scale (D203), and told if that changed.
+    let scaled = v.scale != h.scale
+    v.scale = h.scale
+    guard v.asked != (area.width, area.height) || scaled else { return [] }
     v.asked = (area.width, area.height)
     return [configure(v)]
   }
@@ -683,6 +816,7 @@ public final class Scene {
     let p = SceneWindow(id: nextID, title: title, content: Rect(x: o.content.x + x, y: o.content.y + y, width: w, height: h))
     nextID += 1
     p.popupOf = owner
+    p.scale = o.scale
     p.popupAt = (x, y)
     p.hidden = o.hidden
     p.away = o.away
@@ -890,7 +1024,7 @@ public final class Scene {
     w.limits = WindowLimits(flags: flags, minWidth: max(0, minWidth), minHeight: max(0, minHeight))
     add(damage: w.painted)
     guard !w.undecorated, !w.isView else { return [] }
-    let size = (max(w.content.width, w.limits.minWidth), max(w.content.height, w.limits.minHeight))
+    let size = (max(w.content.width, UIScale.device(w.limits.minWidth, w.scale)), max(w.content.height, UIScale.device(w.limits.minHeight, w.scale)))
     guard size != (w.content.width, w.content.height) else { return [] }
     return resize(id, width: size.0, height: size.1)
   }
@@ -906,9 +1040,12 @@ public final class Scene {
       return []
     }
     add(damage: win.painted)
-    win.asked = (w, h)
-    win.content.width = w
-    win.content.height = h
+    // Whole logical sizes, as a drag gives (`fit`).
+    let screen = win.desktop || win.fullscreen
+    let (fw, fh) = (screen ? w : UIScale.fit(w, win.scale), screen ? h : UIScale.fit(h, win.scale))
+    win.asked = (fw, fh)
+    win.content.width = fw
+    win.content.height = fh
     add(damage: win.painted)
     return [configure(win)]
   }
@@ -1014,6 +1151,7 @@ public final class Scene {
     add(damage: cursorRect)
     if drag != nil { add(damage: badgeRect) }
     pointer = (nx, ny)
+    updateCursorSize()
     cursorKind = cursorKindNow()
     add(damage: cursorRect)
     // A drag: the badge follows, and the window under it hears.
@@ -1055,19 +1193,21 @@ public final class Scene {
   func resized(_ origin: Rect, _ e: Edges, _ dx: Int, _ dy: Int, _ w: SceneWindow) -> Rect {
     let (minW, minH) = w.minimum
     var r = origin
-    if e.contains(.right) { r.width = max(minW, origin.width + dx) }
+    // Whole logical sizes (`fit`): what a client draws at its scale then fills the buffer exactly (D203).
+    let fit = { (px: Int) in UIScale.fit(px, w.scale) }
+    if e.contains(.right) { r.width = fit(max(minW, origin.width + dx)) }
     if e.contains(.left) {
-      r.width = max(minW, origin.width - dx)
+      r.width = fit(max(minW, origin.width - dx))
       r.x = origin.maxX - r.width
     }
-    if e.contains(.bottom) { r.height = max(minH, origin.height + dy) }
+    if e.contains(.bottom) { r.height = fit(max(minH, origin.height + dy)) }
     if e.contains(.top) {
-      r.height = max(minH, origin.height - dy)
+      r.height = fit(max(minH, origin.height - dy))
       r.y = origin.maxY - r.height
       let least = w.tabHeight + w.border
       if r.y < least {
         r.y = least
-        r.height = origin.maxY - least
+        r.height = fit(origin.maxY - least)
       }
     }
     return r
@@ -1075,14 +1215,16 @@ public final class Scene {
 
   func snapX(_ x: Int, _ w: SceneWindow) -> Int {
     let left = w.border, right = width - w.content.width - w.border
-    if abs(x - left) <= Scene.snap { return left }
-    if abs(x - right) <= Scene.snap { return right }
+    let snap = UIScale.device(Scene.snap, w.scale)
+    if abs(x - left) <= snap { return left }
+    if abs(x - right) <= snap { return right }
     return x
   }
   func snapY(_ y: Int, _ w: SceneWindow) -> Int {
     let top = w.tabHeight + w.border, bottom = height - w.content.height - w.border
-    if abs(y - top) <= Scene.snap { return top }
-    if abs(y - bottom) <= Scene.snap { return bottom }
+    let snap = UIScale.device(Scene.snap, w.scale)
+    if abs(y - top) <= snap { return top }
+    if abs(y - bottom) <= snap { return bottom }
     return y
   }
 
@@ -1256,9 +1398,13 @@ public final class Scene {
   /// The questions asked, the oldest on screen.
   public private(set) var prompts = Prompts()
 
+  /// The output a question is shown on: the one the pointer was on when it was asked, or the screen locked.
+  public var promptOutput: SceneOutput { homeOutput.flatMap { h in outputs.first { $0.area.x == h } } ?? outputs[0] }
+  var homeOutput: Int?
+
   /// Where the question on screen is drawn, if one is.
   public var promptLayout: PromptLayout? {
-    prompts.showing.map { PromptLayout($0, screenWidth: width, screenHeight: height) }
+    prompts.showing.map { PromptLayout($0, area: promptOutput.area, ui: promptOutput.scale) }
   }
 
   public func newPromptID() -> UInt64 { prompts.newID() }
@@ -1271,6 +1417,7 @@ public final class Scene {
 
   public func setLocked(_ on: Bool, now: Int64) {
     guard on != locked else { return }
+    homeOutput = output(holding: Rect(x: pointer.x, y: pointer.y, width: 1, height: 1)).area.x
     prompts.setLocked(on, now: now)
     press = nil
     given = 0
@@ -1282,6 +1429,7 @@ public final class Scene {
 
   /// Queues `q`. Shown, it dims the screen, and a press under way ends.
   public func ask(_ q: PromptQuestion, now: Int64) {
+    if prompts.showing == nil { homeOutput = output(holding: Rect(x: pointer.x, y: pointer.y, width: 1, height: 1)).area.x }
     guard prompts.ask(q, now: now) else { return }
     press = nil
     damageAll()
@@ -1319,13 +1467,18 @@ public final class Scene {
 
   // MARK: Composing
 
-  /// The cursors' sheet: each a `cursorWidth` by `cursorHeight` cell, one under the next, in the order
+  /// The cursors' sheet: each a `cursorMax` square cell, one under the next, in the order
   /// of `CursorKind`: the arrow, then a pointer's resize shapes, left-right, up-down, and the two diagonals.
   static let cursorWidth = 16, cursorHeight = 16, cursorKinds = 5
+  /// The cell of the sheet, room for the cursor at 300%: at a scale the cursor is drawn in its top left, as many
+  /// device pixels square as the scale makes 16 logical pixels, each pixel of the base shape repeated to fill it.
+  static let cursorMax = 3 * cursorWidth
   /// Where each cursor's point is in its cell: the arrow's at its tip, a resize's at its middle.
-  static func cursorHotspot(_ kind: Int) -> (x: Int, y: Int) { kind == 0 ? (0, 0) : (7, 7) }
+  static func cursorHotspot(_ kind: Int, cell: Int = cursorWidth) -> (x: Int, y: Int) {
+    kind == 0 ? (0, 0) : (7 * cell / cursorWidth, 7 * cell / cursorWidth)
+  }
   /// 1 outline, 2 fill, 0 clear.
-  static let cursorShape: [UInt8] = {
+  static let cursorBase: [UInt8] = {
     let w = cursorWidth, h = cursorHeight
     var sheet = [UInt8](repeating: 0, count: w * h * cursorKinds)
     // The arrow.
@@ -1372,17 +1525,44 @@ public final class Scene {
     shape(4) { x, y in slant(15 - x, y) }
     return sheet
   }()
+  /// The cursor's size in device pixels: 16 logical pixels at the scale of the output the pointer is on (D203).
+  public internal(set) var cursorCell = Scene.cursorWidth
+  /// Its sheet at that size, `cursorMax` pixels a row (the GPU's texture, and the CPU's source).
+  public internal(set) var cursorSheet: [UInt8] = Scene.cursorSheet(cell: Scene.cursorWidth)
+  /// The sheet at `cell` pixels: the base shape's pixels repeated, nearest first, so that an arrow's one-pixel
+  /// outline is as wide as the scale makes a logical pixel.
+  static func cursorSheet(cell: Int) -> [UInt8] {
+    var sheet = [UInt8](repeating: 0, count: cursorMax * cursorMax * cursorKinds)
+    for kind in 0..<cursorKinds {
+      for y in 0..<cell {
+        for x in 0..<cell {
+          sheet[(kind * cursorMax + y) * cursorMax + x] =
+            cursorBase[(kind * cursorHeight + y * cursorHeight / cell) * cursorWidth + x * cursorWidth / cell]
+        }
+      }
+    }
+    return sheet
+  }
+  /// The cursor at the scale of the output the pointer is on; its old and new places damaged.
+  func updateCursorSize() {
+    let cell = min(Scene.cursorMax, UIScale.device(Scene.cursorWidth, pointerScale))
+    guard cell != cursorCell else { return }
+    add(damage: cursorRect)
+    cursorCell = cell
+    cursorSheet = Scene.cursorSheet(cell: cell)
+    add(damage: cursorRect)
+  }
   /// Which cursor shows: 0 the arrow, 1 left-right, 2 up-down, 3 and 4 the diagonals (`\` and `/`).
   public internal(set) var cursorKind = 0
   var cursorRect: Rect {
-    let h = Scene.cursorHotspot(cursorKind)
-    return Rect(x: pointer.x - h.x, y: pointer.y - h.y, width: Scene.cursorWidth, height: Scene.cursorHeight)
+    let h = Scene.cursorHotspot(cursorKind, cell: cursorCell)
+    return Rect(x: pointer.x - h.x, y: pointer.y - h.y, width: cursorCell, height: cursorCell)
   }
   /// The quad that draws the cursor over `r`.
   func cursorQuad(_ r: Rect) -> Quad? {
     let c = cursorRect, cr = c.intersection(r)
     guard !cr.isEmpty else { return nil }
-    return Quad(cr, sx: cr.x - c.x, sy: cursorKind * Scene.cursorHeight + cr.y - c.y, kind: Quad.cursor)
+    return Quad(cr, sx: cr.x - c.x, sy: cursorKind * Scene.cursorMax + cr.y - c.y, kind: Quad.cursor)
   }
   /// The cursor's kind at the pointer: a resize shape over a border that resizes, and while one is dragged.
   func cursorKindNow() -> Int {
@@ -1590,8 +1770,8 @@ public final class Scene {
         }
       } else if !w.undecorated {
         // Border, tab, title, the scene's own (none: fullscreen, the desktop).
-        let body = Rect(x: w.content.x - Scene.border, y: w.content.y - Scene.border,
-                        width: w.content.width + 2 * Scene.border, height: w.content.height + 2 * Scene.border)
+        let body = Rect(x: w.content.x - w.border, y: w.content.y - w.border,
+                        width: w.content.width + 2 * w.border, height: w.content.height + 2 * w.border)
         // (Only the border: the content's ground is drawn below.)
         body.pieces(outside: w.content) { fill($0, focused ? decorations.edgeFocused : decorations.edge) }
         let tab = w.tab
@@ -1635,7 +1815,7 @@ public final class Scene {
       // the time in the scene's glyphs, right-aligned and centred.
       if let cr = clockRect(w) {
         let text = clockString(w)
-        if let f = w.clockFace, f.fits(text: text, width: cr.width, height: cr.height) {
+        if let f = w.clockFace, f.fits(text: text, width: cr.width, height: cr.height, scale: w.scale) {
           let c = cr.intersection(r)
           if !c.isEmpty {
             var index = list.images.firstIndex { $0.window == w.id && $0.image == Scene.clockImage }
@@ -1766,7 +1946,7 @@ public final class Scene {
       default:  // the cursor
         for y in c.y..<c.maxY {
           for x in c.x..<c.maxX {
-            let s = Scene.cursorShape[(Int(q.sy) + y - c.y) * Scene.cursorWidth + Int(q.sx) + x - c.x]
+            let s = cursorSheet[(Int(q.sy) + y - c.y) * Scene.cursorMax + Int(q.sx) + x - c.x]
             if s != 0 { unsafe target[y * stride + x] = s == 1 ? decorations.cursorOutline : decorations.cursorFill }
           }
         }
@@ -1784,7 +1964,8 @@ public final class Scene {
   }
 
   /// The cursor's pixels: 0 clear, 1 its outline, 2 its body.
-  public static var cursor: (width: Int, height: Int, shape: [UInt8]) { (cursorWidth, cursorHeight * cursorKinds, cursorShape) }
+  /// The cursor's sheet as the GPU holds it: its size, and the pixels at the scale now (`cursorCell`).
+  public static var cursorTexture: (width: Int, height: Int) { (cursorMax, cursorMax * cursorKinds) }
 
   /// The prompt's seal (D121's GPU renderer draws it from a texture): its
   /// radius, and its pixel at (dx, dy) from its centre, if it has one.

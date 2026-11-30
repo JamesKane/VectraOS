@@ -20,16 +20,19 @@
 #    other tours' are 1280x800's.
 #
 # run.sh ESP THEN-SCRIPT [RES] [timeout]
-# Set VX to a built vx (default .build/debug/vx), OUT to where the screenshots go.
+# Set VX to a built vx (default .build/debug/vx of this checkout), OUT to where the screenshots go (default $WORK/shots),
+# WORK to the directory its socket, run and log are in; EDK2 to the firmware (default build/arm64/edk2).
 ESP=$1; THEN=$2; RES=${3:-1280x800}; T=${4:-240}
 W=${RES%x*}; H=${RES#*x}
 ROOT=$(cd "$(dirname "$0")/../../../.." && pwd)
-export SCREEN_W=$W SCREEN_H=$H QMP=/tmp/hig-qmp.sock OUT=${OUT:-/tmp/hig-shots}
+# Every path is under WORK (one directory for each checkout, so that two runs of two worktrees never share a socket).
+WORK=${WORK:-${TMPDIR:-/tmp}/hig-$(printf %s "$ROOT" | cksum | cut -d" " -f1)}  # short: a socket's path is 104 bytes at most
+export SCREEN_W=$W SCREEN_H=$H QMP=$WORK/qmp.sock OUT=${OUT:-$WORK/shots}
 export VX=${VX:-$ROOT/.build/debug/vx}
-mkdir -p "$OUT"
-rm -rf /tmp/hig-qrun
+mkdir -p "$OUT" "$WORK"
+rm -rf "$WORK/qrun"
 cd "$ROOT"
-tools/qemu.sh --test "launcher: started" --then "$THEN" --timeout "$T" arm64 "$ESP" /tmp/hig-qrun "${EDK2:-$ROOT/build/arm64/edk2}" \
+tools/qemu.sh --test "launcher: started" --then "$THEN" --timeout "$T" arm64 "$ESP" "$WORK/qrun" "${EDK2:-$ROOT/build/arm64/edk2}" \
   -qmp unix:$QMP,server=on,wait=off \
-  -device virtio-gpu-pci,id=gpu0,iommu_platform=on,disable-legacy=on,max_outputs=2,edid=on,xres=$W,yres=$H > /tmp/hig-lastrun.log 2>&1
+  -device virtio-gpu-pci,id=gpu0,iommu_platform=on,disable-legacy=on,max_outputs=2,edid=on,xres=$W,yres=$H > "$WORK/lastrun.log" 2>&1
 echo "exit $?"

@@ -6,7 +6,7 @@ src services/radharc/lib/Protocol.swift
 # SYNOPSIS
 
 ```text
-protocol todhchai.radharc.Window version 13
+protocol todhchai.radharc.Window version 14
 call setTitle(title: String)
 call addImage(
     id: UInt32,
@@ -60,11 +60,13 @@ call drawnIn(generation: UInt64)
 call setPresentMode(mode: PresentMode)
 call setLimits(flags: UInt32, minWidth: UInt32, minHeight: UInt32)
   throws(WindowError)
+call acceptScaling()
+event scaling(s: Scaling)
 ```
 
 # DESCRIPTION
 
-Protocol `todhchai.radharc.Window`, version 13, of library `RadharcIPC`, its messages in the one wire format (wire(6)).
+Protocol `todhchai.radharc.Window`, version 14, of library `RadharcIPC`, its messages in the one wire format (wire(6)).
 
 | Method | Kind | Since | Ordinal |
 | `setTitle` | call | 1 | `0x12b80717e2059442` |
@@ -101,6 +103,8 @@ Protocol `todhchai.radharc.Window`, version 13, of library `RadharcIPC`, its mes
 | `drawnIn` | call | 10 | `0x6955f9aefa470b2f` |
 | `setPresentMode` | call | 12 | `0x518b8608b9cf2430` |
 | `setLimits` | call | 13 | `0x1cd7228e064ba2bc` |
+| `acceptScaling` | call | 14 | `0x287afdeac2d9f579` |
+| `scaling` | event | 14 | `0x45ddfe9905a56501` |
 
 : `addImage`
   Image `id`: `width` by `height` 32-bit 0x00RRGGBB pixels in `vmo`,
@@ -222,6 +226,13 @@ Protocol `todhchai.radharc.Window`, version 13, of library `RadharcIPC`, its mes
   resized or zoomed to (0: the system's own least, 64 by 32); a window
   smaller than its least is made as large. `invalid` for a least no
   screen holds. A window that never calls it is resizable and zoomable.
+: `acceptScaling`
+  The client draws at the output's UI scale: from now on a `scaling` comes before each `configure`,
+  and one now for the configure in force. A window that never calls it is configured as before, `width` by
+  `height` device pixels of a window at 120, and draws at 1x on an output of any scale; an older Radharc
+  refuses the call and the window is that.
+: `scaling`
+  The scale of the configure that follows: its size in logical pixels and the output's scale (`Scaling`).
 
 @node layouts Message layouts
 
@@ -542,6 +553,19 @@ Request body, 16 bytes inline:
 
 Reply body: empty.
 
+## acceptScaling
+
+Request body: empty.
+
+Reply body: empty.
+
+## scaling
+
+Event body, 24 bytes inline:
+
+| Offset | Size | Field | Type |
+| 0 | 24 | `s` | Scaling (inline) |
+
 @node types Types
 
 ## struct PixelTag
@@ -584,6 +608,21 @@ aligned to 8, 24 bytes inline:
 | 8 | 4 | `width` | UInt32 |
 | 12 | 4 | `height` | UInt32 |
 | 16 | 1 | `focused` | Bool |
+
+## struct Scaling
+
+What the pixels of a configure are in the window's own units: `width` by `height` in logical pixels,
+at `scale` in 120ths (120 is 100%, 180 is 150%: a logical pixel is `scale / 120` device pixels, snapped to
+whole ones), the UI scale of the output that holds the window. `Configure.width` and `height` are the buffer's
+size in device pixels.
+
+aligned to 8, 24 bytes inline:
+
+| Offset | Size | Field | Type |
+| 0 | 8 | `seq` | UInt64 |
+| 8 | 4 | `width` | UInt32 |
+| 12 | 4 | `height` | UInt32 |
+| 16 | 4 | `scale` | UInt32 |
 
 ## struct Frame
 

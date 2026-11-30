@@ -20,7 +20,7 @@ Each area has a manifest of its own, which names the area in `PREFS_AREA` and ma
 The areas are:
 
 : Appearance
-  `Appearance:Theme`, a radio button for each theme, by its name; `Appearance:HighContrast`, a check box; `Appearance:Accent`, the theme's own accent or its cool or warm one.
+  `Appearance:Theme`, a radio button for each theme, by its name; `Appearance:HighContrast`, a check box; `Appearance:Accent`, the theme's own accent or its cool or warm one; `Appearance:Scale`, "Size of the interface", a radio button each for Automatic and 100%, 125%, 150%, 175%, 200%, 250% and 300%.
   radharc(4) puts them in force as they change.
 : Keyboard
   `Keyboard:RepeatDelay`, in milliseconds, `Keyboard:RepeatRate`, repeats a second, and `Keyboard:Layout`, a radio button each for US English, UK English and German (`us`, `uk`, `de`).
