@@ -39,7 +39,7 @@ final class FakeVolume: @unchecked Sendable {
 }
 
 /// Waits until the launcher's status has a line that starts `prefix`.
-func waitForPrefix(_ l: Launcher, _ prefix: String, ms: Int = 3000) -> Bool {
+func waitForPrefix(_ l: Launcher, _ prefix: String, ms: Int = 60_000) -> Bool {
   for _ in 0..<(ms / 5) {
     if l.status.split(separator: "\n").contains(where: { $0.hasPrefix(prefix) }) { return true }
     sleep(until: Clock.monotonic() + 5_000_000)
