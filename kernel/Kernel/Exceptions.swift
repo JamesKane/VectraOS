@@ -12,6 +12,9 @@ func arch_exception(_ frame: UnsafeMutablePointer<arch_exception_frame_t>) {
     #else
     let asynchronous = false
     #endif
+    #if arch(x86_64)
+    if unsafe frame.pointee.vector == 2, Ipi.handleNmi(frame) { return }
+    #endif
     if unsafe ExceptionFrame.fromUser(frame.pointee), !asynchronous {
         unsafe UserTraps.handle(frame)
         return

@@ -98,6 +98,11 @@ enum Ipi {
     }
 
     private static let stopped = Atomic<Int>(0)
+    /// A bit per CPU that has taken the stop (so a failed stop can say which did not).
+    private static let stoppedMask = Atomic<UInt64>(0)
+    /// A bit per CPU asked to report where it is, by NMI (`reportUnstopped`).
+    private static let nmiRequested = Atomic<UInt64>(0)
+    private static let nmiReported = Atomic<UInt64>(0)
     /// Stopped CPUs power off (arm64's PSCI CPU_OFF) rather than halt: a
     /// warm boot's (D101). Set before the IPIs go, read after they come.
     nonisolated(unsafe) private static var offline = false
@@ -122,8 +127,87 @@ enum Ipi {
         while stopped.load(ordering: .acquiring) < targets && Clock.now() < deadline {
             arch_spin_pause()
         }
-        return stopped.load(ordering: .acquiring)
+        let count = stopped.load(ordering: .acquiring)
+        if count < targets { reportUnstopped() }
+        return count
     }
+
+    /// A CPU that never took the stop is running with interrupts masked (or
+    /// stuck in an interrupt/NMI): say which, and on amd64 where, with an NMI
+    /// (the one interrupt masking doesn't hold back).
+    private static func reportUnstopped() {
+        guard let console = panicConsole else { return }
+        let me = Cpu.current
+        var asked: UInt64 = 0
+        for i in 0..<Smp.count where UInt32(i) != me && isReady(i) && stoppedMask.load(ordering: .acquiring) & (1 << UInt64(i)) == 0 {
+            let record = unsafe UnsafePointer<PerCpu>(bitPattern: UInt(Smp.records[i]))!
+            console.write("croi kernel: cpu ")
+            console.write(decimal: UInt64(i))
+            console.write(" did not stop: irqs ")
+            console.write(decimal: unsafe record.pointee.interruptCount)
+            console.write(", spinlocks held ")
+            console.write(decimal: UInt64(unsafe record.pointee.spinLocksHeld))
+            console.write(", mailbox ")
+            console.write(hex: UInt64(unsafe record.pointee.ipiPending.load(ordering: .relaxed)))
+            console.write(", in interrupt ")
+            console.write(unsafe record.pointee.interruptFrame != 0 ? "yes" : "no")
+            console.write("\n")
+            #if arch(x86_64)
+            asked |= 1 << UInt64(i)
+            #endif
+        }
+        #if arch(x86_64)
+        guard asked != 0 else { return }
+        nmiRequested.bitwiseOr(asked, ordering: .releasing)
+        for i in 0..<Smp.count where asked & (1 << UInt64(i)) != 0 {
+            let record = unsafe UnsafePointer<PerCpu>(bitPattern: UInt(Smp.records[i]))!
+            _ = LocalApic.sendCommand(apicId: unsafe record.pointee.hardwareId, 4 << 8 | 1 << 14)  // NMI
+        }
+        let giveUp = Clock.now() + 50_000_000
+        while nmiReported.load(ordering: .acquiring) & asked != asked && Clock.now() < giveUp {
+            arch_spin_pause()
+        }
+        #endif
+    }
+
+    #if arch(x86_64)
+    /// The NMI a failed stop sent: prints where this CPU was. False for any
+    /// other NMI.
+    static func handleNmi(_ frame: UnsafeMutablePointer<arch_exception_frame_t>) -> Bool {
+        let me = UInt64(Cpu.current)
+        guard nmiRequested.load(ordering: .acquiring) & (1 << me) != 0, let console = panicConsole else { return false }
+        console.write("croi kernel: cpu ")
+        console.write(decimal: me)
+        console.write(" NMI at ")
+        var frames = InlineArray<16, UInt64>(repeating: 0)
+        let (pc, count) = unsafe Sampler.backtrace(frame, Scheduler.current, &frames, encode: false)
+        console.write(hex: pc)
+        console.write(unsafe ExceptionFrame.fromUser(frame.pointee) ? " (user)" : " (kernel)")
+        console.write(unsafe ExceptionFrame.interruptsWereEnabled(frame.pointee) ? " IF=1" : " IF=0")
+        console.write(", thread ")
+        console.write(Scheduler.current.pointee.name)
+        console.write(", frames:")
+        for i in 0..<count {
+            console.write(" ")
+            console.write(hex: frames[i])
+        }
+        if LocalApic.x2apic {
+            console.write("\n  ISR ")
+            for i in (0..<8).reversed() { console.write(hex: arch_rdmsr(0x810 + UInt32(i))) }
+            console.write(" IRR ")
+            for i in (0..<8).reversed() { console.write(hex: arch_rdmsr(0x820 + UInt32(i))) }
+            console.write(" TPR ")
+            console.write(hex: arch_rdmsr(0x808))
+            console.write(" LVTT ")
+            console.write(hex: arch_rdmsr(0x832))
+            console.write(" TSCDL-now ")
+            console.write(hex: arch_rdmsr(0x6E0) &- arch_counter_read())
+        }
+        console.write("\n")
+        nmiReported.bitwiseOr(1 << me, ordering: .releasing)
+        return true
+    }
+    #endif
 
     /// Asks `cpu` to print the context its IPI interrupts and a backtrace
     /// (no waiting: a CPU running masked never answers).
@@ -190,6 +274,7 @@ enum Ipi {
             #if arch(x86_64)
             LocalApic.quiesceThisCpu()
             #endif
+            stoppedMask.bitwiseOr(1 << UInt64(Cpu.current), ordering: .releasing)
             stopped.wrappingAdd(1, ordering: .releasing)
             #if arch(arm64)
             // For a warm boot, off through PSCI, so the next kernel's
