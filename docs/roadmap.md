@@ -91,9 +91,10 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   resource (D201); the installed system updates itself through `vx
   update`, a new ESP holds two copies, and a volume app whose libraries
   changed says "rebuild needed" (D202); A/B slots with trial boots and a
-  way back (D204, 2026-11-30; board-test passed with its loader, which
-  the board starts unchanged without a slot record; a slot update there
-  needs an ESP with room for two copies);
+  way back (D204, 2026-11-30; on the board, board-test passed with its
+  loader, and a trial of slot b counted its start and wrote the record
+  through the firmware; the installed system's 249 MiB ESP needs room for
+  two copies before it can take a slot update);
   windows' shadows, a popup per menu level and panels at the screen's
   edge (D200), and apps' own icons in Deskbar (2026-11-29); one UI
   scale per output (D203, 2026-11-30; rio's windows aren't scaled, and a
