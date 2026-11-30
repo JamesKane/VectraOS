@@ -778,6 +778,9 @@ let package = Package(
     // option and BootOrder, as bytes.
     .target(name: "BootEntry", path: "lib/bootentry/BootEntry", swiftSettings: tier0),
     .testTarget(name: "BootEntryTests", dependencies: ["BootEntry"], path: "lib/bootentry/tests"),
+    // The CBS wakeup rule (lib/cbs): the kernel scheduler's, judged here with given times.
+    .target(name: "Cbs", path: "lib/cbs/Cbs", swiftSettings: tier0),
+    .testTarget(name: "CbsRuleTests", dependencies: ["Cbs"], path: "lib/cbs/tests"),
     // The ESP's slot record (lib/bootslot, D204): which copy of the system starts, the trial's tries and the way back.
     .target(name: "BootSlot", path: "lib/bootslot/BootSlot", swiftSettings: tier0),
     .testTarget(name: "BootSlotTests", dependencies: ["BootSlot"], path: "lib/bootslot/tests"),

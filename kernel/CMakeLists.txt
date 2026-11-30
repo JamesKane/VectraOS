@@ -70,6 +70,7 @@ add_library(kernel-swift OBJECT
   ${PROJECT_SOURCE_DIR}/lib/ring/Ring/Ring.swift  # the debuglog's ring (D38)
   ${PROJECT_SOURCE_DIR}/lib/ring/Ring/RingMemory.swift
   ${PROJECT_SOURCE_DIR}/lib/dmalife/DmaLife.swift  # a BTI and its PMTs lifetimes (D166)
+  ${PROJECT_SOURCE_DIR}/lib/cbs/Cbs/CbsRule.swift  # the CBS wakeup rule, host-tested (CbsRuleTests)
   ${PROJECT_SOURCE_DIR}/lib/supplylife/SupplyLife.swift  # a supply and what is bound to it (D169)
   Kernel/Object/ProfileObject.swift
   Kernel/Object/Resource.swift
