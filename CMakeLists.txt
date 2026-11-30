@@ -425,9 +425,9 @@ if(_tier1_built)
   # panics on purpose and the machine resets (croi.halt_on_panic=false); the
   # records are read through a cpu session (services/crashd/tests/boot-crash.sh).
   croi_esp(crash-test "userboot.next=bin/launcher croi.debug_syscalls=on croi.halt_on_panic=false" BOOTFS bootfs-cpu-test ALL)
-  set(_crash_port_amd64 27040)
-  set(_crash_port_arm64 27041)
-  set(_crash_port_rv64 27042)
+  set(_crash_port_amd64 27046)
+  set(_crash_port_arm64 27047)
+  set(_crash_port_rv64 27048)
   add_test(NAME boot-crash
     COMMAND ${CMAKE_SOURCE_DIR}/services/crashd/tests/boot-crash.sh ${VX} ${CROI_QEMU} ${_crash_port_${CROI_ARCH}}
             ${CROI_ARCH} ${CMAKE_BINARY_DIR}/esp-crash-test ${CMAKE_BINARY_DIR}/qemu-crash ${CROI_EDK2_DIR})
@@ -456,9 +456,9 @@ if(_tier1_built)
   # programs, tier 0 and tier 1, on the node's volume with vx install,
   # starts them with arguments and installs a changed build over each
   # (sdk/tests/install/boot-devloop.sh).
-  set(_devloop_port_amd64 27040)
-  set(_devloop_port_arm64 27041)
-  set(_devloop_port_rv64 27042)
+  set(_devloop_port_amd64 27049)
+  set(_devloop_port_arm64 27050)
+  set(_devloop_port_rv64 27051)
   add_test(NAME boot-devloop
     COMMAND ${CROI_QEMU} --test "cpu: listening on" --forward ${_devloop_port_${CROI_ARCH}}:17019 --timeout 240
             --then "${CMAKE_SOURCE_DIR}/sdk/tests/install/boot-devloop.sh ${VX} ${_devloop_port_${CROI_ARCH}} ${CMAKE_BINARY_DIR}/qemu-devloop ${CMAKE_BINARY_DIR}"
@@ -478,8 +478,12 @@ function(croi_launcher_test name)
   endif()
   croi_esp(${name}-test "userboot.next=bin/launcher${_shutdown} croi.debug_syscalls=on launcher.until=${_t_UNTIL}"
     BOOTFS bootfs-${name}-test ALL)
+  # qemu.sh's own limit is the test's, less its last 10 s to report in:
+  # its default 90 s was a time bound a loaded host passed (boot-venus took
+  # 74 to 90 s), where only a hang should fail.
+  math(EXPR _t_qemu_limit "${_t_TIMEOUT} - 10")
   add_test(NAME boot-${name}
-    COMMAND ${CROI_QEMU} --test "userboot: bin/launcher exited with 0" ${CROI_EXITS} ${_t_OPTIONS}
+    COMMAND ${CROI_QEMU} --test "userboot: bin/launcher exited with 0" --timeout ${_t_qemu_limit} ${CROI_EXITS} ${_t_OPTIONS}
             ${CROI_ARCH} ${CMAKE_BINARY_DIR}/esp-${name}-test ${CMAKE_BINARY_DIR}/qemu-${name} ${CROI_EDK2_DIR}
             ${_t_QEMU})
   set_tests_properties(boot-${name} PROPERTIES TIMEOUT ${_t_TIMEOUT})
