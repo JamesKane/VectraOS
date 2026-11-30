@@ -564,7 +564,8 @@ row stays in "Designs waiting for a trigger".
   (BootNext or the firmware's menu); and its own restart, through
   `/svc/machine/ctl` as Deskbar's Restart does, returned the board to
   FreeBSD in 60 s (2026-11-29). A mouse plugged in after boot attached
-  there but delivered no input (xhci, being fixed).
+  there but delivered no input (fixed in xhci, 05ab6b50: every HID
+  interface gets SET_IDLE and its report descriptor read).
 - glmark2, vkmark and a Kit application start from Deskbar, installed
   on the volume, and two GPU applications run at once at the display's
   rate, judged by budgets. Met on the installed board 2026-11-29:
@@ -574,8 +575,9 @@ row stays in "Designs waiting for a trigger".
   frame times far under the display's period), Radharc missing no frame.
   It showed a bug: vkmark's mailbox presents, thousands a second, flood
   Radharc's loop, so the pointer and a Deskbar click stalled for a while
-  (being fixed); rio crashed twice at the installed desktop's start and
-  was restarted (being looked into).
+  (fixed, 1cbdb2dc, judged by desktop-test's flood check); rio crashed
+  twice at the installed desktop's start and was restarted (fixed: EL0
+  wfe trapped, so a contended Mutex killed it, fd7a4507).
 - TLS 1.3 reaches a reference server on the host (boot-tls; met 2026-11-28).
 - boot-install passes in QEMU (met 2026-11-29).
 
