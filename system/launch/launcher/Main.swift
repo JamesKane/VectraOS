@@ -14,6 +14,9 @@ import IPC
 import Launch
 import Node
 import Sys
+#if canImport(BootSlot)
+import BootSlot
+#endif
 
 /// UTC's backstop: the earliest it may read (2026-01-01T00:00:00Z, in ns),
 /// until the time service sets it (D48). Fuchsia's is its build's time;
@@ -218,6 +221,7 @@ func dropping(_ prefix: StaticString, _ name: String) -> String? {
     }
     print("launcher: started")
     volume?.scan()
+    commitBoot(launcher)
     for line in Directives.lines(launcher.status) { print("launcher:   \(line)") }
 
     guard let until = BootOptions.value("launcher.until") else {
@@ -235,5 +239,34 @@ func dropping(_ prefix: StaticString, _ name: String) -> String? {
     print("launcher: shutting down")
     launcher.stop()
     Process.exit(code: code)
+  }
+}
+
+/// The boot is good (D204): every service of the manifests started, which is what `launcher.start` returns
+/// for. If the ESP holds a slot record whose trial is this boot, the trial is committed: it becomes the
+/// good slot and the system it replaced the spare, through the esp service, which the launcher starts and
+/// reaches as no one else does. `update.commit=manual` on the command line leaves it to `update --commit`.
+/// An image with no esp service, or a machine with no installed system, or an ESP with no record, has
+/// nothing to commit, and this says nothing.
+func commitBoot(_ launcher: Launcher) {
+  guard var root = try? launcher.open("esp"), let slot = try? root.open("volume/croi/slot") else { return }
+  var file = NodeFile(slot)
+  guard let bytes = try? file.read(offset: 0, max: BootSlot.Record.size), let record = BootSlot.Record.decode(bytes.span.bytes),
+    record.state == .trial
+  else { return }
+  if let manual = BootOptions.value("update.commit"), NodeIPC.same(manual, "manual") {
+    print("launcher: update.commit=manual: slot \(record.active.name) stays on trial until update --commit")
+    return
+  }
+  guard case .success(let committed) = BootSlot.commit(record) else { return }
+  let raw = committed.encode()
+  var out: [UInt8] = []
+  for i in 0..<BootSlot.Record.size { out.append(raw[i]) }
+  do throws(NodeFile.Failure) {
+    try file.write(offset: 0, out)
+    try file.finish()
+    print("launcher: slot \(committed.active.name) committed: the boot is good")
+  } catch {
+    print("launcher: slot \(record.active.name) not committed: \(error)")
   }
 }

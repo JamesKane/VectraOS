@@ -1,7 +1,7 @@
 page vx-update 1
 summary replace the installed system on a node by a build made here, over the cpu link
 src tools/vx/UpdateCommand.swift system/update/Main.swift
-keys update upgrade installed system esp loader kernel bootfs cmdline cpu node reboot
+keys update upgrade installed system esp loader kernel bootfs cmdline cpu node reboot slot trial commit rollback way back
 host
 
 # SYNOPSIS
@@ -9,6 +9,8 @@ host
 ```usage
 vx update [-k nodekey] [--key file] [--from espdir] [--loader file]
           [--kernel file] [--bootfs file] [--cmdline file] [--in-place]
+          [--no-slot] [--tries n] [--reboot] node
+vx update [-k nodekey] [--key file] (--commit | --rollback | --slots)
           [--reboot] node
 ```
 
@@ -22,9 +24,14 @@ The files are the build's loader, kernel, bootfs and command line.
 `--loader`, `--kernel`, `--bootfs` and `--cmdline` name a file each, and replace the one `--from` gives; only the files named are put.
 They are served to the node as links in a directory of their own under `$TMPDIR`, removed afterwards, so a bootfs of 145 MB isn't copied here first.
 
-On the node it runs update(8) with them: each new file is written beside the old where the ESP has room, or over it where it has not (the output says `IN PLACE`, and what that risks), read back, and renamed into place, the other files of the ESP left as they are.
+On the node it runs update(8) with them.
+Where the ESP has the room, the kernel, bootfs and command line are written whole into the slot that isn't running, read back, and the node is told to start that slot at its next boot on trial: the node keeps it if the boot comes up, and goes back to the system it was running if it doesn't, after `--tries` starts (1 to 9, 3 if not said).
+The loader file is replaced beside the old, and the other files of the ESP are left as they are.
+Where there is no room for a second slot, each file is written beside the old where the ESP has room, or over it where it has not (the output says `IN PLACE`, and what that risks), read back, and renamed into place, and there is no way back.
 It prints the node's lines as they come, and exits 0 only if the node says `update: passed`.
 The node starts the new system at its next boot; `--reboot` restarts it then (`echo reboot >/svc/machine/ctl`, launcher(8)), as Deskbar's Restart does.
+
+`--commit`, `--rollback` and `--slots` take no files: they run `update --commit`, `--rollback` and `--slots` on the node (update(8)), which declare the running trial good, go back to the system before it (or give up or cancel a trial), and print the slot record.
 
 If the node has apps on its volume, it says so: an app linked against bootfs's libraries (linkmap(6)) is refused by a system whose libraries differ, and the launcher's status then reads `rebuild needed: libraries changed` for it, as Deskbar's menu does; building it again and `vx install` (vx-install(1)) is the way on.
 
@@ -33,7 +40,13 @@ If the node has apps on its volume, it says so: an app linked against bootfs's l
 : `--loader`, `--kernel`, `--bootfs`, `--cmdline` <file>
   One file each.
 : `--in-place`
-  Write every file over the old one, as update(8) says.
+  Write every file over the old one, in the slot the node starts next, as update(8) says; no slot is made.
+: `--no-slot`
+  Replace the files of the system the node starts next, beside the old or over it, whatever room there is for a slot.
+: `--tries` <n>
+  The starts a new trial has before the node goes back: 1 to 9.
+: `--commit`, `--rollback`, `--slots`
+  Declare the running trial good; go back; show the record.
 : `--reboot`
   Restart the node after the files are in.
 
@@ -45,12 +58,20 @@ Put the board's build on the installed system, and start it:
 % vx build arm64
 % vx update --from build/arm64/esp-board-desktop --reboot \
       -k 5c3f... opi6plus
-update: the ESP has 130547712 bytes free
-update: croi/kernel.elf: 5201880 bytes, beside the old (kernel.elf.new), ...
-update: croi/bootfs.img: 145313792 bytes, beside the old (bootfs.img.new), ...
+update: slot b is the one not running: its new system is 150000000 bytes ...
+update: croi/b/kernel.elf: 5201880 bytes, written and read back whole
 ...
-update: passed: 4 files replaced; the new system starts at the next boot
+update: passed: slot b written; the new system starts at the next boot
+update: opi6plus: the new system starts at the node's next boot, on trial: ...
 update: opi6plus: restarting
+```
+
+Look at the record, and go back to the system before:
+
+```rc
+% vx update --slots -k 5c3f... opi6plus
+update: slots: running=b active=b good=b state=committed tries=0 spare=yes
+% vx update --rollback --reboot -k 5c3f... opi6plus
 ```
 
 # SEE ALSO
@@ -59,9 +80,10 @@ update(8), install(8), vx-cpu(1), vx-install(1), launcher(8), fatfs(4)
 
 # DIAGNOSTICS
 
-It exits 1 for a bad word on its command line, a file that isn't one or is empty, a node with no installed system's ESP (`<host> has no installed system's ESP at /mnt/esp`, with the esp service's own reason: a node started from a stick or by `vx remote boot`, or whose image has no esp service), and a node that doesn't end `update: passed`.
+It exits 1 for a bad word on its command line (`--tries` is 1 to 9; `--commit`, `--rollback` and `--slots` take no files and no other option but `--reboot`), a file that isn't one or is empty, a node with no installed system's ESP (`<host> has no installed system's ESP at /mnt/esp`, with the esp service's own reason: a node started from a stick or by `vx remote boot`, or whose image has no esp service), and a node that doesn't end `update: passed`.
 
 # BUGS
 
 The node is trusted to have written what it says; the sum the node takes is its own.
 A file written in place can't be put back by this command if it fails (update(8)).
+A slot update that the node refuses (a running trial that isn't committed, no loader for a first slot) exits 1 with the node's reason, and has written nothing the node reads.

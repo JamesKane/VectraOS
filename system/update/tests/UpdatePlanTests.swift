@@ -87,3 +87,54 @@ struct UpdatePlanTests {
     #expect(a.count == 5 && sum([]).count == 0)
   }
 }
+
+@Suite("the update's slots")
+struct UpdateSlotPlanTests {
+  private func slotFile(_ label: String, _ size: UInt64, old: UInt64?, slotB: Bool) -> UpdatePlan.File {
+    UpdatePlan.File(label: label, path: UpdatePlan.place(label, slotB: slotB) ?? [label], size: size, old: old)
+  }
+
+  @Test func slotAIsTheInstallersLayoutAndSlotBIsBelowCroiB() {
+    #expect(UpdatePlan.place("kernel", slotB: false) == ["croi", "kernel.elf"])
+    #expect(UpdatePlan.place("bootfs", slotB: false) == ["croi", "bootfs.img"])
+    #expect(UpdatePlan.place("cmdline", slotB: false) == ["croi", "cmdline"])
+    #expect(UpdatePlan.place("kernel", slotB: true) == ["croi", "b", "kernel.elf"])
+    #expect(UpdatePlan.place("bootfs", slotB: true) == ["croi", "b", "bootfs.img"])
+    #expect(UpdatePlan.place("cmdline", slotB: true) == ["croi", "b", "cmdline"])
+    #expect(UpdatePlan.place("loader", slotB: true) == UpdatePlan.place("loader"), "the loader is shared by both slots")
+    #expect(UpdatePlan.place("nothing", slotB: true) == nil)
+    #expect(UpdatePlan.slotLabels == ["kernel", "bootfs", "cmdline"])
+  }
+
+  @Test func aSecondSlotFitsWhereTheInstallerMadeRoomForTwoCopies() {
+    // 150 MiB of files, an ESP of two copies and 64 MiB: after the first copy 214 MiB are free.
+    let files = [slotFile("kernel", 5 * MiB, old: nil, slotB: true), slotFile("bootfs", 145 * MiB, old: nil, slotB: true),
+                 slotFile("cmdline", 200, old: nil, slotB: true)]
+    let room = UpdatePlan.slotRoom(files, free: 214 * MiB, cluster: 4096, margin: MiB)
+    #expect(room.fits)
+    #expect(room.need == 150 * MiB + 4096)
+  }
+
+  @Test func theBoardsOldEspHasNoRoomForASecondBootfs() {
+    // The Orange Pi 6 Plus's ESP: 249 MiB, one 145 MB bootfs, a kernel and the loader: about 90 MiB free.
+    let files = [slotFile("kernel", 9 * MiB, old: nil, slotB: true), slotFile("bootfs", 145 * MiB, old: nil, slotB: true),
+                 slotFile("cmdline", 200, old: nil, slotB: true)]
+    let room = UpdatePlan.slotRoom(files, free: 90 * MiB, cluster: 4096, margin: MiB)
+    #expect(!room.fits)
+    #expect(room.available == 90 * MiB)
+  }
+
+  @Test func theOldFilesOfTheSlotGiveTheirRoomBack() {
+    // The slot already holds the last build: writing the next one over it needs no more room than it had.
+    let files = [slotFile("kernel", 5 * MiB, old: 5 * MiB, slotB: true), slotFile("bootfs", 145 * MiB, old: 145 * MiB, slotB: true),
+                 slotFile("cmdline", 200, old: 190, slotB: true)]
+    #expect(UpdatePlan.slotRoom(files, free: 2 * MiB, cluster: 4096, margin: MiB).fits)
+    #expect(!UpdatePlan.slotRoom(files, free: 0, cluster: 4096, margin: 2 * 150 * MiB).fits, "a margin of its own is kept")
+  }
+
+  @Test func theMarginIsKept() {
+    let files = [slotFile("kernel", MiB, old: nil, slotB: true)]
+    #expect(UpdatePlan.slotRoom(files, free: 2 * MiB, cluster: 4096, margin: MiB).fits)
+    #expect(!UpdatePlan.slotRoom(files, free: 2 * MiB - 1, cluster: 4096, margin: MiB).fits)
+  }
+}

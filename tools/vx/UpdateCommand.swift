@@ -8,7 +8,8 @@
 // allows, and reads them back. Only the files named are replaced.
 //
 //   vx update [-k NODEKEY] [--key FILE] [--from ESPDIR] [--loader F] [--kernel F] [--bootfs F]
-//             [--cmdline F] [--in-place] [--reboot] NODE
+//             [--cmdline F] [--in-place] [--no-slot] [--tries N] [--reboot] NODE
+//   vx update [-k NODEKEY] [--key FILE] (--commit | --rollback | --slots) [--reboot] NODE
 
 import CpuProtocol
 import CpuTerminal
@@ -16,7 +17,7 @@ import HostSystem
 import Noise
 import Synchronization
 
-private let usage = "usage: vx update [-k NODEKEY] [--key FILE] [--from ESPDIR] [--loader F] [--kernel F] [--bootfs F] [--cmdline F] [--in-place] [--reboot] NODE"
+private let usage = "usage: vx update [-k NODEKEY] [--key FILE] [--from ESPDIR] [--loader F] [--kernel F] [--bootfs F] [--cmdline F] [--in-place] [--no-slot] [--tries N] [--reboot] NODE | vx update ... (--commit | --rollback | --slots) [--reboot] NODE"
 
 /// True once, to the first who asks.
 private final class Once: Sendable {
@@ -55,10 +56,31 @@ private func loaderIn(_ dir: String) -> String? {
   return names.sorted().first { $0.lowercased().hasSuffix(".efi") }.map { dir + "/" + $0 }
 }
 
+/// `update --commit`, `--rollback` or `--slots` on the node (update(8)), its lines shown as they come.
+private func slotAction(_ action: String, _ host: String, _ port: Int, _ given: String?, _ keyPath: String, reboot: Bool) -> Bool {
+  let key: StaticKey
+  do throws(TerminalError) { key = try TerminalKey.load(keyPath) } catch { fail("update: \(error)") }
+  let node = nodeKey(given, host, "update")
+  let stage = (ProcessInfo.processInfo.environment["TMPDIR"] ?? "/tmp") + "/vx-update-\(getpid())"
+  removeTree(stage)
+  makeDirectory(stage)
+  defer { removeTree(stage) }
+  guard let out = session(host, port, key, node, root: stage, "update \(action)", live: true) else { return false }
+  guard out.contains("update: passed") || (action == "--slots" && out.contains("update: slots:")) else {
+    complain("update: the node refused: \(out.split(whereSeparator: { $0.isNewline }).last.map(String.init) ?? "it said nothing")")
+    return false
+  }
+  guard reboot else { return true }
+  _ = session(host, port, key, node, root: stage, "echo reboot >/svc/machine/ctl")
+  print("update: \(host): restarting")
+  return true
+}
+
 func updateCommand(_ args: [String]) -> Bool {
   var given: String?, keyPath = TerminalKey.defaultPath
   var files: [(label: String, path: String)] = []
-  var from: String?, inPlace = false, reboot = false
+  var from: String?, inPlace = false, reboot = false, noSlot = false
+  var tries: String?, action: String?
   var words: [String] = []
   var rest = args[...]
   while let a = rest.popFirst() {
@@ -77,6 +99,13 @@ func updateCommand(_ args: [String]) -> Bool {
       files.removeAll { $0.label == String(a.dropFirst(2)) }
       files.append((String(a.dropFirst(2)), f))
     case "--in-place": inPlace = true
+    case "--no-slot": noSlot = true
+    case "--tries":
+      guard let t = rest.popFirst(), t.count == 1, "123456789".contains(t) else { fail("update: --tries takes 1 to 9") }
+      tries = t
+    case "--commit", "--rollback", "--slots":
+      guard action == nil else { fail(usage) }
+      action = a
     case "--reboot": reboot = true
     default:
       guard !a.hasPrefix("-") else { fail(usage) }
@@ -84,6 +113,11 @@ func updateCommand(_ args: [String]) -> Bool {
     }
   }
   guard words.count == 1, let (host, port) = cpuAddress(words[0]) else { fail(usage) }
+  if action != nil {
+    // The slot record alone (update(8)): no files to put.
+    guard files.isEmpty, from == nil, !inPlace, !noSlot, tries == nil else { fail(usage) }
+    return slotAction(action ?? "", host, port, given, keyPath, reboot: reboot)
+  }
   // An ESP built here (build/<arch>/esp-<name>): its files, but those named.
   if let from {
     let wanted: [(String, String)] = [("kernel", from + "/croi/kernel.elf"), ("bootfs", from + "/croi/bootfs.img"),
@@ -132,13 +166,19 @@ func updateCommand(_ args: [String]) -> Bool {
   let volumeApps = apps.split(whereSeparator: { $0.isNewline }).filter { $0.hasSuffix(" volume") }
     .compactMap { $0.split(separator: " ").first.map(String.init) }
 
-  let line = ["update"] + (inPlace ? ["--in-place"] : []) + files.map { "'\($0.label)=/mnt/term/root/\($0.label)'" }
+  let line = ["update"] + (inPlace ? ["--in-place"] : []) + (noSlot ? ["--no-slot"] : []) + (tries.map { ["--tries", $0] } ?? [])
+    + files.map { "'\($0.label)=/mnt/term/root/\($0.label)'" }
   guard let out = session(host, port, key, node, root: stage, line.joined(separator: " "), live: true) else { return false }
   guard out.contains("update: passed") else {
     complain("update: the node did not report passed: nothing about the new system can be relied on until it does (update(8) says what a cut update leaves)")
     return false
   }
-  print("update: \(host): the new system starts at the node's next boot")
+  if out.contains("on trial") {
+    print("update: \(host): the new system starts at the node's next boot, on trial: the node keeps it if the boot comes up, "
+      + "and goes back if it doesn't (`vx update --rollback` goes back by hand)")
+  } else {
+    print("update: \(host): the new system starts at the node's next boot")
+  }
   if !volumeApps.isEmpty {
     print("update: apps of the node's volume linked against its libraries (\(volumeApps.joined(separator: ", "))) are refused after the boot if the libraries changed: "
       + "the launcher's status says `rebuild needed: libraries changed`, and `vx install` of a build made against the new system starts them again (vx-install(1))")

@@ -9,9 +9,12 @@ an app of the volume linked against bootfs's libraries (D124, D188) was
 refused after an update with a bare `process_start: -42`, until the person
 guessed it needed building again.
 
-System updates as a whole, with A/B slots, trial boots and a way back, are
+System updates as a whole, with A/B slots, trial boots and a way back, were
 still waiting for their trigger (roadmap, "Designs waiting for a trigger").
-This is what has to be there first.
+This is what has to be there first. **D204 is that design**: `update` here
+is its path, and its beside-and-rename and in-place ways remain where there
+is no room for a second slot (the board's ESP) or when `--no-slot` or
+`--in-place` asks.
 
 ## 1. The ESP, mounted, and who may write it
 

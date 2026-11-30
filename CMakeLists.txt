@@ -63,6 +63,7 @@ add_subdirectory(lib/quiesce)
 add_subdirectory(lib/fdt)
 add_subdirectory(lib/dtacpi)
 add_subdirectory(lib/bootentry)
+add_subdirectory(lib/bootslot)
 add_subdirectory(lib/elf)
 add_subdirectory(kernel)
 add_subdirectory(boot)
@@ -565,6 +566,12 @@ if(CROI_ARCH STREQUAL arm64)
     BOOTFS bootfs-install-payload)
   croi_esp(install-payload2 "userboot.next=bin/launcher${_shutdown} croi.debug_syscalls=on update.build=2"
     BOOTFS bootfs-install-payload2)
+  # The slots' test (D204) boots four builds in turn: the third and fourth are committed by hand, or never
+  # (`update.commit=manual`, which the launcher reads), so a trial stays on trial until `update --commit`.
+  croi_esp(install-payload3 "userboot.next=bin/launcher${_shutdown} croi.debug_syscalls=on update.build=3 update.commit=manual"
+    BOOTFS bootfs-install-payload3 ALL)
+  croi_esp(install-payload4 "userboot.next=bin/launcher${_shutdown} croi.debug_syscalls=on update.build=4 update.commit=manual"
+    BOOTFS bootfs-install-payload4 ALL)
   croi_esp(install-test "userboot.next=bin/launcher${_shutdown} croi.debug_syscalls=on launcher.until=install"
     BOOTFS bootfs-install-test ALL)
   croi_esp(board-install "userboot.next=bin/launcher userboot.shutdown=reboot croi.halt_on_panic=false launcher.until=install"
@@ -575,6 +582,12 @@ if(CROI_ARCH STREQUAL arm64)
             ${CMAKE_BINARY_DIR}/cmdline-install-payload ${CMAKE_BINARY_DIR}/bootfs-install-payload2.img
             ${CMAKE_BINARY_DIR}/cmdline-install-payload2 27052)
   set_tests_properties(boot-install PROPERTIES TIMEOUT 500)
+  # The installed system's slots (update(8), D204): trial boots, committing, falling back and going back, on a disk
+  # made with the files the installer writes (boot/tests/boot-install-slots.sh), over four builds of the system.
+  add_test(NAME boot-install-slots
+    COMMAND ${CMAKE_SOURCE_DIR}/boot/tests/boot-install-slots.sh ${CROI_QEMU} ${VX} ${CROI_ARCH} ${CMAKE_BINARY_DIR}/esp-install-test
+            ${CROI_EDK2_DIR} ${CMAKE_BINARY_DIR}/qemu-install-slots ${CMAKE_BINARY_DIR} 27053)
+  set_tests_properties(boot-install-slots PROPERTIES TIMEOUT 600)
 endif()
 # Sound (audio(3), D179): bin/audio-test plays and records through bin/virtio-snd
 # on a virtio-sound-pci (an output and an input stream) at slot 0x1a, through

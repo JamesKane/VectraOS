@@ -449,8 +449,22 @@ block it. Each item is tested in QEMU first (D76), then on the board.
    says. An app of the volume linked against libraries an update changed says
    `rebuild needed: libraries changed` in status, apps, the log and Deskbar,
    where it failed with `process_start: -42`. boot-install updates the disk it
-   installed and starts the second build. System updates as a design (A/B
-   slots, trial boot, rollback) still wait for their trigger.
+   installed and starts the second build.
+
+   **A/B slots, trial boots and a way back** (D204, 2026-11-30; QEMU; the
+   board is the owner's): the ESP holds two copies of kernel, bootfs and command
+   line (slot a is the installer's `croi/`, slot b `croi/b/`) and a 16-byte
+   record `croi/slot` that the loader reads and writes before the kernel. `update`
+   with kernel, bootfs and command line writes the slot that isn't running and
+   changes the record last, to a trial of `--tries` starts; the loader counts a
+   start before it makes it and goes back to the last good slot when they are
+   spent; the launcher commits a boot that comes up (`update.commit=manual` leaves
+   it to `update --commit`); `update --rollback` goes back by hand, and
+   `--slots` shows the record. No EFI variable is written. boot-install-slots
+   boots six builds in turn and checks the record, each slot and the other
+   system's bytes. The board's 249 MiB ESP has no room for a second bootfs: its
+   update says `NO SLOT` and writes in place, as before, until it has a bigger
+   ESP (a reinstall sizes one). amd64 and rv64 are not run here.
 
 **Applications on the GPU**
 
@@ -1141,7 +1155,7 @@ trigger arrives, not before.
 
 | Design | Trigger | Start from |
 |---|---|---|
-| System updates and rollback; secure and measured boot | Before others install the system | todhchai M9 (atomic updates on Taisce S2); NeoVectra 06 (ESP slots, trial boot), whose boot chain was Limine |
+| Secure and measured boot; a system that goes back with its data (Taisce snapshots with the slot) | Before others install the system | todhchai M9 (atomic updates on Taisce S2). ESP slots, trial boots and the way back are D204 |
 | USB beyond HID: mass storage, audio, networking; exFAT read | Daily use of the desktop | todhchai's xHCI classes |
 | Network management: several interfaces, firewall, VPN, NTP, mDNS/DNS-SD | Daily use of the desktop | NeoVectra's trusted networks |
 | Wi-Fi and Bluetooth | A desktop with a radio is a target (the SBCs have none) | Nothing in any donor |

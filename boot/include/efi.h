@@ -33,6 +33,7 @@ enum : EFI_STATUS {
   EFI_INVALID_PARAMETER = EFI_ERROR_BIT | 2,
   EFI_BUFFER_TOO_SMALL = EFI_ERROR_BIT | 5,
   EFI_NOT_FOUND = EFI_ERROR_BIT | 14,
+  EFI_VOLUME_FULL = EFI_ERROR_BIT | 12,
   EFI_WARN_DELETE_FAILURE = 4,
 };
 
@@ -229,12 +230,12 @@ struct EFI_FILE_PROTOCOL {
   EFI_STATUS (EFIAPI *Close)(EFI_FILE_PROTOCOL *self);
   EFI_STATUS (EFIAPI *Delete)(EFI_FILE_PROTOCOL *self);
   EFI_STATUS (EFIAPI *Read)(EFI_FILE_PROTOCOL *self, UINTN *size, void *buffer);
-  void *Write;
+  EFI_STATUS (EFIAPI *Write)(EFI_FILE_PROTOCOL *self, UINTN *size, void *buffer);
   EFI_STATUS (EFIAPI *GetPosition)(EFI_FILE_PROTOCOL *self, uint64_t *position);
   EFI_STATUS (EFIAPI *SetPosition)(EFI_FILE_PROTOCOL *self, uint64_t position);
   void *GetInfo;
   void *SetInfo;
-  void *Flush;
+  EFI_STATUS (EFIAPI *Flush)(EFI_FILE_PROTOCOL *self);
 };
 
 #define EFI_FILE_MODE_READ UINT64_C(1)
@@ -414,6 +415,14 @@ static inline EFI_STATUS croi_efi_file_close(EFI_FILE_PROTOCOL *file) {
 
 static inline EFI_STATUS croi_efi_file_read(EFI_FILE_PROTOCOL *file, UINTN *size, void *buffer) {
   return file->Read(file, size, buffer);
+}
+
+// Writes `*size` bytes at `position`, then flushes: `*size` is what was written.
+static inline EFI_STATUS croi_efi_file_write_at(EFI_FILE_PROTOCOL *file, uint64_t position, UINTN *size, void *buffer) {
+  EFI_STATUS status = file->SetPosition(file, position);
+  if (status == EFI_SUCCESS) status = file->Write(file, size, buffer);
+  if (status == EFI_SUCCESS) status = file->Flush(file);
+  return status;
 }
 
 static inline EFI_STATUS croi_efi_file_size(EFI_FILE_PROTOCOL *file, uint64_t *size) {

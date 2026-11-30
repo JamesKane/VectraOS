@@ -12,10 +12,17 @@ typealias FileVolume = Volume<FileFatDevice>
 
 let testTime = FatTime(unixNanoseconds: 1_793_000_000_000_000_000)
 
-func scratch(_ name: String) -> String {
+/// The process's scratch directory, removed when it exits: its images are
+/// hundreds of MB, and left behind they filled brimstone's /tmp.
+let scratchDir: String = {
   let dir = NSTemporaryDirectory() + "fat32-tests-\(getpid())"
   try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-  let path = dir + "/" + name
+  atexit { try? FileManager.default.removeItem(atPath: scratchDir) }
+  return dir
+}()
+
+func scratch(_ name: String) -> String {
+  let path = scratchDir + "/" + name
   try? FileManager.default.removeItem(atPath: path)
   return path
 }
