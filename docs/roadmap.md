@@ -5,7 +5,7 @@ under `vx ci` and every budget it introduces has a running check
 (principle 13). This file looks ahead: a finished milestone keeps a brief
 here, and its history, step by step, is in git and `docs/decisions/`.
 
-## Where things stand (2026-11-28)
+## Where things stand (2026-11-30)
 
 - **V0 to V7 are done**: the kernel, the userland, the bring-up link,
   Taisce, the desktop, the Orange Pi 6 Plus and the swarm. amd64 and arm64
@@ -63,8 +63,8 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   loinnir-test judges it beside one. Next:
   the CTS as a report (D174's step 7), then the video codec (the
   linlon-vpu spec), then the NPU.
-- **Audio, in QEMU while the board is allocated elsewhere** (V6f item 3,
-  2026-11-26): the graph and the buffer as the hardware's are decided
+- **Audio** (V6f item 3, begun in QEMU 2026-11-26, on the board
+  2026-11-30, D182): the graph and the buffer as the hardware's are decided
   (D179, D180), and its clock is a counter (D181); audio(3)'s class and
   virtio-snd(3) play and record in boot-audio, and the audio service,
   audio(4), mixes push streams into the leased device in
