@@ -18,7 +18,7 @@ deqp-vk is the Vulkan conformance test suite of Khronos (VK-GL-CTS, release 1.4.
 It reaches Vulkan through `vkGetInstanceProcAddr` and nothing else, linked against the Vulkan layer's registry (vulkancore(2)) as vkmark(8) is, so its device is the core's: the Mali backend on the Orange Pi 6 Plus, virtio-gpu through Venus in QEMU.
 It is a report, not a claim: nothing passes or fails because of what it finds.
 
-Its shaders are SPIR-V made beforehand on the host by the CTS's `vk-build-programs`, found in the archive at `/lib/vk-cts/vulkan/prebuilt`; there is no shader compiler, assembler or validator in the program, and a case that needs one says not supported.
+Its shaders are SPIR-V made beforehand on the host by the CTS's `vk-build-programs`, found in the archive at `/lib/vk-cts/vulkan/prebuilt`, and the Amber scripts of the groups it runs are in `/lib/vk-cts/vulkan/amber`; there is no shader compiler, assembler or validator in the program, and a case that needs one says not supported.
 Its XML log is dropped (`--deqp-log-filename=-`); each case's result is a line on the console, as the CTS prints it:
 
 ```text
