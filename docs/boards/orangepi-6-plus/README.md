@@ -1184,3 +1184,33 @@ and its backup table read back whole.
   launcher refused devmgr's manifest (`no service 'mouse'`), since the
   installer image kept no mouse manifest. Fixed in b130773c; QEMU's
   boot-install image had it, so only the board's image showed it.
+
+### Updating the installed system (D202), 2026-11-29
+
+QEMU only so far; the board was not reachable when this was written (no
+answer from `opi6plus` or .19), so the steps below are untried on it.
+
+- **What the installed image has now:** the `esp` service (`fatfs --system`),
+  which finds the ESP the installer wrote on the 990 PRO (p8,
+  `vectraos-esp`) by its `EFI/vectra` and `croi/` files, and the cpu
+  server's `/mnt/esp`; `bin/update`. `vx update NODE --from
+  build/arm64/esp-board-desktop` replaces the loader, kernel, bootfs and
+  command line over the cpu link (`-k` the node's key, as `vx cpu`).
+- **The first update still needs FreeBSD.** The system installed on 2026-11-29
+  has no esp service and no `update`, so it can't write its own ESP: the new
+  desktop image is copied to p8 from FreeBSD as the install was checked (mount
+  p8 as msdosfs, write `croi/kernel.elf`, `croi/bootfs.img`, `croi/cmdline` and
+  `EFI/vectra/BOOTAA64.EFI`, unmount; no other partition), started with
+  `efibootmgr -n -b 000B`. From then on, `vx update` does it.
+- **p8 is 249 MiB**, which holds one copy of the 145 MB desktop and 95 MB over.
+  `vx update` writes the kernel, command line and loader beside the old and
+  the bootfs in place, and says so; a cut in that write loses the bootfs and
+  the installed system won't start until FreeBSD (or another `update` from a
+  system that starts) puts it back. A new install sizes its ESP for two
+  copies (364 MiB): to get that room on this disk, p8 would be deleted and
+  made again by the installer, which `--taisce keep` leaves p7 alone for.
+- **A board run of it, to do:** hold the board lock (board-run(skill)), bring the
+  installed system up with a cpu server for the Mac's key, run `vx update --from
+  ... --reboot`, check `update: passed`, the reboot and the new build's
+  desktop, and return the board to FreeBSD (`echo reboot >/svc/machine/ctl` over
+  `vx cpu`). It writes p8 only.
