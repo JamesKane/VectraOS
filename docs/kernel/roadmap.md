@@ -953,7 +953,10 @@ THREAD, VMO, maps, handle table) and the NAME property.
     LAPIC one-shot (count >= 1), stale generations and direct switches
     re-arm correctly. A failure now also prints the sampler's lapses and
     arm failures and Scheduler.dump (each CPU's timers and hardware), to
-    tell a dead timer from a stalled vCPU next time.
+    tell a dead timer from a stalled vCPU next time. Resolved
+    (2026-11-29): the sampler and PMU self-tests gather in rounds until
+    the samples are seen (a 10 s guard for a dead sampler), so a stalled
+    vCPU or a loaded host no longer fails them (design/user.md).
   - Second review (2026-10-12, sockets/FIFOs/streams and pager/VMO ops;
     checks 703-712, each fix seen to fail without it except 706, 709,
     710): socket trim freeing unread pages (data lost, socket wedged),

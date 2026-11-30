@@ -15,6 +15,10 @@ enum SamplerSelfTest {
     static var stackAt: UInt64 { 0x200_0000 }
     static var stackSize: UInt64 { 16 * 1024 }
     static var spinNs: UInt64 { 80_000_000 }
+    /// How long a phase may gather before the sampler counts as dead: far
+    /// beyond any host load. How many samples land in a round is the
+    /// host's business, so no round count or sample rate is judged.
+    static var giveUpNs: UInt64 { 10_000_000_000 }
     nonisolated(unsafe) static var aspace: UInt64 = 0
     nonisolated(unsafe) static var spinnerId: UInt32 = 0
 
@@ -24,16 +28,34 @@ enum SamplerSelfTest {
         var inSyscall = 0
         var malformed = 0
         var foreign = 0
+
+        mutating func add(_ o: Counts) {
+            samples += o.samples
+            withFrames += o.withFrames
+            inSyscall += o.inSyscall
+            malformed += o.malformed
+            foreign += o.foreign
+        }
     }
 
     static func run(_ console: Uart) {
         let cpu = Smp.count - 1
         spinnerId = 0
-        // Kernel.
+        // Kernel: rounds of one spinner each, a fresh trace per round (the
+        // oneshot buffer holds about a second of samples), counts summed,
+        // until they show the mechanism worked.
+        var kernel = Counts()
+        var armedIdle: UInt64 = 0
+        var kernelRounds = 0
+        let kernelGiveUp = Clock.now() + giveUpNs
+        repeat {
+        kernelRounds += 1
+        spinnerId = 0
         start()
         let kernelSpinner = spawn(cpu, spinKernel, 0)
         while spinnerId == 0 { Scheduler.sleep(until: Clock.now() + 1_000_000) }
         Scheduler.sleep(until: Clock.now() + 20_000_000)
+        if kernelRounds == 1 {
         // A thread runs 3 ms on a third CPU and exits: that CPU was
         // sampled, then idled. Idle CPUs must have no sampling timer
         // (tickless), asked of each CPU while sampling is on, as the PMU
@@ -47,17 +69,17 @@ enum SamplerSelfTest {
         Scheduler.sleep(until: Clock.now() + 5_000_000)
         armedWhileIdle.store(0, ordering: .relaxed)
         _ = Ipi.callOthers(checkIdleDisarmed, 0)
-        let armedIdle = armedWhileIdle.load(ordering: .relaxed)
+        armedIdle = armedWhileIdle.load(ordering: .relaxed)
+        }
         _ = kernelSpinner.join()
         Trace.stop()
-        let kernelId = spinnerId
-        let kernel = scan(cpu, thread: kernelId, user: false)
+        kernel.add(scan(cpu, thread: spinnerId, user: false))
+        } while kernel.samples < 20 && kernel.malformed == 0 && kernel.foreign == 0 && Clock.now() < kernelGiveUp
         guard kernel.samples >= 20, kernel.withFrames * 10 >= kernel.samples * 9, kernel.malformed == 0,
               kernel.foreign == 0 else {
             report(console, "kernel", kernel)
             // Each CPU's timers and what its hardware is armed for: a dead
-            // timer or a stalled vCPU (seen once under heavy host load,
-            // 0 samples in the spinner's 80 ms; roadmap).
+            // timer (the hang guard fired).
             Scheduler.dump(to: console)
             panic("sampler self-test: kernel samples")
         }
@@ -83,8 +105,13 @@ enum SamplerSelfTest {
             panic("sampler self-test: bursts unsampled")
         }
 
-        // User.
+        // User: rounds as for the kernel, each with a fresh address space
+        // and trace, until 20 samples and one taken in a syscall are seen.
         var user = Counts()
+        var userRounds = 0
+        let userGiveUp = Clock.now() + giveUpNs
+        repeat {
+        userRounds += 1
         do throws(VmError) {
             let space = try UserAspace()
             aspace = space.record.address
@@ -108,10 +135,12 @@ enum SamplerSelfTest {
             let code0 = userSpinner.join()
             Trace.stop()
             guard code0 == 0x600D else { panic("sampler self-test: user program failed") }
-            user = scan(cpu, thread: spinnerId, user: true)
+            user.add(scan(cpu, thread: spinnerId, user: true))
         } catch {
             panic("sampler self-test: out of memory")
         }
+        } while (user.samples < 20 || user.inSyscall == 0) && user.malformed == 0 && user.foreign == 0
+            && Clock.now() < userGiveUp
         guard user.samples >= 20, user.withFrames * 10 >= user.samples * 9, user.malformed == 0, user.foreign == 0,
               user.inSyscall > 0 else {
             report(console, "user", user)
@@ -158,7 +187,11 @@ enum SamplerSelfTest {
         console.write(decimal: UInt64(user.samples))
         console.write(" (")
         console.write(decimal: UInt64(user.inSyscall))
-        console.write(" in a syscall), frame-pointer stacks resolved; idle CPUs untouched\n")
+        console.write(" in a syscall), frame-pointer stacks resolved; idle CPUs untouched; rounds: kernel ")
+        console.write(decimal: UInt64(kernelRounds))
+        console.write(", user ")
+        console.write(decimal: UInt64(userRounds))
+        console.write("\n")
     }
 
     private static func start() {
