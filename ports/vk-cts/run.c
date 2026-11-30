@@ -3,7 +3,7 @@
 // vkcts-run (vk-cts(8), D205): the program that runs a shard of the Vulkan CTS's cases, in C because it only starts
 // processes (posix_spawn and waitpid, spawn(2)) and reads a list; the CTS is deqp-vk's, which it starts.
 //
-//   vkcts-run [-b BATCH] [-t SECONDS] [-s SECONDS] SHARD
+//   vkcts-run [-b BATCH] [-t SECONDS] [-s SECONDS] [-w MS] SHARD
 //
 // SHARD is a list of case names, one a line (/lib/vk-cts/cases/shardNN.txt). The cases run BATCH at a time (25), each
 // batch by one deqp-vk, which prints each case's result on the console as the CTS does:
@@ -48,6 +48,14 @@ static int ncases;
 static const char *deqp = "/bin/deqp-vk";
 static int batch_limit = 120;
 static int single_limit = 30;
+// -w MS: a pause after each deqp-vk, MS for each console record it is likely to have written (three a case and twenty
+// more), so the kernel's debuglog (512 records, overwritten when full) drains to a slow serial console before the next
+// process writes: the Orange Pi's 115200 baud carries about a hundred records a second.
+static void pause_ms(long ms);
+static int record_ms = 0;
+static void drain(int cases) {
+  if (record_ms > 0) pause_ms((long)(3 * cases + 20) * record_ms);
+}
 static int spawned_batches, spawned_singles, crashed_batches, killed;
 
 static int release_if_held(pid_t pid);
@@ -163,14 +171,15 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[i], "-b") && i + 1 < argc) batch = atoi(argv[++i]);
     else if (!strcmp(argv[i], "-t") && i + 1 < argc) batch_limit = atoi(argv[++i]);
     else if (!strcmp(argv[i], "-s") && i + 1 < argc) single_limit = atoi(argv[++i]);
+    else if (!strcmp(argv[i], "-w") && i + 1 < argc) record_ms = atoi(argv[++i]);
     else if (!strcmp(argv[i], "-p") && i + 1 < argc) deqp = argv[++i];
     else {
-      fprintf(stderr, "usage: vkcts-run [-b BATCH] [-t SECONDS] [-s SECONDS] SHARD\n");
+      fprintf(stderr, "usage: vkcts-run [-b BATCH] [-t SECONDS] [-s SECONDS] [-w MS] SHARD\n");
       return 2;
     }
   }
   if (i >= argc || batch < 1) {
-    fprintf(stderr, "usage: vkcts-run [-b BATCH] [-t SECONDS] [-s SECONDS] SHARD\n");
+    fprintf(stderr, "usage: vkcts-run [-b BATCH] [-t SECONDS] [-s SECONDS] [-w MS] SHARD\n");
     return 2;
   }
   const char *shard = argv[i];
@@ -204,6 +213,7 @@ int main(int argc, char **argv) {
     printf("vkcts: batch %d of %d\n", first, n);
     spawned_batches++;
     int code = run_deqp(list, batch_limit);
+    drain(n);
     print_exit("batch", first, code);
     if (code == 0 || code == 1) continue;
     crashed_batches++;
@@ -211,6 +221,7 @@ int main(int argc, char **argv) {
       printf("vkcts: single %d %s\n", first + k, cases[first + k]);
       spawned_singles++;
       int c = run_deqp(cases[first + k], single_limit);
+      drain(1);
       print_exit("single", first + k, c);
     }
   }

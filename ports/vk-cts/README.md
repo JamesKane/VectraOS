@@ -26,6 +26,7 @@ list from them: at most 5 cases of each group of three names, at most 100 of eac
 shards of 120 cases (1361 cases in 12 shards). Growing the subset is raising those numbers and adding groups, in
 `cases.sh` and in the package's list (patch 0001).
 
+`board-shards.sh` does the same on the board, a boot of `esp-board-vkcts` for each shard through the board-run skill's script.
 `shards.sh` makes an image for each shard (`vx mkbootfs`) and boots each under QEMU with Venus, a console log for each;
 `report.sh` turns the logs into the report.
 
