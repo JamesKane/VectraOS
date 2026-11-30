@@ -517,6 +517,16 @@ croi_launcher_test(display TIMEOUT 180
 croi_launcher_test(venus UNTIL compose-test
   QEMU -device virtio-gpu-gl-pci,id=gpu0,iommu_platform=on,disable-legacy=on,blob=on,venus=on,hostmem=1G
        -display egl-headless -object memory-backend-memfd,id=mem,size=512M,share=on -machine memory-backend=mem)
+# The host GPU Venus renders on: QEMU's Vulkan drivers, as VK_DRIVER_FILES
+# (empty: all the host has). A host whose display GPU is one of them can
+# keep Venus off it: brimstone's RTX 5070 Ti drives its desktop, whose
+# display re-probes every two minutes, and a boot-venus whose QEMU started
+# then printed nothing in 230 s and outlived its kill; brimstone's trees
+# name the AMD iGPU's driver (radeon_icd), which egl-headless renders on.
+set(CROI_VENUS_VK_DRIVER_FILES "" CACHE STRING "VK_DRIVER_FILES for QEMU in boot-venus (empty: every Vulkan driver)")
+if(CROI_VENUS_VK_DRIVER_FILES AND TEST boot-venus)
+  set_tests_properties(boot-venus PROPERTIES ENVIRONMENT "VK_DRIVER_FILES=${CROI_VENUS_VK_DRIVER_FILES}")
+endif()
 # SD cards and eMMC (sdhci(3)): bin/sd-test's card and eMMC, each in a
 # version 3 sdhci-pci host, brought up by bin/sdhci and read and written
 # at /dev/sdM0 and /dev/sdM1.

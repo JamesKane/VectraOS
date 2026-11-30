@@ -35,6 +35,17 @@ Never wait with `until ! pgrep -f ...`: the waiting shell's own command
 line matches, so the wait never ends. Wait on the log's `BRIM EXIT`
 line, or on the background command's pid.
 
+## brimstone's GPUs
+
+brimstone's RTX 5070 Ti drives its desktop, and that display re-probes
+every two minutes. A boot-venus whose QEMU started then stalled before
+the firmware printed anything (2026-11-30). So both slots' build trees
+set `CROI_VENUS_VK_DRIVER_FILES` to the AMD iGPU's driver,
+`/usr/share/vulkan/icd.d/radeon_icd.x86_64.json`, and Venus renders on
+RADV there. A tree configured afresh needs it again:
+`cmake -DCROI_VENUS_VK_DRIVER_FILES=/usr/share/vulkan/icd.d/radeon_icd.x86_64.json build/<arch>`.
+A boot-venus line naming the NVIDIA card means a tree without it.
+
 ## What the script handles, and why
 
 - **Host name.** The bare name `brimstone` stopped resolving
