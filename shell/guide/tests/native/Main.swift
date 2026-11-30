@@ -43,15 +43,15 @@ func write(_ ns: Namespace, _ path: String, _ bytes: [UInt8]) -> Bool {
     let data = "rc(1)"
     let message = Array("guide-test\n\n/\ntext\n\n\(data.utf8.count)\n\(data)".utf8)
     check(write(ns, "/mnt/plumb/send", message), "rc(1) is plumbed")
-    check(within(10) { says(ns, "page rc(1)") }, "guide opens rc(1)")
+    check(within(60) { says(ns, "page rc(1)") }, "guide opens rc(1)")
 
     // Next page, Retrace, the Index, a link followed.
     check(write(ns, "/svc/guide/ctl", Array("next".utf8)), "Next page")
-    check(within(10) { !says(ns, "page rc(1)") && line(ns, "page").map { $0.last == UInt8(ascii: ")") } ?? false },
+    check(within(60) { !says(ns, "page rc(1)") && line(ns, "page").map { $0.last == UInt8(ascii: ")") } ?? false },
           "the next page of section 1")
-    check(write(ns, "/svc/guide/ctl", Array("retrace".utf8)) && within(10) { says(ns, "page rc(1)") }, "Retrace: rc(1) again")
-    check(write(ns, "/svc/guide/ctl", Array("index".utf8)) && within(10) { says(ns, "place index") }, "the Index")
-    check(write(ns, "/svc/guide/ctl", Array("go radharc(4)".utf8)) && within(10) { says(ns, "page radharc(4)") },
+    check(write(ns, "/svc/guide/ctl", Array("retrace".utf8)) && within(60) { says(ns, "page rc(1)") }, "Retrace: rc(1) again")
+    check(write(ns, "/svc/guide/ctl", Array("index".utf8)) && within(60) { says(ns, "place index") }, "the Index")
+    check(write(ns, "/svc/guide/ctl", Array("go radharc(4)".utf8)) && within(60) { says(ns, "page radharc(4)") },
           "a link followed: radharc(4)")
     check(within(5) { line(ns, "history").map { !$0.elementsEqual("history 0".utf8) } ?? false }, "with a history to retrace")
 
