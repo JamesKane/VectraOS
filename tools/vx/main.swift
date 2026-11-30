@@ -16,6 +16,7 @@
 //   vx cpu -k NODEKEY [-r ROOT] [-c CMD] NODE
 //                             rc on a node, with this terminal (CpuCommand.swift, D77)
 //   vx install [-k NODEKEY] [-n NAME] [-m MANIFEST] [--run] NODE PROGRAM [ARG...]
+//   vx update [-k NODEKEY] [--from ESPDIR] [--loader F] [--kernel F] [--bootfs F] [--cmdline F] [--in-place] [--reboot] NODE
 //                             a program onto a node's volume as an app, started there (InstallCommand.swift, D188)
 //   vx bench [--runs N] [--record [--accept]] [--enforce] [--compare REF]
 //                             the boot budgets under KVM, judged against
@@ -72,7 +73,7 @@ func arches(_ args: [String]) -> [String] {
 
 var args = Array(CommandLine.arguments.dropFirst())
 guard let command = args.first else {
-  fail("usage: vx build|test|boot|cpu|remote|reload|install|bench|trace|loc|mutate|man|hardware|rc-oracle|acpi|theme|shaders|ci [options]")
+  fail("usage: vx build|test|boot|cpu|remote|reload|install|update|bench|trace|loc|mutate|man|hardware|rc-oracle|acpi|theme|shaders|ci [options]")
 }
 args.removeFirst()
 
@@ -92,6 +93,7 @@ case "cpu": exit(cpuCommand(args) ? 0 : 1)
 case "remote": exit(remoteCommand(args) ? 0 : 1)
 case "reload": exit(reloadCommand(args) ? 0 : 1)
 case "install": exit(installCommand(args) ? 0 : 1)
+case "update": exit(updateCommand(args) ? 0 : 1)
 default: break
 }
 
@@ -114,5 +116,5 @@ case "acpi": exit(acpiCommand(args) ? 0 : 1)
 case "theme": exit(themeCommand(args) ? 0 : 1)
 case "shaders": exit(shadersCommand(args) ? 0 : 1)
 case "ci": exit(ci(args) ? 0 : 1)
-default: fail("unknown command \(command); vx has build, test, boot, cpu, remote, reload, install, bench, trace, loc, mutate, man, hardware, firmware, rc-oracle, acpi, theme, shaders and ci")
+default: fail("unknown command \(command); vx has build, test, boot, cpu, remote, reload, install, update, bench, trace, loc, mutate, man, hardware, firmware, rc-oracle, acpi, theme, shaders and ci")
 }

@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+// vx update: the installed system on a node, replaced by a build made here
+// (vx-update(1), update(8), D202), through a cpu session (vx-cpu(1)): the
+// loader, kernel, bootfs and command line are served from this machine
+// (a directory of links to the files, so none is copied) and bin/update on
+// the node writes them to its ESP, beside the old and renamed where the room
+// allows, and reads them back. Only the files named are replaced.
+//
+//   vx update [-k NODEKEY] [--key FILE] [--from ESPDIR] [--loader F] [--kernel F] [--bootfs F]
+//             [--cmdline F] [--in-place] [--reboot] NODE
+
+import CpuProtocol
+import CpuTerminal
+import HostSystem
+import Noise
+import Synchronization
+
+private let usage = "usage: vx update [-k NODEKEY] [--key FILE] [--from ESPDIR] [--loader F] [--kernel F] [--bootfs F] [--cmdline F] [--in-place] [--reboot] NODE"
+
+/// True once, to the first who asks.
+private final class Once: Sendable {
+  let used = Mutex(false)
+  func first() -> Bool { used.withLock { let was = $0; $0 = true; return !was } }
+}
+
+/// A session's text, each piece shown as it comes if `live`.
+private func session(_ host: String, _ port: Int, _ key: StaticKey, _ node: [UInt8], root: String, _ command: String, live: Bool = false)
+  -> String?
+{
+  let captured = Captured()
+  let notes = Once()
+  let console = Console(read: { _ in [] },
+                        write: { bytes in
+                          captured.bytes.withLock { $0 += bytes }
+                          if live { print(String(decoding: bytes, as: UTF8.self).filter { $0 != "\r" }, terminator: "") }
+                        },
+                        note: {
+                          _ = notes.first()
+                          while true { pause() }
+                        })
+  do throws(TerminalError) {
+    let link = try Link.tcp(host, port: port)
+    try CpuTerminal.run(link, key: key, node: node, command: command, tree: TerminalTree(root: root, console: console))
+  } catch {
+    complain("update: \(error)")
+    return nil
+  }
+  return String(decoding: captured.bytes.withLock { $0 }, as: UTF8.self).filter { $0 != "\r" }
+}
+
+/// The first file of `dir` whose name ends `.EFI` (any case): the loader of an ESP built here.
+private func loaderIn(_ dir: String) -> String? {
+  let names = (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []
+  return names.sorted().first { $0.lowercased().hasSuffix(".efi") }.map { dir + "/" + $0 }
+}
+
+func updateCommand(_ args: [String]) -> Bool {
+  var given: String?, keyPath = TerminalKey.defaultPath
+  var files: [(label: String, path: String)] = []
+  var from: String?, inPlace = false, reboot = false
+  var words: [String] = []
+  var rest = args[...]
+  while let a = rest.popFirst() {
+    switch a {
+    case "-k":
+      guard let k = rest.popFirst() else { fail(usage) }
+      given = k
+    case "--key":
+      guard let p = rest.popFirst() else { fail(usage) }
+      keyPath = p
+    case "--from":
+      guard let d = rest.popFirst() else { fail(usage) }
+      from = d
+    case "--loader", "--kernel", "--bootfs", "--cmdline":
+      guard let f = rest.popFirst() else { fail(usage) }
+      files.removeAll { $0.label == String(a.dropFirst(2)) }
+      files.append((String(a.dropFirst(2)), f))
+    case "--in-place": inPlace = true
+    case "--reboot": reboot = true
+    default:
+      guard !a.hasPrefix("-") else { fail(usage) }
+      words.append(a)
+    }
+  }
+  guard words.count == 1, let (host, port) = cpuAddress(words[0]) else { fail(usage) }
+  // An ESP built here (build/<arch>/esp-<name>): its files, but those named.
+  if let from {
+    let wanted: [(String, String)] = [("kernel", from + "/croi/kernel.elf"), ("bootfs", from + "/croi/bootfs.img"),
+                                      ("cmdline", from + "/croi/cmdline")]
+    for (label, path) in wanted where !files.contains(where: { $0.label == label }) { files.append((label, path)) }
+    if !files.contains(where: { $0.label == "loader" }) {
+      guard let loader = loaderIn(from + "/EFI/BOOT") else { fail("update: no loader (.EFI) in \(from)/EFI/BOOT") }
+      files.append(("loader", loader))
+    }
+  }
+  guard !files.isEmpty else { fail("update: nothing to put: --from ESPDIR, or --loader, --kernel, --bootfs and --cmdline") }
+  var st = stat()
+  for f in files {
+    // stat(2): FoundationEssentials, vx's on Linux, has no fileExists(atPath:isDirectory:).
+    guard stat(f.path, &st) == 0, UInt32(st.st_mode) & UInt32(S_IFMT) != UInt32(S_IFDIR), st.st_size > 0 else {
+      fail("update: \(f.path): not a file, or empty")
+    }
+  }
+  let key: StaticKey
+  do throws(TerminalError) { key = try TerminalKey.load(keyPath) } catch { fail("update: \(error)") }
+  let node = nodeKey(given, host, "update")
+
+  // The files to serve, as links in a directory of their own: nothing is copied but what the link carries.
+  let stage = (ProcessInfo.processInfo.environment["TMPDIR"] ?? "/tmp") + "/vx-update-\(getpid())"
+  removeTree(stage)
+  makeDirectory(stage)
+  defer { removeTree(stage) }
+  for f in files {
+    let absolute = f.path.hasPrefix("/") ? f.path : FileManager.default.currentDirectoryPath + "/" + f.path
+    if symlink(absolute, stage + "/" + f.label) != 0 {
+      do { try FileManager.default.copyItem(atPath: f.path, toPath: stage + "/" + f.label) } catch {
+        complain("update: can't serve \(f.path): \(error)")
+        return false
+      }
+    }
+  }
+
+  // The node must have the esp service's volume: the system is installed on a disk it can see.
+  guard let seen = session(host, port, key, node, root: stage, "ls /mnt/esp/croi; cat /svc/esp/status") else { return false }
+  guard seen.contains("kernel.elf") else {
+    complain("update: \(host) has no installed system's ESP at /mnt/esp (its esp service says: \(seen.split(whereSeparator: { $0.isNewline }).last.map(String.init) ?? "nothing")): update(8), install(8)")
+    return false
+  }
+  // The apps of its volume, to say which may need a rebuild.
+  let apps = session(host, port, key, node, root: stage, "cat /svc/launcher/status") ?? ""
+  let volumeApps = apps.split(whereSeparator: { $0.isNewline }).filter { $0.hasSuffix(" volume") }
+    .compactMap { $0.split(separator: " ").first.map(String.init) }
+
+  let line = ["update"] + (inPlace ? ["--in-place"] : []) + files.map { "'\($0.label)=/mnt/term/root/\($0.label)'" }
+  guard let out = session(host, port, key, node, root: stage, line.joined(separator: " "), live: true) else { return false }
+  guard out.contains("update: passed") else {
+    complain("update: the node did not report passed: nothing about the new system can be relied on until it does (update(8) says what a cut update leaves)")
+    return false
+  }
+  print("update: \(host): the new system starts at the node's next boot")
+  if !volumeApps.isEmpty {
+    print("update: apps of the node's volume linked against its libraries (\(volumeApps.joined(separator: ", "))) are refused after the boot if the libraries changed: "
+      + "the launcher's status says `rebuild needed: libraries changed`, and `vx install` of a build made against the new system starts them again (vx-install(1))")
+  }
+  guard reboot else { return true }
+  _ = session(host, port, key, node, root: stage, "echo reboot >/svc/machine/ctl")
+  print("update: \(host): restarting")
+  return true
+}

@@ -152,10 +152,14 @@ public struct Plan: Equatable {
   /// What an existing ESP must hold for the files: the bytes plus this.
   public static let espSlack: UInt64 = 4 << 20
 
-  /// A new ESP's size for `payload` bytes of files: a quarter more and
-  /// 64 MiB, at least `minEsp`, in whole MiB.
+  /// What a new ESP keeps beyond two copies of the files: an update writes
+  /// the new files beside the old, and an A/B update may keep both.
+  public static let espMargin: UInt64 = 64 << 20
+
+  /// A new ESP's size for `payload` bytes of files: two copies of them and
+  /// `espMargin`, at least `minEsp`, in whole MiB.
   public static func espSize(payload: UInt64) -> UInt64 {
-    let want = payload + payload / 4 + (64 << 20)
+    let want = 2 * payload + espMargin
     return max(minEsp, (want + GPT.alignment - 1) / GPT.alignment * GPT.alignment)
   }
 

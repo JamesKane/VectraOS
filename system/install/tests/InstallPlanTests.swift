@@ -77,11 +77,11 @@ struct PlanTests {
     let p = try plan(t, ["--esp", "new"])
     guard case .made(let name, let sectors) = p.esp else { Issue.record("not a new ESP"); return }
     #expect(name == "vectraos-esp")
-    // 40 MiB of files: a quarter more and 64 MiB is 114 MiB, under the 128 MiB an ESP has at least.
-    #expect(sectors == mib(128))
+    // 40 MiB of files: two copies and 64 MiB is 144 MiB, over the 128 MiB an ESP has at least.
+    #expect(sectors == mib(144))
     #expect(p.taisceSectors == nil)
     let (esp, taisce) = try p.apply(&t, guid: guids())
-    #expect(esp.type == GPT.efiType && esp.name == "vectraos-esp" && esp.sectors == mib(128))
+    #expect(esp.type == GPT.efiType && esp.name == "vectraos-esp" && esp.sectors == mib(144))
     #expect(taisce.type == GPT.taisceType && taisce.name == "taisce")
     // After the other system's partitions, not overlapping them or each other, which are as they were.
     #expect(esp.first > before[1].last)
@@ -203,7 +203,7 @@ struct PlanTests {
     let t = try other()
     let lines = try plan(t, ["--esp", "new", "--taisce", "1G"]).lines(sectorSize: 512)
     #expect(lines.count == 2)
-    #expect(has(lines[0], "make an ESP 'vectraos-esp' of 128M"))
+    #expect(has(lines[0], "make an ESP 'vectraos-esp' of 144M"))
     #expect(has(lines[1], "'taisce' of 1G"))
     #expect(has(try plan(t).lines(sectorSize: 512)[0], "use the ESP 'EFI System'"))
   }
@@ -249,5 +249,30 @@ struct OptionTests {
     #expect(has(text(["--esp-size", "0"]), "not a size"))
     #expect(has(text(["--nonsense"]), "unknown argument"))
     #expect(has(text(["sdN0"]), "unknown argument"))
+  }
+
+  /// A new ESP holds two copies of the system's files and a margin, so an update writes the new
+  /// beside the old and a later A/B update may keep both (D202).
+  @Test func aNewEspHoldsTwoCopiesAndAMargin() throws {
+    // The board's desktop: a 145 MB bootfs, a kernel, a loader and a command line.
+    let board: UInt64 = 145_313_792 + 5_000_000 + 42_496 + 200
+    let size = Plan.espSize(payload: board)
+    #expect(size >= 2 * board + Plan.espMargin)
+    #expect(size % GPT.alignment == 0)
+    // Whole MiB, no more than one MiB over what it is for.
+    #expect(size < 2 * board + Plan.espMargin + GPT.alignment)
+    // Small systems still get the least an ESP has.
+    #expect(Plan.espSize(payload: 1 << 20) == Plan.minEsp)
+    // The plan makes it that size, and it is what the partition is.
+    let t = try disk(4096, [("EFI System", 64, GPT.efiType), ("freebsd-ufs", 512, ufs)])
+    let p = try plan(t, ["--esp", "new"], payload: board)
+    guard case .made(_, let sectors) = p.esp else { Issue.record("not a new ESP"); return }
+    #expect(sectors * 512 == size)
+    // An ESP given by size may be smaller (one copy and the slack), as the person chose.
+    #expect(refusal(t, ["--esp", "new", "--esp-size", "160M"], payload: board) == nil)
+    #expect(has(refusal(t, ["--esp", "new", "--esp-size", "128M"], payload: board), "can't hold"))
+    // Where the free space can't hold two copies, the default is refused, and says so.
+    let short = try disk(500, [("EFI System", 64, GPT.efiType), ("freebsd-ufs", 128, ufs)])
+    #expect(has(refusal(short, ["--esp", "new"], payload: board), "no free space of"))
   }
 }

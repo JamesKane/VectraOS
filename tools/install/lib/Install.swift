@@ -103,6 +103,10 @@ public enum Install {
     public var live: Bool { state == "running" || state == "starting" }
   }
 
+  /// The launcher refused the app's start for the libraries it was linked
+  /// against (launcher(8), D202): its state says `rebuild needed: ...`.
+  public static func needsRebuild(_ s: Status) -> Bool { s.state.hasPrefix("rebuild needed") }
+
   public static func status(of name: String, in text: String) -> Status? {
     for raw in text.split(whereSeparator: \.isNewline) {
       let line = String(raw.filter { $0 != "\r" })

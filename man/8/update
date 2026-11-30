@@ -1,0 +1,101 @@
+page update 8
+summary replace the installed system's loader, kernel, bootfs and command line on its ESP
+src system/update/Main.swift system/update/lib/UpdatePlan.swift services/fatfs/esp.manifest
+keys update upgrade esp efi system partition installed loader kernel bootfs cmdline beside rename in place read back cpu vx update
+
+# SYNOPSIS
+
+```text
+update [--esp DIR] [--status FILE] [--in-place] LABEL=SOURCE ...
+```
+
+# DESCRIPTION
+
+`update` puts a new build of the installed system's files on the ESP it booted from.
+It runs in a cpu session (cpu(8)), where the ESP is at `/mnt/esp`, served by the esp service (fatfs(4)), and the new files are the terminal's, at `/mnt/term/root`: `vx update` (vx-update(1)) is how a dev machine serves them and runs this.
+
+Each argument is <label>`=`<source>: <label> is one file of the installer's layout (install(8)), and <source> a file to read it from (rc(1) needs the argument in quotes, its `=` being an assignment):
+
+: `kernel`
+  `croi/kernel.elf`
+: `bootfs`
+  `croi/bootfs.img`
+: `cmdline`
+  `croi/cmdline`
+: `loader`
+  The one file ending `.EFI` in `EFI/vectra`, the loader the boot entry names, kept under its name.
+
+Nothing else on the ESP is read or written, and a partition of another system is never opened: the esp service serves the ESP of an installed VectraOS only.
+The files named are replaced, none created: a file that isn't on the ESP is written beside nothing, and needs room for it.
+
+## How a file is written
+
+The ESP's free space says how.
+For each file in the order above, if there is room for a whole new copy beside the old, with a megabyte over, the copy is written as `<name>.new`, summed as it is read from the source, and read back from the volume and compared.
+That leaves the old file whole until every new file is in.
+Then each old file is renamed `<name>.old`, its new one renamed to the name, and the old ones removed, one rename after another, so that a cut leaves either the old system or a pair of names the next `update` puts right: a `<name>.old` where the file has gone is renamed back, and a stale `<name>.new` removed, before anything else.
+
+Where the ESP has no room for a new copy beside the old, which is the case for a bootfs on an ESP the installer made before it sized one for two copies (install(8)), that file is written over the old one, cut to length, and read back.
+`update` says so (`IN PLACE`) before it writes: a power cut or a failed write in that file loses the old copy, and the machine has no system that starts until `update` is run again from another way in, so a node with one is updated from a place that can run it again.
+`--in-place` asks for every file to be written so.
+
+The files are checked by size and by a sum over every byte, not compared with the source again: the source may be across a link.
+A file that reads back other than it was written ends the update and removes the new copies written beside.
+
+The last line is `update: passed`, and the new system starts at the next boot: the loader reads the files then.
+`update` does not restart the node.
+
+: `--esp` <dir>
+  Where the ESP is served, `/mnt/esp`.
+: `--status` <file>
+  The esp service's status, `/svc/esp/status`, which says how much room there is.
+: `--in-place`
+  Write every file over the old one.
+
+# EXAMPLES
+
+From a cpu session on the node, the files of a build served by the terminal:
+
+```rc
+% update 'bootfs=/mnt/term/root/bootfs' 'kernel=/mnt/term/root/kernel' \
+      'cmdline=/mnt/term/root/cmdline'
+update: the ESP has 109051904 bytes free
+update: croi/kernel.elf: 5201880 bytes, beside the old (kernel.elf.new), ...
+update: croi/bootfs.img: 145313792 bytes, IN PLACE: no room beside the old; ...
+update: croi/cmdline: 214 bytes, beside the old (cmdline.new), then renamed
+...
+update: passed: 3 files replaced; the new system starts at the next boot
+```
+
+# FILES
+
+: `/mnt/esp`
+  The installed system's ESP, the esp service's volume, in a cpu session.
+: `/svc/esp/status`
+  Its free space.
+: `/mnt/term/root`
+  The terminal's files, where `vx update` serves the new ones.
+
+# SEE ALSO
+
+vx-update(1), install(8), fatfs(4), cpu(8), launcher(8)
+
+# DIAGNOSTICS
+
+`update: FAILED:` and one of:
+`usage: update ...`;
+`<arg>: not kernel=, bootfs=, cmdline= or loader= and a source file`;
+`<dir>: <reason>`, for an ESP that isn't there (an image started by `vx remote boot` or from a stick has none);
+`<dir> has <n> files ending .EFI: the update replaces the one the boot entry names`;
+`<source> ... ends at <n>, before its <n> bytes`;
+`<path> reads back other than it was written`;
+`no room on the ESP (<n> bytes free) for a file that has no old copy to write over`;
+`<path> is damaged, write it again` and `the old copy is gone, write it again`, when a file written in place failed.
+
+# BUGS
+
+A file written in place is lost to a cut (above); the ESP the installer makes now has room for two copies, and an ESP made before that, or one the installer found, may not.
+The files are replaced one after another and not as a set: a cut between the renames leaves a new kernel with an old bootfs, which may not start.
+The sum is a hash for finding a wrong write, not for finding a forged file; the source is trusted as the cpu server's terminal is.
+There is no trial boot and no way back: an update that starts and then fails is repaired by another update.
+Apps of the node's volume that were linked against bootfs's libraries are refused by the new system when the libraries differ (launcher(8), linkmap(6)).

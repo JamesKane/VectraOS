@@ -134,6 +134,9 @@ public final class Launcher: @unchecked Sendable {
   /// A restart storm ends here: this many in `restartWindow`, and the
   /// service is left down.
   public static let maxRestarts = 5
+  /// The state of an app of the volume that the loader refused for the libraries it was linked
+  /// against (D202): the status line says it, and `apps` marks it `rebuild`.
+  public static let rebuildState = "rebuild needed: libraries changed"
   public static let restartWindow: Int64 = 30_000_000_000
   /// How long an exporting service has to answer on its export.
   public static let readyTimeout: Int64 = 5_000_000_000
@@ -339,20 +342,22 @@ public final class Launcher: @unchecked Sendable {
   }
 
   /// One line an app (D114): its service, its name, whether it runs, and
-  /// its kind (`SERVICE<TAB>NAME<TAB>running|stopped<TAB>app|preferences|test`),
-  /// and, if its manifest has an `icon`, an empty field and the icon file's
-  /// path: `/lib/icons/NAME` for bootfs's service, `/data/apps/SERVICE/NAME`
-  /// for an app on the volume. A service with an icon and no `app` has a
-  /// line too, of the kind `service`, named by its service: Deskbar draws
-  /// its icon for the windows that are its own (Tracker's, rio's), and
-  /// leaves it out of its menus.
+  /// its kind (`SERVICE<TAB>NAME<TAB>running|stopped|rebuild<TAB>app|preferences|test`;
+  /// `rebuild` when the loader refused it for the libraries it was linked
+  /// against, D202), and, if its manifest has an `icon`, an empty field and
+  /// the icon file's path: `/lib/icons/NAME` for bootfs's service,
+  /// `/data/apps/SERVICE/NAME` for an app on the volume. A service with an
+  /// icon and no `app` has a line too, of the kind `service`, named by its
+  /// service: Deskbar draws its icon for the windows that are its own
+  /// (Tracker's, rio's), and leaves it out of its menus.
   public var apps: String {
     locked {
       services.compactMap { s -> String? in
         let m = s.manifest
         guard !s.removed, m.app != nil || !m.icon.isEmpty else { return nil }
         let kind = m.app == nil ? "service" : m.preferences ? "preferences" : m.test ? "test" : "app"
-        var line = "\(m.service)\t\(m.app ?? m.service)\t\(s.process == nil ? "stopped" : "running")\t\(kind)"
+        let state = s.process != nil ? "running" : NodeIPC.same(s.state, Self.rebuildState) ? "rebuild" : "stopped"
+        var line = "\(m.service)\t\(m.app ?? m.service)\t\(state)\t\(kind)"
         if !m.icon.isEmpty { line += "\t\t" + (s.volume ? "/data/apps/\(m.service)/" : "/lib/icons/") + m.icon }
         return line + "\n"
       }
@@ -610,7 +615,18 @@ public final class Launcher: @unchecked Sendable {
     }
     locked { s.pushed = fromPush }
     let process = try sys("process_create") { () throws(Status) in try Process.create(job: s.job, name: m.service) }
-    _ = try sys("process_start") { () throws(Status) in try Process.start(process, entry: entry, startup) }
+    do throws(Status) {
+      try Process.start(process, entry: entry, startup)
+    } catch {
+      // A program of the volume linked against other builds of bootfs's libraries than the
+      // ones it holds now (linkmap(6)) is refused with ioDataIntegrity: it needs a rebuild (D202).
+      if s.volume, error == .ioDataIntegrity {
+        locked { s.state = Self.rebuildState }
+        log?("\(m.service): rebuild needed: its libraries changed since it was linked; build it again and `vx install` it")
+        throw LaunchError("\(m.file):\(m.serviceLine): can't start '\(m.service)': \(Self.rebuildState)")
+      }
+      throw failed("process_start: \(error.rawValue)")
+    }
     // The instance is recorded before its end can be seen: one that ends
     // at once is the supervisor's to mark, not ours to call running.
     let raw = process.raw

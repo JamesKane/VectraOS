@@ -225,6 +225,21 @@ let windows = [
   #expect(host.started.isEmpty)
 }
 
+/// An app of the volume the launcher refused for the libraries it was linked against (D202) is
+/// listed with what to do, and starts nothing.
+@MainActor @Test func anAppThatNeedsARebuildSaysSoAndIsDimmed() async throws {
+  let (bar, r, host) = try deskbar()
+  bar.apps = AppEntry.parse("old\tOld\trebuild\tapp\nok\tOk\tstopped\tapp\n")
+  #expect(bar.apps.map(\.rebuild) == [true, false])
+  let menu = bar.leafMenu().filter { $0.action == "deskbar.start" }
+  #expect(menu.map(\.label) == ["Ok", "Old (rebuild needed)"] && menu.map(\.dimmed) == [false, true])
+  r.frame(FrameInput())
+  try await press(r, "VectraOS", role: .menu)
+  let labels = r.ui.access.filter { $0.role == .menuItem }.map(\.label)
+  #expect(labels.contains("Old (rebuild needed)") && labels.contains("Ok"))
+  #expect(host.started.isEmpty)
+}
+
 /// The menu opens beside the panel, at its left, never over it (Haiku's
 /// DeskbarMenu): its frame, and each row's, are outside the panel's; its
 /// submenus cascade further left, beside their parent.

@@ -27,9 +27,12 @@ public struct AppEntry: Equatable, Sendable {
   public var isService: Bool
   /// Where the icon file is, in Deskbar's namespace; empty for none.
   public var icon: String
+  /// The launcher refused its start for the libraries it was linked against (D202): shown, not startable.
+  public var rebuild: Bool
   public init(service: String, name: String, running: Bool, preferences: Bool = false, test: Bool = false,
-              isService: Bool = false, icon: String = "")
+              isService: Bool = false, icon: String = "", rebuild: Bool = false)
   {
+    self.rebuild = rebuild
     self.service = service
     self.name = name
     self.running = running
@@ -49,7 +52,7 @@ public struct AppEntry: Equatable, Sendable {
       guard f.count >= 3 && f.count <= 6 else { return nil }
       return AppEntry(service: f[0], name: f[1], running: f[2] == "running", preferences: f.count >= 4 && f[3] == "preferences",
                       test: f.count >= 4 && f[3] == "test", isService: f.count >= 4 && f[3] == "service",
-                      icon: f.count == 6 ? f[5] : "")
+                      icon: f.count == 6 ? f[5] : "", rebuild: f[2] == "rebuild")
     }
   }
 }
@@ -239,13 +242,14 @@ public enum RecentKind: String, Sendable {
       out.append(.submenu(label, ruleBefore: n == 0, holds: ["deskbar.recent"]) { [self] in recentMenu(kind) })
     }
     for (n, a) in ordinaryApps.enumerated() {
-      out.append(MenuItem("deskbar.start", label: a.name, arguments: [.string(a.service)], ruleBefore: n == 0,
-                          icon: iconRef(forApp: a.name, theme)))
+      out.append(MenuItem("deskbar.start", label: a.rebuild ? a.name + " (rebuild needed)" : a.name, arguments: [.string(a.service)],
+                          dimmed: a.rebuild, ruleBefore: n == 0, icon: iconRef(forApp: a.name, theme)))
     }
     if !preferenceApps.isEmpty {
       out.append(.submenu("Preferences", ruleBefore: true, holds: ["deskbar.start"]) { [self] in
         preferenceApps.map {
-          MenuItem("deskbar.start", label: $0.name, arguments: [.string($0.service)], icon: iconRef(forApp: $0.name, theme))
+          MenuItem("deskbar.start", label: $0.rebuild ? $0.name + " (rebuild needed)" : $0.name, arguments: [.string($0.service)],
+                   dimmed: $0.rebuild, icon: iconRef(forApp: $0.name, theme))
         }
       })
     }

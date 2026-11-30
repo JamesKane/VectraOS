@@ -27,10 +27,16 @@
 # and files byte for byte, its table's entries as they were, the new files
 # equal to the build's.
 #
-#   boot-install.sh QEMU VX ARCH STICK-ESP-DIR EDK2 WORK PAYLOAD-BOOTFS PAYLOAD-CMDLINE
+#   H. the disk alone again, with the cpu server forwarded: the installed system (build 1) is updated from here with vx update
+#      (update(8), D202) to the second build: its ESP is served by its esp service, an app of the volume may not have it, every
+#      file goes beside the old, and one in place (boot/tests/boot-install-update.sh); the host then checks the disk: the new
+#      files are the build's, nothing is left beside, the other system's bytes, files and table entries are as they were.
+#   I. the disk alone once more: the second build starts, from the files the update wrote.
+#
+#   boot-install.sh QEMU VX ARCH STICK-ESP-DIR EDK2 WORK PAYLOAD-BOOTFS PAYLOAD-CMDLINE PAYLOAD2-BOOTFS PAYLOAD2-CMDLINE PORT
 
 set -euo pipefail
-qemu=$1 vx=$2 arch=$3 stick_esp=$4 edk2=$5 work=$6 payload=$7 payload_cmdline=$8
+qemu=$1 vx=$2 arch=$3 stick_esp=$4 edk2=$5 work=$6 payload=$7 payload_cmdline=$8 payload2=$9 payload2_cmdline=${10} port=${11}
 
 rm -rf "$work"
 mkdir -p "$work/empty-esp"
@@ -119,10 +125,11 @@ check_other() { # IMG ESP-NAME WHAT
 }
 
 # What was installed on ESP-NAME of IMG: the build's files, byte for byte.
-check_installed() { # IMG ESP-NAME WHAT
+check_installed() { # IMG ESP-NAME WHAT [BOOTFS CMDLINE: the second build's, if it is that]
   local img=$1 esp=$2 what=$3 want f
+  local bootfs=${4:-$payload} cmdline=${5:-$payload_cmdline}
   for f in "EFI/vectra/BOOTAA64.EFI $stick_esp/EFI/BOOT/BOOTAA64.EFI" "croi/kernel.elf $stick_esp/croi/kernel.elf" \
-           "croi/bootfs.img $payload" "croi/cmdline $payload_cmdline"; do
+           "croi/bootfs.img $bootfs" "croi/cmdline $cmdline"; do
     set -- $f
     "$vx" fat "$img@$esp" cat "$1" | cmp -s - "$2" || fail "$what: $1 on the ESP is not the build's $2"
   done
@@ -286,5 +293,33 @@ need c "install-check: fs: device /dev/sdN0/taisce"
 said c "install: " && fail "C: the installer ran"
 said c "boot entry: " && fail "C: the loader acted on a request"
 echo "boot-install: C: the disk alone started the installed system from its own entry; its volume kept the file"
+
+# --- H: the installed system updates itself (update(8), vx-update(1)) -------------------------------
+
+here=$(cd "$(dirname "$0")" && pwd)
+dd if="$nvme" bs=512 count=34 status=none > "$work/table-h.before"
+mkdir -p "$work/update"
+"$qemu" --keep --test "cpu: listening on" --forward "$port:17019" --timeout 300 --nvme "$nvme" --disk "$dataA" \
+  --then "$here/boot-install-update.sh $vx $port $work/update $payload2 $payload2_cmdline $stick_esp/croi/kernel.elf $stick_esp/EFI/BOOT/BOOTAA64.EFI" \
+  "$arch" "$work/empty-esp" "$work/qemu" "$edk2" > "$work/h.raw" 2>&1 \
+  || { log h | tail -30; cat "$work"/update/*.out 2>/dev/null | tail -30; fail "H: the update from a cpu session didn't pass"; }
+grep -aE "^boot-install: update: " "$work/h.raw" || true
+# The ESP now holds the second build, and nothing else of ours; the other system's files, partition and table are as they were.
+check_installed "$nvme" vectraos-esp "H" "$payload2" "$payload2_cmdline"
+cmp -s "$payload" "$payload2" && fail "H: the two builds' bootfs are the same: nothing was updated"
+"$vx" fat "$nvme@vectraos-esp" ls croi | grep -q '\.new\|\.old' && fail "H: the update left a .new or .old on the ESP"
+"$vx" fat "$nvme@vectraos-esp" ls EFI/vectra | grep -q '\.new\|\.old' && fail "H: the update left a .new or .old in EFI/vectra"
+check_other "$nvme" esp "H" 64 before
+dd if="$nvme" bs=512 count=34 status=none | cmp -s - "$work/table-h.before" || fail "H: the update changed the partition table"
+echo "boot-install: H: vx update from a cpu session put the second build on the installed ESP: its files are the build's, the other system's are unchanged"
+
+# --- I: the disk alone, the second build ----------------------------------------------------------------
+
+"$qemu" --keep --test "cpu: listening on" --forward "$port:17019" --timeout 300 --nvme "$nvme" --disk "$dataA" \
+  --then "$here/boot-install-update.sh --after $vx $port $work/update" \
+  "$arch" "$work/empty-esp" "$work/qemu" "$edk2" > "$work/i.raw" 2>&1 \
+  || { log i | tail -30; fail "I: the disk alone didn't start the second build"; }
+grep -aE "^boot-install: update: " "$work/i.raw" || true
+echo "boot-install: I: the disk alone started the second build, from the files the update wrote"
 
 echo "boot-install: ok"

@@ -1,0 +1,14 @@
+# esp (fatfs(4), D202): the ESP of the installed system, the partition the
+# installer wrote the loader, kernel and bootfs to, served as a FAT32
+# volume: bin/fatfs --system, which looks among the fixed disks devmgr binds
+# for the one holding \EFI\vectra and \croi, once devmgr says it has bound
+# its devices. Its tree is a right: only a manifest that `use`s `esp` has
+# it, and an app on the volume may not (launcher(8)). The cpu server's
+# sessions have it at /mnt/esp, where update(8) writes the new system.
+service esp
+program fatfs
+arg --system --bound /mnt/devmgr/status
+export
+mount /dev devmgr/dev
+mount /mnt/devmgr devmgr
+restart on-failure

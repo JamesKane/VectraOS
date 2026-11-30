@@ -68,6 +68,20 @@ import Testing
     #expect(Install.status(of: "va", in: "va running restarts 2 volume\r\n")?.line == "va running restarts 2 volume")
   }
 
+  /// An app the loader refused for the libraries it was linked against (D202) says so in `status`,
+  /// and `apps` marks it `rebuild`: not running, and not a state the loop mistakes for stopped.
+  @Test func anAppThatNeedsARebuild() {
+    let text = "fs running restarts 0\nold rebuild needed: libraries changed restarts 0 volume\nok stopped restarts 0 volume\n"
+    let old = Install.status(of: "old", in: text)
+    #expect(old?.state == "rebuild needed: libraries changed")
+    #expect(old?.volume == true && old?.live == false && old?.restarts == 0)
+    #expect(old.map(Install.needsRebuild) == true)
+    #expect(Install.status(of: "ok", in: text).map(Install.needsRebuild) == false)
+    #expect(Install.status(of: "fs", in: text).map(Install.needsRebuild) == false)
+    let apps = Install.parseApps("old\tOld\trebuild\tapp\nok\tOk\tstopped\tapp\n")
+    #expect(apps.count == 2 && !apps[0].running && !apps[1].running)
+  }
+
   @Test func commands() {
     #expect(Install.putCommand(name: "n", program: "p", manifest: true)
               == "mkdir -p /data/apps/n/bin && cp /mnt/term/root/p /data/apps/n/bin/p"

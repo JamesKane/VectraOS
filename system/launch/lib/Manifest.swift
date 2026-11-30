@@ -484,8 +484,16 @@ extension Manifest {
     ]
     for (line, what) in lines where line != 0 { return refuse(line, what) }
     if early { return refuse(serviceLine, "'early'") }
+    // The services whose tree is a right of bootfs's manifests alone (D202): the ESP's, which holds the
+    // loader, the kernel and the system, is written by the cpu server and no app.
+    for g in grants where Self.guardedServices.contains(where: { NodeIPC.same($0, g.service) }) {
+      return refuse(g.line, "'\(g.service)' (a guarded service)")
+    }
     return nil
   }
+
+  /// Services an app on the volume may not `use` or `mount`.
+  static let guardedServices = ["esp"]
 }
 
 /// Checks a set of manifests against each other and the programs there

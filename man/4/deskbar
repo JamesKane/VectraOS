@@ -24,6 +24,7 @@ From the top:
   Restart and Shut down ask the machine through the launcher's `machine` tree (launcher(8), reboot(8)): the services are told and given time to end, fs's volume is committed, the devices are quiesced, and the machine resets or powers off.
   An app is a manifest's `app` (manifest(6)), bootfs's or one installed on the volume (launcher(8)), listed in `/svc/launcher/apps` and started by writing `start <service>` to `/svc/launcher/ctl`, with no arguments.
   An app whose manifest says `test` (a test or a benchmark) is not in the menu, but the launcher starts it when asked.
+  An app of the volume the launcher refused for the libraries it was linked against (launcher(8): its `apps` line says `rebuild`) is listed as `<name> (rebuild needed)`, dimmed, and starts nothing: it is built again and installed again with `vx install`.
 : The tray
   A button for each of Radharc's workspaces, its number and a small picture of its layout (windows tiled, or windows placed freely), the one shown pressed in; a click shows that workspace (radharc-windows(5)'s `workspace`).
   Then the clock's place, which Radharc draws in (`showClock`, radharc-window(5)): the time, UTC, in 24 hours or 12 as `Deskbar:Clock24` says.

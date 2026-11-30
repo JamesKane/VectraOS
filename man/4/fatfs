@@ -1,13 +1,13 @@
 page fatfs 4
 summary a FAT32 volume: an EFI system partition or a stick
-names fatfs
-src services/fatfs/Main.swift services/fatfs/server/Server.swift services/fatfs/fatfs.manifest fs/fat32/lib/Volume.swift fs/fat32/lib/Files.swift fs/fat32/lib/Directory.swift fs/fat32/lib/Names.swift
-keys fat fat32 vfat esp efi system partition stick long name lfn volume mount flush dirty
+names fatfs esp
+src services/fatfs/Main.swift services/fatfs/server/Server.swift services/fatfs/fatfs.manifest services/fatfs/esp.manifest fs/fat32/lib/Volume.swift fs/fat32/lib/Files.swift fs/fat32/lib/Directory.swift fs/fat32/lib/Names.swift
+keys fat fat32 vfat esp efi system partition stick long name lfn volume mount flush dirty installed update capability guarded
 
 # SYNOPSIS
 
 ```text
-fatfs [--read-only] PARTITION ...
+fatfs [--read-only] [--system] [--bound STATUS] PARTITION ...
 
 status
 volume/...
@@ -20,6 +20,16 @@ It is for interchange; the system's own data is Taisce's (fs(4), taisce(4)).
 It serves the first of the partitions named that is there, waiting up to 10 s for devmgr to bind its disk (`/dev/sdF0/esp`, sd(3)), reading and writing its `data` file in whole sectors and writing `flush` to its unit's `ctl` where an ordering needs one.
 A partition that holds no FAT32 volume (FAT12, FAT16 or exFAT, or another file system, or nothing) is an error, `no FAT32 volume on <partition>`: fatfs never formats or repairs one.
 `vx fat format`, vx-disk(1)'s `:efi` partitions and the installer make a volume.
+
+## The installed system's ESP
+
+`--system` names no partition: it serves the ESP of an installed VectraOS (install(8)).
+Waiting for devmgr's `--bound` status to say it has bound its devices, as fs(4) does, it looks through the partitions of every fixed disk (not a stick's, `/dev/sdU`) for the first that holds a FAT32 volume with `EFI/vectra`, `croi/kernel.elf` and `croi/bootfs.img`, which the installer writes, opening each read only and a partition that isn't FAT32 only to find that out.
+So the partition the machine booted from is the one served without the installer recording its place, and another system's ESP, which has none of these, is never opened for writing.
+The service is `esp` in an image that has it, `esp.manifest`: a volume with no installed system on a fixed disk (an image started by `vx remote boot`, or the installer's stick) still answers, with a `status` that says `no ESP of an installed system on a fixed disk` and no `volume`, so that the images that use it start.
+Two installed systems on the machine are told apart by nothing: the first partition found is served.
+
+The tree of `esp` is a right of bootfs's manifests alone: the cpu server's has it, at `/mnt/esp` in its sessions (cpu(8)), for update(8), and the launcher refuses an app of the volume that `use`s or `mount`s it (launcher(8)).
 
 Its tree holds:
 
@@ -64,10 +74,12 @@ BOOTAA64.EFI.20261031
 
 : `bin/fatfs`
   In bootfs: the program. The image's manifest names the partition, as `arg /dev/sdF0/esp`.
+: `etc/manifests/esp.manifest`
+  The installed system's ESP: `fatfs --system`, as the service `esp`.
 
 # SEE ALSO
 
-fat32(6), sd(3), fs(4), node(5), manifest(6), vx-fat(1), vx-disk(1), install(8)
+fat32(6), sd(3), fs(4), node(5), manifest(6), vx-fat(1), vx-disk(1), install(8), update(8), cpu(8)
 
 # BUGS
 

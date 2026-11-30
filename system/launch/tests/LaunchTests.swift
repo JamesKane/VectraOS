@@ -86,8 +86,9 @@ func read(_ l: Launcher, _ service: String, _ leaf: String) throws -> String {
   return try c.readText()
 }
 
-/// Waits until the launcher's status has `line`.
-func waitFor(_ l: Launcher, _ line: String, ms: Int = 3000) -> Bool {
+/// Waits until the launcher's status has `line`. The bound only catches a
+/// hang: a loaded host (a build beside the tests) took over 3 s to report.
+func waitFor(_ l: Launcher, _ line: String, ms: Int = 60_000) -> Bool {
   for _ in 0..<(ms / 5) {
     if l.status.split(separator: "\n").contains(where: { $0 == line }) { return true }
     sleep(until: Clock.monotonic() + 5_000_000)

@@ -39,7 +39,7 @@ final class FakeVolume: @unchecked Sendable {
 }
 
 /// Waits until the launcher's status has a line that starts `prefix`.
-func waitForPrefix(_ l: Launcher, _ prefix: String, ms: Int = 3000) -> Bool {
+func waitForPrefix(_ l: Launcher, _ prefix: String, ms: Int = 60_000) -> Bool {
   for _ in 0..<(ms / 5) {
     if l.status.split(separator: "\n").contains(where: { $0.hasPrefix(prefix) }) { return true }
     sleep(until: Clock.monotonic() + 5_000_000)
@@ -72,6 +72,11 @@ let volumeApp = "service va\nprogram tree\nexport\napp Volume App\n"
   #expect(try problem(volumeApp + "bootdata\n") == "apps/va/manifest:5: 'bootdata' isn't allowed in an app on the volume")
   #expect(try problem(volumeApp + "early\n") == "apps/va/manifest:1: 'early' isn't allowed in an app on the volume")
   #expect(try problem(volumeApp + "notegroup fs\n") == "apps/va/manifest:5: 'notegroup' isn't allowed in an app on the volume")
+  // The ESP's tree is the cpu server's alone (D202): the loader, the kernel and the system are written there.
+  #expect(try problem(volumeApp + "use esp\n") == "apps/va/manifest:5: 'esp' (a guarded service) isn't allowed in an app on the volume")
+  #expect(try problem(volumeApp + "mount /mnt/esp esp/volume create\n")
+            == "apps/va/manifest:5: 'esp' (a guarded service) isn't allowed in an app on the volume")
+  #expect(try problem(volumeApp + "use espresso\n") == "ok")
   #expect(try problem("service va\nprogram tree\n") == "apps/va/manifest:1: an app on the volume needs 'app'")
   #expect(try problem(volumeApp, app: "vb") == "apps/vb/manifest:1: service 'va' in the directory of app 'vb'")
   #expect(try problem("service va\nprogram ../x\napp V\n") == "apps/va/manifest:2: bad program name '../x'")
