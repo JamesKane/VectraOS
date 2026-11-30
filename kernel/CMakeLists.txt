@@ -137,6 +137,18 @@ add_library(kernel-swift OBJECT
   Kernel/Vm/JitSelfTest.swift)
 set_target_properties(kernel-swift PROPERTIES Swift_MODULE_NAME Kernel)
 target_include_directories(kernel-swift PRIVATE include)
+# The module reads kernel/include through its module map, which Ninja can't
+# see, and CMake gives Swift's whole-module compile no per-source
+# dependencies: a changed header (a resource range in resource.h) left a
+# stale kernel until a Swift file was touched. An empty source, made again
+# whenever a header changes, recompiles the module.
+file(GLOB _kernel_headers CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/include/*.h
+     ${CMAKE_CURRENT_SOURCE_DIR}/include/module.modulemap)
+add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/KernelHeaders.swift
+  COMMAND ${CMAKE_COMMAND} -E touch ${CMAKE_CURRENT_BINARY_DIR}/KernelHeaders.swift
+  DEPENDS ${_kernel_headers}
+  COMMENT "kernel/include changed: the Kernel module is compiled again")
+target_sources(kernel-swift PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/KernelHeaders.swift)
 target_link_libraries(kernel-swift PRIVATE croi-fmt croi-handoff croi-pagetables croi-elf croi-acpi croi-crashlog croi-quiesce)
 
 # Flag types are BitFlags, never OptionSet (cmake/CheckNoOptionSet.cmake).
