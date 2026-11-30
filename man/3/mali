@@ -151,7 +151,7 @@ mali asks the kernel what the handle is and accepts a system resource of that ra
 The grant is the context's alone and ends with it.
 A group asked for above what its context may have is refused with `notPermitted`, and so is a handle that isn't the right, which changes nothing.
 The compositor, radharc(4), is such a program and makes its groups realtime.
-A program that holds the whole system resource (devmgr(8), crashd(8)) could make that range too, and has no GPU work.
+No program holds the whole system resource, from which that range could be made: manifest(6) gives each only the ranges it names.
 `groupPriority` says a group's priority and the one its slot holds.
 
 # FILES

@@ -25,6 +25,9 @@
 //     info                    # the CPUs' counts: the system resource's INFO range (proc's /proc/cpu, D114)
 //     profile                 # scheduling profiles: the system resource's profile range (the latch's and the mixer's deadlines)
 //     gpupriority             # the right to GPU groups of high and realtime priority: its own range of the system resource (D198)
+//     power                   # power control, the crash log and the test panic: the system resource's power range (crashd's, devmgr's)
+//     iommu                   # the IOMMUs: the system resource's IOMMU range (devmgr's)
+//     msi                     # MSI allocation: the system resource's MSI range (devmgr's)
 //     reload                  # it hot reloads its own code: VMEX alone, in images that push (D122)
 //     hot [DIR]               # an app on the volume: its DIR (default hot) of images, at /svc/hot, made runnable by the launcher for hot reload (D195)
 //     bootdata                # firmware's boot data (croi's ZBI items: RSDP, framebuffer, memory)
@@ -140,6 +143,10 @@ public struct Manifest: Sendable {
   public var profileLine = 0
   /// `gpupriority`: its line, or 0.
   public var gpuPriorityLine = 0
+  /// `power`, `iommu` and `msi`: their lines, or 0.
+  public var powerLine = 0
+  public var iommuLine = 0
+  public var msiLine = 0
   /// `reload`: its line, or 0.
   public var reloadLine = 0
   /// `hot [DIR]`: its line, or 0, and the directory of the app's own directory.
@@ -190,7 +197,7 @@ public struct Manifest: Sendable {
   public static let directives: [StaticString] = [
     "service", "program", "arg", "env", "export", "use", "mount", "srv", "restart", "resource", "programs",
     "bootdata", "debuglog", "libraries", "bootfs", "launcher", "machine", "clock", "early", "jobs", "tracing",
-    "notegroup", "grant", "info", "profile", "gpupriority", "reload", "hot", "app", "preferences", "test", "shutdown",
+    "notegroup", "grant", "info", "profile", "gpupriority", "power", "iommu", "msi", "reload", "hot", "app", "preferences", "test", "shutdown",
   ]
 
   public init(file: String, text: String) throws(LaunchError) {
@@ -348,6 +355,15 @@ public struct Manifest: Sendable {
       } else if `is`(directive, "gpupriority") {
         try count(0...0)
         gpuPriorityLine = lineNumber
+      } else if `is`(directive, "power") {
+        try count(0...0)
+        powerLine = lineNumber
+      } else if `is`(directive, "iommu") {
+        try count(0...0)
+        iommuLine = lineNumber
+      } else if `is`(directive, "msi") {
+        try count(0...0)
+        msiLine = lineNumber
       } else if `is`(directive, "reload") {
         try count(0...0)
         reloadLine = lineNumber
@@ -448,6 +464,7 @@ extension Manifest {
     let lines: [(Int, String)] = [
       (programsLine, "'programs'"), (jobsLine, "'jobs'"), (tracingLine, "'tracing'"), (infoLine, "'info'"),
       (profileLine, "'profile'"), (gpuPriorityLine, "'gpupriority'"),
+      (powerLine, "'power'"), (iommuLine, "'iommu'"), (msiLine, "'msi'"),
       (reloadLine, "'reload'"), (librariesLine, "'libraries'"), (bootfsLine, "'bootfs'"),
       (bootDataLine, "'bootdata'"), (debuglogLine, "'debuglog'"), (launcherLine, "'launcher'"),
       (clockLine, "'clock'"), (noteGroupLine, "'notegroup'"), (shutdownLine, "'shutdown'"),

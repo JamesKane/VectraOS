@@ -469,6 +469,31 @@ func launchError(_ files: [(String, String)]) -> String {
   #expect(launchError([("q.m", "service q\nprogram tree\ngpupriority\n")]) == "q.m:3: no GPU priority resource to grant")
 }
 
+/// `power`, `iommu` and `msi` (D201) each grant their own range of the system resource, which the launcher must have been
+/// allowed; one allowed doesn't make another's directive start, and each takes no argument.
+@Test func powerIOMMUAndMSIAreEachTheLaunchersOwn() throws {
+  #expect(launchError([("p.m", "service p\nprogram tree\npower\n")]) == "p.m:3: no power resource to grant")
+  #expect(launchError([("p.m", "service p\nprogram tree\niommu\n")]) == "p.m:3: no IOMMU resource to grant")
+  #expect(launchError([("p.m", "service p\nprogram tree\nmsi\n")]) == "p.m:3: no MSI resource to grant")
+  #expect(launchError([("p.m", "service p\nprogram tree\npower now\n")]) == "p.m:3: 'power' takes 0 arguments")
+  let l = try launcher()
+  defer { l.stop() }
+  l.allow(power: try Counter.create())
+  try l.start([(path: "p.m", text: "service p\nprogram tree\npower\nexport\n")])
+  #expect(waitFor(l, "p running restarts 0"))
+  // With only the power range allowed, `iommu` and `msi` are still refused.
+  #expect(launchError([("q.m", "service q\nprogram tree\niommu\n")]) == "q.m:3: no IOMMU resource to grant")
+  #expect(launchError([("q.m", "service q\nprogram tree\nmsi\n")]) == "q.m:3: no MSI resource to grant")
+}
+
+/// An app on the volume may say none of them.
+@Test func anAppOnTheVolumeMayNotAskForPowerIOMMUOrMSI() throws {
+  for directive in ["power", "iommu", "msi"] {
+    let m = try Manifest(file: "apps/a/manifest", text: "service a\nprogram tree\nexport\napp A\n\(directive)\n")
+    #expect(m.volumeProblem(app: "a").map { "\($0)" } == "apps/a/manifest:5: '\(directive)' isn't allowed in an app on the volume")
+  }
+}
+
 /// An app on the volume may say neither (they stay with bootfs's manifests).
 @Test func anAppOnTheVolumeMayNotAskForTheProfileOrGPURange() throws {
   for directive in ["profile", "gpupriority"] {

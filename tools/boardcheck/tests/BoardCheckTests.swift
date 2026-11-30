@@ -355,3 +355,40 @@ func controlsBreakTheSky1OneCheckAtATime() throws {
                                                     resources: [.mmio(base: base + 8, size: 8)])))
   })
 }
+
+// MARK: Manifests and the system resource's root (D201)
+
+/// The system resource's ranged root lets a program make a child of any range, so a manifest names the ranges it uses
+/// (`tracing`, `info`, `profile`, `gpupriority`, `power`, `iommu`, `msi`, `reload`), never the whole. No shipped manifest says
+/// `resource system`; a program that truly needs the whole root would be listed here, and none does.
+let manifestsThatHoldTheWholeSystemRoot: [String] = []
+
+@Test func noShippedManifestHoldsTheWholeSystemRoot() throws {
+  let skipped: Set<String> = [".build", ".cache", ".claude", ".git", ".swiftpm", "build", "node_modules"]
+  var found: [String] = []
+  var checked = 0
+  guard let walker = FileManager.default.enumerator(atPath: root) else {
+    Issue.record("can't read \(root)")
+    return
+  }
+  while let relative = walker.nextObject() as? String {
+    let name = (relative as NSString).lastPathComponent
+    if skipped.contains(name) && relative == name {
+      walker.skipDescendants()
+      continue
+    }
+    guard name.hasSuffix(".manifest") || name.hasSuffix(".manifest.in") else { continue }
+    guard let bytes = fileBytes(root + "/" + relative) else { continue }
+    checked += 1
+    for line in String(decoding: bytes, as: UTF8.self).split(whereSeparator: \.isNewline) {
+      let words = line.split(whereSeparator: { $0 == " " || $0 == "\t" })
+      if words.count >= 2, words[0] == "resource", words[1] == "system",
+        !manifestsThatHoldTheWholeSystemRoot.contains(relative)
+      {
+        found.append(relative)
+      }
+    }
+  }
+  #expect(checked > 20, "the walk found only \(checked) manifests")
+  #expect(found == [], "these say `resource system`: name the ranges they use instead")
+}

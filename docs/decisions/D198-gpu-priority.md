@@ -86,12 +86,12 @@ Why this and not another:
   audio service's says `profile` alone (its mixer's deadline), and neither
   has the root any more. The code that made the profile child itself takes
   the handed one.
-- **What stays wide.** devmgr (power), crashd (power) and the peer bench
-  still hold the whole system root and so could make range 18 too. They are
-  bootfs's own services with no GPU work, and narrowing them to the ranges
-  they use (`power`, and the others) is the same directive again, a change of
-  its own; it is listed under "Left open". Nothing an app on the volume can
-  say reaches any of this.
+- **What stays wide: nothing, since D201.** devmgr (power, IOMMU, MSI), crashd
+  (power) and the peer bench (a pinning profile) held the whole system root
+  when this was written, and so could have made range 18 too. D201 gave each
+  only the ranges it uses, through the same single-range directive (`iommu`,
+  `msi`, `power`, `profile`), and no shipped manifest says `resource system`
+  now. Nothing an app on the volume can say reaches any of this.
 
 - **Per context, not per process.** The grant is a context's: another
   context of the same process has to show the right again, so a library
@@ -147,7 +147,6 @@ the compositor?"), reported, not judged.
 
 ## Left open
 
-- devmgr, crashd and the peer bench still hold the whole system root (above); narrowing them to the ranges they use is a change of its own.
 - A `VkDevice` after the first of an instance has its queue's priority
   fixed by the first submit; the layer makes one device per instance, so
   this only shows in a program that makes two devices of one instance at
