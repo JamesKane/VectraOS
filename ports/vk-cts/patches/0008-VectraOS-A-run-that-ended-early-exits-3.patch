@@ -1,0 +1,30 @@
+From e2436e60396e06193a086a9e0977b1a6622dbe1c Mon Sep 17 00:00:00 2001
+From: James Kane <jkane@tds.net>
+Date: Mon, 30 Nov 2026 15:58:57 -0600
+Subject: [VectraOS] A run that ended early exits 3
+
+---
+ framework/platform/tcuMain.cpp | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/framework/platform/tcuMain.cpp b/framework/platform/tcuMain.cpp
+index d181f25..1b512a3 100644
+--- a/framework/platform/tcuMain.cpp
++++ b/framework/platform/tcuMain.cpp
+@@ -80,8 +80,11 @@ int main(int argc, char **argv)
+         {
+             if (!app->iterate())
+             {
+-                if (cmdLine.getRunMode() == tcu::RUNMODE_EXECUTE &&
+-                    (!app->getResult().isComplete || app->getResult().numFailed))
++                // VectraOS: a run the CTS ended early (a fatal error, such as running out of memory, ends the
++                // process before its other cases) exits 3, not 1, so vkcts-run runs the cases it never began.
++                if (cmdLine.getRunMode() == tcu::RUNMODE_EXECUTE && !app->getResult().isComplete)
++                    exitStatus = 3;
++                else if (cmdLine.getRunMode() == tcu::RUNMODE_EXECUTE && app->getResult().numFailed)
+                 {
+                     exitStatus = EXIT_FAILURE;
+                 }
+-- 
+2.54.0 (Apple Git-157)
+

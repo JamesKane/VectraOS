@@ -12,7 +12,8 @@
 //     Pass (Pass)
 //
 // A batch that ends any way but with the CTS's own two exit codes (0, every case passed or wasn't supported, and 1,
-// some failed) did not finish: deqp-vk crashed (the process ended by a fault), or hung (it was still running after
+// some failed) did not finish: the CTS ended its run early after a fatal error, such as running out of memory (3,
+// patch 0008), or deqp-vk crashed (the process ended by a fault), or hung (it was still running after
 // SECONDS, 120, and is killed through /proc/<pid>/ctl). Then each of the batch's cases runs by itself in a deqp-vk of
 // its own, under a limit of SECONDS 30 (-s), so that the one that crashed or hung is the one with no result, and the
 // others have theirs. The runner says what it does in lines of its own, which tell the report where a process began

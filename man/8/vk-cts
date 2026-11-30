@@ -29,7 +29,7 @@ Test case 'dEQP-VK.api.smoke.triangle'..
 The results are Pass, Fail, NotSupported, QualityWarning, CompatibilityWarning, ResourceError, InternalError and Crash (a case that began and has no result).
 
 vkcts-run starts deqp-vk on the cases of a list, one a line (`/lib/vk-cts/shard`), BATCH at a time (25), each batch by one deqp-vk.
-A batch that ends with neither of the CTS's exit codes (0, and 1 for a failed case) did not finish: deqp-vk crashed, or ran over SECONDS (120) and was killed through `/proc/<pid>/ctl`.
+A batch that ends with neither of the CTS's exit codes for a whole run (0, and 1 for a failed case) did not finish: the CTS ended the run early after a fatal error (exit 3, patch 0008), deqp-vk crashed, or ran over SECONDS (120) and was killed through `/proc/<pid>/ctl`.
 Each of its cases then runs alone, under SECONDS (-s, 30), so the one with no result is the one that crashed or hung.
 It says what it does in lines of its own beginning `vkcts:` (a batch's start and exit, a single's, the totals), which tell the report where a process began and how it ended.
 Its manifest (`ports/vk-cts/vkcts.manifest`) gives it `/bin` and `/lib` of bootfs, `/dev`, and `/proc`, which its children share: they are given its namespace.

@@ -40,6 +40,7 @@ shards of 120 cases (1361 cases in 12 shards). Growing the subset is raising tho
 | 0005 | `--deqp-log-filename=-` drops the XML log: nothing under the program to write one to, and the console carries each case's result |
 | 0006 | No `std::random_device`: a fixed seed in the three places that use one |
 | 0007 | `-DDEQP_DISABLE_VK_VIDEO_TESTS` also skips the video libraries on Unix (the host build turns it on) |
+| 0008 | A run the CTS ended early (a fatal error such as running out of memory ends the process before its other cases) exits 3, not 1, so the runner runs the cases it never began |
 
 To change a patch: commit in `.cache/ports/vk-cts` (amend, or reset to `vectraos-base` and re-apply), then write the
 series again with

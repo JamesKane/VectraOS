@@ -13,7 +13,7 @@
 #
 #   ports/vk-cts/cases.sh OUTDIR [PER_GROUP [SHARD_SIZE [PER_FAMILY]]]
 #     OUTDIR/cases.txt        every case, in the mustpass's order
-#     OUTDIR/shardNN.txt      SHARD_SIZE cases a file (NN from 00), in order
+#     OUTDIR/shardNN.txt      at most SHARD_SIZE cases a file (NN from 00), dealt in turn
 #     OUTDIR/shards           the number of shards
 #     OUTDIR/smoke.txt        the cases of dEQP-VK.info and dEQP-VK.api.smoke, which the boot test runs
 #   PER_GROUP defaults to 5, SHARD_SIZE to 120 and PER_FAMILY to 100; "all"
@@ -57,8 +57,11 @@ thin() {
     grep '^dEQP-VK\.synchronization\.basic\.' "$MUST/synchronization.txt"
 } | thin 3 "$per" | thin 2 "$family" >"$out/cases.txt"
 
-awk -v size="$size" -v out="$out" '
-    { s = int((NR - 1) / size); print > sprintf("%s/shard%02d.txt", out, s); if (s + 1 > n) n = s + 1 }
+# Cases are dealt to the shards in turn, not cut in runs: a family of slow cases (memory.pipeline_barrier's, about
+# 10 s each under TCG) is spread over every shard instead of filling one past its boot's limit.
+n=$(( ($(wc -l <"$out/cases.txt") + size - 1) / size ))
+awk -v n="$n" -v out="$out" '
+    { print > sprintf("%s/shard%02d.txt", out, (NR - 1) % n) }
     END { print n > (out "/shards") }' "$out/cases.txt"
 grep -E '^dEQP-VK\.(info\.|api\.smoke\.)' "$out/cases.txt" >"$out/smoke.txt"
 echo "vectraos: vk-cts: $(wc -l <"$out/cases.txt" | tr -d ' ') cases in $(cat "$out/shards") shards (at most $per a group, $family a family, $size a shard) in $out"
