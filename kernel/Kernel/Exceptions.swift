@@ -41,6 +41,19 @@ func arch_exception(_ frame: UnsafeMutablePointer<arch_exception_frame_t>) {
             console.goDirect()
             console.write("\ncroi kernel: SError: ")
             console.write(SErrorPolicy.describe(kind))
+            // An asynchronous error is reported on whatever runs next, so
+            // the thread is a lead, not proof: the process and thread
+            // that took it.
+            if unsafe ExceptionFrame.fromUser(frame.pointee), Scheduler.current.pointee.object != 0 {
+                let thread = ObjectPointer(address: Scheduler.current.pointee.object)
+                let process = ThreadObjectPointer(object: thread).pointee.process
+                console.write(", taken in process ")
+                console.write(decimal: process.header.koid)
+                writeName(ProcessPointer(object: process).pointee.name, to: console)
+                console.write(" thread ")
+                console.write(decimal: thread.header.koid)
+                writeName(ThreadObjectPointer(object: thread).pointee.name, to: console)
+            }
         }
     }
     #endif
@@ -545,4 +558,18 @@ enum Fixups {
     static var count: Int {
         Int(croi_fixups_end() - croi_fixups_begin()) / 8
     }
+}
+
+/// An object's name, quoted, its unprintable bytes as `?`: for the panic
+/// report.
+func writeName(_ name: ObjectName, to console: Uart) {
+    console.write(" \"")
+    for i in 0..<(Names.maxLength - 1) {
+        guard name[i] != 0 else { break }
+        var byte = name[i]
+        if byte < 0x20 || byte > 0x7E { byte = UInt8(ascii: "?") }
+        let one = InlineArray<1, UInt8>(repeating: byte)
+        console.write(utf8: one.span)
+    }
+    console.write("\"")
 }

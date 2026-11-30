@@ -218,6 +218,10 @@ public final class MachineHost<Config: ConfigSpace>: ACPIHost, @unchecked Sendab
   public func debug(_ text: [UInt8]) { note("debug " + String(decoding: text, as: UTF8.self)) }
   public func fatal(type: UInt8, code: UInt32, argument: UInt64) { note("fatal \(type) \(code) \(argument)") }
 
+  /// A word written to system memory through the host's mapping (a
+  /// record's `power-write`).
+  public func writeWord(_ address: UInt64, _ value: UInt32) -> Bool { writeMemory(address, 4, UInt64(value)) }
+
   public func readRegion(_ access: RegionAccess) -> UInt64? {
     switch access.space {
     case 0: return readMemory(access.address, access.width)

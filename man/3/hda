@@ -8,16 +8,26 @@ keys audio sound hda azalia intel high definition audio codec corb rirb bdl pin 
 # DESCRIPTION
 
 hda drives an HD Audio controller and the codec on its link (Intel High Definition Audio Specification, rev. 1.0a), and serves them as a sound device, audio(3).
-devmgr(8) starts one for each PCI function of the audio device class, as QEMU's ich9-intel-hda is, and binds its directory at `/dev/audio/`<n>:
+devmgr(8) starts one for each PCI function of the audio device class, as QEMU's ich9-intel-hda is, and for the CIX Sky1's controller (`CIXH6020`, at `0x070C0000`), and binds its directory at `/dev/audio/`<n>:
 
 ```text
 driver hda
 class audio
 match pci-class 04.03
+match acpi CIXH6020
+power-up graph
+reset-pulse 20
+dma-window 0xD0C00000 0x200000 0x40C00000
 ```
+
+The Sky1's controller is in the audio subsystem: devmgr turns on its two clocks (the audio clock unit's outputs 7 and 8) through sky1-audss(3) and pulses its block reset (14) for 20 µs before starting the driver.
+It reaches memory through the audio interconnect, which sees CPU addresses `0x90000000` lower, with no IOMMU: its rings, BDLs and buffers come from its own 2 MiB carve-out at `0xD0C00000` (bus `0x40C00000`), and its pinned addresses are the bus's (bti(2)'s bus offset).
+The interconnect's 2 GiB window is wider, but memory near its bottom took none of the controller's DMA.
+Its registers are reached only a word at a time, a byte or 16-bit register read from its word and written by a read-modify-write that leaves the write-1-to-clear bits beside it alone, and its DMA is uncached (its `_CCA` is 0).
 
 The driver resets the controller and takes as its codecs those that `STATESTS` names before the reset or after it, or, if neither names one, those of addresses 0 to 7 that answer.
 Commands go through the CORB, 256 entries, and their responses are read by polling the RIRB, whose interrupt stays off; after each response the RIRB's status flags are cleared, so a controller that counts responses keeps taking commands.
+Where the first response doesn't come back through the RIRB within 10 ms but does through the immediate command interface (`ICOI`, `ICII`, `ICIS`), the rings are stopped and every command goes that way, and `status` says `by immediate`.
 Registers are accessed at the widths the specification gives them; the controller's `SDnCTL` is three bytes and `SDnSTS` the fourth.
 
 From the first codec with an audio function group it reads every widget: its type, its connections (either form of the list, ranges included), a pin's capabilities and configuration default, amplifiers and PCM formats.
@@ -49,16 +59,16 @@ The driver's tree is served in devmgr(8)'s, at `drivers/hda-<address>`.
   The device's audio(3) directory, which devmgr binds at `/dev/audio/`<n>.
 : `status`
   Read only.
-  `interrupt` (`MSI-X` or `INTx`); `streams in <n> out <n>` (the controller's descriptors); `codecs` (the mask found), the codec used, its `vendor` and `widgets`; `output path` and `input path`, their nodes from the pin's end or `none`; `periods out <n> in <n>`; `commands`, `refused` (path verbs the codec didn't answer) and `unsolicited`; `interrupts <n> polls <n>`.
-  If the controller or codec didn't come up, a line saying why and `gcap`, `gctl` and `statests` as they read, then `FAILED: status <n>`.
+  `interrupt` (`MSI-X` or `INTx`); `streams in <n> out <n>` (the controller's descriptors); `codecs` (the mask found), the codec used, its `vendor` and `widgets`; `output path` and `input path`, their nodes from the pin's end or `none`; for each stream set up, an `sd` line with its descriptor's control, status, position, length, last index, format and BDL, and the controller's `intctl`, `intsts` and `ssync`; `periods out <n> in <n>`; `commands` and `by ring` or `by immediate`, `refused` (path verbs the codec didn't answer) and `unsolicited`; `interrupts <n> polls <n>`.
+  If the controller or codec didn't come up, a line saying why; `gcap`, `gctl`, `statests` and `statests` before the reset; the CORB's and RIRB's pointers, control, status, size and address; an immediate command's answer with the rings stopped; then `FAILED: status <n>`.
 
 # SEE ALSO
 
-audio(3), virtio-snd(3), audio(4), devmgr(8), driver(6), audio-test(8)
+audio(3), virtio-snd(3), sky1-audss(3), audio(4), devmgr(8), driver(6), bti(2), audio-test(8)
 
 # BUGS
 
 Only the first codec, and on it one playback and one capture path, are used; HDMI and DisplayPort codecs, digital pins and a second output are not.
 Jacks are not sensed, so plugging headphones in moves nothing, and nothing is told.
+No board's codec configuration is written: the paths are chosen from the pin defaults firmware left, so on the Orange Pi 6 Plus playback goes to the ALC269's speaker pin (0x14), not its headphone jack (0x15).
 The codec's own volume isn't served: `volume` has no amplifier lines.
-The CIX Sky1's controller (`CIXH6020`) is not matched: the driver knows its word-only registers and DMA address window but not yet its clocks, its reset or its reserved DMA memory.

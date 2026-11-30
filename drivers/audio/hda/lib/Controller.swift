@@ -10,9 +10,9 @@
 // descriptor plays (or records) a cyclic buffer described by a BDL of one
 // entry a period, each raising its interrupt (IOC) when done; its
 // position is SDnLPIB. A stream is reset with SRST held 100 µs (02
-// §2.2.3). Every address the controller is given is the bus address less
-// `dmaOffset`: 0 through a PCI function's BTI, 0x90000000 on the Sky1
-// (02 §2.3).
+// §2.2.3). Every address the controller is given is the one its BTI's pin
+// gave: the Sky1's 0x90000000 below physical is the BTI's bus offset
+// (D182), not the driver's.
 
 import CroiMMIO
 import DriverHost
@@ -39,7 +39,6 @@ public enum HDAError: Error, Equatable, Sendable {
 
 @safe public final class HDAController: @unchecked Sendable {
   public let regs: HDARegisters
-  public let dmaOffset: UInt64
   let memory: DMAMemory
   let lock = Lock()
   public let inputStreams: Int
@@ -53,25 +52,24 @@ public enum HDAError: Error, Equatable, Sendable {
   var corbWP: UInt16 = 0
   var rirbRP: UInt16 = 0
   public private(set) var commands = 0
+  /// Commands go through the immediate interface, not the rings (`start`).
+  public private(set) var immediateCommands = false
   public private(set) var unsolicited = 0
   /// How long a command waits for its response, and how long a poll sleeps.
   public var timeout: Int64 = 50_000_000
   public var pause: (Int64) -> Void = { sleep(until: Clock.monotonic() + $0) }
 
-  /// `wordOnly` and `dmaOffset` are the Sky1's (sky1-audio 02 §2.2.1,
-  /// §2.3); a PCI controller takes neither.
-  public init(_ window: HDAWindow, memory: DMAMemory, wordOnly: Bool = false, dmaOffset: UInt64 = 0) throws(Status) {
+  /// `wordOnly` is the Sky1's (sky1-audio 02 §2.2.1); a PCI controller
+  /// takes each register at its width.
+  public init(_ window: HDAWindow, memory: DMAMemory, wordOnly: Bool = false) throws(Status) {
     regs = HDARegisters(window, wordOnly: wordOnly)
     self.memory = memory
-    self.dmaOffset = dmaOffset
     let gcap = regs.load16(Reg.gcap)
     inputStreams = Int((gcap >> 8) & 0xF)
     outputStreams = Int((gcap >> 12) & 0xF)
     corb = try Region(memory, bytes: 1024)
     rirb = try Region(memory, bytes: 2048)
   }
-
-  func bus(_ address: UInt64) -> UInt64 { address &- dmaOffset }
 
   func wait(_ done: () -> Bool, for ns: Int64) -> Bool {
     let deadline = Clock.monotonic() + ns
@@ -105,10 +103,43 @@ public enum HDAError: Error, Equatable, Sendable {
     let after = regs.load16(Reg.statests) & 0x7FFF
     regs.store16(Reg.statests, after)  // write-1-to-clear
 
-    // The CORB: 256 entries, its read pointer reset.
-    let corbAt = bus(corb.bus)
-    regs.store32(Reg.corbLower, UInt32(truncatingIfNeeded: corbAt))
-    regs.store32(Reg.corbUpper, UInt32(truncatingIfNeeded: corbAt >> 32))
+    setUpRings(corb: corb.bus, rirb: rirb.bus)
+    regs.store32(Reg.gctl, regs.load32(Reg.gctl) | Reg.unsol)
+
+    codecs = before | after
+    // Commands by the rings, unless a response doesn't come back through
+    // them while one does through the immediate interface: the Sky1's
+    // controller fetches commands from the CORB and its codec answers,
+    // but it writes no response into the RIRB. Commands are only sent
+    // while a codec is set up, so the immediate interface serves.
+    let probe = Verb.command(codec: codecs == 0 ? 0 : codecs.trailingZeroBitCount, node: 0, verb: Verb.getParameter,
+                             payload: Parameter.vendor)
+    let wait = timeout
+    timeout = 10_000_000
+    if (try? send(probe)) == nil {
+      stopRings()
+      if immediate(probe) != nil { immediateCommands = true }
+    }
+    timeout = wait
+    if codecs == 0 {
+      let probeWait = timeout
+      timeout = 5_000_000
+      for c in 0..<8 where (try? send(Verb.command(codec: c, node: 0, verb: Verb.getParameter, payload: Parameter.vendor))) != nil {
+        codecs |= 1 << UInt16(c)
+      }
+      timeout = probeWait
+    }
+    guard codecs != 0 else { throw .noCodec }
+  }
+
+  /// The CORB (256 entries, its read pointer reset) and the RIRB (256, its
+  /// write pointer reset), at bus addresses `corb` and `rirb`, both
+  /// running; the RIRB's interrupt off (polled).
+  func setUpRings(corb: UInt64, rirb: UInt64) {
+    regs.store8(Reg.corbCtl, 0)
+    regs.store8(Reg.rirbCtl, 0, clearMask: HDARegisters.rirbStsMask)
+    regs.store32(Reg.corbLower, UInt32(truncatingIfNeeded: corb))
+    regs.store32(Reg.corbUpper, UInt32(truncatingIfNeeded: corb >> 32))
     regs.store8(Reg.corbSize, 2)
     regs.store16(Reg.corbRP, 0x8000)
     _ = wait({ regs.load16(Reg.corbRP) & 0x8000 != 0 }, for: 10_000_000)
@@ -116,29 +147,14 @@ public enum HDAError: Error, Equatable, Sendable {
     _ = wait({ regs.load16(Reg.corbRP) & 0x8000 == 0 }, for: 10_000_000)
     regs.store16(Reg.corbWP, 0)
     corbWP = 0
-    // The RIRB: 256 entries, its write pointer reset; DMA on, its
-    // interrupt off (polled).
-    let rirbAt = bus(rirb.bus)
-    regs.store32(Reg.rirbLower, UInt32(truncatingIfNeeded: rirbAt))
-    regs.store32(Reg.rirbUpper, UInt32(truncatingIfNeeded: rirbAt >> 32))
+    regs.store32(Reg.rirbLower, UInt32(truncatingIfNeeded: rirb))
+    regs.store32(Reg.rirbUpper, UInt32(truncatingIfNeeded: rirb >> 32))
     regs.store8(Reg.rirbSize, 2)
     regs.store16(Reg.rirbWP, 0x8000)
     regs.store16(Reg.rintCnt, 0xFF)
     rirbRP = 0
     regs.store8(Reg.corbCtl, 0x02)
     regs.store8(Reg.rirbCtl, 0x02, clearMask: HDARegisters.rirbStsMask)
-    regs.store32(Reg.gctl, regs.load32(Reg.gctl) | Reg.unsol)
-
-    codecs = before | after
-    if codecs == 0 {
-      let wait = timeout
-      timeout = 5_000_000
-      for c in 0..<8 where (try? send(Verb.command(codec: c, node: 0, verb: Verb.getParameter, payload: Parameter.vendor))) != nil {
-        codecs |= 1 << UInt16(c)
-      }
-      timeout = wait
-    }
-    guard codecs != 0 else { throw .noCodec }
   }
 
   /// RIRBSTS's flags cleared: a controller that counts responses toward
@@ -151,7 +167,12 @@ public enum HDAError: Error, Equatable, Sendable {
 
   /// Sends `command` and waits for its codec's response.
   public func send(_ command: UInt32) throws(HDAError) -> UInt32 {
-    try lock.withLock { () throws(HDAError) -> UInt32 in
+    if immediateCommands {
+      guard let r = immediate(command) else { throw .noResponse(command) }
+      commands += 1
+      return r
+    }
+    return try lock.withLock { () throws(HDAError) -> UInt32 in
       let codec = Int(command >> 28)
       corbWP = (corbWP + 1) & 0xFF
       corb.store32(4 * Int(corbWP), command)
@@ -191,7 +212,7 @@ public enum HDAError: Error, Equatable, Sendable {
                     format: UInt16) throws(HDAError) {
     try reset(sd: sd)
     for i in 0..<periods {
-      bdl.store64(16 * i, bus(buffer + UInt64(i * periodBytes)))
+      bdl.store64(16 * i, buffer + UInt64(i * periodBytes))
       bdl.store32(16 * i + 8, UInt32(periodBytes))
       bdl.store32(16 * i + 12, 1)  // IOC
     }
@@ -200,7 +221,7 @@ public enum HDAError: Error, Equatable, Sendable {
     regs.store32(base + Reg.sdCBL, UInt32(periods * periodBytes))
     regs.store16(base + Reg.sdLVI, UInt16(periods - 1))
     regs.store16(base + Reg.sdFormat, format)
-    let b = bus(bdl.bus)
+    let b = bdl.bus
     regs.store32(base + Reg.sdBDLLower, UInt32(truncatingIfNeeded: b))
     regs.store32(base + Reg.sdBDLUpper, UInt32(truncatingIfNeeded: b >> 32))
     regs.setSdCtl(sd, UInt32(tag & 0xF) << 20 | Reg.ioce)
@@ -208,7 +229,25 @@ public enum HDAError: Error, Equatable, Sendable {
     regs.store32(Reg.intctl, regs.load32(Reg.intctl) | 1 << UInt32(sd) | Reg.gie)
   }
 
-  public func run(sd: Int) { regs.setSdCtl(sd, regs.sdCtl(sd) | Reg.run) }
+  /// Sets descriptor `sd` running, its SSYNC bit cleared first (a set bit
+  /// holds a stream that RUN has started).
+  public func run(sd: Int) {
+    let sync = regs.load32(Reg.ssync)
+    if sync & (1 << UInt32(sd)) != 0 { regs.store32(Reg.ssync, sync & ~(1 << UInt32(sd))) }
+    regs.setSdCtl(sd, regs.sdCtl(sd) | Reg.run)
+  }
+
+  /// Descriptor `sd`'s registers as they read, and the controller's
+  /// interrupt and sync words, for status lines.
+  public func streamLine(sd: Int) -> String {
+    let b = Reg.sd(sd)
+    return "sd \(sd) ctl 0x" + String(regs.sdCtl(sd), radix: 16) + " sts 0x" + String(regs.sdSts(sd), radix: 16)
+      + " lpib " + String(regs.load32(b + Reg.sdLPIB)) + " cbl " + String(regs.load32(b + Reg.sdCBL))
+      + " lvi " + String(regs.load16(b + Reg.sdLVI)) + " fmt 0x" + String(regs.load16(b + Reg.sdFormat), radix: 16)
+      + " bdl 0x" + String(regs.load32(b + Reg.sdBDLLower), radix: 16)
+      + "; intctl 0x" + String(regs.load32(Reg.intctl), radix: 16) + " intsts 0x" + String(regs.load32(Reg.intsts), radix: 16)
+      + " ssync 0x" + String(regs.load32(Reg.ssync), radix: 16)
+  }
 
   /// Stops stream descriptor `sd` and resets it.
   public func stop(sd: Int) throws(HDAError) {
@@ -245,9 +284,38 @@ public enum HDAError: Error, Equatable, Sendable {
 }
 
 extension HDAController {
-  /// The registers a failed bring-up is judged by, for status lines.
+  /// The registers a failed bring-up is judged by, for status lines: the
+  /// controller's, its rings' pointers and status, and where the rings are.
   public var registersLine: String {
     "gcap 0x" + String(regs.load16(Reg.gcap), radix: 16) + " gctl 0x" + String(regs.load32(Reg.gctl), radix: 16)
       + " statests 0x" + String(regs.load16(Reg.statests), radix: 16) + " before 0x" + String(before, radix: 16)
+      + "\ncorb wp " + String(regs.load16(Reg.corbWP)) + " rp " + String(regs.load16(Reg.corbRP))
+      + " ctl 0x" + String(regs.load8(Reg.corbCtl), radix: 16) + " sts 0x" + String(regs.load8(Reg.corbSts), radix: 16)
+      + " size 0x" + String(regs.load8(Reg.corbSize), radix: 16) + " at 0x" + String(regs.load32(Reg.corbLower), radix: 16)
+      + "\nrirb wp " + String(regs.load16(Reg.rirbWP)) + " ctl 0x" + String(regs.load8(Reg.rirbCtl), radix: 16)
+      + " sts 0x" + String(regs.load8(Reg.rirbSts), radix: 16) + " size 0x" + String(regs.load8(Reg.rirbSize), radix: 16)
+      + " at 0x" + String(regs.load32(Reg.rirbLower), radix: 16)
+  }
+
+  /// The CORB and RIRB stopped.
+  public func stopRings() {
+    regs.store8(Reg.corbCtl, 0)
+    regs.store8(Reg.rirbCtl, 0, clearMask: HDARegisters.rirbStsMask)
+    _ = wait({ regs.load8(Reg.corbCtl) & 2 == 0 && regs.load8(Reg.rirbCtl) & 2 == 0 }, for: 10_000_000)
+  }
+
+  /// `command` through the immediate command interface, which needs no
+  /// DMA: its response, or nil if none came in 10 ms.
+  public func immediate(_ command: UInt32) -> UInt32? {
+    lock.withLock { () -> UInt32? in
+      guard wait({ regs.load16(Reg.icis) & 1 == 0 }, for: 10_000_000) else { return nil }
+      regs.store16(Reg.icis, 2)  // a stale response's flag cleared
+      regs.store32(Reg.icoi, command)
+      regs.store16(Reg.icis, 1)  // send
+      guard wait({ regs.load16(Reg.icis) & 2 != 0 }, for: 10_000_000) else { return nil }
+      let r = regs.load32(Reg.icii)
+      regs.store16(Reg.icis, 2)
+      return r
+    }
   }
 }

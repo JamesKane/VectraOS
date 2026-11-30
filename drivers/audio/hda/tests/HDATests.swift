@@ -95,9 +95,13 @@ final class ModelHDA: HDAWindow {
   /// QEMU's does (at power-on, not after a reset), or never.
   enum Announce { case afterReset, atPowerOn, never }
   let announce: Announce
+  /// Whether responses come back through the RIRB: the Sky1's fetches
+  /// commands from the CORB but writes no response.
+  let ringsAnswer: Bool
 
-  init(announce: Announce = .afterReset) {
+  init(announce: Announce = .afterReset, ringsAnswer: Bool = true) {
     self.announce = announce
+    self.ringsAnswer = ringsAnswer
     if announce == .atPowerOn { put(0x0E, 2, 1) }
     put(0x00, 2, 0x1100)  // GCAP: 1 output, 1 input stream
     put(0x02, 1, 0)
@@ -116,7 +120,7 @@ final class ModelHDA: HDAWindow {
       }
     }
     switch o {
-    case 0x00..<0x02, 0x0C..<0x10, 0x48..<0x4C, 0x58..<0x5C: return (o & ~1, 2)
+    case 0x00..<0x02, 0x0C..<0x10, 0x48..<0x4C, 0x58..<0x5C, 0x68..<0x6C: return (o & ~1, 2)
     case 0x02, 0x03, 0x4C, 0x4D, 0x4E, 0x4F, 0x5C, 0x5D, 0x5E, 0x5F: return (o, 1)
     default: return (o & ~3, 4)
     }
@@ -147,6 +151,16 @@ final class ModelHDA: HDAWindow {
       if v & 1 == 0 && old & 1 != 0 { put(0x0E, 2, 0) }  // into reset: STATESTS cleared
       if v & 1 != 0 && old & 1 == 0 && announce == .afterReset { put(0x0E, 2, raw(0x0E, 2) | 1) }  // codec 0 asks
     case 0x0E: put(o, width, old & ~v)  // write-1-to-clear
+    case 0x68:  // ICIS: busy to send, response valid write-1-to-clear
+      var sts = old & ~(v & 2)
+      if v & 1 != 0 {
+        let command = raw(0x60, 4)
+        if command >> 28 == 0 {
+          put(0x64, 4, codec.respond(command))
+          sts |= 2
+        }
+      }
+      put(o, 2, sts & ~1)
     case 0x5D:
       put(o, width, old & ~v)
       if v & 1 != 0 {
@@ -234,7 +248,7 @@ final class ModelHDA: HDAWindow {
     while corbRP != wp, counted < limit {
       corbRP = (corbRP + 1) & 0xFF
       let command = at(0x40).load(fromByteOffset: 4 * Int(corbRP), as: UInt32.self)
-      guard command >> 28 == 0 else { continue }  // only codec 0 is there
+      guard command >> 28 == 0, ringsAnswer else { continue }  // only codec 0 is there
       let response = codec.respond(command)
       rirbWP = (rirbWP + 1) & 0xFF
       counted += 1
@@ -418,4 +432,21 @@ func aStreamRunsAtItsFirstPeriodAndCountsPeriodsFromItsPosition(wordOnly: Bool) 
   #expect(m.raw(sd, 4) & (Reg.run | Reg.srst) == 0)
   #expect(keptToItsAccesses(m, wordOnly: wordOnly))
   #expect(throws: (any Error).self) { _ = try audio.prepare(.output, .plan9, periodBytes: 100, periods: 8) }
+}
+
+@Test(arguments: [false, true])
+func aControllerWhoseRIRBStaysEmptyIsCommandedImmediately(wordOnly: Bool) throws {
+  let m = ModelHDA(ringsAnswer: false), memory = HostMemory()
+  let c = try controller(m, memory, wordOnly: wordOnly)
+  try c.start()
+  #expect(c.immediateCommands)
+  #expect(m.raw(0x4C, 1) & 2 == 0 && m.raw(0x5C, 1) & 2 == 0)  // the rings stopped
+  let g = try #require(CodecGraph.read(codec: 0) { try? c.send($0) })
+  #expect(g.vendor == 0x10EC_0269 && g.outputPath() == [4, 3, 2])
+  #expect(keptToItsAccesses(m, wordOnly: wordOnly))
+  // A controller whose rings answer keeps them.
+  let n = ModelHDA(), more = HostMemory()
+  let d = try controller(n, more, wordOnly: wordOnly)
+  try d.start()
+  #expect(!d.immediateCommands)
 }

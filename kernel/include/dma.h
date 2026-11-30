@@ -110,10 +110,12 @@ typedef struct {
   uint32_t memory_type;   // CROI_BTI_MEMORY_*
   uint64_t window_base;   // device addresses are in [window_base,
   uint64_t window_size;   //   window_base + window_size); size 0: none set
+  uint64_t bus_offset;    // without an IOMMU, a page's device address is its
+                          //   physical address less this (D182); 0: the same
 } croi_bti_properties_t;
 
 _Static_assert(sizeof(croi_info_bti_t) == 32);
-_Static_assert(sizeof(croi_bti_properties_t) == 24);
+_Static_assert(sizeof(croi_bti_properties_t) == 32);
 
 // Zircon's zx_iommu_desc_intel_t and its parts (zircon/syscalls/iommu.h).
 enum : uint8_t {

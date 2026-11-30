@@ -19,10 +19,15 @@ public enum PowerStep: Equatable, Sendable {
   case domain(UInt32)
   /// An SCMI clock.
   case clock(UInt32)
+  /// A clock on `service`'s controller (a CLKA's, sky1-audio 01 §1.6).
+  case providerClock(service: String, index: UInt32)
   /// The device's ACPI power resources (_PR0 and its _DSD power-supply's).
   case resource
   /// A reset line on `service`'s controller.
   case reset(service: String, index: UInt32)
+  /// A word devmgr writes to a register page firmware's tables give no
+  /// device (a record's `power-write`): last, after the resets; not undone.
+  case write(address: UInt64, value: UInt32)
 
   /// Compared by bytes: a String's `==` pulls Unicode normalization into
   /// the image.
@@ -30,8 +35,10 @@ public enum PowerStep: Equatable, Sendable {
     switch (a, b) {
     case (.domain(let x), .domain(let y)): return x == y
     case (.clock(let x), .clock(let y)): return x == y
+    case (.providerClock(let s, let x), .providerClock(let t, let y)): return x == y && same(s, t)
     case (.resource, .resource): return true
     case (.reset(let s, let x), .reset(let t, let y)): return x == y && same(s, t)
+    case (.write(let a, let x), .write(let b, let y)): return a == b && x == y
     default: return false
     }
   }
@@ -50,10 +57,12 @@ public struct PowerAction: Equatable, Sendable {
     case resource
     /// A reset controller's driver's `ctl`, by service.
     case provider(String)
+    /// devmgr's own mapping of system memory: `write ADDRESS VALUE`.
+    case memory
 
     public static func == (a: Target, b: Target) -> Bool {
       switch (a, b) {
-      case (.scmi, .scmi), (.resource, .resource): return true
+      case (.scmi, .scmi), (.resource, .resource), (.memory, .memory): return true
       case (.provider(let x), .provider(let y)): return same(x, y)
       default: return false
       }
@@ -81,28 +90,34 @@ public enum PowerOrder {
   /// A device's steps in power-up order, from its `links`. `services[i]` is
   /// the service of `links[i]`'s provider where one runs, `""` where none.
   /// `clocks` names the clocks to turn on (all the device's where empty).
-  /// Domains first, then clocks, then the power resources if `powered`,
-  /// then resets, each kind in the order its links give.
+  /// Domains first, then SCMI's clocks, then the clocks of providers that
+  /// run (a clock link naming a provider), then the power resources if
+  /// `powered`, then resets, each kind in the order its links give.
   /// `resets` names the resets to pulse or release (all of them where
   /// empty): a reset the device's own registers depend on, such as its
   /// RCSU's, pulsed after its power resource's _ON would undo that _ON.
   public static func steps(links: [DeviceLink], services: [String], clocks: [String], resets resetNames: [String] = [],
-                           powered: Bool) -> [PowerStep] {
-    var domains: [PowerStep] = [], clockSteps: [PowerStep] = [], resets: [PowerStep] = []
+                           powered: Bool, writes: [(address: UInt64, value: UInt32)] = []) -> [PowerStep] {
+    var domains: [PowerStep] = [], clockSteps: [PowerStep] = [], providerClocks: [PowerStep] = [], resets: [PowerStep] = []
     var i = 0
     while i < links.count {
       let l = links[i]
       if same(l.kind, "power-domain"), let id = l.cells.first {
         domains.append(.domain(id))
       } else if same(l.kind, "clock"), let id = l.cells.first, named(l.name, clocks) {
-        clockSteps.append(.clock(id))
+        if l.provider.isEmpty {
+          clockSteps.append(.clock(id))
+        } else if i < services.count, !services[i].isEmpty {
+          providerClocks.append(.providerClock(service: services[i], index: id))
+        }
       } else if same(l.kind, "reset"), let id = l.cells.first, i < services.count, !services[i].isEmpty,
         named(l.name, resetNames) {
         resets.append(.reset(service: services[i], index: id))
       }
       i += 1
     }
-    return domains + clockSteps + (powered ? [.resource] : []) + resets
+    return domains + clockSteps + providerClocks + (powered ? [.resource] : []) + resets
+      + writes.map { PowerStep.write(address: $0.address, value: $0.value) }
   }
 
   /// Whether `name` is one of `wanted`, or `wanted` is empty.
@@ -116,14 +131,15 @@ public enum PowerOrder {
     return false
   }
 
-  /// A device's reset links that no running provider serves (their
-  /// `services` entry is empty): the power-up can't be done as the graph
-  /// says.
+  /// A device's reset links, and its clock links that name a provider,
+  /// that no running provider serves (their `services` entry is empty):
+  /// the power-up can't be done as the graph says.
   public static func unserved(links: [DeviceLink], services: [String]) -> [String] {
     var out: [String] = []
     var i = 0
     while i < links.count {
-      if same(links[i].kind, "reset"), i >= services.count || services[i].isEmpty { out.append(links[i].name) }
+      let byProvider = same(links[i].kind, "reset") || (same(links[i].kind, "clock") && !links[i].provider.isEmpty)
+      if byProvider, i >= services.count || services[i].isEmpty { out.append(links[i].name) }
       i += 1
     }
     return out
@@ -136,10 +152,15 @@ public enum PowerOrder {
     switch step {
     case .domain(let id): return PowerAction(target: .scmi, line: "power \(id) on", name: "power domain \(id)")
     case .clock(let id): return PowerAction(target: .scmi, line: "clock \(id) on", name: "clock \(id)")
+    case .providerClock(let service, let index):
+      return PowerAction(target: .provider(service), line: "clock \(index) on", name: "clock \(index)")
     case .resource: return PowerAction(target: .resource, line: "on", name: "power resource")
     case .reset(let service, let index):
       let line = pulse.map { "reset \(index) pulse \($0)" } ?? "reset \(index) deassert"
       return PowerAction(target: .provider(service), line: line, name: "reset \(index)")
+    case .write(let address, let value):
+      let a = "0x" + String(address, radix: 16), v = "0x" + String(value, radix: 16)
+      return PowerAction(target: .memory, line: "write " + a + " " + v, name: "write " + a)
     }
   }
 
@@ -148,14 +169,21 @@ public enum PowerOrder {
     switch step {
     case .domain(let id): return PowerAction(target: .scmi, line: "power \(id) off", name: "power domain \(id)")
     case .clock(let id): return PowerAction(target: .scmi, line: "clock \(id) off", name: "clock \(id)")
+    case .providerClock(let service, let index):
+      return PowerAction(target: .provider(service), line: "clock \(index) off", name: "clock \(index)")
     case .resource: return PowerAction(target: .resource, line: "off", name: "power resource")
     case .reset(let service, let index):
       return PowerAction(target: .provider(service), line: "reset \(index) assert", name: "reset \(index)")
+    case .write(let address, _):
+      return PowerAction(target: .memory, line: "", name: "write 0x" + String(address, radix: 16))
     }
   }
 
-  /// The cuts, in the reverse of the order the steps turned on.
-  public static func cuts(_ steps: [PowerStep]) -> [PowerAction] { steps.reversed().map { off($0) } }
+  /// The cuts, in the reverse of the order the steps turned on; a write
+  /// is not undone.
+  public static func cuts(_ steps: [PowerStep]) -> [PowerAction] {
+    steps.reversed().filter { if case .write = $0 { return false } else { return true } }.map { off($0) }
+  }
 
   /// The power-up, in order.
   public static func ups(_ steps: [PowerStep], pulse: UInt32?) -> [PowerAction] { steps.map { on($0, pulse: pulse) } }

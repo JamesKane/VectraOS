@@ -113,12 +113,13 @@ leave sky1-audio
 match acpi CIXH6000
 match acpi CIXH6010
 match acpi CIXH6011
-match acpi CIXH6020
 match acpi CIXH6060
-match acpi CIXH6061
-match acpi CIXH6062
 match acpi CIXH6070
-reason audio: the DSP, I2S ports, HDA, the audio subsystem's clock and reset and the sound card: no driver yet
+reason audio: the DSP, the I2S ports, the subsystem's own node and the sound card: no driver yet
+
+leave sky1-audio-reset
+match acpi CIXH6062
+reason the audio reset unit: its registers are the audio CRU's, whose owner sky1-audss(3) serves its resets (D167)
 
 leave sky1-ethernet
 match acpi CIXH7020

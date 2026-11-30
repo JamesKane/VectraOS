@@ -136,9 +136,15 @@ func makeBTI(_ iommu: UInt32, _ id: UInt64) -> (UInt32, Status?) {
 
 /// BTI `raw` narrowed to the device's address width (bti_set_properties),
 /// as a handle; closed if that fails.
-func narrow(_ raw: UInt32, _ addressBits: UInt32) throws(Status) -> Handle {
+func narrow(_ raw: UInt32, _ addressBits: UInt32, window: DMAWindow? = nil) throws(Status) -> Handle {
   let bti = Handle(raw: raw)
-  if addressBits < 64 { try DMA.setProperties(bti, DMA.Properties(addressBits: addressBits)) }
+  if let w = window {
+    // A passthrough BTI's reach and bus offset (D182).
+    try DMA.setProperties(bti, DMA.Properties(addressBits: addressBits, windowBase: w.base, windowSize: w.size,
+                                              busOffset: w.busOffset))
+  } else if addressBits < 64 {
+    try DMA.setProperties(bti, DMA.Properties(addressBits: addressBits))
+  }
   return bti
 }
 
@@ -179,7 +185,7 @@ public enum InterruptGrants {
 /// `firmware` says why.
 public func platformGrants(for d: Device.ACPIDevice, mmio: borrowing Handle, ioports: borrowing Handle?,
                            irqs: borrowing Handle?, named: (raw: UInt32, name: String, id: UInt64)? = nil, stub: UInt32 = 0,
-                           id: UInt64 = 0, addressBits: UInt32 = 64, ownMMU: Bool = false,
+                           id: UInt64 = 0, addressBits: UInt32 = 64, window: DMAWindow? = nil, ownMMU: Bool = false,
                            call: FirmwareCall? = nil, smc: borrowing Handle? = nil, pages: PageLedger? = nil,
                            host: String = "", firmware: inout String, dma: inout String) throws(Status) -> [(info: UInt32, handle: UInt32)]
 {
@@ -202,8 +208,12 @@ public func platformGrants(for d: Device.ACPIDevice, mmio: borrowing Handle, iop
     if stub != 0, out.isEmpty {
       let (bti, _) = makeBTI(stub, id)
       if bti != 0 {
-        out.append((DeviceHandle.bti, try narrow(bti, addressBits).release()))
+        out.append((DeviceHandle.bti, try narrow(bti, addressBits, window: window).release()))
         dma = ownMMU || named == nil ? DMAPath.choose(ownMMU: ownMMU, named: false, stub: true).note : dma + "; passthrough"
+        if let window {
+          dma += "; window 0x" + String(window.base, radix: 16) + " size 0x" + String(window.size, radix: 16)
+            + " at bus 0x" + String(window.busBase, radix: 16)
+        }
       }
     }
     for r in d.resources {

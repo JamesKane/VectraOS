@@ -73,6 +73,9 @@ final class Entry: @unchecked Sendable {
   let key: [UInt8]
   /// Where its BTI came from.
   var dma = "-"
+  /// The device whose host serves it as a provider, where it has no
+  /// driver and its registers are that device's (Links.sharedOwners).
+  var servedBy: Entry?
   /// The supplies of its host's current start (Supplies.swift), under the
   /// findings' lock; nil until a host starts with windows.
   var supplySet: SupplySet?
@@ -111,7 +114,10 @@ final class Entry: @unchecked Sendable {
   /// The running entry whose path is `path`.
   static func running(_ entries: [Entry], _ path: String) -> Entry? {
     let key = bytes(path)
-    for e in entries where e.running && !e.key.isEmpty && equal(e.key, key) { return e }
+    for e in entries where !e.key.isEmpty && equal(e.key, key) {
+      if e.running { return e }
+      if let o = e.servedBy, o.running { return o }
+    }
     return nil
   }
 
@@ -122,7 +128,12 @@ final class Entry: @unchecked Sendable {
     guard !key.isEmpty else { return nil }
     var i = 0
     while i < entries.count {
-      if entries[i].program != nil && equal(entries[i].key, key) { return i }
+      if equal(entries[i].key, key) {
+        if entries[i].program != nil { return i }
+        // A provider with no driver whose registers are another's: that
+        // one's host serves it (Links.sharedOwners).
+        if let o = entries[i].servedBy { return entries.firstIndex { $0 === o } }
+      }
       i += 1
     }
     return nil
@@ -184,9 +195,15 @@ struct LauncherPower: PowerActuator, @unchecked Sendable {
   /// The device's ACPI path, for its power resources.
   let path: String
   let resource: @Sendable (String, Bool) -> Bool
+  /// A word written through devmgr's own mapping (`power-write`).
+  var memory: @Sendable (UInt64, UInt32) -> Bool = { _, _ in false }
 
   func run(_ a: PowerAction) -> Bool {
     switch a.target {
+    case .memory:
+      let w = a.line.utf8.split(separator: 0x20).map { String(decoding: $0, as: UTF8.self) }
+      guard w.count == 3, let address = DriverIndex.wide(w[1]), let value = DriverIndex.wide(w[2]) else { return false }
+      return memory(address, UInt32(truncatingIfNeeded: value))
     case .scmi:
       guard let service = agent.withLock({ $0 }) else { return false }
       return write(service, a.line)
@@ -314,6 +331,9 @@ final class ACPIState<C: ConfigSpace>: @unchecked Sendable {
       return true
     }
   }
+
+  /// A word written through the host's mapping (a record's `power-write`).
+  func writeWord(_ address: UInt64, _ value: UInt32) -> Bool { lock.withLock { host.writeWord(address, value) } }
 
   /// devmgr's `cpus` and `thermal` (Performance.swift), under the lock.
   func performanceText() -> String { lock.withLock { ns.performanceText(host: host) } }
@@ -899,7 +919,8 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
         }
         do throws(Status) {
           made = try platformGrants(for: a, mmio: mmio, ioports: io, irqs: irqs, named: named, stub: stub, id: id,
-                                   addressBits: e.driver?.addressBits ?? 64, ownMMU: e.driver?.ownMMU ?? false,
+                                   addressBits: e.driver?.addressBits ?? 64, window: e.driver?.dmaWindow,
+                                   ownMMU: e.driver?.ownMMU ?? false,
                                    call: FirmwareCall.rule(oemID: oemID, oemTableID: oemTableID, hid: a.hid), smc: smc,
                                    pages: findings.pages, host: service, firmware: &firmware, dma: &dma)
         } catch {
@@ -939,6 +960,10 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
     let isLink = { (e: Entry) -> Bool in isClass(e, "link") }
     // Then each after the providers its links name (Links.swift).
     let classed = entries.filter(isPower) + entries.filter(isLink) + entries.filter({ !isPower($0) && !isLink($0) })
+    // Providers with no driver whose registers another's driver owns.
+    let owned = Links.sharedOwners(windows: entries.map { e in (e.device.acpi?.linked ?? []).map { $0.base } },
+                                   served: entries.map { $0.program != nil })
+    for o in owned { entries[o.device].servedBy = entries[o.owner] }
     let providers = classed.map { e in
       (e.device.dt?.links ?? e.device.acpi?.links ?? []).compactMap { l in Entry.provider(classed, l.provider) }
     }
@@ -950,6 +975,10 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
     let powers = Locked(PowerController(now: { Clock.monotonic() }))
     let supplies = FindingsSupplies(findings: findings)
     let powerHost = LauncherHost(launcher: launcher, tree: tree, findings: findings, entries: entries)
+    let powerWrite: @Sendable (UInt64, UInt32) -> Bool = { address, value in
+      guard let acpiState else { return false }
+      return acpiState.writeWord(address, value)
+    }
     let powerResource: @Sendable (String, Bool) -> Bool = { path, on in
       guard let acpiState else { return false }
       do throws(ACPIError) {
@@ -968,7 +997,7 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
       for l in a.links { services.append(providerService(l.provider) ?? "") }
       var device = PowerDevice(service: service, path: a.path,
                                steps: PowerOrder.steps(links: a.links, services: services, clocks: d.powerClocks, resets: d.powerResets,
-                                                       powered: a.powered),
+                                                       powered: a.powered, writes: d.powerWrites),
                                pulse: d.resetPulse)
       let missing = PowerOrder.unserved(links: a.links, services: services)
       if !missing.isEmpty {
@@ -986,7 +1015,9 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
       local.devices = [powers.withLock { $0.devices[i] }]
       var on = false
       if !same(local.devices[0].state, "failed") {
-        on = local.powerUp(0, LauncherPower(launcher: launcher, agent: agent, path: local.devices[0].path, resource: powerResource))
+        var actuator = LauncherPower(launcher: launcher, agent: agent, path: local.devices[0].path, resource: powerResource)
+        actuator.memory = powerWrite
+        on = local.powerUp(0, actuator)
       }
       let device = local.devices[0]
       powers.withLock { $0.devices[i] = device }
@@ -1005,7 +1036,8 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
         return p.devices[i]
       }
       local.devices = [start]
-      let actuator = LauncherPower(launcher: launcher, agent: agent, path: start.path, resource: powerResource)
+      var actuator = LauncherPower(launcher: launcher, agent: agent, path: start.path, resource: powerResource)
+      actuator.memory = powerWrite
       if on {
         _ = local.restore(0, actuator, supplies: supplies, host: powerHost)
       } else {

@@ -50,6 +50,7 @@ public func loadNamespace<C: ConfigSpace>(_ set: TableSet, host: MachineHost<C>,
     statuses.append((d, status))
   }
   let t3 = Clock.monotonic()
+  var linkedNodes: [Int] = []
   for (d, status) in statuses where status & 1 != 0 {
     let hid = (try? ns.hardwareID(d, host: host)).flatMap { $0 }.map { String(decoding: $0, as: UTF8.self) }
     let cids = ((try? ns.compatibleIDs(d, host: host)) ?? []).map { String(decoding: $0, as: UTF8.self) }
@@ -63,6 +64,17 @@ public func loadNamespace<C: ConfigSpace>(_ set: TableSet, host: MachineHost<C>,
                                    hasCCA: coherent != nil)
     link(&device, &ns, d, host: host)
     result.devices.append(device)
+    linkedNodes.append(d)
+  }
+  // A clock controller's CLKA names its outputs' consumers (sky1-audio
+  // 01 §1.6): each a clock link of the consumer's, the controller its
+  // provider.
+  for (i, d) in linkedNodes.enumerated() {
+    guard let clka = try? ns.childValue(d, "CLKA", host: host) else { continue }
+    for c in PlatformTables.clockLookups(clka) {
+      guard let j = linkedNodes.firstIndex(of: c.consumer) else { continue }
+      result.devices[j].links.append(DeviceLink(kind: "clock", name: c.name, provider: result.devices[i].path, cells: [c.index]))
+    }
   }
   let t4 = Clock.monotonic()
   let routesFailed: Bool
@@ -111,13 +123,30 @@ public func link<C: ConfigSpace>(_ device: inout Device.ACPIDevice, _ ns: inout 
           device.linked.append(Device.LinkedRange(role: "phy", base: r.base, size: r.size))
         }
       }
+    } else if p.name.elementsEqual("audss_cru".utf8) {
+      // The Sky1's audio CRU, a register window of its own device
+      // (CIXHA018) that the audio clock and reset units name (sky1-audio
+      // 00 §0.6.1): its driver's registers.
+      for n in TDACPI.Namespace.referencedNodes(p.value) {
+        for r in mmioRanges(&ns, n, host: host) { device.linked.append(Device.LinkedRange(role: "cru", base: r.base, size: r.size)) }
+      }
     } else if p.name.elementsEqual("power-supply".utf8) {
       supplies += TDACPI.Namespace.referencedNodes(p.value)
     } else if p.name.elementsEqual("power-domains".utf8) {
       device.usesSCMI = true
-      // The SCMI agent's domains, in the graph (PowerOrder.swift).
+      // A reference to the SCMI agent's performance protocol (a child
+      // whose _DSD `reg` is 0x13, the Sky1's \_SB.SCMI.DVFS) names a DVFS
+      // domain, which nothing powers: the Sky1's GPU, VPU and NPU name
+      // theirs so (sky1-soc 01 §1.2.2-1.2.3), and taken as power domains
+      // they named others' (the GPU's 0 is the audio domain, §1.3.3).
+      // Only a power domain is in the graph (PowerOrder.swift).
+      var performance = false
+      for n in TDACPI.Namespace.referencedNodes(p.value) {
+        let props = (try? ns.deviceProperties(n, host: host)) ?? []
+        if PlatformTables.isPerformanceProtocol(props) { performance = true }
+      }
       for id in PlatformTables.powerDomains(p.value) {
-        device.links.append(DeviceLink(kind: "power-domain", provider: "", cells: [id]))
+        device.links.append(DeviceLink(kind: performance ? "performance-domain" : "power-domain", provider: "", cells: [id]))
       }
     }
   }
@@ -132,7 +161,7 @@ public func link<C: ConfigSpace>(_ device: inout Device.ACPIDevice, _ ns: inout 
   if let clkt = try? ns.childValue(d, "CLKT", host: host) { device.links += PlatformTables.clocks(clkt) }
   device.links += PlatformTables.connections((try? ns.currentResources(d, host: host)).flatMap { $0 } ?? [], in: ns, from: d)
   device.properties = PlatformTables.properties(properties, in: ns)
-  if device.links.contains(where: { same($0.kind, "clock") }) { device.usesSCMI = true }
+  if device.links.contains(where: { same($0.kind, "clock") && $0.provider.isEmpty }) { device.usesSCMI = true }
   for n in [d] + supplies where !((try? ns.powerResources(n, host: host)) ?? []).isEmpty { device.powered = true }
 }
 

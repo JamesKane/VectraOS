@@ -68,8 +68,9 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   (D179, D180), and its clock is a counter (D181); audio(3)'s class and
   virtio-snd(3) play and record in boot-audio, and the audio service,
   audio(4), mixes push streams into the leased device in
-  boot-audio-service; hda(3) does both on QEMU's HD Audio. Next: the
-  Sky1's HDA on the board.
+  boot-audio-service; hda(3) does both on QEMU's HD Audio, and plays on
+  the Orange Pi 6 Plus's ALC269 (board-test). Next: its headphone jack,
+  capture on the board, DisplayPort audio.
 - **Crash records** (V6g item 12, D191, 2026-11-29): a crashed process is held
   by crashd, recorded in `/data/crash` and announced as a notice; a kernel
   panic leaves a checked record in a RAM region the loader reserves, which
@@ -311,8 +312,11 @@ checked on the board through the cpu image and a warm boot.
    an admitted deadline, tested by boot-audio-service. Then hda(3),
    tested in QEMU against `ich9-intel-hda` (boot-audio-hda,
    boot-audio-service-hda), with the Sky1's word-only registers, polled
-   RIRB, stream reset and DMA window in it. Next: the Sky1's controller
-   on the board (its clocks, reset and `RSVL` pool, and the ALC269),
+   RIRB, stream reset and DMA window in it. On the board (2026-11-26):
+   sky1-audss(3) and devmgr bring the audio domain up (its RCSU words
+   written), and hda(3) plays through the ALC269 from the HDA's 2 MiB
+   carve-out (D182), board-test passing. Next: the board's codec table
+   (headphone jack, not the speaker pin), capture on the board,
    DisplayPort audio; the service's resampler, per-stream formats,
    usages and capture.
 4. **Display:** the other DisplayPort outputs, HBR3, MST and hotplug

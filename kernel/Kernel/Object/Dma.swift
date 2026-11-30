@@ -35,7 +35,7 @@ struct BtiObject: ~Copyable {
     var iommu: UInt64 = 0
     var domain: UInt64 = 0
     var properties = croi_bti_properties_t(address_bits: 64, memory_type: UInt32(CROI_BTI_MEMORY_COHERENT),
-                                           window_base: 0, window_size: 0)
+                                           window_base: 0, window_size: 0, bus_offset: 0)
     var livePins: UInt64 = 0
     /// Quarantined PMTs (PmtObject.next links them), each holding a
     /// reference the list owns.
@@ -209,8 +209,10 @@ enum Dma {
         object.header.lock.withLock { BtiPointer(object: object).pointee.properties }
     }
 
-    /// bti_set_properties: only narrows; the memory type changes only
-    /// while nothing is pinned or quarantined.
+    /// bti_set_properties: only narrows; the memory type and the bus
+    /// offset (D182) change only while nothing is pinned or quarantined. An
+    /// offset needs a BTI without an IOMMU and a window whose first device
+    /// address it leaves at 0 or above.
     static func setProperties(_ object: ObjectPointer, _ wanted: croi_bti_properties_t) throws(Status) {
         let bti = BtiPointer(object: object)
         guard wanted.address_bits >= 12, wanted.address_bits <= 64,
@@ -223,7 +225,12 @@ enum Dma {
             guard wanted.address_bits <= current.address_bits, newBase >= base, newEnd <= end else {
                 throw .accessDenied  // a widening
             }
-            if wanted.memory_type != current.memory_type {
+            if wanted.bus_offset != 0 {
+                guard bti.pointee.domain == 0, wanted.window_size != 0, wanted.window_base >= wanted.bus_offset else {
+                    throw .invalidArgs
+                }
+            }
+            if wanted.memory_type != current.memory_type || wanted.bus_offset != current.bus_offset {
                 guard bti.pointee.livePins == 0, bti.pointee.quarantined == 0 else { throw .badState }
             }
             bti.pointee.properties = wanted
@@ -405,7 +412,10 @@ enum Dma {
     static func address(_ pmt: ObjectPointer, at offset: UInt64) -> UInt64 {
         let p = PmtPointer(object: pmt)
         if p.pointee.iova != 0 { return p.pointee.iova + offset }
-        return p.pointee.vmo.lookup(at: p.pointee.offset + offset) ?? 0
+        // Without an IOMMU: the physical address, less the BTI's bus offset
+        // (D182), which can't change while the PMT lives.
+        guard let phys = p.pointee.vmo.lookup(at: p.pointee.offset + offset) else { return 0 }
+        return phys - BtiPointer(object: p.pointee.bti).pointee.properties.bus_offset
     }
 
     /// pmt_unpin (and failure paths of bti_pin): the pages go back to the

@@ -523,7 +523,7 @@ enum Kernel {
   static func btiSetProperties(_ bti: UInt32, _ p: DMA.Properties) throws(Status) {
     var properties = croi_bti_properties_t(
       address_bits: p.addressBits, memory_type: p.coherent ? CROI_BTI_MEMORY_COHERENT : CROI_BTI_MEMORY_NONCOHERENT,
-      window_base: p.windowBase, window_size: p.windowSize)
+      window_base: p.windowBase, window_size: p.windowSize, bus_offset: p.busOffset)
     let r = unsafe withUnsafeMutablePointer(to: &properties) {
       unsafe croi_syscall(CROI_SYS_BTI_SET_PROPERTIES, UInt64(bti), address($0), 0, 0, 0)
     }

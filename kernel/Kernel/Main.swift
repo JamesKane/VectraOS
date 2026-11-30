@@ -554,6 +554,20 @@ private func reportMemory(_ allocator: BootAllocator, to console: some TextOutpu
     console.write(" MiB free, ")
     console.write(decimal: reclaimable >> 10)
     console.write(" KiB reclaimable\n")
+    // Every range and its type (handoff.h's CROI_MEM_*), on asking
+    // (`croi.show_memory=1`): what firmware reserved, for a device whose
+    // DMA reaches only its own carve-out.
+    guard BootOptions.has("croi.show_memory=1") else { return }
+    for i in 0..<allocator.rangeCount {
+        let range = allocator.range(i)
+        console.write("  memory: ")
+        console.write(hex: range.base)
+        console.write(" + ")
+        console.write(hex: range.size)
+        console.write(" type ")
+        console.write(decimal: UInt64(range.type))
+        console.write("\n")
+    }
 }
 
 /// Allocates, touches and frees pages through every PMM entry point, and

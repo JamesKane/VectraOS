@@ -237,3 +237,13 @@ func driverManifests() -> [String] {
 
     """)
 }
+
+@Test func aDMAWindowIsReadWithItsBusBase() throws {
+  let i = try index("driver hda\nclass audio\nmatch acpi CIXH6020\ndma-window 0x90000000 0x80000000 0\n")
+  #expect(i.drivers[0].dmaWindow == DMAWindow(base: 0x9000_0000, size: 0x8000_0000, busBase: 0))
+  #expect(i.drivers[0].dmaWindow?.busOffset == 0x9000_0000)
+  for bad in ["dma-window 0x1000 0x1000", "dma-window 0x1000 0 0", "dma-window 0x1000 0x1000 0x2000",
+              "dma-window 0xffffffffffffffff 2 0", "dma-window x 1 0"] {
+    #expect(throws: (any Error).self) { _ = try index("driver x\nclass test\n" + bad + "\n") }
+  }
+}
