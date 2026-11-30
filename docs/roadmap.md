@@ -103,9 +103,9 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   QEMU that once printed nothing in 230 s on brimstone (Venus rendered on
   the GPU driving brimstone's re-probing display; it renders on the AMD
   iGPU there now, and qemu.sh records a silent QEMU's host stacks); four
-  checks that judged speed now judge state (the interrupt suite's quiet
-  windows follow an ack or a single fire, so a slow host only makes them
-  quieter).
+  checks that judged speed now judge state, and the interrupt suite's
+  quiet windows are judged by order (a fire made after the device stops
+  is the next packet).
 - **Then:** V6b's rest, then the amd64 board (V6c), which waits (the owner),
   then the devicetree boards (V6d, V6e: D154, D155); then compute (V8). Below, after the briefs: what the finished
   milestones left open, then the milestones ahead.
