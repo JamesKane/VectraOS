@@ -359,6 +359,11 @@ if(CROI_ARCH STREQUAL arm64)
     croi_esp(board-vkmark-two "userboot.next=bin/launcher userboot.shutdown=reboot croi.halt_on_panic=false launcher.until=vkmark-window"
       BOOTFS bootfs-board-vkmark-two)
   endif()
+  # The Vulkan CTS on the board (vk-cts(8)), its smoke cases; board-shards.sh puts each shard's list in its bootfs.
+  if(TARGET bootfs-board-vkcts)
+    croi_esp(board-vkcts "userboot.next=bin/launcher userboot.shutdown=reboot croi.halt_on_panic=false launcher.until=vkcts"
+      BOOTFS bootfs-board-vkcts)
+  endif()
   # A Kit window drawn on the GPU, on the board (kit-gpu-test(8)): Radharc on the display, the test in a window of it,
   # until it ends, then rebooting into the board's own OS.
   if(TARGET bootfs-board-kit-gpu)

@@ -1,13 +1,13 @@
 page vk-cts 8
 summary the Khronos Vulkan conformance tests, ported: deqp-vk and the runner that starts it, a report of what our Vulkan layer passes
 names vk-cts deqp-vk vkcts-run vkcts
-src ports/vk-cts/README.md ports/vk-cts/fetch.sh ports/vk-cts/apply-patches.sh ports/vk-cts/patches ports/vk-cts/cases.sh ports/vk-cts/programs.sh ports/vk-cts/shards.sh ports/vk-cts/report.sh ports/vk-cts/run.c ports/vk-cts/vkcts.manifest ports/vk-cts/compat/compat.c cmake/VkCts.cmake
+src ports/vk-cts/README.md ports/vk-cts/fetch.sh ports/vk-cts/apply-patches.sh ports/vk-cts/patches ports/vk-cts/cases.sh ports/vk-cts/programs.sh ports/vk-cts/shards.sh ports/vk-cts/board-shards.sh ports/vk-cts/report.sh ports/vk-cts/run.c ports/vk-cts/vkcts.manifest ports/vk-cts/compat/compat.c cmake/VkCts.cmake
 keys vulkan conformance cts deqp test report vk-cts runner shard venus mali
 
 # SYNOPSIS
 
 ```text
-vkcts-run [-b BATCH] [-t SECONDS] [-s SECONDS] SHARD
+vkcts-run [-b BATCH] [-t SECONDS] [-s SECONDS] [-w MS] SHARD
 deqp-vk --deqp-archive-dir=/lib/vk-cts --deqp-log-filename=-
         --deqp-case=CASE[,CASE]...
 ```
@@ -34,8 +34,10 @@ Each of its cases then runs alone, under SECONDS (-s, 30), so the one with no re
 It says what it does in lines of its own beginning `vkcts:` (a batch's start and exit, a single's, the totals), which tell the report where a process began and how it ended.
 Its manifest (`ports/vk-cts/vkcts.manifest`) gives it `/bin` and `/lib` of bootfs, `/dev`, and `/proc`, which its children share: they are given its namespace.
 
-The cases are the CTS's mustpass lists for those groups, thinned (ports/vk-cts/cases.sh): at most 5 of each group of three names and 100 of each group of two, evenly spaced, 1361 in 12 shards of 120 cases.
-`ports/vk-cts/shards.sh` boots one image for each shard under QEMU with Venus, each within 5 minutes, and `ports/vk-cts/report.sh` counts the logs' results for each group and lists the cases that failed, crashed or hung.
+The cases are the CTS's mustpass lists for those groups, thinned (ports/vk-cts/cases.sh): at most 5 of each group of three names and 100 of each group of two, evenly spaced, 1361 dealt in turn into 12 shards of at most 120.
+`ports/vk-cts/shards.sh` boots one image for each shard under QEMU with Venus, each within 5 minutes; `ports/vk-cts/board-shards.sh` boots the Orange Pi 6 Plus once for each shard from `esp-board-vkcts`, through the board-run skill's script (the board is its owner's: ask first). `ports/vk-cts/report.sh` counts the logs' results for each group, lists the cases that failed, crashed or hung, and says how many debuglog records the consoles lost while the cases ran.
+
+The board's serial console carries about a hundred records a second, and the kernel's debuglog holds 512, overwriting the oldest: a CTS process writes faster than that. So after each process `vkcts-run` pauses MS (`-w`, 10 in the manifest) for each record the process is likely to have written, three a case and twenty more, before it starts the next.
 `boot-vkcts` runs the smoke cases (`dEQP-VK.info` and `dEQP-VK.api.smoke`) and judges only that the runner ran and ended.
 The reports are `docs/boards/orangepi-6-plus/cts.md`.
 

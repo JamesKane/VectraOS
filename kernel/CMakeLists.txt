@@ -1403,6 +1403,17 @@ if(_vkmark_entries)
     ${_vkmark_run_entries} etc/manifests/vkmark-window.manifest=${PROJECT_SOURCE_DIR}/ports/vkmark/vkmark-window.manifest
     etc/manifests/vkmark-second.manifest=${PROJECT_SOURCE_DIR}/ports/vkmark/vkmark-second.manifest)
 endif()
+# The Vulkan CTS on the board (vk-cts(8)): the board image with deqp-vk, the runner and the cases' SPIR-V, run until
+# the runner ends; ports/vk-cts/board-shards.sh makes each shard's bootfs from the entries at vkcts-board-entries.
+if(_vkcts)
+  set(_vkcts_board_entries ${_board_entries} lib/factotum/keys=${PROJECT_SOURCE_DIR}/services/factotum/keys
+      bin/deqp-vk=${_vkcts} bin/vkcts-run=${_vkcts_run} ${_vkcts_data}
+      etc/manifests/vkcts.manifest=${PROJECT_SOURCE_DIR}/ports/vk-cts/vkcts.manifest)
+  list(JOIN _vkcts_board_entries "\n" _vkcts_board_lines)
+  file(GENERATE OUTPUT ${CMAKE_BINARY_DIR}/vkcts-board-entries CONTENT "${_vkcts_board_lines}\n")
+  croi_bootfs(bootfs-board-vkcts "Building bootfs for the Vulkan CTS on the board"
+    ${_vkcts_board_entries} lib/vk-cts/shard=${CMAKE_BINARY_DIR}/vk-cts-cases/smoke.txt)
+endif()
 
 # kit-gpu-test on the board (kit-gpu-test(8)): the board image with Radharc on the display and the test in a window of
 # it, run until it ends.

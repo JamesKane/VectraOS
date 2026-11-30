@@ -107,3 +107,14 @@ echo
 echo "## Quality warnings"
 echo
 awk -F'\t' '$1 == "QualityWarning" || $1 == "CompatibilityWarning" { printf "- `%s`: %s\n", $2, $3 }' "$R"
+echo
+echo "## The consoles"
+echo
+# A serial console slower than the CTS loses debuglog records (the kernel says so); a case whose lines were lost
+# shows as a crash, or not at all. Count what was lost once the runner began.
+lost=$(awk 'FNR == 1 { on = 0 } /vkcts: |Test case / { on = 1 } on && match($0, /\[dlog: [0-9]+ records dropped\]/) { n += substr($0, RSTART + 7, RLENGTH - 24) + 0 } END { print n + 0 }' "$@")
+if ((lost > 0)); then
+    echo "**$lost debuglog records were dropped while the cases ran**: the counts above are short of what ran."
+else
+    echo "No debuglog record was dropped while the cases ran."
+fi
