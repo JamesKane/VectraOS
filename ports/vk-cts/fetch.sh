@@ -43,7 +43,7 @@ pkg() {
         say "fetching $name"
         tmp=$(mktemp -d "$PORTS/.fetch.XXXXXX")
         curl -fsSL "$url" -o "$tmp/pkg.tar.gz"
-        got=$(shasum -a 256 "$tmp/pkg.tar.gz" | cut -d' ' -f1)
+        got=$( (sha256sum "$tmp/pkg.tar.gz" 2>/dev/null || shasum -a 256 "$tmp/pkg.tar.gz") | cut -d' ' -f1)
         [[ "$got" == "$sum" ]] || { rm -rf "$tmp"; die "$name's tarball is $got, but the pin is $sum: refusing"; }
         mkdir -p "$dest"
         tar -xzf "$tmp/pkg.tar.gz" -C "$dest" --strip-components=1
