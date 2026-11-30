@@ -533,9 +533,13 @@ endif()
 # exits with 0 when the runner does, whatever the cases' results; they are the report's (ports/vk-cts/report.sh), which
 # no test judges.
 if(TARGET bootfs-vkcts-test)
-  croi_launcher_test(vkcts UNTIL vkcts TIMEOUT 300
-    QEMU -device virtio-gpu-gl-pci,id=gpu0,iommu_platform=on,disable-legacy=on,blob=on,venus=on,hostmem=1G
-         -display egl-headless -object memory-backend-memfd,id=mem,size=512M,share=on -machine memory-backend=mem)
+  # The QEMU arguments are boot-venus's, and the shards' boots (ports/vk-cts/shards.sh) read them from vkcts-qemu:
+  # qemu.sh, the firmware's directory, then one argument a line.
+  set(_vkcts_qemu -device virtio-gpu-gl-pci,id=gpu0,iommu_platform=on,disable-legacy=on,blob=on,venus=on,hostmem=1G
+      -display egl-headless -object memory-backend-memfd,id=mem,size=512M,share=on -machine memory-backend=mem)
+  list(JOIN _vkcts_qemu "\n" _vkcts_qemu_lines)
+  file(GENERATE OUTPUT ${CMAKE_BINARY_DIR}/vkcts-qemu CONTENT "${CROI_QEMU}\n${CROI_EDK2_DIR}\n${_vkcts_qemu_lines}\n")
+  croi_launcher_test(vkcts UNTIL vkcts TIMEOUT 300 QEMU ${_vkcts_qemu})
   if(CROI_VENUS_VK_DRIVER_FILES)
     set_tests_properties(boot-vkcts PROPERTIES ENVIRONMENT "VK_DRIVER_FILES=${CROI_VENUS_VK_DRIVER_FILES}")
   endif()
