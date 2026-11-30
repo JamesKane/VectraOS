@@ -96,7 +96,7 @@ enum InterruptSuite {
         close(interrupt)
         check(fire(other, 5555) == 0 && port.next()?.payload.0 == 5555, "alive while a handle is")
         close(other)
-        check(port.next(deadline: Sys.now() + 20_000_000) == nil, "destroyed with its last handle")
+        check(port.empty, "destroyed with its last handle")
         check(create(irq, number, options: 0, &raw) == 0, "its number free again")
         close(Handle(adopting: raw))
     }
@@ -154,16 +154,16 @@ enum InterruptSuite {
         #else
         // Edge: further edges while unacked are only remembered, then sent on ack.
         device.clear()
-        Sys.sleep(20_000_000)
+        check(device.raisedAgain(), "the RTC raises its interrupt again")
         check(port.empty, "edges wait for the ack")
         check(ack(interrupt) == 0 && port.next(deadline: Sys.now() + 60_000_000_000)?.key == 42, "and are sent on it")
         device.stop()
         for _ in 0..<3 where port.next() != nil {}
         #endif
-        // Quiet once the device is: ack, then nothing more.
+        // Quiet once the device is: a fire made after the stop (the mark)
+        // comes after at most the few the device raised before it.
         _ = ack(interrupt)
-        for _ in 0..<3 where port.next(deadline: Sys.now() + 20_000_000) != nil { _ = ack(interrupt) }
-        check(port.next(deadline: Sys.now() + 50_000_000) == nil, "quiet once the device is")
+        check(reachesMark(port, interrupt, mark: 0x5157, allowing: 3), "quiet once the device is")
         check(port.cancel(interrupt, key: 42) == 0, "unbound")
 
         // The wake latency: from the fire's time to the port_wait's return.
@@ -270,6 +270,14 @@ enum InterruptSuite {
         }
 
         func clear() { _ = read(0xC) }
+
+        /// Waits for the next periodic flag (register C's PF), the RTC's
+        /// interrupt raised again; only a hang (60 s) ends the wait.
+        func raisedAgain() -> Bool {
+            let giveUp = Sys.now() + 60_000_000_000
+            while Sys.now() < giveUp { if read(0xC) & 0x40 != 0 { return true } }
+            return false
+        }
 
         func stop() {
             write(0xB, read(0xB) & ~0x40)
@@ -480,7 +488,7 @@ enum InterruptSuite {
         check(fired?.type == UInt32(CROI_PKT_TYPE_INTERRUPT) && fired?.key == 77 && (fired?.payload.0 ?? 0) >= before
                   && registers.read32(0x24) == 1, "edu's MSI reaches the port")
         registers.write32(0x64, 1)
-        check(ack(interrupt) == 0 && port.next(deadline: Sys.now() + 20_000_000) == nil, "acked: nothing more")
+        check(ack(interrupt) == 0 && reachesMark(port, interrupt, mark: 0x5158, allowing: 0), "acked: nothing more")
         check(port.cancel(interrupt, key: 77) == 0, "unbound")
         // VT-d isn't checked: QEMU's model passes compatibility-format MSIs
         // through whatever CFI says (hardware with CFIS clear, as croi
@@ -494,7 +502,7 @@ enum InterruptSuite {
                         UInt16(truncatingIfNeeded: its ? info.target_data + 64 : info.base_irq_id))
             check(port.bind(interrupt, persistent, key: 78) == 0 && ack(interrupt) == 0, "bound and acked")
             registers.write32(0x60, 4)
-            check(port.next(deadline: Sys.now() + 20_000_000) == nil, "a message not the kernel's is blocked")
+            check(reachesMark(port, interrupt, mark: 0x5159, allowing: 0), "a message not the kernel's is blocked")
             registers.write32(0x64, 4)
             _ = port.cancel(interrupt, key: 78)
         }
@@ -726,6 +734,22 @@ enum InterruptSuite {
         worker.join()
         check(unsafe state.pointee.withdrawn == 1, "withdrawn at once")
         unsafe state.deallocate()
+    }
+
+    /// Quiet, judged by order, not by a window: a fire made now through the
+    /// test hook (`mark`) is the next packet, after at most `allowing` the
+    /// device raised before it, each acked. Anything raised before the mark
+    /// is queued ahead of it, or arrives after this returns, so a slow host
+    /// can't fail it; only a hang (60 s) ends the wait.
+    static func reachesMark(_ port: borrowing Port, _ interrupt: borrowing Handle, mark: UInt64,
+                            allowing: Int) -> Bool {
+        guard fire(interrupt, mark) == 0 else { return false }
+        for _ in 0...allowing {
+            guard let packet = port.next(deadline: Sys.now() + 60_000_000_000) else { return false }
+            _ = ack(interrupt)
+            if packet.payload.0 == mark { return port.empty }
+        }
+        return false
     }
 
     /// Waits until `thread` is blocked in port_wait (a fire before that
