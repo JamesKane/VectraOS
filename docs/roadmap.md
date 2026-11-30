@@ -99,9 +99,13 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   sampler self-tests' fixed time, the Mali GPU hang (the firmware's
   10 ms shader-core power-off: the cores now stay powered while the GPU
   is, idle power unmeasured, and the firmware's own trace isn't read),
-  and amd64's stuck CPU (the panic quiesce list's lock). Open: boot-venus's
-  QEMU once printed nothing in 230 s on brimstone, its guest never
-  started; qemu.sh now records such a QEMU's host stacks.
+  and amd64's stuck CPU (the panic quiesce list's lock); boot-venus's
+  QEMU that once printed nothing in 230 s on brimstone (Venus rendered on
+  the GPU driving brimstone's re-probing display; it renders on the AMD
+  iGPU there now, and qemu.sh records a silent QEMU's host stacks); four
+  checks that judged speed now judge state. Left: the interrupt suite's
+  quiet windows (no packet within 20 or 50 ms) assume a stale interrupt
+  isn't late; an injected clock would end that.
 - **Then:** V6b's rest, then the amd64 board (V6c), which waits (the owner),
   then the devicetree boards (V6d, V6e: D154, D155); then compute (V8). Below, after the briefs: what the finished
   milestones left open, then the milestones ahead.
