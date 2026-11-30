@@ -41,7 +41,7 @@
 extern char **environ;
 
 #define MAX_CASES 4096
-#define MAX_NAME 256
+#define MAX_NAME 1024
 
 static char *cases[MAX_CASES];
 static int ncases;
