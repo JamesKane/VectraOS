@@ -421,7 +421,7 @@ public struct CSFLink<S: SharedMemory, D: CSFDoorbell, Mem: LinkMemory, C: GPUCl
         }
         return acknowledge
       }
-      for l in lines { note(l) }
+      for l in lines { note(l); print("mali: " + l) }
       out += cs
       if found.events & CSF.GroupReq.syncUpdate != 0 { out.append(.syncUpdate(csg: csg)) }
       if found.events & CSF.GroupReq.idle != 0 { out.append(.idle(csg: csg)) }

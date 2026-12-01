@@ -486,7 +486,7 @@ An atomic in memory the GPU maps write-combining (an image that is not a storage
 Separate minification and magnification filters (`samplerMinMagFilters`) are probed (loinnir-test's ResourceCases, which say what they read) but not claimed: they read right but for the pixels of the quads a diagonal crosses, and the whole suite has not run with them on.
 `INDEX_BUFFER_SIZE` is given in bytes, and an index past it is not checked.
 Once, a list of a pass and a copy (then the CPU's) between two timestamps took 101 ms of the GPU's time where the same list had taken 0.3 ms, and the cause is not known.
-Its passes make their tiler memory (a heap context, a chunk of 1, 4 or 8 MiB, a geometry buffer) for each pass and let it go with it; a pass that fills the chunk would raise TILER_OOM, which nothing yet answers.
+Its passes share the device's one tiler memory, made when the first pass needs it: a heap (the driver's, which grows by a chunk of 8 MiB when the tiler runs out), one heap descriptor written once and left to the hardware, and one 64 KiB geometry buffer that nothing else shares. A pass never writes a descriptor of its own, since a rewritten one would take the allocation pointer back over memory an earlier pass still uses.
 The Mali backend's steps run one after the other on the GPU, never two at once, even where they share nothing. The `blit` and `blitRaw` kernels move a unit an invocation and read their parameters for each, which is not the fastest a blit could go.
 The Vulkan backend's heap has 4096 textures, 16 samplers and, where it has them, 1024 storage images.
 It does not resolve a depth or stencil attachment, enable alpha to one, or import a handle (Venus has no import).

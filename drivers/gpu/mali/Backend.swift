@@ -231,6 +231,7 @@ final class MaliCore: @unchecked Sendable {
     let f = control.fault(slot: slot)
     mmuFaults += 1
     note(f.text + (slotVM[slot] >= 0 ? ", VM \(slotVM[slot])" : ""))
+    print("mali: " + f.text)
     window.store32(GPUControlRegister.mmuIrqClear, MMUMask.bit(slot: slot))
     guard slot >= 1, slot < 16, mmuMask & MMUMask.bit(slot: slot) != 0 else { return [] }
     setFaultMask(slot: slot, false)
