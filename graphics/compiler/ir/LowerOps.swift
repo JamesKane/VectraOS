@@ -510,6 +510,11 @@ extension Lowerer {
     guard m.extInstImports.contains(where: { $0.id == o[0] }) else { throw fail(i, "set %\(o[0]) is not imported") }
     let n = Int(o[1])
     let name = n < glslNames.count ? glslNames[n] : "#\(n)"
+    // The interpolation functions take a pointer to an input, followed symbolically.
+    if n >= 76 && n <= 78 {
+      try lowerInterpolation(i, n)
+      return
+    }
     var a: [ValueID] = []
     for x in o[2...] { a.append(try val(x, i)) }
     let r = try irType(i.type, i)

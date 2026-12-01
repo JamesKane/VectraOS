@@ -65,6 +65,8 @@ extension Selector {
         throw BackendError.unsupported("vertex attribute location \(v.location) (table 0 holds sixteen)")
       }
     }
+    // An input the shader reads at each sample makes it run for each sample (12c.5.6).
+    for v in m.inputs where !isVertex && v.sample { perSampleShading = true }
     for v in m.inputs where !isVertex && v.location >= VaryingLayout.maxLocations {
       throw BackendError.unsupported("varying location \(v.location)")
     }
@@ -122,7 +124,8 @@ extension Selector {
     var fragmentWord = -1
     // The sample position the hidden interpolation register holds weights for (12c.2.4): a later load at the same one
     // retrieves them instead of computing them again, and waits only for the load that stored them (12c.5.5).
-    var storedCentroid: Bool? = nil
+    // 0 the pixel's centre, 1 the centroid, 2 the sample.
+    var storedPosition: Int? = nil
     if !isVertex && usedBuiltins[IRBuiltin.helperInvocation] {
       var demotes = false
       for b in layout { for id in f.blocks[b].insts where f.insts[id].op == .demote { demotes = true } }
@@ -153,22 +156,26 @@ extension Selector {
         i.put("offset", VaryingLayout.offset(location: v.location))
         i.put("vsz", vectorSize(comps))
         i.put("vfmt", flat ? "src_flat32" : "src_f32")
-        let retrieve = !flat && storedCentroid == v.centroid
-        i.put("spos", !flat && !retrieve && v.centroid ? "centroid" : "center")
+        // A Sample input is interpolated at the sample the lane runs for, a Centroid one at the centroid (12c.5.6); both
+        // take the preloaded sample and centroid word (r61) as their selector.
+        let position = v.sample ? 2 : (v.centroid ? 1 : 0)
+        let retrieve = !flat && storedPosition == position
+        let at = !flat && !retrieve ? position : 0
+        i.put("spos", ["center", "centroid", "sample"][at])
         i.put("upd", flat || retrieve ? "retrieve" : "store")
         var mi = MInst(i, .message)
-        mi.src[0] = !flat && !retrieve && v.centroid ? .reg(preload(61), 0) : .const(0)
+        mi.src[0] = at != 0 ? .reg(preload(61), 0) : .const(0)
         mi.stageWrite = .reg(block, 0)
         mi.hidden = !flat
         mi.hiddenRetrieve = retrieve
         add(mi)
-        if !flat { storedCentroid = v.centroid }
+        if !flat { storedPosition = position }
         if v.noPerspective && !flat {
           // 12c.5.6: a no-perspective varying is the interpolated one times the fragment's w.
           if fragmentWord < 0 {
             fragmentWord = newReg()
             addSpecialLoad("frag_w", into: fragmentWord, hidden: true)
-            storedCentroid = nil
+            storedPosition = nil
           }
           for k in 0..<comps {
             alu("FMA", "f32", dst: .reg(block, k), .reg(block, k), .reg(fragmentWord, 0), .const(0), set: [("neg2", 1)])
@@ -176,6 +183,36 @@ extension Selector {
         }
       }
     }
+  }
+
+  /// An input interpolated at the centroid, at a sample or at an offset (12c.5.7): one `LD_VAR_BUF_IMM` of all the input's
+  /// components, `store`d (a position other than the pixel's centre, so no earlier load's weights serve), made once for a
+  /// block and position. The hidden register is never assumed to hold anything: the prologue's loads and these are in
+  /// program order, and each of these stores.
+  mutating func selectInterp(_ i: Inst) throws(BackendError) {
+    let v = m.inputs[i.imm]
+    let mode = i.imm2 >> 8
+    let comps = v.type.lanes
+    let word: ValueID = i.args.isEmpty ? -1 : i.args[0]
+    var block = -1
+    for l in interpLoads where l.block == cur && l.input == i.imm && l.mode == mode && l.word == word { block = l.reg }
+    if block < 0 {
+      block = newReg(comps)
+      var ins = op("LD_VAR_BUF_IMM", "f32")
+      ins.put("offset", VaryingLayout.offset(location: v.location))
+      ins.put("vsz", vectorSize(comps))
+      ins.put("vfmt", "src_f32")
+      ins.put("spos", ["centroid", "sample", "explicit"][mode])
+      ins.put("upd", "store")
+      var mi = MInst(ins, .message)
+      // The centroid's selector is the preloaded sample and centroid word (r61); the others name their position.
+      mi.src[0] = mode == InterpMode.centroid ? .reg(preload(61), 0) : reg32(word)
+      mi.stageWrite = .reg(block, 0)
+      mi.hidden = true
+      add(mi)
+      interpLoads.append((cur, i.imm, mode, word, block))
+    }
+    loc[i.result] = .part(block, i.imm2 & 255)
   }
 
   /// `LD_VAR_SPECIAL.f32.<name>.center` into a register (12c.5.4).

@@ -327,6 +327,11 @@ import Vulkan
     l.viewportBoundsMin = limits.viewportBoundsRange.0
     l.viewportBoundsMax = limits.viewportBoundsRange.1
     l.viewportSubPixelBits = limits.viewportSubPixelBits
+    if f.sampleShading {
+      l.minInterpolationOffset = limits.minInterpolationOffset
+      l.maxInterpolationOffset = limits.maxInterpolationOffset
+      l.subPixelInterpolationOffsetBits = limits.subPixelInterpolationOffsetBits
+    }
     if f.sparseBinding {
       l.sparseAddressSpaceSize = limits.sparseAddressSpaceSize
       l.sparse.residencyStandard2DBlockShape = sparse.residencyStandard2DBlockShape != 0

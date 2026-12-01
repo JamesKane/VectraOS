@@ -240,6 +240,13 @@ public enum IROp: String {
   /// deriv(value): a derivative of an f32 across the quad (valhall 13.10.2): `imm` bit 0 the axis (0 x, 1 y), bit 1 fine (else
   /// coarse). Not pure: it reads the other lanes of the quad, so it must not move across control flow.
   case deriv
+  /// interp(operand?): component `imm2 & 255` of the fragment input `imm` (an index into the module's `inputs`: a float
+  /// scalar or vector that is not Flat) interpolated at another position (SPIR-V's InterpolateAtCentroid, InterpolateAtSample
+  /// and InterpolateAtOffset; valhall 12c.5.7). `imm2 >> 8` is the `InterpMode`. A centroid has no argument; at a sample the
+  /// argument is the word the hardware reads the sample number from (the number shifted left 16, i32); at an offset it is
+  /// the two offsets packed (x in the low 16 bits, y in the high ones: signed 8.8 fixed point from the pixel's top-left
+  /// corner, i32). Pure: the same position gives the same value.
+  case interp
   /// A storage image access (`ImgFlags`): `imgload` gives component `imm2` of the texel as a scalar of the format's
   /// type, `imgstore` writes the texel's channels, `imgaddr` is the byte address of the texel as a `ptr<global>` (for
   /// atomics). Arguments, in order: the image's element index in its binding (i32), the coordinates (i32 each), the
@@ -264,7 +271,7 @@ public enum IROp: String {
     switch self {
     case .load, .store, .alloca, .atomic, .barrier, .membar, .call, .phi, .arraylen, .stageOut,
       .br, .condbr, .switch_, .ret, .unreachable, .kill, .demote, .tex, .lane, .imgload, .imgstore, .imgaddr, .descword, .deriv:
-      return false
+      return false  // (interp is pure)
     default: return true
     }
   }
@@ -289,6 +296,13 @@ public enum IROp: String {
 public enum ICmpPred {
   public static let eq = 0, ne = 1, ult = 2, ule = 3, ugt = 4, uge = 5, slt = 6, sle = 7, sgt = 8, sge = 9
   public static let names = ["eq", "ne", "ult", "ule", "ugt", "uge", "slt", "sle", "sgt", "sge"]
+}
+
+/// Where an `interp` evaluates its input (valhall 12c.2.4: the sample positions).
+public enum InterpMode {
+  public static let centroid = 0
+  public static let sample = 1
+  public static let offset = 2
 }
 
 public enum FCmpPred {
@@ -603,13 +617,17 @@ public struct StageVariable: Equatable, Sendable {
   public var flat = false
   public var noPerspective = false
   public var centroid = false
+  /// SPIR-V's Sample decoration: the input is interpolated at each sample, so the shader runs per sample.
+  public var sample = false
   /// A fragment output's Index decoration: 1 is the second source of dual-source blending (SPIR-V's Index).
   public var index = 0
   /// A vertex output's view, in a shader replicated for each view of a multiview draw (the view's bit in the mask; 0 otherwise).
   public var view = 0
   public init(
-    location: Int, builtin: Int, type: IRType, flat: Bool = false, noPerspective: Bool = false, centroid: Bool = false, index: Int = 0
+    location: Int, builtin: Int, type: IRType, flat: Bool = false, noPerspective: Bool = false, centroid: Bool = false,
+    sample: Bool = false, index: Int = 0
   ) {
+    self.sample = sample
     self.index = index
     self.location = location
     self.builtin = builtin

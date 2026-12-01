@@ -98,6 +98,9 @@ extension Function {
           line += " #\(i.imm)"
           if i.imm2 >= 0 { line += ".\(["x", "y", "z", "w"][i.imm2])" }
           if !i.args.isEmpty { line += " " + list(i.args) }
+        case .interp:
+          line += " #\(i.imm).\(["x", "y", "z", "w"][i.imm2 & 3]) \(["centroid", "sample", "offset"][min(i.imm2 >> 8, 2)])"
+          if !i.args.isEmpty { line += " " + list(i.args) }
         case .call: line += " f\(i.imm)(\(list(i.args)))"
         default:
           if !i.args.isEmpty { line += " " + list(i.args) }
