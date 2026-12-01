@@ -12,7 +12,7 @@ import Glibc
 #elseif canImport(Darwin)
 import Darwin
 #endif
-import Foundation
+import HostSystem
 import Testing
 import TerminalCore
 
@@ -26,18 +26,7 @@ func tmux(_ bytes: [UInt8], columns: Int, rows: Int, tag: Int) -> (lines: [Strin
   guard let f = fopen(input, "wb") else { return nil }
   _ = bytes.withUnsafeBytes { fwrite($0.baseAddress, 1, $0.count, f) }
   fclose(f)
-  // popen is unavailable in Swift on the Mac: a Process runs the shell.
-  func sh(_ command: String) -> String {
-    let p = Process()
-    p.executableURL = URL(fileURLWithPath: "/bin/sh")
-    p.arguments = ["-c", command]
-    let pipe = Pipe()
-    p.standardOutput = pipe
-    guard (try? p.run()) != nil else { return "" }
-    let out = pipe.fileHandleForReading.readDataToEndOfFile()
-    p.waitUntilExit()
-    return String(decoding: out, as: UTF8.self)
-  }
+  func sh(_ command: String) -> String { shellOutput(command) }
   let t = "/usr/bin/tmux -L \(socket) -f /dev/null"
   _ = sh("\(t) new-session -d -x \(columns) -y \(rows) 'stty raw -echo onlcr opost; cat \(input); printf done > \(dir)/done; sleep 30' 2>&1")
   // Until cat has written it all.

@@ -595,7 +595,7 @@ let text: [Target] = [
   // parser, screen and key encoder, and the screen as a Kit app, which
   // bin/vt shows in a rio window's surface.
   .target(name: "TerminalCore", path: "shell/vt/core"),
-  .testTarget(name: "TerminalCoreTests", dependencies: ["TerminalCore"], path: "shell/vt/tests", exclude: ["native"]),
+  .testTarget(name: "TerminalCoreTests", dependencies: ["TerminalCore", "HostSystem"], path: "shell/vt/tests", exclude: ["native"]),
   .target(name: "TerminalApp", dependencies: ["TerminalCore", "Kit", "Kbdfs"], path: "shell/vt/app"),
   .testTarget(name: "TerminalAppTests", dependencies: ["TerminalApp", "TerminalCore", "Kit", "Kbdfs", "GlyphAtlas", "OpenType"],
               path: "shell/vt/app-tests", swiftSettings: [.unsafeFlags(["-O"], .when(configuration: .debug))]),

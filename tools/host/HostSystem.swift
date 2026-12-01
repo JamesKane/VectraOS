@@ -133,3 +133,39 @@ public func withStack<T>(_ bytes: Int, _ body: @escaping () -> T) -> T {
   pthread_join(thread, nil)
   return run.result!
 }
+
+/// Runs `command` under /bin/sh as popen(command, "r") does, and returns what
+/// it wrote to standard output: the child is spawned directly (same process
+/// group, standard input and error inherited), its output a pipe read to the
+/// end. popen is unavailable to Swift on the Mac. A Foundation Process isn't
+/// the same: a daemon the command starts (tmux's server) didn't survive it
+/// on Linux.
+public func shellOutput(_ command: String) -> String {
+  var fds: [Int32] = [0, 0]
+  guard pipe(&fds) == 0 else { return "" }
+  var actions = spawnFileActions()
+  posix_spawn_file_actions_init(&actions)
+  defer { posix_spawn_file_actions_destroy(&actions) }
+  posix_spawn_file_actions_adddup2(&actions, fds[1], 1)
+  posix_spawn_file_actions_addclose(&actions, fds[0])
+  posix_spawn_file_actions_addclose(&actions, fds[1])
+  var argv: [UnsafeMutablePointer<CChar>?] = ["sh", "-c", command].map { strdup($0) } + [nil]
+  defer { for p in argv { free(p) } }
+  var pid: pid_t = 0
+  let started = posix_spawn(&pid, "/bin/sh", &actions, nil, &argv, environ) == 0
+  close(fds[1])
+  var out: [UInt8] = []
+  if started {
+    var buffer = [UInt8](repeating: 0, count: 4096)
+    while true {
+      let n = read(fds[0], &buffer, buffer.count)
+      if n < 0 && errno == EINTR { continue }
+      if n <= 0 { break }
+      out += buffer[0..<n]
+    }
+    var status: Int32 = 0
+    while waitpid(pid, &status, 0) < 0 && errno == EINTR {}
+  }
+  close(fds[0])
+  return String(decoding: out, as: UTF8.self)
+}
