@@ -62,6 +62,8 @@ private func fact(_ f: PixelFormat) -> (name: String, blockSize: Int, blockWidth
       case "SFLOAT": .float
       case "UFLOAT": .ufloat
       case "SRGB": .srgb
+      case "USCALED": .uscaled
+      case "SSCALED": .sscaled
       default: .unorm
       }
       #expect(f.numericType == expected, "\(row.name) numeric type")

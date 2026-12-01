@@ -4,8 +4,8 @@
 // texel in the destination's format through memory accesses. The jobs are blitRaw.comp's; `kind` says how the source is read:
 // 0 a float 2D array sampled at the scaled centre, 1 a float 3D image sampled likewise, 2 and 3 an unsigned or signed integer
 // image fetched at the nearest texel (its slices or layers as an array). `format` says how the destination stores a texel:
-// bits 3:0 the type (0 unorm, 1 snorm, 2 uint, 3 sint, 4 float, 5 sRGB, 8 rgb10a2, 9 rg11b10 float, 10 rgb9e5), 6:4 the
-// channels, 13:8 the bits of each, 16 red and blue exchanged. The samplers are the job's own (0 nearest, 1 linear; clamped to
+// bits 3:0 the type (0 unorm, 1 snorm, 2 uint, 3 sint, 4 float, 5 sRGB, 8 rgb10a2, 9 rg11b10 float, 10 rgb9e5, 11 a 16-bit packed
+// format whose word is described in `encode`), 6:4 the channels, 13:8 the bits of each, 16 red and blue exchanged. The samplers are the job's own (0 nearest, 1 linear; clamped to
 // the edge, the clamp-integer bits clear as 03 section 3.7 has them for copy and blit shaders).
 #version 460
 #extension GL_EXT_buffer_reference : require
@@ -165,6 +165,19 @@ uvec4 encode(uint format, vec4 f, uvec4 u) {
     }
     uvec3 m = uvec3(min(vec3(roundAway(c.x / scale), roundAway(c.y / scale), roundAway(c.z / scale)), vec3(511.0)));
     out_.x = m.x | (m.y << 9) | (m.z << 18) | (uint(expo) << 27);
+    return out_;
+  }
+  if (type == 11u) {
+    // A 16-bit packed format: channel c (red, green, blue, alpha) has its least significant bit in four bits at 4 + 7c and its width,
+    // 0 for a channel the format lacks, in three bits above them.
+    for (uint c = 0u; c < 4u; c++) {
+      uint field = format >> (4u + 7u * c);
+      uint width = (field >> 4u) & 7u;
+      if (width != 0u) {
+        float top = float((1u << width) - 1u);
+        out_.x |= uint(clamp(f[c], 0.0, 1.0) * top + 0.5) << (field & 15u);
+      }
+    }
     return out_;
   }
   uint count = (format >> 4) & 7u;

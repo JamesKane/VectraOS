@@ -56,10 +56,12 @@ public struct BlendShaderSpec: Equatable, Sendable {
   /// source and the destination bitwise (a logic operation) and merges the channels the mask keeps (09 sections 9.10 and 9.12.1).
   /// Integer targets are never blended: the equation is ignored, as OpenGL and Vulkan leave it.
   public var integer: IntegerColour?
+  /// The target is a 16-bit packed format: the shader's tile load and store convert through its own memory format (09 section 9.6.2).
+  public var packed: PackedColour?
 
   public init(
     renderTarget: Int = 0, isSRGB: Bool = false, blending: Bool = false, equation: BlendEquation = .replace, writeMask: UInt32 = 0xF,
-    logic: LogicOperation? = nil, alphaToOne: Bool = false, integer: IntegerColour? = nil
+    logic: LogicOperation? = nil, alphaToOne: Bool = false, integer: IntegerColour? = nil, packed: PackedColour? = nil
   ) {
     self.renderTarget = renderTarget
     self.isSRGB = isSRGB
@@ -69,6 +71,7 @@ public struct BlendShaderSpec: Equatable, Sendable {
     self.logic = logic
     self.alphaToOne = alphaToOne && integer == nil
     self.integer = integer
+    self.packed = packed
   }
 
   /// The channels the format has, bit 0 red to bit 3 alpha: the mask that writes all of them.
@@ -119,7 +122,7 @@ public struct BlendShaderSpec: Equatable, Sendable {
     return UInt64(1 | comps << 3 | UInt32(renderTarget & 0xF) << 16) | UInt64(conversionWord) << 32
   }
   /// The tile load's conversion operand: the high word of `opaqueOperand` (12c section 12c.7.3).
-  public var conversionWord: UInt32 { integer?.memoryFormatWord ?? 237 << 12 | (isSRGB ? 1 << 20 : 0) }
+  public var conversionWord: UInt32 { integer?.memoryFormatWord ?? packed?.memoryFormatWord ?? 237 << 12 | (isSRGB ? 1 << 20 : 0) }
   /// The tile load's pixel-index word: sample 0 in byte 0, the target in byte 1, 255 in byte 3 (12c section 12c.7.3).
   public var pixelIndexWord: UInt32 { 0xFF00_0000 | UInt32(renderTarget & 0xF) << 8 }
 }

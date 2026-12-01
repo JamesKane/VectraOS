@@ -125,7 +125,30 @@ extension PixelFormat {
     case .bgra8srgb: .bgra8srgb
     case .r8: .rgba8  // never a target (makeImage refuses it)
     default:
-      if let f = integerColour { .integer(f) } else { .rgba8 }  // anything else is never a target (makeImage refuses it)
+      if let f = integerColour {
+        .integer(f)
+      } else if let p = packedColour {
+        .packed(p)
+      } else {
+        .rgba8  // anything else is never a target (makeImage refuses it)
+      }
+    }
+  }
+
+  /// The 16-bit packed colour format of a render target (valhall 05 sections 5.2.2.1 and 5.3.6): the channel each field holds from the
+  /// least significant (0 red, 1 green, 2 blue, 3 alpha), which the target's swizzle writes back. The two formats whose alpha is the
+  /// least significant bit have no hardware pairing (05 section 5.2.2.1), so they are never a target.
+  var packedColour: PackedColour? {
+    switch self {
+    case .r5g6b5: PackedColour(shape: .rgb565, stored: [2, 1, 0])
+    case .b5g6r5: PackedColour(shape: .rgb565, stored: [0, 1, 2])
+    case .a4b4g4r4: PackedColour(shape: .rgba4444, stored: [0, 1, 2, 3])
+    case .a4r4g4b4: PackedColour(shape: .rgba4444, stored: [2, 1, 0, 3])
+    case .b4g4r4a4: PackedColour(shape: .rgba4444, stored: [3, 0, 1, 2])
+    case .r4g4b4a4: PackedColour(shape: .rgba4444, stored: [3, 2, 1, 0])
+    case .a1b5g5r5: PackedColour(shape: .rgba5551, stored: [0, 1, 2, 3])
+    case .a1r5g5b5: PackedColour(shape: .rgba5551, stored: [2, 1, 0, 3])
+    default: nil
     }
   }
 
@@ -556,6 +579,7 @@ public final class MaliDevice: GPUDevice, GPUQueue {
     installResourceCapabilities(&baseLimits)
     enableTexelBuffers()
     enableIntegerTargets()
+    enablePackedFormats()
     enableMultisampling()
     enableLayers()
     enableMultiview()
@@ -583,6 +607,18 @@ public final class MaliDevice: GPUDevice, GPUQueue {
     packed.renderTarget = true
     baseLimits.setFormat(.rgb10a2uint, packed)
     baseLimits.setFormat(.rgb10a2sint, packed)
+  }
+
+  /// The 16-bit packed colour formats (valhall 05 sections 5.2.2.1 and 5.3.6). Eight have a texel format and a tile buffer format:
+  /// they are sampled, filtered, drawn into, blended in the tile (09 section 9.6.2) and the destination of a blit. The two whose alpha
+  /// is the least significant bit (R5G5B5A1 and B5G5R5A1) have no pairing of format index and component order (05 section 5.2.2.1):
+  /// the texture unit and the tile can't name them, so they are listed with nothing but the transfers (copies, fills and clears are
+  /// the bytes, which need no format).
+  func enablePackedFormats() {
+    for f in [PixelFormat.r5g6b5, .b5g6r5, .r4g4b4a4, .b4g4r4a4, .a4r4g4b4, .a4b4g4r4, .a1r5g5b5, .a1b5g5r5] {
+      baseLimits.setFormat(f, .colorTarget)
+    }
+    for f in [PixelFormat.r5g5b5a1, .b5g5r5a1, .rgba16uscaled, .rgba16sscaled] { baseLimits.setFormat(f, FormatCapabilities()) }
   }
 
   /// What the shader compiler does with SPIR-V that the device's shaders may use: demote to helper invocation and terminate

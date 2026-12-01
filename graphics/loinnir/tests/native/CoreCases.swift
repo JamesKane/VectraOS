@@ -1436,6 +1436,9 @@ final class CoreCases {
     t = Clock.monotonic()
     do throws(GPUError) { try integerWrites() } catch { caught("integer writes", error) }
     lap("integer writes", t)
+    t = Clock.monotonic()
+    do throws(GPUError) { try packedFormats() } catch { caught("packed formats", error) }
+    lap("packed formats", t)
     do throws(GPUError) { try clearsOfOneOfSeveral() } catch { caught("clear of one of several", error) }
     t = Clock.monotonic()
     do throws(GPUError) { try layers() } catch { caught("layers", error) }

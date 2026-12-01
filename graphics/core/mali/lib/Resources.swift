@@ -47,6 +47,11 @@ extension PixelFormat {
     case .rgba16float: return .rgba16f
     case .rgba16uint: return .rgba16ui
     case .rgba16sint: return .rgba16i
+    case .rgba16unorm: return .rgba16unorm
+    case .rgba16snorm: return .rgba16snorm
+    // Scaled integers have no texel format (05 section 5.3.1: the hardware has no index for them): the plane is the 16-bit integers as
+    // they are, which the transfers move.
+    case .rgba16uscaled, .rgba16sscaled: return .rgba16ui
     case .r32float: return .r32f
     case .r32uint: return .r32ui
     case .r32sint: return .r32i
@@ -61,6 +66,17 @@ extension PixelFormat {
     case .rgb10a2sint: return .rgb10a2i
     case .rg11b10float: return .rg11b10f
     case .rgb9e5: return .rgb9e5
+    case .b5g6r5: return .rgb565
+    case .r5g6b5: return .bgr565
+    case .a1b5g5r5: return .rgb5a1
+    case .a1r5g5b5: return .bgr5a1
+    case .a4b4g4r4: return .rgba4
+    case .a4r4g4b4: return .bgra4
+    case .b4g4r4a4: return .argb4
+    case .r4g4b4a4: return .abgr4
+    // Alpha in the least significant bit: no texel format names it (05 section 5.2.2.1). The plane is the 16 bits as they are, which
+    // the transfers move and the format's capabilities keep from every other use.
+    case .r5g5b5a1, .b5g5r5a1: return .r16ui
     case .depth16: return aspect == .depth ? .depth16 : nil
     case .depth32f: return aspect == .depth ? .depth32f : nil
     case .depth24stencil8: return aspect == .depth ? .depth24 : aspect == .stencil ? .stencil8 : nil
@@ -157,7 +173,7 @@ extension MaliDevice {
     integer.filterable = false
     let floats: [PixelFormat] = [
       .r8snorm, .rg8, .rg8snorm, .rgba8snorm, .rgba8srgb, .r16float, .rg16float, .rgba16float, .r32float, .rg32float, .rgba32float,
-      .rgb10a2unorm, .rg11b10float, .rgb9e5,
+      .rgb10a2unorm, .rg11b10float, .rgb9e5, .rgba16unorm, .rgba16snorm,
     ]
     let integers: [PixelFormat] = [
       .rg8uint, .rg8sint, .rgba8uint, .rgba8sint, .rg16uint, .rg16sint, .rgba16uint, .rgba16sint, .r32uint, .r32sint,
@@ -237,11 +253,13 @@ extension MaliDevice {
     // sample patterns' (07 section 7.9.1).
     guard d.samples == 1 || SamplePatterns.pattern(samples: Int(d.samples)) != nil else { throw .unsupported("an image of \(d.samples) samples") }
     if d.usage.contains(.renderTarget) && d.format == .r8 { throw .unsupported("a one-channel render target") }
-    if d.usage.contains(.renderTarget) && !(d.format == .rgba8 || d.format == .bgra8 || d.format == .bgra8srgb || d.format.integerColour != nil) {
+    if d.usage.contains(.renderTarget) && !(d.format == .rgba8 || d.format == .bgra8 || d.format == .bgra8srgb || d.format.integerColour != nil
+      || d.format.packedColour != nil) {
       throw .unsupported("a render target of \(d.format)")
     }
     // A raw integer target is drawn one sample a pixel (its loads and resolves are not driven multisampled).
-    if d.usage.contains(.renderTarget) && d.format.integerColour != nil && (d.samples > 1 || !d.sparse.isEmpty) {
+    if d.usage.contains(.renderTarget) && (d.format.integerColour != nil || d.format.packedColour != nil)
+      && (d.samples > 1 || !d.sparse.isEmpty) {
       throw .unsupported("a multisampled or sparse render target of \(d.format)")
     }
     reclaim()
@@ -294,7 +312,8 @@ extension MaliDevice {
     // A colour target the pass writes alone (not a storage image, a window's or another process's) has a CRC table for its level 0
     // (valhall 08 section 8.6): zero, which no checksum matches, until a pass fills it.
     // (An integer target has none: the checksum is of the 8-bit colour tile.)
-    if crcTables && d.usage.contains(.renderTarget) && d.format.integerColour == nil && d.samples == 1 && !d.usage.contains(.storage)
+    if crcTables && d.usage.contains(.renderTarget) && d.format.integerColour == nil && d.format.packedColour == nil && d.samples == 1
+      && !d.usage.contains(.storage)
       && !d.usage.contains(.scanout) {
       let t = CRCTable.size(width: Int(d.width), height: Int(d.height))
       if let r = try? makeRegion(t.bytes) { record.crc = (r, t.rowStride) }
@@ -322,7 +341,7 @@ extension MaliDevice {
   func tiledEligible(_ d: ImageDescriptor) -> Bool {
     // (A raw integer target stays in rows: its block format is linear.)
     guard tiledTextures, d.sparse.isEmpty, d.usage.contains(.sampled), !d.usage.contains(.storage), !d.usage.contains(.scanout),
-      !(d.usage.contains(.renderTarget) && d.format.integerColour != nil),
+      !(d.usage.contains(.renderTarget) && (d.format.integerColour != nil || d.format.packedColour != nil)),
       d.samples == 1, d.dimension == .d2 || d.dimension == .cube, !d.format.isCompressed, d.format.aspects == .color,
       let t = d.format.texelFormat, ImageLayout.tile64K(bytes: t.bytesPerTexel) != nil
     else { return false }

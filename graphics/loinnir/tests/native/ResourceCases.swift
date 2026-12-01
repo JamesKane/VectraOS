@@ -159,6 +159,10 @@ extension CoreCases {
       FormatCase(name: "rg32float", format: .rg32float, texel: f32(0.25) + f32(0.75), want: [64, 191, 0, 255], tolerance: 1),
       FormatCase(name: "rgba32float", format: .rgba32float, texel: f32(0.25) + f32(0.5) + f32(0.75) + f32(1),
                  want: [64, 128, 191, 255], tolerance: 1),
+      FormatCase(name: "rgba16unorm", format: .rgba16unorm, texel: le16(16384) + le16(32768) + le16(49152) + le16(65535),
+                 want: [64, 128, 191, 255], tolerance: 1),
+      FormatCase(name: "rgba16snorm", format: .rgba16snorm, texel: le16(16384) + le16(8192) + le16(24576) + le16(32767),
+                 want: [128, 64, 191, 255], tolerance: 1),
       FormatCase(name: "rgb10a2unorm", format: .rgb10a2unorm, texel: le32(512 | 256 << 10 | 768 << 20 | 3 << 30),
                  want: [128, 64, 191, 255], tolerance: 1),
       FormatCase(name: "rg11b10float", format: .rg11b10float, texel: le32(0x380 | 0x380 << 11 | 0x1C0 << 22),
@@ -545,12 +549,19 @@ extension CoreCases {
       ClearCase(format: .r32uint, value: .uint(0xDEAD_BEEF, 0, 0, 0), texel: le32(0xDEAD_BEEF)),
       ClearCase(format: .rg16sint, value: .sint(-2, 3, 0, 0), texel: le16(0xFFFE) + le16(3)),
       ClearCase(format: .rgba8uint, value: .uint(1, 2, 3, 4), texel: [1, 2, 3, 4]),
+      // 16-bit unorm and snorm round to nearest (a half away from zero for snorm); the scaled formats hold the integers.
+      ClearCase(format: .rgba16unorm, value: .float(1, 0, 0.25, 0.75), texel: le16(65535) + le16(0) + le16(16384) + le16(49151)),
+      ClearCase(format: .rgba16snorm, value: .float(1, -1, 0.5, -0.5), texel: le16(32767) + le16(0x8001) + le16(16384) + le16(0xC000)),
+      ClearCase(format: .rgba16uscaled, value: .float(1, 1000, 65535, 0), texel: le16(1) + le16(1000) + le16(65535) + le16(0)),
+      ClearCase(format: .rgba16sscaled, value: .float(-1, 1000, -32768, 32767), texel: le16(0xFFFF) + le16(1000) + le16(0x8000) + le16(32767)),
       ClearCase(format: .rgb10a2unorm, value: .float(0.5, 0.25, 0.75, 1), texel: le32(512 | 256 << 10 | 767 << 20 | 3 << 30)),
       ClearCase(format: .rg11b10float, value: .float(0.5, 0.5, 0.5, 1), texel: le32(0x380 | 0x380 << 11 | 0x1C0 << 22)),
     ]
     var done = ""
     for c in clears {
-      guard d.limits.formats(c.format).sampled || d.limits.formats(c.format).storage || d.limits.formats(c.format).renderTarget else { continue }
+      var listed = false
+      for e in d.limits.formatTable where e.format == c.format { listed = true }
+      guard listed else { continue }
       let image = try self.image(c.format, 4, 4, usage: usage)
       let readback = try d.allocate(.readback, bytes: 16 * c.texel.count)
       var list = GPUCommandList()

@@ -164,6 +164,11 @@ enum TexelCodec {
     case .rgba16float: return Channels(count: 4, bits: 16, type: .float)
     case .rgba16uint: return Channels(count: 4, bits: 16, type: .uint)
     case .rgba16sint: return Channels(count: 4, bits: 16, type: .sint)
+    case .rgba16unorm: return Channels(count: 4, bits: 16, type: .unorm)
+    case .rgba16snorm: return Channels(count: 4, bits: 16, type: .snorm)
+    // Scaled: the integers' bits, converted to floats as they are (a clear's value 1000.0 is 1000).
+    case .rgba16uscaled: return Channels(count: 4, bits: 16, type: .uint)
+    case .rgba16sscaled: return Channels(count: 4, bits: 16, type: .sint)
     case .r32float: return Channels(count: 1, bits: 32, type: .float)
     case .r32uint: return Channels(count: 1, bits: 32, type: .uint)
     case .r32sint: return Channels(count: 1, bits: 32, type: .sint)
@@ -177,9 +182,41 @@ enum TexelCodec {
     }
   }
 
+  /// The fields of a 16-bit packed format: each channel's (red, green, blue, alpha) least significant bit and width in the 16-bit
+  /// word, the width 0 for a channel the format lacks (alpha of the 565 formats, which reads 1). Vulkan names list the fields from
+  /// the most significant down.
+  struct Packed16 {
+    var shifts: [UInt32]
+    var widths: [UInt32]
+
+    /// The word the `blit` kernel takes for how the destination stores a texel (blit.comp's header): type 11, then for each channel
+    /// its shift in four bits and its width in three.
+    var blitWord: UInt32 {
+      var w: UInt32 = 11
+      for c in 0..<4 { w |= (shifts[c] | widths[c] << 4) << UInt32(4 + 7 * c) }
+      return w
+    }
+  }
+
+  static func packed16(_ f: PixelFormat) -> Packed16? {
+    switch f {
+    case .r5g6b5: return Packed16(shifts: [11, 5, 0, 0], widths: [5, 6, 5, 0])
+    case .b5g6r5: return Packed16(shifts: [0, 5, 11, 0], widths: [5, 6, 5, 0])
+    case .r4g4b4a4: return Packed16(shifts: [12, 8, 4, 0], widths: [4, 4, 4, 4])
+    case .b4g4r4a4: return Packed16(shifts: [4, 8, 12, 0], widths: [4, 4, 4, 4])
+    case .a4r4g4b4: return Packed16(shifts: [8, 4, 0, 12], widths: [4, 4, 4, 4])
+    case .a4b4g4r4: return Packed16(shifts: [0, 4, 8, 12], widths: [4, 4, 4, 4])
+    case .r5g5b5a1: return Packed16(shifts: [11, 6, 1, 0], widths: [5, 5, 5, 1])
+    case .b5g5r5a1: return Packed16(shifts: [1, 6, 11, 0], widths: [5, 5, 5, 1])
+    case .a1r5g5b5: return Packed16(shifts: [10, 5, 0, 15], widths: [5, 5, 5, 1])
+    case .a1b5g5r5: return Packed16(shifts: [0, 5, 10, 15], widths: [5, 5, 5, 1])
+    default: return nil
+    }
+  }
+
   /// Whether the codec handles the format: an uncompressed colour format.
   static func handles(_ f: PixelFormat) -> Bool {
-    channels(f) != nil || f == .rgb10a2unorm || f == .rg11b10float || f == .rgb9e5
+    channels(f) != nil || f == .rgb10a2unorm || f == .rg11b10float || f == .rgb9e5 || packed16(f) != nil
   }
 
   static func load(_ p: UnsafeRawPointer, _ offset: Int, bits: Int) -> UInt32 {
@@ -209,6 +246,14 @@ enum TexelCodec {
       let w = unsafe p.loadUnaligned(as: UInt32.self)
       return [smallFloatToFloat(w & 0x7FF, mBits: 6), smallFloatToFloat((w >> 11) & 0x7FF, mBits: 6), smallFloatToFloat(w >> 22, mBits: 5), 1]
     }
+    if let k = packed16(f) {
+      let w = UInt32(unsafe p.loadUnaligned(as: UInt16.self))
+      var out: [Float] = [0, 0, 0, 1]
+      for c in 0..<4 where k.widths[c] != 0 {
+        out[c] = Float((w >> k.shifts[c]) & ((1 << k.widths[c]) - 1)) / Float((1 << k.widths[c]) - 1)
+      }
+      return out
+    }
     if f == .rgb9e5 {
       let w = unsafe p.loadUnaligned(as: UInt32.self)
       let scale = exp2i(Int(w >> 27) - 15 - 9)
@@ -224,8 +269,8 @@ enum TexelCodec {
       case .snorm:
         let s = c.bits == 8 ? Int32(Int8(truncatingIfNeeded: raw)) : Int32(Int16(truncatingIfNeeded: raw))
         v = max(Float(s) / Float((1 << (c.bits - 1)) - 1), -1)
-      case .uint: v = Float(raw)
-      case .sint:
+      case .uint, .uscaled: v = Float(raw)
+      case .sint, .sscaled:
         switch c.bits {
         case 8: v = Float(Int8(truncatingIfNeeded: raw))
         case 16: v = Float(Int16(truncatingIfNeeded: raw))
@@ -250,6 +295,15 @@ enum TexelCodec {
     if f == .rg11b10float {
       let w = floatToSmallFloat(value[0], mBits: 6) | floatToSmallFloat(value[1], mBits: 6) << 11 | floatToSmallFloat(value[2], mBits: 5) << 22
       unsafe p.storeBytes(of: w, as: UInt32.self)
+      return
+    }
+    if let k = packed16(f) {
+      var w: UInt32 = 0
+      for c in 0..<4 where k.widths[c] != 0 {
+        let top = Float((1 << k.widths[c]) - 1)
+        w |= UInt32(min(max(value[c], 0), 1) * top + 0.5) << k.shifts[c]
+      }
+      unsafe p.storeBytes(of: UInt16(truncatingIfNeeded: w), as: UInt16.self)
       return
     }
     if f == .rgb9e5 {
@@ -280,8 +334,8 @@ enum TexelCodec {
       case .snorm:
         let m = Float((1 << (c.bits - 1)) - 1)
         raw = UInt32(bitPattern: Int32((min(max(x, -1), 1) * m).rounded()))
-      case .uint: raw = UInt32(min(max(x, 0), 4_294_967_040))
-      case .sint: raw = UInt32(bitPattern: Int32(min(max(x, -2_147_483_648), 2_147_483_520)))
+      case .uint, .uscaled: raw = UInt32(min(max(x, 0), 4_294_967_040))
+      case .sint, .sscaled: raw = UInt32(bitPattern: Int32(min(max(x, -2_147_483_648), 2_147_483_520)))
       case .float, .ufloat: raw = c.bits == 16 ? UInt32(floatToHalf(x)) : x.bitPattern
       }
       unsafe store(p, i * c.bits / 8, bits: c.bits, raw)
