@@ -15,48 +15,57 @@ the mustpass lists: `info`, `api`, `memory`, `compute`, `pipeline.monolithic`,
 ## The board (Mali-G720, 2026-12-01)
 
 On the Orange Pi 6 Plus, the layer over the core's Mali backend: 12 boots from its FreeBSD
-(`ports/vk-cts/board-shards.sh`, shards of 120), 89 to 105 s each, the runner pausing after each
+(`ports/vk-cts/board-shards.sh`, shards of 120), 85 to 105 s each, the runner pausing after each
 process so the 115200-baud console loses no record (none was dropped), every case begun.
 
-Against the first board run (2026-11-30: 383 passed, 150 failed, 30 crashed), the layer's fixes
-of that report pass 477, fail 66 and crash 8:
+Three rounds of fixes so far:
 
-- **Gone:** the crashes through entry points the layer didn't give (device groups, external
-  fence and semaphore properties, tool properties, descriptor set layout support); the empty
-  `VkFormatProperties3` (all of `api.format_feature_flags2` passes); descriptor pools counting
-  each set twice; pipelines without a fragment stage, aliasing images, passes that suspend
-  and resume, and attachments of unequal size refused; the three Amber scripts the image
-  lacked.
-- **`memory.pipeline_barrier`** (about 30 left): the pipelines are now made (a vertex shader
-  loads storage images and texel buffers; attributes at any offset and stride), but the
-  submissions fail (`vkQueueSubmit`) and some `vkDeviceWaitIdle`s still return
-  `VK_ERROR_UNKNOWN`. The tiler heap the firmware grows did not end those.
-- **The rest:** no registered driver id or conformance version, `robustBufferAccess` absent
-  (the lowering reads buffers without a bounds clamp), mandatory 1.3 features and limits
-  the layer lacks, integer render targets on Mali (`FEATURE_NOT_PRESENT` from
-  `vkCreateImage`), compressed to uncompressed copies, extended dynamic state, and the
-  shader-compiler refusals.
+| run | pass | fail | not supported | crash |
+|---|---:|---:|---:|---:|
+| 2026-11-30, the first | 383 | 150 | 791 | 30 |
+| 2026-12-01, entry points, format properties, pools, refusals | 477 | 66 | 803 | 8 |
+| 2026-12-01, robust access, the 1.3 features and limits (below) | 507 | 64 | 775 | 8 |
+
+The report below is the third run's. Two of its failures were fixed after it: the sparse buffer of
+near 4 GiB (now out of device memory, and the case passes) and the cache-control pipeline (a sample
+mask of no sample and restart of a list are no longer refused; a compatibility warning remains).
+
+- **Gone since the first run:** the crashes through entry points the layer didn't give (device
+  groups, external fence and semaphore properties, tool properties, descriptor set layout
+  support); the empty `VkFormatProperties3`; descriptor pools counting each set twice; pipelines
+  without a fragment stage, aliasing images, passes that suspend and resume, and attachments of
+  unequal size refused; the Amber scripts the image lacked; `robustBufferAccess` and the mandatory
+  1.3 features and limits (`info.device_features`, `device_mandatory_features`, `device_properties`
+  and the inline uniform limits pass).
+- **`memory.pipeline_barrier`** (about 30 left): the pipelines are made, but big draws (32768
+  indexed points, or a 1 MiB vertex buffer) fault: the vertex/tiler run reads buffer data as an
+  address (an MMU translation fault, CS exception `DATA_INVALID_FAULT` 0x312), and the device is
+  lost. It isn't the tiler heap. The chinese wall's answer (07 §7.13) gives the way to find which
+  record the address was read from.
+- **The rest:** no registered driver id or conformance version, integer render targets on Mali
+  (`FEATURE_NOT_PRESENT` from `vkCreateImage`), compressed to uncompressed copies, extended
+  dynamic state, and the shader-compiler refusals (interpolation functions among them).
 
 ### Totals by group
 
 | group | cases | pass | fail | not supported | quality warning | crash | timeout | missing |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| api | 853 | 321 | 18 | 503 | 7 | 4 | 0 | 0 |
-| compute | 111 | 10 | 1 | 98 | 0 | 2 | 0 | 0 |
-| info | 19 | 14 | 3 | 2 | 0 | 0 | 0 | 0 |
-| memory | 238 | 99 | 33 | 106 | 0 | 0 | 0 | 0 |
-| pipeline | 100 | 15 | 11 | 73 | 0 | 1 | 0 | 0 |
+| api | 853 | 337 | 18 | 487 | 7 | 4 | 0 | 0 |
+| compute | 111 | 15 | 1 | 93 | 0 | 2 | 0 | 0 |
+| info | 19 | 17 | 0 | 2 | 0 | 0 | 0 | 0 |
+| memory | 238 | 103 | 33 | 102 | 0 | 0 | 0 | 0 |
+| pipeline | 100 | 17 | 12 | 70 | 0 | 1 | 0 | 0 |
 | renderpasses | 20 | 0 | 0 | 19 | 0 | 1 | 0 | 0 |
 | synchronization | 20 | 18 | 0 | 2 | 0 | 0 | 0 | 0 |
-| **all** | 1361 | 477 | 66 | 803 | 7 | 8 | 0 | 0 |
+| **all** | 1361 | 507 | 64 | 775 | 7 | 8 | 0 | 0 |
 
 ### By group of two names
 
 | group | cases | pass | fail | not supported | quality warning | crash | timeout | missing |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| api.buffer | 18 | 14 | 0 | 4 | 0 | 0 | 0 | 0 |
+| api.buffer | 18 | 15 | 0 | 3 | 0 | 0 | 0 | 0 |
 | api.buffer_marker | 15 | 0 | 0 | 15 | 0 | 0 | 0 | 0 |
-| api.buffer_memory_requirements | 30 | 3 | 0 | 27 | 0 | 0 | 0 | 0 |
+| api.buffer_memory_requirements | 30 | 5 | 1 | 24 | 0 | 0 | 0 | 0 |
 | api.buffer_view | 10 | 1 | 0 | 9 | 0 | 0 | 0 | 0 |
 | api.command_buffers | 100 | 37 | 4 | 59 | 0 | 0 | 0 | 0 |
 | api.copy_and_blit | 40 | 4 | 1 | 35 | 0 | 0 | 0 | 0 |
@@ -78,33 +87,33 @@ of that report pass 477, fail 66 and crash 8:
 | api.granularity | 25 | 0 | 0 | 25 | 0 | 0 | 0 | 0 |
 | api.image_clearing | 10 | 4 | 0 | 6 | 0 | 0 | 0 | 0 |
 | api.image_compression_control | 15 | 0 | 0 | 15 | 0 | 0 | 0 | 0 |
-| api.info | 57 | 36 | 2 | 19 | 0 | 0 | 0 | 0 |
-| api.invariance | 3 | 1 | 0 | 2 | 0 | 0 | 0 | 0 |
+| api.info | 57 | 39 | 1 | 17 | 0 | 0 | 0 | 0 |
+| api.invariance | 3 | 3 | 0 | 0 | 0 | 0 | 0 | 0 |
 | api.maintenance3_check | 100 | 1 | 0 | 99 | 0 | 0 | 0 | 0 |
 | api.maintenance5 | 9 | 0 | 0 | 9 | 0 | 0 | 0 | 0 |
 | api.maintenance6_check | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
 | api.maintenance7 | 2 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
 | api.null_handle | 24 | 23 | 0 | 1 | 0 | 0 | 0 | 0 |
-| api.object_management | 55 | 33 | 6 | 6 | 7 | 3 | 0 | 0 |
+| api.object_management | 55 | 39 | 6 | 0 | 7 | 3 | 0 | 0 |
 | api.performance_counters_by_region | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
-| api.pipeline | 9 | 6 | 0 | 2 | 0 | 1 | 0 | 0 |
+| api.pipeline | 9 | 8 | 0 | 0 | 0 | 1 | 0 | 0 |
 | api.smoke | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 0 |
 | api.tooling_info | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 |
 | api.version_check | 3 | 1 | 1 | 1 | 0 | 0 | 0 | 0 |
-| compute.pipeline | 37 | 10 | 1 | 24 | 0 | 2 | 0 | 0 |
+| compute.pipeline | 37 | 15 | 1 | 19 | 0 | 2 | 0 | 0 |
 | compute.shader_object_binary | 37 | 0 | 0 | 37 | 0 | 0 | 0 | 0 |
 | compute.shader_object_spirv | 37 | 0 | 0 | 37 | 0 | 0 | 0 | 0 |
 | info.build | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
 | info.device | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
 | info.device_extensions | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
-| info.device_features | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 0 |
+| info.device_features | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
 | info.device_group_peer_memory_features | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
 | info.device_layers | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
-| info.device_mandatory_features | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 0 |
+| info.device_mandatory_features | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
 | info.device_memory_budget | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
 | info.device_memory_properties | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
 | info.device_no_khx_extensions | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
-| info.device_properties | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 0 |
+| info.device_properties | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
 | info.device_queue_family_properties | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
 | info.instance_extension_device_functions | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
 | info.instance_extensions | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
@@ -125,17 +134,18 @@ of that report pass 477, fail 66 and crash 8:
 | memory.mapping | 10 | 6 | 0 | 4 | 0 | 0 | 0 | 0 |
 | memory.pageable_allocation | 10 | 0 | 0 | 10 | 0 | 0 | 0 | 0 |
 | memory.pipeline_barrier | 92 | 62 | 30 | 0 | 0 | 0 | 0 | 0 |
-| memory.requirements | 26 | 13 | 0 | 13 | 0 | 0 | 0 | 0 |
+| memory.requirements | 26 | 17 | 0 | 9 | 0 | 0 | 0 | 0 |
 | memory.zero_initialize_device_memory | 10 | 0 | 0 | 10 | 0 | 0 | 0 | 0 |
-| pipeline.monolithic | 100 | 15 | 11 | 73 | 0 | 1 | 0 | 0 |
+| pipeline.monolithic | 100 | 17 | 12 | 70 | 0 | 1 | 0 | 0 |
 | renderpasses.dynamic_rendering | 20 | 0 | 0 | 19 | 0 | 1 | 0 | 0 |
 | synchronization.basic | 20 | 18 | 0 | 2 | 0 | 0 | 0 | 0 |
-| **all** | 1361 | 477 | 66 | 803 | 7 | 8 | 0 | 0 |
+| **all** | 1361 | 507 | 64 | 775 | 7 | 8 | 0 | 0 |
 
 ### Cases that did not pass
 
 Failed, errored, crashed or timed out (what the console said, and for a crash or timeout where the process ended):
 
+- `dEQP-VK.api.buffer_memory_requirements.create_sparse_binding_sparse_residency.ext_mem_flags_included.method1.size_req_storage_usage_bits` Fail: vk.createBuffer(device, pCreateInfo, pAllocator, &object): VK_ERROR_UNKNOWN at vkRefUtilImpl.inl:264
 - `dEQP-VK.api.command_buffers.record_many_draws_primary_2` Fail: vk.createImage(device, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtilImpl.inl:390
 - `dEQP-VK.api.command_buffers.record_many_draws_secondary_1` Fail: vk.createImage(device, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtilImpl.inl:390
 - `dEQP-VK.api.command_buffers.record_many_draws_secondary_2` Fail: vk.createImage(device, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtilImpl.inl:390
@@ -146,7 +156,6 @@ Failed, errored, crashed or timed out (what the console said, and for a crash or
 - `dEQP-VK.api.driver_properties.driver_id_match` Fail: Driver ID did not match any known driver at vktApiDriverPropertiesTests.cpp:74
 - `dEQP-VK.api.get_device_proc_addr.non_enabled` Fail: Fail
 - `dEQP-VK.api.info.format_properties.a1r5g5b5_unorm_pack16` Fail: optimalTilingFeatures: required: VK_FORMAT_FEATURE_BLIT_DST_BIT|VK_FORMAT_FEATURE_BLIT_SRC_BIT|VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT|VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT|VK_FORMAT_FEATURE_SAMPLED_IMA
-- `dEQP-VK.api.info.vulkan1p3_limits_validation.max_inline_uniform_total_size` Fail: fail
 - `dEQP-VK.api.object_management.max_concurrent.image_view_2d` Fail: vk.createImageView(device, pCreateInfo, pAllocator, &object): VK_ERROR_UNKNOWN at vkRefUtilImpl.inl:404
 - `dEQP-VK.api.object_management.multithreaded_per_thread_resources.image_view_2d` Crash: process ended (252) with the case unfinished
 - `dEQP-VK.api.object_management.multithreaded_shared_resources.descriptor_pool` Crash: process ended (252) with the case unfinished
@@ -161,9 +170,6 @@ Failed, errored, crashed or timed out (what the console said, and for a crash or
 - `dEQP-VK.compute.pipeline.basic.atomic_barrier_sum_small` Fail: Fail
 - `dEQP-VK.compute.pipeline.device_group.device_index` Crash: process ended (252) with the case unfinished
 - `dEQP-VK.compute.pipeline.device_group.dispatch_base` Crash: process ended (252) with the case unfinished
-- `dEQP-VK.info.device_features` Fail: robustBufferAccess is not supported
-- `dEQP-VK.info.device_mandatory_features` Fail: Not all mandatory features are supported, see log and vkspec.html#features-requirements
-- `dEQP-VK.info.device_properties` Fail: deviceProperties - feature limits failed
 - `dEQP-VK.memory.binding.aliasing.suballocated.image_257_33` Fail: Failed
 - `dEQP-VK.memory.binding.aliasing.suballocated.image_33_33` Fail: Failed
 - `dEQP-VK.memory.binding.aliasing.suballocated.image_8_33` Fail: Failed
@@ -197,6 +203,7 @@ Failed, errored, crashed or timed out (what the console said, and for a crash or
 - `dEQP-VK.memory.pipeline_barrier.transfer_dst_vertex_buffer.1048576_vertex_buffer_stride_2` Fail: 13:SubmitCommandBuffer failed to prepare, got exception: vk.queueSubmit(queue, 1u, &submitInfo, *fence): VK_ERROR_DEVICE_LOST at vkCmdUtil.cpp:334
 - `dEQP-VK.memory.pipeline_barrier.transfer_dst_vertex_buffer.8192_vertex_buffer_stride_4` Fail: 13:SubmitCommandBuffer failed to prepare, got exception: vk.queueSubmit(queue, 1u, &submitInfo, *fence): VK_ERROR_DEVICE_LOST at vkCmdUtil.cpp:334
 - `dEQP-VK.memory.pipeline_barrier.transfer_src_transfer_dst.8192` Fail: 22:SubmitCommandBuffer failed to prepare, got exception: vk.queueSubmit(queue, 1u, &submitInfo, *fence): VK_ERROR_DEVICE_LOST at vkCmdUtil.cpp:334
+- `dEQP-VK.pipeline.monolithic.creation_cache_control.graphics_pipelines.duplicate_single_recreate_explicit_caching` InternalError: Pipeline creation returned an error result: VK_ERROR_UNKNOWN at vktPipelineCreationCacheControlTests.cpp:111
 - `dEQP-VK.pipeline.monolithic.empty_fs.masked_samples` Crash: process ended (252) with the case unfinished
 - `dEQP-VK.pipeline.monolithic.extended_dynamic_state.before_good_static.stencil_state_extra_pipeline_face_both_dual_lt_dec_wrap_clear_1_ref_0_pass` Fail: retcode: VK_ERROR_FEATURE_NOT_PRESENT at vkPipelineConstructionUtil.cpp:176
 - `dEQP-VK.pipeline.monolithic.framebuffer_attachment.diff_attachments_2d_32x32_48x48` Fail: vk.queueSubmit(queue, 1u, &submitInfo, *fence): VK_ERROR_FEATURE_NOT_PRESENT at vkCmdUtil.cpp:334
