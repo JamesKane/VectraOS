@@ -29,6 +29,8 @@ Three rounds of fixes so far:
 The report below is the third run's. Two of its failures were fixed after it: the sparse buffer of
 near 4 GiB (now out of device memory, and the case passes) and the cache-control pipeline (a sample
 mask of no sample and restart of a list are no longer refused; a compatibility warning remains).
+The two interpolation cases (`multisample_interpolation`, 16 samples) pass since the compiler took the
+interpolation functions: see "The interpolation cases" below.
 
 - **Gone since the first run:** the crashes through entry points the layer didn't give (device
   groups, external fence and semaphore properties, tool properties, descriptor set layout
@@ -44,7 +46,29 @@ mask of no sample and restart of a list are no longer refused; a compatibility w
   record the address was read from.
 - **The rest:** no registered driver id or conformance version, integer render targets on Mali
   (`FEATURE_NOT_PRESENT` from `vkCreateImage`), compressed to uncompressed copies, extended
-  dynamic state, and the shader-compiler refusals (interpolation functions among them).
+  dynamic state, and the shader-compiler refusals (the interpolation functions are no longer among them).
+
+### The interpolation cases
+
+The report's subset holds two of the 247 cases of `pipeline.monolithic.multisample_interpolation`
+(the thinning of `cases.sh` leaves 5 of each group of three names, then 100 of the family). The
+whole group was run on the board from its own shards (two boots of 124 and 123 cases, 12 s each), with
+the programs of those cases made on the host as `programs.sh` does, before the change (the previous
+image) and after (the image at the compiler's commit):
+
+| run | cases | pass | fail | not supported |
+|---|---:|---:|---:|---:|
+| before | 247 | 8 | 159 | 80 |
+| after | 247 | 167 | 0 | 80 |
+
+The 80 not supported are the sample counts 32 and 64, which the device doesn't have (its largest is
+16). The 8 that passed before are the ones that never name an interpolation function or a Sample
+input. The report's two cases (`samples_16`) pass too. What the group needed of the compiler: the
+GLSL.std.450 functions InterpolateAtCentroid, InterpolateAtSample and InterpolateAtOffset (on a
+vector, on an element of an input array and on a component, constant or computed), the Sample
+decoration, and arrays of vectors as inputs and outputs. The device reports -0.5, 0.5 less 1/256
+and 8 bits for the interpolation offsets (`minInterpolationOffset`, `maxInterpolationOffset`,
+`subPixelInterpolationOffsetBits`).
 
 ### Totals by group
 
