@@ -78,33 +78,31 @@ private func b32(_ v: Bool) -> VkBool32 { v ? 1 : 0 }
   if type == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES {
     return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceVulkan11Features>.size, flags: 12) { q, d in
       let s = unsafe q.assumingMemoryBound(to: VkPhysicalDeviceVulkan11Features.self)
-      unsafe s.pointee.multiview = b32(d.multiview)
-      unsafe s.pointee.shaderDrawParameters = b32(d.shaderDrawParameters)
+      var m = unsafe vulkan11Features(d)
+      unsafe m.sType = s.pointee.sType
+      unsafe m.pNext = s.pointee.pNext
+      unsafe storeWhole(m, at: q)
     }
   }
   if type == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES {
     return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceVulkan12Features>.size, flags: 47) { q, d in
       let s = unsafe q.assumingMemoryBound(to: VkPhysicalDeviceVulkan12Features.self)
-      unsafe s.pointee.bufferDeviceAddress = 1
-      unsafe s.pointee.timelineSemaphore = 1
-      unsafe s.pointee.drawIndirectCount = b32(d.drawIndirectCount)
-      unsafe s.pointee.samplerMirrorClampToEdge = b32(d.samplerMirrorClampToEdge)
-      unsafe s.pointee.shaderFloat16 = b32(d.shaderFloat16)
-      unsafe s.pointee.shaderInt8 = b32(d.shaderInt8)
-      unsafe s.pointee.shaderBufferInt64Atomics = b32(d.shaderAtomic64)
-      // ViewportIndex and Layer from the vertex and tessellation evaluation stages.
-      unsafe s.pointee.shaderOutputViewportIndex = b32(d.shaderOutputViewportIndex && d.multiViewport)
-      unsafe s.pointee.shaderOutputLayer = b32(d.shaderViewportIndexLayer)
+      var m = unsafe vulkan12Features(d)
+      unsafe m.sType = s.pointee.sType
+      unsafe m.pNext = s.pointee.pNext
+      unsafe storeWhole(m, at: q)
     }
   }
   if type == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES {
     return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceVulkan13Features>.size, flags: 15) { q, d in
       let s = unsafe q.assumingMemoryBound(to: VkPhysicalDeviceVulkan13Features.self)
-      unsafe s.pointee.dynamicRendering = 1
-      unsafe s.pointee.synchronization2 = 1
-      unsafe s.pointee.shaderDemoteToHelperInvocation = b32(d.shaderDemoteToHelperInvocation)
+      var m = unsafe vulkan13Features(d)
+      unsafe m.sType = s.pointee.sType
+      unsafe m.pNext = s.pointee.pNext
+      unsafe storeWhole(m, at: q)
     }
   }
+  if let z = unsafe promotedFeatureStructure(type) { return unsafe z }
   if type == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES {
     return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceBufferDeviceAddressFeatures>.size, flags: 3) { q, _ in
       unsafe q.assumingMemoryBound(to: VkPhysicalDeviceBufferDeviceAddressFeatures.self).pointee.bufferDeviceAddress = 1
@@ -258,7 +256,7 @@ func fillSparseProperties(_ p: inout VkPhysicalDeviceSparseProperties, _ l: Devi
 }
 
 func fillSubgroupProperties(_ size: inout UInt32, _ stages: inout UInt32, _ ops: inout UInt32, _ l: DeviceLimits) {
-  size = l.subgroupSize
+  size = max(l.subgroupSize, 1)
   guard l.features.subgroupOperations else {
     stages = 0
     ops = 0
@@ -270,39 +268,14 @@ func fillSubgroupProperties(_ size: inout UInt32, _ stages: inout UInt32, _ ops:
 }
 
 /// The structures of a `pNext` chain of properties that the device fills.
-func fillPropertyStructures(_ chain: UnsafeMutableRawPointer?, _ l: DeviceLimits) {
+func fillPropertyStructures(_ chain: UnsafeMutableRawPointer?, _ gpu: any GPUDevice) {
   var next = unsafe chain
   while let q = unsafe next {
     let type = unsafe chainType(q)
     let following = unsafe chainNext(q)
-    if type == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_BUFFER_PROPERTIES_EXT {
+    if unsafe fillPromotedProperties(q, type, gpu) {
+    } else if type == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_BUFFER_PROPERTIES_EXT {
       unsafe fillDescriptorBufferProperties(&q.assumingMemoryBound(to: VkPhysicalDeviceDescriptorBufferPropertiesEXT.self).pointee)
-    } else if type == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES {
-      let s = unsafe q.assumingMemoryBound(to: VkPhysicalDeviceSubgroupProperties.self)
-      var size: UInt32 = 0
-      var stages: UInt32 = 0
-      var ops: UInt32 = 0
-      fillSubgroupProperties(&size, &stages, &ops, l)
-      unsafe s.pointee.subgroupSize = size
-      unsafe s.pointee.supportedStages = VkShaderStageFlags(stages)
-      unsafe s.pointee.supportedOperations = VkSubgroupFeatureFlags(ops)
-      unsafe s.pointee.quadOperationsInAllStages = 0
-    } else if type == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTIVIEW_PROPERTIES {
-      let s = unsafe q.assumingMemoryBound(to: VkPhysicalDeviceMultiviewProperties.self)
-      unsafe s.pointee.maxMultiviewViewCount = l.features.multiview ? l.maxMultiviewViews : 0
-      unsafe s.pointee.maxMultiviewInstanceIndex = l.features.multiview ? 0x7FFF_FFFF : 0
-    } else if type == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_PROPERTIES {
-      let s = unsafe q.assumingMemoryBound(to: VkPhysicalDeviceVulkan11Properties.self)
-      var size: UInt32 = 0
-      var stages: UInt32 = 0
-      var ops: UInt32 = 0
-      fillSubgroupProperties(&size, &stages, &ops, l)
-      unsafe s.pointee.subgroupSize = size
-      unsafe s.pointee.subgroupSupportedStages = VkShaderStageFlags(stages)
-      unsafe s.pointee.subgroupSupportedOperations = VkSubgroupFeatureFlags(ops)
-      unsafe s.pointee.maxMultiviewViewCount = l.features.multiview ? l.maxMultiviewViews : 0
-      unsafe s.pointee.maxMultiviewInstanceIndex = l.features.multiview ? 0x7FFF_FFFF : 0
-      unsafe s.pointee.maxMemoryAllocationSize = 1 << 30
     }
     unsafe next = following
   }

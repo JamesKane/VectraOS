@@ -142,6 +142,9 @@ struct InFlight {
     storageTexelSlots = [Bool](repeating: false, count: Int(l.heapStorageTexelBuffers))
   }
 
+  /// The extensions the device was made with: the commands of the others are not given out by vkGetDeviceProcAddr.
+  var enabledExtensions: [String] = []
+
   var features: DeviceFeatures { gpu.limits.features }
 
   /// The next value this device's timeline can be signalled to.

@@ -89,6 +89,8 @@ func core_vkCreateInstance(_ pCreateInfo: UnsafePointer<VkInstanceCreateInfo>?, 
                            _ pInstance: UnsafeMutablePointer<VkInstance?>?) -> VkResult
 {
   guard let pInstance = unsafe pInstance, let info = unsafe pCreateInfo else { return VK_ERROR_INITIALIZATION_FAILED }
+  // The layer has no layers: a name is one it can't find.
+  if unsafe info.pointee.enabledLayerCount > 0 { return VK_ERROR_LAYER_NOT_PRESENT }
   // The instance extensions it has: the surfaces.
   let instanceExtensionsHave = instanceExtensions()
   for i in 0..<Int(unsafe info.pointee.enabledExtensionCount) {
@@ -213,7 +215,7 @@ func fillProperties(_ gpu: any GPUDevice, _ p: inout VkPhysicalDeviceProperties)
   m.maxSampleMaskWords = 1
   m.timestampComputeAndGraphics = l.features.timestampQueries ? 1 : 0
   m.timestampPeriod = Float(l.timestampPeriodPicoseconds) / 1000
-  m.discreteQueuePriorities = 1
+  m.discreteQueuePriorities = 2
   m.pointSizeRange = (1, 1)
   m.lineWidthRange = (1, 1)
   m.optimalBufferCopyOffsetAlignment = 4
@@ -251,7 +253,7 @@ func core_vkGetPhysicalDeviceProperties2(_ physicalDevice: VkPhysicalDevice?,
 {
   guard let d = unsafe Handle.get(physicalDevice, PhysicalDeviceObject.self), let p = unsafe pProperties else { return }
   unsafe fillProperties(d.gpu, &p.pointee.properties)
-  unsafe fillPropertyStructures(UnsafeMutableRawPointer(p.pointee.pNext), d.gpu.limits)
+  unsafe fillPropertyStructures(UnsafeMutableRawPointer(p.pointee.pNext), d.gpu)
 }
 
 /// VK_EXT_descriptor_buffer's properties: every descriptor is 16 bytes (DescriptorKind), a set record is its descriptor
@@ -341,6 +343,9 @@ func core_vkGetPhysicalDeviceQueueFamilyProperties2(_ physicalDevice: VkPhysical
   unsafe pCount.pointee = min(unsafe pCount.pointee, 1)
 }
 
+/// The memory heap's size (nominal) and the largest buffer: the heap.
+let maxBufferSize: UInt64 = 1 << 32
+
 /// The three memory types, one per intent (D174 step 5): 0 device-local, 1 host-visible and coherent, 2 also cached.
 enum MemoryTypes {
   static let device: UInt32 = 0
@@ -365,7 +370,7 @@ func fillMemoryProperties(_ m: inout VkPhysicalDeviceMemoryProperties) {
   let visible = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT.rawValue | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT.rawValue
   unsafe withUnsafeMutableBytes(of: &m.memoryHeaps) { raw in
     let heaps = unsafe raw.baseAddress!.assumingMemoryBound(to: VkMemoryHeap.self)
-    unsafe heaps[0] = VkMemoryHeap(size: 1 << 32, flags: VkMemoryHeapFlags(VK_MEMORY_HEAP_DEVICE_LOCAL_BIT.rawValue))
+    unsafe heaps[0] = VkMemoryHeap(size: VkDeviceSize(maxBufferSize), flags: VkMemoryHeapFlags(VK_MEMORY_HEAP_DEVICE_LOCAL_BIT.rawValue))
   }
   m.memoryTypeCount = 3
   unsafe withUnsafeMutableBytes(of: &m.memoryTypes) { raw in
@@ -535,6 +540,9 @@ func core_vkCreateDevice(_ physicalDevice: VkPhysicalDevice?, _ pCreateInfo: Uns
     unsafe next = unsafe chainNext(q)
   }
   let device = DeviceObject(gpu: phys.gpu)
+  for i in 0..<Int(unsafe info.pointee.enabledExtensionCount) {
+    if let name = unsafe info.pointee.ppEnabledExtensionNames[i] { device.enabledExtensions.append(unsafe String(cString: name)) }
+  }
   unsafe device.queueHandle = unsafe Handle.make(QueueObject(device: device), dispatchable: true)
   unsafe pDevice.pointee = Handle.make(device, dispatchable: true)
   return VK_SUCCESS
