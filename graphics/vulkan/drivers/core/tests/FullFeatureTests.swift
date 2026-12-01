@@ -829,6 +829,10 @@ extension VulkanCoreDriverTests {
     restart.assembly.primitiveRestartEnable = 1
     #expect(buildPipeline(vk, layout, pass, restart).0 == VK_SUCCESS)
     #expect(vk.gpu.graphicsPipelines.last!.primitiveRestart)
+    // Restart of a list (without primitiveTopologyListRestart) is dropped, not refused.
+    restart.assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
+    #expect(buildPipeline(vk, layout, pass, restart).0 == VK_SUCCESS)
+    #expect(!vk.gpu.graphicsPipelines.last!.primitiveRestart)
     // Adjacency has no core word.
     var adjacency = Pieces()
     adjacency.blendAttachments = [blendAttachment()]

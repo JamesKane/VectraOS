@@ -366,7 +366,10 @@ func makeGraphicsPipeline(_ d: DeviceObject, _ pInfo: UnsafePointer<VkGraphicsPi
       return VK_ERROR_FEATURE_NOT_PRESENT
     }
     topology = t
-    restart = unsafe ia.pointee.primitiveRestartEnable != 0
+    // Restart of a list is valid only with primitiveTopologyListRestart, which the layer doesn't report: the core refuses
+    // it, so it is dropped (a list draws as though restart were off) rather than refusing a pipeline Vulkan leaves undefined.
+    let list = t == .triangleList || t == .lineList || t == .pointList || t == .patchList
+    restart = unsafe ia.pointee.primitiveRestartEnable != 0 && !list
   }
   var patchPoints: UInt32 = 0
   if topology == .patchList, let ts = unsafe c.pTessellationState { patchPoints = unsafe ts.pointee.patchControlPoints }
