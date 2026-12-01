@@ -130,8 +130,8 @@ lists with the programs of those cases made by vk-build-programs), evenly spaced
 | shard | cases | before: pass / fail / not supported | after: pass / fail / not supported |
 |---|---:|---|---|
 | A: `api.info.format_properties` and `api.format_feature_flags2` of the ten formats, 50 of `api.copy_and_blit` and 50 of `api.image_clearing` | 114 | 11 / 3 / 100 | 62 / 1 / 51 |
-| B: `pipeline.monolithic` `blend` 30, `sampler` 30, `image` 25, `image_view` 15, `render_to_image` 20 | 120 | 0 / 8 / 112 | not measured |
-| C: `api.copy_and_blit` of R16G16B16A16 SNORM, USCALED and SSCALED (and the scaled formats of other widths) | 120 | 1 / 0 / 119 | not measured |
+| B: `pipeline.monolithic` `blend` 30, `sampler` 30, `image` 25, `image_view` 15, `render_to_image` 20 | 120 | 0 / 8 / 112 | 45 / 19 / 56 |
+| C: `api.copy_and_blit` of R16G16B16A16 SNORM, USCALED and SSCALED (and the scaled formats of other widths) | 120 | 1 / 0 / 119 | 2 / 0 / 118 |
 
 Shard A's three failures before were `format_properties` of R5G6B5, A1R5G5B5 and B4G4R4A4; after, all seven
 `format_properties` cases pass (R5G5B5A1 and B5G5R5A1 among them, with the transfer features alone), the seven
@@ -141,8 +141,18 @@ one-bit alpha the blit kernel rounds. The 51 not supported are what the device o
 core doesn't name (R8G8B8, R16 and RG16 UNORM and SNORM, the scaled formats of 8 and 16 bits and of the packed 32-bit
 forms, 10-bit and 64-bit channels), `VK_KHR_maintenance5` (A1B5G5R5, and the 1D and 3D copies), `VK_EXT_filter_cubic`,
 multisampled packed targets (the resolve by the copy kernel is of bytes, not fields), and the two formats that are
-transfers only. Shards B and C were not run after the change: the board did not come back from the reboot into the
-image after shard A (nothing on the console, no answer to a ping), and its owner power-cycles it.
+transfers only. Shard C's 118 not supported are the formats the core doesn't name (R16 and RG16, the scaled formats of the other widths and
+the 32-bit packed ones), `VK_KHR_maintenance5` and `VK_EXT_filter_cubic`.
+
+Shard B's 19 failures are none of them the packed formats' own: the same cases with R8G8B8A8 UNORM, run on the board
+in the same image (the code R8G8B8A8 takes is unchanged), fail the same way. Thirteen are `VK_ERROR_FEATURE_NOT_PRESENT`
+from the pipeline's construction (`vkPipelineConstructionUtil.cpp:176`) of the 2D array, 3D, cube and cube array views,
+a refusal of the shader compiler or the layer's pipelines that the 8-bit case has too. Four are `Image mismatch` of 1D
+array views (`sampler.view_type.1d_array`, `image.suballocation` separate `1d_array`, `image_view` `1d_array`), which
+R8G8B8A8 UNORM gets wrong as well: 1D array images are wrong whatever the format, so not this change's. Two are
+`border_swizzle`: their `createImage` fails with `VK_ERROR_FEATURE_NOT_PRESENT` for the case's own render target of
+R32G32B32A32 SFLOAT (the layer logs `a render target of rgba32float`), which no format of the sampled image changes; the
+backend draws only into the 8-bit RGBA formats and the integers.
 
 ### Extended dynamic state
 
