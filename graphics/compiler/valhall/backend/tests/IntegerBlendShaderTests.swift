@@ -174,6 +174,18 @@ private func check(_ f: IntegerColour, mask: UInt32, logic: LogicOperation?, see
     #expect(signed.listing.contains("LD_TILE.s32.v4"), "\(signed.listing)")
   }
 
+  @Test func aTargetThatIsWrittenNothingStoresTheDestinationAsItWas() throws {
+    for f in formats {
+      try check(f, mask: 0, logic: nil, seed: 21, "\(f) no channel")
+      try check(f, mask: 0xF, logic: .noop, seed: 22, "\(f) no-op")
+    }
+    let f = IntegerColour(components: 1, bits: 32, isSigned: false)
+    for spec in [BlendShaderSpec(writeMask: 0, integer: f), BlendShaderSpec(logic: .noop, integer: f)] {
+      let blend = try ValhallBackend.compileBlendShader(spec)
+      #expect(blend.loadsDestination && spec.readsDestination, "\(blend.listing)")
+    }
+  }
+
   @Test func theShaderEndsWithTheBlendOfTheFormatsOwnOperand() throws {
     let f = IntegerColour(components: 3, bits: 8, isSigned: false)
     let spec = BlendShaderSpec(renderTarget: 1, writeMask: 5, integer: f)

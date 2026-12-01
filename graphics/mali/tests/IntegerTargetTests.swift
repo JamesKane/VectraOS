@@ -82,22 +82,23 @@ private let r32ui = IntegerColour(components: 1, bits: 32, isSigned: false)
   #expect(BlendDescriptor(renderTarget: 0).words[3] == 237 << 12 && BlendDescriptor(renderTarget: 0).words[2] == 1 | 3 << 3)
 }
 
-@Test func anIntegerTargetIsOpaqueOrOffWhenNothingKeepsTheDestination() {
+@Test func anIntegerTargetIsOpaqueOrAnEmptyShaderWhenNothingKeepsTheDestination() {
   let full = BlendState(enabled: false, writeMask: 0xF)
   let p = BlendDescriptor.integerPlanned(full, renderTarget: 1, format: r8ui)
   #expect(p.descriptor.mode == .opaque && p.shader == nil)
   let none = BlendState(enabled: false, writeMask: 0)
   let off = BlendDescriptor.integerPlanned(none, renderTarget: 1, format: r8ui)
-  #expect(off.descriptor.mode == .off && off.shader == nil && off.descriptor.words == [0, 0, 3, 0])
+  // Nothing written is a blend shader (its shader stores the destination again: a draw that stored nothing zeroed its pixels on the board).
+  #expect(off.descriptor.mode == .shader && off.shader?.readsDestination == true && off.descriptor.blend.loadDestination)
   #expect(BlendDescriptor.integerTarget(none, renderTarget: 1, format: r8ui).mode == .off)
   // An equation is ignored: an integer attachment is never blended (alpha blending is no blend shader either).
   #expect(BlendDescriptor.integerPlanned(BlendState(enabled: true, equation: .alpha), renderTarget: 0, format: rgba8ui).shader == nil)
   // The channels the format lacks don't count: a red write of a one-channel format is the whole write, and green alone is none.
   #expect(BlendDescriptor.integerPlanned(BlendState(enabled: false, writeMask: 0x1), renderTarget: 0, format: r8ui).descriptor.mode == .opaque)
-  #expect(BlendDescriptor.integerPlanned(BlendState(enabled: false, writeMask: 0x2), renderTarget: 0, format: r8ui).descriptor.mode == .off)
+  #expect(BlendDescriptor.integerPlanned(BlendState(enabled: false, writeMask: 0x2), renderTarget: 0, format: r8ui).descriptor.mode == .shader)
   // Copy replaces, and a no-op operation writes nothing (09 section 9.7.1 row 1).
   #expect(BlendDescriptor.integerPlanned(BlendState(enabled: false, logicOp: .copy), renderTarget: 0, format: r8ui).shader == nil)
-  #expect(BlendDescriptor.integerPlanned(BlendState(enabled: false, logicOp: .noop), renderTarget: 0, format: r8ui).descriptor.mode == .off)
+  #expect(BlendDescriptor.integerPlanned(BlendState(enabled: false, logicOp: .noop), renderTarget: 0, format: r8ui).descriptor.mode == .shader)
 }
 
 @Test func aPartialMaskOrALogicOperationOnAnIntegerTargetIsABlendShader() throws {

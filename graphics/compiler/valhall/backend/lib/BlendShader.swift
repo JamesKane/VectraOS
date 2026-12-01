@@ -226,10 +226,13 @@ extension ValhallBackend {
     -> BlendShader
   {
     var c = BlendCode(arch: options.arch)
-    let mask = spec.writeMask & spec.fullMask
-    let logic = spec.logic
+    // A target that is written nothing (no channel, or a no-op operation) still stores: the destination, as it was. A draw that
+    // stored nothing left zeros in the pixels it covered on the board (a descriptor in mode Off did the same).
+    let noop = spec.logic == .noop
+    let mask = noop ? 0 : spec.writeMask & spec.fullMask
+    let logic = noop ? nil : spec.logic
     let reads = spec.readsDestination
-    let writes = mask != 0 && logic != .noop
+    let writes = true
     if writes {
       if reads {
         c.move(14, immediate: spec.pixelIndexWord)

@@ -152,7 +152,10 @@ extension CoreCases {
               let got = integerComponent(px, (y * w + x) * bpp + k * bits / 8, bits: bits, signed: signed)
               judged += 1
               if got != want {
-                fail("integer writes \(name(format)) mask \(draw.mask) \(draw.op.map { "\($0)" } ?? "none"): (\(x), \(y)) component \(k) reads \(got), expected \(want)")
+                // The whole texel, so a failure says what each component read (the console drops lines).
+                var line = "integer writes \(name(format)) \(bits)-bit x\(comps) mask \(draw.mask) \(draw.op.map { "\($0)" } ?? "none"): (\(x), \(y)) component \(k) reads \(got), expected \(want); texel"
+                for c in 0..<comps { line += " \(integerComponent(px, (y * w + x) * bpp + c * bits / 8, bits: bits, signed: signed))" }
+                fail(line)
               }
             }
           }

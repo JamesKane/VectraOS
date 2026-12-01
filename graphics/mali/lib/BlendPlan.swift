@@ -14,10 +14,12 @@ extension BlendDescriptor {
   {
     let full: UInt32 = (1 << UInt32(format.components)) - 1
     let mask = state.writeMask & full
-    var d = BlendDescriptor(renderTarget: renderTarget, isSRGB: false, integer: format)
+    let d = BlendDescriptor(renderTarget: renderTarget, isSRGB: false, integer: format)
+    // Nothing written: a blend shader that stores the destination as it was (a draw that stored nothing, or a descriptor in mode Off,
+    // left zeros in the pixels it covered on the board).
     if mask == 0 || state.logicOp == .noop {
-      d.mode = .off
-      return (d, nil)
+      let spec = BlendShaderSpec(renderTarget: renderTarget, writeMask: 0, logic: state.logicOp, integer: format)
+      return (BlendDescriptor(shader: spec), spec)
     }
     if mask == full && (state.logicOp == nil || state.logicOp == .copy) { return (d, nil) }
     let spec = BlendShaderSpec(renderTarget: renderTarget, writeMask: mask, logic: state.logicOp, integer: format)

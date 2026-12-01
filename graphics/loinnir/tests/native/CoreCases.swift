@@ -39,7 +39,12 @@ final class CoreCases {
   // MARK: Reporting
 
   func fail(_ what: String) -> Never {
-    print("loinnir-test: FAILED: core: \(what)")
+    // (Printed again: the board's serial console drops lines, and the run ends here.)
+    for _ in 0..<3 {
+      print("loinnir-test: FAILED: core: \(what)")
+      let until = Clock.monotonic() + 700_000_000
+      while Clock.monotonic() < until {}
+    }
     Process.exit(code: 1)
   }
 
