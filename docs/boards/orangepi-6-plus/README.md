@@ -284,6 +284,20 @@ documentation only (provenance.md).
     eight targets of which five are not written (their descriptors are
     off): every target exact. The tile plan gives each target 4 bytes a
     pixel; the blend descriptors' constant is the first one used, in all.
+  - **Dynamic state past the first seven** (`extendedDynamicState`):
+    every state a draw's own descriptors hold is the pass's to set, laid
+    over the pipeline's when the draw is made (`GraphicsState.applying`):
+    cull mode, front face, topology (within the pipeline's class), depth
+    test, write and compare, stencil test and operations, rasterizer
+    discard, depth bias enable, depth clamp, primitive restart, logic
+    operation and its enable, sample mask, alpha to coverage, and each
+    colour target's blend enable, equation and write mask (a pipeline that
+    leaves a blend to commands is compiled to call blend shaders, since
+    any draw may need one). Polygon mode, alpha to one, the sample count
+    the pass has, patch control points and the other states of the third
+    extension change a shader or have no hardware path, and are refused.
+    loinnir-test's eleven-tile pass judges the colour, depth, discard and
+    cull ones by pixels.
   - **Not done:** polygon modes line and point (the hardware has no path:
     06.4.6 says a compute pass would rewrite the indices), MSAA and
     resolve, alpha to coverage and to one, sample shading, layers and

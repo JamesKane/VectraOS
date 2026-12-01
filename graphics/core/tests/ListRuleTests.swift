@@ -665,6 +665,70 @@ private func list(_ body: (inout GPUCommandList) -> Void) -> GPUCommandList {
     #expect(inPass({ $0.setLineWidth(2) }, narrow) == "unsupported")
   }
 
+  @Test func theExtendedStatesNeedTheirFeatureAndTheDeviceForThem() throws {
+    let gpu = fullDevice()
+    let c = try image(gpu, usage: .renderTarget)
+    func inPass(_ body: @escaping (inout GPUCommandList) -> Void) -> GPUCommandList { list { $0.render(colorPass(c), body) } }
+    let equation = ColorBlendEquation(srcColor: .src1Color)
+    // Each change, and what the device must lack for it to be refused (a state that is switched off asks for nothing).
+    let all: [(String, DynamicChange, ((inout DeviceFeatures) -> Void)?)] = [
+      ("cull mode", .cullMode(.back), { $0.cullModes = false }),
+      ("front face", .frontFace(.clockwise), nil),
+      ("topology", .primitiveTopology(.lineStrip), { $0.extendedTopologies = false }),
+      ("depth test", .depthTest(true), { $0.depth = false }),
+      ("depth write", .depthWrite(true), { $0.depth = false }),
+      ("depth compare", .depthCompare(.greater), nil),
+      ("depth bounds test", .depthBoundsTest(true), { $0.depthBounds = false }),
+      ("stencil test", .stencilTest(true), { $0.stencil = false }),
+      ("stencil op", .stencilOp(.both, fail: .keep, pass: .replace, depthFail: .zero, compare: .equal), { $0.stencil = false }),
+      ("rasterizer discard", .rasterizerDiscard(true), { $0.rasterizerDiscard = false }),
+      ("depth bias enable", .depthBiasEnable(true), { $0.depthBias = false }),
+      ("primitive restart", .primitiveRestart(true), { $0.primitiveRestart = false }),
+      ("logic op", .logicOp(.xor), nil),
+      ("logic op enable", .logicOpEnable(true), { $0.logicOps = false }),
+      ("polygon mode", .polygonMode(.line), { $0.fillModeNonSolid = false }),
+      ("depth clamp", .depthClamp(true), { $0.depthClamp = false }),
+      ("sample mask", .sampleMask(5), nil),
+      ("alpha to coverage", .alphaToCoverage(true), { $0.alphaToCoverage = false }),
+      ("blend enable", .blendEnable(first: 0, [true]), { $0.generalBlend = false }),
+      ("blend equation", .blendEquation(first: 0, [ColorBlendEquation()]), { $0.generalBlend = false }),
+      ("write mask", .writeMask(first: 0, [.red]), { $0.generalBlend = false }),
+    ]
+    for (name, change, off) in all {
+      #expect(verdict(inPass { $0.setState(change) }) == "ok", "\(name) in a pass")
+      #expect(verdict(list { $0.setState(change) }) == "invalid", "\(name) outside a pass")
+      #expect(verdict(inPass { $0.setState(change) }, without { $0.extendedDynamicState = false }) == "unsupported", "\(name) without the feature")
+      #expect(verdict(inPass { $0.setState(change) }, without { $0.dynamicState = false }) == "unsupported", "\(name) without dynamic state")
+      if let off { #expect(verdict(inPass { $0.setState(change) }, without(off)) == "unsupported", "\(name) without what it needs") }
+    }
+    // A state that switches nothing on is taken whatever the device lacks.
+    var bare = fullLimits
+    bare.features.cullModes = false
+    bare.features.depthClamp = false
+    bare.features.logicOps = false
+    bare.features.alphaToCoverage = false
+    #expect(verdict(inPass { $0.setState(.cullMode(.none)); $0.setState(.depthClamp(false)); $0.setState(.logicOpEnable(false)) }, bare) == "ok")
+    // The values: attachments past the eighth, none at all, a patch list as a dynamic topology, dual-source without the device's.
+    #expect(verdict(inPass { $0.setState(.blendEnable(first: 7, [true, true])) }) == "invalid")
+    #expect(verdict(inPass { $0.setState(.writeMask(first: 0, [])) }) == "invalid")
+    #expect(verdict(inPass { $0.setState(.primitiveTopology(.patchList)) }) == "unsupported")
+    #expect(verdict(inPass { $0.setState(.blendEquation(first: 0, [equation])) }) == "ok")
+    #expect(verdict(inPass { $0.setState(.blendEquation(first: 0, [equation])) }, without { $0.dualSourceBlend = false }) == "unsupported")
+  }
+
+  @Test func aPipelineThatLeavesTheExtendedStatesToCommandsNeedsTheFeature() throws {
+    let gpu = fullDevice()
+    var d = GraphicsPipelineDescriptor(vertex: module, fragment: module, colorFormats: [.rgba8], dynamic: .cullMode | .writeMask)
+    #expect(d.check(limits: fullLimits) == nil)
+    var lacking = fullLimits
+    lacking.features.extendedDynamicState = false
+    #expect(d.check(limits: lacking) != nil)
+    // The first seven are as they were.
+    d.dynamic = .blendConstants | .lineWidth
+    #expect(d.check(limits: lacking) == nil)
+    _ = gpu
+  }
+
   @Test func countedIndirectDrawsCheckTheirArgumentsAndCounts() throws {
     let gpu = fullDevice()
     let c = try image(gpu, usage: .renderTarget)

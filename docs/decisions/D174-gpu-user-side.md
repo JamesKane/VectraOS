@@ -830,3 +830,31 @@ Open, in order:
   sparse resources done; more than one viewport off, the scissor array having faulted on the board in every form tried (a
   question back to the dirty room).
 - **Step 7:** the CTS as a report. And the vkmark port, which now has a surface to present to.
+
+## Extended dynamic state, as built (2026-12-02)
+
+The core's `DynamicStates` grew from seven bits to twenty-eight, and `Command.setState(DynamicChange)` sets the new ones in a pass: cull
+mode, front face, topology (of the pipeline's class), depth test, write and compare, depth bounds test, stencil test and
+operations, rasterizer discard, depth bias enable, primitive restart, the logic operation and its enable, polygon mode, depth
+clamp, sample mask, alpha to coverage, and each colour target's blend enable, equation and write mask. `DeviceFeatures.
+extendedDynamicState` says a device takes them; each value is judged by the feature the same value needs in a pipeline (a cull mode,
+depth bias, depth clamp, logic operations, a general blend, alpha to coverage).
+
+- **On Mali, per draw.** Every one of these is a field of a draw's own descriptors (its flags, the depth and stencil descriptor,
+  the blend descriptors and their blend shaders), so the backend lays the pass's values over the pipeline's state when the draw is
+  planned (`GraphicsState.applying`) and makes the draw from that; the plan's cache is keyed by the version of the pass's dynamic
+  values, as it was. A pipeline that leaves a blend, an equation, a write mask or the logic operation to commands is compiled to call
+  blend shaders, since any draw may need one.
+- **Not taken, and why.** Polygon mode (the hardware has no line or point path; `fillModeNonSolid` is off, so the feature reports
+  absent), alpha to one (a blend shader's, compiled in), the rasterization sample count (the pass's), patch control points and the
+  tessellation domain origin (tessellation is the shaders'), and the remaining states of the third extension (conservative
+  rasterization, depth clip, line rasterization, provoking vertex, sample locations, advanced blend, the NV states): each changes a
+  shader or has no word in the core. A pipeline that names one is refused with `VK_ERROR_FEATURE_NOT_PRESENT`, its feature is false,
+  and `dynamicPrimitiveTopologyUnrestricted` is false.
+- **The layer.** Vulkan 1.3's commands (they were given out and failed the command buffer) and `VK_EXT_extended_dynamic_state`, `_2`
+  and `_3` are the layer's where the device has the feature; the viewports and scissors "with count" draw with as many as were set;
+  the core has one logic operation where Vulkan has two states, so a pipeline that leaves only the enable to commands has its own
+  operation sent as a command beside it; a pipeline that leaves only a blend's enable keeps its equation.
+- **Vertex strides.** A binding whose stride is `VK_DYNAMIC_STATE_VERTEX_INPUT_BINDING_STRIDE`'s is read from the root block: sixteen
+  4-byte strides at offset 488, a root block of 552 bytes for such a pipeline, the vertex fetch multiplying by it and reading a byte
+  at a time (the stride may be any). The other offsets are as they were.

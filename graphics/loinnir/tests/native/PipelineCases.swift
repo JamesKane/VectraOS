@@ -375,6 +375,7 @@ extension CoreCases {
     do throws(GPUError) { failed += try targetCases() } catch { caughtCase("targets", error); failed += 1 }
     do throws(GPUError) { failed += try stencilFaceCases() } catch { caughtCase("stencil faces", error); failed += 1 }
     do throws(GPUError) { failed += try lateDepthCases() } catch { caughtCase("late depth", error); failed += 1 }
+    do throws(GPUError) { failed += try extendedStateCases() } catch { caughtCase("extended state", error); failed += 1 }
     print("loinnir-test: pipeline cases: \(failed) failed, \((Clock.monotonic() - start) / 1_000_000) ms")
     if failed > 0 { fail("pipeline cases: \(failed) of them failed (MISMATCH lines above)") }
   }

@@ -304,6 +304,9 @@ extension VulkanDevice: GPUQueue {
         unsafe c.vkCmdSetDepthBounds!(cb, lo, hi)
       case .setLineWidth(let w):
         unsafe c.vkCmdSetLineWidth!(cb, w)
+      case .setState:
+        // This device doesn't report `extendedDynamicState`, so the list's rules refuse these before a replay.
+        throw .unsupported("extended dynamic state")
       case .barrier(let from, let to), .imageBarrier(let from, let to, _, _):
         var memory = unsafe VkMemoryBarrier()
         unsafe memory.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER

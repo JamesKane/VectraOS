@@ -53,6 +53,8 @@ final class CommandPoolObject: CoreObject {
   var vertexBuffers = [UInt64](repeating: 0, count: RootBlock.maxVertexInputBindings)
   /// The bytes each bound vertex buffer has from its address (a robust device's shaders are bounded by them).
   var vertexRanges = [UInt64](repeating: 0, count: RootBlock.maxVertexInputBindings)
+  /// The strides vkCmdBindVertexBuffers2 gave, for a pipeline that leaves them to commands.
+  var vertexStrides = [UInt32](repeating: 0, count: RootBlock.maxVertexInputBindings)
   var index: (memory: GPUMemory, offset: Int, type: IndexType)?
   /// The state the commands set, and what the core has been told in this pass.
   var state = DynamicValues()
@@ -101,6 +103,7 @@ final class CommandPoolObject: CoreObject {
     push = [UInt8](repeating: 0, count: RootBlock.maxPushConstantBytes)
     vertexBuffers = [UInt64](repeating: 0, count: RootBlock.maxVertexInputBindings)
     vertexRanges = [UInt64](repeating: 0, count: RootBlock.maxVertexInputBindings)
+    vertexStrides = [UInt32](repeating: 0, count: RootBlock.maxVertexInputBindings)
     index = nil
     state = DynamicValues()
     sent = DynamicValues()
@@ -134,9 +137,9 @@ final class CommandPoolObject: CoreObject {
   }
 
   /// A root block for the next draw or dispatch, written from what is bound: its GPU address.
-  func rootBlock(_ bound: [UInt64], dynamic: [[UInt32]], layout: PipelineLayoutObject?) -> UInt64? {
+  func rootBlock(_ bound: [UInt64], dynamic: [[UInt32]], layout: PipelineLayoutObject?, strides: Bool = false) -> UInt64? {
     let robust = device.robustBufferAccess
-    let bytes = robust ? RootBlock.robustSize : RootBlock.size
+    let bytes = strides ? RootBlock.strideSize : robust ? RootBlock.robustSize : RootBlock.size
     guard let a = arena(bytes), let p = unsafe a.memory.pointer else { return nil }
     let at = unsafe p + a.offset
     unsafe at.initializeMemory(as: UInt8.self, repeating: 0, count: bytes)
@@ -148,6 +151,11 @@ final class CommandPoolObject: CoreObject {
       unsafe at.storeBytes(of: scratch, toByteOffset: RootBlock.scratchOffset, as: UInt64.self)
       for i in 0..<RootBlock.maxVertexInputBindings {
         unsafe at.storeBytes(of: vertexRanges[i], toByteOffset: RootBlock.vertexBufferRangesOffset + 8 * i, as: UInt64.self)
+      }
+    }
+    if strides {
+      for i in 0..<RootBlock.maxVertexInputBindings {
+        unsafe at.storeBytes(of: vertexStrides[i], toByteOffset: RootBlock.vertexStridesOffset + 4 * i, as: UInt32.self)
       }
     }
     for i in 0..<RootBlock.maxSets { unsafe at.storeBytes(of: bound[i], toByteOffset: RootBlock.setsOffset + 8 * i, as: UInt64.self) }
@@ -202,19 +210,22 @@ final class CommandPoolObject: CoreObject {
     if d.contains(.stencilWriteMask) {
       sendStencil(state.stencilWriteMask, &sent.stencilWriteMask) { list.setStencilWriteMask($0, $1) }
     }
+    if d.intersects(.extended) { sendExtendedState(p) }
   }
 
   /// The pipeline's viewports and scissors (its own, or the buffer's where they are dynamic), each sent where it differs from
   /// what the core has. A pipeline of one viewport whose depths are 0 to 1 sends the single viewport and scissor commands, so a
   /// device sees what it always has; otherwise runs of `setViewports` and `setScissors` from the first that changed.
   func sendViewports(_ p: PipelineObject) {
-    let count = Int(max(p.viewportCount, 1))
+    // A pipeline whose counts are the commands' draws with as many as were set.
+    let count = p.viewportsWithCount ? max(state.viewportCount ?? 1, 1) : Int(max(p.viewportCount, 1))
+    let scissorCount = p.scissorsWithCount ? max(state.scissorCount ?? 1, 1) : Int(max(p.viewportCount, 1))
     func want<T>(_ fixed: [T]?, _ dynamic: [T?], _ i: Int) -> T? {
       if let fixed { return i < fixed.count ? fixed[i] : nil }
       return i < dynamic.count ? dynamic[i] : nil
     }
     while sent.viewports.count < count { sent.viewports.append(nil) }
-    while sent.scissors.count < count { sent.scissors.append(nil) }
+    while sent.scissors.count < scissorCount { sent.scissors.append(nil) }
     var run: [Viewport] = []
     var runStart = 0
     func flushViewports() {
@@ -241,7 +252,7 @@ final class CommandPoolObject: CoreObject {
     var rectStart = 0
     func flushScissors() {
       guard !rects.isEmpty else { return }
-      if count == 1 && rectStart == 0 && rects.count == 1 {
+      if scissorCount == 1 && rectStart == 0 && rects.count == 1 {
         let r = rects[0]
         list.setScissor(x: r.x, y: r.y, width: r.width, height: r.height)
       } else {
@@ -249,7 +260,7 @@ final class CommandPoolObject: CoreObject {
       }
       rects = []
     }
-    for i in 0..<count {
+    for i in 0..<scissorCount {
       if let r = want(p.scissors, state.scissors, i), sent.scissors[i] != r {
         if rects.isEmpty { rectStart = i }
         rects.append(r)
@@ -280,7 +291,7 @@ final class CommandPoolObject: CoreObject {
       return nil
     }
     sendState(p)
-    guard let root = rootBlock(sets, dynamic: dynamicOffsets, layout: p.layout) else { return nil }
+    guard let root = rootBlock(sets, dynamic: dynamicOffsets, layout: p.layout, strides: p.dynamicStride) else { return nil }
     return (p.gpu, root)
   }
 
@@ -337,6 +348,40 @@ struct DynamicValues {
   var stencilReference = StencilValues()
   var stencilCompareMask = StencilValues()
   var stencilWriteMask = StencilValues()
+  // The states a pipeline may leave to commands past those (vkCmdSetCullMode and the rest), nil until one was set.
+  var cullMode: CullMode?
+  var frontFace: FrontFace?
+  var topology: PrimitiveTopology?
+  var depthTest: Bool?
+  var depthWrite: Bool?
+  var depthCompare: CompareOp?
+  var depthBoundsTest: Bool?
+  var stencilTest: Bool?
+  var stencilOpFront: StencilOpValues?
+  var stencilOpBack: StencilOpValues?
+  var rasterizerDiscard: Bool?
+  var depthBiasEnable: Bool?
+  var primitiveRestart: Bool?
+  var logicOp: LogicOp?
+  var logicOpEnable: Bool?
+  var polygonMode: PolygonMode?
+  var depthClamp: Bool?
+  var sampleMask: UInt64?
+  var alphaToCoverage: Bool?
+  var blendEnable: [Bool?] = []
+  var blendEquation: [ColorBlendEquation?] = []
+  var writeMask: [ColorMask?] = []
+  /// How many viewports and scissors the last "with count" command set.
+  var viewportCount: Int?
+  var scissorCount: Int?
+}
+
+/// What the stencil test does for one face (vkCmdSetStencilOp).
+struct StencilOpValues: Equatable {
+  var fail: StencilOp
+  var pass: StencilOp
+  var depthFail: StencilOp
+  var compare: CompareOp
 }
 
 // MARK: Pools

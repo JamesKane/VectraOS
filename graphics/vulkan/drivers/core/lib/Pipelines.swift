@@ -76,6 +76,15 @@ final class PipelineObject: CoreObject {
   /// The state a pass's commands set in place of the pipeline's.
   var dynamic = DynamicStates()
   var depthStencil = DepthStencilState()
+  /// The viewports or scissors are set with a count (vkCmdSetViewportWithCount), so the pipeline draws with as many as were set.
+  var viewportsWithCount = false
+  var scissorsWithCount = false
+  /// The pipeline's own logic operation, which the core is given again as a command where only the enable is dynamic.
+  var logicOp: LogicOp = .copy
+  /// The operation is dynamic too (vkCmdSetLogicOpEXT), so it is the command buffer's.
+  var logicOpFromCommand = false
+  /// The vertex bindings' strides are the command buffer's (vkCmdBindVertexBuffers2).
+  var dynamicStride = false
   init(gpu: GPUPipeline, layout: PipelineLayoutObject?, device: DeviceObject) {
     self.gpu = gpu
     self.layout = layout
@@ -213,7 +222,7 @@ private let blendOps: [BlendOp] = [.add, .subtract, .reverseSubtract, .min, .max
 private let stencilOps: [StencilOp] = [
   .keep, .zero, .replace, .incrementClamp, .decrementClamp, .invert, .incrementWrap, .decrementWrap,
 ]
-private let logicOps: [LogicOp] = [
+let logicOps: [LogicOp] = [
   .clear, .and, .andReverse, .copy, .andInverted, .noop, .xor, .or, .nor, .equivalent, .invert, .orReverse, .copyInverted, .orInverted,
   .nand, .set,
 ]
@@ -229,13 +238,22 @@ func stencilFace(_ s: VkStencilOpState) -> StencilFaceState {
 
 /// The core's blend of one attachment: the state as stated, or (where the device has no general blend) source alpha over
 /// when only the alpha's source factor is the colour's, which is what a device without general blends has always drawn.
-func colorBlend(_ a: VkPipelineColorBlendAttachmentState, general: Bool) -> ColorBlendAttachment? {
+func colorBlend(_ a: VkPipelineColorBlendAttachmentState, general: Bool, keepEquation: Bool = false) -> ColorBlendAttachment? {
   var mask = ColorMask(rawValue: 0)
   if a.colorWriteMask & VK_COLOR_COMPONENT_R_BIT.rawValue != 0 { mask = mask | .red }
   if a.colorWriteMask & VK_COLOR_COMPONENT_G_BIT.rawValue != 0 { mask = mask | .green }
   if a.colorWriteMask & VK_COLOR_COMPONENT_B_BIT.rawValue != 0 { mask = mask | .blue }
   if a.colorWriteMask & VK_COLOR_COMPONENT_A_BIT.rawValue != 0 { mask = mask | .alpha }
-  if a.blendEnable == 0 { return ColorBlendAttachment(writeMask: mask) }
+  if a.blendEnable == 0 {
+    // A pipeline that leaves only the enable to commands keeps its equation for the draws that switch it on.
+    if keepEquation, let sc = blendFactor(a.srcColorBlendFactor), let dc = blendFactor(a.dstColorBlendFactor),
+      let co = blendOperation(a.colorBlendOp), let sa = blendFactor(a.srcAlphaBlendFactor), let da = blendFactor(a.dstAlphaBlendFactor),
+      let ao = blendOperation(a.alphaBlendOp)
+    {
+      return ColorBlendAttachment(enabled: false, srcColor: sc, dstColor: dc, colorOp: co, srcAlpha: sa, dstAlpha: da, alphaOp: ao, writeMask: mask)
+    }
+    return ColorBlendAttachment(writeMask: mask)
+  }
   guard let sc = blendFactor(a.srcColorBlendFactor), let dc = blendFactor(a.dstColorBlendFactor), let co = blendOperation(a.colorBlendOp),
     let sa = blendFactor(a.srcAlphaBlendFactor), let da = blendFactor(a.dstAlphaBlendFactor), let ao = blendOperation(a.alphaBlendOp)
   else { return nil }
@@ -256,6 +274,40 @@ func primitiveTopology(_ t: VkPrimitiveTopology) -> PrimitiveTopology? {
   if t == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP { return .triangleStrip }
   if t == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN { return .triangleFan }
   if t == VK_PRIMITIVE_TOPOLOGY_PATCH_LIST { return .patchList }
+  return nil
+}
+
+/// The core's state for a Vulkan dynamic state, where it is a bit of `DynamicStates` (the viewport and scissor, their counts and the
+/// vertex strides are the layer's own).
+func coreDynamicState(_ s: VkDynamicState) -> DynamicStates? {
+  if s == VK_DYNAMIC_STATE_LINE_WIDTH { return .lineWidth }
+  if s == VK_DYNAMIC_STATE_DEPTH_BIAS { return .depthBias }
+  if s == VK_DYNAMIC_STATE_BLEND_CONSTANTS { return .blendConstants }
+  if s == VK_DYNAMIC_STATE_DEPTH_BOUNDS { return .depthBounds }
+  if s == VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK { return .stencilCompareMask }
+  if s == VK_DYNAMIC_STATE_STENCIL_WRITE_MASK { return .stencilWriteMask }
+  if s == VK_DYNAMIC_STATE_STENCIL_REFERENCE { return .stencilReference }
+  if s == VK_DYNAMIC_STATE_CULL_MODE { return .cullMode }
+  if s == VK_DYNAMIC_STATE_FRONT_FACE { return .frontFace }
+  if s == VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY { return .primitiveTopology }
+  if s == VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE { return .depthTest }
+  if s == VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE { return .depthWrite }
+  if s == VK_DYNAMIC_STATE_DEPTH_COMPARE_OP { return .depthCompare }
+  if s == VK_DYNAMIC_STATE_DEPTH_BOUNDS_TEST_ENABLE { return .depthBoundsTest }
+  if s == VK_DYNAMIC_STATE_STENCIL_TEST_ENABLE { return .stencilTest }
+  if s == VK_DYNAMIC_STATE_STENCIL_OP { return .stencilOp }
+  if s == VK_DYNAMIC_STATE_RASTERIZER_DISCARD_ENABLE { return .rasterizerDiscard }
+  if s == VK_DYNAMIC_STATE_DEPTH_BIAS_ENABLE { return .depthBiasEnable }
+  if s == VK_DYNAMIC_STATE_PRIMITIVE_RESTART_ENABLE { return .primitiveRestart }
+  if s == VK_DYNAMIC_STATE_LOGIC_OP_EXT { return .logicOp }
+  if s == VK_DYNAMIC_STATE_LOGIC_OP_ENABLE_EXT { return .logicOpEnable }
+  if s == VK_DYNAMIC_STATE_POLYGON_MODE_EXT { return .polygonMode }
+  if s == VK_DYNAMIC_STATE_DEPTH_CLAMP_ENABLE_EXT { return .depthClamp }
+  if s == VK_DYNAMIC_STATE_SAMPLE_MASK_EXT { return .sampleMask }
+  if s == VK_DYNAMIC_STATE_ALPHA_TO_COVERAGE_ENABLE_EXT { return .alphaToCoverage }
+  if s == VK_DYNAMIC_STATE_COLOR_BLEND_ENABLE_EXT { return .blendEnable }
+  if s == VK_DYNAMIC_STATE_COLOR_BLEND_EQUATION_EXT { return .blendEquation }
+  if s == VK_DYNAMIC_STATE_COLOR_WRITE_MASK_EXT { return .writeMask }
   return nil
 }
 
@@ -333,6 +385,18 @@ func makeGraphicsPipeline(_ d: DeviceObject, _ pInfo: UnsafePointer<VkGraphicsPi
   // A pipeline with no fragment stage draws no colour: the core has the stage a pass runs, so it gets one that does nothing.
   let fragmentStage = fragment ?? (module: emptyFragmentModule(), entry: "main", spec: [])
 
+  // Whether the bindings' strides are the commands' (the lowering reads them from the root block).
+  var dynamicStride = false
+  if let dy = unsafe c.pDynamicState {
+    for k in 0..<Int(unsafe dy.pointee.dynamicStateCount) where unsafe dy.pointee.pDynamicStates[k] == VK_DYNAMIC_STATE_VERTEX_INPUT_BINDING_STRIDE {
+      dynamicStride = true
+    }
+  }
+  if dynamicStride && !features.extendedDynamicState {
+    say("unsupported: the dynamic state \(VK_DYNAMIC_STATE_VERTEX_INPUT_BINDING_STRIDE.rawValue)")
+    return VK_ERROR_FEATURE_NOT_PRESENT
+  }
+
   // The vertex input state becomes the lowering's vertex bindings and attributes.
   var lowering = layout.lowering
   lowering.robustBuffers = d.robustBufferAccess
@@ -345,7 +409,8 @@ func makeGraphicsPipeline(_ d: DeviceObject, _ pInfo: UnsafePointer<VkGraphicsPi
         return VK_ERROR_FEATURE_NOT_PRESENT
       }
       lowering.vertexBindings.append(VertexBinding(binding: b.binding, stride: b.stride,
-                                                    perInstance: b.inputRate == VK_VERTEX_INPUT_RATE_INSTANCE))
+                                                    perInstance: b.inputRate == VK_VERTEX_INPUT_RATE_INSTANCE,
+                                                    dynamicStride: dynamicStride))
     }
     for k in 0..<Int(unsafe vi.pointee.vertexAttributeDescriptionCount) {
       let a = unsafe vi.pointee.pVertexAttributeDescriptions[k]
@@ -411,22 +476,28 @@ func makeGraphicsPipeline(_ d: DeviceObject, _ pInfo: UnsafePointer<VkGraphicsPi
   // Dynamic state, and the viewport and scissor a pipeline states.
   var dynamicViewport = false
   var dynamicScissor = false
+  var viewportsWithCount = false
+  var scissorsWithCount = false
   var dynamic = DynamicStates()
   if let dy = unsafe c.pDynamicState {
     for k in 0..<Int(unsafe dy.pointee.dynamicStateCount) {
       let s = unsafe dy.pointee.pDynamicStates[k]
       if s == VK_DYNAMIC_STATE_VIEWPORT { dynamicViewport = true } else if s == VK_DYNAMIC_STATE_SCISSOR { dynamicScissor = true } else if s
-        == VK_DYNAMIC_STATE_LINE_WIDTH
+        == VK_DYNAMIC_STATE_VIEWPORT_WITH_COUNT
       {
-        dynamic = dynamic | .lineWidth
-      } else if s == VK_DYNAMIC_STATE_DEPTH_BIAS { dynamic = dynamic | .depthBias } else if s == VK_DYNAMIC_STATE_BLEND_CONSTANTS {
-        dynamic = dynamic | .blendConstants
-      } else if s == VK_DYNAMIC_STATE_DEPTH_BOUNDS { dynamic = dynamic | .depthBounds } else if s == VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK {
-        dynamic = dynamic | .stencilCompareMask
-      } else if s == VK_DYNAMIC_STATE_STENCIL_WRITE_MASK { dynamic = dynamic | .stencilWriteMask } else if s
-        == VK_DYNAMIC_STATE_STENCIL_REFERENCE
-      {
-        dynamic = dynamic | .stencilReference
+        dynamicViewport = true
+        viewportsWithCount = true
+      } else if s == VK_DYNAMIC_STATE_SCISSOR_WITH_COUNT {
+        dynamicScissor = true
+        scissorsWithCount = true
+      } else if s == VK_DYNAMIC_STATE_VERTEX_INPUT_BINDING_STRIDE {
+        // Found above.
+      } else if let bit = coreDynamicState(s) {
+        if bit.intersects(.extended) && !features.extendedDynamicState {
+          say("unsupported: the dynamic state \(s.rawValue)")
+          return VK_ERROR_FEATURE_NOT_PRESENT
+        }
+        dynamic = dynamic | bit
       } else {
         say("unsupported: the dynamic state \(s.rawValue)")
         return VK_ERROR_FEATURE_NOT_PRESENT
@@ -439,6 +510,10 @@ func makeGraphicsPipeline(_ d: DeviceObject, _ pInfo: UnsafePointer<VkGraphicsPi
   if let vs = unsafe c.pViewportState {
     // The core's device refuses more viewports than it has, at creation.
     viewportCount = unsafe max(vs.pointee.viewportCount, 1)
+    // A count the commands give is up to what the device has.
+    if viewportsWithCount || scissorsWithCount {
+      viewportCount = features.multiViewport ? max(d.gpu.limits.maxViewports, 1) : 1
+    }
     if !dynamicViewport, let v = unsafe vs.pointee.pViewports {
       viewports = unsafe (0..<Int(vs.pointee.viewportCount)).map { unsafe viewport(v[$0]) }
     }
@@ -486,15 +561,28 @@ func makeGraphicsPipeline(_ d: DeviceObject, _ pInfo: UnsafePointer<VkGraphicsPi
       stencilTest: s.stencilTestEnable != 0, front: stencilFace(s.front), back: stencilFace(s.back))
   }
 
+  // What commands set, the pipeline's value doesn't count: a test it states for an attachment the pass lacks is not a contradiction.
+  if dynamic.contains(.depthTest) { depthStencil.depthTest = false }
+  if dynamic.contains(.depthWrite) { depthStencil.depthWrite = false }
+  if dynamic.contains(.depthBoundsTest) { depthStencil.depthBoundsTest = false }
+  if dynamic.contains(.stencilTest) { depthStencil.stencilTest = false }
+  // The core's logic operation is one state; Vulkan's enable and operation are two. A pipeline that leaves only the enable to
+  // commands has its own operation sent as a command (`PipelineObject.logicOp`).
+  let logicOpFromCommand = dynamic.contains(.logicOp)
+  if dynamic.contains(.logicOpEnable) { dynamic = dynamic | .logicOp }
+
   // Blend: each attachment's, the logic op and the constants.
   var blends: [ColorBlendAttachment]?
   var logic: LogicOp?
+  var staticLogicOp = LogicOp.copy
   var constants = BlendConstants()
   if let cb = unsafe c.pColorBlendState {
-    if unsafe cb.pointee.logicOpEnable != 0 { logic = unsafe Int(cb.pointee.logicOp.rawValue) < logicOps.count ? logicOps[Int(cb.pointee.logicOp.rawValue)] : .copy }
+    staticLogicOp = unsafe Int(cb.pointee.logicOp.rawValue) < logicOps.count ? logicOps[Int(cb.pointee.logicOp.rawValue)] : .copy
+    if unsafe cb.pointee.logicOpEnable != 0 { logic = staticLogicOp }
     var list: [ColorBlendAttachment] = []
     for k in 0..<Int(unsafe cb.pointee.attachmentCount) {
-      guard let b = unsafe colorBlend(cb.pointee.pAttachments[k], general: features.generalBlend) else {
+      let keep = dynamic.contains(.blendEnable) && !dynamic.contains(.blendEquation)
+      guard let b = unsafe colorBlend(cb.pointee.pAttachments[k], general: features.generalBlend, keepEquation: keep) else {
         say("unsupported: a blend factor or operation")
         return VK_ERROR_FEATURE_NOT_PRESENT
       }
@@ -532,6 +620,11 @@ func makeGraphicsPipeline(_ d: DeviceObject, _ pInfo: UnsafePointer<VkGraphicsPi
       o.scissors = scissors
       o.viewportCount = viewportCount
       o.dynamic = dynamic
+      o.viewportsWithCount = viewportsWithCount
+      o.scissorsWithCount = scissorsWithCount
+      o.dynamicStride = dynamicStride
+      o.logicOp = staticLogicOp
+      o.logicOpFromCommand = logicOpFromCommand
       o.depthStencil = depthStencil
       unsafe pOut.pointee = Handle.make(o)
     } catch { return vkResult(error) }

@@ -869,9 +869,9 @@ extension VulkanCoreDriverTests {
     let (r, pipeline) = buildPipeline(vk, layout, pass, p)
     #expect(r == VK_SUCCESS)
     #expect(vk.gpu.graphicsPipelines[0].dynamic.rawValue == 127)
-    // A dynamic state the core has no word for (cull mode, as 1.3 has it) refuses the pipeline.
+    // A dynamic state the core has no word for (the pass's sample count) refuses the pipeline.
     var other = p
-    other.dynamic = [VK_DYNAMIC_STATE_CULL_MODE]
+    other.dynamic = [VK_DYNAMIC_STATE_RASTERIZATION_SAMPLES_EXT]
     #expect(buildPipeline(vk, layout, pass, other).0 == VK_ERROR_FEATURE_NOT_PRESENT)
 
     let image = vk.fullImage(VK_IMAGE_TYPE_2D, VK_FORMAT_R8G8B8A8_UNORM, 8, 8, usage: colorUsage).1
@@ -945,6 +945,150 @@ extension VulkanCoreDriverTests {
     // The old device has no dynamic state: such a pipeline is refused and the list would be.
     let old = VK()
     #expect(buildPipeline(old, old.pipelineLayout([]), renderPass(old), p).0 == VK_ERROR_FEATURE_NOT_PRESENT)
+  }
+
+  @Test func extendedDynamicStateIsSentWhereItDiffers() throws {
+    let vk = fullVK()
+    let layout = vk.pipelineLayout([])
+    let (_, pass) = makePass(vk, [vk.attachment(VK_FORMAT_R8G8B8A8_UNORM), vk.attachment(VK_FORMAT_D32_SFLOAT_S8_UINT)], [SubpassSpec(colors: [0], depth: 1)])
+    var p = Pieces()
+    p.blendAttachments = [blendAttachment(false, src: VK_BLEND_FACTOR_SRC_ALPHA, dst: VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA)]
+    p.blend.logicOp = VK_LOGIC_OP_XOR
+    p.dynamic += [
+      VK_DYNAMIC_STATE_CULL_MODE, VK_DYNAMIC_STATE_FRONT_FACE, VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE, VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE,
+      VK_DYNAMIC_STATE_DEPTH_COMPARE_OP, VK_DYNAMIC_STATE_STENCIL_TEST_ENABLE, VK_DYNAMIC_STATE_STENCIL_OP, VK_DYNAMIC_STATE_COLOR_BLEND_ENABLE_EXT,
+      VK_DYNAMIC_STATE_COLOR_WRITE_MASK_EXT, VK_DYNAMIC_STATE_LOGIC_OP_ENABLE_EXT, VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY,
+    ]
+    let (r, pipeline) = buildPipeline(vk, layout, pass, p)
+    #expect(r == VK_SUCCESS)
+    let made = vk.gpu.graphicsPipelines[0]
+    for s in [DynamicStates.cullMode, .frontFace, .depthTest, .depthWrite, .depthCompare, .stencilTest, .stencilOp, .blendEnable, .writeMask,
+              .logicOpEnable, .primitiveTopology] {
+      #expect(made.dynamic.contains(s))
+    }
+    // The core has one logic operation; the pipeline's own goes as a command beside the dynamic enable.
+    #expect(made.dynamic.contains(.logicOp) && !made.dynamic.contains(.blendEquation))
+    // Only the enable is dynamic, so the equation stays the pipeline's for the draws that switch the blend on.
+    #expect(made.attachmentBlends?[0].srcColor == .srcAlpha && made.attachmentBlends?[0].enabled == false)
+
+    let image = vk.fullImage(VK_IMAGE_TYPE_2D, VK_FORMAT_R8G8B8A8_UNORM, 8, 8, usage: colorUsage).1
+    let depth = vk.fullImage(VK_IMAGE_TYPE_2D, VK_FORMAT_D32_SFLOAT_S8_UINT, 8, 8, usage: depthUsage).1
+    let views = [vk.fullView(image, VK_IMAGE_VIEW_TYPE_2D, VK_FORMAT_R8G8B8A8_UNORM).1, vk.fullView(depth, VK_IMAGE_VIEW_TYPE_2D, VK_FORMAT_D32_SFLOAT_S8_UINT, aspect: 6).1]
+    let fb = makeFramebuffer(vk, pass, views, 8, 8)
+    let cb = vk.commandBuffer(vk.commandPool())
+    vk.begin(cb)
+    var viewport = VkViewport(x: 0, y: 0, width: 8, height: 8, minDepth: 0, maxDepth: 1)
+    var scissor = VkRect2D(offset: VkOffset2D(x: 0, y: 0), extent: VkExtent2D(width: 8, height: 8))
+    vk.fn("vkCmdSetViewport", PFN_vkCmdSetViewport.self)(cb, 0, 1, &viewport)
+    vk.fn("vkCmdSetScissor", PFN_vkCmdSetScissor.self)(cb, 0, 1, &scissor)
+    var begin = VkRenderPassBeginInfo()
+    begin.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO
+    begin.renderPass = pass
+    begin.framebuffer = fb
+    begin.renderArea = VkRect2D(offset: VkOffset2D(x: 0, y: 0), extent: VkExtent2D(width: 8, height: 8))
+    var clears = [VkClearValue(), VkClearValue()]
+    clears.withUnsafeBufferPointer { cv in
+      begin.clearValueCount = 2
+      begin.pClearValues = cv.baseAddress
+      vk.fn("vkCmdBeginRenderPass", PFN_vkCmdBeginRenderPass.self)(cb, &begin, VK_SUBPASS_CONTENTS_INLINE)
+    }
+    vk.fn("vkCmdBindPipeline", PFN_vkCmdBindPipeline.self)(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline)
+    vk.fn("vkCmdSetCullMode", PFN_vkCmdSetCullMode.self)(cb, VK_CULL_MODE_BACK_BIT.rawValue)
+    vk.fn("vkCmdSetFrontFace", PFN_vkCmdSetFrontFace.self)(cb, VK_FRONT_FACE_CLOCKWISE)
+    vk.fn("vkCmdSetPrimitiveTopology", PFN_vkCmdSetPrimitiveTopology.self)(cb, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP)
+    vk.fn("vkCmdSetDepthTestEnable", PFN_vkCmdSetDepthTestEnable.self)(cb, 1)
+    vk.fn("vkCmdSetDepthWriteEnable", PFN_vkCmdSetDepthWriteEnable.self)(cb, 1)
+    vk.fn("vkCmdSetDepthCompareOp", PFN_vkCmdSetDepthCompareOp.self)(cb, VK_COMPARE_OP_GREATER)
+    vk.fn("vkCmdSetStencilTestEnable", PFN_vkCmdSetStencilTestEnable.self)(cb, 1)
+    vk.fn("vkCmdSetStencilOp", PFN_vkCmdSetStencilOp.self)(cb, VK_STENCIL_FACE_FRONT_AND_BACK.rawValue, VK_STENCIL_OP_KEEP, VK_STENCIL_OP_REPLACE, VK_STENCIL_OP_ZERO, VK_COMPARE_OP_EQUAL)
+    vk.fn("vkCmdSetLogicOpEnableEXT", PFN_vkCmdSetLogicOpEnableEXT.self)(cb, 0)
+    var enables: [VkBool32] = [1]
+    vk.fn("vkCmdSetColorBlendEnableEXT", PFN_vkCmdSetColorBlendEnableEXT.self)(cb, 0, 1, &enables)
+    var masks: [VkColorComponentFlags] = [VK_COLOR_COMPONENT_R_BIT.rawValue | VK_COLOR_COMPONENT_A_BIT.rawValue]
+    vk.fn("vkCmdSetColorWriteMaskEXT", PFN_vkCmdSetColorWriteMaskEXT.self)(cb, 0, 1, &masks)
+    vk.fn("vkCmdDraw", PFN_vkCmdDraw.self)(cb, 3, 1, 0, 0)
+    // The second draw changes the cull mode and one stencil face's operations and sets the write mask to what it was.
+    vk.fn("vkCmdSetCullMode", PFN_vkCmdSetCullMode.self)(cb, VK_CULL_MODE_FRONT_BIT.rawValue)
+    vk.fn("vkCmdSetStencilOp", PFN_vkCmdSetStencilOp.self)(cb, VK_STENCIL_FACE_BACK_BIT.rawValue, VK_STENCIL_OP_INVERT, VK_STENCIL_OP_KEEP, VK_STENCIL_OP_KEEP, VK_COMPARE_OP_ALWAYS)
+    vk.fn("vkCmdSetColorWriteMaskEXT", PFN_vkCmdSetColorWriteMaskEXT.self)(cb, 0, 1, &masks)
+    vk.fn("vkCmdDraw", PFN_vkCmdDraw.self)(cb, 3, 1, 0, 0)
+    vk.fn("vkCmdEndRenderPass", PFN_vkCmdEndRenderPass.self)(cb)
+    #expect(vk.end(cb) == VK_SUCCESS)
+    #expect(vk.submit([cb]) == VK_SUCCESS)
+    var segments: [[DynamicChange]] = [[]]
+    for x in vk.gpu.submitted[0].list.commands {
+      switch x {
+      case .setState(let c): segments[segments.count - 1].append(c)
+      case .draw: segments.append([])
+      default: break
+      }
+    }
+    #expect(segments.count == 3)
+    #expect(segments[0] == [
+      .cullMode(.back), .frontFace(.clockwise), .primitiveTopology(.triangleStrip), .depthTest(true), .depthWrite(true), .depthCompare(.greater),
+      .stencilTest(true), .stencilOp(.both, fail: .keep, pass: .replace, depthFail: .zero, compare: .equal), .logicOp(.xor), .logicOpEnable(false),
+      .blendEnable(first: 0, [true]), .writeMask(first: 0, [.red | .alpha]),
+    ])
+    #expect(segments[1] == [.cullMode(.front), .stencilOp(.back, fail: .invert, pass: .keep, depthFail: .keep, compare: .always)])
+
+    // A device without the feature refuses a pipeline that names the state.
+    let old = VK()
+    var cull = Pieces()
+    cull.blendAttachments = [blendAttachment()]
+    cull.dynamic += [VK_DYNAMIC_STATE_CULL_MODE]
+    #expect(buildPipeline(old, old.pipelineLayout([]), renderPass(old), cull).0 == VK_ERROR_FEATURE_NOT_PRESENT)
+    // A state the core has no word for (the pass's sample count) is refused where the feature is on.
+    var samples = Pieces()
+    samples.blendAttachments = [blendAttachment()]
+    samples.dynamic += [VK_DYNAMIC_STATE_RASTERIZATION_SAMPLES_EXT]
+    #expect(buildPipeline(vk, layout, pass, samples).0 == VK_ERROR_FEATURE_NOT_PRESENT)
+  }
+
+  @Test func viewportsAndScissorsWithCountAreThePipelinesOwnCount() throws {
+    let vk = elsewhereVK(sparse: false)
+    let layout = vk.pipelineLayout([])
+    let (_, pass) = makePass(vk, [vk.attachment(VK_FORMAT_R8G8B8A8_UNORM)], [SubpassSpec(colors: [0])])
+    var p = Pieces()
+    p.blendAttachments = [blendAttachment()]
+    p.dynamic = [VK_DYNAMIC_STATE_VIEWPORT_WITH_COUNT, VK_DYNAMIC_STATE_SCISSOR_WITH_COUNT]
+    p.viewportCount = 0
+    let (r, pipeline) = buildPipeline(vk, layout, pass, p)
+    #expect(r == VK_SUCCESS)
+    let image = vk.fullImage(VK_IMAGE_TYPE_2D, VK_FORMAT_R8G8B8A8_UNORM, 8, 8, usage: colorUsage).1
+    let view = vk.fullView(image, VK_IMAGE_VIEW_TYPE_2D, VK_FORMAT_R8G8B8A8_UNORM).1
+    let fb = makeFramebuffer(vk, pass, [view], 8, 8)
+    let cb = vk.commandBuffer(vk.commandPool())
+    vk.begin(cb)
+    var begin = VkRenderPassBeginInfo()
+    begin.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO
+    begin.renderPass = pass
+    begin.framebuffer = fb
+    begin.renderArea = VkRect2D(offset: VkOffset2D(x: 0, y: 0), extent: VkExtent2D(width: 8, height: 8))
+    var clear = [VkClearValue()]
+    clear.withUnsafeBufferPointer { cv in
+      begin.clearValueCount = 1
+      begin.pClearValues = cv.baseAddress
+      vk.fn("vkCmdBeginRenderPass", PFN_vkCmdBeginRenderPass.self)(cb, &begin, VK_SUBPASS_CONTENTS_INLINE)
+    }
+    vk.fn("vkCmdBindPipeline", PFN_vkCmdBindPipeline.self)(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline)
+    var viewports = [VkViewport(x: 0, y: 0, width: 8, height: 8, minDepth: 0, maxDepth: 1), VkViewport(x: 1, y: 1, width: 4, height: 4, minDepth: 0, maxDepth: 1)]
+    var scissors = [VkRect2D(offset: VkOffset2D(x: 0, y: 0), extent: VkExtent2D(width: 8, height: 8)), VkRect2D(offset: VkOffset2D(x: 1, y: 1), extent: VkExtent2D(width: 4, height: 4))]
+    vk.fn("vkCmdSetViewportWithCount", PFN_vkCmdSetViewportWithCount.self)(cb, 2, &viewports)
+    vk.fn("vkCmdSetScissorWithCount", PFN_vkCmdSetScissorWithCount.self)(cb, 2, &scissors)
+    vk.fn("vkCmdDraw", PFN_vkCmdDraw.self)(cb, 3, 1, 0, 0)
+    vk.fn("vkCmdEndRenderPass", PFN_vkCmdEndRenderPass.self)(cb)
+    #expect(vk.end(cb) == VK_SUCCESS)
+    #expect(vk.submit([cb]) == VK_SUCCESS)
+    var viewportCounts: [Int] = []
+    var scissorCounts: [Int] = []
+    for x in vk.gpu.submitted[0].list.commands {
+      switch x {
+      case .setViewports(let first, let v): viewportCounts.append(Int(first) + v.count)
+      case .setScissors(let first, let s): scissorCounts.append(Int(first) + s.count)
+      default: break
+      }
+    }
+    #expect(viewportCounts == [2] && scissorCounts == [2])
   }
 
   // MARK: Passes

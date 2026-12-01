@@ -450,6 +450,10 @@ extension MaliDevice {
       case .setLineWidth(let w):
         dynVersion &+= 1
         dyn.lineWidth = w
+      case .setState(let change):
+        dynVersion &+= 1
+        guard target != nil else { throw .invalid("a state command outside a pass") }
+        dyn.apply(change)
       case .draw(let p, let root, let vertices, let instances, let firstVertex, let firstInstance):
         // A draw of too few vertices for its topology, or of no instances, makes no primitive (appendDraw).
         if instances == 0 { break }
@@ -680,9 +684,11 @@ extension MaliDevice {
       draws.append(draw)
       return
     }
-    guard case .graphics(let vs, let fs, let format, var blend, let state)? = pipelines[p.handle] else {
+    guard case .graphics(let vs, let fs, let format, var blend, let declared)? = pipelines[p.handle] else {
       throw .invalid("a pipeline that isn't this device's graphics pipeline")
     }
+    // The pipeline's state with the states the pass's commands have set laid over it.
+    let state = declared.applying(dyn)
     guard state.formats.count == planTargets.count else { throw .invalid("a pipeline of \(state.formats.count) colour targets in a pass of \(planTargets.count)") }
     for (i, t) in planTargets.enumerated() where state.formats[i] != t.descriptor.format {
       throw .invalid("a pipeline for \(state.formats[i]) drawing into another format")

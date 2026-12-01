@@ -432,6 +432,9 @@ public struct DeviceFeatures: Sendable, Equatable {
   public var specializationConstants = false
   /// A pass's state set by commands (`DynamicStates`).
   public var dynamicState = false
+  /// The states of `DynamicStates.extended` and their `setState` commands: each is taken only where the device has the feature its
+  /// value needs (a cull mode, depth bias, depth clamp, logic operations, general blends, alpha to coverage and so on).
+  public var extendedDynamicState = false
   /// More than one colour attachment in a pass.
   public var multipleColorAttachments = false
 
