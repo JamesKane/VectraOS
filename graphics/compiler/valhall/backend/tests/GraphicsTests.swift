@@ -127,6 +127,19 @@ private func plain(_ listing: String) -> [String] {
     #expect(known.layout.nonPerspectiveWord == -1)
   }
 
+  @Test func aVertexShaderLoadsStorageImagesAndTexelBuffers() throws {
+    // A storage image, a storage texel buffer and a uniform texel buffer are read, and the sizes asked, in a vertex shader.
+    let c = try compileShader("vertexstorage")
+    let v = try #require(c.vertex)
+    #expect(v.layout.imageBindings.count == 3, "one FAU word for each binding the shader names")
+    #expect(c.listing.contains("LD_TEX") && c.listing.contains("LEA_BUF") && c.listing.contains("LD_CVT"))
+  }
+
+  @Test func aVertexShaderThatStoresToAnImageIsRefused() throws {
+    // The shader runs in both IDVS passes: a store would run twice.
+    #expect(throws: BackendError.self) { _ = try compileShader("vertexstore") }
+  }
+
   @Test func aShaderThatIsNotAGraphicsShaderIsRefused() throws {
     #expect(throws: BackendError.self) { _ = try ValhallBackend.compileGraphics(try lowered(Corpus.globalID)) }
     #expect(throws: BackendError.self) { _ = try ValhallBackend.compile(try lowered(Corpus.triangleFragment)) }

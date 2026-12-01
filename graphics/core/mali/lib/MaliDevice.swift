@@ -310,7 +310,12 @@ public final class MaliDevice: GPUDevice, GPUQueue {
   var planSize = (width: 0, height: 0)
   /// The tiler's memory, made with the first pass and kept: the heap context (zero, 4 KiB), the first chunk and the
   /// geometry buffer (the context and chunk are the firmware's to keep between passes).
-  var tilerHeap: (context: Region, chunk: Region, geometry: Region)?
+  var tilerHeap: (context: Region?, chunk: Region?, geometry: Region)?
+  /// The driver's growing tiler heap (Transport.createTilerHeap), where it has one: then the heap context and chunk are its own and
+  /// `tilerHeap` holds the geometry buffer alone.
+  var driverHeap: (handle: UInt32, context: UInt64, chunk: UInt64)?
+  static let tilerMaxChunks: UInt32 = 32
+  static let tilerTargetInFlight: UInt32 = 8
   static let tilerChunkBytes: UInt64 = 8 << 20
   /// The ring of each of the group's queues: a job is a 128-byte sequence of the kernel's (panthor 07 section 7.4.4).
   static let ringBytes: UInt32 = 16384
@@ -364,10 +369,10 @@ public final class MaliDevice: GPUDevice, GPUQueue {
   /// The tiler heap's memory as the GPU left it, for a check that a pass hands back what it used: the heap context's eight words
   /// and the first chunk's 64-byte header (nil before the first pass).
   public var probeHeapWords: [UInt32]? {
-    guard let t = tilerHeap else { return nil }
+    guard let t = tilerHeap, let context = t.context, let chunk = t.chunk else { return nil }
     var out: [UInt32] = []
-    for i in 0..<8 { out.append(unsafe t.context.buffer.pointer.load(fromByteOffset: 4 * i, as: UInt32.self)) }
-    for i in 0..<16 { out.append(unsafe t.chunk.buffer.pointer.load(fromByteOffset: 4 * i, as: UInt32.self)) }
+    for i in 0..<8 { out.append(unsafe context.buffer.pointer.load(fromByteOffset: 4 * i, as: UInt32.self)) }
+    for i in 0..<16 { out.append(unsafe chunk.buffer.pointer.load(fromByteOffset: 4 * i, as: UInt32.self)) }
     return out
   }
   /// Probes of the scissor array (valhall 06 section 6.2 leaves open what its length field counts and what an index past it does):
@@ -561,7 +566,8 @@ public final class MaliDevice: GPUDevice, GPUQueue {
   deinit {
     try? wait(rule.lastSignalled)
     if let g = renderGroup { transport.destroyGroup(g) }
-    if let t = tilerHeap { release([t.context, t.chunk, t.geometry]) }
+    if let t = tilerHeap { release([t.context, t.chunk, t.geometry].compactMap { $0 }) }
+    if let h = driverHeap { transport.destroyTilerHeap(h.handle) }
     release(arena.chunks.map { $0.region })
     if let c = chainRegion { release([c]) }
     if let h = heapCopy { release([h.region]) }
@@ -651,12 +657,23 @@ public final class MaliDevice: GPUDevice, GPUQueue {
     return Region(buffer: buffer, address: address, size: buffer.size)
   }
 
-  /// The tiler's memory, made on first use.
-  func tilerMemory() throws(GPUError) -> (context: Region, chunk: Region, geometry: Region) {
-    if let t = tilerHeap { return t }
+  /// The tiler's memory, made on first use: the heap context and first chunk (the driver's growing heap where it has one, so a pass
+  /// of many primitives that outgrows the first chunk is given more; else one chunk of our own that never grows, and a pass that
+  /// outgrows it faults) and the geometry buffer.
+  func tilerMemory() throws(GPUError) -> (context: UInt64, chunk: UInt64, geometry: UInt64) {
+    if let t = tilerHeap {
+      if let h = driverHeap { return (h.context, h.chunk, t.geometry.address) }
+      return (t.context!.address, t.chunk!.address, t.geometry.address)
+    }
+    let geometry = try makeRegion(TilerContext.defaultGeometryUnits * 4096, gpuCacheable: false)
+    if let h = transport.createTilerHeap(vm: vm, chunkBytes: Self.tilerChunkBytes, maxChunks: Self.tilerMaxChunks,
+                                         targetInFlight: Self.tilerTargetInFlight) {
+      driverHeap = h
+      tilerHeap = (nil, nil, geometry)
+      return (h.context, h.chunk, geometry.address)
+    }
     let context = try makeRegion(4096, gpuCacheable: false)
     let chunk = try makeRegion(Int(Self.tilerChunkBytes), gpuCacheable: false)
-    let geometry = try makeRegion(TilerContext.defaultGeometryUnits * 4096, gpuCacheable: false)
     // What the firmware expects zero: the heap context's descriptor and the chunk's header.
     var i = 0
     while i < 64 {
@@ -665,7 +682,7 @@ public final class MaliDevice: GPUDevice, GPUQueue {
       i += 8
     }
     tilerHeap = (context, chunk, geometry)
-    return (context, chunk, geometry)
+    return (context.address, chunk.address, geometry.address)
   }
 
   func release(_ regions: [Region]) {

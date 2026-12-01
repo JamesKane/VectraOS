@@ -187,6 +187,8 @@ func vertexFormat(_ f: VkFormat) -> VertexFormat? {
   if f == VK_FORMAT_R32G32B32_SINT { return .rgb32Sint }
   if f == VK_FORMAT_R32G32B32A32_SINT { return .rgba32Sint }
   if f == VK_FORMAT_R8G8B8A8_UNORM { return .rgba8Unorm }
+  if f == VK_FORMAT_R8G8_UNORM { return .rg8Unorm }
+  if f == VK_FORMAT_R8_UNORM { return .r8Unorm }
   return nil
 }
 
@@ -302,8 +304,8 @@ func makeGraphicsPipeline(_ d: DeviceObject, _ pInfo: UnsafePointer<VkGraphicsPi
   if let vi = unsafe c.pVertexInputState {
     for k in 0..<Int(unsafe vi.pointee.vertexBindingDescriptionCount) {
       let b = unsafe vi.pointee.pVertexBindingDescriptions[k]
-      if b.binding >= UInt32(RootBlockLimits.vertexBuffers) || b.stride % 4 != 0 {
-        say("unsupported: a vertex binding past \(RootBlockLimits.vertexBuffers) or with a stride that isn't a multiple of 4")
+      if b.binding >= UInt32(RootBlockLimits.vertexBuffers) {
+        say("unsupported: a vertex binding past \(RootBlockLimits.vertexBuffers)")
         return VK_ERROR_FEATURE_NOT_PRESENT
       }
       lowering.vertexBindings.append(VertexBinding(binding: b.binding, stride: b.stride,
@@ -311,8 +313,8 @@ func makeGraphicsPipeline(_ d: DeviceObject, _ pInfo: UnsafePointer<VkGraphicsPi
     }
     for k in 0..<Int(unsafe vi.pointee.vertexAttributeDescriptionCount) {
       let a = unsafe vi.pointee.pVertexAttributeDescriptions[k]
-      guard let f = vertexFormat(a.format), a.offset % 4 == 0 else {
-        say("unsupported: a vertex attribute of format \(a.format.rawValue) or at an offset that isn't a multiple of 4")
+      guard let f = vertexFormat(a.format) else {
+        say("unsupported: a vertex attribute of format \(a.format.rawValue)")
         return VK_ERROR_FEATURE_NOT_PRESENT
       }
       lowering.vertexAttributes.append(VertexAttribute(location: a.location, binding: a.binding, format: f, offset: a.offset))

@@ -301,6 +301,51 @@ private func expectCoreShaped(_ words: [UInt32], pushBlocks: Int = 1, sourceLoca
     let color = machine.stageOutputs[colorOutput]!.map { Float(bitPattern: UInt32(truncatingIfNeeded: $0)) }
     #expect(color == [0x00, 0x80, 0xFF, 0x40].map { Float($0) / 255 })
   }
+
+  @Test func attributesAtAnyOffsetAndStrideAreFetchedByTheByte() throws {
+    // An 18-byte stride, a float3 at offset 2 and a colour at offset 14 (four bytes, or two): no word of the buffer is aligned for
+    // the attribute, and only the bytes it names are read.
+    for twoBytes in [false, true] {
+      let layout = LoweringLayout(
+        vertexBindings: [VertexBinding(binding: 0, stride: 18), VertexBinding(binding: 1, stride: 8, perInstance: true)],
+        vertexAttributes: [
+          VertexAttribute(location: 0, binding: 0, format: .rgb32Float, offset: 2),
+          VertexAttribute(location: 1, binding: 0, format: twoBytes ? .rg8Unorm : .rgba8Unorm, offset: 14),
+          VertexAttribute(location: 2, binding: 1, format: .rg32Float, offset: 0),
+        ])
+      let words = try lowered("geometry.vert", stage: .vertex, layout: layout)
+      let ir = try IRModule.lower(try SPIRVModule.parse(words: words))
+      try ir.verify()
+      var data = [UInt8](repeating: 0, count: 18 * 3 + 2)  // the last aligned word is read whole
+      for v in 0..<3 {
+        for (i, x) in [Float(v) + 0.5, Float(-v), 4].enumerated() { put32(&data, 18 * v + 2 + 4 * i, x.bitPattern) }
+        for k in 0..<4 { data[18 * v + 14 + k] = UInt8(10 * v + k + 1) }
+      }
+      for vertex in 0..<3 {
+        let machine = Machine(ir)
+        var mem = FakeMemory(machine)
+        let vb0 = mem.place(data)
+        let vb1 = mem.place(f32(0.25, 8))
+        var roots = [UInt64](repeating: 0, count: 8)
+        roots[0] = vb0
+        roots[1] = vb1
+        machine.push = le(mem.root(vertexBuffers: roots), bytes: 8)
+        machine.vertexIndex = UInt64(vertex)
+        try machine.dispatch(groups: (1, 1, 1))
+        var positionOutput = 0
+        var colorOutput = 0
+        for (n, o) in ir.outputs.enumerated() {
+          if o.builtin == 0 { positionOutput = n }
+          if o.location == 0 && o.builtin < 0 { colorOutput = n }
+        }
+        let position = machine.stageOutputs[positionOutput]!.map { Float(bitPattern: UInt32(truncatingIfNeeded: $0)) }
+        #expect(position == [Float(vertex) + 0.75, Float(-vertex) + 8, 4, 1], "position of vertex \(vertex)")
+        let color = machine.stageOutputs[colorOutput]!.map { Float(bitPattern: UInt32(truncatingIfNeeded: $0)) }
+        let c = (0..<4).map { Float(10 * vertex + $0 + 1) / 255 }
+        #expect(color == (twoBytes ? [c[0], c[1], 0, 1] : c), "colour of vertex \(vertex), two bytes \(twoBytes)")
+      }
+    }
+  }
 }
 
 @Suite struct IntegerVertexLoweringTests {
@@ -645,16 +690,6 @@ private func expectCoreShaped(_ words: [UInt32], pushBlocks: Int = 1, sourceLoca
       ])
     #expect(throws: LoweringError.invalid("the vertex input at location 0 is a float and its attribute is not")) {
       _ = try lowered("geometry.vert", stage: .vertex, layout: mismatch)
-    }
-    let unaligned = LoweringLayout(
-      vertexBindings: [VertexBinding(binding: 0, stride: 16), VertexBinding(binding: 1, stride: 8, perInstance: true)],
-      vertexAttributes: [
-        VertexAttribute(location: 0, binding: 0, format: .rgb32Float, offset: 2),
-        VertexAttribute(location: 1, binding: 0, format: .rgba8Unorm, offset: 12),
-        VertexAttribute(location: 2, binding: 1, format: .rg32Float, offset: 0),
-      ])
-    #expect(throws: LoweringError.invalid("the attribute at location 0: an offset or a stride that isn't a multiple of 4")) {
-      _ = try lowered("geometry.vert", stage: .vertex, layout: unaligned)
     }
   }
 

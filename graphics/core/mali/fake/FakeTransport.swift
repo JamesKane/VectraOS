@@ -62,6 +62,17 @@ public final class FakeTransport: MaliTransport {
   /// the signals.
   public var keepsSubmits = true
 
+  /// A driver that has growing tiler heaps: the heaps made (chunk size, most chunks), and the handles destroyed.
+  public var growingHeaps = false
+  public var heapsMade: [(chunkBytes: UInt64, maxChunks: UInt32, targetInFlight: UInt32)] = []
+  public var heapsDestroyed: [UInt32] = []
+  public func createTilerHeap(vm: UInt32, chunkBytes: UInt64, maxChunks: UInt32, targetInFlight: UInt32) -> (handle: UInt32, context: UInt64, chunk: UInt64)? {
+    guard growingHeaps else { return nil }
+    heapsMade.append((chunkBytes, maxChunks, targetInFlight))
+    return (UInt32(heapsMade.count), 0x7F00_0000_0000, 0x7F00_0000_1000)
+  }
+  public func destroyTilerHeap(_ handle: UInt32) { heapsDestroyed.append(handle) }
+
   public func createVM() throws(GPUError) -> (id: UInt32, userRange: UInt64) { (nextID, userRange) }
   public func destroyVM(_ vm: UInt32) {}
 
