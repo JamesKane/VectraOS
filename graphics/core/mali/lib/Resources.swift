@@ -57,6 +57,7 @@ extension PixelFormat {
     case .rgba32uint: return .rgba32ui
     case .rgba32sint: return .rgba32i
     case .rgb10a2unorm: return .rgb10a2
+    case .rgb10a2uint: return .rgb10a2ui
     case .rg11b10float: return .rg11b10f
     case .rgb9e5: return .rgb9e5
     case .depth16: return aspect == .depth ? .depth16 : nil
@@ -234,8 +235,12 @@ extension MaliDevice {
     // sample patterns' (07 section 7.9.1).
     guard d.samples == 1 || SamplePatterns.pattern(samples: Int(d.samples)) != nil else { throw .unsupported("an image of \(d.samples) samples") }
     if d.usage.contains(.renderTarget) && d.format == .r8 { throw .unsupported("a one-channel render target") }
-    if d.usage.contains(.renderTarget) && !(d.format == .rgba8 || d.format == .bgra8 || d.format == .bgra8srgb) {
+    if d.usage.contains(.renderTarget) && !(d.format == .rgba8 || d.format == .bgra8 || d.format == .bgra8srgb || d.format.integerColour != nil) {
       throw .unsupported("a render target of \(d.format)")
+    }
+    // A raw integer target is drawn one sample a pixel (its loads and resolves are not driven multisampled).
+    if d.usage.contains(.renderTarget) && d.format.integerColour != nil && (d.samples > 1 || !d.sparse.isEmpty) {
+      throw .unsupported("a multisampled or sparse render target of \(d.format)")
     }
     reclaim()
     if !d.sparse.isEmpty, let e = sparseImageError(d) { throw e }
@@ -286,7 +291,9 @@ extension MaliDevice {
     record.planes = planes
     // A colour target the pass writes alone (not a storage image, a window's or another process's) has a CRC table for its level 0
     // (valhall 08 section 8.6): zero, which no checksum matches, until a pass fills it.
-    if crcTables && d.usage.contains(.renderTarget) && d.samples == 1 && !d.usage.contains(.storage) && !d.usage.contains(.scanout) {
+    // (An integer target has none: the checksum is of the 8-bit colour tile.)
+    if crcTables && d.usage.contains(.renderTarget) && d.format.integerColour == nil && d.samples == 1 && !d.usage.contains(.storage)
+      && !d.usage.contains(.scanout) {
       let t = CRCTable.size(width: Int(d.width), height: Int(d.height))
       if let r = try? makeRegion(t.bytes) { record.crc = (r, t.rowStride) }
     }
@@ -311,7 +318,9 @@ extension MaliDevice {
   /// window's, that isn't AFBC. Neighbouring texels share cache lines both ways, as a sampler reads them; the transfer kernels
   /// address the tiles, and a pass writes them (block format 8). `MaliDevice.tiledTextures` turns it off for images made after.
   func tiledEligible(_ d: ImageDescriptor) -> Bool {
+    // (A raw integer target stays in rows: its block format is linear.)
     guard tiledTextures, d.sparse.isEmpty, d.usage.contains(.sampled), !d.usage.contains(.storage), !d.usage.contains(.scanout),
+      !(d.usage.contains(.renderTarget) && d.format.integerColour != nil),
       d.samples == 1, d.dimension == .d2 || d.dimension == .cube, !d.format.isCompressed, d.format.aspects == .color,
       let t = d.format.texelFormat, ImageLayout.tile64K(bytes: t.bytesPerTexel) != nil
     else { return false }

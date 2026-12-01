@@ -124,7 +124,34 @@ extension PixelFormat {
     case .bgra8: .bgra8
     case .bgra8srgb: .bgra8srgb
     case .r8: .rgba8  // never a target (makeImage refuses it)
-    default: .rgba8  // never a target (makeImage refuses it)
+    default:
+      if let f = integerColour { .integer(f) } else { .rgba8 }  // anything else is never a target (makeImage refuses it)
+    }
+  }
+
+  /// The raw render target format of a pure integer colour format (valhall 05 section 5.3.6), nil for any other.
+  var integerColour: IntegerColour? {
+    switch self {
+    case .r8uint: IntegerColour(components: 1, bits: 8, isSigned: false)
+    case .r8sint: IntegerColour(components: 1, bits: 8, isSigned: true)
+    case .rg8uint: IntegerColour(components: 2, bits: 8, isSigned: false)
+    case .rg8sint: IntegerColour(components: 2, bits: 8, isSigned: true)
+    case .rgba8uint: IntegerColour(components: 4, bits: 8, isSigned: false)
+    case .rgba8sint: IntegerColour(components: 4, bits: 8, isSigned: true)
+    case .r16uint: IntegerColour(components: 1, bits: 16, isSigned: false)
+    case .r16sint: IntegerColour(components: 1, bits: 16, isSigned: true)
+    case .rg16uint: IntegerColour(components: 2, bits: 16, isSigned: false)
+    case .rg16sint: IntegerColour(components: 2, bits: 16, isSigned: true)
+    case .rgba16uint: IntegerColour(components: 4, bits: 16, isSigned: false)
+    case .rgba16sint: IntegerColour(components: 4, bits: 16, isSigned: true)
+    case .r32uint: IntegerColour(components: 1, bits: 32, isSigned: false)
+    case .r32sint: IntegerColour(components: 1, bits: 32, isSigned: true)
+    case .rg32uint: IntegerColour(components: 2, bits: 32, isSigned: false)
+    case .rg32sint: IntegerColour(components: 2, bits: 32, isSigned: true)
+    case .rgba32uint: IntegerColour(components: 4, bits: 32, isSigned: false)
+    case .rgba32sint: IntegerColour(components: 4, bits: 32, isSigned: true)
+    case .rgb10a2uint: IntegerColour.packed1010102()
+    default: nil
     }
   }
 }
@@ -333,6 +360,7 @@ public final class MaliDevice: GPUDevice, GPUQueue {
   /// The frame shaders that load a target (Execute.swift's `frameShader`): colour, depth and stencil, single and multisampled.
   var frameShaders: [Int: FragmentShader] = [:]
   var clearPrograms: (vertex: VertexShader, layered: VertexShader, fragments: [FragmentShader])?
+  var clearIntegerPrograms: [FragmentShader]?
   /// The clear's vertex shader for each view mask a multiview pass has cleared in, made at first use.
   var clearMultiview: [(mask: UInt32, vertex: VertexShader)] = []
   /// The transfers' compute kernels (Transfers.swift), compiled at first use, by `TransferKernel`'s raw value.
@@ -523,11 +551,33 @@ public final class MaliDevice: GPUDevice, GPUQueue {
     baseLimits = l
     installResourceCapabilities(&baseLimits)
     enableTexelBuffers()
+    enableIntegerTargets()
     enableMultisampling()
     enableLayers()
     enableMultiview()
     enableSparse()
     enableShaderCapabilities()
+  }
+
+  /// The pure integer formats as colour attachments (valhall 05 section 5.3.7: renderable, blended through a shader): a raw tile
+  /// (08 section 8.4.2) written Opaque, one sample a pixel. They are not blendable: the blender has no raw formats, and a blend shader
+  /// is made only for the 8-bit unorm and sRGB targets (`BlendDescriptor.integerRefusal`).
+  func enableIntegerTargets() {
+    let integers: [PixelFormat] = [
+      .r8uint, .r8sint, .rg8uint, .rg8sint, .rgba8uint, .rgba8sint, .r16uint, .r16sint, .rg16uint, .rg16sint, .rgba16uint, .rgba16sint,
+      .r32uint, .r32sint, .rg32uint, .rg32sint, .rgba32uint, .rgba32sint,
+    ]
+    for f in integers {
+      var c = baseLimits.formats(f)
+      c.renderTarget = true
+      c.blendable = false
+      baseLimits.setFormat(f, c)
+    }
+    // The packed 10:10:10:2 integer: sampled and drawn into, but no blit kernel stores it.
+    var packed = FormatCapabilities()
+    packed.sampled = true
+    packed.renderTarget = true
+    baseLimits.setFormat(.rgb10a2uint, packed)
   }
 
   /// What the shader compiler does with SPIR-V that the device's shaders may use: demote to helper invocation and terminate
@@ -863,6 +913,7 @@ public final class MaliDevice: GPUDevice, GPUQueue {
       constants: d.blendConstants, dynamic: d.dynamic, srgb: srgb, logicOp: d.logicOp.map { PipelineMapping.logic($0) },
       fragmentCalls: false, multisample: d.multisample)
     state.viewportCount = Int(d.viewportCount)
+    if let why = PipelineMapping.integerRefusal(state) { throw .unsupported(why) }
     state.fragmentCalls = PipelineMapping.mayNeedBlendShader(state)
     let blend = PipelineMapping.blendTargets(state, constants: d.blendConstants)[0].descriptor
     let fragment = try compile(d.fragment, blendShaders: state.fragmentCalls)

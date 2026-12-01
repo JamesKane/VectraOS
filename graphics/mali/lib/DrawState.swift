@@ -250,10 +250,14 @@ public struct BlendDescriptor: Equatable, Sendable {
   public var blend: FixedFunctionBlend
   /// The blend shader's address, in mode Shader: 16-byte aligned, in the fragment shader's 4 GiB region (09 section 9.9.1).
   public var shaderAddress: UInt32 = 0
+  /// The integer format of a raw render target, written in mode Opaque (09 section 9.6.2: the memory format is the format's own
+  /// texel format, and the conversion handles its real number of components, 9.10 step 6); nil for the blendable 8-bit formats.
+  public var integer: IntegerColour? = nil
 
-  public init(renderTarget: Int = 0, isSRGB: Bool = false) {
+  public init(renderTarget: Int = 0, isSRGB: Bool = false, integer: IntegerColour? = nil) {
     self.renderTarget = renderTarget
     self.isSRGB = isSRGB
+    self.integer = integer
     mode = .opaque
     blend = FixedFunctionBlend(
       colourFunction: FixedFunctionBlend.replaceFunction, alphaFunction: FixedFunctionBlend.replaceFunction, writeMask: 0xF,
@@ -291,11 +295,14 @@ public struct BlendDescriptor: Equatable, Sendable {
       return [(blend.loadDestination ? 1 : 0) | 1 << 9 | (isSRGB ? 1 << 10 : 0) | 1 << 11, 0, 0, shaderAddress]
     }
     let modeBits: UInt32 = mode == .opaque ? 1 : 2
+    // A raw integer target: its own pixel format word and its real component count (09 sections 9.6.2 and 9.10 step 6).
+    let comps = integer?.componentsMinusOne ?? 3
+    let memoryFormat = integer?.memoryFormatWord ?? (237 << 12 | (isSRGB ? 1 << 20 : 0))
     return [
       (blend.loadDestination ? 1 : 0) | 1 << 9 | (isSRGB ? 1 << 10 : 0) | 1 << 11 | blend.constant << 16,
       (blend.writeMask & 0xF) << 28 | blend.alphaFunction << 12 | blend.colourFunction,
-      modeBits | 3 << 3 | UInt32(renderTarget & 0xF) << 16,
-      237 << 12 | (isSRGB ? 1 << 20 : 0),
+      modeBits | comps << 3 | UInt32(renderTarget & 0xF) << 16,
+      memoryFormat,
     ]
   }
 

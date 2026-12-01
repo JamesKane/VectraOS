@@ -35,6 +35,8 @@ extension TexelFormat {
   public static let rgba32i = TexelFormat(index: 221, order: 0, bytesPerTexel: 16)
   /// RGB10 A2 UNORM, red in the low bits (Vulkan's A2B10G10R10: 5.2.2.1).
   public static let rgb10a2 = TexelFormat(index: 67, order: 0, bytesPerTexel: 4)
+  /// RGB10 A2 UINT (index 71, red in the low bits).
+  public static let rgb10a2ui = TexelFormat(index: 71, order: 0, bytesPerTexel: 4)
   /// R11 G11 B10 float (B10G11R11 in Vulkan's name).
   public static let rg11b10f = TexelFormat(index: 89, order: 16, bytesPerTexel: 4)
   /// R9 G9 B9 E5 (E5B9G9R9).

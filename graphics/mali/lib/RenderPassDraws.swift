@@ -238,9 +238,12 @@ public struct FramePreload: Sendable {
   public var push: [UInt32]
   /// Whether the target is an sRGB format (its blend descriptor decodes and encodes).
   public var isSRGB: Bool
+  /// The target's integer format, for a raw target (its opaque blend names the format's own texel format).
+  public var integer: IntegerColour?
 
   public init(shader: FragmentShader, heapAddress: UInt64, heapBytes: Int, images: [BindingHandle], dummySampler: UInt32 = 0,
-              push: [UInt32] = [], isSRGB: Bool = false) {
+              push: [UInt32] = [], isSRGB: Bool = false, integer: IntegerColour? = nil) {
+    self.integer = integer
     self.shader = shader
     self.heapAddress = heapAddress
     self.heapBytes = heapBytes
@@ -439,7 +442,7 @@ extension RenderPass {
     for v in r.resolves { guard v.of >= 0 && v.of < targetCount && v.target.address & 63 == 0 else { throw .badRequest } }
     let descriptorCount = targetCount + r.resolves.count
     guard descriptorCount <= 8 else { throw .badRequest }
-    guard let plan = TilePlan.make(r.tileBuffer, bytesPerSample: [Int](repeating: ColourFormat.bytesPerPixel, count: targetCount), samples: r.samples) else {
+    guard let plan = TilePlan.make(r.tileBuffer, bytesPerSample: [r.format.tileBytes] + r.extraTargets.map { $0.format.tileBytes }, samples: r.samples) else {
       throw .badRequest
     }
     guard let mask = HierarchyMask.select(width: r.width, height: r.height, tilePixels: plan.tilePixels, maxLevels: 4,
@@ -601,14 +604,14 @@ extension RenderPass {
       effectiveTileLog2: plan.tileLog2, width: r.width, height: r.height, heap: sharedHeapDescriptor ? r.heapDescriptor : va(heapAt),
       geometryBuffer: r.geometryBuffer)
     let heap = TilerHeapDescriptor(chunkBytes: r.heapChunkBytes, firstChunk: r.heapChunk)
-    let layout = LinearLayout(width: r.width, height: r.height, bytesPerPixel: ColourFormat.bytesPerPixel)
-    // A target's strides: LinearLayout's, or its own row stride (a multiple of the pixel's bytes, 05 section 5.5.4).
+    // A target's strides: LinearLayout's of its own pixel, or its own row stride (a multiple of the pixel's bytes, 05 section 5.5.4).
     let height = r.height
+    func layout(_ f: ColourFormat) -> LinearLayout { LinearLayout(width: r.width, height: r.height, bytesPerPixel: f.memoryBytes) }
     var renderTarget = RenderTargetDescriptor(
-      format: r.format, internalBufferOffset: plan.offsets[0], address: r.colourAddress, rowStride: r.rowStride ?? layout.rowStride,
-      surfaceStride: r.colourSurfaceStride ?? r.rowStride.map { alignUp($0 * height, 64) } ?? layout.surfaceStride,
-      clearWord: ColourFormat.packedClear(
-        red: r.clear[0], green: r.clear[1], blue: r.clear[2], alpha: r.clear[3], srgb: r.format.isSRGB))
+      format: r.format, internalBufferOffset: plan.offsets[0], address: r.colourAddress, rowStride: r.rowStride ?? layout(r.format).rowStride,
+      surfaceStride: r.colourSurfaceStride ?? r.rowStride.map { alignUp($0 * height, 64) } ?? layout(r.format).surfaceStride,
+      clearWord: 0)
+    renderTarget.clear = r.format.clearWords(red: r.clear[0], green: r.clear[1], blue: r.clear[2], alpha: r.clear[3])
     renderTarget.msaa = r.colourMSAA
     renderTarget.blockFormat = r.colourBlockFormat
     // An AFBC target (08 sections 8.4.6 and 8.9): a four-byte colour, so mode R8G8B8A8 with the colour transform; a superblock
@@ -1097,8 +1100,7 @@ extension RenderPass {
         var ext = try r.zs?.words(layer: l) ?? [UInt32](repeating: 0, count: 16)
         if crcUsed, let c = r.crc {
           let clears = [renderTarget.clear] + r.extraTargets.map { t in
-            let w = ColourFormat.packedClear(red: t.clear[0], green: t.clear[1], blue: t.clear[2], alpha: t.clear[3], srgb: t.format.isSRGB)
-            return [w, w, w, w]
+            t.format.clearWords(red: t.clear[0], green: t.clear[1], blue: t.clear[2], alpha: t.clear[3])
           }
           for (i, w) in c.words(emptyWord: CRCTable.emptyWord(clears: clears, counter: c.counter)).enumerated() { ext[i] |= w }
         }
@@ -1109,9 +1111,9 @@ extension RenderPass {
       m.store(words: try layerTarget.words(), at: rtAt + g)
       for (i, t) in r.extraTargets.enumerated() {
         var extra = RenderTargetDescriptor(
-          format: t.format, internalBufferOffset: plan.offsets[i + 1], address: t.address, rowStride: t.rowStride ?? layout.rowStride,
-          surfaceStride: t.surfaceStride ?? t.rowStride.map { alignUp($0 * height, 64) } ?? layout.surfaceStride,
-          clearWord: ColourFormat.packedClear(red: t.clear[0], green: t.clear[1], blue: t.clear[2], alpha: t.clear[3], srgb: t.format.isSRGB))
+          format: t.format, internalBufferOffset: plan.offsets[i + 1], address: t.address, rowStride: t.rowStride ?? layout(t.format).rowStride,
+          surfaceStride: t.surfaceStride ?? t.rowStride.map { alignUp($0 * height, 64) } ?? layout(t.format).surfaceStride, clearWord: 0)
+        extra.clear = t.format.clearWords(red: t.clear[0], green: t.clear[1], blue: t.clear[2], alpha: t.clear[3])
         extra.msaa = t.msaa
         extra.blockFormat = t.blockFormat
         afbc(&extra)
@@ -1123,9 +1125,9 @@ extension RenderPass {
         let t = v.target
         let clear = v.of == 0 ? r.clear : r.extraTargets[v.of - 1].clear
         var resolve = RenderTargetDescriptor(
-          format: t.format, internalBufferOffset: plan.offsets[v.of], address: t.address, rowStride: t.rowStride ?? layout.rowStride,
-          surfaceStride: t.surfaceStride ?? t.rowStride.map { alignUp($0 * height, 64) } ?? layout.surfaceStride,
-          clearWord: ColourFormat.packedClear(red: clear[0], green: clear[1], blue: clear[2], alpha: clear[3], srgb: t.format.isSRGB))
+          format: t.format, internalBufferOffset: plan.offsets[v.of], address: t.address, rowStride: t.rowStride ?? layout(t.format).rowStride,
+          surfaceStride: t.surfaceStride ?? t.rowStride.map { alignUp($0 * height, 64) } ?? layout(t.format).surfaceStride, clearWord: 0)
+        resolve.clear = t.format.clearWords(red: clear[0], green: clear[1], blue: clear[2], alpha: clear[3])
         resolve.msaa = 1
         resolve.blockFormat = t.blockFormat
         resolve.address += UInt64(l * t.layerStride)
@@ -1143,7 +1145,7 @@ extension RenderPass {
     if samplesAt >= 0 { m.store(bytes: SamplePatterns.table(), at: samplesAt) }
     if let p = r.preload {
       m.store(words: preDCD, at: dcdAt)
-      m.store(words: BlendDescriptor(renderTarget: 0, isSRGB: p.isSRGB).words, at: preBlendAt)
+      m.store(words: BlendDescriptor(renderTarget: 0, isSRGB: p.isSRGB, integer: p.integer).words, at: preBlendAt)
       for (i, w) in preFAUWords.enumerated() { m.store(w, at: preFAUAt + 8 * i) }
       m.store(bytes: preTableBytes, at: preTableAt)
       m.store(words: preSPDWords, at: preSPDAt)

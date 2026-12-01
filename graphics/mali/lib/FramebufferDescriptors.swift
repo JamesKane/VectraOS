@@ -98,20 +98,46 @@ public enum ColourFormat: Equatable, Sendable {
   /// driver sets it for this, and a writeback that encoded again would encode twice.
   case rgba8srgb
   case bgra8srgb
+  /// A pure integer format: a raw target (5.3.6, 8.4.2), held in the tile buffer as it is in memory.
+  case integer(IntegerColour)
 
   /// Whether the memory holds sRGB-encoded colour.
   public var isSRGB: Bool { self == .rgba8srgb || self == .bgra8srgb }
+
+  /// The integer format, for a raw target.
+  public var integerFormat: IntegerColour? {
+    if case .integer(let f) = self { return f }
+    return nil
+  }
 
   /// Internal Format R8G8B8A8 (8.4.2, value 1) and Writeback Format R8G8B8A8 (value 19).
   public static let internalFormat: UInt32 = 1
   public static let writebackFormat: UInt32 = 19
   public static let bytesPerPixel = 4
 
+  /// The target's Internal Format `[31:26]` of word 0 and Writeback Format `[7:3]` of word 1 (8.4.2).
+  public var internalFormatValue: UInt32 { integerFormat?.internalFormat ?? ColourFormat.internalFormat }
+  public var writebackFormatValue: UInt32 { integerFormat?.writebackFormat ?? ColourFormat.writebackFormat }
+
+  /// The bytes of a pixel in memory, and one sample's bytes in the tile buffer (8.8.3: a blendable 8-bit format holds 4, a raw
+  /// one the memory bytes rounded up to a power of two).
+  public var memoryBytes: Int { integerFormat?.bytesPerPixel ?? ColourFormat.bytesPerPixel }
+  public var tileBytes: Int { integerFormat?.tileBytes ?? ColourFormat.bytesPerPixel }
+
+  /// The target's four clear words for a float clear value: the packed word four times for the 8-bit formats; an integer target
+  /// is cleared by a draw (its clear value is not a float), and its tile starts at zero.
+  public func clearWords(red: Float, green: Float, blue: Float, alpha: Float) -> [UInt32] {
+    if integerFormat != nil { return [0, 0, 0, 0] }
+    let w = ColourFormat.packedClear(red: red, green: green, blue: blue, alpha: alpha, srgb: isSRGB)
+    return [w, w, w, w]
+  }
+
   /// The 12-bit render-target swizzle (8.4.5, 5.2.4): the inverse permutation of the format's channel order.
-  /// RGBA is the identity 0x688; BGRA swaps R and B (its own inverse): `2 | 1 << 3 | 0 << 6 | 3 << 9`.
+  /// RGBA is the identity 0x688; BGRA swaps R and B (its own inverse): `2 | 1 << 3 | 0 << 6 | 3 << 9`. A raw target's is the
+  /// identity (5.3.6).
   public var swizzle: UInt32 {
     switch self {
-    case .rgba8, .rgba8srgb: return 0 | 1 << 3 | 2 << 6 | 3 << 9
+    case .rgba8, .rgba8srgb, .integer: return 0 | 1 << 3 | 2 << 6 | 3 << 9
     case .bgra8, .bgra8srgb: return 2 | 1 << 3 | 0 << 6 | 3 << 9
     }
   }
@@ -212,11 +238,11 @@ public struct RenderTargetDescriptor: Equatable, Sendable {
     }
     guard address & 63 == 0 else { throw .misaligned }
     var w = [UInt32](repeating: 0, count: 16)
-    w[0] = UInt32(internalBufferOffset >> 4) << 4 | ColourFormat.internalFormat << 26
+    w[0] = UInt32(internalBufferOffset >> 4) << 4 | format.internalFormatValue << 26
     guard msaa == 0 || msaa == 1 || msaa == 3, blockFormat == 2 || blockFormat == 8 || (blockFormat == 12 && msaa == 0) else {
       throw .outOfRange
     }
-    w[1] = 1 | ColourFormat.writebackFormat << 3 | blockFormat << 8 | msaa << 12 | (dithering ? 1 << 15 : 0) | format.swizzle << 16
+    w[1] = 1 | format.writebackFormatValue << 3 | blockFormat << 8 | msaa << 12 | (dithering && format.integerFormat == nil ? 1 << 15 : 0) | format.swizzle << 16
       | (cleanTileWrite ? 1 << 31 : 0)
     w[8] = UInt32(truncatingIfNeeded: address)
     w[9] = UInt32(truncatingIfNeeded: address >> 32)

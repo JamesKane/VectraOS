@@ -50,9 +50,16 @@ private func unsupported(_ body: () throws -> Void) -> Bool {
       case .depth16, .depth32f, .stencil8, .depth24stencil8, .depth32fstencil8:
         #expect(caps.sampled && caps.depthTarget && !caps.renderTarget && !caps.storage, "\(format)")
       case .r32uint, .r32sint:
-        #expect(caps.storage && caps.storageAtomic && caps.sampled && !caps.filterable && !caps.renderTarget, "\(format)")
+        #expect(caps.storage && caps.storageAtomic && caps.sampled && !caps.filterable && caps.renderTarget && !caps.blendable, "\(format)")
       case .r8uint, .r8sint, .r16uint, .r16sint:
-        #expect(caps.storage && caps.sampled && !caps.filterable && !caps.renderTarget && !caps.storageAtomic, "\(format)")
+        #expect(caps.storage && caps.sampled && !caps.filterable && caps.renderTarget && !caps.blendable && !caps.storageAtomic, "\(format)")
+      case .rgb10a2uint:
+        #expect(caps.sampled && !caps.filterable && caps.renderTarget && !caps.blendable && !caps.blitSource && !caps.storage, "\(format)")
+      case .rg8uint, .rg8sint, .rgba8uint, .rgba8sint, .rg16uint, .rg16sint, .rgba16uint, .rgba16sint, .rg32uint, .rg32sint, .rgba32uint,
+        .rgba32sint:
+        // The pure integer formats are drawn into as raw tiles, never blended, one sample a pixel.
+        #expect(caps.sampled && !caps.filterable && caps.renderTarget && !caps.blendable && !caps.storage && !caps.depthTarget
+                && !caps.storageAtomic && caps.renderSamples == .one, "\(format)")
       default:
         // The other colour formats are sampled and blitted; the compressed ones need the GPU's TEXTURE_FEATURES (the fake has none).
         #expect(caps.sampled == !format.isCompressed && !caps.renderTarget && !caps.storage && !caps.depthTarget && !caps.storageAtomic, "\(format)")
@@ -82,6 +89,11 @@ private func unsupported(_ body: () throws -> Void) -> Bool {
     #expect(!image(layers: 4))
     #expect(!image(layers: 6, dimension: .cube))
     #expect(!image(depth: 4, dimension: .d3))
+    // The pure integer formats are drawn into (raw tiles), not multisampled, not sparse.
+    for f in [PixelFormat.r8uint, .r16sint, .rg16sint, .rgba8uint, .rg32uint, .rgba32sint, .rgb10a2uint] {
+      #expect(!image(f, usage: .renderTarget | .copySource | .copyDestination | .sampled), "\(f)")
+      #expect(image(f, samples: 4, usage: .renderTarget), "\(f)")
+    }
     #expect(!image(samples: 4, usage: .renderTarget))
     #expect(image(samples: 32, usage: .renderTarget))
     #expect(!image())

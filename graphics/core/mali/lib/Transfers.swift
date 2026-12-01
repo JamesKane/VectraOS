@@ -496,6 +496,9 @@ extension MaliDevice {
       case .float(let r, let g, let b, let a):
         if TexelCodec.handles(f) { unsafe TexelCodec.encode(f, [r, g, b, a], to: base) }
       case .uint(let r, let g, let b, let a):
+        if f == .rgb10a2uint {
+          unsafe base.storeBytes(of: min(r, 1023) | min(g, 1023) << 10 | min(b, 1023) << 20 | min(a, 3) << 30, as: UInt32.self)
+        }
         if let c = TexelCodec.channels(f) {
           let raw = [r, g, b, a]
           for k in 0..<c.count { unsafe TexelCodec.store(base, k * c.bits / 8, bits: c.bits, raw[k]) }

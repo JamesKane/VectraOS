@@ -111,6 +111,8 @@ A `RenderPassRequest`, the pass of one draw, takes the same heap (`heapAddress`,
 A draw may kill an earlier fragment (valhall 06.10.3) only if it does not read the destination and cannot discard.
 A draw whose fragment shader can discard sets the draw flags' shader-modifies-coverage bit (valhall 06.9.1).
 The colour target is `rgba8`, `bgra8` or, for sRGB, `rgba8srgb` or `bgra8srgb` (`ColourFormat`): the same bytes, whose clear word is encoded (`ColourFormat.srgbEncode`, no libm) and whose blend descriptors carry the sRGB bits, so the blend runs in light; the render target descriptor's own sRGB bit is left clear.
+A colour target may also be a pure integer format (`ColourFormat.integer`, an `IntegerColour`: one, two or four components of 8, 16 or 32 bits, signed or not, or the packed 10:10:10:2), a raw target: its internal format is RAW8 to RAW128 by the pixel's bytes rounded up to a power of two (which is also what the tile plan gives it), its writeback format the raw one of exactly the pixel's bytes, its swizzle the identity, no dithering, and its clear words zero (an integer attachment is cleared by a draw).
+`BlendDescriptor(integer:)` is its Opaque descriptor: the format's own texel format word (UINT 128 or SINT 192, plus 8 for each component after the first, plus 3, 4 or 5 for 8, 16 or 32 bits; order RGBA for four components, RGB1 for fewer) as the memory format, and the format's real component count; an empty mask is Off, and a blend, a partial mask or a logic operation on it needs a blend shader that is not made (`BlendDescriptor.integerRefusal` says which). `FramePreload.integer` gives the preload's descriptor the same.
 The target is cleared at the start of the pass; a pass that loads the target from memory needs frame shaders, which are not made.
 
 ## Pipeline state
@@ -136,6 +138,7 @@ valhallbackend(2), shadercompiler(2), mali(3), gpu-test(8)
 
 # BUGS
 
+An integer target has no blend shader: a partial colour write mask, a logic operation, or a blend of one is refused by `BlendDescriptor.integerRefusal`. Whether the Opaque descriptor of a raw target takes its real component count or four (the blender's rule for the blendable formats) is taken from the blend shader's own descriptor (valhall 09 section 9.10) and judged only on the board.
 On the G720, with bit 21 set every scissor array the probe makes raises DATA_INVALID_FAULT (data 0x10c) at the run and the pass is lost: 8 or 16-byte boxes, 64-byte, 4096-byte or 4 GiB-aligned, lengths 0, 1, 2 and 255, with the index stored in the position pass. An ordinary box in the register with bit 21 set faulted too in one scene and cut as a box in another. Without bit 21 an address and length in the register is read as an empty box, with no fault.
 The linear and u-interleaved layouts are made, the u-interleaved only for formats the CPU reads through `upload` and `download`; no AFBC, AFRC, block-linear or YUV planes, no multisampled descriptors, no ASTC 3D planes, and no sample corner or crop dimensions.
 Whether the render target descriptor's sRGB bit is also set for an sRGB colour target is not established: the tile buffer is taken to hold the encoded bytes, and the bit to encode again on writeback, so it is left clear.
