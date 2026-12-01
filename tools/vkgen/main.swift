@@ -10,7 +10,11 @@
 //   vkgen --venus OUTPUT.h PROTOCOL.swift ENTRIES.swift vk.xml VK_EXT_command_serialization.xml VK_MESA_venus_protocol.xml
 
 #if canImport(FoundationEssentials)
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
 #else
 import Foundation
 #endif

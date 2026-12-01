@@ -4,7 +4,12 @@
 // tests that compare them with glibc (natively it is the floor's,
 // platform/floor).
 
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
+import HostSystem
 import Sys
 
 enum Platform {
@@ -27,8 +32,8 @@ enum Platform {
     set { ThreadSlot.value = newValue }
   }
 
-  static func allocate(_ n: Int) -> UnsafeMutableRawPointer? { unsafe Glibc.malloc(n) }
-  static func release(_ p: UnsafeMutableRawPointer) { unsafe Glibc.free(p) }
+  static func allocate(_ n: Int) -> UnsafeMutableRawPointer? { unsafe HostSystem.malloc(n) }
+  static func release(_ p: UnsafeMutableRawPointer) { unsafe HostSystem.free(p) }
 
   struct Entry: @unchecked Sendable {
     let f: @convention(c) (UInt) -> Void

@@ -7,8 +7,18 @@
 // and below in their last digits; the rest are random digit strings,
 // exponents at the extremes, subnormals, hex floats, inf and nan, junk.
 
+// The comparison is with glibc, and Float80 (x86) is its oracle: on an x86-64
+// Linux host. Anywhere else the file is the one disabled test at its end,
+// which says so.
+
+#if canImport(Glibc) && arch(x86_64)
 import Foundation
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
+import HostSystem
 @testable import LibC
 import Testing
 
@@ -83,7 +93,7 @@ func exactMidpoint(_ a: Double) -> String {
       let start = p.baseAddress!
       var hostEnd: UnsafeMutablePointer<CChar>?, ourEnd: UnsafeMutablePointer<CChar>?
       errno = 0
-      let h = Glibc.strtod(start, &hostEnd)
+      let h = HostSystem.strtod(start, &hostEnd)
       let hostErrno = errno
       errno = 0
       let o = LibC.strtod(start, &ourEnd)
@@ -100,7 +110,7 @@ func exactMidpoint(_ a: Double) -> String {
         }
       }
       errno = 0
-      let hf = Glibc.strtof(start, &hostEnd)
+      let hf = HostSystem.strtof(start, &hostEnd)
       let hostErrnoF = errno
       errno = 0
       let of = LibC.strtof(start, &ourEnd)
@@ -117,3 +127,9 @@ func exactMidpoint(_ a: Double) -> String {
   }
   #expect(failures == 0, "\(failures) of \(2 * strtodCases) differ")
 }
+
+#else
+import Testing
+@Test(.disabled("compares strtod and its kin with glibc's and Float80's: needs an x86-64 Linux host (glibc, and Float80 as the truth)"))
+func strtodMatchesGlibc() {}
+#endif

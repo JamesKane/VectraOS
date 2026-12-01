@@ -8,10 +8,15 @@
 // since librsvg blends sRGB's bytes and UICore light; pictures resample
 // to any size; and both reach the screen through the colour atlas.
 
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
 import GlyphAtlas
 import IconGen
 import Raster
+import HostSystem
 import Testing
 import TextLayout
 import UICore
@@ -69,7 +74,7 @@ private func librsvg(_ text: String, size: Int) throws -> [UInt8]? {
   let input = dir.appending(path: "icon.svg"), output = dir.appending(path: "icon.rgba")
   try Data(text.utf8).write(to: input)
   let command = "/usr/bin/magick -background none 'RSVG:\(input.path)' -depth 8 'RGBA:\(output.path)' 2>/dev/null"
-  guard system(command) == 0 else { return nil }
+  guard shell(command) == 0 else { return nil }
   let bytes = [UInt8](try Data(contentsOf: output))
   return bytes.count == size * size * 4 ? bytes : nil
 }

@@ -7,7 +7,12 @@
 // Then what tmux can't show: SGR's colours, replies, the title,
 // scrollback, resizing, and the keys' encodings.
 
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
+import HostSystem
 import Testing
 import TerminalCore
 
@@ -21,18 +26,7 @@ func tmux(_ bytes: [UInt8], columns: Int, rows: Int, tag: Int) -> (lines: [Strin
   guard let f = fopen(input, "wb") else { return nil }
   _ = bytes.withUnsafeBytes { fwrite($0.baseAddress, 1, $0.count, f) }
   fclose(f)
-  func sh(_ command: String) -> String {
-    guard let p = popen(command, "r") else { return "" }
-    var out = [UInt8]()
-    var buffer = [UInt8](repeating: 0, count: 4096)
-    while true {
-      let n = fread(&buffer, 1, buffer.count, p)
-      if n <= 0 { break }
-      out += buffer[0..<n]
-    }
-    pclose(p)
-    return String(decoding: out, as: UTF8.self)
-  }
+  func sh(_ command: String) -> String { shellOutput(command) }
   let t = "/usr/bin/tmux -L \(socket) -f /dev/null"
   _ = sh("\(t) new-session -d -x \(columns) -y \(rows) 'stty raw -echo onlcr opost; cat \(input); printf done > \(dir)/done; sleep 30' 2>&1")
   // Until cat has written it all.

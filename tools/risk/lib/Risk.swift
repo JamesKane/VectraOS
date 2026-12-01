@@ -274,3 +274,58 @@ func sourcePaths(_ line: String) -> [String] {
   }
   return out
 }
+
+/// What keeps a SwiftPM target building on the Mac as well as on Linux:
+/// the problems in one Swift file's `text`, each as `path:line: why`.
+/// An `import Glibc` must sit under an `#if` that names Glibc, Darwin or Linux
+/// (the other branch imports Darwin or Glibc), and the module's name must not
+/// qualify a call (`Glibc.close`: there is no such module on the Mac;
+/// HostSystem's re-export, `HostSystem.close`, is the same call on both).
+/// A test that depends on the development platform is an anti-pattern.
+public func hostPortabilityProblems(path: String, text: String) -> [String] {
+  var problems: [String] = []
+  var conditions: [Bool] = []  // for each open #if: does it name Glibc or Linux
+  var number = 0
+  for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+    number += 1
+    let trimmed = line.drop { $0 == " " || $0 == "\t" }
+    if trimmed.hasPrefix("#if") {
+      conditions.append(namesAPlatform(trimmed))
+    } else if trimmed.hasPrefix("#endif") {
+      if !conditions.isEmpty { conditions.removeLast() }
+    } else if trimmed.hasPrefix("#elseif") {
+      if namesAPlatform(trimmed), !conditions.isEmpty {
+        conditions[conditions.count - 1] = true
+      }
+    } else if trimmed.hasPrefix("import Glibc") || trimmed.hasPrefix("@_exported import Glibc") {
+      if !conditions.contains(true) {
+        problems.append("\(path):\(number): `import Glibc` outside `#if canImport(Glibc)`; add `#elseif canImport(Darwin) import Darwin`")
+      }
+    } else if !trimmed.hasPrefix("//"), qualifiesWithGlibc(trimmed), !conditions.contains(true) {
+      problems.append("\(path):\(number): `Glibc.` qualifies a name, and the Mac has no such module; use `HostSystem.` (import HostSystem)")
+    }
+  }
+  return problems
+}
+
+/// Whether a condition names the libc or the OS, so that its branches are
+/// one platform's: `canImport(Glibc)`, `canImport(Darwin)` (whose `#else` is
+/// Glibc), `os(Linux)`, `os(macOS)`.
+private func namesAPlatform(_ condition: Substring) -> Bool {
+  condition.contains("Glibc") || condition.contains("Darwin") || condition.contains("os(Linux)") || condition.contains("os(macOS)")
+}
+
+/// Whether `line` writes `Glibc.name` (a `Glibc.` right after an
+/// identifier character is part of a longer word).
+private func qualifiesWithGlibc(_ line: Substring) -> Bool {
+  var rest = line
+  while let r = rest.firstRange(of: "Glibc.") {
+    let before = rest[..<r.lowerBound].last
+    let after = rest[r.upperBound...].first
+    if !(before.map { $0.isLetter || $0.isNumber || $0 == "_" } ?? false), after.map({ $0.isLetter || $0 == "_" }) ?? false {
+      return true
+    }
+    rest = rest[r.upperBound...]
+  }
+  return false
+}

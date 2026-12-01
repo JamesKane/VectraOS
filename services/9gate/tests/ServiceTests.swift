@@ -7,7 +7,11 @@
 
 import Factotum
 import Gate
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 import IP
 import IPC
 import Ndb

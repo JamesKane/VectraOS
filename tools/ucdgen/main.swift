@@ -4,8 +4,16 @@
 // DATA-DIR (data/unicode): normalization and case folding to OUTPUT, the
 // segmentation properties (M6h) to SegmentationTables.swift beside it.
 
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 import UCDGen
 
 let args = CommandLine.arguments

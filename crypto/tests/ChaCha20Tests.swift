@@ -4,7 +4,11 @@
 // every Wycheproof ChaCha20-Poly1305 case (data/wycheproof: valid and
 // invalid tags, edge-case lengths), and 9front's libsec on random inputs.
 
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
 import LibsecOracle
 import TDCrypto
 import Testing

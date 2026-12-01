@@ -6,7 +6,11 @@
 // isn't a click), slots kept by key and dropped when not built, and a
 // frame that draws what the last did reporting no change.
 
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
 import GlyphAtlas
 import OpenType
 import Testing

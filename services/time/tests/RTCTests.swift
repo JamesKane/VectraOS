@@ -5,7 +5,11 @@
 // 12- or 24-hour, with and without the century register), and readings no
 // date fits.
 
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 import RTC
 import Testing
 

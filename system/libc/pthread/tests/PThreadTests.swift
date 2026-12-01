@@ -4,7 +4,12 @@
 // call returns, compared with the host's glibc on the same scenario where
 // POSIX defines it, and the objects under contention.
 
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
+import HostSystem
 import PThread
 import Synchronization
 import Testing
@@ -17,6 +22,11 @@ final class Object {
 }
 
 // MARK: Mutexes, against glibc
+
+// What POSIX leaves to the implementation (a bad type's error, timed waits'
+// clocks, an unlock by a non-owner) is compared with glibc's answers, so
+// these run on Linux only.
+#if canImport(Glibc)
 
 /// What a scenario's calls return, for a mutex of `type`: lock, lock again,
 /// trylock, unlock, unlock, unlock (one too many for recursive's two), and
@@ -44,27 +54,27 @@ func mutexScenario(type: Int32, ours: Bool) -> [Int32] {
     codes.append(PThread.pthread_mutex_destroy(m.p))
   } else {
     var attr = pthread_mutexattr_t(), m = pthread_mutex_t()
-    _ = Glibc.pthread_mutexattr_init(&attr)
-    codes.append(Glibc.pthread_mutexattr_settype(&attr, type))
-    codes.append(Glibc.pthread_mutex_init(&m, &attr))
-    codes.append(Glibc.pthread_mutex_lock(&m))
-    codes.append(type == PTHREAD_MUTEX_NORMAL ? -1 : Glibc.pthread_mutex_lock(&m))
-    codes.append(Glibc.pthread_mutex_trylock(&m))
-    codes.append(Glibc.pthread_mutex_unlock(&m))
-    codes.append(type == PTHREAD_MUTEX_NORMAL ? -1 : Glibc.pthread_mutex_unlock(&m))
-    codes.append(type == PTHREAD_MUTEX_NORMAL ? -1 : Glibc.pthread_mutex_unlock(&m))
-    codes.append(Glibc.pthread_mutex_lock(&m))
+    _ = HostSystem.pthread_mutexattr_init(&attr)
+    codes.append(HostSystem.pthread_mutexattr_settype(&attr, type))
+    codes.append(HostSystem.pthread_mutex_init(&m, &attr))
+    codes.append(HostSystem.pthread_mutex_lock(&m))
+    codes.append(type == PTHREAD_MUTEX_NORMAL ? -1 : HostSystem.pthread_mutex_lock(&m))
+    codes.append(HostSystem.pthread_mutex_trylock(&m))
+    codes.append(HostSystem.pthread_mutex_unlock(&m))
+    codes.append(type == PTHREAD_MUTEX_NORMAL ? -1 : HostSystem.pthread_mutex_unlock(&m))
+    codes.append(type == PTHREAD_MUTEX_NORMAL ? -1 : HostSystem.pthread_mutex_unlock(&m))
+    codes.append(HostSystem.pthread_mutex_lock(&m))
     let other = Atomic<Int32>(0)
     withUnsafeMutablePointer(to: &m) { mp in
       let address = UInt(bitPattern: mp)
       let t = Thread {
-        other.store(Glibc.pthread_mutex_unlock(UnsafeMutablePointer<pthread_mutex_t>(bitPattern: address)!), ordering: .relaxed)
+        other.store(HostSystem.pthread_mutex_unlock(UnsafeMutablePointer<pthread_mutex_t>(bitPattern: address)!), ordering: .relaxed)
       }
       t.join()
     }
     codes.append(type == PTHREAD_MUTEX_NORMAL ? -1 : other.load(ordering: .relaxed))
-    if type != PTHREAD_MUTEX_NORMAL { codes.append(Glibc.pthread_mutex_unlock(&m)) }
-    codes.append(Glibc.pthread_mutex_destroy(&m))
+    if type != PTHREAD_MUTEX_NORMAL { codes.append(HostSystem.pthread_mutex_unlock(&m)) }
+    codes.append(HostSystem.pthread_mutex_destroy(&m))
   }
   return codes
 }
@@ -78,35 +88,35 @@ func mutexesAnswerAsGlibcs(type: Int32) {
 @Test func attributesAnswerAsGlibcs() {
   let a = Object()
   var g = pthread_mutexattr_t()
-  _ = Glibc.pthread_mutexattr_init(&g)
+  _ = HostSystem.pthread_mutexattr_init(&g)
   _ = PThread.pthread_mutexattr_init(a.p)
-  #expect(PThread.pthread_mutexattr_settype(a.p, 7) == Glibc.pthread_mutexattr_settype(&g, 7))
+  #expect(PThread.pthread_mutexattr_settype(a.p, 7) == HostSystem.pthread_mutexattr_settype(&g, 7))
   var t1: Int32 = -1, t2: Int32 = -1
   _ = PThread.pthread_mutexattr_gettype(a.p, &t1)
-  _ = Glibc.pthread_mutexattr_gettype(&g, &t2)
+  _ = HostSystem.pthread_mutexattr_gettype(&g, &t2)
   #expect(t1 == t2)
   var ga = pthread_attr_t()
-  _ = Glibc.pthread_attr_init(&ga)
+  _ = HostSystem.pthread_attr_init(&ga)
   let pa = Object()
   _ = PThread.pthread_attr_init(pa.p)
-  #expect(PThread.pthread_attr_setdetachstate(pa.p, 5) == Glibc.pthread_attr_setdetachstate(&ga, 5))
-  #expect(PThread.pthread_attr_setdetachstate(pa.p, 1) == Glibc.pthread_attr_setdetachstate(&ga, 1))
+  #expect(PThread.pthread_attr_setdetachstate(pa.p, 5) == HostSystem.pthread_attr_setdetachstate(&ga, 5))
+  #expect(PThread.pthread_attr_setdetachstate(pa.p, 1) == HostSystem.pthread_attr_setdetachstate(&ga, 1))
   var d1: Int32 = 0, d2: Int32 = 0
   _ = PThread.pthread_attr_getdetachstate(pa.p, &d1)
-  _ = Glibc.pthread_attr_getdetachstate(&ga, &d2)
+  _ = HostSystem.pthread_attr_getdetachstate(&ga, &d2)
   #expect(d1 == d2)
-  #expect(PThread.pthread_attr_setstacksize(pa.p, 100) == Glibc.pthread_attr_setstacksize(&ga, 100))
-  #expect(PThread.pthread_attr_setstacksize(pa.p, 1 << 20) == Glibc.pthread_attr_setstacksize(&ga, 1 << 20))
+  #expect(PThread.pthread_attr_setstacksize(pa.p, 100) == HostSystem.pthread_attr_setstacksize(&ga, 100))
+  #expect(PThread.pthread_attr_setstacksize(pa.p, 1 << 20) == HostSystem.pthread_attr_setstacksize(&ga, 1 << 20))
   var s1 = 0, s2 = 0
   _ = PThread.pthread_attr_getstacksize(pa.p, &s1)
-  _ = Glibc.pthread_attr_getstacksize(&ga, &s2)
+  _ = HostSystem.pthread_attr_getstacksize(&ga, &s2)
   #expect(s1 == s2)
   let ca = Object()
   var gc = pthread_condattr_t()
-  _ = Glibc.pthread_condattr_init(&gc)
+  _ = HostSystem.pthread_condattr_init(&gc)
   _ = PThread.pthread_condattr_init(ca.p)
-  #expect(PThread.pthread_condattr_setclock(ca.p, 1) == Glibc.pthread_condattr_setclock(&gc, 1))
-  #expect(PThread.pthread_condattr_setclock(ca.p, 99) == Glibc.pthread_condattr_setclock(&gc, 99))
+  #expect(PThread.pthread_condattr_setclock(ca.p, 1) == HostSystem.pthread_condattr_setclock(&gc, 1))
+  #expect(PThread.pthread_condattr_setclock(ca.p, 99) == HostSystem.pthread_condattr_setclock(&gc, 99))
 }
 
 /// An absolute time `ms` from now on `clock`, as a timespec.
@@ -131,15 +141,15 @@ func after(_ ms: Int, clock: clockid_t = CLOCK_REALTIME) -> timespec {
     code.store(PThread.pthread_mutex_timedlock(UnsafeMutableRawPointer(bitPattern: held)!, &t), ordering: .relaxed)
   }.join()
   var gm = pthread_mutex_t(), gc = pthread_cond_t()
-  _ = Glibc.pthread_mutex_init(&gm, nil)
-  _ = Glibc.pthread_cond_init(&gc, nil)
-  _ = Glibc.pthread_mutex_lock(&gm)
+  _ = HostSystem.pthread_mutex_init(&gm, nil)
+  _ = HostSystem.pthread_cond_init(&gc, nil)
+  _ = HostSystem.pthread_mutex_lock(&gm)
   let gcode = Atomic<Int32>(0)
   withUnsafeMutablePointer(to: &gm) { gp in
     let address = UInt(bitPattern: gp)
     Thread {
       var t = after(20)
-      gcode.store(Glibc.pthread_mutex_timedlock(UnsafeMutablePointer(bitPattern: address)!, &t), ordering: .relaxed)
+      gcode.store(HostSystem.pthread_mutex_timedlock(UnsafeMutablePointer(bitPattern: address)!, &t), ordering: .relaxed)
     }.join()
   }
   #expect(code.load(ordering: .relaxed) == gcode.load(ordering: .relaxed))
@@ -148,7 +158,7 @@ func after(_ ms: Int, clock: clockid_t = CLOCK_REALTIME) -> timespec {
   let start = Clock.monotonicNow
   let ours = PThread.pthread_cond_timedwait(c.p, m.p, &t)
   #expect(Clock.monotonicNow - start >= 19_000_000)
-  let glibc = Glibc.pthread_cond_timedwait(&gc, &gm, &t)
+  let glibc = HostSystem.pthread_cond_timedwait(&gc, &gm, &t)
   #expect(ours == glibc)
   _ = PThread.pthread_condattr_init(ca.p)
   _ = PThread.pthread_condattr_setclock(ca.p, CLOCK_MONOTONIC)
@@ -157,10 +167,15 @@ func after(_ ms: Int, clock: clockid_t = CLOCK_REALTIME) -> timespec {
   var tm = after(20, clock: CLOCK_MONOTONIC)
   #expect(PThread.pthread_cond_timedwait(mc.p, m.p, &tm) == ETIMEDOUT)
   var bad = timespec(tv_sec: 0, tv_nsec: 2_000_000_000)
-  #expect(PThread.pthread_cond_timedwait(c.p, m.p, &bad) == Glibc.pthread_cond_timedwait(&gc, &gm, &bad))
+  #expect(PThread.pthread_cond_timedwait(c.p, m.p, &bad) == HostSystem.pthread_cond_timedwait(&gc, &gm, &bad))
   _ = PThread.pthread_mutex_unlock(m.p)
-  _ = Glibc.pthread_mutex_unlock(&gm)
+  _ = HostSystem.pthread_mutex_unlock(&gm)
 }
+
+#else
+@Test(.disabled("compares our pthreads' error codes with glibc's (what POSIX leaves unspecified): needs a Linux host"))
+func pthreadsAnswerAsGlibcs() {}
+#endif
 
 // MARK: Threads
 
@@ -177,8 +192,12 @@ let addOne: StartRoutine = { arg in UnsafeMutableRawPointer(bitPattern: UInt(bit
     #expect(PThread.pthread_join(threads[i], &result) == 0)
     #expect(UInt(bitPattern: result) == UInt(0x1000 * (i + 1) + 1))
   }
-  // Joining yourself: EDEADLK, as glibc's.
-  #expect(PThread.pthread_join(PThread.pthread_self(), nil) == Glibc.pthread_join(Glibc.pthread_self(), nil))
+  // Joining yourself: EDEADLK, as glibc's (Darwin's join of itself isn't an error to compare).
+  #if canImport(Glibc)
+  #expect(PThread.pthread_join(PThread.pthread_self(), nil) == HostSystem.pthread_join(HostSystem.pthread_self(), nil))
+  #else
+  #expect(PThread.pthread_join(PThread.pthread_self(), nil) == 35)  // EDEADLK on Linux, which our libc follows
+  #endif
   #expect(PThread.pthread_equal(PThread.pthread_self(), PThread.pthread_self()) != 0)
 }
 
@@ -368,16 +387,9 @@ let onceRuns = Atomic<Int>(0)
 
 /// A host thread, for a scenario's other side.
 final class Thread {
-  var t = pthread_t()
-  init(_ body: @escaping @Sendable () -> Void) {
-    let box = Unmanaged.passRetained(Box(body)).toOpaque()
-    Glibc.pthread_create(&t, nil, { arg in
-      Unmanaged<Box>.fromOpaque(arg!).takeRetainedValue().body()
-      return nil
-    }, box)
-  }
-  func join() { Glibc.pthread_join(t, nil) }
-  final class Box { let body: @Sendable () -> Void; init(_ b: @escaping @Sendable () -> Void) { body = b } }
+  var t: pthread_t?
+  init(_ body: @escaping @Sendable () -> Void) { t = startThread(body) }
+  func join() { if let t { HostSystem.pthread_join(t, nil) } }
 }
 
 enum Clock {

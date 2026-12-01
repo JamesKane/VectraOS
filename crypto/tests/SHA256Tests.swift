@@ -8,8 +8,16 @@
 // pieces, and 9front's libsec on random inputs (architecture §17).
 // TODHCHAI_CRYPTO_CASES=N runs N random cases a function instead of 300.
 
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 import LibsecOracle
 import TDCrypto
 import Testing

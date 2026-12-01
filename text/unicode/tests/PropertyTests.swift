@@ -5,7 +5,11 @@
 // Default_Ignorable_Code_Point (DerivedCoreProperties.txt), and one level
 // of canonical decomposition against NFD.
 
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
 import TDUnicode
 import Testing
 import UCDGen

@@ -10,7 +10,11 @@
 //   mismatch writes the drawing (binary PPM) to .build/kit-frame/ to look
 //   at; VX_KIT_RECORD=1 records the digests anew.
 
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
 import GlyphAtlas
 import OpenType
 import Testing

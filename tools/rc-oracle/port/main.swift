@@ -13,7 +13,12 @@
 //   rcport FILE [ARG...] | rcport -c TEXT [ARG...]
 
 import Foundation
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
+import HostSystem
 import Rc
 final class FdStream: RcStream {
   var fd: Int32
@@ -26,7 +31,7 @@ final class FdStream: RcStream {
     guard fd >= 0 else { return }
     var at = 0
     while at < bytes.count {
-      let n = bytes[at...].withUnsafeBytes { Glibc.write(fd, $0.baseAddress, $0.count) }
+      let n = bytes[at...].withUnsafeBytes { HostSystem.write(fd, $0.baseAddress, $0.count) }
       if n < 0 {
         if errno == EINTR { continue }
         return
@@ -38,14 +43,14 @@ final class FdStream: RcStream {
     guard fd >= 0 else { return nil }
     var buf = [UInt8](repeating: 0, count: 65536)
     while true {
-      let n = buf.withUnsafeMutableBytes { Glibc.read(fd, $0.baseAddress, $0.count) }
+      let n = buf.withUnsafeMutableBytes { HostSystem.read(fd, $0.baseAddress, $0.count) }
       if n < 0 && errno == EINTR { continue }
       if n <= 0 { return nil }
       return Array(buf[0..<n])
     }
   }
   func close() {
-    if fd >= 0 && !keep { _ = Glibc.close(fd) }
+    if fd >= 0 && !keep { _ = HostSystem.close(fd) }
     if !keep { fd = -1 }
   }
 }
@@ -159,7 +164,7 @@ final class LinuxSystem: RcSystem {
     case .readWrite: flags = O_RDWR  // 9front unix.c's Open: no create
     case .append: flags = O_WRONLY | O_CREAT | O_APPEND
     }
-    let fd = Glibc.open(absolute(path), flags | O_CLOEXEC, 0o666)
+    let fd = HostSystem.open(absolute(path), flags | O_CLOEXEC, 0o666)
     return fd < 0 ? nil : FdStream(fd)
   }
 
@@ -177,7 +182,7 @@ final class LinuxSystem: RcSystem {
   }
 
   func start(_ path: String, _ argv: [String], fds: [Int32: RcStream], environment: [String]) -> RcJob? {
-    var actions = posix_spawn_file_actions_t()
+    var actions = spawnFileActions()
     posix_spawn_file_actions_init(&actions)
     posix_spawn_file_actions_addchdir_np(&actions, cwd)
     defer { posix_spawn_file_actions_destroy(&actions) }
@@ -192,15 +197,15 @@ final class LinuxSystem: RcSystem {
         cloexecPipe(&p)
         if target == 0 {
           src = fcntl(p[0], F_DUPFD_CLOEXEC, 100)
-          _ = Glibc.close(p[0])
+          _ = HostSystem.close(p[0])
           let w = p[1]
           pumpsToStart.append {
             while let b = stream.read() { FdStream(w).write(b) }
-            _ = Glibc.close(w)
+            _ = HostSystem.close(w)
           }
         } else {
           src = fcntl(p[1], F_DUPFD_CLOEXEC, 100)
-          _ = Glibc.close(p[1])
+          _ = HostSystem.close(p[1])
           let r = p[0]
           pumpsToStart.append {
             let rs = FdStream(r)
@@ -214,7 +219,7 @@ final class LinuxSystem: RcSystem {
     }
     for t: Int32 in 0...2 where fds[t] == nil { posix_spawn_file_actions_addclose(&actions, t) }
 
-    var attr = posix_spawnattr_t()
+    var attr = spawnAttributes()
     posix_spawnattr_init(&attr)
     defer { posix_spawnattr_destroy(&attr) }
     var sigs = sigset_t()
@@ -233,7 +238,7 @@ final class LinuxSystem: RcSystem {
     }
     var pid: pid_t = 0
     let rcode = posix_spawn(&pid, absolute(path), &actions, &attr, cArgs, cEnv)
-    for fd in parentClose { _ = Glibc.close(fd) }
+    for fd in parentClose { _ = HostSystem.close(fd) }
     if rcode != 0 { return nil }
     let job = Job(pid: pid)
     for body in pumpsToStart {
@@ -321,7 +326,7 @@ struct Main {
 }
 
 func cloexecPipe(_ p: inout [Int32]) {
-  _ = p.withUnsafeMutableBufferPointer { Glibc.pipe($0.baseAddress!) }
+  _ = p.withUnsafeMutableBufferPointer { HostSystem.pipe($0.baseAddress!) }
   _ = fcntl(p[0], F_SETFD, FD_CLOEXEC)
   _ = fcntl(p[1], F_SETFD, FD_CLOEXEC)
 }

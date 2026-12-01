@@ -7,9 +7,19 @@
 // one mutex; a SYNC_WAIT polls its eventfd after letting go of it. Any
 // failure is the end of the connection (the server disconnects on errors).
 
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 import TDVtest
 import VenusDriver
+
+#if canImport(Glibc)
+private let sendFlags = Int32(MSG_NOSIGNAL)
+#else
+private let sendFlags: Int32 = 0  // Darwin's: SO_NOSIGPIPE on the socket
+#endif
 
 public final class VtestTransport: VenusTransport {
   let fd: Int32
@@ -32,7 +42,17 @@ public final class VtestTransport: VenusTransport {
     pthread_mutex_init(&io, nil)
     pthread_mutex_init(&state, nil)
     let path = path ?? (getenv("VTEST_SOCKET_NAME").map { String(cString: $0) }) ?? "/tmp/.virgl_test"
+    #if canImport(Glibc)
     fd = socket(AF_UNIX, Int32(SOCK_STREAM.rawValue) | Int32(SOCK_CLOEXEC.rawValue), 0)
+    #else
+    // Darwin has no SOCK_CLOEXEC: close-on-exec is set after.
+    fd = socket(AF_UNIX, SOCK_STREAM, 0)
+    if fd >= 0 {
+      _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+      var on: Int32 = 1  // and no SIGPIPE for a send to a closed peer, as MSG_NOSIGNAL's
+      _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+    }
+    #endif
     guard fd >= 0 else { throw VenusLost() }
     var address = sockaddr_un()
     address.sun_family = sa_family_t(AF_UNIX)
@@ -83,7 +103,7 @@ public final class VtestTransport: VenusTransport {
   func write(_ bytes: [UInt8]) throws(VenusLost) {
     var sent = 0
     while sent < bytes.count {
-      let n = bytes.withUnsafeBytes { b in send(fd, b.baseAddress! + sent, b.count - sent, Int32(MSG_NOSIGNAL)) }
+      let n = bytes.withUnsafeBytes { b in send(fd, b.baseAddress! + sent, b.count - sent, sendFlags) }
       if n < 0 && errno == EINTR { continue }
       guard n > 0 else {
         broken = true

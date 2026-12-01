@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
 import IDL
 import IDLCTests
 @testable import Echo
@@ -160,8 +164,8 @@ let drawing = TestIPC.Drawing(
 let lastStep = TestIPC.Step.style(.triangle)
 
 /// Echo.draw, parsed once: the fuzz decodes thousands of replies.
-let drawModel: Method? = try? echoProtocol().methods.first { $0.name == "draw" }
-func drawMethod() throws -> Method { try #require(drawModel) }
+let drawModel: IPCModel.Method? = try? echoProtocol().methods.first { $0.name == "draw" }
+func drawMethod() throws -> IPCModel.Method { try #require(drawModel) }
 
 /// draw's reply: the steps as a vector of unions.
 func drawReply(_ steps: [TestIPC.Step]) throws -> [UInt8] {

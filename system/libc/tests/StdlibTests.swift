@@ -5,7 +5,12 @@
 // conversions are C23's, so their 0b prefix is compared with glibc's C23
 // entry points (__isoc23_strtol and its kin).
 
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
+import HostSystem
 import LibC
 import Testing
 
@@ -36,7 +41,8 @@ func isoc23<F>(_ name: String, as: F.Type) -> F? {
   return unsafeBitCast(symbol, to: F.self)
 }
 
-@Test func strtolMatchesGlibc() throws {
+@Test(.enabled(if: hostIsGlibc, "compares with glibc's __isoc23_strtol, which only glibc has"))
+func strtolMatchesGlibc() throws {
   let theirs = try #require(isoc23Strtol, "glibc has __isoc23_strtol")
   var r = Random(state: 7)
   let bases: [Int32] = [0, 2, 8, 10, 16, 36] + (2...36).map { Int32($0) }
@@ -65,11 +71,11 @@ func isoc23<F>(_ name: String, as: F.Type) -> F? {
       let start = p.baseAddress!
       // Out of range is undefined for atol: compare where glibc's strtol is in range.
       var end: UnsafeMutablePointer<CChar>?
-      let v = Glibc.strtol(start, &end, 10)
+      let v = HostSystem.strtol(start, &end, 10)
       guard v != Int.max && v != Int.min else { return }
-      #expect(Glibc.atol(start) == LibC.atol(start), "case \(i): atol(\"\(String(cString: start))\")")
+      #expect(HostSystem.atol(start) == LibC.atol(start), "case \(i): atol(\"\(String(cString: start))\")")
       if v >= Int(Int32.min) && v <= Int(Int32.max) {
-        #expect(Glibc.atoi(start) == LibC.atoi(start), "case \(i): atoi(\"\(String(cString: start))\")")
+        #expect(HostSystem.atoi(start) == LibC.atoi(start), "case \(i): atoi(\"\(String(cString: start))\")")
       }
     }
   }
@@ -99,14 +105,15 @@ func isoc23<F>(_ name: String, as: F.Type) -> F? {
   }
   for name in names {
     name.withCString { n in
-      let h = Glibc.getenv(n).map { String(cString: $0) }
+      let h = HostSystem.getenv(n).map { String(cString: $0) }
       let o = LibC.getenv(n, in: UnsafePointer(environ)).map { String(cString: $0) }
       #expect(h == o, "getenv(\"\(name)\")")
     }
   }
 }
 
-@Test func unsignedAndLongLongConversionsMatchGlibc() throws {
+@Test(.enabled(if: hostIsGlibc, "compares with glibc's __isoc23_strtoul and __isoc23_strtoll, which only glibc has"))
+func unsignedAndLongLongConversionsMatchGlibc() throws {
   let strtoul = try #require(isoc23("__isoc23_strtoul", as: StrtoulFunction.self))
   let strtoll = try #require(isoc23("__isoc23_strtoll", as: StrtolFunction.self))
   var r = Random(state: 9)
@@ -134,7 +141,7 @@ func isoc23<F>(_ name: String, as: F.Type) -> F? {
       #expect(hl == Int(ol) && (hostEnd == ourEnd || !valid) && hostErrnoL == errno, "case \(i): strtoll(\"\(text)\", \(base))")
       #expect(UInt64(h) == LibC.strtoull(start, nil, base), "case \(i): strtoull(\"\(text)\", \(base))")
       if hl != Int.max && hl != Int.min && base == 10 {
-        #expect(Glibc.atoll(start) == LibC.atoll(start), "case \(i): atoll(\"\(text)\")")
+        #expect(HostSystem.atoll(start) == LibC.atoll(start), "case \(i): atoll(\"\(text)\")")
       }
     }
   }
@@ -145,7 +152,7 @@ func isoc23<F>(_ name: String, as: F.Type) -> F? {
   for _ in 0..<cases {
     let v = Int(bitPattern: UInt(r.next()) >> UInt(r.below(64)))
     let j = r.below(2) == 0 ? v : 0 &- v
-    if j != Int.min { #expect(Glibc.labs(j) == LibC.labs(j), "labs(\(j))") }
+    if j != Int.min { #expect(HostSystem.labs(j) == LibC.labs(j), "labs(\(j))") }
   }
 }
 
@@ -164,7 +171,7 @@ nonisolated(unsafe) var sortSize = 0
     // Few distinct values in the first byte: many near-ties.
     var host = (0..<(n * size)).map { k in k % size == 0 ? UInt8(r.below(4)) : UInt8(truncatingIfNeeded: r.next()) }
     var ours = host
-    host.withUnsafeMutableBytes { Glibc.qsort($0.baseAddress!, n, size, compareElements) }
+    host.withUnsafeMutableBytes { HostSystem.qsort($0.baseAddress!, n, size, compareElements) }
     ours.withUnsafeMutableBytes { LibC.qsort($0.baseAddress, n, size, compareElements) }
     #expect(host == ours, "case \(i): qsort of \(n) × \(size)")
     // Each element, and some that aren't there, searched for.
@@ -176,7 +183,7 @@ nonisolated(unsafe) var sortSize = 0
       }
       host.withUnsafeBytes { h in
         key.withUnsafeBytes { kp in
-          let found = Glibc.bsearch(kp.baseAddress!, h.baseAddress!, n, size, compareElements)
+          let found = HostSystem.bsearch(kp.baseAddress!, h.baseAddress!, n, size, compareElements)
           let ourFound = LibC.bsearch(kp.baseAddress, h.baseAddress, n, size, compareElements)
           // Equal elements may be found at different places: compare what was found.
           #expect((found == nil) == (ourFound == nil), "case \(i): bsearch")

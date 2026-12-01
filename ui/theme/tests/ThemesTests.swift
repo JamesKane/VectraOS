@@ -5,7 +5,11 @@
 // built (its two fixtures); and the resolver's layers, knobs, borrowed
 // parts and errors behave as D108 says.
 
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
 import NdbFile
 import Testing
 import Themes

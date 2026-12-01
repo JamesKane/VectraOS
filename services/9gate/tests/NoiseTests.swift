@@ -6,7 +6,11 @@
 // fail (the wrong responder key, a changed byte, a message out of turn,
 // a replayed transport message), and the stream's framing.
 
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
 @testable import Noise
 import Testing
 

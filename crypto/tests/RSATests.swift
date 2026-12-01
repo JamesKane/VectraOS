@@ -9,7 +9,11 @@
 // on the raw public operation for random moduli and exponents.
 // TODHCHAI_CRYPTO_CASES=N runs N random cases instead of 300.
 
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
 import LibsecOracle
 @testable import TDCrypto
 import Testing

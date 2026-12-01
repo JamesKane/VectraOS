@@ -3,7 +3,11 @@
 // The text area (M6m part m1): a document of lines edited as a person
 // does. TODHCHAI_EDITOR_SAMPLE=FILE draws one.
 
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
 import GlyphAtlas
 import Testing
 import TextLayout

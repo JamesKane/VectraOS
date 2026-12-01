@@ -5,7 +5,11 @@
 // there against the 1.3.0 renderer), replies round-tripped through the
 // renderer's side, and the committed outputs regenerated from data/venus.
 
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
 import TDVenus
 import Testing
 import VenusGen

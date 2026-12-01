@@ -5,8 +5,16 @@
 // neighbour solicitations answered, router adverts and SLAAC (with the
 // two-hour rule), echoes, and what is refused.
 
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 @testable import Net
 import Testing
 

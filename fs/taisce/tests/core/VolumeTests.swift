@@ -2,7 +2,11 @@
 
 // S0a: checksums, the superblock, free space, and format/open.
 
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 import Taisce
 import TaisceHost
 import Testing

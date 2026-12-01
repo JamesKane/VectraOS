@@ -13,7 +13,11 @@
 // data, and is the one part of the oracle that is not constant time).
 // TODHCHAI_CRYPTO_CASES=N runs N random cases instead of 300.
 
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
 import LibsecOracle
 import TDCrypto
 import Testing

@@ -6,7 +6,11 @@
 // sends them, from the box and as rio's raw runes; the wheel scrolls back,
 // output brings it down; the colours are the theme's.
 
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
 import GlyphAtlas
 import Kit
 import OpenType

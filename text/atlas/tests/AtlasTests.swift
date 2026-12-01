@@ -6,7 +6,11 @@
 // generation moving on); the dirty rectangle covering every change; and
 // the cache's entries the rasterizer's and generator's own output.
 
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
 import GlyphAtlas
 import MSDF
 import OpenType

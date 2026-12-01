@@ -8,8 +8,16 @@
 // segments made by hand: a reset for a closed port, RFC 5961's challenge
 // ACKs, out-of-order data held and SACKed.
 
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 @testable import Net
 import Testing
 

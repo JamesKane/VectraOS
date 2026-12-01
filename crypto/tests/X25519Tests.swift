@@ -6,7 +6,11 @@
 // 9front's libsec on random keys, and the field's arithmetic checked
 // directly (inverses, and the bytes of values around p).
 
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
 import LibsecOracle
 @testable import TDCrypto
 import Testing

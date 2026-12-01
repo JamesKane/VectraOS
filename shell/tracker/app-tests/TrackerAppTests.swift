@@ -13,7 +13,11 @@
 import Foundation
 import Fs
 import FsServer
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 import GlyphAtlas
 import IPC
 import Kit

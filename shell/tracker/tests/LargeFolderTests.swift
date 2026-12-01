@@ -7,7 +7,11 @@
 // TODHCHAI_TRACKER_LISTS=N lists it N times (2), for a profile.
 
 import Fs
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 import IPC
 import Node
 import Sys
