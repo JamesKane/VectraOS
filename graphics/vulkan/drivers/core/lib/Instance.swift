@@ -228,7 +228,7 @@ func fillProperties(_ gpu: any GPUDevice, _ p: inout VkPhysicalDeviceProperties)
 
 /// The numbers of the root block the limits state (RootBlock's, as plain integers).
 enum RootBlockLimits {
-  static let vertexBuffers = 8
+  static let vertexBuffers = RootBlock.maxVertexInputBindings
 }
 
 func core_vkGetPhysicalDeviceProperties(_ physicalDevice: VkPhysicalDevice?,

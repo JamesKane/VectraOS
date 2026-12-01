@@ -69,7 +69,7 @@ func allWords(_ t: FakeTransport) -> [UInt32] { t.memory.flatMap { $0 } }
   @Test func theDeviceSaysItSamplesAndHowManySlotsTheHeapHas() throws {
     let (gpu, _) = try device()
     #expect(gpu.limits.features.sampledImages)
-    #expect(gpu.limits.heapTextures == 4096 && gpu.limits.heapSamplers == 16)
+    #expect(gpu.limits.heapTextures == 4096 && gpu.limits.heapSamplers == 4096)
     #expect(gpu.limits.features.storageImages && gpu.limits.heapStorageImages == 1024)
   }
 
@@ -146,8 +146,8 @@ func allWords(_ t: FakeTransport) -> [UInt32] { t.memory.flatMap { $0 } }
     try gpu.writeTexture(4095, image)
     #expect(throws: GPUError.self) { try gpu.writeTexture(4096, image) }
     #expect(throws: GPUError.self) { try gpu.writeTexture(0, GPUImage(handle: 99, descriptor: ImageDescriptor(format: .rgba8, width: 4, height: 4, usage: .sampled))) }
-    try gpu.writeSampler(15, SamplerDescriptor())
-    #expect(throws: GPUError.self) { try gpu.writeSampler(16, SamplerDescriptor()) }
+    try gpu.writeSampler(4095, SamplerDescriptor())
+    #expect(throws: GPUError.self) { try gpu.writeSampler(4096, SamplerDescriptor()) }
     #expect(throws: GPUError.self) { try gpu.writeStorageImage(0, image) }
   }
 
@@ -169,8 +169,8 @@ func allWords(_ t: FakeTransport) -> [UInt32] { t.memory.flatMap { $0 } }
     let pipeline = try samplingPipeline(gpu)
     try gpu.graphicsQueue.submit(try drawList(gpu, pipeline), wait: 0, signal: 1)
     let words = allWords(t)
-    // The heap's copy: the 16 samplers, then 3 textures.
-    let heapBytes = UInt32((16 + 3) * 32)
+    // The heap's copy: the samplers, then 3 textures.
+    let heapBytes = UInt32((Heap.samplerSlots + 3) * 32)
     var tables: [(address: UInt64, flag: UInt32)] = []
     for i in 0..<words.count - 3 where words[i + 2] == heapBytes && words[i + 3] == 0 && words[i + 1] >> 24 == 1 {
       tables.append((UInt64(words[i]) | UInt64(words[i + 1] & 0xFF_FFFF) << 32, words[i + 1] >> 24))
@@ -179,10 +179,10 @@ func allWords(_ t: FakeTransport) -> [UInt32] { t.memory.flatMap { $0 } }
     // The heap is in memory the VM maps (it has been let go since; the transport kept what it held at the submit).
     let heapAt = tables[0].address
     #expect(heapAt & 63 == 0)
-    // The fragment shader's FAU block names the textures' first entry (16) and the samplers' (0) in table 1.
-    let textureHandle = DescriptorHeap.handle(index: 16)
+    // The fragment shader's FAU block names the textures' first entry (after the samplers) and the samplers' (0) in table 1.
+    let textureHandle = DescriptorHeap.handle(index: Heap.samplerSlots)
     let samplerHandle = DescriptorHeap.handle(index: 0)
-    #expect(textureHandle == 0x0100_0010 && samplerHandle == 0x0100_0000)
+    #expect(textureHandle == 0x0100_0000 | UInt32(Heap.samplerSlots) && samplerHandle == 0x0100_0000)
     #expect(words.contains(textureHandle) && words.contains(samplerHandle))
   }
 
@@ -194,7 +194,7 @@ func allWords(_ t: FakeTransport) -> [UInt32] { t.memory.flatMap { $0 } }
     let descriptor = try TextureDescriptor(image: record.layout, surfaces: record.region.address + UInt64(record.planeAt!)).words()
     let pipeline = try samplingPipeline(gpu)
     try gpu.graphicsQueue.submit(try drawList(gpu, pipeline), wait: 0, signal: 1)
-    // The descriptor, then the 16 samplers' 512 bytes before it, are in a copy the pass was given.
+    // The descriptor, then the samplers' bytes before it, are in a copy the pass was given.
     let words = allWords(t)
     var found = false
     for i in 0..<words.count - 8 where Array(words[i..<i + 8]) == descriptor { found = true }
@@ -234,7 +234,7 @@ func allWords(_ t: FakeTransport) -> [UInt32] { t.memory.flatMap { $0 } }
       }
       return nil
     }
-    let heapBytes = UInt32((16 + 3) * 32)
+    let heapBytes = UInt32((Heap.samplerSlots + 3) * 32)
     var tables: [(address: UInt64, size: UInt64)] = []
     for m in t.memory {
       for i in 0..<m.count - 3 where m[i + 2] == heapBytes && m[i + 3] == 0 && m[i + 1] >> 24 == 1 {
@@ -245,7 +245,7 @@ func allWords(_ t: FakeTransport) -> [UInt32] { t.memory.flatMap { $0 } }
     // The heap, whole.
     #expect(inside(tables[0].address, tables[0].size))
     // The texture's descriptor at its slot: its plane array, and the plane's texels.
-    let entry = tables[0].address + UInt64(16 + 2) * 32
+    let entry = tables[0].address + UInt64(Heap.samplerSlots + 2) * 32
     let surfaces = UInt64(try #require(word(entry + 16))) | UInt64(try #require(word(entry + 20))) << 32
     #expect(inside(surfaces, 32))
     let record = gpu.images[image.handle]!

@@ -35,6 +35,7 @@ public struct DescriptorBinding {
   public var binding: UInt32, count: UInt32
   public var kind: DescriptorKind
   public var dynamic: Bool
+  public var inlineBytes: Int
 }
 public enum DescriptorKind {
   case uniformBuffer, storageBuffer, sampledImage, sampler
@@ -71,13 +72,14 @@ The `SpecId` decorations are gone; the module has no specialization constants le
 A division by zero, an operation outside that list and a constant out of range are errors (`invalid`, `unsupported`, `malformed`).
 Only the entry point named, of the stage given, is kept in the module.
 
-The root block is 288 bytes, which the root pointer points at, built for each draw or dispatch by the layer's driver:
+The root block is 352 bytes, which the root pointer points at, built for each draw or dispatch by the layer's driver:
 
 ```
 offset   0   u64 set[4]            the bound set records' addresses (0: none)
-offset  32   u64 vertexBuffer[8]   the vertex buffers' addresses plus offsets
+offset  32   u64 vertexBuffer[8]   bindings 0 to 7 (+ offset)
 offset  96   the push constants, up to 128 bytes
 offset 224   u32 dynamicOffset[16]  the bound sets' dynamic offsets
+offset 288   u64 vertexBuffer[8]   the same, for bindings 8 to 15
 ```
 
 A set record holds each binding's descriptors in binding order, each `descriptorSize` (16) bytes, binding `b`'s element `i` at the offset `SetLayout` gives `b` plus 16 times `i`:
@@ -101,6 +103,7 @@ Every load and store through such a pointer gets an `Aligned` operand, the natur
 The Block and Offset decorations, the std140 and std430 layouts and the `ArrayStride`s stay; a block of the old `BufferBlock` kind becomes a `Block`.
 `OpArrayLength` of a buffer is its descriptor's range, less the runtime array's offset, over its stride.
 The index into an array of buffers is read at run time, from the descriptor at `offset + 16 * index`.
+A binding with `inlineBytes` (an inline uniform block) is a uniform buffer of one descriptor, whose address is that of its bytes in the set record, right after the descriptor, which the layer writes when the set is made; the record has the descriptor and then `inlineBytes` rounded up to 16.
 A binding made dynamic (`DescriptorBinding.dynamic`, for the dynamic uniform and storage buffers) has one more read, of one 4-byte word of the root block, which is added to the descriptor's address before the pointer is made.
 The words are numbered as Vulkan numbers the offsets of a bind: the sets in order, within a set the bindings in order, within a binding its elements, so `LoweringLayout.dynamicBase(set:)` plus `SetLayout.dynamicIndex(_:)` plus the element is the word.
 The descriptor's range is as written; the offset moves the start, not the length.
@@ -122,7 +125,7 @@ An image operand of `SignExtend` or `ZeroExtend` on a storage image's read or wr
 Push constants.
 The program's `PushConstant` variable is gone, and its pointer types, in `PhysicalStorageBuffer`, point at the push constants in the root block (the root pointer plus 96).
 The core's own push-constant block, the root, replaces it.
-Its one member is a reference to the first part of the root block, which is `{ u64 set[4]; u64 vertexBuffer[8]; }`.
+Its one member is a reference to the first part of the root block, which is `{ u64 set[4]; u64 vertexBuffer[8]; u64 vertexBuffer[8]; }` (the second array at offset 288; the two are one array of 16 to the program's vertex fetch).
 The layout's `pushConstantBytes` may not go over 128.
 
 Vertex input.

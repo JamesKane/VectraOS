@@ -497,5 +497,6 @@ extension MaliDevice {
       words = try w.words()
     } catch { throw .invalid("a sampler the texture unit can't describe") }
     for (i, w) in words.enumerated() { samplerWords[Int(index) * Heap.entryWords + i] = w }
+    samplerHigh = max(samplerHigh, Int(index) + 1)
   }
 }

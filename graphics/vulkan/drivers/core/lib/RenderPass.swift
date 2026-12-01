@@ -220,11 +220,15 @@ final class FramebufferObject: CoreObject {
   let width: UInt32
   let height: UInt32
   let layers: UInt32
-  init(views: [ImageViewObject], width: UInt32, height: UInt32, layers: UInt32) {
+  /// An imageless framebuffer (VK_FRAMEBUFFER_CREATE_IMAGELESS_BIT) has no views: each begin of a pass brings them
+  /// (`VkRenderPassAttachmentBeginInfo`), and runs over a framebuffer made of them.
+  let imageless: Bool
+  init(views: [ImageViewObject], width: UInt32, height: UInt32, layers: UInt32, imageless: Bool = false) {
     self.views = views
     self.width = width
     self.height = height
     self.layers = layers
+    self.imageless = imageless
   }
 }
 
@@ -233,8 +237,14 @@ func core_vkCreateFramebuffer(_ device: VkDevice?, _ pCreateInfo: UnsafePointer<
                               _ pFramebuffer: UnsafeMutablePointer<VkFramebuffer?>?) -> VkResult
 {
   guard let info = unsafe pCreateInfo, let out = unsafe pFramebuffer else { return VK_ERROR_INITIALIZATION_FAILED }
+  if unsafe info.pointee.flags & VK_FRAMEBUFFER_CREATE_IMAGELESS_BIT.rawValue != 0 {
+    // The attachments' image infos say what views a begin may bring; the begin's own views are the ones drawn into.
+    unsafe out.pointee = Handle.make(FramebufferObject(views: [], width: info.pointee.width, height: info.pointee.height,
+                                                       layers: max(info.pointee.layers, 1), imageless: true))
+    return VK_SUCCESS
+  }
   guard unsafe info.pointee.flags == 0 else {
-    say("unsupported: an imageless framebuffer")
+    say("unsupported: a framebuffer flag")
     return VK_ERROR_FEATURE_NOT_PRESENT
   }
   var views: [ImageViewObject] = []

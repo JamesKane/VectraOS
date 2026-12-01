@@ -60,7 +60,7 @@ It is Swift, tier 0: no collections of hashed keys, no existentials, typed error
 
 `SPIRVModule.parse` reads a binary and checks its structure: the header, that each id is defined once and is of the kind its use needs, that types are well formed, that every block ends in one terminator, that a merge instruction is followed by the branch it belongs to, that phis come first, and that branch targets and phi predecessors are blocks of the function.
 Capabilities are checked against the types that need them.
-What it accepts: the capabilities Shader, Matrix (implied), Int8, Int16, Int64, Int64Atomics, Float16, Float64, PhysicalStorageBufferAddresses, the GroupNonUniform family (Vote, Arithmetic, Ballot, Shuffle, ShuffleRelative, Clustered, Quad), the 8 and 16-bit storage capabilities and the float atomics (AtomicFloat16AddEXT, AtomicFloat32AddEXT, AtomicFloat16MinMaxEXT, AtomicFloat32MinMaxEXT); the Logical and PhysicalStorageBuffer64 addressing models with the GLSL450 or Vulkan memory model; the execution models GLCompute, Vertex and Fragment; void, bool, integer, float, vector, matrix (of float columns), array, runtime array, struct, pointer (OpTypeForwardPointer declares one before its pointee) and function types; constants, composites, null and undefined values, specialization constants and OpSpecConstantOp on integers; storage classes Input, Output, Uniform, StorageBuffer, Workgroup, Private, Function, PushConstant and PhysicalStorageBuffer; structured control flow; the GLSL.std.450 extended set.
+What it accepts: the capabilities Shader, Matrix (implied), Int8, Int16, Int64, Int64Atomics, Float16, Float64, PhysicalStorageBufferAddresses, the GroupNonUniform family (Vote, Arithmetic, Ballot, Shuffle, ShuffleRelative, Clustered, Quad), the 8 and 16-bit storage capabilities and the float atomics (AtomicFloat16AddEXT, AtomicFloat32AddEXT, AtomicFloat16MinMaxEXT, AtomicFloat32MinMaxEXT); the integer dot products' DotProduct, DotProductInputAll, DotProductInput4x8Bit and DotProductInput4x8BitPacked; VulkanMemoryModel and VulkanMemoryModelDeviceScope; the Logical and PhysicalStorageBuffer64 addressing models with the GLSL450 or Vulkan memory model; the execution models GLCompute, Vertex and Fragment; void, bool, integer, float, vector, matrix (of float columns), array, runtime array, struct, pointer (OpTypeForwardPointer declares one before its pointee) and function types; constants, composites, null and undefined values, specialization constants and OpSpecConstantOp on integers; storage classes Input, Output, Uniform, StorageBuffer, Workgroup, Private, Function, PushConstant and PhysicalStorageBuffer; structured control flow; the GLSL.std.450 extended set.
 Decorations are kept as data on the module (`decoration`, `memberDecoration`); the lowering reads BuiltIn, DescriptorSet, Binding, Offset, ArrayStride, MatrixStride and RowMajor.
 
 An unsupported feature is refused by name, with the instruction: `OpTypeImage %5: not supported by the compiler`, `OpCapability: capability Geometry is not supported`.
@@ -105,7 +105,7 @@ in a vertex shader the vertex and instance indices (VertexIndex or VertexId, Ins
 and three values a backend fills from the driver, which no SPIR-V names: the viewport's scale and offset and the mask of non-perspective varyings.
 `stageIn` and `stageOut` are a vertex or fragment shader's variables with a Location or a BuiltIn: the module lists them in `inputs` and `outputs` (`StageVariable`: location or builtin, type, and an input's Flat, NoPerspective and Centroid), an instruction names one by its index and a component (or all).
 `stageOut` happens where the entry function returns, once for each output: an Output variable is kept in a stack slot the entry writes like any variable, the promotion removes it, and the value that reaches each return is what the stage publishes.
-`kill` is OpKill: it ends the invocation's path, and a fragment shader's backend discards the invocation.
+`kill` is OpKill and OpTerminateInvocation (SPV_KHR_terminate_invocation): it ends the invocation's path, and a fragment shader's backend discards the invocation.
 
 Control flow stays structured.
 A block that heads a selection says so (`selection merge=bbN`) and a loop header names its merge and continue blocks, so a backend knows where lanes reconverge.
@@ -125,6 +125,7 @@ Their Input and Output variables are Location variables of 32-bit scalar or vect
 A Location variable that is an array, a struct or a matrix, an Output written in a called function, and Component, Index and Sample decorations are refused.
 Specialization constants take their default or the value given for their SpecId, and the module lists them in `specializations`.
 Private variables with initializers are set at the start of the entry point.
+A Workgroup variable with an OpConstantNull initializer is cleared at the start of a compute entry point: the invocations share the stores (invocation k clears words k, k + n, k + 2n... of n invocations), and a workgroup barrier follows, so no invocation touches the variable before every word is zero; any other initializer of a Workgroup variable is refused.
 Builtin Input variables become `builtin` values; a pointer into one is followed at compile time, so a dynamic index into a builtin vector is refused.
 Operand types are checked as they are used: an error says which instruction and which operand has which type.
 
@@ -162,6 +163,17 @@ Memory keeps the narrow type: a load gives the narrow value and a `zext` widens 
 `expandAtomics` builds what the hardware has no instruction for.
 A float add, minimum or maximum on a binary32 or binary16 location, and every read-modify-write on an 8 or 16-bit location, is a loop on the containing aligned 32-bit word: read it, compute the new word (from the float value of the old one, or by replacing the lane), compare-exchange, and go round until the exchange returns the word read.
 A float exchange is the integer exchange on the bits; an 8 or 16-bit atomic load or store is a plain access with the barriers the semantics ask for.
+
+## Integer dot products
+
+OpSDot, OpUDot, OpSUDot and OpSDotAccSat, OpUDotAccSat, OpSUDotAccSat (SPV_KHR_integer_dot_product) are plain arithmetic: each pair of components (of vectors of 8, 16, 32 or 64-bit integers, or the four bytes of a 32-bit word in PackedVectorFormat4x8Bit) is extended to the result's width, by its sign or by zeros, multiplied, and the products added in the result's width.
+The accumulating forms add the accumulator saturating: the sum is clamped to the result type's range, found from the add's carry or overflow.
+None is accelerated; the hardware has no dot product instruction the compiler uses.
+
+## The Vulkan memory model
+
+A module with the VulkanMemoryModel capability is compiled as one with the GLSL450 model: every access goes to memory, and the ordering is that of the atomics and barriers (an acquire or a release is a wait for the memory operations before it).
+An access with MakePointerVisible has an acquire fence before it, and one with MakePointerAvailable a release fence after it, at the scope it names; NonPrivatePointer needs nothing, and the availability and visibility bits of a barrier's semantics are taken with its acquire and release ones.
 
 ## Subgroup operations
 

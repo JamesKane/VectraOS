@@ -1181,7 +1181,12 @@ import VulkanLowering
         #expect(p12.pointee.bufferDeviceAddress == 1 && p12.pointee.timelineSemaphore == 1)
         #expect(p12.pointee.descriptorIndexing == 0)
         #expect(p13.pointee.dynamicRendering == 1 && p13.pointee.synchronization2 == 1)
-        #expect(p13.pointee.maintenance4 == 0)
+        #expect(p13.pointee.maintenance4 == 1 && p13.pointee.inlineUniformBlock == 1 && p13.pointee.pipelineCreationCacheControl == 1)
+        #expect(p12.pointee.imagelessFramebuffer == 1 && p12.pointee.separateDepthStencilLayouts == 1 && p12.pointee.uniformBufferStandardLayout == 1)
+        // The fake core device has no subgroup operations, shader compiler capabilities or memory model: those are the device's to say.
+        #expect(p12.pointee.shaderSubgroupExtendedTypes == 0 && p12.pointee.subgroupBroadcastDynamicId == 0 && p12.pointee.vulkanMemoryModel == 0)
+        #expect(p13.pointee.shaderTerminateInvocation == 0 && p13.pointee.shaderIntegerDotProduct == 0 && p13.pointee.shaderZeroInitializeWorkgroupMemory == 0)
+        #expect(p13.pointee.subgroupSizeControl == 0 && p13.pointee.computeFullSubgroups == 0)
       }
     }
 

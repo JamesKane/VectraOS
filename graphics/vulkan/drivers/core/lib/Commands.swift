@@ -50,7 +50,7 @@ final class CommandPoolObject: CoreObject {
   /// The addresses vkCmdBindDescriptorBuffersEXT bound.
   var descriptorBuffers = [UInt64](repeating: 0, count: maxDescriptorBuffers)
   var push = [UInt8](repeating: 0, count: RootBlock.maxPushConstantBytes)
-  var vertexBuffers = [UInt64](repeating: 0, count: RootBlock.maxVertexBuffers)
+  var vertexBuffers = [UInt64](repeating: 0, count: RootBlock.maxVertexInputBindings)
   var index: (memory: GPUMemory, offset: Int, type: IndexType)?
   /// The state the commands set, and what the core has been told in this pass.
   var state = DynamicValues()
@@ -95,7 +95,7 @@ final class CommandPoolObject: CoreObject {
     computeDynamicOffsets = [[UInt32]](repeating: [], count: RootBlock.maxSets)
     descriptorBuffers = [UInt64](repeating: 0, count: maxDescriptorBuffers)
     push = [UInt8](repeating: 0, count: RootBlock.maxPushConstantBytes)
-    vertexBuffers = [UInt64](repeating: 0, count: RootBlock.maxVertexBuffers)
+    vertexBuffers = [UInt64](repeating: 0, count: RootBlock.maxVertexInputBindings)
     index = nil
     state = DynamicValues()
     sent = DynamicValues()
@@ -133,8 +133,8 @@ final class CommandPoolObject: CoreObject {
     let at = unsafe p + a.offset
     unsafe at.initializeMemory(as: UInt8.self, repeating: 0, count: RootBlock.size)
     for i in 0..<RootBlock.maxSets { unsafe at.storeBytes(of: bound[i], toByteOffset: RootBlock.setsOffset + 8 * i, as: UInt64.self) }
-    for i in 0..<RootBlock.maxVertexBuffers {
-      unsafe at.storeBytes(of: vertexBuffers[i], toByteOffset: RootBlock.vertexBuffersOffset + 8 * i, as: UInt64.self)
+    for i in 0..<RootBlock.maxVertexInputBindings {
+      unsafe at.storeBytes(of: vertexBuffers[i], toByteOffset: RootBlock.vertexBufferOffset(i), as: UInt64.self)
     }
     for i in 0..<RootBlock.maxPushConstantBytes {
       unsafe at.storeBytes(of: push[i], toByteOffset: RootBlock.pushConstantsOffset + i, as: UInt8.self)
@@ -459,8 +459,8 @@ func core_vkCmdBindVertexBuffers(_ commandBuffer: VkCommandBuffer?, _ firstBindi
                                  _ pBuffers: UnsafePointer<VkBuffer?>?, _ pOffsets: UnsafePointer<VkDeviceSize>?)
 {
   guard let b = unsafe Handle.get(commandBuffer, CommandBufferObject.self) else { return }
-  if Int(firstBinding) + Int(bindingCount) > RootBlock.maxVertexBuffers {
-    b.fail(VK_ERROR_FEATURE_NOT_PRESENT, "vertex buffers past \(RootBlock.maxVertexBuffers)")
+  if Int(firstBinding) + Int(bindingCount) > RootBlock.maxVertexInputBindings {
+    b.fail(VK_ERROR_FEATURE_NOT_PRESENT, "vertex buffers past \(RootBlock.maxVertexInputBindings)")
     return
   }
   for i in 0..<Int(bindingCount) {
@@ -577,8 +577,20 @@ func beginSubpass(_ b: CommandBufferObject, _ index: Int) {
 func beginRenderPass(_ commandBuffer: VkCommandBuffer?, _ pBegin: UnsafePointer<VkRenderPassBeginInfo>?) {
   guard let b = unsafe Handle.get(commandBuffer, CommandBufferObject.self), let info = unsafe pBegin,
     let pass = unsafe Handle.get(info.pointee.renderPass, RenderPassObject.self),
-    let fb = unsafe Handle.get(info.pointee.framebuffer, FramebufferObject.self), !pass.subpasses.isEmpty
+    var fb = unsafe Handle.get(info.pointee.framebuffer, FramebufferObject.self), !pass.subpasses.isEmpty
   else { return }
+  if fb.imageless {
+    // The views of the begin make the framebuffer this run draws into.
+    var views: [ImageViewObject] = []
+    if let a = unsafe findStructure(UnsafeRawPointer(info.pointee.pNext), VK_STRUCTURE_TYPE_RENDER_PASS_ATTACHMENT_BEGIN_INFO) {
+      let begin = unsafe a.assumingMemoryBound(to: VkRenderPassAttachmentBeginInfo.self)
+      for i in 0..<Int(unsafe begin.pointee.attachmentCount) {
+        guard let v = unsafe Handle.get(begin.pointee.pAttachments[i], ImageViewObject.self) else { return }
+        views.append(v)
+      }
+    }
+    fb = FramebufferObject(views: views, width: fb.width, height: fb.height, layers: fb.layers)
+  }
   var clears: [VkClearValue] = []
   for i in 0..<Int(unsafe info.pointee.clearValueCount) { clears.append(unsafe info.pointee.pClearValues[i]) }
   b.running = (pass, fb, clears, unsafe info.pointee.renderArea, 0)

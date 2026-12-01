@@ -39,6 +39,19 @@ func vulkan12Features(_ d: DeviceFeatures) -> VkPhysicalDeviceVulkan12Features {
   // ViewportIndex and Layer from the vertex and tessellation evaluation stages.
   unsafe s.shaderOutputViewportIndex = flag(d.shaderOutputViewportIndex && d.multiViewport)
   unsafe s.shaderOutputLayer = flag(d.shaderViewportIndexLayer)
+  // A framebuffer made without views, whose views a begin brings (RenderPass.swift).
+  unsafe s.imagelessFramebuffer = 1
+  // The layer ignores image layouts (the core tracks what an image is used for), so the depth-only and stencil-only ones work as
+  // the others do.
+  unsafe s.separateDepthStencilLayouts = 1
+  // The lowering reads a buffer through the layout the module's Offset and ArrayStride decorations give, whichever the block.
+  unsafe s.uniformBufferStandardLayout = 1
+  // The compiler's subgroup operations take any lane, from a value that differs between lanes, and 8, 16 and 64-bit integers and
+  // 16-bit floats (a 64-bit float has no subgroup operation).
+  unsafe s.subgroupBroadcastDynamicId = flag(d.subgroupOperations)
+  unsafe s.shaderSubgroupExtendedTypes = flag(d.subgroupOperations && !d.shaderFloat64)
+  unsafe s.vulkanMemoryModel = flag(d.vulkanMemoryModel)
+  unsafe s.vulkanMemoryModelDeviceScope = flag(d.vulkanMemoryModel && d.vulkanMemoryModelDeviceScope)
   return unsafe s
 }
 
@@ -49,6 +62,16 @@ func vulkan13Features(_ d: DeviceFeatures) -> VkPhysicalDeviceVulkan13Features {
   unsafe s.synchronization2 = 1
   unsafe s.privateData = 1
   unsafe s.shaderDemoteToHelperInvocation = flag(d.shaderDemoteToHelperInvocation)
+  unsafe s.shaderTerminateInvocation = flag(d.shaderTerminateInvocation)
+  unsafe s.shaderZeroInitializeWorkgroupMemory = flag(d.shaderZeroInitializeWorkgroupMemory)
+  unsafe s.shaderIntegerDotProduct = flag(d.shaderIntegerDotProduct)
+  unsafe s.subgroupSizeControl = flag(d.subgroupSizeControl && d.subgroupOperations)
+  unsafe s.computeFullSubgroups = flag(d.computeFullSubgroups && d.subgroupSizeControl && d.subgroupOperations)
+  // A pipeline's creation never has to wait to compile: the cache is read and written without a lock of its own (the layer's
+  // pipelines are made as the call runs), and the flags that ask for no compile or an early return are honoured (Pipelines.swift).
+  unsafe s.pipelineCreationCacheControl = 1
+  unsafe s.maintenance4 = 1
+  unsafe s.inlineUniformBlock = 1
   return unsafe s
 }
 
@@ -76,7 +99,11 @@ func vulkan13Features(_ d: DeviceFeatures) -> VkPhysicalDeviceVulkan13Features {
     }
   }
   if type == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES {
-    return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceVulkanMemoryModelFeatures>.size, flags: 3) { _, _ in }
+    return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceVulkanMemoryModelFeatures>.size, flags: 3) { q, d in
+      let s = unsafe q.assumingMemoryBound(to: VkPhysicalDeviceVulkanMemoryModelFeatures.self)
+      unsafe s.pointee.vulkanMemoryModel = vulkan12Features(d).vulkanMemoryModel
+      unsafe s.pointee.vulkanMemoryModelDeviceScope = vulkan12Features(d).vulkanMemoryModelDeviceScope
+    }
   }
   if type == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES {
     return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceDescriptorIndexingFeatures>.size, flags: 20) { _, _ in }
@@ -85,13 +112,22 @@ func vulkan13Features(_ d: DeviceFeatures) -> VkPhysicalDeviceVulkan13Features {
     return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceScalarBlockLayoutFeatures>.size, flags: 1) { _, _ in }
   }
   if type == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_UNIFORM_BUFFER_STANDARD_LAYOUT_FEATURES {
-    return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceUniformBufferStandardLayoutFeatures>.size, flags: 1) { _, _ in }
+    return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceUniformBufferStandardLayoutFeatures>.size, flags: 1) { q, d in
+      let s = unsafe q.assumingMemoryBound(to: VkPhysicalDeviceUniformBufferStandardLayoutFeatures.self)
+      unsafe s.pointee.uniformBufferStandardLayout = vulkan12Features(d).uniformBufferStandardLayout
+    }
   }
   if type == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_SUBGROUP_EXTENDED_TYPES_FEATURES {
-    return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceShaderSubgroupExtendedTypesFeatures>.size, flags: 1) { _, _ in }
+    return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceShaderSubgroupExtendedTypesFeatures>.size, flags: 1) { q, d in
+      let s = unsafe q.assumingMemoryBound(to: VkPhysicalDeviceShaderSubgroupExtendedTypesFeatures.self)
+      unsafe s.pointee.shaderSubgroupExtendedTypes = vulkan12Features(d).shaderSubgroupExtendedTypes
+    }
   }
   if type == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SEPARATE_DEPTH_STENCIL_LAYOUTS_FEATURES {
-    return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceSeparateDepthStencilLayoutsFeatures>.size, flags: 1) { _, _ in }
+    return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceSeparateDepthStencilLayoutsFeatures>.size, flags: 1) { q, d in
+      let s = unsafe q.assumingMemoryBound(to: VkPhysicalDeviceSeparateDepthStencilLayoutsFeatures.self)
+      unsafe s.pointee.separateDepthStencilLayouts = vulkan12Features(d).separateDepthStencilLayouts
+    }
   }
   if type == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_HOST_QUERY_RESET_FEATURES {
     return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceHostQueryResetFeatures>.size, flags: 1) { q, d in
@@ -99,7 +135,10 @@ func vulkan13Features(_ d: DeviceFeatures) -> VkPhysicalDeviceVulkan13Features {
     }
   }
   if type == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGELESS_FRAMEBUFFER_FEATURES {
-    return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceImagelessFramebufferFeatures>.size, flags: 1) { _, _ in }
+    return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceImagelessFramebufferFeatures>.size, flags: 1) { q, d in
+      let s = unsafe q.assumingMemoryBound(to: VkPhysicalDeviceImagelessFramebufferFeatures.self)
+      unsafe s.pointee.imagelessFramebuffer = vulkan12Features(d).imagelessFramebuffer
+    }
   }
   if type == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRIVATE_DATA_FEATURES {
     return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDevicePrivateDataFeatures>.size, flags: 1) { q, d in
@@ -107,28 +146,50 @@ func vulkan13Features(_ d: DeviceFeatures) -> VkPhysicalDeviceVulkan13Features {
     }
   }
   if type == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_TERMINATE_INVOCATION_FEATURES {
-    return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceShaderTerminateInvocationFeatures>.size, flags: 1) { _, _ in }
+    return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceShaderTerminateInvocationFeatures>.size, flags: 1) { q, d in
+      let s = unsafe q.assumingMemoryBound(to: VkPhysicalDeviceShaderTerminateInvocationFeatures.self)
+      unsafe s.pointee.shaderTerminateInvocation = vulkan13Features(d).shaderTerminateInvocation
+    }
   }
   if type == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_CREATION_CACHE_CONTROL_FEATURES {
-    return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDevicePipelineCreationCacheControlFeatures>.size, flags: 1) { _, _ in }
+    return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDevicePipelineCreationCacheControlFeatures>.size, flags: 1) { q, d in
+      let s = unsafe q.assumingMemoryBound(to: VkPhysicalDevicePipelineCreationCacheControlFeatures.self)
+      unsafe s.pointee.pipelineCreationCacheControl = vulkan13Features(d).pipelineCreationCacheControl
+    }
   }
   if type == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ZERO_INITIALIZE_WORKGROUP_MEMORY_FEATURES {
-    return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceZeroInitializeWorkgroupMemoryFeatures>.size, flags: 1) { _, _ in }
+    return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceZeroInitializeWorkgroupMemoryFeatures>.size, flags: 1) { q, d in
+      let s = unsafe q.assumingMemoryBound(to: VkPhysicalDeviceZeroInitializeWorkgroupMemoryFeatures.self)
+      unsafe s.pointee.shaderZeroInitializeWorkgroupMemory = vulkan13Features(d).shaderZeroInitializeWorkgroupMemory
+    }
   }
   if type == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_ROBUSTNESS_FEATURES {
     return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceImageRobustnessFeatures>.size, flags: 1) { _, _ in }
   }
   if type == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES {
-    return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceSubgroupSizeControlFeatures>.size, flags: 2) { _, _ in }
+    return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceSubgroupSizeControlFeatures>.size, flags: 2) { q, d in
+      let s = unsafe q.assumingMemoryBound(to: VkPhysicalDeviceSubgroupSizeControlFeatures.self)
+      unsafe s.pointee.subgroupSizeControl = vulkan13Features(d).subgroupSizeControl
+      unsafe s.pointee.computeFullSubgroups = vulkan13Features(d).computeFullSubgroups
+    }
   }
   if type == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_INLINE_UNIFORM_BLOCK_FEATURES {
-    return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceInlineUniformBlockFeatures>.size, flags: 2) { _, _ in }
+    return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceInlineUniformBlockFeatures>.size, flags: 2) { q, d in
+      unsafe q.assumingMemoryBound(to: VkPhysicalDeviceInlineUniformBlockFeatures.self).pointee.inlineUniformBlock =
+        vulkan13Features(d).inlineUniformBlock
+    }
   }
   if type == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_INTEGER_DOT_PRODUCT_FEATURES {
-    return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceShaderIntegerDotProductFeatures>.size, flags: 1) { _, _ in }
+    return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceShaderIntegerDotProductFeatures>.size, flags: 1) { q, d in
+      let s = unsafe q.assumingMemoryBound(to: VkPhysicalDeviceShaderIntegerDotProductFeatures.self)
+      unsafe s.pointee.shaderIntegerDotProduct = vulkan13Features(d).shaderIntegerDotProduct
+    }
   }
   if type == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_4_FEATURES {
-    return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceMaintenance4Features>.size, flags: 1) { _, _ in }
+    return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceMaintenance4Features>.size, flags: 1) { q, d in
+      let s = unsafe q.assumingMemoryBound(to: VkPhysicalDeviceMaintenance4Features.self)
+      unsafe s.pointee.maintenance4 = vulkan13Features(d).maintenance4
+    }
   }
   return nil
 }
@@ -222,10 +283,19 @@ func vulkan13Properties(_ gpu: any GPUDevice) -> VkPhysicalDeviceVulkan13Propert
   unsafe s.minSubgroupSize = size
   unsafe s.maxSubgroupSize = size
   unsafe s.maxComputeWorkgroupSubgroups = 256 / max(size, 1)
+  // A compute pipeline may require the one size the device has.
+  if l.features.subgroupSizeControl && l.features.subgroupOperations {
+    unsafe s.requiredSubgroupSizeStages = VkShaderStageFlags(VK_SHADER_STAGE_COMPUTE_BIT.rawValue)
+  }
   // Texel buffers: the alignment is the device's, for every texel size.
   unsafe s.storageTexelBufferOffsetAlignmentBytes = 16
   unsafe s.uniformTexelBufferOffsetAlignmentBytes = 16
   unsafe s.maxBufferSize = maxBufferSize
+  // Inline uniform blocks: data in the set's record (Descriptors.swift). The layer has no update-after-bind, so those limits are 0.
+  unsafe s.maxInlineUniformBlockSize = maxInlineUniformBlockSize
+  unsafe s.maxPerStageDescriptorInlineUniformBlocks = maxInlineUniformBlocks
+  unsafe s.maxDescriptorSetInlineUniformBlocks = maxInlineUniformBlocks
+  unsafe s.maxInlineUniformTotalSize = maxInlineUniformTotalSize
   return unsafe s
 }
 

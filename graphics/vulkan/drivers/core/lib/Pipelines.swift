@@ -149,13 +149,21 @@ func core_vkCreateComputePipelines(_ device: VkDevice?, _ pipelineCache: VkPipel
     return VK_ERROR_INITIALIZATION_FAILED
   }
   var result = VK_SUCCESS
+  for i in 0..<Int(createInfoCount) { unsafe out[i] = nil }
   for i in 0..<Int(createInfoCount) {
-    unsafe out[i] = nil
     let c = unsafe infos[i]
+    let flags = unsafe c.flags
+    // Pipeline creation cache control: the cache keeps nothing, so a pipeline that asks to fail rather than compile can't be made.
+    if flags & VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT.rawValue != 0 {
+      if result == VK_SUCCESS { result = VK_PIPELINE_COMPILE_REQUIRED }
+      if flags & VK_PIPELINE_CREATE_EARLY_RETURN_ON_FAILURE_BIT.rawValue != 0 { break }
+      continue
+    }
     guard unsafe c.stage.stage == VK_SHADER_STAGE_COMPUTE_BIT, let layout = unsafe Handle.get(c.layout, PipelineLayoutObject.self),
       let stage = unsafe stageOf(c.stage)
     else {
       if result == VK_SUCCESS { result = VK_ERROR_INITIALIZATION_FAILED }
+      if flags & VK_PIPELINE_CREATE_EARLY_RETURN_ON_FAILURE_BIT.rawValue != 0 { break }
       continue
     }
     do throws(LoweringError) {
@@ -169,6 +177,8 @@ func core_vkCreateComputePipelines(_ device: VkDevice?, _ pipelineCache: VkPipel
     } catch {
       if result == VK_SUCCESS { result = vkResult(error) }
     }
+    // EARLY_RETURN_ON_FAILURE: the pipelines after a failed one are not made (their handles are already null).
+    if unsafe out[i] == nil && flags & VK_PIPELINE_CREATE_EARLY_RETURN_ON_FAILURE_BIT.rawValue != 0 { break }
   }
   return result
 }
@@ -258,10 +268,15 @@ func core_vkCreateGraphicsPipelines(_ device: VkDevice?, _ pipelineCache: VkPipe
     return VK_ERROR_INITIALIZATION_FAILED
   }
   var result = VK_SUCCESS
+  for i in 0..<Int(createInfoCount) { unsafe out[i] = nil }
   for i in 0..<Int(createInfoCount) {
-    unsafe out[i] = nil
-    let r = unsafe makeGraphicsPipeline(d, infos + i, out + i)
+    let flags = unsafe infos[i].flags
+    // Pipeline creation cache control: the cache keeps nothing, so a pipeline that asks to fail rather than compile can't be made.
+    let r = flags & VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT.rawValue != 0
+      ? VK_PIPELINE_COMPILE_REQUIRED : unsafe makeGraphicsPipeline(d, infos + i, out + i)
     if r != VK_SUCCESS && result == VK_SUCCESS { result = r }
+    // EARLY_RETURN_ON_FAILURE: the pipelines after a failed one are not made (their handles are null).
+    if r != VK_SUCCESS && flags & VK_PIPELINE_CREATE_EARLY_RETURN_ON_FAILURE_BIT.rawValue != 0 { break }
   }
   return result
 }

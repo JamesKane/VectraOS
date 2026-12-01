@@ -203,6 +203,13 @@ final class FakeDevice: GPUDevice {
     f.shaderMinLod = true
     f.shaderDrawParameters = true
     f.shaderDemoteToHelperInvocation = true
+    f.shaderTerminateInvocation = true
+    f.shaderIntegerDotProduct = true
+    f.shaderZeroInitializeWorkgroupMemory = true
+    f.vulkanMemoryModel = true
+    f.vulkanMemoryModelDeviceScope = true
+    f.subgroupSizeControl = true
+    f.computeFullSubgroups = true
     f.shaderViewportIndexLayer = true
     f.shaderStencilExport = true
     f.shaderSampleRateShading = true

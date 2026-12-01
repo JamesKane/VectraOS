@@ -50,8 +50,16 @@ func descriptorKind(_ t: VkDescriptorType) -> DescriptorKind? {
   if t == VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER { return .uniformTexelBuffer }
   if t == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER { return .storageTexelBuffer }
   if t == VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT { return .inputAttachment }
+  // An inline uniform block is a uniform buffer whose data is in the set (DescriptorBinding.inlineBytes).
+  if t == VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK { return .uniformBuffer }
   return nil
 }
+
+/// What an inline uniform block binding may hold, and how many a stage and a set may have. The size is bytes of the set's record.
+let maxInlineUniformBlockSize: UInt32 = 4096
+let maxInlineUniformBlocks: UInt32 = 16
+/// All the inline uniform data a pipeline layout may have, over its sets.
+let maxInlineUniformTotalSize: UInt32 = 16384
 
 func core_vkCreateDescriptorSetLayout(_ device: VkDevice?, _ pCreateInfo: UnsafePointer<VkDescriptorSetLayoutCreateInfo>?,
                                       _ pAllocator: UnsafePointer<VkAllocationCallbacks>?,
@@ -74,6 +82,16 @@ func core_vkCreateDescriptorSetLayout(_ device: VkDevice?, _ pCreateInfo: Unsafe
         list.append(s)
       }
       unsafe immutable.append((b.binding, list))
+    }
+    if unsafe b.descriptorType == VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK {
+      // descriptorCount is the block's size in bytes. A descriptor buffer's descriptors are the application's to write, and an inline
+      // block has none to write: its data is in the set's record.
+      let bytes = unsafe b.descriptorCount
+      let flags = unsafe info.pointee.flags
+      guard bytes % 4 == 0, bytes <= maxInlineUniformBlockSize, flags & VK_DESCRIPTOR_SET_LAYOUT_CREATE_DESCRIPTOR_BUFFER_BIT_EXT.rawValue == 0
+      else { return VK_ERROR_FEATURE_NOT_PRESENT }
+      unsafe bindings.append(DescriptorBinding(binding: b.binding, kind: kind, count: 1, inlineBytes: Int(b.descriptorCount)))
+      continue
     }
     unsafe bindings.append(
       DescriptorBinding(binding: b.binding, kind: kind, count: b.descriptorCount, dynamic: isDynamicDescriptor(b.descriptorType)))
@@ -203,7 +221,16 @@ func core_vkCreateDescriptorPool(_ device: VkDevice?, _ pCreateInfo: UnsafePoint
       say("unsupported: a descriptor pool of type \(s.type.rawValue)")
       return VK_ERROR_FEATURE_NOT_PRESENT
     }
-    descriptors += Int(s.descriptorCount)
+    if s.type == VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK {
+      // descriptorCount is bytes of inline data, each block also a 16-byte descriptor and up to 15 bytes of padding to the next.
+      descriptors += (Int(s.descriptorCount) + descriptorSize - 1) / descriptorSize
+    } else {
+      descriptors += Int(s.descriptorCount)
+    }
+  }
+  if let q = unsafe findStructure(UnsafeRawPointer(info.pointee.pNext), VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_INLINE_UNIFORM_BLOCK_CREATE_INFO) {
+    // The blocks' own descriptors and their padding.
+    descriptors += 2 * Int(unsafe q.assumingMemoryBound(to: VkDescriptorPoolInlineUniformBlockCreateInfo.self).pointee.maxInlineUniformBlockBindings)
   }
   let maxSets = Int(unsafe info.pointee.maxSets)
   // A record per set at least, and every descriptor 16 bytes.
@@ -251,6 +278,7 @@ func core_vkAllocateDescriptorSets(_ device: VkDevice?, _ pAllocateInfo: UnsafeP
     let s = DescriptorSetObject(layout: layout, pool: pool, offset: at, bytes: bytes)
     if let p = unsafe s.pointer { unsafe p.initializeMemory(as: UInt8.self, repeating: 0, count: bytes) }
     writeImmutableSamplers(s)
+    writeInlineBlockDescriptors(s)
     made.append(s)
     // The set is live as soon as it has its place, so a failure below gives it back.
     pool.sets.append(s)
@@ -303,6 +331,28 @@ func writeImmutableSamplers(_ set: DescriptorSetObject) {
       unsafe (base + at.offset).storeBytes(of: s.slot, toByteOffset: at.kind == .combinedImageSampler ? 4 : 0, as: UInt32.self)
     }
   }
+}
+
+/// A set's inline uniform blocks' descriptors, into the record of a set just allocated: each is a uniform buffer over the block's
+/// own bytes, which follow the descriptor in the record.
+func writeInlineBlockDescriptors(_ set: DescriptorSetObject) {
+  guard let base = unsafe set.pointer else { return }
+  let layout = set.layout.layout
+  for (i, b) in layout.bindings.enumerated() where b.inlineBytes > 0 {
+    let at = Int(layout.offsets[i])
+    unsafe (base + at).storeBytes(of: set.address + UInt64(at + descriptorSize), as: UInt64.self)
+    unsafe (base + at).storeBytes(of: UInt64(b.inlineBytes), toByteOffset: 8, as: UInt64.self)
+  }
+}
+
+/// Writes `bytes` of inline uniform data to byte `offset` of binding `binding`'s block in `set`. False where the binding isn't an
+/// inline block or the bytes don't fit it.
+func writeInlineBlock(_ set: DescriptorSetObject, binding: UInt32, offset: Int, from data: UnsafeRawPointer, bytes: Int) -> Bool {
+  guard let base = unsafe set.pointer, let b = set.layout.layout.find(binding), b.binding.inlineBytes > 0, offset >= 0, bytes >= 0,
+    offset + bytes <= b.binding.inlineBytes
+  else { return false }
+  unsafe (base + Int(b.offset) + descriptorSize + offset).copyMemory(from: data, byteCount: bytes)
+  return true
 }
 
 /// One 16-byte descriptor of `kind` at `p`: a buffer's `address` and `range`, or the heap slots of a view and a
@@ -465,6 +515,16 @@ func core_vkUpdateDescriptorSets(_ device: VkDevice?, _ descriptorWriteCount: UI
   for i in 0..<Int(descriptorWriteCount) {
     let w = unsafe pDescriptorWrites![i]
     guard let set = unsafe Handle.get(w.dstSet, DescriptorSetObject.self) else { continue }
+    if unsafe w.descriptorType == VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK {
+      // An inline block's write: dstArrayElement is a byte offset in the block and descriptorCount the bytes, which the chain holds.
+      if let q = unsafe findStructure(UnsafeRawPointer(w.pNext), VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_INLINE_UNIFORM_BLOCK) {
+        let inline = unsafe q.assumingMemoryBound(to: VkWriteDescriptorSetInlineUniformBlock.self).pointee
+        if let data = unsafe inline.pData {
+          _ = unsafe writeInlineBlock(set, binding: w.dstBinding, offset: Int(w.dstArrayElement), from: data, bytes: Int(w.descriptorCount))
+        }
+      }
+      continue
+    }
     for k in unsafe 0..<Int(w.descriptorCount) {
       guard let at = unsafe descriptorLocation(set.layout.layout, binding: w.dstBinding, element: w.dstArrayElement + UInt32(k)) else {
         break
@@ -480,6 +540,17 @@ func core_vkUpdateDescriptorSets(_ device: VkDevice?, _ descriptorWriteCount: UI
     guard let from = unsafe Handle.get(c.srcSet, DescriptorSetObject.self), let to = unsafe Handle.get(c.dstSet, DescriptorSetObject.self),
       let source = unsafe from.pointer, let target = unsafe to.pointer
     else { continue }
+    // An inline block copies bytes: the offsets are byte offsets in the blocks, and the count the bytes.
+    let (srcBinding, dstBinding, srcElement, dstElement, count) = unsafe (c.srcBinding, c.dstBinding, Int(c.srcArrayElement), Int(c.dstArrayElement), Int(c.descriptorCount))
+    if let a = from.layout.layout.find(srcBinding), a.binding.inlineBytes > 0 {
+      if let b = to.layout.layout.find(dstBinding), b.binding.inlineBytes > 0, srcElement + count <= a.binding.inlineBytes,
+        dstElement + count <= b.binding.inlineBytes
+      {
+        unsafe (target + Int(b.offset) + descriptorSize + dstElement).copyMemory(
+          from: source + Int(a.offset) + descriptorSize + srcElement, byteCount: count)
+      }
+      continue
+    }
     for k in unsafe 0..<Int(c.descriptorCount) {
       guard let a = unsafe descriptorLocation(from.layout.layout, binding: c.srcBinding, element: c.srcArrayElement + UInt32(k)),
         let b = unsafe descriptorLocation(to.layout.layout, binding: c.dstBinding, element: c.dstArrayElement + UInt32(k))

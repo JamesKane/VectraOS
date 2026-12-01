@@ -240,6 +240,41 @@ func fillDeviceLimits(_ m: inout VkPhysicalDeviceLimits, _ l: DeviceLimits) {
   if l.viewportBoundsMax > l.viewportBoundsMin { m.viewportBoundsRange = (l.viewportBoundsMin, l.viewportBoundsMax) }
   if l.viewportSubPixelBits > 0 { m.viewportSubPixelBits = l.viewportSubPixelBits }
   m.sparseAddressSpaceSize = f.sparseBinding ? l.sparseAddressSpaceSize : 0
+  // What a feature brings with it that the core has no word for: the numbers the specification makes the least of each, which
+  // every device with the feature has.
+  if f.sampleShading {
+    m.minInterpolationOffset = -0.5
+    m.subPixelInterpolationOffsetBits = 4
+    m.maxInterpolationOffset = 0.5 - 1.0 / 16
+  }
+  if f.shaderImageGatherExtended {
+    m.minTexelGatherOffset = -8
+    m.maxTexelGatherOffset = 7
+  }
+  if f.shaderClipDistance {
+    m.maxClipDistances = 8
+    m.maxCombinedClipAndCullDistances = 8
+  }
+  if f.shaderCullDistance {
+    m.maxCullDistances = 8
+    m.maxCombinedClipAndCullDistances = 8
+  }
+  if f.tessellation {
+    m.maxTessellationGenerationLevel = 64
+    m.maxTessellationControlPerVertexInputComponents = 64
+    m.maxTessellationControlPerVertexOutputComponents = 64
+    m.maxTessellationControlPerPatchOutputComponents = 120
+    m.maxTessellationControlTotalOutputComponents = 2048
+    m.maxTessellationEvaluationInputComponents = 64
+    m.maxTessellationEvaluationOutputComponents = 64
+  }
+  if f.geometryShader {
+    m.maxGeometryShaderInvocations = 32
+    m.maxGeometryInputComponents = 64
+    m.maxGeometryOutputComponents = 64
+    m.maxGeometryOutputVertices = 256
+    m.maxGeometryTotalOutputComponents = 1024
+  }
 }
 
 /// The device's sparse properties as Vulkan words them.
@@ -263,8 +298,8 @@ func fillSubgroupProperties(_ size: inout UInt32, _ stages: inout UInt32, _ ops:
     return
   }
   stages = VK_SHADER_STAGE_COMPUTE_BIT.rawValue | VK_SHADER_STAGE_FRAGMENT_BIT.rawValue
-  // Basic, vote, arithmetic, ballot, shuffle and quad.
-  ops = 0x1 | 0x2 | 0x4 | 0x8 | 0x10 | 0x80
+  // Basic, vote, arithmetic, ballot, shuffle, shuffle relative, clustered and quad.
+  ops = 0x1 | 0x2 | 0x4 | 0x8 | 0x10 | 0x20 | 0x40 | 0x80
 }
 
 /// The structures of a `pNext` chain of properties that the device fills.

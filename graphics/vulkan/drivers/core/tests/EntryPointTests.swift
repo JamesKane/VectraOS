@@ -218,8 +218,12 @@ extension VulkanCoreDriverTests {
       return out.supported
     }
     #expect(support([(0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2), (1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1)]) == 1)
+    // An inline uniform block's count is bytes: a multiple of 4, up to the block limit.
+    #expect(support([(0, VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK, 4)]) == 1)
+    #expect(support([(0, VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK, 6)]) == 0)
+    #expect(support([(0, VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK, maxInlineUniformBlockSize + 4)]) == 0)
     // A kind the layer has no word for.
-    #expect(support([(0, VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK, 4)]) == 0)
+    #expect(support([(0, VkDescriptorType(rawValue: 1_000_150_000), 1)]) == 0)
     // More dynamic buffers than the set's limit.
     #expect(support([(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 9)]) == 0)
     #expect(support([(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 8)]) == 1)
