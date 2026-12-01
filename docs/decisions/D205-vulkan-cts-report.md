@@ -104,6 +104,8 @@ longer than about 200 characters in two, which the report joins.
 - Shard numbers and thinning are the first guess; they are in `cases.sh`.
 - The board's run (2026-11-30): 383 passed, 150 failed, 791 not supported, 30 crashed, in 12 boots
   of 90 to 142 s, the runner pausing after each process (`-w`) so the 115200-baud console drops
-  no debuglog record (without it 40% of a shard was lost).
-- Amber's cases need their `.amber` files, which the image doesn't carry (two cases).
+  no debuglog record (without it 40% of a shard was lost). After the layer's fixes of that report
+  (2026-12-01): 477 passed, 66 failed, 803 not supported, 8 crashed; the board's shards are of 120
+  (`board-shards.sh -n`), as it runs natively what is slow under TCG.
+- The images carry the Amber scripts of the subset's groups.
 - A timeout under TCG may be the emulator's speed, not a hang; the board's run tells.

@@ -12,79 +12,84 @@ the mustpass lists: `info`, `api`, `memory`, `compute`, `pipeline.monolithic`,
 - **Crash** is a `deqp-vk` that faulted in the case; **timeout** one still running
   after 30 s by itself. Under TCG a timeout may be the emulator's speed, not a hang.
 
-## The board (Mali-G720, 2026-11-30)
+## The board (Mali-G720, 2026-12-01)
 
 On the Orange Pi 6 Plus, the layer over the core's Mali backend: 12 boots from its FreeBSD
-(`ports/vk-cts/board-shards.sh`), 90 to 142 s each, the runner pausing after each process so
-the 115200-baud console loses no record (none was dropped). The board hung once in its
-reboot between shards (the known reboot hang, a power cycle); no shard was run twice.
+(`ports/vk-cts/board-shards.sh`, shards of 120), 89 to 105 s each, the runner pausing after each
+process so the 115200-baud console loses no record (none was dropped), every case begun.
 
-Against Venus the board passes fewer (383 against 449) and fails more (150 against 100), and
-times nothing out. Where it differs:
+Against the first board run (2026-11-30: 383 passed, 150 failed, 30 crashed), the layer's fixes
+of that report pass 477, fail 66 and crash 8:
 
-- **`memory.pipeline_barrier`** (46 failures): `vkCreateGraphicsPipelines` refuses the
-  pipelines the cases draw with, and `vkDeviceWaitIdle` returns `VK_ERROR_UNKNOWN` after
-  some of their submissions.
-- **Format features** (`api.format_feature_flags2`, 52 failures): Mali's backend reports
-  fewer `FLAGS2` bits for buffers and linear tiling than the CTS expects, beside the bits
-  Venus also misses.
-- **The rest is the layer's, as under Venus:** device groups (12 crashes), `api.external`
-  (9), image granularity, tooling info, mandatory features and limits, descriptor pools,
-  the pipelines and images refused (`VK_ERROR_FEATURE_NOT_PRESENT`).
+- **Gone:** the crashes through entry points the layer didn't give (device groups, external
+  fence and semaphore properties, tool properties, descriptor set layout support); the empty
+  `VkFormatProperties3` (all of `api.format_feature_flags2` passes); descriptor pools counting
+  each set twice; pipelines without a fragment stage, aliasing images, passes that suspend
+  and resume, and attachments of unequal size refused; the three Amber scripts the image
+  lacked.
+- **`memory.pipeline_barrier`** (about 30 left): the pipelines are now made (a vertex shader
+  loads storage images and texel buffers; attributes at any offset and stride), but the
+  submissions fail (`vkQueueSubmit`) and some `vkDeviceWaitIdle`s still return
+  `VK_ERROR_UNKNOWN`. The tiler heap the firmware grows did not end those.
+- **The rest:** no registered driver id or conformance version, `robustBufferAccess` absent
+  (the lowering reads buffers without a bounds clamp), mandatory 1.3 features and limits
+  the layer lacks, integer render targets on Mali (`FEATURE_NOT_PRESENT` from
+  `vkCreateImage`), compressed to uncompressed copies, extended dynamic state, and the
+  shader-compiler refusals.
 
 ### Totals by group
 
 | group | cases | pass | fail | not supported | quality warning | crash | timeout | missing |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| api | 853 | 249 | 80 | 501 | 7 | 16 | 0 | 0 |
+| api | 853 | 321 | 18 | 503 | 7 | 4 | 0 | 0 |
 | compute | 111 | 10 | 1 | 98 | 0 | 2 | 0 | 0 |
-| info | 19 | 13 | 3 | 1 | 0 | 2 | 0 | 0 |
-| memory | 238 | 80 | 52 | 96 | 0 | 10 | 0 | 0 |
-| pipeline | 100 | 13 | 13 | 74 | 0 | 0 | 0 | 0 |
-| renderpasses | 20 | 0 | 1 | 19 | 0 | 0 | 0 | 0 |
+| info | 19 | 14 | 3 | 2 | 0 | 0 | 0 | 0 |
+| memory | 238 | 99 | 33 | 106 | 0 | 0 | 0 | 0 |
+| pipeline | 100 | 15 | 11 | 73 | 0 | 1 | 0 | 0 |
+| renderpasses | 20 | 0 | 0 | 19 | 0 | 1 | 0 | 0 |
 | synchronization | 20 | 18 | 0 | 2 | 0 | 0 | 0 | 0 |
-| **all** | 1361 | 383 | 150 | 791 | 7 | 30 | 0 | 0 |
+| **all** | 1361 | 477 | 66 | 803 | 7 | 8 | 0 | 0 |
 
 ### By group of two names
 
 | group | cases | pass | fail | not supported | quality warning | crash | timeout | missing |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| api.buffer | 18 | 13 | 0 | 4 | 0 | 1 | 0 | 0 |
+| api.buffer | 18 | 14 | 0 | 4 | 0 | 0 | 0 | 0 |
 | api.buffer_marker | 15 | 0 | 0 | 15 | 0 | 0 | 0 | 0 |
 | api.buffer_memory_requirements | 30 | 3 | 0 | 27 | 0 | 0 | 0 | 0 |
 | api.buffer_view | 10 | 1 | 0 | 9 | 0 | 0 | 0 | 0 |
 | api.command_buffers | 100 | 37 | 4 | 59 | 0 | 0 | 0 | 0 |
 | api.copy_and_blit | 40 | 4 | 1 | 35 | 0 | 0 | 0 | 0 |
 | api.debug_utils | 3 | 0 | 0 | 3 | 0 | 0 | 0 | 0 |
-| api.descriptor_pool | 6 | 2 | 4 | 0 | 0 | 0 | 0 | 0 |
-| api.descriptor_set | 6 | 3 | 2 | 1 | 0 | 0 | 0 | 0 |
+| api.descriptor_pool | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 0 |
+| api.descriptor_set | 6 | 4 | 1 | 1 | 0 | 0 | 0 | 0 |
 | api.device_drm_properties | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
-| api.device_init | 30 | 20 | 1 | 9 | 0 | 0 | 0 | 0 |
-| api.driver_properties | 5 | 1 | 4 | 0 | 0 | 0 | 0 | 0 |
+| api.device_init | 30 | 21 | 0 | 9 | 0 | 0 | 0 | 0 |
+| api.driver_properties | 5 | 3 | 2 | 0 | 0 | 0 | 0 | 0 |
 | api.ds_color_copy | 100 | 0 | 0 | 100 | 0 | 0 | 0 | 0 |
 | api.extension_duplicates | 4 | 4 | 0 | 0 | 0 | 0 | 0 | 0 |
-| api.external | 15 | 1 | 0 | 5 | 0 | 9 | 0 | 0 |
+| api.external | 15 | 1 | 0 | 14 | 0 | 0 | 0 | 0 |
 | api.fill_and_update_buffer | 15 | 10 | 0 | 5 | 0 | 0 | 0 | 0 |
-| api.format_feature_flags2 | 100 | 48 | 52 | 0 | 0 | 0 | 0 | 0 |
+| api.format_feature_flags2 | 100 | 100 | 0 | 0 | 0 | 0 | 0 | 0 |
 | api.fragment_shader_output | 15 | 0 | 0 | 15 | 0 | 0 | 0 | 0 |
 | api.frame_boundary | 15 | 0 | 0 | 15 | 0 | 0 | 0 | 0 |
 | api.get_device_proc_addr | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 0 |
 | api.get_memory_commitment | 2 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
 | api.granularity | 25 | 0 | 0 | 25 | 0 | 0 | 0 | 0 |
-| api.image_clearing | 10 | 2 | 0 | 8 | 0 | 0 | 0 | 0 |
+| api.image_clearing | 10 | 4 | 0 | 6 | 0 | 0 | 0 | 0 |
 | api.image_compression_control | 15 | 0 | 0 | 15 | 0 | 0 | 0 | 0 |
-| api.info | 57 | 31 | 7 | 19 | 0 | 0 | 0 | 0 |
+| api.info | 57 | 36 | 2 | 19 | 0 | 0 | 0 | 0 |
 | api.invariance | 3 | 1 | 0 | 2 | 0 | 0 | 0 | 0 |
-| api.maintenance3_check | 100 | 0 | 0 | 99 | 0 | 1 | 0 | 0 |
+| api.maintenance3_check | 100 | 1 | 0 | 99 | 0 | 0 | 0 | 0 |
 | api.maintenance5 | 9 | 0 | 0 | 9 | 0 | 0 | 0 | 0 |
 | api.maintenance6_check | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
 | api.maintenance7 | 2 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
 | api.null_handle | 24 | 23 | 0 | 1 | 0 | 0 | 0 | 0 |
-| api.object_management | 55 | 32 | 2 | 11 | 7 | 3 | 0 | 0 |
+| api.object_management | 55 | 33 | 6 | 6 | 7 | 3 | 0 | 0 |
 | api.performance_counters_by_region | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
-| api.pipeline | 9 | 6 | 1 | 2 | 0 | 0 | 0 | 0 |
+| api.pipeline | 9 | 6 | 0 | 2 | 0 | 1 | 0 | 0 |
 | api.smoke | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 0 |
-| api.tooling_info | 2 | 0 | 0 | 0 | 0 | 2 | 0 | 0 |
+| api.tooling_info | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 0 |
 | api.version_check | 3 | 1 | 1 | 1 | 0 | 0 | 0 | 0 |
 | compute.pipeline | 37 | 10 | 1 | 24 | 0 | 2 | 0 | 0 |
 | compute.shader_object_binary | 37 | 0 | 0 | 37 | 0 | 0 | 0 | 0 |
@@ -93,7 +98,7 @@ times nothing out. Where it differs:
 | info.device | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
 | info.device_extensions | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
 | info.device_features | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 0 |
-| info.device_group_peer_memory_features | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
+| info.device_group_peer_memory_features | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
 | info.device_layers | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
 | info.device_mandatory_features | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 0 |
 | info.device_memory_budget | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
@@ -105,7 +110,7 @@ times nothing out. Where it differs:
 | info.instance_extensions | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
 | info.instance_layers | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
 | info.memory_limits | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
-| info.physical_device_groups | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
+| info.physical_device_groups | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
 | info.physical_devices | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
 | info.platform | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
 | memory.address_binding_report | 5 | 0 | 0 | 5 | 0 | 0 | 0 | 0 |
@@ -113,204 +118,98 @@ times nothing out. Where it differs:
 | memory.binding | 25 | 7 | 3 | 15 | 0 | 0 | 0 | 0 |
 | memory.concurrent_access | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
 | memory.decompression | 10 | 0 | 0 | 10 | 0 | 0 | 0 | 0 |
-| memory.device_group_allocation | 10 | 0 | 0 | 0 | 0 | 10 | 0 | 0 |
+| memory.device_group_allocation | 10 | 0 | 0 | 10 | 0 | 0 | 0 | 0 |
 | memory.device_memory_report | 11 | 0 | 0 | 11 | 0 | 0 | 0 | 0 |
 | memory.external_memory_acquire_unmodified | 10 | 0 | 0 | 10 | 0 | 0 | 0 | 0 |
 | memory.external_memory_host | 8 | 0 | 0 | 8 | 0 | 0 | 0 | 0 |
 | memory.mapping | 10 | 6 | 0 | 4 | 0 | 0 | 0 | 0 |
 | memory.pageable_allocation | 10 | 0 | 0 | 10 | 0 | 0 | 0 | 0 |
-| memory.pipeline_barrier | 92 | 46 | 46 | 0 | 0 | 0 | 0 | 0 |
-| memory.requirements | 26 | 10 | 3 | 13 | 0 | 0 | 0 | 0 |
+| memory.pipeline_barrier | 92 | 62 | 30 | 0 | 0 | 0 | 0 | 0 |
+| memory.requirements | 26 | 13 | 0 | 13 | 0 | 0 | 0 | 0 |
 | memory.zero_initialize_device_memory | 10 | 0 | 0 | 10 | 0 | 0 | 0 | 0 |
-| pipeline.monolithic | 100 | 13 | 13 | 74 | 0 | 0 | 0 | 0 |
-| renderpasses.dynamic_rendering | 20 | 0 | 1 | 19 | 0 | 0 | 0 | 0 |
+| pipeline.monolithic | 100 | 15 | 11 | 73 | 0 | 1 | 0 | 0 |
+| renderpasses.dynamic_rendering | 20 | 0 | 0 | 19 | 0 | 1 | 0 | 0 |
 | synchronization.basic | 20 | 18 | 0 | 2 | 0 | 0 | 0 | 0 |
-| **all** | 1361 | 383 | 150 | 791 | 7 | 30 | 0 | 0 |
+| **all** | 1361 | 477 | 66 | 803 | 7 | 8 | 0 | 0 |
 
 ### Cases that did not pass
 
 Failed, errored, crashed or timed out (what the console said, and for a crash or timeout where the process ended):
 
-- `dEQP-VK.api.buffer.basic.size_max_uint64` Crash: process ended (252) with the case unfinished
 - `dEQP-VK.api.command_buffers.record_many_draws_primary_2` Fail: vk.createImage(device, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtilImpl.inl:390
 - `dEQP-VK.api.command_buffers.record_many_draws_secondary_1` Fail: vk.createImage(device, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtilImpl.inl:390
 - `dEQP-VK.api.command_buffers.record_many_draws_secondary_2` Fail: vk.createImage(device, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtilImpl.inl:390
 - `dEQP-VK.api.command_buffers.render_pass_continue_no_fb` Fail: vk.createImage(device, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtilImpl.inl:390
 - `dEQP-VK.api.copy_and_blit.dedicated_allocation.image_to_image.all_formats.color.2d_to_2d.bc7_unorm_block.r32g32b32a32_uint.general_optimal` Fail: vk.endCommandBuffer(commandBuffer): VK_ERROR_UNKNOWN at vkCmdUtil.cpp:74
-- `dEQP-VK.api.descriptor_pool.repeated_free_reset_long` Fail: vkd.allocateDescriptorSets(device, &descriptorSetInfo, &testSets[0]): VK_ERROR_OUT_OF_POOL_MEMORY at vktApiDescriptorPoolTests.cpp:162
-- `dEQP-VK.api.descriptor_pool.repeated_free_reset_short` Fail: vkd.allocateDescriptorSets(device, &descriptorSetInfo, &testSets[0]): VK_ERROR_OUT_OF_POOL_MEMORY at vktApiDescriptorPoolTests.cpp:162
-- `dEQP-VK.api.descriptor_pool.repeated_reset_long` Fail: vkd.allocateDescriptorSets(device, &descriptorSetInfo, &testSets[0]): VK_ERROR_OUT_OF_POOL_MEMORY at vktApiDescriptorPoolTests.cpp:162
-- `dEQP-VK.api.descriptor_pool.repeated_reset_short` Fail: vkd.allocateDescriptorSets(device, &descriptorSetInfo, &testSets[0]): VK_ERROR_OUT_OF_POOL_MEMORY at vktApiDescriptorPoolTests.cpp:162
-- `dEQP-VK.api.descriptor_set.descriptor_set_layout_binding.layout_binding_order` ResourceError: Failed to open file: '/lib/vk-cts/vulkan/amber/api/descriptor_set/descriptor_set_layout_binding/layout_binding_order.amber' at tcuResource.cpp:51
-- `dEQP-VK.api.descriptor_set.descriptor_set_layout_lifetime.graphics` Fail: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:36
-- `dEQP-VK.api.device_init.create_instance_layer_name_abuse.basic` Fail: Runtime check failed: '!gotInstance' at vktApiDeviceInitializationTests.cpp:568
-- `dEQP-VK.api.driver_properties.conformance_version` Fail: Wrong driver conformance version (not known) at vktApiDriverPropertiesTests.cpp:117
+- `dEQP-VK.api.descriptor_set.descriptor_set_layout_lifetime.graphics` Fail: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_UNKNOWN at vkRefUtil.cpp:36
+- `dEQP-VK.api.driver_properties.conformance_version` Fail: Wrong driver conformance version (older than used API version) at vktApiDriverPropertiesTests.cpp:107
 - `dEQP-VK.api.driver_properties.driver_id_match` Fail: Driver ID did not match any known driver at vktApiDriverPropertiesTests.cpp:74
-- `dEQP-VK.api.driver_properties.info_zero_terminated` Fail: Driver info is not a null-terminated string at vktApiDriverPropertiesTests.cpp:92
-- `dEQP-VK.api.driver_properties.name_zero_terminated` Fail: Driver name is not a null-terminated string at vktApiDriverPropertiesTests.cpp:86
-- `dEQP-VK.api.external.fence.opaque_fd.dup2_permanent` Crash: process ended (252) with the case unfinished
-- `dEQP-VK.api.external.fence.opaque_fd.reset_permanent` Crash: process ended (252) with the case unfinished
-- `dEQP-VK.api.external.fence.opaque_win32_kmt.signal_wait_import_permanent` Crash: process ended (252) with the case unfinished
-- `dEQP-VK.api.external.fence.opaque_win32.import_multiple_times_permanent` Crash: process ended (252) with the case unfinished
-- `dEQP-VK.api.external.semaphore.opaque_fd.dup2_permanent` Crash: process ended (252) with the case unfinished
-- `dEQP-VK.api.external.semaphore.opaque_fd.signal_export_import_wait_permanent` Crash: process ended (252) with the case unfinished
-- `dEQP-VK.api.external.semaphore.opaque_win32_kmt.reimport_temporary` Crash: process ended (252) with the case unfinished
-- `dEQP-VK.api.external.semaphore.opaque_win32.signal_export_import_wait_permanent` Crash: process ended (252) with the case unfinished
-- `dEQP-VK.api.external.semaphore.sync_fd.transference_temporary` Crash: process ended (252) with the case unfinished
-- `dEQP-VK.api.format_feature_flags2.astc_10x10_unorm_block` Fail: Linear tiling features: missing flags 0x0000000000008001 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.astc_10x5_unorm_block` Fail: Linear tiling features: missing flags 0x0000000000008001 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.astc_10x6_srgb_block` Fail: Linear tiling features: missing flags 0x0000000000008001 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.astc_10x8_srgb_block` Fail: Linear tiling features: missing flags 0x0000000000008001 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.astc_12x10_srgb_block` Fail: Linear tiling features: missing flags 0x0000000000008001 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.astc_12x12_srgb_block` Fail: Linear tiling features: missing flags 0x000000000000c001 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.astc_4x4_srgb_block` Fail: Linear tiling features: missing flags 0x000000000000c001 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.astc_5x4_srgb_block` Fail: Linear tiling features: missing flags 0x000000000000c001 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.astc_5x4_unorm_block` Fail: Linear tiling features: missing flags 0x000000000000c001 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.astc_5x5_unorm_block` Fail: Linear tiling features: missing flags 0x000000000000c001 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.astc_6x5_unorm_block` Fail: Linear tiling features: missing flags 0x0000000000008001 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.astc_6x6_unorm_block` Fail: Linear tiling features: missing flags 0x000000000000c001 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.astc_8x5_unorm_block` Fail: Linear tiling features: missing flags 0x0000000000008001 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.astc_8x6_unorm_block` Fail: Linear tiling features: missing flags 0x0000000000008001 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.astc_8x8_srgb_block` Fail: Linear tiling features: missing flags 0x0000000000008001 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.b10g11r11_ufloat_pack32` Fail: Buffer features: missing flags 0x0000000000000018 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.b8g8r8a8_srgb` Fail: Linear tiling features: missing flags 0x0000000000008101 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.bc1_rgb_unorm_block` Fail: Linear tiling features: missing flags 0x0000000000008001 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.bc1_rgba_unorm_block` Fail: Linear tiling features: missing flags 0x0000000000008001 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.bc2_srgb_block` Fail: Linear tiling features: missing flags 0x0000000000008001 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.bc3_srgb_block` Fail: Linear tiling features: missing flags 0x0000000000008001 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.bc4_snorm_block` Fail: Linear tiling features: missing flags 0x000000000000c001 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.bc5_snorm_block` Fail: Linear tiling features: missing flags 0x000000000000c001 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.bc6h_sfloat_block` Fail: Linear tiling features: missing flags 0x000000000000c001 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.bc7_srgb_block` Fail: Linear tiling features: missing flags 0x000000000000c001 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.bc7_unorm_block` Fail: Linear tiling features: missing flags 0x000000000000c001 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.d32_sfloat` Fail: Linear tiling features: missing flags 0x000000020000ca01 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.e5b9g9r9_ufloat_pack32` Fail: Buffer features: missing flags 0x0000000000000018 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.eac_r11_unorm_block` Fail: Linear tiling features: missing flags 0x0000000000008001 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.eac_r11g11_unorm_block` Fail: Linear tiling features: missing flags 0x0000000000008001 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.etc2_r8g8b8_srgb_block` Fail: Linear tiling features: missing flags 0x0000000000008001 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.etc2_r8g8b8a1_srgb_block` Fail: Linear tiling features: missing flags 0x0000000000008001 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.etc2_r8g8b8a8_srgb_block` Fail: Linear tiling features: missing flags 0x000000000000c001 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.r16_sfloat` Fail: Buffer features: missing flags 0x0000000000000018 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.r16_uint` Fail: Buffer features: missing flags 0x0000000000000018 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.r16g16_sfloat` Fail: Buffer features: missing flags 0x0000000000000018 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.r16g16_uint` Fail: Buffer features: missing flags 0x0000000000000018 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.r16g16b16a16_sint` Fail: Buffer features: missing flags 0x0000000000000018 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.r32_sfloat` Fail: Buffer features: missing flags 0x0000000000000018 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.r32_sint` Fail: Buffer features: missing flags 0x0000000000000018 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.r32g32_sfloat` Fail: Buffer features: missing flags 0x0000000000000018 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.r32g32_uint` Fail: Buffer features: missing flags 0x0000000000000018 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.r32g32b32a32_sfloat` Fail: Buffer features: missing flags 0x0000000000000018 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.r32g32b32a32_uint` Fail: Buffer features: missing flags 0x0000000000000018 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.r8_snorm` Fail: Buffer features: missing flags 0x0000000000000018 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.r8_unorm` Fail: Buffer features: missing flags 0x0000000000000018 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.r8g8_sint` Fail: Buffer features: missing flags 0x0000000000000018 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.r8g8_snorm` Fail: Buffer features: missing flags 0x0000000000000018 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.r8g8_unorm` Fail: Buffer features: missing flags 0x0000000000000018 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.r8g8b8a8_sint` Fail: Buffer features: missing flags 0x0000000000000018 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.r8g8b8a8_srgb` Fail: Linear tiling features: missing flags 0x0000000000008001 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
-- `dEQP-VK.api.format_feature_flags2.r8g8b8a8_uint` Fail: Buffer features: missing flags 0x0000000000000018 at vktApiFormatPropertiesExtendedKHRtests.cpp:55
 - `dEQP-VK.api.get_device_proc_addr.non_enabled` Fail: Fail
 - `dEQP-VK.api.info.format_properties.a1r5g5b5_unorm_pack16` Fail: optimalTilingFeatures: required: VK_FORMAT_FEATURE_BLIT_DST_BIT|VK_FORMAT_FEATURE_BLIT_SRC_BIT|VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT|VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT|VK_FORMAT_FEATURE_SAMPLED_IMA
-- `dEQP-VK.api.info.get_physical_device_properties2.features.16_bit_storage_features` Fail: Mismatch between VkPhysicalDevice16BitStorageFeatures at vkDeviceFeatures2.inl:43
-- `dEQP-VK.api.info.vulkan1p2_limits_validation.khr_maintenance_3` Fail: fail
-- `dEQP-VK.api.info.vulkan1p2.properties` Fail: VkPhysicalDeviceVulkan11Properties initialization failure
-- `dEQP-VK.api.info.vulkan1p2.property_extensions_consistency` Fail: Mismatch between VkPhysicalDeviceMaintenance3Properties and VkPhysicalDeviceVulkan11Properties at vktApiFeatureInfo.cpp:7440
 - `dEQP-VK.api.info.vulkan1p3_limits_validation.max_inline_uniform_total_size` Fail: fail
-- `dEQP-VK.api.info.vulkan1p3.properties` Fail: VkPhysicalDeviceVulkan13Properties initialization failure
-- `dEQP-VK.api.maintenance3_check.descriptor_set` Crash: process ended (252) with the case unfinished
-- `dEQP-VK.api.object_management.alloc_callback_fail_multiple.descriptor_set` Fail: Got invalid error code: VK_ERROR_OUT_OF_POOL_MEMORY
 - `dEQP-VK.api.object_management.max_concurrent.image_view_2d` Fail: vk.createImageView(device, pCreateInfo, pAllocator, &object): VK_ERROR_UNKNOWN at vkRefUtilImpl.inl:404
 - `dEQP-VK.api.object_management.multithreaded_per_thread_resources.image_view_2d` Crash: process ended (252) with the case unfinished
 - `dEQP-VK.api.object_management.multithreaded_shared_resources.descriptor_pool` Crash: process ended (252) with the case unfinished
 - `dEQP-VK.api.object_management.multithreaded_shared_resources.image_view_2d` Crash: process ended (252) with the case unfinished
-- `dEQP-VK.api.pipeline.pipeline_invalid_pointers_unused_structs.graphics` Fail: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:36
-- `dEQP-VK.api.tooling_info.validate_getter` Crash: process ended (252) with the case unfinished
-- `dEQP-VK.api.tooling_info.validate_tools_properties` Crash: process ended (252) with the case unfinished
+- `dEQP-VK.api.object_management.private_data.buffer_storage_large` Fail: vk.createDevice(physicalDevice, pCreateInfo, pAllocator, &object): VK_ERROR_EXTENSION_NOT_PRESENT at vkRefUtilImpl.inl:334
+- `dEQP-VK.api.object_management.private_data.command_pool` Fail: vk.createDevice(physicalDevice, pCreateInfo, pAllocator, &object): VK_ERROR_EXTENSION_NOT_PRESENT at vkRefUtilImpl.inl:334
+- `dEQP-VK.api.object_management.private_data.device_memory_small` Fail: vk.createDevice(physicalDevice, pCreateInfo, pAllocator, &object): VK_ERROR_EXTENSION_NOT_PRESENT at vkRefUtilImpl.inl:334
+- `dEQP-VK.api.object_management.private_data.image_3d` Fail: vk.createDevice(physicalDevice, pCreateInfo, pAllocator, &object): VK_ERROR_EXTENSION_NOT_PRESENT at vkRefUtilImpl.inl:334
+- `dEQP-VK.api.object_management.private_data.pipeline_cache` Fail: vk.createDevice(physicalDevice, pCreateInfo, pAllocator, &object): VK_ERROR_EXTENSION_NOT_PRESENT at vkRefUtilImpl.inl:334
+- `dEQP-VK.api.pipeline.pipeline_invalid_pointers_unused_structs.graphics` Crash: process ended (252) with the case unfinished
 - `dEQP-VK.api.version_check.entry_points` Fail: Fail
-- `dEQP-VK.compute.pipeline.basic.atomic_barrier_sum_small` ResourceError: Failed to open file: '/lib/vk-cts/vulkan/amber/compute/atomic_barrier_sum_small.amber' at tcuResource.cpp:51
+- `dEQP-VK.compute.pipeline.basic.atomic_barrier_sum_small` Fail: Fail
 - `dEQP-VK.compute.pipeline.device_group.device_index` Crash: process ended (252) with the case unfinished
 - `dEQP-VK.compute.pipeline.device_group.dispatch_base` Crash: process ended (252) with the case unfinished
 - `dEQP-VK.info.device_features` Fail: robustBufferAccess is not supported
-- `dEQP-VK.info.device_group_peer_memory_features` Crash: process ended (252) with the case unfinished
 - `dEQP-VK.info.device_mandatory_features` Fail: Not all mandatory features are supported, see log and vkspec.html#features-requirements
 - `dEQP-VK.info.device_properties` Fail: deviceProperties - feature limits failed
-- `dEQP-VK.info.physical_device_groups` Crash: process ended (252) with the case unfinished
-- `dEQP-VK.memory.binding.aliasing.suballocated.image_257_33` Fail: vk.createImage(device, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtilImpl.inl:390
-- `dEQP-VK.memory.binding.aliasing.suballocated.image_33_33` Fail: vk.createImage(device, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtilImpl.inl:390
-- `dEQP-VK.memory.binding.aliasing.suballocated.image_8_33` Fail: vk.createImage(device, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtilImpl.inl:390
-- `dEQP-VK.memory.device_group_allocation.basic.percent_1.forward.count_12` Crash: process ended (252) with the case unfinished
-- `dEQP-VK.memory.device_group_allocation.basic.size_1KiB.mixed.count_100` Crash: process ended (252) with the case unfinished
-- `dEQP-VK.memory.device_group_allocation.basic.size_256.mixed.count_10` Crash: process ended (252) with the case unfinished
-- `dEQP-VK.memory.device_group_allocation.basic.size_4KiB.reverse.count_4000` Crash: process ended (252) with the case unfinished
-- `dEQP-VK.memory.device_group_allocation.basic.size_64.mixed.count_1000` Crash: process ended (252) with the case unfinished
-- `dEQP-VK.memory.device_group_allocation.random.0` Crash: process ended (252) with the case unfinished
-- `dEQP-VK.memory.device_group_allocation.random.27` Crash: process ended (252) with the case unfinished
-- `dEQP-VK.memory.device_group_allocation.random.45` Crash: process ended (252) with the case unfinished
-- `dEQP-VK.memory.device_group_allocation.random.63` Crash: process ended (252) with the case unfinished
-- `dEQP-VK.memory.device_group_allocation.random.81` Crash: process ended (252) with the case unfinished
-- `dEQP-VK.memory.pipeline_barrier.all_device.1024_vertex_buffer_stride_2` Fail: 5:SubmitCommandBuffer failed to prepare, got exception: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:36
-- `dEQP-VK.memory.pipeline_barrier.all_device.1048576_vertex_buffer_stride_2` Fail: 5:SubmitCommandBuffer failed to prepare, got exception: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:36
-- `dEQP-VK.memory.pipeline_barrier.all_device.65536_vertex_buffer_stride_2` Fail: 5:SubmitCommandBuffer failed to prepare, got exception: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:36
-- `dEQP-VK.memory.pipeline_barrier.all_device.65536_vertex_buffer_stride_4` Fail: 5:SubmitCommandBuffer failed to prepare, got exception: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:36
-- `dEQP-VK.memory.pipeline_barrier.all_device.8192_vertex_buffer_stride_4` Fail: 5:SubmitCommandBuffer failed to prepare, got exception: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:36
+- `dEQP-VK.memory.binding.aliasing.suballocated.image_257_33` Fail: Failed
+- `dEQP-VK.memory.binding.aliasing.suballocated.image_33_33` Fail: Failed
+- `dEQP-VK.memory.binding.aliasing.suballocated.image_8_33` Fail: Failed
+- `dEQP-VK.memory.pipeline_barrier.all_device.1048576_vertex_buffer_stride_2` Fail: vkd.deviceWaitIdle(device): VK_ERROR_UNKNOWN at vktMemoryPipelineBarrierTests.cpp:9627
+- `dEQP-VK.memory.pipeline_barrier.all_device.65536_vertex_buffer_stride_2` Fail: 5:SubmitCommandBuffer failed to verify, got exception: vk.queueSubmit(queue, 1u, &submitInfo, *fence): VK_ERROR_DEVICE_LOST at vkCmdUtil.cpp:334
+- `dEQP-VK.memory.pipeline_barrier.all_device.65536_vertex_buffer_stride_4` Fail: 5:SubmitCommandBuffer failed to verify, got exception: vk.queueSubmit(queue, 1u, &submitInfo, *fence): VK_ERROR_DEVICE_LOST at vkCmdUtil.cpp:334
+- `dEQP-VK.memory.pipeline_barrier.all.1024_vertex_buffer_stride_2` Fail: 3:SubmitCommandBuffer failed to prepare, got exception: vk.queueSubmit(queue, 1u, &submitInfo, *fence): VK_ERROR_DEVICE_LOST at vkCmdUtil.cpp:334
+- `dEQP-VK.memory.pipeline_barrier.all.65536_vertex_buffer_stride_4` Fail: 3:SubmitCommandBuffer failed to prepare, got exception: vk.queueSubmit(queue, 1u, &submitInfo, *fence): VK_ERROR_DEVICE_LOST at vkCmdUtil.cpp:334
+- `dEQP-VK.memory.pipeline_barrier.host_read_transfer_dst.1048576` Fail: 16:SubmitCommandBuffer failed to prepare, got exception: vk.queueSubmit(queue, 1u, &submitInfo, *fence): VK_ERROR_DEVICE_LOST at vkCmdUtil.cpp:334
 - `dEQP-VK.memory.pipeline_barrier.host_write_index_buffer.1048576` Fail: 11:DeviceWaitIdle failed to execute, got exception: vkd.deviceWaitIdle(device): VK_ERROR_UNKNOWN at vktMemoryPipelineBarrierTests.cpp:1893
 - `dEQP-VK.memory.pipeline_barrier.host_write_index_buffer.65536` Fail: 11:DeviceWaitIdle failed to execute, got exception: vkd.deviceWaitIdle(device): VK_ERROR_UNKNOWN at vktMemoryPipelineBarrierTests.cpp:1893
-- `dEQP-VK.memory.pipeline_barrier.host_write_storage_buffer.1048576` Fail: 13:DeviceWaitIdle failed to execute, got exception: vkd.deviceWaitIdle(device): VK_ERROR_UNKNOWN at vktMemoryPipelineBarrierTests.cpp:1893
-- `dEQP-VK.memory.pipeline_barrier.host_write_storage_texel_buffer.1024` Fail: 10:SubmitCommandBuffer failed to prepare, got exception: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:36
-- `dEQP-VK.memory.pipeline_barrier.host_write_storage_texel_buffer.1048576` Fail: 10:SubmitCommandBuffer failed to prepare, got exception: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:36
-- `dEQP-VK.memory.pipeline_barrier.host_write_storage_texel_buffer.65536` Fail: 10:SubmitCommandBuffer failed to prepare, got exception: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:36
-- `dEQP-VK.memory.pipeline_barrier.host_write_storage_texel_buffer.8192` Fail: 10:SubmitCommandBuffer failed to prepare, got exception: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:36
-- `dEQP-VK.memory.pipeline_barrier.host_write_uniform_buffer.1048576` Fail: 13:DeviceWaitIdle failed to execute, got exception: vkd.deviceWaitIdle(device): VK_ERROR_UNKNOWN at vktMemoryPipelineBarrierTests.cpp:1893
-- `dEQP-VK.memory.pipeline_barrier.host_write_uniform_texel_buffer.1024` Fail: 10:SubmitCommandBuffer failed to prepare, got exception: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:36
-- `dEQP-VK.memory.pipeline_barrier.host_write_uniform_texel_buffer.1048576` Fail: 10:SubmitCommandBuffer failed to prepare, got exception: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:36
-- `dEQP-VK.memory.pipeline_barrier.host_write_uniform_texel_buffer.65536` Fail: 10:SubmitCommandBuffer failed to prepare, got exception: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:36
-- `dEQP-VK.memory.pipeline_barrier.host_write_uniform_texel_buffer.8192` Fail: 10:SubmitCommandBuffer failed to prepare, got exception: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:36
-- `dEQP-VK.memory.pipeline_barrier.host_write_vertex_buffer.1024_vertex_buffer_stride_2` Fail: 9:SubmitCommandBuffer failed to prepare, got exception: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:36
-- `dEQP-VK.memory.pipeline_barrier.host_write_vertex_buffer.1048576_vertex_buffer_stride_2` Fail: 9:SubmitCommandBuffer failed to prepare, got exception: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:36
-- `dEQP-VK.memory.pipeline_barrier.host_write_vertex_buffer.65536_vertex_buffer_stride_2` Fail: 9:SubmitCommandBuffer failed to prepare, got exception: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:36
-- `dEQP-VK.memory.pipeline_barrier.host_write_vertex_buffer.65536_vertex_buffer_stride_4` Fail: 9:SubmitCommandBuffer failed to prepare, got exception: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:36
-- `dEQP-VK.memory.pipeline_barrier.host_write_vertex_buffer.8192_vertex_buffer_stride_4` Fail: 9:SubmitCommandBuffer failed to prepare, got exception: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:36
-- `dEQP-VK.memory.pipeline_barrier.transfer_dst_image_sampled.1024` Fail: 13:SubmitCommandBuffer failed to prepare, got exception: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:36
-- `dEQP-VK.memory.pipeline_barrier.transfer_dst_image_sampled.1048576` Fail: 13:SubmitCommandBuffer failed to prepare, got exception: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:36
-- `dEQP-VK.memory.pipeline_barrier.transfer_dst_image_sampled.65536` Fail: 13:SubmitCommandBuffer failed to prepare, got exception: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:36
-- `dEQP-VK.memory.pipeline_barrier.transfer_dst_image_sampled.8192` Fail: 13:SubmitCommandBuffer failed to prepare, got exception: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:36
-- `dEQP-VK.memory.pipeline_barrier.transfer_dst_index_buffer.1048576` Fail: 3:QueuetWaitIdle failed to execute, got exception: vkd.queueWaitIdle(queue): VK_ERROR_UNKNOWN at vktMemoryPipelineBarrierTests.cpp:1862
-- `dEQP-VK.memory.pipeline_barrier.transfer_dst_storage_buffer.1048576` Fail: 6:DeviceWaitIdle failed to execute, got exception: vkd.deviceWaitIdle(device): VK_ERROR_UNKNOWN at vktMemoryPipelineBarrierTests.cpp:1893
-- `dEQP-VK.memory.pipeline_barrier.transfer_dst_storage_image.1024` Fail: 5:SubmitCommandBuffer failed to prepare, got exception: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:36
-- `dEQP-VK.memory.pipeline_barrier.transfer_dst_storage_image.1048576` Fail: 5:SubmitCommandBuffer failed to prepare, got exception: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:36
-- `dEQP-VK.memory.pipeline_barrier.transfer_dst_storage_image.65536` Fail: 5:SubmitCommandBuffer failed to prepare, got exception: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:36
-- `dEQP-VK.memory.pipeline_barrier.transfer_dst_storage_image.8192` Fail: 5:SubmitCommandBuffer failed to prepare, got exception: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:36
-- `dEQP-VK.memory.pipeline_barrier.transfer_dst_storage_texel_buffer.1024` Fail: 5:SubmitCommandBuffer failed to prepare, got exception: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:36
-- `dEQP-VK.memory.pipeline_barrier.transfer_dst_storage_texel_buffer.1048576` Fail: 5:SubmitCommandBuffer failed to prepare, got exception: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:36
-- `dEQP-VK.memory.pipeline_barrier.transfer_dst_storage_texel_buffer.65536` Fail: 5:SubmitCommandBuffer failed to prepare, got exception: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:36
-- `dEQP-VK.memory.pipeline_barrier.transfer_dst_storage_texel_buffer.8192` Fail: 5:SubmitCommandBuffer failed to prepare, got exception: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:36
-- `dEQP-VK.memory.pipeline_barrier.transfer_dst_uniform_buffer.1048576` Fail: 8:DeviceWaitIdle failed to execute, got exception: vkd.deviceWaitIdle(device): VK_ERROR_UNKNOWN at vktMemoryPipelineBarrierTests.cpp:1893
-- `dEQP-VK.memory.pipeline_barrier.transfer_dst_uniform_texel_buffer.1024` Fail: 5:SubmitCommandBuffer failed to prepare, got exception: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:36
-- `dEQP-VK.memory.pipeline_barrier.transfer_dst_uniform_texel_buffer.1048576` Fail: 5:SubmitCommandBuffer failed to prepare, got exception: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:36
-- `dEQP-VK.memory.pipeline_barrier.transfer_dst_uniform_texel_buffer.65536` Fail: 5:SubmitCommandBuffer failed to prepare, got exception: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:36
-- `dEQP-VK.memory.pipeline_barrier.transfer_dst_uniform_texel_buffer.8192` Fail: 5:SubmitCommandBuffer failed to prepare, got exception: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:36
-- `dEQP-VK.memory.pipeline_barrier.transfer_dst_vertex_buffer.1024_vertex_buffer_stride_2` Fail: 6:SubmitCommandBuffer failed to prepare, got exception: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:36
-- `dEQP-VK.memory.pipeline_barrier.transfer_dst_vertex_buffer.1048576_vertex_buffer_stride_2` Fail: 6:SubmitCommandBuffer failed to prepare, got exception: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:36
-- `dEQP-VK.memory.pipeline_barrier.transfer_dst_vertex_buffer.65536_vertex_buffer_stride_2` Fail: 6:SubmitCommandBuffer failed to prepare, got exception: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:36
-- `dEQP-VK.memory.pipeline_barrier.transfer_dst_vertex_buffer.65536_vertex_buffer_stride_4` Fail: 6:SubmitCommandBuffer failed to prepare, got exception: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:36
-- `dEQP-VK.memory.pipeline_barrier.transfer_dst_vertex_buffer.8192_vertex_buffer_stride_4` Fail: 6:SubmitCommandBuffer failed to prepare, got exception: vk.createGraphicsPipelines(device, pipelineCache, 1u, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtil.cpp:36
-- `dEQP-VK.memory.requirements.dedicated_allocation.buffer.regular` Fail: Runtime check failed: 'validValueVkBool32(m_allUsageFlagsPrefersDedicatedAllocation)' at vktMemoryRequirementsTests.cpp:618
-- `dEQP-VK.memory.requirements.dedicated_allocation.buffer.sparse_residency` Fail: Runtime check failed: 'validValueVkBool32(m_allUsageFlagsPrefersDedicatedAllocation)' at vktMemoryRequirementsTests.cpp:618
-- `dEQP-VK.memory.requirements.dedicated_allocation.image.regular_tiling_optimal` Fail: Some memory requirements were incorrect
-- `dEQP-VK.pipeline.monolithic.early_destroy.no_cache` Fail: retcode: VK_ERROR_FEATURE_NOT_PRESENT at vkPipelineConstructionUtil.cpp:176
-- `dEQP-VK.pipeline.monolithic.empty_fs.masked_samples` Fail: retcode: VK_ERROR_FEATURE_NOT_PRESENT at vkPipelineConstructionUtil.cpp:176
-- `dEQP-VK.pipeline.monolithic.empty_fs.vert_no_fs` Fail: retcode: VK_ERROR_FEATURE_NOT_PRESENT at vkPipelineConstructionUtil.cpp:176
+- `dEQP-VK.memory.pipeline_barrier.host_write_storage_buffer.1048576` Fail: 9:SubmitCommandBuffer failed to verify, got exception: vk.queueSubmit(queue, 1u, &submitInfo, *fence): VK_ERROR_DEVICE_LOST at vkCmdUtil.cpp:334
+- `dEQP-VK.memory.pipeline_barrier.host_write_storage_texel_buffer.1048576` Fail: 9:SubmitCommandBuffer failed to verify, got exception: vk.queueSubmit(queue, 1u, &submitInfo, *fence): VK_ERROR_DEVICE_LOST at vkCmdUtil.cpp:334
+- `dEQP-VK.memory.pipeline_barrier.host_write_storage_texel_buffer.65536` Fail: 9:SubmitCommandBuffer failed to verify, got exception: vk.queueSubmit(queue, 1u, &submitInfo, *fence): VK_ERROR_DEVICE_LOST at vkCmdUtil.cpp:334
+- `dEQP-VK.memory.pipeline_barrier.host_write_uniform_buffer.1048576` Fail: vkd.deviceWaitIdle(device): VK_ERROR_UNKNOWN at vktMemoryPipelineBarrierTests.cpp:9627
+- `dEQP-VK.memory.pipeline_barrier.host_write_uniform_texel_buffer.1048576` Fail: 9:SubmitCommandBuffer failed to verify, got exception: vk.queueSubmit(queue, 1u, &submitInfo, *fence): VK_ERROR_DEVICE_LOST at vkCmdUtil.cpp:334
+- `dEQP-VK.memory.pipeline_barrier.host_write_uniform_texel_buffer.65536` Fail: 9:SubmitCommandBuffer failed to verify, got exception: vk.queueSubmit(queue, 1u, &submitInfo, *fence): VK_ERROR_DEVICE_LOST at vkCmdUtil.cpp:334
+- `dEQP-VK.memory.pipeline_barrier.host_write_vertex_buffer.1048576_vertex_buffer_stride_2` Fail: 11:DeviceWaitIdle failed to execute, got exception: vkd.deviceWaitIdle(device): VK_ERROR_UNKNOWN at vktMemoryPipelineBarrierTests.cpp:1893
+- `dEQP-VK.memory.pipeline_barrier.transfer_dst_image_sampled.1024` Fail: 24:SubmitCommandBuffer failed to prepare, got exception: vk.queueSubmit(queue, 1u, &submitInfo, *fence): VK_ERROR_DEVICE_LOST at vkCmdUtil.cpp:334
+- `dEQP-VK.memory.pipeline_barrier.transfer_dst_image_sampled.1048576` Fail: 24:SubmitCommandBuffer failed to prepare, got exception: vk.queueSubmit(queue, 1u, &submitInfo, *fence): VK_ERROR_DEVICE_LOST at vkCmdUtil.cpp:334
+- `dEQP-VK.memory.pipeline_barrier.transfer_dst_index_buffer.1024` Fail: 13:SubmitCommandBuffer failed to prepare, got exception: vk.queueSubmit(queue, 1u, &submitInfo, *fence): VK_ERROR_DEVICE_LOST at vkCmdUtil.cpp:334
+- `dEQP-VK.memory.pipeline_barrier.transfer_dst_index_buffer.1048576` Fail: 13:SubmitCommandBuffer failed to prepare, got exception: vk.queueSubmit(queue, 1u, &submitInfo, *fence): VK_ERROR_DEVICE_LOST at vkCmdUtil.cpp:334
+- `dEQP-VK.memory.pipeline_barrier.transfer_dst_storage_buffer.1024` Fail: 8:SubmitCommandBuffer failed to prepare, got exception: vk.queueSubmit(queue, 1u, &submitInfo, *fence): VK_ERROR_DEVICE_LOST at vkCmdUtil.cpp:334
+- `dEQP-VK.memory.pipeline_barrier.transfer_dst_storage_image.1024` Fail: 2:SubmitCommandBuffer failed to prepare, got exception: vk.queueSubmit(queue, 1u, &submitInfo, *fence): VK_ERROR_DEVICE_LOST at vkCmdUtil.cpp:334
+- `dEQP-VK.memory.pipeline_barrier.transfer_dst_storage_image.1048576` Fail: 6:DeviceWaitIdle failed to execute, got exception: vkd.deviceWaitIdle(device): VK_ERROR_UNKNOWN at vktMemoryPipelineBarrierTests.cpp:1893
+- `dEQP-VK.memory.pipeline_barrier.transfer_dst_storage_texel_buffer.1024` Fail: 8:SubmitCommandBuffer failed to prepare, got exception: vk.queueSubmit(queue, 1u, &submitInfo, *fence): VK_ERROR_DEVICE_LOST at vkCmdUtil.cpp:334
+- `dEQP-VK.memory.pipeline_barrier.transfer_dst_storage_texel_buffer.1048576` Fail: 8:SubmitCommandBuffer failed to prepare, got exception: vk.queueSubmit(queue, 1u, &submitInfo, *fence): VK_ERROR_DEVICE_LOST at vkCmdUtil.cpp:334
+- `dEQP-VK.memory.pipeline_barrier.transfer_dst_uniform_buffer.1024` Fail: 7:SubmitCommandBuffer failed to prepare, got exception: vk.queueSubmit(queue, 1u, &submitInfo, *fence): VK_ERROR_DEVICE_LOST at vkCmdUtil.cpp:334
+- `dEQP-VK.memory.pipeline_barrier.transfer_dst_uniform_texel_buffer.1024` Fail: 8:SubmitCommandBuffer failed to prepare, got exception: vk.queueSubmit(queue, 1u, &submitInfo, *fence): VK_ERROR_DEVICE_LOST at vkCmdUtil.cpp:334
+- `dEQP-VK.memory.pipeline_barrier.transfer_dst_vertex_buffer.1024_vertex_buffer_stride_2` Fail: 13:SubmitCommandBuffer failed to prepare, got exception: vk.queueSubmit(queue, 1u, &submitInfo, *fence): VK_ERROR_DEVICE_LOST at vkCmdUtil.cpp:334
+- `dEQP-VK.memory.pipeline_barrier.transfer_dst_vertex_buffer.1048576_vertex_buffer_stride_2` Fail: 13:SubmitCommandBuffer failed to prepare, got exception: vk.queueSubmit(queue, 1u, &submitInfo, *fence): VK_ERROR_DEVICE_LOST at vkCmdUtil.cpp:334
+- `dEQP-VK.memory.pipeline_barrier.transfer_dst_vertex_buffer.8192_vertex_buffer_stride_4` Fail: 13:SubmitCommandBuffer failed to prepare, got exception: vk.queueSubmit(queue, 1u, &submitInfo, *fence): VK_ERROR_DEVICE_LOST at vkCmdUtil.cpp:334
+- `dEQP-VK.memory.pipeline_barrier.transfer_src_transfer_dst.8192` Fail: 22:SubmitCommandBuffer failed to prepare, got exception: vk.queueSubmit(queue, 1u, &submitInfo, *fence): VK_ERROR_DEVICE_LOST at vkCmdUtil.cpp:334
+- `dEQP-VK.pipeline.monolithic.empty_fs.masked_samples` Crash: process ended (252) with the case unfinished
 - `dEQP-VK.pipeline.monolithic.extended_dynamic_state.before_good_static.stencil_state_extra_pipeline_face_both_dual_lt_dec_wrap_clear_1_ref_0_pass` Fail: retcode: VK_ERROR_FEATURE_NOT_PRESENT at vkPipelineConstructionUtil.cpp:176
-- `dEQP-VK.pipeline.monolithic.framebuffer_attachment.diff_attachments_2d_32x32_48x48` Fail: vk.endCommandBuffer(commandBuffer): VK_ERROR_UNKNOWN at vkCmdUtil.cpp:74
+- `dEQP-VK.pipeline.monolithic.framebuffer_attachment.diff_attachments_2d_32x32_48x48` Fail: vk.queueSubmit(queue, 1u, &submitInfo, *fence): VK_ERROR_FEATURE_NOT_PRESENT at vkCmdUtil.cpp:334
 - `dEQP-VK.pipeline.monolithic.image.suballocation.sampling_type.separate.view_type.1d_array.format.r16g16_uint.count_1.size.13x1_array_of_3` Fail: Image mismatch
-- `dEQP-VK.pipeline.monolithic.input_assembly.primitive_restart.index_type_uint16.restart_disabled_triangle_list` ResourceError: Failed to open file: '/lib/vk-cts/vulkan/amber/pipeline/input_assembly/primitive_restart/restart_disabled_triangle_list_uint16.amber' at tcuResource.cpp:51
 - `dEQP-VK.pipeline.monolithic.misc.array_of_structs_interface` Fail: retcode: VK_ERROR_FEATURE_NOT_PRESENT at vkPipelineConstructionUtil.cpp:176
-- `dEQP-VK.pipeline.monolithic.misc.no_rendering` Fail: retcode: VK_ERROR_INITIALIZATION_FAILED at vkPipelineConstructionUtil.cpp:176
+- `dEQP-VK.pipeline.monolithic.misc.no_rendering` Fail: retcode: VK_ERROR_FEATURE_NOT_PRESENT at vkPipelineConstructionUtil.cpp:176
 - `dEQP-VK.pipeline.monolithic.multisample_interpolation.centroid_interpolation_consistency.all_components.128_128_1.samples_16` Fail: retcode: VK_ERROR_FEATURE_NOT_PRESENT at vkPipelineConstructionUtil.cpp:176
 - `dEQP-VK.pipeline.monolithic.multisample_interpolation.sample_interpolate_at_distinct_values.128_128_1.samples_16` Fail: retcode: VK_ERROR_FEATURE_NOT_PRESENT at vkPipelineConstructionUtil.cpp:176
 - `dEQP-VK.pipeline.monolithic.render_to_image.dedicated_allocation.3d.mipmap.r16g16_sint` Fail: vk.createImage(device, pCreateInfo, pAllocator, &object): VK_ERROR_FEATURE_NOT_PRESENT at vkRefUtilImpl.inl:390
 - `dEQP-VK.pipeline.monolithic.sampler.view_type.2d_array.format.astc_6x5_unorm_block.mipmap.linear.lod.select_bias_2_5` Fail: retcode: VK_ERROR_FEATURE_NOT_PRESENT at vkPipelineConstructionUtil.cpp:176
-- `dEQP-VK.renderpasses.dynamic_rendering.primary_cmd_buff.basic.2_cmdbuffers_resuming` Fail: Rendered color image is not correct at vktDynamicRenderingTests.cpp:1205
+- `dEQP-VK.pipeline.monolithic.timestamp.basic_graphics_tests.all_graphics_stage_out_of_render_pass_host_query_reset` Fail: QueryPoolResults incorrect reset
+- `dEQP-VK.pipeline.monolithic.timestamp.transfer_tests.host_stage_with_copy_buffer_method_host_query_reset_with_availability_bit` Fail: QueryPoolResults incorrect reset
+- `dEQP-VK.renderpasses.dynamic_rendering.primary_cmd_buff.basic.2_cmdbuffers_resuming` Crash: process ended (252) with the case unfinished
 
 ### Quality warnings
 
@@ -327,6 +226,11 @@ Failed, errored, crashed or timed out (what the console said, and for a crash or
 No debuglog record was dropped while the cases ran.
 
 ## Venus (2026-11-30)
+
+This run is from before the layer's fixes. With them (brimstone, 2026-11-30, shards of 80) Venus
+passed 523, failed 37 and crashed 7, but 35 cases were not begun: four cases the fixes let run
+(`memory.requirements` image cases, `memory.allocation` of 4000) are over the runner's 120 s
+under TCG, so the images now run batches of 10 in shards of 50; that run is still to make.
 
 On brimstone: arm64 under QEMU's TCG, the layer over the core's Vulkan backend through
 Venus, rendered by RADV on the AMD Ryzen 7 9700X's iGPU. 12 boots, four at once, the

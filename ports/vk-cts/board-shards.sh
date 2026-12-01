@@ -7,8 +7,9 @@
 # runner says its shard is done. Its console is kept in LOGDIR/shardNN.log; ports/vk-cts/report.sh turns the logs into
 # the report. Not a test: nothing here judges a result. The board is the owner's: ask before running this.
 #
-#   ports/vk-cts/board-shards.sh [-d LOGDIR] [SHARD...]
+#   ports/vk-cts/board-shards.sh [-d LOGDIR] [-n SIZE] [SHARD...]
 #     LOGDIR     where the logs go (build/vk-cts-logs/board)
+#     SIZE       the cases a shard (120: the board runs the slow cases natively; the images' 50 are for TCG)
 #     SHARD      the shards' numbers to run (all of them)
 #   BOARD, BOARD_TAG and the rest are board-run.sh's.
 
@@ -17,7 +18,14 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 logdir="$ROOT/build/vk-cts-logs/board"
-if [[ ${1-} == -d ]]; then logdir=$2; shift 2; fi
+size=120
+while [[ ${1-} == -* ]]; do
+    case $1 in
+        -d) logdir=$2; shift 2 ;;
+        -n) size=$2; shift 2 ;;
+        *) echo "board-shards.sh: unknown option $1" >&2; exit 2 ;;
+    esac
+done
 B="$ROOT/build/arm64"
 VX="${VX:-$ROOT/.build/debug/vx}"
 RUN="$ROOT/.claude/skills/board-run/board-run.sh"
@@ -27,7 +35,9 @@ RUN="$ROOT/.claude/skills/board-run/board-run.sh"
 
 entries=()
 while IFS= read -r line; do [[ -n $line ]] && entries+=("$line"); done <"$B/vkcts-board-entries"
-cases="$B/vk-cts-cases"
+mkdir -p "$logdir"
+cases="$logdir/cases"
+bash "$HERE/cases.sh" "$cases" 5 "$size" >/dev/null
 if (($# > 0)); then
     shards=("$@")
 else
