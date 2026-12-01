@@ -7,7 +7,11 @@
 // against a long division, and the curve's constants and laws checked
 // directly.
 
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
 @testable import TDCrypto
 import Testing
 

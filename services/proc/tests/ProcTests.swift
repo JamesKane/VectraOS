@@ -4,11 +4,16 @@
 // walked and listed; Plan 9's status line; ctl's kill; notes posted to a
 // process and to its note group (its job's tree); /proc/trace (D102).
 
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 import IPC
 import Node
 import Proc
 import Sys
+import HostSystem
 import Testing
 
 /// Processes that come and go, and what was done to them.
@@ -50,17 +55,16 @@ final class ProcService: @unchecked Sendable {
   let dispatcher: IPCDispatcher
   let tree: NodeTree
   let files: ProcFiles
-  var thread = pthread_t()
+  var thread: pthread_t?
 
   init(_ kernel: FakeKernel) throws {
     dispatcher = try IPCDispatcher()
     tree = NodeTree(dispatcher: dispatcher)
     files = ProcFiles(tree: tree, host: kernel.host)
-    pthread_create(&thread, nil, { arg in
-      let s = Unmanaged<ProcService>.fromOpaque(arg!).takeUnretainedValue()
+    thread = startThread {
+      let s = self
       try? s.dispatcher.run()
-      return nil
-    }, Unmanaged.passUnretained(self).toOpaque())
+    }
   }
 
   func connect() throws -> NodeIPC.NodeClient {
@@ -71,7 +75,7 @@ final class ProcService: @unchecked Sendable {
 
   func stop() {
     dispatcher.stop()
-    pthread_join(thread, nil)
+    if let thread { pthread_join(thread, nil) }
   }
 }
 

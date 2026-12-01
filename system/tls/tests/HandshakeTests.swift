@@ -11,11 +11,16 @@
 import Foundation
 @testable import TDCrypto
 @testable import TLS
+import HostSystem
 import Testing
 #if canImport(Darwin)
 import Darwin
 #else
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 #endif
 
 let pki: String = {
@@ -40,7 +45,7 @@ func tcpSocket() -> Int32 {
   #if canImport(Darwin)
   return socket(AF_INET, SOCK_STREAM, 0)
   #else
-  return socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
+  return socket(AF_INET, streamSocket, 0)
   #endif
 }
 

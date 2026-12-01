@@ -10,3 +10,4 @@
 
 void td_strtof128(const char *s, char **end, unsigned char out[16]);
 int td_strfromf128(char *buffer, size_t size, const char *format, const unsigned char bits[16]);
+int td_has_float128(void);  // 1 where glibc supplies the above

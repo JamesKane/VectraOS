@@ -14,6 +14,7 @@ import CpuServer
 import CpuTerminal
 import Foundation
 import Gate
+import HostSystem
 import IPC
 import Ndb
 import Node
@@ -279,7 +280,7 @@ func line(_ ns: Namespace) -> String? {
 /// A listener on the dev machine's 127.0.0.1, which answers one call:
 /// `pong:` and what it was sent, then the end. Its port.
 func answeringListener() throws -> UInt16 {
-  let fd = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
+  let fd = socket(AF_INET, streamSocket, 0)
   var address = sockaddr_in()
   address.sin_family = sa_family_t(AF_INET)
   address.sin_addr.s_addr = inet_addr("127.0.0.1")
@@ -292,12 +293,12 @@ func answeringListener() throws -> UInt16 {
   #expect(bound)
   Thread.detachNewThread {
     let call = accept(fd, nil, nil)
-    Glibc.close(fd)
+    HostSystem.close(fd)
     var buffer = [UInt8](repeating: 0, count: 64)
     let got = buffer.withUnsafeMutableBytes { recv(call, $0.baseAddress, 64, 0) }
     let reply = Array("pong:".utf8) + buffer.prefix(max(got, 0))
     _ = reply.withUnsafeBytes { send(call, $0.baseAddress, reply.count, 0) }
-    Glibc.close(call)
+    HostSystem.close(call)
   }
   return UInt16(bigEndian: address.sin_port)
 }

@@ -6,8 +6,18 @@
 // and values (integers at every size, strings, doubles from edge cases and
 // random bit patterns, subnormals and the extremes among them).
 
+// The comparison is with glibc, and Float80 (x86) is its oracle: on an x86-64
+// Linux host. Anywhere else the file is the one disabled test at its end,
+// which says so.
+
+#if canImport(Glibc) && arch(x86_64)
 import Foundation
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
+import HostSystem
 @testable import LibC
 import Testing
 
@@ -90,7 +100,7 @@ func ours(_ format: String, _ values: [Value]) -> (String, Int) {
 /// glibc's, through vsnprintf.
 func glibcs(_ format: String, _ values: [Value]) -> (String, Int) {
   var keep: [UnsafeMutablePointer<CChar>?] = []
-  defer { for p in keep { p.map { Glibc.free($0) } } }
+  defer { for p in keep { p.map { HostSystem.free($0) } } }
   let cargs: [any CVarArg] = values.map {
     switch $0 {
     case .int(let v): return v
@@ -99,7 +109,7 @@ func glibcs(_ format: String, _ values: [Value]) -> (String, Int) {
     case .binary128: fatalError("binary128 doesn't travel through vsnprintf")
     case .pointer(let v): return Int(bitPattern: v)  // a pointer travels as a word
     case .string(let s):
-      let p = s.map { Glibc.strdup($0) } ?? nil
+      let p = s.map { HostSystem.strdup($0) } ?? nil
       keep.append(p)
       return Int(bitPattern: p)
     }
@@ -229,3 +239,9 @@ func glibcsAlternateGRounding(_ format: String, ours: String, glibc: String) -> 
     #expect(o == g && on == gn, "\(f): glibc \"\(g)\", ours \"\(o)\"")
   }
 }
+
+#else
+import Testing
+@Test(.disabled("compares printf with glibc's vsnprintf and Float80: needs an x86-64 Linux host (glibc, and Float80 as the truth)"))
+func printfMatchesGlibc() {}
+#endif

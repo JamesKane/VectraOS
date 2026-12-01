@@ -6,7 +6,12 @@
 // "Unknown error N" for an unknown number, as glibc's __xpg_strerror_r
 // (whose words for known numbers are Linux's, ours POSIX's).
 
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
+import HostSystem
 @testable import LibC
 import Testing
 
@@ -14,25 +19,36 @@ import Testing
   setlocale(LC_ALL, "C")
   typealias Pair = (String, (Int32) -> Int32, (Int32) -> Int32)
   let pairs: [Pair] = [
-    ("isalnum", { Glibc.isalnum($0) }, LibC.isalnum), ("isalpha", { Glibc.isalpha($0) }, LibC.isalpha),
-    ("isblank", { Glibc.isblank($0) }, LibC.isblank), ("iscntrl", { Glibc.iscntrl($0) }, LibC.iscntrl),
-    ("isdigit", { Glibc.isdigit($0) }, LibC.isdigit), ("isgraph", { Glibc.isgraph($0) }, LibC.isgraph),
-    ("islower", { Glibc.islower($0) }, LibC.islower), ("isprint", { Glibc.isprint($0) }, LibC.isprint),
-    ("ispunct", { Glibc.ispunct($0) }, LibC.ispunct), ("isspace", { Glibc.isspace($0) }, LibC.isspace),
-    ("isupper", { Glibc.isupper($0) }, LibC.isupper), ("isxdigit", { Glibc.isxdigit($0) }, LibC.isxdigit),
+    ("isalnum", { HostSystem.isalnum($0) }, LibC.isalnum), ("isalpha", { HostSystem.isalpha($0) }, LibC.isalpha),
+    ("isblank", { HostSystem.isblank($0) }, LibC.isblank), ("iscntrl", { HostSystem.iscntrl($0) }, LibC.iscntrl),
+    ("isdigit", { HostSystem.isdigit($0) }, LibC.isdigit), ("isgraph", { HostSystem.isgraph($0) }, LibC.isgraph),
+    ("islower", { HostSystem.islower($0) }, LibC.islower), ("isprint", { HostSystem.isprint($0) }, LibC.isprint),
+    ("ispunct", { HostSystem.ispunct($0) }, LibC.ispunct), ("isspace", { HostSystem.isspace($0) }, LibC.isspace),
+    ("isupper", { HostSystem.isupper($0) }, LibC.isupper), ("isxdigit", { HostSystem.isxdigit($0) }, LibC.isxdigit),
   ]
   for c in Int32(-1)...255 {
     for (name, host, ours) in pairs {
       #expect((host(c) != 0) == (ours(c) != 0), "\(name)(\(c))")
     }
-    #expect(Glibc.tolower(c) == LibC.tolower(c), "tolower(\(c))")
-    #expect(Glibc.toupper(c) == LibC.toupper(c), "toupper(\(c))")
+    #expect(HostSystem.tolower(c) == LibC.tolower(c), "tolower(\(c))")
+    #expect(HostSystem.toupper(c) == LibC.toupper(c), "toupper(\(c))")
   }
 }
 
+/// Whether the host's libc is glibc: the tests that look up its private entry points
+/// (__xpg_strerror_r, __isoc23_strtol) are skipped elsewhere, with this as the reason.
+let hostIsGlibc: Bool = {
+  #if canImport(Glibc)
+  true
+  #else
+  false
+  #endif
+}()
+
 typealias XSIStrerror = @convention(c) (Int32, UnsafeMutablePointer<CChar>?, Int) -> Int32
 
-@Test func strerrorRFollowsXSI() throws {
+@Test(.enabled(if: hostIsGlibc, "compares with glibc's __xpg_strerror_r, which only glibc has"))
+func strerrorRFollowsXSI() throws {
   let glibcs = try #require(dlsym(nil, "__xpg_strerror_r").map { unsafeBitCast($0, to: XSIStrerror.self) })
   // The numbers our <errno.h> defines, and some neither knows (Linux's
   // run to 134 here; ours are a subset so far).

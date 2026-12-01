@@ -3,6 +3,7 @@
 // A0b: loading AML into the namespace, from AML the tests' encoder builds.
 
 @testable import TDACPI
+import HostSystem
 import Testing
 
 func load(_ amls: [UInt8]...) throws -> Namespace {
@@ -133,10 +134,17 @@ func text(_ b: [UInt8]) -> String { String(decoding: b, as: UTF8.self) }
   }
   var ns = Namespace()
   #expect(throws: ACPIError.unknownOpcode(0x5BFE, at: 36)) { try ns.load(try Table(AML.dsdt([0x5B, 0xFE]))) }
-  // Deep nesting is refused, not recursed into without end.
+  // Deep nesting is refused, not recursed into without end (on a stack of its
+  // own: a pooled test thread on the Mac is too small for the limit's depth).
   var deep: [UInt8] = AML.integer(1)
   for _ in 0..<300 { deep = [0x92] + deep }  // LNot (LNot (... One))
-  #expect(throws: ACPIError.tooDeep) { try ns.load(try Table(AML.dsdt([0xA4] + deep))) }
+  let table = try Table(AML.dsdt([0xA4] + deep))
+  let refused = withStack(16 << 20) { () -> Bool in
+    var ns = Namespace()
+    do throws(ACPIError) { try ns.load(table) } catch { return error == .tooDeep }
+    return false
+  }
+  #expect(refused)
 }
 
 /// A corpus machine's tables to load together: its DSDT and SSDTs, and

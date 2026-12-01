@@ -4,7 +4,11 @@
 // length, all three modes, the full extended outputs and their prefixes,
 // and the same input fed in pieces.
 
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
 import TDCrypto
 import Testing
 

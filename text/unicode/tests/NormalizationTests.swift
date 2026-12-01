@@ -4,7 +4,11 @@
 // conformance test), the generated tables against the data, case folding,
 // and strict UTF-8.
 
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
 import TDUnicode
 import Testing
 import UCDGen

@@ -12,8 +12,16 @@
 // here renders as FreeType's scaled outline does.
 
 import CFreeType
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 import OpenType
 import Raster
 import Testing

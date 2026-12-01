@@ -10,8 +10,17 @@
 // printf's %Le %Lf %Lg %La are compared byte for byte (but for glibc's
 // %#g carried into the next power of ten, FormatTests.swift).
 
+// These compare with glibc's own strtold, printf and binary128 routines, on
+// an x86-64 Linux host, where Float80 exists too. Anywhere else the file is
+// the one disabled test at its end, which says so.
+
+#if canImport(Glibc) && arch(x86_64)
 import Foundation
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 @testable import LibC
 import TDFloat128
 import Testing
@@ -297,3 +306,9 @@ func interestingFloat80(_ r: inout Random) -> Float80 {
   }
   #expect(failures == 0, "\(failures) of \(4 * longDoubleCases) differ")
 }
+
+#else
+import Testing
+@Test(.disabled("compares our long double with glibc's strtold, printf and binary128 conversions (and Float80): needs an x86-64 Linux host"))
+func longDoubleMatchesGlibc() {}
+#endif

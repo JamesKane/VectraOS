@@ -9,8 +9,16 @@
 // The references are exact: the outline flattened to 1/1000 texel, its
 // winding and distances computed directly.
 
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 import MSDF
 import OpenType
 import Testing

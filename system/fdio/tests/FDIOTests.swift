@@ -9,9 +9,14 @@
 // as it must on a node that doesn't speak it.
 
 import FDIO
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 import IPC
 import Node
+import HostSystem
 import Testing
 
 /// A tree on its own dispatcher thread, mounted at /svc/t in the
@@ -19,7 +24,7 @@ import Testing
 final class Rig: @unchecked Sendable {
   let dispatcher: IPCDispatcher
   let tree: NodeTree
-  var thread = pthread_t()
+  var thread: pthread_t?
 
   init() throws {
     dispatcher = try IPCDispatcher()
@@ -28,11 +33,10 @@ final class Rig: @unchecked Sendable {
     tree.file("data/hello", Array("hello, world".utf8))
     tree.directory("box", allowsCreate: true)
     tree.directory("box/inner", allowsCreate: true)
-    pthread_create(&thread, nil, { arg in
-      let r = Unmanaged<Rig>.fromOpaque(arg!).takeUnretainedValue()
+    thread = startThread {
+      let r = self
       try? r.dispatcher.run()
-      return nil
-    }, Unmanaged.passUnretained(self).toOpaque())
+    }
     let ends = try Channel.create()
     try tree.serve(ends.b)
     let ns = Namespace()
@@ -43,7 +47,7 @@ final class Rig: @unchecked Sendable {
 
   func stop() {
     dispatcher.stop()
-    pthread_join(thread, nil)
+    if let thread { pthread_join(thread, nil) }
     dispatcher.removeAll()
   }
 }

@@ -9,7 +9,11 @@
 // weight blending the bytes gave it (D110). TODHCHAI_UI_SAMPLE
 // names a file to write a sample of Neon Tab's chrome to (binary PPM).
 
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
 import GlyphAtlas
 import Light
 import OpenType

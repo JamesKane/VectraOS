@@ -27,20 +27,34 @@ Hardware facts come only from:
 - `../chinese-wall/specs/` (the sections the prompt names, and their
   READMEs);
 - this tree;
+- permissive source, as below;
 - public documents: vendor manuals, industry standards, devicetree
   bindings.
 
-Permissive code may be read only as `../chinese-wall/README.md`, "Before
-asking the wall", allows: FreeBSD's `../freebsd-src` first, with the
-licence of every file checked. A file in `contrib/`, `sys/contrib/` or
-`sys/gnu/`, or one whose SPDX tag is GPL or missing, counts as GPL: don't
-read it. If you have read one, say so in your report before writing more
-code.
+Only GPL code is off limits (the owner, 2026-12-01). Permissive code may
+be read directly, for facts and approach, as `../chinese-wall/README.md`, "Before asking
+the wall", says. That includes:
+- FreeBSD's `../freebsd-src`;
+- AbyssBSD;
+- Mesa's MIT-licensed files (`../mesa`);
+- MIT vendor headers.
+
+Write our own code from what you read: copying third-party code into the
+tree is D4's business, not this rule's.
+
+Check every file's licence (its SPDX tag or permission notice) before
+reading past it. Treat these as GPL and don't read them:
+- a file whose tag is GPL or LGPL, or missing;
+- anything in FreeBSD's `contrib/`, `sys/contrib/` or `sys/gnu/`.
+
+If you have read one, say so in your report before writing more code. Ask
+the wall only for what needs GPL source; it redirects a question that
+permissive sources answer.
 
 Never open:
 
-- `../linux*`, `../mesa`, `../drm-*`, or any other GPU or driver source
-  tree;
+- `../linux*`, `../drm-*`, or any other GPL kernel or driver tree;
+- a Mesa file that is not MIT-licensed (the hook refuses reading one);
 - `../chinese-wall/provenance`;
 - any `.c` or `.h` file in a scratchpad.
 

@@ -3,6 +3,7 @@
 // A0c: evaluating AML, each rule from its section of ACPI 6.5, on AML the
 // tests' encoder builds.
 
+import HostSystem
 @testable import TDACPI
 import Testing
 
@@ -10,11 +11,20 @@ import Testing
 func run(_ aml: [UInt8], _ path: StaticString = "\\M", _ args: [Datum] = [], revision: UInt8 = 2,
          host: RecordingHost = RecordingHost(), loopLimit: Int = 1 << 20) throws(ACPIError) -> Datum
 {
-  var ns = Namespace(integerBits: revision < 2 ? 32 : 64)
-  ns.loopLimit = loopLimit
-  try ns.load(try Table(AML.dsdt(aml, revision: revision)), host: host)
-  guard let node = ns.lookup(path) else { throw ACPIError.notFound }
-  return try ns.evaluate(node, args, host: host)
+  // On a stack of its own: the tests that recurse to the interpreter's limits
+  // need more than a pooled test thread has on the Mac.
+  let result: Result<Datum, ACPIError> = withStack(16 << 20) {
+    do throws(ACPIError) {
+      var ns = Namespace(integerBits: revision < 2 ? 32 : 64)
+      ns.loopLimit = loopLimit
+      try ns.load(try Table(AML.dsdt(aml, revision: revision)), host: host)
+      guard let node = ns.lookup(path) else { throw ACPIError.notFound }
+      return .success(try ns.evaluate(node, args, host: host))
+    } catch {
+      return .failure(error)
+    }
+  }
+  return try result.get()
 }
 
 func method(_ body: [UInt8], args: Int = 0) -> [UInt8] { AML.method("M", args: args, body) }

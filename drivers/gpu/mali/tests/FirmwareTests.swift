@@ -4,7 +4,11 @@
 // the real image where .cache/firmware has it.
 
 #if canImport(FoundationEssentials)
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
 #else
 import Foundation
 #endif

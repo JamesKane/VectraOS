@@ -16,6 +16,9 @@ enum Tools {
     var dirs = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
     let home = NSHomeDirectory()
     dirs.append("\(home)/.local/share/swiftly/toolchains/6.4.0/usr/bin")
+    // The same toolchain as an .xctoolchain on the Mac: the test links with its clang and lld
+    // (the system's clang there doesn't emit the same TLS code).
+    dirs.append("\(home)/Library/Developer/Toolchains/swift-6.4.0-RELEASE.xctoolchain/usr/bin")
     return dirs.map { "\($0)/\(name)" }.first { FileManager.default.isExecutableFile(atPath: $0) }
   }
   static let clang = find("clang"), lld = find("ld.lld")

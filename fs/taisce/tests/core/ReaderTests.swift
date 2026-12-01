@@ -2,7 +2,11 @@
 
 // S1f: lock-free readers beside the writer.
 
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 import Synchronization
 import Taisce
 import TaisceHost

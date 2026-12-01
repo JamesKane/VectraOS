@@ -3,7 +3,11 @@
 // UIGPU's lowering (D193), on the host: the display list as the instances the shader reads. What the shader draws
 // from them is the board's and Venus's to check (uigpu-test); here the bytes it is given are.
 
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
 import GlyphAtlas
 import OpenType
 import Testing

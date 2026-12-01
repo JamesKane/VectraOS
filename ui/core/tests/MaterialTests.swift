@@ -6,7 +6,11 @@
 // light from one end to the other; stripes of whole pixels; directions
 // without libm.
 
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 import Testing
 import TextLayout
 import UICore

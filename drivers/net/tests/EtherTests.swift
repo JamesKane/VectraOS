@@ -6,11 +6,16 @@
 // headersonly records; writes checked, their source put in, sent, and a
 // broadcast also seen here.
 
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 import IPC
 import NetClass
 import Node
 import Sys
+import HostSystem
 import Testing
 
 let mac: [UInt8] = [0x52, 0x54, 0x00, 0x12, 0x34, 0x56]
@@ -39,17 +44,16 @@ final class EtherService: @unchecked Sendable {
   let tree: NodeTree
   let ether: Ether
   let device = FakeNIC()
-  var thread = pthread_t()
+  var thread: pthread_t?
 
   init() throws {
     dispatcher = try IPCDispatcher()
     tree = NodeTree(dispatcher: dispatcher)
     ether = Ether(tree: tree, at: "ether", nic: device.nic)
-    pthread_create(&thread, nil, { arg in
-      let s = Unmanaged<EtherService>.fromOpaque(arg!).takeUnretainedValue()
+    thread = startThread {
+      let s = self
       try? s.dispatcher.run()
-      return nil
-    }, Unmanaged.passUnretained(self).toOpaque())
+    }
   }
 
   func connect() throws -> NodeIPC.NodeClient {
@@ -60,7 +64,7 @@ final class EtherService: @unchecked Sendable {
 
   func stop() {
     dispatcher.stop()
-    pthread_join(thread, nil)
+    if let thread { pthread_join(thread, nil) }
   }
 }
 

@@ -206,5 +206,25 @@ func riskCheck() -> Bool {
   for p in problems { complain(p) }
   for a in testedArches where names[a] == nil { say("vx: risk: \(a) isn't configured; its test names weren't checked") }
   say("vx: risk: \(problems.isEmpty ? "ok" : "\(problems.count) problems")")
-  return problems.isEmpty && mutantsCheck(hostTargets: hostTargets())
+  return problems.isEmpty && mutantsCheck(hostTargets: hostTargets()) && portabilityCheck(files)
+}
+
+/// Every Swift file under a SwiftPM target's path builds on the Mac as well
+/// as on Linux: no bare `import Glibc`, no `Glibc.`-qualified call.
+private func portabilityCheck(_ files: [String]) -> Bool {
+  let text = (try? String(contentsOfFile: "Package.swift", encoding: .utf8)) ?? ""
+  var roots: [String] = []
+  var rest = Substring(text)
+  while let r = rest.firstRange(of: "path: \"") {
+    rest = rest[r.upperBound...]
+    roots.append(String(rest.prefix { $0 != "\"" }) + "/")
+  }
+  var problems: [String] = []
+  for f in files where f.hasSuffix(".swift") && roots.contains(where: { f.hasPrefix($0) }) {
+    guard let t = try? String(contentsOfFile: f, encoding: .utf8) else { continue }
+    problems += hostPortabilityProblems(path: f, text: t)
+  }
+  for p in problems { complain(p) }
+  say("vx: host portability: \(problems.isEmpty ? "ok" : "\(problems.count) problems")")
+  return problems.isEmpty
 }

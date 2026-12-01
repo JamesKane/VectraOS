@@ -5,7 +5,11 @@
 // handlers (one at a time, a frame asked for when one ends); views keyed
 // by place or by `.id`; the sample drawn as recorded.
 
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
 import GlyphAtlas
 import Kit
 import KitSample

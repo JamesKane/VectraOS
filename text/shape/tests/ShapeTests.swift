@@ -12,8 +12,16 @@
 // text in every font of the host (about a minute).
 
 import CHarfBuzz
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 import OpenType
 import Shape
 import Testing

@@ -2,7 +2,7 @@
 
 // One SwiftPM test target's tests, built and run alone (vx test --host).
 // On Linux that is `swift test --filter`. On the Mac `swift test` builds
-// every target, and some need Glibc, so the target is built with `swift
+// every target first, so the target is built with `swift
 // build --target` and its bundle run through the toolchain's
 // swiftpm-testing-helper, which runs Swift Testing's tests.
 
