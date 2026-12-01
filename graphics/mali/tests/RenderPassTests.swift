@@ -550,3 +550,24 @@ private func texturedDraws(second: BlendState = BlendState(enabled: true, equati
   // The context's polygon list, completed pointers and private words start at zero.
   for off in [0, 40, 48, 96, 104, 112, 120] { #expect(img.memory.load64(at: ctx + off) == 0) }
 }
+
+@Test func aPassGivenTheGroupsHeapDescriptorWritesNoneOfItsOwn() throws {
+  func heapDescriptors(_ request: DrawPassRequest) throws -> (own: Int, named: Int) {
+    let (img, _, _) = try RenderPass.build(at: base, capacity: 16384, request: request, registers: regs, scoreboards: sbs)
+    let words = try TilerHeapDescriptor(chunkBytes: request.heapChunkBytes, firstChunk: request.heapChunk).words()
+    var own = 0, named = 0
+    var at = 0
+    while at + 32 <= img.memory.count {
+      if (0..<8).allSatisfy({ img.memory.load32(at: at + 4 * $0) == words[$0] }) { own += 1 }
+      if at + 8 <= img.memory.count, img.memory.load64(at: at) == 0x7F_0000_0000, at >= 24 { named += 1 }
+      at += 8
+    }
+    return (own, named)
+  }
+  var request = try texturedDraws()
+  #expect(try heapDescriptors(request).own == 1, "a pass with no shared descriptor writes its own")
+  request.heapDescriptor = 0x7F_0000_0000
+  let shared = try heapDescriptors(request)
+  #expect(shared.own == 0, "a pass with the group's descriptor leaves what the hardware keeps in it alone")
+  #expect(shared.named >= 1, "the tiler context names the group's descriptor")
+}

@@ -312,9 +312,6 @@ public final class MaliDevice: GPUDevice, GPUQueue {
   var planSize = (width: 0, height: 0)
   /// The tiler's memory, made with the first pass and kept: the heap context (zero, 4 KiB), the first chunk and the
   /// geometry buffer (the context and chunk are the firmware's to keep between passes).
-  var diagRegion: Region?
-  var diagSize = 0
-  var diagPass = 0
   /// The group's one tiler heap descriptor (07 section 7.4): written once, then the hardware's.
   var heapDescriptorRegion: Region?
   var tilerHeap: (context: Region?, chunk: Region?, geometry: Region)?
@@ -1030,7 +1027,7 @@ public final class MaliDevice: GPUDevice, GPUQueue {
     }
     guard transport.wait(sync: timeline, value: value, timeoutNanoseconds: 60_000_000_000) else {
       if let g = renderGroup, transport.groupState(g) != 0 {
-        print("mali-diag: group faulted after pass \(diagPass)"); dropGroup(g)
+        dropGroup(g)
         throw .lost
       }
       throw .failed("a wait of the timeline for \(value)", code: 0)
@@ -1040,7 +1037,7 @@ public final class MaliDevice: GPUDevice, GPUQueue {
     if value >= rule.lastSignalled, let c = chainRegion, chainWord(c) < chainValue, let g = renderGroup {
       let state = transport.groupState(g)
       if state != 0 {
-        print("mali-diag: group faulted after pass \(diagPass)"); dropGroup(g)
+        dropGroup(g)
         throw faulted(state)
       }
     }
