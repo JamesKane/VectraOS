@@ -64,6 +64,7 @@ private let opTable: [String: (code: UInt32, kind: Character)] = {
     OpImageSampleImplicitLod 87 T OpImageSampleExplicitLod 88 T OpSampledImage 86 T OpImageFetch 95 T OpImage 100 T
     OpDemoteToHelperInvocation 5380 - OpImageWrite 99 - OpCopyMemory 63 - OpCopyLogical 400 T OpImageRead 98 T
     OpImageTexelPointer 60 T OpImageQuerySize 104 T OpImageQueryLevels 106 T OpImageQuerySamples 107 T
+    OpTerminateInvocation 4416 - OpSDot 4450 T OpUDot 4451 T OpSUDot 4452 T OpSDotAccSat 4453 T OpUDotAccSat 4454 T OpSUDotAccSat 4455 T
     """
   var t: [String: (code: UInt32, kind: Character)] = [:]
   let words = text.split(whereSeparator: { $0 == " " || $0.isNewline })
@@ -83,6 +84,8 @@ private let enums: [String: UInt32] = [
   "SampledBuffer": 46, "ImageBuffer": 47, "StorageImageExtendedFormats": 49, "StorageImageArrayDynamicIndexing": 31, "StorageImageArrayNonUniformIndexing": 5309,
   "GroupNonUniformVote": 62, "GroupNonUniformArithmetic": 63, "GroupNonUniformBallot": 64, "GroupNonUniformShuffle": 65,
   "GroupNonUniformShuffleRelative": 66, "GroupNonUniformClustered": 67, "GroupNonUniformQuad": 68,
+  "DotProductInputAll": 6016, "DotProductInput4x8Bit": 6017, "DotProductInput4x8BitPacked": 6018, "DotProduct": 6019,
+  "VulkanMemoryModel": 5345, "VulkanMemoryModelDeviceScope": 5346, "NonPrivatePointer": 32, "MakePointerAvailable": 8, "MakePointerVisible": 16,
   "StorageBuffer16BitAccess": 4433, "StorageBuffer8BitAccess": 4448, "AtomicFloat16AddEXT": 6095, "AtomicFloat32AddEXT": 6033,
   "AtomicFloat16MinMaxEXT": 5616, "AtomicFloat32MinMaxEXT": 5612,
   "Reduce": 0, "InclusiveScan": 1, "ExclusiveScan": 2, "ClusteredReduce": 3,

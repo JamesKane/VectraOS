@@ -124,6 +124,7 @@ func core_vkGetDescriptorSetLayoutSupport(_ device: VkDevice?, _ pCreateInfo: Un
   var uniformDynamic: UInt64 = 0
   var storageDynamic: UInt64 = 0
   var total: UInt64 = 0
+  var inlineBlocks: UInt32 = 0
   for i in 0..<Int(unsafe info.pointee.bindingCount) {
     let b = unsafe info.pointee.pBindings[i]
     guard let kind = unsafe descriptorKind(b.descriptorType) else {
@@ -131,6 +132,12 @@ func core_vkGetDescriptorSetLayoutSupport(_ device: VkDevice?, _ pCreateInfo: Un
       continue
     }
     if unsafe b.pImmutableSamplers != nil && !(kind == .sampler || kind == .combinedImageSampler) { ok = false }
+    if unsafe b.descriptorType == VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK {
+      // The count is bytes: a multiple of 4, up to the block limit; and a set has only so many blocks.
+      inlineBlocks += 1
+      if unsafe b.descriptorCount % 4 != 0 || b.descriptorCount > maxInlineUniformBlockSize || inlineBlocks > maxInlineUniformBlocks { ok = false }
+      continue
+    }
     let n = UInt64(unsafe b.descriptorCount)
     total += n
     let t = unsafe b.descriptorType
@@ -257,6 +264,25 @@ func core_vkUpdateDescriptorSetWithTemplate(_ device: VkDevice?, _ descriptorSet
 {
   guard let t = unsafe Handle.get(descriptorUpdateTemplate, DescriptorUpdateTemplateObject.self), let data = unsafe pData else { return }
   for e in t.entries {
+    if e.descriptorType == VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK {
+      // An inline block's entry: descriptorCount bytes at the entry's offset, written from dstArrayElement bytes into the block.
+      var block = unsafe VkWriteDescriptorSetInlineUniformBlock()
+      unsafe block.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_INLINE_UNIFORM_BLOCK
+      unsafe block.dataSize = e.descriptorCount
+      unsafe block.pData = unsafe data + Int(e.offset)
+      unsafe withUnsafePointer(to: &block) { b in
+        var w = unsafe VkWriteDescriptorSet()
+        unsafe w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET
+        unsafe w.pNext = UnsafeRawPointer(b)
+        unsafe w.dstSet = unsafe descriptorSet
+        unsafe w.dstBinding = e.dstBinding
+        unsafe w.dstArrayElement = e.dstArrayElement
+        unsafe w.descriptorCount = e.descriptorCount
+        unsafe w.descriptorType = e.descriptorType
+        unsafe withUnsafePointer(to: &w) { unsafe core_vkUpdateDescriptorSets(device, 1, $0, 0, nil) }
+      }
+      continue
+    }
     for k in 0..<Int(e.descriptorCount) {
       let at = unsafe data + Int(e.offset) + k * Int(e.stride)
       var w = unsafe VkWriteDescriptorSet()

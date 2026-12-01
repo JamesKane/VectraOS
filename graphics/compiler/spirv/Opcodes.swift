@@ -194,6 +194,8 @@ public enum Op {
   public static let imageQuerySamples: UInt16 = 107
   public static let image: UInt16 = 100
   public static let demoteToHelperInvocation: UInt16 = 5380
+  /// SPV_KHR_terminate_invocation: a terminator that ends the invocation, as OpKill does.
+  public static let terminateInvocation: UInt16 = 4416
 }
 
 /// What the reader knows of an opcode.
@@ -331,9 +333,11 @@ enum OpTable {
   }()
 
   static let demote = OpInfo(name: "OpDemoteToHelperInvocation", hasType: false, hasResult: false, refused: false)
+  static let terminate = OpInfo(name: "OpTerminateInvocation", hasType: false, hasResult: false, refused: false)
 
   static func info(_ op: UInt16) -> OpInfo? {
     if op == Op.demoteToHelperInvocation { return demote }
+    if op == Op.terminateInvocation { return terminate }
     if let a = aluOpInfo(op) { return a }
     if op == 5381 { return OpInfo(name: "OpIsHelperInvocationEXT", hasType: true, hasResult: true, refused: false) }
     return Int(op) < table.count ? table[Int(op)] : nil

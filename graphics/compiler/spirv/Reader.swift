@@ -8,7 +8,7 @@
 
 /// What the reader accepts. Everything else is named in a refusal.
 enum Supported {
-  static let capabilities: [UInt32] = [0, 1, 9, 10, 11, 22, 39, 12, 31, 49, 50, 25, 34, 43, 44, 45, 48, 51, 2, 35, 61, 69, 70, 4427, 5254, 5347, 5301, 5302, 5307, 5309, 5311, 5312, 5379, 46, 47, 5013, 4439] + aluCapabilities
+  static let capabilities: [UInt32] = [0, 1, 9, 10, 11, 22, 39, 12, 31, 49, 50, 25, 34, 43, 44, 45, 48, 51, 2, 35, 61, 69, 70, 4427, 5254, 5347, 5301, 5302, 5307, 5309, 5311, 5312, 5379, 46, 47, 5013, 4439, 5345, 5346] + aluCapabilities
   static func capabilityName(_ c: UInt32) -> String {
     switch c {
     case 0: return "Matrix"
@@ -294,7 +294,7 @@ private struct Parser {
           }
           block!.instructions.append(i)
           switch opcode {
-          case Op.branch, Op.branchConditional, Op.switch_, Op.kill, Op.return_, Op.returnValue, Op.unreachable:
+          case Op.branch, Op.branchConditional, Op.switch_, Op.kill, Op.terminateInvocation, Op.return_, Op.returnValue, Op.unreachable:
             try checkTerminator(i)
             current!.blocks.append(block!)
             block = nil
@@ -590,7 +590,7 @@ private struct Parser {
       guard (o.count - 2) % per == 0 else { throw err(i, "its cases don't match the selector's width") }
     case Op.returnValue:
       guard o.count == 1 else { throw err(i, "needs a value") }
-    case Op.kill:
+    case Op.kill, Op.terminateInvocation:
       guard o.isEmpty else { throw err(i, "takes no operands") }
     default: break
     }

@@ -77,8 +77,8 @@ extension Rewriter {
     var binding: VertexBinding? = nil
     for b in layout.vertexBindings where b.binding == a.binding { binding = b }
     guard let b = binding else { throw .invalid("the attribute at location \(v.location) names binding \(a.binding), which the layout doesn't have") }
-    guard b.binding < UInt32(RootBlock.maxVertexBuffers) else {
-      throw .invalid("vertex binding \(b.binding) is over the \(RootBlock.maxVertexBuffers) the root block holds")
+    guard b.binding < UInt32(RootBlock.maxVertexInputBindings) else {
+      throw .invalid("vertex binding \(b.binding) is over the \(RootBlock.maxVertexInputBindings) the root block holds")
     }
     let (kind, _, _) = numeric(a.format)
     if (kind == 0) != (shape.kind == 0) {

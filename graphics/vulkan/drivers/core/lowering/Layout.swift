@@ -12,9 +12,15 @@ public enum RootBlock {
   /// `u64 set[4]`: each bound set record's GPU address, 0 where none is bound.
   public static let setsOffset = 0
   public static let maxSets = 4
-  /// `u64 vertexBuffer[8]`: each bound vertex buffer's address plus its offset.
+  /// `u64 vertexBuffer[8]`: each bound vertex buffer's address plus its offset, for bindings 0 to 7; bindings 8 to 15 follow the
+  /// dynamic offsets (`vertexBuffersHighOffset`), so what was placed before stays where it was.
   public static let vertexBuffersOffset = 32
   public static let maxVertexBuffers = 8
+  public static let vertexBuffersHighOffset = 288
+  /// The vertex bindings a pipeline may have: the Vulkan limit `maxVertexInputBindings`.
+  public static let maxVertexInputBindings = 16
+  /// Where binding `i`'s address is.
+  public static func vertexBufferOffset(_ i: Int) -> Int { i < maxVertexBuffers ? vertexBuffersOffset + 8 * i : vertexBuffersHighOffset + 8 * (i - maxVertexBuffers) }
   /// The push constants' bytes.
   public static let pushConstantsOffset = 96
   public static let maxPushConstantBytes = 128
@@ -31,7 +37,7 @@ public enum RootBlock {
   /// 16 is above what Vulkan requires (8 uniform and 4 storage dynamic buffers per pipeline layout).
   public static let dynamicOffsetsOffset = 224
   public static let maxDynamicOffsets = 16
-  public static let size = 288
+  public static let size = 352
 }
 
 /// What a descriptor is. Every descriptor is `descriptorSize` bytes in its set record:
@@ -56,11 +62,16 @@ public struct DescriptorBinding: Sendable, Equatable {
   /// A dynamic uniform or storage buffer: each element's address gets one of the root block's dynamic offsets added
   /// (RootBlock.dynamicOffsetsOffset). The record is the same as for a plain buffer.
   public var dynamic: Bool
-  public init(binding: UInt32, kind: DescriptorKind, count: UInt32 = 1, dynamic: Bool = false) {
+  /// An inline uniform block: a uniform buffer of one descriptor (`count` 1) whose data is in the set record, right after the
+  /// descriptor, this many bytes of it (a multiple of 4). The descriptor's address is the data's, set when the set is made, so the
+  /// shader reads it as it does any uniform buffer.
+  public var inlineBytes: Int
+  public init(binding: UInt32, kind: DescriptorKind, count: UInt32 = 1, dynamic: Bool = false, inlineBytes: Int = 0) {
     self.binding = binding
     self.kind = kind
     self.count = count
     self.dynamic = dynamic
+    self.inlineBytes = inlineBytes
   }
 }
 
@@ -82,7 +93,7 @@ public struct SetLayout: Sendable, Equatable {
       offsets.append(UInt32(at))
       dynamicStarts.append(dynamicCount)
       if b.dynamic { dynamicCount += Int(b.count) }
-      at += Int(b.count) * descriptorSize
+      at += Int(b.count) * descriptorSize + (b.inlineBytes + descriptorSize - 1) / descriptorSize * descriptorSize
     }
     size = at
   }

@@ -207,12 +207,14 @@ extension Rewriter {
     let arr8 = newType(SPV.opTypeArray, [u64, uint(UInt64(RootBlock.maxVertexBuffers))])
     decorate(arr4, SPV.decArrayStride, [8])
     decorate(arr8, SPV.decArrayStride, [8])
-    root.data = newType(SPV.opTypeStruct, [arr4, arr8])
+    root.data = newType(SPV.opTypeStruct, [arr4, arr8, arr8])
     decorate(root.data, SPV.decBlock)
     decorateMember(root.data, 0, SPV.decOffset, [UInt32(RootBlock.setsOffset)])
     decorateMember(root.data, 1, SPV.decOffset, [UInt32(RootBlock.vertexBuffersOffset)])
+    decorateMember(root.data, 2, SPV.decOffset, [UInt32(RootBlock.vertexBuffersHighOffset)])
     decorateMember(root.data, 0, SPV.decNonWritable)
     decorateMember(root.data, 1, SPV.decNonWritable)
+    decorateMember(root.data, 2, SPV.decNonWritable)
     root.ptrData = pointerType(SPV.physicalStorageBuffer, root.data)
     root.block = newType(SPV.opTypeStruct, [root.ptrData])
     decorate(root.block, SPV.decBlock)
@@ -253,7 +255,7 @@ extension Rewriter {
   /// Vertex buffer `b`'s address (plus its offset).
   mutating func vertexBufferAddress(_ b: Int) -> UInt32 {
     let rd = rootData()
-    let chain = emit(SPV.opAccessChain, pointerType(SPV.physicalStorageBuffer, ulongType()), [rd, uint(1), uint(UInt64(b))], pre: true)
+    let chain = emit(SPV.opAccessChain, pointerType(SPV.physicalStorageBuffer, ulongType()), [rd, uint(b < RootBlock.maxVertexBuffers ? 1 : 2), uint(UInt64(b % RootBlock.maxVertexBuffers))], pre: true)
     return loadAligned(ulongType(), chain, 8, pre: true)
   }
 }

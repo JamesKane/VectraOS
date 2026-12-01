@@ -476,6 +476,20 @@ public struct DeviceFeatures: Sendable, Equatable {
   public var shaderMinLod = false
   public var shaderDrawParameters = false
   public var shaderDemoteToHelperInvocation = false
+  /// OpTerminateInvocation (SPV_KHR_terminate_invocation): a fragment invocation that ends, as OpKill does.
+  public var shaderTerminateInvocation = false
+  /// OpSDot, OpUDot, OpSUDot and their saturating forms (SPV_KHR_integer_dot_product), on every width and the packed 4x8 form.
+  public var shaderIntegerDotProduct = false
+  /// A Workgroup variable's OpConstantNull initializer: the workgroup memory is zero before the shader runs.
+  public var shaderZeroInitializeWorkgroupMemory = false
+  /// SPIR-V's Vulkan memory model (OpMemoryModel Vulkan, NonPrivatePointer, MakePointerAvailable and MakePointerVisible, the
+  /// availability and visibility semantics), and the model's operations at Device scope.
+  public var vulkanMemoryModel = false
+  public var vulkanMemoryModelDeviceScope = false
+  /// The subgroup size is one number (`DeviceLimits.subgroupSize`), a pipeline may require it, and a compute workgroup whose
+  /// size is a multiple of it has only full subgroups.
+  public var subgroupSizeControl = false
+  public var computeFullSubgroups = false
   /// Layer written by the vertex (or tessellation evaluation) stage, not only by a geometry stage.
   public var shaderViewportIndexLayer = false
   /// ViewportIndex written by the vertex (or tessellation evaluation) stage, which picks the viewport and scissor a primitive

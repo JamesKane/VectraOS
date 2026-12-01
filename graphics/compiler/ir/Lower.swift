@@ -201,6 +201,7 @@ struct Lowerer {
         try storeLeaves(pointee, ptr: p, off: 0, values: init_, at: 0, space: .private_, align: 0, volatile: false, head)
         _ = a
       }
+      if stageModel == 5 { try zeroInitializeWorkgroupMemory(head) }
     }
     for b in sf.blocks {
       cur = BlockID(blockOf[Int(b.label)])
@@ -567,9 +568,7 @@ struct Lowerer {
         gi = out.globals.count
         out.globals.append(Global(name: m.name(of: v.id) ?? "g\(v.id)", space: space, size: s, align: a))
         globalIndex[Int(v.id)] = Int32(gi)
-        if v.initializer != 0 && v.storage == StorageClass.workgroup {
-          throw fail(i, "a Workgroup variable with an initializer is not supported")
-        }
+        // A Workgroup variable's OpConstantNull initializer is cleared at the entry (LowerWorkgroup.swift).
       }
       return f.global(gi, space: space)
     case StorageClass.storageBuffer, StorageClass.uniform:
@@ -813,8 +812,9 @@ struct Lowerer {
       }
       let p = try val(ptrId, i)
       guard case .ptr(let space) = f.type(p) else { throw fail(i, "operand %\(ptrId) is not a pointer") }
-      let (align, vol) = try memoryAccess(o, from: 1, i)
-      let r = try loadLeaves(i.type, ptr: p, off: 0, space: space, align: align, volatile: vol, i)
+      let access = try memoryAccess(o, from: 1, i)
+      if let scope = access.visible { f.append(Inst(.membar, .void, [], imm2: scope << 32 | 0x2), to: cur) }
+      let r = try loadLeaves(i.type, ptr: p, off: 0, space: space, align: access.align, volatile: access.volatile, i)
       lv[Int(i.result)] = r
     case Op.store:
       let ptrId = o[0]
@@ -824,9 +824,10 @@ struct Lowerer {
       guard case .ptr(let space) = f.type(p), case .pointer(_, let pointee)? = m.type(m.idType[Int(ptrId)]) else {
         throw fail(i, "operand %\(ptrId) is not a pointer")
       }
-      let (align, vol) = try memoryAccess(o, from: 2, i)
+      let access = try memoryAccess(o, from: 2, i)
       let vs = try leaves(o[1], i)
-      try storeLeaves(pointee, ptr: p, off: 0, values: vs, at: 0, space: space, align: align, volatile: vol, i)
+      try storeLeaves(pointee, ptr: p, off: 0, values: vs, at: 0, space: space, align: access.align, volatile: access.volatile, i)
+      if let scope = access.available { f.append(Inst(.membar, .void, [], imm2: scope << 32 | 0x4), to: cur) }
     case Op.accessChain, Op.inBoundsAccessChain:
       try lowerChain(i, element: false)
     case Op.ptrAccessChain, Op.inBoundsPtrAccessChain:
@@ -906,8 +907,9 @@ struct Lowerer {
     case Op.return_:
       if inStageEntry { try publishOutputs(i) }
       f.append(Inst(.ret, .void, []), to: cur)
-    case Op.kill:
-      guard stageModel == 4 else { throw fail(i, "OpKill is for fragment shaders") }
+    case Op.kill, Op.terminateInvocation:
+      // OpTerminateInvocation (SPV_KHR_terminate_invocation) ends the invocation as OpKill does: the hardware has one discard.
+      guard stageModel == 4 else { throw fail(i, "\(i.name) is for fragment shaders") }
       f.append(Inst(.kill, .void, []), to: cur)
     case Op.returnValue:
       let v = try val(o[0], i)
@@ -931,6 +933,8 @@ struct Lowerer {
       try lowerAtomic(i)
     case 333...366:
       try lowerGroupNonUniform(i)
+    case 4450...4455:
+      try lowerIntegerDot(i)
     default:
       try lowerValueOp(i)
     }
@@ -948,18 +952,34 @@ struct Lowerer {
   }
 
   /// A memory access's operands (from `at` in the instruction): alignment and volatility.
-  func memoryAccess(_ o: [UInt32], from at: Int, _ i: SPIRVInstruction) throws(CompileError) -> (Int, Bool) {
-    guard at < o.count else { return (0, false) }
+  /// With the Vulkan memory model, an access may also make its pointer's writes available (a store, MakePointerAvailable) or
+  /// visible (a load, MakePointerVisible) at a scope: a release fence after the store, an acquire fence before the load, as the
+  /// atomics and barriers order (`Selector.orderingOf`). NonPrivatePointer needs nothing: every access goes to memory.
+  func memoryAccess(_ o: [UInt32], from at: Int, _ i: SPIRVInstruction) throws(CompileError) -> (
+    align: Int, volatile: Bool, available: Int?, visible: Int?
+  ) {
+    guard at < o.count else { return (0, false, nil, nil) }
     let mask = o[at]
     var k = at + 1
     var align = 0
+    var available: Int?
+    var visible: Int?
     if mask & 0x2 != 0 {
       guard k < o.count else { throw fail(i, "Aligned needs a value") }
       align = Int(o[k])
       k += 1
     }
-    if mask & (0x8 | 0x10) != 0 { throw fail(i, "MakePointerAvailable and MakePointerVisible are not supported yet") }
-    return (align, mask & 0x1 != 0)
+    if mask & 0x8 != 0 {
+      guard k < o.count else { throw fail(i, "MakePointerAvailable needs a scope") }
+      available = Int(try constOperand(o[k], i))
+      k += 1
+    }
+    if mask & 0x10 != 0 {
+      guard k < o.count else { throw fail(i, "MakePointerVisible needs a scope") }
+      visible = Int(try constOperand(o[k], i))
+      k += 1
+    }
+    return (align, mask & 0x1 != 0, available, visible)
   }
 
   // MARK: memory

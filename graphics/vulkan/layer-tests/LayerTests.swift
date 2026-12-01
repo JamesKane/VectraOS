@@ -458,7 +458,7 @@ private func call<T>(_ name: String, _ type: T.Type) -> T {
     // The arena's chunk is the 64 KB buffer bound last; the dispatch's block is first in it and the draw's next, 256 bytes on.
     let chunk = try #require(t.bound.first { $0.buffer.size == 65536 })
     let dispatchRoot = chunk.address
-    let drawRoot = chunk.address + 320
+    let drawRoot = chunk.address + UInt64((RootBlock.size + 63) & ~63)
     func word64(_ a: UInt64) -> UInt64 { cpu(a).loadUnaligned(as: UInt64.self) }
     func word32(_ a: UInt64) -> UInt32 { cpu(a).loadUnaligned(as: UInt32.self) }
 
@@ -582,7 +582,7 @@ private func call<T>(_ name: String, _ type: T.Type) -> T {
     func word32(_ a: UInt64) -> UInt32 { cpu(a).loadUnaligned(as: UInt32.self) }
     func word64(_ a: UInt64) -> UInt64 { cpu(a).loadUnaligned(as: UInt64.self) }
     let one = chunk.address
-    let two = chunk.address + 320
+    let two = chunk.address + UInt64((RootBlock.size + 63) & ~63)
     #expect(word32(one + UInt64(RootBlock.dynamicOffsetsOffset)) == 128)
     #expect(word32(two + UInt64(RootBlock.dynamicOffsetsOffset)) == 256)
     let record = word64(one + UInt64(RootBlock.setsOffset))

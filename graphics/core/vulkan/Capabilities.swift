@@ -148,6 +148,11 @@ import Vulkan
     unsafe e.f13.dynamicRendering = 1
     unsafe e.f13.synchronization2 = 1
     unsafe e.f13.shaderDemoteToHelperInvocation = f13.shaderDemoteToHelperInvocation
+    unsafe e.f13.shaderTerminateInvocation = f13.shaderTerminateInvocation
+    unsafe e.f13.shaderIntegerDotProduct = f13.shaderIntegerDotProduct
+    unsafe e.f13.shaderZeroInitializeWorkgroupMemory = f13.shaderZeroInitializeWorkgroupMemory
+    unsafe e.f12.vulkanMemoryModel = f12.vulkanMemoryModel
+    unsafe e.f12.vulkanMemoryModelDeviceScope = f12.vulkanMemoryModelDeviceScope
     return e
   }
 
@@ -270,6 +275,15 @@ import Vulkan
     f.shaderMinLod = core.shaderResourceMinLod != 0
     f.shaderDrawParameters = unsafe f11.shaderDrawParameters != 0
     f.shaderDemoteToHelperInvocation = unsafe f13.shaderDemoteToHelperInvocation != 0
+    f.shaderTerminateInvocation = unsafe f13.shaderTerminateInvocation != 0
+    f.shaderIntegerDotProduct = unsafe f13.shaderIntegerDotProduct != 0
+    f.shaderZeroInitializeWorkgroupMemory = unsafe f13.shaderZeroInitializeWorkgroupMemory != 0
+    f.vulkanMemoryModel = unsafe f12.vulkanMemoryModel != 0
+    f.vulkanMemoryModelDeviceScope = unsafe f12.vulkanMemoryModelDeviceScope != 0
+    // The pipelines the backend makes name no subgroup size and no full-subgroup flag, so a host whose size can differ would not
+    // honour a requirement the layer takes: reported false here.
+    f.subgroupSizeControl = false
+    f.computeFullSubgroups = false
     f.shaderViewportIndexLayer = unsafe f12.shaderOutputLayer != 0
     f.multiViewport = core.multiViewport != 0
     f.shaderOutputViewportIndex = unsafe f12.shaderOutputViewportIndex != 0 && f.multiViewport

@@ -132,7 +132,7 @@ extension PixelFormat {
 /// The device's one heap as a resource table has it: the samplers first, then the textures. A shader names an
 /// entry by its place in the table, so a binding's handle is its array's first entry.
 enum Heap {
-  static let samplerSlots = 16
+  static let samplerSlots = 4096
   static let textureSlots = 4096
   /// The storage images' own array, table 2 (their handles are `handle(table: 2, index: slot)`).
   static let storageSlots = 1024
@@ -256,6 +256,8 @@ public final class MaliDevice: GPUDevice, GPUQueue {
   /// Counts of the writes to the heap and to the storage table, and the copies the GPU last read of each: a pass or a
   /// dispatch is given the copy that stands while nothing has been written since.
   var heapGeneration = 0
+  /// One past the highest sampler slot written.
+  var samplerHigh = 0
   var storageGeneration = 0
   var heapCopy: (region: Region, generation: Int)?
   var storageCopy: (region: Region, generation: Int)?
@@ -523,6 +525,25 @@ public final class MaliDevice: GPUDevice, GPUQueue {
     enableLayers()
     enableMultiview()
     enableSparse()
+    enableShaderCapabilities()
+  }
+
+  /// What the shader compiler does with SPIR-V that the device's shaders may use: demote to helper invocation and terminate
+  /// invocation (a discard that keeps no helper), the integer dot products (plain arithmetic), a Workgroup variable cleared before
+  /// the shader starts (a clear and a barrier at the entry), the Vulkan memory model (fences where an access says it makes its pointer
+  /// available or visible), and subgroup operations on the warp's 16 lanes (the lanes are the consecutive local invocation
+  /// indices, so a workgroup whose size is a multiple of 16 has only full subgroups, and the size can't differ).
+  func enableShaderCapabilities() {
+    baseLimits.features.shaderDemoteToHelperInvocation = true
+    baseLimits.features.shaderTerminateInvocation = true
+    baseLimits.features.shaderIntegerDotProduct = true
+    baseLimits.features.shaderZeroInitializeWorkgroupMemory = true
+    baseLimits.features.vulkanMemoryModel = true
+    baseLimits.features.vulkanMemoryModelDeviceScope = true
+    baseLimits.features.subgroupOperations = true
+    baseLimits.features.subgroupSizeControl = true
+    baseLimits.features.computeFullSubgroups = true
+    baseLimits.subgroupSize = 16
   }
 
   /// Multisampling (valhall 08 section 8.3, 07 section 7.9): 2, 4, 8 and 16 samples, the patterns Vulkan's standard locations
@@ -784,9 +805,11 @@ public final class MaliDevice: GPUDevice, GPUQueue {
   /// A copy of the heap as it stands, in memory of the VM: the samplers, then the textures up to the highest written.
   func snapshotHeap(held: inout [Region]) throws(GPUError) -> Region {
     if let c = heapCopy, c.generation == heapGeneration { return c.region }
-    let words = samplerWords + textureWords
-    let region = try makeRegion(words.count * 4)
-    store(words, in: region, at: 0)
+    // Only the samplers written are stored (and the first, the dummy): a slot nothing wrote is one no shader reads, so the gap before the
+    // textures is left as the memory was.
+    let region = try makeRegion((samplerWords.count + textureWords.count) * 4)
+    store(Array(samplerWords[0..<max(samplerHigh, 1) * Heap.entryWords]), in: region, at: 0)
+    store(textureWords, in: region, at: samplerWords.count * 4)
     // The copy it replaces is read by work submitted before; it goes once that is done.
     if let old = heapCopy { held.append(old.region) }
     heapCopy = (region, heapGeneration)

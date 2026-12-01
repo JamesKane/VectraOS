@@ -69,7 +69,7 @@ A minification filter without mipmaps reads level 0 alone (a sampler's level of 
 `glGenerateMipmap` draws each level from the one above, a pass a level and face of the library's own that filters four texels into one (graphics/gles/shaders/downsample.frag), reading views of the levels whose heap slots are written once while the image lives.
 A depth texture (`GL_OES_depth_texture`) is `depth16` (`GL_UNSIGNED_SHORT`) or `depth32f` (`GL_UNSIGNED_INT`); one made with no texels is drawn into and sampled alone.
 A depth renderbuffer of 24 or 32 bits is `depth32f`, and a depth and stencil one (`GL_OES_packed_depth_stencil`) the device's combined format, where it has one.
-A texture's heap slot is its image's; samplers are kept by their state, one heap slot for each distinct one, written only when nothing in the open list reads the slot (the Mali backend has 16).
+A texture's heap slot is its image's; samplers are kept by their state, one heap slot for each distinct one, written only when nothing in the open list reads the slot (the Mali backend has 4096).
 
 A framebuffer object is complete as GL ES 2.0's 4.4.5 says; a depth and a stencil attachment that are different images are `GL_FRAMEBUFFER_UNSUPPORTED`, since a pass has one depth and stencil attachment.
 Framebuffer 0 is the surface EGL made current.
