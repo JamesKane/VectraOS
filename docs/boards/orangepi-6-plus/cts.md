@@ -37,11 +37,12 @@ mask of no sample and restart of a list are no longer refused; a compatibility w
   unequal size refused; the Amber scripts the image lacked; `robustBufferAccess` and the mandatory
   1.3 features and limits (`info.device_features`, `device_mandatory_features`, `device_properties`
   and the inline uniform limits pass).
-- **`memory.pipeline_barrier`** (about 30 left): the pipelines are made, but big draws (32768
-  indexed points, or a 1 MiB vertex buffer) fault: the vertex/tiler run reads buffer data as an
-  address (an MMU translation fault, CS exception `DATA_INVALID_FAULT` 0x312), and the device is
-  lost. It isn't the tiler heap. The chinese wall's answer (07 §7.13) gives the way to find which
-  record the address was read from.
+- **`memory.pipeline_barrier`**: fixed after this run. Its big draws (32768 indexed points, or a
+  1 MiB vertex buffer) faulted the vertex/tiler run (an MMU translation fault, CS exception
+  `DATA_INVALID_FAULT` 0x312) and lost the device: each pass wrote its own copy of the tiler heap
+  descriptor, taking the allocation pointer back over memory an earlier pass of the same submit
+  still used (07 §7.4: the hardware owns it after creation). The core now writes one descriptor
+  for every pass; on the board all 92 cases of the group pass, with no fault.
 - **The rest:** no registered driver id or conformance version, integer render targets on Mali
   (`FEATURE_NOT_PRESENT` from `vkCreateImage`), compressed to uncompressed copies, extended
   dynamic state, and the shader-compiler refusals (interpolation functions among them).

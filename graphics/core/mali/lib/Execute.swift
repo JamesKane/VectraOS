@@ -1098,6 +1098,7 @@ extension MaliDevice {
     request.colourSurfaceStride = main.surfaceStride
     request.colourLayerStride = main.layerStride
     request.layers = pass.layers
+    request.heapDescriptor = heapDescriptorRegion?.address ?? 0
     request.viewMask = pass.viewMask
     request.finishLastContextOnly = probeFinishLastContextOnly
     if probePassStamps { request.stamps = try chainSync().address + UInt64(Self.stampsOffset) }
