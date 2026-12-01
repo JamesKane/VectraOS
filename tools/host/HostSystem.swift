@@ -134,6 +134,12 @@ public func withStack<T>(_ bytes: Int, _ body: @escaping () -> T) -> T {
   return run.result!
 }
 
+private nonisolated(unsafe) let spawnLock: UnsafeMutablePointer<pthread_mutex_t> = {
+  let p = UnsafeMutablePointer<pthread_mutex_t>.allocate(capacity: 1)
+  pthread_mutex_init(p, nil)
+  return p
+}()
+
 /// Runs `command` under /bin/sh as popen(command, "r") does, and returns what
 /// it wrote to standard output: the child is spawned directly (same process
 /// group, standard input and error inherited), its output a pipe read to the
@@ -141,8 +147,14 @@ public func withStack<T>(_ bytes: Int, _ body: @escaping () -> T) -> T {
 /// the same: a daemon the command starts (tmux's server) didn't survive it
 /// on Linux.
 public func shellOutput(_ command: String) -> String {
+  // From the pipe's making to the write end's close, no other thread spawns:
+  // a child that inherited this pipe's write end would hold the read open.
+  pthread_mutex_lock(spawnLock)
   var fds: [Int32] = [0, 0]
-  guard pipe(&fds) == 0 else { return "" }
+  guard pipe(&fds) == 0 else {
+    pthread_mutex_unlock(spawnLock)
+    return ""
+  }
   // Close-on-exec, so that another thread's child doesn't inherit these (the
   // read would then not end while that child lives); dup2 clears it on fd 1.
   for fd in fds { _ = fcntl(fd, F_SETFD, FD_CLOEXEC) }
@@ -157,6 +169,7 @@ public func shellOutput(_ command: String) -> String {
   var pid: pid_t = 0
   let started = posix_spawn(&pid, "/bin/sh", &actions, nil, &argv, environ) == 0
   close(fds[1])
+  pthread_mutex_unlock(spawnLock)
   var out: [UInt8] = []
   if started {
     var buffer = [UInt8](repeating: 0, count: 4096)
