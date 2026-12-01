@@ -291,10 +291,12 @@ func vulkan13Properties(_ gpu: any GPUDevice) -> VkPhysicalDeviceVulkan13Propert
   unsafe s.storageTexelBufferOffsetAlignmentBytes = 16
   unsafe s.uniformTexelBufferOffsetAlignmentBytes = 16
   unsafe s.maxBufferSize = maxBufferSize
-  // Inline uniform blocks: data in the set's record (Descriptors.swift). The layer has no update-after-bind, so those limits are 0.
+  // Inline uniform blocks: data in the set's record (Descriptors.swift). The update-after-bind limits are the same numbers (no block is updated after bind, so the least is all that is asked)..
   unsafe s.maxInlineUniformBlockSize = maxInlineUniformBlockSize
   unsafe s.maxPerStageDescriptorInlineUniformBlocks = maxInlineUniformBlocks
   unsafe s.maxDescriptorSetInlineUniformBlocks = maxInlineUniformBlocks
+  unsafe s.maxPerStageDescriptorUpdateAfterBindInlineUniformBlocks = maxInlineUniformBlocks
+  unsafe s.maxDescriptorSetUpdateAfterBindInlineUniformBlocks = maxInlineUniformBlocks
   unsafe s.maxInlineUniformTotalSize = maxInlineUniformTotalSize
   return unsafe s
 }
