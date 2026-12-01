@@ -64,7 +64,8 @@ in QEMU on brimstone, which checks the layer without the board. This record is h
    end. No signals, no `fork`: those are why a batch's progress isn't known to the runner and the
    rerun is the way.
 7. **A shard is a boot**, within the five minutes of D88: `shards.sh` makes an image for
-   each of the 12 shards of up to 120 cases, dealt to them in turn so a family
+   each of the 18 shards of up to 80 cases (12 of 120 at first; once the layer's fixes let the slow
+   `memory.requirements` image cases run, two such shards passed their five minutes), dealt to them in turn so a family
    of slow cases spreads over all of them (the list is `lib/vk-cts/shard`, a bootfs file, which
    `vx mkbootfs` writes anew; the cmdline reaches only the launcher), boots it under QEMU with
    Venus, and keeps the console. `report.sh` turns the consoles into counts for each group (pass,
