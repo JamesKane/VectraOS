@@ -60,8 +60,9 @@ interpolation functions: see "The interpolation cases" below.
   BGR formats); 120 of the 1D integer `clear_color_image` cases: 70 pass, 50 not supported; and 120 of
   `granularity` (the whole of `in_render_pass` and the rest by name): 27 pass, none fail, 93 not supported (the
   formats that aren't attachments). Not driven: multisampled integer attachments (so no resolve of one).
+- **Extended dynamic state**: fixed after this run (below).
 - **The rest:** no registered driver id or conformance version,
-  extended dynamic state, and the shader-compiler refusals (the interpolation functions are no longer among them).
+  and the shader-compiler refusals (the interpolation functions are no longer among them).
 
 ### Copies between compressed and uncompressed images
 
@@ -97,6 +98,40 @@ A `clearAttachments` that clears one target of several writes the others with a 
 the board that didn't zero them: loinnir-test's check clears an unsigned integer, a float and a signed
 integer target, then each one alone, and every byte of the other two is as the first clear left it (2304
 bytes, board-test passed). Nothing changed in the clears.
+
+### Extended dynamic state
+
+The layer gave out Vulkan 1.3's dynamic state commands and failed the command buffer at its end, and
+`VK_EXT_extended_dynamic_state`, `_2` and `_3` were not offered. The state a draw's own descriptors hold is now
+the pass's to set between draws on Mali (`extendedDynamicState`: the cull mode, front face, topology of the
+pipeline's class, depth test, write and compare, stencil test and operations, rasterizer discard, depth bias
+enable, primitive restart, the logic operation and its enable, depth clamp, sample mask, alpha to coverage, and
+each target's blend enable, equation and write mask), the viewports and scissors may be set with a count, and a
+binding's stride may be vkCmdBindVertexBuffers2's.
+
+The group is `dEQP-VK.pipeline.monolithic.extended_dynamic_state` (4027 cases, 1733 of them mesh shaders, which the
+layer doesn't offer; the other 2294 in nine subgroups). Two custom shards of 115 and 104 cases, 13 of each
+subgroup evenly spaced in the mustpass's order and 13 more of what was left, run on the board twice from the
+same tree: with `extendedDynamicState` off in the Mali backend (what the layer was) and on (commit 8b7f32a3).
+The cases' programs were made on the host by vk-build-programs (`ports/vk-cts/programs.sh`'s step, for these
+cases alone), the cases of a shard about 10 s, every case begun.
+
+| run | cases | pass | fail | not supported | crash |
+|---|---:|---:|---:|---:|---:|
+| before: 115 and 104 cases | 219 | 16 | 97 | 106 | 0 |
+| after | 219 | 133 | 0 | 86 | 0 |
+
+Before, the 97 failures are all `VK_ERROR_FEATURE_NOT_PRESENT` from a pipeline that names a dynamic state. After,
+none fail; the 86 not supported are what the layer doesn't take or the device lacks: advanced blend (16), the
+rasterization sample count (14: the pass's), line rasterization and stipple (12), coverage to colour (6), patch control
+points (6), conservative rasterization (5), transform feedback (4: the rasterization stream), depth clip enable (4),
+polygon mode (4: `fillModeNonSolid` is off), mixed-attachment samples (4), vertex input dynamic state (3), sample
+locations (2), and one each of the shading rate image, the representative fragment test, mesh shaders, the float depth
+bias representation, exact depth bias and the depth bounds test. The passes include the stride cases
+(`stride_with_offset`), the colour write masks, the depth and stencil states, the topologies, the scissors and the
+viewports, between pipelines, before draws, after pipelines and from the start of a command buffer. Not run:
+`dEQP-VK.dynamic_state.*` (671 cases of the older dynamic state: the subset's test package leaves that group out, so
+`deqp-vk` has none of it; adding it is a change to patch 0001, `sources.txt` and `cases.sh`).
 
 ### The interpolation cases
 
