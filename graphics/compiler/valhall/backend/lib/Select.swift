@@ -124,6 +124,9 @@ struct Selector {
   var texGroups: [TexGroup] = []
   /// The texture and sampler handle pairs made so far, by block (SelectTexture.swift).
   var handlePairs: [(block: Int, texture: UInt64, sampler: UInt64, textureIndex: ValueID, samplerIndex: ValueID, reg: Int)] = []
+  /// The interpolations at other positions made so far, by block: the input, the mode, the position word's value and the register
+  /// block holding all of the input's components (SelectGraphics.swift).
+  var interpLoads: [(block: Int, input: Int, mode: Int, word: ValueID, reg: Int)] = []
   /// The FAU word of each image or sampler binding, and of the dummy sampler (SelectTexture.swift).
   var imageWord: [(key: UInt64, word: Int)] = []
   var dummySamplerWord = -1

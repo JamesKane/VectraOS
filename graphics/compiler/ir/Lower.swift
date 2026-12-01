@@ -36,6 +36,14 @@ struct Sym {
   var component: Int  // -1: the whole value
   /// A stage input variable (an index into the module's `inputs`), when `builtin` is -1.
   var stage = -1
+  /// A stage input array: the module's `inputs` index of each element, until a chain picks one.
+  var elements: [Int] = []
+  /// A vector input addressed by a computed component: the index (an i32 value) and the vector's width.
+  var dynamic: ValueID = -1
+  var width = 0
+  /// An element of an input array picked by a computed index (an i32 value): `elements` stays, all of them are read, and the
+  /// one the index names is chosen.
+  var element: ValueID = -1
 }
 
 /// An Output variable (or one member of an Output block) the entry function keeps in an alloca and stores to
@@ -608,19 +616,34 @@ struct Lowerer {
         throw fail(i, "an Input variable needs a Location or a BuiltIn decoration")
       }
       guard m.decoration(v.id, Decor.component) == nil else { throw fail(i, "the Component decoration is not supported") }
-      guard m.decoration(v.id, Decor.sample) == nil else { throw fail(i, "per-sample inputs (Sample) are not supported yet") }
-      let ty = try stageType(pointee, i, what: "an Input variable")
-      var idx = -1
-      for (n, x) in out.inputs.enumerated() where x.location == Int(loc) && x.builtin < 0 { idx = n }
-      if idx < 0 {
-        idx = out.inputs.count
-        out.inputs.append(
-          StageVariable(
-            location: Int(loc), builtin: -1, type: ty, flat: m.decoration(v.id, Decor.flat) != nil,
-            noPerspective: m.decoration(v.id, Decor.noPerspective) != nil,
-            centroid: m.decoration(v.id, Decor.centroid) != nil))
+      // An array of scalars or vectors takes one location an element, in order.
+      var element = pointee
+      var count = 1
+      var isArray = false
+      if case .array(let e, let n)? = m.type(pointee) {
+        guard let c = m.constantInt(n), c >= 1 else { throw fail(i, "an Input array's length is not a constant") }
+        element = e
+        count = Int(c)
+        isArray = true
       }
-      sym[Int(v.id)] = Sym(builtin: -1, component: -1, stage: idx)
+      let ty = try stageType(element, i, what: "an Input variable")
+      var indices: [Int] = []
+      for k in 0..<count {
+        var idx = -1
+        for (n, x) in out.inputs.enumerated() where x.location == Int(loc) + k && x.builtin < 0 { idx = n }
+        if idx < 0 {
+          idx = out.inputs.count
+          out.inputs.append(
+            StageVariable(
+              location: Int(loc) + k, builtin: -1, type: ty, flat: m.decoration(v.id, Decor.flat) != nil,
+              noPerspective: m.decoration(v.id, Decor.noPerspective) != nil,
+              centroid: m.decoration(v.id, Decor.centroid) != nil, sample: m.decoration(v.id, Decor.sample) != nil))
+        }
+        indices.append(idx)
+      }
+      var s = Sym(builtin: -1, component: -1, stage: indices[0])
+      if isArray { s.elements = indices }
+      sym[Int(v.id)] = s
       return -1
     case StorageClass.output:
       guard inStageEntry else { throw fail(i, "an Output variable is used outside the entry function or in a compute shader") }
@@ -720,8 +743,18 @@ struct Lowerer {
         // Index 1 of a fragment output is the second source of dual-source blending.
         let index = Int(m.decoration(v.id, Decor.index)?.first ?? 0)
         guard index == 0 || (index == 1 && stageModel == 4) else { throw fail(head, "the Index decoration is a fragment output's, 0 or 1") }
-        let ty = try stageType(pointee, head, what: "an Output variable")
-        try addOutput(StageVariable(location: Int(loc), builtin: -1, type: ty, index: index), ptr, 0, pointee)
+        // An array of scalars or vectors takes one location an element, in order; its elements are the alloca's, a stride apart.
+        if case .array(let e, let n)? = m.type(pointee) {
+          guard let c = m.constantInt(n), c >= 1 else { throw fail(head, "an Output array's length is not a constant") }
+          let ty = try stageType(e, head, what: "an Output variable")
+          let stride = try arrayStride(pointee, e, head)
+          for k in 0..<Int(c) {
+            try addOutput(StageVariable(location: Int(loc) + k, builtin: -1, type: ty, index: index), ptr, k * stride, e)
+          }
+        } else {
+          let ty = try stageType(pointee, head, what: "an Output variable")
+          try addOutput(StageVariable(location: Int(loc), builtin: -1, type: ty, index: index), ptr, 0, pointee)
+        }
       } else {
         throw fail(head, "an Output variable needs a Location or a BuiltIn decoration")
       }
@@ -804,7 +837,8 @@ struct Lowerer {
       if let s = sym[Int(ptrId)] {
         let t = try irType(i.type, i)
         if s.stage >= 0 {
-          lv[Int(i.result)] = [emit(.stageIn, t, [], imm: s.stage, imm2: s.component)]
+          guard s.elements.isEmpty || s.element >= 0 else { throw fail(i, "a whole Input array is read an element at a time") }
+          lv[Int(i.result)] = [loadInput(s, t)]
         } else {
           lv[Int(i.result)] = [emit(.builtin, t, [], imm: s.builtin, imm2: s.component)]
         }
@@ -1108,8 +1142,42 @@ struct Lowerer {
     }
     if var s = sym[Int(baseId)] {
       // A builtin or a stage input: only a constant component of a vector.
-      if o.count == 2, case .array(_, let n)? = m.type(pointee), m.constantInt(n) == 1, try evalInt(o[1], i) == 0 {
+      if s.builtin >= 0, o.count == 2, case .array(_, let n)? = m.type(pointee), m.constantInt(n) == 1, try evalInt(o[1], i) == 0 {
         // gl_SampleMaskIn[0]: the one word of the mask.
+        sym[Int(i.result)] = s
+        return
+      }
+      if s.builtin < 0 {
+        // A stage input: an element of an array (a constant index), then a component of a vector (computed, perhaps).
+        guard !element else { throw fail(i, "a pointer chain with an element offset into an Input variable") }
+        var t = pointee
+        for id in o[1...] {
+          switch m.type(t) {
+          case .array(let e, _)?:
+            guard !s.elements.isEmpty, s.element < 0 else { throw fail(i, "an Input variable is indexed as an array where it isn't one") }
+            if m.constant(id) != nil {
+              let k = Int(try evalInt(id, i))
+              guard k < s.elements.count else { throw fail(i, "element \(k) is out of range") }
+              s.stage = s.elements[k]
+              s.elements = []
+            } else {
+              // A computed index: every element is read and the one named chosen (an index out of range gives the first; the API leaves it undefined).
+              s.element = try val(id, i)
+            }
+            t = e
+          case .vector(let e, let n)?:
+            if m.constant(id) != nil {
+              let c = Int(try evalInt(id, i))
+              guard c < n else { throw fail(i, "component \(c) is out of range") }
+              s.component = c
+            } else {
+              s.dynamic = try val(id, i)
+              s.width = n
+            }
+            t = e
+          default: throw fail(i, "can't index into this Input variable")
+          }
+        }
         sym[Int(i.result)] = s
         return
       }

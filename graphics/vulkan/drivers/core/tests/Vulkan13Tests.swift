@@ -225,6 +225,25 @@ extension VulkanCoreDriverTests {
     #expect(p.limits.minInterpolationOffset == 0 && p.limits.subPixelInterpolationOffsetBits == 0)
   }
 
+  @Test func aDeviceThatSaysItsInterpolationOffsetsIsReportedAsItSaysThem() throws {
+    // Eight bits below the pixel, from the pixel's first corner to the last step: what the Mali core says.
+    var l = maliLikeLimits()
+    l.minInterpolationOffset = -0.5
+    l.subPixelInterpolationOffsetBits = 8
+    l.maxInterpolationOffset = 0.5 - 1.0 / 256
+    let vk = VK(gpu: FakeGPU(limits: l))
+    var p = VkPhysicalDeviceProperties()
+    vk.fn("vkGetPhysicalDeviceProperties", PFN_vkGetPhysicalDeviceProperties.self)(vk.physical, &p)
+    #expect(p.limits.minInterpolationOffset == -0.5 && p.limits.subPixelInterpolationOffsetBits == 8)
+    #expect(p.limits.maxInterpolationOffset == 0.5 - 1.0 / 256)
+    #expect(ctsLimitFailures(vk) == [])
+    // A maximum past what the bits make is brought back to the last step (the CTS's table: 0.5 less a step).
+    l.maxInterpolationOffset = 0.5
+    let high = VK(gpu: FakeGPU(limits: l))
+    high.fn("vkGetPhysicalDeviceProperties", PFN_vkGetPhysicalDeviceProperties.self)(high.physical, &p)
+    #expect(p.limits.maxInterpolationOffset == 0.5 - 1.0 / 256)
+  }
+
   /// The features Vulkan 1.3 makes mandatory (the CTS's vkMandatoryFeatures.inl for the layer's version), less the robustness ones
   /// another change covers, by the structure that holds them and the aggregate: a device with the capabilities has every one, and
   /// the two agree.

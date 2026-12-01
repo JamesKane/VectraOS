@@ -13,12 +13,16 @@
 /// What a fragment run's varyings are, and what it produced.
 public final class FragmentModel: @unchecked Sendable {
   /// The interpolated value of `count` components at byte `offset` of the generic varying block, for `lane`, at the
-  /// position the load names (0 center, 1 centroid, 2 sample).
-  public var varying: @Sendable (_ lane: Int, _ offset: Int, _ count: Int, _ position: Int) -> [UInt32]
+  /// position the load names (0 center, 1 centroid, 2 sample, 3 explicit) and the operand it names it with (zero at the centre).
+  public var varying: @Sendable (_ lane: Int, _ offset: Int, _ count: Int, _ position: Int, _ operand: UInt32) -> [UInt32]
   /// The provoking vertex's raw words, for a flat varying.
   public var flat: @Sendable (_ lane: Int, _ offset: Int, _ count: Int) -> [UInt32]
   /// A special varying: 0 `point` (two components), 2 `frag_w`, 3 `frag_z` (one).
   public var special: @Sendable (_ lane: Int, _ name: Int, _ position: Int) -> [UInt32]
+
+  /// The hidden interpolation register (12c.2.4), by lane: the position and operand of the last load that stored it, or nil when
+  /// nothing has (the start) or a `clobber` left it undefined.
+  public var hidden: [(Int, UInt32)?] = Array(repeating: nil, count: 16)
 
   /// What the run produced: by lane, the colour words of each render target.
   public var colours: [[Int: [UInt32]]] = Array(repeating: [:], count: 16)
@@ -35,7 +39,7 @@ public final class FragmentModel: @unchecked Sendable {
   public var blendDescriptors: [Int: (mode: Int, word2: UInt32, word3: UInt32)] = [:]
 
   public init(
-    varying: @escaping @Sendable (Int, Int, Int, Int) -> [UInt32] = { _, _, c, _ in [UInt32](repeating: 0, count: c) },
+    varying: @escaping @Sendable (Int, Int, Int, Int, UInt32) -> [UInt32] = { _, _, c, _, _ in [UInt32](repeating: 0, count: c) },
     flat: @escaping @Sendable (Int, Int, Int) -> [UInt32] = { _, _, c in [UInt32](repeating: 0, count: c) },
     special: @escaping @Sendable (Int, Int, Int) -> [UInt32] = { _, _, _ in [0, 0] }
   ) {
@@ -63,13 +67,26 @@ extension Executor {
     for lane in w.lanes(ctx.mask) {
       var v: [UInt32]
       if ins.op == .ldVarSpecial {
+        // `point` and `frag_w` clobber the hidden register; `frag_z` leaves it alone (12c.2.4).
+        if n != 3 { m.hidden[lane] = nil }
         v = m.special(lane, n, Int(ins.special))
         v = Array(v.prefix(Int(ins.lane)))
         while v.count < Int(ins.lane) { v.append(0) }
       } else if ins.access == 1 {
         v = m.flat(lane, Int(ins.offset), n)
       } else {
-        v = m.varying(lane, Int(ins.offset), n, Int(ins.special))
+        // The hidden register (12c.2.4): a `retrieve` uses the position the last load that stored it named, and a load that
+        // computes it (`store`) leaves it for the next.
+        var position = Int(ins.special)
+        var operand: UInt32 = 0
+        if ins.lane == 1 {
+          guard let held = m.hidden[lane] else { throw Fault.invalid("\(ins.op): a retrieve of weights nothing stored") }
+          (position, operand) = held
+        } else {
+          if position != 0 { operand = try src32(w, lane, ins, ins.s0) }
+          m.hidden[lane] = (position, operand)
+        }
+        v = m.varying(lane, Int(ins.offset), n, position, operand)
       }
       try issueResult(w, lane, first: Int(ins.dst), v, slot: Int(ins.slot))
     }

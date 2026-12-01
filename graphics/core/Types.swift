@@ -571,6 +571,11 @@ public struct DeviceLimits: Sendable, Equatable {
   public var viewportBoundsMax: Float = 0
   /// Bits of a viewport's corners kept below the pixel.
   public var viewportSubPixelBits: UInt32 = 0
+  /// With `sampleShading`: the offsets from a pixel's centre that a shader may interpolate at (SPIR-V's InterpolateAtOffset) and the
+  /// bits of them the device keeps below the pixel. 0 bits: not said, and the least a device with the feature has is taken.
+  public var minInterpolationOffset: Float = 0
+  public var maxInterpolationOffset: Float = 0
+  public var subPixelInterpolationOffsetBits: UInt32 = 0
   /// Bytes of address space every sparse resource together may take (0: no sparse resources), and how the device
   /// lays out and reads what is bound.
   public var sparseAddressSpaceSize: UInt64 = 0
