@@ -14,6 +14,8 @@ struct RootTypes {
   var ptrBlock: UInt32 = 0
   var ptrMember: UInt32 = 0
   var variable: UInt32 = 0
+  /// The member of `data` that holds the vertex bindings' strides, where a binding leaves its stride to commands.
+  var stridesMember: UInt32 = 0
 }
 
 /// One of the heap's arrays: `kind` 0 the textures (binding 0), 1 the samplers (binding 1), 2 the storage images
@@ -213,6 +215,13 @@ extension Rewriter {
       decorate(ranges, SPV.decArrayStride, [8])
       members += [u64, ranges]
     }
+    // The strides of the bindings that leave theirs to commands, after everything else.
+    if layout.vertexBindings.contains(where: { $0.dynamicStride }) {
+      let strides = newType(SPV.opTypeArray, [u32, uint(UInt64(RootBlock.maxVertexInputBindings))])
+      decorate(strides, SPV.decArrayStride, [4])
+      root.stridesMember = UInt32(members.count)
+      members.append(strides)
+    }
     root.data = newType(SPV.opTypeStruct, members)
     decorate(root.data, SPV.decBlock)
     decorateMember(root.data, 0, SPV.decOffset, [UInt32(RootBlock.setsOffset)])
@@ -222,6 +231,7 @@ extension Rewriter {
       decorateMember(root.data, 3, SPV.decOffset, [UInt32(RootBlock.scratchOffset)])
       decorateMember(root.data, 4, SPV.decOffset, [UInt32(RootBlock.vertexBufferRangesOffset)])
     }
+    if root.stridesMember != 0 { decorateMember(root.data, root.stridesMember, SPV.decOffset, [UInt32(RootBlock.vertexStridesOffset)]) }
     for k in 0..<members.count { decorateMember(root.data, UInt32(k), SPV.decNonWritable) }
     root.ptrData = pointerType(SPV.physicalStorageBuffer, root.data)
     root.block = newType(SPV.opTypeStruct, [root.ptrData])
@@ -275,6 +285,14 @@ extension Rewriter {
     if fnSink != 0 { return fnSink }
     fnSink = offset(scratchAddress(), by: UInt64(RootBlock.scratchBytes), pre: true)
     return fnSink
+  }
+
+  /// Vertex binding `b`'s stride, from the root block (a pipeline that leaves it to commands), as a 64-bit value.
+  mutating func vertexStride(_ b: Int) -> UInt32 {
+    let rd = rootData()
+    let chain = emit(SPV.opAccessChain, pointerType(SPV.physicalStorageBuffer, uintType()), [rd, uint(UInt64(root.stridesMember)), uint(UInt64(b))], pre: true)
+    let word = loadAligned(uintType(), chain, 4, pre: true)
+    return emit(SPV.opUConvert, ulongType(), [word], pre: true)
   }
 
   /// Vertex buffer `b`'s bytes from its address.

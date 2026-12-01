@@ -54,6 +54,132 @@ struct DynamicValues {
   var biasClamp: Float = 0
   var biasSlope: Float = 0
   var lineWidth: Float = 1
+  // The states past those (`DynamicChange`), nil until a command sets them; `GraphicsState.applying` lays them over the pipeline's.
+  var cullMode: CullMode?
+  var frontFace: FrontFace?
+  var topology: PrimitiveTopology?
+  var depthTest: Bool?
+  var depthWrite: Bool?
+  var depthCompare: CompareOp?
+  var depthBoundsTest: Bool?
+  var stencilTest: Bool?
+  var frontOps: StencilOps?
+  var backOps: StencilOps?
+  var rasterizerDiscard: Bool?
+  var depthBiasEnable: Bool?
+  var primitiveRestart: Bool?
+  var logicOp: LogicOp?
+  var logicOpEnable: Bool?
+  var polygonMode: PolygonMode?
+  var depthClamp: Bool?
+  var sampleMask: UInt64?
+  var alphaToCoverage: Bool?
+  var blendEnable: [Bool?] = []
+  var blendEquation: [ColorBlendEquation?] = []
+  var writeMask: [ColorMask?] = []
+
+  /// The four stencil operations of one face.
+  struct StencilOps: Equatable {
+    var fail: StencilOp
+    var pass: StencilOp
+    var depthFail: StencilOp
+    var compare: CompareOp
+  }
+
+  mutating func apply(_ change: DynamicChange) {
+    switch change {
+    case .cullMode(let v): cullMode = v
+    case .frontFace(let v): frontFace = v
+    case .primitiveTopology(let v): topology = v
+    case .depthTest(let v): depthTest = v
+    case .depthWrite(let v): depthWrite = v
+    case .depthCompare(let v): depthCompare = v
+    case .depthBoundsTest(let v): depthBoundsTest = v
+    case .stencilTest(let v): stencilTest = v
+    case .stencilOp(let faces, let fail, let pass, let depthFail, let compare):
+      let ops = StencilOps(fail: fail, pass: pass, depthFail: depthFail, compare: compare)
+      if faces.rawValue & 1 != 0 { frontOps = ops }
+      if faces.rawValue & 2 != 0 { backOps = ops }
+    case .rasterizerDiscard(let v): rasterizerDiscard = v
+    case .depthBiasEnable(let v): depthBiasEnable = v
+    case .primitiveRestart(let v): primitiveRestart = v
+    case .logicOp(let v): logicOp = v
+    case .logicOpEnable(let v): logicOpEnable = v
+    case .polygonMode(let v): polygonMode = v
+    case .depthClamp(let v): depthClamp = v
+    case .sampleMask(let v): sampleMask = v
+    case .alphaToCoverage(let v): alphaToCoverage = v
+    case .blendEnable(let first, let values):
+      while blendEnable.count < Int(first) + values.count { blendEnable.append(nil) }
+      for (k, v) in values.enumerated() { blendEnable[Int(first) + k] = v }
+    case .blendEquation(let first, let values):
+      while blendEquation.count < Int(first) + values.count { blendEquation.append(nil) }
+      for (k, v) in values.enumerated() { blendEquation[Int(first) + k] = v }
+    case .writeMask(let first, let values):
+      while writeMask.count < Int(first) + values.count { writeMask.append(nil) }
+      for (k, v) in values.enumerated() { writeMask[Int(first) + k] = v }
+    }
+  }
+}
+
+extension GraphicsState {
+  /// The state of a draw: the pipeline's, with each state it leaves to commands (`DynamicStates.extended`) taken from `dyn`, where a
+  /// command set it. The pipeline's own value stands where none did.
+  func applying(_ dyn: DynamicValues) -> GraphicsState {
+    let d = dynamic
+    guard d.intersects(.extended) else { return self }
+    var s = self
+    if d.contains(.cullMode), let v = dyn.cullMode { s.raster.cull = v }
+    if d.contains(.frontFace), let v = dyn.frontFace { s.raster.frontFace = v }
+    if d.contains(.polygonMode), let v = dyn.polygonMode { s.raster.polygonMode = v }
+    if d.contains(.depthBiasEnable), let v = dyn.depthBiasEnable { s.raster.depthBias = v }
+    if d.contains(.depthClamp), let v = dyn.depthClamp { s.raster.depthClamp = v }
+    if d.contains(.rasterizerDiscard), let v = dyn.rasterizerDiscard { s.raster.rasterizerDiscard = v }
+    if d.contains(.primitiveTopology), let v = dyn.topology { s.topology = v }
+    if d.contains(.primitiveRestart), let v = dyn.primitiveRestart { s.restart = v }
+    // A list has nothing to restart (Vulkan has it only with primitiveTopologyListRestart, which the layer doesn't report).
+    if s.topology == .triangleList || s.topology == .lineList || s.topology == .pointList { s.restart = false }
+    if d.contains(.depthTest), let v = dyn.depthTest { s.depthStencil.depthTest = v }
+    if d.contains(.depthWrite), let v = dyn.depthWrite { s.depthStencil.depthWrite = v }
+    if d.contains(.depthCompare), let v = dyn.depthCompare { s.depthStencil.depthCompare = v }
+    if d.contains(.depthBoundsTest), let v = dyn.depthBoundsTest { s.depthStencil.depthBoundsTest = v }
+    if d.contains(.stencilTest), let v = dyn.stencilTest { s.depthStencil.stencilTest = v }
+    if d.contains(.stencilOp) {
+      if let o = dyn.frontOps {
+        s.depthStencil.front.failOp = o.fail
+        s.depthStencil.front.passOp = o.pass
+        s.depthStencil.front.depthFailOp = o.depthFail
+        s.depthStencil.front.compare = o.compare
+      }
+      if let o = dyn.backOps {
+        s.depthStencil.back.failOp = o.fail
+        s.depthStencil.back.passOp = o.pass
+        s.depthStencil.back.depthFailOp = o.depthFail
+        s.depthStencil.back.compare = o.compare
+      }
+    }
+    if d.contains(.sampleMask), let v = dyn.sampleMask { s.multisample.sampleMask = v }
+    if d.contains(.alphaToCoverage), let v = dyn.alphaToCoverage { s.multisample.alphaToCoverage = v }
+    if d.contains(.logicOpEnable) || d.contains(.logicOp) {
+      let on = d.contains(.logicOpEnable) ? (dyn.logicOpEnable ?? false) : logicOp != nil
+      let op = d.contains(.logicOp) ? dyn.logicOp.map { PipelineMapping.logic($0) } : logicOp
+      s.logicOp = on ? (op ?? .copy) : nil
+    }
+    for i in 0..<s.blends.count {
+      if d.contains(.blendEnable), i < dyn.blendEnable.count, let v = dyn.blendEnable[i] { s.blends[i].enabled = v }
+      if d.contains(.blendEquation), i < dyn.blendEquation.count, let v = dyn.blendEquation[i] {
+        s.blends[i].srcColor = v.srcColor
+        s.blends[i].dstColor = v.dstColor
+        s.blends[i].colorOp = v.colorOp
+        s.blends[i].srcAlpha = v.srcAlpha
+        s.blends[i].dstAlpha = v.dstAlpha
+        s.blends[i].alphaOp = v.alphaOp
+      }
+      if d.contains(.writeMask), i < dyn.writeMask.count, let v = dyn.writeMask[i] { s.blends[i].writeMask = v }
+    }
+    if !s.blends.isEmpty { s.blend = s.blends[0] }
+    return s
+  }
 }
 
 enum PipelineMapping {
@@ -186,6 +312,8 @@ enum PipelineMapping {
   /// some equation names one (a draw's constants decide whether the blender can do it).
   static func mayNeedBlendShader(_ state: GraphicsState) -> Bool {
     if blendTargets(state, constants: state.constants).contains(where: { $0.shader != nil }) { return true }
+    // A blend, its equation, its write mask or the logic operation left to commands: any draw may need one.
+    if state.dynamic.intersects(.blendEnable | .blendEquation | .writeMask | .logicOp | .logicOpEnable) { return true }
     if state.dynamic.contains(.blendConstants) && state.logicOp == nil {
       for (i, b) in state.blends.enumerated() where usesConstant(b) && i < state.formats.count { return true }
     }

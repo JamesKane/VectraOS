@@ -352,6 +352,8 @@ public enum Command: Sendable, Equatable {
   case setDepthBias(constant: Float, clamp: Float, slope: Float)
   case setDepthBounds(min: Float, max: Float)
   case setLineWidth(Float)
+  /// One of the states past those (`DynamicChange`; `DeviceFeatures.extendedDynamicState`).
+  case setState(DynamicChange)
   /// Draws as many as the 32-bit count at `countOffset` of `countBuffer` says, up to `maxDrawCount`.
   case drawIndirectCount(GPUPipeline, root: UInt64, arguments: GPUMemory, offset: Int, countBuffer: GPUMemory, countOffset: Int,
                          maxDrawCount: UInt32, stride: UInt32)
@@ -484,6 +486,7 @@ public struct GPUCommandList: Sendable, Equatable {
   }
   public mutating func setDepthBounds(min: Float, max: Float) { commands.append(.setDepthBounds(min: min, max: max)) }
   public mutating func setLineWidth(_ width: Float) { commands.append(.setLineWidth(width)) }
+  public mutating func setState(_ change: DynamicChange) { commands.append(.setState(change)) }
   public mutating func drawIndirectCount(_ pipeline: GPUPipeline, root: UInt64, arguments: GPUMemory, offset: Int = 0,
                                          countBuffer: GPUMemory, countOffset: Int = 0, maxDrawCount: UInt32, stride: UInt32 = 16) {
     commands.append(.drawIndirectCount(pipeline, root: root, arguments: arguments, offset: offset, countBuffer: countBuffer,

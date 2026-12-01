@@ -94,8 +94,10 @@ struct FakeMemory {
   func read(_ address: UInt64) -> [UInt8] { machine.storage[Int((address >> 32) & 0x0fff_ffff)] ?? [] }
 
   /// The root block: the set records' addresses, the vertex buffers' and the push constants.
-  mutating func root(sets: [UInt64] = [], vertexBuffers: [UInt64] = [], push: [UInt8] = [], scratch: UInt64 = 0, vertexRanges: [UInt64] = []) -> UInt64 {
-    var b = [UInt8](repeating: 0, count: RootBlock.robustSize)
+  mutating func root(sets: [UInt64] = [], vertexBuffers: [UInt64] = [], push: [UInt8] = [], scratch: UInt64 = 0, vertexRanges: [UInt64] = [],
+                     strides: [UInt32] = []) -> UInt64 {
+    var b = [UInt8](repeating: 0, count: strides.isEmpty ? RootBlock.robustSize : RootBlock.strideSize)
+    for (i, s) in strides.enumerated() { put32(&b, RootBlock.vertexStridesOffset + 4 * i, s) }
     put64(&b, RootBlock.scratchOffset, scratch)
     for (i, r) in vertexRanges.enumerated() { put64(&b, RootBlock.vertexBufferRangesOffset + 8 * i, r) }
     for (i, s) in sets.enumerated() { put64(&b, RootBlock.setsOffset + 8 * i, s) }

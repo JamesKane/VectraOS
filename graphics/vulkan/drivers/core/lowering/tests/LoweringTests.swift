@@ -220,7 +220,22 @@ private func expectCoreShaped(_ words: [UInt32], pushBlocks: Int = 1, sourceLoca
   private static let shifts: [[Float]] = [[0.25, -1], [0.5, -0.25], [100, 200]]
 
   @Test func attributesAreFetchedAndConverted() throws {
-    let words = try lowered("geometry.vert", stage: .vertex, layout: Self.layout)
+    try checkAttributes(Self.layout, strides: [])
+  }
+
+  /// A binding that leaves its stride to commands reads it from the root block: the same fetches, the same results.
+  @Test func aStrideTheCommandsGiveIsReadFromTheRootBlock() throws {
+    let dynamic = LoweringLayout(
+      vertexBindings: [VertexBinding(binding: 0, stride: 0, dynamicStride: true),
+                       VertexBinding(binding: 1, stride: 0, perInstance: true, dynamicStride: true)],
+      vertexAttributes: Self.layout.vertexAttributes)
+    try checkAttributes(dynamic, strides: [16, 8])
+    // A stride that isn't the pipeline's own moves the fetch: the vertices are 24 bytes apart here, with 8 bytes of padding.
+    try checkAttributes(dynamic, strides: [24, 8], padding: 8)
+  }
+
+  private func checkAttributes(_ layout: LoweringLayout, strides: [UInt32], padding: Int = 0) throws {
+    let words = try lowered("geometry.vert", stage: .vertex, layout: layout)
     expectCoreShaped(words)
     // The inputs are gone from the interface: what is left is the built-ins (the index) and the outputs.
     let entry = instructions(words, op: 15)[0]
@@ -228,9 +243,10 @@ private func expectCoreShaped(_ words: [UInt32], pushBlocks: Int = 1, sourceLoca
     for v in instructions(words, op: 59) where v[2] == 1 { #expect(!inputsLeft.contains(v[1]), "an Input variable with a Location") }
     #expect(entry.count > 3)
     var vertexBytes: [UInt8] = []
-    for v in Self.vertices { vertexBytes += bytes(v.pos) + v.color }
+    for v in Self.vertices { vertexBytes += bytes(v.pos) + v.color + [UInt8](repeating: 0xEE, count: padding) }
     var instanceBytes: [UInt8] = []
     for s in Self.shifts { instanceBytes += bytes(s) }
+    let step = 16 + padding
     for (name, ir) in try compile(words) {
       var positionOutput = -1
       var colorOutput = -1
@@ -245,7 +261,7 @@ private func expectCoreShaped(_ words: [UInt32], pushBlocks: Int = 1, sourceLoca
         let vb1 = mem.place(instanceBytes)
         // Binding 0 starts at the second vertex (the buffer's address plus its offset), so VertexIndex 2 reads the
         // buffer's fourth; binding 1 at its start.
-        let root = mem.root(vertexBuffers: [vb0 + 16, vb1])
+        let root = mem.root(vertexBuffers: [vb0 + UInt64(step), vb1], strides: strides)
         machine.push = le(root, bytes: 8)
         machine.vertexIndex = UInt64(vertex)
         machine.instanceIndex = UInt64(instance)

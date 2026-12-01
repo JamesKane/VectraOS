@@ -430,56 +430,18 @@ func core_vkGetRenderAreaGranularity(_ device: VkDevice?, _ renderPass: VkRender
   unsafe pGranularity?.pointee = VkExtent2D(width: 1, height: 1)
 }
 
-// MARK: State a pipeline of the layer doesn't take as dynamic
-
-// A pipeline refuses these states as dynamic, so no valid recording reaches the command; one that does fails its buffer.
-
-private func unsupportedState(_ commandBuffer: VkCommandBuffer?, _ what: String) {
-  unsafe Handle.get(commandBuffer, CommandBufferObject.self)?.fail(VK_ERROR_FEATURE_NOT_PRESENT, "dynamic state: \(what)")
-}
-
-func core_vkCmdSetCullMode(_ commandBuffer: VkCommandBuffer?, _ cullMode: VkCullModeFlags) { unsafe unsupportedState(commandBuffer, "cull mode") }
-func core_vkCmdSetFrontFace(_ commandBuffer: VkCommandBuffer?, _ frontFace: VkFrontFace) { unsafe unsupportedState(commandBuffer, "front face") }
-func core_vkCmdSetPrimitiveTopology(_ commandBuffer: VkCommandBuffer?, _ primitiveTopology: VkPrimitiveTopology) {
-  unsafe unsupportedState(commandBuffer, "primitive topology")
-}
-func core_vkCmdSetViewportWithCount(_ commandBuffer: VkCommandBuffer?, _ viewportCount: UInt32, _ pViewports: UnsafePointer<VkViewport>?) {
-  unsafe unsupportedState(commandBuffer, "viewport with count")
-}
-func core_vkCmdSetScissorWithCount(_ commandBuffer: VkCommandBuffer?, _ scissorCount: UInt32, _ pScissors: UnsafePointer<VkRect2D>?) {
-  unsafe unsupportedState(commandBuffer, "scissor with count")
-}
-func core_vkCmdSetDepthTestEnable(_ commandBuffer: VkCommandBuffer?, _ depthTestEnable: VkBool32) { unsafe unsupportedState(commandBuffer, "depth test enable") }
-func core_vkCmdSetDepthWriteEnable(_ commandBuffer: VkCommandBuffer?, _ depthWriteEnable: VkBool32) { unsafe unsupportedState(commandBuffer, "depth write enable") }
-func core_vkCmdSetDepthCompareOp(_ commandBuffer: VkCommandBuffer?, _ depthCompareOp: VkCompareOp) { unsafe unsupportedState(commandBuffer, "depth compare op") }
-func core_vkCmdSetDepthBoundsTestEnable(_ commandBuffer: VkCommandBuffer?, _ depthBoundsTestEnable: VkBool32) {
-  unsafe unsupportedState(commandBuffer, "depth bounds test enable")
-}
-func core_vkCmdSetStencilTestEnable(_ commandBuffer: VkCommandBuffer?, _ stencilTestEnable: VkBool32) { unsafe unsupportedState(commandBuffer, "stencil test enable") }
-func core_vkCmdSetStencilOp(_ commandBuffer: VkCommandBuffer?, _ faceMask: VkStencilFaceFlags, _ failOp: VkStencilOp, _ passOp: VkStencilOp,
-                            _ depthFailOp: VkStencilOp, _ compareOp: VkCompareOp)
-{
-  unsafe unsupportedState(commandBuffer, "stencil op")
-}
-func core_vkCmdSetRasterizerDiscardEnable(_ commandBuffer: VkCommandBuffer?, _ rasterizerDiscardEnable: VkBool32) {
-  unsafe unsupportedState(commandBuffer, "rasterizer discard enable")
-}
-func core_vkCmdSetDepthBiasEnable(_ commandBuffer: VkCommandBuffer?, _ depthBiasEnable: VkBool32) { unsafe unsupportedState(commandBuffer, "depth bias enable") }
-func core_vkCmdSetPrimitiveRestartEnable(_ commandBuffer: VkCommandBuffer?, _ primitiveRestartEnable: VkBool32) {
-  unsafe unsupportedState(commandBuffer, "primitive restart enable")
-}
-
-/// Binds as vkCmdBindVertexBuffers does; the strides come from the pipeline (a stride given here is the dynamic state it
-/// doesn't take), and the sizes only bound the range a shader may read.
+/// Binds as vkCmdBindVertexBuffers does; the strides, where given, are the bindings' strides for a pipeline that leaves them to
+/// commands (the root block carries them), and the sizes only bound the range a shader may read.
 func core_vkCmdBindVertexBuffers2(_ commandBuffer: VkCommandBuffer?, _ firstBinding: UInt32, _ bindingCount: UInt32,
                                   _ pBuffers: UnsafePointer<VkBuffer?>?, _ pOffsets: UnsafePointer<VkDeviceSize>?,
                                   _ pSizes: UnsafePointer<VkDeviceSize>?, _ pStrides: UnsafePointer<VkDeviceSize>?)
 {
-  if unsafe pStrides != nil {
-    unsafe unsupportedState(commandBuffer, "vertex binding strides")
-    return
-  }
   unsafe core_vkCmdBindVertexBuffers(commandBuffer, firstBinding, bindingCount, pBuffers, pOffsets)
+  if let strides = unsafe pStrides, let b = unsafe Handle.get(commandBuffer, CommandBufferObject.self),
+    Int(firstBinding) + Int(bindingCount) <= b.vertexStrides.count
+  {
+    for i in 0..<Int(bindingCount) { b.vertexStrides[Int(firstBinding) + i] = unsafe UInt32(truncatingIfNeeded: strides[i]) }
+  }
   // A size given bounds what the shader may read from the buffer.
   if let sizes = unsafe pSizes, let b = unsafe Handle.get(commandBuffer, CommandBufferObject.self),
     Int(firstBinding) + Int(bindingCount) <= b.vertexRanges.count

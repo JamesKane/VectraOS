@@ -134,7 +134,11 @@ extension Rewriter {
         index = fnVertexIndex
       }
       var address = vertexBufferAddress(Int(b.binding))
-      if b.stride != 0 {
+      if b.dynamicStride {
+        let wide = emit(SPV.opUConvert, ulongType(), [index], pre: true)
+        let scaled = emit(SPV.opIMul, ulongType(), [wide, vertexStride(Int(b.binding))], pre: true)
+        address = emit(SPV.opIAdd, ulongType(), [address, scaled], pre: true)
+      } else if b.stride != 0 {
         let wide = emit(SPV.opUConvert, ulongType(), [index], pre: true)
         let scaled = b.stride == 1 ? wide : emit(SPV.opIMul, ulongType(), [wide, ulong(UInt64(b.stride))], pre: true)
         address = emit(SPV.opIAdd, ulongType(), [address, scaled], pre: true)
@@ -153,7 +157,7 @@ extension Rewriter {
       let (kind, available, unorm) = numeric(a.format)
       let words = unorm ? 1 : available
       // A word at an address that isn't a multiple of 4, and the one-and-two-byte formats, are read a byte at a time.
-      let bytewise = a.offset % 4 != 0 || b.stride % 4 != 0 || a.format == .rg8Unorm || a.format == .r8Unorm
+      let bytewise = a.offset % 4 != 0 || b.stride % 4 != 0 || b.dynamicStride || a.format == .rg8Unorm || a.format == .r8Unorm
       var raw: [UInt32] = []
       for k in 0..<words {
         let at = offset(address, by: UInt64(4 * k), pre: true)

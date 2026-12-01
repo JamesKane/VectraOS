@@ -46,6 +46,10 @@ public enum RootBlock {
   public static let scratchOffset = 352
   public static let vertexBufferRangesOffset = 360
   public static let robustSize = 488
+  /// `u32 vertexStride[16]`, at the same place whether the device is robust or not: the strides of the vertex bindings a pipeline
+  /// leaves to commands (vkCmdBindVertexBuffers2). A root block for such a pipeline is `strideSize` bytes.
+  public static let vertexStridesOffset = 488
+  public static let strideSize = 552
   public static let scratchBytes = 16384
 }
 
@@ -145,10 +149,13 @@ public struct VertexBinding: Sendable, Equatable {
   public var binding: UInt32
   public var stride: UInt32
   public var perInstance: Bool
-  public init(binding: UInt32, stride: UInt32, perInstance: Bool = false) {
+  /// The stride is the root block's (`RootBlock.vertexStridesOffset`), not `stride`: a pipeline that leaves it to commands.
+  public var dynamicStride: Bool
+  public init(binding: UInt32, stride: UInt32, perInstance: Bool = false, dynamicStride: Bool = false) {
     self.binding = binding
     self.stride = stride
     self.perInstance = perInstance
+    self.dynamicStride = dynamicStride
   }
 }
 

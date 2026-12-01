@@ -242,6 +242,31 @@ let coreEntries: [(name: StaticString, function: PFN_vkVoidFunction)] = [
   ("vkCmdSetDepthBiasEnable", unsafe unsafeBitCast(core_vkCmdSetDepthBiasEnable as PFN_vkCmdSetDepthBiasEnable, to: PFN_vkVoidFunction.self)),
   ("vkCmdSetPrimitiveRestartEnable", unsafe unsafeBitCast(core_vkCmdSetPrimitiveRestartEnable as PFN_vkCmdSetPrimitiveRestartEnable, to: PFN_vkVoidFunction.self)),
   ("vkCmdBindVertexBuffers2", unsafe unsafeBitCast(core_vkCmdBindVertexBuffers2 as PFN_vkCmdBindVertexBuffers2, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetCullModeEXT", unsafe unsafeBitCast(core_vkCmdSetCullMode as PFN_vkCmdSetCullModeEXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetFrontFaceEXT", unsafe unsafeBitCast(core_vkCmdSetFrontFace as PFN_vkCmdSetFrontFaceEXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetPrimitiveTopologyEXT", unsafe unsafeBitCast(core_vkCmdSetPrimitiveTopology as PFN_vkCmdSetPrimitiveTopologyEXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetViewportWithCountEXT", unsafe unsafeBitCast(core_vkCmdSetViewportWithCount as PFN_vkCmdSetViewportWithCountEXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetScissorWithCountEXT", unsafe unsafeBitCast(core_vkCmdSetScissorWithCount as PFN_vkCmdSetScissorWithCountEXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetDepthTestEnableEXT", unsafe unsafeBitCast(core_vkCmdSetDepthTestEnable as PFN_vkCmdSetDepthTestEnableEXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetDepthWriteEnableEXT", unsafe unsafeBitCast(core_vkCmdSetDepthWriteEnable as PFN_vkCmdSetDepthWriteEnableEXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetDepthCompareOpEXT", unsafe unsafeBitCast(core_vkCmdSetDepthCompareOp as PFN_vkCmdSetDepthCompareOpEXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetDepthBoundsTestEnableEXT", unsafe unsafeBitCast(core_vkCmdSetDepthBoundsTestEnable as PFN_vkCmdSetDepthBoundsTestEnableEXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetStencilTestEnableEXT", unsafe unsafeBitCast(core_vkCmdSetStencilTestEnable as PFN_vkCmdSetStencilTestEnableEXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetStencilOpEXT", unsafe unsafeBitCast(core_vkCmdSetStencilOp as PFN_vkCmdSetStencilOpEXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetRasterizerDiscardEnableEXT", unsafe unsafeBitCast(core_vkCmdSetRasterizerDiscardEnable as PFN_vkCmdSetRasterizerDiscardEnableEXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetDepthBiasEnableEXT", unsafe unsafeBitCast(core_vkCmdSetDepthBiasEnable as PFN_vkCmdSetDepthBiasEnableEXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetPrimitiveRestartEnableEXT", unsafe unsafeBitCast(core_vkCmdSetPrimitiveRestartEnable as PFN_vkCmdSetPrimitiveRestartEnableEXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdBindVertexBuffers2EXT", unsafe unsafeBitCast(core_vkCmdBindVertexBuffers2 as PFN_vkCmdBindVertexBuffers2EXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetLogicOpEXT", unsafe unsafeBitCast(core_vkCmdSetLogicOpEXT as PFN_vkCmdSetLogicOpEXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetPatchControlPointsEXT", unsafe unsafeBitCast(core_vkCmdSetPatchControlPointsEXT as PFN_vkCmdSetPatchControlPointsEXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetLogicOpEnableEXT", unsafe unsafeBitCast(core_vkCmdSetLogicOpEnableEXT as PFN_vkCmdSetLogicOpEnableEXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetPolygonModeEXT", unsafe unsafeBitCast(core_vkCmdSetPolygonModeEXT as PFN_vkCmdSetPolygonModeEXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetDepthClampEnableEXT", unsafe unsafeBitCast(core_vkCmdSetDepthClampEnableEXT as PFN_vkCmdSetDepthClampEnableEXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetSampleMaskEXT", unsafe unsafeBitCast(core_vkCmdSetSampleMaskEXT as PFN_vkCmdSetSampleMaskEXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetAlphaToCoverageEnableEXT", unsafe unsafeBitCast(core_vkCmdSetAlphaToCoverageEnableEXT as PFN_vkCmdSetAlphaToCoverageEnableEXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetColorBlendEnableEXT", unsafe unsafeBitCast(core_vkCmdSetColorBlendEnableEXT as PFN_vkCmdSetColorBlendEnableEXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetColorBlendEquationEXT", unsafe unsafeBitCast(core_vkCmdSetColorBlendEquationEXT as PFN_vkCmdSetColorBlendEquationEXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetColorWriteMaskEXT", unsafe unsafeBitCast(core_vkCmdSetColorWriteMaskEXT as PFN_vkCmdSetColorWriteMaskEXT, to: PFN_vkVoidFunction.self)),
 ]
 
 /// Whether the C string `name` is `s`.
@@ -299,8 +324,35 @@ func deviceExtension(of name: UnsafePointer<CChar>) -> StaticString? {
   {
     return "VK_EXT_descriptor_buffer"
   }
+  // The extended dynamic state extensions' commands (the ones of Vulkan 1.3 are core: no extension).
+  for e in extendedStateOne where unsafe nameIs(name, e) { return "VK_EXT_extended_dynamic_state" }
+  for e in extendedStateTwo where unsafe nameIs(name, e) { return "VK_EXT_extended_dynamic_state2" }
+  for e in extendedStateThree where unsafe nameIs(name, e) { return "VK_EXT_extended_dynamic_state3" }
   return nil
 }
+
+private let extendedStateOne: [StaticString] = [
+  "vkCmdSetCullModeEXT",
+  "vkCmdSetFrontFaceEXT",
+  "vkCmdSetPrimitiveTopologyEXT",
+  "vkCmdSetViewportWithCountEXT",
+  "vkCmdSetScissorWithCountEXT",
+  "vkCmdSetDepthTestEnableEXT",
+  "vkCmdSetDepthWriteEnableEXT",
+  "vkCmdSetDepthCompareOpEXT",
+  "vkCmdSetDepthBoundsTestEnableEXT",
+  "vkCmdSetStencilTestEnableEXT",
+  "vkCmdSetStencilOpEXT",
+  "vkCmdBindVertexBuffers2EXT",
+]
+private let extendedStateTwo: [StaticString] = [
+  "vkCmdSetRasterizerDiscardEnableEXT", "vkCmdSetDepthBiasEnableEXT", "vkCmdSetPrimitiveRestartEnableEXT", "vkCmdSetLogicOpEXT",
+  "vkCmdSetPatchControlPointsEXT",
+]
+private let extendedStateThree: [StaticString] = [
+  "vkCmdSetLogicOpEnableEXT", "vkCmdSetPolygonModeEXT", "vkCmdSetDepthClampEnableEXT", "vkCmdSetSampleMaskEXT",
+  "vkCmdSetAlphaToCoverageEnableEXT", "vkCmdSetColorBlendEnableEXT", "vkCmdSetColorBlendEquationEXT", "vkCmdSetColorWriteMaskEXT",
+]
 
 /// The layer's vkGetInstanceProcAddr, as the loader calls a driver's: standard pointer types only. Every command of any level (the
 /// loader gives an application the ones its handle's level has).

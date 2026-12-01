@@ -589,6 +589,7 @@ croi_user_program(${_loinnir_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/graph
   ${PROJECT_SOURCE_DIR}/graphics/loinnir/tests/native/ElsewhereCases.swift
   ${PROJECT_SOURCE_DIR}/graphics/loinnir/tests/native/PipelineCases.swift
   ${PROJECT_SOURCE_DIR}/graphics/loinnir/tests/native/PipelineCases2.swift
+  ${PROJECT_SOURCE_DIR}/graphics/loinnir/tests/native/ExtendedStateCases.swift
   INCLUDES ${PROJECT_SOURCE_DIR}/graphics/vulkan/c/include ${PROJECT_SOURCE_DIR}/graphics/venus/c/include)
 set(_loinnir_tests ${PROJECT_SOURCE_DIR}/graphics/loinnir/tests/native)
 # bin/virtio-net (D82): the net class over virtio-net, ether(3)'s directory.

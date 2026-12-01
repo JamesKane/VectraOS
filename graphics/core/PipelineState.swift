@@ -203,11 +203,11 @@ public struct BlendConstants: Sendable, Equatable {
   }
 }
 
-/// The state a pass's commands set in place of the pipeline's own (`DeviceFeatures.dynamicState`). The viewport and
-/// scissor are always set by commands.
+/// The state a pass's commands set in place of the pipeline's own (`DeviceFeatures.dynamicState`; the states from `cullMode` on
+/// need `DeviceFeatures.extendedDynamicState` too). The viewport and scissor are always set by commands.
 public struct DynamicStates: Sendable, Equatable {
-  public var rawValue: UInt32
-  public init(rawValue: UInt32 = 0) { self.rawValue = rawValue }
+  public var rawValue: UInt64
+  public init(rawValue: UInt64 = 0) { self.rawValue = rawValue }
   public static let blendConstants = DynamicStates(rawValue: 1)
   public static let stencilReference = DynamicStates(rawValue: 2)
   public static let stencilCompareMask = DynamicStates(rawValue: 4)
@@ -215,10 +215,109 @@ public struct DynamicStates: Sendable, Equatable {
   public static let depthBias = DynamicStates(rawValue: 16)
   public static let depthBounds = DynamicStates(rawValue: 32)
   public static let lineWidth = DynamicStates(rawValue: 64)
+  public static let cullMode = DynamicStates(rawValue: 1 << 7)
+  public static let frontFace = DynamicStates(rawValue: 1 << 8)
+  public static let primitiveTopology = DynamicStates(rawValue: 1 << 9)
+  public static let depthTest = DynamicStates(rawValue: 1 << 10)
+  public static let depthWrite = DynamicStates(rawValue: 1 << 11)
+  public static let depthCompare = DynamicStates(rawValue: 1 << 12)
+  public static let depthBoundsTest = DynamicStates(rawValue: 1 << 13)
+  public static let stencilTest = DynamicStates(rawValue: 1 << 14)
+  public static let stencilOp = DynamicStates(rawValue: 1 << 15)
+  public static let rasterizerDiscard = DynamicStates(rawValue: 1 << 16)
+  public static let depthBiasEnable = DynamicStates(rawValue: 1 << 17)
+  public static let primitiveRestart = DynamicStates(rawValue: 1 << 18)
+  public static let logicOp = DynamicStates(rawValue: 1 << 19)
+  public static let logicOpEnable = DynamicStates(rawValue: 1 << 20)
+  public static let polygonMode = DynamicStates(rawValue: 1 << 21)
+  public static let depthClamp = DynamicStates(rawValue: 1 << 22)
+  public static let sampleMask = DynamicStates(rawValue: 1 << 23)
+  public static let alphaToCoverage = DynamicStates(rawValue: 1 << 24)
+  public static let blendEnable = DynamicStates(rawValue: 1 << 25)
+  public static let blendEquation = DynamicStates(rawValue: 1 << 26)
+  public static let writeMask = DynamicStates(rawValue: 1 << 27)
+  /// Every state past the first seven, which the core has always had.
+  public static let extended = DynamicStates(rawValue: ((1 << 28) - 1) & ~UInt64(127))
 
   public var isEmpty: Bool { rawValue == 0 }
   public func contains(_ other: DynamicStates) -> Bool { rawValue & other.rawValue == other.rawValue }
+  public func intersects(_ other: DynamicStates) -> Bool { rawValue & other.rawValue != 0 }
   public static func | (a: DynamicStates, b: DynamicStates) -> DynamicStates { DynamicStates(rawValue: a.rawValue | b.rawValue) }
+}
+
+/// A blend equation (the factors and operations, not whether it is on or which channels it writes), one for each colour target of
+/// a `setState(.blendEquation)`.
+public struct ColorBlendEquation: Sendable, Equatable {
+  public var srcColor: BlendingFactor
+  public var dstColor: BlendingFactor
+  public var colorOp: BlendOp
+  public var srcAlpha: BlendingFactor
+  public var dstAlpha: BlendingFactor
+  public var alphaOp: BlendOp
+  public init(srcColor: BlendingFactor = .one, dstColor: BlendingFactor = .zero, colorOp: BlendOp = .add,
+              srcAlpha: BlendingFactor = .one, dstAlpha: BlendingFactor = .zero, alphaOp: BlendOp = .add) {
+    self.srcColor = srcColor
+    self.dstColor = dstColor
+    self.colorOp = colorOp
+    self.srcAlpha = srcAlpha
+    self.dstAlpha = dstAlpha
+    self.alphaOp = alphaOp
+  }
+}
+
+/// A state a pass's command sets in place of the pipeline's, for the draws after it (`Command.setState`). The pipeline named it in
+/// its `dynamic` (`DynamicStates`, the bit `state` gives), and the device has `DeviceFeatures.extendedDynamicState`.
+public enum DynamicChange: Sendable, Equatable {
+  case cullMode(CullMode)
+  case frontFace(FrontFace)
+  /// A topology of the pipeline's class (points, lines or triangles), drawn with the pipeline's own shaders.
+  case primitiveTopology(PrimitiveTopology)
+  case depthTest(Bool)
+  case depthWrite(Bool)
+  case depthCompare(CompareOp)
+  case depthBoundsTest(Bool)
+  case stencilTest(Bool)
+  case stencilOp(StencilFaces, fail: StencilOp, pass: StencilOp, depthFail: StencilOp, compare: CompareOp)
+  case rasterizerDiscard(Bool)
+  case depthBiasEnable(Bool)
+  case primitiveRestart(Bool)
+  case logicOp(LogicOp)
+  case logicOpEnable(Bool)
+  case polygonMode(PolygonMode)
+  case depthClamp(Bool)
+  case sampleMask(UInt64)
+  case alphaToCoverage(Bool)
+  /// Colour targets `first` on.
+  case blendEnable(first: UInt32, [Bool])
+  case blendEquation(first: UInt32, [ColorBlendEquation])
+  case writeMask(first: UInt32, [ColorMask])
+
+  /// The `DynamicStates` bit a pipeline must name for this change to be one of its states.
+  public var state: DynamicStates {
+    switch self {
+    case .cullMode: .cullMode
+    case .frontFace: .frontFace
+    case .primitiveTopology: .primitiveTopology
+    case .depthTest: .depthTest
+    case .depthWrite: .depthWrite
+    case .depthCompare: .depthCompare
+    case .depthBoundsTest: .depthBoundsTest
+    case .stencilTest: .stencilTest
+    case .stencilOp: .stencilOp
+    case .rasterizerDiscard: .rasterizerDiscard
+    case .depthBiasEnable: .depthBiasEnable
+    case .primitiveRestart: .primitiveRestart
+    case .logicOp: .logicOp
+    case .logicOpEnable: .logicOpEnable
+    case .polygonMode: .polygonMode
+    case .depthClamp: .depthClamp
+    case .sampleMask: .sampleMask
+    case .alphaToCoverage: .alphaToCoverage
+    case .blendEnable: .blendEnable
+    case .blendEquation: .blendEquation
+    case .writeMask: .writeMask
+    }
+  }
 }
 
 /// The faces a stencil command sets.

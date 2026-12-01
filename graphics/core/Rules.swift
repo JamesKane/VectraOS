@@ -502,6 +502,7 @@ extension GraphicsPipelineDescriptor {
       return .unsupported("blend constants")
     }
     if !dynamic.isEmpty && !f.dynamicState { return .unsupported("dynamic state") }
+    if dynamic.intersects(.extended) && !f.extendedDynamicState { return .unsupported("extended dynamic state") }
     if (topology == .lineStrip || topology == .triangleFan) && !f.extendedTopologies { return .unsupported("line strips and triangle fans") }
     if topology == .patchList && (!f.tessellation || patchControlPoints > limits.maxPatchControlPoints) {
       return .unsupported("patch lists")
@@ -689,9 +690,62 @@ struct ListRules {
         if !features.dynamicState { return .unsupported("dynamic state") }
         if w != 1 && !features.wideLines { return .unsupported("wide lines") }
         if let l = limits, w > l.maxLineWidth { return .unsupported("a line width of \(w)") }
+      case .setState(let change):
+        if pass == nil { return .invalid("a state command outside a pass") }
+        if let e = stateChange(change) { return e }
       }
     }
     if pass != nil { return .invalid("a pass that never ends") }
+    return nil
+  }
+
+  /// A `setState` command: the device must take it, and a value it can't draw with is refused in words.
+  private func stateChange(_ change: DynamicChange) -> GPUError? {
+    if !features.dynamicState || !features.extendedDynamicState { return .unsupported("extended dynamic state") }
+    let f = features
+    switch change {
+    case .cullMode(let m):
+      if m != .none && !f.cullModes { return .unsupported("a cull mode other than none") }
+    case .frontFace, .depthCompare, .logicOp, .sampleMask: break
+    case .primitiveTopology(let t):
+      if (t == .lineStrip || t == .triangleFan) && !f.extendedTopologies { return .unsupported("line strips and triangle fans") }
+      if t == .patchList { return .unsupported("a patch list as a dynamic topology") }
+    case .depthTest(let on), .depthWrite(let on):
+      if on && !f.depth { return .unsupported("depth") }
+    case .depthBoundsTest(let on):
+      if on && !f.depthBounds { return .unsupported("a depth bounds test") }
+    case .stencilTest(let on):
+      if on && !f.stencil { return .unsupported("a stencil test") }
+    case .stencilOp:
+      if !f.stencil { return .unsupported("a stencil test") }
+    case .rasterizerDiscard(let on):
+      if on && !f.rasterizerDiscard { return .unsupported("rasterizer discard") }
+    case .depthBiasEnable(let on):
+      if on && !f.depthBias { return .unsupported("depth bias") }
+    case .primitiveRestart(let on):
+      if on && !f.primitiveRestart { return .unsupported("primitive restart") }
+    case .logicOpEnable(let on):
+      if on && !f.logicOps { return .unsupported("logic operations") }
+    case .polygonMode(let m):
+      if m != .fill && !f.fillModeNonSolid { return .unsupported("a polygon mode other than fill") }
+    case .depthClamp(let on):
+      if on && !f.depthClamp { return .unsupported("depth clamp") }
+    case .alphaToCoverage(let on):
+      if on && !f.alphaToCoverage { return .unsupported("alpha to coverage") }
+    case .blendEnable(let first, let values):
+      if values.isEmpty || Int(first) + values.count > 8 { return .invalid("colour targets past the eighth") }
+      for on in values where on && !f.generalBlend { return .unsupported("a blend other than opaque and source alpha over") }
+    case .blendEquation(let first, let values):
+      if values.isEmpty || Int(first) + values.count > 8 { return .invalid("colour targets past the eighth") }
+      for v in values {
+        if !f.generalBlend { return .unsupported("a blend other than opaque and source alpha over") }
+        let dual = v.srcColor.usesSecondOutput || v.dstColor.usesSecondOutput || v.srcAlpha.usesSecondOutput || v.dstAlpha.usesSecondOutput
+        if dual && !f.dualSourceBlend { return .unsupported("dual-source blending") }
+      }
+    case .writeMask(let first, let values):
+      if values.isEmpty || Int(first) + values.count > 8 { return .invalid("colour targets past the eighth") }
+      for m in values where m != .all && !f.generalBlend { return .unsupported("a colour write mask") }
+    }
     return nil
   }
 
