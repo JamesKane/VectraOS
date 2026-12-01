@@ -148,7 +148,10 @@ V6f, the Orange Pi 6 Plus feature complete, is under way: the focus
 board until every device on it is driven, the GPU, the video codec and
 the NPU included (the owner, 2026-11-20; the roadmap's V6f). Its
 drivers are written from chinese-wall's functional specs
-(`../chinese-wall/specs`), never from the source those were read from.
+(`../chinese-wall/specs`) and permissive sources (Mesa's MIT files,
+FreeBSD, AbyssBSD, public documents), each file's licence checked; never
+from GPL source (Linux, and any GPL or LGPL file), which only the wall
+reads (the owner, 2026-12-01; `../chinese-wall/README.md`).
 Beside it, V6g (the owner, 2026-11-28): VectraOS installed on the
 board from a USB stick, beside what is on the NVMe, with its own boot
 entry, applications from the desktop on the GPU, and TLS 1.3 brought
