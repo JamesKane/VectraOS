@@ -120,7 +120,12 @@ func core_vkCreateBuffer(_ device: VkDevice?, _ pCreateInfo: UnsafePointer<VkBuf
     do throws(GPUError) {
       buffer.sparse = try d.gpu.makeSparseBuffer(bytes: Int(clamping: buffer.size), flags: sparse)
       buffer.device = d
-    } catch { return vkResult(error) }
+    } catch {
+      // A device without sparse resources refuses it; otherwise vkCreateBuffer has no failure but memory, so a sparse
+      // range the core could not reserve (the board's kernel refused a binding of near 4 GiB) is out of device memory.
+      if case .unsupported = error { return vkResult(error) }
+      return VK_ERROR_OUT_OF_DEVICE_MEMORY
+    }
   }
   unsafe pBuffer.pointee = Handle.make(buffer)
   return VK_SUCCESS

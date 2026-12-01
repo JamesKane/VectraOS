@@ -405,7 +405,6 @@ extension GraphicsPipelineDescriptor {
       return .invalid("blends for \(b.count) of \(colorFormats.count) colour targets")
     }
     if !isPowerOfTwoSamples(multisample.samples) { return .invalid("a pipeline of \(multisample.samples) samples") }
-    if multisample.samples == 1 && multisample.sampleMask & 1 == 0 { return .invalid("a sample mask that keeps no sample") }
     if multisample.minSampleShading < 0 || multisample.minSampleShading > 1 { return .invalid("a sample shading outside 0 to 1") }
     if rasterization.lineWidth <= 0 { return .invalid("a line of no width") }
     if viewportCount == 0 { return .invalid("a pipeline of no viewports") }

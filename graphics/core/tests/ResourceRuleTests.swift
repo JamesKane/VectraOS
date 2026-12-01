@@ -319,7 +319,8 @@ private func desc(_ f: PixelFormat = .rgba8, _ w: Int32 = 16, _ h: Int32 = 16, d
     #expect(invalid(pipeline(depth: .rgba8)))
     #expect(invalid(pipeline([.rgba8, .rgba8], blends: [.opaque, .opaque, .opaque])))
     #expect(invalid(pipeline(multisample: MultisampleState(samples: 5))))
-    #expect(invalid(pipeline(multisample: MultisampleState(sampleMask: 0))))
+    // A sample mask of no sample is a pipeline that draws nothing, as Vulkan allows.
+    #expect(!invalid(pipeline(multisample: MultisampleState(sampleMask: 0))))
     #expect(invalid(pipeline(multisample: MultisampleState(sampleShading: true, minSampleShading: 2))))
     #expect(invalid(pipeline(raster: RasterizationState(lineWidth: 0))))
     #expect(invalid(pipeline(depth: .depth32f, depthStencil: DepthStencilState(depthBoundsTest: true, minDepthBounds: 0.8, maxDepthBounds: 0.2))))
