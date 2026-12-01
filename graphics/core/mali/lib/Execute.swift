@@ -996,8 +996,16 @@ extension MaliDevice {
   /// nearest sampler (entry 0) and the target as a texture (entry 1), whose plane descriptor follows at 64 bytes.
   func preload(of target: ImageRecord, view: ImageView, layers: Int, held: inout [Region]) throws(GPUError) -> FramePreload {
     // A multisampled target is loaded a sample at a time (08 section 8.10.4: the sample index, per-sample shading).
-    let shader = try frameShader(target.descriptor.samples > 1 ? MaliShaders.preloadMSFrag : MaliShaders.preloadFrag,
-                                 key: target.descriptor.samples > 1 ? 1 : 0)
+    // An integer target is read as an integer texture and written as an integer (the raw tile holds it as it is); it is not multisampled.
+    let integer = target.descriptor.format.integerColour
+    if integer != nil && target.descriptor.samples > 1 { throw .unsupported("loading a multisampled integer attachment") }
+    let shader: FragmentShader
+    if let f = integer {
+      shader = try frameShader(f.isSigned ? MaliShaders.preloadSintFrag : MaliShaders.preloadUintFrag, key: f.isSigned ? 11 : 10)
+    } else {
+      shader = try frameShader(target.descriptor.samples > 1 ? MaliShaders.preloadMSFrag : MaliShaders.preloadFrag,
+                               key: target.descriptor.samples > 1 ? 1 : 0)
+    }
     guard let texel = target.descriptor.format.texelFormat else { throw .unsupported("loading an image of \(target.descriptor.format)") }
     let region = try frameHeap(target.layout, plane: 0, view: view, layers: layers, held: &held)
     _ = texel
@@ -1006,7 +1014,7 @@ extension MaliDevice {
       images: [
         BindingHandle(set: 0, binding: 0, handle: DescriptorHeap.handle(index: 1)),
         BindingHandle(set: 0, binding: 1, handle: DescriptorHeap.handle(index: 0)),
-      ], dummySampler: DescriptorHeap.handle(index: 0), isSRGB: target.descriptor.format == .bgra8srgb)
+      ], dummySampler: DescriptorHeap.handle(index: 0), isSRGB: target.descriptor.format == .bgra8srgb, integer: integer)
   }
 
   /// A frame shader's heap, for this pass: the nearest sampler (entry 0) and, as a 2D array texture (entry 1), the `layers` layers

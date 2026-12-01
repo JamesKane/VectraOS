@@ -16,6 +16,19 @@ import GPUCore
 #endif
 
 extension MaliDevice {
+  /// The fragment shaders of the clears of integer colour attachments (one for each location), compiled at first use.
+  func integerClearFragments() throws(GPUError) -> [FragmentShader] {
+    if let s = clearIntegerPrograms { return s }
+    var out: [FragmentShader] = []
+    for code in [MaliShaders.clearInt0Frag, MaliShaders.clearInt1Frag, MaliShaders.clearInt2Frag, MaliShaders.clearInt3Frag,
+                 MaliShaders.clearInt4Frag, MaliShaders.clearInt5Frag, MaliShaders.clearInt6Frag, MaliShaders.clearInt7Frag] {
+      guard let f = try compile(code).fragment else { throw .invalid("a clear module has no fragment shader") }
+      out.append(f)
+    }
+    clearIntegerPrograms = out
+    return out
+  }
+
   /// The clear's vertex shaders (one layer, and an instance a layer) and the fragment shader of each colour location, compiled at
   /// first use.
   func clearShaders() throws(GPUError) -> (vertex: VertexShader, layered: VertexShader, fragments: [FragmentShader]) {
@@ -53,19 +66,21 @@ extension MaliDevice {
     }
     let width = Int(v.width), height = Int(v.height)
     let count = planTargets.count
-    func off(_ target: Int) -> BlendDescriptor {
-      BlendDescriptor.planned(BlendState(enabled: false, writeMask: 0), renderTarget: target,
-                              isSRGB: planTargets[target].descriptor.format == .bgra8srgb).descriptor
+    func blend(_ target: Int, mask: UInt32) -> BlendDescriptor {
+      let state = BlendState(enabled: false, writeMask: mask)
+      if let f = planTargets[target].descriptor.format.integerColour {
+        return BlendDescriptor.integerTarget(state, renderTarget: target, format: f)
+      }
+      return BlendDescriptor.planned(state, renderTarget: target, isSRGB: planTargets[target].descriptor.format == .bgra8srgb).descriptor
     }
-    func opaque(_ target: Int) -> BlendDescriptor {
-      BlendDescriptor.planned(BlendState(enabled: false, writeMask: 0xF), renderTarget: target,
-                              isSRGB: planTargets[target].descriptor.format == .bgra8srgb).descriptor
-    }
+    func off(_ target: Int) -> BlendDescriptor { blend(target, mask: 0) }
+    func opaque(_ target: Int) -> BlendDescriptor { blend(target, mask: 0xF) }
     for rect in rects {
       let scissor = PipelineMapping.scissorBox(x: Int(rect.x), y: Int(rect.y), width: Int(rect.width), height: Int(rect.height),
                                                targetWidth: width, targetHeight: height)
       for a in attachments {
         var colour: [Float] = [0, 0, 0, 0]
+        var integerWords: [UInt32]? = nil
         var depth: Float = 0
         var location = 0
         var state = DrawPipelineState()
@@ -75,10 +90,18 @@ extension MaliDevice {
         switch a {
         case .color(let index, let c):
           guard index >= 0 && index < count else { throw .invalid("a clear of a colour attachment the pass doesn't have") }
-          guard case .float(let red, let green, let blue, let alpha) = c else {
-            throw .unsupported("an integer clear colour: the pass's formats are normalized")
+          let integerTarget = planTargets[index].descriptor.format.integerColour != nil
+          switch c {
+          case .float(let red, let green, let blue, let alpha):
+            guard !integerTarget else { throw .invalid("a float clear of an integer colour attachment") }
+            colour = [red, green, blue, alpha]
+          case .uint(let red, let green, let blue, let alpha):
+            guard integerTarget else { throw .invalid("an integer clear of a colour attachment that isn't an integer format") }
+            integerWords = [red, green, blue, alpha]
+          case .sint(let red, let green, let blue, let alpha):
+            guard integerTarget else { throw .invalid("an integer clear of a colour attachment that isn't an integer format") }
+            integerWords = [UInt32(bitPattern: red), UInt32(bitPattern: green), UInt32(bitPattern: blue), UInt32(bitPattern: alpha)]
           }
-          colour = [red, green, blue, alpha]
           location = index
           writesColour = true
         case .depthStencil(let aspects, let d, let s):
@@ -104,8 +127,11 @@ extension MaliDevice {
           state.depthStencil = ds
         }
         // In a pass of layers, an instance for each layer cleared, which the vertex shader sends to its layer.
-        let push = [colour[0].bitPattern, colour[1].bitPattern, colour[2].bitPattern, colour[3].bitPattern, depth.bitPattern, rect.baseLayer]
-        var draw = PassDraw(vertexShader: multiview ?? (layers > 1 ? shaders.layered : shaders.vertex), fragmentShader: shaders.fragments[location],
+        let words = integerWords ?? [colour[0].bitPattern, colour[1].bitPattern, colour[2].bitPattern, colour[3].bitPattern]
+        let push = [words[0], words[1], words[2], words[3], depth.bitPattern, rect.baseLayer]
+        var fragment = shaders.fragments[location]
+        if integerWords != nil { fragment = try integerClearFragments()[location] }
+        var draw = PassDraw(vertexShader: multiview ?? (layers > 1 ? shaders.layered : shaders.vertex), fragmentShader: fragment,
                             vertexCount: 6, instanceCount: layers > 1 ? Int(rect.layerCount) : 1, push: push,
                             blend: writesColour && location == 0 ? opaque(0) : off(0))
         var extra: [BlendDescriptor] = []

@@ -46,6 +46,7 @@ func vulkanName(_ f: PixelFormat) -> String {
   case .rgba32uint: return "VK_FORMAT_R32G32B32A32_UINT"
   case .rgba32sint: return "VK_FORMAT_R32G32B32A32_SINT"
   case .rgb10a2unorm: return "VK_FORMAT_A2B10G10R10_UNORM_PACK32"
+  case .rgb10a2uint: return "VK_FORMAT_A2B10G10R10_UINT_PACK32"
   case .rg11b10float: return "VK_FORMAT_B10G11R11_UFLOAT_PACK32"
   case .rgb9e5: return "VK_FORMAT_E5B9G9R9_UFLOAT_PACK32"
   case .depth16: return "VK_FORMAT_D16_UNORM"
