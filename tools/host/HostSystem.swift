@@ -143,6 +143,9 @@ public func withStack<T>(_ bytes: Int, _ body: @escaping () -> T) -> T {
 public func shellOutput(_ command: String) -> String {
   var fds: [Int32] = [0, 0]
   guard pipe(&fds) == 0 else { return "" }
+  // Close-on-exec, so that another thread's child doesn't inherit these (the
+  // read would then not end while that child lives); dup2 clears it on fd 1.
+  for fd in fds { _ = fcntl(fd, F_SETFD, FD_CLOEXEC) }
   var actions = spawnFileActions()
   posix_spawn_file_actions_init(&actions)
   defer { posix_spawn_file_actions_destroy(&actions) }
