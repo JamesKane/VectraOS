@@ -603,9 +603,17 @@ extension MaliDevice {
       imageExtent: Extent3D(width: UInt32(d.width), height: UInt32(d.height), depth: UInt32(d.dimension == .d3 ? d.depth : 1)))
   }
 
+  /// DIAGNOSTIC (to remove): remember the last index region; dumpDiag prints it when a fault ends the group.
+  func scanForJunk(_ r: Region, tag: String, offset: Int, size: Int) {
+    diagRegion = r
+    diagSize = min(size, r.size)
+  }
+
+
   /// The index data of a draw: from `offset` in `memory` to its end.
   func indexSource(_ memory: GPUMemory, _ offset: Int, _ type: IndexType) throws(GPUError) -> IndexSource {
     guard let m = memories[memory.handle] else { throw .invalid("memory that isn't this device's") }
+    scanForJunk(m, tag: "index", offset: offset, size: memory.size)
     return IndexSource(address: m.address + UInt64(offset), bytes: UInt32(truncatingIfNeeded: memory.size - offset),
                        size: type == .uint16 ? .u16 : .u32)
   }
@@ -1089,6 +1097,10 @@ extension MaliDevice {
     // uses them (the kernel's heap is a group's too), so a later pass never names memory an earlier one let go.
     let tiler = try tilerMemory()
     let chunkBytes = Self.tilerChunkBytes
+    diagPass += 1
+    var diagLine = "mali-diag: pass \(diagPass) \(width)x\(height) draws"
+    for d in pass.draws { diagLine += " \(d.vertexCount)x\(d.instanceCount)\(d.indices != nil ? "i" : "")" }
+    print(diagLine)
     var request = DrawPassRequest(
       width: width, height: height, format: target.descriptor.format.colourFormat, colourAddress: main.address,
       clear: pass.clear, draws: pass.draws, heapContext: tiler.context, heapChunk: tiler.chunk,
@@ -1098,6 +1110,7 @@ extension MaliDevice {
     request.colourSurfaceStride = main.surfaceStride
     request.colourLayerStride = main.layerStride
     request.layers = pass.layers
+    request.heapDescriptor = heapDescriptorRegion?.address ?? 0
     request.viewMask = pass.viewMask
     request.finishLastContextOnly = probeFinishLastContextOnly
     if probePassStamps { request.stamps = try chainSync().address + UInt64(Self.stampsOffset) }

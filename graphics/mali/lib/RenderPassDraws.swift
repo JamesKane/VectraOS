@@ -275,6 +275,8 @@ public struct DrawPassRequest: Sendable {
   public var heapChunk: UInt64
   public var heapChunkBytes: UInt64
   public var geometryBuffer: UInt64
+  /// The address of the group's one heap descriptor (07 section 7.4), written once and then the hardware's; zero: one in the pass's block, written afresh.
+  public var heapDescriptor: UInt64 = 0
   public var tileBuffer: TileBuffer
   public var layout: RenderQueueLayout
   public var initialiseQueues: Bool
@@ -474,7 +476,8 @@ extension RenderPass {
     }
     let contexts = r.viewMask != 0 ? 1 : (r.layers + 7) / 8
     let tilerAt = place(TilerContext.size * contexts, TilerContext.alignment)
-    let heapAt = place(TilerHeapDescriptor.size, TilerHeapDescriptor.alignment)
+    let sharedHeapDescriptor = r.heapDescriptor != 0
+    let heapAt = sharedHeapDescriptor ? 0 : place(TilerHeapDescriptor.size, TilerHeapDescriptor.alignment)
     let zsExtension = r.zs != nil || r.crc != nil
     let groupSize = alignUp(groupBytes + (zsExtension ? ZSTarget.size : 0) + 64 * (descriptorCount - 1), 64)
     let fbdAt = place(groupSize * layerList.count, 64)
@@ -595,7 +598,7 @@ extension RenderPass {
 
     let tiler = TilerContext(
       hierarchyMask: mask, samplePattern: pattern, firstProvokingVertex: true,
-      effectiveTileLog2: plan.tileLog2, width: r.width, height: r.height, heap: va(heapAt),
+      effectiveTileLog2: plan.tileLog2, width: r.width, height: r.height, heap: sharedHeapDescriptor ? r.heapDescriptor : va(heapAt),
       geometryBuffer: r.geometryBuffer)
     let heap = TilerHeapDescriptor(chunkBytes: r.heapChunkBytes, firstChunk: r.heapChunk)
     let layout = LinearLayout(width: r.width, height: r.height, bytesPerPixel: ColourFormat.bytesPerPixel)
@@ -1082,7 +1085,7 @@ extension RenderPass {
         t.layerOffset = -8 * k
         m.store(words: try t.words(), at: tilerAt + k * TilerContext.size)
       }
-      m.store(words: try heap.words(), at: heapAt)
+      if !sharedHeapDescriptor { m.store(words: try heap.words(), at: heapAt) }
       for (gi, l) in layerList.enumerated() {
       let g = gi * groupSize
       var layerFramebuffer = framebuffer
@@ -1224,7 +1227,7 @@ extension RenderPass {
     let last = states[states.count - 1]
     let image = RenderPassImage(
       memory: m, base: base, streams: streams, plan: plan, hierarchyMask: mask, tilerContext: va(tilerAt),
-      heapDescriptor: va(heapAt), framebuffer: va(fbdAt), renderTarget: va(rtAt),
+      heapDescriptor: sharedHeapDescriptor ? r.heapDescriptor : va(heapAt), framebuffer: va(fbdAt), renderTarget: va(rtAt),
       sampleTable: r.sampleTable ?? va(samplesAt), blend: va(blendAt[0]), depthStencil: va(zsdAt), vertexTable: 0,
       vertexShader: va(shaders[vslot[vslot.count - 1]].at), fragmentShader: va(shaders[fslot[fslot.count - 1]].at),
       vertexSPD: last.vertexSPD, fragmentSPD: last.fragmentSPD, localStorage: va(tsdAt), syncObject: syncVA, draw: last,

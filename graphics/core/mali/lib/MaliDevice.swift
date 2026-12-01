@@ -312,6 +312,11 @@ public final class MaliDevice: GPUDevice, GPUQueue {
   var planSize = (width: 0, height: 0)
   /// The tiler's memory, made with the first pass and kept: the heap context (zero, 4 KiB), the first chunk and the
   /// geometry buffer (the context and chunk are the firmware's to keep between passes).
+  var diagRegion: Region?
+  var diagSize = 0
+  var diagPass = 0
+  /// The group's one tiler heap descriptor (07 section 7.4): written once, then the hardware's.
+  var heapDescriptorRegion: Region?
   var tilerHeap: (context: Region?, chunk: Region?, geometry: Region)?
   /// The driver's growing tiler heap (Transport.createTilerHeap), where it has one: then the heap context and chunk are its own and
   /// `tilerHeap` holds the geometry buffer alone.
@@ -587,7 +592,7 @@ public final class MaliDevice: GPUDevice, GPUQueue {
   deinit {
     try? wait(rule.lastSignalled)
     if let g = renderGroup { transport.destroyGroup(g) }
-    if let t = tilerHeap { release([t.context, t.chunk, t.geometry].compactMap { $0 }) }
+    if let t = tilerHeap { release([t.context, t.chunk, t.geometry, heapDescriptorRegion].compactMap { $0 }) }
     if let h = driverHeap { transport.destroyTilerHeap(h.handle) }
     release(arena.chunks.map { $0.region })
     if let c = chainRegion { release([c]) }
@@ -691,6 +696,7 @@ public final class MaliDevice: GPUDevice, GPUQueue {
                                          targetInFlight: Self.tilerTargetInFlight) {
       driverHeap = h
       tilerHeap = (nil, nil, geometry)
+      try makeHeapDescriptor(chunk: h.chunk)
       return (h.context, h.chunk, geometry.address)
     }
     let context = try makeRegion(4096, gpuCacheable: false)
@@ -703,7 +709,18 @@ public final class MaliDevice: GPUDevice, GPUQueue {
       i += 8
     }
     tilerHeap = (context, chunk, geometry)
+    try makeHeapDescriptor(chunk: chunk.address)
     return (context.address, chunk.address, geometry.address)
+  }
+
+  /// The heap descriptor, written once for every pass (valhall 07 section 7.4: the hardware keeps its bottom and top after, so a
+  /// pass that wrote them afresh would take the allocation pointer back over memory an earlier pass still uses).
+  func makeHeapDescriptor(chunk: UInt64) throws(GPUError) {
+    let region = try makeRegion(4096, gpuCacheable: false)
+    do { store(try TilerHeapDescriptor(chunkBytes: Self.tilerChunkBytes, firstChunk: chunk).words(), in: region, at: 0) } catch {
+      throw .invalid("the tiler heap's descriptor")
+    }
+    heapDescriptorRegion = region
   }
 
   func release(_ regions: [Region]) {
@@ -1013,7 +1030,7 @@ public final class MaliDevice: GPUDevice, GPUQueue {
     }
     guard transport.wait(sync: timeline, value: value, timeoutNanoseconds: 60_000_000_000) else {
       if let g = renderGroup, transport.groupState(g) != 0 {
-        dropGroup(g)
+        print("mali-diag: group faulted after pass \(diagPass)"); dropGroup(g)
         throw .lost
       }
       throw .failed("a wait of the timeline for \(value)", code: 0)
@@ -1023,7 +1040,7 @@ public final class MaliDevice: GPUDevice, GPUQueue {
     if value >= rule.lastSignalled, let c = chainRegion, chainWord(c) < chainValue, let g = renderGroup {
       let state = transport.groupState(g)
       if state != 0 {
-        dropGroup(g)
+        print("mali-diag: group faulted after pass \(diagPass)"); dropGroup(g)
         throw faulted(state)
       }
     }
