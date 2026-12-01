@@ -541,6 +541,27 @@ func core_vkCreateDevice(_ physicalDevice: VkPhysicalDevice?, _ pCreateInfo: Uns
     unsafe next = unsafe chainNext(q)
   }
   let device = DeviceObject(gpu: phys.gpu)
+  // Whether the device is asked for robust buffer access, by VkDeviceCreateInfo's features or a features2 in its chain.
+  if let enabled = unsafe info.pointee.pEnabledFeatures, unsafe enabled.pointee.robustBufferAccess != 0 { device.robustBufferAccess = true }
+  var chain = unsafe UnsafeMutableRawPointer(mutating: info.pointee.pNext)
+  while let q = unsafe chain {
+    if unsafe chainType(q) == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
+      unsafe q.assumingMemoryBound(to: VkPhysicalDeviceFeatures2.self).pointee.features.robustBufferAccess != 0
+    {
+      device.robustBufferAccess = true
+    }
+    if unsafe chainType(q) == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
+      unsafe q.assumingMemoryBound(to: VkPhysicalDeviceVulkan13Features.self).pointee.robustImageAccess != 0
+    {
+      device.robustImageAccess = true
+    }
+    if unsafe chainType(q) == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_ROBUSTNESS_FEATURES,
+      unsafe q.assumingMemoryBound(to: VkPhysicalDeviceImageRobustnessFeatures.self).pointee.robustImageAccess != 0
+    {
+      device.robustImageAccess = true
+    }
+    unsafe chain = unsafe chainNext(q)
+  }
   for i in 0..<Int(unsafe info.pointee.enabledExtensionCount) {
     if let name = unsafe info.pointee.ppEnabledExtensionNames[i] { device.enabledExtensions.append(unsafe String(cString: name)) }
   }
@@ -568,6 +589,7 @@ func featuresWithin<T>(_ asked: T, _ have: T) -> Bool {
 func core_vkDestroyDevice(_ device: VkDevice?, _ pAllocator: UnsafePointer<VkAllocationCallbacks>?) {
   guard let d = unsafe Handle.get(device, DeviceObject.self) else { return }
   _ = d.waitIdle()
+  d.releaseScratch()
   unsafe Handle.destroy(d.queueHandle)
   unsafe d.queueHandle = nil
   unsafe Handle.destroy(device)

@@ -1,0 +1,13 @@
+#version 450
+// vulkan-test's robust buffer access check: a read, a write and an atomic at indices the program doesn't check, read from a buffer
+// (the descriptor's range of the data buffer is four words, the buffer holds more).
+layout(local_size_x = 1) in;
+layout(set = 0, binding = 0) buffer Data { uint v[]; } data;
+layout(set = 0, binding = 1) readonly buffer Index { uint i; uint j; } idx;
+layout(set = 0, binding = 2) buffer Out { uint r[2]; } outb;
+
+void main() {
+  outb.r[0] = data.v[idx.i];
+  data.v[idx.j] = 7u;
+  outb.r[1] = atomicAdd(data.v[idx.j], 1u);
+}

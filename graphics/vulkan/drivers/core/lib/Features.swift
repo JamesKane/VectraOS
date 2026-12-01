@@ -12,6 +12,8 @@ func fillFeatures(_ f: inout VkPhysicalDeviceFeatures, _ gpu: any GPUDevice) {
   let d = gpu.limits.features
   f = VkPhysicalDeviceFeatures()
   func b(_ v: Bool) -> VkBool32 { v ? 1 : 0 }
+  // Every buffer access the layer lowers is bounded when the device asks for it (Robust.swift of the lowering).
+  f.robustBufferAccess = 1
   f.fullDrawIndexUint32 = b(d.indexedDraw)
   f.imageCubeArray = b(d.cubeImages && d.arrayImages)
   f.independentBlend = b(d.independentBlend)

@@ -140,6 +140,14 @@ extension Rewriter {
         address = emit(SPV.opIAdd, ulongType(), [address, scaled], pre: true)
       }
       address = offset(address, by: UInt64(a.offset), pre: true)
+      if layout.robustBuffers {
+        // The attribute's bytes must lie in the vertex buffer's: the fetch's end, from the buffer's address, is at most
+        // its range. Otherwise the fetch reads the scratch memory's zeros.
+        let start = emit(SPV.opISub, ulongType(), [address, vertexBufferAddress(Int(b.binding))], pre: true)
+        let end = offset(start, by: UInt64(a.format.bytes), pre: true)
+        let inside = emit(SPV.opULessThanEqual, boolType(), [end, vertexBufferRange(Int(b.binding))], pre: true)
+        address = emit(SPV.opSelect, ulongType(), [inside, address, scratchAddress()], pre: true)
+      }
 
       // Its words.
       let (kind, available, unorm) = numeric(a.format)

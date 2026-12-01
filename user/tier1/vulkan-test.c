@@ -54,7 +54,7 @@ extern PFN_vkVoidFunction vkGetInstanceProcAddr(VkInstance instance, const char 
   X(vkCmdPipelineBarrier) X(vkCmdBeginRenderPass) X(vkCmdEndRenderPass) X(vkCmdBindVertexBuffers) X(vkCmdDraw)         \
   X(vkCmdCopyImageToBuffer) X(vkQueueSubmit) X(vkCreateFence) X(vkDestroyFence) X(vkWaitForFences)                     \
   X(vkDeviceWaitIdle) X(vkCreateSampler) X(vkDestroySampler) X(vkCreateBufferView) X(vkDestroyBufferView)               \
-  X(vkCmdCopyBufferToImage) X(vkCmdNextSubpass) X(vkGetPhysicalDeviceImageFormatProperties)
+  X(vkCmdCopyBufferToImage) X(vkCmdNextSubpass) X(vkGetPhysicalDeviceImageFormatProperties) X(vkGetPhysicalDeviceFeatures2)
 
 static struct {
 #define X(name) PFN_##name name;
@@ -98,6 +98,7 @@ static VkQueue queue;
 static uint32_t family;
 static VkPhysicalDeviceMemoryProperties memory;
 static VkCommandPool pool;
+static VkBool32 robust_buffers, robust_images;
 
 static int memory_type(uint32_t allowed, VkMemoryPropertyFlags want) {
   for (uint32_t i = 0; i < memory.memoryTypeCount; i++) {
@@ -1135,6 +1136,60 @@ done:
   if (ok) printf("vulkan-test: ok: vulkan texel buffers\n");
 }
 
+/// robustBufferAccess: a storage buffer bound with a range of four words in a buffer of sixteen, which the program reads, writes and
+/// adds to at indices it never checks. Inside the range it is what the program says; past it a read is zero, and no write or
+/// atomic changes a word of the buffer (those past the range, and those of the range).
+static void robust_test(void) {
+  Buffer data = {0}, index = {0}, out = {0};
+  Compute c = {0};
+  int ok = 0;
+  enum { words = 16, range_words = 4 };
+  if (!make_buffer(&data, words * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)) goto done;
+  if (!make_buffer(&index, 8, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)) goto done;
+  if (!make_buffer(&out, 8, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)) goto done;
+  VkDescriptorType types[3] = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                               VK_DESCRIPTOR_TYPE_STORAGE_BUFFER};
+  if (!make_compute(&c, robust_comp, sizeof robust_comp, types, 3)) goto done;
+  VkDescriptorBufferInfo infos[3] = {{data.buffer, 0, range_words * 4}, {index.buffer, 0, VK_WHOLE_SIZE}, {out.buffer, 0, VK_WHOLE_SIZE}};
+  for (uint32_t b = 0; b < 3; b++) write_descriptor(c.set, b, types[b], NULL, &infos[b], NULL);
+  uint32_t *d = data.mapped, *ix = index.mapped, *o = out.mapped;
+  // The index pairs: inside the range, the last word of it, the first past it, one far past the buffer.
+  static const uint32_t pairs[4][2] = {{1, 2}, {3, 3}, {4, 5}, {0x40000000u, 0x7ffffff0u}};
+  int wrong = 0;
+  for (int t = 0; t < 4; t++) {
+    for (uint32_t k = 0; k < words; k++) d[k] = k < range_words ? 10 + k : 0xdeadbe00u + k;
+    ix[0] = pairs[t][0];
+    ix[1] = pairs[t][1];
+    o[0] = o[1] = 0xffffffffu;
+    VkCommandBuffer cmd = begin_commands();
+    if (!cmd || !run_compute(&c, 1, cmd, "robust buffer access")) goto done;
+    int inside_read = pairs[t][0] < range_words, inside_write = pairs[t][1] < range_words;
+    // What the buffer holds after: the program's seven and the atomic's one at the written index, if inside; nothing else moves.
+    int bad = 0;
+    for (uint32_t k = 0; k < words; k++) {
+      uint32_t want = k < range_words ? 10 + k : 0xdeadbe00u + k;
+      if (inside_write && k == pairs[t][1]) want = 8;
+      if (d[k] != want) bad++;
+    }
+    // The read comes first in the program: what the word held before its write.
+    int read_ok = o[0] == (inside_read ? 10 + pairs[t][0] : 0);
+    if (inside_write && o[1] != 7) read_ok = 0;
+    if (!read_ok || bad) {
+      printf("vulkan-test: robust: indices (%u, %u): read %08x, atomic %08x, %d words changed that should not\n", pairs[t][0],
+             pairs[t][1], o[0], o[1], bad);
+      wrong++;
+    }
+  }
+  check(wrong == 0, "a buffer access past a descriptor's range reads zero and changes no word of the buffer");
+  ok = wrong == 0;
+done:
+  free_compute(&c);
+  free_buffer(&data);
+  free_buffer(&index);
+  free_buffer(&out);
+  if (ok) printf("vulkan-test: ok: vulkan robust buffer access\n");
+}
+
 /// Two subpasses: the first draws the triangle into A (cleared blue); the second draws one triangle over the whole of B,
 /// whose shader reads A at the same pixel as an input attachment and writes it with red and blue exchanged. Every pixel of B is
 /// A's, exchanged, and A has both the clear and the triangle in it, so the exchange shows.
@@ -1366,7 +1421,18 @@ int main(void) {
   float priority = 1.0f;
   VkDeviceQueueCreateInfo queue_info = {.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = family,
                                         .queueCount = 1, .pQueuePriorities = &priority};
-  VkDeviceCreateInfo device_info = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .queueCreateInfoCount = 1,
+  // The device is made with the robust accesses the layer has: every shader below runs bounded, and robust_test sees it.
+  VkPhysicalDeviceVulkan13Features have13 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+  VkPhysicalDeviceFeatures2 have = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &have13};
+  vk.vkGetPhysicalDeviceFeatures2(physical, &have);
+  robust_buffers = have.features.robustBufferAccess;
+  robust_images = have13.robustImageAccess;
+  check(robust_buffers && robust_images, "the device has robustBufferAccess and robustImageAccess");
+  VkPhysicalDeviceVulkan13Features want13 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
+                                             .robustImageAccess = robust_images};
+  VkPhysicalDeviceFeatures2 want = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &want13,
+                                    .features = {.robustBufferAccess = robust_buffers}};
+  VkDeviceCreateInfo device_info = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = &want, .queueCreateInfoCount = 1,
                                     .pQueueCreateInfos = &queue_info};
   if (!succeeded(vk.vkCreateDevice(physical, &device_info, NULL, &device), "vkCreateDevice")) return 1;
   vk.vkGetDeviceQueue(device, family, 0, &queue);
@@ -1380,6 +1446,7 @@ int main(void) {
   lookup1d_test();
   swizzle_test();
   texel_buffer_test();
+  robust_test();
   input_attachment_test();
 
   vk.vkDeviceWaitIdle(device);

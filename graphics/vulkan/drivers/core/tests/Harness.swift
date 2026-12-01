@@ -455,7 +455,7 @@ final class VK {
   var queue: VkQueue?
   var messages: [String] = []
 
-  init(gpu: FakeGPU = FakeGPU()) {
+  init(gpu: FakeGPU = FakeGPU(), robustBufferAccess: Bool = false) {
     self.gpu = gpu
     CoreDriver.device = { gpu }
     CoreDriver.lowering = { (words, stage, entry, layout, spec) throws(LoweringError) in
@@ -482,7 +482,12 @@ final class VK {
       d.queueCreateInfoCount = 1
       withUnsafePointer(to: &q) { qp in
         d.pQueueCreateInfos = qp
-        r = fn("vkCreateDevice", PFN_vkCreateDevice.self)(physical, &d, nil, &device)
+        var enabled = VkPhysicalDeviceFeatures()
+        enabled.robustBufferAccess = robustBufferAccess ? 1 : 0
+        withUnsafePointer(to: &enabled) { ep in
+          d.pEnabledFeatures = ep
+          r = fn("vkCreateDevice", PFN_vkCreateDevice.self)(physical, &d, nil, &device)
+        }
       }
     }
     precondition(r == VK_SUCCESS, "vkCreateDevice \(r)")

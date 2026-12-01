@@ -36,6 +36,7 @@ import VulkanLowering
     #expect(loweredStages[0].stage == .compute)
     #expect(loweredStages[0].entry == "main")
     #expect(loweredStages[0].layout.pushConstantBytes == 8)
+    #expect(!loweredStages[0].layout.robustBuffers)
     #expect(loweredStages[0].layout.sets.count == 1)
     #expect(loweredStages[0].layout.sets[0]?.offsets == [0, 16])
     #expect(vk.gpu.computePipelines.count == 1)
@@ -430,6 +431,40 @@ import VulkanLowering
     #expect(vertexAddress == vk.address(of: vertices) + 8)
     #expect(vertexAddress == vk.gpu.allocations.first { $0.size == 4096 }!.address + 136)
     _ = memory
+  }
+
+  @Test func aDeviceMadeWithRobustBufferAccessBoundsWhatItLowersAndGivesRootsTheirScratch() throws {
+    let vk = VK(robustBufferAccess: true)
+    let pass = renderPass(vk)
+    let colorUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT.rawValue | VK_IMAGE_USAGE_TRANSFER_SRC_BIT.rawValue
+    let image = vk.image(usage: colorUsage)
+    let fb = framebuffer(vk, pass, vk.view(image), 4)
+    let layout = vk.pipelineLayout([])
+    let (made, pipeline) = graphicsPipeline(vk, layout, pass)
+    #expect(made == VK_SUCCESS)
+    #expect(loweredStages.count == 2 && loweredStages.allSatisfy { $0.layout.robustBuffers })
+
+    let memory = vk.allocate(MemoryTypes.upload, 4096)
+    let vertices = vk.buffer(24, usage: VK_BUFFER_USAGE_VERTEX_BUFFER_BIT.rawValue, in: memory, at: 128)
+    let cb = vk.commandBuffer(vk.commandPool())
+    vk.begin(cb)
+    beginPass(vk, cb, pass, fb, size: 4, clear: [0, 0, 0, 1])
+    vk.fn("vkCmdBindPipeline", PFN_vkCmdBindPipeline.self)(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline)
+    var vb: [VkBuffer?] = [vertices]
+    var offsets: [UInt64] = [8]
+    vk.fn("vkCmdBindVertexBuffers", PFN_vkCmdBindVertexBuffers.self)(cb, 0, 1, &vb, &offsets)
+    vk.fn("vkCmdDraw", PFN_vkCmdDraw.self)(cb, 3, 1, 0, 0)
+    vk.fn("vkCmdEndRenderPass", PFN_vkCmdEndRenderPass.self)(cb)
+    #expect(vk.end(cb) == VK_SUCCESS)
+    #expect(vk.submit([cb], fence: vk.fence()) == VK_SUCCESS)
+    let d = try #require(vk.gpu.submitted[0].list.draws.first)
+    // The buffer's 24 bytes from the 8 the binding starts at: 16 for the shader to read.
+    #expect(vk.gpu.read(d.root + UInt64(RootBlock.vertexBufferRangesOffset), as: UInt64.self) == 16)
+    #expect(vk.gpu.read(d.root + UInt64(RootBlock.vertexBufferRangesOffset + 8), as: UInt64.self) == 0)
+    // The scratch memory: the zeros to read and the sink to write, in one allocation.
+    let scratch = vk.gpu.read(d.root + UInt64(RootBlock.scratchOffset), as: UInt64.self)
+    let memoryOfScratch = try #require(vk.gpu.allocations.first { $0.address == scratch })
+    #expect(memoryOfScratch.size == 2 * RootBlock.scratchBytes)
   }
 
   @Test func staticStateAndDynamicRendering() throws {

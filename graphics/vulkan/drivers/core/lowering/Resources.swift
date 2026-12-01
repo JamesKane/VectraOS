@@ -304,9 +304,14 @@ extension Rewriter {
       address = addDynamicOffset(v, .constant(0), to: address, pre: true)
       pointer = emit(SPV.opConvertUToPtr, v.type, [address], pre: true)
       fnDescriptors.append((pointer: pointer, descriptor: desc))
+      if layout.robustBuffers {
+        let range = loadDouble(at: offset(desc, by: 8, pre: true), pre: true)
+        setBuf(pointer, BufInfo(base: address, range: range, pointerType: v.type))
+      }
     case .pushConstant:
       let at = offset(rootAddress(), by: UInt64(RootBlock.pushConstantsOffset), pre: true)
       pointer = emit(SPV.opConvertUToPtr, v.type, [at], pre: true)
+      if layout.robustBuffers { setBuf(pointer, BufInfo(safe: true)) }
     default: throw .unsupported("a variable of this kind named where a pointer goes")
     }
     fnPointers.append((variable: vi, pointer: pointer))
@@ -333,6 +338,8 @@ extension Rewriter {
       fnVertexIndex = 0
       fnInstanceIndex = 0
       fnFragCoord = 0
+      fnScratch = 0
+      fnSink = 0
       if f[0].w[1] == entryFunction { try vertexPrologue() }
       var k = h
       while k < f.count {
@@ -352,7 +359,21 @@ extension Rewriter {
     case SPV.opArrayLength: try rewriteArrayLength(inst)
     case SPV.opImageRead where inst.w.count >= 4 && check(inst.w[2]) && inputImage[Int(inst.w[2])]: try rewriteSubpassRead(inst)
     case SPV.opImageTexelPointer: try rewriteTexelPointer(inst)
+    case SPV.opImageFetch where layout.robustImages:
+      if try !rewriteRobustImageLoad(inst) {
+        propagateNonUniform(inst)
+        body.append(inst)
+      }
+    case SPV.opImageRead where layout.robustImages:
+      if try !rewriteRobustImageLoad(inst) {
+        propagateNonUniform(inst)
+        body.append(inst)
+      }
+    case SPV.opAtomicLoad...SPV.opAtomicXor where layout.robustBuffers: try rewriteAtomic(inst)
+    case SPV.opCopyMemory where layout.robustBuffers && inst.w.count >= 2 && (isLoweredPointer(inst.w[0]) || isLoweredPointer(inst.w[1])):
+      try rewriteCopy(inst)
     default:
+      try refuseBufferPointers(inst)
       var out = inst
       for at in Rewriter.pointerWords(inst) where at < inst.w.count {
         let id = inst.w[at]
@@ -420,8 +441,9 @@ extension Rewriter {
     var out = inst
     let lowered = isLoweredPointer(pointer)
     if check(pointer), varOf[Int(pointer)] >= 0 { out.w[2] = try substitute(Int(varOf[Int(pointer)]), inst) }
+    if lowered && layout.robustBuffers { out.w[2] = try boundedPointer(out.w[2], type: w[0], write: false) }
     if lowered {
-      out.w = Array(w[0..<3]) + Rewriter.aligned(Array(w[3...]), alignment(w[0]))
+      out.w = Array(out.w[0..<3]) + Rewriter.aligned(Array(w[3...]), alignment(w[0]))
     }
     body.append(out)
   }
@@ -439,7 +461,8 @@ extension Rewriter {
       }
       if isLoweredPointer(pointer) {
         let type = check(w[1]) ? idType[Int(w[1])] : 0
-        out.w = Array(w[0..<2]) + Rewriter.aligned(Array(w[2...]), alignment(type))
+        if layout.robustBuffers { out.w[0] = try boundedPointer(out.w[0], type: type, write: true) }
+        out.w = Array(out.w[0..<2]) + Rewriter.aligned(Array(w[2...]), alignment(type))
       }
     }
     body.append(out)
@@ -497,6 +520,11 @@ extension Rewriter {
         if check(result) { fromInput[Int(result)] = true }
       }
     }
+    // A pointer into a buffer is bounded by the buffer it came from.
+    if layout.robustBuffers, var info = getBuf(out.w[2]), check(result) {
+      info.pointerType = w[0]
+      setBuf(result, info)
+    }
     body.append(out)
   }
 
@@ -512,13 +540,18 @@ extension Rewriter {
     let desc = descriptorAddress(v, elementIndex(w[3]), pre: false)
     var address = loadDouble(at: desc, pre: false)
     address = addDynamicOffset(v, elementIndex(w[3]), to: address, pre: false)
+    var range: UInt32 = 0
+    if layout.robustBuffers { range = loadDouble(at: offset(desc, by: 8, pre: false), pre: false) }
     if w.count == 4 {
       emitAs(SPV.opConvertUToPtr, w[0], w[1], [address], pre: false)
       fnDescriptors.append((pointer: w[1], descriptor: desc))
+      if layout.robustBuffers { setBuf(w[1], BufInfo(base: address, range: range, pointerType: w[0])) }
     } else {
-      let element = emit(SPV.opConvertUToPtr, pointerType(SPV.physicalStorageBuffer, v.leaf), [address], pre: false)
+      let elementType = pointerType(SPV.physicalStorageBuffer, v.leaf)
+      let element = emit(SPV.opConvertUToPtr, elementType, [address], pre: false)
       fnDescriptors.append((pointer: element, descriptor: desc))
       emitAs(inst.op, w[0], w[1], [element] + Array(w[4...]), pre: false)
+      if layout.robustBuffers { setBuf(w[1], BufInfo(base: address, range: range, pointerType: w[0])) }
     }
   }
 

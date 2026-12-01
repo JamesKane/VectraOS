@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Accesses a program makes with indices it didn't check, for robust buffer access: a storage read, a storage write and
+// an atomic at push-constant indices, and a uniform read.
+#version 460
+layout(local_size_x = 1) in;
+layout(set = 0, binding = 0, std430) buffer Data { uint v[]; } data;
+layout(set = 0, binding = 1, std140) uniform U { uvec4 u[8]; } ubo;
+layout(set = 0, binding = 2, std430) buffer Out { uint r[4]; } outb;
+layout(push_constant) uniform PC { uint i; uint j; } pc;
+void main() {
+  outb.r[0] = data.v[pc.i];
+  data.v[pc.j] = 7u;
+  outb.r[1] = atomicAdd(data.v[pc.j], 1u);
+  outb.r[2] = ubo.u[pc.i & 7u].x;
+  outb.r[3] = data.v[pc.j];
+}

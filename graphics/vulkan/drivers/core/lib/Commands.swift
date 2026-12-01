@@ -51,6 +51,8 @@ final class CommandPoolObject: CoreObject {
   var descriptorBuffers = [UInt64](repeating: 0, count: maxDescriptorBuffers)
   var push = [UInt8](repeating: 0, count: RootBlock.maxPushConstantBytes)
   var vertexBuffers = [UInt64](repeating: 0, count: RootBlock.maxVertexInputBindings)
+  /// The bytes each bound vertex buffer has from its address (a robust device's shaders are bounded by them).
+  var vertexRanges = [UInt64](repeating: 0, count: RootBlock.maxVertexInputBindings)
   var index: (memory: GPUMemory, offset: Int, type: IndexType)?
   /// The state the commands set, and what the core has been told in this pass.
   var state = DynamicValues()
@@ -96,6 +98,7 @@ final class CommandPoolObject: CoreObject {
     descriptorBuffers = [UInt64](repeating: 0, count: maxDescriptorBuffers)
     push = [UInt8](repeating: 0, count: RootBlock.maxPushConstantBytes)
     vertexBuffers = [UInt64](repeating: 0, count: RootBlock.maxVertexInputBindings)
+    vertexRanges = [UInt64](repeating: 0, count: RootBlock.maxVertexInputBindings)
     index = nil
     state = DynamicValues()
     sent = DynamicValues()
@@ -129,9 +132,21 @@ final class CommandPoolObject: CoreObject {
 
   /// A root block for the next draw or dispatch, written from what is bound: its GPU address.
   func rootBlock(_ bound: [UInt64], dynamic: [[UInt32]], layout: PipelineLayoutObject?) -> UInt64? {
-    guard let a = arena(RootBlock.size), let p = unsafe a.memory.pointer else { return nil }
+    let robust = device.robustBufferAccess
+    let bytes = robust ? RootBlock.robustSize : RootBlock.size
+    guard let a = arena(bytes), let p = unsafe a.memory.pointer else { return nil }
     let at = unsafe p + a.offset
-    unsafe at.initializeMemory(as: UInt8.self, repeating: 0, count: RootBlock.size)
+    unsafe at.initializeMemory(as: UInt8.self, repeating: 0, count: bytes)
+    if robust {
+      guard let scratch = device.scratchAddress() else {
+        fail(VK_ERROR_OUT_OF_DEVICE_MEMORY, "the scratch memory for robust buffer access")
+        return nil
+      }
+      unsafe at.storeBytes(of: scratch, toByteOffset: RootBlock.scratchOffset, as: UInt64.self)
+      for i in 0..<RootBlock.maxVertexInputBindings {
+        unsafe at.storeBytes(of: vertexRanges[i], toByteOffset: RootBlock.vertexBufferRangesOffset + 8 * i, as: UInt64.self)
+      }
+    }
     for i in 0..<RootBlock.maxSets { unsafe at.storeBytes(of: bound[i], toByteOffset: RootBlock.setsOffset + 8 * i, as: UInt64.self) }
     for i in 0..<RootBlock.maxVertexInputBindings {
       unsafe at.storeBytes(of: vertexBuffers[i], toByteOffset: RootBlock.vertexBufferOffset(i), as: UInt64.self)
@@ -465,7 +480,9 @@ func core_vkCmdBindVertexBuffers(_ commandBuffer: VkCommandBuffer?, _ firstBindi
   }
   for i in 0..<Int(bindingCount) {
     let buffer = unsafe Handle.get(pBuffers![i], BufferObject.self)
-    b.vertexBuffers[Int(firstBinding) + i] = (buffer?.address ?? 0) + (unsafe pOffsets![i])
+    let at = unsafe pOffsets![i]
+    b.vertexBuffers[Int(firstBinding) + i] = (buffer?.address ?? 0) + at
+    b.vertexRanges[Int(firstBinding) + i] = buffer.map { $0.size > at ? $0.size - at : 0 } ?? 0
   }
 }
 

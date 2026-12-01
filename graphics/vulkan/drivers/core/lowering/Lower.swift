@@ -61,6 +61,16 @@ struct VarInfo {
   var location: UInt32 = 0
 }
 
+/// What bounds an access through a pointer made from a buffer (robust buffers): the address its buffer's bytes start at,
+/// the bytes they run to (both 64-bit ids), and the pointer's type. `safe` is a pointer that needs no bound (the push
+/// constants, which the layer's own layout holds inside the root block).
+struct BufInfo {
+  var safe = false
+  var base: UInt32 = 0
+  var range: UInt32 = 0
+  var pointerType: UInt32 = 0
+}
+
 /// How a descriptor array's element is chosen.
 enum ElementIndex {
   case constant(UInt64)
@@ -98,6 +108,7 @@ struct Rewriter {
   var needRuntimeArray = false
   var usedPSB = false
   var usedInputAttachment = false
+  var usedImageQuery = false
 
   // Types and constants made once.
   var tUint: UInt32 = 0
@@ -120,6 +131,12 @@ struct Rewriter {
   var fnVertexIndex: UInt32 = 0
   var fnInstanceIndex: UInt32 = 0
   var fnFragCoord: UInt32 = 0
+  var fnScratch: UInt32 = 0
+  var fnSink: UInt32 = 0
+
+  /// With robust buffers: what bounds the access through each pointer made from a buffer (by id; the program's ids and the
+  /// lowering's), nil for a pointer that is none of them.
+  var bufInfo: [BufInfo?] = []
 
   // Followed through a function's body, by the original id.
   var opaqueVar: [Int32]
@@ -311,6 +328,7 @@ struct Rewriter {
       m.memoryModel.w[0] = SPV.addressingPhysicalStorageBuffer64
       extensions.append("SPV_KHR_physical_storage_buffer")
     }
+    if usedImageQuery { add(&m.capabilities, SPV.capImageQuery) }
     if needRuntimeArray {
       add(&m.capabilities, SPV.capRuntimeDescriptorArray)
       extensions.append("SPV_EXT_descriptor_indexing")
