@@ -110,16 +110,24 @@ extension HostRun {
     }
     let inp = input
     let model = FragmentModel(
-      varying: { lane, offset, count, position in
+      varying: { lane, offset, count, position, operand in
         let p = inp.pixel(lane)
         var fx = Float(p.x) + 0.5
         var fy = Float(p.y) + 0.5
         if position == 1 {
           fx = Float(p.x) + inp.centroid.x
           fy = Float(p.y) + inp.centroid.y
-        } else if position == 2, Int(inp.sampleId) < inp.samplePositions.count {
-          fx = Float(p.x) + Float(inp.samplePositions[Int(inp.sampleId)].x) / 256
-          fy = Float(p.y) + Float(inp.samplePositions[Int(inp.sampleId)].y) / 256
+        } else if position == 2 {
+          // The sample number is in bits 16 to 23 of the operand (12c.5.7): r61 for the lane's own sample.
+          let n = Int((operand >> 16) & 0xFF)
+          if n < inp.samplePositions.count {
+            fx = Float(p.x) + Float(inp.samplePositions[n].x) / 256
+            fy = Float(p.y) + Float(inp.samplePositions[n].y) / 256
+          }
+        } else if position == 3 {
+          // Two signed 8.8 fixed-point offsets from the pixel's top-left corner: x low, y high.
+          fx = Float(p.x) + Float(Int16(truncatingIfNeeded: operand)) / 256
+          fy = Float(p.y) + Float(Int16(truncatingIfNeeded: operand >> 16)) / 256
         }
         let v = inp.varying(offset / 16, fx, fy)
         return (0..<count).map { ($0 < v.count ? v[$0] : 0).bitPattern }

@@ -300,6 +300,7 @@ extension Selector {
       case .lane: selectLane(i)
       case .demote: selectDemote()
       case .deriv: selectDeriv(i)
+      case .interp: try selectInterp(i)
       default: throw BackendError.unsupported("operation " + i.op.rawValue)
       }
     }
