@@ -22,6 +22,9 @@ extension TexelFormat {
   public static let rg16ui = TexelFormat(index: 140, order: 16, bytesPerTexel: 4)
   public static let rg16i = TexelFormat(index: 204, order: 16, bytesPerTexel: 4)
   public static let rgba16f = TexelFormat(index: 223, order: 0, bytesPerTexel: 8)
+  /// RGBA16 UNORM (160 + 24 + 4) and SNORM (96 + 24 + 4).
+  public static let rgba16unorm = TexelFormat(index: 188, order: 0, bytesPerTexel: 8)
+  public static let rgba16snorm = TexelFormat(index: 124, order: 0, bytesPerTexel: 8)
   public static let rgba16ui = TexelFormat(index: 156, order: 0, bytesPerTexel: 8)
   public static let rgba16i = TexelFormat(index: 220, order: 0, bytesPerTexel: 8)
   public static let r32f = TexelFormat(index: 167, order: 16, bytesPerTexel: 4)
@@ -43,6 +46,23 @@ extension TexelFormat {
   public static let rg11b10f = TexelFormat(index: 89, order: 16, bytesPerTexel: 4)
   /// R9 G9 B9 E5 (E5B9G9R9).
   public static let rgb9e5 = TexelFormat(index: 91, order: 16, bytesPerTexel: 4)
+
+  // The 16-bit packed formats (5.2.2.1): the order lists the stored channels from the least significant field, so red in the low
+  // bits is `RGB1` or `RGBA`, and blue in the low bits `BGR1` or `BGRA`.
+  /// RGB565 (index 64) with red in the low bits: Vulkan's B5G6R5.
+  public static let rgb565 = TexelFormat(index: 64, order: 16, bytesPerTexel: 2)
+  /// RGB565 with blue in the low bits: Vulkan's R5G6B5.
+  public static let bgr565 = TexelFormat(index: 64, order: 20, bytesPerTexel: 2)
+  /// RGB5 A1 (index 65) with red in the low bits and alpha the top bit: Vulkan's A1B5G5R5.
+  public static let rgb5a1 = TexelFormat(index: 65, order: 0, bytesPerTexel: 2)
+  /// The same with blue in the low bits: Vulkan's A1R5G5B5.
+  public static let bgr5a1 = TexelFormat(index: 65, order: 4, bytesPerTexel: 2)
+  /// RGBA4 (index 186) in the four orders (the first named is in the low bits): RGBA is Vulkan's A4B4G4R4, BGRA A4R4G4B4, ARGB
+  /// B4G4R4A4 and ABGR R4G4B4A4.
+  public static let rgba4 = TexelFormat(index: 186, order: 0, bytesPerTexel: 2)
+  public static let bgra4 = TexelFormat(index: 186, order: 4, bytesPerTexel: 2)
+  public static let argb4 = TexelFormat(index: 186, order: 8, bytesPerTexel: 2)
+  public static let abgr4 = TexelFormat(index: 186, order: 12, bytesPerTexel: 2)
 
   // MARK: Depth and stencil (05 sections 5.3.2 and 5.3.2.1)
 

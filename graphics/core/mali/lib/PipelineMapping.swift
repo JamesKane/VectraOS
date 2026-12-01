@@ -300,7 +300,8 @@ enum PipelineMapping {
         continue
       }
       let t = BlendDescriptor.planned(
-        blendState(b, constants: k, logic: state.logicOp, alphaToOne: state.multisample.alphaToOne), renderTarget: i, isSRGB: state.formats[i] == .bgra8srgb, firstConstant: first)
+        blendState(b, constants: k, logic: state.logicOp, alphaToOne: state.multisample.alphaToOne), renderTarget: i, isSRGB: state.formats[i] == .bgra8srgb, firstConstant: first,
+        packed: state.formats[i].packedColour)
       if t.descriptor.mode == .fixedFunction && usesConstant(b) && first == nil { first = t.descriptor.blend.constant }
       out.append(TargetBlend(descriptor: t.descriptor, shader: t.shader))
     }

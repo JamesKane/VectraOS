@@ -253,11 +253,14 @@ public struct BlendDescriptor: Equatable, Sendable {
   /// The integer format of a raw render target, written in mode Opaque (09 section 9.6.2: the memory format is the format's own
   /// texel format, and the conversion handles its real number of components, 9.10 step 6); nil for the blendable 8-bit formats.
   public var integer: IntegerColour? = nil
+  /// The 16-bit packed format of the target (09 section 9.6.2: its own tile buffer format, four components in the conversion).
+  public var packed: PackedColour? = nil
 
-  public init(renderTarget: Int = 0, isSRGB: Bool = false, integer: IntegerColour? = nil) {
+  public init(renderTarget: Int = 0, isSRGB: Bool = false, integer: IntegerColour? = nil, packed: PackedColour? = nil) {
     self.renderTarget = renderTarget
     self.isSRGB = isSRGB
     self.integer = integer
+    self.packed = packed
     mode = .opaque
     blend = FixedFunctionBlend(
       colourFunction: FixedFunctionBlend.replaceFunction, alphaFunction: FixedFunctionBlend.replaceFunction, writeMask: 0xF,
@@ -268,6 +271,7 @@ public struct BlendDescriptor: Equatable, Sendable {
   public init(shader spec: BlendShaderSpec, address: UInt32 = 0) {
     renderTarget = spec.renderTarget
     isSRGB = spec.isSRGB
+    packed = spec.packed
     mode = .shader
     blend = FixedFunctionBlend(colourFunction: 0, alphaFunction: 0, writeMask: spec.writeMask, constant: 0, loadDestination: spec.readsDestination)
     shaderAddress = address
@@ -297,7 +301,7 @@ public struct BlendDescriptor: Equatable, Sendable {
     let modeBits: UInt32 = mode == .opaque ? 1 : 2
     // A raw integer target: its own pixel format word and its real component count (09 sections 9.6.2 and 9.10 step 6).
     let comps = integer?.componentsMinusOne ?? 3
-    let memoryFormat = integer?.memoryFormatWord ?? (237 << 12 | (isSRGB ? 1 << 20 : 0))
+    let memoryFormat = integer?.memoryFormatWord ?? packed?.memoryFormatWord ?? (237 << 12 | (isSRGB ? 1 << 20 : 0))
     return [
       (blend.loadDestination ? 1 : 0) | 1 << 9 | (isSRGB ? 1 << 10 : 0) | 1 << 11 | blend.constant << 16,
       (blend.writeMask & 0xF) << 28 | blend.alphaFunction << 12 | blend.colourFunction,

@@ -55,6 +55,13 @@ private func unsupported(_ body: () throws -> Void) -> Bool {
         #expect(caps.storage && caps.sampled && !caps.filterable && caps.renderTarget && !caps.blendable && !caps.storageAtomic, "\(format)")
       case .rgb10a2uint, .rgb10a2sint:
         #expect(caps.sampled && !caps.filterable && caps.renderTarget && !caps.blendable && !caps.blitSource && !caps.storage, "\(format)")
+      case .r5g6b5, .b5g6r5, .r4g4b4a4, .b4g4r4a4, .a4r4g4b4, .a4b4g4r4, .a1r5g5b5, .a1b5g5r5:
+        // The 16-bit packed formats with a pairing: sampled, filtered, blended into one sample a pixel, blitted from and into.
+        #expect(caps.sampled && caps.filterable && caps.renderTarget && caps.blendable && caps.blitSource && caps.blitDestination
+                && !caps.storage && !caps.depthTarget && caps.renderSamples == .one, "\(format)")
+      case .r5g5b5a1, .b5g5r5a1, .rgba16uscaled, .rgba16sscaled:
+        // Alpha in the least significant bit: transfers only.
+        #expect(caps == FormatCapabilities(), "\(format)")
       case .rg8uint, .rg8sint, .rgba8uint, .rgba8sint, .rg16uint, .rg16sint, .rgba16uint, .rgba16sint, .rg32uint, .rg32sint, .rgba32uint,
         .rgba32sint:
         // The pure integer formats are drawn into as raw tiles, never blended, one sample a pixel.

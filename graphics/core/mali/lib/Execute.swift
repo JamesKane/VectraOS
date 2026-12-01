@@ -1020,7 +1020,8 @@ extension MaliDevice {
       images: [
         BindingHandle(set: 0, binding: 0, handle: DescriptorHeap.handle(index: 1)),
         BindingHandle(set: 0, binding: 1, handle: DescriptorHeap.handle(index: 0)),
-      ], dummySampler: DescriptorHeap.handle(index: 0), isSRGB: target.descriptor.format == .bgra8srgb, integer: integer)
+      ], dummySampler: DescriptorHeap.handle(index: 0), isSRGB: target.descriptor.format == .bgra8srgb, integer: integer,
+      packed: target.descriptor.format.packedColour)
   }
 
   /// A frame shader's heap, for this pass: the nearest sampler (entry 0) and, as a 2D array texture (entry 1), the `layers` layers

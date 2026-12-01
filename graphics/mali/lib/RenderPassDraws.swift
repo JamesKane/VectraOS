@@ -240,10 +240,12 @@ public struct FramePreload: Sendable {
   public var isSRGB: Bool
   /// The target's integer format, for a raw target (its opaque blend names the format's own texel format).
   public var integer: IntegerColour?
+  public var packed: PackedColour?
 
   public init(shader: FragmentShader, heapAddress: UInt64, heapBytes: Int, images: [BindingHandle], dummySampler: UInt32 = 0,
-              push: [UInt32] = [], isSRGB: Bool = false, integer: IntegerColour? = nil) {
+              push: [UInt32] = [], isSRGB: Bool = false, integer: IntegerColour? = nil, packed: PackedColour? = nil) {
     self.integer = integer
+    self.packed = packed
     self.shader = shader
     self.heapAddress = heapAddress
     self.heapBytes = heapBytes
@@ -1145,7 +1147,7 @@ extension RenderPass {
     if samplesAt >= 0 { m.store(bytes: SamplePatterns.table(), at: samplesAt) }
     if let p = r.preload {
       m.store(words: preDCD, at: dcdAt)
-      m.store(words: BlendDescriptor(renderTarget: 0, isSRGB: p.isSRGB, integer: p.integer).words, at: preBlendAt)
+      m.store(words: BlendDescriptor(renderTarget: 0, isSRGB: p.isSRGB, integer: p.integer, packed: p.packed).words, at: preBlendAt)
       for (i, w) in preFAUWords.enumerated() { m.store(w, at: preFAUAt + 8 * i) }
       m.store(bytes: preTableBytes, at: preTableAt)
       m.store(words: preSPDWords, at: preSPDAt)

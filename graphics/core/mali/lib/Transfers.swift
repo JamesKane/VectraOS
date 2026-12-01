@@ -619,13 +619,14 @@ extension MaliDevice {
     case .rgb9e5: return 10
     default: break
     }
+    if let k = TexelCodec.packed16(f) { return k.blitWord }
     guard let c = TexelCodec.channels(f) else { return 0 }
     let type: UInt32
     switch c.type {
     case .unorm: type = 0
     case .snorm: type = 1
-    case .uint: type = 2
-    case .sint: type = 3
+    case .uint, .uscaled: type = 2
+    case .sint, .sscaled: type = 3
     case .float, .ufloat: type = 4
     case .srgb: type = 5
     }

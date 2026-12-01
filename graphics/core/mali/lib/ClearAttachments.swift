@@ -71,7 +71,10 @@ extension MaliDevice {
       if let f = planTargets[target].descriptor.format.integerColour {
         return BlendDescriptor.integerTarget(state, renderTarget: target, format: f)
       }
-      return BlendDescriptor.planned(state, renderTarget: target, isSRGB: planTargets[target].descriptor.format == .bgra8srgb).descriptor
+      return BlendDescriptor.planned(
+        state, renderTarget: target, isSRGB: planTargets[target].descriptor.format == .bgra8srgb,
+        packed: planTargets[target].descriptor.format.packedColour
+      ).descriptor
     }
     func off(_ target: Int) -> BlendDescriptor { blend(target, mask: 0) }
     func opaque(_ target: Int) -> BlendDescriptor { blend(target, mask: 0xF) }

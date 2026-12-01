@@ -99,6 +99,61 @@ the board that didn't zero them: loinnir-test's check clears an unsigned integer
 integer target, then each one alone, and every byte of the other two is as the first clear left it (2304
 bytes, board-test passed). Nothing changed in the clears.
 
+### The 16-bit packed formats, and 16-bit RGBA unorm, snorm and scaled
+
+The core named none of R5G6B5, B5G6R5, R4G4B4A4, B4G4R4A4, A4R4G4B4, A4B4G4R4, R5G5B5A1, B5G5R5A1, A1R5G5B5 and
+A1B5G5R5, so every case that names one was not supported and `api.info.format_properties` failed for the ones Vulkan
+requires (R5G6B5, A1R5G5B5, B4G4R4A4). Ten formats are named now (`PixelFormat`, Vulkan's names lowercased) and
+eight of them are what Vulkan asks of them on the Mali backend: sampled and filtered (valhall 05 section 5.2.2.1's
+pairings of format index 64, 65 and 186 with the four component orders that make each format), colour attachments of
+one sample that blend (the tile holds each as four bytes in the order red, green, blue, alpha, internal formats 5, 4
+and 6, written back as R5G6B5, R4G4B4A4 and R5G5B5A1 through the target's channel swizzle, with no dithering, so a
+stored value is the colour rounded to the field's width; the blend descriptor's memory format is the tile's own, 227,
+233 and 225 in order RGBA; the clear word is packed undithered), and blitted from and into (the `blit` kernel stores
+the fields). Copies, fills and clears of them are bytes. R5G5B5A1 and B5G5R5A1, whose alpha is the least significant
+bit, are the two the hardware has no pairing for (05 section 5.2.2.1: the reference's table has none, and an order that
+puts alpha first on the 5-5-5-1 format is untested): the device lists them for transfers alone, and says so
+(`vulkancore(2)`, BUGS). R16G16B16A16 UNORM and SNORM are sampled, filtered and blitted (indices 188 and 124), and
+USCALED and SSCALED are for transfers alone: the hardware has no index for scaled integers.
+
+loinnir-test judges each packed format by Vulkan's layout, field by field: a clear and a copy out (exact), a pass that
+clears, draws a rectangle and a second pass that keeps the target and blends a half-transparent rectangle over both (the
+blended region within one step of the field, the rest exact), a sampled texel of its own values read as floats, and a
+blit from rgba8 into it (exact): 3392 fields on the board, which passed board-test at bcae7918, together with the clears
+of the four 16-bit formats and the sampling of unorm and snorm. The channel order of every format was right the first
+time, including B4G4R4A4 and R4G4B4A4, whose swizzles move alpha to the lowest field.
+
+Custom shards of at most 120 cases from the mustpass, those that name a packed format (`ports/vk-cts/cases.sh`'s
+lists with the programs of those cases made by vk-build-programs), evenly spaced within each group, on the board before
+(main's image at c25a15df) and after (bcae7918's):
+
+| shard | cases | before: pass / fail / not supported | after: pass / fail / not supported |
+|---|---:|---|---|
+| A: `api.info.format_properties` and `api.format_feature_flags2` of the ten formats, 50 of `api.copy_and_blit` and 50 of `api.image_clearing` | 114 | 11 / 3 / 100 | 62 / 1 / 51 |
+| B: `pipeline.monolithic` `blend` 30, `sampler` 30, `image` 25, `image_view` 15, `render_to_image` 20 | 120 | 0 / 8 / 112 | 45 / 19 / 56 |
+| C: `api.copy_and_blit` of R16G16B16A16 SNORM, USCALED and SSCALED (and the scaled formats of other widths) | 120 | 1 / 0 / 119 | 2 / 0 / 118 |
+
+Shard A's three failures before were `format_properties` of R5G6B5, A1R5G5B5 and B4G4R4A4; after, all seven
+`format_properties` cases pass (R5G5B5A1 and B5G5R5A1 among them, with the transfer features alone), the seven
+`format_feature_flags2` cases pass, 19 of the 25 `image_clearing` cases of each allocation pass, and 10 of the 50
+`copy_and_blit` cases. The one failure is a linear `generate_mipmaps` blit of A1B5G5R5, whose
+one-bit alpha the blit kernel rounds. The 51 not supported are what the device or the layer doesn't offer: formats the
+core doesn't name (R8G8B8, R16 and RG16 UNORM and SNORM, the scaled formats of 8 and 16 bits and of the packed 32-bit
+forms, 10-bit and 64-bit channels), `VK_KHR_maintenance5` (A1B5G5R5, and the 1D and 3D copies), `VK_EXT_filter_cubic`,
+multisampled packed targets (the resolve by the copy kernel is of bytes, not fields), and the two formats that are
+transfers only. Shard C's 118 not supported are the formats the core doesn't name (R16 and RG16, the scaled formats of the other widths and
+the 32-bit packed ones), `VK_KHR_maintenance5` and `VK_EXT_filter_cubic`.
+
+Shard B's 19 failures are none of them the packed formats' own: the same cases with R8G8B8A8 UNORM, run on the board
+in the same image (the code R8G8B8A8 takes is unchanged), fail the same way. Thirteen are `VK_ERROR_FEATURE_NOT_PRESENT`
+from the pipeline's construction (`vkPipelineConstructionUtil.cpp:176`) of the 2D array, 3D, cube and cube array views,
+a refusal of the shader compiler or the layer's pipelines that the 8-bit case has too. Four are `Image mismatch` of 1D
+array views (`sampler.view_type.1d_array`, `image.suballocation` separate `1d_array`, `image_view` `1d_array`), which
+R8G8B8A8 UNORM gets wrong as well: 1D array images are wrong whatever the format, so not this change's. Two are
+`border_swizzle`: their `createImage` fails with `VK_ERROR_FEATURE_NOT_PRESENT` for the case's own render target of
+R32G32B32A32 SFLOAT (the layer logs `a render target of rgba32float`), which no format of the sampled image changes; the
+backend draws only into the 8-bit RGBA formats and the integers.
+
 ### Extended dynamic state
 
 The layer gave out Vulkan 1.3's dynamic state commands and failed the command buffer at its end, and
