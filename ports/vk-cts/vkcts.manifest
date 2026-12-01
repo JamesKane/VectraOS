@@ -5,7 +5,7 @@
 service vkcts
 program vkcts-run
 arg -b
-arg 25
+arg 10
 arg -w
 arg 10
 arg /lib/vk-cts/shard

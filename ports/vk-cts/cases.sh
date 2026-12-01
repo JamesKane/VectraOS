@@ -16,7 +16,7 @@
 #     OUTDIR/shardNN.txt      at most SHARD_SIZE cases a file (NN from 00), dealt in turn
 #     OUTDIR/shards           the number of shards
 #     OUTDIR/smoke.txt        the cases of dEQP-VK.info and dEQP-VK.api.smoke, which the boot test runs
-#   PER_GROUP defaults to 5, SHARD_SIZE to 80 and PER_FAMILY to 100; "all"
+#   PER_GROUP defaults to 5, SHARD_SIZE to 50 and PER_FAMILY to 100; "all"
 #   for PER_GROUP or PER_FAMILY keeps every case.
 #
 # The subset's groups, as the mustpass names them: info, api, memory, compute
@@ -31,7 +31,7 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 MUST="${VECTRAOS_PORTS:-$ROOT/.cache/ports}/vk-cts/external/vulkancts/mustpass/main/vk-default"
 out=${1:?usage: cases.sh OUTDIR [PER_GROUP [SHARD_SIZE [PER_FAMILY]]]}
 per=${2:-5}
-size=${3:-80}
+size=${3:-50}
 family=${4:-100}
 
 [[ -d "$MUST" ]] || { echo "vectraos: vk-cts: not fetched: run ports/vk-cts/fetch.sh" >&2; exit 1; }

@@ -54,7 +54,8 @@ in QEMU on brimstone, which checks the layer without the board. This record is h
    stubs that fail and arithmetic over the libc's exp and log. The libc is unchanged; where
    it should grow, that is for its own milestone.
 6. **The runner** `vkcts-run` (C: it only starts processes, spawn(2)) runs a shard's list
-   25 cases to a `deqp-vk`; a batch that ends other than with the CTS's 0 or 1 (3, a run the CTS
+   10 cases to a `deqp-vk` (25 at first: a case over the batch's limit cost the rerun of all
+   the others); a batch that ends other than with the CTS's 0 or 1 (3, a run the CTS
    ended early after a fatal error such as running out of memory, patch 0008; a fault, which
    the runner releases from crashd at once rather than after its 30 s hold; or over 120 s:
    killed through `/proc/<pid>/ctl`) is run again a case to a process under
@@ -64,8 +65,9 @@ in QEMU on brimstone, which checks the layer without the board. This record is h
    end. No signals, no `fork`: those are why a batch's progress isn't known to the runner and the
    rerun is the way.
 7. **A shard is a boot**, within the five minutes of D88: `shards.sh` makes an image for
-   each of the 18 shards of up to 80 cases (12 of 120 at first; once the layer's fixes let the slow
-   `memory.requirements` image cases run, two such shards passed their five minutes), dealt to them in turn so a family
+   each of the 28 shards of up to 50 cases (12 of 120 at first; once the layer's fixes let the slow
+   `memory.requirements` and `memory.allocation` cases run, over 120 s each under Venus, a shard with one
+   such case could pass its five minutes), dealt to them in turn so a family
    of slow cases spreads over all of them (the list is `lib/vk-cts/shard`, a bootfs file, which
    `vx mkbootfs` writes anew; the cmdline reaches only the launcher), boots it under QEMU with
    Venus, and keeps the console. `report.sh` turns the consoles into counts for each group (pass,

@@ -23,7 +23,7 @@ The subset: `dEQP-VK.info`, `api`, `memory`, `compute`, `pipeline.monolithic`, `
 `synchronization.basic`; not WSI, video, ray tracing or mesh shading. The CTS's mustpass lists for them are 330,000 cases
 for `api` alone, which a boot of five minutes cannot run in tens of thousands of boots, so `cases.sh` makes the report's
 list from them: at most 5 cases of each group of three names, at most 100 of each group of two, evenly spaced, in
-shards of 80 cases (1361 cases in 18 shards). Growing the subset is raising those numbers and adding groups, in
+shards of 50 cases (1361 cases in 28 shards). Growing the subset is raising those numbers and adding groups, in
 `cases.sh` and in the package's list (patch 0001).
 
 `board-shards.sh` does the same on the board, a boot of `esp-board-vkcts` for each shard through the board-run skill's script.

@@ -28,13 +28,13 @@ Test case 'dEQP-VK.api.smoke.triangle'..
 
 The results are Pass, Fail, NotSupported, QualityWarning, CompatibilityWarning, ResourceError, InternalError and Crash (a case that began and has no result).
 
-vkcts-run starts deqp-vk on the cases of a list, one a line (`/lib/vk-cts/shard`), BATCH at a time (25), each batch by one deqp-vk.
+vkcts-run starts deqp-vk on the cases of a list, one a line (`/lib/vk-cts/shard`), BATCH at a time (10 in the image's manifest; 25 by default), each batch by one deqp-vk.
 A batch that ends with neither of the CTS's exit codes for a whole run (0, and 1 for a failed case) did not finish: the CTS ended the run early after a fatal error (exit 3, patch 0008), deqp-vk crashed, or ran over SECONDS (120) and was killed through `/proc/<pid>/ctl`.
 Each of its cases then runs alone, under SECONDS (-s, 30), so the one with no result is the one that crashed or hung.
 It says what it does in lines of its own beginning `vkcts:` (a batch's start and exit, a single's, the totals), which tell the report where a process began and how it ended.
 Its manifest (`ports/vk-cts/vkcts.manifest`) gives it `/bin` and `/lib` of bootfs, `/dev`, and `/proc`, which its children share: they are given its namespace.
 
-The cases are the CTS's mustpass lists for those groups, thinned (ports/vk-cts/cases.sh): at most 5 of each group of three names and 100 of each group of two, evenly spaced, 1361 dealt in turn into 18 shards of at most 80.
+The cases are the CTS's mustpass lists for those groups, thinned (ports/vk-cts/cases.sh): at most 5 of each group of three names and 100 of each group of two, evenly spaced, 1361 dealt in turn into 28 shards of at most 50.
 `ports/vk-cts/shards.sh` boots one image for each shard under QEMU with Venus, each within 5 minutes; `ports/vk-cts/board-shards.sh` boots the Orange Pi 6 Plus once for each shard from `esp-board-vkcts`, through the board-run skill's script (the board is its owner's: ask first). `ports/vk-cts/report.sh` counts the logs' results for each group, lists the cases that failed, crashed or hung, and says how many debuglog records the consoles lost while the cases ran.
 
 The board's serial console carries about a hundred records a second, and the kernel's debuglog holds 512, overwriting the oldest: a CTS process writes faster than that. So after each process `vkcts-run` pauses MS (`-w`, 10 in the manifest) for each record the process is likely to have written, three a case and twenty more, before it starts the next.
