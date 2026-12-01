@@ -205,17 +205,20 @@ func linked(_ machine: Machine, gd: Bool = false) throws -> (Built, LinkSet) {
 
 @Test(.enabled(if: Tools.present), arguments: machines)
 func theSetIsLoadedBreadthFirstEachOnce(machine: Machine) throws {
-  let (_, set) = try linked(machine)
+  let (built, set) = try linked(machine)
+  defer { withExtendedLifetime(built) {} }  // its buffers are what the set points into
   #expect(set.members.map(\.name) == ["program", "liba.so", "libb.so"])
   #expect(set.nextNeeded() == nil)
 }
 
 @Test(.enabled(if: Tools.present), arguments: machines)
 func eachLibraryIsInitializedAfterThoseItNeeds(machine: Machine) throws {
-  let (_, set) = try linked(machine)
+  let (built, set) = try linked(machine)
+  defer { withExtendedLifetime(built) {} }  // its buffers are what the set points into
   #expect(set.initOrder().map { set.members[$0].name } == ["libb.so", "liba.so", "program"])
   // libb named first: loaded first, but liba needs it, so it still comes first.
   let b = try Built(machine, bFirst: true)
+  defer { withExtendedLifetime(b) {} }
   let first = try b.linkSet("program")
   #expect(first.members.map(\.name) == ["program", "libb.so", "liba.so"])
   #expect(first.initOrder().map { first.members[$0].name } == ["libb.so", "liba.so", "program"])
@@ -223,7 +226,8 @@ func eachLibraryIsInitializedAfterThoseItNeeds(machine: Machine) throws {
 
 @Test(.enabled(if: Tools.present), arguments: machines)
 func theTLSBlocksAreLaidOutAsThePsABISays(machine: Machine) throws {
-  let (_, set) = try linked(machine)
+  let (built, set) = try linked(machine)
+  defer { withExtendedLifetime(built) {} }  // its buffers are what the set points into
   let blocks = set.members.compactMap { m in m.tls.map { (m.threadOffset, $0) } }
   #expect(blocks.count == 3)
   #expect(set.threadArea.align == 64)
@@ -249,6 +253,7 @@ func theTLSBlocksAreLaidOutAsThePsABISays(machine: Machine) throws {
 @Test(.enabled(if: Tools.present), arguments: machines)
 func everyRelocationBindsToTheFirstDefinition(machine: Machine) throws {
   let (b, set) = try linked(machine)
+  defer { withExtendedLifetime(b) {} }  // its buffers are what the set points into
   try set.bind()
   // Run addresses, written through the views.
   let aTable = try #require(set.address("a_table", in: "liba.so"))
@@ -270,6 +275,7 @@ func everyRelocationBindsToTheFirstDefinition(machine: Machine) throws {
 @Test(.enabled(if: Tools.present), arguments: machines)
 func initialExecOffsetsPointAtEachBlock(machine: Machine) throws {
   let (b, set) = try linked(machine)
+  defer { withExtendedLifetime(b) {} }  // its buffers are what the set points into
   try set.bind()
   let type = threadOffsetType(machine)
   func tlsValue(_ name: String, in member: String) -> Int {
@@ -312,7 +318,8 @@ func aFixedProgramGetsACopyEveryoneUses(machine: Machine) throws {
 
 @Test(.enabled(if: Tools.present), arguments: machines)
 func generalDynamicTLSIsRefusedByName(machine: Machine) throws {
-  let (_, set) = try linked(machine, gd: true)
+  let (built, set) = try linked(machine, gd: true)
+  defer { withExtendedLifetime(built) {} }  // its buffers are what the set points into
   do {
     try set.bind()
     Issue.record("bound")

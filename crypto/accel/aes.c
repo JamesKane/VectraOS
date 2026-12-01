@@ -39,6 +39,13 @@ int td_aes_hardware(void) {
   unsigned a, b, c, d;
   return __get_cpuid(1, &a, &b, &c, &d) && (c >> 25 & 1);
 }
+#elif defined(__aarch64__) && defined(__APPLE__)
+// Apple's cores all have the cryptography extension.
+int td_aes_hardware(void) { return 1; }
+#elif defined(__aarch64__) && defined(__linux__)
+#include <sys/auxv.h>
+
+int td_aes_hardware(void) { return (getauxval(AT_HWCAP) & (1UL << 3)) != 0; }  // HWCAP_AES
 #else
 int td_aes_hardware(void) { return 0; }
 #endif

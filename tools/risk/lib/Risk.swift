@@ -277,8 +277,8 @@ func sourcePaths(_ line: String) -> [String] {
 
 /// What keeps a SwiftPM target building on the Mac as well as on Linux:
 /// the problems in one Swift file's `text`, each as `path:line: why`.
-/// An `import Glibc` must sit under an `#if` that names Glibc or Linux
-/// (the other branch imports Darwin), and the module's name must not
+/// An `import Glibc` must sit under an `#if` that names Glibc, Darwin or Linux
+/// (the other branch imports Darwin or Glibc), and the module's name must not
 /// qualify a call (`Glibc.close`: there is no such module on the Mac;
 /// HostSystem's re-export, `HostSystem.close`, is the same call on both).
 /// A test that depends on the development platform is an anti-pattern.
@@ -290,11 +290,11 @@ public func hostPortabilityProblems(path: String, text: String) -> [String] {
     number += 1
     let trimmed = line.drop { $0 == " " || $0 == "\t" }
     if trimmed.hasPrefix("#if") {
-      conditions.append(trimmed.contains("Glibc") || trimmed.contains("os(Linux)"))
+      conditions.append(namesAPlatform(trimmed))
     } else if trimmed.hasPrefix("#endif") {
       if !conditions.isEmpty { conditions.removeLast() }
     } else if trimmed.hasPrefix("#elseif") {
-      if trimmed.contains("Glibc") || trimmed.contains("os(Linux)"), !conditions.isEmpty {
+      if namesAPlatform(trimmed), !conditions.isEmpty {
         conditions[conditions.count - 1] = true
       }
     } else if trimmed.hasPrefix("import Glibc") || trimmed.hasPrefix("@_exported import Glibc") {
@@ -306,6 +306,13 @@ public func hostPortabilityProblems(path: String, text: String) -> [String] {
     }
   }
   return problems
+}
+
+/// Whether a condition names the libc or the OS, so that its branches are
+/// one platform's: `canImport(Glibc)`, `canImport(Darwin)` (whose `#else` is
+/// Glibc), `os(Linux)`, `os(macOS)`.
+private func namesAPlatform(_ condition: Substring) -> Bool {
+  condition.contains("Glibc") || condition.contains("Darwin") || condition.contains("os(Linux)") || condition.contains("os(macOS)")
 }
 
 /// Whether `line` writes `Glibc.name` (a `Glibc.` right after an

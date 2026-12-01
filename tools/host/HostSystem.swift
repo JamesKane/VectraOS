@@ -116,3 +116,20 @@ public func shell(_ command: String) -> Int32 {
   // WIFEXITED and WEXITSTATUS are macros Swift doesn't import.
   return status & 0x7f == 0 ? (status >> 8) & 0xff : -1
 }
+
+private final class StackRun<V>: @unchecked Sendable {
+  var body: (() -> V)?
+  var result: V?
+}
+
+/// Runs `body` on a thread with a `bytes`-byte stack and returns its result.
+/// Swift Testing runs a test on a pooled thread, which has 512 KiB on the Mac
+/// and 8 MiB on Linux: a test that recurses to a limit runs its deepest
+/// code here.
+public func withStack<T>(_ bytes: Int, _ body: @escaping () -> T) -> T {
+  let run = StackRun<T>()
+  run.body = body
+  guard let thread = startThread(stackSize: bytes, { run.result = run.body?() }) else { return body() }
+  pthread_join(thread, nil)
+  return run.result!
+}
