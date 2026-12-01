@@ -166,4 +166,58 @@ extension CoreCases {
     }
     if made == 0 { skip("integer writes", "no integer colour attachment formats") }
   }
+
+  /// A `clearAttachments` that clears one target of several leaves the others as they were (the clear's draws leave the targets they
+  /// don't clear off): a pass of an unsigned integer, a float and a signed integer target clears all three, then clears each one
+  /// again alone, and every texel of the other two is judged exactly.
+  func clearsOfOneOfSeveral() throws(GPUError) {
+    guard f.clearAttachments else {
+      skip("clear of one attachment of several", "no clear attachments")
+      return
+    }
+    let formats: [PixelFormat] = [.r32uint, .rgba8, .rg16sint]
+    for format in formats where !d.limits.formats(format).renderTarget {
+      skip("clear of one attachment of several", "\(name(format)) is not a render target")
+      return
+    }
+    let w = 8, h = 8
+    // The first clear of each target, then the second, and the bytes of a texel of each.
+    let first: [ClearColor] = [.uint(7, 0, 0, 0), .float(0, 1, 0, 1), .sint(-3, 5, 0, 0)]
+    let second: [ClearColor] = [.uint(300, 0, 0, 0), .float(1, 0, 1, 0), .sint(1000, -2000, 0, 0)]
+    let firstBytes: [[UInt8]] = [[7, 0, 0, 0], [0, 255, 0, 255], [0xFD, 0xFF, 5, 0]]
+    let secondBytes: [[UInt8]] = [[0x2C, 1, 0, 0], [255, 0, 255, 0], [0xE8, 3, 0x30, 0xF8]]
+    var judged = 0
+    for only in 0..<3 {
+      var targets: [GPUImage] = []
+      for format in formats {
+        targets.append(try image(format, Int32(w), Int32(h), usage: .renderTarget | .copySource | .copyDestination))
+      }
+      var list = GPUCommandList()
+      list.render(RenderingInfo(colors: targets.map { Attachment(image: $0, load: .dontCare) })) { r in
+        let all = ClearRect(x: 0, y: 0, width: UInt32(w), height: UInt32(h))
+        r.clearAttachments([.color(index: 0, first[0]), .color(index: 1, first[1]), .color(index: 2, first[2])], rects: [all])
+        r.clearAttachments([.color(index: only, second[only])], rects: [all])
+      }
+      var reads: [GPUMemory] = []
+      for i in 0..<3 {
+        let m = try d.allocate(.readback, bytes: w * h * 4)
+        list.copy(targets[i], to: m)
+        reads.append(m)
+      }
+      try run(list)
+      for i in 0..<3 {
+        let px = read(reads[i], w * h * 4)
+        let want = i == only ? secondBytes[i] : firstBytes[i]
+        for t in 0..<(w * h) {
+          for k in 0..<4 {
+            judged += 1
+            if px[t * 4 + k] != want[k] {
+              fail("clear of attachment \(only) of three: target \(i) (\(name(formats[i]))) texel \(t) byte \(k) reads \(px[t * 4 + k]), expected \(want[k])")
+            }
+          }
+        }
+      }
+    }
+    ok("clear of one attachment of several: an unsigned integer, a float and a signed integer target, each cleared alone, the others kept, \(judged) bytes exact")
+  }
 }
