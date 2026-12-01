@@ -4,10 +4,15 @@
 // writes, text leaves, paging, watches, create and remove, service nodes
 // and mounts.
 
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 import IDL
 import IPC
 import Node
+import HostSystem
 import Testing
 
 typealias Client = NodeIPC.NodeClient
@@ -16,7 +21,7 @@ typealias Client = NodeIPC.NodeClient
 final class Service: @unchecked Sendable {
   let dispatcher: IPCDispatcher
   let tree: NodeTree
-  var thread = pthread_t()
+  var thread: pthread_t?
   /// What `ctl` was told.
   var commands: [String] = []
   var counter = 0
@@ -27,11 +32,10 @@ final class Service: @unchecked Sendable {
   }
 
   func start() {
-    pthread_create(&thread, nil, { arg in
-      let s = Unmanaged<Service>.fromOpaque(arg!).takeUnretainedValue()
+    thread = startThread {
+      let s = self
       try? s.dispatcher.run()
-      return nil
-    }, Unmanaged.passUnretained(self).toOpaque())
+    }
   }
 
   /// A client of the tree's root.
@@ -53,7 +57,7 @@ final class Service: @unchecked Sendable {
     guard !stopped else { return }
     stopped = true
     dispatcher.stop()
-    pthread_join(thread, nil)
+    if let thread { pthread_join(thread, nil) }
   }
 
   var stopped = false

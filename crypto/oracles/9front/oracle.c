@@ -7,7 +7,10 @@
 #include <libsec.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
+#ifndef __APPLE__
 #include <sys/random.h>
+#endif
 
 #include "include/libsec_oracle.h"
 
@@ -24,12 +27,16 @@ void sysfatal(char *format, ...) {
 
 // curve25519_dh_new's randomness, which the oracle never asks for.
 void genrandom(uchar *p, int n) {
+#ifdef __APPLE__
+  arc4random_buf(p, n);  // macOS has no getrandom
+#else
   while (n > 0) {
     ssize_t got = getrandom(p, n, 0);
     if (got <= 0) sysfatal("getrandom");
     p += got;
     n -= got;
   }
+#endif
 }
 
 int libsec_sha256(const uint8_t *in, size_t n, uint8_t *out) {

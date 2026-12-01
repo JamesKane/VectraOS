@@ -4,7 +4,11 @@
 // GraphemeBreakTest.txt, WordBreakTest.txt (UAX #29) and LineBreakTest.txt
 // (UAX #14), and the generated tables against the data.
 
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
 import TDUnicode
 import Testing
 import UCDGen

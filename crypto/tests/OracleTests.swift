@@ -5,7 +5,11 @@
 // so a fault in the shim fails here, as the oracle, and not as a
 // disagreement with ours.
 
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
 import LibsecOracle
 import TDCrypto
 import Testing

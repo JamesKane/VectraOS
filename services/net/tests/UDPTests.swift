@@ -6,8 +6,16 @@
 // rebinding, the lease's end), a NAK, a conflict declined, and its
 // backoff.
 
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 @testable import Net
 import Testing
 

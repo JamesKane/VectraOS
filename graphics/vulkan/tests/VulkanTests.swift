@@ -1,7 +1,16 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
+import HostSystem
 import Testing
 import Vulkan
 import VulkanGen
@@ -61,8 +70,8 @@ func structLayoutsMatchKhronos() throws {
   try program("#define VK_USE_PLATFORM_FUCHSIA\n#include <vulkan/vulkan.h>")
     .write(toFile: "\(dir)/khronos.c", atomically: true, encoding: .utf8)
   let includeDir = "\(root)/graphics/vulkan/c/include"
-  #expect(system("clang -w -I '\(includeDir)' \(dir)/ours.c -o \(dir)/ours && \(dir)/ours > \(dir)/ours.txt") == 0)
-  #expect(system("clang -w -I '\(dir)' \(dir)/khronos.c -o \(dir)/khronos && \(dir)/khronos > \(dir)/khronos.txt") == 0)
+  #expect(shell("clang -w -I '\(includeDir)' \(dir)/ours.c -o \(dir)/ours && \(dir)/ours > \(dir)/ours.txt") == 0)
+  #expect(shell("clang -w -I '\(dir)' \(dir)/khronos.c -o \(dir)/khronos && \(dir)/khronos > \(dir)/khronos.txt") == 0)
   let ours = try String(contentsOfFile: "\(dir)/ours.txt", encoding: .utf8)
   let theirs = try String(contentsOfFile: "\(dir)/khronos.txt", encoding: .utf8)
   #expect(checks.count > 2000)

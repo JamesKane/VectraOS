@@ -8,13 +8,18 @@
 // UDP: a connected pair and an announced conversation's headers. The
 // interface's files.
 
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 import IPC
 @testable import IP
 import Net
 import Node
 import Synchronization
 import Sys
+import HostSystem
 import Testing
 
 /// A host: a stack under a tree, served on a dispatcher of its own.
@@ -22,7 +27,7 @@ final class Host: @unchecked Sendable {
   let dispatcher: IPCDispatcher
   let tree: NodeTree
   var ip: IP!
-  var thread = pthread_t()
+  var thread: pthread_t?
   let ns = Namespace()
 
   init(mac: UInt64, address: IPv4Address, wire: Wire, side: Int) throws {
@@ -33,11 +38,10 @@ final class Host: @unchecked Sendable {
     stack.configureIPv4(address, prefixLength: 24)
     ip = IP(tree: tree, at: "", stack: stack,
             link: IPLink(device: "/net/ether0", transmit: { wire.carry($0, from: side) }, wake: { _ in }))
-    pthread_create(&thread, nil, { arg in
-      let h = Unmanaged<Host>.fromOpaque(arg!).takeUnretainedValue()
+    thread = startThread {
+      let h = self
       try? h.dispatcher.run()
-      return nil
-    }, Unmanaged.passUnretained(self).toOpaque())
+    }
     let ends = try Channel.create()
     try tree.serve(ends.b)
     try ns.mount(ends.a, at: "/net")
@@ -45,7 +49,7 @@ final class Host: @unchecked Sendable {
 
   func stop() {
     dispatcher.stop()
-    pthread_join(thread, nil)
+    if let thread { pthread_join(thread, nil) }
   }
 }
 
@@ -56,13 +60,13 @@ final class Wire: @unchecked Sendable {
   var queue: [(to: Int, frame: [UInt8])] = []
   var hosts: [Host] = []
   let done = Atomic<Bool>(false)
-  var thread = pthread_t()
+  var thread: pthread_t?
 
   func carry(_ frame: [UInt8], from side: Int) { lock.withLock { queue.append((1 - side, frame)) } }
 
   func start() {
-    pthread_create(&thread, nil, { arg in
-      let w = Unmanaged<Wire>.fromOpaque(arg!).takeUnretainedValue()
+    thread = startThread {
+      let w = self
       while !w.done.load(ordering: .relaxed) {
         let batch = w.lock.withLock {
           defer { w.queue = [] }
@@ -73,13 +77,12 @@ final class Wire: @unchecked Sendable {
         for h in w.hosts { h.ip.poll(now: Clock.monotonic()) }
         if batch.isEmpty { Sys.sleep(until: Clock.monotonic() + 200_000) }
       }
-      return nil
-    }, Unmanaged.passUnretained(self).toOpaque())
+    }
   }
 
   func stop() {
     done.store(true, ordering: .relaxed)
-    pthread_join(thread, nil)
+    if let thread { pthread_join(thread, nil) }
   }
 }
 

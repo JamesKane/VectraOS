@@ -3,7 +3,11 @@
 // The corpus of real firmware tables (vx acpi; drivers/bus/acpi/README.md),
 // out of the tree in .cache/acpi. Tests over it skip when it's absent.
 
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
 import TDACPI
 
 enum Corpus {

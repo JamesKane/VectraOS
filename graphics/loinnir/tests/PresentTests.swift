@@ -3,7 +3,11 @@
 // GPU frames in a real window, through dmabuf. Opens a window for about a
 // second, so it runs only with TODHCHAI_LIVE_WINDOWS=1.
 
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 import Loinnir
 import Testing
 import Todhchai

@@ -4,7 +4,11 @@
 // 32 KiB, many entries in flight, the end of a file, errors in their
 // completions, one pair a channel, and the pair gone with its channel.
 
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 import IPC
 import Node
 import Testing

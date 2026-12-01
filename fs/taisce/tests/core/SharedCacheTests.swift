@@ -3,7 +3,11 @@
 // The readers' shared cache: hits match what was verified, collisions keep
 // two ways, and threads filling and reading one slot never see a mix.
 
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 import Synchronization
 import Taisce
 import TaisceHost

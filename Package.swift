@@ -71,7 +71,7 @@ let ipc: [Target] = [
   // Node (system/node, V2): the protocol every service serves, batched
   // (D18, D64), the tree helper that serves it, namespaces and /srv.
   .target(name: "Node", dependencies: ["IPC", "Ring"], path: "system/node/lib", swiftSettings: tier0),
-  .testTarget(name: "NodeTests", dependencies: ["Node", "IPC", "IDL"], path: "system/node/tests",
+  .testTarget(name: "NodeTests", dependencies: ["HostSystem", "Node", "IPC", "IDL"], path: "system/node/tests",
               exclude: ["native"], swiftSettings: [.enableExperimentalFeature("Lifetimes")]),
   // crash-test(8)'s plan (services/fs/crash-test): files' bytes and a cut's verdict.
   .target(name: "CrashPlan", path: "services/fs/crash-test/lib", swiftSettings: tier0),
@@ -89,9 +89,9 @@ let ipc: [Target] = [
   // files; hosted, over a namespace a test installs.
   .target(name: "FDIO", dependencies: ["Fs", "Node", "IPC"], path: "system/fdio",
           exclude: ["native", "tests", "README.md"], sources: ["lib", "hosted"], swiftSettings: tier0),
-  .testTarget(name: "FDIOTests", dependencies: ["FDIO", "Node", "IPC"], path: "system/fdio/tests", exclude: ["native"]),
+  .testTarget(name: "FDIOTests", dependencies: ["HostSystem", "FDIO", "Node", "IPC"], path: "system/fdio/tests", exclude: ["native"]),
   // rcport: our rc on Linux, which `vx rc-oracle` checks against 9front's (D70).
-  .executableTarget(name: "rcport", dependencies: ["Rc"], path: "tools/rc-oracle/port",
+  .executableTarget(name: "rcport", dependencies: ["Rc", "HostSystem"], path: "tools/rc-oracle/port",
                     swiftSettings: [.swiftLanguageMode(.v5)]),
   // rc, the shell (shell/rc, V2: tier 1 natively): its grammar and
   // evaluation, over a system.
@@ -102,7 +102,7 @@ let ipc: [Target] = [
   .testTarget(name: "DriveTests", dependencies: ["Drive"], path: "shell/drive/tests"),
   // The shell's file commands (shell/commands, V2: tier 1 natively, with rc).
   .target(name: "Commands", dependencies: ["Fs", "Guide", "Node", "IPC"], path: "shell/commands/lib"),
-  .testTarget(name: "CommandsTests", dependencies: ["Commands", "Node", "IPC"], path: "shell/commands/tests"),
+  .testTarget(name: "CommandsTests", dependencies: ["HostSystem", "Commands", "Node", "IPC"], path: "shell/commands/tests"),
   // Directives (D86): the one record format, one directive a line: the
   // launcher's manifests, drivers' and the manual's page headers.
   .target(name: "Directives", path: "system/directives/lib", swiftSettings: tier0),
@@ -120,7 +120,7 @@ let ipc: [Target] = [
   // interpreter, todhchai's; tier 0. Its tests run over a corpus of
   // firmware tables out of the tree (vx acpi).
   .target(name: "TDACPI", path: "drivers/bus/acpi/lib", swiftSettings: tier0),
-  .testTarget(name: "ACPITests", dependencies: ["TDACPI"], path: "drivers/bus/acpi/tests", exclude: ["native"]),
+  .testTarget(name: "ACPITests", dependencies: ["HostSystem", "TDACPI"], path: "drivers/bus/acpi/tests", exclude: ["native"]),
   // Cryptography, ours (D89): tier 0, optimized even in debug builds (every
   // Taisce block is hashed). 9front's libsec is the tests' oracle, host only.
   // TDCryptoAccel: AES in the CPU's instructions (D153).
@@ -133,7 +133,7 @@ let ipc: [Target] = [
   // The TLS 1.3 client (D190): a library a protocol service links, tier 0.
   // Its tests run RFC 8448's trace and a handshake with `openssl s_server`.
   .target(name: "TLS", dependencies: ["TDCrypto", "Node", "IPC"], path: "system/tls/lib", swiftSettings: tier0),
-  .testTarget(name: "TLSTests", dependencies: ["TLS", "TDCrypto"], path: "system/tls/tests",
+  .testTarget(name: "TLSTests", dependencies: ["TLS", "TDCrypto", "HostSystem"], path: "system/tls/tests",
               exclude: ["native", "pki", "boot-tls.sh"]),
   // Unicode (text/unicode, todhchai's): normalization, case folding and
   // segmentation over tables ucdgen writes from data/unicode; tier 0.
@@ -310,7 +310,7 @@ let ipc: [Target] = [
               exclude: ["native"]),
   // The net class (D82): a NIC as Plan 9's ether(3) directory.
   .target(name: "NetClass", dependencies: ["Node", "IPC", "Sys"], path: "drivers/net/lib", swiftSettings: tier0),
-  .testTarget(name: "NetClassTests", dependencies: ["NetClass", "Node", "IPC", "Sys"], path: "drivers/net/tests"),
+  .testTarget(name: "NetClassTests", dependencies: ["HostSystem", "NetClass", "Node", "IPC", "Sys"], path: "drivers/net/tests"),
   // The K1 EMAC's registers, descriptors, PHY and node (bin/k1-emac's lib; its
   // MAC and rings are the device's).
   .target(name: "K1Emac", dependencies: ["DriverHost"], path: "drivers/net/k1-emac/lib", exclude: ["Mac.swift", "Rings.swift"], swiftSettings: tier0),
@@ -322,7 +322,7 @@ let ipc: [Target] = [
   // /net's protocols over it, as Plan 9's ip(3) (D79).
   .target(name: "IP", dependencies: ["Net", "Node", "IPC", "Sys"], path: "services/net/ip", exclude: ["tests"],
           swiftSettings: tier0),
-  .testTarget(name: "IPTests", dependencies: ["IP", "Net", "Node", "IPC", "Sys"], path: "services/net/ip/tests"),
+  .testTarget(name: "IPTests", dependencies: ["HostSystem", "IP", "Net", "Node", "IPC", "Sys"], path: "services/net/ip/tests"),
   // Names (D79): the network database, cs and dns, as Plan 9's ndb(8).
   // ndb(6)'s format, the system's one rules syntax (D109), which ndb and
   // the themes read.
@@ -330,7 +330,7 @@ let ipc: [Target] = [
   .testTarget(name: "NdbFileTests", dependencies: ["NdbFile"], path: "system/ndb/tests"),
   .target(name: "Ndb", dependencies: ["NdbFile", "Net", "Node", "IPC", "Sys"], path: "services/ndb/lib",
           swiftSettings: tier0),
-  .testTarget(name: "NdbTests", dependencies: ["Ndb", "IP", "Net", "Node", "IPC", "Sys"], path: "services/ndb/tests"),
+  .testTarget(name: "NdbTests", dependencies: ["HostSystem", "Ndb", "IP", "Net", "Node", "IPC", "Sys"], path: "services/ndb/tests"),
   // 9gate (D77, D78): 9P2000's codec, and Noise IK, its transport. 9front's
   // fcall(2) is the codec's oracle, host only, as libsec is crypto's (D89).
   .target(name: "NineP", path: "services/9gate/p9", swiftSettings: tier0),
@@ -362,7 +362,7 @@ let ipc: [Target] = [
   .target(name: "CpuServer", dependencies: ["CpuProtocol", "Gate", "IPC", "Net", "NineP", "Node", "Sys"],
           path: "services/cpu/lib", swiftSettings: tier0),
   .testTarget(name: "CpuTests", dependencies: ["CpuProtocol", "CpuServer", "CpuTerminal", "Gate", "IPC", "Ndb", "Node", "Noise",
-                                              "Sys"],
+                                              "Sys", "HostSystem"],
               path: "services/cpu/tests"),
   // kbdfs (D83): the keyboard and the console, after 9front's.
   .target(name: "Kbdfs", dependencies: ["TDUnicode"], path: "services/kbdfs/lib", swiftSettings: tier0),
@@ -372,7 +372,7 @@ let ipc: [Target] = [
   .testTarget(name: "MouseTests", dependencies: ["Mouse"], path: "services/mouse/tests"),
   // /proc (V3, D79): a directory a process, notes posted through it (D87).
   .target(name: "Proc", dependencies: ["Node", "IPC"], path: "services/proc/lib", swiftSettings: tier0),
-  .testTarget(name: "ProcTests", dependencies: ["Proc", "Node", "IPC"], path: "services/proc/tests"),
+  .testTarget(name: "ProcTests", dependencies: ["HostSystem", "Proc", "Node", "IPC"], path: "services/proc/tests"),
   // Crash records (D191): the kernel panic record's format, shared by the
   // kernel and crashd, and crashd's files and policy.
   .target(name: "CrashLog", path: "lib/crashlog/CrashLog", swiftSettings: tier0),
@@ -460,7 +460,7 @@ let text: [Target] = [
   .target(name: "TDVulkan", path: "graphics/vulkan/c"),
   .target(name: "Vulkan", dependencies: ["TDVulkan"], path: "graphics/vulkan/swift",
           sources: ["Vulkan.swift", "generated", "hosted"], swiftSettings: tier0),
-  .testTarget(name: "VulkanTests", dependencies: ["Vulkan", "VulkanGen"], path: "graphics/vulkan/tests"),
+  .testTarget(name: "VulkanTests", dependencies: ["Vulkan", "VulkanGen", "HostSystem"], path: "graphics/vulkan/tests"),
   .target(name: "VenusGen", dependencies: ["VulkanGen", "XMLReader"], path: "graphics/venus/gen"),
   .target(name: "TDVenus", path: "graphics/venus/c"),
   .target(name: "Venus", dependencies: ["TDVenus"], path: "graphics/venus/lib", swiftSettings: tier0),
@@ -478,7 +478,7 @@ let text: [Target] = [
   // loader (TODHCHAI_VULKAN_LIBRARY).
   .target(name: "VulkanLoader", dependencies: ["TDVulkan"], path: "graphics/vulkan/loader", swiftSettings: tier0),
   .target(name: "VulkanDrivers", dependencies: ["VenusDriver", "VenusVtest"],
-          path: "graphics/vulkan/drivers/hosted", linkerSettings: [.unsafeFlags(["-Xlinker", "-z", "-Xlinker", "nodelete"])]),
+          path: "graphics/vulkan/drivers/hosted", linkerSettings: [.unsafeFlags(["-Xlinker", "-z", "-Xlinker", "nodelete"], .when(platforms: [.linux]))]),  // ELF only
   // The core (D174 section 1, gpucore(2)): what a native GPU driver implements and Loinnir is written on. Tier 0,
   // no graphics API in it; its backends are graphics/core/vulkan and graphics/core/mali.
   .target(name: "GPUCore", path: "graphics/core", sources: ["Types.swift", "Formats.swift", "Images.swift", "PipelineState.swift", "Commands.swift", "Rules.swift", "Device.swift", "Present.swift", "Sparse.swift"],
@@ -570,7 +570,7 @@ let text: [Target] = [
                                          "Shape", "OpenType", "TDUnicode"],
           path: "ui/core/lib", swiftSettings: tier0),
   .testTarget(name: "UICoreTests", dependencies: ["UICore", "AccessTree", "IconGen", "Light", "PixelKernels", "Raster", "TextLayout", "GlyphAtlas",
-                                                 "OpenType"],
+                                                 "OpenType", "HostSystem"],
               path: "ui/core/tests", swiftSettings: [.unsafeFlags(["-O"], .when(configuration: .debug))]),
   // UIGPU (D193): UICore's display list drawn by Loinnir. Its lowering, which needs no GPU, is tested here; its shader's
   // pixels are checked on a GPU (uigpu-test: Venus, the board).
@@ -689,7 +689,7 @@ let package = Package(
     .target(name: "TDTraceCPU", path: "system/trace/c"),
     .target(name: "Trace", dependencies: ["TraceFormat", "Ring", "TDTraceCPU"], path: "system/trace/writer",
             exclude: ["native"], swiftSettings: [.enableExperimentalFeature("Lifetimes")]),
-    .testTarget(name: "TraceTests", dependencies: ["Trace", "TraceReader"], path: "system/trace/tests",
+    .testTarget(name: "TraceTests", dependencies: ["Trace", "TraceReader", "HostSystem"], path: "system/trace/tests",
                 exclude: ["native"]),
     .target(name: "Bench", path: "tools/bench/lib"),
     .testTarget(name: "BenchTests", dependencies: ["Bench"], path: "tools/bench/tests"),
@@ -744,7 +744,7 @@ let package = Package(
     .target(name: "Sys", dependencies: ["SysABI", "SysHost"], path: "system/sys",
             exclude: ["abi", "host", "tests", "floor", "native", "backend/native"], sources: ["api", "backend/host"],
             swiftSettings: tier0 + c23),
-    .testTarget(name: "SysTests", dependencies: ["Sys", "SysHost"], path: "system/sys/tests", exclude: ["native", "warmboot"],
+    .testTarget(name: "SysTests", dependencies: ["Sys", "SysHost", "HostSystem"], path: "system/sys/tests", exclude: ["native", "warmboot"],
                 swiftSettings: c23),
     // Our libc (system/libc, V2), tier 0, tested against the host's glibc.
     // native/ exports the functions under their C names: CMake's build
@@ -754,15 +754,15 @@ let package = Package(
     .target(name: "LibC", path: "system/libc", exclude: ["README.md", "native", "tests", "pthread", "include"],
             swiftSettings: tier0 + [.enableExperimentalFeature("Extern"), .unsafeFlags(["-O"], .when(configuration: .debug))]),
     .target(name: "TDFloat128", path: "system/libc/tests/float128"),  // glibc's binary128, for the tests
-    .testTarget(name: "LibCTests", dependencies: ["LibC", "TDFloat128"], path: "system/libc/tests",
+    .testTarget(name: "LibCTests", dependencies: ["LibC", "TDFloat128", "HostSystem"], path: "system/libc/tests",
                 exclude: ["float128"]),
     // Its pthreads, a module of their own: natively over the floor
     // (CMake), hosted over Sys, for the tests that compare them with glibc's.
     .target(name: "TDAtomic", path: "system/libc/pthread/c"),
-    .target(name: "PThread", dependencies: ["Sys", "TDAtomic"], path: "system/libc/pthread",
+    .target(name: "PThread", dependencies: ["Sys", "TDAtomic", "HostSystem"], path: "system/libc/pthread",
             exclude: ["c", "native", "tests", "platform/floor"], sources: ["lib", "platform/hosted"],
             swiftSettings: tier0 + c23),
-    .testTarget(name: "PThreadTests", dependencies: ["PThread", "Sys"], path: "system/libc/pthread/tests",
+    .testTarget(name: "PThreadTests", dependencies: ["PThread", "Sys", "HostSystem"], path: "system/libc/pthread/tests",
                 swiftSettings: c23),
     // ELF images as croi loads them (lib/elf: the kernel's, the loader's
     // and userboot's) and the dynamic linker's core (system/ld, V2), tested

@@ -6,7 +6,11 @@
 // the specimen page renders (td text-specimen writes it; TODHCHAI_SPECIMEN
 // names a file to write it to here, as a binary PPM).
 
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
 import GlyphAtlas
 import OpenType
 import Testing

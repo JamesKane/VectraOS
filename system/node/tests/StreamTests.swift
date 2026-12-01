@@ -9,7 +9,11 @@
 // (D94), plainly and through the ring, its bytes in order. A channel's own
 // stream takes its own writes too: a query, and its answer read back.
 
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 import IPC
 @testable import Node
 import Synchronization

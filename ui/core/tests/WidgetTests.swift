@@ -9,7 +9,11 @@
 // dragging, replacing the selection, a click's caret, an IME's preedit,
 // focus taken and lost).
 
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
 import GlyphAtlas
 import OpenType
 import Testing

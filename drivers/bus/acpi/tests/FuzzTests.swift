@@ -6,7 +6,11 @@
 // goes to stderr first, unbuffered, so a crash names its input.
 // TODHCHAI_ACPI_FUZZ=N runs N mutants a table instead of the few td ci runs.
 
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 @testable import TDACPI
 import Testing
 

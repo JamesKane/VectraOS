@@ -155,3 +155,24 @@ func facts(ctest: [String]? = ["boot-smoke", "boot-lean", "boot-launch"]) -> Ris
   let qemu = "set(CROI_QEMU ${PROJECT_SOURCE_DIR}/tools/qemu.sh)\n"
   #expect(buildReferences(changed: ["add_test(NAME boot-x COMMAND ${CROI_QEMU})"], text: qemu + text).paths == [])
 }
+
+// MARK: Host portability
+
+@Test func anUnconditionalGlibcImportIsRefused() {
+  let bad = hostPortabilityProblems(path: "a.swift", text: "import Foundation\nimport Glibc\nimport Testing\n")
+  #expect(bad == ["a.swift:2: `import Glibc` outside `#if canImport(Glibc)`; add `#elseif canImport(Darwin) import Darwin`"])
+}
+
+@Test func aGuardedGlibcImportPasses() {
+  #expect(hostPortabilityProblems(path: "a.swift", text: "#if canImport(Glibc)\nimport Glibc\n#elseif canImport(Darwin)\nimport Darwin\n#endif\n").isEmpty)
+  #expect(hostPortabilityProblems(path: "a.swift", text: "#if os(Linux)\n  import Glibc\n#endif\n").isEmpty)
+  // The guard ended: the next import is bare again.
+  #expect(hostPortabilityProblems(path: "a.swift", text: "#if canImport(Glibc)\n#endif\nimport Glibc\n").count == 1)
+}
+
+@Test func theMacHasNoGlibcModuleToQualifyWith() {
+  #expect(hostPortabilityProblems(path: "a.swift", text: "let n = Glibc.close(fd)\n").count == 1)
+  #expect(hostPortabilityProblems(path: "a.swift", text: "let n = HostSystem.close(fd)\n").isEmpty)
+  #expect(hostPortabilityProblems(path: "a.swift", text: "// compared with Glibc.strtod\n").isEmpty)
+  #expect(hostPortabilityProblems(path: "a.swift", text: "#if canImport(Glibc)\nlet n = Glibc.close(fd)\n#endif\n").isEmpty)
+}

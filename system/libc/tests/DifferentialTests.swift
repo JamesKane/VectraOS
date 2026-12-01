@@ -5,7 +5,12 @@
 // buffers, comparing results and every byte of the buffers afterwards, so a
 // write outside the intended range shows too. Seeded, so a failure repeats.
 
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
+import HostSystem
 import LibC
 import Testing
 
@@ -52,7 +57,7 @@ func sign(_ x: Int32) -> Int32 { x < 0 ? -1 : x > 0 ? 1 : 0 }
     let n = r.below(257), d = r.below(size - 256), s = r.below(size - 256)
     var (host, ours) = twin(&r)
     let src = (0..<size).map { _ in UInt8(truncatingIfNeeded: r.next()) }
-    let hr = host.withUnsafeMutableBytes { h in src.withUnsafeBytes { Glibc.memcpy(h.baseAddress! + d, $0.baseAddress! + s, n)! - h.baseAddress! } }
+    let hr = host.withUnsafeMutableBytes { h in src.withUnsafeBytes { HostSystem.memcpy(h.baseAddress! + d, $0.baseAddress! + s, n)! - h.baseAddress! } }
     let or = ours.withUnsafeMutableBytes { o in src.withUnsafeBytes { LibC.memcpy(o.baseAddress! + d, $0.baseAddress! + s, UInt(n)) - o.baseAddress! } }
     #expect(host == ours && hr == or, "case \(i): n \(n) dest +\(d) src +\(s)")
     if host != ours { return }
@@ -64,7 +69,7 @@ func sign(_ x: Int32) -> Int32 { x < 0 ? -1 : x > 0 ? 1 : 0 }
   for i in 0..<cases {
     let n = r.below(257), d = r.below(size - 256), s = max(0, min(size - 256 - 1, d + r.below(65) - 32))
     var (host, ours) = twin(&r)
-    _ = host.withUnsafeMutableBytes { Glibc.memmove($0.baseAddress! + d, $0.baseAddress! + s, n) }
+    _ = host.withUnsafeMutableBytes { HostSystem.memmove($0.baseAddress! + d, $0.baseAddress! + s, n) }
     _ = ours.withUnsafeMutableBytes { LibC.memmove($0.baseAddress! + d, $0.baseAddress! + s, UInt(n)) }
     #expect(host == ours, "case \(i): n \(n) dest +\(d) src +\(s)")
     if host != ours { return }
@@ -76,7 +81,7 @@ func sign(_ x: Int32) -> Int32 { x < 0 ? -1 : x > 0 ? 1 : 0 }
   for i in 0..<cases {
     let n = r.below(257), d = r.below(size - 256), c = r.cArgument(UInt8(truncatingIfNeeded: r.next()))
     var (host, ours) = twin(&r)
-    _ = host.withUnsafeMutableBytes { Glibc.memset($0.baseAddress! + d, c, n) }
+    _ = host.withUnsafeMutableBytes { HostSystem.memset($0.baseAddress! + d, c, n) }
     _ = ours.withUnsafeMutableBytes { LibC.memset($0.baseAddress! + d, c, UInt(n)) }
     #expect(host == ours, "case \(i): n \(n) +\(d) c \(c)")
     if host != ours { return }
@@ -92,7 +97,7 @@ func sign(_ x: Int32) -> Int32 { x < 0 ? -1 : x > 0 ? 1 : 0 }
     var b = a
     if n > 0 && r.below(4) != 0 { b[r.below(n)] = UInt8(truncatingIfNeeded: r.next()) }
     b[n] = ~a[n]  // past the end: must not be looked at
-    let host = a.withUnsafeBytes { x in b.withUnsafeBytes { Glibc.memcmp(x.baseAddress!, $0.baseAddress!, n) } }
+    let host = a.withUnsafeBytes { x in b.withUnsafeBytes { HostSystem.memcmp(x.baseAddress!, $0.baseAddress!, n) } }
     let ours = a.withUnsafeBytes { x in b.withUnsafeBytes { LibC.memcmp(x.baseAddress!, $0.baseAddress!, UInt(n)) } }
     let bc = a.withUnsafeBytes { x in b.withUnsafeBytes { LibC.bcmp(x.baseAddress!, $0.baseAddress!, UInt(n)) } }
     #expect(sign(host) == sign(ours) && (host == 0) == (bc == 0), "case \(i): n \(n)")
@@ -105,7 +110,7 @@ func sign(_ x: Int32) -> Int32 { x < 0 ? -1 : x > 0 ? 1 : 0 }
     let n = r.below(200)
     let buffer = (0..<max(n, 1)).map { _ in UInt8(r.below(8)) }  // small alphabet: hits and misses
     let c = r.cArgument(UInt8(r.below(9)))
-    let host = buffer.withUnsafeBytes { b in Glibc.memchr(b.baseAddress!, c, n).map { UnsafeRawPointer($0) - b.baseAddress! } }
+    let host = buffer.withUnsafeBytes { b in HostSystem.memchr(b.baseAddress!, c, n).map { UnsafeRawPointer($0) - b.baseAddress! } }
     let ours = buffer.withUnsafeBytes { b in LibC.memchr(b.baseAddress!, c, UInt(n)).map { $0 - b.baseAddress! } }
     #expect(host == ours, "case \(i): n \(n) c \(c)")
   }
@@ -122,8 +127,8 @@ func string(_ r: inout Random, length: Int) -> [CChar] {
   var r = Random(state: 6)
   for i in 0..<cases {
     let s = string(&r, length: r.below(300)), maxlen = r.below(320)
-    #expect(Glibc.strlen(s) == Int(LibC.strlen(s)), "case \(i)")
-    #expect(Glibc.strnlen(s, maxlen) == Int(LibC.strnlen(s, UInt(maxlen))), "case \(i): maxlen \(maxlen)")
+    #expect(HostSystem.strlen(s) == Int(LibC.strlen(s)), "case \(i)")
+    #expect(HostSystem.strnlen(s, maxlen) == Int(LibC.strnlen(s, UInt(maxlen))), "case \(i): maxlen \(maxlen)")
   }
 }
 
@@ -134,8 +139,8 @@ func string(_ r: inout Random, length: Int) -> [CChar] {
     var b = r.below(3) == 0 ? a : string(&r, length: r.below(12))
     if r.below(3) == 0 { b = Array(a.prefix(r.below(a.count))) + [0] }
     let n = r.below(16)
-    #expect(sign(Glibc.strcmp(a, b)) == sign(LibC.strcmp(a, b)), "case \(i)")
-    #expect(sign(Glibc.strncmp(a, b, n)) == sign(LibC.strncmp(a, b, UInt(n))), "case \(i): n \(n)")
+    #expect(sign(HostSystem.strcmp(a, b)) == sign(LibC.strcmp(a, b)), "case \(i)")
+    #expect(sign(HostSystem.strncmp(a, b, n)) == sign(LibC.strncmp(a, b, UInt(n))), "case \(i): n \(n)")
   }
 }
 
@@ -155,8 +160,8 @@ func string(_ r: inout Random, length: Int) -> [CChar] {
     var b = r.below(3) == 0 ? word(r.below(10)) : a.map(flipped)
     if r.below(4) == 0 { b = Array(b.dropLast().prefix(r.below(b.count))) + [0] }
     let n = r.below(12)
-    #expect(sign(Glibc.strcasecmp(a, b)) == sign(LibC.strcasecmp(a, b)), "case \(i)")
-    #expect(sign(Glibc.strncasecmp(a, b, n)) == sign(LibC.strncasecmp(a, b, UInt(n))), "case \(i): n \(n)")
+    #expect(sign(HostSystem.strcasecmp(a, b)) == sign(LibC.strcasecmp(a, b)), "case \(i)")
+    #expect(sign(HostSystem.strncasecmp(a, b, n)) == sign(LibC.strncasecmp(a, b, UInt(n))), "case \(i): n \(n)")
   }
 }
 
@@ -167,8 +172,8 @@ func string(_ r: inout Random, length: Int) -> [CChar] {
     let c = r.below(6) == 0 ? r.cArgument(0) : r.cArgument(UInt8(bitPattern: string(&r, length: 1)[0]))
     s.withUnsafeBufferPointer { p in
       let base = p.baseAddress!
-      let hostFirst = Glibc.strchr(base, c).map { UnsafePointer($0) - base }
-      let hostLast = Glibc.strrchr(base, c).map { UnsafePointer($0) - base }
+      let hostFirst = HostSystem.strchr(base, c).map { UnsafePointer($0) - base }
+      let hostLast = HostSystem.strrchr(base, c).map { UnsafePointer($0) - base }
       #expect(hostFirst == LibC.strchr(base, c).map { $0 - base }, "case \(i): c \(c)")
       #expect(hostLast == LibC.strrchr(base, c).map { $0 - base }, "case \(i): c \(c)")
     }
@@ -182,7 +187,7 @@ func string(_ r: inout Random, length: Int) -> [CChar] {
     var host = [CChar](repeating: 0x55, count: 256), ours = host
     host.replaceSubrange(0..<first.count, with: first)
     ours.replaceSubrange(0..<first.count, with: first)
-    _ = Glibc.strcat(&host, second)
+    _ = HostSystem.strcat(&host, second)
     _ = LibC.strcat(&ours, second)
     #expect(host == ours, "case \(i)")
   }
@@ -193,7 +198,7 @@ func string(_ r: inout Random, length: Int) -> [CChar] {
   for i in 0..<cases {
     let s = string(&r, length: r.below(60)), n = r.below(80)
     var host = [CChar](repeating: 0x55, count: 128), ours = host
-    _ = Glibc.strncpy(&host, s, n)
+    _ = HostSystem.strncpy(&host, s, n)
     _ = LibC.strncpy(&ours, s, UInt(n))
     #expect(host == ours, "case \(i): n \(n) length \(s.count - 1)")
   }
@@ -207,11 +212,11 @@ func string(_ r: inout Random, length: Int) -> [CChar] {
     s.append(0)
     let n = UInt(r.below(50))
     s.withUnsafeBufferPointer { p in
-      let host = Glibc.strndup(p.baseAddress!, Int(n)), ours = LibC.strndup(p.baseAddress!, n)
+      let host = HostSystem.strndup(p.baseAddress!, Int(n)), ours = LibC.strndup(p.baseAddress!, n)
       #expect(String(cString: host!) == String(cString: ours!), "case \(i): strndup(\(n))")
       free(host)
       free(ours)
-      let hd = Glibc.strdup(p.baseAddress!), od = LibC.strdup(p.baseAddress!)
+      let hd = HostSystem.strdup(p.baseAddress!), od = LibC.strdup(p.baseAddress!)
       #expect(String(cString: hd!) == String(cString: od!), "case \(i): strdup")
       free(hd)
       free(od)

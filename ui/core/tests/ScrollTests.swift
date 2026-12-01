@@ -5,7 +5,11 @@
 // the content overflows, in room the box keeps, an arrow a line, the
 // track a page, the thumb dragged. TODHCHAI_SCROLL_SAMPLE=FILE draws one.
 
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
 import GlyphAtlas
 import Testing
 import TextLayout

@@ -10,8 +10,16 @@
 // integers, where the reader keeps them exact.
 
 import CFreeType
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 import OpenType
 import Testing
 

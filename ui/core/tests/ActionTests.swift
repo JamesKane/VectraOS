@@ -6,7 +6,11 @@
 // output.
 
 import AccessTree
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
 import GlyphAtlas
 import Testing
 import TextLayout

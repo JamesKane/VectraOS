@@ -56,7 +56,10 @@ An arch whose tree isn't configured has its names left unchecked, and says so.
 
 It also checks each mutants file (vx-mutate(1)): its `suite` is a test target, and each file its edits name is in the tree.
 
-`vx test --host` builds and runs the Swift Testing tests of each named SwiftPM test target alone, by `swift test --filter` on Linux; on macOS, where `swift test` builds every target and some need Glibc, by `swift build --target` and the toolchain's `swiftpm-testing-helper`.
+And it checks that the host tests build on the Mac as well as on Linux, since a test that depends on the development platform is an anti-pattern: in every Swift file under a SwiftPM target's path, an `import Glibc` must be under an `#if` naming Glibc (with `#elseif canImport(Darwin)` importing Darwin), and no name is qualified with `Glibc.` (the Mac has no such module; `HostSystem.name`, from `import HostSystem`, is the same call on both).
+A test that compares with glibc's own behaviour keeps that check on Linux, and on other hosts is a test disabled with the reason, so the run lists it as skipped.
+
+`vx test --host` builds and runs the Swift Testing tests of each named SwiftPM test target alone, by `swift test --filter` on Linux; on macOS, where `swift test` builds every target first, by `swift build --target` and the toolchain's `swiftpm-testing-helper`.
 Where `vx test --changed` names a suite whose tests or safeguards the change touched, it prints that `vx mutate` is at risk, and does not run it.
 
 Each step's output goes to `build/vx/<arch>-configure.log`, `<arch>-build.log` or `<arch>-test.log`.

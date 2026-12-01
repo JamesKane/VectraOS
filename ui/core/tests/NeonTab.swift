@@ -3,7 +3,11 @@
 // The themes UICore's tests draw in (D109): Neon Tab's file from the tree,
 // and its high-contrast variant, which is todhchai's accessible theme.
 
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
 import UICore
 
 extension Theme {

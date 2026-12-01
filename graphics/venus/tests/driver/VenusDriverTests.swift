@@ -5,8 +5,16 @@
 // points driving it as an application would. Skipped when the server isn't
 // installed (`sudo dnf install virglrenderer-test-server`).
 
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 import TDVenus
 import Testing
 import Venus

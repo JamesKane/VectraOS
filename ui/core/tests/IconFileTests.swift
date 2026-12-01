@@ -5,7 +5,11 @@
 // not an icon file, or is one that would hurt the rasterizer, is refused, with the line; and a loaded icon
 // reaches the screen, each under its own atlas id.
 
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
 import GlyphAtlas
 import IconGen
 import Raster

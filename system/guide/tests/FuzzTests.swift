@@ -6,7 +6,11 @@
 // crash there repeats; GUIDE_FUZZ=N runs N, each mutant's seed written to
 // stderr first, unbuffered, so a crash names its input.
 
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 @testable import Guide
 import Testing
 

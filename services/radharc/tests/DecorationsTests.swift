@@ -4,7 +4,11 @@
 // Neon Tab's are the focused colours todhchai's Radharc hardcoded (the
 // desk, the cyan edge, the amber tab and its dark title).
 
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
 import Radharc
 import Testing
 import Themes

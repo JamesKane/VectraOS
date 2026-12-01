@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 import Foundation
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 import Trace
 import TraceReader
+import HostSystem
 import Testing
 
 let work = TraceName("work")
@@ -12,14 +17,7 @@ let depth = TraceName("depth")
 
 /// Runs `body` on a new thread, which has no ring yet, and waits for it.
 func onNewThread(_ body: @escaping @Sendable () -> Void) {
-  final class Box: @unchecked Sendable { let body: @Sendable () -> Void; init(_ b: @escaping @Sendable () -> Void) { body = b } }
-  var thread = pthread_t()
-  let box = Unmanaged.passRetained(Box(body)).toOpaque()
-  pthread_create(&thread, nil, { arg in
-    let b = Unmanaged<Box>.fromOpaque(arg!).takeRetainedValue()
-    b.body()
-    return nil
-  }, box)
+  guard let thread = startThread(body) else { return }
   pthread_join(thread, nil)
 }
 

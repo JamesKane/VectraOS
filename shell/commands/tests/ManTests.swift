@@ -3,16 +3,21 @@
 // man, lookman and sig over a manual served by a NodeTree at /lib/man.
 
 import Commands
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 import IPC
 import Node
+import HostSystem
 import Testing
 
 final class ManualRig: @unchecked Sendable {
   let dispatcher: IPCDispatcher
   let tree: NodeTree
   let ns = Namespace()
-  var thread = pthread_t()
+  var thread: pthread_t?
 
   static let index = """
     name\tpage\tsection\tnode\tsummary\tkeys
@@ -71,11 +76,10 @@ final class ManualRig: @unchecked Sendable {
     tree.file("index", Array(Self.index.utf8))
     tree.file("1/ls", Array(Self.ls.utf8))
     tree.file("2/handle", Array(Self.handle.utf8))
-    pthread_create(&thread, nil, { arg in
-      let r = Unmanaged<ManualRig>.fromOpaque(arg!).takeUnretainedValue()
+    thread = startThread {
+      let r = self
       try? r.dispatcher.run()
-      return nil
-    }, Unmanaged.passUnretained(self).toOpaque())
+    }
     let ends = try Channel.create()
     try tree.serve(ends.b)
     try ns.mount(ends.a, at: "/lib/man", create: true)
@@ -85,7 +89,7 @@ final class ManualRig: @unchecked Sendable {
 
   func stop() {
     dispatcher.stop()
-    pthread_join(thread, nil)
+    if let thread { pthread_join(thread, nil) }
     dispatcher.removeAll()
   }
 }

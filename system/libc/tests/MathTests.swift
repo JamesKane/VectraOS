@@ -6,8 +6,18 @@
 // near 2^52, subnormals, infinities); fma also on near-total cancellation
 // (z ≈ -x·y) and subnormal results.
 
+// The comparison is with glibc, and Float80 (x86) is its oracle: on an x86-64
+// Linux host. Anywhere else the file is the one disabled test at its end,
+// which says so.
+
+#if canImport(Glibc) && arch(x86_64)
 import Foundation
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
+import HostSystem
 @testable import LibC
 import Testing
 
@@ -36,27 +46,27 @@ func same(_ a: Float, _ b: Float) -> Bool { (a.isNaN && b.isNaN) || a.bitPattern
   for _ in 0..<mathCases {
     let x = randomDouble(&r), f = Float(x)
     let pairs: [(String, Double, Double)] = [
-      ("floor", Glibc.floor(x), LibC.floor(x)), ("ceil", Glibc.ceil(x), LibC.ceil(x)),
-      ("trunc", Glibc.trunc(x), LibC.trunc(x)), ("round", Glibc.round(x), LibC.round(x)),
-      ("rint", Glibc.rint(x), LibC.rint(x)), ("nearbyint", Glibc.nearbyint(x), LibC.nearbyint(x)),
-      ("fabs", Glibc.fabs(x), LibC.fabs(x)), ("sqrt", Glibc.sqrt(x), LibC.sqrt(x)),
+      ("floor", HostSystem.floor(x), LibC.floor(x)), ("ceil", HostSystem.ceil(x), LibC.ceil(x)),
+      ("trunc", HostSystem.trunc(x), LibC.trunc(x)), ("round", HostSystem.round(x), LibC.round(x)),
+      ("rint", HostSystem.rint(x), LibC.rint(x)), ("nearbyint", HostSystem.nearbyint(x), LibC.nearbyint(x)),
+      ("fabs", HostSystem.fabs(x), LibC.fabs(x)), ("sqrt", HostSystem.sqrt(x), LibC.sqrt(x)),
     ]
     for (name, g, o) in pairs where !same(g, o) { failures.append("\(name)(\(x)): glibc \(g), ours \(o)") }
     let fpairs: [(String, Float, Float)] = [
-      ("floorf", Glibc.floorf(f), LibC.floorf(f)), ("ceilf", Glibc.ceilf(f), LibC.ceilf(f)),
-      ("truncf", Glibc.truncf(f), LibC.truncf(f)), ("roundf", Glibc.roundf(f), LibC.roundf(f)),
-      ("rintf", Glibc.rintf(f), LibC.rintf(f)),
+      ("floorf", HostSystem.floorf(f), LibC.floorf(f)), ("ceilf", HostSystem.ceilf(f), LibC.ceilf(f)),
+      ("truncf", HostSystem.truncf(f), LibC.truncf(f)), ("roundf", HostSystem.roundf(f), LibC.roundf(f)),
+      ("rintf", HostSystem.rintf(f), LibC.rintf(f)),
     ]
     for (name, g, o) in fpairs where !same(g, o) { failures.append("\(name)(\(f)): glibc \(g), ours \(o)") }
     var ge: Int32 = 0, oe: Int32 = 0
-    let gm = Glibc.frexp(x, &ge), om = LibC.frexp(x, &oe)
+    let gm = HostSystem.frexp(x, &ge), om = LibC.frexp(x, &oe)
     if !same(gm, om) || (x.isFinite && ge != oe) { failures.append("frexp(\(x)): glibc \(gm) \(ge), ours \(om) \(oe)") }
     let n = Int32(r.below(4200)) - 2100
-    if !same(Glibc.ldexp(x, n), LibC.ldexp(x, n)) {
-      failures.append("ldexp(\(x), \(n)): glibc \(Glibc.ldexp(x, n)), ours \(LibC.ldexp(x, n))")
+    if !same(HostSystem.ldexp(x, n), LibC.ldexp(x, n)) {
+      failures.append("ldexp(\(x), \(n)): glibc \(HostSystem.ldexp(x, n)), ours \(LibC.ldexp(x, n))")
     }
     var gi = 0.0, oi = 0.0
-    let gf = Glibc.modf(x, &gi), of = LibC.modf(x, &oi)
+    let gf = HostSystem.modf(x, &gi), of = LibC.modf(x, &oi)
     if !same(gf, of) || !same(gi, oi) { failures.append("modf(\(x)): glibc \(gf) \(gi), ours \(of) \(oi)") }
     if failures.count > 20 { break }
   }
@@ -70,15 +80,15 @@ func same(_ a: Float, _ b: Float) -> Bool { (a.isNaN && b.isNaN) || a.bitPattern
     let x = randomDouble(&r)
     var y = randomDouble(&r)
     if r.below(3) == 0 { y = x / Double(1 + r.below(9)) * (r.below(2) == 0 ? 1 : -1) }  // near multiples
-    if !same(Glibc.fmod(x, y), LibC.fmod(x, y)) {
-      failures.append("fmod(\(x), \(y)): glibc \(Glibc.fmod(x, y)), ours \(LibC.fmod(x, y))")
+    if !same(HostSystem.fmod(x, y), LibC.fmod(x, y)) {
+      failures.append("fmod(\(x), \(y)): glibc \(HostSystem.fmod(x, y)), ours \(LibC.fmod(x, y))")
     }
-    if !same(Glibc.remainder(x, y), LibC.remainder(x, y)) {
-      failures.append("remainder(\(x), \(y)): glibc \(Glibc.remainder(x, y)), ours \(LibC.remainder(x, y))")
+    if !same(HostSystem.remainder(x, y), LibC.remainder(x, y)) {
+      failures.append("remainder(\(x), \(y)): glibc \(HostSystem.remainder(x, y)), ours \(LibC.remainder(x, y))")
     }
     let fx = Float(x), fy = Float(y)
-    if !same(Glibc.fmodf(fx, fy), LibC.fmodf(fx, fy)) { failures.append("fmodf(\(fx), \(fy))") }
-    if !same(Glibc.remainderf(fx, fy), LibC.remainderf(fx, fy)) { failures.append("remainderf(\(fx), \(fy))") }
+    if !same(HostSystem.fmodf(fx, fy), LibC.fmodf(fx, fy)) { failures.append("fmodf(\(fx), \(fy))") }
+    if !same(HostSystem.remainderf(fx, fy), LibC.remainderf(fx, fy)) { failures.append("remainderf(\(fx), \(fy))") }
     if failures.count > 20 { break }
   }
   #expect(failures.isEmpty, "\(failures.prefix(20).joined(separator: "\n"))")
@@ -95,12 +105,12 @@ func same(_ a: Float, _ b: Float) -> Bool { (a.isNaN && b.isNaN) || a.bitPattern
     case 1: z = -(x * y) * (1 + Double(r.below(100)) * 0x1p-52)
     default: break
     }
-    if !same(Glibc.fma(x, y, z), LibC.fma(x, y, z)) {
-      failures.append("fma(\(x), \(y), \(z)): glibc \(Glibc.fma(x, y, z)), ours \(LibC.fma(x, y, z))")
+    if !same(HostSystem.fma(x, y, z), LibC.fma(x, y, z)) {
+      failures.append("fma(\(x), \(y), \(z)): glibc \(HostSystem.fma(x, y, z)), ours \(LibC.fma(x, y, z))")
     }
     let fx = Float(x), fy = Float(y), fz = r.below(3) == 0 ? -(Float(x) * Float(y)) : Float(z)
-    if !same(Glibc.fmaf(fx, fy, fz), LibC.fmaf(fx, fy, fz)) {
-      failures.append("fmaf(\(fx), \(fy), \(fz)): glibc \(Glibc.fmaf(fx, fy, fz)), ours \(LibC.fmaf(fx, fy, fz))")
+    if !same(HostSystem.fmaf(fx, fy, fz), LibC.fmaf(fx, fy, fz)) {
+      failures.append("fmaf(\(fx), \(fy), \(fz)): glibc \(HostSystem.fmaf(fx, fy, fz)), ours \(LibC.fmaf(fx, fy, fz))")
     }
     if failures.count > 20 { break }
   }
@@ -148,12 +158,12 @@ func transcendentalArgument(_ r: inout Random, _ kind: Int) -> Double {
   var r = Random(state: 104)
   // name, ours, glibc's, the truth, the argument's kind
   let functions: [(String, (Double) -> Double, (Double) -> Double, (Float80) -> Float80, Int)] = [
-    ("exp", LibC.exp, Glibc.exp, expl, 0), ("exp2", LibC.exp2, Glibc.exp2, exp2l, 0),
-    ("log", LibC.log, Glibc.log, logl, 1), ("log2", LibC.log2, Glibc.log2, log2l, 1),
-    ("log10", LibC.log10, Glibc.log10, log10l, 1), ("sin", LibC.sin, Glibc.sin, sinl, 2),
-    ("cos", LibC.cos, Glibc.cos, cosl, 2), ("tan", LibC.tan, Glibc.tan, tanl, 2),
-    ("atan", LibC.atan, Glibc.atan, atanl, 2), ("asin", LibC.asin, Glibc.asin, asinl, 3),
-    ("acos", LibC.acos, Glibc.acos, acosl, 3),
+    ("exp", LibC.exp, HostSystem.exp, expl, 0), ("exp2", LibC.exp2, HostSystem.exp2, exp2l, 0),
+    ("log", LibC.log, HostSystem.log, logl, 1), ("log2", LibC.log2, HostSystem.log2, log2l, 1),
+    ("log10", LibC.log10, HostSystem.log10, log10l, 1), ("sin", LibC.sin, HostSystem.sin, sinl, 2),
+    ("cos", LibC.cos, HostSystem.cos, cosl, 2), ("tan", LibC.tan, HostSystem.tan, tanl, 2),
+    ("atan", LibC.atan, HostSystem.atan, atanl, 2), ("asin", LibC.asin, HostSystem.asin, asinl, 3),
+    ("acos", LibC.acos, HostSystem.acos, acosl, 3),
   ]
   var report: [String] = []
   var failed = false
@@ -186,12 +196,12 @@ func transcendentalArgument(_ r: inout Random, _ kind: Int) -> Double {
 @Test func floatTranscendentalsAreNoWorseThanGlibcs() {
   var r = Random(state: 105)
   let functions: [(String, (Float) -> Float, (Float) -> Float, (Float80) -> Float80, Int)] = [
-    ("expf", LibC.expf, Glibc.expf, expl, 0), ("exp2f", LibC.exp2f, Glibc.exp2f, exp2l, 0),
-    ("logf", LibC.logf, Glibc.logf, logl, 1), ("log2f", LibC.log2f, Glibc.log2f, log2l, 1),
-    ("log10f", LibC.log10f, Glibc.log10f, log10l, 1), ("sinf", LibC.sinf, Glibc.sinf, sinl, 2),
-    ("cosf", LibC.cosf, Glibc.cosf, cosl, 2), ("tanf", LibC.tanf, Glibc.tanf, tanl, 2),
-    ("atanf", LibC.atanf, Glibc.atanf, atanl, 2), ("asinf", LibC.asinf, Glibc.asinf, asinl, 3),
-    ("acosf", LibC.acosf, Glibc.acosf, acosl, 3),
+    ("expf", LibC.expf, HostSystem.expf, expl, 0), ("exp2f", LibC.exp2f, HostSystem.exp2f, exp2l, 0),
+    ("logf", LibC.logf, HostSystem.logf, logl, 1), ("log2f", LibC.log2f, HostSystem.log2f, log2l, 1),
+    ("log10f", LibC.log10f, HostSystem.log10f, log10l, 1), ("sinf", LibC.sinf, HostSystem.sinf, sinl, 2),
+    ("cosf", LibC.cosf, HostSystem.cosf, cosl, 2), ("tanf", LibC.tanf, HostSystem.tanf, tanl, 2),
+    ("atanf", LibC.atanf, HostSystem.atanf, atanl, 2), ("asinf", LibC.asinf, HostSystem.asinf, asinl, 3),
+    ("acosf", LibC.acosf, HostSystem.acosf, acosl, 3),
   ]
   var failures: [String] = []
   for (name, ours, theirs, truth, kind) in functions {
@@ -223,7 +233,7 @@ func twoArguments(_ r: inout Random, pow: Bool) -> (Double, Double) {
     }
     return (y, x)
   }
-  func range(_ x: Double) -> Double { 700 / max(abs(Glibc.log(abs(x))), 1e-300) }
+  func range(_ x: Double) -> Double { 700 / max(abs(HostSystem.log(abs(x))), 1e-300) }
   switch r.below(5) {
   case 0:
     let x = Double(bitPattern: UInt64(r.below(Int(Int32.max))) << 33 ^ UInt64(r.below(Int(Int32.max))))
@@ -243,8 +253,8 @@ func twoArguments(_ r: inout Random, pow: Bool) -> (Double, Double) {
   var r = Random(state: 106)
   let functions: [(String, (Double, Double) -> Double, (Double, Double) -> Double, (Float80, Float80) -> Float80,
                    (Float, Float) -> Float, (Float, Float) -> Float, Bool)] = [
-    ("atan2", LibC.atan2, Glibc.atan2, atan2l, LibC.atan2f, Glibc.atan2f, false),
-    ("pow", LibC.pow, Glibc.pow, powl, LibC.powf, Glibc.powf, true),
+    ("atan2", LibC.atan2, HostSystem.atan2, atan2l, LibC.atan2f, HostSystem.atan2f, false),
+    ("pow", LibC.pow, HostSystem.pow, powl, LibC.powf, HostSystem.powf, true),
   ]
   var report: [String] = []
   var failures: [String] = []
@@ -300,21 +310,27 @@ func twoArguments(_ r: inout Random, pow: Bool) -> (Double, Double) {
   var failures: [String] = []
   for x in values {
     let one: [(String, Double, Double)] = [
-      ("tan", LibC.tan(x), Glibc.tan(x)), ("atan", LibC.atan(x), Glibc.atan(x)),
-      ("asin", LibC.asin(x), Glibc.asin(x)), ("acos", LibC.acos(x), Glibc.acos(x)),
+      ("tan", LibC.tan(x), HostSystem.tan(x)), ("atan", LibC.atan(x), HostSystem.atan(x)),
+      ("asin", LibC.asin(x), HostSystem.asin(x)), ("acos", LibC.acos(x), HostSystem.acos(x)),
     ]
     for (name, o, g) in one where !agrees(o, g) { failures.append("\(name)(\(x)): glibc \(g), ours \(o)") }
     for y in values {
-      let a = LibC.atan2(y, x), ag = Glibc.atan2(y, x)
+      let a = LibC.atan2(y, x), ag = HostSystem.atan2(y, x)
       if !agrees(a, ag) { failures.append("atan2(\(y), \(x)): glibc \(ag), ours \(a)") }
-      let p = LibC.pow(x, y), pg = Glibc.pow(x, y)
+      let p = LibC.pow(x, y), pg = HostSystem.pow(x, y)
       if !agrees(p, pg) { failures.append("pow(\(x), \(y)): glibc \(pg), ours \(p)") }
       let fx = Float(x), fy = Float(y)
-      let af = LibC.atan2f(fy, fx), afg = Glibc.atan2f(fy, fx)
+      let af = LibC.atan2f(fy, fx), afg = HostSystem.atan2f(fy, fx)
       if !agrees(af, afg) { failures.append("atan2f(\(fy), \(fx)): glibc \(afg), ours \(af)") }
-      let pf = LibC.powf(fx, fy), pfg = Glibc.powf(fx, fy)
+      let pf = LibC.powf(fx, fy), pfg = HostSystem.powf(fx, fy)
       if !agrees(pf, pfg) { failures.append("powf(\(fx), \(fy)): glibc \(pfg), ours \(pf)") }
     }
   }
   #expect(failures.isEmpty, "\(failures.prefix(20).joined(separator: "\n"))")
 }
+
+#else
+import Testing
+@Test(.disabled("compares our math with glibc's and Float80's: needs an x86-64 Linux host (glibc, and Float80 as the truth)"))
+func mathMatchesGlibc() {}
+#endif

@@ -15,8 +15,16 @@
 // Exits 1 if a library can't be read or a protocol breaks its baseline.
 
 // FoundationEssentials only, as principle 29 allows for tier 1.
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 import IDL
 
 func complain(_ message: String) {

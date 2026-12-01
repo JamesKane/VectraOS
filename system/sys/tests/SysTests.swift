@@ -4,8 +4,13 @@
 // processes with their own handle tables (N0a), on V1's model (V2): the
 // counter is the one event, and every wait a binding to a port.
 
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 import Sys
+import HostSystem
 import Testing
 
 /// The status `body` throws, or `.ok`.
@@ -137,10 +142,8 @@ func serve(_ end: consuming Handle, count: Int, delayMs: Int64 = 0) -> pthread_t
       self.delay = delay
     }
   }
-  let box = Unmanaged.passRetained(Box(end.release(), count, delayMs)).toOpaque()
-  var thread = pthread_t()
-  pthread_create(&thread, nil, { arg in
-    let box = Unmanaged<Box>.fromOpaque(arg!).takeRetainedValue()
+  let box = Box(end.release(), count, delayMs)
+  return startThread {
     let end = Handle(raw: box.raw)
     for _ in 0..<box.count {
       guard (try? end.wait(for: Signals.readable | Signals.peerClosed)) != nil,
@@ -150,9 +153,7 @@ func serve(_ end: consuming Handle, count: Int, delayMs: Int64 = 0) -> pthread_t
       for i in 4..<reply.count { reply[i] &+= 1 }
       try? Channel.write(end, bytes: reply, handles: m.handles)
     }
-    return nil
-  }, box)
-  return thread
+  }!
 }
 
 @Test func callGetsItsOwnReply() throws {
@@ -362,13 +363,11 @@ func positive(_ port: borrowing Handle, key: UInt64, persistent: Bool = false, e
   let channel = try Channel.create()
   try channel.b.bind(port: port, key: 9, signals: Signals.readable)
   let raw = channel.a.release()  // channels can't be duplicated
-  var t = pthread_t()
-  pthread_create(&t, nil, { arg in
-    let a = Handle(raw: UInt32(UInt(bitPattern: arg)))
+  let t = startThread {
+    let a = Handle(raw: raw)
     sleep(until: Clock.monotonic() + 10_000_000)
     try? Channel.write(a, bytes: [1])
-    return nil
-  }, UnsafeMutableRawPointer(bitPattern: UInt(raw)))
+  }!
   let packet = try Port.wait(port, deadline: soon())
   #expect(packet.key == 9 && packet.trigger == Signals.readable)
   pthread_join(t, nil)
@@ -587,12 +586,8 @@ enum DispatchlessParallel {
   static func run(_ count: Int, _ body: @escaping @Sendable (Int) -> Void) {
     var threads: [pthread_t] = []
     for i in 0..<count {
-      var t = pthread_t()
-      pthread_create(&t, nil, { arg in
-        let w = Unmanaged<Work>.fromOpaque(arg!).takeRetainedValue()
-        w.body(w.index)
-        return nil
-      }, Unmanaged.passRetained(Work(body, i)).toOpaque())
+      let work = Work(body, i)
+      let t = startThread { work.body(work.index) }!
       threads.append(t)
     }
     for t in threads { pthread_join(t, nil) }

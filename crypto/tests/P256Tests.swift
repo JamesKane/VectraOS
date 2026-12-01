@@ -7,7 +7,11 @@
 // random scalars and points. TODHCHAI_CRYPTO_CASES=N runs N random cases
 // instead of 300 (libsec's multiplication is slow: at most 60 are run).
 
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
 import LibsecOracle
 @testable import TDCrypto
 import Testing

@@ -6,9 +6,14 @@
 // string, and its output as it goes.
 
 import Commands
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 import IPC
 import Node
+import HostSystem
 import Testing
 
 /// What the stand-in plumber's `send` was written.
@@ -22,7 +27,7 @@ final class Rig: @unchecked Sendable {
   let plumbTree: NodeTree
   let sent = Sent()
   let ns = Namespace()
-  var thread = pthread_t()
+  var thread: pthread_t?
 
   init() throws {
     dispatcher = try IPCDispatcher()
@@ -33,11 +38,10 @@ final class Rig: @unchecked Sendable {
     tree.text("status", read: { "running\n" })
     tree.file("data/hello", Array("hello\n".utf8))
     tree.directory("box", allowsCreate: true)
-    pthread_create(&thread, nil, { arg in
-      let r = Unmanaged<Rig>.fromOpaque(arg!).takeUnretainedValue()
+    thread = startThread {
+      let r = self
       try? r.dispatcher.run()
-      return nil
-    }, Unmanaged.passUnretained(self).toOpaque())
+    }
     let ends = try Channel.create()
     try tree.serve(ends.b)
     try ns.mount(ends.a, at: "/t", create: true)
@@ -57,7 +61,7 @@ final class Rig: @unchecked Sendable {
 
   func stop() {
     dispatcher.stop()
-    pthread_join(thread, nil)
+    if let thread { pthread_join(thread, nil) }
     dispatcher.removeAll()
   }
 }

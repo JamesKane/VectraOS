@@ -20,21 +20,26 @@
 /// Starts `body` on a new thread and returns it, or nil if pthread_create
 /// failed. Darwin's pthread_t is a pointer and its start routine's
 /// argument isn't optional; glibc's is an integer, its argument optional.
-public func startThread(_ body: @escaping @Sendable () -> Void) -> pthread_t? {
+/// `stackSize` (bytes) is the thread's stack, if not 0.
+public func startThread(stackSize: Int = 0, _ body: @escaping @Sendable () -> Void) -> pthread_t? {
   final class Box {
     let body: @Sendable () -> Void
     init(_ body: @escaping @Sendable () -> Void) { self.body = body }
   }
   let box = Unmanaged.passRetained(Box(body)).toOpaque()
+  var attributes = pthread_attr_t()
+  pthread_attr_init(&attributes)
+  defer { pthread_attr_destroy(&attributes) }
+  if stackSize > 0 { pthread_attr_setstacksize(&attributes, stackSize) }
   #if canImport(Darwin)
   var thread: pthread_t?
-  let r = pthread_create(&thread, nil, { p in
+  let r = pthread_create(&thread, &attributes, { p in
     Unmanaged<Box>.fromOpaque(p).takeRetainedValue().body()
     return nil
   }, box)
   #else
   var thread = pthread_t()
-  let r = pthread_create(&thread, nil, { p in
+  let r = pthread_create(&thread, &attributes, { p in
     Unmanaged<Box>.fromOpaque(p!).takeRetainedValue().body()
     return nil
   }, box)
@@ -88,3 +93,26 @@ public func spawnFileActions() -> posix_spawn_file_actions_t? { nil }
 #else
 public func spawnFileActions() -> posix_spawn_file_actions_t { posix_spawn_file_actions_t() }
 #endif
+
+/// Empty attributes for posix_spawnattr_init, likewise.
+#if canImport(Darwin)
+public func spawnAttributes() -> posix_spawnattr_t? { nil }
+#else
+public func spawnAttributes() -> posix_spawnattr_t { posix_spawnattr_t() }
+#endif
+
+/// Runs `command` under /bin/sh and returns its exit status (-1 if it
+/// couldn't start or was killed). `system` is unavailable to Swift on the
+/// Mac, and the tests that compile or call a tool need one name for both.
+public func shell(_ command: String) -> Int32 {
+  var argv: [UnsafeMutablePointer<CChar>?] = ["sh", "-c", command].map { strdup($0) } + [nil]
+  defer { for p in argv { free(p) } }
+  var pid: pid_t = 0
+  guard posix_spawn(&pid, "/bin/sh", nil, nil, &argv, environ) == 0 else { return -1 }
+  var status: Int32 = 0
+  while waitpid(pid, &status, 0) < 0 {
+    if errno != EINTR { return -1 }
+  }
+  // WIFEXITED and WEXITSTATUS are macros Swift doesn't import.
+  return status & 0x7f == 0 ? (status >> 8) & 0xff : -1
+}

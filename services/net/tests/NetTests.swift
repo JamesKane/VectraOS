@@ -4,8 +4,16 @@
 // ARP's answers and its retries, ICMP's echo (straight out, and waiting
 // for ARP), and what is refused.
 
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 @testable import Net
 import Testing
 

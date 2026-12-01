@@ -2,8 +2,13 @@
 
 // A0f: hostile AML ends in an error, never a trap or an exhausted process.
 
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 @testable import TDACPI
+import HostSystem
 import Testing
 
 @Test func aReferenceToAReturnedCallsLocalIsCaught() throws {
@@ -89,16 +94,9 @@ func deepestCode() -> String {
   // (64 KiB overflows). This runs it on a 2 MiB thread, twice the debug
   // need; devmgr gives its interpreter thread 256 KiB.
   let run = StackRun()
-  var attr = pthread_attr_t()
-  pthread_attr_init(&attr)
-  pthread_attr_setstacksize(&attr, 2 << 20)
-  var thread = pthread_t()
-  let box = Unmanaged.passRetained(run).toOpaque()
-  pthread_create(&thread, &attr, { arg in
-    let run = Unmanaged<StackRun>.fromOpaque(arg!).takeRetainedValue()
+  guard let thread = startThread(stackSize: 2 << 20, {
     run.result = deepestCode()
-    return nil
-  }, box)
+  }) else { return }
   pthread_join(thread, nil)
   #expect(run.result == "tooDeep")
 }

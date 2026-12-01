@@ -7,8 +7,16 @@
 // first.
 
 import AccessTree
+#if canImport(FoundationEssentials)
 import FoundationEssentials
+#else
+import Foundation
+#endif
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 import GlyphAtlas
 import Testing
 import TextLayout

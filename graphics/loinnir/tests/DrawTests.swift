@@ -2,9 +2,28 @@
 
 // Loinnir v0 with no window: draws into textures and reads the pixels back.
 
+#if canImport(Glibc)
 import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 import Loinnir
 import Testing
+
+/// Whether a Vulkan loader opens: the draws need a device through one (the
+/// host's, or the one TODHCHAI_VULKAN_LIBRARY names, as the layer opens it).
+/// Without one these are skipped, with that as the reason.
+let hostHasVulkanLoader: Bool = {
+  #if canImport(Darwin)
+  let fallback = "libvulkan.1.dylib"
+  #else
+  let fallback = "libvulkan.so.1"
+  #endif
+  let path = getenv("TODHCHAI_VULKAN_LIBRARY").map { String(cString: $0) } ?? fallback
+  guard let handle = dlopen(path, RTLD_NOW | RTLD_LOCAL) else { return false }
+  dlclose(handle)
+  return true
+}()
 
 /// A committed SPIR-V shader beside this file (td shaders writes them).
 func spirv(_ name: String, file: String = #filePath) -> [UInt8] {
@@ -24,7 +43,8 @@ func pixel(_ a: GPUAllocation, _ t: Texture, _ x: Int, _ y: Int) -> [UInt8] {
   return [p[0], p[1], p[2], p[3]]
 }
 
-@Suite(.serialized) struct DrawTests {
+@Suite(.serialized, .enabled(if: hostHasVulkanLoader, "draws through a Vulkan device: no Vulkan loader opens on this host"))
+struct DrawTests {
   @Test func aTriangleIsDrawnThroughTheRootPointer() throws {
     let gpu = try Loinnir.headless()
     let target = try gpu.texture(.rgba8, width: 64, height: 64, renderTarget: true)
@@ -91,7 +111,8 @@ func pixel(_ a: GPUAllocation, _ t: Texture, _ x: Int, _ y: Int) -> [UInt8] {
   }
 }
 
-@Suite(.serialized) struct CoreDrawTests {
+@Suite(.serialized, .enabled(if: hostHasVulkanLoader, "draws through a Vulkan device: no Vulkan loader opens on this host"))
+struct CoreDrawTests {
   @Test func aTargetNoShaderReadsNeedsNoSampling() throws {
     let gpu = try Loinnir.headless()
     // Drawn into and copied out of, never sampled: the shape the Mali driver can run today.
