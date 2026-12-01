@@ -104,6 +104,8 @@ public enum PixelFormat: Sendable, Equatable {
   case rgb10a2unorm
   /// The same bits as unsigned integers (Vulkan's A2B10G10R10 UINT).
   case rgb10a2uint
+  /// The same bits as signed integers: ten bits of each colour channel and two of alpha, in two's complement (A2B10G10R10 SINT).
+  case rgb10a2sint
   /// Unsigned floats of eleven, eleven and ten bits (B10G11R11).
   case rg11b10float
   /// Three nine-bit mantissas with a shared five-bit exponent (E5B9G9R9).
@@ -125,7 +127,7 @@ public enum PixelFormat: Sendable, Equatable {
       .rgba8, .rgba8snorm, .rgba8uint, .rgba8sint, .rgba8srgb, .bgra8, .bgra8srgb,
       .r16float, .r16uint, .r16sint, .rg16float, .rg16uint, .rg16sint, .rgba16float, .rgba16uint, .rgba16sint,
       .r32float, .r32uint, .r32sint, .rg32float, .rg32uint, .rg32sint, .rgba32float, .rgba32uint, .rgba32sint,
-      .rgb10a2unorm, .rgb10a2uint, .rg11b10float, .rgb9e5,
+      .rgb10a2unorm, .rgb10a2uint, .rgb10a2sint, .rg11b10float, .rgb9e5,
       .depth16, .depth32f, .depth24stencil8, .depth32fstencil8, .stencil8,
       .etc2rgb8, .etc2rgb8srgb, .etc2rgb8a1, .etc2rgb8a1srgb, .etc2rgba8, .etc2rgba8srgb,
       .eacR11, .eacR11snorm, .eacRG11, .eacRG11snorm,
@@ -147,7 +149,7 @@ public enum PixelFormat: Sendable, Equatable {
     case .rg8, .rg8snorm, .rg8uint, .rg8sint, .r16float, .r16uint, .r16sint, .depth16:
       TexelBlock(width: 1, height: 1, bytes: 2)
     case .rgba8, .rgba8snorm, .rgba8uint, .rgba8sint, .rgba8srgb, .bgra8, .bgra8srgb, .rg16float, .rg16uint, .rg16sint,
-      .r32float, .r32uint, .r32sint, .rgb10a2unorm, .rgb10a2uint, .rg11b10float, .rgb9e5, .depth32f, .depth24stencil8:
+      .r32float, .r32uint, .r32sint, .rgb10a2unorm, .rgb10a2uint, .rgb10a2sint, .rg11b10float, .rgb9e5, .depth32f, .depth24stencil8:
       TexelBlock(width: 1, height: 1, bytes: 4)
     case .rgba16float, .rgba16uint, .rgba16sint, .rg32float, .rg32uint, .rg32sint:
       TexelBlock(width: 1, height: 1, bytes: 8)
@@ -201,7 +203,7 @@ public enum PixelFormat: Sendable, Equatable {
       .unorm
     case .r8snorm, .rg8snorm, .rgba8snorm, .eacR11snorm, .eacRG11snorm, .bc4snorm, .bc5snorm: .snorm
     case .r8uint, .rg8uint, .rgba8uint, .r16uint, .rg16uint, .rgba16uint, .r32uint, .rg32uint, .rgba32uint, .rgb10a2uint, .stencil8: .uint
-    case .r8sint, .rg8sint, .rgba8sint, .r16sint, .rg16sint, .rgba16sint, .r32sint, .rg32sint, .rgba32sint: .sint
+    case .r8sint, .rg8sint, .rgba8sint, .r16sint, .rg16sint, .rgba16sint, .r32sint, .rg32sint, .rgba32sint, .rgb10a2sint: .sint
     case .r16float, .rg16float, .rgba16float, .r32float, .rg32float, .rgba32float, .depth32f, .depth32fstencil8, .bc6hsfloat:
       .float
     case .rg11b10float, .rgb9e5, .bc6hufloat: .ufloat

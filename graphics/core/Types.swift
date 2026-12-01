@@ -385,6 +385,8 @@ public struct DeviceFeatures: Sendable, Equatable {
   public var imageViews = false
   /// 1D images, and 1D and 1D array views (`ImageDimension.d1`).
   public var images1D = false
+  /// A 1D image or view as a colour attachment: a row of texels drawn into as a 2D target one texel high.
+  public var attachments1D = false
   /// A view whose components are mapped (an `ImageView.swizzle` that isn't the identity).
   public var imageSwizzle = false
 

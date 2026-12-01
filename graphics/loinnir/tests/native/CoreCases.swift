@@ -39,7 +39,12 @@ final class CoreCases {
   // MARK: Reporting
 
   func fail(_ what: String) -> Never {
-    print("loinnir-test: FAILED: core: \(what)")
+    // (Printed again: the board's serial console drops lines, and the run ends here.)
+    for _ in 0..<3 {
+      print("loinnir-test: FAILED: core: \(what)")
+      let until = Clock.monotonic() + 700_000_000
+      while Clock.monotonic() < until {}
+    }
     Process.exit(code: 1)
   }
 
@@ -1428,6 +1433,9 @@ final class CoreCases {
     t = Clock.monotonic()
     do throws(GPUError) { try integerTargets() } catch { caught("integer targets", error) }
     lap("integer targets", t)
+    t = Clock.monotonic()
+    do throws(GPUError) { try integerWrites() } catch { caught("integer writes", error) }
+    lap("integer writes", t)
     t = Clock.monotonic()
     do throws(GPUError) { try layers() } catch { caught("layers", error) }
     do throws(GPUError) { try multiview() } catch { caught("multiview", error) }

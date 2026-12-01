@@ -50,9 +50,16 @@ interpolation functions: see "The interpolation cases" below.
   tiles, written Opaque, their clears draws of an integer shader. On the board, 120 cases of
   `image_clearing` with integer attachments went from 0 to 66 passes (the others are formats the
   test finds unsupported for transfer, and the four `cube_layers` cases, which fail as before), and
-  `granularity` single and multi pass for the formats that crashed. Not driven: a blend, a partial write
-  mask or a logic operation on one (a blend shader of the raw tile), multisampled integer
-  attachments (so no resolve of one), 1D attachments, A2B10G10R10 SINT.
+  `granularity` single and multi pass for the formats that crashed. A partial write mask or a logic operation on one
+  is a blend shader of the raw tile (a blend equation is ignored: integer targets are never blended); 1D images
+  and views are colour attachments (a row one texel high), which the integer formats' attachment support had
+  turned the six 1D `clear_color_image` integer cases into not supported by; a pass with no attachment (what
+  `granularity.in_render_pass` begins, with any format) is begun and ended without the core's pass; and A2B10G10R10
+  SINT is a render target. On the board, at the change's commit, the cases of the pipeline groups `logic_op` and
+  `blend` with integer formats (224): 144 pass, none fail, 80 are not supported (three-component and swapped
+  BGR formats); 120 of the 1D integer `clear_color_image` cases: 70 pass, 50 not supported; and 120 of
+  `granularity` (the whole of `in_render_pass` and the rest by name): 27 pass, none fail, 93 not supported (the
+  formats that aren't attachments). Not driven: multisampled integer attachments (so no resolve of one).
 - **The rest:** no registered driver id or conformance version, compressed to uncompressed copies,
   extended dynamic state, and the shader-compiler refusals (the interpolation functions are no longer among them).
 

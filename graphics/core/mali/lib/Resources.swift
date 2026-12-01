@@ -58,6 +58,7 @@ extension PixelFormat {
     case .rgba32sint: return .rgba32i
     case .rgb10a2unorm: return .rgb10a2
     case .rgb10a2uint: return .rgb10a2ui
+    case .rgb10a2sint: return .rgb10a2i
     case .rg11b10float: return .rg11b10f
     case .rgb9e5: return .rgb9e5
     case .depth16: return aspect == .depth ? .depth16 : nil
@@ -110,6 +111,7 @@ extension MaliDevice {
     // and vulkan-test (views, swizzles, 1D images); loinnir-test's present images (packed rows drawn into, mapped by a
     // window's reader, imported and sampled).
     l.features.images1D = true
+    l.features.attachments1D = true
     l.features.imageViews = true
     l.features.imageSwizzle = true
     l.features.importHandle = true

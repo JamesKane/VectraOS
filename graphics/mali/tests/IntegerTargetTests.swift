@@ -82,18 +82,45 @@ private let r32ui = IntegerColour(components: 1, bits: 32, isSigned: false)
   #expect(BlendDescriptor(renderTarget: 0).words[3] == 237 << 12 && BlendDescriptor(renderTarget: 0).words[2] == 1 | 3 << 3)
 }
 
-@Test func anIntegerTargetIsOpaqueOrOffAndNeverBlended() {
+@Test func anIntegerTargetIsOpaqueOrAnEmptyShaderWhenNothingKeepsTheDestination() {
   let full = BlendState(enabled: false, writeMask: 0xF)
-  #expect(BlendDescriptor.integerRefusal(full) == nil)
-  #expect(BlendDescriptor.integerTarget(full, renderTarget: 1, format: r8ui).mode == .opaque)
+  let p = BlendDescriptor.integerPlanned(full, renderTarget: 1, format: r8ui)
+  #expect(p.descriptor.mode == .opaque && p.shader == nil)
   let none = BlendState(enabled: false, writeMask: 0)
-  #expect(BlendDescriptor.integerRefusal(none) == nil)
+  let off = BlendDescriptor.integerPlanned(none, renderTarget: 1, format: r8ui)
+  // Nothing written is a blend shader (its shader stores the destination again: a draw that stored nothing zeroed its pixels on the board).
+  #expect(off.descriptor.mode == .shader && off.shader?.readsDestination == true && off.descriptor.blend.loadDestination)
   #expect(BlendDescriptor.integerTarget(none, renderTarget: 1, format: r8ui).mode == .off)
-  #expect(BlendDescriptor.integerTarget(none, renderTarget: 1, format: r8ui).words == [0, 0, 3, 0])
-  // A replacing equation is no blend (09 section 9.4.4).
-  #expect(BlendDescriptor.integerRefusal(BlendState(enabled: true, equation: .replace)) == nil)
-  // What needs a blend shader is refused with the reason: a partial mask, an equation, a logic operation.
-  #expect(BlendDescriptor.integerRefusal(BlendState(enabled: false, writeMask: 0x5)) != nil)
-  #expect(BlendDescriptor.integerRefusal(BlendState(enabled: true, equation: .alpha)) != nil)
-  #expect(BlendDescriptor.integerRefusal(BlendState(enabled: false, logicOp: .xor)) != nil)
+  // An equation is ignored: an integer attachment is never blended (alpha blending is no blend shader either).
+  #expect(BlendDescriptor.integerPlanned(BlendState(enabled: true, equation: .alpha), renderTarget: 0, format: rgba8ui).shader == nil)
+  // The channels the format lacks don't count: a red write of a one-channel format is the whole write, and green alone is none.
+  #expect(BlendDescriptor.integerPlanned(BlendState(enabled: false, writeMask: 0x1), renderTarget: 0, format: r8ui).descriptor.mode == .opaque)
+  #expect(BlendDescriptor.integerPlanned(BlendState(enabled: false, writeMask: 0x2), renderTarget: 0, format: r8ui).descriptor.mode == .shader)
+  // Copy replaces, and a no-op operation writes nothing (09 section 9.7.1 row 1).
+  #expect(BlendDescriptor.integerPlanned(BlendState(enabled: false, logicOp: .copy), renderTarget: 0, format: r8ui).shader == nil)
+  #expect(BlendDescriptor.integerPlanned(BlendState(enabled: false, logicOp: .noop), renderTarget: 0, format: r8ui).descriptor.mode == .shader)
+}
+
+@Test func aPartialMaskOrALogicOperationOnAnIntegerTargetIsABlendShader() throws {
+  let masked = BlendDescriptor.integerPlanned(BlendState(enabled: false, writeMask: 0x5), renderTarget: 3, format: rgba8ui)
+  let spec = try #require(masked.shader)
+  #expect(spec.integer == rgba8ui && spec.writeMask == 0x5 && spec.fullMask == 0xF && spec.logic == nil)
+  #expect(spec.readsDestination)
+  #expect(masked.descriptor.mode == .shader && masked.descriptor.blend.loadDestination)
+  // A two-channel format's mask counts its own channels only.
+  let two = BlendDescriptor.integerPlanned(BlendState(enabled: false, writeMask: 0xD), renderTarget: 0, format: rg16i)
+  #expect(two.shader?.writeMask == 0x1)
+  // A logic operation that doesn't read the destination loads nothing; one that does, loads it.
+  let xor = BlendDescriptor.integerPlanned(BlendState(enabled: false, logicOp: .xor), renderTarget: 0, format: r32ui)
+  #expect(xor.shader?.readsDestination == true && xor.descriptor.blend.loadDestination)
+  let clear = BlendDescriptor.integerPlanned(BlendState(enabled: false, logicOp: .clear), renderTarget: 0, format: r32ui)
+  #expect(clear.shader?.readsDestination == false && !clear.descriptor.blend.loadDestination)
+}
+
+@Test func anIntegerBlendShadersOperandIsTheOpaqueDescriptorOfItsFormat() {
+  let spec = BlendShaderSpec(renderTarget: 2, writeMask: 0x3, logic: .and, integer: rg16i)
+  // Opaque, the real component count minus one, the target, and the format's own pixel format (09 section 9.10 step 6).
+  #expect(spec.opaqueOperand & 0xFFFF_FFFF == UInt64(1 | 1 << 3 | 2 << 16))
+  #expect(spec.conversionWord == rg16i.memoryFormatWord && spec.opaqueOperand >> 32 == UInt64(rg16i.memoryFormatWord))
+  #expect(spec.pixelIndexWord == 0xFF00_0000 | 2 << 8)
 }

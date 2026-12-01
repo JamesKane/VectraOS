@@ -372,9 +372,10 @@ func imageFormatProperties(_ format: VkFormat, _ type: VkImageType, _ usage: UIn
   var dimension1 = false
   if type == VK_IMAGE_TYPE_2D {
   } else if type == VK_IMAGE_TYPE_1D {
-    // Sampled and storage images and the copies only: nothing draws into a 1D image, and its formats are the colour ones.
+    // A 1D image is drawn into only where the device draws into rows (a colour attachment), and its formats are the colour ones.
     guard f.images1D, !px.isCompressed, !px.isDepthStencil,
-      usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT.rawValue | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT.rawValue) == 0,
+      usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT.rawValue == 0,
+      usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT.rawValue == 0 || f.attachments1D,
       flags & VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT.rawValue == 0
     else { return nil }
     dimension1 = true

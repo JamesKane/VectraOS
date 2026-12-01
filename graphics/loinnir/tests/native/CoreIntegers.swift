@@ -73,4 +73,97 @@ extension CoreCases {
     }
     if made == 0 { skip("integer targets", "no integer colour attachment formats") }
   }
+
+  /// The operation of a logic operation on the bits of a component `bits` wide, as the API says it (the source `s`, the destination `d`).
+  func integerLogic(_ op: LogicOp, _ s: UInt64, _ d: UInt64) -> UInt64 {
+    switch op {
+    case .clear: return 0
+    case .and: return s & d
+    case .andReverse: return s & ~d
+    case .copy: return s
+    case .andInverted: return ~s & d
+    case .noop: return d
+    case .xor: return s ^ d
+    case .or: return s | d
+    case .nor: return ~(s | d)
+    case .equivalent: return ~(s ^ d)
+    case .invert: return ~d
+    case .orReverse: return s | ~d
+    case .copyInverted: return ~s
+    case .orInverted: return ~s | d
+    case .nand: return ~(s & d)
+    case .set: return ~0
+    }
+  }
+
+  /// A write mask and a logic operation on an integer target (blend shaders of the raw tile): a pass clears the target, one draw
+  /// writes a rectangle under a partial mask (the channels the mask leaves keep the clear), another under a logic operation of the
+  /// source and the clear (a masked one too). Every component of every texel is judged exactly.
+  func integerWrites() throws(GPUError) {
+    let w = 16, h = 16
+    let formats: [(PixelFormat, Int, Int, Bool)] = [
+      (.rgba8uint, 4, 8, false), (.rgba8sint, 4, 8, true), (.rg16sint, 2, 16, true), (.rg16uint, 2, 16, false),
+      (.r32uint, 1, 32, false), (.rgba32sint, 4, 32, true), (.r8sint, 1, 8, true),
+    ]
+    // What a draw does: the channels it writes, and the logic operation if any.
+    let draws: [(mask: UInt8, op: LogicOp?)] = [(0x5, nil), (0x2, nil), (0xF, .xor), (0xF, .orReverse), (0xF, .nand), (0x6, .and), (0xF, .invert)]
+    var made = 0
+    for (format, comps, bits, signed) in formats {
+      guard d.limits.formats(format).renderTarget else {
+        skip("integer writes: \(name(format))", "not a render target")
+        continue
+      }
+      var judged = 0
+      for draw in draws {
+        // Only the channels the format has count: a mask of none of them writes nothing, one of all of them is a plain write.
+        let mask = draw.mask & UInt8((1 << comps) - 1)
+        let target = try image(format, Int32(w), Int32(h), usage: .renderTarget | .copySource | .copyDestination | .sampled)
+        let pso = try meshPipeline(
+          colors: [format], attachmentBlends: [ColorBlendAttachment(writeMask: ColorMask(rawValue: draw.mask))], logicOp: draw.op,
+          fragment: LoinnirShaders.meshintFrag)
+        let rect = try meshBuffer([Rect(x0: 4, y0: 4, x1: 12, y1: 12, color: [1, 0.5, 0.25, 1])], width: Float(w), height: Float(h))
+        let clear: ClearColor = signed ? .sint(-7, 9, -11, 13) : .uint(7, 9, 11, 13)
+        let cleared: [Int64] = signed ? [-7, 9, -11, 13] : [7, 9, 11, 13]
+        let source: [Int64] = [100, 50, 25, 100]
+        var list = GPUCommandList()
+        list.render(RenderingInfo(colors: [Attachment(view: ImageView(target), load: .dontCare)])) { r in
+          r.clearAttachments([.color(index: 0, clear)], rects: [ClearRect(x: 0, y: 0, width: UInt32(w), height: UInt32(h))])
+          r.draw(pso, root: rect.address, vertices: 6)
+        }
+        let bpp = comps * bits / 8
+        let readback = try d.allocate(.readback, bytes: w * h * bpp)
+        list.copy(target, to: readback)
+        try run(list)
+        let px = read(readback, w * h * bpp)
+        let field: UInt64 = bits == 64 ? ~0 : (UInt64(1) << UInt64(bits)) - 1
+        for y in 0..<h {
+          for x in 0..<w {
+            let inside = x >= 4 && x < 12 && y >= 4 && y < 12
+            for k in 0..<comps {
+              var want = cleared[k]
+              if inside && mask & (1 << UInt8(k)) != 0 {
+                if let op = draw.op {
+                  let r = integerLogic(op, UInt64(bitPattern: source[k]) & field, UInt64(bitPattern: cleared[k]) & field) & field
+                  want = signed && r >> UInt64(bits - 1) & 1 == 1 ? Int64(bitPattern: r | ~field) : Int64(bitPattern: r)
+                } else {
+                  want = source[k]
+                }
+              }
+              let got = integerComponent(px, (y * w + x) * bpp + k * bits / 8, bits: bits, signed: signed)
+              judged += 1
+              if got != want {
+                // The whole texel, so a failure says what each component read (the console drops lines).
+                var line = "integer writes \(name(format)) \(bits)-bit x\(comps) mask \(draw.mask) \(draw.op.map { "\($0)" } ?? "none"): (\(x), \(y)) component \(k) reads \(got), expected \(want); texel"
+                for c in 0..<comps { line += " \(integerComponent(px, (y * w + x) * bpp + c * bits / 8, bits: bits, signed: signed))" }
+                fail(line)
+              }
+            }
+          }
+        }
+      }
+      made += 1
+      ok("integer writes: \(name(format)) under \(draws.count) masks and logic operations, \(judged) components exact")
+    }
+    if made == 0 { skip("integer writes", "no integer colour attachment formats") }
+  }
 }

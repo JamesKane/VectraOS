@@ -167,10 +167,10 @@ enum PipelineMapping {
     var out: [TargetBlend] = []
     var first: UInt32?
     for (i, b) in state.blends.enumerated() {
-      // A pure integer target is raw in the tile buffer: Opaque or Off, never a blender or (here) a blend shader (`integerRefusal`).
+      // A pure integer target is raw in the tile buffer: Opaque or Off, or a blend shader for a partial mask or a logic operation.
       if let f = state.formats[i].integerColour {
-        out.append(TargetBlend(
-          descriptor: BlendDescriptor.integerTarget(blendState(b, constants: k, logic: state.logicOp), renderTarget: i, format: f), shader: nil))
+        let t = BlendDescriptor.integerPlanned(blendState(b, constants: k, logic: state.logicOp), renderTarget: i, format: f)
+        out.append(TargetBlend(descriptor: t.descriptor, shader: t.shader))
         continue
       }
       let t = BlendDescriptor.planned(
@@ -180,15 +180,6 @@ enum PipelineMapping {
     }
     if let c = first { for i in 0..<out.count where out[i].descriptor.mode == .fixedFunction { out[i].descriptor.blend.constant = c } }
     return out
-  }
-
-  /// Why the pipeline can't be made, for an integer colour attachment whose blend state needs a blend shader (the integer formats
-  /// have none): nil where every target can be given a descriptor.
-  static func integerRefusal(_ state: GraphicsState) -> String? {
-    for (i, b) in state.blends.enumerated() where state.formats[i].integerColour != nil {
-      if let why = BlendDescriptor.integerRefusal(blendState(b, constants: state.constants, logic: state.logicOp)) { return why }
-    }
-    return nil
   }
 
   /// Whether a draw of the pipeline may need a blend shader: now with its own constants, or when the constants are dynamic and

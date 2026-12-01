@@ -58,6 +58,8 @@ final class CommandPoolObject: CoreObject {
   var state = DynamicValues()
   var sent = DynamicValues()
   var inPass = false
+  /// A pass with no attachment is begun and ended without the core: nothing can be drawn in it (a pipeline needs an attachment).
+  var emptyPass = false
   var passIsRenderPass = false
   /// The colour attachments' formats in the pass the core has, for clearAttachments.
   var passColorFormats: [PixelFormat] = []
@@ -103,6 +105,7 @@ final class CommandPoolObject: CoreObject {
     state = DynamicValues()
     sent = DynamicValues()
     inPass = false
+    emptyPass = false
     passIsRenderPass = false
     running = nil
     executed = []
@@ -292,6 +295,11 @@ final class CommandPoolObject: CoreObject {
 
   /// Begins the core's pass: what the pass sets the state to is not what the last pass left.
   func begin(_ info: RenderingInfo, integerClears: [ClearAttachment] = []) {
+    if info.colors.isEmpty && info.depthStencil == nil {
+      emptyPass = true
+      sent = DynamicValues()
+      return
+    }
     list.beginRendering(info)
     inPass = true
     sent = DynamicValues()
@@ -302,6 +310,10 @@ final class CommandPoolObject: CoreObject {
   }
 
   func end() {
+    if emptyPass {
+      emptyPass = false
+      return
+    }
     list.endRendering()
     inPass = false
   }

@@ -131,6 +131,11 @@ extension Executor {
           if operand & 3 != 1 { throw Fault.invalid("a BLEND in a register pair that is not opaque: mode \(operand & 3)") }
           if isDiscarded(w, lane) || coverage & 0xFFFF == 0 { continue }
           let target = Int((operand >> 16) & 15)
+          if let integer = IntegerTile(conversion: UInt32(truncatingIfNeeded: operand >> 32)) {
+            guard ins.special == 0 || ins.special == 4 || ins.special == 6 else { throw Fault.invalid("a raw integer tile is written by auto32, s32 or u32") }
+            m.tile[lane][target] = integer.encode(block)
+            continue
+          }
           m.tile[lane][target] = try TileFormat.encode(block, half: half, conversion: UInt32(truncatingIfNeeded: operand >> 32))
         }
       }

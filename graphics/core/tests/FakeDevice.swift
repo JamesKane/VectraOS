@@ -215,6 +215,7 @@ final class FakeDevice: GPUDevice {
     f.shaderSampleRateShading = true
     f.shaderFloatControls = true
     f.images1D = true
+    f.attachments1D = true
     f.imageSwizzle = true
     f.customBorderColor = true
     f.uniformTexelBuffers = true

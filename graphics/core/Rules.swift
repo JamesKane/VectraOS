@@ -194,11 +194,10 @@ extension ImageView {
   }
 
   /// The view's shape as an attachment of a pass (or its resolve target): the shape of any view, and that the view maps no
-  /// components and is not 1D, which no pass draws into.
+  /// components.
   func attachmentError() -> GPUError? {
     if let e = shapeError() { return e }
     if !swizzle.isIdentity { return .invalid("an attachment whose view maps components") }
-    if dimension == .d1 || dimension == .d1Array { return .invalid("an attachment that is a 1D view") }
     return nil
   }
 
@@ -294,7 +293,7 @@ extension ImageDescriptor {
       if height != 1 || depth != 1 { return .invalid("a 1D image with height or depth") }
       if samples != 1 { return .invalid("a multisampled 1D image") }
       if format.isDepthStencil || format.isCompressed { return .invalid("a 1D image of \(format)") }
-      if usage.contains(.renderTarget) || usage.contains(.scanout) { return .invalid("a 1D image that is drawn into or shown") }
+      if usage.contains(.scanout) { return .invalid("a 1D image that is shown") }
     case .d3:
       if layers != 1 { return .invalid("a 3D image with layers") }
       if samples != 1 { return .invalid("a multisampled 3D image") }
@@ -328,6 +327,7 @@ extension ImageDescriptor {
     }
     if dimension == .cube && !f.cubeImages { return .unsupported("cube images") }
     if dimension == .d1 && !f.images1D { return .unsupported("1D images") }
+    if dimension == .d1 && usage.contains(.renderTarget) && !f.attachments1D { return .unsupported("1D colour attachments") }
     if layers > 1 && !f.arrayImages && !(dimension == .cube && layers == 6) { return .unsupported("array images") }
     if f.arrayImages && layers > limits.maxImageArrayLayers { return .unsupported("an image of \(layers) layers") }
     if mipLevels > 1 && !f.mipmaps { return .unsupported("images with mip levels") }
@@ -699,6 +699,7 @@ struct ListRules {
       if let e = a.view.attachmentError() { return e }
       if a.view.format.isDepthStencil || a.view.format.isCompressed { return .invalid("a colour attachment of \(a.view.format)") }
       if a.view.mipCount != 1 { return .invalid("an attachment of more than one mip level") }
+      if (a.view.dimension == .d1 || a.view.dimension == .d1Array) && !features.attachments1D { return .unsupported("a 1D colour attachment") }
       if a.view.dimension == .cube || a.view.dimension == .cubeArray { return .invalid("an attachment that is a cube view") }
       if a.view.samples != info.samples { return .invalid("attachments of different sample counts") }
       if a.view.layerCount < layersNeeded { return .invalid("an attachment with fewer layers than the pass") }
