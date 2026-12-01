@@ -20,10 +20,31 @@ private func numeric(_ f: VertexFormat) -> (kind: Int, components: Int, unorm: B
   case .rgb32Sint: return (2, 3, false)
   case .rgba32Sint: return (2, 4, false)
   case .rgba8Unorm: return (0, 4, true)
+  case .rg8Unorm: return (0, 2, true)
+  case .r8Unorm: return (0, 1, true)
   }
 }
 
 extension Rewriter {
+  /// `bytes` (1 to 4) bytes from the 64-bit address `address`, which may be any, as the low bytes of a word: each byte is
+  /// taken from the aligned word that holds it, so nothing past the bytes asked for is read.
+  mutating func loadUnalignedWord(at address: UInt32, bytes: Int) -> UInt32 {
+    var word: UInt32 = 0
+    for j in 0..<bytes {
+      let a = j == 0 ? address : offset(address, by: UInt64(j), pre: true)
+      let aligned = emit(SPV.opBitwiseAnd, ulongType(), [a, ulong(0xFFFF_FFFF_FFFF_FFFC)], pre: true)
+      let w = loadWord(at: aligned, pre: true)
+      let low = emit(SPV.opUConvert, uintType(), [a], pre: true)
+      let bit = emit(SPV.opBitwiseAnd, uintType(), [low, uint(3)], pre: true)
+      let shift = emit(SPV.opIMul, uintType(), [bit, uint(8)], pre: true)
+      let moved = emit(SPV.opShiftRightLogical, uintType(), [w, shift], pre: true)
+      var byte = emit(SPV.opBitwiseAnd, uintType(), [moved, uint(255)], pre: true)
+      if j > 0 { byte = emit(SPV.opShiftLeftLogical, uintType(), [byte, uint(UInt64(8 * j))], pre: true) }
+      word = j == 0 ? byte : emit(SPV.opBitwiseOr, uintType(), [word, byte], pre: true)
+    }
+    return word
+  }
+
   /// What the variable's type is: the element (float, int or uint) and the component count.
   func inputShape(_ v: VarInfo) throws(LoweringError) -> (element: UInt32, kind: Int, count: Int) {
     var element = v.leaf
@@ -58,9 +79,6 @@ extension Rewriter {
     guard let b = binding else { throw .invalid("the attribute at location \(v.location) names binding \(a.binding), which the layout doesn't have") }
     guard b.binding < UInt32(RootBlock.maxVertexBuffers) else {
       throw .invalid("vertex binding \(b.binding) is over the \(RootBlock.maxVertexBuffers) the root block holds")
-    }
-    guard a.offset % 4 == 0, b.stride % 4 == 0 else {
-      throw .invalid("the attribute at location \(v.location): an offset or a stride that isn't a multiple of 4")
     }
     let (kind, _, _) = numeric(a.format)
     if (kind == 0) != (shape.kind == 0) {
@@ -126,9 +144,16 @@ extension Rewriter {
       // Its words.
       let (kind, available, unorm) = numeric(a.format)
       let words = unorm ? 1 : available
+      // A word at an address that isn't a multiple of 4, and the one-and-two-byte formats, are read a byte at a time.
+      let bytewise = a.offset % 4 != 0 || b.stride % 4 != 0 || a.format == .rg8Unorm || a.format == .r8Unorm
       var raw: [UInt32] = []
       for k in 0..<words {
-        raw.append(loadWord(at: offset(address, by: UInt64(4 * k), pre: true), pre: true))
+        let at = offset(address, by: UInt64(4 * k), pre: true)
+        if bytewise {
+          raw.append(loadUnalignedWord(at: at, bytes: unorm ? available : 4))
+        } else {
+          raw.append(loadWord(at: at, pre: true))
+        }
       }
 
       // Its components, as the program's type.

@@ -134,6 +134,12 @@ public protocol MaliTransport: AnyObject {
   /// The CPU's architected counter now (CNTVCT_EL0), which the GPU's timestamps count in; 0 where it can't be read.
   func counterTicks() -> UInt64
 
+  /// A tiler heap the driver grows when the tiler runs out (an OOM, answered with another chunk): its first chunk is `chunkBytes`, it
+  /// grows to `maxChunks`, and it stops growing while more than `targetInFlight` passes are in flight. nil where the driver has none
+  /// (an older one, or a host fake), and the caller keeps a heap of its own that never grows.
+  func createTilerHeap(vm: UInt32, chunkBytes: UInt64, maxChunks: UInt32, targetInFlight: UInt32) -> (handle: UInt32, context: UInt64, chunk: UInt64)?
+  func destroyTilerHeap(_ handle: UInt32)
+
   /// The streams, once each wait has reached its value; each signal is raised when the last is done.
   func submit(group: UInt32, jobs: [MaliJob], waits: [(sync: UInt32, value: UInt64)],
               signals: [(sync: UInt32, value: UInt64)]) throws(GPUError)
@@ -153,5 +159,7 @@ extension MaliTransport {
   }
   public func importBuffer(vmo: UInt32, size: Int) throws(GPUError) -> any MaliBuffer { throw .unsupported("importing memory") }
   public func syncHandle(_ sync: UInt32) -> UInt32? { nil }
+  public func createTilerHeap(vm: UInt32, chunkBytes: UInt64, maxChunks: UInt32, targetInFlight: UInt32) -> (handle: UInt32, context: UInt64, chunk: UInt64)? { nil }
+  public func destroyTilerHeap(_ handle: UInt32) {}
   public func counterTicks() -> UInt64 { 0 }
 }

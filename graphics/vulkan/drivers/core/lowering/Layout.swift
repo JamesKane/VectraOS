@@ -107,9 +107,13 @@ public enum VertexFormat: Sendable, Equatable {
   case r32Sint, rg32Sint, rgb32Sint, rgba32Sint
   /// Four bytes to four floats in [0, 1].
   case rgba8Unorm
+  /// Two bytes, or one, to floats in [0, 1] (the missing components are 0 and 1, as for every format).
+  case rg8Unorm, r8Unorm
   public var bytes: Int {
     switch self {
     case .r32Float, .r32Uint, .r32Sint, .rgba8Unorm: 4
+    case .rg8Unorm: 2
+    case .r8Unorm: 1
     case .rg32Float, .rg32Uint, .rg32Sint: 8
     case .rgb32Float, .rgb32Uint, .rgb32Sint: 12
     case .rgba32Float, .rgba32Uint, .rgba32Sint: 16

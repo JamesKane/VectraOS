@@ -231,11 +231,41 @@ func trianglePipeline(_ gpu: MaliDevice, _ format: PixelFormat = .rgba8) throws 
       }
       try gpu.graphicsQueue.submit(list, wait: UInt64(n - 1), signal: UInt64(n))
       // The heap descriptor's first chunk is in the pass's block; it must be in memory the device still holds.
-      let chunk = gpu.tilerHeap!.chunk
+      let chunk = gpu.tilerHeap!.chunk!
       #expect(t.boundAtSubmit.contains { $0.address == chunk.address && $0.size == Int(MaliDevice.tilerChunkBytes) })
       heaps.append(chunk.address)
     }
     #expect(Set(heaps).count == 1)
+  }
+
+  @Test func aDriverThatGrowsTilerHeapsGivesThePassesItsHeapNotOneOfOurs() throws {
+    // A pass of half a million points outgrows one chunk: the heap the passes name is the driver's, which answers the tiler's out of
+    // memory with more chunks, and it is made once and given back with the device.
+    let t = FakeTransport()
+    t.growingHeaps = true
+    var chunk: UInt64 = 0
+    do {
+      let gpu = try MaliDevice(transport: t)
+      gpu.spinsForCompletion = false
+      gpu.singleQueuePasses = false
+      _ = KernelRunner(gpu, t)
+      let pipeline = try trianglePipeline(gpu, .bgra8srgb)
+      let target = try gpu.makeImage(ImageDescriptor(format: .bgra8srgb, width: 256, height: 256, usage: .renderTarget))
+      for n in 1...2 {
+        var list = GPUCommandList()
+        list.render(RenderingInfo(colors: [Attachment(image: target, load: .clear(0, 0, 0, 1))])) { r in
+          r.draw(pipeline, root: 0x1000, vertices: 3)
+        }
+        try gpu.graphicsQueue.submit(list, wait: UInt64(n - 1), signal: UInt64(n))
+      }
+      #expect(t.heapsMade.count == 1)
+      #expect(t.heapsMade.first?.chunkBytes == MaliDevice.tilerChunkBytes && (t.heapsMade.first?.maxChunks ?? 0) > 1)
+      #expect(gpu.driverHeap?.chunk == 0x7F00_0000_1000 && gpu.tilerHeap?.chunk == nil)
+      // Nothing of ours is bound where the driver's chunk is named: the block names its address.
+      chunk = gpu.driverHeap?.chunk ?? 0
+      #expect(!t.boundAtSubmit.contains { $0.address == chunk })
+    }
+    #expect(t.heapsDestroyed == [1])
   }
 
   @Test func aGroupThatFaultedIsDroppedAndTheNextPassMakesANewOneWithItsQueuesStarted() throws {

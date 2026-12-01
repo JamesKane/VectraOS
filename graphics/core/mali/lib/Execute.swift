@@ -381,7 +381,8 @@ extension MaliDevice {
           var previous: PassDraw? = nil
           for d in draws {
             if let p = previous, d.sharesState(with: p) { continue }
-            if d.fragmentShader.layout.imageBindings.contains(where: { $0.binding >= 2 && $0.binding <= 4 }) { storage = true }
+            if d.fragmentShader.layout.imageBindings.contains(where: { $0.binding >= 2 && $0.binding <= 4 })
+              || d.vertexShader.layout.imageBindings.contains(where: { $0.binding >= 2 && $0.binding <= 4 }) { storage = true }
             previous = d
           }
           steps.append(.render(DrawPass(
@@ -1090,8 +1091,8 @@ extension MaliDevice {
     let chunkBytes = Self.tilerChunkBytes
     var request = DrawPassRequest(
       width: width, height: height, format: target.descriptor.format.colourFormat, colourAddress: main.address,
-      clear: pass.clear, draws: pass.draws, heapContext: tiler.context.address, heapChunk: tiler.chunk.address,
-      heapChunkBytes: chunkBytes, geometryBuffer: tiler.geometry.address, layout: singleQueuePasses ? .singleQueue : .splitQueues, initialiseQueues: !renderStarted)
+      clear: pass.clear, draws: pass.draws, heapContext: tiler.context, heapChunk: tiler.chunk,
+      heapChunkBytes: chunkBytes, geometryBuffer: tiler.geometry, layout: singleQueuePasses ? .singleQueue : .splitQueues, initialiseQueues: !renderStarted)
     // The target's own rows: packed for a window's image, LinearLayout's for any other.
     request.rowStride = main.rowStride
     request.colourSurfaceStride = main.surfaceStride

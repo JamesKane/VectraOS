@@ -84,6 +84,8 @@ enum SPV {
   static let opUDiv: UInt16 = 134
   static let opSelect: UInt16 = 169
   static let opShiftRightLogical: UInt16 = 194
+  static let opShiftLeftLogical: UInt16 = 196
+  static let opBitwiseOr: UInt16 = 197
   static let opBitwiseAnd: UInt16 = 199
   static let opAtomicLoad: UInt16 = 227
   static let opAtomicStore: UInt16 = 228

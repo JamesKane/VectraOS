@@ -79,7 +79,6 @@ extension Selector {
   }
 
   mutating func selectImageLoad(_ i: Inst) throws(BackendError) {
-    try checkImageStage("a storage image access")
     if ImgFlags.isBuffer(i.imm) { return try selectTexelBufferLoad(i) }
     for g in texGroups where g.block == cur && g.imm == i.imm && g.args == i.args && g.payload == i.payload {
       loc[i.result] = .part(g.reg, i.imm2)
@@ -142,7 +141,6 @@ extension Selector {
   /// `descword`: a word of the image's descriptor through `LD_PKA` (12b.13.5): the pseudo-table handle is the image
   /// handle's table with 62 in the high bits, the offset is 32 times the index plus 4 times the word.
   mutating func selectDescWord(_ i: Inst) throws(BackendError) {
-    try checkImageStage("an image query")
     let h = imageHandle(i)
     loc[i.result] = .reg(descriptorWord(handle: h, word: i.imm))
   }

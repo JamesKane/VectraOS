@@ -114,6 +114,16 @@ public final class CSFTransport: MaliTransport {
 
   public func unbind(vm: UInt32, address: UInt64, size: Int) { try? context.unbind(vm: vm, address: address, size: UInt64(size)) }
 
+  public func createTilerHeap(vm: UInt32, chunkBytes: UInt64, maxChunks: UInt32, targetInFlight: UInt32) -> (handle: UInt32, context: UInt64, chunk: UInt64)? {
+    do throws(CSFClientError) {
+      let h = try context.createHeap(vm: vm, initialChunks: 1, chunkSize: UInt32(truncatingIfNeeded: chunkBytes), maxChunks: maxChunks,
+                                     targetInFlight: targetInFlight)
+      return (h.handle, h.contextAddress, h.firstChunk)
+    } catch { return nil }
+  }
+
+  public func destroyTilerHeap(_ handle: UInt32) { try? context.destroyHeap(handle) }
+
   public var grantedPriorities: UInt32 { context.priorities }
 
   public func createGroup(vm: UInt32, ringSizes: [UInt32], priority: UInt32) throws(GPUError) -> UInt32 {
