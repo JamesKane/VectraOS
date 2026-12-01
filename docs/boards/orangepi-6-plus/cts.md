@@ -43,9 +43,16 @@ mask of no sample and restart of a list are no longer refused; a compatibility w
   descriptor, taking the allocation pointer back over memory an earlier pass of the same submit
   still used (07 §7.4: the hardware owns it after creation). The core now writes one descriptor
   for every pass; on the board all 92 cases of the group pass, with no fault.
-- **The rest:** no registered driver id or conformance version, integer render targets on Mali
-  (`FEATURE_NOT_PRESENT` from `vkCreateImage`), compressed to uncompressed copies, extended
-  dynamic state, and the shader-compiler refusals (interpolation functions among them).
+- **Integer render targets**: fixed after this run. The pure integer formats (R8, RG8, RGBA8, R16, RG16,
+  RGBA16, R32, RG32, RGBA32, signed and unsigned, and A2B10G10R10 UINT) are colour attachments of raw
+  tiles, written Opaque, their clears draws of an integer shader. On the board, 120 cases of
+  `image_clearing` with integer attachments went from 0 to 66 passes (the others are formats the
+  test finds unsupported for transfer, and the four `cube_layers` cases, which fail as before), and
+  `granularity` single and multi pass for the formats that crashed. Not driven: a blend, a partial write
+  mask or a logic operation on one (a blend shader of the raw tile), multisampled integer
+  attachments (so no resolve of one), 1D attachments, A2B10G10R10 SINT.
+- **The rest:** no registered driver id or conformance version, compressed to uncompressed copies,
+  extended dynamic state, and the shader-compiler refusals (interpolation functions among them).
 
 ### Totals by group
 
