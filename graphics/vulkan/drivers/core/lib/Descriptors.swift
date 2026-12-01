@@ -244,7 +244,7 @@ func core_vkAllocateDescriptorSets(_ device: VkDevice?, _ pAllocateInfo: UnsafeP
       break
     }
     let bytes = (layout.recordBytes + 15) & ~15
-    guard pool.sets.count + made.count < pool.maxSets, let at = pool.take(bytes) else {
+    guard pool.sets.count < pool.maxSets, let at = pool.take(bytes) else {
       failure = VK_ERROR_OUT_OF_POOL_MEMORY
       break
     }

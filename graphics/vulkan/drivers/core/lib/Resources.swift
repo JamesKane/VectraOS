@@ -308,9 +308,9 @@ func core_vkCreateImage(_ device: VkDevice?, _ pCreateInfo: UnsafePointer<VkImag
   let binding = VK_IMAGE_CREATE_SPARSE_BINDING_BIT.rawValue
   let residency = VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT.rawValue
   let aliased = VK_IMAGE_CREATE_SPARSE_ALIASED_BIT.rawValue
-  let known = VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT.rawValue | VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT.rawValue | binding | residency | aliased
+  let known = VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT.rawValue | VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT.rawValue | VK_IMAGE_CREATE_ALIAS_BIT.rawValue | binding | residency | aliased
   guard unsafe c.flags & ~known == 0 else {
-    say("unsupported: aliased or array-compatible images")
+    say("unsupported: images made as array-compatible, block-texel-view-compatible, protected or disjoint")
     return VK_ERROR_FEATURE_NOT_PRESENT
   }
   let sparse = unsafe sparseFlags(c.flags, binding: binding, residency: residency, aliased: aliased) ?? SparseFlags()

@@ -295,7 +295,7 @@ A barrier that names an image and a range of its subresources is accepted, for t
 `validate` is the one place the list's rules are written, and every backend holds a list to it before it runs.
 They include the old ones (a draw outside a pass, a dispatch inside one, a copy past its memory, a copy into an image that isn't a copy destination, a pass that never ends) and these:
 
-- an attachment is a render target (or a depth and stencil target, of a depth or stencil format); all the attachments are of one size and one sample count; a view of an attachment is one mip level; a resolve target matches its attachment's format and size and has one sample; a multiview pass has one layer count; the render area is inside the attachments;
+- an attachment is a render target (or a depth and stencil target, of a depth or stencil format); all the attachments are of one sample count, and the pass is as large as the smallest of them (`RenderingInfo.width` and `height`); a view of an attachment is one mip level; a resolve target matches its attachment's format and size and has one sample; a multiview pass has one layer count; the render area is inside the attachments;
 - a draw's pipeline, where it says what it draws into, matches the pass;
 - a copy, blit, resolve or clear names a usage the image has, regions inside the image, formats that are compatible, a sample count that fits, and an aspect the format has; a clear colour has the type of the format;
 - a state command is inside a pass, and its values are in range; an indirect draw's arguments and count are inside their memory and aligned;

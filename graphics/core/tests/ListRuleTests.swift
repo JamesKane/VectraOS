@@ -54,14 +54,16 @@ private func list(_ body: (inout GPUCommandList) -> Void) -> GPUCommandList {
     #expect(verdict(list { $0.render(RenderingInfo(colors: [], depthStencil: DepthStencilAttachment(image: d))) { _ in } }) == "ok")
   }
 
-  @Test func attachmentsMatchInSizeAndSamples() throws {
+  @Test func attachmentsMatchInSamplesAndPassDrawsInTheSmallest() throws {
     let gpu = fullDevice()
     let a = try image(gpu, 16, 16, usage: .renderTarget)
     let b = try image(gpu, 8, 8, usage: .renderTarget)
     let m = try image(gpu, samples: 4, usage: .renderTarget)
     let d = try image(gpu, .depth16, 16, 16, usage: .depthStencilTarget)
     let dm = try image(gpu, .depth16, 16, 16, samples: 4, usage: .depthStencilTarget)
-    #expect(list { $0.render(colorPass(a, b)) { _ in } }.validate(limits: fullLimits) == .invalid("attachments of different sizes"))
+    // Attachments of different sizes are a framebuffer of the smallest.
+    #expect(verdict(list { $0.render(colorPass(a, b)) { _ in } }) == "ok")
+    #expect(colorPass(a, b).width == 8 && colorPass(a, b).height == 8)
     #expect(verdict(list { $0.render(colorPass(a, m)) { _ in } }) == "invalid")
     #expect(verdict(list { $0.render(RenderingInfo(colors: [Attachment(image: m, load: .dontCare)], depthStencil: DepthStencilAttachment(image: d))) { _ in } }) == "invalid")
     #expect(verdict(list { $0.render(RenderingInfo(colors: [Attachment(image: m, load: .dontCare)], depthStencil: DepthStencilAttachment(image: dm))) { _ in } }) == "ok")
