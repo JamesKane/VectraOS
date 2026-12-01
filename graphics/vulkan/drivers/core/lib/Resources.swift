@@ -113,10 +113,12 @@ func core_vkCreateBuffer(_ device: VkDevice?, _ pCreateInfo: UnsafePointer<VkBuf
   let aliased = VK_BUFFER_CREATE_SPARSE_ALIASED_BIT.rawValue
   // Buffers with their own address capture, or protected ones, aren't there.
   if flags & ~(binding | residency | aliased) != 0 { return VK_ERROR_FEATURE_NOT_PRESENT }
+  // A size past the heap (a sparse buffer's: past the sparse address space) is out of memory, as the specification allows.
+  if unsafe info.pointee.size > (flags & binding != 0 ? (d.gpu.limits.sparseAddressSpaceSize > 0 ? d.gpu.limits.sparseAddressSpaceSize : ~0) : maxBufferSize) { return VK_ERROR_OUT_OF_DEVICE_MEMORY }
   let buffer = BufferObject(size: unsafe info.pointee.size, usage: unsafe info.pointee.usage)
   if let sparse = sparseFlags(flags, binding: binding, residency: residency, aliased: aliased) {
     do throws(GPUError) {
-      buffer.sparse = try d.gpu.makeSparseBuffer(bytes: Int(buffer.size), flags: sparse)
+      buffer.sparse = try d.gpu.makeSparseBuffer(bytes: Int(clamping: buffer.size), flags: sparse)
       buffer.device = d
     } catch { return vkResult(error) }
   }
@@ -135,7 +137,7 @@ func bufferRequirements(_ b: BufferObject) -> VkMemoryRequirements {
     return VkMemoryRequirements(size: (UInt64(need.size) + page - 1) / page * page, alignment: page,
                                 memoryTypeBits: 1 << MemoryTypes.device)
   }
-  return VkMemoryRequirements(size: (b.size + 63) & ~63, alignment: 64, memoryTypeBits: MemoryTypes.allBits)
+  return VkMemoryRequirements(size: (b.size &+ 63) & ~63, alignment: 64, memoryTypeBits: MemoryTypes.allBits)
 }
 
 func core_vkGetBufferMemoryRequirements(_ device: VkDevice?, _ buffer: VkBuffer?,
@@ -150,6 +152,7 @@ func core_vkGetBufferMemoryRequirements2(_ device: VkDevice?, _ pInfo: UnsafePoi
 {
   guard let i = unsafe pInfo, let b = unsafe Handle.get(i.pointee.buffer, BufferObject.self) else { return }
   unsafe pMemoryRequirements?.pointee.memoryRequirements = bufferRequirements(b)
+  unsafe fillDedicatedRequirements(pMemoryRequirements?.pointee.pNext)
 }
 
 func bindBuffer(_ buffer: VkBuffer?, _ memory: VkDeviceMemory?, _ offset: UInt64) -> VkResult {
@@ -379,6 +382,7 @@ func core_vkGetImageMemoryRequirements2(_ device: VkDevice?, _ pInfo: UnsafePoin
 {
   guard let n = unsafe pInfo, let i = unsafe Handle.get(n.pointee.image, ImageObject.self) else { return }
   unsafe pMemoryRequirements?.pointee.memoryRequirements = imageRequirements(i)
+  unsafe fillDedicatedRequirements(pMemoryRequirements?.pointee.pNext)
 }
 
 // MARK: Sparse images' requirements

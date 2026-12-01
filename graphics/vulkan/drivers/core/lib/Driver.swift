@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // The layer's entry points, by name, and the vkGetInstanceProcAddr and vkGetDeviceProcAddr the loader calls
-// (D121): every command is given out for any handle, as Venus's driver does, and the loader filters by level.
+// (D121): an instance gives out every command and a device only its own (and an extension's only if it was made with it).
 
 import TDVulkan
 
@@ -199,26 +199,125 @@ let coreEntries: [(name: StaticString, function: PFN_vkVoidFunction)] = [
   ("vkUpdateDescriptorSets", unsafe unsafeBitCast(core_vkUpdateDescriptorSets as PFN_vkUpdateDescriptorSets, to: PFN_vkVoidFunction.self)),
   ("vkWaitForFences", unsafe unsafeBitCast(core_vkWaitForFences as PFN_vkWaitForFences, to: PFN_vkVoidFunction.self)),
   ("vkWaitSemaphores", unsafe unsafeBitCast(core_vkWaitSemaphores as PFN_vkWaitSemaphores, to: PFN_vkVoidFunction.self)),
+  ("vkEnumeratePhysicalDeviceGroups", unsafe unsafeBitCast(core_vkEnumeratePhysicalDeviceGroups as PFN_vkEnumeratePhysicalDeviceGroups, to: PFN_vkVoidFunction.self)),
+  ("vkGetDeviceGroupPeerMemoryFeatures", unsafe unsafeBitCast(core_vkGetDeviceGroupPeerMemoryFeatures as PFN_vkGetDeviceGroupPeerMemoryFeatures, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetDeviceMask", unsafe unsafeBitCast(core_vkCmdSetDeviceMask as PFN_vkCmdSetDeviceMask, to: PFN_vkVoidFunction.self)),
+  ("vkCmdDispatchBase", unsafe unsafeBitCast(core_vkCmdDispatchBase as PFN_vkCmdDispatchBase, to: PFN_vkVoidFunction.self)),
+  ("vkGetPhysicalDeviceExternalBufferProperties", unsafe unsafeBitCast(core_vkGetPhysicalDeviceExternalBufferProperties as PFN_vkGetPhysicalDeviceExternalBufferProperties, to: PFN_vkVoidFunction.self)),
+  ("vkGetPhysicalDeviceExternalFenceProperties", unsafe unsafeBitCast(core_vkGetPhysicalDeviceExternalFenceProperties as PFN_vkGetPhysicalDeviceExternalFenceProperties, to: PFN_vkVoidFunction.self)),
+  ("vkGetPhysicalDeviceExternalSemaphoreProperties", unsafe unsafeBitCast(core_vkGetPhysicalDeviceExternalSemaphoreProperties as PFN_vkGetPhysicalDeviceExternalSemaphoreProperties, to: PFN_vkVoidFunction.self)),
+  ("vkGetPhysicalDeviceToolProperties", unsafe unsafeBitCast(core_vkGetPhysicalDeviceToolProperties as PFN_vkGetPhysicalDeviceToolProperties, to: PFN_vkVoidFunction.self)),
+  ("vkGetDescriptorSetLayoutSupport", unsafe unsafeBitCast(core_vkGetDescriptorSetLayoutSupport as PFN_vkGetDescriptorSetLayoutSupport, to: PFN_vkVoidFunction.self)),
+  ("vkCreatePrivateDataSlot", unsafe unsafeBitCast(core_vkCreatePrivateDataSlot as PFN_vkCreatePrivateDataSlot, to: PFN_vkVoidFunction.self)),
+  ("vkDestroyPrivateDataSlot", unsafe unsafeBitCast(core_vkDestroyPrivateDataSlot as PFN_vkDestroyPrivateDataSlot, to: PFN_vkVoidFunction.self)),
+  ("vkSetPrivateData", unsafe unsafeBitCast(core_vkSetPrivateData as PFN_vkSetPrivateData, to: PFN_vkVoidFunction.self)),
+  ("vkGetPrivateData", unsafe unsafeBitCast(core_vkGetPrivateData as PFN_vkGetPrivateData, to: PFN_vkVoidFunction.self)),
+  ("vkCreateDescriptorUpdateTemplate", unsafe unsafeBitCast(core_vkCreateDescriptorUpdateTemplate as PFN_vkCreateDescriptorUpdateTemplate, to: PFN_vkVoidFunction.self)),
+  ("vkDestroyDescriptorUpdateTemplate", unsafe unsafeBitCast(core_vkDestroyDescriptorUpdateTemplate as PFN_vkDestroyDescriptorUpdateTemplate, to: PFN_vkVoidFunction.self)),
+  ("vkUpdateDescriptorSetWithTemplate", unsafe unsafeBitCast(core_vkUpdateDescriptorSetWithTemplate as PFN_vkUpdateDescriptorSetWithTemplate, to: PFN_vkVoidFunction.self)),
+  ("vkCreateSamplerYcbcrConversion", unsafe unsafeBitCast(core_vkCreateSamplerYcbcrConversion as PFN_vkCreateSamplerYcbcrConversion, to: PFN_vkVoidFunction.self)),
+  ("vkDestroySamplerYcbcrConversion", unsafe unsafeBitCast(core_vkDestroySamplerYcbcrConversion as PFN_vkDestroySamplerYcbcrConversion, to: PFN_vkVoidFunction.self)),
+  ("vkGetDeviceMemoryCommitment", unsafe unsafeBitCast(core_vkGetDeviceMemoryCommitment as PFN_vkGetDeviceMemoryCommitment, to: PFN_vkVoidFunction.self)),
+  ("vkGetDeviceMemoryOpaqueCaptureAddress", unsafe unsafeBitCast(core_vkGetDeviceMemoryOpaqueCaptureAddress as PFN_vkGetDeviceMemoryOpaqueCaptureAddress, to: PFN_vkVoidFunction.self)),
+  ("vkGetBufferOpaqueCaptureAddress", unsafe unsafeBitCast(core_vkGetBufferOpaqueCaptureAddress as PFN_vkGetBufferOpaqueCaptureAddress, to: PFN_vkVoidFunction.self)),
+  ("vkGetDeviceBufferMemoryRequirements", unsafe unsafeBitCast(core_vkGetDeviceBufferMemoryRequirements as PFN_vkGetDeviceBufferMemoryRequirements, to: PFN_vkVoidFunction.self)),
+  ("vkGetDeviceImageMemoryRequirements", unsafe unsafeBitCast(core_vkGetDeviceImageMemoryRequirements as PFN_vkGetDeviceImageMemoryRequirements, to: PFN_vkVoidFunction.self)),
+  ("vkGetDeviceImageSparseMemoryRequirements", unsafe unsafeBitCast(core_vkGetDeviceImageSparseMemoryRequirements as PFN_vkGetDeviceImageSparseMemoryRequirements, to: PFN_vkVoidFunction.self)),
+  ("vkGetImageSubresourceLayout", unsafe unsafeBitCast(core_vkGetImageSubresourceLayout as PFN_vkGetImageSubresourceLayout, to: PFN_vkVoidFunction.self)),
+  ("vkResetQueryPool", unsafe unsafeBitCast(core_vkResetQueryPool as PFN_vkResetQueryPool, to: PFN_vkVoidFunction.self)),
+  ("vkCmdCopyQueryPoolResults", unsafe unsafeBitCast(core_vkCmdCopyQueryPoolResults as PFN_vkCmdCopyQueryPoolResults, to: PFN_vkVoidFunction.self)),
+  ("vkGetRenderAreaGranularity", unsafe unsafeBitCast(core_vkGetRenderAreaGranularity as PFN_vkGetRenderAreaGranularity, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetCullMode", unsafe unsafeBitCast(core_vkCmdSetCullMode as PFN_vkCmdSetCullMode, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetFrontFace", unsafe unsafeBitCast(core_vkCmdSetFrontFace as PFN_vkCmdSetFrontFace, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetPrimitiveTopology", unsafe unsafeBitCast(core_vkCmdSetPrimitiveTopology as PFN_vkCmdSetPrimitiveTopology, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetViewportWithCount", unsafe unsafeBitCast(core_vkCmdSetViewportWithCount as PFN_vkCmdSetViewportWithCount, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetScissorWithCount", unsafe unsafeBitCast(core_vkCmdSetScissorWithCount as PFN_vkCmdSetScissorWithCount, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetDepthTestEnable", unsafe unsafeBitCast(core_vkCmdSetDepthTestEnable as PFN_vkCmdSetDepthTestEnable, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetDepthWriteEnable", unsafe unsafeBitCast(core_vkCmdSetDepthWriteEnable as PFN_vkCmdSetDepthWriteEnable, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetDepthCompareOp", unsafe unsafeBitCast(core_vkCmdSetDepthCompareOp as PFN_vkCmdSetDepthCompareOp, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetDepthBoundsTestEnable", unsafe unsafeBitCast(core_vkCmdSetDepthBoundsTestEnable as PFN_vkCmdSetDepthBoundsTestEnable, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetStencilTestEnable", unsafe unsafeBitCast(core_vkCmdSetStencilTestEnable as PFN_vkCmdSetStencilTestEnable, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetStencilOp", unsafe unsafeBitCast(core_vkCmdSetStencilOp as PFN_vkCmdSetStencilOp, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetRasterizerDiscardEnable", unsafe unsafeBitCast(core_vkCmdSetRasterizerDiscardEnable as PFN_vkCmdSetRasterizerDiscardEnable, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetDepthBiasEnable", unsafe unsafeBitCast(core_vkCmdSetDepthBiasEnable as PFN_vkCmdSetDepthBiasEnable, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetPrimitiveRestartEnable", unsafe unsafeBitCast(core_vkCmdSetPrimitiveRestartEnable as PFN_vkCmdSetPrimitiveRestartEnable, to: PFN_vkVoidFunction.self)),
+  ("vkCmdBindVertexBuffers2", unsafe unsafeBitCast(core_vkCmdBindVertexBuffers2 as PFN_vkCmdBindVertexBuffers2, to: PFN_vkVoidFunction.self)),
 ]
+
+/// Whether the C string `name` is `s`.
+private func nameIs(_ name: UnsafePointer<CChar>, _ s: StaticString) -> Bool {
+  var i = 0
+  let p = unsafe s.utf8Start
+  while unsafe p[i] != 0, unsafe UInt8(bitPattern: name[i]) == p[i] { i += 1 }
+  return unsafe p[i] == 0 && name[i] == 0
+}
+
+/// Whether the C string `name` begins with `s`.
+private func nameStarts(_ name: UnsafePointer<CChar>, _ s: StaticString) -> Bool {
+  var i = 0
+  let p = unsafe s.utf8Start
+  while unsafe p[i] != 0, unsafe UInt8(bitPattern: name[i]) == p[i] { i += 1 }
+  return unsafe p[i] == 0
+}
 
 /// A command's entry point by name, or nil.
 func coreProcAddress(_ name: UnsafePointer<CChar>?) -> PFN_vkVoidFunction? {
   guard let name = unsafe name else { return nil }
-  for entry in coreEntries {
-    var i = 0
-    let s = unsafe entry.name.utf8Start
-    while unsafe s[i] != 0, unsafe UInt8(bitPattern: name[i]) == s[i] { i += 1 }
-    if unsafe s[i] == 0 && name[i] == 0 { return entry.function }
+  for entry in coreEntries where unsafe nameIs(name, entry.name) { return entry.function }
+  return nil
+}
+
+/// What a command is called with: nothing (the global ones), an instance or a physical device, or a device.
+enum EntryLevel { case global, instance, device }
+
+func entryLevel(_ name: UnsafePointer<CChar>) -> EntryLevel {
+  if unsafe nameIs(name, "vkCreateInstance") || nameIs(name, "vkEnumerateInstanceVersion") || nameIs(name, "vkEnumerateInstanceExtensionProperties")
+    || nameIs(name, "vkEnumerateInstanceLayerProperties") || nameIs(name, "vkGetInstanceProcAddr")
+  {
+    return .global
+  }
+  if unsafe nameStarts(name, "vkGetPhysicalDevice") || nameIs(name, "vkDestroyInstance") || nameIs(name, "vkEnumeratePhysicalDevices")
+    || nameIs(name, "vkEnumeratePhysicalDeviceGroups") || nameIs(name, "vkCreateDevice") || nameIs(name, "vkEnumerateDeviceExtensionProperties")
+    || nameIs(name, "vkEnumerateDeviceLayerProperties") || nameIs(name, "vkCreateHeadlessSurfaceEXT")
+    || nameIs(name, "vkCreateVectraWindowSurface") || nameIs(name, "vkPollVectraWindowEventsVECTRA")
+    || nameIs(name, "vkSetVectraWindowFullscreenVECTRA") || nameIs(name, "vkDestroySurfaceKHR")
+  {
+    return .instance
+  }
+  return .device
+}
+
+/// The device extension a device command belongs to, or nil for a core command.
+func deviceExtension(of name: UnsafePointer<CChar>) -> StaticString? {
+  if unsafe nameIs(name, "vkCreateSwapchainKHR") || nameIs(name, "vkDestroySwapchainKHR") || nameIs(name, "vkGetSwapchainImagesKHR")
+    || nameIs(name, "vkAcquireNextImageKHR") || nameIs(name, "vkAcquireNextImage2KHR") || nameIs(name, "vkQueuePresentKHR")
+  {
+    return "VK_KHR_swapchain"
+  }
+  if unsafe nameIs(name, "vkCmdBindDescriptorBuffersEXT") || nameIs(name, "vkCmdSetDescriptorBufferOffsetsEXT") || nameIs(name, "vkGetDescriptorEXT")
+    || nameIs(name, "vkGetDescriptorSetLayoutBindingOffsetEXT") || nameIs(name, "vkGetDescriptorSetLayoutSizeEXT")
+  {
+    return "VK_EXT_descriptor_buffer"
   }
   return nil
 }
 
-/// The layer's vkGetInstanceProcAddr, as the loader calls a driver's: standard pointer types only.
+/// The layer's vkGetInstanceProcAddr, as the loader calls a driver's: standard pointer types only. Every command of any level (the
+/// loader gives an application the ones its handle's level has).
 public let coreGetInstanceProcAddr: @convention(c) (OpaquePointer?, UnsafePointer<CChar>?) -> UnsafeRawPointer? = {
-  instance, name in unsafe unsafeBitCast(coreProcAddress(name), to: UnsafeRawPointer?.self)
+  _, name in
+  return unsafe unsafeBitCast(coreProcAddress(name), to: UnsafeRawPointer?.self)
 }
 
-/// The layer's vkGetDeviceProcAddr.
+/// The layer's vkGetDeviceProcAddr: the device's commands, and of the extensions' only those it was made with.
 public let coreGetDeviceProcAddr: @convention(c) (OpaquePointer?, UnsafePointer<CChar>?) -> UnsafeRawPointer? = {
-  device, name in unsafe unsafeBitCast(coreProcAddress(name), to: UnsafeRawPointer?.self)
+  device, name in
+  guard let n = unsafe name, unsafe entryLevel(n) == .device else { return nil }
+  if let extensionName = unsafe deviceExtension(of: n), let d = unsafe Handle.get(device, DeviceObject.self) {
+    let wanted = unsafe String(cString: extensionName.utf8Start)
+    var enabled = false
+    for e in d.enabledExtensions where e == wanted { enabled = true }
+    if !enabled { return nil }
+  }
+  return unsafe unsafeBitCast(coreProcAddress(name), to: UnsafeRawPointer?.self)
 }
