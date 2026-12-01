@@ -264,6 +264,23 @@ func core_vkCreateGraphicsPipelines(_ device: VkDevice?, _ pipelineCache: VkPipe
   return result
 }
 
+/// A fragment shader that does nothing, for a pipeline that states none.
+func emptyFragmentModule() -> ShaderModuleObject {
+  ShaderModuleObject(words: [
+  0x0723_0203, 0x0001_0000, 0, 5, 0,
+  (2 << 16) | 17, 1,  // OpCapability Shader
+  (3 << 16) | 14, 0, 1,  // OpMemoryModel Logical GLSL450
+  (5 << 16) | 15, 4, 1, 0x6e69_616d, 0,  // OpEntryPoint Fragment %1 "main"
+  (3 << 16) | 16, 1, 7,  // OpExecutionMode %1 OriginUpperLeft
+  (2 << 16) | 19, 2,  // %2 = OpTypeVoid
+  (3 << 16) | 33, 3, 2,  // %3 = OpTypeFunction %2
+  (5 << 16) | 54, 2, 1, 0, 3,  // %1 = OpFunction
+  (2 << 16) | 248, 4,  // OpLabel
+  (1 << 16) | 253,  // OpReturn
+  (1 << 16) | 56,  // OpFunctionEnd
+  ])
+}
+
 typealias LoweredStage = (module: ShaderModuleObject, entry: String, spec: [SpecConstant])
 
 func makeGraphicsPipeline(_ d: DeviceObject, _ pInfo: UnsafePointer<VkGraphicsPipelineCreateInfo>,
@@ -292,10 +309,12 @@ func makeGraphicsPipeline(_ d: DeviceObject, _ pInfo: UnsafePointer<VkGraphicsPi
       return VK_ERROR_FEATURE_NOT_PRESENT
     }
   }
-  guard let vertex, let fragment else {
-    say("unsupported: a graphics pipeline without both a vertex and a fragment stage")
+  guard let vertex else {
+    say("unsupported: a graphics pipeline without a vertex stage")
     return VK_ERROR_FEATURE_NOT_PRESENT
   }
+  // A pipeline with no fragment stage draws no colour: the core has the stage a pass runs, so it gets one that does nothing.
+  let fragmentStage = fragment ?? (module: emptyFragmentModule(), entry: "main", spec: [])
 
   // The vertex input state becomes the lowering's vertex bindings and attributes.
   var lowering = layout.lowering
@@ -430,7 +449,10 @@ func makeGraphicsPipeline(_ d: DeviceObject, _ pInfo: UnsafePointer<VkGraphicsPi
     {
       depthFormat = unsafe pixelFormat(info.stencilAttachmentFormat)
     }
-  } else { return VK_ERROR_INITIALIZATION_FAILED }
+  } else {
+    say("unsupported: a pipeline that renders to no attachment")
+    return VK_ERROR_FEATURE_NOT_PRESENT
+  }
 
   // Depth and stencil: only where the pass has the attachment.
   var depthStencil = DepthStencilState()
@@ -467,7 +489,7 @@ func makeGraphicsPipeline(_ d: DeviceObject, _ pInfo: UnsafePointer<VkGraphicsPi
     var forLater = lowering
     forLater.vertexBindings = []
     forLater.vertexAttributes = []
-    let f = try lowerStage(fragment.module, .fragment, fragment.entry, forLater, fragment.spec)
+    let f = try lowerStage(fragmentStage.module, .fragment, fragmentStage.entry, forLater, fragmentStage.spec)
     var g: [UInt8]?
     var tc: [UInt8]?
     var te: [UInt8]?

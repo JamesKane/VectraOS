@@ -701,7 +701,6 @@ struct ListRules {
       if a.view.format.isDepthStencil || a.view.format.isCompressed { return .invalid("a colour attachment of \(a.view.format)") }
       if a.view.mipCount != 1 { return .invalid("an attachment of more than one mip level") }
       if a.view.dimension == .cube || a.view.dimension == .cubeArray { return .invalid("an attachment that is a cube view") }
-      if a.view.width != info.width || a.view.height != info.height { return .invalid("attachments of different sizes") }
       if a.view.samples != info.samples { return .invalid("attachments of different sample counts") }
       if a.view.layerCount < layersNeeded { return .invalid("an attachment with fewer layers than the pass") }
       if a.load == .load && !features.loadAttachments { return .unsupported("a pass that loads its attachment's contents") }
@@ -723,7 +722,6 @@ struct ListRules {
       if d.view.aspects != d.view.format.aspects { return .invalid("a depth and stencil attachment that leaves out an aspect") }
       if d.view.mipCount != 1 { return .invalid("an attachment of more than one mip level") }
       if d.view.dimension == .cube || d.view.dimension == .cubeArray { return .invalid("an attachment that is a cube view") }
-      if d.view.width != info.width || d.view.height != info.height { return .invalid("attachments of different sizes") }
       if d.view.samples != info.samples { return .invalid("attachments of different sample counts") }
       if d.view.layerCount < layersNeeded { return .invalid("an attachment with fewer layers than the pass") }
       if let r = d.resolve {

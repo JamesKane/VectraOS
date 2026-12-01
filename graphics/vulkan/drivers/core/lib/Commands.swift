@@ -636,6 +636,10 @@ func core_vkCmdBeginRendering(_ commandBuffer: VkCommandBuffer?, _ pRenderingInf
   let r = unsafe info.pointee
   var colors: [Attachment] = []
   var integer: [ClearAttachment] = []
+  // A pass that suspends keeps what it drew, and one that resumes carries on from it: the core has one pass for each
+  // begin, so the suspending one stores and the resuming one loads, whatever their ops say.
+  let suspending = unsafe r.flags & VK_RENDERING_SUSPENDING_BIT.rawValue != 0
+  let resuming = unsafe r.flags & VK_RENDERING_RESUMING_BIT.rawValue != 0
   for i in unsafe 0..<Int(r.colorAttachmentCount) {
     let a = unsafe r.pColorAttachments[i]
     guard let v = unsafe Handle.get(a.imageView, ImageViewObject.self) else {
@@ -645,11 +649,11 @@ func core_vkCmdBeginRendering(_ commandBuffer: VkCommandBuffer?, _ pRenderingInf
     var resolve: ImageView?
     if unsafe a.resolveMode != VK_RESOLVE_MODE_NONE, let rv = unsafe Handle.get(a.resolveImageView, ImageViewObject.self) { resolve = rv.view }
     let format = v.view.format
-    let load = unsafe loadAction(a.loadOp, a.clearValue, format: format)
-    if unsafe a.loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR && format.channelClass != .float {
+    let load: LoadAction = resuming ? .load : unsafe loadAction(a.loadOp, a.clearValue, format: format)
+    if !resuming, unsafe a.loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR && format.channelClass != .float {
       integer.append(.color(index: i, unsafe clearColor(a.clearValue.color, format)))
     }
-    unsafe colors.append(Attachment(view: v.view, load: load, store: attachmentStore(a.storeOp), resolve: resolve))
+    unsafe colors.append(Attachment(view: v.view, load: load, store: suspending ? .store : attachmentStore(a.storeOp), resolve: resolve))
   }
   var depthStencil: DepthStencilAttachment?
   let depth = unsafe r.pDepthAttachment
@@ -672,10 +676,10 @@ func core_vkCmdBeginRendering(_ commandBuffer: VkCommandBuffer?, _ pRenderingInf
       resolve = rv.view
     }
     depthStencil = unsafe DepthStencilAttachment(
-      view: view.view, depthLoad: depth.map { unsafe aspectLoad($0.pointee.loadOp) } ?? .dontCare,
-      stencilLoad: stencil.map { unsafe aspectLoad($0.pointee.loadOp) } ?? .dontCare,
-      depthStore: depth.map { unsafe attachmentStore($0.pointee.storeOp) } ?? .store,
-      stencilStore: stencil.map { unsafe attachmentStore($0.pointee.storeOp) } ?? .store,
+      view: view.view, depthLoad: resuming ? .load : depth.map { unsafe aspectLoad($0.pointee.loadOp) } ?? .dontCare,
+      stencilLoad: resuming ? .load : stencil.map { unsafe aspectLoad($0.pointee.loadOp) } ?? .dontCare,
+      depthStore: suspending ? .store : depth.map { unsafe attachmentStore($0.pointee.storeOp) } ?? .store,
+      stencilStore: suspending ? .store : stencil.map { unsafe attachmentStore($0.pointee.storeOp) } ?? .store,
       clearDepth: depth?.pointee.clearValue.depthStencil.depth ?? 1, clearStencil: stencil?.pointee.clearValue.depthStencil.stencil ?? 0,
       resolve: resolve)
   }
