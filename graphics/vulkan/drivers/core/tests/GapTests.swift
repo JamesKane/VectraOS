@@ -194,7 +194,7 @@ extension VulkanCoreDriverTests {
     // And the device says it has no texel-buffer features of the format.
     var props = VkFormatProperties()
     vk.fn("vkGetPhysicalDeviceFormatProperties", PFN_vkGetPhysicalDeviceFormatProperties.self)(vk.physical, VK_FORMAT_R32_UINT, &props)
-    #expect(props.bufferFeatures == 0)
+    #expect(props.bufferFeatures & ~VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT.rawValue == 0)
     let full = fullVK()
     full.fn("vkGetPhysicalDeviceFormatProperties", PFN_vkGetPhysicalDeviceFormatProperties.self)(full.physical, VK_FORMAT_R32_UINT, &props)
     #expect(props.bufferFeatures & VK_FORMAT_FEATURE_UNIFORM_TEXEL_BUFFER_BIT.rawValue != 0)

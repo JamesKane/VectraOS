@@ -405,6 +405,7 @@ func core_vkGetPhysicalDeviceFormatProperties2(_ physicalDevice: VkPhysicalDevic
 {
   guard let d = unsafe Handle.get(physicalDevice, PhysicalDeviceObject.self), let p = unsafe pFormatProperties else { return }
   unsafe p.pointee.formatProperties = formatProperties(format, d.gpu.limits)
+  unsafe fillFormatPropertyStructures(UnsafeMutableRawPointer(p.pointee.pNext), format, d.gpu.limits)
 }
 
 func core_vkGetPhysicalDeviceImageFormatProperties(_ physicalDevice: VkPhysicalDevice?, _ format: VkFormat, _ type: VkImageType,

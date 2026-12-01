@@ -13,6 +13,11 @@ private let formatTable: [(vk: VkFormat, core: PixelFormat)] = [
   (VK_FORMAT_R8G8B8A8_UNORM, .rgba8), (VK_FORMAT_R8G8B8A8_SNORM, .rgba8snorm), (VK_FORMAT_R8G8B8A8_UINT, .rgba8uint),
   (VK_FORMAT_R8G8B8A8_SINT, .rgba8sint), (VK_FORMAT_R8G8B8A8_SRGB, .rgba8srgb), (VK_FORMAT_B8G8R8A8_UNORM, .bgra8),
   (VK_FORMAT_B8G8R8A8_SRGB, .bgra8srgb),
+  // A8B8G8R8 packed into a word is R8G8B8A8 in memory on a little-endian machine: the same texels, named a second way.
+  // They come after the byte-order names, which `vulkanFormat(_:)` finds first.
+  (VK_FORMAT_A8B8G8R8_UNORM_PACK32, .rgba8), (VK_FORMAT_A8B8G8R8_SNORM_PACK32, .rgba8snorm),
+  (VK_FORMAT_A8B8G8R8_UINT_PACK32, .rgba8uint), (VK_FORMAT_A8B8G8R8_SINT_PACK32, .rgba8sint),
+  (VK_FORMAT_A8B8G8R8_SRGB_PACK32, .rgba8srgb),
   (VK_FORMAT_R16_SFLOAT, .r16float), (VK_FORMAT_R16_UINT, .r16uint), (VK_FORMAT_R16_SINT, .r16sint),
   (VK_FORMAT_R16G16_SFLOAT, .rg16float), (VK_FORMAT_R16G16_UINT, .rg16uint), (VK_FORMAT_R16G16_SINT, .rg16sint),
   (VK_FORMAT_R16G16B16A16_SFLOAT, .rgba16float), (VK_FORMAT_R16G16B16A16_UINT, .rgba16uint), (VK_FORMAT_R16G16B16A16_SINT, .rgba16sint),
@@ -102,4 +107,53 @@ func formatFeatureBits(_ format: PixelFormat, _ limits: DeviceLimits) -> UInt32 
   add(VK_FORMAT_FEATURE_TRANSFER_SRC_BIT)
   add(VK_FORMAT_FEATURE_TRANSFER_DST_BIT)
   return bits
+}
+
+/// A format's features as `VkFormatProperties3` words them: every bit `VkFormatProperties` has (bits 0 to 30 are the same bits in both
+/// words), and the bits only the 64-bit words have (31 and up). A shader may read and write a storage image
+/// or storage texel buffer without naming its format where the device has the feature, and a depth format a shader samples
+/// is sampled with a comparison (the sampler's compare, which every device of the layer has).
+func formatProperties3(_ format: VkFormat, _ l: DeviceLimits) -> (linear: UInt64, optimal: UInt64, buffer: UInt64) {
+  let legacy = formatProperties(format, l)
+  var linear = UInt64(legacy.linearTilingFeatures)
+  var optimal = UInt64(legacy.optimalTilingFeatures)
+  var buffer = UInt64(legacy.bufferFeatures)
+  let readBit = VK_FORMAT_FEATURE_2_STORAGE_READ_WITHOUT_FORMAT_BIT
+  let writeBit = VK_FORMAT_FEATURE_2_STORAGE_WRITE_WITHOUT_FORMAT_BIT
+  let storageImage = UInt64(VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT.rawValue)
+  let storageBuffer = UInt64(VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT.rawValue)
+  let sampled = UInt64(VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT.rawValue)
+  func withoutFormat(_ bits: inout UInt64, storage: UInt64) {
+    guard bits & storage != 0 else { return }
+    if l.features.shaderStorageImageReadWithoutFormat { bits |= readBit }
+    if l.features.shaderStorageImageWriteWithoutFormat { bits |= writeBit }
+  }
+  withoutFormat(&linear, storage: storageImage)
+  withoutFormat(&optimal, storage: storageImage)
+  withoutFormat(&buffer, storage: storageBuffer)
+  if let px = pixelFormat(format), hasDepthAspect(px) {
+    if linear & sampled != 0 { linear |= VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_DEPTH_COMPARISON_BIT }
+    if optimal & sampled != 0 { optimal |= VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_DEPTH_COMPARISON_BIT }
+  }
+  return (linear, optimal, buffer)
+}
+
+/// Whether the format has a depth aspect.
+func hasDepthAspect(_ f: PixelFormat) -> Bool {
+  f == .depth16 || f == .depth32f || f == .depth24stencil8 || f == .depth32fstencil8
+}
+
+/// Fills the `VkFormatProperties3` structures of a `vkGetPhysicalDeviceFormatProperties2` chain.
+func fillFormatPropertyStructures(_ chain: UnsafeMutableRawPointer?, _ format: VkFormat, _ l: DeviceLimits) {
+  var next = unsafe chain
+  while let q = unsafe next {
+    if unsafe chainType(q) == VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3 {
+      let s = unsafe q.assumingMemoryBound(to: VkFormatProperties3.self)
+      let p = formatProperties3(format, l)
+      unsafe s.pointee.linearTilingFeatures = p.linear
+      unsafe s.pointee.optimalTilingFeatures = p.optimal
+      unsafe s.pointee.bufferFeatures = p.buffer
+    }
+    unsafe next = chainNext(q)
+  }
 }

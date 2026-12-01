@@ -318,6 +318,8 @@ func formatProperties(_ format: VkFormat, _ l: DeviceLimits) -> VkFormatProperti
     f.linearTilingFeatures = VkFormatFeatureFlags(bits)
     f.bufferFeatures = VkFormatFeatureFlags(bufferFeatureBits(px, l))
   }
+  // A vertex attribute's format needs no image name: the formats the pipelines fetch are the vertex buffer's.
+  if vertexFormat(format) != nil { f.bufferFeatures |= VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT.rawValue }
   return f
 }
 
