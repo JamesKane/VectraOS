@@ -83,6 +83,15 @@ enum SPV {
   static let opFDiv: UInt16 = 136
   static let opUDiv: UInt16 = 134
   static let opSelect: UInt16 = 169
+  static let opLogicalAnd: UInt16 = 167
+  static let opCompositeExtract: UInt16 = 81
+  static let opImageQuerySizeLod: UInt16 = 103
+  static let opImageQuerySize: UInt16 = 104
+  static let opImageQueryLevels: UInt16 = 106
+  static let capImageQuery: UInt32 = 50
+  static let opUGreaterThanEqual: UInt16 = 174
+  static let opULessThan: UInt16 = 176
+  static let opULessThanEqual: UInt16 = 178
   static let opShiftRightLogical: UInt16 = 194
   static let opShiftLeftLogical: UInt16 = 196
   static let opBitwiseOr: UInt16 = 197
@@ -111,7 +120,9 @@ enum SPV {
   // Decorations.
   static let decBlock: UInt32 = 2
   static let decBufferBlock: UInt32 = 3
+  static let decRowMajor: UInt32 = 4
   static let decArrayStride: UInt32 = 6
+  static let decMatrixStride: UInt32 = 7
   static let decBuiltIn: UInt32 = 11
   static let decNonWritable: UInt32 = 24
   static let decLocation: UInt32 = 30

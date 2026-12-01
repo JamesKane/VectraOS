@@ -49,6 +49,8 @@ func vulkan13Features(_ d: DeviceFeatures) -> VkPhysicalDeviceVulkan13Features {
   unsafe s.synchronization2 = 1
   unsafe s.privateData = 1
   unsafe s.shaderDemoteToHelperInvocation = flag(d.shaderDemoteToHelperInvocation)
+  // Fetches are checked by the lowering, and the hardware bounds a storage image's own accesses (lowering's RobustImages.swift).
+  unsafe s.robustImageAccess = 1
   return unsafe s
 }
 
@@ -116,7 +118,9 @@ func vulkan13Features(_ d: DeviceFeatures) -> VkPhysicalDeviceVulkan13Features {
     return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceZeroInitializeWorkgroupMemoryFeatures>.size, flags: 1) { _, _ in }
   }
   if type == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_ROBUSTNESS_FEATURES {
-    return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceImageRobustnessFeatures>.size, flags: 1) { _, _ in }
+    return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceImageRobustnessFeatures>.size, flags: 1) { q, _ in
+      unsafe q.assumingMemoryBound(to: VkPhysicalDeviceImageRobustnessFeatures.self).pointee.robustImageAccess = 1
+    }
   }
   if type == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES {
     return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceSubgroupSizeControlFeatures>.size, flags: 2) { _, _ in }

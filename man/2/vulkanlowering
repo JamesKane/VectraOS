@@ -137,6 +137,17 @@ Offsets and strides are multiples of 4.
 The output declares the capabilities `Int64` and `PhysicalStorageBufferAddresses` (and `RuntimeDescriptorArray` for the heap), the extensions they need in a module older than SPIR-V 1.5, and the `PhysicalStorageBuffer64` addressing model.
 It is valid SPIR-V, and is taken by the compiler's reader (shadercompiler(2)) as far as the program itself is.
 
+Robust access.
+With `LoweringLayout.robustBuffers`, each load, store and atomic through a pointer made from a buffer descriptor is checked against the descriptor's range: an access that is not wholly inside `[address, address + range)` (the address after the dynamic offset) is sent to the device's scratch memory, a read to its zeros and a write or atomic to a part that only they touch, by selecting between two addresses, so the program's control flow is unchanged.
+The root block then has two more members, after the dynamic offsets: `u64 scratch` at offset 288, the address of `RootBlock.scratchBytes` zeros followed by as many bytes shaders may write, and `u64 vertexBufferRange[8]` at offset 296, the bytes each vertex buffer has from its address; the block is 360 bytes (`RootBlock.robustSize`).
+A vertex fetch is checked as a whole attribute against its buffer's range, and reads the scratch zeros if it is not inside.
+`OpCopyMemory` between a buffer and anything is a bounded load and a bounded store.
+An access of more than `RootBlock.scratchBytes`, a buffer pointer that reaches a call, a select or a phi, and `OpCopyMemorySized` on a buffer pointer, are `unsupported` rather than left unchecked.
+Push constants are not checked.
+With `LoweringLayout.robustImages`, `OpImageFetch` of a 1D or 2D sampled image or a texel buffer, and `OpImageRead` of a storage texel buffer, return zero in every channel where a coordinate is outside the image's size at the level, or the level outside its levels: the instruction queries the size and the levels as the program could (the `ImageQuery` capability is declared) and selects each channel.
+A storage image's own reads, writes and atomics are the hardware's, which reads (0, 0, 0, 1) and changes nothing past the edge.
+A fetch of a multisampled image is `unsupported` with the flag.
+
 Errors.
 `unsupported` names what the layer leaves out, `invalid` what the program and the layout disagree about, `malformed` what isn't SPIR-V.
 What it leaves out: an image that isn't 1D, 2D, a buffer or a subpass input (`a 3D image`, `a cube image`, `a rect image`), `an arrayed image` (but a 1D one), `a multisampled image` (and `a multisampled input attachment`), `a depth image`, `an array of arrays of descriptors`, `a pointer access chain into a descriptor`, `a pointer access chain into an array of buffers`, `an access chain into an element of a descriptor array`, a descriptor, an array of buffers or an element of a descriptor array named as a whole (passed to a function, copied, selected between), `OpArrayLength of anything but a buffer`, and a vertex input that is a matrix (`a matrix vertex input`), an array, a structure or not 32 bits wide (`a vertex input of 64-bit type`).
@@ -152,5 +163,7 @@ gpucore(2), shadercompiler(2), valhallbackend(2), loinnir(2)
 The length of a runtime array of buffer elements whose stride isn't a power of two is an integer division, which the Valhall backend does not select, so it refuses such a program by name; a power of two is a shift and compiles.
 The core's pipelines read the heap in the fragment stage only, so a texture or sampler in a compute or vertex shader is lowered and then refused by the core.
 `OpArrayLength` of a descriptor whose range is less than the array's offset gives a huge count, not 0.
+With robust buffers, a vertex fetch of an attribute at an odd offset or stride reads each byte from the aligned word that holds it, which can be up to three bytes past the buffer's range inside the same page; and the checks assume a descriptor's range is the buffer's, so a range a descriptor holds that is more than its buffer is not bounded to the buffer.
+With robust images, a storage image that is not a texel buffer is the hardware's, measured on the board for one format only (R32UI), and a texel buffer's load is checked against its element count, not the memory behind it.
 An index into an array of buffers or images is not checked against the descriptor array's size.
 The alignment promised to every access is the type's natural one (a `vec3` 16): a buffer address that is not that aligned is undefined.

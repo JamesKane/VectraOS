@@ -454,4 +454,12 @@ func core_vkCmdBindVertexBuffers2(_ commandBuffer: VkCommandBuffer?, _ firstBind
     return
   }
   unsafe core_vkCmdBindVertexBuffers(commandBuffer, firstBinding, bindingCount, pBuffers, pOffsets)
+  // A size given bounds what the shader may read from the buffer.
+  if let sizes = unsafe pSizes, let b = unsafe Handle.get(commandBuffer, CommandBufferObject.self),
+    Int(firstBinding) + Int(bindingCount) <= b.vertexRanges.count
+  {
+    for i in 0..<Int(bindingCount) where unsafe sizes[i] != VK_WHOLE_SIZE {
+      b.vertexRanges[Int(firstBinding) + i] = min(b.vertexRanges[Int(firstBinding) + i], unsafe sizes[i])
+    }
+  }
 }

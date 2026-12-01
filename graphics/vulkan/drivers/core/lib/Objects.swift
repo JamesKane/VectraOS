@@ -147,6 +147,38 @@ struct InFlight {
 
   var features: DeviceFeatures { gpu.limits.features }
 
+  /// The device was made with robustBufferAccess: its pipelines are lowered with every buffer access bounded, and its root
+  /// blocks carry the scratch address and the vertex buffers' ranges (RootBlock.robustSize).
+  var robustBufferAccess = false
+  /// The device was made with robustImageAccess: its pipelines' fetches are checked against the image's size.
+  var robustImageAccess = false
+  /// The memory a bounded access past its buffer is sent to (RootBlock.scratchOffset), made when the first root block needs it.
+  private var scratch: GPUMemory?
+
+  /// The scratch memory's address: `RootBlock.scratchBytes` of zeros, then as many that shaders write; nil if there is no
+  /// memory for it.
+  func scratchAddress() -> UInt64? {
+    if let scratch { return scratch.address }
+    do throws(GPUError) {
+      let m = try gpu.allocate(.upload, bytes: 2 * RootBlock.scratchBytes)
+      guard let p = unsafe m.pointer else {
+        gpu.free(m)
+        return nil
+      }
+      unsafe p.initializeMemory(as: UInt8.self, repeating: 0, count: 2 * RootBlock.scratchBytes)
+      scratch = m
+      return m.address
+    } catch {
+      return nil
+    }
+  }
+
+  /// Gives the scratch memory back, with the device.
+  func releaseScratch() {
+    if let scratch { gpu.free(scratch) }
+    scratch = nil
+  }
+
   /// The next value this device's timeline can be signalled to.
   func nextValue() -> UInt64 { max(lastSubmitted, gpu.completed) + 1 }
 

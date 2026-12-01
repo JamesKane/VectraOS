@@ -207,12 +207,21 @@ extension Rewriter {
     let arr8 = newType(SPV.opTypeArray, [u64, uint(UInt64(RootBlock.maxVertexBuffers))])
     decorate(arr4, SPV.decArrayStride, [8])
     decorate(arr8, SPV.decArrayStride, [8])
-    root.data = newType(SPV.opTypeStruct, [arr4, arr8])
+    var members = [arr4, arr8]
+    if layout.robustBuffers {
+      let ranges = newType(SPV.opTypeArray, [u64, uint(UInt64(RootBlock.maxVertexBuffers))])
+      decorate(ranges, SPV.decArrayStride, [8])
+      members += [u64, ranges]
+    }
+    root.data = newType(SPV.opTypeStruct, members)
     decorate(root.data, SPV.decBlock)
     decorateMember(root.data, 0, SPV.decOffset, [UInt32(RootBlock.setsOffset)])
     decorateMember(root.data, 1, SPV.decOffset, [UInt32(RootBlock.vertexBuffersOffset)])
-    decorateMember(root.data, 0, SPV.decNonWritable)
-    decorateMember(root.data, 1, SPV.decNonWritable)
+    if layout.robustBuffers {
+      decorateMember(root.data, 2, SPV.decOffset, [UInt32(RootBlock.scratchOffset)])
+      decorateMember(root.data, 3, SPV.decOffset, [UInt32(RootBlock.vertexBufferRangesOffset)])
+    }
+    for k in 0..<members.count { decorateMember(root.data, UInt32(k), SPV.decNonWritable) }
     root.ptrData = pointerType(SPV.physicalStorageBuffer, root.data)
     root.block = newType(SPV.opTypeStruct, [root.ptrData])
     decorate(root.block, SPV.decBlock)
@@ -248,6 +257,30 @@ extension Rewriter {
     let chain = emit(SPV.opAccessChain, pointerType(SPV.physicalStorageBuffer, ulongType()), [rd, uint(0), uint(UInt64(s))], pre: true)
     fnSetAddr[s] = loadAligned(ulongType(), chain, 8, pre: true)
     return fnSetAddr[s]
+  }
+
+  /// The device's scratch memory address, read once at the top of the function: its first `RootBlock.scratchBytes` are
+  /// zeros nothing writes (where a read past a buffer goes), the next are where a write goes.
+  mutating func scratchAddress() -> UInt32 {
+    if fnScratch != 0 { return fnScratch }
+    let rd = rootData()
+    let chain = emit(SPV.opAccessChain, pointerType(SPV.physicalStorageBuffer, ulongType()), [rd, uint(2)], pre: true)
+    fnScratch = loadAligned(ulongType(), chain, 8, pre: true)
+    return fnScratch
+  }
+
+  /// The scratch memory a write is sent to.
+  mutating func sinkAddress() -> UInt32 {
+    if fnSink != 0 { return fnSink }
+    fnSink = offset(scratchAddress(), by: UInt64(RootBlock.scratchBytes), pre: true)
+    return fnSink
+  }
+
+  /// Vertex buffer `b`'s bytes from its address.
+  mutating func vertexBufferRange(_ b: Int) -> UInt32 {
+    let rd = rootData()
+    let chain = emit(SPV.opAccessChain, pointerType(SPV.physicalStorageBuffer, ulongType()), [rd, uint(3), uint(UInt64(b))], pre: true)
+    return loadAligned(ulongType(), chain, 8, pre: true)
   }
 
   /// Vertex buffer `b`'s address (plus its offset).

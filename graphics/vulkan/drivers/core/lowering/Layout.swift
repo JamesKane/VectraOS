@@ -32,6 +32,15 @@ public enum RootBlock {
   public static let dynamicOffsetsOffset = 224
   public static let maxDynamicOffsets = 16
   public static let size = 288
+  /// What a device made with robustBufferAccess adds after the root block (a lowering made with `robustBuffers` reads
+  /// them, and the device writes a root block of `robustSize` bytes): `u64 scratch`, the address of the device's
+  /// scratch memory (`scratchBytes` of zeros that a shader only reads, then `scratchBytes` it may write: where an
+  /// access past a buffer's range is sent), and `u64 vertexBufferRange[8]`, the bytes each bound vertex buffer has
+  /// from its address.
+  public static let scratchOffset = 288
+  public static let vertexBufferRangesOffset = 296
+  public static let robustSize = 360
+  public static let scratchBytes = 16384
 }
 
 /// What a descriptor is. Every descriptor is `descriptorSize` bytes in its set record:
@@ -153,6 +162,13 @@ public struct LoweringLayout: Sendable, Equatable {
   public var pushConstantBytes: Int
   public var vertexBindings: [VertexBinding]
   public var vertexAttributes: [VertexAttribute]
+  /// Every access to a buffer is bounded by its descriptor's range, and every vertex fetch by its buffer's (the device
+  /// was made with robustBufferAccess): a read past it is zero, a write or atomic past it lands in scratch memory.
+  public var robustBuffers = false
+  /// Every fetch of a sampled image or a texel buffer, and every read of a storage texel buffer, is checked against the
+  /// image's size (the device was made with robustImageAccess): a coordinate or level outside it reads zeros. The other
+  /// accesses to a storage image are the hardware's, which reads (0, 0, 0, 1) and drops a write there.
+  public var robustImages = false
   /// The index, among the pipeline layout's dynamic offsets (RootBlock.dynamicOffsetsOffset), of set `set`'s first.
   public func dynamicBase(set: Int) -> Int {
     var n = 0

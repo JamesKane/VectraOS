@@ -159,7 +159,7 @@ func core_vkCreateComputePipelines(_ device: VkDevice?, _ pipelineCache: VkPipel
       continue
     }
     do throws(LoweringError) {
-      let bytes = try lowerStage(stage.module, .compute, stage.entry, layout.lowering, stage.spec)
+      let bytes = try lowerStage(stage.module, .compute, stage.entry, layout.lowering(robustBuffers: d.robustBufferAccess, robustImages: d.robustImageAccess), stage.spec)
       do throws(GPUError) {
         let p = try d.gpu.makeComputePipeline(spirv: bytes)
         unsafe out[i] = Handle.make(PipelineObject(gpu: p, layout: layout, device: d))
@@ -320,6 +320,8 @@ func makeGraphicsPipeline(_ d: DeviceObject, _ pInfo: UnsafePointer<VkGraphicsPi
 
   // The vertex input state becomes the lowering's vertex bindings and attributes.
   var lowering = layout.lowering
+  lowering.robustBuffers = d.robustBufferAccess
+  lowering.robustImages = d.robustImageAccess
   if let vi = unsafe c.pVertexInputState {
     for k in 0..<Int(unsafe vi.pointee.vertexBindingDescriptionCount) {
       let b = unsafe vi.pointee.pVertexBindingDescriptions[k]

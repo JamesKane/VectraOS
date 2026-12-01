@@ -33,6 +33,13 @@ final class PipelineLayoutObject: CoreObject {
   var lowering: LoweringLayout {
     LoweringLayout(sets: sets.map { $0?.layout }, pushConstantBytes: pushConstantBytes)
   }
+  /// The same, for a device made with (or without) robustBufferAccess and robustImageAccess.
+  func lowering(robustBuffers: Bool, robustImages: Bool) -> LoweringLayout {
+    var l = lowering
+    l.robustBuffers = robustBuffers
+    l.robustImages = robustImages
+    return l
+  }
 }
 
 /// Whether the descriptor type is a dynamic buffer (its address gets one of the draw's dynamic offsets added).

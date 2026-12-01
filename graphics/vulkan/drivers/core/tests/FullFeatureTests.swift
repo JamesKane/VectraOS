@@ -408,8 +408,8 @@ extension VulkanCoreDriverTests {
     #expect(ff.textureCompressionBC == 1 && ff.textureCompressionETC2 == 1 && ff.textureCompressionASTC_LDR == 1)
     #expect(ff.pipelineStatisticsQuery == 1 && ff.occlusionQueryPrecise == 1 && ff.multiDrawIndirect == 1)
     #expect(ff.shaderFloat64 == 1 && ff.shaderInt64 == 1 && ff.shaderInt16 == 1 && ff.shaderClipDistance == 1)
-    // Nothing the core has no word for.
-    #expect(ff.sparseBinding == 0 && ff.robustBufferAccess == 0 && ff.multiViewport == 0 && ff.largePoints == 0)
+    // Nothing the core has no word for (the layer bounds the buffer accesses it lowers, whatever the device).
+    #expect(ff.sparseBinding == 0 && ff.robustBufferAccess == 1 && ff.multiViewport == 0 && ff.largePoints == 0)
     // The device that has none says none.
     #expect(fo.geometryShader == 0 && fo.tessellationShader == 0 && fo.depthClamp == 0 && fo.samplerAnisotropy == 0)
     #expect(fo.independentBlend == 0 && fo.logicOp == 0 && fo.fillModeNonSolid == 0 && fo.shaderFloat64 == 0 && fo.imageCubeArray == 0)
