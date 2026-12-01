@@ -1429,6 +1429,9 @@ final class CoreCases {
     do throws(GPUError) { try integerTargets() } catch { caught("integer targets", error) }
     lap("integer targets", t)
     t = Clock.monotonic()
+    do throws(GPUError) { try integerWrites() } catch { caught("integer writes", error) }
+    lap("integer writes", t)
+    t = Clock.monotonic()
     do throws(GPUError) { try layers() } catch { caught("layers", error) }
     do throws(GPUError) { try multiview() } catch { caught("multiview", error) }
     do throws(GPUError) { try cull() } catch { caught("cull", error) }

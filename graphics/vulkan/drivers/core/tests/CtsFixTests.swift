@@ -93,4 +93,22 @@ extension VulkanCoreDriverTests {
     #expect(a.colors[0].load == .clear(1, 0, 0, 1) && a.colors[0].store == .store)
     #expect(b.colors[0].load == .load && b.colors[0].store == .store)
   }
+
+  @Test func aPassWithNoAttachmentIsBegunAndEndedWithoutTheCore() throws {
+    let vk = fullVK()
+    let pool = vk.commandPool()
+    let cb = vk.commandBuffer(pool)
+    vk.begin(cb)
+    var info = VkRenderingInfo()
+    info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO
+    info.renderArea = VkRect2D(offset: VkOffset2D(x: 0, y: 0), extent: VkExtent2D(width: 1, height: 1))
+    info.layerCount = 1
+    vk.fn("vkCmdBeginRendering", PFN_vkCmdBeginRendering.self)(cb, &info)
+    vk.fn("vkCmdEndRendering", PFN_vkCmdEndRendering.self)(cb)
+    #expect(vk.end(cb) == VK_SUCCESS)
+    // The core has no pass to begin or end: its rules refuse a pass of no attachment, which Vulkan allows (the
+    // granularity cases begin one only to ask the area's granularity).
+    #expect(vk.submit([cb]) == VK_SUCCESS)
+    #expect(vk.gpu.submitted[0].list.commands.isEmpty)
+  }
 }

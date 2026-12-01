@@ -53,7 +53,7 @@ private func unsupported(_ body: () throws -> Void) -> Bool {
         #expect(caps.storage && caps.storageAtomic && caps.sampled && !caps.filterable && caps.renderTarget && !caps.blendable, "\(format)")
       case .r8uint, .r8sint, .r16uint, .r16sint:
         #expect(caps.storage && caps.sampled && !caps.filterable && caps.renderTarget && !caps.blendable && !caps.storageAtomic, "\(format)")
-      case .rgb10a2uint:
+      case .rgb10a2uint, .rgb10a2sint:
         #expect(caps.sampled && !caps.filterable && caps.renderTarget && !caps.blendable && !caps.blitSource && !caps.storage, "\(format)")
       case .rg8uint, .rg8sint, .rgba8uint, .rgba8sint, .rg16uint, .rg16sint, .rgba16uint, .rgba16sint, .rg32uint, .rg32sint, .rgba32uint,
         .rgba32sint:

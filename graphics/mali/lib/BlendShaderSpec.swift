@@ -52,19 +52,27 @@ public struct BlendShaderSpec: Equatable, Sendable {
   /// A logic operation is enabled: blending is off for the target (09 section 9.12.1), and an sRGB target is not changed by it.
   public var logic: LogicOperation?
   public var alphaToOne: Bool
+  /// The target is a pure integer format held raw in the tile (`IntegerColour`): the shader loads and stores integers, combines the
+  /// source and the destination bitwise (a logic operation) and merges the channels the mask keeps (09 sections 9.10 and 9.12.1).
+  /// Integer targets are never blended: the equation is ignored, as OpenGL and Vulkan leave it.
+  public var integer: IntegerColour?
 
   public init(
     renderTarget: Int = 0, isSRGB: Bool = false, blending: Bool = false, equation: BlendEquation = .replace, writeMask: UInt32 = 0xF,
-    logic: LogicOperation? = nil, alphaToOne: Bool = false
+    logic: LogicOperation? = nil, alphaToOne: Bool = false, integer: IntegerColour? = nil
   ) {
     self.renderTarget = renderTarget
     self.isSRGB = isSRGB
-    self.blending = blending
+    self.blending = blending && integer == nil
     self.equation = equation
     self.writeMask = writeMask & 0xF
     self.logic = logic
-    self.alphaToOne = alphaToOne
+    self.alphaToOne = alphaToOne && integer == nil
+    self.integer = integer
   }
+
+  /// The channels the format has, bit 0 red to bit 3 alpha: the mask that writes all of them.
+  public var fullMask: UInt32 { integer.map { (1 << UInt32($0.components)) - 1 } ?? 0xF }
 
   /// The logic operation that has an effect: none on an sRGB target (the source is written as it is, 9.12.1).
   public var effectiveLogic: LogicOperation? { isSRGB ? nil : logic }
@@ -93,7 +101,7 @@ public struct BlendShaderSpec: Equatable, Sendable {
 
   /// Whether the result depends on the destination: the descriptor's Load Destination (09 section 9.2.2) and the tile load.
   public var readsDestination: Bool {
-    if writeMask & 0xF != 0xF { return true }
+    if writeMask & fullMask != fullMask { return true }
     if let l = effectiveLogic { return l.readsDestination }
     if !evaluatesEquation { return false }
     let e = equation
@@ -105,9 +113,13 @@ public struct BlendShaderSpec: Equatable, Sendable {
 
   /// The 64-bit operand of the opaque `BLEND` the shader ends with (09 section 9.10 step 6): word 2 (the mode Opaque, four
   /// components, the target) and word 3 (the memory format of the RGBA8 tile buffer, sRGB adding bit 20).
-  public var opaqueOperand: UInt64 { UInt64(1 | 3 << 3 | UInt32(renderTarget & 0xF) << 16) | UInt64(conversionWord) << 32 }
+  /// A raw integer target's has its real component count (Num Comps minus one) and its own pixel format (`IntegerColour`).
+  public var opaqueOperand: UInt64 {
+    let comps = integer?.componentsMinusOne ?? 3
+    return UInt64(1 | comps << 3 | UInt32(renderTarget & 0xF) << 16) | UInt64(conversionWord) << 32
+  }
   /// The tile load's conversion operand: the high word of `opaqueOperand` (12c section 12c.7.3).
-  public var conversionWord: UInt32 { 237 << 12 | (isSRGB ? 1 << 20 : 0) }
+  public var conversionWord: UInt32 { integer?.memoryFormatWord ?? 237 << 12 | (isSRGB ? 1 << 20 : 0) }
   /// The tile load's pixel-index word: sample 0 in byte 0, the target in byte 1, 255 in byte 3 (12c section 12c.7.3).
   public var pixelIndexWord: UInt32 { 0xFF00_0000 | UInt32(renderTarget & 0xF) << 8 }
 }

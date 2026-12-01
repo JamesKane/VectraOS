@@ -4,22 +4,27 @@
 // the state, a blend shader where it can't (BlendShaderSpec.swift says what the shader computes).
 
 extension BlendDescriptor {
-  /// What a pure integer target can be given (09 section 9.7.1): the hardware's raw tile format has no blender, so the target is
-  /// written Opaque (the full mask, no logic operation, and either no blending or an equation that is a replacement) or is Off
-  /// (an empty mask); anything else needs a blend shader, which this driver makes only for the 8-bit unorm and sRGB targets.
-  /// nil where it can be given one, else why not.
-  public static func integerRefusal(_ state: BlendState) -> String? {
-    if state.writeMask & 0xF == 0 { return nil }
-    if state.logicOperation { return "a logic operation on an integer colour attachment (09 section 9.7.1 row 2: a blend shader)" }
-    if state.writeMask & 0xF != 0xF { return "a partial colour write mask on an integer colour attachment (09 section 9.4.6: a blend shader)" }
-    guard state.enabled else { return nil }
-    let e = state.equation
-    let replaces = (e.colourOperation == .add || e.colourOperation == .subtract) && e.colourSource == .one && e.colourDestination == .zero
-      && (e.alphaOperation == .add || e.alphaOperation == .subtract) && e.alphaSource == .one && e.alphaDestination == .zero
-    return replaces ? nil : "blending an integer colour attachment (09 section 9.7.1 row 5: a blend shader)"
+  /// A pure integer target (09 sections 9.6.2, 9.7.1 and 9.12.1): the raw tile has no blender, so the target is Off where nothing is
+  /// written, Opaque where every channel the format has is written with no logic operation, and a blend shader otherwise (a partial
+  /// mask, which keeps the destination's other channels, or a logic operation). An equation is ignored, as integer attachments are
+  /// never blended; a no-op operation writes nothing (row 1: an integer format is neither float nor sRGB); copy replaces. The
+  /// descriptor of a shader has no address yet, and the spec says what the shader computes.
+  public static func integerPlanned(_ state: BlendState, renderTarget: Int, format: IntegerColour)
+    -> (descriptor: BlendDescriptor, shader: BlendShaderSpec?)
+  {
+    let full: UInt32 = (1 << UInt32(format.components)) - 1
+    let mask = state.writeMask & full
+    var d = BlendDescriptor(renderTarget: renderTarget, isSRGB: false, integer: format)
+    if mask == 0 || state.logicOp == .noop {
+      d.mode = .off
+      return (d, nil)
+    }
+    if mask == full && (state.logicOp == nil || state.logicOp == .copy) { return (d, nil) }
+    let spec = BlendShaderSpec(renderTarget: renderTarget, writeMask: mask, logic: state.logicOp, integer: format)
+    return (BlendDescriptor(shader: spec), spec)
   }
 
-  /// The descriptor of a pure integer target: Off for an empty mask, Opaque otherwise (`integerRefusal` is nil).
+  /// The descriptor of a pure integer target the clears draw: Off for an empty mask, Opaque otherwise.
   public static func integerTarget(_ state: BlendState, renderTarget: Int, format: IntegerColour) -> BlendDescriptor {
     var d = BlendDescriptor(renderTarget: renderTarget, isSRGB: false, integer: format)
     if state.writeMask & 0xF == 0 { d.mode = .off }

@@ -126,15 +126,23 @@ private func unsupported(_ body: () throws -> Void) -> Bool {
     #expect(gpu.frameShaders[11] == nil && gpu.frameShaders[10] != nil, "the unsigned integer preload")
   }
 
-  @Test func whatNeedsABlendShaderIsRefusedWithItsReason() throws {
+  @Test func aPartialMaskOrALogicOperationOnAnIntegerTargetIsMadeAsABlendShader() throws {
     let (gpu, _) = try device()
     let partial = ColorBlendAttachment(writeMask: .red | .green)
-    #expect(unsupported { _ = try pipeline(gpu, .rg16uint, blends: [partial]) })
-    #expect(unsupported { _ = try pipeline(gpu, .r32sint, logic: .xor) })
-    let blended = ColorBlendAttachment.alphaOver
-    #expect(unsupported { _ = try pipeline(gpu, .r8sint, blends: [blended]) })
-    // A target the blender does is still made beside them.
-    _ = try pipeline(gpu, .rgba8, blends: [blended])
+    _ = try pipeline(gpu, .rg16uint, blends: [partial])
+    _ = try pipeline(gpu, .r32sint, logic: .xor)
+    // (A blend equation on an integer target is the core's to refuse: no integer format is blendable.)
+    _ = try pipeline(gpu, .rgba8, blends: [ColorBlendAttachment.alphaOver])
+    // A draw under a mask makes the shader of the raw tile, once.
+    let pso = try pipeline(gpu, .rgba8uint, blends: [ColorBlendAttachment(writeMask: .red | .blue)])
+    let target = try gpu.makeImage(ImageDescriptor(format: .rgba8uint, width: 64, height: 64, usage: .renderTarget | .copySource))
+    var list = GPUCommandList()
+    list.render(RenderingInfo(colors: [Attachment(image: target, load: .dontCare)])) { r in
+      r.draw(pso, root: 0x1000, vertices: 3)
+      r.draw(pso, root: 0x1000, vertices: 3)
+    }
+    try gpu.graphicsQueue.submit(list, wait: 0, signal: 1)
+    #expect(gpu.blendShaders.count == 1 && gpu.blendShaders[0].spec.integer != nil && gpu.blendShaders[0].shader.loadsDestination)
   }
 
   @Test func anIntegerTargetHasNoTransactionEliminationTable() throws {

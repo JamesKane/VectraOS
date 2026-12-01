@@ -38,7 +38,7 @@ private func desc1D(_ f: PixelFormat = .rgba8, _ w: Int32 = 16, h: Int32 = 1, de
     #expect(verdict(desc1D(samples: 4).check(limits: l)) == "invalid")
     #expect(verdict(desc1D(.depth16, usage: .sampled).check(limits: l)) == "invalid")
     #expect(verdict(desc1D(.astc(.b6x6), 24).check(limits: l)) == "invalid")
-    #expect(verdict(desc1D(usage: .renderTarget).check(limits: l)) == "invalid")  // nothing draws into a 1D image
+    #expect(desc1D(usage: .renderTarget).check(limits: l) == nil)  // a 1D image is a row drawn into as a target one texel high
     #expect(verdict(desc1D(usage: .scanout).check(limits: l)) == "invalid")
     #expect(verdict(desc1D(mips: 6).check(limits: l)) == "invalid")  // 16 texels have five levels
     #expect(verdict(desc1D(layers: 0).check(limits: l)) == "invalid")
@@ -46,6 +46,7 @@ private func desc1D(_ f: PixelFormat = .rgba8, _ w: Int32 = 16, h: Int32 = 1, de
 
   @Test func aDeviceWithoutThemRefusesThem() {
     #expect(verdict(desc1D().check(limits: without { $0.images1D = false })) == "unsupported")
+    #expect(verdict(desc1D(usage: .renderTarget).check(limits: without { $0.attachments1D = false })) == "unsupported")
     #expect(verdict(desc1D(layers: 3).check(limits: without { $0.arrayImages = false })) == "unsupported")
     #expect(verdict(desc1D(mips: 3).check(limits: without { $0.mipmaps = false })) == "unsupported")
     #expect(verdict(desc1D(.rgba8, 64).check(limits: { var l = fullLimits; l.maxImageDimension = 32; return l }())) == "unsupported")

@@ -504,6 +504,13 @@ extension MaliDevice {
           for k in 0..<c.count { unsafe TexelCodec.store(base, k * c.bits / 8, bits: c.bits, raw[k]) }
         }
       case .sint(let r, let g, let b, let a):
+        if f == .rgb10a2sint {
+          // Two's complement fields: ten bits of each colour channel and two of alpha, each clamped to its range.
+          func field(_ v: Int32, bits: Int32) -> UInt32 {
+            UInt32(bitPattern: min(max(v, -(1 << (bits - 1))), (1 << (bits - 1)) - 1)) & ((1 << UInt32(bits)) - 1)
+          }
+          unsafe base.storeBytes(of: field(r, bits: 10) | field(g, bits: 10) << 10 | field(b, bits: 10) << 20 | field(a, bits: 2) << 30, as: UInt32.self)
+        }
         if let c = TexelCodec.channels(f) {
           let raw = [UInt32(bitPattern: r), UInt32(bitPattern: g), UInt32(bitPattern: b), UInt32(bitPattern: a)]
           for k in 0..<c.count { unsafe TexelCodec.store(base, k * c.bits / 8, bits: c.bits, raw[k]) }

@@ -44,9 +44,9 @@ extension VulkanCoreDriverTests {
     let one = vk.fullView(array, VK_IMAGE_VIEW_TYPE_1D, VK_FORMAT_RGBA8_UNORM_FOR_TESTS, layer: 2)
     #expect(one.0 == VK_SUCCESS && core(one.1).baseLayer == 2 && core(one.1).dimension == .d1)
 
-    // The shapes the core refuses: a 2D view of it, a 1D image that is drawn into, a 1D view of a 2D image.
+    // The shapes the core refuses: a 2D view of it, a 1D view of a 2D image. (A 1D image is drawn into as a row.)
     #expect(vk.fullView(image, VK_IMAGE_VIEW_TYPE_2D, VK_FORMAT_R32_UINT).0 == VK_ERROR_UNKNOWN)
-    #expect(vk.fullImage(VK_IMAGE_TYPE_1D, VK_FORMAT_RGBA8_UNORM_FOR_TESTS, 16, 1, usage: colorUsage).0 == VK_ERROR_UNKNOWN)
+    #expect(vk.fullImage(VK_IMAGE_TYPE_1D, VK_FORMAT_RGBA8_UNORM_FOR_TESTS, 16, 1, usage: colorUsage).0 == VK_SUCCESS)
     let flat = vk.fullImage(VK_IMAGE_TYPE_2D, VK_FORMAT_RGBA8_UNORM_FOR_TESTS, 16, 16, usage: sampledUsage).1
     #expect(vk.fullView(flat, VK_IMAGE_VIEW_TYPE_1D, VK_FORMAT_RGBA8_UNORM_FOR_TESTS).0 == VK_ERROR_UNKNOWN)
   }
@@ -62,8 +62,8 @@ extension VulkanCoreDriverTests {
     let query = vk.fn("vkGetPhysicalDeviceImageFormatProperties", PFN_vkGetPhysicalDeviceImageFormatProperties.self)
     #expect(query(vk.physical, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_TYPE_1D, VK_IMAGE_TILING_OPTIMAL, sampledUsage, 0, &p) == VK_SUCCESS)
     #expect(p.maxExtent.height == 1 && p.maxExtent.depth == 1 && p.maxArrayLayers == 256)
-    // Nothing draws into a 1D image, and no depth or compressed format is one.
-    #expect(query(vk.physical, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_TYPE_1D, VK_IMAGE_TILING_OPTIMAL, colorUsage, 0, &p) == VK_ERROR_FORMAT_NOT_SUPPORTED)
+    // A 1D image is drawn into as a colour attachment, and no depth or compressed format is one.
+    #expect(query(vk.physical, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_TYPE_1D, VK_IMAGE_TILING_OPTIMAL, colorUsage, 0, &p) == VK_SUCCESS)
     #expect(query(vk.physical, VK_FORMAT_D32_SFLOAT, VK_IMAGE_TYPE_1D, VK_IMAGE_TILING_OPTIMAL, sampledUsage, 0, &p) == VK_ERROR_FORMAT_NOT_SUPPORTED)
     #expect(query(vk.physical, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_TYPE_1D, VK_IMAGE_TILING_OPTIMAL, sampledUsage, 0, &p) == VK_SUCCESS)
     let old = VK()

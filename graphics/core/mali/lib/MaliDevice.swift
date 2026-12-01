@@ -151,6 +151,7 @@ extension PixelFormat {
     case .rgba32uint: IntegerColour(components: 4, bits: 32, isSigned: false)
     case .rgba32sint: IntegerColour(components: 4, bits: 32, isSigned: true)
     case .rgb10a2uint: IntegerColour.packed1010102()
+    case .rgb10a2sint: IntegerColour.packed1010102(isSigned: true)
     default: nil
     }
   }
@@ -560,8 +561,8 @@ public final class MaliDevice: GPUDevice, GPUQueue {
   }
 
   /// The pure integer formats as colour attachments (valhall 05 section 5.3.7: renderable, blended through a shader): a raw tile
-  /// (08 section 8.4.2) written Opaque, one sample a pixel. They are not blendable: the blender has no raw formats, and a blend shader
-  /// is made only for the 8-bit unorm and sRGB targets (`BlendDescriptor.integerRefusal`).
+  /// (08 section 8.4.2) written Opaque, one sample a pixel. They are not blendable: the blender has no raw formats, and a partial
+  /// write mask or a logic operation is a blend shader of the raw tile (`BlendDescriptor.integerPlanned`).
   func enableIntegerTargets() {
     let integers: [PixelFormat] = [
       .r8uint, .r8sint, .rg8uint, .rg8sint, .rgba8uint, .rgba8sint, .r16uint, .r16sint, .rg16uint, .rg16sint, .rgba16uint, .rgba16sint,
@@ -578,6 +579,7 @@ public final class MaliDevice: GPUDevice, GPUQueue {
     packed.sampled = true
     packed.renderTarget = true
     baseLimits.setFormat(.rgb10a2uint, packed)
+    baseLimits.setFormat(.rgb10a2sint, packed)
   }
 
   /// What the shader compiler does with SPIR-V that the device's shaders may use: demote to helper invocation and terminate
@@ -913,7 +915,6 @@ public final class MaliDevice: GPUDevice, GPUQueue {
       constants: d.blendConstants, dynamic: d.dynamic, srgb: srgb, logicOp: d.logicOp.map { PipelineMapping.logic($0) },
       fragmentCalls: false, multisample: d.multisample)
     state.viewportCount = Int(d.viewportCount)
-    if let why = PipelineMapping.integerRefusal(state) { throw .unsupported(why) }
     state.fragmentCalls = PipelineMapping.mayNeedBlendShader(state)
     let blend = PipelineMapping.blendTargets(state, constants: d.blendConstants)[0].descriptor
     let fragment = try compile(d.fragment, blendShaders: state.fragmentCalls)

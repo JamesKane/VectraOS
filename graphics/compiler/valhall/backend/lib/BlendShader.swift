@@ -142,6 +142,7 @@ extension ValhallBackend {
   public static func compileBlendShader(_ spec: BlendShaderSpec, options: BackendOptions = BackendOptions()) throws(BackendError)
     -> BlendShader
   {
+    if let integer = spec.integer { return try compileIntegerBlendShader(spec, integer, options: options) }
     var c = BlendCode(arch: options.arch)
     let mask = spec.writeMask & 0xF
     let logic = spec.effectiveLogic
@@ -188,7 +189,14 @@ extension ValhallBackend {
       c.out[b].put("sr", packed)
       ISATable.shared.normalize(&c.out[b])
     }
-    // Step 7: a conditional jump to the link register when it is not zero; else the end (9.9.4).
+    return try finish(c, loadsDestination: writes && reads, usesConstants: spec.usesConstants, options: options)
+  }
+
+  /// Step 7 (a conditional jump to the link register when it is not zero; else the end, 09 section 9.9.4), the validator and the encoding.
+  private static func finish(_ built: BlendCode, loadsDestination: Bool, usesConstants: Bool, options: BackendOptions) throws(BackendError)
+    -> BlendShader
+  {
+    var c = built
     c.emit("JUMP", "", [.r(48), .r(48)])
     c.emit("NOP", flow: .end)
 
@@ -202,7 +210,90 @@ extension ValhallBackend {
     for i in c.out {
       do { code.append(try ISATable.shared.encode(i)) } catch { throw BackendError.invalidOutput(error.description) }
     }
-    return BlendShader(code: code, instructions: c.out, loadsDestination: writes && reads, usesConstants: spec.usesConstants)
+    return BlendShader(code: code, instructions: c.out, loadsDestination: loadsDestination, usesConstants: usesConstants)
+  }
+
+  // MARK: integer targets
+
+  /// The blend shader of a pure integer target held raw in the tile (09 sections 9.10 and 9.12.1): the source is the fragment shader's
+  /// integers in r0 to r3 (the blend's `auto32`, so it lands in the format with the hardware's own saturation), the destination is
+  /// loaded as 32-bit integers of the format's own signedness (the conversion word names its pixel format: zero or sign extended), a
+  /// logic operation is bitwise on whole words, and a channel the mask keeps is the destination's. No blending: the equation of an
+  /// integer target is ignored. A signed value stays sign extended through every operation (its inversion is all ones), and an
+  /// unsigned one narrower than 32 bits stays inside its width (its inversion is the width's mask), so what is stored needs no
+  /// narrowing; the sources are in range, as an integer attachment's outputs are.
+  private static func compileIntegerBlendShader(_ spec: BlendShaderSpec, _ f: IntegerColour, options: BackendOptions) throws(BackendError)
+    -> BlendShader
+  {
+    var c = BlendCode(arch: options.arch)
+    let mask = spec.writeMask & spec.fullMask
+    let logic = spec.logic
+    let reads = spec.readsDestination
+    let writes = mask != 0 && logic != .noop
+    if writes {
+      if reads {
+        c.move(14, immediate: spec.pixelIndexWord)
+        c.emit("AND_IMM", "i32", dst: 15, [.r(60)], set: [("imm", 0x1F)])
+        c.move(12, immediate: spec.conversionWord)
+        let ld = c.emit(
+          "LD_TILE", "", [.r(14), .r(15), .r(12)], named: [("fmt", f.isSigned ? "s32" : "u32"), ("vsz", "v4"), ("slot", "slot0")])
+        c.out[ld].put("sr", packed)
+        ISATable.shared.normalize(&c.out[ld])
+        c.wait(.wait0)
+      }
+      for k in 0..<f.components {
+        let d = packed + k
+        if mask & (1 << UInt32(k)) == 0 {
+          c.emit("MOV", "i32", dst: k, [.r(d)])
+          continue
+        }
+        guard let l = logic else { continue }
+        // The width of the channel (the packed format's are 10, 10, 10 and 2).
+        let bits = f.isPacked ? (k == 3 ? 2 : 10) : f.bits
+        let all: UInt32 = f.isSigned || bits == 32 ? 0xFFFF_FFFF : (1 << UInt32(bits)) - 1
+        func invert(_ r: Int) { c.emit("XOR_IMM", "i32", dst: r, [.r(r)], set: [("imm", Int(all))]) }
+        switch l {
+        case .clear: c.move(k, immediate: 0)
+        case .set: c.move(k, immediate: all)
+        case .copy: break
+        case .noop: throw BackendError.invalidIR("a no-op logic operation has no blend shader code")
+        case .and: c.logic("LSHIFT_AND", k, .r(k), .r(d))
+        case .andReverse:
+          invert(d)
+          c.logic("LSHIFT_AND", k, .r(k), .r(d))
+        case .andInverted:
+          invert(k)
+          c.logic("LSHIFT_AND", k, .r(k), .r(d))
+        case .xor: c.logic("LSHIFT_XOR", k, .r(k), .r(d))
+        case .or: c.logic("LSHIFT_OR", k, .r(k), .r(d))
+        case .nor:
+          c.logic("LSHIFT_OR", k, .r(k), .r(d))
+          invert(k)
+        case .equivalent:
+          c.logic("LSHIFT_XOR", k, .r(k), .r(d))
+          invert(k)
+        case .invert: c.emit("XOR_IMM", "i32", dst: k, [.r(d)], set: [("imm", Int(all))])
+        case .orReverse:
+          invert(d)
+          c.logic("LSHIFT_OR", k, .r(k), .r(d))
+        case .copyInverted: invert(k)
+        case .orInverted:
+          invert(k)
+          c.logic("LSHIFT_OR", k, .r(k), .r(d))
+        case .nand:
+          c.logic("LSHIFT_AND", k, .r(k), .r(d))
+          invert(k)
+        }
+      }
+      // Step 6: the integers as they are, in the registers the fragment shader's own `BLEND` read, with the opaque operand in a pair.
+      let operand = spec.opaqueOperand
+      c.move(12, immediate: UInt32(truncatingIfNeeded: operand))
+      c.move(13, immediate: UInt32(truncatingIfNeeded: operand >> 32))
+      let b = c.emit("BLEND", "", [.r(12), BlendCode.zero, .r(60)], named: [("fmt", "auto32"), ("slot", "slot1")])
+      c.out[b].put("sr", 0)
+      ISATable.shared.normalize(&c.out[b])
+    }
+    return try finish(c, loadsDestination: writes && reads, usesConstants: false, options: options)
   }
 
   // MARK: the equation
