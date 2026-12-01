@@ -40,6 +40,8 @@ extension ValhallISA.Instruction {
       i.offset = Int32(v("offset"))
       i.imm = UInt32(v("vsz")) + 1
       i.access = v("vfmt") == 0 || v("vfmt") == 1 ? 1 : 0
+      // The update mode (12c.2.4): 0 store, 1 retrieve, 3 clobber.
+      i.lane = UInt8(v("upd"))
       i.special = UInt8(v("spos"))
     case "LD_VAR_SPECIAL":
       i.imm = UInt32(v("name"))

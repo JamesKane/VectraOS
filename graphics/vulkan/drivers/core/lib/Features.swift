@@ -248,6 +248,13 @@ func fillDeviceLimits(_ m: inout VkPhysicalDeviceLimits, _ l: DeviceLimits) {
     m.minInterpolationOffset = -0.5
     m.subPixelInterpolationOffsetBits = 4
     m.maxInterpolationOffset = 0.5 - 1.0 / 16
+    // A device that says what it keeps: its bits, and offsets from the first the bits make to the last.
+    if l.subPixelInterpolationOffsetBits >= 4 && l.subPixelInterpolationOffsetBits <= 31 {
+      m.subPixelInterpolationOffsetBits = l.subPixelInterpolationOffsetBits
+      if l.minInterpolationOffset <= 0 && l.minInterpolationOffset >= -0.5 { m.minInterpolationOffset = l.minInterpolationOffset }
+      let last = 0.5 - 1.0 / Float(1 << l.subPixelInterpolationOffsetBits)
+      m.maxInterpolationOffset = l.maxInterpolationOffset > 0 ? min(l.maxInterpolationOffset, last) : last
+    }
   }
   if f.shaderImageGatherExtended {
     m.minTexelGatherOffset = -8

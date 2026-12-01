@@ -568,6 +568,11 @@ public final class MaliDevice: GPUDevice, GPUQueue {
     baseLimits.features.depthStencilResolve = true
     baseLimits.features.sampleShading = true
     baseLimits.features.shaderSampleRateShading = true
+    // Interpolation at an offset takes eight bits below the pixel, from its first corner to the last step before the next
+    // (valhall 16 section 16.8.1, 12c.5.7: two signed 8.8 fixed-point words with the centre at 128).
+    baseLimits.minInterpolationOffset = -0.5
+    baseLimits.subPixelInterpolationOffsetBits = 8
+    baseLimits.maxInterpolationOffset = 0.5 - 1.0 / 256
     baseLimits.features.alphaToCoverage = true
     baseLimits.features.alphaToOne = true
   }

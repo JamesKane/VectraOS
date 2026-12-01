@@ -328,6 +328,15 @@ extension Function {
           || (i.imm & TexFlags.compare != 0 && k == compareAt) || (i.imm & TexFlags.gradient != 0 && k >= n - 2 * dims)
         guard t(k) == (float ? .f32 : .i32) else { throw bad(b, id, "operand \(k) has type \(t(k).name)") }
       }
+    case .interp:
+      let mode = i.imm2 >> 8
+      guard i.imm >= 0 && i.imm < module.inputs.count else { throw bad(b, id, "the input variable is out of range") }
+      let v = module.inputs[i.imm]
+      guard v.builtin < 0, !v.flat, v.type.element == .f32 else { throw bad(b, id, "interpolation needs a float input that is not Flat") }
+      guard i.imm2 & 255 < v.type.lanes, i.type == .f32 else { throw bad(b, id, "the component's type is wrong") }
+      guard mode >= InterpMode.centroid && mode <= InterpMode.offset else { throw bad(b, id, "the interpolation mode is unknown") }
+      try need(mode == InterpMode.centroid ? 0 : 1)
+      if mode != InterpMode.centroid { guard t(0) == .i32 else { throw bad(b, id, "the position word is not an i32") } }
     case .deriv:
       try need(1)
       guard t(0) == .f32, i.type == .f32 else { throw bad(b, id, "needs an f32") }

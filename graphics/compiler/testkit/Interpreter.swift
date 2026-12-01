@@ -54,9 +54,12 @@ public final class Machine {
   /// `outputs`: each one's components as bits.
   public var stageInputs: [Int: [UInt64]] = [:]
   public var stageOutputs: [Int: [UInt64]] = [:]
+  /// What an interpolation at a position reads: the input's index, the component, the `InterpMode` and the position word
+  /// (zero for a centroid), as the input's component's bits.
+  public var interpolationModel: ((_ input: Int, _ component: Int, _ mode: Int, _ word: UInt64) -> UInt64)?
   /// What a texel access reads: the image's and the sampler's element (the heap slots), the coordinates and other words
   /// of the access, and the component wanted.
-  public var texelModel: ((_ image: UInt64, _ sampler: UInt64, _ operands: [UInt64], _ component: Int) -> UInt64)?
+  public var texelModel:((_ image: UInt64, _ sampler: UInt64, _ operands: [UInt64], _ component: Int) -> UInt64)?
   /// The fragment's position (FragCoord, four floats' bits).
   public var fragCoord: [UInt64] = [0, 0, 0, 0]
   private var shared: [[UInt8]] = []
@@ -294,6 +297,9 @@ public final class Machine {
         case .tex:
           guard let model = texelModel else { throw InterpError(description: "a texel access, and no texel model") }
           fr.vals[i.result] = [model(a[0][0], a[1][0], a.dropFirst(2).map { $0[0] }, i.imm2)]
+        case .interp:
+          guard let model = interpolationModel else { throw InterpError(description: "an interpolation, and no interpolation model") }
+          fr.vals[i.result] = [model(i.imm, i.imm2 & 255, i.imm2 >> 8, a.first?[0] ?? 0)]
         case .extract: fr.vals[i.result] = [a[0][i.imm]]
         case .insert:
           var v = a[0]
