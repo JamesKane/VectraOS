@@ -272,9 +272,22 @@ private func list(_ body: (inout GPUCommandList) -> Void) -> GPUCommandList {
     #expect(copy(rgba, depth) == "invalid")
     #expect(copy(depth, depthF) == "invalid")
     #expect(copy(astc, astcSRGB) == "ok")  // one class
-    #expect(copy(astc, astc5) == "invalid")
-    #expect(copy(bc4, bc1) == "invalid")  // both eight bytes, different classes
-    #expect(copy(astc, rgba) == "invalid")
+    #expect(copy(astc, astc5) == "ok")  // sixteen bytes a block, whatever the block's size in texels
+    #expect(copy(bc4, bc1) == "ok")  // both eight bytes, different classes
+    #expect(copy(astc, bc4) == "invalid")  // sixteen bytes to eight
+    #expect(copy(astc, rgba) == "invalid")  // sixteen bytes to four
+    // A compressed block and an uncompressed texel of its size copy to each other, either way.
+    let rgba32 = try image(gpu, .rgba32uint)
+    let rg32 = try image(gpu, .rg32uint)
+    #expect(copy(astc, rgba32) == "ok")
+    #expect(copy(rgba32, astc) == "ok")
+    #expect(copy(bc4, rg32) == "ok")
+    #expect(copy(rg32, bc1) == "ok")
+    #expect(copy(bc4, rgba32) == "invalid")  // eight bytes to sixteen
+    #expect(copy(rgba32, bc4) == "invalid")
+    #expect(copy(rg32, depthF) == "invalid")
+    // A view is not a copy: an image of blocks is not viewed as texels.
+    #expect(!PixelFormat.rgba32uint.isViewCompatible(with: .astc(.b4x4)))
     let ms = try image(gpu, samples: 4, usage: .renderTarget | .copySource | .copyDestination)
     #expect(copy(rgba, ms) == "invalid")  // samples differ
   }
@@ -315,6 +328,30 @@ private func list(_ body: (inout GPUCommandList) -> Void) -> GPUCommandList {
     #expect(copy(region(6, 8)) == "invalid")
     #expect(copy(ImageCopyRegion(srcOffset: Offset3D(x: 2), extent: Extent3D(width: 4, height: 4))) == "invalid")
     #expect(copy(ImageCopyRegion(srcOffset: Offset3D(x: 8), dstOffset: Offset3D(x: 8), extent: Extent3D(width: 2, height: 4))) == "ok")
+  }
+
+  @Test func aCopyBetweenBlocksAndTexelsHasItsExtentInTheSourcesTexels() throws {
+    let gpu = fullDevice()
+    let blocks = try image(gpu, .astc(.b4x4), 16, 16)  // 4 by 4 blocks
+    let texels = try image(gpu, .rgba32uint, 4, 4)
+    let bigTexels = try image(gpu, .rgba32uint, 8, 8)
+    func copy(_ r: ImageCopyRegion, _ s: GPUImage, _ d: GPUImage) -> String { verdict(list { $0.copyImage(s, to: d, regions: [r]) }) }
+    // 16 by 16 texels of blocks are 4 by 4 texels; 4 by 4 texels are 4 by 4 blocks, 16 by 16 texels.
+    #expect(copy(region(16, 16), blocks, texels) == "ok")
+    #expect(copy(region(4, 4), texels, blocks) == "ok")
+    #expect(copy(region(8, 8), bigTexels, blocks) == "invalid")  // 32 by 32 texels of blocks
+    #expect(copy(region(16, 16), blocks, bigTexels) == "ok")
+    #expect(copy(ImageCopyRegion(dstOffset: Offset3D(x: 4), extent: Extent3D(width: 16, height: 16)), blocks, texels) == "invalid")
+    #expect(copy(ImageCopyRegion(dstOffset: Offset3D(x: 2), extent: Extent3D(width: 2, height: 4)), texels, blocks) == "invalid")  // not on a block
+    #expect(copy(ImageCopyRegion(dstOffset: Offset3D(x: 8), extent: Extent3D(width: 2, height: 4)), texels, blocks) == "ok")
+    // Blocks of different sizes in texels: 4 by 4 blocks of 4 texels are 4 by 4 blocks of 8.
+    let wide = try image(gpu, .astc(.b8x8), 32, 32)
+    let narrow = try image(gpu, .astc(.b8x8), 16, 16)
+    #expect(copy(region(16, 16), blocks, wide) == "ok")
+    #expect(copy(region(16, 16), blocks, narrow) == "invalid")
+    // A last block reaching past the destination's edge ends at it.
+    let ragged = try image(gpu, .astc(.b4x4), 10, 10)
+    #expect(copy(ImageCopyRegion(dstOffset: Offset3D(x: 8), extent: Extent3D(width: 1, height: 1)), texels, ragged) == "ok")
   }
 
   @Test func copyingAnImageOntoItselfNeedsDisjointRegions() throws {

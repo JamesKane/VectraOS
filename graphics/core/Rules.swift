@@ -55,9 +55,9 @@ extension PixelFormat {
     }
   }
 
-  /// Whether a copy or a resolve may go between the two: the same format, or (colour) formats of one size of texel, or
-  /// compressed formats of one class.
-  func isCopyCompatible(with other: PixelFormat) -> Bool {
+  /// Whether a view of an image of format `other` may have this format, and a copy go between the two: the same format, or
+  /// (colour) formats of one size of texel, or compressed formats of one class.
+  func isViewCompatible(with other: PixelFormat) -> Bool {
     if self == other { return true }
     if isDepthStencil || other.isDepthStencil { return false }
     if isCompressed || other.isCompressed {
@@ -67,8 +67,14 @@ extension PixelFormat {
     return texelBlock.bytes == other.texelBlock.bytes
   }
 
-  /// Whether a view of an image of format `image` may have this format.
-  func isViewCompatible(with image: PixelFormat) -> Bool { isCopyCompatible(with: image) }
+  /// Whether a copy may go between the two: the same format, or colour formats whose texel blocks are of one size (a compressed
+  /// block is copied as one texel of that size, and the other way round; Vulkan 1.1's rule, the class of a compressed format no
+  /// longer matters).
+  func isCopyCompatible(with other: PixelFormat) -> Bool {
+    if self == other { return true }
+    if isDepthStencil || other.isDepthStencil { return false }
+    return texelBlock.bytes == other.texelBlock.bytes
+  }
 }
 
 /// The checks of subresources, extents and regions that every command that names them shares.
@@ -113,6 +119,23 @@ enum RegionRules {
       }
     }
     return nil
+  }
+
+  /// The extent of an image copy's region in the destination's texels. The region's extent is in the source's texels, and a
+  /// compressed format's block is one texel of the unit the copy moves: a source of `sb`-sized blocks has ceil(extent / sb) of them
+  /// across, each a block of the destination (so `db` texels across it, when the destination is compressed, or one when it is
+  /// not). A last block that reaches past the destination's level is cut to its edge.
+  static func destinationExtent(_ e: Extent3D, from src: GPUImage, to dst: GPUImage, offset: Offset3D, mip: UInt32) -> Extent3D {
+    let sb = src.format.texelBlock, db = dst.format.texelBlock
+    if sb.width == db.width && sb.height == db.height { return e }
+    let m = dst.descriptor.mipExtent(mip)
+    func across(_ n: UInt32, _ s: Int, _ d: Int, _ at: Int32, _ size: Int32) -> UInt32 {
+      var out = (Int(n) + s - 1) / s * d
+      if Int(at) + out > Int(size) && Int(at) + out - Int(size) < d { out = Int(size) - Int(at) }
+      return UInt32(out)
+    }
+    return Extent3D(width: across(e.width, sb.width, db.width, offset.x, Int32(m.width)),
+                    height: across(e.height, sb.height, db.height, offset.y, Int32(m.height)), depth: e.depth)
   }
 
   static func overlaps(_ a: ImageSubresourceLayers, _ ao: Offset3D, _ b: ImageSubresourceLayers, _ bo: Offset3D, _ e: Extent3D) -> Bool {
@@ -840,7 +863,8 @@ struct ListRules {
       if r.srcSubresource.aspects != r.dstSubresource.aspects { return .invalid("a copy between different aspects") }
       if r.srcSubresource.layerCount != r.dstSubresource.layerCount { return .invalid("a copy between different numbers of layers") }
       if let e = RegionRules.extent(r.srcOffset, r.extent, src, mip: r.srcSubresource.mip) { return e }
-      if let e = RegionRules.extent(r.dstOffset, r.extent, dst, mip: r.dstSubresource.mip) { return e }
+      let into = RegionRules.destinationExtent(r.extent, from: src, to: dst, offset: r.dstOffset, mip: r.dstSubresource.mip)
+      if let e = RegionRules.extent(r.dstOffset, into, dst, mip: r.dstSubresource.mip) { return e }
       if src.handle == dst.handle && RegionRules.overlaps(r.srcSubresource, r.srcOffset, r.dstSubresource, r.dstOffset, r.extent) {
         return .invalid("a copy onto itself")
       }

@@ -60,8 +60,43 @@ interpolation functions: see "The interpolation cases" below.
   BGR formats); 120 of the 1D integer `clear_color_image` cases: 70 pass, 50 not supported; and 120 of
   `granularity` (the whole of `in_render_pass` and the rest by name): 27 pass, none fail, 93 not supported (the
   formats that aren't attachments). Not driven: multisampled integer attachments (so no resolve of one).
-- **The rest:** no registered driver id or conformance version, compressed to uncompressed copies,
+- **The rest:** no registered driver id or conformance version,
   extended dynamic state, and the shader-compiler refusals (the interpolation functions are no longer among them).
+
+### Copies between compressed and uncompressed images
+
+`vkCmdCopyImage` between a compressed format and an uncompressed one (an ASTC, ETC2, EAC or BC block and
+R32G32, R32G32B32A32 or R16G16B16A16 texel of its size) ended the command buffer in an error
+(`VK_ERROR_UNKNOWN` at `vkEndCommandBuffer`): the core's list rules held a copy to formats of one class and
+refused a compressed format against any other. Vulkan 1.1's rule is the size of the texel block, so the
+rule now is: the same format, or colour formats whose blocks have the same size in bytes (a compressed
+format against another, such as BC7 against ASTC 4x4, as well). A region's extent is in the source's
+texels, so a compressed source of 16 by 16 texels in 4 by 4 blocks is 4 by 4 texels of an uncompressed
+destination, and 4 by 4 texels of an uncompressed source are 4 by 4 blocks, 16 by 16 texels, of a
+compressed destination; the destination's region is checked in its own texels and blocks (a last block past
+the edge of a level ends at it). The kernel the copies run on (rows of the blocks' bytes) needed no change.
+A view of an image is not a copy: a view's format keeps the class rule.
+
+Custom shards of 120 cases from the mustpass's `core.image_to_image.all_formats.color` groups, on the board
+before (the image of the earlier runs) and after (the change's image):
+
+| shard | cases | before: pass / fail / not supported | after: pass / fail / not supported |
+|---|---:|---|---|
+| `2d_to_2d`, one side compressed, evenly spaced from 1968 | 120 | 0 / 96 / 24 | 96 / 0 / 24 |
+| `2d_to_1d`, `2d_to_3d`, `1d_to_2d` and `3d_to_2d`, one side compressed | 120 | 0 / 48 / 72 | 48 / 0 / 72 |
+| `2d_to_2d`, `1d_to_1d` and `3d_to_3d`, both sides compressed (other classes included) | 120 | 33 / 75 / 12 | 108 / 0 / 12 |
+
+The 108 not supported cases are the device's own: 48 name a format the layer doesn't report for
+transfer (R16G16B16A16 SNORM, USCALED, SSCALED and UNORM are the ones in the first shard), and 60 are the copies
+between a 2D image and a 1D or 3D one, which the CTS runs only with `VK_KHR_maintenance5`, an extension the layer
+doesn't offer.
+
+### Clear of one attachment of several
+
+A `clearAttachments` that clears one target of several writes the others with a descriptor in mode Off. On
+the board that didn't zero them: loinnir-test's check clears an unsigned integer, a float and a signed
+integer target, then each one alone, and every byte of the other two is as the first clear left it (2304
+bytes, board-test passed). Nothing changed in the clears.
 
 ### The interpolation cases
 
