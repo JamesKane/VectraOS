@@ -76,6 +76,8 @@ func fillExtensionProperties(_ list: [(name: String, version: UInt32)], _ pPrope
 func extensions(of gpu: (any GPUDevice)?) -> [(name: String, version: UInt32)] {
   var out: [(name: String, version: UInt32)] = [("VK_EXT_descriptor_buffer", 1)]
   out.append(("VK_KHR_swapchain", 70))
+  // Private data is core in Vulkan 1.3; its extension is listed too, for the applications that ask for it by name.
+  out.append(("VK_EXT_private_data", 1))
   if let gpu, gpu.limits.features.customBorderColor { out.append(("VK_EXT_custom_border_color", 12)) }
   // The state a pipeline leaves to commands, where the device takes it (Vulkan 1.3's own set needs no extension).
   if let gpu, gpu.limits.features.extendedDynamicState {
@@ -106,7 +108,7 @@ func core_vkCreateInstance(_ pCreateInfo: UnsafePointer<VkInstanceCreateInfo>?, 
   }
   guard let make = unsafe CoreDriver.device else { return VK_ERROR_INCOMPATIBLE_DRIVER }
   let gpu: any GPUDevice
-  do throws(GPUError) { gpu = try make() } catch { return VK_ERROR_INCOMPATIBLE_DRIVER }
+  do throws(GPUError) { gpu = SerialDevice(try make()) } catch { return VK_ERROR_INCOMPATIBLE_DRIVER }
   let instance = InstanceObject(gpu: gpu)
   unsafe instance.physicalHandle = unsafe Handle.make(PhysicalDeviceObject(gpu: gpu), dispatchable: true)
   unsafe pInstance.pointee = Handle.make(instance, dispatchable: true)
@@ -627,5 +629,5 @@ func core_vkGetInstanceProcAddr(_ instance: VkInstance?, _ pName: UnsafePointer<
 }
 
 func core_vkGetDeviceProcAddr(_ device: VkDevice?, _ pName: UnsafePointer<CChar>?) -> PFN_vkVoidFunction? {
-  unsafe coreProcAddress(pName)
+  unsafe deviceProcAddress(device, pName)
 }

@@ -144,6 +144,9 @@ struct Pieces {
   var viewports: [VkViewport] = []
   var scissors: [VkRect2D] = []
   var stages: [VkShaderStageFlagBits] = [VK_SHADER_STAGE_VERTEX_BIT, VK_SHADER_STAGE_FRAGMENT_BIT]
+  /// The states a pipeline ignores (the viewport, multisample, depth and stencil and blend states of one that discards
+  /// rasterization, and the tessellation state of one with no tessellation) are pointers to nowhere.
+  var invalidUnused = false
 
   init() {
     raster.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO
@@ -193,6 +196,14 @@ func buildPipeline(_ vk: VK, _ layout: VkPipelineLayout?, _ pass: VkRenderPass?,
   info.pMultisampleState = leak([p.multisample])
   info.pDepthStencilState = leak([p.depthStencil])
   info.pColorBlendState = leak([p.blend])
+  if p.invalidUnused {
+    let nowhere = UnsafeRawPointer(bitPattern: ~0)
+    info.pTessellationState = nowhere?.assumingMemoryBound(to: VkPipelineTessellationStateCreateInfo.self)
+    info.pViewportState = nowhere?.assumingMemoryBound(to: VkPipelineViewportStateCreateInfo.self)
+    info.pMultisampleState = nowhere?.assumingMemoryBound(to: VkPipelineMultisampleStateCreateInfo.self)
+    info.pDepthStencilState = nowhere?.assumingMemoryBound(to: VkPipelineDepthStencilStateCreateInfo.self)
+    info.pColorBlendState = nowhere?.assumingMemoryBound(to: VkPipelineColorBlendStateCreateInfo.self)
+  }
   info.pDynamicState = leak([dynamic])
   info.layout = layout
   info.renderPass = pass
@@ -1530,6 +1541,9 @@ extension VulkanCoreDriverTests {
     var scissor = VkRect2D(offset: VkOffset2D(x: 0, y: 0), extent: VkExtent2D(width: 8, height: 8))
     vk.fn("vkCmdSetViewport", PFN_vkCmdSetViewport.self)(cb, 0, 1, &viewport)
     vk.fn("vkCmdSetScissor", PFN_vkCmdSetScissor.self)(cb, 0, 1, &scissor)
+    // A query has a result once a submitted buffer has written it: query 0 is written, empty, before query 1.
+    vk.fn("vkCmdBeginQuery", PFN_vkCmdBeginQuery.self)(cb, pool, 0, 0)
+    vk.fn("vkCmdEndQuery", PFN_vkCmdEndQuery.self)(cb, pool, 0)
     vk.fn("vkCmdBeginQuery", PFN_vkCmdBeginQuery.self)(cb, pool, 1, 0)
     vk.fn("vkCmdDrawIndirectCount", PFN_vkCmdDrawIndirectCount.self)(cb, args, 64, counts, 8, 10, 16)
     vk.fn("vkCmdBindIndexBuffer", PFN_vkCmdBindIndexBuffer.self)(cb, args, 512, VK_INDEX_TYPE_UINT16)
@@ -1548,12 +1562,12 @@ extension VulkanCoreDriverTests {
       case .drawIndexedIndirectCount(_, _, _, let ioff, let type, _, let off, _, let cOff, let max, let stride):
         #expect(ioff == place.offset + 512 && type == .uint16 && off == place.offset + 128 && cOff == cplace.offset + 16 && max == 4 && stride == 20)
         seen += 1
-      case .beginQuery(let s, let i): #expect(s.kind == vk.gpu.querySets[0].kind && i == 1); seen += 1
-      case .endQuery(_, let i): #expect(i == 1); seen += 1
+      case .beginQuery(let s, let i): #expect(s.kind == vk.gpu.querySets[0].kind && i <= 1); seen += 1
+      case .endQuery(_, let i): #expect(i <= 1); seen += 1
       default: break
       }
     }
-    #expect(seen == 4)
+    #expect(seen == 6)
 
     // Results: one value for each counter of each query, in the order of the bits.
     vk.gpu.queryResults = [10, 11, 12, 20, 21, 22]

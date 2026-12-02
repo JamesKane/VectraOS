@@ -456,7 +456,10 @@ func imageFormatProperties(_ format: VkFormat, _ type: VkImageType, _ usage: UIn
   var mips: UInt32 = 1
   if f.mipmaps { mips = UInt32(32 - max(dimension3 ? dim3 : dim, 1).leadingZeroBitCount) }
   let layers: UInt32 = dimension3 ? 1 : (f.arrayImages ? max(l.maxImageArrayLayers, 1) : (f.cubeImages ? 6 : 1))
+  // The size an image may have is the most a combination of extent, levels and layers makes, and never under the 2 GiB Vulkan
+  // requires of every format (the product of the limits is less for a row of two-byte texels).
+  let minimumResourceSize: UInt64 = 1 << 31
   let texel = UInt64(max(px.texelBlock.bytes, 1))
   return VkImageFormatProperties(maxExtent: extent, maxMipLevels: mips, maxArrayLayers: layers, sampleCounts: samples,
-                                 maxResourceSize: UInt64(extent.width) * UInt64(extent.height) * UInt64(extent.depth) * UInt64(layers) * texel)
+                                 maxResourceSize: max(UInt64(extent.width) * UInt64(extent.height) * UInt64(extent.depth) * UInt64(layers) * texel, minimumResourceSize))
 }

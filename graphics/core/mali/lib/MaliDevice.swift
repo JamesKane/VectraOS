@@ -948,6 +948,8 @@ public final class MaliDevice: GPUDevice, GPUQueue {
 
   public func makeGraphicsPipeline(_ d: GraphicsPipelineDescriptor) throws(GPUError) -> GPUPipeline {
     if let e = d.check(limits: baseLimits) { throw e }
+    // The pass's blend descriptors, targets and fragment outputs are written for one colour target at least.
+    guard !d.colorFormats.isEmpty else { throw .unsupported("a pipeline that draws into depth or stencil alone") }
     for c in d.colorFormats where c == .r8 { throw .unsupported("a pipeline that draws into \(c)") }
     _ = try PipelineMapping.mode(d.topology)
     // The blend of each colour attachment (09 section 9.7.1): fixed function where the blender can do it, a blend shader where it

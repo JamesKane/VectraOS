@@ -139,6 +139,17 @@ public func vkCreateInstance(_ pCreateInfo: UnsafePointer<VkInstanceCreateInfo>?
     unsafe table.initialize(to: VulkanInstanceTable(gipa, made))
     unsafe loaderSetTable(made, UnsafeMutableRawPointer(table))
     unsafe instance.drivers.append((made, table, gipa))
+    // The driver's physical devices carry its table from the start: vkEnumeratePhysicalDeviceGroups gives them out as the driver
+    // made them, with no enumeration by the loader before (an application that enumerates groups first calls through them).
+    if let f = unsafe table.pointee.vkEnumeratePhysicalDevices {
+      var n: UInt32 = 0
+      if unsafe f(made, &n, nil) == VK_SUCCESS, n > 0 {
+        var some = unsafe [VkPhysicalDevice?](repeating: nil, count: Int(n))
+        if unsafe f(made, &n, &some) == VK_SUCCESS {
+          for unsafe p in unsafe some.prefix(Int(n)) { unsafe loaderSetTable(p, UnsafeMutableRawPointer(table)) }
+        }
+      }
+    }
   }
   guard unsafe !instance.drivers.isEmpty else { return last }
   unsafe pInstance.pointee = LoaderInstance.handle(instance)

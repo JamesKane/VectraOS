@@ -125,6 +125,8 @@ struct InFlight {
   var inFlight: [InFlight] = []
   /// Arena chunks to free once the timeline reaches their value.
   var retired: [(value: UInt64, memory: GPUMemory)] = []
+  /// Holds the tables below and the lists of work in flight: any thread may create, destroy or look at the device's objects.
+  let state = DeviceGate()
   var textureSlots: [Bool]
   var samplerSlots: [Bool]
   var storageSlots: [Bool]
@@ -185,18 +187,43 @@ struct InFlight {
   /// Frees the arena memory the timeline has passed; the command buffers that held it let go.
   func retire() {
     let done = gpu.completed
-    var i = 0
-    while i < retired.count {
-      if retired[i].value <= done {
-        gpu.free(retired[i].memory)
-        retired.remove(at: i)
-      } else {
-        i += 1
+    // The memory is freed after the lists are let go of, outside the lock.
+    var freed: [GPUMemory] = []
+    var released: [InFlight] = []
+    state.run {
+      var i = 0
+      while i < retired.count {
+        if retired[i].value <= done {
+          freed.append(retired[i].memory)
+          retired.remove(at: i)
+        } else {
+          i += 1
+        }
+      }
+      i = 0
+      while i < inFlight.count {
+        if inFlight[i].value <= done {
+          released.append(inFlight[i])
+          inFlight.remove(at: i)
+        } else {
+          i += 1
+        }
       }
     }
-    i = 0
-    while i < inFlight.count {
-      if inFlight[i].value <= done { inFlight.remove(at: i) } else { i += 1 }
+    for m in freed { gpu.free(m) }
+    released.removeAll()
+  }
+
+  /// Arena chunks to free once the timeline reaches `value`.
+  func retireChunks(_ value: UInt64, _ chunks: [GPUMemory]) {
+    state.run { for c in chunks { retired.append((value, c)) } }
+  }
+
+  /// A submission's lists, in flight until the timeline reaches `signal`.
+  func noteSubmitted(_ signal: UInt64, _ buffers: [CommandBufferObject]) {
+    state.run {
+      lastSubmitted = max(lastSubmitted, signal)
+      for b in buffers { inFlight.append(InFlight(value: signal, buffer: b)) }
     }
   }
 
@@ -210,10 +237,17 @@ struct InFlight {
   }
 
   func takeSlot(_ slots: inout [Bool]) -> UInt32? {
-    for i in slots.indices where !slots[i] {
-      slots[i] = true
-      return UInt32(i)
+    state.run {
+      for i in slots.indices where !slots[i] {
+        slots[i] = true
+        return UInt32(i)
+      }
+      return nil
     }
-    return nil
+  }
+
+  /// Gives a slot back.
+  func giveSlot(_ slots: inout [Bool], _ slot: UInt32) {
+    state.run { slots[Int(slot)] = false }
   }
 }

@@ -52,7 +52,11 @@ public final class CSFTransport: MaliTransport {
     switch e {
     case .noDevice: return .noDevice(what)
     case .lost: return .lost
-    case .failed(let code): return .failed(what, code: code)
+    case .failed(let code):
+      // The driver's `unavailable` (a table is full) and `noMemory` (GPUCSFIPC.GPUError): the device is out of what a client
+      // asks for, which is not a fault.
+      if code == 3 || code == 4 { return .outOfMemory(what) }
+      return .failed(what, code: code)
     }
   }
 

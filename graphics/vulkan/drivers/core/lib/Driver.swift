@@ -267,6 +267,20 @@ let coreEntries: [(name: StaticString, function: PFN_vkVoidFunction)] = [
   ("vkCmdSetColorBlendEnableEXT", unsafe unsafeBitCast(core_vkCmdSetColorBlendEnableEXT as PFN_vkCmdSetColorBlendEnableEXT, to: PFN_vkVoidFunction.self)),
   ("vkCmdSetColorBlendEquationEXT", unsafe unsafeBitCast(core_vkCmdSetColorBlendEquationEXT as PFN_vkCmdSetColorBlendEquationEXT, to: PFN_vkVoidFunction.self)),
   ("vkCmdSetColorWriteMaskEXT", unsafe unsafeBitCast(core_vkCmdSetColorWriteMaskEXT as PFN_vkCmdSetColorWriteMaskEXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdBindDescriptorBufferEmbeddedSamplersEXT", unsafe unsafeBitCast(core_vkCmdBindDescriptorBufferEmbeddedSamplersEXT as PFN_vkCmdBindDescriptorBufferEmbeddedSamplersEXT, to: PFN_vkVoidFunction.self)),
+  ("vkGetBufferOpaqueCaptureDescriptorDataEXT", unsafe unsafeBitCast(core_vkGetBufferOpaqueCaptureDescriptorDataEXT as PFN_vkGetBufferOpaqueCaptureDescriptorDataEXT, to: PFN_vkVoidFunction.self)),
+  ("vkGetImageOpaqueCaptureDescriptorDataEXT", unsafe unsafeBitCast(core_vkGetImageOpaqueCaptureDescriptorDataEXT as PFN_vkGetImageOpaqueCaptureDescriptorDataEXT, to: PFN_vkVoidFunction.self)),
+  ("vkGetImageViewOpaqueCaptureDescriptorDataEXT", unsafe unsafeBitCast(core_vkGetImageViewOpaqueCaptureDescriptorDataEXT as PFN_vkGetImageViewOpaqueCaptureDescriptorDataEXT, to: PFN_vkVoidFunction.self)),
+  ("vkGetSamplerOpaqueCaptureDescriptorDataEXT", unsafe unsafeBitCast(core_vkGetSamplerOpaqueCaptureDescriptorDataEXT as PFN_vkGetSamplerOpaqueCaptureDescriptorDataEXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetRasterizationSamplesEXT", unsafe unsafeBitCast(core_vkCmdSetRasterizationSamplesEXT as PFN_vkCmdSetRasterizationSamplesEXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetAlphaToOneEnableEXT", unsafe unsafeBitCast(core_vkCmdSetAlphaToOneEnableEXT as PFN_vkCmdSetAlphaToOneEnableEXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetTessellationDomainOriginEXT", unsafe unsafeBitCast(core_vkCmdSetTessellationDomainOriginEXT as PFN_vkCmdSetTessellationDomainOriginEXT, to: PFN_vkVoidFunction.self)),
+  ("vkGetDeviceGroupPresentCapabilitiesKHR", unsafe unsafeBitCast(core_vkGetDeviceGroupPresentCapabilitiesKHR as PFN_vkGetDeviceGroupPresentCapabilitiesKHR, to: PFN_vkVoidFunction.self)),
+  ("vkGetDeviceGroupSurfacePresentModesKHR", unsafe unsafeBitCast(core_vkGetDeviceGroupSurfacePresentModesKHR as PFN_vkGetDeviceGroupSurfacePresentModesKHR, to: PFN_vkVoidFunction.self)),
+  ("vkCreatePrivateDataSlotEXT", unsafe unsafeBitCast(core_vkCreatePrivateDataSlot as PFN_vkCreatePrivateDataSlot, to: PFN_vkVoidFunction.self)),
+  ("vkDestroyPrivateDataSlotEXT", unsafe unsafeBitCast(core_vkDestroyPrivateDataSlot as PFN_vkDestroyPrivateDataSlot, to: PFN_vkVoidFunction.self)),
+  ("vkSetPrivateDataEXT", unsafe unsafeBitCast(core_vkSetPrivateData as PFN_vkSetPrivateData, to: PFN_vkVoidFunction.self)),
+  ("vkGetPrivateDataEXT", unsafe unsafeBitCast(core_vkGetPrivateData as PFN_vkGetPrivateData, to: PFN_vkVoidFunction.self)),
 ]
 
 /// Whether the C string `name` is `s`.
@@ -316,13 +330,22 @@ func entryLevel(_ name: UnsafePointer<CChar>) -> EntryLevel {
 func deviceExtension(of name: UnsafePointer<CChar>) -> StaticString? {
   if unsafe nameIs(name, "vkCreateSwapchainKHR") || nameIs(name, "vkDestroySwapchainKHR") || nameIs(name, "vkGetSwapchainImagesKHR")
     || nameIs(name, "vkAcquireNextImageKHR") || nameIs(name, "vkAcquireNextImage2KHR") || nameIs(name, "vkQueuePresentKHR")
+    || nameIs(name, "vkGetDeviceGroupPresentCapabilitiesKHR") || nameIs(name, "vkGetDeviceGroupSurfacePresentModesKHR")
   {
     return "VK_KHR_swapchain"
   }
   if unsafe nameIs(name, "vkCmdBindDescriptorBuffersEXT") || nameIs(name, "vkCmdSetDescriptorBufferOffsetsEXT") || nameIs(name, "vkGetDescriptorEXT")
     || nameIs(name, "vkGetDescriptorSetLayoutBindingOffsetEXT") || nameIs(name, "vkGetDescriptorSetLayoutSizeEXT")
+    || nameIs(name, "vkCmdBindDescriptorBufferEmbeddedSamplersEXT") || nameIs(name, "vkGetBufferOpaqueCaptureDescriptorDataEXT")
+    || nameIs(name, "vkGetImageOpaqueCaptureDescriptorDataEXT") || nameIs(name, "vkGetImageViewOpaqueCaptureDescriptorDataEXT")
+    || nameIs(name, "vkGetSamplerOpaqueCaptureDescriptorDataEXT")
   {
     return "VK_EXT_descriptor_buffer"
+  }
+  if unsafe nameIs(name, "vkCreatePrivateDataSlotEXT") || nameIs(name, "vkDestroyPrivateDataSlotEXT") || nameIs(name, "vkSetPrivateDataEXT")
+    || nameIs(name, "vkGetPrivateDataEXT")
+  {
+    return "VK_EXT_private_data"
   }
   // The extended dynamic state extensions' commands (the ones of Vulkan 1.3 are core: no extension).
   for e in extendedStateOne where unsafe nameIs(name, e) { return "VK_EXT_extended_dynamic_state" }
@@ -352,6 +375,7 @@ private let extendedStateTwo: [StaticString] = [
 private let extendedStateThree: [StaticString] = [
   "vkCmdSetLogicOpEnableEXT", "vkCmdSetPolygonModeEXT", "vkCmdSetDepthClampEnableEXT", "vkCmdSetSampleMaskEXT",
   "vkCmdSetAlphaToCoverageEnableEXT", "vkCmdSetColorBlendEnableEXT", "vkCmdSetColorBlendEquationEXT", "vkCmdSetColorWriteMaskEXT",
+  "vkCmdSetRasterizationSamplesEXT", "vkCmdSetAlphaToOneEnableEXT", "vkCmdSetTessellationDomainOriginEXT",
 ]
 
 /// The layer's vkGetInstanceProcAddr, as the loader calls a driver's: standard pointer types only. Every command of any level (the
@@ -362,14 +386,21 @@ public let coreGetInstanceProcAddr: @convention(c) (OpaquePointer?, UnsafePointe
 }
 
 /// The layer's vkGetDeviceProcAddr: the device's commands, and of the extensions' only those it was made with.
-public let coreGetDeviceProcAddr: @convention(c) (OpaquePointer?, UnsafePointer<CChar>?) -> UnsafeRawPointer? = {
-  device, name in
+func deviceProcAddress(_ device: OpaquePointer?, _ name: UnsafePointer<CChar>?) -> PFN_vkVoidFunction? {
   guard let n = unsafe name, unsafe entryLevel(n) == .device else { return nil }
-  if let extensionName = unsafe deviceExtension(of: n), let d = unsafe Handle.get(device, DeviceObject.self) {
+  // A command of an extension is the device's only when the device was made with the extension; a handle that is no device
+  // of the layer's has no extensions.
+  if let extensionName = unsafe deviceExtension(of: n) {
+    guard let d = unsafe Handle.get(device, DeviceObject.self) else { return nil }
     let wanted = unsafe String(cString: extensionName.utf8Start)
     var enabled = false
     for e in d.enabledExtensions where e == wanted { enabled = true }
     if !enabled { return nil }
   }
-  return unsafe unsafeBitCast(coreProcAddress(name), to: UnsafeRawPointer?.self)
+  return unsafe coreProcAddress(name)
+}
+
+public let coreGetDeviceProcAddr: @convention(c) (OpaquePointer?, UnsafePointer<CChar>?) -> UnsafeRawPointer? = {
+  device, name in
+  return unsafe unsafeBitCast(deviceProcAddress(device, name), to: UnsafeRawPointer?.self)
 }

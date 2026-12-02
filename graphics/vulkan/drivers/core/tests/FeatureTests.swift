@@ -248,8 +248,8 @@ extension VulkanCoreDriverTests {
     let vk = VK()
     var count: UInt32 = 0
     #expect(vk.fn("vkEnumerateDeviceExtensionProperties", PFN_vkEnumerateDeviceExtensionProperties.self)(vk.physical, nil, &count, nil) == VK_SUCCESS)
-    // It, and the swapchain, which needs no window system (a headless surface has none).
-    #expect(count == 2)
+    // It, the swapchain (which needs no window system: a headless surface has none) and private data.
+    #expect(count == 3)
     var props = [VkExtensionProperties](repeating: VkExtensionProperties(), count: Int(count))
     #expect(vk.fn("vkEnumerateDeviceExtensionProperties", PFN_vkEnumerateDeviceExtensionProperties.self)(vk.physical, nil, &count, &props) == VK_SUCCESS)
     let name = withUnsafeBytes(of: props[0].extensionName) { String(cString: $0.bindMemory(to: CChar.self).baseAddress!) }

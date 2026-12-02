@@ -340,6 +340,10 @@ Lists on one queue run in the order submitted.
 A `.readback` allocation's bytes are the CPU's to read once the timeline has reached the value the submission that wrote them signalled.
 `timelineHandle()` gives a new handle to a kernel counter that tracks the timeline (it reads at least a value once the timeline has reached it), which its holder may read and wait on but not add to; a window's images take it as their acquire counter (below). It is nil where the device's timeline is no such counter: under Venus it is a timeline semaphore of the host's.
 
+## Threads
+
+A backend is written for one caller at a time: its tables, its heap and its timeline have no lock. A client with threads (the Vulkan layer, vulkancore(2)) gives its device to `SerialDevice`, which makes every call of the device and its queues holding one `DeviceGate`, a wait included, so a thread that waits holds the device until the GPU has reached the value. `DeviceGate.run` and `DeviceGate.call` run a closure holding the lock; the layer takes a second gate for its own tables.
+
 ## Queries
 
 `makeQuerySet` makes a set of timestamps (in ticks of `limits.timestampPeriodPicoseconds`), of occlusion counts, or of pipeline statistics (the counters `PipelineStatistics` names); `writeTimestamp` and `beginQuery` and `endQuery` fill it and `results` reads it after the work has completed.
@@ -485,6 +489,7 @@ loinnir(2), loinnir-test(8), valhallbackend(2), shadercompiler(2), mali(3), coun
 
 # BUGS
 
+The Mali backend makes no graphics pipeline with no colour attachment (a pipeline that draws into depth or stencil alone): `makeGraphicsPipeline` throws `.unsupported`. A buffer the driver has no room for (its table is full, or no memory) is `.outOfMemory`, not a failure.
 The Mali backend lists `r5g5b5a1` and `b5g5r5a1` (alpha in the least significant bit) for transfers only: the texture unit and the tile buffer have no pairing of format index and component order for them, so they are not sampled, blitted or drawn into, and their capabilities are empty (a copy, a fill or a clear of one is the bytes).
 The packed sixteen-bit formats are not storage images or texel buffers, and are not multisampled.
 `rgba16unorm` and `rgba16snorm` are sampled, filtered and blitted but not colour attachments, storage images or texel buffers (a raw tile has no blender); `rgba16uscaled` and `rgba16sscaled` are for transfers only (the hardware has no index for scaled integers).
