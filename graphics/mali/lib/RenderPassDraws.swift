@@ -1204,12 +1204,14 @@ extension RenderPass {
       var stage = ShaderProgramDescriptor.Stage.vertex
       var cls = RegisterClass.r64
       var preload: UInt16 = 0
+      var helpers = false
       var k = r.draws.count - 1
       while k >= 0 {
         if fslot[k] == n {
           stage = .fragment
           cls = r.draws[k].fragmentShader.registerClass
           preload = r.draws[k].fragmentShader.preloadMask
+          helpers = r.draws[k].fragmentShader.requiresHelpers
           break
         }
         if vslot[k] == n {
@@ -1221,7 +1223,8 @@ extension RenderPass {
         k -= 1
       }
       let spd = ShaderProgramDescriptor(
-        stage: stage, registerClass: cls, preloadMask: preload, binary: va(s.at), coverageBitmaskType: stage == .fragment ? 1 : 0)
+        stage: stage, registerClass: cls, preloadMask: preload, binary: va(s.at), coverageBitmaskType: stage == .fragment ? 1 : 0,
+        requiresHelperThreads: helpers)
       m.store(words: spd.words, at: s.spd)
     }
     if r.layout == .splitQueues { m.store(UInt64(1), at: syncAt) }

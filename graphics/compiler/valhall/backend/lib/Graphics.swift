@@ -38,6 +38,25 @@ public struct CompiledGraphicsShader: Sendable {
 }
 
 extension ValhallBackend {
+  /// Whether a fragment shader's instructions read other lanes of the quad: a texture access whose level of detail is computed
+  /// (`computed` 1, `computed_force_delta` 3, `computed_bias` 5, `computed_bias_force_delta` 7), a `TEX_GRADIENT` of coordinates
+  /// (not of derivatives), `CLPER` and `WMASK` (valhall 13 section 13.6; the reference's own list). Such a shader needs its
+  /// helper lanes to the end, and the program descriptor says so; one that doesn't leaves the bit clear.
+  static func needsHelpers(_ instructions: [Instruction]) -> Bool {
+    for i in instructions {
+      let m = i.mnemonic
+      if m == "TEX_SINGLE" || m == "TEX_DUAL" {
+        let lod = i.value("lod") ?? 0
+        if lod == 1 || lod == 3 || lod == 5 || lod == 7 { return true }
+      } else if m == "TEX_GRADIENT" {
+        if (i.value("derivative") ?? 0) == 0 { return true }
+      } else if m == "WMASK" || m == "CLPER" {
+        return true
+      }
+    }
+    return false
+  }
+
   /// Compile the vertex or fragment entry point of SPIR-V words (the first non-compute one, or `entryPoint`).
   public static func compileGraphics(
     spirv words: [UInt32], entryPoint: String? = nil, specialization: [(id: UInt32, bits: UInt64)] = [],
@@ -176,6 +195,7 @@ extension ValhallBackend {
       result.fragment?.writesDepth = m.outputs.contains { $0.builtin == Int(BuiltInId.fragDepth) }
       result.fragment?.writesStencil = m.outputs.contains { $0.builtin == Int(BuiltInId.fragStencilRef) }
       result.fragment?.writesSampleMask = m.outputs.contains { $0.builtin == Int(BuiltInId.sampleMask) }
+      result.fragment?.requiresHelpers = Self.needsHelpers(instructions)
       result.fragment?.perSampleShading = sel.perSampleShading
       result.fragment?.readsSamplePositions = sel.usesSamplePositions
     }

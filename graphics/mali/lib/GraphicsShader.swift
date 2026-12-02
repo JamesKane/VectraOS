@@ -291,6 +291,9 @@ public struct FragmentShader: Equatable, Sendable {
   public var discards: Bool
   /// The shader asked for early fragment tests.
   public var earlyFragmentTests: Bool
+  /// The shader takes a level of detail or a derivative from its quad, so the quad's helper lanes must live to its end
+  /// (the program descriptor's "requires helper threads", valhall 04 section 4.2.5).
+  public var requiresHelpers = false
   public var stackBytes: UInt32
   /// The shader writes FragDepth (ZS_EMIT, so a late depth test, 12c.6.2) or a sample mask.
   public var writesDepth = false

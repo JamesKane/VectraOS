@@ -234,8 +234,14 @@ public struct ShaderProgramDescriptor: Equatable, Sendable {
   /// OpenGL and Vulkan one (the reference driver's choice). Zero for the other stages.
   public var coverageBitmaskType: UInt32
 
+  /// Fragment stage only (04 section 4.2.5, word 0 bit 28): the shader needs the helper lanes of its quads to run to its end.
+  /// A shader that takes a level of detail or a derivative from its quad needs them; without the bit the lanes of a quad that
+  /// a triangle's edge crosses read wrong levels (the helper lanes are gone before the shader's texture access).
+  public var requiresHelperThreads: Bool
+
   public init(stage: Stage = .compute, registerClass: RegisterClass, preloadMask: UInt16, flushToZeroMode: UInt32 = 0,
-              maxWarps: UInt16 = 0, binary: UInt64, coverageBitmaskType: UInt32 = 0) {
+              maxWarps: UInt16 = 0, binary: UInt64, coverageBitmaskType: UInt32 = 0, requiresHelperThreads: Bool = false) {
+    self.requiresHelperThreads = requiresHelperThreads
     self.stage = stage
     self.registerClass = registerClass
     self.preloadMask = preloadMask
@@ -246,12 +252,13 @@ public struct ShaderProgramDescriptor: Equatable, Sendable {
   }
 
   /// Word 0: type 8 in [3:0], stage in [7:4], the coverage bitmask type (fragment only) in [8], flush to zero in
-  /// [18:17], register allocation in [31:30].
+  /// [18:17], requires helper threads (fragment only) in [28], register allocation in [31:30].
   /// Word 1: preload in [15:0], max warps in [31:16]. Words 2 and 3: the binary's address. 4 to 7: zero.
   public var words: [UInt32] {
     [
       ShaderProgramDescriptor.typeTag | stage.rawValue << 4 | (stage == .fragment ? (coverageBitmaskType & 1) << 8 : 0)
-        | (flushToZeroMode & 3) << 17 | registerClass.rawValue << 30,
+        | (flushToZeroMode & 3) << 17 | (stage == .fragment && requiresHelperThreads ? 1 << 28 : 0)
+        | registerClass.rawValue << 30,
       UInt32(preloadMask) | UInt32(maxWarps) << 16,
       UInt32(truncatingIfNeeded: binary), UInt32(truncatingIfNeeded: binary >> 32),
       0, 0, 0, 0,

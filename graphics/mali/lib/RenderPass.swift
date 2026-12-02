@@ -267,7 +267,7 @@ public enum RenderPass {
     let fragmentSPD = ShaderProgramDescriptor(
       stage: .fragment, registerClass: r.fragmentShader?.registerClass ?? .r64,
       preloadMask: r.fragmentShader?.preloadMask ?? TriangleShaders.fragmentPreloadMask, binary: va(fcodeAt),
-      coverageBitmaskType: 1)
+      coverageBitmaskType: 1, requiresHelperThreads: r.fragmentShader?.requiresHelpers ?? false)
     let blend = BlendDescriptor(renderTarget: 0, isSRGB: r.format.isSRGB)
 
     var state = IDVSState()
