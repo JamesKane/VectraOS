@@ -97,7 +97,8 @@ taisce_type=4b7e1c5a-3d0e-9a4f-8c21-560bd739e412
 # log NAME: the console as text.
 log() { tr -d '\r' < "$work/$1.raw"; }
 # say NAME TEXT: the console has a line holding TEXT.
-said() { log "$1" | grep -aqF -- "$2"; }
+# said NAME TEXT: grep reads the whole log (no -q): under pipefail, -q exits at the first match and tr dies of SIGPIPE on a log bigger than the pipe.
+said() { log "$1" | grep -aF -- "$2" > /dev/null; }
 need() { said "$1" "$2" || { log "$1" | tail -25; fail "$1: the console never said '$2'"; }; }
 # order NAME: the numbers of the last BootOrder line the loader printed.
 order() { log "$1" | sed -n 's/^boot entry: BootOrder *//p' | tail -1; }
@@ -264,7 +265,7 @@ printf 'place=first\ntarget=00000000-1111-2222-3333-444444444444:\\EFI\\vectra\\
   "$arch" "$work/empty-esp" "$work/qemu" "$edk2" > "$work/g.raw" 2>&1 \
   || { log g | tail -30; fail "G: the loader didn't keep a request it couldn't act on"; }
 need g "boot entry: no partition with the target's GUID"
-log g | grep -aqE "boot entry: Boot[0-9A-F]+ (added|reused)" && fail "G: an entry was made for a target that isn't there"
+log g | grep -aE "boot entry: Boot[0-9A-F]+ (added|reused)" > /dev/null && fail "G: an entry was made for a target that isn't there"
 said g "boot entry: resetting" && fail "G: the loader reset with no entry to start"
 echo "boot-install: G: a target no partition has: reported, the request kept, no entry made, no reset"
 
