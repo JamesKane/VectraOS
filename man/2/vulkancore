@@ -210,10 +210,11 @@ gpucore(2), shadercompiler(2), loinnir(2), vulkansurface(2), mali(3)
 
 # BUGS
 
+The core's limits show through the layer as errors and wrong results: a shader that counts in workgroup memory with atomics reads wrong sums, a pass of about 130000 draws is `VK_ERROR_OUT_OF_DEVICE_MEMORY`, and a compute shader reading the samples of a multisampled depth image a masked draw wrote reads other ones (gpucore(2), BUGS).
 A pipeline of no attachment that discards rasterization is not compiled and its draws are skipped, so a vertex shader's stores are lost in a pass of no attachment.
 The driver properties name no `VkDriverId` and a conformance version of 0.0.0.0, so the Vulkan CTS's driver id and conformance version checks fail by design until a driver id is registered and a conformance run has passed.
 Images that overlap in memory without being made alike and bound at one offset do not alias: each keeps its own texels. A 2D view of a 3D image is not sampled or stored to (the heap holds none), and a pass cannot keep the contents of a slice of a 3D image or leave one with no draw into it.
-A pass that keeps the contents of one of several colour attachments is refused: the pass's frame shader loads the first. A texture of a multisampled image (`texture2DMS`) is refused by the lowering.
+A pass that keeps the contents of some of several colour attachments and clears the others is refused (the pass's frame shader loads all or none).
 A wait holds the device against every other thread until the GPU has reached the value.
 `VK_FORMAT_R5G5B5A1_UNORM_PACK16` and `VK_FORMAT_B5G5R5A1_UNORM_PACK16` report the transfer features only on the Mali backend, though Vulkan requires them sampled: the hardware names no texel format for a 16-bit word whose alpha is the least significant bit.
 A pool's freed sets are kept as holes that are never joined, so a pool that frees sets of several sizes can fail to allocate with room left in it.

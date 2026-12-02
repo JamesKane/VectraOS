@@ -177,7 +177,8 @@ private func list(_ body: (inout GPUCommandList) -> Void) -> GPUCommandList {
     #expect(verdict(pass(DepthStencilAttachment(image: d)), without { $0.stencil = false }) == "unsupported")
     #expect(verdict(pass(DepthStencilAttachment(image: depthOnly)), without { $0.stencil = false }) == "ok")
     let onlyDepth = ImageView(d, aspects: .depth)
-    #expect(verdict(pass(DepthStencilAttachment(view: onlyDepth))) == "invalid")  // an attachment is the format's every aspect
+    #expect(verdict(pass(DepthStencilAttachment(view: onlyDepth))) == "ok")  // a view of one aspect draws into that aspect
+    #expect(verdict(pass(DepthStencilAttachment(view: ImageView(depthOnly, aspects: .stencil)))) == "invalid")  // an aspect the format lacks
     var noDepthTarget = fullLimits
     var c = noDepthTarget.formats(.depth32f)
     c.depthTarget = false

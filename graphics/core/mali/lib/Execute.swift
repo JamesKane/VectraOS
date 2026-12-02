@@ -27,6 +27,8 @@ struct DrawPass {
   var usesStorage: Bool = false
   /// The pass keeps the target's contents: its first pre-frame shader loads them into each tile.
   var load: Bool = false
+  /// How many of the colour targets after the first it keeps too (the same shader loads them).
+  var loadsExtra = 0
   /// The reports of the occlusion queries begun in the pass (zeroed by the GPU before the pass's fragment work).
   var queries: [UInt64] = []
   /// The colour targets after the first, and the colours they start from.
@@ -227,6 +229,8 @@ extension MaliDevice {
     var draws: [PassDraw] = []
     var usesHeap = false
     var loads = false
+    /// How many of the colour targets after the first the pass keeps the contents of.
+    var extraLoads = 0
     /// The address of the counter of the occlusion query that is active (0: none).
     var activeQuery: UInt64 = 0
     var queryReports: [UInt64] = []
@@ -256,6 +260,7 @@ extension MaliDevice {
         guard let record = images[a.image.handle] else { throw .invalid("an image that isn't this device's") }
         target = record
         extraTargets = []
+        extraLoads = 0
         planTargets = [record]
         planPass &+= 1
         samples = Int(info.samples)
@@ -280,9 +285,19 @@ extension MaliDevice {
           switch c.load {
           case .clear(let red, let green, let blue, let alpha): extraTargets.append((r, [red, green, blue, alpha]))
           case .dontCare: extraTargets.append((r, [0, 0, 0, 0]))
-          case .load: throw .unsupported("keeping the contents of one of several colour attachments: the frame shader loads one")
+          case .load:
+            // The first pre-frame shader loads every colour target or none: of float formats, one sample (08 section 8.10).
+            guard case .load = a.load else { throw .unsupported("keeping one of several colour attachments and clearing another: the frame shader loads all or none") }
+            guard info.samples == 1, c.view.format.integerColour == nil, c.view.format.packedColour == nil, a.view.format.integerColour == nil,
+              a.view.format.packedColour == nil, c.view.format.channelClass == .float
+            else { throw .unsupported("keeping several colour attachments of integer, packed or multisampled formats") }
+            extraTargets.append((r, [0, 0, 0, 0]))
+            extraLoads += 1
           }
           planTargets.append(r)
+        }
+        if extraLoads != 0 && extraLoads != info.colors.count - 1 {
+          throw .unsupported("keeping one of several colour attachments and clearing another: the frame shader loads all or none")
         }
         loads = false
         if record.descriptor.dimension == .d3, info.colors.contains(where: { if case .load = $0.load { return true } else { return false } }) {
@@ -306,9 +321,11 @@ extension MaliDevice {
         if let ds = info.depthStencil {
           guard let image = images[ds.view.image.handle] else { throw .invalid("an image that isn't this device's") }
           let f = image.descriptor.format
+          // (A view of one aspect of a depth and stencil image draws into that aspect alone.)
+          let hasDepth = f.hasDepth && ds.view.aspects.contains(.depth), hasStencil = f.hasStencil && ds.view.aspects.contains(.stencil)
           zs = ZSBinding(image: image, clearDepth: ds.clearDepth, clearStencil: ds.clearStencil,
-                         storeDepth: f.hasDepth && ds.depthStore == .store, storeStencil: f.hasStencil && ds.stencilStore == .store,
-                         loadDepth: f.hasDepth && ds.depthLoad == .load, loadStencil: f.hasStencil && ds.stencilLoad == .load)
+                         storeDepth: hasDepth && ds.depthStore == .store, storeStencil: hasStencil && ds.stencilStore == .store,
+                         loadDepth: hasDepth && ds.depthLoad == .load, loadStencil: hasStencil && ds.stencilLoad == .load)
           if let v = ds.resolve {
             guard let r = images[v.image.handle] else { throw .invalid("an image that isn't this device's") }
             zs!.resolve = (r, v)
@@ -396,7 +413,7 @@ extension MaliDevice {
             previous = d
           }
           steps.append(.render(DrawPass(
-            target: record, clear: clear, draws: draws, usesHeap: usesHeap, usesStorage: storage, load: loads,
+            target: record, clear: clear, draws: draws, usesHeap: usesHeap, usesStorage: storage, load: loads, loadsExtra: extraLoads,
             queries: queryReports, extra: extraTargets, zs: zs, samples: samples, stores: stores, resolves: resolves, views: views,
             zsView: zsView, layers: layers, viewMask: viewMask)))
           // A plane both stored and resolved: the pass writes every sample, and sample 0 is copied to the resolve image after it.
@@ -1010,7 +1027,28 @@ extension MaliDevice {
 
   /// The pre-frame shader that loads `target`: the shader (compiled once), and a heap of its own made for this pass: the
   /// nearest sampler (entry 0) and the target as a texture (entry 1), whose plane descriptor follows at 64 bytes.
-  func preload(of target: ImageRecord, view: ImageView, layers: Int, held: inout [Region]) throws(GPUError) -> FramePreload {
+  func preload(of target: ImageRecord, view: ImageView, layers: Int, others: [(ImageRecord, ImageView)] = [],
+               held: inout [Region]) throws(GPUError) -> FramePreload {
+    if !others.isEmpty {
+      // Several colour targets: one shader of that many outputs, the target k as texture k (binding k) of a heap of its own, the
+      // dummy sampler at binding 8; each an opaque blend of its own render target (all of float formats, one sample).
+      let all = [(target, view)] + others
+      let shaders: [[UInt8]] = [
+        MaliShaders.preloadMRT2Frag, MaliShaders.preloadMRT3Frag, MaliShaders.preloadMRT4Frag, MaliShaders.preloadMRT5Frag,
+        MaliShaders.preloadMRT6Frag, MaliShaders.preloadMRT7Frag, MaliShaders.preloadMRT8Frag,
+      ]
+      guard all.count >= 2 && all.count <= 8 else { throw .unsupported("keeping \(all.count) colour attachments") }
+      let shader = try frameShader(shaders[all.count - 2], key: 20 + all.count)
+      let region = try frameHeap(targets: all, layers: layers, held: &held)
+      var images: [BindingHandle] = []
+      for k in 0..<all.count { images.append(BindingHandle(set: 0, binding: k, handle: DescriptorHeap.handle(index: k + 1))) }
+      images.append(BindingHandle(set: 0, binding: 8, handle: DescriptorHeap.handle(index: 0)))
+      var p = FramePreload(
+        shader: shader, heapAddress: region.address, heapBytes: 32 * (all.count + 1), images: images,
+        dummySampler: DescriptorHeap.handle(index: 0), isSRGB: target.descriptor.format == .bgra8srgb)
+      p.targets = all.count
+      return p
+    }
     // A multisampled target is loaded a sample at a time (08 section 8.10.4: the sample index, per-sample shading).
     // An integer target is read as an integer texture and written as an integer (the raw tile holds it as it is); it is not multisampled.
     let integer = target.descriptor.format.integerColour
@@ -1039,6 +1077,34 @@ extension MaliDevice {
   /// 64 bytes. The shaders read the layer they run for (its frame argument, 08 section 8.12) and the sample (05 section 5.9.1).
   func frameHeap(_ layout: ImageLayout, plane: Int, view: ImageView, layers: Int, held: inout [Region]) throws(GPUError) -> Region {
     try frameHeap([(layout, plane)], view: view, layers: layers, held: &held)
+  }
+
+  /// A frame shader's heap of several colour targets (a pass that keeps them all): the sampler (entry 0), target k as a 2D array
+  /// texture (entry k + 1) of its own image's `layers` layers of the view's level, and the plane descriptors after the entries.
+  func frameHeap(targets: [(ImageRecord, ImageView)], layers: Int, held: inout [Region]) throws(GPUError) -> Region {
+    let planeAt = 32 * (targets.count + 1)
+    let region = try scratch(planeAt + PlaneDescriptor.size * layers * targets.count, held: &held)
+    do throws(DescriptorError) {
+      var at = planeAt
+      let sampler = try SamplerWords(wrapS: .clampToEdge, wrapT: .clampToEdge, wrapR: .clampToEdge, minFilter: .nearest,
+                                     magFilter: .nearest).words()
+      store(sampler, in: region, at: 0)
+      for (k, t) in targets.enumerated() {
+        let layout = t.0.layout
+        let mip = Int(t.1.baseMip), base = Int(t.1.baseLayer)
+        let first = at
+        for d in layout.planes(base: t.0.region.address, levels: mip..<(mip + 1), layers: base..<(base + layers)) {
+          store(try d.words(), in: region, at: at)
+          at += PlaneDescriptor.size
+        }
+        let level = layout.levels[mip]
+        let texture = try TextureDescriptor(
+          format: layout.format, width: level.width, height: level.height, layout: layout.kind, layers: layers,
+          sampleCountLog2: UInt32(layout.samples.trailingZeroBitCount), surfaces: region.address + UInt64(first)).words()
+        store(texture, in: region, at: 32 * (k + 1))
+      }
+    } catch { throw .unsupported("the texture unit can't describe the attachment to load") }
+    return region
   }
 
   /// A frame shader's heap of several planes of one image (a pass that keeps its depth and its stencil): the sampler (entry 0), each
@@ -1267,7 +1333,11 @@ extension MaliDevice {
       }
       request.zs = target
     }
-    if pass.load { request.preload = try preload(of: target, view: pass.views[0], layers: pass.layers, held: &held) }
+    if pass.load {
+      var others: [(ImageRecord, ImageView)] = []
+      for k in 0..<pass.loadsExtra { others.append((pass.extra[k].image, pass.views[k + 1])) }
+      request.preload = try preload(of: target, view: pass.views[0], layers: pass.layers, others: others, held: &held)
+    }
     if let z = pass.zs, let view = pass.zsView, z.loadDepth || z.loadStencil {
       request.zsPreload = try zsPreload(of: z.image, view: view, layers: pass.layers, stencil: z.loadStencil, both: z.loadDepth && z.loadStencil, held: &held)
     }
@@ -1304,9 +1374,7 @@ extension MaliDevice {
     request.sampleTable = try sampleTable().address
     // The pass's block is within one 4 GiB window (the arena's are): a blend shader's address is 32 bits and the fragment shader
     // jumps to it (09 section 9.9.1). What a draw takes is a few hundred bytes; a pass that needs more is laid out again.
-    // (A pass of many draws guesses less for each: what is short is made again to the room the recipe says, once, and room for every
-    // draw of a pass of 131072 draws would be 268 MB.)
-    var capacity = codeWords * 8 + 32768 + (pass.draws.count <= 4096 ? 2048 : 256) * pass.draws.count
+    var capacity = codeWords * 8 + 32768 + 2048 * pass.draws.count
     var region = try scratch(capacity, held: &held)
     var image: RenderPassImage?
     var attempts = 0

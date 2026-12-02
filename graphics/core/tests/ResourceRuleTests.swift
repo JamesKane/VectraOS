@@ -312,7 +312,8 @@ private func desc(_ f: PixelFormat = .rgba8, _ w: Int32 = 16, _ h: Int32 = 16, d
   @Test func contradictoryStateIsInvalid() {
     let l = fullLimits
     func invalid(_ d: GraphicsPipelineDescriptor) -> Bool { verdict(d.check(limits: l)) == "invalid" }
-    #expect(invalid(pipeline([])))
+    // (No attachment at all is a pipeline: its fragment shader stores through memory.)
+    #expect(pipeline([]).check(limits: l) == nil)
     #expect(invalid(pipeline([PixelFormat](repeating: .rgba8, count: 9))))
     #expect(invalid(pipeline([.depth16])))
     #expect(invalid(pipeline([.astc(.b4x4)])))

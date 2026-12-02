@@ -798,7 +798,7 @@ struct ListRules {
       if !d.view.image.usage.contains(.depthStencilTarget) { return .invalid("an attachment that isn't a depth and stencil target") }
       if let e = d.view.attachmentError() { return e }
       if !d.view.format.isDepthStencil { return .invalid("a depth attachment of \(d.view.format)") }
-      if d.view.aspects != d.view.format.aspects { return .invalid("a depth and stencil attachment that leaves out an aspect") }
+      if d.view.aspects.isEmpty || !d.view.format.aspects.contains(d.view.aspects) { return .invalid("a depth and stencil attachment of an aspect its format lacks") }
       if d.view.mipCount != 1 { return .invalid("an attachment of more than one mip level") }
       if d.view.dimension == .cube || d.view.dimension == .cubeArray { return .invalid("an attachment that is a cube view") }
       if d.view.samples != info.samples { return .invalid("attachments of different sample counts") }

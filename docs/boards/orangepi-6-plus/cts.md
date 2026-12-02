@@ -608,6 +608,59 @@ What is left of the shard, and why:
 - `compute.pipeline.device_group.dispatch_base` and `device_index` (above), `empty_fs.masked_samples` and
   `renderpasses.dynamic_rendering.primary_cmd_buff.basic.2_cmdbuffers_resuming` (a pipeline with no colour attachment).
 
+### The refusals and wrong results that were left, before and after
+
+One custom shard of the 14 cases the run left to the compiler, the pipelines and the core (`record_many_draws` primary 2 and
+secondary 1 and 2, `misc.array_of_structs_interface` and `no_rendering`, `framebuffer_attachment.diff_attachments_2d_32x32_48x48`,
+`render_to_image` 3D `r16g16_sint`, `empty_fs.masked_samples`, `2_cmdbuffers_resuming`, `atomic_barrier_sum_small`, the three
+`memory.binding.aliasing.suballocated` images and `max_concurrent.image_view_2d`), on the board from main's image at 78fcb981 and
+from this change's (its libraries and the CTS program relinked against them), each one boot:
+
+| | pass | fail | resource error | crash |
+|---|---:|---:|---:|---:|
+| before (78fcb981) | 0 | 13 | 1 | 0 |
+| after | 10 | 2 | 2 | 0 |
+
+What changed:
+
+- **8-bit vertex attributes.** `record_many_draws` used `R8G8B8A8_UINT`: the vertex formats now include every 8-bit family of one
+  to four components as UNORM, SNORM, USCALED, SSCALED, UINT and SINT (the fetch reads the bytes and sign-extends or scales
+  them). `_secondary_1` passes; the two cases of the large target (131072 draws) end in a resource error, below.
+- **Structures between stages.** `misc.array_of_structs_interface`: a Location variable that is a structure of vectors, or an
+  array of them, takes a location for each member, element after element, in the compiler's front end (an Input array of them is
+  indexed by a constant).
+- **Depth or stencil alone, and no attachment.** A pipeline with no colour format is the core's; the Mali backend makes it for a
+  colour target of its own (its blend descriptors write no component of it), and a pass with no colour attachment, or none at
+  all, draws into a scratch image of the pass's size that the device keeps. `no_rendering` passes (a pipeline whose fragment
+  shader writes a colour no attachment has). loinnir-test's "depth alone" judges every pixel of a depth-only pass read by a later one.
+- **Keeping several attachments.** A pass that keeps all of several colour attachments is loaded by one pre-frame shader of that many
+  outputs (`diff_attachments_2d_32x32_48x48` passes, attachments of two sizes), and one that keeps both the depth and the stencil
+  of an image by one shader of both planes (`2_cmdbuffers_resuming` passes, four colour attachments, depth and stencil). A view of
+  one aspect of a depth and stencil image is an attachment of that aspect. Keeping some and clearing the others is refused.
+- **3D images as render targets.** A 3D image made `2D_ARRAY_COMPATIBLE` has 2D and 2D array views whose layers are the slices of
+  a level; a pass draws into a slice (a slice a surface stride from the one before). `render_to_image.3d.mipmap.r16g16_sint`
+  passes; loinnir-test's "integer volume" judges every component of a two-level rg16sint volume drawn a slice at a time.
+- **Aliasing images.** Images made alike and bound to the same memory at the same offset share one core image
+  (`aliasing.suballocated` 8_33, 33_33, 257_33 pass).
+- **Heap slots.** A view takes its texture or storage slot when it is first written to a descriptor, not when it is made, so an
+  application makes as many views as it likes (`max_concurrent.image_view_2d`, 16384 views, passes).
+- **Driver properties.** The Mali device's name is `VectraOS Mali`; the id is still unregistered.
+
+What is left, and what is known of it:
+
+- `atomic_barrier_sum_small`: an atomic on workgroup memory reads 0 and changes nothing a plain load reads. The probe (five
+  shapes in loinnir-test: the CTS's, 64 invocations, the add's result kept, a plain store before it, no barrier between) gave 0
+  for every sum, 0 for every old value, and 7 for the plain store and load alone, so the atomics are no-ops on the memory plain
+  accesses use; the instructions on a storage buffer count exactly. Taking the address into a register pair first (as Mesa's
+  compiler adds the pointer's low word and keeps its high word) changed nothing. Question for the dirty room: how an `ATOM`,
+  `ATOM1` or `AXCHG` addresses workgroup memory on arch 12.8, and why `workgroup_local_pointer` plus an offset reaches it for a
+  `LOAD` but not for an atomic.
+- `record_many_draws_primary_2` and `_secondary_2` (131072 draws): the backend reserves 2 KiB a draw before laying them out
+  and cannot make 268 MB (a resource error). With a smaller guess the pass is made and the group takes a fatal fault, and the
+  device is lost: the number of draws a pass may have is a limit the backend does not know.
+- `empty_fs.masked_samples`: compiles and runs, and reads other samples than the draw wrote (a four-sample depth image drawn
+  under a sample mask, read as a multisampled texture by a compute shader, which the lowering now takes).
+
 ## Venus (2026-11-30)
 
 This run is from before the layer's fixes. With them (brimstone, 2026-11-30, shards of 80) Venus
