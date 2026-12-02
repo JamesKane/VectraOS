@@ -28,12 +28,12 @@ Both calls need <power>, a resource(2) that grants the POWER system resource.
 `CROI_SYSTEM_POWERCTL_REBOOT` and `CROI_SYSTEM_POWERCTL_SHUTDOWN` stop every other CPU, wait up to 10 seconds for the debuglog to reach the console (a board's serial console at 115200 baud prints about 11 KB a second), and reset or turn off the machine.
 They return only on failure.
 On arm64 the other CPUs are turned off through PSCI CPU_OFF rather than halted, and the GIC's ITS and LPIs and every SMMUv3 the kernel runs are turned off before the firmware is asked, as for a warm boot, so the reset runs with nothing walking the kernel's tables or writing its pending bits.
-The console's last lines say what the machine is left doing: `croi kernel: rebooting` (or `powering off`) and the budget lines, then how many other CPUs stopped, the watchdog's state and how long before it would reset the machine (nothing refreshes it once interrupts are masked), and on arm64 each SMMUv3's CR0 and unacknowledged global errors, then `croi kernel: PSCI SYSTEM_RESET` (or `SYSTEM_OFF`) with its conduit.
+The console's last lines say what the machine is left doing: `croi kernel: rebooting` (or `powering off`) and the budget lines, then how many other CPUs stopped, the watchdog's state and how long before it would reset the machine (nothing refreshes it once interrupts are masked), and on arm64 each SMMUv3's CR0 and unacknowledged global errors, how many other CPUs PSCI reports OFF (the kernel waits up to 200 ms for all of them before the reset) and the firmware's PSCI version and whether it has SYSTEM_RESET2, then `croi kernel: PSCI SYSTEM_RESET` (or `SYSTEM_OFF`) with its conduit.
 A reset that never comes ends the console there.
 
 | Architecture | Reboot | Shutdown |
 | amd64 | the FADT's reset register, then port 0xCF9, then the 8042 | `CROI_ERR_NOT_SUPPORTED`; use `CROI_SYSTEM_POWERCTL_ACPI_TRANSITION_S_STATE` |
-| arm64 | PSCI SYSTEM_RESET | PSCI SYSTEM_OFF |
+| arm64 | PSCI SYSTEM_RESET (SYSTEM_RESET2, an architectural warm reset, with `croi.reset=psci2` on the kernel's command line) | PSCI SYSTEM_OFF |
 | rv64 | SBI SRST, cold reboot; on the SpacemiT K1, its watchdog first (SRST hangs under the Orange Pi RV2's firmware) | SBI SRST |
 
 On amd64 `CROI_SYSTEM_POWERCTL_ACPI_TRANSITION_S_STATE` takes an <arg> (a `croi_system_powerctl_arg_t`, 12 bytes) whose `acpi_transition_s_state` holds `target_s_state`, `sleep_type_a` and `sleep_type_b`.
@@ -97,6 +97,7 @@ syscall(2), resource(2), object(2), job(2)
 # BUGS
 
 On the Orange Pi 6 Plus a reboot now and then never reaches the firmware: the console ends at `croi kernel: PSCI SYSTEM_RESET`'s place, the firmware's first line (TF-A's BL2, which comes 1 to 2 s after a reset that works, and once came after 11 s) never comes, and the SBSA watchdog, though on, does not reset the board either, so only a power cycle brings it back.
-Why is not known; platform devices other than the GPU, such as the USB host controllers, are still running at the reset.
+Why is not known.
+FreeBSD on the same board, reached by the same PSCI call, fails the same way about once in thirty-five reboots, so the cause is in the firmware's reset, not in what the kernel leaves running; nothing the kernel does before the call has stopped it.
 
 On the SpacemiT K1 (the Orange Pi RV2), `CROI_SYSTEM_POWERCTL_SHUTDOWN` asks SBI SRST, which hangs under the board's firmware: the machine stops but stays on.

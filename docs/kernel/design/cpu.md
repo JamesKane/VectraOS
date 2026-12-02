@@ -554,7 +554,10 @@ Todhchai M4's shutdown):
   the hardware is asked twice, a second apart, before "didn't act".
   On arm64 the machine goes to the firmware as a warm boot hands it on:
   the other CPUs off through PSCI CPU_OFF (`leave(offline: true)`), then
-  `Its.turnOff` and `SmmuV3.turnOff`, so no table walk or LPI pending
+  `Its.turnOff` and `SmmuV3.turnOff`, then a wait (200 ms at most) for
+  PSCI AFFINITY_INFO to report each of them OFF (a stopped CPU counts
+  before it makes its CPU_OFF call, so the reset could otherwise reach
+  the firmware while it takes cores down), so no table walk or LPI pending
   write into our memory runs through the reset (FreeBSD resets the
   Orange Pi 6 Plus with its SMMUs as firmware set them). The last lines
   before the hardware is told say what is left running: other CPUs

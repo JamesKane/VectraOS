@@ -397,6 +397,71 @@ documentation only (provenance.md).
    FreeBSD finds the GPU powered, as the firmware leaves it. To see where
    a hang stops, FreeBSD's kernel console would have to be put on COM2
    too (`boot_multicons`), which the board doesn't have yet.
+5. **A reset that never comes: the firmware's, not ours** (2026-12-01;
+   not fixed). Sometimes the console ends at `croi kernel: PSCI
+   SYSTEM_RESET (SMC)` and the board never answers; the SBSA watchdog,
+   armed, doesn't reset it either. What the consoles kept since 11-27
+   say (about 230 resets, `LOG.times`): three hangs; the firmware's BL2
+   line comes 1 to 2.4 s after the PSCI line in all but three, which
+   came after 9.3 s, 9.7 s and 41.5 s, so the firmware's reset waits for
+   something and sometimes gives up after about 10 s; a hang may be the
+   wait that doesn't. Nothing about the kernel's state separates a hang
+   from a good reset: hangs came after 7 s, 10 s and 131 s of uptime,
+   with and without GPU work, and the slow ones likewise.
+   - **FreeBSD hangs the same way.** AbyssBSD's notes
+     (`AbyssBSD-Rust/docs/compat-deviations.md`, "does not come back
+     from a reboot") record four hangs in about 140 reboots, one from
+     FreeBSD and one from AbyssBSD booting itself again: the same PSCI
+     `SYSTEM_RESET`, after `shutdown: reboot by root`, a power cycle
+     recovering. So the cause is not in what our kernel leaves running.
+   - **Ruled out by that and by the tables.** The GPU (FreeBSD's hangs came with no
+     GPU work of its own), the xHCIs, the SMMUs and ITS (FreeBSD leaves them on),
+     CPUs left on or taken off (FreeBSD leaves them in WFI, we CPU_OFF
+     them), bus mastering, and a different reset: the board's FADT
+     (`.cache/acpi`, flags `0x300000`) has no reset register, so
+     FreeBSD's ACPI reset isn't there and both kernels take PSCI.
+   - **One race that was ours, closed.** A CPU counts as stopped before
+     its CPU_OFF call, so SYSTEM_RESET could reach TF-A while it was
+     taking cores down; the kernel now waits for PSCI AFFINITY_INFO to
+     report all OFF (200 ms at most) and prints how many and how long.
+     It can't be the whole cause, as FreeBSD, which never turns a CPU
+     off, hangs too.
+   - **Ranked, with what each needs** (the board's rate is about 1 in
+     35, so an experiment needs 40 or more boots a side; none was run):
+     1. The firmware's reset sequence (TF-A to the SCP, or the SCP's
+        power sequencing) stalls on its own, independent of the OS.
+        Try `croi.reset=psci2` on the kernel's command line:
+        SYSTEM_RESET2, an architectural warm reset, which the firmware
+        reports (PSCI 1.1; the console's last lines print the version
+        and the feature word). AbyssBSD's one reset with it came back.
+        A hang with it says the two share the stall.
+     2. Something we or FreeBSD leave in the SCP's way: a power-domain
+        or performance request in flight (the GPU's domain 21 and clocks
+        stay on at the reset; the CPUs and GPU sit at their highest
+        performance level). Try quiescing with the GPU's power and clocks
+        cut (`power mali-acpi-_SB_.GPU_ off`, then reboot) and the CPUs
+        back at their lowest level, against the default. FreeBSD does
+        neither, so it can only matter if both hang for the same reason.
+     3. The reset is a lottery below the OS (a DDR or PMIC handshake):
+        then only a shorter reset path helps, or fewer resets (board-run
+        goes through two a run).
+   - **The CIX watchdog is the SBSA one we already drive.** The wall's
+     spec (sky1-soc 5.2.1) puts the vendor watchdog (`CIXH1005`) at the
+     SBSA layout's control frame `0x16003000` and refresh frame
+     `0x16008000`, WOR refreshing: the GTDT's frame, which the kernel
+     arms and refreshes while up. A second driver would write the same
+     registers, so none is added; it doesn't reach a wedge because the
+     reset it asks for is the one that hangs (or the firmware stops it).
+     Linux's last resort, WOR 0 if PSCI returns, can't help a call that
+     never returns. Linux resets by EFI ResetSystem first (not callable
+     after ExitBootServices) and holds PCIe endpoints in PERST# and the
+     USB controllers in reset first; the xHCI half was tried (above).
+   - **For the wall.** What do TF-A's and the SCP's Sky1 SYSTEM_RESET and
+     SYSTEM_RESET2 do (which agent does the sequencing, which waits
+     have a timeout and how long, what a power-domain request in flight
+     does to them); what Linux's reboot of this board uses (PSCI,
+     EFI ResetSystem or the S5 reset controller), and whether CIX
+     records an erratum for a reset that doesn't complete.
 
 ## Against the Q8B
 
