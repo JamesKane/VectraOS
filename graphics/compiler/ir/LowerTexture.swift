@@ -282,11 +282,9 @@ extension Lowerer {
     } else if let l = lod, !fetch {
       let lv_ = try val(l, i)
       guard f.type(lv_) == .f32 else { throw fail(i, "the level is not a float") }
-      // A constant level zero is the hardware's `none` mode: no word.
-      if let bits = f.constantBits(lv_), bits == 0 || bits == 0x8000_0000 {
-      } else {
-        levelValue = levelWord(lv_)
-      }
+      // A constant level zero is a word like any other: the hardware's `none` mode (no word) is a level of zero that the sampler's
+      // bias and level limits don't touch, where Vulkan adds the bias to the level the shader gives and clamps the sum.
+      levelValue = levelWord(lv_)
     }
     if let gx = gradX, let gy = gradY {
       for g in [gx, gy] {

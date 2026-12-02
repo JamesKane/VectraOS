@@ -173,6 +173,9 @@ extension PixelFormat {
     case .rg32sint: IntegerColour(components: 2, bits: 32, isSigned: true)
     case .rgba32uint: IntegerColour(components: 4, bits: 32, isSigned: false)
     case .rgba32sint: IntegerColour(components: 4, bits: 32, isSigned: true)
+    case .r32float: IntegerColour.float32(components: 1)
+    case .rg32float: IntegerColour.float32(components: 2)
+    case .rgba32float: IntegerColour.float32(components: 4)
     case .rgb10a2uint: IntegerColour.packed1010102()
     case .rgb10a2sint: IntegerColour.packed1010102(isSigned: true)
     default: nil
@@ -594,6 +597,8 @@ public final class MaliDevice: GPUDevice, GPUQueue {
     let integers: [PixelFormat] = [
       .r8uint, .r8sint, .rg8uint, .rg8sint, .rgba8uint, .rgba8sint, .r16uint, .r16sint, .rg16uint, .rg16sint, .rgba16uint, .rgba16sint,
       .r32uint, .r32sint, .rg32uint, .rg32sint, .rgba32uint, .rgba32sint,
+      // The 32-bit float formats are raw too (05 section 5.3.6), written whole or masked and never blended.
+      .r32float, .rg32float, .rgba32float,
     ]
     for f in integers {
       var c = baseLimits.formats(f)

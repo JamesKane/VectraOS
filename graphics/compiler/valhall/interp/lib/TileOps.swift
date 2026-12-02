@@ -65,7 +65,9 @@ extension Executor {
       let target = Int((index >> 8) & 0xFF)
       // A raw integer format: the components as 32-bit integers of the format's signedness (the register format s32 or u32).
       if let integer = IntegerTile(conversion: conversion) {
-        guard ins.special == 4 || ins.special == 6 else { throw Fault.invalid("a raw integer tile is loaded as s32 or u32") }
+        guard ins.special == 4 || ins.special == 6 || (integer.isFloat && ins.special == 2) else {
+          throw Fault.invalid("a raw integer tile is loaded as s32 or u32 (a float one as f32)")
+        }
         let words = integer.decode(m.tile[lane][target] ?? 0)
         try issueResult(w, lane, first: Int(ins.dst), Array(words[0..<Int(ins.imm)]), slot: Int(ins.slot))
         continue
@@ -93,14 +95,22 @@ extension Executor {
 
 /// The raw integer tile formats of the memory format word (valhall 05 sections 5.3.1 and 5.3.6; 08 section 8.8.3): `128 + 8 * (N - 1)
 /// + slot` unsigned and `192 + ...` signed for N components of 8 (slot 3), 16 (4) or 32 (5) bits, and 71 and 73 for the packed
-/// 10:10:10:2. The model's tile pixel is 32 bits, so the formats that fit in four bytes are the ones it holds.
+/// 10:10:10:2. The model's tile pixel is 32 bits, so the formats that fit in four bytes are the ones it holds; and R32F (167), a raw
+/// 32-bit float, whose bits are kept as they are (the register format f32).
 struct IntegerTile {
   var widths: [Int]
   var isSigned: Bool
+  var isFloat = false
 
   /// The format a conversion word names, or nil for another kind of format.
   init?(conversion: UInt32) {
     let index = Int((conversion >> 12) & 0xFF)
+    if index == 167 {
+      widths = [32]
+      isSigned = false
+      isFloat = true
+      return
+    }
     if index == 71 || index == 73 {
       widths = [10, 10, 10, 2]
       isSigned = index == 73

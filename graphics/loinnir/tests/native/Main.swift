@@ -227,8 +227,6 @@ import Sys
       print("loinnir-test: skip: core cases: the \(gpu.gpu.backend) backend is judged by its own tests")
       return
     }
-    // The Mali backend's resources not yet on by default (separate filters, import) and the GPU-cacheable mapping are probed.
-    if let mali = gpu.gpu.core as? MaliDevice { mali.probeEnableResources() }
     CoreCases(gpu.gpu.core).runAll()
     _ = gpu.timelineValue
   }

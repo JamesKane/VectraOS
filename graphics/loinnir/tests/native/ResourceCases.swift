@@ -413,6 +413,27 @@ extension CoreCases {
       let px = try drawTilesApart(pso, table, count: 4, before: list)
       judgeTiles("lod", px, [bytes(levelColors[2]), bytes(levelColors[3]), bytes(levelColors[1]), bytes(levelColors[1])], tolerance: 0)
       ok("samplers: level-of-detail bias (+2, -1), minimum (3) and maximum (1), exact")
+
+      // The same with the shader's level the constant zero (textureLod(.., 0.0)): the bias and the limits still apply to it. A
+      // bias of 5 clamped to a maximum of 2.1 on a trilinear sampler is level 2 and a tenth of the way to level 3.
+      try d.writeSampler(11, SamplerDescriptor(filter: .nearest, mipmapMode: .nearest, mipLodBias: 2))
+      try d.writeSampler(12, SamplerDescriptor(filter: .nearest, mipmapMode: .nearest, minLod: 3))
+      try d.writeSampler(13, SamplerDescriptor(filter: .nearest, mipmapMode: .linear, mipLodBias: 5, minLod: 0, maxLod: 2.1))
+      try d.writeSampler(14, SamplerDescriptor(filter: .nearest, mipmapMode: .linear, mipLodBias: 1.5, minLod: 0, maxLod: 5))
+      let zero = try d.allocate(.upload, bytes: 32 * 4)
+      params(zero, 0, texture: lodSlot, sampler: 11)  // bias 2: level 2
+      params(zero, 1, texture: lodSlot, sampler: 12)  // minimum 3: level 3
+      params(zero, 2, texture: lodSlot, sampler: 13)  // bias 5, maximum 2.1: 0.9 of level 2 and 0.1 of level 3
+      params(zero, 3, texture: lodSlot, sampler: 14)  // bias 1.5: half of level 1 and half of level 2
+      let zeroPSO = try quadPipeline(LoinnirShaders.lodzeroFrag)
+      let zpx = try drawTilesApart(zeroPSO, zero, count: 4, before: list)
+      let mix = { (a: [Float], b: [Float], t: Float) -> [UInt8] in
+        var out: [UInt8] = []
+        for c in 0..<4 { out.append(UInt8((a[c] * (1 - t) + b[c] * t) * 255 + 0.5)) }
+        return out
+      }
+      judgeTiles("lod of constant zero", zpx, [bytes(levelColors[2]), bytes(levelColors[3]), mix(levelColors[2], levelColors[3], 0.1), mix(levelColors[1], levelColors[2], 0.5)], tolerance: 4)
+      ok("samplers: a shader's level of constant zero takes the bias (+2: level 2; +1.5: halfway from 1 to 2), the minimum (3) and the maximum (bias 5, maximum 2.1: a tenth from 2 to 3), within 4")
     }
 
     // Anisotropy: an axis-aligned quad filters the same, so the pattern is exact with nearest filters and the limit set.
@@ -522,6 +543,17 @@ extension CoreCases {
         checked += 3
       }
       ok("depth compare: all eight functions against three references on a depth of 0.5 (reference op depth), \(checked) results exact")
+      // A linear comparison sampler compares the four texels about the point and filters the results: on a uniform depth, the same.
+      let linearOps: [(CompareOp, (Float, Float) -> Bool)] = [(.less, { r, z in r < z }), (.greaterOrEqual, { r, z in r >= z })]
+      for (i, (op, rule)) in linearOps.enumerated() {
+        try d.writeSampler(UInt32(8 + i), SamplerDescriptor(filter: .linear, addressMode: .clampToEdge, mipmapMode: .nearest, compare: op))
+        let table = try d.allocate(.upload, bytes: 32 * 3)
+        for (r, ref) in refs.enumerated() { params(table, r, texture: slot, sampler: UInt32(8 + i), lod: ref) }
+        let pso = try quadPipeline(LoinnirShaders.shadowFrag)
+        let px = try drawTilesApart(pso, table, count: 3, before: GPUCommandList())
+        judgeTiles("linear compare \(i)", px, refs.map { rule($0, 0.5) ? [255, 255, 255, 255] : [0, 0, 0, 255] }, tolerance: 1)
+      }
+      ok("depth compare: a linear sampler comparing less and greater-or-equal on the uniform depth, within 1")
     } else {
       skip("depth compare", "no comparison samplers or no sampled depth32f")
     }

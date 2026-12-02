@@ -239,7 +239,7 @@ extension ValhallBackend {
         c.emit("AND_IMM", "i32", dst: 15, [.r(60)], set: [("imm", 0x1F)])
         c.move(12, immediate: spec.conversionWord)
         let ld = c.emit(
-          "LD_TILE", "", [.r(14), .r(15), .r(12)], named: [("fmt", f.isSigned ? "s32" : "u32"), ("vsz", "v4"), ("slot", "slot0")])
+          "LD_TILE", "", [.r(14), .r(15), .r(12)], named: [("fmt", f.isFloat ? "f32" : f.isSigned ? "s32" : "u32"), ("vsz", "v4"), ("slot", "slot0")])
         c.out[ld].put("sr", packed)
         ISATable.shared.normalize(&c.out[ld])
         c.wait(.wait0)

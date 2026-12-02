@@ -135,7 +135,7 @@ public enum ColourFormat: Equatable, Sendable {
   /// The target's four clear words for a float clear value: the packed word four times for the 8-bit formats; an integer target
   /// is cleared by a draw (its clear value is not a float), and its tile starts at zero.
   public func clearWords(red: Float, green: Float, blue: Float, alpha: Float) -> [UInt32] {
-    if integerFormat != nil { return [0, 0, 0, 0] }
+    if let f = integerFormat { return f.clearWords([red.bitPattern, green.bitPattern, blue.bitPattern, alpha.bitPattern]) }
     if let p = packedFormat {
       let w = p.clearWord(red: red, green: green, blue: blue, alpha: alpha)
       return [w, w, w, w]

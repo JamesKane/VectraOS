@@ -74,6 +74,88 @@ extension CoreCases {
     if made == 0 { skip("integer targets", "no integer colour attachment formats") }
   }
 
+  /// The 32-bit float colour attachments (raw tiles as the integer ones are, valhall 05 section 5.3.6): a pass clears the target to
+  /// floats that need all 32 bits (a clear of attachments), draws a rectangle, and a second pass that keeps the target draws
+  /// another; then a draw under a partial mask keeps the other channels. Every component is read back and judged (a draw within
+  /// 1e-5 of the colour, a clear exactly).
+  func floatTargets() throws(GPUError) {
+    let w = 16, h = 16
+    let formats: [(PixelFormat, Int)] = [(.r32float, 1), (.rg32float, 2), (.rgba32float, 4)]
+    let clear: [Float] = [0.125, -2.5, 7.75, 100.0625]
+    let colourOne: [Float] = [1, 0.5, 0.25, 1], colourTwo: [Float] = [0.5, 1, 0.75, 0]
+    var made = 0
+    for (format, comps) in formats {
+      guard d.limits.formats(format).renderTarget else {
+        skip("float targets: \(name(format))", "not a render target")
+        continue
+      }
+      let bpp = comps * 4
+      let target = try image(format, Int32(w), Int32(h), usage: .renderTarget | .copySource | .copyDestination | .sampled)
+      let pso = try meshPipeline(colors: [format])
+      let masked = try meshPipeline(colors: [format], attachmentBlends: [ColorBlendAttachment(writeMask: .red | .blue)])
+      let first = try meshBuffer([Rect(x0: 4, y0: 4, x1: 12, y1: 12, color: colourOne)], width: Float(w), height: Float(h))
+      let second = try meshBuffer([Rect(x0: 0, y0: 0, x1: 6, y1: 6, color: colourTwo)], width: Float(w), height: Float(h))
+      let third = try meshBuffer([Rect(x0: 10, y0: 10, x1: 16, y1: 16, color: colourTwo)], width: Float(w), height: Float(h))
+      var list = GPUCommandList()
+      list.render(RenderingInfo(colors: [Attachment(view: ImageView(target), load: .dontCare)])) { r in
+        r.clearAttachments([.color(index: 0, .float(clear[0], clear[1], clear[2], clear[3]))],
+                           rects: [ClearRect(x: 0, y: 0, width: UInt32(w), height: UInt32(h))])
+        r.draw(pso, root: first.address, vertices: 6)
+      }
+      try run(list)
+      var keep = GPUCommandList()
+      if f.loadAttachments {
+        keep.render(RenderingInfo(colors: [Attachment(view: ImageView(target), load: .load)])) { r in
+          r.draw(pso, root: second.address, vertices: 6)
+          r.draw(masked, root: third.address, vertices: 6)
+        }
+      }
+      let readback = try d.allocate(.readback, bytes: w * h * bpp)
+      keep.copy(target, to: readback)
+      try run(keep)
+      let px = read(readback, w * h * bpp)
+      var judged = 0
+      for y in 0..<h {
+        for x in 0..<w {
+          var want = clear
+          var drawn = false
+          if x >= 4 && x < 12 && y >= 4 && y < 12 {
+            want = colourOne
+            drawn = true
+          }
+          if f.loadAttachments && x < 6 && y < 6 {
+            want = colourTwo
+            drawn = true
+          }
+          // The masked draw writes red and blue only: of the channels the format has.
+          var maskedWrite = false
+          if f.loadAttachments && x >= 10 && y >= 10 {
+            maskedWrite = true
+            drawn = true
+          }
+          for k in 0..<comps {
+            var expected = want[k]
+            if maskedWrite {
+              let other: [Float] = (x >= 10 && y >= 10 && x < 12 && y < 12) ? colourOne : clear
+              expected = k == 0 || k == 2 ? colourTwo[k] : other[k]
+            }
+            var bits: UInt32 = 0
+            for i in 0..<4 { bits |= UInt32(px[(y * w + x) * bpp + k * 4 + i]) << UInt32(8 * i) }
+            let got = Float(bitPattern: bits)
+            judged += 1
+            let tolerance: Float = drawn ? 1e-5 * max(1, abs(expected)) : 0
+            if !(abs(got - expected) <= tolerance) {
+              fail("float targets \(name(format)): (\(x), \(y)) component \(k) reads \(got), expected \(expected)")
+            }
+          }
+        }
+      }
+      made += 1
+      ok("float targets: \(name(format)) cleared by a pass's clear to floats, drawn into\(f.loadAttachments ? ", kept, drawn into again and drawn under a partial mask" : ""), \(judged) components judged")
+    }
+    if made == 0 { skip("float targets", "no float colour attachment formats") }
+  }
+
   /// The operation of a logic operation on the bits of a component `bits` wide, as the API says it (the source `s`, the destination `d`).
   func integerLogic(_ op: LogicOp, _ s: UInt64, _ d: UInt64) -> UInt64 {
     switch op {

@@ -1432,6 +1432,7 @@ final class CoreCases {
     lap("msaa", t)
     t = Clock.monotonic()
     do throws(GPUError) { try integerTargets() } catch { caught("integer targets", error) }
+    do throws(GPUError) { try floatTargets() } catch { caught("float targets", error) }
     lap("integer targets", t)
     t = Clock.monotonic()
     do throws(GPUError) { try integerWrites() } catch { caught("integer writes", error) }

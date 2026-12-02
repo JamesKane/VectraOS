@@ -134,12 +134,6 @@ extension MaliDevice {
     installAllResourceCapabilities(&l)
   }
 
-  /// Turns on what the board has not yet judged, for a probe of the hardware (loinnir-test's ResourceCases): separate minification
-  /// and magnification filters.
-  public func probeEnableResources() {
-    baseLimits.features.samplerMinMagFilters = true
-  }
-
   func installAllResourceCapabilities(_ l: inout DeviceLimits) {
     l.maxImageDimension3D = 512
     l.maxImageArrayLayers = 256
@@ -152,6 +146,9 @@ extension MaliDevice {
     l.features.stencil = true
     l.features.samplerAnisotropy = true
     l.features.samplerCompare = true
+    // The descriptor has a minify-nearest and a magnify-nearest bit of its own (valhall 03 section 3.7), and the texture unit
+    // takes the one the quad's level of detail names.
+    l.features.samplerMinMagFilters = true
     l.features.samplerBorder = true
     l.features.customBorderColor = true
     l.features.unnormalizedCoordinates = true

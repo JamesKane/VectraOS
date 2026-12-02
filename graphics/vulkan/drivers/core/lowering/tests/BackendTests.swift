@@ -86,6 +86,10 @@ private let cases: [Case] = [
   Case(
     shader: "cube.frag", stage: .fragment,
     layout: LoweringLayout(sets: [SetLayout(bindings: [DescriptorBinding(binding: 0, kind: .combinedImageSampler)])])),
+  // A depth comparison sampler (the reference rides with the coordinates; the sampler holds the function).
+  Case(
+    shader: "shadow2d.frag", stage: .fragment,
+    layout: LoweringLayout(sets: [SetLayout(bindings: [DescriptorBinding(binding: 0, kind: .combinedImageSampler)])])),
   Case(
     shader: "volume.frag", stage: .fragment,
     layout: LoweringLayout(sets: [SetLayout(bindings: [DescriptorBinding(binding: 0, kind: .combinedImageSampler)])])),
