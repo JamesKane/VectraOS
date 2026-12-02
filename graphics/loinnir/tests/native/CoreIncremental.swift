@@ -23,18 +23,25 @@ extension CoreCases {
   /// one before: a pixel of column x is covered by 256 - x / 16 of them, so its red is that count (255 at most). The same, with
   /// a depth attachment, the second half of the draws behind the first's depth: where the depth is lost they would add.
   func incrementalRender(_ mali: MaliDevice) {
-    let w = 4096, h = 2048, n = 256
+    // 6144 cells of 16 by 80 pixels tile a 4096 by 1920 target; draw k covers cell k with red 100, draw k + 6144 the same cell
+    // with green 50 (additive). Each draw costs the tiler's heap a block of its own, so 12288 draws are far more than one chunk.
+    let w = 4096, h = 1920, cells = 256 * 24, n = 2 * cells
     let name = "incremental render"
     do throws(GPUError) {
       guard let format = depthFormat() else { return skip(name, "no depth format") }
+      func cell(_ k: Int) -> (Float, Float, Float, Float) {
+        let x = Float(16 * (k % 256)), y = Float(80 * (k / 256))
+        return (x, y, x + 16, y + 80)
+      }
       var rects: [Rect] = []
       for i in 0..<n {
-        rects.append(Rect(x0: 0, y0: 0, x1: Float(16 * (i + 1)), y1: Float(h), zLeft: 0.5, zRight: 0.5, color: [1.0 / 255, 0, 0, 0]))
+        let c = cell(i % cells)
+        rects.append(Rect(x0: c.0, y0: c.1, x1: c.2, y1: c.3, zLeft: 0.5, zRight: 0.5,
+                          color: i < cells ? [100.0 / 255, 0, 0, 0] : [0, 50.0 / 255, 0, 0]))
       }
       let mesh = try meshBuffer(rects, width: Float(w), height: Float(h))
       let add = ColorBlendAttachment(enabled: true, srcColor: .one, dstColor: .one, colorOp: .add, srcAlpha: .one, dstAlpha: .one, alphaOp: .add)
       let plain = try meshPipeline(attachmentBlends: [add])
-      // A pass that outgrows the heap (a probe: whatever its draws, the device lays the pass out for it).
       let target = try colorTarget(Int32(w), Int32(h))
       var list = GPUCommandList()
       list.render(RenderingInfo(colors: [Attachment(image: target, load: .clear(0, 0, 0, 1))])) { r in
@@ -43,10 +50,8 @@ extension CoreCases {
       let before = mali.incrementalRuns
       var px = try readBack(list, target)
       let runs = mali.incrementalRuns - before
-      var columns = [Int](repeating: 0, count: w)
-      for x in 0..<w { columns[x] = min(255, n - x / 16) }
-      var result = judgeColumns(px, w, h, name, columns)
-      print("loinnir-test: \(name): \(n) additive draws over \(w) x \(h): the handler ran \(runs) times, \(result.wrong) of \(result.judged) judged pixels wrong")
+      var result = judgeUniform(px, w, h, name, [100, 50, 0, 255])
+      print("loinnir-test: \(name): \(n) additive draws over \(w) x \(h): the handler ran \(runs) times, \(result.wrong) of \(result.judged) pixels wrong")
       if runs == 0 { bad("\(name): the handler never ran: the pass fitted the heap") }
       if result.wrong == 0 && runs > 0 {
         ok("\(name): a pass of \(n) draws over a heap of one chunk, rendered in \(runs) parts, \(result.judged) pixels exact within 1")
@@ -55,9 +60,10 @@ extension CoreCases {
       // all of them where the first half covers.
       var deep: [Rect] = []
       for i in 0..<n {
-        let z: Float = i < n / 2 ? 0.5 - Float(i) * 0.002 : 0.9
-        let x1 = Float(16 * (i < n / 2 ? i + 1 : i + 1 - n / 2))
-        deep.append(Rect(x0: 0, y0: 0, x1: x1, y1: Float(h), zLeft: z, zRight: z, color: [1.0 / 255, 0, 0, 0]))
+        let c = cell(i % cells)
+        let z: Float = i < cells ? 0.4 : 0.6
+        deep.append(Rect(x0: c.0, y0: c.1, x1: c.2, y1: c.3, zLeft: z, zRight: z,
+                         color: i < cells ? [100.0 / 255, 0, 0, 0] : [0, 50.0 / 255, 0, 0]))
       }
       let deepMesh = try meshBuffer(deep, width: Float(w), height: Float(h))
       let withDepth = try meshPipeline(depthFormat: format, depthStencil: DepthStencilState(depthTest: true, depthWrite: true, depthCompare: .less),
@@ -72,11 +78,9 @@ extension CoreCases {
       let beforeDepth = mali.incrementalRuns
       px = try readBack(list, zTarget)
       let depthRuns = mali.incrementalRuns - beforeDepth
-      // The first half's rectangle i covers x < 16 (i + 1): column x is covered by 128 - x / 16 of them (none from x = 2048), and
-      // the second half's draws, behind, add nowhere that the first half drew.
-      for x in 0..<w { columns[x] = x < 2048 ? min(255, n / 2 - x / 16) : 0 }
-      result = judgeColumns(px, w, h, "\(name) with depth", columns)
-      print("loinnir-test: \(name) with depth: the handler ran \(depthRuns) times, \(result.wrong) of \(result.judged) judged pixels wrong")
+      // The second set of draws is behind the first's depth: it adds nowhere, unless the depth was lost between the parts.
+      result = judgeUniform(px, w, h, "\(name) with depth", [100, 0, 0, 255])
+      print("loinnir-test: \(name) with depth: the handler ran \(depthRuns) times, \(result.wrong) of \(result.judged) pixels wrong")
       if depthRuns == 0 { bad("\(name) with depth: the handler never ran") }
       if result.wrong == 0 && depthRuns > 0 {
         ok("\(name): the same with a depth attachment kept across the parts (the depth tested after each), rendered in \(depthRuns) parts, \(result.judged) pixels exact within 1")
@@ -84,22 +88,20 @@ extension CoreCases {
     } catch { caught(name, error) }
   }
 
-  /// Judges the red of column x of `px` (a `w` by `h` image of four bytes a pixel) against `red[x]` within 1, and the other
-  /// channels against 0, 0 and 255: every pixel of the first three rows and of every 61st after, and says the first that differ.
-  func judgeColumns(_ px: [UInt8], _ w: Int, _ h: Int, _ label: String, _ red: [Int]) -> (judged: Int, wrong: Int) {
+  /// Judges every pixel of `px` (a `w` by `h` image of four bytes a pixel) against `want` within 1, and says the first that differ.
+  func judgeUniform(_ px: [UInt8], _ w: Int, _ h: Int, _ label: String, _ want: [Int]) -> (judged: Int, wrong: Int) {
     var judged = 0
     var wrong = 0
-    var y = 0
-    while y < h {
+    for y in 0..<h {
       for x in 0..<w {
         let o = (y * w + x) * 4
         judged += 1
-        if abs(Int(px[o]) - red[x]) > 1 || px[o + 1] != 0 || px[o + 2] != 0 || px[o + 3] != 255 {
+        if abs(Int(px[o]) - want[0]) > 1 || abs(Int(px[o + 1]) - want[1]) > 1 || abs(Int(px[o + 2]) - want[2]) > 1
+          || abs(Int(px[o + 3]) - want[3]) > 1 {
           wrong += 1
-          if wrong <= 6 { bad("\(label): (\(x), \(y)) reads \(hex([px[o], px[o + 1], px[o + 2], px[o + 3]])), expected red \(red[x])") }
+          if wrong <= 6 { bad("\(label): (\(x), \(y)) reads \(hex([px[o], px[o + 1], px[o + 2], px[o + 3]])), expected \(want[0]) \(want[1]) \(want[2]) \(want[3])") }
         }
       }
-      y += y < 3 ? 1 : 61
     }
     return (judged, wrong)
   }
@@ -191,7 +193,7 @@ extension CoreCases {
                    tolerance: format == .depth16 ? 0.001 : 0.0001)
     }
     // The CTS's shape: no colour attachment, an empty fragment shader, depth 1 into samples 0 and 2 of a depth cleared to 0.
-    do {
+    for format in [format, PixelFormat.depth24stencil8, .depth32fstencil8] where d.limits.formats(format).depthSamples.contains(4) && d.limits.formats(format).sampled {
       let depth = try image(format, Int32(w), Int32(h), samples: 4, usage: .depthStencilTarget | .sampled)
       let one = Rect(x0: 0, y0: 0, x1: Float(w), y1: Float(h), zLeft: 1, zRight: 1, color: [1, 1, 1, 1])
       let whole = try meshBuffer([one], width: Float(w), height: Float(h))
@@ -206,7 +208,7 @@ extension CoreCases {
       }
       try d.writeTexture(textureBase + 142, ImageView(depth, aspects: .depth))
       defer { if let set = counted { d.destroy(set) } }
-      judgeSamples("depth, no colour, empty shader, mask 0101", try fetchSamples(shader, slot: textureBase + 142, samples: 4, before: list),
+      judgeSamples("depth, no colour, empty shader, mask 0101, \(name(format))", try fetchSamples(shader, slot: textureBase + 142, samples: 4, before: list),
                    [1, 0, 1, 0], tolerance: 0.0001)
       // The CTS also wants the occlusion count of the samples that passed: 64 pixels of 2 samples each.
       if let set = counted {
