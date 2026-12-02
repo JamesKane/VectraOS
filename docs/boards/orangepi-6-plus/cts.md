@@ -61,6 +61,7 @@ interpolation functions: see "The interpolation cases" below.
   `granularity` (the whole of `in_render_pass` and the rest by name): 27 pass, none fail, 93 not supported (the
   formats that aren't attachments). Not driven: multisampled integer attachments (so no resolve of one).
 - **Extended dynamic state**: fixed after this run (below).
+- **Array, 3D and cube images in shaders**: fixed after this run (below).
 - **The rest:** no registered driver id or conformance version,
   and the shader-compiler refusals (the interpolation functions are no longer among them).
 
@@ -187,6 +188,65 @@ bias representation, exact depth bias and the depth bounds test. The passes incl
 viewports, between pipelines, before draws, after pipelines and from the start of a command buffer. Not run:
 `dEQP-VK.dynamic_state.*` (671 cases of the older dynamic state: the subset's test package leaves that group out, so
 `deqp-vk` has none of it; adding it is a change to patch 0001, `sources.txt` and `cases.sh`).
+
+### Array, 3D and cube images in shaders
+
+Two causes, found by reading the layer's log and by loinnir-test's reads on the board.
+
+**The refusal.** A pipeline whose shader samples a 2D array, a 3D or a cube image ended in
+`VK_ERROR_FEATURE_NOT_PRESENT` at `vkPipelineConstructionUtil.cpp:176`, with the layer's own line before it
+(`vulkan-core: unsupported: an arrayed image`, `a 3D image`, `a cube image`): the lowering took only 1D and 2D
+images from the heap, though the core's texture descriptors, the compiler's `tex` forms and loinnir-test's `volume` and
+`cube` already did the rest. The lowering now takes an image of any dimension (1D, 2D, 3D, cube, the 1D, 2D and
+cube ones arrayed) sampled, fetched or asked its size; robust image access bounds a fetch of a 2D array and a 3D image with the
+layer or depth in the bound. A 3D or cube image as a storage image stays refused by name (the compiler's storage accesses are 1D
+and 2D); so do a multisampled image and a depth-compare one (`a depth image`).
+
+**The layer.** An arrayed image was read at layer 0 whatever the layer: 1D arrays, 2D arrays and cube arrays. The
+compiler rounded the layer coordinate to an integer and gave that as the array word; loinnir-test's probes on the
+board (a layer word of the float's own bits read right, an integer one read as layer 0, a fetch's integer layer read
+right) say the texture unit takes a *sample's* array word as a float, rounds it to the nearest layer (ties to even: 0.5, 1.5 and
+2.5 read layers 0, 2 and 2) and clamps it to the array (-1.7 read layer 0, 9.2 the last), as a fetch's is an integer. The compiler
+now gives the coordinate as it is. valhall 12b.5.1 calls the word "32-bit unsigned integer"; for a sample it is not on the G720
+(that table is to be corrected). A 1D array is not otherwise different: loinnir-test's first copy of one
+filled only layer 0 because the whole-level copy is of one layer, and a copy of the three layers, a sample, a fetch and a view of each
+layer read right.
+
+Custom shards of at most 120 cases from the mustpass, five view types (1d_array, 2d_array, 3d, cube, cube_array), formats
+r8g8b8a8_unorm, r8g8b8a8_uint, r8g8b8a8_snorm, b8g8r8a8_srgb, r16g16b16a16_sfloat and r32g32b32a32_sfloat, 24 cases of
+each view type evenly spaced in the mustpass's order; on the board before (main's image at 613e56e0, built clean) and after
+(this change's image at its last code commit, built clean):
+
+| shard | cases | before: pass / fail / not supported | after: pass / fail / not supported |
+|---|---:|---|---|
+| `sampler.view_type` | 120 | 0 / 66 / 54 | 56 / 10 / 54 |
+| `image.suballocation` (separate and combined) | 120 | 0 / 72 / 48 | not run (the board hung, below) |
+| `image_view.view_type` | 120 | 120 / 0 / 0 | not run (the board hung, below) |
+
+Before, the 66 failures of the sampler shard were 44 refusals (15 each of 2D array and 3D, 7 each of cube and cube
+array) and 15 `Image mismatch` of 1D array views, and 7 `createSampler`
+failures; the image shard's were 60 refusals and 12 `Image mismatch` of 1D arrays. After, every 1D array, 2D array, 3D, cube and
+cube array case that is not a case below passes. The 10 that fail are none of them arrays': seven are
+`VK_ERROR_FEATURE_NOT_PRESENT` from `vkCreateSampler` of a sampler whose minification and magnification filters differ
+(`samplerMinMagFilters`, which the Mali backend leaves off until the board has judged it), and three
+(`mipmap.linear.lod.select_bias_2_1`, of 1D array, 2D array and 3D alike) are `Image mismatch` of a linear mipmap filter with a
+level bias, which is not an array's. The `image_view` shard passed
+before, all 120 (2D array, 3D, cube and 1D array among them): a 2D array's `component_swizzle` of r8g8b8a8_unorm,
+which the packed-format section recorded as refused, passed here before the change, and why is not settled (the 1D array's
+`lod_mip_levels_base_array_layer` was not among the sampled cases). The 54 not supported are `VK_EXT_sampler_filter_minmax`
+(the formats' reduction) and the formats the device doesn't take.
+
+loinnir-test judges, on the board, a 4 by 4 texture of four layers cleared one colour each: a sample, a fetch and a 2D view
+of each layer, a view of layers 1 and 2, and layer coordinates -1.7, 0.4, 1.6 and 9.2 (exact); and a 1D array of three
+layers of eight texels uploaded by a copy: a sample, a fetch and a 1D view of each layer (exact). It failed before the layer
+was given as a float (each tile read layer 0), and board-test passed after it. The refusals' fix has host tests (a cube, a
+2D array and a 3D image lowered, compiled and validated, a fetch of a 2D array bounded by robust image access, a 3D storage image
+refused by name).
+
+The board hung at the reset that ends a run (the console ends at `PSCI SYSTEM_RESET`, nothing answers its address) after the
+sampler shard's run, so the image and image_view shards' runs after the change, and a shard of the cases the work item names
+(`image_view` of r8g8b8a8_unorm across the view types, the sampler's `select_bias_3_1`, `image.suballocation` sizes `13x1_array_of_3`,
+`512x1_array_of_3`, `13x13_array_of_3`), were not made: the owner power-cycles it.
 
 ### The interpolation cases
 
