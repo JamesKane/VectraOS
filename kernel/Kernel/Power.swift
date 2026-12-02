@@ -240,6 +240,9 @@ enum Power {
         let (draining, drained, stopped) = leave(offline: true)
         Its.turnOff()
         SmmuV3.turnOff()
+        // A CPU counts as stopped before its CPU_OFF call is made, so the
+        // reset could reach firmware while it is still taking the cores down.
+        let (offCpus, offWaited) = waitForCpusOff()
         #else
         let (draining, drained, stopped) = leave()
         #endif
@@ -270,8 +273,16 @@ enum Power {
             #if arch(arm64)
             console.write("; SMMUv3")
             SmmuV3.describeForReset(to: console)
+            console.write("\ncroi kernel: ")
+            console.write(decimal: UInt64(offCpus))
+            console.write(" other CPUs reported OFF by PSCI AFFINITY_INFO after ")
+            console.write(decimal: offWaited / 1000)
+            console.write(" us; PSCI version ")
+            console.write(hex: arch_psci_call(0x8400_0000, 0, 0, 0, psci.useHvc ? 1 : 0))
+            console.write(", SYSTEM_RESET2 features ")
+            console.write(hex: arch_psci_call(0x8400_000A, 0x8400_0012, 0, 0, psci.useHvc ? 1 : 0))
             console.write("\ncroi kernel: PSCI ")
-            console.write(action == .shutdown ? "SYSTEM_OFF" : "SYSTEM_RESET")
+            console.write(action == .shutdown ? "SYSTEM_OFF" : (BootOptions.has("croi.reset=psci2") ? "SYSTEM_RESET2" : "SYSTEM_RESET"))
             console.write(psci.useHvc ? " (HVC)\n" : " (SMC)\n")
             #else
             console.write("\n")
@@ -290,6 +301,33 @@ enum Power {
         panicConsole?.write("croi kernel: the hardware didn't act; halted\n")
         arch_halt()
     }
+
+    #if arch(arm64)
+    /// Waits (up to 200 ms) until firmware reports every other CPU OFF
+    /// (PSCI AFFINITY_INFO), so SYSTEM_RESET isn't called while it is still
+    /// taking them down. How many were off, and how long it took, in ns.
+    private static func waitForCpusOff() -> (off: Int, waited: UInt64) {
+        let start = Clock.now()
+        let limit = start + 200_000_000
+        var off = 0
+        let me = Cpu.current
+        while true {
+            off = 0
+            var others = 0
+            for i in 0..<Smp.count where UInt32(i) != me && Ipi.isReady(i) {
+                others += 1
+                let record = unsafe UnsafePointer<PerCpu>(bitPattern: UInt(Smp.records[i]))!
+                // AFFINITY_INFO (SMC64), lowest level 0: 0 ON, 1 OFF, 2 ON_PENDING.
+                if arch_psci_call(0xC400_0004, unsafe record.pointee.hardwareId, 0, 0, psci.useHvc ? 1 : 0) == 1 {
+                    off += 1
+                }
+            }
+            if off == others || Clock.now() >= limit { break }
+            arch_spin_pause()
+        }
+        return (off, Clock.now() - start)
+    }
+    #endif
 
     private static func powerOff() {
         // Interrupts are masked, so nothing refreshes it: a shutdown the
@@ -340,6 +378,11 @@ enum Power {
         Clock.delay(nanoseconds: 50_000_000)
         arch_outb(0x64, 0xFE)  // the 8042's reset line
         #elseif arch(arm64)
+        // `croi.reset=psci2`: SYSTEM_RESET2, the architectural warm reset (type 0), for the
+        // Orange Pi 6 Plus's reset hang to be tried against the cold one.
+        if BootOptions.has("croi.reset=psci2") {
+            _ = arch_psci_call(0x8400_0012, 0, 0, 0, psci.useHvc ? 1 : 0)
+        }
         _ = arch_psci_call(0x8400_0009, 0, 0, 0, psci.useHvc ? 1 : 0)  // SYSTEM_RESET
         #elseif arch(riscv64)
         Watchdog.k1.reset()
