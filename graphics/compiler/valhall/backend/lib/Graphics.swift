@@ -44,7 +44,7 @@ extension ValhallBackend {
   /// helper lanes to the end, and the program descriptor says so; one that doesn't leaves the bit clear.
   static func needsHelpers(_ instructions: [Instruction]) -> Bool {
     for i in instructions {
-      let m = i.mnemonic
+      let m = i.mnemonic.sym
       if m == "TEX_SINGLE" || m == "TEX_DUAL" {
         let lod = i.value("lod") ?? 0
         if lod == 1 || lod == 3 || lod == 5 || lod == 7 { return true }
