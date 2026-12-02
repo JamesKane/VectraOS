@@ -1459,6 +1459,8 @@ final class CoreCases {
     lap("cube", t)
     t = Clock.monotonic()
     do throws(GPUError) { try oneDimensional() } catch { caught("1d", error) }
+    do throws(GPUError) { try array2D() } catch { caught("2d array", error) }
+    do throws(GPUError) { try array1D() } catch { caught("1d array", error) }
     do throws(GPUError) { try swizzle() } catch { caught("swizzle", error) }
     do throws(GPUError) { try customBorder() } catch { caught("custom border", error) }
     do throws(GPUError) { try texelBuffers() } catch { caught("texel buffers", error) }

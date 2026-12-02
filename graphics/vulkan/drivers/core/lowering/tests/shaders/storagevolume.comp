@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// A 3D storage image: refused by name, the compiler's storage accesses being 1D and 2D.
+#version 460
+layout(local_size_x = 1) in;
+layout(set = 0, binding = 0, rgba8) uniform image3D volume;
+void main() { imageStore(volume, ivec3(1, 2, 3), vec4(1.0)); }
