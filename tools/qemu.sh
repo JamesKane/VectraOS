@@ -145,7 +145,6 @@ vars() {
 
 disk=(-drive "if=none,format=raw,file=fat:rw:$esp,id=esp" -device virtio-blk-pci,drive=esp)
 
-second_serial=()
 case $arch in
   amd64)
     # edu (00:10.0): a PCI device with MSI (K9d) and DMA for the boot
@@ -173,9 +172,6 @@ case $arch in
           -device edu,addr=0x10
           -drive "if=pflash,format=raw,readonly=on,file=$edk2/aarch64/QEMU_EFI-pflash.raw"
           -drive "if=pflash,format=raw,file=$(vars "$edk2/aarch64/vars-template-pflash.raw" arm64-vars.raw)")
-    # A test boot's second serial port is virt's second PL011, a spare for
-    # bin/irq-test (boot-irq); it follows the console's -serial.
-    second_serial=(-serial null)
     ;;
   rv64)
     # The virt machine wants both flash images padded to 32 MiB.
@@ -289,7 +285,7 @@ if [[ -n $expect ]]; then
   (( ${#socket} < 95 )) || socket=$(mktemp -u "${TMPDIR:-/tmp}/qemu-monitor.XXXXXX")
   rm -f "$socket" "$socket.qmp"
   monitor=(-monitor "unix:$socket,server=on,wait=off" -qmp "unix:$socket.qmp,server=on,wait=off")
-  coproc vm { exec timeout -k 5 "$limit" "${qemu[@]}" -display none -serial stdio "${second_serial[@]}" "${monitor[@]}" ${noreboot[@]+"${noreboot[@]}"} "$@" 2>&1; }
+  coproc vm { exec timeout -k 5 "$limit" "${qemu[@]}" -display none -serial stdio "${monitor[@]}" ${noreboot[@]+"${noreboot[@]}"} "$@" 2>&1; }
   pid=$vm_PID  # bash unsets vm_PID when the coproc ends
   # Its output, kept: bash unsets vm as well when it sees the coproc change
   # state, which a monitor command run meanwhile made it see on rv64.

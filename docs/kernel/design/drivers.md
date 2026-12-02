@@ -142,11 +142,17 @@ and 146 in User/DriverSyscalls.swift; Todhchai item 13):
   (its FADT's OEM ID is "BOCHS ").
 - Boot test on a machine whose devices only ACPI names: bin/irq-test
   (drivers/bus/acpi/tests/native/irq, `userboot.next=bin/irq-test`, boot-irq on
-  arm64 with QEMU virt's second PL011) finds an ARMH0011 whose page the
-  root resource grants (the console's is refused), takes its interrupt
-  from _CRS, and in loopback checks a packet per byte, one held until
-  the ack, and delivery after interrupt_set_affinity to CPU 1. On the
-  Orange Pi 6 Plus: uart0, interrupt 328.
+  arm64) finds an ARMH0011 whose page the root resource grants (the
+  console's is refused), takes its interrupt from _CRS, and in loopback
+  checks a packet per byte, one held until the ack, and delivery after
+  interrupt_set_affinity to CPU 1. On the Orange Pi 6 Plus: uart0,
+  interrupt 328. QEMU's virt has only the console's PL011 (a second one
+  crashes the current edk2 before the loader runs), and its DSDT has no
+  GPIO or RTC, so there it takes edu's INTx: the ECAM page from the MCFG
+  (slot 0x10), BAR 0 where the firmware put it, the interrupt the root
+  bridge's _PRT routes to the slot and pin; the test turns on memory space
+  and INTx, raises the interrupt (edu register 0x60) and lowers it
+  (0x64). The checks are the same.
 
 ## MSI (K9d)
 

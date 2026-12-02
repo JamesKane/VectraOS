@@ -320,8 +320,8 @@ croi_user_program(${_node_test} PIE SYS SWIFT ${PROJECT_SOURCE_DIR}/system/node/
 set(_acpi_test ${CMAKE_CURRENT_BINARY_DIR}/acpitest.elf)
 croi_user_program(${_acpi_test} PIE SYS SWIFT ${PROJECT_SOURCE_DIR}/drivers/bus/acpi/tests/native/Main.swift
                   ${PROJECT_SOURCE_DIR}/drivers/bus/acpi/tests/native/Firmware.swift)
-# bin/irq-test (D125): a spare PL011's interrupt in loopback, found in the
-# DSDT, from user mode; the boot-irq test starts it (arm64).
+# bin/irq-test: a device's interrupt (a spare PL011 in loopback, or edu's INTx
+# as _PRT routes it), from user mode; the boot-irq test starts it (arm64).
 set(_irq_test ${CMAKE_CURRENT_BINARY_DIR}/irqtest.elf)
 croi_user_program(${_irq_test} PIE SYS SWIFT ${PROJECT_SOURCE_DIR}/drivers/bus/acpi/tests/native/irq/Main.swift
                   ${PROJECT_SOURCE_DIR}/drivers/bus/acpi/tests/native/Firmware.swift)
