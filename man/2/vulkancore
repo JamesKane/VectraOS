@@ -210,7 +210,7 @@ gpucore(2), shadercompiler(2), loinnir(2), vulkansurface(2), mali(3)
 
 # BUGS
 
-The core's limits show through the layer as errors and wrong results: a shader that counts in workgroup memory with atomics reads wrong sums, a pass of about 130000 draws is `VK_ERROR_OUT_OF_DEVICE_MEMORY`, and a compute shader reading the samples of a multisampled depth image a masked draw wrote reads other ones (gpucore(2), BUGS).
+The core's limits show through the layer as errors and wrong results: a pass of about 130000 draws is `VK_ERROR_OUT_OF_DEVICE_MEMORY`, and a compute shader reading the samples of a multisampled depth image a masked draw wrote reads other ones (gpucore(2), BUGS).
 A pipeline of no attachment that discards rasterization is not compiled and its draws are skipped, so a vertex shader's stores are lost in a pass of no attachment.
 The driver properties name no `VkDriverId` and a conformance version of 0.0.0.0, so the Vulkan CTS's driver id and conformance version checks fail by design until a driver id is registered and a conformance run has passed.
 Images that overlap in memory without being made alike and bound at one offset do not alias: each keeps its own texels. A 2D view of a 3D image is not sampled or stored to (the heap holds none), and a pass cannot keep the contents of a slice of a 3D image or leave one with no draw into it.

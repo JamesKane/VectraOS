@@ -333,10 +333,7 @@ final class CoreChecks {
     let e = try dispatch(LoinnirShaders.wgatomicEComp)
     print("loinnir-test: workgroup atomics: A \(a[0]) (10), B \(b[0]) (71), C \(c[0]) (10) olds \(c[1]) \(c[2]) \(c[3]) (7, 8, 9), D \(d[0]) (10), E \(e[0]) (10) shared \(e[1]) (10)")
     if a[0] != 10 || b[0] != 71 || c[0] != 10 || d[0] != 10 || e[0] != 10 || e[1] != 10 {
-      // Known: on the board an atomic on workgroup memory neither changes what a plain load of it reads nor sees what a plain store put
-      // there, and returns 0 (the CTS's `atomic_barrier_sum_small`; gpucore(2)). The probe stays to show it until the cause is found.
-      print("loinnir-test: skipped: workgroup atomics around barriers (the device's read 0 and are not seen by plain loads)")
-      return
+      throw failure("workgroup atomics around barriers: A \(a[0]), B \(b[0]), C \(c[0]), D \(d[0]), E \(e[0]) and \(e[1]), expected 10, 71, 10, 10, 10 and 10")
     }
     print("loinnir-test: ok: workgroup atomics around barriers (a workgroup of three and of 64 sum exactly, with the adds' results kept or not)")
   }

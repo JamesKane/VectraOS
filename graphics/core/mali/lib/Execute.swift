@@ -1374,7 +1374,7 @@ extension MaliDevice {
     request.sampleTable = try sampleTable().address
     // The pass's block is within one 4 GiB window (the arena's are): a blend shader's address is 32 bits and the fragment shader
     // jumps to it (09 section 9.9.1). What a draw takes is a few hundred bytes; a pass that needs more is laid out again.
-    var capacity = codeWords * 8 + 32768 + 2048 * pass.draws.count
+    var capacity = codeWords * 8 + 32768 + (pass.draws.count <= 4096 ? 2048 : 256) * pass.draws.count
     var region = try scratch(capacity, held: &held)
     var image: RenderPassImage?
     var attempts = 0
