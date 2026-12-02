@@ -40,7 +40,8 @@ other=other-esp
 
 fail() { echo "boot-install-slots: $*" >&2; exit 1; }
 log() { tr -d '\r' < "$work/$1.raw"; }
-said() { log "$1" | grep -aqF -- "$2"; }
+# said NAME TEXT: grep reads the whole log (no -q): under pipefail, -q exits at the first match and tr dies of SIGPIPE on a log bigger than the pipe.
+said() { log "$1" | grep -aF -- "$2" > /dev/null; }
 need() { said "$1" "$2" || { log "$1" | tail -30; fail "$1: the console never said '$2'"; }; }
 not() { ! said "$1" "$2" || fail "$1: the console said '$2'"; }
 size() { wc -c < "$1" | tr -d ' '; }
@@ -131,7 +132,7 @@ boot() {
 
 # 1. Build 1, an ESP with no record: the loader says nothing of slots, as it never did.
 boot first
-log first | grep -aq '^slot: ' && fail "first: the loader said something of slots on an ESP with no record"
+log first | grep -a '^slot: ' > /dev/null && fail "first: the loader said something of slots on an ESP with no record"
 slot_is a 1 "first"
 slot_is b 2 "first"
 record 010000010100 "first"
