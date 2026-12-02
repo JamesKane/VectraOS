@@ -206,17 +206,24 @@ func submitBatch(_ q: QueueObject, waits: [SubmitSemaphore], buffers: [CommandBu
   for b in buffers { list.append(contentsOf: b.list) }
   let signal = d.nextValue()
   do throws(GPUError) { try d.gpu.graphicsQueue.submit(list, wait: wait, signal: signal) } catch { return (vkResult(error), 0) }
-  d.lastSubmitted = signal
+  var inFlight: [CommandBufferObject] = []
   for b in buffers {
     b.pendingValue = signal
-    d.inFlight.append(InFlight(value: signal, buffer: b))
+    inFlight.append(b)
     // The secondary buffers it executed are in flight with it, and its events are as it left them.
     for s in b.executed {
       s.pendingValue = signal
-      d.inFlight.append(InFlight(value: signal, buffer: s))
+      inFlight.append(s)
     }
     for w in b.eventWrites { w.event.isSet = w.set }
+    for op in b.queryOps {
+      switch op {
+      case .reset(let pool, let first, let count): pool.mark(first: first, count: count, false)
+      case .written(let pool, let index): pool.mark(first: index, count: 1, true)
+      }
+    }
   }
+  d.noteSubmitted(signal, inFlight)
   batchSignal(signals, signal)
   d.retire()
   return (VK_SUCCESS, signal)
@@ -304,7 +311,7 @@ func core_vkQueueBindSparse(_ queue: VkQueue?, _ bindInfoCount: UInt32, _ pBindI
     guard let wait = batchWait(waits) else { return VK_ERROR_FEATURE_NOT_PRESENT }
     let signal = d.nextValue()
     do throws(GPUError) { try d.gpu.graphicsQueue.bindSparse(bindings, wait: wait, signal: signal) } catch { return vkResult(error) }
-    d.lastSubmitted = signal
+    d.noteSubmitted(signal, [])
     batchSignal(signals, signal)
     d.retire()
     last = signal

@@ -415,9 +415,10 @@ func core_vkGetImageSubresourceLayout(_ device: VkDevice?, _ image: VkImage?, _ 
 
 // MARK: Queries
 
-/// Queries start fresh when the pool is made and each write replaces its slot (vkCmdResetQueryPool is the same): there is nothing
-/// to reset from the host either.
-func core_vkResetQueryPool(_ device: VkDevice?, _ queryPool: VkQueryPool?, _ firstQuery: UInt32, _ queryCount: UInt32) {}
+/// The queries have no result from now until a buffer submitted after this writes them.
+func core_vkResetQueryPool(_ device: VkDevice?, _ queryPool: VkQueryPool?, _ firstQuery: UInt32, _ queryCount: UInt32) {
+  unsafe Handle.get(queryPool, QueryPoolObject.self)?.mark(first: Int(firstQuery), count: Int(queryCount), false)
+}
 
 /// The core reads query results on the host (`GPUDevice.results`); it has no copy of them into a buffer.
 func core_vkCmdCopyQueryPoolResults(_ commandBuffer: VkCommandBuffer?, _ queryPool: VkQueryPool?, _ firstQuery: UInt32, _ queryCount: UInt32,

@@ -62,9 +62,10 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   an 800x600 image 8.8 ms, now 0.7), alone as beside another context;
   loinnir-test judges it beside one. The Vulkan CTS is a tier 1 port
   run as a report (D174's step 7, D205, 2026-11-30): 1361 cases of its
-  core groups, on the board's Mali 507 passing, 64 failing, 8 crashing
-  after three rounds of the layer's fixes (first 383, 150 and 30; under Venus
-  449, 100 and 34 before them) (docs/boards/orangepi-6-plus/cts.md).
+  core groups, on the board's Mali 555 passing, 26 failing, 8 crashing
+  at f2d0ac39 (first 383, 150 and 30; under Venus 449, 100 and 34 before
+  them); the layer's own crashes and bugs of that run are fixed since, all
+  eight crashes gone from the cases that had them (docs/boards/orangepi-6-plus/cts.md).
   Then the video codec (the linlon-vpu spec), then the NPU.
 - **Audio** (V6f item 3, begun in QEMU 2026-11-26, on the board
   2026-11-30, D182): the graph and the buffer as the hardware's are decided

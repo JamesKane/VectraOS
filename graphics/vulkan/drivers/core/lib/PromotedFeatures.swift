@@ -29,7 +29,7 @@ func vulkan12Features(_ d: DeviceFeatures) -> VkPhysicalDeviceVulkan12Features {
   unsafe zeroBytes(&s)
   unsafe s.bufferDeviceAddress = 1
   unsafe s.timelineSemaphore = 1
-  // A query is fresh once the pool is made (vkResetQueryPool has nothing to do), so the host may reset one.
+  // The host resets a pool's queries (they have no result until a submitted buffer writes them).
   unsafe s.hostQueryReset = 1
   unsafe s.drawIndirectCount = flag(d.drawIndirectCount)
   unsafe s.samplerMirrorClampToEdge = flag(d.samplerMirrorClampToEdge)

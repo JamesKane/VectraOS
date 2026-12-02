@@ -526,6 +526,88 @@ Failed, errored, crashed or timed out (what the console said, and for a crash or
 
 No debuglog record was dropped while the cases ran.
 
+## The board, the full run at f2d0ac39 (2026-12-02)
+
+One run of every shard on the board at main f2d0ac39 (12 boots of 120 cases from its FreeBSD, as above; no console
+record was dropped, every case begun): 555 of the 1361 cases pass, 26 fail, 764 are not supported, 8 pass with a quality
+warning and 8 crash.
+
+| group | cases | pass | fail | not supported | quality warning | crash |
+|---|---:|---:|---:|---:|---:|---:|
+| api | 853 | 348 | 16 | 478 | 7 | 4 |
+| compute | 111 | 15 | 1 | 93 | 0 | 2 |
+| info | 19 | 17 | 0 | 2 | 0 | 0 |
+| memory | 238 | 133 | 3 | 102 | 0 | 0 |
+| pipeline | 100 | 24 | 6 | 68 | 1 | 1 |
+| renderpasses | 20 | 0 | 0 | 19 | 0 | 1 |
+| synchronization | 20 | 18 | 0 | 2 | 0 | 0 |
+| **all** | 1361 | 555 | 26 | 764 | 8 | 8 |
+
+What the 34 failures and crashes are:
+
+- the layer's own: the five `private_data` cases (the extension was not listed), `get_device_proc_addr.non_enabled` and
+  `version_check.entry_points` (a device was given the commands of extensions it was made without, and extensions the layer
+  lists lacked commands), the two `driver_properties` cases, `info.image_format_properties.1d.linear.a1r5g5b5_unorm_pack16`,
+  the two `timestamp` cases that reset a query pool from the host, `render_pass_continue_no_fb`,
+  `descriptor_set_layout_lifetime.graphics` and `max_concurrent.image_view_2d`;
+- the crashes: the three multithreaded `object_management` cases (`image_view_2d` twice, `descriptor_pool`: threads in
+  the Mali backend's tables), the two `device_group` cases of `compute.pipeline` (a physical device called through the
+  loader before it had enumerated one), `pipeline_invalid_pointers_unused_structs.graphics` (states a discarding pipeline
+  ignores were read), `empty_fs.masked_samples` and the dynamic rendering `2_cmdbuffers_resuming` (a pipeline with no colour
+  attachment, which the Mali backend indexed);
+- the compiler's and the pipelines' refusals: the three `record_many_draws` cases, `misc.array_of_structs_interface`,
+  `misc.no_rendering`, `framebuffer_attachment.diff_attachments_2d_32x32_48x48`, `render_to_image` 3D `r16g16_sint`,
+  `compute.pipeline.basic.atomic_barrier_sum_small` and `memory.binding.aliasing.suballocated` (three cases).
+
+### The layer's bugs and crashes of that run, before and after
+
+One custom shard of 56 cases (`ports/vk-cts/board-shards.sh`'s boot with a list of our own: the 34 failures and crashes
+the layer owns, with the cases beside them that the changes could touch: the other `multithreaded`, `private_data`,
+`timestamp`, `pipeline_layout` and `descriptor_set` cases), on the board, from main's image at f2d0ac39 and from this
+change's, each in one boot:
+
+| | pass | fail | resource error | not supported | crash |
+|---|---:|---:|---:|---:|---:|
+| before (f2d0ac39) | 27 | 15 | 0 | 6 | 8 |
+| after | 43 | 6 | 1 | 6 | 0 |
+
+What changed:
+
+- **Threads.** The Mali backend's tables, its heap, its retired regions and the client's buffer table have no lock, and the
+  three `multithreaded` cases that crashed (`GPUClient`'s `destroyBuffer`, the backend's `reclaim`) had threads in them.
+  The layer's device is now a `SerialDevice` (gpucore(2)): one lock for each call of the device and of its queue, and a
+  second for the layer's own heap slots and lists of work in flight. All 15 `multithreaded` cases pass.
+- **Device groups.** `compute.pipeline.device_group` crashed calling through a physical device the loader had not given a
+  table to (`vkEnumeratePhysicalDeviceGroups` gives the driver's handle, which the loader tabled only when an
+  application enumerated devices first). The loader now tables a driver's physical devices when it makes the instance.
+  The two cases now end at the layer's refusals: `dispatch_base` (a dispatch from a base workgroup) and `device_index`
+  (the compiler's front end has no `DeviceGroup` capability).
+- **Pipelines.** `pipeline_invalid_pointers_unused_structs.graphics` read states a pipeline that discards rasterization
+  ignores (viewport, multisample, depth and stencil, colour blend) and the tessellation state of a pipeline with no
+  tessellation. `empty_fs.masked_samples` and `2_cmdbuffers_resuming` indexed the first colour attachment of a pipeline that
+  has none (the Mali backend's blend descriptors and fragment outputs are made for one): the backend now refuses such a
+  pipeline, and the two cases end in `VK_ERROR_FEATURE_NOT_PRESENT`. A pipeline for a pass of no attachment
+  (`descriptor_set_layout_lifetime.graphics`) is made without the core, and a draw with it is skipped where it discards.
+- **Entry points and extensions.** `vkGetDeviceProcAddr` as the loader reaches it gave every command; it now gives an
+  extension's only to a device made with it (`get_device_proc_addr.non_enabled`); every extension the layer lists has
+  every command (`version_check.entry_points`); `VK_EXT_private_data` is listed (the five `private_data` cases).
+- **Queries.** A query has no result until a submitted buffer writes it, and none after a reset
+  (`vkResetQueryPool`, `vkCmdResetQueryPool`): the two host-reset `timestamp` cases.
+- **Smaller.** A secondary buffer that continues a render pass knows its colour attachments from the inheritance
+  (`render_pass_continue_no_fb`); an image format combination the device doesn't take has every member zero, and one it takes
+  has a `maxResourceSize` of at least 2 GiB (`image_format_properties.1d.linear.a1r5g5b5_unorm_pack16`); a buffer the
+  driver has no room for is out of memory, not a failure (`max_concurrent.image_view_2d`).
+
+What is left of the shard, and why:
+
+- `driver_properties.driver_id_match` and `conformance_version`: the layer has no registered `VkDriverId` and has passed no
+  conformance run, so it reports id 0 and conformance version 0.0.0.0, as Mesa's panvk does on a GPU it has not passed.
+  The CTS accepts only a registered id and a known conformance version, so the two fail until both exist.
+- `max_concurrent.image_view_2d` ends in `VK_ERROR_OUT_OF_DEVICE_MEMORY` (a resource error, not a failure): the case makes
+  16384 views, and a view takes one of the heap's 4096 texture slots when it is made.
+- `compute.pipeline.device_group.dispatch_base` and `device_index` (above), `empty_fs.masked_samples` and
+  `renderpasses.dynamic_rendering.primary_cmd_buff.basic.2_cmdbuffers_resuming` (a pipeline with no colour attachment).
+
 ## Venus (2026-11-30)
 
 This run is from before the layer's fixes. With them (brimstone, 2026-11-30, shards of 80) Venus

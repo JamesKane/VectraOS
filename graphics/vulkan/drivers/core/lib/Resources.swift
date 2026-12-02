@@ -250,8 +250,8 @@ func core_vkCreateBufferView(_ device: VkDevice?, _ pCreateInfo: UnsafePointer<V
 }
 
 func releaseBufferViewSlots(_ d: DeviceObject, _ v: BufferViewObject) {
-  if let s = v.texelSlot { d.texelSlots[Int(s)] = false }
-  if let s = v.storageTexelSlot { d.storageTexelSlots[Int(s)] = false }
+  if let s = v.texelSlot { d.giveSlot(&d.texelSlots, s) }
+  if let s = v.storageTexelSlot { d.giveSlot(&d.storageTexelSlots, s) }
   v.texelSlot = nil
   v.storageTexelSlot = nil
 }
@@ -561,8 +561,8 @@ func core_vkCreateImageView(_ device: VkDevice?, _ pCreateInfo: UnsafePointer<Vk
 }
 
 func releaseViewSlots(_ d: DeviceObject, _ v: ImageViewObject) {
-  if let s = v.textureSlot { d.textureSlots[Int(s)] = false }
-  if let s = v.storageSlot { d.storageSlots[Int(s)] = false }
+  if let s = v.textureSlot { d.giveSlot(&d.textureSlots, s) }
+  if let s = v.storageSlot { d.giveSlot(&d.storageSlots, s) }
   v.textureSlot = nil
   v.storageSlot = nil
 }
@@ -652,7 +652,7 @@ func core_vkCreateSampler(_ device: VkDevice?, _ pCreateInfo: UnsafePointer<VkSa
   do throws(GPUError) {
     try d.gpu.writeSampler(slot, descriptor)
   } catch {
-    d.samplerSlots[Int(slot)] = false
+    d.giveSlot(&d.samplerSlots, slot)
     return vkResult(error)
   }
   unsafe pSampler.pointee = Handle.make(SamplerObject(slot: slot))
@@ -661,6 +661,6 @@ func core_vkCreateSampler(_ device: VkDevice?, _ pCreateInfo: UnsafePointer<VkSa
 
 func core_vkDestroySampler(_ device: VkDevice?, _ sampler: VkSampler?, _ pAllocator: UnsafePointer<VkAllocationCallbacks>?) {
   guard let d = unsafe Handle.get(device, DeviceObject.self), let s = unsafe Handle.get(sampler, SamplerObject.self) else { return }
-  d.samplerSlots[Int(s.slot)] = false
+  d.giveSlot(&d.samplerSlots, s.slot)
   unsafe Handle.destroy(sampler)
 }

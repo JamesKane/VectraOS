@@ -85,6 +85,9 @@ final class PipelineObject: CoreObject {
   var logicOpFromCommand = false
   /// The vertex bindings' strides are the command buffer's (vkCmdBindVertexBuffers2).
   var dynamicStride = false
+  /// Made for a pass with no attachment: it has no core pipeline, and `discards` says whether it discards rasterization.
+  var noAttachments = false
+  var discards = false
   init(gpu: GPUPipeline, layout: PipelineLayoutObject?, device: DeviceObject) {
     self.gpu = gpu
     self.layout = layout
@@ -456,9 +459,19 @@ func makeGraphicsPipeline(_ d: DeviceObject, _ pInfo: UnsafePointer<VkGraphicsPi
     raster.rasterizerDiscard = unsafe s.rasterizerDiscardEnable != 0
   }
 
+  // The states of what rasterization produces (viewports, samples, depth, stencil and blend) are ignored by a pipeline that discards it
+  // for good, and their pointers needn't be valid.
+  var discardIsDynamic = false
+  if let dy = unsafe c.pDynamicState {
+    for k in 0..<Int(unsafe dy.pointee.dynamicStateCount) where unsafe dy.pointee.pDynamicStates[k] == VK_DYNAMIC_STATE_RASTERIZER_DISCARD_ENABLE {
+      discardIsDynamic = true
+    }
+  }
+  let rasterizes = !raster.rasterizerDiscard || discardIsDynamic
+
   // Multisampling.
   var multisample = MultisampleState()
-  if let ms = unsafe c.pMultisampleState {
+  if rasterizes, let ms = unsafe c.pMultisampleState {
     let s = unsafe ms.pointee
     multisample.samples = unsafe s.rasterizationSamples.rawValue
     multisample.alphaToCoverage = unsafe s.alphaToCoverageEnable != 0
@@ -507,7 +520,7 @@ func makeGraphicsPipeline(_ d: DeviceObject, _ pInfo: UnsafePointer<VkGraphicsPi
   var viewports: [Viewport]?
   var scissors: [RenderArea]?
   var viewportCount: UInt32 = 1
-  if let vs = unsafe c.pViewportState {
+  if rasterizes, let vs = unsafe c.pViewportState {
     // The core's device refuses more viewports than it has, at creation.
     viewportCount = unsafe max(vs.pointee.viewportCount, 1)
     // A count the commands give is up to what the device has.
@@ -551,9 +564,20 @@ func makeGraphicsPipeline(_ d: DeviceObject, _ pInfo: UnsafePointer<VkGraphicsPi
     return VK_ERROR_FEATURE_NOT_PRESENT
   }
 
+  // A pass with no attachment draws nothing the core can keep (it has no pass to run it in), so a pipeline for one is made without
+  // the core: it is not compiled, and a draw with it, in such a pass, is skipped where the pipeline discards rasterization and
+  // refused where it doesn't.
+  if formats.isEmpty && depthFormat == nil {
+    let o = PipelineObject(gpu: GPUPipeline(handle: 0, kind: .graphics), layout: layout, device: d)
+    o.noAttachments = true
+    o.discards = raster.rasterizerDiscard
+    unsafe pOut.pointee = Handle.make(o)
+    return VK_SUCCESS
+  }
+
   // Depth and stencil: only where the pass has the attachment.
   var depthStencil = DepthStencilState()
-  if depthFormat != nil, let ds = unsafe c.pDepthStencilState {
+  if depthFormat != nil, rasterizes, let ds = unsafe c.pDepthStencilState {
     let s = unsafe ds.pointee
     depthStencil = unsafe DepthStencilState(
       depthTest: s.depthTestEnable != 0, depthWrite: s.depthWriteEnable != 0, depthCompare: compareOp(s.depthCompareOp),
@@ -576,7 +600,7 @@ func makeGraphicsPipeline(_ d: DeviceObject, _ pInfo: UnsafePointer<VkGraphicsPi
   var logic: LogicOp?
   var staticLogicOp = LogicOp.copy
   var constants = BlendConstants()
-  if let cb = unsafe c.pColorBlendState {
+  if !formats.isEmpty, rasterizes, let cb = unsafe c.pColorBlendState {
     staticLogicOp = unsafe Int(cb.pointee.logicOp.rawValue) < logicOps.count ? logicOps[Int(cb.pointee.logicOp.rawValue)] : .copy
     if unsafe cb.pointee.logicOpEnable != 0 { logic = staticLogicOp }
     var list: [ColorBlendAttachment] = []

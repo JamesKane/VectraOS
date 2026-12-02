@@ -569,7 +569,7 @@ func presentImage(_ q: QueueObject, _ s: SwapchainObject, index: Int, wait: UInt
     if !list.commands.isEmpty {
       let signal = d.nextValue()
       try d.gpu.graphicsQueue.submit(list, wait: wait, signal: signal)
-      d.lastSubmitted = signal
+      d.noteSubmitted(signal, [])
       drawn = signal
     }
     if !timeline && drawn > 0 { try d.gpu.wait(drawn) }

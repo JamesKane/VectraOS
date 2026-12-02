@@ -73,6 +73,8 @@ final class CommandPoolObject: CoreObject {
   var executed: [CommandBufferObject] = []
   /// The events this buffer sets and resets when it is submitted, and whether each is set.
   var eventWrites: [(event: EventObject, set: Bool)] = []
+  /// What this buffer does to its queries, in order, as the buffer is submitted: a reset makes them unavailable, a write makes one available.
+  var queryOps: [QueryOp] = []
 
   init(device: DeviceObject) { self.device = device }
 
@@ -83,7 +85,7 @@ final class CommandPoolObject: CoreObject {
 
   /// Gives the arena to the device, to free when the timeline passes the last use.
   func releaseArena() {
-    for c in chunks { device.retired.append((pendingValue, c)) }
+    device.retireChunks(pendingValue, chunks)
     chunks = []
     chunkUsed = 0
     device.retire()
@@ -113,6 +115,7 @@ final class CommandPoolObject: CoreObject {
     running = nil
     executed = []
     eventWrites = []
+    queryOps = []
   }
 
   /// `bytes` of arena, aligned to `alignment`: the chunk's memory and the offset in it.
@@ -290,6 +293,10 @@ final class CommandPoolObject: CoreObject {
       fail(VK_ERROR_UNKNOWN, "a draw with no pipeline bound")
       return nil
     }
+    if p.noAttachments {
+      if !emptyPass || !p.discards { fail(VK_ERROR_FEATURE_NOT_PRESENT, "a draw with a pipeline of no attachment") }
+      return nil
+    }
     sendState(p)
     guard let root = rootBlock(sets, dynamic: dynamicOffsets, layout: p.layout, strides: p.dynamicStride) else { return nil }
     return (p.gpu, root)
@@ -458,6 +465,22 @@ func core_vkBeginCommandBuffer(_ commandBuffer: VkCommandBuffer?, _ pBeginInfo: 
   // A secondary buffer that continues a render pass records inside the pass its primary has.
   if b.secondary, let begin = unsafe pBeginInfo, unsafe begin.pointee.flags & VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT.rawValue != 0 {
     b.inPass = true
+    // The colour attachments the primary's pass will have, for the clears the buffer records: the render pass the inheritance
+    // names (its subpass), or the formats of the rendering it inherits.
+    if let inherit = unsafe begin.pointee.pInheritanceInfo {
+      if let pass = unsafe Handle.get(inherit.pointee.renderPass, RenderPassObject.self),
+        let targets = pass.targets(Int(unsafe inherit.pointee.subpass))
+      {
+        b.passColorFormats = targets.colorFormats
+      } else if let r = unsafe findStructure(inherit.pointee.pNext, VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_RENDERING_INFO) {
+        let rendering = unsafe r.load(as: VkCommandBufferInheritanceRenderingInfo.self)
+        var formats: [PixelFormat] = []
+        for i in 0..<Int(unsafe rendering.colorAttachmentCount) {
+          if let f = unsafe pixelFormat(rendering.pColorAttachmentFormats[i]) { formats.append(f) }
+        }
+        b.passColorFormats = formats
+      }
+    }
   }
   return VK_SUCCESS
 }
@@ -1387,18 +1410,41 @@ func core_vkCmdExecuteCommands(_ commandBuffer: VkCommandBuffer?, _ commandBuffe
     b.list.append(contentsOf: s.list)
     b.executed.append(s)
     b.eventWrites.append(contentsOf: s.eventWrites)
+    b.queryOps.append(contentsOf: s.queryOps)
   }
   // What a secondary buffer sets is not what this one's state says the core has.
   b.sent = DynamicValues()
 }
 
+/// A query's turn in a buffer: reset (a range), or written (one query, as the buffer is submitted).
+enum QueryOp {
+  case reset(QueryPoolObject, first: Int, count: Int)
+  case written(QueryPoolObject, index: Int)
+}
+
 final class QueryPoolObject: CoreObject {
   let set: GPUQuerySet
   let device: DeviceObject
-  init(set: GPUQuerySet, device: DeviceObject) {
+  /// Whether each query has a result: none until a submitted buffer writes it, and none again once it is reset.
+  var available: [Bool]
+  init(set: GPUQuerySet, device: DeviceObject, count: Int) {
     self.set = set
     self.device = device
+    available = [Bool](repeating: false, count: count)
   }
+
+  /// Makes the queries from `first` unavailable (a reset) or available (a write).
+  func mark(first: Int, count: Int, _ value: Bool) {
+    device.state.run {
+      var i = max(first, 0)
+      while i < first + count && i < available.count {
+        available[i] = value
+        i += 1
+      }
+    }
+  }
+
+  func isAvailable(_ index: Int) -> Bool { device.state.run { index >= 0 && index < available.count && available[index] } }
 }
 
 func core_vkCreateQueryPool(_ device: VkDevice?, _ pCreateInfo: UnsafePointer<VkQueryPoolCreateInfo>?,
@@ -1421,7 +1467,7 @@ func core_vkCreateQueryPool(_ device: VkDevice?, _ pCreateInfo: UnsafePointer<Vk
   }
   do throws(GPUError) {
     let set = try d.gpu.makeQuerySet(kind, count: Int(unsafe info.pointee.queryCount))
-    unsafe out.pointee = Handle.make(QueryPoolObject(set: set, device: d))
+    unsafe out.pointee = Handle.make(QueryPoolObject(set: set, device: d, count: Int(unsafe info.pointee.queryCount)))
   } catch { return vkResult(error) }
   return VK_SUCCESS
 }
@@ -1432,19 +1478,24 @@ func core_vkDestroyQueryPool(_ device: VkDevice?, _ queryPool: VkQueryPool?, _ p
   unsafe Handle.destroy(queryPool)
 }
 
-/// Queries start fresh when the pool is made and each write replaces its slot: there is nothing to reset.
-func core_vkCmdResetQueryPool(_ commandBuffer: VkCommandBuffer?, _ queryPool: VkQueryPool?, _ firstQuery: UInt32, _ queryCount: UInt32) {}
+/// The queries are unavailable from the submission of the buffer that resets them until another writes them.
+func core_vkCmdResetQueryPool(_ commandBuffer: VkCommandBuffer?, _ queryPool: VkQueryPool?, _ firstQuery: UInt32, _ queryCount: UInt32) {
+  guard let b = unsafe Handle.get(commandBuffer, CommandBufferObject.self), let q = unsafe Handle.get(queryPool, QueryPoolObject.self) else { return }
+  b.queryOps.append(.reset(q, first: Int(firstQuery), count: Int(queryCount)))
+}
 
 func core_vkCmdWriteTimestamp(_ commandBuffer: VkCommandBuffer?, _ pipelineStage: VkPipelineStageFlagBits, _ queryPool: VkQueryPool?,
                               _ query: UInt32)
 {
   guard let b = unsafe Handle.get(commandBuffer, CommandBufferObject.self), let q = unsafe Handle.get(queryPool, QueryPoolObject.self) else { return }
   b.list.writeTimestamp(q.set, index: Int(query), after: stages(UInt64(pipelineStage.rawValue)))
+  b.queryOps.append(.written(q, index: Int(query)))
 }
 
 func core_vkCmdWriteTimestamp2(_ commandBuffer: VkCommandBuffer?, _ stage: VkPipelineStageFlags2, _ queryPool: VkQueryPool?, _ query: UInt32) {
   guard let b = unsafe Handle.get(commandBuffer, CommandBufferObject.self), let q = unsafe Handle.get(queryPool, QueryPoolObject.self) else { return }
   b.list.writeTimestamp(q.set, index: Int(query), after: stages(stage))
+  b.queryOps.append(.written(q, index: Int(query)))
 }
 
 func core_vkCmdBeginQuery(_ commandBuffer: VkCommandBuffer?, _ queryPool: VkQueryPool?, _ query: UInt32, _ flags: VkQueryControlFlags) {
@@ -1455,6 +1506,7 @@ func core_vkCmdBeginQuery(_ commandBuffer: VkCommandBuffer?, _ queryPool: VkQuer
 func core_vkCmdEndQuery(_ commandBuffer: VkCommandBuffer?, _ queryPool: VkQueryPool?, _ query: UInt32) {
   guard let b = unsafe Handle.get(commandBuffer, CommandBufferObject.self), let q = unsafe Handle.get(queryPool, QueryPoolObject.self) else { return }
   b.list.endQuery(q.set, index: Int(query))
+  b.queryOps.append(.written(q, index: Int(query)))
 }
 
 func core_vkGetQueryPoolResults(_ device: VkDevice?, _ queryPool: VkQueryPool?, _ firstQuery: UInt32, _ queryCount: UInt32, _ dataSize: Int,
@@ -1478,20 +1530,26 @@ func core_vkGetQueryPoolResults(_ device: VkDevice?, _ queryPool: VkQueryPool?, 
     var per = 1
     if case .pipelineStatistics(let s) = q.set.kind { per = max(s.count, 1) }
     let width = wide ? 8 : 4
+    var notReady = false
     for i in 0..<Int(queryCount) {
       let at = unsafe out + i * Int(stride)
-      for k in 0..<per {
+      // A query with no result (never written, or reset since) writes no value and has no availability: the call says not ready.
+      let ready = q.isAvailable(Int(firstQuery) + i)
+      if !ready { notReady = true }
+      for k in 0..<per where ready {
         let v = i * per + k < values.count ? values[i * per + k] : 0
         if wide { unsafe at.storeBytes(of: v, toByteOffset: k * width, as: UInt64.self) } else {
           unsafe at.storeBytes(of: UInt32(truncatingIfNeeded: v), toByteOffset: k * width, as: UInt32.self)
         }
       }
       if availability {
-        if wide { unsafe at.storeBytes(of: 1, toByteOffset: per * width, as: UInt64.self) } else {
-          unsafe at.storeBytes(of: 1, toByteOffset: per * width, as: UInt32.self)
+        let flag: UInt64 = ready ? 1 : 0
+        if wide { unsafe at.storeBytes(of: flag, toByteOffset: per * width, as: UInt64.self) } else {
+          unsafe at.storeBytes(of: UInt32(flag), toByteOffset: per * width, as: UInt32.self)
         }
       }
     }
+    if notReady { return VK_NOT_READY }
   } catch { return vkResult(error) }
   return VK_SUCCESS
 }
