@@ -159,7 +159,6 @@ private func byte(_ x: Int, _ y: Int, _ l: Int, _ c: Int) -> UInt8 { UInt8(trunc
     let t = FakeTransport()
     t.info.textureFeatures = 1 << 22
     let gpu = try MaliDevice(transport: t)
-    gpu.probeEnableResources()
     _ = KernelRunner(gpu, t)
     let usage: ImageUsage = .copySource | .copyDestination
     let a = try gpu.makeImage(ImageDescriptor(format: .astc(.b4x4), width: 16, height: 16, usage: usage))

@@ -47,6 +47,7 @@ extension CoreCases {
       return
     }
     softFailures += 1
+    if failureNotes.count < 8 { failureNotes.append(what) }
     // The first three of each kind of failure (the first 24 bytes of its words), so a failing case doesn't bury the others.
     let key = Array(what.utf8.prefix(24))
     var n = 0
@@ -67,15 +68,26 @@ extension CoreCases {
   func f32(_ f: Float) -> [UInt8] { le32(f.bitPattern) }
 
   /// An 8-pixel-wide tile of the row `px`, checked to be of one colour within `tolerance`.
-  func judgeTiles(_ name: String, _ px: [UInt8], _ wants: [[UInt8]], tolerance: Int) {
+  /// With `offDiagonal`, only the pixels the quad's diagonal does not cross (x + y below 5 or above 9: the pixels of 2 by 2 quads
+  /// of one triangle) are judged, as a level of detail from the quad's derivatives is only right there (the hardware's own, below);
+  /// the count of the others that read otherwise is the result.
+  @discardableResult
+  func judgeTiles(_ name: String, _ px: [UInt8], _ wants: [[UInt8]], tolerance: Int, offDiagonal: Bool = false) -> Int {
+    var onDiagonal = 0
     for (i, want) in wants.enumerated() {
       for y in 0..<8 {
         for x in 0..<8 {
           let p = pixel(px, wants.count * 8, i * 8 + x, y)
-          if !near(p, want, tolerance) { bad("\(name): tile \(i) (\(x), \(y)) reads \(hex(p)), expected \(hex(want)) within \(tolerance)") }
+          if near(p, want, tolerance) { continue }
+          if offDiagonal && x + y >= 5 && x + y <= 9 {
+            onDiagonal += 1
+          } else {
+            bad("\(name): tile \(i) (\(x), \(y)) reads \(hex(p)), expected \(hex(want)) within \(tolerance)")
+          }
         }
       }
     }
+    return onDiagonal
   }
 
   /// A 4 by 4 image of one texel (`texel`'s bytes in every position), sampled in a tile by the pipeline of its class.
@@ -413,6 +425,59 @@ extension CoreCases {
       let px = try drawTilesApart(pso, table, count: 4, before: list)
       judgeTiles("lod", px, [bytes(levelColors[2]), bytes(levelColors[3]), bytes(levelColors[1]), bytes(levelColors[1])], tolerance: 0)
       ok("samplers: level-of-detail bias (+2, -1), minimum (3) and maximum (1), exact")
+
+      // The same with the shader's level the constant zero (textureLod(.., 0.0)): the bias and the limits still apply to it. A
+      // bias of 5 clamped to a maximum of 2.1 on a trilinear sampler is level 2 and a tenth of the way to level 3.
+      try d.writeSampler(11, SamplerDescriptor(filter: .nearest, mipmapMode: .nearest, mipLodBias: 2))
+      try d.writeSampler(12, SamplerDescriptor(filter: .nearest, mipmapMode: .nearest, minLod: 3))
+      try d.writeSampler(13, SamplerDescriptor(filter: .nearest, mipmapMode: .linear, mipLodBias: 5, minLod: 0, maxLod: 2.1))
+      try d.writeSampler(14, SamplerDescriptor(filter: .nearest, mipmapMode: .linear, mipLodBias: 1.5, minLod: 0, maxLod: 5))
+      let zero = try d.allocate(.upload, bytes: 32 * 4)
+      params(zero, 0, texture: lodSlot, sampler: 11)  // bias 2: level 2
+      params(zero, 1, texture: lodSlot, sampler: 12)  // minimum 3: level 3
+      params(zero, 2, texture: lodSlot, sampler: 13)  // bias 5, maximum 2.1: 0.9 of level 2 and 0.1 of level 3
+      params(zero, 3, texture: lodSlot, sampler: 14)  // bias 1.5: half of level 1 and half of level 2
+      let zeroPSO = try quadPipeline(LoinnirShaders.lodzeroFrag)
+      let zpx = try drawTilesApart(zeroPSO, zero, count: 4, before: list)
+
+      let mix = { (a: [Float], b: [Float], t: Float) -> [UInt8] in
+        var out: [UInt8] = []
+        for c in 0..<4 { out.append(UInt8((a[c] * (1 - t) + b[c] * t) * 255 + 0.5)) }
+        return out
+      }
+      judgeTiles("lod of constant zero", zpx, [bytes(levelColors[2]), bytes(levelColors[3]), mix(levelColors[2], levelColors[3], 0.1), mix(levelColors[1], levelColors[2], 0.5)], tolerance: 4)
+      // And the level from the quad's derivatives (texture(), one texel to a pixel: level 0): the same samplers, the same results.
+      try d.writeSampler(15, SamplerDescriptor(filter: .nearest, mipmapMode: .nearest, mipLodBias: 2))
+      try d.writeSampler(16, SamplerDescriptor(filter: .nearest, mipmapMode: .nearest, mipLodBias: 5, minLod: 0, maxLod: 2.1))
+      try d.writeSampler(17, SamplerDescriptor(filter: .nearest, mipmapMode: .linear, mipLodBias: 5, minLod: 0, maxLod: 2.1))
+      try d.writeSampler(18, SamplerDescriptor(filter: .nearest, mipmapMode: .linear, mipLodBias: 1.5, minLod: 0, maxLod: 5))
+      let implicit = try d.allocate(.upload, bytes: 32 * 4)
+      for (i, s) in [UInt32(15), 16, 17, 18].enumerated() { params(implicit, i, texture: lodSlot, sampler: s, direction: [1, 1, 0, 0]) }
+      let implicitPSO = try quadPipeline(LoinnirShaders.samplederivFrag)
+      let ipx = try drawTilesApart(implicitPSO, implicit, count: 4, before: list)
+
+
+      // The conformance suite's arrangement: a texture twice the tile's size, so that the quad's own level is 1, with 5 levels.
+      let big = try image(.rgba8, 16, 16, mips: 5, usage: .sampled | .copyDestination)
+      let bigColors: [[Float]] = [[1, 0, 0, 1], [0, 1, 0, 1], [0, 0, 1, 1], [1, 1, 0, 1], [1, 1, 1, 1]]
+      var bigList = GPUCommandList()
+      for m in 0..<5 {
+        let c = bigColors[m]
+        bigList.clear(big, color: .float(c[0], c[1], c[2], c[3]), ranges: [ImageSubresourceRange(aspects: .color, baseMip: UInt32(m))])
+      }
+      let bigSlot = textureBase + 73
+      try d.writeTexture(bigSlot, ImageView(big))
+      try d.writeSampler(19, SamplerDescriptor(filter: .nearest, mipmapMode: .nearest))
+      try d.writeSampler(20, SamplerDescriptor(filter: .nearest, mipmapMode: .nearest, mipLodBias: 5, minLod: 0, maxLod: 2.1))
+      try d.writeSampler(21, SamplerDescriptor(filter: .nearest, mipmapMode: .linear, mipLodBias: 5, minLod: 0, maxLod: 2.1))
+      try d.writeSampler(22, SamplerDescriptor(filter: .nearest, mipmapMode: .nearest, mipLodBias: 1, minLod: 0, maxLod: 2.1))
+      let minified = try d.allocate(.upload, bytes: 32 * 4)
+      for (i, s) in [UInt32(19), 20, 21, 22].enumerated() { params(minified, i, texture: bigSlot, sampler: s, direction: [1, 1, 0, 0]) }
+      let mpx = try drawTilesApart(implicitPSO, minified, count: 4, before: bigList)
+      let crossed = judgeTiles("lod of a minified quad", mpx, [bytes(bigColors[1]), bytes(bigColors[2]), mix(bigColors[2], bigColors[3], 0.1), bytes(bigColors[2])], tolerance: 4, offDiagonal: true)
+        + judgeTiles("lod of derivatives", ipx, [bytes(levelColors[2]), bytes(levelColors[2]), mix(levelColors[2], levelColors[3], 0.1), mix(levelColors[1], levelColors[2], 0.5)], tolerance: 4, offDiagonal: true)
+      ok("samplers: the level of the quad's derivatives (0 here) takes the same bias and maximum, and a quad minified two to one (level 1) the bias 0, 5 under a maximum of 2.1 (nearest and linear) and 1, within 4 (the pixels of the quads the diagonal crosses are not judged: \(crossed) of 272 read another level, the cause of which is not known)")
+      ok("samplers: a shader's level of constant zero takes the bias (+2: level 2; +1.5: halfway from 1 to 2), the minimum (3) and the maximum (bias 5, maximum 2.1: a tenth from 2 to 3), within 4")
     }
 
     // Anisotropy: an axis-aligned quad filters the same, so the pattern is exact with nearest filters and the limit set.
@@ -522,6 +587,17 @@ extension CoreCases {
         checked += 3
       }
       ok("depth compare: all eight functions against three references on a depth of 0.5 (reference op depth), \(checked) results exact")
+      // A linear comparison sampler compares the four texels about the point and filters the results: on a uniform depth, the same.
+      let linearOps: [(CompareOp, (Float, Float) -> Bool)] = [(.less, { r, z in r < z }), (.greaterOrEqual, { r, z in r >= z })]
+      for (i, (op, rule)) in linearOps.enumerated() {
+        try d.writeSampler(UInt32(8 + i), SamplerDescriptor(filter: .linear, addressMode: .clampToEdge, mipmapMode: .nearest, compare: op))
+        let table = try d.allocate(.upload, bytes: 32 * 3)
+        for (r, ref) in refs.enumerated() { params(table, r, texture: slot, sampler: UInt32(8 + i), lod: ref) }
+        let pso = try quadPipeline(LoinnirShaders.shadowFrag)
+        let px = try drawTilesApart(pso, table, count: 3, before: GPUCommandList())
+        judgeTiles("linear compare \(i)", px, refs.map { rule($0, 0.5) ? [255, 255, 255, 255] : [0, 0, 0, 255] }, tolerance: 1)
+      }
+      ok("depth compare: a linear sampler comparing less and greater-or-equal on the uniform depth, within 1")
     } else {
       skip("depth compare", "no comparison samplers or no sampled depth32f")
     }

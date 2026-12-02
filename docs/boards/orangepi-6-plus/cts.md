@@ -248,6 +248,67 @@ sampler shard's run, so the image and image_view shards' runs after the change, 
 (`image_view` of r8g8b8a8_unorm across the view types, the sampler's `select_bias_3_1`, `image.suballocation` sizes `13x1_array_of_3`,
 `512x1_array_of_3`, `13x13_array_of_3`), were not made: the owner power-cycles it. After the power-cycle the image shard ran from the same image (72 passed, none failed); the board then reset back into FreeBSD, whose loader ran, and FreeBSD never answered, so the image_view shard and the named cases are still not run.
 
+### Separate filters, the float targets and the level of detail
+
+Four gaps the last runs found, in the order of the work item.
+
+**Separate minification and magnification filters.** `vkCreateSampler` of a sampler whose two filters differ was refused
+(`samplerMinMagFilters`, left off until the board had judged it). The descriptor has a bit of its own for each filter (valhall
+03 section 3.7: minify nearest, magnify nearest), the backend wrote them already, and loinnir-test had been running its case with
+the feature forced on: so the feature is on, and the probe that forced it (`probeEnableResources`) is gone. Every `mag_filter.linear`
+and `min_filter.linear` case of the six view types now passes (24 refusals before), among them the quads a triangle's diagonal
+crosses, which the CTS draws.
+
+**Depth comparison samplers.** The lowering refused any image whose SPIR-V type has Depth set (`a depth image`). The core's
+samplers take the comparison (`compareEnable`, `compareOp`, the eight functions judged by loinnir-test since the resource cases
+began) and the compiler lowers `OpImageSampleDref*` to the texture instruction's compare form; only the refusal stood between them.
+It is gone; a host test lowers, compiles and validates a `sampler2DShadow` program, and loinnir-test judges a linear comparison
+sampler on a uniform depth beside its nearest ones. The CTS package of the subset has no case of it: `texture.shadow` is in the
+`texture` group, which `deqp-vk` does not build, and no `pipeline.monolithic` case compares.
+
+**32-bit float colour attachments.** `border_swizzle`'s every case that is not refused for another reason draws into its own
+R32G32B32A32 SFLOAT target, which the backend refused (`a render target of rgba32float`). R32, RG32 and RGBA32 float are now
+raw targets as the integer formats are (valhall 05 section 5.3.6): the tile is RAW32, RAW64 or RAW128, the blend descriptor's
+memory format R32F, RG32F or RGBA32F (167, 175, 191), the shader's floats go in through the blend instruction's `f32` register
+format (the identity there), the clear words of a pass are the channels' bits (08 section 8.7.2), a clear of attachments is a
+float draw, a kept target is loaded by the float frame shader, and a partial write mask is a blend shader that loads the
+destination as floats. They are not blended (an equation is ignored, a logic operation does not apply), one sample a pixel. The
+16-bit floats are not made. loinnir-test clears each format to floats that need all 32 bits, draws, keeps the target and draws
+again, then draws under a mask of red and blue: every component judged (the clears exactly, the draws within 1e-5). It passed on
+the board at the first image that had it.
+
+**The linear-mipmap level of detail.** `mipmap.*.lod.select_bias_2_1` (bias 5, maximum 2.1, level 0, sampled by
+`texture()`) fails with `Image mismatch` in every view type, format and both mip modes, and is the only case of the `lod` group
+that does: the others (a minimum, a maximum, a bias with `textureLod`) pass. The cause is not the bias or the clamp. loinnir-test
+judges, on the board, a bias of 2, a minimum of 3, a bias of 5 under a maximum of 2.1 (nearest: level 2; linear: nine tenths of
+level 2 and a tenth of level 3) and a bias of 1.5, by a constant 0.0 level, by the level of a quad's derivatives (one texel to a
+pixel) and on a 16 by 16 texture minified two to one, and all read right, exactly or within 4, in every pixel the diagonal of the
+quad's two triangles does not cross. On the pixels it crosses (a 2 by 2 quad whose pixels belong to both triangles) the level read
+is level 0: the first three, at the tile's corner (6, 0), (7, 0) and (6, 1) of an 8 by 8 tile, read red where level 2 (blue) or level
+1 (green) was asked for. A bias of 5 under a maximum of 2.1 clamps to level 2.1 whatever a sane level is, so only a level of detail
+that is very negative there (and clamped to the minimum 0) fits the CTS's mismatch, and fits that no other case of the group
+changes: a minimum or a limit that clamps is the same from a bad level, and `textureLod` has no derivatives. So the level of detail
+from the derivatives of a quad that two triangles share is wrong, which is not the sampler's descriptor's. A constant level zero
+takes the sampler's bias as a variable zero does (no change was needed: the compiler's `none` mode applies it). What the helper
+lane gives the quad, and whether the compiler's staging or the hardware's rule is at fault, is a question (below).
+
+Custom shards of at most 120 cases from the mustpass, on the board before (main's image at 6391d4c6, built clean) and after (the
+image of dbea47d4, built clean; both from this tree's `esp-board-vkcts` with the shard's list as its `lib/vk-cts/shard`):
+
+| shard | cases | before: pass / fail / not supported | after: pass / fail / not supported |
+|---|---:|---|---|
+| A: `pipeline.monolithic.sampler.view_type` of r8g8b8a8_unorm, `mag_filter` and `min_filter` (linear and nearest) and `mipmap.{linear,nearest}.lod` (7 each), the view types 1d, 1d_array, 2d, 2d_array, 3d, cube | 108 | 84 / 24 / 0 | 96 / 12 / 0 |
+| B: `sampler.border_swizzle`, 60 evenly spaced, and `sampler.exact_sampling`, 60 | 120 | 14 / 7 / 99 | 24 / 0 / 96 |
+| C: the same groups as A for r16g16b16a16_sfloat, d32_sfloat, r8_unorm and r32g32b32a32_sfloat, on 2d, 3d and 1d_array (every sixth case left out) | 120 | 96 / 24 / 0 | 112 / 8 / 0 |
+
+Shard A's 24 failures before were 12 `createSampler` refusals and 12 `select_bias_2_1`; after, the 12 that remain are the
+`select_bias_2_1` of each view type in both mip modes. Shard B's seven failures before were all `createImage` of the float target
+(`border_swizzle` of a8b8g8r8, b5g6r5, r16g16, r16g16b16a16 unorm, r8 snorm, r8 unorm and r8g8b8a8 unorm), none after; three more
+cases that were not supported now pass. Shard C's 24 failures were 16 refusals and 8 `select_bias_2_1`; the 8 remain (the
+nearest-mip case of r16g16b16a16_sfloat, d32_sfloat and r8_unorm on 2d and 3d, and of r16g16b16a16_sfloat and r8_unorm on
+1d_array). The after run is one boot of the three lists in one shard (348 cases, 35 batches, none unfinished or killed); the
+before runs are three boots, one for each list. board-test passed on the board at dbea47d4's image.
+
 ### The interpolation cases
 
 The report's subset holds two of the 247 cases of `pipeline.monolithic.multisample_interpolation`

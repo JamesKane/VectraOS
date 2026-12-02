@@ -1006,7 +1006,7 @@ extension MaliDevice {
     let integer = target.descriptor.format.integerColour
     if integer != nil && target.descriptor.samples > 1 { throw .unsupported("loading a multisampled integer attachment") }
     let shader: FragmentShader
-    if let f = integer {
+    if let f = integer, !f.isFloat {
       shader = try frameShader(f.isSigned ? MaliShaders.preloadSintFrag : MaliShaders.preloadUintFrag, key: f.isSigned ? 11 : 10)
     } else {
       shader = try frameShader(target.descriptor.samples > 1 ? MaliShaders.preloadMSFrag : MaliShaders.preloadFrag,

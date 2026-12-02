@@ -678,6 +678,17 @@ private func expectCoreShaped(_ words: [UInt32], pushBlocks: Int = 1, sourceLoca
     }
   }
 
+  /// A depth comparison sampler (`sampler2DShadow`: an image with Depth set, sampled with a reference) is the heap's texture and
+  /// sampler as any other combined image sampler; the comparison is the sampler's, so the lowering keeps the instruction.
+  @Test func aDepthComparisonSamplerIsTheHeapsTextureAndSampler() throws {
+    let layout = LoweringLayout(sets: [SetLayout(bindings: [DescriptorBinding(binding: 0, kind: .combinedImageSampler)])])
+    let words = try lowered("shadow2d.frag", stage: .fragment, layout: layout)
+    #expect(instructions(words, op: 25).contains { $0[2] == 1 && $0[3] == 1 && $0[6] == 1 })
+    #expect(!instructions(words, op: 89).isEmpty)
+    let bindings = instructions(words, op: 71).filter { $0[1] == 33 }.map { $0[2] }.sorted()
+    #expect(bindings == [0, 1])
+  }
+
   @Test func whatTheLayerLeavesOutIsNamed() throws {
     // A storage image of a volume or a cube is the hardware's to read only sampled.
     let layout = LoweringLayout(sets: [SetLayout(bindings: [DescriptorBinding(binding: 0, kind: .storageImage)])])

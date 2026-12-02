@@ -186,6 +186,20 @@ private func check(_ f: IntegerColour, mask: UInt32, logic: LogicOperation?, see
     }
   }
 
+  /// A 32-bit float target is raw too: its bits pass through whole or masked (the interpreter's pixel holds R32F), the destination
+  /// of a masked write is loaded as floats (f32, so the conversion of a float format is the identity), and the operand names R32F,
+  /// RG32F or RGBA32F.
+  @Test func aFloat32TargetKeepsOrWritesItsBitsAndLoadsItsDestinationAsFloats() throws {
+    let r32f = IntegerColour.float32(components: 1)
+    try check(r32f, mask: 1, logic: nil, seed: 31, "r32float written")
+    try check(r32f, mask: 0, logic: nil, seed: 32, "r32float no channel")
+    let masked = try ValhallBackend.compileBlendShader(BlendShaderSpec(writeMask: 1, integer: IntegerColour.float32(components: 2)))
+    #expect(masked.loadsDestination && masked.listing.contains("LD_TILE.f32.v4"), "\(masked.listing)")
+    let rgba = BlendShaderSpec(renderTarget: 2, writeMask: 0xF, integer: IntegerColour.float32(components: 4))
+    #expect(rgba.conversionWord == 191 << 12 && rgba.opaqueOperand >> 32 == UInt64(191 << 12))
+    #expect(BlendShaderSpec(integer: IntegerColour.float32(components: 1)).conversionWord == 167 << 12 | 16)
+  }
+
   @Test func theShaderEndsWithTheBlendOfTheFormatsOwnOperand() throws {
     let f = IntegerColour(components: 3, bits: 8, isSigned: false)
     let spec = BlendShaderSpec(renderTarget: 1, writeMask: 5, integer: f)

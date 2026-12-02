@@ -1050,8 +1050,10 @@ layout above where they differ.
     needs derivatives; the exported VMO a display pins has no map or duplicate right, so a mappable export is its own call.
   - **Compute shaders sample** (vulkan-test's 1D and swizzled-view cases need it): the compiler's texture access no longer refuses a compute
     shader; its FAU block holds the heap's handles and the dummy sampler; the dispatch's resource table has table 1.
-  - **Not claimed, probed:** `samplerMinMagFilters` (the filters read right but for the pixels of the quads the diagonal crosses, which the
-    case now leaves out, and the whole suite hasn't run with it on).
+  - **Separate filters, claimed** (2026-12-02): `samplerMinMagFilters` is on. The probe's pixels read right, and the CTS's
+    `mag_filter.linear` and `min_filter.linear` cases of every view type (nearest for the other), which draw a quad across a diagonal, pass
+    (cts.md, "Separate filters, the float targets and the level of detail"), so what the case left out (the quads the diagonal crosses)
+    reads right in them.
   - **Present and import** (2026-11-23, D174 "Mali present, as built"): `importHandle` is claimed after a whole run with it on. A
     first version packed a window's rows to `width * 4` bytes: render targets 40 and 104 pixels wide (rows of 160 and 416 bytes) drew
     and read back exactly, but the texture unit read zeros from a linear plane of 160 or 400-byte rows, which the spec then answered

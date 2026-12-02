@@ -183,11 +183,9 @@ private func read(_ m: GPUMemory, _ count: Int) -> [UInt8] {
     #expect(Array(g[0..<4]) == [0xDD, 0xCC, 0xBB, 0xAA] && Array(g[8..<16]) == [1, 2, 3, 4, 5, 6, 7, 8] && g[16] == 0xDD)
   }
 
-  @Test func theFeaturesTheBoardHasNotJudgedAreOffUntilProbed() throws {
+  @Test func theFeaturesTheBoardHasJudgedAreOn() throws {
     let (gpu, _) = try device()
     #expect(gpu.limits.features.mipmaps && gpu.limits.features.copyImage && gpu.limits.features.compressedASTC == false)
-    #expect(gpu.limits.features.importHandle && !gpu.limits.features.samplerMinMagFilters)
-    gpu.probeEnableResources()
     #expect(gpu.limits.features.importHandle && gpu.limits.features.samplerMinMagFilters)
     #expect(gpu.limits.formats(.rgba16float).sampled && gpu.limits.formats(.depth32f).sampled && gpu.limits.formats(.depth32f).depthTarget && gpu.limits.formats(.depth24stencil8).depthTarget)
   }
@@ -196,7 +194,6 @@ private func read(_ m: GPUMemory, _ count: Int) -> [UInt8] {
     let t = FakeTransport()
     t.info.textureFeatures = 0b1_0000_0000_0000_0000_0000_0000 << 0 | 1 << 22 | 0b1001_1110
     let gpu = try MaliDevice(transport: t)
-    gpu.probeEnableResources()
     // ASTC LDR (bit 22) and every ETC2 and EAC format would be needed for ETC2: bits 1 to 4 here, not 17 to 19.
     #expect(gpu.limits.features.compressedASTC && !gpu.limits.features.compressedETC2 && !gpu.limits.features.compressedBC)
     #expect(gpu.limits.formats(.astc(.b6x6)).sampled && !gpu.limits.formats(.etc2rgb8).sampled)

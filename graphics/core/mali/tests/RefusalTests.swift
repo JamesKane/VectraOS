@@ -30,7 +30,7 @@ private func unsupported(_ body: () throws -> Void) -> Bool {
     #expect(f.imageViews && f.imageSwizzle && f.images1D)
     #expect(f.copyImage && f.blitImage && f.imageRegionCopies && f.fillBuffer && f.updateBuffer && f.clearImage && f.resolveImage && f.clearAttachments)
     // The probe: separate filters are off until the board has judged them; import and direct present are on.
-    #expect(!f.samplerMinMagFilters && f.samplerAnisotropy && f.samplerCompare && f.samplerBorder && f.customBorderColor && f.unnormalizedCoordinates)
+    #expect(f.samplerMinMagFilters && f.samplerAnisotropy && f.samplerCompare && f.samplerBorder && f.customBorderColor && f.unnormalizedCoordinates)
     #expect(!f.drawIndirectCount && f.importHandle && f.presentDirect && !f.specializationConstants)
     #expect(gpu.limits.maxSamples == 16)
     // The texel-buffer capabilities are a format's own (texelbufferTests): the image capabilities are judged without them.
@@ -66,6 +66,10 @@ private func unsupported(_ body: () throws -> Void) -> Bool {
         .rgba32sint:
         // The pure integer formats are drawn into as raw tiles, never blended, one sample a pixel.
         #expect(caps.sampled && !caps.filterable && caps.renderTarget && !caps.blendable && !caps.storage && !caps.depthTarget
+                && !caps.storageAtomic && caps.renderSamples == .one, "\(format)")
+      case .r32float, .rg32float, .rgba32float:
+        // The 32-bit floats are raw targets too (and filtered, which the integers are not): never blended, one sample a pixel.
+        #expect(caps.sampled && caps.filterable && caps.renderTarget && !caps.blendable && !caps.storage && !caps.depthTarget
                 && !caps.storageAtomic && caps.renderSamples == .one, "\(format)")
       default:
         // The other colour formats are sampled and blitted; the compressed ones need the GPU's TEXTURE_FEATURES (the fake has none).
@@ -113,7 +117,7 @@ private func unsupported(_ body: () throws -> Void) -> Bool {
     try gpu.writeSampler(0, SamplerDescriptor(mipmapMode: .linear))
     try gpu.writeSampler(0, SamplerDescriptor(maxAnisotropy: 4))
     try gpu.writeSampler(0, SamplerDescriptor(compare: .less))
-    #expect(unsupported { try gpu.writeSampler(0, SamplerDescriptor(minFilter: .nearest, magFilter: .linear)) })
+    try gpu.writeSampler(0, SamplerDescriptor(minFilter: .nearest, magFilter: .linear))
     try gpu.writeSampler(0, SamplerDescriptor(filter: .nearest, addressMode: .repeat))
     let image = try gpu.makeImage(ImageDescriptor(format: .rgba8, width: 8, height: 8, usage: .sampled))
     try gpu.writeTexture(0, ImageView(image))

@@ -14,6 +14,9 @@ extension BlendDescriptor {
   {
     let full: UInt32 = (1 << UInt32(format.components)) - 1
     let mask = state.writeMask & full
+    // A logic operation applies to integer and normalised formats, not to a float one: a float target is written as the mask says.
+    var state = state
+    if format.isFloat { state.logicOp = nil }
     let d = BlendDescriptor(renderTarget: renderTarget, isSRGB: false, integer: format)
     // Nothing written: a blend shader that stores the destination as it was (a draw that stored nothing, or a descriptor in mode Off,
     // left zeros in the pixels it covered on the board).

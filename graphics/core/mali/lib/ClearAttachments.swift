@@ -93,7 +93,8 @@ extension MaliDevice {
         switch a {
         case .color(let index, let c):
           guard index >= 0 && index < count else { throw .invalid("a clear of a colour attachment the pass doesn't have") }
-          let integerTarget = planTargets[index].descriptor.format.integerColour != nil
+          // A raw float target is cleared by the float clear (its descriptor names its own memory format); an integer one by integers.
+          let integerTarget = planTargets[index].descriptor.format.integerColour.map { !$0.isFloat } ?? false
           switch c {
           case .float(let red, let green, let blue, let alpha):
             guard !integerTarget else { throw .invalid("a float clear of an integer colour attachment") }
