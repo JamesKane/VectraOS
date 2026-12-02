@@ -5,6 +5,10 @@
 # checked (chinese-wall/README.md, "Before asking the wall"). This refuses
 # any tool call that names
 #   ../linux*, ../drm-* (or the same under Projects/OS/): GPL trees;
+#   the AbyssBSD workspace's Linux, drm and vendor driver trees (linux-6.13,
+#   radxa-kernel, drm-*, the AIPU, VPU and NPU drivers, fastrpc, libdrm):
+#   GPL or mixed, so shut whole (its freebsd-src, AbyssBSD and
+#   AbyssBSD-Rust stay readable, licence checked);
 #   chinese-wall/provenance (the dirty room's audit trail);
 #   a .c or .h file in a session scratchpad (third-party source has been
 #   found there before);
@@ -38,6 +42,7 @@ e='([/"'"'"' =:]|$)'
 dirty=(
   "(^|[^A-Za-z0-9_.-])(\.\./)+(linux[A-Za-z0-9_.-]*|drm-[A-Za-z0-9_.-]*)$e"
   "/Projects/OS/(linux[A-Za-z0-9_.-]*|drm-[A-Za-z0-9_.-]*)$e"
+  "AbyssBSD-workspace/(linux[A-Za-z0-9_.-]*|drm-[A-Za-z0-9_.-]*|radxa-kernel|aipu-kmod[A-Za-z0-9_.-]*|cix-vpu-driver|vpu-kmod|Compass_NPU_Driver[A-Za-z0-9_.-]*|fastrpc|libdrm)$e"
   "chinese-wall/provenance"
   "/scratchpad/[^\"' ]*\.[ch]$e"
 )
