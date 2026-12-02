@@ -193,7 +193,7 @@ extension CoreCases {
                    tolerance: format == .depth16 ? 0.001 : 0.0001)
     }
     // The CTS's shape: no colour attachment, an empty fragment shader, depth 1 into samples 0 and 2 of a depth cleared to 0.
-    for format in [format, PixelFormat.depth24stencil8, .depth32fstencil8] where d.limits.formats(format).depthSamples.contains(4) && d.limits.formats(format).sampled {
+    for (format, discardStencil) in [(format, false), (PixelFormat.depth24stencil8, false), (.depth24stencil8, true), (.depth32fstencil8, true)] where d.limits.formats(format).depthSamples.contains(4) && d.limits.formats(format).sampled {
       let depth = try image(format, Int32(w), Int32(h), samples: 4, usage: .depthStencilTarget | .sampled)
       let one = Rect(x0: 0, y0: 0, x1: Float(w), y1: Float(h), zLeft: 1, zRight: 1, color: [1, 1, 1, 1])
       let whole = try meshBuffer([one], width: Float(w), height: Float(h))
@@ -201,15 +201,35 @@ extension CoreCases {
                                  multisample: mask(0b0101), fragment: LoinnirShaders.emptyFrag)
       var list = GPUCommandList()
       let counted = f.occlusionQueries ? try d.makeQuerySet(.occlusion, count: 1) : nil
-      list.render(RenderingInfo(colors: [], depthStencil: DepthStencilAttachment(image: depth, depthLoad: .clear, depthStore: .store, clearDepth: 0))) { r in
+      list.render(RenderingInfo(colors: [], depthStencil: DepthStencilAttachment(image: depth, depthLoad: .clear, stencilLoad: discardStencil ? .dontCare : .clear, depthStore: .store, stencilStore: discardStencil ? .discard : .store, clearDepth: 0))) { r in
         if let set = counted { r.beginQuery(set, index: 0) }
         r.draw(pso, root: whole.address, vertices: 6)
         if let set = counted { r.endQuery(set, index: 0) }
       }
       try d.writeTexture(textureBase + 142, ImageView(depth, aspects: .depth))
       defer { if let set = counted { d.destroy(set) } }
-      judgeSamples("depth, no colour, empty shader, mask 0101, \(name(format))", try fetchSamples(shader, slot: textureBase + 142, samples: 4, before: list),
+      judgeSamples("depth, no colour, empty shader, mask 0101, \(name(format))\(discardStencil ? " stencil discarded" : "")", try fetchSamples(shader, slot: textureBase + 142, samples: 4, before: list),
                    [1, 0, 1, 0], tolerance: 0.0001)
+      // The CTS's own geometry: four triangles from the centre to points 3 clip units away, indexed, at depth 1 (the whole target).
+      if !discardStencil && format == .depth24stencil8 {
+        let points: [(Float, Float)] = [(0, 0), (0, 3), (-3, 0), (0, -3), (3, 0)]
+        var verts: [Float] = []
+        for p in points { verts += [p.0, p.1, 1, 1, 1, 1, 1, 1] }
+        let vb = try d.allocate(.upload, bytes: verts.count * 4)
+        store(vb, floats: verts)
+        let ib = try d.allocate(.upload, bytes: 12 * 4)
+        let ip = unsafe ib.pointer!.assumingMemoryBound(to: UInt32.self)
+        let order: [UInt32] = [0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 1]
+        for k in 0..<12 { unsafe ip[k] = order[k] }
+        let pie = try image(format, Int32(w), Int32(h), samples: 4, usage: .depthStencilTarget | .sampled)
+        var l2 = GPUCommandList()
+        l2.render(RenderingInfo(colors: [], depthStencil: DepthStencilAttachment(image: pie, depthLoad: .clear, stencilLoad: .dontCare, depthStore: .store, stencilStore: .discard, clearDepth: 0))) { r in
+          r.drawIndexed(pso, root: vb.address, indices: ib, indexType: .uint32, count: 12)
+        }
+        try d.writeTexture(textureBase + 143, ImageView(pie, aspects: .depth))
+        judgeSamples("depth, indexed pie of four triangles, mask 0101, \(name(format))",
+                     try fetchSamples(shader, slot: textureBase + 143, samples: 4, before: l2), [1, 0, 1, 0], tolerance: 0.0001)
+      }
       // The CTS also wants the occlusion count of the samples that passed: 64 pixels of 2 samples each.
       if let set = counted {
         let count = try d.results(set, first: 0, count: 1)[0]
