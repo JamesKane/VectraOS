@@ -445,6 +445,17 @@ documentation only (provenance.md).
      3. The reset is a lottery below the OS (a DDR or PMIC handshake):
         then only a shorter reset path helps, or fewer resets (board-run
         goes through two a run).
+   - **The CIX watchdog is the SBSA one we already drive.** The wall's
+     spec (sky1-soc 5.2.1) puts the vendor watchdog (`CIXH1005`) at the
+     SBSA layout's control frame `0x16003000` and refresh frame
+     `0x16008000`, WOR refreshing: the GTDT's frame, which the kernel
+     arms and refreshes while up. A second driver would write the same
+     registers, so none is added; it doesn't reach a wedge because the
+     reset it asks for is the one that hangs (or the firmware stops it).
+     Linux's last resort, WOR 0 if PSCI returns, can't help a call that
+     never returns. Linux resets by EFI ResetSystem first (not callable
+     after ExitBootServices) and holds PCIe endpoints in PERST# and the
+     USB controllers in reset first; the xHCI half was tried (above).
    - **For the wall.** What do TF-A's and the SCP's Sky1 SYSTEM_RESET and
      SYSTEM_RESET2 do (which agent does the sequencing, which waits
      have a timeout and how long, what a power-domain request in flight
