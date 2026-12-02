@@ -324,7 +324,7 @@ extension Function {
       let dims = TexFlags.dims(i.imm)
       let compareAt = 2 + dims + (TexFlags.isArrayed(i.imm) ? 1 : 0)
       for k in 0..<n {
-        let float = (k >= 2 && k < 2 + dims && TexFlags.kind(i.imm) != TexFlags.fetch)
+        let float = (k >= 2 && k < 2 + dims + (TexFlags.isArrayed(i.imm) ? 1 : 0) && TexFlags.kind(i.imm) != TexFlags.fetch)
           || (i.imm & TexFlags.compare != 0 && k == compareAt) || (i.imm & TexFlags.gradient != 0 && k >= n - 2 * dims)
         guard t(k) == (float ? .f32 : .i32) else { throw bad(b, id, "operand \(k) has type \(t(k).name)") }
       }

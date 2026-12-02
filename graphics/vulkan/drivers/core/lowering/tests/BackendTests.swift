@@ -82,6 +82,20 @@ private let cases: [Case] = [
     layout: LoweringLayout(sets: [
       SetLayout(bindings: [DescriptorBinding(binding: 0, kind: .sampledImage, count: 4), DescriptorBinding(binding: 1, kind: .sampler)])
     ])),
+  // A cube, an arrayed and a 3D image, sampled (and the arrayed one fetched, bounded with robust image access).
+  Case(
+    shader: "cube.frag", stage: .fragment,
+    layout: LoweringLayout(sets: [SetLayout(bindings: [DescriptorBinding(binding: 0, kind: .combinedImageSampler)])])),
+  Case(
+    shader: "volume.frag", stage: .fragment,
+    layout: LoweringLayout(sets: [SetLayout(bindings: [DescriptorBinding(binding: 0, kind: .combinedImageSampler)])])),
+  Case(
+    shader: "array2d.frag", stage: .fragment,
+    layout: {
+      var l = LoweringLayout(sets: [SetLayout(bindings: [DescriptorBinding(binding: 0, kind: .combinedImageSampler)])])
+      l.robustImages = true
+      return l
+    }()),
   Case(
     shader: "geometry.vert", stage: .vertex,
     layout: LoweringLayout(

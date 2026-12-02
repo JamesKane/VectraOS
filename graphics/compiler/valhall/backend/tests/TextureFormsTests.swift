@@ -156,7 +156,7 @@ private func uv(_ inp: FragmentInput, _ lane: Int, _ loc: Int = 0) -> [Float] {
     let r = try runFragment("array", inp, textures: [texHandle0: tex], samplers: [smpHandle0: linearSampler])
     for lane in 0..<16 {
       let c = uv(inp, lane)
-      let layer = Int((c[2] + 0.5).rounded(.down))
+      let layer = Int(c[2].rounded(.toNearestOrEven))
       let lod = clampLod(quadLod(tex, lane) { Array(uv(inp, $0).prefix(2)) }, linearSampler)
       expectTexel(r.result.colours[lane][0], tex.sample(linearSampler, [c[0], c[1]], layer: layer, lod: lod), "lane \(lane) layer \(c[2])")
       expectTexel(r.result.colours[lane][1], [Float(4).bitPattern, Float(4).bitPattern, Float(4).bitPattern, Float(1).bitPattern], "size, lane \(lane)")
