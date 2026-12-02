@@ -6,6 +6,9 @@
 // the length of each call, a wait included: no call of the layer waits for work another thread has yet to submit, so a
 // wait that holds the device holds it only until the GPU is done.
 
+// Tier 1 and the host have Synchronization's Mutex; the Embedded programs (the tier 0 user libraries that link the core) do not, and
+// are single-threaded: they have no SerialDevice.
+#if !hasFeature(Embedded)
 import Synchronization
 
 /// A lock the calls of one device share.
@@ -172,3 +175,5 @@ public final class SerialDevice: GPUDevice {
     gate.run { inner.sparseImageFormats(format, dimension: dimension, samples: samples, usage: usage) }
   }
 }
+
+#endif // !hasFeature(Embedded)

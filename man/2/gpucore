@@ -342,7 +342,7 @@ A `.readback` allocation's bytes are the CPU's to read once the timeline has rea
 
 ## Threads
 
-A backend is written for one caller at a time: its tables, its heap and its timeline have no lock. A client with threads (the Vulkan layer, vulkancore(2)) gives its device to `SerialDevice`, which makes every call of the device and its queues holding one `DeviceGate`, a wait included, so a thread that waits holds the device until the GPU has reached the value. `DeviceGate.run` and `DeviceGate.call` run a closure holding the lock; the layer takes a second gate for its own tables.
+A backend is written for one caller at a time: its tables, its heap and its timeline have no lock. A client with threads (the Vulkan layer, vulkancore(2); on tier 1 and the host, not in the Embedded libraries, which have no Mutex) gives its device to `SerialDevice`, which makes every call of the device and its queues holding one `DeviceGate`, a wait included, so a thread that waits holds the device until the GPU has reached the value. `DeviceGate.run` and `DeviceGate.call` run a closure holding the lock; the layer takes a second gate for its own tables.
 
 ## Queries
 
