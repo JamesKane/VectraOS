@@ -68,6 +68,13 @@ import Testing
   #expect(f.words[0] == 0x8 | 2 << 4 | 2 << 17 | 2 << 30)
   #expect(f.words[1] == 0x0004_F000)
   #expect(ShaderProgramDescriptor.size == 32 && ShaderProgramDescriptor.alignment == 32)
+  // Requires helper threads, word 0 bit 28 (04 section 4.2.5): the fragment stage's alone.
+  var h = f
+  h.requiresHelperThreads = true
+  #expect(h.words[0] == f.words[0] | 1 << 28)
+  var c = d
+  c.requiresHelperThreads = true
+  #expect(c.words == d.words)
 }
 
 @Test func theLocalStorageRecordForNoMemoryIsAllZeroButWLSInstances() {

@@ -68,26 +68,15 @@ extension CoreCases {
   func f32(_ f: Float) -> [UInt8] { le32(f.bitPattern) }
 
   /// An 8-pixel-wide tile of the row `px`, checked to be of one colour within `tolerance`.
-  /// With `offDiagonal`, only the pixels the quad's diagonal does not cross (x + y below 5 or above 9: the pixels of 2 by 2 quads
-  /// of one triangle) are judged, as a level of detail from the quad's derivatives is only right there (the hardware's own, below);
-  /// the count of the others that read otherwise is the result.
-  @discardableResult
-  func judgeTiles(_ name: String, _ px: [UInt8], _ wants: [[UInt8]], tolerance: Int, offDiagonal: Bool = false) -> Int {
-    var onDiagonal = 0
+  func judgeTiles(_ name: String, _ px: [UInt8], _ wants: [[UInt8]], tolerance: Int) {
     for (i, want) in wants.enumerated() {
       for y in 0..<8 {
         for x in 0..<8 {
           let p = pixel(px, wants.count * 8, i * 8 + x, y)
-          if near(p, want, tolerance) { continue }
-          if offDiagonal && x + y >= 5 && x + y <= 9 {
-            onDiagonal += 1
-          } else {
-            bad("\(name): tile \(i) (\(x), \(y)) reads \(hex(p)), expected \(hex(want)) within \(tolerance)")
-          }
+          if !near(p, want, tolerance) { bad("\(name): tile \(i) (\(x), \(y)) reads \(hex(p)), expected \(hex(want)) within \(tolerance)") }
         }
       }
     }
-    return onDiagonal
   }
 
   /// A 4 by 4 image of one texel (`texel`'s bytes in every position), sampled in a tile by the pipeline of its class.
@@ -474,9 +463,14 @@ extension CoreCases {
       let minified = try d.allocate(.upload, bytes: 32 * 4)
       for (i, s) in [UInt32(19), 20, 21, 22].enumerated() { params(minified, i, texture: bigSlot, sampler: s, direction: [1, 1, 0, 0]) }
       let mpx = try drawTilesApart(implicitPSO, minified, count: 4, before: bigList)
-      let crossed = judgeTiles("lod of a minified quad", mpx, [bytes(bigColors[1]), bytes(bigColors[2]), mix(bigColors[2], bigColors[3], 0.1), bytes(bigColors[2])], tolerance: 4, offDiagonal: true)
-        + judgeTiles("lod of derivatives", ipx, [bytes(levelColors[2]), bytes(levelColors[2]), mix(levelColors[2], levelColors[3], 0.1), mix(levelColors[1], levelColors[2], 0.5)], tolerance: 4, offDiagonal: true)
-      ok("samplers: the level of the quad's derivatives (0 here) takes the same bias and maximum, and a quad minified two to one (level 1) the bias 0, 5 under a maximum of 2.1 (nearest and linear) and 1, within 4 (the pixels of the quads the diagonal crosses are not judged: \(crossed) of 272 read another level, the cause of which is not known)")
+      judgeTiles("lod of a minified quad", mpx, [bytes(bigColors[1]), bytes(bigColors[2]), mix(bigColors[2], bigColors[3], 0.1), bytes(bigColors[2])], tolerance: 4)
+      judgeTiles("lod of derivatives", ipx, [bytes(levelColors[2]), bytes(levelColors[2]), mix(levelColors[2], levelColors[3], 0.1), mix(levelColors[1], levelColors[2], 0.5)], tolerance: 4)
+      // The quad's own derivative of the coordinate (dFdx and dFdy of a tile's coordinate: one eighth a pixel, so 1 after the
+      // shader's scaling), in every pixel, the quads the diagonal crosses among them.
+      let derivPSO = try quadPipeline(LoinnirShaders.derivdiagFrag)
+      let dd = try drawTilesApart(derivPSO, implicit, count: 1, before: list)
+      judgeTiles("derivative of a coordinate", dd, [[255, 255, 0, 255]], tolerance: 8)
+      ok("samplers: the level of the quad's derivatives (0 here) takes the same bias and maximum, and a quad minified two to one (level 1) the bias 0, 5 under a maximum of 2.1 (nearest and linear) and 1, within 4, in every pixel, the quads the diagonal crosses among them, and the derivative of a coordinate in each")
       ok("samplers: a shader's level of constant zero takes the bias (+2: level 2; +1.5: halfway from 1 to 2), the minimum (3) and the maximum (bias 5, maximum 2.1: a tenth from 2 to 3), within 4")
     }
 

@@ -86,6 +86,15 @@ let linearSampler = SamplerModel(mipmap: SamplerModel.mipTrilinear, wrap: [9, 9,
     }
   }
 
+  /// A shader that takes a level of detail from its quad needs the quad's helper lanes to its end (the program descriptor says so);
+  /// one with a level of its own, or none, doesn't.
+  @Test func onlyAShaderThatReadsItsQuadRequiresHelpers() throws {
+    #expect(try compileShader("sample2d").fragment?.requiresHelpers == true)
+    #expect(try compileShader("deriv").fragment?.requiresHelpers == true)
+    #expect(try compileShader("lod").fragment?.requiresHelpers == false)
+    #expect(try compileShader("fetch").fragment?.requiresHelpers == false)
+  }
+
   @Test func anExplicitLevelIsTheLevelWord() throws {
     var inp = linearInput(scale: (0.07, 0.05))
     inp.varying = { loc, x, y in loc == 0 ? [0.05 + x * 0.07, 0.05 + y * 0.05, 0, 1] : [(x * 0.53).truncatingRemainder(dividingBy: 3.4), 0, 0, 0] }

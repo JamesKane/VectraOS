@@ -288,25 +288,34 @@ is level 0: the first three, at the tile's corner (6, 0), (7, 0) and (6, 1) of a
 1 (green) was asked for. A bias of 5 under a maximum of 2.1 clamps to level 2.1 whatever a sane level is, so only a level of detail
 that is very negative there (and clamped to the minimum 0) fits the CTS's mismatch, and fits that no other case of the group
 changes: a minimum or a limit that clamps is the same from a bad level, and `textureLod` has no derivatives. So the level of detail
-from the derivatives of a quad that two triangles share is wrong, which is not the sampler's descriptor's. A constant level zero
-takes the sampler's bias as a variable zero does (no change was needed: the compiler's `none` mode applies it). What the helper
-lane gives the quad, and whether the compiler's staging or the hardware's rule is at fault, is a question (below).
+from the derivatives of a quad that two triangles share was wrong, which is not the sampler's descriptor's. A constant level zero
+takes the sampler's bias as a variable zero does (no change was needed: the compiler's `none` mode applies it).
+
+**The cause and the fix.** The shader program descriptor's "requires helper threads" bit (word 0 bit 28; valhall 04 section
+4.2.5) was clear, as the reference driver leaves it for a shader that only takes derivatives (its policy sets it for a barrier
+alone), and the compiler's shaders carry no discard flow, so by the spec's reading the helper lanes live to the end. On the board
+they don't: with the bit clear a quad that two triangles share read level 0 and a coordinate's derivative wrong (loinnir-test, a
+probe of both settings in one run: 16 of the 34 pixels of the diagonal's quads read another level and 2 a derivative wrong, none
+off the diagonal; with the bit set, none of either). The backend now says which fragment shaders need helpers (a texture
+instruction whose level is computed, a `TEX_GRADIENT` of coordinates, `CLPER`, `WMASK`: the reference's own list, `bi_instr_uses_helpers`)
+and the descriptor of such a shader sets the bit; the others leave it clear. Why the reference needs no bit for derivatives is not
+known (its descriptors may be set otherwise than ours); the board's answer is what is built.
 
 Custom shards of at most 120 cases from the mustpass, on the board before (main's image at 6391d4c6, built clean) and after (the
-image of dbea47d4, built clean; both from this tree's `esp-board-vkcts` with the shard's list as its `lib/vk-cts/shard`):
+image of dbea47d4, built clean, which is main's code; the last column from the image of the commit that sets the bit, built clean; both from this tree's `esp-board-vkcts` with the shard's list as its `lib/vk-cts/shard`):
 
 | shard | cases | before: pass / fail / not supported | after: pass / fail / not supported |
 |---|---:|---|---|
-| A: `pipeline.monolithic.sampler.view_type` of r8g8b8a8_unorm, `mag_filter` and `min_filter` (linear and nearest) and `mipmap.{linear,nearest}.lod` (7 each), the view types 1d, 1d_array, 2d, 2d_array, 3d, cube | 108 | 84 / 24 / 0 | 96 / 12 / 0 |
+| A: `pipeline.monolithic.sampler.view_type` of r8g8b8a8_unorm, `mag_filter` and `min_filter` (linear and nearest) and `mipmap.{linear,nearest}.lod` (7 each), the view types 1d, 1d_array, 2d, 2d_array, 3d, cube | 108 | 84 / 24 / 0 | 96 / 12 / 0, then 108 / 0 / 0 with the helper threads |
 | B: `sampler.border_swizzle`, 60 evenly spaced, and `sampler.exact_sampling`, 60 | 120 | 14 / 7 / 99 | 24 / 0 / 96 |
-| C: the same groups as A for r16g16b16a16_sfloat, d32_sfloat, r8_unorm and r32g32b32a32_sfloat, on 2d, 3d and 1d_array (every sixth case left out) | 120 | 96 / 24 / 0 | 112 / 8 / 0 |
+| C: the same groups as A for r16g16b16a16_sfloat, d32_sfloat, r8_unorm and r32g32b32a32_sfloat, on 2d, 3d and 1d_array (every sixth case left out) | 120 | 96 / 24 / 0 | 112 / 8 / 0, then 120 / 0 / 0 with the helper threads |
 
-Shard A's 24 failures before were 12 `createSampler` refusals and 12 `select_bias_2_1`; after, the 12 that remain are the
-`select_bias_2_1` of each view type in both mip modes. Shard B's seven failures before were all `createImage` of the float target
+Shard A's 24 failures before were 12 `createSampler` refusals and 12 `select_bias_2_1`; after the first change the 12 that
+remained were the `select_bias_2_1` of each view type in both mip modes, and with the helper threads (below) none. Shard B's seven failures before were all `createImage` of the float target
 (`border_swizzle` of a8b8g8r8, b5g6r5, r16g16, r16g16b16a16 unorm, r8 snorm, r8 unorm and r8g8b8a8 unorm), none after; three more
-cases that were not supported now pass. Shard C's 24 failures were 16 refusals and 8 `select_bias_2_1`; the 8 remain (the
-nearest-mip case of r16g16b16a16_sfloat, d32_sfloat and r8_unorm on 2d and 3d, and of r16g16b16a16_sfloat and r8_unorm on
-1d_array). The after run is one boot of the three lists in one shard (348 cases, 35 batches, none unfinished or killed); the
+cases that were not supported now pass. Shard C's 24 failures were 16 refusals and 8 `select_bias_2_1`; the 8 remained after
+the first change (the nearest-mip case of r16g16b16a16_sfloat, d32_sfloat and r8_unorm on 2d and 3d, and of r16g16b16a16_sfloat and
+r8_unorm on 1d_array) and are gone with the helper threads. The after run is one boot of the three lists in one shard (348 cases, 35 batches, none unfinished or killed); the
 before runs are three boots, one for each list. board-test passed on the board at dbea47d4's image.
 
 ### The interpolation cases
