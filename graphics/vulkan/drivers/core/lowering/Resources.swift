@@ -147,13 +147,17 @@ extension Rewriter {
     }
   }
 
-  /// A 1D or 2D (a 1D one may be arrayed), single-sampled colour image, a texel buffer, or an input attachment: the kinds the heap holds.
+  /// A 1D, 2D, 3D or cube (the 1D, 2D and cube ones may be arrayed), single-sampled colour image, a texel buffer, or an input
+  /// attachment: the kinds the heap holds. A storage image is 1D or 2D, arrayed or not (the compiler's storage accesses).
   func checkImage(_ t: UInt32) throws(LoweringError) {
     guard case .image(_, let dim, let depth, let arrayed, let multisampled, let usage)? = typeOf(t) else { return }
     switch dim {
     case 0, 1: break
-    case 2: throw .unsupported("a 3D image")
-    case 3: throw .unsupported("a cube image")
+    case 2:
+      if usage == 2 { throw .unsupported("a 3D storage image") }
+      if arrayed { throw .invalid("an arrayed 3D image") }
+    case 3:
+      if usage == 2 { throw .unsupported("a cube storage image") }
     case 4: throw .unsupported("a rect image")
     case 5:
       // A texel buffer is read (sampled: texelFetch) or read and written (storage: imageLoad, imageStore, the atomics).
@@ -165,7 +169,6 @@ extension Rewriter {
       if arrayed || depth == 1 { throw .invalid("an arrayed or depth input attachment") }
     default: throw .unsupported("an image of dimension \(dim)")
     }
-    if dim != 0 && arrayed { throw .unsupported("an arrayed image") }
     if dim != 5 && dim != 6 {
       if multisampled { throw .unsupported("a multisampled image") }
       if depth == 1 { throw .unsupported("a depth image") }

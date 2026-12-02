@@ -132,7 +132,11 @@ extension Executor {
         }
       }
     }
-    if t.array { lane.array = Int(next()) }
+    if t.array {
+      // The layer of a sample is a float, rounded to the nearest (even) layer; the sampler clamps it to the array (03 section 3.7).
+      let v = f32(next())
+      lane.array = v.isNaN ? 0 : Int(max(-1e9, min(1e9, v)).rounded(.toNearestOrEven))
+    }
     if t.compare { lane.compare = f32(next()) }
     if t.texelOffset { lane.offset = next() }
     switch t.lod {

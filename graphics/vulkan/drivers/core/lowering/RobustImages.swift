@@ -25,8 +25,9 @@ extension Rewriter {
     // A storage image that is not a texel buffer is the hardware's.
     if inst.op == SPV.opImageRead && dim != 5 { return false }
     if multisampled { throw .unsupported("a multisampled image fetched with robust image access") }
-    guard dim == 0 || dim == 1 || dim == 5, case .vector(let element, let channels)? = typeOf(w[0]) else { return false }
-    let components = dim == 1 || (dim == 0 && arrayed) ? 2 : 1
+    guard dim == 0 || dim == 1 || dim == 2 || dim == 5, case .vector(let element, let channels)? = typeOf(w[0]) else { return false }
+    // The coordinate's components: the dimensions (1D 1, 2D 2, 3D 3) and the layer of an arrayed image (a cube is not fetched).
+    let components = dim == 5 ? 1 : Int(dim) + 1 + (arrayed ? 1 : 0)
     let image = w[2]
     usedImageQuery = true
 

@@ -63,7 +63,7 @@ final class CoreCases {
   /// The cases whose lines are printed again at the end (the board's serial console drops lines): multisampling, the clears and
   /// the kept depth and stencil.
   func reprinted(_ what: String) -> Bool {
-    for prefix in ["msaa", "integer targets", "clears", "transfers", "blit", "copy region", "depth kept", "stencil kept", "layers", "heap return", "multiview", "viewports", "sparse"] where what.utf8.starts(with: prefix.utf8) { return true }
+    for prefix in ["msaa", "integer targets", "clears", "transfers", "blit", "copy region", "depth kept", "stencil kept", "layers", "heap return", "multiview", "viewports", "sparse", "2d array", "1d array"] where what.utf8.starts(with: prefix.utf8) { return true }
     return false
   }
 
@@ -1459,6 +1459,8 @@ final class CoreCases {
     lap("cube", t)
     t = Clock.monotonic()
     do throws(GPUError) { try oneDimensional() } catch { caught("1d", error) }
+    do throws(GPUError) { try array2D() } catch { caught("2d array", error) }
+    do throws(GPUError) { try array1D() } catch { caught("1d array", error) }
     do throws(GPUError) { try swizzle() } catch { caught("swizzle", error) }
     do throws(GPUError) { try customBorder() } catch { caught("custom border", error) }
     do throws(GPUError) { try texelBuffers() } catch { caught("texel buffers", error) }

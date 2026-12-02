@@ -154,13 +154,9 @@ extension Lowerer {
     var layer: ValueID? = nil
     if arrayed {
       let l = c.removeLast()
-      if fetch {
-        layer = l
-      } else {
-        // The layer is a float to round (the nearest, halves up).
-        let half = f.constant(.f32, UInt64(Float(0.5).bitPattern))
-        layer = emit(.fptosi, .i32, [emit(.ffloor, .f32, [emit(.fadd, .f32, [l, half])])])
-      }
+      // A fetch's layer is an integer. A sample's is the float the shader has: the texture unit rounds it to the nearest layer
+      // and clamps it to the array (the sampler's bit 26), on the board (an integer there reads as a denormal float, layer 0).
+      layer = l
     }
     for v in c {
       if fetch {

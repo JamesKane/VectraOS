@@ -665,10 +665,24 @@ private func expectCoreShaped(_ words: [UInt32], pushBlocks: Int = 1, sourceLoca
 }
 
 @Suite struct LoweringErrorTests {
-  @Test func whatTheLayerLeavesOutIsNamed() throws {
+  /// A combined image sampler of a cube, a 2D array and a 3D image is the heap's texture of the program's own image type
+  /// (dimension 3, 1 arrayed, 2), as a 1D or 2D one is.
+  @Test func cubeArrayedAndVolumeImagesAreTheHeapsTextures() throws {
     let layout = LoweringLayout(sets: [SetLayout(bindings: [DescriptorBinding(binding: 0, kind: .combinedImageSampler)])])
-    #expect(throws: LoweringError.unsupported("a cube image")) {
-      _ = try lowered("cube.frag", stage: .fragment, layout: layout)
+    // OpTypeImage: id, sampled type, dimension, depth, arrayed, multisampled, sampled, format.
+    for (name, dimension, arrayed) in [("cube.frag", 3, 0), ("array2d.frag", 1, 1), ("volume.frag", 2, 0)] as [(String, UInt32, UInt32)] {
+      let words = try lowered(name, stage: .fragment, layout: layout)
+      #expect(instructions(words, op: 25).contains { $0[2] == dimension && $0[4] == arrayed && $0[6] == 1 }, "\(name)")
+      let bindings = instructions(words, op: 71).filter { $0[1] == 33 }.map { $0[2] }.sorted()
+      #expect(bindings == [0, 1], "\(name)")
+    }
+  }
+
+  @Test func whatTheLayerLeavesOutIsNamed() throws {
+    // A storage image of a volume or a cube is the hardware's to read only sampled.
+    let layout = LoweringLayout(sets: [SetLayout(bindings: [DescriptorBinding(binding: 0, kind: .storageImage)])])
+    #expect(throws: LoweringError.unsupported("a 3D storage image")) {
+      _ = try lowered("storagevolume.comp", stage: .compute, layout: layout)
     }
   }
 
