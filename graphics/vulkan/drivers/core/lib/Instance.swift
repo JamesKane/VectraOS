@@ -429,7 +429,11 @@ func core_vkGetPhysicalDeviceImageFormatProperties(_ physicalDevice: VkPhysicalD
   guard let d = unsafe Handle.get(physicalDevice, PhysicalDeviceObject.self), let p = unsafe pImageFormatProperties else {
     return VK_ERROR_INITIALIZATION_FAILED
   }
-  guard let props = imageFormatProperties(format, type, usage, flags, d.gpu.limits) else { return VK_ERROR_FORMAT_NOT_SUPPORTED }
+  // A combination the device doesn't support comes back with every member zero.
+  guard let props = imageFormatProperties(format, type, usage, flags, d.gpu.limits) else {
+    unsafe p.pointee = VkImageFormatProperties()
+    return VK_ERROR_FORMAT_NOT_SUPPORTED
+  }
   unsafe p.pointee = props
   return VK_SUCCESS
 }
@@ -442,7 +446,10 @@ func core_vkGetPhysicalDeviceImageFormatProperties2(_ physicalDevice: VkPhysical
     let p = unsafe pImageFormatProperties
   else { return VK_ERROR_INITIALIZATION_FAILED }
   guard let props = unsafe imageFormatProperties(i.pointee.format, i.pointee.type, i.pointee.usage, i.pointee.flags, d.gpu.limits)
-  else { return VK_ERROR_FORMAT_NOT_SUPPORTED }
+  else {
+    unsafe p.pointee.imageFormatProperties = VkImageFormatProperties()
+    return VK_ERROR_FORMAT_NOT_SUPPORTED
+  }
   unsafe p.pointee.imageFormatProperties = props
   return VK_SUCCESS
 }

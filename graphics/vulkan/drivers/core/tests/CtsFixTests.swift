@@ -128,6 +128,22 @@ extension VulkanCoreDriverTests {
     #expect(data == [7, 0, 7, 0])
   }
 
+  @Test func aCombinationOfImageFormatTypeAndUsageTheDeviceDoesntTakeIsSaidSoWithEveryMemberZero() throws {
+    let vk = fullVK()
+    var props = VkImageFormatProperties(maxExtent: VkExtent3D(width: 7, height: 7, depth: 7), maxMipLevels: 7, maxArrayLayers: 7,
+                                        sampleCounts: 7, maxResourceSize: 7)
+    let r = vk.fn("vkGetPhysicalDeviceImageFormatProperties", PFN_vkGetPhysicalDeviceImageFormatProperties.self)(
+      vk.physical, VK_FORMAT_UNDEFINED, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_SAMPLED_BIT.rawValue, 0, &props)
+    #expect(r == VK_ERROR_FORMAT_NOT_SUPPORTED)
+    #expect(props.maxExtent.width == 0 && props.maxMipLevels == 0 && props.maxArrayLayers == 0)
+    #expect(props.sampleCounts == 0 && props.maxResourceSize == 0)
+    // One it takes has at least the 2 GiB of resource size Vulkan requires, a row of two-byte texels included.
+    var row = VkImageFormatProperties()
+    let ok = vk.fn("vkGetPhysicalDeviceImageFormatProperties", PFN_vkGetPhysicalDeviceImageFormatProperties.self)(
+      vk.physical, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_SAMPLED_BIT.rawValue, 0, &row)
+    #expect(ok == VK_SUCCESS && row.maxResourceSize >= 1 << 31)
+  }
+
   @Test func anImageMadeToAliasAnotherIsMadeLikeAnyOther() throws {
     let vk = fullVK()
     let (r, image) = vk.fullImage(VK_IMAGE_TYPE_2D, VK_FORMAT_R8G8B8A8_UNORM, 8, 8, usage: sampledUsage,
