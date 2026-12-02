@@ -38,11 +38,18 @@ final class CoreCases {
 
   // MARK: Reporting
 
+  /// The first failures of the resource cases (`bad`), which `fail` prints again with its own message.
+  var failureNotes: [String] = []
+
   func fail(_ what: String) -> Never {
-    // (Printed again: the board's serial console drops lines, and the run ends here.)
+    // (Printed again: the board's serial console drops lines, and the run ends here. The first wait lets the debuglog drain the burst
+    // of lines before it, which it drops what is printed into while it is full.)
+    var until = Clock.monotonic() + 1_500_000_000
+    while Clock.monotonic() < until {}
     for _ in 0..<3 {
       print("loinnir-test: FAILED: core: \(what)")
-      let until = Clock.monotonic() + 700_000_000
+      for n in failureNotes { print("loinnir-test: FAILED: core: first failures: \(n)") }
+      until = Clock.monotonic() + 700_000_000
       while Clock.monotonic() < until {}
     }
     Process.exit(code: 1)
