@@ -103,7 +103,11 @@ extension CoreCases {
     store(upload, bytes: data)
     let texture = try image(.rgba8, 8, 1, layers: 3, dimension: .d1, usage: .sampled | .copyDestination)
     var list = GPUCommandList()
-    list.copy(upload, to: texture)
+    // (The whole-level copy is of one layer: the three layers are a region of their own.)
+    list.copy(upload, to: texture, regions: [
+      BufferImageRegion(subresource: ImageSubresourceLayers(aspects: .color, mip: 0, baseLayer: 0, layerCount: 3),
+                        imageExtent: Extent3D(width: 8, height: 1, depth: 1))
+    ])
     let slot = textureBase + 127
     try d.writeTexture(slot, ImageView(texture, dimension: .d1Array))
     try d.writeSampler(1, SamplerDescriptor(filter: .nearest, addressMode: .clampToEdge, mipmapMode: .nearest))
