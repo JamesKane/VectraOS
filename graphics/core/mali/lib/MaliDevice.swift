@@ -374,7 +374,7 @@ public final class MaliDevice: GPUDevice, GPUQueue {
   /// The driver's growing tiler heap (Transport.createTilerHeap), where it has one: then the heap context and chunk are its own and
   /// `tilerHeap` holds the geometry buffer alone.
   var driverHeap: (handle: UInt32, context: UInt64, chunk: UInt64)?
-  static let tilerMaxChunks: UInt32 = 32
+  static let tilerMaxChunks: UInt32 = 128
   static let tilerTargetInFlight: UInt32 = 8
   static let tilerChunkBytes: UInt64 = 8 << 20
   /// The ring of each of the group's queues: a job is a 128-byte sequence of the kernel's (panthor 07 section 7.4.4).

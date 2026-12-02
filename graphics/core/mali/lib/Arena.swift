@@ -106,7 +106,8 @@ extension MaliDevice {
   /// step that needs more makes it again; the old one goes once the work submitted before is done.
   func stepStorage(_ bytes: Int, workgroup: Bool, held: inout [Region]) throws(GPUError) -> UInt64 {
     if let r = workgroup ? workgroupStorage : threadStorage, r.size >= bytes { return r.address }
-    let r = try makeRegion(bytes, window: true)
+    // Workgroup memory is GPU-cacheable: an atomic on memory that is not does nothing (the atomics are done at the L2).
+    let r = try makeRegion(bytes, window: true, gpuCacheable: workgroup)
     if let old = workgroup ? workgroupStorage : threadStorage { held.append(old) }
     if workgroup { workgroupStorage = r } else { threadStorage = r }
     return r.address
