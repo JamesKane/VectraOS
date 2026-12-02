@@ -27,7 +27,7 @@ public final class DeviceGate: Sendable {
 }
 
 /// The queue of a `SerialDevice`: its submissions take the device's lock.
-public final class SerialQueue: GPUQueue {
+public final class SerialQueue: GPUQueue, @unchecked Sendable {
   let inner: any GPUQueue
   let gate: DeviceGate
   init(_ inner: any GPUQueue, gate: DeviceGate) {
@@ -44,8 +44,9 @@ public final class SerialQueue: GPUQueue {
   }
 }
 
-/// A device whose every call is made holding one lock, so threads may share it.
-public final class SerialDevice: GPUDevice {
+/// A device whose every call is made holding one lock, so threads may share it (so it is Sendable though its inner device
+/// is not: every use of `inner` is under `gate`).
+public final class SerialDevice: GPUDevice, @unchecked Sendable {
   public let inner: any GPUDevice
   public let gate: DeviceGate
   private let graphics: SerialQueue
