@@ -220,7 +220,7 @@ each view type evenly spaced in the mustpass's order; on the board before (main'
 | shard | cases | before: pass / fail / not supported | after: pass / fail / not supported |
 |---|---:|---|---|
 | `sampler.view_type` | 120 | 0 / 66 / 54 | 56 / 10 / 54 |
-| `image.suballocation` (separate and combined) | 120 | 0 / 72 / 48 | not run (the board hung, below) |
+| `image.suballocation` (separate and combined) | 120 | 0 / 72 / 48 | 72 / 0 / 48 (run after the power-cycle, same image) |
 | `image_view.view_type` | 120 | 120 / 0 / 0 | not run (the board hung, below) |
 
 Before, the 66 failures of the sampler shard were 44 refusals (15 each of 2D array and 3D, 7 each of cube and cube
@@ -246,7 +246,7 @@ refused by name).
 The board hung at the reset that ends a run (the console ends at `PSCI SYSTEM_RESET`, nothing answers its address) after the
 sampler shard's run, so the image and image_view shards' runs after the change, and a shard of the cases the work item names
 (`image_view` of r8g8b8a8_unorm across the view types, the sampler's `select_bias_3_1`, `image.suballocation` sizes `13x1_array_of_3`,
-`512x1_array_of_3`, `13x13_array_of_3`), were not made: the owner power-cycles it.
+`512x1_array_of_3`, `13x13_array_of_3`), were not made: the owner power-cycles it. After the power-cycle the image shard ran from the same image (72 passed, none failed); the board then reset back into FreeBSD, whose loader ran, and FreeBSD never answered, so the image_view shard and the named cases are still not run.
 
 ### The interpolation cases
 
