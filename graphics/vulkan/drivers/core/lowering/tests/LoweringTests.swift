@@ -318,6 +318,43 @@ private func expectCoreShaped(_ words: [UInt32], pushBlocks: Int = 1, sourceLoca
     #expect(color == [0x00, 0x80, 0xFF, 0x40].map { Float($0) / 255 })
   }
 
+  @Test func theEightBitFormatsConvertEachByteAsTheirKindSays() throws {
+    // One vertex of four bytes at offset 0: -128, 127, 0 and 192 as bytes, read as each of the float kinds.
+    let bytes4: [UInt8] = [0x80, 0x7F, 0x00, 0xC0]
+    let cases: [(ByteMode, [Float])] = [
+      (.unorm, [128 / 255, 127 / 255, 0, 192 / 255]),
+      (.snorm, [-1, 1, 0, -64 / 127]),
+      (.uscaled, [128, 127, 0, 192]),
+      (.sscaled, [-128, 127, 0, -64]),
+    ]
+    for (mode, want) in cases {
+      let layout = LoweringLayout(
+        vertexBindings: [VertexBinding(binding: 0, stride: 4), VertexBinding(binding: 1, stride: 8, perInstance: true)],
+        vertexAttributes: [
+          VertexAttribute(location: 0, binding: 1, format: .rgb32Float, offset: 0),
+          VertexAttribute(location: 1, binding: 0, format: .byteComponents(4, mode), offset: 0),
+          VertexAttribute(location: 2, binding: 1, format: .rg32Float, offset: 0),
+        ])
+      let words = try lowered("geometry.vert", stage: .vertex, layout: layout)
+      let ir = try IRModule.lower(try SPIRVModule.parse(words: words))
+      try ir.verify()
+      let machine = Machine(ir)
+      var mem = FakeMemory(machine)
+      let vb0 = mem.place(bytes4)
+      let vb1 = mem.place(f32(1, 2, 3, 0.25, 8, 0))
+      var roots = [UInt64](repeating: 0, count: 8)
+      roots[0] = vb0
+      roots[1] = vb1
+      machine.push = le(mem.root(vertexBuffers: roots), bytes: 8)
+      machine.vertexIndex = 0
+      try machine.dispatch(groups: (1, 1, 1))
+      var colorOutput = 0
+      for (n, o) in ir.outputs.enumerated() where o.location == 0 && o.builtin < 0 { colorOutput = n }
+      let color = machine.stageOutputs[colorOutput]!.map { Float(bitPattern: UInt32(truncatingIfNeeded: $0)) }
+      #expect(color == want, "\(mode): \(color)")
+    }
+  }
+
   @Test func attributesAtAnyOffsetAndStrideAreFetchedByTheByte() throws {
     // An 18-byte stride, a float3 at offset 2 and a colour at offset 14 (four bytes, or two): no word of the buffer is aligned for
     // the attribute, and only the bytes it names are read.

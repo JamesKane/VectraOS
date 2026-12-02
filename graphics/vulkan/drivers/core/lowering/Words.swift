@@ -72,7 +72,10 @@ enum SPV {
   static let opConvertFToS: UInt16 = 110
   static let opImageWrite: UInt16 = 99
   static let opConvertFToU: UInt16 = 109
+  static let opConvertSToF: UInt16 = 111
   static let opConvertUToF: UInt16 = 112
+  static let opFOrdLessThan: UInt16 = 184
+  static let opShiftRightArithmetic: UInt16 = 195
   static let opUConvert: UInt16 = 113
   static let opConvertPtrToU: UInt16 = 117
   static let opConvertUToPtr: UInt16 = 120

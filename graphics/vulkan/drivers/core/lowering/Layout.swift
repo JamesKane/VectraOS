@@ -124,6 +124,9 @@ public struct SetLayout: Sendable, Equatable {
   }
 }
 
+/// How a byte of a vertex attribute becomes a component.
+public enum ByteMode: Sendable, Equatable { case unorm, snorm, uscaled, sscaled, uint, sint }
+
 /// A vertex attribute's format, as the shader converts it from the buffer's words.
 public enum VertexFormat: Sendable, Equatable {
   case r32Float, rg32Float, rgb32Float, rgba32Float
@@ -133,8 +136,11 @@ public enum VertexFormat: Sendable, Equatable {
   case rgba8Unorm
   /// Two bytes, or one, to floats in [0, 1] (the missing components are 0 and 1, as for every format).
   case rg8Unorm, r8Unorm
+  /// One to four bytes, each component one byte, converted as `mode` says (the other 8-bit formats).
+  case byteComponents(Int, ByteMode)
   public var bytes: Int {
     switch self {
+    case .byteComponents(let n, _): n
     case .r32Float, .r32Uint, .r32Sint, .rgba8Unorm: 4
     case .rg8Unorm: 2
     case .r8Unorm: 1

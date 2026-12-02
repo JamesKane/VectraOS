@@ -243,7 +243,14 @@ extension MaliDevice {
     var viewMask: UInt32 = 0
     for (command, drawnClear) in drawnClears(list.commands) {
       switch command {
-      case .beginRendering(let info):
+      case .beginRendering(let given):
+        var info = given
+        // A pass of depth or stencil alone has a colour target beside it that nothing writes (`scratchTarget`).
+        if info.colors.isEmpty {
+          let layers = info.viewMask != 0 ? UInt32(32 - info.viewMask.leadingZeroBitCount) : max(info.layerCount, 1)
+          let image = try scratchTarget(width: info.width, height: info.height, layers: layers, samples: info.samples)
+          info.colors = [Attachment(image: image, load: .dontCare, store: .discard)]
+        }
         guard info.colors.count >= 1 && info.colors.count <= 8 else { throw .unsupported("a pass with \(info.colors.count) attachments") }
         let a = info.colors[0]
         guard let record = images[a.image.handle] else { throw .invalid("an image that isn't this device's") }
@@ -278,6 +285,9 @@ extension MaliDevice {
           planTargets.append(r)
         }
         loads = false
+        if record.descriptor.dimension == .d3, info.colors.contains(where: { if case .load = $0.load { return true } else { return false } }) {
+          throw .unsupported("keeping the contents of a slice of a 3D image: the frame shader reads layers an array stride apart")
+        }
         switch a.load {
         case .clear(let r, let g, let b, let alpha): clear = [r, g, b, alpha]
         case .dontCare: clear = [0, 0, 0, 0]
@@ -302,9 +312,6 @@ extension MaliDevice {
           if let v = ds.resolve {
             guard let r = images[v.image.handle] else { throw .invalid("an image that isn't this device's") }
             zs!.resolve = (r, v)
-          }
-          if zs!.loadDepth && zs!.loadStencil {
-            throw .unsupported("keeping both the depth and the stencil of one image: the frame shader loads one plane")
           }
         }
       case .endRendering:
@@ -344,6 +351,9 @@ extension MaliDevice {
             return out
           }
           func clearStep(_ image: ImageRecord, _ view: ImageView, _ c: [Float]) throws(GPUError) {
+            if image.descriptor.dimension == .d3 {
+              throw .unsupported("a pass that draws nothing into slices of a 3D image: the clear kernel clears a whole level")
+            }
             try transfer(.clearColor(image, .float(c[0], c[1], c[2], c[3]), range(view)))
           }
           if !loads { try clearStep(record, views[0], clear) }
@@ -1028,26 +1038,36 @@ extension MaliDevice {
   /// of the view's level of a plane whose layout is `layout`, `plane` bytes into the view's image's region; their plane descriptors follow at
   /// 64 bytes. The shaders read the layer they run for (its frame argument, 08 section 8.12) and the sample (05 section 5.9.1).
   func frameHeap(_ layout: ImageLayout, plane: Int, view: ImageView, layers: Int, held: inout [Region]) throws(GPUError) -> Region {
+    try frameHeap([(layout, plane)], view: view, layers: layers, held: &held)
+  }
+
+  /// A frame shader's heap of several planes of one image (a pass that keeps its depth and its stencil): the sampler (entry 0), each
+  /// plane as a texture (entries 1 to n), and the plane descriptors after the entries.
+  func frameHeap(_ planes: [(layout: ImageLayout, plane: Int)], view: ImageView, layers: Int, held: inout [Region]) throws(GPUError) -> Region {
     let record = self.images[view.image.handle]
     guard let owner = record else { throw .invalid("an image that isn't this device's") }
-    let planeAt = 64
+    let planeAt = planes.count == 1 ? 64 : 32 * (planes.count + 1)
     let mip = Int(view.baseMip)
     let base = Int(view.baseLayer)
-    let region = try scratch(planeAt + PlaneDescriptor.size * layers, held: &held)
+    let region = try scratch(planeAt + PlaneDescriptor.size * layers * planes.count, held: &held)
     do throws(DescriptorError) {
       var at = planeAt
-      for p in layout.planes(base: owner.region.address + UInt64(plane), levels: mip..<(mip + 1), layers: base..<(base + layers)) {
-        store(try p.words(), in: region, at: at)
-        at += PlaneDescriptor.size
-      }
       let sampler = try SamplerWords(wrapS: .clampToEdge, wrapT: .clampToEdge, wrapR: .clampToEdge, minFilter: .nearest,
                                      magFilter: .nearest).words()
       store(sampler, in: region, at: 0)
-      let level = layout.levels[mip]
-      let texture = try TextureDescriptor(
-        format: layout.format, width: level.width, height: level.height, layout: layout.kind, layers: layers,
-        sampleCountLog2: UInt32(layout.samples.trailingZeroBitCount), surfaces: region.address + UInt64(planeAt)).words()
-      store(texture, in: region, at: 32)
+      for (k, p) in planes.enumerated() {
+        let layout = p.layout
+        let first = at
+        for d in layout.planes(base: owner.region.address + UInt64(p.plane), levels: mip..<(mip + 1), layers: base..<(base + layers)) {
+          store(try d.words(), in: region, at: at)
+          at += PlaneDescriptor.size
+        }
+        let level = layout.levels[mip]
+        let texture = try TextureDescriptor(
+          format: layout.format, width: level.width, height: level.height, layout: layout.kind, layers: layers,
+          sampleCountLog2: UInt32(layout.samples.trailingZeroBitCount), surfaces: region.address + UInt64(first)).words()
+        store(texture, in: region, at: 32 * (k + 1))
+      }
     } catch { throw .unsupported("the texture unit can't describe the attachment to load") }
     return region
   }
@@ -1062,8 +1082,22 @@ extension MaliDevice {
 
   /// The second pre-frame shader that loads a depth or a stencil plane (08 section 8.2.1.1): the shader (compiled once) and a heap
   /// of its own for this pass, as `preload`'s: the nearest sampler (entry 0) and the plane as a texture (entry 1).
-  func zsPreload(of image: ImageRecord, view: ImageView, layers: Int, stencil: Bool, held: inout [Region]) throws(GPUError) -> FramePreload {
+  func zsPreload(of image: ImageRecord, view: ImageView, layers: Int, stencil: Bool, both: Bool = false, held: inout [Region]) throws(GPUError) -> FramePreload {
     let ms = image.descriptor.samples > 1
+    if both {
+      // Both planes in one shader: the depth plane is texture 1 of its heap and the stencil plane texture 2.
+      guard let depth = image.planes.first(where: { $0.aspect == .depth }), let stencilPlane = image.planes.first(where: { $0.aspect == .stencil })
+      else { throw .unsupported("loading an image with no depth or stencil plane") }
+      let shader = try frameShader(ms ? MaliShaders.preloadDepthStencilMSFrag : MaliShaders.preloadDepthStencilFrag, key: 6 + (ms ? 1 : 0))
+      let region = try frameHeap([(depth.layout, depth.offset), (stencilPlane.layout, stencilPlane.offset)], view: view, layers: layers, held: &held)
+      return FramePreload(
+        shader: shader, heapAddress: region.address, heapBytes: 96,
+        images: [
+          BindingHandle(set: 0, binding: 0, handle: DescriptorHeap.handle(index: 1)),
+          BindingHandle(set: 0, binding: 1, handle: DescriptorHeap.handle(index: 0)),
+          BindingHandle(set: 0, binding: 2, handle: DescriptorHeap.handle(index: 2)),
+        ], dummySampler: DescriptorHeap.handle(index: 0))
+    }
     let code = stencil ? (ms ? MaliShaders.preloadStencilMSFrag : MaliShaders.preloadStencilFrag)
       : (ms ? MaliShaders.preloadDepthMSFrag : MaliShaders.preloadDepthFrag)
     let shader = try frameShader(code, key: (stencil ? 4 : 2) + (ms ? 1 : 0))
@@ -1087,10 +1121,13 @@ extension MaliDevice {
     let plane = image.planes.first(where: { $0.aspect == aspect }) ?? image.planes.first
     let layout = plane?.layout ?? image.layout
     let level = layout.levels[min(Int(view.baseMip), layout.levels.count - 1)]
-    let offset = (plane?.offset ?? 0) + Int(view.baseLayer) * layout.arrayStride + level.offset
+    // The layers of a 2D view of a 3D image are the slices of its level, a surface stride apart.
+    let volume = image.descriptor.dimension == .d3
+    let layerStride = volume ? level.surfaceStride : layout.arrayStride
+    let offset = (plane?.offset ?? 0) + Int(view.baseLayer) * layerStride + level.offset
     // An AFBC plane's "surface stride" slot is its body's offset from the header area (valhall 08 sections 8.4.4 and 8.5.1).
     let surface = layout.kind == .afbc ? level.bodyOffset : level.surfaceStride
-    return (image.region.address + UInt64(offset), level.rowStride, surface, layout.arrayStride, level.width, level.height)
+    return (image.region.address + UInt64(offset), level.rowStride, surface, layerStride, level.width, level.height)
   }
 
   func renderJobs(_ pass: DrawPass, chain: StepChain?, held: inout [Region]) throws(GPUError) -> [MaliJob] {
@@ -1232,7 +1269,7 @@ extension MaliDevice {
     }
     if pass.load { request.preload = try preload(of: target, view: pass.views[0], layers: pass.layers, held: &held) }
     if let z = pass.zs, let view = pass.zsView, z.loadDepth || z.loadStencil {
-      request.zsPreload = try zsPreload(of: z.image, view: view, layers: pass.layers, stencil: z.loadStencil, held: &held)
+      request.zsPreload = try zsPreload(of: z.image, view: view, layers: pass.layers, stencil: z.loadStencil, both: z.loadDepth && z.loadStencil, held: &held)
     }
     if pass.usesStorage {
       let s = try snapshotStorage(held: &held)
@@ -1267,7 +1304,9 @@ extension MaliDevice {
     request.sampleTable = try sampleTable().address
     // The pass's block is within one 4 GiB window (the arena's are): a blend shader's address is 32 bits and the fragment shader
     // jumps to it (09 section 9.9.1). What a draw takes is a few hundred bytes; a pass that needs more is laid out again.
-    var capacity = codeWords * 8 + 32768 + 2048 * pass.draws.count
+    // (A pass of many draws guesses less for each: what is short is made again to the room the recipe says, once, and room for every
+    // draw of a pass of 131072 draws would be 268 MB.)
+    var capacity = codeWords * 8 + 32768 + (pass.draws.count <= 4096 ? 2048 : 256) * pass.draws.count
     var region = try scratch(capacity, held: &held)
     var image: RenderPassImage?
     var attempts = 0

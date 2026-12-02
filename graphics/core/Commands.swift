@@ -147,8 +147,9 @@ public struct RenderingInfo: Sendable, Equatable {
   }
   /// The attachments are at least this big: the pass draws in the smallest, as a framebuffer is the smallest of its attachments.
   private var allViews: [ImageView] { colors.map { $0.view } + (depthStencil.map { [$0.view] } ?? []) }
-  public var width: Int32 { allViews.map { $0.width }.min() ?? 0 }
-  public var height: Int32 { allViews.map { $0.height }.min() ?? 0 }
+  /// (A pass of no attachment is the size of its render area, from the origin.)
+  public var width: Int32 { allViews.map { $0.width }.min() ?? renderArea.map { $0.x + Int32($0.width) } ?? 0 }
+  public var height: Int32 { allViews.map { $0.height }.min() ?? renderArea.map { $0.y + Int32($0.height) } ?? 0 }
   /// Samples of every attachment's texel.
   public var samples: UInt32 { colors.first?.view.samples ?? depthStencil?.view.samples ?? 1 }
   /// The area drawn in: `renderArea`, or all of the attachments.

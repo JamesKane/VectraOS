@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The core's feature checks (CoreFeatures.swift): wgatomicA with the adds' old values kept, to tell the add from what follows it.
+// Word 0 is the sum read back, 10; words 1 to 3 the old values the three adds saw, 7, 8 and 9 in some order.
+#version 460
+#extension GL_EXT_buffer_reference : require
+layout(local_size_x = 3) in;
+layout(buffer_reference, std430) buffer Out { uint r[]; };
+layout(push_constant) uniform Root { Out target; } root;
+shared uint wg_shared;
+
+void main() {
+  if (gl_LocalInvocationID.x == 0) atomicExchange(wg_shared, 7);
+  barrier();
+  uint old = atomicAdd(wg_shared, 1);
+  root.target.r[1 + gl_LocalInvocationID.x] = old;
+  barrier();
+  if (gl_LocalInvocationID.x == 0) root.target.r[0] = atomicExchange(wg_shared, 0);
+}

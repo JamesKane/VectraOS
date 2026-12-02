@@ -374,15 +374,15 @@ func storeDescriptor(_ p: UnsafeMutableRawPointer, _ kind: DescriptorKind, addre
   case .sampledImage:
     unsafe p.storeBytes(of: 0, as: UInt64.self)
     unsafe p.storeBytes(of: 0, toByteOffset: 8, as: UInt64.self)
-    if let s = view?.textureSlot { unsafe p.storeBytes(of: s, as: UInt32.self) }
+    if let s = view?.heapTexture() { unsafe p.storeBytes(of: s, as: UInt32.self) }
   case .storageImage:
     unsafe p.storeBytes(of: 0, as: UInt64.self)
     unsafe p.storeBytes(of: 0, toByteOffset: 8, as: UInt64.self)
-    if let s = view?.storageSlot { unsafe p.storeBytes(of: s, as: UInt32.self) }
+    if let s = view?.heapStorage() { unsafe p.storeBytes(of: s, as: UInt32.self) }
   case .inputAttachment:
     unsafe p.storeBytes(of: 0, as: UInt64.self)
     unsafe p.storeBytes(of: 0, toByteOffset: 8, as: UInt64.self)
-    if let s = view?.textureSlot { unsafe p.storeBytes(of: s, as: UInt32.self) }
+    if let s = view?.heapTexture() { unsafe p.storeBytes(of: s, as: UInt32.self) }
   case .uniformTexelBuffer:
     unsafe p.storeBytes(of: 0, as: UInt64.self)
     unsafe p.storeBytes(of: 0, toByteOffset: 8, as: UInt64.self)
@@ -400,7 +400,7 @@ func storeDescriptor(_ p: UnsafeMutableRawPointer, _ kind: DescriptorKind, addre
     unsafe p.storeBytes(of: 0, toByteOffset: 8, as: UInt64.self)
     unsafe p.storeBytes(of: 0, as: UInt32.self)
     if !keepSampler { unsafe p.storeBytes(of: 0, toByteOffset: 4, as: UInt32.self) }
-    if let s = view?.textureSlot { unsafe p.storeBytes(of: s, as: UInt32.self) }
+    if let s = view?.heapTexture() { unsafe p.storeBytes(of: s, as: UInt32.self) }
     if !keepSampler, let s = sampler { unsafe p.storeBytes(of: s.slot, toByteOffset: 4, as: UInt32.self) }
   }
 }

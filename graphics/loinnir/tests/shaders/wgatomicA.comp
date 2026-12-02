@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The core's feature checks (CoreFeatures.swift): atomics on workgroup memory around workgroup barriers, in a workgroup of three
+// invocations (fewer than a warp's lanes). The first exchanges 7 into a shared word, all add 1 after a barrier, and the first reads the
+// sum back, 10, with another exchange after a second barrier.
+#version 460
+#extension GL_EXT_buffer_reference : require
+layout(local_size_x = 3) in;
+layout(buffer_reference, std430) buffer Out { uint r[]; };
+layout(push_constant) uniform Root { Out target; } root;
+shared uint wg_shared;
+
+void main() {
+  if (gl_LocalInvocationID.x == 0) atomicExchange(wg_shared, 7);
+  barrier();
+  atomicAdd(wg_shared, 1);
+  barrier();
+  if (gl_LocalInvocationID.x == 0) root.target.r[0] = atomicExchange(wg_shared, 0);
+}

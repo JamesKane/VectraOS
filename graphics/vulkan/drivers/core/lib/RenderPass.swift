@@ -330,7 +330,8 @@ func subpassRendering(_ pass: RenderPassObject, _ index: Int, _ fb: FramebufferO
       clearStencil: unsafe v.depthStencil.stencil, resolve: resolve)
   }
   let full = area.offset.x == 0 && area.offset.y == 0 && area.extent.width == fb.width && area.extent.height == fb.height
-  let renderArea: RenderArea? = full ? nil : RenderArea(x: area.offset.x, y: area.offset.y, width: area.extent.width, height: area.extent.height)
+  let noAttachments = colors.isEmpty && depthStencil == nil
+  let renderArea: RenderArea? = full && !noAttachments ? nil : RenderArea(x: area.offset.x, y: area.offset.y, width: area.extent.width, height: area.extent.height)
   let layers = s.viewMask != 0 ? 1 : fb.layers
   return (RenderingInfo(colors: colors, depthStencil: depthStencil, layerCount: layers, viewMask: s.viewMask, renderArea: renderArea), integer)
 }

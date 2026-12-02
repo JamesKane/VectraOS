@@ -60,7 +60,7 @@ extension VulkanCoreDriverTests {
     #expect(r == VK_SUCCESS && pipeline != nil)
   }
 
-  @Test func aPipelineWithNoAttachmentIsMadeWithoutTheCoreAndItsDrawsAreSkippedWhereItDiscards() throws {
+  @Test func aPipelineWithNoAttachmentIsMadeWithoutTheCoreWhereItDiscardsAndItsDrawsAreSkipped() throws {
     let vk = fullVK()
     let layout = vk.pipelineLayout([])
     var p = Pieces()
@@ -84,7 +84,7 @@ extension VulkanCoreDriverTests {
     #expect(vk.end(cb) == VK_SUCCESS)
     #expect(vk.submit([cb]) == VK_SUCCESS)
     #expect(vk.gpu.submitted[0].list.commands.isEmpty)
-    // One that doesn't discard has a draw the layer can't keep, and says so.
+    // One that does not discard is the core's, and its pass is the core's, begun at its first draw, of the render area's size.
     p.raster.rasterizerDiscardEnable = 0
     p.invalidUnused = false
     let (r2, drawn) = buildPipeline(vk, layout, nil, p)
@@ -95,7 +95,11 @@ extension VulkanCoreDriverTests {
     vk.fn("vkCmdBindPipeline", PFN_vkCmdBindPipeline.self)(cb2, VK_PIPELINE_BIND_POINT_GRAPHICS, drawn)
     vk.fn("vkCmdDraw", PFN_vkCmdDraw.self)(cb2, 3, 1, 0, 0)
     vk.fn("vkCmdEndRendering", PFN_vkCmdEndRendering.self)(cb2)
-    #expect(vk.end(cb2) == VK_ERROR_FEATURE_NOT_PRESENT)
+    #expect(vk.end(cb2) == VK_SUCCESS)
+    #expect(vk.submit([cb2]) == VK_SUCCESS)
+    let drawnList = vk.gpu.submitted.last!.list.commands
+    #expect(vk.gpu.graphicsPipelines.count == 1 && vk.gpu.graphicsPipelines[0].colorFormats.isEmpty)
+    #expect(drawnList.contains { if case .beginRendering(let i) = $0 { return i.colors.isEmpty && i.width == 1 && i.height == 1 } else { return false } })
   }
 
   @Test func aQueryHasNoResultUntilASubmittedBufferWritesItAndAfterAReset() throws {

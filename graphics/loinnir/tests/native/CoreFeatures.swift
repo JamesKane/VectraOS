@@ -236,6 +236,9 @@ final class CoreChecks {
     } else {
       print("loinnir-test: skipped: atomics on memory (the device does not claim them)")
     }
+    if f.shaderAtomic32 {
+      attempt("workgroup atomics") { () throws(GPUError) in try workgroupAtomics() }
+    }
     if f.shaderImageAtomics && gpu.limits.formats(.r32uint).storageAtomic {
       attempt("image atomics") { () throws(GPUError) in try imageAtomics() }
     } else {
@@ -308,6 +311,31 @@ final class CoreChecks {
       device = ", and on device memory filled, added to and copied out by the GPU"
     }
     print("loinnir-test: ok: atomics on memory (\(n) invocations twice: counter, sum and maximum exact over what the CPU wrote, a store beside 256 adds\(device))")
+  }
+
+  /// Atomics on workgroup memory around barriers (wgatomicA to E): the shapes of the CTS's `atomic_barrier_sum_small`, each one
+  /// dispatch of one workgroup, which writes its words into memory the CPU filled with a pattern.
+  func workgroupAtomics() throws(GPUError) {
+    let pattern: UInt32 = 0x5E5E_5E5E
+    func dispatch(_ spirv: [UInt8]) throws(GPUError) -> [UInt32] {
+      let shader = try gpu.makeComputePipeline(spirv: spirv)
+      let target = try upload(4096)
+      put32(target, [UInt32](repeating: pattern, count: 8))
+      var list = GPUCommandList()
+      list.dispatch(shader, root: target.address, x: 1)
+      try run(list)
+      return (0..<5).map { word(target, $0) }
+    }
+    let a = try dispatch(LoinnirShaders.wgatomicAComp)
+    let b = try dispatch(LoinnirShaders.wgatomicBComp)
+    let c = try dispatch(LoinnirShaders.wgatomicCComp)
+    let d = try dispatch(LoinnirShaders.wgatomicDComp)
+    let e = try dispatch(LoinnirShaders.wgatomicEComp)
+    print("loinnir-test: workgroup atomics: A \(a[0]) (10), B \(b[0]) (71), C \(c[0]) (10) olds \(c[1]) \(c[2]) \(c[3]) (7, 8, 9), D \(d[0]) (10), E \(e[0]) (10) shared \(e[1]) (10)")
+    if a[0] != 10 || b[0] != 71 || c[0] != 10 || d[0] != 10 || e[0] != 10 || e[1] != 10 {
+      throw failure("workgroup atomics around barriers: A \(a[0]), B \(b[0]), C \(c[0]), D \(d[0]), E \(e[0]) and \(e[1]), expected 10, 71, 10, 10, 10 and 10")
+    }
+    print("loinnir-test: ok: workgroup atomics around barriers (a workgroup of three and of 64 sum exactly, with the adds' results kept or not)")
   }
 
   /// Atomics on an r32uint storage image: each of 64 x 64 invocations adds 1 to texel (x mod 8, y mod 8) and takes the maximum of its

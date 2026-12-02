@@ -74,6 +74,74 @@ extension CoreCases {
     if made == 0 { skip("integer targets", "no integer colour attachment formats") }
   }
 
+  /// A 3D image of rg16sint with two mip levels, drawn into a slice at a time through 2D views of its slices (a 2D array view's
+  /// layers are the slices of its level): each slice of each level gets a clear of its own and a rectangle, and the whole image is
+  /// copied out and judged, every component exact.
+  func integerVolume() throws(GPUError) {
+    guard f.volumeImages, f.arrayImages, d.limits.formats(.rg16sint).renderTarget else {
+      return skip("integer volume", "no 3D render targets of an integer format")
+    }
+    let w = 16, h = 16, slices = 4
+    let target = try image(.rg16sint, Int32(w), Int32(h), depth: Int32(slices), mips: 2, dimension: .d3,
+                           usage: .renderTarget | .copySource | .copyDestination)
+    let pso = try meshPipeline(colors: [.rg16sint], fragment: LoinnirShaders.meshintFrag)
+    let rect = try meshBuffer([Rect(x0: 4, y0: 4, x1: 12, y1: 12, color: [1, 0.5, 0.25, 1])], width: Float(w), height: Float(h))
+    var list = GPUCommandList()
+    // Level 0 is 16 x 16 x 4 and level 1 is 8 x 8 x 2. A slice's clear is its index, negative in level 1; the rectangle (x 4 to 12 of
+    // level 0) is the same everywhere, drawn only into level 0.
+    for z in 0..<slices {
+      let view = ImageView(target, dimension: .d2, baseMip: 0, mipCount: 1, baseLayer: UInt32(z), layerCount: 1)
+      list.render(RenderingInfo(colors: [Attachment(view: view, load: .dontCare)])) { r in
+        r.clearAttachments([.color(index: 0, .sint(Int32(10 + z), Int32(-20 - z), 0, 0))],
+                           rects: [ClearRect(x: 0, y: 0, width: UInt32(w), height: UInt32(h))])
+        r.draw(pso, root: rect.address, vertices: 6)
+      }
+    }
+    for z in 0..<(slices / 2) {
+      let view = ImageView(target, dimension: .d2, baseMip: 1, mipCount: 1, baseLayer: UInt32(z), layerCount: 1)
+      list.render(RenderingInfo(colors: [Attachment(view: view, load: .dontCare)])) { r in
+        r.clearAttachments([.color(index: 0, .sint(Int32(-(30 + z)), Int32(40 + z), 0, 0))],
+                           rects: [ClearRect(x: 0, y: 0, width: UInt32(w / 2), height: UInt32(h / 2))])
+      }
+    }
+    let level0 = w * h * slices * 4, level1 = (w / 2) * (h / 2) * (slices / 2) * 4
+    let readback = try d.allocate(.readback, bytes: level0 + level1)
+    list.copy(target, to: readback, regions: [
+      BufferImageRegion(subresource: ImageSubresourceLayers(mip: 0), imageExtent: Extent3D(width: UInt32(w), height: UInt32(h), depth: UInt32(slices))),
+      BufferImageRegion(bufferOffset: level0, subresource: ImageSubresourceLayers(mip: 1),
+                        imageExtent: Extent3D(width: UInt32(w / 2), height: UInt32(h / 2), depth: UInt32(slices / 2))),
+    ])
+    try run(list)
+    let px = read(readback, level0 + level1)
+    var judged = 0
+    for z in 0..<slices {
+      for y in 0..<h {
+        for x in 0..<w {
+          var want: [Int64] = [Int64(10 + z), Int64(-20 - z)]
+          if x >= 4 && x < 12 && y >= 4 && y < 12 { want = [100, 50] }
+          for k in 0..<2 {
+            let got = integerComponent(px, (((z * h) + y) * w + x) * 4 + 2 * k, bits: 16, signed: true)
+            judged += 1
+            if got != want[k] { fail("integer volume: level 0 slice \(z) (\(x), \(y)) component \(k) reads \(got), expected \(want[k])") }
+          }
+        }
+      }
+    }
+    for z in 0..<(slices / 2) {
+      for y in 0..<(h / 2) {
+        for x in 0..<(w / 2) {
+          let want: [Int64] = [Int64(-(30 + z)), Int64(40 + z)]
+          for k in 0..<2 {
+            let got = integerComponent(px, level0 + (((z * (h / 2)) + y) * (w / 2) + x) * 4 + 2 * k, bits: 16, signed: true)
+            judged += 1
+            if got != want[k] { fail("integer volume: level 1 slice \(z) (\(x), \(y)) component \(k) reads \(got), expected \(want[k])") }
+          }
+        }
+      }
+    }
+    ok("integer volume: rg16sint, a 3D image of two levels drawn into a slice at a time through 2D views, \(judged) components exact")
+  }
+
   /// The 32-bit float colour attachments (raw tiles as the integer ones are, valhall 05 section 5.3.6): a pass clears the target to
   /// floats that need all 32 bits (a clear of attachments), draws a rectangle, and a second pass that keeps the target draws
   /// another; then a draw under a partial mask keeps the other channels. Every component is read back and judged (a draw within
