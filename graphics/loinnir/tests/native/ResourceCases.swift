@@ -427,12 +427,44 @@ extension CoreCases {
       params(zero, 3, texture: lodSlot, sampler: 14)  // bias 1.5: half of level 1 and half of level 2
       let zeroPSO = try quadPipeline(LoinnirShaders.lodzeroFrag)
       let zpx = try drawTilesApart(zeroPSO, zero, count: 4, before: list)
+
       let mix = { (a: [Float], b: [Float], t: Float) -> [UInt8] in
         var out: [UInt8] = []
         for c in 0..<4 { out.append(UInt8((a[c] * (1 - t) + b[c] * t) * 255 + 0.5)) }
         return out
       }
       judgeTiles("lod of constant zero", zpx, [bytes(levelColors[2]), bytes(levelColors[3]), mix(levelColors[2], levelColors[3], 0.1), mix(levelColors[1], levelColors[2], 0.5)], tolerance: 4)
+      // And the level from the quad's derivatives (texture(), one texel to a pixel: level 0): the same samplers, the same results.
+      try d.writeSampler(15, SamplerDescriptor(filter: .nearest, mipmapMode: .nearest, mipLodBias: 2))
+      try d.writeSampler(16, SamplerDescriptor(filter: .nearest, mipmapMode: .nearest, mipLodBias: 5, minLod: 0, maxLod: 2.1))
+      try d.writeSampler(17, SamplerDescriptor(filter: .nearest, mipmapMode: .linear, mipLodBias: 5, minLod: 0, maxLod: 2.1))
+      try d.writeSampler(18, SamplerDescriptor(filter: .nearest, mipmapMode: .linear, mipLodBias: 1.5, minLod: 0, maxLod: 5))
+      let implicit = try d.allocate(.upload, bytes: 32 * 4)
+      for (i, s) in [UInt32(15), 16, 17, 18].enumerated() { params(implicit, i, texture: lodSlot, sampler: s, direction: [1, 1, 0, 0]) }
+      let implicitPSO = try quadPipeline(LoinnirShaders.samplederivFrag)
+      let ipx = try drawTilesApart(implicitPSO, implicit, count: 4, before: list)
+
+
+      // The conformance suite's arrangement: a texture twice the tile's size, so that the quad's own level is 1, with 5 levels.
+      let big = try image(.rgba8, 16, 16, mips: 5, usage: .sampled | .copyDestination)
+      let bigColors: [[Float]] = [[1, 0, 0, 1], [0, 1, 0, 1], [0, 0, 1, 1], [1, 1, 0, 1], [1, 1, 1, 1]]
+      var bigList = GPUCommandList()
+      for m in 0..<5 {
+        let c = bigColors[m]
+        bigList.clear(big, color: .float(c[0], c[1], c[2], c[3]), ranges: [ImageSubresourceRange(aspects: .color, baseMip: UInt32(m))])
+      }
+      let bigSlot = textureBase + 73
+      try d.writeTexture(bigSlot, ImageView(big))
+      try d.writeSampler(19, SamplerDescriptor(filter: .nearest, mipmapMode: .nearest))
+      try d.writeSampler(20, SamplerDescriptor(filter: .nearest, mipmapMode: .nearest, mipLodBias: 5, minLod: 0, maxLod: 2.1))
+      try d.writeSampler(21, SamplerDescriptor(filter: .nearest, mipmapMode: .linear, mipLodBias: 5, minLod: 0, maxLod: 2.1))
+      try d.writeSampler(22, SamplerDescriptor(filter: .nearest, mipmapMode: .nearest, mipLodBias: 1, minLod: 0, maxLod: 2.1))
+      let minified = try d.allocate(.upload, bytes: 32 * 4)
+      for (i, s) in [UInt32(19), 20, 21, 22].enumerated() { params(minified, i, texture: bigSlot, sampler: s, direction: [1, 1, 0, 0]) }
+      let mpx = try drawTilesApart(implicitPSO, minified, count: 4, before: bigList)
+      judgeTiles("lod of a minified quad", mpx, [bytes(bigColors[1]), bytes(bigColors[2]), mix(bigColors[2], bigColors[3], 0.1), bytes(bigColors[2])], tolerance: 4)
+      judgeTiles("lod of derivatives", ipx, [bytes(levelColors[2]), bytes(levelColors[2]), mix(levelColors[2], levelColors[3], 0.1), mix(levelColors[1], levelColors[2], 0.5)], tolerance: 4)
+      ok("samplers: the level of the quad's derivatives (0 here) takes the same bias and maximum, and a quad minified two to one (level 1) the bias 0, 5 under a maximum of 2.1 (nearest and linear) and 1, within 4")
       ok("samplers: a shader's level of constant zero takes the bias (+2: level 2; +1.5: halfway from 1 to 2), the minimum (3) and the maximum (bias 5, maximum 2.1: a tenth from 2 to 3), within 4")
     }
 
