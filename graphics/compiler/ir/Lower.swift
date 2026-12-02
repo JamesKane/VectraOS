@@ -841,6 +841,7 @@ struct Lowerer {
     case BuiltInId.numSubgroups: return IRBuiltin.numSubgroups
     case BuiltInId.subgroupId: return IRBuiltin.subgroupId
     case BuiltInId.subgroupLocalInvocationId: return IRBuiltin.subgroupLocalId
+    case BuiltInId.deviceIndex: return IRBuiltin.deviceIndex
     default: return nil
     }
   }

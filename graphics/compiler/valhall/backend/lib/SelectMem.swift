@@ -348,6 +348,7 @@ extension Selector {
     case IRBuiltin.localInvocationId, IRBuiltin.localInvocationIndex, IRBuiltin.subgroupId:
       loc[i.result] = .reg(builtinReg[b][comp])
     case IRBuiltin.subgroupSize: loc[i.result] = .const(16)
+    case IRBuiltin.deviceIndex: loc[i.result] = .const(0)
     case IRBuiltin.numSubgroups:
       let n = Int(m.localSize.x) * Int(m.localSize.y) * Int(m.localSize.z)
       loc[i.result] = .const(UInt64((n + 15) / 16))

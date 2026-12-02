@@ -348,12 +348,14 @@ public enum IRBuiltin {
   /// Vertex stage: the output groups the running IDVS pass writes (valhall 14 section 14.3.5: bit 0 the position, bit 1 the
   /// attributes, bit 2 the generic varyings), a backend's own (Prep.divideVertexPasses).
   public static let shaderOutput = 28
+  /// Compute stage: the index of the device in its group (u32): 0, a device group of one (SPIR-V DeviceGroup).
+  public static let deviceIndex = 29
   public static let names = [
     "num_workgroups", "workgroup_id", "local_invocation_id", "global_invocation_id", "local_invocation_index",
     "subgroup_size", "num_subgroups", "subgroup_id", "subgroup_local_id", "vertex_index", "instance_index",
     "frag_coord", "front_facing", "viewport_scale", "viewport_offset", "non_perspective_mask",
     "sample_id", "sample_position", "sample_mask_in", "helper_invocation", "point_coord", "primitive_id", "layer",
-    "draw_index", "base_vertex", "base_instance", "view_index", "viewport_table", "shader_output",
+    "draw_index", "base_vertex", "base_instance", "view_index", "viewport_table", "shader_output", "device_index",
   ]
   /// The number of components of the builtin (1: a scalar).
   public static func lanes(_ b: Int) -> Int {

@@ -571,3 +571,140 @@ private func texturedDraws(second: BlendState = BlendState(enabled: true, equati
   #expect(shared.own == 0, "a pass with the group's descriptor leaves what the hardware keeps in it alone")
   #expect(shared.named >= 1, "the tiler context names the group's descriptor")
 }
+
+// MARK: Incremental rendering
+
+/// A pass of the textured draws on two queues that may render incrementally: one frame shader loads what its parts stored.
+private func incrementalDraws(layers: Int = 1) throws -> DrawPassRequest {
+  var request = try texturedDraws()
+  request.layout = .splitQueues
+  var layout = GraphicsFauLayout()
+  layout.imageBindings = [ImageBinding(set: 0, binding: 0, word: 0), ImageBinding(set: 0, binding: 1, word: 1)]
+  layout.pushWord = 2
+  layout.pushWords = 2
+  layout.words = 4
+  let shader = FragmentShader(
+    code: [7, 8, 9], registerClass: .r64, preloadMask: 0x1000, layout: layout, colourTargets: [0], inputLocations: [],
+    nonPerspectiveMask: 0, discards: false, earlyFragmentTests: false)
+  let load = FramePreload(
+    shader: shader, heapAddress: 0x68_0000, heapBytes: 64,
+    images: [BindingHandle(set: 0, binding: 0, handle: DescriptorHeap.handle(index: 1)),
+             BindingHandle(set: 0, binding: 1, handle: DescriptorHeap.handle(index: 0))], dummySampler: DescriptorHeap.handle(index: 0))
+  request.incremental = IncrementalLoad(colour: load)
+  request.layers = layers
+  request.colourLayerStride = 64 * 64 * 4
+  return request
+}
+
+private func fragmentStreamOps(_ img: RenderPassImage) -> [(index: Int, word: UInt64, registers: [UInt32])] {
+  var m = Machine()
+  var seen: [(Int, UInt64, [UInt32])] = []
+  for (i, w) in img.streams[1].words.enumerated() {
+    m.step(w)
+    if w >> 56 == 25 || w >> 56 == 53 { seen.append((i, w, m.r)) }
+  }
+  return seen
+}
+
+@Test func anIncrementalPassRegistersItsHandlerAroundTheWaitForTheTiling() throws {
+  let (img, _, _) = try RenderPass.build(at: base, capacity: 32768, request: incrementalDraws(), registers: regs, scoreboards: sbs)
+  #expect(img.incrementalHandler != 0 && img.incrementalHandler & 63 == 0 && img.incrementalHandlerBytes > 0)
+  let ops = fragmentStreamOps(img)
+  // SET_EXCEPTION_HANDLER type 2 with the handler, the wait on the sync object, then the same with a zero address and length.
+  #expect(ops.map { $0.word >> 56 } == [25, 53, 25])
+  #expect(ops[0].word & 0xFF == 2 && ops[2].word & 0xFF == 2)
+  let (address, length) = (Int(ops[0].word >> 40 & 0xFF), Int(ops[0].word >> 32 & 0xFF))
+  #expect(UInt64(ops[0].registers[address]) | UInt64(ops[0].registers[address + 1]) << 32 == img.incrementalHandler)
+  #expect(Int(ops[0].registers[length]) == img.incrementalHandlerBytes)
+  let (zeroAddress, zeroLength) = (Int(ops[2].word >> 40 & 0xFF), Int(ops[2].word >> 32 & 0xFF))
+  #expect(ops[2].registers[zeroAddress] == 0 && ops[2].registers[zeroAddress + 1] == 0 && ops[2].registers[zeroLength] == 0)
+  // The bounding box is set before the handler can run: the handler leaves registers 42 and 43 alone.
+  #expect(ops[0].registers[42] == 0 && ops[0].registers[43] == UInt32(63) | UInt32(63) << 16)
+  // The handler is a range inside the pass's block, and the pass is two streams.
+  #expect(img.incrementalHandler >= base && Int(img.incrementalHandler - base) + img.incrementalHandlerBytes <= 32768)
+  #expect(img.streams.count == 2)
+}
+
+@Test func theHandlerRunsTheLayersHandsBackTheChunksAndMakesTheDescriptorsLoad() throws {
+  let (img, _, _) = try RenderPass.build(at: base, capacity: 32768, request: incrementalDraws(), registers: regs, scoreboards: sbs)
+  let at = Int(img.incrementalHandler - base)
+  var m = Machine()
+  var stored: [UInt64] = []
+  var loaded: [UInt64] = []
+  for i in 0..<(img.incrementalHandlerBytes / 8) {
+    let w = img.memory.load64(at: at + 8 * i)
+    if w >> 56 == 21 { stored.append(m.pair(Int(w >> 40 & 0xFF))) }
+    if w >> 56 == 20 { loaded.append(m.pair(Int(w >> 40 & 0xFF))) }
+    m.step(w)
+  }
+  let ops = m.others
+  // One fragment run of the pass's own descriptor, then the chunks of the one context back, counting nothing (the pass's own
+  // FINISH_FRAGMENT does), then the caches the texture unit reads through are invalidated.
+  #expect(ops.filter { $0 >> 56 == 7 }.count == 1)
+  #expect(ops.filter { $0 == CSInstruction.finishFragment(firstChunkPair: 74, lastChunkPair: 76, incrementFragmentCompleted: false) }.count == 1)
+  #expect(ops.contains(CSInstruction.flushCache2(l2: .none, lsc: .none, other: .invalidate, flushIDRegister: 26, signalSlot: 0)))
+  #expect(m.fragmentRegisters.map { UInt64($0[40]) | UInt64($0[41]) << 32 } == img.fragmentPointer)
+  // It zeroes the polygon-list pointer and the completed words of the context, and copies the patch over the descriptor's header.
+  #expect(stored.filter { $0 == img.tilerContext }.count == 3, "the polygon-list word and the two completed words")
+  #expect(loaded.contains(img.tilerContext + 40) && loaded.contains(img.incrementalPatch))
+  #expect(stored.contains(img.framebuffer))
+}
+
+@Test func thePatchNamesTheLoadingFrameShadersAndTheDescriptorStartsWithNone() throws {
+  let (img, _, _) = try RenderPass.build(at: base, capacity: 32768, request: incrementalDraws(), registers: regs, scoreboards: sbs)
+  let patch = Int(img.incrementalPatch - base)
+  let header = Int(img.framebuffer - base)
+  // Word 0: the first pre-frame shader's mode (always); the second's is zero (no depth). Words 6 and 7: its draw descriptors, which
+  // are in the block and 64-byte aligned. The pass's own descriptor names no frame shader.
+  #expect(img.memory.load32(at: patch) & 0x3F == 1)
+  let dcds = UInt64(img.memory.load32(at: patch + 24)) | UInt64(img.memory.load32(at: patch + 28)) << 32
+  #expect(dcds >= base && dcds & 63 == 0 && Int(dcds - base) < img.memory.count)
+  #expect(img.memory.load32(at: header) & 0x3F == 0 && img.memory.load32(at: header + 24) == 0 && img.memory.load32(at: header + 28) == 0)
+  // The other words of the first eight are the pass's own (the frame argument, the sample locations).
+  for w in [1, 2, 3, 4, 5] { #expect(img.memory.load32(at: patch + 4 * w) == img.memory.load32(at: header + 4 * w)) }
+  // The frame shader's draw descriptor is stored where the patch points.
+  #expect(img.memory.load32(at: Int(dcds - base)) & (1 << 9) != 0)
+}
+
+@Test func aPassThatKeepsItsContentsLoadsFromItsOwnFrameShadersAtFirst() throws {
+  var request = try incrementalDraws()
+  request.preload = request.incremental!.colour
+  let (img, _, _) = try RenderPass.build(at: base, capacity: 49152, request: request, registers: regs, scoreboards: sbs)
+  let patch = Int(img.incrementalPatch - base)
+  let header = Int(img.framebuffer - base)
+  let own = UInt64(img.memory.load32(at: header + 24)) | UInt64(img.memory.load32(at: header + 28)) << 32
+  let spill = UInt64(img.memory.load32(at: patch + 24)) | UInt64(img.memory.load32(at: patch + 28)) << 32
+  #expect(own != 0 && spill != 0 && own != spill, "each set of frame shaders has its own descriptors")
+}
+
+@Test func onlyAPassOnTwoQueuesWithNoResolveOrChecksumsRendersIncrementally() throws {
+  func handler(_ request: DrawPassRequest) throws -> UInt64 {
+    try RenderPass.build(at: base, capacity: 65536, request: request, registers: regs, scoreboards: sbs).image.incrementalHandler
+  }
+  var single = try incrementalDraws()
+  single.layout = .singleQueue
+  #expect(try handler(single) == 0)
+  var checksums = try incrementalDraws()
+  checksums.crc = CRCTable(address: 0x70_0000, rowStride: 64, counter: 1)
+  #expect(try handler(checksums) == 0)
+  var resolving = try incrementalDraws()
+  resolving.samples = 4
+  resolving.resolves = [(of: 0, target: ExtraColourTarget(format: .rgba8, address: 0x90_0000, clear: [0, 0, 0, 1]))]
+  #expect(try handler(resolving) == 0)
+  #expect(try handler(incrementalDraws(layers: 9)) == 0, "past one tiler context")
+  #expect(try handler(incrementalDraws(layers: 3)) != 0)
+  var none = try incrementalDraws()
+  none.incremental = nil
+  let (img, _, _) = try RenderPass.build(at: base, capacity: 65536, request: none, registers: regs, scoreboards: sbs)
+  #expect(img.incrementalHandler == 0 && img.streams[1].words.allSatisfy { $0 >> 56 != 25 })
+}
+
+@Test func aPassMayOutgrowTheHeapWhenItsPrimitivesTimesItsTilesAreMany() {
+  let heap: UInt64 = 128 * (8 << 20)
+  #expect(!IncrementalRender.mayOutgrowHeap(primitives: 2, tiles: 100, heapBytes: heap, draws: 1))
+  #expect(!IncrementalRender.mayOutgrowHeap(primitives: 1000, tiles: 2040, heapBytes: heap, draws: 100), "a desktop frame")
+  #expect(IncrementalRender.mayOutgrowHeap(primitives: 600_000, tiles: 8160, heapBytes: heap, draws: 100))
+  #expect(IncrementalRender.mayOutgrowHeap(primitives: 3, tiles: 4, heapBytes: heap, draws: 131072), "the draws of a pass alone")
+  #expect(IncrementalRender.mayOutgrowHeap(primitives: UInt64.max, tiles: 2, heapBytes: heap, draws: 1), "an overflow is a yes")
+  #expect(IncrementalRender.mayOutgrowHeap(primitives: 10_000_000, tiles: 1, heapBytes: heap, draws: 1), "primitives alone")
+}

@@ -374,7 +374,9 @@ public final class MaliDevice: GPUDevice, GPUQueue {
   /// The driver's growing tiler heap (Transport.createTilerHeap), where it has one: then the heap context and chunk are its own and
   /// `tilerHeap` holds the geometry buffer alone.
   var driverHeap: (handle: UInt32, context: UInt64, chunk: UInt64)?
-  static let tilerMaxChunks: UInt32 = 128
+  /// The most chunks the tiler heap grows to (panthor 08 section 8.3.1); a pass whose lists need more is rendered a part at a
+  /// time (IncrementalRender). Set before the device's first pass (which makes the heap), a test can make the maximum small.
+  public var tilerMaxChunks: UInt32 = 128
   static let tilerTargetInFlight: UInt32 = 8
   static let tilerChunkBytes: UInt64 = 8 << 20
   /// The ring of each of the group's queues: a job is a 128-byte sequence of the kernel's (panthor 07 section 7.4.4).
@@ -406,6 +408,23 @@ public final class MaliDevice: GPUDevice, GPUQueue {
   public var probeSkipQueryZero = false
   /// A probe of the hardware: passes hand back only their last tiler context's chunks (07 section 7.10's leak).
   public var probeFinishLastContextOnly = false
+  /// A probe: every pass that can render incrementally does (its frame shaders and handler laid out, on the two-queue layout),
+  /// whatever its size.
+  public var probeIncrementalAlways = false
+  /// What a draw of the last pass of more than 4096 draws took of the pass's block, with a margin (the next such pass reserves it).
+  var bytesPerDrawInBigPasses = 256
+  /// How many passes ran with a tiler-OOM handler registered (what the device lays out; the count of handler runs is the
+  /// firmware's).
+  public var incrementalPasses = 0
+  /// The word the handlers count their runs in (a region of the device's: 4 bytes, made with the first such pass).
+  var incrementalCounter: Region?
+  /// How many times the firmware ran a tiler-OOM handler: a pass the heap could not hold, rendered in parts. Read after the work
+  /// that ran them is done.
+  public var incrementalRuns: UInt32 {
+    guard let r = incrementalCounter else { return 0 }
+    if r.cached { r.buffer.cleanInvalidate() }
+    return unsafe r.buffer.pointer.load(as: UInt32.self)
+  }
   /// A probe of a pass's own time: each pass stores the timestamps of `PassStamp` as its streams run, in the chain's buffer; the
   /// last pass's are `passStamps` once it is done.
   public var probePassStamps = false
@@ -696,6 +715,7 @@ public final class MaliDevice: GPUDevice, GPUQueue {
     if let h = driverHeap { transport.destroyTilerHeap(h.handle) }
     release(arena.chunks.map { $0.region })
     if let c = chainRegion { release([c]) }
+    if let c = incrementalCounter { release([c]) }
     if let h = heapCopy { release([h.region]) }
     if let h = storageCopy { release([h.region]) }
     for r in [threadStorage, workgroupStorage, samplePatterns] { if let r { release([r]) } }
@@ -792,7 +812,7 @@ public final class MaliDevice: GPUDevice, GPUQueue {
       return (t.context!.address, t.chunk!.address, t.geometry.address)
     }
     let geometry = try makeRegion(TilerContext.defaultGeometryUnits * 4096, gpuCacheable: false)
-    if let h = transport.createTilerHeap(vm: vm, chunkBytes: Self.tilerChunkBytes, maxChunks: Self.tilerMaxChunks,
+    if let h = transport.createTilerHeap(vm: vm, chunkBytes: Self.tilerChunkBytes, maxChunks: tilerMaxChunks,
                                          targetInFlight: Self.tilerTargetInFlight) {
       driverHeap = h
       tilerHeap = (nil, nil, geometry)

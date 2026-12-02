@@ -158,6 +158,11 @@ public struct RenderPassImage: Equatable, Sendable {
   /// The staging registers the draw sets, and the tagged framebuffer pointer, as the stream decoder reads them back.
   public var draw: IDVSState
   public var fragmentPointer: UInt64
+  /// Where the tiler-OOM handler is, its length in bytes and the patch words it copies into the framebuffer descriptors (zero: the
+  /// pass does not render incrementally).
+  public var incrementalHandler: UInt64 = 0
+  public var incrementalHandlerBytes = 0
+  public var incrementalPatch: UInt64 = 0
 }
 
 public enum RenderPass {

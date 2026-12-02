@@ -111,6 +111,37 @@ func chainUse(_ words: [UInt64], address: UInt64) -> (waits: [UInt64], adds: Int
     #expect(runs == 301)
   }
 
+  @Test func aPassThatMayOutgrowTheTilerHeapIsRenderedAPartAtATimeOnTwoQueues() throws {
+    let (gpu, t) = try device()
+    gpu.singleQueuePasses = true
+    let pipeline = try trianglePipeline(gpu)
+    let target = try gpu.makeImage(ImageDescriptor(format: .rgba8, width: 64, height: 64, usage: .renderTarget))
+    func render(draws: Int) -> GPUCommandList {
+      var list = GPUCommandList()
+      list.render(RenderingInfo(colors: [Attachment(image: target, load: .clear(0, 0, 0, 1))])) { r in
+        for i in 0..<draws { r.draw(pipeline, root: 0x1000, vertices: 3, firstVertex: UInt32(i)) }
+      }
+      return list
+    }
+    // A short pass is the one stream of the default, with no handler; one of 4096 draws is a stream on each of two queues, the
+    // fragment queue's registering the handler the firmware runs when the tiler has no chunk to grant.
+    try gpu.run(render(draws: 40), signal: 1)
+    #expect(gpu.incrementalPasses == 0 && t.submits[0].jobs.map { $0.queue } == [0, 1, 2, 0])
+    try gpu.run(render(draws: 4096), signal: 2)
+    #expect(gpu.incrementalPasses == 1 && t.submits[1].jobs.map { $0.queue } == [0, 1])
+    let fragment = t.streams[t.streams.count - 1]
+    #expect(fragment.filter { $0 >> 56 == 25 }.count == 2, "the handler registered, and unregistered after the wait")
+    #expect(fragment.filter { $0 >> 56 == 7 }.count == 1)
+    // The probe makes any pass that can do it.
+    gpu.probeIncrementalAlways = true
+    try gpu.run(render(draws: 3), signal: 3)
+    #expect(gpu.incrementalPasses == 2)
+    // Without it a short pass is the one stream again.
+    gpu.probeIncrementalAlways = false
+    try gpu.run(render(draws: 3), signal: 4)
+    #expect(gpu.incrementalPasses == 2)
+  }
+
   @Test func aFrameLoopMakesNoBuffersOnceTheArenaHasItsChunk() throws {
     let (gpu, t) = try device()
     gpu.profiling = true
