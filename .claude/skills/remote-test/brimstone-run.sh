@@ -97,6 +97,8 @@ if [[ $free_gb =~ ^[0-9]+$ ]] && ((free_gb < ${BRIM_MIN_FREE_GB:-20})); then
   exit 5
 fi
 
-"${ssh_[@]}" "zsh -lic 'cd ~/Projects/OS/$dir && git checkout -q --detach $b && swift build --product vx 2>&1 | tail -1 && $cmd'" 2>&1 | grep -v zle
+# pipefail: a vx that didn't build ends the run, instead of a stale one
+# testing the branch.
+"${ssh_[@]}" "zsh -lic 'setopt pipefail; cd ~/Projects/OS/$dir && git checkout -q --detach $b && swift build --product vx 2>&1 | tail -1 && $cmd'" 2>&1 | grep -v zle
 status=${PIPESTATUS[0]}
 exit "$status"
