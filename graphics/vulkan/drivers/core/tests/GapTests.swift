@@ -32,8 +32,8 @@ extension VulkanCoreDriverTests {
     #expect(core(view.1).dimension == .d1)
     let object = Handle.get(view.1, ImageViewObject.self)!
     // A sampled and a storage image: a slot in each of the heap's arrays, and the view is what the heap was given.
-    #expect(vk.gpu.textureViews[object.textureSlot!]?.dimension == .d1)
-    #expect(vk.gpu.storageViews[object.storageSlot!]?.dimension == .d1)
+    #expect(vk.gpu.textureViews[object.heapTexture()!]?.dimension == .d1)
+    #expect(vk.gpu.storageViews[object.heapStorage()!]?.dimension == .d1)
 
     // An array of 1D images has layers, and the 1D array view of it.
     let (ra, array) = vk.fullImage(VK_IMAGE_TYPE_1D, VK_FORMAT_RGBA8_UNORM_FOR_TESTS, 16, 1, layers: 4, usage: sampledUsage)
@@ -101,8 +101,8 @@ extension VulkanCoreDriverTests {
     let want = ComponentMapping(r: .b, g: .identity, b: .r, a: .one)
     #expect(core(v).swizzle == want)
     let o = Handle.get(v, ImageViewObject.self)!
-    #expect(vk.gpu.textureViews[o.textureSlot!]?.swizzle == want)
-    #expect(vk.gpu.storageViews[o.storageSlot!]?.swizzle == .identity, "a storage image maps nothing")
+    #expect(vk.gpu.textureViews[o.heapTexture()!]?.swizzle == want)
+    #expect(vk.gpu.storageViews[o.heapStorage()!]?.swizzle == .identity, "a storage image maps nothing")
     // The identity, spelled either way, is the whole image.
     var same = VkComponentMapping()
     same.g = VK_COMPONENT_SWIZZLE_G
@@ -214,8 +214,8 @@ extension VulkanCoreDriverTests {
     let viewB = vk.fullView(b, VK_IMAGE_VIEW_TYPE_2D, VK_FORMAT_R8G8B8A8_UNORM).1
     // The image is a texture of the core, and its view has the slot the descriptor will name.
     #expect(Handle.get(a, ImageObject.self)!.image.usage.contains(.sampled))
-    let slot = try #require(Handle.get(viewA, ImageViewObject.self)!.textureSlot)
-    #expect(Handle.get(viewB, ImageViewObject.self)!.textureSlot == nil)
+    let slot = try #require(Handle.get(viewA, ImageViewObject.self)!.heapTexture())
+    #expect(Handle.get(viewB, ImageViewObject.self)!.heapTexture() == nil)
 
     let (r, pass) = makePass(
       vk,

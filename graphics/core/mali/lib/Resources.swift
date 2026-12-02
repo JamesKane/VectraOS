@@ -241,6 +241,17 @@ extension MaliDevice {
 
   // MARK: Images
 
+  /// The colour target a pass of depth or stencil alone has beside it, and its pipelines write nothing to: the pass's blend
+  /// descriptors, targets and fragment outputs are written for a colour target. One for each size, layers and samples, kept
+  /// until the device goes.
+  func scratchTarget(width: Int32, height: Int32, layers: UInt32, samples: UInt32) throws(GPUError) -> GPUImage {
+    for s in scratchTargets where s.width == width && s.height == height && s.layers == layers && s.samples == samples { return s.image }
+    let image = try makeImage(ImageDescriptor(format: .rgba8, width: width, height: height, layers: layers, samples: samples,
+                                              usage: .renderTarget))
+    scratchTargets.append((width, height, layers, samples, image))
+    return image
+  }
+
   public func makeImage(_ d: ImageDescriptor) throws(GPUError) -> GPUImage {
     guard d.width > 0, d.height > 0, d.width <= baseLimits.maxImageDimension, d.height <= baseLimits.maxImageDimension else {
       throw .unsupported("an image of \(d.width) x \(d.height)")
@@ -422,7 +433,7 @@ extension MaliDevice {
       dimension: descriptorDimension(view.dimension), format: texel, width: level.width,
       height: view.dimension == .d1 || view.dimension == .d1Array ? 1 : level.height, swizzle: swizzleWord(view, aspect: aspect),
       layout: plane.layout.kind, levels: Int(view.mipCount), layers: cubes ? Int(view.layerCount) / 6 : Int(view.dimension == .d3 ? 1 : view.layerCount),
-      depth: view.dimension == .d3 ? level.depth : 1, surfaces: surfaces)
+      depth: view.dimension == .d3 ? level.depth : 1, sampleCountLog2: UInt32(plane.layout.samples.trailingZeroBitCount), surfaces: surfaces)
     do throws(DescriptorError) { return (try td.words(), region) } catch {
       if let region { release([region]) }
       throw .invalid("a view the texture unit can't describe")

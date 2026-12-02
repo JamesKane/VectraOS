@@ -62,6 +62,8 @@ final class CommandPoolObject: CoreObject {
   var inPass = false
   /// A pass with no attachment is begun and ended without the core: nothing can be drawn in it (a pipeline needs an attachment).
   var emptyPass = false
+  /// The pass of no attachment that `emptyPass` waits to begin: its area is the render area.
+  var emptyInfo: RenderingInfo?
   var passIsRenderPass = false
   /// The colour attachments' formats in the pass the core has, for clearAttachments.
   var passColorFormats: [PixelFormat] = []
@@ -111,6 +113,7 @@ final class CommandPoolObject: CoreObject {
     sent = DynamicValues()
     inPass = false
     emptyPass = false
+    emptyInfo = nil
     passIsRenderPass = false
     running = nil
     executed = []
@@ -297,6 +300,13 @@ final class CommandPoolObject: CoreObject {
       if !emptyPass || !p.discards { fail(VK_ERROR_FEATURE_NOT_PRESENT, "a draw with a pipeline of no attachment") }
       return nil
     }
+    if emptyPass, let info = emptyInfo {
+      // The first draw of a pass of no attachment: the core's pass begins here.
+      emptyPass = false
+      list.beginRendering(info)
+      inPass = true
+      sent = DynamicValues()
+    }
     sendState(p)
     guard let root = rootBlock(sets, dynamic: dynamicOffsets, layout: p.layout, strides: p.dynamicStride) else { return nil }
     return (p.gpu, root)
@@ -314,7 +324,10 @@ final class CommandPoolObject: CoreObject {
   /// Begins the core's pass: what the pass sets the state to is not what the last pass left.
   func begin(_ info: RenderingInfo, integerClears: [ClearAttachment] = []) {
     if info.colors.isEmpty && info.depthStencil == nil {
+      // The core's pass is begun at the first draw that needs one (a pipeline whose fragment shader stores through memory): most
+      // passes of no attachment draw nothing, and a pass costs a colour target of the area's size.
       emptyPass = true
+      emptyInfo = info
       sent = DynamicValues()
       return
     }
@@ -799,6 +812,10 @@ func core_vkCmdBeginRendering(_ commandBuffer: VkCommandBuffer?, _ pRenderingInf
     if a.offset.x != 0 || a.offset.y != 0 || Int32(a.extent.width) != v.width || Int32(a.extent.height) != v.height {
       area = RenderArea(x: a.offset.x, y: a.offset.y, width: a.extent.width, height: a.extent.height)
     }
+  } else {
+    // A pass of no attachment is the size of its render area.
+    let a = unsafe r.renderArea
+    area = RenderArea(x: a.offset.x, y: a.offset.y, width: a.extent.width, height: a.extent.height)
   }
   let rendering = unsafe RenderingInfo(colors: colors, depthStencil: depthStencil, layerCount: r.viewMask != 0 ? 1 : max(r.layerCount, 1),
                                        viewMask: r.viewMask, renderArea: area)

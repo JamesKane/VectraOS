@@ -211,6 +211,13 @@ func vertexFormat(_ f: VkFormat) -> VertexFormat? {
   if f == VK_FORMAT_R8G8B8A8_UNORM { return .rgba8Unorm }
   if f == VK_FORMAT_R8G8_UNORM { return .rg8Unorm }
   if f == VK_FORMAT_R8_UNORM { return .r8Unorm }
+  // The 8-bit families of one to four components in RGBA order, each in the order Vulkan numbers them: UNORM, SNORM,
+  // USCALED, SSCALED, UINT, SINT (SRGB, the one after, is not a vertex format).
+  let modes: [ByteMode] = [.unorm, .snorm, .uscaled, .sscaled, .uint, .sint]
+  let families: [(first: UInt32, components: Int)] = [(9, 1), (16, 2), (23, 3), (37, 4)]
+  for family in families where f.rawValue >= family.first && f.rawValue < family.first + 6 {
+    return .byteComponents(family.components, modes[Int(f.rawValue - family.first)])
+  }
   return nil
 }
 
@@ -559,15 +566,13 @@ func makeGraphicsPipeline(_ d: DeviceObject, _ pInfo: UnsafePointer<VkGraphicsPi
     {
       depthFormat = unsafe pixelFormat(info.stencilAttachmentFormat)
     }
-  } else {
-    say("unsupported: a pipeline that renders to no attachment")
-    return VK_ERROR_FEATURE_NOT_PRESENT
   }
+  // (With neither a render pass nor dynamic rendering's formats, the pipeline renders to no attachment.)
 
-  // A pass with no attachment draws nothing the core can keep (it has no pass to run it in), so a pipeline for one is made without
-  // the core: it is not compiled, and a draw with it, in such a pass, is skipped where the pipeline discards rasterization and
-  // refused where it doesn't.
-  if formats.isEmpty && depthFormat == nil {
+  // A pipeline of no attachment that discards rasterization draws nothing the core can keep, so one for a pass with no attachment is made without
+  // the core: it is not compiled, and a draw with it, in such a pass, is skipped. One that rasterizes is the core's, which draws it in a pass
+  // of a colour target of its own (its fragment shader stores through memory).
+  if formats.isEmpty && depthFormat == nil && raster.rasterizerDiscard && !discardIsDynamic {
     let o = PipelineObject(gpu: GPUPipeline(handle: 0, kind: .graphics), layout: layout, device: d)
     o.noAttachments = true
     o.discards = raster.rasterizerDiscard

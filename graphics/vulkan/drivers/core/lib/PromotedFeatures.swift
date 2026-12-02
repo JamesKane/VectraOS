@@ -262,8 +262,8 @@ func vulkan12Properties(_ gpu: any GPUDevice) -> VkPhysicalDeviceVulkan12Propert
   // The layer has no VkDriverId of its own (the registry is Khronos's) and has passed no conformance run: the id is none and the
   // conformance version zero.
   unsafe s.driverID = VkDriverId(rawValue: 0)
-  unsafe withUnsafeMutableBytes(of: &s.driverName) { unsafe copyName("VectraOS Vulkan layer", into: $0) }
-  unsafe withUnsafeMutableBytes(of: &s.driverInfo) { unsafe copyName("over the core's \(gpu.backend) backend", into: unsafe $0) }
+  unsafe withUnsafeMutableBytes(of: &s.driverName) { unsafe copyName(gpu.backend == "mali" ? "VectraOS Mali" : "VectraOS Vulkan layer", into: $0) }
+  unsafe withUnsafeMutableBytes(of: &s.driverInfo) { unsafe copyName("VectraOS Vulkan layer 1, over the core's \(gpu.backend) backend", into: unsafe $0) }
   unsafe s.conformanceVersion = VkConformanceVersion(major: 0, minor: 0, subminor: 0, patch: 0)
   unsafe s.denormBehaviorIndependence = VK_SHADER_FLOAT_CONTROLS_INDEPENDENCE_NONE
   unsafe s.roundingModeIndependence = VK_SHADER_FLOAT_CONTROLS_INDEPENDENCE_NONE

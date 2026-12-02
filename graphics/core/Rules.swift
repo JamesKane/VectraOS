@@ -187,17 +187,18 @@ extension ImageView {
   func shapeError() -> GPUError? {
     let d = image.descriptor
     if mipCount == 0 || Int(baseMip) + Int(mipCount) > Int(d.mipLevels) { return .invalid("a view past the image's mip levels") }
-    if layerCount == 0 || Int(baseLayer) + Int(layerCount) > Int(d.layers) { return .invalid("a view past the image's layers") }
+    // A 2D or 2D array view of a 3D image takes the slices of the level, as its layers.
+    let slicedVolume = d.dimension == .d3 && (dimension == .d2 || dimension == .d2Array)
+    let layers = slicedVolume ? UInt32(max(d.mipExtent(baseMip).depth, 1)) : d.layers
+    if layerCount == 0 || Int(baseLayer) + Int(layerCount) > Int(layers) { return .invalid("a view past the image's layers") }
     if !format.isViewCompatible(with: d.format) { return .invalid("a view of a format that isn't compatible with its image's") }
     if aspects.isEmpty || !format.aspects.contains(aspects) { return .invalid("a view of an aspect its format doesn't have") }
     if format.aspects.contains(.color) && aspects != .color { return .invalid("a view of an aspect its format doesn't have") }
     switch dimension {
     case .d2:
-      if d.dimension == .d3 { return .invalid("a 2D view of a 3D image") }
       if d.dimension == .d1 { return .invalid("a 2D view of a 1D image") }
       if layerCount != 1 { return .invalid("a 2D view of more than one layer") }
     case .d2Array:
-      if d.dimension == .d3 { return .invalid("a 2D array view of a 3D image") }
       if d.dimension == .d1 { return .invalid("a 2D array view of a 1D image") }
     case .cube:
       if d.dimension != .cube { return .invalid("a cube view of an image that isn't a cube") }
@@ -248,6 +249,7 @@ extension ImageView {
     case .storage: if !image.usage.contains(.storage) { return .invalid("a storage image that isn't") }
     }
     if let e = shapeError() { return e }
+    if image.descriptor.dimension == .d3 && (dimension == .d2 || dimension == .d2Array) { return .unsupported("a 2D view of a 3D image in the heap") }
     if format.isDepthStencil {
       if use == .storage { return .invalid("a storage view of a depth or stencil format") }
       if aspects != .depth && aspects != .stencil { return .invalid("a texture view of both depth and stencil") }
@@ -420,7 +422,7 @@ extension GraphicsPipelineDescriptor {
   /// capabilities the device lacks. It doesn't look at the shaders.
   public func check(limits: DeviceLimits) -> GPUError? {
     let f = limits.features
-    if colorFormats.isEmpty && depthStencilFormat == nil { return .invalid("a pipeline with no attachment") }
+    // (A pipeline of no attachment is a pipeline: its fragment shader stores through memory.)
     if colorFormats.count > 8 { return .invalid("a pipeline with \(colorFormats.count) colour targets") }
     for c in colorFormats where c.isDepthStencil || c.isCompressed { return .invalid("a colour target of \(c)") }
     if let d = depthStencilFormat, !d.isDepthStencil { return .invalid("a depth and stencil target of \(d)") }
@@ -761,7 +763,7 @@ struct ListRules {
   // MARK: Passes
 
   private func begin(_ info: RenderingInfo) -> GPUError? {
-    if info.colors.isEmpty && info.depthStencil == nil { return .invalid("a pass with no attachment") }
+    if info.colors.isEmpty && info.depthStencil == nil && info.renderArea == nil { return .invalid("a pass with no attachment") }
     if info.colors.count > 8 { return .invalid("a pass with more than eight attachments") }
     if info.layerCount == 0 { return .invalid("a pass of no layers") }
     if info.viewMask != 0 && info.layerCount != 1 { return .invalid("a multiview pass with layers") }
@@ -796,7 +798,7 @@ struct ListRules {
       if !d.view.image.usage.contains(.depthStencilTarget) { return .invalid("an attachment that isn't a depth and stencil target") }
       if let e = d.view.attachmentError() { return e }
       if !d.view.format.isDepthStencil { return .invalid("a depth attachment of \(d.view.format)") }
-      if d.view.aspects != d.view.format.aspects { return .invalid("a depth and stencil attachment that leaves out an aspect") }
+      if d.view.aspects.isEmpty || !d.view.format.aspects.contains(d.view.aspects) { return .invalid("a depth and stencil attachment of an aspect its format lacks") }
       if d.view.mipCount != 1 { return .invalid("an attachment of more than one mip level") }
       if d.view.dimension == .cube || d.view.dimension == .cubeArray { return .invalid("an attachment that is a cube view") }
       if d.view.samples != info.samples { return .invalid("attachments of different sample counts") }

@@ -241,6 +241,8 @@ public struct FramePreload: Sendable {
   /// The target's integer format, for a raw target (its opaque blend names the format's own texel format).
   public var integer: IntegerColour?
   public var packed: PackedColour?
+  /// The colour targets the shader loads (outputs 0 to n - 1: each an opaque blend of its own target, all of a float format).
+  public var targets = 1
 
   public init(shader: FragmentShader, heapAddress: UInt64, heapBytes: Int, images: [BindingHandle], dummySampler: UInt32 = 0,
               push: [UInt32] = [], isSRGB: Bool = false, integer: IntegerColour? = nil, packed: PackedColour? = nil) {
@@ -406,7 +408,7 @@ extension RenderPass {
     else { throw .badRequest }
     guard base & 63 == 0 else { throw .descriptor(.misaligned) }
     let targetCount = 1 + r.extraTargets.count
-    guard targetCount <= 8, r.preload == nil || targetCount == 1 else { throw .badRequest }
+    guard targetCount <= 8, r.preload == nil || targetCount == r.preload!.targets else { throw .badRequest }
     guard r.zsPreload == nil || r.zs != nil else { throw .badRequest }
     // A draw that shares the draw before's state (`PassDraw(sharingState:)`, the same object) shares what is made from it: its
     // depth/stencil and blend descriptors, its shader slots, and the state of its run but for its own counts and FAU blocks
@@ -581,7 +583,7 @@ extension RenderPass {
     var dcdAt = 0, preBlendAt = 0, preFAUAt = 0, preTableAt = 0, preSPDAt = 0, preCodeAt = 0
     if r.preload != nil || r.zsPreload != nil { dcdAt = place(3 * 128, 64) }
     if let p = r.preload {
-      preBlendAt = place(BlendDescriptor.size, 64)
+      preBlendAt = place(BlendDescriptor.size * p.targets, 64)
       preFAUAt = place(8 * max(p.shader.layout.slots, 1), 8)
       preTableAt = place(DescriptorHeap.tableEntries * ResourceTable.entrySize, ResourceTable.alignment)
       preSPDAt = place(ShaderProgramDescriptor.size, ShaderProgramDescriptor.alignment)
@@ -678,12 +680,12 @@ extension RenderPass {
         f0.multisample = r.samples > 1
         // 8.10.3: evaluate per sample when the shader uses the sample index.
         preDCD[0] = f0.word | 1 << 9 | (r.samples > 1 && p.shader.perSampleShading ? 1 << 11 : 0)
-        preDCD[1] = DrawFlags1.word(renderTargetMask: 1)
-        preDCD[5] = DrawFlags2.word(writeMask: 1)
+        preDCD[1] = DrawFlags1.word(renderTargetMask: (1 << UInt32(p.targets)) - 1)
+        preDCD[5] = DrawFlags2.word(writeMask: (1 << UInt32(p.targets)) - 1)
         let zsd = va(zsdAt)
         preDCD[10] = UInt32(truncatingIfNeeded: zsd)
         preDCD[11] = UInt32(truncatingIfNeeded: zsd >> 32)
-        let blendRegister = try BlendDescriptor.register(address: va(preBlendAt), count: 1)
+        let blendRegister = try BlendDescriptor.register(address: va(preBlendAt), count: p.targets)
         preDCD[12] = UInt32(truncatingIfNeeded: blendRegister)
         preDCD[13] = UInt32(truncatingIfNeeded: blendRegister >> 32)
         let table = try ResourceTable.pointer(address: va(preTableAt), entryCount: DescriptorHeap.tableEntries)
@@ -1147,7 +1149,9 @@ extension RenderPass {
     if samplesAt >= 0 { m.store(bytes: SamplePatterns.table(), at: samplesAt) }
     if let p = r.preload {
       m.store(words: preDCD, at: dcdAt)
-      m.store(words: BlendDescriptor(renderTarget: 0, isSRGB: p.isSRGB, integer: p.integer, packed: p.packed).words, at: preBlendAt)
+      for t in 0..<p.targets {
+        m.store(words: BlendDescriptor(renderTarget: t, isSRGB: p.isSRGB, integer: p.integer, packed: p.packed).words, at: preBlendAt + t * BlendDescriptor.size)
+      }
       for (i, w) in preFAUWords.enumerated() { m.store(w, at: preFAUAt + 8 * i) }
       m.store(bytes: preTableBytes, at: preTableAt)
       m.store(words: preSPDWords, at: preSPDAt)

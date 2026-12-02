@@ -264,7 +264,7 @@ extension VulkanCoreDriverTests {
     props(vk.physical, VK_FORMAT_R32_UINT, &p)
     #expect(p.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_ATOMIC_BIT.rawValue != 0)
     // A format the core has no name for has none.
-    props(vk.physical, VK_FORMAT_R8G8B8_UNORM, &p)
+    props(vk.physical, VK_FORMAT_B8G8R8_UNORM, &p)
     #expect(p.optimalTilingFeatures == 0 && p.linearTilingFeatures == 0 && p.bufferFeatures == 0)
 
     // The pre-amendment device lists four formats: the rest have nothing there.
@@ -586,7 +586,7 @@ extension VulkanCoreDriverTests {
     #expect(r.0 == VK_SUCCESS)
     #expect(core(r.1).format == .rgba8srgb)
     // The heap holds each (the image is sampled): a slot for its texture with the view's own shape.
-    let slot = Handle.get(r.1, ImageViewObject.self)!.textureSlot!
+    let slot = Handle.get(r.1, ImageViewObject.self)!.heapTexture()!
     #expect(vk.gpu.textureViews[slot]?.format == .rgba8srgb && vk.gpu.textureViews[slot]?.mipCount == 4)
     // Not of a format of another size, nor past the image.
     #expect(vk.fullView(image, VK_IMAGE_VIEW_TYPE_2D, VK_FORMAT_R16G16B16A16_SFLOAT).0 == VK_ERROR_UNKNOWN)
@@ -616,11 +616,11 @@ extension VulkanCoreDriverTests {
     let depthOnly = vk.fullView(depth, VK_IMAGE_VIEW_TYPE_2D, VK_FORMAT_D32_SFLOAT_S8_UINT, aspect: VK_IMAGE_ASPECT_DEPTH_BIT.rawValue)
     #expect(depthOnly.0 == VK_SUCCESS)
     #expect(core(depthOnly.1).aspects == .depth)
-    #expect(Handle.get(depthOnly.1, ImageViewObject.self)!.textureSlot != nil)
+    #expect(Handle.get(depthOnly.1, ImageViewObject.self)!.heapTexture() != nil)
     // The attachment's view has both aspects and takes no heap slot.
     let both = vk.fullView(depth, VK_IMAGE_VIEW_TYPE_2D, VK_FORMAT_D32_SFLOAT_S8_UINT, aspect: 6)
     #expect(both.0 == VK_SUCCESS && core(both.1).aspects == .depthStencil)
-    #expect(Handle.get(both.1, ImageViewObject.self)!.textureSlot == nil)
+    #expect(Handle.get(both.1, ImageViewObject.self)!.heapTexture() == nil)
   }
 
   @Test func theFullSamplerState() throws {

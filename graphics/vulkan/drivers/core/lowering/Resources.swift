@@ -172,7 +172,7 @@ extension Rewriter {
     // A depth image (the SPIR-V type's Depth operand, which is set where the program compares: sampler2DShadow) is the heap's texture as
     // any other: the comparison is the sampler's and the reference rides with the coordinates (the compiler's Dref forms).
     if dim != 5 && dim != 6 {
-      if multisampled { throw .unsupported("a multisampled image") }
+      if multisampled && usage != 1 { throw .unsupported("a multisampled storage image") }
     }
   }
 

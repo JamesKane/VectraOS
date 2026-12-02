@@ -216,7 +216,7 @@ extension VulkanCoreDriverTests {
       VkDescriptorImageInfo(sampler: sB, imageView: view1, imageLayout: VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
     ])
     _ = view0
-    #expect(vk.gpu.read(record, as: UInt32.self) == 1)
+    #expect(vk.gpu.read(record, as: UInt32.self) == 0)
     #expect(vk.gpu.read(record + 4, as: UInt32.self) == 2)
     vk.writeImages(set, binding: 1, type: VK_DESCRIPTOR_TYPE_SAMPLER, [VkDescriptorImageInfo(sampler: sA, imageView: nil, imageLayout: VK_IMAGE_LAYOUT_UNDEFINED)])
     #expect(vk.gpu.read(record + 32, as: UInt32.self) == 1)

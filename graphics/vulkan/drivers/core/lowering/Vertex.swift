@@ -5,23 +5,24 @@
 // offset`, `index` being VertexIndex (InstanceIndex for a per-instance binding), converted from the attribute's format.
 
 /// What an attribute's format delivers: 0 float, 1 unsigned, 2 signed integer components.
-private func numeric(_ f: VertexFormat) -> (kind: Int, components: Int, unorm: Bool) {
+private func numeric(_ f: VertexFormat) -> (kind: Int, components: Int, byteMode: ByteMode?) {
   switch f {
-  case .r32Float: return (0, 1, false)
-  case .rg32Float: return (0, 2, false)
-  case .rgb32Float: return (0, 3, false)
-  case .rgba32Float: return (0, 4, false)
-  case .r32Uint: return (1, 1, false)
-  case .rg32Uint: return (1, 2, false)
-  case .rgb32Uint: return (1, 3, false)
-  case .rgba32Uint: return (1, 4, false)
-  case .r32Sint: return (2, 1, false)
-  case .rg32Sint: return (2, 2, false)
-  case .rgb32Sint: return (2, 3, false)
-  case .rgba32Sint: return (2, 4, false)
-  case .rgba8Unorm: return (0, 4, true)
-  case .rg8Unorm: return (0, 2, true)
-  case .r8Unorm: return (0, 1, true)
+  case .byteComponents(let n, let mode): return (mode == .uint ? 1 : mode == .sint ? 2 : 0, n, mode)
+  case .r32Float: return (0, 1, nil)
+  case .rg32Float: return (0, 2, nil)
+  case .rgb32Float: return (0, 3, nil)
+  case .rgba32Float: return (0, 4, nil)
+  case .r32Uint: return (1, 1, nil)
+  case .rg32Uint: return (1, 2, nil)
+  case .rgb32Uint: return (1, 3, nil)
+  case .rgba32Uint: return (1, 4, nil)
+  case .r32Sint: return (2, 1, nil)
+  case .rg32Sint: return (2, 2, nil)
+  case .rgb32Sint: return (2, 3, nil)
+  case .rgba32Sint: return (2, 4, nil)
+  case .rgba8Unorm: return (0, 4, .unorm)
+  case .rg8Unorm: return (0, 2, .unorm)
+  case .r8Unorm: return (0, 1, .unorm)
   }
 }
 
@@ -154,10 +155,11 @@ extension Rewriter {
       }
 
       // Its words.
-      let (kind, available, unorm) = numeric(a.format)
+      let (kind, available, byteMode) = numeric(a.format)
+      let unorm = byteMode != nil
       let words = unorm ? 1 : available
-      // A word at an address that isn't a multiple of 4, and the one-and-two-byte formats, are read a byte at a time.
-      let bytewise = a.offset % 4 != 0 || b.stride % 4 != 0 || b.dynamicStride || a.format == .rg8Unorm || a.format == .r8Unorm
+      // A word at an address that isn't a multiple of 4, and the formats of fewer than four bytes, are read a byte at a time.
+      let bytewise = a.offset % 4 != 0 || b.stride % 4 != 0 || b.dynamicStride || (unorm && available < 4)
       var raw: [UInt32] = []
       for k in 0..<words {
         let at = offset(address, by: UInt64(4 * k), pre: true)
@@ -173,12 +175,31 @@ extension Rewriter {
       let uintT = uintType()
       for k in 0..<shape.count {
         if k < available {
-          if unorm {
+          if let mode = byteMode {
             var byte = raw[0]
-            if k > 0 { byte = emit(SPV.opShiftRightLogical, uintT, [byte, uint(UInt64(8 * k))], pre: true) }
-            if k < 3 { byte = emit(SPV.opBitwiseAnd, uintT, [byte, uint(255)], pre: true) }
-            let f = emit(SPV.opConvertUToF, floatType(), [byte], pre: true)
-            components.append(emit(SPV.opFDiv, floatType(), [f, findConstant(floatType(), UInt64(Float(255).bitPattern))], pre: true))
+            let signed = mode == .snorm || mode == .sscaled || mode == .sint
+            if signed {
+              // Sign-extended: the byte moved to the top, then back down.
+              if k < 3 { byte = emit(SPV.opShiftLeftLogical, uintT, [byte, uint(UInt64(24 - 8 * k))], pre: true) }
+              byte = emit(SPV.opShiftRightArithmetic, uintT, [byte, uint(24)], pre: true)
+            } else {
+              if k > 0 { byte = emit(SPV.opShiftRightLogical, uintT, [byte, uint(UInt64(8 * k))], pre: true) }
+              if k < 3 { byte = emit(SPV.opBitwiseAnd, uintT, [byte, uint(255)], pre: true) }
+            }
+            if mode == .uint || mode == .sint {
+              components.append(shape.kind == 2 ? emit(SPV.opBitcast, shape.element, [byte], pre: true) : byte)
+            } else {
+              var f = emit(signed ? SPV.opConvertSToF : SPV.opConvertUToF, floatType(), [byte], pre: true)
+              if mode == .unorm {
+                f = emit(SPV.opFDiv, floatType(), [f, findConstant(floatType(), UInt64(Float(255).bitPattern))], pre: true)
+              } else if mode == .snorm {
+                f = emit(SPV.opFDiv, floatType(), [f, findConstant(floatType(), UInt64(Float(127).bitPattern))], pre: true)
+                // -128 is below -1, which the format clamps.
+                let low = emit(SPV.opFOrdLessThan, boolType(), [f, findConstant(floatType(), UInt64(Float(-1).bitPattern))], pre: true)
+                f = emit(SPV.opSelect, floatType(), [low, findConstant(floatType(), UInt64(Float(-1).bitPattern)), f], pre: true)
+              }
+              components.append(f)
+            }
           } else if shape.kind == 0 {
             components.append(emit(SPV.opBitcast, floatType(), [raw[k]], pre: true))
           } else if shape.kind == 2 {

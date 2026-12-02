@@ -174,7 +174,7 @@ private func desc(_ f: PixelFormat = .rgba8, _ w: Int32 = 16, _ h: Int32 = 16, d
     #expect(verdict(ImageView(cube, dimension: .cube, layerCount: 4).check(for: .texture, limits: l)) == "invalid")
     #expect(verdict(ImageView(cube, dimension: .cubeArray, layerCount: 5).check(for: .texture, limits: l)) == "invalid")
     let vol = try image(gpu, depth: 4, dimension: .d3)
-    #expect(verdict(ImageView(vol, dimension: .d2).check(for: .texture, limits: l)) == "invalid")
+    #expect(verdict(ImageView(vol, dimension: .d2).check(for: .texture, limits: l)) == "unsupported")
     let notSampled = try image(gpu, usage: .copyDestination)
     #expect(ImageView(notSampled).check(for: .texture, limits: l) == .invalid("a texture that isn't sampled"))
     #expect(ImageView(notSampled).check(for: .storage, limits: l) == .invalid("a storage image that isn't"))
@@ -312,7 +312,8 @@ private func desc(_ f: PixelFormat = .rgba8, _ w: Int32 = 16, _ h: Int32 = 16, d
   @Test func contradictoryStateIsInvalid() {
     let l = fullLimits
     func invalid(_ d: GraphicsPipelineDescriptor) -> Bool { verdict(d.check(limits: l)) == "invalid" }
-    #expect(invalid(pipeline([])))
+    // (No attachment at all is a pipeline: its fragment shader stores through memory.)
+    #expect(pipeline([]).check(limits: l) == nil)
     #expect(invalid(pipeline([PixelFormat](repeating: .rgba8, count: 9))))
     #expect(invalid(pipeline([.depth16])))
     #expect(invalid(pipeline([.astc(.b4x4)])))

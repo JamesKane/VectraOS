@@ -297,6 +297,8 @@ public final class MaliDevice: GPUDevice, GPUQueue {
   var freeRanges: [(address: UInt64, size: UInt64)] = []
   var memories = Slots<Region>()
   var images = Slots<ImageRecord>()
+  /// The colour images of passes that draw into depth or stencil alone (`scratchTarget`).
+  var scratchTargets: [(width: Int32, height: Int32, layers: UInt32, samples: UInt32, image: GPUImage)] = []
   var pipelines = Slots<PipelineRecord>()
   /// The blend shaders made so far, by what they compute (09 section 9.10): one program for every draw and pipeline that needs it.
   var blendShaders: [(spec: BlendShaderSpec, shader: BlendShader)] = []
@@ -948,8 +950,14 @@ public final class MaliDevice: GPUDevice, GPUQueue {
 
   public func makeGraphicsPipeline(_ d: GraphicsPipelineDescriptor) throws(GPUError) -> GPUPipeline {
     if let e = d.check(limits: baseLimits) { throw e }
-    // The pass's blend descriptors, targets and fragment outputs are written for one colour target at least.
-    guard !d.colorFormats.isEmpty else { throw .unsupported("a pipeline that draws into depth or stencil alone") }
+    // The pass's blend descriptors, targets and fragment outputs are written for one colour target at least: a pipeline that draws
+    // into depth or stencil alone is made for the target its passes have beside it (`scratchTarget`), which it writes no component of.
+    var d = d
+    if d.colorFormats.isEmpty {
+      d.colorFormats = [.rgba8]
+      d.attachmentBlends = [ColorBlendAttachment(writeMask: ColorMask(rawValue: 0))]
+      d.logicOp = nil
+    }
     for c in d.colorFormats where c == .r8 { throw .unsupported("a pipeline that draws into \(c)") }
     _ = try PipelineMapping.mode(d.topology)
     // The blend of each colour attachment (09 section 9.7.1): fixed function where the blender can do it, a blend shader where it

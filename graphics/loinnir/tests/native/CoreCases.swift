@@ -376,6 +376,38 @@ final class CoreCases {
     ok("depth\(kept ? " kept" : ""): four overlapping rectangles out of order on \(name(format))\(kept ? ", two in a pass that stores the depth and two in one that loads it" : ""), \(judged) of \(w * h) pixels exact")
   }
 
+  /// Depth written by a pass with no colour attachment (a pipeline with no colour format), then tested by a pass that loads it: two
+  /// rectangles written at depths 0.3 and 0.7, then a full cover at 0.5 that the depth test lets through wherever the depth is
+  /// farther, that is, everywhere but where the 0.3 rectangle is.
+  func depthOnly() throws(GPUError) {
+    guard f.depth, f.loadAttachments, rgbaTarget else { return skip("depth alone", "no depth attachments or no kept ones") }
+    guard let format = depthFormat() else { return skip("depth alone", "no depth-only format that is a depth target") }
+    let w = 32, h = 32
+    let clear: [Float] = [0.2, 0.2, 0.2, 1]
+    let written = [
+      Rect(x0: 4, y0: 4, x1: 20, y1: 20, zLeft: 0.3, zRight: 0.3, color: [1, 0, 0, 1]),
+      Rect(x0: 12, y0: 12, x1: 28, y1: 28, zLeft: 0.7, zRight: 0.7, color: [0, 0, 1, 1]),
+    ]
+    let cover = Rect(x0: 0, y0: 0, x1: 32, y1: 32, zLeft: 0.5, zRight: 0.5, color: [0, 1, 0, 1])
+    let mesh = try meshBuffer(written + [cover], width: Float(w), height: Float(h))
+    let write = try meshPipeline(colors: [], depthFormat: format, depthStencil: DepthStencilState(depthTest: true, depthWrite: true, depthCompare: .less))
+    let test = try meshPipeline(depthFormat: format, depthStencil: DepthStencilState(depthTest: true, depthWrite: false, depthCompare: .less))
+    let target = try colorTarget(Int32(w), Int32(h))
+    let depthImage = try image(format, Int32(w), Int32(h), usage: .depthStencilTarget)
+    var list = GPUCommandList()
+    list.render(RenderingInfo(colors: [], depthStencil: DepthStencilAttachment(image: depthImage, clearDepth: 1))) { r in
+      for i in 0..<written.count { r.draw(write, root: mesh.address, vertices: 6, firstVertex: UInt32(6 * i)) }
+    }
+    let info = RenderingInfo(colors: [Attachment(image: target, load: .clear(clear[0], clear[1], clear[2], clear[3]))],
+                             depthStencil: DepthStencilAttachment(image: depthImage, depthLoad: .load, stencilLoad: .load))
+    list.render(info) { r in r.draw(test, root: mesh.address, vertices: 6, firstVertex: 12) }
+    let px = try readBack(list, target)
+    let judged = judge("depth alone", px, w, h) { x, y in
+      written[0].contains(x, y) ? bytes(clear) : bytes(cover.color)
+    }
+    ok("depth alone: two rectangles written by a pass with no colour attachment, and a cover that passes where their depth is farther, on \(name(format)), \(judged) of \(w * h) pixels exact")
+  }
+
   // MARK: Stencil
 
   func stencilFormat() -> PixelFormat? {
@@ -1432,6 +1464,7 @@ final class CoreCases {
     for c in [PixelFormat.depth24stencil8, .depth32fstencil8] {
       do throws(GPUError) { try depth(combined: c) } catch { caught("depth on \(name(c))", error) }
     }
+    do throws(GPUError) { try depthOnly() } catch { caught("depth alone", error) }
     do throws(GPUError) { try stencil(kept: true) } catch { caught("stencil kept", error) }
     lap("depth and stencil kept", t)
     t = Clock.monotonic()
@@ -1440,6 +1473,7 @@ final class CoreCases {
     t = Clock.monotonic()
     do throws(GPUError) { try integerTargets() } catch { caught("integer targets", error) }
     do throws(GPUError) { try floatTargets() } catch { caught("float targets", error) }
+    do throws(GPUError) { try integerVolume() } catch { caught("integer volume", error) }
     lap("integer targets", t)
     t = Clock.monotonic()
     do throws(GPUError) { try integerWrites() } catch { caught("integer writes", error) }

@@ -109,9 +109,6 @@ import VulkanLowering
     let second = vk.view(image)
     let sampler0 = vk.sampler()
     let sampler1 = vk.sampler()
-    #expect(vk.gpu.textures[0]?.handle == vk.gpu.images[0].handle)
-    #expect(vk.gpu.textures[1] != nil)
-    #expect(vk.gpu.storageImages[0] != nil && vk.gpu.storageImages[1] != nil)
     #expect(vk.gpu.samplers[0]?.filter == .nearest)
     #expect(vk.gpu.samplers[0]?.addressMode == .repeat)
 
@@ -128,13 +125,13 @@ import VulkanLowering
 
     // The record: binding b's element i at offset(b) + 16 * i (offsets 0, 16, 32, 64, 80; element 1 of binding 4 at 96).
     let record = vk.gpu.allocations.first { $0.size == 192 }!.address
-    #expect(vk.gpu.read(record + 0, as: UInt32.self) == 1)
+    #expect(vk.gpu.read(record + 0, as: UInt32.self) == 0)
     #expect(vk.gpu.read(record + 16, as: UInt32.self) == 1)
-    #expect(vk.gpu.read(record + 32, as: UInt32.self) == 0)
+    #expect(vk.gpu.read(record + 32, as: UInt32.self) == 1)
     #expect(vk.gpu.read(record + 36, as: UInt32.self) == 0)
-    #expect(vk.gpu.read(record + 48, as: UInt32.self) == 1)
+    #expect(vk.gpu.read(record + 48, as: UInt32.self) == 0)
     #expect(vk.gpu.read(record + 52, as: UInt32.self) == 1)
-    #expect(vk.gpu.read(record + 64, as: UInt32.self) == 1)
+    #expect(vk.gpu.read(record + 64, as: UInt32.self) == 0)
     #expect(vk.gpu.read(record + 80, as: UInt64.self) == 0)
     // Element 1 of the uniform buffers, past binding 3's one descriptor.
     #expect(vk.gpu.read(record + 96, as: UInt64.self) == vk.address(of: buffer) + 8)

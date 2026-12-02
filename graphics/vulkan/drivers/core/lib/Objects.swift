@@ -72,7 +72,9 @@ func vkResult(_ e: GPUError) -> VkResult {
   case .invalid(let why):
     say("invalid: \(why)")
     return VK_ERROR_UNKNOWN
-  case .outOfMemory: return VK_ERROR_OUT_OF_DEVICE_MEMORY
+  case .outOfMemory(let why):
+    say("out of memory: \(why)")
+    return VK_ERROR_OUT_OF_DEVICE_MEMORY
   case .failed(let what, _):
     if e.isNotPermitted { return VK_ERROR_NOT_PERMITTED }
     say("failed: \(what)")
@@ -127,6 +129,8 @@ struct InFlight {
   var retired: [(value: UInt64, memory: GPUMemory)] = []
   /// Holds the tables below and the lists of work in flight: any thread may create, destroy or look at the device's objects.
   let state = DeviceGate()
+  /// The images bound to memory, where one that is bound the same, and made alike, shares its core image (`bindImage`).
+  var boundImages: [ImageObject] = []
   var textureSlots: [Bool]
   var samplerSlots: [Bool]
   var storageSlots: [Bool]

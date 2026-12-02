@@ -44,6 +44,10 @@ struct Sym {
   /// An element of an input array picked by a computed index (an i32 value): `elements` stays, all of them are read, and the
   /// one the index names is chosen.
   var element: ValueID = -1
+  /// An input structure (or an array of them): its members, whose `inputs` indexes `elements` lists an element after another; with
+  /// `arrayPending` the chain has yet to pick the element.
+  var members = 0
+  var arrayPending = false
 }
 
 /// An Output variable (or one member of an Output block) the entry function keeps in an alloca and stores to
@@ -626,6 +630,34 @@ struct Lowerer {
         count = Int(c)
         isArray = true
       }
+      // A structure of scalars and vectors (or an array of them) takes a location a member, in order, each element after
+      // the one before; the chain picks the element, then the member.
+      if case .structure(let members)? = m.type(element) {
+        var indices: [Int] = []
+        for k in 0..<count {
+          for (j, mt) in members.enumerated() {
+            let mty = try stageType(mt, i, what: "an Input structure's member")
+            let at = Int(loc) + k * members.count + j
+            var idx = -1
+            for (n, x) in out.inputs.enumerated() where x.location == at && x.builtin < 0 { idx = n }
+            if idx < 0 {
+              idx = out.inputs.count
+              out.inputs.append(
+                StageVariable(
+                  location: at, builtin: -1, type: mty, flat: m.decoration(v.id, Decor.flat) != nil,
+                  noPerspective: m.decoration(v.id, Decor.noPerspective) != nil,
+                  centroid: m.decoration(v.id, Decor.centroid) != nil, sample: m.decoration(v.id, Decor.sample) != nil))
+            }
+            indices.append(idx)
+          }
+        }
+        var s = Sym(builtin: -1, component: -1, stage: indices[0])
+        s.elements = indices
+        s.members = members.count
+        s.arrayPending = isArray
+        sym[Int(v.id)] = s
+        return -1
+      }
       let ty = try stageType(element, i, what: "an Input variable")
       var indices: [Int] = []
       for k in 0..<count {
@@ -744,7 +776,26 @@ struct Lowerer {
         let index = Int(m.decoration(v.id, Decor.index)?.first ?? 0)
         guard index == 0 || (index == 1 && stageModel == 4) else { throw fail(head, "the Index decoration is a fragment output's, 0 or 1") }
         // An array of scalars or vectors takes one location an element, in order; its elements are the alloca's, a stride apart.
-        if case .array(let e, let n)? = m.type(pointee) {
+        // A structure of scalars and vectors, or an array of them, takes a location a member, element after element.
+        var structElement = pointee
+        var structCount = 1
+        var structStride = 0
+        if case .array(let e, let n)? = m.type(pointee), case .structure? = m.type(e) {
+          guard let c = m.constantInt(n), c >= 1 else { throw fail(head, "an Output array's length is not a constant") }
+          structElement = e
+          structCount = Int(c)
+          structStride = try arrayStride(pointee, e, head)
+        }
+        if case .structure(let ms)? = m.type(structElement) {
+          let l = try structLayout(structElement, head)
+          for k in 0..<structCount {
+            for (j, mt) in ms.enumerated() {
+              let ty = try stageType(mt, head, what: "an Output structure's member")
+              try addOutput(StageVariable(location: Int(loc) + k * ms.count + j, builtin: -1, type: ty, index: index), ptr,
+                            k * structStride + l.offsets[j], mt)
+            }
+          }
+        } else if case .array(let e, let n)? = m.type(pointee) {
           guard let c = m.constantInt(n), c >= 1 else { throw fail(head, "an Output array's length is not a constant") }
           let ty = try stageType(e, head, what: "an Output variable")
           let stride = try arrayStride(pointee, e, head)
@@ -1153,6 +1204,21 @@ struct Lowerer {
         var t = pointee
         for id in o[1...] {
           switch m.type(t) {
+          case .array(let e, _)? where s.members > 0:
+            guard s.arrayPending, m.constant(id) != nil else { throw fail(i, "an array of Input structures is indexed by a constant") }
+            let k = Int(try evalInt(id, i))
+            guard (k + 1) * s.members <= s.elements.count else { throw fail(i, "element \(k) is out of range") }
+            s.elements = Array(s.elements[(k * s.members)..<((k + 1) * s.members)])
+            s.arrayPending = false
+            t = e
+          case .structure(let ms)? where s.members > 0:
+            guard !s.arrayPending, m.constant(id) != nil else { throw fail(i, "an Input structure is indexed by a constant member") }
+            let j = Int(try evalInt(id, i))
+            guard j < s.elements.count, j < ms.count else { throw fail(i, "member \(j) is out of range") }
+            s.stage = s.elements[j]
+            s.elements = []
+            s.members = 0
+            t = ms[j]
           case .array(let e, _)?:
             guard !s.elements.isEmpty, s.element < 0 else { throw fail(i, "an Input variable is indexed as an array where it isn't one") }
             if m.constant(id) != nil {

@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The core's feature checks (CoreFeatures.swift): the three invocations each add 1 to a shared word the first set, no barrier between
+// the set and the adds (the lanes of a warp run in step) and only one before the read. Word 0 is the sum, 10; word 1 is the shared
+// word read after the first barrier, 10.
+#version 460
+#extension GL_EXT_buffer_reference : require
+layout(local_size_x = 3) in;
+layout(buffer_reference, std430) buffer Out { uint r[]; };
+layout(push_constant) uniform Root { Out target; } root;
+shared uint wg_shared;
+
+void main() {
+  if (gl_LocalInvocationID.x == 0) atomicExchange(wg_shared, 7);
+  atomicAdd(wg_shared, 1);
+  barrier();
+  if (gl_LocalInvocationID.x == 0) {
+    root.target.r[1] = wg_shared;
+    root.target.r[0] = atomicExchange(wg_shared, 0);
+  }
+}

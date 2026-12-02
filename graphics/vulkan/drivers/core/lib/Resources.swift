@@ -264,16 +264,49 @@ func core_vkDestroyBufferView(_ device: VkDevice?, _ bufferView: VkBufferView?, 
 
 // MARK: Images
 
-final class ImageObject: CoreObject {
+/// The core's image that one or more of the layer's (an aliasing image shares its alias's).
+final class SharedImage {
   let image: GPUImage
+  var users = 1
+  init(_ image: GPUImage) { self.image = image }
+}
+
+final class ImageObject: CoreObject {
+  var shared: SharedImage
+  var image: GPUImage { shared.image }
   let device: DeviceObject
   /// Made with VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT: its views may be of another compatible format.
   let mutableFormat: Bool
+  /// Where the image is bound: the memory object (its handle's address) and the offset, nil while unbound.
+  var bound: (memory: UInt, offset: UInt64)?
   init(image: GPUImage, device: DeviceObject, mutableFormat: Bool = false) {
-    self.image = image
+    self.shared = SharedImage(image)
     self.device = device
     self.mutableFormat = mutableFormat
   }
+}
+
+/// Binds `image` to `memory` at `offset`. The core's images have memory of their own (the requirements are nominal), so what
+/// aliases is what is bound to the same place and made alike: such an image reads the texels of the one before it, so it takes that
+/// image's. Where the images differ, or overlap by a different offset, they stay apart.
+func bindImage(_ image: ImageObject, memory: VkDeviceMemory?, offset: UInt64) {
+  let place = (memory: unsafe UInt(bitPattern: memory), offset: offset)
+  let d = image.device
+  var alias: ImageObject?
+  d.state.run {
+    image.bound = place
+    for other in d.boundImages where other !== image && other.bound?.memory == place.memory && other.bound?.offset == place.offset
+      && other.image.descriptor == image.image.descriptor && other.shared !== image.shared
+    {
+      alias = other
+      break
+    }
+    if !d.boundImages.contains(where: { $0 === image }) { d.boundImages.append(image) }
+  }
+  guard let alias, image.shared.users == 1 else { return }
+  d.gpu.destroy(image.image)
+  alias.shared.users += 1
+  image.shared = alias.shared
 }
 
 /// The core's usage for a Vulkan image's, or nil where it names one the core hasn't.
@@ -316,7 +349,9 @@ func core_vkCreateImage(_ device: VkDevice?, _ pCreateInfo: UnsafePointer<VkImag
   let binding = VK_IMAGE_CREATE_SPARSE_BINDING_BIT.rawValue
   let residency = VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT.rawValue
   let aliased = VK_IMAGE_CREATE_SPARSE_ALIASED_BIT.rawValue
-  let known = VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT.rawValue | VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT.rawValue | VK_IMAGE_CREATE_ALIAS_BIT.rawValue | binding | residency | aliased
+  // (A 3D image made 2D-array-compatible has 2D and 2D array views of its slices, which a pass draws into.)
+  let sliced = unsafe c.imageType == VK_IMAGE_TYPE_3D ? VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT.rawValue : 0
+  let known = VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT.rawValue | VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT.rawValue | VK_IMAGE_CREATE_ALIAS_BIT.rawValue | binding | residency | aliased | sliced
   guard unsafe c.flags & ~known == 0 else {
     say("unsupported: images made as array-compatible, block-texel-view-compatible, protected or disjoint")
     return VK_ERROR_FEATURE_NOT_PRESENT
@@ -355,7 +390,10 @@ func core_vkCreateImage(_ device: VkDevice?, _ pCreateInfo: UnsafePointer<VkImag
 
 func core_vkDestroyImage(_ device: VkDevice?, _ image: VkImage?, _ pAllocator: UnsafePointer<VkAllocationCallbacks>?) {
   guard let i = unsafe Handle.get(image, ImageObject.self) else { return }
-  i.device.gpu.destroy(i.image)
+  i.device.state.run { i.device.boundImages.removeAll { $0 === i } }
+  // The core's image goes with the last of the layer's images that holds it.
+  i.shared.users -= 1
+  if i.shared.users == 0 { i.device.gpu.destroy(i.image) }
   unsafe Handle.destroy(image)
 }
 
@@ -456,12 +494,15 @@ func core_vkGetImageSparseMemoryRequirements2(_ device: VkDevice?, _ pInfo: Unsa
 }
 
 func core_vkBindImageMemory(_ device: VkDevice?, _ image: VkImage?, _ memory: VkDeviceMemory?, _ memoryOffset: VkDeviceSize) -> VkResult {
-  unsafe Handle.get(image, ImageObject.self) == nil ? VK_ERROR_INITIALIZATION_FAILED : VK_SUCCESS
+  guard let i = unsafe Handle.get(image, ImageObject.self) else { return VK_ERROR_INITIALIZATION_FAILED }
+  unsafe bindImage(i, memory: memory, offset: UInt64(memoryOffset))
+  return VK_SUCCESS
 }
 
 func core_vkBindImageMemory2(_ device: VkDevice?, _ bindInfoCount: UInt32, _ pBindInfos: UnsafePointer<VkBindImageMemoryInfo>?) -> VkResult {
-  for i in 0..<Int(bindInfoCount) where unsafe Handle.get(pBindInfos![i].image, ImageObject.self) == nil {
-    return VK_ERROR_INITIALIZATION_FAILED
+  for k in 0..<Int(bindInfoCount) {
+    guard let i = unsafe Handle.get(pBindInfos![k].image, ImageObject.self) else { return VK_ERROR_INITIALIZATION_FAILED }
+    if let memory = unsafe pBindInfos![k].memory { unsafe bindImage(i, memory: memory, offset: UInt64(unsafe pBindInfos![k].memoryOffset)) }
   }
   return VK_SUCCESS
 }
@@ -472,11 +513,47 @@ final class ImageViewObject: CoreObject {
   let image: ImageObject
   /// The view as the core says it: the part of the image, the format, the dimension and the aspects.
   let view: ImageView
+  /// The heap slots the view holds. A view takes one when it is first written to a descriptor, not when it is made: a device
+  /// has far fewer slots than an application may make views.
   var textureSlot: UInt32?
   var storageSlot: UInt32?
+  /// Whether the view may be held in the texture array and the storage array (judged when it was made).
+  var textured = false
+  var stored = false
   init(image: ImageObject, view: ImageView) {
     self.image = image
     self.view = view
+  }
+
+  /// The texture slot, taken and written on first use; nil for a view not made to be sampled or where the heap is full.
+  func heapTexture() -> UInt32? {
+    if let textureSlot { return textureSlot }
+    guard textured else { return nil }
+    let d = image.device
+    guard let slot = d.takeSlot(&d.textureSlots) else { return nil }
+    do throws(GPUError) { try d.gpu.writeTexture(slot, view) } catch {
+      d.giveSlot(&d.textureSlots, slot)
+      return nil
+    }
+    textureSlot = slot
+    return slot
+  }
+
+  /// The storage slot, as `heapTexture` takes the texture's.
+  func heapStorage() -> UInt32? {
+    if let storageSlot { return storageSlot }
+    guard stored else { return nil }
+    let d = image.device
+    guard let slot = d.takeSlot(&d.storageSlots) else { return nil }
+    // A storage image reads and writes the texels as they are: Vulkan allows a mapping only where the view is sampled.
+    var storage = view
+    storage.swizzle = .identity
+    do throws(GPUError) { try d.gpu.writeStorageImage(slot, storage) } catch {
+      d.giveSlot(&d.storageSlots, slot)
+      return nil
+    }
+    storageSlot = slot
+    return slot
   }
 }
 
@@ -535,26 +612,16 @@ func core_vkCreateImageView(_ device: VkDevice?, _ pCreateInfo: UnsafePointer<Vk
   // What the core refuses of a view (a part of an image, a format, a dimension) it refuses when the view meets the heap,
   // a pass or a copy; a view the heap is to hold is judged now.
   let single = aspects == .color || aspects == .depth || aspects == .stencil
-  do throws(GPUError) {
-    if image.image.usage.contains(.sampled) && single {
-      guard let slot = d.takeSlot(&d.textureSlots) else { return VK_ERROR_OUT_OF_DEVICE_MEMORY }
-      view.textureSlot = slot
-      try d.gpu.writeTexture(slot, core)
-    }
-    if image.image.usage.contains(.storage) && core.mipCount == 1 && !format.isDepthStencil {
-      guard let slot = d.takeSlot(&d.storageSlots) else {
-        releaseViewSlots(d, view)
-        return VK_ERROR_OUT_OF_DEVICE_MEMORY
-      }
-      view.storageSlot = slot
-      // A storage image reads and writes the texels as they are: Vulkan allows a mapping only where the view is sampled.
-      var storage = core
-      storage.swizzle = .identity
-      try d.gpu.writeStorageImage(slot, storage)
-    }
-  } catch {
-    releaseViewSlots(d, view)
-    return vkResult(error)
+  // (The heap slots themselves are taken when the view is written to a descriptor.)
+  if image.image.usage.contains(.sampled) && single {
+    if let e = core.check(for: .texture, limits: d.gpu.limits) { return vkResult(e) }
+    view.textured = true
+  }
+  if image.image.usage.contains(.storage) && core.mipCount == 1 && !format.isDepthStencil {
+    var storage = core
+    storage.swizzle = .identity
+    if let e = storage.check(for: .storage, limits: d.gpu.limits) { return vkResult(e) }
+    view.stored = true
   }
   unsafe pView.pointee = Handle.make(view)
   return VK_SUCCESS

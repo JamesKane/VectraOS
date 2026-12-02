@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The core's feature checks (CoreFeatures.swift): wgatomicA with a plain store to set the shared word and a plain load to read it back.
+// Word 0 is the sum, 10.
+#version 460
+#extension GL_EXT_buffer_reference : require
+layout(local_size_x = 3) in;
+layout(buffer_reference, std430) buffer Out { uint r[]; };
+layout(push_constant) uniform Root { Out target; } root;
+shared uint wg_shared;
+
+void main() {
+  if (gl_LocalInvocationID.x == 0) wg_shared = 7;
+  barrier();
+  atomicAdd(wg_shared, 1);
+  barrier();
+  if (gl_LocalInvocationID.x == 0) root.target.r[0] = wg_shared;
+}
