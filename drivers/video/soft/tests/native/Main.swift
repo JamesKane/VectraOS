@@ -29,6 +29,12 @@ func holds(_ text: String, _ part: String) -> Bool {
   return false
 }
 
+/// Whether `names` has `name` (Embedded Swift's String has no `==` without the Unicode tables).
+func listed(_ names: [String], _ name: String) -> Bool {
+  for n in names where VideoText.same(n, name) { return true }
+  return false
+}
+
 let base = "/svc/video-soft"
 
 /// A VMO and its mapping.
@@ -120,7 +126,7 @@ func reapAll(_ port: inout VideoPortClient, count: Int) -> [Completion] {
     check(holds(caps, "device soft\n") && holds(caps, "codec vxrle dec formats nv12 "), "caps lists the codec and its formats")
     var names: [String] = []
     for e in (try? ns.list(base)) ?? [] { names.append(e.name) }
-    check(names.contains("caps") && names.contains("clone") && names.contains("status"), "the device directory has its files")
+    check(listed(names, "caps") && listed(names, "clone") && listed(names, "status"), "the device directory has its files")
 
     // A decoder: the first sequence, its pool, a frame with its descriptor, fence and pixels.
     guard let dec = Session(ns), dec.command("codec vxrle dec\n"), var din = dec.port("in"), var dout = dec.port("out")
@@ -138,7 +144,7 @@ func reapAll(_ port: inout VideoPortClient, count: Int) -> [Completion] {
     check(dec.command("start\n"), "the decoder starts")
     bits[0].put(stream(64, 48))
     _ = din.submit(SubmitSlot(tag: 77, buffer: 0, length: UInt32(stream(64, 48).count)))
-    check(dec.event() == "sequence 64 48 nv12 2", "the first sequence is an event asking for two frames")
+    check(VideoText.same(dec.event(), "sequence 64 48 nv12 2"), "the first sequence is an event asking for two frames")
     for _ in 0..<2 {
       guard let b = Buf(4608), (try? dout.register(b.vmo, size: b.size)) != nil else { break }
       frames.append(b)
@@ -156,7 +162,7 @@ func reapAll(_ port: inout VideoPortClient, count: Int) -> [Completion] {
     bits[1].put(stream(32, 24))
     _ = din.submit(SubmitSlot(tag: 78, buffer: 1, length: UInt32(stream(32, 24).count)))
     _ = dout.submit(SubmitSlot(buffer: 1))
-    check(dec.event() == "sequence 32 24 nv12 2", "a new size is a sequence event")
+    check(VideoText.same(dec.event(), "sequence 32 24 nv12 2"), "a new size is a sequence event")
     check(dec.command("flush out\n"), "the client flushes its frame pool")
     let flushed = reapAll(&dout, count: 1)
     check(((flushed.first?.flags ?? 0) & VideoFlags.rejected) != 0 && flushed.first?.length == 0, "the frame buffer the host held comes back unused")
@@ -190,7 +196,7 @@ func reapAll(_ port: inout VideoPortClient, count: Int) -> [Completion] {
     _ = eout.submit(SubmitSlot(buffer: 0))
     let coded = reapAll(&eout, count: 1)
     check(coded.first?.length == 72 && ((coded.first?.flags ?? 0) & VideoFlags.sync) != 0, "the encoder's max-run option shaped its bitstream (72 bytes)")
-    check(enc.event() == "eos", "the end of stream is an event")
+    check(VideoText.same(enc.event(), "eos"), "the end of stream is an event")
 
     // What it made, a decoder session of its own reads back as the picture that went in.
     guard let rt = Session(ns), rt.command("codec vxrle dec\n"), var rin = rt.port("in"), var rout = rt.port("out"),
@@ -203,7 +209,7 @@ func reapAll(_ port: inout VideoPortClient, count: Int) -> [Completion] {
     check(rt.command("start\n"), "the second decoder starts")
     rbuf.put(obuf.get(Int(coded.first?.length ?? 0)))
     _ = rin.submit(SubmitSlot(tag: 6, buffer: 0, length: coded.first?.length ?? 0))
-    check(rt.event() == "sequence 16 8 nv12 2", "the encoder's stream is a sequence of its size")
+    check(VideoText.same(rt.event(), "sequence 16 8 nv12 2"), "the encoder's stream is a sequence of its size")
     check(rt.command("reuse\n"), "the pool it has fits")
     _ = rout.submit(SubmitSlot(buffer: 0))
     let back = reapAll(&rout, count: 1)
@@ -234,7 +240,7 @@ func reapAll(_ port: inout VideoPortClient, count: Int) -> [Completion] {
     check(dec.command("close\n"), "the decoder closes")
     var after: [String] = []
     for e in (try? ns.list(base)) ?? [] { after.append(e.name) }
-    check(!after.contains("0"), "a closed session's directory is gone")
+    check(!listed(after, "0"), "a closed session's directory is gone")
 
     let end = status(ns, "status")
     for l in end.utf8.split(separator: 0x0A) { print("video-test: status: \(String(decoding: l, as: UTF8.self))") }

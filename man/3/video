@@ -1,6 +1,6 @@
 page video 3
 summary video devices: the video class's directory, sessions of a codec and their ports
-src drivers/video/lib/Format.swift drivers/video/lib/Command.swift drivers/video/lib/Slot.swift drivers/video/lib/Account.swift drivers/video/lib/Engine.swift drivers/video/lib/Port.swift drivers/video/lib/Session.swift drivers/video/lib/Device.swift drivers/video/lib/Catalog.swift drivers/video/lib/Client.swift
+src drivers/video/lib/Format.swift drivers/video/lib/Command.swift drivers/video/lib/Slot.swift drivers/video/lib/Account.swift drivers/video/lib/Engine.swift drivers/video/lib/Port.swift drivers/video/lib/VideoSession.swift drivers/video/lib/VideoDevice.swift drivers/video/lib/Catalog.swift drivers/video/lib/Client.swift
 keys video codec decode encode session clone ctl ring pool vmo fence timeline frame bitstream sequence flush reuse nv12 p010 afbc vxrle lsid
 
 # SYNOPSIS

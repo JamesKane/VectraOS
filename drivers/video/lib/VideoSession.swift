@@ -154,7 +154,7 @@ public final class VideoSession: @unchecked Sendable {
         do throws(NodeIPC.NodeError) { try run(c) } catch { failure = error }
       }
       if let failure { throw failure }
-      if c == .close { onClose(self) }
+      if case .close = c { onClose(self) }
       // What the command freed, taken from the rings.
       _ = serve(.input)
       _ = serve(.output)

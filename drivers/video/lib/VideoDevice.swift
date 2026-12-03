@@ -115,9 +115,21 @@ public final class VideoDevice: @unchecked Sendable {
         if state.done { return [] }
         state.done = true
         let s = try open()
-        return Array("\(s.id)\n".utf8)
+        return Self.numberLine(s.id)
       })
     }))
+  }
+
+  /// A number and a line end, as `clone` gives it. (Strings are made here, not in
+  /// the closures that serve the files.)
+  static func numberLine(_ n: Int) -> [UInt8] { Array("\(n)\n".utf8) }
+
+  /// An event line and its line end, at most `max` bytes.
+  static func eventBytes(_ line: String, max: Int) -> [UInt8] {
+    var bytes = Array(line.utf8)
+    bytes.append(0x0A)
+    if bytes.count > max { bytes.removeSubrange(max...) }
+    return bytes
   }
 
   // MARK: Sessions
@@ -150,7 +162,7 @@ public final class VideoDevice: @unchecked Sendable {
       return NodeStreamChannel(take: { max throws(NodeError) -> [UInt8]? in
         if let (line, next) = s.event(at: state.cursor) {
           state.cursor = next
-          return Array(Array((line + "\n").utf8).prefix(max))
+          return VideoDevice.eventBytes(line, max: max)
         }
         return s.isClosed ? [] : nil
       }, write: { data throws(NodeError) -> UInt32? in
