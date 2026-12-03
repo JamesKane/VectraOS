@@ -6,7 +6,7 @@
 // the first video device that is the engine's, gives it a pool of bitstream buffers and, once the engine's
 // `sequence` event says what it needs, a pool of frame buffers, all write-combining VMOs of its own, submits the
 // access units and the end of stream, and compares each frame that comes back, byte for byte, with the pixels it
-// wrote. Where no device is the engine's (QEMU) it says so and exits 0.
+// wrote. Where no device is the engine's it fails (board-test starts it only where the engine is bound).
 
 import IPC
 import Node
@@ -122,8 +122,11 @@ func findEngine(_ ns: Namespace) -> String? {
       Process.exit(code: 1)
     }
     guard let base = findEngine(ns) else {
-      print("vpu-test: skipped: no video device is the engine's")
-      Process.exit(code: 0)
+      // board-test starts this only where the engine is bound: no device is a failure, not a skip.
+      var seen = ""
+      for e in (try? ns.list("/dev")) ?? [] { seen += " " + e.name }
+      print("vpu-test: FAILED: no video device is the engine's (/dev holds:\(seen))")
+      Process.exit(code: 1)
     }
     print("vpu-test: the engine is \(base)")
     print(lines: ns.readText("\(base)/caps") ?? "", prefix: "caps")

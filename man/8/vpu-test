@@ -13,7 +13,7 @@ echo start vpu-test >/svc/launcher/ctl
 
 vpu-test is an app of the board images: it runs only when the launcher is asked to start it (launcher(8)), as board-test(8) does after the engine has booted, and prints its lines to the log.
 It looks for the first device under `/dev/video` whose `caps` say `device vpu` (video(3), vpu(3)).
-Where there is none, as in QEMU, it prints `vpu-test: skipped: no video device is the engine's` and exits 0.
+Where there is none it prints `vpu-test: FAILED: no video device is the engine's`, with what `/dev` holds, and exits 1: board-test starts it only where the engine is bound.
 
 It writes its own stream, so that what the engine should give back is known to the byte.
 The stream is H.264, Baseline profile, CAVLC, one slice a picture, 160 by 144 (10 by 9 macroblocks; 144 is the smallest side the engine's decoder takes), six frames, and every macroblock of it is I_PCM: the samples are the stream's own bytes, a pattern of the frame's number and the sample's place with no value under 16, so a decoder that does nothing else to them (no prediction, no transform, no deblocking: each picture is an IDR with deblocking off) must return the pattern exactly.
