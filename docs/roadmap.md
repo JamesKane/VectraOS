@@ -74,8 +74,11 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   and compares each frame byte for byte, 2026-12-03; with P pictures,
   skipped and mixed, and frames held as references, the same evening).
   The H.264 encoder runs too (2026-12-03; vpu-test encodes six frames and decodes them back on the engine).
-  Next: HEVC and VP9 decode and HEVC encode,
-  then the NPU.
+  The NPU (zhouyi(3), 2026-12-03): brought up, identified (3 cores) and
+  running no-op jobs on the board; its programs come from Arm China's
+  Compass compiler on the host (the owner), so next is our loader for
+  that compiler's output. HEVC and VP9 decode and HEVC encode wait
+  behind it.
 - **Audio** (V6f item 3, begun in QEMU 2026-11-26, on the board
   2026-11-30, D182): the graph and the buffer as the hardware's are decided
   (D179, D180), and its clock is a counter (D181); audio(3)'s class and
