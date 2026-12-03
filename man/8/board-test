@@ -1,7 +1,7 @@
 page board-test 8
 summary check that a board boots stable
 src services/board-test/Main.swift services/board-test/board-test.manifest services/board-test/wedge/Main.swift services/board-test/wedge/wedge.manifest
-keys board test stable wedge stuck watchdog report limit reset devices network dhcp iommu orange pi usb data gpu scmi display power off on
+keys board test stable wedge stuck watchdog report limit reset devices network dhcp iommu orange pi usb data gpu scmi display power off on video vpu
 
 # SYNOPSIS
 
@@ -24,6 +24,7 @@ A USB stick a controller found (looked for up to 8 s) is then checked as a disk 
 It checks that the SCMI agent, scmi(3), where devmgr runs one, answers on each channel it has, and that each GPU's mali(3) powered the GPU up and read its GPU_ID (`probed`) and booted its command-stream firmware (`firmware booted`), waiting up to 10 seconds.
 It checks that power(8) asked every CPU whose `_CPC` names a register in memory for its highest level, or set every CPU in the devicetree's `cpus` lines at its fastest point, or says there is no CPPC, and that every thermal zone devmgr(8) lists reads its temperature and is one power reads.
 With devicetree CPUs it then sets each of their clocks, through its driver's `ctl`, to their slowest point and back to their fastest, the supply left at the fastest's voltage, and checks that a chain of five million dependent multiplies takes as many times longer at the slowest as the fastest is faster, within a tenth: the clocks move, and the fastest runs at its rate.
+Where a video engine's vpu(3) is bound it checks that the engine was powered up and its Mali-V product ID read (`probed`), that at least one of the cores it implements is usable, and that a codec's firmware booted to its first answers (`firmware booted`), waiting up to 10 seconds.
 Where there is a GPU it then powers it off and on through devmgr's `ctl` (`power <mali service> off`, then `on`, devmgr(8)): off within 10 seconds, with its supplies ended and each provider cut, then on within 30 seconds, powered up again in its order and its driver started again, which must read the GPU_ID it read the first time (`board-test: ok: the GPU powered off and on`).
 Then it starts gpu-test(8) through the launcher's `ctl` and waits up to 30 seconds for the launcher to report it exited (`/svc/launcher/status`, launcher(8)); the check passes only if gpu-test exited with code 0, so a failed gpu-test check fails board-test (`board-test: ok: gpu-test ran on the GPU and passed`); gpu-test's own checks are its `gpu-test: ok:` lines on the console.
 It then starts loinnir-test the same way and waits as long for it; it draws Loinnir's triangle on the core of that GPU (the Mali backend, gpucore(2)) into a 64 by 64 image, reads it back and judges it pixel by pixel, then judges the core's own features on that backend (indexed draws, indirect draws and dispatches, a pass that keeps its target, storage images, timestamps, each against what the CPU says the pixels or the words are, and a probe of occlusion predicate queries, `loinnir-test: ok:` lines and `budget` lines), and the check passes only if loinnir-test exited with code 0 (`board-test: ok: Loinnir drew a triangle on the core`); its own line is `loinnir-test: ok: Loinnir drew a triangle on the core`.

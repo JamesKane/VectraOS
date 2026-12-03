@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# The CIX Sky1's video engine (CIXH3010), an Arm China Linlon Mali-V of four
+# cores that run per-codec firmware (linlon-vpu 00 to 03). The video class
+# is proposed in D207; this host brings the engine and its firmware up.
+driver vpu
+class video
+match acpi CIXH3010
+# The engine translates through per-session page tables its driver writes, so
+# no SMMU confines it (linlon-vpu 00 section 0.3): its PTEs hold physical
+# addresses, 40 bits of them.
+own-mmu
+dma-bits 40
+# Not cache coherent with the CPUs (linlon-vpu 00 section 0.3; its _CCA is 0).
+coherence noncoherent linlon-vpu 00 section 0.3; the DSDT's _CCA 0
+# devmgr powers the engine's top up before the driver starts: vpu_clk (CLKT,
+# SCMI clock 67), the power resource PPRS (its _ON sets the RCSU's gating bits
+# and repairs the top's memories), then vpu_reset (RSTL, reset 14) pulsed. Its
+# _DSD power-domains names the DVFS domain (9), not a power domain. The RCSU's
+# own reset is left alone: pulsed after the power resource's _ON it would undo
+# what _ON set. The cores come up in the driver, after the reset: each one's
+# memory repair is the DSDT's DMRP block in the RCSU (CRE0 to CRE3's `_ON`).
+power-up graph
+power-resets vpu_reset
+reset-pulse 20
+firmware cix/vpu/av1dec.fwb
+firmware cix/vpu/avs2dec.fwb
+firmware cix/vpu/avsdec.fwb
+firmware cix/vpu/h264dec.fwb
+firmware cix/vpu/h264enc.fwb
+firmware cix/vpu/hevcdec.fwb
+firmware cix/vpu/hevcenc.fwb
+firmware cix/vpu/jpegdec.fwb
+firmware cix/vpu/jpegenc.fwb
+firmware cix/vpu/mpeg2dec.fwb
+firmware cix/vpu/mpeg4dec.fwb
+firmware cix/vpu/vc1dec.fwb
+firmware cix/vpu/vp8dec.fwb
+firmware cix/vpu/vp8enc.fwb
+firmware cix/vpu/vp9dec.fwb
+firmware cix/vpu/vp9enc.fwb

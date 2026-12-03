@@ -8,7 +8,7 @@
 // answering with its geometry, a MiB written to /data reading back, and
 // every USB bus looked at (in QEMU, a keyboard plugged in and a key typed
 // on it reaching kbdfs), the SCMI agent answering and each GPU powered up
-// and probed, the display engine firmware lit flipped to a test
+// and probed, the video engine up with its firmware booted, the display engine firmware lit flipped to a test
 // pattern and back, every CPU with CPPC asked for its highest level, a
 // devicetree's CPUs set at their fastest point and their clocks moved to
 // the slowest and back, and every thermal zone read (power(8)); the GPU
@@ -486,6 +486,7 @@ func composeOnTheCore(_ ns: Namespace, _ hosts: [String]) {
     usb(ns, hosts, until: Clock.monotonic() + 20_000_000_000)
     sticks(ns, hosts)
     gpus(ns, hosts, until: Clock.monotonic() + 10_000_000_000)
+    video(ns, hosts, until: Clock.monotonic() + 10_000_000_000)
     displays(ns, hosts, until: Clock.monotonic() + 10_000_000_000)
     power(ns, until: Clock.monotonic() + 10_000_000_000)
     gpuCycle(ns, hosts)
@@ -556,6 +557,26 @@ func audio(_ ns: Namespace, _ hosts: [String]) {
     if w.count >= 2 { interrupts = Int(w[1]) ?? Int.max }
   }
   check(interrupts <= 4 * max(periods, 1) + 20, "its interrupts are cleared (\(interrupts) for \(periods) periods)")
+}
+
+/// The video engine (vpu(3)): powered up and probed with its product ID read, at least one usable core of the
+/// ones it implements, and a codec's firmware booted to its ping's answer. Judged by what its status says.
+func video(_ ns: Namespace, _ hosts: [String], until deadline: Int64) {
+  for h in hosts where h.utf8.starts(with: "vpu-".utf8) {
+    let status = waitFor(ns, "/svc/devmgr/drivers/\(h)/status", until: deadline) { holds($0, "firmware booted") || holds($0, "FAILED") }
+    check(holds(status, "probed") && holds(status, "HARDWARE_ID 0x566"), "\(h) powers the engine up and reads a Mali-V product ID")
+    var implemented = 0
+    var usable = 0
+    for l in lines(status) where holds(l, " cores, ") && holds(l, "usable core mask") {
+      let words = l.utf8.split(separator: 0x20).map { String(decoding: $0, as: UTF8.self) }
+      implemented = Int(words[0]) ?? 0
+      if let last = words.last, last.utf8.count > 2 {
+        usable = Int(String(decoding: last.utf8.dropFirst().dropLast(), as: UTF8.self)) ?? 0
+      }
+    }
+    check(usable >= 1 && usable <= implemented, "\(h) finds its usable cores (\(usable) of \(implemented))")
+    check(holds(status, "firmware booted") && !holds(status, "FAILED"), "\(h) boots a codec's firmware to its first answers")
+  }
 }
 
 /// gpu-test (gpu-test(8)) run once on a GPU that serves the `csf` capset:
