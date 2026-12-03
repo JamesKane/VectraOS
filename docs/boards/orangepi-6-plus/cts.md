@@ -526,6 +526,26 @@ Failed, errored, crashed or timed out (what the console said, and for a crash or
 
 No debuglog record was dropped while the cases ran.
 
+## The board, the full run at 29dfc23e (2026-12-03)
+
+One run of every shard on the board at main 29dfc23e, after the fixes below the f2d0ac39 run (12 boots of 120 cases from
+its FreeBSD; every case begun): 587 of the 1361 cases pass, 2 fail, 764 are not supported, 8 pass with a quality warning
+and none crash.
+
+| group | cases | pass | fail | not supported | quality warning | crash |
+|---|---:|---:|---:|---:|---:|---:|
+| api | 853 | 366 | 2 | 478 | 7 | 0 |
+| compute | 111 | 18 | 0 | 93 | 0 | 0 |
+| info | 19 | 17 | 0 | 2 | 0 | 0 |
+| memory | 238 | 136 | 0 | 102 | 0 | 0 |
+| pipeline | 100 | 31 | 0 | 68 | 1 | 0 |
+| renderpasses | 20 | 1 | 0 | 19 | 0 | 0 |
+| synchronization | 20 | 18 | 0 | 2 | 0 | 0 |
+| **all** | 1361 | 587 | 2 | 764 | 8 | 0 |
+
+The two failures are `api.driver_properties.driver_id_match` and `.conformance_version`, by choice: the driver has no
+registered driver ID and has not been through conformance, so it claims neither (its name is "VectraOS Mali").
+
 ## The board, the full run at f2d0ac39 (2026-12-02)
 
 One run of every shard on the board at main f2d0ac39 (12 boots of 120 cases from its FreeBSD, as above; no console
