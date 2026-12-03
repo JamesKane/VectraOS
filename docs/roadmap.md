@@ -73,7 +73,7 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   board-test, decodes a stream of I_PCM macroblocks of its own writing
   and compares each frame byte for byte, 2026-12-03; with P pictures,
   skipped and mixed, and frames held as references, the same evening).
-  The H.264 encoder runs too (2026-12-04; vpu-test encodes six frames and decodes them back on the engine).
+  The H.264 encoder runs too (2026-12-03; vpu-test encodes six frames and decodes them back on the engine).
   Next: HEVC and VP9 decode and HEVC encode,
   then the NPU.
 - **Audio** (V6f item 3, begun in QEMU 2026-11-26, on the board
