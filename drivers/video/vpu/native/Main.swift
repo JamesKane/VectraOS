@@ -251,57 +251,14 @@ func findEngine(_ ns: Namespace) -> String? {
           }
         }
         if !same && descriptorsOK {
-          // What the bytes are: the first and last row that differ, how many, whether they are another frame's
-          // pattern (stale memory), and whether they are right a little later (a picture returned before it was written).
-          var bad = 0, firstRow = -1, lastRow = -1
-          for y in 0..<height where Array(all[(Int(d.stride0) * y)..<(Int(d.stride0) * y + width)]) != Array(want[(y * width)..<((y + 1) * width)]) {
-            bad += 1
-            if firstRow < 0 { firstRow = y }
-            lastRow = y
+          // Which luma rows differ.
+          var rowsBad = ""
+          var n = 0
+          for y in 0..<height where n < 16 && Array(all[(Int(d.stride0) * y)..<(Int(d.stride0) * y + width)]) != Array(want[(y * width)..<((y + 1) * width)]) {
+            rowsBad += " \(y)"
+            n += 1
           }
-          var other = -1
-          if firstRow >= 0 {
-            for k in 0..<frameCount where k != Int(c.tag) {
-              let w2 = PCMStream.nv12(width: width, height: height, frame: k)
-              let r = Int(d.stride0) * firstRow
-              if Array(all[r..<(r + width)]) == Array(w2[(firstRow * width)..<((firstRow + 1) * width)]) { other = k }
-            }
-          }
-          // The bytes of the first rows that differ: where, what is there and what should be.
-          var shown = 0
-          for y in 0..<height where shown < 3 {
-            let r = Int(d.stride0) * y
-            var xs = ""
-            var n = 0
-            for x in 0..<width where n < 6 && all[r + x] != want[y * width + x] {
-              xs += " x\(x):\(all[r + x])/\(want[y * width + x])"
-              n += 1
-            }
-            if n > 0 {
-              print("vpu-test:   row \(y) (got/want):\(xs)")
-              shown += 1
-            }
-          }
-          sleep(until: Clock.monotonic() + 20_000_000)
-          let later = frames[Int(c.buffer)].map.read(at: 0, count: frames[Int(c.buffer)].size)
-          var badLater = 0
-          for y in 0..<height where Array(later[(Int(d.stride0) * y)..<(Int(d.stride0) * y + width)]) != Array(want[(y * width)..<((y + 1) * width)]) { badLater += 1 }
-          // After the CPU's own clean and invalidate of the buffer, then half a second later, then through a new mapping.
-          func rowsBad(_ bytes: [UInt8]) -> Int {
-            var n = 0
-            for y in 0..<height where Array(bytes[(Int(d.stride0) * y)..<(Int(d.stride0) * y + width)]) != Array(want[(y * width)..<((y + 1) * width)]) { n += 1 }
-            return n
-          }
-          try? VMO.cacheCleanInvalidate(frames[Int(c.buffer)].vmo, offset: 0, length: frames[Int(c.buffer)].size)
-          let afterInvalidate = rowsBad(frames[Int(c.buffer)].map.read(at: 0, count: frames[Int(c.buffer)].size))
-          sleep(until: Clock.monotonic() + 500_000_000)
-          let afterHalfSecond = rowsBad(frames[Int(c.buffer)].map.read(at: 0, count: frames[Int(c.buffer)].size))
-          var viaNewMapping = -1
-          if let again = try? VMO.map(frames[Int(c.buffer)].vmo, length: frames[Int(c.buffer)].size, writable: false) {
-            viaNewMapping = rowsBad(again.read(at: 0, count: frames[Int(c.buffer)].size))
-          }
-          print("vpu-test: bad rows after the client's invalidate \(afterInvalidate), 500 ms later \(afterHalfSecond), through a new mapping \(viaNewMapping)")
-          print("vpu-test: frame \(c.tag) in buffer \(c.buffer): \(bad) luma rows differ, \(firstRow) to \(lastRow), the first is frame \(other)'s; 20 ms later \(badLater); flags \(c.flags) strides \(d.stride0) \(d.stride1) offset1 \(d.offset1)")
+          print("vpu-test: frame \(c.tag) in buffer \(c.buffer): luma rows that differ:\(rowsBad)")
         }
         if same { exact += 1 }
         got += 1

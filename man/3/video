@@ -115,7 +115,7 @@ A submit slot (little-endian):
 ```text
  0  kind (u32)       1 a buffer, 2 a parameter
  4  flags (u32)      end-of-stream 1, sync 2, config 4, end-of-frame 8,
-                     corrupt 16, rejected 32
+                     corrupt 16, rejected 32, reference 64, decode-only 128
  8  tag (u64)        a timestamp copied from an input to the output it makes
 16  buffer (u32)     the pool index
 20  parameter (u32)  a parameter's number

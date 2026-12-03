@@ -289,6 +289,9 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
     } else if let s = sequence {
       // A frame buffer before the first sequence waits in the session; it is queued when the sequence is answered.
       guard buffer.size >= s.frameBytes else { return false }
+      // Whatever the CPU holds of the buffer (zeroing, a client's writes) goes to memory and out of the caches now, before the engine
+      // writes it, so nothing is written back over the engine's pixels later (linlon-vpu 02 section 2.6).
+      try? VMO.cacheCleanInvalidate(buffer.vmo, offset: 0, length: buffer.size)
       outputBacklog.append(
         VPUBuffers.emptyFrame(
           handle: UInt64(index), format: VPUBuffers.formatNV12, planes: [va, va + UInt32(s.chromaOffset), 0],
@@ -404,14 +407,16 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
       var flags: UInt32 = 0
       if f.endOfStream { flags |= VideoFlags.endOfStream }
       if f.corrupt { flags |= VideoFlags.corrupt }
-      if f.hasPicture, !f.rejected, f.flags & VPUBuffers.frameDecodeOnly == 0, let s = sequence {
+      if f.flags & VPUBuffers.frameReference != 0 { flags |= VideoFlags.reference }
+      if f.flags & VPUBuffers.frameDecodeOnly != 0 { flags |= VideoFlags.decodeOnly }
+      if f.hasPicture, !f.rejected, let s = sequence {
         let offset1 = f.planes[1] &- f.planes[0]
         let descriptor = FrameDescriptor(
           format: .nv12, width: UInt16(truncatingIfNeeded: f.visibleWidth), height: UInt16(truncatingIfNeeded: f.visibleHeight),
           stride0: UInt32(truncatingIfNeeded: f.strides[0]), offset1: offset1, stride1: UInt32(truncatingIfNeeded: f.strides[1]),
           allocatedHeight: UInt16(truncatingIfNeeded: s.allocation.planarHeight))
         frames += 1
-        // The engine isn't coherent with the CPUs: what it wrote isn't what the CPU may hold of the frame's lines.
+        // Nothing wrote the buffer while the engine owned it (its lines were cleaned out when it was queued), so this only drops lines the CPU may have read in.
         for m in mapped where m.role == .output && m.index == index { try? VMO.cacheCleanInvalidate(m.buffer.vmo, offset: 0, length: m.size) }
         events.append(.frame(index: index, tag: f.tag, flags: flags, frame: descriptor, length: s.frameBytes))
       } else {

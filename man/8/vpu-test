@@ -24,7 +24,7 @@ It makes a decoder session (`codec h264 dec`, `format nv12`), gives each port a 
 It submits the first access unit and waits for the session to say `state awaiting`, the sequence event, then makes a pool of the frames the event asks for and two more, each a write-combining VMO the size of the sequence's frame, which answers it.
 It submits the frame buffers, the other five access units and an empty input with the end of stream, then reaps the frames.
 For each it checks the tag (the access unit's), the descriptor (nv12, 160 by 144, the strides and the second plane's offset in bounds), the fence on the timeline, and every visible row of the luma and chroma planes against the pattern, read through the descriptor's strides.
-A frame that differs is described: how many luma rows, which, the first bytes that are wrong with what they should be, and how it reads after the program's own cache clean and invalidate of the buffer, half a second later and through a new mapping.
+A frame that differs is reported by the luma rows that differ.
 The end of stream comes back on the output port as an empty buffer with the flag, after the last frame.
 It then checks that the bitstream buffers all came back, that the `eos` event was sent and that the host copied no bytes, prints the session's `status` and the device's, and closes the session.
 Every check prints `vpu-test: ok:` or `vpu-test: FAILED:`, and the program exits 0 only if none failed.
