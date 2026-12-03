@@ -278,6 +278,10 @@ let ipc: [Target] = [
   .testTarget(name: "FixedRegulatorTests", dependencies: ["FixedRegulator", "DeviceTreeBus", "Dtc", "Fdt"],
               path: "drivers/power/regulator-fixed/tests"),
   .target(name: "Mali", path: "drivers/gpu/mali/lib", swiftSettings: tier0),
+  // The Sky1's video engine (drivers/video/vpu, D207): its registers, bring-up, per-session MMU, firmware image,
+  // queues and boot handshake (bin/vpu compiles them in).
+  .target(name: "VPU", path: "drivers/video/vpu/lib", swiftSettings: tier0),
+  .testTarget(name: "VPUTests", dependencies: ["VPU"], path: "drivers/video/vpu/tests"),
   // The page-table formats the loader and kernel build with (their CMake builds it too) and the GPU's.
   .target(name: "PageTables", path: "lib/pagetables/PageTables"),
   // The `csf` capset's server (D173 section 7), over a backend; the driver host compiles Service.swift with its

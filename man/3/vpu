@@ -1,0 +1,77 @@
+page vpu 3
+summary the video engine driver: the CIX Sky1's Mali-V (Linlon) brought up, its cores found, its per-session MMU and a codec's firmware booted to its first answers
+src drivers/video/vpu/Main.swift drivers/video/vpu/Device.swift drivers/video/vpu/Boot.swift drivers/video/vpu/driver.manifest drivers/video/vpu/lib/Registers.swift drivers/video/vpu/lib/PowerUp.swift drivers/video/vpu/lib/Firmware.swift drivers/video/vpu/lib/MMU.swift drivers/video/vpu/lib/Session.swift drivers/video/vpu/lib/Queue.swift drivers/video/vpu/lib/Messages.swift drivers/video/vpu/lib/RPC.swift drivers/video/vpu/lib/LSID.swift
+keys video vpu codec mali-v linlon mve h264 hevc decode encode firmware fwb lsid core harvest mmu page tables rcsu memory repair queue ping cix sky1 orange pi
+
+# DESCRIPTION
+
+vpu drives the video engine of the CIX Sky1 (ACPI `CIXH3010`), an Arm China Linlon engine of the Mali-V family: four cores, four hardware session slots (LSIDs), and a job scheduler in hardware.
+The cores run vendor firmware, one image for each codec and direction, and all the codec work is theirs; the host powers the engine, gives each session its page tables and its memory, loads the firmware, and passes messages through queues in shared memory.
+devmgr(8) starts vpu for the engine:
+
+```text
+driver vpu
+class video
+match acpi CIXH3010
+own-mmu
+dma-bits 40
+coherence noncoherent linlon-vpu 00 section 0.3; the DSDT's _CCA 0
+power-up graph
+power-resets vpu_reset
+reset-pulse 20
+firmware cix/vpu/h264dec.fwb  (and the other fifteen)
+```
+
+The engine translates through per-session tables of its own, whose entries hold physical addresses below 2^40, so `own-mmu` gives vpu the BTI of a device behind no IOMMU and the kernel warns of it.
+It isn't cache coherent with the CPUs: vpu's memory is write-combining and every store the engine must see is ordered by a barrier before the register write that tells it to look.
+`vx hardware trust cix-sky1` lists it as trusted with all of memory.
+
+devmgr(8) does the first steps of the power-up before the driver starts, since the record says `power-up graph` (driver(6)): the engine's clock `vpu_clk` (SCMI clock 67), its power resource (whose `_ON` sets the RCSU's gating bits and repairs the top's memories), then `vpu_reset` pulsed.
+Its RCSU reset is left alone, since pulsed after `_ON` it undoes what `_ON` set.
+Its only SCMI power domain is the DVFS one, not a power domain.
+What is left to the driver, in order:
+
+1. The RCSU's Q-channel clock gating on (`PGCTRL`, bit 0).
+2. `HARDWARE_ID`, `SVNREV`, `FUSE`, `NCORES` and `NLSID`, and the usable cores: those the RCSU's `STRAP_PIN2[7:4]` doesn't fuse off among the first `NCORES`. A product outside the Mali-V family's, or no usable core, stops it.
+3. Each usable core's memory repair, after the reset that powered the cores off: the repair block at the start of the RCSU (the DSDT's `DMRP`, which the cores' `_ON` methods call with the group `2 << core`), enabled, awaited and disabled.
+4. For the variant `SVNREV` 0xE0C1AFE1: the automatic power-off straps (`STRAP_PIN0[31:28]` set for the absent cores), an engine soft reset and `CLKFORCE` 0.
+5. `BUSCTRL` 2.
+6. The headers of the sixteen firmware images, read and checked.
+7. A session of the H.264 decoder's firmware on LSID 0, as a codec's host would start one. Its tables are two levels of 1024 32-bit entries over 4 KiB pages, 32-bit firmware addresses to 40-bit physical ones. Instance 0 of the firmware, and one more for each core up to the highest usable, is mapped at its base: the file's first `text_length` bytes at +0x1000, executable, the same pages in each; the BSS pages the header's bitmap names, each instance's own; and the header's shared window, the same in all. The seven queue pages, mapped shared coherent, and the 512 KiB print buffer follow. The boot messages (`DEBUG`, option 42, `JOB`, `GO`, `PING`) are queued, LSID 0 is attached with its table, scheduled and put in the job queue, and its interrupt register and queues are read until the firmware has started on a core (`SWITCHED_IN`), is running (`STATE_CHANGE`) and has answered the ping (`PONG`), serving what it asks of the host (memory in its two regions, text to print).
+8. The session switched out, its LSID terminated and detached, and its memory freed.
+
+If no core starts, the boot is tried again with a zero page at the base of each instance; the status says which attempt was made.
+Nothing in the sources says that page is there.
+
+# FILES
+
+The tree is served in devmgr(8)'s, at `drivers/vpu-acpi-_SB_.VPU0`.
+
+: `status`
+  Read only.
+  A line or more for each step, in the order above: `Q-channel clock gating on, RCSU PGCTRL <hex>`; `HARDWARE_ID <hex>: <family> r<n>p<n>, SVNREV <hex>, FUSE <hex>`; `<n> cores, <n> LSIDs, STRAP_PIN2 <hex>: usable core mask <hex> (<n>)`; `core <n> memory repair passed` (or `did not complete`); `ENPWOFF: STRAP_PIN0 <hex>, engine soft reset, CLKFORCE 0` or `no ENPWOFF step`; `probed`.
+  For each firmware image `firmware <name>.fwb: <info>, <part> <version>, host-interface protocol <major>.<minor>, <n> bytes of text, <n> in the file`, or `not there` or `refused: <why>`.
+  The session: `session: <n> instances of the firmware, <n> text, <n> private and <n> shared BSS pages each, <n> pages mapped through <n> tables`, `queued <n> boot messages`, the firmware's messages in order (`SWITCHED_IN core <n>`, `STATE_CHANGE 2`, `PONG`, `IDLE`), its RPC counts, and its text (`firmware text:`).
+  Where no core started, `after 500 ms, no core:` and the job queue, the cores' sessions, the interrupt summary and the LSID's registers as they were.
+  On success the last lines are `firmware booted: <image> <version>, protocol <major>.<minor>, on core <n>` and `budget name=video.vpu.boot_ms value=<ms> unit=ms limit=2000`, the time from the first doorbell to the ping's answer.
+  Where a step failed, the last line is `FAILED at <step>: <why>`, the step one of `probe`, `firmware` or `boot`.
+
+# SEE ALSO
+
+devmgr(8), driver(6), firmware(6), scmi(3), sky1-reset(3), mali(3), board-test(8)
+
+# BUGS
+
+It runs no codec: the session lives for the handshake, then ends.
+No frame, bitstream or video class exists yet; the class's record is a proposal.
+Only the H.264 decoder's image is booted.
+The engine's interrupt isn't used: the LSID's interrupt register is polled every 100 microseconds.
+The cores' power is the DSDT's: the top's power resource, the repair block and the automatic power-off straps.
+The SCMI power domains of the cores (12 to 15) and the top (11) that the devicetree names aren't touched.
+The repair block's validity check (the DSDT's `MVCK`, a bit of the S5 block) is not made, so a core whose memories need no repair waits out its bound (20 ms).
+The page at the base of each instance, the first attempt's, is unmapped; whether the cores read it is the spec's open question.
+On the board the repair block's pass field never reads 3 and its busy field reads 0, for every core, so each repair is reported `did not complete` and the cores start regardless; whether the block does anything there (the DSDT guards it with a bit of the S5 block that is not read) is not known.
+The firmware's `SWITCHED_IN` reports a core value of 1000, not a core number.
+The checksum variant is chosen by the version string containing `-sum`; the images' read `r0p0- sum0010`, with a space, so the host doesn't send checksums.
+A firmware that sends them is counted in the status and not checked.
+A firmware allocation's memory is a contiguous block for each growth, so a large frame buffer asks for a large contiguous run.

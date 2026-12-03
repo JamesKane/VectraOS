@@ -25,3 +25,4 @@ drivers/usb/bus	13
 drivers/usb/ehci	1
 drivers/usb/xhci	5
 drivers/virtio/lib	6
+drivers/video/vpu	13
