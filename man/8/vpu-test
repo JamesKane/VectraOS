@@ -1,6 +1,6 @@
 page vpu-test 8
-summary decode an H.264 stream with reference pictures on the Sky1's video engine through the video class and compare every frame with the pixels the stream was made from
-src drivers/video/vpu/native/Main.swift drivers/video/vpu/native/vpu-test.manifest drivers/video/h264/PCMStream.swift
+summary decode an H.264 stream with reference pictures on the Sky1's video engine through the video class and compare every frame with the pixels the stream was made from; encode a clip and decode it back
+src drivers/video/vpu/native/Main.swift drivers/video/vpu/native/vpu-test.manifest drivers/video/h264/PCMStream.swift drivers/video/h264/Analysis.swift drivers/video/h264/TestPictures.swift
 keys vpu test video h264 decode i_pcm nv12 frame stream engine sky1 linlon mali-v byte compare sequence eos p skip reference held
 
 # SYNOPSIS
@@ -35,6 +35,17 @@ The end of stream comes back on the output port as an empty buffer with the flag
 It then checks that the bitstream buffers all came back, that the `eos` event was sent and that the host copied no bytes, prints the session's `status` and the device's, and closes the session.
 Every check prints `vpu-test: ok:` or `vpu-test: FAILED:`, and the program exits 0 only if none failed.
 
+Then it encodes.
+It makes an encoder session (`codec h264 enc`, `format nv12`, `size 160 144`, the options `profile baseline`, `level 30`, `qp 20`, `gop 5`, `frame-rate 30`), gives the output port a ring pair, a timeline and ten 64 KiB write-combining buffers, and the input port a ring pair and seven frame buffers, and submits six frames and an empty input with the end of stream.
+The frames are known pictures (`VideoH264`): two flat colours, a horizontal gradient, and the gradient with a 32 by 32 block that moves 32 samples to the right each picture.
+It collects the bitstream buffers in order and prints each one's tag, flags, size and NAL unit types.
+It checks the stream's structure: it begins with a start code and with a sequence parameter set, a picture parameter set and an IDR slice; it has a slice for each frame, the first an I slice; the first buffer is a sync point; each fence is reached; and the sequence parameter set, read from the standard's syntax, says Baseline (`profile_idc` 66), `level_idc` 30 and 160 by 144 after cropping, as asked.
+Then it decodes the stream back through a decoder session, one buffer for each access unit, and compares each decoded picture with its source by PSNR over its luma and chroma samples, printing the PSNR and the largest sample error of each.
+The bounds are 38 dB for the two flat pictures and 30 dB for the others.
+A flat picture is one coefficient a block, which comes back within the quantiser's rounding: at QP 20 the step is 6.5, so 38 dB (a root-mean-square error of 3) holds with room.
+For the others 30 dB is where an encoder's output is conventionally called good: a root-mean-square error of 8 at most; the quantiser is fine enough that edges and slopes are far better than that.
+The bounds judge quality; nothing in the run judges time.
+
 # SEE ALSO
 
 vpu(3), video(3), board-test(8), launcher(8)
@@ -42,6 +53,7 @@ vpu(3), video(3), board-test(8), launcher(8)
 # BUGS
 
 The stream's only prediction is the skipped macroblock with a zero vector from one reference: the engine's transform, motion compensation with a vector, intra prediction, B pictures, several references, reordering and deblocking aren't exercised, and the other bytes are the stream's own.
-It decodes one stream at one size, from one session.
+It decodes one stream at one size, from one session, and encodes one clip at one size, one quantiser and one profile: Main and High, rate control, B pictures and several slices a picture are not exercised.
+The encoder's pictures are judged by PSNR, so an encoder that is only roughly right passes; the stream's structure is read for what the test asks and no more (the slice data isn't parsed).
 It judges nothing about speed.
 The frames are compared through the descriptor, so a frame the engine pads is judged by its visible rows; the padding isn't.

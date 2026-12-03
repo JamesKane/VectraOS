@@ -15,8 +15,12 @@ public struct VPUBitstreamDescriptor: Equatable, Sendable {
   public var offset: UInt32
   public var length: UInt32
   public var address: UInt32
+  /// An encoder's output: the picture type the firmware says it holds (0 I, 1 P, 2 B, 3 non-reference b, 4 P-key, ...).
+  public var frameType: UInt8
 
-  public init(handle: UInt64, tag: UInt64, flags: UInt32, allocated: UInt32, offset: UInt32, length: UInt32, address: UInt32) {
+  public init(handle: UInt64, tag: UInt64, flags: UInt32, allocated: UInt32, offset: UInt32, length: UInt32, address: UInt32,
+              frameType: UInt8 = 0) {
+    self.frameType = frameType
     self.handle = handle
     self.tag = tag
     self.flags = flags
@@ -124,7 +128,7 @@ public enum VPUBuffers {
     let b = m.payload
     return VPUBitstreamDescriptor(
       handle: get64(b, 0), tag: get64(b, 8), flags: get32(b, 16), allocated: get32(b, 20), offset: get32(b, 24),
-      length: get32(b, 28), address: get32(b, 32))
+      length: get32(b, 28), address: get32(b, 32), frameType: b.count > 36 ? b[36] : 0)
   }
 
   /// A returned `FRAME` descriptor, or nil if the message isn't one.
@@ -232,6 +236,10 @@ public enum VPUDecoderEvent: Equatable, Sendable {
   case sequence(VPUSequence)
   case input(VPUBitstreamDescriptor)
   case frame(VPUFrameDescriptor)
+  /// An encoder's raw frame, consumed and returned on the input ring.
+  case rawFrame(VPUFrameDescriptor)
+  /// An encoder's bitstream buffer, filled (or empty, flushed) and returned on the output ring.
+  case encoded(VPUBitstreamDescriptor)
   case inputFlushed
   case outputFlushed
   case jobDequeued
@@ -255,13 +263,16 @@ public struct VPUDecoderLink<Page: VPUWordMemory> {
   /// The host has sent `SWITCH` and no `SWITCHED_OUT` has come.
   public private(set) var switchSent = false
   public let acknowledgesIdle: Bool
+  /// The link is an encoder's: the input ring returns raw frames and the output ring bitstream.
+  public let encoder: Bool
   /// The last messages the firmware sent, named, for the status (newest last).
   public private(set) var seen: [String] = []
   static var seenLimit: Int { 24 }
   public private(set) var messagesRead = 0
 
   public init(messages: VPUChannel<Page, Page>, inputs: VPUChannel<Page, Page>, outputs: VPUChannel<Page, Page>,
-              protocolMajor: Int, protocolMinor: Int) {
+              protocolMajor: Int, protocolMinor: Int, encoder: Bool = false) {
+    self.encoder = encoder
     self.messages = messages
     self.inputs = inputs
     self.outputs = outputs
@@ -312,9 +323,21 @@ public struct VPUDecoderLink<Page: VPUWordMemory> {
         note("JOB_DEQUEUED")
         events.append(.jobDequeued)
       case VPUResponse.input:
-        if let d = inputs.receive(), let b = VPUBuffers.parseBitstream(d) { events.append(.input(b)) } else { note("INPUT without a descriptor") }
+        if encoder {
+          if let d = inputs.receive(), let f = VPUBuffers.parseFrame(d) { events.append(.rawFrame(f)) } else { note("INPUT without a frame") }
+        } else if let d = inputs.receive(), let b = VPUBuffers.parseBitstream(d) {
+          events.append(.input(b))
+        } else {
+          note("INPUT without a descriptor")
+        }
       case VPUResponse.output:
-        if let d = outputs.receive(), let f = VPUBuffers.parseFrame(d) { events.append(.frame(f)) } else { note("OUTPUT without a descriptor") }
+        if encoder {
+          if let d = outputs.receive(), let b = VPUBuffers.parseBitstream(d) { events.append(.encoded(b)) } else { note("OUTPUT without a bitstream") }
+        } else if let d = outputs.receive(), let f = VPUBuffers.parseFrame(d) {
+          events.append(.frame(f))
+        } else {
+          note("OUTPUT without a descriptor")
+        }
       case VPUDecodeMessage.frameAllocation:
         allocation = VPUFrameAllocation(m)
         if let a = allocation { note("FRAME_ALLOC_PARAM \(a.planarWidth)x\(a.planarHeight)") }

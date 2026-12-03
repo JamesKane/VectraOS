@@ -520,7 +520,7 @@ public final class VideoSession: @unchecked Sendable {
   /// polls the engine, and after each slot taken.
   func pumpAsync(_ engine: SessionEngine) {
     handle(engine.poll(), engine)
-    guard state == .running, direction == .decode else { return }
+    guard state == .running else { return }
     var refused: [(PortRole, Int)] = []
     for role in [PortRole.input, .output] {
       let p = port(role)
@@ -568,6 +568,20 @@ public final class VideoSession: @unchecked Sendable {
           let ends = flags & VideoFlags.endOfStream != 0 && flags & VideoFlags.rejected == 0
           finish(output, h, flags: ends ? flags : VideoFlags.rejected | flags, length: 0,
                  status: flags & VideoFlags.corrupt != 0 ? VideoError.corrupt : 0)
+        }
+      case .bitstream(let index, let tag, let flags, let offset, let length):
+        guard let i = output.held.firstIndex(where: { $0.buffer == index && $0.queued }) else { continue }
+        var h = output.held.remove(at: i)
+        h.tag = tag
+        if length > 0 {
+          h.offset += offset
+          finish(output, h, flags: VideoFlags.endOfFrame | flags, length: length, data: true)
+          frames &+= 1
+          bytesOut &+= UInt64(length)
+        } else {
+          // Nothing in the buffer: the one that ends the stream, or one the engine gave back unused.
+          let ends = flags & VideoFlags.endOfStream != 0 && flags & VideoFlags.rejected == 0
+          finish(output, h, flags: ends ? flags : VideoFlags.rejected | flags, length: 0)
         }
       case .sequence(let s):
         if sequence == s {
