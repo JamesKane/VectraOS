@@ -91,6 +91,8 @@ enum SPV {
   static let opImageQuerySizeLod: UInt16 = 103
   static let opImageQuerySize: UInt16 = 104
   static let opImageQueryLevels: UInt16 = 106
+  static let opImageQuerySamples: UInt16 = 107
+  static let imageOperandSample: UInt32 = 0x40
   static let capImageQuery: UInt32 = 50
   static let opUGreaterThanEqual: UInt16 = 174
   static let opULessThan: UInt16 = 176
@@ -135,7 +137,12 @@ enum SPV {
   static let decNonUniform: UInt32 = 5300
 
   // Built-ins.
+  static let builtInWorkgroupSize: UInt32 = 25
+  static let builtInWorkgroupId: UInt32 = 26
+  static let builtInGlobalInvocationId: UInt32 = 28
   static let builtInFragCoord: UInt32 = 15
+  static let executionModeLocalSize: UInt32 = 17
+  static let executionModeLocalSizeId: UInt32 = 38
   static let builtInVertexIndex: UInt32 = 42
   static let builtInInstanceIndex: UInt32 = 43
 

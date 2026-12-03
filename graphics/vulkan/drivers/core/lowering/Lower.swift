@@ -40,7 +40,7 @@ enum TypeInfo {
 
 /// A module-level variable the lowering takes over (or drops).
 struct VarInfo {
-  enum Kind { case buffer, opaque, pushConstant, vertexInput }
+  enum Kind { case buffer, opaque, pushConstant, vertexInput, dispatchBuiltin }
   var id: UInt32
   /// The pointer type the program declared.
   var type: UInt32
@@ -59,6 +59,8 @@ struct VarInfo {
   /// The type of the element: the Block struct, or the image, sampler or sampled image.
   var leaf: UInt32 = 0
   var location: UInt32 = 0
+  /// For a dispatch built-in (a compute input the lowering offsets by the dispatch's base): its BuiltIn.
+  var builtin: UInt32 = 0
 }
 
 /// What bounds an access through a pointer made from a buffer (robust buffers): the address its buffer's bytes start at,
@@ -360,13 +362,13 @@ struct Rewriter {
         var keep = true
         if check(id), varOf[Int(id)] >= 0 {
           let v = vars[Int(varOf[Int(id)])]
-          keep = interfaceListsAll && v.kind == .vertexInput && v.used
+          keep = interfaceListsAll && (v.kind == .vertexInput || v.kind == .dispatchBuiltin) && v.used
         }
         if keep { words.append(id) }
       }
       for x in extraInterface where interfaceListsAll || x.isInput { words.append(x.id) }
       if interfaceListsAll {
-        for v in vars where v.kind == .vertexInput && v.used {
+        for v in vars where (v.kind == .vertexInput || v.kind == .dispatchBuiltin) && v.used {
           var listed = false
           for id in entryInterface where id == v.id { listed = true }
           if !listed { words.append(v.id) }

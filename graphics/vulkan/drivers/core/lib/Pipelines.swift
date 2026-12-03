@@ -88,6 +88,8 @@ final class PipelineObject: CoreObject {
   /// Made for a pass with no attachment: it has no core pipeline, and `discards` says whether it discards rasterization.
   var noAttachments = false
   var discards = false
+  /// A compute pipeline made for dispatch from a base: its root block carries the base (RootBlock.dispatchBaseOffset).
+  var dispatchBase = false
   init(gpu: GPUPipeline, layout: PipelineLayoutObject?, device: DeviceObject) {
     self.gpu = gpu
     self.layout = layout
@@ -179,10 +181,15 @@ func core_vkCreateComputePipelines(_ device: VkDevice?, _ pipelineCache: VkPipel
       continue
     }
     do throws(LoweringError) {
-      let bytes = try lowerStage(stage.module, .compute, stage.entry, layout.lowering(robustBuffers: d.robustBufferAccess, robustImages: d.robustImageAccess), stage.spec)
+      // A pipeline made for dispatch from a base numbers its workgroups from the command's base (the lowering adds it).
+      var lowering = layout.lowering(robustBuffers: d.robustBufferAccess, robustImages: d.robustImageAccess)
+      lowering.dispatchBase = flags & VK_PIPELINE_CREATE_DISPATCH_BASE_BIT.rawValue != 0
+      let bytes = try lowerStage(stage.module, .compute, stage.entry, lowering, stage.spec)
       do throws(GPUError) {
         let p = try d.gpu.makeComputePipeline(spirv: bytes)
-        unsafe out[i] = Handle.make(PipelineObject(gpu: p, layout: layout, device: d))
+        let made = PipelineObject(gpu: p, layout: layout, device: d)
+        made.dispatchBase = lowering.dispatchBase
+        unsafe out[i] = Handle.make(made)
       } catch {
         if result == VK_SUCCESS { result = vkResult(error) }
       }

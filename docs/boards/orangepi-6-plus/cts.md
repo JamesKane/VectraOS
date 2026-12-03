@@ -702,6 +702,49 @@ and 14 multisample and depth-stencil resolve cases), from main's image at 54717b
 The three `record_many_draws` cases pass in both: their 131072 draws now also run with the handler registered. The case that
 moved is `device_index`; `dispatch_base` and `masked_samples` fail in both.
 
+## Dispatch from a base, masked samples (2026-12-02, later)
+
+- **`vkCmdDispatchBase`.** The hardware numbers a dispatch's workgroups from zero (the job offset registers stay zero), so a
+  compute pipeline made with `VK_PIPELINE_CREATE_DISPATCH_BASE` is lowered with the base added in the shader: `WorkgroupId` and
+  `GlobalInvocationId` become Private variables filled at the top of the entry function from a built-in of their own plus
+  three words of the root block (`RootBlock.dispatchBaseOffset`), the base times the workgroup's size for the global id
+  (vulkanlowering(2)). The root block of such a pipeline is 564 bytes with the base zero for `vkCmdDispatch` and
+  `vkCmdDispatchIndirect`, so `indirect_after_base_dispatch` is numbered from zero as it must be; a pipeline made without the flag
+  and a base other than 0 fails the command buffer (what Vulkan makes invalid). `NumWorkgroups` is the dispatch's own. A host
+  test runs a 2 x 3 x 2 grid from (3, 5, 7) on the Valhall interpreter and checks every invocation's two ids, and that a base of
+  zero, or a program made without the flag, is as before. On the board `dispatch_base` passes. `dispatch_base_maintenance5` is not
+  supported (`VK_KHR_maintenance5` is not exposed).
+- **Robust image access and a multisampled fetch.** A fetch of a 2D multisampled image by a sample, with `robustImageAccess`, was
+  refused (`unsupported`); it is now bounded by the image's size and its samples (`OpImageQuerySamples`), and a sample past them
+  reads zero (vulkanlowering(2)). vulkan-test's new check runs on a device with and a device without the robust accesses.
+- **`empty_fs.masked_samples`.** The case's draw was right all along (the occlusion count was 128, and loinnir-test's copy of its
+  shape read every sample exactly). A compute shader that fetches a four-sample texture read the samples wrong when the process had
+  written no sampler: of the 64 texels of the 8 x 8 image, one row (the row differing from run to run) had its sample 0 right, and
+  every other sample of every texel read zero, from an image a pass drew into and an image cleared whole alike, in colour and in
+  depth, with and without robust image access, in D24S8, D32S8 and D32. A plain image's fetch in a compute shader names the heap's
+  first sampler (`Heap.samplerBase`, the dummy sampler of the FAU block) in the half of its handle pair that the texture unit
+  reads for a multisampled fetch; the core wrote that slot only when a sampler was made (the layer's first `vkCreateSampler` takes
+  slot 0), so a process that made none, as the CTS case does, had zero words in it. loinnir-test makes samplers before it fetches
+  a sample, which is why the core's own check passed. The heap's copy now writes a nearest sampler to slot 0 if none was ever
+  written (gpucore(2)). It was found with vulkan-test's new check, which runs first in the program, before the checks that
+  write a sampler: five sample masks on a four-sample depth image drawn as the CTS case draws it (an indexed pie of four
+  triangles, no fragment shader, no colour attachment, an occlusion query), on a device with the robust accesses and one without,
+  and a reduction of it (an image of one sample and one of four, colour and depth, cleared whole and fetched by constant sample
+  index). On the board all of its 10 runs read every texel exactly and the 4 reductions read 256 of 256 samples.
+- **A constant sample's offset word.** The compiler gives a fetch of a multisampled texture whose sample is the constant 0 no offset
+  word, and one of 1 to 3 a constant word; this was suspected and is not the fault (the case passes with the compiler as it was). A
+  host test on the interpreter now reads each of four samples by a constant index, which only a dynamic index had before.
+
+The 47 cases of the compute pipeline group, `empty_fs` and the multisample group that are in the thinned list, on the board, from
+main's image at e7c15b39 and from this change's:
+
+| | pass | fail | not supported |
+|---|---:|---:|---:|
+| before | 21 | 2 | 24 |
+| after | 23 | 0 | 24 |
+
+`dispatch_base` and `masked_samples` are the two that moved.
+
 ## Venus (2026-11-30)
 
 This run is from before the layer's fixes. With them (brimstone, 2026-11-30, shards of 80) Venus

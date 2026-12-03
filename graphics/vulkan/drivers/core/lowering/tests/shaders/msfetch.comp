@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// A compute shader that fetches each sample of a four-sample depth image by a sample index, and writes what the first and
+// third samples read less what the second and fourth read: a multisampled fetch, which robust image access bounds by the
+// image's size and samples.
+#version 460
+#extension GL_EXT_samplerless_texture_functions : enable
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform texture2DMS inputImage;
+layout(set = 0, binding = 1) buffer Data { float v[]; };
+
+void main() {
+  ivec2 uv = ivec2(gl_GlobalInvocationID.xy);
+  float samplesOne = texelFetch(inputImage, uv, 0).r + texelFetch(inputImage, uv, 2).r;
+  float samplesZero = texelFetch(inputImage, uv, 1).r + texelFetch(inputImage, uv, 3).r;
+  v[gl_LocalInvocationIndex] = samplesOne - samplesZero;
+}

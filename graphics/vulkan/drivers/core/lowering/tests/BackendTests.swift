@@ -59,6 +59,16 @@ private let cases: [Case] = [
       return l
     }()),
   Case(shader: "geometry.vert", stage: .vertex, layout: robustVertexLayout),
+  // A multisampled fetch, bounded with robust image access by the image's size and its samples.
+  Case(
+    shader: "msfetch.comp", stage: .compute,
+    layout: {
+      var l = LoweringLayout(sets: [
+        SetLayout(bindings: [DescriptorBinding(binding: 0, kind: .sampledImage), DescriptorBinding(binding: 1, kind: .storageBuffer)])
+      ])
+      l.robustImages = true
+      return l
+    }()),
   // The length of a runtime array whose stride is not a power of two is a division of a 64-bit size.
   Case(
     shader: "records.comp", stage: .compute,
@@ -122,6 +132,63 @@ private let cases: [Case] = [
 
 private func broken(_ rules: [Violation], _ what: String) -> [String] {
   rules.map { what + ": " + $0.rule + " at " + String($0.instruction) + ": " + $0.message }
+}
+
+/// What a dispatch of `grid` workgroups from `base` records, run through the lowering: for each invocation, WorkgroupId and
+/// GlobalInvocationId (`dispatchbase.comp`'s six words), each in the place its own numbering gives. The shader's workgroups are
+/// 4 by 2 invocations. `forBase` is whether the program is lowered for dispatch from a base (and the root block holds it).
+private func recordedByDispatch(forBase: Bool, base: (UInt32, UInt32, UInt32), grid: (UInt32, UInt32, UInt32)) throws -> [UInt32] {
+  var layout = LoweringLayout(sets: [SetLayout(bindings: [DescriptorBinding(binding: 0, kind: .storageBuffer)])], pushConstantBytes: 12)
+  layout.dispatchBase = forBase
+  let ir = try IRModule.lower(try SPIRVModule.parse(words: try lowered("dispatchbase.comp", stage: .compute, layout: layout)))
+  let cs = try ValhallBackend.compile(ir)
+  let groups = Int(grid.0 * grid.1 * grid.2)
+  let outBytes = 4 * 6 * 8 * groups
+  let sizes = [RootBlock.dispatchBaseSize, 16, outBytes]
+  var addresses: [UInt64] = []
+  var next: UInt64 = 0x1000_0000
+  for s in sizes {
+    addresses.append(next)
+    next += UInt64((s + 4096 + 4095) / 4096 * 4096)
+  }
+  var root = [UInt8](repeating: 0, count: RootBlock.dispatchBaseSize)
+  put64(&root, RootBlock.setsOffset, addresses[1])
+  // The program subtracts the base it is told of, which is the dispatch's own: none where it is not lowered for one.
+  let told = forBase ? base : (0, 0, 0)
+  put32(&root, RootBlock.pushConstantsOffset, told.0)
+  put32(&root, RootBlock.pushConstantsOffset + 4, told.1)
+  put32(&root, RootBlock.pushConstantsOffset + 8, told.2)
+  if forBase {
+    put32(&root, RootBlock.dispatchBaseOffset, base.0)
+    put32(&root, RootBlock.dispatchBaseOffset + 4, base.1)
+    put32(&root, RootBlock.dispatchBaseOffset + 8, base.2)
+  }
+  let record = bufferDescriptor(addresses[2], range: outBytes)
+  let result = try HostRun.dispatch(
+    cs,
+    buffers: [
+      Buffer(set: 9, binding: 0, bytes: root), Buffer(set: 9, binding: 1, bytes: record),
+      Buffer(set: 9, binding: 2, bytes: [UInt8](repeating: 0xEE, count: outBytes)),
+    ], push: [UInt32(truncatingIfNeeded: addresses[0]), UInt32(truncatingIfNeeded: addresses[0] >> 32)], grid: grid)
+  return ShaderTestKit.words(result[2].bytes)
+}
+
+/// The words `recordedByDispatch` should give for workgroups numbered from `base`.
+private func recordedWant(base: (UInt32, UInt32, UInt32), grid: (UInt32, UInt32, UInt32)) -> [UInt32] {
+  var want: [UInt32] = []
+  for gz in 0..<grid.2 {
+    for gy in 0..<grid.1 {
+      for gx in 0..<grid.0 {
+        for ly in 0..<UInt32(2) {
+          for lx in 0..<UInt32(4) {
+            let wid = (gx + base.0, gy + base.1, gz + base.2)
+            want += [wid.0, wid.1, wid.2, wid.0 * 4 + lx, wid.1 * 2 + ly, wid.2]
+          }
+        }
+      }
+    }
+  }
+  return want
 }
 
 @Suite struct BackendTests {
@@ -274,5 +341,21 @@ private func broken(_ rules: [Violation], _ what: String) -> [String] {
     for i in 0..<Int(min(UInt32(inLength), min(UInt32(outLength), count))) { want[i] = input[i] * 2.5 + Float(i) }
     #expect(got == want)
     #expect(result[2].bytes == bytes(input))
+  }
+
+  /// A program lowered for dispatch from a base reads WorkgroupId as the hardware's plus the root block's base, and
+  /// GlobalInvocationId as the hardware's plus the base times the workgroup's size.
+  @Test func aDispatchFromABaseOffsetsWorkgroupIdAndGlobalInvocationId() throws {
+    let base: (UInt32, UInt32, UInt32) = (3, 5, 7)
+    let grid: (UInt32, UInt32, UInt32) = (2, 3, 2)
+    #expect(try recordedByDispatch(forBase: true, base: base, grid: grid) == recordedWant(base: base, grid: grid))
+  }
+
+  /// A base of zero, and a program not lowered for one, number from zero: the lowering changes nothing.
+  @Test func aDispatchWithNoBaseIsNumberedFromZero() throws {
+    let grid: (UInt32, UInt32, UInt32) = (2, 3, 1)
+    let zero: (UInt32, UInt32, UInt32) = (0, 0, 0)
+    #expect(try recordedByDispatch(forBase: true, base: zero, grid: grid) == recordedWant(base: zero, grid: grid))
+    #expect(try recordedByDispatch(forBase: false, base: (3, 5, 7), grid: grid) == recordedWant(base: zero, grid: grid))
   }
 }

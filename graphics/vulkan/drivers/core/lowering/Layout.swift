@@ -50,6 +50,12 @@ public enum RootBlock {
   /// leaves to commands (vkCmdBindVertexBuffers2). A root block for such a pipeline is `strideSize` bytes.
   public static let vertexStridesOffset = 488
   public static let strideSize = 552
+  /// `u32 dispatchBase[3]`, at the same place whether the device is robust or not: the first workgroup of a dispatch, which a
+  /// compute pipeline made for dispatch from a base (`LoweringLayout.dispatchBase`) adds to WorkgroupId, and its invocations'
+  /// worth (the base times the workgroup's size) to GlobalInvocationId. A root block for such a pipeline is `dispatchBaseSize`
+  /// bytes, the base zero for a dispatch that has none.
+  public static let dispatchBaseOffset = 552
+  public static let dispatchBaseSize = 564
   public static let scratchBytes = 16384
 }
 
@@ -193,6 +199,9 @@ public struct LoweringLayout: Sendable, Equatable {
   /// image's size (the device was made with robustImageAccess): a coordinate or level outside it reads zeros. The other
   /// accesses to a storage image are the hardware's, which reads (0, 0, 0, 1) and drops a write there.
   public var robustImages = false
+  /// A compute stage whose workgroups are numbered from the dispatch's base (the pipeline was made with the dispatch-base flag):
+  /// WorkgroupId and GlobalInvocationId are read as the hardware's plus the root block's `dispatchBase`.
+  public var dispatchBase = false
   /// The index, among the pipeline layout's dynamic offsets (RootBlock.dynamicOffsetsOffset), of set `set`'s first.
   public func dynamicBase(set: Int) -> Int {
     var n = 0
