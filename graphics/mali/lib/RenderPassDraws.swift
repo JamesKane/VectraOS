@@ -258,6 +258,17 @@ public struct FramePreload: Sendable {
   }
 }
 
+/// The frame shaders that load the attachments a partial pass of an incrementally rendered pass stored (`IncrementalRender`): the
+/// colour targets' (as `FramePreload` of the pass's own, for every colour target), and the depth and stencil planes' where it has them.
+public struct IncrementalLoad: Sendable {
+  public var colour: FramePreload
+  public var zs: FramePreload?
+  public init(colour: FramePreload, zs: FramePreload? = nil) {
+    self.colour = colour
+    self.zs = zs
+  }
+}
+
 /// What to draw and where, as RenderPassRequest has it, with draws.
 public struct DrawPassRequest: Sendable {
   /// The target's contents are loaded into the tile first (nil: the clear colour fills it).
@@ -265,6 +276,11 @@ public struct DrawPassRequest: Sendable {
   /// The depth and stencil target's contents are loaded into the tile first by the second pre-frame shader (08 sections 8.2.1.1
   /// and 8.10), whose shader writes the depth (FragDepth) or the stencil (the stencil reference); nil: the clear values fill it.
   public var zsPreload: FramePreload?
+  /// The pass may render incrementally (`IncrementalRender`): the frame shaders that load what its partial passes stored into
+  /// the attachments. nil: a pass that outgrows the tiler heap's maximum is lost with the device.
+  public var incremental: IncrementalLoad?
+  /// Where the handler counts its runs (a 32-bit word the host reads); 0 for no count.
+  public var incrementalCounter: UInt64 = 0
   public var width: Int
   public var height: Int
   public var format: ColourFormat
@@ -351,6 +367,8 @@ public struct DrawPassRequest: Sendable {
     }
     if let p = preload { most = max(most, p.shader.stackBytes) }
     if let p = zsPreload { most = max(most, p.shader.stackBytes) }
+    if let p = incremental?.colour { most = max(most, p.shader.stackBytes) }
+    if let p = incremental?.zs { most = max(most, p.shader.stackBytes) }
     return most
   }
 
@@ -578,25 +596,34 @@ extension RenderPass {
       viewportsAt.append(viewportTable ? place(ViewportTable.bytes, 16) : -1)
       scissorsAt.append(scissorArray != 0 ? place(ScissorArray.entries * (scissorArray == 3 ? 16 : 8), scissorArray == 4 ? 4096 : 64) : -1)
     }
-    // The first pre-frame shader (08 section 8.10): the three frame shaders' draw descriptors (the other two never run),
-    // its blend descriptor, push words, resource table (its own heap), program descriptor and code.
-    var dcdAt = 0, preBlendAt = 0, preFAUAt = 0, preTableAt = 0, preSPDAt = 0, preCodeAt = 0
-    if r.preload != nil || r.zsPreload != nil { dcdAt = place(3 * 128, 64) }
-    if let p = r.preload {
-      preBlendAt = place(BlendDescriptor.size * p.targets, 64)
-      preFAUAt = place(8 * max(p.shader.layout.slots, 1), 8)
-      preTableAt = place(DescriptorHeap.tableEntries * ResourceTable.entrySize, ResourceTable.alignment)
-      preSPDAt = place(ShaderProgramDescriptor.size, ShaderProgramDescriptor.alignment)
-      preCodeAt = place(p.shader.code.count * 8, 128)
-    }
-    // The second pre-frame shader (08 section 8.10.3): its depth/stencil descriptor, push words, resource table, program and code.
-    var zsPreZSDAt = 0, zsPreFAUAt = 0, zsPreTableAt = 0, zsPreSPDAt = 0, zsPreCodeAt = 0
-    if let p = r.zsPreload {
-      zsPreZSDAt = place(DepthStencilDescriptor.size, DepthStencilDescriptor.alignment)
-      zsPreFAUAt = place(8 * max(p.shader.layout.slots, 1), 8)
-      zsPreTableAt = place(DescriptorHeap.tableEntries * ResourceTable.entrySize, ResourceTable.alignment)
-      zsPreSPDAt = place(ShaderProgramDescriptor.size, ShaderProgramDescriptor.alignment)
-      zsPreCodeAt = place(p.shader.code.count * 8, 128)
+    // The pre-frame shaders (08 section 8.10): the pass's own loads, and those of a partial pass's stores.
+    var frame = FrameShaderBlocks(colour: r.preload, zs: r.zsPreload)
+    frame.place(place)
+    // Incremental rendering (IncrementalRender): on the split layout (the handler runs on the fragment queue), for a pass with no
+    // resolve and no checksum table, of one tiler context.
+    let incremental = r.layout == .splitQueues && r.resolves.isEmpty && r.crc == nil && r.viewMask == 0 && r.layers <= 8
+      && r.incremental?.colour.targets == targetCount ? r.incremental : nil
+    var spill = FrameShaderBlocks(colour: incremental?.colour, zs: incremental?.zs)
+    spill.place(place)
+    var patchAt = 0, handlerAt = 0
+    var handlerWords: [UInt64] = []
+    if incremental != nil {
+      // The words of each layer's framebuffer descriptor that name the frame shaders, as they are to be once the handler has
+      // run (32 bytes a layer), and the handler.
+      patchAt = place(32 * layerList.count, 64)
+      var layers: [IncrementalRender.Layer] = []
+      for gi in 0..<layerList.count {
+        layers.append(IncrementalRender.Layer(
+          pointer: FramebufferParameters.taggedPointer(address: base + UInt64(fbdAt + gi * groupSize), extensionPresent: zsExtension, renderTargetCount: descriptorCount),
+          source: base + UInt64(patchAt + 32 * gi), header: base + UInt64(fbdAt + gi * groupSize)))
+      }
+      var contextAddresses: [UInt64] = []
+      for k in 0..<contexts { contextAddresses.append(base + UInt64(tilerAt + k * TilerContext.size)) }
+      do throws(CSBuildError) {
+        handlerWords = try IncrementalRender.handler(layers: layers, contexts: contextAddresses, counter: r.incrementalCounter, slot: tilingSlot,
+                                                     registers: registers, scoreboards: scoreboards)
+      } catch { throw .stream(error) }
+      handlerAt = place(handlerWords.count * 8, 64)
     }
     let syncAt = r.layout == .splitQueues ? place(16, 64) : 0
     let stream0At = place(0, 64)
@@ -641,26 +668,15 @@ extension RenderPass {
     framebuffer.crc = crcUsed
     if smallTile, framebuffer.zs?.depthAFBC == true { framebuffer.zs!.reverseIssueOrder = true }
     framebuffer.renderTargetCount = descriptorCount
-    if r.preload != nil {
-      framebuffer.preFrame0Mode = 1
-      framebuffer.frameShaderDCDs = va(dcdAt)
+    if frame.colour != nil {
+      framebuffer.preFrame0Mode = frame.preFrame0Mode
+      framebuffer.frameShaderDCDs = va(frame.dcdAt)
     }
-    if r.zsPreload != nil {
+    if frame.zs != nil {
       // 8.10.1: depth and stencil loads use Early ZS Always on arch 10 to 12.
-      framebuffer.preFrame1Mode = 3
-      framebuffer.frameShaderDCDs = va(dcdAt)
+      framebuffer.preFrame1Mode = frame.preFrame1Mode
+      framebuffer.frameShaderDCDs = va(frame.dcdAt)
     }
-    /// The second frame shader's draw descriptor, its depth/stencil state and its blocks (8.10.3, 8.10.3.2).
-    var zsPreDCD = [UInt32](repeating: 0, count: 32)
-    var zsPreFAUWords: [UInt64] = []
-    var zsPreTableBytes: [UInt8] = []
-    var zsPreSPDWords: [UInt32] = []
-    var zsPreState = ZSDescriptorState()
-    /// The first frame shader's draw descriptor (06 section 6.13; 08 section 8.10.3), when there is one.
-    var preDCD = [UInt32](repeating: 0, count: 32)
-    var preFAUWords: [UInt64] = []
-    var preTableBytes: [UInt8] = []
-    var preSPDWords: [UInt32] = []
 
     phase(0)
     var states: [IDVSState] = []
@@ -671,98 +687,8 @@ extension RenderPass {
     do throws(DescriptorError) {
       fbdPointer = FramebufferParameters.taggedPointer(address: va(fbdAt), extensionPresent: zsExtension, renderTargetCount: descriptorCount)
       if tableAt >= 0 { resourcePointer = try ResourceTable.pointer(address: va(tableAt), entryCount: DescriptorHeap.tableEntries) }
-      if let p = r.preload {
-        // Colour only, forced early, forward pixel kill allowed both ways, and the shader's output counts as writing the
-        // tile (clean fragment write, flags 0 `[9]`): the table of 8.10.3.
-        var f0 = DrawFlags0.colourOnly
-        f0.pixelKill = .forceEarly
-        f0.zsUpdate = .forceEarly
-        f0.multisample = r.samples > 1
-        // 8.10.3: evaluate per sample when the shader uses the sample index.
-        preDCD[0] = f0.word | 1 << 9 | (r.samples > 1 && p.shader.perSampleShading ? 1 << 11 : 0)
-        preDCD[1] = DrawFlags1.word(renderTargetMask: (1 << UInt32(p.targets)) - 1)
-        preDCD[5] = DrawFlags2.word(writeMask: (1 << UInt32(p.targets)) - 1)
-        let zsd = va(zsdAt)
-        preDCD[10] = UInt32(truncatingIfNeeded: zsd)
-        preDCD[11] = UInt32(truncatingIfNeeded: zsd >> 32)
-        let blendRegister = try BlendDescriptor.register(address: va(preBlendAt), count: p.targets)
-        preDCD[12] = UInt32(truncatingIfNeeded: blendRegister)
-        preDCD[13] = UInt32(truncatingIfNeeded: blendRegister >> 32)
-        let table = try ResourceTable.pointer(address: va(preTableAt), entryCount: DescriptorHeap.tableEntries)
-        preDCD[24] = UInt32(truncatingIfNeeded: table)
-        preDCD[25] = UInt32(truncatingIfNeeded: table >> 32)
-        let spd = va(preSPDAt)
-        preDCD[26] = UInt32(truncatingIfNeeded: spd)
-        preDCD[27] = UInt32(truncatingIfNeeded: spd >> 32)
-        let tsdPointer = va(tsdAt)
-        preDCD[28] = UInt32(truncatingIfNeeded: tsdPointer)
-        preDCD[29] = UInt32(truncatingIfNeeded: tsdPointer >> 32)
-        if p.shader.layout.slots > 0 {
-          let fau = try FAUPointer.value(address: va(preFAUAt), words: p.shader.layout.slots)
-          preDCD[30] = UInt32(truncatingIfNeeded: fau)
-          preDCD[31] = UInt32(truncatingIfNeeded: fau >> 32)
-        }
-        let handles = p.images.map { (set: $0.set, binding: $0.binding, handle: $0.handle) }
-        preFAUWords = p.shader.layout.block(push: p.push, images: handles, dummySampler: p.dummySampler)
-        preTableBytes = try DescriptorHeap.resourceTable(heapAddress: p.heapAddress, heapBytes: p.heapBytes)
-        preSPDWords = ShaderProgramDescriptor(
-          stage: .fragment, registerClass: p.shader.registerClass, preloadMask: p.shader.preloadMask, binary: va(preCodeAt),
-          coverageBitmaskType: 1).words
-      }
-      if let p = r.zsPreload {
-        // 8.10.3: kill and update Force Late (the shader writes depth or stencil), no forward pixel kill of others, its own
-        // fragments may be killed, a clean fragment write, no colour (no blend descriptors), every sample.
-        var f0 = DrawFlags0.colourOnly
-        f0.allowForwardPixelToKill = false
-        f0.pixelKill = .forceLate
-        f0.zsUpdate = .forceLate
-        f0.multisample = r.samples > 1
-        zsPreDCD[0] = f0.word | 1 << 9 | (r.samples > 1 && p.shader.perSampleShading ? 1 << 11 : 0)
-        zsPreDCD[1] = DrawFlags1.word(renderTargetMask: 0)
-        zsPreDCD[5] = DrawFlags2.word(writeMask: 0)
-        // 8.10.3.2: depth Always, written from the shader when it writes depth; the stencil test Always, Replace, from the shader,
-        // when it writes stencil; every mask 0xFF; depth cull off.
-        zsPreState.depthFunction = 7
-        zsPreState.depthClip = false
-        if p.shader.writesDepth {
-          zsPreState.depthWrite = true
-          zsPreState.depthFromShader = true
-        }
-        if p.shader.writesStencil {
-          var face = StencilFaceWords()
-          face.function = 7
-          face.failOperation = 1
-          face.depthFailOperation = 1
-          face.passOperation = 1
-          zsPreState.stencilTest = true
-          zsPreState.stencilFromShader = true
-          zsPreState.front = face
-          zsPreState.back = face
-        }
-        let zsd = va(zsPreZSDAt)
-        zsPreDCD[10] = UInt32(truncatingIfNeeded: zsd)
-        zsPreDCD[11] = UInt32(truncatingIfNeeded: zsd >> 32)
-        let table = try ResourceTable.pointer(address: va(zsPreTableAt), entryCount: DescriptorHeap.tableEntries)
-        zsPreDCD[24] = UInt32(truncatingIfNeeded: table)
-        zsPreDCD[25] = UInt32(truncatingIfNeeded: table >> 32)
-        let spd = va(zsPreSPDAt)
-        zsPreDCD[26] = UInt32(truncatingIfNeeded: spd)
-        zsPreDCD[27] = UInt32(truncatingIfNeeded: spd >> 32)
-        let tsdPointer = va(tsdAt)
-        zsPreDCD[28] = UInt32(truncatingIfNeeded: tsdPointer)
-        zsPreDCD[29] = UInt32(truncatingIfNeeded: tsdPointer >> 32)
-        if p.shader.layout.slots > 0 {
-          let fau = try FAUPointer.value(address: va(zsPreFAUAt), words: p.shader.layout.slots)
-          zsPreDCD[30] = UInt32(truncatingIfNeeded: fau)
-          zsPreDCD[31] = UInt32(truncatingIfNeeded: fau >> 32)
-        }
-        let handles = p.images.map { (set: $0.set, binding: $0.binding, handle: $0.handle) }
-        zsPreFAUWords = p.shader.layout.block(push: p.push, images: handles, dummySampler: p.dummySampler)
-        zsPreTableBytes = try DescriptorHeap.resourceTable(heapAddress: p.heapAddress, heapBytes: p.heapBytes)
-        zsPreSPDWords = ShaderProgramDescriptor(
-          stage: .fragment, registerClass: p.shader.registerClass, preloadMask: p.shader.preloadMask, binary: va(zsPreCodeAt),
-          coverageBitmaskType: 1).words
-      }
+      try frame.make(samples: r.samples, zsdAt: zsdAt, tsdAt: tsdAt, va: va)
+      try spill.make(samples: r.samples, zsdAt: zsdAt, tsdAt: tsdAt, va: va)
       phase(1)
       var vertexWords = 1, fragmentWords = 0
       let ds = r.draws.span
@@ -1063,7 +989,25 @@ extension RenderPass {
       b1.move64(syncAddressRegister, syncVA)
       b1.move64(syncValueRegister, 1)
       zeroReports(&b1)
+      if incremental != nil {
+        // The handler (02 section 2.7.3): its run's bounding box set first, then registered for the wait on the tiling (the
+        // vertex/tiler queue may start the next pass and raise another out-of-memory before this queue has laid out its pass:
+        // an exception raised with no handler registered stays pending), and unregistered after it.
+        let box = framebuffer.boundingBoxRegisters
+        b1.move32(42, box.min)
+        b1.move32(43, box.max)
+        b1.move64(IncrementalRender.handlerAddressRegister, va(handlerAt))
+        b1.move32(IncrementalRender.handlerLengthRegister, UInt32(handlerWords.count * 8))
+        b1.emit(CSInstruction.setExceptionHandler(type: IncrementalRender.tilerOutOfMemory, address: IncrementalRender.handlerAddressRegister,
+                                                  size: IncrementalRender.handlerLengthRegister))
+      }
       b1.emit(CSInstruction.syncWait64(address: syncAddressRegister, reference: syncValueRegister, condition: .greater))
+      if incremental != nil {
+        b1.move64(IncrementalRender.handlerAddressRegister, 0)
+        b1.move32(IncrementalRender.handlerLengthRegister, 0)
+        b1.emit(CSInstruction.setExceptionHandler(type: IncrementalRender.tilerOutOfMemory, address: IncrementalRender.handlerAddressRegister,
+                                                  size: IncrementalRender.handlerLengthRegister))
+      }
       stamp(&b1, .fragmentStart)
       fragment(&b1)
       stamp(&b1, .finished, after: b1.scoreboards.slotMask(finishSlot))
@@ -1100,6 +1044,13 @@ extension RenderPass {
       layerFramebuffer.frameArgument = UInt64(l)
       layerFramebuffer.tiler = va(tilerAt) + UInt64((l / 8) * TilerContext.size)
       m.store(words: try layerFramebuffer.words(), at: fbdAt + g)
+      if incremental != nil {
+        var loading = layerFramebuffer
+        loading.preFrame0Mode = spill.preFrame0Mode
+        loading.preFrame1Mode = spill.preFrame1Mode
+        loading.frameShaderDCDs = va(spill.dcdAt)
+        m.store(words: Array(try loading.words()[0..<8]), at: patchAt + 32 * gi)
+      }
       if zsExtension {
         var ext = try r.zs?.words(layer: l) ?? [UInt32](repeating: 0, count: 16)
         if crcUsed, let c = r.crc {
@@ -1147,24 +1098,8 @@ extension RenderPass {
       }
     } catch { throw .descriptor(error) }
     if samplesAt >= 0 { m.store(bytes: SamplePatterns.table(), at: samplesAt) }
-    if let p = r.preload {
-      m.store(words: preDCD, at: dcdAt)
-      for t in 0..<p.targets {
-        m.store(words: BlendDescriptor(renderTarget: t, isSRGB: p.isSRGB, integer: p.integer, packed: p.packed).words, at: preBlendAt + t * BlendDescriptor.size)
-      }
-      for (i, w) in preFAUWords.enumerated() { m.store(w, at: preFAUAt + 8 * i) }
-      m.store(bytes: preTableBytes, at: preTableAt)
-      m.store(words: preSPDWords, at: preSPDAt)
-      m.store(words: p.shader.code, at: preCodeAt)
-    }
-    if let p = r.zsPreload {
-      m.store(words: zsPreDCD, at: dcdAt + 128)
-      m.store(words: zsPreState.words, at: zsPreZSDAt)
-      for (i, w) in zsPreFAUWords.enumerated() { m.store(w, at: zsPreFAUAt + 8 * i) }
-      m.store(bytes: zsPreTableBytes, at: zsPreTableAt)
-      m.store(words: zsPreSPDWords, at: zsPreSPDAt)
-      m.store(words: p.shader.code, at: zsPreCodeAt)
-    }
+    frame.store(into: &m)
+    spill.store(into: &m)
     for s in shaders { m.store(words: s.code, at: s.at) }
     for b in blendCodes { m.store(words: b.code, at: b.at) }
     for n in r.draws.indices {
@@ -1232,17 +1167,23 @@ extension RenderPass {
       m.store(words: spd.words, at: s.spd)
     }
     if r.layout == .splitQueues { m.store(UInt64(1), at: syncAt) }
+    if incremental != nil { m.store(words: handlerWords, at: handlerAt) }
     for s in streams { m.store(words: s.words, at: Int(s.address - base)) }
 
     phase(4)
     let last = states[states.count - 1]
-    let image = RenderPassImage(
+    var image = RenderPassImage(
       memory: m, base: base, streams: streams, plan: plan, hierarchyMask: mask, tilerContext: va(tilerAt),
       heapDescriptor: sharedHeapDescriptor ? r.heapDescriptor : va(heapAt), framebuffer: va(fbdAt), renderTarget: va(rtAt),
       sampleTable: r.sampleTable ?? va(samplesAt), blend: va(blendAt[0]), depthStencil: va(zsdAt), vertexTable: 0,
       vertexShader: va(shaders[vslot[vslot.count - 1]].at), fragmentShader: va(shaders[fslot[fslot.count - 1]].at),
       vertexSPD: last.vertexSPD, fragmentSPD: last.fragmentSPD, localStorage: va(tsdAt), syncObject: syncVA, draw: last,
       fragmentPointer: fbdPointer)
+    if incremental != nil {
+      image.incrementalHandler = va(handlerAt)
+      image.incrementalHandlerBytes = handlerWords.count * 8
+      image.incrementalPatch = va(patchAt)
+    }
     return (image, records, resourcePointer)
   }
 }

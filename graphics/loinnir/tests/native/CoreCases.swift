@@ -1469,6 +1469,7 @@ final class CoreCases {
     lap("depth and stencil kept", t)
     t = Clock.monotonic()
     do throws(GPUError) { try msaa() } catch { caught("msaa", error) }
+    do throws(GPUError) { try maskedSamples() } catch { caught("masked samples", error) }
     lap("msaa", t)
     t = Clock.monotonic()
     do throws(GPUError) { try integerTargets() } catch { caught("integer targets", error) }

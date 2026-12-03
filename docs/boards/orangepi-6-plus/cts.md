@@ -658,14 +658,49 @@ Two more were fixed after that run, on the board (the shard's other cases unchan
   ran out at its 32 chunks, and before that the backend reserved 2 KiB a draw (268 MB) for the pass's block. The heap may now
   grow to 128 chunks (the driver grows it on demand), and a pass of more than 4096 draws guesses 256 bytes a draw and is laid out
   again to the room the recipe names if that is short. Both cases pass. (A 4 MiB geometry buffer in place of 64 KiB made every
-  pass draw wrong and was dropped.) The incremental render the fragment queue's out-of-memory handler could do is not made: a
-  pass that outgrows 128 chunks still takes the fatal fault.
+  pass draw wrong and was dropped.) The incremental render the fragment queue's out-of-memory handler could do was made after (below): a
+  pass that outgrew 128 chunks then still took the fatal fault.
 
 What is left:
 
-- `empty_fs.masked_samples`: compiles and runs, and fails: a four-sample depth image drawn under a sample mask, read as a
-  multisampled texture by a compute shader (which the lowering now takes; the texture descriptor has the sample count, and the
-  plane descriptor the per-sample surface stride as the genxml's layered mode has it). Not found whether the draw or the read is wrong.
+- `empty_fs.masked_samples`: still fails. See the next section: the core is not at fault.
+- `compute.pipeline.device_group.dispatch_base`: a base workgroup needs the base added to `WorkgroupId` and `GlobalInvocationId`
+  (the reference adds a base from a system value in the shader and leaves the job offset registers at zero, which a pipeline made
+  with the dispatch-base flag would ask the compiler for); not made.
+
+## Passes past the tiler heap, masked samples, device index (2026-12-02)
+
+- **Incremental render.** The heap's growth was already the driver's (it answers the tiler's out-of-memory event with a chunk
+  until the heap's maximum, 128 chunks, or until more than eight passes are in flight). A pass that outgrows that is now rendered
+  a part at a time, as the firmware intends: a pass that may outgrow the heap (an upper bound from its primitives and tiles,
+  4096 draws or more, or an indirect draw) is a stream on each of two queues, the fragment queue registering a handler for the
+  tiler-OOM exception around its wait for the tiling. The handler runs a fragment pass of the pass's own descriptors, hands the
+  chunks back with FINISH_FRAGMENT, zeroes the tiler context's polygon-list and completed words, and patches the descriptors'
+  frame-shader words so the next run loads from the attachments; it counts its runs in a device word. gpucore(2) and malicore(2)
+  have the rest. A pass with a resolve, checksums, views, more than eight layers or a plane it does not keep is not laid out so.
+  loinnir-test makes a device whose heap may grow to one chunk and draws 12288 additive draws over 4096 x 1920: the handler ran 3
+  times, and all 7864320 pixels are exact, with a colour attachment alone and with a depth attachment kept across the parts
+  (the second set of draws is behind the first's depth). A pass's block reserves what a draw of the last big pass took, in place of
+  a fixed 256 bytes.
+- **Masked samples.** loinnir-test's new cases write each sample of a four-sample image by a draw of its own under a one-sample mask
+  and read every sample with a compute shader as a multisampled texture: colour, depth32f, and the CTS's own shape (no colour
+  attachment, an empty fragment shader, depth 1 into samples 0 and 2 of a cleared depth, D24S8, D32S8, stencil kept and discarded,
+  the CTS's four indexed triangles, an occlusion count) are all exact on the board, and the count is 128. So the Mali backend's
+  draw and read are right; the CTS case still fails through the Vulkan layer, whose part (vertex input from a buffer, the
+  compute shader's texture2DMS lowering) is not isolated.
+- **Device index.** The compiler takes SPIR-V's DeviceGroup capability and the DeviceIndex builtin (0, a group of one):
+  `compute.pipeline.device_group.device_index` passes.
+
+A shard of 30 cases on the board (`record_many_draws`, `empty_fs`, `compute.pipeline.device_group` and `shader_object_binary`,
+and 14 multisample and depth-stencil resolve cases), from main's image at 54717b34 and from this change:
+
+| | pass | fail | not supported |
+|---|---:|---:|---:|
+| before | 10 | 3 | 20 |
+| after | 11 | 2 | 20 |
+
+The three `record_many_draws` cases pass in both: their 131072 draws now also run with the handler registered. The case that
+moved is `device_index`; `dispatch_base` and `masked_samples` fail in both.
 
 ## Venus (2026-11-30)
 

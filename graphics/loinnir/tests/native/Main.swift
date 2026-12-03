@@ -54,6 +54,7 @@ import Sys
       try timeline()
       try coreCases()
       try coreFeatures()
+      try incrementalRender()
     } catch {
       fail(describe(error))
     }
@@ -216,6 +217,25 @@ import Sys
       case .noDevice(let why): fail("core features: no device: " + why)
       case .lost: fail("core features: the GPU was lost")
       }
+    }
+  }
+
+  /// Passes of more polygon list than the tiler's heap holds (CoreIncremental.swift): the Mali backend's, on a device of its own whose
+  /// heap may grow to one chunk, so the firmware has none to grant and the passes are rendered in parts.
+  static func incrementalRender() throws(LoinnirError) {
+    let context = try GPUContext()
+    guard context.backend.utf8.elementsEqual("mali".utf8) else {
+      print("loinnir-test: skipped: incremental render is the Mali backend's (this is \(context.backend))")
+      return
+    }
+    do throws(GPUError) {
+      let mali = try MaliDevice()
+      mali.tilerMaxChunks = 1
+      let cases = CoreCases(mali)
+      cases.incrementalRender(mali)
+      if cases.softFailures != 0 { fail("incremental render: \(cases.softFailures) checks failed") }
+    } catch {
+      fail("incremental render: the device could not be made")
     }
   }
 

@@ -1,0 +1,7 @@
+#version 450
+#extension GL_EXT_device_group : require
+layout(local_size_x = 4) in;
+layout(set = 0, binding = 0) buffer Out { uint v[]; } o;
+void main() {
+  o.v[gl_GlobalInvocationID.x] = 100u + gl_DeviceIndex;
+}

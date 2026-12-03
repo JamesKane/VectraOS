@@ -255,6 +255,19 @@ private func at(_ inp: FragmentInput, _ lane: Int, _ loc: Int = 0) -> [Float] {
   }
 }
 
+@Suite struct DeviceIndexTests {
+  @Test func aDeviceGroupOfOneHasDeviceIndexZero() throws {
+    // SPIR-V's DeviceGroup capability and DeviceIndex builtin (VK_KHR_device_group): the one device is device 0.
+    let cs = try ValhallBackend.compile(spirv: try shaderWords("deviceindex"))
+    let out = try HostRun.dispatch(cs, buffers: [Buffer(binding: 0, bytes: [UInt8](repeating: 0xEE, count: 8 * 4))], grid: (2, 1, 1))
+    let bytes = out[0].bytes
+    for i in 0..<8 {
+      let w = UInt32(bytes[4 * i]) | UInt32(bytes[4 * i + 1]) << 8 | UInt32(bytes[4 * i + 2]) << 16 | UInt32(bytes[4 * i + 3]) << 24
+      #expect(w == 100, "invocation \(i) wrote \(w)")
+    }
+  }
+}
+
 @Suite struct StencilExportTests {
   @Test func theStencilReferenceAndTheDepthAreEmittedTogether() throws {
     var inp = FragmentInput()

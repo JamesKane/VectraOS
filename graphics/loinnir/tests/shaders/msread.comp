@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The core's masked-samples case (CoreIncremental.swift): a compute shader reads every sample of an 8 by 8 multisampled texture of
+// the heap (colour or depth: the red channel) and writes them, a pixel's samples together, to a buffer of floats.
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform texture2DMS textures[];
+layout(buffer_reference, std430) buffer Out { float v[]; };
+layout(buffer_reference, std430) readonly buffer Params { uint texture; uint samples; Out target; };
+layout(push_constant) uniform Root { Params params; } root;
+
+void main() {
+  ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+  uint n = root.params.samples;
+  for (uint s = 0u; s < n; s++) {
+    root.params.target.v[(uint(p.y) * 8u + uint(p.x)) * n + s] =
+      texelFetch(textures[nonuniformEXT(root.params.texture)], p, int(s)).r;
+  }
+}

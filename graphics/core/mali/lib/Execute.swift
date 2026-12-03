@@ -108,7 +108,7 @@ extension MaliDevice {
           // another queue waits on the chain (and a wait costs the GPU some 18 us: loinnir-test's frame budgets).
           var c = StepChain(address: chain.address, waitAbove: k == 0 ? nil : k - 1, cleansForHost: i == steps.count - 1)
           let queue: UInt32
-          if case .render = step, singleQueuePasses {
+          if case .render(let pass) = step, singleQueuePasses, !rendersIncrementally(pass) {
             // The pass is one stream on the tiler's queue.
             queue = Self.tilerQueue
             if chainQueue == queue {
@@ -1025,6 +1025,46 @@ extension MaliDevice {
     return [MaliJob(queue: Self.computeQueue, address: built.stream.address, size: UInt32(built.stream.size))]
   }
 
+  /// Whether the pass is laid out to be rendered a part at a time when the tiler heap has no chunk left (IncrementalRender): the
+  /// handler runs on the fragment queue, so the pass is on the two-queue layout; a pass with no resolve, of at most eight layers
+  /// and no views, that keeps every plane it draws, and that the heap may be too small for.
+  func rendersIncrementally(_ pass: DrawPass) -> Bool {
+    guard pass.resolves.isEmpty, pass.layers <= 8, pass.viewMask == 0, !pass.draws.isEmpty else { return false }
+    if let z = pass.zs {
+      let f = z.image.descriptor.format
+      guard z.resolve == nil, !f.hasDepth || z.storeDepth, !f.hasStencil || z.storeStencil else { return false }
+    }
+    if probeIncrementalAlways || pass.draws.count >= 4096 { return true }
+    var primitives: UInt64 = 0
+    let ds = pass.draws.span
+    for n in 0..<ds.count {
+      if ds[n].indirect != nil { return true }
+      primitives &+= UInt64(max(ds[n].vertexCount, 0)) &* UInt64(max(ds[n].instanceCount, 0))
+    }
+    let main = placement(pass.target, pass.views[0])
+    // An upper bound (tiles of 8 by 8 pixels at most, the whole heap's maximum): see `IncrementalRender.mayOutgrowHeap`.
+    let tiles = UInt64((main.width + 7) / 8) * UInt64((main.height + 7) / 8) * UInt64(pass.layers)
+    return IncrementalRender.mayOutgrowHeap(primitives: primitives, tiles: tiles, heapBytes: UInt64(tilerMaxChunks) * Self.tilerChunkBytes,
+                                            draws: pass.draws.count)
+  }
+
+  /// The frame shaders that load what a part of the pass stored into its attachments: the colour targets, and the depth and
+  /// stencil planes. nil where one can't be made (a multisampled integer target, a format the texture unit can't read).
+  func incrementalLoad(_ pass: DrawPass, held: inout [Region]) -> IncrementalLoad? {
+    do throws(GPUError) {
+      var others: [(ImageRecord, ImageView)] = []
+      for k in 0..<pass.extra.count { others.append((pass.extra[k].image, pass.views[k + 1])) }
+      let colour = try preload(of: pass.target, view: pass.views[0], layers: pass.layers, others: others, held: &held)
+      var zs: FramePreload?
+      if let z = pass.zs, let view = pass.zsView {
+        let f = z.image.descriptor.format
+        zs = try zsPreload(of: z.image, view: view, layers: pass.layers, stencil: f.hasStencil && !f.hasDepth, both: f.hasDepth && f.hasStencil,
+                           held: &held)
+      }
+      return IncrementalLoad(colour: colour, zs: zs)
+    } catch { return nil }
+  }
+
   /// The pre-frame shader that loads `target`: the shader (compiled once), and a heap of its own made for this pass: the
   /// nearest sampler (entry 0) and the target as a texture (entry 1), whose plane descriptor follows at 64 bytes.
   func preload(of target: ImageRecord, view: ImageView, layers: Int, others: [(ImageRecord, ImageView)] = [],
@@ -1207,10 +1247,24 @@ extension MaliDevice {
     // uses them (the kernel's heap is a group's too), so a later pass never names memory an earlier one let go.
     let tiler = try tilerMemory()
     let chunkBytes = Self.tilerChunkBytes
+    // A pass that may outgrow the heap is rendered a part at a time when the heap has no chunk left (IncrementalRender): its
+    // frame shaders that load what the parts stored, made here; if they can't be, the pass is as any other.
+    let incrementally = rendersIncrementally(pass)
+    let incremental = incrementally ? incrementalLoad(pass, held: &held) : nil
+    var counter: UInt64 = 0
+    if incremental != nil {
+      incrementalPasses += 1
+      if incrementalCounter == nil {
+        let r = try makeRegion(4096)
+        r.buffer.store(UInt64(0), at: 0)
+        incrementalCounter = r
+      }
+      counter = incrementalCounter!.address
+    }
     var request = DrawPassRequest(
       width: width, height: height, format: target.descriptor.format.colourFormat, colourAddress: main.address,
       clear: pass.clear, draws: pass.draws, heapContext: tiler.context, heapChunk: tiler.chunk,
-      heapChunkBytes: chunkBytes, geometryBuffer: tiler.geometry, layout: singleQueuePasses ? .singleQueue : .splitQueues, initialiseQueues: !renderStarted)
+      heapChunkBytes: chunkBytes, geometryBuffer: tiler.geometry, layout: singleQueuePasses && !incrementally ? .singleQueue : .splitQueues, initialiseQueues: !renderStarted)
     // The target's own rows: packed for a window's image, LinearLayout's for any other.
     request.rowStride = main.rowStride
     request.colourSurfaceStride = main.surfaceStride
@@ -1273,7 +1327,7 @@ extension MaliDevice {
     // a tile whose checksum matches the one stored is not written back. Any other pass that writes a target with a table changes
     // its bytes behind it, and invalidates it.
     let v0 = pass.views[0]
-    if let c = target.crc, pass.samples == 1, pass.layers == 1, pass.viewMask == 0, v0.baseMip == 0, v0.baseLayer == 0,
+    if let c = target.crc, incremental == nil, pass.samples == 1, pass.layers == 1, pass.viewMask == 0, v0.baseMip == 0, v0.baseLayer == 0,
       width == Int(target.descriptor.width), height == Int(target.descriptor.height), pass.resolves.isEmpty {
       request.crc = CRCTable(address: c.region.address, rowStride: c.rowStride, counter: target.crcCounter)
     } else {
@@ -1371,10 +1425,14 @@ extension MaliDevice {
       for (_, code) in d.blendShaders { count(code, extra: 16) }
     }
     request.chain = chain
+    request.incremental = incremental
+    request.incrementalCounter = counter
     request.sampleTable = try sampleTable().address
     // The pass's block is within one 4 GiB window (the arena's are): a blend shader's address is 32 bits and the fragment shader
-    // jumps to it (09 section 9.9.1). What a draw takes is a few hundred bytes; a pass that needs more is laid out again.
-    var capacity = codeWords * 8 + 32768 + (pass.draws.count <= 4096 ? 2048 : 256) * pass.draws.count
+    // jumps to it (09 section 9.9.1). What a draw takes is a few hundred bytes; a pass that needs more is laid out again. A pass
+    // of many draws reserves what a draw took in the last such pass (a draw of a pass of many shares its state with the one
+    // before and takes little), and the first reserves 256 bytes.
+    var capacity = codeWords * 8 + 32768 + (pass.draws.count <= 4096 ? 2048 : bytesPerDrawInBigPasses) * pass.draws.count
     var region = try scratch(capacity, held: &held)
     var image: RenderPassImage?
     var attempts = 0
@@ -1403,6 +1461,7 @@ extension MaliDevice {
       }
     }
     guard let built = image else { throw .invalid("no render pass") }
+    if pass.draws.count > 4096 { bytesPerDrawInBigPasses = max(256, built.memory.count / pass.draws.count + 16) }
     let t1 = clock()
     put(built.memory, into: region)
     lastProfile.copyNanoseconds &+= clock() &- t1
