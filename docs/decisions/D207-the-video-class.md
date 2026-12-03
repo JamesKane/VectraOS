@@ -240,3 +240,9 @@ For chinese-wall (`inbox/linlon-vpu-first-slice.md`): the first page of
 an instance, the `-sum` variant's spelling, the memory repair block's
 registers and the SCMI power domains' role on ACPI, which the first
 board run settles or not.
+
+The memory budget (the owner, 2026-12-03): one budget for the device
+stays, as built in the second slice, rather than a charge to each
+client. Charging a client needs Node to name its caller, which it
+doesn't; until it does, the device's budget bounds what all its
+sessions hold.
