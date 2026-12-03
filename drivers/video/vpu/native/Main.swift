@@ -215,6 +215,7 @@ func findEngine(_ ns: Namespace) -> String? {
       for c in done {
         if c.length == 0 || c.frame == nil {
           print("vpu-test: a frame buffer came back with no picture: flags \(c.flags) status \(c.status) buffer \(c.buffer)")
+          if c.flags & VideoFlags.endOfStream != 0 { lastEnd = true }
           _ = dout.submit(SubmitSlot(buffer: c.buffer))
           continue
         }
@@ -264,6 +265,21 @@ func findEngine(_ ns: Namespace) -> String? {
               let w2 = PCMStream.nv12(width: width, height: height, frame: k)
               let r = Int(d.stride0) * firstRow
               if Array(all[r..<(r + width)]) == Array(w2[(firstRow * width)..<((firstRow + 1) * width)]) { other = k }
+            }
+          }
+          // The bytes of the first rows that differ: where, what is there and what should be.
+          var shown = 0
+          for y in 0..<height where shown < 3 {
+            let r = Int(d.stride0) * y
+            var xs = ""
+            var n = 0
+            for x in 0..<width where n < 6 && all[r + x] != want[y * width + x] {
+              xs += " x\(x):\(all[r + x])/\(want[y * width + x])"
+              n += 1
+            }
+            if n > 0 {
+              print("vpu-test:   row \(y) (got/want):\(xs)")
+              shown += 1
             }
           }
           sleep(until: Clock.monotonic() + 20_000_000)
