@@ -59,7 +59,7 @@ func visibleMatches(_ buf: Buf, _ d: FrameDescriptor, _ want: [UInt8]) -> Bool {
 }
 
 /// A frame the client holds: its buffer, its picture's number and its descriptor.
-struct Held {
+struct HeldFrame {
   var buffer: UInt32
   var picture: Int
   var descriptor: FrameDescriptor
@@ -245,7 +245,7 @@ func findEngine(_ ns: Namespace) -> String? {
     var timelineOK = true
     var descriptorsOK = true
     var firstBad = ""
-    var held: [Held] = []
+    var held: [HeldFrame] = []
     var heldTotal = 0
     var heldIntact = 0
     var referenceFlags = 0
@@ -313,7 +313,7 @@ func findEngine(_ ns: Namespace) -> String? {
         got += 1
         // The client keeps the frame for a while and checks it again when it returns it: the engine must not have
         // written it meanwhile, whatever its flags say.
-        held.append(Held(buffer: c.buffer, picture: Int(c.tag), descriptor: d))
+        held.append(HeldFrame(buffer: c.buffer, picture: Int(c.tag), descriptor: d))
         while held.count > heldMax {
           let h = held.removeFirst()
           heldTotal += 1
