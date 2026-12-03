@@ -260,7 +260,7 @@ public enum VulkanDeviceChoice {
 
     // The heap, the one pipeline layout (the heap, and 16 bytes of push constants: the root pointer and 8 spare),
     // and the timeline.
-    heap = try Heap(c, dev, storageImages: storageOK, texelBuffers: texelOK)
+    heap = try Heap(c, dev, samplerSlots: have.samplerSlots, storageImages: storageOK, texelBuffers: texelOK)
     var range = VkPushConstantRange(stageFlags: VK_SHADER_STAGE_ALL.rawValue, offset: 0, size: 16)
     var setLayout: VkDescriptorSetLayout? = unsafe heap.layout
     var layout: VkPipelineLayout?
@@ -295,7 +295,7 @@ public enum VulkanDeviceChoice {
                                      queueFlags: familyProps[graphics].queueFlags)
     limits = l
     texelOffsetAlignment = max(1, Int(have.limits.minTexelBufferOffsetAlignment))
-    samplers = [SamplerRecord?](repeating: nil, count: Int(Heap.samplerCapacity))
+    samplers = [SamplerRecord?](repeating: nil, count: Int(heap.samplerCapacity))
   }
 
   deinit {

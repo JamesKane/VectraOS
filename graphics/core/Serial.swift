@@ -125,6 +125,10 @@ public final class SerialDevice: GPUDevice, @unchecked Sendable {
     try gate.call { () throws(GPUError) in try inner.makeComputePipeline(spirv: spirv, specialization: specialization) }
   }
 
+  public func makeComputePipeline(spirv: [UInt8], specialization: [SpecializationConstant], subgroups: SubgroupRequirement) throws(GPUError) -> GPUPipeline {
+    try gate.call { () throws(GPUError) in try inner.makeComputePipeline(spirv: spirv, specialization: specialization, subgroups: subgroups) }
+  }
+
   public func destroy(_ pipeline: GPUPipeline) { gate.run { inner.destroy(pipeline) } }
 
   public func makeQuerySet(_ kind: QueryKind, count: Int) throws(GPUError) -> GPUQuerySet {

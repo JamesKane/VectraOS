@@ -52,6 +52,10 @@ protocol GPUDevice: AnyObject {
   func makeComputePipeline(spirv: [UInt8]) throws(GPUError) -> GPUPipeline
   func makeComputePipeline(spirv: [UInt8],
     specialization: [SpecializationConstant]) throws(GPUError) -> GPUPipeline
+  func makeComputePipeline(spirv: [UInt8],
+    specialization: [SpecializationConstant],
+    subgroups: SubgroupRequirement) throws(GPUError)
+    -> GPUPipeline
   func destroy(_ pipeline: GPUPipeline)
   func makeQuerySet(_ kind: QueryKind,
                     count: Int) throws(GPUError) -> GPUQuerySet
@@ -352,7 +356,7 @@ A statistics set's results hold one value for each counter of each query, in the
 ## The Vulkan backend
 
 `VulkanDevice` is Loinnir's Vulkan code behind the core: one device with dynamic rendering, buffer device addresses, descriptor indexing and timeline semaphores, and the layout transitions a list needs, made as it replays the list into a command buffer.
-Memory is a buffer with a device address; the heap is one descriptor set (sampled images at binding 0, samplers at binding 1, 16 of them, and with `storageImages: true`, where the device offers the features, storage images at binding 2, and with `texelBuffers: true`, where it offers its update-after-bind and non-uniform indexing features, 1024 uniform texel buffers at binding 3 and 1024 storage texel buffers at binding 4).
+Memory is a buffer with a device address; the heap is one descriptor set (sampled images at binding 0, samplers at binding 1 (`heapSamplers` of them: 4096 on a device that allows it, fewer on a Vulkan host that allows fewer), and with `storageImages: true`, where the device offers the features, storage images at binding 2, and with `texelBuffers: true`, where it offers its update-after-bind and non-uniform indexing features, 1024 uniform texel buffers at binding 3 and 1024 storage texel buffers at binding 4).
 It implements the whole of the core, as far as the device under it does: each `DeviceFeatures` flag and each `DeviceLimits` value is read from what the physical device reports, at start, and nothing is assumed.
 The features the core names are asked of the device (the 1.0 set, and the 1.1, 1.2 and 1.3 sets) and the ones it has are enabled; the properties give the sizes and the sample counts.
 A flag for what Vulkan 1.3 requires of every device (the backend's device needs 1.3's dynamic rendering) is set when the device reports 1.3 or later, and one for an optional feature when the device has it: independent and dual-source blending, logic operations, the non-fill polygon modes, wide lines, depth clamp, depth bounds, geometry and tessellation shaders, sample shading, anisotropy, the compressed families (ASTC, ETC2, BC), multiview, counted draws, pipeline statistics, the 8-, 16- and 64-bit shader types, 64-bit atomics, and the shader capabilities the rest of the flags name.
@@ -495,6 +499,7 @@ A pipeline with no colour format (one that draws into depth or stencil alone, or
 A pass rendered a part at a time loads its attachments between the parts through the texture unit, as a pass that keeps its contents does, so a pass with several colour targets of other than float formats, or a multisampled integer target, is not laid out for it and ends its group in a fault when the heap is full.
 The CTS's `empty_fs.masked_samples` (a four-sample depth image of D24S8 drawn under a sample mask by indexed triangles with no fragment stage, read by a compute shader as a multisampled texture, and an occlusion count of 128) fails through the Vulkan layer though the core, on the board, reads every sample of such an image exactly (loinnir-test's masked-samples cases, which draw the same geometry and read the same way); the layer's part of it is not found.
 The Mali backend lists `r5g5b5a1` and `b5g5r5a1` (alpha in the least significant bit) for transfers only: the texture unit and the tile buffer have no pairing of format index and component order for them, so they are not sampled, blitted or drawn into, and their capabilities are empty (a copy, a fill or a clear of one is the bytes).
+On the Vulkan backend a host that allows fewer than 4000 samplers (its `maxSamplerAllocationCount` or descriptor-set sampler limit) gives a heap of that many and reports it as `heapSamplers`, which falls short of the 4000 Vulkan requires. The backend asks the host for a subgroup size or full subgroups only for compute pipelines, and only where the host's `requiredSubgroupSizeStages` has compute.
 The packed sixteen-bit formats are not storage images or texel buffers, and are not multisampled.
 `rgba16unorm` and `rgba16snorm` are sampled, filtered and blitted but not colour attachments, storage images or texel buffers (a raw tile has no blender); `rgba16uscaled` and `rgba16sscaled` are for transfers only (the hardware has no index for scaled integers).
 The Mali backend has no `rgb10a2uint` colour attachments, no multisampled integer attachments and so no resolve of one, and no blends, partial write masks or logic operations on integer attachments (the raw tile has no blender, and its blend shader is not made).
@@ -506,7 +511,7 @@ The 32-bit float formats (`r32float`, `rg32float`, `rgba32float`) are colour att
 Once, a list of a pass and a copy (then the CPU's) between two timestamps took 101 ms of the GPU's time where the same list had taken 0.3 ms, and the cause is not known.
 Its passes share the device's one tiler memory, made when the first pass needs it: a heap (the driver's, which grows by a chunk of 8 MiB when the tiler runs out), one heap descriptor written once and left to the hardware, and one 64 KiB geometry buffer that nothing else shares. A pass never writes a descriptor of its own, since a rewritten one would take the allocation pointer back over memory an earlier pass still uses.
 The Mali backend's steps run one after the other on the GPU, never two at once, even where they share nothing. The `blit` and `blitRaw` kernels move a unit an invocation and read their parameters for each, which is not the fastest a blit could go.
-The Vulkan backend's heap has 4096 textures, 16 samplers and, where it has them, 1024 storage images.
+The Vulkan backend's heap has 4096 textures, as many samplers as its host allows of 4096 (the least of the host's descriptor-set and per-stage sampler limits, with and without update-after-bind, and its `maxSamplerAllocationCount`; `heapSamplers` is the number) and, where it has them, 1024 storage images.
 It does not resolve a depth or stencil attachment, enable alpha to one, or import a handle (Venus has no import).
 What a device behind Venus reports is what the host GPU reports of what Venus passes on, which may be less than the host GPU has.
 A pipeline made by a backend that doesn't say what it draws into (`GPUPipeline.targets` nil) is not held to its pass by `validate`; the Mali backend refuses a draw into another format when it replays it.

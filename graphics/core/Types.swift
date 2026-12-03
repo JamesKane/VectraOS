@@ -565,6 +565,16 @@ public struct DeviceLimits: Sendable, Equatable {
   public var maxPatchControlPoints: UInt32 = 0
   /// Threads in a subgroup, 0 where there are no subgroup operations.
   public var subgroupSize: UInt32 = 0
+  /// The least and the most threads in a subgroup a compute pipeline may require (`DeviceFeatures.subgroupSizeControl`); 0 for
+  /// both where the size is the one `subgroupSize` and can't differ.
+  public var minSubgroupSize: UInt32 = 0
+  public var maxSubgroupSize: UInt32 = 0
+  /// The range a pipeline may require: `subgroupSize` alone where the device doesn't say.
+  public var requiredSubgroupSizes: ClosedRange<UInt32> {
+    let lo = minSubgroupSize == 0 ? subgroupSize : minSubgroupSize
+    let hi = maxSubgroupSize == 0 ? subgroupSize : maxSubgroupSize
+    return lo...max(lo, hi)
+  }
   /// One timestamp tick, in picoseconds; 0 where there are no timestamps.
   public var timestampPeriodPicoseconds: UInt64 = 0
   /// Viewports and scissors a pass has (1 where `multiViewport` is false), the largest viewport, and the range its corners
