@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// A compute shader that records, for each invocation, its workgroup's id and its global invocation id, in the place the
+// dispatch's own numbering gives it (the push constants are the base the dispatch was made from, which it subtracts).
+#version 460
+layout(local_size_x = 4, local_size_y = 2) in;
+layout(set = 0, binding = 0, std430) buffer Out { uint data[]; } outBuf;
+layout(push_constant) uniform PC { uint baseX; uint baseY; uint baseZ; } pc;
+void main() {
+  uint x = gl_WorkGroupID.x - pc.baseX;
+  uint y = gl_WorkGroupID.y - pc.baseY;
+  uint z = gl_WorkGroupID.z - pc.baseZ;
+  uint group = x + gl_NumWorkGroups.x * (y + gl_NumWorkGroups.y * z);
+  uint at = (group * 8u + gl_LocalInvocationIndex) * 6u;
+  outBuf.data[at + 0u] = gl_WorkGroupID.x;
+  outBuf.data[at + 1u] = gl_WorkGroupID.y;
+  outBuf.data[at + 2u] = gl_WorkGroupID.z;
+  outBuf.data[at + 3u] = gl_GlobalInvocationID.x;
+  outBuf.data[at + 4u] = gl_GlobalInvocationID.y;
+  outBuf.data[at + 5u] = gl_GlobalInvocationID.z;
+}

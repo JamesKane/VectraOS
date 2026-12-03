@@ -32,6 +32,13 @@ extension Rewriter {
         v.kind = .opaque
       case SPV.pushConstant: v.kind = .pushConstant
       case SPV.input:
+        if stage == .compute, layout.dispatchBase, let b = decoration(id, SPV.decBuiltIn),
+          b == SPV.builtInWorkgroupId || b == SPV.builtInGlobalInvocationId
+        {
+          v.kind = .dispatchBuiltin
+          v.builtin = b
+          break
+        }
         guard stage == .vertex, let location = decoration(id, SPV.decLocation), !hasDecoration(id, SPV.decBuiltIn) else { continue }
         v.kind = .vertexInput
         v.location = location
@@ -113,6 +120,10 @@ extension Rewriter {
         usedPSB = true
       case .vertexInput:
         try checkVertexInput(v)
+      case .dispatchBuiltin:
+        guard case .vector(let e, 3)? = typeOf(v.leaf), case .int(32, false)? = typeOf(e) else {
+          throw .unsupported("a work-group built-in that is not a vector of three 32-bit unsigned integers")
+        }
       }
       vars[vi] = v
     }
@@ -231,7 +242,7 @@ extension Rewriter {
     for inst in m.globals {
       if inst.op == SPV.opVariable, inst.w.count >= 2, check(inst.w[1]), varOf[Int(inst.w[1])] >= 0 {
         let v = vars[Int(varOf[Int(inst.w[1])])]
-        if v.kind == .vertexInput && v.used, case .pointer(_, let pointee)? = typeOf(v.type) {
+        if (v.kind == .vertexInput || v.kind == .dispatchBuiltin) && v.used, case .pointer(_, let pointee)? = typeOf(v.type) {
           let ptr = pointerType(SPV.private_, pointee)
           newVars.append(RawInst(SPV.opVariable, [ptr, v.id, SPV.private_]))
         }
@@ -344,7 +355,10 @@ extension Rewriter {
       fnFragCoord = 0
       fnScratch = 0
       fnSink = 0
-      if f[0].w[1] == entryFunction { try vertexPrologue() }
+      if f[0].w[1] == entryFunction {
+        try vertexPrologue()
+        try dispatchPrologue()
+      }
       var k = h
       while k < f.count {
         try rewriteInstruction(f[k])
@@ -404,7 +418,7 @@ extension Rewriter {
       return try variablePointer(vi)
     case .pushConstant: return try variablePointer(vi)
     case .opaque: throw .unsupported("a descriptor named as a whole (\(opName(inst.op)))")
-    case .vertexInput: return v.id
+    case .vertexInput, .dispatchBuiltin: return v.id
     }
   }
 
@@ -513,7 +527,7 @@ extension Rewriter {
           out.w[2] = try variablePointer(vi)
         case .pushConstant:
           out.w[2] = try variablePointer(vi)
-        case .vertexInput:
+        case .vertexInput, .dispatchBuiltin:
           out.w[0] = privatePointer(w[0])
           fromInput[Int(result)] = true
         }

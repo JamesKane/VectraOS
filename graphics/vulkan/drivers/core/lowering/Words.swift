@@ -135,7 +135,12 @@ enum SPV {
   static let decNonUniform: UInt32 = 5300
 
   // Built-ins.
+  static let builtInWorkgroupSize: UInt32 = 25
+  static let builtInWorkgroupId: UInt32 = 26
+  static let builtInGlobalInvocationId: UInt32 = 28
   static let builtInFragCoord: UInt32 = 15
+  static let executionModeLocalSize: UInt32 = 17
+  static let executionModeLocalSizeId: UInt32 = 38
   static let builtInVertexIndex: UInt32 = 42
   static let builtInInstanceIndex: UInt32 = 43
 

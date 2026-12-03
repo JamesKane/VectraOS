@@ -143,9 +143,10 @@ final class CommandPoolObject: CoreObject {
   }
 
   /// A root block for the next draw or dispatch, written from what is bound: its GPU address.
-  func rootBlock(_ bound: [UInt64], dynamic: [[UInt32]], layout: PipelineLayoutObject?, strides: Bool = false) -> UInt64? {
+  func rootBlock(_ bound: [UInt64], dynamic: [[UInt32]], layout: PipelineLayoutObject?, strides: Bool = false,
+                 dispatchBase: (x: UInt32, y: UInt32, z: UInt32)? = nil) -> UInt64? {
     let robust = device.robustBufferAccess
-    let bytes = strides ? RootBlock.strideSize : robust ? RootBlock.robustSize : RootBlock.size
+    let bytes = dispatchBase != nil ? RootBlock.dispatchBaseSize : strides ? RootBlock.strideSize : robust ? RootBlock.robustSize : RootBlock.size
     guard let a = arena(bytes), let p = unsafe a.memory.pointer else { return nil }
     let at = unsafe p + a.offset
     unsafe at.initializeMemory(as: UInt8.self, repeating: 0, count: bytes)
@@ -163,6 +164,11 @@ final class CommandPoolObject: CoreObject {
       for i in 0..<RootBlock.maxVertexInputBindings {
         unsafe at.storeBytes(of: vertexStrides[i], toByteOffset: RootBlock.vertexStridesOffset + 4 * i, as: UInt32.self)
       }
+    }
+    if let base = dispatchBase {
+      unsafe at.storeBytes(of: base.x, toByteOffset: RootBlock.dispatchBaseOffset, as: UInt32.self)
+      unsafe at.storeBytes(of: base.y, toByteOffset: RootBlock.dispatchBaseOffset + 4, as: UInt32.self)
+      unsafe at.storeBytes(of: base.z, toByteOffset: RootBlock.dispatchBaseOffset + 8, as: UInt32.self)
     }
     for i in 0..<RootBlock.maxSets { unsafe at.storeBytes(of: bound[i], toByteOffset: RootBlock.setsOffset + 8 * i, as: UInt64.self) }
     for i in 0..<RootBlock.maxVertexInputBindings {
@@ -312,12 +318,18 @@ final class CommandPoolObject: CoreObject {
     return (p.gpu, root)
   }
 
-  func prepareDispatch() -> (pipeline: GPUPipeline, root: UInt64)? {
+  /// A dispatch from the workgroup `base` (zero for one that has none): a pipeline made for dispatch from a base has it in its root block.
+  func prepareDispatch(base: (x: UInt32, y: UInt32, z: UInt32) = (0, 0, 0)) -> (pipeline: GPUPipeline, root: UInt64)? {
     guard let p = compute else {
       fail(VK_ERROR_UNKNOWN, "a dispatch with no pipeline bound")
       return nil
     }
-    guard let root = rootBlock(computeSets, dynamic: computeDynamicOffsets, layout: p.layout) else { return nil }
+    if !p.dispatchBase && (base.x != 0 || base.y != 0 || base.z != 0) {
+      fail(VK_ERROR_UNKNOWN, "a dispatch from a base workgroup with a pipeline not made for it (VK_PIPELINE_CREATE_DISPATCH_BASE)")
+      return nil
+    }
+    guard let root = rootBlock(computeSets, dynamic: computeDynamicOffsets, layout: p.layout, dispatchBase: p.dispatchBase ? base : nil)
+    else { return nil }
     return (p.gpu, root)
   }
 

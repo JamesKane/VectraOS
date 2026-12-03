@@ -4,7 +4,7 @@ names vulkanlowering VulkanLowering lower SpecConstant LoweringLayout SetLayout 
 names VertexBinding VertexAttribute VertexFormat ShaderStage LoweringError
 src graphics/vulkan/drivers/core/lowering/Layout.swift graphics/vulkan/drivers/core/lowering/Lower.swift
 src graphics/vulkan/drivers/core/lowering/Specialize.swift graphics/vulkan/drivers/core/lowering/Words.swift graphics/vulkan/drivers/core/lowering/Emit.swift
-src graphics/vulkan/drivers/core/lowering/Resources.swift graphics/vulkan/drivers/core/lowering/Vertex.swift
+src graphics/vulkan/drivers/core/lowering/Resources.swift graphics/vulkan/drivers/core/lowering/Vertex.swift graphics/vulkan/drivers/core/lowering/Dispatch.swift
 keys vulkan spir-v lowering descriptor set push constant vertex input heap root block gpu shader
 lang swift
 
@@ -80,6 +80,7 @@ offset  32   u64 vertexBuffer[8]   bindings 0 to 7 (+ offset)
 offset  96   the push constants, up to 128 bytes
 offset 224   u32 dynamicOffset[16]  the bound sets' dynamic offsets
 offset 288   u64 vertexBuffer[8]   the same, for bindings 8 to 15
+offset 552   u32 dispatchBase[3] the first workgroup (564 bytes)
 ```
 
 A set record holds each binding's descriptors in binding order, each `descriptorSize` (16) bytes, binding `b`'s element `i` at the offset `SetLayout` gives `b` plus 16 times `i`:
@@ -136,6 +137,13 @@ The built-ins are declared if the program doesn't, and are shared with the progr
 The inputs are no longer in the entry point's interface (those of SPIR-V before 1.4), and are `Private` variables in it where it lists them all.
 A float input needs a float attribute and an integer input an integer one.
 Offsets and strides are multiples of 4.
+
+Dispatch from a base.
+With `LoweringLayout.dispatchBase` (a compute pipeline made with `VK_PIPELINE_CREATE_DISPATCH_BASE`), each `WorkgroupId` and `GlobalInvocationId` input the program uses is a `Private` variable that the entry function sets before anything else, from a built-in of its own plus the first workgroup the dispatch was given: three words at `RootBlock.dispatchBaseOffset` (552) of the root block, which is then `RootBlock.dispatchBaseSize` (564) bytes and zero for a dispatch that has no base (`vkCmdDispatch`, `vkCmdDispatchIndirect`).
+`WorkgroupId` is the hardware's plus the base and `GlobalInvocationId` the hardware's plus the base times the workgroup's size, which is the `LocalSize` of the entry point, so a program numbers its workgroups from the base as Vulkan says.
+`NumWorkgroups` and `LocalInvocationId` are the dispatch's own.
+A program lowered without the flag reads the hardware's values, which is what a base of zero gives.
+The workgroup size must be one the lowering can read (`LocalSize`, or a `WorkgroupSize` constant), or the program is `unsupported`.
 
 The output declares the capabilities `Int64` and `PhysicalStorageBufferAddresses` (and `RuntimeDescriptorArray` for the heap), the extensions they need in a module older than SPIR-V 1.5, and the `PhysicalStorageBuffer64` addressing model.
 It is valid SPIR-V, and is taken by the compiler's reader (shadercompiler(2)) as far as the program itself is.

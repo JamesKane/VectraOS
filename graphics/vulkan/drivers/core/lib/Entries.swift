@@ -45,16 +45,16 @@ func core_vkCmdSetDeviceMask(_ commandBuffer: VkCommandBuffer?, _ deviceMask: UI
   if deviceMask != 1 { b.fail(VK_ERROR_FEATURE_NOT_PRESENT, "a device mask \(deviceMask) in a group of one device") }
 }
 
-/// A dispatch from workgroup (0, 0, 0): the layer's lowering numbers workgroups from zero, so a base is one it can't do.
+/// A dispatch whose first workgroup is the base: the pipeline made for it (VK_PIPELINE_CREATE_DISPATCH_BASE) adds the base to WorkgroupId and
+/// GlobalInvocationId (the lowering), the base riding in the root block.
 func core_vkCmdDispatchBase(_ commandBuffer: VkCommandBuffer?, _ baseGroupX: UInt32, _ baseGroupY: UInt32, _ baseGroupZ: UInt32,
                             _ groupCountX: UInt32, _ groupCountY: UInt32, _ groupCountZ: UInt32)
 {
   guard let b = unsafe Handle.get(commandBuffer, CommandBufferObject.self) else { return }
-  if baseGroupX != 0 || baseGroupY != 0 || baseGroupZ != 0 {
-    b.fail(VK_ERROR_FEATURE_NOT_PRESENT, "a dispatch from a base workgroup")
-    return
-  }
-  unsafe core_vkCmdDispatch(commandBuffer, groupCountX, groupCountY, groupCountZ)
+  // A dispatch of no workgroups does nothing.
+  if groupCountX == 0 || groupCountY == 0 || groupCountZ == 0 { return }
+  guard let d = b.prepareDispatch(base: (baseGroupX, baseGroupY, baseGroupZ)) else { return }
+  b.list.dispatch(d.pipeline, root: d.root, x: groupCountX, y: groupCountY, z: groupCountZ)
 }
 
 // MARK: External handle types, tools
