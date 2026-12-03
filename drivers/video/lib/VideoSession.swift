@@ -563,7 +563,10 @@ public final class VideoSession: @unchecked Sendable {
           frames &+= 1
           bytesOut &+= UInt64(length)
         } else {
-          finish(output, h, flags: VideoFlags.rejected | flags, length: 0,
+          // A buffer with no picture: the empty one that ends a stream, as the test codec gives it, or one the
+          // engine gave back unused.
+          let ends = flags & VideoFlags.endOfStream != 0 && flags & VideoFlags.rejected == 0
+          finish(output, h, flags: ends ? flags : VideoFlags.rejected | flags, length: 0,
                  status: flags & VideoFlags.corrupt != 0 ? VideoError.corrupt : 0)
         }
       case .sequence(let s):
