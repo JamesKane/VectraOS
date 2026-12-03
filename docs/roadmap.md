@@ -66,7 +66,11 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   at f2d0ac39 (first 383, 150 and 30; under Venus 449, 100 and 34 before
   them); the layer's own crashes and bugs of that run are fixed since, all
   eight crashes gone from the cases that had them (docs/boards/orangepi-6-plus/cts.md).
-  Then the video codec (the linlon-vpu spec), then the NPU.
+  The video codec (the linlon-vpu spec): vpu(3) brings the engine up
+  and boots its firmware on the board (2026-12-03), and the video class
+  (D207, video(3)) is served by a software test codec and by vpu, which
+  refuses to start a codec until H.264 decode runs on the engine, next.
+  Then the NPU.
 - **Audio** (V6f item 3, begun in QEMU 2026-11-26, on the board
   2026-11-30, D182): the graph and the buffer as the hardware's are decided
   (D179, D180), and its clock is a counter (D181); audio(3)'s class and

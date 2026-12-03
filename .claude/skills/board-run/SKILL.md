@@ -24,7 +24,8 @@ in input attachments).
 
    A fresh worktree has no build tree. Reuse a configured one, or
    configure it as the main checkout is, and give the worktree a `.cache`
-   symlink for tier 1.
+   symlink before configuring: a tree configured without it builds an
+   image with no firmware, and the GPU and VPU checks fail for that.
 
 2. Run it with `run_in_background`, then wait on the log's last line:
 
