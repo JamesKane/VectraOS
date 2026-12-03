@@ -38,6 +38,36 @@ else
 fi
 case $agent in dirty-room-answerer|dirty-room-reviewer) exit 0 ;; esac
 
+# Arm China's NPU user-mode driver (Compass_NPU_Driver's Linux/driver/umd)
+# is Apache-2.0, with an MIT ELF reader; the clean room may read it file by
+# file to write our loader (the owner, 2026-12-03). Only Read (each file's
+# head checked: no GPL, and a permissive licence named) and Glob reach it;
+# the GPL header armchina_aipu.h and the untagged simulator headers stay
+# shut, as does everything else in the repository.
+umd='AbyssBSD-workspace/Compass_NPU_Driver[A-Za-z0-9_.-]*/Linux/driver/umd/'
+umddir='AbyssBSD-workspace/Compass_NPU_Driver[A-Za-z0-9_.-]*/Linux/driver/umd([/"]|$)'
+if [[ $tool == Glob && $text =~ $umddir && ! $text =~ \.\. ]]; then
+  exit 0
+fi
+if [[ $tool == Read && $path =~ $umd && ! $path =~ \.\. ]]; then
+  if [[ $path =~ (armchina_aipu\.h|include/simulator/config\.h|include/simulator/aipu_c\.h)$ ]]; then
+    echo "clean-room: $path is GPL or carries no licence; don't read it. Ask the dirty room." >&2
+    exit 2
+  fi
+  if [[ -f $path ]]; then
+    head=$(head -n 40 -- "$path")
+    if grep -qiE 'GPL|General Public License' <<<"$head"; then
+      echo "clean-room: $path names the GPL in its licence; don't read it." >&2
+      exit 2
+    fi
+    if ! grep -qiE 'Apache|SPDX-License-Identifier: *(MIT|BSD|Apache)|Permission is hereby granted|\bMIT\b' <<<"$head"; then
+      echo "clean-room: $path names no permissive licence in its first 40 lines; don't read it." >&2
+      exit 2
+    fi
+  fi
+  exit 0
+fi
+
 e='([/"'"'"' =:]|$)'
 dirty=(
   "(^|[^A-Za-z0-9_.-])(\.\./)+(linux[A-Za-z0-9_.-]*|drm-[A-Za-z0-9_.-]*)$e"
