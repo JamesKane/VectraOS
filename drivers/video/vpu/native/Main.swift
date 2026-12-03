@@ -145,8 +145,8 @@ func findEngine(_ ns: Namespace) -> String? {
 let encodeFrames = 6
 /// The constant quantiser of every picture. A step of 6.5 at QP 20 keeps a flat picture's samples within a few of the source.
 let encodeQP = 20
-/// P pictures after each I picture: one I picture, then five.
-let encodeGOP = 5
+/// P pictures after each I picture: I P P I P P, so a second I picture shows what the firmware makes of it (an IDR or not).
+let encodeGOP = 2
 let encodeLevel = 30
 /// PSNR bounds in tenths of a decibel, over the whole picture (luma and chroma). A flat picture has one value in each plane, which
 /// the transform codes in one coefficient a block, so it comes back within a quantiser step: 38 dB is an rms error of 3 or less

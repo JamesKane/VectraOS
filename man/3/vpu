@@ -88,7 +88,7 @@ The firmware ends the stream with an empty bitstream buffer carrying the end-of-
 5. The session's `status` adds a line with the bitstream's size and the picture type of each buffer (0 I, 1 P), and lines of the firmware's memory requests, five to a line (`alloc r<region> <size>/<maximum>`, `resize`, `free`; a decoder's also say where `SEQUENCE_PARAMETERS` came among them).
 
 The quantiser is set by a `PARAM` of type 2 (a QP and a zero), since the board's firmware refuses types 12 to 14 with the one word the spec gives them.
-The first buffer holds the sequence and picture parameter sets and the IDR slice; each later one a P slice, one picture a buffer.
+The first buffer holds the sequence and picture parameter sets and the IDR slice; each later one a P slice or, at the start of the next group of pictures (the `gop` option), an IDR slice with no parameter sets before it, one picture a buffer.
 
 # FILES
 
@@ -129,8 +129,8 @@ The firmware's `SWITCHED_IN` reports a core value of 1000, not a core number.
 The checksum variant is chosen by the version string containing `-sum`; the images' read `r0p0- sum0010`, with a space, so the host doesn't send checksums.
 A firmware that sends them is counted in the status and not checked.
 A firmware allocation's memory is a contiguous block for each growth, so a large frame buffer asks for a large contiguous run.
-The encoder runs H.264 only, with a constant quantiser (rate control is off and `option rate-control` takes only 0), no B pictures, one slice a picture as the firmware makes them, and CABAC off for Baseline; it was run at Baseline, level 3.0, 160 by 144, QP 20 and five P pictures after the I picture.
-Main and High, other sizes, and what the I pictures after the first are (IDR or not) were not exercised; a `parameter` slot on an encoder's `in` port is recorded and not sent, so rate and region of interest can't change while it runs.
+The encoder runs H.264 only, with a constant quantiser (rate control is off and `option rate-control` takes only 0), no B pictures, one slice a picture as the firmware makes them, and CABAC off for Baseline; it was run at Baseline, level 3.0, 160 by 144, QP 20 and two P pictures after each I picture.
+Main and High, other sizes, and the NAL type of the I pictures after the first is printed by vpu-test and not judged; a `parameter` slot on an encoder's `in` port is recorded and not sent, so rate and region of interest can't change while it runs.
 The `PARAM` types 12 to 14 with one word make the firmware stop the session (`Wrong size of buffer param rate control qp`); the host uses type 2.
 The encoder asks the host for memory of its own, one allocation in the frame-buffer region (89664 bytes at 160 by 144; what it holds isn't known), which is not charged to the session beyond its start.
 `flush in` and `flush out` of an encoder are the firmware's flushes and weren't run on the board.

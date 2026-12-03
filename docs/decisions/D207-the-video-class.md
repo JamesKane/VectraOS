@@ -222,9 +222,9 @@ way round: frames in at `in` (region 1, planar NV12 `FRAME`s with the picture pr
 at `out` (region 0, empty `BITSTREAM`s the firmware fills), a returned bitstream buffer a completion
 with a fence and `sync` for an I picture. Constant QP, Baseline or Main or High by `option profile`,
 `level`, `qp`, `gop` (the P pictures after each I) and `frame-rate`. On the board, 160 by 144 at
-Baseline level 3.0, QP 20, five P pictures: SPS, PPS and the IDR slice in the first buffer and a P slice
-in each of the others, 1439 bytes for six frames, and the engine's own decoder returned each picture
-within 52.7 dB or better of its source (flat pictures 74.8 dB and exact). What the spec didn't say, as
+Baseline level 3.0, QP 20, two P pictures after each I: SPS, PPS and the IDR slice in the first buffer and a P slice
+in the next two, an IDR slice (type 5, no parameter sets repeated) in the fourth, 2197 bytes for six frames, and the engine's own decoder returned each picture
+within 53.1 dB or better of its source (flat pictures 74.8 dB and exact). What the spec didn't say, as
 the board showed it: the quantiser is `PARAM` type 2 with two words (types 12 to 14 with the
 one word the spec gives them stop the session with `Wrong size of buffer param rate control qp`); the
 size is the `FRAME`'s; the end of stream's `FRAME` isn't returned on the input ring, and the stream ends
