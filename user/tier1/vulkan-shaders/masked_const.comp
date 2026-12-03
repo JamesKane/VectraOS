@@ -1,0 +1,16 @@
+#version 460
+#extension GL_EXT_samplerless_texture_functions : enable
+// vulkan-test's masked-samples diagnostic: every sample of every texel of an 8 by 8 four-sample image, each fetched by a
+// constant sample index, at four floats a texel.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform texture2DMS inputImage;
+layout(set = 0, binding = 1) buffer Data { float v[]; };
+
+void main() {
+  ivec2 uv = ivec2(gl_GlobalInvocationID.xy);
+  uint at = (uint(uv.y) * 8u + uint(uv.x)) * 4u;
+  v[at + 0u] = texelFetch(inputImage, uv, 0).r;
+  v[at + 1u] = texelFetch(inputImage, uv, 1).r;
+  v[at + 2u] = texelFetch(inputImage, uv, 2).r;
+  v[at + 3u] = texelFetch(inputImage, uv, 3).r;
+}

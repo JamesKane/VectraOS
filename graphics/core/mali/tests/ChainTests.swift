@@ -161,6 +161,25 @@ func chainUse(_ words: [UInt64], address: UInt64) -> (waits: [UInt64], adds: Int
     #expect(gpu.arena.chunks.count == 1)
   }
 
+  /// The first sampler is the dummy a compute shader's fetch of a plain image names, and the texture unit reads it for a
+  /// multisampled fetch: where none was written, the copy's first is a nearest sampler, not zero words.
+  @Test func theHeapsFirstSamplerIsNotZeroWhenNoneWasWritten() throws {
+    let (gpu, _) = try device()
+    #expect(gpu.samplerWords[0..<8].allSatisfy { $0 == 0 })
+    var held: [Region] = []
+    _ = try gpu.snapshotHeap(held: &held)
+    let (reference, _) = try device()
+    try reference.writeSampler(0, SamplerDescriptor(filter: .nearest))
+    #expect(Array(gpu.samplerWords[0..<8]) == Array(reference.samplerWords[0..<8]))
+    #expect(!gpu.samplerWords[0..<8].allSatisfy { $0 == 0 })
+    // One the application wrote is kept.
+    let (other, _) = try device()
+    try other.writeSampler(0, SamplerDescriptor(filter: .linear, addressMode: .repeat))
+    let written = Array(other.samplerWords[0..<8])
+    _ = try other.snapshotHeap(held: &held)
+    #expect(Array(other.samplerWords[0..<8]) == written)
+  }
+
   @Test func theHeapIsCopiedOnlyWhenItWasWrittenSince() throws {
     let (gpu, _) = try device()
     var held: [Region] = []

@@ -941,6 +941,10 @@ public final class MaliDevice: GPUDevice, GPUQueue {
 
   /// A copy of the heap as it stands, in memory of the VM: the samplers, then the textures up to the highest written.
   func snapshotHeap(held: inout [Region]) throws(GPUError) -> Region {
+    // The first sampler is the dummy every fetch of a plain image names (a compute shader's, `Heap.samplerBase`): where no sampler
+    // was ever written it would be zero words, which the texture unit reads for a multisampled fetch (every sample but the first
+    // read zero, and the first in one row of the image), so a plain nearest sampler stands in until one is.
+    if samplerHigh == 0 { try writeSampler(UInt32(Heap.samplerBase), SamplerDescriptor(filter: .nearest)) }
     if let c = heapCopy, c.generation == heapGeneration { return c.region }
     // Only the samplers written are stored (and the first, the dummy): a slot nothing wrote is one no shader reads, so the gap before the
     // textures is left as the memory was.

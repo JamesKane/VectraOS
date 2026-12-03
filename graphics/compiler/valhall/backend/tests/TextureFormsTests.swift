@@ -113,6 +113,23 @@ private func uv(_ inp: FragmentInput, _ lane: Int, _ loc: Int = 0) -> [Float] {
   }
 }
 
+@Suite struct MultisampledConstantTests {
+  /// Each of the four samples fetched by a constant index, in one shader: the first needs no offset word, the others carry theirs
+  /// as a constant.
+  @Test func eachSampleFetchedByAConstantIndexReadsItsOwn() throws {
+    let tex = floatTexture(.d2, 16, 16, samples: 4)
+    var inp = FragmentInput()
+    inp.origin = (4, 4)
+    let r = try runFragment("fetchmsconst", inp, textures: [texHandle0: tex], bindings: [(set: 0, binding: 0, handle: texHandle0)])
+    for lane in 0..<16 {
+      let p = inp.pixel(lane)
+      var want: [UInt32] = []
+      for s in 0..<4 { want.append(tex.fetch(x: p.x, y: p.y, z: 0, layer: 0, level: 0, sample: s)![0]) }
+      expectTexel(r.result.colours[lane][0], want, "lane \(lane)")
+    }
+  }
+}
+
 @Suite struct QueryTests {
   @Test func sizeLevelsAndTheLevelOfDetail() throws {
     let tex = floatTexture(.d2, 16, 8, levels: 4)

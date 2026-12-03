@@ -157,7 +157,8 @@ An access of more than `RootBlock.scratchBytes`, a buffer pointer that reaches a
 Push constants are not checked.
 With `LoweringLayout.robustImages`, `OpImageFetch` of a 1D or 2D sampled image or a texel buffer, and `OpImageRead` of a storage texel buffer, return zero in every channel where a coordinate is outside the image's size at the level, or the level outside its levels: the instruction queries the size and the levels as the program could (the `ImageQuery` capability is declared) and selects each channel.
 A storage image's own reads, writes and atomics are the hardware's, which reads (0, 0, 0, 1) and changes nothing past the edge.
-A fetch of a multisampled image is `unsupported` with the flag.
+A fetch of a 2D multisampled image by a sample (and no other image operand) is bounded by the image's size and its samples (`OpImageQuerySamples`): a sample past them reads zero.
+Any other fetch of a multisampled image is `unsupported` with the flag.
 
 Errors.
 `unsupported` names what the layer leaves out, `invalid` what the program and the layout disagree about, `malformed` what isn't SPIR-V.

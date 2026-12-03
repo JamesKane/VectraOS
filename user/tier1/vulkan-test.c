@@ -4,7 +4,7 @@
 // loader and whatever driver the program's registry gives it. C because
 // that is Vulkan's interface: it checks the layer as a port would use it.
 // It makes an instance, lists the physical devices, and on the first with a
-// queue that does graphics and compute runs eight tests:
+// queue that does graphics and compute runs these tests (the masked-samples one first, for it needs a device that has made no sampler):
 //   - a compute shader over two storage buffers and a push constant, whose
 //     output it reads back and compares word for word;
 //   - a triangle from a vertex buffer, drawn in a render pass that clears
@@ -20,11 +20,13 @@
 //   - a texel buffer fetched from, and another stored to and given an atomic
 //     add, exact;
 //   - a render pass of two subpasses, the second reading the first's colour as
-//     an input attachment, judged at every pixel.
+//     an input attachment, judged at every pixel;
+//   - a four-sample depth image drawn under sample masks by a pipeline of no fragment shader, each sample read by a compute
+//     shader as a multisampled texture, and the occlusion query counted, then the same reduced to images cleared whole.
 // A test is skipped, and says so, where the device lacks what it needs (no depth
 // attachment, no four-sample colour, no 1D images, no texel-buffer features). It exits 0 only if each that ran
 // passed, after printing `ok: vulkan compute`, `ok: vulkan triangle`,
-// `ok: vulkan depth`, `ok: vulkan multisample`, `ok: vulkan 1d image`, `ok: vulkan swizzled view`, `ok: vulkan texel buffers` and `ok: vulkan input attachment`. Its shaders are user/tier1/vulkan-shaders' (vx
+// `ok: vulkan depth`, `ok: vulkan multisample`, `ok: vulkan 1d image`, `ok: vulkan swizzled view`, `ok: vulkan texel buffers`, `ok: vulkan input attachment`, `ok: vulkan masked samples` and `ok: vulkan cleared samples`. Its shaders are user/tier1/vulkan-shaders' (vx
 // shaders makes shaders.h).
 
 #include <math.h>
@@ -54,7 +56,9 @@ extern PFN_vkVoidFunction vkGetInstanceProcAddr(VkInstance instance, const char 
   X(vkCmdPipelineBarrier) X(vkCmdBeginRenderPass) X(vkCmdEndRenderPass) X(vkCmdBindVertexBuffers) X(vkCmdDraw)         \
   X(vkCmdCopyImageToBuffer) X(vkQueueSubmit) X(vkCreateFence) X(vkDestroyFence) X(vkWaitForFences)                     \
   X(vkDeviceWaitIdle) X(vkCreateSampler) X(vkDestroySampler) X(vkCreateBufferView) X(vkDestroyBufferView)               \
-  X(vkCmdCopyBufferToImage) X(vkCmdNextSubpass) X(vkGetPhysicalDeviceImageFormatProperties) X(vkGetPhysicalDeviceFeatures2)
+  X(vkCmdCopyBufferToImage) X(vkCmdNextSubpass) X(vkGetPhysicalDeviceImageFormatProperties) X(vkGetPhysicalDeviceFeatures2)      \
+  X(vkCmdBindIndexBuffer) X(vkCmdDrawIndexed) X(vkCreateQueryPool) X(vkDestroyQueryPool) X(vkCmdResetQueryPool)        \
+  X(vkCmdBeginQuery) X(vkCmdEndQuery) X(vkGetQueryPoolResults) X(vkCmdClearColorImage) X(vkCmdClearDepthStencilImage)
 
 static struct {
 #define X(name) PFN_##name name;
@@ -1372,6 +1376,309 @@ done:
 
 // MARK: Main
 
+// MARK: Masked samples
+//
+// A four-sample depth image (8 by 8) cleared to 0 and drawn into under a sample mask by a pipeline of no fragment shader and no
+// colour attachment, four indexed triangles that each fill a quarter of it at depth 1, inside an occlusion query; then each
+// sample of each texel read by a compute shader as a multisampled texture, which writes the first and third samples' depths
+// minus the second's and fourth's. With the mask on samples 0 and 2 every texel reads 2, and the query counts 128 samples.
+
+typedef struct {
+  uint32_t mask;
+  float difference;  // what each texel's shader result must be
+  uint64_t samples;  // what the query must count
+} MaskCase;
+
+static int masked_samples_run(VkFormat format, MaskCase c) {
+  enum { extent = 8 };
+  Buffer vertices = {0}, indices = {0}, out = {0};
+  Compute compute = {0};
+  VkImage image = NULL;
+  VkDeviceMemory image_memory = NULL;
+  VkImageView view = NULL;
+  VkRenderPass pass = NULL;
+  VkFramebuffer framebuffer = NULL;
+  VkPipelineLayout layout = NULL;
+  VkPipeline pipeline = NULL;
+  VkShaderModule vs = NULL;
+  VkQueryPool queries = NULL;
+  int ok = 0;
+
+  static const float positions[7][2] = {{0, 0}, {0, 3}, {-3, 0}, {0, -3}, {3, 0}, {-3, 0}, {3, 0}};
+  static const uint32_t order[12] = {0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 1};
+  if (!make_buffer(&vertices, sizeof positions, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT)) goto done;
+  memcpy(vertices.mapped, positions, sizeof positions);
+  if (!make_buffer(&indices, sizeof order, VK_BUFFER_USAGE_INDEX_BUFFER_BIT)) goto done;
+  memcpy(indices.mapped, order, sizeof order);
+  if (!make_buffer(&out, extent * extent * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)) goto done;
+  for (int i = 0; i < extent * extent; i++) ((float *)out.mapped)[i] = -99.0f;
+
+  VkImageCreateInfo image_info = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = format,
+                                  .extent = {extent, extent, 1}, .mipLevels = 1, .arrayLayers = 1,
+                                  .samples = VK_SAMPLE_COUNT_4_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
+                                  .usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                                           VK_IMAGE_USAGE_SAMPLED_BIT,
+                                  .sharingMode = VK_SHARING_MODE_EXCLUSIVE, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};
+  if (!succeeded(vk.vkCreateImage(device, &image_info, NULL, &image), "vkCreateImage (masked)")) goto done;
+  VkMemoryRequirements need;
+  vk.vkGetImageMemoryRequirements(device, image, &need);
+  int type = memory_type(need.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+  if (type < 0) type = memory_type(need.memoryTypeBits, 0);
+  if (type < 0) goto done;
+  VkMemoryAllocateInfo alloc = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = need.size,
+                                .memoryTypeIndex = (uint32_t)type};
+  if (!succeeded(vk.vkAllocateMemory(device, &alloc, NULL, &image_memory), "vkAllocateMemory (masked)")) goto done;
+  if (!succeeded(vk.vkBindImageMemory(device, image, image_memory, 0), "vkBindImageMemory (masked)")) goto done;
+  VkImageViewCreateInfo view_info = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = image,
+                                     .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = format,
+                                     .subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1}};
+  if (!succeeded(vk.vkCreateImageView(device, &view_info, NULL, &view), "vkCreateImageView (masked)")) goto done;
+
+  VkAttachmentDescription attachment = {.format = format, .samples = VK_SAMPLE_COUNT_4_BIT,
+                                        .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+                                        .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+                                        .stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+                                        .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED, .finalLayout = VK_IMAGE_LAYOUT_GENERAL};
+  VkAttachmentReference depth_reference = {0, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+  VkSubpassDescription subpass = {.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                  .pDepthStencilAttachment = &depth_reference};
+  VkRenderPassCreateInfo pass_info = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO, .attachmentCount = 1,
+                                      .pAttachments = &attachment, .subpassCount = 1, .pSubpasses = &subpass};
+  if (!succeeded(vk.vkCreateRenderPass(device, &pass_info, NULL, &pass), "vkCreateRenderPass (masked)")) goto done;
+  VkFramebufferCreateInfo framebuffer_info = {.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = pass,
+                                              .attachmentCount = 1, .pAttachments = &view, .width = extent,
+                                              .height = extent, .layers = 1};
+  if (!succeeded(vk.vkCreateFramebuffer(device, &framebuffer_info, NULL, &framebuffer), "vkCreateFramebuffer (masked)")) goto done;
+
+  VkPipelineLayoutCreateInfo layout_info = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+  if (!succeeded(vk.vkCreatePipelineLayout(device, &layout_info, NULL, &layout), "vkCreatePipelineLayout")) goto done;
+  vs = make_shader(masked_vert, sizeof masked_vert, "vkCreateShaderModule (masked vertex)");
+  if (!vs) goto done;
+  VkPipelineShaderStageCreateInfo stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                                           .stage = VK_SHADER_STAGE_VERTEX_BIT, .module = vs, .pName = "main"};
+  VkVertexInputBindingDescription binding = {0, 8, VK_VERTEX_INPUT_RATE_VERTEX};
+  VkVertexInputAttributeDescription attribute = {0, 0, VK_FORMAT_R32G32_SFLOAT, 0};
+  VkPipelineVertexInputStateCreateInfo vertex_input = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+                                                       .vertexBindingDescriptionCount = 1, .pVertexBindingDescriptions = &binding,
+                                                       .vertexAttributeDescriptionCount = 1,
+                                                       .pVertexAttributeDescriptions = &attribute};
+  VkPipelineInputAssemblyStateCreateInfo assembly = {.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+                                                     .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
+  VkViewport viewport = {0, 0, extent, extent, 0, 1};
+  VkRect2D scissor = {{0, 0}, {extent, extent}};
+  VkPipelineViewportStateCreateInfo viewport_state = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
+                                                      .viewportCount = 1, .pViewports = &viewport, .scissorCount = 1,
+                                                      .pScissors = &scissor};
+  VkPipelineRasterizationStateCreateInfo raster = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+                                                   .polygonMode = VK_POLYGON_MODE_FILL, .cullMode = VK_CULL_MODE_NONE,
+                                                   .frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE, .lineWidth = 1.0f};
+  VkSampleMask mask = c.mask;
+  VkPipelineMultisampleStateCreateInfo multisample = {.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+                                                      .rasterizationSamples = VK_SAMPLE_COUNT_4_BIT, .minSampleShading = 1.0f,
+                                                      .pSampleMask = &mask};
+  VkPipelineDepthStencilStateCreateInfo depth_state = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+                                                       .depthTestEnable = VK_TRUE, .depthWriteEnable = VK_TRUE,
+                                                       .depthCompareOp = VK_COMPARE_OP_ALWAYS};
+  VkPipelineColorBlendStateCreateInfo blend = {.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+  VkGraphicsPipelineCreateInfo pipeline_info = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .stageCount = 1,
+                                                .pStages = &stage, .pVertexInputState = &vertex_input,
+                                                .pInputAssemblyState = &assembly, .pViewportState = &viewport_state,
+                                                .pRasterizationState = &raster, .pMultisampleState = &multisample,
+                                                .pDepthStencilState = &depth_state, .pColorBlendState = &blend,
+                                                .layout = layout, .renderPass = pass, .subpass = 0};
+  if (!succeeded(vk.vkCreateGraphicsPipelines(device, NULL, 1, &pipeline_info, NULL, &pipeline), "vkCreateGraphicsPipelines (masked)")) {
+    pipeline = NULL;
+    goto done;
+  }
+
+  static const VkDescriptorType types[2] = {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER};
+  if (!make_compute(&compute, masked_comp, sizeof masked_comp, types, 2)) goto done;
+  VkDescriptorImageInfo image_descriptor = {.imageView = view, .imageLayout = VK_IMAGE_LAYOUT_GENERAL};
+  VkDescriptorBufferInfo buffer_descriptor = {.buffer = out.buffer, .offset = 0, .range = extent * extent * 4};
+  write_descriptor(compute.set, 0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &image_descriptor, NULL, NULL);
+  write_descriptor(compute.set, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, NULL, &buffer_descriptor, NULL);
+
+  VkQueryPoolCreateInfo query_info = {.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = VK_QUERY_TYPE_OCCLUSION,
+                                      .queryCount = 1};
+  if (!succeeded(vk.vkCreateQueryPool(device, &query_info, NULL, &queries), "vkCreateQueryPool")) goto done;
+
+  VkCommandBuffer cmd = begin_commands();
+  if (!cmd) goto done;
+  vk.vkCmdResetQueryPool(cmd, queries, 0, 1);
+  VkClearValue clear = {.depthStencil = {0.0f, 0}};
+  VkRenderPassBeginInfo begin = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = pass,
+                                 .framebuffer = framebuffer, .renderArea = {{0, 0}, {extent, extent}}, .clearValueCount = 1,
+                                 .pClearValues = &clear};
+  vk.vkCmdBeginRenderPass(cmd, &begin, VK_SUBPASS_CONTENTS_INLINE);
+  vk.vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+  VkDeviceSize offset = 0;
+  vk.vkCmdBindVertexBuffers(cmd, 0, 1, &vertices.buffer, &offset);
+  vk.vkCmdBindIndexBuffer(cmd, indices.buffer, 0, VK_INDEX_TYPE_UINT32);
+  vk.vkCmdBeginQuery(cmd, queries, 0, VK_QUERY_CONTROL_PRECISE_BIT);
+  vk.vkCmdDrawIndexed(cmd, 12, 1, 0, 0, 0);
+  vk.vkCmdEndQuery(cmd, queries, 0);
+  vk.vkCmdEndRenderPass(cmd);
+  VkMemoryBarrier barrier = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                             .srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                             .dstAccessMask = VK_ACCESS_SHADER_READ_BIT};
+  vk.vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &barrier, 0,
+                          NULL, 0, NULL);
+  if (!run_compute(&compute, 1, cmd, "masked samples")) goto done;
+
+  uint64_t counted = 0;
+  VkResult got = vk.vkGetQueryPoolResults(device, queries, 0, 1, sizeof counted, &counted, sizeof counted,
+                                          VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT);
+  const float *values = out.mapped;
+  int wrong = 0;
+  for (int i = 0; i < extent * extent; i++) {
+    if (values[i] < c.difference - 0.01f || values[i] > c.difference + 0.01f) {
+      if (wrong < 6) printf("vulkan-test: masked samples: texel %d is %f, not %f\n", i, (double)values[i], (double)c.difference);
+      wrong++;
+    }
+  }
+  printf("vulkan-test: masked samples: format %d, mask %x: %d of 64 texels wrong, the query counted %llu (%d)\n", (int)format,
+         (unsigned)c.mask, wrong, (unsigned long long)counted, (int)got);
+  check(wrong == 0, "every texel's samples read as the mask drew them");
+  check(got == VK_SUCCESS && counted == c.samples, "the occlusion query counts the samples the mask let through");
+  ok = wrong == 0 && counted == c.samples;
+done:
+  if (queries) vk.vkDestroyQueryPool(device, queries, NULL);
+  free_compute(&compute);
+  if (pipeline) vk.vkDestroyPipeline(device, pipeline, NULL);
+  if (vs) vk.vkDestroyShaderModule(device, vs, NULL);
+  if (layout) vk.vkDestroyPipelineLayout(device, layout, NULL);
+  if (framebuffer) vk.vkDestroyFramebuffer(device, framebuffer, NULL);
+  if (pass) vk.vkDestroyRenderPass(device, pass, NULL);
+  if (view) vk.vkDestroyImageView(device, view, NULL);
+  if (image) vk.vkDestroyImage(device, image, NULL);
+  if (image_memory) vk.vkFreeMemory(device, image_memory, NULL);
+  free_buffer(&vertices);
+  free_buffer(&indices);
+  free_buffer(&out);
+  return ok;
+}
+
+static void ms_clear_probe(VkFormat format, int depth, int samples);
+
+static void masked_samples_test(void) {
+  VkPhysicalDeviceProperties properties;
+  vk.vkGetPhysicalDeviceProperties(physical, &properties);
+  VkFormat format = VK_FORMAT_D24_UNORM_S8_UINT;
+  VkFormatFeatureFlags need = VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+  if ((format_features(format) & need) != need) format = VK_FORMAT_D32_SFLOAT_S8_UINT;
+  if (!(properties.limits.framebufferDepthSampleCounts & VK_SAMPLE_COUNT_4_BIT) || (format_features(format) & need) != need) {
+    printf("vulkan-test: skipped: vulkan masked samples (the device has no four-sample depth that can be sampled)\n");
+    return;
+  }
+  static const MaskCase cases[] = {{0x5, 2.0f, 128}, {0xf, 0.0f, 256}, {0x1, 1.0f, 64}, {0x2, -1.0f, 64}, {0xa, -2.0f, 128}};
+  int ok = 1;
+  for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) ok &= masked_samples_run(format, cases[i]);
+
+  // Again on a device made without the robust accesses, as the conformance suite makes its own: the shader is then not the
+  // bounded one.
+  VkDevice robust_device = device;
+  VkQueue robust_queue = queue;
+  VkCommandPool robust_pool = pool;
+  float priority = 1.0f;
+  VkDeviceQueueCreateInfo queue_info = {.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = family,
+                                        .queueCount = 1, .pQueuePriorities = &priority};
+  VkDeviceCreateInfo device_info = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .queueCreateInfoCount = 1,
+                                    .pQueueCreateInfos = &queue_info};
+  VkDevice plain = NULL;
+  if (succeeded(vk.vkCreateDevice(physical, &device_info, NULL, &plain), "vkCreateDevice (without robustness)")) {
+    device = plain;
+    vk.vkGetDeviceQueue(device, family, 0, &queue);
+    VkCommandPoolCreateInfo pool_info = {.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .queueFamilyIndex = family};
+    if (succeeded(vk.vkCreateCommandPool(device, &pool_info, NULL, &pool), "vkCreateCommandPool (without robustness)")) {
+      printf("vulkan-test: masked samples: on a device without the robust accesses\n");
+      for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) ok &= masked_samples_run(format, cases[i]);
+      vk.vkDestroyCommandPool(device, pool, NULL);
+    } else {
+      ok = 0;
+    }
+    vk.vkDeviceWaitIdle(device);
+    vk.vkDestroyDevice(device, NULL);
+  } else {
+    ok = 0;
+  }
+  device = robust_device;
+  queue = robust_queue;
+  pool = robust_pool;
+  if (ok) {
+    printf("vulkan-test: ok: vulkan masked samples\n");
+  }
+  ms_clear_probe(VK_FORMAT_R8G8B8A8_UNORM, 0, 1);
+  ms_clear_probe(VK_FORMAT_R8G8B8A8_UNORM, 0, 4);
+  ms_clear_probe(VK_FORMAT_D32_SFLOAT, 1, 1);
+  ms_clear_probe(VK_FORMAT_D32_SFLOAT, 1, 4);
+}
+
+/// A four-sample image of `format` cleared whole (to 0.5) and each sample of each texel fetched by a compute shader with a constant
+/// sample index: the reduced form of the masked-samples check, with no draw, no depth test and no query in it.
+static void ms_clear_probe(VkFormat format, int depth, int samples) {
+  enum { extent = 8 };
+  VkImage image = NULL;
+  VkDeviceMemory image_memory = NULL;
+  VkImageView view = NULL;
+  Buffer out = {0};
+  Compute compute = {0};
+  if (!make_buffer(&out, extent * extent * 4 * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)) goto done;
+  for (int i = 0; i < extent * extent * 4; i++) ((float *)out.mapped)[i] = -1.0f;
+  VkImageCreateInfo image_info = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = format,
+                                  .extent = {extent, extent, 1}, .mipLevels = 1, .arrayLayers = 1,
+                                  .samples = samples == 4 ? VK_SAMPLE_COUNT_4_BIT : VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
+                                  .usage = (depth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) |
+                                           VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                                  .sharingMode = VK_SHARING_MODE_EXCLUSIVE, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};
+  if (!succeeded(vk.vkCreateImage(device, &image_info, NULL, &image), "vkCreateImage (probe)")) goto done;
+  VkMemoryRequirements need;
+  vk.vkGetImageMemoryRequirements(device, image, &need);
+  int type = memory_type(need.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+  if (type < 0) type = memory_type(need.memoryTypeBits, 0);
+  if (type < 0) goto done;
+  VkMemoryAllocateInfo alloc = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = need.size,
+                                .memoryTypeIndex = (uint32_t)type};
+  if (!succeeded(vk.vkAllocateMemory(device, &alloc, NULL, &image_memory), "vkAllocateMemory (probe)")) goto done;
+  if (!succeeded(vk.vkBindImageMemory(device, image, image_memory, 0), "vkBindImageMemory (probe)")) goto done;
+  VkImageSubresourceRange range = {depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+  VkImageViewCreateInfo view_info = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = image,
+                                     .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = format, .subresourceRange = range};
+  if (!succeeded(vk.vkCreateImageView(device, &view_info, NULL, &view), "vkCreateImageView (probe)")) goto done;
+  static const VkDescriptorType types[2] = {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER};
+  if (!(samples == 4 ? make_compute(&compute, masked_const_comp, sizeof masked_const_comp, types, 2)
+                                                 : make_compute(&compute, masked_single_comp, sizeof masked_single_comp, types, 2))) goto done;
+  VkDescriptorImageInfo image_descriptor = {.imageView = view, .imageLayout = VK_IMAGE_LAYOUT_GENERAL};
+  VkDescriptorBufferInfo buffer_descriptor = {.buffer = out.buffer, .offset = 0, .range = extent * extent * 4 * 4};
+  write_descriptor(compute.set, 0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, &image_descriptor, NULL, NULL);
+  write_descriptor(compute.set, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, NULL, &buffer_descriptor, NULL);
+  VkCommandBuffer cmd = begin_commands();
+  if (!cmd) goto done;
+  if (depth) {
+    VkClearDepthStencilValue value = {0.5f, 0};
+    vk.vkCmdClearDepthStencilImage(cmd, image, VK_IMAGE_LAYOUT_GENERAL, &value, 1, &range);
+  } else {
+    VkClearColorValue value = {.float32 = {0.5f, 0, 0, 1}};
+    vk.vkCmdClearColorImage(cmd, image, VK_IMAGE_LAYOUT_GENERAL, &value, 1, &range);
+  }
+  VkMemoryBarrier barrier = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                             .dstAccessMask = VK_ACCESS_SHADER_READ_BIT};
+  vk.vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &barrier, 0, NULL, 0, NULL);
+  if (!run_compute(&compute, 1, cmd, "probe")) goto done;
+  const float *values = out.mapped;
+  int right = 0;
+  for (int i = 0; i < extent * extent * 4; i++) right += values[i] > 0.49f && values[i] < 0.51f;
+  printf("vulkan-test: %s of %d sample%s cleared whole: %d of %d samples fetched as cleared\n", depth ? "depth" : "colour", samples,
+         samples == 1 ? "" : "s", right, extent * extent * 4);
+  check(right == extent * extent * 4, "every sample of a cleared image is fetched as cleared");
+  if (right == extent * extent * 4) printf("vulkan-test: ok: vulkan cleared samples\n");
+done:
+  free_compute(&compute);
+  if (view) vk.vkDestroyImageView(device, view, NULL);
+  if (image) vk.vkDestroyImage(device, image, NULL);
+  if (image_memory) vk.vkFreeMemory(device, image_memory, NULL);
+  free_buffer(&out);
+}
+
 int main(void) {
   VkInstance instance = NULL;
   PFN_vkCreateInstance create = (PFN_vkCreateInstance)vkGetInstanceProcAddr(NULL, "vkCreateInstance");
@@ -1439,6 +1746,9 @@ int main(void) {
   VkCommandPoolCreateInfo pool_info = {.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .queueFamilyIndex = family};
   if (!succeeded(vk.vkCreateCommandPool(device, &pool_info, NULL, &pool), "vkCreateCommandPool")) return 1;
 
+  // First: a plain image's fetch in a compute shader names the heap's first sampler, which the checks after it write, so it is
+  // the one that shows the sampler a device has before any is made.
+  masked_samples_test();
   compute_test();
   triangle_test();
   depth_test();

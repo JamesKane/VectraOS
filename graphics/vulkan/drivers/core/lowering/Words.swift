@@ -91,6 +91,8 @@ enum SPV {
   static let opImageQuerySizeLod: UInt16 = 103
   static let opImageQuerySize: UInt16 = 104
   static let opImageQueryLevels: UInt16 = 106
+  static let opImageQuerySamples: UInt16 = 107
+  static let imageOperandSample: UInt32 = 0x40
   static let capImageQuery: UInt32 = 50
   static let opUGreaterThanEqual: UInt16 = 174
   static let opULessThan: UInt16 = 176

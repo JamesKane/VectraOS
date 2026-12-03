@@ -59,6 +59,16 @@ private let cases: [Case] = [
       return l
     }()),
   Case(shader: "geometry.vert", stage: .vertex, layout: robustVertexLayout),
+  // A multisampled fetch, bounded with robust image access by the image's size and its samples.
+  Case(
+    shader: "msfetch.comp", stage: .compute,
+    layout: {
+      var l = LoweringLayout(sets: [
+        SetLayout(bindings: [DescriptorBinding(binding: 0, kind: .sampledImage), DescriptorBinding(binding: 1, kind: .storageBuffer)])
+      ])
+      l.robustImages = true
+      return l
+    }()),
   // The length of a runtime array whose stride is not a power of two is a division of a 64-bit size.
   Case(
     shader: "records.comp", stage: .compute,
