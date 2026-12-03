@@ -66,7 +66,7 @@ devmgr(8), driver(6), scmi(3), vpu(3), mali(3), npu-test(8), board-test(8)
 
 # BUGS
 
-No program runs on the unit: it has no instruction set the system has a compiler for, and the driver serves no job interface and no `/dev/accel`.
+No program runs on the unit yet: the loader for the compiler's output (Arm China's Compass compiler, run on the host) is not written, and the driver serves no job interface and no `/dev/accel`.
 A job takes the segment MMU TCBs behind its init TCB only as the user-mode driver writes them for the cluster's three cores: two TCBs (cores 0 and 1 in the first, core 2 in the second, each slot's control word 0x31) and `[20:16]` of the init TCB's flag 0x3; the TSM reports an error at the dispatch for one TCB with `[20:16]` 0x1 (as for one core) or for `[20:16]` 0x7, and takes `[20:16]` 0 with no such TCB, which is how jobs are built by default.
 The unit's frequency (SCMI performance domain 8) is left as firmware set it.
 The cores' memory repair is the DSDT's `DMRP` block, run by devmgr's AML; its pass is not read here, and neither is the S5 block's reset state.
