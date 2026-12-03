@@ -84,7 +84,6 @@ match acpi CIXH2023
 reason PCIe controllers and ports: devmgr enumerates what is behind them, and no driver for the controllers themselves yet
 
 leave sky1-video-camera
-match acpi CIXH3010
 match acpi CIXH3020
 match acpi CIXH3021
 match acpi CIXH3023
@@ -96,7 +95,7 @@ match acpi CIXH3028
 match acpi CIXH3029
 match acpi CIXH302A
 match acpi CIXH302B
-reason the video codec, the ISP and the camera's parts: no driver yet (the roadmap's V6f)
+reason the ISP and the camera's parts: no driver yet (the roadmap's V6f; the video codec, CIXH3010, is vpu(3)'s)
 
 leave sky1-npu
 match acpi CIXH4000
