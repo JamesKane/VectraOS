@@ -807,6 +807,9 @@ let package = Package(
     // Firmware packages (D164): firmware/packages/*.pkg, their hashes and licences; vx firmware.
     .target(name: "FirmwarePackages", dependencies: ["Directives", "TDCrypto"], path: "tools/firmware/lib"),
     .testTarget(name: "FirmwareTests", dependencies: ["FirmwarePackages"], path: "tools/firmware/tests"),
+    // The NPU sample set's host side (vx npu, vx firmware fetch): a baseline JPEG decoder and the model hub's image pre-processing.
+    .target(name: "NPUSamples", path: "tools/npu/lib"),
+    .testTarget(name: "NPUSamplesTests", dependencies: ["NPUSamples"], path: "tools/npu/tests"),
     .target(name: "Hardware", path: "tools/hardware/lib"),
     .testTarget(name: "HardwareTests", dependencies: ["Hardware"], path: "tools/hardware/tests"),
     // Checks over a whole machine's description (D171, B4): devmgr's model of a
@@ -837,7 +840,7 @@ let package = Package(
       .product(name: "SwiftSyntax", package: "swift-syntax"),
     ], path: "tools/man/lib"),
     .testTarget(name: "ManualTests", dependencies: ["Manual", "Guide"], path: "tools/man/tests"),
-    .executableTarget(name: "vx", dependencies: ["Bench", "BoardCheck", "CpuTerminal", "Dtc", "DeviceTreeBus", "DevMgr", "Fdt", "FirmwarePackages", "Guide", "Hardware", "HostSystem", "ImageFormats", "AppInstall", "Manual", "Mutate", "Risk", "Sd", "TDACPI", "UnsafeCount",
+    .executableTarget(name: "vx", dependencies: ["Bench", "BoardCheck", "CpuTerminal", "Dtc", "DeviceTreeBus", "DevMgr", "Fdt", "FirmwarePackages", "Guide", "Hardware", "HostSystem", "ImageFormats", "AppInstall", "Manual", "Mutate", "NPUSamples", "Risk", "Sd", "TDACPI", "UnsafeCount", "Zhouyi",
                                                  "Fat32", "Fat32Host", "Taisce", "TaisceHost", "Themes", "TraceFormat", "TraceReader"], path: "tools/vx"),
   ] + ipc + text + compiler,
   cLanguageStandard: .gnu2x

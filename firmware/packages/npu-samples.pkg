@@ -1,0 +1,13 @@
+# A compiled model for the Sky1's NPU and a picture to run it on (zhouyi(3), npu-test(8)). CIX's AI Model Hub
+# (ModelScope cix/ai_model_hub_25_Q3, Apache-2.0): ResNet-50 v1 built by Arm China's Compass compiler (AIPUBuilder
+# 6.1.3407, target X2_1204MP3) as the hub's runtime wraps it, and image 2899 of ImageNet's validation set from the
+# hub's test_data (class 62, rock python). The input is derived: the picture pre-processed as the hub's
+# inference_npu.py does and quantised with the graph's input scale (vx npu, npu(1)).
+package npu-samples
+arch arm64
+licence Apache-2.0
+source CIX AI Model Hub 25 Q3 (modelscope.cn, cix/ai_model_hub_25_Q3), models/ComputeVision/Image_Classification/onnx_resnet_v1_50; the input derived by vx
+url https://www.modelscope.cn/models/cix/ai_model_hub_25_Q3/resolve/master/models/ComputeVision/Image_Classification/onnx_resnet_v1_50
+file npu/resnet_v1_50.cix 69c23121725765ca29a3c9f525f32a334743eb7974ac12a0b5cf537c5219555a 18038020 from resnet_v1_50.cix
+file npu/ILSVRC2012_val_00002899.JPEG 3d41bd603b1f5cccd36140f04285e5041fdeaf532e46a1382eae6ba1cef0ee6b 186803 from test_data/ILSVRC2012_val_00002899.JPEG
+file npu/resnet_v1_50.input b87280e6f64ac898dcabd0133079adce196cdfd90487392eab9996530c1416ec 150528 from derive:npu-input
