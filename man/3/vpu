@@ -70,6 +70,8 @@ The cores' power is the DSDT's: the top's power resource, the repair block and t
 The SCMI power domains of the cores (12 to 15) and the top (11) that the devicetree names aren't touched.
 The repair block's validity check (the DSDT's `MVCK`, a bit of the S5 block) is not made, so a core whose memories need no repair waits out its bound (20 ms).
 The page at the base of each instance, the first attempt's, is unmapped; whether the cores read it is the spec's open question.
+On the board the repair block's pass field never reads 3 and its busy field reads 0, for every core, so each repair is reported `did not complete` and the cores start regardless; whether the block does anything there (the DSDT guards it with a bit of the S5 block that is not read) is not known.
+The firmware's `SWITCHED_IN` reports a core value of 1000, not a core number.
 The checksum variant is chosen by the version string containing `-sum`; the images' read `r0p0- sum0010`, with a space, so the host doesn't send checksums.
 A firmware that sends them is counted in the status and not checked.
 A firmware allocation's memory is a contiguous block for each growth, so a large frame buffer asks for a large contiguous run.
