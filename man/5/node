@@ -51,6 +51,9 @@ Protocol `todhchai.node.Node`, version 7, of library `NodeIPC`, its messages in 
   stream waits until it has bytes, and a write until it has room, as
   plain ones do, so completions may come out of order; each says
   which entry it ends.
+  A stream whose channels each take rings of their own says what an
+  attach means for them: a video session's ports take a pair of their
+  own and a pool of buffers (video(3)).
 : `memory`
   This channel's node's contents as memory (a file's); `executable`, a
   VMO a process can be started from or a library loaded from, which

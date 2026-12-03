@@ -1,0 +1,40 @@
+page video-test 8
+summary check the video class through the software host: sessions, ports, pools, fences and the budget
+src drivers/video/soft/tests/native/Main.swift drivers/video/soft/tests/native/video-test.manifest
+keys video test class session decode encode fence pool vmo sequence flush budget clone qemu
+
+# SYNOPSIS
+
+```text
+userboot.next=bin/launcher launcher.until=video-test
+```
+
+# DESCRIPTION
+
+video-test is the last service of the video image, `bootfs-video-test.img`, which holds the launcher and video-soft(4).
+The boot-video test boots it in QEMU, on amd64 and arm64; no device is needed.
+The launcher runs until video-test ends and exits with its code (launcher(8)).
+
+It prints video-soft's `caps` and checks the device directory.
+It makes a decoder session through `clone`, attaches rings to its ports, registers a pool of bitstream buffers, starts it, and checks that the first picture is a `sequence` event asking for two frame buffers, that a pool of VMOs the test made answers it, and that the frame comes back with its tag, length, descriptor and fence, the timeline having risen to the fence and the pixels being in the client's own buffer.
+A picture of another size is a new sequence event: it flushes the frame pool, registers another, and checks that the held picture decodes into it.
+It checks that a slot naming a buffer outside the pool and one with a range past its buffer are refused with `error` events.
+It makes an encoder with the `max-run` option and checks the size of what it makes, then reads that as a second decoder session and checks the picture is the one the encoder was given.
+It opens sessions until `clone` fails on the memory budget, checks the device counted the refusal, closes one and checks that `clone` fits again, and that a closed session's directory is gone.
+It checks the host copied no bytes.
+A line for each check is `video-test: ok:` or `video-test: FAILED:` and what it checks; its last line is `video-test: passed` or `video-test: <n> failed`.
+It exits 0 if every check passed.
+
+# FILES
+
+: `build/<arch>/esp-video-test`
+  The ESP boot-video boots: the loader, the kernel, the video image and a command line that powers off when video-test ends.
+
+# SEE ALSO
+
+video(3), video-soft(4), launcher(8)
+
+# BUGS
+
+The codec is the test codec, so no real bitstream is decoded; what the engine's codecs do is for the board.
+The budget check opens as many sessions as the budget allows, which is not a fixed number.

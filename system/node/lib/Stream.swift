@@ -25,11 +25,18 @@ public final class NodeStreamChannel: @unchecked Sendable {
   /// the same channel), as the stream's `write`; nil: the stream's.
   let write: (([UInt8]) throws(NodeError) -> UInt32?)?
   let closed: () -> Void
+  /// What an `attach` on a channel at this stream does, if the channel
+  /// takes ring pairs of its own (not the stream's bytes through a
+  /// ring): it is given the bulk the client attached and the tree's
+  /// dispatcher, to watch the doorbell on.
+  let attach: ((consuming NodeIPC.Bulk, IPCDispatcher) throws(NodeError) -> Void)?
 
   public init(take: @escaping (Int) throws(NodeError) -> [UInt8]?, write: (([UInt8]) throws(NodeError) -> UInt32?)? = nil,
+              attach: ((consuming NodeIPC.Bulk, IPCDispatcher) throws(NodeError) -> Void)? = nil,
               closed: @escaping () -> Void = {}) {
     self.take = take
     self.write = write
+    self.attach = attach
     self.closed = closed
   }
 }

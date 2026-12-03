@@ -492,11 +492,18 @@ croi_user_program(${_virtio_snd} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers
 file(GLOB _hda_lib CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/drivers/audio/hda/lib/*.swift)
 set(_hda ${CMAKE_CURRENT_BINARY_DIR}/hda.elf)
 croi_user_program(${_hda} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/audio/hda/Main.swift ${_hda_lib})
-# bin/vpu: the Sky1's video engine: its bring-up and its firmware's boot handshake (vpu(3)).
+# The video class's library (drivers/video/lib, D207), compiled into each program that serves it.
+file(GLOB _video_lib CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/drivers/video/lib/*.swift)
+# bin/vpu: the Sky1's video engine: its bring-up and its firmware's boot handshake (vpu(3)), and the video
+# class's files for it (video(3)).
 file(GLOB _vpu_lib CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/drivers/video/vpu/lib/*.swift)
 set(_vpu ${CMAKE_CURRENT_BINARY_DIR}/vpu.elf)
 croi_user_program(${_vpu} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/video/vpu/Main.swift
-                  ${PROJECT_SOURCE_DIR}/drivers/video/vpu/Device.swift ${PROJECT_SOURCE_DIR}/drivers/video/vpu/Boot.swift ${_vpu_lib})
+                  ${PROJECT_SOURCE_DIR}/drivers/video/vpu/Device.swift ${PROJECT_SOURCE_DIR}/drivers/video/vpu/Boot.swift ${_vpu_lib}
+                  ${_video_lib})
+# bin/video-soft: the video class served by a process, with the software test codec behind it (video-soft(8)).
+set(_video_soft ${CMAKE_CURRENT_BINARY_DIR}/videosoft.elf)
+croi_user_program(${_video_soft} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/video/soft/Main.swift ${_video_lib})
 # bin/nvme: the block class over an NVMe controller, sd(3)'s directory.
 set(_nvme ${CMAKE_CURRENT_BINARY_DIR}/nvme.elf)
 croi_user_program(${_nvme} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/block/nvme/Main.swift
@@ -1121,6 +1128,16 @@ croi_bootfs(bootfs-audio-service-hda-test "Building bootfs for boot-audio-servic
   etc/manifests/audio.manifest=${PROJECT_SOURCE_DIR}/services/audio/audio.manifest
   bin/audio-service-test=${_audio_service_test}
   etc/manifests/audio-service-test.manifest=${PROJECT_SOURCE_DIR}/services/audio/tests/native/audio-service-test.manifest)
+# bootfs-video-test.img: the launcher and bin/video-soft, run until bin/video-test ends:
+# boot-video, the video class's sessions of the test codec (no device in QEMU).
+set(_video_test ${CMAKE_CURRENT_BINARY_DIR}/videotest.elf)
+croi_user_program(${_video_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/video/soft/tests/native/Main.swift
+                  ${_video_lib})
+croi_bootfs(bootfs-video-test "Building bootfs for boot-video"
+  ${_sdhci_entries} bin/video-soft=${_video_soft}
+  etc/manifests/video-soft.manifest=${PROJECT_SOURCE_DIR}/drivers/video/soft/video-soft.manifest
+  bin/video-test=${_video_test}
+  etc/manifests/video-test.manifest=${PROJECT_SOURCE_DIR}/drivers/video/soft/tests/native/video-test.manifest)
 add_custom_target(cpu-keys
   COMMAND ${VX} cpu-keys ${CMAKE_BINARY_DIR}/cpu ${CROI_CPU_PEERS}
   BYPRODUCTS ${CMAKE_BINARY_DIR}/cpu/terminal ${CMAKE_BINARY_DIR}/cpu/node.keys ${CMAKE_BINARY_DIR}/cpu/node.pub

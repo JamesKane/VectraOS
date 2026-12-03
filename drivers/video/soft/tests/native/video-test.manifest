@@ -1,0 +1,5 @@
+# bin/video-test (launcher.until=video-test): the video class through
+# bin/video-soft: sessions of the test codec, their ports, pools and fences.
+service video-test
+program video-test
+use video-soft

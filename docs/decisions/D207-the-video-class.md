@@ -171,6 +171,17 @@ the host's test makes, the ports' rings and pools, the sequence-change
 flow, the encoder, the time-multiplexing of more sessions than LSIDs,
 then the connection to the GPU and the display with the copies budget.
 
+Second slice, built (video(3), video-soft(4)): the class's directory, `clone`,
+`S/ctl` with its events, the ports' rings and pools registered a VMO at a
+time, the timeline, the sequence-change flow, the encoder's side, and the
+memory budget, in `drivers/video/lib`; served by a process over a software
+test codec (`vxrle`, nothing like a standard) and tested by host tests and
+boot-video; and served by vpu for the engine, where sessions are made, set up
+and mapped to LSIDs and `start` is refused because no codec runs on the
+engine. Differences from the text above, for the owner: the budget is one for
+the device, because Node names no caller to charge; `alloc` and the cache
+policy check are not built; the pool is registered one VMO to an `attach`.
+
 ## Open questions
 
 For chinese-wall (`inbox/linlon-vpu-first-slice.md`): the first page of

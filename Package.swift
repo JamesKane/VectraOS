@@ -282,6 +282,11 @@ let ipc: [Target] = [
   // queues and boot handshake (bin/vpu compiles them in).
   .target(name: "VPU", path: "drivers/video/vpu/lib", swiftSettings: tier0),
   .testTarget(name: "VPUTests", dependencies: ["VPU"], path: "drivers/video/vpu/tests"),
+  // The video class (D207): a device as sessions in clonable directories, each with its ctl and a ring pair and
+  // a pool of VMOs for each port, over a codec behind it (the software test codec, or the engine's firmware).
+  // bin/vpu and bin/video-soft compile it in.
+  .target(name: "VideoClass", dependencies: ["IPC", "Node", "Ring", "Sys"], path: "drivers/video/lib", swiftSettings: tier0),
+  .testTarget(name: "VideoTests", dependencies: ["HostSystem", "VideoClass", "Node", "IPC", "Sys"], path: "drivers/video/tests"),
   // The page-table formats the loader and kernel build with (their CMake builds it too) and the GPU's.
   .target(name: "PageTables", path: "lib/pagetables/PageTables"),
   // The `csf` capset's server (D173 section 7), over a backend; the driver host compiles Service.swift with its
