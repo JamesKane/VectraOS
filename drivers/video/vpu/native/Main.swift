@@ -35,8 +35,35 @@ func finish() -> Never {
 /// The picture: 160 by 144 is the smallest size the engine's decoder takes that is whole macroblocks (04 section 4.2.6: 144).
 let width = 160
 let height = 144
-let frameCount = 6
+/// The stream's pictures (PCMStream.codedFrames): I an IDR picture, S a P picture all skipped, M a P picture
+/// mixing skipped and I_PCM macroblocks. Its first five are I P P I P.
+let pattern = "ISMIMSMMISMS"
+let frameCount = pattern.utf8.count
+/// The frames the client keeps before it returns them, so a buffer the engine still uses as a reference is not
+/// written by a premature queueing: the output would show it in the pictures that copy from it.
+let heldMax = 3
 let bitstreamBytes = 64 * 1024
+
+/// Whether the visible rows of the frame in `buf`, through the descriptor's strides, are `want` (nv12, no padding).
+func visibleMatches(_ buf: Buf, _ d: FrameDescriptor, _ want: [UInt8]) -> Bool {
+  let all = buf.map.read(at: 0, count: buf.size)
+  for y in 0..<height {
+    let row = Int(d.stride0) * y
+    if Array(all[row..<(row + width)]) != Array(want[(y * width)..<((y + 1) * width)]) { return false }
+  }
+  for y in 0..<(height / 2) {
+    let row = Int(d.offset1) + Int(d.stride1) * y
+    if Array(all[row..<(row + width)]) != Array(want[(width * height + y * width)..<(width * height + (y + 1) * width)]) { return false }
+  }
+  return true
+}
+
+/// A frame the client holds: its buffer, its picture's number and its descriptor.
+struct HeldFrame {
+  var buffer: UInt32
+  var picture: Int
+  var descriptor: FrameDescriptor
+}
 
 /// A write-combining VMO and its mapping, as the engine, which isn't coherent, needs it (D207).
 final class Buf: @unchecked Sendable {
@@ -132,15 +159,24 @@ func findEngine(_ ns: Namespace) -> String? {
     print(lines: ns.readText("\(base)/caps") ?? "", prefix: "caps")
 
     // The stream: the access units, and what each decodes to.
+    guard let coded = PCMStream.codedFrames(pattern, width: width, height: height) else {
+      check(false, "the stream's pictures are made")
+      finish()
+    }
+    let wanted = PCMStream.expected(width: width, height: height, frames: coded)
     var units: [[UInt8]] = []
     for f in 0..<frameCount {
-      guard let au = PCMStream.accessUnit(width: width, height: height, frame: f), au.count <= bitstreamBytes else {
+      guard let au = PCMStream.accessUnit(width: width, height: height, coded: coded[f], first: f == 0), au.count <= bitstreamBytes
+      else {
         check(false, "the stream's access unit \(f) is made")
         finish()
       }
       units.append(au)
     }
-    print("vpu-test: the stream is \(frameCount) frames of \(width) by \(height), \(units[0].count) bytes the first, \(units[1].count) the rest")
+    print("vpu-test: the stream \(pattern) is \(frameCount) frames of \(width) by \(height), \(units[0].count) bytes the first")
+    var sizes = ""
+    for f in 1..<frameCount { sizes += " \(units[f].count)" }
+    print("vpu-test: the other access units are\(sizes) bytes")
 
     guard let dec = Session(ns, base: base), dec.command("codec h264 dec\nformat nv12\n"), var din = dec.port("in"),
       var dout = dec.port("out")
@@ -185,7 +221,7 @@ func findEngine(_ ns: Namespace) -> String? {
 
     // The frame pool: more than it asks for, so frames can be held while others are decoded.
     var frames: [Buf] = []
-    let poolSize = min(seqBuffers + 2, 12)
+    let poolSize = min(seqBuffers + heldMax + 1, 16)
     for _ in 0..<poolSize {
       guard let b = Buf(seqW * seqH * 3 / 2), (try? dout.register(b.vmo, size: b.size)) != nil else { break }
       frames.append(b)
@@ -209,6 +245,12 @@ func findEngine(_ ns: Namespace) -> String? {
     var timelineOK = true
     var descriptorsOK = true
     var firstBad = ""
+    var held: [HeldFrame] = []
+    var heldTotal = 0
+    var heldIntact = 0
+    var referenceFlags = 0
+    var decodeOnlyFlags = 0
+    var flagLines = ""
     let deadline = Clock.monotonic() + 20_000_000_000
     while got < frameCount, Clock.monotonic() < deadline {
       guard let done = try? dout.reap(wait: true, timeout: 5_000_000_000) else { break }
@@ -231,8 +273,15 @@ func findEngine(_ ns: Namespace) -> String? {
         if c.fence == 0 || (try? dout.waitTimeline(c.fence, timeout: 1_000_000_000)) == nil { timelineOK = false }
         // Compare the visible area, row by row, through the descriptor.
         let all = frames[Int(c.buffer)].map.read(at: 0, count: frames[Int(c.buffer)].size)
-        let want = PCMStream.nv12(width: width, height: height, frame: Int(c.tag))
+        guard Int(c.tag) < frameCount else {
+          ordered = false
+          continue
+        }
+        let want = wanted[Int(c.tag)]
         var same = descriptorsOK
+        if c.flags & VideoFlags.reference != 0 { referenceFlags += 1 }
+        if c.flags & VideoFlags.decodeOnly != 0 { decodeOnlyFlags += 1 }
+        flagLines += " \(c.tag):\(c.flags)"
         if same {
           for y in 0..<height {
             let row = Int(d.stride0) * y
@@ -262,9 +311,24 @@ func findEngine(_ ns: Namespace) -> String? {
         }
         if same { exact += 1 }
         got += 1
-        _ = dout.submit(SubmitSlot(buffer: c.buffer))
+        // The client keeps the frame for a while and checks it again when it returns it: the engine must not have
+        // written it meanwhile, whatever its flags say.
+        held.append(HeldFrame(buffer: c.buffer, picture: Int(c.tag), descriptor: d))
+        while held.count > heldMax {
+          let h = held.removeFirst()
+          heldTotal += 1
+          if descriptorsOK, visibleMatches(frames[Int(h.buffer)], h.descriptor, wanted[h.picture]) { heldIntact += 1 }
+          _ = dout.submit(SubmitSlot(buffer: h.buffer))
+        }
       }
     }
+    // The held frames go back, after the same check, and one of them takes the end of stream.
+    for h in held {
+      heldTotal += 1
+      if descriptorsOK, visibleMatches(frames[Int(h.buffer)], h.descriptor, wanted[h.picture]) { heldIntact += 1 }
+      _ = dout.submit(SubmitSlot(buffer: h.buffer))
+    }
+    held = []
     // The end of stream: the frame that carries it, or the empty buffer the host gives back with the flag.
     while !lastEnd, Clock.monotonic() < deadline {
       guard let done = try? dout.reap(wait: true, timeout: 5_000_000_000) else { break }
@@ -274,6 +338,8 @@ func findEngine(_ ns: Namespace) -> String? {
     check(ordered, "the frames come in order, each with the tag of its access unit")
     check(descriptorsOK, "each frame's descriptor says nv12 \(width) by \(height) with its planes' strides \(firstBad)")
     check(exact == got && got > 0, "every frame's pixels equal the stream's samples, byte for byte (\(exact) of \(got)) \(firstBad)")
+    check(heldTotal == got && heldIntact == heldTotal, "each frame held for \(heldMax) others was unchanged when it was returned (\(heldIntact) of \(heldTotal))")
+    print("vpu-test: picture:flags\(flagLines); \(referenceFlags) frames flagged reference, \(decodeOnlyFlags) decode-only")
     check(timelineOK, "each frame's fence was reached on the timeline")
     check(lastEnd, "the end of stream comes back on the output port")
     // The input side: each access unit and the end of stream come back consumed.
