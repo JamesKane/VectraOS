@@ -162,7 +162,20 @@ public func link<C: ConfigSpace>(_ device: inout Device.ACPIDevice, _ ns: inout 
   device.links += PlatformTables.connections((try? ns.currentResources(d, host: host)).flatMap { $0 } ?? [], in: ns, from: d)
   device.properties = PlatformTables.properties(properties, in: ns)
   if device.links.contains(where: { same($0.kind, "clock") && $0.provider.isEmpty }) { device.usesSCMI = true }
+  supplies += npuCoreDevices(&ns, d, host: host)
   for n in [d] + supplies where !((try? ns.powerResources(n, host: host)) ?? []).isEmpty { device.powered = true }
+}
+
+/// The CIX Sky1's NPU (`CIXH4000`) keeps each core's power in a child device of its own (`CIXH4010`, `CRE0` to `CRE2`,
+/// whose `_PR0` is the NPU's resource and the core's), and nothing names them in the NPU's `_DSD`: they are the NPU's
+/// supplies, so its power-up runs their `_ON` too. Empty for any other device.
+public func npuCoreDevices<H: ACPIHost>(_ ns: inout TDACPI.Namespace, _ d: Int, host: H) -> [Int] {
+  guard let hid = (try? ns.hardwareID(d, host: host)).flatMap({ $0 }), hid.elementsEqual("CIXH4000".utf8) else { return [] }
+  var out: [Int] = []
+  for n in ns.deviceNodes() where ns.nodes[n].parent == d {
+    if let h = (try? ns.hardwareID(n, host: host)).flatMap({ $0 }), h.elementsEqual("CIXH4010".utf8) { out.append(n) }
+  }
+  return out
 }
 
 /// Node `n`'s memory ranges, from its _CRS.

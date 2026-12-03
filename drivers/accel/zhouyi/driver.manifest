@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# The CIX Sky1's NPU (CIXH4000), an Arm China Zhouyi X2 (ISA v3, zhouyi-npu 00
+# to 02). This host brings it up and runs no-op jobs; no program runs on it yet.
+driver zhouyi
+class accel
+match acpi CIXH4000
+# Its addresses are 32-bit offsets from a base (zhouyi-npu 02 section 2.8):
+# the driver keeps everything below 2 GiB, clear of each window's top gigabyte
+# (which no mapping may use), so a base of 0 reaches all of it.
+dma-bits 31
+# Not cache coherent (zhouyi-npu 00 section 0.4; its _CCA is 0).
+coherence noncoherent zhouyi-npu 00 section 0.4; the DSDT's _CCA 0
+# devmgr powers it before the driver starts: the NPU's power resource PPRS
+# (its _ON sets the top's gate word in the NPU's RCSU and repairs its memories)
+# and, for each of the cores' CIXH4010 devices (CRE0 to CRE2), PRS0 to PRS2.
+# Its _DSD power-domains names the DVFS domain (8), not a power domain; it has
+# no clocks and no resets in the tables.
+power-up graph

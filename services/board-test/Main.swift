@@ -488,6 +488,7 @@ func composeOnTheCore(_ ns: Namespace, _ hosts: [String]) {
     gpus(ns, hosts, until: Clock.monotonic() + 10_000_000_000)
     video(ns, hosts, until: Clock.monotonic() + 10_000_000_000)
     videoDecode(ns, hosts)
+    accel(ns, hosts, until: Clock.monotonic() + 10_000_000_000)
     displays(ns, hosts, until: Clock.monotonic() + 10_000_000_000)
     power(ns, until: Clock.monotonic() + 10_000_000_000)
     gpuCycle(ns, hosts)
@@ -596,6 +597,34 @@ func videoDecode(_ ns: Namespace, _ hosts: [String]) {
   }
   check(lines(status).contains { $0.utf8.starts(with: "vpu-test ".utf8) && holds($0, " exited 0 ") },
         "vpu-test decoded H.264 on the engine and every frame matched the stream's samples")
+}
+
+/// The NPU (zhouyi(3)): powered up and identified as a Zhouyi v3 part with at least one cluster and core, its
+/// global reset taken and its partition initialised. Judged by what its status says.
+func accel(_ ns: Namespace, _ hosts: [String], until deadline: Int64) {
+  for h in hosts where h.utf8.starts(with: "zhouyi-".utf8) {
+    let status = waitFor(ns, "/svc/devmgr/drivers/\(h)/status", until: deadline) { holds($0, "jobs run ") || holds($0, "FAILED") }
+    check(holds(status, "probed") && holds(status, "Zhouyi v3"), "\(h) powers the NPU up and identifies a Zhouyi v3 part")
+    var cores = 0
+    for l in lines(status) where holds(l, " cores, ") && holds(l, "AIFFs") {
+      let words = l.utf8.split(separator: 0x20).map { String(decoding: $0, as: UTF8.self) }
+      if let i = words.firstIndex(where: { same($0, "CLUSTER_CONFIG") }), i + 3 < words.count { cores = Int(words[i + 2]) ?? 0 }
+    }
+    check(cores >= 1, "\(h) reads a cluster with cores (\(cores))")
+    check(holds(status, "initialised") && !holds(status, "FAILED"), "\(h) takes the global reset and initialises its partition")
+    check(lines(status).contains { same($0, "jobs ok") }, "\(h) runs a no-op job and two chained, each completion matched to its job")
+  }
+  // npu-test (npu-test(8)) runs them again through the driver's `ctl`, started through the launcher's `ctl`.
+  guard hosts.contains(where: { $0.utf8.starts(with: "zhouyi-".utf8) }) else { return }
+  guard ns.writeText("/svc/launcher/ctl", "start npu-test\n") else {
+    check(false, "the launcher starts npu-test")
+    return
+  }
+  sleep(until: Clock.monotonic() + 500_000_000)
+  let launched = waitFor(ns, "/svc/launcher/status", until: Clock.monotonic() + 20_000_000_000) { t in
+    lines(t).contains { $0.utf8.starts(with: "npu-test ".utf8) && holds($0, " exited ") }
+  }
+  check(lines(launched).contains { $0.utf8.starts(with: "npu-test ".utf8) && holds($0, " exited 0 ") }, "npu-test ran the no-op jobs and passed")
 }
 
 /// gpu-test (gpu-test(8)) run once on a GPU that serves the `csf` capset:

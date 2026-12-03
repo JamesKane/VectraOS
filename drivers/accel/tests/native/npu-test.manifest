@@ -1,0 +1,8 @@
+# npu-test (npu-test(8)): the no-op jobs on an NPU whose zhouyi(3) is bound. An
+# app in the board's images, started by `echo start npu-test >/svc/launcher/ctl`;
+# its lines go to the log, and where no NPU is bound it says so and ends.
+service npu-test
+program npu-test
+use devmgr
+app npu-test
+test

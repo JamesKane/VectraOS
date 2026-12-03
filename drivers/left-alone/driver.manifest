@@ -97,10 +97,9 @@ match acpi CIXH302A
 match acpi CIXH302B
 reason the ISP and the camera's parts: no driver yet (the roadmap's V6f; the video codec, CIXH3010, is vpu(3)'s)
 
-leave sky1-npu
-match acpi CIXH4000
+leave sky1-npu-cores
 match acpi CIXH4010
-reason the NPU and its cores: no driver yet (the roadmap's V6f)
+reason the NPU's three core devices (CRE0 to CRE2), no registers of their own: zhouyi(3) powers them with the NPU (devmgr runs their power resources as the NPU's)
 
 leave sky1-display-parts
 match acpi CIXH5001

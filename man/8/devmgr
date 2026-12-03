@@ -86,6 +86,7 @@ A driver whose records name an `sd` letter (a `block` driver's, or a USB host's,
 
 A device whose driver's record says `power-up graph` (driver(6)) is powered up before its driver starts, in the order of its links: its SCMI power domains, its clocks, its power resources, then its resets (released, or pulsed where the record says `reset-pulse`), each through its owner, a step at a time; the driver is not started if one is not taken, and the device's state is `failed: power-up`.
 A reset needs a driver that serves it: a device whose reset has none is not powered up.
+The CIX Sky1's NPU (`CIXH4000`) has its cores' power in child devices (`CIXH4010`, `CRE0` to `CRE2`) that its `_DSD` doesn't name, so its power resources are the NPU's own and then each core's, each run once.
 `ctl`'s `power` powers such a device down and up again (below).
 
 devmgr serves its tree at once, before it has finished, so that `status` grows as it goes and ends with `bound <n>` when it is done.
