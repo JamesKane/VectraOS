@@ -34,8 +34,8 @@ let bootImage = "h264dec"
 func firmwarePath(_ name: String) -> String { "/lib/firmware/cix/vpu/" + name + ".fwb" }
 
 /// A file of the device's firmware, as devmgr gave it, or no bytes.
-func readFirmware(_ path: String) -> [UInt8] {
-  guard let ns = try? Namespace(Startup.current), let m = try? ns.memory(path, executable: false), m.size >= 4,
+func readFirmware(_ ns: Namespace?, _ path: String) -> [UInt8] {
+  guard let ns, let m = try? ns.memory(path, executable: false), m.size >= 4,
     let mapping = try? VMO.map(m.vmo, length: Int(m.size), writable: false)
   else { return [] }
   return mapping.read(at: 0, count: Int(m.size))
@@ -67,9 +67,10 @@ func readFirmware(_ path: String) -> [UInt8] {
 
       // The firmware images' headers: what the board ships, and the protocol it speaks.
       step = "firmware"
+      let files = try? Namespace(startup)
       var booting: (file: [UInt8], image: VPUFirmwareImage)?
       for name in imageNames {
-        let file = readFirmware(firmwarePath(name))
+        let file = readFirmware(files, firmwarePath(name))
         if file.isEmpty {
           status.append("firmware \(name).fwb: not there")
           continue

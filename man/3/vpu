@@ -68,7 +68,7 @@ Only the H.264 decoder's image is booted.
 The engine's interrupt isn't used: the LSID's interrupt register is polled every 100 microseconds.
 The cores' power is the DSDT's: the top's power resource, the repair block and the automatic power-off straps.
 The SCMI power domains of the cores (12 to 15) and the top (11) that the devicetree names aren't touched.
-The repair block's validity check (the DSDT's `MVCK`, a bit of the S5 block) is not made, so a core whose memories need no repair waits out the 200 ms bound.
+The repair block's validity check (the DSDT's `MVCK`, a bit of the S5 block) is not made, so a core whose memories need no repair waits out its bound (20 ms).
 The page at the base of each instance, the first attempt's, is unmapped; whether the cores read it is the spec's open question.
 The checksum variant is chosen by the version string containing `-sum`; the images' read `r0p0- sum0010`, with a space, so the host doesn't send checksums.
 A firmware that sends them is counted in the status and not checked.

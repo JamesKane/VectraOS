@@ -39,7 +39,7 @@ public enum VPUPowerUp {
   /// The bus control word every power-up writes (01 section 1.2): AXI burst split 512, default reference mode.
   public static let busControl: UInt32 = 0x2
   /// The memory repair's wait, and a register's.
-  public static let repairTimeout: Int64 = 200_000_000
+  public static let repairTimeout: Int64 = 20_000_000
 
   /// The bring-up. `rcsu` and `engine` are the two windows; `lines` gets what each step did. `coreCap` limits the
   /// cores used (00 section 0.7.1).
@@ -68,7 +68,9 @@ public enum VPUPowerUp {
     // Each usable core's memory repair, after the reset (it powered the cores off).
     for core in 0..<4 where probe.coreMask & (1 << UInt8(core)) != 0 {
       let done = repair(rcsu, group: VPUCores.repairGroup(core: core), clock: clock)
-      lines.append("core \(core) memory repair " + (done ? "passed" : "did not complete"))
+      lines.append(
+        "core \(core) memory repair " + (done ? "passed" : "did not complete") + ", PASS \(vpuHex(UInt64(rcsu.load32(VPURCSU.repairPass)))), BUSY "
+          + vpuHex(UInt64(rcsu.load32(VPURCSU.repairBusy))))
     }
 
     if probe.variant == .softPowerOff {
