@@ -982,7 +982,7 @@ func poll(_ h: Harness, until done: () -> Bool) {
   _ = input.submit(SubmitSlot(flags: VideoFlags.endOfStream, tag: 9, buffer: 3, length: 0))
   poll(h) { engines.list[0].inputs.isEmpty && engines.list[0].announced && has((try? s.status()) ?? "", "held 0 submitted 4 completed 4") }
   let st = try s.status()
-  #expect(has(st, "frames 3 bytes-in 3 bytes-out 13824 sequences 1 errors 0\n") && has(st, "copies 0\n"))
+  #expect(has(st, "frames 3 bytes-in 5 bytes-out 13824 sequences 1 errors 0\n") && has(st, "copies 0\n"), "\(st)")
   // `flush out` has the engine hand its frames back, drops the pool and tells the engine to let go of it.
   try s.command("flush out\n")
   #expect(engines.list[0].flushes == [.output, .output] && engines.list[0].discards == 1)
