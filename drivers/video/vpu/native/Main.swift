@@ -158,7 +158,7 @@ let encodeBitstreamBytes = 64 * 1024
 
 func tenths(_ t: Int?) -> String {
   guard let t else { return "exact" }
-  return "\(t / 10).\(t % 10)"
+  return "\(t / 10).\(t % 10) dB"
 }
 
 func sizes(_ units: [[UInt8]]) -> String {
@@ -349,12 +349,11 @@ func encodeTest(_ ns: Namespace, _ base: String) {
   guard !accessUnits.isEmpty, accessUnits.count <= 32 else { return }
   let back = decodeBack(ns, base, accessUnits, width: width, height: height)
   check(back.why.isEmpty, "the engine decodes the encoder's stream (\(back.why))")
-  var table = ""
   var allGood = true
   for f in 0..<min(accessUnits.count, encodeFrames) {
     guard let got = back.frames[f] else {
       allGood = false
-      table += " \(f): missing"
+      print("vpu-test: encoder: picture \(f) is missing")
       continue
     }
     let sum = H264Analysis.squaredError(got, sources[f])
@@ -364,9 +363,8 @@ func encodeTest(_ ns: Namespace, _ base: String) {
     let bound = H264TestPictures.isFlat(f) ? flatBoundTenths : pictureBoundTenths
     let good = H264Analysis.psnrAtLeast(squaredError: sum, samples: got.count, tenthsOfDB: bound)
     if !good { allGood = false }
-    table += " \(f): \(tenths(psnr)) dB (worst sample error \(worst), bound \(bound / 10) dB)"
+    print("vpu-test: encoder: picture \(f) (\(H264TestPictures.isFlat(f) ? "flat" : "other"), \(accessUnits[f].count) bytes): PSNR \(tenths(psnr)), worst sample error \(worst), bound \(bound / 10) dB")
   }
-  print("vpu-test: encoder: PSNR of each decoded picture against its source:\(table)")
   check(allGood, "every decoded picture is within its PSNR bound of its source: flat \(flatBoundTenths / 10) dB, the others \(pictureBoundTenths / 10) dB")
 }
 

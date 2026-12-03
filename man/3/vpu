@@ -81,10 +81,14 @@ What the host sends:
 1. The start messages in the order of the firmware's start: the profile and level word, no B pictures, the P pictures, a low-delay GOP, CABAC off for Baseline, start codes, emulation prevention, then `GO` and `PING`.
 2. Before the first frame, on the input ring: rate control off, the frame rate, and the quantiser for I, P and B pictures.
 3. A frame the client submits is mapped once into the firmware's frame-buffer region and queued as a planar NV12 `FRAME` with its picture present, the size the session was given, and the width as the stride; a bitstream buffer is mapped in the bitstream region and queued empty.
-   The host cleans a frame out of the CPU's caches before the engine reads it, and cleans and invalidates a bitstream buffer before the engine writes it and again when the firmware returns it.
+The host cleans a frame out of the CPU's caches before the engine reads it, and cleans and invalidates a bitstream buffer before the engine writes it and again when the firmware returns it.
 4. A returned bitstream buffer is a completion with the bytes the firmware wrote, a fence on the timeline and `sync` for an I picture; a raw frame is returned consumed.
-   An input with `end-of-stream` and no bytes is the firmware's end of stream frame; what comes back is in video(3).
-5. The session's `status` adds a line with the bitstream's size and the picture type of each buffer, and the line of the firmware's memory requests.
+An input with `end-of-stream` and no bytes is queued as the firmware's end of stream frame.
+The firmware ends the stream with an empty bitstream buffer carrying the end-of-stream flag, after the last picture's, and does not return that frame on the input ring: the host completes the input, and sends `eos`, when the empty buffer comes back.
+5. The session's `status` adds a line with the bitstream's size and the picture type of each buffer (0 I, 1 P), and lines of the firmware's memory requests, five to a line (`alloc r<region> <size>/<maximum>`, `resize`, `free`; a decoder's also say where `SEQUENCE_PARAMETERS` came among them).
+
+The quantiser is set by a `PARAM` of type 2 (a QP and a zero), since the board's firmware refuses types 12 to 14 with the one word the spec gives them.
+The first buffer holds the sequence and picture parameter sets and the IDR slice; each later one a P slice, one picture a buffer.
 
 # FILES
 
@@ -125,3 +129,8 @@ The firmware's `SWITCHED_IN` reports a core value of 1000, not a core number.
 The checksum variant is chosen by the version string containing `-sum`; the images' read `r0p0- sum0010`, with a space, so the host doesn't send checksums.
 A firmware that sends them is counted in the status and not checked.
 A firmware allocation's memory is a contiguous block for each growth, so a large frame buffer asks for a large contiguous run.
+The encoder runs H.264 only, with a constant quantiser (rate control is off and `option rate-control` takes only 0), no B pictures, one slice a picture as the firmware makes them, and CABAC off for Baseline; it was run at Baseline, level 3.0, 160 by 144, QP 20 and five P pictures after the I picture.
+Main and High, other sizes, and what the I pictures after the first are (IDR or not) were not exercised; a `parameter` slot on an encoder's `in` port is recorded and not sent, so rate and region of interest can't change while it runs.
+The `PARAM` types 12 to 14 with one word make the firmware stop the session (`Wrong size of buffer param rate control qp`); the host uses type 2.
+The encoder asks the host for memory of its own, one allocation in the frame-buffer region (89664 bytes at 160 by 144; what it holds isn't known), which is not charged to the session beyond its start.
+`flush in` and `flush out` of an encoder are the firmware's flushes and weren't run on the board.

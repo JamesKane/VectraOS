@@ -49,17 +49,16 @@ import Testing
   #expect(m[7].payload == [27, 0, 0, 0, 0, 0, 0, 0])
 }
 
-@Test func theParametersSetRateControlOffTheFrameRateAndTheQuantiserOfEachPicture() {
+@Test func theParametersSetRateControlOffTheFrameRateAndTheConstantQuantiser() {
   var o = VPUEncoderOptions()
   o.qp = 22
   o.frameRate = 30
   let p = o.parameters()
-  #expect(p.map { $0.code } == [3003, 3003, 3003, 3003, 3003])
+  #expect(p.map { $0.code } == [3003, 3003, 3003])
   #expect(p[0].payload == [10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
   #expect(p[1].payload == [9, 0, 0, 0, 0, 0, 0x1E, 0])  // 30 fps as Q16.16
-  #expect(p[2].payload == [12, 0, 0, 0, 22, 0, 0, 0])
-  #expect(p[3].payload == [13, 0, 0, 0, 22, 0, 0, 0])
-  #expect(p[4].payload == [14, 0, 0, 0, 22, 0, 0, 0])
+  // Type 2 is the QP and the EPR enable: two words, which the board's firmware takes (types 12 to 14 with one word it refuses).
+  #expect(p[2].payload == [2, 0, 0, 0, 22, 0, 0, 0, 0, 0, 0, 0])
 }
 
 @Test func aRawFrameCarriesItsSizePlanesStridesAndThePictureIsPresentFlag() {

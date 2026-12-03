@@ -43,7 +43,7 @@ It checks the stream's structure: it begins with a start code and with a sequenc
 Then it decodes the stream back through a decoder session, one buffer for each access unit, and compares each decoded picture with its source by PSNR over its luma and chroma samples, printing the PSNR and the largest sample error of each.
 The bounds are 38 dB for the two flat pictures and 30 dB for the others.
 A flat picture is one coefficient a block, which comes back within the quantiser's rounding: at QP 20 the step is 6.5, so 38 dB (a root-mean-square error of 3) holds with room.
-For the others 30 dB is where an encoder's output is conventionally called good: a root-mean-square error of 8 at most; the quantiser is fine enough that edges and slopes are far better than that.
+For the others 30 dB is where an encoder's output is conventionally called good: a root-mean-square error of 8 at most, which a constant QP of 20 is expected to beat on a gradient and one square edge.
 The bounds judge quality; nothing in the run judges time.
 
 # SEE ALSO

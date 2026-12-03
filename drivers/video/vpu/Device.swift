@@ -114,7 +114,7 @@ final class Session {
   var rpcCalls = 0
   var rpcFailures = 0
   /// What the firmware asked for, in order (an allocation's region, size and maximum; resizes and frees), for the status:
-  /// the first 24.
+  /// the first 40.
   var allocationLog: [String] = []
 
   /// The memory, the tables and the queues of a session of `image` on the cores in `coreMask`; `file` is the image's
@@ -223,7 +223,7 @@ final class Session {
   }
 
   func note(_ text: String) {
-    if allocationLog.count < 24 { allocationLog.append(text) }
+    if allocationLog.count < 40 { allocationLog.append(text) }
   }
 
   func allocate(_ r: VPURPCRequest) -> UInt32 {

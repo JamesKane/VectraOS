@@ -48,9 +48,9 @@ public enum VPUH264 {
 public enum VPUParam {
   public static let frameRate: UInt32 = 9
   public static let rateControl: UInt32 = 10
-  public static let qpI: UInt32 = 12
-  public static let qpP: UInt32 = 13
-  public static let qpB: UInt32 = 14
+  /// The constant quantiser: a QP and the enable of the I-frame's EPR, two words (03 section 3.5.10 type 2). The board's
+  /// firmware refuses types 12 to 14 with the one word the spec gives them, and takes them with two.
+  public static let qp: UInt32 = 2
 }
 
 /// What an encoder session is set to before it runs.
@@ -102,9 +102,7 @@ public struct VPUEncoderOptions: Equatable, Sendable {
     [
       VPUBuffers.param(VPUParam.rateControl, [0, 0, 0]),
       VPUBuffers.param(VPUParam.frameRate, [frameRate << 16]),
-      VPUBuffers.param(VPUParam.qpI, [qp]),
-      VPUBuffers.param(VPUParam.qpP, [qp]),
-      VPUBuffers.param(VPUParam.qpB, [qp]),
+      VPUBuffers.param(VPUParam.qp, [qp, 0]),
     ]
   }
 }

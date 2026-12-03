@@ -124,7 +124,14 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
       "firmware lsid \(lsid) cores \(cores) resident \(resident) running \(running) frames \(frames) "
         + "rejected \(framesRejected) rpc \(firmware?.rpcCalls ?? 0)\(dead ? " DEAD: " + lastError : "")")
     out.append("firmware said: " + joined(link.seen))
-    if let fw = firmware, !fw.allocationLog.isEmpty { out.append("firmware allocations: " + joined(fw.allocationLog)) }
+    if let fw = firmware, !fw.allocationLog.isEmpty {
+      // Five to a line: a line of the status is read whole through a console that cuts at about 150 bytes.
+      var i = 0
+      while i < fw.allocationLog.count {
+        out.append("firmware allocations: " + joined(Array(fw.allocationLog[i..<min(i + 5, fw.allocationLog.count)])))
+        i += 5
+      }
+    }
     if encoder {
       var types = ""
       for t in pictureTypes { types += " \(t)" }
@@ -488,6 +495,7 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
       }
     case .sequence(let s):
       sequence = s
+      firmware?.note("SEQUENCE_PARAMETERS")
       if !s.isEightBit420 {
         fail("the stream isn't 8-bit 4:2:0 (chroma \(s.chroma), depth \(s.lumaDepth)): only that is taken as nv12")
       } else {
@@ -545,7 +553,16 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
       var flags: UInt32 = 0
       if b.flags & VPUBuffers.bitstreamEndOfStream != 0 { flags |= VideoFlags.endOfStream }
       // A key frame: the firmware's sync flag, or the picture type I or P-key (03 section 3.5.9).
-      if b.flags & VPUBuffers.bitstreamSyncFrame != 0 || b.frameType == 0 || b.frameType == 4 { flags |= VideoFlags.sync }
+      if b.length > 0, b.flags & VPUBuffers.bitstreamSyncFrame != 0 || b.frameType == 0 || b.frameType == 4 { flags |= VideoFlags.sync }
+      defer {
+        // The end of stream's frame is never returned on the input ring (the board's firmware ends the stream with
+        // an empty bitstream buffer carrying the flag): the stream's end consumes it.
+        if b.flags & VPUBuffers.bitstreamEndOfStream != 0, let k = endsOfStream.first {
+          endsOfStream.removeFirst()
+          if inFlightInputs > 0 { inFlightInputs -= 1 }
+          events.append(.inputDone(index: k, flags: VideoFlags.endOfStream))
+        }
+      }
       if b.length > 0 {
         frames += 1
         bitstreamBytes += Int(b.length)
