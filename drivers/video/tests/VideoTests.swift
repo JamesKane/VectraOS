@@ -835,7 +835,7 @@ struct Decoder: ~Copyable {
 /// submitted brings a sequence, which waits for its flush; after it, each bitstream buffer is finished with a
 /// frame in the next frame buffer it holds, the frame's first byte the buffer's tag.
 final class ModelEngine: FirmwareEngine, @unchecked Sendable {
-  nonisolated(unsafe) static var made: [ModelEngine] = []
+
 
   var closed = false
   var announced = false
@@ -898,16 +898,24 @@ final class ModelEngine: FirmwareEngine, @unchecked Sendable {
   override func close() { closed = true }
 }
 
-func modelHarness() throws -> Harness {
-  ModelEngine.made = []
-  return try Harness(
+/// The engines a harness made, for the test that owns it (tests run in parallel, so nothing is shared).
+final class MadeEngines: @unchecked Sendable {
+  let lock = Lock()
+  var made: [ModelEngine] = []
+  var list: [ModelEngine] { lock.withLock { made } }
+}
+
+func modelHarness() throws -> (Harness, MadeEngines) {
+  let engines = MadeEngines()
+  let h = try Harness(
     VideoCatalog.engine(
       images: ["h264dec"], lsids: 4, cores: 4, ready: { true },
       makeEngine: { image, ready in
         let e = ModelEngine(image: image, ready: ready)
-        ModelEngine.made.append(e)
+        engines.lock.withLock { engines.made.append(e) }
         return e
       }))
+  return (h, engines)
 }
 
 /// Works the engines until `done`, as the polling thread does.
@@ -920,7 +928,7 @@ func poll(_ h: Harness, until done: () -> Bool) {
 }
 
 @Test func aSessionOfAnEngineThatWorksByItselfDecodesThroughTheClassFlow() throws {
-  let h = try modelHarness()
+  let (h, engines) = try modelHarness()
   defer { h.end() }
   var s = try Session(h)
   try s.command("codec h264 dec\nformat nv12\n")
@@ -933,7 +941,7 @@ func poll(_ h: Harness, until done: () -> Bool) {
     bits.append(b)
   }
   try s.command("start\n")
-  #expect(ModelEngine.made.count == 1)
+  #expect(engines.list.count == 1)
   // The first buffer finds the sequence, and the decoder waits for a pool.
   bits[0].put([1, 2, 3])
   _ = input.submit(SubmitSlot(tag: 5, buffer: 0, length: 3))
@@ -947,7 +955,7 @@ func poll(_ h: Harness, until done: () -> Bool) {
     _ = try output.register(b.vmo, size: b.size)
     frames.append(b)
   }
-  #expect(has(try s.status(), "state running\n") && ModelEngine.made[0].flushes == [.output])
+  #expect(has(try s.status(), "state running\n") && engines.list[0].flushes == [.output])
   for i in 0..<4 { _ = output.submit(SubmitSlot(buffer: UInt32(i))) }
   // More pictures: each is the next frame buffer, with the input's tag, its descriptor and its fence.
   for k in 1...2 {
@@ -973,20 +981,20 @@ func poll(_ h: Harness, until done: () -> Bool) {
   #expect(consumed.map { $0.tag } == [5, 6, 7])
   // The end of stream: an input with no bytes, and the event.
   _ = input.submit(SubmitSlot(flags: VideoFlags.endOfStream, tag: 9, buffer: 3, length: 0))
-  poll(h) { ModelEngine.made[0].inputs.isEmpty && ModelEngine.made[0].announced && has((try? s.status()) ?? "", "held 0 submitted 4 completed 4") }
+  poll(h) { engines.list[0].inputs.isEmpty && engines.list[0].announced && has((try? s.status()) ?? "", "held 0 submitted 4 completed 4") }
   #expect(try s.event() == "eos")
   let st = try s.status()
   #expect(has(st, "frames 3 bytes-in 3 bytes-out 13824 sequences 1 errors 0\n") && has(st, "copies 0\n"))
   // `flush out` has the engine hand its frames back, drops the pool and tells the engine to let go of it.
   try s.command("flush out\n")
-  #expect(ModelEngine.made[0].flushes == [.output, .output] && ModelEngine.made[0].discards == 1)
+  #expect(engines.list[0].flushes == [.output, .output] && engines.list[0].discards == 1)
   #expect(has(try s.status(), "out rings 8 8 pool 0 held 0 "))
   try s.command("close\n")
-  #expect(ModelEngine.made[0].closed)
+  #expect(engines.list[0].closed)
 }
 
 @Test func aSequenceAnsweredByReuseFlushesTheEngineAndRequeuesItsFrames() throws {
-  let h = try modelHarness()
+  let (h, engines) = try modelHarness()
   defer { h.end() }
   var s = try Session(h)
   try s.command("codec h264 dec\n")
@@ -1011,7 +1019,7 @@ func poll(_ h: Harness, until done: () -> Bool) {
   poll(h) { has((try? s.status()) ?? "", "state awaiting\n") }
   #expect(try s.event() == "sequence 64 48 nv12 4")
   try s.command("reuse\n")
-  #expect(has(try s.status(), "state running\n") && ModelEngine.made[0].flushes == [.output])
+  #expect(has(try s.status(), "state running\n") && engines.list[0].flushes == [.output])
   // The engine's flush emptied its list; the session gave the four buffers again, and the picture comes.
   var got: [Completion] = []
   poll(h) {
@@ -1023,7 +1031,7 @@ func poll(_ h: Harness, until done: () -> Bool) {
 }
 
 @Test func anEngineThatFailsStopsTheSessionAndGivesItsBuffersBack() throws {
-  let h = try modelHarness()
+  let (h, engines) = try modelHarness()
   defer { h.end() }
   var s = try Session(h)
   try s.command("codec h264 dec\n")
@@ -1035,7 +1043,7 @@ func poll(_ h: Harness, until done: () -> Bool) {
   _ = output.submit(SubmitSlot(buffer: 0))
   _ = input.submit(SubmitSlot(tag: 1, buffer: 0, length: 1))
   poll(h) { has((try? s.status()) ?? "", "held 1 submitted 1") }
-  ModelEngine.made[0].out.append(.failed(code: VideoError.engine, text: "the firmware reported an error: out of memory"))
+  engines.list[0].out.append(.failed(code: VideoError.engine, text: "the firmware reported an error: out of memory"))
   poll(h) { has((try? s.status()) ?? "", "state stopped\n") }
   #expect(try s.event().hasPrefix("error 5 the firmware reported an error"))
   let backIn = try input.reap(wait: true), backOut = try output.reap(wait: true)
@@ -1045,7 +1053,6 @@ func poll(_ h: Harness, until done: () -> Bool) {
 }
 
 @Test func aSessionWithNoSlotIsRefusedByAnEngineThatNeedsOne() throws {
-  ModelEngine.made = []
   let h = try Harness(
     VideoCatalog.engine(
       images: ["h264dec"], lsids: 1, cores: 4, ready: { true }, makeEngine: { image, ready in ModelEngine(image: image, ready: ready) }))
