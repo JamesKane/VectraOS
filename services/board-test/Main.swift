@@ -487,6 +487,7 @@ func composeOnTheCore(_ ns: Namespace, _ hosts: [String]) {
     sticks(ns, hosts)
     gpus(ns, hosts, until: Clock.monotonic() + 10_000_000_000)
     video(ns, hosts, until: Clock.monotonic() + 10_000_000_000)
+    videoDecode(ns, hosts)
     displays(ns, hosts, until: Clock.monotonic() + 10_000_000_000)
     power(ns, until: Clock.monotonic() + 10_000_000_000)
     gpuCycle(ns, hosts)
@@ -577,6 +578,24 @@ func video(_ ns: Namespace, _ hosts: [String], until deadline: Int64) {
     check(usable >= 1 && usable <= implemented, "\(h) finds its usable cores (\(usable) of \(implemented))")
     check(holds(status, "firmware booted") && !holds(status, "FAILED"), "\(h) boots a codec's firmware to its first answers")
   }
+}
+
+/// vpu-test (vpu-test(8)) run once on an engine that booted: started through the launcher's `ctl`, and waited for
+/// until the launcher's status says it exited (30 s). It decodes an H.264 stream of I_PCM macroblocks through the
+/// video class and compares each frame with the pixels it wrote; its own verdict goes to the console as
+/// `vpu-test: ok: ...` lines. Here, that it exited 0.
+func videoDecode(_ ns: Namespace, _ hosts: [String]) {
+  guard hosts.contains(where: { $0.utf8.starts(with: "vpu-".utf8) }) else { return }
+  guard ns.writeText("/svc/launcher/ctl", "start vpu-test\n") else {
+    check(false, "the launcher starts vpu-test")
+    return
+  }
+  sleep(until: Clock.monotonic() + 500_000_000)
+  let status = waitFor(ns, "/svc/launcher/status", until: Clock.monotonic() + 30_000_000_000) { t in
+    lines(t).contains { $0.utf8.starts(with: "vpu-test ".utf8) && holds($0, " exited ") }
+  }
+  check(lines(status).contains { $0.utf8.starts(with: "vpu-test ".utf8) && holds($0, " exited 0 ") },
+        "vpu-test decoded H.264 on the engine and every frame matched the stream's samples")
 }
 
 /// gpu-test (gpu-test(8)) run once on a GPU that serves the `csf` capset:

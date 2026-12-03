@@ -186,4 +186,6 @@ public enum VideoError {
   public static let unsupported: Int32 = 3
   /// An output buffer too small for what the codec made.
   public static let tooSmall: Int32 = 4
+  /// The engine failed, or couldn't take a buffer.
+  public static let engine: Int32 = 5
 }

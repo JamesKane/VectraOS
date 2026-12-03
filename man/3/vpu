@@ -1,6 +1,6 @@
 page vpu 3
-summary the video engine driver: the CIX Sky1's Mali-V (Linlon) brought up, its cores found, its per-session MMU and a codec's firmware booted to its first answers
-src drivers/video/vpu/Main.swift drivers/video/vpu/Device.swift drivers/video/vpu/Boot.swift drivers/video/vpu/driver.manifest drivers/video/vpu/lib/Registers.swift drivers/video/vpu/lib/PowerUp.swift drivers/video/vpu/lib/Firmware.swift drivers/video/vpu/lib/MMU.swift drivers/video/vpu/lib/Session.swift drivers/video/vpu/lib/Queue.swift drivers/video/vpu/lib/Messages.swift drivers/video/vpu/lib/RPC.swift drivers/video/vpu/lib/LSID.swift
+summary the video engine driver: the CIX Sky1's Mali-V (Linlon) brought up, its cores found, its per-session MMU, and the H.264 decoder's firmware run for the video class
+src drivers/video/vpu/Main.swift drivers/video/vpu/Device.swift drivers/video/vpu/Boot.swift drivers/video/vpu/Codec.swift drivers/video/vpu/lib/Decoder.swift drivers/video/vpu/driver.manifest drivers/video/vpu/lib/Registers.swift drivers/video/vpu/lib/PowerUp.swift drivers/video/vpu/lib/Firmware.swift drivers/video/vpu/lib/MMU.swift drivers/video/vpu/lib/Session.swift drivers/video/vpu/lib/Queue.swift drivers/video/vpu/lib/Messages.swift drivers/video/vpu/lib/RPC.swift drivers/video/vpu/lib/LSID.swift
 keys video vpu codec mali-v linlon mve h264 hevc decode encode firmware fwb lsid core harvest mmu page tables rcsu memory repair queue ping cix sky1 orange pi
 
 # DESCRIPTION
@@ -41,11 +41,34 @@ What is left to the driver, in order:
 8. The session switched out, its LSID terminated and detached, and its memory freed.
 
 If no core starts, the boot is tried again with a zero page at the base of each instance; the status says which attempt was made.
+Nothing in the sources says that page is there.
 
 Whether or not the engine came up, the directory is the video class's (video(3)): `caps` lists the codecs of the firmware images found, and `clone` opens a session (once the firmware has booted) that takes one of the engine's four session slots (the first four sessions; the rest wait for one).
 Its `ctl`, its ports and its `status` are the class's.
-A session can be set up and given its rings and pool, and `start` is refused with `not supported`.
-Nothing in the sources says that page is there.
+A session can be set up and given its rings and pool.
+`start` of an H.264 decoder runs it on the engine (below); every other codec is refused with `not supported`.
+
+# DECODING
+
+A decoder session (`codec h264 dec`, `format nv12`, the options `nal-format` 1, 2, 4, 8 or 16 and `frame-reorder` 0 or 1) is a firmware session of its own: the page tables, the firmware's text and BSS and the seven queue pages made as at boot, the session's `JOB`, its options, `GO` and `PING` queued, its slot attached and scheduled, and the answers read until the firmware runs and answers the ping (a second at most, or `start` fails).
+It is charged to the session's memory budget.
+
+The class's ports are the firmware's queues.
+A bitstream buffer the client submits is mapped once into the session's tables, in the firmware's bitstream region, at the pages of the client's own VMO (pinned through the engine's BTI: nothing is copied), and queued as a `BITSTREAM` descriptor with the end-of-frame flags (or the codec-config flags for a `config` slot, or the end of stream's).
+A frame buffer is mapped likewise in the frame-buffer region and queued as an empty planar `FRAME`: the luma plane at its start, the chroma plane after `stride` times the allocation's height, the stride the allocation's width.
+The descriptors go through the rings the firmware reads; those the rings have no room for wait in the host.
+
+The firmware's `FRAME_ALLOC_PARAM` and `SEQUENCE_PARAMETERS` are the class's `sequence` event: the allocation's width and height (the planar hints, which are not the displayed size), nv12, and as many buffers as the firmware asks for and at least four.
+A stream that is not 8-bit 4:2:0 stops the session with an error.
+The decoder stops until the host sends `OUTPUT_FLUSH`: the client's answer (`reuse`, or a new pool) sends it and waits for `OUTPUT_FLUSHED`, and the frame buffers the firmware gave back are queued again.
+A frame returned with a picture is a completion with a descriptor (nv12, the visible size, the strides the host gave, the second plane's offset) and a fence on the timeline; the tag of the access unit that made it is its tag.
+An input of `end-of-stream` with no bytes is the firmware's end of stream: the last frame returns with the flag, the input comes back, and `eos` is sent.
+`flush in` and `flush out` send `INPUT_FLUSH` and `OUTPUT_FLUSH` and wait for the answers.
+
+The firmware's other messages are handled as the spec says: each `IDLE` is acknowledged and the second in a row is followed by `SWITCH`; a session that was switched out is put in the job queue again when it has work; `JOB_DEQUEUED` is answered with a new `JOB`; its memory requests are served as at boot.
+An `ERROR` or an `EVENT` of code 2 (stream not supported) is fatal: the session stops with an `error 5` event and every buffer is given back.
+A thread polls the engines every millisecond while a session has work in flight and sleeps on a counter the sessions ring otherwise.
+The session's `status` adds, after the class's lines, `engine firmware lsid <n> cores <n> resident <b> running <b> frames <n> rejected <n> rpc <n>`, the last messages the firmware sent (`engine firmware said:`) and its last printed lines (`engine firmware text:`).
 
 # FILES
 
@@ -67,10 +90,14 @@ video(3), devmgr(8), driver(6), firmware(6), scmi(3), sky1-reset(3), mali(3), bo
 
 # BUGS
 
-It runs no codec: the session lives for the handshake, then ends.
-The video class's files are served, but `start` refuses every codec: the host runs none on the engine, so no frame or bitstream moves through it.
-Only the H.264 decoder's image is booted.
-The engine's interrupt isn't used: the LSID's interrupt register is polled every 100 microseconds.
+The boot's own session lives for the handshake, then ends.
+Only the H.264 decoder runs: the other codecs and every encoder are refused at `start`, and the output is nv12 of 8-bit 4:2:0 streams only (not the 10-bit formats nor AFBC, which the class lists).
+More sessions than the engine's four slots can't run: the extra waits for a slot, and its `start` is refused; there is no time-multiplexing, and a session's `JOB` has no frame limit.
+The engine's interrupt isn't used: its LSID's interrupt register is polled, every 100 microseconds while a call waits on the firmware and every millisecond from the polling thread.
+A buffer a client registers is pinned for the engine's page tables whole, with the cache policy its owner gave it; the engine isn't coherent, so a client must make its VMOs write-combining before mapping them, and the host doesn't check.
+A frame the firmware flags as a reference (`REF_FRAME`) is completed like any other and is the client's to read; whether the firmware wants it left alone until it is queued again is not known, and only streams with no references (all intra) have been decoded.
+The first buffer's address is the one the firmware's end of stream names (the spec says the start of the bitstream region); the pool's buffers are mapped wherever the region has room.
+A decoder's picture buffers (the firmware's own memory requests) are contiguous blocks, and are not charged to the session beyond its start.
 The cores' power is the DSDT's: the top's power resource, the repair block and the automatic power-off straps.
 The SCMI power domains of the cores (12 to 15) and the top (11) that the devicetree names aren't touched.
 The repair block's validity check (the DSDT's `MVCK`, a bit of the S5 block) is not made, so a core whose memories need no repair waits out its bound (20 ms).

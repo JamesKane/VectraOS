@@ -286,7 +286,10 @@ let ipc: [Target] = [
   // a pool of VMOs for each port, over a codec behind it (the software test codec, or the engine's firmware).
   // bin/vpu and bin/video-soft compile it in.
   .target(name: "VideoClass", dependencies: ["IPC", "Node", "Ring", "Sys"], path: "drivers/video/lib", swiftSettings: tier0),
-  .testTarget(name: "VideoTests", dependencies: ["HostSystem", "VideoClass", "Node", "IPC", "Sys"], path: "drivers/video/tests"),
+  // A writer of H.264 streams of I_PCM macroblocks, for testing decoders with known pixels (the engine's check on the
+  // board compiles it in).
+  .target(name: "VideoH264", path: "drivers/video/h264", swiftSettings: tier0),
+  .testTarget(name: "VideoTests", dependencies: ["HostSystem", "VideoClass", "VideoH264", "Node", "IPC", "Sys"], path: "drivers/video/tests"),
   // The page-table formats the loader and kernel build with (their CMake builds it too) and the GPU's.
   .target(name: "PageTables", path: "lib/pagetables/PageTables"),
   // The `csf` capset's server (D173 section 7), over a backend; the driver host compiles Service.swift with its

@@ -197,6 +197,10 @@ public final class VideoSession: @unchecked Sendable {
       if state == .running { state = .stopped }
     case .flushIn:
       guard state != .configuring else { throw .denied }
+      // An engine that works by itself gives its buffers back first: they are the client's only once it has.
+      if let engine, engine.isAsynchronous {
+        guard flushEngine(engine, .input) else { throw .io }
+      }
       returnHeld(input, flags: VideoFlags.rejected)
       // What the decoder knew of the stream goes with its input.
       if direction == .decode {
@@ -204,12 +208,18 @@ public final class VideoSession: @unchecked Sendable {
         if state == .awaiting {
           pending = nil
           state = .running
+          // That engine waits for its sequence's answer: it is flushed, and goes on with the pool it has.
+          if let engine, engine.isAsynchronous { _ = flushEngine(engine, .output) }
         }
       }
     case .flushOut:
       guard state != .configuring else { throw .denied }
+      if let engine, engine.isAsynchronous {
+        guard flushEngine(engine, .output) else { throw .io }
+      }
       returnHeld(output, flags: VideoFlags.rejected)
       output.pool.removeAll()
+      engine?.discard(.output)
       freshPool = true
     case .reuse:
       guard state == .awaiting, let p = pending, output.poolHolds(count: p.buffers, size: p.frameBytes) else {
@@ -233,7 +243,7 @@ public final class VideoSession: @unchecked Sendable {
         guard format.frameBytes(width: width, height: height) != nil else { throw .invalid }
       }
       let config = EngineConfig(codec: codec, direction: direction, format: format, width: width, height: height,
-                                options: options)
+                                options: options, lsid: lsid)
       switch engine.open(config) {
       case .refused(let why):
         refusal = why
@@ -256,6 +266,9 @@ public final class VideoSession: @unchecked Sendable {
 
   func closeLocked() {
     guard state != .closed else { return }
+    // The engine stops first: a buffer is the client's again only once nothing of the engine's writes to it.
+    engine?.close()
+    engine = nil
     returnHeld(input, flags: VideoFlags.rejected)
     returnHeld(output, flags: VideoFlags.rejected)
     for p in [input, output] {
@@ -263,8 +276,6 @@ public final class VideoSession: @unchecked Sendable {
       p.rings = nil
       p.pool.removeAll()
     }
-    engine?.close()
-    engine = nil
     timeline = nil
     account.release(charged)
     charged = 0
@@ -495,8 +506,115 @@ public final class VideoSession: @unchecked Sendable {
   // MARK: The work
 
   func pump() {
-    guard state == .running, engine != nil else { return }
+    guard let engine, state != .closed, state != .configuring else { return }
+    if engine.isAsynchronous {
+      pumpAsync(engine)
+      return
+    }
+    guard state == .running else { return }
     if direction == .decode { pumpDecode() } else { pumpEncode() }
+  }
+
+  /// The engine's side of the work, for an engine that works by itself (`SessionEngine.isAsynchronous`): what it
+  /// finished is taken first, then the buffers the client submitted since are given to it. Called from whoever
+  /// polls the engine, and after each slot taken.
+  func pumpAsync(_ engine: SessionEngine) {
+    handle(engine.poll(), engine)
+    guard state == .running, direction == .decode else { return }
+    var refused: [(PortRole, Int)] = []
+    for role in [PortRole.input, .output] {
+      let p = port(role)
+      for i in p.held.indices where !p.held[i].queued {
+        let h = p.held[i]
+        if engine.submit(role, index: h.buffer, buffer: p.pool[h.buffer], offset: h.offset, length: h.length,
+                         flags: h.flags, tag: h.tag) {
+          p.held[i].queued = true
+        } else {
+          refused.append((role, h.buffer))
+        }
+      }
+    }
+    for (role, index) in refused {
+      let p = port(role)
+      guard let i = p.held.firstIndex(where: { $0.buffer == index }) else { continue }
+      let h = p.held.remove(at: i)
+      finish(p, h, flags: VideoFlags.rejected, length: 0, status: VideoError.engine)
+      fail(VideoError.engine, "the engine couldn't take buffer \(index) of the \(role.name) port")
+    }
+  }
+
+  /// What an engine that works by itself reported.
+  func handle(_ events: [EngineEvent], _ engine: SessionEngine) {
+    for event in events {
+      switch event {
+      case .inputDone(let index, let flags):
+        guard let i = input.held.firstIndex(where: { $0.buffer == index && $0.queued }) else { continue }
+        let h = input.held.remove(at: i)
+        let last = flags & VideoFlags.endOfStream
+        finish(input, h, flags: last, length: h.length)
+        bytesIn &+= UInt64(h.length)
+        if last != 0 { emit("eos") }
+      case .frame(let index, let tag, let flags, let descriptor, let length):
+        guard let i = output.held.firstIndex(where: { $0.buffer == index && $0.queued }) else { continue }
+        var h = output.held.remove(at: i)
+        h.tag = tag
+        if let descriptor, length > 0 {
+          finish(output, h, flags: VideoFlags.endOfFrame | flags, length: length, frame: descriptor, data: true)
+          frames &+= 1
+          bytesOut &+= UInt64(length)
+        } else {
+          finish(output, h, flags: VideoFlags.rejected | flags, length: 0,
+                 status: flags & VideoFlags.corrupt != 0 ? VideoError.corrupt : 0)
+        }
+      case .sequence(let s):
+        if sequence == s {
+          // The same sequence again: nothing for the client to answer.
+          if flushEngine(engine, .output) { requeueOutput() } else { stopped("the engine didn't answer a flush") }
+        } else {
+          pending = s
+          state = .awaiting
+          freshPool = output.pool.isEmpty
+          sequences &+= 1
+          emit("sequence \(s.width) \(s.height) \(s.format.name) \(s.buffers)")
+        }
+      case .failed(let code, let text):
+        stopped(text, code: code)
+      }
+    }
+  }
+
+  /// Has the engine hand back a port's buffers and takes what it finished meanwhile (pictures that came before the
+  /// flush reached them), so no stale report outlives the flush.
+  func flushEngine(_ engine: SessionEngine, _ role: PortRole) -> Bool {
+    guard engine.flush(role) else { return false }
+    handle(engine.poll(), engine)
+    return true
+  }
+
+  /// The output buffers the engine handed back are the host's again, to be given to it afresh.
+  func requeueOutput() {
+    for i in output.held.indices { output.held[i].queued = false }
+  }
+
+  /// The engine failed: the session stops, its buffers go back.
+  func stopped(_ text: String, code: Int32 = VideoError.engine) {
+    fail(code, text)
+    refusal = text
+    returnHeld(input, flags: VideoFlags.rejected)
+    returnHeld(output, flags: VideoFlags.rejected)
+    state = .stopped
+  }
+
+  /// Works the engine of a session that has one by itself; whether it still has work in flight.
+  public func pollEngine() -> Bool {
+    lock.lock()
+    var busy = false
+    if let e = engine, e.isAsynchronous, state != .closed, state != .configuring {
+      pump()
+      busy = e.wantsPolling
+    }
+    unlock()
+    return busy
   }
 
   func pumpDecode() {
@@ -624,6 +742,10 @@ public final class VideoSession: @unchecked Sendable {
     pending = nil
     freshPool = false
     state = .running
+    if let engine, engine.isAsynchronous {
+      // The engine stopped at its sequence: it goes on once its output is flushed, and is then given the pool.
+      if flushEngine(engine, .output) { requeueOutput() } else { stopped("the engine didn't answer a flush") }
+    }
     pump()
   }
 
@@ -647,6 +769,7 @@ public final class VideoSession: @unchecked Sendable {
       s += "frames \(frames) bytes-in \(bytesIn) bytes-out \(bytesOut) sequences \(sequences) errors \(errors)\n"
       s += "timeline \(timelineValue)\ncopies \(copies)\n"
       s += "memory \(charged) of \(account.limit)\n"
+      if let e = engine { for l in e.statusLines { s += "engine \(l)\n" } }
       if !refusal.isEmpty { s += "refused \(refusal)\n" }
       return s
     }
