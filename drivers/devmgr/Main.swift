@@ -347,8 +347,12 @@ final class ACPIState<C: ConfigSpace>: @unchecked Sendable {
     for p in try ns.deviceProperties(d, host: host) where p.name.elementsEqual("power-supply".utf8) {
       nodes += TDACPI.Namespace.referencedNodes(p.value)
     }
+    nodes += npuCoreDevices(&ns, d, host: host)
     var resources: [Int] = []
-    for n in nodes { resources += try ns.powerResources(n, host: host) }
+    for n in nodes {
+      // The NPU's cores' _PR0 name its own resource again: once, in the order first met.
+      for r in try ns.powerResources(n, host: host) where !resources.contains(r) { resources.append(r) }
+    }
     guard !resources.isEmpty else { throw ACPIError.notFound }
     return (d, resources)
   }

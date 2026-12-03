@@ -510,6 +510,14 @@ croi_user_program(${_vpu_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/v
 # bin/video-soft: the video class served by a process, with the software test codec behind it (video-soft(8)).
 set(_video_soft ${CMAKE_CURRENT_BINARY_DIR}/videosoft.elf)
 croi_user_program(${_video_soft} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/video/soft/Main.swift ${_video_lib})
+# bin/zhouyi: the Sky1's NPU: its identification, reset and no-op jobs (zhouyi(3)).
+file(GLOB _zhouyi_lib CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/drivers/accel/zhouyi/lib/*.swift)
+set(_zhouyi ${CMAKE_CURRENT_BINARY_DIR}/zhouyi.elf)
+croi_user_program(${_zhouyi} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/accel/zhouyi/Main.swift
+                  ${PROJECT_SOURCE_DIR}/drivers/accel/zhouyi/Device.swift ${PROJECT_SOURCE_DIR}/drivers/accel/zhouyi/Jobs.swift ${PROJECT_SOURCE_DIR}/drivers/accel/zhouyi/Probes.swift ${_zhouyi_lib})
+# bin/npu-test: the no-op jobs on the NPU through zhouyi(3)'s ctl (npu-test(8)).
+set(_npu_test ${CMAKE_CURRENT_BINARY_DIR}/nputest.elf)
+croi_user_program(${_npu_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/accel/tests/native/Main.swift)
 # bin/nvme: the block class over an NVMe controller, sd(3)'s directory.
 set(_nvme ${CMAKE_CURRENT_BINARY_DIR}/nvme.elf)
 croi_user_program(${_nvme} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/block/nvme/Main.swift
@@ -823,7 +831,7 @@ set(_bootfs_entries bin/m2=${_m2} bin/sys-test=${_sys_test} bin/dl-test=${_dl_te
           etc/manifests/b.manifest=${_manifests}/b.manifest
           etc/manifests/launch-test.manifest=${_launch_test_manifest} ${_time_bootfs}
           bin/bootfs=${_bootfs_service} etc/manifests/bootfs.manifest=${_manifests}/bootfs.manifest
-          bin/devmgr=${_devmgr} bin/edu=${_edu} bin/virtio-input=${_virtio_input} bin/virtio-net=${_virtio_net} bin/rge=${_rge} bin/virtio-blk=${_virtio_blk} bin/virtio-snd=${_virtio_snd} bin/hda=${_hda} bin/nvme=${_nvme} bin/sdhci=${_sdhci} bin/xhci=${_xhci} bin/ehci=${_ehci} bin/scmi=${_scmi} bin/k1-syscon=${_k1_syscon} bin/sky1-reset=${_sky1_reset} bin/sky1-audss=${_sky1_audss} bin/k1-emac=${_k1_emac} bin/k1-pinctrl=${_k1_pinctrl} bin/k1-gpio=${_k1_gpio} bin/cdns-gpio=${_cdns_gpio} bin/k1-pcie=${_k1_pcie} bin/k1-pcie-phy=${_k1_pcie_phy} bin/k1-usb2-phy=${_k1_usb2_phy} bin/k1-i2c=${_k1_i2c} bin/cdns-i2c=${_cdns_i2c} bin/p1=${_p1} bin/rx8900=${_rx8900} bin/k1-tsensor=${_k1_tsensor} bin/regulator-fixed=${_regulator_fixed} bin/mali=${_mali} bin/virtio-gpu=${_virtio_gpu} bin/linlon=${_linlon} bin/dptx=${_dptx} bin/vpu=${_vpu} etc/drivers=${_drivers_index}
+          bin/devmgr=${_devmgr} bin/edu=${_edu} bin/virtio-input=${_virtio_input} bin/virtio-net=${_virtio_net} bin/rge=${_rge} bin/virtio-blk=${_virtio_blk} bin/virtio-snd=${_virtio_snd} bin/hda=${_hda} bin/nvme=${_nvme} bin/sdhci=${_sdhci} bin/xhci=${_xhci} bin/ehci=${_ehci} bin/scmi=${_scmi} bin/k1-syscon=${_k1_syscon} bin/sky1-reset=${_sky1_reset} bin/sky1-audss=${_sky1_audss} bin/k1-emac=${_k1_emac} bin/k1-pinctrl=${_k1_pinctrl} bin/k1-gpio=${_k1_gpio} bin/cdns-gpio=${_cdns_gpio} bin/k1-pcie=${_k1_pcie} bin/k1-pcie-phy=${_k1_pcie_phy} bin/k1-usb2-phy=${_k1_usb2_phy} bin/k1-i2c=${_k1_i2c} bin/cdns-i2c=${_cdns_i2c} bin/p1=${_p1} bin/rx8900=${_rx8900} bin/k1-tsensor=${_k1_tsensor} bin/regulator-fixed=${_regulator_fixed} bin/mali=${_mali} bin/virtio-gpu=${_virtio_gpu} bin/linlon=${_linlon} bin/dptx=${_dptx} bin/vpu=${_vpu} bin/zhouyi=${_zhouyi} etc/drivers=${_drivers_index}
           etc/manifests/devmgr.manifest=${_devmgr_manifest}
           bin/kbdfs=${_kbdfs} etc/manifests/kbdfs.manifest=${PROJECT_SOURCE_DIR}/services/kbdfs/kbdfs.manifest
           bin/mouse=${_mouse} etc/manifests/mouse.manifest=${PROJECT_SOURCE_DIR}/services/mouse/mouse.manifest
@@ -942,6 +950,7 @@ list(FILTER _board_entries EXCLUDE REGEX "^(bin/(m2|sys-test|dl-test|link-test|l
 list(APPEND _board_entries etc/manifests/fs.manifest=${PROJECT_SOURCE_DIR}/services/fs/fs-nvme.manifest
   bin/gpu-test=${_gpu_test} etc/manifests/gpu-test.manifest=${PROJECT_SOURCE_DIR}/drivers/gpu/tests/native/gpu-test.manifest
   bin/vpu-test=${_vpu_test} etc/manifests/vpu-test.manifest=${PROJECT_SOURCE_DIR}/drivers/video/vpu/native/vpu-test.manifest
+  bin/npu-test=${_npu_test} etc/manifests/npu-test.manifest=${PROJECT_SOURCE_DIR}/drivers/accel/tests/native/npu-test.manifest
   bin/loinnir-test=${_loinnir_test} etc/manifests/loinnir-test.manifest=${_loinnir_tests}/loinnir-test-board.manifest
   ${_vulkan_test_board_entries})
 # The firmware packages of this arch (D164, firmware/packages/*.pkg), from
@@ -1004,7 +1013,7 @@ croi_bootfs(bootfs-board-wedge "Building bootfs for a wedged board run"
 # there is no network yet for the board image's net.
 if(CROI_ARCH STREQUAL rv64)
   set(_devicetree_entries ${_bootfs_entries})
-  list(FILTER _devicetree_entries INCLUDE REGEX "^(bin/(launcher|devmgr|edu|virtio-.*|hda|rge|nvme|sdhci|xhci|ehci|scmi|k1-syscon|sky1-reset|sky1-audss|k1-emac|k1-pinctrl|k1-gpio|k1-pcie|k1-pcie-phy|k1-usb2-phy|k1-i2c|p1|k1-tsensor|regulator-fixed|mali|linlon|dptx|vpu|kbdfs|mouse|console|proc)|etc/drivers|etc/manifests/(devmgr|kbdfs|mouse|console|proc)\\.manifest)=")
+  list(FILTER _devicetree_entries INCLUDE REGEX "^(bin/(launcher|devmgr|edu|virtio-.*|hda|rge|nvme|sdhci|xhci|ehci|scmi|k1-syscon|sky1-reset|sky1-audss|k1-emac|k1-pinctrl|k1-gpio|k1-pcie|k1-pcie-phy|k1-usb2-phy|k1-i2c|p1|k1-tsensor|regulator-fixed|mali|linlon|dptx|vpu|zhouyi|kbdfs|mouse|console|proc)|etc/drivers|etc/manifests/(devmgr|kbdfs|mouse|console|proc)\\.manifest)=")
   croi_bootfs(bootfs-devicetree "Building bootfs for boot-devicetree-bus"
     ${_devicetree_entries} bin/dt-test=${_dt_test}
     etc/manifests/dt-test.manifest=${PROJECT_SOURCE_DIR}/drivers/bus/dt/tests/native/dt-test.manifest)
@@ -1015,7 +1024,7 @@ endif()
 set(_sd_test ${CMAKE_CURRENT_BINARY_DIR}/sdtest.elf)
 croi_user_program(${_sd_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/block/sdhci/tests/native/Main.swift)
 set(_sdhci_entries ${_bootfs_entries})
-list(FILTER _sdhci_entries INCLUDE REGEX "^(bin/(launcher|devmgr|edu|virtio-.*|hda|rge|nvme|sdhci|xhci|ehci|scmi|k1-syscon|sky1-reset|sky1-audss|k1-emac|k1-pinctrl|k1-gpio|k1-pcie|k1-pcie-phy|k1-usb2-phy|k1-i2c|p1|k1-tsensor|regulator-fixed|mali|linlon|dptx|vpu|kbdfs|mouse|console|proc)|etc/drivers|etc/manifests/(devmgr|kbdfs|mouse|console|proc)\\.manifest)=")
+list(FILTER _sdhci_entries INCLUDE REGEX "^(bin/(launcher|devmgr|edu|virtio-.*|hda|rge|nvme|sdhci|xhci|ehci|scmi|k1-syscon|sky1-reset|sky1-audss|k1-emac|k1-pinctrl|k1-gpio|k1-pcie|k1-pcie-phy|k1-usb2-phy|k1-i2c|p1|k1-tsensor|regulator-fixed|mali|linlon|dptx|vpu|zhouyi|kbdfs|mouse|console|proc)|etc/drivers|etc/manifests/(devmgr|kbdfs|mouse|console|proc)\\.manifest)=")
 croi_bootfs(bootfs-sdhci-test "Building bootfs for boot-sdhci"
   ${_sdhci_entries} bin/sd-test=${_sd_test}
   etc/manifests/sd-test.manifest=${PROJECT_SOURCE_DIR}/drivers/block/sdhci/tests/native/sd-test.manifest)
@@ -1072,7 +1081,7 @@ if(CROI_ARCH STREQUAL arm64)
   # network and keys it uses, and the esp service over the ESP it booted from. Two builds of it, which differ in a
   # marker file and in their command lines: boot-install installs the first and updates it to the second.
   set(_payload_entries ${_cpu_image_entries} ${_cpu_entries})
-  list(FILTER _payload_entries INCLUDE REGEX "^(bin/(launcher|devmgr|edu|virtio-.*|hda|rge|nvme|sdhci|xhci|ehci|scmi|k1-syscon|sky1-reset|k1-emac|k1-pinctrl|k1-gpio|k1-pcie|k1-pcie-phy|k1-usb2-phy|k1-i2c|p1|k1-tsensor|regulator-fixed|mali|linlon|dptx|vpu|kbdfs|mouse|console|proc|bootfs|net|cs|dns|factotum|plumber|cpu|update|rc|ls|cat|mkdir|rm|mv|cp|touch|man|lookman|sig|ps|kill|sleep|plumb)|lib/lib(Rc|SysABI|Sys|IPC|Node|Fs|swiftVectraOSLibc|swiftCore|Commands|Loader|Ring|swiftSynchronization|IPCWire|Trace|Guide|TraceFormat|Directives)\\.so|etc/drivers|etc/launcher/(apps|push)|lib/ndb/|lib/man/|etc/manifests/(devmgr|kbdfs|mouse|console|proc|bootfs|net|cs|dns|factotum|plumber|cpu)\\.manifest)")
+  list(FILTER _payload_entries INCLUDE REGEX "^(bin/(launcher|devmgr|edu|virtio-.*|hda|rge|nvme|sdhci|xhci|ehci|scmi|k1-syscon|sky1-reset|k1-emac|k1-pinctrl|k1-gpio|k1-pcie|k1-pcie-phy|k1-usb2-phy|k1-i2c|p1|k1-tsensor|regulator-fixed|mali|linlon|dptx|vpu|zhouyi|kbdfs|mouse|console|proc|bootfs|net|cs|dns|factotum|plumber|cpu|update|rc|ls|cat|mkdir|rm|mv|cp|touch|man|lookman|sig|ps|kill|sleep|plumb)|lib/lib(Rc|SysABI|Sys|IPC|Node|Fs|swiftVectraOSLibc|swiftCore|Commands|Loader|Ring|swiftSynchronization|IPCWire|Trace|Guide|TraceFormat|Directives)\\.so|etc/drivers|etc/launcher/(apps|push)|lib/ndb/|lib/man/|etc/manifests/(devmgr|kbdfs|mouse|console|proc|bootfs|net|cs|dns|factotum|plumber|cpu)\\.manifest)")
   set(_update_marker1 ${CMAKE_BINARY_DIR}/update-marker-1)
   set(_update_marker2 ${CMAKE_BINARY_DIR}/update-marker-2)
   set(_update_marker3 ${CMAKE_BINARY_DIR}/update-marker-3)

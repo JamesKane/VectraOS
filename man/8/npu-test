@@ -1,0 +1,30 @@
+page npu-test 8
+summary run no-op jobs on the NPU through its driver: one job, and two chained, each completion matched to its job
+src drivers/accel/tests/native/Main.swift drivers/accel/tests/native/npu-test.manifest
+keys npu test zhouyi job tcb chain interrupt noop
+
+# SYNOPSIS
+
+```text
+echo start npu-test >/svc/launcher/ctl
+```
+
+# DESCRIPTION
+
+npu-test runs on a machine whose NPU has zhouyi(3) bound.
+It finds the driver's host in devmgr(8)'s status (a `zhouyi-` host), reads its `status`, writes `noop` to its `ctl`, and reads `status` again.
+The driver then runs, on command pool 0, a job of its own (a command pool created, the job's task control blocks dispatched, their completion interrupt matched to the job's last task, the pool destroyed), then two jobs chained through the first one's hold TCB, and an abort and destroy of the idle pool.
+The program's task is a documented stub that does nothing.
+The run is appended to the status under `ctl run <n>`, with `jobs ok` as its last line where every job ended and none failed.
+
+npu-test exits 0 and prints `npu-test: passed` where the number of `jobs ok` lines grew by one.
+Where no NPU is bound it prints `npu-test: skipped: no NPU is bound` and exits 0; it exits 1 with a line saying why where the driver refuses `noop` or a job doesn't end.
+It is an app in the board's images, started through launcher(8)'s `ctl`; its lines go to the log, and board-test(8) starts it and checks its exit.
+
+# SEE ALSO
+
+zhouyi(3), board-test(8), devmgr(8), launcher(8)
+
+# BUGS
+
+It checks that jobs run and their interrupts are matched, and nothing of what a job computes: no program runs on the NPU yet.

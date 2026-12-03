@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+// bin/npu-test (npu-test(8)): runs the no-op jobs on the NPU through zhouyi(3)'s `ctl`: a job of its own and two
+// chained, each with its completion interrupt matched to it. It writes `noop` to the driver's `ctl` and judges the
+// status the driver then serves. Where no NPU is bound it says so and exits 0.
+
+import Node
+import Sys
+
+@main struct NPUTest {
+  static func fail(_ what: String) -> Never {
+    print("npu-test: FAILED: \(what)")
+    Process.exit(code: 1)
+  }
+
+  static func lines(_ text: String) -> [String] {
+    text.utf8.split(whereSeparator: { $0 == 0x0A }).map { String(decoding: $0, as: UTF8.self) }
+  }
+
+  /// How many lines of `text` are `jobs ok`, indented or not.
+  static func countOK(_ text: String) -> Int {
+    var n = 0
+    for l in lines(text) {
+      var b = Array(l.utf8)
+      while b.first == 0x20 { b.removeFirst() }
+      if b.elementsEqual("jobs ok".utf8) { n += 1 }
+    }
+    return n
+  }
+
+  static func main() {
+    let ns: Namespace
+    do throws(NamespaceError) { ns = try Namespace(Startup.current) } catch { fail("no namespace") }
+    // The driver's host is the one devmgr's status names `zhouyi-...`.
+    var host = ""
+    for l in lines(ns.readText("/svc/devmgr/status") ?? "") {
+      let f = l.utf8.split(separator: 0x20).map { String(decoding: $0, as: UTF8.self) }
+      if f.count >= 6, f[3].utf8.starts(with: "zhouyi-".utf8) { host = f[3] }
+    }
+    guard !host.isEmpty else {
+      print("npu-test: skipped: no NPU is bound")
+      Process.exit(code: 0)
+    }
+    let tree = "/svc/devmgr/drivers/" + host
+    let before = ns.readText(tree + "/status") ?? ""
+    let okBefore = countOK(before)
+    print("npu-test: \(host): the driver's own run: \(okBefore == 1 ? "jobs ok" : "no jobs ok")")
+    guard ns.writeText(tree + "/ctl", "noop\n") else { fail("the driver refused `noop`") }
+    let after = ns.readText(tree + "/status") ?? ""
+    var inRun = false
+    for l in lines(after) {
+      if l.utf8.starts(with: "ctl run".utf8) { inRun = true }
+      if inRun { print("npu-test: \(l)") }
+    }
+    guard countOK(after) == okBefore + 1 else { fail("the jobs didn't all end (a `jobs ok` line is missing)") }
+    print("npu-test: passed")
+    Process.exit(code: 0)
+  }
+}

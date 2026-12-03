@@ -1,0 +1,74 @@
+page zhouyi 3
+summary the NPU driver: the CIX Sky1's Arm China Zhouyi X2 identified, reset and initialised, and no-op jobs run on its command pool, their interrupts matched to them
+src drivers/accel/zhouyi/Main.swift drivers/accel/zhouyi/Device.swift drivers/accel/zhouyi/Jobs.swift drivers/accel/zhouyi/driver.manifest drivers/accel/zhouyi/lib/Registers.swift drivers/accel/zhouyi/lib/BringUp.swift drivers/accel/zhouyi/lib/Pool.swift drivers/accel/zhouyi/lib/TCB.swift
+keys npu zhouyi aipu accelerator tsm command pool tcb cluster core tec aiff soft reset partition job interrupt hold stub cix sky1 orange pi
+
+# DESCRIPTION
+
+zhouyi drives the neural processing unit of the CIX Sky1 (ACPI `CIXH4000`), an Arm China Zhouyi X2 that identifies itself as Zhouyi ISA version 3.
+The unit has a task scheduling manager (the TSM), which takes command pools, walks chains of 128-byte task control blocks (TCBs) in memory and dispatches their tasks to cores.
+devmgr(8) starts zhouyi for the unit:
+
+```text
+driver zhouyi
+class accel
+match acpi CIXH4000
+dma-bits 31
+coherence noncoherent zhouyi-npu 00 section 0.4; the DSDT's _CCA 0
+power-up graph
+```
+
+The unit has no clock and no reset in firmware's tables, and its one SCMI power domain is the DVFS domain (8), not a power domain.
+Its power is ACPI's: the unit's power resource `PPRS` and, for each of the three core devices below it (`CRE0` to `CRE2`, `CIXH4010`), `PRS0` to `PRS2`.
+devmgr runs them as the unit's own (`power-up graph`, driver(6)): each sets a gate word in the unit's RCSU, at 0x14250000, and repairs the memories of the top or of the core.
+The driver is given the unit's register window, its interrupt (SPI 327) and a BTI: the unit's one stream, 0x1E, is behind the display SMMU, so its addresses are IOVAs.
+Its addresses are 32-bit offsets from a base, and no mapping may use the top gigabyte of a 4 GiB window, so `dma-bits 31` keeps everything below 2 GiB and ASID 0's base is 0.
+Before it reads a register the driver reads `/dev/acpi/power` and refuses to go on unless every power resource says on.
+
+What it does, in order, each step reading before it writes:
+
+1. The identification: `TSM_REVISION` (0x050) must be 0x00010000 or 0x00010003, the v3 part; `TSM_BUILD_INFO` (0x014) gives the number of command pools and the most partitions; each of the eight clusters' `CLUSTER_CONFIG` gives whether it is present and its cores, AIFFs and TECs a core. These are reads only.
+2. The global soft reset: 1 written to `TSM_SOFT_RESET`, 50 microseconds, and the word read back, which must be 0x2 (it is read again for up to a millisecond).
+3. The partition's initialisation: cluster 0 enabled in partition 0 with all its cores, AIFFs and TECs, command pool 0 serving partition 0, non-secure, with its interrupt enables at 0x63D, and the tick counter stopped and cleared.
+4. A no-op job: three pages of pinned memory hold TCBs; pool 0 is created; the first job is dispatched with a new head, its completion interrupt awaited (up to 200 ms, in slices of 2 ms, so that an event no interrupt announced is found by looking at the pool and counted apart) and matched to the job; the pool is destroyed.
+5. Two chained jobs: the pool is created, job A dispatched with a new head, job B linked behind A's hold TCB (A's `next` written, then a barrier) and dispatched as a continuation; both completions are awaited and matched.
+6. An abort of the idle pool, and its destroy.
+
+A job is a chain of TCBs: an init TCB (type 0: its `next`, the grid's id, and ASID 0 at base 0 with read and write enabled and size code 0), a group of four task TCBs (one for each TEC of a core, the layout of Arm China's user-mode driver) whose last also enables the core-level and cluster-level interrupts, and the hold TCB, a copy of the last task TCB with only its `next`, flag, `spc` and `tcbp` changed, which ends the chain.
+Every task TCB's `spc` is the stub of NPU code in the hold TCB's buffer (the 16 bytes the spec gives, at offset 256), so a task runs the stub and ends.
+The TSM raises one done interrupt for a job's last task TCB (pool status `0x201`, the TCB pointer the task's `tcbp`) and a second for the hold TCB; the driver ends the job at the first.
+A step that fails stops it there; a pool that does not complete is aborted and destroyed.
+
+`ctl` runs steps 4 to 6 again (npu-test(8)).
+The jobs are checked at boot against a budget: the first job's time from dispatch to its matched completion (`accel.zhouyi.noop_job_us`, limit 100 ms) and the bring-up's (`accel.zhouyi.bringup_ms`, limit 200).
+
+# FILES
+
+The tree is served in devmgr(8)'s, at `drivers/zhouyi-acpi-_SB_.NPU0`.
+
+: `status`
+  Read only.
+  `property <name> <value>` for each of the device's `_DSD` properties as devmgr read them; `power resources: on`; `interrupt <n>` (or `no interrupt granted`), `BTI granted` (or `no BTI granted`); `TSM_REVISION <hex>: Zhouyi v3 (ISA version 5), implementation <n>, part <n>.<n>, r<n>p<n>`; `TSM_BUILD_INFO <hex>: <n> command pools, up to <n> partitions; TSM_STATUS <hex>`; for each present cluster `cluster <n> CLUSTER_CONFIG <hex>: <n> cores, <n> AIFFs and <n> TECs a core`; `probed`.
+  Then `soft reset: TSM_SOFT_RESET read back 0x2`, `partition 0 initialised: CLUSTER_CONTROL <hex>, pool 0 secure <n>, interrupts <hex>`, `TSM_STATUS <hex>` and `initialised`.
+  Then the jobs: `jobs: TCB pages at ...`, a line for each interrupt (`interrupt <n>: INTR_STATUS <hex>, TCB <hex>, signal flag <hex>, tick <hex>`) and for each change of the pool's status, `job 1 (<layout>): ended, matched to its last task TCB <hex>, <n> us`, `pool 0 destroyed: yes`, `job A dispatched, before B is linked: <the pool's registers>`, `chain: both jobs ended, each matched to its last task TCB`, a line for each interrupt that follows it within 20 ms (`after B's last task (its hold TCB is <hex>): INTR_STATUS <hex>, TCB <hex>, tick <hex>`, or `no further interrupt in 20 ms`), `abort of an idle pool: accepted; destroy: accepted`, `jobs run <n>, interrupts <n>, events found by polling <n>, errors <n>` and `jobs ok`.
+  Where a job didn't complete, the pool's registers are given (`no completion: TSM_STATUS <hex>, CONFIG <hex>, STATUS <hex>, ...`).
+  The last lines are the budgets.
+  Where a step failed, a line is `FAILED at <step>: <why>`, the step one of `probe`, `reset`, `partition` or `jobs`.
+
+: `ctl`
+  Write only.
+  `noop`: the jobs again; their lines are appended to `status` under `ctl run <n>`.
+  `probe`: one job for each of several chains with segment MMU TCBs after the init TCB (below), each judged by whether its completion comes, appended the same way.
+
+# SEE ALSO
+
+devmgr(8), driver(6), scmi(3), vpu(3), mali(3), npu-test(8), board-test(8)
+
+# BUGS
+
+No program runs on the unit yet: the loader for the compiler's output (Arm China's Compass compiler, run on the host) is not written, and the driver serves no job interface and no `/dev/accel`.
+A job takes the segment MMU TCBs behind its init TCB only as the user-mode driver writes them for the cluster's three cores: two TCBs (cores 0 and 1 in the first, core 2 in the second, each slot's control word 0x31) and `[20:16]` of the init TCB's flag 0x3; the TSM reports an error at the dispatch for one TCB with `[20:16]` 0x1 (as for one core) or for `[20:16]` 0x7, and takes `[20:16]` 0 with no such TCB, which is how jobs are built by default.
+The unit's frequency (SCMI performance domain 8) is left as firmware set it.
+The cores' memory repair is the DSDT's `DMRP` block, run by devmgr's AML; its pass is not read here, and neither is the S5 block's reset state.
+Only a group of the TECs' number (four) has been run on the board; a group of one task is tried only if it fails.
+A job that never completes is recovered by aborting its pool and destroying it; nothing resets the unit after a hang, and nothing yet times out the interrupt's absence except the 200 ms wait.

@@ -70,6 +70,27 @@ func theSky1sTablesPassEveryCheck() throws {
   #expect(findings.isEmpty, report(findings))
 }
 
+/// The NPU's power is its cores' too: its three CIXH4010 devices hold the resources devmgr runs with its own, so the
+/// NPU is a powered device and its three cores are devices of the board that zhouyi's record leaves alone.
+@Test(.enabled(if: hasSky1, skyNote))
+func theSky1sNPUIsPoweredAndItsCoreDevicesAreLeftToIt() throws {
+  let board = try sky1()
+  var npu = 0
+  var cores = 0
+  for d in board.devices {
+    guard case .acpi(let a) = d.bus else { continue }
+    if a.hid == "CIXH4000" {
+      npu += 1
+      #expect(a.powered)
+    }
+    if a.hid == "CIXH4010" {
+      cores += 1
+      #expect(try index().leftAlone(d) != nil)
+    }
+  }
+  #expect(npu == 1 && cores == 3, "\(npu) NPUs, \(cores) cores")
+}
+
 /// The RV2's tree passes every check but one, which is open: its two EHCI
 /// controllers' second `reg` is a word of the APMU's page (0xd428287c and
 /// 0xd4282bc4, their VBUS drive bits), which k1-syscon(3) owns, so devmgr's

@@ -280,6 +280,9 @@ let ipc: [Target] = [
   .target(name: "Mali", path: "drivers/gpu/mali/lib", swiftSettings: tier0),
   // The Sky1's video engine (drivers/video/vpu, D207): its registers, bring-up, per-session MMU, firmware image,
   // queues and boot handshake (bin/vpu compiles them in).
+  // The Sky1's NPU (drivers/accel/zhouyi): its registers, bring-up, command pool and TCBs (bin/zhouyi compiles them in).
+  .target(name: "Zhouyi", path: "drivers/accel/zhouyi/lib", swiftSettings: tier0),
+  .testTarget(name: "ZhouyiTests", dependencies: ["Zhouyi"], path: "drivers/accel/zhouyi/tests"),
   .target(name: "VPU", path: "drivers/video/vpu/lib", swiftSettings: tier0),
   .testTarget(name: "VPUTests", dependencies: ["VPU"], path: "drivers/video/vpu/tests"),
   // The video class (D207): a device as sessions in clonable directories, each with its ctl and a ring pair and
