@@ -56,6 +56,7 @@ func readFirmware(_ ns: Namespace?, _ path: String) -> [UInt8] {
     var lsidCount = 0, usableCores = 0
     var booted = false
     var images: [String] = []
+    var host: VPUHost?
 
     do throws(StepFailed) {
       guard let rcsuRegs = try? resources.map(bar: 0) else { throw StepFailed(step: step, text: "no RCSU window") }
@@ -98,6 +99,9 @@ func readFirmware(_ ns: Namespace?, _ path: String) -> [UInt8] {
       }
       guard let bti = resources.takeBTI() else { throw StepFailed(step: step, text: "no BTI") }
       let memory = PinnedMemory(bti: bti, coherent: !noncoherent)
+      guard let made = try? VPUHost(memory: memory, engine: engine, probe: probe, files: files) else {
+        throw StepFailed(step: step, text: "no doorbell counter")
+      }
 
       // The handshake. A first attempt as the spec lays the address space out; if no core starts, a second with a zero
       // page at each instance's base, which the spec doesn't say but a core reading the start of instance 0 might need.
@@ -113,6 +117,7 @@ func readFirmware(_ ns: Namespace?, _ path: String) -> [UInt8] {
       status.append("firmware booted: \(bootImage) \(image.version), protocol \(image.protocolMajor).\(image.protocolMinor), on core \(outcome.core ?? -1)")
       status.append("budget name=video.vpu.boot_ms value=\(outcome.milliseconds) unit=ms limit=2000")
       booted = true
+      host = made
       headline += ", firmware \(image.version) protocol \(image.protocolMajor).\(image.protocolMinor) booted in \(outcome.milliseconds) ms"
     } catch {
       status.append("FAILED at \(error.step): \(error.text)")
@@ -130,9 +135,16 @@ func readFirmware(_ ns: Namespace?, _ path: String) -> [UInt8] {
       // `start` until the host runs a codec on the engine.
       let shown = text
       let up = booted
-      let spec = VideoCatalog.engine(images: images, lsids: lsidCount, cores: usableCores, ready: { up })
+      let running = host
+      let spec = VideoCatalog.engine(
+        images: images, lsids: lsidCount, cores: usableCores, ready: { up },
+        makeEngine: { image, ready in
+          if let running { return HardwareEngine(host: running, image: image) }
+          return FirmwareEngine(image: image, ready: ready)
+        })
       let device = VideoDevice(tree: tree, spec: spec, status: { shown })
       device.install()
+      if let running { startPoller(device, running.wake) }
       guard let export = startup.export() else { Process.exit(code: 2) }
       try tree.serve(export)
       try dispatcher.run()
@@ -141,4 +153,19 @@ func readFirmware(_ ns: Namespace?, _ path: String) -> [UInt8] {
     }
     _ = consume resources
   }
+}
+
+/// The thread that works the sessions whose engine runs by itself: every millisecond while one has work in flight,
+/// and asleep on the doorbell the sessions ring when none has.
+func startPoller(_ device: VideoDevice, _ wake: EngineWake) {
+  _ = try? Thread.spawn {
+    while true {
+      wake.wait()
+      var idle = 0
+      while idle < 3 {
+        if device.pollEngines() { idle = 0 } else { idle += 1 }
+        sleep(until: Clock.monotonic() + 1_000_000)
+      }
+    }
+  }.release()
 }

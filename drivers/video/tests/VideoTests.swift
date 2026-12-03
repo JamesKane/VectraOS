@@ -828,3 +828,242 @@ struct Decoder: ~Copyable {
   #expect(failed == .io)
   #expect(has(try root.readText("caps"), "sessions 0\n"))
 }
+
+// MARK: An engine that works by itself
+
+/// A model of an engine that works a session's buffers by itself, as the firmware's does: a bitstream buffer
+/// submitted brings a sequence, which waits for its flush; after it, each bitstream buffer is finished with a
+/// frame in the next frame buffer it holds, the frame's first byte the buffer's tag.
+final class ModelEngine: FirmwareEngine, @unchecked Sendable {
+
+
+  var closed = false
+  var announced = false
+  var answered = false
+  var inputs: [(index: Int, flags: UInt32, tag: UInt64, length: Int)] = []
+  var outputs: [(index: Int, buffer: PoolBuffer)] = []
+  var out: [EngineEvent] = []
+  var flushes: [PortRole] = []
+  var discards = 0
+
+  override var isAsynchronous: Bool { true }
+  override var wantsPolling: Bool { !inputs.isEmpty }
+
+  override func open(_ config: EngineConfig) -> EngineOpen {
+    guard config.lsid != nil else { return .refused("no slot") }
+    return .ok(bytes: 8192)
+  }
+
+  override func submit(_ role: PortRole, index: Int, buffer: PoolBuffer, offset: Int, length: Int, flags: UInt32, tag: UInt64) -> Bool {
+    if role == .input { inputs.append((index, flags, tag, length)) } else { outputs.append((index, buffer)) }
+    return true
+  }
+
+  override func poll() -> [EngineEvent] {
+    if !announced, !inputs.isEmpty {
+      announced = true
+      out.append(.sequence(SequenceInfo(width: 64, height: 48, format: .nv12, buffers: 4, frameBytes: 4608)))
+    }
+    while answered, let i = inputs.first {
+      if i.length == 0 {
+        out.append(.inputDone(index: i.index, flags: i.flags & VideoFlags.endOfStream))
+        inputs.removeFirst()
+        continue
+      }
+      guard let o = outputs.first else { break }
+      if let mapping = try? VMO.map(o.buffer.vmo, length: 4096) { mapping.write([UInt8(truncatingIfNeeded: i.tag)], at: 0) }
+      out.append(.frame(index: o.index, tag: i.tag, flags: i.flags & VideoFlags.endOfStream,
+                        frame: FrameDescriptor.packed(.nv12, width: 64, height: 48), length: 4608))
+      out.append(.inputDone(index: i.index, flags: i.flags & VideoFlags.endOfStream))
+      outputs.removeFirst()
+      inputs.removeFirst()
+    }
+    let r = out
+    out = []
+    return r
+  }
+
+  override func flush(_ role: PortRole) -> Bool {
+    flushes.append(role)
+    if role == .output {
+      outputs = []
+      answered = true
+    } else {
+      inputs = []
+    }
+    return true
+  }
+
+  override func discard(_ role: PortRole) { discards += 1 }
+  override func close() { closed = true }
+}
+
+/// The engines a harness made, for the test that owns it (tests run in parallel, so nothing is shared).
+final class MadeEngines: @unchecked Sendable {
+  let lock = Lock()
+  var made: [ModelEngine] = []
+  var list: [ModelEngine] { lock.withLock { made } }
+}
+
+func modelHarness() throws -> (Harness, MadeEngines) {
+  let engines = MadeEngines()
+  let h = try Harness(
+    VideoCatalog.engine(
+      images: ["h264dec"], lsids: 4, cores: 4, ready: { true },
+      makeEngine: { image, ready in
+        let e = ModelEngine(image: image, ready: ready)
+        engines.lock.withLock { engines.made.append(e) }
+        return e
+      }))
+  return (h, engines)
+}
+
+/// Works the engines until `done`, as the polling thread does.
+func poll(_ h: Harness, until done: () -> Bool) {
+  for _ in 0..<2000 {
+    _ = h.device.pollEngines()
+    if done() { return }
+    usleep(1000)
+  }
+}
+
+@Test func aSessionOfAnEngineThatWorksByItselfDecodesThroughTheClassFlow() throws {
+  let (h, engines) = try modelHarness()
+  defer { h.end() }
+  var s = try Session(h)
+  try s.command("codec h264 dec\nformat nv12\n")
+  var input = try s.port("in"), output = try s.port("out")
+  try output.attachTimeline()
+  var bits: [Buf] = []
+  for _ in 0..<4 {
+    let b = try Buf(4096)
+    _ = try input.register(b.vmo, size: b.size)
+    bits.append(b)
+  }
+  try s.command("start\n")
+  #expect(engines.list.count == 1)
+  // The first buffer finds the sequence, and the decoder waits for a pool.
+  bits[0].put([1, 2, 3])
+  _ = input.submit(SubmitSlot(tag: 5, buffer: 0, length: 3))
+  poll(h) { has((try? s.status()) ?? "", "state awaiting\n") }
+  #expect(has(try s.status(), "pending 64 48 nv12 4 4608\n"))
+  // A pool that fits answers it; the engine is flushed, and goes on.
+  var frames: [Buf] = []
+  for _ in 0..<4 {
+    let b = try Buf(4608)
+    _ = try output.register(b.vmo, size: b.size)
+    frames.append(b)
+  }
+  #expect(has(try s.status(), "state running\n") && engines.list[0].flushes == [.output])
+  for i in 0..<4 { _ = output.submit(SubmitSlot(buffer: UInt32(i))) }
+  // More pictures: each is the next frame buffer, with the input's tag, its descriptor and its fence.
+  for k in 1...2 {
+    bits[k].put([UInt8(k)])
+    _ = input.submit(SubmitSlot(tag: UInt64(5 + k), buffer: UInt32(k), length: 1))
+  }
+  var done: [Completion] = []
+  poll(h) {
+    if let more = try? output.reap(wait: false) { done += more }
+    return done.count >= 3
+  }
+  #expect(done.map { $0.tag } == [5, 6, 7])
+  #expect(done.map { $0.fence } == [1, 2, 3])
+  #expect(done.allSatisfy { $0.frame == FrameDescriptor.packed(.nv12, width: 64, height: 48) && $0.length == 4608 })
+  #expect(done.allSatisfy { $0.flags & VideoFlags.endOfFrame != 0 })
+  #expect(done.map { $0.buffer } == [0, 1, 2] && frames[0].get(1) == [5] && frames[2].get(1) == [7])
+  #expect(output.timelineValue() == 3)
+  var consumed: [Completion] = []
+  poll(h) {
+    if let more = try? input.reap(wait: false) { consumed += more }
+    return consumed.count >= 3
+  }
+  #expect(consumed.map { $0.tag } == [5, 6, 7])
+  // The end of stream: an input with no bytes, and the event.
+  _ = input.submit(SubmitSlot(flags: VideoFlags.endOfStream, tag: 9, buffer: 3, length: 0))
+  poll(h) { engines.list[0].inputs.isEmpty && engines.list[0].announced && has((try? s.status()) ?? "", "held 0 submitted 4 completed 4") }
+  let st = try s.status()
+  #expect(has(st, "frames 3 bytes-in 5 bytes-out 13824 sequences 1 errors 0\n") && has(st, "copies 0\n"), "\(st)")
+  // `flush out` has the engine hand its frames back, drops the pool and tells the engine to let go of it.
+  try s.command("flush out\n")
+  #expect(engines.list[0].flushes == [.output, .output] && engines.list[0].discards == 1)
+  #expect(has(try s.status(), "out rings 8 8 pool 0 held 0 "))
+  try s.command("close\n")
+  #expect(engines.list[0].closed)
+}
+
+@Test func aSequenceAnsweredByReuseFlushesTheEngineAndRequeuesItsFrames() throws {
+  let (h, engines) = try modelHarness()
+  defer { h.end() }
+  var s = try Session(h)
+  try s.command("codec h264 dec\n")
+  var input = try s.port("in"), output = try s.port("out")
+  var bits: [Buf] = []
+  var frames: [Buf] = []
+  for _ in 0..<2 {
+    let b = try Buf(4096)
+    _ = try input.register(b.vmo, size: b.size)
+    bits.append(b)
+  }
+  // The pool is there before the sequence, and its buffers are given to the engine.
+  for _ in 0..<4 {
+    let b = try Buf(4608)
+    _ = try output.register(b.vmo, size: b.size)
+    frames.append(b)
+  }
+  try s.command("start\n")
+  for i in 0..<4 { _ = output.submit(SubmitSlot(buffer: UInt32(i))) }
+  bits[0].put([1])
+  _ = input.submit(SubmitSlot(tag: 1, buffer: 0, length: 1))
+  poll(h) { has((try? s.status()) ?? "", "state awaiting\n") }
+  try s.command("reuse\n")
+  #expect(has(try s.status(), "state running\n") && engines.list[0].flushes == [.output])
+  // The engine's flush emptied its list; the session gave the four buffers again, and the picture comes.
+  var got: [Completion] = []
+  poll(h) {
+    if let more = try? output.reap(wait: false) { got += more }
+    return got.count >= 1
+  }
+  #expect(got.first?.tag == 1 && got.first?.buffer == 0)
+  try s.command("close\n")
+}
+
+@Test func anEngineThatFailsStopsTheSessionAndGivesItsBuffersBack() throws {
+  let (h, engines) = try modelHarness()
+  defer { h.end() }
+  var s = try Session(h)
+  try s.command("codec h264 dec\n")
+  var input = try s.port("in"), output = try s.port("out")
+  let b = try Buf(4096), f = try Buf(4608)
+  _ = try input.register(b.vmo, size: b.size)
+  _ = try output.register(f.vmo, size: f.size)
+  try s.command("start\n")
+  _ = output.submit(SubmitSlot(buffer: 0))
+  _ = input.submit(SubmitSlot(tag: 1, buffer: 0, length: 1))
+  poll(h) { has((try? s.status()) ?? "", "held 1 submitted 1") }
+  engines.list[0].out.append(.failed(code: VideoError.engine, text: "the firmware reported an error: out of memory"))
+  poll(h) { has((try? s.status()) ?? "", "state stopped\n") }
+  let backIn = try input.reap(wait: true), backOut = try output.reap(wait: true)
+  #expect(backIn.first?.flags == VideoFlags.rejected && backOut.first?.flags == VideoFlags.rejected)
+  #expect(has(try s.status(), "refused the firmware reported an error: out of memory\n"))
+  try s.command("close\n")
+}
+
+@Test func aSessionWithNoSlotIsRefusedByAnEngineThatNeedsOne() throws {
+  let h = try Harness(
+    VideoCatalog.engine(
+      images: ["h264dec"], lsids: 1, cores: 4, ready: { true }, makeEngine: { image, ready in ModelEngine(image: image, ready: ready) }))
+  defer { h.end() }
+  var first = try Session(h)
+  var second = try Session(h)
+  try second.command("codec h264 dec\n")
+  var input = try second.port("in"), output = try second.port("out")
+  _ = input
+  _ = output
+  var refused: NodeError?
+  do throws(Client.Failure) { try second.ctl.writeText("start\n") } catch {
+    if case .remote(let e) = error { refused = e }
+  }
+  let secondStatus = try second.status()
+  #expect(refused == .unsupported && has(secondStatus, "lsid -\n"))
+  try first.command("close\n")
+}

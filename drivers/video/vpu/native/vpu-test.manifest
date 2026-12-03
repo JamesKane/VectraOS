@@ -1,0 +1,9 @@
+# vpu-test (vpu-test(8)): the engine decoding an H.264 stream of I_PCM macroblocks, written by the test itself,
+# through the video class, its frames compared byte for byte. An app in the board images, started by
+# `echo start vpu-test >/svc/launcher/ctl`; its lines go to the log, and where no video device is the engine's it
+# fails.
+service vpu-test
+program vpu-test
+app vpu-test
+test
+mount /dev devmgr/dev

@@ -97,6 +97,10 @@ public enum VideoFlags {
   public static let corrupt: UInt32 = 16
   /// The host gave the buffer back unused (a flush, a close, a refusal).
   public static let rejected: UInt32 = 32
+  /// The engine still uses the frame as a reference: the client reads it and returns it, and nothing writes it before.
+  public static let reference: UInt32 = 64
+  /// A frame decoded but not to be shown.
+  public static let decodeOnly: UInt32 = 128
 }
 
 /// A sequence's parameters: what a decoder found in the stream, and the

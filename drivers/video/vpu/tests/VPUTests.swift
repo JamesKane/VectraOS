@@ -643,3 +643,221 @@ func firmwareSends(_ fw: PageModel, _ code: UInt16, _ payload: [UInt8], at index
   #expect(engine.stores.map { $0.offset - base } == [LSIDRegister.schedule, LSIDRegister.allocation])
   #expect(c.detach(lsid: 3) == nil)
 }
+
+// MARK: - The decoder's conversation
+
+final class LinkModel {
+  var link: VPUDecoderLink<PageModel>
+  let messageHost: PageModel, messageFirmware: PageModel
+  let inputHost: PageModel, inputFirmware: PageModel
+  let outputHost: PageModel, outputFirmware: PageModel
+  var messageIndex = 0, inputIndex = 0, outputIndex = 0
+
+  init(major: Int = 3, minor: Int = 5) {
+    messageHost = PageModel()
+    messageFirmware = PageModel()
+    inputHost = PageModel()
+    inputFirmware = PageModel()
+    outputHost = PageModel()
+    outputFirmware = PageModel()
+    link = VPUDecoderLink(
+      messages: VPUChannel(host: messageHost, firmware: messageFirmware),
+      inputs: VPUChannel(host: inputHost, firmware: inputFirmware),
+      outputs: VPUChannel(host: outputHost, firmware: outputFirmware), protocolMajor: major, protocolMinor: minor)
+  }
+
+  func say(_ code: UInt16, _ payload: [UInt8] = []) { firmwareSends(messageFirmware, code, payload, at: &messageIndex) }
+  func returnInput(_ d: VPUBitstreamDescriptor) {
+    firmwareSends(inputFirmware, VPUBuffers.bitstreamCode, VPUBuffers.bitstream(d).payload, at: &inputIndex)
+    say(2005)
+  }
+  func returnFrame(_ payload: [UInt8]) {
+    firmwareSends(outputFirmware, VPUBuffers.frameCode, payload, at: &outputIndex)
+    say(2006)
+  }
+}
+
+func le16(_ v: Int) -> [UInt8] { [UInt8(v & 255), UInt8(v >> 8 & 255)] }
+func le32(_ v: UInt32) -> [UInt8] { (0..<4).map { UInt8(truncatingIfNeeded: v >> UInt32(8 * $0)) } }
+
+/// A returned frame descriptor's bytes: a picture of `w` by `h` in the planes given.
+func returnedFrame(handle: UInt64, tag: UInt64, flags: UInt32, w: Int, h: Int, planes: [UInt32], strides: [UInt32]) -> [UInt8] {
+  var b = [UInt8](repeating: 0, count: 72)
+  VPUBuffers.put64(&b, 0, handle)
+  VPUBuffers.put64(&b, 8, tag)
+  VPUBuffers.put32(&b, 16, flags)
+  VPUBuffers.put16(&b, 20, UInt16(h))
+  VPUBuffers.put16(&b, 22, UInt16(w))
+  VPUBuffers.put16(&b, 24, VPUBuffers.formatNV12)
+  for i in 0..<3 {
+    VPUBuffers.put32(&b, 28 + 4 * i, planes[i])
+    VPUBuffers.put32(&b, 52 + 4 * i, strides[i])
+  }
+  return b
+}
+
+@Test func aBitstreamDescriptorIsFortyBytesInTheSpecsOrder() {
+  let m = VPUBuffers.bitstream(
+    VPUBitstreamDescriptor(
+      handle: 0x0102_0304_0506_0708, tag: 0x1112_1314_1516_1718, flags: 0x10 | 0x10_0000, allocated: 0x1000, offset: 0, length: 0x234,
+      address: 0x2000_1000))
+  #expect(m.code == 3002 && m.payload.count == 40)
+  #expect(Array(m.payload[0..<8]) == [8, 7, 6, 5, 4, 3, 2, 1])
+  #expect(Array(m.payload[8..<16]) == [0x18, 0x17, 0x16, 0x15, 0x14, 0x13, 0x12, 0x11])
+  #expect(Array(m.payload[16..<20]) == le32(0x10_0010))
+  #expect(Array(m.payload[20..<24]) == le32(0x1000))
+  #expect(Array(m.payload[24..<28]) == le32(0))
+  #expect(Array(m.payload[28..<32]) == le32(0x234))
+  #expect(Array(m.payload[32..<36]) == le32(0x2000_1000))
+  #expect(VPUBuffers.parseBitstream(m)?.length == 0x234)
+  #expect(VPUBuffers.parseBitstream(m)?.address == 0x2000_1000)
+}
+
+@Test func anEmptyFrameIsSeventyTwoBytesPlanarWithItsStridesAndCapacity() {
+  let m = VPUBuffers.emptyFrame(
+    handle: 5, format: VPUBuffers.formatNV12, planes: [0x7000_0000, 0x7000_5A00, 0], strides: [160, 160, 0], maxWidth: 160,
+    maxHeight: 144)
+  #expect(m.code == 3001 && m.payload.count == 72)
+  #expect(Array(m.payload[0..<8]) == [5, 0, 0, 0, 0, 0, 0, 0])
+  #expect(Array(m.payload[24..<26]) == [0x01, 0x02])
+  #expect(Array(m.payload[28..<32]) == le32(0x7000_0000))
+  #expect(Array(m.payload[32..<36]) == le32(0x7000_5A00))
+  #expect(Array(m.payload[36..<40]) == le32(0))
+  #expect(Array(m.payload[52..<56]) == le32(160))
+  #expect(Array(m.payload[56..<60]) == le32(160))
+  #expect(Array(m.payload[64..<66]) == le16(160) && Array(m.payload[66..<68]) == le16(144))
+  // The planes' VAs are where a returned frame's are read from.
+  let f = VPUBuffers.parseFrame(m)
+  #expect(f?.planes == [0x7000_0000, 0x7000_5A00, 0] && f?.strides == [160, 160, 0] && f?.hasPicture == false)
+}
+
+@Test func aReturnedFrameHasAPictureOnlyWithAPresentFlagAndASize() {
+  let planes: [UInt32] = [0x7000_0000, 0x7000_5A00, 0], strides: [UInt32] = [160, 160, 0]
+  func parsed(_ flags: UInt32, w: Int = 160, h: Int = 144) -> VPUFrameDescriptor? {
+    VPUBuffers.parseFrame(
+      VPUMessage(code: 3001, payload: returnedFrame(handle: 3, tag: 9, flags: flags, w: w, h: h, planes: planes, strides: strides)))
+  }
+  #expect(parsed(0x4)?.hasPicture == true)
+  #expect(parsed(0x8)?.hasPicture == true)
+  #expect(parsed(0)?.hasPicture == false)
+  #expect(parsed(0x4, w: 0)?.hasPicture == false)
+  #expect(parsed(0x4 | 0x1_0000)?.endOfStream == true)
+  #expect(parsed(0x1000)?.rejected == true && parsed(0x2000 | 0x4)?.corrupt == true)
+  #expect(parsed(0x4)?.tag == 9 && parsed(0x4)?.handle == 3 && parsed(0x4)?.visibleWidth == 160)
+  #expect(VPUBuffers.parseFrame(VPUMessage(code: 3001, payload: [0, 0])) == nil)
+}
+
+@Test func aDecoderSessionStartsWithItsOptionsBetweenTheJobAndGo() {
+  let plain = VPUDecoderOptions().startMessages(cores: 4, frames: 0)
+  #expect(plain.map { $0.code } == [1013, 1010, 1009, 1010, 1001, 1006])
+  #expect(plain[3].payload == [1, 0, 0, 0, 1, 0, 0, 0])  // option 1, start codes
+  let both = VPUDecoderOptions(nalFormat: 4, frameReorder: false).startMessages(cores: 2, frames: 1)
+  #expect(both.map { $0.code } == [1013, 1010, 1009, 1010, 1010, 1001, 1006])
+  #expect(both[3].payload == [8, 0, 0, 0, 0, 0, 0, 0])  // option 8, no reordering
+  #expect(both[4].payload == [1, 0, 0, 0, 4, 0, 0, 0])
+  #expect(both[2].payload == [2, 0, 1, 0, 0, 0, 0, 0])
+}
+
+@Test func theAllocationAndTheSequenceTogetherAreTheDecodersSequence() {
+  let m = LinkModel()
+  m.say(2014, le16(160) + le16(144) + le32(0x1000) + [UInt8](repeating: 0, count: 24))
+  m.say(2015, [0, 1, 8, 8, 6, 0, 0, 0])
+  let (events, spoke) = m.link.receive()
+  #expect(!spoke)
+  #expect(events.count == 1)
+  guard case .sequence(let s) = events[0] else {
+    Issue.record("not a sequence")
+    return
+  }
+  #expect(s.allocation.planarWidth == 160 && s.allocation.planarHeight == 144 && s.isEightBit420)
+  #expect(s.buffers == 6 && s.stride == 160 && s.chromaOffset == 160 * 144 && s.frameBytes == 160 * 144 * 3 / 2)
+  #expect(VPUSequence(allocation: s.allocation, planarBuffers: 2).buffers == 4)  // at least 4 (04 section 4.3)
+  #expect(!VPUSequence(allocation: s.allocation, chroma: 2).isEightBit420)
+  #expect(!VPUSequence(allocation: s.allocation, lumaDepth: 10, chromaDepth: 10).isEightBit420)
+}
+
+@Test func aSequenceWithNoAllocationBeforeItIsNotReported() {
+  let m = LinkModel()
+  m.say(2015, [0, 1, 8, 8, 6, 0, 0, 0])
+  #expect(m.link.receive().events.isEmpty)
+  #expect(m.link.seen.last?.hasPrefix("SEQUENCE_PARAMETERS without") == true)
+}
+
+@Test func anInputMessageReadsOneDescriptorOfTheInputReturnRing() {
+  let m = LinkModel()
+  m.returnInput(VPUBitstreamDescriptor(handle: 2, tag: 7, flags: 0x1, allocated: 4096, offset: 0, length: 0, address: 0x2000_0000))
+  m.returnInput(VPUBitstreamDescriptor(handle: 1, tag: 6, flags: 0, allocated: 4096, offset: 0, length: 900, address: 0x2000_2000))
+  let events = m.link.receive().events
+  #expect(events.count == 2)
+  if case .input(let a) = events[0] { #expect(a.handle == 2 && a.tag == 7 && a.flags == 1) } else { Issue.record("first") }
+  if case .input(let b) = events[1] { #expect(b.handle == 1 && b.length == 900) } else { Issue.record("second") }
+}
+
+@Test func anOutputMessageReadsOneFrameDescriptorOfTheOutputReturnRing() {
+  let m = LinkModel()
+  m.returnFrame(returnedFrame(handle: 4, tag: 3, flags: 0x4 | 0x1_0000, w: 160, h: 144, planes: [0x7000_0000, 0x7000_5A00, 0], strides: [160, 160, 0]))
+  let events = m.link.receive().events
+  #expect(events.count == 1)
+  if case .frame(let f) = events[0] {
+    #expect(f.hasPicture && f.endOfStream && f.handle == 4 && f.tag == 3 && f.planes[1] == 0x7000_5A00)
+  } else {
+    Issue.record("not a frame")
+  }
+}
+
+@Test func theSecondIdleInARowIsAnsweredWithAnAcknowledgeAndASwitch() {
+  let m = LinkModel(major: 3, minor: 5)
+  m.say(2013)
+  var (events, spoke) = m.link.receive()
+  #expect(events.isEmpty && spoke && m.link.idles == 1 && !m.link.switchSent)
+  m.say(2013)
+  (events, spoke) = m.link.receive()
+  #expect(spoke && m.link.idles == 2 && m.link.switchSent)
+  // The host page holds an IDLE_ACK, an IDLE_ACK and a SWITCH, a word each (no payload).
+  #expect(m.messageHost.words[4] & 0xFFFF == 1012)
+  #expect(m.messageHost.words[5] & 0xFFFF == 1012)
+  #expect(m.messageHost.words[6] & 0xFFFF == 1005)
+  // A third idle before SWITCHED_OUT doesn't send another switch; the switch-out clears it.
+  m.say(2013)
+  _ = m.link.receive()
+  #expect(m.messageHost.words[7] & 0xFFFF == 1012)
+  #expect(m.messageHost.words[8] == 0)
+  m.say(2002, le32(1000) + le32(0) + le32(0))
+  #expect(m.link.receive().events == [.switchedOut])
+  #expect(!m.link.switchSent)
+}
+
+@Test func anOtherMessageBetweenIdlesStartsTheirCountOver() {
+  let m = LinkModel()
+  m.say(2013)
+  m.say(2009)
+  m.say(2013)
+  let (events, _) = m.link.receive()
+  #expect(events == [.ponged])
+  #expect(m.link.idles == 1 && !m.link.switchSent)
+}
+
+@Test func anOldProtocolIsNotAnsweredWithAnAcknowledge() {
+  let m = LinkModel(major: 3, minor: 0)
+  m.say(2013)
+  let (_, spoke) = m.link.receive()
+  #expect(!spoke)
+}
+
+@Test func theFlushesAndTheFirmwaresErrorsAreEvents() {
+  let m = LinkModel()
+  m.say(2007)
+  m.say(2008)
+  m.say(2010, le32(2) + Array("out of memory".utf8) + [0])
+  m.say(2016, le32(2) + Array("not supported".utf8) + [0])
+  m.say(2016, le32(3) + [0, 0, 0, 0])
+  m.say(2004, [1, 0, 0, 0])
+  m.say(2001, le32(1000))
+  m.say(2011, le32(2))
+  let events = m.link.receive().events
+  #expect(
+    events == [
+      .inputFlushed, .outputFlushed, .error(code: 2, text: "out of memory"), .streamEvent(code: 2, text: "not supported"),
+      .jobDequeued, .switchedIn, .running(true),
+    ])
+}

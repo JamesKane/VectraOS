@@ -74,6 +74,7 @@ A frame's VMO can be passed on whole to whoever shows or samples it.
   Takes no more work; the buffers the host holds stay with it.
 : `flush in`, `flush out`
   Gives back every buffer the host holds at that port, unused (completions with `rejected` and no data).
+  A codec that works by itself, as the engine's firmware does, is asked to hand its buffers back first, and the command waits for it; a picture it had finished meanwhile is completed as a frame.
   `flush out` also drops the port's pool: its buffers are registered again from index 0.
   `flush in` makes a decoder forget the stream, so its next picture is a sequence again.
 : `reuse`
@@ -114,7 +115,7 @@ A submit slot (little-endian):
 ```text
  0  kind (u32)       1 a buffer, 2 a parameter
  4  flags (u32)      end-of-stream 1, sync 2, config 4, end-of-frame 8,
-                     corrupt 16, rejected 32
+                     corrupt 16, rejected 32, reference 64, decode-only 128
  8  tag (u64)        a timestamp copied from an input to the output it makes
 16  buffer (u32)     the pool index
 20  parameter (u32)  a parameter's number
@@ -184,8 +185,10 @@ vpu(3), video-soft(4), video-test(8), node(5), devmgr(8)
 
 # BUGS
 
-The engine's codecs are listed and its sessions are made and set up, but `start` refuses them: the host runs no codec on the engine yet.
-Only the test codec decodes and encodes.
+The engine's H.264 decoder (vpu(3)) runs, for 8-bit 4:2:0 streams in nv12 only; its other codecs and the encoders are listed and its sessions made and set up, but `start` refuses them.
+Besides the engine's decoder, only the test codec decodes and encodes.
+A frame from the engine's decoder has `end-of-frame` and no `sync`: the firmware doesn't say which frames are key frames.
+`flush in` and `flush out` on the engine wait for the firmware to give its buffers back (up to 2 seconds) and fail with `i/o error` if it does not.
 `caps` says nothing of the engine's profiles, levels or largest pictures.
 The class doesn't make a pool's buffers (`alloc`), and takes any VMO as it is, so the engine's cache policy isn't checked.
 The memory budget is the device's, not each client's, and is a count: no kernel account holds the memory.

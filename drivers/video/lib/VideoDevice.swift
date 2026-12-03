@@ -257,3 +257,14 @@ extension VideoSession {
 
   func sessionEnded(_ device: VideoDevice, _ dir: TreeNode) { device.ended(self, dir) }
 }
+
+extension VideoDevice {
+  /// Works every session whose engine works by itself (`SessionEngine.isAsynchronous`): takes what it finished and
+  /// gives it what the clients submitted. True while some engine still has work in flight, so the caller polls again.
+  public func pollEngines() -> Bool {
+    let all = lock.withLock { sessions }
+    var busy = false
+    for s in all where s.pollEngine() { busy = true }
+    return busy
+  }
+}

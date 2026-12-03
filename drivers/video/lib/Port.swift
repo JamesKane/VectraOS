@@ -21,10 +21,10 @@ public enum PortRole: Sendable {
 }
 
 /// One VMO of a pool, mapped.
-final class PoolBuffer {
-  let vmo: Handle
+public final class PoolBuffer {
+  public let vmo: Handle
   let mapping: Mapping
-  let size: Int
+  public let size: Int
   /// With the host, between a submit and its completion.
   var host = false
 
@@ -46,6 +46,8 @@ struct Held {
   var length: Int
   var flags: UInt32
   var tag: UInt64
+  /// Given to an engine that works by itself (`SessionEngine.submit`), which has not returned it.
+  var queued = false
 }
 
 /// What the client attached as the rings.

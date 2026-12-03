@@ -68,9 +68,12 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   eight crashes gone from the cases that had them (docs/boards/orangepi-6-plus/cts.md).
   The video codec (the linlon-vpu spec): vpu(3) brings the engine up
   and boots its firmware on the board (2026-12-03), and the video class
-  (D207, video(3)) is served by a software test codec and by vpu, which
-  refuses to start a codec until H.264 decode runs on the engine, next.
-  Then the NPU.
+  (D207, video(3)) is served by a software test codec and by vpu, whose
+  H.264 decoder runs on the engine for the class (vpu-test, run by
+  board-test, decodes a stream of I_PCM macroblocks of its own writing
+  and compares each frame byte for byte, 2026-12-03). Next: a real
+  stream's prediction and references, HEVC and VP9, the encoders, then the
+  NPU.
 - **Audio** (V6f item 3, begun in QEMU 2026-11-26, on the board
   2026-11-30, D182): the graph and the buffer as the hardware's are decided
   (D179, D180), and its clock is a counter (D181); audio(3)'s class and

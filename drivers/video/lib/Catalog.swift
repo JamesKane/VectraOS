@@ -42,9 +42,11 @@ public enum VideoCatalog {
   /// The engine's device over the firmware images it has (`h264dec` ...): each
   /// is a codec the class lists, which a session can be made of and set up,
   /// and which `start` refuses until the host runs it. `ready` says whether
-  /// the engine came up; `lsids` and `cores` are what it reported.
+  /// the engine came up; `lsids` and `cores` are what it reported. `makeEngine` makes the engine of a firmware image where
+  /// the host runs it (and says whether the engine is up); without it the codecs refuse to start.
   public static func engine(images: [String], lsids: Int, cores: Int, ready: @escaping @Sendable () -> Bool,
-                            budget: Int = engineBudget) -> VideoDeviceSpec {
+                            budget: Int = engineBudget,
+                            makeEngine: (@Sendable (String, Bool) -> SessionEngine)? = nil) -> VideoDeviceSpec {
     var catalog: [CodecEntry] = []
     for image in images {
       guard let (codec, d) = parseImage(image) else { continue }
@@ -56,6 +58,7 @@ public enum VideoCatalog {
       make: { codec, d in
         for image in images {
           if let (c, dir) = parseImage(image), VideoText.same(c, codec), dir == d {
+            if let makeEngine { return makeEngine(image, ready()) }
             return FirmwareEngine(image: image, ready: ready())
           }
         }

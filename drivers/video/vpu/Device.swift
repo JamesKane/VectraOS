@@ -104,6 +104,8 @@ final class Session {
   var blocks: [Block] = []
   var table: VPUPageTable<TablePool>
   var channel: VPUChannel<WordPage, WordPage>
+  var inputChannel: VPUChannel<WordPage, WordPage>
+  var outputChannel: VPUChannel<WordPage, WordPage>
   let rpc: WordPage
   let printBuffer: WordPage
   var regions: [VPUVARegion]
@@ -151,6 +153,8 @@ final class Session {
       self.sizes = sizes
       self.table = built
       self.channel = VPUChannel(host: pages[0], firmware: pages[1], checksums: image.wantsChecksums)
+      self.inputChannel = VPUChannel(host: pages[2], firmware: pages[3], checksums: image.wantsChecksums)
+      self.outputChannel = VPUChannel(host: pages[4], firmware: pages[5], checksums: image.wantsChecksums)
       self.rpc = pages[6]
       self.printBuffer = WordPage(printBlock.address)
       self.regions = [VPUVARegion(start: region0.start, end: region0.end), VPUVARegion(start: region1.start, end: region1.end)]

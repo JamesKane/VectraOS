@@ -6,9 +6,9 @@
 // has one path:
 //
 //   TestCodecEngine  the software codec the class's tests drive, `vxrle`
-//   FirmwareEngine   a codec of the Sky1's video engine, which the engine's
-//                    host starts a session of once the firmware's decode and
-//                    encode are done; today it refuses to start
+//   FirmwareEngine   a codec of the Sky1 video engine, which its host (vpu)
+//                    runs on the hardware: buffers are given to the firmware
+//                    and come back, so the engine works by itself
 //
 // An engine works on the client's buffers in place: it is given the region of
 // the client's bitstream buffer and of its frame buffer, and writes into
@@ -24,16 +24,32 @@ public struct EngineConfig: Sendable {
   public var width: Int
   public var height: Int
   public var options: [EngineOption]
+  /// The engine's hardware session slot the session was given, or nil while it waits for one.
+  public var lsid: Int?
 
   public init(codec: String, direction: VideoDirection, format: FrameFormat, width: Int, height: Int,
-              options: [EngineOption]) {
+              options: [EngineOption], lsid: Int? = nil) {
     self.codec = codec
     self.direction = direction
     self.format = format
     self.width = width
     self.height = height
     self.options = options
+    self.lsid = lsid
   }
+}
+
+/// What an engine that works a session's buffers by itself reports as they happen (`SessionEngine.poll`).
+public enum EngineEvent {
+  /// A decoder found a sequence; it waits for the client's answer.
+  case sequence(SequenceInfo)
+  /// A bitstream buffer the engine has finished with (the end of stream's flag with it).
+  case inputDone(index: Int, flags: UInt32)
+  /// A frame buffer the engine returns: a picture in it (`frame` and `length`), or none (a rejected buffer, or the
+  /// last one of a stream). `flags` are the class's.
+  case frame(index: Int, tag: UInt64, flags: UInt32, frame: FrameDescriptor?, length: Int)
+  /// The engine can go no further: the class's error code and its text.
+  case failed(code: Int32, text: String)
 }
 
 public struct EngineOption: Equatable, Sendable {
@@ -107,6 +123,37 @@ open class SessionEngine {
   }
 
   open func close() {}
+
+  // MARK: An engine that works by itself
+
+  // The firmware's codecs run beside the host: a buffer is given to them and comes back later. An engine that
+  // does so says `isAsynchronous`, and the session gives it each held buffer once (`submit`), asks what it has
+  // finished (`poll`, from whoever polls) and asks it to hand back a port's buffers (`flush`). `probe`, `decode`
+  // and `encode` aren't used for it.
+
+  open var isAsynchronous: Bool { false }
+
+  /// The engine has work in flight that it will report (it wants `poll`ing).
+  open var wantsPolling: Bool { false }
+
+  /// Gives the engine the client's buffer `index` of `role`'s pool: `length` bytes from `offset` of bitstream, or a
+  /// frame to fill. The engine reaches the buffer's pages itself. False if it can't take it.
+  open func submit(_ role: PortRole, index: Int, buffer: PoolBuffer, offset: Int, length: Int, flags: UInt32,
+                   tag: UInt64) -> Bool { false }
+
+  /// What the engine has done since it was last asked.
+  open func poll() -> [EngineEvent] { [] }
+
+  /// Has the engine hand back every buffer it holds of `role`'s port, and waits for it (a bounded wait). True when
+  /// all are back, so the host holds each of them again; false if the engine didn't answer in time. Events that
+  /// came meanwhile are kept for `poll`.
+  open func flush(_ role: PortRole) -> Bool { true }
+
+  /// `role`'s pool is gone: the engine lets go of the buffers it has mapped.
+  open func discard(_ role: PortRole) {}
+
+  /// Lines for the session's status (what the engine's firmware said last).
+  open var statusLines: [String] { [] }
 }
 
 // MARK: The test codec
@@ -211,11 +258,10 @@ public final class TestCodecEngine: SessionEngine, @unchecked Sendable {
 // MARK: The engine's firmware
 
 /// A codec of the Sky1's video engine, as the session's host sees it: which
-/// firmware image runs it, and where the host's side of it stands. The
-/// engine's decode and encode paths are the next piece of the host; until
-/// they are there a session of it is made, takes its options and its
-/// ports, and is refused at `start`.
-public final class FirmwareEngine: SessionEngine, @unchecked Sendable {
+/// firmware image runs it. This base takes a session's options and ports and
+/// refuses `start`; the engine's host (vpu) subclasses it with the codecs it
+/// runs on the hardware.
+open class FirmwareEngine: SessionEngine, @unchecked Sendable {
   /// The firmware image the codec runs (`h264dec`).
   public let image: String
   public let ready: Bool
@@ -229,13 +275,13 @@ public final class FirmwareEngine: SessionEngine, @unchecked Sendable {
     super.init()
   }
 
-  public override func accepts(option name: String, value: String) -> Bool {
+  open override func accepts(option name: String, value: String) -> Bool {
     guard VideoText.number(value) != nil || value.utf8.count > 0 else { return false }
     for o in Self.options where VideoText.same(o, name) { return true }
     return false
   }
 
-  public override func open(_ config: EngineConfig) -> EngineOpen {
+  open override func open(_ config: EngineConfig) -> EngineOpen {
     ready
       ? .refused("\(image): the host doesn't run a codec on the engine yet")
       : .refused("the engine isn't up")
