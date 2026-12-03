@@ -121,17 +121,19 @@ func vkAspects(_ a: ImageAspects) -> UInt32 {
 /// sampler (binding 1) and, where the device has them, every storage image (binding 2).
 @safe final class Heap {
   static let textureCapacity: UInt32 = 4096
-  static let samplerCapacity: UInt32 = 16
+  /// Slots in the sampler array: what the host allows of `SamplerHeapSizing.wanted` (`HostFeatures.samplerSlots`).
+  let samplerCapacity: UInt32
   let layout: VkDescriptorSetLayout
   let pool: VkDescriptorPool
   let set: VkDescriptorSet
 
-  @safe init(_ c: VulkanCommands, _ device: VkDevice, storageImages: Bool, texelBuffers: Bool = false) throws(GPUError) {
+  @safe init(_ c: VulkanCommands, _ device: VkDevice, samplerSlots: UInt32, storageImages: Bool, texelBuffers: Bool = false) throws(GPUError) {
+    samplerCapacity = samplerSlots
     // The arrays that are there: textures (0), samplers (1), storage images (2), uniform texel buffers (3) and storage
     // texel buffers (4). A binding of the layout is its number and its type; the numbers needn't be contiguous.
     var wanted: [(binding: UInt32, type: VkDescriptorType, count: UInt32)] = [
       (0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, Self.textureCapacity),
-      (1, VK_DESCRIPTOR_TYPE_SAMPLER, Self.samplerCapacity),
+      (1, VK_DESCRIPTOR_TYPE_SAMPLER, samplerSlots),
     ]
     if storageImages { wanted.append((2, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VulkanDevice.heapStorageImageSlots)) }
     if texelBuffers {
@@ -410,7 +412,7 @@ extension VulkanDevice {
   }
 
   public func writeSampler(_ index: UInt32, _ sampler: SamplerDescriptor) throws(GPUError) {
-    guard index < Heap.samplerCapacity else { throw .invalid("sampler slot \(index)") }
+    guard index < heap.samplerCapacity else { throw .invalid("sampler slot \(index)") }
     if let e = sampler.check(limits: limits) { throw e }
     let c = vk.commands
     var info = unsafe VkSamplerCreateInfo()

@@ -105,6 +105,16 @@ func findStructure(_ chain: UnsafeRawPointer?, _ type: VkStructureType) -> Unsaf
   return nil
 }
 
+/// What a stage asks of its subgroups: the required size of its pNext chain and the full-subgroups flag.
+func subgroups(_ s: VkPipelineShaderStageCreateInfo) -> SubgroupRequirement {
+  var r = SubgroupRequirement()
+  if let q = unsafe findStructure(s.pNext, VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO) {
+    unsafe r.size = q.load(as: VkPipelineShaderStageRequiredSubgroupSizeCreateInfo.self).requiredSubgroupSize
+  }
+  r.fullSubgroups = unsafe s.flags & VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT.rawValue != 0
+  return r
+}
+
 func entryName(_ p: UnsafePointer<CChar>?) -> String {
   guard let p = unsafe p else { return "main" }
   var n = 0
@@ -181,7 +191,7 @@ func core_vkCreateComputePipelines(_ device: VkDevice?, _ pipelineCache: VkPipel
     do throws(LoweringError) {
       let bytes = try lowerStage(stage.module, .compute, stage.entry, layout.lowering(robustBuffers: d.robustBufferAccess, robustImages: d.robustImageAccess), stage.spec)
       do throws(GPUError) {
-        let p = try d.gpu.makeComputePipeline(spirv: bytes)
+        let p = try d.gpu.makeComputePipeline(spirv: bytes, specialization: [], subgroups: unsafe subgroups(c.stage))
         unsafe out[i] = Handle.make(PipelineObject(gpu: p, layout: layout, device: d))
       } catch {
         if result == VK_SUCCESS { result = vkResult(error) }

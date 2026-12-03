@@ -14,6 +14,8 @@ import Vulkan
   var f12 = unsafe VkPhysicalDeviceVulkan12Features()
   var f13 = unsafe VkPhysicalDeviceVulkan13Features()
   var p11 = unsafe VkPhysicalDeviceVulkan11Properties()
+  var p12 = unsafe VkPhysicalDeviceVulkan12Properties()
+  var p13 = unsafe VkPhysicalDeviceVulkan13Properties()
   /// VK_EXT_custom_border_color's features, and whether the device has the extension (the structure is chained only then).
   var customBorder = unsafe VkPhysicalDeviceCustomBorderColorFeaturesEXT()
   var hasCustomBorder = false
@@ -28,6 +30,8 @@ import Vulkan
     unsafe f12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES
     unsafe f13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES
     unsafe p11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_PROPERTIES
+    unsafe p12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES
+    unsafe p13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_PROPERTIES
     unsafe customBorder.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CUSTOM_BORDER_COLOR_FEATURES_EXT
   }
 
@@ -57,15 +61,43 @@ import Vulkan
     h.core = unsafe all.features
     var props = unsafe VkPhysicalDeviceProperties2()
     unsafe props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2
-    unsafe withUnsafeMutablePointer(to: &h.p11) { p in
-      unsafe props.pNext = unsafe UnsafeMutableRawPointer(p)
-      unsafe c.vkGetPhysicalDeviceProperties2!(physical, &props)
+    // The 1.1, 1.2 and 1.3 property structures, chained as the features' are (the backend's device is a 1.3 one).
+    unsafe withUnsafeMutablePointer(to: &h.p13) { pp13 in
+      unsafe h.p12.pNext = unsafe UnsafeMutableRawPointer(pp13)
+      unsafe withUnsafeMutablePointer(to: &h.p12) { pp12 in
+        unsafe h.p11.pNext = unsafe UnsafeMutableRawPointer(pp12)
+        unsafe withUnsafeMutablePointer(to: &h.p11) { p in
+          unsafe props.pNext = unsafe UnsafeMutableRawPointer(p)
+          unsafe c.vkGetPhysicalDeviceProperties2!(physical, &props)
+        }
+      }
     }
     unsafe h.p11.pNext = nil
+    unsafe h.p12.pNext = nil
+    unsafe h.p13.pNext = nil
     h.limits = unsafe props.properties.limits
     h.sparse = unsafe props.properties.sparseProperties
     h.apiVersion = unsafe props.properties.apiVersion
     return h
+  }
+
+  /// The subgroup-size control the host offers: its features, its size range, and whether its compute stage may be given a size.
+  var subgroupControl: HostSubgroupControl {
+    HostSubgroupControl(
+      featureSizeControl: unsafe f13.subgroupSizeControl != 0, featureFullSubgroups: unsafe f13.computeFullSubgroups != 0,
+      operations: unsafe p11.subgroupSize > 0 && p11.subgroupSupportedOperations & VK_SUBGROUP_FEATURE_BASIC_BIT.rawValue != 0,
+      size: unsafe p11.subgroupSize, min: unsafe p13.minSubgroupSize, max: unsafe p13.maxSubgroupSize,
+      computeIsRequirable: unsafe p13.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT.rawValue != 0)
+  }
+
+  /// The slots of the sampler heap this host allows (`SamplerHeapSizing`): its descriptor set and per-stage limits, with and
+  /// without update-after-bind, and the samplers it lets exist.
+  var samplerSlots: UInt32 {
+    SamplerHeapSizing.slots(
+      setUpdateAfterBind: unsafe p12.maxDescriptorSetUpdateAfterBindSamplers,
+      stageUpdateAfterBind: unsafe p12.maxPerStageDescriptorUpdateAfterBindSamplers,
+      set: limits.maxDescriptorSetSamplers, stage: limits.maxPerStageDescriptorSamplers,
+      allocationCount: limits.maxSamplerAllocationCount)
   }
 
   /// What the backend asks of the device: the features the core names that the device has, the heap's, and what the
@@ -145,6 +177,10 @@ import Vulkan
     unsafe e.f12.shaderBufferInt64Atomics = f12.shaderBufferInt64Atomics
     unsafe e.f12.shaderOutputViewportIndex = f12.shaderOutputViewportIndex
     unsafe e.f12.shaderOutputLayer = f12.shaderOutputLayer
+    // Subgroup size control, where the host's compute stage can be given a size (see `subgroupControl`).
+    let control = subgroupControl
+    unsafe e.f13.subgroupSizeControl = control.sizeControl ? 1 : 0
+    unsafe e.f13.computeFullSubgroups = control.fullSubgroups ? 1 : 0
     unsafe e.f13.dynamicRendering = 1
     unsafe e.f13.synchronization2 = 1
     unsafe e.f13.shaderDemoteToHelperInvocation = f13.shaderDemoteToHelperInvocation
@@ -280,10 +316,11 @@ import Vulkan
     f.shaderZeroInitializeWorkgroupMemory = unsafe f13.shaderZeroInitializeWorkgroupMemory != 0
     f.vulkanMemoryModel = unsafe f12.vulkanMemoryModel != 0
     f.vulkanMemoryModelDeviceScope = unsafe f12.vulkanMemoryModelDeviceScope != 0
-    // The pipelines the backend makes name no subgroup size and no full-subgroup flag, so a host whose size can differ would not
-    // honour a requirement the layer takes: reported false here.
-    f.subgroupSizeControl = false
-    f.computeFullSubgroups = false
+    // A compute pipeline's required size and full-subgroups flag go to the host's pipeline (`makeComputePipeline(subgroups:)`),
+    // so the control is reported where the host has it for its compute stage and subgroup operations.
+    let control = subgroupControl
+    f.subgroupSizeControl = f.subgroupOperations && control.sizeControl
+    f.computeFullSubgroups = f.subgroupSizeControl && control.fullSubgroups
     f.shaderViewportIndexLayer = unsafe f12.shaderOutputLayer != 0
     f.multiViewport = core.multiViewport != 0
     f.shaderOutputViewportIndex = unsafe f12.shaderOutputViewportIndex != 0 && f.multiViewport
@@ -304,7 +341,11 @@ import Vulkan
 
     // Limits.
     l.heapTextures = Heap.textureCapacity
-    l.heapSamplers = Heap.samplerCapacity
+    l.heapSamplers = samplerSlots
+    if f.subgroupSizeControl {
+      l.minSubgroupSize = control.minSize
+      l.maxSubgroupSize = control.maxSize
+    }
     l.heapStorageImages = storageOK ? VulkanDevice.heapStorageImageSlots : 0
     l.heapTexelBuffers = texelOK ? VulkanDevice.heapTexelBufferSlots : 0
     l.heapStorageTexelBuffers = texelOK ? VulkanDevice.heapTexelBufferSlots : 0

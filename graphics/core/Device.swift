@@ -92,6 +92,9 @@ public protocol GPUDevice: AnyObject {
   func makeComputePipeline(spirv: [UInt8]) throws(GPUError) -> GPUPipeline
   /// A compute pipeline with values for the module's specialization constants (`DeviceFeatures.specializationConstants`).
   func makeComputePipeline(spirv: [UInt8], specialization: [SpecializationConstant]) throws(GPUError) -> GPUPipeline
+  /// A compute pipeline whose shader runs in subgroups of the required size, and in full ones where asked
+  /// (`DeviceFeatures.subgroupSizeControl` and `computeFullSubgroups`; the size within `DeviceLimits.requiredSubgroupSizes`).
+  func makeComputePipeline(spirv: [UInt8], specialization: [SpecializationConstant], subgroups: SubgroupRequirement) throws(GPUError) -> GPUPipeline
   func destroy(_ pipeline: GPUPipeline)
 
   // Queries.
@@ -181,6 +184,13 @@ extension GPUDevice {
   public func makeComputePipeline(spirv: [UInt8], specialization: [SpecializationConstant]) throws(GPUError) -> GPUPipeline {
     guard specialization.isEmpty else { throw .unsupported("specialization constants") }
     return try makeComputePipeline(spirv: spirv)
+  }
+
+  /// The default is for a device whose subgroup size is one number it fixes (Mali): a requirement of that size is met by every
+  /// pipeline it makes, and full subgroups by every workgroup that is a multiple of it, which the application guarantees.
+  public func makeComputePipeline(spirv: [UInt8], specialization: [SpecializationConstant], subgroups: SubgroupRequirement) throws(GPUError) -> GPUPipeline {
+    if let e = subgroups.check(limits: limits) { throw e }
+    return try makeComputePipeline(spirv: spirv, specialization: specialization)
   }
 
   public func importHandle(_ vmo: UInt32, intent: MemoryIntent, bytes: Int) throws(GPUError) -> GPUMemory {

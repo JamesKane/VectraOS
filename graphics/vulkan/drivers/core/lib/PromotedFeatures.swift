@@ -284,9 +284,11 @@ func vulkan13Properties(_ gpu: any GPUDevice) -> VkPhysicalDeviceVulkan13Propert
   var stages: UInt32 = 0
   var ops: UInt32 = 0
   fillSubgroupProperties(&size, &stages, &ops, l)
-  unsafe s.minSubgroupSize = size
-  unsafe s.maxSubgroupSize = size
-  unsafe s.maxComputeWorkgroupSubgroups = 256 / max(size, 1)
+  // The sizes a pipeline may require: the one size, or the host's range.
+  let sizes = l.features.subgroupSizeControl ? l.requiredSubgroupSizes : size...size
+  unsafe s.minSubgroupSize = sizes.lowerBound
+  unsafe s.maxSubgroupSize = sizes.upperBound
+  unsafe s.maxComputeWorkgroupSubgroups = 256 / max(sizes.lowerBound, 1)
   // A compute pipeline may require the one size the device has.
   if l.features.subgroupSizeControl && l.features.subgroupOperations {
     unsafe s.requiredSubgroupSizeStages = VkShaderStageFlags(VK_SHADER_STAGE_COMPUTE_BIT.rawValue)

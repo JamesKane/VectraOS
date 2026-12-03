@@ -234,8 +234,16 @@ extension VulkanDevice {
   }
 
   public func makeComputePipeline(spirv: [UInt8], specialization constants: [SpecializationConstant]) throws(GPUError) -> GPUPipeline {
+    try makeComputePipeline(spirv: spirv, specialization: constants, subgroups: .none)
+  }
+
+  /// A compute pipeline; a required subgroup size and the full-subgroups flag go to the host's pipeline as the host's own
+  /// (VkPipelineShaderStageRequiredSubgroupSizeCreateInfo, REQUIRE_FULL_SUBGROUPS), which the limits offer only where it has them.
+  public func makeComputePipeline(spirv: [UInt8], specialization constants: [SpecializationConstant],
+                                  subgroups: SubgroupRequirement) throws(GPUError) -> GPUPipeline {
     let c = vk.commands
     if !constants.isEmpty && !limits.features.specializationConstants { throw .unsupported("specialization constants") }
+    if let e = subgroups.check(limits: limits) { throw e }
     let module = try shaderModule(spirv)
     defer { unsafe c.vkDestroyShaderModule!(device, module, nil) }
     let s = Scratch()
@@ -248,6 +256,13 @@ extension VulkanDevice {
     unsafe info.stage.module = unsafe module
     unsafe info.stage.pName = unsafe UnsafePointer(entry)
     unsafe info.stage.pSpecializationInfo = unsafe specialization(constants, s)
+    if subgroups.size != 0 {
+      var required = unsafe VkPipelineShaderStageRequiredSubgroupSizeCreateInfo()
+      unsafe required.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO
+      unsafe required.requiredSubgroupSize = subgroups.size
+      unsafe info.stage.pNext = unsafe UnsafeRawPointer(s.make(required))
+    }
+    if subgroups.fullSubgroups { unsafe info.stage.flags = VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT.rawValue }
     unsafe info.layout = pipelineLayout
     let r = unsafe c.vkCreateComputePipelines!(device, nil, 1, &info, nil, &pipeline)
     try vkCheck(r, "vkCreateComputePipelines")

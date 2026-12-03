@@ -117,11 +117,29 @@ final class CoreCases {
     print("loinnir-test: features \(group): \(have) /\(lack)")
   }
 
+  /// Every sampler slot the device says it has takes a sampler, and the one past the last is refused.
+  func samplerHeap() throws(GPUError) {
+    let n = d.limits.heapSamplers
+    guard n > 0 else { return skip("sampler heap", "no sampler slots") }
+    let s = SamplerDescriptor(filter: .nearest, addressMode: .clampToEdge, mipmapMode: .nearest)
+    var slot: UInt32 = n
+    while slot > 0 {
+      slot -= 1
+      // The first slots are Loinnir's own: written again by whoever needs them, so only the upper ones are written here.
+      if slot < 16 { break }
+      try d.writeSampler(slot, s)
+    }
+    var refused = false
+    do throws(GPUError) { try d.writeSampler(n, s) } catch { refused = true }
+    guard refused else { fail("sampler slot \(n) (one past the \(n)) was taken") }
+    ok("sampler heap: slots 16..<\(n) take a sampler, slot \(n) is refused")
+  }
+
   /// The feature groups the device behind the core reports, once.
   func describe() {
     let l = d.limits
     print("loinnir-test: device \(d.name) (\(d.backend)): textures \(l.heapTextures), samplers \(l.heapSamplers), storage images \(l.heapStorageImages)")
-    print("loinnir-test: limits: image \(l.maxImageDimension), 3d \(l.maxImageDimension3D), layers \(l.maxImageArrayLayers), samples \(l.maxSamples), colour attachments \(l.maxColorAttachments), views \(l.maxMultiviewViews), subgroup \(l.subgroupSize), formats \(l.formatTable.count)")
+    print("loinnir-test: limits: image \(l.maxImageDimension), 3d \(l.maxImageDimension3D), layers \(l.maxImageArrayLayers), samples \(l.maxSamples), colour attachments \(l.maxColorAttachments), views \(l.maxMultiviewViews), subgroup \(l.subgroupSize) (required \(l.requiredSubgroupSizes.lowerBound)...\(l.requiredSubgroupSizes.upperBound), control \(f.subgroupSizeControl), full \(f.computeFullSubgroups)), formats \(l.formatTable.count)")
     line("queues and draws", [
       ("computeQueue", f.computeQueue), ("indirectDispatch", f.indirectDispatch), ("indirectDraw", f.indirectDraw),
       ("indexedDraw", f.indexedDraw), ("drawIndirectCount", f.drawIndirectCount), ("multipleDrawsPerPass", f.multipleDrawsPerPass),
@@ -1453,6 +1471,7 @@ final class CoreCases {
   func runAll() {
     let start = Clock.monotonic()
     describe()
+    do throws(GPUError) { try samplerHeap() } catch { caught("sampler heap", error) }
     var t = Clock.monotonic()
     do throws(GPUError) { try depth() } catch { caught("depth", error) }
     lap("depth", t)
