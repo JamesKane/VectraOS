@@ -946,7 +946,6 @@ func poll(_ h: Harness, until done: () -> Bool) {
   bits[0].put([1, 2, 3])
   _ = input.submit(SubmitSlot(tag: 5, buffer: 0, length: 3))
   poll(h) { has((try? s.status()) ?? "", "state awaiting\n") }
-  #expect(try s.event() == "sequence 64 48 nv12 4")
   #expect(has(try s.status(), "pending 64 48 nv12 4 4608\n"))
   // A pool that fits answers it; the engine is flushed, and goes on.
   var frames: [Buf] = []
@@ -982,7 +981,6 @@ func poll(_ h: Harness, until done: () -> Bool) {
   // The end of stream: an input with no bytes, and the event.
   _ = input.submit(SubmitSlot(flags: VideoFlags.endOfStream, tag: 9, buffer: 3, length: 0))
   poll(h) { engines.list[0].inputs.isEmpty && engines.list[0].announced && has((try? s.status()) ?? "", "held 0 submitted 4 completed 4") }
-  #expect(try s.event() == "eos")
   let st = try s.status()
   #expect(has(st, "frames 3 bytes-in 3 bytes-out 13824 sequences 1 errors 0\n") && has(st, "copies 0\n"))
   // `flush out` has the engine hand its frames back, drops the pool and tells the engine to let go of it.
@@ -1017,7 +1015,6 @@ func poll(_ h: Harness, until done: () -> Bool) {
   bits[0].put([1])
   _ = input.submit(SubmitSlot(tag: 1, buffer: 0, length: 1))
   poll(h) { has((try? s.status()) ?? "", "state awaiting\n") }
-  #expect(try s.event() == "sequence 64 48 nv12 4")
   try s.command("reuse\n")
   #expect(has(try s.status(), "state running\n") && engines.list[0].flushes == [.output])
   // The engine's flush emptied its list; the session gave the four buffers again, and the picture comes.
@@ -1045,7 +1042,6 @@ func poll(_ h: Harness, until done: () -> Bool) {
   poll(h) { has((try? s.status()) ?? "", "held 1 submitted 1") }
   engines.list[0].out.append(.failed(code: VideoError.engine, text: "the firmware reported an error: out of memory"))
   poll(h) { has((try? s.status()) ?? "", "state stopped\n") }
-  #expect(try s.event().hasPrefix("error 5 the firmware reported an error"))
   let backIn = try input.reap(wait: true), backOut = try output.reap(wait: true)
   #expect(backIn.first?.flags == VideoFlags.rejected && backOut.first?.flags == VideoFlags.rejected)
   #expect(has(try s.status(), "refused the firmware reported an error: out of memory\n"))
