@@ -85,7 +85,7 @@ The host cleans a frame out of the CPU's caches before the engine reads it, and 
 4. A returned bitstream buffer is a completion with the bytes the firmware wrote, a fence on the timeline and `sync` for an I picture; a raw frame is returned consumed.
 An input with `end-of-stream` and no bytes is queued as the firmware's end of stream frame.
 The firmware ends the stream with an empty bitstream buffer carrying the end-of-stream flag, after the last picture's, and does not return that frame on the input ring: the host completes the input, and sends `eos`, when the empty buffer comes back.
-5. The session's `status` adds a line with the bitstream's size and the picture type of each buffer (0 I, 1 P), and lines of the firmware's memory requests, five to a line (`alloc r<region> <size>/<maximum>`, `resize`, `free`; a decoder's also say where `SEQUENCE_PARAMETERS` came among them).
+5. The session's `status` adds a line with the bitstream's size and the picture type of each buffer (0 I, 1 P), a line for each returned buffer with the flags word, picture type and length as the firmware wrote them (`encoder returned`), and lines of the firmware's memory requests, five to a line (`alloc r<region> <size>/<maximum>`, `resize`, `free`; a decoder's also say where `SEQUENCE_PARAMETERS` came among them).
 
 The quantiser is set by a `PARAM` of type 2 (a QP and a zero), since the board's firmware refuses types 12 to 14 with the one word the spec gives them.
 The first buffer holds the sequence and picture parameter sets and the IDR slice; each later one a P slice or, at the start of the next group of pictures (the `gop` option), an IDR slice with no parameter sets before it, one picture a buffer.

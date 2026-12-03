@@ -107,6 +107,8 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
   var bitstreamBytes = 0
   /// The picture type of each bitstream buffer the encoder returned (the first 32), for the status.
   var pictureTypes: [UInt8] = []
+  /// The raw flags word, frame type and length of each bitstream descriptor the firmware returned (the first 32).
+  var rawReturns: [String] = []
 
   init(host: VPUHost, image: String) {
     self.host = host
@@ -136,6 +138,11 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
       var types = ""
       for t in pictureTypes { types += " \(t)" }
       out.append("encoder \(encodedWidth)x\(encodedHeight) bitstream \(bitstreamBytes) bytes, picture types:\(types)")
+      var n = 0
+      for r in rawReturns {
+        out.append("encoder returned \(n): flags \(r)")
+        n += 1
+      }
     }
     if !printed.isEmpty { out.append("firmware text: " + joined(printed)) }
     return out
@@ -550,6 +557,8 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
       events.append(.inputDone(index: index, flags: ended ? VideoFlags.endOfStream : 0))
     case .encoded(let b):
       let index = Int(truncatingIfNeeded: b.handle)
+      // What the firmware wrote, as it wrote it: the flags word (offset 16), the frame type (offset 36) and the length.
+      if rawReturns.count < 32 { rawReturns.append("\(hex(b.flags)) type \(b.frameType) \(b.length) bytes") }
       var flags: UInt32 = 0
       if b.flags & VPUBuffers.bitstreamEndOfStream != 0 { flags |= VideoFlags.endOfStream }
       // A key frame: the firmware's sync flag, or the picture type I or P-key (03 section 3.5.9).
