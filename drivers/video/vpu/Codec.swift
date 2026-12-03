@@ -268,7 +268,9 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
   override func submit(_ role: PortRole, index: Int, buffer: PoolBuffer, offset: Int, length: Int, flags: UInt32, tag: UInt64) -> Bool {
     guard firmware != nil, !dead, let va = address(role, index, buffer) else { return false }
     if role == .input {
-      // The buffer's bytes were written by the client through its own mapping: ordered before the engine looks.
+      // The buffer's bytes were written by the client through its own mapping: out of the CPU's caches, and ordered
+      // before the engine looks (linlon-vpu 02 section 2.6).
+      try? VMO.cacheClean(buffer.vmo, offset: 0, length: buffer.size)
       croi_dma_barrier()
       var f: UInt32 = 0
       if flags & VideoFlags.endOfStream != 0 { f |= VPUBuffers.bitstreamEndOfStream }

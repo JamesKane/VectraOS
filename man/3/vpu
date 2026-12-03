@@ -57,6 +57,7 @@ The class's ports are the firmware's queues.
 A bitstream buffer the client submits is mapped once into the session's tables, in the firmware's bitstream region, at the pages of the client's own VMO (pinned through the engine's BTI: nothing is copied), and queued as a `BITSTREAM` descriptor with the end-of-frame flags (or the codec-config flags for a `config` slot, or the end of stream's).
 A frame buffer is mapped likewise in the frame-buffer region and queued as an empty planar `FRAME`: the luma plane at its start, the chroma plane after `stride` times the allocation's height, the stride the allocation's width.
 The descriptors go through the rings the firmware reads; those the rings have no room for wait in the host.
+The engine isn't coherent with the CPUs (linlon-vpu 02 section 2.6), so the host cleans a bitstream buffer's lines out of the CPU's caches before it queues it, and cleans and invalidates a frame buffer's when the firmware returns a frame: on the board, without that, some 64-byte lines of the last frame of a stream read as zeroes through the client's write-combining mapping.
 
 The firmware's `FRAME_ALLOC_PARAM` and `SEQUENCE_PARAMETERS` are the class's `sequence` event: the allocation's width and height (the planar hints, which are not the displayed size), nv12, and as many buffers as the firmware asks for and at least four.
 A stream that is not 8-bit 4:2:0 stops the session with an error.

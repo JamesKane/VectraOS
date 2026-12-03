@@ -196,7 +196,10 @@ and a fence, and `eos` is the end of stream's `BITSTREAM` coming back. Differenc
 from the text above: the frame's `sync` flag is not set (the firmware doesn't say
 which frames are key frames); a port's buffers are mapped at the first submit, not
 at registration; the client makes its VMOs write-combining and the host doesn't
-check (`alloc` is still not built); there is no time-multiplexing, so a session
+check (`alloc` is still not built), and the host does the cache maintenance the
+engine's non-coherence needs (cleans a bitstream buffer before queueing it, cleans and
+invalidates a frame buffer when the firmware returns the frame: on the board, without
+it, 64-byte lines of the last frame read as zeroes); there is no time-multiplexing, so a session
 with no free slot refuses `start`. The check is vpu-test, which decodes a stream of
 its own writing (`drivers/video/h264`: Baseline, every macroblock I_PCM, so the
 output is the input's samples) and compares each frame byte for byte, run by
