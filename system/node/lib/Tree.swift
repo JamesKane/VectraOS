@@ -934,6 +934,12 @@ struct Session: NodeIPC.NodeHandler {
   /// node (D67), each up to the data area's size, by the same code as a
   /// batch's.
   mutating func attach(_ bulk: consuming NodeIPC.Bulk) throws(NodeError) {
+    // A stream whose channels take ring pairs of their own (a video
+    // session's ports): the channel decides what an attach means.
+    if let hook = state.channel?.attach {
+      try hook(bulk, tree.dispatcher)
+      return
+    }
     guard end.bulk == nil else { throw .exists }
     let tree = self.tree, at = node, state = self.state
     let io: BulkServer.IO = { op, offset, buffer throws(NodeError) in

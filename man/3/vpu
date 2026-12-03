@@ -41,6 +41,10 @@ What is left to the driver, in order:
 8. The session switched out, its LSID terminated and detached, and its memory freed.
 
 If no core starts, the boot is tried again with a zero page at the base of each instance; the status says which attempt was made.
+
+Whether or not the engine came up, the directory is the video class's (video(3)): `caps` lists the codecs of the firmware images found, and `clone` opens a session (once the firmware has booted) that takes one of the engine's four session slots (the first four sessions; the rest wait for one).
+Its `ctl`, its ports and its `status` are the class's.
+A session can be set up and given its rings and pool, and `start` is refused with `not supported`.
 Nothing in the sources says that page is there.
 
 # FILES
@@ -49,6 +53,7 @@ The tree is served in devmgr(8)'s, at `drivers/vpu-acpi-_SB_.VPU0`.
 
 : `status`
   Read only.
+  The video class's `status` (video(3)): this text, then the class's lines.
   A line or more for each step, in the order above: `Q-channel clock gating on, RCSU PGCTRL <hex>`; `HARDWARE_ID <hex>: <family> r<n>p<n>, SVNREV <hex>, FUSE <hex>`; `<n> cores, <n> LSIDs, STRAP_PIN2 <hex>: usable core mask <hex> (<n>)`; `core <n> memory repair passed` (or `did not complete`); `ENPWOFF: STRAP_PIN0 <hex>, engine soft reset, CLKFORCE 0` or `no ENPWOFF step`; `probed`.
   For each firmware image `firmware <name>.fwb: <info>, <part> <version>, host-interface protocol <major>.<minor>, <n> bytes of text, <n> in the file`, or `not there` or `refused: <why>`.
   The session: `session: <n> instances of the firmware, <n> text, <n> private and <n> shared BSS pages each, <n> pages mapped through <n> tables`, `queued <n> boot messages`, the firmware's messages in order (`SWITCHED_IN core <n>`, `STATE_CHANGE 2`, `PONG`, `IDLE`), its RPC counts, and its text (`firmware text:`).
@@ -58,12 +63,12 @@ The tree is served in devmgr(8)'s, at `drivers/vpu-acpi-_SB_.VPU0`.
 
 # SEE ALSO
 
-devmgr(8), driver(6), firmware(6), scmi(3), sky1-reset(3), mali(3), board-test(8)
+video(3), devmgr(8), driver(6), firmware(6), scmi(3), sky1-reset(3), mali(3), board-test(8)
 
 # BUGS
 
 It runs no codec: the session lives for the handshake, then ends.
-No frame, bitstream or video class exists yet; the class's record is a proposal.
+The video class's files are served, but `start` refuses every codec: the host runs none on the engine, so no frame or bitstream moves through it.
 Only the H.264 decoder's image is booted.
 The engine's interrupt isn't used: the LSID's interrupt register is polled every 100 microseconds.
 The cores' power is the DSDT's: the top's power resource, the repair block and the automatic power-off straps.

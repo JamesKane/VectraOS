@@ -15,9 +15,13 @@
 //   the firmware has started on a core, runs and answers a ping (Boot.swift);
 //   the session switched out, terminated and freed.
 //
-// A step that fails stops it there. Its tree: `status`, each step and what it
-// read. The engine's one interrupt is not used yet: its LSID's interrupt
-// register is polled.
+// A step that fails stops it there. Its tree is the video class's (video(3),
+// drivers/video/lib): `caps`, `status` (each step and what it read, then the
+// class's lines), `clone` and a directory for each session. A session is
+// made and set up for the codecs of the firmware images found, takes an LSID
+// by order, and is refused at `start`: no codec runs on the engine yet. The
+// engine's one interrupt is not used yet: its LSID's interrupt register is
+// polled.
 
 import DriverHost
 import IPC
@@ -49,6 +53,9 @@ func readFirmware(_ ns: Namespace?, _ path: String) -> [UInt8] {
     var status: [String] = []
     var headline = ""
     var step = "probe"
+    var lsidCount = 0, usableCores = 0
+    var booted = false
+    var images: [String] = []
 
     do throws(StepFailed) {
       guard let rcsuRegs = try? resources.map(bar: 0) else { throw StepFailed(step: step, text: "no RCSU window") }
@@ -63,6 +70,8 @@ func readFirmware(_ ns: Namespace?, _ path: String) -> [UInt8] {
       }
       headline = "\(probe.id.family ?? "?") \(hex(probe.id.raw)), \(probe.usableCores) of \(probe.coreCount) cores, "
         + "\(probe.lsidCount) LSIDs"
+      lsidCount = probe.lsidCount
+      usableCores = probe.usableCores
       status.append("probed")
 
       // The firmware images' headers: what the board ships, and the protocol it speaks.
@@ -78,6 +87,7 @@ func readFirmware(_ ns: Namespace?, _ path: String) -> [UInt8] {
         do throws(VPUFirmwareError) {
           let image = try VPUFirmwareImage.parse(file)
           status.append("firmware \(name).fwb: " + image.summary)
+          images.append(name)
           if name.utf8.elementsEqual(bootImage.utf8) { booting = (file, image) }
         } catch {
           status.append("firmware \(name).fwb refused: \(error)")
@@ -102,6 +112,7 @@ func readFirmware(_ ns: Namespace?, _ path: String) -> [UInt8] {
       }
       status.append("firmware booted: \(bootImage) \(image.version), protocol \(image.protocolMajor).\(image.protocolMinor), on core \(outcome.core ?? -1)")
       status.append("budget name=video.vpu.boot_ms value=\(outcome.milliseconds) unit=ms limit=2000")
+      booted = true
       headline += ", firmware \(image.version) protocol \(image.protocolMajor).\(image.protocolMinor) booted in \(outcome.milliseconds) ms"
     } catch {
       status.append("FAILED at \(error.step): \(error.text)")
@@ -114,8 +125,14 @@ func readFirmware(_ ns: Namespace?, _ path: String) -> [UInt8] {
     do throws(Status) {
       let dispatcher = try IPCDispatcher()
       let tree = NodeTree(dispatcher: dispatcher)
+      // The video class's files for the engine (D207): its caps and status, `clone` and the
+      // sessions. A session is made and set up as the engine's codecs allow, and refused at
+      // `start` until the host runs a codec on the engine.
       let shown = text
-      tree.text("status", read: { shown })
+      let up = booted
+      let spec = VideoCatalog.engine(images: images, lsids: lsidCount, cores: usableCores, ready: { up })
+      let device = VideoDevice(tree: tree, spec: spec, status: { shown })
+      device.install()
       guard let export = startup.export() else { Process.exit(code: 2) }
       try tree.serve(export)
       try dispatcher.run()

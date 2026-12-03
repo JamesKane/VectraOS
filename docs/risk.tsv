@@ -104,7 +104,7 @@ system/ld/	all	LdTests	boot-dl,boot-swift-hello,boot-foundation-test,boot-reload
 system/trace/	all	TraceTests	boot-trace,trace-collect,boot-smoke	man
 system/ipc/	all	IPCWireTests,IPCMacrosTests,IDLTests,IPCTests,RadharcTests	boot-ipc,boot-node,boot-launch,boot-desktop,boot-sdk,boot-workspaces,boot-reload	man
 system/ipc/macros/HotStateMacro.swift	all	IPCMacrosTests	boot-reload	man
-system/node/	all	NodeTests,IDLTests,IPTests,NdbTests,CpuTests,FsTests,SettingsTests,FDIOTests,CommandsTests,GateTests,RadharcTests	boot-node,boot-node-test-t1,boot-launch,boot-cpu,boot-desktop,boot-sdk,boot-deskbar,boot-settings,boot-venus,boot-devloop	man
+system/node/	all	NodeTests,IDLTests,IPTests,NdbTests,CpuTests,FsTests,SettingsTests,FDIOTests,CommandsTests,GateTests,RadharcTests,VideoTests	boot-node,boot-node-test-t1,boot-launch,boot-cpu,boot-desktop,boot-sdk,boot-deskbar,boot-settings,boot-venus,boot-devloop,boot-video	man
 system/fdio/	all	FDIOTests	boot-fdio-test,boot-launch,boot-cpu	man
 system/launch/	all	LaunchTests	boot-launch,boot-cpu,boot-persist,boot-desktop,boot-deskbar,boot-settings,boot-reload,boot-power,boot-devloop,boot-install-slots	man
 system/directives/	all	DirectivesTests,LaunchTests,DevMgrTests,GuideTests,ManualTests	boot-launch	man
@@ -251,7 +251,7 @@ drivers/block/sdhci/	all	SdhciTests,BlockTests	boot-sdhci	man
 drivers/block/disk/	all	BlockTests,InstallPlanTests	boot-disk,boot-install	man,loc
 drivers/audio/	all	AudioTests,AudioServiceTests,HDATests	boot-audio,boot-audio-hda,boot-audio-service,boot-audio-service-hda	man,loc
 drivers/audio/hda/	all	HDATests	boot-audio-hda,boot-audio-service-hda	man,loc
-drivers/video/	all	VPUTests	boot-board	man,loc
+drivers/video/	all	VPUTests,VideoTests	boot-board,boot-video	man,loc
 services/audio/	all	AudioServiceTests	boot-audio-service,boot-audio-service-hda	man
 data/fonts/	all	RadharcTests	boot-smoke,boot-launch,boot-kit,boot-rio,boot-rio-kvm,boot-vt,boot-desktop,boot-sdk	-
 text/fonts/	all	RadharcTests	boot-smoke,boot-launch,boot-desktop,boot-sdk	-

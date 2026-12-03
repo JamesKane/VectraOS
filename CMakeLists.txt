@@ -628,6 +628,9 @@ croi_launcher_test(audio-service TIMEOUT 180
 # The same through bin/hda.
 croi_launcher_test(audio-service-hda UNTIL audio-service-test TIMEOUT 180
   QEMU -audiodev none,id=snd0 -device ich9-intel-hda,addr=0x1b -device hda-duplex,audiodev=snd0)
+# The video class (D207): bin/video-test opens sessions of the test codec through bin/video-soft
+# and drives their files, ports, pools and fences.
+croi_launcher_test(video TIMEOUT 180)
 # The lock screen (D118): bin/lock-test locks, types a wrong and the right
 # password, uses Control-Alt-Delete, waits a minute for the lock, and
 # kills Radharc while locked.

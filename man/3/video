@@ -1,0 +1,195 @@
+page video 3
+summary video devices: the video class's directory, sessions of a codec and their ports
+src drivers/video/lib/Format.swift drivers/video/lib/Command.swift drivers/video/lib/Slot.swift drivers/video/lib/Account.swift drivers/video/lib/Engine.swift drivers/video/lib/Port.swift drivers/video/lib/VideoSession.swift drivers/video/lib/VideoDevice.swift drivers/video/lib/Catalog.swift drivers/video/lib/Client.swift
+keys video codec decode encode session clone ctl ring pool vmo fence timeline frame bitstream sequence flush reuse nv12 p010 afbc vxrle lsid
+
+# SYNOPSIS
+
+```text
+/dev/video/N/caps
+/dev/video/N/status
+/dev/video/N/clone
+/dev/video/N/S/ctl
+/dev/video/N/S/status
+/dev/video/N/S/in
+/dev/video/N/S/out
+```
+
+# DESCRIPTION
+
+A video device is a directory, and a session of a codec is a directory in it.
+A driver of the `video` class serves the directory, and devmgr(8) binds the first at `/dev/video/0`: vpu(3) serves the Sky1's engine.
+A process serves the same files over software codecs, video-soft(4), at `/svc/video-soft`.
+A client doesn't know which it has: the files, the rings and the frames are the same.
+
+A session is one codec in one direction, a decoder (bitstream in, frames out) or an encoder (frames in, bitstream out).
+A client makes one by reading `clone`, sets it up through `ctl`, gives each of its two ports a ring pair and a pool of buffers, and starts it.
+A buffer is a VMO the client made; the host maps it once and never copies it: the codec reads and writes the client's buffers where they are.
+A buffer is the client's until it submits it and the host's until its completion comes back; between, the client doesn't touch it.
+A frame's VMO can be passed on whole to whoever shows or samples it.
+
+: `caps`
+  Read only.
+  `device` and its name, `cores` and `lsids` (the engine's cores and its hardware session slots; 0 on a software device), `sessions` (open now), and a line for each codec and direction: `codec <name> <dec|enc> formats <format>... profiles <words> levels <words> max <W>x<H>`.
+  A `-` says the host doesn't know.
+  The formats are the codec's own: `nv12`, `p010` and `afbc-nv12`, whatever the display can scan out.
+: `status`
+  Read only.
+  The driver's own state, as it says it, then `class sessions` (open now), `clones` (made) and `refused` (by the memory budget), `lsids` in use, `memory` held of the budget, and `budget name=video.copies value=<bytes> unit=bytes limit=0`, the bytes the host copied between a client's buffer and a codec, which is always 0.
+: `clone`
+  Open it and read: the number of a new session, <S>, and a line end.
+  Its directory is there from then on.
+  A second read of the same channel gives nothing; open it again for another session.
+  A device that isn't up (the engine's firmware didn't boot) fails with `i/o error`; one whose memory budget is spent, with `permission denied`.
+: `S/ctl`
+  Written, lines of control; read, the next event line, waiting for it.
+  A channel sees the events from the time it was opened.
+  Its reads end once the session is closed.
+: `S/status`
+  Read only: the session's `state`, `codec`, `format`, `size`, its `option` lines, `lsid` (the engine's slot, or `-` while it waits for one), the `sequence` it decodes and a `pending` one, a line for each port (`in` or `out`: its `rings` slots, its `pool` of buffers, those `held` by the host, and how many slots it has `submitted`, `completed` and `refused`), `parameter` lines, `frames`, `bytes-in`, `bytes-out`, `sequences` and `errors`, the `timeline`'s value, `copies` and `memory` held of the budget, and `refused` and why if `start` was.
+: `S/in`, `S/out`
+  The ports, as one reads them: a line of their state.
+  A decoder takes bitstream in at `in` and gives frames at `out`; an encoder takes frames at `in` and gives bitstream at `out`.
+  What the client attaches to them, with node(5)'s `attach`, is below.
+
+# CONTROL
+
+`ctl` takes one line at a time, and a line that fails stops those after it.
+
+: `codec <name> <dec|enc>`
+  The session's codec, which `caps` lists in that direction (`unsupported` otherwise).
+  Before `start` only.
+: `format <name>` and `size <width> <height>`
+  The frame format and the picture's size, which an encoder needs and a decoder takes from its stream.
+  Before `start` only.
+: `option <name> <value>`
+  A codec's option.
+  What it takes is the codec's (`invalid` for another): the engine's firmware takes `nal-format`, `frame-reorder`, `rate-control`, `gop` and `qp`; vxrle takes `max-run`, the longest run its encoder writes, 1 to 255.
+  Before `start` only.
+: `start`
+  Makes the codec and charges its memory to the budget.
+  Both ports must have their rings (`invalid` otherwise), and a codec the host can't run is refused (`unsupported`, with `refused` in the status and an `error` event) and a budget that is spent too (`permission denied`).
+  A stopped session starts again where it was.
+: `stop`
+  Takes no more work; the buffers the host holds stay with it.
+: `flush in`, `flush out`
+  Gives back every buffer the host holds at that port, unused (completions with `rejected` and no data).
+  `flush out` also drops the port's pool: its buffers are registered again from index 0.
+  `flush in` makes a decoder forget the stream, so its next picture is a sequence again.
+: `reuse`
+  Answers a decoder's `sequence` event with the pool it has, if it fits; `invalid` if it doesn't.
+: `close`
+  Gives back every buffer, ends the rings, releases the session's memory and takes its directory away.
+
+A read of `ctl` gives the next event, a line:
+
+: `sequence <width> <height> <format> <buffers>`
+  A decoder found a sequence it needs a pool of at least that many frame buffers for, each large enough for a frame of it (`nv12` takes width times height times 3/2 bytes, `p010` twice that).
+  The decoder holds its input until the client answers: either `reuse`, or `flush out` and then a pool registered that fits (a pool registered after the event, with the old one flushed or none, answers it by itself).
+  Frame buffers submitted meanwhile wait.
+  A decoder's first picture is a sequence too.
+: `eos`
+  The buffer that ended the stream has been taken.
+: `error <code> <text>`
+  A slot or a picture refused: the code is the class's, 1 a slot the host won't take, 2 a bitstream the codec can't read, 3 what it doesn't do, 4 an output buffer too small.
+: `source-changed`
+  Not sent yet.
+
+# PORTS
+
+A port's `attach` takes three things, told apart by the fields of its bulk (node(5)); each is made by the client, which gives the host a duplicate of its handles.
+
+: the rings
+  `sqSlots` and `cqSlots` set (a power of 2, up to 256), one VMO holding the submit ring at its start and the completion ring at `cqOffset`, each the one ring (architecture §3) of 64-byte slots with the formats `VPSQ` and `VPCQ`, and the two doorbell counters.
+  One pair a port; a second is refused with `exists`.
+: a buffer
+  No slots, `dataSize` set: `memory` is the pool's next buffer, `dataSize` bytes of it usable.
+  The buffers are numbered in the order they are registered, from 0, and at most 64 and no more than the completion ring's slots.
+  A client's own VMO is registered as it is; the host does no cache maintenance.
+: the timeline
+  No slots, no data area: `serverBell` is a counter the client made, which the host adds 1 to as each completion that holds data is published, before it is.
+  A consumer waits for the counter to reach a completion's `fence` and the CPU needs nothing else.
+A submit slot (little-endian):
+
+```text
+ 0  kind (u32)       1 a buffer, 2 a parameter
+ 4  flags (u32)      end-of-stream 1, sync 2, config 4, end-of-frame 8,
+                     corrupt 16, rejected 32
+ 8  tag (u64)        a timestamp copied from an input to the output it makes
+16  buffer (u32)     the pool index
+20  parameter (u32)  a parameter's number
+24  offset (u32)     the part of the buffer used
+28  length (u32)     (0 on `out`: all of it from offset)
+32  value (u64)      a parameter's value
+```
+
+A completion slot:
+
+```text
+ 0  kind (u32)       1
+ 4  flags (u32)      as above, set by the host: end-of-frame, sync (a key
+                     frame), end-of-stream, config, corrupt, rejected
+ 8  tag (u64)
+16  buffer (u32)
+20  status (i32)     0, or the class's error number
+24  offset (u32)     what the buffer now holds
+28  length (u32)
+32  fence (u64)      the timeline's value once this data is in memory;
+                     0 for no data
+40  format (u32)     1 nv12, 2 p010, 3 afbc-nv12; 0 for no frame
+44  width (u16)      the frame's descriptor
+46  height (u16)
+48  stride 0 (u32)   the first plane's
+52  offset 1 (u32)   where the second plane starts
+56  stride 1 (u32)
+60  allocated height (u16)
+```
+
+Each buffer submitted is completed once, and the host takes a slot only with room on the completion ring for its completion, so a client that doesn't reap holds its own submissions back.
+A slot the host won't take (an index outside the pool, a buffer it holds, a range past the buffer, a parameter on a decoder or on `out`) is dropped with an `error 1` event and no completion.
+A parameter slot, on an encoder's `in`, is recorded (`parameter` in the status) and has no completion.
+A decoder's bitstream buffer that holds parameter data only comes back with `config` and makes no picture.
+A frame's completion has its descriptor, `end-of-frame` and `sync`; the end of stream (the input's flag) is on the frame it ended.
+An input with `end-of-stream` and no bytes ends the stream: the next output buffer comes back empty with the flag.
+A bitstream the codec can't read comes back with `corrupt` and `rejected` and status 2.
+
+# MEMORY
+
+What a session holds of the host's own memory (a codec's state, and on the engine its page tables, the firmware's pages and decoded picture buffers) is charged to a budget, at `clone` for what a session always has and at `start` for the codec's.
+`clone` fails when the budget is spent.
+It is one budget for the device: node(5) names no caller, so the host can't tell one client from another.
+
+Sessions share nothing: each has its own pool, rings, events and timeline, and a buffer index means something only in its own session.
+The engine's sessions each take one of its hardware session slots (`lsid`) while there are slots, and the rest wait for one.
+
+# THE TEST CODEC
+
+vxrle is a codec for the tests, not a format anyone uses.
+A picture is `VXR1`, its width and height (u16, little-endian, even, up to 4096), then pairs of a run's length (1 to 255) and its value, covering width times height luma bytes; a buffer that begins `VXRC` is parameter data.
+It decodes to NV12 with every chroma byte 128, asking for 2 frame buffers; it encodes an NV12 frame's luma, every frame a sync point.
+
+# EXAMPLES
+
+```rc
+% cat /svc/video-soft/caps
+% cat /svc/video-soft/clone
+0
+% echo codec vxrle dec >/svc/video-soft/0/ctl
+% cat /svc/video-soft/0/status
+```
+
+# SEE ALSO
+
+vpu(3), video-soft(4), video-test(8), node(5), devmgr(8)
+
+# BUGS
+
+The engine's codecs are listed and its sessions are made and set up, but `start` refuses them: the host runs no codec on the engine yet.
+Only the test codec decodes and encodes.
+`caps` says nothing of the engine's profiles, levels or largest pictures.
+The class doesn't make a pool's buffers (`alloc`), and takes any VMO as it is, so the engine's cache policy isn't checked.
+The memory budget is the device's, not each client's, and is a count: no kernel account holds the memory.
+A session lasts until `close`, so a client that dies leaves its session, its rings and its memory charge until the host goes.
+`source-changed` is never sent.
+`video.ring_kicks` isn't measured.
+A pool of VMOs is registered one buffer at a time, so a frame's VMO is as a client made it; the display's and the GPU's takes of it are not made.

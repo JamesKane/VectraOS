@@ -1,0 +1,33 @@
+page video-soft 4
+summary the video class served by a process, with software codecs
+src drivers/video/soft/Main.swift drivers/video/soft/video-soft.manifest
+keys video soft software codec vxrle session clone decode encode
+
+# SYNOPSIS
+
+```text
+/svc/video-soft/caps
+/svc/video-soft/status
+/svc/video-soft/clone
+/svc/video-soft/S/ctl
+```
+
+# DESCRIPTION
+
+video-soft serves a device of the video class, video(3), from a process: a client opens a session through `clone`, sets it up through `ctl`, and gives each port a ring pair, a pool of VMOs and a timeline, as it would the engine's.
+The codecs are software, so that a player has one path whichever codec runs where.
+Its one codec is vxrle, a run-length coded luma format made for the class's tests (video(3)); it decodes and encodes nothing a player plays.
+
+The service holds no thread of its own: every session's work runs on its dispatcher as the client's slots and commands arrive, so a client that submits a buffer finds it done by the time the completion is published.
+The memory budget is 512 KiB for the whole service, and a session holds 64 KiB from `clone` and 4 KiB more when its codec starts (and, for an encoder, two pictures' worth of luma).
+Its `status` has the class's lines, with `budget name=video.copies value=0 unit=bytes limit=0`.
+
+# SEE ALSO
+
+video(3), video-test(8), vpu(3), launcher(8), manifest(6)
+
+# BUGS
+
+A decode or encode runs on the dispatcher thread that serves every session and file, so one that takes long holds the rest up.
+The budget is a count, not memory a kernel account holds.
+It is not bound by devmgr, since no device is behind it.
