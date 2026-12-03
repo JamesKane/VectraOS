@@ -286,6 +286,21 @@ func findEngine(_ ns: Namespace) -> String? {
           let later = frames[Int(c.buffer)].map.read(at: 0, count: frames[Int(c.buffer)].size)
           var badLater = 0
           for y in 0..<height where Array(later[(Int(d.stride0) * y)..<(Int(d.stride0) * y + width)]) != Array(want[(y * width)..<((y + 1) * width)]) { badLater += 1 }
+          // After the CPU's own clean and invalidate of the buffer, then half a second later, then through a new mapping.
+          func rowsBad(_ bytes: [UInt8]) -> Int {
+            var n = 0
+            for y in 0..<height where Array(bytes[(Int(d.stride0) * y)..<(Int(d.stride0) * y + width)]) != Array(want[(y * width)..<((y + 1) * width)]) { n += 1 }
+            return n
+          }
+          try? VMO.cacheCleanInvalidate(frames[Int(c.buffer)].vmo, offset: 0, length: frames[Int(c.buffer)].size)
+          let afterInvalidate = rowsBad(frames[Int(c.buffer)].map.read(at: 0, count: frames[Int(c.buffer)].size))
+          sleep(until: Clock.monotonic() + 500_000_000)
+          let afterHalfSecond = rowsBad(frames[Int(c.buffer)].map.read(at: 0, count: frames[Int(c.buffer)].size))
+          var viaNewMapping = -1
+          if let again = try? VMO.map(frames[Int(c.buffer)].vmo, length: frames[Int(c.buffer)].size, writable: false) {
+            viaNewMapping = rowsBad(again.read(at: 0, count: frames[Int(c.buffer)].size))
+          }
+          print("vpu-test: bad rows after the client's invalidate \(afterInvalidate), 500 ms later \(afterHalfSecond), through a new mapping \(viaNewMapping)")
           print("vpu-test: frame \(c.tag) in buffer \(c.buffer): \(bad) luma rows differ, \(firstRow) to \(lastRow), the first is frame \(other)'s; 20 ms later \(badLater); flags \(c.flags) strides \(d.stride0) \(d.stride1) offset1 \(d.offset1)")
         }
         if same { exact += 1 }

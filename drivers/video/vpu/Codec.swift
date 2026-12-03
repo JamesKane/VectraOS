@@ -66,6 +66,9 @@ struct MappedBuffer {
   var pages: Int
   var pmt: UInt32
   var region: Int
+  /// The client's buffer, whose lines the CPU may hold (the host cleans them out when the engine has written it).
+  var buffer: PoolBuffer
+  var size: Int
 }
 
 final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
@@ -240,7 +243,8 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
     // The tables are in memory the engine reads; its own TLB is told.
     croi_dma_barrier()
     host.engine.store32(LSIDRegister.base(lsid) + LSIDRegister.flushAll, 0)
-    mapped.append(MappedBuffer(role: role, index: index, address: va, pages: pinned.addresses.count, pmt: pinned.pmt, region: region))
+    mapped.append(
+      MappedBuffer(role: role, index: index, address: va, pages: pinned.addresses.count, pmt: pinned.pmt, region: region, buffer: buffer, size: size))
     return va
   }
 
@@ -405,6 +409,8 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
           stride0: UInt32(truncatingIfNeeded: f.strides[0]), offset1: offset1, stride1: UInt32(truncatingIfNeeded: f.strides[1]),
           allocatedHeight: UInt16(truncatingIfNeeded: s.allocation.planarHeight))
         frames += 1
+        // The engine isn't coherent with the CPUs: what it wrote isn't what the CPU may hold of the frame's lines.
+        for m in mapped where m.role == .output && m.index == index { try? VMO.cacheCleanInvalidate(m.buffer.vmo, offset: 0, length: m.size) }
         events.append(.frame(index: index, tag: f.tag, flags: flags, frame: descriptor, length: s.frameBytes))
       } else {
         // A frame buffer given back with no picture: by a flush (the session has it back already), or too small.
