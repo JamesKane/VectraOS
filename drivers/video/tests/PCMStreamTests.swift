@@ -171,3 +171,169 @@ func units(_ s: [UInt8]) -> [(UInt8, [UInt8])] {
   #expect(PCMStream.nv12(width: 64, height: 64, frame: 0) != PCMStream.nv12(width: 64, height: 64, frame: 1))
   #expect(PCMStream.nv12(width: 64, height: 64, frame: 0).count == 64 * 64 * 3 / 2)
 }
+
+// MARK: Pictures with references
+
+/// A decoder of these streams' slices, written from 7.3.3 to 7.3.5 of the standard: it reads the slice header the
+/// writer's parameter sets imply, then the macroblocks (mb_skip_run and mb_type for a P slice), and rebuilds the
+/// picture from the reference: a skipped macroblock is a copy of the reference's, an I_PCM one its samples.
+struct SliceModel {
+  var luma: [UInt8]
+  var cb: [UInt8]
+  var cr: [UInt8]
+  let width: Int
+  let height: Int
+  var frameNum = 0
+
+  init(width: Int, height: Int) {
+    self.width = width
+    self.height = height
+    luma = [UInt8](repeating: 0, count: width * height)
+    cb = [UInt8](repeating: 0, count: width * height / 4)
+    cr = cb
+  }
+
+  mutating func place(_ r: inout BitReader, _ index: Int) {
+    let mx = index % (width / 16), my = index / (width / 16)
+    for y in 0..<16 { for x in 0..<16 { luma[(my * 16 + y) * width + mx * 16 + x] = UInt8(r.bits(8)) } }
+    for y in 0..<8 { for x in 0..<8 { cb[(my * 8 + y) * (width / 2) + mx * 8 + x] = UInt8(r.bits(8)) } }
+    for y in 0..<8 { for x in 0..<8 { cr[(my * 8 + y) * (width / 2) + mx * 8 + x] = UInt8(r.bits(8)) } }
+  }
+
+  /// Decodes the NAL unit `unit` (header byte, RBSP) and returns the picture as nv12; nil where the syntax isn't ours.
+  mutating func decode(_ unit: (UInt8, [UInt8])) -> [UInt8]? {
+    let type = Int(unit.0 & 31)
+    guard type == 5 || type == 1, unit.0 >> 5 != 0 else { return nil }
+    var r = BitReader(unit.1)
+    guard r.ue() == 0 else { return nil }  // first_mb_in_slice
+    let sliceType = r.ue()
+    guard r.ue() == 0 else { return nil }  // pic_parameter_set_id
+    let fn = r.bits(4)
+    let total = (width / 16) * (height / 16)
+    if type == 5 {
+      guard sliceType == 7 || sliceType == 2, fn == 0 else { return nil }
+      _ = r.ue()  // idr_pic_id
+      guard r.bit() == 0, r.bit() == 0 else { return nil }  // no_output_of_prior_pics, long_term_reference
+      frameNum = 0
+    } else {
+      guard sliceType == 5 || sliceType == 0, fn == (frameNum + 1) % 16 else { return nil }
+      guard r.bit() == 0, r.bit() == 0 else { return nil }  // num_ref_idx_active_override, list modification
+      guard r.bit() == 0 else { return nil }  // adaptive_ref_pic_marking_mode_flag
+      frameNum = fn
+    }
+    guard r.se() == 0, r.ue() == 1 else { return nil }  // slice_qp_delta, deblocking off
+    var index = 0
+    if type == 5 {
+      while index < total {
+        guard r.ue() == 25 else { return nil }
+        r.align()
+        place(&r, index)
+        index += 1
+      }
+    } else {
+      // The skipped macroblocks keep the reference's samples, which are what this model already holds.
+      while index < total {
+        index += r.ue()  // mb_skip_run
+        guard index <= total else { return nil }
+        if index == total { break }  // more_rbsp_data() is false after a run that ends the slice
+        guard r.ue() == 30 else { return nil }  // I_PCM in a P slice
+        r.align()
+        place(&r, index)
+        index += 1
+      }
+    }
+    guard index == total, r.bit() == 1 else { return nil }  // the trailing bits follow the last macroblock
+    var out = luma
+    for i in 0..<cb.count {
+      out.append(cb[i])
+      out.append(cr[i])
+    }
+    return out
+  }
+}
+
+@Test func thePatternsNameTheirPictures() throws {
+  let f = try #require(PCMStream.codedFrames("ISMIM", width: 48, height: 32))
+  #expect(f.map { $0.idr } == [true, false, false, true, false])
+  #expect(f.map { $0.frameNum } == [0, 1, 2, 0, 1])
+  #expect(f.map { $0.idrID } == [0, 0, 0, 1, 0])
+  #expect(f.map { $0.content } == [0, 1, 2, 3, 4])
+  #expect(f[1].pcm == [false, false, false, false, false, false])
+  #expect(f[2].pcm.filter { $0 }.count == 1)  // (i * 7 + 2) % 5 == 0 holds for i = 4 of 0..<6
+  #expect(f[2].pcm[4])
+  #expect(PCMStream.codedFrames("PI", width: 48, height: 32) == nil)
+  #expect(PCMStream.codedFrames("IX", width: 48, height: 32) == nil)
+  #expect(PCMStream.codedFrames("SI", width: 48, height: 32) == nil)
+  #expect(PCMStream.codedFrames("I", width: 50, height: 32) == nil)
+}
+
+@Test func frameNumbersWrapAtSixteen() throws {
+  let f = try #require(PCMStream.codedFrames("I" + String(repeating: "S", count: 17), width: 16, height: 16))
+  #expect(f[15].frameNum == 15 && f[16].frameNum == 0 && f[17].frameNum == 1)
+}
+
+@Test func aSkippedPictureIsOneRunAndACopyOfTheReference() throws {
+  let width = 160, height = 144
+  let frames = try #require(PCMStream.codedFrames("IS", width: width, height: height))
+  let pic = try #require(PCMStream.picture(width: width, height: height, coded: frames[1]))
+  let u = units(pic)
+  #expect(u.count == 1 && u[0].0 == 0x61)  // nal_ref_idc 3, type 1
+  #expect(pic.count < 20)
+  var r = BitReader(u[0].1)
+  #expect(r.ue() == 0 && r.ue() == 5 && r.ue() == 0 && r.bits(4) == 1)
+  #expect(r.bit() == 0 && r.bit() == 0 && r.bit() == 0 && r.se() == 0 && r.ue() == 1)
+  #expect(r.ue() == 90)  // all the macroblocks of a 10 by 9 picture
+  #expect(r.bit() == 1)
+  let want = PCMStream.expected(width: width, height: height, frames: frames)
+  #expect(want[0] == want[1])
+  #expect(want[0] == PCMStream.nv12(width: width, height: height, frame: 0))
+}
+
+@Test func aMixedPictureHoldsItsPCMMacroblocksAndTheReferencesRest() throws {
+  let width = 64, height = 48
+  let frames = try #require(PCMStream.codedFrames("IM", width: width, height: height))
+  let want = PCMStream.expected(width: width, height: height, frames: frames)
+  let first = PCMStream.nv12(width: width, height: height, frame: 0)
+  let second = PCMStream.nv12(width: width, height: height, frame: 1)
+  // Of the 12 macroblocks, (i * 7 + 1) % 5 == 0 for 2 and 7 only.
+  let mask = frames[1].pcm
+  #expect(mask.filter { $0 }.count == 2 && mask[2] && mask[7])
+  for my in 0..<3 {
+    for mx in 0..<4 {
+      let from = mask[my * 4 + mx] ? second : first
+      for y in 0..<16 {
+        let row = (my * 16 + y) * width + mx * 16
+        #expect(Array(want[1][row..<(row + 16)]) == Array(from[row..<(row + 16)]))
+      }
+    }
+  }
+}
+
+@Test func theSliceModelDecodesEveryStreamTheWriterMakes() throws {
+  for (width, height, pattern) in [(160, 144, "ISSMIMSMMS"), (48, 32, "IMMMSSIIMS"), (16, 16, "ISMIS")] {
+    let frames = try #require(PCMStream.codedFrames(pattern, width: width, height: height))
+    let want = PCMStream.expected(width: width, height: height, frames: frames)
+    var model = SliceModel(width: width, height: height)
+    for (i, f) in frames.enumerated() {
+      let au = try #require(PCMStream.accessUnit(width: width, height: height, coded: f, first: i == 0))
+      let u = units(au)
+      var kinds: [UInt8] = i == 0 ? [0x67, 0x68] : []
+      kinds.append(f.idr ? 0x65 : 0x61)
+      #expect(u.map { $0.0 } == kinds)
+      let out = model.decode(u[u.count - 1])
+      #expect(out == want[i], "picture \(i) of \(pattern) at \(width)x\(height)")
+    }
+  }
+}
+
+@Test func aPCMPictureStillMatchesTheOldWriter() throws {
+  let width = 48, height = 32
+  let frames = try #require(PCMStream.codedFrames("I", width: width, height: height))
+  #expect(PCMStream.picture(width: width, height: height, coded: frames[0]) == PCMStream.picture(width: width, height: height, frame: 0))
+  #expect(PCMStream.expected(width: width, height: height, frames: frames)[0] == PCMStream.nv12(width: width, height: height, frame: 0))
+}
+
+@Test func aMaskOfTheWrongLengthHasNoPicture() {
+  let bad = PCMStream.CodedFrame(idr: false, frameNum: 1, idrID: 0, content: 1, pcm: [true])
+  #expect(PCMStream.picture(width: 32, height: 32, coded: bad) == nil)
+}

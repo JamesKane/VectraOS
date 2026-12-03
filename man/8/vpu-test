@@ -1,7 +1,7 @@
 page vpu-test 8
-summary decode an H.264 stream on the Sky1's video engine through the video class and compare every frame with the pixels the stream was made from
+summary decode an H.264 stream with reference pictures on the Sky1's video engine through the video class and compare every frame with the pixels the stream was made from
 src drivers/video/vpu/native/Main.swift drivers/video/vpu/native/vpu-test.manifest drivers/video/h264/PCMStream.swift
-keys vpu test video h264 decode i_pcm nv12 frame stream engine sky1 linlon mali-v byte compare sequence eos
+keys vpu test video h264 decode i_pcm nv12 frame stream engine sky1 linlon mali-v byte compare sequence eos p skip reference held
 
 # SYNOPSIS
 
@@ -16,15 +16,21 @@ It looks for the first device under `/dev/video` whose `caps` say `device vpu` (
 Where there is none it prints `vpu-test: FAILED: no video device is the engine's`, with what `/dev` holds, and exits 1: board-test starts it only where the engine is bound.
 
 It writes its own stream, so that what the engine should give back is known to the byte.
-The stream is H.264, Baseline profile, CAVLC, one slice a picture, 160 by 144 (10 by 9 macroblocks; 144 is the smallest side the engine's decoder takes), six frames, and every macroblock of it is I_PCM: the samples are the stream's own bytes, a pattern of the frame's number and the sample's place with no value under 16, so a decoder that does nothing else to them (no prediction, no transform, no deblocking: each picture is an IDR with deblocking off) must return the pattern exactly.
+The stream is H.264, Baseline profile, CAVLC, one slice a picture, 160 by 144 (10 by 9 macroblocks; 144 is the smallest side the engine's decoder takes), twelve pictures in the order `ISMIMSMMISMS`.
+`I` is an IDR picture of I_PCM macroblocks only.
+`S` is a P picture whose every macroblock is skipped (one `mb_skip_run` of 90), which the standard makes a copy of its one reference, the picture before.
+`M` is a P picture that mixes skipped macroblocks with I_PCM ones (a fifth of them, the places depending on the picture).
+Deblocking is off in all of them, and every motion vector is zero, so the output of each picture is exactly computable: the samples of an I_PCM macroblock are the stream's own bytes, a pattern of the picture's number and the sample's place with no value under 16, and a skipped macroblock holds what the reference held.
 Each access unit is one buffer; the first carries the sequence and picture parameter sets.
-The pictures are 34,560 bytes each, in 64 KiB buffers.
+An IDR picture is 34,560 bytes, in 64 KiB buffers; a skipped picture a few bytes.
 
-It makes a decoder session (`codec h264 dec`, `format nv12`), gives each port a ring pair, the output port a timeline, the input port a pool of seven write-combining VMOs, and starts it.
-It submits the first access unit and waits for the session to say `state awaiting`, the sequence event, then makes a pool of the frames the event asks for and two more, each a write-combining VMO the size of the sequence's frame, which answers it.
-It submits the frame buffers, the other five access units and an empty input with the end of stream, then reaps the frames.
-For each it checks the tag (the access unit's), the descriptor (nv12, 160 by 144, the strides and the second plane's offset in bounds), the fence on the timeline, and every visible row of the luma and chroma planes against the pattern, read through the descriptor's strides.
+It makes a decoder session (`codec h264 dec`, `format nv12`), gives each port a ring pair, the output port a timeline, the input port a pool of thirteen write-combining VMOs, and starts it.
+It submits the first access unit and waits for the session to say `state awaiting`, the sequence event, then makes a pool of the frames the event asks for and four more, each a write-combining VMO the size of the sequence's frame, which answers it.
+It submits the frame buffers, the other eleven access units and an empty input with the end of stream, then reaps the frames.
+For each it checks the tag (the access unit's), the descriptor (nv12, 160 by 144, the strides and the second plane's offset in bounds), the fence on the timeline, and every visible row of the luma and chroma planes against what the stream's pictures compute to, read through the descriptor's strides.
 A frame that differs is reported by the luma rows that differ.
+It prints each frame's class flags (`reference`, `decode-only`; video(3)) as the engine set them.
+It does not queue a returned frame again at once: it holds the last three, the engine's references among them, and returns the oldest when a fourth comes, after reading it once more and comparing it with what it was; a buffer the engine wrote while the client held it fails that check, and a buffer queued too early would show in the pictures that copy from it.
 The end of stream comes back on the output port as an empty buffer with the flag, after the last frame.
 It then checks that the bitstream buffers all came back, that the `eos` event was sent and that the host copied no bytes, prints the session's `status` and the device's, and closes the session.
 Every check prints `vpu-test: ok:` or `vpu-test: FAILED:`, and the program exits 0 only if none failed.
@@ -35,7 +41,7 @@ vpu(3), video(3), board-test(8), launcher(8)
 
 # BUGS
 
-The stream has only I_PCM macroblocks in IDR pictures: the engine's prediction, transform, reference frames, reordering and deblocking aren't exercised, and the bytes are the stream's own.
+The stream's only prediction is the skipped macroblock with a zero vector from one reference: the engine's transform, motion compensation with a vector, intra prediction, B pictures, several references, reordering and deblocking aren't exercised, and the other bytes are the stream's own.
 It decodes one stream at one size, from one session.
 It judges nothing about speed.
 The frames are compared through the descriptor, so a frame the engine pads is judged by its visible rows; the padding isn't.
