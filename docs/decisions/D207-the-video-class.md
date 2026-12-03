@@ -205,6 +205,17 @@ its own writing (`drivers/video/h264`: Baseline, every macroblock I_PCM, so the
 output is the input's samples) and compares each frame byte for byte, run by
 board-test.
 
+Fourth slice, references (vpu-test(8)): the stream writer makes P pictures, all
+skipped or mixing skipped and I_PCM macroblocks (their output is computable: a
+skipped macroblock copies the one reference, every vector being zero), and
+vpu-test decodes `ISMIMSMMISMS` on the board, 12 of 12 frames exact. It holds
+each returned frame while three others come and compares it again when it
+returns it (none changed), which is the class's rule that a frame is queued
+again only when its client returns it. The firmware set neither REF_FRAME nor
+DECODE_ONLY on any frame (the descriptors' flags were 8 throughout), so the
+class's `reference` and `decode-only` flags were not seen on the board. No
+deviation from the text above; encode is not begun.
+
 ## Open questions
 
 For chinese-wall (`inbox/linlon-vpu-first-slice.md`): the first page of
