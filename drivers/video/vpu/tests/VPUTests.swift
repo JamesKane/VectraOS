@@ -587,6 +587,7 @@ func firmwareSends(_ fw: PageModel, _ code: UInt16, _ payload: [UInt8], at index
 
 @Test func attachingASessionFollowsTheSequence() throws {
   let engine = RegisterModel()
+  engine.reads[LSIDRegister.base(1) + LSIDRegister.terminate] = { _ in 0 }  // the termination ends at once
   let c = VPULSIDController(engine: engine, clock: StepClock())
   try c.attach(lsid: 1, coreMask: 0xF, cores: 4, mmuControl: 0xABCD_0003)
   let base = LSIDRegister.base(1)
