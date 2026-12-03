@@ -100,6 +100,15 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
   var frames = 0
   var framesRejected = 0
   var rpcSeen = 0
+  /// The session is an encoder: frames in on the input port (region 1), bitstream out on the output port (region 0).
+  var encoder = false
+  var encodedWidth = 0
+  var encodedHeight = 0
+  var bitstreamBytes = 0
+  /// The picture type of each bitstream buffer the encoder returned (the first 32), for the status.
+  var pictureTypes: [UInt8] = []
+  /// The raw flags word, frame type and length of each bitstream descriptor the firmware returned (the first 32).
+  var rawReturns: [String] = []
 
   init(host: VPUHost, image: String) {
     self.host = host
@@ -117,20 +126,79 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
       "firmware lsid \(lsid) cores \(cores) resident \(resident) running \(running) frames \(frames) "
         + "rejected \(framesRejected) rpc \(firmware?.rpcCalls ?? 0)\(dead ? " DEAD: " + lastError : "")")
     out.append("firmware said: " + joined(link.seen))
+    if let fw = firmware, !fw.allocationLog.isEmpty {
+      // Five to a line: a line of the status is read whole through a console that cuts at about 150 bytes.
+      var i = 0
+      while i < fw.allocationLog.count {
+        out.append("firmware allocations: " + joined(Array(fw.allocationLog[i..<min(i + 5, fw.allocationLog.count)])))
+        i += 5
+      }
+    }
+    if encoder {
+      var types = ""
+      for t in pictureTypes { types += " \(t)" }
+      out.append("encoder \(encodedWidth)x\(encodedHeight) bitstream \(bitstreamBytes) bytes, picture types:\(types)")
+      var n = 0
+      for r in rawReturns {
+        out.append("encoder returned \(n): flags \(r)")
+        n += 1
+      }
+    }
     if !printed.isEmpty { out.append("firmware text: " + joined(printed)) }
     return out
   }
 
   // MARK: Open and close
 
-  override func open(_ config: EngineConfig) -> EngineOpen {
-    guard config.direction == .decode, VideoText.same(config.codec, "h264") else {
-      return .refused("the host runs the H.264 decoder on the engine, nothing else yet")
-    }
-    guard config.format == .nv12 else { return .refused("the decoder's output the host takes is nv12") }
-    guard let slot = config.lsid else { return .refused("the engine has no session slot free") }
-    var options = VPUDecoderOptions()
+  /// An encoder's options from the session's: nil if they're all taken, or why not.
+  func parseEncoderOptions(_ config: EngineConfig, _ out: inout VPUEncoderOptions) -> String? {
+    let w = config.width, h = config.height
+    guard w & 1 == 0, h & 1 == 0, w >= VPUH264.minimumSide, h >= VPUH264.minimumSide, w <= VPUH264.maximumSide,
+      h <= VPUH264.maximumSide
+    else { return "the encoder takes an even size from \(VPUH264.minimumSide) to \(VPUH264.maximumSide) on a side" }
     for o in config.options {
+      if VideoText.same(o.name, "profile") {
+        guard let p = VPUH264.profile(named: o.value) ?? VideoText.number(o.value).flatMap({ $0 >= 1 && $0 <= 3 ? UInt16($0) : nil })
+        else { return "profile is baseline, main or high" }
+        out.profile = p
+        continue
+      }
+      guard let n = VideoText.number(o.value) else { return "option \(o.name) takes a number" }
+      if VideoText.same(o.name, "level") {
+        guard let l = VPUH264.level(idc: n) else { return "level is a level_idc: 10 for 1, 31 for 3.1" }
+        out.level = l
+      } else if VideoText.same(o.name, "qp") {
+        guard n >= 0, n <= 51 else { return "qp is 0 to 51" }
+        out.qp = UInt32(n)
+      } else if VideoText.same(o.name, "gop") {
+        guard n >= 0, n <= 1000 else { return "gop is the P pictures after each I picture, 0 to 1000" }
+        out.pPictures = UInt32(n)
+      } else if VideoText.same(o.name, "frame-rate") {
+        guard n >= 1, n <= 256 else { return "frame-rate is 1 to 256" }
+        out.frameRate = UInt32(n)
+      } else if VideoText.same(o.name, "rate-control") {
+        guard n == 0 else { return "rate-control is 0 (a constant quantiser), the only mode the host sets" }
+      } else {
+        return "option \(o.name) is not an encoder's"
+      }
+    }
+    return nil
+  }
+
+  override func open(_ config: EngineConfig) -> EngineOpen {
+    guard VideoText.same(config.codec, "h264") else {
+      return .refused("the host runs the H.264 decoder and encoder on the engine, nothing else yet")
+    }
+    guard config.format == .nv12 else { return .refused("the host takes and gives frames as nv12") }
+    guard let slot = config.lsid else { return .refused("the engine has no session slot free") }
+    encoder = config.direction == .encode
+    var encoderOptions = VPUEncoderOptions()
+    var encoderStart: [VPUMessage] = []
+    if encoder {
+      if let why = parseEncoderOptions(config, &encoderOptions) { return .refused(why) }
+    }
+    var options = VPUDecoderOptions()
+    for o in config.options where !encoder {
       guard let n = VideoText.number(o.value) else { return .refused("option \(o.name) takes a number") }
       if VideoText.same(o.name, "nal-format") {
         guard VPUDecoderOptions.nalFormats.contains(UInt32(truncatingIfNeeded: n)) else {
@@ -161,8 +229,11 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
     cores = host.probe.usableCores
     var l = VPUDecoderLink(
       messages: made.channel, inputs: made.inputChannel, outputs: made.outputChannel, protocolMajor: parsed.protocolMajor,
-      protocolMinor: parsed.protocolMinor)
-    for m in options.startMessages(cores: cores, frames: 0) {
+      protocolMinor: parsed.protocolMinor, encoder: encoder)
+    encoderStart = encoder ? encoderOptions.startMessages(cores: cores, frames: 0) : options.startMessages(cores: cores, frames: 0)
+    encodedWidth = config.width
+    encodedHeight = config.height
+    for m in encoderStart {
       if !l.send(m) {
         release()
         return .refused("the firmware's message queue took no boot message")
@@ -191,6 +262,12 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
       let why = dead ? lastError : "the firmware didn't start (said: " + joined(link?.seen ?? []) + ")"
       close()
       return .refused(why)
+    }
+    if encoder {
+      // The quantiser and the frame rate go to the input ring ahead of the first frame.
+      for m in encoderOptions.parameters() { inputBacklog.append(m) }
+      queueBacklog()
+      kick()
     }
     host.wake.ring()
     var bytes = 0
@@ -224,7 +301,8 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
   func address(_ role: PortRole, _ index: Int, _ buffer: PoolBuffer) -> UInt32? {
     for m in mapped where m.role == role && m.index == index { return m.address }
     guard let fw = firmware, let size = try? VMO.size(buffer.vmo), size > 0 else { return nil }
-    let region = role == .input ? 0 : 1
+    // Bitstream is region 0 and frames region 1 (linlon-vpu 02 section 2.5): a decoder's input is bitstream, an encoder's frames.
+    let region = (role == .input) != encoder ? 0 : 1
     guard let pinned = try? host.memory.pin(buffer.vmo, size: size), pinned.addresses.count == size / 4096,
       let va = fw.regions[region].allocate(length: UInt32(size))
     else { return nil }
@@ -266,7 +344,9 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
   }
 
   override func submit(_ role: PortRole, index: Int, buffer: PoolBuffer, offset: Int, length: Int, flags: UInt32, tag: UInt64) -> Bool {
-    guard firmware != nil, !dead, let va = address(role, index, buffer) else { return false }
+    guard firmware != nil, !dead else { return false }
+    if encoder { return submitEncoder(role, index: index, buffer: buffer, offset: offset, length: length, flags: flags, tag: tag) }
+    guard let va = address(role, index, buffer) else { return false }
     if role == .input {
       // The buffer's bytes were written by the client through its own mapping: out of the CPU's caches, and ordered
       // before the engine looks (linlon-vpu 02 section 2.6).
@@ -297,6 +377,44 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
           handle: UInt64(index), format: VPUBuffers.formatNV12, planes: [va, va + UInt32(s.chromaOffset), 0],
           strides: [UInt32(s.stride), UInt32(s.stride), 0], maxWidth: UInt16(truncatingIfNeeded: s.stride),
           maxHeight: UInt16(truncatingIfNeeded: s.allocation.planarHeight)))
+    }
+    queueBacklog()
+    kick()
+    return true
+  }
+
+  /// An encoder's buffer: a raw frame for the input ring (the frame the session's size says, planar NV12 packed from
+  /// `offset`), the end of stream's empty frame, or an empty bitstream buffer for the output ring.
+  func submitEncoder(_ role: PortRole, index: Int, buffer: PoolBuffer, offset: Int, length: Int, flags: UInt32, tag: UInt64) -> Bool {
+    let eos = flags & VideoFlags.endOfStream != 0
+    if role == .input {
+      if eos && length == 0 {
+        inputBacklog.append(VPUBuffers.endOfStreamFrame(handle: UInt64(index), tag: tag))
+        endsOfStream.append(index)
+        inFlightInputs += 1
+        queueBacklog()
+        kick()
+        return true
+      }
+      let need = encodedWidth * encodedHeight * 3 / 2
+      guard length >= need, let va = address(role, index, buffer) else { return false }
+      // The client wrote the frame through its own mapping: out of the CPU's caches before the engine reads it.
+      try? VMO.cacheClean(buffer.vmo, offset: 0, length: buffer.size)
+      croi_dma_barrier()
+      let base = va + UInt32(offset)
+      inputBacklog.append(
+        VPUBuffers.rawFrame(
+          handle: UInt64(index), tag: tag, flags: eos ? VPUBuffers.frameEndOfStream : 0, width: encodedWidth, height: encodedHeight,
+          planes: [base, base + UInt32(encodedWidth * encodedHeight), 0], strides: [UInt32(encodedWidth), UInt32(encodedWidth), 0],
+          maxWidth: UInt16(truncatingIfNeeded: encodedWidth), maxHeight: UInt16(truncatingIfNeeded: encodedHeight)))
+      inFlightInputs += 1
+      if eos { endsOfStream.append(index) }
+    } else {
+      guard let va = address(role, index, buffer) else { return false }
+      // What the CPU holds of the buffer goes out of its caches before the engine writes it, so nothing is written back over the bitstream.
+      try? VMO.cacheCleanInvalidate(buffer.vmo, offset: 0, length: buffer.size)
+      outputBacklog.append(
+        VPUBuffers.emptyBitstream(handle: UInt64(index), allocated: UInt32(max(buffer.size - offset, 0)), address: va + UInt32(offset)))
     }
     queueBacklog()
     kick()
@@ -384,6 +502,7 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
       }
     case .sequence(let s):
       sequence = s
+      firmware?.note("SEQUENCE_PARAMETERS")
       if !s.isEightBit420 {
         fail("the stream isn't 8-bit 4:2:0 (chroma \(s.chroma), depth \(s.lumaDepth)): only that is taken as nv12")
       } else {
@@ -425,6 +544,45 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
         if !flushingOutput {
           events.append(.frame(index: index, tag: f.tag, flags: flags | (f.rejected ? VideoFlags.rejected : 0), frame: nil, length: 0))
         }
+      }
+    case .rawFrame(let f):
+      guard !flushingInput else { return }
+      if inFlightInputs > 0 { inFlightInputs -= 1 }
+      let index = Int(truncatingIfNeeded: f.handle)
+      var ended = f.endOfStream
+      if let k = endsOfStream.firstIndex(of: index) {
+        endsOfStream.remove(at: k)
+        ended = true
+      }
+      events.append(.inputDone(index: index, flags: ended ? VideoFlags.endOfStream : 0))
+    case .encoded(let b):
+      let index = Int(truncatingIfNeeded: b.handle)
+      // What the firmware wrote, as it wrote it: the flags word (offset 16), the frame type (offset 36) and the length.
+      if rawReturns.count < 32 { rawReturns.append("\(hex(b.flags)) type \(b.frameType) \(b.length) bytes") }
+      var flags: UInt32 = 0
+      if b.flags & VPUBuffers.bitstreamEndOfStream != 0 { flags |= VideoFlags.endOfStream }
+      // A key frame: the firmware's sync flag, or the picture type I or P-key (03 section 3.5.9).
+      if b.length > 0, b.flags & VPUBuffers.bitstreamSyncFrame != 0 || b.frameType == 0 || b.frameType == 4 { flags |= VideoFlags.sync }
+      defer {
+        // The end of stream's frame is never returned on the input ring (the board's firmware ends the stream with
+        // an empty bitstream buffer carrying the flag): the stream's end consumes it.
+        if b.flags & VPUBuffers.bitstreamEndOfStream != 0, let k = endsOfStream.first {
+          endsOfStream.removeFirst()
+          if inFlightInputs > 0 { inFlightInputs -= 1 }
+          events.append(.inputDone(index: k, flags: VideoFlags.endOfStream))
+        }
+      }
+      if b.length > 0 {
+        frames += 1
+        bitstreamBytes += Int(b.length)
+        if pictureTypes.count < 32 { pictureTypes.append(b.frameType) }
+        // The engine wrote through its own path: what the CPU has of the buffer is dropped before the client reads it.
+        for m in mapped where m.role == .output && m.index == index { try? VMO.cacheCleanInvalidate(m.buffer.vmo, offset: 0, length: m.size) }
+        events.append(.bitstream(index: index, tag: b.tag, flags: flags, offset: Int(b.offset), length: Int(b.length)))
+      } else if !flushingOutput {
+        if flags & VideoFlags.endOfStream == 0 { framesRejected += 1 }
+        events.append(
+          .bitstream(index: index, tag: b.tag, flags: flags | (flags & VideoFlags.endOfStream == 0 ? VideoFlags.rejected : 0), offset: 0, length: 0))
       }
     case .inputFlushed:
       inputFlushed = true

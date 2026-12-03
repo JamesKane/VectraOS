@@ -113,6 +113,9 @@ final class Session {
   var printLines: [String] = []
   var rpcCalls = 0
   var rpcFailures = 0
+  /// What the firmware asked for, in order (an allocation's region, size and maximum; resizes and frees), for the status:
+  /// the first 40.
+  var allocationLog: [String] = []
 
   /// The memory, the tables and the queues of a session of `image` on the cores in `coreMask`; `file` is the image's
   /// bytes. `firstPage` maps a zero page at each instance's base (VPUSessionMap).
@@ -202,18 +205,25 @@ final class Session {
       if printLines.count < 64 { printLines.append(request.text) }
       VPURPC.reply(rpc, value: nil)
     case .allocate:
+      note("alloc r\(request.region) \(request.size)/\(max(request.size, request.maximumSize))")
       let address = allocate(request)
       if address == 0 { rpcFailures += 1 }
       VPURPC.reply(rpc, value: address)
     case .resize:
+      note("resize \(request.newSize)")
       let address = resize(request.address, to: request.newSize)
       if address == 0 { rpcFailures += 1 }
       VPURPC.reply(rpc, value: address)
     case .free:
+      note("free")
       release(request.address)
       VPURPC.reply(rpc, value: nil)
     }
     return true
+  }
+
+  func note(_ text: String) {
+    if allocationLog.count < 40 { allocationLog.append(text) }
   }
 
   func allocate(_ r: VPURPCRequest) -> UInt32 {

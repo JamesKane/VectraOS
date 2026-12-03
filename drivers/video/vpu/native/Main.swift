@@ -139,6 +139,235 @@ func findEngine(_ ns: Namespace) -> String? {
   return nil
 }
 
+// MARK: Encoding
+
+/// The encoder's session: the pictures, the settings and what the decoded pictures must be.
+let encodeFrames = 6
+/// The constant quantiser of every picture. A step of 6.5 at QP 20 keeps a flat picture's samples within a few of the source.
+let encodeQP = 20
+/// P pictures after each I picture: I P P I P P, so a second I picture shows what the firmware makes of it (an IDR or not).
+let encodeGOP = 2
+let encodeLevel = 30
+/// PSNR bounds in tenths of a decibel, over the whole picture (luma and chroma). A flat picture has one value in each plane, which
+/// the transform codes in one coefficient a block, so it comes back within a quantiser step: 38 dB is an rms error of 3 or less
+/// (the step at QP 20 is 6.5, and the error of a flat block is at most half of it). The gradient and the block have edges and
+/// slopes the quantiser rounds, and 30 dB is where an encoder's output is conventionally called good: an rms error of 8.
+let flatBoundTenths = 380
+let pictureBoundTenths = 300
+let encodeBitstreamBytes = 64 * 1024
+
+func tenths(_ t: Int?) -> String {
+  guard let t else { return "exact" }
+  return "\(t / 10).\(t % 10) dB"
+}
+
+func sizes(_ units: [[UInt8]]) -> String {
+  var s = ""
+  for u in units { s += " \(u.count)" }
+  return s
+}
+
+/// A stream's NAL types, in order, as a line.
+func nalTypes(_ stream: [UInt8]) -> String {
+  var s = ""
+  for u in H264Analysis.split(stream) { s += " \(u.type)" }
+  return s
+}
+
+/// Decodes `units` (access units) on the engine through the class and returns each picture's visible samples packed as
+/// nv12, by tag; or why it couldn't.
+func decodeBack(_ ns: Namespace, _ base: String, _ units: [[UInt8]], width w: Int, height h: Int) -> (frames: [Int: [UInt8]], why: String) {
+  var most = 0
+  for u in units { most = max(most, u.count) }
+  let unitBytes = max(most + 4096, 16 * 1024)
+  guard let dec = Session(ns, base: base), dec.command("codec h264 dec\nformat nv12\n"), var din = dec.port("in"), var dout = dec.port("out")
+  else { return ([:], "a decoder session doesn't open") }
+  guard (try? dout.attachTimeline()) != nil else { return ([:], "no timeline") }
+  var bits: [Buf] = []
+  for _ in 0...units.count {
+    guard let b = Buf(unitBytes), (try? din.register(b.vmo, size: b.size)) != nil else { break }
+    bits.append(b)
+  }
+  guard bits.count == units.count + 1 else { return ([:], "the bitstream pool doesn't register") }
+  guard dec.command("start\n") else { return ([:], "the decoder doesn't start: " + dec.status) }
+  bits[0].map.write(units[0], at: 0)
+  _ = din.submit(SubmitSlot(flags: 0, tag: 0, buffer: 0, length: UInt32(units[0].count)))
+  guard dec.waitStatus("state awaiting\n", seconds: 5) else { return ([:], "no sequence: " + dec.status) }
+  var words: [String] = []
+  for x in dec.event().utf8.split(separator: 0x20) { words.append(String(decoding: x, as: UTF8.self)) }
+  guard words.count == 5, let sw = VideoText.number(words[1]), let sh = VideoText.number(words[2]), let sb = VideoText.number(words[4]) else {
+    return ([:], "the sequence event isn't understood")
+  }
+  var frames: [Buf] = []
+  for _ in 0..<min(sb + 2, 16) {
+    guard let b = Buf(sw * sh * 3 / 2), (try? dout.register(b.vmo, size: b.size)) != nil else { break }
+    frames.append(b)
+  }
+  guard frames.count >= 4, dec.waitStatus("state running\n", seconds: 5) else { return ([:], "the frame pool is not taken") }
+  for i in 0..<frames.count { _ = dout.submit(SubmitSlot(buffer: UInt32(i))) }
+  for f in 1..<units.count {
+    bits[f].map.write(units[f], at: 0)
+    _ = din.submit(SubmitSlot(flags: 0, tag: UInt64(f), buffer: UInt32(f), length: UInt32(units[f].count)))
+  }
+  _ = din.submit(SubmitSlot(flags: VideoFlags.endOfStream, tag: 99, buffer: UInt32(units.count), length: 0))
+  var out: [Int: [UInt8]] = [:]
+  var ended = false
+  let deadline = Clock.monotonic() + 20_000_000_000
+  while (out.count < units.count || !ended), Clock.monotonic() < deadline {
+    guard let done = try? dout.reap(wait: true, timeout: 5_000_000_000) else { break }
+    for c in done {
+      if c.flags & VideoFlags.endOfStream != 0 { ended = true }
+      if let d = c.frame, c.length > 0, Int(c.buffer) < frames.count, Int(d.width) == w, Int(d.height) == h {
+        let all = frames[Int(c.buffer)].map.read(at: 0, count: frames[Int(c.buffer)].size)
+        var packed: [UInt8] = []
+        for y in 0..<h { packed += all[(Int(d.stride0) * y)..<(Int(d.stride0) * y + w)] }
+        for y in 0..<(h / 2) { packed += all[(Int(d.offset1) + Int(d.stride1) * y)..<(Int(d.offset1) + Int(d.stride1) * y + w)] }
+        out[Int(c.tag)] = packed
+      }
+      _ = dout.submit(SubmitSlot(buffer: c.buffer))
+    }
+  }
+  _ = dec.command("close\n")
+  return (out, out.count == units.count ? "" : "\(out.count) of \(units.count) pictures came back: " + dec.status)
+}
+
+/// The encoder: raw frames in, an H.264 stream out through the class, its structure read, and the stream decoded
+/// back on the engine and each picture compared with its source.
+func encodeTest(_ ns: Namespace, _ base: String) {
+  let need = width * height * 3 / 2
+  let options = "option profile baseline\noption level \(encodeLevel)\noption qp \(encodeQP)\noption gop \(encodeGOP)\noption frame-rate 30\n"
+  guard let enc = Session(ns, base: base), enc.command("codec h264 enc\nformat nv12\nsize \(width) \(height)\n"), enc.command(options),
+    var ein = enc.port("in"), var eout = enc.port("out")
+  else {
+    check(false, "an encoder session opens with its ports and takes its options")
+    return
+  }
+  check((try? eout.attachTimeline()) != nil, "the timeline attaches to the encoder's output port")
+  var raw: [Buf] = []
+  for _ in 0...encodeFrames {
+    guard let b = Buf(need), (try? ein.register(b.vmo, size: b.size)) != nil else { break }
+    raw.append(b)
+  }
+  var packets: [Buf] = []
+  for _ in 0..<(encodeFrames + 4) {
+    guard let b = Buf(encodeBitstreamBytes), (try? eout.register(b.vmo, size: b.size)) != nil else { break }
+    packets.append(b)
+  }
+  check(raw.count == encodeFrames + 1 && packets.count == encodeFrames + 4, "the pools of raw frames and of bitstream buffers register")
+  var sources: [[UInt8]] = []
+  for f in 0..<encodeFrames { sources.append(H264TestPictures.nv12(width: width, height: height, frame: f)) }
+  let started = enc.command("start\n")
+  check(started, "the encoder starts on the engine")
+  if !started {
+    print(lines: enc.status, prefix: "status")
+    return
+  }
+  for i in 0..<packets.count { _ = eout.submit(SubmitSlot(buffer: UInt32(i))) }
+  for f in 0..<encodeFrames {
+    raw[f].map.write(sources[f], at: 0)
+    _ = ein.submit(SubmitSlot(flags: 0, tag: UInt64(f), buffer: UInt32(f), length: UInt32(need)))
+  }
+  _ = ein.submit(SubmitSlot(flags: VideoFlags.endOfStream, tag: 99, buffer: UInt32(encodeFrames), length: 0))
+
+  // What comes out, in order.
+  var stream: [UInt8] = []
+  var chunkLines = ""
+  var chunks = 0
+  var firstSync = false
+  var fencesOK = true
+  var ended = false
+  var rejected = 0
+  let deadline = Clock.monotonic() + 20_000_000_000
+  while !ended, Clock.monotonic() < deadline {
+    guard let done = try? eout.reap(wait: true, timeout: 5_000_000_000) else { break }
+    for c in done {
+      if c.flags & VideoFlags.endOfStream != 0 { ended = true }
+      if c.length == 0 {
+        if c.flags & VideoFlags.endOfStream == 0 { rejected += 1 }
+        print("vpu-test: encoder: an empty bitstream buffer came back: flags \(c.flags) status \(c.status) buffer \(c.buffer)")
+        continue
+      }
+      let bytes = packets[Int(c.buffer)].map.read(at: Int(c.offset), count: Int(c.length))
+      if chunks == 0 { firstSync = c.flags & VideoFlags.sync != 0 }
+      if c.fence == 0 || (try? eout.waitTimeline(c.fence, timeout: 1_000_000_000)) == nil { fencesOK = false }
+      chunkLines += " [tag \(c.tag) flags \(c.flags) \(c.length) bytes, NALs\(nalTypes(bytes))]"
+      stream += bytes
+      chunks += 1
+    }
+  }
+  print("vpu-test: encoder: \(chunks) bitstream buffers, \(stream.count) bytes:\(chunkLines)")
+  var consumed = 0
+  while consumed < encodeFrames + 1, let done = try? ein.reap(wait: true, timeout: 5_000_000_000) { consumed += done.count }
+  check(chunks > 0, "the encoder returns bitstream (\(chunks) buffers, \(stream.count) bytes)")
+  check(ended, "the end of stream comes back on the encoder's output port")
+  check(consumed == encodeFrames + 1, "every raw frame and the end of stream come back consumed (\(consumed))")
+  check(rejected == 0, "no bitstream buffer came back unused (\(rejected))")
+  check(firstSync, "the first bitstream buffer is a sync point")
+  check(fencesOK, "each bitstream buffer's fence was reached on the timeline")
+  check(holds(enc.status, "copies 0\n"), "the host copied no bytes on the encoder")
+  print(lines: enc.status, prefix: "encoder status")
+  _ = enc.command("close\n")
+
+  // The stream's structure.
+  let units = H264Analysis.split(stream)
+  var types: [Int] = []
+  for u in units { types.append(u.type) }
+  var kinds = ""
+  var slices = 0
+  var firstSlice: Int?
+  let kindNames = ["P", "B", "I", "SP", "SI"]
+  for u in units {
+    guard let k = H264Analysis.sliceKind(u) else { continue }
+    slices += 1
+    kinds += " " + kindNames[k]
+    if firstSlice == nil { firstSlice = k }
+  }
+  print("vpu-test: encoder: NAL types\(nalTypes(stream)); slices\(kinds)")
+  var startCode = false
+  if stream.count >= 4 {
+    startCode = (stream[0] == 0 && stream[1] == 0 && stream[2] == 1) || (stream[0] == 0 && stream[1] == 0 && stream[2] == 0 && stream[3] == 1)
+  }
+  check(startCode, "the stream begins with a start code")
+  check(types.count >= 3 && types[0] == 7 && types[1] == 8 && types[2] == 5, "the stream begins with an SPS, a PPS and an IDR slice")
+  check(slices == encodeFrames, "the stream has a slice for each frame (\(slices) of \(encodeFrames))")
+  check(firstSlice == 2, "the first slice is an I slice")
+  var parsed: H264Analysis.SPS?
+  for u in units where u.type == 7 && parsed == nil { parsed = H264Analysis.parseSPS(u.rbsp) }
+  if let sps = parsed {
+    print("vpu-test: encoder: SPS profile \(sps.profile) constraints \(sps.constraints) level \(sps.level) \(sps.width)x\(sps.height) (\(sps.macroblocksAcross)x\(sps.macroblocksDown) macroblocks) chroma \(sps.chromaFormat) reference frames \(sps.referenceFrames)")
+    check(sps.profile == 66, "the SPS says Baseline, as asked (profile_idc \(sps.profile))")
+    check(sps.level == encodeLevel, "the SPS says level 3.0, as asked (level_idc \(sps.level))")
+    check(sps.width == width && sps.height == height, "the SPS says \(width) by \(height) (\(sps.width) by \(sps.height))")
+  } else {
+    check(false, "the SPS parses")
+  }
+
+  // Back through the decoder, and each picture against its source.
+  let accessUnits = H264Analysis.accessUnits(stream)
+  print("vpu-test: encoder: \(accessUnits.count) access units of\(sizes(accessUnits)) bytes")
+  check(accessUnits.count == encodeFrames, "the stream is \(encodeFrames) access units (\(accessUnits.count))")
+  guard !accessUnits.isEmpty, accessUnits.count <= 32 else { return }
+  let back = decodeBack(ns, base, accessUnits, width: width, height: height)
+  check(back.why.isEmpty, "the engine decodes the encoder's stream (\(back.why))")
+  var allGood = true
+  for f in 0..<min(accessUnits.count, encodeFrames) {
+    guard let got = back.frames[f] else {
+      allGood = false
+      print("vpu-test: encoder: picture \(f) is missing")
+      continue
+    }
+    let sum = H264Analysis.squaredError(got, sources[f])
+    var worst = 0
+    for i in 0..<got.count { worst = max(worst, abs(Int(got[i]) - Int(sources[f][i]))) }
+    let psnr = H264Analysis.psnrTenthsOfDB(squaredError: sum, samples: got.count)
+    let bound = H264TestPictures.isFlat(f) ? flatBoundTenths : pictureBoundTenths
+    let good = H264Analysis.psnrAtLeast(squaredError: sum, samples: got.count, tenthsOfDB: bound)
+    if !good { allGood = false }
+    print("vpu-test: encoder: picture \(f) (\(H264TestPictures.isFlat(f) ? "flat" : "other"), \(accessUnits[f].count) bytes): PSNR \(tenths(psnr)), worst sample error \(worst), bound \(bound / 10) dB")
+  }
+  check(allGood, "every decoded picture is within its PSNR bound of its source: flat \(flatBoundTenths / 10) dB, the others \(pictureBoundTenths / 10) dB")
+}
+
 @main struct VPUTest {
   static func main() {
     let ns: Namespace
@@ -355,6 +584,8 @@ func findEngine(_ ns: Namespace) -> String? {
     print(lines: dec.status, prefix: "status")
     check(dec.command("close\n"), "the session closes")
     print(lines: ns.readText("\(base)/status") ?? "", prefix: "device")
+    encodeTest(ns, base)
+    print(lines: ns.readText("\(base)/status") ?? "", prefix: "device after the encoder")
     finish()
   }
 }

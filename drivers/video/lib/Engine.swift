@@ -48,6 +48,9 @@ public enum EngineEvent {
   /// A frame buffer the engine returns: a picture in it (`frame` and `length`), or none (a rejected buffer, or the
   /// last one of a stream). `flags` are the class's.
   case frame(index: Int, tag: UInt64, flags: UInt32, frame: FrameDescriptor?, length: Int)
+  /// An encoder's bitstream buffer returned: `length` bytes of bitstream from `offset` bytes into what the host gave it
+  /// (none, for one given back unused or ending the stream). `flags` are the class's (`sync`, `end-of-stream`).
+  case bitstream(index: Int, tag: UInt64, flags: UInt32, offset: Int, length: Int)
   /// The engine can go no further: the class's error code and its text.
   case failed(code: Int32, text: String)
 }
@@ -267,7 +270,7 @@ open class FirmwareEngine: SessionEngine, @unchecked Sendable {
   public let ready: Bool
 
   /// The options the firmware takes by name (the engine's `SET_OPTION`s).
-  public static let options = ["nal-format", "frame-reorder", "rate-control", "gop", "qp"]
+  public static let options = ["nal-format", "frame-reorder", "rate-control", "gop", "qp", "profile", "level", "frame-rate"]
 
   public init(image: String, ready: Bool) {
     self.image = image

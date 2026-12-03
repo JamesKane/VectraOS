@@ -216,6 +216,24 @@ DECODE_ONLY on any frame (the descriptors' flags were 8 throughout), so the
 class's `reference` and `decode-only` flags were not seen on the board. No
 deviation from the text above; encode is not begun.
 
+Fifth slice, the H.264 encoder (vpu(3), vpu-test(8)): `start` of `codec h264 enc` runs `h264enc` on
+the engine, the class's encoder side over the same session as the decoder with the ports the other
+way round: frames in at `in` (region 1, planar NV12 `FRAME`s with the picture present), bitstream out
+at `out` (region 0, empty `BITSTREAM`s the firmware fills), a returned bitstream buffer a completion
+with a fence and `sync` for an I picture. Constant QP, Baseline or Main or High by `option profile`,
+`level`, `qp`, `gop` (the P pictures after each I) and `frame-rate`. On the board, 160 by 144 at
+Baseline level 3.0, QP 20, two P pictures after each I: SPS, PPS and the IDR slice in the first buffer and a P slice
+in the next two, an IDR slice (type 5, no parameter sets repeated) in the fourth, 2197 bytes for six frames, and the engine's own decoder returned each picture
+within 53.1 dB or better of its source (flat pictures 74.8 dB and exact). What the spec didn't say, as
+the board showed it: the quantiser is `PARAM` type 2 with two words (types 12 to 14 with the
+one word the spec gives them stop the session with `Wrong size of buffer param rate control qp`); the
+size is the `FRAME`'s; the end of stream's `FRAME` isn't returned on the input ring, and the stream ends
+with an empty bitstream buffer carrying EOS, which the host takes as the input's completion. Differences
+from the text above: the class's `parameter` slots (rate, region of interest) are recorded, not sent;
+`rate-control` takes only 0. The firmware's memory requests are now listed in the session's status
+(a decoder's after `SEQUENCE_PARAMETERS`: one frame-buffer-region allocation of 200480 bytes for 160 by
+144, which isn't one frame's 34560 and may hold the references; the encoder's, 89664).
+
 ## Open questions
 
 For chinese-wall (`inbox/linlon-vpu-first-slice.md`): the first page of
