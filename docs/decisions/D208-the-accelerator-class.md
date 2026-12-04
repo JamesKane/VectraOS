@@ -206,7 +206,7 @@ cannot reach in place (`alloc`); jobs with deadlines and priorities once the swa
 None for chinese-wall: everything the Zhouyi backend does is already in the specs it was built from
 (zhouyi-npu 02) and in Arm China's user-mode driver, read for the graph's layout.
 
-## What the board showed (2026-12-04)
+## What the board showed (2026-12-03)
 
 npu-test's session loaded the ResNet-50 container in 9 ms, and two jobs on the client's own write-combining
 buffers ended in 2.3 ms each, each naming class 62 with 1000 of 1000 output bytes written and the host copying

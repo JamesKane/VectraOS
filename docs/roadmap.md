@@ -77,7 +77,7 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   The NPU (zhouyi(3), 2026-12-03): brought up, identified (3 cores) and
   running no-op jobs on the board; its programs come from Arm China's
   Compass compiler on the host (the owner). Our loader for that compiler's
-  output runs a compiled ResNet-50 on the board (2026-12-04): the model
+  output runs a compiled ResNet-50 on the board (2026-12-03): the model
   names its sample picture's class in about 2.3 ms. The accelerator class
   (accel(3), D208, proposed) followed: sessions at /dev/accel/0 load a model
   container (a .vxm made on the host by vx npu convert) and run jobs on
