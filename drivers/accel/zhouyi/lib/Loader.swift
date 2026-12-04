@@ -338,3 +338,53 @@ public enum ZhouyiLoader {
     for i in 0..<4 { bytes[o + i] = UInt8(truncatingIfNeeded: v >> UInt32(8 * i)) }
   }
 }
+
+// MARK: - Tensors placed by the client
+
+/// A word of the work region that holds a tensor's address, and what it is to hold once the tensor is somewhere else.
+public struct ZhouyiWordPatch: Equatable, Sendable {
+  public var workOffset: Int
+  public var value: UInt32
+}
+
+extension ZhouyiLoader {
+  /// The parameters that hold an address inside `tensor`: those of its reuse section whose offset lies in its range.
+  /// A graph may reach one tensor through several words, and through addresses inside it (a layer that writes the
+  /// upper part of an output), so moving the tensor moves each of them by the same distance.
+  public static func addressWords(_ graph: ZhouyiGraph, _ tensor: ZhouyiTensor) -> [ZhouyiParam] {
+    var out: [ZhouyiParam] = []
+    let end = UInt64(tensor.offset) + UInt64(tensor.size)
+    for p in graph.params where p.isReuse && p.section == tensor.section && p.subOffset >= tensor.offset && UInt64(p.subOffset) < end {
+      out.append(p)
+    }
+    return out
+  }
+
+  /// Why `tensor` can't be put in a buffer of the client's, or nil if it can: some word of the graph must hold its
+  /// own start.
+  public static func movable(_ graph: ZhouyiGraph, _ tensor: ZhouyiTensor) -> String? {
+    for p in addressWords(graph, tensor) where p.subOffset == tensor.offset { return nil }
+    return "no word of the graph holds its address"
+  }
+
+  /// The words of the work region to rewrite so that `tensor` is at device address `address`: each word of
+  /// `addressWords` takes the address plus its distance into the tensor, under its mask, the bits outside the mask
+  /// as they were placed.
+  public static func patches(
+    _ graph: ZhouyiGraph, layout: ZhouyiLayout, placed: ZhouyiPlaced, tensor: ZhouyiTensor, address: UInt64
+  ) -> [ZhouyiWordPatch] {
+    var out: [ZhouyiWordPatch] = []
+    for p in addressWords(graph, tensor) {
+      let value = zhouyiOffset(address &+ UInt64(p.subOffset - tensor.offset), base: asidBase)
+      let at = Int(p.offsetInMap)
+      if at + 4 <= placed.rodata.count {
+        out.append(ZhouyiWordPatch(workOffset: layout.rodataOffset + at, value: (value & p.mask) | (get32(placed.rodata, at) & ~p.mask)))
+      } else if at >= placed.rodata.count, at - placed.rodata.count + 4 <= placed.descriptor.count {
+        let d = at - placed.rodata.count
+        out.append(
+          ZhouyiWordPatch(workOffset: layout.descriptorOffset + d, value: (value & p.mask) | (get32(placed.descriptor, d) & ~p.mask)))
+      }
+    }
+    return out
+  }
+}
