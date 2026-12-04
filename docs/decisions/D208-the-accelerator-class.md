@@ -1,8 +1,8 @@
-# D208. The accelerator class: sessions as clonable directories, a model container in our own wire format made on the host from the vendor's artifact, jobs on one ring pair over tensor buffers handed over by ownership, one memory budget for the device, and no vendor runtime on the device (proposed, 2026-12-03; extends D6, D43, D58, D67, D82, D207; keeps D4; the architecture's section 8 gets its first device)
+# D208. The accelerator class: sessions as clonable directories, a model container in our own wire format made on the host from the vendor's artifact, jobs on one ring pair over tensor buffers handed over by ownership, one memory budget for the device, and no vendor runtime on the device (accepted by the owner, 2026-12-03; extends D6, D43, D58, D67, D82, D207; keeps D4; the architecture's section 8 gets its first device)
 
-Status: proposed, for the owner. Built in this slice (`drivers/accel/lib`, `drivers/accel/zhouyi`,
-accel(3), vxm(5)), run on the Sky1's NPU by npu-test; the points the owner is asked to confirm are
-in "For the owner" below.
+Status: accepted (the owner, 2026-12-03, as written). Built in this slice (`drivers/accel/lib`, `drivers/accel/zhouyi`,
+accel(3), vxm(5)), run on the Sky1's NPU by npu-test; the owner confirmed the points
+in "For the owner" below, unchanged.
 
 V6f's NPU driver (zhouyi(3)) loads one Compass-compiled ResNet-50 from a fixed path and runs it on a
 fixed picture when `model` is written to its `ctl`. The roadmap's V8 names the `/dev/accel`
@@ -162,7 +162,7 @@ Every one is a running check.
 - `accel.zhouyi.noop_job_us`, `accel.zhouyi.bringup_ms`: unchanged.
 - `accel.ring_kicks = 0` in steady state, the ring's own (architecture section 3).
 
-## For the owner: points to confirm
+## For the owner: points confirmed (2026-12-03, accepted as written)
 
 1. **The `.vxm` is our container, written on the host from the vendor's file** (point 3), not the
    vendor's `.cix` read on the device. It is the shape CLAUDE.md's rule and architecture section 8
