@@ -39,69 +39,12 @@ public enum PCMStream {
 
   // MARK: Bits
 
-  struct BitWriter {
-    var bytes: [UInt8] = []
-    var current: UInt8 = 0
-    var count = 0
-
-    mutating func bit(_ b: Int) {
-      current = current << 1 | UInt8(b & 1)
-      count += 1
-      if count == 8 {
-        bytes.append(current)
-        current = 0
-        count = 0
-      }
-    }
-
-    mutating func bits(_ value: UInt32, _ n: Int) {
-      var i = n - 1
-      while i >= 0 {
-        bit(Int(value >> UInt32(i) & 1))
-        i -= 1
-      }
-    }
-
-    /// An unsigned Exp-Golomb code.
-    mutating func ue(_ v: UInt32) {
-      let n = UInt64(v) + 1
-      var length = 0
-      while n >> UInt64(length + 1) != 0 { length += 1 }
-      for _ in 0..<length { bit(0) }
-      var i = length
-      while i >= 0 {
-        bit(Int(n >> UInt64(i) & 1))
-        i -= 1
-      }
-    }
-
-    /// A signed Exp-Golomb code.
-    mutating func se(_ v: Int) { ue(v > 0 ? UInt32(2 * v - 1) : UInt32(-2 * v)) }
-
-    /// Zero bits to the next byte.
-    mutating func alignZero() { while count != 0 { bit(0) } }
-
-    /// The RBSP trailing bits: a one, then zeros to the byte.
-    mutating func trailing() {
-      bit(1)
-      alignZero()
-    }
-  }
+  typealias BitWriter = StreamBitWriter
 
   /// A NAL unit: a four-byte start code, the header (`reference` is nal_ref_idc, `type` the unit's type) and the
-  /// RBSP with emulation prevention (a 3 after two zero bytes where the next byte is 3 or less).
+  /// RBSP with emulation prevention.
   static func nal(reference: Int, type: Int, rbsp: [UInt8]) -> [UInt8] {
-    var out: [UInt8] = [0, 0, 0, 1, UInt8(reference << 5 | type)]
-    var zeros = 0
-    for b in rbsp {
-      if zeros >= 2 && b <= 3 {
-        out.append(3)
-        zeros = 0
-      }
-      out.append(b)
-      zeros = b == 0 ? zeros + 1 : 0
-    }
-    return out
+    AnnexB.unit(header: [UInt8(reference << 5 | type)], rbsp: rbsp)
   }
 
   /// The macroblocks across and down, for a size that is a multiple of 16.

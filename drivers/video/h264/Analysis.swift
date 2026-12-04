@@ -24,29 +24,15 @@ public enum H264Analysis {
   /// The NAL units of an Annex B byte stream, in order. Leading zero bytes before the first start code are skipped;
   /// a stream with no start code has none.
   public static func split(_ stream: [UInt8]) -> [NAL] {
-    var starts: [(code: Int, body: Int)] = []
-    var i = 0
-    while i + 2 < stream.count {
-      if stream[i] == 0, stream[i + 1] == 0, stream[i + 2] == 1 {
-        starts.append((i, i + 3))
-        i += 3
-      } else {
-        i += 1
-      }
-    }
     var out: [NAL] = []
-    for (k, s) in starts.enumerated() {
-      var end = k + 1 < starts.count ? starts[k + 1].code : stream.count
-      // Zeros before the next start code are its (long) start code's or trailing zero bytes, not this unit's.
-      while end > s.body && stream[end - 1] == 0 { end -= 1 }
-      guard end > s.body else { continue }
+    for s in AnnexB.spans(stream) {
       let header = stream[s.body]
       guard header & 0x80 == 0 else { continue }
-      let long = s.code > 0 && stream[s.code - 1] == 0
       out.append(
         NAL(
-          type: Int(header & 0x1F), referenceIDC: Int(header >> 5 & 3), rbsp: unescape(Array(stream[(s.body + 1)..<end])),
-          size: end - s.body, longStartCode: long, start: long ? s.code - 1 : s.code, end: end))
+          type: Int(header & 0x1F), referenceIDC: Int(header >> 5 & 3),
+          rbsp: AnnexB.unescape(Array(stream[(s.body + 1)..<s.end])), size: s.end - s.body, longStartCode: s.longStartCode,
+          start: s.start, end: s.end))
     }
     return out
   }
@@ -82,61 +68,9 @@ public enum H264Analysis {
   }
 
   /// The bytes with each emulation prevention byte (`03` after two zeros) taken out.
-  public static func unescape(_ bytes: [UInt8]) -> [UInt8] {
-    var out: [UInt8] = []
-    out.reserveCapacity(bytes.count)
-    var zeros = 0
-    for b in bytes {
-      if zeros >= 2 && b == 3 {
-        zeros = 0
-        continue
-      }
-      out.append(b)
-      zeros = b == 0 ? zeros + 1 : 0
-    }
-    return out
-  }
+  public static func unescape(_ bytes: [UInt8]) -> [UInt8] { AnnexB.unescape(bytes) }
 
-  struct Bits {
-    let bytes: [UInt8]
-    var position = 0
-    var failed = false
-
-    init(_ bytes: [UInt8]) { self.bytes = bytes }
-
-    mutating func bit() -> Int {
-      guard position < bytes.count * 8 else {
-        failed = true
-        return 0
-      }
-      let b = Int(bytes[position >> 3] >> UInt8(7 - position & 7) & 1)
-      position += 1
-      return b
-    }
-
-    mutating func bits(_ n: Int) -> Int {
-      var v = 0
-      for _ in 0..<n { v = v << 1 | bit() }
-      return v
-    }
-
-    mutating func ue() -> Int {
-      var zeros = 0
-      while bit() == 0 && !failed {
-        zeros += 1
-        if zeros > 31 {
-          failed = true
-          return 0
-        }
-      }
-      return (1 << zeros) - 1 + bits(zeros)
-    }
-
-    mutating func se() -> Int {
-      let k = ue()
-      return k & 1 == 1 ? (k + 1) / 2 : -(k / 2)
-    }
-  }
+  typealias Bits = StreamBitReader
 
   /// What the sequence parameter set says (clause 7.3.2.1.1).
   public struct SPS: Equatable, Sendable {
@@ -229,43 +163,13 @@ public enum H264Analysis {
 
   // MARK: Closeness
 
-  /// The sum of the squared differences of two sample arrays of the same length.
-  public static func squaredError(_ a: [UInt8], _ b: [UInt8]) -> UInt64 {
-    precondition(a.count == b.count)
-    var sum: UInt64 = 0
-    for i in 0..<a.count {
-      let d = Int(a[i]) - Int(b[i])
-      sum &+= UInt64(d * d)
-    }
-    return sum
-  }
+  public static func squaredError(_ a: [UInt8], _ b: [UInt8]) -> UInt64 { Closeness.squaredError(a, b) }
 
-  /// The PSNR of `samples` samples with squared error `sum` against an 8-bit peak (10 log10 (255^2 n / sum)), in tenths
-  /// of a decibel, rounded down, by integers. `nil` for no error at all (the pictures are the same); 0 for one under 0 dB.
   public static func psnrTenthsOfDB(squaredError sum: UInt64, samples: Int) -> Int? {
-    guard sum > 0, samples > 0 else { return nil }
-    let numerator = UInt64(65025) * UInt64(samples)
-    guard numerator >= sum else { return 0 }
-    var scaled = sum
-    var decades = 0
-    while scaled <= numerator / 10 {
-      scaled *= 10
-      decades += 1
-    }
-    // numerator / scaled is in [1, 10). Find the most m below 100 with scaled * 10^(m/100) <= numerator, the power of
-    // ten kept in fixed point (a billionth) and stepped by 10^(1/100).
-    var power: UInt64 = 1_000_000_000
-    var best = 0
-    for m in 0..<100 {
-      if scaled * (power / 100_000) <= numerator * 10_000 { best = m } else { break }
-      power = power * 1_023_292_992 / 1_000_000_000
-    }
-    return decades * 100 + best
+    Closeness.psnrTenthsOfDB(squaredError: sum, samples: samples)
   }
 
-  /// Whether the PSNR is at least `tenths` tenths of a decibel (pictures with no error always are).
   public static func psnrAtLeast(squaredError sum: UInt64, samples: Int, tenthsOfDB tenths: Int) -> Bool {
-    guard let have = psnrTenthsOfDB(squaredError: sum, samples: samples) else { return true }
-    return have >= tenths
+    Closeness.psnrAtLeast(squaredError: sum, samples: samples, tenthsOfDB: tenths)
   }
 }

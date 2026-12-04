@@ -64,7 +64,7 @@ A frame's VMO can be passed on whole to whoever shows or samples it.
   Before `start` only.
 : `option <name> <value>`
   A codec's option.
-  What it takes is the codec's (`invalid` for another): the engine's decoder takes `nal-format` and `frame-reorder`; its H.264 encoder takes `profile` (`baseline`, `main` or `high`), `level` (the H.264 `level_idc`: 30 for 3.0, 41 for 4.1), `qp` (the constant quantiser, 0 to 51), `gop` (the P pictures after each I picture) and `frame-rate`, and `rate-control` only as 0; vxrle takes `max-run`, the longest run its encoder writes, 1 to 255.
+  What it takes is the codec's (`invalid` for another): the engine's decoder takes `nal-format` and `frame-reorder`; its H.264 encoder takes `profile` (`baseline`, `main` or `high`), `level` (the H.264 `level_idc`: 30 for 3.0, 41 for 4.1), and its HEVC encoder the same with `profile` `main` and `level` the `general_level_idc` (90 for 3.0, 93 for 3.1), `qp` (the constant quantiser, 0 to 51), `gop` (the P pictures after each I picture) and `frame-rate`, and `rate-control` only as 0; vxrle takes `max-run`, the longest run its encoder writes, 1 to 255.
   Before `start` only.
 : `start`
   Makes the codec and charges its memory to the budget.
@@ -185,8 +185,8 @@ vpu(3), video-soft(4), video-test(8), node(5), devmgr(8)
 
 # BUGS
 
-The engine's H.264 decoder and encoder (vpu(3)) run, for 8-bit 4:2:0 in nv12 only; its other codecs are listed and their sessions made and set up, but `start` refuses them.
-Besides the engine's H.264, only the test codec decodes and encodes.
+The engine's H.264, HEVC and VP9 decoders and its H.264 and HEVC encoders (vpu(3)) run, for 8-bit 4:2:0 in nv12 only; its other codecs are listed and their sessions made and set up, but `start` refuses them.
+Besides the engine's, only the test codec decodes and encodes.
 The engine's encoder has a constant quantiser only: a `parameter` slot is recorded and not sent to it.
 A frame from the engine's decoder has `end-of-frame` and no `sync`: the firmware doesn't say which frames are key frames.
 `flush in` and `flush out` on the engine wait for the firmware to give its buffers back (up to 2 seconds) and fail with `i/o error` if it does not.

@@ -6,7 +6,7 @@
 
 import Testing
 
-@testable import VideoH264
+@testable import VideoStreams
 
 @Test func theUnitsOfTheWritersStreamAreFoundWithTheirTypes() throws {
   let stream = try #require(PCMStream.accessUnit(width: 160, height: 144, frame: 0))

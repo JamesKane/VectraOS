@@ -6,7 +6,7 @@
 
 import Testing
 
-@testable import VideoH264
+@testable import VideoStreams
 
 /// A reader of an RBSP's bits.
 struct BitReader {

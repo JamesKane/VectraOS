@@ -1,7 +1,7 @@
 page vpu-test 8
-summary decode an H.264 stream with reference pictures on the Sky1's video engine through the video class and compare every frame with the pixels the stream was made from; encode a clip and decode it back
-src drivers/video/vpu/native/Main.swift drivers/video/vpu/native/vpu-test.manifest drivers/video/h264/PCMStream.swift drivers/video/h264/Analysis.swift drivers/video/h264/TestPictures.swift
-keys vpu test video h264 decode i_pcm nv12 frame stream engine sky1 linlon mali-v byte compare sequence eos p skip reference held
+summary decode H.264 and HEVC streams with reference pictures and a lossless VP9 sample on the Sky1's video engine through the video class and compare every frame with the pixels the stream was made from; encode a clip as H.264 and as HEVC and decode each back
+src drivers/video/vpu/native/Main.swift drivers/video/vpu/native/vpu-test.manifest drivers/video/vpu/native/vp9-lossless.ivf drivers/video/h264/PCMStream.swift drivers/video/h264/Analysis.swift drivers/video/h264/TestPictures.swift drivers/video/hevc/HEVCPCMStream.swift drivers/video/hevc/CabacEncoder.swift drivers/video/hevc/HEVCAnalysis.swift drivers/video/stream/Bits.swift drivers/video/vp9/VP9Sample.swift
+keys vpu test video h264 hevc h265 vp9 ivf lossless decode encode i_pcm cabac nv12 frame stream engine sky1 linlon mali-v byte compare sequence eos p skip reference held psnr
 
 # SYNOPSIS
 
@@ -35,12 +35,22 @@ The end of stream comes back on the output port as an empty buffer with the flag
 It then checks that the bitstream buffers all came back, that the `eos` event was sent and that the host copied no bytes, prints the session's `status` and the device's, and closes the session.
 Every check prints `vpu-test: ok:` or `vpu-test: FAILED:`, and the program exits 0 only if none failed.
 
-Then it encodes.
-It makes an encoder session (`codec h264 enc`, `format nv12`, `size 160 144`, the options `profile baseline`, `level 30`, `qp 20`, `gop 2`, `frame-rate 30`), gives the output port a ring pair, a timeline and ten 64 KiB write-combining buffers, and the input port a ring pair and seven frame buffers, and submits six frames and an empty input with the end of stream.
-The frames are known pictures (`VideoH264`): two flat colours, a horizontal gradient, and the gradient with a 32 by 32 block that moves 32 samples to the right each picture.
+Then it does the same with HEVC: a Main profile stream of the same twelve pictures in the same pattern, one slice a picture, in which every coding tree block is one 16 by 16 coding unit (the video, sequence and picture parameter sets in the first access unit).
+`I` is an IDR picture (NAL type 19) of PCM coding units, `S` a P picture all of whose coding units are skipped (a copy of the picture before: the merge candidate is the zero vector, and the loop filters are off), `M` a P picture mixing skipped and PCM coding units.
+The slice data is coded with the CABAC of H.265's clause 9.3, written by the test itself (`CabacEncoder`: the contexts of `part_mode`, `cu_skip_flag` and `pred_mode_flag`, the terminating bin for `pcm_flag` and the end of the slice, the flush before PCM samples and the restart after them).
+The pictures, the pattern and the expected pixels are the H.264 stream's, and the same checks are made: the sequence event, the tags in order, the descriptors, every frame's pixels byte for byte, the frames held while the engine uses them, the fences, the end of stream, the bitstream buffers and the copies.
+
+Then it decodes a VP9 sample, `lib/video/vp9-lossless.ivf` in the board image (docs/provenance.md says where it came from): six pictures of 160 by 144, the first two the H.264 stream's and the others the encoder test's (below), coded by a VP9 encoder in its lossless mode (profile 0, two key frames, at pictures 0 and 3, and four inter frames), so that every picture the engine gives back is exactly the one the encoder was given.
+Each IVF frame is one buffer.
+The same checks are made as for the other decoders.
+
+Then it encodes, twice: as H.264 and as HEVC (the same clip, a `codec hevc enc` session with `profile main` and `level 90`).
+For H.264 it makes an encoder session (`codec h264 enc`, `format nv12`, `size 160 144`, the options `profile baseline`, `level 30`, `qp 20`, `gop 2`, `frame-rate 30`), gives the output port a ring pair, a timeline and ten 64 KiB write-combining buffers, and the input port a ring pair and seven frame buffers, and submits six frames and an empty input with the end of stream.
+The frames are known pictures (`VideoStreams`): two flat colours, a horizontal gradient, and the gradient with a 32 by 32 block that moves 32 samples to the right each picture.
 It collects the bitstream buffers in order and prints each one's tag, flags, size and NAL unit types.
 It checks the stream's structure: it begins with a start code and with a sequence parameter set, a picture parameter set and an IDR slice; it has a slice for each frame, the first an I slice; the first buffer is a sync point; each fence is reached; and the sequence parameter set, read from the standard's syntax, says Baseline (`profile_idc` 66), `level_idc` 30 and 160 by 144 after cropping, as asked.
-Then it decodes the stream back through a decoder session, one buffer for each access unit, and compares each decoded picture with its source by PSNR over its luma and chroma samples, printing the PSNR and the largest sample error of each.
+For HEVC the structure it checks is a start code, a VPS, an SPS, a PPS and an IDR slice at the start, a slice for each frame (each the first segment of its picture) with an I slice first, and the SPS, read from the standard's syntax, saying Main (`general_profile_idc` 1), `general_level_idc` 90 and 160 by 144.
+Then it decodes the stream back through a decoder session of the codec, one buffer for each access unit, and compares each decoded picture with its source by PSNR over its luma and chroma samples, printing the PSNR and the largest sample error of each.
 The bounds are 38 dB for the two flat pictures and 30 dB for the others.
 A flat picture is one coefficient a block, which comes back within the quantiser's rounding: at QP 20 the step is 6.5, so 38 dB (a root-mean-square error of 3) holds with room.
 For the others 30 dB is where an encoder's output is conventionally called good: a root-mean-square error of 8 at most, which a constant QP of 20 is expected to beat on a gradient and one square edge.
@@ -52,8 +62,9 @@ vpu(3), video(3), board-test(8), launcher(8)
 
 # BUGS
 
-The stream's only prediction is the skipped macroblock with a zero vector from one reference: the engine's transform, motion compensation with a vector, intra prediction, B pictures, several references, reordering and deblocking aren't exercised, and the other bytes are the stream's own.
-It decodes one stream at one size, from one session, and encodes one clip at one size, one quantiser and one profile: Main and High, rate control, B pictures and several slices a picture are not exercised.
+The H.264 and HEVC streams' only prediction is the skipped block with a zero vector from one reference: the engine's transform, motion compensation with a vector, intra prediction, B pictures, several references, reordering and deblocking aren't exercised, and the other bytes are the stream's own.
+It decodes one stream of each codec at one size, from one session, and encodes one clip at one size, one quantiser and one profile for each of the two encoders: H.264 Main and High, rate control, B pictures and several slices a picture are not exercised.
+The VP9 sample is a lossless one: it exercises the engine's lossless transform, intra and inter prediction and the frame buffers, but not the lossy transforms, the loop filter, 10-bit profiles, resizing, hidden frames or superframes, and it comes from a third-party encoder (docs/provenance.md), the one stream here that was not written by the test.
 The encoder's pictures are judged by PSNR, so an encoder that is only roughly right passes; the stream's structure is read for what the test asks and no more (the slice data isn't parsed).
 It judges nothing about speed.
 The frames are compared through the descriptor, so a frame the engine pads is judged by its visible rows; the padding isn't.

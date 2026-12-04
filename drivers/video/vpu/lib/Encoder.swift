@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// An H.264 encoder session's side of the firmware's conversation (linlon-vpu 03 sections 3.5.3, 3.5.8 to 3.5.10 and
+// An H.264 or HEVC encoder session's side of the firmware's conversation (linlon-vpu 03 sections 3.5.3, 3.5.8 to 3.5.10 and
 // 3.9): the options queued before the session first runs, the `PARAM` messages that set its quantiser and frame
 // rate, and the descriptors: raw `FRAME`s on the input ring and empty `BITSTREAM`s on the output ring, the reverse
 // of the decoder's. What the firmware returns is read by `VPUDecoderLink` (made with `encoder: true`).
@@ -44,6 +44,39 @@ public enum VPUH264 {
   public static let maximumSide = 8192
 }
 
+/// The HEVC profile and levels the firmware's option 3 takes (03 section 3.5.4).
+public enum VPUHEVC {
+  public static let main: UInt16 = 1
+
+  /// The profile named by a word of the class's `option profile`: `main`, or the firmware's number 1.
+  public static func profile(named text: String) -> UInt16? {
+    let t = Array(text.utf8)
+    func same(_ s: String) -> Bool {
+      let u = Array(s.utf8)
+      guard u.count == t.count else { return false }
+      for i in 0..<u.count where u[i] | 0x20 != t[i] | 0x20 { return false }
+      return true
+    }
+    return same("main") ? main : nil
+  }
+
+  /// The firmware's level value for a `general_level_idc` (30 times the level: 90 is level 3, 93 level 3.1, 120 level 4), in
+  /// the main tier: the levels 1, 2, 2.1, 3, 3.1, 4, 4.1, 5, 5.1, 5.2, 6, 6.1 and 6.2 are numbered from 1, and the main tier
+  /// of the k-th is 2k - 1 (03 section 3.5.4). Nil for a value that isn't a level.
+  public static func level(idc: Int) -> UInt16? {
+    let levels = [30, 60, 63, 90, 93, 120, 123, 150, 153, 156, 180, 183, 186]
+    for (k, l) in levels.enumerated() where l == idc { return UInt16(2 * (k + 1) - 1) }
+    return nil
+  }
+}
+
+/// The codecs the engine's encoder runs: the firmware image decides, the options differ.
+public enum VPUCodec: Equatable, Sendable {
+  case h264
+  case hevc
+  case vp9
+}
+
 /// The `PARAM` types the encoder takes (03 section 3.5.10).
 public enum VPUParam {
   public static let frameRate: UInt32 = 9
@@ -55,8 +88,10 @@ public enum VPUParam {
 
 /// What an encoder session is set to before it runs.
 public struct VPUEncoderOptions: Equatable, Sendable {
+  /// The codec of the firmware the session runs.
+  public var codec: VPUCodec = .h264
   public var profile: UInt16 = VPUH264.baseline
-  /// The firmware's level value (`VPUH264.level(idc:)`).
+  /// The firmware's level value (`VPUH264.level(idc:)`, `VPUHEVC.level(idc:)`).
   public var level: UInt16 = 9
   /// The constant quantiser of every picture (0 to 51).
   public var qp: UInt32 = 26
@@ -74,6 +109,7 @@ public struct VPUEncoderOptions: Equatable, Sendable {
   static let pFramesOption: UInt32 = 16
   static let bFramesOption: UInt32 = 17
   static let gopTypeOption: UInt32 = 18
+  static let tilesOption: UInt32 = 23
   static let cabacOption: UInt32 = 27
 
   /// `DEBUG`, the watchdog's off, `JOB`, then the encoder's options in the order of 03 section 3.9 (profile and level,
@@ -88,7 +124,15 @@ public struct VPUEncoderOptions: Equatable, Sendable {
       VPUMessages.setOption(Self.pFramesOption, pPictures),
       VPUMessages.setOption(Self.gopTypeOption, 2),
     ]
-    if profile == VPUH264.baseline { m.append(VPUMessages.setOption(Self.cabacOption, 0)) }
+    switch codec {
+    case .h264:
+      if profile == VPUH264.baseline { m.append(VPUMessages.setOption(Self.cabacOption, 0)) }
+    case .hevc:
+      // One tile: a row and a column (03 section 3.5.3 says the columns must be 0, but the board's firmware refuses that: "must have 0 < tile_cols <= 1").
+      m.append(VPUMessages.setOption(Self.tilesOption, 1 | 1 << 16))
+    case .vp9:
+      break  // an encoder of VP9 isn't run: the codec is a decoder's
+    }
     m.append(VPUMessages.setOption(Self.nalFormatOption, 1))
     m.append(VPUMessages.setOption(Self.escapingOption, 1))
     m.append(VPUMessages.go)

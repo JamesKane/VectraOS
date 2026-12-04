@@ -74,6 +74,9 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   and compares each frame byte for byte, 2026-12-03; with P pictures,
   skipped and mixed, and frames held as references, the same evening).
   The H.264 encoder runs too (2026-12-03; vpu-test encodes six frames and decodes them back on the engine).
+  HEVC decode and encode and VP9 decode run the same way (2026-12-04): vpu-test decodes an HEVC stream of PCM and skipped coding units
+  byte for byte, as for H.264 (the CABAC written by the test), encodes and decodes back an HEVC clip within PSNR bounds, and decodes a
+  lossless VP9 sample of six pictures equal to its source.
   The NPU (zhouyi(3), 2026-12-03): brought up, identified (3 cores) and
   running no-op jobs on the board; its programs come from Arm China's
   Compass compiler on the host (the owner). Our loader for that compiler's
@@ -83,8 +86,7 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   container (a .vxm made on the host by vx npu convert) and run jobs on
   tensor buffers of the client's, which npu-test drives. Next are the
   class's second backend (V8)
-  and the owner's ruling on D208. HEVC and VP9 decode and HEVC encode wait
-  behind them.
+  and the owner's ruling on D208.
 - **Audio** (V6f item 3, begun in QEMU 2026-11-26, on the board
   2026-11-30, D182): the graph and the buffer as the hardware's are decided
   (D179, D180), and its clock is a counter (D181); audio(3)'s class and
