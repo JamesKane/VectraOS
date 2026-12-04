@@ -20,7 +20,7 @@ extension CoreCases {
         for x in 0..<8 where !near(pixel(px, tiles * 8, t * 8 + x, y), want(t, x, y), 0) { wrong += 1 }
       }
     }
-    print("loinnir-test: arrays: \(name): \(wrong) pixels wrong; the tiles' middles read\(line)")
+    note("loinnir-test: arrays: \(name): \(wrong) pixels wrong; the tiles' middles read\(line)")
     return wrong
   }
 

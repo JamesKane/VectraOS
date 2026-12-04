@@ -46,24 +46,28 @@ final class CoreCases {
     // of lines before it, which it drops what is printed into while it is full.)
     var until = Clock.monotonic() + 1_500_000_000
     while Clock.monotonic() < until {}
-    for _ in 0..<3 {
-      print("loinnir-test: FAILED: core: \(what)")
-      for n in failureNotes { print("loinnir-test: FAILED: core: first failures: \(n)") }
+    for round in 0..<3 {
+      if round == 0 {
+        reportCheck(false, "core: \(what)")
+      } else {
+        Log.error("loinnir-test: FAILED: core: \(what)")
+      }
+      for n in failureNotes { Log.error("loinnir-test: FAILED: core: first failures: \(n)") }
       until = Clock.monotonic() + 700_000_000
       while Clock.monotonic() < until {}
     }
-    Process.exit(code: 1)
+    Process.exit(code: finish())
   }
 
   func ok(_ what: String) {
     passed += 1
-    print("loinnir-test: ok: core: \(what)")
+    reportCheck(true, "core: \(what)")
     if reprinted(what) { notes.append("loinnir-test: ok: core: \(what)") }
   }
 
   func skip(_ what: String, _ why: String) {
     skipped += 1
-    print("loinnir-test: skip: core: \(what): \(why)")
+    note("loinnir-test: skip: core: \(what): \(why)")
     notes.append("loinnir-test: skip: core: \(what): \(why)")
   }
 
@@ -114,7 +118,7 @@ final class CoreCases {
     for (name, on) in flags {
       if on { have += " " + name } else { lack += " " + name }
     }
-    print("loinnir-test: features \(group): \(have) /\(lack)")
+    note("loinnir-test: features \(group): \(have) /\(lack)")
   }
 
   /// Every sampler slot the device says it has takes a sampler, and the one past the last is refused.
@@ -138,8 +142,8 @@ final class CoreCases {
   /// The feature groups the device behind the core reports, once.
   func describe() {
     let l = d.limits
-    print("loinnir-test: device \(d.name) (\(d.backend)): textures \(l.heapTextures), samplers \(l.heapSamplers), storage images \(l.heapStorageImages)")
-    print("loinnir-test: limits: image \(l.maxImageDimension), 3d \(l.maxImageDimension3D), layers \(l.maxImageArrayLayers), samples \(l.maxSamples), colour attachments \(l.maxColorAttachments), views \(l.maxMultiviewViews), subgroup \(l.subgroupSize) (required \(l.requiredSubgroupSizes.lowerBound)...\(l.requiredSubgroupSizes.upperBound), control \(f.subgroupSizeControl), full \(f.computeFullSubgroups)), formats \(l.formatTable.count)")
+    note("loinnir-test: device \(d.name) (\(d.backend)): textures \(l.heapTextures), samplers \(l.heapSamplers), storage images \(l.heapStorageImages)")
+    note("loinnir-test: limits: image \(l.maxImageDimension), 3d \(l.maxImageDimension3D), layers \(l.maxImageArrayLayers), samples \(l.maxSamples), colour attachments \(l.maxColorAttachments), views \(l.maxMultiviewViews), subgroup \(l.subgroupSize) (required \(l.requiredSubgroupSizes.lowerBound)...\(l.requiredSubgroupSizes.upperBound), control \(f.subgroupSizeControl), full \(f.computeFullSubgroups)), formats \(l.formatTable.count)")
     line("queues and draws", [
       ("computeQueue", f.computeQueue), ("indirectDispatch", f.indirectDispatch), ("indirectDraw", f.indirectDraw),
       ("indexedDraw", f.indexedDraw), ("drawIndirectCount", f.drawIndirectCount), ("multipleDrawsPerPass", f.multipleDrawsPerPass),
@@ -181,7 +185,7 @@ final class CoreCases {
       ("demoteToHelperInvocation", f.shaderDemoteToHelperInvocation), ("viewportIndexLayer", f.shaderViewportIndexLayer),
       ("stencilExport", f.shaderStencilExport), ("sampleRateShading", f.shaderSampleRateShading),
       ("floatControls", f.shaderFloatControls)])
-    print("loinnir-test: limits: viewports \(l.maxViewports), sparse address space \(l.sparseAddressSpaceSize), unbound reads zero \(l.sparse.residencyNonResidentStrict)")
+    note("loinnir-test: limits: viewports \(l.maxViewports), sparse address space \(l.sparseAddressSpaceSize), unbound reads zero \(l.sparse.residencyNonResidentStrict)")
     line("viewports and sparse", [
       ("multiViewport", f.multiViewport), ("outputViewportIndex", f.shaderOutputViewportIndex), ("sparseBinding", f.sparseBinding),
       ("residencyBuffer", f.sparseResidencyBuffer), ("residencyImage2D", f.sparseResidencyImage2D),
@@ -719,7 +723,7 @@ final class CoreCases {
       let px = try resolvedPass(4) { r in r.draw(pso, root: mesh.address, vertices: 18) }
       let half = pixel(px, w, 12, 8)
       let line = "loinnir-test: alpha to coverage: alpha 0.5 of 4 samples resolves to \(hex(half)) (red over a blue clear)"
-      print(line)
+      note(line)
       notes.append(line)
       let judged = judge("alpha to coverage", px, w, h, tolerance: 2) { x, _ in
         if x < 5 { return [0, 0, 255, 255] }
@@ -1465,7 +1469,7 @@ final class CoreCases {
   // MARK: Run
 
   func lap(_ name: String, _ since: Int64) {
-    print("loinnir-test: core case \(name) took \((Clock.monotonic() - since) / 1_000_000) ms")
+    note("loinnir-test: core case \(name) took \((Clock.monotonic() - since) / 1_000_000) ms")
   }
 
   func runAll() {
@@ -1544,7 +1548,7 @@ final class CoreCases {
       resourceCases()
       if softFailures != 0 { fail("\(softFailures) checks of the resource cases failed") }
     }
-    print("loinnir-test: core cases: \(passed) passed, \(skipped) skipped, \((Clock.monotonic() - start) / 1_000_000) ms")
-    for _ in 0..<3 { for l in probeLines { print("loinnir-test: scissor probe: " + l) } }
+    note("loinnir-test: core cases: \(passed) passed, \(skipped) skipped, \((Clock.monotonic() - start) / 1_000_000) ms")
+    for l in probeLines { note("loinnir-test: scissor probe: " + l) }
   }
 }

@@ -21,7 +21,7 @@ import Themes
   static func main() {
     let ns: Namespace
     do throws(NamespaceError) { ns = try Namespace(Startup.current) } catch {
-      print("compose-cpu: FAILED: no namespace")
+      Log.error("compose-cpu: FAILED: no namespace")
       Process.exit(code: 1)
     }
     let width = 1920, height = 1080
@@ -80,11 +80,10 @@ import Themes
         check(false, "\(name): the topmost window's middle is on the screen (\(mx), \(my))")
       }
       times.sort()
-      print("compose-cpu: budget name=ui.compose_cpu.1080p.\(name) value=\(times[times.count / 2]) unit=ns limit=4000000")
+      note("compose-cpu: budget name=ui.compose_cpu.1080p.\(name) value=\(times[times.count / 2]) unit=ns limit=4000000")
     }
     unsafe image.deallocate()
     unsafe shadow.deallocate()
-    print(failures == 0 ? "compose-cpu: all passed" : "compose-cpu: \(failures) FAILED")
-    Process.exit(code: failures == 0 ? 0 : 1)
+    Process.exit(code: finish())
   }
 }

@@ -62,6 +62,8 @@ Given `croi.log=` on the kernel's command line (logging(2)), it gives each servi
 The launcher's own level is the one named `launcher`.
 
 Given `launcher.until=<service>` on the kernel's command line, the launcher runs until that service ends, and exits with its exit code: how a boot test runs a client to its end.
+It says `launcher: <service> exited with <code>` (INFO) and then `launcher: shutting down`.
+The lines of `status` are DEBUG lines, at the start and at the end; at the end of a run whose service exited with a code other than 0 they are printed once, at ERROR, each after `launcher:` and two spaces, as `cat /svc/launcher/status` shows them.
 It then stops: first each running service's `shutdown` line is written (manifest(6)), the last started first, each waited for 5 s at most, so devmgr(8) quiesces the devices while every service still runs; then every service ends.
 Without it, it supervises the services for good.
 

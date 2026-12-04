@@ -14,13 +14,6 @@ import IPC
 import Node
 import Sys
 
-nonisolated(unsafe) var failures = 0
-
-func check(_ condition: Bool, _ name: String) {
-  print("video-test: \(condition ? "ok" : "FAILED"): \(name)")
-  if !condition { failures += 1 }
-}
-
 func holds(_ text: String, _ part: String) -> Bool {
   let t = Array(text.utf8), p = Array(part.utf8)
   guard p.count <= t.count else { return false }
@@ -118,11 +111,11 @@ func reapAll(_ port: inout VideoPortClient, count: Int) -> [Completion] {
     do throws(NamespaceError) {
       ns = try Namespace(Startup.current)
     } catch {
-      print("video-test: FAILED: no namespace")
+      Log.error("video-test: FAILED: no namespace")
       Process.exit(code: 1)
     }
     let caps = status(ns, "caps")
-    for l in caps.utf8.split(separator: 0x0A) { print("video-test: caps: \(String(decoding: l, as: UTF8.self))") }
+    for l in caps.utf8.split(separator: 0x0A) { note("video-test: caps: \(String(decoding: l, as: UTF8.self))") }
     check(holds(caps, "device soft\n") && holds(caps, "codec vxrle dec formats nv12 "), "caps lists the codec and its formats")
     var names: [String] = []
     for e in (try? ns.list(base)) ?? [] { names.append(e.name) }
@@ -243,9 +236,8 @@ func reapAll(_ port: inout VideoPortClient, count: Int) -> [Completion] {
     check(!listed(after, "0"), "a closed session's directory is gone")
 
     let end = status(ns, "status")
-    for l in end.utf8.split(separator: 0x0A) { print("video-test: status: \(String(decoding: l, as: UTF8.self))") }
+    for l in end.utf8.split(separator: 0x0A) { note("video-test: status: \(String(decoding: l, as: UTF8.self))") }
     check(holds(end, "budget name=video.copies value=0 unit=bytes limit=0\n"), "the host copied no bytes between a client and a codec")
-    print("video-test: \(failures == 0 ? "passed" : "\(failures) failed")")
-    Process.exit(code: failures == 0 ? 0 : 1)
+    Process.exit(code: finish())
   }
 }

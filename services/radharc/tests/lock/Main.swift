@@ -68,7 +68,7 @@ func questionUp(_ ns: Namespace, after before: Int) -> Bool {
   static func main() {
     let ns: Namespace
     do throws(NamespaceError) { ns = try Namespace(Startup.current) } catch {
-      print("lock-test: FAILED: no namespace")
+      Log.error("lock-test: FAILED: no namespace")
       Process.exit(code: 1)
     }
     check(within(60) { lockSays(ns, "unlocked") && counts(ns).first == 1 }, "factotum, with a login key, is ready to unlock")
@@ -116,7 +116,6 @@ func questionUp(_ ns: Namespace, after before: Int) -> Bool {
     type("hunter2")
     check(within(15) { lockSays(ns, "unlocked") }, "which unlocks it")
 
-    print(failures == 0 ? "lock-test: all passed" : "lock-test: \(failures) FAILED")
-    Process.exit(code: failures == 0 ? 0 : 1)
+    Process.exit(code: finish())
   }
 }

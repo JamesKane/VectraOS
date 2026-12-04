@@ -49,9 +49,9 @@ extension CoreCases {
     }
     if wrong == 0 {
       passed += 1
-      print("loinnir-test: ok: pipeline: \(name), \(judged) pixels exact")
+      reportCheck(true, "pipeline: \(name), \(judged) pixels exact")
     } else {
-      print("loinnir-test: MISMATCH: pipeline: \(name): \(wrong) of \(judged) pixels wrong, the first \(first)")
+      reportCheck(false, "pipeline: \(name): \(wrong) of \(judged) pixels wrong, the first \(first)")
     }
     return wrong == 0 ? 0 : 1
   }
@@ -183,11 +183,11 @@ extension CoreCases {
 
   func caughtCase(_ name: String, _ e: GPUError) {
     switch e {
-    case .unsupported(let why): print("loinnir-test: skip: pipeline: \(name): the device refuses: \(why)")
-    case .invalid(let why): print("loinnir-test: MISMATCH: pipeline: \(name): invalid: \(why)")
-    case .outOfMemory(let what): print("loinnir-test: MISMATCH: pipeline: \(name): out of memory: \(what)")
-    case .failed(let call, let code): print("loinnir-test: MISMATCH: pipeline: \(name): \(call) failed with \(code)")
-    case .noDevice(let why): print("loinnir-test: MISMATCH: pipeline: \(name): no device: \(why)")
+    case .unsupported(let why): note("loinnir-test: skip: pipeline: \(name): the device refuses: \(why)")
+    case .invalid(let why): reportCheck(false, "pipeline: \(name): invalid: \(why)")
+    case .outOfMemory(let what): reportCheck(false, "pipeline: \(name): out of memory: \(what)")
+    case .failed(let call, let code): reportCheck(false, "pipeline: \(name): \(call) failed with \(code)")
+    case .noDevice(let why): reportCheck(false, "pipeline: \(name): no device: \(why)")
     case .lost: fail("pipeline: \(name): the GPU was lost")
     }
   }
@@ -376,7 +376,7 @@ extension CoreCases {
     do throws(GPUError) { failed += try stencilFaceCases() } catch { caughtCase("stencil faces", error); failed += 1 }
     do throws(GPUError) { failed += try lateDepthCases() } catch { caughtCase("late depth", error); failed += 1 }
     do throws(GPUError) { failed += try extendedStateCases() } catch { caughtCase("extended state", error); failed += 1 }
-    print("loinnir-test: pipeline cases: \(failed) failed, \((Clock.monotonic() - start) / 1_000_000) ms")
+    note("loinnir-test: pipeline cases: \(failed) failed, \((Clock.monotonic() - start) / 1_000_000) ms")
     if failed > 0 { fail("pipeline cases: \(failed) of them failed (MISMATCH lines above)") }
   }
 }

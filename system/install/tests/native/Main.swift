@@ -11,13 +11,6 @@
 import Node
 import Sys
 
-nonisolated(unsafe) var failures = 0
-
-func check(_ condition: Bool, _ name: String) {
-  print("install-check: \(condition ? "ok" : "FAILED"): \(name)")
-  if !condition { failures += 1 }
-}
-
 func lines(_ text: String) -> [String] { text.utf8.split(separator: 0x0A).map { String(decoding: $0, as: UTF8.self) } }
 
 func holds(_ text: String, _ part: String) -> Bool {
@@ -33,10 +26,10 @@ func holds(_ text: String, _ part: String) -> Bool {
     do throws(NamespaceError) {
       ns = try Namespace(Startup.current)
     } catch {
-      print("install-check: FAILED: no namespace")
+      Log.error("install-check: FAILED: no namespace")
       Process.exit(code: 1)
     }
-    print("install-check: the installed system is up")
+    note("install-check: the installed system is up")
     // fs's volume, once it answers.
     var mounted = false
     let deadline = Clock.monotonic() + 60_000_000_000
@@ -46,13 +39,13 @@ func holds(_ text: String, _ part: String) -> Bool {
     }
     check(mounted, "fs serves a volume at /data")
     let status = ns.readText("/svc/fs/status") ?? ""
-    for l in lines(status) { print("install-check: fs: \(l)") }
+    for l in lines(status) { note("install-check: fs: \(l)") }
     check(holds(status, "device /dev/sdN0/taisce"), "fs's volume is on the NVMe disk's taisce partition")
     check(!holds(status, "volume locked"), "the volume is mounted")
     // A file through it; one from an earlier boot of this system is there already.
     let text = Array("installed by install(8)".utf8)
     if var old = try? ns.open("/data/install-check"), let held = try? old.read(offset: 0, max: 64), held == text {
-      print("install-check: the volume held the file written at the last boot")
+      note("install-check: the volume held the file written at the last boot")
       _ = try? old.remove()
     }
     var wrote = false
@@ -74,7 +67,6 @@ func holds(_ text: String, _ part: String) -> Bool {
       }
     }
     check(taken, "the volume is committed (a snapshot is taken)")
-    print("install-check: \(failures == 0 ? "passed" : "\(failures) failed")")
-    Process.exit(code: failures == 0 ? 0 : 1)
+    Process.exit(code: finish())
   }
 }

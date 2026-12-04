@@ -297,7 +297,7 @@ extension CoreCases {
       if let draw = mali.probeLastDraws.first {
         for (name, at) in draw.prefix(2) where at != 0 { line += " " + name + " " + String(at, radix: 16) }
       }
-      print("loinnir-test: scissor probe: " + line)
+      note("loinnir-test: scissor probe: " + line)
       probeLines.append(line)
     }
   }

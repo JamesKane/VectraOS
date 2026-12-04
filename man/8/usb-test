@@ -15,14 +15,14 @@ usb-test is the last service of the USB storage image, `bootfs-usb-storage-test.
 The boot-usb-storage test boots it in QEMU with a stick, a `usb-storage` drive on a `qemu-xhci` controller (`tools/qemu.sh --usb-storage`), 64 MiB, made by vx-disk(1) with a taisce partition, anew each run, and a write protected copy of it that the test plugs in later.
 The launcher runs until usb-test ends and exits with its code (launcher(8)).
 
-It waits up to a minute for the stick's disk at `/dev/sdU0` (xhci(3), sd(3)) to have its `taisce` partition, and prints its `ctl` and xhci's `status`, a line each.
+It waits up to a minute for the stick's disk at `/dev/sdU0` (xhci(3), sd(3)) to have its `taisce` partition, and keeps its `ctl` and xhci's `status` as detail (DEBUG), a line each.
 It checks that `ctl` names the device and has READ CAPACITY's geometry, that the protective MBR's signature and the GPT's header read back from `data` as vx-disk(1) wrote them, and that the first bytes of the partition are the disk's at the partition's first sector.
 It writes 160 KiB of random bytes to the partition 64 KiB in, and checks that they read back the same through the partition and through `data`, that 100 bytes read at an offset no sector starts at are the bytes written there, that a write that isn't whole sectors fails, that `flush` in `ctl` is answered, and that the driver counted the requests and none failed.
 It then prints `qemu: device_del stick`, which qemu.sh passes to QEMU's monitor, and checks that the disk is empty (`inquiry none`, `geometry 0 512`), that a file opened on the stick before fails, and that the driver says there is no stick; then `qemu: device_add usb-storage,...` puts it back, and it checks that the disk is the stick again, that what was written reads back, and that the file opened on the first plug still fails.
 It pulls the stick out again while it reads 32 KiB at a time from the partition, and checks that a read fails and the disk is empty.
 Last it plugs in the write protected one, and checks that its table reads, that the driver says it is read only, and that a write to its partition is refused.
 Then it pulls that one out too, plugs in a `usb-mouse` on the port the sticks were on (`qemu: device_add usb-mouse,...`), checks that xhci's status says it is a mouse, and has QEMU move the pointer (`qemu: mouse_move`, repeated until a report is counted) to check that its reports reach the driver.
-A line for each check is `usb-test: ok:` or `usb-test: FAILED:` and what it checks; its last line is `usb-test: passed` or `usb-test: <n> failed`.
+A check that passes is a DEBUG line, `usb-test: ok:` and what it checks, which the console shows at `croi.log=debug`; a check that fails is an ERROR line, `usb-test: FAILED:` and what it checks, after the last 128 lines of detail it kept (test(6)); its last line is `usb-test: passed (<n> checks)` or `usb-test: FAILED, <n> checks`.
 It exits 0 if every check passed.
 
 # FILES

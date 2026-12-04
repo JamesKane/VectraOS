@@ -42,5 +42,4 @@ done
   --relay "4433:$port" --relay "4434:$((port + 1))" --relay "4435:$((port + 2))" \
   "$arch" "$esp" "$work/qemu" "$edk2" > "$work/boot.log" 2>&1 \
   || { echo "boot-tls: failed"; grep -a "tls-test" "$work/boot.log" | tail -30 || true; tail -20 "$work/boot.log"; exit 1; }
-grep -a "tls-test: ok" "$work/boot.log" || true
 echo "boot-tls: passed"

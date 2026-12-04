@@ -41,13 +41,13 @@ extension CoreChecks {
     if wrong != 0 {
       var got: [String] = []
       for i in 0..<4 { got.append(String(word(target, i))) }
-      print("loinnir-test: texel buffers: stores read \(got.joined(separator: ", ")) for the first four texels, expected \((0..<4).map { String(words[$0] * 3 + UInt32($0) + 1) }.joined(separator: ", "))")
+      note("loinnir-test: texel buffers: stores read \(got.joined(separator: ", ")) for the first four texels, expected \((0..<4).map { String(words[$0] * 3 + UInt32($0) + 1) }.joined(separator: ", "))")
       firstProblem = failure("texel buffers: \(wrong) of \(count) texels wrong, the first is \(word(target, 0)), expected \(words[0] * 3 + 1)")
     } else {
-    print("loinnir-test: ok: texel buffers (\(count) r32uint texels fetched from a uniform texel buffer, stored to a storage one and given an atomic add: exact)")
+    reportCheck(true, "texel buffers (\(count) r32uint texels fetched from a uniform texel buffer, stored to a storage one and given an atomic add: exact)")
     }
     } else {
-      print("loinnir-test: skipped: texel buffer atomics (the device does not claim them)")
+      note("loinnir-test: skipped: texel buffer atomics (the device does not claim them)")
     }
 
     // 2. Four views fetched as vec4.
@@ -102,20 +102,20 @@ extension CoreChecks {
     func hex(_ w: UInt32) -> String { "0x" + String(w, radix: 16) }
     for (k, name) in ["r32f", "rgba8", "rg32f", "r8"].enumerated() {
       let t = channels(k, 1)
-      print("loinnir-test: texel buffer fetch as vec4: \(name) texel 1 reads (\(t.map(hex).joined(separator: ", ")))")
+      note("loinnir-test: texel buffer fetch as vec4: \(name) texel 1 reads (\(t.map(hex).joined(separator: ", ")))")
     }
     let r = channels(0, 5)
-    print("loinnir-test: texel buffer channel fill: an r32f texel fetched as a vec4 reads (g, b, a) = (\(hex(r[1])), \(hex(r[2])), \(hex(r[3])))"
+    note("loinnir-test: texel buffer channel fill: an r32f texel fetched as a vec4 reads (g, b, a) = (\(hex(r[1])), \(hex(r[2])), \(hex(r[3])))"
       + " (valhall 12b.14.1 infers (0x0, 0x0, 0x3f800000))")
     let sizes = (0..<4).map { word(out, 256 + $0) }
-    print("loinnir-test: texel buffer sizes: \(sizes.map { String($0) }.joined(separator: ", ")) (expected \(count) each)")
+    note("loinnir-test: texel buffer sizes: \(sizes.map { String($0) }.joined(separator: ", ")) (expected \(count) each)")
     if !mismatches.isEmpty {
-      for m in mismatches { print("loinnir-test: texel buffer mismatch: \(m)") }
-      if let p = firstProblem { print("loinnir-test: (the stores check failed too: \(p))") }
+      for m in mismatches { note("loinnir-test: texel buffer mismatch: \(m)") }
+      if let p = firstProblem { note("loinnir-test: (the stores check failed too: \(p))") }
       throw failure("texel buffer fetches as four channels: \(4 * count - exact) of \(4 * count) texels differ from the formats' definitions")
     }
     if sizes != [UInt32](repeating: UInt32(count), count: 4) { throw failure("texel buffer sizes differ from \(count)") }
-    print("loinnir-test: ok: texel buffers fetched as vec4 (r32f, rgba8, rg32f and r8: \(exact) texels exact, the channels a format lacks read as (0, 0, 1) by the hardware)")
+    reportCheck(true, "texel buffers fetched as vec4 (r32f, rgba8, rg32f and r8: \(exact) texels exact, the channels a format lacks read as (0, 0, 1) by the hardware)")
     if let p = firstProblem { throw p }
   }
 
@@ -147,7 +147,7 @@ extension CoreChecks {
     func line(_ name: String, _ got: [UInt32], _ want: [UInt32]) -> Int {
       var bad = 0
       for i in 0..<count where got[i] != want[i] { bad += 1 }
-      print("loinnir-test: texel buffer order: \(name): \(bad) of \(count) differ; texel 3 read \(got[3]), program order says \(want[3])")
+      note("loinnir-test: texel buffer order: \(name): \(bad) of \(count) differ; texel 3 read \(got[3]), program order says \(want[3])")
       return bad
     }
     let a = (0..<count).map { word(out, $0) }
@@ -171,9 +171,9 @@ extension CoreChecks {
     atomicBad += line("an atomic add on a buffer's word (readback memory)", g, [UInt32](repeating: 1, count: count))
     atomicBad += line("an atomic add on a buffer's word (upload memory)", h, [UInt32](repeating: 1, count: count))
     if atomics { bad += atomicBad } else if atomicBad != 0 {
-      print("loinnir-test: atomic probe: no atomic add took effect on this GPU, on a texel buffer or a plain buffer (\(atomicBad) of 7 x \(count) values differ): the device does not claim texel-buffer atomics")
+      note("loinnir-test: atomic probe: no atomic add took effect on this GPU, on a texel buffer or a plain buffer (\(atomicBad) of 7 x \(count) values differ): the device does not claim texel-buffer atomics")
     }
     if bad != 0 { throw failure("texel buffer accesses in program order: \(bad) values differ") }
-    print("loinnir-test: ok: texel buffer accesses of one invocation are in program order (a read, a store and a read after it\(atomics ? ", an atomic add and a read after it" : ""))")
+    reportCheck(true, "texel buffer accesses of one invocation are in program order (a read, a store and a read after it\(atomics ? ", an atomic add and a read after it" : ""))")
   }
 }

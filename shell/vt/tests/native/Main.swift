@@ -103,7 +103,7 @@ func child() -> Never {
   static func main() {
     if processArguments().dropFirst().first == "child" { child() }
     guard let ns = processNamespace() else {
-      print("vt-test: FAILED: no namespace")
+      Log.error("vt-test: FAILED: no namespace")
       exit(1)
     }
     let w1 = "/mnt/wsys/wsys/1"
@@ -131,7 +131,7 @@ func child() -> Never {
     let lines = text().split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
     func has(_ l: String) -> Bool {
       let ok = lines.contains(l)
-      if !ok { print("vt-test: no line \(l.debugDescription) in \(lines.suffix(10))") }
+      if !ok { note("vt-test: no line \(l.debugDescription) in \(lines.suffix(10))") }
       return ok
     }
     check(has("red plain"), "colours drawn, none of their sequences left")
@@ -143,7 +143,7 @@ func child() -> Never {
     // Its size as the environment said, then smaller with the window.
     let size = lines.first { $0.hasPrefix("term ") }.map { String($0.split(separator: " ").last ?? "") } ?? ""
     let measured = lines.first { $0.hasPrefix("measured ") }.map { $0.split(separator: " ").dropFirst().map(String.init) } ?? []
-    print("vt-test: COLUMNSxLINES \(size), measured \(measured)")
+    note("vt-test: COLUMNSxLINES \(size), measured \(measured)")
     check(measured.count == 2 && measured[0] == size, "the screen is the size the environment says")
     let dims = measured.map { $0.split(separator: "x").compactMap { Int($0) } }
     check(dims.count == 2 && dims[1].count == 2 && dims[0].count == 2 && dims[1][0] < dims[0][0] && dims[1][1] < dims[0][1],
@@ -151,7 +151,6 @@ func child() -> Never {
     check(!lines.contains("alternate"), "the alternate screen goes with the program")
     type("echo back\n")
     check(within(10) { text().hasSuffix("% echo back\nback\n% ") }, "rc has the window back")
-    print(failures == 0 ? "vt-test: passed" : "vt-test: \(failures) failed")
-    exit(failures == 0 ? 0 : 1)
+    exit(Int32(finish()))
   }
 }

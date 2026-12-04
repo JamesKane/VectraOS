@@ -17,13 +17,6 @@
 import Node
 import Sys
 
-nonisolated(unsafe) var failures = 0
-
-func check(_ condition: Bool, _ name: String) {
-  print("usb-test: \(condition ? "ok" : "FAILED"): \(name)")
-  if !condition { failures += 1 }
-}
-
 func lines(_ text: String) -> [String] { text.utf8.split(separator: 0x0A).map { String(decoding: $0, as: UTF8.self) } }
 
 func holds(_ text: String, _ part: String) -> Bool {
@@ -103,18 +96,18 @@ func pointerReports(_ text: String) -> Int {
     do throws(NamespaceError) {
       ns = try Namespace(Startup.current)
     } catch {
-      print("usb-test: FAILED: no namespace")
+      Log.error("usb-test: FAILED: no namespace")
       Process.exit(code: 1)
     }
     let disk = "/dev/sdU0"
     let ctl = waitFor(ns, "\(disk)/ctl", seconds: 60) { hasStick($0) }
-    for l in lines(ctl) { print("usb-test: \(disk): \(l)") }
-    for l in lines(driverStatus(ns)) { print("usb-test: xhci: \(l)") }
+    for l in lines(ctl) { note("usb-test: \(disk): \(l)") }
+    for l in lines(driverStatus(ns)) { note("usb-test: xhci: \(l)") }
     check(hasStick(ctl), "the stick is a disk at \(disk), its GPT's taisce partition read")
     check(lines(ctl).contains { $0.utf8.starts(with: "inquiry QEMU ".utf8) }, "its INQUIRY names the device")
     check(lines(ctl).contains { $0.utf8.elementsEqual("geometry 131072 512".utf8) }, "its geometry is READ CAPACITY's: 64 MiB of 512-byte sectors")
     guard let start = partitionStart(ctl, "taisce") else {
-      print("usb-test: FAILED: \(failures + 1) failed")
+      Log.error("usb-test: FAILED: \(failures + 1) failed")
       Process.exit(code: 1)
     }
 
@@ -161,7 +154,7 @@ func pointerReports(_ text: String) -> Int {
     // Put back: what was written is there.
     print("qemu: device_add usb-storage,bus=usb.0,drive=stick,id=stick1")
     let back = waitFor(ns, "\(disk)/ctl") { hasStick($0) }
-    if !hasStick(back) { for l in lines(driverStatus(ns)) { print("usb-test: xhci: \(l)") } }
+    if !hasStick(back) { for l in lines(driverStatus(ns)) { note("usb-test: xhci: \(l)") } }
     check(hasStick(back), "the stick put back is the disk again")
     check(read(ns, "\(disk)/taisce", at: at, count: bytes.count) == bytes, "what was written reads back from it")
     check(stale != nil && (try? stale!.read(offset: 0, max: 512)) == nil, "the file opened on the first stick still fails")
@@ -179,7 +172,7 @@ func pointerReports(_ text: String) -> Int {
       }
       reads += 1
     }
-    print("usb-test: \(reads) reads of 32 KiB before the stick was gone")
+    note("usb-test: \(reads) reads of 32 KiB before the stick was gone")
     check(ended, "reads under way when the stick is pulled out fail")
     let after = waitFor(ns, "\(disk)/ctl") { holds($0, "inquiry none\n") }
     check(holds(after, "inquiry none\n"), "and its disk is empty")
@@ -210,7 +203,6 @@ func pointerReports(_ text: String) -> Int {
     }
     check(moved != before, "its reports reach the driver")
 
-    print("usb-test: \(failures == 0 ? "passed" : "\(failures) failed")")
-    Process.exit(code: failures == 0 ? 0 : 1)
+    Process.exit(code: finish())
   }
 }

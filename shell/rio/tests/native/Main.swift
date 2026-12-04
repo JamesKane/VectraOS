@@ -72,9 +72,9 @@ func budgets(_ ns: Namespace, theme: String) {
   check(draws.count == 10, "\(theme): ten keys drawn and timed")
   if let worst = draws.max(), let glass = frames.max() {
     let median = draws.sorted()[draws.count / 2]
-    print("rio-test: budget name=terminal.key_draw.\(theme) value=\(median) unit=ns limit=1000000")
-    print("rio-test: budget name=terminal.key_draw_max.\(theme) value=\(worst) unit=ns")
-    print("rio-test: budget name=terminal.key_glass.\(theme) value=\(glass) unit=frames limit=2")
+    note("rio-test: budget name=terminal.key_draw.\(theme) value=\(median) unit=ns limit=1000000")
+    note("rio-test: budget name=terminal.key_draw_max.\(theme) value=\(worst) unit=ns")
+    note("rio-test: budget name=terminal.key_glass.\(theme) value=\(glass) unit=frames limit=2")
   }
   let t0 = Clock.monotonic()
   check(ns.writeText("/svc/launcher/ctl", "start minimal\n"), "\(theme): the launcher starts minimal")
@@ -85,7 +85,7 @@ func budgets(_ ns: Namespace, theme: String) {
     return shownAt != nil
   }, "\(theme): minimal's first frame is shown")
   if let at = shownAt {
-    print("rio-test: budget name=desktop.cold_start.\(theme) value=\(at - t0) unit=ns limit=50000000")
+    note("rio-test: budget name=desktop.cold_start.\(theme) value=\(at - t0) unit=ns limit=50000000")
   }
 }
 
@@ -96,7 +96,7 @@ func budgets(_ ns: Namespace, theme: String) {
 /// compared as bytes (String's == normalizes).
 func sharing(_ ns: Namespace) {
   if let rio = try? ns.memory("/bin/rio", executable: false) {
-    print("rio-test: budget name=t1.app_size value=\(rio.size) unit=bytes limit=1048576")
+    note("rio-test: budget name=t1.app_size value=\(rio.size) unit=bytes limit=1048576")
   }
   let tier1 = [Array("rio".utf8), Array("rc".utf8), Array("rio-test".utf8)]
   var kib = 0
@@ -112,7 +112,7 @@ func sharing(_ ns: Namespace) {
     counted += 1
   }
   check(counted >= 3, "/proc lists rio, its rc and this test (\(counted))")
-  print("rio-test: budget name=desktop.shared_rss value=\(kib * 1024) unit=bytes")
+  note("rio-test: budget name=desktop.shared_rss value=\(kib * 1024) unit=bytes")
 }
 
 /// Whether a process called `name` is in /proc (its status's first word; compared as bytes).
@@ -134,7 +134,7 @@ func wctl(_ ns: Namespace, _ w: Int) -> [Substring] {
 @main struct RioTest {
   static func main() {
     guard let ns = processNamespace() else {
-      print("rio-test: FAILED: no namespace")
+      Log.error("rio-test: FAILED: no namespace")
       Process.exit(code: 1)
     }
     let w1 = "/mnt/wsys/wsys/1"
@@ -143,7 +143,7 @@ func wctl(_ ns: Namespace, _ w: Int) -> [Substring] {
     /// A check on the window's text, which a failure shows the end of.
     func checkText(_ ok: Bool, _ what: String) {
       check(ok, what)
-      if !ok { print("rio-test: the text ends: \(String(text().suffix(60)).debugDescription)") }
+      if !ok { note("rio-test: the text ends: \(String(text().suffix(60)).debugDescription)") }
     }
     check(within(20) { text().hasSuffix("% ") }, "rc prompts in it")
     let state = wctl(ns, 1)
@@ -226,7 +226,7 @@ func wctl(_ ns: Namespace, _ w: Int) -> [Substring] {
       second = ns.readText("/mnt/wsys/wsys/2/text") ?? second
       return second == "/bin\n"
     }, "its command runs in its directory")
-    if second != "/bin\n" { print("rio-test: its text: \(second.debugDescription)") }
+    if second != "/bin\n" { note("rio-test: its text: \(second.debugDescription)") }
     check(within(10) { ns.readText("/mnt/wsys/wsys/2/winid") == nil }, "and its window goes when it ends")
     check(ns.writeText(w1 + "/wctl", "current"), "wctl takes current")
     check(within(5) { wctl(ns, 1).count == 6 && wctl(ns, 1)[4] == "current" }, "the first window has the focus again")
@@ -258,7 +258,6 @@ func wctl(_ ns: Namespace, _ w: Int) -> [Substring] {
     type("exit\n")
     check(within(10) { ns.readText(w1 + "/winid") == nil }, "exit ends rc, and its window goes")
     check(!(ns.readText("/svc/windows/list") ?? "").contains(" rio test"), "from Radharc's list too")
-    print(failures == 0 ? "rio-test: passed" : "rio-test: \(failures) failed")
-    Process.exit(code: failures == 0 ? 0 : 1)
+    Process.exit(code: finish())
   }
 }

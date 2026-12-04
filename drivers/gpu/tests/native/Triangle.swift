@@ -89,7 +89,7 @@ enum TriangleCheck {
         sync: sync, registers: CSRegisterMap(workRegisters: Int(info.workRegisters), unpreserved: Int(info.unpreservedRegisters)),
         scoreboards: CSScoreboards(count: Int(info.scoreboards)), arch: Int(info.gpuID >> 28))
     } catch {
-      print("gpu-test: triangle: context: \(error)")
+      note("gpu-test: triangle: context: \(error)")
       return nil
     }
   }
@@ -296,7 +296,7 @@ enum TriangleCheck {
       put(steady, into: rig.arena, at: Int(steadyAddress - arenaAddress))
       var again = ""
       guard let t = submitAndWait(rig, steady, value: UInt64(i + 2), timeoutSeconds: 3, why: &again) else {
-        print("gpu-test: triangle: repeat \(i + 1) didn't finish (\(again)); the budget is the first pass's")
+        note("gpu-test: triangle: repeat \(i + 1) didn't finish (\(again)); the budget is the first pass's")
         break
       }
       out.repeats.append(t)
@@ -317,7 +317,7 @@ enum TriangleCheck {
         return nil
       }
       let took = GPUTest.micros(Clock.monotonic() - start)
-      print("gpu-test: compiled \(name): \(c.instructions.count) instructions, \(c.registersUsed) registers, \(c.spillSlots) spills, \(took) us")
+      note("gpu-test: compiled \(name): \(c.instructions.count) instructions, \(c.registersUsed) registers, \(c.spillSlots) spills, \(took) us")
       if let v = c.vertex { vertex = v }
       if let f = c.fragment { fragment = f }
     }
@@ -339,12 +339,12 @@ enum TriangleCheck {
           sorted.sort()
           micros = sorted[sorted.count / 2]
         }
-        print("gpu-test: ok: a triangle was drawn (\(o.message); first pass \(o.micros) us, timed \(micros) us)")
+        check(true, "a triangle was drawn (\(o.message); first pass \(o.micros) us, timed \(micros) us)")
         print("budget name=gpu.mali.triangle_ms value=\((micros + 999) / 1000) unit=ms")
         layoutThatDrew = layout
         break
       }
-      print("gpu-test: triangle: \(o.message)")
+      note("gpu-test: triangle: \(o.message)")
       messages.append(o.message)
     }
     guard let layout = layoutThatDrew else {
@@ -359,7 +359,7 @@ enum TriangleCheck {
     // The same draw with the compiled shaders, in the layout that drew.
     let o = attempt(layout, shaders: shaders)
     if o.drawn {
-      print("gpu-test: ok: a compiled triangle was drawn (\(o.message); first pass \(o.micros) us)")
+      check(true, "a compiled triangle was drawn (\(o.message); first pass \(o.micros) us)")
     } else {
       GPUTest.softFail("the compiled triangle: \(o.message)")
     }

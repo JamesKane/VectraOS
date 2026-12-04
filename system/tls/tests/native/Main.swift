@@ -102,7 +102,6 @@ func exchange(_ ns: Namespace, port: StaticString, name: StaticString, trust: Tr
     r = exchange(ns, port: "4435", name: "tls.vectraos.test", trust: more)
     check(r.error == nil && r.reply != nil, "the same server, its root trusted")
 
-    print("tls-test: \(failures == 0 ? "passed" : "FAILED")")
-    Process.exit(code: failures == 0 ? 0 : 1)
+    Process.exit(code: finish())
   }
 }

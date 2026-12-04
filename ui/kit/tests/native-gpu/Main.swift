@@ -47,7 +47,7 @@ func shows(_ ns: Namespace, _ x: Int, _ y: Int, _ want: String, slack: Int = 1) 
     if near(pixel(ns, x, y), want) { return true }
     sleep(until: .now + .milliseconds(20))
   }
-  print("kit-gpu-test: pixel \(x),\(y) is \(pixel(ns, x, y)), not \(want)")
+  note("kit-gpu-test: pixel \(x),\(y) is \(pixel(ns, x, y)), not \(want)")
   return false
 }
 
@@ -71,18 +71,18 @@ enum Step { case shown, neon, refused, done }
 @main struct KitGPUTest {
   @MainActor static func main() async {
     guard let ns = processNamespace() else {
-      print("kit-gpu-test: FAILED: no namespace")
+      Log.error("kit-gpu-test: FAILED: no namespace")
       exit(1)
     }
     let session: Session
     do { session = try Session() } catch {
-      print("kit-gpu-test: FAILED: a session: \(error)")
+      Log.error("kit-gpu-test: FAILED: a session: \(error)")
       exit(1)
     }
     session.drawOnGPU()
     let window: KitWindow
     do { window = try session.open(Form(), width: 320, height: 160, at: (600, 300)) } catch {
-      print("kit-gpu-test: FAILED: a window: \(error)")
+      Log.error("kit-gpu-test: FAILED: a window: \(error)")
       exit(1)
     }
     check(window.drawsOnGPU, "the window has a GPU to draw on")
@@ -125,7 +125,6 @@ enum Step { case shown, neon, refused, done }
     }
     await session.run()
     check(step == .done, "every step is taken")
-    print(failures == 0 ? "kit-gpu-test: passed" : "kit-gpu-test: \(failures) failed")
-    exit(failures == 0 ? 0 : 1)
+    exit(Int32(finish()))
   }
 }

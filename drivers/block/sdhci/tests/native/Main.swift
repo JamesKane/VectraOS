@@ -14,13 +14,6 @@
 import Node
 import Sys
 
-nonisolated(unsafe) var failures = 0
-
-func check(_ condition: Bool, _ name: String) {
-  print("sd-test: \(condition ? "ok" : "FAILED"): \(name)")
-  if !condition { failures += 1 }
-}
-
 func lines(_ text: String) -> [String] { text.utf8.split(separator: 0x0A).map { String(decoding: $0, as: UTF8.self) } }
 
 func holds(_ text: String, _ part: String) -> Bool {
@@ -48,7 +41,7 @@ func statuses(_ ns: Namespace, until deadline: Int64) -> [(String, String)] {
 /// and read back, and 100 bytes read at an odd offset.
 func disk(_ ns: Namespace, _ name: String) {
   let ctl = ns.readText("/dev/\(name)/ctl") ?? ""
-  for l in lines(ctl) { print("sd-test: \(name): \(l)") }
+  for l in lines(ctl) { note("sd-test: \(name): \(l)") }
   check(lines(ctl).contains { $0.utf8.starts(with: "geometry ".utf8) }, "/dev/\(name) answers with its geometry")
   check(lines(ctl).contains { $0.utf8.starts(with: "part taisce ".utf8) }, "\(name)'s GPT's taisce partition is read")
 
@@ -91,13 +84,13 @@ func disk(_ ns: Namespace, _ name: String) {
     do throws(NamespaceError) {
       ns = try Namespace(Startup.current)
     } catch {
-      print("sd-test: FAILED: no namespace")
+      Log.error("sd-test: FAILED: no namespace")
       Process.exit(code: 1)
     }
     let deadline = Clock.monotonic() + 30_000_000_000
     let found = statuses(ns, until: deadline)
     for (d, s) in found {
-      for l in lines(s) { print("sd-test: \(d): \(l)") }
+      for l in lines(s) { note("sd-test: \(d): \(l)") }
       check(holds(s, "sectors ") && !holds(s, "FAILED"), "\(d) brings its device up")
     }
     check(found.contains { holds($0.1, "kind sd\n") }, "an SD card comes up")
@@ -112,7 +105,6 @@ func disk(_ ns: Namespace, _ name: String) {
     check(names.count == 2, "devmgr binds two disks at /dev/sdM*")
     for n in names { disk(ns, n) }
 
-    print("sd-test: \(failures == 0 ? "passed" : "\(failures) failed")")
-    Process.exit(code: failures == 0 ? 0 : 1)
+    Process.exit(code: finish())
   }
 }

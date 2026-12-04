@@ -45,7 +45,7 @@ func focus(_ ns: Namespace, _ app: String) -> Bool {
 @main struct SettingsTest {
   static func main() {
     guard let ns = processNamespace() else {
-      print("settings-test: FAILED: no namespace")
+      Log.error("settings-test: FAILED: no namespace")
       Process.exit(code: 1)
     }
 
@@ -123,7 +123,6 @@ func focus(_ ns: Namespace, _ app: String) -> Bool {
     check(ctl("workspace 1") && within(10) { active().contains("theme platinum-indigo") }, "and workspace 1 its own again")
     check(ctl("theme none 2"), "workspace 2's theme is taken away")
 
-    print(failures == 0 ? "settings-test: all passed" : "settings-test: \(failures) FAILED")
-    Process.exit(code: failures == 0 ? 0 : 1)
+    Process.exit(code: finish())
   }
 }

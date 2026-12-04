@@ -16,13 +16,13 @@ The boot-audio test boots it in QEMU with a virtio-sound-pci, an output and an i
 The boot-audio-hda test boots the same program in `bootfs-audio-hda-test.img` with an ich9-intel-hda and an hda-duplex codec (a line out and a line in) instead.
 The launcher runs until audio-test ends and exits with its code (launcher(8)).
 
-It waits up to 30 seconds for the driver, virtio-snd(3) or hda(3), to bring the device up or fail, and prints its `status`, a line each, `audio-test: status: <line>`.
+It waits up to 30 seconds for the driver, virtio-snd(3) or hda(3), to bring the device up or fail, and keeps its `status` as detail (DEBUG), a line each, `audio-test: status: <line>`.
 It checks that virtio-snd found an output and an input stream with no control request failed, or that hda found the codec's playback and capture paths and set them up with no verb refused, that devmgr binds the device at `/dev/audio/0` with `ctl`, `stat`, `volume`, `data` and `lease`, that `ctl` starts in 9front's format, and that `stat` names the device and what each stream takes and starts with 9front's audiostat line; it prints that `stat`.
 It writes half a second of a 440 Hz tone, 16-bit stereo at 44,100 frames a second, to `data` in 8 KiB writes, waits up to 10 seconds for `stat` to say the stream stopped, and checks that it drained by itself after one run, that the device played a period for every 1024 frames written, that `stat`'s offset counts the bytes, and that playing took at least 0.4 seconds, the device taking frames at its rate.
 It reads a quarter of a second from `data`, checks that it got it, stops capture through `ctl` and checks that `stat` says so.
 Then it sets `speed 48000`, checks that `ctl` reads it back and refuses `speed 12345`, and plays a tenth of a second, which must run and drain again.
 Last it prints the driver's counts and checks that its interrupts were no more than 4 for each period played or recorded, and 20 more: an interrupt left raised is taken again without end.
-A line for each check is `audio-test: ok:` or `audio-test: FAILED:` and what it checks; its last line is `audio-test: passed` or `audio-test: <n> failed`.
+A check that passes is a DEBUG line, `audio-test: ok:` and what it checks, which the console shows at `croi.log=debug`; a check that fails is an ERROR line, `audio-test: FAILED:` and what it checks, after the last 128 lines of detail it kept (test(6)); its last line is `audio-test: passed (<n> checks)` or `audio-test: FAILED, <n> checks`.
 It exits 0 if every check passed.
 
 # FILES

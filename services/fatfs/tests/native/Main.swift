@@ -16,13 +16,6 @@
 import Node
 import Sys
 
-nonisolated(unsafe) var failures = 0
-
-func check(_ condition: Bool, _ name: String) {
-  print("fat-test: \(condition ? "ok" : "FAILED"): \(name)")
-  if !condition { failures += 1 }
-}
-
 /// The same bytes the host's `vx fat IMAGE put-pattern` writes.
 func pattern(_ seed: Int, _ n: Int) -> [UInt8] {
   var out = [UInt8](repeating: 0, count: n)
@@ -84,7 +77,7 @@ func names(_ ns: Namespace, _ dir: String) -> [String] {
 
 /// Every file of `files` there, whole.
 func allThere(_ ns: Namespace, _ files: [(String, [UInt8])]) -> Bool {
-  for (path, data) in files where readFile(ns, path) != data { print("fat-test: \(path) differs"); return false }
+  for (path, data) in files where readFile(ns, path) != data { note("fat-test: \(path) differs"); return false }
   return true
 }
 
@@ -104,11 +97,11 @@ func waitForMount(_ ns: Namespace) -> Bool {
     do throws(NamespaceError) {
       ns = try Namespace(Startup.current)
     } catch {
-      print("fat-test: FAILED: no namespace")
+      Log.error("fat-test: FAILED: no namespace")
       Process.exit(code: 1)
     }
     check(waitForMount(ns), "bin/fatfs serves the ESP at /mnt/esp")
-    for l in lines(ns.readText("/svc/fatfs/status") ?? "") { print("fat-test: status: \(l)") }
+    for l in lines(ns.readText("/svc/fatfs/status") ?? "") { note("fat-test: status: \(l)") }
     check(allThere(ns, others), "the other systems' files are whole as the host left them")
     let root = names(ns, "")
     check(root.contains { $0.utf8.elementsEqual("EFI".utf8) } && root.contains { $0.utf8.elementsEqual("croi".utf8) },
@@ -151,13 +144,12 @@ func waitForMount(_ ns: Namespace) -> Bool {
     }
     check(running && waitForMount(ns), "fatfs is serving again")
     let status = ns.readText("/svc/fatfs/status") ?? ""
-    for l in lines(status) { print("fat-test: status: \(l)") }
+    for l in lines(status) { note("fat-test: status: \(l)") }
     check(holds(status, "mounted clean"), "the volume was left clean")
     check(allThere(ns, others), "after the new mount, the other systems' files are whole")
     check(allThere(ns, ours), "after the new mount, VectraOS's files are whole")
     check(names(ns, "EFI").count == 4, "EFI lists BOOT, FreeBSD, ubuntu and vectra")
 
-    print("fat-test: \(failures == 0 ? "passed" : "\(failures) failed")")
-    Process.exit(code: failures == 0 ? 0 : 1)
+    Process.exit(code: finish())
   }
 }

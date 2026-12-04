@@ -75,16 +75,16 @@ enum CeilingCheck {
       set.vertex = v.vertex
       set.fragment = f.fragment
     } catch {
-      print("gpu-test: ceiling: the compiler refused the clear's shaders: \(error)")
+      note("gpu-test: ceiling: the compiler refused the clear's shaders: \(error)")
     }
     let start = Clock.monotonic()
     do throws(BackendError) {
       let c = try ValhallBackend.compile(spirv: words(CeilingShaders.copyComp))
-      print("gpu-test: compiled copy: \(c.instructions.count) instructions, \(c.registersUsed) registers, \(c.spillSlots) spills,"
+      note("gpu-test: compiled copy: \(c.instructions.count) instructions, \(c.registersUsed) registers, \(c.spillSlots) spills,"
         + " \(GPUTest.micros(Clock.monotonic() - start)) us")
       set.copy = c
     } catch {
-      print("gpu-test: ceiling: the compiler refused the copy shader: \(error)")
+      note("gpu-test: ceiling: the compiler refused the copy shader: \(error)")
     }
     return set
   }
@@ -178,15 +178,15 @@ enum CeilingCheck {
     for clock in gpuClocks(ns) {
       let r = rate(ns, id: clock.id)
       guard let hz = r.hertz else {
-        print("gpu-test: ceiling: clock \(clock.id) \(clock.name): rate unknown: \(r.why)")
+        note("gpu-test: ceiling: clock \(clock.id) \(clock.name): rate unknown: \(r.why)")
         continue
       }
-      print("gpu-test: ceiling: clock \(clock.id) \(clock.name): \(hz) Hz")
+      note("gpu-test: ceiling: clock \(clock.id) \(clock.name): \(hz) Hz")
       if core == nil && has(Array(clock.name.utf8), Array("core".utf8)) { core = hz }
     }
     reportPerformance(ns)
     guard let hz = core else {
-      print("gpu-test: ceiling: the GPU core clock's rate can't be read through SCMI; gpu.mali.clock_mhz is not reported")
+      note("gpu-test: ceiling: the GPU core clock's rate can't be read through SCMI; gpu.mali.clock_mhz is not reported")
       return
     }
     print("budget name=gpu.mali.clock_mhz value=\(hz / 1_000_000) unit=MHz")
@@ -204,10 +204,10 @@ enum CeilingCheck {
     }
     let limits = ask("perf \(domain) limits", "perf \(domain) limits ") ?? "refused"
     guard let level = ask("perf \(domain) level", "perf \(domain) level ") else {
-      print("gpu-test: ceiling: performance domain \(domain): the agent gives no level (limits: \(limits))")
+      note("gpu-test: ceiling: performance domain \(domain): the agent gives no level (limits: \(limits))")
       return
     }
-    print("gpu-test: ceiling: performance domain \(domain): level \(level), limits \(limits)")
+    note("gpu-test: ceiling: performance domain \(domain): level \(level), limits \(limits)")
     if let v = number(Array(level.utf8), from: 0) { print("budget name=gpu.mali.perf_level value=\(v) unit=level") }
   }
 
@@ -250,14 +250,14 @@ enum CeilingCheck {
       try c.bind(vm: vm, buffer: texture, size: UInt64(texture.size), address: textureAddress)
       let info = c.info
       guard let thread = c.limits else {
-        print("gpu-test: ceiling: the driver reports no thread limits")
+        note("gpu-test: ceiling: the driver reports no thread limits")
         return nil
       }
       let limits = ComputeLimits(
         maxThreads: thread.maxThreads, maxWorkgroupSize: thread.maxWorkgroupSize, threadFeatures: thread.threadFeatures,
         shaderPresent: info.shaderPresent)
       guard limits.isUsable else {
-        print("gpu-test: ceiling: the thread limits are unusable")
+        note("gpu-test: ceiling: the thread limits are unusable")
         return nil
       }
       var tls: UInt64 = 0
@@ -278,7 +278,7 @@ enum CeilingCheck {
         scoreboards: CSScoreboards(count: Int(info.scoreboards)), arch: Int(info.gpuID >> 28), limits: limits,
         threadStorage: tls)
     } catch {
-      print("gpu-test: ceiling: context: \(error)")
+      note("gpu-test: ceiling: context: \(error)")
       return nil
     }
   }
@@ -356,18 +356,18 @@ enum CeilingCheck {
     bytes: Int, what: String, expected: ((Int) -> UInt32)?
   ) {
     guard set.vertex != nil, set.fragment != nil else {
-      print("gpu-test: ceiling: \(name): skipped, the shaders were not compiled")
+      note("gpu-test: ceiling: \(name): skipped, the shaders were not compiled")
       return
     }
     let list = draws(set)
     var stack: UInt32 = 0
     for d in list { stack = max(stack, d.vertexShader.stackBytes, d.fragmentShader.stackBytes) }
     guard let rig = makeRig(queues: layout == .splitQueues ? 2 : 1, stackBytes: stack) else {
-      print("gpu-test: ceiling: \(name): skipped, no context")
+      note("gpu-test: ceiling: \(name): skipped, no context")
       return
     }
     if let why = upload(rig) {
-      print("gpu-test: ceiling: \(name): skipped, \(why)")
+      note("gpu-test: ceiling: \(name): skipped, \(why)")
       return
     }
     let first: RenderPassImage
@@ -380,7 +380,7 @@ enum CeilingCheck {
         at: steadyAddress, capacity: imageBytes, request: request(layout, initialise: false, draws: list, sampled: sampled, rig: rig),
         registers: rig.registers, scoreboards: rig.scoreboards, arch: rig.arch).image
     } catch {
-      print("gpu-test: ceiling: \(name): skipped, the recipe: \(error)")
+      note("gpu-test: ceiling: \(name): skipped, the recipe: \(error)")
       return
     }
     TriangleCheck.put(first, into: rig.arena, at: 0)
@@ -388,7 +388,7 @@ enum CeilingCheck {
     var why = ""
     // The warm-up: the first stream, which also sets the queues up.
     guard let warm = timed(rig, first, value: 1, why: &why) else {
-      print("gpu-test: ceiling: \(name): the pass didn't finish: \(why)")
+      note("gpu-test: ceiling: \(name): the pass didn't finish: \(why)")
       return
     }
     var written = 0
@@ -404,7 +404,7 @@ enum CeilingCheck {
     for i in 0..<5 {
       TriangleCheck.put(steady, into: rig.arena, at: Int(steadyAddress - arenaAddress))
       guard let t = timed(rig, steady, value: UInt64(i + 2), why: &why) else {
-        print("gpu-test: ceiling: \(name): repeat \(i + 1) didn't finish: \(why)")
+        note("gpu-test: ceiling: \(name): repeat \(i + 1) didn't finish: \(why)")
         return
       }
       times.append(t)
@@ -415,10 +415,10 @@ enum CeilingCheck {
     let rate = gbpsX10(bytes, m)
     var judged = "\(written) of \(samples.count) sample pixels written"
     if expected != nil { judged += ", \(right) as the texture's" }
-    print("gpu-test: ceiling: \(name): \(m) us (warm-up \(warm), timed \(sorted[0])...\(sorted[4])), \(what) \(bytes) bytes,"
+    note("gpu-test: ceiling: \(name): \(m) us (warm-up \(warm), timed \(sorted[0])...\(sorted[4])), \(what) \(bytes) bytes,"
       + " \(gbps(rate)) GB/s; \(judged); first sample reads 0x\(String(firstWord, radix: 16))")
     if written == 0 {
-      print("gpu-test: ceiling: \(name): no pixel was written: the time is not the write-back's; \(budget) is not reported")
+      note("gpu-test: ceiling: \(name): no pixel was written: the time is not the write-back's; \(budget) is not reported")
       return
     }
     print("budget name=\(budget) value=\(m) unit=us")
@@ -456,14 +456,14 @@ enum CeilingCheck {
   static func run(textured: TexturedCheck.Compiled?, layout: RenderQueueLayout?, set: CeilingSet, ns: Namespace) {
     reportClock(ns)
     guard let layout else {
-      print("gpu-test: ceiling: no render layout drew a triangle: the render probes are skipped")
+      note("gpu-test: ceiling: no render layout drew a triangle: the render probes are skipped")
       return
     }
     probe(
       "clear 3840x2160 bgra8", budget: "gpu.mali.clear_4k_us", layout: layout, set: set, draws: clearDraw, sampled: false,
       bytes: frameBytes, what: "written", expected: nil)
     guard let shaders = textured else {
-      print("gpu-test: ceiling: the textured quad's shaders were not compiled: the copy and blend probes are skipped")
+      note("gpu-test: ceiling: the textured quad's shaders were not compiled: the copy and blend probes are skipped")
       runCompute(set)
       return
     }
@@ -489,7 +489,7 @@ enum CeilingCheck {
         draws: { _ in [quad(BlendDescriptor(renderTarget: 0)), quad(alpha)] }, sampled: true, bytes: 3 * frameBytes,
         what: "read twice and written", expected: { texel($0) })
     } catch {
-      print("gpu-test: ceiling: blend: the blend state needs a blend shader: skipped")
+      note("gpu-test: ceiling: blend: the blend state needs a blend shader: skipped")
     }
     runCompute(set)
   }
@@ -505,7 +505,7 @@ enum CeilingCheck {
   /// one more, the destination checked against the source at a few words.
   static func runCompute(_ set: CeilingSet) {
     guard let shader = set.copy else {
-      print("gpu-test: ceiling: the copy shader was not compiled: gpu.mali.dram_gbps_x10 is not reported")
+      note("gpu-test: ceiling: the copy shader was not compiled: gpu.mali.dram_gbps_x10 is not reported")
       return
     }
     let context: CSFContext
@@ -519,14 +519,14 @@ enum CeilingCheck {
       context = try CSFContext()
       let info = context.info
       guard let thread = context.limits else {
-        print("gpu-test: ceiling: the driver reports no thread limits: gpu.mali.dram_gbps_x10 is not reported")
+        note("gpu-test: ceiling: the driver reports no thread limits: gpu.mali.dram_gbps_x10 is not reported")
         return
       }
       limits = ComputeLimits(
         maxThreads: thread.maxThreads, maxWorkgroupSize: thread.maxWorkgroupSize, threadFeatures: thread.threadFeatures,
         shaderPresent: info.shaderPresent)
       guard limits.isUsable else {
-        print("gpu-test: ceiling: the thread limits are unusable: gpu.mali.dram_gbps_x10 is not reported")
+        note("gpu-test: ceiling: the thread limits are unusable: gpu.mali.dram_gbps_x10 is not reported")
         return
       }
       let vm = try context.createVM().id
@@ -539,7 +539,7 @@ enum CeilingCheck {
       group = try context.createGroup(vm: vm, ringSizes: [4096])
       sync = try context.createSync()
     } catch {
-      print("gpu-test: ceiling: copy context: \(error): gpu.mali.dram_gbps_x10 is not reported")
+      note("gpu-test: ceiling: copy context: \(error): gpu.mali.dram_gbps_x10 is not reported")
       return
     }
     // A few words of known content to carry across; the rest is whatever the pages hold.
@@ -570,7 +570,7 @@ enum CeilingCheck {
         at: GPUTest.blockAddress + 8192, capacity: 8192, request: steady, registers: registers, scoreboards: scoreboards,
         arch: Int(info.gpuID >> 28))
     } catch {
-      print("gpu-test: ceiling: copy dispatch: \(error): gpu.mali.dram_gbps_x10 is not reported")
+      note("gpu-test: ceiling: copy dispatch: \(error): gpu.mali.dram_gbps_x10 is not reported")
       return
     }
     GPUTest.put(firstImage, into: arena, at: 0)
@@ -594,10 +594,10 @@ enum CeilingCheck {
     sorted.sort()
     let moved = 2 * copyBytes
     let x10 = gbpsX10(moved, m)
-    print("gpu-test: ceiling: copy of \(copyBytes) bytes in vec4s, \(copyWorkgroups) workgroups of 64: \(m) us (warm-up \(warm),"
+    note("gpu-test: ceiling: copy of \(copyBytes) bytes in vec4s, \(copyWorkgroups) workgroups of 64: \(m) us (warm-up \(warm),"
       + " timed \(sorted[0])...\(sorted[4])), \(moved) bytes read and written, \(gbps(x10)) GB/s; \(right) of \(probes.count) probe words copied")
     if right != probes.count {
-      print("gpu-test: ceiling: the copy is wrong: gpu.mali.dram_gbps_x10 is not reported")
+      note("gpu-test: ceiling: the copy is wrong: gpu.mali.dram_gbps_x10 is not reported")
       return
     }
     print("budget name=gpu.mali.dram_gbps_x10 value=\(x10) unit=GB/s_x10")

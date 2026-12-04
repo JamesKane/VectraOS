@@ -16,13 +16,6 @@ import Node
 import Sd
 import Sys
 
-nonisolated(unsafe) var failures = 0
-
-func check(_ condition: Bool, _ name: String) {
-  print("disk-test: \(condition ? "ok" : "FAILED"): \(name)")
-  if !condition { failures += 1 }
-}
-
 func contains(_ text: String, _ part: String) -> Bool {
   let t = Array(text.utf8), p = Array(part.utf8)
   guard p.count <= t.count else { return false }
@@ -91,10 +84,10 @@ func disk(_ ns: Namespace, _ args: [String]) -> (said: [String], failure: String
   do throws(DiskFailure) {
     try DiskTool.run(args, in: ns) { said.append($0) }
   } catch {
-    print("disk-test: disk \(said_words(args)): \(error.text)")
+    note("disk-test: disk \(said_words(args)): \(error.text)")
     return (said, error.text)
   }
-  for l in said { print("disk-test: disk \(said_words(args)): \(l)") }
+  for l in said { note("disk-test: disk \(said_words(args)): \(l)") }
   return (said, nil)
 }
 
@@ -102,7 +95,7 @@ func disk(_ ns: Namespace, _ args: [String]) -> (said: [String], failure: String
   static func main() {
     let ns: Namespace
     do throws(NamespaceError) { ns = try Namespace(Startup.current) } catch {
-      print("disk-test: FAILED: no namespace")
+      Log.error("disk-test: FAILED: no namespace")
       Process.exit(code: 1)
     }
     let dir = "/dev/sdF0"
@@ -247,7 +240,6 @@ func disk(_ ns: Namespace, _ args: [String]) -> (said: [String], failure: String
     check(disk(ns, [dir, "create", "EFI System", "taisce", "1M"]).failure != nil, "a name in use is refused")
     check(disk(ns, [dir, "delete", "nothing"]).failure != nil, "a partition that isn't there isn't deleted")
 
-    print("disk-test: \(failures == 0 ? "passed" : "\(failures) failed")")
-    Process.exit(code: failures == 0 ? 0 : 1)
+    Process.exit(code: finish())
   }
 }

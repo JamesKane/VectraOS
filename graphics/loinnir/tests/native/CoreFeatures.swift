@@ -189,52 +189,52 @@ final class CoreChecks {
       case .noDevice(let w): why = "no device: " + w
       case .lost: why = "the GPU was lost"
       }
-      print("loinnir-test: FEATURE FAILED: \(name): \(why)")
+      note("loinnir-test: FEATURE FAILED: \(name): \(why)")
     }
   }
 
   func all() throws(GPUError) {
     let f = gpu.limits.features
-    print("loinnir-test: core features: indexed \(f.indexedDraw), indirect draw \(f.indirectDraw), indirect dispatch"
+    note("loinnir-test: core features: indexed \(f.indexedDraw), indirect draw \(f.indirectDraw), indirect dispatch"
       + " \(f.indirectDispatch), occlusion \(f.occlusionQueries), timestamps \(f.timestampQueries), loads \(f.loadAttachments)")
     if f.multipleDrawsPerPass {
       attempt("first vertex") { () throws(GPUError) in try firstVertex() }
     } else {
-      print("loinnir-test: skipped: first vertex (one draw a pass)")
+      note("loinnir-test: skipped: first vertex (one draw a pass)")
     }
     if f.indexedDraw && f.multipleDrawsPerPass {
       attempt("indexed draws") { () throws(GPUError) in try indexed() }
     } else {
-      print("loinnir-test: skipped: indexed draws")
+      note("loinnir-test: skipped: indexed draws")
     }
     if f.loadAttachments && f.indexedDraw {
       attempt("loaded attachments") { () throws(GPUError) in try loads() }
     } else {
-      print("loinnir-test: skipped: loaded attachments")
+      note("loinnir-test: skipped: loaded attachments")
     }
     if f.multipleDrawsPerPass && f.indexedDraw {
       attempt("occlusion predicate probe") { () throws(GPUError) in try occlusion() }
     }
-    if !f.occlusionQueries { print("loinnir-test: skipped: occlusion count checks (the core doesn't report occlusion queries)") }
+    if !f.occlusionQueries { note("loinnir-test: skipped: occlusion count checks (the core doesn't report occlusion queries)") }
     if f.indirectDraw && f.multipleDrawsPerPass {
       attempt("indirect draws") { () throws(GPUError) in try indirectDraws() }
     } else {
-      print("loinnir-test: skipped: indirect draws")
+      note("loinnir-test: skipped: indirect draws")
     }
     if f.indirectDispatch {
       attempt("indirect dispatch") { () throws(GPUError) in try indirectDispatch() }
     } else {
-      print("loinnir-test: skipped: indirect dispatch")
+      note("loinnir-test: skipped: indirect dispatch")
     }
     if f.storageImages {
       attempt("storage images") { () throws(GPUError) in try storage() }
     } else {
-      print("loinnir-test: skipped: storage images")
+      note("loinnir-test: skipped: storage images")
     }
     if f.shaderAtomic32 {
       attempt("atomics on memory") { () throws(GPUError) in try bufferAtomics() }
     } else {
-      print("loinnir-test: skipped: atomics on memory (the device does not claim them)")
+      note("loinnir-test: skipped: atomics on memory (the device does not claim them)")
     }
     if f.shaderAtomic32 {
       attempt("workgroup atomics") { () throws(GPUError) in try workgroupAtomics() }
@@ -242,7 +242,7 @@ final class CoreChecks {
     if f.shaderImageAtomics && gpu.limits.formats(.r32uint).storageAtomic {
       attempt("image atomics") { () throws(GPUError) in try imageAtomics() }
     } else {
-      print("loinnir-test: skipped: image atomics (the device does not claim them)")
+      note("loinnir-test: skipped: image atomics (the device does not claim them)")
     }
     // Texel buffers, where the device has them.
     let tb = gpu.limits.features
@@ -250,12 +250,12 @@ final class CoreChecks {
       attempt("texel buffers") { () throws(GPUError) in try texelBuffers() }
       attempt("texel buffer order") { () throws(GPUError) in try texelOrder() }
     } else {
-      print("loinnir-test: skipped: texel buffers")
+      note("loinnir-test: skipped: texel buffers")
     }
     if f.timestampQueries {
       attempt("timestamp queries") { () throws(GPUError) in try timestamps() }
     } else {
-      print("loinnir-test: skipped: timestamp queries")
+      note("loinnir-test: skipped: timestamp queries")
     }
     if failed != 0 { throw .invalid("\(failed) of the core's features failed") }
   }
@@ -310,7 +310,7 @@ final class CoreChecks {
       }
       device = ", and on device memory filled, added to and copied out by the GPU"
     }
-    print("loinnir-test: ok: atomics on memory (\(n) invocations twice: counter, sum and maximum exact over what the CPU wrote, a store beside 256 adds\(device))")
+    reportCheck(true, "atomics on memory (\(n) invocations twice: counter, sum and maximum exact over what the CPU wrote, a store beside 256 adds\(device))")
   }
 
   /// Atomics on workgroup memory around barriers (wgatomicA to E): the shapes of the CTS's `atomic_barrier_sum_small`, each one
@@ -331,11 +331,11 @@ final class CoreChecks {
     let c = try dispatch(LoinnirShaders.wgatomicCComp)
     let d = try dispatch(LoinnirShaders.wgatomicDComp)
     let e = try dispatch(LoinnirShaders.wgatomicEComp)
-    print("loinnir-test: workgroup atomics: A \(a[0]) (10), B \(b[0]) (71), C \(c[0]) (10) olds \(c[1]) \(c[2]) \(c[3]) (7, 8, 9), D \(d[0]) (10), E \(e[0]) (10) shared \(e[1]) (10)")
+    note("loinnir-test: workgroup atomics: A \(a[0]) (10), B \(b[0]) (71), C \(c[0]) (10) olds \(c[1]) \(c[2]) \(c[3]) (7, 8, 9), D \(d[0]) (10), E \(e[0]) (10) shared \(e[1]) (10)")
     if a[0] != 10 || b[0] != 71 || c[0] != 10 || d[0] != 10 || e[0] != 10 || e[1] != 10 {
       throw failure("workgroup atomics around barriers: A \(a[0]), B \(b[0]), C \(c[0]), D \(d[0]), E \(e[0]) and \(e[1]), expected 10, 71, 10, 10, 10 and 10")
     }
-    print("loinnir-test: ok: workgroup atomics around barriers (a workgroup of three and of 64 sum exactly, with the adds' results kept or not)")
+    reportCheck(true, "workgroup atomics around barriers (a workgroup of three and of 64 sum exactly, with the adds' results kept or not)")
   }
 
   /// Atomics on an r32uint storage image: each of 64 x 64 invocations adds 1 to texel (x mod 8, y mod 8) and takes the maximum of its
@@ -371,7 +371,7 @@ final class CoreChecks {
       }
     }
     if bad != 0 { throw failure("image atomics: \(bad) of 128 texels wrong, \(first)") }
-    print("loinnir-test: ok: image atomics (an r32uint storage image: 64 x 64 invocations added to 64 texels and took the maximum into 64 more, exact)")
+    reportCheck(true, "image atomics (an r32uint storage image: 64 x 64 invocations added to 64 texels and took the maximum into 64 more, exact)")
   }
 
   /// A pass that keeps the target: what an earlier pass drew is under what this one draws, the tile loaded from memory.
@@ -406,7 +406,7 @@ final class CoreChecks {
     cleared.copy(target, to: readback)
     try run(cleared)
     if let d = difference(pixels(), reference([b])) { throw failure("a pass that clears after passes that keep: \(d)") }
-    print("loinnir-test: ok: a pass that keeps the target's contents loads them into each tile (three passes draw over what the last left)")
+    reportCheck(true, "a pass that keeps the target's contents loads them into each tile (three passes draw over what the last left)")
     var times: [Int64] = []
     for _ in 0..<7 {
       var l = GPUCommandList()
@@ -446,7 +446,7 @@ final class CoreChecks {
     want = []
     for y in 0..<Self.size { for x in 0..<Self.size { want += [UInt8(255 - x), UInt8(y), 128, 255] } }
     if let d = difference(pixels(), want) { throw failure("a compute shader's loads and stores of storage images: \(d)") }
-    print("loinnir-test: ok: storage images (a compute shader wrote 64 x 64 texels, and read them to write another: exact)")
+    reportCheck(true, "storage images (a compute shader wrote 64 x 64 texels, and read them to write another: exact)")
     var times: [Int64] = []
     for _ in 0..<7 {
       var l = GPUCommandList()
@@ -468,7 +468,7 @@ final class CoreChecks {
     try judge("a draw from a first vertex", [a]) { l in
       l.draw(pipeline, root: verts.address, vertices: 6, firstVertex: 2)
     }
-    print("loinnir-test: ok: a draw from a first vertex is the same quad")
+    reportCheck(true, "a draw from a first vertex is the same quad")
   }
 
   func indexed() throws(GPUError) {
@@ -540,7 +540,7 @@ final class CoreChecks {
     indexed.copy(target, to: readback)
     try run(indexed)
     if let d = difference(pixels(), direct) { throw failure("an interpolated quad, indexed against not: \(d)") }
-    print("loinnir-test: ok: indexed draws (16 and 32-bit indices, first index, vertex offset, two in a pass) are the quads' pixels")
+    reportCheck(true, "indexed draws (16 and 32-bit indices, first index, vertex offset, two in a pass) are the quads' pixels")
     let micros = try time({ l in l.drawIndexed(pipeline, root: va.address, indices: idx16, indexType: .uint16, count: 6) })
     print("budget name=gpu.mali.core_indexed_draw_us value=\(micros) unit=us")
   }
@@ -591,7 +591,7 @@ final class CoreChecks {
     list.copy(target, to: readback)
     try run(list)
     if let d = difference(pixels(), reference([a])) { throw failure("an indirect draw of arguments the GPU wrote: \(d)") }
-    print("loinnir-test: ok: indirect draws (two from memory, indexed with a first index and vertex offset, and from arguments"
+    reportCheck(true, "indirect draws (two from memory, indexed with a first index and vertex offset, and from arguments"
       + " the GPU wrote) are the quads' pixels")
     // Zero counts the GPU wrote (06 section 6.4.7: the stream branches over the run): parameters of 0xFFFFFFFF come out as
     // 0. A draw of no vertices, one of no instances, and an indexed one of each, between draws that must still be drawn.
@@ -625,7 +625,7 @@ final class CoreChecks {
     zeroList.copy(target, to: readback)
     try run(zeroList)
     if let d = difference(pixels(), reference([a, b])) { throw failure("indirect draws of zero counts between two that draw: \(d)") }
-    print("loinnir-test: ok: indirect draws of no vertices and of no instances (written by the GPU) draw nothing and the draws"
+    reportCheck(true, "indirect draws of no vertices and of no instances (written by the GPU) draw nothing and the draws"
       + " around them are the quads' pixels")
     let micros = try time({ l in l.drawIndirect(pipeline, root: verts.address, arguments: args) })
     print("budget name=gpu.mali.core_indirect_draw_us value=\(micros) unit=us")
@@ -703,9 +703,9 @@ final class CoreChecks {
       for w in 0..<2048 where word(out, w) != 0 { throw failure("a dispatch with a zero dimension (grid \(i)): word \(w) is \(word(out, w))") }
     }
     try check("an indirect dispatch after the zero grids", after, (1, 1, 1))
-    print("loinnir-test: ok: indirect dispatches with a zero dimension (written by the GPU, each of three axes) ran nothing, and the"
+    reportCheck(true, "indirect dispatches with a zero dimension (written by the GPU, each of three axes) ran nothing, and the"
       + " dispatch after them ran its grid")
-    print("loinnir-test: ok: indirect dispatch (from memory at an offset, one workgroup, a long grid, and arguments the GPU wrote)"
+    reportCheck(true, "indirect dispatch (from memory at an offset, one workgroup, a long grid, and arguments the GPU wrote)"
       + " ran exactly the grid and the shader saw it")
     var times: [Int64] = []
     for _ in 0..<7 {
@@ -762,7 +762,7 @@ final class CoreChecks {
       defer { gpu.destroy(set) }
       try run(sixQueries(set))
       let counts = try gpu.results(set, first: 0, count: 6)
-      print("loinnir-test: occlusion counter: \(counts[0]), \(counts[1]), \(counts[2]), \(counts[3]), \(counts[4]), \(counts[5]) for a"
+      note("loinnir-test: occlusion counter: \(counts[0]), \(counts[1]), \(counts[2]), \(counts[3]), \(counts[4]), \(counts[5]) for a"
         + " rectangle of \(a.pixels) pixels, none, two rectangles of \(a.pixels + b.pixels), an empty query, a triangle and a query never used")
       if reported {
         if counts[0] != UInt64(a.pixels) { throw failure("an occlusion count over a rectangle of \(a.pixels) pixels reads \(counts[0])") }
@@ -779,7 +779,7 @@ final class CoreChecks {
         if again[0] != UInt64(a.pixels) || again[2] != UInt64(a.pixels + b.pixels) {
           throw failure("a second pass over the same queries reads \(again[0]) and \(again[2])")
         }
-        print("loinnir-test: ok: occlusion queries count the samples that passed (\(counts[0]) of a rectangle of \(a.pixels) pixels, \(counts[2])"
+        reportCheck(true, "occlusion queries count the samples that passed (\(counts[0]) of a rectangle of \(a.pixels) pixels, \(counts[2])"
           + " of two, none off the target, \(counts[4]) of half the target), and again in a second pass")
       }
     }
@@ -811,9 +811,9 @@ final class CoreChecks {
             sleep(until: Clock.monotonic() + 20_000_000)
             let later = try gpu.results(probe, first: 0, count: 2)[0]
             let gpuRead = mode == 2 ? ", the GPU read \(mali.probeReadbackReport ?? 0)" : ""
-            print("loinnir-test: occlusion probe: \(v.name)\(how): \(now[0]), \(later) later\(gpuRead), of \(a.pixels) pixels")
+            note("loinnir-test: occlusion probe: \(v.name)\(how): \(now[0]), \(later) later\(gpuRead), of \(a.pixels) pixels")
           } catch {
-            print("loinnir-test: occlusion probe: \(v.name)\(how): the pass failed")
+            note("loinnir-test: occlusion probe: \(v.name)\(how): the pass failed")
           }
           gpu.destroy(probe)
         }
@@ -836,7 +836,7 @@ final class CoreChecks {
     if counts[4] == 0 { throw failure("a predicate query over a triangle answered 0") }
     if counts[5] != 0 { throw failure("a query that was never used reads \(counts[5])") }
     if let d = difference(pixels(), reference([c, a, a, b])) { throw failure("the pixels of a pass with occlusion queries: \(d)") }
-    print("loinnir-test: ok: occlusion predicate queries answer whether any sample passed (\(counts[0]), \(counts[1]), \(counts[2]),"
+    reportCheck(true, "occlusion predicate queries answer whether any sample passed (\(counts[0]), \(counts[1]), \(counts[2]),"
       + " \(counts[3]), \(counts[4]) for a rectangle, none, two, an empty query and a triangle)")
   }
 
@@ -851,14 +851,14 @@ final class CoreChecks {
       // took from CNTFRQ_EL0, against the one measured with the CPU's clock over 40 ms.
       let hertz = mali.counterFrequencyHertz
       let measured = mali.measuredTimestampPeriodPicoseconds() ?? 0
-      print("loinnir-test: timestamp period: CNTFRQ_EL0 reads \(hertz) Hz (the device uses \(period) ps), measured against the CPU's"
+      note("loinnir-test: timestamp period: CNTFRQ_EL0 reads \(hertz) Hz (the device uses \(period) ps), measured against the CPU's"
         + " clock \(measured) ps")
       if hertz == 0 {
-        print("loinnir-test: timestamp period: CNTFRQ_EL0 reads 0, so the device measured the period")
+        note("loinnir-test: timestamp period: CNTFRQ_EL0 reads 0, so the device measured the period")
       } else if measured == 0 || (measured > period ? measured - period : period - measured) * 100 > period {
         throw failure("the GPU's timestamp counter is not at CNTFRQ_EL0's frequency: \(hertz) Hz is \(period) ps, measured \(measured) ps")
       } else {
-        print("loinnir-test: ok: the GPU's timestamp counter runs at CNTFRQ_EL0's frequency (\(hertz) Hz, \(period) ps; measured \(measured) ps)")
+        reportCheck(true, "the GPU's timestamp counter runs at CNTFRQ_EL0's frequency (\(hertz) Hz, \(period) ps; measured \(measured) ps)")
       }
     }
     let set = try gpu.makeQuerySet(.timestamp, count: 4)
@@ -877,7 +877,7 @@ final class CoreChecks {
       try run(l)
       let cpu = (Clock.monotonic() - start) / 1000
       let t = try gpu.results(set, first: 0, count: 2)
-      print("loinnir-test: timestamps around \(what): \((t[1] &- t[0]) &* period / 1_000_000) us on the GPU, \(cpu) us for the list")
+      note("loinnir-test: timestamps around \(what): \((t[1] &- t[0]) &* period / 1_000_000) us on the GPU, \(cpu) us for the list")
     }
     for _ in 0..<2 {
       try between("nothing") { _ in }
@@ -914,7 +914,7 @@ final class CoreChecks {
     if waited < 19_000_000 || waited > cpu + 2_000_000 {
       throw failure("20 ms of the CPU's sleep is \(waited / 1000) us between timestamps (the CPU saw \(cpu / 1000) us), period \(period) ps")
     }
-    print("loinnir-test: ok: timestamps (period \(period) ps): a pass \(pass) us, a 20 ms sleep \(waited / 1000) us (CPU \(cpu / 1000) us)")
+    reportCheck(true, "timestamps (period \(period) ps): a pass \(pass) us, a 20 ms sleep \(waited / 1000) us (CPU \(cpu / 1000) us)")
     print("budget name=gpu.mali.core_timestamp_pass_us value=\(pass) unit=us")
   }
 }

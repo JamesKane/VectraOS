@@ -229,7 +229,10 @@ func dropping(_ prefix: StaticString, _ name: String) -> String? {
     print("launcher: started")
     volume?.scan()
     commitBoot(launcher)
-    for line in Directives.lines(launcher.status) { print("launcher:   \(line)") }
+    // The listing is /svc/launcher/status, which `cat` reads; here it is DEBUG, and at ERROR once, on a failed exit (D209).
+    if Log.enabled(Log.Severity.debug) {
+      for line in Directives.lines(launcher.status) { Log.debug("launcher:   \(line)") }
+    }
 
     guard let until = BootOptions.value("launcher.until") else {
       // Supervises for good.
@@ -242,7 +245,11 @@ func dropping(_ prefix: StaticString, _ name: String) -> String? {
       Process.fail(error.description)
     }
     print("launcher: \(until) exited with \(code)")
-    for line in Directives.lines(launcher.status) { print("launcher:   \(line)") }
+    if code != 0 {
+      for line in Directives.lines(launcher.status) { Log.error("launcher:   \(line)") }
+    } else if Log.enabled(Log.Severity.debug) {
+      for line in Directives.lines(launcher.status) { Log.debug("launcher:   \(line)") }
+    }
     print("launcher: shutting down")
     launcher.stop()
     Process.exit(code: code)

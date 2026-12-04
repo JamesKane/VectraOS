@@ -56,7 +56,7 @@ final class BesideLoad: @unchecked Sendable {
         }
       }
     } catch {
-      print("loinnir-test: FAILED: beside: no thread")
+      reportCheck(false, "beside: no thread")
     }
   }
 
@@ -148,18 +148,18 @@ final class BesideBudgets {
       for i in 0..<(w * h) where unsafe q[i] != p[i] { bad += 1 }
       if bad != 0 {
         failed += 1
-        print("loinnir-test: FAILED: beside: an image of \(w) x \(h) filled and read back has \(bad) words wrong")
+        reportCheck(false, "beside: an image of \(w) x \(h) filled and read back has \(bad) words wrong")
       }
       gpu.destroy(img)
     }
-    print("loinnir-test: ok: beside: images filled from memory and read back exactly")
+    reportCheck(true, "beside: images filled from memory and read back exactly")
   }
 
   func judge(_ name: String, _ value: Int64, limit: Int64) {
     print("budget name=\(name) value=\(value) unit=us limit=\(limit)")
     if value > limit {
       failed += 1
-      print("loinnir-test: FAILED: beside: \(name) is \(value) us, over its limit of \(limit)")
+      reportCheck(false, "beside: \(name) is \(value) us, over its limit of \(limit)")
     }
   }
 
@@ -189,13 +189,13 @@ final class BesideBudgets {
       let besidePass = try measure(onlyPass)
       let ran = load.frames.load(ordering: .relaxed) - before
       load.finish()
-      print("loinnir-test: beside: the other context drew \(ran) frames meanwhile")
+      note("loinnir-test: beside: the other context drew \(ran) frames meanwhile")
       print("budget name=gpu.mali.beside_pass_us value=\(besidePass) unit=us")
       judge("gpu.mali.beside_copy_800x600_us", besideCopy, limit: 3000)
       judge("gpu.mali.beside_copy_pass_us", besideBoth, limit: 3500)
     } catch {
       failed += 1
-      print("loinnir-test: FAILED: beside: the GPU failed")
+      reportCheck(false, "beside: the GPU failed")
     }
     return failed
   }

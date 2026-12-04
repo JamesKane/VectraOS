@@ -107,6 +107,10 @@ let ipc: [Target] = [
   // launcher's manifests, drivers' and the manual's page headers.
   .target(name: "Directives", path: "system/directives/lib", swiftSettings: tier0),
   .testTarget(name: "DirectivesTests", dependencies: ["Directives"], path: "system/directives/tests"),
+  // The shared test report (D209): every native test program compiles Report.swift in beside its
+  // wrapper (user/test/native/Check.swift); the host drives it with a sink of its own.
+  .target(name: "TestReporting", path: "user/test/report", exclude: ["tests"], swiftSettings: tier0),
+  .testTarget(name: "TestReportTests", dependencies: ["TestReporting"], path: "user/test/report/tests"),
   // guide (D86): the manual's page format, its parser and its renderer for
   // a terminal; the one reader of pages.
   .target(name: "Guide", dependencies: ["Directives"], path: "system/guide/lib", swiftSettings: tier0),

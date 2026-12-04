@@ -49,7 +49,7 @@ extension GPUTest {
       for i in 0..<128 where i & 1 == 1 && !odd.contains(out[1][i]) { odd.append(out[1][i]) }
       var even = true
       for i in 0..<128 where i & 1 == 0 && out[1][i] != poison { even = false }
-      print("gpu-test: probe \(name): lanes 0 to 15 stored:\(line)")
+      note("gpu-test: probe \(name): lanes 0 to 15 stored:\(line)")
       let verdict: String
       if odd == [0xAAAA] {
         verdict = "WMASK(1) in a branch the odd lanes take is 0xaaaa: the lanes active now"
@@ -60,7 +60,7 @@ extension GPUTest {
         for v in odd { s += " " + hex(v) }
         verdict = "WMASK(1) in a branch the odd lanes take is neither 0xaaaa nor 0xffff:" + s
       }
-      print("gpu-test: probe \(name): \(verdict) (the even lanes \(even ? "stored nothing" : "stored something"))")
+      note("gpu-test: probe \(name): \(verdict) (the even lanes \(even ? "stored nothing" : "stored something"))")
     } else if name.utf8.starts(with: "s5".utf8) {
       for i in 0..<128 { x[i] = 0xF1F2_F383 }
       let out = dispatch("probe \(name)", shader, grid: Dim3(2), inputs: [x, y], push: push)
@@ -85,7 +85,7 @@ extension GPUTest {
         }
       }
       let verdict = other == 0 && sign == 0 ? "zero extends" : (other == 0 && zero == 0 ? "sign extends" : "mixed: \(zero) zero extended, \(sign) sign extended, \(other) other (the first \(hex8(firstOther)))")
-      print("gpu-test: probe \(name): the register after the load is \(hex8(out[1][0])) (zero extended \(hex8(wantZero))): the load \(verdict)")
+      note("gpu-test: probe \(name): the register after the load is \(hex8(out[1][0])) (zero extended \(hex8(wantZero))): the load \(verdict)")
     } else if name.utf8.starts(with: "s6".utf8) {
       y = [UInt32](repeating: 0, count: 128)
       let out = dispatch("probe \(name)", shader, grid: Dim3(2), inputs: [x, y], push: push)
@@ -108,7 +108,7 @@ extension GPUTest {
           if first.isEmpty { first = "element \(i) is \(hex(got)), not \(hex(want))" }
         }
       }
-      print("gpu-test: probe \(name): words 0 to 3 \(hex8(out[1][0])) \(hex8(out[1][1])) \(hex8(out[1][2])) \(hex8(out[1][3])):"
+      note("gpu-test: probe \(name): words 0 to 3 \(hex8(out[1][0])) \(hex8(out[1][1])) \(hex8(out[1][2])) \(hex8(out[1][3])):"
         + " \(wrong == 0 ? "all \(count) \(bits)-bit stores of neighbouring lanes are exact" : "\(wrong) of \(count) \(bits)-bit stores are wrong, the first: \(first)")")
     } else {
       // s7: binary16 pairs. a: x + y. b: x * y + 0.
@@ -127,7 +127,7 @@ extension GPUTest {
         let kind = got == wants[k] ? "kept" : (got == 0 ? "flushed to zero" : "other")
         verdicts += " \(hex8(xs[k])) \(add ? "+" : "*") \(hex8(ys[k])) = \(hex8(got)) (subnormal result \(hex8(wants[k]))): \(kind);"
       }
-      print("gpu-test: probe \(name):" + verdicts)
+      note("gpu-test: probe \(name):" + verdicts)
     }
   }
 
@@ -167,7 +167,7 @@ extension GPUTest {
           exact = word == lanes
         }
         let memory = cacheable ? "cacheable" : "write-combining"
-        print("gpu-test: probe contended: \(lanes) lanes, GPU memory \(memory), \(what): counter \(value), \(exact ? "exact" : "NOT exact"), \(took) us")
+        note("gpu-test: probe contended: \(lanes) lanes, GPU memory \(memory), \(what): counter \(value), \(exact ? "exact" : "NOT exact"), \(took) us")
         if took > 1_000_000 { slow = true }
       }
       if slow { break }
@@ -231,9 +231,9 @@ extension GPUTest {
           if stored == sat && stored != wrap { saturated += 1 } else if stored == wrap && stored != sat { wrapped += 1 } else if stored == sat { saturated += 1 } else { neither += 1 }
         }
       }
-      print("gpu-test: probe image store \(c.name):\(line)")
+      note("gpu-test: probe image store \(c.name):\(line)")
       let kind = outRange == 0 ? "" : (saturated == outRange ? "saturates" : (wrapped == outRange ? "wraps" : "mixed (\(saturated) saturated, \(wrapped) wrapped, \(neither) neither)"))
-      print("gpu-test: probe image store \(c.name): \(inRangeExact) of \(inRange) values in range stored exactly"
+      note("gpu-test: probe image store \(c.name): \(inRangeExact) of \(inRange) values in range stored exactly"
         + (c.signed ? " (auto32 on the signed \(c.bits)-bit format)" : "") + "; the \(outRange) too wide: ST_CVT \(kind)")
     }
   }
@@ -271,7 +271,7 @@ extension GPUTest {
     let loaded = dispatch("image bounds load", load, grid: Dim3(1), inputs: [coords, out], push: [], image: image)
     for (k, p) in pairs.enumerated() {
       let r = loaded[1]
-      print("gpu-test: probe image bounds: load (\(p.0), \(p.1)) reads \(hex8(r[4 * k])) \(hex8(r[4 * k + 1])) \(hex8(r[4 * k + 2])) \(hex8(r[4 * k + 3]))"
+      note("gpu-test: probe image bounds: load (\(p.0), \(p.1)) reads \(hex8(r[4 * k])) \(hex8(r[4 * k + 1])) \(hex8(r[4 * k + 2])) \(hex8(r[4 * k + 3]))"
         + (k == 0 ? " (in bounds: texel \(hex8(0x100 + 2 * 8 + 3)))" : ""))
     }
     for (what, shader, isAtomic, cacheable) in [("store", store, false, false), ("atomic add (cacheable)", atomic, true, true),
@@ -290,9 +290,9 @@ extension GPUTest {
       for c in others.prefix(12) { list += " \(c)" }
       var olds = ""
       if isAtomic { for k in 0..<pairs.count { olds += " \(hex8(result[1][4 * k]))" } }
-      print("gpu-test: probe image bounds: \(what): \(changed.count) bytes changed, \(others.count) outside the 2 in-bounds texels"
+      note("gpu-test: probe image bounds: \(what): \(changed.count) bytes changed, \(others.count) outside the 2 in-bounds texels"
         + (others.isEmpty ? ": out of bounds accesses changed no memory" : " at:\(list)"))
-      if isAtomic { print("gpu-test: probe image bounds: \(what): old values returned:\(olds)") }
+      if isAtomic { note("gpu-test: probe image bounds: \(what): old values returned:\(olds)") }
     }
   }
 

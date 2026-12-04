@@ -47,7 +47,7 @@ func waitChosen(_ loop: inout Loop, _ wid: WindowID, seconds: Int) -> Bool? {
 @main struct TrackerTest {
   static func main() {
     guard let ns = processNamespace() else {
-      print("tracker-test: FAILED: no namespace")
+      Log.error("tracker-test: FAILED: no namespace")
       Process.exit(code: 1)
     }
     check(within(30) {
@@ -186,14 +186,13 @@ func waitChosen(_ loop: inout Loop, _ wid: WindowID, seconds: Int) -> Bool? {
         _ = listAndSort()  // cold: builds the wholeListing VMO
         let warm = listAndSort()
         check(warm.count == 100_000, "Tracker lists and sorts 100k entries warm (\(warm.elapsed / 1_000_000) ms)")
-        print("tracker-test: budget name=tracker.list_100k value=\(warm.elapsed) unit=ns limit=100000000")
+        note("tracker-test: budget name=tracker.list_100k value=\(warm.elapsed) unit=ns limit=100000000")
       } else {
         check(false, "a directory for the 100k listing")
       }
     }
 
     loop.closeWindow(wid)
-    print(failures == 0 ? "tracker-test: passed" : "tracker-test: \(failures) failed")
-    Process.exit(code: failures == 0 ? 0 : 1)
+    Process.exit(code: finish())
   }
 }
