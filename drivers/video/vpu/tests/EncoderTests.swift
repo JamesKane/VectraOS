@@ -123,3 +123,30 @@ import Testing
   if case .rawFrame(let f) = events[0] { #expect(f.handle == 6 && f.tag == 2) } else { Issue.record("not a raw frame") }
   if case .encoded(let b) = events[1] { #expect(b.handle == 1 && b.length == 777 && b.flags & 0x20 != 0) } else { Issue.record("not a bitstream") }
 }
+
+@Test func anHEVCProfileIsMainByNameOrNumber() {
+  #expect(VPUHEVC.profile(named: "main") == 1 && VPUHEVC.profile(named: "MAIN") == 1)
+  #expect(VPUHEVC.profile(named: "high") == nil && VPUHEVC.profile(named: "baseline") == nil)
+}
+
+@Test func anHEVCLevelIsTheMainTierOfTheNthLevel() {
+  // 03 section 3.5.4: the levels 1, 2, 2.1, 3, 3.1, 4, ... are numbered from 1 and the main tier of the k-th is 2k - 1.
+  #expect(VPUHEVC.level(idc: 30) == 1 && VPUHEVC.level(idc: 60) == 3 && VPUHEVC.level(idc: 63) == 5)
+  #expect(VPUHEVC.level(idc: 90) == 7 && VPUHEVC.level(idc: 93) == 9 && VPUHEVC.level(idc: 120) == 11)
+  #expect(VPUHEVC.level(idc: 186) == 25)
+  #expect(VPUHEVC.level(idc: 31) == nil && VPUHEVC.level(idc: 0) == nil && VPUHEVC.level(idc: 189) == nil)
+}
+
+@Test func anHEVCSessionSendsTilesOffAndNoCABACOption() {
+  var o = VPUEncoderOptions()
+  o.codec = .hevc
+  o.profile = VPUHEVC.main
+  o.level = VPUHEVC.level(idc: 90) ?? 0
+  o.pPictures = 2
+  let m = o.startMessages(cores: 4, frames: 0)
+  #expect(m.map { $0.code } == [1013, 1010, 1009, 1010, 1010, 1010, 1010, 1010, 1010, 1010, 1001, 1006])
+  #expect(m[3].payload == [3, 0, 0, 0, 1, 0, 7, 0])  // Main, level 3.0 main tier
+  #expect(m[5].payload == [16, 0, 0, 0, 2, 0, 0, 0])
+  #expect(m[7].payload == [23, 0, 0, 0, 0, 0, 0, 0])  // no tiles
+  #expect(m[8].payload == [1, 0, 0, 0, 1, 0, 0, 0])
+}

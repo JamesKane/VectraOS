@@ -502,9 +502,10 @@ croi_user_program(${_vpu} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/video/
                   ${PROJECT_SOURCE_DIR}/drivers/video/vpu/Device.swift ${PROJECT_SOURCE_DIR}/drivers/video/vpu/Boot.swift
                   ${PROJECT_SOURCE_DIR}/drivers/video/vpu/Codec.swift ${_vpu_lib}
                   ${_video_lib})
-# bin/vpu-test (vpu-test(8)): the engine decoding an H.264 stream of its own writing through the video class.
+# bin/vpu-test (vpu-test(8)): the engine decoding H.264 and HEVC streams of our own writing through the video class, and encoding.
 set(_vpu_test ${CMAKE_CURRENT_BINARY_DIR}/vputest.elf)
-file(GLOB _vpu_test_h264 CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/drivers/video/h264/*.swift)
+file(GLOB _vpu_test_h264 CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/drivers/video/h264/*.swift ${PROJECT_SOURCE_DIR}/drivers/video/hevc/*.swift
+     ${PROJECT_SOURCE_DIR}/drivers/video/stream/*.swift)
 croi_user_program(${_vpu_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/video/vpu/native/Main.swift ${_video_lib}
                   ${_vpu_test_h264})
 # bin/video-soft: the video class served by a process, with the software test codec behind it (video-soft(8)).

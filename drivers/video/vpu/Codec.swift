@@ -102,6 +102,8 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
   var rpcSeen = 0
   /// The session is an encoder: frames in on the input port (region 1), bitstream out on the output port (region 0).
   var encoder = false
+  /// The session's codec, which the firmware image runs.
+  var codec: VPUCodec = .h264
   var encodedWidth = 0
   var encodedHeight = 0
   var bitstreamBytes = 0
@@ -158,14 +160,14 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
     else { return "the encoder takes an even size from \(VPUH264.minimumSide) to \(VPUH264.maximumSide) on a side" }
     for o in config.options {
       if VideoText.same(o.name, "profile") {
-        guard let p = VPUH264.profile(named: o.value) ?? VideoText.number(o.value).flatMap({ $0 >= 1 && $0 <= 3 ? UInt16($0) : nil })
-        else { return "profile is baseline, main or high" }
+        guard let p = codec == .hevc ? VPUHEVC.profile(named: o.value) ?? VideoText.number(o.value).flatMap({ $0 == 1 ? UInt16($0) : nil }) : VPUH264.profile(named: o.value) ?? VideoText.number(o.value).flatMap({ $0 >= 1 && $0 <= 3 ? UInt16($0) : nil })
+        else { return codec == .hevc ? "profile is main" : "profile is baseline, main or high" }
         out.profile = p
         continue
       }
       guard let n = VideoText.number(o.value) else { return "option \(o.name) takes a number" }
       if VideoText.same(o.name, "level") {
-        guard let l = VPUH264.level(idc: n) else { return "level is a level_idc: 10 for 1, 31 for 3.1" }
+        guard let l = codec == .hevc ? VPUHEVC.level(idc: n) : VPUH264.level(idc: n) else { return codec == .hevc ? "level is a general_level_idc, 30 times the level: 93 for 3.1" : "level is a level_idc: 10 for 1, 31 for 3.1" }
         out.level = l
       } else if VideoText.same(o.name, "qp") {
         guard n >= 0, n <= 51 else { return "qp is 0 to 51" }
@@ -186,13 +188,22 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
   }
 
   override func open(_ config: EngineConfig) -> EngineOpen {
-    guard VideoText.same(config.codec, "h264") else {
-      return .refused("the host runs the H.264 decoder and encoder on the engine, nothing else yet")
+    if VideoText.same(config.codec, "h264") {
+      codec = .h264
+    } else if VideoText.same(config.codec, "hevc") {
+      codec = .hevc
+    } else {
+      return .refused("the host runs the H.264 and HEVC decoders and encoders on the engine, nothing else yet")
     }
     guard config.format == .nv12 else { return .refused("the host takes and gives frames as nv12") }
     guard let slot = config.lsid else { return .refused("the engine has no session slot free") }
     encoder = config.direction == .encode
     var encoderOptions = VPUEncoderOptions()
+    encoderOptions.codec = codec
+    if codec == .hevc {
+      encoderOptions.profile = VPUHEVC.main
+      encoderOptions.level = VPUHEVC.level(idc: 93) ?? 9
+    }
     var encoderStart: [VPUMessage] = []
     if encoder {
       if let why = parseEncoderOptions(config, &encoderOptions) { return .refused(why) }
