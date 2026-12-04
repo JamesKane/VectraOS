@@ -95,6 +95,7 @@ add_library(kernel-swift OBJECT
   Kernel/Object/VmoObject.swift
   Kernel/Object/ObjectSelfTest.swift
   Kernel/Object/PortSelfTest.swift
+  Kernel/Object/LogLevelsSelfTest.swift
   Kernel/Object/ResourceSelfTest.swift
   Kernel/Object/SupplySelfTest.swift
   Kernel/Time/Clock.swift
@@ -359,6 +360,9 @@ foreach(_v 1 2)
   list(APPEND _devloop_apps ${_o})
 endforeach()
 add_custom_target(devloop-apps ALL DEPENDS ${_devloop_apps})
+# bin/log-test: the level croi.log= gives a program, read back from the debuglog (boot-log).
+set(_log_test ${CMAKE_CURRENT_BINARY_DIR}/logtest.elf)
+croi_user_program(${_log_test} PIE SYS SWIFT ${_launch}/tests/native/LogTest.swift)
 set(_launch_test ${CMAKE_CURRENT_BINARY_DIR}/launchtest.elf)
 croi_user_program(${_launch_test} PIE SYS IPC SWIFT ${_launch}/tests/native/Main.swift ${_launch}/tests/native/Apps.swift)
 # bin/board-test: the board image's client, what a stable board shows.
@@ -1153,6 +1157,13 @@ croi_bootfs(bootfs-audio-service-hda-test "Building bootfs for boot-audio-servic
   etc/manifests/audio.manifest=${PROJECT_SOURCE_DIR}/services/audio/audio.manifest
   bin/audio-service-test=${_audio_service_test}
   etc/manifests/audio-service-test.manifest=${PROJECT_SOURCE_DIR}/services/audio/tests/native/audio-service-test.manifest)
+# bootfs-log-test.img: the launcher and bin/log-test, run until it ends: boot-log, boot-log-debug and
+# boot-log-component, which give the kernel command line three `croi.log=`s.
+set(_log_entries ${_bootfs_entries})
+list(FILTER _log_entries INCLUDE REGEX "^bin/launcher=")
+croi_bootfs(bootfs-log-test "Building bootfs for boot-log"
+  ${_log_entries} bin/log-test=${_log_test}
+  etc/manifests/log-test.manifest=${_launch}/tests/native/manifests/log-test.manifest)
 # bootfs-video-test.img: the launcher and bin/video-soft, run until bin/video-test ends:
 # boot-video, the video class's sessions of the test codec (no device in QEMU).
 set(_video_test ${CMAKE_CURRENT_BINARY_DIR}/videotest.elf)

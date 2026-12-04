@@ -160,6 +160,9 @@ public final class Launcher: @unchecked Sendable {
   /// programs, read from the volume. Nil where an image has no volume to
   /// install from, which refuses `install`.
   public var volume: AppSource?
+  /// The values of the command line's `croi.log=` words (D209): each program
+  /// started gets its level in `LOG`.
+  public var logSpecs: [String] = []
   /// A line for the log: a service that exited, and what was done.
   public var log: (@Sendable (String) -> Void)?
   let dispatcher: IPCDispatcher
@@ -585,9 +588,10 @@ public final class Launcher: @unchecked Sendable {
     }
     // Its name first, as argv[0].
     // Its environment is its /env (D81), made from its manifest's `env`
-    // lines; the Startup carries none.
+    // lines; the Startup carries only the floor's own LOG (D209), below.
     let asked = locked { s.startArgs }
     let startup = Startup(args: [m.service] + m.args + asked)
+    if let level = LogSpec.level(in: logSpecs, for: m.service) { startup.environment = ["LOG=" + level] }
     // An app on the volume builds its /svc when it first starts: the
     // services it uses may not have been there when it was installed.
     if s.volume, locked({ s.svc }) == nil, m.grants.contains(where: { $0.viaSvc }) || m.hotLine != 0 { try buildSvc(s) }

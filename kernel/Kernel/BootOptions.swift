@@ -1,4 +1,5 @@
 import CHandoff
+import CKernel
 import Fmt
 
 /// What a boot tests (D125). Nothing unless the command line's `croi.test=`
@@ -46,6 +47,63 @@ enum SelfTests {
     private static func same(_ item: Span<UInt8>, _ other: Span<UInt8>) -> Bool {
         guard item.count == other.count else { return false }
         for i in item.indices where item[i] != other[i] { return false }
+        return true
+    }
+}
+
+/// The kernel's own log level, from the command line's `croi.log=` (D209):
+/// `croi.log=info,vpu=debug,kernel=trace` is a default level and a level for
+/// each component named; the kernel's is `kernel=`, else the default (INFO
+/// without one). A record of a lower severity is not written, so it takes no
+/// ring slot. Programs' levels are the launcher's: it gives each its own in
+/// `LOG`. An item that is neither a level nor `name=level` is ignored.
+enum LogLevels {
+    nonisolated(unsafe) private(set) static var kernel = UInt8(CROI_LOG_INFO)
+
+    static func configure() {
+        var fallback = UInt8(CROI_LOG_INFO)
+        var named: UInt8? = nil
+        _ = BootOptions.listed(in: "croi.log=") { item in
+            apply(item, default: &fallback, kernel: &named)
+            return false  // every item is looked at
+        }
+        kernel = named ?? fallback
+    }
+
+    /// One item of the list: a bare level is the default, `kernel=level` the
+    /// kernel's.
+    static func apply(_ item: Span<UInt8>, default fallback: inout UInt8, kernel named: inout UInt8?) {
+        var equals = -1
+        for i in item.indices where item[i] == UInt8(ascii: "=") {
+            equals = i
+            break
+        }
+        if equals < 0 {
+            if let level = level(item) { fallback = level }
+        } else if same(item.extracting(0..<equals), "kernel"), let level = level(item.extracting((equals + 1)..<item.count)) {
+            named = level
+        }
+    }
+
+    /// The severity a level's name spells: trace, debug, info, warning or error.
+    static func level(_ name: Span<UInt8>) -> UInt8? {
+        if same(name, "trace") { return UInt8(CROI_LOG_TRACE) }
+        if same(name, "debug") { return UInt8(CROI_LOG_DEBUG) }
+        if same(name, "info") { return UInt8(CROI_LOG_INFO) }
+        if same(name, "warning") { return UInt8(CROI_LOG_WARNING) }
+        if same(name, "error") { return UInt8(CROI_LOG_ERROR) }
+        return nil
+    }
+
+    /// The self-test's: the level, for a moment.
+    static func override(_ level: UInt8) { kernel = level }
+
+    /// Whether a kernel record of `severity` is written.
+    static func enabled(_ severity: UInt8) -> Bool { severity >= kernel }
+
+    private static func same(_ item: Span<UInt8>, _ text: StaticString) -> Bool {
+        guard item.count == text.utf8CodeUnitCount else { return false }
+        for i in item.indices where unsafe item[i] != text.utf8Start[i] { return false }
         return true
     }
 }

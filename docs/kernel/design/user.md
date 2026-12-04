@@ -210,6 +210,30 @@ syscalls 110-111):
   `[sssss.mmm] pid:tid> text`, and a `[dlog: n records dropped]` line
   for any it was lapped past. Lock order: debuglog -> object ->
   scheduler (the counter's observers run under the debuglog lock).
+- Severity and levels (D209): a record's `severity` is the writer's.
+  `debuglog_write`'s `options` carries the flags in its low byte and the
+  severity in bits 8-15 (0 is INFO; a value log.h lacks is
+  INVALID_ARGS). The dumper prints WARNING and above as `pid:tid W> text`
+  (`E>` for ERROR and FATAL), the rest as `pid:tid> text`. Filtering is
+  at the writer, so a filtered record takes no slot: the kernel's own
+  (`KernelLog.write`, which doesn't even build the line) by `kernel=` in
+  the command line's `croi.log=` (`LogLevels`, BootOptions.swift; INFO
+  without one), a program's by its floor, from `LOG` in its processargs
+  environment (system/sys/floor/Log.swift): the launcher sets it from
+  `croi.log=` by the service's name (`LogSpec`, system/launch/lib), and a
+  process nobody set it for runs at INFO, as the kernel's self-test
+  programs do, except that every suite gets `LOG=debug` for its own
+  checks. `print` is an INFO record, so a level above INFO drops it too
+  (Stdout.flushLocked). The syscall never filters: the floor does, so a
+  program's own level can differ from the kernel's. Tests: the
+  `debuglog` suite (severity round trip, refusals, the floor's level at
+  three levels), `LogLevelsSelfTest` (the parser and the kernel's
+  filter), boot-log, boot-log-debug and boot-log-component (bin/log-test:
+  the launcher's `LOG` from three command lines, read back from the ring).
+  The line-format readers audited for the letter: vx bench, vx hardware's
+  budget and exit parsing, `vx install`'s log filter, vk-cts's report
+  and the board-run script match on the text after `> ` or on substrings,
+  so none changed but vk-cts's report.sh (a prefix strip).
 - Console: `ConsoleLock` serializes `Uart.write` calls between CPUs
   (recursive holders pass, waiters give up after 10^8 spins so a panic
   can't hang); the dumper's `writeLines` waits up to 50 ms for another

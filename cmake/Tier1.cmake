@@ -215,7 +215,7 @@ function(croi_tier1 bootfs_var depends_var)
                                     system/ld/lib/Dynamic.swift system/ld/lib/Link.swift
                                     user/lib/loader/Linked.swift)
   croi_tier1_library(Ring SOURCES lib/ring/Ring/Ring.swift lib/ring/Ring/RingMemory.swift)
-  croi_tier1_library(Sys SOURCES ${_sys}/api/Handles.swift ${_sys}/api/Lock.swift ${_sys}/api/Objects.swift
+  croi_tier1_library(Sys SOURCES ${_sys}/api/Handles.swift ${_sys}/api/Lock.swift ${_sys}/api/Log.swift ${_sys}/api/Objects.swift
                                  ${_sys}/api/Startup.swift ${_sys}/backend/native/Kernel.swift
                                  ${_sys}/backend/native/Loader.swift ${_sys}/backend/native/UTC.swift
                                  ${_sys}/backend/native/Stdio.swift

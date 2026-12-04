@@ -111,6 +111,8 @@ import Testing
     #expect(Install.lines(after: 12250, in: log) == ["[   12.251] 5:6> hello 2"])
     #expect(Install.lines(after: -1, in: log).count == 3)
     #expect(Install.lines(after: 20000, in: log).isEmpty)
+    // A WARNING or ERROR record has a letter after its tid (D209); it is a record like the others.
+    #expect(Install.lines(after: 0, in: "[    1.000] 5:6 W> a warning\n[    1.001] 5:6 E> an error\n").count == 2)
     // The sessions that read the log are not part of it.
     #expect(Install.lines(after: 0, in: "[    1.000] 5:6> cpu: session from 10.0.2.2!55514\n[    1.001] 5:6> cpu: session from 10.0.2.2!55514 ended\n[    1.002] 7:8> app\n") == ["[    1.002] 7:8> app"])
   }

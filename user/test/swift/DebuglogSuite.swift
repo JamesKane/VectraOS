@@ -20,6 +20,8 @@ enum DebuglogSuite {
         check(Sys.call(CROI_SYS_DEBUGLOG_CREATE, 0, 0, Sys.address(&raw)) == 0, "a log made, with no resource")
         let log = Handle(adopting: raw)
         roundTrip(&ring, log)
+        severities(&ring, log)
+        levels(&ring)
         doorbell(&ring, log, counter)
         lapped(&ring, log)
         _ = consume mapping
@@ -47,8 +49,8 @@ enum DebuglogSuite {
         _ = croi_handle_close(resource)
     }
 
-    static func write(_ log: borrowing Handle, _ text: StaticString) -> Bool {
-        Sys.call(CROI_SYS_DEBUGLOG_WRITE, log.arg, 0, unsafe UInt64(UInt(bitPattern: text.utf8Start)),
+    static func write(_ log: borrowing Handle, _ text: StaticString, options: UInt64 = 0) -> Bool {
+        Sys.call(CROI_SYS_DEBUGLOG_WRITE, log.arg, options, unsafe UInt64(UInt(bitPattern: text.utf8Start)),
                  UInt64(text.utf8CodeUnitCount)) == 0
     }
 
@@ -86,6 +88,88 @@ enum DebuglogSuite {
         for i in 0..<text.utf8CodeUnitCount where unsafe record[headerSize + i] != text.utf8Start[i] { same = false }
         for i in (headerSize + text.utf8CodeUnitCount)..<slotSize where record[i] != 0 { same = false }
         check(same, "with its sequence, koids, severity and text")
+    }
+
+    /// Reads everything there is: for each of `texts`, the severity and flags of this process's first
+    /// record with exactly that text (0 and 0 if it wrote none).
+    static func scan(_ ring: inout NativeRing, _ texts: [StaticString]) -> [(severity: UInt8, flags: UInt8)] {
+        var basic = croi_info_handle_basic_t()
+        _ = Sys.call(CROI_SYS_OBJECT_GET_INFO, UInt64(td_runtime_process_self), UInt64(CROI_INFO_HANDLE_BASIC),
+                     Sys.address(&basic), UInt64(MemoryLayout<croi_info_handle_basic_t>.size), 0, 0)
+        var seen = [(severity: UInt8, flags: UInt8)](repeating: (0, 0), count: texts.count)
+        var record = InlineArray<256, UInt8>(repeating: 0)
+        var dropped: UInt64 = 0
+        while read(&ring, &record, &dropped) {
+            let header = unsafe record.span.bytes.unsafeLoadUnaligned(as: croi_log_record_t.self)
+            guard header.pid == basic.koid else { continue }
+            for (n, text) in texts.enumerated() where seen[n].severity == 0 && Int(header.datalen) == text.utf8CodeUnitCount {
+                var same = true
+                for i in 0..<text.utf8CodeUnitCount where unsafe record[headerSize + i] != text.utf8Start[i] { same = false }
+                if same { seen[n] = (header.severity, header.flags) }
+            }
+        }
+        return seen
+    }
+
+    /// The severity rides in the options' bits 8-15 (0 is INFO); the flags stay in the low byte; anything
+    /// else in the options, or a severity log.h doesn't have, is refused.
+    static func severities(_ ring: inout NativeRing, _ log: borrowing Handle) {
+        _ = drain(&ring)
+        let shift = UInt64(CROI_LOG_SEVERITY_SHIFT)
+        check(write(log, "swift: sev warning", options: UInt64(CROI_LOG_WARNING) << shift)
+                  && write(log, "swift: sev error", options: UInt64(CROI_LOG_ERROR) << shift)
+                  && write(log, "swift: sev trace local",
+                           options: UInt64(CROI_LOG_TRACE) << shift | UInt64(CROI_LOG_LOCAL))
+                  && write(log, "swift: sev none"), "records written at each severity")
+        let seen = scan(&ring, ["swift: sev warning", "swift: sev error", "swift: sev trace local", "swift: sev none"])
+        check(seen[0].severity == UInt8(CROI_LOG_WARNING), "a WARNING keeps its severity")
+        check(seen[1].severity == UInt8(CROI_LOG_ERROR), "an ERROR keeps its severity")
+        check(seen[2].severity == UInt8(CROI_LOG_TRACE) && seen[2].flags == UInt8(CROI_LOG_LOCAL),
+              "a TRACE keeps its severity, and the flag its byte")
+        check(seen[3].severity == UInt8(CROI_LOG_INFO) && seen[3].flags == 0, "none is INFO")
+        check(!write(log, "x", options: 0x35 << shift) && !write(log, "x", options: 0x70 << shift)
+                  && !write(log, "x", options: 1 << 16) && !write(log, "x", options: 0x01),
+              "a severity log.h lacks, a stray bit and a stray flag are refused")
+    }
+
+    /// A line through the floor's `td_log_write` (what Sys's Log writes with, D209).
+    static func line(_ severity: UInt8, _ text: StaticString) {
+        unsafe td_log_write(severity, UnsafeRawPointer(text.utf8Start), text.utf8CodeUnitCount)
+    }
+
+    /// The floor's level (D209): LOG=debug (the kernel gives every suite) set this process's, a line below
+    /// the level takes no ring slot at each level, and print is an INFO line.
+    static func levels(_ ring: inout NativeRing) {
+        check(td_log_level() == UInt8(CROI_LOG_DEBUG), "LOG=debug is this process's level")
+        _ = drain(&ring)
+        line(UInt8(CROI_LOG_TRACE), "swift: lv trace")
+        line(UInt8(CROI_LOG_DEBUG), "swift: lv debug")
+        line(UInt8(CROI_LOG_WARNING), "swift: lv warning")
+        line(UInt8(CROI_LOG_ERROR), "swift: lv error")
+        print("swift: lv print")
+        let texts: [StaticString] = ["swift: lv trace", "swift: lv debug", "swift: lv warning", "swift: lv error",
+                                     "swift: lv print"]
+        var seen = scan(&ring, texts)
+        check(seen[0].severity == 0 && seen[1].severity == UInt8(CROI_LOG_DEBUG),
+              "at DEBUG: a TRACE line takes no slot, a DEBUG one does")
+        check(seen[2].severity == UInt8(CROI_LOG_WARNING) && seen[3].severity == UInt8(CROI_LOG_ERROR),
+              "and WARNING and ERROR lines carry theirs")
+        check(seen[4].severity == UInt8(CROI_LOG_INFO), "print is INFO")
+        td_log_set_level(UInt8(CROI_LOG_INFO))
+        line(UInt8(CROI_LOG_DEBUG), "swift: lv debug")
+        line(UInt8(CROI_LOG_INFO), "swift: lv info")
+        print("swift: lv print")
+        seen = scan(&ring, ["swift: lv debug", "swift: lv info", "swift: lv print"])
+        check(seen[0].severity == 0 && seen[1].severity == UInt8(CROI_LOG_INFO) && seen[2].severity == UInt8(CROI_LOG_INFO),
+              "at INFO: a DEBUG line takes no slot, INFO and print do")
+        td_log_set_level(UInt8(CROI_LOG_WARNING))
+        line(UInt8(CROI_LOG_INFO), "swift: lv info")
+        print("swift: lv print")
+        line(UInt8(CROI_LOG_WARNING), "swift: lv warning")
+        seen = scan(&ring, ["swift: lv info", "swift: lv print", "swift: lv warning"])
+        check(seen[0].severity == 0 && seen[1].severity == 0 && seen[2].severity == UInt8(CROI_LOG_WARNING),
+              "at WARNING: INFO and print take no slot, a WARNING does")
+        td_log_set_level(UInt8(CROI_LOG_DEBUG))
     }
 
     /// The counter is the producer cursor: a caught-up reader binds VALUE

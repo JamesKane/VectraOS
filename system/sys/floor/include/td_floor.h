@@ -44,6 +44,14 @@ uint32_t td_startup_info(size_t i);
 // buffered written out (the floor's Stdout; stderr's writes flush).
 void td_stdout_write(const void *bytes, size_t n);
 void td_stdout_flush(void);
+// A line with a severity (log.h's CROI_LOG_*; Sys's Log, D209): the process's
+// level (LOG, from the launcher; INFO without one), whether a severity is
+// written, and a line written as one record in a process with no stdout
+// ring (in one with a ring, as print's bytes).
+uint8_t td_log_level(void);
+void td_log_set_level(uint8_t severity);
+bool td_log_enabled(uint8_t severity);
+void td_log_write(uint8_t severity, const void *text, size_t n);
 // stderr's bytes (stdout's, flushed), and stdin's: none yet, so 0, its
 // end. Byte streams come on the ring (D46, V2's item 6).
 void td_stderr_write(const void *bytes, size_t n);

@@ -230,10 +230,15 @@ enum ProgramSelfTest {
                                                  info: croi_pa_hnd(UInt32(CROI_PA_DEBUGLOG_COUNTER), 0))
         handles[6] = ProgramLoader.StartupHandle(object: BootData.object, rights: BootData.rights,
                                                  info: croi_pa_hnd(UInt32(CROI_PA_VMO_BOOTDATA), 0))
+        // Every suite runs at the debug level (LOG, D209), as a launcher gives a program `croi.log=` names.
+        var levelled = InlineArray<288, UInt8>(repeating: 0)
+        for i in 0..<environment.count { levelled[i] = environment[i] }
+        let level: StaticString = "LOG=debug\0"
+        for i in 0..<level.utf8CodeUnitCount { levelled[environment.count + i] = unsafe level.utf8Start[i] }
         let process: ObjectPointer
         do throws(Status) {
             process = try ProgramLoader.start(image, name: "swiftsuite", job: Processes.rootJob, handles: handles.span,
-                                              environment: environment)
+                                              environment: levelled.span.extracting(0..<(environment.count + level.utf8CodeUnitCount)))
         } catch {
             panic("suites: loading the Swift program")
         }

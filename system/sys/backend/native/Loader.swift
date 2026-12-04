@@ -113,7 +113,7 @@ extension Kernel {
     let bytes = { (s: String) in Array(s.utf8) }
     let args = startup.args.isEmpty ? [bytes(program.name)] : startup.args.map(bytes)
     let message = Program.processArgs(infos: given.map { $0.info }, args: args,
-                                      environment: [], names: startup.names.map(bytes))
+                                      environment: startup.environment.map(bytes), names: startup.names.map(bytes))
     let ends = try channelCreate()
     defer { close(ends.0) }
     let raws = given.map { $0.handle }
@@ -146,6 +146,14 @@ extension Kernel {
       if info != 0 { out.append(info) }
     }
     return out
+  }
+
+  /// The process's log level and a line written at a severity (the floor's, D209).
+  static func logLevel() -> UInt8 { td_log_level() }
+  static func setLogLevel(_ severity: UInt8) { td_log_set_level(severity) }
+  static func logWrite(_ severity: UInt8, _ text: String) {
+    let bytes = Array(text.utf8)
+    unsafe bytes.withUnsafeBytes { unsafe td_log_write(severity, $0.baseAddress ?? UnsafeRawPointer(bitPattern: 1)!, $0.count) }
   }
 
   /// C's environ: the kernel's boot options, in the program userboot

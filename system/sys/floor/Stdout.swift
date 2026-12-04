@@ -21,6 +21,9 @@ enum Stdout {
   /// A line, and room for its newline.
   nonisolated(unsafe) static var line = InlineArray<217, UInt8>(repeating: 0)
   nonisolated(unsafe) static var count = 0
+  /// The severity the line being written carries (D209): 0 is INFO, as
+  /// every print's. Set by `writeLine` under the lock.
+  nonisolated(unsafe) static var severity: UInt8 = 0
   static let lock = RuntimeLock()
 
   static func put(_ byte: UInt8) {
@@ -41,6 +44,19 @@ enum Stdout {
 
   static func flush() { lock.locked { flushLocked() } }
 
+  /// A line at `severity` (Log's): what's buffered is written out first,
+  /// as a record of its own; the line then goes as records of this
+  /// severity (a longer one is split at the record's size, as print's is).
+  @unsafe static func writeLine(_ severity: UInt8, _ text: UnsafePointer<UInt8>?, _ n: Int) {
+    lock.locked {
+      flushLocked()
+      self.severity = severity == UInt8(CROI_LOG_INFO) ? 0 : severity
+      if let text { for i in 0..<n { put(unsafe text[i]) } }
+      flushLocked(line: true)
+      self.severity = 0
+    }
+  }
+
   /// Writes out what's buffered; `ended`: a line ends there (the ring
   /// carries its newline; a debuglog record is a line).
   static func flushLocked(line ended: Bool = false) {
@@ -53,9 +69,11 @@ enum Stdout {
       return
     }
     guard count > 0 else { return }
-    if log != 0 {
+    // A record below the process's level (LOG, D209) is not written: it takes no ring slot.
+    if log != 0 && (severity == 0 ? UInt8(CROI_LOG_INFO) : severity) >= LogLevel.level {
       unsafe withUnsafePointer(to: &line) { p in
-        _ = unsafe croi_syscall(CROI_SYS_DEBUGLOG_WRITE, UInt64(log), 0, UInt64(UInt(bitPattern: p)), UInt64(count), 0)
+        _ = unsafe croi_syscall(CROI_SYS_DEBUGLOG_WRITE, UInt64(log), UInt64(severity) << 8,
+                                UInt64(UInt(bitPattern: p)), UInt64(count), 0)
       }
     }
     count = 0

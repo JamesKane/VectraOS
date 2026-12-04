@@ -498,6 +498,20 @@ function(croi_launcher_test name)
             ${_t_QEMU})
   set_tests_properties(boot-${name} PROPERTIES TIMEOUT ${_t_TIMEOUT})
 endfunction()
+# Log levels (D209): the launcher gives bin/log-test the level the kernel command line's `croi.log=`
+# names for it, which its floor reads from LOG; it checks the debuglog's ring and says which level it
+# ran at. The default is INFO; a bare level is every program's; a component's own beats it.
+function(croi_log_test name cmdline level)
+  croi_esp(${name} "userboot.next=bin/launcher${_shutdown} croi.debug_syscalls=on launcher.until=log-test ${cmdline}"
+    BOOTFS bootfs-log-test ALL)
+  add_test(NAME boot-${name}
+    COMMAND ${CROI_QEMU} --test "log-test: passed at ${level}" --timeout 110 ${CROI_EXITS}
+            ${CROI_ARCH} ${CMAKE_BINARY_DIR}/esp-${name} ${CMAKE_BINARY_DIR}/qemu-${name} ${CROI_EDK2_DIR})
+  set_tests_properties(boot-${name} PROPERTIES TIMEOUT 120)
+endfunction()
+croi_log_test(log "" info)
+croi_log_test(log-debug "croi.log=info,log-test=debug" debug)
+croi_log_test(log-component "croi.log=debug,log-test=warning" warning)
 # The desktop (D107): Radharc on the boot framebuffer, run until
 # bin/desktop-test passes. The test reads the screen back through Radharc's
 # `pixel`, from the framebuffer: its window's layers where it placed them

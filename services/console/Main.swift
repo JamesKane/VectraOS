@@ -54,7 +54,8 @@ struct Record {
     text = Array(slot[Self.header..<Self.header + length])
   }
 
-  /// The record as croi's console prints it: `[sssss.mmm] pid:tid> text`.
+  /// The record as croi's console prints it: `[sssss.mmm] pid:tid> text`, with a letter after the tid for a
+  /// WARNING (`pid:tid W> text`) and an ERROR or FATAL (`E>`).
   var line: [UInt8] {
     func digits(_ v: UInt64, _ width: Int) -> String {
       var s = String(v)
@@ -62,7 +63,7 @@ struct Record {
       return s
     }
     let ms = UInt64(max(timestamp, 0)) / 1_000_000
-    let head = "[\(digits(ms / 1000, 5)).\(digits(ms % 1000, 3))] \(digits(pid, 5)):\(digits(tid, 5))> "
+    let head = "[\(digits(ms / 1000, 5)).\(digits(ms % 1000, 3))] \(digits(pid, 5)):\(digits(tid, 5))\(severity >= 0x50 ? " E" : severity >= 0x40 ? " W" : "")> "
     var body = text
     while body.last == 0x0A { body.removeLast() }
     return Array(head.utf8) + body + [0x0A]

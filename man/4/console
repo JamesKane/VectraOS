@@ -15,7 +15,7 @@ The first line it draws names the screen and the grid.
 It clears the screen once, and draws a row again only when it changed, and not when it was blank and is blank still.
 Once that is on the screen it logs `console: first frame at <ms> ms` and a budget line, `budget name=boot.console` in nanoseconds since the kernel started, against 100 ms: power-on to the console is firmware's time and the loader's, which the kernel reports (`boot.firmware`, `boot.loader`), and this.
 Each log record is drawn as the kernel's console prints it, `[sssss.mmm] ppppp:ttttt> text`, the time in seconds and milliseconds since the kernel started and the process and thread that logged it.
-The line is amber for a warning and magenta for an error, and green otherwise.
+The line is amber for a warning and magenta for an error, and green otherwise; a warning's text has a `W` after the thread id and an error's an `E`, as on the serial console (logging(2)).
 
 The log is a ring of 512 records of 256 bytes, read from the oldest kept.
 If the console falls behind, the ring overwrites records it has not read, and `status` counts them as dropped.

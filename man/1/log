@@ -11,7 +11,7 @@ log [-f]
 
 # DESCRIPTION
 
-`log` prints the system's log: the kernel's and every process's records, a line each as the console shows them, `[seconds.ms] pid:tid> text`.
+`log` prints the system's log: the kernel's and every process's records, a line each as the console shows them, `[seconds.ms] pid:tid> text`, with a `W` after the thread id for a warning and an `E` for an error (logging(2)).
 It starts from the oldest line console(4) keeps, the last 64 KiB, and then prints each record as it comes, until it is interrupted.
 `-f` is accepted and changes nothing: the log always follows.
 
@@ -32,7 +32,7 @@ In a cpu session, the node's log on the dev machine's terminal; ^C ends it:
 
 # SEE ALSO
 
-console(4), cpu(8)
+console(4), cpu(8), logging(2)
 
 # BUGS
 
