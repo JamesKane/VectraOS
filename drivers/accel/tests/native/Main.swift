@@ -165,7 +165,7 @@ func printBudgets(_ status: String) {
     inBuf.map.write(inputFile.read(at: 0, count: Int(input.size)), at: 0)
 
     var firstOutput: [UInt8] = []
-    for round in 1...2 {
+    for round in 1...3 {
       outBuf.map.write([UInt8](repeating: 0x55, count: 1000), at: 0)
       _ = io.submit(SubmitJob(tag: UInt64(round), inputs: [0], outputs: [1]))
       guard let done = try? io.reap(wait: true, timeout: 10_000_000_000), done.count == 1 else {
@@ -193,7 +193,7 @@ func printBudgets(_ status: String) {
     }
     status = ns.readText("\(session)/status") ?? ""
     printBudgets(status)
-    check(holds(status, "timeline 2\ncopies 0\n"), "two fences on the timeline, and the host copied no bytes")
+    check(holds(status, "timeline 3\ncopies 0\n"), "three fences on the timeline, and the host copied no bytes")
     check(holds(status, "held 0 "), "every buffer is the client's again")
     let device = ns.readText("\(base)/status") ?? ""
     check(holds(device, "budget name=accel.copies value=0 unit=bytes limit=0\n"), "the device's copies budget is 0")

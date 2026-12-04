@@ -124,17 +124,18 @@ final class ZhouyiLoadedModel: AccelModel, @unchecked Sendable {
       guard addresses.count == graph.inputs.count, outputAddresses.count == graph.outputs.count else {
         return JobOutcome(status: AccelCode.badSlot, microseconds: 0, text: "the job names the wrong number of tensors")
       }
-      // The unit changes the chain it runs (the TCBs are its own state), so each job starts from the chain as it was
-      // placed: the TCBs, the hold TCB, and the rodata and descriptor, which the tensors' words below are written into.
+      // The unit writes into the task TCBs it runs. On the board a job changed 104 words of them and nothing else: of
+      // the chain's task TCBs, 32 had `sp` (word 52) and 32 `pp` (56) changed, 16 the core ID (76) and 24 the TEC ID
+      // (82); the hold TCB, the rodata and the descriptor were byte for byte what they were before the job. A second
+      // dispatch of the chain as the first left it never completed; with the TCBs written again from the placed copy
+      // (what the vendor's runtime does before a rerun) the second and third jobs ended like the first. So only
+      // the chain is written again; the tensors' words below are patched into the rodata and descriptor each time.
       func restore(_ bytes: [UInt8], at offset: Int) {
         bytes.withUnsafeBytes { source in
           if bytes.count > 0 { unsafe (work.pointer + offset).copyMemory(from: source.baseAddress!, byteCount: bytes.count) }
         }
       }
       restore(placed.tcbs, at: layout.tcbOffset)
-      restore(placed.hold, at: layout.holdOffset)
-      restore(placed.rodata, at: layout.rodataOffset)
-      restore(placed.descriptor, at: layout.descriptorOffset)
       // The tensors go where the client's buffers are: the words that hold their addresses are written again.
       var patched = 0
       for (i, t) in graph.inputs.enumerated() {
