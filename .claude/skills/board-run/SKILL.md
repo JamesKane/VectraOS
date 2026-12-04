@@ -59,7 +59,7 @@ in input attachments).
   the lease changes across boots (.19, .32, .16); the router's DNS
   follows it by name. A board that doesn't answer at an old address may
   be up at a new one: look it up (`dscacheutil -q host -a name opi6plus`)
-  before calling it hung. The host key is the install's from .19, kept
+  before calling it hung. On 2026-12-04 the name stopped resolving at all (`dscacheutil` gave nothing) while the board was up at .16 for hours, so three runs said `no-board` for a board that was fine: if the name gives nothing, try the last addresses with the alias (`BOARD=root@192.168.0.16`), or ask the owner, before calling it hung. The host key is the install's from .19, kept
   through the alias; a different FreeBSD once answered at .32 with other
   keys, so never connect without the alias. `BOARD` and `BOARD_ALIAS`
   override both.
