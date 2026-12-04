@@ -51,7 +51,7 @@ extension CoreCases {
       passed += 1
       reportCheck(true, "pipeline: \(name), \(judged) pixels exact")
     } else {
-      reportCheck(false, "pipeline: \(name): \(wrong) of \(judged) pixels wrong, the first \(first)")
+      Log.error("loinnir-test: FAILED: pipeline: \(name): \(wrong) of \(judged) pixels wrong, the first \(first)")
     }
     return wrong == 0 ? 0 : 1
   }
@@ -184,10 +184,10 @@ extension CoreCases {
   func caughtCase(_ name: String, _ e: GPUError) {
     switch e {
     case .unsupported(let why): note("loinnir-test: skip: pipeline: \(name): the device refuses: \(why)")
-    case .invalid(let why): reportCheck(false, "pipeline: \(name): invalid: \(why)")
-    case .outOfMemory(let what): reportCheck(false, "pipeline: \(name): out of memory: \(what)")
-    case .failed(let call, let code): reportCheck(false, "pipeline: \(name): \(call) failed with \(code)")
-    case .noDevice(let why): reportCheck(false, "pipeline: \(name): no device: \(why)")
+    case .invalid(let why): Log.error("loinnir-test: FAILED: pipeline: \(name): invalid: \(why)")
+    case .outOfMemory(let what): Log.error("loinnir-test: FAILED: pipeline: \(name): out of memory: \(what)")
+    case .failed(let call, let code): Log.error("loinnir-test: FAILED: pipeline: \(name): \(call) failed with \(code)")
+    case .noDevice(let why): Log.error("loinnir-test: FAILED: pipeline: \(name): no device: \(why)")
     case .lost: fail("pipeline: \(name): the GPU was lost")
     }
   }

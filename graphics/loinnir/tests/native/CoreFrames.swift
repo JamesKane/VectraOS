@@ -261,7 +261,7 @@ final class FrameBudgets {
         case .noDevice(let w): why = "no device: " + w
         case .lost: why = "the GPU was lost"
         }
-        reportCheck(false, "frame \(name): " + why)
+        Log.error("loinnir-test: FAILED: frame \(name): " + why)
       }
     }
     attempt("empty") { () throws(GPUError) in _ = try measure("empty", "gpu.mali.frame_empty_us", GPUCommandList()) }

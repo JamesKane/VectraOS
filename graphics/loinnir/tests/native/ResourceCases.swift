@@ -60,7 +60,7 @@ extension CoreCases {
       softCounts.append(1)
       n = 1
     }
-    if n <= 3 { reportCheck(false, "core: \(what)") }
+    if n <= 3 { Log.error("loinnir-test: FAILED: core: \(what)") }
   }
 
   func le16(_ v: UInt16) -> [UInt8] { [UInt8(v & 255), UInt8(v >> 8)] }

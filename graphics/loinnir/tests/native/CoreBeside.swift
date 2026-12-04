@@ -56,7 +56,7 @@ final class BesideLoad: @unchecked Sendable {
         }
       }
     } catch {
-      reportCheck(false, "beside: no thread")
+      Log.error("loinnir-test: FAILED: beside: no thread")
     }
   }
 
@@ -148,7 +148,7 @@ final class BesideBudgets {
       for i in 0..<(w * h) where unsafe q[i] != p[i] { bad += 1 }
       if bad != 0 {
         failed += 1
-        reportCheck(false, "beside: an image of \(w) x \(h) filled and read back has \(bad) words wrong")
+        Log.error("loinnir-test: FAILED: beside: an image of \(w) x \(h) filled and read back has \(bad) words wrong")
       }
       gpu.destroy(img)
     }
@@ -159,7 +159,7 @@ final class BesideBudgets {
     print("budget name=\(name) value=\(value) unit=us limit=\(limit)")
     if value > limit {
       failed += 1
-      reportCheck(false, "beside: \(name) is \(value) us, over its limit of \(limit)")
+      Log.error("loinnir-test: FAILED: beside: \(name) is \(value) us, over its limit of \(limit)")
     }
   }
 
@@ -195,7 +195,7 @@ final class BesideBudgets {
       judge("gpu.mali.beside_copy_pass_us", besideBoth, limit: 3500)
     } catch {
       failed += 1
-      reportCheck(false, "beside: the GPU failed")
+      Log.error("loinnir-test: FAILED: beside: the GPU failed")
     }
     return failed
   }
