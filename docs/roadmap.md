@@ -5,7 +5,7 @@ under `vx ci` and every budget it introduces has a running check
 (principle 13). This file looks ahead: a finished milestone keeps a brief
 here, and its history, step by step, is in git and `docs/decisions/`.
 
-## Where things stand (2026-11-30)
+## Where things stand (2026-12-04)
 
 - **V0 to V7 are done**: the kernel, the userland, the bring-up link,
   Taisce, the desktop, the Orange Pi 6 Plus and the swarm. amd64 and arm64
@@ -82,11 +82,28 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   Compass compiler on the host (the owner). Our loader for that compiler's
   output runs a compiled ResNet-50 on the board (2026-12-03): the model
   names its sample picture's class in about 2.3 ms. The accelerator class
-  (accel(3), D208, proposed) followed: sessions at /dev/accel/0 load a model
+  (accel(3), D208, accepted 2026-12-03) followed: sessions at /dev/accel/0 load a model
   container (a .vxm made on the host by vx npu convert) and run jobs on
-  tensor buffers of the client's, which npu-test drives. Next are the
-  class's second backend (V8)
-  and the owner's ruling on D208.
+  tensor buffers of the client's, which npu-test drives; a model runs
+  again and again, zhouyi writing only the task TCB chain before each job
+  (2026-12-03). Next is the class's second backend (V8). Open: which of
+  the four TCB words the NPU writes stops a rerun, and the owner's
+  ruling on vpu-test's VP9 sample, which libvpx coded on the host from
+  pictures of ours (D4).
+- **Logging** (D209, accepted 2026-12-04; the owner asked for fewer
+  pages of boot output, the noise in a debug build only, and self-tests
+  kept out of the production code): every record has a severity, the
+  console shows INFO and above with W> and E>, and `croi.log=` sets a
+  level for the kernel and each program (slices 1 and 2); one test
+  report for every test program, a passing check at DEBUG and a
+  failure at ERROR with what came before it, and status files printed
+  only for what failed (slices 3 and 4, 2026-12-04: the board's console
+  from 1730 lines with 677 records dropped to 646 with none). Next, in
+  D209's order: writers paced in debug and test builds with a
+  `log.dropped` budget (5), the drivers' chatter (6), the BTI warnings'
+  repeats (7), `CROI_DEBUG` and the release presets, the release build
+  booted in every `vx ci` and the bench recorded on it (8), and the
+  kernel's and programs' self-tests behind the debug build (9).
 - **Audio** (V6f item 3, begun in QEMU 2026-11-26, on the board
   2026-11-30, D182): the graph and the buffer as the hardware's are decided
   (D179, D180), and its clock is a counter (D181); audio(3)'s class and
@@ -363,9 +380,13 @@ checked on the board through the cpu image and a warm boot.
    docs/performance.md), enforced from V6f by the board's run of
    `esp-board-glmark2`, whose last line judges them.
 7. **Video codec:** Mali-V (`CIXH3010`, linlon-vpu): H.264, HEVC and VP9
-   decode, H.264 and HEVC encode.
+   decode, H.264 and HEVC encode. All five run on the board through the
+   video class (D207, 2026-12-04), judged by vpu-test in board-test.
 8. **NPU:** the Zhouyi X2 (`CIXH4000`, `CIXH4010`) as a backend of V8's
    `/dev/accel`, whose protocol and CPU executor come forward for it.
+   The class and the Zhouyi backend run on the board (D208, 2026-12-03:
+   ResNet-50 from the Compass compiler, run again and again); the CPU
+   executor is V8's.
 9. **USB:** devices beyond HID boot devices. Mass storage moved to
    V6g's item 5.
 
@@ -1335,7 +1356,15 @@ is a non-goal: VectraOS boots on hardware.
       ("RESIZABLE / UNBOUNDED NOT_SUPPORTED (no resizable VMOs)") is out
       of date: `pager_create_vmo` takes RESIZABLE since K13h (that
       section says so) and UNBOUNDED since K14i (`PagerSyscalls.swift`);
-      DISCARDABLE is the option it refuses.
+. **vpu-test's H.264 encoder returned no bitstream once on the board**
+    (2026-12-04, at a commit of D209's slices 3 and 4 whose vpu-test
+    change only moved its lines to the new report): the encoder started,
+    and no bitstream buffer, raw frame or end of stream came back within
+    5 s; the decoders before it passed. Not seen in two board runs
+    since. That run lost the encoder's status (a note after the failure
+    was DEBUG); now a note after a failure is ERROR and board-test prints
+    the VPU driver's status when vpu-test fails, so the next one shows
+    the session. Not retried away: open until its cause is found.
 
 ## Open questions
 

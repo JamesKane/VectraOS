@@ -1329,3 +1329,45 @@ answer from `opi6plus` or .19), so the steps below are untried on it.
   mali: hda's next register read was an SError (reported now with the
   process that took it). A reference to the performance protocol
   (`reg` 0x13) is a performance domain now, which nothing powers.
+
+### Handoff, 2026-12-04
+
+Where V6f stands on this board, for whoever picks it up.
+
+- **Reaching the board.** It sits in FreeBSD between runs, at
+  `192.168.0.16` today. Its name `opi6plus` stopped resolving on the Mac
+  (2026-12-04) while it was up, so a board-run that says `no-board` may
+  only mean the name: run it with `BOARD=root@192.168.0.16` (the host
+  key stays `.19`'s, through board-run's alias). The owner reserves the
+  board at times; ask first then.
+- **Driven and judged by board-test** (108 checks at main 81fcbcfe):
+  the platform, NVMe, USB, the display (linlon, dptx), audio (hda on
+  the ALC269), the GPU (mali, Loinnir, Vulkan, GL ES, Radharc's
+  composer), the video engine (vpu-test: H.264, HEVC and VP9 decode
+  byte for byte, H.264 and HEVC encode decoded back within PSNR
+  bounds) and the NPU (npu-test through /dev/accel: no-op jobs and a
+  compiled ResNet-50, run again and again).
+- **Open on the board:**
+  - vpu-test's H.264 encoder returned no bitstream once (the roadmap's
+    known issue 11). The next failure prints the encoder's and the VPU
+    driver's status; start from those.
+  - Which of the four task-TCB words the NPU writes (+52, +56, +76, +82)
+    stops a rerun; zhouyi rewrites the whole task chain before each job,
+    which works.
+  - The owner's ruling on vpu-test's VP9 sample
+    (`drivers/video/vpu/native/vp9-lossless.ivf`, coded by libvpx on the
+    host from our pictures) under D4.
+  - Audio's headphone jack, capture and DisplayPort audio; the other
+    DisplayPort outputs, HBR3 and MST; USB beyond HID and mass storage
+    (V6f items 3, 4 and 9).
+- **Under way: logging (D209).** Slices 1 to 4 are in: severities,
+  `croi.log=`, one test report, status printed only for what failed.
+  The console is 646 lines with no records dropped, from 1730 with 677
+  dropped. Next, in D209's order: slice 5 (writers paced in debug and
+  test builds, a `log.dropped` budget), 6 (the drivers' chatter), 7
+  (the BTI warnings' repeats), 8 (`CROI_DEBUG`, release presets, the
+  release build booted in every `vx ci`, the bench recorded on it) and
+  9 (self-tests behind the debug build).
+- **Merging work that touches the board** follows the merge-gate skill:
+  brimstone's `vx test --changed amd64 arm64` and a board-run, both on
+  the branch's last commit, their logs read before the merge.
