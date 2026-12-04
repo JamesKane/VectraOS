@@ -390,12 +390,13 @@ public struct VPUDecoderLink<Page: VPUWordMemory> {
 
 /// A decoder session's start: the messages queued before it is first scheduled (03 section 3.8.1).
 public struct VPUDecoderOptions: Equatable, Sendable {
-  /// Option 1's argument: 1 start codes, 2 a NAL unit a buffer, 4, 8 and 16 a length prefix.
-  public var nalFormat: UInt32 = 1
+  /// Option 1's argument: 1 start codes, 2 a NAL unit a buffer, 4, 8 and 16 a length prefix; nil sends no
+  /// option 1 (VP9's decoder, to which Arm China's driver never sends one).
+  public var nalFormat: UInt32? = 1
   /// Option 8: frame reordering on (the firmware's default) or off; nil leaves it.
   public var frameReorder: Bool?
 
-  public init(nalFormat: UInt32 = 1, frameReorder: Bool? = nil) {
+  public init(nalFormat: UInt32? = 1, frameReorder: Bool? = nil) {
     self.nalFormat = nalFormat
     self.frameReorder = frameReorder
   }
@@ -414,7 +415,7 @@ public struct VPUDecoderOptions: Equatable, Sendable {
       VPUMessages.job(cores: cores, frames: frames),
     ]
     if let reorder = frameReorder { m.append(VPUMessages.setOption(Self.frameReorderOption, reorder ? 1 : 0)) }
-    m.append(VPUMessages.setOption(Self.nalFormatOption, nalFormat))
+    if let nalFormat { m.append(VPUMessages.setOption(Self.nalFormatOption, nalFormat)) }
     m.append(VPUMessages.go)
     m.append(VPUMessages.ping)
     return m

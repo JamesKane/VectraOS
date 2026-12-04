@@ -211,9 +211,11 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
       if let why = parseEncoderOptions(config, &encoderOptions) { return .refused(why) }
     }
     var options = VPUDecoderOptions()
+    if codec == .vp9 { options.nalFormat = nil }
     for o in config.options where !encoder {
       guard let n = VideoText.number(o.value) else { return .refused("option \(o.name) takes a number") }
       if VideoText.same(o.name, "nal-format") {
+        guard codec != .vp9 else { return .refused("nal-format is not a VP9 decoder's") }
         guard VPUDecoderOptions.nalFormats.contains(UInt32(truncatingIfNeeded: n)) else {
           return .refused("nal-format is 1, 2, 4, 8 or 16")
         }

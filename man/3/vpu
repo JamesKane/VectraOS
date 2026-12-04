@@ -50,10 +50,10 @@ A session can be set up and given its rings and pool.
 
 # DECODING
 
-A decoder session (`codec h264 dec`, `codec hevc dec` or `codec vp9 dec`, `format nv12`, the options `nal-format` 1, 2, 4, 8 or 16 and `frame-reorder` 0 or 1) is a firmware session of its own: the page tables, the firmware's text and BSS and the seven queue pages made as at boot, the session's `JOB`, its options, `GO` and `PING` queued, its slot attached and scheduled, and the answers read until the firmware runs and answers the ping (a second at most, or `start` fails).
+A decoder session (`codec h264 dec`, `codec hevc dec` or `codec vp9 dec`, `format nv12`, the options `nal-format` 1, 2, 4, 8 or 16 (not for VP9, which refuses it) and `frame-reorder` 0 or 1) is a firmware session of its own: the page tables, the firmware's text and BSS and the seven queue pages made as at boot, the session's `JOB`, its options, `GO` and `PING` queued, its slot attached and scheduled, and the answers read until the firmware runs and answers the ping (a second at most, or `start` fails).
 It is charged to the session's memory budget.
 
-The codec is the firmware image's; the host sends the same start messages to each decoder (`nal-format` 1, start codes, whatever the codec) and the same buffers.
+The codec is the firmware image's; the host sends the same start messages to each decoder (`nal-format` 1, start codes, to H.264 and HEVC; no `nal-format` to VP9, as Arm China's driver sends none) and the same buffers.
 An H.264 or HEVC buffer is an access unit of an Annex B byte stream (the first with the parameter sets); a VP9 buffer is one frame, as an IVF file holds it, with no container around it.
 A VP9 superframe (a frame and the frames that follow it hidden, with an index at its end) is passed as it is, whole in a buffer; the host doesn't split it, and none has been run.
 
@@ -117,7 +117,6 @@ video(3), devmgr(8), driver(6), firmware(6), scmi(3), sky1-reset(3), mali(3), bo
 The boot's own session lives for the handshake, then ends.
 Only the H.264, HEVC and VP9 decoders and the H.264 and HEVC encoders run: the other codecs are refused at `start`, and the frames are nv12 of 8-bit 4:2:0 only (not the 10-bit formats nor AFBC, which the class lists).
 The HEVC decoder was run on Main profile streams of PCM and skipped coding units in IDR and P pictures, and on the HEVC encoder's own stream; the VP9 decoder on one lossless profile 0 sample of six frames at 160 by 144 (two key frames and four inter frames), and each was run only at that size, with no resolution change, reordering, hidden frames or superframes, and no stream that is not 8-bit 4:2:0.
-Whether `nal-format` means anything to the VP9 decoder is not known: it is sent as for the others, and the firmware took it.
 More sessions than the engine's four slots can't run: the extra waits for a slot, and its `start` is refused; there is no time-multiplexing, and a session's `JOB` has no frame limit.
 The engine's interrupt isn't used: its LSID's interrupt register is polled, every 100 microseconds while a call waits on the firmware and every millisecond from the polling thread.
 A buffer a client registers is pinned for the engine's page tables whole, with the cache policy its owner gave it; the engine isn't coherent, so a client must make its VMOs write-combining before mapping them, and the host doesn't check.
