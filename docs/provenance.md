@@ -118,6 +118,30 @@ come from Arm China's Compass compiler on the host (the owner, 2026-12-03),
 which D4 allows for compilers whose output is our artifact. No vendor
 runtime runs on the device.
 
+## The video engine's codecs (test data)
+
+| Part | Action | Milestone |
+|---|---|---|
+| ITU-T H.265 (clauses 7.3, 9.3: the syntax and the CABAC), ITU-T H.264, the VP9 bitstream specification (section 6.2), all public documents | Design | V6f |
+| `drivers/video/vpu/native/vp9-lossless.ivf` (14,135 bytes, committed): six pictures made by our own code (`VP9Sample`) and coded by libvpx's `vpxenc` | Test data | V6f |
+
+The H.264 and HEVC test streams (`PCMStream`, `HEVCPCMStream`) are written by our
+own code from the standards. VP9 has no raw-sample coding unit to write one with,
+so its sample is the output of a third-party encoder, used as a host tool whose
+output is our test artifact (D4): libvpx (BSD-3-Clause, The WebM Project authors),
+from `chromium.googlesource.com/webm/libvpx` at `7455465`, built from source for the host with
+`configure --disable-unit-tests --disable-docs --disable-vp8 --enable-vp9`, run as
+
+    vpxenc --codec=vp9 --profile=0 --i420 -w 160 -h 144 --fps=30/1 --limit=6 --passes=1 \
+      --lag-in-frames=0 --auto-alt-ref=0 --lossless=1 --end-usage=q --cpu-used=1 --kf-max-dist=3 --ivf
+
+over the raw I420 pictures `VP9Sample.i420()` gives (the test pictures of
+`PCMStream` and `H264TestPictures`; the content is ours). `vpxdec --i420` of the
+result equals the input byte for byte, which is what the board's check relies on.
+No third-party picture or test vector is used: libvpx's own vectors
+(`vp90-2-*.webm`, from `downloads.webmproject.org/test_data/libvpx`) carry no stated
+licence, and they were not fetched.
+
 ## Linux and FreeBSD (hardware reference only)
 
 | Part | Action | Milestone |

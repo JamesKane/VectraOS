@@ -1,5 +1,5 @@
 page vpu 3
-summary the video engine driver: the CIX Sky1's Mali-V (Linlon) brought up, its cores found, its per-session MMU, and the H.264 decoder's firmware run for the video class
+summary the video engine driver: the CIX Sky1's Mali-V (Linlon) brought up, its cores found, its per-session MMU, and the H.264, HEVC and VP9 decoders and the H.264 and HEVC encoders run for the video class
 src drivers/video/vpu/lib/Encoder.swift drivers/video/vpu/Main.swift drivers/video/vpu/Device.swift drivers/video/vpu/Boot.swift drivers/video/vpu/Codec.swift drivers/video/vpu/lib/Decoder.swift drivers/video/vpu/driver.manifest drivers/video/vpu/lib/Registers.swift drivers/video/vpu/lib/PowerUp.swift drivers/video/vpu/lib/Firmware.swift drivers/video/vpu/lib/MMU.swift drivers/video/vpu/lib/Session.swift drivers/video/vpu/lib/Queue.swift drivers/video/vpu/lib/Messages.swift drivers/video/vpu/lib/RPC.swift drivers/video/vpu/lib/LSID.swift
 keys video vpu codec mali-v linlon mve h264 hevc decode encode firmware fwb lsid core harvest mmu page tables rcsu memory repair queue ping cix sky1 orange pi
 
@@ -46,12 +46,16 @@ Nothing in the sources says that page is there.
 Whether or not the engine came up, the directory is the video class's (video(3)): `caps` lists the codecs of the firmware images found, and `clone` opens a session (once the firmware has booted) that takes one of the engine's four session slots (the first four sessions; the rest wait for one).
 Its `ctl`, its ports and its `status` are the class's.
 A session can be set up and given its rings and pool.
-`start` of an H.264 decoder or encoder runs it on the engine (below); every other codec is refused with `not supported`.
+`start` of an H.264, HEVC or VP9 decoder or an H.264 or HEVC encoder runs it on the engine (below); every other codec is refused with `not supported`.
 
 # DECODING
 
-A decoder session (`codec h264 dec`, `format nv12`, the options `nal-format` 1, 2, 4, 8 or 16 and `frame-reorder` 0 or 1) is a firmware session of its own: the page tables, the firmware's text and BSS and the seven queue pages made as at boot, the session's `JOB`, its options, `GO` and `PING` queued, its slot attached and scheduled, and the answers read until the firmware runs and answers the ping (a second at most, or `start` fails).
+A decoder session (`codec h264 dec`, `codec hevc dec` or `codec vp9 dec`, `format nv12`, the options `nal-format` 1, 2, 4, 8 or 16 and `frame-reorder` 0 or 1) is a firmware session of its own: the page tables, the firmware's text and BSS and the seven queue pages made as at boot, the session's `JOB`, its options, `GO` and `PING` queued, its slot attached and scheduled, and the answers read until the firmware runs and answers the ping (a second at most, or `start` fails).
 It is charged to the session's memory budget.
+
+The codec is the firmware image's; the host sends the same start messages to each decoder (`nal-format` 1, start codes, whatever the codec) and the same buffers.
+An H.264 or HEVC buffer is an access unit of an Annex B byte stream (the first with the parameter sets); a VP9 buffer is one frame, as an IVF file holds it, with no container around it.
+A VP9 superframe (a frame and the frames that follow it hidden, with an index at its end) is passed as it is, whole in a buffer; the host doesn't split it, and none has been run.
 
 The class's ports are the firmware's queues.
 A bitstream buffer the client submits is mapped once into the session's tables, in the firmware's bitstream region, at the pages of the client's own VMO (pinned through the engine's BTI: nothing is copied), and queued as a `BITSTREAM` descriptor with the end-of-frame flags (or the codec-config flags for a `config` slot, or the end of stream's).
@@ -73,12 +77,12 @@ The session's `status` adds, after the class's lines, `engine firmware lsid <n> 
 
 # ENCODING
 
-An encoder session (`codec h264 enc`, `format nv12`, `size <w> <h>`) is a firmware session of `h264enc` made as the decoder's is, with the ports the other way round: the client's raw frames go in at `in` and the bitstream comes out at `out`.
+An encoder session (`codec h264 enc` or `codec hevc enc`, `format nv12`, `size <w> <h>`) is a firmware session of `h264enc` or `hevcenc` made as the decoder's is, with the ports the other way round: the client's raw frames go in at `in` and the bitstream comes out at `out`.
 The size is even and from 144 to 8192 on a side.
-Its options are `profile` (`baseline`, `main` or `high`), `level` (the `level_idc`: 30 for 3.0), `qp` (0 to 51, the quantiser of every picture), `gop` (P pictures after each I picture) and `frame-rate`; rate control is off and the quantiser constant.
+Its options are `profile` (H.264: `baseline`, `main` or `high`; HEVC: `main`), `level` (H.264's `level_idc`, 30 for 3.0; HEVC's `general_level_idc`, 90 for 3.0 and 93 for 3.1, the main tier), `qp` (0 to 51, the quantiser of every picture), `gop` (P pictures after each I picture) and `frame-rate`; rate control is off and the quantiser constant.
 What the host sends:
 
-1. The start messages in the order of the firmware's start: the profile and level word, no B pictures, the P pictures, a low-delay GOP, CABAC off for Baseline, start codes, emulation prevention, then `GO` and `PING`.
+1. The start messages in the order of the firmware's start: the profile and level word, no B pictures, the P pictures, a low-delay GOP, CABAC off for H.264 Baseline or, for HEVC, one tile, start codes, emulation prevention, then `GO` and `PING`.
 2. Before the first frame, on the input ring: rate control off, the frame rate, and the quantiser for I, P and B pictures.
 3. A frame the client submits is mapped once into the firmware's frame-buffer region and queued as a planar NV12 `FRAME` with its picture present, the size the session was given, and the width as the stride; a bitstream buffer is mapped in the bitstream region and queued empty.
 The host cleans a frame out of the CPU's caches before the engine reads it, and cleans and invalidates a bitstream buffer before the engine writes it and again when the firmware returns it.
@@ -111,7 +115,9 @@ video(3), devmgr(8), driver(6), firmware(6), scmi(3), sky1-reset(3), mali(3), bo
 # BUGS
 
 The boot's own session lives for the handshake, then ends.
-Only the H.264 decoder and encoder run: the other codecs are refused at `start`, and the frames are nv12 of 8-bit 4:2:0 only (not the 10-bit formats nor AFBC, which the class lists).
+Only the H.264, HEVC and VP9 decoders and the H.264 and HEVC encoders run: the other codecs are refused at `start`, and the frames are nv12 of 8-bit 4:2:0 only (not the 10-bit formats nor AFBC, which the class lists).
+The HEVC decoder was run on Main profile streams of PCM and skipped coding units in IDR and P pictures, and on the HEVC encoder's own stream; the VP9 decoder on one lossless profile 0 sample of six frames at 160 by 144 (two key frames and four inter frames), and each was run only at that size, with no resolution change, reordering, hidden frames or superframes, and no stream that is not 8-bit 4:2:0.
+Whether `nal-format` means anything to the VP9 decoder is not known: it is sent as for the others, and the firmware took it.
 More sessions than the engine's four slots can't run: the extra waits for a slot, and its `start` is refused; there is no time-multiplexing, and a session's `JOB` has no frame limit.
 The engine's interrupt isn't used: its LSID's interrupt register is polled, every 100 microseconds while a call waits on the firmware and every millisecond from the polling thread.
 A buffer a client registers is pinned for the engine's page tables whole, with the cache policy its owner gave it; the engine isn't coherent, so a client must make its VMOs write-combining before mapping them, and the host doesn't check.
@@ -129,8 +135,8 @@ The firmware's `SWITCHED_IN` reports a core value of 1000, not a core number.
 The checksum variant is chosen by the version string containing `-sum`; the images' read `r0p0- sum0010`, with a space, so the host doesn't send checksums.
 A firmware that sends them is counted in the status and not checked.
 A firmware allocation's memory is a contiguous block for each growth, so a large frame buffer asks for a large contiguous run.
-The encoder runs H.264 only, with a constant quantiser (rate control is off and `option rate-control` takes only 0), no B pictures, one slice a picture as the firmware makes them, and CABAC off for Baseline; it was run at Baseline, level 3.0, 160 by 144, QP 20 and two P pictures after each I picture.
-Main and High, other sizes, and the NAL type of the I pictures after the first is printed by vpu-test and not judged; a `parameter` slot on an encoder's `in` port is recorded and not sent, so rate and region of interest can't change while it runs.
+The encoders run with a constant quantiser (rate control is off and `option rate-control` takes only 0), no B pictures, and a picture a buffer; H.264 with CABAC off for Baseline, run at Baseline, level 3.0, 160 by 144, QP 20 and two P pictures after each I picture, and HEVC at Main, level 3.0 (`option level 90`), the same size and quantiser; a profile other than those, other sizes, and the encoders of VP8 and VP9 are not exercised. The HEVC encoder takes the tiles option as one row and one column, as the firmware says (`must have 0 < tile_cols <= 1`; the interface notes say the columns must be 0), and chose 8 by 8 to 64 by 64 coding blocks, P slices, and a new IDR picture at each group of pictures with no parameter sets before it, as the H.264 encoder does.
+H.264's Main and High, other sizes and rate control are not exercised, and the NAL type of the I pictures after the first is printed by vpu-test and not judged; a `parameter` slot on an encoder's `in` port is recorded and not sent, so rate and region of interest can't change while it runs.
 The `PARAM` types 12 to 14 with one word make the firmware stop the session (`Wrong size of buffer param rate control qp`); the host uses type 2.
 The encoder asks the host for memory of its own, one allocation in the frame-buffer region (89664 bytes at 160 by 144; what it holds isn't known), which is not charged to the session beyond its start.
 `flush in` and `flush out` of an encoder are the firmware's flushes and weren't run on the board.

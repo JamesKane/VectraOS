@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// An H.264 encoder session's side of the firmware's conversation (linlon-vpu 03 sections 3.5.3, 3.5.8 to 3.5.10 and
+// An H.264 or HEVC encoder session's side of the firmware's conversation (linlon-vpu 03 sections 3.5.3, 3.5.8 to 3.5.10 and
 // 3.9): the options queued before the session first runs, the `PARAM` messages that set its quantiser and frame
 // rate, and the descriptors: raw `FRAME`s on the input ring and empty `BITSTREAM`s on the output ring, the reverse
 // of the decoder's. What the firmware returns is read by `VPUDecoderLink` (made with `encoder: true`).

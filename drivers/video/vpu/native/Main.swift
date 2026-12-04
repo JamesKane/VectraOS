@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// bin/vpu-test (vpu-test(8)): the Sky1's video engine decoding H.264 through the video class, run by the launcher
-// (`start vpu-test`, as board-test does). It makes the stream itself (VideoStreams: Baseline, every macroblock I_PCM,
+// bin/vpu-test (vpu-test(8)): the Sky1's video engine decoding H.264, HEVC and VP9 and encoding H.264 and HEVC through the video class, run by the launcher
+// (`start vpu-test`, as board-test does). It makes the H.264 and HEVC streams itself (VideoStreams: every block PCM or skipped,
 // each frame a pattern of its number, so the right output is the input's own samples), opens a decoder session of
 // the first video device that is the engine's, gives it a pool of bitstream buffers and, once the engine's
 // `sequence` event says what it needs, a pool of frame buffers, all write-combining VMOs of its own, submits the
@@ -12,9 +12,8 @@ import IPC
 import Node
 import Sys
 
-nonisolated(unsafe) var failures = 0
-/// What each check's line says first: the codec the encoder test is running (the decoder's checks name theirs).
-nonisolated(unsafe) var checkTag = ""
+// The failed checks, and what each check's line says first: the codec the encoder test is running (the decoder's checks name theirs).
+nonisolated(unsafe) var failures = 0, checkTag = ""
 
 func check(_ condition: Bool, _ name: String) {
   print("vpu-test: \(condition ? "ok" : "FAILED"): \(checkTag)\(name)")

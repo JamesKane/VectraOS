@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// The H.264 decoder on the engine, behind the video class (D207, video(3)): a session of the firmware's own
-// address space with the client's buffers mapped into it, its three queues, and the conversation of
+// The H.264, HEVC and VP9 decoders and the H.264 and HEVC encoders on the engine, behind the video class (D207, video(3)):
+// a session of the firmware's own address space with the client's buffers mapped into it, its three queues, and the conversation of
 // linlon-vpu 03 section 3.8 (the boot messages, bitstream and empty frames queued, `FRAME_ALLOC_PARAM` and
 // `SEQUENCE_PARAMETERS` and the flush that answers them, the frames returned, the end of stream).
 //
