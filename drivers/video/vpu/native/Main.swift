@@ -13,9 +13,11 @@ import Node
 import Sys
 
 nonisolated(unsafe) var failures = 0
+/// What each check's line says first: the codec the encoder test is running (the decoder's checks name theirs).
+nonisolated(unsafe) var checkTag = ""
 
 func check(_ condition: Bool, _ name: String) {
-  print("vpu-test: \(condition ? "ok" : "FAILED"): \(name)")
+  print("vpu-test: \(condition ? "ok" : "FAILED"): \(checkTag)\(name)")
   if !condition { failures += 1 }
 }
 
@@ -237,6 +239,8 @@ func decodeBack(_ ns: Namespace, _ base: String, codec: String, _ units: [[UInt8
 /// back on the engine and each picture compared with its source.
 func encodeTest(_ ns: Namespace, _ base: String, codec: String) {
   print("vpu-test: encoder: \(codec)")
+  checkTag = "\(codec) encoder: "
+  defer { checkTag = "" }
   let need = width * height * 3 / 2
   let options = (VideoText.same(codec, "hevc") ? "option profile main\noption level \(encodeLevelHEVC)\n" : "option profile baseline\noption level \(encodeLevel)\n") + "option qp \(encodeQP)\noption gop \(encodeGOP)\noption frame-rate 30\n"
   guard let enc = Session(ns, base: base), enc.command("codec \(codec) enc\nformat nv12\nsize \(width) \(height)\n"), enc.command(options),
@@ -559,11 +563,8 @@ func decodeTest(_ ns: Namespace, _ base: String, codec: String, make: (PCMStream
     print("vpu-test: the engine is \(base)")
     print(lines: ns.readText("\(base)/caps") ?? "", prefix: "caps")
     decodeTest(ns, base, codec: "h264") { PCMStream.accessUnit(width: width, height: height, coded: $0, first: $1) }
-    print(lines: ns.readText("\(base)/status") ?? "", prefix: "device")
     decodeTest(ns, base, codec: "hevc") { HEVCPCMStream.accessUnit(width: width, height: height, coded: $0, first: $1) }
-    print(lines: ns.readText("\(base)/status") ?? "", prefix: "device after hevc")
     encodeTest(ns, base, codec: "h264")
-    print(lines: ns.readText("\(base)/status") ?? "", prefix: "device after the h264 encoder")
     encodeTest(ns, base, codec: "hevc")
     print(lines: ns.readText("\(base)/status") ?? "", prefix: "device after the encoder")
     finish()

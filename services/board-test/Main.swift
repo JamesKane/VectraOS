@@ -596,7 +596,7 @@ func videoDecode(_ ns: Namespace, _ hosts: [String]) {
     lines(t).contains { $0.utf8.starts(with: "vpu-test ".utf8) && holds($0, " exited ") }
   }
   check(lines(status).contains { $0.utf8.starts(with: "vpu-test ".utf8) && holds($0, " exited 0 ") },
-        "vpu-test decoded H.264 on the engine and every frame matched the stream's samples")
+        "vpu-test decoded H.264 and HEVC on the engine with every frame matching the stream's samples, and decoded back what the engine's two encoders made")
 }
 
 /// The NPU (zhouyi(3)): powered up and identified as a Zhouyi v3 part with at least one cluster and core, its

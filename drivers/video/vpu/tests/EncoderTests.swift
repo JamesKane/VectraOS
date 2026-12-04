@@ -137,7 +137,7 @@ import Testing
   #expect(VPUHEVC.level(idc: 31) == nil && VPUHEVC.level(idc: 0) == nil && VPUHEVC.level(idc: 189) == nil)
 }
 
-@Test func anHEVCSessionSendsTilesOffAndNoCABACOption() {
+@Test func anHEVCSessionSendsOneTileAndNoCABACOption() {
   var o = VPUEncoderOptions()
   o.codec = .hevc
   o.profile = VPUHEVC.main
@@ -147,6 +147,6 @@ import Testing
   #expect(m.map { $0.code } == [1013, 1010, 1009, 1010, 1010, 1010, 1010, 1010, 1010, 1010, 1001, 1006])
   #expect(m[3].payload == [3, 0, 0, 0, 1, 0, 7, 0])  // Main, level 3.0 main tier
   #expect(m[5].payload == [16, 0, 0, 0, 2, 0, 0, 0])
-  #expect(m[7].payload == [23, 0, 0, 0, 0, 0, 0, 0])  // no tiles
+  #expect(m[7].payload == [23, 0, 0, 0, 1, 0, 1, 0])  // one tile: a row (low half) and a column (high)
   #expect(m[8].payload == [1, 0, 0, 0, 1, 0, 0, 0])
 }

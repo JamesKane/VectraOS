@@ -127,8 +127,8 @@ public struct VPUEncoderOptions: Equatable, Sendable {
     case .h264:
       if profile == VPUH264.baseline { m.append(VPUMessages.setOption(Self.cabacOption, 0)) }
     case .hevc:
-      // No tiles (03 section 3.9: HEVC's tiles are always sent; its columns must be 0).
-      m.append(VPUMessages.setOption(Self.tilesOption, 0))
+      // One tile: a row and a column (03 section 3.5.3 says the columns must be 0, but the board's firmware refuses that: "must have 0 < tile_cols <= 1").
+      m.append(VPUMessages.setOption(Self.tilesOption, 1 | 1 << 16))
     }
     m.append(VPUMessages.setOption(Self.nalFormatOption, 1))
     m.append(VPUMessages.setOption(Self.escapingOption, 1))
