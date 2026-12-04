@@ -106,7 +106,12 @@ are read only as hardware documentation.
 
 `drivers/accel/zhouyi/lib/Graph.swift` and `Loader.swift` are our own code,
 written from the umd's structures. Each names its sources and carries the
-Apache-2.0 identifier. Nothing is copied. The umd's `kmd/` (GPL), its
+Apache-2.0 identifier. Nothing is copied. `Vxm.swift` and the accelerator
+class (`drivers/accel/lib`, D208) are ours without the umd: the model
+container is our own record in the IPC wire format, made on the host from the
+graph `Graph.swift` reads, and the class's files, rings and sessions follow
+the video class (D207). The umd's own job interface (its user-mode runtime
+and the kernel driver's ioctls) is not used. The umd's `kmd/` (GPL), its
 `include/kmd/armchina_aipu.h` (a link into `kmd/`), `include/simulator/` and
 `3rdparty/` were not read (the clean-room hook refuses them). NPU programs
 come from Arm China's Compass compiler on the host (the owner, 2026-12-03),

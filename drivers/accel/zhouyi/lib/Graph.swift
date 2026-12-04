@@ -347,7 +347,7 @@ extension ZhouyiGraph {
     try graph.readSubgraphs(elf, subgraphs)
     try graph.readFeatureMaps(elf, lists)
     if let remap = note("remap") { try graph.readRemaps(elf, remap) }
-    try graph.finish()
+    try graph.validate()
     return graph
   }
 
@@ -492,7 +492,7 @@ extension ZhouyiGraph {
   }
 
   /// What this loader doesn't run, and what makes no sense.
-  private func finish() throws(ZhouyiGraphError) {
+  public func validate() throws(ZhouyiGraphError) {
     guard !subgraphs.isEmpty else { throw ZhouyiGraphError("the graph has no subgraph") }
     guard constants.size == 0 else { throw ZhouyiGraphError("a graph with constant data (a .rodata section of the ELF) is not run") }
     for sg in subgraphs {

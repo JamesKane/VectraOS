@@ -69,3 +69,19 @@ final class Engine: @unchecked Sendable {
     }
   }
 }
+
+/// The worker's doorbell: a counter a session's queued job rings, so the thread that runs the jobs sleeps while there
+/// are none.
+final class WorkWake: @unchecked Sendable {
+  let counter: Handle
+
+  init() throws(Status) { counter = try Counter.create() }
+
+  func ring() { try? Counter.add(counter, 1) }
+
+  /// Waits for a ring, and clears it.
+  func wait() {
+    try? Counter.wait(counter, until: 1)
+    if let n = try? Counter.read(counter), n > 0 { try? Counter.add(counter, -n) }
+  }
+}

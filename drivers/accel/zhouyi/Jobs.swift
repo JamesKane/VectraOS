@@ -62,7 +62,7 @@ enum JobRunner {
   /// an event no interrupt announced apart. A change of the pool's STATUS word is a line (the first eight).
   static func waitForJobs(
     npu: Window, port: borrowing InterruptPort, pool: Int, lastTasks: [UInt32], counts: inout JobCounts, lines: inout [String],
-    deadline limit: Int64 = jobDeadline
+    deadline limit: Int64 = jobDeadline, shouldStop: (() -> Bool)? = nil
   ) -> (ended: Int, failed: Int) {
     var pending = lastTasks
     var ended = 0
@@ -72,6 +72,7 @@ enum JobRunner {
     var errorSlices = 0
     let deadline = Clock.monotonic() + limit
     while !pending.isEmpty && Clock.monotonic() < deadline {
+      if let shouldStop, shouldStop() { break }
       let fired = (try? port.wait(deadline: min(deadline, Clock.monotonic() + 2_000_000))) != nil
       if fired { counts.interrupts += 1 }
       let status = npu.load32(ZhouyiPoolRegister.base(pool) + ZhouyiPoolRegister.status)

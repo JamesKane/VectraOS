@@ -1,6 +1,6 @@
 page zhouyi 3
-summary the NPU driver: the CIX Sky1's Arm China Zhouyi X2 identified, reset and initialised, no-op jobs run on its command pool, and a model compiled by Arm China's Compass compiler loaded, run and its output read
-src drivers/accel/zhouyi/Main.swift drivers/accel/zhouyi/Device.swift drivers/accel/zhouyi/Jobs.swift drivers/accel/zhouyi/driver.manifest drivers/accel/zhouyi/lib/Registers.swift drivers/accel/zhouyi/lib/BringUp.swift drivers/accel/zhouyi/lib/Pool.swift drivers/accel/zhouyi/lib/TCB.swift drivers/accel/zhouyi/lib/Graph.swift drivers/accel/zhouyi/lib/Loader.swift drivers/accel/zhouyi/Model.swift
+summary the NPU driver: the CIX Sky1's Arm China Zhouyi X2 identified, reset and initialised, no-op jobs run on its command pool, and the accelerator class served for it: models of Arm China's Compass compiler loaded and jobs run on tensor buffers of the clients'
+src drivers/accel/zhouyi/Main.swift drivers/accel/zhouyi/Device.swift drivers/accel/zhouyi/Jobs.swift drivers/accel/zhouyi/driver.manifest drivers/accel/zhouyi/lib/Registers.swift drivers/accel/zhouyi/lib/BringUp.swift drivers/accel/zhouyi/lib/Pool.swift drivers/accel/zhouyi/lib/TCB.swift drivers/accel/zhouyi/lib/Graph.swift drivers/accel/zhouyi/lib/Loader.swift drivers/accel/zhouyi/Model.swift drivers/accel/zhouyi/lib/Vxm.swift
 keys model graph loader compass resnet cix top1 npu zhouyi aipu accelerator tsm command pool tcb cluster core tec aiff soft reset partition job interrupt hold stub cix sky1 orange pi
 
 # DESCRIPTION
@@ -16,8 +16,6 @@ match acpi CIXH4000
 dma-bits 31
 coherence noncoherent zhouyi-npu 00 section 0.4; the DSDT's _CCA 0
 power-up graph
-firmware npu/resnet_v1_50.cix
-firmware npu/resnet_v1_50.input
 ```
 
 The unit has no clock and no reset in firmware's tables, and its one SCMI power domain is the DVFS domain (8), not a power domain.
@@ -42,19 +40,30 @@ The TSM raises one done interrupt for a job's last task TCB (pool status `0x201`
 A step that fails stops it there; a pool that does not complete is aborted and destroyed.
 
 `ctl` runs steps 4 to 6 again (npu-test(8)).
-A model is a graph of Arm China's Compass compiler, built on a host (the compiler is never on the device), as the compiler's runtime writes it: a FlatBuffer holding an ELF (machine 0x29A, `.text`, `.note.aipu`) whose notes carry the rodata, the descriptor, the weights, the feature map list (the stack, the static sections of weights and the reuse sections of inputs, outputs and intermediates, each with the offsets of the words that hold its address), the subgraphs, the remap entries and the compiler's message (the target: this unit is `X2_1204`).
-`model`, written to `ctl`, runs the graph at `/lib/firmware/npu/resnet_v1_50.cix` on the input at `/lib/firmware/npu/resnet_v1_50.input` (the files the record names, from the package npu-samples, vx-firmware(1)):
 
-1. The graph is read in place, and refused where Arm China's loader refuses it (not an ELF of this machine, no `.text` or `.note.aipu`, a record that runs past its note, a target that is not X2_1204) and where this loader does not run it (more than one feature map list, subgraphs with private buffers, a segment MMU configuration of its own, constant data of its own, a dependency other than none, the previous groups or all before).
+After bring-up the driver serves the accelerator class (accel(3)): `caps`, `status`, `clone` and a directory for each session, beside `ctl`.
+A session loads a model and runs jobs on tensor buffers of its own; this driver is the class's backend for the unit, and what the class does is in accel(3).
+What the driver does for the class:
+
+A model is a graph of Arm China's Compass compiler, built on a host (the compiler is never on the device), which `vx npu convert` writes as a model container, a `.vxm` (vxm(5)): the program's code, rodata, descriptor and weights, the feature map list (the stack, the static sections of weights and the reuse sections of inputs, outputs and intermediates), the tables of the words that hold each section's address, the subgraphs, the remap entries, the target (this unit is `X2_1204`) and the tensors' types, sizes and quantisation.
+The device reads that container in place and never the compiler's FlatBuffer or its ELF.
+A session's `load` runs the container's graph through these steps:
+
+1. The container is read in place, and refused where the reader refuses it (not a `.vxm`, a payload or backend that isn't this one's, a target that is not `X2_1204`, a table that doesn't hold together) and where this loader does not run the graph (more than one feature map list, subgraphs with private buffers, a segment MMU configuration of its own, constant data of its own, a dependency other than none, the previous groups or all before, more than four inputs or outputs, an input or output that no word of the graph holds the start of).
 2. Two pinned regions are allocated below 2 GiB, the weights and the work region, which holds on pages, in order, the text, the rodata, the descriptor, the TCBs, the hold TCB, the printf area (a page for each subgraph), the stacks, the tasks' private data and the reuse sections.
 The unit has no global memory, so every section is in memory, and ASID 0 and ASID 1 both have base 0.
 3. Every address the graph says is written into its word, `(address & mask) | (old & ~mask)`: a reuse section's base and the offset in it, or a weight section's, and the remap entries, which put the base of one of the rodata, the descriptor or the text into another.
 4. The chain is built as the graph's own groups say: an init TCB (ASID 0 and ASID 1), the segment MMU TCBs (as for the no-op jobs), and for each subgraph a group of one task for each TEC, on the cores in turn, each with its code, its rodata, its stack, its private data and its printf area; a group that waits for all before it has the dependency flag, and shares the stacks and private data of the groups before it, in order; the last task of each group ends the group, the last of all ends the grid and enables the cluster-level interrupt, and the hold TCB follows it.
-5. The input is copied to where its reuse section says, the pool is created, the chain dispatched and the completion of the last task awaited (up to 5 s), as for a no-op job.
-6. The output is read, and `model ok: top1 <class> value <v>` names the greatest of its values.
 
-The lines of a run are appended to `status`: `model: ...` for the graph's size, the groups, the addresses written and the regions, the chain's addresses, the interrupts and the run's time (`budget name=accel.zhouyi.model_run_us`, limit 5 s, and `accel.zhouyi.model_load_ms`, limit 5 s), `model output: ...` with the five greatest values, and `model ok` last.
-Where the graph or its input is not in the image, `model FAILED: no /lib/firmware/npu/...` is the line.
+A client's tensor buffer is pinned for the unit when it is attached: its pages must follow each other below 2 GiB (the unit reads a tensor as one range), and an attach whose pages don't is refused with `unsupported` and a `pin:` line in `status`.
+A job then moves the tensors to the client's buffers: the graph's words that hold an input's or an output's address (those of its reuse section whose offset is the tensor's or lies inside it, as a layer that writes the upper part of an output has one) are written again, each with the buffer's address plus the word's distance into the tensor, under its mask.
+The unit changes the chain it runs, so before each job the TCBs, the hold TCB, the rodata and the descriptor are written again from the copy made at load.
+The pool is created, the chain dispatched and the completion of the last task awaited (up to 5 s, in slices of 2 ms, looking at whether `abort` or `close` raised the job's flag), as for a no-op job; a job that does not end has its pool aborted, and the pool is destroyed after every job.
+Nothing is copied: the unit reads the input and writes the output in the client's buffers, which the client made write-combining (accel(3)).
+
+The lines of a load and of each job are in `status`: `model: ...` for the container's size, the groups, the addresses written and the regions, the chain's addresses and the load's time, and `job: ...` for the addresses moved, the interrupts, those found by polling, the run's time and, where it did not end, the pool's registers.
+Each session's own `status` carries the budgets: `accel.zhouyi.model_run_us` (the last job's run, limit 5 s) and `accel.zhouyi.model_load_ms` (limit 5 s).
+
 
 The jobs are checked at boot against a budget: the first job's time from dispatch to its matched completion (`accel.zhouyi.noop_job_us`, limit 100 ms) and the bring-up's (`accel.zhouyi.bringup_ms`, limit 200).
 
@@ -75,15 +84,17 @@ The tree is served in devmgr(8)'s, at `drivers/zhouyi-acpi-_SB_.NPU0`.
   Write only.
   `noop`: the jobs again; their lines are appended to `status` under `ctl run <n>`.
   `probe`: one job for each of several chains with segment MMU TCBs after the init TCB (below), each judged by whether its completion comes, appended the same way.
-  `model`: the compiled model once, appended the same way.
 
 # SEE ALSO
 
-devmgr(8), driver(6), scmi(3), vpu(3), mali(3), npu-test(8), board-test(8)
+accel(3), vxm(5), devmgr(8), driver(6), scmi(3), vpu(3), mali(3), npu-test(8), board-test(8)
 
 # BUGS
 
-The driver runs one fixed model for `model`: it serves no job interface of its own and no `/dev/accel`, and the model, the input and the way the output is read are those of one graph (a ResNet-50 classifier: one input, one output, signed 8-bit values). A graph is loaded and its memory freed for each run. The graph is not checked against the unit beyond its target; the global memory, a graph's private buffers and its profiler are not used. The input of the sample is made on the host. On the board the model names the sample picture's class (top class 62 with the value 127, in about 2.3 ms); that is all that has been shown of what it computes.
+The driver runs one job at a time, on command pool 0, and loads a model into memory it holds until `unload`: two sessions' models are both resident, and the device's memory budget (512 MiB) bounds them.
+A model is checked against the unit only for its target; the global memory, a graph's private buffers and its profiler are not used, and a tensor is a type, a size and a quantisation (the compiled graph has no shape).
+A tensor buffer must be one range below 2 GiB for the unit: what the board's pins give for a client's VMO decides whether an attach is accepted, and a refused one says why in `status`.
+The unit's own output, read by a client, is judged here only by the top class of one picture (class 62 with the value 127 on the board, in about 2.3 ms): that is all that has been shown of what it computes.
 A job takes the segment MMU TCBs behind its init TCB only as the user-mode driver writes them for the cluster's three cores: two TCBs (cores 0 and 1 in the first, core 2 in the second, each slot's control word 0x31) and `[20:16]` of the init TCB's flag 0x3; the TSM reports an error at the dispatch for one TCB with `[20:16]` 0x1 (as for one core) or for `[20:16]` 0x7, and takes `[20:16]` 0 with no such TCB, which is how jobs are built by default.
 The unit's frequency (SCMI performance domain 8) is left as firmware set it.
 The cores' memory repair is the DSDT's `DMRP` block, run by devmgr's AML; its pass is not read here, and neither is the S5 block's reset state.

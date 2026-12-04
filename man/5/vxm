@@ -1,0 +1,61 @@
+page vxm 5
+summary the .vxm model container: a model for an accelerator, as one record in the IPC wire format and the blobs it names
+src drivers/accel/zhouyi/lib/Vxm.swift tools/vx/NPUCommand.swift
+keys vxm model container artifact wire zhouyi npu graph blob payload tosa convert
+
+# SYNOPSIS
+
+```text
+vx npu convert [FILE [OUT]]
+```
+
+# DESCRIPTION
+
+A `.vxm` is the model an accelerator's session loads (accel(3)).
+It is made on the host, from a program a vendor's compiler wrote, and read on the device in place: the device never reads the vendor's own format.
+`vx npu convert` makes one from the graph of Arm China's Compass compiler as its runtime writes it (a `.cix` file; by default `.cache/firmware/npu/resnet_v1_50.cix`, written to the same name with `.vxm`), with the reader the NPU's driver once used on the device, and checks what it wrote: it is read back with the device's reader, the tables compared with the graph's, and every input and output must be one the driver can put in a buffer of a client's (accel(3)).
+The same bytes come from the same graph each time.
+`vx firmware fetch --download` makes the board images' copy the same way (vx-firmware(1)).
+
+The file is a 16-byte head, one message in the IPC wire format (wire(6)) that describes the model, and blobs, each on 8 bytes:
+
+```text
+ 0  "VXM1" (u32)
+ 4  the message's length in bytes, a multiple of 8 (u32)
+ 8  where the first blob starts, a multiple of 8 (u32)
+12  0 (u32)
+16  the message: header kind `event`, no transaction, the ordinal of
+    "vectraos.accel.Model.record"; the body below
+```
+
+The message is at most 64 KiB (the wire format's limit), so it holds a fixed-size description, about 600 bytes, and names the large parts by offset and size.
+The body's inline part, 112 bytes (offsets from its start):
+
+```text
+  0  version (u32)         1
+  4  payload kind (u32)    1 a Zhouyi program, 2 a TOSA graph
+  8  device word (u32)     the target: ISA version, configuration, revision
+ 12  compiler build (u32)
+ 16  stack size (u32)      20  stack alignment (u32)
+ 24  weight bytes (u32)    28  zero-copy bytes (u32)
+ 32  backend (bytes)       "zhouyi"
+ 48  target (bytes)        "X2_1204"
+ 64  inputs (vector of 32-byte tensors)
+ 80  outputs (vector of tensors)
+ 96  blobs (vector of 24-byte entries: kind u32, 0, offset u64, size u64)
+```
+
+A tensor is eight words: size in bytes, id, the reuse section it lies in, its offset in it, the data type (2 `u8`, 3 `s8`, 4 `u16`, 5 `s16`, 6 `u32`, 7 `s32`), the quantisation scale as the bits of a float, the zero point, and 0.
+The blobs, in this order: 1 `.text`, 2 rodata, 3 descriptor, 4 weights (the graph's weight note), and tables of little-endian words, each record a fixed number: 5 static sections (source offset, size, alignment, type, destination offset, 0), 6 reuse sections (size, alignment, type, 0), 7 parameters (the word's offset in the rodata then the descriptor, 1 for a reuse section, the section, the sub-offset, the mask), 8 remap entries (type, offset, next type, next offset), 9 subgraphs (13 words: the graph's own record).
+
+The reader refuses a file whose magic isn't `VXM1`, whose record doesn't decode (a bound, a presence marker, padding that isn't zero, bytes left over), whose payload kind or backend isn't the driver's (`the model is for the backend 'x', not 'zhouyi'`), whose target isn't this unit's (`X2_1204`), whose blobs lie outside the file, on the record or out of order, whose tables hold a partial record or name a section that isn't there, and whose graph the loader doesn't run (the same refusals as for the compiler's own file: zhouyi(3)).
+
+# SEE ALSO
+
+accel(3), zhouyi(3), vx-npu(1), vx-firmware(1), wire(6)
+
+# BUGS
+
+Payload kind 2, a TOSA graph for a CPU or GPU backend, is reserved: the Zhouyi backend refuses it and nothing writes it yet.
+The record describes a tensor's type, size and quantisation, not its shape or name: the compiled graph's descriptors have none.
+The weights are the graph's whole weight note, so the file is the graph's size.

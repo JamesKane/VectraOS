@@ -955,7 +955,7 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
       if let msi { _ = msi.release() }
       for h in made ?? [] { startup.add(raw: h.handle, info: h.info) }
     }
-    var ethers = 0, audios = 0, videos = 0, displays = 0, gpus = 0, links = 0, clocks = 0
+    var ethers = 0, audios = 0, videos = 0, accels = 0, displays = 0, gpus = 0, links = 0, clocks = 0
     // Each sd(3) letter's units so far (D106): sdF0, sdF1, ...
     var disks: [(letter: String, count: Int)] = []
     // The power class first: its tree is other hosts' /dev/scmi. Then the
@@ -1179,6 +1179,11 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
         if let d = e.driver, same(d.deviceClass, "video") {
           _ = tree.mount("dev/video/\(videos)", try launcher.channel(to: service))
           videos += 1
+        }
+        // An accelerator's accel(3) directory, at dev/accel/<n> (D208): the driver's tree is the class's directory.
+        if let d = e.driver, same(d.deviceClass, "accel") {
+          _ = tree.mount("dev/accel/\(accels)", try launcher.channel(to: service))
+          accels += 1
         }
         // A display's host tree (D120), at dev/display<n>: its `display`
         // service and its `status`.

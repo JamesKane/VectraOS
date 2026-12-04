@@ -1,8 +1,11 @@
-# npu-test (npu-test(8)): the no-op jobs on an NPU whose zhouyi(3) is bound. An
-# app in the board's images, started by `echo start npu-test >/svc/launcher/ctl`;
-# its lines go to the log, and where no NPU is bound it says so and ends.
+# npu-test (npu-test(8)): the no-op jobs on an NPU whose zhouyi(3) is bound, and a model run through the accelerator
+# class (accel(3)). An app in the board's images, started by `echo start npu-test >/svc/launcher/ctl`; its lines go to
+# the log, and where no NPU is bound it says so and ends. The model and its input are the package npu-samples's, in
+# bootfs's lib/firmware/npu.
 service npu-test
 program npu-test
 use devmgr
 app npu-test
 test
+mount /dev devmgr/dev
+mount /lib/firmware bootfs/lib/firmware

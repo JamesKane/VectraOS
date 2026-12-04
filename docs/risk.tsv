@@ -252,7 +252,7 @@ drivers/block/disk/	all	BlockTests,InstallPlanTests	boot-disk,boot-install	man,l
 drivers/audio/	all	AudioTests,AudioServiceTests,HDATests	boot-audio,boot-audio-hda,boot-audio-service,boot-audio-service-hda	man,loc
 drivers/audio/hda/	all	HDATests	boot-audio-hda,boot-audio-service-hda	man,loc
 drivers/video/	all	VPUTests,VideoTests	boot-board,boot-video	man,loc
-drivers/accel/	all	ZhouyiTests	boot-board	man,loc
+drivers/accel/	all	ZhouyiTests,AccelTests	boot-board	man,loc
 services/audio/	all	AudioServiceTests	boot-audio-service,boot-audio-service-hda	man
 data/fonts/	all	RadharcTests	boot-smoke,boot-launch,boot-kit,boot-rio,boot-rio-kvm,boot-vt,boot-desktop,boot-sdk	-
 text/fonts/	all	RadharcTests	boot-smoke,boot-launch,boot-desktop,boot-sdk	-

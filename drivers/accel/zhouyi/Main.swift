@@ -12,8 +12,11 @@
 //   no-op jobs on a command pool: a job's chain, its completion interrupt
 //   matched to it, the pool destroyed.
 //
-// A step that fails stops it there. The tree: `status`, a line for each step
-// and what it read.
+// A step that fails stops it there. Its tree is the accelerator class's
+// (accel(3), drivers/accel/lib): `caps`, `status` (a line for each step and
+// what it read, then the class's lines), `clone` and a directory for each
+// session; and `ctl`, which runs the no-op jobs and the probes again. The
+// sessions' models and jobs run on a thread of this program, one at a time.
 
 import DriverHost
 import IPC
@@ -31,7 +34,6 @@ import Sys
     var headline = ""
     var step = "probe"
     var engine: Engine?
-    var namespace: Namespace?
     let started = Clock.monotonic()
 
     do throws(StepFailed) {
@@ -39,7 +41,6 @@ import Sys
       // Before any register is read: every power resource of the unit and its cores says it is on (their _STA, as
       // devmgr reads it). A read of an unpowered unit may stop the machine.
       let files = try? Namespace(startup)
-      namespace = files
       let power = files?.readText("/dev/acpi/power") ?? "unreadable"
       // The device's _DSD properties as devmgr read them (_INI patches one from firmware).
       for l in (files?.readText("/dev/acpi/properties") ?? "").utf8.split(whereSeparator: { $0 == 0x0A }) {
@@ -130,11 +131,14 @@ import Sys
       let dispatcher = try IPCDispatcher()
       let tree = NodeTree(dispatcher: dispatcher)
       let shown = Locked<String>(text)
-      tree.text("status", read: { shown.withLock { $0 } })
+      let backend = ZhouyiBackend(engine: engine)
+      // The class's files: `caps`, `status`, `clone` and the sessions. What the unit's memory holds is bounded by one
+      // budget for the device (512 MiB of the 2 GiB the unit reaches).
+      let device = AccelDevice(tree: tree, backend: backend, budget: 512 << 20, status: { shown.withLock { $0 } + backend.log.text })
+      device.install()
       // `noop`: the jobs again, their lines appended to the status under `ctl run <n>`.
       let runs = Locked<Int>(0)
       let running = engine
-      let ns = namespace
       tree.text("ctl", read: { "" }, write: { (line: String) throws(NodeError) in
         guard let running else { throw .invalid }
         let n = runs.withLock { v -> Int in
@@ -144,8 +148,6 @@ import Sys
         var add = "ctl run \(n):\n"
         if line.utf8.starts(with: "probe".utf8) {
           for l in running.probe() { add += "  " + l + "\n" }
-        } else if line.utf8.starts(with: "model".utf8) {
-          for l in running.runModel(files: ns) { add += "  " + l + "\n" }
         } else if line.utf8.starts(with: "noop".utf8) {
           for l in running.run().lines { add += "  " + l + "\n" }
         } else {
@@ -153,6 +155,15 @@ import Sys
         }
         shown.withLock { $0 += add }
       })
+      // The jobs run on a thread of their own, one at a time, woken when a session queues one.
+      let wake = try WorkWake()
+      device.wake = { wake.ring() }
+      _ = try? Thread.spawn {
+        while true {
+          wake.wait()
+          while device.runNext() {}
+        }
+      }.release()
       guard let export = startup.export() else { Process.exit(code: 2) }
       try tree.serve(export)
       try dispatcher.run()
