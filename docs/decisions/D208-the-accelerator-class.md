@@ -211,7 +211,9 @@ None for chinese-wall: everything the Zhouyi backend does is already in the spec
 npu-test's session loaded the ResNet-50 container in 9 ms, and two jobs on the client's own write-combining
 buffers ended in 2.3 ms each, each naming class 62 with 1000 of 1000 output bytes written and the host copying
 none. The pins were contiguous (one IOVA reservation each) and every attach was accepted. Two things the specs
-didn't say: the unit changes the TCB chain it runs, so a second dispatch of the same chain never completes (the
-driver aborted it after 5 s); each job therefore writes the chain, the hold TCB, the rodata and the descriptor
-again from the placed copy before it patches the tensors' words. And the output's graph words include one inside
+didn't say: the unit writes into the task TCBs it runs, so a second dispatch of the same chain never completes (the
+driver aborted it after 5 s). A comparison after each job showed 104 words changed, all in task TCBs (`sp`, `pp`,
+the core ID and the TEC ID) and none in the hold TCB, the rodata or the descriptor, and writing the chain again
+from the placed copy before each job, as Arm China's runtime does before a rerun, let three jobs end in turn; each job
+therefore writes the chain again and patches the tensors' words. And the output's graph words include one inside
 the tensor (offset 512), so a tensor moves as a range, every word by its distance.

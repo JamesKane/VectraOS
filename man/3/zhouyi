@@ -57,7 +57,7 @@ The unit has no global memory, so every section is in memory, and ASID 0 and ASI
 
 A client's tensor buffer is pinned for the unit when it is attached: its pages must follow each other below 2 GiB (the unit reads a tensor as one range), and an attach whose pages don't is refused with `unsupported` and a `pin:` line in `status`.
 A job then moves the tensors to the client's buffers: the graph's words that hold an input's or an output's address (those of its reuse section whose offset is the tensor's or lies inside it, as a layer that writes the upper part of an output has one) are written again, each with the buffer's address plus the word's distance into the tensor, under its mask.
-The unit changes the chain it runs, so before each job the TCBs, the hold TCB, the rodata and the descriptor are written again from the copy made at load.
+The unit writes into the task TCBs it runs (their stack and `pp` pointers, core ID and TEC ID; it leaves the hold TCB, the rodata and the descriptor as they were), so before each job the TCBs are written again from the copy made at load.
 The pool is created, the chain dispatched and the completion of the last task awaited (up to 5 s, in slices of 2 ms, looking at whether `abort` or `close` raised the job's flag), as for a no-op job; a job that does not end has its pool aborted, and the pool is destroyed after every job.
 Nothing is copied: the unit reads the input and writes the output in the client's buffers, which the client made write-combining (accel(3)).
 
@@ -99,4 +99,5 @@ A job takes the segment MMU TCBs behind its init TCB only as the user-mode drive
 The unit's frequency (SCMI performance domain 8) is left as firmware set it.
 The cores' memory repair is the DSDT's `DMRP` block, run by devmgr's AML; its pass is not read here, and neither is the S5 block's reset state.
 Only a group of the TECs' number (four) has been run on the board; a group of one task is tried only if it fails.
+Which of the TCB words the unit writes (the stack and `pp` pointers, the core ID, the TEC ID) stops a second run when left as the first run wrote them has not been narrowed: all of the chain is written again.
 A job that never completes is recovered by aborting its pool and destroying it; nothing resets the unit after a hang, and nothing yet times out the interrupt's absence except the 200 ms wait.

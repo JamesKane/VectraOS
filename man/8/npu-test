@@ -21,12 +21,12 @@ It then runs a model as a program of its own would, through the accelerator clas
 1. It finds the device at `/dev/accel` whose `caps` say `device zhouyi`, and reads `clone` for a session.
 2. It attaches the model container, `/lib/firmware/npu/resnet_v1_50.vxm` (vxm(5); the package npu-samples, vx-firmware(1)), at the session's `model` as the file's own VMO, writes `load` to `ctl` and reads the `loaded 1 1` event.
 3. It makes the input and output tensors as write-combining VMOs, attaches them and a timeline at `io` with a ring pair, and writes the sample picture (ImageNet validation image 2899, whose class is 62, rock python), pre-processed, to the input.
-4. It submits two jobs on the same buffers, one at a time, waits for each completion, reads the output and names its top class.
+4. It submits three jobs on the same buffers, one at a time, waits for each completion, reads the output and names its top class.
 5. It submits a job that names one buffer for the input and the output, which the class refuses, and reads the session's status for the copies and held counts.
 6. It unloads the model and closes the session.
 
 It prints a line for each check (`npu-test: ok: ...`), the driver's own lines for the load and the jobs (`npu-test: driver: model: ...`), and the model's budget lines (`accel.zhouyi.model_load_ms`, `accel.zhouyi.model_run_us`).
-npu-test exits 0 and prints `npu-test: passed` where the number of `jobs ok` lines grew by one, both jobs ended with their fences, the unit wrote the output, the top class is 62 each time, the second output is the first, the refused job was refused, the host copied no bytes and the model unloaded and the session closed; where the image holds no model it says so and passes the no-op jobs alone.
+npu-test exits 0 and prints `npu-test: passed` where the number of `jobs ok` lines grew by one, the three jobs ended with their fences, the unit wrote the output, the top class is 62 each time, the second output is the first, the refused job was refused, the host copied no bytes and the model unloaded and the session closed; where the image holds no model it says so and passes the no-op jobs alone.
 Where no NPU is bound it prints `npu-test: skipped: no NPU is bound` and exits 0; it exits 1 with a line saying why where the driver refuses `noop`, a job doesn't end or a check fails.
 It is an app in the board's images, started through launcher(8)'s `ctl`, with bootfs's `lib/firmware` mounted; its lines go to the log, and board-test(8) starts it and checks its exit.
 
