@@ -1,4 +1,4 @@
-# vpu-test (vpu-test(8)): the engine decoding an H.264 stream with P pictures (skipped and I_PCM macroblocks), written by the test itself,
+# vpu-test (vpu-test(8)): the engine decoding H.264 and HEVC streams with P pictures (skipped and I_PCM blocks), written by the test itself, and a VP9 sample (bootfs's lib/video),
 # through the video class, its frames compared byte for byte. An app in the board images, started by
 # `echo start vpu-test >/svc/launcher/ctl`; its lines go to the log, and where no video device is the engine's it
 # fails.
@@ -7,3 +7,4 @@ program vpu-test
 app vpu-test
 test
 mount /dev devmgr/dev
+mount /lib/video bootfs/lib/video

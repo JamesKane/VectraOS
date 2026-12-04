@@ -190,10 +190,12 @@ final class HardwareEngine: FirmwareEngine, @unchecked Sendable {
   override func open(_ config: EngineConfig) -> EngineOpen {
     if VideoText.same(config.codec, "h264") {
       codec = .h264
+    } else if VideoText.same(config.codec, "vp9"), config.direction == .decode {
+      codec = .vp9
     } else if VideoText.same(config.codec, "hevc") {
       codec = .hevc
     } else {
-      return .refused("the host runs the H.264 and HEVC decoders and encoders on the engine, nothing else yet")
+      return .refused("the host runs the H.264 and HEVC decoders and encoders and the VP9 decoder on the engine, nothing else yet")
     }
     guard config.format == .nv12 else { return .refused("the host takes and gives frames as nv12") }
     guard let slot = config.lsid else { return .refused("the engine has no session slot free") }

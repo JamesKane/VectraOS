@@ -505,7 +505,7 @@ croi_user_program(${_vpu} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/video/
 # bin/vpu-test (vpu-test(8)): the engine decoding H.264 and HEVC streams of our own writing through the video class, and encoding.
 set(_vpu_test ${CMAKE_CURRENT_BINARY_DIR}/vputest.elf)
 file(GLOB _vpu_test_h264 CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/drivers/video/h264/*.swift ${PROJECT_SOURCE_DIR}/drivers/video/hevc/*.swift
-     ${PROJECT_SOURCE_DIR}/drivers/video/stream/*.swift)
+     ${PROJECT_SOURCE_DIR}/drivers/video/stream/*.swift ${PROJECT_SOURCE_DIR}/drivers/video/vp9/*.swift)
 croi_user_program(${_vpu_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/video/vpu/native/Main.swift ${_video_lib}
                   ${_vpu_test_h264})
 # bin/video-soft: the video class served by a process, with the software test codec behind it (video-soft(8)).
@@ -954,6 +954,7 @@ list(FILTER _board_entries EXCLUDE REGEX "^(bin/(m2|sys-test|dl-test|link-test|l
 list(APPEND _board_entries etc/manifests/fs.manifest=${PROJECT_SOURCE_DIR}/services/fs/fs-nvme.manifest
   bin/gpu-test=${_gpu_test} etc/manifests/gpu-test.manifest=${PROJECT_SOURCE_DIR}/drivers/gpu/tests/native/gpu-test.manifest
   bin/vpu-test=${_vpu_test} etc/manifests/vpu-test.manifest=${PROJECT_SOURCE_DIR}/drivers/video/vpu/native/vpu-test.manifest
+  lib/video/vp9-lossless.ivf=${PROJECT_SOURCE_DIR}/drivers/video/vpu/native/vp9-lossless.ivf
   bin/npu-test=${_npu_test} etc/manifests/npu-test.manifest=${PROJECT_SOURCE_DIR}/drivers/accel/tests/native/npu-test.manifest
   bin/loinnir-test=${_loinnir_test} etc/manifests/loinnir-test.manifest=${_loinnir_tests}/loinnir-test-board.manifest
   ${_vulkan_test_board_entries})

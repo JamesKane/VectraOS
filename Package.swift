@@ -296,7 +296,7 @@ let ipc: [Target] = [
   .target(name: "VideoClass", dependencies: ["IPC", "Node", "Ring", "Sys"], path: "drivers/video/lib", swiftSettings: tier0),
   // Writers of H.264 and HEVC streams of PCM blocks, for testing decoders with known pixels, and what judges a stream (the engine's check on the
   // board compiles it in).
-  .target(name: "VideoStreams", path: "drivers/video", sources: ["h264", "hevc", "stream"], swiftSettings: tier0),
+  .target(name: "VideoStreams", path: "drivers/video", sources: ["h264", "hevc", "stream", "vp9"], swiftSettings: tier0),
   .testTarget(name: "VideoTests", dependencies: ["HostSystem", "VideoClass", "VideoStreams", "Node", "IPC", "Sys"], path: "drivers/video/tests"),
   // The page-table formats the loader and kernel build with (their CMake builds it too) and the GPU's.
   .target(name: "PageTables", path: "lib/pagetables/PageTables"),

@@ -74,6 +74,7 @@ public enum VPUHEVC {
 public enum VPUCodec: Equatable, Sendable {
   case h264
   case hevc
+  case vp9
 }
 
 /// The `PARAM` types the encoder takes (03 section 3.5.10).
@@ -129,6 +130,8 @@ public struct VPUEncoderOptions: Equatable, Sendable {
     case .hevc:
       // One tile: a row and a column (03 section 3.5.3 says the columns must be 0, but the board's firmware refuses that: "must have 0 < tile_cols <= 1").
       m.append(VPUMessages.setOption(Self.tilesOption, 1 | 1 << 16))
+    case .vp9:
+      break  // an encoder of VP9 isn't run: the codec is a decoder's
     }
     m.append(VPUMessages.setOption(Self.nalFormatOption, 1))
     m.append(VPUMessages.setOption(Self.escapingOption, 1))

@@ -345,9 +345,9 @@ func encodeTest(_ ns: Namespace, _ base: String, codec: String) {
   check(allGood, "every decoded picture is within its PSNR bound of its source: flat \(flatBoundTenths / 10) dB, the others \(pictureBoundTenths / 10) dB")
 }
 
-/// A decoder session of `codec` ("h264", "hevc") on the engine, given the pictures of a stream (`make` writes a coded
-/// picture's access unit): every frame that comes out is compared with the pixels the stream computes to, byte for byte.
-func decodeTest(_ ns: Namespace, _ base: String, codec: String, make: (PCMStream.CodedFrame, Bool) -> [UInt8]?) {
+/// A decoder session of `codec` ("h264", "hevc") on the engine given the pictures of the PCM stream (`make` writes a coded
+/// picture's access unit).
+func decodePCMTest(_ ns: Namespace, _ base: String, codec: String, make: (PCMStream.CodedFrame, Bool) -> [UInt8]?) {
   guard let coded = PCMStream.codedFrames(pattern, width: width, height: height) else {
     check(false, "\(codec): the stream's pictures are made")
     return
@@ -362,9 +362,16 @@ func decodeTest(_ ns: Namespace, _ base: String, codec: String, make: (PCMStream
     units.append(au)
   }
   print("vpu-test: \(codec): the stream \(pattern) is \(frameCount) frames of \(width) by \(height), \(units[0].count) bytes the first")
+  decodeTest(ns, base, codec: codec, units: units, wanted: wanted)
+}
+
+/// A decoder session of `codec` on the engine given a stream's access units (the first in the first buffer, the
+/// codec's headers with it) and what each decodes to: every frame that comes out is compared with it, byte for byte.
+func decodeTest(_ ns: Namespace, _ base: String, codec: String, units: [[UInt8]], wanted: [[UInt8]]) {
+  let frameCount = units.count
   var sizes = ""
   for f in 1..<frameCount { sizes += " \(units[f].count)" }
-  print("vpu-test: the other access units are\(sizes) bytes")
+  print("vpu-test: \(codec): the other access units are\(sizes) bytes")
 
   guard let dec = Session(ns, base: base), dec.command("codec \(codec) dec\nformat nv12\n"), var din = dec.port("in"),
     var dout = dec.port("out")
@@ -562,8 +569,9 @@ func decodeTest(_ ns: Namespace, _ base: String, codec: String, make: (PCMStream
     }
     print("vpu-test: the engine is \(base)")
     print(lines: ns.readText("\(base)/caps") ?? "", prefix: "caps")
-    decodeTest(ns, base, codec: "h264") { PCMStream.accessUnit(width: width, height: height, coded: $0, first: $1) }
-    decodeTest(ns, base, codec: "hevc") { HEVCPCMStream.accessUnit(width: width, height: height, coded: $0, first: $1) }
+    decodePCMTest(ns, base, codec: "h264") { PCMStream.accessUnit(width: width, height: height, coded: $0, first: $1) }
+    decodePCMTest(ns, base, codec: "hevc") { HEVCPCMStream.accessUnit(width: width, height: height, coded: $0, first: $1) }
+    vp9Test(ns, base)
     encodeTest(ns, base, codec: "h264")
     encodeTest(ns, base, codec: "hevc")
     print(lines: ns.readText("\(base)/status") ?? "", prefix: "device after the encoder")
@@ -658,4 +666,28 @@ func structureH264(_ stream: [UInt8]) {
   } else {
     check(false, "the SPS parses")
   }
+}
+
+/// Where the image holds the VP9 sample (an IVF file of six frames of 160 by 144, lossless).
+let vp9Path = "/lib/video/vp9-lossless.ivf"
+
+/// The VP9 decoder on the sample: each IVF frame is one access unit (a buffer), and each picture that comes out is the one
+/// the encoder was given, byte for byte.
+func vp9Test(_ ns: Namespace, _ base: String) {
+  guard let file = try? ns.memory(vp9Path, executable: false), file.size > 0,
+    let map = try? VMO.map(file.vmo, length: Int(file.size), writable: false)
+  else {
+    check(false, "vp9: the sample is in the image (\(vp9Path))")
+    return
+  }
+  guard let ivf = IVF.parse(map.read(at: 0, count: Int(file.size))), ivf.width == width, ivf.height == height,
+    ivf.frames.count == VP9Sample.pictures
+  else {
+    check(false, "vp9: the sample is an IVF of \(VP9Sample.pictures) frames of \(width) by \(height)")
+    return
+  }
+  var wanted: [[UInt8]] = []
+  for f in 0..<VP9Sample.pictures { wanted.append(VP9Sample.nv12(frame: f)) }
+  print("vpu-test: vp9: the sample is \(ivf.frames.count) frames of \(width) by \(height), \(sizes(ivf.frames)) bytes")
+  decodeTest(ns, base, codec: "vp9", units: ivf.frames, wanted: wanted)
 }
