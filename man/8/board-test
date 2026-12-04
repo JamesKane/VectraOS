@@ -37,7 +37,7 @@ Where there is none, as in QEMU, it notes `no GPU here: the power cycle is skipp
 It checks that each display engine's linlon(3) probed its engine or left it unlit, and that firmware lit exactly one; it then shows on that one's output eight colour bars, white to black, for two seconds, and firmware's buffer again, and checks that each flip latched (`timeouts 0`).
 Then it waits up to 90 seconds from its start for `/net/ether0`'s link to come up and for ip(4) to take an IPv4 address on it, by DHCP or as configured, which needs frames to have gone both ways.
 It reports as test(6) does: a check that passes is a DEBUG line, `board-test: ok:` and what it checks, which the console shows at `croi.log=debug`, and one that fails an ERROR line, `board-test: FAILED:` and what it checks, after the last 128 lines of detail it kept.
-The status files it reads (each bound device's line of devmgr's status, each IOMMU, each disk's `ctl`, the interface's status, power's, and at the end each driver's own `status`) are DEBUG lines, and are printed at ERROR, before its last line, only for a driver a failed check names; after any run `cat /svc/*/status` over the link shows the same text.
+The status files it reads (each bound device's line of devmgr's status, each IOMMU, each disk's `ctl`, the interface's status, power's, and at the end each driver's own `status`) are DEBUG lines, and are printed at ERROR, before its last line, only for a driver a failed check names, or that a failed test program ran on (vpu-test the engine's, npu-test the NPU's, the GPU's programs the GPU's); after any run `cat /svc/*/status` over the link shows the same text.
 Its last line is `board-test: passed (<n> checks)` or `board-test: FAILED, <n> checks`.
 It exits 0 if every check passed.
 

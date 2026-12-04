@@ -32,10 +32,21 @@ func dump(_ about: [String], _ lines: [String]) {
   if !lines.isEmpty { dumps.append((about, lines)) }
 }
 
+/// The drivers (a host name's start, as `vpu-`) a failed test program ran on: their status is printed at ERROR too,
+/// since a program's check names the program, not the host.
+nonisolated(unsafe) var implicated: [String] = []
+
+/// A test program's check, which implicates the driver `on` if it fails.
+func check(_ ok: Bool, _ what: String, on driver: String) {
+  check(ok, what)
+  if !ok { implicated.append(driver) }
+}
+
 /// Prints the dumps: those a failed check names at ERROR, the rest at DEBUG.
 func flushDumps() {
   for d in dumps {
     let failed = testReport.failedNames.contains { name in d.about.contains { holds(name, $0) } }
+      || implicated.contains { driver in d.about.contains { $0.utf8.starts(with: driver.utf8) } }
     if failed {
       for l in d.lines { Log.error(l) }
     } else if Log.enabled(Log.Severity.debug) {
@@ -421,7 +432,7 @@ func loinnirOnTheCore(_ ns: Namespace, _ hosts: [String]) {
     lines(t).contains { $0.utf8.starts(with: "loinnir-test ".utf8) && holds($0, " exited ") }
   }
   check(lines(status).contains { $0.utf8.starts(with: "loinnir-test ".utf8) && holds($0, " exited 0 ") },
-        "Loinnir drew a triangle on the core")
+        "Loinnir drew a triangle on the core", on: "mali-")
 }
 
 /// vulkan-test (vulkan-test(8), D174 step 5) run once on a GPU that serves the `csf` capset, after loinnir-test, where
@@ -443,7 +454,7 @@ func vulkanOnTheCore(_ ns: Namespace, _ hosts: [String]) {
     lines(t).contains { $0.utf8.starts(with: "vulkan-test ".utf8) && holds($0, " exited ") }
   }
   check(lines(status).contains { $0.utf8.starts(with: "vulkan-test ".utf8) && holds($0, " exited 0 ") },
-        "vulkan-test ran a compute shader and a triangle through the Vulkan layer on the core")
+        "vulkan-test ran a compute shader and a triangle through the Vulkan layer on the core", on: "mali-")
 }
 
 /// gl-test (gl-test(8), D183) run once on a GPU that serves the `csf` capset, after vulkan-test, where tier 1 is built:
@@ -464,7 +475,7 @@ func glOnTheCore(_ ns: Namespace, _ hosts: [String]) {
     lines(t).contains { $0.utf8.starts(with: "gl-test ".utf8) && holds($0, " exited ") }
   }
   check(lines(status).contains { $0.utf8.starts(with: "gl-test ".utf8) && holds($0, " exited 0 ") },
-        "gl-test drew through OpenGL ES and EGL on the core")
+        "gl-test drew through OpenGL ES and EGL on the core", on: "mali-")
 }
 
 /// compose-test (D174 section 6 step 4) run once on a GPU that serves the `csf` capset, after loinnir-test: Radharc's GPU
@@ -481,7 +492,7 @@ func composeOnTheCore(_ ns: Namespace, _ hosts: [String]) {
     lines(t).contains { $0.utf8.starts(with: "compose-test ".utf8) && holds($0, " exited ") }
   }
   check(lines(status).contains { $0.utf8.starts(with: "compose-test ".utf8) && holds($0, " exited 0 ") },
-        "Radharc's GPU renderer composed on the core and matched the CPU's frame")
+        "Radharc's GPU renderer composed on the core and matched the CPU's frame", on: "mali-")
 }
 
 @main struct BoardTest {
@@ -610,7 +621,7 @@ func videoDecode(_ ns: Namespace, _ hosts: [String]) {
     lines(t).contains { $0.utf8.starts(with: "vpu-test ".utf8) && holds($0, " exited ") }
   }
   check(lines(status).contains { $0.utf8.starts(with: "vpu-test ".utf8) && holds($0, " exited 0 ") },
-        "vpu-test decoded H.264 and HEVC on the engine with every frame matching the stream's samples, and decoded back what the engine's two encoders made")
+        "vpu-test decoded H.264 and HEVC on the engine with every frame matching the stream's samples, and decoded back what the engine's two encoders made", on: "vpu-")
 }
 
 /// The NPU (zhouyi(3)): powered up and identified as a Zhouyi v3 part with at least one cluster and core, its
@@ -638,7 +649,7 @@ func accel(_ ns: Namespace, _ hosts: [String], until deadline: Int64) {
   let launched = waitFor(ns, "/svc/launcher/status", until: Clock.monotonic() + 20_000_000_000) { t in
     lines(t).contains { $0.utf8.starts(with: "npu-test ".utf8) && holds($0, " exited ") }
   }
-  check(lines(launched).contains { $0.utf8.starts(with: "npu-test ".utf8) && holds($0, " exited 0 ") }, "npu-test ran the no-op jobs and passed")
+  check(lines(launched).contains { $0.utf8.starts(with: "npu-test ".utf8) && holds($0, " exited 0 ") }, "npu-test ran the no-op jobs and passed", on: "zhouyi-")
 }
 
 /// gpu-test (gpu-test(8)) run once on a GPU that serves the `csf` capset:
@@ -658,5 +669,5 @@ func gpuStreams(_ ns: Namespace, _ hosts: [String]) {
     lines(t).contains { $0.utf8.starts(with: "gpu-test ".utf8) && holds($0, " exited ") }
   }
   check(lines(status).contains { $0.utf8.starts(with: "gpu-test ".utf8) && holds($0, " exited 0 ") },
-        "gpu-test ran on the GPU and passed")
+        "gpu-test ran on the GPU and passed", on: "mali-")
 }

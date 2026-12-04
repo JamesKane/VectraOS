@@ -25,6 +25,7 @@ A check that fails is the line `<name>: FAILED: <what>` at ERROR, and counts as 
 `note` keeps a line of detail: what a program learned, a driver's status, a probe's reading.
 It is a DEBUG line, and the program keeps the last 128 notes and passed checks in a buffer of its own.
 The first failure prints that buffer at ERROR, oldest first, before its own line, so a run that fails shows what it was doing; the buffer is not printed again for a later failure, and not at all where DEBUG already showed the lines.
+A note made after the first failure is printed at ERROR as it is made (a status read after a failure is what explains it); a passed check stays at DEBUG.
 A program that has a file or a status to show for the area a check judges prints it when that check fails, and otherwise as notes.
 
 `finish` prints the program's last line at INFO and returns its exit code.

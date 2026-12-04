@@ -68,3 +68,13 @@ final class Seen {
   #expect(seen.texts.count == 129)
   #expect(seen.texts[0] == "line 172" && seen.texts[127] == "line 299" && seen.texts[128] == "p: FAILED: b")
 }
+
+@Test func detailAfterAFailureIsSaidAtError() {
+  var report = TestReport()
+  let seen = Seen()
+  report.check(false, "a", program: "x-test", debugShown: false, seen.sink)
+  report.keep("x-test: status: state running", debugShown: false, seen.sink)
+  report.check(true, "b", program: "x-test", debugShown: false, seen.sink)
+  #expect(seen.texts == ["x-test: FAILED: a", "x-test: status: state running"])
+  #expect(seen.lines.allSatisfy { $0.0 == TestReport.error })
+}

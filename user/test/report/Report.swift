@@ -9,7 +9,8 @@
 // A passing check is a DEBUG line, a failing one an ERROR line. Detail
 // (`keep`) goes to a buffer of the last `capacity` lines and to DEBUG; the
 // first failure prints the buffer at ERROR, unless DEBUG was already
-// showing it, then its own line. `summary` is the one INFO line a program
+// showing it, then its own line; detail kept after that is said at
+// ERROR too. `summary` is the one INFO line a program
 // ends with. Nothing allocates once the buffer is full: a line replaces
 // the oldest.
 
@@ -43,15 +44,20 @@ struct TestReport {
     return out
   }
 
-  /// Keeps `line` as detail, and says it at DEBUG if that is shown.
+  /// Keeps `line` as detail, and says it at DEBUG if that is shown. After a failure it is said at ERROR: what a
+  /// program notes past a failure (a status read after it) is what explains it.
   mutating func keep(_ line: String, debugShown: Bool, _ sink: ReportSink) {
+    store(line)
+    if debugShown { sink(Self.debug, line) } else if replayed { sink(Self.error, line) }
+  }
+
+  private mutating func store(_ line: String) {
     if lines.count < Self.capacity {
       lines.append(line)
     } else {
       lines[first] = line
       first = (first + 1) % Self.capacity
     }
-    if debugShown { sink(Self.debug, line) }
   }
 
   /// One check: `<program>: ok: <what>` kept as detail, `<program>: FAILED: <what>` at ERROR. The first failure
@@ -59,7 +65,8 @@ struct TestReport {
   mutating func check(_ ok: Bool, _ what: String, program: String, debugShown: Bool, _ sink: ReportSink) {
     checks += 1
     if ok {
-      keep("\(program): ok: \(what)", debugShown: debugShown, sink)
+      store("\(program): ok: \(what)")
+      if debugShown { sink(Self.debug, "\(program): ok: \(what)") }
       return
     }
     failures += 1
