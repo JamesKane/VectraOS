@@ -756,6 +756,8 @@ func returnedFrame(handle: UInt64, tag: UInt64, flags: UInt32, w: Int, h: Int, p
   #expect(both[3].payload == [8, 0, 0, 0, 0, 0, 0, 0])  // option 8, no reordering
   #expect(both[4].payload == [1, 0, 0, 0, 4, 0, 0, 0])
   #expect(both[2].payload == [2, 0, 1, 0, 0, 0, 0, 0])
+  let vp9 = VPUDecoderOptions(nalFormat: nil).startMessages(cores: 4, frames: 0)
+  #expect(vp9.map { $0.code } == [1013, 1010, 1009, 1001, 1006])  // no option 1
 }
 
 @Test func theAllocationAndTheSequenceTogetherAreTheDecodersSequence() {
