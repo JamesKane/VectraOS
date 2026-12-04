@@ -97,6 +97,22 @@ The actions in the tables:
 Linux-derived code from AbyssBSD's LinuxKPI ports is *not* used. Those notes
 are read only as hardware documentation.
 
+## Arm China and CIX (the NPU, Apache-2.0)
+
+| Part | Action | Milestone |
+|---|---|---|
+| Compass_NPU_Driver's `Linux/driver/umd` at `2868d53` (`parser_base`, `parser_elf`, `graph_v3x`, `job_v3x`, `job_base`, `job_v3`, `gm_v3`, `graph`, `include/kmd/tcb.h`): the graph format and the TCB chain | Design | V6f |
+| CIX AI Model Hub (ModelScope `cix/ai_model_hub_25_Q3`): ResNet-50's `.cix` and a test picture, fetched by `vx firmware` (`npu-samples`) into `.cache`, never committed | Test data | V6f |
+
+`drivers/accel/zhouyi/lib/Graph.swift` and `Loader.swift` are our own code,
+written from the umd's structures. Each names its sources and carries the
+Apache-2.0 identifier. Nothing is copied. The umd's `kmd/` (GPL), its
+`include/kmd/armchina_aipu.h` (a link into `kmd/`), `include/simulator/` and
+`3rdparty/` were not read (the clean-room hook refuses them). NPU programs
+come from Arm China's Compass compiler on the host (the owner, 2026-12-03),
+which D4 allows for compilers whose output is our artifact. No vendor
+runtime runs on the device.
+
 ## Linux and FreeBSD (hardware reference only)
 
 | Part | Action | Milestone |
