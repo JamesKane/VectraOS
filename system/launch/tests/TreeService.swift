@@ -69,6 +69,9 @@ func treeService(_ start: Startup) -> Never {
     let pages = utc.joined(separator: " ") + "\n"
     tree.text("utc", read: { pages })
     tree.text("status", read: { args.joined(separator: " ") + "\n" })
+    // What the launcher put in its processargs environment (`LOG`, D209); natively that is the floor's.
+    let environment = start.environment
+    tree.text("log", read: { environment.joined(separator: " ") + "\n" })
     tree.text("ns", read: { ns.mountPoints.joined(separator: " ") + "\n" })
     // Its environment (D81): `env` reads $GREETING from its /env, `newenv`
     // a variable written into a group /svc/env's `new` makes.

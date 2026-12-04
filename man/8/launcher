@@ -7,6 +7,7 @@ keys trial commit slot good boot update.commit services manifest restartsvc supe
 
 ```text
 userboot.next=bin/launcher [launcher.until=service] [update.commit=manual]
+    [croi.log=level[,service=level]...]
 ```
 
 # DESCRIPTION
@@ -56,6 +57,9 @@ If the image has the esp service (update(8)) and the ESP holds a slot record who
 The slot is then the good one, and the system it replaced the spare.
 Given `update.commit=manual` on the command line, it leaves the trial alone and says `launcher: update.commit=manual: slot b stays on trial until update --commit`; the trial then goes back when its starts are spent (intro(8)).
 An image with no esp service, a machine with no installed system and an ESP with no record have nothing to commit, and the launcher says nothing.
+
+Given `croi.log=` on the kernel's command line (logging(2)), it gives each service it starts the level the list names for it, in the environment as `LOG=<level>`, which the program's floor reads as it starts; a service the list doesn't name gets the list's default level, and without a list gets no `LOG`, so INFO.
+The launcher's own level is the one named `launcher`.
 
 Given `launcher.until=<service>` on the kernel's command line, the launcher runs until that service ends, and exits with its exit code: how a boot test runs a client to its end.
 It then stops: first each running service's `shutdown` line is written (manifest(6)), the last started first, each waited for 5 s at most, so devmgr(8) quiesces the devices while every service still runs; then every service ends.

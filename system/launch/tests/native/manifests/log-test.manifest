@@ -1,0 +1,6 @@
+# bin/log-test (launcher.until=log-test): the level the launcher gives a
+# program from the kernel command line's croi.log= (D209), checked in the
+# debuglog's ring.
+service log-test
+program log-test
+debuglog

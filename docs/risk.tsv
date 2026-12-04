@@ -33,9 +33,9 @@ user/userboot/	all	-	all	-
 user/vdso/	all	-	all	-
 user/lib/	all	LdTests	all	-
 Package.swift	-	all	-	-
-kernel/	all	AbiTests	boot-smoke,boot-lean,boot-sys,boot-launch,boot-reboot,boot-oom,boot-warmboot	-
+kernel/	all	AbiTests	boot-smoke,boot-lean,boot-sys,boot-launch,boot-reboot,boot-oom,boot-warmboot,boot-log,boot-log-debug,boot-log-component	-
 kernel/CMakeLists.txt	all	-	boot-smoke,boot-launch,boot-desktop	-
-kernel/include/	all	AbiTests,SysTests	boot-smoke,boot-lean,boot-sys,boot-launch,boot-reboot,boot-oom,boot-ipc,boot-node,boot-warmboot	-
+kernel/include/	all	AbiTests,SysTests	boot-smoke,boot-lean,boot-sys,boot-launch,boot-reboot,boot-oom,boot-ipc,boot-node,boot-warmboot,boot-log,boot-log-debug,boot-log-component	-
 kernel/tests/	-	AbiTests	-	-
 kernel/arch/amd64/	amd64	AbiTests	all	-
 kernel/arch/arm64/	arm64	AbiTests	all	-
@@ -98,7 +98,7 @@ user/tier1/gl-test.manifest	all	-	boot-venus	man
 user/tier1/gl-test-board.manifest	all	-	boot-board	man
 user/tier1/gl-shaders/	all	GLESTests	boot-venus,boot-board	man
 tools/toolchain/	all	-	boot-floor-hello,boot-cxx-hello,boot-swift-hello,boot-swift-start,boot-swift-async,boot-foundation-test,boot-node-test-t1,boot-fdio-test	-
-system/sys/	all	SysTests,AbiTests	boot-sys,boot-smoke,boot-dl,boot-node,boot-launch,boot-warmboot	man
+system/sys/	all	SysTests,AbiTests	boot-sys,boot-smoke,boot-dl,boot-node,boot-launch,boot-warmboot,boot-log,boot-log-debug,boot-log-component	man
 system/libc/	all	LibCTests,PThreadTests	boot-smoke,boot-launch,boot-floor-hello,boot-cxx-hello,boot-swift-hello,boot-swift-start,boot-swift-async,boot-foundation-test,boot-node-test-t1,boot-fdio-test	man
 system/ld/	all	LdTests	boot-dl,boot-swift-hello,boot-foundation-test,boot-reload,boot-devloop	man
 system/trace/	all	TraceTests	boot-trace,trace-collect,boot-smoke	man
@@ -106,7 +106,7 @@ system/ipc/	all	IPCWireTests,IPCMacrosTests,IDLTests,IPCTests,RadharcTests	boot-
 system/ipc/macros/HotStateMacro.swift	all	IPCMacrosTests	boot-reload	man
 system/node/	all	NodeTests,IDLTests,IPTests,NdbTests,CpuTests,FsTests,SettingsTests,FDIOTests,CommandsTests,GateTests,RadharcTests,VideoTests	boot-node,boot-node-test-t1,boot-launch,boot-cpu,boot-desktop,boot-sdk,boot-deskbar,boot-settings,boot-venus,boot-devloop,boot-video	man
 system/fdio/	all	FDIOTests	boot-fdio-test,boot-launch,boot-cpu	man
-system/launch/	all	LaunchTests	boot-launch,boot-cpu,boot-persist,boot-desktop,boot-deskbar,boot-settings,boot-reload,boot-power,boot-devloop,boot-install-slots	man
+system/launch/	all	LaunchTests	boot-launch,boot-cpu,boot-persist,boot-desktop,boot-deskbar,boot-settings,boot-reload,boot-power,boot-devloop,boot-install-slots,boot-log,boot-log-debug,boot-log-component	man
 system/directives/	all	DirectivesTests,LaunchTests,DevMgrTests,GuideTests,ManualTests	boot-launch	man
 system/guide/	all	GuideTests,ManualTests,GuideViewerTests	boot-launch,boot-guide	man
 system/ndb/	all	NdbFileTests,NdbTests,ThemesTests,UICoreTests,RadharcTests,KitTests	boot-launch,boot-desktop,boot-kit,boot-rio,boot-rio-kvm,boot-vt	man

@@ -240,10 +240,11 @@ enum Kernel {
   /// their numbers there.
   static func processStart(_ process: UInt32, _ thread: UInt32, _ entry: ProgramEntry, _ startup: Startup,
                            _ handles: [(info: UInt32, handle: UInt32)]) throws(Status) {
-    let (args, names) = (startup.args, startup.names)
+    let (args, names, environment) = (startup.args, startup.names, startup.environment)
     let infos = handles.map { $0.info }
     try k.threadStart(thread, args: handles.map { $0.handle }) { raws in
       let given = Startup(args: args, names: names)
+      given.environment = environment
       for (info, raw) in zip(infos, raws) { given.add(raw: raw, info: info) }
       entry.body(given)
     }
@@ -254,6 +255,11 @@ enum Kernel {
   static func startupTake(_ info: UInt32) -> UInt32? { nil }
   static func startupInfos() -> [UInt32] { [] }
   static func bootOptions() -> [String] { [] }
+  /// Hosted, a log line is a line of standard output, at the level INFO.
+  nonisolated(unsafe) static var hostLogLevel: UInt8 = 0x30
+  static func logLevel() -> UInt8 { unsafe hostLogLevel }
+  static func setLogLevel(_ severity: UInt8) { unsafe hostLogLevel = severity }
+  static func logWrite(_ severity: UInt8, _ text: String) { print(text) }
   static func threadStart(_ thread: UInt32, _ body: @escaping @Sendable () -> Void) throws(Status) {
     try k.threadStart(thread) { _ in body() }
   }

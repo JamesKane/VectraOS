@@ -1,6 +1,6 @@
 page sys-startup 2
 summary Sys startup: what a process starts with, its exit string, and the boot framebuffer
-names sys-startup Startup Startup.args Startup.names Startup.init Startup.current
+names sys-startup Startup Startup.args Startup.names Startup.environment Startup.init Startup.current
 names Startup.add Startup.take Startup.infos ExitString ExitString.max
 names ExitString.init ExitString.read BootFramebuffer BootFramebuffer.base BootFramebuffer.width
 names BootFramebuffer.height BootFramebuffer.stride BootFramebuffer.format BootFramebuffer.init
@@ -15,6 +15,7 @@ lang swift
 final class Startup: @unchecked Sendable {
   var args: [String]
   var names: [String]
+  var environment: [String]
   init(args: [String] = [], names: [String] = [])
   static var current: Startup { get }
   func add(_ handle: consuming Handle, info: UInt32)
@@ -46,10 +47,11 @@ struct BootFramebuffer: Sendable {
 
 A `Startup` is what a process starts with, one message: its arguments, with the program's name first; its handles, each with an info word, which is a handle type and an argument; and a table of names.
 A parent builds one and passes it to `Process.start`, which moves it into the new process; see sys-process(2).
-It carries no environment: a process's environment is the tree at its `/env`.
+A process's environment is the tree at its `/env`; what a `Startup` carries as `environment` is only what the process's floor reads itself, `LOG=<level>` (logging(2)), which the launcher sets.
 
 `args` are the arguments.
 `names` is the names table that the argument of a namespace-directory handle indexes; it makes up the process's namespace.
+`environment` is the strings, `NAME=value`, a parent gives the new process in its processargs message; the process's own `current` has none, its floor having read them.
 `init` makes a `Startup` with the arguments and names given and no handles.
 
 `add(_:info:)` moves a handle in to go with `info`; `add(raw:info:)` does the same for a raw handle that the caller no longer owns.
@@ -73,4 +75,4 @@ A `BootFramebuffer` is the framebuffer the boot data names, as the firmware left
 
 # SEE ALSO
 
-sys-process(2), sys-handle(2), sys-vmo(2), manifest(6), mouse(4)
+sys-process(2), sys-handle(2), sys-vmo(2), logging(2), manifest(6), mouse(4)

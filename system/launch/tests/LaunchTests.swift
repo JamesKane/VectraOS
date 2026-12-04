@@ -731,3 +731,40 @@ func launchError(_ files: [(String, String)]) -> String {
   try l.start([(path: "p.m", text: "service p\nprogram tree\nreload\nexport\n")])
   #expect(waitFor(l, "p running restarts 0"))
 }
+
+/// `croi.log=` (D209): a default level and a level per component; the last item that names a program
+/// wins, else the last bare level, else nothing (the floor's default applies). What isn't a level is ignored.
+@Test func theLogLevelAProgramGets() {
+  #expect(LogSpec.level(in: [], for: "vpu") == nil)
+  #expect(LogSpec.level(in: ["info"], for: "vpu") == "info")
+  #expect(LogSpec.level(in: ["info,vpu=debug,kernel=trace"], for: "vpu") == "debug")
+  #expect(LogSpec.level(in: ["info,vpu=debug,kernel=trace"], for: "devmgr") == "info")
+  #expect(LogSpec.level(in: ["vpu=debug"], for: "devmgr") == nil)
+  #expect(LogSpec.level(in: ["debug", "vpu=error,vpu=warning"], for: "vpu") == "warning")
+  #expect(LogSpec.level(in: ["warning,error"], for: "x") == "error")
+  // A name that merely starts with another's is not it; junk is ignored.
+  #expect(LogSpec.level(in: ["vpu=debug"], for: "vpu-test") == nil)
+  #expect(LogSpec.level(in: ["loud,vpu=loud,=debug,vpu=,debug=info"], for: "vpu") == nil)
+  #expect(LogSpec.level(in: ["kernel=trace"], for: "launcher") == nil)
+  #expect(LogSpec.level(in: ["trace,x=error"], for: "board-test") == "trace")
+  #expect(LogSpec.severity(of: "trace") == 0x10 && LogSpec.severity(of: "info") == 0x30
+    && LogSpec.severity(of: "error") == 0x50)
+  #expect(LogSpec.severity(of: "loud") == nil)
+}
+
+/// The launcher gives a program its level in its environment as `LOG`, and nothing without a `croi.log=`.
+@Test func theLauncherGivesAProgramItsLogLevel() throws {
+  let l = try launcher()
+  defer { l.stop() }
+  l.logSpecs = ["info,b=debug"]
+  try l.start([
+    ("a.m", "service a\nprogram tree\nexport\n"),
+    ("b.m", "service b\nprogram tree\nexport\n"),
+  ])
+  #expect(try read(l, "a", "log") == "LOG=info\n")
+  #expect(try read(l, "b", "log") == "LOG=debug\n")
+  let bare = try launcher()
+  defer { bare.stop() }
+  try bare.start([("a.m", "service a\nprogram tree\nexport\n")])
+  #expect(try read(bare, "a", "log") == "\n")
+}

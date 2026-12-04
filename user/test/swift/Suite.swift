@@ -109,6 +109,7 @@ enum Suite {
 /// One check: on failure, says which and ends the run.
 func check(_ condition: Bool, _ name: StaticString) {
     guard condition else {
+        td_log_set_level(UInt8(CROI_LOG_TRACE))  // a failure is said whatever level the suite left
         print("swift: FAILED: ", terminator: "")
         print(name)
         td_exit(1)

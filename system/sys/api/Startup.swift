@@ -9,14 +9,19 @@
 // `Startup.current` (the floor's); hosted, the program's entry is given
 // it.
 //
-// It carries no environment: a process's is the tree at its /env, a mount
-// like any other (D81). The processargs message's environment list holds
-// only the kernel's boot options, which userboot passes to the program it
-// starts (Sys's `BootOptions`).
+// Its environment is only what the floor itself reads (`LOG`, D209): a
+// process's is the tree at its /env, a mount like any other (D81). The
+// processargs message's environment list holds that, or the kernel's boot
+// options, which userboot passes to the program it starts (Sys's
+// `BootOptions`).
 
 public final class Startup: @unchecked Sendable {
   public var args: [String]
   public var names: [String]
+  /// The environment strings (`NAME=value`) its processargs carries: the
+  /// floor's own `LOG` (D209), which the launcher sets. A program's
+  /// environment proper is its /env (D81).
+  public var environment: [String] = []
   /// Handles moved in, not yet taken (raw: an Array can't hold a Handle).
   var handles: [(info: UInt32, handle: UInt32)] = []
   /// The process's own, natively: its handles are the floor's table.

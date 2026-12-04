@@ -1,0 +1,31 @@
+page log-test 8
+summary check the level the launcher gives a program from the kernel command line's croi.log=
+src system/launch/tests/native/LogTest.swift system/launch/tests/native/manifests/log-test.manifest
+keys log level severity croi.log LOG test debuglog ring
+
+# SYNOPSIS
+
+```text
+userboot.next=bin/launcher launcher.until=log-test
+    [croi.log=level[,log-test=level]]
+```
+
+# DESCRIPTION
+
+log-test is the only service of the log image, `bootfs-log-test.img`, which holds the launcher.
+The boot-log, boot-log-debug and boot-log-component tests boot it in QEMU with three command lines: none, `croi.log=info,log-test=debug` and `croi.log=debug,log-test=warning`.
+The launcher runs until log-test ends and exits with its code (launcher(8)).
+
+log-test starts at the level the launcher gave it in `LOG` (logging(2)).
+It writes a line at each severity, TRACE to ERROR, and one with `print`, reads the debuglog's ring through its manifest's `debuglog`, and checks that each line is in the ring when its severity reaches its level, with that severity, and is not when it does not.
+It then writes `log-test: passed at <level>` as a WARNING, which every level it runs at shows, and exits 0; the tests wait for that line, so each says which level the launcher gave it.
+A failure is `log-test: FAILED at level` and a line for each severity, as an ERROR, and exit code 1.
+
+# FILES
+
+: `build/<arch>/esp-log`, `esp-log-debug`, `esp-log-component`
+  The ESPs the three tests boot.
+
+# SEE ALSO
+
+logging(2), debuglog(2), launcher(8)

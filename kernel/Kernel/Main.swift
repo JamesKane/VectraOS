@@ -120,6 +120,7 @@ func kernel_main(_ handoffAddress: UInt64) -> Never {
     if BootOptions.has("croi.console=direct") { console.goDirect() }
     WarmBoot.capture(handoff, &allocator)  // the memory map and cmdline, for a warm boot (D101)
     SelfTests.configure()
+    LogLevels.configure()
     // The loader randomizes unless told not to (croi.kaslr=off).
     if SelfTests.boot, !BootOptions.has("croi.kaslr=off"), !KernelLayout.randomized {
         panic("kaslr: the image is at its link address, croi.kaslr=off not given")
@@ -475,6 +476,7 @@ private func runSelfTests(_ console: Uart) {
 }
 
 private func runKernelSelfTests(_ console: Uart) {
+    LogLevelsSelfTest.run(console)
     SchedulerSelfTest.run(console)
     ExtendedStateSelfTest.threads()
     MutexSelfTest.run(console)

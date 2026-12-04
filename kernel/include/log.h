@@ -7,9 +7,12 @@
 enum : uint32_t {
   CROI_LOG_RECORD_MAX = 256,      // a whole record, header included: one ring slot
   CROI_LOG_RECORD_DATA_MAX = 216, // CROI_LOG_RECORD_MAX less the header
-  // debuglog_write options (stored in the record's flags).
+  // debuglog_write options: the low byte is the record's flags, bits 8 to 15
+  // its severity (0 means INFO, as every caller sent before).
   CROI_LOG_LOCAL = 0x10,
   CROI_LOG_FLAGS_MASK = 0x10,
+  CROI_LOG_SEVERITY_SHIFT = 8,
+  CROI_LOG_SEVERITY_MASK = 0xff00,
   // Severities.
   CROI_LOG_TRACE = 0x10,
   CROI_LOG_DEBUG = 0x20,

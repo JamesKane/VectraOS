@@ -257,6 +257,7 @@ func strings(_ m: UnsafeMutablePointer<UInt8>, _ size: Int, _ offset: UInt32, _ 
       if valid { _ = unsafe strings(kept, size, header.environ_off, envCount, into: envp) } else { unsafe envp[0] = nil }
       unsafe ProcessStart.argv = argv
       unsafe environ = envp
+      unsafe LogLevel.read(environment: envp)
       let nameCount = valid ? header.names_num : 0
       let names = unsafe malloc(8 * (Int(nameCount) + 1))!.assumingMemoryBound(to: UnsafeMutablePointer<CChar>?.self)
       ProcessStart.nameCount = Int32(valid ? unsafe strings(kept, size, header.names_off, nameCount, into: names) : 0)

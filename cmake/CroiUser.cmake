@@ -83,7 +83,7 @@ function(croi_user_floor)
     ${PROJECT_SOURCE_DIR}/lib/rt/stack_protector.c)
   set(_entry ${CROI_FLOOR_DIR}/entry/${CROI_ARCH}.S)
   set(_swift_sources
-    ${CROI_FLOOR_DIR}/Start.swift ${CROI_FLOOR_DIR}/Stdout.swift ${CROI_FLOOR_DIR}/Heap.swift
+    ${CROI_FLOOR_DIR}/Start.swift ${CROI_FLOOR_DIR}/Stdout.swift ${CROI_FLOOR_DIR}/Log.swift ${CROI_FLOOR_DIR}/Heap.swift
     ${CROI_FLOOR_DIR}/Thread.swift ${CROI_FLOOR_DIR}/Threads.swift ${CROI_FLOOR_DIR}/Posix.swift
     ${CROI_FLOOR_DIR}/Waits.swift)
   set(_libc_swift
@@ -440,7 +440,7 @@ function(croi_user_sys)
       ${PROJECT_SOURCE_DIR}/user/lib/loader/Segments.swift ${PROJECT_SOURCE_DIR}/user/lib/loader/Program.swift
       ${PROJECT_SOURCE_DIR}/system/ld/lib/Dynamic.swift ${PROJECT_SOURCE_DIR}/system/ld/lib/Link.swift
       ${PROJECT_SOURCE_DIR}/user/lib/loader/Linked.swift)
-  set(_api ${_sys}/api/Handles.swift ${_sys}/api/Lock.swift ${_sys}/api/Objects.swift ${_sys}/api/Startup.swift
+  set(_api ${_sys}/api/Handles.swift ${_sys}/api/Lock.swift ${_sys}/api/Log.swift ${_sys}/api/Objects.swift ${_sys}/api/Startup.swift
       ${_sys}/backend/native/Kernel.swift ${_sys}/backend/native/Loader.swift
       ${_sys}/backend/native/UTC.swift ${_sys}/backend/native/Stdio.swift)
   set(_ld ${PROJECT_SOURCE_DIR}/system/ld/native/Linker.swift ${PROJECT_SOURCE_DIR}/system/ld/native/Exports.swift)

@@ -1,9 +1,21 @@
 # D209. Every log record has a severity and the console shows info and above; detail is debug-level and compiled out of a release build; tests print failures, summaries and budgets and keep their detail for a failure; the self-tests are separate sources that only a debug build links; one switch, `CROI_DEBUG`, and one run-time knob, `croi.log=` (accepted by the owner, 2026-12-04; extends D38, D49, D81, D125; the owner's request "look at the logging, comprehensively")
 
-Status: accepted (the owner, 2026-12-04: the console at INFO, the budgets judged on the release build, writers paced in debug and test builds only, the release build and boot in every `vx ci`; points 3 and 5 as recommended). Nothing is built yet: this is the survey and the plan, with the numbers that
+Status: accepted (the owner, 2026-12-04: the console at INFO, the budgets judged on the release build, writers paced in debug and test builds only, the release build and boot in every `vx ci`; points 3 and 5 as recommended). Built so far: slices 1 and 2 of section 7 (see "Built"); the rest is the survey and the plan, with the numbers that
 justify it. The owner asked for two things: look at the logging "in a more comprehensive manner", with
 feature toggles so that "much of the noise is only in a debug build", and "isolate self-tests and keep
 them mostly out of the production code".
+
+## Built
+
+Slices 1 and 2 (the severity, `croi.log=` and `LOG`), as the text above says, with these particulars:
+
+- `debuglog_write`'s `options`: the flags in the low byte, the severity in bits 8-15 (`CROI_LOG_SEVERITY_SHIFT`); 0 is INFO, a value log.h lacks is `INVALID_ARGS`. The dumper (and the panic tail, and the console service's `kprint`) print WARNING as `pid:tid W> text` and ERROR and FATAL as `E>`.
+- The kernel filters its own records only (`LogLevels.kernel`, from `kernel=` or the default; `KernelLog.write` does not build the line below it). The syscall never filters: the floor does, so a program's level can differ from the kernel's.
+- The floor holds the level and the write (`system/sys/floor/Log.swift`: `td_log_level`, `td_log_set_level`, `td_log_enabled`, `td_log_write`, in C's names). It has no String (`-no-allocations`), so the autoclosure `Log.error/warning/info/debug/trace` are Sys's (`system/sys/api/Log.swift`), not the floor's as section 1 says; tier 1's programs call the C functions. `print` is an INFO record and a level above INFO drops it as well, which is what makes `croi.log=warning` a silent boot.
+- `LOG` travels in the processargs environment (`Startup.environment`, which `Process.start` writes), not in `/env`: the floor reads it before any namespace exists, and `/env` stays the program's own. The launcher maps `croi.log=` to `LOG` by service name (`LogSpec`); a program nothing names gets the list's default, and without a list no `LOG`. The launcher sets its own level from the name `launcher`. Programs the kernel or userboot starts run at INFO; every suite gets `LOG=debug`.
+- Unknown level names and items are ignored, silently; the pages say so. No clamp in a release build: there is no `CROI_DEBUG` yet (slice 8).
+- Readers of the line format audited: `vx bench` (`firstRange(of: "budget name=")`), `vx hardware` (`userboot: ... exited with` as a substring), `vx install`'s log filter (`[` and the time, and `> cpu: session `), board-run's `board-test: passed` and `FAILED`, qemu.sh's `--test` text and the ctest regexes (substrings, none anchored on `> `), `vx remote` and brimstone-run.sh, services/board-test's judges: none depended on the prefix. Changed: `ports/vk-cts/report.sh` strips a continued line's prefix and now takes the letter; the tests of `vx hardware` and `vx install` got a `W>` and an `E>` line.
+- Tests: the `debuglog` suite (severity round trip, refusals, the floor's level at DEBUG, INFO and WARNING), `LogLevelsSelfTest` (the kernel's parser and filter, in `croi.test=kernel`), `LaunchTests` (`LogSpec`, and `LOG` in a hosted program's Startup) and `boot-log`, `boot-log-debug`, `boot-log-component` (`bin/log-test`: the level the launcher gave it, read back from the ring). Pages: logging(2) (new), debuglog(2), log(1), console(4), launcher(8), sys-startup(2).
 
 ## What is there
 

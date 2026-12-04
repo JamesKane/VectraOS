@@ -11,7 +11,8 @@ import Synchronization
 /// map the ring's VMO read only and keep their own cursors; its counter
 /// is the producer cursor, the doorbell a caught-up reader binds. A dumper
 /// thread, a reader like any other, copies every record to the console
-/// (`[sssss.mmm] pid:tid> text`), so writers never wait for the UART.
+/// (`[sssss.mmm] pid:tid> text`; `pid:tid W> text` for a WARNING and
+/// `E>` for an ERROR or worse), so writers never wait for the UART.
 ///
 /// Lock order: debuglog -> object -> scheduler (the counter's add runs its
 /// observers under the debuglog lock; nothing takes it under those).
@@ -174,7 +175,9 @@ enum DebugLog {
         }
     }
 
-    /// `[sssss.mmm] ppppp:ttttt> text\n`, as Zircon's dumper prints it.
+    /// `[sssss.mmm] ppppp:ttttt> text\n`, as Zircon's dumper prints it; a
+    /// WARNING and above have a letter after the tid, `ppppp:ttttt W> text`
+    /// (`E>` for an ERROR or FATAL).
     private static func format(_ at: UInt64, into line: inout InlineArray<320, UInt8>) -> Int {
         let record = unsafe UnsafePointer<croi_log_record_t>(bitPattern: UInt(at))!.pointee
         var n = 0
@@ -203,6 +206,10 @@ enum DebugLog {
         put(record.pid, width: 5)
         put(UInt8(ascii: ":"))
         put(record.tid, width: 5)
+        if record.severity >= UInt8(CROI_LOG_WARNING) {
+            put(UInt8(ascii: " "))
+            put(record.severity >= UInt8(CROI_LOG_ERROR) ? UInt8(ascii: "E") : UInt8(ascii: "W"))
+        }
         put(UInt8(ascii: ">"))
         put(UInt8(ascii: " "))
         let text = unsafe UnsafePointer<UInt8>(bitPattern: UInt(at) + UInt(headerSize))!
@@ -255,7 +262,11 @@ enum DebugLogs {
             let (object, rights) = try create()
             try Syscalls.put(try table.add(object, rights: rights), a[2])
         case 111:  // debuglog_write(log, options, buffer, length)
-            guard options & ~UInt32(CROI_LOG_FLAGS_MASK) == 0 else { throw .invalidArgs }
+            // The flags in the low byte, the severity in bits 8-15: none (INFO) or one of log.h's.
+            let severity = UInt8(truncatingIfNeeded: options >> UInt32(CROI_LOG_SEVERITY_SHIFT))
+            guard options & ~UInt32(CROI_LOG_FLAGS_MASK | CROI_LOG_SEVERITY_MASK) == 0,
+                  severity == 0 || (severity >= UInt8(CROI_LOG_TRACE) && severity <= UInt8(CROI_LOG_FATAL)
+                                    && severity & 0x0f == 0) else { throw .invalidArgs }
             _ = try table.get(handle, type: .log, rights: .write)
             let length = min(a[3], UInt64(CROI_LOG_RECORD_DATA_MAX))
             var buffer = InlineArray<216, UInt8>(repeating: 0)
@@ -263,7 +274,8 @@ enum DebugLogs {
             let copied = span.withUnsafeMutableBytes { unsafe UserCopy.from($0.baseAddress!, a[2], length) }
             guard copied == 0 else { throw .invalidArgs }
             let (pid, tid) = writerKoids()
-            DebugLog.write(severity: UInt8(CROI_LOG_INFO), flags: UInt8(truncatingIfNeeded: options),
+            DebugLog.write(severity: severity == 0 ? UInt8(CROI_LOG_INFO) : severity,
+                           flags: UInt8(truncatingIfNeeded: options) & UInt8(CROI_LOG_FLAGS_MASK),
                            buffer.span.extracting(0..<Int(length)), pid: pid, tid: tid)
         default:
             throw .notSupported
@@ -276,7 +288,7 @@ enum DebugLogs {
 /// one line, up to 128 bytes (DMA's trust warnings, memory pressure).
 enum KernelLog {
     static func write(_ severity: UInt8, _ body: (LineBuffer) -> Void) {
-        guard let raw = unsafe heap.allocate(size: 136) else { return }
+        guard LogLevels.enabled(severity), let raw = unsafe heap.allocate(size: 136) else { return }
         let line = unsafe LineBuffer(raw)
         body(line)
         unsafe DebugLog.write(severity: severity, flags: 0,
