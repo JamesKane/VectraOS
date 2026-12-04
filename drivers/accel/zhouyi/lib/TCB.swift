@@ -27,10 +27,18 @@ public struct ZhouyiTCB: Equatable, Sendable {
     public static let startPC = 12
     public static let interrupt = 16
     public static let tcbPointer = 108
+    public static let stack = 52
+    public static let rodata = 56
+    public static let privateData = 60
+    public static let constants = 64
+    public static let printf = 68
   }
 
   public enum Flag {
     public static let task: UInt32 = 1
+    /// The dependency bits of a group's first task: on the groups just before it, or on all before it.
+    public static let dependImmediate: UInt32 = 1 << 4
+    public static let dependAll: UInt32 = 2 << 4
     public static let groupEnd: UInt32 = 0x40
     public static let gridEnd: UInt32 = 0x80
   }
@@ -105,13 +113,17 @@ extension ZhouyiTCB {
   /// The init TCB of a grid (type 0, 02 section 2.4.3): `next` the first task TCB, the flag's bits `[20:16]` set to
   /// `(1 << segmentMMUCount) - 1` (what that field means is not known: 0 and 3 are the values the board takes), the
   /// grid's id in the high half of its word at 20, and ASID 0 at `asid0` with read and write enabled. GM control and its regions are 0.
-  public static func gridInit(next: UInt32, segmentMMUCount: Int, gridID: UInt16, asid0: UInt64, asidSize: UInt32 = 0) -> ZhouyiTCB {
+  public static func gridInit(next: UInt32, segmentMMUCount: Int, gridID: UInt16, asid0: UInt64, asid1: UInt64? = nil, asidSize: UInt32 = 0) -> ZhouyiTCB {
     var t = ZhouyiTCB()
     t.set(Field.flag, ((UInt32(1) << UInt32(segmentMMUCount)) - 1) << 16)
     t.set(Field.next, next)
     t.set(20, UInt32(gridID) << 16)
     t.set(48, UInt32(truncatingIfNeeded: asid0) | asidReadWrite | (asidSize & 0x1F))
     t.set(52, UInt32(truncatingIfNeeded: asid0 >> 32))
+    if let asid1 {
+      t.set(56, UInt32(truncatingIfNeeded: asid1) | asidReadWrite)
+      t.set(60, UInt32(truncatingIfNeeded: asid1 >> 32))
+    }
     return t
   }
 

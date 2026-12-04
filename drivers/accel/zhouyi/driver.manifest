@@ -16,3 +16,6 @@ coherence noncoherent zhouyi-npu 00 section 0.4; the DSDT's _CCA 0
 # Its _DSD power-domains names the DVFS domain (8), not a power domain; it has
 # no clocks and no resets in the tables.
 power-up graph
+# A compiled graph and its input, which `ctl model` loads and runs (the npu-samples package).
+firmware npu/resnet_v1_50.cix
+firmware npu/resnet_v1_50.input

@@ -61,7 +61,8 @@ enum JobRunner {
   /// are counted in `ended` and `failed`. In slices of 2 ms: the interrupt, or else a look at the pool, which counts
   /// an event no interrupt announced apart. A change of the pool's STATUS word is a line (the first eight).
   static func waitForJobs(
-    npu: Window, port: borrowing InterruptPort, pool: Int, lastTasks: [UInt32], counts: inout JobCounts, lines: inout [String]
+    npu: Window, port: borrowing InterruptPort, pool: Int, lastTasks: [UInt32], counts: inout JobCounts, lines: inout [String],
+    deadline limit: Int64 = jobDeadline
   ) -> (ended: Int, failed: Int) {
     var pending = lastTasks
     var ended = 0
@@ -69,7 +70,7 @@ enum JobRunner {
     var seen = npu.load32(ZhouyiPoolRegister.base(pool) + ZhouyiPoolRegister.status)
     var traced = 0
     var errorSlices = 0
-    let deadline = Clock.monotonic() + jobDeadline
+    let deadline = Clock.monotonic() + limit
     while !pending.isEmpty && Clock.monotonic() < deadline {
       let fired = (try? port.wait(deadline: min(deadline, Clock.monotonic() + 2_000_000))) != nil
       if fired { counts.interrupts += 1 }

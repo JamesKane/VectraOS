@@ -31,6 +31,8 @@ public struct FirmwarePackage: Equatable, Sendable {
   public var arch: String
   public var licence = ""
   public var source = ""
+  /// Where the files a record names can be downloaded from, `url/FROM` for each (none: only `--from` fills the cache).
+  public var url: String?
   public var files: [FirmwareFile] = []
   /// Where it was read, "file:line".
   public var origin: String
@@ -43,7 +45,7 @@ public struct FirmwareError: Error, Equatable, CustomStringConvertible, Sendable
 
 public enum Firmware {
   /// The directives a package record takes (firmware(6)).
-  public static let directives: [StaticString] = ["package", "arch", "licence", "source", "file"]
+  public static let directives: [StaticString] = ["package", "arch", "licence", "source", "url", "file"]
 
   /// The package a record's `text` holds.
   public static func parse(_ text: String, file: String) throws(FirmwareError) -> FirmwarePackage {
@@ -71,6 +73,9 @@ public enum Firmware {
       } else if d.is("source") {
         guard !rest.isEmpty else { throw fail("'source' says where the files came from") }
         package!.source = d.text
+      } else if d.is("url") {
+        guard rest.count == 1, rest[0].hasPrefix("https://"), !rest[0].hasSuffix("/") else { throw fail("'url' takes an https:// address with no trailing slash") }
+        package!.url = rest[0]
       } else if d.is("file") {
         guard rest.count == 3 || (rest.count == 5 && rest[3] == "from") else {
           throw fail("'file' takes PATH SHA256 SIZE [from PATH]")

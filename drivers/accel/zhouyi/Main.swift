@@ -31,6 +31,7 @@ import Sys
     var headline = ""
     var step = "probe"
     var engine: Engine?
+    var namespace: Namespace?
     let started = Clock.monotonic()
 
     do throws(StepFailed) {
@@ -38,6 +39,7 @@ import Sys
       // Before any register is read: every power resource of the unit and its cores says it is on (their _STA, as
       // devmgr reads it). A read of an unpowered unit may stop the machine.
       let files = try? Namespace(startup)
+      namespace = files
       let power = files?.readText("/dev/acpi/power") ?? "unreadable"
       // The device's _DSD properties as devmgr read them (_INI patches one from firmware).
       for l in (files?.readText("/dev/acpi/properties") ?? "").utf8.split(whereSeparator: { $0 == 0x0A }) {
@@ -132,6 +134,7 @@ import Sys
       // `noop`: the jobs again, their lines appended to the status under `ctl run <n>`.
       let runs = Locked<Int>(0)
       let running = engine
+      let ns = namespace
       tree.text("ctl", read: { "" }, write: { (line: String) throws(NodeError) in
         guard let running else { throw .invalid }
         let n = runs.withLock { v -> Int in
@@ -141,6 +144,8 @@ import Sys
         var add = "ctl run \(n):\n"
         if line.utf8.starts(with: "probe".utf8) {
           for l in running.probe() { add += "  " + l + "\n" }
+        } else if line.utf8.starts(with: "model".utf8) {
+          for l in running.runModel(files: ns) { add += "  " + l + "\n" }
         } else if line.utf8.starts(with: "noop".utf8) {
           for l in running.run().lines { add += "  " + l + "\n" }
         } else {

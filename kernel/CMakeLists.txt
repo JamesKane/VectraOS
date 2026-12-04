@@ -514,7 +514,7 @@ croi_user_program(${_video_soft} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers
 file(GLOB _zhouyi_lib CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/drivers/accel/zhouyi/lib/*.swift)
 set(_zhouyi ${CMAKE_CURRENT_BINARY_DIR}/zhouyi.elf)
 croi_user_program(${_zhouyi} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/accel/zhouyi/Main.swift
-                  ${PROJECT_SOURCE_DIR}/drivers/accel/zhouyi/Device.swift ${PROJECT_SOURCE_DIR}/drivers/accel/zhouyi/Jobs.swift ${PROJECT_SOURCE_DIR}/drivers/accel/zhouyi/Probes.swift ${_zhouyi_lib})
+                  ${PROJECT_SOURCE_DIR}/drivers/accel/zhouyi/Device.swift ${PROJECT_SOURCE_DIR}/drivers/accel/zhouyi/Jobs.swift ${PROJECT_SOURCE_DIR}/drivers/accel/zhouyi/Probes.swift ${PROJECT_SOURCE_DIR}/drivers/accel/zhouyi/Model.swift ${_zhouyi_lib})
 # bin/npu-test: the no-op jobs on the NPU through zhouyi(3)'s ctl (npu-test(8)).
 set(_npu_test ${CMAKE_CURRENT_BINARY_DIR}/nputest.elf)
 croi_user_program(${_npu_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/accel/tests/native/Main.swift)

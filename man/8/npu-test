@@ -1,5 +1,5 @@
 page npu-test 8
-summary run no-op jobs on the NPU through its driver: one job, and two chained, each completion matched to its job
+summary run no-op jobs on the NPU through its driver, then a compiled model, and judge its top class
 src drivers/accel/tests/native/Main.swift drivers/accel/tests/native/npu-test.manifest
 keys npu test zhouyi job tcb chain interrupt noop
 
@@ -15,9 +15,10 @@ npu-test runs on a machine whose NPU has zhouyi(3) bound.
 It finds the driver's host in devmgr(8)'s status (a `zhouyi-` host), reads its `status`, writes `noop` to its `ctl`, and reads `status` again.
 The driver then runs, on command pool 0, a job of its own (a command pool created, the job's task control blocks dispatched, their completion interrupt matched to the job's last task, the pool destroyed), then two jobs chained through the first one's hold TCB, and an abort and destroy of the idle pool.
 The program's task is a documented stub that does nothing.
+It then writes `model` to the same `ctl`: the driver loads the ResNet-50 graph of the board image, runs it on the sample picture (ImageNet validation image 2899, whose class is 62, rock python) and reads its output; npu-test prints the driver's `model` lines and the budget lines.
 The run is appended to the status under `ctl run <n>`, with `jobs ok` as its last line where every job ended and none failed.
 
-npu-test exits 0 and prints `npu-test: passed` where the number of `jobs ok` lines grew by one.
+npu-test exits 0 and prints `npu-test: passed` where the number of `jobs ok` lines grew by one and the model's top class is 62 (`npu-test: model top1 62 as expected`); where the image holds no model it says so and passes the no-op jobs alone.
 Where no NPU is bound it prints `npu-test: skipped: no NPU is bound` and exits 0; it exits 1 with a line saying why where the driver refuses `noop` or a job doesn't end.
 It is an app in the board's images, started through launcher(8)'s `ctl`; its lines go to the log, and board-test(8) starts it and checks its exit.
 
@@ -27,4 +28,4 @@ zhouyi(3), board-test(8), devmgr(8), launcher(8)
 
 # BUGS
 
-It checks that jobs run and their interrupts are matched, and nothing of what a job computes: no program runs on the NPU yet.
+Of the no-op jobs it checks that they run and their interrupts are matched, and of the model only its top class, for one picture: what else it computes is not checked, and neither is the time it takes (it is reported).
