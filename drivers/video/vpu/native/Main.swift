@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // bin/vpu-test (vpu-test(8)): the Sky1's video engine decoding H.264 through the video class, run by the launcher
-// (`start vpu-test`, as board-test does). It makes the stream itself (VideoH264: Baseline, every macroblock I_PCM,
+// (`start vpu-test`, as board-test does). It makes the stream itself (VideoStreams: Baseline, every macroblock I_PCM,
 // each frame a pattern of its number, so the right output is the input's own samples), opens a decoder session of
 // the first video device that is the engine's, gives it a pool of bitstream buffers and, once the engine's
 // `sequence` event says what it needs, a pool of frame buffers, all write-combining VMOs of its own, submits the

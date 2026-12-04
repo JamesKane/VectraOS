@@ -37,7 +37,7 @@ Every check prints `vpu-test: ok:` or `vpu-test: FAILED:`, and the program exits
 
 Then it encodes.
 It makes an encoder session (`codec h264 enc`, `format nv12`, `size 160 144`, the options `profile baseline`, `level 30`, `qp 20`, `gop 2`, `frame-rate 30`), gives the output port a ring pair, a timeline and ten 64 KiB write-combining buffers, and the input port a ring pair and seven frame buffers, and submits six frames and an empty input with the end of stream.
-The frames are known pictures (`VideoH264`): two flat colours, a horizontal gradient, and the gradient with a 32 by 32 block that moves 32 samples to the right each picture.
+The frames are known pictures (`VideoStreams`): two flat colours, a horizontal gradient, and the gradient with a 32 by 32 block that moves 32 samples to the right each picture.
 It collects the bitstream buffers in order and prints each one's tag, flags, size and NAL unit types.
 It checks the stream's structure: it begins with a start code and with a sequence parameter set, a picture parameter set and an IDR slice; it has a slice for each frame, the first an I slice; the first buffer is a sync point; each fence is reached; and the sequence parameter set, read from the standard's syntax, says Baseline (`profile_idc` 66), `level_idc` 30 and 160 by 144 after cropping, as asked.
 Then it decodes the stream back through a decoder session, one buffer for each access unit, and compares each decoded picture with its source by PSNR over its luma and chroma samples, printing the PSNR and the largest sample error of each.
