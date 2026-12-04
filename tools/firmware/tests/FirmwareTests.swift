@@ -91,3 +91,13 @@ private let record = """
   #expect(Firmware.unknown(["a/x.bin"], in: [p]).isEmpty)
   #expect(Firmware.unknown(["a/x.bin", "nope.bin"], in: [p]) == ["nope.bin"])
 }
+
+@Test func aUrlIsTheOptionalDownloadAddressOfTheFiles() throws {
+  let head = "package d\narch arm64\nlicence L\nsource s\n"
+  let file = "file a \(abc) 3\n"
+  #expect(try Firmware.parse(head + file, file: "t.pkg").url == nil)
+  #expect(try Firmware.parse(head + "url https://example.org/models/x\n" + file, file: "t.pkg").url == "https://example.org/models/x")
+  for bad in ["url http://example.org/x\n", "url https://example.org/x/\n", "url\n", "url https://a https://b\n"] {
+    #expect(throws: FirmwareError.self) { try Firmware.parse(head + bad + file, file: "t.pkg") }
+  }
+}

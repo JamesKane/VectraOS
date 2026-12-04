@@ -10,6 +10,7 @@ package NAME
 arch ARCH
 licence LICENCE
 source WORDS...
+url ADDRESS
 file PATH SHA256 SIZE [from PATH]
 ```
 
@@ -27,11 +28,15 @@ The blobs themselves are never in the repository: the record says what each file
 : `licence`
   The licence the files are under, an SPDX id or the name of a licence file (`LICENCE.mali_csffw`).
   `firmware/README.md` must list the package and this licence in its Packages table as accepted, or `vx firmware` refuses the package.
+: `url`
+  An `https://` address with no trailing slash: where `vx firmware fetch --download` finds each file, at `ADDRESS/<from>`. Optional.
+
 : `source`
   Where the files came from, in words: a repository and a commit, and where this tree read them.
 : `file`
   One file: its path under a driver's `/lib/firmware`, which is the name the driver asks for and the name in the cache, its SHA-256 in lower-case hexadecimal, and its size in bytes.
   `from` names where the file is in a source directory when that isn't its path.
+  `from derive:npu-input` says `vx firmware fetch --download` makes the file from the package's other files rather than reading it.
   A path has no leading slash and no empty, `.` or `..` part.
 
 A driver reads a package's file only if its own record names it with a `firmware` line (driver(6)).

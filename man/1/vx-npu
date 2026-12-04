@@ -1,0 +1,29 @@
+page vx-npu 1
+summary print what a compiled NPU graph holds
+src tools/vx/NPUCommand.swift tools/npu/lib/Jpeg.swift tools/npu/lib/Preprocess.swift drivers/accel/zhouyi/lib/Graph.swift
+keys npu graph compass cix summary resnet jpeg preprocess input tensor zhouyi
+
+# SYNOPSIS
+
+```usage
+vx npu summary [FILE]
+```
+
+# DESCRIPTION
+
+`vx npu summary` reads a graph of Arm China's Compass compiler as its runtime writes it (a `.cix` file; by default `.cache/firmware/npu/resnet_v1_50.cix`, which `vx firmware fetch --download npu-samples` puts there, vx-firmware(1)) with the reader the NPU's driver uses (zhouyi(3)), and prints what it holds: the target and the compiler's build, the sizes of the text, rodata, descriptor and weights, the stack, the static (weight) and reuse sections, the subgraphs and their dependencies, how many addresses are patched and remapped, each reuse section and the inputs and outputs (their element type, size, scale and zero point), and the layout the loader plans for the unit's three cores of four TECs.
+A file the reader refuses is named with the reason, and the command exits 1.
+The descriptors give a tensor's size and type; they hold no shape.
+
+The same package derives the model's input from its picture when it is fetched.
+The picture is decoded by a baseline JPEG decoder of ours (8-bit, sequential Huffman, one or three components; progressive files are refused), resized so the shorter side is 256 with a bilinear filter of 22-bit fixed-point weights, centre-cropped to 224 by 224, scaled to [0, 1], normalised by the ImageNet mean and deviation, and quantised as `round(x * scale - zero point)` clipped to the input's type, channel by channel.
+Against Pillow's pipeline the sample's tensor differed in under 3 percent of its bytes, by at most 2 levels.
+
+# SEE ALSO
+
+vx-firmware(1), zhouyi(3), npu-test(8)
+
+# BUGS
+
+The summary shows what the loader plans, not what a model computes.
+The decoder's inverse transform is in floating point and its pixels are not libjpeg's to the last bit; a picture that must reproduce another decoder's tensor exactly is not served.

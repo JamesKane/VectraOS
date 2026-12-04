@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// vx npu summary [FILE]   what a compiled NPU graph holds (zhouyi(3), npu(1))
+// vx npu summary [FILE]   what a compiled NPU graph holds (zhouyi(3), vx-npu(1))
 //
 // FILE is a graph of Arm China's Compass compiler as its runtime writes it (a .cix file); by default the sample
 // the firmware package npu-samples caches. Also here: the input tensor `vx firmware fetch` derives from a picture of
-// the sample set (the model hub's pre-processing, npu(1)).
+// the sample set (the model hub's pre-processing, vx-npu(1)).
 
 import FirmwarePackages
 import HostSystem

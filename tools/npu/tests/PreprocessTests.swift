@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// The sample set's picture pre-processing (vx npu, npu(1)): the baseline JPEG decoder against pictures another
+// The sample set's picture pre-processing (vx npu, vx-npu(1)): the baseline JPEG decoder against pictures another
 // decoder decoded (Pillow; the pictures' pixels at six points each), the resampling's coefficients, and the
 // tensor's size, order and quantisation.
 

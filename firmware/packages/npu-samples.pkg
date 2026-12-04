@@ -2,7 +2,7 @@
 # (ModelScope cix/ai_model_hub_25_Q3, Apache-2.0): ResNet-50 v1 built by Arm China's Compass compiler (AIPUBuilder
 # 6.1.3407, target X2_1204MP3) as the hub's runtime wraps it, and image 2899 of ImageNet's validation set from the
 # hub's test_data (class 62, rock python). The input is derived: the picture pre-processed as the hub's
-# inference_npu.py does and quantised with the graph's input scale (vx npu, npu(1)).
+# inference_npu.py does and quantised with the graph's input scale (vx npu, vx-npu(1)).
 package npu-samples
 arch arm64
 licence Apache-2.0

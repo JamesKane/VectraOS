@@ -53,6 +53,31 @@ import Sys
       if inRun { print("npu-test: \(l)") }
     }
     guard countOK(after) == okBefore + 1 else { fail("the jobs didn't all end (a `jobs ok` line is missing)") }
+    // The compiled model: ResNet-50 on the sample picture (ImageNet validation image 2899, class 62, rock python).
+    let expected = 62
+    guard ns.writeText(tree + "/ctl", "model\n") else { fail("the driver refused `model`") }
+    var top1 = -1
+    var ran = false
+    var absent = false
+    for l in lines(ns.readText(tree + "/status") ?? "") {
+      var b = Array(l.utf8)
+      while b.first == 0x20 { b.removeFirst() }
+      let t = String(decoding: b, as: UTF8.self)
+      if t.utf8.starts(with: "model".utf8) || t.utf8.starts(with: "budget name=accel.zhouyi.model".utf8) { print("npu-test: \(t)") }
+      if t.utf8.starts(with: "model FAILED: no /lib/firmware/npu".utf8) { absent = true }
+      if t.utf8.starts(with: "model ok: top1 ".utf8) {
+        ran = true
+        top1 = Int(String(decoding: Array(t.utf8.dropFirst(15)).prefix { $0 >= 0x30 && $0 <= 0x39 }, as: UTF8.self)) ?? -1
+      }
+    }
+    if absent {
+      print("npu-test: the model is not in this image (vx firmware fetch --download npu-samples): skipped")
+      print("npu-test: passed")
+      Process.exit(code: 0)
+    }
+    guard ran else { fail("the model did not run (no `model ok` line)") }
+    guard top1 == expected else { fail("the model's top class is \(top1), the picture's is \(expected)") }
+    print("npu-test: model top1 \(top1) as expected")
     print("npu-test: passed")
     Process.exit(code: 0)
   }
