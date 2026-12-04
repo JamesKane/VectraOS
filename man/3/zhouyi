@@ -57,6 +57,7 @@ The unit has no global memory, so every section is in memory, and ASID 0 and ASI
 
 A client's tensor buffer is pinned for the unit when it is attached: its pages must follow each other below 2 GiB (the unit reads a tensor as one range), and an attach whose pages don't is refused with `unsupported` and a `pin:` line in `status`.
 A job then moves the tensors to the client's buffers: the graph's words that hold an input's or an output's address (those of its reuse section whose offset is the tensor's or lies inside it, as a layer that writes the upper part of an output has one) are written again, each with the buffer's address plus the word's distance into the tensor, under its mask.
+The unit changes the chain it runs, so before each job the TCBs, the hold TCB, the rodata and the descriptor are written again from the copy made at load.
 The pool is created, the chain dispatched and the completion of the last task awaited (up to 5 s, in slices of 2 ms, looking at whether `abort` or `close` raised the job's flag), as for a no-op job; a job that does not end has its pool aborted, and the pool is destroyed after every job.
 Nothing is copied: the unit reads the input and writes the output in the client's buffers, which the client made write-combining (accel(3)).
 

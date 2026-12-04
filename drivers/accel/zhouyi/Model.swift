@@ -124,6 +124,17 @@ final class ZhouyiLoadedModel: AccelModel, @unchecked Sendable {
       guard addresses.count == graph.inputs.count, outputAddresses.count == graph.outputs.count else {
         return JobOutcome(status: AccelCode.badSlot, microseconds: 0, text: "the job names the wrong number of tensors")
       }
+      // The unit changes the chain it runs (the TCBs are its own state), so each job starts from the chain as it was
+      // placed: the TCBs, the hold TCB, and the rodata and descriptor, which the tensors' words below are written into.
+      func restore(_ bytes: [UInt8], at offset: Int) {
+        bytes.withUnsafeBytes { source in
+          if bytes.count > 0 { unsafe (work.pointer + offset).copyMemory(from: source.baseAddress!, byteCount: bytes.count) }
+        }
+      }
+      restore(placed.tcbs, at: layout.tcbOffset)
+      restore(placed.hold, at: layout.holdOffset)
+      restore(placed.rodata, at: layout.rodataOffset)
+      restore(placed.descriptor, at: layout.descriptorOffset)
       // The tensors go where the client's buffers are: the words that hold their addresses are written again.
       var patched = 0
       for (i, t) in graph.inputs.enumerated() {

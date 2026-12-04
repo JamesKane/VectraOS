@@ -173,7 +173,7 @@ Every one is a running check.
    address words (point 5), and the class has no `alloc` yet. A contiguous VMO the host makes and
    lends (D207's `alloc`) is the alternative; it would remove the contiguity check at the cost of a
    copy or an allocation per tensor. Today a buffer whose pages the unit can't reach as one range is
-   refused at attach; whether the board's pins are contiguous is what its first run showed.
+   refused at attach; on the board the pins were contiguous and every attach was accepted.
 4. **One job runs at a time on the device** (one command pool), the sessions' queues taken in turn,
    with no priorities and no deadline for a client's own limit (the unit's 5 seconds).
 5. **The memory budget is the device's**, as D207 (point 7), 512 MiB for the NPU.
@@ -204,5 +204,14 @@ cannot reach in place (`alloc`); jobs with deadlines and priorities once the swa
 ## Open questions
 
 None for chinese-wall: everything the Zhouyi backend does is already in the specs it was built from
-(zhouyi-npu 02) and in Arm China's user-mode driver, read for the graph's layout. What the board's
-first run showed of contiguity and of the moved tensors is in the decision above and in accel(3).
+(zhouyi-npu 02) and in Arm China's user-mode driver, read for the graph's layout.
+
+## What the board showed (2026-12-04)
+
+npu-test's session loaded the ResNet-50 container in 9 ms, and two jobs on the client's own write-combining
+buffers ended in 2.3 ms each, each naming class 62 with 1000 of 1000 output bytes written and the host copying
+none. The pins were contiguous (one IOVA reservation each) and every attach was accepted. Two things the specs
+didn't say: the unit changes the TCB chain it runs, so a second dispatch of the same chain never completes (the
+driver aborted it after 5 s); each job therefore writes the chain, the hold TCB, the rodata and the descriptor
+again from the placed copy before it patches the tensors' words. And the output's graph words include one inside
+the tensor (offset 512), so a tensor moves as a range, every word by its distance.
