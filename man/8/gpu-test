@@ -11,7 +11,7 @@ echo start gpu-test >/svc/launcher/ctl
 
 # DESCRIPTION
 
-gpu-test is an app of the board images: it runs only when the launcher is asked to start it (launcher(8)), and prints its lines to the log.
+gpu-test is an app of the board images: it runs only when the launcher is asked to start it (launcher(8)), and reports as test(6) does: a passing check is a DEBUG line (`gpu-test: ok:`, shown at `croi.log=debug`), a failing one an ERROR line after the detail the program kept; `budget` lines are always printed.
 Before it looks for a GPU it compiles seven SPIR-V shaders (three compute, two vertex and two fragment shaders) with the compiler built into it (below), so the compile is checked and timed where no GPU is present too.
 It is a client of the GPU class's `csf` capset (gpu-csf-context(5)): the first GPU under `/dev` (`/dev/gpu<n>` or `/dev/display<n>`, its `gpu` service) that offers the capset.
 Where none does, as in QEMU, it first says why (what `/dev` holds, and for each `display` or `gpu` entry whether its `gpu` node answers and which capsets it offers), then prints `gpu-test: skipped: no csf GPU` and exits 0.
@@ -19,20 +19,20 @@ Where none does, as in QEMU, it first says why (what `/dev` holds, and for each 
 It makes a context with a VM, a buffer of two pages bound at an address of its own, a group of one queue and a sync, and runs four things on it.
 First, a stream it wrote itself: MOV48 and STORE_STATE of the GPU's timestamp into the buffer, then MOV48 and SYNC_ADD64 of 1 into a counter word of the buffer.
 It submits it with its sync as the signal and waits up to 10 seconds for the counter to reach 1, then reads the buffer back: the timestamp is not 0, the counter word is 1, and the group's state is clean.
-The check prints `gpu-test: ok: the GPU ran a command stream` and the timestamp.
+The check passes as `gpu-test: ok: the GPU ran a command stream` and the timestamp.
 Second, a stream whose CALL goes to an address nothing maps.
 The GPU's MMU faults, the group ends, and the sync is raised all the same.
 The group's state has the fatal fault bit and names its queue, and a further submit on the context fails with `lost`.
 Then a fresh context makes the first stream again, and it runs.
-The check prints `gpu-test: ok: a faulting stream ended only its group`.
+The check passes as `gpu-test: ok: a faulting stream ended only its group`.
 Third, a hundred jobs with no stream, each submitted with a signal and waited for: the median of the time from the submit to the counter's rise, as `budget name=gpu.mali.empty_job_us value=<us> unit=us`.
 
 Fourth, in a context of its own with a second buffer for the output, a compute shader.
-It first reads the context's thread limits (THREAD_MAX_THREADS, THREAD_MAX_WORKGROUP_SIZE and THREAD_FEATURES, from the driver's `limits` call) and fails if any is missing or zero; it prints `gpu-test: ok: thread limits:` with the threads a core, the workgroup limit, the registers and tasks a core and the core count, and sizes the dispatch from them: the workgroups of a task and the per-core limit of the run (the tasks a core runs, on the 12th architecture and later).
+It first reads the context's thread limits (THREAD_MAX_THREADS, THREAD_MAX_WORKGROUP_SIZE and THREAD_FEATURES, from the driver's `limits` call) and fails if any is missing or zero; it passes as `gpu-test: ok: thread limits:` with the threads a core, the workgroup limit, the registers and tasks a core and the core count, and sizes the dispatch from them: the workgroups of a task and the per-core limit of the run (the tasks a core runs, on the 12th architecture and later).
 The program lays a dispatch out in a block of GPU memory: the shader program descriptor, the local storage descriptor, one word of FAU holding the address of an output buffer, a shader of two instructions written by hand, and the command stream that sets up the queue, requests the compute resource, loads the run state, runs the shader over 4 workgroups of 16 invocations, waits for every scoreboard slot and cleans the L2 and LSC caches for the CPU.
 Each invocation stores its global invocation id at its own index of the output buffer.
 The program reads back 64 words and checks every one: word i reads i, and the word after them is untouched.
-The check prints `gpu-test: ok: a compute shader ran`.
+The check passes as `gpu-test: ok: a compute shader ran`.
 Then it runs 20 dispatches of one workgroup of 64 invocations, each submitted with a signal and waited for: the median of the time from the submit to the counter's rise, as `budget name=gpu.mali.compute_dispatch_us value=<us> unit=us`.
 
 Fifth, a triangle.
@@ -42,12 +42,12 @@ The pass is the tiler context and heap descriptor, the framebuffer descriptor wi
 The program tries two layouts of that stream, each in a context of its own, and reports the first that draws: two queues, a vertex/tiler queue that signals a sync object in memory and a fragment queue that waits for it, then one queue that does both.
 It reads the target back and compares every pixel with a CPU rasterisation of the same triangle at pixel centres.
 A pixel within one pixel of an edge is not judged, because the fill rule is not known; every other pixel must be the triangle's colour (green 127 or 128) or exactly the clear, and at least 200 must be inside.
-The check prints `gpu-test: ok: a triangle was drawn` with how many pixels were inside, outside and not judged and the layout's time, then `budget name=gpu.mali.triangle_ms value=<ms> unit=ms`: the median over up to 8 further passes of the time from the submit to the counter's rise (the first pass's, if they do not finish), rounded up to a whole millisecond.
+The check passes as `gpu-test: ok: a triangle was drawn` with how many pixels were inside, outside and not judged and the layout's time, then `budget name=gpu.mali.triangle_ms value=<ms> unit=ms`: the median over up to 8 further passes of the time from the submit to the counter's rise (the first pass's, if they do not finish), rounded up to a whole millisecond.
 A layout that does not draw prints why (the group's state, or how many pixels were wrong with the first one, saying where the buffer was never written, was only cleared, or matches the image turned upside down); if neither draws the check fails.
 After the triangle, in the layout that drew, the same triangle with the compiler's shaders, compiled on the device from the committed SPIR-V (`generated/CompilerShaders.swift`: `triangleVertex`, `triangleFragment`) and printed as `gpu-test: compiled <name>:` with the instructions, registers, spills and the compile's time.
 The vertex shader reads one clip-space position a vertex through a pointer that is its first push constant (no vertex buffers), divides by w, applies the viewport's scale and offset from the FAU, and stores the window position; the fragment shader writes the same orange.
 The draw is the same recipe with the shaders' own code, preload masks and FAU blocks (the clip positions are the corners put through the inverse of the viewport), and the pixels are judged by the same comparison.
-The check prints `gpu-test: ok: a compiled triangle was drawn`, with the same counts and the first pass's time; it has no budget.
+The check passes as `gpu-test: ok: a compiled triangle was drawn`, with the same counts and the first pass's time; it has no budget.
 A compiled triangle that does not draw prints why and fails the program after the compute shaders' checks, as a compiled check does.
 Sixth, three shaders compiled on the device.
 The SPIR-V is made on the host and committed as arrays of words (`generated/CompilerShaders.swift`, the corpus's bring-up, saxpy and reduction shaders);
@@ -57,9 +57,9 @@ A compile the backend refuses fails the program.
 Each shader is then dispatched in a context of its own.
 The FAU block is filled from the layout the backend returns (`FauLayout.block`: the buffers' addresses in (set, binding) order, then the push constants), the thread storage and the workgroup memory are allocated at the sizes the thread limits give, and the same dispatch recipe runs it.
 Every buffer is followed by four words of a poison value, and the check fails if one changes.
-The bring-up shader stores each invocation's global id into 64 words (4 workgroups of 16): word i reads i, and the check prints `gpu-test: ok: compiled globalID ran`.
-Saxpy computes y = a * x + y for the first 100 of 128 elements, with a and 100 as push constants, and the check compares the floats bit for bit with the CPU's multiply followed by an add, each rounded (the backend emits a multiply and an add, not a fused one); it prints `gpu-test: ok: compiled saxpy ran`.
-The reduction sums each workgroup of 64 inputs in workgroup memory with barriers and writes one word per workgroup; the four sums are compared exactly, and the check prints `gpu-test: ok: compiled reduce ran`.
+The bring-up shader stores each invocation's global id into 64 words (4 workgroups of 16): word i reads i, and the check passes as `gpu-test: ok: compiled globalID ran`.
+Saxpy computes y = a * x + y for the first 100 of 128 elements, with a and 100 as push constants, and the check compares the floats bit for bit with the CPU's multiply followed by an add, each rounded (the backend emits a multiply and an add, not a fused one); it passes as `gpu-test: ok: compiled saxpy ran`.
+The reduction sums each workgroup of 64 inputs in workgroup memory with barriers and writes one word per workgroup; the four sums are compared exactly, and the check passes as `gpu-test: ok: compiled reduce ran`.
 A compiled check that fails prints `gpu-test: FAILED:` and the run goes on to the rest; the program exits 1 after the compiled shaders.
 After saxpy's check, pass or fail, it runs probes: variants of saxpy's listing, assembled and validated on the host (the ISA's assembler reads Characters, which this program can't link), dispatched over the same buffers and FAU block, each printing `gpu-test: probe <name>: word0 <hex> word1 <hex> (expected <hex> <hex>)`.
 The variants store x unchanged, a (a FADD of the FAU word and zero, and an IADD_IMM), a times x (the FMA as the compiler writes it with a negative-zero addend, without the last-use mark, with a register zero or a plain zero addend, with a in a register, and as FMUL), x plus y, the whole listing, the listing with its wait covering both loads, and the listing with its FMA writing another register.
@@ -72,9 +72,9 @@ Seventh, a textured quad, and alpha blending over it.
 The shaders are Loinnir's own textured quad (`generated/TexturedShaders.swift`, made from the SPIR-V in the tree): a vertex shader that puts a full-target quad of two triangles on the screen from its vertex index and passes a texture index (read through the root pointer) and the texture coordinates on, and a fragment shader that samples the textures of the heap by that index (a runtime array, indexed non-uniformly) with one sampler.
 The program compiles them on the device (`gpu-test: compiled texturedVertex:` and `texturedFragment`) and, in the layout the triangle drew in, uploads two 16 by 16 RGBA8 textures into the u-interleaved layout (one opaque, in 2 by 2 texel cells of two colours; one translucent, its alpha growing with x), makes the heap (the two textures and a nearest sampler, in a buffer of its own with their plane descriptors), and draws the quad into the 64 by 64 target with the first texture.
 At pixel centres nearest filtering is exact: pixel (x, y) reads texel (x / 4, y / 4), and the check compares every pixel with that word for word, apart from the pixels within one of the quad's diagonal, where the two triangles meet and the rasteriser's tie-break decides which draws it.
-It prints `gpu-test: ok: a textured quad was drawn` with the pixels judged, then `budget name=gpu.mali.textured_quad_ms value=<ms> unit=ms`, timed as the triangle's.
+It passes as `gpu-test: ok: a textured quad was drawn` with the pixels judged, then `budget name=gpu.mali.textured_quad_ms value=<ms> unit=ms`, timed as the triangle's.
 A second pass draws the quad twice in the one tiler pass: the first texture, then the translucent one with the fixed-function blend of straight alpha (source alpha and one minus source alpha for colour, one and one minus source alpha for alpha), which reads the destination from the tile.
-Each channel of every judged pixel must be within 1 of the equation computed on the CPU from the two textures' texels; the check prints `gpu-test: ok: alpha blending`.
+Each channel of every judged pixel must be within 1 of the equation computed on the CPU from the two textures' texels; the check passes as `gpu-test: ok: alpha blending`.
 A textured quad that fails prints the texel each pixel of row 0 and column 0 read (and of a short diagonal), then probes the varying path with draws of the quad, each printing the pixels it reads and what it should: the interpolated texture coordinates as red and green; a vertex shader that writes the constant (0.25, 0.5, 0, 1) as a varying and a fragment shader that returns it; the same with the varying stores made in every pass instead of behind the test of the `shader_output` bit; and the same with the first component the `shader_output` value, in 255ths, so the byte read is what the hardware gave the pass that stored last, and fourteen draws of hand-assembled shaders (`generated/HandProbes.swift`, assembled and validated on the host) with the compiler out of the loop: a vertex shader that stores the constant varying in table 61 buffer 1 behind the `shader_output` test, in every pass, in buffer 0 after the position, or in the position group right after the position record, and a fragment shader that loads it interpolated or flat at offset 0 or 16 and returns it, some of them with deferred vertex shading or a `VARY_SIZE` of 16 or 128 bytes instead of the shader's 32, and two with a vertex shader that reports where table 61 index 0 and index 1 are (r59, `shader_output` and both addresses, per vertex and pass, in a buffer of the program's) and then searches the heap chunk for the constant and dumps the words around the addresses, and some over a tiler heap made by the driver (`createHeap`) instead of the program's own zeroed context, and the blending pass runs all the same; a textured check that fails prints why (the group's state, or how many pixels were wrong with the first one, saying where the target was never written or was only cleared) and fails the program after the compute shaders' checks.
 
 Eighth, the ceiling: what a 3840 by 2160 frame costs at best on this GPU, so that a compose budget is set from the hardware.
@@ -90,7 +90,7 @@ The target's five sample pixels (the corners and the middle) are set to a marker
 Last `gpu.mali.dram_gbps_x10`: a compute shader (`shaders/copy.comp`, SPIR-V made by vx shaders and compiled on the device) in which each of 1024 workgroups of 64 copies four vec4s a pass, strided by the grid, from one 64 MiB buffer to another; the value is the bytes read and written together (128 MiB) over the time from the submit to the counter's rise, in tenths of GB/s, the median of five after one more, and six words of the copy are checked.
 
 Each check that fails prints `gpu-test: FAILED:` and what failed, and the program exits 1.
-Its last line is `gpu-test: passed`.
+Its last line is `gpu-test: passed (<n> checks)`, or `gpu-test: FAILED, <n> checks` after a failure.
 
 # SEE ALSO
 

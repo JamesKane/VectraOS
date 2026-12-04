@@ -16,11 +16,11 @@ The boot-audio-service test boots it in QEMU with a virtio-sound-pci, through th
 The boot-audio-service-hda test boots the same program in `bootfs-audio-service-hda-test.img`, with an ich9-intel-hda and an hda-duplex codec instead, the service leasing hda(3)'s stream.
 The launcher runs until audio-service-test ends and exits with its code (launcher(8)).
 
-It waits up to 30 seconds for devmgr to bind the device at `/dev/audio/0`, prints audio's `status`, a line each, `audio-service-test: status: <line>`, and checks that the service is idle with no lease taken and that the device is stopped.
+It waits up to 30 seconds for devmgr to bind the device at `/dev/audio/0`, keeps audio's `status` as detail (DEBUG), a line each, `audio-service-test: status: <line>`, and checks that the service is idle with no lease taken and that the device is stopped.
 It opens two streams at `/svc/audio/audio` and writes half a second of a different tone to each, 8 KiB at a time in turns, and checks that both take every byte, that the device's `stat` says `out lent` meanwhile, and that the lent device's `data` refuses a write; it checks that the service holds two streams.
 It waits up to 10 seconds for the service to be idle again after its first lease, and checks that the closed streams are gone, that the mixer ran a cycle and mixed an audible quantum for each 256 frames of the tones, that it all took at least 1.2 seconds (the half second played and the second of silence before the lease is given back), and that the device's `stat` says it stopped.
 Then it plays a tenth of a second through a new stream and checks that a second lease is taken and given back.
-A line for each check is `audio-service-test: ok:` or `audio-service-test: FAILED:` and what it checks; its last line is `audio-service-test: passed` or `audio-service-test: <n> failed`.
+A check that passes is a DEBUG line, `audio-service-test: ok:` and what it checks, which the console shows at `croi.log=debug`; a check that fails is an ERROR line, `audio-service-test: FAILED:` and what it checks, after the last 128 lines of detail it kept (test(6)); its last line is `audio-service-test: passed (<n> checks)` or `audio-service-test: FAILED, <n> checks`.
 It exits 0 if every check passed.
 
 # FILES

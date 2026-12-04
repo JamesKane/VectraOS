@@ -11,13 +11,6 @@
 import Node
 import Sys
 
-nonisolated(unsafe) var failures = 0
-
-func check(_ condition: Bool, _ name: String) {
-  print("install-check: \(condition ? "ok" : "FAILED"): \(name)")
-  if !condition { failures += 1 }
-}
-
 func lines(_ text: String) -> [String] { text.utf8.split(separator: 0x0A).map { String(decoding: $0, as: UTF8.self) } }
 
 func holds(_ text: String, _ part: String) -> Bool {
@@ -33,7 +26,7 @@ func holds(_ text: String, _ part: String) -> Bool {
     do throws(NamespaceError) {
       ns = try Namespace(Startup.current)
     } catch {
-      print("install-check: FAILED: no namespace")
+      Log.error("install-check: FAILED: no namespace")
       Process.exit(code: 1)
     }
     print("install-check: the installed system is up")
@@ -74,7 +67,6 @@ func holds(_ text: String, _ part: String) -> Bool {
       }
     }
     check(taken, "the volume is committed (a snapshot is taken)")
-    print("install-check: \(failures == 0 ? "passed" : "\(failures) failed")")
-    Process.exit(code: failures == 0 ? 0 : 1)
+    Process.exit(code: finish())
   }
 }

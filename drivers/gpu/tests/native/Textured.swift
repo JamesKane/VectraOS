@@ -132,14 +132,14 @@ enum TexturedCheck {
       try c.bind(vm: vm, buffer: images, size: UInt64(images.size), address: imagesAddress)
       let info = c.info
       guard let thread = c.limits else {
-        print("gpu-test: textured: the driver reports no thread limits")
+        note("gpu-test: textured: the driver reports no thread limits")
         return nil
       }
       let limits = ComputeLimits(
         maxThreads: thread.maxThreads, maxWorkgroupSize: thread.maxWorkgroupSize, threadFeatures: thread.threadFeatures,
         shaderPresent: info.shaderPresent)
       guard limits.isUsable else {
-        print("gpu-test: textured: the thread limits are unusable")
+        note("gpu-test: textured: the thread limits are unusable")
         return nil
       }
       var tls: UInt64 = 0
@@ -166,7 +166,7 @@ enum TexturedCheck {
         scoreboards: CSScoreboards(count: Int(info.scoreboards)), arch: Int(info.gpuID >> 28), limits: limits,
         threadStorage: tls, driverHeap: heap)
     } catch {
-      print("gpu-test: textured: context: \(error)")
+      note("gpu-test: textured: context: \(error)")
       return nil
     }
   }
@@ -311,22 +311,22 @@ enum TexturedCheck {
       row += (row.isEmpty ? "" : " ") + cell(x, 0)
       x += 4
     }
-    print("gpu-test: textured: row 0, pixels 0, 4, ... 60 read texel (x.y): \(row); expected 0.0 1.0 2.0 ... 15.0")
+    note("gpu-test: textured: row 0, pixels 0, 4, ... 60 read texel (x.y): \(row); expected 0.0 1.0 2.0 ... 15.0")
     var col = ""
     var y = 0
     while y < height {
       col += (col.isEmpty ? "" : " ") + cell(0, y)
       y += 4
     }
-    print("gpu-test: textured: column 0, pixels 0, 4, ... 60 read texel (x.y): \(col); expected 0.0 0.1 0.2 ... 0.15")
+    note("gpu-test: textured: column 0, pixels 0, 4, ... 60 read texel (x.y): \(col); expected 0.0 0.1 0.2 ... 0.15")
     for yy in 0..<4 {
       var line = ""
       for xx in 0..<8 { line += (line.isEmpty ? "" : " ") + cell(xx, yy) }
-      print("gpu-test: textured: pixels (0...7, \(yy)): \(line)")
+      note("gpu-test: textured: pixels (0...7, \(yy)): \(line)")
     }
     var mid = ""
     for k in 0..<8 { mid += (mid.isEmpty ? "" : " ") + cell(8 * k + 3, 8 * k + 3) }
-    print("gpu-test: textured: pixels (8k+3, 8k+3), k = 0...7: \(mid)")
+    note("gpu-test: textured: pixels (8k+3, 8k+3), k = 0...7: \(mid)")
   }
 
 
@@ -353,7 +353,7 @@ enum TexturedCheck {
         at: arenaAddress, capacity: blockBytes, request: request(layout, initialise: true, draws: [d], rig: rig),
         registers: rig.registers, scoreboards: rig.scoreboards, arch: rig.arch).image
     } catch {
-      print("gpu-test: textured: \(name): the recipe: \(error)")
+      note("gpu-test: textured: \(name): the recipe: \(error)")
       return nil
     }
     prepare(rig)
@@ -361,11 +361,11 @@ enum TexturedCheck {
     do throws(CSFClientError) {
       try rig.context.submit(group: rig.group, jobs: TriangleCheck.jobs(image), signals: [(rig.sync, 1)])
     } catch {
-      print("gpu-test: textured: \(name): submit: \(error)")
+      note("gpu-test: textured: \(name): submit: \(error)")
       return nil
     }
     guard rig.context.wait(sync: rig.sync, value: 1, timeoutNanoseconds: 8_000_000_000) else {
-      print("gpu-test: textured: \(name): didn't finish")
+      note("gpu-test: textured: \(name): didn't finish")
       return nil
     }
     return rig
@@ -392,10 +392,10 @@ enum TexturedCheck {
     do throws(BackendError) {
       let uv = try ValhallBackend.compileGraphics(spirv: CompilerShaders.uvFragment).fragment
       if let f = uv, let rig = probeDraw(layout, "uv probe", shaders: shaders, vertex: shaders.vertex, fragment: f, push: texturedPush()) {
-        print("gpu-test: textured: uv probe: (0,0) \(bytes(rig, 0, 0)), (32,0) \(bytes(rig, 32, 0)), (0,32) \(bytes(rig, 0, 32)), (63,0) \(bytes(rig, 63, 0)), (32,32) \(bytes(rig, 32, 32)); expected 2.2.0.255, 130.2.0.255, 2.130.0.255, 254.2.0.255, 130.130.0.255")
+        note("gpu-test: textured: uv probe: (0,0) \(bytes(rig, 0, 0)), (32,0) \(bytes(rig, 32, 0)), (0,32) \(bytes(rig, 0, 32)), (63,0) \(bytes(rig, 63, 0)), (32,32) \(bytes(rig, 32, 32)); expected 2.2.0.255, 130.2.0.255, 2.130.0.255, 254.2.0.255, 130.130.0.255")
       }
     } catch {
-      print("gpu-test: textured: the uv probe didn't compile: \(error)")
+      note("gpu-test: textured: the uv probe didn't compile: \(error)")
     }
     // 2 to 4: the constant varying; the clip positions are the table in the images buffer.
     let table = imagesAddress + UInt64(positionsOffset)
@@ -413,14 +413,14 @@ enum TexturedCheck {
         vertex = try ValhallBackend.compileGraphics(spirv: CompilerShaders.constVaryingVertex, options: options).vertex
         fragment = try ValhallBackend.compileGraphics(spirv: CompilerShaders.varyingFragment).fragment
       } catch {
-        print("gpu-test: textured: the \(name) probe didn't compile: \(error)")
+        note("gpu-test: textured: the \(name) probe didn't compile: \(error)")
         continue
       }
       guard let v = vertex, let f = fragment,
         let rig = probeDraw(layout, name, shaders: shaders, vertex: v, fragment: f, push: push)
       else { continue }
       let tail = mode == .shaderOutput ? " with the first byte the shader_output value" : ""
-      print("gpu-test: textured: \(name): (0,0) \(bytes(rig, 0, 0)), (32,32) \(bytes(rig, 32, 32)), (63,0) \(bytes(rig, 63, 0)), (0,63) \(bytes(rig, 0, 63)); expected 64.128.0.255\(tail)")
+      note("gpu-test: textured: \(name): (0,0) \(bytes(rig, 0, 0)), (32,32) \(bytes(rig, 32, 32)), (63,0) \(bytes(rig, 63, 0)), (0,63) \(bytes(rig, 0, 63)); expected 64.128.0.255\(tail)")
     }
   }
 
@@ -466,7 +466,7 @@ enum TexturedCheck {
       let hand = handShaders(vertex: words, fragment: HandProbes.fragment_interpolated, fauWords: 4)
       guard let rig = probeDraw(layout, "address probe, \(name)", shaders: shaders, vertex: hand.vertex, fragment: hand.fragment, push: push, reports: true)
       else { continue }
-      print("gpu-test: textured: address probe, \(name): pixel (32,32) \(bytes(rig, 32, 32)); the heap chunk is \(hex64(chunkAddress)) to \(hex64(chunkAddress + TilerHeapSizing.smallPassChunkBytes))")
+      note("gpu-test: textured: address probe, \(name): pixel (32,32) \(bytes(rig, 32, 32)); the heap chunk is \(hex64(chunkAddress)) to \(hex64(chunkAddress + TilerHeapSizing.smallPassChunkBytes))")
       for v in 0..<6 {
         for pass in 0..<2 {
           let at = reportOffset + 64 * v + 32 * pass
@@ -474,7 +474,7 @@ enum TexturedCheck {
           if w(7) != 0xC0DE { continue }
           let a0 = UInt64(w(2)) | UInt64(w(3)) << 32
           let a1 = UInt64(w(4)) | UInt64(w(5)) << 32
-          print("gpu-test: textured: vertex \(w(6)) pass bit \(pass): r59 \(w(0)) shader_output 0x\(String(w(1), radix: 16)) index 0 at \(hex64(a0)) \(whereIs(a0)) index 1 at \(hex64(a1)) \(whereIs(a1))")
+          note("gpu-test: textured: vertex \(w(6)) pass bit \(pass): r59 \(w(0)) shader_output 0x\(String(w(1), radix: 16)) index 0 at \(hex64(a0)) \(whereIs(a0)) index 1 at \(hex64(a1)) \(whereIs(a1))")
           for a in [a0, a1] where a >= chunkAddress && a < chunkAddress + TilerHeapSizing.smallPassChunkBytes {
             let base = Int(a - chunkAddress)
             var line = ""
@@ -486,7 +486,7 @@ enum TexturedCheck {
               }
               k += 1
             }
-            print("gpu-test: textured:   the words around \(hex64(a)) (from 16 bytes before): \(line)")
+            note("gpu-test: textured:   the words around \(hex64(a)) (from 16 bytes before): \(line)")
           }
         }
       }
@@ -502,7 +502,7 @@ enum TexturedCheck {
         }
         o += 4
       }
-      print("gpu-test: textured: address probe, \(name): 0x3e800000 0x3f000000 found \(hits) times in the heap chunk\(first.isEmpty ? "" : " at" + first)")
+      note("gpu-test: textured: address probe, \(name): 0x3e800000 0x3f000000 found \(hits) times in the heap chunk\(first.isEmpty ? "" : " at" + first)")
     }
   }
 
@@ -547,7 +547,7 @@ enum TexturedCheck {
         layout, name, shaders: shaders, vertex: hand.vertex, fragment: hand.fragment, push: push, driverHeap: heap,
         deferred: deferred, varyingBytes: vary == 0 ? nil : vary)
       else { continue }
-      print("gpu-test: textured: \(name): (0,0) \(bytes(rig, 0, 0)), (32,32) \(bytes(rig, 32, 32)), (63,0) \(bytes(rig, 63, 0)), (0,63) \(bytes(rig, 0, 63)); expected 64.128.0.255")
+      note("gpu-test: textured: \(name): (0,0) \(bytes(rig, 0, 0)), (32,32) \(bytes(rig, 32, 32)), (63,0) \(bytes(rig, 63, 0)), (0,63) \(bytes(rig, 0, 63)); expected 64.128.0.255")
     }
   }
 
@@ -656,7 +656,7 @@ enum TexturedCheck {
         return nil
       }
       let took = GPUTest.micros(Clock.monotonic() - start)
-      print("gpu-test: compiled \(name): \(c.instructions.count) instructions, \(c.registersUsed) registers, \(c.spillSlots) spills, \(took) us")
+      note("gpu-test: compiled \(name): \(c.instructions.count) instructions, \(c.registersUsed) registers, \(c.spillSlots) spills, \(took) us")
       if let v = c.vertex { vertex = v }
       if let f = c.fragment { fragment = f }
     }
@@ -688,7 +688,7 @@ enum TexturedCheck {
       // The blend still runs: its own failure says something too.
       let b = attempt(layout, shaders: shaders, blend: true)
       if b.drawn {
-        print("gpu-test: ok: alpha blending (\(b.message); each channel within 1 of the equation)")
+        check(true, "alpha blending (\(b.message); each channel within 1 of the equation)")
       } else {
         GPUTest.softFail("alpha blending: \(b.message)")
       }
@@ -700,12 +700,12 @@ enum TexturedCheck {
       sorted.sort()
       micros = sorted[sorted.count / 2]
     }
-    print("gpu-test: ok: a textured quad was drawn (\(o.message); first pass \(o.micros) us, timed \(micros) us)")
+    check(true, "a textured quad was drawn (\(o.message); first pass \(o.micros) us, timed \(micros) us)")
     print("budget name=gpu.mali.textured_quad_ms value=\((micros + 999) / 1000) unit=ms")
 
     let b = attempt(layout, shaders: shaders, blend: true)
     if b.drawn {
-      print("gpu-test: ok: alpha blending (\(b.message); each channel within 1 of the equation)")
+      check(true, "alpha blending (\(b.message); each channel within 1 of the equation)")
     } else {
       GPUTest.softFail("alpha blending: \(b.message)")
     }

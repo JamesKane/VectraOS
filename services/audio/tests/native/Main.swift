@@ -13,13 +13,6 @@
 import Node
 import Sys
 
-nonisolated(unsafe) var failures = 0
-
-func check(_ condition: Bool, _ name: String) {
-  print("audio-service-test: \(condition ? "ok" : "FAILED"): \(name)")
-  if !condition { failures += 1 }
-}
-
 func lines(_ text: String) -> [String] { text.utf8.split(separator: 0x0A).map { String(decoding: $0, as: UTF8.self) } }
 
 func holds(_ text: String, _ part: String) -> Bool {
@@ -93,7 +86,7 @@ func idle(_ ns: Namespace, leases: Int, within seconds: Int64) -> String {
     do throws(NamespaceError) {
       ns = try Namespace(Startup.current)
     } catch {
-      print("audio-service-test: FAILED: no namespace")
+      Log.error("audio-service-test: FAILED: no namespace")
       Process.exit(code: 1)
     }
     // The device, once devmgr binds it.
@@ -102,7 +95,7 @@ func idle(_ ns: Namespace, leases: Int, within seconds: Int64) -> String {
       sleep(until: Clock.monotonic() + 100_000_000)
     }
     let first = status(ns)
-    for l in lines(first) { print("audio-service-test: status: \(l)") }
+    for l in lines(first) { note("audio-service-test: status: \(l)") }
     check(holds(first, "\nstate idle\n") && holds(first, "leases 0 "), "the service idles, holding no device")
     check(holds(ns.readText("/dev/audio/0/stat") ?? "", "\nout stopped "), "the device is stopped while nothing plays")
 
@@ -131,15 +124,15 @@ func idle(_ ns: Namespace, leases: Int, within seconds: Int64) -> String {
     check(dataRefused, "the lent device's data refuses another writer")
     let playing = status(ns)
     for l in lines(playing) where l.utf8.starts(with: "stream ".utf8) || l.utf8.starts(with: "state".utf8) {
-      print("audio-service-test: while playing: \(l)")
+      note("audio-service-test: while playing: \(l)")
     }
     check(numbers(playing, line: "streams", after: "streams").first == 2, "the service holds two streams")
 
     // Played out, a second of silence, and the lease given back.
     let done = idle(ns, leases: 1, within: 10)
     let elapsed = Clock.monotonic() - started
-    for l in lines(done) { print("audio-service-test: after: \(l)") }
-    print("audio-service-test: two streams of \(frames) frames played and released in \(elapsed / 1_000_000) ms")
+    for l in lines(done) { note("audio-service-test: after: \(l)") }
+    note("audio-service-test: two streams of \(frames) frames played and released in \(elapsed / 1_000_000) ms")
     check(holds(done, "\nstate idle\n") && holds(done, "leases 1 "), "the service gives the lease back once silent")
     check(numbers(done, line: "streams", after: "streams").first == 0, "closed streams are dropped once played out")
     let cycles = numbers(done, line: "leases", after: "cycles").first ?? 0
@@ -150,7 +143,7 @@ func idle(_ ns: Namespace, leases: Int, within seconds: Int64) -> String {
     // goes: the device's time, not at once.
     check(elapsed >= 1_200_000_000, "the device took the frames at its rate")
     let device = ns.readText("/dev/audio/0/stat") ?? ""
-    for l in lines(device) where l.utf8.starts(with: "out ".utf8) { print("audio-service-test: device: \(l)") }
+    for l in lines(device) where l.utf8.starts(with: "out ".utf8) { note("audio-service-test: device: \(l)") }
     check(holds(device, "\nout stopped runs 1 "), "the device stops when the lease ends")
 
     // Again: a second lease.
@@ -162,10 +155,9 @@ func idle(_ ns: Namespace, leases: Int, within seconds: Int64) -> String {
     let second = idle(ns, leases: 2, within: 10)
     check(holds(second, "leases 2 ") && holds(second, "\nstate idle\n"), "it plays under a second lease and idles again")
     for l in lines(second) where l.utf8.starts(with: "leases".utf8) || l.utf8.starts(with: "profile".utf8) {
-      print("audio-service-test: end: \(l)")
+      note("audio-service-test: end: \(l)")
     }
 
-    print("audio-service-test: \(failures == 0 ? "passed" : "\(failures) failed")")
-    Process.exit(code: failures == 0 ? 0 : 1)
+    Process.exit(code: finish())
   }
 }

@@ -36,7 +36,7 @@ func numbers(_ ns: Namespace, _ path: String, _ word: String) -> [Int] {
   static func main() {
     let ns: Namespace
     do throws(NamespaceError) { ns = try Namespace(Startup.current) } catch {
-      print("display-test: FAILED: no namespace")
+      Log.error("display-test: FAILED: no namespace")
       Process.exit(code: 1)
     }
     let radharc = "/svc/windows/status", gpu = "/dev/display0/status"
@@ -77,8 +77,7 @@ func numbers(_ ns: Namespace, _ path: String, _ word: String) -> [Int] {
     }
     check(within(10) { shows(150, 150, "cc3366") && shows(20, 20, "3f5868") },
           "the output shows the window's colour on the desk")
-    print(failures == 0 ? "display-test: all passed" : "display-test: \(failures) FAILED")
     _ = consume window
-    Process.exit(code: failures == 0 ? 0 : 1)
+    Process.exit(code: finish())
   }
 }

@@ -11,7 +11,7 @@ echo start vpu-test >/svc/launcher/ctl
 
 # DESCRIPTION
 
-vpu-test is an app of the board images: it runs only when the launcher is asked to start it (launcher(8)), as board-test(8) does after the engine has booted, and prints its lines to the log.
+vpu-test is an app of the board images: it runs only when the launcher is asked to start it (launcher(8)), as board-test(8) does after the engine has booted, and reports as test(6) does: a passing check is a DEBUG line, a failing one an ERROR line after the detail it kept, and the last line says how it ended.
 It looks for the first device under `/dev/video` whose `caps` say `device vpu` (video(3), vpu(3)).
 Where there is none it prints `vpu-test: FAILED: no video device is the engine's`, with what `/dev` holds, and exits 1: board-test starts it only where the engine is bound.
 
@@ -29,11 +29,11 @@ It submits the first access unit and waits for the session to say `state awaitin
 It submits the frame buffers, the other eleven access units and an empty input with the end of stream, then reaps the frames.
 For each it checks the tag (the access unit's), the descriptor (nv12, 160 by 144, the strides and the second plane's offset in bounds), the fence on the timeline, and every visible row of the luma and chroma planes against what the stream's pictures compute to, read through the descriptor's strides.
 A frame that differs is reported by the luma rows that differ.
-It prints each frame's class flags (`reference`, `decode-only`; video(3)) as the engine set them.
+It keeps each frame's class flags as detail (DEBUG) (`reference`, `decode-only`; video(3)) as the engine set them.
 It does not queue a returned frame again at once: it holds the last three, the engine's references among them, and returns the oldest when a fourth comes, after reading it once more and comparing it with what it was; a buffer the engine wrote while the client held it fails that check, and a buffer queued too early would show in the pictures that copy from it.
 The end of stream comes back on the output port as an empty buffer with the flag, after the last frame.
-It then checks that the bitstream buffers all came back, that the `eos` event was sent and that the host copied no bytes, prints the session's `status` and the device's, and closes the session.
-Every check prints `vpu-test: ok:` or `vpu-test: FAILED:`, and the program exits 0 only if none failed.
+It then checks that the bitstream buffers all came back, that the `eos` event was sent and that the host copied no bytes, keeps the session's `status` and the device's as detail, and closes the session.
+Every check is a DEBUG line, `vpu-test: ok:`, or an ERROR line, `vpu-test: FAILED:`; the last line is `vpu-test: passed (<n> checks)` or `vpu-test: FAILED, <n> checks`, and the program exits 0 only if none failed.
 
 Then it does the same with HEVC: a Main profile stream of the same twelve pictures in the same pattern, one slice a picture, in which every coding tree block is one 16 by 16 coding unit (the video, sequence and picture parameter sets in the first access unit).
 `I` is an IDR picture (NAL type 19) of PCM coding units, `S` a P picture all of whose coding units are skipped (a copy of the picture before: the merge candidate is the zero vector, and the loop filters are off), `M` a P picture mixing skipped and PCM coding units.
@@ -47,7 +47,7 @@ The same checks are made as for the other decoders.
 Then it encodes, twice: as H.264 and as HEVC (the same clip, a `codec hevc enc` session with `profile main` and `level 90`).
 For H.264 it makes an encoder session (`codec h264 enc`, `format nv12`, `size 160 144`, the options `profile baseline`, `level 30`, `qp 20`, `gop 2`, `frame-rate 30`), gives the output port a ring pair, a timeline and ten 64 KiB write-combining buffers, and the input port a ring pair and seven frame buffers, and submits six frames and an empty input with the end of stream.
 The frames are known pictures (`VideoStreams`): two flat colours, a horizontal gradient, and the gradient with a 32 by 32 block that moves 32 samples to the right each picture.
-It collects the bitstream buffers in order and prints each one's tag, flags, size and NAL unit types.
+It collects the bitstream buffers in order and keeps each one's tag, flags, size and NAL unit types.
 It checks the stream's structure: it begins with a start code and with a sequence parameter set, a picture parameter set and an IDR slice; it has a slice for each frame, the first an I slice; the first buffer is a sync point; each fence is reached; and the sequence parameter set, read from the standard's syntax, says Baseline (`profile_idc` 66), `level_idc` 30 and 160 by 144 after cropping, as asked.
 For HEVC the structure it checks is a start code, a VPS, an SPS, a PPS and an IDR slice at the start, a slice for each frame (each the first segment of its picture) with an I slice first, and the SPS, read from the standard's syntax, saying Main (`general_profile_idc` 1), `general_level_idc` 90 and 160 by 144.
 Then it decodes the stream back through a decoder session of the codec, one buffer for each access unit, and compares each decoded picture with its source by PSNR over its luma and chroma samples, printing the PSNR and the largest sample error of each.

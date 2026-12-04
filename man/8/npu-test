@@ -25,10 +25,10 @@ It then runs a model as a program of its own would, through the accelerator clas
 5. It submits a job that names one buffer for the input and the output, which the class refuses, and reads the session's status for the copies and held counts.
 6. It unloads the model and closes the session.
 
-It prints a line for each check (`npu-test: ok: ...`), the driver's own lines for the load and the jobs (`npu-test: driver: model: ...`), and the model's budget lines (`accel.zhouyi.model_load_ms`, `accel.zhouyi.model_run_us`).
-npu-test exits 0 and prints `npu-test: passed` where the number of `jobs ok` lines grew by one, the three jobs ended with their fences, the unit wrote the output, the top class is 62 each time, the second output is the first, the refused job was refused, the host copied no bytes and the model unloaded and the session closed; where the image holds no model it says so and passes the no-op jobs alone.
+A check that passes is a DEBUG line (`npu-test: ok: ...`) and one that fails an ERROR line (test(6)); the driver's own lines for the load and the jobs (`npu-test: driver: model: ...`) are detail; the model's budget lines are always printed (`accel.zhouyi.model_load_ms`, `accel.zhouyi.model_run_us`).
+npu-test exits 0 and its last line is `npu-test: passed (<n> checks)` where the number of `jobs ok` lines grew by one, the three jobs ended with their fences, the unit wrote the output, the top class is 62 each time, the second output is the first, the refused job was refused, the host copied no bytes and the model unloaded and the session closed; where the image holds no model it says so and passes the no-op jobs alone.
 Where no NPU is bound it prints `npu-test: skipped: no NPU is bound` and exits 0; it exits 1 with a line saying why where the driver refuses `noop`, a job doesn't end or a check fails.
-It is an app in the board's images, started through launcher(8)'s `ctl`, with bootfs's `lib/firmware` mounted; its lines go to the log, and board-test(8) starts it and checks its exit.
+It is an app in the board's images, started through launcher(8)'s `ctl`, with bootfs's `lib/firmware` mounted; it reports as test(6) does, and board-test(8) starts it and checks its exit.
 
 # SEE ALSO
 

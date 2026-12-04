@@ -15,9 +15,9 @@ install-check is the last service of the system boot-install installs: `bootfs-i
 It is in no other image, so a line of it says that the installed system is the one running, not the stick that installed it.
 The launcher runs until it ends and exits with its code (launcher(8)).
 
-It says `install-check: the installed system is up`, waits up to 60 s for fs's volume at `/data`, prints fs's `status` and checks that the volume is on `/dev/sdN0/taisce` and unlocked, writes a file there and reads it back.
+It says `install-check: the installed system is up`, waits up to 60 s for fs's volume at `/data`, keeps fs's `status` as detail (DEBUG) and checks that the volume is on `/dev/sdN0/taisce` and unlocked, writes a file there and reads it back.
 If the file is there already, because an earlier boot of the installed system wrote it, it says `install-check: the volume held the file written at the last boot` first.
-Each check is a line `install-check: ok:` or `install-check: FAILED:`; the last is `install-check: passed` or `install-check: <n> failed`, and its exit code is 0 if all passed.
+A check that passes is a DEBUG line, `install-check: ok:` and what it checks; one that fails is an ERROR line, `install-check: FAILED:` and what it checks, after the last 128 lines of detail it kept (test(6)); the last line is `install-check: passed (<n> checks)` or `install-check: FAILED, <n> checks`, and the exit code is 0 if all passed.
 
 boot-install (boot/tests/boot-install.sh) runs it twice: once from the stick's request, through the boot entry the stick's loader makes and the reset it asks for, and once with the disk alone.
 The second run finds the file the first wrote, which shows that fs mounted the same Taisce volume.

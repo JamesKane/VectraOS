@@ -22,8 +22,8 @@ import Sys
 
 @main struct GPUTest {
   static func fail(_ what: String) -> Never {
-    print("gpu-test: FAILED: \(what)")
-    Process.exit(code: 1)
+    check(false, what)
+    Process.exit(code: finish())
   }
 
   /// Where the buffer is bound in the VM: the stream at its start, the timestamp
@@ -55,8 +55,7 @@ import Sys
     CeilingCheck.run(textured: textured, layout: layout, set: ceiling, ns: ns)
     compiledShadersRan(compiled)
     hardwareProbes()
-    print("gpu-test: passed")
-    Process.exit(code: 0)
+    Process.exit(code: finish())
   }
 
   /// A context with a VM, a two-page buffer bound at `base`, a group of one queue and a sync.
@@ -114,7 +113,7 @@ import Sys
     guard timestamp != 0 else { fail("the stream's timestamp reads 0") }
     guard counter == 1 else { fail("the stream's counter word reads \(counter), not 1") }
     guard let state = try? r.context.groupState(r.group), state.state == 0 else { fail("the group's state isn't clean") }
-    print("gpu-test: ok: the GPU ran a command stream (timestamp \(timestamp))")
+    check(true, "the GPU ran a command stream (timestamp \(timestamp))")
   }
 
   /// A CALL to an address nothing maps: the MMU faults, the group ends, its
@@ -146,7 +145,7 @@ import Sys
     } catch {
       guard error == .lost else { fail("a lost context's submit says \(error), not lost") }
     }
-    print("gpu-test: the fault: group state \(state.state), fatal queues \(state.fatalQueues)")
+    note("gpu-test: the fault: group state \(state.state), fatal queues \(state.fatalQueues)")
 
     // A fresh context's stream.
     let again = rig()
@@ -160,7 +159,7 @@ import Sys
     guard again.context.wait(sync: again.sync, value: 1, timeoutNanoseconds: 10_000_000_000),
       again.buffer.load(UInt64.self, at: counterOffset) == 1
     else { fail("a fresh context's stream didn't run after a fault") }
-    print("gpu-test: ok: a faulting stream ended only its group")
+    check(true, "a faulting stream ended only its group")
   }
 
   /// Submit to the counter's raise, for a job with no stream: the median of 100.
@@ -231,7 +230,7 @@ import Sys
       fail("the thread limits are unusable: threads \(reported.maxThreads), workgroup \(reported.maxWorkgroupSize),"
         + " THREAD_FEATURES \(reported.threadFeatures)")
     }
-    print("gpu-test: ok: thread limits: \(limits.maxThreadsPerCore) threads a core, workgroups of \(limits.maxThreadsPerWorkgroup),"
+    check(true, "thread limits: \(limits.maxThreadsPerCore) threads a core, workgroups of \(limits.maxThreadsPerWorkgroup),"
       + " \(limits.registersPerCore) registers and \(limits.tasksPerCore) tasks a core, \(limits.coreCount) cores")
 
     // The check: 4 workgroups of 16, the queue set up and the compute resource requested.
@@ -273,7 +272,7 @@ import Sys
     guard let state = try? context.context.groupState(context.group), state.state == 0 else {
       fail("the group's state isn't clean after the compute shader")
     }
-    print("gpu-test: ok: a compute shader ran (\(invocations) invocations, the buffer exact)")
+    check(true, "a compute shader ran (\(invocations) invocations, the buffer exact)")
 
     var times: [Int64] = []
     for i in 0..<20 {
@@ -316,20 +315,20 @@ func explainSkip(_ ns: Namespace) {
   let entries = (try? ns.list("/dev")) ?? []
   var names = ""
   for e in entries { names += " " + e.name }
-  print("gpu-test: /dev:" + names)
+  note("gpu-test: /dev:" + names)
   for e in entries where e.name.utf8.starts(with: "gpu".utf8) || e.name.utf8.starts(with: "display".utf8) {
     let channel: Handle
     do throws(NamespaceError) { channel = try ns.connect("/dev/\(e.name)/gpu") } catch {
-      print("gpu-test: /dev/\(e.name)/gpu: no connection (\(error))")
+      note("gpu-test: /dev/\(e.name)/gpu: no connection (\(error))")
       continue
     }
     var device = GPUDeviceIPC.DeviceClient(channel: channel)
     if let sets = try? device.capsets() {
       var text = ""
       for s in sets { text += " \(s)" }
-      print("gpu-test: /dev/\(e.name)/gpu: capsets" + text)
+      note("gpu-test: /dev/\(e.name)/gpu: capsets" + text)
     } else {
-      print("gpu-test: /dev/\(e.name)/gpu: capsets failed")
+      note("gpu-test: /dev/\(e.name)/gpu: capsets failed")
     }
   }
 }

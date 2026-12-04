@@ -1,0 +1,48 @@
+page test 6
+summary the report a native test program makes: a check, its detail, one summary line
+src user/test/native/Check.swift user/test/report/Report.swift
+keys test report check note finish detail summary debug error log buffer passed failed lines console
+
+# SYNOPSIS
+
+```swift
+func check(_ ok: Bool, _ what: String)
+func note(_ line: String)
+func finish() -> Int32
+var checks: Int
+var failures: Int
+```
+
+# DESCRIPTION
+
+A native test program (the `*-test` programs of the images and of the boot tests) makes its report through these functions, which it compiles in with `user/test/native/Check.swift` and `user/test/report/Report.swift`; none keeps a copy of its own.
+The program's name in each line is its service's name, the first argument it was started with.
+
+`check` is one check.
+A check that passes is the line `<name>: ok: <what>` at DEBUG; the console shows it only where the program's level is DEBUG (`croi.log=debug`, `LOG=debug`, logging(2)), so a boot that passes carries none of them.
+A check that fails is the line `<name>: FAILED: <what>` at ERROR, and counts as a failure.
+
+`note` keeps a line of detail: what a program learned, a driver's status, a probe's reading.
+It is a DEBUG line, and the program keeps the last 128 notes and passed checks in a buffer of its own.
+The first failure prints that buffer at ERROR, oldest first, before its own line, so a run that fails shows what it was doing; the buffer is not printed again for a later failure, and not at all where DEBUG already showed the lines.
+A note made after the first failure is printed at ERROR as it is made (a status read after a failure is what explains it); a passed check stays at DEBUG.
+A program that has a file or a status to show for the area a check judges prints it when that check fails, and otherwise as notes.
+
+`finish` prints the program's last line at INFO and returns its exit code.
+`<name>: passed (<n> checks)` is a run in which every check passed, and the code is 0.
+`<name>: FAILED, <n> checks` is one in which <n> failed, and the code is 1.
+A program that stops at its first failure makes the failing check and then calls `finish`.
+
+Lines that a boot's judges read are not details and are printed: `budget name=...` lines (vx-bench(1)), the `FAILED` lines, the last line, and the lines of `qemu:` commands that a test gives its host (qemu.sh).
+Every check a program makes is made at every level; the level decides only which lines are written.
+
+`checkTag` is a prefix put before the text of each check, for a program that tells its checks apart by section (vpu-test(8) names the codec).
+`within` calls its closure every 50 ms until it says yes or the seconds have gone.
+
+# SEE ALSO
+
+logging(2), debuglog(2), launcher(8), board-test(8)
+
+# BUGS
+
+A program started with a stdout ring (stdio(2)) writes its lines to the ring, which holds no severities: every line of it is a line, whatever the level.

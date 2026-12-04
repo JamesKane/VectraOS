@@ -12,14 +12,6 @@ import IPC
 import Node
 import Sys
 
-// The failed checks, and what each check's line says first: the codec the encoder test is running (the decoder's checks name theirs).
-nonisolated(unsafe) var failures = 0, checkTag = ""
-
-func check(_ condition: Bool, _ name: String) {
-  print("vpu-test: \(condition ? "ok" : "FAILED"): \(checkTag)\(name)")
-  if !condition { failures += 1 }
-}
-
 func holds(_ text: String, _ part: String) -> Bool {
   let t = Array(text.utf8), p = Array(part.utf8)
   guard p.count <= t.count else { return false }
@@ -28,10 +20,6 @@ func holds(_ text: String, _ part: String) -> Bool {
   return false
 }
 
-func finish() -> Never {
-  print("vpu-test: \(failures == 0 ? "passed" : "\(failures) failed")")
-  Process.exit(code: failures == 0 ? 0 : 1)
-}
 
 /// The picture: 160 by 144 is the smallest size the engine's decoder takes that is whole macroblocks (04 section 4.2.6: 144).
 let width = 160
@@ -126,8 +114,8 @@ final class Session {
   }
 }
 
-func print(lines text: String, prefix: String) {
-  for l in text.utf8.split(separator: 0x0A) { print("vpu-test: \(prefix): \(String(decoding: l, as: UTF8.self))") }
+func note(lines text: String, prefix: String) {
+  for l in text.utf8.split(separator: 0x0A) { note("vpu-test: \(prefix): \(String(decoding: l, as: UTF8.self))") }
 }
 
 /// The base path of the first video device that is the engine's, or nil.
@@ -237,7 +225,7 @@ func decodeBack(_ ns: Namespace, _ base: String, codec: String, _ units: [[UInt8
 /// The encoder: raw frames in, an H.264 stream out through the class, its structure read, and the stream decoded
 /// back on the engine and each picture compared with its source.
 func encodeTest(_ ns: Namespace, _ base: String, codec: String) {
-  print("vpu-test: encoder: \(codec)")
+  note("vpu-test: encoder: \(codec)")
   checkTag = "\(codec) encoder: "
   defer { checkTag = "" }
   let need = width * height * 3 / 2
@@ -265,7 +253,7 @@ func encodeTest(_ ns: Namespace, _ base: String, codec: String) {
   let started = enc.command("start\n")
   check(started, "the encoder starts on the engine")
   if !started {
-    print(lines: enc.status, prefix: "status")
+    note(lines: enc.status, prefix: "status")
     return
   }
   for i in 0..<packets.count { _ = eout.submit(SubmitSlot(buffer: UInt32(i))) }
@@ -290,7 +278,7 @@ func encodeTest(_ ns: Namespace, _ base: String, codec: String) {
       if c.flags & VideoFlags.endOfStream != 0 { ended = true }
       if c.length == 0 {
         if c.flags & VideoFlags.endOfStream == 0 { rejected += 1 }
-        print("vpu-test: encoder: an empty bitstream buffer came back: flags \(c.flags) status \(c.status) buffer \(c.buffer)")
+        note("vpu-test: encoder: an empty bitstream buffer came back: flags \(c.flags) status \(c.status) buffer \(c.buffer)")
         continue
       }
       let bytes = packets[Int(c.buffer)].map.read(at: Int(c.offset), count: Int(c.length))
@@ -301,7 +289,7 @@ func encodeTest(_ ns: Namespace, _ base: String, codec: String) {
       chunks += 1
     }
   }
-  print("vpu-test: encoder: \(chunks) bitstream buffers, \(stream.count) bytes:\(chunkLines)")
+  note("vpu-test: encoder: \(chunks) bitstream buffers, \(stream.count) bytes:\(chunkLines)")
   var consumed = 0
   while consumed < encodeFrames + 1, let done = try? ein.reap(wait: true, timeout: 5_000_000_000) { consumed += done.count }
   check(chunks > 0, "the encoder returns bitstream (\(chunks) buffers, \(stream.count) bytes)")
@@ -311,7 +299,7 @@ func encodeTest(_ ns: Namespace, _ base: String, codec: String) {
   check(firstSync, "the first bitstream buffer is a sync point")
   check(fencesOK, "each bitstream buffer's fence was reached on the timeline")
   check(holds(enc.status, "copies 0\n"), "the host copied no bytes on the encoder")
-  print(lines: enc.status, prefix: "encoder status")
+  note(lines: enc.status, prefix: "encoder status")
   _ = enc.command("close\n")
 
   // The stream's structure.
@@ -320,7 +308,7 @@ func encodeTest(_ ns: Namespace, _ base: String, codec: String) {
 
   // Back through the decoder, and each picture against its source.
   let accessUnits = VideoText.same(codec, "hevc") ? HEVCAnalysis.accessUnits(stream) : H264Analysis.accessUnits(stream)
-  print("vpu-test: encoder: \(accessUnits.count) access units of\(sizes(accessUnits)) bytes")
+  note("vpu-test: encoder: \(accessUnits.count) access units of\(sizes(accessUnits)) bytes")
   check(accessUnits.count == encodeFrames, "the stream is \(encodeFrames) access units (\(accessUnits.count))")
   guard !accessUnits.isEmpty, accessUnits.count <= 32 else { return }
   let back = decodeBack(ns, base, codec: codec, accessUnits, width: width, height: height)
@@ -329,7 +317,7 @@ func encodeTest(_ ns: Namespace, _ base: String, codec: String) {
   for f in 0..<min(accessUnits.count, encodeFrames) {
     guard let got = back.frames[f] else {
       allGood = false
-      print("vpu-test: encoder: picture \(f) is missing")
+      note("vpu-test: encoder: picture \(f) is missing")
       continue
     }
     let sum = H264Analysis.squaredError(got, sources[f])
@@ -339,7 +327,7 @@ func encodeTest(_ ns: Namespace, _ base: String, codec: String) {
     let bound = H264TestPictures.isFlat(f) ? flatBoundTenths : pictureBoundTenths
     let good = H264Analysis.psnrAtLeast(squaredError: sum, samples: got.count, tenthsOfDB: bound)
     if !good { allGood = false }
-    print("vpu-test: encoder: picture \(f) (\(H264TestPictures.isFlat(f) ? "flat" : "other"), \(accessUnits[f].count) bytes): PSNR \(tenths(psnr)), worst sample error \(worst), bound \(bound / 10) dB")
+    note("vpu-test: encoder: picture \(f) (\(H264TestPictures.isFlat(f) ? "flat" : "other"), \(accessUnits[f].count) bytes): PSNR \(tenths(psnr)), worst sample error \(worst), bound \(bound / 10) dB")
   }
   check(allGood, "every decoded picture is within its PSNR bound of its source: flat \(flatBoundTenths / 10) dB, the others \(pictureBoundTenths / 10) dB")
 }
@@ -360,7 +348,7 @@ func decodePCMTest(_ ns: Namespace, _ base: String, codec: String, make: (PCMStr
     }
     units.append(au)
   }
-  print("vpu-test: \(codec): the stream \(pattern) is \(frameCount) frames of \(width) by \(height), \(units[0].count) bytes the first")
+  note("vpu-test: \(codec): the stream \(pattern) is \(frameCount) frames of \(width) by \(height), \(units[0].count) bytes the first")
   decodeTest(ns, base, codec: codec, units: units, wanted: wanted)
 }
 
@@ -370,7 +358,7 @@ func decodeTest(_ ns: Namespace, _ base: String, codec: String, units: [[UInt8]]
   let frameCount = units.count
   var sizes = ""
   for f in 1..<frameCount { sizes += " \(units[f].count)" }
-  print("vpu-test: \(codec): the other access units are\(sizes) bytes")
+  note("vpu-test: \(codec): the other access units are\(sizes) bytes")
 
   guard let dec = Session(ns, base: base), dec.command("codec \(codec) dec\nformat nv12\n"), var din = dec.port("in"),
     var dout = dec.port("out")
@@ -388,7 +376,7 @@ func decodeTest(_ ns: Namespace, _ base: String, codec: String, units: [[UInt8]]
   let started = dec.command("start\n")
   check(started, "\(codec): the decoder starts on the engine")
   if !started {
-    print(lines: dec.status, prefix: "\(codec) status")
+    note(lines: dec.status, prefix: "\(codec) status")
     return
   }
 
@@ -398,11 +386,11 @@ func decodeTest(_ ns: Namespace, _ base: String, codec: String, units: [[UInt8]]
   let sequenced = dec.waitStatus("state awaiting\n", seconds: 5)
   check(sequenced, "\(codec): the engine reports a sequence from the first access unit")
   if !sequenced {
-    print(lines: dec.status, prefix: "\(codec) status")
+    note(lines: dec.status, prefix: "\(codec) status")
     return
   }
   let sequence = dec.event()
-  print("vpu-test: event: \(sequence)")
+  note("vpu-test: event: \(sequence)")
   var words: [String] = []
   for w in sequence.utf8.split(separator: 0x20) { words.append(String(decoding: w, as: UTF8.self)) }
   var seqW = 0, seqH = 0, seqBuffers = 0
@@ -450,7 +438,7 @@ func decodeTest(_ ns: Namespace, _ base: String, codec: String, units: [[UInt8]]
     guard let done = try? dout.reap(wait: true, timeout: 5_000_000_000) else { break }
     for c in done {
       if c.length == 0 || c.frame == nil {
-        print("vpu-test: a frame buffer came back with no picture: flags \(c.flags) status \(c.status) buffer \(c.buffer)")
+        note("vpu-test: a frame buffer came back with no picture: flags \(c.flags) status \(c.status) buffer \(c.buffer)")
         if c.flags & VideoFlags.endOfStream != 0 { lastEnd = true }
         _ = dout.submit(SubmitSlot(buffer: c.buffer))
         continue
@@ -501,7 +489,7 @@ func decodeTest(_ ns: Namespace, _ base: String, codec: String, units: [[UInt8]]
           rowsBad += " \(y)"
           n += 1
         }
-        print("vpu-test: frame \(c.tag) in buffer \(c.buffer): luma rows that differ:\(rowsBad)")
+        note("vpu-test: frame \(c.tag) in buffer \(c.buffer): luma rows that differ:\(rowsBad)")
       }
       if same { exact += 1 }
       got += 1
@@ -533,7 +521,7 @@ func decodeTest(_ ns: Namespace, _ base: String, codec: String, units: [[UInt8]]
   check(descriptorsOK, "\(codec): each frame's descriptor says nv12 \(width) by \(height) with its planes' strides \(firstBad)")
   check(exact == got && got > 0, "\(codec): every frame's pixels equal the stream's samples, byte for byte (\(exact) of \(got)) \(firstBad)")
   check(heldTotal == got && heldIntact == heldTotal, "\(codec): each frame held for \(heldMax) others was unchanged when it was returned (\(heldIntact) of \(heldTotal))")
-  print("vpu-test: picture:flags\(flagLines); \(referenceFlags) frames flagged reference, \(decodeOnlyFlags) decode-only")
+  note("vpu-test: picture:flags\(flagLines); \(referenceFlags) frames flagged reference, \(decodeOnlyFlags) decode-only")
   check(timelineOK, "\(codec): each frame's fence was reached on the timeline")
   check(lastEnd, "\(codec): the end of stream comes back on the output port")
   // The input side: each access unit and the end of stream come back consumed.
@@ -546,7 +534,7 @@ func decodeTest(_ ns: Namespace, _ base: String, codec: String, units: [[UInt8]]
     check(VideoText.same(end, "eos"), "\(codec): the end of stream is an event (\(end))")
   }
   check(holds(dec.status, "copies 0\n"), "\(codec): the host copied no bytes")
-  print(lines: dec.status, prefix: "\(codec) status")
+  note(lines: dec.status, prefix: "\(codec) status")
   check(dec.command("close\n"), "\(codec): the session closes")
 }
 
@@ -556,25 +544,25 @@ func decodeTest(_ ns: Namespace, _ base: String, codec: String, units: [[UInt8]]
     do throws(NamespaceError) {
       ns = try Namespace(Startup.current)
     } catch {
-      print("vpu-test: FAILED: no namespace")
+      Log.error("vpu-test: FAILED: no namespace")
       Process.exit(code: 1)
     }
     guard let base = findEngine(ns) else {
       // board-test starts this only where the engine is bound: no device is a failure, not a skip.
       var seen = ""
       for e in (try? ns.list("/dev")) ?? [] { seen += " " + e.name }
-      print("vpu-test: FAILED: no video device is the engine's (/dev holds:\(seen))")
+      Log.error("vpu-test: FAILED: no video device is the engine's (/dev holds:\(seen))")
       Process.exit(code: 1)
     }
-    print("vpu-test: the engine is \(base)")
-    print(lines: ns.readText("\(base)/caps") ?? "", prefix: "caps")
+    note("vpu-test: the engine is \(base)")
+    note(lines: ns.readText("\(base)/caps") ?? "", prefix: "caps")
     decodePCMTest(ns, base, codec: "h264") { PCMStream.accessUnit(width: width, height: height, coded: $0, first: $1) }
     decodePCMTest(ns, base, codec: "hevc") { HEVCPCMStream.accessUnit(width: width, height: height, coded: $0, first: $1) }
     vp9Test(ns, base)
     encodeTest(ns, base, codec: "h264")
     encodeTest(ns, base, codec: "hevc")
-    print(lines: ns.readText("\(base)/status") ?? "", prefix: "device after the encoder")
-    finish()
+    note(lines: ns.readText("\(base)/status") ?? "", prefix: "device after the encoder")
+    Process.exit(code: finish())
   }
 }
 
@@ -603,7 +591,7 @@ func structureHEVC(_ stream: [UInt8]) {
     kinds += " " + (t.map { kindNames[$0] } ?? "?")
     if firstSlice == nil { firstSlice = t }
   }
-  print("vpu-test: encoder: NAL types\(nalTypesHEVC(stream)); slices\(kinds)")
+  note("vpu-test: encoder: NAL types\(nalTypesHEVC(stream)); slices\(kinds)")
   var startCode = false
   if stream.count >= 4 {
     startCode = (stream[0] == 0 && stream[1] == 0 && stream[2] == 1) || (stream[0] == 0 && stream[1] == 0 && stream[2] == 0 && stream[3] == 1)
@@ -616,7 +604,7 @@ func structureHEVC(_ stream: [UInt8]) {
   var parsed: HEVCAnalysis.SPS?
   for u in units where u.type == 33 && parsed == nil { parsed = HEVCAnalysis.parseSPS(u.rbsp) }
   if let sps = parsed {
-    print("vpu-test: encoder: SPS profile \(sps.profile) tier \(sps.tier) level \(sps.level) \(sps.width)x\(sps.height) (coded \(sps.codedWidth)x\(sps.codedHeight)) chroma \(sps.chromaFormat) depth \(sps.lumaDepth) blocks \(1 << sps.log2MinCodingBlock) to \(1 << sps.log2CodingTreeBlock)")
+    note("vpu-test: encoder: SPS profile \(sps.profile) tier \(sps.tier) level \(sps.level) \(sps.width)x\(sps.height) (coded \(sps.codedWidth)x\(sps.codedHeight)) chroma \(sps.chromaFormat) depth \(sps.lumaDepth) blocks \(1 << sps.log2MinCodingBlock) to \(1 << sps.log2CodingTreeBlock)")
     check(sps.profile == 1, "the SPS says Main, as asked (general_profile_idc \(sps.profile))")
     check(sps.level == encodeLevelHEVC, "the SPS says level 3.0, as asked (general_level_idc \(sps.level))")
     check(sps.width == width && sps.height == height, "the SPS says \(width) by \(height) (\(sps.width) by \(sps.height))")
@@ -646,7 +634,7 @@ func structureH264(_ stream: [UInt8]) {
     kinds += " " + kindNames[k]
     if firstSlice == nil { firstSlice = k }
   }
-  print("vpu-test: encoder: NAL types\(nalTypes(stream)); slices\(kinds)")
+  note("vpu-test: encoder: NAL types\(nalTypes(stream)); slices\(kinds)")
   var startCode = false
   if stream.count >= 4 {
     startCode = (stream[0] == 0 && stream[1] == 0 && stream[2] == 1) || (stream[0] == 0 && stream[1] == 0 && stream[2] == 0 && stream[3] == 1)
@@ -658,7 +646,7 @@ func structureH264(_ stream: [UInt8]) {
   var parsed: H264Analysis.SPS?
   for u in units where u.type == 7 && parsed == nil { parsed = H264Analysis.parseSPS(u.rbsp) }
   if let sps = parsed {
-    print("vpu-test: encoder: SPS profile \(sps.profile) constraints \(sps.constraints) level \(sps.level) \(sps.width)x\(sps.height) (\(sps.macroblocksAcross)x\(sps.macroblocksDown) macroblocks) chroma \(sps.chromaFormat) reference frames \(sps.referenceFrames)")
+    note("vpu-test: encoder: SPS profile \(sps.profile) constraints \(sps.constraints) level \(sps.level) \(sps.width)x\(sps.height) (\(sps.macroblocksAcross)x\(sps.macroblocksDown) macroblocks) chroma \(sps.chromaFormat) reference frames \(sps.referenceFrames)")
     check(sps.profile == 66, "the SPS says Baseline, as asked (profile_idc \(sps.profile))")
     check(sps.level == encodeLevel, "the SPS says level 3.0, as asked (level_idc \(sps.level))")
     check(sps.width == width && sps.height == height, "the SPS says \(width) by \(height) (\(sps.width) by \(sps.height))")
@@ -687,6 +675,6 @@ func vp9Test(_ ns: Namespace, _ base: String) {
   }
   var wanted: [[UInt8]] = []
   for f in 0..<VP9Sample.pictures { wanted.append(VP9Sample.nv12(frame: f)) }
-  print("vpu-test: vp9: the sample is \(ivf.frames.count) frames of \(width) by \(height), \(sizes(ivf.frames)) bytes")
+  note("vpu-test: vp9: the sample is \(ivf.frames.count) frames of \(width) by \(height), \(sizes(ivf.frames)) bytes")
   decodeTest(ns, base, codec: "vp9", units: ivf.frames, wanted: wanted)
 }

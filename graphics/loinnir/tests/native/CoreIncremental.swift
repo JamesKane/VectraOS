@@ -51,7 +51,7 @@ extension CoreCases {
       var px = try readBack(list, target)
       let runs = mali.incrementalRuns - before
       var result = judgeUniform(px, w, h, name, [100, 50, 0, 255])
-      print("loinnir-test: \(name): \(n) additive draws over \(w) x \(h): the handler ran \(runs) times, \(result.wrong) of \(result.judged) pixels wrong")
+      note("loinnir-test: \(name): \(n) additive draws over \(w) x \(h): the handler ran \(runs) times, \(result.wrong) of \(result.judged) pixels wrong")
       if runs == 0 { bad("\(name): the handler never ran: the pass fitted the heap") }
       if result.wrong == 0 && runs > 0 {
         ok("\(name): a pass of \(n) draws over a heap of one chunk, rendered in \(runs) parts, \(result.judged) pixels exact within 1")
@@ -80,7 +80,7 @@ extension CoreCases {
       let depthRuns = mali.incrementalRuns - beforeDepth
       // The second set of draws is behind the first's depth: it adds nowhere, unless the depth was lost between the parts.
       result = judgeUniform(px, w, h, "\(name) with depth", [100, 0, 0, 255])
-      print("loinnir-test: \(name) with depth: the handler ran \(depthRuns) times, \(result.wrong) of \(result.judged) pixels wrong")
+      note("loinnir-test: \(name) with depth: the handler ran \(depthRuns) times, \(result.wrong) of \(result.judged) pixels wrong")
       if depthRuns == 0 { bad("\(name) with depth: the handler never ran") }
       if result.wrong == 0 && depthRuns > 0 {
         ok("\(name): the same with a depth attachment kept across the parts (the depth tested after each), rendered in \(depthRuns) parts, \(result.judged) pixels exact within 1")
@@ -141,7 +141,7 @@ extension CoreCases {
         if wrong <= 4 { bad("masked samples: \(label): pixel \(i / 4) sample \(i % 4) reads \(got[i]), expected \(want[i % 4])") }
       }
     }
-    print("loinnir-test: masked samples: \(label): per-sample means \(means[0]) \(means[1]) \(means[2]) \(means[3]) (want \(want[0]) \(want[1]) \(want[2]) \(want[3])), \(wrong) of \(got.count) wrong")
+    note("loinnir-test: masked samples: \(label): per-sample means \(means[0]) \(means[1]) \(means[2]) \(means[3]) (want \(want[0]) \(want[1]) \(want[2]) \(want[3])), \(wrong) of \(got.count) wrong")
     if wrong == 0 { ok("masked samples: \(label): every sample of the 4-sample image reads what its own draw wrote, \(got.count) fetches exact") }
   }
 
@@ -233,7 +233,7 @@ extension CoreCases {
       // The CTS also wants the occlusion count of the samples that passed: 64 pixels of 2 samples each.
       if let set = counted {
         let count = try d.results(set, first: 0, count: 1)[0]
-        print("loinnir-test: masked samples: the occlusion count of the masked draw is \(count) (want 128)")
+        note("loinnir-test: masked samples: the occlusion count of the masked draw is \(count) (want 128)")
         if count != 128 { bad("masked samples: an occlusion count over a draw of 64 pixels under a mask of 2 samples of 4 reads \(count), expected 128") }
       }
     }

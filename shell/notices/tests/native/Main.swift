@@ -69,7 +69,7 @@ func attributes(_ ns: Namespace, _ name: String) -> [NodeIPC.Attribute] {
 @main struct NoticesTest {
   static func main() {
     guard let ns = processNamespace() else {
-      print("notices-test: FAILED: no namespace")
+      Log.error("notices-test: FAILED: no namespace")
       Process.exit(code: 1)
     }
     check(within(60) { says(ns, "ready") && says(ns, "clipboard open") },
@@ -150,7 +150,6 @@ func attributes(_ ns: Namespace, _ name: String) -> [NodeIPC.Attribute] {
     check(ns.writeText("/svc/notices/ctl", "clear"), "the clips are cleared")
     check(within(10) { says(ns, "clips 0") } && (try? ns.list("/data/Clips"))?.isEmpty == true,
           "every clip and its file goes")
-    print(failures == 0 ? "notices-test: all passed" : "notices-test: \(failures) FAILED")
-    Process.exit(code: failures == 0 ? 0 : 1)
+    Process.exit(code: finish())
   }
 }

@@ -94,12 +94,12 @@ final class FrameBudgets {
     let m = samples[samples.count / 2]
     let p = m.profile
     func us(_ ns: UInt64) -> String { "\(ns / 1000).\(ns / 100 % 10)" }
-    print("loinnir-test: frame \(name): \(m.total) us a round trip (fastest \(samples[0].total), slowest \(samples[samples.count - 1].total));"
+    note("loinnir-test: frame \(name): \(m.total) us a round trip (fastest \(samples[0].total), slowest \(samples[samples.count - 1].total));"
       + " submit returned after \(m.submit) us: plan \(us(p.planNanoseconds)), layout \(us(p.buildNanoseconds)), driver"
       + " \(us(p.submitNanoseconds)), waits inside \(us(p.waitNanoseconds)) us; \(p.steps) steps, \(p.submits) submits,"
       + " \(p.buffers) buffers made")
     // A line of its own: the console cuts long ones.
-    print("loinnir-test: frame \(name): of the plan the draws took \(us(p.drawNanoseconds)) us; of the layout the pass recipe"
+    note("loinnir-test: frame \(name): of the plan the draws took \(us(p.drawNanoseconds)) us; of the layout the pass recipe"
       + " \(us(p.recipeNanoseconds)) us and its copy into the GPU's memory \(us(p.copyNanoseconds)) us")
     print("budget name=\(budget) value=\(m.total) unit=us")
     return m.total
@@ -109,7 +109,7 @@ final class FrameBudgets {
   /// timestamp, the GPU's time between them, and its last to the waiting thread's running again, in microseconds.
   func place(_ name: String, _ body: (inout GPUCommandList) -> Void) throws(GPUError) {
     guard let set = stamps, let mali, mali.counterTicks != 0, mali.counterFrequencyHertz == 1_000_000_000 else {
-      print("loinnir-test: frame \(name): not placed (no timestamps, or a counter not at 1 GHz)")
+      note("loinnir-test: frame \(name): not placed (no timestamps, or a counter not at 1 GHz)")
       return
     }
     var list = GPUCommandList()
@@ -135,7 +135,7 @@ final class FrameBudgets {
     onGPU.sort()
     back.sort()
     let m = Self.rounds / 2
-    print("loinnir-test: frame \(name), placed: the GPU starts \(toGPU[m]) us after the submit returns, takes \(onGPU[m]) us,"
+    note("loinnir-test: frame \(name), placed: the GPU starts \(toGPU[m]) us after the submit returns, takes \(onGPU[m]) us,"
       + " and the waiting thread runs \(back[m]) us after it ends (medians)")
   }
 
@@ -173,7 +173,7 @@ final class FrameBudgets {
       let v = col[col.count / 2]
       line += " \(v / 10).\(v % 10)"
     }
-    print(line)
+    note(line)
   }
 
   /// GL's frame (glmark2's off-screen one): a colour target that is drawn and sampled but never copied, and a depth buffer that is
@@ -231,7 +231,7 @@ final class FrameBudgets {
     if left != [255, 0, 0, 255] || right != [0, 255, 0, 255] {
       throw GPUError.invalid("GL's frame drew \(left) on the left and \(right) on the right, not red and green")
     }
-    print("loinnir-test: ok: frame: GL's frame (colour and depth AFBC on Mali), its depth kept and its colour sampled, exact at both halves")
+    reportCheck(true, "frame: GL's frame (colour and depth AFBC on Mali), its depth kept and its colour sampled, exact at both halves")
     gpu.destroy(colour)
     gpu.destroy(depth)
   }
@@ -261,7 +261,7 @@ final class FrameBudgets {
         case .noDevice(let w): why = "no device: " + w
         case .lost: why = "the GPU was lost"
         }
-        print("loinnir-test: FAILED: frame \(name): " + why)
+        Log.error("loinnir-test: FAILED: frame \(name): " + why)
       }
     }
     attempt("empty") { () throws(GPUError) in _ = try measure("empty", "gpu.mali.frame_empty_us", GPUCommandList()) }
@@ -325,7 +325,7 @@ final class FrameBudgets {
       let centre = (32 * 64 + 32) * 4
       let got = [unsafe px[centre], unsafe px[centre + 1], unsafe px[centre + 2], unsafe px[centre + 3]]
       if got != [255, 0, 0, 255] { throw GPUError.invalid("a new device's first pass after a transfer drew \(got)") }
-      print("loinnir-test: ok: frame: a new device's first pass, after a transfer on the compute queue, drew")
+      reportCheck(true, "frame: a new device's first pass, after a transfer on the compute queue, drew")
     }
     attempt("GL's frame") { () throws(GPUError) in try glFrame() }
     // The same frames on a device whose passes are a stream on each of two queues (`MaliDevice.singleQueuePasses` off).
@@ -345,7 +345,7 @@ final class FrameBudgets {
       if p != [255, 0, 0, 255] { throw GPUError.invalid("two queues a pass left \(p) at the centre") }
       try probe.glFrame("_two_queues")
     }
-    print("loinnir-test: frame budgets: \(failed == 0 ? "done" : "\(failed) FAILED")")
+    note("loinnir-test: frame budgets: \(failed == 0 ? "done" : "\(failed) FAILED")")
     return failed
   }
 }

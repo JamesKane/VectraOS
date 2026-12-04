@@ -39,7 +39,7 @@ extension GPUTest {
 
   /// Say a check failed and go on; the run fails after the compiled checks.
   static func softFail(_ what: String) {
-    print("gpu-test: FAILED: \(what)")
+    check(false, what)
     compiledFailures.append(what)
   }
 
@@ -53,7 +53,7 @@ extension GPUTest {
       fail("the compiler refused \(name): \(error)")
     }
     let took = micros(Clock.monotonic() - start)
-    print("gpu-test: compiled \(name): \(compiled.instructions.count) instructions, \(compiled.registersUsed) registers,"
+    note("gpu-test: compiled \(name): \(compiled.instructions.count) instructions, \(compiled.registersUsed) registers,"
       + " \(compiled.spillSlots) spills, workgroup memory \(compiled.shader.workgroupMemoryBytes) bytes, \(took) us")
     return (compiled, took)
   }
@@ -234,7 +234,7 @@ extension GPUTest {
     if idCheck.wrong != 0 {
       softFail("compiled globalID is wrong in \(idCheck.wrong) words: \(idCheck.first)")
     } else {
-      print("gpu-test: ok: compiled globalID ran (64 invocations, the buffer exact)")
+      check(true, "compiled globalID ran (64 invocations, the buffer exact)")
     }
 
     // y = a * x + y for the first n of 128 elements. The backend multiplies and adds, each rounded; so
@@ -264,11 +264,11 @@ extension GPUTest {
     } else if saxpyCheck.wrong != 0 {
       softFail("compiled saxpy is wrong in \(saxpyCheck.wrong) words: \(saxpyCheck.first)")
     } else {
-      print("gpu-test: ok: compiled saxpy ran (128 invocations, \(n) results bit-exact)")
+      check(true, "compiled saxpy ran (128 invocations, \(n) results bit-exact)")
     }
     // Which instruction is wrong, in variants of saxpy's listing, on this board run.
     let probesWrong = probeSaxpy(set.saxpy)
-    print("gpu-test: probes: \(probesWrong) of the variants differ from the CPU's")
+    note("gpu-test: probes: \(probesWrong) of the variants differ from the CPU's")
 
     // Each workgroup of 64 sums its 64 inputs in workgroup memory, with barriers.
     var input: [UInt32] = []
@@ -288,7 +288,7 @@ extension GPUTest {
     } else if reduceCheck.wrong != 0 {
       softFail("compiled reduce is wrong in \(reduceCheck.wrong) sums: \(reduceCheck.first)")
     } else {
-      print("gpu-test: ok: compiled reduce ran (4 workgroups of 64, workgroup memory and barriers, the sums exact)")
+      check(true, "compiled reduce ran (4 workgroups of 64, workgroup memory and barriers, the sums exact)")
     }
     if let first = compiledFailures.first {
       fail("\(compiledFailures.count) compiled checks failed, the first: \(first)")

@@ -10,20 +10,8 @@ import IPC
 import Node
 import Sys
 
-nonisolated(unsafe) var failures = 0
-
-func check(_ condition: Bool, _ name: String) {
-  print("npu-test: \(condition ? "ok" : "FAILED"): \(name)")
-  if !condition { failures += 1 }
-}
-
-func finish() -> Never {
-  print("npu-test: \(failures == 0 ? "passed" : "\(failures) failed")")
-  Process.exit(code: failures == 0 ? 0 : 1)
-}
-
 func fail(_ what: String) -> Never {
-  print("npu-test: FAILED: \(what)")
+  Log.error("npu-test: FAILED: \(what)")
   Process.exit(code: 1)
 }
 
@@ -110,17 +98,17 @@ func printBudgets(_ status: String) {
     let tree = "/svc/devmgr/drivers/" + host
     let before = ns.readText(tree + "/status") ?? ""
     let okBefore = countOK(before)
-    print("npu-test: \(host): the driver's own run: \(okBefore == 1 ? "jobs ok" : "no jobs ok")")
+    note("npu-test: \(host): the driver's own run: \(okBefore == 1 ? "jobs ok" : "no jobs ok")")
     guard ns.writeText(tree + "/ctl", "noop\n") else { fail("the driver refused `noop`") }
     let after = ns.readText(tree + "/status") ?? ""
     var inRun = false
     for l in lines(after) {
       if l.utf8.starts(with: "ctl run".utf8) { inRun = true }
-      if inRun { print("npu-test: \(l)") }
+      if inRun { note("npu-test: \(l)") }
     }
     guard countOK(after) == okBefore + 1 else { fail("the jobs didn't all end (a `jobs ok` line is missing)") }
     runModel(ns)
-    finish()
+    Process.exit(code: finish())
   }
 
   /// The model through the class.
@@ -154,7 +142,7 @@ func printBudgets(_ status: String) {
     if let bytes = try? ctl.read("", offset: 0, max: 256) { event = String(decoding: bytes.dropLast(), as: UTF8.self) }
     check(loadedWrite && event.utf8.elementsEqual("loaded 1 1".utf8), "the model loads (\(event))")
     var status = ns.readText("\(session)/status") ?? ""
-    for l in lines(status) { print("npu-test: session: \(l)") }
+    for l in lines(status) { note("npu-test: session: \(l)") }
     check(holds(status, "input 0 s8 150528 ") && holds(status, "output 0 s8 1000 "), "the session lists the model's tensors")
     guard loadedWrite, event.utf8.elementsEqual("loaded 1 1".utf8) else { finishAfter(&ctl) }
 
@@ -169,7 +157,7 @@ func printBudgets(_ status: String) {
       outBuf.map.write([UInt8](repeating: 0x55, count: 1000), at: 0)
       _ = io.submit(SubmitJob(tag: UInt64(round), inputs: [0], outputs: [1]))
       guard let done = try? io.reap(wait: true, timeout: 10_000_000_000), done.count == 1 else {
-        print("npu-test: no completion for job \(round): \(ns.readText("\(session)/status") ?? "")")
+        note("npu-test: no completion for job \(round): \(ns.readText("\(session)/status") ?? "")")
         failures += 1
         break
       }
@@ -197,7 +185,7 @@ func printBudgets(_ status: String) {
     check(holds(status, "held 0 "), "every buffer is the client's again")
     let device = ns.readText("\(base)/status") ?? ""
     check(holds(device, "budget name=accel.copies value=0 unit=bytes limit=0\n"), "the device's copies budget is 0")
-    for l in lines(device) where l.utf8.starts(with: "model:".utf8) || l.utf8.starts(with: "job:".utf8) { print("npu-test: driver: \(l)") }
+    for l in lines(device) where l.utf8.starts(with: "model:".utf8) || l.utf8.starts(with: "job:".utf8) { note("npu-test: driver: \(l)") }
     finishAfter(&ctl)
   }
 
@@ -207,6 +195,6 @@ func printBudgets(_ status: String) {
     check(unloaded, "the model unloads")
     let closed = (try? ctl.write("", offset: 0, Array("close\n".utf8))) != nil
     check(closed, "the session closes")
-    finish()
+    Process.exit(code: finish())
   }
 }

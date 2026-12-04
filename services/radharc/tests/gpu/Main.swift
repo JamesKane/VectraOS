@@ -39,7 +39,7 @@ func matchTheCPU(_ ns: Namespace) {
     check(false, "a GPU renderer at 1080p")
     return
   }
-  print("compose-test: the renderer is on \(gpu.backend)")
+  note("compose-test: the renderer is on \(gpu.backend)")
   let imageWidth = 800, imageHeight = 600
   let image = UnsafeMutablePointer<UInt32>.allocate(capacity: imageWidth * imageHeight)
   for y in 0..<imageHeight {
@@ -84,7 +84,7 @@ func matchTheCPU(_ ns: Namespace) {
       for k in 0..<width * height where unsafe again[k] != fromGPU[k] { changed += 1 }
     }
     unsafe again.deallocate()
-    print("compose-test: \(name): a second GPU frame of the same scene differs from the first in \(changed) pixels")
+    note("compose-test: \(name): a second GPU frame of the same scene differs from the first in \(changed) pixels")
     scene.damageAll()
     unsafe scene.compose(scene.takeDamage(), into: fromCPU, stride: width) { c in
       var rows = InlineArray<16, UInt8>(repeating: 0)
@@ -113,18 +113,18 @@ func matchTheCPU(_ ns: Namespace) {
         at = k
       }
     }
-    print("compose-test: \(name): the GPU's 1080p frame differs from the CPU's by at most \(most) steps (at \(at % width), "
+    note("compose-test: \(name): the GPU's 1080p frame differs from the CPU's by at most \(most) steps (at \(at % width), "
       + "\(at / width): \(unsafe fromGPU[at]) against \(unsafe fromCPU[at])), \(beyondOne) pixels by more than 1, "
       + "\(beyondThree) by more than 3 of \(width * height)")
     if beyondThree > 0 {
-      print("compose-test: \(name): the pixels that differ lie in x \(box.x0)...\(box.x1), y \(box.y0)...\(box.y1), the first:\(samples)")
+      note("compose-test: \(name): the pixels that differ lie in x \(box.x0)...\(box.x1), y \(box.y0)...\(box.y1), the first:\(samples)")
       // What the display list draws over the first of them, in order: kind (0 fill, 1 image, 2 glyph, 3 cursor, 4 dim,
       // 5 seal), the rectangle, the source and the colour.
       var list = DrawList()
       scene.displayList(Rect(x: 0, y: 0, width: width, height: height), into: &list)
       for (n, q) in list.quads.enumerated()
       where Int(q.x) <= at % width && Int(q.x + q.width) > at % width && Int(q.y) <= at / width && Int(q.y + q.height) > at / width {
-        print("compose-test: \(name): instance \(n) of \(list.quads.count): kind \(q.kind) at \(Int(q.x)), \(Int(q.y)) "
+        note("compose-test: \(name): instance \(n) of \(list.quads.count): kind \(q.kind) at \(Int(q.x)), \(Int(q.y)) "
           + "\(Int(q.width)) x \(Int(q.height)) from \(q.sx), \(q.sy) texture \(q.texture) color \(q.color)")
       }
     }
@@ -163,7 +163,7 @@ func displayPinsTargets(_ ns: Namespace, _ gpu: GPURenderer) {
     check(attached == 2, "display\(n) pins both of the GPU's 1080p targets (Radharc's scanout direct)")
     return
   }
-  print("compose-test: no display with an output: the targets' pins aren't checked")
+  note("compose-test: no display with an output: the targets' pins aren't checked")
 }
 
 func compose1080(_ ns: Namespace) {
@@ -211,7 +211,7 @@ func compose1080(_ ns: Namespace) {
   static func main() {
     // The process's namespace, which the SDK (Loinnir's window) shares: a Startup's handles are taken once.
     guard let ns = Namespace.process else {
-      print("compose-test: FAILED: no namespace")
+      Log.error("compose-test: FAILED: no namespace")
       Process.exit(code: 1)
     }
     // `compose-test desktop` (the board's desktop image): the frames of programs shown by the Radharc that runs the
@@ -303,7 +303,7 @@ func compose1080(_ ns: Namespace) {
       } else {
         check(false, "the GPU's targets are exported")
       }
-      print("compose-test: the 4K frames are drawn into targets shown as they are (scanout direct)")
+      note("compose-test: the 4K frames are drawn into targets shown as they are (scanout direct)")
     }
     let shadow = UnsafeMutablePointer<UInt32>.allocate(capacity: width * height)
     for name in ["platinum-indigo", "neon-tab"] {
@@ -351,7 +351,7 @@ func compose1080(_ ns: Namespace) {
       if gpu.direct && !times.isEmpty {
         // The last frame read back for the checks: the GPU's copy into memory the CPU reads, then the CPU's copy of it.
         try? unsafe gpu.readFront(Rect(x: 0, y: 0, width: width, height: height), into: shadow)
-        print("compose-test: \(name): 4K frame read back, for the checks only (not in the budget): copy \(gpu.lastReadback) ns, "
+        note("compose-test: \(name): 4K frame read back, for the checks only (not in the budget): copy \(gpu.lastReadback) ns, "
           + "shadow \(gpu.lastShadowCopy) ns")
       }
       if !times.isEmpty {
@@ -360,7 +360,7 @@ func compose1080(_ ns: Namespace) {
         copies.sort()
         // Where the frame's time goes (medians, ns): the uploads and the draw, the copy into the buffer the CPU reads
         // (both in the budget below), and the CPU's copy of the frame from that buffer into the shadow (not in it).
-        print("compose-test: \(name): 4K frame: draw \(draws[draws.count / 2]) ns, readback \(reads[reads.count / 2]) ns, "
+        note("compose-test: \(name): 4K frame: draw \(draws[draws.count / 2]) ns, readback \(reads[reads.count / 2]) ns, "
           + "shadow copy \(copies[copies.count / 2]) ns")
       }
       // The topmost window's middle is its colour, exactly or within a step
@@ -381,9 +381,8 @@ func compose1080(_ ns: Namespace) {
         + (native ? "" : " target=1500000"))
     }
     unsafe shadow.deallocate()
-    if failures == 0 { print("compose-test: ok: Radharc's GPU renderer composed on \(gpu.backend)") }
-    print(failures == 0 ? "compose-test: all passed" : "compose-test: \(failures) FAILED")
-    Process.exit(code: failures == 0 ? 0 : 1)
+    if failures == 0 { check(true, "Radharc's GPU renderer composed on \(gpu.backend)") }
+    Process.exit(code: finish())
   }
 }
 
@@ -417,6 +416,5 @@ func desktop(_ ns: Namespace) -> Never {
   }
   loinnirPresentCheck(ns)
   importedWindowCheck(ns)
-  print(failures == 0 ? "compose-test: all passed" : "compose-test: \(failures) FAILED")
-  Process.exit(code: failures == 0 ? 0 : 1)
+  Process.exit(code: finish())
 }

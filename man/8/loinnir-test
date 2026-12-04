@@ -17,11 +17,11 @@ It needs `/dev` from devmgr, as every GPU program does.
 It first draws a triangle through the root pointer, once with a constant colour (a fragment shader of no inputs) and once with a colour from the vertices, into a 64 by 64 image cleared to blue.
 Every pixel more than a pixel from the diagonal must be exactly the triangle's colour if inside and exactly the clear if outside.
 Then it samples a texture from the heap by index over a 32 by 32 target, and checks that two submissions count up the timeline.
-Its lines say `loinnir-test: ok: Loinnir drew a triangle on the core` once the first draws.
+It reports as test(6) does: a passing check is a DEBUG line, `loinnir-test: ok: Loinnir drew a triangle on the core` for the first, a failing one an ERROR line, `loinnir-test: FAILED:` and what failed, after the last 128 lines of detail; its other lines are detail, and its `budget` lines are always printed.
 
 On the Vulkan backend (Venus under QEMU, or a host's Vulkan) it goes on to the core's full feature set.
-It first prints the device's name, its limits, and the feature flags in groups (queues and draws, images, samplers, pipeline state, commands, shaders, viewports and sparse), each as the flags the device has, a slash, and the ones it lacks: `loinnir-test: features images: ... / ...`.
-Then it runs these cases, each of which prints `loinnir-test: ok: core: ...` and what it judged, or `loinnir-test: skip: core: ...` and why:
+It first keeps the device's name, its limits, and the feature flags in groups (queues and draws, images, samplers, pipeline state, commands, shaders, viewports and sparse), each as the flags the device has, a slash, and the ones it lacks: `loinnir-test: features images: ... / ...`.
+Then it runs these cases, each of which passes as `loinnir-test: ok: core: ...` and what it judged, or is noted as `loinnir-test: skip: core: ...` with why:
 
 - depth: four rectangles at different depths, drawn out of order with the depth test, and one whose depth crosses another's; each pixel against the nearest rectangle there (a pixel where two depths are within 0.005 is not judged);
 - stencil: a mask built by replacing and incrementing the stencil value in two overlapping rectangles, then two draws that pass where it equals 2 and 1, the second with the reference set by the pass where the device has dynamic state; exact;
@@ -56,7 +56,6 @@ Then it runs these cases, each of which prints `loinnir-test: ok: core: ...` and
 On the Mali backend, after the feature checks, a device of its own whose tiler heap may grow to one chunk (`MaliDevice.tilerMaxChunks`) draws two passes of 256 additive rectangles over a target of 4096 by 2048, far more polygon list than the heap holds, so the firmware has no chunk to grant and runs the pass's handler (gpucore(2), the render passes rendered a part at a time): the first judges every pixel of its first three rows and of every 61st (the red of a column is the count of rectangles over it, within 1); the second has a depth attachment kept across the parts, its second 128 rectangles behind the first's, which add only where the depth was lost. Each requires `incrementalRuns` to have counted the handler's runs, and prints how many.
 
 On the Mali backend a last resource case runs 97 passes of 10 layers (two tiler contexts) in a row, the last judged exactly, and requires the tiler heap's context and its chunk's header to read the same after 48 of them as after one pass of one layer; it then prints those words after 48 more passes made to hand back only the last context's chunks (`loinnir-test: heap words`), a probe of whether that leak shows.
-The lines of the multisampling, layers, clear, copy, blit, transfer and kept cases, and every skip, are printed again after the resource cases, as the board's serial console drops lines.
 
 A case runs only if the device reports the features it uses, and is skipped, with the missing feature named, if it doesn't.
 
@@ -70,10 +69,10 @@ It also runs the resource cases of ResourceCases.swift, among them import and pr
 The texel-buffer checks are two compute shaders through the heap's arrays: one fetches four views (r32float, rgba8, rg32float and r8) as a vec4 and the sizes of each, and every channel is judged, among them the channels a format lacks, which must read (R, 0, 0, 1) and (R, G, 0, 1); the other reads a storage texel buffer, stores to it and reads again, in program order.
 Where the device claims atomics on texel buffers a third check fetches, stores and adds atomically; a device that does not claim them prints what an atomic add did as a probe (`loinnir-test: atomic probe:`) and is not judged on it.
 A case whose commands the device refuses with `.unsupported` is skipped with the device's words, and the log shows it; any other failure of a call, and any pixel outside its tolerance, fails the program.
-Each case prints how long it took, and a last line says how many passed and were skipped, with the total time.
+Each case notes how long it took, and a line says how many passed and were skipped, with the total time.
 
 On the board (the Mali backend) it does the first three only, and says that the others are judged by that backend's own tests.
-It prints `loinnir-test: passed` and exits 0 if nothing failed, and `loinnir-test: FAILED:` and what failed, and exits 1, otherwise.
+Its last line is `loinnir-test: passed (<n> checks)` and it exits 0 if nothing failed; otherwise it is `loinnir-test: FAILED, <n> checks`, and the exit code is 1.
 
 In boot-venus's image it is a service that runs beside vulkan-test(8) and compose-test, which waits for it and fails if it did not exit with code 0; board-test(8) starts it.
 

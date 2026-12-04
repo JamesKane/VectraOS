@@ -23,11 +23,36 @@ import IPC
 import Node
 import Sys
 
-nonisolated(unsafe) var failures = 0
+/// A status dump, kept for the end (D209): DEBUG, or ERROR when a check naming one of `about` failed. A run that
+/// passes carries none of the drivers' files on the console (`cat /svc/*/status` shows them); one that fails shows
+/// those of the driver it failed on.
+nonisolated(unsafe) var dumps: [(about: [String], lines: [String])] = []
 
-func check(_ condition: Bool, _ name: String) {
-  print("board-test: \(condition ? "ok" : "FAILED"): \(name)")
-  if !condition { failures += 1 }
+func dump(_ about: [String], _ lines: [String]) {
+  if !lines.isEmpty { dumps.append((about, lines)) }
+}
+
+/// The drivers (a host name's start, as `vpu-`) a failed test program ran on: their status is printed at ERROR too,
+/// since a program's check names the program, not the host.
+nonisolated(unsafe) var implicated: [String] = []
+
+/// A test program's check, which implicates the driver `on` if it fails.
+func check(_ ok: Bool, _ what: String, on driver: String) {
+  check(ok, what)
+  if !ok { implicated.append(driver) }
+}
+
+/// Prints the dumps: those a failed check names at ERROR, the rest at DEBUG.
+func flushDumps() {
+  for d in dumps {
+    let failed = testReport.failedNames.contains { name in d.about.contains { holds(name, $0) } }
+      || implicated.contains { driver in d.about.contains { $0.utf8.starts(with: driver.utf8) } }
+    if failed {
+      for l in d.lines { Log.error(l) }
+    } else if Log.enabled(Log.Severity.debug) {
+      for l in d.lines { Log.debug(l) }
+    }
+  }
 }
 
 /// Whether two strings' bytes are the same.
@@ -64,7 +89,7 @@ func devices(_ ns: Namespace, until deadline: Int64) -> [String] {
     let f = l.utf8.split(separator: 0x20).map { String(decoding: $0, as: UTF8.self) }
     guard f.count >= 6, !same(f[3], "-") else { continue }
     hosts.append(f[3])
-    print("board-test: devmgr: \(l)")
+    dump([f[3]], ["board-test: devmgr: \(l)"])
     // A platform device firmware puts behind no IOMMU (the Sky1's USB
     // hosts) DMAs straight to memory; a PCI function never may.
     if f[0].utf8.starts(with: "acpi-".utf8) {
@@ -76,7 +101,7 @@ func devices(_ ns: Namespace, until deadline: Int64) -> [String] {
   }
   check(!hosts.isEmpty, "devmgr bound a device")
   let iommus = ns.readText("/svc/devmgr/iommus") ?? ""
-  for l in lines(iommus) { print("board-test: iommu: \(l)") }
+  dump(["IOMMU"], lines(iommus).map { "board-test: iommu: \($0)" })
   check(!lines(iommus).isEmpty && lines(iommus).allSatisfy { holds($0, " ok") }, "every IOMMU is the kernel's")
   return hosts
 }
@@ -87,7 +112,7 @@ func disks(_ ns: Namespace) {
   let names = ((try? ns.list("/dev")) ?? []).map { $0.name }.filter { $0.utf8.starts(with: "sd".utf8) }
   for d in names {
     let ctl = ns.readText("/dev/\(d)/ctl") ?? ""
-    for l in lines(ctl) { print("board-test: \(d): \(l)") }
+    dump([d], lines(ctl).map { "board-test: \(d): \($0)" })
     check(lines(ctl).contains { $0.utf8.starts(with: "geometry ".utf8) }, "\(d) answers with its geometry")
   }
 }
@@ -110,7 +135,7 @@ func volume(_ ns: Namespace) {
     sleep(until: Clock.monotonic() + 100_000_000)
     made = try? ns.create("/data/board-test", kind: .file)
   }
-  if made == nil { print("board-test: /data/board-test can't be made") }
+  if made == nil { note("board-test: /data/board-test can't be made") }
   if var f = made {
     written = true
     var at = 0
@@ -134,7 +159,7 @@ func network(_ ns: Namespace, until deadline: Int64) {
   let stats = waitFor(ns, "/net/ether0/stats", until: deadline) { holds($0, "link: 1\n") }
   check(holds(stats, "link: 1\n"), "/net/ether0's link comes up")
   let local = waitFor(ns, "/net/ipifc/0/local", until: deadline) { t in lines(t).contains { holds($0, ".") } }
-  for l in lines(ns.readText("/net/ipifc/0/status") ?? "") { print("board-test: ipifc: \(l)") }
+  dump(["/net/ether0"], lines(ns.readText("/net/ipifc/0/status") ?? "").map { "board-test: ipifc: \($0)" })
   check(lines(local).contains { holds($0, ".") }, "net takes an IPv4 address on /net/ether0")
 }
 
@@ -177,11 +202,11 @@ func sticks(_ ns: Namespace, _ hosts: [String]) {
   }
   for h in hosts where h.utf8.starts(with: "xhci-".utf8) {
     for l in lines(ns.readText("/svc/devmgr/drivers/\(h)/status") ?? "") where holds(l, ": mass storage") {
-      print("board-test: \(h): \(l)")
+      dump(["stick", h], ["board-test: \(h): \(l)"])
     }
   }
   guard found > 0 else {
-    print("board-test: no USB stick is plugged in")
+    note("board-test: no USB stick is plugged in")
     return
   }
   let names = ((try? ns.list("/dev")) ?? []).map { $0.name }.filter { $0.utf8.starts(with: "sdU".utf8) }
@@ -198,7 +223,7 @@ func sticks(_ ns: Namespace, _ hosts: [String]) {
   }
   let served = live.count
   for (d, ctl) in live {
-    for l in lines(ctl) { print("board-test: \(d): \(l)") }
+    dump([d], lines(ctl).map { "board-test: \(d): \($0)" })
     check(lines(ctl).contains { $0.utf8.starts(with: "part data 0 ".utf8) }, "the stick at \(d) has its disk")
     var sector: [UInt8] = []
     if var f = try? ns.open("/dev/\(d)/data"), let b = try? f.read(offset: 0, max: 512) { sector = b }
@@ -239,7 +264,7 @@ func gpuID(_ text: String) -> String {
 /// (QEMU).
 func gpuCycle(_ ns: Namespace, _ hosts: [String]) {
   guard let h = hosts.first(where: { $0.utf8.starts(with: "mali-".utf8) }) else {
-    print("board-test: no GPU here: the power cycle is skipped")
+    note("board-test: no GPU here: the power cycle is skipped")
     return
   }
   let statusPath = "/svc/devmgr/drivers/\(h)/status"
@@ -264,7 +289,7 @@ func gpuCycle(_ ns: Namespace, _ hosts: [String]) {
     isOn = onTaken && lines(onText).contains { $0.utf8.starts(with: "\(h) on".utf8) }
     after = waitFor(ns, statusPath, until: Clock.monotonic() + 15_000_000_000) { holds($0, "probed") || holds($0, "FAILED") }
   }
-  for l in lines(ns.readText("/svc/devmgr/power") ?? "") { print("board-test: power: \(l)") }
+  dump(["GPU powered"], lines(ns.readText("/svc/devmgr/power") ?? "").map { "board-test: power: \($0)" })
   check(offTaken && isOff && isOn && !before.isEmpty && holds(after, "probed") && same(gpuID(after), before),
         "the GPU powered off and on")
 }
@@ -326,7 +351,7 @@ func chainMicroseconds() -> Int64 {
     let t0 = Clock.monotonic()
     let x = chain(5_000_000, UInt64(truncatingIfNeeded: t0) | 1)
     best = min(best, (Clock.monotonic() - t0) / 1000)
-    if x == 0 { print("board-test: the chain came to 0") }
+    if x == 0 { note("board-test: the chain came to 0") }
   }
   return best
 }
@@ -391,7 +416,7 @@ func power(_ ns: Namespace, until deadline: Int64) {
     kept = waitFor(ns, "/svc/power/status", until: deadline) { holds($0, "\(zones.count) thermal zones") }
     check(holds(kept, "\(zones.count) thermal zones"), "power reads every one of \(zones.count) thermal zones")
   }
-  for l in lines(kept) { print("board-test: power: \(l)") }
+  dump(["power", "thermal", "CPUs"], lines(kept).map { "board-test: power: \($0)" })
 }
 
 /// loinnir-test (loinnir(2), D174 section 5) run once on a GPU that serves the `csf` capset: Loinnir's triangle
@@ -407,7 +432,7 @@ func loinnirOnTheCore(_ ns: Namespace, _ hosts: [String]) {
     lines(t).contains { $0.utf8.starts(with: "loinnir-test ".utf8) && holds($0, " exited ") }
   }
   check(lines(status).contains { $0.utf8.starts(with: "loinnir-test ".utf8) && holds($0, " exited 0 ") },
-        "Loinnir drew a triangle on the core")
+        "Loinnir drew a triangle on the core", on: "mali-")
 }
 
 /// vulkan-test (vulkan-test(8), D174 step 5) run once on a GPU that serves the `csf` capset, after loinnir-test, where
@@ -417,7 +442,7 @@ func loinnirOnTheCore(_ ns: Namespace, _ hosts: [String]) {
 func vulkanOnTheCore(_ ns: Namespace, _ hosts: [String]) {
   guard hosts.contains(where: { $0.utf8.starts(with: "mali-".utf8) }) else { return }
   guard lines(ns.readText("/svc/launcher/status") ?? "").contains(where: { $0.utf8.starts(with: "vulkan-test ".utf8) }) else {
-    print("board-test: vulkan-test: skipped: this image has no tier 1")
+    note("board-test: vulkan-test: skipped: this image has no tier 1")
     return
   }
   guard ns.writeText("/svc/launcher/ctl", "start vulkan-test\n") else {
@@ -429,7 +454,7 @@ func vulkanOnTheCore(_ ns: Namespace, _ hosts: [String]) {
     lines(t).contains { $0.utf8.starts(with: "vulkan-test ".utf8) && holds($0, " exited ") }
   }
   check(lines(status).contains { $0.utf8.starts(with: "vulkan-test ".utf8) && holds($0, " exited 0 ") },
-        "vulkan-test ran a compute shader and a triangle through the Vulkan layer on the core")
+        "vulkan-test ran a compute shader and a triangle through the Vulkan layer on the core", on: "mali-")
 }
 
 /// gl-test (gl-test(8), D183) run once on a GPU that serves the `csf` capset, after vulkan-test, where tier 1 is built:
@@ -438,7 +463,7 @@ func vulkanOnTheCore(_ ns: Namespace, _ hosts: [String]) {
 func glOnTheCore(_ ns: Namespace, _ hosts: [String]) {
   guard hosts.contains(where: { $0.utf8.starts(with: "mali-".utf8) }) else { return }
   guard lines(ns.readText("/svc/launcher/status") ?? "").contains(where: { $0.utf8.starts(with: "gl-test ".utf8) }) else {
-    print("board-test: gl-test: skipped: this image has no tier 1")
+    note("board-test: gl-test: skipped: this image has no tier 1")
     return
   }
   guard ns.writeText("/svc/launcher/ctl", "start gl-test\n") else {
@@ -450,7 +475,7 @@ func glOnTheCore(_ ns: Namespace, _ hosts: [String]) {
     lines(t).contains { $0.utf8.starts(with: "gl-test ".utf8) && holds($0, " exited ") }
   }
   check(lines(status).contains { $0.utf8.starts(with: "gl-test ".utf8) && holds($0, " exited 0 ") },
-        "gl-test drew through OpenGL ES and EGL on the core")
+        "gl-test drew through OpenGL ES and EGL on the core", on: "mali-")
 }
 
 /// compose-test (D174 section 6 step 4) run once on a GPU that serves the `csf` capset, after loinnir-test: Radharc's GPU
@@ -467,7 +492,7 @@ func composeOnTheCore(_ ns: Namespace, _ hosts: [String]) {
     lines(t).contains { $0.utf8.starts(with: "compose-test ".utf8) && holds($0, " exited ") }
   }
   check(lines(status).contains { $0.utf8.starts(with: "compose-test ".utf8) && holds($0, " exited 0 ") },
-        "Radharc's GPU renderer composed on the core and matched the CPU's frame")
+        "Radharc's GPU renderer composed on the core and matched the CPU's frame", on: "mali-")
 }
 
 @main struct BoardTest {
@@ -476,7 +501,7 @@ func composeOnTheCore(_ ns: Namespace, _ hosts: [String]) {
     do throws(NamespaceError) {
       ns = try Namespace(Startup.current)
     } catch {
-      print("board-test: FAILED: no namespace")
+      Log.error("board-test: FAILED: no namespace")
       Process.exit(code: 1)
     }
     let start = Clock.monotonic()
@@ -500,10 +525,10 @@ func composeOnTheCore(_ ns: Namespace, _ hosts: [String]) {
     audio(ns, hosts)
     network(ns, until: start + 90_000_000_000)
     for h in hosts {
-      for l in lines(ns.readText("/svc/devmgr/drivers/\(h)/status") ?? "") { print("board-test: \(h): \(l)") }
+      dump([h], lines(ns.readText("/svc/devmgr/drivers/\(h)/status") ?? "").map { "board-test: \(h): \($0)" })
     }
-    print("board-test: \(failures == 0 ? "passed" : "FAILED, \(failures) checks")")
-    Process.exit(code: failures == 0 ? 0 : 1)
+    flushDumps()
+    Process.exit(code: finish())
   }
 }
 
@@ -543,7 +568,7 @@ func audio(_ ns: Namespace, _ hosts: [String]) {
     sleep(until: Clock.monotonic() + 20_000_000)
   }
   for l in lines(stat) where l.utf8.starts(with: "out ".utf8) || l.utf8.starts(with: "bufsize".utf8) {
-    print("board-test: audio: \(l)")
+    dump(["sound", "it played", "interrupts"], ["board-test: audio: \(l)"])
   }
   check(holds(stat, "\nout stopped runs 1 "), "the sound device plays and drains the stream by itself")
   var periods = 0
@@ -596,7 +621,7 @@ func videoDecode(_ ns: Namespace, _ hosts: [String]) {
     lines(t).contains { $0.utf8.starts(with: "vpu-test ".utf8) && holds($0, " exited ") }
   }
   check(lines(status).contains { $0.utf8.starts(with: "vpu-test ".utf8) && holds($0, " exited 0 ") },
-        "vpu-test decoded H.264 and HEVC on the engine with every frame matching the stream's samples, and decoded back what the engine's two encoders made")
+        "vpu-test decoded H.264 and HEVC on the engine with every frame matching the stream's samples, and decoded back what the engine's two encoders made", on: "vpu-")
 }
 
 /// The NPU (zhouyi(3)): powered up and identified as a Zhouyi v3 part with at least one cluster and core, its
@@ -624,7 +649,7 @@ func accel(_ ns: Namespace, _ hosts: [String], until deadline: Int64) {
   let launched = waitFor(ns, "/svc/launcher/status", until: Clock.monotonic() + 20_000_000_000) { t in
     lines(t).contains { $0.utf8.starts(with: "npu-test ".utf8) && holds($0, " exited ") }
   }
-  check(lines(launched).contains { $0.utf8.starts(with: "npu-test ".utf8) && holds($0, " exited 0 ") }, "npu-test ran the no-op jobs and passed")
+  check(lines(launched).contains { $0.utf8.starts(with: "npu-test ".utf8) && holds($0, " exited 0 ") }, "npu-test ran the no-op jobs and passed", on: "zhouyi-")
 }
 
 /// gpu-test (gpu-test(8)) run once on a GPU that serves the `csf` capset:
@@ -644,5 +669,5 @@ func gpuStreams(_ ns: Namespace, _ hosts: [String]) {
     lines(t).contains { $0.utf8.starts(with: "gpu-test ".utf8) && holds($0, " exited ") }
   }
   check(lines(status).contains { $0.utf8.starts(with: "gpu-test ".utf8) && holds($0, " exited 0 ") },
-        "gpu-test ran on the GPU and passed")
+        "gpu-test ran on the GPU and passed", on: "mali-")
 }

@@ -13,13 +13,6 @@
 import Node
 import Sys
 
-nonisolated(unsafe) var failures = 0
-
-func check(_ condition: Bool, _ name: String) {
-  print("audio-test: \(condition ? "ok" : "FAILED"): \(name)")
-  if !condition { failures += 1 }
-}
-
 func lines(_ text: String) -> [String] { text.utf8.split(separator: 0x0A).map { String(decoding: $0, as: UTF8.self) } }
 
 /// Strings compared as bytes: String's == needs Unicode's tables, which
@@ -110,7 +103,7 @@ func stopped(_ ns: Namespace, _ prefix: String, within seconds: Int64) -> String
     do throws(NamespaceError) {
       ns = try Namespace(Startup.current)
     } catch {
-      print("audio-test: FAILED: no namespace")
+      Log.error("audio-test: FAILED: no namespace")
       Process.exit(code: 1)
     }
 
@@ -132,7 +125,7 @@ func stopped(_ ns: Namespace, _ prefix: String, within seconds: Int64) -> String
       }
       sleep(until: Clock.monotonic() + 100_000_000)
     }
-    for l in lines(status) { print("audio-test: status: \(l)") }
+    for l in lines(status) { note("audio-test: status: \(l)") }
     if hda {
       check(holds(status, "\noutput path ") && !holds(status, "output path none") && !holds(status, "input path none"),
             "hda finds the codec's playback and capture paths")
@@ -155,7 +148,7 @@ func stopped(_ ns: Namespace, _ prefix: String, within seconds: Int64) -> String
     let ctl = ns.readText("/dev/audio/0/ctl") ?? ""
     check(same(ctl, "speed 44100\nformat s16 2\nperiod 1024\n"), "the device starts in 9front's format")
     let stat = ns.readText("/dev/audio/0/stat") ?? ""
-    for l in lines(stat) { print("audio-test: stat: \(l)") }
+    for l in lines(stat) { note("audio-test: stat: \(l)") }
     check(holds(stat, "device " + device + "\n") && holds(stat, "\nout formats ") && holds(stat, "\nin formats "),
           "stat names the device and what each stream takes")
     check(lines(stat).first?.utf8.starts(with: "bufsize  32768 buffered      0 offset ".utf8) == true,
@@ -168,9 +161,9 @@ func stopped(_ ns: Namespace, _ prefix: String, within seconds: Int64) -> String
     let played = stopped(ns, "out", within: 10)
     let elapsed = Clock.monotonic() - started
     for l in lines(played) where l.utf8.starts(with: "out ".utf8) || l.utf8.starts(with: "bufsize".utf8) {
-      print("audio-test: after playing: \(l)")
+      note("audio-test: after playing: \(l)")
     }
-    print("audio-test: played \(frames) frames in \(elapsed / 1_000_000) ms")
+    note("audio-test: played \(frames) frames in \(elapsed / 1_000_000) ms")
     check(holds(played, "\nout stopped runs 1 "), "the stream stops once drained")
     let periods = number(played, line: "out ", after: "periods") ?? 0
     check(periods >= UInt64((frames + 1023) / 1024), "the device played every period written (\(periods))")
@@ -188,7 +181,7 @@ func stopped(_ ns: Namespace, _ prefix: String, within seconds: Int64) -> String
     check(captured >= 44100, "a quarter of a second is read from /dev/audio/0/data (\(captured) bytes)")
     check(ns.writeText("/dev/audio/0/ctl", "stop in\n"), "ctl stops capture")
     let recorded = ns.readText("/dev/audio/0/stat") ?? ""
-    for l in lines(recorded) where l.utf8.starts(with: "in ".utf8) { print("audio-test: after capture: \(l)") }
+    for l in lines(recorded) where l.utf8.starts(with: "in ".utf8) { note("audio-test: after capture: \(l)") }
     check(holds(recorded, "\nin stopped runs 1 "), "capture stopped")
 
     // Another rate: the stream set up again.
@@ -202,7 +195,7 @@ func stopped(_ ns: Namespace, _ prefix: String, within seconds: Int64) -> String
     let end = ns.readText("/svc/devmgr/drivers/\(driver)/status") ?? ""
     for l in lines(end) where l.utf8.starts(with: "periods".utf8) || l.utf8.starts(with: "events".utf8)
       || l.utf8.starts(with: "interrupts".utf8) {
-      print("audio-test: status: \(l)")
+      note("audio-test: status: \(l)")
     }
     // An interrupt left raised would be taken again and again: no more
     // than a few for each period played or recorded.
@@ -210,7 +203,6 @@ func stopped(_ ns: Namespace, _ prefix: String, within seconds: Int64) -> String
     let interrupts = number(end, line: "interrupts", after: "interrupts") ?? UInt64.max
     check(periodsSeen > 0 && interrupts <= 4 * periodsSeen + 20,
           "the device's interrupts are cleared (\(interrupts) for \(periodsSeen) periods)")
-    print("audio-test: \(failures == 0 ? "passed" : "\(failures) failed")")
-    Process.exit(code: failures == 0 ? 0 : 1)
+    Process.exit(code: finish())
   }
 }

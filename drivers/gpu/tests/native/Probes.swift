@@ -23,7 +23,7 @@ extension GPUTest {
   /// reads Characters, so the lines were made on the host).
   static func listCompiledSaxpy(_ saxpy: CompiledShader) {
     let text = ProbeShaders.listing
-    print("gpu-test: probe: compiled saxpy code, \(saxpy.shader.code.count) words, the listing's \(text.count)")
+    note("gpu-test: probe: compiled saxpy code, \(saxpy.shader.code.count) words, the listing's \(text.count)")
     var differ = 0
     var k = 0
     while k < text.count || k < saxpy.shader.code.count {
@@ -32,10 +32,10 @@ extension GPUTest {
       let line = k < ProbeShaders.listingLines.count ? ProbeShaders.listingLines[k] : ""
       let same = mine == theirs
       if !same { differ += 1 }
-      print("gpu-test: probe: word \(k): compiler \(hex64(theirs)) listing \(hex64(mine))\(same ? "" : " DIFFERENT")  \(line)")
+      note("gpu-test: probe: word \(k): compiler \(hex64(theirs)) listing \(hex64(mine))\(same ? "" : " DIFFERENT")  \(line)")
       k += 1
     }
-    print("gpu-test: probe: the compiler's words and the listing's differ in \(differ) of \(k)")
+    note("gpu-test: probe: the compiler's words and the listing's differ in \(differ) of \(k)")
   }
 
   /// FRCP.f32 against the correctly rounded reciprocal (reported, not judged): 131072 divisors, positive, from 2^-27 to
@@ -74,7 +74,7 @@ extension GPUTest {
         worstAt = i
       }
     }
-    print("gpu-test: probe FRCP.f32 over \(n) divisors: \(equal) the correctly rounded reciprocal, \(above) above it, \(below) below it;"
+    note("gpu-test: probe FRCP.f32 over \(n) divisors: \(equal) the correctly rounded reciprocal, \(above) above it, \(below) below it;"
       + " the worst is \(worst) ulp at x = \(hex(x[worstAt])) (got \(hex(got[worstAt])), exact \(hex(Float(1.0 / Double(Float(bitPattern: x[worstAt]))).bitPattern)))")
   }
 
@@ -88,15 +88,15 @@ extension GPUTest {
     y = out[1]
     var line = ""
     for i in 0..<16 { line += " " + hex(y[i]) }
-    print("gpu-test: probe \(name): lanes 0 to 15 stored:\(line)")
+    note("gpu-test: probe \(name): lanes 0 to 15 stored:\(line)")
     var masks: [UInt32] = []
     for i in 0..<8 where !masks.contains(y[i]) { masks.append(y[i]) }
     if masks.count == 1 && masks[0] == 0xFF {
-      print("gpu-test: probe \(name): WMASK reports the lanes active now (0x00ff)")
+      note("gpu-test: probe \(name): WMASK reports the lanes active now (0x00ff)")
     } else if masks.count == 1 && masks[0] == 0xFFFF {
-      print("gpu-test: probe \(name): WMASK reports the lanes launched (0xffff)")
+      note("gpu-test: probe \(name): WMASK reports the lanes launched (0xffff)")
     } else {
-      print("gpu-test: probe \(name): WMASK reported neither 0x00ff nor 0xffff for the active lanes")
+      note("gpu-test: probe \(name): WMASK reported neither 0x00ff nor 0xffff for the active lanes")
     }
   }
 
@@ -162,10 +162,10 @@ extension GPUTest {
       probe.shader.code = variant.words
       let out = dispatch("probe \(variant.name)", probe, grid: Dim3(2), inputs: [x, y], push: [abits, n])
       let got = out[1]
-      print("gpu-test: probe \(variant.name): word0 \(hex(got[0])) word1 \(hex(got[1])) (expected \(hex(want[0])) \(hex(want[1])))")
+      note("gpu-test: probe \(variant.name): word0 \(hex(got[0])) word1 \(hex(got[1])) (expected \(hex(want[0])) \(hex(want[1])))")
       let differs = got[0] != want[0] || got[1] != want[1]
       if variant.expectsFailure {
-        print("gpu-test: probe \(variant.name): \(differs ? "expected failure" : "unexpectedly right")")
+        note("gpu-test: probe \(variant.name): \(differs ? "expected failure" : "unexpectedly right")")
       } else if differs {
         wrong += 1
       }

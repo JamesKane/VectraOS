@@ -61,7 +61,7 @@ func composed(_ ns: Namespace, _ x: Int, _ y: Int) -> String? {
 @main struct DeskbarTest {
   static func main() {
     guard let ns = processNamespace() else {
-      print("deskbar-test: FAILED: no namespace")
+      Log.error("deskbar-test: FAILED: no namespace")
       Process.exit(code: 1)
     }
     check(within(60) { says(ns, "ready") && line(ns, "clock") != nil }, "Deskbar shows its panel and places its clock")
@@ -149,7 +149,6 @@ func composed(_ ns: Namespace, _ x: Int, _ y: Int) -> String? {
           "with the gauges off, Deskbar closes /proc/cpu and shows none")
     _ = Settings.set(Settings.gauges, .bool(true), ns)
 
-    print(failures == 0 ? "deskbar-test: all passed" : "deskbar-test: \(failures) FAILED")
-    Process.exit(code: failures == 0 ? 0 : 1)
+    Process.exit(code: finish())
   }
 }

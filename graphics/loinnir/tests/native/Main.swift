@@ -20,8 +20,8 @@ import Sys
 @main struct LoinnirTest {
 
   static func fail(_ what: String) -> Never {
-    print("loinnir-test: FAILED: \(what)")
-    Process.exit(code: 1)
+    reportCheck(false, what)
+    Process.exit(code: finish())
   }
 
   /// An error in words: Embedded Swift can't print an enum's value.
@@ -58,8 +58,7 @@ import Sys
     } catch {
       fail(describe(error))
     }
-    print("loinnir-test: passed")
-    Process.exit(code: 0)
+    Process.exit(code: finish())
   }
 
   static func hex(_ p: [UInt8]) -> String {
@@ -78,7 +77,7 @@ import Sys
   /// or exactly the clear.
   static func triangle(fragment: [UInt8], want: [UInt8], wantAlt: [UInt8], name: String) throws(LoinnirError) {
     let gpu = try Loinnir.headless()
-    print("loinnir-test: on \(gpu.gpu.name) (\(gpu.gpu.backend))")
+    note("loinnir-test: on \(gpu.gpu.name) (\(gpu.gpu.backend))")
     let target = try gpu.texture(.rgba8, width: 64, height: 64, renderTarget: true, sampled: false)
     let pso = try gpu.pipeline(vertex: LoinnirShaders.triangleVert, fragment: fragment, target: .rgba8)
     let verts = try gpu.alloc(.upload, bytes: 3 * 32)
@@ -127,8 +126,8 @@ import Sys
     guard wrongInside + wrongOutside == 0 else {
       fail("\(name): \(wrongInside) of \(inside) inside pixels and \(wrongOutside) of \(outside) outside pixels are wrong: \(first)")
     }
-    print("loinnir-test: a \(name) through the root pointer")
-    print("loinnir-test: ok: Loinnir drew a \(name) on the core (\(gpu.gpu.backend): \(inside) pixels inside, \(outside) outside)")
+    note("loinnir-test: a \(name) through the root pointer")
+    reportCheck(true, "Loinnir drew a \(name) on the core (\(gpu.gpu.backend): \(inside) pixels inside, \(outside) outside)")
   }
 
   /// The colour comes from the vertices, through a varying.
@@ -189,7 +188,7 @@ import Sys
     for (x, y) in [(16, 16), (1, 30)] where pixel(readback, 32, x, y) != [10, 200, 30, 255] {
       fail("textured: (\(x), \(y)) is \(pixel(readback, 32, x, y))")
     }
-    print("loinnir-test: a texture sampled from the heap by index")
+    note("loinnir-test: a texture sampled from the heap by index")
   }
 
   /// The Mali backend's features, judged by CoreFeatures.swift; another backend has its judges elsewhere.
@@ -197,7 +196,7 @@ import Sys
     let context = try GPUContext()
     // Bytes, not String's ==: that pulls in Unicode normalization, which the program doesn't link.
     guard context.backend.utf8.elementsEqual("mali".utf8) else {
-      print("loinnir-test: skipped: the core's feature checks are the Mali backend's (this is \(context.backend))")
+      note("loinnir-test: skipped: the core's feature checks are the Mali backend's (this is \(context.backend))")
       return
     }
     do throws(GPUError) {
@@ -225,7 +224,7 @@ import Sys
   static func incrementalRender() throws(LoinnirError) {
     let context = try GPUContext()
     guard context.backend.utf8.elementsEqual("mali".utf8) else {
-      print("loinnir-test: skipped: incremental render is the Mali backend's (this is \(context.backend))")
+      note("loinnir-test: skipped: incremental render is the Mali backend's (this is \(context.backend))")
       return
     }
     do throws(GPUError) {
@@ -244,7 +243,7 @@ import Sys
   static func coreCases() throws(LoinnirError) {
     let gpu = try Loinnir.headless()
     guard gpu.gpu.backend.utf8.elementsEqual("vulkan".utf8) || gpu.gpu.backend.utf8.elementsEqual("mali".utf8) else {
-      print("loinnir-test: skip: core cases: the \(gpu.gpu.backend) backend is judged by its own tests")
+      note("loinnir-test: skip: core cases: the \(gpu.gpu.backend) backend is judged by its own tests")
       return
     }
     CoreCases(gpu.gpu.core).runAll()
@@ -258,6 +257,6 @@ import Sys
     guard b == a + 1 else { fail("timeline: \(a) then \(b)") }
     try gpu.wait(b)
     guard gpu.completed >= b else { fail("timeline: completed \(gpu.completed) below \(b)") }
-    print("loinnir-test: submissions count up the timeline")
+    note("loinnir-test: submissions count up the timeline")
   }
 }

@@ -331,6 +331,8 @@ croi_user_program(${_irq_test} PIE SYS SWIFT ${PROJECT_SOURCE_DIR}/drivers/bus/a
 # lib/warm/kernel.elf.
 set(_warmboot_test ${CMAKE_CURRENT_BINARY_DIR}/warmboottest.elf)
 croi_user_program(${_warmboot_test} PIE SYS SWIFT ${PROJECT_SOURCE_DIR}/system/sys/tests/warmboot/Main.swift)
+# Every native test program's report (D209: check, note, finish, within; user/test/native, user/test/report).
+set(_native_check ${PROJECT_SOURCE_DIR}/user/test/native/Check.swift ${PROJECT_SOURCE_DIR}/user/test/report/Report.swift)
 # bin/pci-test (V2 item 7b, D74): PCI over this boot's ECAM; the boot-pci
 # test starts it.
 # bin/wedge: never ends, to wedge a run on purpose (the stuck report's test).
@@ -367,10 +369,10 @@ set(_launch_test ${CMAKE_CURRENT_BINARY_DIR}/launchtest.elf)
 croi_user_program(${_launch_test} PIE SYS IPC SWIFT ${_launch}/tests/native/Main.swift ${_launch}/tests/native/Apps.swift)
 # bin/board-test: the board image's client, what a stable board shows.
 set(_board_test ${CMAKE_CURRENT_BINARY_DIR}/boardtest.elf)
-croi_user_program(${_board_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/board-test/Main.swift)
+croi_user_program(${_board_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/board-test/Main.swift ${_native_check})
 # bin/dt-test: devmgr on a devicetree machine (D154), rv64's.
 set(_dt_test ${CMAKE_CURRENT_BINARY_DIR}/dttest.elf)
-croi_user_program(${_dt_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/bus/dt/tests/native/Main.swift)
+croi_user_program(${_dt_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/bus/dt/tests/native/Main.swift ${_native_check})
 set(_manifests ${_launch}/tests/native/manifests)
 # bin/time (D48): UTC from the RTC, on amd64, which alone has the CMOS's
 # ports; elsewhere it publishes nothing, so only amd64's bootfs runs it.
@@ -424,8 +426,6 @@ set(_radharc ${CMAKE_CURRENT_BINARY_DIR}/radharc.elf)
 croi_user_program(${_radharc} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/radharc/Main.swift
   ${PROJECT_SOURCE_DIR}/services/radharc/Desk.swift ${PROJECT_SOURCE_DIR}/services/radharc/Display.swift
   INCLUDES ${PROJECT_SOURCE_DIR}/graphics/vulkan/c/include ${PROJECT_SOURCE_DIR}/graphics/venus/c/include)
-# Every desktop test program's checks (check, within; user/test/native).
-set(_native_check ${PROJECT_SOURCE_DIR}/user/test/native/Check.swift)
 # bin/tls-test (D190): the TLS 1.3 client against openssl s_server on the
 # host, the roots and the other root it is told to distrust in lib/tls (boot-tls).
 set(_tls_tests ${PROJECT_SOURCE_DIR}/system/tls/tests)
@@ -511,7 +511,7 @@ set(_vpu_test ${CMAKE_CURRENT_BINARY_DIR}/vputest.elf)
 file(GLOB _vpu_test_h264 CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/drivers/video/h264/*.swift ${PROJECT_SOURCE_DIR}/drivers/video/hevc/*.swift
      ${PROJECT_SOURCE_DIR}/drivers/video/stream/*.swift ${PROJECT_SOURCE_DIR}/drivers/video/vp9/*.swift)
 croi_user_program(${_vpu_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/video/vpu/native/Main.swift ${_video_lib}
-                  ${_vpu_test_h264})
+                  ${_vpu_test_h264} ${_native_check})
 # bin/video-soft: the video class served by a process, with the software test codec behind it (video-soft(8)).
 set(_video_soft ${CMAKE_CURRENT_BINARY_DIR}/videosoft.elf)
 croi_user_program(${_video_soft} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/video/soft/Main.swift ${_video_lib})
@@ -525,7 +525,7 @@ croi_user_program(${_zhouyi} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/acc
                   ${PROJECT_SOURCE_DIR}/drivers/accel/zhouyi/Device.swift ${PROJECT_SOURCE_DIR}/drivers/accel/zhouyi/Jobs.swift ${PROJECT_SOURCE_DIR}/drivers/accel/zhouyi/Probes.swift ${PROJECT_SOURCE_DIR}/drivers/accel/zhouyi/Model.swift ${_zhouyi_lib} ${_accel_lib})
 # bin/npu-test: the no-op jobs on the NPU through zhouyi(3)'s ctl, and a model run through the accelerator class (npu-test(8)).
 set(_npu_test ${CMAKE_CURRENT_BINARY_DIR}/nputest.elf)
-croi_user_program(${_npu_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/accel/tests/native/Main.swift ${_accel_lib})
+croi_user_program(${_npu_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/accel/tests/native/Main.swift ${_accel_lib} ${_native_check})
 # bin/nvme: the block class over an NVMe controller, sd(3)'s directory.
 set(_nvme ${CMAKE_CURRENT_BINARY_DIR}/nvme.elf)
 croi_user_program(${_nvme} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/block/nvme/Main.swift
@@ -602,6 +602,7 @@ croi_user_program(${_gpu_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/g
                   ${PROJECT_SOURCE_DIR}/drivers/gpu/tests/native/generated/CeilingShaders.swift
                   ${PROJECT_SOURCE_DIR}/drivers/gpu/tests/native/generated/TexturedShaders.swift
                   ${PROJECT_SOURCE_DIR}/drivers/gpu/tests/native/generated/HandProbes.swift
+                  ${_native_check}
                   ${PROJECT_SOURCE_DIR}/drivers/gpu/tests/native/generated/ProbeShaders.swift
                   ${PROJECT_SOURCE_DIR}/drivers/gpu/tests/native/generated/CompilerShaders.swift
                   ${_gpu_test_mali} ${_gpu_test_compiler}
@@ -627,6 +628,7 @@ croi_user_program(${_loinnir_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/graph
   ${PROJECT_SOURCE_DIR}/graphics/loinnir/tests/native/PipelineCases2.swift
   ${PROJECT_SOURCE_DIR}/graphics/loinnir/tests/native/ExtendedStateCases.swift
   ${PROJECT_SOURCE_DIR}/graphics/loinnir/tests/native/CoreIncremental.swift
+  ${_native_check}
   INCLUDES ${PROJECT_SOURCE_DIR}/graphics/vulkan/c/include ${PROJECT_SOURCE_DIR}/graphics/venus/c/include)
 set(_loinnir_tests ${PROJECT_SOURCE_DIR}/graphics/loinnir/tests/native)
 # bin/virtio-net (D82): the net class over virtio-net, ether(3)'s directory.
@@ -724,7 +726,7 @@ croi_user_program(${_send} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/fs/s
 # bin/disk (disk(1), D185): a disk's partitions, listed and changed through sd(3).
 set(_disk ${CMAKE_CURRENT_BINARY_DIR}/diskcmd.elf)
 croi_user_program(${_disk} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/block/disk/Main.swift
-                  ${PROJECT_SOURCE_DIR}/drivers/block/disk/lib/DiskTool.swift)
+                  ${PROJECT_SOURCE_DIR}/drivers/block/disk/lib/DiskTool.swift ${_native_check})
 # bin/crash-test (crash-test(8)): Taisce through power cuts, in the board's desktop image.
 set(_crash_test ${CMAKE_CURRENT_BINARY_DIR}/crashtest.elf)
 croi_user_program(${_crash_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/fs/crash-test/Main.swift
@@ -1035,7 +1037,7 @@ endif()
 # manifest mounts, run until bin/sd-test ends: boot-sdhci, an SD card in
 # QEMU's sdhci-pci.
 set(_sd_test ${CMAKE_CURRENT_BINARY_DIR}/sdtest.elf)
-croi_user_program(${_sd_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/block/sdhci/tests/native/Main.swift)
+croi_user_program(${_sd_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/block/sdhci/tests/native/Main.swift ${_native_check})
 set(_sdhci_entries ${_bootfs_entries})
 list(FILTER _sdhci_entries INCLUDE REGEX "^(bin/(launcher|devmgr|edu|virtio-.*|hda|rge|nvme|sdhci|xhci|ehci|scmi|k1-syscon|sky1-reset|sky1-audss|k1-emac|k1-pinctrl|k1-gpio|k1-pcie|k1-pcie-phy|k1-usb2-phy|k1-i2c|p1|k1-tsensor|regulator-fixed|mali|linlon|dptx|vpu|zhouyi|kbdfs|mouse|console|proc)|etc/drivers|etc/manifests/(devmgr|kbdfs|mouse|console|proc)\\.manifest)=")
 croi_bootfs(bootfs-sdhci-test "Building bootfs for boot-sdhci"
@@ -1044,7 +1046,7 @@ croi_bootfs(bootfs-sdhci-test "Building bootfs for boot-sdhci"
 # bootfs-usb-storage-test.img: the same, run until bin/usb-test ends:
 # boot-usb-storage, a stick in QEMU's usb-storage on a qemu-xhci.
 set(_usb_test ${CMAKE_CURRENT_BINARY_DIR}/usbtest.elf)
-croi_user_program(${_usb_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/usb/tests/native/Main.swift)
+croi_user_program(${_usb_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/usb/tests/native/Main.swift ${_native_check})
 croi_bootfs(bootfs-usb-storage-test "Building bootfs for boot-usb-storage"
   ${_sdhci_entries} bin/usb-test=${_usb_test}
   etc/manifests/usb-test.manifest=${PROJECT_SOURCE_DIR}/drivers/usb/tests/native/usb-test.manifest)
@@ -1061,7 +1063,7 @@ croi_user_program(${_fatfs} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/fat
 # The esp service (esp.manifest, D202): the installed system's ESP, in the images that have a cpu server and an installed system's disk.
 set(_esp_entries bin/fatfs=${_fatfs} etc/manifests/esp.manifest=${PROJECT_SOURCE_DIR}/services/fatfs/esp.manifest)
 set(_fat_test ${CMAKE_CURRENT_BINARY_DIR}/fattest.elf)
-croi_user_program(${_fat_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/fatfs/tests/native/Main.swift)
+croi_user_program(${_fat_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/fatfs/tests/native/Main.swift ${_native_check})
 croi_bootfs(bootfs-fat-test "Building bootfs for boot-fat"
   ${_sdhci_entries} bin/fatfs=${_fatfs} etc/manifests/fatfs.manifest=${PROJECT_SOURCE_DIR}/services/fatfs/fatfs.manifest
   bin/fat-test=${_fat_test}
@@ -1070,7 +1072,7 @@ croi_bootfs(bootfs-fat-test "Building bootfs for boot-fat"
 # on the virtio-blk disk given another system's partition table (D185).
 set(_disk_test ${CMAKE_CURRENT_BINARY_DIR}/disktest.elf)
 croi_user_program(${_disk_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/block/disk/tests/native/Main.swift
-                  ${PROJECT_SOURCE_DIR}/drivers/block/disk/lib/DiskTool.swift)
+                  ${PROJECT_SOURCE_DIR}/drivers/block/disk/lib/DiskTool.swift ${_native_check})
 croi_bootfs(bootfs-disk-test "Building bootfs for boot-disk"
   ${_sdhci_entries} bin/disk-test=${_disk_test}
   etc/manifests/disk-test.manifest=${PROJECT_SOURCE_DIR}/drivers/block/disk/tests/native/disk-test.manifest)
@@ -1089,7 +1091,7 @@ if(CROI_ARCH STREQUAL arm64)
     "loader.efi EFI/vectra/${CROI_EFI_BOOT_NAME}\nkernel.elf croi/kernel.elf\nbootfs.img croi/bootfs.img\ncmdline croi/cmdline\n")
   # The system boot-install installs: fs on the NVMe disk's taisce partition, and bin/install-check, which says it is up.
   set(_install_check ${CMAKE_CURRENT_BINARY_DIR}/installcheck.elf)
-  croi_user_program(${_install_check} PIE SYS IPC SWIFT ${_install_dir}/tests/native/Main.swift)
+  croi_user_program(${_install_check} PIE SYS IPC SWIFT ${_install_dir}/tests/native/Main.swift ${_native_check})
   # The installed system also has what an update needs (update(8), D202): a cpu server for the test's terminal, the
   # network and keys it uses, and the esp service over the ESP it booted from. Two builds of it, which differ in a
   # marker file and in their command lines: boot-install installs the first and updates it to the second.
@@ -1129,7 +1131,7 @@ endif()
 # mounts, run until bin/audio-test ends: boot-audio, a sound device in
 # QEMU's virtio-sound-pci (D179).
 set(_audio_test ${CMAKE_CURRENT_BINARY_DIR}/audiotest.elf)
-croi_user_program(${_audio_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/audio/virtio-snd/tests/native/Main.swift)
+croi_user_program(${_audio_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/audio/virtio-snd/tests/native/Main.swift ${_native_check})
 croi_bootfs(bootfs-audio-test "Building bootfs for boot-audio"
   ${_sdhci_entries} bin/audio-test=${_audio_test}
   etc/manifests/audio-test.manifest=${PROJECT_SOURCE_DIR}/drivers/audio/virtio-snd/tests/native/audio-test.manifest)
@@ -1139,7 +1141,7 @@ croi_bootfs(bootfs-audio-test "Building bootfs for boot-audio"
 set(_audio_service ${CMAKE_CURRENT_BINARY_DIR}/audio.elf)
 croi_user_program(${_audio_service} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/audio/Main.swift)
 set(_audio_service_test ${CMAKE_CURRENT_BINARY_DIR}/audioservicetest.elf)
-croi_user_program(${_audio_service_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/audio/tests/native/Main.swift)
+croi_user_program(${_audio_service_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/services/audio/tests/native/Main.swift ${_native_check})
 croi_bootfs(bootfs-audio-service-test "Building bootfs for boot-audio-service"
   ${_sdhci_entries} bin/audio=${_audio_service}
   etc/manifests/audio.manifest=${PROJECT_SOURCE_DIR}/services/audio/audio.manifest
@@ -1168,7 +1170,7 @@ croi_bootfs(bootfs-log-test "Building bootfs for boot-log"
 # boot-video, the video class's sessions of the test codec (no device in QEMU).
 set(_video_test ${CMAKE_CURRENT_BINARY_DIR}/videotest.elf)
 croi_user_program(${_video_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/video/soft/tests/native/Main.swift
-                  ${_video_lib})
+                  ${_video_lib} ${_native_check})
 croi_bootfs(bootfs-video-test "Building bootfs for boot-video"
   ${_sdhci_entries} bin/video-soft=${_video_soft}
   etc/manifests/video-soft.manifest=${PROJECT_SOURCE_DIR}/drivers/video/soft/video-soft.manifest

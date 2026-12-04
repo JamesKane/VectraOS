@@ -32,7 +32,7 @@ func write(_ ns: Namespace, _ path: String, _ bytes: [UInt8]) -> Bool {
   static func main() {
     let ns: Namespace
     do throws(NamespaceError) { ns = try Namespace(Startup.current) } catch {
-      print("guide-test: FAILED: no namespace")
+      Log.error("guide-test: FAILED: no namespace")
       Process.exit(code: 1)
     }
     check(within(60) { says(ns, "place contents") && says(ns, "port man") }, "guide shows the Contents, listening on man")
@@ -55,7 +55,6 @@ func write(_ ns: Namespace, _ path: String, _ bytes: [UInt8]) -> Bool {
           "a link followed: radharc(4)")
     check(within(5) { line(ns, "history").map { !$0.elementsEqual("history 0".utf8) } ?? false }, "with a history to retrace")
 
-    print(failures == 0 ? "guide-test: all passed" : "guide-test: \(failures) FAILED")
-    Process.exit(code: failures == 0 ? 0 : 1)
+    Process.exit(code: finish())
   }
 }

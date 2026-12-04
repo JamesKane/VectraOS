@@ -43,7 +43,7 @@ extension CoreCases {
   func word(_ m: GPUMemory, _ i: Int) -> UInt32 { unsafe m.pointer!.load(fromByteOffset: i * 4, as: UInt32.self) }
   func bad(_ what: String) {
     if probing {
-      print("loinnir-test: probe failed: core: \(what)")
+      note("loinnir-test: probe failed: core: \(what)")
       return
     }
     softFailures += 1
@@ -60,7 +60,7 @@ extension CoreCases {
       softCounts.append(1)
       n = 1
     }
-    if n <= 3 { print("loinnir-test: FAILED: core: \(what)") }
+    if n <= 3 { Log.error("loinnir-test: FAILED: core: \(what)") }
   }
 
   func le16(_ v: UInt16) -> [UInt8] { [UInt8(v & 255), UInt8(v >> 8)] }
@@ -595,7 +595,7 @@ extension CoreCases {
     } else {
       skip("depth compare", "no comparison samplers or no sampled depth32f")
     }
-    if !names.isEmpty { print("loinnir-test: depth images ok:" + names) }
+    if !names.isEmpty { note("loinnir-test: depth images ok:" + names) }
   }
 
   // MARK: Copies and clears of every format
@@ -1014,7 +1014,7 @@ extension CoreCases {
       "loinnir-test: heap words after 48 more handing back only the last context's chunks: " + hex(leaky),
     ]
     for line in lines {
-      print(line)
+      note(line)
       notes.append(line)
     }
     if after != start { bad("heap return: the heap's words changed over 48 passes of 10 layers: " + hex(after)) }
@@ -1046,7 +1046,6 @@ extension CoreCases {
     t = Clock.monotonic()
     do throws(GPUError) { try heapReturn() } catch { caught("heap return", error) }
     lap("heap return", t)
-    for n in notes { print(n) }
     return softFailures
   }
 }

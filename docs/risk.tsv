@@ -77,7 +77,8 @@ data/nist-cavp/	-	CryptoTests	-	-
 data/wycheproof/	-	CryptoTests	-	-
 data/noise/	-	GateTests	-	-
 user/m2/	all	-	boot-smoke,boot-lean,boot-lean-icount	-
-user/test/native/	all	-	boot-display,boot-venus,boot-lock,boot-kit,boot-rio,boot-vt,boot-tracker,boot-deskbar,boot-settings,boot-guide,boot-notices	-
+user/test/native/	all	TestReportTests	boot-display,boot-venus,boot-lock,boot-kit,boot-rio,boot-vt,boot-tracker,boot-deskbar,boot-settings,boot-guide,boot-notices,boot-board,boot-tls,boot-video,boot-usb-storage,boot-sdhci,boot-disk,boot-audio,boot-audio-service,boot-fat,boot-install	man
+user/test/report/	all	TestReportTests	boot-display,boot-venus,boot-lock,boot-kit,boot-rio,boot-vt,boot-tracker,boot-deskbar,boot-settings,boot-guide,boot-notices,boot-board,boot-tls,boot-video,boot-usb-storage,boot-sdhci,boot-disk,boot-audio,boot-audio-service,boot-fat,boot-install	man
 user/test/	all	-	boot-smoke,boot-smoke-apic-oneshot,boot-intremap-off,boot-amd-iommu,boot-amd-iommu-xt,boot-smoke-el2	-
 user/tier1/	all	-	boot-floor-hello,boot-cxx-hello,boot-swift-hello,boot-swift-start,boot-swift-async,boot-foundation-test,boot-node-test-t1,boot-fdio-test	-
 ports/glmark2/	amd64,arm64	-	-	man

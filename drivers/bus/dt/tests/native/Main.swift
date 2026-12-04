@@ -18,13 +18,6 @@
 import Node
 import Sys
 
-nonisolated(unsafe) var failures = 0
-
-func check(_ condition: Bool, _ name: String) {
-  print("dt-test: \(condition ? "ok" : "FAILED"): \(name)")
-  if !condition { failures += 1 }
-}
-
 func lines(_ text: String) -> [String] { text.utf8.split(separator: 0x0A).map { String(decoding: $0, as: UTF8.self) } }
 
 func fields(_ line: String) -> [String] { line.utf8.split(separator: 0x20).map { String(decoding: $0, as: UTF8.self) } }
@@ -45,7 +38,7 @@ func names(_ path: String) -> [String] {
     do throws(NamespaceError) {
       ns = try Namespace(Startup.current)
     } catch {
-      print("dt-test: FAILED: no namespace")
+      Log.error("dt-test: FAILED: no namespace")
       Process.exit(code: 1)
     }
     let deadline = Clock.monotonic() + 30_000_000_000
@@ -57,8 +50,8 @@ func names(_ path: String) -> [String] {
     }
     check(lines(status).contains { $0.utf8.starts(with: "bound ".utf8) }, "devmgr binds its drivers")
     let tree = ns.readText("/svc/devmgr/devicetree") ?? ""
-    for l in lines(tree) { print("dt-test: devicetree: \(l)") }
-    for l in lines(status) { print("dt-test: status: \(l)") }
+    for l in lines(tree) { note("dt-test: devicetree: \(l)") }
+    for l in lines(status) { note("dt-test: status: \(l)") }
     // A device's line starts with its path; its notes are indented.
     let devices = lines(tree).filter { $0.utf8.first == UInt8(ascii: "/") }
     check(!devices.isEmpty, "devmgr read the tree's devices")
@@ -96,11 +89,11 @@ func names(_ path: String) -> [String] {
         let f = fields(l)
         return f.count == 4 && same(f[0], "clock") && same(f[1], clock[3])
       }
-      print("dt-test: \(host.fields[3]): clock \(clock[3]) on: \(state ?? "no state")")
+      note("dt-test: \(host.fields[3]): clock \(clock[3]) on: \(state ?? "no state")")
       check(wrote && state.map { same(fields($0)[3], "on") || same(fields($0)[3], "ungated") } == true,
             "clock \(clock[3]) of \(clock[2]) turns on through its provider")
     } else {
-      print("dt-test: no provider runs: no clock to turn on")
+      note("dt-test: no provider runs: no clock to turn on")
     }
 
     // Each Ethernet MAC's driver that runs set its device up: its status
@@ -110,7 +103,7 @@ func names(_ path: String) -> [String] {
     }
     for f in macs {
       for l in lines(ns.readText("/svc/devmgr/drivers/\(f[3])/status") ?? "FAILED: no status") {
-        print("dt-test: \(f[3]): \(l)")
+        note("dt-test: \(f[3]): \(l)")
       }
     }
     if !macs.isEmpty {
@@ -124,13 +117,12 @@ func names(_ path: String) -> [String] {
       if !linked().isEmpty { sleep(until: Clock.monotonic() + 5_000_000_000) }
       for f in macs {
         let report = lines(status(f)).filter { $0.utf8.starts(with: "link".utf8) || $0.utf8.starts(with: "received".utf8) }
-        print("dt-test: \(f[3]): after waiting: \(report.joined(separator: "; "))")
+        note("dt-test: \(f[3]): after waiting: \(report.joined(separator: "; "))")
       }
       check(macs.allSatisfy { f in
         !lines(ns.readText("/svc/devmgr/drivers/\(f[3])/status") ?? "FAILED").contains { $0.utf8.starts(with: "FAILED".utf8) }
       }, "each Ethernet MAC's driver set it up (\(macs.count))")
     }
-    print("dt-test: \(failures == 0 ? "passed" : "FAILED, \(failures) checks")")
-    Process.exit(code: failures == 0 ? 0 : 1)
+    Process.exit(code: finish())
   }
 }

@@ -66,7 +66,7 @@ func reportSwitch(_ ns: Namespace, _ name: String, after count: Int) -> Bool {
     Sys.sleep(until: Clock.monotonic() + 50_000_000)
   }
   guard let frames else { return false }
-  print("kit-test: budget name=\(name) value=\(frames) unit=frames limit=2")
+  note("kit-test: budget name=\(name) value=\(frames) unit=frames limit=2")
   return true
 }
 
@@ -75,7 +75,7 @@ func shows(_ ns: Namespace, _ x: Int, _ y: Int, _ want: String) -> Bool {
     if pixel(ns, x, y) == want { return true }
     sleep(until: .now + .milliseconds(20))
   }
-  print("kit-test: pixel \(x),\(y) is \(pixel(ns, x, y)), not \(want)")
+  note("kit-test: pixel \(x),\(y) is \(pixel(ns, x, y)), not \(want)")
   return false
 }
 
@@ -111,14 +111,14 @@ enum Step { case shown, focused, typed, submitted, pasted, sent, clicked, neon, 
 @main struct KitTest {
   @MainActor static func main() async {
     guard let ns = processNamespace() else {
-      print("kit-test: FAILED: no namespace")
+      Log.error("kit-test: FAILED: no namespace")
       exit(1)
     }
     let installed = Session.installedFonts()
     check(installed.count == 16, "the faces in /lib/fonts are read (\(installed.count))")
     let session: Session
     do { session = try Session() } catch {
-      print("kit-test: FAILED: a session: \(error)")
+      Log.error("kit-test: FAILED: a session: \(error)")
       exit(1)
     }
     // Asked to draw on the GPU, with none in /dev (this manifest mounts none): the CPU draws the windows.
@@ -135,7 +135,7 @@ enum Step { case shown, focused, typed, submitted, pasted, sent, clicked, neon, 
     func sampleAsRecorded() -> Bool {
       let d = KitSample.digest(KitSample.render(width: 640, height: 400, theme: session.theme, fonts: session.fonts))
       let want = recorded[session.theme.name + " 640x400"] ?? "nothing"
-      if d != want { print("kit-test: the sample in \(session.theme.name) is \(d), recorded \(want)") }
+      if d != want { note("kit-test: the sample in \(session.theme.name) is \(d), recorded \(want)") }
       return d == want
     }
     check(sampleAsRecorded(), "the sample is drawn as the host draws it")
@@ -143,7 +143,7 @@ enum Step { case shown, focused, typed, submitted, pasted, sent, clicked, neon, 
     let form = Form()
     let window: KitWindow
     do { window = try session.open(form, width: 320, height: 160, at: (100, 100)) } catch {
-      print("kit-test: FAILED: a window: \(error)")
+      Log.error("kit-test: FAILED: a window: \(error)")
       exit(1)
     }
     check(!window.drawsOnGPU, "a window asked to draw on the GPU, with none, is drawn on the CPU")
@@ -273,7 +273,6 @@ enum Step { case shown, focused, typed, submitted, pasted, sent, clicked, neon, 
     _ = window
     _ = other
     check(step == .done, "every step is taken")
-    print(failures == 0 ? "kit-test: passed" : "kit-test: \(failures) failed")
-    exit(failures == 0 ? 0 : 1)
+    exit(Int32(finish()))
   }
 }
