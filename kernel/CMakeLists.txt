@@ -510,14 +510,17 @@ croi_user_program(${_vpu_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/v
 # bin/video-soft: the video class served by a process, with the software test codec behind it (video-soft(8)).
 set(_video_soft ${CMAKE_CURRENT_BINARY_DIR}/videosoft.elf)
 croi_user_program(${_video_soft} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/video/soft/Main.swift ${_video_lib})
-# bin/zhouyi: the Sky1's NPU: its identification, reset and no-op jobs (zhouyi(3)).
+# The accelerator class's library (drivers/accel/lib, D208), compiled into each program that serves or drives it.
+file(GLOB _accel_lib CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/drivers/accel/lib/*.swift)
+# bin/zhouyi: the Sky1's NPU: its identification, reset, no-op jobs and models (zhouyi(3)), and the accelerator class's
+# files for it (accel(3)).
 file(GLOB _zhouyi_lib CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/drivers/accel/zhouyi/lib/*.swift)
 set(_zhouyi ${CMAKE_CURRENT_BINARY_DIR}/zhouyi.elf)
 croi_user_program(${_zhouyi} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/accel/zhouyi/Main.swift
-                  ${PROJECT_SOURCE_DIR}/drivers/accel/zhouyi/Device.swift ${PROJECT_SOURCE_DIR}/drivers/accel/zhouyi/Jobs.swift ${PROJECT_SOURCE_DIR}/drivers/accel/zhouyi/Probes.swift ${PROJECT_SOURCE_DIR}/drivers/accel/zhouyi/Model.swift ${_zhouyi_lib})
-# bin/npu-test: the no-op jobs on the NPU through zhouyi(3)'s ctl (npu-test(8)).
+                  ${PROJECT_SOURCE_DIR}/drivers/accel/zhouyi/Device.swift ${PROJECT_SOURCE_DIR}/drivers/accel/zhouyi/Jobs.swift ${PROJECT_SOURCE_DIR}/drivers/accel/zhouyi/Probes.swift ${PROJECT_SOURCE_DIR}/drivers/accel/zhouyi/Model.swift ${_zhouyi_lib} ${_accel_lib})
+# bin/npu-test: the no-op jobs on the NPU through zhouyi(3)'s ctl, and a model run through the accelerator class (npu-test(8)).
 set(_npu_test ${CMAKE_CURRENT_BINARY_DIR}/nputest.elf)
-croi_user_program(${_npu_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/accel/tests/native/Main.swift)
+croi_user_program(${_npu_test} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/accel/tests/native/Main.swift ${_accel_lib})
 # bin/nvme: the block class over an NVMe controller, sd(3)'s directory.
 set(_nvme ${CMAKE_CURRENT_BINARY_DIR}/nvme.elf)
 croi_user_program(${_nvme} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/block/nvme/Main.swift
@@ -970,6 +973,10 @@ foreach(_pkg ${_firmware_packages})
     string(REPLACE " " ";" _words "${_line}")
     list(GET _words 1 _path)
     list(GET _words 2 _sha)
+    # The compiler's own graph (.cix) is the host's: the image holds the model container derived from it (a .vxm).
+    if(_path MATCHES "\\.cix$")
+      continue()
+    endif()
     set(_cached ${PROJECT_SOURCE_DIR}/.cache/firmware/${_path})
     if(NOT EXISTS ${_cached})
       message(STATUS "firmware ${_path}: not cached (vx firmware fetch), left out of the board images")

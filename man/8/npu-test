@@ -1,7 +1,7 @@
 page npu-test 8
-summary run no-op jobs on the NPU through its driver, then a compiled model, and judge its top class
+summary run no-op jobs on the NPU through its driver, then run a model through the accelerator class and judge its top class
 src drivers/accel/tests/native/Main.swift drivers/accel/tests/native/npu-test.manifest
-keys npu test zhouyi job tcb chain interrupt noop
+keys npu test zhouyi job tcb chain interrupt noop accel session model vxm tensor ring fence
 
 # SYNOPSIS
 
@@ -15,17 +15,26 @@ npu-test runs on a machine whose NPU has zhouyi(3) bound.
 It finds the driver's host in devmgr(8)'s status (a `zhouyi-` host), reads its `status`, writes `noop` to its `ctl`, and reads `status` again.
 The driver then runs, on command pool 0, a job of its own (a command pool created, the job's task control blocks dispatched, their completion interrupt matched to the job's last task, the pool destroyed), then two jobs chained through the first one's hold TCB, and an abort and destroy of the idle pool.
 The program's task is a documented stub that does nothing.
-It then writes `model` to the same `ctl`: the driver loads the ResNet-50 graph of the board image, runs it on the sample picture (ImageNet validation image 2899, whose class is 62, rock python) and reads its output; npu-test prints the driver's `model` lines and the budget lines.
-The run is appended to the status under `ctl run <n>`, with `jobs ok` as its last line where every job ended and none failed.
 
-npu-test exits 0 and prints `npu-test: passed` where the number of `jobs ok` lines grew by one and the model's top class is 62 (`npu-test: model top1 62 as expected`); where the image holds no model it says so and passes the no-op jobs alone.
-Where no NPU is bound it prints `npu-test: skipped: no NPU is bound` and exits 0; it exits 1 with a line saying why where the driver refuses `noop` or a job doesn't end.
-It is an app in the board's images, started through launcher(8)'s `ctl`; its lines go to the log, and board-test(8) starts it and checks its exit.
+It then runs a model as a program of its own would, through the accelerator class (accel(3)):
+
+1. It finds the device at `/dev/accel` whose `caps` say `device zhouyi`, and reads `clone` for a session.
+2. It attaches the model container, `/lib/firmware/npu/resnet_v1_50.vxm` (vxm(5); the package npu-samples, vx-firmware(1)), at the session's `model` as the file's own VMO, writes `load` to `ctl` and reads the `loaded 1 1` event.
+3. It makes the input and output tensors as write-combining VMOs, attaches them and a timeline at `io` with a ring pair, and writes the sample picture (ImageNet validation image 2899, whose class is 62, rock python), pre-processed, to the input.
+4. It submits two jobs on the same buffers, one at a time, waits for each completion, reads the output and names its top class.
+5. It submits a job that names one buffer for the input and the output, which the class refuses, and reads the session's status for the copies and held counts.
+6. It unloads the model and closes the session.
+
+It prints a line for each check (`npu-test: ok: ...`), the driver's own lines for the load and the jobs (`npu-test: driver: model: ...`), and the model's budget lines (`accel.zhouyi.model_load_ms`, `accel.zhouyi.model_run_us`).
+npu-test exits 0 and prints `npu-test: passed` where the number of `jobs ok` lines grew by one, both jobs ended with their fences, the unit wrote the output, the top class is 62 each time, the second output is the first, the refused job was refused, the host copied no bytes and the model unloaded and the session closed; where the image holds no model it says so and passes the no-op jobs alone.
+Where no NPU is bound it prints `npu-test: skipped: no NPU is bound` and exits 0; it exits 1 with a line saying why where the driver refuses `noop`, a job doesn't end or a check fails.
+It is an app in the board's images, started through launcher(8)'s `ctl`, with bootfs's `lib/firmware` mounted; its lines go to the log, and board-test(8) starts it and checks its exit.
 
 # SEE ALSO
 
-zhouyi(3), board-test(8), devmgr(8), launcher(8)
+accel(3), zhouyi(3), vxm(5), board-test(8), devmgr(8), launcher(8)
 
 # BUGS
 
 Of the no-op jobs it checks that they run and their interrupts are matched, and of the model only its top class, for one picture: what else it computes is not checked, and neither is the time it takes (it is reported).
+It runs one session, one model and the jobs one after another: jobs queued together, several sessions and `abort` against a running job are tested on the host with a software backend, not on the unit.

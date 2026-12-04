@@ -26,11 +26,11 @@ On success it prints `vx: firmware: <n> packages, <n> files, <n> cached and matc
 `fetch` fills the cache once, from `--from`: a directory, or `HOST:DIR` which `scp` reaches, such as `root@192.168.0.19:/boot/firmware` on the Orange Pi 6 Plus, whose FreeBSD holds them.
 Each file is read from `DIR/<from>`, checked against its record, and placed only if it is the record's; one that isn't is refused and the command fails.
 Files already in the cache and matching aren't read again, so without `--from` it only reports what is missing.
-`--download` instead fetches over HTTPS, with `curl`, each file a package with a `url` line names (from `URL/<from>`), checks it as `--from` does, and then makes the files whose `from` is `derive:npu-input`: the model's input tensor, from the package's picture and graph (the picture decoded by vx's own baseline JPEG decoder, resized to 256 on the shorter side with a bilinear filter, centre-cropped to 224, normalised by the ImageNet mean and deviation, and quantised with the input's scale; pixels may differ from another decoder's by a level or two). The derived file is checked against its record too.
+`--download` instead fetches over HTTPS, with `curl`, each file a package with a `url` line names (from `URL/<from>`), checks it as `--from` does, and then makes the files whose `from` is `derive:npu-model` (the graph as a model container, vxm(5)) or `derive:npu-input`: the model's input tensor, from the package's picture and graph (the picture decoded by vx's own baseline JPEG decoder, resized to 256 on the shorter side with a bilinear filter, centre-cropped to 224, normalised by the ImageNet mean and deviation, and quantised with the input's scale; pixels may differ from another decoder's by a level or two). The derived file is checked against its record too.
 A package whose licence isn't accepted is refused before anything is read.
 Named packages only, or all.
 
-A board image of a package's arch (`bootfs-board*.img`) puts the cache's files at `lib/firmware/PATH`.
+A board image of a package's arch (`bootfs-board*.img`) puts the cache's files at `lib/firmware/PATH`, but for a `.cix` (the compiler's graph is the host's: the image holds the model container derived from it).
 The tree is configured again to see a changed cache.
 A cached file whose hash is wrong stops the configure, and a missing one is left out: the image builds, and the driver says `no firmware`.
 

@@ -257,7 +257,7 @@ public enum ZhouyiVxm {
     } catch {
       throw VxmError("the record is refused: \(error)")
     }
-    guard backend == backendName else { throw VxmError("the model is for the backend '\(backend)', not '\(backendName)'") }
+    guard backend.utf8.elementsEqual(backendName.utf8) else { throw VxmError("the model is for the backend '\(backend)', not '\(backendName)'") }
     for (i, p) in places.enumerated() where p.kind != Kind.all[i] { throw VxmError("the blob table isn't in order") }
     func place(_ k: UInt32) -> (offset: Int, size: Int) { (places[Int(k) - 1].offset, places[Int(k) - 1].size) }
     graph.text = place(Kind.text)
@@ -305,7 +305,7 @@ public enum ZhouyiVxm {
           privateDataSize: word(o + 36), warmup: word(o + 40), precursors: Int32(bitPattern: word(o + 44)),
           privateBuffers: Int(Int32(bitPattern: word(o + 48)))))
     }
-    guard graph.targetName == target else { throw VxmError("the model names the target '\(target)', its device word says '\(graph.targetName)'") }
+    guard graph.targetName.utf8.elementsEqual(target.utf8) else { throw VxmError("the model names the target '\(target)', its device word says '\(graph.targetName)'") }
     guard graph.isa == 5, graph.arch == 0, graph.config == 1204, graph.revision == 0 else {
       throw VxmError("target \(graph.targetName) is not found (this unit is X2_1204)")
     }

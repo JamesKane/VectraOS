@@ -78,8 +78,12 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   running no-op jobs on the board; its programs come from Arm China's
   Compass compiler on the host (the owner). Our loader for that compiler's
   output runs a compiled ResNet-50 on the board (2026-12-04): the model
-  names its sample picture's class in about 2.3 ms. Next are a job
-  interface and the NPU class. HEVC and VP9 decode and HEVC encode wait
+  names its sample picture's class in about 2.3 ms. The accelerator class
+  (accel(3), D208, proposed) followed: sessions at /dev/accel/0 load a model
+  container (a .vxm made on the host by vx npu convert) and run jobs on
+  tensor buffers of the client's, which npu-test drives. Next are the
+  class's second backend (V8)
+  and the owner's ruling on D208. HEVC and VP9 decode and HEVC encode wait
   behind them.
 - **Audio** (V6f item 3, begun in QEMU 2026-11-26, on the board
   2026-11-30, D182): the graph and the buffer as the hardware's are decided
@@ -725,7 +729,8 @@ the board and its required components are experimental (D66).
   - The V3 link on the board, then NVMe, `qcom-gcc` and USB for HID.
   - The Q8B and its required components become experimental in
     `docs/hardware/support.tsv` (D66).
-- The `/dev/accel` protocol, `.vxm` artifacts, the `vxc` host compiler
+- The `/dev/accel` class and its first `.vxm` payload came forward for the
+  NPU (D208); TOSA as the second payload kind, the `vxc` host compiler
   (ONNX/StableHLO → TOSA) and the CPU TOSA executor.
 - The swarm's `/swarm/pool`: leases for accelerators, and remote
   `/dev/accel` (from V7, D148).

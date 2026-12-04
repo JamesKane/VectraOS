@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # The CIX Sky1's NPU (CIXH4000), an Arm China Zhouyi X2 (ISA v3, zhouyi-npu 00
-# to 02). This host brings it up and runs no-op jobs; no program runs on it yet.
+# to 02). This host brings it up, runs no-op jobs and serves the accelerator
+# class (accel(3)) for it: sessions load a model container (a `.vxm`, vxm(5))
+# and run jobs on tensor buffers of their own.
 driver zhouyi
 class accel
 match acpi CIXH4000
@@ -16,6 +18,3 @@ coherence noncoherent zhouyi-npu 00 section 0.4; the DSDT's _CCA 0
 # Its _DSD power-domains names the DVFS domain (8), not a power domain; it has
 # no clocks and no resets in the tables.
 power-up graph
-# A compiled graph and its input, which `ctl model` loads and runs (the npu-samples package).
-firmware npu/resnet_v1_50.cix
-firmware npu/resnet_v1_50.input

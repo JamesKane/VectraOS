@@ -1,0 +1,136 @@
+page accel 3
+summary accelerator devices: the accel class's directory, sessions that load a model and run jobs on tensor buffers of their own
+src drivers/accel/lib/Backend.swift drivers/accel/lib/Slot.swift drivers/accel/lib/Support.swift drivers/accel/lib/Session.swift drivers/accel/lib/AccelDevice.swift drivers/accel/lib/Client.swift
+keys accel accelerator npu model session clone ctl load unload abort close job tensor ring pool vmo fence timeline vxm backend zhouyi budget
+
+# SYNOPSIS
+
+```text
+/dev/accel/N/caps
+/dev/accel/N/status
+/dev/accel/N/clone
+/dev/accel/N/S/ctl
+/dev/accel/N/S/status
+/dev/accel/N/S/model
+/dev/accel/N/S/io
+```
+
+# DESCRIPTION
+
+An accelerator device is a directory, and a session of it is a directory in it.
+A driver of the `accel` class serves the directory, and devmgr(8) binds the first at `/dev/accel/0`: zhouyi(3) serves the Sky1's NPU.
+A session is a model and the jobs run on it.
+A client makes one by reading `clone`, attaches a model container (vxm(5)) at `model` and writes `load` to `ctl`, gives `io` a ring pair, a pool of tensor buffers and a timeline, and submits jobs.
+A tensor buffer is a VMO the client made; the host pins it for the device once and never copies it: the device reads inputs and writes outputs where they are.
+A buffer is the client's until it names it in a job and the host's until that job's completion; between, the client doesn't touch it.
+A job runs on one model of one session, and the device runs one job at a time, taking the sessions' queues in turn.
+
+: `caps`
+  Read only.
+  `device` and its backend's name, `target` (the unit's), `cores`, `sessions` (open now), `jobs` (how many run at once: `1 at a time`) and a line `kind <container> <backend> <target>` for each artifact the device takes (`kind vxm zhouyi X2_1204`).
+: `status`
+  Read only.
+  The driver's own state, as it says it, with a line for each model it loaded and each job it ran (`model: ...`, `job: ...`), then `class sessions` (open now), `clones` (made) and `refused` (by the memory budget), `memory` held of the budget, and `budget name=accel.copies`, the bytes the host copied between a client's buffer and the device (always 0).
+: `clone`
+  Open it and read: the number of a new session, <S>, and a line end.
+  Its directory is there from then on.
+  A second read of the same channel gives nothing; open it again for another session.
+  A device that isn't up fails with `i/o error`; one whose memory budget is spent, with `permission denied`.
+: `S/ctl`
+  Written, lines of control; read, the next event line, waiting for it.
+  A channel sees the events from the time it was opened.
+  Its reads end once the session is closed.
+: `S/status`
+  Read only: the session's `state` (`empty`, `loaded` or `closed`), its `model` (the backend, the target and the bytes of device memory it holds, or `-`), a line for each tensor (`input <n> <type> <bytes> scale-bits <n> zero-point <n>`, and `output`), the io port's rings and pool (`io rings <sq> <cq> pool <n> held <n> submitted <n> completed <n> refused <n>`), `jobs queued <n> running <n> failed <n> aborted <n>`, the `timeline` and `copies`, `memory`, and the backend's `budget` lines once there are values.
+: `S/model`, `S/io`
+  The ports, as one reads them: a line of their state.
+  What the client attaches to them, with node(5)'s `attach`, is below.
+
+# CONTROL
+
+`ctl` takes one line at a time, and a line that fails stops those after it.
+
+: `load`
+  Makes the model of the container attached at `model`.
+  The host maps the container read only, hands it to the backend and lets the mapping go; the container's own memory is the client's again.
+  `invalid` where nothing is attached; `exists` where a model is loaded; `unsupported` where the backend refuses the container, with an `error` event that says why (the container is let go, and another may be attached); `permission denied` where the model's memory doesn't fit the budget.
+  The `loaded <inputs> <outputs>` event follows.
+: `unload`
+  Gives the model's memory back.
+  Refused with `permission denied` while a job runs or waits.
+: `abort`
+  Ends the job that runs (its pool is aborted and destroyed, the backend's recovery) and answers the jobs that wait `aborted`.
+  The `aborted <n>` event follows, with the number of jobs it ended.
+: `close`
+  Aborts the running job, answers nothing more, gives back every buffer, the model and the budget (once the device has stopped using them) and takes the session's directory away.
+
+A read of `ctl` gives the next event, a line:
+
+: `loaded <inputs> <outputs>`, `unloaded`, `aborted <n>`
+  What `load`, `unload` and `abort` did.
+: `error <code> <text>`
+  A slot, a load or a job that failed: the code is the class's, 1 a slot the host won't take (a buffer outside the pool, held, named twice or smaller than its tensor, or no model), 2 a container the backend doesn't take, 3 a job that didn't end or that the device reported failed, 4 a job that was aborted, 5 a job that did not end in its time, 6 a spent budget.
+
+# PORTS
+
+A port's `attach` takes what the client made, and the host takes a duplicate of its handles.
+
+: the model, at `model`
+  No slots, `dataSize` set: `memory` is the container (a file's own VMO from a namespace is enough), `dataSize` bytes of it.
+  One at a time; a second is refused with `exists` until the first is loaded or refused.
+: the rings, at `io`
+  `sqSlots` and `cqSlots` set (a power of 2, up to 256), one VMO holding the submit ring at its start and the completion ring at `cqOffset`, each the one ring (architecture §3) of 64-byte slots with the formats `ACSQ` and `ACCQ`, and the two doorbell counters.
+  One pair; a second is refused with `exists`.
+: a tensor buffer, at `io`
+  No slots, `dataSize` set: `memory` is the pool's next buffer.
+  The host pins the whole VMO for the device (a backend that needs one range refuses an attach whose pages aren't) and charges its size to the budget.
+  The buffers are numbered in the order they are attached, from 0, at most 64.
+  The VMO should be write-combining (VMO.setCachePolicy): a device that isn't cache coherent reads and writes it where it is, and the host does no cache maintenance.
+: the timeline, at `io`
+  No slots, no data area: `serverBell` is a counter the client made, which the host adds 1 to as each job ends well, before its completion is published.
+  A consumer waits for the counter to reach a completion's `fence` and the CPU needs nothing else.
+
+A submit slot (little-endian):
+
+```text
+ 0  kind (u32)       1 a job
+ 4  flags (u32)      0
+ 8  tag (u64)        the client's, returned in the completion
+16  inputs (4 x u32)   a pool index for each input of the model, in its order;
+                       0xFFFFFFFF for the rest
+32  outputs (4 x u32)  the same for the outputs
+```
+
+A completion slot:
+
+```text
+ 0  kind (u32)       1
+ 8  tag (u64)
+16  status (i32)     0, or the class's error number
+24  run time (u64)   microseconds, from dispatch to the device's completion
+32  fence (u64)      the timeline's value once the outputs are in memory;
+                     0 for a job that didn't end well
+40  job (u64)        the job's number in the session, from 1
+```
+
+A job is taken from the submit ring only with room for its completion, so a client that doesn't reap its completions stops the host reading.
+A slot the host refuses is answered at once, with `status` 1 and the slot's tag, and an `error` event: a buffer outside the pool, one a job already holds, one named twice, one smaller than its tensor, a slot that isn't a job, a buffer named for a tensor the model hasn't, or a session with no model.
+
+# FILES
+
+The Zhouyi NPU's device is at `/dev/accel/0`, and its driver's own tree at `/svc/devmgr/drivers/zhouyi-acpi-_SB_.NPU0` has the same files and its `ctl`.
+The tests' software backend, over the same files, is in `drivers/accel/tests`.
+
+# SEE ALSO
+
+zhouyi(3), vxm(5), node(5), npu-test(8), devmgr(8), video(3)
+
+# BUGS
+
+One job runs at a time on the device, and nothing orders the sessions' queues but turns.
+A job has no limit of its own: the backend's (the NPU's is 5 seconds) is the only one, and a client that wants less aborts it.
+The memory budget is the device's, not each client's (node(5) names no caller), so a client that holds a great deal starves the others.
+The class has no `alloc`: the buffers are the client's own VMOs, and a backend that needs one contiguous range, as the NPU does, refuses an attach whose pages aren't.
+A buffer that isn't write-combining is not checked for; a client that uses a cached one reads stale lines.
+The container describes a tensor's type, size and quantisation, not its shape or its name; a model of more than four tensors on a side is refused.
+The container attached at `model` is read once, at `load`: a second `load` after `unload` needs it attached again.

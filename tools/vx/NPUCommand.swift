@@ -14,7 +14,8 @@ import Zhouyi
 private let sampleDirectory = ".cache/firmware/npu"
 
 func npuCommand(_ args: [String]) -> Bool {
-  let usage = "usage: vx npu summary [FILE]"
+  let usage = "usage: vx npu summary [FILE] | vx npu convert [FILE [OUT]]"
+  if args.first == "convert", args.count <= 3 { return convert(args) }
   guard args.first == "summary", args.count <= 2 else { fail(usage) }
   let path = args.count == 2 ? args[1] : "\(sampleDirectory)/resnet_v1_50.cix"
   guard let data = FileManager.default.contents(atPath: path) else { fail("npu: can't read \(path) (vx firmware fetch --download npu-samples)") }
@@ -22,6 +23,46 @@ func npuCommand(_ args: [String]) -> Bool {
   do {
     let graph = try bytes.withUnsafeBytes { raw in try ZhouyiGraph.parse(unsafe ZhouyiBytes(base: raw.baseAddress, count: raw.count)) }
     for line in summary(graph, file: bytes.count) { say(line) }
+    return true
+  } catch {
+    complain("npu: \(path): \(error)")
+    return false
+  }
+}
+
+// MARK: - The model container
+
+/// The `.vxm` of the compiled graph in `bytes` (vxm(5)), or why it can't be made.
+func modelContainer(_ bytes: [UInt8]) throws -> [UInt8] {
+  try bytes.withUnsafeBytes { raw in
+    let file = unsafe ZhouyiBytes(base: raw.baseAddress, count: raw.count)
+    let graph = try ZhouyiGraph.parse(file)
+    let out = try ZhouyiVxm.encode(graph, file: file)
+    // What was written must read back as the same graph, and each tensor must be movable into a buffer of a client's.
+    let back = try out.withUnsafeBytes { try ZhouyiVxm.decode(unsafe ZhouyiBytes(base: $0.baseAddress, count: $0.count)) }
+    guard back.params == graph.params, back.remaps == graph.remaps, back.subgraphs == graph.subgraphs, back.inputs == graph.inputs,
+      back.outputs == graph.outputs
+    else { throw ZhouyiGraphError("the model doesn't read back as its graph") }
+    for t in graph.inputs + graph.outputs {
+      if let why = ZhouyiLoader.movable(back, t) { throw ZhouyiGraphError("tensor \(t.id) can't be placed in a client's buffer: \(why)") }
+    }
+    return out
+  }
+}
+
+/// `vx npu convert [FILE [OUT]]`: a compiled graph written as a model container.
+private func convert(_ args: [String]) -> Bool {
+  let path = args.count >= 2 ? args[1] : "\(sampleDirectory)/resnet_v1_50.cix"
+  var out = args.count == 3 ? args[2] : path
+  if args.count < 3 {
+    if out.hasSuffix(".cix") { out.removeLast(4) }
+    out += ".vxm"
+  }
+  guard let data = FileManager.default.contents(atPath: path) else { fail("npu: can't read \(path) (vx firmware fetch --download npu-samples)") }
+  do {
+    let model = try modelContainer([UInt8](data))
+    guard FileManager.default.createFile(atPath: out, contents: Data(model)) else { fail("npu: can't write \(out)") }
+    say("npu: \(path) (\(data.count) bytes) -> \(out) (\(model.count) bytes)")
     return true
   } catch {
     complain("npu: \(path): \(error)")
@@ -65,6 +106,18 @@ private func tensor(_ t: ZhouyiTensor) -> String {
 /// The file `kind` derives, for `vx firmware fetch`: "npu-input" is the first picture of the package, pre-processed for
 /// the first graph's input. Nil, with a message, if it can't be made.
 func deriveFirmwareFile(kind: String, package: FirmwarePackage) -> [UInt8]? {
+  if kind == "npu-model" {
+    guard let model = package.files.first(where: { $0.path.hasSuffix(".cix") }),
+      let modelData = FileManager.default.contents(atPath: ".cache/firmware/\(model.path)")
+    else {
+      complain("firmware: the model container needs the package's graph cached first")
+      return nil
+    }
+    do { return try modelContainer([UInt8](modelData)) } catch {
+      complain("firmware: the container of \(model.path): \(error)")
+      return nil
+    }
+  }
   guard kind == "npu-input" else {
     complain("firmware: no derivation '\(kind)'")
     return nil

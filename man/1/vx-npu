@@ -1,12 +1,13 @@
 page vx-npu 1
-summary print what a compiled NPU graph holds
-src tools/vx/NPUCommand.swift tools/npu/lib/Jpeg.swift tools/npu/lib/Preprocess.swift drivers/accel/zhouyi/lib/Graph.swift
-keys npu graph compass cix summary resnet jpeg preprocess input tensor zhouyi
+summary print what a compiled NPU graph holds, and write it as a model container
+src tools/vx/NPUCommand.swift tools/npu/lib/Jpeg.swift tools/npu/lib/Preprocess.swift drivers/accel/zhouyi/lib/Graph.swift drivers/accel/zhouyi/lib/Vxm.swift
+keys npu graph compass cix summary resnet jpeg preprocess input tensor zhouyi convert vxm model container
 
 # SYNOPSIS
 
 ```usage
 vx npu summary [FILE]
+vx npu convert [FILE [OUT]]
 ```
 
 # DESCRIPTION
@@ -15,13 +16,18 @@ vx npu summary [FILE]
 A file the reader refuses is named with the reason, and the command exits 1.
 The descriptors give a tensor's size and type; they hold no shape.
 
+`vx npu convert` writes the graph as a model container, a `.vxm` (vxm(5)): the form an NPU's driver loads, one record in the IPC wire format that names the backend and target and carries the graph's code, rodata, descriptor, weights and tables, read in already, so that the device never reads the compiler's FlatBuffer or its ELF.
+With no names it converts the sample to `.cache/firmware/npu/resnet_v1_50.vxm`; with a file, to the same name with `.vxm`; with an output, to that.
+It reads the container back with the device's reader, compares the tables with the graph's, and refuses a graph whose input or output the driver couldn't put in a buffer of a client's; it prints the two sizes.
+The same bytes come from the same graph each time, so the board images' copy, which `vx firmware fetch --download` derives the same way, has the hash its package records.
+
 The same package derives the model's input from its picture when it is fetched.
 The picture is decoded by a baseline JPEG decoder of ours (8-bit, sequential Huffman, one or three components; progressive files are refused), resized so the shorter side is 256 with a bilinear filter of 22-bit fixed-point weights, centre-cropped to 224 by 224, scaled to [0, 1], normalised by the ImageNet mean and deviation, and quantised as `round(x * scale - zero point)` clipped to the input's type, channel by channel.
 Against Pillow's pipeline the sample's tensor differed in under 3 percent of its bytes, by at most 2 levels.
 
 # SEE ALSO
 
-vx-firmware(1), zhouyi(3), npu-test(8)
+vx-firmware(1), zhouyi(3), accel(3), vxm(5), npu-test(8)
 
 # BUGS
 
