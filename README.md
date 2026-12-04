@@ -62,10 +62,14 @@ VectraOS is installed on its first board, the Orange Pi 6 Plus (CIX Sky1), besid
 
 - **GPU:** the Mali-G720 under its own firmware (mali(3)); our own SPIR-V compiler for Valhall; frames handed to the display with no copies.
 - **Vulkan and OpenGL ES 2.0,** our own layers over the GPU core. vkmark scores 9283 against panvk's 2899 under Ubuntu; glmark2 scores 4879 against Panfrost's 3064 under AbyssBSD.
+- **Video codec:** the Mali-V engine under its own firmware (vpu(3)), behind a native video class: H.264, HEVC and VP9 decode, H.264 and HEVC encode, with no copies on the host.
+- **NPU:** the Zhouyi NPU (zhouyi(3)) behind `/dev/accel` (accel(3)): models compiled on the host by Arm China's Compass compiler run on the board; ResNet-50 names a picture in about 2.3 ms.
 - **Audio:** a mixing audio service, and HD Audio playing through the board's codec.
+- **Vulkan conformance:** the CTS's core groups run on the board as a report.
+- **Logging, under way:** every record has a severity, the console shows only what matters by default (`croi.log=` for more), and test programs print a line each unless something fails: the board's boot went from 1730 console lines to 646. Next, the noise and the self-tests move into a debug build.
 - **The rest so far:** I2C, the real-time clock, GPIO, resets, CPU frequency.
 
-Next: the Vulkan conformance suite as a report, then the video codec, then the NPU.
+Next: the rest of the board's audio, its other DisplayPort outputs, and USB beyond keyboards, mice and sticks.
 
 **Paused:** the Orange Pi RV2 (rv64). Its kernel runs on all 8 harts, and the native suite and the bring-up link pass there.
 
@@ -76,8 +80,8 @@ Next: the Vulkan conformance suite as a report, then the video codec, then the N
 - **Userland:** the floor, libc and `dlopen`, typed IPC, the Node protocol with bulk rings, the launcher, rc. Tier 1 runs C, C++ and full Swift programs.
 - **Storage:** Taisce at `/data` on virtio, NVMe or SD, with typed attributes, live queries, mapped files, snapshots and AES-XTS encryption; FAT32 and USB sticks.
 - **The swarm:** 9P2000 to Linux and 9front, 9P2000.vx between nodes over Noise IK, `cpu -h`, and factotum holding every key.
-- **Drivers,** each a user process: PCI, virtio, NVMe, SDHCI, Ethernet, xHCI and EHCI with keyboards, mice and sticks, I2C, GPIO, SCMI, RTCs, thermal and CPU frequency.
-- **Graphics and audio:** Mali natively, and Venus under QEMU; Vulkan and OpenGL ES 2.0 for ports; virtio-snd and HD Audio.
+- **Drivers,** each a user process: PCI, virtio, NVMe, SDHCI, Ethernet, xHCI and EHCI with keyboards, mice and sticks, I2C, GPIO, SCMI, RTCs, thermal and CPU frequency, the Mali-V video engine and the Zhouyi NPU.
+- **Graphics, media and audio:** Mali natively, and Venus under QEMU; Vulkan and OpenGL ES 2.0 for ports; video decode and encode through the video class; models on the NPU through `/dev/accel`; virtio-snd and HD Audio.
 - **The desktop:** Radharc composing on the GPU, tiled and spatial workspaces, Kit, rio, Tracker, Deskbar, Settings and the guide, in the Platinum Indigo and Neon Tab themes.
 - **For developers:** `vx`, the one front door; the bring-up link and warm boot; hot reload with state kept; push to an installed board and run; crash records.
 - **Budgets:** boot, size, desktop and GPU budgets reported on every run, and each arch's QEMU suite under 5 minutes.
