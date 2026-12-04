@@ -1,6 +1,6 @@
-# D209. Every log record has a severity and the console shows info and above; detail is debug-level and compiled out of a release build; tests print failures, summaries and budgets and keep their detail for a failure; the self-tests are separate sources that only a debug build links; one switch, `CROI_DEBUG`, and one run-time knob, `croi.log=` (proposed, 2026-12-04; extends D38, D49, D81, D125; the owner's request "look at the logging, comprehensively")
+# D209. Every log record has a severity and the console shows info and above; detail is debug-level and compiled out of a release build; tests print failures, summaries and budgets and keep their detail for a failure; the self-tests are separate sources that only a debug build links; one switch, `CROI_DEBUG`, and one run-time knob, `croi.log=` (accepted by the owner, 2026-12-04; extends D38, D49, D81, D125; the owner's request "look at the logging, comprehensively")
 
-Status: proposed. Nothing is built in this slice: this is the survey and the plan, with the numbers that
+Status: accepted (the owner, 2026-12-04: the console at INFO, the budgets judged on the release build, writers paced in debug and test builds only, the release build and boot in every `vx ci`; points 3 and 5 as recommended). Nothing is built yet: this is the survey and the plan, with the numbers that
 justify it. The owner asked for two things: look at the logging "in a more comprehensive manner", with
 feature toggles so that "much of the noise is only in a debug build", and "isolate self-tests and keep
 them mostly out of the production code".
@@ -320,7 +320,7 @@ each means: ERROR is a failure someone must act on, WARNING a degradation, INFO 
 reading a boot wants, DEBUG detail), and test(6)'s page for the shared report (a test prints failures and a
 summary). Pages do not say which milestone added them.
 
-## For the owner
+## For the owner (answered 2026-12-04: each as recommended)
 
 1. **The console's default level is INFO, so a release boot prints each driver's one line and the
    milestones (about 40 lines).** The alternative is WARNING (a silent boot; a driver's "up" line is in
