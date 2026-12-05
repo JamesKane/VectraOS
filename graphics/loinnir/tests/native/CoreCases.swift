@@ -16,7 +16,7 @@ final class CoreCases {
   var timeline: UInt64 = 0
   var passed = 0
   var skipped = 0
-  /// Checks of the resource cases that failed: they go on, so one run shows every failure (`bad`), and the run ends in one.
+  /// Checks that failed and let the run go on, so one run shows every failure (`bad`); `runAll` ends the run in one.
   var softFailures = 0
   /// Checks of features the device does not claim yet (separate filters, import): their failures are said, not counted.
   var probing = false
@@ -38,7 +38,7 @@ final class CoreCases {
 
   // MARK: Reporting
 
-  /// The first failures of the resource cases (`bad`), which `fail` prints again with its own message.
+  /// The first of those failures, which `fail` prints again with its own message.
   var failureNotes: [String] = []
 
   func fail(_ what: String) -> Never {
@@ -1543,11 +1543,10 @@ final class CoreCases {
     t = Clock.monotonic()
     pipelineCases()
     lap("pipeline state", t)
-    // The Mali backend's resources (ResourceCases.swift): they all run, and the run ends in a failure if a check failed.
-    if d.backend.utf8.elementsEqual("mali".utf8) {
-      resourceCases()
-      if softFailures != 0 { fail("\(softFailures) checks of the resource cases failed") }
-    }
+    // The Mali backend's resources (ResourceCases.swift).
+    if d.backend.utf8.elementsEqual("mali".utf8) { resourceCases() }
+    // A check that failed without ending the run (`bad`) fails it here, on every backend, after all have run.
+    if softFailures != 0 { fail("\(softFailures) core checks failed") }
     note("loinnir-test: core cases: \(passed) passed, \(skipped) skipped, \((Clock.monotonic() - start) / 1_000_000) ms")
     for l in probeLines { note("loinnir-test: scissor probe: " + l) }
   }
