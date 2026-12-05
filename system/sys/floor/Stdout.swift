@@ -71,6 +71,7 @@ enum Stdout {
     guard count > 0 else { return }
     // A record below the process's level (LOG, D209) is not written: it takes no ring slot.
     if log != 0 && (severity == 0 ? UInt8(CROI_LOG_INFO) : severity) >= LogLevel.level {
+      LogPace.beforeWrite(log)
       unsafe withUnsafePointer(to: &line) { p in
         _ = unsafe croi_syscall(CROI_SYS_DEBUGLOG_WRITE, UInt64(log), UInt64(severity) << 8,
                                 UInt64(UInt(bitPattern: p)), UInt64(count), 0)

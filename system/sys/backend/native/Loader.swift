@@ -151,6 +151,7 @@ extension Kernel {
   /// The process's log level and a line written at a severity (the floor's, D209).
   static func logLevel() -> UInt8 { td_log_level() }
   static func setLogLevel(_ severity: UInt8) { td_log_set_level(severity) }
+  static func logPace() { td_log_pace() }
   static func logWrite(_ severity: UInt8, _ text: String) {
     let bytes = Array(text.utf8)
     unsafe bytes.withUnsafeBytes { unsafe td_log_write(severity, $0.baseAddress ?? UnsafeRawPointer(bitPattern: 1)!, $0.count) }

@@ -51,7 +51,8 @@ _Static_assert(sizeof(croi_log_record_t) + CROI_LOG_RECORD_DATA_MAX == CROI_LOG_
 // how far the console dumper has got, for writers that pace themselves to
 // it (a trace export through the debuglog). Records are numbered from 0
 // in write order; `printed` counts those the dumper has finished with
-// (printed, or overwritten before it got to them).
+// (printed, or overwritten before it got to them), and `dropped` those of
+// them it never saw.
 enum : uint32_t {
   CROI_INFO_DEBUGLOG = 0x10002,
 };
@@ -59,6 +60,7 @@ enum : uint32_t {
 typedef struct {
   uint64_t written;  // records written so far (the next record's number)
   uint64_t printed;
+  uint64_t dropped;
 } croi_info_debuglog_t;
 
-_Static_assert(sizeof(croi_info_debuglog_t) == 16);
+_Static_assert(sizeof(croi_info_debuglog_t) == 24);

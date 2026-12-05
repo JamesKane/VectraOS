@@ -24,6 +24,7 @@ enum DebuglogSuite {
         levels(&ring)
         doorbell(&ring, log, counter)
         lapped(&ring, log)
+        paced(log)
         _ = consume mapping
         print("swift: debuglog passed")
     }
@@ -208,5 +209,41 @@ enum DebuglogSuite {
         check(dropped >= 100 && kept <= UInt64(CROI_LOG_RING_SLOTS) && ordered
                   && kept + dropped == ring.position - start && ring.position - start >= count,
               "a lapped reader resynchronises and counts its drops")
+    }
+
+    static func progress(_ log: borrowing Handle) -> croi_info_debuglog_t {
+        var p = croi_info_debuglog_t()
+        _ = Sys.call(CROI_SYS_OBJECT_GET_INFO, log.arg, UInt64(CROI_INFO_DEBUGLOG), Sys.address(&p),
+                     UInt64(MemoryLayout<croi_info_debuglog_t>.size), 0, 0)
+        return p
+    }
+
+    /// A paced process (D209) writes two rings' worth of records at once: it never gets further ahead of
+    /// the console than the backlog it waits at and the records between two looks, and none is dropped.
+    static func paced(_ log: borrowing Handle) {
+        func caughtUp() -> croi_info_debuglog_t {
+            let deadline = Sys.now() + 10_000_000_000
+            var p = progress(log)
+            while p.printed < p.written && Sys.now() < deadline {
+                Sys.sleep(10_000_000)
+                p = progress(log)
+            }
+            return p
+        }
+        let before = caughtUp()
+        check(before.printed >= before.written, "the console caught up")
+        td_log_pace()
+        var furthest: UInt64 = 0
+        for _ in 0..<(2 * Int(CROI_LOG_RING_SLOTS)) {
+            print("p")
+            let p = progress(log)
+            furthest = max(furthest, p.written &- min(p.printed, p.written))
+        }
+        let after = caughtUp()
+        check(after.written >= before.written + 2 * UInt64(CROI_LOG_RING_SLOTS) && after.printed >= after.written,
+              "two rings' worth written and printed")
+        // 383 unprinted at a look, 32 records to the next, and room for the kernel's own.
+        check(furthest <= 384 + 32 + 16, "paced, never far ahead of the console")
+        check(after.dropped == before.dropped, "paced, none dropped")
     }
 }

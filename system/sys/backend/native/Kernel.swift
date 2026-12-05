@@ -580,10 +580,11 @@ enum Kernel {
     try out(UInt32(0)) { croi_syscall(CROI_SYS_DEBUGLOG_CREATE, 0, 0, $0, 0, 0) }
   }
 
-  /// Records written, and those the console dumper has finished with.
-  static func debuglogProgress(_ log: UInt32) throws(Status) -> (written: UInt64, printed: UInt64) {
+  /// Records written, those the console dumper has finished with, and those
+  /// it dropped.
+  static func debuglogProgress(_ log: UInt32) throws(Status) -> (written: UInt64, printed: UInt64, dropped: UInt64) {
     let p = try getInfo(log, CROI_INFO_DEBUGLOG, croi_info_debuglog_t())
-    return (p.written, p.printed)
+    return (p.written, p.printed, p.dropped)
   }
 
   // MARK: Futexes

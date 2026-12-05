@@ -45,9 +45,19 @@ enum DebugLog {
     /// Records the dumper has finished with (K10d: CROI_INFO_DEBUGLOG).
     private static let printed = Atomic<UInt64>(0)
 
+    /// Records the dumper never saw: overwritten before it got to them.
+    private static let lost = Atomic<UInt64>(0)
+
+    /// Takes back drops a self-test made on purpose (LogLevelsSelfTest), so
+    /// that the count says what the boot lost.
+    static func forgive(_ drops: UInt64) { lost.wrappingSubtract(drops, ordering: .relaxed) }
+
     /// How far writing and printing have got.
     static var progress: croi_info_debuglog_t {
-        croi_info_debuglog_t(written: written.load(ordering: .acquiring), printed: printed.load(ordering: .acquiring))
+        // `printed` first: its release publishes the drops it counts.
+        let done = printed.load(ordering: .acquiring)
+        return croi_info_debuglog_t(written: written.load(ordering: .acquiring), printed: done,
+                                    dropped: lost.load(ordering: .relaxed))
     }
 
     static func initialize() {
@@ -141,6 +151,7 @@ enum DebugLog {
             var span = record.mutableSpan
             let got = span.withUnsafeMutableBytes { unsafe ring.read(to: $0.baseAddress!, dropped: &dropped) }
             let length = got ? record.span.withUnsafeBytes { format(UInt64(UInt(bitPattern: $0.baseAddress!)), into: &line) } : 0
+            if dropped != 0 { lost.wrappingAdd(dropped, ordering: .relaxed) }
             defer { printed.store(ring.position, ordering: .releasing) }
             guard let console = panicConsole else { continue }
             if dropped != 0 {

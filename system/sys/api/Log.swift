@@ -25,6 +25,10 @@ public enum Log {
     set { Kernel.setLogLevel(newValue) }
   }
 
+  /// Paces this process's records to the console from now on (the floor's):
+  /// for the launcher, which gives its programs `log.pace=on`.
+  public static func pace() { Kernel.logPace() }
+
   /// Whether a line of `severity` is written.
   public static func enabled(_ severity: UInt8) -> Bool { severity >= level }
 

@@ -44,7 +44,10 @@ in input attachments).
    LOG gets the serial console. BACKUP_NAME keeps the ESP's previous
    `croi/` under that name, once.
 
-3. Judge the run by board-test's last line and by the summary lines the
+3. A run whose `budget name=log.dropped` isn't 0 fails, whatever
+   board-test said; the script says so, and says if it saw no such line.
+
+   Judge the run by board-test's last line and by the summary lines the
    tests reprint at their end, for example loinnir-test's
    `core cases: N passed, M skipped`. The serial console drops lines, so
    a missing line in the middle proves nothing.

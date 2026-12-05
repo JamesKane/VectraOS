@@ -31,7 +31,7 @@ A panic, a fatal exception and a shutdown, warm boot or reset print what waits a
 Readers do not call the kernel.
 The ring is a VMO that a process maps read only, with the ring format `CROI_LOG_RING_FORMAT`, and a counter holding the number of records written, which a caught-up reader binds with `CROI_BIND_VALUE` at its cursor plus one (port(2), counter(2)).
 Both are in the startup handles of a process that is given them.
-object_get_info(2) `CROI_INFO_DEBUGLOG` on a log handle reports how many records have been written and how many the console has finished with, for writers that pace themselves to the console.
+object_get_info(2) `CROI_INFO_DEBUGLOG` on a log handle reports how many records have been written, how many the console has finished with, and how many of those it dropped, overwritten before it printed them, for writers that pace themselves to the console (logging(2)).
 
 `debuglog_create` writes to <out> a handle to a log.
 <resource> and <options> must both be 0 (`CROI_ERR_INVALID_ARGS`): a log can only write, so it needs no authority.

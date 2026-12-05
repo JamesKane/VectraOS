@@ -1,6 +1,6 @@
 page logging 2
 summary log levels: Log, td_log_write, LOG and the kernel command line's croi.log=
-names logging Log Log.Severity Log.Severity.trace Log.Severity.debug Log.Severity.info Log.Severity.warning Log.Severity.error Log.level Log.enabled Log.error Log.warning Log.info Log.debug Log.trace td_log_level td_log_set_level td_log_enabled td_log_write croi.log LOG
+names logging Log Log.pace td_log_pace log.pace Log.Severity Log.Severity.trace Log.Severity.debug Log.Severity.info Log.Severity.warning Log.Severity.error Log.level Log.enabled Log.error Log.warning Log.info Log.debug Log.trace td_log_level td_log_set_level td_log_enabled td_log_write croi.log LOG
 src system/sys/api/Log.swift system/sys/floor/Log.swift system/sys/floor/Stdout.swift system/sys/floor/include/td_floor.h kernel/Kernel/BootOptions.swift system/launch/lib/LogSpec.swift
 keys log level severity trace debug info warning error croi.log LOG filter console
 lang swift
@@ -16,6 +16,7 @@ enum Log {
     static let warning: UInt8, error: UInt8
   }
   static var level: UInt8
+  static func pace()
   static func enabled(_ severity: UInt8) -> Bool
   static func error(_ text: @autoclosure () -> String)
   static func warning(_ text: @autoclosure () -> String)
@@ -32,6 +33,7 @@ uint8_t td_log_level(void);
 void td_log_set_level(uint8_t severity);
 bool td_log_enabled(uint8_t severity);
 void td_log_write(uint8_t severity, const void *text, size_t n);
+void td_log_pace(void);
 ```
 
 ```text
@@ -53,6 +55,12 @@ A longer line than a record holds (216 bytes) is split into records of the same 
 A process with a stdout ring (stdio(2)) has no severity per line: a ring carries bytes, so its `Log` lines go into it as `print`'s do, those below its level left out.
 `Log.level` is the level as a severity (`Log.Severity` has the values), `Log.enabled` asks whether a severity is written.
 `td_log_level`, `td_log_set_level`, `td_log_enabled` and `td_log_write` are the floor's functions under them, for C and for tier 1's programs: `td_log_write` writes one line of <n> bytes of <text> if its severity is enabled.
+
+The console can fall behind: a serial port carries less than processes can write, and the ring overwrites what it hasn't printed.
+A paced process, one started with `log.pace=on` in its environment or one that called `Log.pace` (`td_log_pace`), looks every 32 records at how far the console is behind, and waits while 384 or more are unprinted.
+If the console prints nothing for a second, the process stops waiting until it moves again.
+The kernel never waits, and neither does a write to a stdout ring.
+The launcher paces itself and every program it starts (launcher(8)), and says at its end how many records the console dropped.
 
 The level of a process comes from the kernel's command line.
 `croi.log=` names a default level and a level for each component: `croi.log=info,vpu=debug,kernel=trace`.
@@ -89,6 +97,8 @@ debuglog(2), stdio(2), launcher(8), log-test(8), log(1), console(4)
 
 # BUGS
 
+Pacing is per process: many processes writing at once, each between two looks at the console, can still overrun the ring.
+A process the launcher did not start isn't paced, and a paced one waits holding its output's lock, so its other threads' output waits with it.
 A level cannot be changed in a running process, only at its start.
 `Log` is Sys's, which tier 1's programs, built with the full Swift, do not import; they use `td_log_write` or `print`.
 The kernel has no TRACE or DEBUG records yet, so `kernel=` below `info` changes nothing.
