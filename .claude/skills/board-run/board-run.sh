@@ -167,3 +167,11 @@ while ((SECONDS < back)); do
   sleep 10
 done
 ((SECONDS < back)) || echo "board-run: FreeBSD hasn't answered in $return_s s; the next run waits for it"
+# The `log.dropped` budget (launcher(8)), printed after the run's last line:
+# a run that lost debuglog records fails.
+if over=$(grep -a -m1 'budget name=log\.dropped value=[1-9]' "$log"); then
+  echo "board-run: debuglog records dropped: ${over#*budget }"
+  [[ $status == passed ]] && status=failed
+elif [[ $status == passed ]] && ! grep -aq 'budget name=log\.dropped value=0' "$log"; then
+  echo "board-run: no log.dropped line seen (the serial console may have lost it)"
+fi

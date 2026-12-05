@@ -52,6 +52,9 @@ uint8_t td_log_level(void);
 void td_log_set_level(uint8_t severity);
 bool td_log_enabled(uint8_t severity);
 void td_log_write(uint8_t severity, const void *text, size_t n);
+// Paces this process's debuglog records to the console, as `log.pace=on` in
+// its environment does.
+void td_log_pace(void);
 // stderr's bytes (stdout's, flushed), and stdin's: none yet, so 0, its
 // end. Byte streams come on the ring (D46, V2's item 6).
 void td_stderr_write(const void *bytes, size_t n);

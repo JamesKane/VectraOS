@@ -588,10 +588,12 @@ public final class Launcher: @unchecked Sendable {
     }
     // Its name first, as argv[0].
     // Its environment is its /env (D81), made from its manifest's `env`
-    // lines; the Startup carries only the floor's own LOG (D209), below.
+    // lines; the Startup carries only the floor's own LOG and log.pace
+    // (D209), below.
     let asked = locked { s.startArgs }
     let startup = Startup(args: [m.service] + m.args + asked)
     if let level = LogSpec.level(in: logSpecs, for: m.service) { startup.environment = ["LOG=" + level] }
+    startup.environment.append("log.pace=on")
     // An app on the volume builds its /svc when it first starts: the
     // services it uses may not have been there when it was installed.
     if s.volume, locked({ s.svc }) == nil, m.grants.contains(where: { $0.viaSvc }) || m.hotLine != 0 { try buildSvc(s) }

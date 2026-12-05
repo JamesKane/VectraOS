@@ -61,10 +61,14 @@ An image with no esp service, a machine with no installed system and an ESP with
 Given `croi.log=` on the kernel's command line (logging(2)), it gives each service it starts the level the list names for it, in the environment as `LOG=<level>`, which the program's floor reads as it starts; a service the list doesn't name gets the list's default level, and without a list gets no `LOG`, so INFO.
 The launcher's own level is the one named `launcher`.
 
+Every service it starts also gets `log.pace=on` in its environment, and the launcher paces itself: their debuglog records wait for the console rather than overrun the ring (logging(2)).
+
 Given `launcher.until=<service>` on the kernel's command line, the launcher runs until that service ends, and exits with its exit code: how a boot test runs a client to its end.
 It says `launcher: <service> exited with <code>` (INFO) and then `launcher: shutting down`.
 The lines of `status` are DEBUG lines, at the start and at the end; at the end of a run whose service exited with a code other than 0 they are printed once, at ERROR, each after `launcher:` and two spaces, as `cat /svc/launcher/status` shows them.
 It then stops: first each running service's `shutdown` line is written (manifest(6)), the last started first, each waited for 5 s at most, so devmgr(8) quiesces the devices while every service still runs; then every service ends.
+Once stopped, it waits up to 2 s for the console and prints `budget name=log.dropped value=<n> unit=count limit=0`, the records the console dropped since the boot.
+A boot test in QEMU fails if <n> is not 0.
 Without it, it supervises the services for good.
 
 A manifest with `machine` (manifest(6)) holds the right to restart the machine and power it off: its `/svc/machine/ctl` takes `reboot` and `poweroff`, and nothing else the launcher serves does.

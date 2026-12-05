@@ -378,6 +378,14 @@ if [[ -n $expect ]]; then
       break
     fi
   done
+  # The `log.dropped` budget (launcher(8)): a run that lost a debuglog
+  # record has a hidden line, and fails.
+  judge_drops() {
+    local over
+    over=$(grep -a -m1 'budget name=log\.dropped value=[1-9]' "$console") || return 0
+    echo "qemu.sh: debuglog records dropped: ${over#*budget }" >&2
+    status=1
+  }
   if (( status == 2 )); then
     echo "qemu.sh: '$then' failed" >&2
     status=1
@@ -399,10 +407,12 @@ if [[ -n $expect ]]; then
       echo "qemu.sh: QEMU didn't exit by itself (status $exited)" >&2
       status=1
     fi
+    judge_drops
     exit $status
   fi
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
+  judge_drops
   exit $status
 else
   exec "${qemu[@]}" -nographic "$@"

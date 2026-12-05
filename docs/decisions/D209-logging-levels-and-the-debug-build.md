@@ -1,6 +1,6 @@
 # D209. Every log record has a severity and the console shows info and above; detail is debug-level and compiled out of a release build; tests print failures, summaries and budgets and keep their detail for a failure; the self-tests are separate sources that only a debug build links; one switch, `CROI_DEBUG`, and one run-time knob, `croi.log=` (accepted by the owner, 2026-12-04; extends D38, D49, D81, D125; the owner's request "look at the logging, comprehensively")
 
-Status: accepted (the owner, 2026-12-04: the console at INFO, the budgets judged on the release build, writers paced in debug and test builds only, the release build and boot in every `vx ci`; points 3 and 5 as recommended). Built so far: slices 1 to 4 of section 7 (see "Built"); the rest is the survey and the plan, with the numbers that
+Status: accepted (the owner, 2026-12-04: the console at INFO, the budgets judged on the release build, writers paced in debug and test builds only, the release build and boot in every `vx ci`; points 3 and 5 as recommended). Built so far: slices 1 to 5 of section 7 (see "Built"); the rest is the survey and the plan, with the numbers that
 justify it. The owner asked for two things: look at the logging "in a more comprehensive manner", with
 feature toggles so that "much of the noise is only in a debug build", and "isolate self-tests and keep
 them mostly out of the production code".
@@ -26,6 +26,14 @@ Slices 3 and 4 (the shared test report; status files instead of dumps):
 - After the first failure, a note prints at ERROR as it is made: a board run whose H.264 encoder returned no bitstream (once, at an earlier commit of the branch, not seen again) showed the notes before the failure but not the encoder's status read after it. board-test's checks of a test program name the driver it ran on (`check(_:_:on:)`: `vpu-`, `zhouyi-`, `mali-`), since the check's name holds the program's and not the host's.
 - On the board (main d8f3f961 against the merge's b3717967, the default INFO console): 1730 lines with 17 drop notices (677 records lost) became 646 lines with none.
 - Tests: `TestReportTests` (the host: the pass line and summary, the failure's buffer and ERROR line, the buffer not repeated, the 128-line bound, the failed names). Plus a note after a failure at ERROR. The boots that run the programs are in docs/risk.tsv's rows for `user/test/`.
+
+Slice 5 (pacing and `log.dropped`):
+
+- The floor paces (`LogPace`, `system/sys/floor/Log.swift`): before every 32nd debuglog record, a paced process reads `CROI_INFO_DEBUGLOG` (as m2's trace export does) and waits, 1 ms at a time on a futex nothing wakes, while 384 or more records are unprinted. It gives up if `printed` stands still for 1 s and doesn't wait again until it moves. A stdout ring's writes and the kernel's are not paced.
+- `log.pace=on` in the environment turns it on. The launcher gives it to every program it starts, and paces itself (`Log.pace`, `td_log_pace`). Until slice 8 there is no debug build to limit this to, so every build paces. What the launcher didn't start isn't paced.
+- `croi_info_debuglog_t` gained a third word, `dropped`, the records the dumper never saw (16 to 24 bytes): the dumper's count was nowhere to be read.
+- The launcher, after stopping its services, waits up to 2 s for the console and prints `budget name=log.dropped value=<n> unit=count limit=0`; `tools/bench/lib/Rules.swift` has its rule (no tolerance). `tools/qemu.sh` fails a test run whose value isn't 0, whatever `croi.enforce_budgets` says: with pacing it is 0 by mechanism. The self-tests' boots don't run the launcher, so the `debuglog` suite's deliberate lap isn't judged. board-run.sh fails a board run the same way. QEMU's console keeps up with its writers (a 612-record lap there dropped nothing), so a QEMU run's 0 says little: the board is where the pacing is tried.
+- Tests: `LogLevelsSelfTest` holds the dumper, writes a ring and 100 records and checks they are counted (then takes them back from the count; a boot with the kernel's self-tests prints the 512 that survive, about 14 KB, an estimated 1.2 s more at 115200 baud, not yet measured on a board); the `debuglog` suite writes two rings' worth of records paced and checks that it never gets more than 432 ahead of the console and that none is dropped; `LaunchTests` for the environment. Pages: logging(2), debuglog(2), object(2), launcher(8), sys-system(2).
 
 ## What is there
 

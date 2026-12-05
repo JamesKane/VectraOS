@@ -135,7 +135,9 @@ enum Kernel {
   static func portOut(_ port: UInt16, _ width: Int, _ value: UInt32) {}
 
   static func debuglogCreate() throws(Status) -> UInt32 { throw .notSupported }
-  static func debuglogProgress(_ log: UInt32) throws(Status) -> (written: UInt64, printed: UInt64) { throw .notSupported }
+  static func debuglogProgress(_ log: UInt32) throws(Status) -> (written: UInt64, printed: UInt64, dropped: UInt64) {
+    throw .notSupported
+  }
   static func interruptCreate(_ resource: UInt32, _ number: UInt32, _ options: UInt32) throws(Status) -> UInt32 {
     throw .notSupported
   }
@@ -260,6 +262,7 @@ enum Kernel {
   static func logLevel() -> UInt8 { unsafe hostLogLevel }
   static func setLogLevel(_ severity: UInt8) { unsafe hostLogLevel = severity }
   static func logWrite(_ severity: UInt8, _ text: String) { print(text) }
+  static func logPace() {}
   static func threadStart(_ thread: UInt32, _ body: @escaping @Sendable () -> Void) throws(Status) {
     try k.threadStart(thread) { _ in body() }
   }

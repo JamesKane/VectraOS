@@ -208,8 +208,18 @@ syscalls 110-111):
   12) only write and need no resource. A `dlog-dumper` thread is a
   reader like any other (`DebugLog.reader()`) and prints every record as
   `[sssss.mmm] pid:tid> text`, and a `[dlog: n records dropped]` line
-  for any it was lapped past. Lock order: debuglog -> object ->
+  for any it was lapped past, adding them to a count that
+  `CROI_INFO_DEBUGLOG` reports (`dropped`). Lock order: debuglog -> object ->
   scheduler (the counter's observers run under the debuglog lock).
+- Pacing (D209): the kernel never waits, so a burst past the ring is
+  lost on a slow console. A paced process's floor (`LogPace`,
+  system/sys/floor/Log.swift; `log.pace=on`, which the launcher gives
+  what it starts) reads `CROI_INFO_DEBUGLOG` every 32 records and waits
+  while 384 or more are unprinted, giving up after 1 s without progress.
+  The launcher prints the boot's `log.dropped` budget at its end, and
+  tools/qemu.sh and board-run fail a run where it isn't 0. Tests:
+  `LogLevelsSelfTest` laps a held dumper and checks the count;
+  the `debuglog` suite writes two rings' worth paced and loses none.
 - Severity and levels (D209): a record's `severity` is the writer's.
   `debuglog_write`'s `options` carries the flags in its low byte and the
   severity in bits 8-15 (0 is INFO; a value log.h lacks is

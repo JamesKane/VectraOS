@@ -413,8 +413,9 @@ log.h; Todhchai ext 3 and 8, its trace export):
   before a reservation stay where they are.
 - object_get_info CROI_INFO_THREAD_TRACE (0x10001, INSPECT): task << 12
   | index, as trace records name the thread. CROI_INFO_DEBUGLOG (0x10002,
-  any log handle): records written and records the dumper has finished
-  (`DebugLog.printed`, stored after the console write).
+  any log handle): records written, records the dumper has finished
+  (`DebugLog.printed`, stored after the console write) and those of them
+  it was lapped past (`dropped`, D209).
 - Test hook 5 (syscall 6) returns the current CPU. Boot test mode 17
   (`ProcessSelfTest.runExtensions`; child submode 9 reports its CPUs).
 - Fixed on the way (since K8c): `Syscalls.dispatch` called

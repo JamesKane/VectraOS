@@ -2,14 +2,43 @@ import CKernel
 import Fmt
 
 /// Boot self-test for the log levels (D209): the `croi.log=` parser reads a
-/// default level and `kernel=`, ignores what isn't one, and the kernel's own
-/// record below its level is not written (it takes no ring slot). Panics on
-/// failure.
+/// default level and `kernel=`, ignores what isn't one, the kernel's own
+/// record below its level is not written (it takes no ring slot), and the
+/// dumper counts the records it is lapped past. Panics on failure.
 enum LogLevelsSelfTest {
     static func run(_ console: Uart) {
         parsing()
         filtering()
-        console.write("  log:    croi.log= parsed (a default, kernel=, junk ignored); a kernel record below its level takes no slot\n")
+        drops()
+        console.write("  log:    croi.log= parsed (a default, kernel=, junk ignored); a kernel record below its level takes no slot; a lapped dumper counts its drops\n")
+    }
+
+    /// With the dumper held, a ring and 100 records more are written: it
+    /// counts at least those 100 as dropped (CROI_INFO_DEBUGLOG's), and the
+    /// test then takes them back.
+    private static func drops() {
+        caughtUp()
+        let before = DebugLog.progress.dropped
+        DebugLog.quiet.store(true, ordering: .releasing)
+        let over: UInt64 = 100
+        for _ in 0..<(UInt64(DebugLog.slots) + over) {
+            KernelLog.write(UInt8(CROI_LOG_INFO)) { $0.write("l") }
+        }
+        DebugLog.quiet.store(false, ordering: .releasing)
+        DebugLog.kick()
+        caughtUp()
+        let rise = DebugLog.progress.dropped &- before
+        guard rise >= over, rise <= UInt64(DebugLog.slots) + over else { panic("log self-test: the dumper's drops") }
+        DebugLog.forgive(rise)
+    }
+
+    /// Waits until the dumper has finished with every record written.
+    private static func caughtUp() {
+        let deadline = Clock.now() + 10_000_000_000
+        while DebugLog.progress.printed < DebugLog.progress.written {
+            guard Clock.now() < deadline else { panic("log self-test: the dumper stood still") }
+            Scheduler.sleep(until: Clock.now() + 1_000_000)
+        }
     }
 
     /// The default and the kernel's level after `items`, read in order.

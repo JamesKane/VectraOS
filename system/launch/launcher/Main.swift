@@ -216,6 +216,7 @@ func dropping(_ prefix: StaticString, _ name: String) -> String? {
     if let level = LogSpec.level(in: launcher.logSpecs, for: "launcher"), let severity = LogSpec.severity(of: level) {
       Log.level = severity
     }
+    Log.pace()
     do throws(Status) {
       launcher.allow(utcPage: try UTCPage.create(backstop: utcBackstop))
     } catch {
@@ -252,8 +253,17 @@ func dropping(_ prefix: StaticString, _ name: String) -> String? {
     }
     print("launcher: shutting down")
     launcher.stop()
+    reportDrops()
     Process.exit(code: code)
   }
+}
+
+/// The run's `log.dropped` budget (D209): the records the console never
+/// printed since the boot, once it has caught up with what was written.
+func reportDrops() {
+  Debuglog.waitForConsole(deadline: Clock.monotonic() + 2_000_000_000)
+  guard let dropped = Debuglog.dropped() else { return }
+  print("  budget name=log.dropped value=\(dropped) unit=count limit=0")
 }
 
 /// The boot is good (D204): every service of the manifests started, which is what `launcher.start` returns

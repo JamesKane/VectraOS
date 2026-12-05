@@ -67,7 +67,7 @@ Pass <topic> as given: a topic that has grown carries its version in bits 31:28,
 | `CROI_INFO_MSI` | MSI allocation | INSPECT | `croi_info_msi_t` |
 | `CROI_INFO_RESOURCE` | resource | INSPECT | `croi_info_resource_t`: kind, flags, base, size, name |
 | `CROI_INFO_MEMORY_ACCOUNT` | account | INSPECT | `croi_info_memory_account_t` |
-| `CROI_INFO_DEBUGLOG` | log | none | `croi_info_debuglog_t`: records written, and printed to the console |
+| `CROI_INFO_DEBUGLOG` | log | none | `croi_info_debuglog_t`: records written, finished with by the console, and dropped by it |
 | `CROI_INFO_CPU_STATS` | INFO resource | see below | `croi_info_cpu_stats_t` for each CPU |
 | `CROI_INFO_KMEM_STATS` | INFO resource | see below | `croi_info_kmem_stats_t`: the kernel's memory |
 | `CROI_INFO_CPU_IDLE_STATES` | INFO resource | see below | `croi_idle_state_stats_t` for each CPU and state; counts |

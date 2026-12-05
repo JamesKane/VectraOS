@@ -462,7 +462,7 @@ matches the pinned tree where upstream docs or expectations say otherwise).
 - `bti_set_properties` (156) and CROI_INFO_BTI_PROPERTIES — narrow a BTI's
   address width, window and memory type.
 - CROI_INFO_THREAD_TRACE, CROI_INFO_DEBUGLOG — trace id of a thread; the
-  dumper's printed count.
+  dumper's printed and dropped counts.
 - `trace_configure`, `pmu_configure` (51) — croi's per-CPU trace rings,
   sampling and PMU counters.
 - Topology and power pages in the vDSO's shared pages.

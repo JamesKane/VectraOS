@@ -750,6 +750,14 @@ public enum IOPorts {
 /// The kernel's log, a ring every process's stdout writes to (D38: readers
 /// map it; the console's, V2's item 8).
 public enum Debuglog {
+  /// The records the console has dropped since the boot: overwritten before
+  /// it printed them. Nil if there's no console to ask.
+  public static func dropped() -> UInt64? {
+    guard let raw = try? Kernel.debuglogCreate() else { return nil }
+    let log = Handle(raw: raw)
+    return try? Kernel.debuglogProgress(log.raw).dropped
+  }
+
   /// Waits until the console has printed every record written so far, or
   /// `deadline`: power-off waits only 100 ms for it, and the console
   /// carries the debuglog far slower than a process can fill it. False if

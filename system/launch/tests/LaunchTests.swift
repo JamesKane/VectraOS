@@ -752,7 +752,8 @@ func launchError(_ files: [(String, String)]) -> String {
   #expect(LogSpec.severity(of: "loud") == nil)
 }
 
-/// The launcher gives a program its level in its environment as `LOG`, and nothing without a `croi.log=`.
+/// The launcher gives a program its level in its environment as `LOG` (none without a `croi.log=`), and
+/// `log.pace=on` always.
 @Test func theLauncherGivesAProgramItsLogLevel() throws {
   let l = try launcher()
   defer { l.stop() }
@@ -761,10 +762,10 @@ func launchError(_ files: [(String, String)]) -> String {
     ("a.m", "service a\nprogram tree\nexport\n"),
     ("b.m", "service b\nprogram tree\nexport\n"),
   ])
-  #expect(try read(l, "a", "log") == "LOG=info\n")
-  #expect(try read(l, "b", "log") == "LOG=debug\n")
+  #expect(try read(l, "a", "log") == "LOG=info log.pace=on\n")
+  #expect(try read(l, "b", "log") == "LOG=debug log.pace=on\n")
   let bare = try launcher()
   defer { bare.stop() }
   try bare.start([("a.m", "service a\nprogram tree\nexport\n")])
-  #expect(try read(bare, "a", "log") == "\n")
+  #expect(try read(bare, "a", "log") == "log.pace=on\n")
 }
