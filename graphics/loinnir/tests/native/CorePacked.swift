@@ -4,12 +4,16 @@
 // 09 section 9.6.2). For each of the ten formats, judged from the layout Vulkan's name gives (the first channel named is the
 // most significant field), field by field:
 //
-// - a clear then a copy out: each field exactly the clear value's, rounded to the field's width;
+// - a clear then a copy out: each field the clear value's in the field's steps;
 // - for those the device draws into: a pass that clears, a rectangle drawn over it, and a second pass that keeps the target and blends
-//   a half-transparent rectangle over both, read back as the format stores it: the cleared and the drawn regions exact (the values
-//   are the formats' own steps), the blended one within one step of the field (the blender rounds its own way);
+//   a half-transparent rectangle over both, read back as the format stores it: the cleared and the drawn regions the colours in
+//   the field's steps, the blended one within one step of the field (the blender rounds its own way);
 // - sampled: a texel of each field's own values read by a shader as floats and written as rgba8, within one step of 8 bits;
-// - a blit from an rgba8 image into the format, each field exact.
+// - a blit from an rgba8 image into the format, each field the texel's in the field's steps.
+//
+// "In the field's steps" is Vulkan's conversion to unorm: a value that is a whole step must be stored as it; one between two
+// steps may be stored as either (the nearest is only a "should", and ties have no rule). The Mali backend is held to the
+// nearest, its driver's own rounding, either at a tie.
 //
 // A format the device lists with no capabilities (those whose alpha is the least significant bit, which the texture unit and the tile
 // buffer have no word for) is judged by the clear and the copy alone.
@@ -39,6 +43,18 @@ extension CoreCases {
 
     /// The field a value in [0, 1] rounds to.
     func field(_ c: Int, _ v: Float) -> Int { Int(min(max(v, 0), 1) * Float((1 << width[c]) - 1) + 0.5) }
+
+    /// The fields a value in [0, 1] may be stored as: the step it is, or the steps either side; with `nearest`, only the nearer
+    /// of those (both at a tie). -1 for a channel the format lacks.
+    func steps(_ c: Int, _ v: Float, nearest: Bool) -> ClosedRange<Int> {
+      guard width[c] != 0 else { return -1 ... -1 }
+      let scaled = min(max(v, 0), 1) * Float((1 << width[c]) - 1)
+      let below = Int(scaled)
+      let past = scaled - Float(below)
+      if past == 0 || (nearest && past < 0.5) { return below ... below }
+      if nearest && past > 0.5 { return below + 1 ... below + 1 }
+      return below ... below + 1
+    }
   }
 
   func packedLayout(_ f: PixelFormat) -> PackedLayout? {
@@ -83,14 +99,19 @@ extension CoreCases {
     return out
   }
 
-  /// Compares the fields of `word` with `want` (-1 where the format lacks the channel), each within `tolerance` steps.
-  func packedMismatch(_ layout: PackedLayout, _ word: UInt16, _ want: [Int], tolerance: Int) -> String? {
+  /// Compares the fields of `word` with `want` (-1 where the format lacks the channel), each within `tolerance` steps of its range.
+  func packedMismatch(_ layout: PackedLayout, _ word: UInt16, _ want: [ClosedRange<Int>], tolerance: Int) -> String? {
     let got = layout.fields(word)
-    for c in 0..<4 where want[c] >= 0 && abs(got[c] - want[c]) > tolerance {
-      return "channel \(c) reads \(got[c]), expected \(want[c]) within \(tolerance) (word \(String(word, radix: 16)))"
+    for c in 0..<4 where layout.width[c] != 0 && (got[c] < want[c].lowerBound - tolerance || got[c] > want[c].upperBound + tolerance) {
+      let low = want[c].lowerBound, high = want[c].upperBound
+      let expected = low == high ? "\(low)" : "\(low) or \(high)"
+      return "channel \(c) reads \(got[c]), expected \(expected) within \(tolerance) (word \(String(word, radix: 16)))"
     }
     return nil
   }
+
+  /// Whether a packed field must be the nearest step: on our own driver.
+  var packedNearest: Bool { d.backend.utf8.elementsEqual("mali".utf8) }
 
   func packedFormats() throws(GPUError) {
     guard f.imageRegionCopies, f.copyImage, f.clearImage else { return skip("packed formats", "no region copies or clears") }
@@ -118,8 +139,8 @@ extension CoreCases {
         list.copy(image, to: out, regions: [BufferImageRegion(imageExtent: Extent3D(width: 4, height: 4))])
         try run(list)
         let words = packedWords(read(out, 32))
-        var want: [Int] = []
-        for c in 0..<4 { want.append(layout.width[c] == 0 ? -1 : layout.field(c, colour[c])) }
+        var want: [ClosedRange<Int>] = []
+        for c in 0..<4 { want.append(layout.steps(c, colour[c], nearest: packedNearest)) }
         for (t, w) in words.enumerated() {
           judged += 1
           if let m = packedMismatch(layout, w, want, tolerance: 0) { bad("packed \(packedName(format)): clear, texel \(t): \(m)") }
@@ -158,9 +179,12 @@ extension CoreCases {
     let words = packedWords(read(out, w * h * 2))
     // What each region holds as the format stores it (alpha reads 1 where the format has none).
     var cleared: [Int] = [], drawn: [Int] = []
+    var clearedMay: [ClosedRange<Int>] = [], drawnMay: [ClosedRange<Int>] = []
     for c in 0..<4 {
       cleared.append(layout.width[c] == 0 ? -1 : layout.field(c, clear[c]))
       drawn.append(layout.width[c] == 0 ? -1 : layout.field(c, [1, 0, 0, 1][c]))
+      clearedMay.append(layout.steps(c, clear[c], nearest: packedNearest))
+      drawnMay.append(layout.steps(c, [1, 0, 0, 1][c], nearest: packedNearest))
     }
     func back(_ fields: [Int], _ c: Int) -> Float { layout.width[c] == 0 ? 1 : Float(fields[c]) / Float((1 << layout.width[c]) - 1) }
     func blended(_ under: [Int]) -> [Int] {
@@ -182,9 +206,13 @@ extension CoreCases {
         let inFirst = x >= 4 && x < 12 && y >= 4 && y < 12
         let inSecond = x < 6 && y < 6
         let under = inFirst ? drawn : cleared
-        let want = inSecond ? blended(under) : under
+        var want = inFirst ? drawnMay : clearedMay
+        if inSecond {
+          let mixed = blended(under)
+          for c in 0..<4 { want[c] = mixed[c] ... mixed[c] }
+        }
         judged += 1
-        // The blended region is within one step of its field; the cleared and the drawn are exact.
+        // The blended region is within one step of its field; the cleared and the drawn are the colours in the field's steps.
         if let m = packedMismatch(layout, words[y * w + x], want, tolerance: inSecond ? 1 : 0) {
           bad("packed \(packedName(format)): pass, (\(x), \(y)): \(m)")
         }
@@ -254,8 +282,8 @@ extension CoreCases {
     try run(list)
     let words = packedWords(read(out, 8))
     for (i, c) in colours.enumerated() {
-      var want: [Int] = []
-      for k in 0..<4 { want.append(layout.width[k] == 0 ? -1 : layout.field(k, Float(c[k]) / 255)) }
+      var want: [ClosedRange<Int>] = []
+      for k in 0..<4 { want.append(layout.steps(k, Float(c[k]) / 255, nearest: packedNearest)) }
       judged += 1
       if let m = packedMismatch(layout, words[i], want, tolerance: 0) { bad("packed \(packedName(format)): blit, texel \(i): \(m)") }
     }

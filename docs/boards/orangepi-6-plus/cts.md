@@ -117,10 +117,12 @@ puts alpha first on the 5-5-5-1 format is untested): the device lists them for t
 (`vulkancore(2)`, BUGS). R16G16B16A16 UNORM and SNORM are sampled, filtered and blitted (indices 188 and 124), and
 USCALED and SSCALED are for transfers alone: the hardware has no index for scaled integers.
 
-loinnir-test judges each packed format by Vulkan's layout, field by field: a clear and a copy out (exact), a pass that
+loinnir-test judges each packed format by Vulkan's layout, field by field: a clear and a copy out, a pass that
 clears, draws a rectangle and a second pass that keeps the target and blends a half-transparent rectangle over both (the
-blended region within one step of the field, the rest exact), a sampled texel of its own values read as floats, and a
-blit from rgba8 into it (exact): 3392 fields on the board, which passed board-test at bcae7918, together with the clears
+blended region within one step of the field), a sampled texel of its own values read as floats, and a blit from rgba8
+into it. A clear, draw or blit value that is a whole step of a field must be stored as it; between two steps the Mali
+backend is held to the nearer, either at a tie (a 4-bit 0.3 is 4.5), and other devices to either, as Vulkan allows.
+The board's 3392 fields passed board-test at bcae7918, together with the clears
 of the four 16-bit formats and the sampling of unorm and snorm. The channel order of every format was right the first
 time, including B4G4R4A4 and R4G4B4A4, whose swizzles move alpha to the lowest field.
 
