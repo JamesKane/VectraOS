@@ -5,7 +5,7 @@ under `vx ci` and every budget it introduces has a running check
 (principle 13). This file looks ahead: a finished milestone keeps a brief
 here, and its history, step by step, is in git and `docs/decisions/`.
 
-## Where things stand (2026-12-04)
+## Where things stand (2026-12-05)
 
 - **V0 to V7 are done**: the kernel, the userland, the bring-up link,
   Taisce, the desktop, the Orange Pi 6 Plus and the swarm. amd64 and arm64
@@ -87,9 +87,7 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   tensor buffers of the client's, which npu-test drives; a model runs
   again and again, zhouyi writing only the task TCB chain before each job
   (2026-12-03). Next is the class's second backend (V8). Open: which of
-  the four TCB words the NPU writes stops a rerun, and the owner's
-  ruling on vpu-test's VP9 sample, which libvpx coded on the host from
-  pictures of ours (D4).
+  the four TCB words the NPU writes stops a rerun.
 - **Logging** (D209, accepted 2026-12-04; the owner asked for fewer
   pages of boot output, the noise in a debug build only, and self-tests
   kept out of the production code): every record has a severity, the
@@ -98,10 +96,10 @@ here, and its history, step by step, is in git and `docs/decisions/`.
   report for every test program, a passing check at DEBUG and a
   failure at ERROR with what came before it, and status files printed
   only for what failed (slices 3 and 4, 2026-12-04: the board's console
-  from 1730 lines with 677 records dropped to 646 with none). Next, in
-  D209's order: writers paced in debug and test builds with a
-  `log.dropped` budget (5), the drivers' chatter (6), the BTI warnings'
-  repeats (7), `CROI_DEBUG` and the release presets, the release build
+  from 1730 lines with 677 records dropped to 646 with none); writers
+  paced, with a `log.dropped` budget of 0 that fails a QEMU test or a
+  board run (slice 5, 2026-12-05). Next, in D209's order: the drivers'
+  chatter (6), the BTI warnings' repeats (7), `CROI_DEBUG` and the release presets, the release build
   booted in every `vx ci` and the bench recorded on it (8), and the
   kernel's and programs' self-tests behind the debug build (9).
 - **Audio** (V6f item 3, begun in QEMU 2026-11-26, on the board
@@ -1356,7 +1354,7 @@ is a non-goal: VectraOS boots on hardware.
       ("RESIZABLE / UNBOUNDED NOT_SUPPORTED (no resizable VMOs)") is out
       of date: `pager_create_vmo` takes RESIZABLE since K13h (that
       section says so) and UNBOUNDED since K14i (`PagerSyscalls.swift`);
-. **vpu-test's H.264 encoder returned no bitstream once on the board**
+11. **vpu-test's H.264 encoder returned no bitstream once on the board**
     (2026-12-04, at a commit of D209's slices 3 and 4 whose vpu-test
     change only moved its lines to the new report): the encoder started,
     and no bitstream buffer, raw frame or end of stream came back within
@@ -1365,6 +1363,14 @@ is a non-goal: VectraOS boots on hardware.
     was DEBUG); now a note after a failure is ERROR and board-test prints
     the VPU driver's status when vpu-test fails, so the next one shows
     the session. Not retried away: open until its cause is found.
+12. **loinnir-test passes with failed checks under Venus** (found
+    2026-12-05 in boot-venus's console): a core case's failure is counted
+    softly, and `CoreCases.runAll` fails the run on the count only on the
+    Mali backend. Under Venus the packed 4444 formats' clears printed 12
+    `FAILED` lines (a channel reads 4 where 5 is wanted, tolerance 0) and
+    the test reported `passed (83 checks)`. Open: count them on every
+    backend, and settle whether the clear's rounding is the host GPU's to
+    choose.
 
 ## Open questions
 

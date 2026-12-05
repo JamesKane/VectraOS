@@ -94,7 +94,8 @@ CMake/Ninja builds the images, with one tree per arch under `build/<arch>/`.
   something is fixed in the map. `vx ci` on every arch is the exit.
 - `vx test` runs an arch's QEMU tests in parallel (`ctest -j`, a boot
   for every four host CPUs), one arch after another. No arch's run may
-  take over 5 minutes; a check that flakes is removed, not retried.
+  take over 5 minutes on a local, quiet machine (a shared build server's
+  times aren't judged); a check that flakes is removed, not retried.
 - rv64's suite is back in `vx test` and `vx ci` (2026-10-25), with tier
   1 there (llvm 0005 to 0007). During a milestone, leave it out:
   `vx test --changed amd64 arm64`; rv64 runs at the milestone's exit
@@ -154,7 +155,7 @@ from GPL source (Linux, and any GPL or LGPL file), which only the wall
 reads (the owner, 2026-12-01; `../chinese-wall/README.md`).
 Where it stands, and what is open on the board, is the notebook's
 "Handoff, 2026-12-04" (`docs/boards/orangepi-6-plus/README.md`); the
-logging work of D209 is under way beside it (slices 1 to 4 of 9 in).
+logging work of D209 is under way beside it (slices 1 to 5 of 9 in).
 Beside it, V6g (the owner, 2026-11-28): VectraOS installed on the
 board from a USB stick, beside what is on the NVMe, with its own boot
 entry, applications from the desktop on the GPU, and TLS 1.3 brought

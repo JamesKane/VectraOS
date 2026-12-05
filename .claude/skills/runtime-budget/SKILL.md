@@ -12,7 +12,9 @@ Delete all that if it can't be brought under 5 minutes."
 
 The project's own limits (CLAUDE.md, D88):
 
-- No arch's QEMU run may take over 5 minutes.
+- No arch's QEMU run may take over 5 minutes on a local, quiet machine.
+  Times on brimstone, a shared build server, aren't judged (the owner,
+  2026-12-05): a gate there is pass or fail.
 - During a milestone, run `vx test --changed` for what the change risks,
   not the full suite. `vx ci` on every arch closes a milestone.
 - A check that flakes is removed, not retried.

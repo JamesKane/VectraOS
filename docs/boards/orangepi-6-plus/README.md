@@ -1354,17 +1354,15 @@ Where V6f stands on this board, for whoever picks it up.
   - Which of the four task-TCB words the NPU writes (+52, +56, +76, +82)
     stops a rerun; zhouyi rewrites the whole task chain before each job,
     which works.
-  - The owner's ruling on vpu-test's VP9 sample
-    (`drivers/video/vpu/native/vp9-lossless.ivf`, coded by libvpx on the
-    host from our pictures) under D4.
   - Audio's headphone jack, capture and DisplayPort audio; the other
     DisplayPort outputs, HBR3 and MST; USB beyond HID and mass storage
     (V6f items 3, 4 and 9).
-- **Under way: logging (D209).** Slices 1 to 4 are in: severities,
-  `croi.log=`, one test report, status printed only for what failed.
-  The console is 646 lines with no records dropped, from 1730 with 677
-  dropped. Next, in D209's order: slice 5 (writers paced in debug and
-  test builds, a `log.dropped` budget), 6 (the drivers' chatter), 7
+- **Under way: logging (D209).** Slices 1 to 5 are in: severities,
+  `croi.log=`, one test report, status printed only for what failed,
+  writers paced with a `log.dropped` budget of 0. The console is 656
+  lines with no records dropped (2026-12-05, b12d0c0a), from 1730 with
+  677 dropped. Pacing has not been tried under pressure on the board (a
+  boot at `croi.log=debug` would). Next, in D209's order: 6 (the drivers' chatter), 7
   (the BTI warnings' repeats), 8 (`CROI_DEBUG`, release presets, the
   release build booted in every `vx ci`, the bench recorded on it) and
   9 (self-tests behind the debug build).
