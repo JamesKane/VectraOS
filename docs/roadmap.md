@@ -1363,14 +1363,15 @@ is a non-goal: VectraOS boots on hardware.
     was DEBUG); now a note after a failure is ERROR and board-test prints
     the VPU driver's status when vpu-test fails, so the next one shows
     the session. Not retried away: open until its cause is found.
-12. **loinnir-test passes with failed checks under Venus** (found
-    2026-12-05 in boot-venus's console): a core case's failure is counted
-    softly, and `CoreCases.runAll` fails the run on the count only on the
-    Mali backend. Under Venus the packed 4444 formats' clears printed 12
-    `FAILED` lines (a channel reads 4 where 5 is wanted, tolerance 0) and
-    the test reported `passed (83 checks)`. Open: count them on every
-    backend, and settle whether the clear's rounding is the host GPU's to
-    choose.
+12. ~~**loinnir-test passes with failed checks under Venus**~~ **Fixed
+    2026-12-05.** A core case's failure is counted softly, and
+    `CoreCases.runAll` failed the run on the count only on the Mali
+    backend; it does on every backend now (boot-venus then failed on 64
+    texels). Those were the test's: its clear colour's 4-bit 0.3 is 4.5,
+    which the host GPU stored as 4 where the test required 5. A value
+    between two unorm steps may be stored as either (Vulkan only says
+    implementations should round to nearest); the Mali backend is still
+    held to the nearest, either at a tie.
 
 ## Open questions
 
