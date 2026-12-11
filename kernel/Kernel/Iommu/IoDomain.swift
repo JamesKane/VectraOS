@@ -35,7 +35,12 @@ struct IoDomain: ~Copyable {
     /// SMMUv3: the named component claimed (its IORT node's offset; 0 for
     /// a PCI device, `deviceId`), D146.
     var named: UInt32 = 0
-    let lock = SpinLock()
+    /// Guards `used`, `tables` and the tables' entries. A Mutex (D221's):
+    /// only syscalls take it (bti_create, bti_pin, pmt_unpin,
+    /// bti_release_quarantine, a supply's ending), with interrupts on, so a
+    /// pin's long unmap is a long syscall, not a CPU masked. Never under a
+    /// unit's lock, which a fault interrupt takes: domain -> unit.
+    let lock: Mutex
     /// Allocated IOVA ranges, sorted by base.
     var used = UniqueArray<IovaRange>()
     /// Table pages (freed with the domain).
@@ -57,9 +62,13 @@ enum IoDomains {
     static func make(_ kind: IommuKind, unit: UInt64, id: UInt16, deviceId: UInt16, levels: Int,
                      inputBits: UInt64? = nil) -> IoDomainPointer? {
         guard let root = zeroedPage() else { return nil }
+        guard let lock = Mutex(fallible: ()) else {
+            pmm.free(root)
+            return nil
+        }
         guard let record = Iommus.allocateRecord(IoDomain(
             kind: kind, unit: unit, domainId: id, deviceId: deviceId, root: root, levels: levels,
-            inputBits: inputBits ?? UInt64(12 + 9 * levels))) else {
+            inputBits: inputBits ?? UInt64(12 + 9 * levels), lock: lock)) else {
             pmm.free(root)
             return nil
         }
@@ -89,22 +98,28 @@ enum IoDomains {
     // MARK: IOVAs
 
     /// `size` bytes of I/O virtual addresses inside [low, high), first fit
-    /// from 1 MiB (address 0 stays unmapped), or at `fixed`.
+    /// from 1 MiB (address 0 stays unmapped), or at `fixed`: NO_MEMORY if
+    /// there is no room, ALREADY_BOUND if `fixed` overlaps a reserved
+    /// range, INVALID_ARGS for no bytes.
     static func reserve(_ domain: IoDomainPointer, at fixed: UInt64? = nil, size: UInt64,
                         low: UInt64 = 0, high: UInt64 = .max) throws(Status) -> UInt64 {
+        guard size > 0 else { throw .invalidArgs }
         let limit = min(high, 1 << domain.pointee.inputBits)
         return try domain.pointee.lock.withLock { () throws(Status) -> UInt64 in
             var candidate = fixed ?? max(low, 0x10_0000)
             var index = 0
             while index < domain.pointee.used.count {
+                // A reserved range ends inside the domain's width: no overflow.
                 let r = domain.pointee.used[index]
                 if r.base + r.size <= candidate { index += 1; continue }
-                if candidate + size <= r.base { break }
+                let (end, over) = candidate.addingReportingOverflow(size)
+                if !over, end <= r.base { break }
                 guard fixed == nil else { throw .alreadyBound }
                 candidate = r.base + r.size
                 index += 1
             }
-            guard candidate + size <= limit, candidate + size > candidate else { throw .noMemory }
+            let (end, over) = candidate.addingReportingOverflow(size)
+            guard !over, end <= limit else { throw .noMemory }
             domain.pointee.used.insert(IovaRange(base: candidate, size: size), at: index)
             return candidate
         }
@@ -119,14 +134,45 @@ enum IoDomains {
         }
     }
 
-    /// Firmware's ranges the device may still be using (VT-d RMRRs, AMD-Vi
-    /// unity maps): reserved and mapped at their own addresses.
+    /// Whether [base, base + size) is pages inside `bits` of address, not
+    /// wrapping: what an identity range must be (iommu_create's descriptors
+    /// are checked with the unit's width; zero bytes are refused there).
+    static func fits(_ base: UInt64, _ size: UInt64, bits: UInt64) -> Bool {
+        let (end, over) = base.addingReportingOverflow(size)
+        return !over && end <= 1 << bits && base % KernelLayout.pageSize == 0 && size % KernelLayout.pageSize == 0
+    }
+
+    /// Memory the device may still be using at its own address (VT-d
+    /// RMRRs, AMD-Vi unity ranges, IORT RMRs, the MSI doorbells), reserved
+    /// and mapped writable, at a claim, before any pin: every range already
+    /// reserved then is such a range, so where this one overlaps them only
+    /// the gaps are added (firmware's ranges overlap: an AMD-Vi range for
+    /// every device and one for this one). No bytes: nothing. INVALID_ARGS
+    /// for a range that isn't pages inside the domain's width.
     static func identityMap(_ domain: IoDomainPointer, _ base: UInt64, _ size: UInt64) throws(Status) {
-        _ = try reserve(domain, at: base, size: size)
-        var offset: UInt64 = 0
-        while offset < size {
-            try map(domain, iova: base + offset, phys: base + offset, write: true)
-            offset += KernelLayout.pageSize
+        guard size > 0 else { return }
+        guard fits(base, size, bits: domain.pointee.inputBits) else { throw .invalidArgs }
+        let end = base + size
+        var at = base
+        while at < end {
+            // The first reserved range ending past `at`, if it starts before `end`.
+            let next = domain.pointee.lock.withLock { () -> IovaRange? in
+                for i in 0..<domain.pointee.used.count {
+                    let r = domain.pointee.used[i]
+                    if r.base + r.size > at { return r.base < end ? r : nil }
+                }
+                return nil
+            }
+            if let r = next, r.base <= at {
+                at = min(end, r.base + r.size)
+                continue
+            }
+            let gapEnd = next?.base ?? end
+            _ = try reserve(domain, at: at, size: gapEnd - at)
+            while at < gapEnd {
+                try map(domain, iova: at, phys: at, write: true)
+                at += KernelLayout.pageSize
+            }
         }
     }
 
@@ -176,17 +222,23 @@ enum IoDomains {
         }
     }
 
-    /// The physical address of `iova`'s leaf entry (the domain's lock
-    /// held), making the tables on the way if `making`; nil where one is
-    /// missing, or can't be made.
-    private static func leafEntry(_ domain: IoDomainPointer, _ iova: UInt64, making: Bool) -> UInt64? {
+    /// Where `iova`'s leaf entry is (the domain's lock held): its physical
+    /// address, or, where a directory entry is missing (and not made, or
+    /// can't be), the bytes of I/O address that entry would cover.
+    private enum Leaf {
+        case entry(UInt64)
+        case absent(span: UInt64)
+    }
+
+    private static func leafEntry(_ domain: IoDomainPointer, _ iova: UInt64, making: Bool) -> Leaf {
         let kind = domain.pointee.kind
         var table = domain.pointee.root
         for level in stride(from: domain.pointee.levels, to: 1, by: -1) {
-            let at = table + ((iova >> UInt64(12 + 9 * (level - 1))) & 0x1FF) * 8
+            let shift = UInt64(12 + 9 * (level - 1))
+            let at = table + ((iova >> shift) & 0x1FF) * 8
             let slot = unsafe UnsafeMutablePointer<UInt64>(bitPattern: UInt(KernelLayout.physmap(at)))!
             if unsafe !present(kind, slot.pointee) {
-                guard making, let new = zeroedPage() else { return nil }
+                guard making, let new = zeroedPage() else { return .absent(span: 1 << shift) }
                 domain.pointee.tables.append(new)
                 wrote(domain, new, KernelLayout.pageSize)
                 unsafe slot.pointee = directory(kind, new, level: level)
@@ -194,7 +246,7 @@ enum IoDomains {
             }
             table = unsafe next(kind, slot.pointee)
         }
-        return table + ((iova >> 12) & 0x1FF) * 8
+        return .entry(table + ((iova >> 12) & 0x1FF) * 8)
     }
 
     private static func set(_ domain: IoDomainPointer, entry: UInt64, to value: UInt64) {
@@ -209,7 +261,7 @@ enum IoDomains {
                     cached: Bool = true) throws(Status) {
         let kind = domain.pointee.kind
         try domain.pointee.lock.withLock { () throws(Status) in
-            guard let entry = leafEntry(domain, iova, making: true) else { throw .noMemory }
+            guard case .entry(let entry) = leafEntry(domain, iova, making: true) else { throw .noMemory }
             set(domain, entry: entry, to: leaf(kind, phys, write: write, cached: cached))
         }
         #if arch(x86_64)
@@ -222,16 +274,36 @@ enum IoDomains {
     }
 
     /// Unmaps [iova, iova+size) and invalidates the domain's IOTLB: when it
-    /// returns, the device can't reach those pages.
+    /// returns, the device can't reach those pages. Walks only the tables
+    /// that exist: a missing directory entry's span is skipped whole.
     static func unmap(_ domain: IoDomainPointer, iova: UInt64, size: UInt64) -> Bool {
         domain.pointee.lock.withLock {
+            let (end, over) = iova.addingReportingOverflow(size)
+            let last = over ? UInt64.max : end
             var at = iova
-            while at < iova + size {
-                if let entry = leafEntry(domain, at, making: false) { set(domain, entry: entry, to: 0) }
-                at += KernelLayout.pageSize
+            while at < last {
+                switch leafEntry(domain, at, making: false) {
+                case .entry(let entry):
+                    set(domain, entry: entry, to: 0)
+                    at += KernelLayout.pageSize
+                case .absent(let span):
+                    let (next, past) = (at & ~(span - 1)).addingReportingOverflow(span)
+                    if past { return }
+                    at = next
+                }
             }
         }
         return invalidate(domain)
+    }
+
+    /// The physical page `iova` is mapped to, or nil (self-tests).
+    static func lookup(_ domain: IoDomainPointer, _ iova: UInt64) -> UInt64? {
+        let kind = domain.pointee.kind
+        return domain.pointee.lock.withLock { () -> UInt64? in
+            guard case .entry(let at) = leafEntry(domain, iova, making: false) else { return nil }
+            let entry = unsafe UnsafePointer<UInt64>(bitPattern: UInt(KernelLayout.physmap(at)))!.pointee
+            return present(kind, entry) ? next(kind, entry) : nil
+        }
     }
 
     /// Aborts the domain (D169): its root table is zeroed, so nothing is

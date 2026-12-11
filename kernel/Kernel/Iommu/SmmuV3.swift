@@ -182,7 +182,9 @@ enum SmmuV3 {
         // at its own address (Linux's MSI window), as K12h needs.
         // So do the IORT's reserved ranges for these streams (RMRs), as
         // VT-d's RMRRs do: what firmware set it using goes on working. Two
-        // streams of one device usually share a range: it is mapped once.
+        // streams of one device usually share a range, and ranges overlap:
+        // identityMap adds only what isn't mapped yet. A range that wraps
+        // past 2^64 is firmware's error and is left out.
         do throws(Status) {
             if Its.ready {
                 try IoDomains.identityMap(domain, Its.translater & ~(KernelLayout.pageSize - 1), KernelLayout.pageSize)
@@ -190,12 +192,10 @@ enum SmmuV3 {
             for i in 0..<count {
                 try Iort.forEachReserved(smmu: unit.pointee.iortIndex, stream: streams[i]) { (base, size) throws(Status) in
                     let page = KernelLayout.pageSize
-                    let first = base & ~(page - 1), length = (base + size + page - 1) & ~(page - 1) - first
-                    for r in 0..<domain.pointee.used.count
-                    where domain.pointee.used[r].base == first && domain.pointee.used[r].size == length {
-                        return
-                    }
-                    try IoDomains.identityMap(domain, first, length)
+                    let (end, over) = base.addingReportingOverflow(size)
+                    guard !over, end <= ~(page - 1) else { return }
+                    let first = base & ~(page - 1), last = (end + page - 1) & ~(page - 1)
+                    try IoDomains.identityMap(domain, first, last - first)
                 }
             }
         } catch {

@@ -101,28 +101,39 @@ enum Vtd {
               headerSize + scopeBytes + reservedBytes == descriptor.byteCount,
               header.register_base % KernelLayout.pageSize == 0 else { throw .invalidArgs }
         guard Dmar.contains(header.register_base, segment: header.pci_segment) else { throw .notFound }
-        // The reserved-memory list must parse: each entry's scopes inside it.
-        var at = headerSize + scopeBytes
-        while at < descriptor.byteCount {
-            guard at + 24 <= descriptor.byteCount else { throw .invalidArgs }
-            let entry = unsafe descriptor.unsafeLoadUnaligned(fromByteOffset: at, as: croi_iommu_desc_intel_reserved_memory_t.self)
-            guard entry.scope_bytes % 8 == 0, at + 24 + Int(entry.scope_bytes) <= descriptor.byteCount,
-                  entry.base_addr % KernelLayout.pageSize == 0, entry.len % KernelLayout.pageSize == 0 else {
-                throw .invalidArgs
-            }
-            at += 24 + Int(entry.scope_bytes)
-        }
+        // The reserved-memory list must parse, each entry's scopes inside it
+        // and its range pages, not empty, inside the widest domain's width
+        // (and, once the unit's is known, inside that).
+        guard reservedRangesValid(descriptor, bits: 48) else { throw .invalidArgs }
         unitsLock.lock()
         defer { unitsLock.unlock() }
         for i in 0..<unitCount where VtdUnitPointer(address: units[i]).pointee.registerBase == header.register_base {
             let unit = VtdUnitPointer(address: units[i])
             guard !unit.pointee.bound else { throw .alreadyBound }
             if !unit.pointee.translating { try unit.enableTranslation() }
+            guard reservedRangesValid(descriptor, bits: unit.pointee.inputBits) else { throw .invalidArgs }
             try unit.setDescriptor(descriptor)
             unit.pointee.bound = true
             return unit.address
         }
         throw .notSupported  // in the DMAR, but boot couldn't bring it up
+    }
+
+    /// Whether every reserved-memory entry after the header and scopes
+    /// parses, with a range that is pages, not empty, not wrapping and
+    /// inside `bits` of address.
+    private static func reservedRangesValid(_ descriptor: RawSpan, bits: UInt64) -> Bool {
+        let headerSize = MemoryLayout<croi_iommu_desc_intel_t>.size
+        let header = unsafe descriptor.unsafeLoadUnaligned(as: croi_iommu_desc_intel_t.self)
+        var at = headerSize + Int(header.scope_bytes)
+        while at < descriptor.byteCount {
+            guard at + 24 <= descriptor.byteCount else { return false }
+            let entry = unsafe descriptor.unsafeLoadUnaligned(fromByteOffset: at, as: croi_iommu_desc_intel_reserved_memory_t.self)
+            guard entry.scope_bytes % 8 == 0, at + 24 + Int(entry.scope_bytes) <= descriptor.byteCount,
+                  entry.len > 0, IoDomains.fits(entry.base_addr, entry.len, bits: bits) else { return false }
+            at += 24 + Int(entry.scope_bytes)
+        }
+        return true
     }
 
     /// Brings up every DMAR unit, then interrupt remapping where the

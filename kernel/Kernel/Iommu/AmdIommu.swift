@@ -67,7 +67,8 @@ enum Amdvi {
         var at = headerSize
         while at < descriptor.byteCount {
             let unity = unsafe descriptor.unsafeLoadUnaligned(fromByteOffset: at, as: croi_iommu_desc_amd_unity_t.self)
-            guard unity.base_addr % KernelLayout.pageSize == 0, unity.len % KernelLayout.pageSize == 0,
+            // Pages, not empty, not wrapping, inside a domain's 48 bits.
+            guard unity.len > 0, IoDomains.fits(unity.base_addr, unity.len, bits: 48),
                   unity.first_device <= unity.last_device else { throw .invalidArgs }
             at += unitySize
         }

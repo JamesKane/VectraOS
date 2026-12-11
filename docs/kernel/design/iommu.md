@@ -16,6 +16,27 @@ interrupts: `DeviceIrqs.setKernelMsiHandler` (amd64 MSIs) and
 dispatched without `tableLock`. Boot test mode 18's startup block carries
 the first unit's registers and type and segment 0's ECAM (words 5-7).
 
+A domain's lock is the kernel Mutex (D221's): only syscalls take it
+(bti_create's identity maps, bti_pin's reservation and maps, pmt_unpin's
+and bti_release_quarantine's unmaps, a supply's abort under
+`Dma.deviceLock`), with interrupts on and no SpinLock held; fault
+interrupts take only the unit's lock, a SpinLock, and nothing takes the
+domain's under it (domain -> unit). So a pin's unmap, a page at a time
+with a cache clean per entry on a non-coherent unit, is a long syscall,
+not a CPU masked (review wave 4: it held a SpinLock across the whole pin).
+An unmap walks only the tables that exist: a missing directory entry's
+span is skipped whole.
+
+Identity ranges (`IoDomains.identityMap`: VT-d RMRRs, AMD-Vi unity ranges,
+IORT RMRs, the ITS doorbell, the IMSIC files) are added at a claim, before
+any pin, so every range reserved then is one: an overlapping range adds
+only its gaps (firmware's ranges overlap; the second was ALREADY_BOUND and
+the claim failed). A zero-length range adds nothing. iommu_create refuses
+an empty range, one wrapping past 2^64 or one past the domain's width
+(VT-d: 48 bits, then the unit's), INVALID_ARGS; an IORT RMR that wraps is
+left out. `reserve` checks `candidate + size` for overflow before using it
+(review wave 4: a range at 2^64 - 4 KiB trapped in bti_create).
+
 `Hardware.swift` holds what the drivers share around their registers:
 `RegisterBlock`, `Registers.map`, the one-second poll (`Iommus.wait`), unit
 records and `DomainIds`. Command queues, fault drains and attach/detach stay
