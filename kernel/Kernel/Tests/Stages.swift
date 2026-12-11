@@ -109,6 +109,9 @@ private func runSelfTests(_ console: Uart) {
     SelfTestDeadman.arm()
     if SelfTests.kernel { runKernelSelfTests(console) }
     VmoReviewSelfTest.runAlone(console)  // named alone, without kernel
+    #if arch(arm64)
+    IommuReviewSelfTest.runAlone(console)
+    #endif
     if SelfTests.programs {
         ProcessSelfTest.run(console)
         ProcessSelfTest.runIpc(console)
