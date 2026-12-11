@@ -119,7 +119,7 @@ enum RiscvIommus {
         }
         let id = try unit.pointee.lock.withLock { () throws(Status) -> UInt16 in
             guard !unit.pointee.wedged else { throw .badState }
-            if claimed(unsafe unit.context(did)) { throw .alreadyBound }
+            if unsafe claimed(unit.context(did)) { throw .alreadyBound }
             return try unit.pointee.domains.claim(1..<1024)
         }
         let levels = unit.pointee.sv48 ? 4 : 3
@@ -135,7 +135,7 @@ enum RiscvIommus {
             try mapInterruptFiles(domain, unit)
             try unit.pointee.lock.withLock { () throws(Status) in
                 let context = unsafe unit.context(did)
-                if claimed(context) { throw .alreadyBound }
+                if unsafe claimed(context) { throw .alreadyBound }
                 for i in 0..<words { saved[i] = unsafe context[i] }
                 changed = true
                 // Invalid while it changes, then first stage on.

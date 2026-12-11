@@ -228,7 +228,7 @@ enum IommuReviewSelfTest {
             unit.pointee.lock.withLock {
                 let context = unsafe unit.context(did)
                 var sum: UInt64 = 0  // the rest, folded
-                for i in 2..<count { sum = sum &* 31 &+ unsafe context[i] }
+                for i in 2..<count { sum = unsafe sum &* 31 &+ context[i] }
                 return unsafe (context[0], context[1] ^ sum)
             }
         }
