@@ -48,8 +48,7 @@ public struct NativeRun: Sendable {
 
   /// The program the suite's boot runs, and the line that ends it well.
   public static let program = "bin/m2"
-  public static let options = ["userboot.next=bin/m2", "croi.test=all", "userboot.shutdown=reboot",
-                               "croi.halt_on_panic=false"]
+  public static let options = ["userboot.next=bin/m2", "croi.test=all", "userboot.shutdown=reboot"]
 
   public private(set) var verdict = Verdict.running
   public private(set) var budgets: [Budget] = []

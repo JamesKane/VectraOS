@@ -5,7 +5,7 @@
 # shows the process Broken with its registers; it is released, and a second
 # crash is held until crashd lets it go on its own; a storm of the same
 # crash stays within crashd's bounds. Then the kernel is panicked on
-# purpose (croi.halt_on_panic=false, so the machine resets itself, and
+# purpose (a panic resets the machine, and
 # qemu.sh --reboot lets it): the next boot prints the panic record and
 # crashd publishes it to /data/crash; a third boot, from a reset that isn't a
 # panic, shows it was cleared.
