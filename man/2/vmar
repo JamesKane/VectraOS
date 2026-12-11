@@ -113,7 +113,7 @@ The VMAR's handle needs READ, WRITE and EXECUTE for the permissions asked, and t
 The mapping's permissions can later be raised by vmar_protect only up to the rights of the VMO's handle.
 Writable with executable is `CROI_ERR_INVALID_ARGS`, as is executable over device memory, a misaligned or empty range and a range the VMO does not hold.
 A VMAR that is a reservation refuses the call.
-`CROI_ERR_ALREADY_EXISTS` is a range in use, `CROI_ERR_NO_MEMORY` no room.
+`CROI_ERR_ALREADY_EXISTS` is a range in use, `CROI_ERR_NO_MEMORY` no room, or no page for the address space's list of mappings, which then has none of the item.
 
 `croi_vmar_map` maps one and returns 0, the item's status or the call's; it writes the address to <addr> unless it is null.
 
@@ -143,7 +143,8 @@ Regions stay.
 The VMAR's handle needs the rights for the new permissions.
 Permissions beyond what the mapping was allowed are `CROI_ERR_ACCESS_DENIED`; writable with executable is `CROI_ERR_INVALID_ARGS`.
 
-Neither call fails for want of memory.
+Neither call fails for want of memory for the page tables.
+A range that splits a mapping adds one to the address space's list of mappings, which grows a page at a time: with no page for it the range is `CROI_ERR_NO_MEMORY` and nothing in it has changed.
 Where a range covers only part of a large page and no page can be had for the table that would split it, the whole large page is unmapped and its other pages fault back in when next touched.
 
 `croi_vmar_unmap` and `croi_vmar_protect` do one range and return 0, the range's status or the call's.

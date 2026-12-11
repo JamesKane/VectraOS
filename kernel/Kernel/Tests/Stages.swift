@@ -207,6 +207,33 @@ enum HeapFaults {
     }
 }
 
+/// A self-test's fragmented memory: while armed, the arming thread's
+/// requests for a run of more than one page fail, as on a machine whose
+/// free pages are scattered, without emptying anything. Release builds
+/// have the empty form (Release/Stages.swift).
+enum RunFaults {
+    private static let thread = Atomic<UInt64>(0)
+    private static let fired = Atomic<Int>(0)
+
+    static func arm() {
+        fired.store(0, ordering: .relaxed)
+        thread.store(Scheduler.current.address, ordering: .relaxed)
+    }
+
+    /// How many runs were refused since `arm`.
+    static func disarm() -> Int {
+        thread.store(0, ordering: .relaxed)
+        return fired.load(ordering: .relaxed)
+    }
+
+    static func fails() -> Bool {
+        let armed = thread.load(ordering: .relaxed)
+        guard armed != 0, armed == Scheduler.current.address else { return false }
+        fired.wrappingAdd(1, ordering: .relaxed)
+        return true
+    }
+}
+
 /// A self-test's page-table allocation failures (`ArchAspace`): the arming
 /// thread's next but `after` table allocations succeed and the ones after
 /// them fail, until `disarm`. Memory isn't emptied, so nothing else (the

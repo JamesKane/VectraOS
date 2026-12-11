@@ -13,6 +13,8 @@ nonisolated(unsafe) var breakpointsHandled = 0
 /// claim is an exchange of `claimed` (one AMO), then this.
 private let claimed = Atomic<UInt32>(0)
 private let panickingCpu = Atomic<UInt32>(0)
+/// Panics inside the panic, on the panicking CPU.
+private let nested = Atomic<UInt32>(0)
 
 /// How long a panic waits for the other CPUs to stop: a CPU spinning with
 /// interrupts masked (on a lock the panicking CPU holds) never will.
@@ -35,6 +37,8 @@ func panic(_ message: StaticString) -> Never {
         // Claimed already: by this CPU, a panic inside the panic; else by
         // another, which is stopping the rest.
         guard panickingCpu.load(ordering: .acquiring) == me else { Ipi.stopThisCpu() }
+        // A third time (the way out faulted too): no more reporting.
+        guard nested.wrappingAdd(1, ordering: .relaxed).oldValue == 0 else { arch_halt() }
         panicConsole?.write("\ncroi kernel: PANIC inside the panic: ")
         panicConsole?.write(message)
         panicConsole?.write("\n")

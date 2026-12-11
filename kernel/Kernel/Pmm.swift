@@ -269,19 +269,54 @@ let pmmLock = SpinLock()
     /// `limit` (e.g. 4 GiB for a 32-bit DMA engine). Not zeroed.
     mutating func allocateContiguous(_ count: UInt64, alignLog2: Int = 12, _ state: PageState = .alloc,
                                      floor: UInt64 = 0, limit: UInt64 = .max) -> UInt64? {
+        if count > 1, RunFaults.fails() { return nil }  // a debug build's self-test
+        guard count > 0, alignLog2 < 64 else { return nil }
+        // The scan holds the lock (interrupts masked, every allocation
+        // off) for `scanChunk` page records at a time, as pageCounts does,
+        // and goes on from where it was; a run is checked and taken in one
+        // hold. Over the Orange Pi 6 Plus's 8.3 M pages a whole scan under
+        // the lock was milliseconds of every CPU's allocations.
+        var cursor = ContiguousCursor()
         var crossed = false
-        let phys = pmmLock.withLock { () -> UInt64? in
-            let phys = allocateContiguousLocked(count, alignLog2: alignLog2, state, floor: floor, limit: limit)
-            crossed = leftBandLocked()
-            return phys
+        while true {
+            let step = pmmLock.withLock { () -> ContiguousStep in
+                let step = allocateContiguousLocked(count, alignLog2: alignLog2, state, floor: floor, limit: limit,
+                                                    from: &cursor)
+                if case .found = step { crossed = leftBandLocked() }
+                return step
+            }
+            switch step {
+            case .found(let phys):
+                if crossed { Reclaim.freeMemoryChanged() }
+                return phys
+            case .none:
+                return nil
+            case .paused:
+                continue
+            }
         }
-        if crossed { Reclaim.freeMemoryChanged() }
-        return phys
+    }
+
+    /// Page records a contiguous scan reads per hold of the lock.
+    static var scanChunk: UInt64 { 16_384 }
+
+    /// Where a contiguous scan goes on: an arena and the next base to try
+    /// in it (nil: the arena's first).
+    struct ContiguousCursor {
+        var arena = 0
+        var phys: UInt64? = nil
+    }
+
+    enum ContiguousStep {
+        case found(UInt64)
+        case none
+        /// `scanChunk` records read: the lock is dropped and taken again.
+        case paused
     }
 
     private mutating func allocateContiguousLocked(_ count: UInt64, alignLog2: Int, _ state: PageState,
-                                                   floor: UInt64, limit: UInt64) -> UInt64? {
-        guard count > 0, alignLog2 < 64 else { return nil }
+                                                   floor: UInt64, limit: UInt64,
+                                                   from cursor: inout ContiguousCursor) -> ContiguousStep {
         let pageSize = KernelLayout.pageSize
         let alignment = max(UInt64(1) << alignLog2, pageSize)
         // One page, anywhere: any free page is a run, so the free list's
@@ -290,33 +325,45 @@ let pmmLock = SpinLock()
         // ~0.5 ms a time, which every heap allocation of a page paid (a
         // VMO's first page-list node: each thread's stack).
         if count == 1, alignment == pageSize, floor == 0, limit == .max {
-            return allocatePageLocked(state)
+            guard let phys = allocatePageLocked(state) else { return .none }
+            return .found(phys)
         }
-        for a in 0..<arenaCount {
-            let arena = arenas[a]
+        var read: UInt64 = 0
+        while cursor.arena < arenaCount {
+            let arena = arenas[cursor.arena]
             // A floor near 2^64 (a BTI's window) has no aligned base above it.
-            guard var phys = Pmm.alignUp(max(arena.base, floor), alignment) else { continue }
+            guard var phys = cursor.phys ?? Pmm.alignUp(max(arena.base, floor), alignment) else {
+                cursor = ContiguousCursor(arena: cursor.arena + 1)
+                continue
+            }
             while arena.contains(phys), arena.pageCount - (phys - arena.base) / pageSize >= count,
                   count <= limit / pageSize, phys <= limit - count * pageSize {
+                // Between bases only: a run is read whole in one hold.
+                if read >= Self.scanChunk {
+                    cursor.phys = phys
+                    return .paused
+                }
                 let first = (phys - arena.base) / pageSize
                 var run: UInt64 = 0
                 while run < count, unsafe page(arena, first + run).pointee.state == .free {
                     run += 1
                 }
+                read += run + 1
                 if run == count {
                     for i in 0..<count {
                         let page = unsafe page(arena, first + i)
                         unsafe takeFree(page, state)
                     }
-                    return phys
+                    return .found(phys)
                 }
                 // Skip past the page that broke the run, to the next aligned base.
                 let blocker = arena.base + (first + run) * pageSize
                 guard let next = Pmm.alignUp(blocker + pageSize, alignment) else { break }
                 phys = next
             }
+            cursor = ContiguousCursor(arena: cursor.arena + 1)
         }
-        return nil
+        return .none
     }
 
     /// `value` rounded up to `alignment` (a power of two), or nil past 2^64.

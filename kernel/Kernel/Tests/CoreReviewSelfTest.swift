@@ -45,6 +45,8 @@ enum CoreReviewSelfTest {
         contiguousFloor(console)
         contiguousFloorPmm(console)
         contiguousFloorThroughBti(console)
+        mappingsGrowFragmented(console)
+        mappingsOutOfMemory(console)
         guard failures == 0 else { panic("core review: checks failed") }
         console.write("  review: the core findings all fixed\n")
     }
@@ -189,6 +191,64 @@ enum CoreReviewSelfTest {
         }
     }
 
+    // MARK: What a program grows
+
+    /// A mapping list grown past a page while no run of two pages can be
+    /// had (RunFaults: memory fragmented, nothing drained): every map
+    /// succeeds. A list that copied into twice its size asked for runs,
+    /// was refused, and the runtime trapped.
+    private static func mappingsGrowFragmented(_ console: Uart) {
+        let page = KernelLayout.pageSize
+        let wanted = 3 * PageArray<Mapping>.perLeaf + 1  // past three pages of them
+        var mapped = 0
+        do throws(VmError) {
+            let vmo = try Vmo(anonymous: page)
+            let aspace = try UserAspace()
+            RunFaults.arm()
+            do throws(VmError) {
+                for _ in 0..<wanted {
+                    _ = try aspace.map(vmo, size: page, rights: .read)
+                    mapped += 1
+                }
+            } catch {}
+            let refused = RunFaults.disarm()
+            console.write("  review: ")
+            console.write(decimal: UInt64(mapped))
+            console.write(" mappings with runs refused (")
+            console.write(decimal: UInt64(refused))
+            console.write(" asked for)\n")
+        } catch {
+            console.write("  review: mappings-grow-fragmented's setup was refused\n")
+        }
+        result(console, mapped == wanted, "mappings-grow-fragmented")
+    }
+
+    /// A map whose list can't grow (the heap's next allocations failing)
+    /// is OUT_OF_MEMORY, and the address space as it was: the next map,
+    /// with memory, goes in.
+    private static func mappingsOutOfMemory(_ console: Uart) {
+        let page = KernelLayout.pageSize
+        var refused = false, after = false
+        do throws(VmError) {
+            let vmo = try Vmo(anonymous: page)
+            let aspace = try UserAspace()
+            // A full first leaf, so the next mapping needs a page.
+            for _ in 0..<PageArray<Mapping>.perLeaf { _ = try aspace.map(vmo, size: page, rights: .read) }
+            HeapFaults.arm(after: 0)
+            do throws(VmError) {
+                _ = try aspace.map(vmo, size: page, rights: .read)
+            } catch {
+                refused = error == .outOfMemory
+            }
+            _ = HeapFaults.disarm()
+            _ = try aspace.map(vmo, size: page, rights: .read)
+            after = true
+        } catch {
+            _ = HeapFaults.disarm()
+        }
+        result(console, refused && after, "mappings-out-of-memory")
+    }
+
     // MARK: Concurrent control
 
     private static let stopFlag = Atomic<Bool>(false)
@@ -290,7 +350,10 @@ enum CoreReviewSelfTest {
             console.write("  review: pass panic-masked-reset\n")
             return
         }
-        guard Smp.count >= 2 else { panic("core review: one CPU, no masked neighbour") }
+        guard Smp.count >= 2 else {
+            console.write("  review: FAIL panic-masked: one CPU, no masked neighbour\n")
+            return
+        }
         spinning.store(false, ordering: .relaxed)
         let spinner = spawnOrPanic("core review: spawn", "masked-spinner", cpu: Smp.count - 1, maskedSpinner, 0)
         while !spinning.load(ordering: .acquiring) { Scheduler.sleep(until: Clock.now() + 1_000_000) }

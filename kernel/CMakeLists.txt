@@ -123,6 +123,8 @@ add_library(kernel-swift OBJECT
   Kernel/Vm/UserAspace.swift
   Kernel/Vm/Vmo.swift
   Kernel/Vm/PageList.swift
+  ${PROJECT_SOURCE_DIR}/lib/chunked/ChunkedArray.swift  # what a program grows, in single pages (ChunkedArrayTests)
+  Kernel/Vm/ChunkMemory.swift
   Kernel/Vm/Reclaim.swift
   Kernel/Vm/Loans.swift
   Kernel/Vm/MemoryAccount.swift

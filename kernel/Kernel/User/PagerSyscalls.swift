@@ -81,7 +81,7 @@ extension Syscalls {
             while done < a[3] {
                 if Scheduler.current.pointee.killPending { throw .canceled }  // it exits on the way out
                 let length = min(a[3] - done, chunk)
-                var pages = UniqueArray<UInt64>()
+                var pages = PageArray<UInt64>()
                 do throws(VmError) {
                     try Vmo.withBorrowed(aux) { (v: borrowing Vmo) throws(VmError) in
                         var taken = try v.take(offset: a[5] + done, size: length)

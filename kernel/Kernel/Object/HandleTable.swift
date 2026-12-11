@@ -262,14 +262,17 @@ struct HandleTable: ~Copyable {
     /// Every live handle of the table at `address` (a process's, read
     /// under its lock so it can't go): value, object (retained: the caller
     /// releases), rights (ZX_INFO_HANDLE_TABLE, PROCESS_VMOS; K13e).
-    static func snapshot(address: UInt64, into entries: inout UniqueArray<Entry>) {
+    /// False, with nothing taken, if `entries` couldn't grow (single pages).
+    static func snapshot(address: UInt64, into entries: inout PageArray<Entry>) -> Bool {
         let table = HandleTablePointer(address: address)
-        table.pointee.lock.withLock {
+        return table.pointee.lock.withLock { () -> Bool in
+            guard entries.reserve(entries.count + table.pointee.used) else { return false }
             for i in 0..<table.pointee.used where table[i].object != 0 {
                 let slot = table[i]
                 ObjectPointer(address: slot.object).retain()
-                entries.append((Table.value(i, slot.generation), slot.object, slot.rights))
+                _ = entries.append((Table.value(i, slot.generation), slot.object, slot.rights))  // reserved
             }
+            return true
         }
     }
 

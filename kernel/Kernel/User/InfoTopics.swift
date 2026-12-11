@@ -147,24 +147,30 @@ extension Syscalls {
         case UInt32(CROI_INFO_JOB_CHILDREN) where version == 0, UInt32(CROI_INFO_JOB_PROCESSES) where version == 0:
             let ref = try table.get(handle, type: .job, rights: .enumerate)
             let wanted: ObjectType = a[1] == UInt64(CROI_INFO_JOB_CHILDREN) ? .job : .process
-            var koids = UniqueArray<UInt64>()
-            ref.object.header.lock.withLock {
+            var koids = PageArray<UInt64>()
+            let room = ref.object.header.lock.withLock { () -> Bool in
                 let job = JobPointer(object: ref.object)
+                guard koids.reserve(job.pointee.children.count) else { return false }
                 for i in 0..<job.pointee.children.count {
                     let child = ObjectPointer(address: job.pointee.children[i])
-                    if child.header.type == wanted { koids.append(child.header.koid) }
+                    if child.header.type == wanted { _ = koids.append(child.header.koid) }  // reserved
                 }
+                return true
             }
+            guard room else { throw .noMemory }
             try list(koids.count, 8, a) { (i, address) throws(Status) in try put(koids[i], address) }
         case UInt32(CROI_INFO_PROCESS_THREADS) where version == 0:
             let ref = try table.get(handle, type: .process, rights: .enumerate)
-            var koids = UniqueArray<UInt64>()
-            ref.object.header.lock.withLock {
+            var koids = PageArray<UInt64>()
+            let room = ref.object.header.lock.withLock { () -> Bool in
                 let process = ProcessPointer(object: ref.object)
+                guard koids.reserve(process.pointee.threads.count) else { return false }
                 for i in 0..<process.pointee.threads.count {
-                    koids.append(ObjectPointer(address: process.pointee.threads[i]).header.koid)
+                    _ = koids.append(ObjectPointer(address: process.pointee.threads[i]).header.koid)  // reserved
                 }
+                return true
             }
+            guard room else { throw .noMemory }
             try list(koids.count, 8, a) { (i, address) throws(Status) in try put(koids[i], address) }
         case 23 where version == 3:  // CROI_INFO_VMO
             var rights = Rights()
@@ -191,15 +197,18 @@ extension Syscalls {
         case UInt32(CROI_INFO_HANDLE_TABLE) where version == 0:
             let ref = try table.get(handle, type: .process, rights: .inspect | .manageProcess | .manageThread)
             let process = ProcessPointer(object: ref.object)
-            var entries = UniqueArray<HandleTable.Entry>()
-            ref.object.header.lock.withLock {
-                if let address = process.pointee.handles?.address { HandleTable.snapshot(address: address, into: &entries) }
+            var entries = PageArray<HandleTable.Entry>()
+            let room = ref.object.header.lock.withLock { () -> Bool in
+                guard let address = process.pointee.handles?.address else { return true }
+                return HandleTable.snapshot(address: address, into: &entries)
             }
             defer { for i in 0..<entries.count { ObjectPointer(address: entries[i].object).release() } }
-            var infos = UniqueArray<croi_info_handle_extended_t>()
+            guard room else { throw .noMemory }
+            var infos = PageArray<croi_info_handle_extended_t>()
+            guard infos.reserve(entries.count) else { throw .noMemory }
             for i in 0..<entries.count {
                 let object = ObjectPointer(address: entries[i].object)
-                infos.append(croi_info_handle_extended_t(
+                _ = infos.append(croi_info_handle_extended_t(
                     type: object.header.type.rawValue, handle_value: entries[i].value, rights: entries[i].rights.rawValue,
                     reserved: 0, koid: object.header.koid, related_koid: Channels.relatedKoid(object), peer_owner_koid: 0))
             }
@@ -335,14 +344,16 @@ extension Syscalls {
             }
         case .process:
             let process = ProcessPointer(object: object)
-            var threads = UniqueArray<UInt64>()
-            var total = object.header.lock.withLock { () -> (UInt64, UInt64) in
+            var threads = PageArray<UInt64>()
+            let counted = object.header.lock.withLock { () -> (UInt64, UInt64)? in
+                guard threads.reserve(process.pointee.threads.count) else { return nil }
                 for i in 0..<process.pointee.threads.count {
                     let t = ObjectPointer(address: process.pointee.threads[i])
-                    if t.tryRetain() { threads.append(t.address) }
+                    if t.tryRetain() { _ = threads.append(t.address) }  // reserved
                 }
                 return (process.pointee.deadCpu, process.pointee.deadQueue)
             }
+            guard var total = counted else { throw .noMemory }
             for i in 0..<threads.count {
                 let t = ObjectPointer(address: threads[i])
                 let live = t.header.lock.withLock { () -> (UInt64, UInt64)? in
@@ -355,14 +366,16 @@ extension Syscalls {
             return total
         case .job:
             let job = JobPointer(object: object)
-            var children = UniqueArray<UInt64>()
-            var total = object.header.lock.withLock { () -> (UInt64, UInt64) in
+            var children = PageArray<UInt64>()
+            let counted = object.header.lock.withLock { () -> (UInt64, UInt64)? in
+                guard children.reserve(job.pointee.children.count) else { return nil }
                 for i in 0..<job.pointee.children.count {
                     let c = ObjectPointer(address: job.pointee.children[i])
-                    if c.tryRetain() { children.append(c.address) }
+                    if c.tryRetain() { _ = children.append(c.address) }  // reserved
                 }
                 return (job.pointee.deadCpu, job.pointee.deadQueue)
             }
+            guard var total = counted else { throw .noMemory }
             for i in 0..<children.count {
                 let child = ObjectPointer(address: children[i])
                 if let more = try? runtime(child) { total = (total.0 &+ more.0, total.1 &+ more.1) }
@@ -431,38 +444,45 @@ extension Syscalls {
 
     /// PROCESS_VMOS: its VMO handles, then every mapping (BAD_STATE unless
     /// it is running, Zircon's).
-    private static func processVmos(_ object: ObjectPointer) throws(Status) -> UniqueArray<croi_info_vmo_t> {
+    private static func processVmos(_ object: ObjectPointer) throws(Status) -> PageArray<croi_info_vmo_t> {
         let process = ProcessPointer(object: object)
-        var handles = UniqueArray<HandleTable.Entry>()
-        try object.header.lock.withLock { () throws(Status) in
+        var handles = PageArray<HandleTable.Entry>()
+        let room = try object.header.lock.withLock { () throws(Status) -> Bool in
             guard process.pointee.state == .running else { throw .badState }
-            if let address = process.pointee.handles?.address { HandleTable.snapshot(address: address, into: &handles) }
+            guard let address = process.pointee.handles?.address else { return true }
+            return HandleTable.snapshot(address: address, into: &handles)
         }
-        var infos = UniqueArray<croi_info_vmo_t>()
+        var infos = PageArray<croi_info_vmo_t>()
+        var grown = room && infos.reserve(handles.count)
         for i in 0..<handles.count {
             let entry = ObjectPointer(address: handles[i].object)
-            if entry.header.type == ObjectType.vmo {
-                infos.append(vmoInfo(VmoPointer(object: entry),
-                                     via: UInt32(CROI_INFO_VMO_VIA_HANDLE), rights: handles[i].rights.rawValue))
+            if grown, entry.header.type == ObjectType.vmo {
+                _ = infos.append(vmoInfo(VmoPointer(object: entry),  // reserved
+                                         via: UInt32(CROI_INFO_VMO_VIA_HANDLE), rights: handles[i].rights.rawValue))
             }
             entry.release()
         }
         handles.removeAll()
+        guard grown else { throw .noMemory }
         let record = process.pointee.aspaceRecord
-        var vmos = UniqueArray<UInt64>()
-        record.pointee.lock.withLock {
-            guard !record.pointee.dead else { return }
+        var vmos = PageArray<UInt64>()
+        grown = record.pointee.lock.withLock { () -> Bool in
+            guard !record.pointee.dead else { return true }
+            guard vmos.reserve(record.pointee.mappings.count) else { return false }
             for i in 0..<record.pointee.mappings.count {
                 let vmo = record.pointee.mappings[i].holder  // K14g: the VMO mapped, an alias too
                 vmo.retain()
-                vmos.append(vmo.address)
+                _ = vmos.append(vmo.address)  // reserved
             }
+            return true
         }
+        grown = grown && infos.reserve(infos.count + vmos.count)
         for i in 0..<vmos.count {
             let vmo = VmoPointer(address: vmos[i])
-            infos.append(vmoInfo(vmo, via: UInt32(CROI_INFO_VMO_VIA_MAPPING), rights: 0))
+            if grown { _ = infos.append(vmoInfo(vmo, via: UInt32(CROI_INFO_VMO_VIA_MAPPING), rights: 0)) }  // reserved
             vmo.release()
         }
+        guard grown else { throw .noMemory }
         return infos
     }
 

@@ -92,18 +92,26 @@ enum Reclaim {
         }
     }
 
-    /// A reference to every live VMO on the list (the caller releases them).
-    private static func snapshot() -> UniqueArray<UInt64> {
-        var vmos = UniqueArray<UInt64>()
-        registryLock.withLock {
-            var at = head
-            while at != 0 {
-                let vmo = VmoPointer(address: at)
-                if vmo.tryRetain() { vmos.append(at) }
-                at = vmo.pointee.reclaimNext
+    /// A reference to every live VMO on the list (the caller releases
+    /// them); none if there is no page for the list. The room is had before
+    /// the lock, a leaf, and the walk is tried again if the list outgrew it.
+    private static func snapshot() -> PageArray<UInt64> {
+        var vmos = PageArray<UInt64>()
+        while true {
+            let room = registryLock.withLock { registered }
+            guard vmos.reserve(room) else { return vmos }
+            let fitted = registryLock.withLock { () -> Bool in
+                guard registered <= room else { return false }
+                var at = head
+                while at != 0 {
+                    let vmo = VmoPointer(address: at)
+                    if vmo.tryRetain() { _ = vmos.append(at) }  // reserved
+                    at = vmo.pointee.reclaimNext
+                }
+                return true
             }
+            if fitted { return vmos }
         }
-        return vmos
     }
 
     // MARK: Walks
@@ -152,17 +160,19 @@ enum Reclaim {
         let page = KernelLayout.pageSize
         var at = 0
         while true {
-            var pages = UniqueArray<UInt64>()  // index, phys pairs
+            var pages = PageArray<UInt64>()  // index, phys pairs
+            // Room before the VMO's lock (a batch): without it, no ages this pass.
+            guard pages.reserve(2 * batch) else { return }
             var more = false
             forEachPresent(vmo, from: at) { index, phys in
-                pages.append(UInt64(index))
-                pages.append(phys)
+                _ = pages.append(UInt64(index))  // reserved
+                _ = pages.append(phys)
                 at = index + 1
                 more = pages.count >= 2 * batch  // full: the rest next time
                 return !more
             }
             guard pages.count > 0 else { return }
-            var touched = UniqueArray<UInt64>(repeating: 0, count: pages.count / 2)
+            guard var touched = PageArray<UInt64>.make(repeating: 0, count: pages.count / 2) else { return }
             let first = pages[0] * page, last = pages[pages.count - 2] * page
             vmo.forEachMapper { aspace in
                 for j in 0..<aspace.pointee.mappings.count where aspace.pointee.mappings[j].vmo == vmo {

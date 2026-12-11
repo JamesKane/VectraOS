@@ -159,7 +159,10 @@ enum Loans {
             guard vmo.pointee.children == 0 else { throw .badState }
             guard !vmo.pinnedLocked(offset, size) else { throw .pinned }
             if vmo.pointee.lent.isEmpty {
-                vmo.pointee.lent = UniqueArray<UInt64>(repeating: 0, count: (vmo.pointee.pageCount + 63) / 64)
+                guard let bits = PageArray<UInt64>.make(repeating: 0, count: (vmo.pointee.pageCount + 63) / 64) else {
+                    throw .outOfMemory
+                }
+                vmo.pointee.lent = bits
             }
             var at = offset
             while at < offset + size {
