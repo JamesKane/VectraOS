@@ -25,7 +25,10 @@ The header holds a magic, a version, a state, the length of the sections, a CRC-
 The CRC covers the header but for the state, and the sections: no byte of a record that doesn't check is believed, and the contents of RAM after a power cut, or a reset that cleared it, are never taken for one.
 The sections are the panic's message, the exception report with the registers when the panic was an exception, the return addresses, and the last 120 lines of the debuglog.
 The writer stores the magic last, after the CRC, so a panic that dies while writing leaves no record; it needs no lock and allocates nothing, and writes the lines back out of the CPU's caches before the machine resets.
+After the record the panic resets the machine.
+With `croi.halt_on_panic=true` on the kernel's command line it halts instead, and turns the watchdog off so the halt lasts; a panic in the first moments of boot, before the kernel knows how to reset, halts too.
 A second panic inside the writing of the first is dropped.
+A CPU that panics while another already does stops itself, so a panic makes one report and one record.
 
 At the next boot the kernel prints a record it finds on the console (its message, registers, backtrace and the end of the log) and marks it shown, which the CRC leaves out, so that the next boot after that doesn't print it again.
 It puts a copy in the boot data, as an item of type `CROI_ZBI_TYPE_CRASHLOG`, which crashd(8) reads and publishes to `/data/crash`.
@@ -43,7 +46,7 @@ It needs the loader to keep the kernel's file (`croi.panic=warmboot` is read by 
 
 User space has started and the kernel has built the next kernel ahead of the panic: its image loaded at a new random base, its handoff and page tables, and this boot's bootfs where it is, unchanged.
 That costs about 20 MiB of RAM: the kept ELF, the next image (each about 9 MiB) and the handoff run with its tables, and none for the bootfs.
-When a panic comes it writes the record, stops the other CPUs (arm64: turns them off), turns off the interrupt controller's tables and the IOMMUs, as a warm boot does, and jumps.
+When a panic comes it stops the other CPUs (arm64: turns them off), writes the record, turns off the interrupt controller's tables and the IOMMUs, as a warm boot does, and jumps.
 The panic resets the machine as before if it can't: the kernel isn't armed, a second panic comes while it jumps, a CPU doesn't stop, the panic is on amd64's other-than-boot CPU, or the record from the last panic is still waiting in the region, which is so until crashd(8) has published it: a panic that repeats before then resets, so a loop of panics can't become a loop of warm boots that never reaches crashd.
 After crashd clears the record the kernel builds the next one again.
 

@@ -308,7 +308,8 @@ enum Power {
         while true {
             off = 0
             var others = 0
-            for i in 0..<Smp.count where UInt32(i) != me && Ipi.isReady(i) {
+            // The CPUs the stop reached (a stopped CPU is no longer ready).
+            for i in 0..<Smp.count where UInt32(i) != me && Ipi.stoppedCpus & (1 << UInt64(i)) != 0 {
                 others += 1
                 let record = Cpu.record(i)
                 // AFFINITY_INFO (SMC64), lowest level 0: 0 ON, 1 OFF, 2 ON_PENDING.
@@ -356,7 +357,7 @@ enum Power {
         #endif
     }
 
-    /// A panic's reset (`croi.halt_on_panic=false`): straight to the
+    /// A panic's reset (its default): straight to the
     /// hardware, nothing drained or stopped. Returns if the reset fails.
     static func resetAfterPanic() {
         resetMachine()

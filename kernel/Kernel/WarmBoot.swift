@@ -514,13 +514,14 @@ enum WarmBoot {
         panicConsole?.write(")\n")
     }
 
-    /// The panic's way into the next kernel; returns, to let the panic
-    /// reset, when it can't be done: not armed, a second panic, a CPU that
-    /// won't stop (a warm boot over a running CPU corrupts the next
-    /// kernel), or amd64's other-than-boot CPU (the new kernel's boot CPU
-    /// must be the firmware's). The registers and the record are written
-    /// already.
-    static func enterAfterPanic() {
+    /// The panic's way into the next kernel, once it has stopped the other
+    /// CPUs (`stopped` of `targets`, turned off for this); returns, to let
+    /// the panic reset, when it can't be done: not armed, a second panic, a
+    /// CPU that didn't stop (a warm boot over a running CPU corrupts the
+    /// next kernel), or amd64's other-than-boot CPU (the new kernel's boot
+    /// CPU must be the firmware's). The registers and the record are
+    /// written already.
+    static func enterAfterPanic(stopped: Int, targets: Int) {
         guard armed.rootLow != 0, entering.exchange(1, ordering: .acquiringAndReleasing) == 0 else { return }
         let console = panicConsole
         #if arch(x86_64)
@@ -530,8 +531,6 @@ enum WarmBoot {
         }
         #endif
         _ = arch_interrupts_save()  // masked from here on
-        let targets = Ipi.otherReadyCpus
-        let stopped = Ipi.stopOthers(patience: 100_000_000, offline: true)
         guard stopped >= targets else {
             console?.write("croi kernel: a CPU didn't stop: resetting\n")
             return

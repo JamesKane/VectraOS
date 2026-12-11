@@ -35,7 +35,7 @@ enum KernelTests {
 
     /// The heap and spinlocks, still on the boot stack.
     static func afterPmm(_ console: Uart) {
-        CoreReviewSelfTest.runEarly(console)  // named alone: before the debuglog exists
+        CoreReviewSelfTest.runEarly(console)  // before the debuglog exists
         guard SelfTests.boot else { return }
         heapSelfTest()
         swiftAllocationSelfTest()
@@ -96,6 +96,7 @@ enum KernelTests {
     /// The user FP and vector state is known.
     static func afterExtendedState(_ console: Uart) {
         if SelfTests.boot { ExtendedStateSelfTest.run(console) }
+        CoreReviewSelfTest.runBeforeDebugLog(console)
     }
 
     /// The scheduler and objects are up; user space isn't started.
@@ -161,6 +162,7 @@ private func runKernelSelfTests(_ console: Uart) {
     AspaceMutexSelfTest.run(console)
     MutexCheckSelfTest.run(console)
     MutexRaceSelfTest.run(console)
+    CoreReviewSelfTest.run(console)
     UserSelfTest.run(console)
     SyscallSelfTest.run(console)
     VdsoSelfTest.run(console)

@@ -507,10 +507,11 @@ matches the pinned tree where upstream docs or expectations say otherwise).
   userboot as a ZBI-format container in PA_VMO_BOOTDATA built by the
   kernel. Kind: deliberate. Impact: user space reads `include/zbi.h`
   items only.
-- **Panics halt by default** — Zircon's `kernel.halt-on-panic` defaults
-  to false (a panic reboots); croi's `croi.halt_on_panic` defaults to
-  true, so a QEMU test that panics stops there. Kind: deliberate.
-  Impact: unattended machines boot with `croi.halt_on_panic=false`.
+- **Halt on panic, spelled `croi.halt_on_panic=true`** — a panic resets
+  the machine by default, as Zircon's `kernel.halt-on-panic=false` does;
+  the option asks for a halt, and turns the watchdog off so it lasts.
+  Kind: naming. Impact: QEMU tests that panic end at the reset
+  (`-no-reboot`), and `qemu.sh` fails them at the panic's line.
 
 ## croi additions (not in Zircon)
 

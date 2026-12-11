@@ -50,10 +50,10 @@ kernel/Kernel/Acpi/	all	-	boot-smoke,boot-lean,boot-sys,boot-launch,boot-reboot,
 kernel/Kernel/Iommu/RiscvIommu.swift	rv64	-	boot-smoke,boot-riscv-iommu-base,boot-launch	-
 kernel/Kernel/Iommu/	all	-	boot-smoke,boot-amd-iommu,boot-amd-iommu-xt,boot-intremap-off,boot-launch,boot-warmboot,boot-board	-
 kernel/Kernel/Irq/Aia.swift	rv64	-	boot-smoke,boot-aia	-
-kernel/Kernel/Irq/	all	-	boot-smoke,boot-smoke-apic-oneshot,boot-intremap-off,boot-lean,boot-launch,boot-warmboot	-
+kernel/Kernel/Irq/	all	-	boot-smoke,boot-smoke-apic-oneshot,boot-intremap-off,boot-lean,boot-launch,boot-warmboot,boot-panic-masked	-
 kernel/Kernel/Release/	all	-	boot-smoke	release
-kernel/Kernel/Tests/	all	-	boot-smoke,boot-lean,boot-sys,boot-board,boot-trace,boot-warmboot	-
-kernel/Kernel/Tests/Stages.swift	all	-	boot-smoke,boot-lean,boot-sys,boot-board,boot-trace,boot-warmboot	release
+kernel/Kernel/Tests/	all	-	boot-smoke,boot-lean,boot-sys,boot-board,boot-trace,boot-warmboot,boot-panic-early,boot-panic-masked	-
+kernel/Kernel/Tests/Stages.swift	all	-	boot-smoke,boot-lean,boot-sys,boot-board,boot-trace,boot-warmboot,boot-panic-early,boot-panic-masked	release
 kernel/Kernel/Time/	all	-	boot-smoke,boot-smoke-apic-oneshot,boot-lean,boot-lean-icount,boot-stuck	-
 kernel/Kernel/Sched/	all	-	boot-smoke,boot-trace,boot-lean,boot-sys,boot-launch,boot-reboot,boot-oom,boot-smoke-apic-oneshot,boot-lean-icount,boot-warmboot	-
 kernel/Kernel/Trace/	all	AbiTests	boot-smoke,boot-trace,boot-cpu,trace-collect	-
@@ -199,8 +199,8 @@ lib/crashlog/tests/	-	CrashLogTests	-	-
 lib/quiesce/	all	QuiesceTests	boot-smoke,boot-crash-warm	man
 lib/quiesce/tests/	-	QuiesceTests	-	-
 kernel/Kernel/PanicQuiesce.swift	all	QuiesceTests	boot-smoke,boot-launch,boot-crash-warm	man
-kernel/Kernel/PanicRecord.swift	all	CrashLogTests	boot-smoke,boot-launch,boot-crash,boot-crash-warm	man
-kernel/Kernel/Panic.swift	all	CrashLogTests	boot-smoke,boot-launch,boot-crash,boot-crash-warm	man
+kernel/Kernel/PanicRecord.swift	all	CrashLogTests	boot-smoke,boot-launch,boot-crash,boot-crash-warm,boot-panic-early,boot-panic-masked	man
+kernel/Kernel/Panic.swift	all	CrashLogTests	boot-smoke,boot-launch,boot-crash,boot-crash-warm,boot-panic-early,boot-panic-masked	man
 sdk/tests/install/	all	-	boot-devloop	-
 tools/install/	all	InstallTests	boot-devloop	man
 services/console/	all	ConsoleTests	boot-launch,boot-cpu,boot-desktop	man
@@ -340,5 +340,5 @@ crypto/lib/SHA384.swift	all	CryptoTests,TLSTests	boot-smoke,boot-tls	-
 crypto/lib/P256.swift	all	CryptoTests,TLSTests	boot-smoke,boot-tls	-
 crypto/lib/Field256.swift	all	CryptoTests,TLSTests	boot-smoke,boot-tls	-
 crypto/lib/RSA.swift	all	CryptoTests,TLSTests	boot-smoke,boot-tls	-
-kernel/Kernel/WarmBoot.swift	amd64,arm64	-	boot-warmboot,boot-cpu,boot-crash-warm	man
+kernel/Kernel/WarmBoot.swift	amd64,arm64	-	boot-warmboot,boot-cpu,boot-crash-warm,boot-panic-masked	man
 tools/host/	-	ACPITests,CommandsTests,CpuTests,FDIOTests,Fat32Tests,IPTests,LibCTests,ManualTests,MutateTests,NdbTests,NetClassTests,NodeTests,PThreadTests,ProcTests,SysTests,TLSTests,TaisceTests,TraceTests,UICoreTests,VulkanTests	-	risk

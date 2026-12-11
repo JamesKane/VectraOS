@@ -96,8 +96,9 @@ enum Ipi {
         Interrupts.sendIpi(record)
     }
 
-    private static let stopped = Atomic<Int>(0)
-    /// A bit per CPU that has taken the stop (so a failed stop can say which did not).
+    /// A bit per CPU that has taken the stop, or halted itself in a panic
+    /// (so a stop counts only its targets, and a failed one can say which
+    /// did not).
     private static let stoppedMask = Atomic<UInt64>(0)
     /// A bit per CPU asked to report where it is, by NMI (`reportUnstopped`).
     private static let nmiRequested = Atomic<UInt64>(0)
@@ -115,18 +116,80 @@ enum Ipi {
         defer { arch_interrupts_restore(saved) }
         Self.offline = offline
         let me = Cpu.current
-        var targets = 0
+        var targets: UInt64 = 0
         for i in 0..<Smp.count where UInt32(i) != me && isReady(i) {
             post(stop, to: i)
-            targets += 1
+            targets |= 1 << UInt64(i)
         }
+        guard targets != 0 else { return 0 }  // and no clock needed: an early panic's
         let deadline = Clock.now() + patience
-        while stopped.load(ordering: .acquiring) < targets && Clock.now() < deadline {
+        while stoppedMask.load(ordering: .acquiring) & targets != targets && Clock.now() < deadline {
             arch_spin_pause()
         }
-        let count = stopped.load(ordering: .acquiring)
-        if count < targets { reportUnstopped() }
-        return count
+        let done = stoppedMask.load(ordering: .acquiring) & targets
+        if done != targets { reportUnstopped() }
+        return done.nonzeroBitCount
+    }
+
+    /// The CPUs that have stopped, a bit each.
+    static var stoppedCpus: UInt64 { stoppedMask.load(ordering: .acquiring) }
+
+    /// Whether a stop is asked to turn CPUs off (a warm boot's), set before
+    /// any is stopped: a panic says so before its stop, for a CPU that
+    /// panics too and halts itself meanwhile.
+    static func prepareStop(offline: Bool) { Self.offline = offline }
+
+    /// After a stop, for good: every CPU that didn't stop, and this one,
+    /// counts as not ready, so nothing (an IPI call, a shootdown) waits on
+    /// one again. Stopped CPUs marked themselves.
+    static func forgetUnstopped() {
+        let done = stoppedMask.load(ordering: .acquiring)
+        for i in 0..<Smp.count where done & (1 << UInt64(i)) == 0 && Smp.records[i] != 0 {
+            Cpu.record(i).pointee.interruptsReady.store(false, ordering: .releasing)
+        }
+    }
+
+    /// This CPU stops for good: its part of a stop, or a CPU that panics
+    /// while another already does. Not ready from here on, counted, then
+    /// turned off (a warm boot's) or halted.
+    static func stopThisCpu() -> Never {
+        _ = arch_interrupts_save()
+        // Nothing of this CPU's keeps writing memory once it stops:
+        // a warm boot's next kernel takes it all (D101).
+        #if arch(x86_64)
+        LocalApic.quiesceThisCpu()
+        #endif
+        let me = Cpu.current
+        if Smp.records[Int(me)] != 0 {
+            Cpu.record(Int(me)).pointee.interruptsReady.store(false, ordering: .releasing)
+        }
+        stoppedMask.bitwiseOr(1 << UInt64(me), ordering: .releasing)
+        #if arch(arm64)
+        // For a warm boot, off through PSCI, so the next kernel's
+        // CPU_ON can start it again (a halted CPU is still on).
+        if offline, Power.psci.available {
+            // The virtual timer off first, so its output is low when the
+            // CPU goes: a GIC that holds the PPI's level (QEMU's does)
+            // would otherwise go on raising it, through the next kernel,
+            // for a CPU whose timer asserted as it was stopped.
+            arch_timer_disarm()
+            // This IPI ended first: an SGI's active state is the
+            // redistributor's, which a CPU's reset leaves, and one left
+            // active is never delivered again (the next kernel's IPIs).
+            arch_gicv3_eoi(GicV3.ipiSgi)
+            _ = Power.psci.call(0x8400_0002)  // CPU_OFF: no return
+        }
+        #elseif arch(riscv64)
+        // For a warm boot, stopped through SBI HSM, so the next kernel's
+        // hart_start can start it again; its instruction cache first
+        // made to see the next kernel's text, written before this IPI,
+        // which a started hart runs as it was left.
+        if offline {
+            arch_sync_icache(0, 0, 0, 0)  // fence.i
+            _ = arch_sbi_call(0x48_534D, 1, 0, 0, 0)  // HSM hart_stop: no return
+        }
+        #endif
+        arch_halt()
     }
 
     /// A CPU that never took the stop is running with interrupts masked (or
@@ -263,41 +326,7 @@ enum Ipi {
             remaining.wrappingSubtract(1, ordering: .releasing)  // an AMO: an LR/SC loop starved here (X60)
         }
         if pending & report != 0 { reportHere(percpu) }
-        if pending & stop != 0 {
-            // Nothing of this CPU's keeps writing memory once it stops:
-            // a warm boot's next kernel takes it all (D101).
-            #if arch(x86_64)
-            LocalApic.quiesceThisCpu()
-            #endif
-            stoppedMask.bitwiseOr(1 << UInt64(Cpu.current), ordering: .releasing)
-            stopped.wrappingAdd(1, ordering: .releasing)
-            #if arch(arm64)
-            // For a warm boot, off through PSCI, so the next kernel's
-            // CPU_ON can start it again (a halted CPU is still on).
-            if offline, Power.psci.available {
-                // The virtual timer off first, so its output is low when the
-                // CPU goes: a GIC that holds the PPI's level (QEMU's does)
-                // would otherwise go on raising it, through the next kernel,
-                // for a CPU whose timer asserted as it was stopped.
-                arch_timer_disarm()
-                // This IPI ended first: an SGI's active state is the
-                // redistributor's, which a CPU's reset leaves, and one left
-                // active is never delivered again (the next kernel's IPIs).
-                arch_gicv3_eoi(GicV3.ipiSgi)
-                _ = Power.psci.call(0x8400_0002)  // CPU_OFF: no return
-            }
-            #elseif arch(riscv64)
-            // For a warm boot, stopped through SBI HSM, so the next kernel's
-            // hart_start can start it again; its instruction cache first
-            // made to see the next kernel's text, written before this IPI,
-            // which a started hart runs as it was left.
-            if offline {
-                arch_sync_icache(0, 0, 0, 0)  // fence.i
-                _ = arch_sbi_call(0x48_534D, 1, 0, 0, 0)  // HSM hart_stop: no return
-            }
-            #endif
-            arch_halt()
-        }
+        if pending & stop != 0 { stopThisCpu() }
         if pending & reschedule != 0 {
             Scheduler.requestPreemption()
         }

@@ -7,31 +7,32 @@ import Synchronization
 /// The review of the rest of the kernel core (the PMM, the heap, the panic
 /// path, the CPRNG, ACPI and the trace; docs/review.md, wave 4): one check
 /// per finding a deterministic sequence reaches. Each reports on its own;
-/// a check that would take the kernel down with the bug present runs last
-/// in its group and says so first.
+/// any failure panics once all have run.
 ///
-/// - `croi.test=core-review`:
-///   - trace-failed-start: a `Trace.start` whose ring allocation fails on
-///     the second CPU leaves no ring behind (the first CPU's stayed, with
-///     `pagesPerCpu` 0, so the next `release` skipped and leaked it).
-///   - trace-rewind-after-failed-start (panics with the bug): rewind
-///     after such a start returns (it reset the left ring at
-///     `mappedSize(0)`, whose `RingLayout.size(count: 0)!` traps).
-///   - trace-concurrent-control: one thread starting and releasing rings
-///     while another takes references to them and rewinds sees every CPU
-///     with a ring or none (nothing serialized the two).
-///   - random-reseed: a draw five minutes (an injected clock) after the
-///     last seeding reseeds, once.
-/// - `croi.test=core-review-floor` (panics with the bug): a contiguous
-///   allocation with a floor near 2^64 and an alignment past what is left
-///   below it is refused (`max(base, floor) + alignment - 1` overflowed, a
-///   trap; a driver reaches it through bti_set_properties' window and
-///   vmo_create_contiguous's alignment).
-/// - `croi.test=core-review-early` (panics with the bug), after the PMM and
-///   before the debuglog exists: `DebugLog.tail`, which every panic's record
-///   calls, returns (it force-unwrapped a null ring base, so a panic in
-///   that window trapped inside itself, losing its record and the previous
-///   one's header).
+/// The kernel group runs them all (the debuglog check with the boot
+/// group, at its stage); `croi.test=core-review` runs the rest alone and
+/// `croi.test=core-review-early` the early one. Each trapped before its fix.
+///
+/// - trace-failed-start: a `Trace.start` whose ring allocation fails on
+///   the second CPU leaves no ring behind (the first CPU's stayed, with
+///   `pagesPerCpu` 0, so the next `release` skipped and leaked it).
+/// - trace-rewind-after-failed-start: rewind after such a start returns
+///   (it reset the left ring at `mappedSize(0)`, whose
+///   `RingLayout.size(count: 0)!` trapped).
+/// - trace-concurrent-control: one thread starting and releasing rings
+///   while another takes references to them and rewinds sees every CPU
+///   with a ring or none (nothing serialized the two).
+/// - random-reseed: a draw five minutes (an injected clock) after the last
+///   seeding reseeds, once.
+/// - contiguous-floor, -floor-pmm, -floor-bti: a contiguous allocation with
+///   a floor near 2^64 and an alignment past what is left below it is
+///   refused (`max(base, floor) + alignment - 1` overflowed, a trap, in the
+///   pool and the PMM; a driver reaches it through bti_set_properties'
+///   window and vmo_create_contiguous's alignment).
+/// - debuglog-tail-early, after the PMM and before the debuglog exists:
+///   `DebugLog.tail`, which every panic's record calls, returns (it
+///   force-unwrapped a null ring base, so a panic in that window trapped
+///   inside itself, losing its record and the previous one's header).
 enum CoreReviewSelfTest {
     nonisolated(unsafe) private static var failures = 0
 
@@ -41,39 +42,25 @@ enum CoreReviewSelfTest {
         traceRewindAfterFailedStart(console)
         traceConcurrentControl(console)
         randomReseed(console)
+        contiguousFloor(console)
+        contiguousFloorPmm(console)
+        contiguousFloorThroughBti(console)
         guard failures == 0 else { panic("core review: checks failed") }
         console.write("  review: the core findings all fixed\n")
     }
 
-    /// This test's checks alone, with `croi.test=core-review` or
-    /// `croi.test=core-review-floor`.
+    /// This test's checks alone (`croi.test=core-review`), without the
+    /// kernel group, which runs them too.
     static func runAlone(_ console: Uart) {
-        if named("core-review") { run(console) }
-        if named("core-review-floor") {
-            failures = 0
-            contiguousFloor(console)
-            guard failures == 0 else { panic("core review: checks failed") }
-        }
-        if named("core-review-floor-pmm") {  // the PMM's scan alone (the pool traps first above)
-            failures = 0
-            console.write("  review: running contiguous-floor-pmm (a trap here is the bug)\n")
-            let fromPmm = pmm.allocateContiguous(1, alignLog2: 13, floor: 0xFFFF_FFFF_FFFF_F000)
-            result(console, fromPmm == nil, "contiguous-floor-pmm")
-            guard failures == 0 else { panic("core review: checks failed") }
-        }
-        if named("core-review-dma") {
-            failures = 0
-            contiguousFloorThroughBti(console)
-            guard failures == 0 else { panic("core review: checks failed") }
-        }
+        if !SelfTests.kernel, named("core-review") { run(console) }
+        if named("core-review-panic-masked") { panicBesideMaskedCpu(console) }
     }
 
-    /// The boot's early stage (after the PMM, before the debuglog), with
-    /// `croi.test=core-review-early`.
+    /// The boot's early stage (after the PMM, before the debuglog): with
+    /// the boot group, or `croi.test=core-review-early`.
     static func runEarly(_ console: Uart) {
-        guard named("core-review-early") else { return }
+        guard SelfTests.boot || named("core-review-early") else { return }
         failures = 0
-        console.write("  review: running debuglog-tail-early (a trap here is the bug)\n")
         var bytes = 0
         DebugLog.tail(lines: 4) { _ in bytes += 1 }
         result(console, bytes == 0, "debuglog-tail-early")
@@ -151,7 +138,6 @@ enum CoreReviewSelfTest {
         guard Smp.count >= 2 else { return }
         Trace.release()
         guard failedStart(pages: 2) else { cleanUp(); return }
-        console.write("  review: running trace-rewind-after-failed-start (a trap here is the bug)\n")
         Trace.rewind()
         result(console, true, "trace-rewind-after-failed-start")
         cleanUp()
@@ -160,11 +146,16 @@ enum CoreReviewSelfTest {
     // MARK: PMM
 
     private static func contiguousFloor(_ console: Uart) {
-        console.write("  review: running contiguous-floor (a trap here is the bug)\n")
         let floor: UInt64 = 0xFFFF_FFFF_FFFF_F000
         let fromPool = ContiguousPool.allocate(1, alignLog2: 13, floor: floor, limit: .max)
         let fromPmm = pmm.allocateContiguous(1, alignLog2: 13, floor: floor)
         result(console, fromPool == nil && fromPmm == nil, "contiguous-floor")
+    }
+
+    /// The PMM's scan alone (the pool's, first above, hid it).
+    private static func contiguousFloorPmm(_ console: Uart) {
+        let fromPmm = pmm.allocateContiguous(1, alignLog2: 13, floor: 0xFFFF_FFFF_FFFF_F000)
+        result(console, fromPmm == nil, "contiguous-floor-pmm")
     }
 
     /// The same floor reached the way a driver reaches it, through the
@@ -183,7 +174,6 @@ enum CoreReviewSelfTest {
             wanted.window_base = 0xFFFF_FFFF_FFFF_F000
             wanted.window_size = 0xFFF  // base + size must not overflow
             try Dma.setProperties(bti, wanted)
-            console.write("  review: window narrowed; running contiguous-floor-bti (a trap here is the bug)\n")
             var refused = false
             do throws(Status) {
                 _ = try Dma.createContiguous(bti, size: KernelLayout.pageSize, alignLog2: 13)
@@ -261,5 +251,50 @@ enum CoreReviewSelfTest {
         _ = Random.word()
         let once = Random.reseeds.load(ordering: .relaxed) == before + 1
         result(console, quiet && once, "random-reseed")
+    }
+
+    /// Every CPU up, the clock and reset ready, the debuglog not yet made.
+    static func runBeforeDebugLog(_ console: Uart) {
+        if named("core-review-panic-early") { panicEarly(console) }
+    }
+
+    // MARK: Panics (two boots each: the panic, then the record's check)
+
+    /// `croi.test=core-review-panic-early` (boot-panic-early): a panic before
+    /// the debuglog exists stops the other CPUs, resets the machine, and the
+    /// next boot finds its record (the record's log tail trapped inside the
+    /// panic, which then halted without one).
+    private static func panicEarly(_ console: Uart) {
+        guard PanicRecord.previousMessage(is: "core review: an early panic") else {
+            panic("core review: an early panic")
+        }
+        console.write("  review: pass panic-early-record\n")
+    }
+
+    private static let spinning = Atomic<Bool>(false)
+
+    /// Takes a SpinLock (interrupts masked) on its CPU and never lets go.
+    private static let maskedSpinner: Thread.Entry = { _ in
+        let lock = SpinLock()
+        _ = lock.acquire()
+        spinning.store(true, ordering: .releasing)
+        while true { arch_spin_pause() }
+    }
+
+    /// `croi.test=core-review-panic-masked` (boot-panic-masked): a panic
+    /// while another CPU runs masked, holding a SpinLock, still resets the
+    /// machine (that CPU never takes the stop; the panic waits for it a
+    /// bounded time) and leaves its record for the next boot.
+    private static func panicBesideMaskedCpu(_ console: Uart) {
+        if PanicRecord.previousMessage(is: "core review: a panic beside a masked CPU") {
+            console.write("  review: pass panic-masked-reset\n")
+            return
+        }
+        guard Smp.count >= 2 else { panic("core review: one CPU, no masked neighbour") }
+        spinning.store(false, ordering: .relaxed)
+        let spinner = spawnOrPanic("core review: spawn", "masked-spinner", cpu: Smp.count - 1, maskedSpinner, 0)
+        while !spinning.load(ordering: .acquiring) { Scheduler.sleep(until: Clock.now() + 1_000_000) }
+        _ = consume spinner
+        panic("core review: a panic beside a masked CPU")
     }
 }

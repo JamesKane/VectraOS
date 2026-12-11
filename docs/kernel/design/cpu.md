@@ -193,6 +193,12 @@ APIC state from an NMI (amd64: the one interrupt masking holds back), which
 is how this one was found: `cpu 3 NMI at ... IF=0, thread ...`, IRR holding
 the stop IPI (vector 0xf0) it could not take, frames ending in
 `SpinLock.acquire` under `PanicQuiesce.apply`.
+A stop counts the CPUs it asked (a bit each, `stoppedMask`), not every CPU
+that ever stopped, and a stopped CPU clears its `interruptsReady` before it
+counts itself: a panic's stop is for good, and an IPI call after it (the
+warm boot's, power-off's PSCI wait reads `Ipi.stoppedCpus`) never waits on
+one. A CPU that panics while another does stops itself the same way
+(`Ipi.stopThisCpu`).
 `lib/rt/int128.c` supplies `__udivti3`/`__umodti3`, which
 `dividingFullWidth` needs (there is no compiler-rt).
 

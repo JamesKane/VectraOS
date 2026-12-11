@@ -264,6 +264,17 @@ add_test(NAME boot-lean
           ${CROI_ARCH} ${_esp_lean} ${CMAKE_BINARY_DIR}/qemu-lean ${CROI_EDK2_DIR})
 set_tests_properties(boot-lean PROPERTIES TIMEOUT 120)
 
+# A panic resets the machine and the next boot finds its record (the core
+# review): one before the debuglog exists, and one while another CPU runs
+# masked holding a SpinLock. --reboot lets QEMU go on through the reset.
+foreach(_panic early masked)
+  croi_esp(panic-${_panic} "croi.test=core-review-panic-${_panic} userboot.next=${CROI_USERBOOT_NEXT}${_shutdown}" ALL)
+  add_test(NAME boot-panic-${_panic}
+    COMMAND ${CROI_QEMU} --test "review: pass panic-${_panic}-" --reboot
+            ${CROI_ARCH} ${CMAKE_BINARY_DIR}/esp-panic-${_panic} ${CMAKE_BINARY_DIR}/qemu-panic-${_panic} ${CROI_EDK2_DIR})
+  set_tests_properties(boot-panic-${_panic} PROPERTIES TIMEOUT 120)
+endforeach()
+
 # The stuck report (croi.watchdog_limit=): bin/wedge never ends, and 6 s into
 # the boot the console must name its waiting thread. Neither QEMU machine has
 # a watchdog, so the machine isn't reset: the report is all there is.
