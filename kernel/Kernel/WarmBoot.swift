@@ -235,8 +235,32 @@ enum WarmBoot {
     /// the warm-boot path itself, goes to the reset instead of round again.
     private static let entering = Atomic<UInt32>(0)
 
+    /// The runs a warm boot took, freed unless kept (review fix: every
+    /// error path left them taken, up to 64 MiB and the bootfs a refused
+    /// call, and `arm` again at every crash-log clear).
+    struct Runs: ~Copyable {
+        private var list = InlineArray<4, (base: UInt64, pages: UInt64)>(repeating: (0, 0))
+        private(set) var count = 0
+
+        mutating func add(_ base: UInt64, pages: UInt64) {
+            list[count] = (base, pages)
+            count += 1
+        }
+
+        /// The runs are the next kernel's now.
+        mutating func keep() { count = 0 }
+
+        deinit {
+            for i in 0..<count { pmm.free(list[i].base, count: list[i].pages) }
+        }
+    }
+
+    /// This boot's command line, as much of it as a warm boot carries
+    /// (review fix: `boot` read all of it into 4096 bytes, a trap past that).
+    static var inheritedCommandBytes: Int { min(savedCmdline, 4096) }
+
     /// The warm boot itself: returns only by throwing, with nothing
-    /// stopped.
+    /// stopped and nothing kept.
     static func boot(kernel: VmoPointer, bootfs: VmoPointer, cmdline: VmoPointer?, started: UInt64) throws(Status) -> Never {
         guard saved != 0 else { throw .notSupported }
         let kernelBytes = ContentSize.of(kernel), bootfsBytes = ContentSize.of(bootfs)
@@ -244,11 +268,13 @@ enum WarmBoot {
         guard kernelBytes > 0, kernelBytes <= 64 << 20, bootfsBytes > 0, commandBytes <= 4096 else { throw .invalidArgs }
 
         // The ELF, in a run of its own to parse and load from.
+        var runs = Runs()
         guard let file = pmm.allocateContiguous(pages(kernelBytes)) else { throw .noMemory }
+        runs.add(file, pages: pages(kernelBytes))
         copy(kernel, kernelBytes, to: file)
 
         // The command line: the one given, else this boot's.
-        let commandRun = commandBytes > 0 ? commandBytes : UInt64(savedCmdline)
+        let commandRun = commandBytes > 0 ? commandBytes : UInt64(inheritedCommandBytes)
         let commandFrom = saved + UInt64(savedRanges * rangeSize)
         var commandText = InlineArray<4096, UInt8>(repeating: 0)
         if commandBytes > 0, let cmdline {
@@ -257,11 +283,13 @@ enum WarmBoot {
             for i in 0..<Int(commandBytes) { commandText[i] = unsafe physmap(scratch).load(fromByteOffset: i, as: UInt8.self) }
             pmm.free(scratch)
         } else {
-            for i in 0..<savedCmdline { commandText[i] = unsafe physmap(commandFrom).load(fromByteOffset: i, as: UInt8.self) }
+            for i in 0..<inheritedCommandBytes {
+                commandText[i] = unsafe physmap(commandFrom).load(fromByteOffset: i, as: UInt8.self)
+            }
         }
 
         let p = try prepare(file: file, kernelBytes: kernelBytes, bootfs: bootfs, bootfsRun: 0, bootfsBytes: bootfsBytes,
-                            commandText: commandText, commandRun: commandRun)
+                            commandText: commandText, commandRun: commandRun, runs: &runs)
 
         // From the boot CPU, as firmware boots: the new kernel takes the
         // CPU it starts on for its boot CPU and starts the others, which
@@ -269,6 +297,7 @@ enum WarmBoot {
         // record). This thread moves there first.
         Scheduler.moveToBootCpu()
         guard Cpu.current == 0 else { throw .badState }
+        runs.keep()  // the next kernel's from here
 
         // No way back from here: the other CPUs stop (arm64: off, for the
         // next kernel's CPU_ON), and what writes memory goes off.
@@ -316,8 +345,8 @@ enum WarmBoot {
     /// the new runs and the bootfs at `bootfsRun` overlaid), the command
     /// line, and boot page tables. Nothing stopped; throws before it
     /// changes anything but the pages it takes.
-    private static func prepare(file: UInt64, kernelBytes: UInt64, bootfs: VmoPointer?, bootfsRun inPlace: UInt64, bootfsBytes: UInt64,
-                                commandText: InlineArray<4096, UInt8>, commandRun: UInt64) throws(Status) -> Prepared {
+    static func prepare(file: UInt64, kernelBytes: UInt64, bootfs: VmoPointer?, bootfsRun inPlace: UInt64, bootfsBytes: UInt64,
+                        commandText: InlineArray<4096, UInt8>, commandRun: UInt64, runs: inout Runs) throws(Status) -> Prepared {
         let fileSpan = unsafe RawSpan(_unsafeStart: physmap(file), byteCount: Int(kernelBytes))
         let elf: ElfImage
         do throws(ElfImage.Error) { elf = try ElfImage(parsing: fileSpan) } catch { throw .invalidArgs }
@@ -328,6 +357,7 @@ enum WarmBoot {
         // The image, at its new base.
         let base = try base(size: elf.size, randomized: !kaslrOff, link: elf.base)
         guard let image = pmm.allocateContiguous(elf.size / page) else { throw .noMemory }
+        runs.add(image, pages: elf.size / page)
         var imageSpan = unsafe MutableRawSpan(_unsafeStart: physmap(image), byteCount: Int(elf.size))
         do throws(ElfImage.Error) { try elf.load(from: fileSpan, into: &imageSpan, runningAt: base) } catch { throw .invalidArgs }
         let entry = base + (elf.entry - elf.base)
@@ -337,6 +367,7 @@ enum WarmBoot {
         var bootfsRun = inPlace
         if let bootfs {
             guard let run = pmm.allocateContiguous(pages(bootfsBytes)) else { throw .noMemory }
+            runs.add(run, pages: pages(bootfsBytes))
             copy(bootfs, bootfsBytes, to: run)
             bootfsRun = run
         }
@@ -350,6 +381,7 @@ enum WarmBoot {
         let dataPages = pages(treeOffset + UInt64(savedDevicetree))
         let tablePages: UInt64 = 256
         guard let handoffRun = pmm.allocateContiguous(dataPages + tablePages) else { throw .noMemory }
+        runs.add(handoffRun, pages: dataPages + tablePages)
         unsafe physmap(handoffRun).initializeMemory(as: UInt8.self, repeating: 0, count: Int(dataPages * page))
         commandText.span.withUnsafeBytes { unsafe (physmap(handoffRun) + Int(commandOffset)).copyMemory(from: $0.baseAddress!, byteCount: Int(commandRun)) }
         unsafe (physmap(handoffRun) + Int(treeOffset)).copyMemory(from: physmap(commandFrom + UInt64(savedCmdline)),
@@ -465,10 +497,14 @@ enum WarmBoot {
         let bytes = bootHandoff.kernel_file_size
         let commandFrom = saved + UInt64(savedRanges * rangeSize)
         var commandText = InlineArray<4096, UInt8>(repeating: 0)
-        for i in 0..<min(savedCmdline, 4096) { commandText[i] = unsafe physmap(commandFrom).load(fromByteOffset: i, as: UInt8.self) }
+        for i in 0..<inheritedCommandBytes {
+            commandText[i] = unsafe physmap(commandFrom).load(fromByteOffset: i, as: UInt8.self)
+        }
+        var runs = Runs()
         do throws(Status) {
             armed = try prepare(file: from, kernelBytes: bytes, bootfs: nil, bootfsRun: bootHandoff.bootfs, bootfsBytes: bootHandoff.bootfs_size,
-                                commandText: commandText, commandRun: UInt64(min(savedCmdline, 4096)))
+                                commandText: commandText, commandRun: UInt64(inheritedCommandBytes), runs: &runs)
+            runs.keep()
         } catch {
             panicConsole?.write("croi kernel: panic warm boot not armed\n")
             return
