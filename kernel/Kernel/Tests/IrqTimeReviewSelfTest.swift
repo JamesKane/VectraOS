@@ -26,9 +26,13 @@ enum IrqTimeReviewSelfTest {
 
     static func run(_ console: Uart) {
         failures = 0
+        console.write("  review: the counter runs at ")
+        console.write(decimal: Clock.frequency)
+        console.write(" Hz\n")
         clockInverse(console)
         overrunAtBlock(console)
         overrunAtSleep(console)
+        staleInterrupt(console)
         guard failures == 0 else { panic("irq and time review: checks failed") }
         console.write("  review: interrupts' and time's findings all fixed\n")
     }
@@ -142,6 +146,56 @@ enum IrqTimeReviewSelfTest {
         let overruns = context.overruns
         report(console, overruns == 1, "its own budget spent, then a sleep: one overrun (overruns)", overruns)
     }
+
+    // MARK: A stale interrupt
+
+    /// Set by `ranAt`'s callback: when it ran (0: not yet).
+    private static let ranAt = Atomic<UInt64>(0)
+
+    /// A timer interrupt left armed for a cancelled timer (`cancel` leaves
+    /// the hardware so, and the scheduler cancels its slice timer at every
+    /// switch) finds nothing due. A timer 0.9 ms later is not its business:
+    /// waiting for it holds the CPU masked up to `earlyTolerance` (1 ms).
+    /// Here, masked: A armed 50 us out (the hardware armed for it), A
+    /// cancelled, B armed 0.9 ms after A (the hardware left alone), then the
+    /// handler called once the hardware's target has passed, as the stale
+    /// interrupt would run. B must still be pending when it returns.
+    private static func staleInterrupt(_ console: Uart) {
+        ranAt.store(0, ordering: .relaxed)
+        let saved = arch_interrupts_save()
+        let a = Clock.now() + 50_000
+        guard let idA = Timers.arm(deadline: a, ranAtCallback, 1) else {
+            arch_interrupts_restore(saved)
+            report(console, false, "a stale interrupt: no timer slot")
+            return
+        }
+        let target = Timers.hardwareTarget
+        Timers.cancel(idA)
+        let b = a + 900_000
+        guard let idB = Timers.arm(deadline: b, ranAtCallback, 2) else {
+            arch_interrupts_restore(saved)
+            report(console, false, "a stale interrupt: no timer slot")
+            return
+        }
+        // Armed for A (within the hypervisor's wake lead), and still so.
+        let armedForA = target <= a + 1_000 && target + Timers.maxWakeLead >= a && Timers.hardwareTarget == target
+        while Clock.now() < target { arch_spin_pause() }
+        let entered = Clock.now()
+        Timers.handleInterrupt()
+        let ran = ranAt.load(ordering: .relaxed)
+        if ran == 0 { Timers.cancel(idB) }
+        arch_interrupts_restore(saved)
+        guard armedForA, entered < b else {
+            // Another timer had the hardware sooner, or a stalled vCPU made
+            // B due at entry: nothing to judge.
+            report(console, true, "a stale interrupt doesn't wait for a timer not yet due (not judged)")
+            return
+        }
+        report(console, ran == 0, "a stale interrupt doesn't wait for a timer not yet due (B ran, ns after entry)",
+               ran == 0 ? nil : ran - entered)
+    }
+
+    private static let ranAtCallback: Timers.Callback = { _, _ in ranAt.store(Clock.now(), ordering: .relaxed) }
 
     private static let spendThenSleep: Thread.Entry = { _ in
         let saved = arch_interrupts_save()
