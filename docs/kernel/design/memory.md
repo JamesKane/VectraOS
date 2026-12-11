@@ -55,10 +55,12 @@ in the `Page` records (no headers). `free` validates, catches double frees
 and poisons. `posix_memalign`/`malloc`/`free` are `@c @implementation`
 (the Swift runtime allocates through them). Guarded by `heapLock`.
 
-What a program grows (an address space's mappings and regions, a VMO's
-lent bits and the pages `take` and `takePresent` collect, the info
-topics' handle and koid lists, the reclaimer's VMO snapshot and its
-batches) is a `PageArray` (`ChunkedArray` from `lib/chunked`, its memory
+What a program grows (an address space's mappings and regions and the
+VMOs an unmap releases, the kernel's own regions (a stack per thread), a
+VMO's lent bits and the pages `take`, `takePresent` and decommit's
+lending collect, the info topics' handle, koid and maps lists, the
+reclaimer's VMO snapshot, its batches and the pages an eviction or a
+hint takes, `takeBatch` at a time) is a `PageArray` (`ChunkedArray` from `lib/chunked`, its memory
 `KernelChunks`, Vm/ChunkMemory.swift), not a `UniqueArray`. A UniqueArray
 grows by copying into a contiguous block twice the size: an address space
 of 16384 mappings asked for a megabyte's run of pages, and the runtime
@@ -71,7 +73,9 @@ leaf). Every growth can fail and says so, changing nothing: callers
 `reserve` the room before they change anything (UserAspace's `reserve`,
 for the splits and the insert ahead; a snapshot under a lock reserves the
 count it read, or outside the lock when the lock is a leaf, and tries
-again if the list outgrew it), and a failure is OUT_OF_MEMORY to the
+again if the list outgrew it; `takePresent` and a shrink reserve the
+VMO's committed count outside its SpinLock, then walk once under it, so
+nothing is allocated under a VMO's lock), and a failure is OUT_OF_MEMORY to the
 program. `allocateLarge` stays for fixed sizes and boot. Tests:
 ChunkedArrayTests (host: failure at each allocation leaves the array
 whole) and CoreReviewSelfTest (`mappings-grow-fragmented`: 97 mappings

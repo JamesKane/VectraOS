@@ -574,18 +574,18 @@ extension VmoPointer {
         }
     }
 
+    /// At most how many pages [first, end) holds: the VMO's committed
+    /// pages, or the range's length. Lock held, or read to size a reserve.
+    func presentBoundLocked(_ first: Int, _ end: Int) -> Int {
+        min(Int(pointee.committedPages), end - first)
+    }
+
     /// Takes the committed pages of page indices [first, end) out of an
-    /// anonymous VMO into `freed`, sparsely (K14i). Lock held. Room for
-    /// them first: out of memory takes none.
-    func takePresentLocked(_ first: Int, _ end: Int, into freed: inout PageArray<UInt64>) throws(VmError) {
-        var present = 0
+    /// anonymous VMO into `freed`, sparsely (K14i), in one walk. Lock held;
+    /// `freed` has room for `presentBoundLocked` more, had before the lock
+    /// (nothing is allocated under it).
+    func takePresentLocked(_ first: Int, _ end: Int, into freed: inout PageArray<UInt64>) {
         var at = first
-        while let (index, _) = pointee.pages.next(from: at, before: end) {
-            present += 1
-            at = index + 1
-        }
-        guard freed.reserve(freed.count + present) else { throw .outOfMemory }
-        at = first
         while let (index, _) = pointee.pages.next(from: at, before: end) {
             _ = freed.append(pointee.pages.clear(index))  // reserved
             pointee.committedPages -= 1
@@ -1060,11 +1060,23 @@ struct Vmo: ~Copyable {
     func takePresent(offset: UInt64, size: UInt64) throws(VmError) -> PageArray<UInt64> {
         try checkRange(offset, size)
         guard case .anonymous = record.pointee.kind, record.pointee.parent == nil else { throw .notSupported }
+        let page = KernelLayout.pageSize
+        let first = Int(offset / page), end = Int((offset + size) / page)
         var freed = PageArray<UInt64>()
-        try record.pointee.lock.withLock { () throws(VmError) in
-            guard !record.pinnedLocked(offset, size) else { throw .pinned }
-            let page = KernelLayout.pageSize
-            try record.takePresentLocked(Int(offset / page), Int((offset + size) / page), into: &freed)
+        // Room outside the lock, then the walk under it; again with more
+        // room if pages were committed meanwhile.
+        var room = record.pointee.lock.withLock { record.presentBoundLocked(first, end) }
+        while true {
+            guard freed.reserve(room) else { throw .outOfMemory }
+            let wanted = try record.pointee.lock.withLock { () throws(VmError) -> Int in
+                guard !record.pinnedLocked(offset, size) else { throw .pinned }
+                let bound = record.presentBoundLocked(first, end)
+                guard bound <= room else { return bound }
+                record.takePresentLocked(first, end, into: &freed)
+                return 0
+            }
+            if wanted == 0 { break }
+            room = wanted
         }
         record.unmapEverywhere(offset, size)
         return freed
@@ -1079,11 +1091,37 @@ struct Vmo: ~Copyable {
         guard case .anonymous = record.pointee.kind, record.pointee.resizable else { throw .notSupported }
         let page = KernelLayout.pageSize
         var freed = PageArray<UInt64>()
-        let old = try record.pointee.lock.withLock { () throws(VmError) -> UInt64 in
+        // A shrink's pages go into `freed`, its room had outside the lock
+        // (again, larger, if pages were committed meanwhile).
+        var room = 0
+        var outcome: UInt64? = nil
+        while outcome == nil {
+            guard freed.reserve(room) else { throw .outOfMemory }
+            outcome = try resizeLocked(newSize, into: &freed, room: &room)
+        }
+        guard let old = outcome, newSize < old else { return }
+        record.unmapEverywhere(newSize, old - newSize)
+        for i in 0..<freed.count { pmm.free(freed[i]) }
+        record.pointee.account?.uncharge(UInt64(freed.count) * page)
+        if let source = record.pointee.pager { Pagers.cut(source, at: newSize) }
+    }
+
+    /// `resize`'s locked step: the old size, or nil with `room` set to what
+    /// a shrink needs in `freed` when it has less.
+    private func resizeLocked(_ newSize: UInt64, into freed: inout PageArray<UInt64>, room: inout Int)
+        throws(VmError) -> UInt64?
+    {
+        let page = KernelLayout.pageSize
+        return try record.pointee.lock.withLock { () throws(VmError) -> UInt64? in
             let old = record.pointee.size
             if newSize < old {
                 guard !record.pinnedLocked(newSize, old - newSize) else { throw .pinned }
-                try record.takePresentLocked(Int(newSize / page), Int(old / page), into: &freed)  // or nothing changes
+                let bound = record.presentBoundLocked(Int(newSize / page), Int(old / page))
+                guard bound <= room else {
+                    room = bound
+                    return nil
+                }
+                record.takePresentLocked(Int(newSize / page), Int(old / page), into: &freed)
                 record.pointee.size = newSize  // from here faults and copies past it fail
                 if record.pointee.pager != nil {
                     var at = Int(newSize / page)
@@ -1106,11 +1144,6 @@ struct Vmo: ~Copyable {
             if record.pointee.pager != nil { record.pointee.modified = true }
             return old
         }
-        guard newSize < old else { return }
-        record.unmapEverywhere(newSize, old - newSize)
-        for i in 0..<freed.count { pmm.free(freed[i]) }
-        record.pointee.account?.uncharge(UInt64(freed.count) * page)
-        if let source = record.pointee.pager { Pagers.cut(source, at: newSize) }
     }
 
     /// Takes the pages of [offset, offset+size) out of an anonymous VMO

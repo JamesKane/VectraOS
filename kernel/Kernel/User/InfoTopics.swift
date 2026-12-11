@@ -188,9 +188,9 @@ extension Syscalls {
             let ref = try table.get(handle, type: .process, rights: .inspect)
             let maps = try processMaps(ref.object)
             try list(maps.count, MemoryLayout<croi_info_maps_t>.size, a) { (i, address) throws(Status) in
-                var entry = maps[i]  // a C union: not BitwiseCopyable to Swift
-                let failed = withUnsafeBytes(of: &entry) {
-                    unsafe UserCopy.to(address, $0.baseAddress!, UInt64($0.count))
+                var words = maps[i].words
+                let failed = withUnsafeBytes(of: &words) {
+                    unsafe UserCopy.to(address, $0.baseAddress!, UInt64(MemoryLayout<croi_info_maps_t>.size))
                 }
                 guard failed == 0 else { throw .invalidArgs }
             }
@@ -488,19 +488,39 @@ extension Syscalls {
 
     /// PROCESS_MAPS: the address space (depth 0), then its regions and
     /// mappings depth first in address order.
-    private static func processMaps(_ object: ObjectPointer) throws(Status) -> UniqueArray<croi_info_maps_t> {
+    /// A croi_info_maps_t's bytes: a C union isn't BitwiseCopyable to
+    /// Swift, so a PageArray holds its words.
+    struct MapsWords: BitwiseCopyable {
+        var words = InlineArray<19, UInt64>(repeating: 0)
+
+        init(_ entry: croi_info_maps_t) {
+            precondition(MemoryLayout<croi_info_maps_t>.size == 19 * 8)
+            var entry = entry
+            var words = InlineArray<19, UInt64>(repeating: 0)
+            withUnsafeBytes(of: &entry) { source in
+                withUnsafeMutableBytes(of: &words) { unsafe $0.copyMemory(from: source) }
+            }
+            self.words = words
+        }
+    }
+
+    private static func processMaps(_ object: ObjectPointer) throws(Status) -> PageArray<MapsWords> {
         let record = ProcessPointer(object: object).pointee.aspaceRecord
         let koid = object.header.koid
-        var out = UniqueArray<croi_info_maps_t>()
+        var out = PageArray<MapsWords>()
         try record.pointee.lock.withLock { () throws(Status) in
             guard !record.pointee.dead else { throw .badState }
+            // The aspace, the root and every region and mapping, at most.
+            guard out.reserve(2 + record.pointee.regions.count + record.pointee.mappings.count) else {
+                throw .noMemory
+            }
             var aspace = croi_info_maps_t()
             setName(&aspace, "proc:", number: koid)
             aspace.base = UserLayout.base
             aspace.size = UserLayout.top - UserLayout.base
             aspace.type = UInt32(CROI_INFO_MAPS_TYPE_ASPACE)
-            out.append(aspace)
-            emit(record, &out)
+            _ = out.append(MapsWords(aspace))  // reserved
+            try emit(record, &out)
         }
         return out
     }
@@ -512,7 +532,7 @@ extension Syscalls {
     /// are sorted by base; regions that share a base are one nest (a child
     /// at its parent's base), stored newest first, so each run is read
     /// backwards to put the parent before its child. Aspace lock held.
-    private static func emit(_ record: UserAspacePointer, _ out: inout UniqueArray<croi_info_maps_t>) {
+    private static func emit(_ record: UserAspacePointer, _ out: inout PageArray<MapsWords>) throws(Status) {
         func vmarEntry(_ id: UInt64, _ base: UInt64, _ size: UInt64, _ depth: UInt64) -> croi_info_maps_t {
             var vmar = croi_info_maps_t()
             setName(&vmar, id == UserAspace.root ? "root" : "useralloc", number: nil)
@@ -522,9 +542,12 @@ extension Syscalls {
             vmar.type = UInt32(CROI_INFO_MAPS_TYPE_VMAR)
             return vmar
         }
-        out.append(vmarEntry(UserAspace.root, UserLayout.base, UserLayout.top - UserLayout.base, 1))
-        var open = UniqueArray<UInt64>()  // the regions enclosing the next entry, outermost first
-        open.append(UserAspace.root)
+        _ = out.append(MapsWords(vmarEntry(UserAspace.root, UserLayout.base, UserLayout.top - UserLayout.base, 1)))
+        // The regions enclosing the next entry, outermost first: every
+        // region at most. `out` was reserved for every entry.
+        var open = PageArray<UInt64>()
+        guard open.reserve(record.pointee.regions.count + 1) else { throw .noMemory }
+        _ = open.append(UserAspace.root)
         let regions = record.pointee.regions.count, mappings = record.pointee.mappings.count
         var m = 0
         var runStart = 0, runEnd = 0, cur = -1  // regions [runStart, runEnd) share a base; `cur` counts down
@@ -547,13 +570,13 @@ extension Syscalls {
                 cur -= 1
                 guard child.id != UserAspace.root else { continue }
                 while open.count > 1, open[open.count - 1] != child.parent { _ = open.popLast() }
-                out.append(vmarEntry(child.id, child.base, child.size, UInt64(open.count) + 1))
-                open.append(child.id)
+                _ = out.append(MapsWords(vmarEntry(child.id, child.base, child.size, UInt64(open.count) + 1)))
+                _ = open.append(child.id)
             } else {
                 let mapping = record.pointee.mappings[m]
                 m += 1
                 while open.count > 1, open[open.count - 1] != mapping.region { _ = open.popLast() }
-                out.append(mappingEntry(mapping, depth: UInt64(open.count) + 1))
+                _ = out.append(MapsWords(mappingEntry(mapping, depth: UInt64(open.count) + 1)))
             }
         }
     }

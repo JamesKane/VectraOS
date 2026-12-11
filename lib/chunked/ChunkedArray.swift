@@ -176,6 +176,13 @@ public enum ChunkedArrays {
         return element
     }
 
+    /// Empties the array and keeps its memory: appends up to what it held
+    /// can't fail.
+    public mutating func removeAll(keepingCapacity: Bool) {
+        guard keepingCapacity else { return removeAll() }
+        count = 0
+    }
+
     /// Empties the array and gives its memory back.
     public mutating func removeAll() {
         if let root = unsafe root { unsafe Self.freeTree(root, levels, leafBytes) }

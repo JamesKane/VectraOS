@@ -29,7 +29,8 @@ struct KernelAspace: ~Copyable {
     }
 
     private var arch = ArchAspace(rootLow: 0, rootHigh: 0)
-    private var regions = UniqueArray<Region>()
+    /// Single pages (PageArray): a kernel stack per thread grows it.
+    private var regions = PageArray<Region>()
 
     static var guardSize: UInt64 { KernelLayout.pageSize }
 
@@ -38,7 +39,7 @@ struct KernelAspace: ~Copyable {
     mutating func adopt(rootLow: UInt64, rootHigh: UInt64) {
         vmLock.withLock {
             arch = ArchAspace(rootLow: rootLow, rootHigh: rootHigh)
-            regions.reserveCapacity(64)
+            _ = regions.reserve(64)
         }
     }
 
@@ -72,6 +73,7 @@ struct KernelAspace: ~Copyable {
     mutating func allocate(pages: Int, alignment: UInt64 = KernelLayout.pageSize) throws(VmError) -> UInt64 {
         try vmLock.withLock { () throws(VmError) -> UInt64 in
             let size = UInt64(pages) * KernelLayout.pageSize
+            guard regions.reserve(regions.count + 1) else { throw .outOfMemory }
             let (base, index) = try findGap(size: size, alignment: alignment)
             var mapped: UInt64 = 0
             // A batch at a time: one publication (rv64's remote flush) for each.
@@ -108,7 +110,9 @@ struct KernelAspace: ~Copyable {
                 if mapped > 0 { releasePages(base, mapped) }
                 throw error
             }
-            regions.insert(Region(base: base, size: size, kind: .allocated), at: index)
+            guard regions.insert(Region(base: base, size: size, kind: .allocated), at: index) else {
+                panic("kernel aspace: a region past its room")
+            }
             return base
         }
     }
@@ -121,6 +125,7 @@ struct KernelAspace: ~Copyable {
     mutating func mapPhysical(_ phys: UInt64, size: UInt64, _ attributes: MapAttributes,
                               shared: Bool = false) throws(VmError) -> UInt64 {
         let base = try vmLock.withLock { () throws(VmError) -> UInt64 in
+            guard regions.reserve(regions.count + 1) else { throw .outOfMemory }
             let (base, index) = try findGap(size: size, alignment: KernelLayout.pageSize)
             do throws(VmError) {
                 try arch.map(virt: base, phys: phys, size: size, attributes)
@@ -128,7 +133,9 @@ struct KernelAspace: ~Copyable {
                 try? arch.unmap(virt: base, size: size)
                 throw error
             }
-            regions.insert(Region(base: base, size: size, kind: .physical), at: index)
+            guard regions.insert(Region(base: base, size: size, kind: .physical), at: index) else {
+                panic("kernel aspace: a region past its room")
+            }
             return base
         }
         // Only once mapped: a failed map leaves no entry behind.
@@ -140,8 +147,11 @@ struct KernelAspace: ~Copyable {
     /// mapping nothing. The caller maps into it with `withArch`.
     mutating func reserve(size: UInt64, alignment: UInt64) throws(VmError) -> UInt64 {
         try vmLock.withLock { () throws(VmError) -> UInt64 in
+            guard regions.reserve(regions.count + 1) else { throw .outOfMemory }
             let (base, index) = try findGap(size: size, alignment: alignment)
-            regions.insert(Region(base: base, size: size, kind: .reserved), at: index)
+            guard regions.insert(Region(base: base, size: size, kind: .reserved), at: index) else {
+                panic("kernel aspace: a region past its room")
+            }
             return base
         }
     }
