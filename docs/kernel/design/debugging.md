@@ -128,7 +128,10 @@ cpu.S `arch_debug_*`; task.h):
   or one MOV SS or POP SS left pending to the next kernel entry) is taken
   on IST4 by the entry code, which resets DR6 and returns; it never
   reaches Swift (cpu.md, Exceptions). ObjectSuite's DebugEntryChecks arm
-  a watchpoint and run MOV SS then SYSCALL, and MOV SS then INT3.
+  a watchpoint and run MOV SS then SYSCALL, and MOV SS then INT3. A
+  probe first sees where a MOV SS's #DB reports: QEMU's emulator
+  delivers it at once, in user mode, so there the checks are skipped
+  and say so; under KVM and on hardware they run.
 - arm64: MDSCR_EL1.SS per thread plus SPSR.SS in the frame (one
   instruction per write, Zircon's); breakpoint and watchpoint pairs up to
   ID_AA64DFR0_EL1's counts, EL0 only (control registers rebuilt from
