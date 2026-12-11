@@ -19,7 +19,38 @@ enum VmoSuite {
         copyRace()
         vmarBatches()
         ceilings()
+        kernelWritesCleanPage()
         print("swift: vmo passed")
+    }
+
+    /// A syscall's output written into a pager VMO's clean page that user
+    /// space has only read (mapped read only until a write dirties it):
+    /// the kernel's write faults and the fault makes it writable, as a
+    /// user write's does (review, wave 4: on arm64 every permission fault
+    /// in the ldtr/sttr accessors was taken for a PAN refusal, since PAN
+    /// is set on every entry, and went to recovery: INVALID_ARGS).
+    static func kernelWritesCleanPage() {
+        let pager = Handle(creating: CROI_SYS_PAGER_CREATE)
+        let port = Port()
+        var raw: UInt32 = 0
+        check(Sys.call(CROI_SYS_PAGER_CREATE_VMO, pager.arg, 0, port.handle.arg, 9, pageSize, Sys.address(&raw)) == 0,
+              "a pager VMO")
+        let paged = Handle(adopting: raw)
+        let aux = Handle(vmo: pageSize)
+        check(Sys.call(CROI_SYS_PAGER_SUPPLY_PAGES, pager.arg, paged.arg, 0, pageSize, aux.arg, 0) == 0,
+              "its page supplied, clean")
+        let mapping = Mapping(paged, length: pageSize)
+        check(mapping[8] == 0, "user space reads it (mapped read only)")
+        let other = Handle(vmo: 2 * pageSize)
+        let status = Sys.call(CROI_SYS_OBJECT_GET_PROPERTY, other.arg, UInt64(CROI_PROP_VMO_CONTENT_SIZE),
+                              mapping.address + 8, 8)
+        check(status, is: 0, "a syscall writes its output into the clean page")
+        var want: UInt64 = 0
+        check(Sys.call(CROI_SYS_OBJECT_GET_PROPERTY, other.arg, UInt64(CROI_PROP_VMO_CONTENT_SIZE), Sys.address(&want), 8)
+                  == 0, "the same output into a local")
+        var same = true
+        for i in UInt64(0)..<8 where mapping[8 + i] != UInt8(truncatingIfNeeded: want >> (8 * i)) { same = false }
+        check(same, "what it wrote is there")
     }
 
     /// vmar_protect can't give what the handle doesn't: not write to a

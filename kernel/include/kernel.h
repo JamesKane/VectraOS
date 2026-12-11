@@ -256,6 +256,9 @@ uint64_t arch_read_cr2(void);
 void arch_install_cpu_descriptors(void *_Nonnull gdt, void *_Nonnull tss, uint64_t ist1_top);
 // IST1 of the TSS this CPU has loaded.
 uint64_t arch_ist1_top(void);
+// The IDT's descriptor (arch/amd64/exceptions.S): limit (2 bytes), then
+// the base, for the self-tests to read the gates.
+extern const uint8_t idt_pointer[10];
 #endif
 
 // Kernel image segment bounds (virtual), from ld/image.ld. Inline C because
