@@ -35,6 +35,7 @@ enum KernelTests {
 
     /// The heap and spinlocks, still on the boot stack.
     static func afterPmm(_ console: Uart) {
+        CoreReviewSelfTest.runEarly(console)  // named alone: before the debuglog exists
         guard SelfTests.boot else { return }
         heapSelfTest()
         swiftAllocationSelfTest()
@@ -111,6 +112,7 @@ private func runSelfTests(_ console: Uart) {
     VmoReviewSelfTest.runAlone(console)  // named alone, without kernel
     IommuReviewSelfTest.runAlone(console)
     ArchReviewSelfTest.runAlone(console)
+    CoreReviewSelfTest.runAlone(console)  // named alone
     if SelfTests.programs {
         ProcessSelfTest.run(console)
         ProcessSelfTest.runIpc(console)
