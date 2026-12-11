@@ -27,7 +27,10 @@ enum IrqTimeReviewSelfTest {
     nonisolated(unsafe) private static var failures = 0
     private static var ms: UInt64 { 1_000_000 }
 
-    static func run(_ console: Uart) {
+    /// `alone`: also stall the ITS (`itsStall`), which only a boot that
+    /// runs nothing else may do: the stall is reported on the console, and
+    /// QEMU's ITS keeps its Stalled bit for the rest of the boot.
+    static func run(_ console: Uart, alone: Bool = false) {
         failures = 0
         console.write("  review: the counter runs at ")
         console.write(decimal: Clock.frequency)
@@ -41,7 +44,7 @@ enum IrqTimeReviewSelfTest {
         watchdogOffset(console)
         #if arch(arm64)
         itsDevices(console)
-        itsStall(console)
+        if alone { itsStall(console) }
         #endif
         guard failures == 0 else { panic("irq and time review: checks failed") }
         console.write("  review: interrupts' and time's findings all fixed\n")
@@ -49,7 +52,7 @@ enum IrqTimeReviewSelfTest {
 
     /// This test's checks alone, with `croi.test=irqtime-review`.
     static func runAlone(_ console: Uart) {
-        if !SelfTests.kernel, named("irqtime-review") { run(console) }
+        if !SelfTests.kernel, named("irqtime-review") { run(console, alone: true) }
     }
 
     private static func named(_ name: StaticString) -> Bool {
@@ -239,7 +242,8 @@ enum IrqTimeReviewSelfTest {
         for i in 1...32 { Timers.arm(node(i), deadline: start + 10_000 * ms, countFire, 0) }
         for i in 33..<count { Timers.arm(node(i), deadline: start + UInt64(i - 32) * ms, countFire, 0) }
         arch_interrupts_restore(masked)
-        while leewayFired.load(ordering: .relaxed) < 8 { arch_spin_pause() }
+        let giveUp = start + 10_000 * ms  // the 8 not all run: judged below
+        while leewayFired.load(ordering: .relaxed) < 8, Clock.now() < giveUp { arch_spin_pause() }
         let after = Timers.lookups(cpu: cpu)
         for i in 0..<count { _ = Timers.cancel(node(i), on: cpu) }
         unsafe heap.free(raw)
@@ -341,7 +345,7 @@ enum IrqTimeReviewSelfTest {
         let armedForA = target <= a + 1_000 && target + Timers.maxWakeLead >= a && Timers.hardwareTarget == target
         while Clock.now() < target { arch_spin_pause() }
         let entered = Clock.now()
-        Timers.handleInterrupt()
+        Timers.handleInterrupt(counted: false)  // as the interrupt; no interrupt to count
         let ran = ranAt.load(ordering: .relaxed)
         if ran == 0 { Timers.cancel(idB) }
         arch_interrupts_restore(saved)

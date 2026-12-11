@@ -699,8 +699,8 @@ unrelated one due a little later (IrqTimeReviewSelfTest's
   woken from, waits with both kinds of deadline.
 - Left: the SBSA watchdog's refresh, every 20-25 s with slack (at 25 s
   when nothing else is pending then, 5 s inside its 30 s timeout; a
-  watchdog whose offset register holds less than 15 s is refreshed
-  within half of what it holds); `croi.watchdog=off` removes it; QEMU has
+  watchdog whose offset register holds less than a 15 s stage is
+  refreshed every 4/3 of the stage it holds, landing by 5/3 of it); `croi.watchdog=off` removes it; QEMU has
   none. The debuglog dumper,
   timeline ticks and idle polling were already event-driven.
 

@@ -387,7 +387,9 @@ func watchdogSelfTest() {
         let worLow = unsafe UnsafeMutablePointer<UInt32>(bitPattern: UInt(control + 0x8))!
         let worHigh = unsafe UnsafeMutablePointer<UInt32>(bitPattern: UInt(control + 0xC))!
         let wrr = unsafe UnsafeMutablePointer<UInt32>(bitPattern: UInt(refresh))!
+        let iidr = unsafe UnsafeMutablePointer<UInt32>(bitPattern: UInt(control + 0xFCC))!
         unsafe wrr.pointee = 0xFFFF_FFFF
+        unsafe iidr.pointee = 1 << 16  // revision 1: a 48-bit WOR
 
         var watchdog = SbsaWatchdog(control: control, refresh: refresh, method: method)
         watchdog.enable(timeoutTicks: 0x3_0000_0002)  // offset = half
@@ -403,6 +405,14 @@ func watchdogSelfTest() {
             guard unsafe wrr.pointee == 0xFFFF_FFFF, unsafe worLow.pointee == 0x8000_0001 else {
                 panic("watchdog self-test: refresh by offset")
             }
+        }
+        // Revision 0's WOR is 32 bits: the offset capped there, the high
+        // word left alone.
+        unsafe iidr.pointee = 0
+        unsafe worHigh.pointee = 0x55
+        watchdog.enable(timeoutTicks: 0x3_0000_0002)
+        guard unsafe worLow.pointee == 0xFFFF_FFFF, unsafe worHigh.pointee == 0x55 else {
+            panic("watchdog self-test: a revision 0 offset")
         }
         watchdog.disable()
         guard unsafe wcs.pointee == 0 else { panic("watchdog self-test: disable") }

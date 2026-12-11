@@ -157,7 +157,7 @@ Bring-up aids (K2 follow-ups from the board review in docs/kernel/roadmap.md):
   firmware and FreeBSD leave it off). Its offset register (WOR) is 32
   bits wide in revision 0 (W_IIDR[19:16]) and 48 from revision 1: on
   revision 0 the offset is capped at 32 bits, and only the low word is
-  written, and the refresh comes within half of the stage it holds
+  written, and the refresh comes every 4/3 of the stage it holds
   (15 s at 1 GHz truncated to 2.1 s before, which a 20 s refresh never
   beat);
   `croi.watchdog=off` disables it, and `croi.watchdog_limit=SECONDS`

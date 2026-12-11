@@ -44,9 +44,10 @@ struct SbsaWatchdog {
     /// longest it holds, not the low bits (15 s at 1 GHz truncated to 2.1 s,
     /// which the 20 s refresh never beat).
     mutating func enable(timeoutTicks ticks: UInt64) {
-        offset = Self.offset(timeoutTicks: ticks, revision: (read32(control + 0xFCC) >> 16) & 0xF)
+        let revision = (read32(control + 0xFCC) >> 16) & 0xF
+        offset = Self.offset(timeoutTicks: ticks, revision: revision)
         write32(control + 0x8, UInt32(truncatingIfNeeded: offset))        // WOR[31:0]
-        if offset > UInt64(UInt32.max) {
+        if revision != 0 {
             write32(control + 0xC, UInt32(truncatingIfNeeded: offset >> 32))  // WOR[47:32]
         }
         write32(control + 0x0, 1)                                         // WCS.EN
@@ -287,10 +288,11 @@ enum Watchdog {
     /// Every 20-25 s (the slack lets it ride on a wakeup already pending
     /// then; alone, it lands at 25 s): the one periodic wakeup left on an
     /// idle machine (K10f), 30 s timeout. The SBSA watchdog's first stage
-    /// (WS0, 15 s) is only a signal nobody takes. A watchdog whose offset
-    /// register can't hold 15 s (revision 0's 32 bits at a fast counter) is
-    /// refreshed within half the stage it holds, so the reset stays two
-    /// stages away.
+    /// (WS0, 15 s) is only a signal nobody takes. The refresh is four
+    /// thirds of a stage at most, so it lands (at its latest, 5/4 of that)
+    /// at 5/3 of a stage, before the reset at 2: the same 20-25 s for 15 s
+    /// stages, shorter where the offset register can't hold 15 s
+    /// (revision 0's 32 bits at a fast counter).
     nonisolated(unsafe) private static var refreshNanoseconds: UInt64 = 20_000_000_000
     private static var refreshSlack: UInt64 { refreshNanoseconds / 4 }
     /// `croi.watchdog_limit=SECONDS`: refreshes stop that long after the
@@ -336,7 +338,7 @@ enum Watchdog {
         foundWcs = watchdog.state(counter: arch_counter_read()).wcs
         watchdog.enable(timeoutTicks: Clock.frequency * timeoutSeconds)
         let stage = UInt64(Clock.frequency).dividingFullWidth(watchdog.offset.multipliedFullWidth(by: 1_000_000_000))
-        refreshNanoseconds = min(refreshNanoseconds, stage.quotient / 2)
+        refreshNanoseconds = min(refreshNanoseconds, stage.quotient / 3 * 4)
         active = .sbsa(watchdog)
         arm()
         return .sbsa

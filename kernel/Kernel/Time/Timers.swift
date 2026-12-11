@@ -366,9 +366,11 @@ enum Timers {
     static var maxWakeLead: UInt64 { 50_000 }
 
     /// The timer interrupt (interrupts masked).
-    static func handleInterrupt() {
+    /// `counted` false: a test calling it as the interrupt would, which no
+    /// interrupt count saw (CPU stats subtract these from all interrupts).
+    static func handleInterrupt(counted: Bool = true) {
         let queue = self.queue
-        queue.pointee.interrupts += 1
+        if counted { queue.pointee.interrupts += 1 }
         let programmed = queue.pointee.programmed
         queue.pointee.programmed = .max
         var now = Clock.now()
