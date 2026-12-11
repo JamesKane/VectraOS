@@ -341,8 +341,10 @@ add_test(NAME boot-warmboot
           ${CROI_ARCH} ${CMAKE_BINARY_DIR}/esp-warmboot ${CMAKE_BINARY_DIR}/qemu-warmboot ${CROI_EDK2_DIR})
 set_tests_properties(boot-warmboot PROPERTIES TIMEOUT 120)
 # The launcher (V2's item 4): bootfs's manifests, run until bin/launch-test
-# ends; it exits with its code.
-croi_boot_program_test(launch launcher launcher.until=launch-test)
+# ends; it exits with its code. A run still going at 70 s is stuck (a pass
+# takes a fraction of that, the slowest wait gives up at 60 s past its
+# start), and the stuck report then says what each thread waits on.
+croi_boot_program_test(launch launcher launcher.until=launch-test croi.watchdog_limit=70)
 # The TLS 1.3 client (D190) against `openssl s_server` on the host: bin/tls-test
 # dials 10.0.2.100's 4433 to 4435, which QEMU relays to three servers the
 # script starts on these host ports (three per arch) and stops. No openssl
