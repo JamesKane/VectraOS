@@ -373,16 +373,22 @@ struct SmmuV2Unit: ~Copyable {
 
     // MARK: Faults
 
-    /// Takes bank `n`'s fault interrupt for the kernel, once.
+    /// Takes bank `n`'s fault interrupt for the kernel, once. Installs are
+    /// one at a time (`unitsLock`, a Mutex: the handler table's lock is
+    /// taken inside), and `installed` changes under the unit's lock, which
+    /// `programBankLocked` reads it under.
     func installInterrupt(_ n: Int) {
-        guard n < pointee.interruptCount, pointee.interrupts != 0, !bit(pointee.installed, n) else { return }
+        guard n < pointee.interruptCount, pointee.interrupts != 0 else { return }
+        SmmuV2.unitsLock.lock()
+        defer { SmmuV2.unitsLock.unlock() }
+        guard !pointee.lock.withLock({ bit(pointee.installed, n) }) else { return }
         var index = 0
         for i in 0..<SmmuV2.unitCount where SmmuV2.units[i] == address { index = i }
         let word = unsafe UnsafePointer<UInt64>(bitPattern: UInt(pointee.interrupts))![n]
         let edge = word >> 32 != 0
         if DeviceIrqs.setKernelHandler(UInt32(truncatingIfNeeded: word), level: !edge, SmmuV2.faultInterrupt,
                                        UInt64(index) << 8 | UInt64(n)) {
-            pointee.installed[n / 64] |= 1 << UInt64(n % 64)
+            pointee.lock.withLock { pointee.installed[n / 64] |= 1 << UInt64(n % 64) }
         }
     }
 

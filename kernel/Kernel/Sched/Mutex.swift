@@ -26,6 +26,13 @@ struct Mutex: ~Copyable {
         self.state = state
     }
 
+    /// One a user call makes (an IOMMU domain's): nil when there is no
+    /// memory.
+    init?(fallible: ()) {
+        guard let state = MutexState.allocate(pinsHolder: false) else { return nil }
+        self.state = state
+    }
+
     /// One that pins its holder to its CPU (`pinsHolder`), for an address
     /// space a user call makes: nil when there is no memory.
     init?(pinningHolder: ()) {

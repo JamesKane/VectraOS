@@ -370,10 +370,15 @@ syscalls 150-156; Todhchai item 14 without an IOMMU):
   VMO and range held the same way. Each says so in the debuglog. A PMT
   that never got a handle is closed by `Dma.abandon`. QEMU never fails
   an invalidation: the model's failing hardware is the test (its
-  variants that take a failure for success must fail). Not covered: a
-  failed claim's rollback (`attach`, with nothing of anyone's mapped),
-  VT-d's write-buffer flush, and the waits for room in a command queue,
-  which have no timeout.
+  variants that take a failure for success must fail). A failed claim
+  puts the device's entry back and keeps its domain unless that was
+  confirmed, and a queue's wait for room times out and wedges the unit
+  (iommu.md, "Queues and failed claims"); `IommuReviewSelfTest` makes
+  QEMU's waits fail on SMMUv3 and the RISC-V IOMMU. Not covered: VT-d's
+  write-buffer flush.
+- bti_create needs OP_CHILDREN on the IOMMU handle (Zircon needs no
+  right), which iommu_create's handle has; the `dma` suite checks a
+  handle reduced without it gets ACCESS_DENIED.
 - croi's BTI properties (`bti_set_properties`, 156; CROI_INFO_BTI_
   PROPERTIES 0x10000): address width, window, memory type and bus offset
   (D182). Narrowing only (ACCESS_DENIED on a widening), the memory type

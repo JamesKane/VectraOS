@@ -101,28 +101,39 @@ enum Vtd {
               headerSize + scopeBytes + reservedBytes == descriptor.byteCount,
               header.register_base % KernelLayout.pageSize == 0 else { throw .invalidArgs }
         guard Dmar.contains(header.register_base, segment: header.pci_segment) else { throw .notFound }
-        // The reserved-memory list must parse: each entry's scopes inside it.
-        var at = headerSize + scopeBytes
-        while at < descriptor.byteCount {
-            guard at + 24 <= descriptor.byteCount else { throw .invalidArgs }
-            let entry = unsafe descriptor.unsafeLoadUnaligned(fromByteOffset: at, as: croi_iommu_desc_intel_reserved_memory_t.self)
-            guard entry.scope_bytes % 8 == 0, at + 24 + Int(entry.scope_bytes) <= descriptor.byteCount,
-                  entry.base_addr % KernelLayout.pageSize == 0, entry.len % KernelLayout.pageSize == 0 else {
-                throw .invalidArgs
-            }
-            at += 24 + Int(entry.scope_bytes)
-        }
+        // The reserved-memory list must parse, each entry's scopes inside it
+        // and its range pages, not empty, inside the widest domain's width
+        // (and, once the unit's is known, inside that).
+        guard reservedRangesValid(descriptor, bits: 48) else { throw .invalidArgs }
         unitsLock.lock()
         defer { unitsLock.unlock() }
         for i in 0..<unitCount where VtdUnitPointer(address: units[i]).pointee.registerBase == header.register_base {
             let unit = VtdUnitPointer(address: units[i])
             guard !unit.pointee.bound else { throw .alreadyBound }
             if !unit.pointee.translating { try unit.enableTranslation() }
+            guard reservedRangesValid(descriptor, bits: unit.pointee.inputBits) else { throw .invalidArgs }
             try unit.setDescriptor(descriptor)
             unit.pointee.bound = true
             return unit.address
         }
         throw .notSupported  // in the DMAR, but boot couldn't bring it up
+    }
+
+    /// Whether every reserved-memory entry after the header and scopes
+    /// parses, with a range that is pages, not empty, not wrapping and
+    /// inside `bits` of address.
+    private static func reservedRangesValid(_ descriptor: RawSpan, bits: UInt64) -> Bool {
+        let headerSize = MemoryLayout<croi_iommu_desc_intel_t>.size
+        let header = unsafe descriptor.unsafeLoadUnaligned(as: croi_iommu_desc_intel_t.self)
+        var at = headerSize + Int(header.scope_bytes)
+        while at < descriptor.byteCount {
+            guard at + 24 <= descriptor.byteCount else { return false }
+            let entry = unsafe descriptor.unsafeLoadUnaligned(fromByteOffset: at, as: croi_iommu_desc_intel_reserved_memory_t.self)
+            guard entry.scope_bytes % 8 == 0, at + 24 + Int(entry.scope_bytes) <= descriptor.byteCount,
+                  entry.len > 0, IoDomains.fits(entry.base_addr, entry.len, bits: bits) else { return false }
+            at += 24 + Int(entry.scope_bytes)
+        }
+        return true
     }
 
     /// Brings up every DMAR unit, then interrupt remapping where the
@@ -186,18 +197,28 @@ enum Vtd {
     }
 
     /// After an interrupt table entry changed: every unit drops its copy.
-    static func invalidateInterruptEntry(_ index: Int, flush: UInt64) {
+    /// False if one didn't confirm it.
+    static func invalidateInterruptEntry(_ index: Int, flush: UInt64) -> Bool {
+        var done = true
         for i in 0..<unitCount {
             let unit = VtdUnitPointer(address: units[i])
             unit.flushTables(flush, 16)
-            unit.pointee.lock.withLock { try? unit.invalidateInterruptsLocked(index: index) }
+            let confirmed = unit.pointee.lock.withLock {
+                Iommus.completed { () throws(Status) in try unit.invalidateInterruptsLocked(index: index) }
+            }
+            done = done && confirmed
         }
+        return done
     }
 
     /// Faults every unit has recorded (self-test).
     static func faultsCounted() -> UInt64 {
         var total: UInt64 = 0
-        for i in 0..<unitCount { total += VtdUnitPointer(address: units[i]).pointee.faults }
+        for i in 0..<unitCount {
+            let unit = VtdUnitPointer(address: units[i])
+            unit.drainFaults()  // a fault whose event hasn't come yet
+            total += unit.pointee.faults
+        }
         return total
     }
 
@@ -218,13 +239,10 @@ enum Dmar {
     struct Unit {
         var registerBase: UInt64 = 0
         var segment: UInt16 = 0
-        var includesAll = false
     }
 
     nonisolated(unsafe) static var units = InlineArray<8, Unit>(repeating: Unit())
     nonisolated(unsafe) static var count = 0
-    /// Host address width (DMAR's HAW + 1), 0 without a DMAR.
-    nonisolated(unsafe) static var hostAddressBits = 0
     /// The DMAR's INTR_REMAP flag: the platform supports remapping.
     nonisolated(unsafe) static var interruptRemapping = false
     /// IOAPIC scopes: (IOAPIC id, its source id), for remapping entries.
@@ -235,7 +253,6 @@ enum Dmar {
         guard let dmar = acpi.table("DMAR") else { return }
         acpi.withTable(dmar) { (table: RawSpan) in
             guard table.byteCount >= 48 else { return }
-            hostAddressBits = Int(table.load(fromByteOffset: 36, as: UInt8.self)) + 1
             interruptRemapping = table.load(fromByteOffset: 37, as: UInt8.self) & 1 != 0
             var at = 48
             while at + 4 <= table.byteCount {
@@ -244,8 +261,7 @@ enum Dmar {
                 guard length >= 4, at + length <= table.byteCount else { return }
                 if type == 0, length >= 16, count < units.count {  // DRHD
                     units[count] = Unit(registerBase: unsafe table.unsafeLoadUnaligned(fromByteOffset: at + 8, as: UInt64.self),
-                                        segment: unsafe table.unsafeLoadUnaligned(fromByteOffset: at + 6, as: UInt16.self),
-                                        includesAll: table.load(fromByteOffset: at + 4, as: UInt8.self) & 1 != 0)
+                                        segment: unsafe table.unsafeLoadUnaligned(fromByteOffset: at + 6, as: UInt16.self))
                     count += 1
                     // Device scopes: IOAPICs (type 3) give their source id
                     // (start bus, then the last device/function of the path).
@@ -315,6 +331,8 @@ struct VtdUnit: ~Copyable {
     var descriptorSize = 0
     /// Faults recorded, and the last one (tests, logs).
     var faults: UInt64 = 0
+    /// The queue stopped for good (`Iommus.wedge`).
+    var wedged = false
     var lastFaultAddress: UInt64 = 0
     var lastFaultSource: UInt16 = 0
     var lastFaultReason: UInt8 = 0
@@ -363,22 +381,39 @@ struct VtdUnit: ~Copyable {
         let extended = mapped.read64(Vtd.extendedRegister)
         guard let record = Iommus.allocateRecord(VtdUnit(
             registers: registers, registerBase: registerBase, segment: segment, capability: capability,
-            extended: extended)) else { throw .noMemory }
-        let unit = VtdUnitPointer(address: record)
-        // Whatever firmware left on goes off first (its tables are its own).
-        let status = unit.read32(Vtd.globalStatus)
-        if status & (Vtd.translationEnable | Vtd.interruptRemappingEnable | Vtd.queuedInvalidationEnable) != 0 {
-            unit.write32(Vtd.globalCommand, 0)
-            try Iommus.wait { unit.read32(Vtd.globalStatus) & Vtd.persistentStatus == 0 }
+            extended: extended)) else {
+            try? kernelAspace.free(registers)
+            throw .noMemory
         }
-        if extended & (1 << 1) != 0 {  // QI
-            guard let queue = IoDomains.zeroedPage(), let semaphore = IoDomains.zeroedPage() else { throw .noMemory }
-            unit.pointee.queue = queue
-            unit.pointee.semaphore = semaphore
-            unit.write64(Vtd.queueTail, 0)
-            unit.write64(Vtd.queueAddress, queue)  // 128-bit descriptors, one page: 256 of them
-            try unit.command(Vtd.queuedInvalidationEnable)
-            unit.pointee.queued = true
+        let unit = VtdUnitPointer(address: record)
+        // A unit that doesn't come up leaves nothing behind but what the
+        // hardware may hold: a queue whose address it was given stays.
+        var given = false
+        do throws(Status) {
+            // Whatever firmware left on goes off first (its tables are its own).
+            let status = unit.read32(Vtd.globalStatus)
+            if status & (Vtd.translationEnable | Vtd.interruptRemappingEnable | Vtd.queuedInvalidationEnable) != 0 {
+                unit.write32(Vtd.globalCommand, 0)
+                try Iommus.wait { unit.read32(Vtd.globalStatus) & Vtd.persistentStatus == 0 }
+            }
+            if extended & (1 << 1) != 0 {  // QI
+                unit.pointee.queue = IoDomains.zeroedPage() ?? 0
+                unit.pointee.semaphore = IoDomains.zeroedPage() ?? 0
+                guard unit.pointee.queue != 0, unit.pointee.semaphore != 0 else { throw .noMemory }
+                unit.write64(Vtd.queueTail, 0)
+                unit.write64(Vtd.queueAddress, unit.pointee.queue)  // 128-bit descriptors, one page: 256 of them
+                given = true
+                try unit.command(Vtd.queuedInvalidationEnable)
+                unit.pointee.queued = true
+            }
+        } catch {
+            if !given {
+                if unit.pointee.queue != 0 { pmm.free(unit.pointee.queue) }
+                if unit.pointee.semaphore != 0 { pmm.free(unit.pointee.semaphore) }
+                unsafe heap.free(UnsafeMutableRawPointer(bitPattern: UInt(record))!)
+                try? kernelAspace.free(registers)
+            }
+            throw error
         }
         unit.setUpFaultEvents()
         return unit
@@ -396,7 +431,11 @@ struct VtdUnit: ~Copyable {
             throw .notSupported
         }
         // Every device pass-through (TT = 10, DID 1), every bus pointing at it.
-        guard let root = IoDomains.zeroedPage(), let shared = IoDomains.zeroedPage() else { throw .noMemory }
+        guard let root = IoDomains.zeroedPage() else { throw .noMemory }
+        guard let shared = IoDomains.zeroedPage() else {
+            pmm.free(root)
+            throw .noMemory
+        }
         for i in 0..<256 {
             Vtd.store(shared, entry: i, low: 2 << 2 | 1, high: pointee.addressWidth | 1 << 8)
             Vtd.store(root, entry: i, low: shared | 1, high: 0)
@@ -405,6 +444,9 @@ struct VtdUnit: ~Copyable {
         pointee.passThroughTable = shared
         flushTables(root, KernelLayout.pageSize)
         flushTables(shared, KernelLayout.pageSize)
+        // Once the root table's address is written the unit may walk the
+        // tables: they are kept, whatever fails after (a later bind makes
+        // new ones).
         try pointee.lock.withLock { () throws(Status) in
             write64(Vtd.rootTableAddress, root)  // legacy translation mode (TTM 00)
             try command(Vtd.setRootTablePointer)
@@ -439,7 +481,7 @@ struct VtdUnit: ~Copyable {
 
     func invalidateContextsLocked() throws(Status) {
         if pointee.queued {
-            submitLocked(0x1 | 1 << 4, 0)  // context-cache invalidate, global
+            try submitLocked(0x1 | 1 << 4, 0)  // context-cache invalidate, global
             return try waitLocked()
         }
         write64(Vtd.contextCommand, 1 << 63 | 1 << 61)  // ICC, global
@@ -450,18 +492,25 @@ struct VtdUnit: ~Copyable {
     func invalidateInterruptsLocked(index: Int?) throws(Status) {
         guard pointee.queued else { return }
         if let index {
-            submitLocked(0x4 | 1 << 4 | UInt64(index) << 32, 0)  // index selective, IM 0
+            try submitLocked(0x4 | 1 << 4 | UInt64(index) << 32, 0)  // index selective, IM 0
         } else {
-            submitLocked(0x4, 0)                                 // global
+            try submitLocked(0x4, 0)                                 // global
         }
         try waitLocked()
     }
 
-    /// Queues one 128-bit descriptor; waits while the queue is full.
-    func submitLocked(_ low: UInt64, _ high: UInt64) {
+    /// Queues one 128-bit descriptor; waits while the queue is full (one
+    /// second, then the unit is wedged). BAD_STATE on a wedged unit.
+    func submitLocked(_ low: UInt64, _ high: UInt64) throws(Status) {
+        guard !pointee.wedged else { throw .badState }
         let tail = pointee.queueTailIndex
         let next = (tail + 1) % 256
-        while (read64(Vtd.queueHead) >> 4) & 0xFF == next { arch_spin_pause() }
+        do throws(Status) {
+            try Iommus.wait { (read64(Vtd.queueHead) >> 4) & 0xFF != next }
+        } catch {
+            if error == .timedOut { Iommus.wedge(&pointee.wedged, "VT-d", pointee.registerBase) }
+            throw error
+        }
         let at = unsafe UnsafeMutablePointer<UInt64>(bitPattern: UInt(KernelLayout.physmap(pointee.queue) + tail * 16))!
         unsafe at[0] = low
         unsafe at[1] = high
@@ -471,19 +520,33 @@ struct VtdUnit: ~Copyable {
     }
 
     /// An invalidation wait descriptor (fence, status write of a new
-    /// sequence number), polled (one second at most): everything queued
-    /// before it is done. A queue error (FSTS.IQE) is logged and cleared.
+    /// sequence number), polled (one second at most, then the unit is
+    /// wedged): everything queued before it is done. A queue error
+    /// (FSTS.IQE) stops the queue at the bad descriptor, IQH's: it is
+    /// replaced by a wait descriptor that does nothing, then the error is
+    /// cleared and the queue goes on from there (INTERNAL_ERROR), as
+    /// SMMUv3's command errors are.
     func waitLocked() throws(Status) {
         pointee.sequence &+= 1
         let value = pointee.sequence
-        submitLocked(0x5 | 1 << 5 | 1 << 6 | UInt64(value) << 32, pointee.semaphore)
+        try submitLocked(0x5 | 1 << 5 | 1 << 6 | UInt64(value) << 32, pointee.semaphore)
         let word = KernelLayout.physmap(pointee.semaphore)
-        try Iommus.wait {
-            let written = unsafe VolatileMappedRegister<UInt32>(unsafeBitPattern: UInt(word)).load()
-            return read32(Vtd.faultStatus) & (1 << 4) != 0 || written == value
+        do throws(Status) {
+            try Iommus.wait {
+                let written = unsafe VolatileMappedRegister<UInt32>(unsafeBitPattern: UInt(word)).load()
+                return read32(Vtd.faultStatus) & (1 << 4) != 0 || written == value
+            }
+        } catch {
+            if error == .timedOut { Iommus.wedge(&pointee.wedged, "VT-d", pointee.registerBase) }
+            throw error
         }
         if read32(Vtd.faultStatus) & (1 << 4) != 0 {
             panicConsole?.write("iommu: VT-d invalidation queue error\n")
+            let failed = (read64(Vtd.queueHead) >> 4) & 0xFF
+            let at = unsafe UnsafeMutablePointer<UInt64>(bitPattern: UInt(KernelLayout.physmap(pointee.queue) + failed * 16))!
+            unsafe at[1] = 0
+            unsafe at[0] = 0x5  // an invalidation wait with no status write: nothing
+            flushTables(pointee.queue + failed * 16, 16)
             write32(Vtd.faultStatus, 1 << 4)
             throw .internalError
         }
@@ -494,7 +557,7 @@ struct VtdUnit: ~Copyable {
         if pointee.queued {
             // IOTLB invalidate, draining reads and writes: global or domain.
             let granularity: UInt64 = domain.map { 2 << 4 | UInt64($0) << 16 } ?? 1 << 4
-            submitLocked(0x2 | granularity | 1 << 7 | 1 << 6, 0)
+            try submitLocked(0x2 | granularity | 1 << 7 | 1 << 6, 0)
             return try waitLocked()
         }
         var value: UInt64 = 1 << 63 | 1 << 49 | 1 << 48  // IVT, DR, DW
@@ -553,7 +616,9 @@ struct VtdUnit: ~Copyable {
                     console.write("\n")
                 }
             }
-            write32(Vtd.faultStatus, 0x7F)  // clear overflow and pending (write 1 to clear)
+            // The fault bits only (write 1 to clear: PFO, AFO, APF). IQE, ICE
+            // and ITE are the invalidation queue's, which its wait recovers.
+            write32(Vtd.faultStatus, 1 << 0 | 1 << 2 | 1 << 3)
         }
     }
 }
@@ -581,11 +646,14 @@ extension Vtd {
     /// Claims device `bdf` behind `unit`: a domain of its own, the reserved
     /// memory its scopes name identity mapped, its context entry pointed
     /// at it. OUT_OF_RANGE if the unit's scopes don't cover it,
-    /// ALREADY_BOUND if it is claimed.
+    /// ALREADY_BOUND if it is claimed, BAD_STATE if the unit is wedged.
+    /// If the invalidation after the entry's write fails, the entry gets
+    /// its old words back (`Iommus.undoClaim`).
     static func attach(_ unit: VtdUnitPointer, bdf: UInt16) throws(Status) -> IoDomainPointer {
         guard covers(unit, bdf: bdf) else { throw .outOfRange }
         let bus = Int(bdf >> 8), entry = Int(bdf & 0xFF)
         let id = try unit.pointee.lock.withLock { () throws(Status) -> UInt16 in
+            guard !unit.pointee.wedged else { throw .badState }
             // Claimed: present and translated (TT 00). Blocked devices (a
             // BTI that went) can be claimed again.
             if unit.pointee.busTables[bus] != 0 {
@@ -606,6 +674,7 @@ extension Vtd {
         }
         let root = domain.pointee.root
         let copy = unit.pointee.lock.withLock { unit.pointee.busTables[bus] } == 0 ? IoDomains.zeroedPage() : nil
+        var saved: (table: UInt64, low: UInt64, high: UInt64)? = nil  // the entry's words, once it is written
         do throws(Status) { try unit.pointee.lock.withLock { () throws(Status) in
             var table = unit.pointee.busTables[bus]
             if table != 0, let copy { pmm.free(copy) }  // another claim on the bus made it
@@ -624,13 +693,29 @@ extension Vtd {
             // above and this store were separate holds of the lock).
             let current = load(table, entry: entry).low
             if current & 1 != 0, (current >> 2) & 3 == 0 { throw .alreadyBound }
+            let old = load(table, entry: entry)
+            saved = (table, old.low, old.high)
             // Translated (TT = 00) through the domain's tables.
             store(table, entry: entry, low: root | 1, high: unit.pointee.addressWidth | UInt64(id) << 8)
             unit.flushTables(table + UInt64(entry) * 16, 16)
             try unit.invalidateContextsLocked()
             try unit.invalidateIotlbLocked(domain: nil)
         } } catch {
-            free(domain)
+            guard let saved else {
+                free(domain)
+                throw error
+            }
+            // Back as it was (pass-through or blocked), as a detach would
+            // confirm it.
+            let confirmed = unit.pointee.lock.withLock {
+                store(saved.table, entry: entry, low: saved.low, high: saved.high)
+                unit.flushTables(saved.table + UInt64(entry) * 16, 16)
+                return Iommus.completed { () throws(Status) in
+                    try unit.invalidateContextsLocked()
+                    try unit.invalidateIotlbLocked(domain: id)
+                }
+            }
+            Iommus.undoClaim(domain, confirmed: confirmed)
             throw error
         }
         return domain
@@ -654,7 +739,8 @@ extension Vtd {
         return blocked
     }
 
-    private static func free(_ domain: IoDomainPointer) {
+    /// The domain, its tables and its id (nothing points at them).
+    static func free(_ domain: IoDomainPointer) {
         let unit = VtdUnitPointer(address: domain.pointee.unit)
         let id = domain.pointee.domainId
         IoDomains.free(domain)

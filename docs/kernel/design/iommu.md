@@ -16,10 +16,64 @@ interrupts: `DeviceIrqs.setKernelMsiHandler` (amd64 MSIs) and
 dispatched without `tableLock`. Boot test mode 18's startup block carries
 the first unit's registers and type and segment 0's ECAM (words 5-7).
 
+A domain's lock is the kernel Mutex (D221's): only syscalls take it
+(bti_create's identity maps, bti_pin's reservation and maps, pmt_unpin's
+and bti_release_quarantine's unmaps, a supply's abort under
+`Dma.deviceLock`), with interrupts on and no SpinLock held; fault
+interrupts take only the unit's lock, a SpinLock, and nothing takes the
+domain's under it (domain -> unit). So a pin's unmap, a page at a time
+with a cache clean per entry on a non-coherent unit, is a long syscall,
+not a CPU masked (review wave 4: it held a SpinLock across the whole pin).
+An unmap walks only the tables that exist: a missing directory entry's
+span is skipped whole.
+
+Identity ranges (`IoDomains.identityMap`: VT-d RMRRs, AMD-Vi unity ranges,
+IORT RMRs, the ITS doorbell, the IMSIC files) are added at a claim, before
+any pin, so every range reserved then is one: an overlapping range adds
+only its gaps (firmware's ranges overlap; the second was ALREADY_BOUND and
+the claim failed). A zero-length range adds nothing. iommu_create refuses
+an empty range, one wrapping past 2^64 or one past the domain's width
+(VT-d: 48 bits, then the unit's), INVALID_ARGS; an IORT RMR that wraps is
+left out. `reserve` checks `candidate + size` for overflow before using it
+(review wave 4: a range at 2^64 - 4 KiB trapped in bti_create).
+
 `Hardware.swift` holds what the drivers share around their registers:
 `RegisterBlock`, `Registers.map`, the one-second poll (`Iommus.wait`), unit
 records and `DomainIds`. Command queues, fault drains and attach/detach stay
 per driver: their barriers, flushes and write order are the hardware's.
+
+Queues and failed claims, the same rule on every unit (review wave 4):
+
+- A submit waits for room through `Iommus.wait` (it spun forever, masked);
+  a wait that times out wedges the unit (`Iommus.wedge`, said once). A
+  wedged unit fails submits at once (BAD_STATE), confirms no invalidation
+  (so pins are quarantined), refuses claims, and its detaches keep their
+  domains. Nothing resets it.
+- A command error is recovered one way: the command at the queue's head
+  is replaced by the driver's fence, then the error acknowledged, and the
+  wait reports INTERNAL_ERROR (SMMUv3: CMD_SYNC for CMDQ_ERR; VT-d: an
+  invalidation wait at IQH for IQE, which left the queue stopped, so that
+  after about 128 waits the submit spun with no room; RISC-V: IOFENCE.C
+  at cqh for cmd_ill; a queue memory fault, cqmf, wedges). AMD-Vi's
+  COMPLETION_WAIT reports no error: a timeout wedges.
+- A claim saves the entry's words under the same hold of the unit's lock
+  as its write, and checks again there that the device isn't claimed (two
+  claims raced past a check made in an earlier hold). If an invalidation
+  after the write fails, the words are restored, with the detach's
+  invalidation (SMMUv3 adds TLBI_NH_ASID), and `Iommus.undoClaim` frees
+  the domain only if that was confirmed; if not, the domain, tables, id
+  and SMMUv3's CD are kept, counted (`Iommus.keptClaims`) and said. The
+  saved words, not a release, keep a stream in bypass or a device passed
+  through as it was (the claim left a live entry pointing at freed
+  tables, and on SMMUv3 aborted a stream that had been in bypass).
+- An interrupt-remapping entry whose change a unit didn't confirm is said
+  and never handed out again (`InterruptRemapping.unconfirmed`): the unit
+  may still deliver through what it cached.
+
+`IommuReviewSelfTest` checks these on QEMU's SMMUv3 (arm64) and RISC-V
+IOMMU (rv64) by failing the Nth wait (`IommuFaults`, tests only); VT-d's
+and AMD-Vi's units are made by devmgr after the kernel's tests, so theirs
+are the same shape, untested there.
 
 ## Intel VT-d (K12a)
 
@@ -106,7 +160,13 @@ AMD-Vi, K12b (Kernel/Iommu/AmdIommu.swift; croi's type CROI_IOMMU_TYPE_AMD
   the IOMMU function's MSI capability (`mapPhysical(shared:)` of its
   config page, bus mastering on). Claimed: V, TV, mode 4, IR, IW, domain
   id; released: V and TV with mode 0 and no permissions (blocked). Event
-  batches log the first four and count the rest.
+  batches log the first four and count the rest. An overflow stops the
+  log; it is restarted as FreeBSD's amd_event.c does (wait for
+  EventLogRun to clear, EventLogEn off, the log emptied, EventOverflow
+  cleared, EventLogEn on), and said (it stayed stopped). The capability
+  header's NpCache (at the IVHD's capability offset) is read: a unit
+  that caches not-present entries gets an invalidation after each map,
+  as VT-d's caching mode does.
 - K12g: `Amdvi.boot` (after `Ivrs.initialize`) brings up every IVRS unit
   at boot (as VT-d's; `create` binds). Interrupt remapping when every
   unit has IASup, the IVRS's special device entries (type 0x48, variety
@@ -144,7 +204,9 @@ descriptor, but Zircon's driver is SMMUv2 from a device tree):
   are cleaned to memory). Claimed: to stage-1 (config
   101) without an invalid moment (the entry's second word, then its first
   in one store; an invalid entry reports C_BAD_STE, event 0x4, to a stream
-  scanning out: each Sky1 boot showed one from stream 0x18 until then) through a context descriptor page per domain (ASID = domain id,
+  scanning out: each Sky1 boot showed one from stream 0x18 until then; the
+  second word keeps the bypass's SHCFG while the entry still bypasses,
+  MTCFG being 0 throughout) through a context descriptor page per domain (ASID = domain id,
   T0SZ 16, 4 KiB, AA64, R and A, AFFD, MAIR 0x44FF); leaves are AF, inner
   shareable, AP[1] set, AP[2] for read only. Released: abort (config 000).
 - QEMU arm64 now has `-device edu,addr=0x10` behind its `iommu=smmuv3`;

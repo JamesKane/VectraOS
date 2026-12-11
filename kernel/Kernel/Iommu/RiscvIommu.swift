@@ -24,10 +24,12 @@ import Synchronization
 /// DMA faults.
 ///
 /// Faults are read from the queue when counted and before each unmap's
-/// invalidation returns, not by interrupt: the IOMMU's interrupts are MSIs
-/// to an IMSIC (not supported yet) or wired lines the RIMT may list.
-/// Not yet: interrupt remapping (MSI page tables), PCIe ATS/PRI, process
-/// directories, the second stage.
+/// invalidation returns, not by interrupt (the IOMMU's own interrupts
+/// aren't taken). A claimed device's MSIs reach the harts' supervisor
+/// files through the context's MSI page table where MSI_FLAT is there
+/// (K12j, `mapInterruptFiles`).
+/// Not yet: MRIF mode or guest files (the MSI data isn't restricted), PCIe
+/// ATS/PRI, process directories, the second stage.
 enum RiscvIommus {
     nonisolated(unsafe) static var units = InlineArray<4, UInt64>(repeating: 0)
     nonisolated(unsafe) static var unitCount = 0
@@ -101,15 +103,23 @@ enum RiscvIommus {
 
     // MARK: Devices
 
+    /// Valid with the first stage on: claimed.
+    private static func claimed(_ context: UnsafeMutablePointer<UInt64>) -> Bool {
+        unsafe context[0] & 1 != 0 && context[3] >> 60 != 0
+    }
+
     /// Claims the device with requester id `rid`: its context translated
-    /// through a domain of its own.
+    /// through a domain of its own. ALREADY_BOUND if it is claimed (checked
+    /// again where the context is written: two claims race), BAD_STATE if
+    /// the unit is wedged. If an invalidation after the context's change
+    /// fails, the context gets its old words back (`Iommus.undoClaim`).
     static func attach(_ unit: RiscvIommuUnitPointer, requesterId rid: UInt16) throws(Status) -> IoDomainPointer {
         guard let did = Rimt.deviceId(rid, iommu: unit.pointee.rimtIndex), did <= unit.pointee.maxDevice else {
             throw .outOfRange
         }
         let id = try unit.pointee.lock.withLock { () throws(Status) -> UInt16 in
-            let context = unsafe unit.context(did)
-            if unsafe context[0] & 1 != 0, unsafe context[3] >> 60 != 0 { throw .alreadyBound }  // first stage on: claimed
+            guard !unit.pointee.wedged else { throw .badState }
+            if unsafe claimed(unit.context(did)) { throw .alreadyBound }
             return try unit.pointee.domains.claim(1..<1024)
         }
         let levels = unit.pointee.sv48 ? 4 : 3
@@ -118,10 +128,16 @@ enum RiscvIommus {
             throw .noMemory
         }
         domain.pointee.extra = UInt64(did)
+        let words = unit.pointee.extendedContexts ? 8 : 4
+        var saved = InlineArray<8, UInt64>(repeating: 0)  // the context's words, once changed
+        var changed = false
         do throws(Status) {
             try mapInterruptFiles(domain, unit)
             try unit.pointee.lock.withLock { () throws(Status) in
                 let context = unsafe unit.context(did)
+                if unsafe claimed(context) { throw .alreadyBound }
+                for i in 0..<words { saved[i] = unsafe context[i] }
+                changed = true
                 // Invalid while it changes, then first stage on.
                 unsafe context[0] = 0
                 try unit.invalidateDeviceLocked(did, domain: nil)
@@ -139,11 +155,33 @@ enum RiscvIommus {
                 try unit.invalidateDeviceLocked(did, domain: id)
             }
         } catch {
-            IoDomains.free(domain)
-            unit.pointee.lock.withLock { unit.pointee.domains.release(id) }
+            guard changed else {
+                free(domain)
+                throw error
+            }
+            // Back as it was (pass-through, or invalid), invalid while it
+            // changes, as at the claim.
+            let confirmed = unit.pointee.lock.withLock { () -> Bool in
+                let context = unsafe unit.context(did)
+                unsafe context[0] = 0
+                arch_device_write_barrier()
+                for i in 1..<words { unsafe context[i] = saved[i] }
+                arch_device_write_barrier()
+                unsafe context[0] = saved[0]
+                return Iommus.completed { () throws(Status) in try unit.invalidateDeviceLocked(did, domain: id) }
+            }
+            Iommus.undoClaim(domain, confirmed: confirmed)
             throw error
         }
         return domain
+    }
+
+    /// The domain, its tables and its PSCID (nothing points at them).
+    static func free(_ domain: IoDomainPointer) {
+        let unit = RiscvIommuUnitPointer(address: domain.pointee.unit)
+        let id = domain.pointee.domainId
+        IoDomains.free(domain)
+        unit.pointee.lock.withLock { unit.pointee.domains.release(id) }
     }
 
     /// The device's context goes invalid (its DMA faults), then the domain.
@@ -334,6 +372,8 @@ struct RiscvIommuUnit: ~Copyable {
     var msiPattern: UInt64 = 0
     var bound = false
     var faults: UInt64 = 0
+    /// The queue stopped for good (`Iommus.wedge`).
+    var wedged = false
 }
 
 @safe struct RiscvIommuUnitPointer: RegisterBlock {
@@ -428,8 +468,8 @@ struct RiscvIommuUnit: ~Copyable {
         unit.write64(RiscvIommus.ddtp, UInt64(unit.directoryLevels + 1) | (root >> 12) << 10)  // 2LVL = 3, 3LVL = 4
         try Iommus.wait { unit.read64(RiscvIommus.ddtp) & (1 << 4) == 0 }
         try unit.pointee.lock.withLock { () throws(Status) in
-            unit.submitLocked(3, 0)  // IODIR.INVAL_DDT, every device
-            unit.submitLocked(1, 0)  // IOTINVAL.VMA, everything
+            try unit.submitLocked(3, 0)  // IODIR.INVAL_DDT, every device
+            try unit.submitLocked(1, 0)  // IOTINVAL.VMA, everything
             try unit.waitLocked()
         }
         return unit
@@ -448,11 +488,19 @@ struct RiscvIommuUnit: ~Copyable {
 
     // MARK: Commands (unit lock held)
 
-    func submitLocked(_ word0: UInt64, _ word1: UInt64) {
+    /// Queues one command; waits while the queue is full (one second, then
+    /// the unit is wedged). BAD_STATE on a wedged unit.
+    func submitLocked(_ word0: UInt64, _ word1: UInt64) throws(Status) {
+        guard !pointee.wedged else { throw .badState }
         let mask: UInt32 = (1 << UInt32(RiscvIommus.commandLog2)) - 1
         let tail = pointee.commandTail
         let next = (tail + 1) & mask
-        while read32(RiscvIommus.cqh) & mask == next { arch_spin_pause() }
+        do throws(Status) {
+            try Iommus.wait { read32(RiscvIommus.cqh) & mask != next }
+        } catch {
+            if error == .timedOut { Iommus.wedge(&pointee.wedged, "RISC-V IOMMU", pointee.registerBase) }
+            throw error
+        }
         let at = unsafe UnsafeMutablePointer<UInt64>(bitPattern: UInt(KernelLayout.physmap(pointee.commandQueue) + UInt64(tail) * 16))!
         unsafe at[0] = word0
         unsafe at[1] = word1
@@ -462,37 +510,60 @@ struct RiscvIommuUnit: ~Copyable {
     }
 
     /// IOFENCE.C writing a new sequence number, polled (one second at
-    /// most): every command before it has completed.
+    /// most, then the unit is wedged): every command before it has
+    /// completed. An illegal command (cmd_ill) stops the queue at it, cqh's:
+    /// it is replaced by an IOFENCE.C that writes nothing and the error
+    /// cleared, so the queue goes on from there (INTERNAL_ERROR), as
+    /// SMMUv3's command errors are; a timed-out fence (cmd_to) is cleared
+    /// and runs again. A memory fault on the queue (cqmf) wedges it.
     func waitLocked() throws(Status) {
         pointee.sequence &+= 1
         let value = pointee.sequence
         let semaphore = pointee.semaphore
-        submitLocked(2 | 1 << 10 | UInt64(value) << 32, semaphore >> 2)  // IOFENCE.C, AV
+        try submitLocked(2 | 1 << 10 | UInt64(value) << 32, semaphore >> 2)  // IOFENCE.C, AV
         let word = KernelLayout.physmap(semaphore)
-        try Iommus.wait {
-            if read32(RiscvIommus.cqcsr) & (7 << 8) != 0 { return true }  // cqmf, cmd_to, cmd_ill
-            return unsafe VolatileMappedRegister<UInt32>(unsafeBitPattern: UInt(word)).load() == value
+        do throws(Status) {
+            try Iommus.wait {
+                if read32(RiscvIommus.cqcsr) & (7 << 8) != 0 { return true }  // cqmf, cmd_to, cmd_ill
+                return unsafe VolatileMappedRegister<UInt32>(unsafeBitPattern: UInt(word)).load() == value
+            }
+        } catch {
+            if error == .timedOut { Iommus.wedge(&pointee.wedged, "RISC-V IOMMU", pointee.registerBase) }
+            throw error
         }
         let errors = read32(RiscvIommus.cqcsr) & (7 << 8)
-        if errors != 0 {
-            panicConsole?.write("iommu: RISC-V IOMMU command queue error\n")
-            write32(RiscvIommus.cqcsr, read32(RiscvIommus.cqcsr) | errors)  // write 1 to clear
+        guard errors != 0 else { return }
+        panicConsole?.write("iommu: RISC-V IOMMU command queue error\n")
+        if errors & (1 << 8) != 0 {  // cqmf
+            Iommus.wedge(&pointee.wedged, "RISC-V IOMMU", pointee.registerBase)
             throw .internalError
         }
+        if errors & (1 << 10) != 0 {  // cmd_ill: the command at cqh
+            let mask: UInt32 = (1 << UInt32(RiscvIommus.commandLog2)) - 1
+            let failed = UInt64(read32(RiscvIommus.cqh) & mask)
+            let at = unsafe UnsafeMutablePointer<UInt64>(bitPattern: UInt(KernelLayout.physmap(pointee.commandQueue) + failed * 16))!
+            unsafe at[1] = 0
+            unsafe at[0] = 2  // IOFENCE.C, nothing written
+            arch_device_write_barrier()
+        }
+        write32(RiscvIommus.cqcsr, read32(RiscvIommus.cqcsr) | errors)  // write 1 to clear
+        throw .internalError
     }
 
     /// After device `did`'s context changed: its cached context and, with a
     /// domain, that PSCID's translations.
     func invalidateDeviceLocked(_ did: UInt32, domain: UInt16?) throws(Status) {
-        submitLocked(3 | 1 << 33 | UInt64(did) << 40, 0)  // IODIR.INVAL_DDT, DV
-        if let domain { submitLocked(1 | 1 << 32 | UInt64(domain) << 12, 0) }  // IOTINVAL.VMA, PSCV
+        try submitLocked(3 | 1 << 33 | UInt64(did) << 40, 0)  // IODIR.INVAL_DDT, DV
+        if let domain { try submitLocked(1 | 1 << 32 | UInt64(domain) << 12, 0) }  // IOTINVAL.VMA, PSCV
         try waitLocked()
     }
 
     func invalidateDomain(_ domain: UInt16) -> Bool {
         pointee.lock.withLock {
-            submitLocked(1 | 1 << 32 | UInt64(domain) << 12, 0)
-            let done = Iommus.completed { () throws(Status) in try waitLocked() }
+            let done = Iommus.completed { () throws(Status) in
+                try submitLocked(1 | 1 << 32 | UInt64(domain) << 12, 0)
+                try waitLocked()
+            }
             drainFaultsLocked()
             return done
         }

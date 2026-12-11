@@ -21,6 +21,11 @@ enum DmaSuite {
         check(Sys.call(CROI_SYS_IOMMU_CREATE, system.arg, UInt64(CROI_IOMMU_TYPE_STUB), Sys.address(&desc), 1,
                        Sys.address(&raw)) == 0, "the stub IOMMU")
         let iommu = Handle(adopting: raw)
+        // A handle without OP_CHILDREN can't claim a device.
+        let reduced = Handle(adopting: ChannelSuite.duplicate(iommu, UInt32(CROI_RIGHT_DUPLICATE | CROI_RIGHT_TRANSFER)))
+        check(Sys.call(CROI_SYS_BTI_CREATE, reduced.arg, 0, 0x7C, Sys.address(&raw)) == Status.accessDenied,
+              "bti_create needs OP_CHILDREN on the IOMMU")
+        _ = consume reduced
         check(Sys.call(CROI_SYS_BTI_CREATE, iommu.arg, 0, 0x7C, Sys.address(&raw)) == 0, "a BTI")
         let bti = Handle(adopting: raw)
         let vmo = Handle(vmo: 2 * pageSize)

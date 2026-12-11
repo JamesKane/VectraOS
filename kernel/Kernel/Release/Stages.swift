@@ -38,6 +38,11 @@ enum TableFaults {
     static func fails() -> Bool { false }
 }
 
+/// Injected IOMMU wait failures too.
+enum IommuFaults {
+    static func fails() -> Bool { false }
+}
+
 /// Recording which statuses calls return is a debug build's too.
 enum SyscallStatuses {
     static func record(_ number: UInt64, _ result: Int64) {}

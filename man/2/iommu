@@ -19,7 +19,7 @@ int64_t iommu_create(uint32_t iommu, uint32_t type, const void *desc,
 
 `iommu_create` writes to <out> a handle to an IOMMU object for the unit that the descriptor <desc> of <desc_size> bytes (at most `CROI_IOMMU_MAX_DESC_LEN`, 4096) names.
 <iommu> is a resource(2) that grants the IOMMU system resource.
-The handle has the basic rights but not WAIT.
+The handle has the basic rights but not WAIT, and OP_CHILDREN, which bti_create(2) needs.
 A BTI is made from it with bti_create(2); the BTI is what a driver pins memory through.
 
 <type> picks the kind of unit and the descriptor:
@@ -34,8 +34,10 @@ A BTI is made from it with bti_create(2); the BTI is what a driver pins memory t
   `register_base` must be one the kernel's own DMAR lists (`CROI_ERR_NOT_FOUND`), and a unit has one object (`CROI_ERR_ALREADY_BOUND`).
   Creating it turns translation on, with every device behind it in pass-through so drivers still on stub BTIs keep working.
   Only endpoint scopes one hop from the host bridge are accepted; bridge scopes are `CROI_ERR_NOT_SUPPORTED`.
+  A reserved memory region must be whole pages, not empty, and end inside the addresses the unit translates (`CROI_ERR_INVALID_ARGS`).
 : `CROI_IOMMU_TYPE_AMD`
   AMD-Vi, on amd64: a `croi_iommu_desc_amd_t` for one unit, the register base of an IVRS IVHD (`CROI_ERR_NOT_FOUND` otherwise), followed by its unity ranges (`croi_iommu_desc_amd_unity_t`: firmware's DMA, identity mapped for the devices they name).
+  A unity range must be whole pages, not empty, and end below 2^48 (`CROI_ERR_INVALID_ARGS`).
   The unit covers its whole segment but itself.
   Faults are logged.
 : `CROI_IOMMU_TYPE_ARM_SMMU`
@@ -44,6 +46,8 @@ A BTI is made from it with bti_create(2); the BTI is what a driver pins memory t
   For an SMMUv1 or v2 firmware owns the unit, so the kernel uses only free stream match entries and context banks; a unit firmware left disabled is `CROI_ERR_NOT_SUPPORTED`.
 : `CROI_IOMMU_TYPE_RISCV`
   The RISC-V IOMMU, on rv64: `{ uint64_t register_base; }` of an ACPI RIMT node (`CROI_ERR_NOT_FOUND` otherwise; `CROI_ERR_BAD_STATE` if firmware left it translating).
+
+Reserved regions, unity ranges and the IORT's reserved memory are mapped at their own addresses for the devices they name when a BTI claims one; where they overlap, the overlap is mapped once.
 
 A type for another architecture is `CROI_ERR_NOT_SUPPORTED`; an unknown type, or a descriptor of the wrong size, is `CROI_ERR_INVALID_ARGS`.
 

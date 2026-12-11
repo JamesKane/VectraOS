@@ -51,6 +51,11 @@ enum InterruptRemapping {
     /// indices in use from `msiFirst`, a bit each.
     nonisolated(unsafe) static var amdIndices: UInt64 = 0
     nonisolated(unsafe) static var amdInUse = InterruptIds()
+    /// Entries a unit didn't confirm it dropped from its cache after a
+    /// change, a bit each: never handed out again (VT-d: their (CPU,
+    /// vector) pairs aren't allocated; AMD-Vi: the index stays in use).
+    nonisolated(unsafe) static var stale = InlineArray<128, UInt64>(repeating: 0)
+    nonisolated(unsafe) static var staleCount = 0
 
     static func gsiIndex(_ gsi: UInt32) -> Int {
         mode == .vtd ? Int(gsi) : Int(IoApic.firstVector + gsi)
@@ -103,10 +108,41 @@ enum InterruptRemapping {
             for i in 0..<Int(count) {
                 let at = slot(cpu: cpu, vector: vector + UInt32(i))
                 let index = Int(unsafe map[at])
-                if index != 0 { amdInUse.release(index..<(index + 1)) }
+                if index != 0, !isStale(index) { amdInUse.release(index..<(index + 1)) }
                 unsafe map[at] = 0
             }
         }
+    }
+
+    /// Whether `count` vectors from `vector` on `cpu` may be handed out:
+    /// on VT-d none of their (fixed) entries is stale.
+    static func usable(cpu: Int, vector: UInt32, count: UInt32) -> Bool {
+        guard enabled, mode == .vtd else { return true }
+        return lock.withLock { () -> Bool in
+            for i in 0..<Int(count) where isStale(msiIndex(cpu: cpu, vector: vector + UInt32(i))) { return false }
+            return true
+        }
+    }
+
+    /// The lock held.
+    private static func isStale(_ index: Int) -> Bool {
+        index < 128 * 64 && stale[index / 64] & (1 << UInt64(index % 64)) != 0
+    }
+
+    /// A change to entry `index` that a unit didn't confirm: said, and the
+    /// entry is never handed out again (a unit may still deliver through
+    /// what it cached).
+    private static func unconfirmed(_ index: Int) {
+        let first = lock.withLock { () -> Bool in
+            guard index < 128 * 64, !isStale(index) else { return false }
+            stale[index / 64] |= 1 << UInt64(index % 64)
+            staleCount += 1
+            return true
+        }
+        guard first, let console = panicConsole else { return }
+        console.write("iommu: interrupt entry ")
+        console.write(decimal: UInt64(index))
+        console.write(": a unit didn't confirm the change; the entry isn't used again\n")
     }
 
     /// Whether an APIC id can be a destination.
@@ -170,7 +206,7 @@ enum InterruptRemapping {
                     .pointee = UInt32(truncatingIfNeeded: low)
             }
         }
-        Amdvi.invalidateInterrupts()
+        if !Amdvi.invalidateInterrupts() { unconfirmed(index) }
     }
 
     private static func write(_ index: Int, low: UInt64, high: UInt64) {
@@ -182,7 +218,7 @@ enum InterruptRemapping {
             unsafe entry[1] = high
             unsafe entry[0] = low
         }
-        Vtd.invalidateInterruptEntry(index, flush: table + UInt64(index) * 16)
+        if !Vtd.invalidateInterruptEntry(index, flush: table + UInt64(index) * 16) { unconfirmed(index) }
     }
 }
 #endif
