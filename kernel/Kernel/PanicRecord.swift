@@ -189,6 +189,6 @@ enum PanicRecord {
             DebugLog.tail(lines: 120) { byte in unsafe w.pointee.append(byte) }
             unsafe w.pointee.finish()
         }
-        clean(CrashLog.headerSize + capacity)
+        clean(capacity)  // the whole region: header and body
     }
 }

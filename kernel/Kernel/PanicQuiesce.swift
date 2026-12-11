@@ -30,8 +30,6 @@ enum PanicQuiesce {
     /// The list's memory (physical pages from the PMM, taken at the first
     /// registration), or 0.
     nonisolated(unsafe) private static var storage: UInt64 = 0
-    nonisolated(unsafe) static var registrations: UInt64 = 0
-    nonisolated(unsafe) static var refusals: UInt64 = 0
 
     /// What the library needs of this machine. `resource` is the caller's,
     /// held for the call; the replay's has none.
@@ -127,7 +125,6 @@ enum PanicQuiesce {
             }
         }
         if let failure {
-            refusals += 1
             switch failure {
             case .badOp, .badAccess, .badValue, .tooManyOps: throw .invalidArgs
             case .notGranted: throw .accessDenied
@@ -135,7 +132,6 @@ enum PanicQuiesce {
             case .noMapping: throw .noMemory
             }
         }
-        registrations += 1
     }
 
     /// The panic's replay, before the jump (the other CPUs stopped): every set's

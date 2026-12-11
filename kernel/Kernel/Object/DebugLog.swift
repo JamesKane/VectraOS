@@ -65,10 +65,11 @@ enum DebugLog {
         do throws(VmError) {
             let vmo = try Vmo(contiguous: mapped)
             guard case .contiguous(let phys) = vmo.record.pointee.kind else { panic("debuglog: ring VMO") }
-            base = try kernelAspace.mapPhysical(phys, size: mapped, MapAttributes(writable: true, global: true))
-            let at = unsafe UnsafeMutableRawPointer(bitPattern: UInt(base))!
+            let mappedAt = try kernelAspace.mapPhysical(phys, size: mapped, MapAttributes(writable: true, global: true))
+            let at = unsafe UnsafeMutableRawPointer(bitPattern: UInt(mappedAt))!
             guard unsafe NativeRing.create(at, size: size, slotSize: slotSize, count: slots, format: format,
                                            flags: flags) else { panic("debuglog: making the ring") }
+            base = mappedAt  // published once it is a ring: a panic's `tail` reads it
             writer = unsafe NativeRing(attaching: at, size: size, producer: true, slotSize: slotSize, format: format,
                                        flags: flags)
             do throws(Status) {
@@ -170,6 +171,7 @@ enum DebugLog {
     /// byte at a time to `out` (a panic's record, D191). It takes no lock and
     /// allocates nothing: a panic may come from anywhere.
     static func tail(lines: Int, _ out: (UInt8) -> Void) {
+        guard base != 0 else { return }  // a panic before the ring exists: no log to keep
         var ring = reader()
         let present = Int(truncatingIfNeeded: written.load(ordering: .acquiring) &- ring.position)
         var record = InlineArray<256, UInt8>(repeating: 0)
