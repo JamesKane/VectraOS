@@ -19,7 +19,7 @@ int64_t iommu_create(uint32_t iommu, uint32_t type, const void *desc,
 
 `iommu_create` writes to <out> a handle to an IOMMU object for the unit that the descriptor <desc> of <desc_size> bytes (at most `CROI_IOMMU_MAX_DESC_LEN`, 4096) names.
 <iommu> is a resource(2) that grants the IOMMU system resource.
-The handle has the basic rights but not WAIT.
+The handle has the basic rights but not WAIT, and OP_CHILDREN, which bti_create(2) needs.
 A BTI is made from it with bti_create(2); the BTI is what a driver pins memory through.
 
 <type> picks the kind of unit and the descriptor:

@@ -22,8 +22,9 @@ struct IommuObject: ~Copyable {
     var unit: UInt64 = 0
     var kind: UInt8 = 0  // IommuKind's raw value
 
-    /// ZX_DEFAULT_IOMMU_RIGHTS.
-    static var defaultRights: Rights { Rights.basic.subtracting(.wait) }
+    /// ZX_DEFAULT_IOMMU_RIGHTS, and OP_CHILDREN, which bti_create needs:
+    /// a handle reduced without it can't claim a device.
+    static var defaultRights: Rights { Rights.basic.subtracting(.wait) | .opChildren }
 }
 
 struct BtiObject: ~Copyable {

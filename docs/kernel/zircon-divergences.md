@@ -435,6 +435,11 @@ matches the pinned tree where upstream docs or expectations say otherwise).
   the specification behind Zircon's ABI. Devices no driver claims stay
   pass-through (Zircon blocks them). Kind: deliberate / not yet. Impact:
   unclaimed devices can DMA anywhere.
+- **bti_create needs OP_CHILDREN on the IOMMU** — Zircon's needs no
+  right (ZX_RIGHT_NONE); croi's IOMMU handles carry OP_CHILDREN by
+  default, and a handle reduced without it can't claim a device. Kind:
+  deliberate. Impact: a holder that reduces an IOMMU handle's rights
+  keeps OP_CHILDREN to make BTIs.
 - **No-IOMMU BTI warning** — creating one writes a WARNING debuglog record
   (a recorded trust decision). Kind: deliberate. Impact: log noise only.
 - **amd64 MSI destinations** — without interrupt remapping, APIC ids above

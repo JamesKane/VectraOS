@@ -26,7 +26,7 @@ extension Syscalls {
         case 151:  // bti_create(iommu, options, bti_id, out)
             guard a[1] == 0 else { throw .invalidArgs }
             try check(a[3], MemoryLayout<UInt32>.size)
-            let iommu = try table.get(handle, type: .iommu)
+            let iommu = try table.get(handle, type: .iommu, rights: .opChildren)
             try addAndPut(try Dma.createBti(iommu.object, id: a[2]), rights: BtiObject.defaultRights, a[3], table)
         case 152:
             try pin(a, table)
