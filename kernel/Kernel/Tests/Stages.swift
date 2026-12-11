@@ -114,6 +114,7 @@ private func runSelfTests(_ console: Uart) {
     IommuReviewSelfTest.runAlone(console)
     ArchReviewSelfTest.runAlone(console)
     CoreReviewSelfTest.runAlone(console)  // named alone
+    IrqTimeReviewSelfTest.runAlone(console)
     if SelfTests.programs {
         ProcessSelfTest.run(console)
         ProcessSelfTest.runIpc(console)
@@ -159,6 +160,7 @@ private func runKernelSelfTests(_ console: Uart) {
     VmoReviewSelfTest.run(console)
     AspaceReviewSelfTest.run(console)
     ArchReviewSelfTest.run(console)
+    IrqTimeReviewSelfTest.run(console)
     AspaceMutexSelfTest.run(console)
     MutexCheckSelfTest.run(console)
     MutexRaceSelfTest.run(console)

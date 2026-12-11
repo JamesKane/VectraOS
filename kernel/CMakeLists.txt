@@ -141,7 +141,7 @@ if(CROI_DEBUG)
              TraceSelfTest AspaceSelfTest VmoSelfTest RegionSelfTest ShootdownSelfTest PageTableAudit PhysicalSelfTest
              AccountSelfTest JitSelfTest HeapFaultSelfTest DeviceObjectsReviewSelfTest VmoReviewSelfTest AspaceReviewSelfTest
              AspaceMutexSelfTest IommuReviewSelfTest ArchReviewSelfTest
-             MutexCheckSelfTest MutexRaceSelfTest CoreReviewSelfTest)
+             MutexCheckSelfTest MutexRaceSelfTest CoreReviewSelfTest IrqTimeReviewSelfTest)
     list(APPEND _kernel_tests Kernel/Tests/${_t}.swift)
   endforeach()
 else()
