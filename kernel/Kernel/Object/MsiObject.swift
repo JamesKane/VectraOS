@@ -336,7 +336,7 @@ enum MsiInterrupts {
         guard cpu != state.pointee.cpu else { return move }
         #if arch(arm64)
         // The ITS moves the event's collection; the device's message stays.
-        Its.move(deviceId: state.pointee.deviceId, lpi: state.pointee.vector, to: cpu)
+        try Its.move(deviceId: state.pointee.deviceId, lpi: state.pointee.vector, to: cpu)
         state.pointee.cpu = cpu
         return move
         #elseif arch(riscv64)
@@ -381,7 +381,8 @@ enum MsiInterrupts {
         DeviceIrqs.releaseMsi(cpu: state.pointee.cpu, vector: state.pointee.vector)
         #if arch(arm64)
         if state.pointee.itsMapped {
-            Its.unmap(deviceId: state.pointee.deviceId, lpi: state.pointee.vector, cpu: state.pointee.cpu)
+            // An ITS that refuses keeps the event; its LPI is disabled.
+            _ = try? Its.unmap(deviceId: state.pointee.deviceId, lpi: state.pointee.vector, cpu: state.pointee.cpu)
         }
         #endif
     }

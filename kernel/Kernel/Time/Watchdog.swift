@@ -39,11 +39,22 @@ struct SbsaWatchdog {
     }
 
     /// Programs a timeout of `ticks` (system counter ticks) and enables it.
+    /// WOR is 32 bits wide in the watchdog's revision 0 (W_IIDR[19:16]),
+    /// 48 from revision 1: an offset past 32 bits on revision 0 is the
+    /// longest it holds, not the low bits (15 s at 1 GHz truncated to 2.1 s,
+    /// which the 20 s refresh never beat).
     mutating func enable(timeoutTicks ticks: UInt64) {
-        offset = ticks / 2
+        offset = Self.offset(timeoutTicks: ticks, revision: (read32(control + 0xFCC) >> 16) & 0xF)
         write32(control + 0x8, UInt32(truncatingIfNeeded: offset))        // WOR[31:0]
-        write32(control + 0xC, UInt32(truncatingIfNeeded: offset >> 32))  // WOR[47:32]
+        if offset > UInt64(UInt32.max) {
+            write32(control + 0xC, UInt32(truncatingIfNeeded: offset >> 32))  // WOR[47:32]
+        }
         write32(control + 0x0, 1)                                         // WCS.EN
+    }
+
+    /// Half the timeout (the two stages), as wide as WOR is.
+    static func offset(timeoutTicks ticks: UInt64, revision: UInt32) -> UInt64 {
+        min(ticks / 2, revision == 0 ? UInt64(UInt32.max) : (1 << 48) - 1)
     }
 
     func kick() {
@@ -273,12 +284,15 @@ enum Watchdog {
     nonisolated(unsafe) static var k1 = K1Watchdog()
     #endif
     static var timeoutSeconds: UInt64 { 30 }
-    /// Every 20-25 s (the slack lets it ride on another wakeup): the one
-    /// periodic wakeup left on an idle machine (K10f), 30 s timeout. The
-    /// SBSA watchdog's first stage (WS0, 15 s) is only a signal nobody
-    /// takes.
-    private static var refreshNanoseconds: UInt64 { 20_000_000_000 }
-    private static var refreshSlack: UInt64 { 5_000_000_000 }
+    /// Every 20-25 s (the slack lets it ride on a wakeup already pending
+    /// then; alone, it lands at 25 s): the one periodic wakeup left on an
+    /// idle machine (K10f), 30 s timeout. The SBSA watchdog's first stage
+    /// (WS0, 15 s) is only a signal nobody takes. A watchdog whose offset
+    /// register can't hold 15 s (revision 0's 32 bits at a fast counter) is
+    /// refreshed within half the stage it holds, so the reset stays two
+    /// stages away.
+    nonisolated(unsafe) private static var refreshNanoseconds: UInt64 = 20_000_000_000
+    private static var refreshSlack: UInt64 { refreshNanoseconds / 4 }
     /// `croi.watchdog_limit=SECONDS`: refreshes stop that long after the
     /// watchdog starts, so it resets the machine one timeout later. A board
     /// run whose image can't be reached to reboot it ends itself so. At the
@@ -321,6 +335,8 @@ enum Watchdog {
         var watchdog = SbsaWatchdog(control: control, refresh: refresh, method: BoardRules.watchdogRefresh)
         foundWcs = watchdog.state(counter: arch_counter_read()).wcs
         watchdog.enable(timeoutTicks: Clock.frequency * timeoutSeconds)
+        let stage = UInt64(Clock.frequency).dividingFullWidth(watchdog.offset.multipliedFullWidth(by: 1_000_000_000))
+        refreshNanoseconds = min(refreshNanoseconds, stage.quotient / 2)
         active = .sbsa(watchdog)
         arm()
         return .sbsa

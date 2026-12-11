@@ -141,18 +141,35 @@ counter (amd64 TSC calibrated by CPUID 0x15 or the HPET; arm64 CNTVCT_EL0
 at CNTFRQ_EL0; rv64 `time` at the RHCT timebase). Its parameters live in
 a `croi_time_page_t` (include/time.h, a PMM page) that K6 maps into user
 space for the vDSO: ns = ((counter - base) * mult) >> 32, 128-bit product.
+Its inverse, `Clock.counter(atNanoseconds:)` (what a timer arms), is the
+first counter value whose time is at or past the deadline: ceil((ns <<
+32) / mult), one 128-by-64 division, saturating past 64 bits of ticks
+(`lib/clock/ClockMath`, host-tested over odd frequencies and decades by
+ClockMathTests). It used to step one tick at a time past `mult`'s
+rounding error, which grows with uptime: about 60,000 steps a day up at
+3 GHz and 290,000 at 3.8 GHz, every one with interrupts masked at a
+hardware arm.
 `Clock.delay` is the calibrated busy wait (INIT/SIPI use it). `Timers`:
 tickless per-CPU one-shot timers, `arm(deadline:slack:callback, arg)` /
-`cancel`, run on the arming CPU in interrupt context. Hardware is armed
-for the earliest deadline+slack; when it fires every due timer runs, so
-overlapping windows coalesce and zero slack is exact. amd64 TSC-deadline
+`cancel`, run on the arming CPU in interrupt context. A timer's fire time
+is fixed when it is armed, as in Zircon: a pending timer's fire time if
+one falls in its window [deadline, deadline+slack] (it rides on that
+wakeup), else the end of the window. The hardware is armed for the
+earliest fire time, and an interrupt runs the timers at the head of the
+queue whose fire time has passed; zero slack is exact. amd64 TSC-deadline
 (LAPIC one-shot fallback, tested with `-cpu max,-tsc-deadline`), arm64
 virtual timer (GTDT PPI), rv64 Sstc's `stimecmp` where every hart's
 ISA string lists Sstc, else SBI TIME's set_timer, else the legacy one
 (EID 0: the Orange Pi RV2's OpenSBI 1.3 has no TIME); `croi.timer=sbi`
 keeps SBI on an Sstc machine, and the `time:` line says which. K14b: each CPU's queue is
-a list by `latest` under a leaf lock (`TimerNode`s; the head arms the
-hardware; `maxSlack` bounds the interrupt's walk for due timers). Kernel
+a list by fire time under a leaf lock (`TimerNode`s; the head arms the
+hardware, and an interrupt looks only at the head). It was sorted by
+deadline, with the widest slack pending bounding the interrupt's walk for
+due timers: one wait with an hour's leeway (port_wait's, the only way
+leeway reaches a timer) made every interrupt walk every timer due within
+the hour until the queue emptied. A timer armed before one it could ride
+on doesn't move to it (Zircon's choice too); the time self-test arms the
+fixed one first. Kernel
 code with a fixed number of timers uses the CPU's 32 slots (`arm(deadline:
 ...)` -> id, `cancel(id)` on that CPU); anything whose count user space
 decides owns a node in its record (thread timeouts; timer objects and
@@ -369,7 +386,16 @@ tickless when alone), a deadline queue by absolute deadline (always
 first), and a throttled queue of reservations waiting for their next
 period (an eligibility timer). Deadline budgets are charged in
 capacity-scaled time and enforced by the slice timer; running out counts
-an overrun on the context (ext 3, a port packet); `yield()` ends a deadline
+an overrun on the context (ext 3, a port packet). Every end of a run
+(`requeue`, `block`, `exit`) goes through `endRun`: it charges the run,
+counts an overrun if a deadline budget is spent, then gives a borrowed
+context back. A budget spent with interrupts masked, where the slice
+timer can't preempt, ended in a block or a sleep and was given back
+uncounted, which made InterruptSuite's "an overrun reported" flake on a
+loaded KVM host. The packet isn't sent from inside the block, where a
+thread waiting on the port its overruns go to isn't yet on the port's
+queue and would miss it: the source is parked per CPU and fired after
+the switch, the lock still held (`reportOverrun`); `yield()` ends a deadline
 thread's period. CBS rule on wakeup. Scheduling contexts
 (`SchedContext`, ~Copyable owner of a `SchedContextRecord`) are separate
 from threads: a fair weight, or a deadline reservation admitted by
@@ -655,7 +681,11 @@ resource.h CROI_INFO_CPU_STATS, Smp.swift `CpuStats`):
   is armed and the baseline from boot has doubled; `Timers.leadPpm`
   (shared) arms long deadlines that much later, and an interrupt that
   still comes early raises it. One that comes at most 1 ms early
-  (`Timers.earlyTolerance`) waits for the deadline. Timers never run
+  (`Timers.earlyTolerance`) waits for the deadline, but only for the timer
+the hardware was armed for: `cancel` leaves the hardware armed, and an
+interrupt for a cancelled timer used to spin, masked, up to 1 ms for an
+unrelated one due a little later (IrqTimeReviewSelfTest's
+`staleInterrupt`). Timers never run
   early; a long one may run a few ppm late. The TSC frequency comes
   from kvmclock's scale when KVM offers it (no 10 ms HPET loop at boot),
   or a hypervisor leaf 0x40000010. Settled again right before the
@@ -667,8 +697,11 @@ resource.h CROI_INFO_CPU_STATS, Smp.swift `CpuStats`):
   ~2000x slower under KVM (Todhchai's pthread test: 39 s and a hang).
   The time self-test checks the cap; the futex suite blocks on, and is
   woken from, waits with both kinds of deadline.
-- Left: the SBSA watchdog's refresh, now every 20-25 s with slack
-  (`croi.watchdog=off` removes it; QEMU has none). The debuglog dumper,
+- Left: the SBSA watchdog's refresh, every 20-25 s with slack (at 25 s
+  when nothing else is pending then, 5 s inside its 30 s timeout; a
+  watchdog whose offset register holds less than 15 s is refreshed
+  within half of what it holds); `croi.watchdog=off` removes it; QEMU has
+  none. The debuglog dumper,
   timeline ticks and idle polling were already event-driven.
 
 ## Power control (K10e)

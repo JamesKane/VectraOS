@@ -43,7 +43,7 @@ enum Clock {
         kind = CROI_COUNTER_RISCV_TIME
         #endif
         guard frequency > 0, frequency < 1 << 40 else { return false }
-        mult = (1_000_000_000 << 32) / frequency
+        mult = ClockMath.mult(frequency: frequency)
         base = entry != 0 ? entry : arch_counter_read()
 
         guard let page = pmm.allocatePage(.wired) else { return false }
@@ -66,8 +66,7 @@ enum Clock {
     /// Nanoseconds from the counter's own zero (power-on or reset) to
     /// `counter`.
     static func sinceCounterStart(_ counter: UInt64) -> UInt64 {
-        let product = counter.multipliedFullWidth(by: mult)
-        return product.high << 32 | product.low >> 32
+        ClockMath.nanoseconds(ticks: counter, mult: mult)
     }
 
     /// The counter at kernel entry.
@@ -78,19 +77,13 @@ enum Clock {
     }
 
     /// The first counter value at or after monotonic time `ns`
-    /// (saturating): rounded up, so a timer armed for it never finds its
-    /// deadline still ahead (K10f: rv64's 10 MHz timebase fired up to a
-    /// tick early, and the interrupt that ran nothing was a wakeup).
+    /// (saturating): the exact inverse of `now`'s formula, so a timer armed
+    /// for it never finds its deadline still ahead (K10f: rv64's 10 MHz
+    /// timebase fired up to a tick early, and the interrupt that ran
+    /// nothing was a wakeup). One division (`ClockMath`).
     static func counter(atNanoseconds ns: UInt64) -> UInt64 {
-        let product = ns.multipliedFullWidth(by: frequency)
-        guard product.high < 1_000_000_000 else { return .max }
-        let division = UInt64(1_000_000_000).dividingFullWidth(product)
-        let (ticks, overflow) = base.addingReportingOverflow(division.quotient + (division.remainder != 0 ? 1 : 0))
-        guard !overflow else { return .max }
-        // `now` rounds through `mult`: step past any shortfall that leaves.
-        var counter = ticks
-        while nanoseconds(counter: counter) < ns, counter < .max { counter += 1 }
-        return counter
+        let (counter, overflow) = base.addingReportingOverflow(ClockMath.ticks(atNanoseconds: ns, mult: mult))
+        return overflow ? .max : counter
     }
 
     /// Busy-waits at least `ns` nanoseconds.

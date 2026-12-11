@@ -182,6 +182,15 @@ matches the pinned tree where upstream docs or expectations say otherwise).
   is set by adding the difference. Kind: deliberate. Impact: every
   Fuchsia program that sleeps (zx_nanosleep) or uses async::Task's
   timers.
+- **Where a timer with leeway lands** — as in Zircon's TimerQueue, a
+  timer's fire time is fixed when it is armed, onto a pending timer's
+  fire time if one falls in its window, and the queue is sorted by fire
+  time. Where none does, Zircon fires it at its deadline; croi at the end
+  of its window (deadline plus leeway), so a timer armed later in that
+  span can ride on it. Kind: deliberate (fewer wakeups on an idle
+  machine, `idle.wakeups`). Impact: a port_wait with leeway and nothing
+  else pending returns that much later than on Zircon, within what it
+  allowed.
 - **Lending through a port** — croi's counters lend their
   deadline profile (ext 5) to the thread their packet wakes in
   port_wait, where they lent it to counter_wait's threads. Zircon has

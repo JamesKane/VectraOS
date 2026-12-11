@@ -192,15 +192,17 @@ func timeSelfTest(others: Int, _ console: Uart) {
 
     let ms: UInt64 = 1_000_000
     let start = Clock.now()
-    // A may fire anywhere in [2 ms, 12 ms], B exactly at 5 ms: one interrupt.
+    // B exactly at 5 ms, then A anywhere in [2 ms, 12 ms]: A takes B's
+    // time, one interrupt (a timer coalesces onto one already pending in
+    // its window, as in Zircon; armed the other way round, A fires at 12).
     // They are armed, and the third cancelled, with this CPU's interrupts
     // masked, so no host stall decides the result: a vCPU held up past
     // 20 ms (five parallel TCG boots on a Mac) let the third fire before
     // its cancel, and one held up past 12 ms between A and B would split
     // them. Masked, all three are pending together when interrupts return.
     let masked = arch_interrupts_save()
-    guard Timers.arm(deadline: start + 2 * ms, slack: 10 * ms, TimerProbe.record, 0) != nil,
-          Timers.arm(deadline: start + 5 * ms, TimerProbe.record, 1) != nil,
+    guard Timers.arm(deadline: start + 5 * ms, TimerProbe.record, 1) != nil,
+          Timers.arm(deadline: start + 2 * ms, slack: 10 * ms, TimerProbe.record, 0) != nil,
           let cancelled = Timers.arm(deadline: start + 20 * ms, TimerProbe.record, 2),
           Timers.cancel(cancelled)
     else { panic("timer self-test: arm/cancel") }

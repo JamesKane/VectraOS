@@ -67,6 +67,7 @@ lib/check/	all	RingCheckTests,DmaLifeCheckTests,SupplyCheckTests,MaliCheckTests,
 lib/dmalife/	all	DmaLifeCheckTests	boot-smoke,boot-launch,boot-board	-
 lib/chunked/	all	ChunkedArrayTests	boot-smoke,boot-lean,boot-sys,boot-launch,boot-reboot,boot-oom	-
 lib/cbs/	all	CbsRuleTests	boot-smoke,boot-launch,boot-board	-
+lib/clock/	all	ClockMathTests	boot-smoke,boot-smoke-apic-oneshot,boot-lean,boot-lean-icount	-
 lib/supplylife/	all	SupplyCheckTests	boot-smoke,boot-launch	-
 lib/tasklife/	all	TaskLifeCheckTests	boot-smoke,boot-launch	-
 lib/handletable/	all	HandleLifeCheckTests	boot-smoke,boot-launch	-

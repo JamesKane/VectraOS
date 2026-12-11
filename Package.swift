@@ -842,6 +842,9 @@ let package = Package(
     // The CBS wakeup rule (lib/cbs): the kernel scheduler's, judged here with given times.
     .target(name: "Cbs", path: "lib/cbs/Cbs", swiftSettings: tier0),
     .testTarget(name: "CbsRuleTests", dependencies: ["Cbs"], path: "lib/cbs/tests"),
+    // The clock's tick and nanosecond conversions (lib/clock): the kernel's Clock, judged over any frequency and uptime.
+    .target(name: "ClockMath", path: "lib/clock/ClockMath", swiftSettings: tier0),
+    .testTarget(name: "ClockMathTests", dependencies: ["ClockMath"], path: "lib/clock/tests"),
     // The ESP's slot record (lib/bootslot, D204): which copy of the system starts, the trial's tries and the way back.
     .target(name: "BootSlot", path: "lib/bootslot/BootSlot", swiftSettings: tier0),
     .testTarget(name: "BootSlotTests", dependencies: ["BootSlot"], path: "lib/bootslot/tests"),
