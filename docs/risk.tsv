@@ -65,6 +65,7 @@ lib/fmt/	all	-	boot-smoke,boot-lean,boot-smoke-el2	-
 lib/ring/	all	RingTests,RingCheckTests	boot-smoke,boot-ipc,boot-node,boot-launch,boot-trace,boot-sdk	-
 lib/check/	all	RingCheckTests,DmaLifeCheckTests,SupplyCheckTests,MaliCheckTests,TaskLifeCheckTests,HandleLifeCheckTests,PortLifeCheckTests,ChannelLifeCheckTests,TlbLifeCheckTests,MutexLifeCheckTests	-	-
 lib/dmalife/	all	DmaLifeCheckTests	boot-smoke,boot-launch,boot-board	-
+lib/chunked/	all	ChunkedArrayTests	boot-smoke,boot-lean,boot-sys,boot-launch,boot-reboot,boot-oom	-
 lib/cbs/	all	CbsRuleTests	boot-smoke,boot-launch,boot-board	-
 lib/supplylife/	all	SupplyCheckTests	boot-smoke,boot-launch	-
 lib/tasklife/	all	TaskLifeCheckTests	boot-smoke,boot-launch	-

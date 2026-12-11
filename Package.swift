@@ -411,6 +411,10 @@ let ipc: [Target] = [
   // kernel's panic before a warm boot.
   .target(name: "Quiesce", path: "lib/quiesce/Quiesce", swiftSettings: tier0),
   .testTarget(name: "QuiesceTests", dependencies: ["Quiesce"], path: "lib/quiesce/tests"),
+  // The kernel's growable array of single pages: ChunkedArray.swift is also the kernel's
+  // (kernel/CMakeLists.txt); its tests give it memory that fails on demand.
+  .target(name: "ChunkedArray", path: "lib/chunked", exclude: ["tests"], swiftSettings: tier0),
+  .testTarget(name: "ChunkedArrayTests", dependencies: ["ChunkedArray"], path: "lib/chunked/tests"),
   .target(name: "CrashD", dependencies: ["CrashLog"], path: "services/crashd/lib", swiftSettings: tier0),
   .testTarget(name: "CrashDTests", dependencies: ["CrashD", "CrashLog", "Notices"], path: "services/crashd/tests"),
   // The console (V2 item 8): its text grid and renderer, and fontgen,
