@@ -2,6 +2,7 @@
 
 import CKernel
 import Fmt
+import Synchronization
 
 /// The review of the rest of the kernel core (the PMM, the heap, the panic
 /// path, the CPRNG, ACPI and the trace; docs/review.md, wave 4): one check
@@ -13,9 +14,14 @@ import Fmt
 ///   - trace-failed-start: a `Trace.start` whose ring allocation fails on
 ///     the second CPU leaves no ring behind (the first CPU's stayed, with
 ///     `pagesPerCpu` 0, so the next `release` skipped and leaked it).
-///   - trace-rewind-after-failed-start (last: panics with the bug): rewind
+///   - trace-rewind-after-failed-start (panics with the bug): rewind
 ///     after such a start returns (it reset the left ring at
 ///     `mappedSize(0)`, whose `RingLayout.size(count: 0)!` traps).
+///   - trace-concurrent-control: one thread starting and releasing rings
+///     while another takes references to them and rewinds sees every CPU
+///     with a ring or none (nothing serialized the two).
+///   - random-reseed: a draw five minutes (an injected clock) after the
+///     last seeding reseeds, once.
 /// - `croi.test=core-review-floor` (panics with the bug): a contiguous
 ///   allocation with a floor near 2^64 and an alignment past what is left
 ///   below it is refused (`max(base, floor) + alignment - 1` overflowed, a
@@ -33,6 +39,8 @@ enum CoreReviewSelfTest {
         failures = 0
         traceFailedStart(console)
         traceRewindAfterFailedStart(console)
+        traceConcurrentControl(console)
+        randomReseed(console)
         guard failures == 0 else { panic("core review: checks failed") }
         console.write("  review: the core findings all fixed\n")
     }
@@ -189,5 +197,69 @@ enum CoreReviewSelfTest {
             console.write("\n")
             failures += 1
         }
+    }
+
+    // MARK: Concurrent control
+
+    private static let stopFlag = Atomic<Bool>(false)
+    private static let torn = Atomic<Int>(0)
+    private static let readerRounds = Atomic<Int>(0)
+
+    private static let starter: Thread.Entry = { _ in
+        for round in 0..<200 {
+            do throws(VmError) {
+                try Trace.start(categories: 0, pages: round % 2 == 0 ? 1 : 2, mode: UInt32(CROI_TRACE_ONESHOT))
+            } catch {
+                return 1
+            }
+            if round % 3 == 0 { Trace.release() }
+        }
+        stopFlag.store(true, ordering: .releasing)
+        return 0
+    }
+
+    private static let reader: Thread.Entry = { _ in
+        while !stopFlag.load(ordering: .acquiring) {
+            Trace.withControl {
+                var held = 0
+                for cpu in 0..<Smp.count {
+                    guard let vmo = Trace.ringVmo(cpu) else { continue }
+                    vmo.retain()
+                    vmo.release()
+                    held += 1
+                }
+                if held != 0 && held != Smp.count { torn.wrappingAdd(1, ordering: .relaxed) }
+            }
+            if readerRounds.wrappingAdd(1, ordering: .relaxed).oldValue % 4 == 0 { Trace.rewind() }
+        }
+        return 0
+    }
+
+    private static func traceConcurrentControl(_ console: Uart) {
+        guard Smp.count >= 2 else { return }
+        Trace.release()
+        stopFlag.store(false, ordering: .relaxed)
+        torn.store(0, ordering: .relaxed)
+        readerRounds.store(0, ordering: .relaxed)
+        let a = spawnOrPanic("core review: spawn", "trace-starter", cpu: 0, starter, 0)
+        let b = spawnOrPanic("core review: spawn", "trace-reader", cpu: 1, reader, 0)
+        let started = a.join()
+        stopFlag.store(true, ordering: .releasing)
+        _ = b.join()
+        result(console, started == 0 && torn.load(ordering: .relaxed) == 0, "trace-concurrent-control")
+        Trace.release()
+    }
+
+    // MARK: Random
+
+    private static func randomReseed(_ console: Uart) {
+        let before = Random.reseeds.load(ordering: .relaxed)
+        _ = Random.word()
+        let quiet = Random.reseeds.load(ordering: .relaxed) == before  // not yet due
+        Random.clockSkew &+= Random.reseedInterval  // five minutes on
+        _ = Random.word()
+        _ = Random.word()
+        let once = Random.reseeds.load(ordering: .relaxed) == before + 1
+        result(console, quiet && once, "random-reseed")
     }
 }

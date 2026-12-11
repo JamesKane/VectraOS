@@ -272,9 +272,13 @@ enum TraceControl {
         try Resources.check(table, resource, system: UInt64(CROI_RSRC_SYSTEM_TRACING_BASE))
         var handles = UniqueArray<UInt32>()
         do throws(Status) {
-            for cpu in 0..<Smp.count {
-                guard let vmo = Trace.ringVmo(cpu) else { throw .badState }
-                handles.append(try Syscalls.add(try VmoObject.wrap(vmo), rights: .basic | .read | .map | .getProperty, table))
+            // Each ring's reference is taken under the control lock: a
+            // release meanwhile would free it.
+            try Trace.withControl { () throws(Status) in
+                for cpu in 0..<Smp.count {
+                    guard let vmo = Trace.ringVmo(cpu) else { throw .badState }
+                    handles.append(try Syscalls.add(try VmoObject.wrap(vmo), rights: .basic | .read | .map | .getProperty, table))
+                }
             }
         } catch {
             // The ones added go again: the caller never learns them (review fix).

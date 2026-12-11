@@ -84,24 +84,53 @@ enum Trace {
 
     // MARK: Control
 
-    /// Starts recording `categories` into rings of `pages` ×
+    /// Serializes control: trace_configure's start, stop, rewind and rings,
+    /// and pmu_configure's sampling (both drive the Sampler). A Mutex:
+    /// making rings maps memory, and `stop` waits for the CPUs.
+    private static let control = Mutex()
+
+    /// Runs `body` holding the control lock (the rings call, which takes
+    /// its references to the rings under it; pmu_configure's sampling).
+    static func withControl<R, E: Error>(_ body: () throws(E) -> R) throws(E) -> R {
+        try control.withLock(body)
+    }
+
+    /// Starts recording `categories` into rings of `pages` x
     /// CROI_TRACE_RECORDS_PER_PAGE records per CPU (pages rounded up to a
     /// power of two, so the ring's slots are one), discarding what was
-    /// there.
+    /// there. Every CPU gets a ring or none does: a failure frees what it
+    /// made.
     static func start(categories: UInt32, pages requested: Int, mode: UInt32,
                       sampleHz: UInt64 = UInt64(CROI_SAMPLE_DEFAULT_HZ)) throws(VmError) {
-        stop()
+        try control.withLock { () throws(VmError) in
+            try startLocked(categories: categories, pages: requested, mode: mode, sampleHz: sampleHz)
+        }
+    }
+
+    private static func startLocked(categories: UInt32, pages requested: Int, mode: UInt32,
+                                    sampleHz: UInt64) throws(VmError) {
+        stopLocked()
         var pages = 1
         while pages < requested { pages *= 2 }
         if pages != pagesPerCpu {
-            release()
+            releaseLocked()
             let size = mappedSize(pages)
-            for cpu in 0..<Smp.count {
-                let vmo = try Vmo(contiguous: size)
-                guard case .contiguous(let base) = vmo.record.pointee.kind else { panic("trace: ring VMO") }
-                let ring = try kernelAspace.mapPhysical(base, size: size, MapAttributes(writable: true, global: true))
-                ringVmos[cpu] = vmo.keep().address
-                Cpu.record(cpu).pointee.traceRing = ring
+            var made = 0
+            do throws(VmError) {
+                for cpu in 0..<Smp.count {
+                    let vmo = try Vmo(contiguous: size)
+                    guard case .contiguous(let base) = vmo.record.pointee.kind else { panic("trace: ring VMO") }
+                    let ring = try kernelAspace.mapPhysical(base, size: size, MapAttributes(writable: true, global: true))
+                    ringVmos[cpu] = vmo.keep().address
+                    Cpu.record(cpu).pointee.traceRing = ring
+                    made += 1
+                }
+            } catch {
+                // The CPUs before the failure went on holding rings with
+                // `pagesPerCpu` 0, so release skipped them (a leak) and rewind
+                // reset them at size 0 (a trap).
+                for cpu in 0..<made { freeRing(cpu) }
+                throw error
             }
             pagesPerCpu = pages
         }
@@ -140,6 +169,10 @@ enum Trace {
 
     /// Stops recording; returns once no CPU is mid-record.
     static func stop() {
+        control.withLock { stopLocked() }
+    }
+
+    private static func stopLocked() {
         Sampler.stop()
         croi_trace_set_categories(0)
         for cpu in 0..<Smp.count {
@@ -151,29 +184,38 @@ enum Trace {
 
     /// Stops and frees the rings.
     static func release() {
-        stop()
+        control.withLock { releaseLocked() }
+    }
+
+    private static func releaseLocked() {
+        stopLocked()
         guard pagesPerCpu > 0 else { return }
-        for cpu in 0..<Smp.count {
-            let ring = Cpu.record(cpu).pointee.traceRing
-            Cpu.record(cpu).pointee.traceRing = 0
-            Cpu.record(cpu).pointee.traceWriter = nil
-            do throws(VmError) {
-                try kernelAspace.free(ring)
-            } catch {
-                panic("trace: freeing an unknown ring")
-            }
-            VmoPointer(address: ringVmos[cpu]).release()
-            ringVmos[cpu] = 0
-        }
+        for cpu in 0..<Smp.count { freeRing(cpu) }
         pagesPerCpu = 0
+    }
+
+    /// Unmaps and drops a CPU's ring (recording stopped).
+    private static func freeRing(_ cpu: Int) {
+        let ring = Cpu.record(cpu).pointee.traceRing
+        Cpu.record(cpu).pointee.traceRing = 0
+        Cpu.record(cpu).pointee.traceWriter = nil
+        do throws(VmError) {
+            try kernelAspace.free(ring)
+        } catch {
+            panic("trace: freeing an unknown ring")
+        }
+        VmoPointer(address: ringVmos[cpu]).release()
+        ringVmos[cpu] = 0
     }
 
     /// Stops and empties every ring (keeping its memory and mode).
     static func rewind() {
-        stop()
-        for cpu in 0..<Smp.count {
-            guard let ring = unsafe ring(cpu) else { continue }
-            reset(cpu, mode: unsafe ring.pointee.mode)
+        control.withLock {
+            stopLocked()
+            for cpu in 0..<Smp.count {
+                guard let ring = unsafe ring(cpu) else { continue }
+                reset(cpu, mode: unsafe ring.pointee.mode)
+            }
         }
     }
 

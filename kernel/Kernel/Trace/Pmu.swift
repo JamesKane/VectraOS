@@ -304,6 +304,12 @@ enum Pmu {
     /// Samples every CPU's running thread each `period` occurrences of
     /// `event`, into the trace's SAMPLE category.
     static func startSampling(event: UInt32, period: UInt64) throws(Status) {
+        // Under the trace's control lock: one configuration at a time (two
+        // starts raced on the sample globals and `users`).
+        try Trace.withControl { () throws(Status) in try startSamplingLocked(event: event, period: period) }
+    }
+
+    private static func startSamplingLocked(event: UInt32, period: UInt64) throws(Status) {
         guard canSample else { throw .notSupported }
         guard period >= 1000, period < (1 << (width - 1)), let value = config(for: event) else { throw .invalidArgs }
         #if arch(riscv64)
@@ -311,7 +317,7 @@ enum Pmu {
         guard let index = sbiConfigure(value, among: overflowMask, start: false) else { throw .notSupported }
         sbiStop(index)
         #endif
-        stopSampling()
+        stopSamplingLocked()
         sampleConfig = value
         sampleEvent = event
         sampleSource = event & UInt32(CROI_PMU_RAW) != 0 ? 0xFF : 1 + UInt64(event)
@@ -322,6 +328,10 @@ enum Pmu {
     }
 
     static func stopSampling() {
+        Trace.withControl { stopSamplingLocked() }
+    }
+
+    private static func stopSamplingLocked() {
         guard samplePeriod != 0 else { return }
         samplePeriod = 0
         stopEverywhere(0)

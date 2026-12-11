@@ -754,6 +754,14 @@ writer stops at the slot count and counts drops) or circular.
 initialize lazily and would add a guard) is one relaxed load and a branch;
 arguments are evaluated only when on. `stop()` clears the mask and waits
 for each CPU's `traceWriting` flag (seq_cst on both sides, no IPI).
+Control (start, stop, rewind, release, the rings call's references, and
+pmu_configure's sampling, which drives the same Sampler) runs under one
+Mutex, `Trace.control`. A start that can't make every CPU's ring frees
+the ones it made: before the core review the CPUs before the failure
+kept theirs with `pagesPerCpu` 0, so the next release leaked them and a
+rewind reset them at size 0, a trap (`CoreReviewSelfTest`:
+`trace-failed-start`, `trace-rewind-after-failed-start`,
+`trace-concurrent-control`).
 Categories now: `sched` (switch, wake with the waker, block, preempt with a
 reason, migrate, overrun) and `irq` (enter/exit). The self-test reports
 an enabled event's cost (budget `trace.probe_enabled`, limit 30 ns,
