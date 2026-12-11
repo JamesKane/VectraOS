@@ -187,7 +187,9 @@ let pmmLock = SpinLock()
     private mutating func addArena(_ start: UInt64, _ end: UInt64, boot: inout BootAllocator) throws(InitError) {
         let pageSize = KernelLayout.pageSize
         let base = (start + pageSize - 1) & ~(pageSize - 1)
-        let limit = end & ~(pageSize - 1)
+        // RAM past the physmap (rv64's is 128 GiB) can't be reached, so it
+        // isn't managed: the same clip the kernel's page tables make.
+        let limit = min(end, KernelLayout.physmapSize) & ~(pageSize - 1)
         guard limit > base else { return }
         guard arenaCount < arenas.count else { throw .tooManyArenas }
 
@@ -292,7 +294,8 @@ let pmmLock = SpinLock()
         }
         for a in 0..<arenaCount {
             let arena = arenas[a]
-            var phys = (max(arena.base, floor) + alignment - 1) & ~(alignment - 1)
+            // A floor near 2^64 (a BTI's window) has no aligned base above it.
+            guard var phys = Pmm.alignUp(max(arena.base, floor), alignment) else { continue }
             while arena.contains(phys), arena.pageCount - (phys - arena.base) / pageSize >= count,
                   count <= limit / pageSize, phys <= limit - count * pageSize {
                 let first = (phys - arena.base) / pageSize
@@ -309,10 +312,17 @@ let pmmLock = SpinLock()
                 }
                 // Skip past the page that broke the run, to the next aligned base.
                 let blocker = arena.base + (first + run) * pageSize
-                phys = (blocker + pageSize + alignment - 1) & ~(alignment - 1)
+                guard let next = Pmm.alignUp(blocker + pageSize, alignment) else { break }
+                phys = next
             }
         }
         return nil
+    }
+
+    /// `value` rounded up to `alignment` (a power of two), or nil past 2^64.
+    static func alignUp(_ value: UInt64, _ alignment: UInt64) -> UInt64? {
+        let (sum, over) = value.addingReportingOverflow(alignment - 1)
+        return over ? nil : sum & ~(alignment - 1)
     }
 
     /// Pages in each PageState (indexed by raw value), by a scan of every

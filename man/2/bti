@@ -88,7 +88,7 @@ The BTI handle needs MAP.
 <size> is a nonzero multiple of the page size.
 The low 32 bits of the third argument are the alignment as a power of two, at least 12 (0 means 12; less, or 64 and over, is `CROI_ERR_INVALID_ARGS`); the high 32 may be an account handle, with CHARGE, to charge the whole size to, else the calling process's account is charged.
 The handle has the rights of a vmo_create(2) handle.
-No such memory is `CROI_ERR_NO_MEMORY`; a contiguous VMO can be pinned with CONTIGUOUS.
+No such memory is `CROI_ERR_NO_MEMORY`, including a window so near the top of the address space that no aligned base fits in it; a contiguous VMO can be pinned with CONTIGUOUS.
 The job's policy for new VMOs applies.
 
 ## bti_set_properties

@@ -53,7 +53,7 @@ enum ContiguousPool {
         let page = KernelLayout.pageSize
         let alignment = max(UInt64(1) << UInt64(alignLog2), page)
         return lock.withLock { () -> UInt64? in
-            var phys = (max(base, floor) + alignment - 1) & ~(alignment - 1)
+            guard var phys = Pmm.alignUp(max(base, floor), alignment) else { return nil }
             while contains(phys), Int((base + UInt64(pages) * page - phys) / page) >= count {
                 guard phys + UInt64(count) * page <= limit else { return nil }
                 let first = Int((phys - base) / page)
@@ -63,7 +63,8 @@ enum ContiguousPool {
                     for i in first..<(first + count) { used[i / 64] |= 1 << UInt64(i % 64) }
                     return phys
                 }
-                phys = (base + UInt64(first + run + 1) * page + alignment - 1) & ~(alignment - 1)
+                guard let next = Pmm.alignUp(base + UInt64(first + run + 1) * page, alignment) else { return nil }
+                phys = next
             }
             return nil
         }

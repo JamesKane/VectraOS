@@ -15,6 +15,14 @@ trampolines. `allocatePage`, `allocateContiguous(count, alignLog2:)`,
 data and boot page tables; nothing may read the handoff afterwards).
 Guarded by `pmmLock`. ACPI reclaim is never the PMM's: user space reads
 the tables there for good (K9b). Boot runs a PMM self-test.
+Arenas and the boot allocator stop at `physmapSize` (rv64's 128 GiB),
+where the kernel's page tables clip the physmap: RAM past it can't be
+reached, so it isn't managed. A contiguous allocation's base is rounded
+up by `Pmm.alignUp`, which refuses rather than wraps: a floor near 2^64
+(a BTI's window narrowed to the top of the address space) with an
+alignment past what is left below it trapped there and in
+`ContiguousPool` before the core review (`CoreReviewSelfTest`,
+`core-review-floor`, `-floor-pmm`, `-dma`).
 
 A page handed out zeroed (a VMO's first touch, a page table, a pager's
 zeros, a loan taken back) is zeroed by `arch_zero_page` through the
