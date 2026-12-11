@@ -277,24 +277,6 @@ arch_tlb_invalidate_asid:
     ret
 .size arch_tlb_invalidate_asid, . - arch_tlb_invalidate_asid
 
-.globl arch_user_access_begin
-.type arch_user_access_begin, @function
-arch_user_access_begin:
-    cmpb    $0, croi_user_protection(%rip)
-    je      1f
-    stac
-1:  ret
-.size arch_user_access_begin, . - arch_user_access_begin
-
-.globl arch_user_access_end
-.type arch_user_access_end, @function
-arch_user_access_end:
-    cmpb    $0, croi_user_protection(%rip)
-    je      1f
-    clac
-1:  ret
-.size arch_user_access_end, . - arch_user_access_end
-
 // uint64_t arch_user_protection_enable(void): CPUID.7.0:EBX SMEP (7) and
 // SMAP (20) -> CR4 bits 20 and 21.
 .globl arch_user_protection_enable

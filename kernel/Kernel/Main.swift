@@ -392,13 +392,18 @@ private func finishBoot(_ console: Uart) -> Never {
     // Exception round trip: take a breakpoint and resume after it.
     arch_breakpoint()
     guard breakpointsHandled == 1 else { panic("breakpoint did not round-trip") }
-    #if arch(arm64)
-    // A Swift trap (brk #1) is not that breakpoint: it must panic, not resume.
+    // Only that breakpoint: one anywhere else (arm64: a Swift trap, brk #1;
+    // amd64: the int3 lld fills text's gaps with) must panic, not resume.
     var trap = arch_exception_frame_t()
-    trap.slot = 4
-    trap.esr = 0x3C << 26 | 1
-    guard unsafe !ExceptionFrame.isBreakpoint(trap) else { panic("a kernel Swift trap would be resumed") }
+    let elsewhere = ExceptionFrame.breakpointInstruction + 0x40
+    #if arch(x86_64)
+    trap.vector = 3; trap.cs = 0x08; trap.rip = elsewhere + 1
+    #elseif arch(arm64)
+    trap.slot = 4; trap.esr = 0x3C << 26 | 1; trap.elr = elsewhere
+    #elseif arch(riscv64)
+    trap.scause = 3; trap.sstatus = 1 << 8; trap.sepc = elsewhere
     #endif
+    guard !ExceptionFrame.isBreakpoint(trap) else { panic("a stray kernel breakpoint would be resumed") }
     console.write("  traps:  vectors installed, breakpoint resumed\n")
 
     console.write("  irq:    ")

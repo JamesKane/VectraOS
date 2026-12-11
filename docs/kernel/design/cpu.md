@@ -201,16 +201,49 @@ the stop IPI (vector 0xf0) it could not take, frames ending in
 Exceptions: `arch/<arch>/exceptions.S` saves an `arch_exception_frame_t`
 (kernel.h) and calls Swift `arch_exception` (Kernel/Exceptions.swift);
 the handler may edit the frame to resume elsewhere. Installed at the top
-of kernel_main. amd64: IDT of 256 stubs, TSS with IST1 for NMI/#DF/#MC.
-arm64: VBAR_EL1. rv64: stvec, S-mode traps only. Breakpoints resume (the
-boot test checks one round trip); anything else prints a register dump to
-`panicConsole` and halts via `panic()`. A kernel Swift trap (overflow,
-bounds, unwrap, fatalError) is not a breakpoint: amd64's is `ud2` (#UD),
-rv64's `unimp` (illegal instruction), and arm64's `brk #1`, so on arm64
-only `arch_breakpoint`'s `brk #0` resumes, read from ESR's immediate.
-Until 2026-12-11 every arm64 kernel BRK resumed, so a failed check ran on
-into the code after it; finishBoot checks that a `brk #1` frame isn't
-taken for the breakpoint.
+of kernel_main. amd64: IDT of 256 stubs, TSS with IST1-4 for NMI, #DF,
+#MC and #DB, each its own stack. arm64: VBAR_EL1. rv64: stvec, S-mode
+traps only.
+
+`arch_exception` routes first by `ExceptionFrame.entry`, one rule for the
+three arches: an overflow frame (arm64 slot + 16, rv64 `overflow`, amd64
+#DF) panics, whatever else it is, since the entry kept no record of the
+stack it left; a frame from user mode goes to UserTraps unless it is
+asynchronous (arm64 SError and FIQ, amd64 NMI and #MC: the system's, not
+the process's); an interrupt is handled; anything else is the kernel's.
+Until the wave-4 review (2026-12-11), arm64 paged in a slot-20 data abort
+at a user-access instruction on the emergency stack and counted a
+slot-23 corrected SError, and rv64 handled an interrupt taken there,
+each then returning onto the emergency stack's top; amd64 offered a
+user-mode NMI or #MC to the process as its exception.
+
+Only `arch_breakpoint`'s breakpoint resumes, told by its PC on every arch
+(amd64 rip one past it, int3 being a trap); the boot test checks one
+round trip, and finishBoot that a breakpoint elsewhere isn't resumed.
+Anything else prints a register dump to `panicConsole` and halts via
+`panic()` (an amd64 #MC with MCG_STATUS and each bank's status that
+holds an error). A kernel Swift trap (overflow, bounds, unwrap,
+fatalError) is never a breakpoint: amd64's is `ud2` (#UD), rv64's
+`unimp` (illegal instruction), arm64's `brk #1`. Until 2026-12-11 every
+arm64 kernel BRK resumed, so a failed check ran on into the code after
+it; then any `brk #0` did, and on amd64 any int3 (lld fills the gaps in
+text with them, so a stray jump slid through into the next function) and
+on rv64 any ebreak.
+
+amd64's NMI, #DF and #MC can arrive between an entry's first instruction
+and its swapgs (or an exit's swapgs and its sysretq or iretq), where the
+saved CS doesn't say which GS is loaded: their entry saves GS_BASE, loads
+this CPU's PerCpu from the base of its IST stack (each per-CPU IST stack
+holds it there) and restores GS_BASE after (Zircon's NMI entry). A #DB
+pending from MOV SS or POP SS is delivered after the next instruction:
+after a SYSCALL, at syscall_entry's first instruction, in ring 0 on the
+user's rsp and GS (CVE-2018-8897), which a user watchpoint arms. Without
+an IST its frame went where user space pointed rsp (with SMAP a #PF,
+then #DF). On IST4, a kernel-mode #DB (that, or a watchpoint hit by a
+user copy) resets DR6 and returns without touching GS or PerCpu; a
+user-mode #DB moves its frame to the thread's kernel stack top and goes
+on as any user exception, which may block. CR4.MCE is set on every CPU
+once its IDT is loaded (before, a machine check shut the CPU down).
 
 ## Kernel stacks
 
@@ -219,14 +252,14 @@ Kernel stacks (`Kernel/KernelStack.swift`, geometry in `include/stack.h`):
 `~Copyable`, freed on drop (`keepForever()` for permanent ones). The .bss
 boot stack is only used until the VM is up: kernel_main then switches to a
 guarded stack (`arch_continue_on_stack` -> `kernel_main_continue`).
-Overflow is reported, not a hang: amd64 escalates to #DF on IST1; arm64
+Overflow is reported, not a hang: amd64 escalates to #DF on IST2; arm64
 and rv64 exception entry test bit CROI_KERNEL_STACK_SHIFT of the would-be
 frame address (clear on every valid stack thanks to the alignment) and
 switch to a .bss emergency stack (arm64 stashes x0 in TPIDRRO_EL0, rv64
 uses sscratch: both must be revisited when user mode arrives). Every stack
 the CPU runs on must keep this geometry. Each CPU installs its own guarded
 exception stack (`CpuStacks.installThisCpu`): amd64 gets its own GDT copy
-and TSS with IST1 on it; arm64/rv64 store it in `croi_percpu_arch_t`
+and TSS with IST1-4 on four of them; arm64/rv64 store it in `croi_percpu_arch_t`
 (stack.h), the first field of PerCpu, which exception entry reads through
 TPIDR_EL1 / tp. The .bss emergency/IST stacks only cover early boot.
 amd64 GDT layout is fixed for syscall/sysret: 0x08 kernel CS, 0x10 kernel

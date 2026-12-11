@@ -190,5 +190,8 @@ arch_wrmsr:
 .type arch_ap_init_exceptions, @function
 arch_ap_init_exceptions:
     lidt    idt_pointer(%rip)
+    mov     %cr4, %rax              // CR4.MCE, as on the boot CPU
+    or      $(1 << 6), %rax
+    mov     %rax, %cr4
     ret
 .size arch_ap_init_exceptions, . - arch_ap_init_exceptions

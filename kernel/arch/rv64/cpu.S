@@ -249,22 +249,6 @@ arch_tlb_invalidate_asid:
     ret
 .size arch_tlb_invalidate_asid, . - arch_tlb_invalidate_asid
 
-.globl arch_user_access_begin
-.type arch_user_access_begin, %function
-arch_user_access_begin:
-    li      t0, (1 << 18)               // sstatus.SUM
-    csrs    sstatus, t0
-    ret
-.size arch_user_access_begin, . - arch_user_access_begin
-
-.globl arch_user_access_end
-.type arch_user_access_end, %function
-arch_user_access_end:
-    li      t0, (1 << 18)
-    csrc    sstatus, t0
-    ret
-.size arch_user_access_end, . - arch_user_access_end
-
 // uint64_t arch_user_protection_enable(void): SUM is clear except inside
 // the accessors, so S-mode can't touch U pages anyway; and never execute
 // them (U pages can't be executed in S-mode at all).

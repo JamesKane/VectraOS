@@ -13,7 +13,8 @@
 // fault again. The check needs a scratch register without touching memory,
 // hence the add/sub exchange of sp and x0 (as Linux does). TPIDRRO_EL0
 // briefly holds x0 on that path, so it is kernel scratch: user mode always
-// gets it back as 0.
+// gets it back as 0. Such a frame (slot + 16) keeps no record of the
+// stack it left, so it is never resumed: arch_exception panics.
 //
 // From EL0 (slots 8-15) the stack is SP_EL1, which is the thread's kernel
 // stack top (user frames sit right at the top, so popping one leaves it
@@ -114,6 +115,10 @@ exception_common:
     mov     x0, sp
     bl      arch_exception
 
+    // Masked before ELR and SPSR are written, as on the way back to EL0:
+    // an interrupt between the writes and the eret would replace them.
+    // (arch_exception returns masked today; this doesn't depend on it.)
+    msr     daifset, #0xf
     ldp     x1, x2, [sp, #FRAME_ELR]
     msr     elr_el1, x1
     msr     spsr_el1, x2
@@ -192,7 +197,7 @@ exception_common_user:
     add     sp, sp, #FRAME_SIZE
     eret
 
-// void arch_enter_user(x0 pc, x1 sp, x2 arg0, x3 arg1, x4 kernel_top):
+// void arch_enter_user(x0 pc, x1 sp, x2 arg0, x3 arg1, x4 arg2, x5 kernel_top):
 // EL0t with interrupts unmasked.
 .globl arch_enter_user
 .type arch_enter_user, %function

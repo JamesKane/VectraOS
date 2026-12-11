@@ -35,6 +35,7 @@ With no channel left the process is killed, with return code `CROI_TASK_RETCODE_
 A channel whose user end is closed is skipped.
 
 The exception types are `CROI_EXCP_GENERAL`, `CROI_EXCP_FATAL_PAGE_FAULT`, `CROI_EXCP_UNDEFINED_INSTRUCTION`, `CROI_EXCP_SW_BREAKPOINT`, `CROI_EXCP_HW_BREAKPOINT`, `CROI_EXCP_UNALIGNED_ACCESS` and `CROI_EXCP_POLICY_ERROR`.
+What the machine raises for itself while a thread runs (an NMI or machine check on amd64, an SError other than a contained one or an FIQ on arm64) is never the thread's exception: the kernel handles it or stops.
 A debugger channel also gets `CROI_EXCP_THREAD_STARTING`, `CROI_EXCP_THREAD_EXITING` (no registers, and the reply is ignored) and, on a job, `CROI_EXCP_PROCESS_STARTING`.
 At `CROI_EXCP_THREAD_STARTING` and `CROI_EXCP_PROCESS_STARTING` a debugger's changes to the program counter, the stack pointer and the first three argument registers are used; the other registers are not (a new thread starts with them clear).
 While a thread is in an exception, object_get_info(2) `CROI_INFO_THREAD_EXCEPTION_REPORT` gives its `croi_exception_report_t`, and thread_read_state(2) its registers.

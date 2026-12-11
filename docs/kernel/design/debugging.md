@@ -124,8 +124,11 @@ cpu.S `arch_debug_*`; task.h):
 - amd64: TF in the frame's RFLAGS (stays until cleared); DR0-3 (0 or user
   addresses), DR6 (user bits B0-3, BD, BS, BT) and DR7 (L/G0-3, RW/LEN;
   LE/GE/bit 10 forced). A user #DB is HW_BREAKPOINT with DR6 saved for the
-  debugger and reset; a kernel #DB (a user watchpoint hit by a user copy)
-  is ignored.
+  debugger and reset. A kernel #DB (a user watchpoint hit by a user copy,
+  or one MOV SS or POP SS left pending to the next kernel entry) is taken
+  on IST4 by the entry code, which resets DR6 and returns; it never
+  reaches Swift (cpu.md, Exceptions). ObjectSuite's DebugEntryChecks arm
+  a watchpoint and run MOV SS then SYSCALL, and MOV SS then INT3.
 - arm64: MDSCR_EL1.SS per thread plus SPSR.SS in the frame (one
   instruction per write, Zircon's); breakpoint and watchpoint pairs up to
   ID_AA64DFR0_EL1's counts, EL0 only (control registers rebuilt from

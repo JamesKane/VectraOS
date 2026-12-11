@@ -352,33 +352,54 @@ enum X86ApStartup {
 #endif
 
 /// This CPU's own stacks for faults that can't use the current one: amd64
-/// IST1 (NMI, #DF, #MC) in its own TSS and GDT, arm64/rv64 the emergency
-/// stack the exception entry switches to on overflow. Guarded, permanent.
+/// IST1-4 (NMI, #DF, #MC, #DB) in its own TSS and GDT, each with this
+/// CPU's PerCpu at its base for the entry to load GS from; arm64/rv64 the
+/// emergency stack the exception entry switches to on overflow. Guarded,
+/// permanent. `emergency_stack_top` is IST1's on amd64.
 enum CpuStacks {
     static func installThisCpu() {
-        let stack: StackRange
-        do throws(VmError) {
-            stack = try KernelStack().keepForever()
-        } catch {
-            panic("cpu: no memory for an exception stack")
-        }
         let record = Cpu.here
+        let stack = newStack()
         record.pointee.arch.emergency_stack_top = stack.top
-        // Every CPU the same way (they are alike: a mixed system would turn
-        // it off for all).
-        croi_user_protection = arch_user_protection_enable() != 0 ? 1 : 0
+        // The boot CPU decides, and every other CPU must match it: a CPU
+        // with the protection on while `croi_user_protection` said off
+        // would refuse every user copy (no stac on amd64) and retry it
+        // forever. A mixed system isn't supported.
+        let on = arch_user_protection_enable() != 0
+        if record.pointee.number == 0 {
+            croi_user_protection = on ? 1 : 0
+        } else if on != (croi_user_protection != 0) {
+            panic("cpu: user-access protection (SMAP, PAN) unlike the boot CPU's")
+        }
         arch_user_counter_enable()
         arch_debug_cpu_init()  // arm64: the OS lock off (K13g)
         #if arch(x86_64)
+        var ists = InlineArray<4, UInt64>(repeating: 0)
+        ists[0] = stack.top
+        for i in 1..<4 { ists[i] = newStack().top }
+        for i in 0..<4 {
+            // The PerCpu at the stack's base: the NMI, #DF and #MC entry's.
+            unsafe UnsafeMutablePointer<UInt64>(bitPattern: UInt(ists[i] - KernelStack.size))!.pointee =
+                UInt64(arch_percpu())
+        }
         // GDT (8 entries) and TSS (104 bytes plus the I/O bitmap and its
         // terminating byte: IoPorts), never freed.
         guard let gdt = unsafe heap.allocate(size: 64, alignment: 16),
               let tss = unsafe heap.allocate(size: 104 + 8192 + 1, alignment: 16)
         else { panic("cpu: no memory for GDT/TSS") }
-        unsafe arch_install_cpu_descriptors(gdt, tss, stack.top)
+        var span = ists.mutableSpan
+        span.withUnsafeMutableBufferPointer { unsafe arch_install_cpu_descriptors(gdt, tss, $0.baseAddress!) }
         record.pointee.arch.tss = UInt64(UInt(bitPattern: tss))
         arch_syscall_init()
         #endif
+    }
+
+    private static func newStack() -> StackRange {
+        do throws(VmError) {
+            return try KernelStack().keepForever()
+        } catch {
+            panic("cpu: no memory for an exception stack")
+        }
     }
 
     /// The stack installed for this CPU (0 before `installThisCpu`).

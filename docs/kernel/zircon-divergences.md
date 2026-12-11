@@ -419,6 +419,16 @@ matches the pinned tree where upstream docs or expectations say otherwise).
   a recoverable SError to the faulting process is planned (Zircon only
   counts SErrors). Kind: deliberate / not yet. Impact: arm64 hardware
   errors.
+- **amd64 #DB on its own stack** — #DB runs on IST4 (Zircon at the pin
+  gives only NMI, #MC and #DF stacks of their own): a #DB left pending
+  by MOV SS or POP SS arrives at syscall_entry's first instruction on the
+  user's rsp (CVE-2018-8897). A kernel-mode #DB resets DR6 and returns in
+  the entry code; NMI, #DF and #MC each have an IST and load GS from
+  it, as Zircon's NMI entry does. Kind: deliberate (a fix). Impact: none
+  visible.
+- **amd64 NMI and #MC from user mode** — the system's, never the
+  process's exception: an NMI nobody asked for and any #MC panic, with
+  MCG_STATUS and the banks' status. Kind: deliberate. Impact: none.
 - **Thread info** — page-fault and lock-contention time aren't tracked.
   Kind: not yet. Impact: profilers.
 
