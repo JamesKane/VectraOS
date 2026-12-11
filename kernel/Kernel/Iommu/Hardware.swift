@@ -2,6 +2,7 @@ import _Volatile
 import CKernel
 import Fmt
 import PageTables
+import Synchronization
 
 /// A unit's registers, mapped at `registers`.
 protocol RegisterBlock {
@@ -62,8 +63,11 @@ struct DomainIds {
 
 /// What the drivers share around their hardware.
 extension Iommus {
-    /// Polls until `done`, one second at most.
+    /// Polls until `done`, one second at most (TIMED_OUT). A debug build's
+    /// self-test may make it fail at once (`IommuFaults`, INTERNAL_ERROR:
+    /// as a command error the driver recovered from).
     static func wait(until done: () -> Bool) throws(Status) {
+        if IommuFaults.fails() { throw .internalError }
         let giveUp = Clock.now() + 1_000_000_000
         while !done() {
             guard Clock.now() < giveUp else { throw .timedOut }
@@ -106,6 +110,29 @@ extension Iommus {
         console.write(".")
         console.write(decimal: UInt64(id & 7))
     }
+
+    /// A unit whose queue stopped for good (a command or a wait timed out,
+    /// or an error it can't recover from): said once. From then on its
+    /// commands fail at once, so invalidations report false (pins stay,
+    /// quarantined), claims are refused and detaches keep their domains.
+    /// Nothing resets it.
+    static func wedge(_ wedged: inout Bool, _ what: StaticString, _ base: UInt64) {
+        guard !wedged else { return }
+        wedged = true
+        wedgedUnits.wrappingAdd(1, ordering: .relaxed)
+        guard let console = panicConsole else { return }
+        console.write("iommu: ")
+        console.write(what)
+        console.write(" ")
+        console.write(hex: base)
+        console.write(" stopped answering its queue; its devices keep what they have, and nothing more\n")
+    }
+
+    static let wedgedUnits = Atomic<UInt64>(0)
+
+    /// Claims undone whose undoing the unit didn't confirm: their domains,
+    /// tables and ids kept for good (self-test).
+    static let keptClaims = Atomic<UInt64>(0)
 
     /// The line after a batch whose first four records were logged.
     static func logUnshown(_ count: Int, _ what: StaticString) {

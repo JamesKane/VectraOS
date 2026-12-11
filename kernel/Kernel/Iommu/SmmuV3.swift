@@ -154,17 +154,24 @@ enum SmmuV3 {
         return try attach(unit, streams: streams, count: count, deviceId: 0, named: node)
     }
 
+    /// Stage-1 translated: claimed.
+    private static func claimed(_ word0: UInt64) -> Bool { (word0 >> 1) & 7 == 0b101 }
+
+    /// STE word 1's SHCFG, which a bypassing stream's transactions take.
+    private static var shareabilityConfig: UInt64 { 3 << 44 }
+
     /// The streams' entries, each pointing at one context descriptor over
-    /// a domain of their own.
+    /// a domain of their own. ALREADY_BOUND if one is claimed (checked again
+    /// where the entries are written: two claims race), BAD_STATE if the
+    /// unit is wedged. If an entry's sync fails, every entry written gets
+    /// its old words back (`Iommus.undoClaim`).
     private static func attach(_ unit: SmmuUnitPointer, streams: InlineArray<8, UInt32>, count: Int, deviceId: UInt16,
                                named: UInt32) throws(Status) -> IoDomainPointer {
         for i in 0..<count where streams[i] >= unit.pointee.streams { throw .outOfRange }
         let asidLimit = unit.pointee.asid16 ? 1024 : 256
         let id = try unit.pointee.lock.withLock { () throws(Status) -> UInt16 in
-            for i in 0..<count {
-                let word0 = unsafe unit.entry(streams[i]).pointee
-                if (word0 >> 1) & 7 == 0b101 { throw .alreadyBound }  // stage-1 translated: claimed
-            }
+            guard !unit.pointee.wedged else { throw .badState }
+            for i in 0..<count where claimed(unsafe unit.entry(streams[i]).pointee) { throw .alreadyBound }
             return try unit.pointee.asids.claim(1..<asidLimit)
         }
         guard let domain = IoDomains.make(.smmu, unit: unit.address, id: id, deviceId: deviceId, levels: 4) else {
@@ -172,8 +179,7 @@ enum SmmuV3 {
             throw .noMemory
         }
         guard let context = IoDomains.zeroedPage() else {
-            IoDomains.free(domain)
-            freeAsid(unit, id)
+            free(domain)
             throw .noMemory
         }
         domain.pointee.extra = context
@@ -199,42 +205,68 @@ enum SmmuV3 {
                 }
             }
         } catch {
-            IoDomains.free(domain)
-            pmm.free(context)
-            freeAsid(unit, id)
+            free(domain)
             throw error
         }
         unit.writeContext(context, root: domain.pointee.root, asid: id)
+        // Each stream's first two words as they were, for those written.
+        var saved = InlineArray<8, (UInt64, UInt64)>(repeating: (0, 0))
+        var written = 0
         do throws(Status) {
             try unit.pointee.lock.withLock { () throws(Status) in
+                for i in 0..<count where claimed(unsafe unit.entry(streams[i]).pointee) { throw .alreadyBound }
                 for i in 0..<count {
                     let sid = streams[i], entry = unsafe unit.entry(sid)
+                    saved[i] = unsafe (entry.pointee, (entry + 1).pointee)
+                    written = i + 1
                     // Never invalid: a stream firmware left scanning out
                     // would fault on an invalid entry (C_BAD_STE). The entry
-                    // is valid and bypass (or abort) throughout; its second
-                    // word, which bypass doesn't read for these, changes
-                    // first, then its first, one 64-bit store, makes it
-                    // translate.
-                    do throws(Status) {
-                        unsafe (entry + 1).pointee = unit.pointee.coherent ? (1 << 2 | 1 << 4 | 3 << 6) : 0  // CD fetch attributes
-                        try unit.syncEntryLocked(sid)
-                        unsafe entry.pointee = (context & ~0x3F) | 0b101 << 1 | 1  // S1 translate, one CD, valid
-                        try unit.syncEntryLocked(sid)
-                    } catch {
-                        // Those made so far, and this one, released again.
-                        // No pages of anyone's are mapped yet.
-                        for j in 0...i { _ = releaseLocked(unit, streams[j]) }
-                        throw error
-                    }
+                    // stays valid, bypass (or abort), while its second word
+                    // changes: the CD fetch attributes, SHCFG kept, as a
+                    // bypassing stream's transactions take it. Then its first
+                    // word, one 64-bit store, makes it translate.
+                    let fetch: UInt64 = unit.pointee.coherent ? (1 << 2 | 1 << 4 | 3 << 6) : 0
+                    unsafe (entry + 1).pointee = fetch | saved[i].1 & shareabilityConfig
+                    try unit.syncEntryLocked(sid)
+                    unsafe entry.pointee = (context & ~0x3F) | 0b101 << 1 | 1  // S1 translate, one CD, valid
+                    try unit.syncEntryLocked(sid)
                 }
             }
         } catch {
-            IoDomains.free(domain)
-            pmm.free(context)
-            freeAsid(unit, id)
+            guard written > 0 else {
+                free(domain)
+                throw error
+            }
+            // Back as they were, valid throughout (the second word, then
+            // the first), and whatever the streams cached under the ASID.
+            // The tables already held the ITS doorbell and the RMRs.
+            let confirmed = unit.pointee.lock.withLock { () -> Bool in
+                var done = true
+                for i in 0..<written {
+                    let sid = streams[i], entry = unsafe unit.entry(sid)
+                    unsafe (entry + 1).pointee = saved[i].1
+                    done = Iommus.completed { () throws(Status) in try unit.syncEntryLocked(sid) } && done
+                    unsafe entry.pointee = saved[i].0
+                    done = Iommus.completed { () throws(Status) in try unit.syncEntryLocked(sid) } && done
+                }
+                return Iommus.completed { () throws(Status) in
+                    try unit.submitLocked(0x11 | UInt64(id) << 48, 0)  // CMD_TLBI_NH_ASID
+                    try unit.syncLocked()
+                } && done
+            }
+            Iommus.undoClaim(domain, confirmed: confirmed)
             throw error
         }
         return domain
+    }
+
+    /// The domain, its tables, its CD and its ASID (nothing points at them).
+    static func free(_ domain: IoDomainPointer) {
+        let unit = SmmuUnitPointer(address: domain.pointee.unit)
+        let id = domain.pointee.domainId, context = domain.pointee.extra
+        IoDomains.free(domain)
+        if context != 0 { pmm.free(context) }
+        freeAsid(unit, id)
     }
 
     /// The device's streams abort, or those with reserved memory (an RMR)
@@ -242,7 +274,7 @@ enum SmmuV3 {
     /// tables, CD and ASID go.
     static func detach(_ domain: IoDomainPointer) -> Bool {
         let unit = SmmuUnitPointer(address: domain.pointee.unit)
-        let id = domain.pointee.domainId, context = domain.pointee.extra
+        let id = domain.pointee.domainId
         var streams = InlineArray<8, UInt32>(repeating: 0)
         var count = 0
         if domain.pointee.named != 0 {
@@ -254,13 +286,13 @@ enum SmmuV3 {
         let blocked = unit.pointee.lock.withLock {
             var done = true
             for i in 0..<count where !releaseLocked(unit, streams[i]) { done = false }
-            unit.submitLocked(0x11 | UInt64(id) << 48, 0)  // CMD_TLBI_NH_ASID
-            return Iommus.completed { () throws(Status) in try unit.syncLocked() } && done
+            return Iommus.completed { () throws(Status) in
+                try unit.submitLocked(0x11 | UInt64(id) << 48, 0)  // CMD_TLBI_NH_ASID
+                try unit.syncLocked()
+            } && done
         }
         guard blocked else { return false }
-        IoDomains.free(domain)
-        pmm.free(context)
-        freeAsid(unit, id)
+        free(domain)
         return true
     }
 
@@ -648,6 +680,8 @@ struct SmmuUnit: ~Copyable {
     var asids = DomainIds(kept: 1)  // ASID 0
     var bound = false
     var faults: UInt64 = 0
+    /// The queue stopped for good (`Iommus.wedge`).
+    var wedged = false
 }
 
 @safe struct SmmuUnitPointer: RegisterBlock {
@@ -700,7 +734,10 @@ struct SmmuUnit: ~Copyable {
         guard let record = Iommus.allocateRecord(SmmuUnit(
             registers: registers, registerBase: node.registerBase, iortIndex: index,
             coherent: idr0 & (1 << 4) != 0 || node.coherent, asid16: idr0 & (1 << 12) != 0,
-            outputSize: UInt64(min(idr5 & 7, 5)))) else { throw .noMemory }
+            outputSize: UInt64(min(idr5 & 7, 5)))) else {
+            try? kernelAspace.free(registers)
+            throw .noMemory
+        }
         let unit = SmmuUnitPointer(address: record)
 
         // A linear stream table of bypass entries reaching every stream id
@@ -712,8 +749,16 @@ struct SmmuUnit: ~Copyable {
         let pages = bytes / KernelLayout.pageSize
         var align = 12
         while UInt64(1) << UInt64(align) < bytes { align += 1 }
-        guard let table = pmm.allocateContiguous(pages, alignLog2: align, .mmu),
-              let commands = IoDomains.zeroedPage(), let events = IoDomains.zeroedPage() else { throw .noMemory }
+        let table = pmm.allocateContiguous(pages, alignLog2: align, .mmu)
+        let commands = IoDomains.zeroedPage(), events = IoDomains.zeroedPage()
+        guard let table, let commands, let events else {
+            if let table { for i in 0..<pages { pmm.free(table + i * KernelLayout.pageSize) } }
+            if let commands { pmm.free(commands) }
+            if let events { pmm.free(events) }
+            unsafe heap.free(UnsafeMutableRawPointer(bitPattern: UInt(record))!)
+            try? kernelAspace.free(registers)
+            throw .noMemory
+        }
         unit.pointee.streamTable = table
         unit.pointee.streams = UInt32(1 << log2)
         unit.pointee.commandQueue = commands
@@ -741,10 +786,11 @@ struct SmmuUnit: ~Copyable {
         unit.write32(SmmuV3.eventConsumer, 0)
         try unit.setControl(SmmuV3.commandQueueEnable | SmmuV3.eventQueueEnable)
         // Whatever it cached goes: configuration, then non-secure TLBs.
+        // The unit holds the tables from here: kept, whatever fails.
         try unit.pointee.lock.withLock { () throws(Status) in
-            unit.submitLocked(0x04, 31)  // CMD_CFGI_ALL
-            unit.submitLocked(0x10, 0)   // CMD_TLBI_NH_ALL
-            unit.submitLocked(0x30, 0)   // CMD_TLBI_NSNH_ALL
+            try unit.submitLocked(0x04, 31)  // CMD_CFGI_ALL
+            try unit.submitLocked(0x10, 0)   // CMD_TLBI_NH_ALL
+            try unit.submitLocked(0x30, 0)   // CMD_TLBI_NSNH_ALL
             try unit.syncLocked()
         }
         if node.eventInterrupt != 0,
@@ -777,13 +823,20 @@ struct SmmuUnit: ~Copyable {
 
     // MARK: Commands (unit lock held)
 
-    /// Queues one 16-byte command; waits while the queue is full.
-    func submitLocked(_ word0: UInt64, _ word1: UInt64) {
+    /// Queues one 16-byte command; waits while the queue is full (one
+    /// second, then the unit is wedged). BAD_STATE on a wedged unit.
+    func submitLocked(_ word0: UInt64, _ word1: UInt64) throws(Status) {
+        guard !pointee.wedged else { throw .badState }
         let size: UInt32 = 1 << SmmuV3.commandLog2
         let producer = pointee.commandProducerValue
         let next = (producer + 1) & (2 * size - 1)  // index and wrap bit
         // Full: same index, different wrap.
-        while (producer ^ (read32(SmmuV3.commandConsumer) & (2 * size - 1))) == size { arch_spin_pause() }
+        do throws(Status) {
+            try Iommus.wait { (producer ^ (read32(SmmuV3.commandConsumer) & (2 * size - 1))) != size }
+        } catch {
+            if error == .timedOut { Iommus.wedge(&pointee.wedged, "SMMUv3", pointee.registerBase) }
+            throw error
+        }
         let index = UInt64(producer & (size - 1))
         let at = unsafe UnsafeMutablePointer<UInt64>(bitPattern: UInt(KernelLayout.physmap(pointee.commandQueue) + index * 16))!
         unsafe at[0] = word0
@@ -798,17 +851,23 @@ struct SmmuUnit: ~Copyable {
         write32(SmmuV3.commandProducer, next)
     }
 
-    /// CMD_SYNC, then waits until the SMMU has consumed it: every earlier
-    /// command has completed. A command error is logged, and the command
-    /// skipped: the queue stops at it until it is replaced (by a CMD_SYNC,
-    /// as Linux's arm_smmu_cmdq_skip_err does) and the error acknowledged.
+    /// CMD_SYNC, then waits until the SMMU has consumed it (one second,
+    /// then the unit is wedged): every earlier command has completed. A
+    /// command error is logged, and the command skipped: the queue stops at
+    /// it until it is replaced (by a CMD_SYNC, as Linux's
+    /// arm_smmu_cmdq_skip_err does) and the error acknowledged.
     func syncLocked() throws(Status) {
-        submitLocked(0x46, 0)  // CMD_SYNC, no completion signal
+        try submitLocked(0x46, 0)  // CMD_SYNC, no completion signal
         let target = pointee.commandProducerValue
         let mask: UInt32 = (2 << SmmuV3.commandLog2) - 1
-        try Iommus.wait {
-            if (read32(SmmuV3.gerror) ^ read32(SmmuV3.gerrorN)) & 1 != 0 { return true }  // CMDQ_ERR
-            return read32(SmmuV3.commandConsumer) & mask == target
+        do throws(Status) {
+            try Iommus.wait {
+                if (read32(SmmuV3.gerror) ^ read32(SmmuV3.gerrorN)) & 1 != 0 { return true }  // CMDQ_ERR
+                return read32(SmmuV3.commandConsumer) & mask == target
+            }
+        } catch {
+            if error == .timedOut { Iommus.wedge(&pointee.wedged, "SMMUv3", pointee.registerBase) }
+            throw error
         }
         if (read32(SmmuV3.gerror) ^ read32(SmmuV3.gerrorN)) & 1 != 0 {
             let consumer = read32(SmmuV3.commandConsumer)
@@ -823,7 +882,8 @@ struct SmmuUnit: ~Copyable {
             unsafe at[1] = 0
             flushTables(pointee.commandQueue + failed * 16, 16)
             arch_device_write_barrier()
-            write32(SmmuV3.gerrorN, read32(SmmuV3.gerror))
+            // CMDQ_ERR only: the others are drainEvents' to report.
+            write32(SmmuV3.gerrorN, read32(SmmuV3.gerrorN) ^ 1)
             throw .internalError
         }
     }
@@ -831,15 +891,17 @@ struct SmmuUnit: ~Copyable {
     /// After a stream table entry changed: the SMMU drops its copy.
     func syncEntryLocked(_ sid: UInt32) throws(Status) {
         flushTables(pointee.streamTable + UInt64(sid) * 64, 64)
-        submitLocked(0x03 | UInt64(sid) << 32, 1)  // CMD_CFGI_STE, leaf
+        try submitLocked(0x03 | UInt64(sid) << 32, 1)  // CMD_CFGI_STE, leaf
         try syncLocked()
     }
 
     /// A domain's cached translations go.
     func invalidateAsid(_ asid: UInt16) -> Bool {
         pointee.lock.withLock {
-            submitLocked(0x11 | UInt64(asid) << 48, 0)  // CMD_TLBI_NH_ASID
-            return Iommus.completed { () throws(Status) in try syncLocked() }
+            Iommus.completed { () throws(Status) in
+                try submitLocked(0x11 | UInt64(asid) << 48, 0)  // CMD_TLBI_NH_ASID
+                try syncLocked()
+            }
         }
     }
 

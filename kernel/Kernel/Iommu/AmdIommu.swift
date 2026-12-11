@@ -18,10 +18,11 @@ import Synchronization
 /// event log, whose interrupt is an MSI the kernel programs into the
 /// IOMMU's own PCI function (ECAM from the MCFG). A claimed device's entry
 /// points at an `IoDomain` of 4-level host page tables; a released one's
-/// is valid with translation off and no permissions: blocked.
+/// is valid with translation off and no permissions: blocked. Interrupt
+/// remapping is InterruptRemapping.swift's (K12g).
 ///
-/// Not yet: interrupt remapping, device-specific IVHD scopes (a unit covers
-/// its whole segment but itself), ATS, 5- and 6-level tables.
+/// Not yet: device-specific IVHD scopes (a unit covers its whole segment
+/// but itself), ATS, 5- and 6-level tables.
 enum Amdvi {
     nonisolated(unsafe) static var units = InlineArray<8, UInt64>(repeating: 0)
     nonisolated(unsafe) static var unitCount = 0
@@ -138,8 +139,10 @@ enum Amdvi {
                 if extended {
                     unit.write64(Amdvi.control, unit.read64(Amdvi.control) | 1 << 17 | 1 << 50)  // GAEn, XTEn
                 }
-                unit.submitLocked(0, 8 << 28, 0, 0)  // INVALIDATE_IOMMU_ALL
-                try? unit.waitLocked()
+                _ = Iommus.completed { () throws(Status) in
+                    try unit.submitLocked(0, 8 << 28, 0, 0)  // INVALIDATE_IOMMU_ALL
+                    try unit.waitLocked()
+                }
             }
         }
         InterruptRemapping.enabled = true
@@ -147,14 +150,20 @@ enum Amdvi {
     }
 
     /// After an interrupt table entry changed: every unit drops its caches.
-    static func invalidateInterrupts() {
+    /// False if one didn't confirm it.
+    static func invalidateInterrupts() -> Bool {
+        var done = true
         for i in 0..<unitCount {
             let unit = AmdviUnitPointer(address: units[i])
-            unit.pointee.lock.withLock {
-                unit.submitLocked(0, 8 << 28, 0, 0)  // INVALIDATE_IOMMU_ALL (IASup is required)
-                try? unit.waitLocked()
+            let confirmed = unit.pointee.lock.withLock {
+                Iommus.completed { () throws(Status) in
+                    try unit.submitLocked(0, 8 << 28, 0, 0)  // INVALIDATE_IOMMU_ALL (IASup is required)
+                    try unit.waitLocked()
+                }
             }
+            done = done && confirmed
         }
+        return done
     }
 
     static func unbind(_ address: UInt64) {
@@ -177,24 +186,33 @@ enum Amdvi {
 
     // MARK: Devices
 
+    /// Claimed: valid, translation valid, a paging mode.
+    private static func claimed(_ word0: UInt64) -> Bool { word0 & 3 == 3 && (word0 >> 9) & 7 != 0 }
+
     /// Claims `deviceId`: a domain of its own (unity ranges naming it
     /// identity mapped) and its device table entry pointed at it.
+    /// ALREADY_BOUND if it is claimed (checked again where the entry is
+    /// written: two claims race), BAD_STATE if the unit is wedged. If the
+    /// invalidation after the write fails, the entry gets its old words
+    /// back (`Iommus.undoClaim`).
     static func attach(_ unit: AmdviUnitPointer, deviceId: UInt16) throws(Status) -> IoDomainPointer {
         guard deviceId != unit.pointee.iommuDeviceId else { throw .outOfRange }
         let id = try unit.pointee.lock.withLock { () throws(Status) -> UInt16 in
-            let low = unsafe unit.entry(deviceId).pointee
-            // Claimed: valid, translation valid, a paging mode.
-            if low & 3 == 3, (low >> 9) & 7 != 0 { throw .alreadyBound }
+            guard !unit.pointee.wedged else { throw .badState }
+            if claimed(unsafe unit.entry(deviceId).pointee) { throw .alreadyBound }
             return try unit.pointee.domains.claim(1..<1024)
         }
         guard let domain = IoDomains.make(.amd, unit: unit.address, id: id, deviceId: deviceId, levels: 4) else {
             freeId(unit, id)
             throw .noMemory
         }
+        var saved: (UInt64, UInt64)? = nil  // the entry's first two words, once written
         do throws(Status) {
             try mapUnityRanges(domain, unit)
             try unit.pointee.lock.withLock { () throws(Status) in
                 let entry = unsafe unit.entry(deviceId)
+                if claimed(unsafe entry.pointee) { throw .alreadyBound }
+                saved = unsafe (entry.pointee, (entry + 1).pointee)
                 // Domain first, then valid + translation valid + mode 4 +
                 // IR + IW with the root.
                 unsafe (entry + 1).pointee = UInt64(id)
@@ -202,11 +220,28 @@ enum Amdvi {
                 try unit.invalidateDeviceLocked(deviceId, domain: id)
             }
         } catch {
-            IoDomains.free(domain)
-            freeId(unit, id)
+            guard let saved else {
+                free(domain)
+                throw error
+            }
+            let confirmed = unit.pointee.lock.withLock {
+                let entry = unsafe unit.entry(deviceId)
+                unsafe entry.pointee = saved.0
+                unsafe (entry + 1).pointee = saved.1
+                return Iommus.completed { () throws(Status) in try unit.invalidateDeviceLocked(deviceId, domain: id) }
+            }
+            Iommus.undoClaim(domain, confirmed: confirmed)
             throw error
         }
         return domain
+    }
+
+    /// The domain, its tables and its id (nothing points at them).
+    static func free(_ domain: IoDomainPointer) {
+        let unit = AmdviUnitPointer(address: domain.pointee.unit)
+        let id = domain.pointee.domainId
+        IoDomains.free(domain)
+        freeId(unit, id)
     }
 
     /// Blocks the device (valid, translation on in mode 0: no paging, no
@@ -221,8 +256,7 @@ enum Amdvi {
             return Iommus.completed { () throws(Status) in try unit.invalidateDeviceLocked(deviceId, domain: id) }
         }
         guard blocked else { return false }
-        IoDomains.free(domain)
-        freeId(unit, id)
+        free(domain)
         return true
     }
 
@@ -327,6 +361,13 @@ struct AmdviUnit: ~Copyable {
     var descriptor: UInt64 = 0
     var descriptorSize = 0
     var faults: UInt64 = 0
+    /// The queue stopped for good (`Iommus.wedge`).
+    var wedged = false
+    /// The capability header's NpCache: the unit caches not-present
+    /// entries (as an emulated one may), so a map is invalidated too.
+    var cachesNotPresent = false
+    /// Event log overflows, each restarted.
+    var eventOverflows: UInt64 = 0
 }
 
 @safe struct AmdviUnitPointer: RegisterBlock {
@@ -350,14 +391,23 @@ struct AmdviUnit: ~Copyable {
         let registers = try Registers.map(ivhd.registerBase, size: 4 * KernelLayout.pageSize).registers
         guard let record = Iommus.allocateRecord(AmdviUnit(
             registers: registers, registerBase: ivhd.registerBase, segment: ivhd.segment,
-            iommuDeviceId: ivhd.deviceId)) else { throw .noMemory }
+            iommuDeviceId: ivhd.deviceId)) else {
+            try? kernelAspace.free(registers)
+            throw .noMemory
+        }
         let unit = AmdviUnitPointer(address: record)
 
         // Off while the tables change (firmware may have left it on).
         unit.write64(Amdvi.control, 0)
-        guard let table = pmm.allocateContiguous(512, alignLog2: 12, .mmu),
-              let commands = IoDomains.zeroedPage(), let events = IoDomains.zeroedPage(),
-              let semaphore = IoDomains.zeroedPage() else { throw .noMemory }
+        let table = pmm.allocateContiguous(512, alignLog2: 12, .mmu)
+        let commands = IoDomains.zeroedPage(), events = IoDomains.zeroedPage(), semaphore = IoDomains.zeroedPage()
+        guard let table, let commands, let events, let semaphore else {
+            if let table { for i in 0..<UInt64(512) { pmm.free(table + i * KernelLayout.pageSize) } }
+            for page in [commands, events, semaphore] as InlineArray<3, UInt64?> { if let page { pmm.free(page) } }
+            unsafe heap.free(UnsafeMutableRawPointer(bitPattern: UInt(record))!)
+            try? kernelAspace.free(registers)
+            throw .noMemory
+        }
         unsafe UnsafeMutableRawPointer(bitPattern: UInt(KernelLayout.physmap(table)))!
             .initializeMemory(as: UInt8.self, repeating: 0, count: 512 * Int(KernelLayout.pageSize))
         unit.pointee.deviceTable = table
@@ -374,10 +424,11 @@ struct AmdviUnit: ~Copyable {
         var control = Amdvi.iommuEnable | Amdvi.eventLogEnable | Amdvi.coherent | Amdvi.commandBufferEnable
         if unit.setUpEventInterrupt(ivhd) { control |= Amdvi.eventInterruptEnable }
         unit.write64(Amdvi.control, control)
-        // Whatever it cached from firmware's tables goes.
+        // Whatever it cached from firmware's tables goes. The unit is on
+        // with these tables from here: kept, whatever fails.
         try unit.pointee.lock.withLock { () throws(Status) in
             if unit.read64(Amdvi.extendedFeatures) & (1 << 6) != 0 {  // IASup
-                unit.submitLocked(0, 8 << 28, 0, 0)                   // INVALIDATE_IOMMU_ALL
+                try unit.submitLocked(0, 8 << 28, 0, 0)               // INVALIDATE_IOMMU_ALL
             }
             try unit.waitLocked()
         }
@@ -400,6 +451,11 @@ struct AmdviUnit: ~Copyable {
         func read16(_ offset: UInt64) -> UInt16 { unsafe VolatileMappedRegister<UInt16>(unsafeBitPattern: UInt(cfg + offset)).load() }
         func write16(_ offset: UInt64, _ v: UInt16) { unsafe VolatileMappedRegister<UInt16>(unsafeBitPattern: UInt(cfg + offset)).store(v) }
         func write32(_ offset: UInt64, _ v: UInt32) { unsafe VolatileMappedRegister<UInt32>(unsafeBitPattern: UInt(cfg + offset)).store(v) }
+        func read32(_ offset: UInt64) -> UInt32 { unsafe VolatileMappedRegister<UInt32>(unsafeBitPattern: UInt(cfg + offset)).load() }
+        // The IOMMU's capability block (the IVHD's offset): NpCache, bit 26.
+        if ivhd.capabilityOffset >= 0x40, ivhd.capabilityOffset < 0x100 {
+            pointee.cachesNotPresent = read32(UInt64(ivhd.capabilityOffset)) & (1 << 26) != 0
+        }
         guard read16(6) & 0x10 != 0 else { return false }  // a capability list
         var cap = UInt64(read8(0x34) & 0xFC)
         var hops = 0
@@ -428,11 +484,18 @@ struct AmdviUnit: ~Copyable {
 
     // MARK: Commands (unit lock held)
 
-    /// Queues one command; waits for room if the ring is full.
-    func submitLocked(_ d0: UInt32, _ d1: UInt32, _ d2: UInt32, _ d3: UInt32) {
+    /// Queues one command; waits for room if the ring is full (one second,
+    /// then the unit is wedged). BAD_STATE on a wedged unit.
+    func submitLocked(_ d0: UInt32, _ d1: UInt32, _ d2: UInt32, _ d3: UInt32) throws(Status) {
+        guard !pointee.wedged else { throw .badState }
         let tail = pointee.commandTailValue
         let next = (tail + 16) % Amdvi.ringBytes
-        while read64(Amdvi.commandHead) & (Amdvi.ringBytes - 1) == next { arch_spin_pause() }
+        do throws(Status) {
+            try Iommus.wait { read64(Amdvi.commandHead) & (Amdvi.ringBytes - 1) != next }
+        } catch {
+            if error == .timedOut { Iommus.wedge(&pointee.wedged, "AMD-Vi", pointee.registerBase) }
+            throw error
+        }
         let at = unsafe UnsafeMutablePointer<UInt32>(bitPattern: UInt(KernelLayout.physmap(pointee.commandBuffer) + tail))!
         unsafe at[0] = d0
         unsafe at[1] = d1
@@ -443,38 +506,47 @@ struct AmdviUnit: ~Copyable {
     }
 
     /// COMPLETION_WAIT storing a new sequence number, polled (one second
-    /// at most): every command before it has finished.
+    /// at most, then the unit is wedged: an illegal command stops the
+    /// buffer, and nothing here writes one): every command before it has
+    /// finished.
     func waitLocked() throws(Status) {
         pointee.sequence += 1
         let value = pointee.sequence
         let semaphore = pointee.semaphore
-        submitLocked(UInt32(truncatingIfNeeded: semaphore) | 1,                           // S: store
-                     UInt32(truncatingIfNeeded: semaphore >> 32) & 0xF_FFFF | 1 << 28,  // opcode 1
-                     UInt32(truncatingIfNeeded: value), UInt32(truncatingIfNeeded: value >> 32))
+        try submitLocked(UInt32(truncatingIfNeeded: semaphore) | 1,                           // S: store
+                         UInt32(truncatingIfNeeded: semaphore >> 32) & 0xF_FFFF | 1 << 28,  // opcode 1
+                         UInt32(truncatingIfNeeded: value), UInt32(truncatingIfNeeded: value >> 32))
         let word = unsafe UnsafePointer<UInt64>(bitPattern: UInt(KernelLayout.physmap(semaphore)))!
-        try Iommus.wait {
-            unsafe VolatileMappedRegister<UInt64>(unsafeBitPattern: UInt(bitPattern: word)).load() == value
+        do throws(Status) {
+            try Iommus.wait {
+                unsafe VolatileMappedRegister<UInt64>(unsafeBitPattern: UInt(bitPattern: word)).load() == value
+            }
+        } catch {
+            if error == .timedOut { Iommus.wedge(&pointee.wedged, "AMD-Vi", pointee.registerBase) }
+            throw error
         }
     }
 
     /// After a device table entry changed: the entry and its domain's
     /// translations.
     func invalidateDeviceLocked(_ deviceId: UInt16, domain: UInt16) throws(Status) {
-        submitLocked(UInt32(deviceId), 2 << 28, 0, 0)  // INVALIDATE_DEVTAB_ENTRY
-        submitPagesLocked(domain)
+        try submitLocked(UInt32(deviceId), 2 << 28, 0, 0)  // INVALIDATE_DEVTAB_ENTRY
+        try submitPagesLocked(domain)
         try waitLocked()
     }
 
     /// INVALIDATE_IOMMU_PAGES for the whole domain (S, all address bits,
     /// with the directory caches).
-    private func submitPagesLocked(_ domain: UInt16) {
-        submitLocked(0, UInt32(domain) | 3 << 28, 0xFFFF_F000 | 3, 0x7FFF_FFFF)
+    private func submitPagesLocked(_ domain: UInt16) throws(Status) {
+        try submitLocked(0, UInt32(domain) | 3 << 28, 0xFFFF_F000 | 3, 0x7FFF_FFFF)
     }
 
     func invalidatePages(domain: UInt16) -> Bool {
         pointee.lock.withLock {
-            submitPagesLocked(domain)
-            return Iommus.completed { () throws(Status) in try waitLocked() }
+            Iommus.completed { () throws(Status) in
+                try submitPagesLocked(domain)
+                try waitLocked()
+            }
         }
     }
 
@@ -511,7 +583,21 @@ struct AmdviUnit: ~Copyable {
             }
             Iommus.logUnshown(logged, "events")
             write64(Amdvi.eventHead, head)
-            write64(Amdvi.status, 3)  // clear EventOverflow and EventLogInt (write 1 to clear)
+            write64(Amdvi.status, 2)  // EventLogInt (write 1 to clear)
+            // An overflow stopped the log (EventLogRun clear): it restarts
+            // only through EventLogEn, the log emptied (as FreeBSD's
+            // amd_event.c does it).
+            if read64(Amdvi.status) & 1 != 0 {
+                panicConsole?.write("iommu: AMD-Vi event log overflowed; restarted\n")
+                try? Iommus.wait { read64(Amdvi.status) & (1 << 3) == 0 }  // EventLogRun
+                let control = read64(Amdvi.control)
+                write64(Amdvi.control, control & ~Amdvi.eventLogEnable)
+                write64(Amdvi.eventHead, 0)
+                write64(Amdvi.eventTail, 0)
+                write64(Amdvi.status, 1)  // EventOverflow
+                write64(Amdvi.control, control | Amdvi.eventLogEnable)
+                pointee.eventOverflows += 1
+            }
         }
     }
 }

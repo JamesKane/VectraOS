@@ -233,6 +233,46 @@ enum TableFaults {
     }
 }
 
+/// A self-test's IOMMU wait failures (`Iommus.wait`): the arming thread's
+/// next but `after` waits succeed (as the hardware says), the `count` after
+/// them fail at once, as a command error the driver recovered from would.
+/// Release builds have the empty form (Release/Stages.swift).
+enum IommuFaults {
+    private static let thread = Atomic<UInt64>(0)
+    private static let skip = Atomic<Int>(0)
+    private static let left = Atomic<Int>(0)
+    private static let fired = Atomic<Int>(0)
+    private static let seen = Atomic<Int>(0)
+
+    static func arm(after: Int, count: Int = .max) {
+        skip.store(after, ordering: .relaxed)
+        left.store(count, ordering: .relaxed)
+        fired.store(0, ordering: .relaxed)
+        seen.store(0, ordering: .relaxed)
+        thread.store(Scheduler.current.address, ordering: .relaxed)
+    }
+
+    /// How many waits failed since `arm`, and how many there were.
+    static func disarm() -> (failed: Int, waits: Int) {
+        thread.store(0, ordering: .relaxed)
+        return (fired.load(ordering: .relaxed), seen.load(ordering: .relaxed))
+    }
+
+    static func fails() -> Bool {
+        let armed = thread.load(ordering: .relaxed)
+        guard armed != 0, armed == Scheduler.current.address else { return false }
+        seen.wrappingAdd(1, ordering: .relaxed)
+        if skip.load(ordering: .relaxed) > 0 {
+            skip.wrappingSubtract(1, ordering: .relaxed)
+            return false
+        }
+        guard left.load(ordering: .relaxed) > 0 else { return false }
+        left.wrappingSubtract(1, ordering: .relaxed)
+        fired.wrappingAdd(1, ordering: .relaxed)
+        return true
+    }
+}
+
 extension HandleTable {
     /// A table for a self-test that can't go on without one.
     static func forTest() -> HandleTable {

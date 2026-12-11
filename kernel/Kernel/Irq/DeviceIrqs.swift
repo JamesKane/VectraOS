@@ -331,7 +331,8 @@ enum DeviceIrqs {
             let mask: UInt64 = count >= 64 ? ~0 : (1 << UInt64(count)) - 1
             var first: UInt32 = 0
             while first + count <= msiVectorCount {
-                if unsafe inUse[cpu] & (mask << UInt64(first)) == 0 {
+                if unsafe inUse[cpu] & (mask << UInt64(first)) == 0,
+                   InterruptRemapping.usable(cpu: cpu, vector: msiFirstVector + first, count: count) {
                     // AMD-Vi remapping: their indices too, or not at all.
                     guard InterruptRemapping.allocateMsiIndices(cpu: cpu, vector: msiFirstVector + first, count: count) else {
                         return nil

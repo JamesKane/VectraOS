@@ -42,6 +42,39 @@ left out. `reserve` checks `candidate + size` for overflow before using it
 records and `DomainIds`. Command queues, fault drains and attach/detach stay
 per driver: their barriers, flushes and write order are the hardware's.
 
+Queues and failed claims, the same rule on every unit (review wave 4):
+
+- A submit waits for room through `Iommus.wait` (it spun forever, masked);
+  a wait that times out wedges the unit (`Iommus.wedge`, said once). A
+  wedged unit fails submits at once (BAD_STATE), confirms no invalidation
+  (so pins are quarantined), refuses claims, and its detaches keep their
+  domains. Nothing resets it.
+- A command error is recovered one way: the command at the queue's head
+  is replaced by the driver's fence, then the error acknowledged, and the
+  wait reports INTERNAL_ERROR (SMMUv3: CMD_SYNC for CMDQ_ERR; VT-d: an
+  invalidation wait at IQH for IQE, which left the queue stopped, so that
+  after about 128 waits the submit spun with no room; RISC-V: IOFENCE.C
+  at cqh for cmd_ill; a queue memory fault, cqmf, wedges). AMD-Vi's
+  COMPLETION_WAIT reports no error: a timeout wedges.
+- A claim saves the entry's words under the same hold of the unit's lock
+  as its write, and checks again there that the device isn't claimed (two
+  claims raced past a check made in an earlier hold). If an invalidation
+  after the write fails, the words are restored, with the detach's
+  invalidation (SMMUv3 adds TLBI_NH_ASID), and `Iommus.undoClaim` frees
+  the domain only if that was confirmed; if not, the domain, tables, id
+  and SMMUv3's CD are kept, counted (`Iommus.keptClaims`) and said. The
+  saved words, not a release, keep a stream in bypass or a device passed
+  through as it was (the claim left a live entry pointing at freed
+  tables, and on SMMUv3 aborted a stream that had been in bypass).
+- An interrupt-remapping entry whose change a unit didn't confirm is said
+  and never handed out again (`InterruptRemapping.unconfirmed`): the unit
+  may still deliver through what it cached.
+
+`IommuReviewSelfTest` checks these on QEMU's SMMUv3 (arm64) and RISC-V
+IOMMU (rv64) by failing the Nth wait (`IommuFaults`, tests only); VT-d's
+and AMD-Vi's units are made by devmgr after the kernel's tests, so theirs
+are the same shape, untested there.
+
 ## Intel VT-d (K12a)
 
 Intel VT-d, K12a (Kernel/Iommu/IntelIommu.swift):
@@ -127,7 +160,13 @@ AMD-Vi, K12b (Kernel/Iommu/AmdIommu.swift; croi's type CROI_IOMMU_TYPE_AMD
   the IOMMU function's MSI capability (`mapPhysical(shared:)` of its
   config page, bus mastering on). Claimed: V, TV, mode 4, IR, IW, domain
   id; released: V and TV with mode 0 and no permissions (blocked). Event
-  batches log the first four and count the rest.
+  batches log the first four and count the rest. An overflow stops the
+  log; it is restarted as FreeBSD's amd_event.c does (wait for
+  EventLogRun to clear, EventLogEn off, the log emptied, EventOverflow
+  cleared, EventLogEn on), and said (it stayed stopped). The capability
+  header's NpCache (at the IVHD's capability offset) is read: a unit
+  that caches not-present entries gets an invalidation after each map,
+  as VT-d's caching mode does.
 - K12g: `Amdvi.boot` (after `Ivrs.initialize`) brings up every IVRS unit
   at boot (as VT-d's; `create` binds). Interrupt remapping when every
   unit has IASup, the IVRS's special device entries (type 0x48, variety
@@ -165,7 +204,9 @@ descriptor, but Zircon's driver is SMMUv2 from a device tree):
   are cleaned to memory). Claimed: to stage-1 (config
   101) without an invalid moment (the entry's second word, then its first
   in one store; an invalid entry reports C_BAD_STE, event 0x4, to a stream
-  scanning out: each Sky1 boot showed one from stream 0x18 until then) through a context descriptor page per domain (ASID = domain id,
+  scanning out: each Sky1 boot showed one from stream 0x18 until then; the
+  second word keeps the bypass's SHCFG while the entry still bypasses,
+  MTCFG being 0 throughout) through a context descriptor page per domain (ASID = domain id,
   T0SZ 16, 4 KiB, AA64, R and A, AFFD, MAIR 0x44FF); leaves are AF, inner
   shareable, AP[1] set, AP[2] for read only. Released: abort (config 000).
 - QEMU arm64 now has `-device edu,addr=0x10` behind its `iommu=smmuv3`;

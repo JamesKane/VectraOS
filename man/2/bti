@@ -38,7 +38,7 @@ With no IOMMU (the stub) the addresses are physical, less the BTI's bus offset: 
 
 ## bti_create
 
-`bti_create` writes to <out> a handle to a BTI for the device <bti_id> of <iommu>.
+`bti_create` writes to <out> a handle to a BTI for the device <bti_id> of <iommu>, which needs OP_CHILDREN (`CROI_ERR_ACCESS_DENIED` otherwise).
 <options> must be 0.
 The meaning of <bti_id> depends on the unit: on VT-d and AMD-Vi, `bus << 8 | device << 3 | function`, in the unit's scope (`CROI_ERR_OUT_OF_RANGE` otherwise); on an SMMUv3 and the RISC-V IOMMU the PCI requester id, which the firmware's tables map to the device (`CROI_ERR_OUT_OF_RANGE` if it does not reach the unit); on an SMMUv1 or v2 the stream match pairs, `value | mask << 16` (15 bits each) with a second pair in bits 32 to 62 and bit 63 set, which must be the pairs the platform expects; overlapping a valid entry is `CROI_ERR_ALREADY_BOUND` and none free `CROI_ERR_NO_RESOURCES`; on the stub it is only a name.
 The handle has the basic rights but not WAIT, and READ, WRITE, GET_PROPERTY, SET_PROPERTY and MAP.
@@ -129,4 +129,7 @@ syscall(2), iommu(2), vmo(2), account(2), resource(2), supply(2)
 
 `CROI_ERR_BAD_HANDLE`, `CROI_ERR_WRONG_TYPE` and `CROI_ERR_ACCESS_DENIED` as for any handle; see syscall(2).
 `CROI_ERR_NO_MEMORY`: no memory.
+`CROI_ERR_BAD_STATE` from `bti_create`: the unit stopped answering its command queue; it claims no more devices, and nothing resets it.
+`CROI_ERR_INTERNAL_ERROR` from `bti_create`: the unit didn't confirm the claim; the device's entry is put back as it was, and if the unit doesn't confirm that either, the kernel keeps the device's tables (and says so in the debuglog) rather than free memory the unit may still read.
+A pin whose unmap a unit didn't confirm is kept in quarantine, as with no IOMMU.
 

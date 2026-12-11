@@ -265,9 +265,12 @@ enum IoDomains {
             set(domain, entry: entry, to: leaf(kind, phys, write: write, cached: cached))
         }
         #if arch(x86_64)
-        if kind == .vtd, VtdUnitPointer(address: domain.pointee.unit).pointee.cachingMode {
-            // caching mode caches not-present entries too; one left stale
-            // faults the device, and exposes nothing.
+        // VT-d's caching mode and AMD-Vi's NpCache: the unit caches
+        // not-present entries too (an emulated one, which shadows the
+        // tables, learns of a map only so); one left stale faults the
+        // device, and exposes nothing.
+        if kind == .vtd ? VtdUnitPointer(address: domain.pointee.unit).pointee.cachingMode
+                        : kind == .amd && AmdviUnitPointer(address: domain.pointee.unit).pointee.cachesNotPresent {
             _ = invalidate(domain)
         }
         #endif
@@ -409,6 +412,34 @@ enum Iommus {
         return SmmuV3.detach(domain)
         #elseif arch(riscv64)
         return RiscvIommus.detach(domain)
+        #endif
+    }
+
+    /// A claim that failed after its entry was written, which the driver
+    /// put back as it was: `confirmed` if the unit said it had dropped what
+    /// it cached of the claim. Then the domain goes as a detach frees it;
+    /// if not, the unit may still walk its tables, so the domain, its
+    /// tables, id and driver pages are kept for good, and that is said.
+    static func undoClaim(_ domain: IoDomainPointer, confirmed: Bool) {
+        guard confirmed else {
+            keptClaims.wrappingAdd(1, ordering: .relaxed)
+            if let console = panicConsole {
+                console.write("iommu: a failed claim of device ")
+                console.write(hex: UInt64(domain.pointee.deviceId))
+                console.write(" wasn't confirmed undone: its domain is kept\n")
+            }
+            return
+        }
+        #if arch(x86_64)
+        switch domain.pointee.kind {
+        case .vtd: Vtd.free(domain)
+        case .amd: Amdvi.free(domain)
+        case .smmu, .smmuV2, .riscv: break
+        }
+        #elseif arch(arm64)
+        if domain.pointee.kind == .smmu { SmmuV3.free(domain) }
+        #elseif arch(riscv64)
+        RiscvIommus.free(domain)
         #endif
     }
 
