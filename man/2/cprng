@@ -21,9 +21,14 @@ int64_t cprng_add_entropy(const void *buffer, uint64_t length);
 `cprng_draw` fills <buffer> with <length> bytes from the kernel's cryptographic generator, a ChaCha keystream, and then replaces the generator's key.
 `cprng_add_entropy` mixes <length> bytes of <buffer> into the generator's state.
 Neither needs a handle.
+The generator is seeded at boot from the firmware's random number protocol, the CPU's random number instruction (RDSEED or RDRAND on amd64, RNDR on arm64) and counter jitter, and reseeded at the first draw five minutes after the last seeding, from the instruction and the counter.
 
 <length> is at most `CROI_CPRNG_MAX_LEN` (256), else `CROI_ERR_INVALID_ARGS`; a buffer that cannot be written or read is `CROI_ERR_INVALID_ARGS` as well.
 Both return 0.
+
+# BUGS
+
+On rv64, and on arm64 CPUs without RNDR (the CIX Sky1's), a reseed adds only the counter: the generator rests on the boot seed and on what `cprng_add_entropy` adds.
 
 # SEE ALSO
 

@@ -19,6 +19,19 @@ Randomness, K11b (Kernel/Random.swift, syscalls 181-182; handoff v5):
 - `cprng_draw(buffer, length)` (181) and `cprng_add_entropy` (182):
   Zircon's, at most 256 bytes (CROI_CPRNG_MAX_LEN), INVALID_ARGS beyond
   or for a bad buffer. `Random.word()` for kernel use (ASLR).
+- Reseeding (Zircon's reseeder, without its thread or timer): the first
+  draw `reseedInterval` (5 minutes) after the last seeding folds in 8
+  words of `arch_hw_random` and the counter, under the draw's lock, and
+  counts it (`Random.reseeds`); `clockSkew` lets the core review's
+  self-test move the clock on. rv64 has no source (no Zkr from S-mode),
+  nor has the CIX Sky1 (no FEAT_RNG: its boot line names EFI_RNG_PROTOCOL
+  and jitter only), so there a reseed adds only the counter and the
+  generator rests on the boot seed and `cprng_add_entropy`.
+- Key material on the stack is wiped with volatile stores (`wipe`):
+  chacha's state copies (`x`, `s`), each block, and the seed and entropy
+  words; plain stores to a dying local are dropped by the optimizer.
+  `addEntropy` folds each 32-byte chunk on its own (the words carried
+  over from the previous chunk before the core review).
 
 ## Static PIEs and ASLR (K11b)
 

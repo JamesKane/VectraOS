@@ -1,6 +1,8 @@
+import _Volatile
 import CHandoff
 import CKernel
 import Fmt
+import Synchronization
 
 /// The kernel's CPRNG (K11b; Zircon's cprng_draw / cprng_add_entropy):
 /// ChaCha20 keystream from a 256-bit key, with fast key erasure: every
@@ -13,8 +15,22 @@ import Fmt
 /// unless M-mode opened it, which S-mode can't check.
 ///
 /// Draws are at most 256 bytes (Zircon's ZX_CPRNG_DRAW_MAX_LEN).
+///
+/// Reseeding (Zircon's reseeder thread, without the thread): the first draw
+/// after `reseedInterval` folds in 8 fresh words of the CPU's RNG and the
+/// counter, as `seed` does, and counts it in `reseeds`. Where there is no
+/// RNG instruction (rv64; arm64 without FEAT_RNG, the CIX Sky1 among them)
+/// only the counter goes in, which adds little: those machines rely on the
+/// boot seed and `addEntropy`.
 enum Random {
     static var maxDraw: Int { 256 }
+    static var reseedInterval: UInt64 { 300_000_000_000 }  // 5 minutes
+    /// Reseeds since boot.
+    static let reseeds = Atomic<UInt64>(0)
+    /// The time of the last seeding (`lock`).
+    nonisolated(unsafe) private static var seededAt: UInt64 = 0
+    /// Added to the clock `draw` reads: a self-test moves time on with it.
+    nonisolated(unsafe) static var clockSkew: UInt64 = 0
 
     nonisolated(unsafe) private static var key = InlineArray<8, UInt32>(repeating: 0)
     nonisolated(unsafe) private static var counter: UInt64 = 0
@@ -51,6 +67,7 @@ enum Random {
             mix(words)
             sources |= fromInstruction
         }
+        seededAt = Clock.now()
         // Counter jitter: weak alone, never harmful mixed in.
         for round in 0..<4 {
             for i in 0..<8 {
@@ -60,6 +77,7 @@ enum Random {
             }
             mix(words)
         }
+        wipe(&words)
         console.write("  random: ChaCha20, seeded from ")
         if sources & fromFirmware != 0 { console.write("EFI_RNG_PROTOCOL, ") }
         if sources & fromInstruction != 0 {
@@ -98,6 +116,8 @@ enum Random {
     /// replaces the key.
     static func draw(_ buffer: inout InlineArray<256, UInt8>, count: Int) {
         lock.withLock {
+            let now = Clock.now() &+ clockSkew
+            if now &- seededAt >= reseedInterval { reseedLocked(now) }
             var block = InlineArray<16, UInt32>(repeating: 0)
             var done = 0
             while done < count {
@@ -125,11 +145,44 @@ enum Random {
         var words = InlineArray<8, UInt32>(repeating: 0)
         var at = 0
         while at < bytes.count {
+            for i in 0..<8 { words[i] = 0 }  // each chunk on its own
             for i in 0..<min(32, bytes.count - at) {
                 words[i / 4] ^= UInt32(bytes[at + i]) << (UInt32(i % 4) * 8)
             }
             lock.withLock { mix(words) }
             at += 32
+        }
+        wipe(&words)
+    }
+
+    /// Folds 8 words of the CPU's RNG (when it gives them all) and the
+    /// counter into the key (`lock` held).
+    private static func reseedLocked(_ now: UInt64) {
+        var words = InlineArray<8, UInt32>(repeating: 0)
+        var got = 0
+        for i in 0..<8 {
+            var value: UInt64 = 0
+            guard unsafe arch_hw_random(&value) != 0 else { break }
+            words[i] = UInt32(truncatingIfNeeded: value) ^ UInt32(truncatingIfNeeded: value >> 32)
+            got += 1
+        }
+        if got < 8 { for i in 0..<8 { words[i] = 0 } }
+        let counter = arch_counter_read()
+        words[0] ^= UInt32(truncatingIfNeeded: counter)
+        words[1] ^= UInt32(truncatingIfNeeded: counter >> 32)
+        mix(words)
+        wipe(&words)
+        seededAt = now
+        reseeds.wrappingAdd(1, ordering: .relaxed)
+    }
+
+    /// Zeroes key material in a way the optimizer can't drop (volatile
+    /// stores: a dead local's plain stores are removed).
+    private static func wipe<let n: Int>(_ words: inout InlineArray<n, UInt32>) {
+        withUnsafeMutableBytes(of: &words) { raw in
+            for i in 0..<n {
+                unsafe VolatileMappedRegister<UInt32>(unsafeBitPattern: UInt(bitPattern: raw.baseAddress! + 4 * i)).store(0)
+            }
         }
     }
 
@@ -154,13 +207,14 @@ enum Random {
         var block = InlineArray<16, UInt32>(repeating: 0)
         chacha(&block)
         rekey(&block)
+        wipe(&block)
     }
 
     /// The next block's first 32 bytes become the key; the block is wiped.
     private static func rekey(_ block: inout InlineArray<16, UInt32>) {
         chacha(&block)
         for i in 0..<8 { key[i] = block[i] }
-        for i in 0..<16 { block[i] = 0 }
+        wipe(&block)
     }
 
     /// ChaCha20's block function (RFC 8439) for `key` and `counter`
@@ -184,5 +238,7 @@ enum Random {
             quarter(0, 5, 10, 15); quarter(1, 6, 11, 12); quarter(2, 7, 8, 13); quarter(3, 4, 9, 14)
         }
         for i in 0..<16 { out[i] = s[i] &+ x[i] }
+        wipe(&x)  // both hold the key
+        wipe(&s)
     }
 }
