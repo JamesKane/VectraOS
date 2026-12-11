@@ -46,6 +46,18 @@ enum CoreReviewSelfTest {
             contiguousFloor(console)
             guard failures == 0 else { panic("core review: checks failed") }
         }
+        if named("core-review-floor-pmm") {  // the PMM's scan alone (the pool traps first above)
+            failures = 0
+            console.write("  review: running contiguous-floor-pmm (a trap here is the bug)\n")
+            let fromPmm = pmm.allocateContiguous(1, alignLog2: 13, floor: 0xFFFF_FFFF_FFFF_F000)
+            result(console, fromPmm == nil, "contiguous-floor-pmm")
+            guard failures == 0 else { panic("core review: checks failed") }
+        }
+        if named("core-review-dma") {
+            failures = 0
+            contiguousFloorThroughBti(console)
+            guard failures == 0 else { panic("core review: checks failed") }
+        }
     }
 
     /// The boot's early stage (after the PMM, before the debuglog), with
@@ -118,6 +130,11 @@ enum CoreReviewSelfTest {
         // start's release rely on it.
         var left = 0
         for cpu in 0..<Smp.count where Trace.ringVmo(cpu) != nil { left += 1 }
+        // Which allocation failed: CPU 1's (CPU 0's ring left, CPU 1's not),
+        // else the check would pass for the wrong reason.
+        console.write("  review: after the failed start, rings left: ")
+        console.write(decimal: UInt64(left))
+        console.write(Trace.ringVmo(0) != nil ? " (CPU 0's among them)\n" : " (none on CPU 0)\n")
         result(console, left == 0, "trace-failed-start")
         cleanUp()
     }
@@ -140,5 +157,37 @@ enum CoreReviewSelfTest {
         let fromPool = ContiguousPool.allocate(1, alignLog2: 13, floor: floor, limit: .max)
         let fromPmm = pmm.allocateContiguous(1, alignLog2: 13, floor: floor)
         result(console, fromPool == nil && fromPmm == nil, "contiguous-floor")
+    }
+
+    /// The same floor reached the way a driver reaches it, through the
+    /// functions bti_set_properties and vmo_create_contiguous call: a BTI
+    /// on an IOMMU with no unit (iommu_create's dummy, or a device without
+    /// one; default BTI rights hold SET_PROPERTY and MAP), its window
+    /// narrowed to [2^64 - 4096, 2^64 - 1), then an 8 KiB-aligned
+    /// contiguous VMO, which must be refused, not trap.
+    private static func contiguousFloorThroughBti(_ console: Uart) {
+        guard let iommu = Objects.allocate(IommuObject()) else { panic("core review: memory") }
+        defer { iommu.release() }
+        do throws(Status) {
+            let bti = try Dma.createBti(iommu, id: 0xC0DE)
+            defer { bti.release() }
+            var wanted = Dma.properties(bti)
+            wanted.window_base = 0xFFFF_FFFF_FFFF_F000
+            wanted.window_size = 0xFFF  // base + size must not overflow
+            try Dma.setProperties(bti, wanted)
+            console.write("  review: window narrowed; running contiguous-floor-bti (a trap here is the bug)\n")
+            var refused = false
+            do throws(Status) {
+                _ = try Dma.createContiguous(bti, size: KernelLayout.pageSize, alignLog2: 13)
+            } catch {
+                refused = true
+            }
+            result(console, refused, "contiguous-floor-bti")
+        } catch {
+            console.write("  review: contiguous-floor-bti's setup was refused: ")
+            console.write(decimal: UInt64(UInt32(bitPattern: error.rawValue)))
+            console.write("\n")
+            failures += 1
+        }
     }
 }
