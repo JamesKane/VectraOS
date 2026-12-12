@@ -134,6 +134,8 @@ enum ExceptionEntry: Equatable {
 }
 
 extension ExceptionFrame {
+    /// Inlined: it is on every interrupt's way in.
+    @inline(__always)
     static func entry(_ f: arch_exception_frame_t) -> ExceptionEntry {
         if isStackOverflow(f) { return .overflow }
         if fromUser(f), !isAsynchronous(f) { return .user }
