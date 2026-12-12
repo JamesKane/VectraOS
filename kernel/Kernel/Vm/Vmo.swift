@@ -402,19 +402,31 @@ extension Record where Pointee == VmoRecord {
     /// +size) a contiguous VMO has lent (K14f): a bit per page from
     /// `offset`, empty if none. Nil, and no mapper added, if the bits
     /// couldn't be had (single pages).
+    /// The bits are had before the lock (nothing is allocated under it):
+    /// if the VMO turns out to have lent pages there, the lock is dropped
+    /// for them and the step taken again.
     func addMapper(_ aspace: UInt64, lentIn offset: UInt64, _ size: UInt64) -> PageArray<UInt64>? {
-        let saved = pointee.lock.acquire()  // withLock can't return a ~Copyable value
-        defer { pointee.lock.release(saved) }
-        guard pointee.lentPages > 0, lentBytesLocked(offset, size) > 0 else {
-            addMapperLocked(aspace)
-            return PageArray<UInt64>()
-        }
         let page = KernelLayout.pageSize
         let count = Int(size / page)
-        guard var bits = PageArray<UInt64>.make(repeating: 0, count: (count + 63) / 64) else { return nil }
-        addMapperLocked(aspace)
-        for i in 0..<count where lentLocked(Int(offset / page) + i) { bits[i / 64] |= 1 << UInt64(i % 64) }
-        return bits
+        let words = (count + 63) / 64
+        var bits = PageArray<UInt64>()
+        while true {
+            let saved = pointee.lock.acquire()  // withLock can't return a ~Copyable value
+            let lent = pointee.lentPages > 0 && lentBytesLocked(offset, size) > 0
+            if !lent || bits.count == words {
+                addMapperLocked(aspace)
+                if lent {
+                    for i in 0..<words { bits[i] = 0 }
+                    for i in 0..<count where lentLocked(Int(offset / page) + i) { bits[i / 64] |= 1 << UInt64(i % 64) }
+                }
+                pointee.lock.release(saved)
+                if !lent { bits.removeAll() }
+                return bits
+            }
+            pointee.lock.release(saved)
+            guard let made = PageArray<UInt64>.make(repeating: 0, count: words) else { return nil }
+            bits = made
+        }
     }
 
     /// A physical or contiguous VMO's first page (0 for anonymous ones).

@@ -328,16 +328,22 @@ let pmmLock = SpinLock()
             guard let phys = allocatePageLocked(state) else { return .none }
             return .found(phys)
         }
+        // Every base is at or below `limit - count` pages, and below 2^52
+        // (physical memory), so the sums below can't pass 2^64.
+        guard count <= limit / pageSize else { return .none }
+        let highest = limit - count * pageSize
         var read: UInt64 = 0
         while cursor.arena < arenaCount {
             let arena = arenas[cursor.arena]
             // A floor near 2^64 (a BTI's window) has no aligned base above it.
-            guard var phys = cursor.phys ?? Pmm.alignUp(max(arena.base, floor), alignment) else {
+            guard arena.pageCount >= count, var phys = cursor.phys ?? Pmm.alignUp(max(arena.base, floor), alignment)
+            else {
                 cursor = ContiguousCursor(arena: cursor.arena + 1)
                 continue
             }
-            while arena.contains(phys), arena.pageCount - (phys - arena.base) / pageSize >= count,
-                  count <= limit / pageSize, phys <= limit - count * pageSize {
+            // The last base whose run fits in the arena and under `limit`.
+            let last = min(arena.base + (arena.pageCount - count) * pageSize, highest)
+            while phys >= arena.base, phys <= last {
                 // Between bases only: a run is read whole in one hold.
                 if read >= Self.scanChunk {
                     cursor.phys = phys
@@ -346,9 +352,9 @@ let pmmLock = SpinLock()
                 let first = (phys - arena.base) / pageSize
                 var run: UInt64 = 0
                 while run < count, unsafe page(arena, first + run).pointee.state == .free {
-                    run += 1
+                    run &+= 1
                 }
-                read += run + 1
+                read &+= run &+ 1
                 if run == count {
                     for i in 0..<count {
                         let page = unsafe page(arena, first + i)
@@ -356,10 +362,12 @@ let pmmLock = SpinLock()
                     }
                     return .found(phys)
                 }
-                // Skip past the page that broke the run, to the next aligned base.
-                let blocker = arena.base + (first + run) * pageSize
-                guard let next = Pmm.alignUp(blocker + pageSize, alignment) else { break }
-                phys = next
+                // Skip past the page that broke the run, to the next aligned
+                // base (an alignment past the arena's end ends the walk).
+                let next = arena.base &+ (first &+ run &+ 1) * pageSize
+                guard next <= last else { break }
+                phys = (next &+ (alignment &- 1)) & ~(alignment &- 1)
+                guard phys >= next else { break }  // wrapped: no aligned base above
             }
             cursor = ContiguousCursor(arena: cursor.arena + 1)
         }

@@ -186,9 +186,16 @@ extension Scheduler {
             return
         }
         dropTimeout(thread)
-        var stragglers = thread.pointee.timeoutStragglers
+        let stragglers = thread.pointee.timeoutStragglers
         thread.pointee.timeoutStragglers = 0
         lock.unlockMasked()
+        if stragglers != 0 { awaitStragglers(stragglers) }
+    }
+
+    /// Out of line: the wake path stays small (rarely any straggler).
+    @inline(never)
+    private static func awaitStragglers(_ cpus: UInt64) {
+        var stragglers = cpus
         while stragglers != 0 {
             let cpu = stragglers.trailingZeroBitCount
             stragglers &= stragglers - 1

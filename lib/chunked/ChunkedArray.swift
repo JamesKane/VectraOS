@@ -31,7 +31,7 @@ public enum ChunkedArrays {
     public static var fanout: Int { 512 }
     static var fanoutShift: Int { 9 }
     /// The smallest block a small array starts with.
-    static var smallestBlock: Int { 64 }
+    static var smallestBlock: Int { 256 }
 }
 
 @safe public struct ChunkedArray<Element: BitwiseCopyable, Memory: ChunkMemory>: ~Copyable {
@@ -250,19 +250,22 @@ public enum ChunkedArrays {
     }
 
     /// The address of element `index` (its leaf allocated).
+    /// Unchecked arithmetic: `index` is below `count`, whose elements are
+    /// all in memory, so no product passes the address space.
     @inline(__always)
     private func slot(_ index: Int) -> UnsafeMutableRawPointer {
         let stride = max(MemoryLayout<Element>.stride, 1)
-        var node = unsafe root!
-        if levels > 0 {
-            let leaf = index >> Self.leafShift
-            for level in 0..<levels {
-                let next = unsafe Self.entry(node, leaf, level, levels).load(as: UInt.self)
-                unsafe node = UnsafeMutableRawPointer(bitPattern: next)!
-            }
-            return unsafe node + (index & (Self.perLeaf - 1)) * stride
+        var node = unsafe root.unsafelyUnwrapped
+        guard levels > 0 else { return unsafe node + index &* stride }
+        let leaf = index &>> Self.leafShift
+        var shift = ChunkedArrays.fanoutShift &* (levels &- 1)
+        while shift >= 0 {
+            let at = (leaf &>> shift) & (ChunkedArrays.fanout &- 1)
+            let next = unsafe (node + at &* MemoryLayout<UInt>.stride).load(as: UInt.self)
+            unsafe node = UnsafeMutableRawPointer(bitPattern: next).unsafelyUnwrapped
+            shift &-= ChunkedArrays.fanoutShift
         }
-        return unsafe node + index * stride
+        return unsafe node + (index & (Self.perLeaf &- 1)) &* stride
     }
 
     private static func freeTree(_ node: UnsafeMutableRawPointer, _ levels: Int, _ leafBytes: Int) {

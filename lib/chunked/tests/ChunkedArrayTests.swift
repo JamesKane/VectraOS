@@ -67,10 +67,10 @@ struct ChunkedArrayTests {
         TestMemory.reset()
         do {
             var a = Words()
-            for i in 0..<5 { _ = a.append(UInt64(i)) }
-            #expect(TestMemory.live == 1 && TestMemory.largest == 64)
+            for i in 0..<20 { _ = a.append(UInt64(i)) }
+            #expect(TestMemory.live == 1 && TestMemory.largest == 256)
             let capacity = a.capacity
-            #expect(capacity == 8)
+            #expect(capacity == 32)
         }
         #expect(TestMemory.live == 0)
     }
