@@ -510,7 +510,11 @@ Deadline-carrying wakeups, K10c (Todhchai ext 5; profile.h):
   borrower at a time (`borrower`). object_bind OVERRUN takes the
   interrupt (WRITE) for its context's overruns. A lend replaces a handoff
   and vice versa. Test hook 10 is the borrowed context's CPU or -1
-  (syscall 6 sends only ops 6-9 to the reclaim hooks now).
+  (syscall 6 sends only ops 6-9 to the reclaim hooks now); hook 15 (11 to 14
+  are taken) is the CPU of the context the last handoff wake put the thread on, or -1,
+  recorded at the wake (`wokeOnto`) and kept after the borrow ends, so
+  InterruptSuite judges the wake without racing the 2 ms budget on a
+  stalled host.
 
 ## Kernel-only extensions reaching user space (K10d)
 

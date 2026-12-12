@@ -785,6 +785,7 @@ enum TestHooks {
         case 4: return Int64(bitPattern: Scheduler.currentPeriod().deadline)
         case 5: return Int64(Cpu.current)  // K10d tests
         case 10: return Int64(Scheduler.borrowedCpu())  // K14e: the borrowed context's CPU, or -1
+        case 15: return Int64(Scheduler.current.pointee.wokeOnto)  // the context's CPU its last handoff wake put it on, or -1
         default: return Int64(Status.invalidArgs.rawValue)
         }
     }
