@@ -47,11 +47,6 @@ struct CpuScheduler {
     var switches: UInt64 = 0
     /// Kicks that sent no IPI because this CPU was polling (dump).
     var kicksToPoller: UInt64 = 0
-    /// An overrun counted as a run ended here, its report (a PacketSource
-    /// and the count) left for the end of the switch: the thread that ran
-    /// out may be about to wait on that very port (`endRun`).
-    var overrunSource: UInt64 = 0
-    var overrunCount: UInt64 = 0
 
     var hasRunnable: Bool { !fair.isEmpty || !deadline.isEmpty }
     var queuedCount: Int { fair.count + deadline.count + throttled.count }
@@ -842,11 +837,20 @@ enum Scheduler {
     /// unreported. Returns whether the budget was spent. Lock held.
     @discardableResult
     static func endRun(_ thread: ThreadPointer, _ now: UInt64, leaving: Bool) -> Bool {
+        guard ownsBudget(thread) else { return false }
         if thread.pointee.state == .running { charge(thread, thread.pointee.cpu, now) }
         let spent = thread.pointee.effective.discipline == .deadline && thread.pointee.budget.remaining <= 0
         if spent { budgetSpent(thread) }
         if thread.pointee.borrowing, spent || leaving { giveBack(thread, now) }
         return spent
+    }
+
+    /// Whether a run of `thread` has a budget for `endRun` to settle: a
+    /// deadline profile, or a borrowed context. A fair thread's run ends
+    /// with nothing to do (and no clock read: `block` asks first).
+    @inline(__always)
+    static func ownsBudget(_ thread: ThreadPointer) -> Bool {
+        thread.pointee.borrowing || thread.pointee.effective.discipline == .deadline
     }
 
     /// The budget ran out: unless the thread gave up the rest of it, before
@@ -864,9 +868,18 @@ enum Scheduler {
         guard context.pointee.overrunSource != 0 else { return }
         let me = Int(Cpu.current)
         reportOverrun(me)  // one a run left that ended without a switch
-        cpus[me].overrunSource = context.pointee.overrunSource
-        cpus[me].overrunCount = context.pointee.overruns
+        parkedOverruns[me] = (context.pointee.overrunSource, context.pointee.overruns)
     }
+
+    /// Per CPU: an overrun counted as a run ended there, its report (a
+    /// PacketSource and the count) left for the end of the switch, since
+    /// the thread that ran out may be about to wait on that very port
+    /// (`endRun`). Apart from `cpus`, and written only at an overrun, so
+    /// every switch's read of it finds a line nobody writes, and each
+    /// CpuScheduler (and what neighbouring CPUs' entries share a line
+    /// with) stays as it was.
+    nonisolated(unsafe) private static var parkedOverruns =
+        InlineArray<64, (source: UInt64, count: UInt64)>(repeating: (0, 0))
 
     /// Sends the overrun a run that ended here left, once the thread is off
     /// the CPU: if it blocked, it is on its wait queue, so a packet for the
@@ -874,10 +887,10 @@ enum Scheduler {
     /// queued, nothing would). Lock held, so the source can't be retired
     /// meanwhile (`bindOverrunSource` swaps it under the lock).
     private static func reportOverrun(_ me: Int) {
-        let source = cpus[me].overrunSource
-        guard source != 0 else { return }
-        cpus[me].overrunSource = 0
-        PacketSourcePointer(address: source).fire(value: cpus[me].overrunCount, schedulerLocked: true)
+        let parked = parkedOverruns[me]
+        guard parked.source != 0 else { return }
+        parkedOverruns[me].source = 0
+        PacketSourcePointer(address: parked.source).fire(value: parked.count, schedulerLocked: true)
     }
 
     private static func advanceMinVruntime(_ cpu: Int, _ running: ThreadPointer) {

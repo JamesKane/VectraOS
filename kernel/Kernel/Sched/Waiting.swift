@@ -35,7 +35,7 @@ extension Scheduler {
         if Lifecycle.endsAtOnce(thread, interruptible: interruptible) { return .interrupted }
         // A borrowed context (ext 5, K14e) is held until the thread blocks;
         // a budget spent by now is an overrun, as at a preemption.
-        endRun(thread, Clock.now(), leaving: true)
+        if ownsBudget(thread) { endRun(thread, Clock.now(), leaving: true) }
         // A lent profile (ext 5) lasts until the thread blocks again.
         if thread.pointee.lent != nil {
             thread.pointee.lent = nil
