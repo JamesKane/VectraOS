@@ -43,6 +43,11 @@ enum IommuFaults {
     static func fails() -> Bool { false }
 }
 
+/// The Mutex race's hook is a debug build's too (MutexRaceSelfTest).
+enum MutexRaces {
+    @inline(__always) static func hidWaiters(_: MutexPointer) {}
+}
+
 /// Recording which statuses calls return is a debug build's too.
 enum SyscallStatuses {
     static func record(_ number: UInt64, _ result: Int64) {}

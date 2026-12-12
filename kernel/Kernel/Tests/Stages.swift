@@ -158,6 +158,7 @@ private func runKernelSelfTests(_ console: Uart) {
     ArchReviewSelfTest.run(console)
     AspaceMutexSelfTest.run(console)
     MutexCheckSelfTest.run(console)
+    MutexRaceSelfTest.run(console)
     UserSelfTest.run(console)
     SyscallSelfTest.run(console)
     VdsoSelfTest.run(console)

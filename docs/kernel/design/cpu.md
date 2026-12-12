@@ -393,12 +393,37 @@ itself lending to the holder; an unlock that finds 2 wakes the first
 waiter (the highest priority's), which takes the lock again as any
 caller does, with exchange(2), so the waiters behind it are still
 marked. A thread taking it just then may go first (it was handed
-straight to the waiter before D221). The protocol is
-lib/mutexlife/MutexLife.swift, generic over a world: the kernel's
-(`KernelMutex`) and MutexLifeCheckTests' model, which checks that no two
-threads hold it, that a waiter lends to the holder (or the one letting
-it go), and that nobody is left waiting, and finds the lost wakeup when
-a woken waiter retakes with exchange(1). Recursion or a deadlock cycle
+straight to the waiter before D221). The word alone can't say whether
+anyone waits: a `tryLock` whose exchange(1) found 2 leaves 1 until its
+exchange(2), and a waiter reads the holder after its exchange(2), when a
+fast-path taker may have come in. An unlock in either window saw 1, woke
+no one, and the queue went on lending to the thread that let go, which
+then exited "holding a mutex" (amd64's boot-baseline, rv64's
+boot-smoke). So the threads in the slow path are counted (`slow`, an
+AMO each way, the count taken before the first exchange(2) and dropped
+under the scheduler lock in the step that took the lock), and an unlock wakes when its exchange(0) found 2
+or the count, read after it, is above 0. The exchange and the count's
+operations are sequentially consistent: each side is a store then a
+load. The wake stops the queue lending to whichever thread it lent to
+(a fast-path holder is lent to again when the woken waiter queues behind
+it), and a slow-path taker that finds the queue empty clears an owner
+left from before. The uncontended unlock pays for one more load. The
+protocol is lib/mutexlife/MutexLife.swift, generic over a world: the
+kernel's (`KernelMutex`) and MutexLifeCheckTests' model, which checks
+that no two threads hold it, that a waiter lends to the holder (or the
+one letting it go), that whenever the scheduler lock is free the queue's
+owner holds the lock or is letting it go, that no thread ends owning the
+queue, and that nobody is left waiting, and finds the stale owner
+without the count. The holder is read in the exchange's step: read in a
+step of its own, as the kernel reads it, the check passes too, but over
+1.1 million states (about 190 s of a release build), so only the broken
+protocol runs that way in the suite. With the count, a woken waiter that
+retook with exchange(1) would no longer lose the others (the model found
+nothing), so the check for that is gone; exchange(2) stays, sparing the
+next unlock its read of the count. It runs every order of the steps, in
+one memory order: the orderings are argued, not checked. MutexRaceSelfTest puts an unlock
+between a `tryLock`'s two exchanges (a debug build's hook,
+`MutexRaces`), and failed without the count. Recursion or a deadlock cycle
 panics (K7's futex will refuse the owner instead, as Zircon does), and
 debug builds panic if one is taken under a SpinLock or with interrupts
 masked once other CPUs take IPIs (`tryLock`, which never waits, is

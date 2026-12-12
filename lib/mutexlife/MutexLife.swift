@@ -10,15 +10,29 @@
 // 1 held, 2 held and maybe waited for. Taking it is exchange(1); a lock that
 // wasn't free is then exchange(2) under the scheduler lock, which either
 // takes it (the word was 0) or queues the caller, lending to the holder, in
-// the same step. Unlocking is exchange(0), and only a 2 takes the scheduler
-// lock, to wake the first waiter, which takes the lock again as any caller
-// does (another may take it first).
+// the same step. Unlocking is exchange(0), and a 2, or a thread in the slow
+// path, takes the scheduler lock, to stop the lends and wake the first
+// waiter, which takes the lock again as any caller does (another may take
+// it first).
+//
+// The word alone can't say whether anyone waits: an exchange(1) that found 2
+// leaves 1 until its exchange(2), and a waiter reads the holder after its
+// exchange(2), when a fast-path taker may have come in. An unlock between
+// saw 1 and woke no one, and the queue went on lending to the thread that
+// let go. So the slow path is counted: a thread adds itself before its
+// first exchange(2) and takes itself off in the step that took the lock
+// (under the scheduler lock), and an unlock reads the count after its
+// exchange(0). Both pairs are sequentially consistent (a store then a load
+// each side; the model checker runs them in one order and can't see a
+// reordering).
 //
 // The rules:
-// - a waiter woken takes the lock with exchange(2), never exchange(1): the
-//   waiters still queued need the next unlock to wake one;
-// - an exchange(1) that found 2 has hidden the waiters, so it is followed
-//   by exchange(2) at once, which takes the lock or marks it again;
+// - a thread in the slow path is counted before its first exchange(2), and
+//   an unlock that finds the count above 0 wakes even when the word was 1;
+// - a waiter woken takes the lock with exchange(2), and an exchange(1) that
+//   found 2 is followed by exchange(2) at once, which takes the lock or
+//   marks it again: with the count, the waiters still queued are woken
+//   either way, but a 2 spares the next unlock its read of the count;
 // - the holder is published before anything that could make a waiter wait
 //   for it, and cleared before the word is: a waiter that finds the lock
 //   held with no holder waits for one to appear (an interrupts-masked
@@ -47,16 +61,16 @@ public protocol MutexWorld {
     /// Under the scheduler lock: `me` took the lock with waiters queued;
     /// they lend to it.
     static func own(_ lock: Lock, _ me: Thread)
-    /// Under the scheduler lock: `me` let the lock go; it stops being lent
-    /// to, and the first waiter is woken.
+    /// Under the scheduler lock: `me` let the lock go; the queue stops being
+    /// lent to (whoever it lent to), and the first waiter is woken.
     static func wake(_ lock: Lock, _ me: Thread)
 
-    // The logic broken on purpose, for the checker to catch.
-    static var retakesWithOne: Bool { get }
-}
-
-public extension MutexWorld {
-    static var retakesWithOne: Bool { false }
+    /// The count of threads in the slow path: AMOs, sequentially consistent
+    /// (`leaveSlow` under the scheduler lock).
+    static func enterSlow(_ lock: Lock)
+    static func leaveSlow(_ lock: Lock)
+    /// Read after the unlock's exchange(0), sequentially consistent.
+    static func inSlow(_ lock: Lock) -> Bool
 }
 
 public enum MutexLife<W: MutexWorld> {
@@ -80,13 +94,14 @@ public enum MutexLife<W: MutexWorld> {
 
     /// The rest of `lock` after a `tryLock` that failed: returns holding it.
     public static func lockSlow(_ lock: W.Lock, _ me: W.Thread) {
-        var woken = false
+        W.enterSlow(lock)
         while true {
             let mark = W.holderMark(lock)
             let took: Bool? = W.scheduled {
-                if W.exchange(lock, woken && W.retakesWithOne ? 1 : 2) == 0 {
+                if W.exchange(lock, 2) == 0 {
                     W.setHolder(lock, me)
                     W.own(lock, me)
+                    W.leaveSlow(lock)
                     return true
                 }
                 guard let owner = W.holder(lock) else { return nil }  // being taken or let go
@@ -95,7 +110,7 @@ public enum MutexLife<W: MutexWorld> {
             }
             switch took {
             case .some(true): return
-            case .some(false): woken = true
+            case .some(false): break  // woken: take it again
             case .none: W.awaitHolder(lock, after: mark)
             }
         }
@@ -104,7 +119,7 @@ public enum MutexLife<W: MutexWorld> {
     /// Lets `lock` go: true if a waiter may be queued (call `wakeOne`).
     public static func unlockFast(_ lock: W.Lock) -> Bool {
         W.setHolder(lock, nil)
-        return W.exchange(lock, 0) == 2
+        return W.exchange(lock, 0) == 2 || W.inSlow(lock)
     }
 
     /// After an `unlockFast` that returned true.
