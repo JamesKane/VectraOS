@@ -201,16 +201,49 @@ the stop IPI (vector 0xf0) it could not take, frames ending in
 Exceptions: `arch/<arch>/exceptions.S` saves an `arch_exception_frame_t`
 (kernel.h) and calls Swift `arch_exception` (Kernel/Exceptions.swift);
 the handler may edit the frame to resume elsewhere. Installed at the top
-of kernel_main. amd64: IDT of 256 stubs, TSS with IST1 for NMI/#DF/#MC.
-arm64: VBAR_EL1. rv64: stvec, S-mode traps only. Breakpoints resume (the
-boot test checks one round trip); anything else prints a register dump to
-`panicConsole` and halts via `panic()`. A kernel Swift trap (overflow,
-bounds, unwrap, fatalError) is not a breakpoint: amd64's is `ud2` (#UD),
-rv64's `unimp` (illegal instruction), and arm64's `brk #1`, so on arm64
-only `arch_breakpoint`'s `brk #0` resumes, read from ESR's immediate.
-Until 2026-12-11 every arm64 kernel BRK resumed, so a failed check ran on
-into the code after it; finishBoot checks that a `brk #1` frame isn't
-taken for the breakpoint.
+of kernel_main. amd64: IDT of 256 stubs, TSS with IST1-4 for NMI, #DF,
+#MC and #DB, each its own stack. arm64: VBAR_EL1. rv64: stvec, S-mode
+traps only.
+
+`arch_exception` routes first by `ExceptionFrame.entry`, one rule for the
+three arches: an overflow frame (arm64 slot + 16, rv64 `overflow`, amd64
+#DF) panics, whatever else it is, since the entry kept no record of the
+stack it left; a frame from user mode goes to UserTraps unless it is
+asynchronous (arm64 SError and FIQ, amd64 NMI and #MC: the system's, not
+the process's); an interrupt is handled; anything else is the kernel's.
+Until the wave-4 review (2026-12-11), arm64 paged in a slot-20 data abort
+at a user-access instruction on the emergency stack and counted a
+slot-23 corrected SError, and rv64 handled an interrupt taken there,
+each then returning onto the emergency stack's top; amd64 offered a
+user-mode NMI or #MC to the process as its exception.
+
+Only `arch_breakpoint`'s breakpoint resumes, told by its PC on every arch
+(amd64 rip one past it, int3 being a trap); the boot test checks one
+round trip, and finishBoot that a breakpoint elsewhere isn't resumed.
+Anything else prints a register dump to `panicConsole` and halts via
+`panic()` (an amd64 #MC with MCG_STATUS and each bank's status that
+holds an error). A kernel Swift trap (overflow, bounds, unwrap,
+fatalError) is never a breakpoint: amd64's is `ud2` (#UD), rv64's
+`unimp` (illegal instruction), arm64's `brk #1`. Until 2026-12-11 every
+arm64 kernel BRK resumed, so a failed check ran on into the code after
+it; then any `brk #0` did, and on amd64 any int3 (lld fills the gaps in
+text with them, so a stray jump slid through into the next function) and
+on rv64 any ebreak.
+
+amd64's NMI, #DF and #MC can arrive between an entry's first instruction
+and its swapgs (or an exit's swapgs and its sysretq or iretq), where the
+saved CS doesn't say which GS is loaded: their entry saves GS_BASE, loads
+this CPU's PerCpu from the base of its IST stack (each per-CPU IST stack
+holds it there) and restores GS_BASE after (Zircon's NMI entry). A #DB
+pending from MOV SS or POP SS is delivered after the next instruction:
+after a SYSCALL, at syscall_entry's first instruction, in ring 0 on the
+user's rsp and GS (CVE-2018-8897), which a user watchpoint arms. Without
+an IST its frame went where user space pointed rsp (with SMAP a #PF,
+then #DF). On IST4, a kernel-mode #DB (that, or a watchpoint hit by a
+user copy) resets DR6 and returns without touching GS or PerCpu; a
+user-mode #DB moves its frame to the thread's kernel stack top and goes
+on as any user exception, which may block. CR4.MCE is set on every CPU
+once its IDT is loaded (before, a machine check shut the CPU down).
 
 ## Kernel stacks
 
@@ -219,14 +252,14 @@ Kernel stacks (`Kernel/KernelStack.swift`, geometry in `include/stack.h`):
 `~Copyable`, freed on drop (`keepForever()` for permanent ones). The .bss
 boot stack is only used until the VM is up: kernel_main then switches to a
 guarded stack (`arch_continue_on_stack` -> `kernel_main_continue`).
-Overflow is reported, not a hang: amd64 escalates to #DF on IST1; arm64
+Overflow is reported, not a hang: amd64 escalates to #DF on IST2; arm64
 and rv64 exception entry test bit CROI_KERNEL_STACK_SHIFT of the would-be
 frame address (clear on every valid stack thanks to the alignment) and
 switch to a .bss emergency stack (arm64 stashes x0 in TPIDRRO_EL0, rv64
 uses sscratch: both must be revisited when user mode arrives). Every stack
 the CPU runs on must keep this geometry. Each CPU installs its own guarded
 exception stack (`CpuStacks.installThisCpu`): amd64 gets its own GDT copy
-and TSS with IST1 on it; arm64/rv64 store it in `croi_percpu_arch_t`
+and TSS with IST1-4 on four of them; arm64/rv64 store it in `croi_percpu_arch_t`
 (stack.h), the first field of PerCpu, which exception entry reads through
 TPIDR_EL1 / tp. The .bss emergency/IST stacks only cover early boot.
 amd64 GDT layout is fixed for syscall/sysret: 0x08 kernel CS, 0x10 kernel
@@ -360,16 +393,47 @@ itself lending to the holder; an unlock that finds 2 wakes the first
 waiter (the highest priority's), which takes the lock again as any
 caller does, with exchange(2), so the waiters behind it are still
 marked. A thread taking it just then may go first (it was handed
-straight to the waiter before D221). The protocol is
-lib/mutexlife/MutexLife.swift, generic over a world: the kernel's
-(`KernelMutex`) and MutexLifeCheckTests' model, which checks that no two
-threads hold it, that a waiter lends to the holder (or the one letting
-it go), and that nobody is left waiting, and finds the lost wakeup when
-a woken waiter retakes with exchange(1). Recursion or a deadlock cycle
+straight to the waiter before D221). The word alone can't say whether
+anyone waits: a `tryLock` whose exchange(1) found 2 leaves 1 until its
+exchange(2), and a waiter reads the holder after its exchange(2), when a
+fast-path taker may have come in. An unlock in either window saw 1, woke
+no one, and the queue went on lending to the thread that let go, which
+then exited "holding a mutex" (amd64's boot-baseline, rv64's
+boot-smoke). So the threads in the slow path are counted (`slow`, an
+AMO each way, the count taken before the first exchange(2) and dropped
+under the scheduler lock in the step that took the lock), and an unlock wakes when its exchange(0) found 2
+or the count, read after it, is above 0. The exchange and the count's
+operations are sequentially consistent: each side is a store then a
+load. The wake stops the queue lending to whichever thread it lent to
+(a fast-path holder is lent to again when the woken waiter queues behind
+it), and a slow-path taker that finds the queue empty clears an owner
+left from before. The uncontended unlock pays for one more load. The
+protocol is lib/mutexlife/MutexLife.swift, generic over a world: the
+kernel's (`KernelMutex`) and MutexLifeCheckTests' model, which checks
+that no two threads hold it, that a waiter lends to the holder (or the
+one letting it go), that whenever the scheduler lock is free the queue's
+owner holds the lock or is letting it go, that no thread ends owning the
+queue, and that nobody is left waiting, and finds the stale owner
+without the count. The holder is read in the exchange's step: read in a
+step of its own, as the kernel reads it, the check passes too, but over
+1.1 million states (about 190 s of a release build), so only the broken
+protocol runs that way in the suite. With the count, a woken waiter that
+retook with exchange(1) would no longer lose the others (the model found
+nothing), so the check for that is gone; exchange(2) stays, sparing the
+next unlock its read of the count. It runs every order of the steps, in
+one memory order: the orderings are argued, not checked. MutexRaceSelfTest puts an unlock
+between a `tryLock`'s two exchanges (a debug build's hook,
+`MutexRaces`), and failed without the count. Recursion or a deadlock cycle
 panics (K7's futex will refuse the owner instead, as Zircon does), and
 debug builds panic if one is taken under a SpinLock or with interrupts
 masked once other CPUs take IPIs (`tryLock`, which never waits, is
-allowed there). A thread may not exit holding one.
+allowed there). That check reads the CPU's record and its count of held
+SpinLocks with interrupts masked: read with them on, a thread moved
+between the two reads judged the CPU it left, where another thread may
+hold a SpinLock, and panicked falsely (arm64's boot-crash under the
+parallel suite). MutexCheckSelfTest makes that move happen between the
+reads (a debug build's hook, `MutexChecks`) and panicked without the
+mask. A thread may not exit holding one.
 
 A Mutex made `pinsHolder` (an address space's lock, D221) keeps its
 holder on its CPU: taking it adds to the thread's `migrateDisabled`,
@@ -446,7 +510,11 @@ Deadline-carrying wakeups, K10c (Todhchai ext 5; profile.h):
   borrower at a time (`borrower`). object_bind OVERRUN takes the
   interrupt (WRITE) for its context's overruns. A lend replaces a handoff
   and vice versa. Test hook 10 is the borrowed context's CPU or -1
-  (syscall 6 sends only ops 6-9 to the reclaim hooks now).
+  (syscall 6 sends only ops 6-9 to the reclaim hooks now); hook 15 (11 to 14
+  are taken) is the CPU of the context the last handoff wake put the thread on, or -1,
+  recorded at the wake (`wokeOnto`) and kept after the borrow ends, so
+  InterruptSuite judges the wake without racing the 2 ms budget on a
+  stalled host.
 
 ## Kernel-only extensions reaching user space (K10d)
 

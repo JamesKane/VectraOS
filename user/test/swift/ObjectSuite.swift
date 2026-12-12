@@ -22,6 +22,9 @@ enum ObjectSuite {
         PrecedenceChecks.run()
         HandleChecks.run()
         LifecycleChecks.run()
+        #if arch(x86_64)
+        DebugEntryChecks.run()
+        #endif
         print("swift: objects passed")
     }
 

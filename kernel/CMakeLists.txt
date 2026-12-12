@@ -138,7 +138,8 @@ if(CROI_DEBUG)
              ProgramSelfTest UserSpaceSelfTest VdsoSelfTest FpSelfTest UserSelfTest SyscallSelfTest PmuSelfTest SamplerSelfTest
              TraceSelfTest AspaceSelfTest VmoSelfTest RegionSelfTest ShootdownSelfTest PageTableAudit PhysicalSelfTest
              AccountSelfTest JitSelfTest HeapFaultSelfTest DeviceObjectsReviewSelfTest VmoReviewSelfTest AspaceReviewSelfTest
-             AspaceMutexSelfTest IommuReviewSelfTest)
+             AspaceMutexSelfTest IommuReviewSelfTest ArchReviewSelfTest
+             MutexCheckSelfTest MutexRaceSelfTest)
     list(APPEND _kernel_tests Kernel/Tests/${_t}.swift)
   endforeach()
 else()
@@ -236,7 +237,7 @@ file(GLOB _pixel_kernel_sources CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/ui/kerne
      ${PROJECT_SOURCE_DIR}/ui/light/lib/*.swift)
 # Its suites (Suite.swift): one file each, run with swift.suite=<name>.
 set(_swift_test_sources ${_user_dir}/test/swift/Main.swift ${_user_dir}/test/swift/Suite.swift
-    ${_user_dir}/test/swift/BindSuite.swift ${_user_dir}/test/swift/VmoSuite.swift
+    ${_user_dir}/test/swift/BindSuite.swift ${_user_dir}/test/swift/VmoSuite.swift ${_user_dir}/test/swift/DebugEntrySuite.swift
     ${_user_dir}/test/swift/FutexSuite.swift ${_user_dir}/test/swift/ChannelSuite.swift
     ${_user_dir}/test/swift/ObjectSuite.swift
     ${_user_dir}/test/swift/PrecedenceSuite.swift ${_user_dir}/test/swift/LifecycleSuite.swift
@@ -265,12 +266,12 @@ croi_user_binary(${_user_bin}
   LINKER_SCRIPT ${_user_dir}/test/user.ld
   INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/lib/ring)
 set(_swift_test ${CMAKE_CURRENT_BINARY_DIR}/swifttest.elf)
-croi_user_program(${_swift_test} PIE SOURCES ${_user_dir}/test/swift/LibcSuite.c ${_user_dir}/test/swift/LibcSuiteText.c ${_crypto_accel}
+croi_user_program(${_swift_test} PIE SOURCES ${_user_dir}/test/swift/LibcSuite.c ${_user_dir}/test/swift/LibcSuiteText.c ${_user_dir}/test/swift/DebugEntrySuite.c ${_crypto_accel}
   INCLUDES ${PROJECT_SOURCE_DIR}/crypto/accel/include SWIFT ${_swift_test_sources})
 # The same as a fixed-address program with a dynamic section and no
 # relocations (Todhchai's dlopen hosts, linked --export-dynamic).
 set(_swift_test_exec ${CMAKE_CURRENT_BINARY_DIR}/swifttestexec.elf)
-croi_user_program(${_swift_test_exec} EXPORT_DYNAMIC SOURCES ${_user_dir}/test/swift/LibcSuite.c ${_user_dir}/test/swift/LibcSuiteText.c ${_crypto_accel}
+croi_user_program(${_swift_test_exec} EXPORT_DYNAMIC SOURCES ${_user_dir}/test/swift/LibcSuite.c ${_user_dir}/test/swift/LibcSuiteText.c ${_user_dir}/test/swift/DebugEntrySuite.c ${_crypto_accel}
   INCLUDES ${PROJECT_SOURCE_DIR}/crypto/accel/include SWIFT ${_swift_test_sources})
 set_source_files_properties(testprograms.S PROPERTIES
   OBJECT_DEPENDS "${_user_bin};${_swift_test};${_swift_test_exec}"

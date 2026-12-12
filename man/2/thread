@@ -71,6 +71,7 @@ Reading needs READ on the thread's handle, writing needs WRITE.
 : `CROI_THREAD_STATE_DEBUG_REGS`
   A `croi_thread_state_debug_regs_t`: the debug registers on amd64 (DR0 to DR3 must be 0 or user addresses; DR6 and DR7 keep only their user bits) and the breakpoint and watchpoint registers on arm64, whose counts and the last watchpoint hit are read only.
   On rv64 there is nothing and a write is ignored.
+  On amd64 a watchpoint the kernel's own access hits (a syscall copying to or from the watched memory, or one MOV SS or POP SS left pending to the next kernel entry) is no exception: the kernel goes on, and the thread sees nothing.
 : `CROI_THREAD_STATE_SINGLE_STEP`
   A `uint32_t`: 1 if the thread executes one instruction when it resumes, 0 if not.
   Not available on rv64.

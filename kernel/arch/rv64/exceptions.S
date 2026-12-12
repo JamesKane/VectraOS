@@ -17,6 +17,8 @@
 // CPU's emergency stack (PerCpu, via tp; a .bss one before per-CPU data
 // exists) first, since pushing on the overflowed stack would just
 // fault again. sscratch holds t0 while checking, and is zeroed again after.
+// Such a frame (`overflow` set) keeps no record of the stack it left, so
+// it is never resumed: arch_exception panics, whatever the cause.
 
 #include "stack.h"
 

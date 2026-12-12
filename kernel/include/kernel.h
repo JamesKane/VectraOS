@@ -202,7 +202,7 @@ static_assert(sizeof(arch_exception_frame_t) == 38 * 8);
 void arch_exception(arch_exception_frame_t *_Nonnull frame);
 
 // Assembly (arch/<arch>/exceptions.S). Installs the exception vectors (and
-// on amd64 the IDT and a TSS with a separate stack for #DF/NMI/#MC).
+// on amd64 the IDT and a TSS with separate stacks for NMI, #DF, #MC, #DB).
 void arch_init_exceptions(void);
 
 // Assembly (arch/<arch>/exceptions.S). Executes a breakpoint instruction;
@@ -251,11 +251,14 @@ void arch_outw(uint16_t port, uint16_t value);
 uint64_t arch_read_cr2(void);
 
 // Assembly (arch/amd64/exceptions.S). Loads this CPU's own GDT (64 bytes at
-// `gdt`, copied from the boot GDT) and TSS (104 bytes at `tss`, IST1 =
-// `ist1_top`). Both must stay mapped forever.
-void arch_install_cpu_descriptors(void *_Nonnull gdt, void *_Nonnull tss, uint64_t ist1_top);
+// `gdt`, copied from the boot GDT) and TSS (104 bytes at `tss`, IST1-4 =
+// `ists`: NMI, #DF, #MC, #DB). Both must stay mapped forever.
+void arch_install_cpu_descriptors(void *_Nonnull gdt, void *_Nonnull tss, const uint64_t *_Nonnull ists);
 // IST1 of the TSS this CPU has loaded.
 uint64_t arch_ist1_top(void);
+// The IDT's descriptor (arch/amd64/exceptions.S): limit (2 bytes), then
+// the base, for the self-tests to read the gates.
+extern const uint8_t idt_pointer[10];
 #endif
 
 // Kernel image segment bounds (virtual), from ld/image.ld. Inline C because

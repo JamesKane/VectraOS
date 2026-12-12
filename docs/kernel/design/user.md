@@ -37,7 +37,16 @@ thread's stack top.
   and `arch_user_access_begin/end`), arm64 PAN set on every kernel entry
   (SPAN clear; accessors use ldtr/sttr, which PAN doesn't block), rv64 SUM
   only inside the accessors. A fault the protection caused
-  (`ExceptionFrame.userAccessBlocked`) goes straight to recovery.
+  (`ExceptionFrame.userAccessBlocked`) goes straight to recovery: on every
+  arch only a fault at `arch_user_probe_unprotected`'s load, the one user
+  access made without opening user access. Any other fault at an accessor
+  is the page's, for the fault path: a copy-on-write page, a pager VMO's
+  clean page (mapped read only under a writable mapping until a write
+  dirties it). Until the wave-4 review, arm64 took every permission fault
+  at an accessor for PAN's (its SPSR.PAN is always set there), so a
+  syscall writing into such a page failed with INVALID_ARGS (VmoSuite's
+  `kernelWritesCleanPage`). There is no general open/close pair: the
+  accessors open user access themselves.
   Syscalls touch user memory only through `UserCopy`, which checks the
   user range first: the arch copies don't, and on amd64/rv64 would write
   kernel pages through a pointer user space chose (a test caught it).

@@ -28,9 +28,20 @@ Mutex, so long work under it is preemptible and its waiters block.
      lending to the holder it reads; finding the word held with no
      holder published, it spins until one is (an interrupts-masked window
      on the taking CPU) or the word is free;
-   - unlocking clears the holder, then exchange(0); only a 2 takes the
-     scheduler lock, to stop the lends and wake the first waiter, which
-     takes the lock again with exchange(2), never exchange(1).
+   - unlocking clears the holder, then exchange(0); a 2, or a thread in
+     the slow path, takes the scheduler lock, to stop the lends and wake
+     the first waiter, which takes the lock again with exchange(2);
+   - the threads in the slow path are counted (added before the first
+     exchange(2), taken off under the scheduler lock once it has the
+     lock), and the unlock reads
+     the count after its exchange(0), both sides sequentially consistent.
+     Added 2026-12-12 (the owner took Fable's design): the word alone
+     read 1 with waiters queued, after a `tryLock`'s exchange(1) found 2,
+     or once a fast-path taker came in before a waiter read the holder;
+     the unlock woke no one and the queue kept lending to the thread that
+     let go, which exited "holding a mutex". The wake now stops the queue
+     lending to whichever thread it lent to, and a slow-path taker that
+     finds it empty clears an owner left from before.
 3. **Wake and retake.** The lock is no longer handed to the woken waiter:
    a thread taking it just then may go first. Inheritance is kept: a
    waiter lends to the holder it found; a holder that took it in the slow
@@ -56,7 +67,9 @@ Mutex, so long work under it is preemptible and its waiters block.
 
 The fast path masks interrupts for the exchange and the holder's word, as
 the SpinLock did around its exchange, and adds the running thread's read
-and the pin's count. The bench compares the fault path on the Orange Pi 6
+and the pin's count. The unlock reads the slow path's count after its
+exchange(0), a load ordered after the exchange (arm64 `ldar` after
+`stlxr`). The bench compares the fault path on the Orange Pi 6
 Plus (`vx bench --compare`); the arm64 m2 limits are the board's own times
 plus 15%.
 
@@ -78,8 +91,17 @@ memory.md, "The aspace lock is a Mutex".
 - MutexLifeCheckTests: every order of three threads over the protocol's
   steps (each exchange its own step, the scheduler lock a word of its own):
   never two holders, a waiter lends to a thread that holds the lock or is
-  letting it go, every thread gets it; a woken waiter that retakes with
-  exchange(1) loses the others (found).
+  letting it go, so does the queue's owner whenever the scheduler lock is
+  free, no thread ends owning the queue, every thread gets it; an unlock
+  without the slow path's count leaves the queue owned (found, with the
+  holder read in a step of its own; the passing check reads it in the
+  exchange's step, as one of its own takes 1.1 million states). A woken
+  waiter that retakes with exchange(1) lost the others until the count
+  (found then); with it the model finds nothing, and that check is gone.
+  One memory order: the sequentially consistent pairs are argued.
+- MutexRaceSelfTest: an unlock between a `tryLock`'s exchange(1) and
+  exchange(2) wakes the waiter, and the thread that let go owns no queue
+  (failed without the count).
 - MutexSelfTest, unchanged: inheritance, handoff order by profile,
   contention.
 - AspaceMutexSelfTest: under an address space's lock interrupts are on;

@@ -636,6 +636,7 @@ enum InterruptSuite {
         var release: UInt32 = 0
         var deadline = InlineArray<4, Int64>(repeating: 0)
         var borrowed = InlineArray<4, Int64>(repeating: 0)
+        var woke = InlineArray<4, Int64>(repeating: 0)  // the CPU of the context the wake put it on, or -1 (hook 15)
         var cpu = InlineArray<4, Int64>(repeating: 0)
         var start = InlineArray<4, Int64>(repeating: 0)
         var fellBack: Int64 = 0   // round 1: ns until the spent budget sent it back to its own, or -1
@@ -685,6 +686,7 @@ enum InterruptSuite {
                 _ = unsafe croi_interrupt_ack(h.pointee.interrupt)
                 unsafe h.pointee.deadline[i] = Sys.call(CROI_SYS_TEST, 0)
                 unsafe h.pointee.borrowed[i] = Sys.call(CROI_SYS_TEST, 10)
+                unsafe h.pointee.woke[i] = Sys.call(CROI_SYS_TEST, 15)
                 unsafe h.pointee.cpu[i] = Sys.call(CROI_SYS_TEST, 5)
                 unsafe h.pointee.start[i] = Sys.call(CROI_SYS_TEST, 3)
                 let t0 = Sys.now()
@@ -728,8 +730,12 @@ enum InterruptSuite {
         // thread runs on it, it is withdrawn at once.
         check(setProfile(interrupt, handoff, handOff, &refusal) == 0 && blockedInPortWait(worker.handle)
                   && fire(interrupt, Sys.now()) == 0 && done(1, { unsafe state.pointee.spinning }), "a fresh context")
-        let replaced = unsafe (state.pointee.deadline[3], state.pointee.borrowed[3])
-        check(replaced.0 == 1 && replaced.1 >= 0 && setProfile(interrupt, lend, 0) == 0, "on it, then a lend")
+        // Whether it woke on the context, as the wake recorded it: read live, a host that stalled the guest past
+        // the context's 2 ms before the worker read it saw it already given back (boot-amd-iommu on amd64).
+        note("woke on", unsafe state.pointee.woke[3])
+        note("borrowed then", unsafe state.pointee.borrowed[3])
+        note("deadline then", unsafe state.pointee.deadline[3])
+        check(unsafe state.pointee.woke[3] >= 0 && setProfile(interrupt, lend, 0) == 0, "on it, then a lend")
         unsafe state.pointee.release = 1
         worker.join()
         check(unsafe state.pointee.withdrawn == 1, "withdrawn at once")

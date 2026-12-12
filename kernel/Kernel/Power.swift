@@ -202,7 +202,7 @@ enum Power {
         #endif
     }
 
-    /// Lets the debuglog drain (up to 2 s: a 115200-baud serial port prints
+    /// Lets the debuglog drain (up to 10 s: a 115200-baud serial port prints
     /// about 11 KB a second), then masks interrupts on
     /// this CPU for good and stops the others: when draining began and
     /// ended, and how many other CPUs stopped. No coming back.

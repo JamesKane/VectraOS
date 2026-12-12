@@ -85,18 +85,15 @@ enum AspaceSelfTest {
     private static let worker: Thread.Entry = { which in
         Scheduler.setAspace(UserAspacePointer(address: aspaces[Int(which)]))
         let tag = (which == 0 ? 0xA : 0xB) << 32 as UInt64
-        let word = unsafe UnsafeMutablePointer<UInt64>(bitPattern: UInt(at))!
         let late = unsafe UnsafeMutablePointer<UInt64>(bitPattern: UInt(lateKernelPage))!
         var result = 0
         for i in 0..<UInt64(rounds) {
-            arch_user_access_begin()
-            unsafe word.pointee = tag | i
-            arch_user_access_end()
+            var value = tag | i
+            if unsafe UserCopy.to(at, &value, 8) != 0 { result = 1 }
             unsafe late.pointee = i
             Scheduler.yield()
-            arch_user_access_begin()
-            let seen = unsafe word.pointee
-            arch_user_access_end()
+            var seen: UInt64 = 0
+            if unsafe UserCopy.from(&seen, at, 8) != 0 { result = 1 }
             if seen >> 32 != tag >> 32 { result = 1 }
         }
         Scheduler.setAspace(nil)

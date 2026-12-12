@@ -106,6 +106,10 @@ struct Thread: ~Copyable {
     /// withdrawn.
     var home: Home? = nil
     var borrowing: Bool { home != nil }
+    /// The CPU of the event's context its last handoff wake put it on, or
+    /// -1 (woken on its own): kept after the context goes back, for test
+    /// hook 15, so a test needn't sample it before the budget runs out.
+    var wokeOnto: Int32 = -1
     /// The thread object it runs (K7: a reference it holds), or 0.
     var object: UInt64 = 0
     /// Killed (task_kill): it exits on its way back to user mode, and its

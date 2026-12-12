@@ -5,24 +5,21 @@ import Fmt
 /// the instruction; anything else is unexpected this early and is fatal.
 @c @implementation
 func arch_exception(_ frame: UnsafeMutablePointer<arch_exception_frame_t>) {
-    #if arch(arm64)
-    // SError and FIQ from EL0 are the system's first (review fix: they went
-    // to the process as its own exception, past the SError policy).
-    let asynchronous = unsafe frame.pointee.slot & 3 >= 2
-    #else
-    let asynchronous = false
-    #endif
     #if arch(x86_64)
     if unsafe frame.pointee.vector == 2, unsafe Ipi.handleNmi(frame) { return }
     #endif
-    if unsafe ExceptionFrame.fromUser(frame.pointee), !asynchronous {
+    switch unsafe ExceptionFrame.entry(frame.pointee) {
+    case .overflow:
+        unsafe unhandled(frame)
+    case .user:
         unsafe UserTraps.handle(frame)
         return
-    }
-    if unsafe ExceptionFrame.isInterrupt(frame.pointee) {
+    case .interrupt:
         unsafe Interrupts.handle(frame)
         Scheduler.preemptIfRequested()
         return
+    case .kernel:
+        break
     }
     #if arch(arm64)
     if unsafe ExceptionFrame.isSError(frame.pointee) {
@@ -86,7 +83,6 @@ func arch_exception(_ frame: UnsafeMutablePointer<arch_exception_frame_t>) {
         }
         return
     }
-    if unsafe HardwareDebug.kernelTrap(frame) { return }  // a user watchpoint hit by a user copy (K13g)
     #if arch(arm64)
     // The BTI self-test's stray branch (K14q): on to its recovery point,
     // BTYPE cleared (else the recovery instruction is checked again).
@@ -102,11 +98,16 @@ func arch_exception(_ frame: UnsafeMutablePointer<arch_exception_frame_t>) {
         breakpointsHandled += 1
         return
     }
+    unsafe unhandled(frame)
+}
+
+/// The report and the panic, for any exception the kernel doesn't resume.
+private func unhandled(_ frame: UnsafeMutablePointer<arch_exception_frame_t>) -> Never {
     if let console = panicConsole {
         console.goDirect()
         if unsafe ExceptionFrame.isStackOverflow(frame.pointee) {
             #if arch(x86_64)
-            console.write("\ncroi kernel: double fault, usually a kernel stack overflow (handled on IST1)")
+            console.write("\ncroi kernel: double fault, usually a kernel stack overflow (handled on IST2)")
             #else
             console.write("\ncroi kernel: kernel stack overflow (handled on the emergency stack)")
             #endif
@@ -117,10 +118,63 @@ func arch_exception(_ frame: UnsafeMutablePointer<arch_exception_frame_t>) {
     panic("unhandled exception")
 }
 
+/// Where an exception goes first (`arch_exception`).
+enum ExceptionEntry: Equatable {
+    /// Taken on the emergency stack (arm64, rv64) or as #DF (amd64): the
+    /// frame doesn't say where the interrupted stack was, so it is never
+    /// resumed, whatever else it is.
+    case overflow
+    /// From user mode, and the thread's own: UserTraps.
+    case user
+    /// An interrupt in the kernel.
+    case interrupt
+    /// Anything else in the kernel, or the system's from user mode
+    /// (asynchronous: arm64 SError and FIQ, amd64 NMI and #MC).
+    case kernel
+}
+
+extension ExceptionFrame {
+    /// Inlined: it is on every interrupt's way in.
+    @inline(__always)
+    static func entry(_ f: arch_exception_frame_t) -> ExceptionEntry {
+        if isStackOverflow(f) { return .overflow }
+        if fromUser(f), !isAsynchronous(f) { return .user }
+        if isInterrupt(f) { return .interrupt }
+        return .kernel
+    }
+
+    /// Not caused by the instruction stream it interrupted, so never the
+    /// process's exception.
+    static func isAsynchronous(_ f: arch_exception_frame_t) -> Bool {
+        #if arch(x86_64)
+        f.vector == 2 || f.vector == 18  // NMI, #MC
+        #elseif arch(arm64)
+        f.slot & 3 >= 2  // FIQ, SError
+        #else
+        false
+        #endif
+    }
+
+    /// `arch_breakpoint`'s instruction, the one kernel breakpoint resumed.
+    static var breakpointInstruction: UInt64 {
+        let function: @convention(c) () -> Void = arch_breakpoint
+        return UInt64(UInt(bitPattern: unsafe unsafeBitCast(function, to: UnsafeRawPointer.self)))
+    }
+
+    /// `arch_user_probe_unprotected`'s load, the one user access the
+    /// kernel makes without opening user access (the self-test's): the one
+    /// PC whose permission fault is the protection's refusal.
+    static var unprotectedProbe: UInt64 {
+        let function: @convention(c) (UInt64) -> Int32 = arch_user_probe_unprotected
+        return UInt64(UInt(bitPattern: unsafe unsafeBitCast(function, to: UnsafeRawPointer.self)))
+    }
+}
+
 /// Per-architecture decoding of `arch_exception_frame_t`.
 enum ExceptionFrame {
     #if arch(x86_64)
-    static func isBreakpoint(_ f: arch_exception_frame_t) -> Bool { f.vector == 3 }
+    /// int3 is a trap: rip is past it.
+    static func isBreakpoint(_ f: arch_exception_frame_t) -> Bool { f.vector == 3 && f.rip == breakpointInstruction + 1 }
     /// A user exception's Zircon type (K7d).
     static func exceptionType(_ f: arch_exception_frame_t) -> UInt32 {
         switch f.vector {
@@ -142,10 +196,11 @@ enum ExceptionFrame {
     static func stackPointer(_ f: arch_exception_frame_t) -> UInt64 { f.rsp }
     static func interruptsWereEnabled(_ f: arch_exception_frame_t) -> Bool { f.rflags & (1 << 9) != 0 }  // IF
     static func fromUser(_ f: arch_exception_frame_t) -> Bool { f.cs & 3 == 3 }
-    /// SMAP: a supervisor access to a present user page with AC clear.
+    /// SMAP refused it: a present page's fault at the one access made
+    /// without stac (every accessor opens user access first, so any other
+    /// fault at an accessor is the page's, for the fault path).
     static func userAccessBlocked(_ f: arch_exception_frame_t) -> Bool {
-        f.vector == 14 && f.error_code & 1 != 0 && f.error_code & 4 == 0 && croi_user_protection != 0
-            && f.rflags & (1 << 18) == 0
+        f.vector == 14 && f.error_code & 1 != 0 && f.rip == unprotectedProbe
     }
     static func isSyscall(_ f: arch_exception_frame_t) -> Bool { f.vector == 0x100 }
     static func syscallNumber(_ f: arch_exception_frame_t) -> UInt64 { f.rax }
@@ -207,6 +262,22 @@ enum ExceptionFrame {
         out.write(register: "r11", f.r11); out.write(register: "r12", f.r12); out.write("\n")
         out.write(register: "r13", f.r13); out.write(register: "r14", f.r14)
         out.write(register: "r15", f.r15); out.write("\n")
+        if f.vector == 2 {
+            out.write("croi kernel: an NMI nobody asked for (no report was requested)\n")
+        }
+        if f.vector == 18 {
+            // MCG_STATUS, then each bank's status that holds an error (VAL).
+            out.write(register: "mcg_status", arch_rdmsr(0x17A))
+            let banks = min(arch_rdmsr(0x179) & 0xFF, 32)
+            for bank in 0..<banks {
+                let status = arch_rdmsr(0x401 + 4 * UInt32(bank))
+                guard status >> 63 != 0 else { continue }
+                out.write("\n  bank ")
+                out.write(decimal: bank)
+                out.write(register: " status", status)
+            }
+            out.write("\n")
+        }
     }
 
     static func name(vector: UInt64) -> StaticString {
@@ -238,7 +309,6 @@ enum ExceptionFrame {
     #elseif arch(arm64)
     static func exceptionClass(_ f: arch_exception_frame_t) -> UInt64 { (f.esr >> 26) & 0x3F }
 
-    /// Synchronous exception from the current EL (SP_ELx) with EC = BRK.
     /// A user exception's Zircon type (K7d), from ESR_EL1's class.
     static func exceptionType(_ f: arch_exception_frame_t) -> UInt32 {
         switch (f.esr >> 26) & 0x3F {
@@ -250,11 +320,12 @@ enum ExceptionFrame {
         default: UInt32(CROI_EXCP_GENERAL)
         }
     }
-    /// Only `arch_breakpoint`'s `brk #0` is skipped. Every other kernel BRK
-    /// is a trap: Swift's overflow, bounds and unwrap checks are `brk #1`,
+    /// A synchronous BRK from the current EL (SP_ELx) at `arch_breakpoint`'s
+    /// instruction. Every other kernel BRK is a trap, whatever its
+    /// immediate: Swift's overflow, bounds and unwrap checks are `brk #1`,
     /// and must stop the kernel, not run on into the code after them.
     static func isBreakpoint(_ f: arch_exception_frame_t) -> Bool {
-        f.slot == 4 && exceptionClass(f) == 0x3C && f.esr & 0xFFFF == 0
+        f.slot == 4 && exceptionClass(f) == 0x3C && f.elr == breakpointInstruction
     }
 
     /// SError from any of the four vector groups.
@@ -274,11 +345,15 @@ enum ExceptionFrame {
     static func framePointer(_ f: arch_exception_frame_t) -> UInt64 { f.x.29 }
     static func stackPointer(_ f: arch_exception_frame_t) -> UInt64 { f.sp }
     static func interruptsWereEnabled(_ f: arch_exception_frame_t) -> Bool { f.spsr & (1 << 7) == 0 }  // PSTATE.I
-    /// PAN: a permission fault with PSTATE.PAN set (ldtr/sttr, which the
-    /// accessors use, aren't subject to PAN, so it was a plain access).
+    /// PAN refused it: a permission fault at the one access made without
+    /// ldtr/sttr. PAN is set on every entry and the accessors run with it
+    /// set (ldtr/sttr aren't subject to it), so SPSR.PAN says nothing about
+    /// an accessor's fault (review fix: every permission fault at one was
+    /// taken for PAN's, so a write to a page mapped read only under a
+    /// writable mapping, a pager VMO's clean page, failed).
     static func userAccessBlocked(_ f: arch_exception_frame_t) -> Bool {
         let ec = exceptionClass(f)
-        return (ec == 0x24 || ec == 0x25) && (0x0C...0x0F).contains(f.esr & 0x3F) && f.spsr & (1 << 22) != 0
+        return (ec == 0x24 || ec == 0x25) && (0x0C...0x0F).contains(f.esr & 0x3F) && f.elr == unprotectedProbe
     }
     /// Slots 8-15: from a lower EL.
     static func fromUser(_ f: arch_exception_frame_t) -> Bool { f.slot >= 8 && f.slot < 16 }
@@ -374,7 +449,7 @@ enum ExceptionFrame {
     }
 
     #elseif arch(riscv64)
-    static func isBreakpoint(_ f: arch_exception_frame_t) -> Bool { f.scause == 3 && f.overflow == 0 }
+    static func isBreakpoint(_ f: arch_exception_frame_t) -> Bool { f.scause == 3 && f.sepc == breakpointInstruction }
     /// A user exception's Zircon type (K7d), from scause.
     static func exceptionType(_ f: arch_exception_frame_t) -> UInt32 {
         switch f.scause {
@@ -386,15 +461,16 @@ enum ExceptionFrame {
         }
     }
     static func pageFault(_ f: arch_exception_frame_t) -> PageFault? {
-        guard f.overflow == 0, f.scause == 12 || f.scause == 13 || f.scause == 15 else { return nil }
+        guard f.scause == 12 || f.scause == 13 || f.scause == 15 else { return nil }
         return PageFault(address: f.stval, write: f.scause == 15, execute: f.scause == 12)
     }
     static func programCounter(_ f: arch_exception_frame_t) -> UInt64 { f.sepc }
     static func framePointer(_ f: arch_exception_frame_t) -> UInt64 { f.x.8 }  // s0
     static func stackPointer(_ f: arch_exception_frame_t) -> UInt64 { f.x.2 }
     static func interruptsWereEnabled(_ f: arch_exception_frame_t) -> Bool { f.sstatus & (1 << 5) != 0 }  // SPIE
-    /// SUM was clear: the access didn't go through an accessor.
-    static func userAccessBlocked(_ f: arch_exception_frame_t) -> Bool { f.sstatus & (1 << 18) == 0 }
+    /// SUM refused it: a fault at the one access made with SUM clear (the
+    /// accessors set it).
+    static func userAccessBlocked(_ f: arch_exception_frame_t) -> Bool { f.sepc == unprotectedProbe }
     /// sstatus.SPP clear: the trap came from U-mode.
     static func fromUser(_ f: arch_exception_frame_t) -> Bool { f.sstatus & (1 << 8) == 0 }
     static func isSyscall(_ f: arch_exception_frame_t) -> Bool { f.scause == 8 }  // ecall from U

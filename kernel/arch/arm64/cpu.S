@@ -372,26 +372,6 @@ arch_tlb_invalidate_asid:
     ret
 .size arch_tlb_invalidate_asid, . - arch_tlb_invalidate_asid
 
-.globl arch_user_access_begin
-.type arch_user_access_begin, %function
-arch_user_access_begin:
-    adrp    x0, croi_user_protection
-    ldrb    w0, [x0, :lo12:croi_user_protection]
-    cbz     w0, 1f
-    .inst   0xd500409f              // msr pan, #0
-1:  ret
-.size arch_user_access_begin, . - arch_user_access_begin
-
-.globl arch_user_access_end
-.type arch_user_access_end, %function
-arch_user_access_end:
-    adrp    x0, croi_user_protection
-    ldrb    w0, [x0, :lo12:croi_user_protection]
-    cbz     w0, 1f
-    .inst   0xd500419f              // msr pan, #1
-1:  ret
-.size arch_user_access_end, . - arch_user_access_end
-
 // uint64_t arch_user_protection_enable(void): with FEAT_PAN
 // (ID_AA64MMFR1_EL1.PAN), PSTATE.PAN set now and on every exception entry
 // (SCTLR_EL1.SPAN clear). EL0 execution by EL1 is never allowed anyway

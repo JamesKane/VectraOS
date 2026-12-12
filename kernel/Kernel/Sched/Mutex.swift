@@ -9,7 +9,9 @@ import Synchronization
 /// one nobody waits for never touch the scheduler lock. A lock that is held
 /// is waited for on its queue, lending to the holder; unlocking wakes the
 /// first waiter (the highest priority's), which takes the lock again as any
-/// caller would, so a thread taking it just then may go first.
+/// caller would, so a thread taking it just then may go first. Threads in
+/// the slow path are counted, and an unlock that finds the count above 0
+/// wakes too: the word can read 1 with waiters queued.
 /// The holder stays preemptible, and interrupts stay on: no CPU waits for
 /// it with them masked, so it may wait for a TLB shootdown.
 ///
@@ -72,6 +74,9 @@ struct Mutex: ~Copyable {
 struct MutexState: ~Copyable {
     /// 0 free, 1 held, 2 held and maybe waited for: changed by exchange only.
     let word = Atomic<UInt32>(0)
+    /// How many threads are in the slow path (`lockSlow`): changed by
+    /// wrappingAdd and wrappingSubtract only.
+    let slow = Atomic<UInt32>(0)
     /// The holder's ThreadPointer, or 0: written by the holder.
     let holder = Atomic<UInt64>(0)
     /// Its waiters, lending to `queue.owner` (scheduler lock).
@@ -141,10 +146,21 @@ extension Record where Pointee == MutexState {
     #if CROI_DEBUG
     /// Refused whether or not it would have to wait this time: under a
     /// SpinLock, or with interrupts masked once other CPUs take IPIs.
+    /// The CPU's record and its count are read with interrupts masked: with
+    /// them on, the thread could be moved between the two reads and read
+    /// the count of the CPU it left, where another thread may now hold a
+    /// SpinLock (a false panic, seen under load in boot-crash). With them
+    /// on, this thread holds no SpinLock anyway: a SpinLock masks them.
     private func checkMayBlock() {
+        let enabled = arch_interrupts_enabled()
+        let saved = arch_interrupts_save()
         let percpu = Cpu.here
-        if percpu.pointee.spinLocksHeld != 0 { panic("mutex: taken under a spinlock") }
-        if !arch_interrupts_enabled(), Ipi.otherReadyCpus > 0, Ipi.isReady(Int(percpu.pointee.number)) {
+        MutexChecks.betweenReads()  // a self-test's (MutexCheckSelfTest)
+        let held = percpu.pointee.spinLocksHeld
+        let number = Int(percpu.pointee.number)
+        arch_interrupts_restore(saved)
+        if held != 0 { panic("mutex: taken under a spinlock") }
+        if !enabled, Ipi.otherReadyCpus > 0, Ipi.isReady(number) {
             panic("mutex: taken with interrupts masked")
         }
     }
@@ -164,7 +180,11 @@ extension Record where Pointee == MutexState {
 /// MutexLife's world: this kernel's threads and scheduler.
 enum KernelMutex: MutexWorld {
     static func exchange(_ lock: MutexPointer, _ value: UInt32) -> UInt32 {
-        lock.pointee.word.exchange(value, ordering: .acquiringAndReleasing)
+        // Sequentially consistent: the unlock's exchange(0) is followed by
+        // its read of `slow`, and a waiter's count by its exchange(2).
+        let old = lock.pointee.word.exchange(value, ordering: .sequentiallyConsistent)
+        if value == 1, old == 2 { MutexRaces.hidWaiters(lock) }  // a self-test's (MutexRaceSelfTest)
+        return old
     }
 
     static func holder(_ lock: MutexPointer) -> ThreadPointer? {
@@ -206,5 +226,17 @@ enum KernelMutex: MutexWorld {
 
     static func wake(_ lock: MutexPointer, _ me: ThreadPointer) {
         Scheduler.wakeMutexWaiter(lock.pointee.queue, me)
+    }
+
+    static func enterSlow(_ lock: MutexPointer) {
+        lock.pointee.slow.wrappingAdd(1, ordering: .sequentiallyConsistent)
+    }
+
+    static func leaveSlow(_ lock: MutexPointer) {
+        lock.pointee.slow.wrappingSubtract(1, ordering: .sequentiallyConsistent)
+    }
+
+    static func inSlow(_ lock: MutexPointer) -> Bool {
+        lock.pointee.slow.load(ordering: .sequentiallyConsistent) != 0
     }
 }

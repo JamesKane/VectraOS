@@ -11,8 +11,10 @@ import CKernel
 /// amd64: single-step is RFLAGS.TF in the thread's frame (it stays until
 /// cleared); DR0-3, DR6 and DR7 (user bits only; the addresses user ones).
 /// A #DB from user mode is ZX_EXCP_HW_BREAKPOINT with DR6 saved for the
-/// debugger; one in the kernel (a watchpoint hit by a user copy) is
-/// ignored, as Zircon's.
+/// debugger. One in the kernel (a watchpoint hit by a user copy, or one
+/// left pending by MOV SS or POP SS and delivered at the next entry's first
+/// instruction) never reaches Swift: the entry code takes it on a stack of
+/// its own (IST4), resets DR6 and returns.
 /// arm64: single-step is MDSCR_EL1.SS (per thread) plus SPSR.SS in its
 /// frame: one instruction, then the step exception; the debugger writes
 /// it again to go on (Zircon's). Breakpoint and watchpoint pairs up to
@@ -204,19 +206,6 @@ enum HardwareDebug {
         #else
         _ = me
         _ = unsafe frame
-        #endif
-    }
-
-    /// A debug trap taken in the kernel (amd64: a user watchpoint hit by a
-    /// user copy): ignored. True if it was one.
-    static func kernelTrap(_ frame: UnsafeMutablePointer<arch_exception_frame_t>) -> Bool {
-        #if arch(x86_64)
-        guard unsafe frame.pointee.vector == 1 else { return false }
-        arch_debug_write(6, 0xFFFF_0FF0)
-        return true
-        #else
-        _ = unsafe frame
-        return false
         #endif
     }
 }

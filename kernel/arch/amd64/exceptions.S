@@ -10,6 +10,20 @@
 // the kernel's (swapgs); returning there swaps it back. While in the
 // kernel GS_BASE is the PerCpu record and KERNEL_GS_BASE the user's; in
 // user mode the other way round.
+//
+// Four vectors run on stacks of their own (IST), because they can arrive
+// where neither the stack nor GS can be trusted: NMI (IST1), #DF (IST2),
+// #MC (IST3) and #DB (IST4). NMI, #DF and #MC can interrupt an entry or
+// exit between its first instruction and its swapgs, so the saved CS
+// doesn't say which GS is loaded: they save GS_BASE, load this CPU's
+// PerCpu (kept at the base of each of its IST stacks) and put it back
+// after (Zircon's NMI entry). A #DB pending from MOV SS or POP SS is
+// delivered after the SYSCALL that follows, at syscall_entry's first
+// instruction, in ring 0 on the user's rsp and GS (CVE-2018-8897); a
+// user watchpoint arms one. One from the kernel is always such a
+// watchpoint hit, so its stub resets DR6 and returns, touching nothing
+// else; one from user mode moves to the thread's kernel stack and goes on
+// as any exception from user mode, which may block.
 
 #include "stack.h"
 
@@ -18,36 +32,11 @@
 #define USER_CS64   0x2b
 #define SYSCALL_VECTOR 0x100
 #define TSS_SEL     0x30
-#define IST_STACK_SIZE 16384
+#define IST_STACK_SIZE CROI_KERNEL_STACK_SIZE  // aligned to it: the PerCpu is at the base
+#define MSR_GS_BASE 0xc0000101
 
-.section .text.isr, "ax", @progbits
-
-.balign 16
-isr_stubs:
-.set vector, 0
-.rept 256
-    .balign 16
-    // Vectors 8, 10-14, 17, 21, 29 and 30 push an error code.
-    .if !((vector == 8) || ((vector >= 10) && (vector <= 14)) || (vector == 17) || (vector == 21) || (vector == 29) || (vector == 30))
-    pushq   $0
-    .endif
-    pushq   $vector
-    jmp     isr_common
-    .set vector, vector + 1
-.endr
-
-isr_common:
-    testb   $3, 24(%rsp)            // the interrupted CS: from user mode?
-    jz      1f
-    swapgs
-1:  // AC off in the handler (review fix: interrupt and exception gates
-    // don't clear it, so user code that set AC, or an interrupt inside a
-    // stac window, ran the kernel with SMAP off, and a switch from there
-    // carried it to the next thread). iretq restores the interrupted AC.
-    cmpb    $0, croi_user_protection(%rip)
-    je      2f
-    clac
-2:  pushq   %rax
+.macro PUSH_REGS
+    pushq   %rax
     pushq   %rbx
     pushq   %rcx
     pushq   %rdx
@@ -62,11 +51,9 @@ isr_common:
     pushq   %r13
     pushq   %r14
     pushq   %r15
-    // The CPU aligned rsp to 16 before its 5 pushes; with ours that makes 22
-    // quadwords, so rsp is 16-byte aligned for the call.
-    mov     %rsp, %rdi
-    cld
-    call    arch_exception
+.endm
+
+.macro POP_REGS
     popq    %r15
     popq    %r14
     popq    %r13
@@ -82,11 +69,124 @@ isr_common:
     popq    %rcx
     popq    %rbx
     popq    %rax
+.endm
+
+// AC off in the handler (review fix: interrupt and exception gates don't
+// clear it, so user code that set AC, or an interrupt inside a stac
+// window, ran the kernel with SMAP off, and a switch from there carried
+// it to the next thread). iretq restores the interrupted AC.
+.macro CLAC_IF_PROTECTED
+    cmpb    $0, croi_user_protection(%rip)
+    je      103f
+    clac
+103:
+.endm
+
+.section .text.isr, "ax", @progbits
+
+.balign 16
+isr_stubs:
+.set vector, 0
+.rept 256
+    .balign 16
+    // Vectors 8, 10-14, 17, 21, 29 and 30 push an error code.
+    .if !((vector == 8) || ((vector >= 10) && (vector <= 14)) || (vector == 17) || (vector == 21) || (vector == 29) || (vector == 30))
+    pushq   $0
+    .endif
+    pushq   $vector
+    .if vector == 1
+    jmp     debug_entry
+    .elseif (vector == 2) || (vector == 8) || (vector == 18)
+    jmp     paranoid_entry
+    .else
+    jmp     isr_common
+    .endif
+    .set vector, vector + 1
+.endr
+
+isr_common:
+    testb   $3, 24(%rsp)            // the interrupted CS: from user mode?
+    jz      isr_common_gs
+    swapgs
+isr_common_gs:
+    CLAC_IF_PROTECTED
+    PUSH_REGS
+    // The CPU aligned rsp to 16 before its 5 pushes; with ours that makes 22
+    // quadwords, so rsp is 16-byte aligned for the call.
+    mov     %rsp, %rdi
+    cld
+    call    arch_exception
+    POP_REGS
     add     $16, %rsp               // vector, error code
     testb   $3, 8(%rsp)             // back to user mode?
     jz      2f
     swapgs
 2:  iretq
+
+// #DB, on IST4 (see the top).
+debug_entry:
+    testb   $3, 24(%rsp)
+    jnz     1f
+    // From the kernel: a user watchpoint hit by a user copy or pending
+    // from MOV SS. Nothing to tell anyone: DR6 reset, back.
+    pushq   %rax
+    mov     $0xffff0ff0, %eax
+    mov     %rax, %dr6
+    popq    %rax
+    add     $16, %rsp               // vector, error code
+    iretq
+1:  // From user mode: the frame (vector, error code and the CPU's five)
+    // moves to the thread's kernel stack top, where RSP0 would have put
+    // it, since the handler may block and IST4 is this CPU's.
+    swapgs
+    pushq   %rax
+    pushq   %rcx
+    mov     %gs:CROI_PERCPU_KERNEL_SP, %rax
+    sub     $(7 * 8), %rax
+    .irp i, 0, 1, 2, 3, 4, 5, 6
+    mov     (16 + \i * 8)(%rsp), %rcx
+    mov     %rcx, (\i * 8)(%rax)
+    .endr
+    mov     8(%rsp), %rcx           // the user's rax and rcx, below it
+    mov     %rcx, -8(%rax)
+    mov     (%rsp), %rcx
+    mov     %rcx, -16(%rax)
+    lea     -16(%rax), %rsp
+    popq    %rcx
+    popq    %rax
+    jmp     isr_common_gs
+
+// NMI (IST1), #DF (IST2), #MC (IST3): GS_BASE saved in rbx (callee-saved,
+// so it survives the call), this CPU's PerCpu loaded from its IST stack's
+// base (0 there before the CPU has its own: GS left as it is), and put
+// back before the return. No swapgs either way.
+paranoid_entry:
+    CLAC_IF_PROTECTED
+    PUSH_REGS
+    mov     $MSR_GS_BASE, %ecx
+    rdmsr
+    shl     $32, %rdx
+    or      %rdx, %rax
+    mov     %rax, %rbx
+    mov     %rsp, %rax
+    and     $-IST_STACK_SIZE, %rax
+    mov     (%rax), %rax
+    test    %rax, %rax
+    jz      1f
+    mov     %rax, %rdx
+    shr     $32, %rdx
+    wrmsr
+1:  mov     %rsp, %rdi
+    cld
+    call    arch_exception
+    mov     %rbx, %rax
+    mov     %rbx, %rdx
+    shr     $32, %rdx
+    mov     $MSR_GS_BASE, %ecx
+    wrmsr
+    POP_REGS
+    add     $16, %rsp               // vector, error code
+    iretq
 
 // SYSCALL from user mode: rcx = return rip, r11 = rflags, rax = number,
 // arguments in rdi, rsi, rdx, r10, r8, r9. Interrupts are masked (FMASK).
@@ -240,24 +340,16 @@ syscall_compat_refused:
 .type arch_init_exceptions, @function
 arch_init_exceptions:
     // IDT: 256 interrupt gates (present, DPL 0, type 0xE) to the stubs.
-    // NMI (2), #DF (8) and #MC (18) switch to IST1. #BP (3) is DPL 3, so
-    // a user int3 is a breakpoint exception rather than a #GP (K7d).
+    // NMI (2), #DF (8), #MC (18) and #DB (1) switch to IST1-4. #BP (3) is
+    // DPL 3, so a user int3 is a breakpoint exception rather than a #GP
+    // (K7d).
     lea     idt(%rip), %rdi
     lea     isr_stubs(%rip), %rsi
     xor     %ecx, %ecx
 1:  mov     %rsi, %rax
     movw    %ax, 0(%rdi)            // offset 15:0
     movw    $KERNEL_CS, 2(%rdi)
-    xor     %edx, %edx
-    cmp     $2, %ecx
-    sete    %dl
-    cmp     $8, %ecx
-    sete    %r8b
-    or      %r8b, %dl
-    cmp     $18, %ecx
-    sete    %r8b
-    or      %r8b, %dl
-    movb    %dl, 4(%rdi)            // IST index
+    movb    $0, 4(%rdi)             // IST index (below)
     movb    $0x8e, 5(%rdi)
     cmp     $3, %ecx
     jne     2f
@@ -272,11 +364,19 @@ arch_init_exceptions:
     inc     %ecx
     cmp     $256, %ecx
     jb      1b
+    lea     idt(%rip), %rdi
+    movb    $1, (2 * 16 + 4)(%rdi)  // NMI
+    movb    $2, (8 * 16 + 4)(%rdi)  // #DF
+    movb    $3, (18 * 16 + 4)(%rdi) // #MC
+    movb    $4, (1 * 16 + 4)(%rdi)  // #DB
 
-    // TSS: IST1 = top of ist_stack; no I/O bitmap.
+    // TSS: IST1-4 = the boot stacks' tops; no I/O bitmap.
     lea     tss(%rip), %rdi
-    lea     ist_stack_top(%rip), %rax
-    mov     %rax, 36(%rdi)          // IST1
+    lea     ist_stacks(%rip), %rax
+    .irp n, 0, 1, 2, 3
+    add     $IST_STACK_SIZE, %rax
+    mov     %rax, (36 + \n * 8)(%rdi)
+    .endr
     movw    $104, 102(%rdi)         // I/O map base = sizeof(TSS)
 
     // 64-bit TSS descriptor at selector 0x30 of the boot GDT.
@@ -302,6 +402,9 @@ arch_init_exceptions:
     lidt    idt_pointer(%rip)
     mov     $TSS_SEL, %ax
     ltr     %ax
+    mov     %cr4, %rax              // CR4.MCE: a machine check is #MC, not a shutdown
+    or      $(1 << 6), %rax
+    mov     %rax, %cr4
     ret
 .size arch_init_exceptions, . - arch_init_exceptions
 
@@ -337,18 +440,19 @@ idt:
 .balign 16
 tss:
     .skip   104
-.balign 16
-ist_stack:
-    .skip   IST_STACK_SIZE
-ist_stack_top:
+// The boot CPU's IST stacks until it has its own (CpuStacks): NMI, #DF,
+// #MC, #DB. Each aligned to its size, its base word 0 (no PerCpu yet).
+.balign IST_STACK_SIZE
+ist_stacks:
+    .skip   4 * IST_STACK_SIZE
 
 #define GDT_SIZE    (8 * 8)         // 6 segments + the 16-byte TSS descriptor
 #define TSS_SIZE    104
 #define IOPB_SIZE   8192                // one bit per port; a trailing 0xFF byte follows
 
-// void arch_install_cpu_descriptors(void *gdt, void *tss, uint64_t ist1_top)
-// This CPU's own GDT (a copy of the boot one) and TSS, with IST1 (NMI,
-// #DF, #MC) on its own stack. gdt: GDT_SIZE bytes, tss: TSS_SIZE +
+// void arch_install_cpu_descriptors(void *gdt, void *tss, const uint64_t ists[4])
+// This CPU's own GDT (a copy of the boot one) and TSS, with IST1-4 (NMI,
+// #DF, #MC, #DB) on its own stacks. gdt: GDT_SIZE bytes, tss: TSS_SIZE +
 // IOPB_SIZE + 1 bytes (8297).
 .section .text.arch_install_cpu_descriptors, "ax", @progbits
 .globl arch_install_cpu_descriptors
@@ -373,7 +477,10 @@ arch_install_cpu_descriptors:
     mov     $(IOPB_SIZE + 1), %ecx
     rep stosb
     pop     %rdi
-    mov     %rdx, 36(%rsi)          // IST1
+    .irp n, 0, 1, 2, 3
+    mov     (\n * 8)(%rdx), %rax
+    mov     %rax, (36 + \n * 8)(%rsi)  // IST1-4
+    .endr
     movw    $TSS_SIZE, 102(%rsi)    // I/O map base: right after the TSS
     // TSS descriptor at 0x30 (limit covers the bitmap and its 0xFF byte).
     mov     %rsi, %rax

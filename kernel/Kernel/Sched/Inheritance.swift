@@ -193,23 +193,26 @@ extension Scheduler {
     }
 
     /// `me` took a Mutex in its slow path: any waiters still queued lend
-    /// to it.
+    /// to it. With none, an owner left from before is cleared.
     static func ownMutex(_ queue: QueuePointer, _ me: ThreadPointer) {
-        guard !queue.pointee.isEmpty, queue.pointee.owner != me else { return }
+        guard queue.pointee.owner != me else { return }
         if let old = queue.pointee.owner {
             removeOwned(queue, from: old)
             updateEffectiveProfile(old)
         }
+        guard !queue.pointee.isEmpty else { return }
         addOwned(queue, to: me)
         updateEffectiveProfile(me)
     }
 
-    /// `me` let a Mutex go with waiters marked: it stops being lent to,
-    /// and the first waiter is woken to take the lock again.
+    /// `me` let a Mutex go with waiters marked or counted: the queue stops
+    /// lending, to whichever thread it lent to (one that took the lock in
+    /// the fast path is lent to again when the woken waiter queues behind
+    /// it), and the first waiter is woken to take the lock again.
     static func wakeMutexWaiter(_ queue: QueuePointer, _ me: ThreadPointer) {
-        if queue.pointee.owner == me {
-            removeOwned(queue, from: me)
-            updateEffectiveProfile(me)
+        if let owner = queue.pointee.owner {
+            removeOwned(queue, from: owner)
+            updateEffectiveProfile(owner)
         }
         if let next = queue.pointee.pop() {
             next.pointee.waitQueue = nil

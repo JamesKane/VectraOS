@@ -142,6 +142,7 @@ extension Scheduler {
     static func wakeOne(_ queue: QueuePointer, handingOff context: SchedContextPointer) -> Bool {
         wakeFirst(queue) { thread in
             if context.pointee.borrower == nil, !thread.pointee.borrowing { borrow(context, for: thread, Clock.now()) }
+            thread.pointee.wokeOnto = thread.pointee.context == context ? Int32(truncatingIfNeeded: context.pointee.cpu) : -1
         }
     }
 
