@@ -141,10 +141,21 @@ extension Record where Pointee == MutexState {
     #if CROI_DEBUG
     /// Refused whether or not it would have to wait this time: under a
     /// SpinLock, or with interrupts masked once other CPUs take IPIs.
+    /// The CPU's record and its count are read with interrupts masked: with
+    /// them on, the thread could be moved between the two reads and read
+    /// the count of the CPU it left, where another thread may now hold a
+    /// SpinLock (a false panic, seen under load in boot-crash). With them
+    /// on, this thread holds no SpinLock anyway: a SpinLock masks them.
     private func checkMayBlock() {
+        let enabled = arch_interrupts_enabled()
+        let saved = arch_interrupts_save()
         let percpu = Cpu.here
-        if percpu.pointee.spinLocksHeld != 0 { panic("mutex: taken under a spinlock") }
-        if !arch_interrupts_enabled(), Ipi.otherReadyCpus > 0, Ipi.isReady(Int(percpu.pointee.number)) {
+        MutexChecks.betweenReads()  // a self-test's (MutexCheckSelfTest)
+        let held = percpu.pointee.spinLocksHeld
+        let number = Int(percpu.pointee.number)
+        arch_interrupts_restore(saved)
+        if held != 0 { panic("mutex: taken under a spinlock") }
+        if !enabled, Ipi.otherReadyCpus > 0, Ipi.isReady(number) {
             panic("mutex: taken with interrupts masked")
         }
     }

@@ -402,7 +402,13 @@ a woken waiter retakes with exchange(1). Recursion or a deadlock cycle
 panics (K7's futex will refuse the owner instead, as Zircon does), and
 debug builds panic if one is taken under a SpinLock or with interrupts
 masked once other CPUs take IPIs (`tryLock`, which never waits, is
-allowed there). A thread may not exit holding one.
+allowed there). That check reads the CPU's record and its count of held
+SpinLocks with interrupts masked: read with them on, a thread moved
+between the two reads judged the CPU it left, where another thread may
+hold a SpinLock, and panicked falsely (arm64's boot-crash under the
+parallel suite). MutexCheckSelfTest makes that move happen between the
+reads (a debug build's hook, `MutexChecks`) and panicked without the
+mask. A thread may not exit holding one.
 
 A Mutex made `pinsHolder` (an address space's lock, D221) keeps its
 holder on its CPU: taking it adds to the thread's `migrateDisabled`,
