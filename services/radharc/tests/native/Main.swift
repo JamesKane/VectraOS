@@ -608,6 +608,26 @@ func deafChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClient
   check(at == 199, "told it has read, Radharc sends where the window is now")
 }
 
+/// Review (wave 6): an image in a VMO its client can resize is refused, as Node refuses one (CROI_VM_REQUIRE_NON_RESIZABLE):
+/// the client could shrink it, or back it with a pager it never serves, under the compositor that reads it to compose.
+func resizableImageChecks(_ compositor: inout RadharcIPC.CompositorClient) {
+  guard let opened = try? compositor.open(title: "resizable", width: 64, height: 64) else {
+    check(false, "a window for a resizable image opens")
+    return
+  }
+  var window = RadharcIPC.WindowClient(channel: opened.takeWindow())
+  guard let pager = try? Pager.create(), let port = try? Port.create(),
+    let vmo = try? Pager.vmo(pager, port: port, key: 1, size: 64 * 64 * 4, resizable: true),
+    let acquire = try? Counter.create(), let release = try? Counter.create(), let shared = try? vmo.duplicate()
+  else {
+    check(false, "a resizable VMO is made")
+    return
+  }
+  let taken = (try? window.addImage(id: 1, vmo: shared, width: 64, height: 64, stride: 64, acquire: acquire, release: release)) != nil
+  check(!taken, "an image in a VMO its client can resize is refused")
+  _ = consume window
+}
+
 @main struct DesktopTest {
   static func main() {
     let ns: Namespace
@@ -878,7 +898,14 @@ func deafChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClient
           "while it is up, a key reaches no window")
     let (ox, oy) = center(cl.buttons[cl.buttons.count - 1])
     check(click(ox, oy) && answer(&asking).utf8.elementsEqual("once\n".utf8), "a click on Once answers once")
+    // Review (wave 6): asked for the moment it is answered, before the next latch composes the desk without it, a frame is
+    // refused or is not the prompt: the composed desk the boot framebuffer's frame is copied from still holds it then.
+    var early: UInt32?
+    if let o = (try? c.outputs())?.first, let f = try? c.frame(output: o.index) { early = word(f, px, py) }
     check(queued(0) && until { pixel(ns, 20, 20, is: "3f5868") }, "answered, it goes, and the desk is as it was")
+    if let early {
+      check(early == composedPixel(ns, px, py), "a frame taken as the prompt is answered holds none of it")
+    }
     if let o = (try? c.outputs())?.first {
       // A frame taken after it is a new one, of the desk without the prompt.
       var served = false
@@ -992,6 +1019,7 @@ func deafChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClient
 
     frameChecks(ns, &compositor, &ring, doorbell, &window, screen: (sw, sh))
     mailboxChecks(ns, &compositor)
+    resizableImageChecks(&compositor)
     floodChecks(ns, &compositor)
     deafChecks(ns, &compositor)
 

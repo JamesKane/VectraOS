@@ -74,3 +74,16 @@ import Testing
   #expect(e.map(\.kind) == [.buttonUp] && e[0].code == 2)
   #expect(m.decode(Array("not a message".utf8)).isEmpty)
 }
+
+/// Review (wave 6): a key held while the layout changes comes up as the key that went down. The decoder keeps the rune it
+/// went down as (`use`'s comment), but looks the usage of that rune up again in the new keymap when the key comes up, so
+/// the window sees a different key released (German's y is at the usage US's z has).
+@Test func aKeyHeldAcrossALayoutChangeComesUpAsTheKeyThatWentDown() throws {
+  var k = KeyboardDecoder()
+  let down = k.decode([UInt8(ascii: "k"), UInt8(ascii: "y"), 0], time: 1)
+  #expect(down.map(\.kind) == [.keyDown] && down.first?.code == 0x1C)  // US: y is at usage 0x1C
+  k.use(try #require(Keymap.named("de")))
+  let up = k.decode([UInt8(ascii: "K"), 0], time: 2)
+  #expect(up.map(\.kind) == [.keyUp])
+  #expect(up.first?.code == 0x1C)  // the same key; today it is 0x1D, where German keeps the rune y
+}
