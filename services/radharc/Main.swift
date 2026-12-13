@@ -430,6 +430,23 @@ final class WindowState: @unchecked Sendable {
     wake()
   }
 
+  /// The display's outputs were replaced by new images (`DisplaySink.reattach`), `width` by `height` the desk they make
+  /// (under the lock). A desk of another size is resized; one of the same size (another output of its size, or the
+  /// outputs in another order) still has the scene's outputs and scales set again, the GPU's targets attached to the new
+  /// images, and everything drawn again.
+  func outputsReplaced(width: Int, height: Int) {
+    guard width > 0, height > 0 else { return }
+    if width != scene.width || height != scene.height {
+      resizeDesk(width: width, height: height)
+      return
+    }
+    refreshOutputs()
+    if gpu != nil { gpu = makeGPU(width: width, height: height) }
+    scene.damageAll()
+    noteChanges()
+    wake()
+  }
+
   // MARK: The lock screen (D118)
 
   var canUnlock: Bool { lockChannels.contains { $0.ready } }
@@ -1365,6 +1382,14 @@ struct WindowSession: RadharcIPC.WindowHandler {
   let end: WindowEnd
   /// Its client, as the launcher named it.
   let client: String
+  /// Whether its manifest grants `windows shell`: it may take the desktop's role, or a panel's.
+  var shell = false
+
+  /// What a client may hold: images a window shares, the bytes of one (stride by height by 4), and windows (views and
+  /// popups too) of one client.
+  static let maxImages = 64
+  static let maxImageBytes = 128 << 20
+  static let maxWindows = 128
 
   func setTitle(_ title: String) {
     state.lock.withLock {
@@ -1384,6 +1409,11 @@ struct WindowSession: RadharcIPC.WindowHandler {
       throw .invalid
     }
     let bytes = Int(stride) * Int(height) * 4
+    guard bytes <= Self.maxImageBytes else { throw .invalid }
+    // A new id is one more image; an old one is replaced.
+    guard state.lock.withLock({ ws.images.count < Self.maxImages || ws.images.contains { $0.id == id } }) else {
+      throw .unavailable
+    }
     guard let size = try? VMO.size(vmo), size >= bytes,
       let mapping = try? VMO.map(vmo, length: (bytes + 4095) & ~4095, writable: false)
     else {
@@ -1454,10 +1484,13 @@ struct WindowSession: RadharcIPC.WindowHandler {
   }
 
   func setRole(_ role: RadharcIPC.WindowRole) throws(RadharcIPC.WindowError) {
+    // The desktop's role is the shell's (`grant windows shell`); giving it up is anyone's.
+    guard shell || role != .desktop else { throw .unavailable }
     try change { state.scene.setDesktop(ws.id, role == .desktop) }
   }
 
   func setPanel(_ on: Bool) throws(RadharcIPC.WindowError) {
+    guard shell || !on else { throw .unavailable }
     try change { state.scene.setPanel(ws.id, on) }
   }
 
@@ -1468,7 +1501,7 @@ struct WindowSession: RadharcIPC.WindowHandler {
       throw .invalid
     }
     return try startWindow(state: state, client: client, title: title, width: width, height: height,
-                           kind: .popup(owner: ws.id, x: Int(x), y: Int(y)), token: 0)
+                           kind: .popup(owner: ws.id, x: Int(x), y: Int(y)), token: 0, shell: shell)
   }
 
   func setPopupArea(x: Int32, y: Int32, width: UInt32, height: UInt32) throws(RadharcIPC.WindowError) {
@@ -1557,11 +1590,11 @@ struct WindowSession: RadharcIPC.WindowHandler {
   func setApp(_ name: String) {
     // Spatial memory (D116): the app's first window opens where its last
     // one closed, read off the lock.
-    let kept = name.isEmpty ? nil : state.desk.ns.flatMap { keptFrame(name, $0) }
+    // (Read by the desk's worker, not here: this is the dispatcher's thread, which serves every client.)
     state.lock.withLock {
       guard let w = state.scene.window(ws.id), !w.app.utf8.elementsEqual(name.utf8) else { return }
       w.app = name
-      if let kept { placeAtKept(ws.id, name, kept, state) }
+      if !name.isEmpty { state.desk.ask(.place(window: ws.id, app: name)) }
       state.noteChanges()
       state.wake()
     }
@@ -1679,7 +1712,7 @@ struct RadharcClients: LaunchIPC.ClientsHandler {
     // The prompt, the chooser, layouts, shortcuts, the clipboard's entries
     // and the lock (D111, D116, D117, D118); the other gated services come
     // later.
-    let known = ["prompt", "chooser", "layout", "shortcuts", "capture", "clipboard", "lock"]
+    let known = ["prompt", "chooser", "layout", "shortcuts", "capture", "clipboard", "lock", "shell", "manage"]
     guard grants.allSatisfy({ g in known.contains { same($0, g) } }) else { throw .refused }
     let tree = NodeTree(dispatcher: dispatcher)
     populate(tree, client, grants)
@@ -1692,6 +1725,8 @@ struct CompositorSession: RadharcIPC.CompositorHandler {
   /// Who this connection is (the launcher named it: Radharc serves each
   /// client its own tree).
   let client: String
+  /// Whether its manifest grants `windows shell`: its windows may take the desktop's or a panel's role.
+  var shell = false
 
   func screen() -> RadharcIPC.ScreenInfo {
     state.lock.withLock {
@@ -1705,7 +1740,7 @@ struct CompositorSession: RadharcIPC.CompositorHandler {
       throw .invalid
     }
     return try startWindow(state: state, client: client, title: title, width: width, height: height, kind: .normal,
-                           token: 0)
+                           token: 0, shell: shell)
   }
 
   /// A view (M6j): a window shown only where another embeds its token, a
@@ -1714,7 +1749,7 @@ struct CompositorSession: RadharcIPC.CompositorHandler {
     guard width >= 1, height >= 1, width <= 8192, height <= 8192 else { throw .invalid }
     guard let pair = try? Channel.create() else { throw .unavailable }
     let opened = try startWindow(state: state, client: client, title: title, width: width, height: height, kind: .view,
-                                 token: pair.b.release())
+                                 token: pair.b.release(), shell: shell)
     return RadharcIPC.OpenedView(opened: opened, token: pair.a)
   }
 }
@@ -1730,7 +1765,8 @@ enum WindowKind {
 /// Opens a window of `kind` for `client`: its scene window, its input
 /// ring, and its server; the first configure goes back in the reply.
 func startWindow(state: State, client: String, title: String, width: UInt32, height: UInt32, kind: WindowKind,
-                 token: UInt32, onID: ((UInt32) -> Void)? = nil) throws(RadharcIPC.WindowError) -> RadharcIPC.Opened
+                 token: UInt32, shell: Bool = false, onID: ((UInt32) -> Void)? = nil) throws(RadharcIPC.WindowError)
+  -> RadharcIPC.Opened
 {
   var refused = false
   do throws(Status) {
@@ -1743,6 +1779,8 @@ func startWindow(state: State, client: String, title: String, width: UInt32, hei
     let channel = try Channel.create()
     guard let io = InputOut(mapping: mapping, doorbell: doorbell) else { throw Status.internal }
     let opened = state.lock.withLock { () -> (WindowState, RadharcIPC.Configure)? in
+      // A client may hold only so many windows (views and popups too).
+      guard state.scene.windows.filter({ same($0.owner, client) }).count < WindowSession.maxWindows else { return nil }
       let made: (SceneWindow, [SceneEffect])?
       switch kind {
       case .normal: made = state.scene.open(title: title, width: Int(width), height: Int(height))
@@ -1764,12 +1802,13 @@ func startWindow(state: State, client: String, title: String, width: UInt32, hei
     }
     guard let (ws, first) = opened else {
       refused = true
+      if token != 0 { _ = Handle(raw: token) }  // a view's kept end, which no window holds
       throw Status.notSupported
     }
     onID?(ws.id)
     let server = RadharcIPC.WindowServer(channel: channel.b,
                                          impl: WindowSession(state: state, ws: ws, end: WindowEnd(state: state, id: ws.id),
-                                                             client: client))
+                                                             client: client, shell: shell))
     let id = try state.dispatcher.add(server) { (s: inout RadharcIPC.WindowServer<WindowSession>) throws(IPCError<Never>) in
       var scaling: (aware: Bool, scalings: [RadharcIPC.Scaling], last: RadharcIPC.Scaling, sendLast: Bool) = (false, [], ws.lastScaling, false)
       // Each event is counted before it is written, so that its report can't come first.
@@ -1866,6 +1905,20 @@ final class SubscriberEnd: @unchecked Sendable {
 struct WindowsSession: RadharcIPC.WindowsHandler {
   let state: State
   let end: SubscriberEnd
+  /// Its client, as the launcher named it, and whether its manifest grants `windows manage`. Without it a client sees
+  /// and works on the windows it owns, and none of the desk's verbs are its.
+  let client: String
+  let manage: Bool
+
+  /// Whether the client may see and work on window `id` (under the lock). Two programs of one name share an owner.
+  func mine(_ id: UInt32) -> Bool {
+    manage || state.scene.window(id).map { same($0.owner, client) } == true
+  }
+
+  /// `news` as this client may see it (the list the subscribers are told of, held back to its own windows).
+  func visible(_ news: [RadharcIPC.WindowInfo]) -> [RadharcIPC.WindowInfo] {
+    manage ? news : state.lock.withLock { news.filter { mine($0.id) } }
+  }
 
   /// One `changed` for this connection: now if the list changed since it last heard, else at the next change.
   /// A connection that never asks is sent nothing, so one that only calls never fills with events.
@@ -1877,11 +1930,11 @@ struct WindowsSession: RadharcIPC.WindowsHandler {
     }
   }
 
-  func list() -> [RadharcIPC.WindowInfo] { state.lock.withLock { state.windowList() } }
+  func list() -> [RadharcIPC.WindowInfo] { state.lock.withLock { state.windowList().filter { mine($0.id) } } }
 
   func entries() -> [RadharcIPC.WindowEntry] {
     state.lock.withLock {
-      state.scene.windows.filter { !$0.isView && $0.popupOf == nil }.map { w in
+      state.scene.windows.filter { !$0.isView && $0.popupOf == nil && mine($0.id) }.map { w in
         RadharcIPC.WindowEntry(id: w.id, title: w.title, app: w.app,
                                area: RadharcIPC.Area(x: Int32(w.content.x), y: Int32(w.content.y),
                                                      width: Int32(w.content.width), height: Int32(w.content.height)),
@@ -1891,26 +1944,26 @@ struct WindowsSession: RadharcIPC.WindowsHandler {
   }
 
   func move(id: UInt32, x: Int32, y: Int32) throws(RadharcIPC.WindowError) {
-    try change { state.scene.move(id, x: Int(x), y: Int(y)) }
+    try change(id) { state.scene.move(id, x: Int(x), y: Int(y)) }
   }
 
   func resize(id: UInt32, width: UInt32, height: UInt32) throws(RadharcIPC.WindowError) {
     guard width >= 16, height >= 16, width <= 8192, height <= 8192 else { throw .invalid }
-    try change { state.scene.resize(id, width: Int(width), height: Int(height)) }
+    try change(id) { state.scene.resize(id, width: Int(width), height: Int(height)) }
   }
 
-  func top(id: UInt32) throws(RadharcIPC.WindowError) { try change { state.scene.top(id) } }
+  func top(id: UInt32) throws(RadharcIPC.WindowError) { try change(id) { state.scene.top(id) } }
 
-  func hide(id: UInt32) throws(RadharcIPC.WindowError) { try change { state.scene.hide(id) } }
-  func show(id: UInt32) throws(RadharcIPC.WindowError) { try change { state.scene.show(id) } }
-  func close(id: UInt32) throws(RadharcIPC.WindowError) { try change { state.scene.requestClose(id) } }
-  func zoom(id: UInt32) throws(RadharcIPC.WindowError) { try change { state.scene.zoom(id) } }
+  func hide(id: UInt32) throws(RadharcIPC.WindowError) { try change(id) { state.scene.hide(id) } }
+  func show(id: UInt32) throws(RadharcIPC.WindowError) { try change(id) { state.scene.show(id) } }
+  func close(id: UInt32) throws(RadharcIPC.WindowError) { try change(id) { state.scene.requestClose(id) } }
+  func zoom(id: UInt32) throws(RadharcIPC.WindowError) { try change(id) { state.scene.zoom(id) } }
   func hidden() -> [UInt32] {
-    state.lock.withLock { state.scene.windows.filter { $0.hidden }.map { $0.id } }
+    state.lock.withLock { state.scene.windows.filter { $0.hidden && mine($0.id) }.map { $0.id } }
   }
 
-  // D116's verbs, as `ctl`'s words.
-  func workspaces() -> [RadharcIPC.WorkspaceInfo] { state.lock.withLock { state.scene.workspaceInfos() } }
+  // D116's verbs, as `ctl`'s words: the desk's, so `manage`'s.
+  func workspaces() -> [RadharcIPC.WorkspaceInfo] { manage ? state.lock.withLock { state.scene.workspaceInfos() } : [] }
   func workspace(_ number: UInt32) throws(RadharcIPC.WindowError) { try verb("workspace \(number)") }
   func send(id: UInt32, to number: UInt32) throws(RadharcIPC.WindowError) { try verb("send \(number) \(id)") }
   func setMode(_ number: UInt32, _ mode: RadharcIPC.WorkspaceMode) throws(RadharcIPC.WindowError) {
@@ -1918,13 +1971,13 @@ struct WindowsSession: RadharcIPC.WindowsHandler {
   }
   func act(_ verb: String) throws(RadharcIPC.WindowError) { try self.verb("act " + verb) }
   func verb(_ words: String) throws(RadharcIPC.WindowError) {
-    guard state.lock.withLock({ deskVerb(words, state) }) else { throw .invalid }
+    guard manage, state.lock.withLock({ deskVerb(words, state) }) else { throw .invalid }
   }
 
-  /// A verb on the scene: its effects (nil: no such window) applied.
-  func change(_ verb: () -> [SceneEffect]?) throws(RadharcIPC.WindowError) {
+  /// A verb on window `id`, if it is the client's: its effects (nil: no such window) applied.
+  func change(_ id: UInt32, _ verb: () -> [SceneEffect]?) throws(RadharcIPC.WindowError) {
     let done = state.lock.withLock { () -> Bool in
-      guard let effects = verb() else { return false }
+      guard mine(id), let effects = verb() else { return false }
       state.apply(effects)
       state.noteChanges()
       state.wake()
@@ -1963,7 +2016,9 @@ func route(_ e: InputEvent, _ state: State) {
   // Locked with no question up: nothing hears anything.
   if scene.locked && scene.prompts.showing == nil {
     switch e.kind {
-    case .keyDown, .keyUp: state.keys += 1
+    case .keyDown, .keyUp:
+      state.keys += 1
+      state.desk.released(e)
     case .pointerMotion: _ = scene.moveBy(Int(e.ax), Int(e.ay))
     case .pointerAbsolute: _ = scene.moveTo(Int(e.x), Int(e.y))
     default: break
@@ -1979,6 +2034,7 @@ func route(_ e: InputEvent, _ state: State) {
     switch e.kind {
     case .keyDown, .keyUp:
       state.keys += 1
+      state.desk.released(e)
       if e.code != 0x29, let view { view.deliver(e) }
     case .pointerMotion:
       state.pointer += 1
@@ -2120,10 +2176,23 @@ func reading(_ ns: Namespace, _ path: String, _ state: State, _ body: @escaping 
   do throws(Status) {
     _ = try Thread.spawn {
       var file = NodeIPC.NodeClient(channel: Handle(raw: raw))
-      while let bytes = try? file.read(offset: 0, max: 256), !bytes.isEmpty {
-        state.lock.withLock { body(bytes) }
+      var backoff = Backoff()
+      while true {
+        while let bytes = try? file.read(offset: 0, max: 256), !bytes.isEmpty {
+          backoff.reset()
+          state.lock.withLock { body(bytes) }
+        }
+        print("radharc: \(path) ended")
+        // The service behind it may restart: opened again, after waits that grow while it isn't there.
+        while true {
+          sleep(until: Clock.monotonic() + backoff.next())
+          if var opened = try? ns.open(path) {
+            file = NodeIPC.NodeClient(channel: Handle(raw: opened.takeChannel().release()))
+            break
+          }
+        }
+        print("radharc: \(path) opened again")
       }
-      print("radharc: \(path) ended")
     }.release()
   } catch {
     return false
@@ -2144,12 +2213,18 @@ final class ThemeReader: @unchecked Sendable {
 /// change redraws the decorations.
 @safe final class ThemeTree: @unchecked Sendable {
   let lock = Lock()
+  let publishLock = Lock()
   var control: ThemeControl
+  /// The tree of a client granted `windows manage`: with `ctl`.
   let tree: NodeTree
+  /// The tree of every other client: all but `ctl`, which changes the theme for the whole desk.
+  let readOnly: NodeTree
   let state: State
   var readers: [ThemeReader] = []
   var events: TreeNode? = nil
   var resolved: TreeNode? = nil
+  var readOnlyEvents: TreeNode? = nil
+  var readOnlyResolved: TreeNode? = nil
 
   /// The themes it can load: fixed when it starts.
   let names: [String]
@@ -2159,11 +2234,19 @@ final class ThemeReader: @unchecked Sendable {
     self.control = control
     names = control.names
     tree = NodeTree(dispatcher: dispatcher)
-    for t in control.installed { tree.file("themes/" + t.name, t.text) }
-    tree.text("active", read: { self.lock.withLock { self.control.active } })
+    readOnly = NodeTree(dispatcher: dispatcher)
+    events = fill(tree)
+    readOnlyEvents = fill(readOnly)
     tree.text("ctl", read: { self.lock.withLock { self.control.refusal.map { $0 + "\n" } ?? "" } },
               write: { (text: String) throws(NodeError) in try self.command(text) })
-    events = tree.stream("events", NodeStream(perChannel: {
+    publish()
+  }
+
+  /// A tree's nodes but `ctl`; its `events` node.
+  func fill(_ tree: NodeTree) -> TreeNode? {
+    for t in control.installed { tree.file("themes/" + t.name, t.text) }
+    tree.text("active", read: { self.lock.withLock { self.control.active } })
+    return tree.stream("events", NodeStream(perChannel: {
       let reader = ThemeReader()
       self.lock.withLock { self.readers.append(reader) }
       return NodeStreamChannel(take: { max in
@@ -2175,7 +2258,6 @@ final class ThemeReader: @unchecked Sendable {
         }
       }, closed: { self.lock.withLock { self.readers.removeAll { $0 === reader } } })
     }))
-    publish()
   }
 
   /// A ctl write: the theme changes, or the write fails and its readers
@@ -2230,11 +2312,16 @@ final class ThemeReader: @unchecked Sendable {
   func tell(_ line: String) {
     for r in readers { r.bytes += Array(line.utf8) }
     if let events { tree.ready(events) }
+    if let readOnlyEvents { readOnly.ready(readOnlyEvents) }
   }
 
   /// The theme in force out: `resolved`, the decorations, and a line to
   /// `events`.
   func publish() {
+    // One at a time, from the snapshot to `setTheme`: a ctl write and Settings' change both publish, from threads of
+    // their own, and the older theme must not be the last written. (Outermost: nothing else takes it.)
+    publishLock.lock()
+    defer { publishLock.unlock() }
     let (theme, wire, line) = lock.withLock { () -> (Theme, [UInt8]?, String) in
       let c = control
       let line = "theme \(c.name) variant \(c.variant ?? "none") generation \(c.generation)"
@@ -2243,11 +2330,16 @@ final class ThemeReader: @unchecked Sendable {
     }
     if let wire {
       do throws(Status) {
-        let vmo = try VMO.create(size: wire.count)
-        let m = try VMO.map(vmo, length: (wire.count + 4095) & ~4095)
-        m.write(wire, at: 0)
-        if let resolved { tree.setMemory(resolved, vmo, size: UInt64(wire.count)) } else {
-          resolved = tree.memory("resolved", vmo, size: UInt64(wire.count), executable: false)
+        for (t, isFull) in [(tree, true), (readOnly, false)] {
+          let vmo = try VMO.create(size: wire.count)
+          let m = try VMO.map(vmo, length: (wire.count + 4095) & ~4095)
+          m.write(wire, at: 0)
+          if let node = isFull ? resolved : readOnlyResolved {
+            t.setMemory(node, vmo, size: UInt64(wire.count))
+          } else {
+            let node = t.memory("resolved", vmo, size: UInt64(wire.count), executable: false)
+            if isFull { resolved = node } else { readOnlyResolved = node }
+          }
         }
       } catch {
         print("radharc: theme: can't keep the resolved theme: \(error.rawValue)")
@@ -2633,6 +2725,9 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
     func populate(_ tree: NodeTree, client: String, grants: [String]) {
       func granted(_ g: String) -> Bool { grants.contains { same($0, g) } }
       let prompt = granted("prompt"), chooser = granted("chooser")
+      // `manage`: the windows of every client are seen and worked on, and the desk's verbs and theme are the client's;
+      // `shell`: it may take the desktop's or a panel's role; `capture`: it reads the screen's pixels (`pixel`) as well.
+      let manage = granted("manage"), shell = granted("shell"), capture = granted("capture")
       tree.text("status", read: {
         // The theme in force, under the theme tree's own lock, not the state's.
         let theme = themes.lock.withLock { "theme \(themes.control.name) variant \(themes.control.variant ?? "none")\n" }
@@ -2692,6 +2787,7 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
       // words; `layout` registers a layout, `shortcuts` is gated.
       tree.text("workspaces", read: { state.lock.withLock { workspacesText(state) } })
       tree.text("ctl", read: { "" }, write: { (text: String) throws(NodeError) in
+        guard manage else { throw .denied }
         guard state.lock.withLock({ deskVerb(text, state) }) else { throw .invalid }
       })
       if granted("layout") {
@@ -2760,12 +2856,13 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
       tree.text("list", read: {
         state.lock.withLock {
           // (Views aren't windows: they show only inside one.)
-          state.scene.windows.filter { !$0.isView }.map {
+          state.scene.windows.filter { !$0.isView && (manage || same($0.owner, client)) }.map {
             "\($0.id) \($0.content.x) \($0.content.y) \($0.content.width) \($0.content.height) \($0.id == state.scene.focused ? "focused" : "-") \($0.title)\n"
           }.joined()
         }
       })
-      tree.text("pixel", read: {
+      // `pixel` is the screen's contents, a capture's: only where the manifest grants `capture`.
+      if capture { tree.text("pixel", read: {
         state.lock.withLock {
           let (x, y) = state.probe
           guard x >= 0, y >= 0, x < state.scene.width, y < state.scene.height else { return "outside\n" }
@@ -2789,19 +2886,29 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
         }
         guard words.count == 2 else { throw .invalid }
         state.lock.withLock { state.probe = (words[0], words[1]) }
-      })
-      if let ends = try? Channel.create(), (try? themes.tree.serve(ends.b)) != nil {
+      }) }
+      if let ends = try? Channel.create(), (try? (manage ? themes.tree : themes.readOnly).serve(ends.b)) != nil {
         tree.mount("theme", ends.a)
       }
+      // The client's tree ends with its last channel: what the state keeps to tell it of changes goes too. (By identity:
+      // the tree's own closure holding the tree would be a cycle.)
+      let ofTree = ObjectIdentifier(tree)
+      tree.lastClosed = {
+        state.lock.withLock {
+          state.watchers.removeAll { ObjectIdentifier($0.tree) == ofTree }
+          state.lockNodes.removeAll { ObjectIdentifier($0.0) == ofTree }
+          state.clipReaders.removeAll { ObjectIdentifier($0.0) == ofTree }
+        }
+      }
       tree.service("compositor") { (channel: consuming Handle) throws(Status) in
-        try dispatcher.add(RadharcIPC.CompositorServer(channel: channel, impl: CompositorSession(state: state, client: client)))
+        try dispatcher.add(RadharcIPC.CompositorServer(channel: channel, impl: CompositorSession(state: state, client: client, shell: shell)))
       }
       tree.service("windows") { (channel: consuming Handle) throws(Status) in
         let key = state.lock.withLock { () -> UInt64 in
           state.nextSubscriber += 1
           return state.nextSubscriber
         }
-        let session = WindowsSession(state: state, end: SubscriberEnd(state: state, key: key))
+        let session = WindowsSession(state: state, end: SubscriberEnd(state: state, key: key), client: client, manage: manage)
         let id = try dispatcher.add(RadharcIPC.WindowsServer(channel: channel, impl: session)) {
           (s: inout RadharcIPC.WindowsServer<WindowsSession>) throws(IPCError<Never>) in
           let news = state.lock.withLock { () -> [RadharcIPC.WindowInfo]? in
@@ -2812,7 +2919,7 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
             state.subscribers[i].sent = state.listGeneration
             return state.listed
           }
-          if let news { try RadharcIPC.WindowsEventSender.sendChanged(news, on: s.connection) }
+          if let news { try RadharcIPC.WindowsEventSender.sendChanged(session.visible(news), on: s.connection) }
         }
         state.lock.withLock {
           if state.listed.isEmpty { state.listed = state.windowList() }

@@ -5,6 +5,8 @@ program deskbar
 export
 launcher
 use windows
+grant windows manage
+grant windows shell
 use notices optional
 env DESKBAR_TEST=1
 mount /data fs/volume

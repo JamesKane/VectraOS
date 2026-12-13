@@ -5,6 +5,8 @@
 service deskbar-test
 program deskbar-test
 use windows
+grant windows capture
+grant windows manage
 use deskbar
 launcher
 mount /data fs/volume

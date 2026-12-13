@@ -4,5 +4,6 @@
 service lock-test
 program lock-test
 use windows
+grant windows manage
 launcher
 mount /data fs/volume

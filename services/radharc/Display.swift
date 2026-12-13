@@ -425,13 +425,17 @@ func preferModes(_ client: inout DisplayDeviceIPC.DisplayClient, _ all: [Display
 /// (D147), under the state's lock, which the frames are composed under.
 func followOutputs(_ ns: Namespace, _ path: String, _ sink: DisplaySink, _ state: State) {
   guard let ch = try? ns.connect(path) else { return }
-  let raw = ch.release()
+  let first = ch.release()
   _ = try? Thread.spawn {
-    var client = DisplayDeviceIPC.DisplayClient(channel: Handle(raw: raw))
+    var raw = first
+    var backoff = Backoff()
     var monitors: [(output: UInt32, edid: [UInt8])] = []
     // The outputs as they are first, for a change made before this channel
     // heard of any; then at each change.
     var told = false
+    // The channel is opened again, after waits that grow, where the driver's ends.
+    while true {
+    var client = DisplayDeviceIPC.DisplayClient(channel: Handle(raw: raw))
     while true {
       let all = (try? client.outputs()) ?? []
       preferModes(&client, all, &monitors)
@@ -444,18 +448,34 @@ func followOutputs(_ ns: Namespace, _ path: String, _ sink: DisplaySink, _ state
         let resized = sink.reattach(all)
         state.clock.mode(refresh: sink.refresh, now: Clock.monotonic())
         guard resized else { return false }
-        state.resizeDesk(width: sink.width, height: sink.height)
+        state.outputsReplaced(width: sink.width, height: sink.height)
         return true
       }
       if told || resized {
         print("radharc: the outputs changed: \(now.isEmpty ? "none" : now.joined(separator: ", "))"
           + (resized ? "; the desk is \(sink.width)x\(sink.height)" : ""))
       }
+      var ended = false
       while true {
-        guard let e = try? client.nextEvent() else { return }
+        guard let e = try? client.nextEvent() else {
+          ended = true
+          break
+        }
+        backoff.reset()
         if case .outputsChanged = e { break }
       }
       told = true
+      if ended { break }
+    }
+    print("radharc: the display driver's events ended")
+    while true {
+      sleep(until: Clock.monotonic() + backoff.next())
+      if let again = try? ns.connect(path) {
+        raw = again.release()
+        break
+      }
+    }
+    print("radharc: the display driver's events again")
     }
   }.release()
 }

@@ -8,6 +8,8 @@ arg desktop
 app compose-test
 test
 use windows
+grant windows capture
+grant windows manage
 launcher
 mount /dev devmgr/dev
 mount /lib/theme bootfs/lib/theme

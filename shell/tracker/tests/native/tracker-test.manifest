@@ -5,6 +5,7 @@
 service tracker-test
 program tracker-test
 use windows
+grant windows manage
 use tracker
 use fs
 mount /data fs/volume

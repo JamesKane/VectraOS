@@ -10,6 +10,8 @@ program deskbar
 export
 launcher
 use windows
+grant windows manage
+grant windows shell
 use notices optional
 machine
 mount /data fs/volume

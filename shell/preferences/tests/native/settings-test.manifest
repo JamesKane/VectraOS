@@ -5,6 +5,7 @@
 service settings-test
 program settings-test
 use windows
+grant windows manage
 use prefs-keyboard
 use prefs-grants
 use inspector

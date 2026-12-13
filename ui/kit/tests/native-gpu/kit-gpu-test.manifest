@@ -4,5 +4,7 @@
 service kit-gpu-test
 program kit-gpu-test
 use windows
+grant windows capture
+grant windows manage
 mount /dev devmgr/dev
 mount /lib/fonts bootfs/lib/fonts

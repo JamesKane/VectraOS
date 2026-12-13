@@ -4,6 +4,7 @@ service notices
 program notices
 export per-client
 use windows
+grant windows shell
 grant windows clipboard
 env NOTICES_TEST=1
 mount /data fs/volume optional

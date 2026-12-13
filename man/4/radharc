@@ -31,6 +31,8 @@ A window's pixels are images the client shares: 32-bit `0x00RRGGBB` words, sRGB,
 The client presents layers, solid colours or images at places in the window, drawn for the size of a configure Radharc sent it.
 An image drawn for an older size is shown at its own size, cropped, never stretched.
 
+A window may share 64 images (adding one past that fails with `unavailable`; one of an id it has already replaces that image), none over 128 MiB from its stride, height and 4 bytes a pixel (`invalid`), and a client may own 128 windows, its views and popups too (a further `open` fails with `invalid`).
+When /dev/kbd, /dev/mouse or the display driver's events end, Radharc opens them again, after waits that grow from 100 ms to 5 s.
 An image is opaque sRGB unless the client tags it (`tagImage`): a tag names its pixels' transfer, primaries and alpha.
 Radharc composes only sRGB with BT.709's primaries, and refuses a tag naming another transfer or other primaries with the error that names it (`transfer`, `primaries`).
 An image tagged with alpha, premultiplied or straight, has it in each pixel's top byte, and is blended over the layers beneath it in linear light (light(2)); an opaque image, a solid layer and the decorations are copied.
@@ -161,7 +163,7 @@ The output goes on showing that image until its next present; Radharc makes anot
 Asked again before the next present, an output gives the same image.
 A channel may take eight frames, since Radharc can't see when a holder lets one go.
 No frame is given while the prompt or the lock screen is up (`secure`), nor of an image that was drawn while one was: the prompt, which `pixel` reads as black, is in no frame.
-Where the screen is the boot framebuffer, which holds no image of Radharc's, the frame is the composed desk copied into pages of their own.
+Where the screen is the boot framebuffer, which holds no image of Radharc's, the frame is the composed desk copied into pages of their own, and none is given between the prompt's or the lock screen's going and the next frame composed without it (`secure`), since its pixels are in the composed desk until then.
 Where the GPU's frames are shown as they are (`scanout direct`), `capture` gives none (`invalid`).
 `status`' `capture` line counts the holders and the frames given.
 drive(1)'s `shot` takes a frame of each output and saves them as a PNG.
@@ -208,7 +210,13 @@ restart on-failure
 
 # FILES
 
-Each client has its own tree at `/svc/windows`; the files are the same in each.
+Each client has its own tree at `/svc/windows`; the files are the same in each, but for what its manifest's `grant windows` lines leave out.
+A client sees and works on the windows it owns, the ones its own program opened: `list`, the `windows` service's list, entries, hidden and `changed`, and its verbs on a window (move, resize, top, hide, show, zoom and close) are those of its own windows, and a verb on another's fails with `invalid`.
+`grant windows manage` (the manifest only; no question is asked, as for `layout` and `clipboard`) lifts that: every client's windows are listed and worked on, the workspace verbs, `workspaces` and `ctl` are the client's, and so is `theme/ctl`; deskbar(4), chords(4) and cpu(1) have it.
+Without it `ctl` and `theme/ctl` fail with `denied`, and `theme` has everything else.
+`grant windows shell` lets a client's windows take the desktop's role (`setRole`) or a panel's (`setPanel`); without it each fails with `unavailable`. tracker(4), deskbar(4) and notices(4) have it.
+`pixel` is there only for a client whose manifest says `grant windows capture`.
+Two programs of one name are one client to this, and can work on each other's windows.
 
 : `status`
   Read only.
@@ -218,6 +226,7 @@ The first frame on the screen that has shown the desktop's window and a panel (T
   Read only.
   A line a window, bottom to top: its id, its content's x, y, width and height on the screen, `focused` or `-`, and its title.
   A view, shown only inside a window, has no line.
+  A client without `grant windows manage` has a line for its own windows only.
 : `workspaces`
   Read only.
   A line a workspace: its number, `space` or `tile`, its layout, `current` or `-`, its windows, and its layout's parameters if it has any.
@@ -248,6 +257,7 @@ The first frame on the screen that has shown the desktop's window and a panel (T
 : `pixel`
   A write of `x y` chooses a pixel of the screen; a read gives the pixel there as six hex digits, `rrggbb`, or `outside`, and `000000` within the trusted prompt.
   It is read back from the memory the output shows: the boot framebuffer, or the display driver's image last presented (the GPU's frame where it is shown as it is), so a frame is there only once it has been copied and presented; before the first, `000000`.
+  It reads `000000` too from the moment the prompt or the lock screen is up until the next frame composed without it, since what it shows stays in memory until then.
 : `prompt`
   Only with `grant windows prompt`.
   Each open asks one question: a write of one ndb(6) entry, a read that waits for its answer, and gives it once.
@@ -327,7 +337,7 @@ The keyboard has three layouts, with no dead keys, so accents are typed only whe
 Only an image's alpha, and a frame's, are blended: a solid layer is opaque, a window has no opacity of its own, and the cursor is drawn in a one-bit shape, so nothing at its edges is blended.
 Other transfers and primaries are refused, not converted: the display's colour isn't known, and is taken to be sRGB.
 A client's image is never scanned out as it is. On the GPU, every frame is composed whole and waited for, and, but on one output the desk's size with the native Mali driver, copied through memory the CPU reads. On a display driver's outputs, an output that comes or goes is said in the log but not acted on until Radharc restarts (only a size change is), an output's EDID gives only its width, for its scale, and its colour isn't used.
-Of the gated services only `shortcuts` and `capture` are there, and there are no other secure surfaces: a manifest's `grant windows` lines other than `prompt`, `chooser`, `layout`, `shortcuts`, `capture`, `clipboard` and `lock` are refused.
+Of the gated services only `shortcuts` and `capture` are there, and there are no other secure surfaces: a manifest's `grant windows` lines other than `prompt`, `chooser`, `layout`, `shortcuts`, `capture`, `clipboard`, `lock`, `shell` and `manage` are refused.
 A GPU that shows its frames as they are (the native Mali driver on one output) gives `capture` no frame yet.
 While a `capture` channel is open Deskbar shows a lamp naming the holder (`capturing`, above); `status` and Settings' grants say who holds one too.
 For a question asked on `prompt`, `session` and `always` are words for its asker to keep: Radharc records only its own gated services' grants.

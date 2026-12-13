@@ -4,5 +4,7 @@
 service sdk-test
 program sdk-test
 use windows
+grant windows capture
+grant windows manage
 mount /mnt/plumb plumber
 launcher
