@@ -84,7 +84,7 @@ class Peered: KernelObject {
 
   override func lastReferenceGone(_ kernel: HostKernel) {
     if let peer {
-      kernel.update(peer, set: Signals.peerClosed)
+      kernel.update(peer, set: Signals.peerClosed, clear: Signals.writable)
       peer.peer = nil
     }
     peer = nil
@@ -135,12 +135,26 @@ final class VMOObject: KernelObject {
 
 class TaskObject: KernelObject {
   var killed = false
+  /// What the thread's kernel call in progress leaves behind if the thread is
+  /// killed in it: it exits by pthread_exit, which runs none of the call's
+  /// `defer`s. Run, under the lock, by `exitIfKilled`.
+  var onKill: (() -> Void)?
 }
 
 final class JobObject: TaskObject {
+  /// Levels of jobs that may still be made below this one: the root's is
+  /// `maxHeight`, each child's one less (Zircon's max_height, the kernel's
+  /// `Processes.rootHeight`), and a job of height 0 has no children.
+  var height: UInt32 = JobObject.maxHeight
+  static let maxHeight: UInt32 = 32
   weak var parent: JobObject?
   var children: [JobObject] = []
   var processes: [ProcessObject] = []
+
+  /// A job nothing refers to and nothing lives in leaves its parent's list.
+  override func lastReferenceGone(_ kernel: HostKernel) {
+    if children.isEmpty && processes.isEmpty { parent?.children.removeAll { $0 === self } }
+  }
 }
 
 final class ProcessObject: TaskObject {
@@ -151,6 +165,11 @@ final class ProcessObject: TaskObject {
   var running = 0
   var started = false
   var returnCode: Int64 = 0
+
+  /// A process nothing refers to (never started, or ended) leaves its job's list.
+  override func lastReferenceGone(_ kernel: HostKernel) {
+    job?.processes.removeAll { $0 === self }
+  }
 
   init(_ kernel: HostKernel, name: String, job: JobObject?) {
     self.name = name
@@ -298,6 +317,8 @@ public final class HostKernel: @unchecked Sendable {
   /// Under the lock: ends the calling thread if it or its process was killed.
   func exitIfKilled() {
     guard let t = currentThread, t.killed || t.process.killed else { return }
+    t.onKill?()
+    t.onKill = nil
     pthread_mutex_unlock(lock)
     pthread_exit(nil)
   }
@@ -542,6 +563,9 @@ public final class HostKernel: @unchecked Sendable {
       once.options &= ~CROI_BIND_PERSISTENT
       let status = bind(once, to: port)
       guard status == .ok else { throw status }
+      let thread = currentThread
+      thread?.onKill = { self.bindings.removeAll { $0.port === port } }
+      defer { thread?.onKill = nil }
       while port.packets.isEmpty {
         if !awaitChange(until: deadline) {
           bindings.removeAll { $0.port === port }
@@ -615,7 +639,36 @@ public final class HostKernel: @unchecked Sendable {
     b.peerKoid = a.koid
     a.refs = 1
     b.refs = 1
-    return (try install(a, rights), try install(b, rights))
+    let first = try install(a, rights)
+    do throws(Status) {
+      return (first, try install(b, rights))
+    } catch {
+      // Both ends or neither (as channel_create).
+      let p = current
+      _ = p.table.remove(p.table.index(first)!)
+      release(a)  // the peer, b, sees it close
+      release(b)
+      throw error
+    }
+  }
+
+  /// Under the lock: installs each in `process`'s table (the caller's by
+  /// default), all or none: on a failure what was installed is taken out
+  /// again and the objects stay the caller's to release.
+  func installAll(_ items: [(object: KernelObject, rights: Rights)], in process: ProcessObject? = nil)
+    throws(Status) -> [UInt32]
+  {
+    let p = process ?? current
+    var installed: [UInt32] = []
+    for item in items {
+      do throws(Status) {
+        installed.append(try install(item.object, item.rights, in: p))
+      } catch {
+        for h in installed { _ = p.table.remove(p.table.index(h)!) }
+        throw error
+      }
+    }
+    return installed
   }
 
   // MARK: Channels
@@ -805,7 +858,11 @@ public final class HostKernel: @unchecked Sendable {
         failure = error
       }
       let carried = carry(handles, on: found, &failure)
-      if bytes.count < 4 || bytes.count > 65_536 || handles.count > 64 { failure = failure ?? .invalidArgs }
+      if bytes.count > 65_536 || handles.count > 64 {
+        failure = failure ?? .outOfRange
+      } else if bytes.count < 4 {
+        failure = failure ?? .invalidArgs
+      }
       if failure == nil, found?.peer == nil { failure = .peerClosed }
       if let failure {
         for c in carried { release(c.object) }
@@ -818,12 +875,22 @@ public final class HostKernel: @unchecked Sendable {
       for i in 0..<4 { message[i] = UInt8(truncatingIfNeeded: txid >> (8 * UInt32(i))) }
       end.calls[txid] = .some(nil)
       deliver(.init(bytes: message, handles: carried), from: end)
+      let thread = currentThread
+      thread?.onKill = { [unowned end] in
+        // Killed waiting: the call's slot, and a reply that came meanwhile with its handles.
+        if case .some(.some(let reply)) = end.calls[txid] { for c in reply.handles { self.release(c.object) } }
+        end.calls[txid] = nil
+      }
+      defer { thread?.onKill = nil }
       while true {
         if case .some(.some(let reply)) = end.calls[txid] {
           end.calls[txid] = nil
-          var installed: [UInt32] = []
-          for c in reply.handles { installed.append(try install(c.object, c.rights)) }
-          return Message(bytes: reply.bytes, handles: installed)
+          do throws(Status) {
+            return Message(bytes: reply.bytes, handles: try installAll(reply.handles))
+          } catch {
+            for c in reply.handles { release(c.object) }
+            throw error
+          }
         }
         if end.peer == nil {
           end.calls[txid] = nil
@@ -964,7 +1031,9 @@ public final class HostKernel: @unchecked Sendable {
     try locked { () throws(Status) in
       let parent = try lookup(parent, .manageJob, as: JobObject.self)
       guard !parent.killed else { throw .badState }
+      guard parent.height > 0 else { throw .outOfRange }
       let j = JobObject(self, type: ObjectType.job)
+      j.height = parent.height - 1
       j.parent = parent
       j.refs = 1
       parent.children.append(j)
@@ -1007,36 +1076,58 @@ public final class HostKernel: @unchecked Sendable {
     }
   }
 
-  /// Starts a thread running `body` in its process. `args`, handles of the
+  /// Starts a thread running `body` in its process. `first`: it is the
+  /// process's first (process_start: the process must not have started),
+  /// else a later one (thread_start: it must have). `args`, handles of the
   /// caller's, move into that process first (process_start's bootstrap
   /// message: all of them, or none if one is bad, the rest closed), and
-  /// `body` gets their numbers there.
-  public func threadStart(_ thread: UInt32, args: [UInt32] = [], _ body: @escaping ([UInt32]) -> Void) throws(Status) {
+  /// `body` gets their numbers there. The caller's `args` are consumed
+  /// whatever happens.
+  public func threadStart(_ thread: UInt32, args: [UInt32] = [], first: Bool = false,
+                          _ body: @escaping ([UInt32]) -> Void) throws(Status) {
     try locked { () throws(Status) in
-      let t = try lookup(thread, .write, as: ThreadObject.self)
-      guard !t.started, !t.process.killed else { throw .badState }
-      var taken: [(KernelObject, Rights)] = []
+      func refuse(_ status: Status) -> Status {
+        for a in args { if let (o, _) = try? take(a) { release(o) } }
+        return status
+      }
+      let t: ThreadObject
+      do throws(Status) {
+        t = try lookup(thread, .write, as: ThreadObject.self)
+      } catch {
+        throw refuse(error)
+      }
+      guard !t.started, !t.process.killed, t.process.started != first else { throw refuse(.badState) }
+      var taken: [(object: KernelObject, rights: Rights)] = []
       var bad: Status?
       for a in args {
-        do throws(Status) { taken.append(try take(a)) } catch { bad = bad ?? error }
+        do throws(Status) {
+          let (o, r) = try take(a)
+          taken.append((o, r))
+        } catch { bad = bad ?? error }
       }
       if let bad {
-        for (o, _) in taken { release(o) }
+        for c in taken { release(c.object) }
         throw bad
       }
-      var argsInProcess: [UInt32] = []
-      for (o, r) in taken { argsInProcess.append(try install(o, r, in: t.process)) }
-      t.started = true
-      t.process.started = true
-      t.process.running += 1
-      t.refs += 1  // the running thread's own reference
-      update(t, set: Signals.threadRunning)
+      let argsInProcess: [UInt32]
+      do throws(Status) {
+        argsInProcess = try installAll(taken, in: t.process)
+      } catch {
+        for c in taken { release(c.object) }
+        throw error
+      }
       let start = Unmanaged.passRetained(Start(self, t, body, argsInProcess)).toOpaque()
       #if canImport(Darwin)
       var pt: pthread_t?  // a pointer on Darwin
       #else
       var pt = pthread_t()
       #endif
+      t.started = true
+      let wasStarted = t.process.started
+      t.process.started = true
+      t.process.running += 1
+      t.refs += 1  // the running thread's own reference
+      update(t, set: Signals.threadRunning)
       guard pthread_create(&pt, nil, { arg in
         let s = Unmanaged<Start>.fromOpaque((arg as UnsafeMutableRawPointer?)!).takeRetainedValue()
         pthread_setspecific(s.kernel.currentKey, Unmanaged.passUnretained(s.thread).toOpaque())
@@ -1045,7 +1136,20 @@ public final class HostKernel: @unchecked Sendable {
         pthread_setspecific(s.kernel.endKey, Unmanaged.passRetained(s).toOpaque())
         s.body(s.args)
         return nil
-      }, start) == 0 else { throw .noResources }
+      }, start) == 0 else {
+        // Nothing started: undo, and close what moved in.
+        Unmanaged<Start>.fromOpaque(start).release()
+        t.started = false
+        t.process.started = wasStarted
+        t.process.running -= 1
+        t.refs -= 1
+        update(t, clear: Signals.threadRunning)
+        for h in argsInProcess {
+          let p = t.process
+          if let i = p.table.index(h) { release(p.table.remove(i).0) }
+        }
+        throw .noResources
+      }
       #if canImport(Darwin)
       pthread_detach(pt!)
       #else
@@ -1081,6 +1185,9 @@ public final class HostKernel: @unchecked Sendable {
     p.returnCode = code
     var held: [KernelObject] = []
     for i in p.table.slots.indices where p.table.slots[i].object != nil { held.append(p.table.remove(i).0) }
+    // Closing its handles cancels the bindings made through them.
+    let id = ObjectIdentifier(p)
+    bindings.removeAll { $0.process == id }
     for o in held { release(o) }
     update(p, set: Signals.terminated)
     if let job = p.job { job.processes.removeAll { $0 === p } }
@@ -1143,7 +1250,12 @@ public final class HostKernel: @unchecked Sendable {
       guard unsafe word.pointee.load(ordering: .sequentiallyConsistent) == value else { throw .badState }
       let waiter = FutexWaiter(address: UInt(bitPattern: address), thread: currentThread)
       futexWaiters.append(waiter)
-      defer { futexWaiters.removeAll { $0 === waiter } }
+      let thread = currentThread
+      thread?.onKill = { self.futexWaiters.removeAll { $0 === waiter } }
+      defer {
+        thread?.onKill = nil
+        futexWaiters.removeAll { $0 === waiter }
+      }
       while !waiter.woken {
         if !awaitChange(until: deadline) { throw .timedOut }
       }
@@ -1205,17 +1317,19 @@ public final class HostKernel: @unchecked Sendable {
 /// The rights each object's first handle has: the kernel's defaults
 /// (Zircon's, less what V1 cut).
 extension Rights {
+  /// Post notes to a process (D87): in the kernel's default process and job rights.
+  static var note: Rights { Rights(rawValue: CROI_RIGHT_NOTE) }
   static var channelDefault: Rights { Rights.basic.subtracting(.duplicate).union([.read, .write, .signal]) }
   static var portDefault: Rights { Rights.basic.subtracting(.wait).union([.read, .write]) }
   static var vmoDefault: Rights { Rights.basic.union([.read, .write, .map, .getProperty, .setProperty, .signal]) }
   static var counterDefault: Rights { Rights.basic.union([.read, .write, .signal]) }
   static var jobDefault: Rights {
     Rights.basic.union([.read, .write, .getProperty, .setProperty, .getPolicy, .setPolicy, .enumerate, .destroy,
-                        .signal, .manageJob, .manageProcess, .manageThread])
+                        .signal, .manageJob, .manageProcess, .manageThread, .note])
   }
   static var processDefault: Rights {
     Rights.basic.union([.read, .write, .getProperty, .setProperty, .enumerate, .destroy, .signal, .manageProcess,
-                        .manageThread])
+                        .manageThread, .note])
   }
   static var threadDefault: Rights {
     Rights.basic.union([.read, .write, .getProperty, .setProperty, .destroy, .signal, .manageThread])

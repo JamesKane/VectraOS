@@ -1318,8 +1318,9 @@ public enum Note {
   /// the process ends with the note as its exit string, as with no
   /// handler (Plan 9's NDFLT). Once a process.
   public static func notify(_ handler: @escaping @Sendable (String) -> Bool) throws(Status) {
-    let me = try Process.current().release()  // the thread's, for good
-    try Kernel.setNotify(me, true)
+    let own = try Process.current()
+    try Kernel.setNotify(own.raw, true)  // it closes with `own` if this refuses
+    let me = own.release()  // the thread's, for good
     _ = try Thread.spawn {
       while true {
         let process = Handle(raw: me)

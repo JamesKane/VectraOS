@@ -132,6 +132,14 @@ public struct ExitString: ~Copyable {
   }
 }
 
+/// Where the boot data's items end: the container's header says (its length
+/// counts the bytes after it), and the VMO is rounded up to a page past that
+/// (zbi.h), so what lies beyond isn't boot data.
+func containerEnd(_ m: borrowing Mapping, _ size: Int) -> Int {
+  guard size >= 32 else { return 0 }
+  return Swift.min(size, 32 + Int(m.load(UInt32.self, at: 4)))
+}
+
 /// The framebuffer the boot data names (zbi.h's croi_zbi_swfb_t), read
 /// through a mapping of the boot data VMO (a manifest's `bootdata`): the
 /// console draws on it and the mouse service keeps its pointer inside it.
@@ -146,10 +154,11 @@ public struct BootFramebuffer: Sendable {
       return nil
     }
     var at = 32  // past the container's header
-    while at + 32 <= size {
+    let end = containerEnd(m, size)
+    while at + 32 <= end {
       let type = m.load(UInt32.self, at: at)
       let length = Int(m.load(UInt32.self, at: at + 4))
-      if type == 0x4246_5753, length >= 24, at + 32 + 24 <= size {  // "SWFB"
+      if type == 0x4246_5753, length >= 24, at + 32 + 24 <= end {  // "SWFB"
         let p = at + 32
         base = m.load(UInt64.self, at: p)
         width = Int(m.load(UInt32.self, at: p + 8))
@@ -174,10 +183,11 @@ public enum BootCrashLog {
       return nil
     }
     var at = 32  // past the container's header
-    while at + 32 <= size {
+    let end = containerEnd(m, size)
+    while at + 32 <= end {
       let type = m.load(UInt32.self, at: at)
       let length = Int(m.load(UInt32.self, at: at + 4))
-      if type == 0x4853_5243, at + 32 + length <= size {  // "CRSH"
+      if type == 0x4853_5243, at + 32 + length <= end {  // "CRSH"
         return m.read(at: at + 32, count: length)
       }
       at += 32 + ((length + 7) & ~7)

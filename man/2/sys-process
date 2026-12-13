@@ -184,6 +184,8 @@ A program that needs libraries is linked with them before it runs, as linkmap(6)
 If it can't be, `start` prints why, naming the library or symbol, and throws.
 Sys adds the process's own handles, its root VMAR and a debuglog for its standard output to what the process receives, and gives it its name as `argv[0]` if `startup` has no arguments.
 `start` returns the handle of the first thread.
+A process starts once: a second `start` throws `badState`, and the handles in its `startup` are closed.
+Hosted, a job has no more than 32 levels of jobs below the root, as in the kernel (`create` throws `outOfRange` past them).
 It is `process_start(2)`.
 
 `Process.exit` ends the calling process with `code`; it does not return.

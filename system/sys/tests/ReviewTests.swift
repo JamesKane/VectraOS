@@ -112,7 +112,7 @@ func settle(_ k: HostKernel, _ what: String, _ condition: () -> Bool) {
   let bound = Locked(0)
   let sharedPort = try k.duplicate(port, rights: .sameRights)
   let sharedCounter = try k.duplicate(counter, rights: .sameRights)
-  try k.threadStart(thread, args: [sharedPort, sharedCounter]) { raws in
+  try k.threadStart(thread, args: [sharedPort, sharedCounter], first: true) { raws in
     var items = [Binding.signals(raws[1], Signals.positive, key: 9, persistent: true)]
     do {
       let n = try items.withUnsafeMutableBufferPointer { try k.bind(raws[0], $0) }
@@ -146,7 +146,7 @@ func settle(_ k: HostKernel, _ what: String, _ condition: () -> Bool) {
   let word = UnsafeMutablePointer<UInt32>.allocate(capacity: 1)
   word.initialize(to: 0)
   let address = UInt(bitPattern: word)
-  try k.threadStart(thread) { _ in
+  try k.threadStart(thread, first: true) { _ in
     try? k.futexWait(UnsafeMutablePointer<UInt32>(bitPattern: address)!, current: 0, deadline: HostKernel.infinite)
   }
   settle(k, "the thread waits") { k.futexWaiters.count == 1 }
@@ -235,4 +235,92 @@ func framebufferPayload() -> [UInt8] {
   #expect(BootCrashLog.read(bootData: kept) == record)
   let stale = try bootData(containerLength: 0, items: [(crsh, record)])
   #expect(BootCrashLog.read(bootData: stale) == nil)
+}
+
+// MARK: What a killed thread and an ended process leave
+
+/// The slots of a handle table in use.
+func held(_ table: HandleTable) -> Int { table.slots.reduce(0) { $0 + ($1.object == nil ? 0 : 1) } }
+
+/// A thread killed alone, in a wait on a counter, takes its temporary
+/// binding with it (its process lives on).
+@Test func aKilledThreadLeavesNoWaitBinding() throws {
+  let k = HostKernel()
+  let job = try k.rootJobHandle()
+  let counter = try k.counterCreate()
+  let process = try k.processCreate(job: job, name: "waits")
+  let first = try k.threadCreate(process: process)
+  let word = UnsafeMutablePointer<UInt32>.allocate(capacity: 1)
+  word.initialize(to: 0)
+  let address = UInt(bitPattern: word)
+  let given = Locked<UInt32>(0)
+  try k.threadStart(first, args: [try k.duplicate(counter, rights: .sameRights)], first: true) { raws in
+    given.withLock { $0 = raws[0] }
+    try? k.futexWait(UnsafeMutablePointer<UInt32>(bitPattern: address)!, current: 0, deadline: HostKernel.infinite)
+  }
+  settle(k, "the first thread waits") { k.futexWaiters.count == 1 }
+  let second = try k.threadCreate(process: process)
+  try k.threadStart(second) { _ in
+    let raw = given.withLock { $0 }
+    _ = try? k.wait(Binding.signals(raw, Signals.positive, key: 0), deadline: HostKernel.infinite)
+  }
+  settle(k, "the second thread waits") { k.bindings.count == 1 }
+  try k.kill(second)
+  _ = try k.wait(Binding.signals(second, Signals.terminated, key: 0), deadline: soon())
+  #expect(k.bindings.isEmpty)
+  try k.kill(process)
+  _ = try k.wait(Binding.signals(first, Signals.terminated, key: 0), deadline: soon())
+  word.deallocate()
+}
+
+/// A thread killed in a channel call leaves no pending call on the channel.
+@Test func aKilledThreadLeavesNoPendingCall() throws {
+  let k = HostKernel()
+  let job = try k.rootJobHandle()
+  let ends = try k.channelCreate()
+  let process = try k.processCreate(job: job, name: "calls")
+  let thread = try k.threadCreate(process: process)
+  // The end moves to the process, which ends with the thread and would clear
+  // the end's calls itself: one more reference keeps it as it was left.
+  let end = try k.lookup(ends.0, [], as: ChannelEnd.self)
+  end.refs += 1
+  try k.threadStart(thread, args: [ends.0], first: true) { raws in
+    _ = try? k.channelCall(raws[0], bytes: [0, 0, 0, 0], handles: [], deadline: HostKernel.infinite)
+  }
+  settle(k, "the call is pending") { end.calls.count == 1 }
+  try k.kill(thread)
+  _ = try k.wait(Binding.signals(thread, Signals.terminated, key: 0), deadline: soon())
+  #expect(end.calls.isEmpty)
+  try k.close(ends.1)
+}
+
+/// Processes and jobs nothing refers to leave their parent's lists.
+@Test func unreferencedProcessesAndJobsLeaveTheirParents() throws {
+  let k = HostKernel()
+  let job = try k.rootJobHandle()
+  let processes = k.rootJob.processes.count, children = k.rootJob.children.count
+  let process = try k.processCreate(job: job, name: "never started")
+  let child = try k.jobCreate(parent: job)
+  #expect(k.rootJob.processes.count == processes + 1 && k.rootJob.children.count == children + 1)
+  try k.close(process)
+  try k.close(child)
+  #expect(k.rootJob.processes.count == processes && k.rootJob.children.count == children)
+}
+
+/// Note.notify that the kernel refuses (hosted: always) closes the handle
+/// it made.
+@Test func aRefusedNotifyLeavesNoHandle() throws {
+  let root = try Job.root()
+  let job = try Job.create(parent: root)
+  defer { try? kill(job) }
+  let process = try Process.create(job: job, name: "notifies")
+  let counts = Locked<[Int]>([])
+  _ = try Process.start(process, entry: ProgramEntry { _ in
+    let before = held(HostKernel.shared.current.table)
+    _ = statusOf { () throws(Status) in try Note.notify { _ in true } }
+    counts.withLock { $0 = [before, held(HostKernel.shared.current.table)] }
+  }, Startup())
+  _ = try process.wait(for: Signals.terminated, deadline: soon())
+  let got = counts.withLock { $0 }
+  #expect(got.count == 2 && got[0] == got[1])
 }
