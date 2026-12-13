@@ -21,6 +21,7 @@ enum VmoSuite {
         ceilings()
         kernelWritesCleanPage()
         zeroRace()
+        allowFaults()
         print("swift: vmo passed")
     }
 
@@ -42,6 +43,57 @@ enum VmoSuite {
         var slowest: UInt64 = 0
         var error: Int64 = 0
         var readStart: UInt64 = 0  // a read's start, 0 between reads
+    }
+
+    /// vmar_map refuses a VMO a program can fault on (CROI_VM_ALLOW_FAULTS):
+    /// resizable, discardable, pager-backed (or reading through to a pager),
+    /// or mapped past its end, and what is made of them (a reference, a
+    /// slice, a snapshot). The flag lets each through. A plain VMO needs none.
+    static func allowFaults() {
+        let rw = UInt32(CROI_VM_PERM_READ | CROI_VM_PERM_WRITE)
+        let faults = UInt32(CROI_VM_ALLOW_FAULTS)
+        func map(_ vmo: borrowing Handle, _ size: UInt64, _ options: UInt32, offset: UInt64 = 0) -> Int64 {
+            var at: UInt64 = 0
+            let status = unsafe croi_vmar_map(td_runtime_vmar_root, options, 0, vmo.raw, offset, size, &at)
+            if status == 0 { _ = croi_vmar_unmap(td_runtime_vmar_root, at, size) }
+            return Int64(status)
+        }
+        func refused(_ vmo: borrowing Handle, _ size: UInt64, _ what: StaticString, offset: UInt64 = 0) {
+            check(map(vmo, size, rw, offset: offset), is: Status.notSupported, what)
+            check(map(vmo, size, rw | faults, offset: offset), is: 0, what)
+        }
+        let plain = Handle(vmo: 2 * pageSize)
+        check(map(plain, 2 * pageSize, rw), is: 0, "a plain VMO maps without the flag")
+        check(map(plain, 2 * pageSize, rw | faults), is: 0, "and with it")
+        refused(plain, 3 * pageSize, "a mapping past a VMO's end")
+        refused(plain, 2 * pageSize, "a mapping past its end from an offset", offset: pageSize)
+        let resizable = Handle(vmo: 2 * pageSize, options: UInt64(CROI_VMO_CREATE_RESIZABLE))
+        refused(resizable, 2 * pageSize, "a resizable VMO")
+        let reference = child(resizable, UInt32(CROI_VMO_CHILD_REFERENCE), 0, 0)
+        refused(reference, 2 * pageSize, "a reference to a resizable VMO")
+        let discardable = Handle(vmo: 2 * pageSize, options: 1 << 2)
+        refused(discardable, 2 * pageSize, "a discardable VMO")
+        var made: UInt32 = 0
+        check(Sys.call(CROI_SYS_VMO_CREATE_CHILD, discardable.arg, UInt64(CROI_VMO_CHILD_SLICE), 0, pageSize,
+                       Sys.address(&made)) == Status.notSupported, "no children of a discardable VMO")
+        let window = child(plain, UInt32(CROI_VMO_CHILD_SLICE), 0, pageSize)
+        check(map(window, pageSize, rw), is: 0, "a slice of a plain VMO needs no flag")
+        check(map(window, 2 * pageSize, rw), is: Status.invalidArgs, "a range past a slice is invalid, as ever")
+        check(map(window, 2 * pageSize, rw | faults), is: Status.invalidArgs, "flag or none")
+        let pager = Handle(creating: CROI_SYS_PAGER_CREATE)
+        let port = Port()
+        var raw: UInt32 = 0
+        check(Sys.call(CROI_SYS_PAGER_CREATE_VMO, pager.arg, 0, port.handle.arg, 5, 2 * pageSize, Sys.address(&raw)) == 0,
+              "a pager VMO")
+        let paged = Handle(adopting: raw)
+        refused(paged, 2 * pageSize, "a pager-backed VMO")
+        let snapshot = child(paged, UInt32(CROI_VMO_CHILD_SNAPSHOT_AT_LEAST_ON_WRITE), 0, 2 * pageSize)
+        refused(snapshot, 2 * pageSize, "a snapshot reading through to a pager")
+        let copy = child(plain, UInt32(CROI_VMO_CHILD_SNAPSHOT_AT_LEAST_ON_WRITE), 0, 2 * pageSize)
+        check(map(copy, 2 * pageSize, rw), is: 0, "a snapshot of a plain VMO needs no flag")
+        let old = rw | UInt32(CROI_VM_REQUIRE_NON_RESIZABLE)
+        check(map(resizable, 2 * pageSize, old), is: Status.notSupported, "REQUIRE_NON_RESIZABLE still refuses")
+        check(map(plain, 2 * pageSize, old), is: 0, "and lets a fixed VMO by")
     }
 
     static func zeroRace() {
