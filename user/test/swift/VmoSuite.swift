@@ -178,7 +178,7 @@ enum VmoSuite {
             let start = Sys.now()
             unsafe race.pointee.readStart = start
             var at: UInt64 = 0
-            let status = unsafe croi_vmar_map(own, UInt32(CROI_VM_PERM_READ), 0, race.pointee.vmo, 0, pageSize, &at)
+            let status = unsafe croi_vmar_map(own, UInt32(CROI_VM_PERM_READ | CROI_VM_ALLOW_FAULTS), 0, race.pointee.vmo, 0, pageSize, &at)
             var byte: UInt8 = 0
             if status == 0 {
                 byte = unsafe UnsafePointer<UInt8>(bitPattern: UInt(at))!.pointee

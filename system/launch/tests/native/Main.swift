@@ -1531,7 +1531,7 @@ func evicted(_ vmo: borrowing Handle, pages: Int) -> Bool {
 /// each after its eviction: the times (fewer if a page wouldn't go), or
 /// nil if it wouldn't map. Each read must come back whole.
 func refaults(_ file: inout FsIPC.FileClient) -> [Int64]? {
-  guard let map = try? file.map(), let mapping = try? VMO.map(map.data, length: 4096, writable: false) else {
+  guard let map = try? file.map(), let mapping = try? VMO.map(map.data, length: 4096, writable: false, allowFaults: true) else {
     return nil
   }
   var times: [Int64] = []

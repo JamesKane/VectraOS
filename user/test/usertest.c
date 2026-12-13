@@ -9,6 +9,11 @@
 #include "ring.h"
 #include "shared.h"
 
+// These tests map every kind of VMO, resizable, paged and short ones among
+// them, and take the faults on purpose; what vmar_map refuses without
+// CROI_VM_ALLOW_FAULTS is checked by the vmo suite (VmoSuite.allowFaults).
+#define croi_vmar_map(vmar, options, ...) croi_vmar_map((vmar), (options) | CROI_VM_ALLOW_FAULTS, __VA_ARGS__)
+
 // ring.h copies a slot with __builtin_memcpy, which calls memcpy for 256
 // bytes, and this program links no C library. Through volatile, so the
 // loop doesn't become a call to itself.
