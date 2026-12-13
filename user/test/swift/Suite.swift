@@ -92,6 +92,8 @@ enum Suite {
             GateSuite.run()
         } else if requested("floor") {
             FloorSuite.run()
+        } else if requested("floorreview") {
+            FloorReviewSuite.run()
         } else if requested("libc") {
             LibcSuite.run()
         } else if requested("idle") {

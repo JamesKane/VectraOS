@@ -20,6 +20,15 @@ uint64_t td_runtime_vdso_topology;
 uint64_t td_runtime_utc_page;
 uint64_t td_runtime_link_map;
 
+// Where the bootstrap message is read, before there is a heap to put it in (the
+// root VMAR is in it): a channel's most, 64 KiB and 64 handles (ipc.h),
+// in bss, so only the pages the message touches are ever committed.
+enum { bootstrap_bytes_max = 65536, bootstrap_handles_max = 64 };
+static uint8_t bootstrap_bytes[bootstrap_bytes_max] __attribute__((aligned(16)));
+static uint32_t bootstrap_handles[bootstrap_handles_max];
+uint8_t *td_bootstrap_bytes(void) { return bootstrap_bytes; }
+uint32_t *td_bootstrap_handles(void) { return bootstrap_handles; }
+
 int64_t td_monotonic(void);
 
 // UTC now: the monotonic clock plus the UTC page's offset (D48), read
@@ -82,23 +91,38 @@ static struct {
   void *arg;
 } exit_handlers[exit_handlers_max];
 static int exit_handler_count;
+static td_lock_t exit_handlers_lock;  // the table, not the handlers: they run unlocked
 
 int __cxa_atexit(void (*f)(void *), void *arg, void *dso) {
   (void)dso;
-  if (exit_handler_count == exit_handlers_max) return -1;
-  exit_handlers[exit_handler_count].f = f;
-  exit_handlers[exit_handler_count].arg = arg;
-  exit_handler_count++;
-  return 0;
+  td_lock_acquire(&exit_handlers_lock);
+  int refused = exit_handler_count == exit_handlers_max;
+  if (!refused) {
+    exit_handlers[exit_handler_count].f = f;
+    exit_handlers[exit_handler_count].arg = arg;
+    exit_handler_count++;
+  }
+  td_lock_release(&exit_handlers_lock);
+  return refused ? -1 : 0;
 }
 
 static void call_plain(void *f) { ((void (*)(void))f)(); }
 int atexit(void (*f)(void)) { return __cxa_atexit(call_plain, (void *)f, 0); }
 
+// Each handler is taken off the table by one caller, so two threads ending the
+// process run each once between them.
 void td_run_exit_handlers(void) {
-  while (exit_handler_count > 0) {
+  for (;;) {
+    td_lock_acquire(&exit_handlers_lock);
+    if (exit_handler_count == 0) {
+      td_lock_release(&exit_handlers_lock);
+      return;
+    }
     exit_handler_count--;
-    exit_handlers[exit_handler_count].f(exit_handlers[exit_handler_count].arg);
+    void (*f)(void *) = exit_handlers[exit_handler_count].f;
+    void *arg = exit_handlers[exit_handler_count].arg;
+    td_lock_release(&exit_handlers_lock);
+    f(arg);
   }
 }
 
@@ -169,16 +193,6 @@ unsigned __int128 __lshrti3(unsigned __int128 a, int b) {
   }
   return r.all;
 }
-
-// Each thread's allocations (M6m: a frame's are counted on its own
-// thread; other threads allocate meanwhile).
-static _Thread_local uint64_t td_thread_allocations;
-// Set once the main thread's TLS is in place (the heap allocates before).
-int td_heap_tls_ready;
-void td_heap_noted(void) {
-  if (td_heap_tls_ready) td_thread_allocations++;
-}
-uint64_t td_heap_thread_allocations(void) { return td_thread_allocations; }
 
 void td_cpuid(uint32_t leaf, uint32_t sub, uint32_t *out) {
 #if defined(__x86_64__)

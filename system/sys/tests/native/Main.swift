@@ -45,6 +45,7 @@ func same(_ string: String, _ text: StaticString) -> Bool {
 struct SysTest {
   static func main() {
     let args = Startup.current.args
+    if args.count == 3 && same(args[1], "long") { Process.exit(code: args[2].utf8.count == 5000 ? 9 : 10) }
     if args.count == 2 {
       if same(args[1], "stdio") { stdioChild() }
       if same(args[1], "hangup") { hangupChild() }
@@ -67,6 +68,7 @@ struct SysTest {
       print("sys-test: FAILED: a call threw \(error.rawValue)")
       failures += 1
     }
+    reviewTraps()  // last: it traps where it fails
     print("sys-test: \(checks - failures) of \(checks) checks passed")
     Process.exit(code: failures == 0 ? 0 : 1)
   }
@@ -368,6 +370,7 @@ struct SysTest {
     check(statusOf { () throws(Status) in try Process.start(process, entry: me, Startup()) } == .badState,
           "a process starts once")
     try stdio(job, me)
+    try review(job, me)
     _ = consume thread
     _ = consume bootfs
   }
@@ -430,6 +433,49 @@ struct SysTest {
     check(three == Array("three four".utf8), "a child's fds 3 and 4 on rings, each ended")
     check(try Process.info(many).returnCode == 8, "and that child ran to its end")
     _ = consume thread3
+  }
+
+  /// The backend's and the floor's start, as the review of docs/review.md
+  /// (wave 5) found them wanting. They sit here and not in a suite of
+  /// user/test/swift because a suite doesn't import Sys, and a start of a
+  /// process is Sys's (backend/native/Loader.swift).
+  static func review(_ job: borrowing Handle, _ me: ProgramEntry) throws(Status) {
+    let current = try Process.current()
+    func held() throws(Status) -> Int { try Process.handles(current).count }
+
+    // A process made and dropped without starting leaves no handle behind:
+    // Kernel.keep holds its root VMAR for the start that never comes.
+    var base = try held()
+    do throws(Status) { _ = try Process.create(job: job, name: "sys-test-unstarted") } catch { check(false, "a process made") }
+    check(try held() == base, "a process made and dropped leaves no handle behind")
+
+    // A start whose message can't be sent fails, and leaves nothing: the
+    // bootstrap channel's far end was left open.
+    base = try held()
+    var refused = Status.ok
+    do throws(Status) {
+      let process = try Process.create(job: job, name: "sys-test-toolong")
+      let startup = Startup(args: ["sys-test", String(decoding: [UInt8](repeating: 0x78, count: 70_000), as: UTF8.self)])
+      refused = statusOf { () throws(Status) in _ = try Process.start(process, entry: me, startup) }
+    } catch { check(false, "a process made") }
+    check(refused != .ok, "a message past the channel's limit isn't sent")
+    check(try held() == base, "a start that couldn't send its message leaves no handle behind")
+
+    // The floor reads the message into 4096 bytes and 64 handles: a longer
+    // one makes the child trap before main, with nothing said.
+    let long = try Process.create(job: job, name: "sys-test-long")
+    let startup = Startup(args: ["sys-test", "long", String(decoding: [UInt8](repeating: 0x79, count: 5000), as: UTF8.self)])
+    let thread = try Process.start(long, entry: me, startup)
+    _ = try long.wait(for: Signals.terminated, deadline: soon(5000))
+    check(try Process.info(long).returnCode == 9, "a child given 5000 bytes of arguments runs")
+    _ = consume thread
+
+    check(statusOf { () throws(Status) in _ = try VMO.create(size: -1) } != .ok, "a negative VMO size is refused")
+  }
+
+  /// What traps in Sys's arithmetic where a status is the answer.
+  static func reviewTraps() {
+    check(statusOf { () throws(Status) in _ = try VMO.create(size: Int.max) } != .ok, "an impossible VMO size is refused")
   }
 
   /// A descriptors child: stdout, stderr, and fd 3 saying what fd 4 held.

@@ -117,22 +117,17 @@ enum Stdout {
 }
 
 /// The runtime's lock: Sys.Lock's design (system/sys/api/Lock.swift) over
-/// croi's futexes, for what sits below Sys (the heap, stdout). Not a
-/// class: the heap's lock can't come from the heap.
+/// croi's futexes, for what sits below Sys (the heap, stdout, the start
+/// table). One mechanism with C's: it is td_native.h's `td_lock_t`, which
+/// stdio.c and runtime.c take too. Not a class: the heap's lock can't come
+/// from the heap.
 struct RuntimeLock: ~Copyable, Sendable {
   let word = Atomic<UInt32>(0)
 
   borrowing func locked<R>(_ body: () -> R) -> R {
-    if !word.compareExchange(expected: 0, desired: 1, ordering: .acquiring).exchanged {
-      while word.exchange(2, ordering: .acquiring) != 0 {
-        _ = unsafe croi_syscall(CROI_SYS_FUTEX_WAIT, address, 2, 0, UInt64.max >> 1, 0)
-      }
-    }
-    defer {
-      if word.exchange(0, ordering: .releasing) == 2 {
-        _ = unsafe croi_syscall(CROI_SYS_FUTEX_WAKE, address, 1, 0, 0, 0)
-      }
-    }
+    let lock = unsafe UnsafeMutablePointer<td_lock_t>(bitPattern: UInt(address))!
+    unsafe td_lock_acquire(lock)
+    defer { unsafe td_lock_release(lock) }
     return body()
   }
 

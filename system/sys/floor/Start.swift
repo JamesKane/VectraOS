@@ -114,33 +114,42 @@ public enum ProcessStart {
   /// The names table: each PA_NS_DIR handle's path, by its argument.
   nonisolated(unsafe) public internal(set) static var nameCount: Int32 = 0
   nonisolated(unsafe) public internal(set) static var names: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>? = nil
+  /// Guards the table of handles: two threads taking one handle each get one or
+  /// none, never the same twice (Sys's Startup and the floor's own calls reach it).
+  static let lock = RuntimeLock()
 
   /// The handle started with `info`, the caller's from then on; nil if
   /// there was none or it was taken.
   public static func take(_ info: UInt32) -> UInt32? {
-    guard let infos = unsafe infos, let handles = unsafe handles else { return nil }
-    for i in 0..<handleCount where unsafe infos[i] == info && handles[i] != 0 {
-      let h = unsafe handles[i]
-      unsafe handles[i] = 0
-      return h
+    lock.locked { () -> UInt32? in
+      guard let infos = unsafe infos, let handles = unsafe handles else { return nil }
+      for i in 0..<handleCount where unsafe infos[i] == info && handles[i] != 0 {
+        let h = unsafe handles[i]
+        unsafe handles[i] = 0
+        return h
+      }
+      return nil
     }
-    return nil
   }
 
   /// The handle started with `info`, left where it is; nil if there was
   /// none or it was taken.
   public static func peek(_ info: UInt32) -> UInt32? {
-    guard let infos = unsafe infos, let handles = unsafe handles else { return nil }
-    for i in 0..<handleCount where unsafe infos[i] == info && handles[i] != 0 { return unsafe handles[i] }
-    return nil
+    lock.locked { () -> UInt32? in
+      guard let infos = unsafe infos, let handles = unsafe handles else { return nil }
+      for i in 0..<handleCount where unsafe infos[i] == info && handles[i] != 0 { return unsafe handles[i] }
+      return nil
+    }
   }
 
   /// The info word of handle `i` if it hasn't been taken, else nil.
   public static func remaining(_ i: Int) -> UInt32? {
-    guard i < handleCount, let infos = unsafe infos, let handles = unsafe handles, unsafe handles[i] != 0 else {
-      return nil
+    lock.locked { () -> UInt32? in
+      guard i < handleCount, let infos = unsafe infos, let handles = unsafe handles, unsafe handles[i] != 0 else {
+        return nil
+      }
+      return unsafe infos[i]
     }
-    return unsafe infos[i]
   }
 
   /// The environment, as C's environ (runtime.c's).
@@ -182,27 +191,25 @@ func strings(_ m: UnsafeMutablePointer<UInt8>, _ size: Int, _ offset: UInt32, _ 
 }
 
 @c public func td_start(_ bootstrap: UInt64, _ arg2: UInt64, _ vdso: UInt64) -> Never {
-  // The message is read onto the stack: the heap needs the root VMAR,
-  // which is in it.
-  var bytes = InlineArray<4096, UInt8>(repeating: 0)
-  var handles = InlineArray<64, UInt32>(repeating: 0)
+  // The message is read into runtime.c's buffers (a channel's most: 64 KiB and
+  // 64 handles, so it always fits): the heap needs the root VMAR, which is in it.
   var actualBytes: UInt32 = 0, actualHandles: UInt32 = 0
   let channel = UInt32(truncatingIfNeeded: bootstrap)
-  let status = withUnsafeMutablePointer(to: &bytes) { b in
-    withUnsafeMutablePointer(to: &handles) { h in
-      let table = unsafe UnsafeMutableRawPointer(h).assumingMemoryBound(to: UInt32.self)
-      return unsafe croi_channel_read(channel, 0, UnsafeMutableRawPointer(b), table, 4096, 64, &actualBytes,
-                                      &actualHandles)
-    }
-  }
+  let status = unsafe croi_channel_read(channel, 0, td_bootstrap_bytes(), td_bootstrap_handles(),
+                                        UInt32(TD_BOOTSTRAP_BYTES), UInt32(TD_BOOTSTRAP_HANDLES), &actualBytes,
+                                        &actualHandles)
   _ = croi_handle_close(channel)
+  if status != 0 {  // no root VMAR to make a heap in, and no stdout to say so: end, with a code of its own
+    _ = croi_syscall(CROI_SYS_PROCESS_EXIT, 126, 0, 0, 0, 0)
+    while true {}
+  }
   let size = status == 0 ? Int(actualBytes) : 0
   let count = status == 0 ? Int(actualHandles) : 0
 
-  withUnsafeMutablePointer(to: &bytes) { b in
-    withUnsafeMutablePointer(to: &handles) { h in
-      let m = unsafe UnsafeMutableRawPointer(b).assumingMemoryBound(to: UInt8.self)
-      let hs = unsafe UnsafeMutableRawPointer(h).assumingMemoryBound(to: UInt32.self)
+  do {
+    do {
+      let m = unsafe td_bootstrap_bytes()!
+      let hs = unsafe td_bootstrap_handles()!
       let header = size >= MemoryLayout<croi_proc_args_t>.size
         ? unsafe UnsafeRawPointer(m).loadUnaligned(as: croi_proc_args_t.self) : croi_proc_args_t()
       let valid = header.protocol == CROI_PROCARGS_PROTOCOL && header.version == CROI_PROCARGS_VERSION
@@ -237,8 +244,6 @@ func strings(_ m: UnsafeMutablePointer<UInt8>, _ size: Int, _ offset: UInt32, _ 
       Runtime.findClock(vdso)
       // Then its TLS, now that there's a heap to put it in.
       ThreadBlock.installMainTLS(thread: thread)
-      // From here, allocations are counted on each thread's own (M6m).
-      td_heap_tls_ready = 1
 
       // The message and the handle table onto the heap, for the program's life.
       let kept = unsafe malloc(max(size, 1))!.assumingMemoryBound(to: UInt8.self)
@@ -328,6 +333,19 @@ func strings(_ m: UnsafeMutablePointer<UInt8>, _ size: Int, _ offset: UInt32, _ 
   var length = 0
   if let m = unsafe message { while length < 127, unsafe m[length] != 0 { length += 1 } }
   guard length > 0, let m = unsafe message else { exit(0) }
+  // A number says itself as a code too.
+  var code: Int64 = 0
+  for i in 0..<length {
+    let c = unsafe m[i]
+    guard c >= 0x30, c <= 0x39, code < 256 else {
+      code = 256
+      break
+    }
+    code = code * 10 + Int64(c - 0x30)
+  }
+  // "0" says success, whatever its digits: no page, so the parent reads "" as it
+  // would of an exit 0, not a failure with a reason.
+  if code == 0 { exit(0) }
   if let page = ProcessStart.take(info(CROI_PA_VMO_STATUS)) {
     var mapped: UInt64 = 0
     let perms = UInt32(CROI_VM_PERM_READ) | UInt32(CROI_VM_PERM_WRITE)
@@ -339,17 +357,7 @@ func strings(_ m: UnsafeMutablePointer<UInt8>, _ size: Int, _ offset: UInt32, _ 
     }
     _ = croi_handle_close(page)
   }
-  // A number says itself as a code too.
-  var code: Int64 = 0
-  for i in 0..<length {
-    let c = unsafe m[i]
-    guard c >= 0x30, c <= 0x39, code < 256 else {
-      code = 256
-      break
-    }
-    code = code * 10 + Int64(c - 0x30)
-  }
-  exit(code > 0 && code < 256 ? code : 1)
+  exit(code < 256 ? code : 1)
 }
 @c public func td_startup_take(_ info: UInt32) -> UInt32 { ProcessStart.take(info) ?? 0 }
 @c public func td_startup_peek(_ info: UInt32) -> UInt32 { ProcessStart.peek(info) ?? 0 }

@@ -68,11 +68,15 @@ public struct ProgramEntry: Sendable {
 }
 
 enum Kernel {
-  static func close(_ h: UInt32) { _ = croi_handle_close(h) }
+  static func close(_ h: UInt32) {
+    dropVmar(ofClosing: h)
+    _ = croi_handle_close(h)
+  }
 
   /// handle_close's array (D33): 0s are skipped.
   static func close(all handles: UnsafeBufferPointer<UInt32>) {
     guard handles.count > 0 else { return }
+    for i in 0..<handles.count { unsafe dropVmar(ofClosing: handles[i]) }
     _ = unsafe croi_syscall(CROI_SYS_HANDLE_CLOSE, address(handles.baseAddress), UInt64(handles.count), 0, 0, 0)
   }
 
@@ -166,13 +170,17 @@ enum Kernel {
       // Trivial values: uninitialized until the read fills them.
       var bytes = unsafe [UInt8](unsafeUninitializedCapacity: n) { _, k in k = n }
       var handles = unsafe [UInt32](unsafeUninitializedCapacity: m) { _, k in k = m }
+      var got = (UInt32(0), UInt32(0))
       let r = unsafe bytes.withUnsafeMutableBytes { b in
         unsafe handles.withUnsafeMutableBufferPointer { hs in
-          unsafe croi_channel_read(h, 0, b.baseAddress, hs.baseAddress, count, handleCount, nil, nil)
+          unsafe croi_channel_read(h, 0, b.baseAddress, hs.baseAddress, count, handleCount, &got.0, &got.1)
         }
       }
       if r == CROI_ERR_BUFFER_TOO_SMALL { continue }  // another reader took it: the next
       try check(r)
+      // A smaller message may have replaced the one sized: what was read, not what was room for.
+      if Int(got.0) < n { bytes.removeLast(n - Int(got.0)) }
+      if Int(got.1) < m { handles.removeLast(m - Int(got.1)) }
       return Channel.Message(bytes: bytes, handles: handles)
     }
   }
@@ -232,10 +240,14 @@ enum Kernel {
 
   /// `n` rounded up to a page: the kernel refuses sizes and lengths that
   /// aren't (Zircon rounds a VMO's size up), and Sys promises pages.
-  static func pages(_ n: Int) -> Int { (n + pageSize - 1) & ~(pageSize - 1) }
+  static func pages(_ n: Int) throws(Status) -> UInt64 {
+    guard n >= 0, n <= Int.max - pageSize else { throw .outOfRange }  // a size is not a negative number or past what rounds up
+    return UInt64((n + pageSize - 1) & ~(pageSize - 1))
+  }
 
   static func vmoCreate(_ size: Int) throws(Status) -> UInt32 {
-    try out(UInt32(0)) { croi_syscall(CROI_SYS_VMO_CREATE, UInt64(pages(size)), 0, $0, 0, 0) }
+    let bytes = try pages(size)
+    return try out(UInt32(0)) { croi_syscall(CROI_SYS_VMO_CREATE, bytes, 0, $0, 0, 0) }
   }
 
   static func vmoSize(_ h: UInt32) throws(Status) -> Int {
@@ -251,8 +263,9 @@ enum Kernel {
     -> UnsafeMutableRawPointer
   {
     let perms = CROI_VM_PERM_READ | (writable ? CROI_VM_PERM_WRITE : 0)
+    let bytes = try pages(length)
     let mapped = try out(UInt64(0)) { p in
-      unsafe croi_vmar_map(td_runtime_vmar_root, perms, 0, h, UInt64(offset), UInt64(pages(length)),
+      unsafe croi_vmar_map(td_runtime_vmar_root, perms, 0, h, UInt64(offset), bytes,
                            UnsafeMutablePointer(bitPattern: UInt(p)))
     }
     guard let p = unsafe UnsafeMutableRawPointer(bitPattern: UInt(mapped)) else { throw .internal }
@@ -260,11 +273,13 @@ enum Kernel {
   }
 
   static func vmoUnmap(_ address: UnsafeMutableRawPointer, _ length: Int) {
-    _ = croi_vmar_unmap(td_runtime_vmar_root, UInt64(UInt(bitPattern: address)), UInt64(pages(length)))
+    guard let bytes = try? pages(length) else { return }  // never mapped, so nothing to unmap
+    _ = croi_vmar_unmap(td_runtime_vmar_root, UInt64(UInt(bitPattern: address)), bytes)
   }
 
   static func vmoCreateChild(_ vmo: UInt32, _ options: UInt32, _ offset: UInt64, _ size: Int) throws(Status) -> UInt32 {
-    try out(UInt32(0)) { croi_syscall(CROI_SYS_VMO_CREATE_CHILD, UInt64(vmo), UInt64(options), offset, UInt64(pages(size)), $0) }
+    let bytes = try pages(size)
+    return try out(UInt32(0)) { croi_syscall(CROI_SYS_VMO_CREATE_CHILD, UInt64(vmo), UInt64(options), offset, bytes, $0) }
   }
 
   static func vmoDontNeed(_ vmo: UInt32, _ offset: UInt64, _ length: UInt64) throws(Status) {
@@ -288,7 +303,7 @@ enum Kernel {
   }
 
   static func vmoSetSize(_ vmo: UInt32, _ size: Int) throws(Status) {
-    try check(croi_syscall(CROI_SYS_VMO_SET_SIZE, UInt64(vmo), UInt64(pages(size)), 0, 0, 0))
+    try check(croi_syscall(CROI_SYS_VMO_SET_SIZE, UInt64(vmo), try pages(size), 0, 0, 0))
   }
 
   // The user pager (pager(2)).
@@ -300,8 +315,9 @@ enum Kernel {
   static func pagerCreateVMO(_ pager: UInt32, _ options: UInt64, _ port: UInt32, _ key: UInt64, _ size: Int)
     throws(Status) -> UInt32
   {
-    try out(UInt32(0)) {
-      croi_syscall6(CROI_SYS_PAGER_CREATE_VMO, UInt64(pager), options, UInt64(port), key, UInt64(pages(size)), $0)
+    let bytes = try pages(size)
+    return try out(UInt32(0)) {
+      croi_syscall6(CROI_SYS_PAGER_CREATE_VMO, UInt64(pager), options, UInt64(port), key, bytes, $0)
     }
   }
 
@@ -339,7 +355,8 @@ enum Kernel {
   }
 
   static func vmoCreatePhysical(_ resource: UInt32, _ address: UInt64, _ size: Int) throws(Status) -> UInt32 {
-    try out(UInt32(0)) { croi_syscall(CROI_SYS_VMO_CREATE_PHYSICAL, UInt64(resource), address, UInt64(pages(size)), $0, 0) }
+    let bytes = try pages(size)
+    return try out(UInt32(0)) { croi_syscall(CROI_SYS_VMO_CREATE_PHYSICAL, UInt64(resource), address, bytes, $0, 0) }
   }
 
   /// vmo_replace_as_executable: `vmo` (gone either way) with EXECUTE added,
@@ -531,8 +548,9 @@ enum Kernel {
   }
 
   static func vmoCreateContiguous(_ bti: UInt32, _ size: Int, _ alignmentLog2: UInt32) throws(Status) -> UInt32 {
-    try out(UInt32(0)) {
-      croi_syscall(CROI_SYS_VMO_CREATE_CONTIGUOUS, UInt64(bti), UInt64(pages(size)), UInt64(alignmentLog2), $0, 0)
+    let bytes = try pages(size)
+    return try out(UInt32(0)) {
+      croi_syscall(CROI_SYS_VMO_CREATE_CONTIGUOUS, UInt64(bti), bytes, UInt64(alignmentLog2), $0, 0)
     }
   }
 
@@ -541,12 +559,13 @@ enum Kernel {
   static func btiPin(_ bti: UInt32, _ vmo: UInt32, _ offset: Int, _ size: Int, _ options: UInt32, _ count: Int)
     throws(Status) -> (pmt: UInt32, addresses: [UInt64])
   {
+    let bytes = try pages(size)
     var addresses = [UInt64](repeating: 0, count: count)
     var pmt: UInt32 = 0
     let r = unsafe addresses.withUnsafeMutableBytes { a in
       unsafe withUnsafeMutablePointer(to: &pmt) { p in
         unsafe croi_syscall6(CROI_SYS_BTI_PIN, UInt64(bti) | UInt64(options) << 32, UInt64(vmo) | UInt64(count) << 32,
-                             UInt64(offset), UInt64(pages(size)), address(a.baseAddress), address(p))
+                             UInt64(offset), bytes, address(a.baseAddress), address(p))
       }
     }
     try check(r)

@@ -175,6 +175,10 @@ public enum ThreadBlock {
     #endif
   }
 
+  /// Whether the calling thread has a block: one started outside the floor (a
+  /// raw thread_create) has no thread pointer, and `current` is then nonsense.
+  static var exists: Bool { threadPointer != 0 }
+
   /// The block of the thread whose thread pointer is `tp`, and back.
   @inline(__always) static func blockAddress(_ tp: UInt) -> UInt {
     #if arch(x86_64)
@@ -226,15 +230,6 @@ public enum ThreadBlock {
     get { unsafe UInt32(truncatingIfNeeded: current.load(fromByteOffset: portSlot, as: UInt64.self)) }
     set { unsafe current.storeBytes(of: UInt64(newValue), toByteOffset: portSlot, as: UInt64.self) }
   }
-}
-
-// td_floor.h: the block for what can't import this module (tier 1's Sys).
-@c public func td_thread_area_size() -> Int { ThreadBlock.areaSize }
-@c public func td_thread_prepare(_ area: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer {
-  unsafe ThreadBlock.prepare(area)
-}
-@c public func td_thread_install(_ block: UnsafeMutableRawPointer, _ thread: UInt32) {
-  unsafe ThreadBlock.install(block, thread: thread)
 }
 
 /// The trace writer's per-thread ring (system/trace's td_trace_cpu.h).

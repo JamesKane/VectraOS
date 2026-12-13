@@ -39,7 +39,7 @@ extension ProgramEntry {
 extension Kernel {
   /// Root VMARs of processes made and not yet started, by the process's
   /// koid (a handle's number may be reused; a koid never is).
-  nonisolated(unsafe) static var vmars: [(koid: UInt64, vmar: UInt32)] = []
+  nonisolated(unsafe) static var vmars: [(koid: UInt64, process: UInt32, vmar: UInt32)] = []
   static let vmarsLock = Lock()
 
   /// Keeps a new process's root VMAR for its start.
@@ -48,7 +48,17 @@ extension Kernel {
       close(vmar)
       return
     }
-    vmarsLock.withLock { vmars.append((koid, vmar)) }
+    vmarsLock.withLock { vmars.append((koid, process, vmar)) }
+  }
+
+  /// A process handle closing before the process started: its root VMAR goes
+  /// with it (the kernel keeps the VMAR the handle is for, not the entry here).
+  static func dropVmar(ofClosing handle: UInt32) {
+    let vmar = vmarsLock.withLock { () -> UInt32? in
+      guard !vmars.isEmpty, let i = vmars.firstIndex(where: { $0.process == handle }) else { return nil }
+      return vmars.remove(at: i).vmar
+    }
+    if let vmar { _ = croi_handle_close(vmar) }
   }
 
   static func takeVmar(_ process: UInt32) throws(Status) -> UInt32 {
@@ -72,7 +82,7 @@ extension Kernel {
 
     // The file, mapped readable for the loader to read (and copy from).
     let start = program.offset & ~(pageSize - 1)
-    let length = pages(program.offset + program.length - start)
+    let length = Int(try pages(program.offset + program.length - start))
     let mapped = unsafe try vmoMap(program.image, start, length, false)
     defer { unsafe vmoUnmap(mapped, length) }
     let base = unsafe UInt64(UInt(bitPattern: mapped))
@@ -118,7 +128,12 @@ extension Kernel {
     defer { close(ends.0) }
     let raws = given.map { $0.handle }
     given = []  // the write takes them, written or not
-    try channelWrite(ends.0, message, raws)
+    do throws(Status) {
+      try channelWrite(ends.0, message, raws)
+    } catch {
+      close(ends.1)  // not sent: nobody else will close it
+      throw error
+    }
     // process_start takes the bootstrap end, started or not (Zircon's rule).
     try check(croi_syscall6(CROI_SYS_PROCESS_START, UInt64(process), UInt64(thread), loaded.entry, loaded.stack,
                             UInt64(ends.1), loaded.handover))

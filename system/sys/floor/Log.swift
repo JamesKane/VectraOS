@@ -144,7 +144,7 @@ enum LogPace {
 /// The process's level, as a severity (log.h's CROI_LOG_*).
 @c public func td_log_level() -> UInt8 { LogLevel.level }
 
-@c public func td_log_set_level(_ severity: UInt8) { LogLevel.level = severity }
+@c public func td_log_set_level(_ severity: UInt8) { LogLevel.level = LogLevel.clamped(severity) }
 
 /// Whether a line of `severity` is written.
 @c public func td_log_enabled(_ severity: UInt8) -> Bool { LogLevel.enabled(severity) }
