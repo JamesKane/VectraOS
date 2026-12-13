@@ -1,4 +1,4 @@
 # API baseline for vectraos.i2c.Bus, written by idlc. Commit it; idlc checks changes against it.
 protocol vectraos.i2c.Bus version 1
-error I2CError (1,2,3,4,5,6)
+error I2CError (noDevice=1,nak=2,busError=3,arbitrationLost=4,timedOut=5,tooLong=6)
 method transfer call since 1 params (UInt16,[UInt8],UInt32) result [UInt8] throws I2CError

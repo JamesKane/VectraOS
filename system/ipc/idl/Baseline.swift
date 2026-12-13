@@ -87,10 +87,10 @@ public struct BaselineType: Equatable {
   /// A method's own error codes, which clients read: renumbering or removing
   /// one breaks them as changing an enum's values does.
   ///
-  ///     error EchoError (1,2)
+  ///     error EchoError (tooLong=1)
   init(_ e: ErrorEnumModel) {
     name = e.name
-    line = "error \(e.name) (\(e.cases.map { String($0.code) }.joined(separator: ",")))"
+    line = "error \(e.name) (\(e.cases.map { "\($0.name)=\($0.code)" }.joined(separator: ",")))"
   }
 
   init?(line: String) {

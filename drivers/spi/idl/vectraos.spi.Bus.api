@@ -1,4 +1,4 @@
 # API baseline for vectraos.spi.Bus, written by idlc. Commit it; idlc checks changes against it.
 protocol vectraos.spi.Bus version 1
-error SPIError (1,2,3,4,5,6,7,8)
+error SPIError (noChipSelect=1,badMode=2,wordSize=3,tooSlow=4,tooLong=5,modeFault=6,timedOut=7,notResponding=8)
 method transfer call since 1 params (UInt32,UInt32,UInt32,UInt32,[UInt8]) result [UInt8] throws SPIError

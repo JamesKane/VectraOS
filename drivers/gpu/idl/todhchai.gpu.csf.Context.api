@@ -1,7 +1,7 @@
 # API baseline for todhchai.gpu.csf.Context, written by idlc. Commit it; idlc checks changes against it.
 protocol todhchai.gpu.csf.Context version 6
 struct Buffer (Handle,UInt32,UInt64)
-error GPUError (1,2,3,4,5,6)
+error GPUError (invalid=1,notFound=2,unavailable=3,noMemory=4,lost=5,notPermitted=6)
 struct GroupPriority (UInt32,UInt32)
 struct GroupState (UInt32,UInt32,Bool)
 struct HeapInfo (UInt32,UInt64,UInt64)

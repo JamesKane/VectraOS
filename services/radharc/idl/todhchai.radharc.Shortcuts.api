@@ -1,7 +1,7 @@
 # API baseline for todhchai.radharc.Shortcuts, written by idlc. Commit it; idlc checks changes against it.
 protocol todhchai.radharc.Shortcuts version 17
 struct Chord (UInt16,UInt16)
-error WindowError (1,2,3,4,5,6)
+error WindowError (invalid=1,noImage=2,unavailable=3,noCredit=4,transfer=5,primaries=6)
 method heard oneway since 17 params (UInt32) result - throws -
 method pressed event since 1 params (UInt32) result - throws -
 method register call since 1 params (Chord) result UInt32 throws WindowError

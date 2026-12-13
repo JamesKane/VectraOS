@@ -2,7 +2,7 @@
 protocol todhchai.radharc.Windows version 17
 struct Area (Int32,Int32,Int32,Int32)
 struct WindowEntry (UInt32,String,String,Area,Bool,Bool,Bool)
-error WindowError (1,2,3,4,5,6)
+error WindowError (invalid=1,noImage=2,unavailable=3,noCredit=4,transfer=5,primaries=6)
 struct WindowInfo (UInt32,Area,Bool,String)
 struct WorkspaceInfo (UInt32,WorkspaceMode,String,Bool,UInt32)
 enum WorkspaceMode UInt8 (0,1)
