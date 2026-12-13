@@ -656,11 +656,11 @@ final class WindowState: @unchecked Sendable {
 
   /// Whether a trusted surface is up: the prompt, or the lock screen (D111, D118). A frame of the screen is never
   /// served then, nor of an image drawn then (D210).
-  var trusted: Bool {
-    if scene.locked { return true }
-    if case .some = scene.promptLayout { return true }
-    return false
-  }
+  var trusted: Bool { scene.trusted }
+
+  /// Whether the last desk composed had a trusted surface in it: its pixels stay in the shadow (and on the GPU's shown
+  /// target) until the next compose, so neither is read out meanwhile (`capture` on the boot framebuffer, `pixel`).
+  var shadowSecurity = ShadowSecurity()
 
   /// Composes the damage into the shadow, and copies it to the framebuffer.
   func render() {
@@ -671,6 +671,7 @@ final class WindowState: @unchecked Sendable {
     lateGPU()
     var d = scene.takeDamage()
     guard !d.isEmpty else { return }
+    shadowSecurity.composed(trusted: trusted)
     // A frame the GPU draws into a target the display shows as it is: no copy, nothing read by the CPU. It is shown
     // after the state's lock is dropped (`showDirect`): the driver's present returns at the display's latch, up to a
     // frame later, and a window's present waits for the lock.
@@ -2768,7 +2769,9 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
         state.lock.withLock {
           let (x, y) = state.probe
           guard x >= 0, y >= 0, x < state.scene.width, y < state.scene.height else { return "outside\n" }
-          if state.scene.promptLayout?.panel.contains(x, y) == true { return "000000\n" }
+          if state.scene.promptLayout?.panel.contains(x, y) == true || !state.shadowSecurity.mayRead(trusted: state.trusted) {
+            return "000000\n"
+          }
           // A frame shown as it is isn't in the shadow: the GPU copies it there for this.
           if state.directOn, let g = state.gpu {
             try? unsafe g.readFront(Radharc.Rect(x: 0, y: 0, width: state.scene.width, height: state.scene.height), into: state.shadow)

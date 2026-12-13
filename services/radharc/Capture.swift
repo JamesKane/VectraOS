@@ -89,7 +89,7 @@ extension State {
   /// into pages of their own, read only. Under the lock.
   func copyFrame(output: UInt32) -> DisplaySink.Taken {
     guard output == 0 else { return .refused(.invalid) }
-    guard !trusted else { return .refused(.secure) }
+    guard shadowSecurity.mayRead(trusted: trusted) else { return .refused(.secure) }
     guard frames > 0 else { return .refused(.nothing) }
     let width = scene.width, height = scene.height
     let bytes = (width * height * 4 + 4095) & ~4095
