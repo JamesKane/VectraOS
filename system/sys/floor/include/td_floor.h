@@ -66,12 +66,6 @@ char **td_argv(int *argc);
 // by its argument), kept for the process's life.
 char **td_startup_names(int *count);
 
-// A thread's block and TLS: the bytes their area takes (from any start),
-// laying them out in an area (the block returned), and making a block the
-// calling thread's (`thread` its own handle).
-size_t td_thread_area_size(void);
-void *td_thread_prepare(void *area);
-void td_thread_install(void *block, uint32_t thread);
 // Starts `thread` (thread_create's; the caller's handle, kept) running
 // entry(arg) on a stack of its own with its block and TLS, which it unmaps
 // as it exits: 0, or NO_MEMORY or thread_start's status. And ends the
@@ -137,12 +131,6 @@ uint32_t td_timing_real(void);
 // CPUID's leaf `leaf`, subleaf `sub` (amd64; zeros elsewhere): eax, ebx,
 // ecx, edx into out[0..3] (M6l: About this system's CPU model and clock).
 void td_cpuid(uint32_t leaf, uint32_t sub, uint32_t *out);
-
-// The heap's allocations since the program started (M6m: the editor's
-// criterion, none in a frame's layout and paint).
-uint64_t td_heap_allocations(void);
-// This thread's allocations since it started.
-uint64_t td_heap_thread_allocations(void);
 
 // The process's executor port (M6f): tier 1's global executor's threads
 // sleep on it, and a packet on it whose key is a td_port_waiter's address
