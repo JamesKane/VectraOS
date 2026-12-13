@@ -192,15 +192,17 @@ func timeSelfTest(others: Int, _ console: Uart) {
 
     let ms: UInt64 = 1_000_000
     let start = Clock.now()
-    // A may fire anywhere in [2 ms, 12 ms], B exactly at 5 ms: one interrupt.
+    // B exactly at 5 ms, then A anywhere in [2 ms, 12 ms]: A takes B's
+    // time, one interrupt (a timer coalesces onto one already pending in
+    // its window, as in Zircon; armed the other way round, A fires at 12).
     // They are armed, and the third cancelled, with this CPU's interrupts
     // masked, so no host stall decides the result: a vCPU held up past
     // 20 ms (five parallel TCG boots on a Mac) let the third fire before
     // its cancel, and one held up past 12 ms between A and B would split
     // them. Masked, all three are pending together when interrupts return.
     let masked = arch_interrupts_save()
-    guard Timers.arm(deadline: start + 2 * ms, slack: 10 * ms, TimerProbe.record, 0) != nil,
-          Timers.arm(deadline: start + 5 * ms, TimerProbe.record, 1) != nil,
+    guard Timers.arm(deadline: start + 5 * ms, TimerProbe.record, 1) != nil,
+          Timers.arm(deadline: start + 2 * ms, slack: 10 * ms, TimerProbe.record, 0) != nil,
           let cancelled = Timers.arm(deadline: start + 20 * ms, TimerProbe.record, 2),
           Timers.cancel(cancelled)
     else { panic("timer self-test: arm/cancel") }
@@ -385,7 +387,9 @@ func watchdogSelfTest() {
         let worLow = unsafe UnsafeMutablePointer<UInt32>(bitPattern: UInt(control + 0x8))!
         let worHigh = unsafe UnsafeMutablePointer<UInt32>(bitPattern: UInt(control + 0xC))!
         let wrr = unsafe UnsafeMutablePointer<UInt32>(bitPattern: UInt(refresh))!
+        let iidr = unsafe UnsafeMutablePointer<UInt32>(bitPattern: UInt(control + 0xFCC))!
         unsafe wrr.pointee = 0xFFFF_FFFF
+        unsafe iidr.pointee = 1 << 16  // revision 1: a 48-bit WOR
 
         var watchdog = SbsaWatchdog(control: control, refresh: refresh, method: method)
         watchdog.enable(timeoutTicks: 0x3_0000_0002)  // offset = half
@@ -401,6 +405,14 @@ func watchdogSelfTest() {
             guard unsafe wrr.pointee == 0xFFFF_FFFF, unsafe worLow.pointee == 0x8000_0001 else {
                 panic("watchdog self-test: refresh by offset")
             }
+        }
+        // Revision 0's WOR is 32 bits: the offset capped there, the high
+        // word left alone.
+        unsafe iidr.pointee = 0
+        unsafe worHigh.pointee = 0x55
+        watchdog.enable(timeoutTicks: 0x3_0000_0002)
+        guard unsafe worLow.pointee == 0xFFFF_FFFF, unsafe worHigh.pointee == 0x55 else {
+            panic("watchdog self-test: a revision 0 offset")
         }
         watchdog.disable()
         guard unsafe wcs.pointee == 0 else { panic("watchdog self-test: disable") }

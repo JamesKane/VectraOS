@@ -89,7 +89,7 @@ enum Idle {
     /// interrupt pending or taken): the chosen state, counted.
     static func enter(_ me: Int) {
         let now = Clock.now()
-        let next = Timers.nextLatest()
+        let next = Timers.nextFire()
         let horizon = next > now ? next - now : 0
         let bound = Scheduler.wakeLatencyBound(cpu: me)
         // The choice, under the lock (the table may be replaced meanwhile).

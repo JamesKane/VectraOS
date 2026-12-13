@@ -370,7 +370,7 @@ enum Scheduler {
         let thread = cpus[me].current!
         guard !thread.pointee.isIdle else { panic("sched: the idle thread exited") }
         guard thread.pointee.ownedQueues == nil else { panic("sched: a thread exited holding a mutex") }
-        giveBack(thread, Clock.now())
+        endRun(thread, Clock.now(), leaving: true)
         detachContext(thread)
         thread.pointee.aspace?.pointee.threads -= 1
         thread.pointee.aspace = nil  // the switch away loads whatever runs next
@@ -750,7 +750,10 @@ enum Scheduler {
         next.pointee.runStart = now
         advanceMinVruntime(me, next)
         armSlice(for: next, on: me, now)
-        guard next != current else { return }
+        guard next != current else {
+            reportOverrun(me)
+            return
+        }
 
         Trace.event(CROI_TRACE_SCHED, UInt16(CROI_TK_SWITCH), UInt64(next.pointee.traceId),
                     UInt64(stateCode(current.pointee.state)))
@@ -806,12 +809,8 @@ enum Scheduler {
         // A borrowed context's budget ran out (ext 5, K14e): an overrun on
         // that context, and the thread carries on on its own profile (the
         // context's next wakeup gets a budget again at its next period).
-        if thread.pointee.borrowing, thread.pointee.budget.remaining <= 0 {
-            budgetSpent(thread)
-            giveBack(thread, now)
-        }
-        if thread.pointee.effective.discipline == .deadline, thread.pointee.budget.remaining <= 0 {
-            budgetSpent(thread)
+        if endRun(thread, now, leaving: false), thread.pointee.effective.discipline == .deadline,
+           thread.pointee.budget.remaining <= 0 {
             nextPeriod(thread, now)
         }
         let cpu = mayRun(thread, on: me) ? me : place(thread)
@@ -829,8 +828,34 @@ enum Scheduler {
         enqueue(thread, on: cpu, now)
     }
 
+    /// The thread's run on its budget ends: as it is preempted (`leaving`
+    /// false), blocks or exits (true). Charged, an overrun counted if a
+    /// deadline budget is spent, and a borrowed context given back if it is
+    /// spent or the thread is leaving. Every way a run ends comes here: an
+    /// overrun was counted only at a preemption, so a budget that ran out
+    /// where interrupts were masked, then given back by a block, went
+    /// unreported. Returns whether the budget was spent. Lock held.
+    @discardableResult
+    static func endRun(_ thread: ThreadPointer, _ now: UInt64, leaving: Bool) -> Bool {
+        guard ownsBudget(thread) else { return false }
+        if thread.pointee.state == .running { charge(thread, thread.pointee.cpu, now) }
+        let spent = thread.pointee.effective.discipline == .deadline && thread.pointee.budget.remaining <= 0
+        if spent { budgetSpent(thread) }
+        if thread.pointee.borrowing, spent || leaving { giveBack(thread, now) }
+        return spent
+    }
+
+    /// Whether a run of `thread` has a budget for `endRun` to settle: a
+    /// deadline profile, or a borrowed context. A fair thread's run ends
+    /// with nothing to do (and no clock read: `block` asks first).
+    @inline(__always)
+    static func ownsBudget(_ thread: ThreadPointer) -> Bool {
+        thread.pointee.borrowing || thread.pointee.effective.discipline == .deadline
+    }
+
     /// The budget ran out: unless the thread gave up the rest of it, before
-    /// the work was done (ext 3).
+    /// the work was done (ext 3). The report waits for the end of the
+    /// switch (`reportOverrun`).
     private static func budgetSpent(_ thread: ThreadPointer) {
         guard !thread.pointee.budgetYielded else {
             thread.pointee.budgetYielded = false
@@ -840,10 +865,32 @@ enum Scheduler {
         guard let context = thread.pointee.context, thread.pointee.effective == context.pointee.profile else { return }
         context.pointee.overruns += 1
         Trace.event(CROI_TRACE_SCHED, UInt16(CROI_TK_OVERRUN), context.pointee.overruns)
-        if context.pointee.overrunSource != 0 {
-            PacketSourcePointer(address: context.pointee.overrunSource)
-                .fire(value: context.pointee.overruns, schedulerLocked: true)
-        }
+        guard context.pointee.overrunSource != 0 else { return }
+        let me = Int(Cpu.current)
+        reportOverrun(me)  // one a run left that ended without a switch
+        parkedOverruns[me] = (context.pointee.overrunSource, context.pointee.overruns)
+    }
+
+    /// Per CPU: an overrun counted as a run ended there, its report (a
+    /// PacketSource and the count) left for the end of the switch, since
+    /// the thread that ran out may be about to wait on that very port
+    /// (`endRun`). Apart from `cpus`, and written only at an overrun, so
+    /// every switch's read of it finds a line nobody writes, and each
+    /// CpuScheduler (and what neighbouring CPUs' entries share a line
+    /// with) stays as it was.
+    nonisolated(unsafe) private static var parkedOverruns =
+        InlineArray<64, (source: UInt64, count: UInt64)>(repeating: (0, 0))
+
+    /// Sends the overrun a run that ended here left, once the thread is off
+    /// the CPU: if it blocked, it is on its wait queue, so a packet for the
+    /// port it waits on wakes it (sent inside `block`, before the thread was
+    /// queued, nothing would). Lock held, so the source can't be retired
+    /// meanwhile (`bindOverrunSource` swaps it under the lock).
+    private static func reportOverrun(_ me: Int) {
+        let parked = parkedOverruns[me]
+        guard parked.source != 0 else { return }
+        parkedOverruns[me].source = 0
+        PacketSourcePointer(address: parked.source).fire(value: parked.count, schedulerLocked: true)
     }
 
     private static func advanceMinVruntime(_ cpu: Int, _ running: ThreadPointer) {
@@ -860,6 +907,7 @@ enum Scheduler {
     /// from, now that its stack is no longer in use.
     static func finishSwitch() {
         let me = Int(Cpu.current)
+        reportOverrun(me)
         guard let previous = cpus[me].previous else { return }
         cpus[me].previous = nil
         if previous.pointee.state == .dead {

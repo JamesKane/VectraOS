@@ -271,7 +271,11 @@ arm64 MSI part, MsiObject):
   (`Iort.itsDeviceId`: a root complex's mapping to an ITS group, or via
   an SMMUv3's stream id and that SMMU's mappings), then MAPD (once per
   device), the LPI enabled, MAPTI, INV, SYNC; set_affinity is MOVI (the
-  message stays); destroy DISCARDs. LPIs dispatch through `DeviceIrqs`'
+  message stays); destroy DISCARDs. Each device counts its mapped events:
+  the last one unmapped, MAPD with V clear and a SYNC, then its ITT is
+  freed and its entry swapped out. Devices were never forgotten, so the
+  65th device to take an MSI since boot failed with NO_RESOURCES for
+  good, and the ITT allocated for that refused device leaked. LPIs dispatch through `DeviceIrqs`'
   table lock (`dispatchMsi`).
 - SMMUv3 domains identity-map the doorbell page, so a claimed device's
   MSIs still reach the ITS (Linux's MSI window).
@@ -283,6 +287,19 @@ arm64 MSI part, MsiObject):
   coherent and never noticed, the CIX Sky1's GIC-700 (r2p1) read stale
   commands and stalled at a different MAPC each boot
   (IMDEF_INVALID_COMMAND).
+- Every wait on the queue is bounded (a second, as `Iommus.wait`; a count
+  of polls before the clock runs), with `Its.lock` held and interrupts
+  masked. A stalled command fails its operation (IO; map, move and unmap
+  throw): each command from the stalled one to the end of the queue is
+  overwritten with a SYNC, and CWRITER is written with Retry, so the
+  queue runs on. A stall that doesn't clear, or a wait past its bound,
+  marks the ITS `wedged`, and every command after fails at once
+  (BAD_STATE). The queue used to stay stalled, and once its 4 KiB filled
+  `submit` spun for good with interrupts masked. QEMU's model ignores
+  Retry and never clears Stalled, but runs the queue again on any CWRITER
+  write; so a wait checks whether the queue reached its goal before
+  reading Stalled. IrqTimeReviewSelfTest stalls QEMU's ITS with an ITT
+  where no memory is, and maps and unmaps 70 devices in turn.
 - A stalled queue is reported once on the console: GITS_IIDR, TYPER,
   CBASER, CWRITER, CREADR, every BASER as it reads back, the command at
   CREADR, the CPU's GICR_CTLR (read 32 bits wide: the GIC-700 returns 0
@@ -296,7 +313,9 @@ arm64 MSI part, MsiObject):
 RISC-V AIA: the APLIC and IMSICs, K12i (Kernel/Irq/Aia.swift; cpu.S
 `arch_rv_imsic_*` through siselect/sireg/stopei by CSR number):
 - Used where the MADT has an IMSIC, RINTCs with IMSIC files and an
-  S-level APLIC, and every hart has Ssaia; else the PLIC, as before.
+  S-level APLIC with 1 to 1023 sources (AIA 1.0; an APLIC entry saying
+  0 trapped on `1...0`), and every hart has Ssaia; else the PLIC, as
+  before.
   `Aia.initialize` (instead of `Plic.initialize`): hart index = a file's
   place among the files; every source inactive and disabled; domaincfg
   IE + DM (MSI delivery; the root domain's MSI addresses are firmware's).

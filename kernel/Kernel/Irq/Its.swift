@@ -44,8 +44,8 @@ enum Its {
     /// Per CPU: its redistributor frame (virtual), whose LPIs a warm boot
     /// turns off (D101).
     nonisolated(unsafe) private static var frames = InlineArray<64, UInt64>(repeating: 0)
-    /// Devices with an ITT: (DeviceID, ITT).
-    nonisolated(unsafe) private static var devices = InlineArray<64, (id: UInt32, itt: UInt64)>(repeating: (0, 0))
+    /// Devices with an ITT: (DeviceID, ITT, events mapped).
+    nonisolated(unsafe) private static var devices = InlineArray<64, (id: UInt32, itt: UInt64, events: Int)>(repeating: (0, 0, 0))
     nonisolated(unsafe) private static var deviceCount = 0
     nonisolated(unsafe) private static var eventsInUse = InterruptIds()
     /// Interrupt objects by EventID (0: none), heap.
@@ -179,38 +179,98 @@ enum Its {
         rdBases[cpu] = targetAddresses ? physicalFrame >> 16 : processor
         frames[cpu] = frame
         lock.withLock {
-            submit(0x09, 0, 1 << 63 | rdBases[cpu] << 16 | UInt64(cpu))  // MAPC
-            sync(cpu)
+            _ = try? command { () throws(Status) in
+                try submit(0x09, 0, 1 << 63 | rdBases[cpu] << 16 | UInt64(cpu))  // MAPC
+                try sync(cpu)
+            }
         }
     }
 
     // MARK: Commands (lock held)
 
-    private static func submit(_ d0: UInt64, _ d1: UInt64, _ d2: UInt64) {
-        let next = (writer + 32) % KernelLayout.pageSize
-        while read64(creadr) & ~0x1F == next { arch_spin_pause() }  // full: wait for one to go
-        let at = unsafe UnsafeMutablePointer<UInt64>(bitPattern: UInt(KernelLayout.physmap(queue) + writer))!
+    /// The queue can't be trusted (a stall that a retry didn't clear, or a
+    /// wait past its bound): every command fails at once from then on, as
+    /// a dead IOMMU's do.
+    nonisolated(unsafe) private(set) static var wedged = false
+
+    /// Commands run with `Its.lock` held, interrupts masked, so every wait
+    /// on the ITS is bounded: a second (`Iommus.wait`'s), or before the
+    /// clock runs (the boot CPU's MAPC) a count of polls.
+    private static func waitForQueue(until done: (UInt64) -> Bool) throws(Status) {
+        let giveUp = Clock.frequency != 0 ? Clock.now() + 1_000_000_000 : 0
+        var polls = 0
+        while true {
+            // Done first: QEMU's model never clears Stalled (it ignores
+            // Retry, and runs the queue again on any CWRITER write), so
+            // there the bit means a stall only while the queue is short of
+            // where it was asked to go.
+            let read = read64(creadr)
+            if done(read & ~0x1F) { return }
+            if read & 1 != 0 { throw .io }  // Stalled: a command error
+            polls += 1
+            guard giveUp != 0 ? Clock.now() < giveUp : polls < 100_000_000 else {
+                wedged = true
+                throw .timedOut
+            }
+            arch_spin_pause()
+        }
+    }
+
+    /// A batch of commands, ending with a SYNC. A stall fails it: each
+    /// command from the one stalled to the end of the queue becomes a SYNC
+    /// and the ITS is told to retry (GITS_CWRITER.Retry), so the queue runs
+    /// on for whoever comes next; a stall that doesn't clear wedges it. It
+    /// used to stay stalled, and once its 4 KiB filled, `submit` spun for
+    /// good with interrupts masked.
+    private static func command(_ body: () throws(Status) -> Void) throws(Status) {
+        guard !wedged else { throw .badState }
+        do throws(Status) {
+            try body()
+        } catch {
+            if error == .io { recover() }
+            throw error
+        }
+    }
+
+    private static func recover() {
+        reportStall()
+        let stalled = read64(creadr) & 0xFE0
+        var at = stalled
+        let cpu = Int(Cpu.current) < rdBases.count && rdBases[Int(Cpu.current)] != 0 ? Int(Cpu.current) : 0
+        while at != writer {
+            write(at, 0x05, 0, rdBases[cpu] << 16)  // SYNC: harmless
+            at = (at + 32) % KernelLayout.pageSize
+        }
+        write64(cwriter, writer | 1)  // Retry
+        do throws(Status) {
+            try waitForQueue { $0 == writer }
+        } catch {
+            wedged = true
+        }
+        write64(cwriter, writer)
+    }
+
+    private static func write(_ offset: UInt64, _ d0: UInt64, _ d1: UInt64, _ d2: UInt64) {
+        let at = unsafe UnsafeMutablePointer<UInt64>(bitPattern: UInt(KernelLayout.physmap(queue) + offset))!
         unsafe at[0] = d0
         unsafe at[1] = d1
         unsafe at[2] = d2
         unsafe at[3] = 0
-        arch_cache_op(KernelLayout.physmap(queue) + writer, 32, CROI_CACHE_CLEAN, VmoCache.line)
+        arch_cache_op(KernelLayout.physmap(queue) + offset, 32, CROI_CACHE_CLEAN, VmoCache.line)
+    }
+
+    private static func submit(_ d0: UInt64, _ d1: UInt64, _ d2: UInt64) throws(Status) {
+        let next = (writer + 32) % KernelLayout.pageSize
+        try waitForQueue { $0 != next }  // full: wait for one to go
+        write(writer, d0, d1, d2)
         writer = next
         write64(cwriter, writer)
     }
 
     /// SYNC to `cpu`'s redistributor, then waits for the queue to drain.
-    private static func sync(_ cpu: Int) {
-        submit(0x05, 0, rdBases[cpu] << 16)
-        var spins = 0
-        while read64(creadr) & ~0x1F != writer, spins < 100_000_000 {
-            if read64(creadr) & 1 != 0 {  // Stalled: a command error
-                reportStall()
-                return
-            }
-            arch_spin_pause()
-            spins += 1
-        }
+    private static func sync(_ cpu: Int) throws(Status) {
+        try submit(0x05, 0, rdBases[cpu] << 16)
+        try waitForQueue { $0 == writer }
     }
 
     /// A stalled queue, once: the ITS's registers as it reads them back
@@ -286,52 +346,136 @@ enum Its {
         }
     }
 
+    private static var ittPages: UInt64 { (UInt64(events) * ittEntry + KernelLayout.pageSize - 1) / KernelLayout.pageSize }
+
+    /// Arm's GIC-700 (GITS_IIDR product 4), the Sky1's.
+    static var isGic700: Bool { errorRecords != 0 || read32(0x4) >> 24 == 4 }
+
+    /// The devices the ITS has an ITT for (each with an event mapped).
+    static var knownDevices: Int { lock.withLock { deviceCount } }
+
+    private static func index(of deviceId: UInt32) -> Int? {
+        for i in 0..<deviceCount where devices[i].id == deviceId { return i }
+        return nil
+    }
+
     /// Maps `lpi`'s event for device `deviceId` to CPU `cpu` and enables
-    /// it. NO_MEMORY for no ITT, NO_RESOURCES for too many devices.
+    /// it. NO_MEMORY for no ITT, NO_RESOURCES for `devices.count` devices
+    /// with events mapped at once; IO for a command the ITS refused,
+    /// TIMED_OUT or BAD_STATE for an ITS that stopped answering.
     static func map(deviceId: UInt32, lpi: UInt32, cpu: Int) throws(Status) {
         guard ready, deviceId < 1 << UInt32(deviceBits) else { throw .notSupported }
         var itt: UInt64 = 0
-        let known = lock.withLock { () -> Bool in
-            for i in 0..<deviceCount where devices[i].id == deviceId { return true }
-            return false
-        }
-        if !known {
+        if lock.withLock({ index(of: deviceId) == nil }) {
             guard let fresh = table(UInt64(events) * ittEntry, alignLog2: 12) else { throw .noMemory }
             itt = fresh
         }
         try lock.withLock { () throws(Status) in
-            var mapped = false
-            for i in 0..<deviceCount where devices[i].id == deviceId { mapped = true }
-            if !mapped {
-                guard deviceCount < devices.count else { throw .noResources }
-                devices[deviceCount] = (deviceId, itt)
-                deviceCount += 1
-                submit(0x08 | UInt64(deviceId) << 32, UInt64(eventBits - 1), 1 << 63 | itt)  // MAPD
-            } else if itt != 0 {
-                pmm.free(itt, count: (UInt64(events) * ittEntry + KernelLayout.pageSize - 1) / KernelLayout.pageSize)
+            var found = index(of: deviceId)
+            if found != nil, itt != 0 {
+                pmm.free(itt, count: ittPages)  // another map made it meanwhile
+                itt = 0
             }
-            setConfig(lpi, enabled: true)
+            if found == nil {
+                guard deviceCount < devices.count else {
+                    if itt != 0 { pmm.free(itt, count: ittPages) }  // leaked, before
+                    throw .noResources
+                }
+                devices[deviceCount] = (deviceId, itt, 0)
+                found = deviceCount
+                deviceCount += 1
+            }
+            guard let at = found else { return }
             let event = UInt64(lpi - firstLpi)
-            submit(0x0A | UInt64(deviceId) << 32, event | UInt64(lpi) << 32, UInt64(cpu))  // MAPTI
-            submit(0x0C | UInt64(deviceId) << 32, event, 0)                                // INV
-            sync(cpu)
+            setConfig(lpi, enabled: true)
+            do throws(Status) {
+                try command { () throws(Status) in
+                    if itt != 0 {
+                        try submit(0x08 | UInt64(deviceId) << 32, UInt64(eventBits - 1), 1 << 63 | itt)  // MAPD
+                    }
+                    try submit(0x0A | UInt64(deviceId) << 32, event | UInt64(lpi) << 32, UInt64(cpu))  // MAPTI
+                    try submit(0x0C | UInt64(deviceId) << 32, event, 0)                                // INV
+                    try sync(cpu)
+                }
+            } catch {
+                setConfig(lpi, enabled: false)
+                if devices[at].events == 0 { forget(at, cpu) }
+                throw error
+            }
+            devices[at].events += 1
         }
     }
 
     /// Moves the event to `cpu`'s collection (the device's message stays).
-    static func move(deviceId: UInt32, lpi: UInt32, to cpu: Int) {
-        lock.withLock {
-            submit(0x01 | UInt64(deviceId) << 32, UInt64(lpi - firstLpi), UInt64(cpu))  // MOVI
-            sync(cpu)
+    static func move(deviceId: UInt32, lpi: UInt32, to cpu: Int) throws(Status) {
+        try lock.withLock { () throws(Status) in
+            try command { () throws(Status) in
+                try submit(0x01 | UInt64(deviceId) << 32, UInt64(lpi - firstLpi), UInt64(cpu))  // MOVI
+                try sync(cpu)
+            }
         }
     }
 
-    /// Unmaps the event: the device's writes of it go nowhere.
-    static func unmap(deviceId: UInt32, lpi: UInt32, cpu: Int) {
-        lock.withLock {
+    /// Unmaps the event: the device's writes of it go nowhere. The
+    /// device's last event unmapped, the ITS forgets the device and its ITT
+    /// is freed. Nothing changes but the LPI's enable if the ITS refuses.
+    static func unmap(deviceId: UInt32, lpi: UInt32, cpu: Int) throws(Status) {
+        try lock.withLock { () throws(Status) in
             setConfig(lpi, enabled: false)
-            submit(0x0F | UInt64(deviceId) << 32, UInt64(lpi - firstLpi), 0)  // DISCARD
-            sync(cpu)
+            try command { () throws(Status) in
+                try submit(0x0F | UInt64(deviceId) << 32, UInt64(lpi - firstLpi), 0)  // DISCARD
+                try sync(cpu)
+            }
+            guard let at = index(of: deviceId) else { return }
+            devices[at].events -= 1
+            if devices[at].events == 0 { forget(at, cpu) }
+        }
+    }
+
+    /// A device with no event mapped: MAPD with V clear, and once the queue
+    /// has drained past it the ITT goes back and the entry is swapped out
+    /// (devices were never forgotten, and the 65th failed for good). An ITS
+    /// that refuses keeps the entry and its ITT, which it may still read.
+    private static func forget(_ at: Int, _ cpu: Int) {
+        let device = devices[at]
+        do throws(Status) {
+            try command { () throws(Status) in
+                try submit(0x08 | UInt64(device.id) << 32, 0, 0)  // MAPD, not valid
+                try sync(cpu)
+            }
+        } catch {
+            return
+        }
+        if device.itt != 0 { pmm.free(device.itt, count: ittPages) }
+        deviceCount -= 1
+        devices[at] = devices[deviceCount]
+    }
+
+    /// Test hook (IrqTimeReviewSelfTest): a command the ITS can't carry
+    /// out (MAPD for an unused DeviceID with its ITT at `badItt`, memory
+    /// that isn't there, then MAPTI), and whether it failed, and whether
+    /// the queue then ran on (a SYNC and a MAPD clearing the device).
+    static func injectStall(deviceId: UInt32, badItt: UInt64) -> (failed: Status?, recovered: Bool) {
+        lock.withLock { () -> (failed: Status?, recovered: Bool) in
+            var failed: Status? = nil
+            do throws(Status) {
+                try command { () throws(Status) in
+                    try submit(0x08 | UInt64(deviceId) << 32, UInt64(eventBits - 1), 1 << 63 | badItt)  // MAPD
+                    try submit(0x0A | UInt64(deviceId) << 32, UInt64(firstLpi) << 32, 0)  // MAPTI event 0
+                    try sync(0)
+                }
+            } catch {
+                failed = error
+            }
+            do throws(Status) {
+                try command { () throws(Status) in
+                    try submit(0x08 | UInt64(deviceId) << 32, 0, 0)  // MAPD, not valid
+                    try sync(0)
+                }
+                return (failed, true)
+            } catch {
+                return (failed, false)
+            }
         }
     }
 

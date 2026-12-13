@@ -723,6 +723,10 @@ enum InterruptSuite {
         // after the last one it came, on the host's clock: the rule is judged
         // with given times by CbsRuleTests (lib/cbs), not here.
         check(h.fellBack >= 0, "back on its own once the budget is spent")
+        // However the budget runs out (preempted in round 1, or already in
+        // round 0's port_wait where a loaded host held the CPU masked), the
+        // run that spends it counts the overrun: a block once gave it back
+        // uncounted, and this check flaked.
         check(overrun?.type == UInt32(CROI_PKT_TYPE_BUDGET_OVERRUN) && overrun?.key == 7
                   && (overrun?.payload.1 ?? 0) >= 1, "an overrun reported")
         check(h.deadline[2] == 0 && h.borrowed[2] == -1, "woken while the budget is spent: on its own")

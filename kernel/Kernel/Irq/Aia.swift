@@ -81,7 +81,10 @@ enum Aia {
             default: ()
             }
         }
-        guard hartCount > 0, identities > 1, aplicBase != 0, fileSize != 0, RiscvIsa.everyHartHas("ssaia", acpi),
+        // An APLIC has 1 to 1023 sources (AIA 1.0, 4.5.2): with none, `1...sources`
+        // trapped; with more, `levelSources` and its registers can't hold them.
+        guard hartCount > 0, identities > 1, aplicBase != 0, fileSize != 0, sources >= 1, sources <= 1023,
+              RiscvIsa.everyHartHas("ssaia", acpi),
               let mapped = try? kernelAspace.mapPhysical(aplicBase, size: aplicSize,
                                                          .device),
               let objects = unsafe heap.allocate(size: Int(identities) * 8) else { return false }

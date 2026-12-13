@@ -4,8 +4,8 @@ import Fmt
 import Synchronization
 
 /// A timer: fire `callback(argument, context)` somewhere in [deadline,
-/// latest] (monotonic ns; latest = deadline + slack). The fields are the
-/// queue's while it is armed.
+/// deadline + slack] (monotonic ns), at `fire`, chosen as it is armed. The
+/// fields are the queue's while it is armed.
 ///
 /// Kernel code that keeps a fixed number of timers takes one of its CPU's
 /// slots (`Timers.arm(deadline:...)`, an id back). Anything whose count
@@ -15,7 +15,9 @@ import Synchronization
 /// stay put, and alive, while armed.
 struct TimerNode {
     var deadline: UInt64 = 0
-    var latest: UInt64 = 0
+    /// When it runs: a pending timer's own `fire` if one falls in its
+    /// window (they coalesce into one interrupt), else the window's end.
+    var fire: UInt64 = 0
     var callback: Timers.Callback?
     var argument: UInt64 = 0
     var context: UInt64 = 0
@@ -47,7 +49,7 @@ struct TimerNode {
     }
 }
 
-/// A CPU's pending timers, in a list by `latest` (earliest first, FIFO
+/// A CPU's pending timers, in a list by `fire` (earliest first, FIFO
 /// among equals), under `lock`: its own CPU arms, fires and cancels with
 /// interrupts masked; another CPU may cancel an owned node (`cancel(_:on:)`).
 /// The hardware fields are the owning CPU's alone.
@@ -56,16 +58,15 @@ struct TimerQueue: ~Copyable {
     var slots = InlineArray<32, TimerNode>(repeating: TimerNode())
     var head: UInt64 = 0
     var count = 0
-    /// The largest slack (latest - deadline) among timers armed since the
-    /// queue was last empty: a timer due by `now` has `latest` no later
-    /// than now + maxSlack, which bounds the interrupt's walk.
-    var maxSlack: UInt64 = 0
     var nextId: UInt32 = 1
     /// What the hardware is armed for (monotonic ns), or .max; never later
-    /// than the earliest pending `latest` (it may be earlier: see
+    /// than the earliest pending `fire` (it may be earlier: see
     /// `Timers.program`).
     var programmed: UInt64 = .max
     var interrupts: UInt64 = 0
+    /// Pending timers an interrupt looked at and left (not yet due): one
+    /// at most per interrupt, the head, however large any leeway.
+    var passedOver: UInt64 = 0
     /// The hardware's own target (monotonic ns, `programmed` plus the
     /// lead) and when it was set: what an early interrupt is measured by.
     var hardwareTarget: UInt64 = 0
@@ -78,11 +79,15 @@ struct TimerQueue: ~Copyable {
 
 typealias TimerQueuePointer = Record<TimerQueue>
 
-/// Tickless per-CPU one-shot timers (roadmap K2b). The hardware is armed
-/// only for the earliest `latest` among pending timers; when it fires,
-/// every timer whose deadline has passed runs. Timers whose windows
-/// overlap therefore coalesce into one interrupt; zero slack is exact.
-/// Each CPU's queue is a list by `latest` (the head arms the hardware), so
+/// Tickless per-CPU one-shot timers (roadmap K2b). Each timer's `fire` is
+/// chosen as it is armed, as Zircon's are: a pending timer's, if one falls
+/// in its window [deadline, deadline + slack], else the window's end; so
+/// timers whose windows overlap coalesce into one interrupt, and zero
+/// slack is exact. The hardware is armed for the earliest `fire`; when it
+/// fires, the timers at the head whose `fire` has passed run, and nothing
+/// else is looked at, whatever slack anyone asked for (a single wait with
+/// a huge leeway once made every interrupt on its CPU walk the queue).
+/// Each CPU's queue is a list by `fire` (the head arms the hardware), so
 /// it holds any number (K14b; it was a 32-slot array, and a 33rd thread
 /// blocking with a deadline on one CPU panicked).
 ///
@@ -237,17 +242,26 @@ enum Timers {
         let queue = self.queue
         let latest = deadline.addingReportingOverflow(slack).overflow ? .max : deadline + slack
         node.pointee.deadline = deadline
-        node.pointee.latest = latest
         node.pointee.callback = callback
         node.pointee.argument = argument
         node.pointee.context = context
         lock(queue)
+        // Past the timers that fire before the window; the first one in it
+        // (if any) sets `fire`, and the node goes after every timer firing
+        // then too.
         var previous: UInt64 = 0
         var cursor = queue.pointee.head
-        while cursor != 0, TimerNodePointer(address: cursor).pointee.latest <= latest {
+        while cursor != 0, TimerNodePointer(address: cursor).pointee.fire < deadline {
             previous = cursor
             cursor = TimerNodePointer(address: cursor).pointee.next
         }
+        let fire = cursor != 0 && TimerNodePointer(address: cursor).pointee.fire <= latest
+            ? TimerNodePointer(address: cursor).pointee.fire : latest
+        while cursor != 0, TimerNodePointer(address: cursor).pointee.fire <= fire {
+            previous = cursor
+            cursor = TimerNodePointer(address: cursor).pointee.next
+        }
+        node.pointee.fire = fire
         node.pointee.previous = previous
         node.pointee.next = cursor
         if cursor != 0 { TimerNodePointer(address: cursor).pointee.previous = node.address }
@@ -258,14 +272,13 @@ enum Timers {
         }
         node.pointee.cpu = Int32(Cpu.current)
         queue.pointee.count += 1
-        queue.pointee.maxSlack = max(queue.pointee.maxSlack, latest - deadline)
         unlock(queue)
         // The hardware is never armed later than any other pending
-        // timer's `latest`, so only this one can make it sooner (the
+        // timer's `fire`, so only this one can make it sooner (the
         // scheduler arms and cancels at every switch).
-        if latest < queue.pointee.programmed {
-            queue.pointee.programmed = latest
-            armHardware(atNanoseconds: latest)
+        if fire < queue.pointee.programmed {
+            queue.pointee.programmed = fire
+            armHardware(atNanoseconds: fire)
         }
     }
 
@@ -283,7 +296,6 @@ enum Timers {
         node.pointee.id = 0
         node.pointee.cpu = -1
         queue.pointee.count -= 1
-        if queue.pointee.count == 0 { queue.pointee.maxSlack = 0 }
     }
 
     private static func lock(_ queue: TimerQueuePointer) {
@@ -296,18 +308,18 @@ enum Timers {
         queue.pointee.lock.store(0, ordering: .releasing)
     }
 
-    /// The earliest pending `latest`, or .max.
-    private static func earliestLatest(_ queue: TimerQueuePointer) -> UInt64 {
+    /// The earliest pending `fire`, or .max (lock held).
+    private static func earliestFire(_ queue: TimerQueuePointer) -> UInt64 {
         let head = queue.pointee.head
-        return head == 0 ? .max : TimerNodePointer(address: head).pointee.latest
+        return head == 0 ? .max : TimerNodePointer(address: head).pointee.fire
     }
 
-    /// This CPU's earliest pending `latest` (.max: none): how long an idle
+    /// This CPU's earliest pending `fire` (.max: none): how long an idle
     /// CPU will sleep at most (K15c's governor).
-    static func nextLatest() -> UInt64 {
+    static func nextFire() -> UInt64 {
         let queue = self.queue
         lock(queue)
-        let earliest = earliestLatest(queue)
+        let earliest = earliestFire(queue)
         unlock(queue)
         return earliest
     }
@@ -318,7 +330,7 @@ enum Timers {
     /// nothing (K10f: an idle machine takes none).
     static func settle() {
         let queue = self.queue
-        let earliest = nextLatest()
+        let earliest = nextFire()
         guard earliest > queue.pointee.programmed else { return }
         queue.pointee.programmed = earliest
         if earliest == .max { disarmHardware() } else { armHardware(atNanoseconds: earliest) }
@@ -354,9 +366,12 @@ enum Timers {
     static var maxWakeLead: UInt64 { 50_000 }
 
     /// The timer interrupt (interrupts masked).
-    static func handleInterrupt() {
+    /// `counted` false: a test calling it as the interrupt would, which no
+    /// interrupt count saw (CPU stats subtract these from all interrupts).
+    static func handleInterrupt(counted: Bool = true) {
         let queue = self.queue
-        queue.pointee.interrupts += 1
+        if counted { queue.pointee.interrupts += 1 }
+        let programmed = queue.pointee.programmed
         queue.pointee.programmed = .max
         var now = Clock.now()
         if queue.pointee.hardwareTarget != 0, now > queue.pointee.hardwareTarget + lateReport {
@@ -381,24 +396,30 @@ enum Timers {
         // Early by a little (KVM's TSC deadline came ~240 us early for a
         // timer 10 s out, ~24 ppm): wait for the earliest instead of
         // re-arming for it, which was a second wakeup (K10f). Timers
-        // never run early.
+        // never run early. Only for a timer the hardware was armed for: an
+        // interrupt left armed for a cancelled timer (`cancel` leaves it)
+        // re-arms for what is pending, rather than holding the CPU masked
+        // up to `earlyTolerance` for a timer that isn't its business.
         lock(queue)
-        let earliest = earliestDeadline(queue)
+        let earliest = earliestFire(queue)
         unlock(queue)
-        if earliest > now, earliest - now <= earlyTolerance {
+        if earliest > now, earliest == programmed, earliest - now <= earlyTolerance {
             while now < earliest {
                 arch_spin_pause()
                 now = Clock.now()
             }
         }
-        // Every timer due by `now`, one at a time: a callback may arm and
-        // cancel, so the walk starts over after each.
+        // The timers at the head whose `fire` has passed, one at a time: a
+        // callback may arm and cancel, so each starts from the head again.
         while true {
             lock(queue)
-            guard let node = firstDue(queue, now) else {
+            let head = queue.pointee.head
+            guard head != 0, TimerNodePointer(address: head).pointee.fire <= now else {
+                if head != 0 { queue.pointee.passedOver += 1 }
                 unlock(queue)
                 break
             }
+            let node = TimerNodePointer(address: head)
             let entry = node.pointee
             unlink(node, queue)  // first: the callback may re-arm it
             unlock(queue)
@@ -468,37 +489,6 @@ enum Timers {
         console.write("\n")
     }
 
-    /// The first timer due by `now` (lock held). One is due only if its
-    /// `latest` is at most now + maxSlack, so the walk stops there.
-    private static func firstDue(_ queue: TimerQueuePointer, _ now: UInt64) -> TimerNodePointer? {
-        let slack = queue.pointee.maxSlack
-        let horizon = now &+ slack < now ? UInt64.max : now + slack
-        var cursor = queue.pointee.head
-        while cursor != 0 {
-            let node = TimerNodePointer(address: cursor)
-            guard node.pointee.latest <= horizon else { return nil }
-            if node.pointee.deadline <= now { return node }
-            cursor = node.pointee.next
-        }
-        return nil
-    }
-
-    /// The earliest pending deadline, or .max (lock held): no timer whose
-    /// `latest` is past it + maxSlack can beat it.
-    private static func earliestDeadline(_ queue: TimerQueuePointer) -> UInt64 {
-        let slack = queue.pointee.maxSlack
-        var earliest = UInt64.max
-        var cursor = queue.pointee.head
-        while cursor != 0 {
-            let node = TimerNodePointer(address: cursor)
-            let bound = earliest &+ slack < earliest ? UInt64.max : earliest + slack
-            guard node.pointee.latest <= bound else { break }
-            earliest = min(earliest, node.pointee.deadline)
-            cursor = node.pointee.next
-        }
-        return earliest
-    }
-
     /// Diagnostics: another CPU's queue (read racily): the deadline of
     /// slot timer `id` if pending, what the hardware is armed for, pending
     /// count and interrupts taken.
@@ -512,6 +502,13 @@ enum Timers {
     }
 
     /// Diagnostics: an owned node's deadline if it is armed (racy).
+    /// Diagnostics (read racily): `cpu`'s interrupts and the pending
+    /// timers they looked at and left.
+    static func lookups(cpu: Int) -> (interrupts: UInt64, passedOver: UInt64) {
+        let queue = self.queue(of: cpu)
+        return (queue.pointee.interrupts, queue.pointee.passedOver)
+    }
+
     static func pendingDeadline(_ node: TimerNodePointer) -> UInt64? {
         node.pointee.cpu >= 0 ? node.pointee.deadline : nil
     }
@@ -533,7 +530,7 @@ enum Timers {
         TimerQueuePointer(address: Cpu.record(cpu).pointee.timerQueue)
     }
 
-    /// After an interrupt: arms the hardware for the earliest `latest` left.
+    /// After an interrupt: arms the hardware for the earliest `fire` left.
     /// `arm` and `cancel` don't come here: a cancel leaves the hardware
     /// armed (an early interrupt finds nothing due and re-arms for what is
     /// left), and `arm` writes it only for a sooner timer. Writing the
@@ -542,7 +539,7 @@ enum Timers {
     /// one); now it is at most one interrupt per slice.
     private static func program() {
         let queue = self.queue
-        let earliest = nextLatest()
+        let earliest = nextFire()
         guard earliest < queue.pointee.programmed else { return }
         queue.pointee.programmed = earliest
         armHardware(atNanoseconds: earliest)

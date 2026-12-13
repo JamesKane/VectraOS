@@ -68,6 +68,7 @@ add_library(kernel-swift OBJECT
   ${PROJECT_SOURCE_DIR}/lib/ring/Ring/RingMemory.swift
   ${PROJECT_SOURCE_DIR}/lib/dmalife/DmaLife.swift  # a BTI and its PMTs lifetimes (D166)
   ${PROJECT_SOURCE_DIR}/lib/cbs/Cbs/CbsRule.swift  # the CBS wakeup rule, host-tested (CbsRuleTests)
+  ${PROJECT_SOURCE_DIR}/lib/clock/ClockMath/ClockMath.swift  # the clock's conversions, host-tested (ClockMathTests)
   ${PROJECT_SOURCE_DIR}/lib/supplylife/SupplyLife.swift  # a supply and what is bound to it (D169)
   ${PROJECT_SOURCE_DIR}/lib/tasklife/TaskLife.swift
   ${PROJECT_SOURCE_DIR}/lib/handletable/HandleLife.swift
@@ -141,7 +142,7 @@ if(CROI_DEBUG)
              TraceSelfTest AspaceSelfTest VmoSelfTest RegionSelfTest ShootdownSelfTest PageTableAudit PhysicalSelfTest
              AccountSelfTest JitSelfTest HeapFaultSelfTest DeviceObjectsReviewSelfTest VmoReviewSelfTest AspaceReviewSelfTest
              AspaceMutexSelfTest IommuReviewSelfTest ArchReviewSelfTest
-             MutexCheckSelfTest MutexRaceSelfTest CoreReviewSelfTest)
+             MutexCheckSelfTest MutexRaceSelfTest CoreReviewSelfTest IrqTimeReviewSelfTest)
     list(APPEND _kernel_tests Kernel/Tests/${_t}.swift)
   endforeach()
 else()
