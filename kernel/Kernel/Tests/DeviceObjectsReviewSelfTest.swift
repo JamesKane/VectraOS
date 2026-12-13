@@ -123,8 +123,8 @@ enum DeviceObjectsReviewSelfTest {
                 panic("device objects review: resize")
             }
             guard let fresh = pmm.allocatePage(.vmo) else { panic("device objects review: memory") }
-            var pages = UniqueArray<UInt64>()
-            pages.append(fresh)
+            var pages = PageArray<UInt64>()
+            _ = pages.append(fresh)
             try? Pagers.supply(vmo, offset: 2 * page, pages: pages)
             let (committed, present) = vmo.pointee.lock.withLock {
                 (vmo.pointee.committedPages, vmo.pointee.pages.lookup(2) != 0)

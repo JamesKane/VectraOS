@@ -143,9 +143,10 @@ Bring-up aids (K2 follow-ups from the board review in docs/kernel/roadmap.md):
 - Console: the loader takes SPCR, then DBG2 (CIX Sky1 has no SPCR), then
   COM1 on PCs; `loader.console=dbg2` in `\croi\cmdline` tries DBG2 first
   (test `boot-dbg2-console`). Qualcomm GENI (type 0x13) isn't supported yet.
-- Panics halt; `croi.halt_on_panic=false` resets the machine instead
-  (PSCI SYSTEM_RESET, the FADT's reset register; read from the FADT as
-  ACPI first arrives), so a board left alone boots its default entry
+- Panics reset the machine, as Zircon's do (PSCI SYSTEM_RESET, the FADT's
+  reset register; read from the FADT as ACPI first arrives; before that a
+  panic halts); `croi.halt_on_panic=true` halts instead, for debugging, and
+  stops the watchdog so the halt lasts. A board left alone boots its default entry
   again: the loader installed as a one-shot BootNext, a failed boot
   returns to the board's own OS.
 - `Timers.alwaysRunning`: x86 ARAT (CPUID 6 EAX[2]); without it deep
@@ -355,6 +356,23 @@ format in `lib/crashlog`, crashlog(6)).
   managed by the PMM, and on the PMM's deny list for user mappings. The loader
   doesn't zero it. A warm boot copies the handoff, so the region and its record
   go on.
+- **The panic's order.** `panic()` masks interrupts for good, then claims the
+  panic with one exchange (`claimed`, then the claimer's CPU): a CPU that
+  panics while another does stops itself (`Ipi.stopThisCpu`), and one that
+  panics inside its own panic (a fault while reporting) goes straight to the
+  end. It stops the other CPUs first (`Ipi.stopOthers`, 100 ms; turned off
+  through PSCI or SBI HSM when a warm boot is wanted), so nothing runs on
+  through a broken kernel and the watchdog's refresh, on the boot CPU, can't
+  outlive a halt; a CPU spinning masked on a lock the panicker holds never
+  takes the stop, and the wait gives up on it. Stopped CPUs mark themselves
+  not ready and the panicker marks the rest (`Ipi.forgetUnstopped`), so no
+  later IPI call or shootdown waits on them. Then the console report, the
+  record, the warm boot (handed the stop's count; it stops nothing again),
+  and the reset. Tests: `boot-panic-early` (a panic before the debuglog
+  exists: the reset, the record at the next boot) and `boot-panic-masked`
+  (another CPU masked in a SpinLock: the bounded stop, the reset, the record).
+  `qemu.sh --test` fails a run at `croi kernel: PANIC` unless it lets the
+  guest reboot (`--reboot`), so a panic's reset isn't taken for an exit.
 - **Writing.** `panic()` calls `PanicRecord.write` after the console report and
   before halting or resetting. `arch_exception` first notes the frame
   (`PanicRecord.note`), so the record has the registers and the program counter;
@@ -384,8 +402,8 @@ format in `lib/crashlog`, crashlog(6)).
   `WarmBoot.prepare` builds the next kernel, `arm` does so ahead of any panic (end
   of Userboot, and after `CLEAR_CRASHLOG`, never while a record waits), reusing the
   bootfs pages in place (Userboot holds a reference); `Panic` calls
-  `WarmBoot.enterAfterPanic` after the record: stop the CPUs, `quiesce`, `jump`, or
-  return to the reset. `boot-crash-warm` tests it. Before the jump the panic
+  `WarmBoot.enterAfterPanic` after the record, with the CPUs the panic stopped:
+  `quiesce`, `jump`, or return to the reset when one didn't stop. `boot-crash-warm` tests it. Before the jump the panic
   replays the quiesce list (`PanicQuiesce.replay`, D196: the writes that stop
   devices, which devmgr registered ahead; drivers.md), because the Orange Pi 6 Plus
   resets within ms of the jump with devices running (D191).

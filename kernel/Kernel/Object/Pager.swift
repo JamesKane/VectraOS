@@ -675,7 +675,7 @@ enum Pagers {
     /// charged to the VMO's account (D131): the whole range first, its own
     /// clean pages taken to make room, then given back for the pages that
     /// didn't go in. NO_MEMORY, nothing supplied, if there's no room.
-    static func supply(_ vmo: VmoPointer, offset: UInt64, pages: consuming UniqueArray<UInt64>) throws(Status) {
+    static func supply(_ vmo: VmoPointer, offset: UInt64, pages: consuming PageArray<UInt64>) throws(Status) {
         let page = KernelLayout.pageSize
         guard let source = vmo.pointee.pager else { throw .badState }
         let charge = UInt64(pages.count) * page

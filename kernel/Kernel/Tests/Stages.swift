@@ -35,6 +35,7 @@ enum KernelTests {
 
     /// The heap and spinlocks, still on the boot stack.
     static func afterPmm(_ console: Uart) {
+        CoreReviewSelfTest.runEarly(console)  // before the debuglog exists
         guard SelfTests.boot else { return }
         heapSelfTest()
         swiftAllocationSelfTest()
@@ -95,6 +96,7 @@ enum KernelTests {
     /// The user FP and vector state is known.
     static func afterExtendedState(_ console: Uart) {
         if SelfTests.boot { ExtendedStateSelfTest.run(console) }
+        CoreReviewSelfTest.runBeforeDebugLog(console)
     }
 
     /// The scheduler and objects are up; user space isn't started.
@@ -111,6 +113,7 @@ private func runSelfTests(_ console: Uart) {
     VmoReviewSelfTest.runAlone(console)  // named alone, without kernel
     IommuReviewSelfTest.runAlone(console)
     ArchReviewSelfTest.runAlone(console)
+    CoreReviewSelfTest.runAlone(console)  // named alone
     if SelfTests.programs {
         ProcessSelfTest.run(console)
         ProcessSelfTest.runIpc(console)
@@ -159,6 +162,7 @@ private func runKernelSelfTests(_ console: Uart) {
     AspaceMutexSelfTest.run(console)
     MutexCheckSelfTest.run(console)
     MutexRaceSelfTest.run(console)
+    CoreReviewSelfTest.run(console)
     UserSelfTest.run(console)
     SyscallSelfTest.run(console)
     VdsoSelfTest.run(console)
@@ -199,6 +203,33 @@ enum HeapFaults {
         guard armed != 0, armed == Scheduler.current.address,
               left.wrappingSubtract(1, ordering: .relaxed).oldValue == 0 else { return false }
         fired.store(true, ordering: .relaxed)
+        return true
+    }
+}
+
+/// A self-test's fragmented memory: while armed, the arming thread's
+/// requests for a run of more than one page fail, as on a machine whose
+/// free pages are scattered, without emptying anything. Release builds
+/// have the empty form (Release/Stages.swift).
+enum RunFaults {
+    private static let thread = Atomic<UInt64>(0)
+    private static let fired = Atomic<Int>(0)
+
+    static func arm() {
+        fired.store(0, ordering: .relaxed)
+        thread.store(Scheduler.current.address, ordering: .relaxed)
+    }
+
+    /// How many runs were refused since `arm`.
+    static func disarm() -> Int {
+        thread.store(0, ordering: .relaxed)
+        return fired.load(ordering: .relaxed)
+    }
+
+    static func fails() -> Bool {
+        let armed = thread.load(ordering: .relaxed)
+        guard armed != 0, armed == Scheduler.current.address else { return false }
+        fired.wrappingAdd(1, ordering: .relaxed)
         return true
     }
 }

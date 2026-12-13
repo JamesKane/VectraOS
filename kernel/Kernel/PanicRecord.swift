@@ -122,6 +122,21 @@ enum PanicRecord {
         if range.upperBound > 0, unsafe bytes[range.upperBound - 1] != 10 { console.write("\n") }
     }
 
+    /// Whether the previous boot's record has `message` as its message (the
+    /// panic self-tests', at the boot after theirs).
+    static func previousMessage(is message: StaticString) -> Bool {
+        guard previousBytes > 0 else { return false }
+        let span = unsafe RawSpan(_unsafeStart: UnsafeRawPointer(base), byteCount: capacity)
+        guard let info = CrashLog.parse(span), let range = CrashLog.section(CrashLog.Tag.message, in: span, info),
+              range.count == message.utf8CodeUnitCount else { return false }
+        let wanted = unsafe message.utf8Start
+        for i in 0..<range.count {
+            let byte = unsafe wanted[i]
+            guard span.load(fromByteOffset: range.lowerBound + i, as: UInt8.self) == byte else { return false }
+        }
+        return true
+    }
+
     /// system_powerctl CLEAR_CRASHLOG: forgets the record, whether or not
     /// there is one. A record that a panic wrote since boot goes too; it
     /// is the caller's to publish first (crashd does).
@@ -189,6 +204,6 @@ enum PanicRecord {
             DebugLog.tail(lines: 120) { byte in unsafe w.pointee.append(byte) }
             unsafe w.pointee.finish()
         }
-        clean(CrashLog.headerSize + capacity)
+        clean(capacity)  // the whole region: header and body
     }
 }

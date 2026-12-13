@@ -50,7 +50,7 @@ struct BootAllocator {
             let r = range(index)
             if r.type == CROI_MEM_FREE {
                 let start = (max(cursor, r.base, Self.lowestUsable) + pageSize - 1) & ~(pageSize - 1)
-                let end = r.base + r.size
+                let end = min(r.base + r.size, KernelLayout.physmapSize)  // what the physmap reaches
                 if start < end, end - start >= bytes, record(start, start + bytes) {
                     cursor = start + bytes
                     pagesAllocated += pages

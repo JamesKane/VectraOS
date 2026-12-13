@@ -33,6 +33,11 @@ enum HeapFaults {
     static func fails() -> Bool { false }
 }
 
+/// Injected fragmentation too.
+enum RunFaults {
+    static func fails() -> Bool { false }
+}
+
 /// Injected page-table allocation failures too.
 enum TableFaults {
     static func fails() -> Bool { false }

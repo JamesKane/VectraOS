@@ -74,6 +74,9 @@
 # --reboot lets the guest reset itself and go on, as a machine does: its RAM
 # keeps what it held, which boot-crash needs to see a panic's record at the
 # next boot (test runs otherwise pass -no-reboot, which ends QEMU at a reset).
+# A kernel panic resets the machine (its default): without --reboot, a test
+# run that prints `croi kernel: PANIC` fails there, before the line or
+# after it, so the reset that ends QEMU is never taken for a clean exit.
 # --timeout ends QEMU after <seconds> in test mode (90 by default; boot-cpu,
 # which copies a bootfs over the link to warm-boot, needs more).
 
@@ -93,6 +96,8 @@ then=
 forwards=() relays=()
 bridge=
 noreboot=(-no-reboot)
+rebooting=
+panicked=0
 datadisk=
 nvmedisk=
 sddisk=
@@ -119,7 +124,7 @@ while [[ ${1:-} == --* ]]; do
     --usb) usb=1; shift ;;
     --usb-storage) stickdisk=${2:?--usb-storage needs a file}; shift 2 ;;
     --keep) keep=1; shift ;;
-    --reboot) noreboot=(); shift ;;
+    --reboot) noreboot=(); rebooting=1; shift ;;
     --timeout) limit=${2:?--timeout needs seconds}; shift 2 ;;
     *) echo "qemu.sh: unknown option $1" >&2; exit 2 ;;
   esac
@@ -365,6 +370,11 @@ if [[ -n $expect ]]; then
     if [[ $line == "croi kernel: the hardware didn't act"* ]] && [[ $line != *"$expect"* ]]; then
       break
     fi
+    # A panic ends the run, and the test, unless it lets the guest reboot.
+    if [[ -z $rebooting && $line == *"croi kernel: PANIC"* ]]; then
+      panicked=1
+      break
+    fi
     if [[ $line == *"$expect"* ]]; then
       status=0
       if [[ -n $then ]]; then
@@ -393,6 +403,13 @@ if [[ -n $expect ]]; then
     wait "$pid" 2>/dev/null || true
     exit $status
   fi
+  if (( panicked )); then
+    # The rest of the report, until the reset ends QEMU.
+    while IFS= read -r line <&"$out"; do printf '%s\n' "$line"; printf '%s\n' "$line" >> "$console"; done
+    echo "qemu.sh: the kernel panicked" >&2
+    wait "$pid" 2>/dev/null || true
+    exit 1
+  fi
   if (( status != 0 )); then
     echo "qemu.sh: '$expect' not seen" >&2
     if [[ -s $work/qemu-stall.txt ]]; then
@@ -401,10 +418,17 @@ if [[ -n $expect ]]; then
     fi
   elif [[ -n $exits ]]; then
     # The rest of the console, until QEMU exits (EOF) or the timeout kills it.
-    while IFS= read -r line <&"$out"; do printf '%s\n' "$line"; printf '%s\n' "$line" >> "$console"; guest "$line"; done
+    while IFS= read -r line <&"$out"; do
+      printf '%s\n' "$line"; printf '%s\n' "$line" >> "$console"; guest "$line"
+      if [[ -z $rebooting && $line == *"croi kernel: PANIC"* ]]; then panicked=1; fi
+    done
     wait "$pid" 2>/dev/null && exited=0 || exited=$?
     if (( exited != 0 )); then
       echo "qemu.sh: QEMU didn't exit by itself (status $exited)" >&2
+      status=1
+    fi
+    if (( panicked )); then
+      echo "qemu.sh: the kernel panicked" >&2
       status=1
     fi
     judge_drops

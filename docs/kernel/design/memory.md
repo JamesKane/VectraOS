@@ -13,8 +13,22 @@ on a doubly linked free list. amd64 keeps the first MiB wired for SMP
 trampolines. `allocatePage`, `allocateContiguous(count, alignLog2:)`,
 `free` (panics on double free), `endHandoff()` (frees the loader's handoff
 data and boot page tables; nothing may read the handoff afterwards).
-Guarded by `pmmLock`. ACPI reclaim is never the PMM's: user space reads
+Guarded by `pmmLock`. A contiguous scan (more than one page, or a floor,
+limit or alignment) reads at most `scanChunk` (16384) page records per
+hold of the lock and goes on from where it was (`ContiguousCursor`), as
+`pageCounts` does: a run is read and taken within one hold, and a base
+scanned before a drop isn't looked at again. Debug builds' `RunFaults`
+refuses the arming thread's runs of more than a page (memory fragmented,
+nothing drained). ACPI reclaim is never the PMM's: user space reads
 the tables there for good (K9b). Boot runs a PMM self-test.
+Arenas and the boot allocator stop at `physmapSize` (rv64's 128 GiB),
+where the kernel's page tables clip the physmap: RAM past it can't be
+reached, so it isn't managed. A contiguous allocation's base is rounded
+up by `Pmm.alignUp`, which refuses rather than wraps: a floor near 2^64
+(a BTI's window narrowed to the top of the address space) with an
+alignment past what is left below it trapped there and in
+`ContiguousPool` before the core review (`CoreReviewSelfTest`,
+`core-review-floor`, `-floor-pmm`, `-dma`).
 
 A page handed out zeroed (a VMO's first touch, a page table, a pager's
 zeros, a loan taken back) is zeroed by `arch_zero_page` through the
@@ -40,6 +54,33 @@ larger or >2 KiB-aligned requests get contiguous PMM pages. Bookkeeping is
 in the `Page` records (no headers). `free` validates, catches double frees
 and poisons. `posix_memalign`/`malloc`/`free` are `@c @implementation`
 (the Swift runtime allocates through them). Guarded by `heapLock`.
+
+What a program grows (an address space's mappings and regions and the
+VMOs an unmap releases, the kernel's own regions (a stack per thread), a
+VMO's lent bits and the pages `take`, `takePresent` and decommit's
+lending collect, the info topics' handle, koid and maps lists, the
+reclaimer's VMO snapshot, its batches and the pages an eviction or a
+hint takes, `takeBatch` at a time) is a `PageArray` (`ChunkedArray` from `lib/chunked`, its memory
+`KernelChunks`, Vm/ChunkMemory.swift), not a `UniqueArray`. A UniqueArray
+grows by copying into a contiguous block twice the size: an address space
+of 16384 mappings asked for a megabyte's run of pages, and the runtime
+traps when the heap can't find one. A PageArray's one small leaf doubles
+up to a page from the heap's slabs; past that it is leaves of one PMM page
+under directory pages of 512 addresses, as deep as the count needs, so it
+never asks for more than a page. Leaves hold a power of two of elements
+(a lookup is a shift and a mask a level; a 72-byte mapping gets 32 a
+leaf). Every growth can fail and says so, changing nothing: callers
+`reserve` the room before they change anything (UserAspace's `reserve`,
+for the splits and the insert ahead; a snapshot under a lock reserves the
+count it read, or outside the lock when the lock is a leaf, and tries
+again if the list outgrew it; `takePresent` and a shrink reserve the
+VMO's committed count outside its SpinLock, then walk once under it, so
+nothing is allocated under a VMO's lock), and a failure is OUT_OF_MEMORY to the
+program. `allocateLarge` stays for fixed sizes and boot. Tests:
+ChunkedArrayTests (host: failure at each allocation leaves the array
+whole) and CoreReviewSelfTest (`mappings-grow-fragmented`: 97 mappings
+with RunFaults armed; `mappings-out-of-memory`: a map whose list can't
+grow is OUT_OF_MEMORY and the next goes in).
 
 ## Virtual memory
 

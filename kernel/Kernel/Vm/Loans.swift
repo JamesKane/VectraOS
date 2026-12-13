@@ -154,12 +154,23 @@ enum Loans {
         let page = KernelLayout.pageSize
         mutex.lock()
         defer { mutex.unlock() }
-        var lending = UniqueArray<UInt64>()
+        // Room for every page of the range, and the VMO's lent bits, had
+        // before its lock: nothing is allocated under it. A contiguous VMO
+        // has every page, so the range's are at most the VMO's.
+        var lending = PageArray<UInt64>()
+        guard lending.reserve(Int(size / page)) else { throw .outOfMemory }
+        var bits: PageArray<UInt64>? = nil
+        if vmo.pointee.lock.withLock({ vmo.pointee.lent.isEmpty }) {
+            guard let made = PageArray<UInt64>.make(repeating: 0, count: (vmo.pointee.pageCount + 63) / 64) else {
+                throw .outOfMemory
+            }
+            bits = consume made
+        }
         try vmo.pointee.lock.withLock { () throws(VmError) in
             guard vmo.pointee.children == 0 else { throw .badState }
             guard !vmo.pinnedLocked(offset, size) else { throw .pinned }
-            if vmo.pointee.lent.isEmpty {
-                vmo.pointee.lent = UniqueArray<UInt64>(repeating: 0, count: (vmo.pointee.pageCount + 63) / 64)
+            if vmo.pointee.lent.isEmpty, let made = bits.take() {
+                vmo.pointee.lent = made
             }
             var at = offset
             while at < offset + size {
@@ -167,7 +178,7 @@ enum Loans {
                 if !vmo.lentLocked(index) {
                     vmo.pointee.lent[index / 64] |= 1 << UInt64(index % 64)
                     vmo.pointee.lentPages += 1
-                    lending.append(base + at)
+                    _ = lending.append(base + at)  // reserved
                 }
                 at += page
             }

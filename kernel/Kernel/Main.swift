@@ -257,7 +257,7 @@ func kernel_main_continue() -> Never {
     VmoCache.findLine(acpi)  // before the first cache clean (the ITS's tables)
     if let acpi {
         BoardRules.identify(acpi)  // before Power: a board's reset can be a rule
-        Power.initialize(acpi)  // a panic from here on can reset (croi.halt_on_panic=false)
+        Power.initialize(acpi)  // a panic from here on can reset (before, it halts)
         console.write("  board:  ")
         BoardRules.describe(to: console)
         console.write("\n")

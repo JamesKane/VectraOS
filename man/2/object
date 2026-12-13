@@ -127,3 +127,4 @@ syscall(2), handle(2), process(2), thread(2), job(2), vmo(2), exception(2)
 `CROI_ERR_BAD_HANDLE`, `CROI_ERR_WRONG_TYPE` and `CROI_ERR_ACCESS_DENIED` as for any handle; see syscall(2).
 `CROI_ERR_INVALID_ARGS`: a pointer that cannot be written, or a name pointer of 0.
 
+`CROI_ERR_NO_MEMORY`: object_get_info with no page for the list it gathers (a job's children or processes, a process's threads, handles, VMOs or maps).

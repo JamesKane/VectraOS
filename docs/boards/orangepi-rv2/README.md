@@ -513,7 +513,7 @@ phys and cache ops, objects, ports, user mode).
   brimstone (rc is tier 1, and the Mac has no tier 1 toolchain) with the
   Mac's terminal key added (`-DCROI_CPU_PEERS=`, `vx cpu --show-key`),
   and the card's cmdline `userboot.next=bin/launcher
-  croi.debug_syscalls=on croi.halt_on_panic=false`. The board has no
+  croi.debug_syscalls=on`. The board has no
   disk yet, so the image leaves out fs and the services that need its
   volume (swarm, minimal-hot, peer-bench); cpu's and the shell's /data
   are `optional`, and the launcher leaves a mount of a service the image

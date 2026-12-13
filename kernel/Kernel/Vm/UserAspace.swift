@@ -115,7 +115,9 @@ struct UserAspaceRecord: ~Copyable {
     /// preempted, but stays on its CPU (`pinsHolder`: KernelTlb invalidates
     /// on `Cpu.current`).
     let lock: Mutex
-    var mappings = UniqueArray<Mapping>()
+    /// Single pages (PageArray): a program grows them, and a growth
+    /// that can't be had is OUT_OF_MEMORY, never a trap.
+    var mappings = PageArray<Mapping>()
     /// Ext 7 (K15b): the protection keys its JIT reservations hold (bit n:
     /// key n; key 0 is everything else's). Keys are per address space: a
     /// PTE's key and a thread's PKRU mean nothing outside it (K4c had 15
@@ -128,7 +130,7 @@ struct UserAspaceRecord: ~Copyable {
     /// Bumped (under the lock) whenever `mappings` changes: a thread's
     /// cached out-pointer check is good while it is unchanged (K14m).
     let mapGeneration = Atomic<UInt64>(0)
-    var regions = UniqueArray<Region>()
+    var regions = PageArray<Region>()
     /// The next region's id: 64 bits, so ids are never reused (a stale
     /// VMAR handle never names a newer region) and never wrap onto the
     /// root's, 0.
@@ -294,6 +296,7 @@ struct UserAspace: ~Copyable {
             let container = try region(parent)
             guard !container.reservation else { throw .invalidArgument }
             try checkRoom(adding: 1)
+            try reserve(mappings: 0, regions: 1)
             // `fixed`: vmar_allocate's SPECIFIC (K11b: a loader's random base).
             let base = try place(size, alignment, at: fixed, in: container)
             record.pointee.jitKeys |= 1 << UInt16(key)
@@ -302,7 +305,7 @@ struct UserAspace: ~Copyable {
             record.pointee.nextRegion += 1
             var index = 0
             while index < record.pointee.regions.count, record.pointee.regions[index].base < base { index += 1 }
-            record.pointee.regions.insert(region, at: index)
+            guard record.pointee.regions.insert(region, at: index) else { panic("aspace: a region past its room") }
             return region
         }
     }
@@ -318,7 +321,7 @@ struct UserAspace: ~Copyable {
 
     /// Removes a region, its sub-regions and everything mapped in them.
     func destroyRegion(_ id: UInt64) throws(VmError) {
-        var released = UniqueArray<UInt64>()
+        var released = PageArray<UInt64>()
         defer { Vmos.release(all: released) }  // what was removed, on error too
         try record.pointee.lock.withLock { () throws(VmError) in
             let target = try region(id)
@@ -367,7 +370,7 @@ struct UserAspace: ~Copyable {
                  rights: VmRights, ceiling: VmRights? = nil) throws(VmError) {
         try checkMapping(vmo, offset, size, rights)
         let pointer = vmo.record
-        var released = UniqueArray<UInt64>()
+        var released = PageArray<UInt64>()
         defer { Vmos.release(all: released) }  // the views replaced, on error too
         try record.pointee.lock.withLock { () throws(VmError) in
             let reservation = try region(id)
@@ -382,6 +385,7 @@ struct UserAspace: ~Copyable {
             // Every refusal before the old views go: a refused view leaves them.
             try checkInsert(view)
             try checkRoom(adding: growth(unmapping: base, size) + 1)  // the views inside go
+            try reserve(mappings: 3)  // two splits and the view: nothing goes if this fails
             try removeMappings(base, size, collecting: &released)
             try insert(view)
         }
@@ -390,7 +394,7 @@ struct UserAspace: ~Copyable {
     /// Ext 7: unmaps the views in [at, at+size) of reservation `id`; the
     /// range stays reserved.
     func unmapView(at base: UInt64, size: UInt64, in id: UInt64) throws(VmError) {
-        var released = UniqueArray<UInt64>()
+        var released = PageArray<UInt64>()
         defer { Vmos.release(all: released) }
         try record.pointee.lock.withLock { () throws(VmError) in
             let reservation = try region(id)
@@ -405,7 +409,7 @@ struct UserAspace: ~Copyable {
     func unmap(_ base: UInt64, size: UInt64) throws(VmError) {
         guard base % KernelLayout.pageSize == 0, size % KernelLayout.pageSize == 0, size > 0,
               UserLayout.contains(base, size) else { throw .invalidArgument }
-        var released = UniqueArray<UInt64>()
+        var released = PageArray<UInt64>()
         defer { Vmos.release(all: released) }
         try record.pointee.lock.withLock { () throws(VmError) in
             guard !record.pointee.dead else { throw .dead }
@@ -417,7 +421,7 @@ struct UserAspace: ~Copyable {
     /// Removes the mapping that starts at `base`, whole (tests), found and
     /// removed in one locked step.
     func unmap(mappingAt base: UInt64) throws(VmError) {
-        var released = UniqueArray<UInt64>()
+        var released = PageArray<UInt64>()
         defer { Vmos.release(all: released) }
         try record.pointee.lock.withLock { () throws(VmError) in
             guard !record.pointee.dead else { throw .dead }
@@ -476,6 +480,7 @@ struct UserAspace: ~Copyable {
             }
             guard covered == size else { throw .notFound(base) }
             try checkRoom(adding: splits(at: base) + splits(at: base + size))
+            try reserve(mappings: 2)
             split(at: base)
             split(at: base + size)
             record.pointee.mapGeneration.wrappingAdd(1, ordering: .releasing)
@@ -604,6 +609,13 @@ struct UserAspace: ~Copyable {
         }
     }
 
+    /// Room for `extra` more mappings and `regions` more regions, allocated
+    /// now (single pages), so the change after it can't fail half done.
+    private func reserve(mappings extra: Int, regions: Int = 0) throws(VmError) {
+        guard record.pointee.mappings.reserve(record.pointee.mappings.count + extra),
+              record.pointee.regions.reserve(record.pointee.regions.count + regions) else { throw .outOfMemory }
+    }
+
     /// 1 if splitting at `at` adds a mapping (one spans it), else 0.
     private func splits(at: UInt64) -> Int {
         let i = record.firstMappingLocked(endingPast: at)
@@ -624,11 +636,15 @@ struct UserAspace: ~Copyable {
     /// space on the VMO.
     private func insert(_ mapping: Mapping) throws(VmError) {
         try checkInsert(mapping)
+        try reserve(mappings: 1)
         mapping.holder.retain()
         // A mapper before it is mapped, and a contiguous VMO's lent pages
         // (K14f) read in the same locked step: a decommit either sees the
         // mapper and unmaps here, or this sees its pages lent and skips them.
-        let lent = mapping.vmo.addMapper(record.address, lentIn: mapping.offset, mapping.size)
+        guard let lent = mapping.vmo.addMapper(record.address, lentIn: mapping.offset, mapping.size) else {
+            mapping.holder.release()
+            throw .outOfMemory
+        }
         // D169: a VMO bound to a supply that ended is never mapped again. Read
         // after the mapper is listed: the ending revokes first and then unmaps
         // every listed mapper, so it either refuses this or finds it.
@@ -668,11 +684,12 @@ struct UserAspace: ~Copyable {
             }
         }
         let index = record.firstMappingLocked(endingPast: mapping.base)
-        record.pointee.mappings.insert(mapping, at: index)
+        guard record.pointee.mappings.insert(mapping, at: index) else { panic("aspace: a mapping past its room") }
         record.pointee.mapGeneration.wrappingAdd(1, ordering: .releasing)
     }
 
-    /// Splits the mapping spanning `at` (if any) into two at that address.
+    /// Splits the mapping spanning `at` (if any) into two at that address;
+    /// its callers reserved the room.
     private func split(at: UInt64) {
         let i = record.firstMappingLocked(endingPast: at)
         if i < record.pointee.mappings.count {
@@ -682,17 +699,27 @@ struct UserAspace: ~Copyable {
             record.pointee.mapGeneration.wrappingAdd(1, ordering: .releasing)
             m.holder.retain()
             m.vmo.addMapper(record.address)
-            record.pointee.mappings.insert(Mapping(base: at, size: m.base + m.size - at, vmo: m.vmo,
-                                                   offset: m.offset + (at - m.base), rights: m.rights,
-                                                   ceiling: m.ceiling, region: m.region, key: m.key,
-                                                   holder: m.holder, privatized: m.privatized), at: i + 1)
+            let piece = Mapping(base: at, size: m.base + m.size - at, vmo: m.vmo, offset: m.offset + (at - m.base),
+                                rights: m.rights, ceiling: m.ceiling, region: m.region, key: m.key,
+                                holder: m.holder, privatized: m.privatized)
+            guard record.pointee.mappings.insert(piece, at: i + 1) else { panic("aspace: a split past its room") }
         }
     }
 
     /// Unmaps [base, base+size): trims and splits mappings at the edges,
     /// drops the ones inside (their VMOs go into `released`, to be released
     /// once the lock is dropped).
-    private func removeMappings(_ base: UInt64, _ size: UInt64, collecting released: inout UniqueArray<UInt64>) throws(VmError) {
+    private func removeMappings(_ base: UInt64, _ size: UInt64, collecting released: inout PageArray<UInt64>) throws(VmError) {
+        try reserve(mappings: splits(at: base) + splits(at: base + size))
+        // Room for each VMO that goes: the mappings the range overlaps,
+        // one each after the splits.
+        var going = 0
+        var j = record.firstMappingLocked(endingPast: base)
+        while j < record.pointee.mappings.count, record.pointee.mappings[j].base < base + size {
+            going += 1
+            j += 1
+        }
+        guard released.reserve(released.count + going) else { throw .outOfMemory }
         split(at: base)
         split(at: base + size)
         // Sorted and split at the edges: what goes is one run from here.
@@ -700,7 +727,7 @@ struct UserAspace: ~Copyable {
         while i < record.pointee.mappings.count, record.pointee.mappings[i].base < base + size {
             let m = record.pointee.mappings.remove(at: i)
             m.vmo.removeMapper(record.address)
-            released.append(m.holder.address)
+            _ = released.append(m.holder.address)  // reserved
         }
         record.pointee.mapGeneration.wrappingAdd(1, ordering: .releasing)
         // A user unmap can't fail for memory (a large page it can't split
@@ -713,7 +740,6 @@ struct UserAspace: ~Copyable {
               record.pointee.activeCpus.load(ordering: .acquiring) == 0 else {
             panic("aspace: destroyed while in use")
         }
-        var released = UniqueArray<UInt64>()
         record.pointee.lock.withLock {
             record.pointee.dead = true
             #if CROI_DEBUG
@@ -723,15 +749,17 @@ struct UserAspace: ~Copyable {
             while let region = record.pointee.regions.popLast() {
                 if region.jitKey != 0 { record.pointee.jitKeys &= ~(1 << UInt16(region.jitKey)) }
             }
-            while let mapping = record.pointee.mappings.popLast() {
-                mapping.vmo.removeMapper(record.address)
-                released.append(mapping.holder.address)
+            for i in 0..<record.pointee.mappings.count {
+                record.pointee.mappings[i].vmo.removeMapper(record.address)
             }
         }
         // Every table, at once, after the lock: every taker checks `dead`
-        // before it touches them, and no CPU has them loaded.
+        // before it touches them, and no CPU has them loaded. Then each
+        // mapping's VMO reference, read from the list (nobody else reads a
+        // dead one), so nothing is allocated here.
         record.pointee.arch.destroyUser()
-        Vmos.release(all: released)
+        for i in 0..<record.pointee.mappings.count { record.pointee.mappings[i].holder.release() }
+        record.pointee.mappings.removeAll()
         Asids.free(record.pointee.asid)
         record.release()
     }

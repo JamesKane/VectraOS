@@ -264,6 +264,17 @@ add_test(NAME boot-lean
           ${CROI_ARCH} ${_esp_lean} ${CMAKE_BINARY_DIR}/qemu-lean ${CROI_EDK2_DIR})
 set_tests_properties(boot-lean PROPERTIES TIMEOUT 120)
 
+# A panic resets the machine and the next boot finds its record (the core
+# review): one before the debuglog exists, and one while another CPU runs
+# masked holding a SpinLock. --reboot lets QEMU go on through the reset.
+foreach(_panic early masked)
+  croi_esp(panic-${_panic} "croi.test=core-review-panic-${_panic} userboot.next=${CROI_USERBOOT_NEXT}${_shutdown}" ALL)
+  add_test(NAME boot-panic-${_panic}
+    COMMAND ${CROI_QEMU} --test "review: pass panic-${_panic}-" --reboot
+            ${CROI_ARCH} ${CMAKE_BINARY_DIR}/esp-panic-${_panic} ${CMAKE_BINARY_DIR}/qemu-panic-${_panic} ${CROI_EDK2_DIR})
+  set_tests_properties(boot-panic-${_panic} PROPERTIES TIMEOUT 120)
+endforeach()
+
 # The stuck report (croi.watchdog_limit=): bin/wedge never ends, and 6 s into
 # the boot the console must name its waiting thread. Neither QEMU machine has
 # a watchdog, so the machine isn't reset: the report is all there is.
@@ -330,8 +341,10 @@ add_test(NAME boot-warmboot
           ${CROI_ARCH} ${CMAKE_BINARY_DIR}/esp-warmboot ${CMAKE_BINARY_DIR}/qemu-warmboot ${CROI_EDK2_DIR})
 set_tests_properties(boot-warmboot PROPERTIES TIMEOUT 120)
 # The launcher (V2's item 4): bootfs's manifests, run until bin/launch-test
-# ends; it exits with its code.
-croi_boot_program_test(launch launcher launcher.until=launch-test)
+# ends; it exits with its code. A run still going at 70 s is stuck (a pass
+# takes a fraction of that, the slowest wait gives up at 60 s past its
+# start), and the stuck report then says what each thread waits on.
+croi_boot_program_test(launch launcher launcher.until=launch-test croi.watchdog_limit=70)
 # The TLS 1.3 client (D190) against `openssl s_server` on the host: bin/tls-test
 # dials 10.0.2.100's 4433 to 4435, which QEMU relays to three servers the
 # script starts on these host ports (three per arch) and stops. No openssl
@@ -348,15 +361,15 @@ set_tests_properties(boot-tls PROPERTIES TIMEOUT 240)
 # bin/board-test ends: esp-board is the Orange Pi 6 Plus's, rebooting into
 # its own OS when done; boot-board runs it in QEMU, which keeps it working.
 if(CROI_ARCH STREQUAL arm64)
-  croi_esp(board "userboot.next=bin/launcher userboot.shutdown=reboot croi.halt_on_panic=false launcher.until=board-test"
+  croi_esp(board "userboot.next=bin/launcher userboot.shutdown=reboot launcher.until=board-test"
     BOOTFS bootfs-board)
   croi_esp(board-test "userboot.next=bin/launcher${_shutdown} launcher.until=board-test" BOOTFS bootfs-board ALL)
   # The same, wedged on purpose (bin/wedge never ends): the kernel ends the run
   # with croi.watchdog_limit=, after its stuck report, by the watchdog's reset.
-  croi_esp(board-wedge "userboot.next=bin/launcher userboot.shutdown=reboot croi.halt_on_panic=false launcher.until=wedge croi.watchdog_limit=150"
+  croi_esp(board-wedge "userboot.next=bin/launcher userboot.shutdown=reboot launcher.until=wedge croi.watchdog_limit=150"
     BOOTFS bootfs-board-wedge)
   # The board's V3 link: its cpu server for this terminal, running for good.
-  croi_esp(board-cpu "userboot.next=bin/launcher croi.debug_syscalls=on croi.halt_on_panic=false"
+  croi_esp(board-cpu "userboot.next=bin/launcher croi.debug_syscalls=on"
     BOOTFS bootfs-board-cpu)
   # The same with the panic warm boot (D191): a forced panic goes into the next kernel, whose
   # record crashd publishes (docs/kernel/design/boot.md, "The panic record").
@@ -368,39 +381,39 @@ if(CROI_ARCH STREQUAL arm64)
   endif()
   # glmark2 off-screen on the board, rebooting into its own OS when done.
   if(TARGET bootfs-board-glmark2)
-    croi_esp(board-glmark2 "userboot.next=bin/launcher userboot.shutdown=reboot croi.halt_on_panic=false launcher.until=glmark2-offscreen"
+    croi_esp(board-glmark2 "userboot.next=bin/launcher userboot.shutdown=reboot launcher.until=glmark2-offscreen"
       BOOTFS bootfs-board-glmark2)
   endif()
   if(TARGET bootfs-board-glmark2-window)
-    croi_esp(board-glmark2-window "userboot.next=bin/launcher userboot.shutdown=reboot croi.halt_on_panic=false launcher.until=glmark2-window"
+    croi_esp(board-glmark2-window "userboot.next=bin/launcher userboot.shutdown=reboot launcher.until=glmark2-window"
       BOOTFS bootfs-board-glmark2-window)
   endif()
   # vkmark on the board (vkmark(8)), off-screen and in a window of Radharc's, rebooting into its own OS when done.
   if(TARGET bootfs-board-vkmark)
-    croi_esp(board-vkmark "userboot.next=bin/launcher userboot.shutdown=reboot croi.halt_on_panic=false launcher.until=vkmark-offscreen"
+    croi_esp(board-vkmark "userboot.next=bin/launcher userboot.shutdown=reboot launcher.until=vkmark-offscreen"
       BOOTFS bootfs-board-vkmark)
-    croi_esp(board-vkmark-window "userboot.next=bin/launcher userboot.shutdown=reboot croi.halt_on_panic=false launcher.until=vkmark-window"
+    croi_esp(board-vkmark-window "userboot.next=bin/launcher userboot.shutdown=reboot launcher.until=vkmark-window"
       BOOTFS bootfs-board-vkmark-window)
-    croi_esp(board-vkmark-two "userboot.next=bin/launcher userboot.shutdown=reboot croi.halt_on_panic=false launcher.until=vkmark-window"
+    croi_esp(board-vkmark-two "userboot.next=bin/launcher userboot.shutdown=reboot launcher.until=vkmark-window"
       BOOTFS bootfs-board-vkmark-two)
   endif()
   # The Vulkan CTS on the board (vk-cts(8)), its smoke cases; board-shards.sh puts each shard's list in its bootfs.
   if(TARGET bootfs-board-vkcts)
-    croi_esp(board-vkcts "userboot.next=bin/launcher userboot.shutdown=reboot croi.halt_on_panic=false launcher.until=vkcts"
+    croi_esp(board-vkcts "userboot.next=bin/launcher userboot.shutdown=reboot launcher.until=vkcts"
       BOOTFS bootfs-board-vkcts)
   endif()
   # A Kit window drawn on the GPU, on the board (kit-gpu-test(8)): Radharc on the display, the test in a window of it,
   # until it ends, then rebooting into the board's own OS.
   if(TARGET bootfs-board-kit-gpu)
-    croi_esp(board-kit-gpu "userboot.next=bin/launcher userboot.shutdown=reboot croi.halt_on_panic=false launcher.until=kit-gpu-test"
+    croi_esp(board-kit-gpu "userboot.next=bin/launcher userboot.shutdown=reboot launcher.until=kit-gpu-test"
       BOOTFS bootfs-board-kit-gpu)
   endif()
   # The board's desktop: Radharc on its display, and the cpu server.
-  croi_esp(board-desktop "userboot.next=bin/launcher croi.debug_syscalls=on croi.halt_on_panic=false"
+  croi_esp(board-desktop "userboot.next=bin/launcher croi.debug_syscalls=on"
     BOOTFS bootfs-board-desktop)
   # The desktop until its memory is read, 45 s in, then back to the board's own
   # OS: vx bench's second image (desktop.rss).
-  croi_esp(board-idle "userboot.next=bin/launcher userboot.shutdown=reboot croi.debug_syscalls=on croi.halt_on_panic=false launcher.until=desktop-memory"
+  croi_esp(board-idle "userboot.next=bin/launcher userboot.shutdown=reboot croi.debug_syscalls=on launcher.until=desktop-memory"
     BOOTFS bootfs-board-idle)
   add_test(NAME boot-board
     COMMAND ${CROI_QEMU} --test "userboot: bin/launcher exited with 0" ${CROI_EXITS}
@@ -461,9 +474,9 @@ if(_tier1_built)
             ${CMAKE_BINARY_DIR}/qemu-swarm-unlock ${CROI_EDK2_DIR})
   set_tests_properties(boot-swarm-unlock PROPERTIES TIMEOUT 300)
   # Crash records (D191): the cpu image on a disk, a program crashes, the kernel
-  # panics on purpose and the machine resets (croi.halt_on_panic=false); the
+  # panics on purpose and the machine resets (as a panic does); the
   # records are read through a cpu session (services/crashd/tests/boot-crash.sh).
-  croi_esp(crash-test "userboot.next=bin/launcher croi.debug_syscalls=on croi.halt_on_panic=false" BOOTFS bootfs-cpu-test ALL)
+  croi_esp(crash-test "userboot.next=bin/launcher croi.debug_syscalls=on" BOOTFS bootfs-cpu-test ALL)
   set(_crash_port_amd64 27046)
   set(_crash_port_arm64 27047)
   set(_crash_port_rv64 27048)
@@ -684,7 +697,7 @@ if(CROI_ARCH STREQUAL arm64)
     BOOTFS bootfs-install-payload4 ALL)
   croi_esp(install-test "userboot.next=bin/launcher${_shutdown} croi.debug_syscalls=on launcher.until=install"
     BOOTFS bootfs-install-test ALL)
-  croi_esp(board-install "userboot.next=bin/launcher userboot.shutdown=reboot croi.halt_on_panic=false launcher.until=install"
+  croi_esp(board-install "userboot.next=bin/launcher userboot.shutdown=reboot launcher.until=install"
     BOOTFS bootfs-board-install)
   add_test(NAME boot-install
     COMMAND ${CMAKE_SOURCE_DIR}/boot/tests/boot-install.sh ${CROI_QEMU} ${VX} ${CROI_ARCH} ${CMAKE_BINARY_DIR}/esp-install-test

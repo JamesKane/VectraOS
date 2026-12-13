@@ -193,6 +193,12 @@ APIC state from an NMI (amd64: the one interrupt masking holds back), which
 is how this one was found: `cpu 3 NMI at ... IF=0, thread ...`, IRR holding
 the stop IPI (vector 0xf0) it could not take, frames ending in
 `SpinLock.acquire` under `PanicQuiesce.apply`.
+A stop counts the CPUs it asked (a bit each, `stoppedMask`), not every CPU
+that ever stopped, and a stopped CPU clears its `interruptsReady` before it
+counts itself: a panic's stop is for good, and an IPI call after it (the
+warm boot's, power-off's PSCI wait reads `Ipi.stoppedCpus`) never waits on
+one. A CPU that panics while another does stops itself the same way
+(`Ipi.stopThisCpu`).
 `lib/rt/int128.c` supplies `__udivti3`/`__umodti3`, which
 `dividingFullWidth` needs (there is no compiler-rt).
 
@@ -754,6 +760,14 @@ writer stops at the slot count and counts drops) or circular.
 initialize lazily and would add a guard) is one relaxed load and a branch;
 arguments are evaluated only when on. `stop()` clears the mask and waits
 for each CPU's `traceWriting` flag (seq_cst on both sides, no IPI).
+Control (start, stop, rewind, release, the rings call's references, and
+pmu_configure's sampling, which drives the same Sampler) runs under one
+Mutex, `Trace.control`. A start that can't make every CPU's ring frees
+the ones it made: before the core review the CPUs before the failure
+kept theirs with `pagesPerCpu` 0, so the next release leaked them and a
+rewind reset them at size 0, a trap (`CoreReviewSelfTest`:
+`trace-failed-start`, `trace-rewind-after-failed-start`,
+`trace-concurrent-control`).
 Categories now: `sched` (switch, wake with the waker, block, preempt with a
 reason, migrate, overrun) and `irq` (enter/exit). The self-test reports
 an enabled event's cost (budget `trace.probe_enabled`, limit 30 ns,

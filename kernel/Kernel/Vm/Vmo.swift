@@ -130,7 +130,7 @@ struct VmoRecord: ~Copyable {
     /// K14f (Vm/Loans.swift): a contiguous VMO's decommitted pages, lent
     /// to the system (a bit each, allocated at the first decommit), and
     /// how many; they read as absent until taken back.
-    var lent = UniqueArray<UInt64>()
+    var lent = PageArray<UInt64>()
     var lentPages = 0
     /// Pinned at some point: it never borrows lent pages (K14f; Zircon's
     /// mitigation against DMA into a page after it is given back).
@@ -400,18 +400,33 @@ extension Record where Pointee == VmoRecord {
 
     /// `addMapper`, and in the same locked step which pages of [offset,
     /// +size) a contiguous VMO has lent (K14f): a bit per page from
-    /// `offset`, empty if none.
-    func addMapper(_ aspace: UInt64, lentIn offset: UInt64, _ size: UInt64) -> UniqueArray<UInt64> {
-        let saved = pointee.lock.acquire()  // withLock can't return a ~Copyable value
-        defer { pointee.lock.release(saved) }
-        addMapperLocked(aspace)
-        var bits = UniqueArray<UInt64>()
-        guard pointee.lentPages > 0, lentBytesLocked(offset, size) > 0 else { return bits }
+    /// `offset`, empty if none. Nil, and no mapper added, if the bits
+    /// couldn't be had (single pages).
+    /// The bits are had before the lock (nothing is allocated under it):
+    /// if the VMO turns out to have lent pages there, the lock is dropped
+    /// for them and the step taken again.
+    func addMapper(_ aspace: UInt64, lentIn offset: UInt64, _ size: UInt64) -> PageArray<UInt64>? {
         let page = KernelLayout.pageSize
         let count = Int(size / page)
-        bits = UniqueArray<UInt64>(repeating: 0, count: (count + 63) / 64)
-        for i in 0..<count where lentLocked(Int(offset / page) + i) { bits[i / 64] |= 1 << UInt64(i % 64) }
-        return bits
+        let words = (count + 63) / 64
+        var bits = PageArray<UInt64>()
+        while true {
+            let saved = pointee.lock.acquire()  // withLock can't return a ~Copyable value
+            let lent = pointee.lentPages > 0 && lentBytesLocked(offset, size) > 0
+            if !lent || bits.count == words {
+                addMapperLocked(aspace)
+                if lent {
+                    for i in 0..<words { bits[i] = 0 }
+                    for i in 0..<count where lentLocked(Int(offset / page) + i) { bits[i / 64] |= 1 << UInt64(i % 64) }
+                }
+                pointee.lock.release(saved)
+                if !lent { bits.removeAll() }
+                return bits
+            }
+            pointee.lock.release(saved)
+            guard let made = PageArray<UInt64>.make(repeating: 0, count: words) else { return nil }
+            bits = made
+        }
     }
 
     /// A physical or contiguous VMO's first page (0 for anonymous ones).
@@ -571,12 +586,20 @@ extension VmoPointer {
         }
     }
 
+    /// At most how many pages [first, end) holds: the VMO's committed
+    /// pages, or the range's length. Lock held, or read to size a reserve.
+    func presentBoundLocked(_ first: Int, _ end: Int) -> Int {
+        min(Int(pointee.committedPages), end - first)
+    }
+
     /// Takes the committed pages of page indices [first, end) out of an
-    /// anonymous VMO into `freed`, sparsely (K14i). Lock held.
-    func takePresentLocked(_ first: Int, _ end: Int, into freed: inout UniqueArray<UInt64>) {
+    /// anonymous VMO into `freed`, sparsely (K14i), in one walk. Lock held;
+    /// `freed` has room for `presentBoundLocked` more, had before the lock
+    /// (nothing is allocated under it).
+    func takePresentLocked(_ first: Int, _ end: Int, into freed: inout PageArray<UInt64>) {
         var at = first
         while let (index, _) = pointee.pages.next(from: at, before: end) {
-            freed.append(pointee.pages.clear(index))
+            _ = freed.append(pointee.pages.clear(index))  // reserved
             pointee.committedPages -= 1
             at = index + 1
         }
@@ -1046,14 +1069,26 @@ struct Vmo: ~Copyable {
 
     /// `take`, but only the pages present, found sparsely (K14i: decommit
     /// of an UNBOUNDED VMO's range costs its pages, not its length).
-    func takePresent(offset: UInt64, size: UInt64) throws(VmError) -> UniqueArray<UInt64> {
+    func takePresent(offset: UInt64, size: UInt64) throws(VmError) -> PageArray<UInt64> {
         try checkRange(offset, size)
         guard case .anonymous = record.pointee.kind, record.pointee.parent == nil else { throw .notSupported }
-        var freed = UniqueArray<UInt64>()
-        try record.pointee.lock.withLock { () throws(VmError) in
-            guard !record.pinnedLocked(offset, size) else { throw .pinned }
-            let page = KernelLayout.pageSize
-            record.takePresentLocked(Int(offset / page), Int((offset + size) / page), into: &freed)
+        let page = KernelLayout.pageSize
+        let first = Int(offset / page), end = Int((offset + size) / page)
+        var freed = PageArray<UInt64>()
+        // Room outside the lock, then the walk under it; again with more
+        // room if pages were committed meanwhile.
+        var room = record.pointee.lock.withLock { record.presentBoundLocked(first, end) }
+        while true {
+            guard freed.reserve(room) else { throw .outOfMemory }
+            let wanted = try record.pointee.lock.withLock { () throws(VmError) -> Int in
+                guard !record.pinnedLocked(offset, size) else { throw .pinned }
+                let bound = record.presentBoundLocked(first, end)
+                guard bound <= room else { return bound }
+                record.takePresentLocked(first, end, into: &freed)
+                return 0
+            }
+            if wanted == 0 { break }
+            room = wanted
         }
         record.unmapEverywhere(offset, size)
         return freed
@@ -1067,13 +1102,39 @@ struct Vmo: ~Copyable {
     func resize(_ newSize: UInt64) throws(VmError) {
         guard case .anonymous = record.pointee.kind, record.pointee.resizable else { throw .notSupported }
         let page = KernelLayout.pageSize
-        var freed = UniqueArray<UInt64>()
-        let old = try record.pointee.lock.withLock { () throws(VmError) -> UInt64 in
+        var freed = PageArray<UInt64>()
+        // A shrink's pages go into `freed`, its room had outside the lock
+        // (again, larger, if pages were committed meanwhile).
+        var room = 0
+        var outcome: UInt64? = nil
+        while outcome == nil {
+            guard freed.reserve(room) else { throw .outOfMemory }
+            outcome = try resizeLocked(newSize, into: &freed, room: &room)
+        }
+        guard let old = outcome, newSize < old else { return }
+        record.unmapEverywhere(newSize, old - newSize)
+        for i in 0..<freed.count { pmm.free(freed[i]) }
+        record.pointee.account?.uncharge(UInt64(freed.count) * page)
+        if let source = record.pointee.pager { Pagers.cut(source, at: newSize) }
+    }
+
+    /// `resize`'s locked step: the old size, or nil with `room` set to what
+    /// a shrink needs in `freed` when it has less.
+    private func resizeLocked(_ newSize: UInt64, into freed: inout PageArray<UInt64>, room: inout Int)
+        throws(VmError) -> UInt64?
+    {
+        let page = KernelLayout.pageSize
+        return try record.pointee.lock.withLock { () throws(VmError) -> UInt64? in
             let old = record.pointee.size
             if newSize < old {
                 guard !record.pinnedLocked(newSize, old - newSize) else { throw .pinned }
-                record.pointee.size = newSize  // from here faults and copies past it fail
+                let bound = record.presentBoundLocked(Int(newSize / page), Int(old / page))
+                guard bound <= room else {
+                    room = bound
+                    return nil
+                }
                 record.takePresentLocked(Int(newSize / page), Int(old / page), into: &freed)
+                record.pointee.size = newSize  // from here faults and copies past it fail
                 if record.pointee.pager != nil {
                     var at = Int(newSize / page)
                     while let (index, _) = record.pointee.states.next(from: at, before: Int(old / page)) {
@@ -1095,27 +1156,22 @@ struct Vmo: ~Copyable {
             if record.pointee.pager != nil { record.pointee.modified = true }
             return old
         }
-        guard newSize < old else { return }
-        record.unmapEverywhere(newSize, old - newSize)
-        for i in 0..<freed.count { pmm.free(freed[i]) }
-        record.pointee.account?.uncharge(UInt64(freed.count) * page)
-        if let source = record.pointee.pager { Pagers.cut(source, at: newSize) }
     }
 
     /// Takes the pages of [offset, offset+size) out of an anonymous VMO
     /// with no parent (decommit; pager_supply_pages's aux VMO): one entry
     /// per page, 0 where none was committed. Every mapping of them is
     /// unmapped. The caller frees them (or gives them on) and uncharges.
-    func take(offset: UInt64, size: UInt64) throws(VmError) -> UniqueArray<UInt64> {
+    func take(offset: UInt64, size: UInt64) throws(VmError) -> PageArray<UInt64> {
         try checkRange(offset, size)
         guard case .anonymous = record.pointee.kind, record.pointee.parent == nil else { throw .notSupported }
-        var freed = UniqueArray<UInt64>()
+        let first = Int(offset / KernelLayout.pageSize), count = Int(size / KernelLayout.pageSize)
+        guard var freed = PageArray<UInt64>.make(repeating: 0, count: count) else { throw .outOfMemory }
         try record.pointee.lock.withLock { () throws(VmError) in
             guard !record.pinnedLocked(offset, size) else { throw .pinned }
-            let first = Int(offset / KernelLayout.pageSize), count = Int(size / KernelLayout.pageSize)
             for i in first..<(first + count) {
                 let phys = record.pointee.pages.clear(i)
-                freed.append(phys)
+                freed[i - first] = phys
                 if phys != 0 { record.pointee.committedPages -= 1 }
             }
         }
@@ -1467,6 +1523,10 @@ enum Vmos {
 
     /// Drops a reference to each VMO listed (by address).
     static func release(all vmos: borrowing UniqueArray<UInt64>) {
+        for i in 0..<vmos.count { VmoPointer(address: vmos[i]).release() }
+    }
+
+    static func release(all vmos: borrowing PageArray<UInt64>) {
         for i in 0..<vmos.count { VmoPointer(address: vmos[i]).release() }
     }
 
