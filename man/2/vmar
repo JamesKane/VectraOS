@@ -101,10 +101,13 @@ It returns how many it mapped and writes each processed item's <status> and, on 
 : `CROI_VM_SPECIFIC`
   Map at <vmar_offset> from the VMAR's base, in a range wholly inside it and free.
   Without it <vmar_offset> must be 0.
+: `CROI_VM_ALLOW_FAULTS`
+  Without it `CROI_ERR_NOT_SUPPORTED` is a VMO that could fault or stall the mapper: one that is resizable (or a reference to one), discardable, pager-backed or reading through to a pager (a snapshot of one, a slice), or a range that reaches past the VMO's end.
+  A program that maps memory a peer made and may shrink, discard or never supply (a server mapping a client's VMO) leaves the flag out and gets the refusal at the map, not a fault later.
+  A program that means to take those faults (a mapped file, a heap that grows) passes it.
 : `CROI_VM_REQUIRE_NON_RESIZABLE`
   `CROI_ERR_NOT_SUPPORTED` if the VMO is resizable.
-: `CROI_VM_ALLOW_FAULTS`
-  Accepted and ignored.
+  Implied by leaving out `CROI_VM_ALLOW_FAULTS`; kept for callers that have it.
 : `CROI_VM_PERM_GUARDED`
   On arm64 with branch target identification, an executable mapping is a guarded page.
   Accepted and ignored elsewhere.

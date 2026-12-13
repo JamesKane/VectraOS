@@ -47,6 +47,7 @@ A pager supplies the pages of the VMOs it backs when they are needed: a thread t
 
 `create` makes a pager (`pager_create(2)`).
 `vmo` makes a VMO of `size` bytes, whole pages, backed by `pager`, its requests queued on `port` with `key`; resizable unless `resizable` is false; charged to this process's account.
+A pager VMO is mapped only with `allowFaults` (`VMO.map`, `vmar_map(2)`): its pages come from user space, and a pager that never supplies one would stall the mapper.
 `detach` ends the pager's service of `vmo`: its clean pages go, its waiting threads fail, and a `complete` request comes once.
 
 `supply` moves `length` bytes of `aux`'s pages from `auxOffset` into `vmo` at `offset`, all page aligned, where it has none; `aux` is an anonymous VMO, which loses them, so the next range written there gets new pages.

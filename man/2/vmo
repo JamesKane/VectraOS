@@ -47,8 +47,10 @@ The handle has TRANSFER, DUPLICATE, WAIT, INSPECT, READ, WRITE, MAP, GET_PROPERT
 
 : `CROI_VMO_CREATE_RESIZABLE`
   vmo_set_size may change its size, and the handle also has RESIZE.
+  vmar_map refuses it without `CROI_VM_ALLOW_FAULTS`.
 : `CROI_VMO_CREATE_DISCARDABLE`
   The kernel may take the pages back while the VMO is unlocked; see vmo_op_range below.
+  vmar_map refuses it without `CROI_VM_ALLOW_FAULTS`.
 : `CROI_VMO_CREATE_UNBOUNDED`
   The VMO is as large as a VMO can be, and <size> is its content size.
   It cannot be combined with RESIZABLE (`CROI_ERR_INVALID_ARGS`).

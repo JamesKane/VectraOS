@@ -93,9 +93,9 @@ fails as `transport(badHandle)` and leaves the channel as it is.
 
 A ring's server copies each SQ entry out and releases its slot before it
 handles or answers any, so a completion is never visible before its slot is
-free. It maps the client's VMO refusing a resizable one
-(`CROI_VM_REQUIRE_NON_RESIZABLE`): the client could shrink it under the
-server.
+free. It maps the client's VMO without `CROI_VM_ALLOW_FAULTS`, so the kernel
+refuses a resizable, discardable or pager-backed one: the client could
+shrink or discard it, or never supply its pages, under the server.
 
 ## Tests
 

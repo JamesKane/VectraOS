@@ -66,6 +66,7 @@ Requests are queued on <port>, which needs WRITE, with key <key>.
 The VMO's pages are charged to the caller's process's account (account(2)), or with `CROI_VMO_CHARGE_TO` to the account whose handle, with CHARGE, is in bits 63:32 of <options>.
 The handle has the rights of a vmo_create handle, with RESIZE if the VMO is resizable.
 The job's policy for new VMOs applies.
+vmar_map(2) maps the VMO, or a child that reads through to it, only with `CROI_VM_ALLOW_FAULTS`: a pager that never supplies a page would stall a mapper that did not ask for that.
 
 ## pager_detach_vmo
 

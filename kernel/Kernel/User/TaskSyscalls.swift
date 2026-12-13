@@ -268,6 +268,12 @@ extension Syscalls {
         if vmoRights.contains(.write) { ceiling.insert(.write) }
         if vmoRights.contains(.execute) { ceiling.insert(.execute) }
         if options & UInt32(CROI_VM_REQUIRE_NON_RESIZABLE) != 0, vmo.pointee.resizable { throw .notSupported }  // K13h
+        // Without ALLOW_FAULTS a mapping must not be able to fault or stall its mapper:
+        // a client that shrinks, discards or never supplies pages would do that to a
+        // server that mapped its VMO. The root counts too (a reference, a slice).
+        if options & UInt32(CROI_VM_ALLOW_FAULTS) == 0, canFault(vmo, offset: vmoOffset, size: size) {
+            throw .notSupported
+        }
         return try vm { () throws(VmError) -> UInt64 in
             try Vmo.withBorrowed(vmo) { (borrowed: borrowing Vmo) throws(VmError) -> UInt64 in
                 try UserAspace.withView(v.aspace) { (aspace: borrowing UserAspace) throws(VmError) -> UInt64 in
@@ -276,6 +282,23 @@ extension Syscalls {
                 }
             }
         }
+    }
+
+    /// Whether a map of [offset, offset+size) of `vmo` can fault or stall for
+    /// want of pages: resizable (a shrink), discardable, pager-backed (a pager
+    /// that never supplies), or past the VMO's end (a fault there fails).
+    private static func canFault(_ vmo: VmoPointer, offset: UInt64, size: UInt64) -> Bool {
+        if volatile(vmo) || volatile(vmo.target.vmo) { return true }
+        // Only an anonymous VMO that isn't a slice may be mapped past its end
+        // (UserAspace.checkMapping); for the others a range past it is invalid
+        // whatever the flag says, as is an overflowing one.
+        guard case .anonymous = vmo.pointee.kind, !vmo.pointee.slice else { return false }
+        let (end, overflow) = offset.addingReportingOverflow(size)
+        return !overflow && end > vmo.sizeOwner.pointee.size
+    }
+
+    private static func volatile(_ v: VmoPointer) -> Bool {
+        v.pointee.resizable || v.pointee.discardable || v.pointee.pager != nil || v.pointee.readsFromPager
     }
 
     /// Hands handle `value` (needs TRANSFER) from `table` to `process`'s
