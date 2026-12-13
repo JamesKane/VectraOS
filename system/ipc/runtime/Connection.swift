@@ -70,8 +70,6 @@ public struct IPCClientConnection: ~Copyable {
   /// the server answers or goes. A reply that comes after its call gave up
   /// is dropped.
   public var timeout: Int64? = nil
-  /// The flow id of the last call that got a reply (docs/trace-format.md).
-  public private(set) var lastFlow: UInt64 = 0
   /// A call timed out, so its reply may still come.
   var mayHaveLateReply = false
   /// Messages `drainLateReplies` read that are not replies.
@@ -111,7 +109,6 @@ public struct IPCClientConnection: ~Copyable {
     let reply = IPCMessage(bytes: answer.bytes, handles: answer.handles)
     let header = try ipcHeader(reply, E.self)
     let flow = flowID(channel: channelID, txid: header.txid)
-    lastFlow = flow
     if Trace.enabled(.ipc) {
       Trace.flow(flow, trace, .ipc, at: sent)
       Trace.flow(flow, trace, .ipc)
@@ -185,7 +182,7 @@ public final class IPCDeferral: @unchecked Sendable {
 
   /// Generated code, after the handler returned: whether it held the
   /// call, and so whether the reply waits.
-  public func deferred(_ header: MessageHeader) -> Bool {
+  public func deferred() -> Bool {
     defer {
       current = nil
       held = false

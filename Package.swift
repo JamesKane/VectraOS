@@ -40,7 +40,7 @@ let ipc: [Target] = [
     .product(name: "SwiftParser", package: "swift-syntax"),
   ], path: "system/ipc/model"),
   .macro(name: "IPCMacros", dependencies: [
-    "IPCModel",
+    "IPCModel", "IPCWire",
     .product(name: "SwiftSyntaxMacros", package: "swift-syntax"),
     .product(name: "SwiftCompilerPlugin", package: "swift-syntax"),
   ], path: "system/ipc/macros"),
