@@ -32,7 +32,7 @@ Every message starts with 16 bytes:
 | 6 | 2 | flags |
 | 8 | 8 | method ordinal |
 
-A receiver rejects a header whose version is not 1, whose kind is not in the table, or whose flags set any bit but the one defined below.
+A receiver rejects a header whose version is not 1, whose kind is not in the table, whose flags set any bit but the one defined below, whose error flag is on a request or an event, or whose kind is event and whose transaction id is not 0.
 
 | Kind | Value | Transaction id | Body |
 | request | 1 | nonzero for a call, 0 for a one-way request | the method's arguments |
@@ -100,6 +100,7 @@ The presence marker is all ones (`0xffffffffffffffff`) when the value is present
 - A union's tag is its case's place in the declaration, from 1, and a receiver rejects a tag the union doesn't list.
   A case with values has the marker present and its values in a box; the labels are not on the wire, but their order is.
 - Vectors' elements and unions cannot carry handles, and events cannot carry handles.
+- Types do not recurse: a struct or union cannot hold itself, directly or through a vector, an optional or another type, and the model refuses a library in which one does.
 
 Handles are in the side array in the order their markers are encoded.
 A receiver rejects a message that leaves bytes or handles unconsumed.
@@ -109,6 +110,7 @@ A receiver rejects a message that leaves bytes or handles unconsumed.
 An error reply has the `error` flag and an 8-byte body: a signed 4-byte code, then 4 bytes of zero.
 Positive codes are the method's own error type, which a Swift method declared `throws(E)` takes from an `Int32`-backed enum with positive cases.
 Negative codes are the framework's, the transport's status values: a server answers a call to a method it doesn't know with `-2`.
+Code 0 is no code, and a receiver rejects an error reply that has it.
 
 There is no cancel and no epitaph: a call ends with its reply or its channel's closing, and kinds 4 and 5, and flag bit 0, are reserved.
 

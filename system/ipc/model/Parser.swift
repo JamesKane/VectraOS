@@ -61,6 +61,7 @@ public struct LibraryModel: Sendable {
     }
     for s in structDecls { types.structs.append(try Self.structure(s, resolver)) }
     for u in unionDecls { types.unions.append(try Self.union(u, resolver)) }
+    try refuseRecursion()
     try layOutStructs()
     try layOutUnions()
     try checkVectors()
@@ -268,6 +269,33 @@ public struct LibraryModel: Sendable {
     var model = StructModel(name: name, isCopyable: copyable, fields: fields)
     model.doc = docComment(s)
     return model
+  }
+
+  /// A type that holds itself, however deep (in a vector, an optional or a
+  /// union's case), would make a decoder's recursion as deep as the peer
+  /// chooses: the wire format has no recursion (docs/wire-format.md).
+  func refuseRecursion() throws(ModelError) {
+    func named(_ t: WireType) -> [String] {
+      switch t {
+      case .structure(let n), .union(let n): [n]
+      case .vector(let e), .optional(let e): named(e)
+      default: []
+      }
+    }
+    func parts(_ name: String) -> [String] {
+      if let s = types.structure(name) { return s.fields.flatMap { named($0.type) } }
+      if let u = types.union(name) { return u.cases.flatMap { $0.values.flatMap { named($0.type) } } }
+      return []
+    }
+    var clear: [String] = []
+    func visit(_ name: String, _ path: [String]) throws(ModelError) {
+      guard !clear.contains(name) else { return }
+      guard !path.contains(name) else { throw ModelError("type '\(name)' contains itself, which the wire format doesn't support") }
+      for n in parts(name) { try visit(n, path + [name]) }
+      clear.append(name)
+    }
+    for s in types.structs { try visit(s.name, []) }
+    for u in types.unions { try visit(u.name, []) }
   }
 
   /// Lays out every struct, those it holds inline first.

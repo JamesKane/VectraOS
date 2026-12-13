@@ -196,7 +196,11 @@ static inline int32_t td_wire_header(const td_wire_msg_t *m, td_wire_header_t *h
   h->kind = m->bytes[4];
   h->flags = (uint16_t)td_wire_get(m->bytes + 6, 2);
   h->ordinal = td_wire_get(m->bytes + 8, 8);
-  return (h->flags & ~TD_WIRE_FLAGS_KNOWN) ? TD_ERR_PROTOCOL : CROI_OK;
+  if (h->flags & ~TD_WIRE_FLAGS_KNOWN) return TD_ERR_PROTOCOL;
+  // The error flag is for replies; an event's transaction id is 0.
+  if ((h->flags & TD_WIRE_FLAG_ERROR) && h->kind != TD_WIRE_REPLY) return TD_ERR_PROTOCOL;
+  if (h->kind == TD_WIRE_EVENT && h->txid != 0) return TD_ERR_PROTOCOL;
+  return CROI_OK;
 }
 
 static inline int32_t td_wire_read_begin(td_wire_reader_t *r, const td_wire_msg_t *m, uint32_t inline_size) {
@@ -381,8 +385,10 @@ static inline int32_t td_wire_call(uint32_t channel, td_wire_msg_t *request, td_
     td_wire_reader_t r;
     uint64_t code;
     if (td_wire_read_begin(&r, reply, TD_WIRE_ERROR_INLINE_SIZE) || td_wire_load(&r, 0, 4, &code) ||
-        td_wire_check_padding(&r, 4, 4) || td_wire_read_end(&r))
+        td_wire_check_padding(&r, 4, 4) || td_wire_read_end(&r) || (uint32_t)code == 0) {
+      td_wire_close_handles(reply);  // a rejected reply keeps nothing
       return TD_ERR_PROTOCOL;
+    }
     *error_code = (int32_t)(uint32_t)code;
     return TD_ERR_REMOTE;
   }

@@ -496,12 +496,14 @@ static inline int32_t echo_say_decode_reply(const td_wire_msg_t *m, const char *
 
 // say: calls the method (channel_call) and waits for its reply.
 // buf holds the request, then the reply. Returns TD_ERR_REMOTE with *error_code set if
-// the method failed.
+// the method failed. A reply that fails to decode keeps no handles: they are closed.
 static inline int32_t echo_say(uint32_t channel, td_wire_msg_t *buf, int32_t *error_code, const char *text, uint32_t text_len, uint32_t times, const char **result, uint32_t *result_len) {
   int32_t s = echo_say_encode(buf, 0, text, text_len, times);
   if (s != CROI_OK) return s;
   if ((s = td_wire_call(channel, buf, buf, error_code)) != CROI_OK) return s;
-  return echo_say_decode_reply(buf, result, result_len);
+  s = echo_say_decode_reply(buf, result, result_len);
+  if (s != CROI_OK) td_wire_close_handles(buf);
+  return s;
 }
 
 // note (one-way): encodes the request. txid must be 0.
@@ -564,12 +566,14 @@ static inline int32_t echo_swap_decode_reply(const td_wire_msg_t *m, uint32_t *r
 
 // swap: calls the method (channel_call) and waits for its reply.
 // buf holds the request, then the reply. Returns TD_ERR_REMOTE with *error_code set if
-// the method failed.
+// the method failed. A reply that fails to decode keeps no handles: they are closed.
 static inline int32_t echo_swap(uint32_t channel, td_wire_msg_t *buf, int32_t *error_code, uint32_t handle, uint32_t *result) {
   int32_t s = echo_swap_encode(buf, 0, handle);
   if (s != CROI_OK) return s;
   if ((s = td_wire_call(channel, buf, buf, error_code)) != CROI_OK) return s;
-  return echo_swap_decode_reply(buf, result);
+  s = echo_swap_decode_reply(buf, result);
+  if (s != CROI_OK) td_wire_close_handles(buf);
+  return s;
 }
 
 // noted: encodes the request. txid is the caller's, nonzero with bit 31
@@ -598,12 +602,14 @@ static inline int32_t echo_noted_decode_reply(const td_wire_msg_t *m, uint64_t *
 
 // noted: calls the method (channel_call) and waits for its reply.
 // buf holds the request, then the reply. Returns TD_ERR_REMOTE with *error_code set if
-// the method failed.
+// the method failed. A reply that fails to decode keeps no handles: they are closed.
 static inline int32_t echo_noted(uint32_t channel, td_wire_msg_t *buf, int32_t *error_code, uint64_t *result) {
   int32_t s = echo_noted_encode(buf, 0);
   if (s != CROI_OK) return s;
   if ((s = td_wire_call(channel, buf, buf, error_code)) != CROI_OK) return s;
-  return echo_noted_decode_reply(buf, result);
+  s = echo_noted_decode_reply(buf, result);
+  if (s != CROI_OK) td_wire_close_handles(buf);
+  return s;
 }
 
 // reflect: encodes the request. txid is the caller's, nonzero with bit 31
@@ -630,12 +636,14 @@ static inline int32_t echo_reflect_decode_reply(const td_wire_msg_t *m, td_wire_
 
 // reflect: calls the method (channel_call) and waits for its reply.
 // buf holds the request, then the reply. Returns TD_ERR_REMOTE with *error_code set if
-// the method failed.
+// the method failed. A reply that fails to decode keeps no handles: they are closed.
 static inline int32_t echo_reflect(uint32_t channel, td_wire_msg_t *buf, int32_t *error_code, const test_ipc_shaped_t *s_, td_wire_arena_t *arena, test_ipc_shaped_t *result) {
   int32_t s = echo_reflect_encode(buf, 0, s_);
   if (s != CROI_OK) return s;
   if ((s = td_wire_call(channel, buf, buf, error_code)) != CROI_OK) return s;
-  return echo_reflect_decode_reply(buf, arena, result);
+  s = echo_reflect_decode_reply(buf, arena, result);
+  if (s != CROI_OK) td_wire_close_handles(buf);
+  return s;
 }
 
 // carry: encodes the request. txid is the caller's, nonzero with bit 31
@@ -662,12 +670,14 @@ static inline int32_t echo_carry_decode_reply(const td_wire_msg_t *m, td_wire_ar
 
 // carry: calls the method (channel_call) and waits for its reply.
 // buf holds the request, then the reply. Returns TD_ERR_REMOTE with *error_code set if
-// the method failed.
+// the method failed. A reply that fails to decode keeps no handles: they are closed.
 static inline int32_t echo_carry(uint32_t channel, td_wire_msg_t *buf, int32_t *error_code, const test_ipc_carried_t *c, td_wire_arena_t *arena, test_ipc_carried_t *result) {
   int32_t s = echo_carry_encode(buf, 0, c);
   if (s != CROI_OK) return s;
   if ((s = td_wire_call(channel, buf, buf, error_code)) != CROI_OK) return s;
-  return echo_carry_decode_reply(buf, arena, result);
+  s = echo_carry_decode_reply(buf, arena, result);
+  if (s != CROI_OK) td_wire_close_handles(buf);
+  return s;
 }
 
 // many: encodes the request. txid is the caller's, nonzero with bit 31
@@ -732,12 +742,14 @@ static inline int32_t echo_many_decode_reply(const td_wire_msg_t *m, td_wire_are
 
 // many: calls the method (channel_call) and waits for its reply.
 // buf holds the request, then the reply. Returns TD_ERR_REMOTE with *error_code set if
-// the method failed.
+// the method failed. A reply that fails to decode keeps no handles: they are closed.
 static inline int32_t echo_many(uint32_t channel, td_wire_msg_t *buf, int32_t *error_code, test_ipc_vec_shaped_t shapes, test_ipc_vec_vec_uint32_t nested, const test_ipc_vec_point_t * maybe, td_wire_arena_t *arena, test_ipc_vec_shaped_t *result) {
   int32_t s = echo_many_encode(buf, 0, shapes, nested, maybe);
   if (s != CROI_OK) return s;
   if ((s = td_wire_call(channel, buf, buf, error_code)) != CROI_OK) return s;
-  return echo_many_decode_reply(buf, arena, result);
+  s = echo_many_decode_reply(buf, arena, result);
+  if (s != CROI_OK) td_wire_close_handles(buf);
+  return s;
 }
 
 // optionals: encodes the request. txid is the caller's, nonzero with bit 31
@@ -778,12 +790,14 @@ static inline int32_t echo_optionals_decode_reply(const td_wire_msg_t *m, uint32
 
 // optionals: calls the method (channel_call) and waits for its reply.
 // buf holds the request, then the reply. Returns TD_ERR_REMOTE with *error_code set if
-// the method failed.
+// the method failed. A reply that fails to decode keeps no handles: they are closed.
 static inline int32_t echo_optionals(uint32_t channel, td_wire_msg_t *buf, int32_t *error_code, const td_wire_str_t * text, const td_wire_bytes_t * bytes, const test_ipc_point_t * point, uint32_t handle, uint32_t *result) {
   int32_t s = echo_optionals_encode(buf, 0, text, bytes, point, handle);
   if (s != CROI_OK) return s;
   if ((s = td_wire_call(channel, buf, buf, error_code)) != CROI_OK) return s;
-  return echo_optionals_decode_reply(buf, result);
+  s = echo_optionals_decode_reply(buf, result);
+  if (s != CROI_OK) td_wire_close_handles(buf);
+  return s;
 }
 
 // draw: encodes the request. txid is the caller's, nonzero with bit 31
@@ -825,12 +839,14 @@ static inline int32_t echo_draw_decode_reply(const td_wire_msg_t *m, td_wire_are
 
 // draw: calls the method (channel_call) and waits for its reply.
 // buf holds the request, then the reply. Returns TD_ERR_REMOTE with *error_code set if
-// the method failed.
+// the method failed. A reply that fails to decode keeps no handles: they are closed.
 static inline int32_t echo_draw(uint32_t channel, td_wire_msg_t *buf, int32_t *error_code, const test_ipc_drawing_t *drawing, const test_ipc_step_t * last, td_wire_arena_t *arena, test_ipc_vec_step_t *result) {
   int32_t s = echo_draw_encode(buf, 0, drawing, last);
   if (s != CROI_OK) return s;
   if ((s = td_wire_call(channel, buf, buf, error_code)) != CROI_OK) return s;
-  return echo_draw_decode_reply(buf, arena, result);
+  s = echo_draw_decode_reply(buf, arena, result);
+  if (s != CROI_OK) td_wire_close_handles(buf);
+  return s;
 }
 
 // shout: encodes the request. txid is the caller's, nonzero with bit 31
@@ -859,12 +875,14 @@ static inline int32_t loud_shout_decode_reply(const td_wire_msg_t *m, const char
 
 // shout: calls the method (channel_call) and waits for its reply.
 // buf holds the request, then the reply. Returns TD_ERR_REMOTE with *error_code set if
-// the method failed.
+// the method failed. A reply that fails to decode keeps no handles: they are closed.
 static inline int32_t loud_shout(uint32_t channel, td_wire_msg_t *buf, int32_t *error_code, const char *text, uint32_t text_len, const char **result, uint32_t *result_len) {
   int32_t s = loud_shout_encode(buf, 0, text, text_len);
   if (s != CROI_OK) return s;
   if ((s = td_wire_call(channel, buf, buf, error_code)) != CROI_OK) return s;
-  return loud_shout_decode_reply(buf, result, result_len);
+  s = loud_shout_decode_reply(buf, result, result_len);
+  if (s != CROI_OK) td_wire_close_handles(buf);
+  return s;
 }
 
 // shouted (event): decodes it.

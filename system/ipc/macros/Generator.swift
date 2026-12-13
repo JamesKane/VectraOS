@@ -525,6 +525,7 @@ struct Generator {
           do throws(\(errorType)) {
             \(assign)
           } catch {
+            _ = connection.deferral?.deferred(header)  // the call is over, held or not
             try connection.replyError(to: header, code: error.code)
             return true
           }

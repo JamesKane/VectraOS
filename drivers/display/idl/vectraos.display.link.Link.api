@@ -1,5 +1,6 @@
 # API baseline for vectraos.display.link.Link, written by idlc. Commit it; idlc checks changes against it.
 protocol vectraos.display.link.Link version 2
+error LinkError (1,2,3,4)
 struct Sink (Bool,UInt32)
 struct Timing (UInt32,UInt32,UInt32,UInt32,UInt32,UInt32,UInt32,UInt32,UInt32,UInt32)
 method capacity call since 2 params () result UInt32 throws -

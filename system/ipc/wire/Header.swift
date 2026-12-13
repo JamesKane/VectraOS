@@ -69,7 +69,11 @@ public struct MessageHeader: Equatable, Sendable {
     }
     let flags = bytes.load(fromByteOffset: 6, as: UInt16.self, .littleEndian)
     guard flags & ~HeaderFlags.known == 0 else { throw .reservedFlags }
-    self.init(txid: bytes.load(fromByteOffset: 0, as: UInt32.self, .littleEndian), kind: kind,
+    // The error flag is for replies; an event has no call to name.
+    guard flags & HeaderFlags.error == 0 || kind == .reply else { throw .reservedFlags }
+    let txid = bytes.load(fromByteOffset: 0, as: UInt32.self, .littleEndian)
+    guard kind != .event || txid == 0 else { throw .unexpectedMessage }
+    self.init(txid: txid, kind: kind,
               flags: flags, ordinal: bytes.load(fromByteOffset: 8, as: UInt64.self, .littleEndian))
   }
 }

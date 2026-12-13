@@ -28,6 +28,7 @@ little-endian.
 | reply | 2 | the request's | the method's result |
 | event | 3 | 0 | the event's arguments |
 
+An event's transaction id must be 0: a receiver rejects one that isn't.
 Values 4 and 5 are reserved: they were a cancel and an epitaph, which
 nothing sent (D137). A call ends with its reply or its channel's closing.
 
@@ -121,7 +122,9 @@ A body is an **inline part** followed by **out-of-line data**.
   values in order).
 - **Limits.** Vectors' elements and unions can't carry handles, and
   events can't carry handles yet. A vector's count is bounded by what the
-  message holds.
+  message holds. Types don't recurse: a struct or union can't hold itself,
+  directly or through a vector, an optional or another type, and the
+  model refuses a library in which one does.
 
 Handles appear in the side array in the order their markers are encoded.
 A receiver rejects a message that leaves bytes or handles unconsumed.

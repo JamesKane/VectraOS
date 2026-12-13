@@ -36,7 +36,7 @@ With `--baseline` it also checks each protocol against its recorded API in `<dir
   It may be repeated.
 
 A change is compatible when a client built against the recorded API still works.
-The baseline notes each protocol's id and version, each type's shape and each method's signature.
+The baseline notes each protocol's id and version, each type's shape, the codes of each error enum its methods throw, and each method's signature.
 These break it: a changed protocol id; a lower version; a type, such as an enum or struct, whose shape changed, including the order of an enum's values or a union's cases; a removed method or one whose signature changed; a composed protocol dropped.
 A method added after the recorded version must say `@since(n)` with n above the recorded version, and adding any method requires the protocol's version to go up.
 Each problem is printed as `<protocol id>: <problem>`.

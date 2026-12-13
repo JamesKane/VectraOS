@@ -55,12 +55,14 @@ static inline int32_t board_post_decode_reply(const td_wire_msg_t *m) {
 
 // post: calls the method (channel_call) and waits for its reply.
 // buf holds the request, then the reply. Returns TD_ERR_REMOTE with *error_code set if
-// the method failed.
+// the method failed. A reply that fails to decode keeps no handles: they are closed.
 static inline int32_t board_post(uint32_t channel, td_wire_msg_t *buf, int32_t *error_code, const char *name, uint32_t name_len, uint32_t node) {
   int32_t s = board_post_encode(buf, 0, name, name_len, node);
   if (s != CROI_OK) return s;
   if ((s = td_wire_call(channel, buf, buf, error_code)) != CROI_OK) return s;
-  return board_post_decode_reply(buf);
+  s = board_post_decode_reply(buf);
+  if (s != CROI_OK) td_wire_close_handles(buf);
+  return s;
 }
 
 // withdraw: encodes the request. txid is the caller's, nonzero with bit 31
@@ -88,12 +90,14 @@ static inline int32_t board_withdraw_decode_reply(const td_wire_msg_t *m) {
 
 // withdraw: calls the method (channel_call) and waits for its reply.
 // buf holds the request, then the reply. Returns TD_ERR_REMOTE with *error_code set if
-// the method failed.
+// the method failed. A reply that fails to decode keeps no handles: they are closed.
 static inline int32_t board_withdraw(uint32_t channel, td_wire_msg_t *buf, int32_t *error_code, const char *name, uint32_t name_len) {
   int32_t s = board_withdraw_encode(buf, 0, name, name_len);
   if (s != CROI_OK) return s;
   if ((s = td_wire_call(channel, buf, buf, error_code)) != CROI_OK) return s;
-  return board_withdraw_decode_reply(buf);
+  s = board_withdraw_decode_reply(buf);
+  if (s != CROI_OK) td_wire_close_handles(buf);
+  return s;
 }
 
 #ifdef __cplusplus
