@@ -135,8 +135,8 @@ extension NodeIPC.NodeClient {
 
   /// Runs `ops` from fid `fid`'s node (`fidBatch`), as `run` does from
   /// the channel's; the fids in `clunk` let go first. A fid the server
-  /// hasn't (its channel was made again since) fails as a closed channel
-  /// does.
+  /// hasn't (its channel was made again since) fails as `transport(badHandle)`: the
+  /// fid is stale, the channel is not closed.
   public mutating func run(fid: UInt32, _ ops: [NodeIPC.Op], open: Bool = false, clunk: [UInt32] = [])
     throws(Failure) -> Done
   {
@@ -144,7 +144,7 @@ extension NodeIPC.NodeClient {
     do throws(Failure) {
       reply = try fidBatch(fid, ops, open: open, clunk: clunk)
     } catch .remote(.notFound) {
-      throw .transport(.peerClosed)
+      throw .transport(.badHandle)  // the fid, not the channel
     }
     if let failure = reply.failure { throw .remote(failure.error) }
     let node = reply.node
@@ -229,6 +229,9 @@ extension NodeIPC.NodeClient {
       let page = try readdir(path, cursor: cursor, max: 256, fields: fields)
       out += page.entries
       if page.done { return out }
+      // A page that isn't the last must move the cursor on, or a server that
+      // never says it is done would hold the caller for good.
+      guard page.next != cursor, !page.entries.isEmpty else { throw .wire(.invalidValue) }
       cursor = page.next
     }
   }

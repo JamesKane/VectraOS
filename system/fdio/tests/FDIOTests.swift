@@ -31,7 +31,7 @@ final class Rig: @unchecked Sendable {
     tree = NodeTree(dispatcher: dispatcher)
     tree.text("status", read: { "running\n" })
     tree.file("data/hello", Array("hello, world".utf8))
-    tree.directory("box", allowsCreate: true)
+    tree.directory("box", allowsCreate: true, maxClientFile: 4 << 20)
     tree.directory("box/inner", allowsCreate: true)
     thread = startThread {
       let r = self

@@ -21,6 +21,8 @@ extension Startup {
     case .before: 1
     case .after: 2
     }
+    // The index has 12 bits (a message holds 64 handles, so a namespace never needs more).
+    precondition(index < 1 << 12, "a startup names at most 4096 mounts")
     return HandleType.info(HandleType.nsDir, UInt32(index) | p << 12 | (create ? 1 << 14 : 0) | (sealed ? 1 << 15 : 0))
   }
 

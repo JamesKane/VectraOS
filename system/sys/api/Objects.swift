@@ -346,10 +346,12 @@ public enum VMO {
   }
 
   /// Maps `length` bytes from `offset` (a page multiple) into this process.
-  public static func map(_ vmo: borrowing Handle, offset: Int = 0, length: Int, writable: Bool = true) throws(Status)
-    -> Mapping
+  /// With `nonResizable`, a resizable VMO is refused (`notSupported`) at the map, as
+  /// CROI_VM_REQUIRE_NON_RESIZABLE does: for memory a peer made and may not shrink under us.
+  public static func map(_ vmo: borrowing Handle, offset: Int = 0, length: Int, writable: Bool = true,
+                         nonResizable: Bool = false) throws(Status) -> Mapping
   {
-    unsafe Mapping(address: try Kernel.vmoMap(vmo.raw, offset, length, writable), length: length)
+    unsafe Mapping(address: try Kernel.vmoMap(vmo.raw, offset, length, writable, nonResizable), length: length)
   }
 
   /// A resizable VMO's new size, in pages: pages past it go, and growth

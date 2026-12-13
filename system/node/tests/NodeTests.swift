@@ -309,7 +309,7 @@ func remoteError<R>(_ body: () throws(Client.Failure) -> R) -> NodeError? {
 
   var many = try root.open("many")
   let first = try many.readdir(cursor: 0, max: 10, fields: NodeIPC.Fields.size)
-  #expect(first.entries.map(\.name) == (0..<10).map { "f\($0)" } && first.next == 10 && !first.done)
+  #expect(first.entries.map(\.name) == (0..<10).map { "f\($0)" } && first.next == first.entries[9].qid.path && !first.done)
   #expect(first.entries.allSatisfy { $0.size == 1 && $0.modified == 0 })
   let all = try many.list()
   #expect(all.map(\.name) == (0..<300).map { "f\($0)" })

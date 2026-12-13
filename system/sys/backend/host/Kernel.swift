@@ -86,7 +86,10 @@ enum Kernel {
   static func vmoSize(_ h: UInt32) throws(Status) -> Int { try k.vmoSize(h) }
   /// Hosted, a VMO is memory throughout.
   static func vmoCommitted(_ h: UInt32) throws(Status) -> Int { try k.vmoSize(h) }
-  static func vmoMap(_ h: UInt32, _ offset: Int, _ length: Int, _ writable: Bool) throws(Status) -> UnsafeMutableRawPointer {
+  /// (Hosted VMOs are never resizable, so `nonResizable` has nothing to refuse.)
+  static func vmoMap(_ h: UInt32, _ offset: Int, _ length: Int, _ writable: Bool, _ nonResizable: Bool = false) throws(Status)
+    -> UnsafeMutableRawPointer
+  {
     try unsafe k.vmoMap(h, offset: offset, length: length, writable: writable)
   }
   static func vmoUnmap(_ address: UnsafeMutableRawPointer, _ length: Int) { try? unsafe k.vmoUnmap(address) }

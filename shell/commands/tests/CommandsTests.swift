@@ -37,7 +37,7 @@ final class Rig: @unchecked Sendable {
     plumbTree.text("send", read: { "" }, write: { message in box.messages.append(message) })
     tree.text("status", read: { "running\n" })
     tree.file("data/hello", Array("hello\n".utf8))
-    tree.directory("box", allowsCreate: true)
+    tree.directory("box", allowsCreate: true, maxClientFile: 4 << 20)
     thread = startThread {
       let r = self
       try? r.dispatcher.run()

@@ -150,7 +150,7 @@ extension Namespace {
       }
     }
     var out: [(String, String)] = []
-    while let reply = try? cs.read(offset: 0, max: 256), !reply.isEmpty {
+    for reply in Namespace.answers(&cs, max: 256) {
       guard let space = reply.firstIndex(of: 0x20) else { continue }
       out.append((String(decoding: reply[..<space], as: UTF8.self),
                   String(decoding: reply[(space + 1)...], as: UTF8.self)))
@@ -162,11 +162,18 @@ extension Namespace {
   /// (cs's `!sys=NAME` query, ndb(8)): a swarm member's `key` (D152);
   /// nil if cs has no such entry, or the entry no such attribute.
   public func ndbValue(sys name: String, attr: String) -> String? {
+    guard Namespace.isQueryWord(name), Namespace.isQueryWord(attr) else { return nil }
     let wanted = Array((attr + "=").utf8)
     for pair in ndbPairs("sys=\(name)") ?? [] where pair.starts(with: wanted) {
       return String(decoding: pair.dropFirst(wanted.count), as: UTF8.self)
     }
     return nil
+  }
+
+  /// Whether `word` can stand in a cs query as one word: no blank, line end,
+  /// control byte or `=`/`!` that would make it two, or another attribute.
+  static func isQueryWord(_ word: String) -> Bool {
+    !word.utf8.isEmpty && word.utf8.allSatisfy { $0 > 0x20 && $0 != 0x7F && $0 != 0x3D && $0 != 0x21 }
   }
 
   /// The roles of the swarm member whose key is `key`, from its entry's
@@ -190,10 +197,27 @@ extension Namespace {
   func ndbPairs(_ query: String) -> [[UInt8]]? {
     guard var cs = try? open("/net/cs"), (try? cs.write(offset: 0, Array(("!" + query).utf8))) != nil else { return nil }
     var pairs: [[UInt8]] = []
-    while let reply = try? cs.read(offset: 0, max: 1024), !reply.isEmpty {
+    for reply in Namespace.answers(&cs, max: 1024) {
       pairs += reply.split(whereSeparator: { $0 == 0x20 || $0 == 0x09 || $0 == 0x0A }).map { Array($0) }
     }
     return pairs
+  }
+
+  /// The answers cs gives, each read of at most `max` bytes: a read that fills
+  /// `max` is the first part of an answer that goes on in the next, which is
+  /// joined to it, or an answer's words (a role, a key) are cut where a read ends.
+  static func answers(_ cs: inout NodeIPC.NodeClient, max: Int) -> [[UInt8]] {
+    var answers: [[UInt8]] = []
+    var current: [UInt8] = []
+    while let part = try? cs.read(offset: 0, max: UInt32(max)), !part.isEmpty {
+      current += part
+      if part.count < max {
+        answers.append(current)
+        current = []
+      }
+    }
+    if !current.isEmpty { answers.append(current) }
+    return answers
   }
 
   func netOpen(_ path: String) throws(DialError) -> NodeIPC.NodeClient {

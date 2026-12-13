@@ -22,6 +22,12 @@ import IPC
 
 public typealias NodeError = NodeIPC.NodeError
 
+/// What the clients of one directory a service lets them create in have made
+/// (an env group's, a mount's): the nodes standing, against `NodeTree.maxClientNodes`.
+final class ClientQuota: @unchecked Sendable {
+  var nodes = 0
+}
+
 /// A node of a NodeTree.
 public final class TreeNode: @unchecked Sendable {
   enum Content {
@@ -52,6 +58,10 @@ public final class TreeNode: @unchecked Sendable {
   var attributes: [NodeIPC.Attribute] = []
   /// Made by a client, so a client may remove it.
   var removable = false
+  /// On a directory a service made and clients create in: what they made under it.
+  var quota: ClientQuota?
+  /// On such a directory: the most a file made under it may hold.
+  var clientFile = NodeTree.maxClientFile
   var detached = false
   var watchers: [Watcher] = []
   /// A stream's sessions holding reads on it.
@@ -375,6 +385,12 @@ public final class NodeTree: @unchecked Sendable {
   var lastPath: UInt64 = 1
   var seq: UInt64 = 0
   static let logLength = 64
+  /// What the clients of one directory a service lets them create in may make
+  /// there: nodes (all under it), the depth of a node below it, and the length of a
+  /// file. One more is refused (`denied`; a file's length, `invalid`).
+  public static let maxClientNodes = 4096
+  public static let maxClientDepth = 32
+  public static let maxClientFile = 1 << 20
 
   /// Its channels open (sessions), and what runs when the last closes.
   var sessions = 0
@@ -388,13 +404,22 @@ public final class NodeTree: @unchecked Sendable {
     root = TreeNode(name: "", path: 1, content: .directory(allowsCreate: rootAllowsCreate))
   }
 
-  /// Breaks the parent links, so the nodes go with the tree.
+  /// Breaks the parent links, so the nodes go with the tree. A loop, and each
+  /// node lets go of its children first: a chain clients (or a service) made
+  /// as deep as they liked would otherwise take a frame a level to free.
   deinit {
-    func unlink(_ n: TreeNode) {
+    var stack = [root]
+    while let n = stack.popLast() {
       n.parent = nil
-      n.children.forEach(unlink)
+      stack.append(contentsOf: n.children)
+      n.children = []
     }
-    unlink(root)
+  }
+
+  /// What the clients of `node` (a directory a service lets them create in) have
+  /// made under it and may: its nodes now, and the most.
+  public func clientNodes(under node: TreeNode) -> (nodes: Int, limit: Int) {
+    (locked { node.quota?.nodes ?? 0 }, Self.maxClientNodes)
   }
 
   func locked<R, E: Error>(_ body: () throws(E) -> R) throws(E) -> R {
@@ -407,10 +432,24 @@ public final class NodeTree: @unchecked Sendable {
 
   /// The directory at `path`, made (with any parents) if need be.
   @discardableResult
-  public func directory(_ path: String, allowsCreate: Bool = false) -> TreeNode {
+  /// `maxClientFile`: the most a file clients make under it may hold (a service
+  /// that stages big files, by default `NodeTree.maxClientFile`).
+  public func directory(_ path: String, allowsCreate: Bool = false, maxClientFile: Int = NodeTree.maxClientFile)
+    -> TreeNode
+  {
     let node = place(path, .directory(allowsCreate: allowsCreate))
-    locked { if case .directory = node.content { node.content = .directory(allowsCreate: allowsCreate) } }
+    locked {
+      if case .directory = node.content { node.content = .directory(allowsCreate: allowsCreate) }
+      node.clientFile = maxClientFile
+    }
     return node
+  }
+
+  /// The most `node`, a file clients made, may hold: its directory's (under the lock).
+  func clientFileLimit(_ node: TreeNode) -> Int {
+    var owner = node
+    while owner.removable, let up = owner.parent { owner = up }
+    return owner.clientFile
   }
 
   /// Runs `body` before each walk through, and each listing of, the
@@ -588,13 +627,21 @@ public final class NodeTree: @unchecked Sendable {
     parent.children.removeAll { $0 === node }
     parent.version &+= 1
     var woken = notifyLocked(node, .removed, node.name) + notifyLocked(parent, .removed, node.name)
-    func detach(_ n: TreeNode) {
-      n.detached = true
-      n.parent = nil  // no cycle keeps a removed subtree alive
-      n.children.forEach(detach)
-    }
-    detach(node)
     for child in node.children { woken += notifyLocked(child, .removed, child.name) }
+    // What clients made is counted against the directory a service made.
+    var owner: TreeNode? = node.removable ? parent : nil
+    while let o = owner, o.removable { owner = o.parent }
+    var made = 0
+    // No cycle keeps a removed subtree alive, and none of it is walked by recursion.
+    var stack = [node]
+    while let n = stack.popLast() {
+      n.detached = true
+      n.parent = nil
+      if n.removable { made += 1 }
+      stack.append(contentsOf: n.children)
+      n.children = []
+    }
+    if let q = owner?.quota { q.nodes = Swift.max(0, q.nodes - made) }
     return woken
   }
 
@@ -869,6 +916,11 @@ struct Session: NodeIPC.NodeHandler {
       tree.remove(end)
       return failed(.notFound)
     }
+    // The other service's reply is its own to get wrong: no more results than the
+    // operations sent, and a failure at one of them (or, past them, at the open).
+    guard reply.results.count <= ops.count, reply.failure.map({ Int($0.index) <= ops.count }) ?? true else {
+      return failed(.io)
+    }
     var joined = results
     var theirs = reply.results[...]
     if case .walked(let more)? = theirs.first {
@@ -876,7 +928,7 @@ struct Session: NodeIPC.NodeHandler {
       theirs = theirs.dropFirst()
     }
     joined += theirs
-    let failure = reply.failure.map { NodeIPC.Failure(index: $0.index + UInt32(index), code: $0.code) }
+    let failure = reply.failure.map { NodeIPC.Failure(index: $0.index + UInt32(index), code: $0.code) }  // both small: checked above
     let node = reply.node
     return NodeIPC.Reply(results: joined, failure: failure, node: node)
   }
@@ -917,7 +969,10 @@ struct Session: NodeIPC.NodeHandler {
       let at = try live(node)
       guard at.kind == .directory else { throw .notDirectory }
       var entries: [NodeIPC.Stat] = []
-      var i = Int(clamping: cursor)
+      // The cursor is the path of the last entry given (0: the start): children
+      // are in the order they were made, which is the order of their paths, so
+      // an entry removed from before it moves nothing.
+      var i = cursor == 0 ? 0 : at.children.firstIndex { $0.path > cursor } ?? at.children.count
       var bytes = 0
       // A page stays well inside one message.
       while i < at.children.count, entries.count < Int(Swift.max(1, Swift.min(max, 256))), bytes < 32_768 {
@@ -926,7 +981,8 @@ struct Session: NodeIPC.NodeHandler {
         entries.append(s)
         i += 1
       }
-      return NodeIPC.DirBatch(entries: entries, next: UInt64(i), done: i >= at.children.count)
+      return NodeIPC.DirBatch(entries: entries, next: i > 0 && !entries.isEmpty ? at.children[i - 1].path : cursor,
+                              done: i >= at.children.count)
     }
   }
 
@@ -1025,6 +1081,18 @@ struct Session: NodeIPC.NodeHandler {
       guard case .directory(let allowsCreate) = at.content else { throw .notDirectory }
       guard allowsCreate else { throw .unsupported }
       guard at.child(name) == nil else { throw .exists }
+      // What clients make under a directory a service made is bounded: its nodes, and
+      // how deep they go.
+      var owner = at, depth = 1
+      while owner.removable, let up = owner.parent {
+        owner = up
+        depth += 1
+      }
+      guard depth <= NodeTree.maxClientDepth else { throw .denied }
+      let quota = owner.quota ?? ClientQuota()
+      owner.quota = quota
+      guard quota.nodes < NodeTree.maxClientNodes else { throw .denied }
+      quota.nodes += 1
       let content: TreeNode.Content = kind == .directory ? .directory(allowsCreate: true) : .bytes([], writable: true)
       let (child, woken) = tree.addLocked(name, to: at, content)
       child.removable = true
@@ -1060,7 +1128,7 @@ struct Session: NodeIPC.NodeHandler {
         } else {
           guard case .bytes(_, let writable) = at.content else { throw at.kind == .directory ? .isDirectory : .unsupported }
           guard writable else { throw .unsupported }
-          guard size <= UInt64(Int32.max) else { throw .invalid }
+          guard size <= (at.removable ? UInt64(tree.clientFileLimit(at)) : UInt64(Int32.max)) else { throw .invalid }
         }
       }
       if let name = change.name, !NodeIPC.same(name, at.name), at.parent?.child(name) != nil { throw .exists }
@@ -1133,6 +1201,7 @@ extension NodeTree {
         guard writable else { throw .unsupported }
         guard offset <= UInt64(bytes.count) + UInt64(limit) else { throw .invalid }
         let start = Int(offset)
+        guard !node.removable || start + data.count <= clientFileLimit(node) else { throw .invalid }
         if bytes.count < start + data.count { bytes += [UInt8](repeating: 0, count: start + data.count - bytes.count) }
         bytes.replaceSubrange(start..<(start + data.count), with: data)
         node.content = .bytes(bytes, writable: writable)

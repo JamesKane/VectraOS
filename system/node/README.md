@@ -63,6 +63,40 @@ String's `==` and `split` need Unicode tables tier 0 doesn't link.
 todhchai's delegated directories (`NodeTree.delegate`) were left behind
 until a volume service needs them.
 
+## Names, listings and what clients make
+
+No node is called "." or ".." (`NodeIPC.isValidName`): ".." is the parent
+in a walk. A listing's cursor is the path of the last entry given (0: the
+start), so an entry removed before it moves nothing; a client treats a page
+that isn't the last and doesn't move it on as the server's error. What
+clients make in a directory a service lets them create in is bounded per
+directory: `maxClientNodes` nodes under it, `maxClientDepth` levels,
+`maxClientFile` bytes a file, or what the directory asks for (`denied`; a file's length, `invalid`);
+`clientNodes(under:)` says how many. Removing and freeing a tree is a loop,
+however deep.
+
+## /srv
+
+A post is its poster's Board channel's: only it withdraws it. A post goes
+when the posted channel's peer closes, so a restarted service may post its
+name again.
+
+## Reconnecting
+
+A namespace member whose channel closed (a launcher's `/svc` mount) gets a
+new channel to the service's current instance. What it was asked is asked
+again only if that changes nothing (walk, open, stat, read, listing); a
+create, remove or write returns the error. A fid the server no longer has
+fails as `transport(badHandle)` and leaves the channel as it is.
+
+## Rings
+
+A ring's server copies each SQ entry out and releases its slot before it
+handles or answers any, so a completion is never visible before its slot is
+free. It maps the client's VMO refusing a resizable one
+(`CROI_VM_REQUIRE_NON_RESIZABLE`): the client could shrink it under the
+server.
+
 ## Tests
 
 `swift test` runs `tests/` hosted; `bin/node-test` (`tests/native`, the

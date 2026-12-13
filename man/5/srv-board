@@ -20,7 +20,11 @@ Protocol `todhchai.srv.Board`, version 1, of library `SrvIPC`, its messages in t
 | `withdraw` | call | 1 | `0x75e0ca23bc8dd6a0` |
 
 : `post`
-  Posts `node` (a Node channel) as `name`.
+  Posts `node` (a Node channel) as `name`. The post is this channel's:
+  it goes when `node`'s peer closes, and only this channel withdraws it.
+: `withdraw`
+  Takes down this channel's post `name`; `notFound` if it has none of
+  that name.
 
 @node layouts Message layouts
 

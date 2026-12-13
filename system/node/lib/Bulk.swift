@@ -92,7 +92,8 @@ func rungMeanwhile(_ bell: borrowing Handle) -> Bool {
     guard let sqSize, let cqSize, UInt64(sqSize) <= bulk.cqOffset, bulk.cqOffset <= bulk.dataOffset,
       UInt64(cqSize) <= bulk.dataOffset - bulk.cqOffset, bulk.dataOffset <= UInt64(size),
       bulk.dataSize <= UInt64(size) - bulk.dataOffset,
-      let mapping = try? VMO.map(bulk.memory, length: size)
+      // A resizable VMO is refused at the map: its client could shrink it under the server.
+      let mapping = try? VMO.map(bulk.memory, length: size, nonResizable: true)
     else { return nil }
     let base = unsafe mapping.address
     guard let sq = unsafe NativeRing(attaching: base, size: Int(bulk.cqOffset), producer: false,
@@ -174,7 +175,6 @@ func rungMeanwhile(_ bell: borrowing Handle) -> Bool {
     sq.endSleep()
     producing { cq.endSleep() }
     answerHeld()
-    var entry = [UInt8](repeating: 0, count: NodeBulk.sqEntry)
     while true {
       if sq.broken || producing({ cq.broken }) { return false }
       if startsEntries { publishFinished() }
@@ -187,10 +187,20 @@ func rungMeanwhile(_ bell: borrowing Handle) -> Bool {
       }
       let n = min(sq.ready(), room)
       if n > 0 {
+        // Every entry is copied out and its slot released before any is handled or
+        // answered: a completion is never visible before its slot is free, which the
+        // client relies on (it waits on the CQ for space in the SQ, and sleeps on
+        // the SQ's doorbell only if it said it did).
+        let size = NodeBulk.sqEntry
+        var entries = [UInt8](repeating: 0, count: Int(n) * size)
+        for i in 0..<Int(n) {
+          unsafe entries.withUnsafeMutableBytes { unsafe sq.get(UInt64(i), to: $0.baseAddress! + i * size) }
+        }
+        let producerSleeps = sq.release(n)
+        if producerSleeps { try? Counter.add(clientBell, 1) }
         var answered: UInt64 = 0
-        for i in 0..<n {
-          unsafe entry.withUnsafeMutableBytes { unsafe sq.get(i, to: $0.baseAddress!) }
-          guard let r = handle(entry) else { continue }
+        for i in 0..<Int(n) {
+          guard let r = handle(Array(entries[i * size..<(i + 1) * size])) else { continue }
           if startsEntries {  // in turn with the answers of entries started
             cqLock.withLock { inFlight += 1 }
             answer(r)
@@ -199,9 +209,7 @@ func rungMeanwhile(_ bell: borrowing Handle) -> Bool {
           complete(answered, r.0, r.1, r.2)
           answered += 1
         }
-        let producerSleeps = sq.release(n)
-        let consumerSleeps = answered > 0 && cq.publish(answered)
-        if producerSleeps || consumerSleeps { try? Counter.add(clientBell, 1) }
+        if answered > 0, cq.publish(answered) { try? Counter.add(clientBell, 1) }
         continue
       }
       // Nothing to do: sleep on what stopped us, unless it moved meanwhile
