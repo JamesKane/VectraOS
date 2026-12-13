@@ -71,6 +71,7 @@ Any other process has none; hosted, there are none.
 
 A `BootFramebuffer` is the framebuffer the boot data names, as the firmware left it: what the console draws on, and the screen mouse(4) keeps the pointer inside.
 `init(bootData:)` reads it from the boot data, the handle a manifest's `bootdata` gives (manifest(6)), through a mapping; it is nil if the boot data names none.
+Only the items inside the container, as its header's length counts them, are read; the rest of the page the VMO is rounded up to is not boot data.
 `base` is its physical address; `width` and `height` are in pixels and `stride` in pixels a row; `format` is the boot data's pixel format.
 
 # SEE ALSO

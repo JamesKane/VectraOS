@@ -245,7 +245,7 @@ enum Kernel {
                            _ handles: [(info: UInt32, handle: UInt32)]) throws(Status) {
     let (args, names, environment) = (startup.args, startup.names, startup.environment)
     let infos = handles.map { $0.info }
-    try k.threadStart(thread, args: handles.map { $0.handle }) { raws in
+    try k.threadStart(thread, args: handles.map { $0.handle }, first: true) { raws in
       let given = Startup(args: args, names: names)
       given.environment = environment
       for (info, raw) in zip(infos, raws) { given.add(raw: raw, info: info) }
