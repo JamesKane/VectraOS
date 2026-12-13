@@ -21,11 +21,12 @@ public enum FloorThreads {
 
   public typealias Entry = @convention(c) (UInt) -> Void
 
-  /// The bytes mapped for a stack of `size` usable bytes (0: the default's):
-  /// whole pages, the guard page below them.
+  /// The bytes mapped for a stack of `size` usable bytes (0: the default's,
+  /// whose block and TLS come out of it): whole pages, the thread's block
+  /// and TLS above a stack of an asked size, and the guard page below.
   public static func mappingLength(stackSize size: Int) -> Int {
-    let usable = size == 0 ? stackSize : max(size, minimumStackSize)
-    return ((usable + 4095) & ~4095) + guardSize
+    let wanted = size == 0 ? stackSize : max(size, minimumStackSize) + ThreadBlock.areaSize
+    return ((wanted + 4095) & ~4095) + guardSize
   }
 
   /// entry(arg) on a new thread of this process: its handle (the caller's)
@@ -59,7 +60,7 @@ public enum FloorThreads {
     // The thread's own handle, for its FS base on amd64, and for its exit.
     var own: UInt32 = 0
     let dup = unsafe croi_handle_duplicate(thread, CROI_RIGHT_SAME_RIGHTS, &own, 0)
-    guard stack != 0, dup == 0, let record = unsafe malloc(48) else {
+    guard stack != 0, dup == 0, let record = unsafe malloc(40) else {
       if stack != 0 { Heap.unmap(stack, length) }
       if dup == 0 { close(own) }
       return (0, dup != 0 ? dup : CROI_ERR_NO_MEMORY)
@@ -78,7 +79,6 @@ public enum FloorThreads {
     unsafe record.storeBytes(of: UInt(own), toByteOffset: 16, as: UInt.self)
     unsafe record.storeBytes(of: block, toByteOffset: 24, as: UInt.self)
     unsafe record.storeBytes(of: ownsStack ? stack : 0, toByteOffset: 32, as: UInt.self)
-    unsafe record.storeBytes(of: UInt(length), toByteOffset: 40, as: UInt.self)
     let pc: @convention(c) (UInt64, UInt64) -> Void = td_floor_thread_entry
     let entryAddress = unsafe UInt64(UInt(bitPattern: unsafeBitCast(pc, to: UnsafeRawPointer.self)))
     let r = unsafe croi_syscall(CROI_SYS_THREAD_START, UInt64(thread), entryAddress, top,
@@ -116,12 +116,6 @@ public enum FloorThreads {
     set { unsafe ThreadBlock.current.storeBytes(of: UInt64(newValue), toByteOffset: 40, as: UInt64.self) }
   }
 
-  /// The mapped length of that stack, in the slot at 48.
-  static var ownStackLength: Int {
-    get { unsafe Int(ThreadBlock.current.load(fromByteOffset: 48, as: UInt64.self)) }
-    set { unsafe ThreadBlock.current.storeBytes(of: UInt64(newValue), toByteOffset: 48, as: UInt64.self) }
-  }
-
   /// Ends the calling thread, unmapping `stack` as it goes (by default the
   /// one it owns, if any): the thread runs on it, so croi does both at
   /// once, closing the thread's own handle with them (as Zircon, croi traps
@@ -129,7 +123,8 @@ public enum FloorThreads {
   /// `size` (0: the default).
   public static func exit(unmapping given: UInt? = nil, stackSize size: Int = 0) -> Never {
     let stack = given ?? ownStack
-    let length = given == nil ? ownStackLength : mappingLength(stackSize: size)
+    // (The stack a thread owns is td_thread_start's, of the default size.)
+    let length = mappingLength(stackSize: given == nil ? 0 : size)
     let own = ownHandle
     if ThreadBlock.port != 0 { close(ThreadBlock.port) }
     if stack != 0 && own != 0 {
@@ -150,13 +145,11 @@ public enum FloorThreads {
   let own = unsafe UInt32(record.load(fromByteOffset: 16, as: UInt.self))
   let block = unsafe record.load(fromByteOffset: 24, as: UInt.self)
   let stack = unsafe record.load(fromByteOffset: 32, as: UInt.self)
-  let length = unsafe Int(record.load(fromByteOffset: 40, as: UInt.self))
   unsafe free(record)
   unsafe ThreadBlock.install(UnsafeMutableRawPointer(bitPattern: block)!, thread: own)
   // Kept: an exit that unmaps the stack closes it (FloorThreads.exit).
   FloorThreads.ownHandle = own
   FloorThreads.ownStack = stack
-  FloorThreads.ownStackLength = length
   entry(value)
   FloorThreads.exit()
 }

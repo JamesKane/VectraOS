@@ -183,6 +183,11 @@ int libc_review_math(int which) {
     case 1: return cbrt(minus_eight) == -2;
     case 2: return fmax(nan, three) == 3 && fmax(three, four) == 4;
     case 3: return fmin(three, four) == 3 && fmin(nan, four) == 4;
+    case 5: {  // asin and acos take a square root, which was the argument itself
+      volatile double nine_tenths = 0.9;
+      double a = asin(nine_tenths) - 1.1197695149986342, b = acos(nine_tenths) - 0.45102681179626236;
+      return fabs(a) < 4e-16 && fabs(b) < 4e-16;
+    }
     default: return lround(half) == -3;
   }
 }

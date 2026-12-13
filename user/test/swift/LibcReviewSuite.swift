@@ -37,6 +37,7 @@ enum LibcReviewSuite {
         check(libcReviewMath(2) != 0, "fmax takes the number over a NaN")
         check(libcReviewMath(3) != 0, "fmin takes the number over a NaN")
         check(libcReviewMath(4) != 0, "lround(-2.5) is -3")
+        check(libcReviewMath(5) != 0, "asin(0.9) and acos(0.9) are right (they take a square root)")
         // The heap's (system/sys/floor/Heap.swift): a size past what it can map is a failure.
         check(libcReviewMallocMax() != 0, "malloc(SIZE_MAX) fails with NULL")
         check(libcReviewReallocMax() != 0, "realloc(p, SIZE_MAX) fails with NULL and keeps p")

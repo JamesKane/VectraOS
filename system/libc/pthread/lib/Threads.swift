@@ -65,7 +65,7 @@ enum Record {
   }
 
   /// The record for a foreign thread when there is no memory for its own.
-  nonisolated(unsafe) static var spareRecord = InlineArray<264, UInt64>(repeating: 0)
+  nonisolated(unsafe) static var spareRecord = InlineArray<272, UInt64>(repeating: 0)  // Record.size, and slack
 
   /// The calling thread's id, for a mutex's owner.
   static var currentID: UInt32 { unsafe current.load(fromByteOffset: id, as: UInt32.self) }
