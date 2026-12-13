@@ -103,8 +103,9 @@ enum Clocks {
   let end: Int64
   if flags & 1 != 0 {
     // A realtime deadline is so far off the monotonic one as the clocks are.
-    let offset = clock == 0 ? td_utc_now() - now : 0
-    end = time - offset
+    let offset = clock == 0 ? td_utc_now() &- now : 0
+    let (until, over) = time.subtractingReportingOverflow(offset)
+    end = over ? Int64.max : until
   } else {
     let (deadline, o3) = now.addingReportingOverflow(time)
     end = o3 ? Int64.max : deadline
@@ -268,7 +269,10 @@ enum Mappings {
   // PROT_NONE: mapped readable, then every right taken away.
   let initial = permissions == 0 ? UInt32(CROI_VM_PERM_READ) : permissions
   guard unsafe croi_vmar_map(td_runtime_vmar_root, initial, 0, vmo, 0, size, &mapped) == 0 else { return fail(12) }
-  if permissions == 0 { _ = croi_vmar_protect(td_runtime_vmar_root, 0, mapped, size) }
+  if permissions == 0, croi_vmar_protect(td_runtime_vmar_root, 0, mapped, size) != 0 {
+    _ = croi_vmar_unmap(td_runtime_vmar_root, mapped, size)  // not readable-and-unprotected
+    return fail(12)
+  }
   return unsafe UnsafeMutableRawPointer(bitPattern: UInt(mapped))
 }
 
@@ -286,7 +290,8 @@ enum Mappings {
 @c public func mprotect(_ address: UnsafeMutableRawPointer?, _ length: Int, _ prot: Int32) -> Int32 {
   let at = UInt64(UInt(bitPattern: address))
   guard let permissions = Mappings.permissions(prot) else { return PosixError.fail(13) }
-  guard at & 4095 == 0, croi_vmar_protect(td_runtime_vmar_root, permissions, at, Mappings.pages(length)) == 0 else {
+  guard length > 0, at & 4095 == 0,
+        croi_vmar_protect(td_runtime_vmar_root, permissions, at, Mappings.pages(length)) == 0 else {
     return PosixError.fail(PosixError.invalid)
   }
   return 0
@@ -315,11 +320,13 @@ enum Affinity {
           return profiles
         }
       }
-      var system = td_startup_take(croi_pa_hnd(UInt32(CROI_PA_SYSTEM_RESOURCE), 0))
-      if system == 0 {
-        // The root resource stays the process's: a duplicate is used.
-        let root = ProcessStart.peek(croi_pa_hnd(UInt32(CROI_PA_RESOURCE), 0)) ?? 0
-        if root != 0 { _ = unsafe croi_handle_duplicate(root, UInt32(CROI_RIGHT_SAME_RIGHTS), &system, 0) }
+      // The whole system resource, or else the root: both stay the process's, a duplicate is used.
+      var system: UInt32 = 0
+      if let held = ProcessStart.peek(croi_pa_hnd(UInt32(CROI_PA_SYSTEM_RESOURCE), 0)) {
+        _ = unsafe croi_handle_duplicate(held, UInt32(CROI_RIGHT_SAME_RIGHTS), &system, 0)
+      }
+      if system == 0, let held = ProcessStart.peek(croi_pa_hnd(UInt32(CROI_PA_RESOURCE), 0)) {
+        _ = unsafe croi_handle_duplicate(held, UInt32(CROI_RIGHT_SAME_RIGHTS), &system, 0)
       }
       guard system != 0 else { return 0 }
       defer { _ = croi_handle_close(system) }
@@ -334,7 +341,11 @@ enum Affinity {
                                UInt64(UInt(bitPattern: o)))
         }
       }
-      profiles = made == 0 ? out : 0
+      guard made == 0 else {
+        looked = false  // not for good: no memory now, a resource later
+        return 0
+      }
+      profiles = out
       return profiles
     }
   }
@@ -374,7 +385,9 @@ enum Affinity {
 @c public func sched_setaffinity(_ pid: Int32, _ size: Int, _ set: UnsafeRawPointer?) -> Int32 {
   guard pid == 0 || pid == getpid() else { return PosixError.fail(3) }
   guard size >= 8, let set = unsafe set else { return PosixError.fail(PosixError.invalid) }
-  let e = Affinity.set(td_runtime_thread_self, unsafe set.load(as: UInt64.self))
+  // The calling thread: a floor thread's own handle, else the first thread's.
+  let own = FloorThreads.ownHandle
+  let e = Affinity.set(own != 0 ? own : td_runtime_thread_self, unsafe set.load(as: UInt64.self))
   return e == 0 ? 0 : PosixError.fail(e)
 }
 
@@ -418,8 +431,10 @@ enum Affinity {
 /// getentropy (POSIX.1-2024): `length` bytes, at most 256, from croi's
 /// CPRNG.
 @c public func getentropy(_ buffer: UnsafeMutableRawPointer?, _ length: Int) -> Int32 {
-  guard length <= 256, let buffer = unsafe buffer else { return PosixError.fail(PosixError.invalid) }
-  _ = croi_syscall(CROI_SYS_CPRNG_DRAW, UInt64(UInt(bitPattern: buffer)), UInt64(length), 0, 0, 0)
+  guard length >= 0, length <= 256, let buffer = unsafe buffer else { return PosixError.fail(PosixError.invalid) }
+  guard croi_syscall(CROI_SYS_CPRNG_DRAW, UInt64(UInt(bitPattern: buffer)), UInt64(length), 0, 0, 0) >= 0 else {
+    return PosixError.fail(14)  // EFAULT: the kernel couldn't write the buffer
+  }
   return 0
 }
 

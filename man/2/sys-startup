@@ -64,6 +64,7 @@ Its handles are the process's handle table, and `take` and `infos` read it.
 An `ExitString` is a child's exit string, as Plan 9's `exits`: a page of memory the parent gives the child in its `Startup`, which the child writes as it ends, NUL-terminated.
 `init(for:)` makes the page and adds a duplicate to `startup`.
 `read` returns what the child said, or "" if it said nothing or has not finished; call it once the child has ended.
+A child that ends with the exit string "0" has succeeded: it exits 0 and says nothing, so `read` returns ""; any other number below 256 is its exit code and is said too, and a string that is not a number exits 1.
 `max` is the longest string, 128 bytes with the NUL.
 
 `BootOptions` are the kernel's boot options, `name=value` strings, which userboot gives the program it starts (the launcher, or a self-test) as its environment: `strings` lists them and `value` gives the first one's value for `name`.

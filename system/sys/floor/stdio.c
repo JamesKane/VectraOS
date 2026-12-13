@@ -39,12 +39,18 @@ typedef struct {
   uint32_t child_bell, parent_bell, channel, port;
   uint64_t base;   // a pipe's ring mapping
   int partner;     // a pipe's other end's index, or -1 once it is closed
+  td_lock_t lock;  // one thread at a time writes, reads or ends it: its ring has one producer, one consumer
 } descriptor_t;
 
 static struct {
   descriptor_t d[TD_STDIO_FDS];
   unsigned count;
 } stdio;
+
+// The table: which entries exist and their fd, partner and entry numbers. Taken
+// briefly, to look an entry up or to make or free one, and never while asleep;
+// an entry's own lock is taken after it, never before.
+static td_lock_t table_lock;
 
 enum : uint64_t { BELL_KEY = 1, GONE_KEY = 2 };
 
@@ -104,10 +110,10 @@ void td_stdio_start(void) {
   for (uint32_t fd = 0; fd < TD_STDIO_FD_LIMIT; fd++) attach(fd);
 }
 
-// A free entry: one never used, or a closed pipe end's.
-static descriptor_t *entry(void) {
+// A free entry: one never used, or a closed pipe end's. The table's lock is held.
+static descriptor_t *entry(const descriptor_t *not_this) {
   for (unsigned i = 0; i < stdio.count; i++)
-    if (stdio.d[i].fd < 0) return &stdio.d[i];
+    if (stdio.d[i].fd < 0 && &stdio.d[i] != not_this) return &stdio.d[i];
   return stdio.count < TD_STDIO_FDS ? &stdio.d[stdio.count++] : 0;
 }
 
@@ -125,7 +131,8 @@ bool td_stdio_pipe(int32_t read_fd, int32_t write_fd) {
          croi_handle_duplicate(bells[i], CROI_RIGHT_SAME_RIGHTS, &bell_copies[i], 0) == 0;
   ok = ok && croi_syscall(CROI_SYS_CHANNEL_CREATE, 0, (uint64_t)&channels[0], (uint64_t)&channels[1], 0, 0) == 0;
   // The reader sleeps on bell 0, which the writer rings; the writer on bell 1.
-  descriptor_t *r = ok ? entry() : 0, *w = r ? entry() : 0;
+  td_lock_acquire(&table_lock);
+  descriptor_t *r = ok ? entry(0) : 0, *w = r ? entry(r) : 0;
   ok = ok && r && w;
   if (ok) {
     *r = (descriptor_t){.fd = read_fd, .reads = true, .pipe = true, .child_bell = bells[0],
@@ -138,21 +145,31 @@ bool td_stdio_pipe(int32_t read_fd, int32_t write_fd) {
                           TD_STDIO_FORMAT, CROI_RING_BYTE_STREAM) &&
          (r->port = port_for(r->child_bell, r->channel)) != 0 && (w->port = port_for(w->child_bell, w->channel)) != 0;
   }
-  if (ok) return true;
+  if (ok) {
+    td_lock_release(&table_lock);
+    return true;
+  }
   uint32_t handles[] = {bells[0], bells[1], bell_copies[0], bell_copies[1], channels[0], channels[1],
                         r ? r->port : 0, w ? w->port : 0};
   for (unsigned i = 0; i < sizeof handles / sizeof handles[0]; i++)
     if (handles[i]) croi_handle_close(handles[i]);
-  if (r) r->fd = -1;
-  if (w) w->fd = -1;
+  // Free, and ended: nothing finds them, and no end mark is written to a ring that is gone.
+  if (r) r->fd = -1, r->ended = true, r->reads = true;
+  if (w) w->fd = -1, w->ended = true;
+  td_lock_release(&table_lock);
   if (base) croi_vmar_unmap(td_runtime_vmar_root, base, TD_STDIO_RING_SIZE);
   return false;
 }
 
+// The entry for `fd`, or none: a closed entry's number is -1, which is no descriptor.
 static descriptor_t *find(int32_t fd) {
-  for (unsigned i = 0; i < stdio.count; i++)
-    if (stdio.d[i].fd == fd) return &stdio.d[i];
-  return 0;
+  if (fd < 0) return 0;
+  td_lock_acquire(&table_lock);
+  descriptor_t *found = 0;
+  for (unsigned i = 0; i < stdio.count && !found; i++)
+    if (stdio.d[i].fd == fd) found = &stdio.d[i];
+  td_lock_release(&table_lock);
+  return found;
 }
 
 bool td_stdio_has(int32_t fd, bool *reads) {
@@ -178,6 +195,7 @@ static void ring_parent(descriptor_t *d, bool wake) {
 bool td_stdio_write_fd(int32_t fd, const void *bytes, uint64_t n) {
   descriptor_t *d = find(fd);
   if (!d || d->reads) return false;
+  td_lock_acquire(&d->lock);
   uint64_t done = 0;
   while (done < n && !d->gone && !d->ring.broken && !d->ended) {
     bool wake;
@@ -186,58 +204,96 @@ bool td_stdio_write_fd(int32_t fd, const void *bytes, uint64_t n) {
     done += written;
     if (written == 0) sleep_on(d);
   }
+  td_lock_release(&d->lock);
   return true;
 }
 
 int64_t td_stdio_read_fd(int32_t fd, void *buffer, uint64_t n) {
   descriptor_t *d = find(fd);
   if (!d || !d->reads) return -1;
+  td_lock_acquire(&d->lock);
+  int64_t result;
   for (;;) {
     bool ended, wake;
     uint64_t got = croi_ring_read_bytes(&d->ring, buffer, n, &ended, &wake);
     ring_parent(d, wake);
-    if (got || ended || d->ring.broken || n == 0) return (int64_t)got;
+    if (got || ended || d->ring.broken || n == 0) {
+      result = (int64_t)got;
+      break;
+    }
     if (!sleep_on(d)) {
       // Gone: what it wrote before going is still there.
       got = croi_ring_read_bytes(&d->ring, buffer, n, &ended, &wake);
-      return (int64_t)got;
+      result = (int64_t)got;
+      break;
     }
   }
+  td_lock_release(&d->lock);
+  return result;
+}
+
+// d's end mark, once; its lock held. With `may_wait`, until the ring has room
+// for it (a descriptor a parent reads: it drains). Without, a full ring drops it
+// and the close of the channel at exit or close says the end: this never
+// blocks, as a pipe's close and the process's exit mustn't (the reader may be
+// this process).
+static void end_entry(descriptor_t *d, bool may_wait) {
+  if (d->reads || d->ended) return;
+  for (;;) {
+    bool wake = false;
+    bool done = !d->gone && !d->ring.broken && croi_ring_write_end(&d->ring, &wake);
+    ring_parent(d, wake);
+    if (done || d->gone || d->ring.broken || !may_wait || !sleep_on(d)) break;
+  }
+  d->ended = true;
 }
 
 void td_stdio_end_fd(int32_t fd) {
   descriptor_t *d = find(fd);
-  if (!d || d->reads || d->ended) return;
-  for (;;) {
-    bool wake;
-    bool done = croi_ring_write_end(&d->ring, &wake);
-    ring_parent(d, wake);
-    if (done || d->ring.broken || !sleep_on(d)) break;
-  }
-  d->ended = true;
+  if (!d) return;
+  td_lock_acquire(&d->lock);
+  end_entry(d, !d->pipe);
+  td_lock_release(&d->lock);
 }
 
 void td_stdio_close_fd(int32_t fd) {
   descriptor_t *d = find(fd);
   if (!d) return;
-  if (!d->reads) td_stdio_end_fd(fd);
-  if (!d->pipe) return;
+  td_lock_acquire(&d->lock);
+  end_entry(d, false);
+  if (!d->pipe) {
+    td_lock_release(&d->lock);
+    return;
+  }
   // A pipe's end: its handles go (the channel's going is the other end's
   // end), and the ring with the last of the two.
   uint32_t handles[] = {d->child_bell, d->parent_bell, d->channel, d->port};
   for (unsigned i = 0; i < sizeof handles / sizeof handles[0]; i++) croi_handle_close(handles[i]);
+  td_lock_acquire(&table_lock);
   if (d->partner >= 0) {
     stdio.d[d->partner].partner = -1;
   } else {
     croi_vmar_unmap(td_runtime_vmar_root, d->base, TD_STDIO_RING_SIZE);
   }
   d->fd = -1;
+  td_lock_release(&table_lock);
+  td_lock_release(&d->lock);
 }
 
 bool td_stdio_write(const void *bytes, uint64_t n) { return td_stdio_write_fd(1, bytes, n); }
 
 int64_t td_stdio_read(void *buffer, uint64_t n) { return td_stdio_read_fd(0, buffer, n); }
 
+// Every written descriptor's end mark, at exit: none waits for room.
 void td_stdio_end(void) {
-  for (unsigned i = 0; i < stdio.count; i++) td_stdio_end_fd(stdio.d[i].fd);
+  td_lock_acquire(&table_lock);
+  unsigned count = stdio.count;
+  td_lock_release(&table_lock);
+  for (unsigned i = 0; i < count; i++) {
+    descriptor_t *d = &stdio.d[i];
+    if (d->fd < 0) continue;
+    td_lock_acquire(&d->lock);
+    end_entry(d, false);
+    td_lock_release(&d->lock);
+  }
 }

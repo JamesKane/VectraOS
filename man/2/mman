@@ -25,7 +25,7 @@ Each mapping is a VMO of its own; the pages are committed as they are first touc
 The values are Linux's.
 
 `munmap` unmaps the pages of [<address>, <address> + <length>), which must start on a page; parts of a mapping may be unmapped.
-`mprotect` sets the pages' rights as <prot> does for `mmap`.
+`mprotect` sets the pages' rights as <prot> does for `mmap`; a <length> of 0 or less fails with `EINVAL`.
 
 They fail with -1 (`mmap` with `MAP_FAILED`) and `errno`: `EINVAL` for a zero length, flags without `MAP_PRIVATE` or `MAP_SHARED`, `MAP_FIXED`, or an address off a page or not mapped; `ENODEV` for a mapping of a file; `EACCES` for `PROT_EXEC`; `ENOMEM` when there is no memory or address space.
 

@@ -107,6 +107,7 @@ let waitKey: UInt64 = 1
 /// fills.
 @c public func td_sleep(_ deadline: Int64) {
   let port = td_thread_port()
+  guard port != 0 else { return }  // no port to sleep on: a sleep that returns, not a spin on an error
   var packet = croi_port_packet_t()
   while unsafe td_port_wait(port, deadline, &packet) == 0 {}
 }

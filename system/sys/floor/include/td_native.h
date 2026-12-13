@@ -7,6 +7,22 @@
 #pragma once
 #include <stdint.h>
 #include "shared.h"  // croi_topology_page_t
+#include <croi/syscall.h>
+
+// The floor's one lock, for the C and the Swift below Sys alike (Swift's
+// RuntimeLock is this): Sys.Lock's design over croi's futexes. 0 free, 1 held,
+// 2 held with waiters. Not reentrant; no owner, no priority lending.
+typedef uint32_t td_lock_t;
+static inline void td_lock_acquire(td_lock_t *word) {
+  uint32_t expected = 0;
+  if (__atomic_compare_exchange_n(word, &expected, 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return;
+  while (__atomic_exchange_n(word, 2, __ATOMIC_ACQUIRE) != 0)
+    croi_syscall(CROI_SYS_FUTEX_WAIT, (uint64_t)(uintptr_t)word, 2, 0, INT64_MAX, 0);
+}
+static inline void td_lock_release(td_lock_t *word) {
+  if (__atomic_exchange_n(word, 0, __ATOMIC_RELEASE) == 2)
+    croi_syscall(CROI_SYS_FUTEX_WAKE, (uint64_t)(uintptr_t)word, 1, 0, 0, 0);
+}
 
 // The calling thread's block (ThreadBlock in Thread.swift), through the
 // thread pointer (FS, TPIDR_EL0, tp: on arm64 and rv64 the block is the
@@ -76,6 +92,12 @@ extern uint64_t td_runtime_link_map;
 // the time service publishes UTC in a page (D48, V2's item 5).
 int64_t td_utc_now(void);
 
+// The buffers the bootstrap message is read into (runtime.c): 64 KiB and 64
+// handles, a channel's most.
+enum : uint64_t { TD_BOOTSTRAP_BYTES = 65536, TD_BOOTSTRAP_HANDLES = 64 };
+uint8_t *td_bootstrap_bytes(void);
+uint32_t *td_bootstrap_handles(void);
+
 // C's environment, the program's initializers, and the exit handlers
 // (runtime.c).
 extern char **environ;
@@ -84,8 +106,4 @@ void td_run_exit_handlers(void);
 
 // The program's own entry: Swift's @main emits it.
 int main(int argc, char **argv);
-// The heap notes an allocation on this thread's count (runtime.c; M6m).
-void td_heap_noted(void);
-// Whether threads' TLS is up (the floor's start sets it): counted from then.
-extern int td_heap_tls_ready;
 

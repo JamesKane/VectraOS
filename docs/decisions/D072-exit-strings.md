@@ -14,6 +14,9 @@ alone (Zircon's return code), so rc made `1` of every failure, and
   its NUL), written to the page if there is one; then `td_exit` with 0 for
   none, a number below 256 as itself (so a code still says it to a parent
   that reads codes alone, as the launcher does), and any other 1.
+  The string "0" is the one number that writes no page: it says success,
+  and the parent reads "" as it does of any exit with no string, never a
+  failure with a reason.
 - **The parent's side is Sys's `ExitString(for: startup)`**, which makes
   the page and gives it, and whose `read()` gives the message once the
   child has ended ("" if it said none).

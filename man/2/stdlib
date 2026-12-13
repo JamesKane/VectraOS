@@ -113,16 +113,16 @@ An overflow gives infinity, and an underflow that is inexact and gives zero or a
 ## Memory
 
 The heap is the process's own, from virtual memory objects mapped in its root VMAR.
-Blocks of up to 128 KiB less a 16-byte header come from size classes (powers of two from 32 bytes) carved from 1 MiB chunks, and are aligned to 16 bytes; a freed block returns to its class's free list and its memory stays with the process.
-Larger blocks, and those aligned more than 16, get a mapping of their own that `free` unmaps.
+Blocks of up to 128 KiB less a 16-byte header come from size classes (powers of two from 32 bytes) carved from 1 MiB chunks, and are aligned to 16 bytes, or to the <alignment> asked for, up to 64, by a larger class; a freed block returns to its class's free list and its memory stays with the process.
+Larger blocks, and those aligned more than 64, get a mapping of their own that `free` unmaps.
 
-`malloc` returns a block of <size> bytes, or a null pointer if there is no memory; `malloc(0)` returns a block.
+`malloc` returns a block of <size> bytes, or a null pointer if there is no memory or <size> is more than 2^60 (a negative `ssize_t`'s worth is just as large); `malloc(0)` returns a block.
 `calloc` returns <count> times <size> bytes, zeroed; the product overflowing is a null pointer.
 `realloc` grows or shrinks a block, keeping its contents up to the smaller size; it is in place when the new size fits the block's usable size.
 `realloc(p, 0)` frees <p> and returns a null pointer, as glibc's does, and `realloc(NULL, n)` is `malloc(n)`.
 `free(NULL)` does nothing.
 `aligned_alloc` and `posix_memalign` take any power-of-two <alignment>; `aligned_alloc` returns a null pointer for another, and does not require <size> to be a multiple of it.
-`posix_memalign` stores the block in <p> and returns 0, or returns `ENOMEM`; it does not check that <alignment> is a power of two.
+`posix_memalign` stores the block in <p> and returns 0, or returns `ENOMEM`, or `EINVAL` for an <alignment> that is not a power of two or is under 8; `aligned_alloc` returns a null pointer for an alignment over 2^60 too.
 `malloc_usable_size` returns the number of bytes a block can hold, as glibc's does: Swift's collections grow into it.
 
 ## Ending the process

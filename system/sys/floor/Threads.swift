@@ -90,7 +90,7 @@ public enum FloorThreads {
   /// The calling floor thread's own handle, kept in its block's slot at 24
   /// (0 for a thread the floor didn't start).
   static var ownHandle: UInt32 {
-    get { unsafe UInt32(truncatingIfNeeded: ThreadBlock.current.load(fromByteOffset: 24, as: UInt64.self)) }
+    get { guard ThreadBlock.exists else { return 0 }; return unsafe UInt32(truncatingIfNeeded: ThreadBlock.current.load(fromByteOffset: 24, as: UInt64.self)) }
     set { unsafe ThreadBlock.current.storeBytes(of: UInt64(newValue), toByteOffset: 24, as: UInt64.self) }
   }
 

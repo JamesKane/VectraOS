@@ -29,15 +29,19 @@ static inline void td_utc_publish(td_utc_page_t *page, int64_t offset, uint64_t 
   __atomic_store_n(&page->seq, seq + 2, __ATOMIC_RELEASE);
 }
 
-// A reader's view: the offset and error as of one update, never torn.
+// A reader's view: the offset and error as of one update, never torn. A writer
+// that ended mid-update leaves `seq` odd for good; a reader that has waited
+// TD_UTC_SPINS for it takes the words as they are (the last update's, or its
+// half) rather than spin for ever in every process.
+enum { TD_UTC_SPINS = 1 << 20 };
 static inline void td_utc_read(const td_utc_page_t *page, int64_t *offset, uint64_t *error) {
-  for (;;) {
+  for (unsigned spins = 0;; spins++) {
     uint64_t seq = __atomic_load_n(&page->seq, __ATOMIC_ACQUIRE);
-    if (seq & 1) continue;
+    if ((seq & 1) && spins < TD_UTC_SPINS) continue;
     int64_t o = __atomic_load_n(&page->offset, __ATOMIC_RELAXED);
     uint64_t e = __atomic_load_n(&page->error, __ATOMIC_RELAXED);
     __atomic_thread_fence(__ATOMIC_ACQUIRE);
-    if (__atomic_load_n(&page->seq, __ATOMIC_RELAXED) == seq) {
+    if ((seq & 1) || __atomic_load_n(&page->seq, __ATOMIC_RELAXED) == seq) {
       *offset = o;
       *error = e;
       return;
