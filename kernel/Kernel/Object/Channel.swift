@@ -524,6 +524,17 @@ enum Channels {
     }
 
     /// The koid of a channel's peer, else 0.
+    /// The messages written through `object` that its peer has not read:
+    /// the peer's queue, 0 once the peer is closed (its messages went with
+    /// it).
+    static func unreadByPeer(_ object: ObjectPointer) -> Int {
+        let me = ChannelPointer(object: object)
+        return me.pointee.shared.pointee.lock.withLock { () -> Int in
+            let peer = me.pointee.peer
+            return peer == 0 ? 0 : ChannelPointer(object: ObjectPointer(address: peer)).pointee.queued
+        }
+    }
+
     static func relatedKoid(_ object: ObjectPointer) -> UInt64 {
         object.header.type == .channel ? ChannelPointer(object: object).pointee.peerKoid : 0
     }
