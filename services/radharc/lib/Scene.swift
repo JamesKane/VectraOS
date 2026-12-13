@@ -250,8 +250,6 @@ public final class SceneWindow {
     let w = min(chrome?.tabWidth ?? Scene.tabWidth(title, scale: scale), content.width + 2 * border)
     return Rect(x: content.x - border, y: content.y - tabHeight - border, width: w, height: tabHeight)
   }
-  /// What the window covers: its frame less the space right of the tab.
-  public var bounds: Rect { frame }
   /// What drawing it touches: its frame, and the theme's glow past it.
   public var painted: Rect {
     guard !undecorated, let m = chrome?.margin, m > 0 else { return frame }
