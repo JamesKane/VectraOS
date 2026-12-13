@@ -91,6 +91,7 @@ Any other writes `stdout` as the process's debuglog, one record for each line; a
 Writing to `stdin` fails with `EBADF`.
 
 `stdin` is read through a buffer of 4096 bytes from the process's standard input ring, or is empty if the process has none; standard output is flushed before each read.
+Threads may read `stdin` at once (each call takes the buffer's lock, and waits in it for input), and open and close file streams at once; one file stream is still not for two threads at once.
 `stdout` and `stderr` can't be read: reading them fails and sets the error indicator and `errno` to `EBADF`.
 The standard streams don't seek (`ESPIPE`), and `setvbuf` on one is accepted and changes nothing.
 

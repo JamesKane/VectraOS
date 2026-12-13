@@ -22,6 +22,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "td_native.h"  // td_lock_t: the floor's one lock
 #include "td_stdio_shim.h"
 
 typedef struct td_file FILE;
@@ -64,6 +65,13 @@ int td_file_sys_close(int fd) { return close(fd); }
 void *td_file_sys_alloc(size_t n) { return malloc(n); }
 void td_file_sys_free(void *p) { free(p); }
 int td_file_sys_atexit(void (*f)(void)) { return atexit(f); }
+
+// The open file streams' list (Streams.swift) and stdin's buffer each have a lock: the list is
+// shared by every stream, and stdin by every thread that reads it.
+static td_lock_t streams_lock;
+static td_lock_t stdin_lock;
+void td_streams_lock(void) { td_lock_acquire(&streams_lock); }
+void td_streams_unlock(void) { td_lock_release(&streams_lock); }
 
 int vsnprintf(char *buffer, size_t size, const char *format, va_list ap) {
   va_list copy;
@@ -232,7 +240,10 @@ static int fill(FILE *f) {
 
 int fgetc(FILE *f) {
   if (f->file) return td_file_getc(f);
-  return fill(f) ? in_buffer[in_at++] : -1;
+  td_lock_acquire(&stdin_lock);
+  int c = fill(f) ? in_buffer[in_at++] : -1;
+  td_lock_release(&stdin_lock);
+  return c;
 }
 int getc(FILE *f) { return fgetc(f); }
 int getchar(void) { return fgetc(stdin); }
@@ -242,13 +253,18 @@ int getchar(void) { return fgetc(stdin); }
 int ungetc(int c, FILE *f) {
   if (f->file) return td_file_ungetc(c, f);
   if (c == EOF || f->fd != 0) return EOF;
+  td_lock_acquire(&stdin_lock);
   if (in_at == 0) {
-    if (in_count == sizeof in_buffer) return EOF;
+    if (in_count == sizeof in_buffer) {
+      td_lock_release(&stdin_lock);
+      return EOF;
+    }
     __builtin_memmove(in_buffer + 1, in_buffer, in_count);
     in_count++;
     in_at = 1;
   }
   in_buffer[--in_at] = (unsigned char)c;
+  td_lock_release(&stdin_lock);
   f->eof = 0;
   return (unsigned char)c;
 }
@@ -333,12 +349,14 @@ size_t fread(void *p, size_t size, size_t n, FILE *f) {
   if (f->file) return td_file_read(f, p, want) / size;
   unsigned char *out = p;
   size_t got = 0;
+  td_lock_acquire(&stdin_lock);
   while (got < want && fill(f)) {
     size_t k = in_count - in_at < want - got ? in_count - in_at : want - got;
     __builtin_memcpy(out + got, in_buffer + in_at, k);
     in_at += k;
     got += k;
   }
+  td_lock_release(&stdin_lock);
   return got / size;
 }
 

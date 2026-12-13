@@ -13,7 +13,8 @@
 // one; here the switch flushes). ungetc gives back at least one byte at
 // any time, and more while the bytes before it are still buffered. Open
 // streams are written out by fflush(NULL) and at exit. A stream has no
-// lock: two threads may not use one at once.
+// lock: two threads may not use one at once (the list of open streams and
+// stdin's buffer have the floor's lock).
 
 import TDStdioShim
 
@@ -81,12 +82,14 @@ func makeStream(_ fd: Int32, _ read: Bool, _ write: Bool, _ append: Bool) -> Fil
   unsafe f.pointee.append = append ? 1 : 0
   unsafe f.pointee.buffering = fullyBuffered
   unsafe f.pointee.pushed = -1
+  td_streams_lock()
   unsafe f.pointee.next = openStreams
   unsafe openStreams = f
-  if !flushesAtExit {
-    flushesAtExit = true
-    _ = td_file_sys_atexit(flushAllStreams)
-  }
+  let first = !flushesAtExit
+  flushesAtExit = true
+  td_streams_unlock()
+  // (Registered outside the lock: exit may hold its own while it runs the handlers.)
+  if first { _ = td_file_sys_atexit(flushAllStreams) }
   return unsafe f
 }
 
@@ -182,11 +185,13 @@ func flushStream(_ f: File, keepingReadAhead keep: Bool = false) -> Bool {
 /// too give their read-ahead back.
 func flushStreams(outputOnly: Bool) -> Int32 {
   var result: Int32 = 0
+  td_streams_lock()
   var f = unsafe openStreams
   while let s = unsafe f {
     if unsafe !outputOnly || s.pointee.writable != 0, unsafe !flushStream(s, keepingReadAhead: true) { result = endOfFile }
     unsafe f = s.pointee.next
   }
+  td_streams_unlock()
   return result
 }
 
@@ -198,6 +203,8 @@ func flushStreams(outputOnly: Bool) -> Int32 {
   let flushed = unsafe flushStream(f)
   let closed = unsafe td_file_sys_close(f.pointee.fd) == 0
   // Out of the list.
+  td_streams_lock()
+  defer { td_streams_unlock() }
   if unsafe openStreams == f {
     unsafe openStreams = f.pointee.next
   } else {
