@@ -20,7 +20,130 @@ enum VmoSuite {
         vmarBatches()
         ceilings()
         kernelWritesCleanPage()
+        zeroRace()
         print("swift: vmo passed")
+    }
+
+    /// From usertest.c's 740-744 (D21): a reader racing ZEROs. Each round
+    /// ZERO makes page 0 a zero interval and a writeback hands it back to
+    /// the pager. A read that saw the gap just before a ZERO used to wait
+    /// for a supply that never comes (it skips zero intervals): 300 s. The
+    /// rounds go on, past 3000, until the reader has finished 100 reads:
+    /// how many reads fit in a fixed number of rounds is how much CPU the
+    /// reader got, and a loaded host's stall once left it short. Only a
+    /// read in progress, or no read finishing, for a second ends it early.
+    struct ZeroRace {
+        var vmo: UInt32
+        var pager: UInt32
+        var port: UInt32
+        var stopReader: UInt64 = 0
+        var stopPager: UInt64 = 0
+        var reads: UInt64 = 0
+        var slowest: UInt64 = 0
+        var error: Int64 = 0
+        var readStart: UInt64 = 0  // a read's start, 0 between reads
+    }
+
+    static func zeroRace() {
+        let pager = Handle(creating: CROI_SYS_PAGER_CREATE)
+        let port = Port()
+        var raw: UInt32 = 0
+        check(Sys.call(CROI_SYS_PAGER_CREATE_VMO, pager.arg, 0, port.handle.arg, 3, pageSize, Sys.address(&raw)) == 0,
+              "a pager VMO for the ZERO race")
+        let paged = Handle(adopting: raw)
+        let race = UnsafeMutablePointer<ZeroRace>.allocate(capacity: 1)
+        unsafe race.initialize(to: ZeroRace(vmo: paged.raw, pager: pager.raw, port: port.handle.raw))
+        let address = UInt64(UInt(bitPattern: race))
+        let server = Thread(racePager, address)
+        let reader = Thread(raceReader, address)
+        let second: UInt64 = 1_000_000_000
+        var rounds = 0
+        var stuck = false, starved = false
+        var lastReads: UInt64 = 0
+        var lastProgress = Sys.now()
+        while !stuck, !starved, rounds < 3000 || (unsafe race.pointee.reads) <= 100 {
+            _ = Sys.call(CROI_SYS_VMO_OP_RANGE, paged.arg, UInt64(CROI_VMO_OP_ZERO), 0, pageSize)
+            _ = Sys.call(CROI_SYS_PAGER_OP_RANGE, pager.arg, UInt64(CROI_PAGER_OP_WRITEBACK_BEGIN), paged.arg, 0, pageSize)
+            _ = Sys.call(CROI_SYS_PAGER_OP_RANGE, pager.arg, UInt64(CROI_PAGER_OP_WRITEBACK_END), paged.arg, 0, pageSize)
+            rounds += 1
+            let now = Sys.now()
+            let since = unsafe race.pointee.readStart
+            if since != 0, now > since, now - since > second { stuck = true }
+            let reads = unsafe race.pointee.reads
+            if reads != lastReads {
+                lastReads = reads
+                lastProgress = now
+            } else if now > lastProgress, now - lastProgress > second {
+                starved = true
+            }
+        }
+        for _ in 0..<100 where !stuck {  // the last read, if any, finishes
+            let since = unsafe race.pointee.readStart
+            if since == 0 { break }
+            let now = Sys.now()
+            if now > since, now - since > second { stuck = true }
+            Sys.sleep(20_000_000)
+        }
+        unsafe race.pointee.stopReader = 1
+        unsafe race.pointee.stopPager = 1
+        // Frees a stuck reader.
+        _ = Sys.call(CROI_SYS_PAGER_OP_RANGE, pager.arg, UInt64(CROI_PAGER_OP_FAIL), paged.arg, 0, pageSize,
+                     UInt64(bitPattern: -40))
+        reader.join()
+        server.join()
+        let result = unsafe race.pointee
+        check(!stuck, "no read waits for a supply that never comes")
+        check(!starved && result.reads > 100, "the reader reads on, past 100 reads")
+        check(result.slowest < second, "every read finishes promptly")
+        check(result.error == 0, "every read maps the page and sees its contents or zeros")
+        unsafe race.deallocate()
+    }
+
+    /// Supplies every page requested, filled with 'P', until told to stop.
+    static let racePager: @convention(c) (UInt64) -> Void = { argument in
+        let race = unsafe UnsafeMutablePointer<ZeroRace>(bitPattern: UInt(argument))!
+        var packet = croi_port_packet_t()
+        while unsafe race.pointee.stopPager == 0 {
+            guard unsafe croi_port_wait(race.pointee.port, Sys.now() + 50_000_000, &packet, 0) == 0,
+                  packet.type == UInt32(CROI_PKT_TYPE_PAGE_REQUEST),
+                  UInt16(truncatingIfNeeded: packet.payload.0) == UInt16(CROI_PAGER_VMO_READ)
+            else { continue }
+            let aux = Handle(vmo: packet.payload.2)
+            let fill = Mapping(aux, length: packet.payload.2)
+            for i in 0..<packet.payload.2 { fill[i] = UInt8(ascii: "P") }
+            _ = unsafe Sys.call(CROI_SYS_PAGER_SUPPLY_PAGES, UInt64(race.pointee.pager), UInt64(race.pointee.vmo),
+                                packet.payload.1, packet.payload.2, aux.arg, 0)
+        }
+        Thread.exit()
+    }
+
+    /// Reads page 0 through a mapping until told to stop, keeping the
+    /// slowest read and the first failure.
+    static let raceReader: @convention(c) (UInt64) -> Void = { argument in
+        let race = unsafe UnsafeMutablePointer<ZeroRace>(bitPattern: UInt(argument))!
+        let own = td_runtime_vmar_root
+        while unsafe race.pointee.stopReader == 0 {
+            let start = Sys.now()
+            unsafe race.pointee.readStart = start
+            var at: UInt64 = 0
+            let status = unsafe croi_vmar_map(own, UInt32(CROI_VM_PERM_READ), 0, race.pointee.vmo, 0, pageSize, &at)
+            var byte: UInt8 = 0
+            if status == 0 {
+                byte = unsafe UnsafePointer<UInt8>(bitPattern: UInt(at))!.pointee
+                _ = croi_vmar_unmap(own, at, pageSize)
+            }
+            unsafe race.pointee.readStart = 0
+            let took = Sys.now() - start
+            if took > (unsafe race.pointee.slowest) { unsafe race.pointee.slowest = took }
+            if unsafe race.pointee.error == 0 {
+                if status != 0 {
+                    unsafe race.pointee.error = status
+                } else if byte != UInt8(ascii: "P"), byte != 0 {
+                    unsafe race.pointee.error = 1
+                }
+            }
+            unsafe race.pointee.reads += 1        }
+        Thread.exit()
     }
 
     /// A syscall's output written into a pager VMO's clean page that user

@@ -3251,48 +3251,6 @@ static int64_t review_entry(const startup_t *s) {
   return 0;
 }
 
-// Negative tests from the second review (pager, VMO ops).
-// 740: a pager answering every READ with 'P' pages until told to stop.
-// r[0] port, [1] pager, [2] vmo, [3] stop, [4] supplies.
-static void race_pager(uint64_t arg) {
-  volatile uint64_t *r = (volatile uint64_t *)arg;
-  croi_port_packet_t packet;
-  char page[PAGE];
-  for (int i = 0; i < PAGE; i++) page[i] = 'P';
-  while (!r[3]) {
-    if (croi_port_wait((uint32_t)r[0], now_ns() + 50000000ull, &packet, 0) != 0) continue;
-    uint64_t *req = (uint64_t *)&packet.payload;
-    if (packet.type != CROI_PKT_TYPE_PAGE_REQUEST || (uint16_t)req[0] != CROI_PAGER_VMO_READ) continue;
-    uint32_t aux = 0;
-    sys(CROI_SYS_VMO_CREATE, req[2], 0, (uint64_t)&aux, 0, 0);
-    for (uint64_t at = 0; at < req[2]; at += PAGE) vmo_set(aux, page, at, PAGE);
-    sys6(CROI_SYS_PAGER_SUPPLY_PAGES, (uint32_t)r[1], (uint32_t)r[2], req[1], req[2], aux, 0);
-    croi_handle_close(aux);
-    r[4]++;
-  }
-  sys(CROI_SYS_THREAD_EXIT, 0, 0, 0, 0, 0);
-}
-
-// 740: reads page 0 until told to stop, keeping the slowest read and any
-// failure. q[0] vmo, [1] stop, [2] reads, [3] slowest ns, [4] first error,
-// [5] a read's start (0 between reads).
-static void race_reader(uint64_t arg) {
-  volatile uint64_t *q = (volatile uint64_t *)arg;
-  char c = 0;
-  while (!q[1]) {
-    uint64_t start = now_ns();
-    q[5] = start;
-    int64_t result = vmo_get((uint32_t)q[0], &c, 0, 1);
-    q[5] = 0;
-    uint64_t took = now_ns() - start;
-    if (took > q[3]) q[3] = took;
-    if (result != 0 && q[4] == 0) q[4] = (uint64_t)result;
-    if (result == 0 && c != 'P' && c != 0 && q[4] == 0) q[4] = 1;
-    q[2]++;
-  }
-  sys(CROI_SYS_THREAD_EXIT, 0, 0, 0, 0, 0);
-}
-
 // K15d: object_get_child (Zircon's), for Todhchai's Inspector.
 static uint32_t handle_rights(uint32_t handle) {
   croi_info_handle_basic_t info;
@@ -3368,44 +3326,6 @@ static int64_t review_open(const startup_t *s) {
   croi_handle_close(tv);
   croi_handle_close(tport);
   croi_handle_close(tp);
-
-  // 740: a reader racing ZEROs: each round ZERO makes page 0 a zero
-  // interval and a writeback hands it back to the pager. A read that saw
-  // the gap just before a ZERO used to wait for a supply that never comes
-  // (it skips zero intervals): 300 s. Every read here finishes promptly.
-  uint32_t rp = 0, rport = 0, rv = 0;
-  CHECK(740, sys(CROI_SYS_PAGER_CREATE, 0, (uint64_t)&rp, 0, 0, 0) == 0 &&
-                 sys(CROI_SYS_PORT_CREATE, 0, (uint64_t)&rport, 0, 0, 0) == 0 &&
-                 sys6(CROI_SYS_PAGER_CREATE_VMO, rp, 0, rport, 3, PAGE, (uint64_t)&rv) == 0);
-  volatile uint64_t r[5] = {rport, rp, rv, 0, 0}, q[6] = {rv, 0, 0, 0, 0, 0};
-  uint32_t server = start_thread(s, race_pager, (uint64_t)r), reader = start_thread(s, race_reader, (uint64_t)q);
-  int stuck = 0;
-  for (int round = 0; round < 3000 && !stuck; round++) {
-    sys6(CROI_SYS_VMO_OP_RANGE, rv, CROI_VMO_OP_ZERO, 0, PAGE, 0, 0);
-    sys6(CROI_SYS_PAGER_OP_RANGE, rp, CROI_PAGER_OP_WRITEBACK_BEGIN, rv, 0, PAGE, 0);
-    sys6(CROI_SYS_PAGER_OP_RANGE, rp, CROI_PAGER_OP_WRITEBACK_END, rv, 0, PAGE, 0);
-    uint64_t since = q[5];
-    if (since != 0 && now_ns() - since > 1000000000ull) stuck = 1;
-  }
-  for (int i = 0; i < 100 && !stuck; i++) {  // the last read, if any, finishes
-    uint64_t since = q[5];
-    if (since == 0) break;
-    if (now_ns() - since > 1000000000ull) stuck = 1;
-    sleep_ns(20000000);
-  }
-  uint64_t reads = q[2], slowest = q[3], error = q[4];
-  q[1] = 1;
-  r[3] = 1;
-  sys6(CROI_SYS_PAGER_OP_RANGE, rp, CROI_PAGER_OP_FAIL, rv, 0, PAGE, (uint64_t)(int64_t)-40);  // frees a stuck reader
-  join(reader);
-  join(server);
-  CHECK(741, !stuck);
-  CHECK(742, reads > 100);
-  CHECK(743, slowest < 1000000000ull);
-  CHECK(744, error == 0);
-  croi_handle_close(rv);
-  croi_handle_close(rport);
-  croi_handle_close(rp);
   return 0;
 }
 

@@ -1655,8 +1655,8 @@ enum VmoUserCopy {
             // present (supplied since commit looked) or the pager's (the
             // next ensure waits for it) is tried again; only a zero
             // interval's page, which commit allocates, failed. Review 2:
-            // separate looks raced a supply, ZERO and writeback (check 740's
-            // stress) into NO_MEMORY.
+            // separate looks raced a supply, ZERO and writeback (VmoSuite's
+            // zeroRace) into NO_MEMORY.
             if vmo.pointee.pager != nil {
                 let zeroFailed = vmo.pointee.lock.withLock { () -> Bool in
                     vmo.pointee.pages.lookup(index) == 0 && !vmo.pointee.zeros.isEmpty && vmo.zeroStateLocked(at) != nil
