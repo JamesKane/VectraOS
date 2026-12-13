@@ -302,6 +302,13 @@ syscalls 110-111):
   size-class heap over 1 MiB VMO chunks in the root VMAR, threads' blocks
   and ELF TLS, a port per thread for its waits and sleeps; plus lib/rt's
   stack guard and 128-bit division) and the libc (libc.a, below).
+  The floor's locks are one mechanism, `td_lock_t` (td_native.h; Swift's
+  `RuntimeLock` is it): the heap, stdout, the start table, the exit handlers
+  and stdio (a lock per descriptor and one for the table, taken in that
+  order). A pipe's close and the exit never wait for ring room; the
+  heap refuses sizes over 2^60 and serves alignments up to 64 from its
+  classes (a header's second byte says how far the pointer moved up). The
+  `floorreview` suite holds the checks; the backend's are in sys-test.
   Swift user code imports `CroiRuntime` (user/include/module.modulemap:
   syscall.h, the floor's td_floor.h and td_native.h, and the libc's
   headers); the floor
