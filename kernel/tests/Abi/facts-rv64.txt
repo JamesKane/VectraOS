@@ -14,6 +14,7 @@ alignof croi_handle_duplicate_item_t 4
 alignof croi_idle_state_stats_t 8
 alignof croi_idle_state_t 8
 alignof croi_info_bti_t 8
+alignof croi_info_channel_pending_t 8
 alignof croi_info_cpu_stats_t 8
 alignof croi_info_debuglog_t 8
 alignof croi_info_handle_basic_t 8
@@ -183,6 +184,7 @@ const CROI_IDLE_STATES_MAX 8
 const CROI_IDLE_STATE_DEFAULT 4294967295
 const CROI_INFO_BTI 20
 const CROI_INFO_BTI_PROPERTIES 65536
+const CROI_INFO_CHANNEL_PENDING 65542
 const CROI_INFO_CPU_IDLE_STATES 65541
 const CROI_INFO_CPU_STATS 16
 const CROI_INFO_CPU_STATS_FLAG_ONLINE 1
@@ -819,6 +821,7 @@ fieldsize croi_info_bti_t.aspace_size 8
 fieldsize croi_info_bti_t.minimum_contiguity 8
 fieldsize croi_info_bti_t.pmo_count 8
 fieldsize croi_info_bti_t.quarantine_count 8
+fieldsize croi_info_channel_pending_t.pending 8
 fieldsize croi_info_cpu_stats_t.active_energy_consumption_nj 8
 fieldsize croi_info_cpu_stats_t.context_switches 8
 fieldsize croi_info_cpu_stats_t.cpu_number 4
@@ -1272,6 +1275,7 @@ offsetof croi_info_bti_t.aspace_size 8
 offsetof croi_info_bti_t.minimum_contiguity 0
 offsetof croi_info_bti_t.pmo_count 16
 offsetof croi_info_bti_t.quarantine_count 24
+offsetof croi_info_channel_pending_t.pending 0
 offsetof croi_info_cpu_stats_t.active_energy_consumption_nj 128
 offsetof croi_info_cpu_stats_t.context_switches 32
 offsetof croi_info_cpu_stats_t.cpu_number 0
@@ -1663,6 +1667,7 @@ sizeof croi_handle_duplicate_item_t 24
 sizeof croi_idle_state_stats_t 40
 sizeof croi_idle_state_t 32
 sizeof croi_info_bti_t 32
+sizeof croi_info_channel_pending_t 8
 sizeof croi_info_cpu_stats_t 144
 sizeof croi_info_debuglog_t 24
 sizeof croi_info_handle_basic_t 32
