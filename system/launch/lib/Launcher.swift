@@ -1057,9 +1057,11 @@ public final class Launcher: @unchecked Sendable {
         try launch(s)
         locked { waiting.removeAll { $0 === s } }
         if let how { log?("\(name) \(how)") }
+        settle(s)
         retry()
       } catch {
         locked { s.starting = false }
+        settle(s)
         if restart {
           log?("\(name) didn't restart: \(error.description); tried again when another starts")
           locked { if !waiting.contains(where: { $0 === s }) { waiting.append(s) } }
@@ -1069,6 +1071,26 @@ public final class Launcher: @unchecked Sendable {
       }
     }
     if let spawned { _ = spawned.release() } else { locked { s.starting = false } }
+  }
+
+  /// After a launch ends: what `start` or `restart` asked while it was under way,
+  /// which the supervisor left for it. A running instance is ended for a restart
+  /// asked, and its end restarts it; a stopped service is asked for again.
+  func settle(_ s: Service) {
+    let queue = locked { () -> Bool in
+      guard !stopping, !s.removed, !s.starting else { return false }
+      if let raw = s.process?.raw {
+        s.startAsked = false
+        if s.restartAsked {
+          let p = Handle(raw: raw)  // borrowed: `process` still owns it
+          _ = try? Sys.kill(p)
+          _ = p.release()
+        }
+        return false
+      }
+      return s.startAsked || s.restartAsked
+    }
+    if queue { try? Port.queue(supervisor, Packet(key: UInt64(s.index + 1))) }
   }
 
   /// Starts again each service whose restart failed that can be started now:
@@ -1088,9 +1110,11 @@ public final class Launcher: @unchecked Sendable {
         try launch(s)
         locked { waiting.removeAll { $0 === s } }
         log?("\(s.manifest.service) restarted")
+        settle(s)
         tried = []  // what it serves may be what another waited for
       } catch {
         locked { s.starting = false }
+        settle(s)
         tried.append(s)
       }
     }
@@ -1120,9 +1144,15 @@ public final class Launcher: @unchecked Sendable {
   /// service runs or is starting has been met already.
   func asked(_ s: Service) {
     let how = locked { () -> (String, Bool)? in
-      defer { s.startAsked = false }
-      guard !stopping, s.process == nil, !s.starting, !s.removed else {
-        if s.process == nil { s.restartAsked = false }
+      guard !stopping, !s.removed else {
+        s.startAsked = false
+        s.restartAsked = false
+        return nil
+      }
+      // A launch under way settles what was asked meanwhile when it ends (`settle`).
+      if s.starting { return nil }
+      if s.process != nil {
+        s.startAsked = false
         return nil
       }
       if s.startAsked {
