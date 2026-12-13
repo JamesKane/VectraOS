@@ -69,10 +69,12 @@ extension Launcher {
       return !machineAsked
     }
     guard first else { return }
-    log?("\(command): telling the services")
-    announceShutdown()
     do throws(LaunchError) {
+      // Refused before any service is told: with no devmgr to take it, a
+      // request that ends in a refusal would have quiesced and committed for nothing.
       var client = try open(Self.powerService)
+      log?("\(command): telling the services")
+      announceShutdown()
       do throws(NodeIPC.NodeClient.Failure) {
         try client.writeText(command + "\n", "dev/reboot")
       } catch {

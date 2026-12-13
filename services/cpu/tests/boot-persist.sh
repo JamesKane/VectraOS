@@ -29,6 +29,7 @@ install_app() {
 program launch-app
 app Persist App
 mount /data fs/volume create' >/data/apps/pa/manifest" &&
+  call 'echo fs >/data/apps/pa/grants' &&
   call 'attr /data/apps/pa/bin/launch-app Program:Executable true' &&
   call 'echo install pa >/svc/launcher/ctl' &&
   call 'echo start pa one >/svc/launcher/ctl' &&

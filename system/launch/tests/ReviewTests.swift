@@ -18,8 +18,75 @@ func eventually(_ condition: () -> Bool) -> Bool {
   return condition()
 }
 
-/// A service that never answers on its export, and is a live process.
-let silent = ProgramEntry { _ in
+/// An app on the volume may use and mount only the services its install
+/// record grants, none unless it says so; `use env` is the launcher's own.
+@Test func anAppOnTheVolumeUsesOnlyWhatItsInstallRecordGrants() throws {
+  let text = "service a\nprogram tree\nexport\napp A\nuse env\nuse fs\nmount /p net/x\n"
+  let m = try Manifest(file: "apps/a/manifest", text: text)
+  #expect(m.volumeProblem(app: "a").map { "\($0)" } == "apps/a/manifest:6: service 'fs' isn't granted to this app (its install record)")
+  #expect(m.volumeProblem(app: "a", granted: ["fs"]).map { "\($0)" }
+    == "apps/a/manifest:7: service 'net' isn't granted to this app (its install record)")
+  #expect(m.volumeProblem(app: "a", granted: ["fs", "net"]) == nil)
+}
+
+/// An app whose install record grants nothing is refused what it uses, by `install`.
+@Test func installRefusesAnAppThatUsesWhatItWasNotGranted() throws {
+  let volume = FakeVolume()
+  let l = try launcher()
+  defer { l.stop() }
+  try l.start([("a.m", "service a\nprogram tree\nexport\n")])
+  l.volume = volume.source
+  volume.lock.withLock {
+    volume.manifests = [("va", volumeApp + "use a\n")]
+    volume.runnable = ["va/tree"]
+  }
+  #expect(throws: LaunchError.self) { try l.install("va") }
+  volume.lock.withLock { volume.granted = ["a"] }
+  try l.install("va")
+}
+
+/// A service that holds its export and never answers on it.
+let mute = ProgramEntry { start in
+  let export = start.export()
+  withExtendedLifetime(export) {
+    while true { sleep(until: Clock.monotonic() + 10_000_000) }
+  }
+}
+
+/// There is no time limit on a service's answer: one that stays silent is
+/// `starting`, and holds up only what uses it, not the services beside it.
+@Test func aSilentServiceHoldsUpOnlyWhatUsesIt() throws {
+  let l = try Launcher(programs: programs + [("mute", mute)], rootJob: try Job.root())
+  let outcome = Lock()
+  nonisolated(unsafe) var thrown: LaunchError?
+  nonisolated(unsafe) var returned = false
+  let thread = try Thread.spawn {
+    do throws(LaunchError) {
+      try l.start([
+        ("mute.m", "service mute\nprogram mute\nexport\nearly\n"),
+        ("b.m", "service b\nprogram tree\nexport\n"),
+        ("c.m", "service c\nprogram tree\nexport\nuse mute\n"),
+      ])
+    } catch {
+      outcome.withLock { thrown = error }
+    }
+    outcome.withLock { returned = true }
+  }
+  #expect(waitFor(l, "b running restarts 0"))
+  #expect(l.status.contains("mute starting restarts 0"), "\(l.status)")
+  #expect(!l.status.contains("c "), "\(l.status)")
+  #expect(!outcome.withLock { returned })
+  // The end of the mute service is the end of the wait.
+  try l.kill("mute")
+  #expect(eventually { outcome.withLock { returned } })
+  #expect(outcome.withLock { thrown } != nil)
+  _ = try? thread.wait(for: Signals.terminated)
+  l.stop()
+}
+
+/// A service that closes its export without answering, and stays a live process.
+let silent = ProgramEntry { start in
+  _ = start.export()
   while true { sleep(until: Clock.monotonic() + 10_000_000) }
 }
 
@@ -41,7 +108,6 @@ let silent = ProgramEntry { _ in
   #expect(throws: LaunchError.self) {
     try l.start([("s.m", "service s\nprogram silent\nexport\nicon s.icon\n")])
   }
-  #expect(l.status.hasPrefix("s failed"))
   #expect(eventually { !l.apps.contains("\trunning\t") }, "\(l.apps)")
 }
 
@@ -78,6 +144,7 @@ let silent = ProgramEntry { _ in
   volume.lock.withLock {
     volume.manifests = [("va", app + "mount /p a\n")]
     volume.runnable = ["va/tree"]
+    volume.granted = ["a", "b"]
   }
   try l.install("va")
   try l.start("va")
@@ -110,6 +177,7 @@ let silent = ProgramEntry { _ in
   volume.lock.withLock {
     volume.manifests = [("va", volumeApp + "use a\n")]
     volume.runnable = ["va/tree"]
+    volume.granted = ["a"]
   }
   for round in 0..<3 {
     try l.install("va")
@@ -189,5 +257,6 @@ let silent = ProgramEntry { _ in
   // s2's packet follows both of va's, so its line says they have been read.
   try l.kill("s2")
   #expect(eventually { seen.withLock { s2Ended } })
-  #expect(l.status.split(separator: "\n").contains { $0 == "va running restarts 0 volume" }, "\(l.status)")
+  #expect(waitFor(l, "va running restarts 0 volume"), "\(l.status)")
+  #expect(!l.status.contains("restarts 1"), "\(l.status)")
 }

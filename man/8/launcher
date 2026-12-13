@@ -15,6 +15,9 @@ userboot.next=bin/launcher [launcher.until=service] [update.commit=manual]
 The launcher is the program userboot starts.
 It reads every manifest in bootfs's `etc/manifests/` (manifest(6)), checks them against each other, and starts each service in a job and a process of its own, given only what its manifest grants: its arguments, its `/env`, the trees it uses at `/svc` and where it mounts them, and any hardware, boot data or debuglog its manifest asks for.
 A service starts after every service it uses has answered on its tree; services marked `early` start first.
+The launcher waits for that answer as long as it takes, with no time limit: it comes, or the service ends or closes its export, and then the instance is ended and its state is `failed`.
+A service that stays silent is `starting` in `status`, and the log says once, after 5 seconds, that it is still waited for; only the services that use it, and the end of the launch, wait for it.
+Once a service has answered, each later call the launcher makes on its tree (a new `/svc` or mount, the reconnection of its users after a restart) is bounded at 5 seconds, so one that hangs later can't hang the launcher; a reconnection that fails ends the instance as a service that didn't answer.
 An app (a manifest's `app`) isn't started at boot: it starts when `ctl`'s `start` asks for it, and nothing may use it.
 Any error in a manifest stops the launch, with its file and line.
 
@@ -37,7 +40,7 @@ In the same images, a manifest's `reload` gives its service a VMEX range of its 
 
 In an image whose bootfs has `etc/launcher/apps`, apps can be installed on fs(4)'s volume: `apps/<name>/manifest`, a manifest (manifest(6)) whose `service` is `<name>` and which has `app`, and the program it names, `apps/<name>/bin/<program>`.
 Once fs answers the launcher makes `apps` there if the volume has none, and installs each app it finds, so that a reboot keeps them; `install <name>` installs one, or installs it again from what the volume holds now.
-Installing reads the manifest and checks it as bootfs's are, against the services the image has, and for what an app on the volume may ask: not hardware, boot data, the launcher's tree, other programs' jobs, memory that runs, a note group or the installed system's ESP (manifest(6), fatfs(4)).
+Installing reads the manifest and checks it as bootfs's are, against the services the image has, and for what an app on the volume may ask: not hardware, boot data, the launcher's tree, the right to restart the machine, other programs' jobs, memory that runs, a note group or the installed system's ESP, and of the services whose trees it uses or mounts only those its install record grants: the words of `apps/<name>/grants` (`vx install -g`), none if the file is missing (manifest(6), fatfs(4)).
 It refuses a name that isn't an app's directory name, a service bootfs's manifests have, and a program that isn't a file marked `Program:Executable`.
 The volume has no owners or modes; a file runs only if its boolean attribute `Program:Executable` is true (`attr <file> Program:Executable true` in rc(1)), so bytes that were copied, received or restored aren't a program until that is said.
 An app can be put there from the dev machine, and started with arguments, by `vx install` (vx-install(1)).
@@ -120,12 +123,12 @@ manifest(6), restart(8), cpu(8), vx-install(1), update(8), intro(4), intro(8)
 There is no scripting.
 Arguments are words: one with a space in it can't be given.
 Tracker's add-ons, which would pass the selected paths, aren't there yet.
-A restart or power-off tells only the services whose manifests have a `shutdown` line (devmgr and fs), not the apps: what an app holds unsaved is lost, as at a power cut, and a request can't be taken back once the services are told.
+A restart or power-off tells only the services whose manifests have a `shutdown` line (devmgr and fs), not the apps: what an app holds unsaved is lost, as at a power cut, and a request can't be taken back once the services are told: devmgr's quiesce of the devices is not reversible, so a `poweroff` or `reboot` that devmgr refuses after it leaves the devices stopped (a request is refused before any service is told only when devmgr isn't running).
 A service that is slow to answer its `shutdown` line delays the machine by up to 5 s.
 A request a process had sent when its mounted service ended is sent once more, to the new instance, so a write may be done twice.
 A pushed program runs only as a service, and only from that service's next start: rc's `/bin` stays bootfs's, and a service started before fs answered at a boot runs bootfs's build until it restarts.
 To keep a pushed program, install it as an app.
-`Program:Executable` isn't tied to the file's bytes: a file written after it was marked runs, and a manifest that `mount`s `fs/volume` or `use`s a service gives the app that service's tree.
+`Program:Executable` isn't tied to the file's bytes: a file written after it was marked runs, and the install record is a file of the same volume, so whoever can write the volume can grant an app a service (a manifest that `mount`s `fs/volume` gives the app that tree).
 An installed app is only started by the launcher: rc's `/bin` doesn't hold it, nor any service, driver or test of bootfs's (bootfs(6) tells which programs a window's `/bin` has).
 Installed apps are never updated by themselves, and `install` of one that runs is refused.
 The launcher learns that an app needs a rebuild when its start is refused, not before: the first start after an update says so, and the app is marked until it is installed again.

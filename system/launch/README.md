@@ -26,8 +26,9 @@ maps; a `clock` service gets it writable too. A service reads it first thing:
     try tree.serve(start.export()!)
 
 There is no Startup protocol and no `ready()`: an exporting service is
-ready when it answers on its export, which the launcher asks (bounded by
-`readyTimeout`) before starting what uses it. A process's `/svc` is a
+ready when it answers on its export, which the launcher asks, with no time limit (the answer, or the
+service's end, comes), before starting what uses it; one that never answers is
+`starting` in status and the log says so once. A process's `/svc` is a
 tree the launcher serves for it, holding only the services it uses, each
 forwarding to the service's current instance; after a restart, opening
 the path again reaches the new one.
@@ -69,3 +70,25 @@ it reads every `/svc/*/status`, reaches `a` through `b`, kills `a` through
 it, starts it with arguments, restarts it across fs's restart and checks
 what is refused; boot-persist installs one in a cpu session and finds it
 after a power-off.
+
+## Invariants
+
+- **An instance's end is keyed by its number.** A packet on the supervisor's
+  port is `instance << 32 | service + 1`; one with instance 0 is a request
+  (`start`, or `restart` of a service that isn't running), which starts it
+  and ends nothing. An end whose instance isn't the service's current one is
+  nobody's end (an instance a later start replaced), and is dropped.
+- **Ready has no deadline.** `begin` starts the process, `awaitReady` waits
+  for its export to answer, or to close, which its death does; `start` waits
+  for what a service uses before it starts it, and for all at the end, so a
+  silent service holds up its users. A supervisor's restart waits on a thread
+  of its own, so the supervisor goes on. An instance that doesn't come to be
+  ready, or whose users can't be reconnected to it, is killed and `failed`.
+  Calls on an export once it has answered are bounded (`exportTimeout`).
+- **A manifest replaced takes what it made.** `add` (an app installed
+  again) and `remove` forget its /svc, its mounts' forwarders and the places
+  they were recorded in the services it used (`forget`).
+- **A volume app uses what its install record grants** (`apps/NAME/grants`),
+  and nothing of `machine`, `launcher` or hardware.
+- `restart`, `kill` and `end` act on the process under the launcher's lock;
+  they refuse an app that was removed.

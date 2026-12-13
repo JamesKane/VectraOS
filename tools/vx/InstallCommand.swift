@@ -10,7 +10,7 @@
 // own copy of the program), then it is stopped, installed from them and
 // started again.
 //
-//   vx install [-k NODEKEY] [--key FILE] [-n NAME] [-m MANIFEST] [--run] NODE PROGRAM [ARG...]
+//   vx install [-k NODEKEY] [--key FILE] [-n NAME] [-m MANIFEST] [-g SERVICE]... [--run] NODE PROGRAM [ARG...]
 
 import CpuProtocol
 import CpuTerminal
@@ -19,7 +19,7 @@ import AppInstall
 import Noise
 import Synchronization
 
-private let usage = "usage: vx install [-k NODEKEY] [--key FILE] [-n NAME] [-m MANIFEST] [--run] NODE PROGRAM [ARG...]"
+private let usage = "usage: vx install [-k NODEKEY] [--key FILE] [-n NAME] [-m MANIFEST] [-g SERVICE]... [--run] NODE PROGRAM [ARG...]"
 
 /// True once, to the first who asks.
 private final class Once: Sendable {
@@ -62,6 +62,7 @@ private struct Node {
 func installCommand(_ args: [String]) -> Bool {
   var given: String?, keyPath = TerminalKey.defaultPath
   var name: String?, manifestPath: String?, start = false
+  var granted: [String] = []
   var words: [String] = []
   var rest = args[...]
   while let a = rest.popFirst() {
@@ -82,6 +83,9 @@ func installCommand(_ args: [String]) -> Bool {
     case "-m":
       guard let m = rest.popFirst() else { fail(usage) }
       manifestPath = m
+    case "-g":
+      guard let g = rest.popFirst(), Install.validName(g) else { fail(usage) }
+      granted.append(g)
     case "--run":
       start = true
     default:
@@ -161,8 +165,16 @@ func installCommand(_ args: [String]) -> Bool {
     }
   }
 
+  // The install record: the services it may use and mount (launcher(8)); none asked leaves the volume's as it is.
+  if !granted.isEmpty {
+    do { try (granted.joined(separator: "\n") + "\n").write(toFile: stage + "/grants", atomically: false, encoding: .utf8) } catch {
+      complain("install: \(error)")
+      return false
+    }
+  }
+
   // The files, then the stop of what runs, then the install.
-  guard let put = node.session(Install.putCommand(name: app, program: program, manifest: manifest != nil, icon: icon?.name)) else { return false }
+  guard let put = node.session(Install.putCommand(name: app, program: program, manifest: manifest != nil, icon: icon?.name, grants: !granted.isEmpty)) else { return false }
   guard let check = node.session("ls /data/apps/\(app)/bin"), check.split(whereSeparator: { $0.isNewline }).contains(where: { $0 == program || $0.hasSuffix("/" + program) })
   else {
     complain("install: the files didn't reach the node's volume: \(put.split(whereSeparator: { $0.isNewline }).last.map(String.init) ?? "no reason")")

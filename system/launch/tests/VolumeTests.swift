@@ -15,6 +15,8 @@ final class FakeVolume: @unchecked Sendable {
   let lock = Lock()
   var manifests: [(String, String)] = []
   var runnable: [String] = []
+  /// The services every app here is granted (its install record).
+  var granted: [String] = []
 
   var source: AppSource {
     AppSource(
@@ -34,7 +36,8 @@ final class FakeVolume: @unchecked Sendable {
         guard lock.withLock({ runnable.contains(app + "/" + program) }) else {
           throw LaunchError("apps/\(app)/bin/\(program) isn't marked Executable", kind: .denied)
         }
-      })
+      },
+      grants: { [self] (_: String) throws(LaunchError) -> [String] in lock.withLock { granted } })
   }
 }
 
@@ -54,7 +57,7 @@ let volumeApp = "service va\nprogram tree\nexport\napp Volume App\n"
 /// runs, or a service's job; and it is an `app`, named as its directory.
 @Test func anAppOnTheVolumeAsksForLess() throws {
   func problem(_ text: String, app: String = "va") throws -> String {
-    try Manifest(file: "apps/\(app)/manifest", text: text).volumeProblem(app: app).map { "\($0)" } ?? "ok"
+    try Manifest(file: "apps/\(app)/manifest", text: text).volumeProblem(app: app, granted: ["fs", "espresso"]).map { "\($0)" } ?? "ok"
   }
   #expect(try problem(volumeApp) == "ok")
   #expect(try problem(volumeApp + "use env\nmount /data fs/volume create\nrestart on-failure\nenv A=b\narg x\n") == "ok")
