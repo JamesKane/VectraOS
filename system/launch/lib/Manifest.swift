@@ -481,7 +481,7 @@ extension Manifest {
   /// programs' jobs or memory that runs: installing an app is not editing
   /// bootfs's manifests. Each refusal says which line, as a manifest's own
   /// errors do.
-  public func volumeProblem(app name: String) -> LaunchError? {
+  public func volumeProblem(app name: String, granted: [String] = []) -> LaunchError? {
     func refuse(_ line: Int, _ what: String) -> LaunchError {
       LaunchError("\(file):\(line): \(what) isn't allowed in an app on the volume", kind: .denied)
     }
@@ -500,7 +500,7 @@ extension Manifest {
       (profileLine, "'profile'"), (gpuPriorityLine, "'gpupriority'"),
       (cpuControlLine, "'cpucontrol'"), (powerLine, "'power'"), (iommuLine, "'iommu'"), (msiLine, "'msi'"),
       (reloadLine, "'reload'"), (librariesLine, "'libraries'"), (bootfsLine, "'bootfs'"),
-      (bootDataLine, "'bootdata'"), (debuglogLine, "'debuglog'"), (launcherLine, "'launcher'"),
+      (bootDataLine, "'bootdata'"), (debuglogLine, "'debuglog'"), (launcherLine, "'launcher'"), (machineLine, "'machine'"),
       (groupLine, "'group'"), (clockLine, "'clock'"), (noteGroupLine, "'notegroup'"), (shutdownLine, "'shutdown'"),
     ]
     for (line, what) in lines where line != 0 { return refuse(line, what) }
@@ -509,6 +509,11 @@ extension Manifest {
     // loader, the kernel and the system, is written by the cpu server and no app.
     for g in grants where Self.guardedServices.contains(where: { NodeIPC.same($0, g.service) }) {
       return refuse(g.line, "'\(g.service)' (a guarded service)")
+    }
+    // The trees an app may use or mount are the services its install record
+    // grants (D188): none, unless it says so. `env` is the launcher's own.
+    for g in grants where !NodeIPC.same(g.service, "env") && !granted.contains(where: { NodeIPC.same($0, g.service) }) {
+      return LaunchError("\(file):\(g.line): service '\(g.service)' isn't granted to this app (its install record)", kind: .denied)
     }
     return nil
   }

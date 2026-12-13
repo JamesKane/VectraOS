@@ -122,12 +122,13 @@ public enum Install {
   /// The rc command that puts the program, and the manifest if there is
   /// one, in `apps/<name>/` of the node's volume and marks the program
   /// (launcher(8)); the files are in the session's `/mnt/term/root`.
-  public static func putCommand(name: String, program: String, manifest: Bool, icon: String? = nil) -> String {
+  public static func putCommand(name: String, program: String, manifest: Bool, icon: String? = nil, grants: Bool = false) -> String {
     let dir = "/data/apps/\(name)"
     var steps = ["mkdir -p \(dir)/bin",
                  "cp /mnt/term/root/\(program) \(dir)/bin/\(program)"]
     if manifest { steps.append("cp /mnt/term/root/manifest \(dir)/manifest") }
     if let icon { steps.append("cp /mnt/term/root/\(icon) \(dir)/\(icon)") }
+    if grants { steps.append("cp /mnt/term/root/grants \(dir)/grants") }
     steps.append("attr \(dir)/bin/\(program) Program:Executable true")
     return steps.joined(separator: " && ")
   }

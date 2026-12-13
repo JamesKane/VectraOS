@@ -40,12 +40,17 @@ public struct AppSource: Sendable {
   /// files, made runnable by the launcher for the app's hot reload (D195).
   /// nil if the image has none.
   public var hot: (@Sendable (_ app: String, _ directory: String) throws(LaunchError) -> Handle)?
+  /// The services app `app` may `use` and `mount`: its install record
+  /// (D188), none if it has none.
+  public var grants: @Sendable (_ app: String) throws(LaunchError) -> [String]
 
   public init(manifest: @escaping @Sendable (String) throws(LaunchError) -> String,
               program: @escaping @Sendable (String, String) throws(LaunchError) -> ProgramEntry,
               allowed: @escaping @Sendable (String, String) throws(LaunchError) -> Void,
-              hot: (@Sendable (String, String) throws(LaunchError) -> Handle)? = nil) {
+              hot: (@Sendable (String, String) throws(LaunchError) -> Handle)? = nil,
+              grants: @escaping @Sendable (String) throws(LaunchError) -> [String] = { _ in [] }) {
     self.hot = hot
+    self.grants = grants
     self.manifest = manifest
     self.program = program
     self.allowed = allowed
@@ -53,16 +58,28 @@ public struct AppSource: Sendable {
 }
 
 public final class Launcher: @unchecked Sendable {
-  /// The channel to a running service's tree, used one caller at a time,
-  /// each call bounded by `readyTimeout` (a hung service can't hang the
-  /// launcher).
+  /// The channel to a running service's tree, used one caller at a time.
+  /// Once the service has answered, each call is bounded by `exportTimeout`
+  /// (a service that hangs later can't hang the launcher); the first, which
+  /// asks whether it is ready, waits for the reply or for the channel to
+  /// close, which its death does.
   final class Export: @unchecked Sendable {
     let mutex = Lock()
     var client: NodeIPC.NodeClient
 
     init(_ channel: consuming Handle) {
       client = NodeIPC.NodeClient(channel: channel)
-      client.connection.timeout = Launcher.readyTimeout
+      client.connection.timeout = nil
+    }
+
+    /// Waits for the service to answer on its export: the first open of its
+    /// root. Ends only with an answer or the channel's closing.
+    func ready() throws(NodeIPC.NodeClient.Failure) {
+      mutex.lock()
+      defer { mutex.unlock() }
+      client.connection.timeout = nil
+      _ = try client.open("").takeChannel()
+      client.connection.timeout = Launcher.exportTimeout
     }
 
     /// A new channel to the node `names` below the service's root.
@@ -71,6 +88,12 @@ public final class Launcher: @unchecked Sendable {
       defer { mutex.unlock() }
       return try client.open(names.joined(separator: "/")).takeChannel()
     }
+  }
+
+  /// How the wait for one instance's answer ended, for the launch that started it.
+  final class Readiness: @unchecked Sendable {
+    let lock = Lock()
+    var error: LaunchError?
   }
 
   /// A service and its current instance.
@@ -116,6 +139,9 @@ public final class Launcher: @unchecked Sendable {
     /// `failed` or `running` and starts again is not ignored as a start
     /// still in progress.
     var starting = false
+    /// Its current instance exports and has not answered yet: a launch
+    /// waits for it, and says how it went if the instance ends meanwhile.
+    var awaitingReady = false
     var state = "not started"
     var instances = 0
     var restarts: [Int64] = []
@@ -143,8 +169,10 @@ public final class Launcher: @unchecked Sendable {
   /// against (D202): the status line says it, and `apps` marks it `rebuild`.
   public static let rebuildState = "rebuild needed: libraries changed"
   public static let restartWindow: Int64 = 30_000_000_000
-  /// How long an exporting service has to answer on its export.
-  public static let readyTimeout: Int64 = 5_000_000_000
+  /// How long a call to a service that has answered waits for its reply.
+  public static let exportTimeout: Int64 = 5_000_000_000
+  /// How long a service starts before the log says it is still waited for.
+  public static let stillWaiting: Int64 = 5_000_000_000
 
   /// What a manifest's `program` may name (no hashed collections in tier 0).
   let programs: [(name: String, entry: ProgramEntry)]
@@ -190,6 +218,10 @@ public final class Launcher: @unchecked Sendable {
   /// One install at a time: the check that a name is free and its service.
   let installing = Lock()
   var services: [Service] = []
+  /// Services whose restart failed, perhaps for a service they use that was
+  /// down too (cpu, whose net ended with it, its end seen first): each
+  /// tried again whenever another starts, until it does.
+  var waiting: [Service] = []
   var stopping = false
   /// What `resource`, `programs` and `bootdata` grant (natively, from
   /// userboot), as raw handles the launcher owns: `allow` them before
@@ -248,9 +280,10 @@ public final class Launcher: @unchecked Sendable {
 
   deinit {
     for r in grantableResources { close(raw: r.handle) }
-    if grantableBootfs != 0 { close(raw: grantableBootfs) }
-    if grantableBootData != 0 { close(raw: grantableBootData) }
-    if grantableTracing != 0 { close(raw: grantableTracing) }
+    for raw in [
+      grantableBootfs, grantableBootData, grantableTracing, grantableInfo, grantableProfile, grantableGPUPriority,
+      grantablePower, grantableCPUControl, grantableIOMMU, grantableMSI, grantableReload,
+    ] where raw != 0 { close(raw: raw) }
     if grantableDebuglog.ring != 0 { close(raw: [grantableDebuglog.ring, grantableDebuglog.counter]) }
     if utcPage != 0 { close(raw: utcPage) }
   }
@@ -421,13 +454,22 @@ public final class Launcher: @unchecked Sendable {
   /// exit: services.rss), so a page they share, such as bootfs's, counts
   /// once among them. Where the stats can't be read (hosted), none.
   public var memory: String {
-    var lines = locked { () -> [String] in
-      // A service in another's note group is counted once, as itself.
-      let own = services.compactMap { s -> UInt64? in s.manifest.noteGroup.isEmpty ? nil : try? s.job.info().koid }
-      return services.compactMap { s -> String? in
-        let (processes, stats) = Self.memory(of: s.job, skipping: own)
-        return processes > 0 ? Self.memoryLine(s.manifest.service, processes, stats) : nil
+    // The stats of every process are read after the lock drops, on copies of
+    // the jobs' handles: they take as long as the processes are many.
+    var jobs: [(name: String, job: UInt32)] = []
+    var own: [UInt64] = []
+    locked {
+      for s in services {
+        // A service in another's note group is counted once, as itself.
+        if !s.manifest.noteGroup.isEmpty, let koid = try? s.job.info().koid { own.append(koid) }
+        if let copy = try? s.job.duplicate() { jobs.append((s.manifest.service, copy.release())) }
       }
+    }
+    var lines: [String] = []
+    for j in jobs {
+      let job = Handle(raw: j.job)
+      let (processes, stats) = Self.memory(of: job, skipping: own)
+      if processes > 0 { lines.append(Self.memoryLine(j.name, processes, stats)) }
     }
     if let me = try? Process.current(), let stats = try? Process.stats(me) {
       lines.append(Self.memoryLine("launcher", 1, stats))
@@ -506,27 +548,59 @@ public final class Launcher: @unchecked Sendable {
       }
     }
     startThreads()
+    // Started one after another, each as soon as it has begun, and waited for
+    // on a thread of its own: only what uses a service, and at the end the
+    // launch, wait for it.
+    var pending: [(name: String, thread: UInt32, outcome: Readiness)] = []
+    func finish(_ p: (name: String, thread: UInt32, outcome: Readiness)) throws(LaunchError) {
+      if p.thread != 0 { try? Thread.join(Handle(raw: p.thread)) }
+      if let error = p.outcome.lock.withLock({ p.outcome.error }) { throw error }
+    }
+    func awaiting(_ name: String) throws(LaunchError) {
+      while let i = pending.firstIndex(where: { NodeIPC.same($0.name, name) }) {
+        try finish(pending.remove(at: i))
+      }
+    }
     for m in order {
+      for g in m.grants where !NodeIPC.same(g.service, "env") { try awaiting(g.service) }
       let service: Service
       do throws(Status) {
         // Under its note group's job (`notegroup`, started first), or the
         // launcher's.
         let group = locked { services.first { !m.noteGroup.isEmpty && NodeIPC.same($0.manifest.service, m.noteGroup) } }
         let made = if let group { try Job.create(parent: group.job) } else { try Job.create(parent: job) }
+        mutex.lock()
         service = Service(m, index: services.count, job: made)
+        services.append(service)
+        mutex.unlock()
         // Named after its service (not every kernel can).
         try? service.job.setName(m.service)
       } catch {
         throw LaunchError("\(m.file): can't make a job: \(error.rawValue)")
       }
-      locked { services.append(service) }
       if m.grants.contains(where: { $0.viaSvc }) || m.launcherLine != 0 || m.machineLine != 0 || m.hotLine != 0 { try buildSvc(service) }
       // An app waits to be asked for.
       if m.app != nil {
         locked { service.state = "stopped" }
         continue
       }
-      try launch(service)
+      let begun = try begin(service)
+      let outcome = Readiness()
+      let wait: @Sendable () -> Void = { [self] in
+        do throws(LaunchError) { try awaitReady(service, instance: begun.instance, export: begun.export) } catch {
+          outcome.lock.withLock { outcome.error = error }
+        }
+      }
+      if let thread = try? Thread.spawn(wait) {
+        pending.append((m.service, thread.release(), outcome))
+      } else {
+        wait()
+        try finish((m.service, 0, outcome))
+      }
+    }
+    while let p = pending.first {
+      pending.removeFirst()
+      try finish(p)
     }
   }
 
@@ -621,6 +695,21 @@ public final class Launcher: @unchecked Sendable {
   /// Starts an instance of `s`, and waits for it to answer on its export if
   /// it exports.
   func launch(_ s: Service) throws(LaunchError) {
+    let begun = try begin(s)
+    try awaitReady(s, instance: begun.instance, export: begun.export)
+  }
+
+  /// Starts an instance of `s`: its process, running; `awaitReady` is what
+  /// says it is ready.
+  func begin(_ s: Service) throws(LaunchError) -> (instance: Int, export: Export?) {
+    locked { s.starting = true }
+    do throws(LaunchError) { return try beginClaimed(s) } catch {
+      locked { s.starting = false }
+      throw error
+    }
+  }
+
+  func beginClaimed(_ s: Service) throws(LaunchError) -> (instance: Int, export: Export?) {
     let m = s.manifest
     let failed = { (what: String) -> LaunchError in
       self.locked { s.state = "failed"; s.starting = false }
@@ -693,44 +782,100 @@ public final class Launcher: @unchecked Sendable {
     s.state = "starting"
     s.process = .some(process)
     s.export = export
+    s.awaitingReady = export != nil
     let instance = s.instances
     mutex.unlock()
     let borrowed = Handle(raw: raw)  // `s.process` owns it
     let bound = statusOf { () throws(Status) in
-      try borrowed.bind(port: supervisor, key: UInt64(s.index + 1), signals: Signals.terminated)
+      try borrowed.bind(port: supervisor, key: Self.key(s.index, instance: instance), signals: Signals.terminated)
     }
     _ = borrowed.release()
-    guard bound == nil else { throw failed("\(bound!.rawValue)") }
-    // Ready when it answers: the first open of its root (D65).
-    var isReady = true
+    guard bound == nil else {
+      killInstance(s, instance)
+      throw failed("\(bound!.rawValue)")
+    }
+    return (instance, export)
+  }
+
+  /// The key an instance's end is queued under: its service's number and the
+  /// instance's, so an end that isn't the current instance's can be told.
+  /// A request to start or restart is the service's number alone.
+  static func key(_ index: Int, instance: Int) -> UInt64 { UInt64(instance) << 32 | UInt64(index + 1) }
+
+  /// Ends instance `instance` of `s` if it still runs: the instance a launch
+  /// that didn't come to be ready is not left running. Its end is the
+  /// supervisor's, as any.
+  func killInstance(_ s: Service, _ instance: Int) {
+    locked {
+      guard s.instances == instance, let raw = s.process?.raw else { return }
+      let p = Handle(raw: raw)  // borrowed: `process` still owns it
+      _ = try? Sys.kill(p)
+      _ = p.release()
+    }
+  }
+
+  /// Waits for instance `instance` of `s` to answer on its export (the
+  /// first open of its root, D65), if it exports, with no deadline: it
+  /// answers, or its death closes the channel. Then those that use it reach
+  /// it, and it is `running`. One that doesn't come to be ready is ended.
+  func awaitReady(_ s: Service, instance: Int, export: Export?) throws(LaunchError) {
+    let m = s.manifest
+    defer { locked { if s.instances == instance { s.awaitingReady = false } } }
+    let notReady = { (what: String) -> LaunchError in
+      self.killInstance(s, instance)
+      self.locked {
+        guard s.instances == instance else { return }
+        // An end already seen (an `end`, say) says how it went itself.
+        if s.process != nil { s.state = "failed" }
+        s.starting = false
+      }
+      return LaunchError("\(m.file):\(m.serviceLine): service '\(m.service)' \(what)")
+    }
     if let export {
-      do throws(NodeIPC.NodeClient.Failure) { _ = try export.open([]) } catch { isReady = false }
+      // A line, once, if it is a long while: the clock says nothing else.
+      _ = try? Thread.spawn { [self] in
+        sleep(until: Clock.monotonic() + Self.stillWaiting)
+        let waiting = locked { s.instances == instance && s.process != nil && NodeIPC.same(s.state, "starting") }
+        if waiting { log?("\(m.service) is starting: still waiting for it to answer") }
+      }.release()
+      do throws(NodeIPC.NodeClient.Failure) { try export.ready() } catch {
+        throw notReady("didn't answer on its export")
+      }
     }
-    let users = locked { () -> [(svc: NodeTree, name: String, client: String, grants: [String])] in
-      if !isReady, s.instances == instance && s.process != nil { s.state = "failed"; s.starting = false }
-      return s.usedBy
-    }
-    guard isReady else {
-      throw LaunchError("\(m.file):\(m.serviceLine): service '\(m.service)' didn't answer on its export")
-    }
+    let users = locked { s.usedBy }
     readied?(m.service)
     if let export {
-      // Those using it reach the new instance from now on.
+      // Those using it reach the new instance from now on, and the
+      // namespaces that mount it reconnect to it. A channel that can't be
+      // opened is an instance that isn't one.
       for (svc, name, client, grants) in users {
         if m.perClient {
-          if let tree = Self.clientTree(export, client: client, grants: grants) { svc.mount(name, tree, removeWhenGone: false) }
-        } else if let channel = try? export.open([]) {
-          svc.mount(name, channel, removeWhenGone: false)
+          guard let tree = Self.clientTree(export, client: client, grants: grants) else {
+            throw notReady("refused the tree of '\(client)'")
+          }
+          svc.mount(name, tree, removeWhenGone: false)
+        } else {
+          do throws(NodeIPC.NodeClient.Failure) { svc.mount(name, try export.open([]), removeWhenGone: false) } catch {
+            throw notReady("stopped answering on its export")
+          }
         }
       }
-      // And the namespaces that mount it reconnect to it.
       for (tree, name, subpath) in locked({ s.mountedBy }) {
-        if let channel = try? export.open(subpath) { tree.mount(name, channel, removeWhenGone: false) }
+        do throws(NodeIPC.NodeClient.Failure) {
+          tree.mount(name, try export.open(subpath), removeWhenGone: false)
+        } catch {
+          // A path its new build dropped isn't the instance's fault.
+          if case .transport = error { throw notReady("stopped answering on its export") }
+        }
       }
     }
     // Running once all of them reach it: a client that waits for `running`
     // in status finds its mounts on the new instance, not the one gone.
-    locked { if s.instances == instance && s.process != nil { s.state = "running"; s.starting = false } }
+    locked {
+      guard s.instances == instance else { return }
+      s.starting = false
+      if s.process != nil { s.state = "running" }
+    }
   }
 
   /// The handles `resource`, `bootdata`, `debuglog`, `programs`, `libraries` and
@@ -905,26 +1050,83 @@ public final class Launcher: @unchecked Sendable {
 
   // MARK: Supervising
 
-  /// Waits for services to exit and restarts them as their manifests say.
-  func supervise() {
-    // Those whose restart failed, perhaps for a service they use that was
-    // down too (cpu, whose net ended with it, its end seen first): each
-    // tried again whenever another starts, until it does.
-    var waiting: [Service] = []
-    func retry() {
-      var i = 0
-      while i < waiting.count {
-        let s = waiting[i]
-        do throws(LaunchError) {
-          try launch(s)
-          waiting.remove(at: i)
-          log?("\(s.manifest.service) restarted")
-          i = 0  // what it serves may be what another waited for
-        } catch {
-          i += 1
+  /// Starts an instance of `s` on a thread of its own, which waits for it to
+  /// be ready (a service that is slow to answer holds up what uses it, not
+  /// the supervisor's other work), and says how it went. `s.starting` is
+  /// already claimed. `how` is what is said of it; a failure of a restart
+  /// leaves it waiting for another service to start.
+  func launchAway(_ s: Service, started how: String?, restart: Bool) {
+    let spawned = try? Thread.spawn { [self] in
+      let name = s.manifest.service
+      do throws(LaunchError) {
+        try launch(s)
+        locked { waiting.removeAll { $0 === s } }
+        if let how { log?("\(name) \(how)") }
+        settle(s)
+        retry()
+      } catch {
+        locked { s.starting = false }
+        settle(s)
+        if restart {
+          log?("\(name) didn't restart: \(error.description); tried again when another starts")
+          locked { if !waiting.contains(where: { $0 === s }) { waiting.append(s) } }
+        } else {
+          log?("\(name) didn't start: \(error.description)")
         }
       }
     }
+    if let spawned { _ = spawned.release() } else { locked { s.starting = false } }
+  }
+
+  /// After a launch ends: what `start` or `restart` asked while it was under way,
+  /// which the supervisor left for it. A running instance is ended for a restart
+  /// asked, and its end restarts it; a stopped service is asked for again.
+  func settle(_ s: Service) {
+    let queue = locked { () -> Bool in
+      guard !stopping, !s.removed, !s.starting else { return false }
+      if let raw = s.process?.raw {
+        s.startAsked = false
+        if s.restartAsked {
+          let p = Handle(raw: raw)  // borrowed: `process` still owns it
+          _ = try? Sys.kill(p)
+          _ = p.release()
+        }
+        return false
+      }
+      return s.startAsked || s.restartAsked
+    }
+    if queue { try? Port.queue(supervisor, Packet(key: UInt64(s.index + 1))) }
+  }
+
+  /// Starts again each service whose restart failed that can be started now:
+  /// what it serves may be what another waited for.
+  func retry() {
+    var tried: [Service] = []
+    while true {
+      let next = locked { () -> Service? in
+        guard !stopping,
+          let w = waiting.first(where: { w in !w.starting && w.process == nil && !tried.contains { $0 === w } })
+        else { return nil }
+        w.starting = true
+        return w
+      }
+      guard let s = next else { return }
+      do throws(LaunchError) {
+        try launch(s)
+        locked { waiting.removeAll { $0 === s } }
+        log?("\(s.manifest.service) restarted")
+        settle(s)
+        tried = []  // what it serves may be what another waited for
+      } catch {
+        locked { s.starting = false }
+        settle(s)
+        tried.append(s)
+      }
+    }
+  }
+
+  /// Waits for services to exit and restarts them as their manifests say.
+  func supervise() {
     // Until `stop` asks for the end (key 0), and then until every service
     // has been seen to end, or the patience runs out.
     var deadline = infiniteDeadline
@@ -935,74 +1137,93 @@ public final class Launcher: @unchecked Sendable {
         deadline = Clock.monotonic() + Launcher.endPatience
         continue
       }
-      let s = locked { services[Int(packet.key) - 1] }
-      // An app asked for: started, not an end. Asked is taken here, and
-      // `starting` stands for it until the launch ends in its state,
-      // so another `start` meanwhile queues nothing.
-      // (`failed` and `running` clear `starting` with the state, so a start
-      // made on seeing either is queued, not ignored).
-      if locked({ () -> Bool in
-        guard s.startAsked, !stopping else { return false }
-        s.startAsked = false
-        s.starting = true
-        return true
-      }) {
-        do throws(LaunchError) {
-          try launch(s)
-          log?("\(s.manifest.service) started")
-          retry()
-        } catch {
-          log?("\(s.manifest.service) didn't start: \(error.description)")
-        }
-        locked { s.starting = false }
-        continue
-      }
-      let code = locked { s.returnCode() } ?? -1
-      let restart = locked { () -> Bool in
-        s.process = nil
-        s.state = "exited \(code)"
-        guard !stopping else { return false }
-        if s.endAsked {
-          s.endAsked = false
-          return false
-        }
-        if s.restartAsked {
-          s.restartAsked = false
-          return true
-        }
-        switch s.manifest.restart {
-        case .never: return false
-        case .onFailure: if code == 0 { return false }
-        case .always: break
-        }
-        let now = Clock.monotonic()
-        s.restarts = s.restarts.filter { now - $0 < Self.restartWindow } + [now]
-        if s.restarts.count > Self.maxRestarts {
-          s.state = "failed (restarted \(Self.maxRestarts) times in \(Self.restartWindow / 1_000_000_000) s)"
-          return false
-        }
-        return true
-      }
-      let name = s.manifest.service
-      if !restart {
-        // An end `stop`'s own kill made is what was asked: detail.
-        if code == Int64(CROI_TASK_RETCODE_SYSCALL_KILL) && locked({ stopping }) {
-          detail?("\(name) exited \(code)")
-        } else {
-          log?("\(name) exited \(code)")
-        }
-        continue
-      }
-      log?("\(name) exited \(code), restarted")
-      do throws(LaunchError) {
-        try launch(s)
-        waiting.removeAll { $0 === s }
-        retry()
-      } catch {
-        log?("\(name) didn't restart: \(error.description); tried again when another starts")
-        if !waiting.contains(where: { $0 === s }) { waiting.append(s) }
-      }
+      let index = Int(packet.key & 0xffff_ffff) - 1
+      let instance = Int(packet.key >> 32)
+      guard let s = locked({ index >= 0 && index < services.count ? services[index] : nil }) else { continue }
+      if instance == 0 { asked(s) } else { ended(s, instance: instance) }
     }
+  }
+
+  /// A request to start or restart `s`, which isn't running: the packet
+  /// carries no instance, so it is an end of none. One that arrives when the
+  /// service runs or is starting has been met already.
+  func asked(_ s: Service) {
+    let how = locked { () -> (String, Bool)? in
+      guard !stopping, !s.removed else {
+        s.startAsked = false
+        s.restartAsked = false
+        return nil
+      }
+      // A launch under way settles what was asked meanwhile when it ends (`settle`).
+      if s.starting { return nil }
+      if s.process != nil {
+        s.startAsked = false
+        return nil
+      }
+      if s.startAsked {
+        s.startAsked = false
+        s.restartAsked = false
+        s.starting = true
+        return ("started", false)
+      }
+      if s.restartAsked {
+        s.restartAsked = false
+        s.starting = true
+        return ("restarted", true)
+      }
+      return nil
+    }
+    if let (said, restart) = how { launchAway(s, started: said, restart: restart) }
+  }
+
+  /// The end of instance `instance` of `s`: restarted as its manifest says.
+  /// An instance that isn't the current one (an end already seen, or one a
+  /// later start replaced) is nobody's end.
+  func ended(_ s: Service, instance: Int) {
+    var code: Int64 = -1
+    let restart = locked { () -> Bool? in
+      guard s.instances == instance, s.process != nil else { return nil }
+      code = s.returnCode() ?? -1
+      s.process = nil
+      s.state = "exited \(code)"
+      guard !stopping else { return false }
+      if s.endAsked {
+        s.endAsked = false
+        return false
+      }
+      if s.restartAsked {
+        s.restartAsked = false
+        return !s.awaitingReady
+      }
+      switch s.manifest.restart {
+      case .never: return false
+      case .onFailure: if code == 0 { return false }
+      case .always: break
+      }
+      let now = Clock.monotonic()
+      s.restarts = s.restarts.filter { now - $0 < Self.restartWindow } + [now]
+      if s.restarts.count > Self.maxRestarts {
+        s.state = "failed (restarted \(Self.maxRestarts) times in \(Self.restartWindow / 1_000_000_000) s)"
+        return false
+      }
+      // A launch still in flight (it ended before it was ready) says how it
+      // went itself.
+      return !s.awaitingReady
+    }
+    guard let restart else { return }
+    let name = s.manifest.service
+    if !restart {
+      // An end `stop`'s own kill made is what was asked: detail.
+      if code == Int64(CROI_TASK_RETCODE_SYSCALL_KILL) && locked({ stopping }) {
+        detail?("\(name) exited \(code)")
+      } else {
+        log?("\(name) exited \(code)")
+      }
+      return
+    }
+    log?("\(name) exited \(code), restarted")
+    locked { s.starting = true }
+    launchAway(s, started: nil, restart: true)
   }
 
   // MARK: Using it
@@ -1114,7 +1335,7 @@ public final class Launcher: @unchecked Sendable {
   /// manifest's restart policy decides what happens next.
   public func kill(_ service: String) throws(LaunchError) {
     let killed = locked { () -> Bool in
-      guard let s = services.first(where: { NodeIPC.same($0.manifest.service, service) }), let raw = s.process?.raw
+      guard let s = services.first(where: { NodeIPC.same($0.manifest.service, service) && !$0.removed }), let raw = s.process?.raw
       else { return false }
       let p = Handle(raw: raw)  // borrowed: `process` still owns it
       let ok = (try? Sys.kill(p)) != nil
@@ -1128,16 +1349,25 @@ public final class Launcher: @unchecked Sendable {
   /// returns once its process has: devmgr's drivers before a warm boot,
   /// so that none touches its device again. `restart` starts it again.
   public func end(_ service: String) throws(LaunchError) {
+    // Killed under the lock, which the supervisor takes to close the handle,
+    // and waited for on a duplicate of it: a kill always ends the process.
     let raw = try locked { () throws(LaunchError) -> UInt32 in
-      guard let s = services.first(where: { NodeIPC.same($0.manifest.service, service) }), let raw = s.process?.raw
+      guard let s = services.first(where: { NodeIPC.same($0.manifest.service, service) && !$0.removed }),
+        let raw = s.process?.raw
       else { throw LaunchError("no running service '\(service)'") }
+      let borrowed = Handle(raw: raw)  // `process` still owns it
+      let copy = try? borrowed.duplicate()
+      guard copy != nil else {
+        _ = borrowed.release()
+        throw LaunchError("can't end '\(service)'")
+      }
       s.endAsked = true
-      return raw
+      _ = try? Sys.kill(borrowed)
+      _ = borrowed.release()
+      return copy!.release()
     }
-    let p = Handle(raw: raw)  // borrowed: `process` still owns it
-    _ = try? Sys.kill(p)
-    _ = try? p.wait(for: Signals.terminated, deadline: Clock.monotonic() + 1_000_000_000)
-    _ = p.release()
+    let p = Handle(raw: raw)
+    _ = try? p.wait(for: Signals.terminated)
   }
 
   /// Starts app `service` if it isn't running (D114), on the supervisor's
@@ -1170,15 +1400,15 @@ public final class Launcher: @unchecked Sendable {
       throw LaunchError("bad app name '\(name)'", kind: .invalid)
     }
     let text = try volume.manifest(name)
-    try add(app: name, manifest: text)
+    try add(app: name, manifest: text, granted: try volume.grants(name))
   }
 
   /// The checks and the bookkeeping of `install`, given the manifest.
-  public func add(app name: String, manifest text: String) throws(LaunchError) {
+  public func add(app name: String, manifest text: String, granted: [String] = []) throws(LaunchError) {
     installing.lock()
     defer { installing.unlock() }
     let m = try Manifest(file: "apps/\(name)/manifest", text: text)
-    if let problem = m.volumeProblem(app: name) { throw problem }
+    if let problem = m.volumeProblem(app: name, granted: granted) { throw problem }
     // The services there are now: not those a boot has yet to start, and
     // never another app on the volume that isn't installed.
     try m.checkUses { n in self.locked { self.services.first { !$0.removed && NodeIPC.same($0.manifest.service, n) }?.manifest } }
@@ -1191,9 +1421,9 @@ public final class Launcher: @unchecked Sendable {
       let busy = locked { existing.process != nil || existing.startAsked || existing.starting }
       guard !busy else { throw LaunchError("app '\(name)' is running", kind: .denied) }
       locked {
+        forget(existing)
         existing.manifest = m
         existing.removed = false
-        existing.svc = nil
         existing.startArgs = []
         existing.state = "stopped"
       }
@@ -1214,6 +1444,19 @@ public final class Launcher: @unchecked Sendable {
     mutex.unlock()
   }
 
+  /// Under the lock: what `s`'s manifest made, which another manifest
+  /// doesn't keep: its /svc, its mounts' forwarders, and the places in the
+  /// services it used where they pointed.
+  func forget(_ s: Service) {
+    let old = (svc: s.svc, forwarders: s.forwarders)
+    s.svc = nil
+    s.forwarders = nil
+    for t in services {
+      t.usedBy.removeAll { u in old.svc.map { $0 === u.svc } ?? false }
+      t.mountedBy.removeAll { m in old.forwarders.map { $0 === m.tree } ?? false }
+    }
+  }
+
   /// Takes the stopped app `name` out of `apps` and `status`, until it is
   /// installed again.
   public func remove(app name: String) throws(LaunchError) {
@@ -1222,6 +1465,7 @@ public final class Launcher: @unchecked Sendable {
         throw LaunchError("no installed app '\(name)'", kind: .notFound)
       }
       guard s.process == nil, !s.startAsked, !s.starting else { throw LaunchError("app '\(name)' is running", kind: .denied) }
+      forget(s)
       s.removed = true
       s.state = "removed"
     }
@@ -1231,22 +1475,21 @@ public final class Launcher: @unchecked Sendable {
   /// pushed build if there is one: a running one is killed first; one
   /// that has ended, or failed, starts now. Not counted against it.
   public func restart(_ service: String) throws(LaunchError) {
-    let raw = try locked { () throws(LaunchError) -> UInt32? in
-      guard let s = services.first(where: { NodeIPC.same($0.manifest.service, service) }) else {
+    let queued = try locked { () throws(LaunchError) -> Int? in
+      guard let s = services.first(where: { NodeIPC.same($0.manifest.service, service) && !$0.removed }) else {
         throw LaunchError("no service '\(service)'")
       }
       s.restartAsked = true
-      return s.process?.raw
-    }
-    guard let s = self.service(service) else { return }
-    if let raw {
+      guard let raw = s.process?.raw else { return s.index }
+      // Killed under the lock, which the supervisor takes to close the
+      // handle; its end is what restarts it.
       let p = Handle(raw: raw)  // borrowed: `process` still owns it
       _ = try? Sys.kill(p)
       _ = p.release()
-    } else {
-      // Not running: the supervisor starts it, as it would after an end.
-      try? Port.queue(supervisor, Packet(key: UInt64(s.index + 1)))
+      return nil
     }
+    // Not running: the supervisor starts it, a start as `start` asks.
+    if let index = queued { try? Port.queue(supervisor, Packet(key: UInt64(index + 1))) }
   }
 
   /// How long `stop` waits to see every service end.
@@ -1299,6 +1542,7 @@ public final class Launcher: @unchecked Sendable {
     supervisorThread = 0
     dispatcherThread = 0
     dispatcher.removeAll()
+    env.stop()
     running = false
   }
 }

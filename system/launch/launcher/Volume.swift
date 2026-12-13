@@ -77,7 +77,30 @@ final class Volume: @unchecked Sendable {
       manifest: { [self] app throws(LaunchError) in try manifest(app) },
       program: { [self] app, program throws(LaunchError) in try self.program(app, program) },
       allowed: { [self] app, program throws(LaunchError) in _ = try allowedFile(app, program) },
-      hot: { [self] app, directory throws(LaunchError) in try hot(app, directory) })
+      hot: { [self] app, directory throws(LaunchError) in try hot(app, directory) },
+      grants: { [self] app throws(LaunchError) in try grants(app) })
+  }
+
+  /// The services app `app`'s install record grants it: the words of
+  /// `apps/NAME/grants` (vx install's `-g`), `#` to the end of a line a
+  /// comment. None if there is no such file.
+  func grants(_ app: String) throws(LaunchError) -> [String] {
+    var f: NodeIPC.NodeClient
+    do throws(LaunchError) { f = try file([app, "grants"]) } catch {
+      if error.kind == .notFound { return [] }
+      throw error
+    }
+    let st: NodeIPC.Stat
+    let bytes: [UInt8]
+    do throws(NodeIPC.NodeClient.Failure) {
+      st = try f.stat(fields: NodeIPC.Fields.size)
+      bytes = st.qid.kind == .file && st.size <= 4096 ? try f.readAll() : []
+    } catch {
+      throw LaunchError("apps/\(app)/grants: \(NamespaceError(error).text)", kind: .notFound)
+    }
+    var names: [String] = []
+    for line in Directives.lines(bytes) { names += Directives.words(line) }
+    return names
   }
 
   /// The trees of the apps that hot reload, by app: each is served by a

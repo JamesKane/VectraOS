@@ -20,6 +20,8 @@ public final class EnvGroups: @unchecked Sendable {
   let lock = Lock()
   /// Groups with a channel open.
   var groups: [NodeTree] = []
+  /// Its thread (raw; 0 if not started).
+  var thread: UInt32 = 0
   /// What `use env` grants: `new`.
   public let tree: NodeTree
 
@@ -31,10 +33,23 @@ public final class EnvGroups: @unchecked Sendable {
     })
   }
 
-  /// Serves its groups on a thread of its own, for good.
+  /// Serves its groups on a thread of its own, until `stop`.
   public func start() throws(Status) {
     let d = dispatcher
-    _ = try Thread.spawn { _ = try? d.run() }.release()
+    let thread = try Thread.spawn { _ = try? d.run() }.release()
+    lock.withLock { self.thread = thread }
+  }
+
+  /// Ends the thread that serves the groups.
+  public func stop() {
+    let thread = lock.withLock { () -> UInt32 in
+      defer { self.thread = 0 }
+      return self.thread
+    }
+    guard thread != 0 else { return }
+    dispatcher.stop()
+    try? Thread.join(Handle(raw: thread))
+    dispatcher.removeAll()
   }
 
   /// A value as /env holds it: each element followed by a NUL.

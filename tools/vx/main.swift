@@ -15,7 +15,7 @@
 //                             with --desktop, the launcher and Radharc
 //   vx cpu -k NODEKEY [-r ROOT] [-c CMD] NODE
 //                             rc on a node, with this terminal (CpuCommand.swift, D77)
-//   vx install [-k NODEKEY] [-n NAME] [-m MANIFEST] [--run] NODE PROGRAM [ARG...]
+//   vx install [-k NODEKEY] [-n NAME] [-m MANIFEST] [-g SERVICE]... [--run] NODE PROGRAM [ARG...]
 //   vx update [-k NODEKEY] [--from ESPDIR] [--loader F] [--kernel F] [--bootfs F] [--cmdline F] [--in-place] [--reboot] NODE
 //                             a program onto a node's volume as an app, started there (InstallCommand.swift, D188)
 //   vx bench [--runs N] [--record [--accept]] [--enforce] [--compare REF]

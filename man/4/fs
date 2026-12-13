@@ -116,6 +116,7 @@ Install a program as an app, from a cpu session, and start it with arguments (la
 mkdir -p /data/apps/notes/bin
 cp /mnt/term/root/tmp/notes /data/apps/notes/bin/notes
 cp /mnt/term/root/tmp/notes.manifest /data/apps/notes/manifest
+echo fs >/data/apps/notes/grants
 attr /data/apps/notes/bin/notes Program:Executable true
 echo install notes >/svc/launcher/ctl
 echo start notes /data/readme >/svc/launcher/ctl

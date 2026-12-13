@@ -7,8 +7,8 @@ host
 # SYNOPSIS
 
 ```usage
-vx install [-k nodekey] [--key file] [-n name] [-m manifest] [--run]
-           node program [argument ...]
+vx install [-k nodekey] [--key file] [-n name] [-m manifest]
+           [-g service]... [--run] node program [argument ...]
 ```
 
 # DESCRIPTION
@@ -31,6 +31,7 @@ Installing again is how the loop goes round.
 A copy that runs is replaced: the files are written first (the running copy is a copy of the launcher's own, which a write to the file doesn't change), then the app is stopped, installed again from the volume and, with `--run`, started with the arguments given.
 `vx install` says `replaced` where it was `installed`.
 The manifest on the volume is read again by that install, so a changed `-m` takes effect.
+`-g <service>` (repeatable) writes the install record, `apps/<name>/grants`: the services the app's manifest may `use` or `mount` (launcher(8)); without it the record on the volume is kept, and an app with none uses and mounts nothing but `env`.
 An app whose manifest says `restart always` or `on-failure` is started again by the launcher when it is stopped, from the new files, so the manifest it runs with is the old one until it is stopped by other means (launcher(8)).
 
 After `--run` starts the app, `vx install` waits for its state to leave `stopped`, then for a second, and shows the system's log since just before the start (the node's `/dev/kprint`, log(1)): the lines the launcher and the app wrote, among them whatever the app printed, one line each as the console shows them, without the cpu server's lines for the sessions that read it.

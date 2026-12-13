@@ -107,7 +107,7 @@ echo "boot-devloop: the changed build replaced the running one"
 # 3. Tier 1, from the volume, against bootfs's lib/.
 grep -aq 'libswiftCore.so' "$work/in/t1/v1/devloop-t1" || fail "devloop-t1 isn't linked against the shared runtime"
 out=$work/t1a.out
-inst "$out" --run -m "$work/in/t1.manifest" "$at" "$work/in/t1/v1/devloop-t1" a || fail "vx install --run of devloop-t1 failed" "$out"
+inst "$out" --run -m "$work/in/t1.manifest" -g fs "$at" "$work/in/t1/v1/devloop-t1" a || fail "vx install --run of devloop-t1 failed" "$out"
 grep -q 'devloop-t1: version 1 args devloop-t1|a$' "$out" || fail "devloop-t1 didn't run from the volume" "$out"
 grep -q 'devloop-t1 running restarts 0 volume' "$out" || fail "devloop-t1 isn't running" "$out"
 session 'cat /svc/launcher/apps' "$work/apps.out"
@@ -135,7 +135,7 @@ echo "boot-devloop: a raw reload, a wrong manifest and a bootfs name are refused
 hot=/data/apps/hotvol/hot.status image=/data/apps/hotvol/hot/libminimalframe.so
 status() { session "cat $hot" "$work/hot.status"; cat "$work/hot.status"; }
 out=$work/hot0.out
-inst "$out" -n hotvol -m "$work/in/hotvol.manifest" "$at" "$work/in/hotvol/minimal-hot" || fail "vx install of minimal-hot as hotvol failed" "$out"
+inst "$out" -n hotvol -m "$work/in/hotvol.manifest" -g fs -g windows "$at" "$work/in/hotvol/minimal-hot" || fail "vx install of minimal-hot as hotvol failed" "$out"
 out=$work/hot1.out
 timeout 60 "$vx" reload --key "$key" -k "$node" "$at" "$work/in/libminimalframe.so" "$image" > "$out" 2>&1 || fail "vx reload of version 1 failed" "$out"
 session 'echo start hotvol >/svc/launcher/ctl' "$work/hotstart.out"

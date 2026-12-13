@@ -16,8 +16,8 @@ program NAME
 A manifest tells launcher(8) how to run one service: what program runs, what the process is given, and what it serves.
 The launcher reads every manifest in bootfs's `etc/manifests/`, checks them against each other, and starts the services in an order in which each comes after what it uses.
 An app may also have its manifest on fs(4)'s volume, in `apps/<name>/manifest` (an installed app, launcher(8)): then `service` is `<name>`, the directory's name, and `app` is required, `program` is the file `apps/<name>/bin/<program>` rather than bootfs's `bin/<name>`, and the launcher reads it when the app is installed, not at boot.
-Its directives are the program's own: `arg`, `describe`, `env`, `export`, `grant`, `hot`, `icon`, `mount`, `preferences`, `test`, `restart`, `srv` and `use` (of services the image has, which aren't apps).
-Any other directive is refused with its line and the reason `isn't allowed in an app on the volume`: `resource`, `programs`, `jobs`, `tracing`, `info`, `profile`, `gpupriority`, `cpucontrol`, `power`, `iommu`, `msi`, `reload`, `libraries`, `bootfs`, `bootdata`, `debuglog`, `launcher`, `clock`, `notegroup`, `shutdown` and `early` grant hardware, boot data, other programs' memory or the launcher's own tree, and stay with bootfs's manifests.
+Its directives are the program's own: `arg`, `describe`, `env`, `export`, `grant`, `hot`, `icon`, `mount`, `preferences`, `test`, `restart`, `srv` and `use`, of services the image has that aren't apps and that the app's install record grants (launcher(8)): `use env` is always granted, and `mount`, `use` or `grant` of any other service is refused with `service 'NAME' isn't granted to this app (its install record)`.
+Any other directive is refused with its line and the reason `isn't allowed in an app on the volume`: `resource`, `programs`, `jobs`, `tracing`, `info`, `profile`, `gpupriority`, `cpucontrol`, `power`, `iommu`, `msi`, `reload`, `libraries`, `bootfs`, `bootdata`, `debuglog`, `launcher`, `machine`, `clock`, `notegroup`, `shutdown` and `early` grant hardware, boot data, other programs' memory, the launcher's own tree or the right to restart the machine, and stay with bootfs's manifests.
 A guarded service's tree, the `esp` service's, which is the installed system's ESP (fatfs(4)), is refused to an app with `'esp' (a guarded service) isn't allowed in an app on the volume`, whether it is `use`d or `mount`ed: only bootfs's manifests have it.
 
 A manifest is directives, one a line, read as every directive file is: a name, then words split at spaces and tabs; `#` and what follows it are a comment, and blank lines are skipped.
@@ -151,12 +151,16 @@ app Notes
 mount /data fs/volume create
 ```
 
+with `fs` in `/data/apps/notes/grants`, its install record.
+
 # FILES
 
 : `etc/manifests/*.manifest`
   In bootfs, the manifests the launcher reads.
 : `/data/apps/<name>/manifest`
   An installed app's manifest, in an image that installs apps (launcher(8)).
+: `/data/apps/<name>/grants`
+  An installed app's install record: the services its manifest may `use` and `mount`, as words (`#` starts a comment); none if there is no file.
 
 # SEE ALSO
 

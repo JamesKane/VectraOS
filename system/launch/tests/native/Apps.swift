@@ -83,6 +83,7 @@ func volumeApps(_ ns: Namespace) {
   func app(_ name: String, _ manifest: String, in base: String = "/data/apps/") -> Bool {
     (try? ns.create(base + name, kind: .directory)) != nil && (try? ns.create(base + name + "/bin", kind: .directory)) != nil
       && put(ns, base + name + "/manifest", Array(manifest.utf8))
+      && put(ns, base + name + "/grants", Array("fs\n".utf8))
       && put(ns, base + name + "/bin/launch-app", program)
   }
   let manifest = "service va\nprogram launch-app\napp Volume Test App\nmount /data fs/volume create\narg --fixed\n"
