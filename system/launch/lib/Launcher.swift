@@ -823,7 +823,12 @@ public final class Launcher: @unchecked Sendable {
     defer { locked { if s.instances == instance { s.awaitingReady = false } } }
     let notReady = { (what: String) -> LaunchError in
       self.killInstance(s, instance)
-      self.locked { if s.instances == instance { s.state = "failed"; s.starting = false } }
+      self.locked {
+        guard s.instances == instance else { return }
+        // An end already seen (an `end`, say) says how it went itself.
+        if s.process != nil { s.state = "failed" }
+        s.starting = false
+      }
       return LaunchError("\(m.file):\(m.serviceLine): service '\(m.service)' \(what)")
     }
     if let export {
@@ -1156,6 +1161,7 @@ public final class Launcher: @unchecked Sendable {
         return nil
       }
       if s.startAsked {
+        s.startAsked = false
         s.restartAsked = false
         s.starting = true
         return ("started", false)
