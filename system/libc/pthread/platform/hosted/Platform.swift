@@ -39,18 +39,18 @@ enum Platform {
     let f: @convention(c) (UInt) -> Void
   }
 
-  static func start(_ entry: @convention(c) (UInt) -> Void, _ arg: UInt) -> (handle: UInt32, stack: UInt)? {
+  static func start(_ entry: @convention(c) (UInt) -> Void, _ arg: UInt, stackSize: Int) -> (handle: UInt32, stack: UInt)? {
     let e = Entry(f: entry)
     guard let t = try? Thread.spawn({ e.f(arg) }) else { return nil }
     return (t.release(), 0)
   }
-  static func join(_ handle: UInt32, _ stack: UInt) {
+  static func join(_ handle: UInt32, _ stack: UInt, stackSize: Int) {
     let h = Handle(raw: handle)
     try? Thread.join(h)
   }
   static func detach(_ handle: UInt32) { _ = Handle(raw: handle) }
   /// Hosted threads aren't pinned: ENOSYS.
   static func setCPUs(_ handle: UInt32?, _ mask: UInt64) -> Int32 { 38 }
-  static func exit(unmapping stack: UInt) -> Never { Thread.exit() }
-  static func finished(unmapping stack: UInt) {}
+  static func exit(unmapping stack: UInt, stackSize: Int) -> Never { Thread.exit() }
+  static func finished(unmapping stack: UInt, stackSize: Int) {}
 }

@@ -12,6 +12,7 @@ import CroiRuntime
 @_extern(c, "libc_review_getline") func libcReviewGetline() -> Int32
 @_extern(c, "libc_review_getdelim") func libcReviewGetdelim() -> Int32
 @_extern(c, "libc_review_strtok") func libcReviewStrtok() -> Int32
+@_extern(c, "libc_review_stack_size") func libcReviewStackSize() -> Int32
 @_extern(c, "libc_review_math") func libcReviewMath(_ which: Int32) -> Int32
 @_extern(c, "libc_review_fdopen_append") func libcReviewFdopenAppend() -> Int32
 @_extern(c, "libc_review_size_times_count") func libcReviewSizeTimesCount() -> Int32
@@ -29,6 +30,7 @@ enum LibcReviewSuite {
         check(libcReviewSizeTimesCount() != 0, "fwrite and fread refuse a size times a count that overflows")
         check(libcReviewGetline() != 0, "getline reads a line into a buffer it grows, then -1 at the end")
         check(libcReviewGetdelim() != 0, "getdelim stops after its delimiter")
+        check(libcReviewStackSize() != 0, "a thread made with pthread_attr_setstacksize has a stack that size")
         check(libcReviewStrtok() != 0, "strtok walks its tokens")
         check(libcReviewMath(0) != 0, "hypot(3, 4) is 5 and sqrt is a square root (it returned its argument)")
         check(libcReviewMath(1) != 0, "cbrt(-8) is -2")

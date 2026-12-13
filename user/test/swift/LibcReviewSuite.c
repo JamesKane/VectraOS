@@ -12,6 +12,7 @@
 
 #include <errno.h>
 #include <math.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -184,6 +185,26 @@ int libc_review_math(int which) {
     case 3: return fmin(three, four) == 3 && fmin(nan, four) == 4;
     default: return lround(half) == -3;
   }
+}
+
+static void *touch_stack(void *size) {
+  volatile char block[700 * 1024];
+  for (size_t i = 0; i < (size_t)size; i += 4096) block[i] = 1;
+  return block[0] == 1 ? size : NULL;
+}
+
+// A thread made with a stack size has one that big: 700 KiB of stack does not
+// fit the default 256 KiB, and fits what the attribute object asked for.
+int libc_review_stack_size(void) {
+  pthread_attr_t attr;
+  size_t asked = 0;
+  if (pthread_attr_init(&attr) != 0 || pthread_attr_setstacksize(&attr, 1 << 20) != 0) return 0;
+  if (pthread_attr_getstacksize(&attr, &asked) != 0 || asked != (1 << 20)) return 0;
+  pthread_t thread;
+  void *result = NULL;
+  if (pthread_create(&thread, &attr, touch_stack, (void *)(size_t)(600 * 1024)) != 0) return 0;
+  if (pthread_join(thread, &result) != 0) return 0;
+  return result == (void *)(size_t)(600 * 1024);
 }
 
 // strtok walks its tokens over its one saved place.
