@@ -17,8 +17,6 @@ double acosh(double x);
 double atanh(double x);
 double expm1(double x);
 double log1p(double x);
-double cbrt(double x);
-double hypot(double x, double y);
 float ldexpf(float x, int exponent);
 float frexpf(float x, int *exponent);
 float sinhf(float x);
