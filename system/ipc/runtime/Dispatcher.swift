@@ -199,6 +199,17 @@ public final class IPCDispatcher: @unchecked Sendable {
     return try insert(entry)
   }
 
+  /// As `watch`, of an object someone else owns (`object`, a handle's number):
+  /// the dispatcher binds it and closes nothing. The caller keeps it open for as
+  /// long as the watch lasts, and `unwatch`es it before it closes it, if the
+  /// watch has not ended: a closed handle's number may be another object's.
+  @discardableResult
+  public func watch(observing object: UInt32, signals: UInt32, _ handler: @escaping (UInt32) -> Bool) throws(Status)
+    -> UInt64
+  {
+    try insert(Entry(watch: object, signals: signals, observe: handler))
+  }
+
   /// Stops a watch (dropping its object) or a server (closing its
   /// channel): the dispatcher does it on its thread, as it does a wake,
   /// so no server is closed while it serves one.

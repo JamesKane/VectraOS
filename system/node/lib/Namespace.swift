@@ -89,9 +89,15 @@ public final class Namespace: @unchecked Sendable {
     }
 
     /// `body` on the member's channel; if that channel has closed (its
-    /// service ended) and the member can reconnect, once more on a new
-    /// one to the service's current instance.
-    func use<R: ~Copyable>(_ body: (inout NodeIPC.NodeClient) throws(NodeIPC.NodeClient.Failure) -> R)
+    /// service ended) and the member can reconnect, the member is given a new
+    /// channel to the service's current instance, and `body` runs once more
+    /// on it if it is `idempotent` (a walk, an open, a read, a stat, a
+    /// listing). A create or a remove may have been done before the channel
+    /// closed: the error is the caller's. Only a closed channel reconnects: a
+    /// timeout or a fid the server no longer has (`stale`) leaves the channel
+    /// as it is, which other fids opened on it rely on.
+    func use<R: ~Copyable>(idempotent: Bool = false,
+                           _ body: (inout NodeIPC.NodeClient) throws(NodeIPC.NodeClient.Failure) -> R)
       throws(NodeIPC.NodeClient.Failure) -> R
     {
       mutex.lock()
@@ -99,7 +105,7 @@ public final class Namespace: @unchecked Sendable {
       do throws(NodeIPC.NodeClient.Failure) {
         return try body(&client)
       } catch {
-        guard case .transport = error, reconnectLocked() else { throw error }
+        guard case .transport(.peerClosed) = error, reconnectLocked(), idempotent else { throw error }
         return try body(&client)
       }
     }
@@ -129,7 +135,7 @@ public final class Namespace: @unchecked Sendable {
     /// clone, sent without waiting for its server (node(5)'s `clone`), so
     /// a namespace handed over costs no round trip a member.
     func clone() throws(NodeIPC.NodeClient.Failure) -> Handle {
-      try use { (c: inout NodeIPC.NodeClient) throws(NodeIPC.NodeClient.Failure) in try Self.clone(&c) }
+      try use(idempotent: true) { (c: inout NodeIPC.NodeClient) throws(NodeIPC.NodeClient.Failure) in try Self.clone(&c) }
     }
 
     /// The client's end of a new channel, whose other end `client`'s
@@ -151,7 +157,7 @@ public final class Namespace: @unchecked Sendable {
 
     /// A new client at `names` below this member's node (none: a clone).
     func open(_ names: [String]) throws(NodeIPC.NodeClient.Failure) -> NodeIPC.NodeClient {
-      try use { (c: inout NodeIPC.NodeClient) throws(NodeIPC.NodeClient.Failure) in
+      try use(idempotent: true) { (c: inout NodeIPC.NodeClient) throws(NodeIPC.NodeClient.Failure) in
         try c.open(names.joined(separator: "/"))
       }
     }
@@ -172,7 +178,7 @@ public final class Namespace: @unchecked Sendable {
     func openFid(_ names: [String], stat fields: UInt32, ahead: UInt32) throws(NodeIPC.NodeClient.Failure)
       -> (fid: UInt32, stat: NodeIPC.Stat, ahead: [UInt8]?)?
     {
-      try use { (c: inout NodeIPC.NodeClient) throws(NodeIPC.NodeClient.Failure) in
+      try use(idempotent: true) { (c: inout NodeIPC.NodeClient) throws(NodeIPC.NodeClient.Failure) in
         guard keepsFids else { return nil }
         let fid = nextFid
         nextFid &+= 1
@@ -191,7 +197,7 @@ public final class Namespace: @unchecked Sendable {
     func open(_ names: [String], stat fields: UInt32, ahead: UInt32) throws(NodeIPC.NodeClient.Failure)
       -> NodeIPC.NodeClient.Opened
     {
-      try use { (c: inout NodeIPC.NodeClient) throws(NodeIPC.NodeClient.Failure) in
+      try use(idempotent: true) { (c: inout NodeIPC.NodeClient) throws(NodeIPC.NodeClient.Failure) in
         try c.open(names: names, stat: fields, ahead: ahead)
       }
     }
@@ -201,7 +207,7 @@ public final class Namespace: @unchecked Sendable {
   /// batches go on that channel, one at a time with the member's other
   /// calls, and its close (its deinit) goes with the member's next fid
   /// request. If the member's channel is made again (its service
-  /// restarted), the fid fails as a closed channel does.
+  /// restarted), the fid fails as `transport(badHandle)`, and the new channel is kept.
   public final class Fid: @unchecked Sendable {
     let member: Member
     let number: UInt32
@@ -219,7 +225,7 @@ public final class Namespace: @unchecked Sendable {
       -> NodeIPC.NodeClient.Done
     {
       let number = self.number
-      return try member.use { (c: inout NodeIPC.NodeClient) throws(NodeIPC.NodeClient.Failure) in
+      return try member.use(idempotent: Namespace.rereads(ops) && !open) { (c: inout NodeIPC.NodeClient) throws(NodeIPC.NodeClient.Failure) in
         try c.run(fid: number, ops, open: open, clunk: member.takeClunks())
       }
     }
@@ -242,6 +248,16 @@ public final class Namespace: @unchecked Sendable {
     switch consume channel {
     case .some(let c): NodeIPC.NodeClient(channel: c)
     case .none: nil
+    }
+  }
+
+  /// Whether `ops` only look: running them twice is running them once.
+  static func rereads(_ ops: [NodeIPC.Op]) -> Bool {
+    ops.allSatisfy {
+      switch $0 {
+      case .walk, .stat, .readdir, .read: true
+      case .write, .watch, .create, .remove: false
+      }
     }
   }
 
@@ -305,17 +321,27 @@ public final class Namespace: @unchecked Sendable {
   /// leading a relative path, kept). An empty relative path is `.`.
   public static func cleanname(_ path: String) -> String {
     let rooted = path.utf8.first == 0x2F
-    var out: [Substring] = []
-    for part in path.split(separator: "/") {
-      if part == "." { continue }
-      if part == ".." {
-        if let last = out.last, last != ".." { out.removeLast() } else if !rooted { out.append(part) }
+    var out: [[UInt8]] = []
+    // By bytes, as `clean` does: a Character is not a "/".
+    for part in path.utf8.split(separator: 0x2F) {
+      if part.count == 1, part.first == 0x2E { continue }
+      if part.count == 2, part.allSatisfy({ $0 == 0x2E }) {
+        if let last = out.last, last.count != 2 || last.contains(where: { $0 != 0x2E }) {
+          out.removeLast()
+        } else if !rooted {
+          out.append(Array(part))
+        }
         continue
       }
-      out.append(part)
+      out.append(Array(part))
     }
-    let joined = out.joined(separator: "/")
-    return rooted ? "/" + joined : (joined.isEmpty ? "." : joined)
+    var joined: [UInt8] = []
+    for (i, part) in out.enumerated() {
+      if i > 0 { joined.append(0x2F) }
+      joined += part
+    }
+    let text = String(decoding: joined, as: UTF8.self)
+    return rooted ? "/" + text : (text.isEmpty ? "." : text)
   }
 
   // MARK: Changing it
@@ -453,8 +479,9 @@ public final class Namespace: @unchecked Sendable {
         return try member.open(rest)
       } catch {
         failure = NamespaceError(error)
-        // A miss tries the next member; anything else is the answer.
-        if failure != .notFound { throw failure }
+        // A miss tries the next member (a name that isn't there, or a file where
+        // another member has the directory); anything else is the answer.
+        if failure != .notFound, failure != .node(.notDirectory) { throw failure }
       }
     }
     throw failure
@@ -474,7 +501,7 @@ public final class Namespace: @unchecked Sendable {
         return try member.open(rest, stat: fields, ahead: ahead)
       } catch {
         failure = NamespaceError(error)
-        if failure != .notFound { throw failure }
+        if failure != .notFound, failure != .node(.notDirectory) { throw failure }
       }
     }
     throw failure
@@ -505,7 +532,7 @@ public final class Namespace: @unchecked Sendable {
         return OpenedFile(client: opened.takeClient(), fid: nil, stat: stat, ahead: bytes)
       } catch {
         failure = NamespaceError(error)
-        if failure != .notFound { throw failure }
+        if failure != .notFound, failure != .node(.notDirectory) { throw failure }
       }
     }
     throw failure
@@ -648,7 +675,7 @@ public final class Namespace: @unchecked Sendable {
       for member in members {
         do throws(NodeIPC.NodeClient.Failure) {
           // A walk and a page of the listing in one batch.
-          let page = try member.use { (c: inout NodeIPC.NodeClient) throws(NodeIPC.NodeClient.Failure) in
+          let page = try member.use(idempotent: true) { (c: inout NodeIPC.NodeClient) throws(NodeIPC.NodeClient.Failure) in
             try c.list(rest.joined(separator: "/"), fields: fields)
           }
           found = true

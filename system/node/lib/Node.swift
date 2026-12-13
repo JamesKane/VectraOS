@@ -17,7 +17,7 @@ public enum NodeIPC {
     case isDirectory
     case exists
     case denied
-    /// A name that is empty, ".", longer than 255 bytes, or holds "/" or NUL.
+    /// A name that is empty, ".", "..", longer than 255 bytes, or holds "/" or NUL.
     case badName
     /// More than 16 names in one walk.
     case tooManyNames
@@ -343,8 +343,9 @@ extension NodeIPC {
   /// needs Unicode tables tier 0 doesn't link.)
   public static func isValidName(_ name: String) -> Bool {
     let utf8 = name.utf8
-    return !utf8.isEmpty && utf8.count <= 255 && !(utf8.count == 1 && utf8.first == 0x2E) && !utf8.contains(0x2F)
-      && !utf8.contains(0)
+    // "." and ".." are the walk's own: the parent is ".."; no node is called either.
+    let dots = utf8.allSatisfy { $0 == 0x2E } && utf8.count <= 2
+    return !utf8.isEmpty && utf8.count <= 255 && !dots && !utf8.contains(0x2F) && !utf8.contains(0)
   }
 
   /// The names of a path ("a/b/c"), split at its "/" bytes, empty ones

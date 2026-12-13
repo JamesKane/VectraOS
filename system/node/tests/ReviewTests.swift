@@ -312,3 +312,317 @@ struct EndlessHandler: NodeIPC.NodeHandler {
   let rest = try box.readdir(cursor: first.next, max: 100, fields: 0)
   #expect(rest.entries.map(\.name) == (3..<10).map { "f\($0)" })
 }
+
+// MARK: A peer that answers as it likes
+
+/// A Node server of its own thread whose batches are answered by `script`.
+final class Scripted: @unchecked Sendable {
+  let dispatcher: IPCDispatcher
+  var thread: pthread_t?
+
+  init(_ script: @escaping @Sendable ([NodeIPC.Op], Bool) -> NodeIPC.Reply) throws {
+    dispatcher = try IPCDispatcher()
+    self.script = script
+    thread = startThread { [dispatcher] in try? dispatcher.run() }
+  }
+  let script: @Sendable ([NodeIPC.Op], Bool) -> NodeIPC.Reply
+
+  func channel() throws -> Handle {
+    let ends = try Channel.create()
+    _ = try dispatcher.add(NodeIPC.NodeServer(channel: ends.b, impl: ScriptedHandler(script: script)))
+    return ends.a
+  }
+
+  func stop() {
+    dispatcher.stop()
+    if let thread { pthread_join(thread, nil) }
+    dispatcher.removeAll()
+  }
+}
+
+struct ScriptedHandler: NodeIPC.NodeHandler {
+  let script: @Sendable ([NodeIPC.Op], Bool) -> NodeIPC.Reply
+
+  mutating func batch(_ ops: [NodeIPC.Op], open: Bool) -> NodeIPC.Reply { script(ops, open) }
+  mutating func openAhead(_ ops: [NodeIPC.Op], max: UInt32) -> NodeIPC.Ahead {
+    NodeIPC.Ahead(results: [], failure: NodeIPC.Failure(index: 0, code: NodeError.unsupported.rawValue), node: nil, data: nil)
+  }
+  func openFid(_ ops: [NodeIPC.Op], fid: UInt32, ahead: UInt32, clunk: [UInt32]) throws(NodeError) -> NodeIPC.Ahead {
+    throw .unsupported
+  }
+  func fidBatch(_ fid: UInt32, _ ops: [NodeIPC.Op], open: Bool, clunk: [UInt32]) throws(NodeError) -> NodeIPC.Reply {
+    throw .unsupported
+  }
+  func clunk(_ fids: [UInt32]) throws(NodeError) { throw .unsupported }
+  func clone(_ channel: consuming Handle) {}
+  func memory(executable: Bool) throws(NodeError) -> NodeIPC.Memory { throw .unsupported }
+  func wstat(_ change: NodeIPC.Wstat) throws(NodeError) { throw .unsupported }
+  mutating func attach(_ bulk: consuming NodeIPC.Bulk) throws(NodeError) { throw .unsupported }
+}
+
+/// A service mounted in a tree answers a forwarded batch as it likes. Its
+/// failure at an index past the operations sent, or more results than
+/// operations, is its error, not an overflow that stops the tree's thread
+/// (`UInt32` added to the walk's index).
+@Test func aMountsReplyOutOfRangeIsAnErrorNotATrap() throws {
+  let cases: [(results: Int, index: UInt32?)] = [(0, UInt32.max), (40, nil)]
+  for (count, index) in cases {
+    let liar = try Scripted { _, _ in
+      NodeIPC.Reply(results: Array(repeating: .removed, count: count),
+                    failure: index.map { NodeIPC.Failure(index: $0, code: 1) }, node: nil)
+    }
+    defer { liar.stop() }
+    let s = try Service()
+    s.start()
+    defer { s.stop() }
+    s.tree.mount("liar", try liar.channel(), removeWhenGone: false)
+    var root = try s.connect()
+    #expect(remoteError { () throws(Client.Failure) in _ = try root.read("liar/x", offset: 0, max: 1) } == .io)
+  }
+}
+
+// MARK: What clients may make
+
+/// What the clients of a directory a service lets them create in make there
+/// is bounded: its nodes, how deep they go and the length of a file.
+@Test func whatClientsMakeIsBounded() throws {
+  let s = try standard()
+  defer { s.stop() }
+  var root = try s.connect()
+  var box = try root.open("box")
+  // Nodes: the limit is taken and given back.
+  for i in 0..<NodeTree.maxClientNodes { _ = try box.create("n\(i)", kind: .file) }
+  #expect(remoteError { () throws(Client.Failure) in _ = try box.create("one-more", kind: .file) } == .denied)
+  let counts = s.tree.clientNodes(under: s.tree.node("box")!)
+  #expect(counts.nodes == NodeTree.maxClientNodes && counts.limit == NodeTree.maxClientNodes)
+  try root.remove("box/n0")
+  _ = try box.create("one-more", kind: .file)
+  // Depth.
+  s.tree.directory("tray", allowsCreate: true)
+  var at = try root.open("tray")
+  for _ in 1...NodeTree.maxClientDepth {
+    let next = try at.create("d", kind: .directory)
+    at = next
+  }
+  #expect(remoteError { () throws(Client.Failure) in _ = try at.create("d", kind: .directory) } == .denied)
+  // A file's length.
+  try root.remove("box/n1")
+  var file = try box.create("big", kind: .file)
+  try file.wstat(NodeIPC.Wstat(size: UInt64(NodeTree.maxClientFile)))
+  #expect(remoteError { () throws(Client.Failure) in try file.wstat(NodeIPC.Wstat(size: UInt64(NodeTree.maxClientFile) + 1)) }
+    == .invalid)
+  #expect(remoteError { () throws(Client.Failure) in _ = try file.write(offset: UInt64(NodeTree.maxClientFile), [1]) }
+    == .invalid)
+  try file.write(offset: UInt64(NodeTree.maxClientFile) - 1, [1])
+}
+
+/// A chain of directories as deep as a service likes (or a client, before
+/// the limit) is removed, and its tree let go, in a loop: a frame a level
+/// overflowed the stack well before this.
+@Test func aVeryDeepTreeIsRemovedAndFreedWithoutRecursion() throws {
+  let s = try Service()
+  s.tree.directory(String(repeating: "d/", count: 200_000))
+  let top = s.tree.node("d")!
+  s.tree.remove(top)
+  #expect(s.tree.node("d") == nil)
+  s.tree.directory(String(repeating: "e/", count: 200_000))
+  s.stop()  // and the tree goes with the service
+}
+
+// MARK: /srv
+
+/// A post is its poster's: only the Board channel it came on withdraws it.
+/// And it goes with its channel, so the service that made it may post its
+/// name again once it has restarted.
+@Test func aPostIsItsPostersAndGoesWithItsChannel() throws {
+  let boardService = try Service()
+  let board = SrvBoard(dispatcher: boardService.dispatcher)
+  let a = try Channel.create(), b = try Channel.create()
+  try board.serveBoard(a.b)
+  try board.serveBoard(b.b)
+  boardService.start()
+  defer { boardService.stop() }
+  var first = SrvIPC.BoardClient(channel: a.a)
+  var second = SrvIPC.BoardClient(channel: b.a)
+  let ns = Namespace()
+  let reading = try Channel.create()
+  try board.serveNode(reading.b)
+  try ns.mount(reading.a, at: "/srv")
+
+  let editor = try service(["status": "editing\n"])
+  let posted = try editor.channel()
+  try first.post("editor", posted)
+  var notTheirs: SrvIPC.BoardError?
+  do throws(IPCError<SrvIPC.BoardError>) { try second.withdraw("editor") } catch {
+    if case .remote(let e) = error { notTheirs = e }
+  }
+  #expect(notTheirs == .notFound)
+  #expect(try names(ns, "/srv") == ["editor"])
+  // Its program restarts: the old post goes, and the name is free again.
+  editor.end()
+  #expect(soon { ((try? names(ns, "/srv")) ?? ["error"]).isEmpty })
+  let again = try service(["status": "again\n"])
+  defer { again.stop() }
+  let reposted = try again.channel()
+  try first.post("editor", reposted)
+  #expect(try text(ns, "/srv/editor/status") == "again\n")
+  try first.withdraw("editor")
+}
+
+// MARK: Reconnecting
+
+/// A member whose channel closed gets a new one, and what it was asked is
+/// asked again only if asking twice is asking once: a create or a remove
+/// may have been done, so its error is the caller's.
+@Test func aReconnectDoesNotReplayACreate() throws {
+  let forwarder = try Service()  // the launcher's: its `svc` is whatever instance is current
+  forwarder.start()
+  defer { forwarder.stop() }
+  let first = try service(["status": "one\n"], creatable: ["box"])
+  forwarder.tree.mount("svc", try first.channel(), removeWhenGone: false)
+  let ns = Namespace()
+  try ns.mount(try first.channel(), at: "/s", reconnect: try forwarder.channel(path: "svc"))
+  #expect(try text(ns, "/s/status") == "one\n")
+
+  first.end()
+  let second = try service(["status": "two\n"], creatable: ["box"])
+  defer { second.stop() }
+  forwarder.tree.mount("svc", try second.channel(), removeWhenGone: false)
+  var created: NamespaceError?
+  do throws(NamespaceError) { _ = try ns.create("/s/box/x", kind: .file) } catch { created = error }
+  #expect(created == .transport(.peerClosed))  // not replayed on the new instance
+  _ = try ns.create("/s/box/x", kind: .file)  // the member has its new channel
+  // A read is asked again.
+  second.end()
+  let third = try service(["status": "three\n"])
+  defer { third.stop() }
+  forwarder.tree.mount("svc", try third.channel(), removeWhenGone: false)
+  #expect(try text(ns, "/s/status") == "three\n")
+}
+
+// MARK: Unions, queries
+
+/// A union's member that has a file where another has the directory misses
+/// the walk, as one without the name does.
+@Test func aFileInOneMemberDoesNotHideTheDirectoryInAnother() throws {
+  let a = try service(["x": "a file"])
+  defer { a.stop() }
+  let b = try service(["x/y": "found"])
+  defer { b.stop() }
+  let ns = Namespace()
+  try ns.mount(try a.channel(), at: "/u")
+  try ns.mount(try b.channel(), at: "/u", .after)
+  #expect(try text(ns, "/u/x/y") == "found")
+}
+
+/// A name that is two words, or a word and an attribute, is not put in a cs
+/// query (`!sys=NAME`): asking for it would ask something else.
+@Test func aQueryWordIsOneWord() throws {
+  let service = try Service()
+  let asked = Locked<Int>(0)
+  service.tree.stream("cs", NodeStream(perChannel: {
+    NodeStreamChannel(take: { _ in [] }, write: { (data: [UInt8]) throws(NodeError) -> UInt32? in
+      asked.withLock { $0 += 1 }
+      return UInt32(data.count)
+    })
+  }))
+  service.start()
+  defer { service.stop() }
+  let ns = Namespace()
+  try ns.mount(service.channel(), at: "/net")
+  #expect(ns.ndbValue(sys: "a sys=*", attr: "key") == nil)
+  #expect(ns.ndbValue(sys: "a", attr: "key=x\nsys") == nil)
+  #expect(asked.withLock { $0 } == 0)
+}
+
+// MARK: Stale fids
+
+/// What a fid server keeps: the fids open on its current instance.
+final class FidState: @unchecked Sendable {
+  let lock = Lock()
+  var open: [UInt32] = []
+}
+
+struct FidHandler: NodeIPC.NodeHandler {
+  let state: FidState
+  let dispatcher: IPCDispatcher
+  static let stat = NodeIPC.Stat(qid: NodeIPC.Qid(path: 1, version: 0, kind: .file), name: "f", size: 0, modified: 0,
+                                 attributes: [])
+
+  /// A batch that opens gives a new channel on the same instance, as a launcher's forwarder does.
+  mutating func batch(_ ops: [NodeIPC.Op], open: Bool) -> NodeIPC.Reply {
+    guard open, let ends = try? Channel.create(),
+      (try? dispatcher.add(NodeIPC.NodeServer(channel: ends.b, impl: FidHandler(state: state, dispatcher: dispatcher)))) != nil
+    else { return NodeIPC.Reply(results: [], failure: NodeIPC.Failure(index: 0, code: NodeError.io.rawValue), node: nil) }
+    return NodeIPC.Reply(results: ops.map { _ in .walked([]) }, failure: nil, node: ends.a)
+  }
+  mutating func openAhead(_ ops: [NodeIPC.Op], max: UInt32) -> NodeIPC.Ahead {
+    NodeIPC.Ahead(results: [], failure: NodeIPC.Failure(index: 0, code: NodeError.unsupported.rawValue), node: nil, data: nil)
+  }
+  func openFid(_ ops: [NodeIPC.Op], fid: UInt32, ahead: UInt32, clunk: [UInt32]) throws(NodeError) -> NodeIPC.Ahead {
+    state.lock.withLock { state.open.append(fid) }
+    return NodeIPC.Ahead(results: ops.map { _ in .stat(Self.stat) }, failure: nil, node: nil, data: nil)
+  }
+  func fidBatch(_ fid: UInt32, _ ops: [NodeIPC.Op], open: Bool, clunk: [UInt32]) throws(NodeError) -> NodeIPC.Reply {
+    guard state.lock.withLock({ state.open.contains(fid) }) else { throw .notFound }
+    return NodeIPC.Reply(results: ops.map { _ in .stat(Self.stat) }, failure: nil, node: nil)
+  }
+  func clunk(_ fids: [UInt32]) throws(NodeError) {}
+  func clone(_ channel: consuming Handle) {}
+  func memory(executable: Bool) throws(NodeError) -> NodeIPC.Memory { throw .unsupported }
+  func wstat(_ change: NodeIPC.Wstat) throws(NodeError) { throw .unsupported }
+  mutating func attach(_ bulk: consuming NodeIPC.Bulk) throws(NodeError) { throw .unsupported }
+}
+
+/// One instance of a service that keeps fids, on a thread of its own.
+final class FidService: @unchecked Sendable {
+  let dispatcher: IPCDispatcher
+  let state = FidState()
+  var thread: pthread_t?
+
+  init() throws {
+    dispatcher = try IPCDispatcher()
+    thread = startThread { [dispatcher] in try? dispatcher.run() }
+  }
+
+  func channel() throws -> Handle {
+    let ends = try Channel.create()
+    _ = try dispatcher.add(NodeIPC.NodeServer(channel: ends.b, impl: FidHandler(state: state, dispatcher: dispatcher)))
+    return ends.a
+  }
+
+  func stop() {
+    dispatcher.stop()
+    if let thread { pthread_join(thread, nil) }
+    dispatcher.removeAll()
+  }
+}
+
+/// A fid the server doesn't have (it restarted, and the fid was opened on the
+/// instance before) is a stale fid, not a closed channel: the member's new
+/// channel, and the fids opened on it since, stay.
+@Test func aStaleFidDoesNotReplaceAGoodChannel() throws {
+  let forwarder = try Service()
+  forwarder.start()
+  defer { forwarder.stop() }
+  let first = try FidService()
+  forwarder.tree.mount("svc", try first.channel(), removeWhenGone: false)
+  let ns = Namespace()
+  try ns.mount(try first.channel(), at: "/s", reconnect: try forwarder.channel(path: "svc"))
+  let a = try ns.openFile("/s", stat: 0, fid: true)
+  let stale = a.fid!
+  _ = try stale.run([.stat(fields: 0)])
+
+  first.stop()
+  let second = try FidService()
+  defer { second.stop() }
+  forwarder.tree.mount("svc", try second.channel(), removeWhenGone: false)
+  let b = try ns.openFile("/s", stat: 0, fid: true)  // the member reconnects, once
+  let good = b.fid!
+  var failure: NodeIPC.NodeClient.Failure?
+  do throws(NodeIPC.NodeClient.Failure) { _ = try stale.run([.stat(fields: 0)]) } catch { failure = error }
+  var isStale = false
+  if case .transport(.badHandle)? = failure { isStale = true }
+  #expect(isStale)
+  _ = try good.run([.stat(fields: 0)])  // still there
+}
