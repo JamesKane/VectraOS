@@ -253,7 +253,7 @@ set(_swift_test_sources ${_user_dir}/test/swift/Main.swift ${_user_dir}/test/swi
     ${_user_dir}/test/swift/IdleSuite.swift ${_user_dir}/test/swift/RingSuite.swift
     ${_user_dir}/test/swift/DebuglogSuite.swift ${_user_dir}/test/swift/PortRingSuite.swift
     ${_user_dir}/test/swift/FloorSuite.swift ${_user_dir}/test/swift/FloorReviewSuite.swift
-    ${_user_dir}/test/swift/LibcSuite.swift
+    ${_user_dir}/test/swift/LibcSuite.swift ${_user_dir}/test/swift/LibcReviewSuite.swift
     ${_user_dir}/test/swift/NoteSuite.swift ${_user_dir}/test/swift/BoundarySuite.swift
     ${_user_dir}/test/swift/CryptoSuite.swift ${_crypto_sources}
     ${_user_dir}/test/swift/GateSuite.swift ${_gate_sources}
@@ -270,12 +270,12 @@ croi_user_binary(${_user_bin}
   LINKER_SCRIPT ${_user_dir}/test/user.ld
   INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/lib/ring)
 set(_swift_test ${CMAKE_CURRENT_BINARY_DIR}/swifttest.elf)
-croi_user_program(${_swift_test} PIE SOURCES ${_user_dir}/test/swift/LibcSuite.c ${_user_dir}/test/swift/LibcSuiteText.c ${_user_dir}/test/swift/DebugEntrySuite.c ${_crypto_accel}
+croi_user_program(${_swift_test} PIE SOURCES ${_user_dir}/test/swift/LibcSuite.c ${_user_dir}/test/swift/LibcSuiteText.c ${_user_dir}/test/swift/LibcReviewSuite.c ${_user_dir}/test/swift/DebugEntrySuite.c ${_crypto_accel}
   INCLUDES ${PROJECT_SOURCE_DIR}/crypto/accel/include SWIFT ${_swift_test_sources})
 # The same as a fixed-address program with a dynamic section and no
 # relocations (Todhchai's dlopen hosts, linked --export-dynamic).
 set(_swift_test_exec ${CMAKE_CURRENT_BINARY_DIR}/swifttestexec.elf)
-croi_user_program(${_swift_test_exec} EXPORT_DYNAMIC SOURCES ${_user_dir}/test/swift/LibcSuite.c ${_user_dir}/test/swift/LibcSuiteText.c ${_user_dir}/test/swift/DebugEntrySuite.c ${_crypto_accel}
+croi_user_program(${_swift_test_exec} EXPORT_DYNAMIC SOURCES ${_user_dir}/test/swift/LibcSuite.c ${_user_dir}/test/swift/LibcSuiteText.c ${_user_dir}/test/swift/LibcReviewSuite.c ${_user_dir}/test/swift/DebugEntrySuite.c ${_crypto_accel}
   INCLUDES ${PROJECT_SOURCE_DIR}/crypto/accel/include SWIFT ${_swift_test_sources})
 set_source_files_properties(testprograms.S PROPERTIES
   OBJECT_DEPENDS "${_user_bin};${_swift_test};${_swift_test_exec}"

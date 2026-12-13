@@ -55,6 +55,7 @@ enum LibcSuite {
         check(libcSuiteAffinity() != 0, "sched_setaffinity and pthread_setaffinity_np keep the thread to its CPUs")
         deadlineAffinity()
         text()
+        LibcReviewSuite.run()
         print("swift: libc passed")
     }
 
