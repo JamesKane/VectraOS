@@ -1,7 +1,7 @@
 page math 2
 summary mathematical functions
-names math floor ceil trunc round roundeven rint nearbyint fabs sqrt exp exp2 log log2 log10 sin cos tan atan atan2 asin acos pow floorf ceilf truncf roundf roundevenf rintf nearbyintf fabsf sqrtf expf exp2f logf log2f log10f sinf cosf tanf atanf atan2f asinf acosf powf copysign fmod remainder copysignf fmodf remainderf fma fmaf ldexp scalbn frexp modf modff
-src system/libc/include/math.h system/libc/math/Exact.swift system/libc/math/Transcendental.swift system/libc/math/Inverse.swift system/libc/math/Power.swift system/libc/native/Exports.swift
+names math floor ceil trunc round roundeven rint nearbyint fabs fmax fmin hypot cbrt lround sqrt exp exp2 log log2 log10 sin cos tan atan atan2 asin acos pow floorf ceilf truncf roundf roundevenf rintf nearbyintf fabsf sqrtf expf exp2f logf log2f log10f sinf cosf tanf atanf atan2f asinf acosf powf copysign fmod remainder copysignf fmodf remainderf fma fmaf ldexp scalbn frexp modf modff
+src system/libc/include/math.h system/libc/math/Exact.swift system/libc/math/Transcendental.swift system/libc/math/Inverse.swift system/libc/math/Power.swift system/libc/math/Extras.swift system/libc/native/Exports.swift
 keys libm floating point rounding sine cosine tangent arctangent power logarithm square root
 lang c
 
@@ -18,6 +18,11 @@ double roundeven(double x);
 double rint(double x);
 double nearbyint(double x);
 double fabs(double x);
+double fmax(double x, double y);
+double fmin(double x, double y);
+double hypot(double x, double y);
+double cbrt(double x);
+long lround(double x);
 double sqrt(double x);
 double exp(double x);
 double exp2(double x);
@@ -80,7 +85,9 @@ These have one right answer and give it, bit for bit as glibc does.
 `round` rounds to nearest with ties away from zero, and `roundeven` with ties to even.
 `rint` and `nearbyint` round to nearest, ties to even: there is no `<fenv.h>`, the rounding mode never changes, and neither raises the inexact exception.
 `fabs` and `copysign` act on the sign bit.
-`sqrt` is the processor's instruction, correctly rounded.
+`fmax` and `fmin` return the larger and the smaller of two numbers, and the number when the other is a NaN; of `+0` and `-0`, `fmax` returns `+0` and `fmin` `-0`.
+`lround` rounds to nearest with ties away from zero, as a `long`; a NaN, or a value no `long` holds, gives `LONG_MIN`.
+`sqrt` and `sqrtf` are correctly rounded, computed in integers (the processor's instruction is not used, so they are slower than one).
 `fmod` and `remainder` are exact; the quotient is rounded toward zero for `fmod` and to nearest, ties to even, for `remainder`.
 `fma` computes x times y plus z rounded once; `fmaf` rounds once to `float`.
 `ldexp` and `scalbn` (the radix is 2, so they are the same function) return x times 2 to the <n>, rounded once.
@@ -90,7 +97,7 @@ These have one right answer and give it, bit for bit as glibc does.
 
 ## Transcendental functions
 
-`exp`, `exp2`, `log`, `log2`, `log10`, `sin`, `cos`, `tan`, `atan`, `atan2`, `asin`, `acos` and `pow` are within one unit in the last place of the true value, measured against glibc; they are not always correctly rounded.
+`exp`, `exp2`, `log`, `log2`, `log10`, `sin`, `cos`, `tan`, `atan`, `atan2`, `asin`, `acos`, `pow`, `hypot` and `cbrt` are within one unit in the last place of the true value, measured against glibc; they are not always correctly rounded.
 The `float` versions (`expf`, `sinf` and the rest) compute the `double` result and round it, so they can differ from the correctly rounded `float` in rare cases.
 `exp` of a large argument is infinity, and of a very negative one zero.
 `log` of a negative number is NaN and of zero is negative infinity.
@@ -112,4 +119,4 @@ stdlib(2)
 # BUGS
 
 No function sets `errno` or raises a floating-point exception, and `math_errhandling` is not defined.
-The header declares no hyperbolic functions, `cbrt`, `hypot`, `expm1`, `log1p`, `fmin`, `fmax`, `lround`, `lrint`, `nan`, `ilogb` or `logb`, no `long double` functions, and no `M_PI_2` and the other constants but `M_PI` and `M_E`.
+The header declares no hyperbolic functions, `expm1`, `log1p`, `llround`, `lrint`, `nan`, `ilogb` or `logb`, no `long double` functions, and no `M_PI_2` and the other constants but `M_PI` and `M_E`.

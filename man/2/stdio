@@ -1,6 +1,6 @@
 page stdio 2
 summary standard streams, file streams, formatted output and input from strings
-names stdio printf fprintf snprintf sprintf vprintf vfprintf vsnprintf vsprintf asprintf vasprintf sscanf vsscanf fputc putc putchar fputs puts fwrite fflush fgetc getc getchar ungetc fgets fread feof ferror clearerr fopen fdopen fclose fileno setvbuf setbuf fseek fseeko ftell ftello rewind fgetpos fsetpos remove rename flockfile funlockfile ftrylockfile
+names stdio printf fprintf snprintf sprintf vprintf vfprintf vsnprintf vsprintf asprintf vasprintf sscanf vsscanf fputc putc putchar fputs puts fwrite fflush fgetc getc getchar ungetc fgets getline getdelim fread perror feof ferror clearerr fopen fdopen fclose fileno setvbuf setbuf fseek fseeko ftell ftello rewind fgetpos fsetpos remove rename flockfile funlockfile ftrylockfile
 src system/libc/include/stdio.h system/libc/native/stdio.c system/libc/native/Streams.swift system/libc/stdio/Format.swift system/libc/stdio/Decimal.swift system/libc/stdio/Scan.swift system/libc/native/Exports.swift system/fdio/native/Exports.swift
 keys printf scanf format stream stdout stderr stdin file fopen buffer seek character line
 lang c
@@ -47,6 +47,11 @@ int getchar(void);
 int ungetc(int c, FILE *f);
 char *fgets(char *__restrict s, int n, FILE *__restrict f);
 size_t fread(void *__restrict p, size_t size, size_t n, FILE *__restrict f);
+ssize_t getline(char **__restrict line, size_t *__restrict size,
+                FILE *__restrict f);
+ssize_t getdelim(char **__restrict line, size_t *__restrict size,
+                 int delimiter, FILE *__restrict f);
+void perror(const char *s);
 
 int feof(FILE *f);
 int ferror(FILE *f);
@@ -161,6 +166,8 @@ A number is the longest start of the input, within the width, that is or begins 
 
 `fgetc`, `getc` and `getchar` return the next byte as an `unsigned char`, or `EOF` at the end of input or on an error.
 `fgets` reads up to <n> - 1 bytes, stopping after a newline, terminates them with a NUL and returns <s>; it returns a null pointer if it read nothing.
+`getline` and `getdelim` read up to and including a newline (or <delimiter>) into <line>, a buffer of malloc's that they grow and whose size they keep in <size> (start with a null <line> and a <size> of 0); the text ends in a NUL, and the length returned does not count it, or -1 at the end of the input with nothing read, or on an error.
+`perror` writes <s> and a colon and a space (if <s> is not empty), the message of `errno` and a newline to `stderr`.
 `fread` reads up to <n> items of <size> bytes and returns the number of whole items read; a product that overflows a `size_t` reads nothing, sets the error indicator and fails with `EOVERFLOW`.
 
 `feof` and `ferror` return the end-of-file and error indicators of a stream; `clearerr` clears both.
@@ -189,7 +196,7 @@ unistd(2), stdlib(2), string(2), fcntl(2), stat(2), locale(2)
 A program that needs its diagnostics on standard error uses `fwrite` or `write` of unistd(2).
 
 A file stream has no lock: two threads may not use one at once.
-There is no `scanf` or `fscanf` from a stream, no `freopen`, `tmpfile`, `popen`, `perror` or `getline`, and no wide-character streams.
+There is no `scanf` or `fscanf` from a stream, no `freopen`, `tmpfile` or `popen`, and no wide-character streams.
 Mixing `getchar` with `read(0, ...)` loses data: the stream keeps what it read ahead.
 `fread` and `fgets` on `stdin` cannot tell an error from the end of input.
 Switching a stream over a pipe from reading to writing loses what it had read ahead.

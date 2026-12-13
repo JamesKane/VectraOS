@@ -19,6 +19,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 #include "td_stdio_shim.h"
@@ -250,6 +251,61 @@ int ungetc(int c, FILE *f) {
   in_buffer[--in_at] = (unsigned char)c;
   f->eof = 0;
   return (unsigned char)c;
+}
+
+// POSIX's getdelim: a line (or a record up to `delimiter`) read into a buffer of
+// malloc's that grows as needed; its length without the NUL, or -1 at the end of
+// the input with nothing read (or on an error: errno says).
+ssize_t getdelim(char **line, size_t *size, int delimiter, FILE *f) {
+  if (line == NULL || size == NULL) {
+    errno = EINVAL;
+    return -1;
+  }
+  if (*line == NULL) *size = 0;  // a null buffer is no buffer, whatever the size says
+  size_t n = 0;
+  for (;;) {
+    int c = fgetc(f);
+    if (c == EOF) {
+      if (n == 0 || ferror(f)) return -1;
+      break;
+    }
+    if (n + 2 > *size) {
+      size_t wanted = *size < 120 ? 120 : *size * 2;
+      if (wanted < *size || wanted > (size_t)INTPTR_MAX) {
+        errno = EOVERFLOW;
+        return -1;
+      }
+      char *grown = realloc(*line, wanted);
+      if (grown == NULL) {
+        errno = ENOMEM;
+        return -1;
+      }
+      *line = grown;
+      *size = wanted;
+    }
+    (*line)[n++] = (char)c;
+    if (c == delimiter) break;
+  }
+  (*line)[n] = 0;
+  return (ssize_t)n;
+}
+
+ssize_t getline(char **line, size_t *size, FILE *f) { return getdelim(line, size, '\n', f); }
+
+// perror: <s> and a colon and a space when <s> is not empty, then the message for
+// errno and a newline, to stderr in one write.
+void perror(const char *s) {
+  const char *message = strerror(errno);
+  char text[256];
+  size_t n = 0;
+  if (s != NULL && s[0] != 0) {
+    for (; s[n] != 0 && n < 120; n++) text[n] = s[n];
+    text[n++] = ':';
+    text[n++] = ' ';
+  }
+  for (size_t i = 0; message[i] != 0 && n < sizeof text - 1; i++) text[n++] = message[i];
+  text[n++] = '\n';
+  fwrite(text, 1, n, stderr);
 }
 
 char *fgets(char *s, int n, FILE *f) {

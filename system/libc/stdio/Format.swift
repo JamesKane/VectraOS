@@ -73,7 +73,7 @@ func format<A: FormatArguments, S: FormatSink>(_ format: UnsafePointer<UInt8>, _
       i += 1
     } else {
       while unsafe format[i] >= 0x30 && format[i] <= 0x39 {
-        if spec.width > maxNumber { return overflowed() }
+        if spec.width > (Int(Int32.max) - Int(unsafe format[i] - 0x30)) / 10 { return overflowed() }
         spec.width = spec.width * 10 + Int(unsafe format[i] - 0x30)
         i += 1
       }
@@ -88,7 +88,7 @@ func format<A: FormatArguments, S: FormatSink>(_ format: UnsafePointer<UInt8>, _
       } else {
         var p = 0
         while unsafe format[i] >= 0x30 && format[i] <= 0x39 {
-          if p > maxNumber { return overflowed() }
+          if p > (Int(Int32.max) - Int(unsafe format[i] - 0x30)) / 10 { return overflowed() }
           p = p * 10 + Int(unsafe format[i] - 0x30)
           i += 1
         }
@@ -170,10 +170,6 @@ func format<A: FormatArguments, S: FormatSink>(_ format: UnsafePointer<UInt8>, _
   }
   return count
 }
-
-/// The largest width or precision before one more digit passes INT_MAX
-/// (C23 §7.23.6.1: a count past it is EOVERFLOW).
-let maxNumber = (Int(Int32.max) - 9) / 10
 
 /// A width or precision past INT_MAX: -1 with EOVERFLOW.
 func overflowed() -> Int {

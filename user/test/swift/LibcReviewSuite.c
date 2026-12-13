@@ -11,6 +11,7 @@
 // descriptors fail as theirs do (EBADF).
 
 #include <errno.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,9 +34,11 @@ ssize_t read(int fd, void *buffer, size_t count) {
   return (ssize_t)k;
 }
 
+static int seeked_to_end;
+
 off_t lseek(int fd, off_t offset, int whence) {
   (void)offset;
-  (void)whence;
+  if (fd == PIPE_FD && whence == SEEK_END) seeked_to_end = 1;
   errno = fd == PIPE_FD ? ESPIPE : EBADF;
   return -1;
 }
@@ -107,4 +110,88 @@ int libc_review_flush_pipe_stream(void) {
   int second = fgetc(f);
   fclose(f);
   return first == 'h' && flushed == 0 && second == 'e';
+}
+
+// A stream fdopen'd "a" puts its writes at the end of the file whether or
+// not the descriptor was opened O_APPEND: the flush seeks to the end first
+// (the fake descriptor's write then fails, which the stream reports).
+int libc_review_fdopen_append(void) {
+  seeked_to_end = 0;
+  FILE *f = fdopen(PIPE_FD, "a");
+  if (f == NULL) return 0;
+  fputc('x', f);
+  fflush(f);
+  int ok = seeked_to_end;
+  clearerr(f);
+  fclose(f);
+  return ok;
+}
+
+// fwrite and fread of a size times a count that overflows size_t do nothing,
+// set the stream's error and say EOVERFLOW.
+int libc_review_size_times_count(void) {
+  char byte = 0;
+  errno = 0;
+  size_t wrote = fwrite(&byte, SIZE_MAX / 2, 3, stdout);
+  int write_ok = wrote == 0 && errno == EOVERFLOW && ferror(stdout);
+  clearerr(stdout);
+  errno = 0;
+  size_t got = fread(&byte, SIZE_MAX / 2, 3, stdin);
+  int read_ok = got == 0 && errno == EOVERFLOW && ferror(stdin);
+  clearerr(stdin);
+  return write_ok && read_ok;
+}
+
+// getline reads the pipe's one line into a buffer of malloc's that it grows;
+// the end of the input then is -1.
+int libc_review_getline(void) {
+  pipe_at = 0;
+  FILE *f = fdopen(PIPE_FD, "r");
+  if (f == NULL) return 0;
+  char *line = NULL;
+  size_t size = 0;
+  ssize_t n = getline(&line, &size, f);
+  int ok = n == 12 && size >= 13 && strcmp(line, "hello world\n") == 0;
+  ok = ok && getline(&line, &size, f) == -1;
+  free(line);
+  fclose(f);
+  return ok;
+}
+
+// getdelim stops after its delimiter; perror writes without faulting.
+int libc_review_getdelim(void) {
+  pipe_at = 0;
+  FILE *f = fdopen(PIPE_FD, "r");
+  if (f == NULL) return 0;
+  char *line = NULL;
+  size_t size = 0;
+  ssize_t n = getdelim(&line, &size, ' ', f);
+  int ok = n == 6 && strcmp(line, "hello ") == 0;
+  free(line);
+  fclose(f);
+  errno = ENOENT;
+  perror("libc review");
+  return ok;
+}
+
+// The maths <math.h> gained: through the C names, as a program calls them.
+int libc_review_math(int which) {
+  volatile double three = 3, four = 4, minus_eight = -8, nan = __builtin_nan(""), half = -2.5;
+  switch (which) {
+    case 0: return hypot(three, four) == 5 && sqrt(four) == 2 && sqrtf((float)three * 0.75f) == 1.5f;
+    case 1: return cbrt(minus_eight) == -2;
+    case 2: return fmax(nan, three) == 3 && fmax(three, four) == 4;
+    case 3: return fmin(three, four) == 3 && fmin(nan, four) == 4;
+    default: return lround(half) == -3;
+  }
+}
+
+// strtok walks its tokens over its one saved place.
+int libc_review_strtok(void) {
+  char text[] = " a,b ,, c";
+  char *a = strtok(text, " ,");
+  char *b = strtok(NULL, " ,");
+  char *c = strtok(NULL, " ,");
+  return a != NULL && b != NULL && c != NULL && strcmp(a, "a") == 0 && strcmp(b, "b") == 0 && strcmp(c, "c") == 0 &&
+         strtok(NULL, " ,") == NULL;
 }

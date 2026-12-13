@@ -284,7 +284,9 @@ struct StreamSink: FormatSink {
 @c(rint) public func exported_rint(_ x: Double) -> Double { rint(x) }
 @c(nearbyint) public func exported_nearbyint(_ x: Double) -> Double { nearbyint(x) }
 @c(fabs) public func exported_fabs(_ x: Double) -> Double { fabs(x) }
-@c(sqrt) public func exported_sqrt(_ x: Double) -> Double { sqrt(x) }
+// (Not `sqrt(x)`: the compiler's own call for a NaN result is to this symbol, and a `sqrt` that
+// is that call returns its argument; see softSquareRoot.)
+@c(sqrt) public func exported_sqrt(_ x: Double) -> Double { softSquareRoot(x) }
 @c(exp) public func exported_exp(_ x: Double) -> Double { exp(x) }
 @c(exp2) public func exported_exp2(_ x: Double) -> Double { exp2(x) }
 @c(log) public func exported_log(_ x: Double) -> Double { log(x) }
@@ -306,7 +308,7 @@ struct StreamSink: FormatSink {
 @c(rintf) public func exported_rintf(_ x: Float) -> Float { rintf(x) }
 @c(nearbyintf) public func exported_nearbyintf(_ x: Float) -> Float { nearbyintf(x) }
 @c(fabsf) public func exported_fabsf(_ x: Float) -> Float { fabsf(x) }
-@c(sqrtf) public func exported_sqrtf(_ x: Float) -> Float { sqrtf(x) }
+@c(sqrtf) public func exported_sqrtf(_ x: Float) -> Float { Float(softSquareRoot(Double(x))) }
 @c(expf) public func exported_expf(_ x: Float) -> Float { expf(x) }
 @c(exp2f) public func exported_exp2f(_ x: Float) -> Float { exp2f(x) }
 @c(logf) public func exported_logf(_ x: Float) -> Float { logf(x) }
@@ -326,6 +328,11 @@ struct StreamSink: FormatSink {
 @c(copysignf) public func exported_copysignf(_ x: Float, _ y: Float) -> Float { copysignf(x, y) }
 @c(fmodf) public func exported_fmodf(_ x: Float, _ y: Float) -> Float { fmodf(x, y) }
 @c(remainderf) public func exported_remainderf(_ x: Float, _ y: Float) -> Float { remainderf(x, y) }
+@c(fmax) public func exported_fmax(_ x: Double, _ y: Double) -> Double { fmax(x, y) }
+@c(fmin) public func exported_fmin(_ x: Double, _ y: Double) -> Double { fmin(x, y) }
+@c(hypot) public func exported_hypot(_ x: Double, _ y: Double) -> Double { hypot(x, y) }
+@c(cbrt) public func exported_cbrt(_ x: Double) -> Double { cbrt(x) }
+@c(lround) public func exported_lround(_ x: Double) -> Int { lround(x) }
 @c(fma) public func exported_fma(_ x: Double, _ y: Double, _ z: Double) -> Double { fma(x, y, z) }
 @c(fmaf) public func exported_fmaf(_ x: Float, _ y: Float, _ z: Float) -> Float { fmaf(x, y, z) }
 @c(ldexp) public func exported_ldexp(_ x: Double, _ n: Int32) -> Double { ldexp(x, n) }
@@ -404,3 +411,6 @@ struct StreamSink: FormatSink {
                                          _ state: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>)
   -> UnsafeMutablePointer<CChar>?
 { unsafe strtok_r(s, sep, state) }
+@c(strtok) public func exportedStrtok(_ s: UnsafeMutablePointer<CChar>?, _ sep: UnsafePointer<CChar>)
+  -> UnsafeMutablePointer<CChar>?
+{ unsafe strtok(s, sep) }

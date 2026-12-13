@@ -133,6 +133,8 @@ func ensureBuffer(_ f: File) -> Bool {
 
 /// Writes all of `n` bytes; false (the stream's error set) if it couldn't.
 func writeAll(_ f: File, _ p: UnsafeRawPointer, _ n: Int) -> Bool {
+  // An fdopen "a" stream's descriptor may not have O_APPEND: its writes go to the end.
+  if unsafe f.pointee.append != 0 { _ = unsafe td_file_sys_seek(f.pointee.fd, 0, 2) }
   var done = 0
   while done < n {
     let k = unsafe td_file_sys_write(f.pointee.fd, p + done, n - done)
@@ -157,8 +159,6 @@ func flushStream(_ f: File, keepingReadAhead keep: Bool = false) -> Bool {
   if unsafe f.pointee.pending > 0 {
     let n = unsafe Int(f.pointee.pending)
     unsafe f.pointee.pending = 0
-    // An fdopen "a" stream's descriptor may not have O_APPEND: its writes go to the end.
-    if unsafe f.pointee.append != 0 { _ = unsafe td_file_sys_seek(f.pointee.fd, 0, 2) }
     guard unsafe writeAll(f, f.pointee.buffer, n) else { return false }
   }
   let back = unsafe unread(f)

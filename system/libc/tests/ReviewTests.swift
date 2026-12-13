@@ -55,6 +55,29 @@ struct LibcReviewTests {
     #expect(sink.bytes.count == 301 + 1 + 1000)
   }
 
+  /// A width or precision that overflows its counter ended the process
+  /// (a checked multiply); now the call fails, as C says a count past INT_MAX does.
+  @Test("printf: a width or precision past INT_MAX returns -1")
+  func hugeWidthAndPrecision() {
+    for text in ["%99999999999999999999d\0", "%.99999999999999999999f\0", "%2147483648d\0"] {
+      var args = OneDouble(value: 1.0)
+      var sink = CollectingSink()
+      let n = Array(text.utf8).withUnsafeBufferPointer { format($0.baseAddress!, &args, &sink) }
+      #expect(n == -1, "\(text)")
+    }
+  }
+
+  /// A hexadecimal float's precision past its digits pads with zeros before
+  /// the exponent, as the decimal conversions do.
+  @Test("printf: %.30a pads past the mantissa's digits")
+  func hexPrecisionPads() {
+    var args = OneDouble(value: 1.0)
+    var sink = CollectingSink()
+    let n = Array("%.30a\0".utf8).withUnsafeBufferPointer { format($0.baseAddress!, &args, &sink) }
+    #expect(String(decoding: sink.bytes, as: UTF8.self) == "0x1." + String(repeating: "0", count: 30) + "p+0")
+    #expect(n == sink.bytes.count)
+  }
+
   /// A number's digits past the scanner's text buffer are not dropped: a
   /// value of 100 zeros and a 5 is 5. The 80-byte buffer kept the zeros and
   /// lost the 5, so the value was 0.
