@@ -123,5 +123,79 @@ import Testing
   _ = s.switchTo(2)
   let at = w.content
   _ = s.moveBy(30, 30)
-  #expect(w.away && w.content == at)
+  #expect(w.away)
+  #expect(w.content == at)
+}
+
+/// A present that names images that were never added is not tracked once released: what a client can make the
+/// service keep is bounded by what is shown or queued.
+@Test func presentsNamingUnknownImagesAreNotKept() {
+  var w = WindowPresents()
+  var r: [ImageRelease] = []
+  for n in Int64(1)...50 {
+    #expect(w.take(present(n, [UInt32(1000 + n)]), drawn: drawn([n]), releases: &r))
+    _ = w.latch(drawn: drawn([n]), releases: &r)
+  }
+  #expect(w.trackedImages <= 2)
+}
+
+/// One focus rule: a client's request moves focus or raises only while the focused window is the same client's.
+@Test func aPopupFromAnotherClientDoesNotTakeFocus() {
+  let s = Scene(width: 800, height: 600)
+  let (a, _) = s.open(title: "a", width: 200, height: 100)
+  a.owner = "alpha"
+  let (b, _) = s.open(title: "b", width: 200, height: 100)
+  b.owner = "beta"
+  #expect(s.focused == b.id)
+  let (_, effects) = s.openPopup(owner: a.id, title: "menu", x: 5, y: 5, width: 40, height: 30)!
+  #expect(s.focused == b.id)
+  #expect(!effects.contains(.focus(window: a.id)))
+  // Its own client's focused window: the owner is focused, as before.
+  _ = s.top(a.id)
+  let (_, own) = s.openPopup(owner: a.id, title: "menu", x: 5, y: 5, width: 40, height: 30)!
+  #expect(s.focused == a.id && !own.contains(.focus(window: b.id)))
+}
+
+@Test func fullscreenFromAnotherClientKeepsFocusAndPlace() {
+  let s = Scene(width: 800, height: 600)
+  let (a, _) = s.open(title: "a", width: 200, height: 100)
+  a.owner = "alpha"
+  let (b, _) = s.open(title: "b", width: 200, height: 100)
+  b.owner = "beta"
+  let stack = s.windows.map { $0.id }
+  _ = s.setFullscreen(a.id, true)
+  #expect(a.fullscreen && a.content == Rect(x: 0, y: 0, width: 800, height: 600))
+  #expect(s.focused == b.id && s.windows.map { $0.id } == stack)
+  // Its own client's, while it is focused: raised and focused.
+  _ = s.setFullscreen(b.id, true)
+  #expect(s.focused == b.id && s.windows.last === b)
+}
+
+/// Roles are exclusive.
+@Test func rolesRefuseViewsPopupsAndEachOther() {
+  let s = Scene(width: 800, height: 600)
+  let (w, _) = s.open(title: "w", width: 200, height: 100)
+  let (v, _) = s.openView(title: "v", width: 20, height: 20)
+  let (p, _) = s.openPopup(owner: w.id, title: "m", x: 0, y: 0, width: 20, height: 20)!
+  #expect(s.setDesktop(v.id, true) == [] && !v.desktop)
+  #expect(s.setDesktop(p.id, true) == [] && !p.desktop)
+  #expect(s.setFullscreen(v.id, true) == [] && !v.fullscreen)
+  #expect(s.setFullscreen(p.id, true) == [] && !p.fullscreen)
+  _ = s.setPanel(w.id, true)
+  #expect(s.setDesktop(w.id, true) == [] && !w.desktop)
+  #expect(s.setFullscreen(w.id, true) == [] && !w.fullscreen)
+  _ = s.setPanel(w.id, false)
+  _ = s.setDesktop(w.id, true)
+  #expect(w.desktop)
+  #expect(s.setFullscreen(w.id, true) == [] && !w.fullscreen)
+}
+
+/// Direct scanout is not offered while a popup is drawn over the fullscreen window.
+@Test func aPopupOverAFullscreenWindowIsNotSkippedByScanout() {
+  let s = Scene(width: 800, height: 600)
+  let (w, _) = s.open(title: "w", width: 200, height: 100)
+  _ = s.setFullscreen(w.id, true)
+  #expect(s.fullscreenOnTop === w)
+  _ = s.openPopup(owner: w.id, title: "m", x: 0, y: 0, width: 20, height: 20)
+  #expect(s.fullscreenOnTop == nil)
 }

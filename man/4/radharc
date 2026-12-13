@@ -177,6 +177,10 @@ Radharc keeps `Lock:Locked` in Settings as it locks and unlocks, and starts lock
 
 A client may also open a view, a window shown only inside another window, by a token: a channel end, which the window that shows it passes to `embed`.
 A window may be fullscreen, place itself, be the desktop (beneath every other window, undecorated), a panel (above every other window) or a popup of another window; the window list, `windows` (radharc-windows(5)), lists them and moves, sizes, raises, hides and closes them.
+These roles exclude one another: a view or a popup is neither fullscreen nor the desktop, a panel is neither, and the desktop is not fullscreen.
+A client's request (a popup opened, fullscreen, the desktop role left) moves focus or raises its window only while the focused window is the same client's; a press focuses the window under it as always, so a menu opened by a click or a key loses nothing.
+A press outside an undecorated window (a panel, a popup, the desktop, a fullscreen window) is on what lies beneath: only its content is its own.
+Focus never falls to a popup, closing or hiding the focused window gives it to the top window that is not one.
 A connection to `windows` hears of the list's changes only when it asks (`watch`), once for each ask, with the list as it then is.
 A window's events and `shortcuts`' presses are written without being asked for, so their reader says what it has read, with `heard`, every 64 events, which the SDK does for every program built on it.
 With 256 unreported, Radharc writes that connection no more: it keeps the latest configure, frame and move and where a drag is, and one press for each chord, and sends them at the next `heard`.

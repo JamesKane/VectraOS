@@ -391,8 +391,11 @@ public enum RadharcIPC {
     /// their top byte is it. A transfer or primaries other than sRGB's is
     /// refused (`transfer`, `primaries`), and the image keeps its tag.
     @since(2) func tagImage(id: UInt32, tag: PixelTag) throws(WindowError)
-    /// Fullscreen: the screen as the window's content, undecorated,
-    /// raised and focused, with a configure for the screen's size; or back.
+    /// Fullscreen: the screen as the window's content, undecorated, with a
+    /// configure for the screen's size; or back. It is raised and focused
+    /// only while the focused window is the same client's; otherwise it keeps
+    /// its place in the stack and the focus stays. Not for a view, a popup,
+    /// the desktop or a panel (nothing happens).
     func setFullscreen(_ on: Bool) throws(WindowError)
     /// `layers` for configure `seq` (drawn at `width` by `height`), shown
     /// at the first vblank after every image's acquire counter reaches
@@ -416,7 +419,9 @@ public enum RadharcIPC {
     func place(x: Int32, y: Int32) throws(WindowError)
     /// Its role. `desktop`: undecorated, the screen's size (a
     /// configure follows), beneath every other window; `normal`: back
-    /// where it was.
+    /// where it was (raised and focused only while the focused window is
+    /// the same client's). Not for a view, a popup or a panel (nothing
+    /// happens).
     func setRole(_ role: WindowRole) throws(WindowError)
     /// It moved (its tab dragged, the window list's `move`, or `place`):
     /// its content's top left now. Only to a window that placed itself.
@@ -444,6 +449,8 @@ public enum RadharcIPC {
     /// window, panels too): `width` by `height` at (x, y) in this window's
     /// content, undecorated, following it, shown when it shows and gone
     /// when it goes; a press in it focuses this window, so keys stay here.
+    /// Opening it focuses this window only while the focused window is the
+    /// same client's.
     /// A window may have several, each above the one opened before it (a
     /// cascaded menu's levels). `invalid` for a view's or a popup's own.
     func openPopup(title: String, x: Int32, y: Int32, width: UInt32, height: UInt32) throws(WindowError) -> Opened
