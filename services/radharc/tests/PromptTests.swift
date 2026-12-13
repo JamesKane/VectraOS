@@ -8,6 +8,7 @@
 
 import Kbdfs
 import Light
+import NdbFile
 import Radharc
 import Testing
 
@@ -229,4 +230,39 @@ func refusal(_ text: String) -> String? {
   // Unlocked, the question waiting shows, over the window dimmed again.
   s.setLocked(false, now: 1)
   #expect(s.prompts.showing?.id == confirm.id)
+}
+
+// MARK: The protocol review's failing checks (wave 6 of docs/review.md)
+
+/// radharc(4): the prompt names the client that asked where it is not the app. `app=` is the asker's own text and is
+/// the first line's start, drawn only as far as the text column goes (`until: end`): a long app pushes `(from asker)`
+/// out of sight.
+@Test func aLongAppNameDoesNotHideWhoAsked() throws {
+  let columns = (PromptLayout.width - PromptLayout.textX - PromptLayout.margin) / 8
+  let q = try question("ask=confirm app=\"" + String(repeating: "Settings ", count: 12) + "\" thing=x", asker: "mallory")
+  let layout = PromptLayout(q, screenWidth: 1024, screenHeight: 768)
+  let visible = String(layout.lines[0].unicodeScalars.prefix(columns))
+  #expect(visible.utf8.count > 0)
+  #expect(String(visible).contains("mallory"), "the first line's visible part is \(visible)")
+}
+
+/// A key's question reaches its asker as an ndb line: what the user typed must come back as typed.
+@Test(arguments: ["a\"b c", "\"quoted", "x\" !password=\"y"])
+func aTypedValueComesBackAsTyped(_ typed: String) throws {
+  var key = try question("ask=key user?")
+  key.fields[0].value = typed.unicodeScalars.map { $0.value }
+  let reply = String(decoding: key.reply(.once), as: UTF8.self)
+  let pairs = parseLine(Array(reply.utf8.dropLast()))  // "once user=..."
+  #expect(pairs.count == 2, "\(reply) parses as \(pairs.count) pairs")
+  #expect(pairs.count == 2 && pairs[1].attr == "user" && pairs[1].value == typed, "\(reply)")
+}
+
+/// A question's fields are all drawn in its panel, or the question is refused: boxes laid out past the panel are
+/// fields the user can't see or reach, and Tab still cycles through them.
+@Test func everyFieldOfAQuestionIsInsideItsPanel() {
+  let text = "ask=key app=mail " + (0..<40).map { "f\($0)?" }.joined(separator: " ")
+  guard let q = try? question(text) else { return }  // refused: fine
+  let l = PromptLayout(q, screenWidth: 1024, screenHeight: 768)
+  let outside = l.fields.indices.filter { l.fields[$0].box.y < l.panel.y || l.fields[$0].box.maxY > l.panel.maxY }
+  #expect(outside.isEmpty, "\(outside.count) of \(l.fields.count) fields lie outside the panel \(l.panel.y)..<\(l.panel.maxY)")
 }

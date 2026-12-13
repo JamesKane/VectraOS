@@ -107,3 +107,21 @@ func clipRefusal(_ parts: [String]) -> String? {
   s.gave(b.id)
   #expect(s.mayRead(client: "notes"))
 }
+
+// MARK: The protocol review's failing checks (wave 6 of docs/review.md)
+
+/// `type=` is checked only up to its parameters; a quoted parameter may hold white space and more attributes. The
+/// feed (and a drag) write the type unquoted, so the entry read back is not the one written.
+@Test func anEntryComesBackFromTheFeedAsItWas() throws {
+  let e = try clipEntry(["type=\"text/plain;x secret=1\" length=3\n", "abc"])
+  #expect(!e.secret)
+  let bytes = ClipFeed.encode(e)
+  var w = ClipWriter(snarf: false)
+  do throws(ClipRefusal) {
+    try w.write(bytes)
+    let back = try w.finish()
+    #expect(back == e, "read back as secret=\(back.secret), type \(back.representations.map { $0.type })")
+  } catch {
+    Issue.record("the feed's own form is refused: \(error.reason)")
+  }
+}
