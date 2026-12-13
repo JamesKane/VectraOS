@@ -91,7 +91,7 @@ func ftsWalk(_ root: String, skip: Bool) -> (entries: [String], sameEntry: Bool,
       dispatcher = try IPCDispatcher()
       let tree = NodeTree(dispatcher: dispatcher)
       tree.text("status", read: { "running\n" })
-      tree.directory("box", allowsCreate: true)
+      tree.directory("box", allowsCreate: true, maxClientFile: 4 << 20)
       let d = dispatcher
       _ = try Thread.spawn { _ = try? d.run() }
       let ends = try Channel.create()
