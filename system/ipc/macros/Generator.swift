@@ -511,7 +511,7 @@ struct Generator {
       // A handler may hold the call, to answer it later (D84).
       body += "\nconnection.deferral?.serving(header)"
       let send = """
-        if connection.deferral?.deferred(header) == true { return true }
+        if connection.deferral?.deferred() == true { return true }
         try connection.reply(try \(library.name).\(replyName(p, m))(\(m.result == nil ? "" : "r, ")to: header), to: header, trace: \(trace))
         """
       if let errorType = m.errorType {
@@ -525,6 +525,7 @@ struct Generator {
           do throws(\(errorType)) {
             \(assign)
           } catch {
+            _ = connection.deferral?.deferred()  // the call is over, held or not
             try connection.replyError(to: header, code: error.code)
             return true
           }

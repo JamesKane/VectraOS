@@ -1005,12 +1005,14 @@ static inline int32_t node_batch_decode_reply(const td_wire_msg_t *m, td_wire_ar
 
 // batch: calls the method (channel_call) and waits for its reply.
 // buf holds the request, then the reply. Returns TD_ERR_REMOTE with *error_code set if
-// the method failed.
+// the method failed. A reply that fails to decode keeps no handles: they are closed.
 static inline int32_t node_batch(uint32_t channel, td_wire_msg_t *buf, int32_t *error_code, node_ipc_vec_op_t ops, bool open, td_wire_arena_t *arena, node_ipc_reply_t *result) {
   int32_t s = node_batch_encode(buf, 0, ops, open);
   if (s != CROI_OK) return s;
   if ((s = td_wire_call(channel, buf, buf, error_code)) != CROI_OK) return s;
-  return node_batch_decode_reply(buf, arena, result);
+  s = node_batch_decode_reply(buf, arena, result);
+  if (s != CROI_OK) td_wire_close_handles(buf);
+  return s;
 }
 
 // attach: encodes the request. txid is the caller's, nonzero with bit 31
@@ -1038,12 +1040,14 @@ static inline int32_t node_attach_decode_reply(const td_wire_msg_t *m) {
 
 // attach: calls the method (channel_call) and waits for its reply.
 // buf holds the request, then the reply. Returns TD_ERR_REMOTE with *error_code set if
-// the method failed.
+// the method failed. A reply that fails to decode keeps no handles: they are closed.
 static inline int32_t node_attach(uint32_t channel, td_wire_msg_t *buf, int32_t *error_code, const node_ipc_bulk_t *bulk) {
   int32_t s = node_attach_encode(buf, 0, bulk);
   if (s != CROI_OK) return s;
   if ((s = td_wire_call(channel, buf, buf, error_code)) != CROI_OK) return s;
-  return node_attach_decode_reply(buf);
+  s = node_attach_decode_reply(buf);
+  if (s != CROI_OK) td_wire_close_handles(buf);
+  return s;
 }
 
 // memory: encodes the request. txid is the caller's, nonzero with bit 31
@@ -1072,12 +1076,14 @@ static inline int32_t node_memory_decode_reply(const td_wire_msg_t *m, node_ipc_
 
 // memory: calls the method (channel_call) and waits for its reply.
 // buf holds the request, then the reply. Returns TD_ERR_REMOTE with *error_code set if
-// the method failed.
+// the method failed. A reply that fails to decode keeps no handles: they are closed.
 static inline int32_t node_memory(uint32_t channel, td_wire_msg_t *buf, int32_t *error_code, bool executable, node_ipc_memory_t *result) {
   int32_t s = node_memory_encode(buf, 0, executable);
   if (s != CROI_OK) return s;
   if ((s = td_wire_call(channel, buf, buf, error_code)) != CROI_OK) return s;
-  return node_memory_decode_reply(buf, result);
+  s = node_memory_decode_reply(buf, result);
+  if (s != CROI_OK) td_wire_close_handles(buf);
+  return s;
 }
 
 // wstat: encodes the request. txid is the caller's, nonzero with bit 31
@@ -1105,12 +1111,14 @@ static inline int32_t node_wstat_decode_reply(const td_wire_msg_t *m) {
 
 // wstat: calls the method (channel_call) and waits for its reply.
 // buf holds the request, then the reply. Returns TD_ERR_REMOTE with *error_code set if
-// the method failed.
+// the method failed. A reply that fails to decode keeps no handles: they are closed.
 static inline int32_t node_wstat(uint32_t channel, td_wire_msg_t *buf, int32_t *error_code, const node_ipc_wstat_t *change) {
   int32_t s = node_wstat_encode(buf, 0, change);
   if (s != CROI_OK) return s;
   if ((s = td_wire_call(channel, buf, buf, error_code)) != CROI_OK) return s;
-  return node_wstat_decode_reply(buf);
+  s = node_wstat_decode_reply(buf);
+  if (s != CROI_OK) td_wire_close_handles(buf);
+  return s;
 }
 
 // openAhead: encodes the request. txid is the caller's, nonzero with bit 31
@@ -1144,12 +1152,14 @@ static inline int32_t node_open_ahead_decode_reply(const td_wire_msg_t *m, td_wi
 
 // openAhead: calls the method (channel_call) and waits for its reply.
 // buf holds the request, then the reply. Returns TD_ERR_REMOTE with *error_code set if
-// the method failed.
+// the method failed. A reply that fails to decode keeps no handles: they are closed.
 static inline int32_t node_open_ahead(uint32_t channel, td_wire_msg_t *buf, int32_t *error_code, node_ipc_vec_op_t ops, uint32_t max, td_wire_arena_t *arena, node_ipc_ahead_t *result) {
   int32_t s = node_open_ahead_encode(buf, 0, ops, max);
   if (s != CROI_OK) return s;
   if ((s = td_wire_call(channel, buf, buf, error_code)) != CROI_OK) return s;
-  return node_open_ahead_decode_reply(buf, arena, result);
+  s = node_open_ahead_decode_reply(buf, arena, result);
+  if (s != CROI_OK) td_wire_close_handles(buf);
+  return s;
 }
 
 // openFid: encodes the request. txid is the caller's, nonzero with bit 31
@@ -1191,12 +1201,14 @@ static inline int32_t node_open_fid_decode_reply(const td_wire_msg_t *m, td_wire
 
 // openFid: calls the method (channel_call) and waits for its reply.
 // buf holds the request, then the reply. Returns TD_ERR_REMOTE with *error_code set if
-// the method failed.
+// the method failed. A reply that fails to decode keeps no handles: they are closed.
 static inline int32_t node_open_fid(uint32_t channel, td_wire_msg_t *buf, int32_t *error_code, node_ipc_vec_op_t ops, uint32_t fid, uint32_t ahead, node_ipc_vec_uint32_t clunk, td_wire_arena_t *arena, node_ipc_ahead_t *result) {
   int32_t s = node_open_fid_encode(buf, 0, ops, fid, ahead, clunk);
   if (s != CROI_OK) return s;
   if ((s = td_wire_call(channel, buf, buf, error_code)) != CROI_OK) return s;
-  return node_open_fid_decode_reply(buf, arena, result);
+  s = node_open_fid_decode_reply(buf, arena, result);
+  if (s != CROI_OK) td_wire_close_handles(buf);
+  return s;
 }
 
 // fidBatch: encodes the request. txid is the caller's, nonzero with bit 31
@@ -1238,12 +1250,14 @@ static inline int32_t node_fid_batch_decode_reply(const td_wire_msg_t *m, td_wir
 
 // fidBatch: calls the method (channel_call) and waits for its reply.
 // buf holds the request, then the reply. Returns TD_ERR_REMOTE with *error_code set if
-// the method failed.
+// the method failed. A reply that fails to decode keeps no handles: they are closed.
 static inline int32_t node_fid_batch(uint32_t channel, td_wire_msg_t *buf, int32_t *error_code, uint32_t fid, node_ipc_vec_op_t ops, bool open, node_ipc_vec_uint32_t clunk, td_wire_arena_t *arena, node_ipc_reply_t *result) {
   int32_t s = node_fid_batch_encode(buf, 0, fid, ops, open, clunk);
   if (s != CROI_OK) return s;
   if ((s = td_wire_call(channel, buf, buf, error_code)) != CROI_OK) return s;
-  return node_fid_batch_decode_reply(buf, arena, result);
+  s = node_fid_batch_decode_reply(buf, arena, result);
+  if (s != CROI_OK) td_wire_close_handles(buf);
+  return s;
 }
 
 // clunk: encodes the request. txid is the caller's, nonzero with bit 31
@@ -1277,12 +1291,14 @@ static inline int32_t node_clunk_decode_reply(const td_wire_msg_t *m) {
 
 // clunk: calls the method (channel_call) and waits for its reply.
 // buf holds the request, then the reply. Returns TD_ERR_REMOTE with *error_code set if
-// the method failed.
+// the method failed. A reply that fails to decode keeps no handles: they are closed.
 static inline int32_t node_clunk(uint32_t channel, td_wire_msg_t *buf, int32_t *error_code, node_ipc_vec_uint32_t fids) {
   int32_t s = node_clunk_encode(buf, 0, fids);
   if (s != CROI_OK) return s;
   if ((s = td_wire_call(channel, buf, buf, error_code)) != CROI_OK) return s;
-  return node_clunk_decode_reply(buf);
+  s = node_clunk_decode_reply(buf);
+  if (s != CROI_OK) td_wire_close_handles(buf);
+  return s;
 }
 
 // clone (one-way): encodes the request. txid must be 0.

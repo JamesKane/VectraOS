@@ -3,6 +3,7 @@ protocol todhchai.radharc.Chooser version 17
 enum ChooseMode UInt8 (0,1)
 struct Configure (UInt64,UInt32,UInt32,Bool)
 struct Opened (Handle,Handle,Handle,Configure)
+error WindowError (invalid=1,noImage=2,unavailable=3,noCredit=4,transfer=5,primaries=6)
 method begin oneway since 1 params (UInt64,Opened,ChooseMode,[String],String,String) result - throws -
 method cancel oneway since 1 params (UInt64) result - throws -
 method confirm call since 1 params (UInt64) result Handle throws WindowError

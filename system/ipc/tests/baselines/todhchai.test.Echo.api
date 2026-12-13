@@ -2,6 +2,7 @@
 protocol todhchai.test.Echo version 4
 struct Carried (String,Handle,Handle?,Shaped?)
 struct Drawing (String,Step,[Step])
+error EchoError (tooLong=1)
 struct Point (Int32,Int32)
 enum Shape UInt8 (1,2,7)
 struct Shaped (Shape,Point,String?,[String],[Point],UInt16?,[UInt8],Bool)

@@ -4,6 +4,7 @@ struct Configure (UInt64,UInt32,UInt32,Bool)
 struct Opened (Handle,Handle,Handle,Configure)
 struct OpenedView (Handle,Handle,Handle,Configure,Handle)
 struct ScreenInfo (UInt32,UInt32,UInt32)
+error WindowError (invalid=1,noImage=2,unavailable=3,noCredit=4,transfer=5,primaries=6)
 method open call since 1 params (String,UInt32,UInt32) result Opened throws WindowError
 method openView call since 1 params (String,UInt32,UInt32) result OpenedView throws WindowError
 method screen call since 1 params () result ScreenInfo throws -

@@ -141,9 +141,25 @@ public final class IPCDispatcher: @unchecked Sendable {
     }
   }
 
+  /// What `stop` and `unwatch` ask when the port had no room for their packet:
+  /// `run` looks at it each time it wakes (the port holds packets then).
+  struct Requests {
+    var stop = false
+    var removals: [UInt64] = []
+  }
+
+  /// How many messages a wakeup serves from one channel before it goes back
+  /// to the port: a channel that never runs dry doesn't keep the others,
+  /// `stop` or `unwatch` waiting.
+  static var roundsPerWakeup: Int { 8 }
+
   let port: Handle
   let entries = Locked(Entries())
+  let requests = Locked(Requests())
   let outbox = IPCOutbox()
+  /// Channels that had more to serve when a wakeup ended (the dispatcher's
+  /// thread only): served first by the next, which doesn't wait for them.
+  var carried: [UInt64] = []
 
   public init() throws(Status) { port = try Port.create() }
 
@@ -187,7 +203,11 @@ public final class IPCDispatcher: @unchecked Sendable {
   /// channel): the dispatcher does it on its thread, as it does a wake,
   /// so no server is closed while it serves one.
   public func unwatch(_ id: UInt64) {
-    try? Port.queue(port, Packet(key: id, payload: (Self.removal, 0, 0, 0)))
+    do throws(Status) {
+      try Port.queue(port, Packet(key: id, payload: (Self.removal, 0, 0, 0)))
+    } catch {
+      requests.withLock { $0.removals.append(id) }  // the port is full: it wakes anyway
+    }
   }
 
   /// A user packet's payload.0 that asks for its key's removal.
@@ -237,7 +257,11 @@ public final class IPCDispatcher: @unchecked Sendable {
 
   /// Makes `run` return, once it has served what it was woken for.
   public func stop() {
-    try? Port.queue(port, Packet(key: 0))
+    do throws(Status) {
+      try Port.queue(port, Packet(key: 0))
+    } catch {
+      requests.withLock { $0.stop = true }  // the port is full: it wakes anyway
+    }
   }
 
   /// Drops every server, closing their channels: for a service that is
@@ -257,9 +281,17 @@ public final class IPCDispatcher: @unchecked Sendable {
   /// Serves until `stop`.
   public func run() throws(Status) {
     while true {
-      let packets = try Port.wait(port, max: Int(CROI_PORT_MAX_PACKETS))
+      var packets: [Packet] = []
+      do throws(Status) {
+        // Channels left over from the last wakeup are served without waiting.
+        packets = try Port.wait(port, deadline: carried.isEmpty ? infiniteDeadline : 0,
+                                max: Int(CROI_PORT_MAX_PACKETS))
+      } catch {
+        if error != .timedOut || carried.isEmpty { throw error }
+      }
       var stopping = false
-      var ready: [UInt64] = []
+      var ready = carried
+      carried = []
       for packet in packets {
         if packet.type == CROI_PKT_TYPE_USER {
           if packet.key == 0 {
@@ -273,6 +305,7 @@ public final class IPCDispatcher: @unchecked Sendable {
           }) {
             outbox.key = packet.key
             do throws(IPCError<Never>) { try entry.wake() } catch { remove(packet.key) }
+            outbox.key = 0
           }
           continue
         }
@@ -283,8 +316,13 @@ public final class IPCDispatcher: @unchecked Sendable {
           ready.append(packet.key)
         }
       }
+      let asked = requests.withLock { r -> Requests in
+        defer { r = Requests() }
+        return r
+      }
+      for id in asked.removals { remove(id) }
       try serve(ready)
-      if stopping { return }
+      if stopping || asked.stop { return }
     }
   }
 
@@ -294,9 +332,15 @@ public final class IPCDispatcher: @unchecked Sendable {
   /// fails, is dropped with its server.
   func serve(_ ready: [UInt64]) throws(Status) {
     var ready = ready
+    var rounds = 0
     while true {
       for key in outbox.flush() { remove(key) }
       guard !ready.isEmpty else { return }
+      if rounds == Self.roundsPerWakeup {
+        carried = ready
+        return
+      }
+      rounds += 1
       let round = entries.withLock { e in ready.compactMap { key in e[key].map { (key, $0) } } }
       var reads = round.map { Channel.Incoming(channel: $0.1.object) }
       try Channel.read(&reads)
@@ -312,6 +356,7 @@ public final class IPCDispatcher: @unchecked Sendable {
           } catch {
             remove(key)
           }
+          outbox.key = 0
         case .shouldWait:
           break  // drained: the next message brings a packet
         default:

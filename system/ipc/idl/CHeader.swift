@@ -429,12 +429,14 @@ struct CHeader {
 
       // \(m.name): calls the method (channel_call) and waits for its reply.
       // buf holds the request, then the reply. Returns TD_ERR_REMOTE with *error_code set if
-      // the method failed.
+      // the method failed. A reply that fails to decode keeps no handles: they are closed.
       static inline int32_t \(name)(\(parameters)) {
         int32_t s = \(name)_encode(\(encodeArgs));
         if (s != CROI_OK) return s;
         if ((s = td_wire_call(channel, buf, buf, error_code)) != CROI_OK) return s;
-        return \(name)_decode_reply(\(decodeArgs));
+        s = \(name)_decode_reply(\(decodeArgs));
+        if (s != CROI_OK) td_wire_close_handles(buf);
+        return s;
       }
       """
   }

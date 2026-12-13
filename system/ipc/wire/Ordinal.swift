@@ -8,10 +8,16 @@
 /// FNV-1a is from Fowler, Noll and Vo's published description: offset basis
 /// 0xcbf29ce484222325, prime 0x100000001b3.
 public func methodOrdinal(_ name: Span<UInt8>) -> UInt64 {
+  fnv1a64(name) & ~(1 << 63)
+}
+
+/// The 64-bit FNV-1a hash of `bytes`: the ordinals', and the hot reload
+/// state's layout hash (`@HotState`).
+public func fnv1a64(_ bytes: Span<UInt8>) -> UInt64 {
   var hash: UInt64 = 0xcbf2_9ce4_8422_2325
-  for i in name.indices {
-    hash ^= UInt64(name[i])
+  for i in bytes.indices {
+    hash ^= UInt64(bytes[i])
     hash &*= 0x0000_0100_0000_01b3
   }
-  return hash & ~(1 << 63)
+  return hash
 }

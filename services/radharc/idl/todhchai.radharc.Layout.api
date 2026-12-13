@@ -2,6 +2,7 @@
 protocol todhchai.radharc.Layout version 17
 struct Area (Int32,Int32,Int32,Int32)
 struct LayoutChange ([UInt32],UInt32,String)
+error WindowError (invalid=1,noImage=2,unavailable=3,noCredit=4,transfer=5,primaries=6)
 method act call since 1 params (String,[UInt32],UInt32,String) result LayoutChange throws WindowError
 method arrange call since 1 params (Area,[UInt32],UInt32,String) result [Area] throws -
 method name call since 1 params () result String throws -

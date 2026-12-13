@@ -84,9 +84,18 @@ public struct BaselineType: Equatable {
     line = "union \(u.name) (\(cases.joined(separator: ",")))"
   }
 
+  /// A method's own error codes, which clients read: renumbering or removing
+  /// one breaks them as changing an enum's values does.
+  ///
+  ///     error EchoError (tooLong=1)
+  init(_ e: ErrorEnumModel) {
+    name = e.name
+    line = "error \(e.name) (\(e.cases.map { "\($0.name)=\($0.code)" }.joined(separator: ",")))"
+  }
+
   init?(line: String) {
     let f = line.split(separator: " ")
-    guard f.count >= 3, f[0] == "struct" || f[0] == "enum" || f[0] == "union" else { return nil }
+    guard f.count >= 3, f[0] == "struct" || f[0] == "enum" || f[0] == "union" || f[0] == "error" else { return nil }
     name = String(f[1])
     self.line = line
   }
@@ -106,8 +115,11 @@ public struct Baseline: Equatable {
     id = p.id
     version = p.version
     let used = p.used(library.types)
+    var errorNames: [String] = []
+    for m in p.methods { if let e = m.errorType, !errorNames.contains(e) { errorNames.append(e) } }
     types = used.structs.map(BaselineType.init) + used.enums.map(BaselineType.init)
       + used.unions.map(BaselineType.init)
+      + library.errors.filter { errorNames.contains($0.name) }.map(BaselineType.init)
     types.sort { $0.name < $1.name }
     composes = composed.map(\.origin.id).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }.sorted()
     methods = (p.methods.map { BaselineMethod($0) } + composed.map { BaselineMethod($0.method, from: $0.origin.id) })

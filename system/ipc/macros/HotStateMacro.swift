@@ -8,6 +8,7 @@
 // The image exports both (`hot_state_size`, `hot_state_hash`), and the host
 // refuses an image whose hash differs from the block's.
 
+import IPCWire
 import SwiftSyntax
 import SwiftSyntaxMacros
 
@@ -44,12 +45,8 @@ public struct HotStateMacro: MemberMacro, ExtensionMacro, PeerMacro {
   }
 
   public static func fnv(_ text: String) -> UInt64 {
-    var h: UInt64 = 0xcbf2_9ce4_8422_2325
-    for b in text.utf8 {
-      h ^= UInt64(b)
-      h = h &* 0x100_0000_01b3
-    }
-    return h
+    let bytes = Array(text.utf8)
+    return fnv1a64(bytes.span)
   }
 
   public static func expansion(

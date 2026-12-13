@@ -2,6 +2,7 @@
 protocol vectraos.audio.lease.Lease version 1
 struct Clock (Handle)
 struct Layout (UInt32,UInt32,UInt32,UInt32,UInt32,UInt32)
+error LeaseError (busy=1,unsupported=2,io=3,notLent=4)
 struct Lent (Handle,Layout)
 method clock call since 1 params () result Clock throws LeaseError
 method lend call since 1 params () result Lent throws LeaseError

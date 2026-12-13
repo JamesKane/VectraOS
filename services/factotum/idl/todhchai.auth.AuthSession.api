@@ -1,5 +1,6 @@
 # API baseline for todhchai.auth.AuthSession, written by idlc. Commit it; idlc checks changes against it.
 protocol todhchai.auth.AuthSession version 1
+error AuthError (noKey=1,denied=2,notAllowed=3,unsupported=4,peer=5,invalid=6)
 struct Step (StepKind,[UInt8],String,String,String,[UInt8])
 enum StepKind UInt8 (1,2,3,4,5)
 method answered event since 1 params () result - throws -

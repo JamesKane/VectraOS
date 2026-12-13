@@ -23,6 +23,16 @@ func receive<E: IPCErrorCode>(on channel: borrowing Handle, deadline: Int64, _: 
   }
 }
 
+/// A message's header; a message that fails keeps no handles.
+func ipcHeader<E: IPCErrorCode>(_ message: IPCMessage, _: E.Type) throws(IPCError<E>) -> MessageHeader {
+  do {
+    return try message.header()
+  } catch {
+    message.closeHandles()
+    throw .wire(error)
+  }
+}
+
 /// The error an error reply carries: the method's own (positive codes) or
 /// the framework's (negative codes, transport status values).
 func errorReply<E: IPCErrorCode>(_ reply: IPCMessage, _: E.Type) -> IPCError<E> {
@@ -36,8 +46,11 @@ func errorReply<E: IPCErrorCode>(_ reply: IPCMessage, _: E.Type) -> IPCError<E> 
   } catch {
     return error
   }
+  // Code 0 is no code; a positive one must be the method's own.
   if code > 0, let remote = E(code: code) { return .remote(remote) }
-  if code < 0, let status = Status(rawValue: code) { return .transport(status) }
+  // A negative code is the framework's: a status this side doesn't know is
+  // still a failure of the transport (the C side takes it as it is).
+  if code < 0 { return .transport(Status(rawValue: code) ?? .internal) }
   return .wire(.invalidValue)
 }
 
@@ -57,8 +70,10 @@ public struct IPCClientConnection: ~Copyable {
   /// the server answers or goes. A reply that comes after its call gave up
   /// is dropped.
   public var timeout: Int64? = nil
-  /// The flow id of the last call that got a reply (docs/trace-format.md).
-  public private(set) var lastFlow: UInt64 = 0
+  /// A call timed out, so its reply may still come.
+  var mayHaveLateReply = false
+  /// Messages `drainLateReplies` read that are not replies.
+  var pending: [IPCMessage] = []
 
   public init(channel: consuming Handle) {
     channelID = IPC.channelID(channel)
@@ -81,22 +96,25 @@ public struct IPCClientConnection: ~Copyable {
     throws(IPCError<E>) -> IPCMessage
   {
     let sent = Trace.now()
+    let requested = (try? request.header())?.ordinal
+    drainLateReplies()
     let deadline = timeout.map { Clock.monotonic() + $0 } ?? infiniteDeadline
     let answer: Channel.Message
     do throws(Status) {
       answer = try Channel.call(channel, bytes: request.bytes, handles: request.handles, deadline: deadline)
     } catch {
+      if error == .timedOut { mayHaveLateReply = true }
       throw .transport(error)
     }
     let reply = IPCMessage(bytes: answer.bytes, handles: answer.handles)
-    let header = try ipcWire(E.self) { () throws(WireError) in try reply.header() }
+    let header = try ipcHeader(reply, E.self)
     let flow = flowID(channel: channelID, txid: header.txid)
-    lastFlow = flow
     if Trace.enabled(.ipc) {
       Trace.flow(flow, trace, .ipc, at: sent)
       Trace.flow(flow, trace, .ipc)
     }
-    guard header.kind == .reply else {
+    // The reply is to this request's method (the transport matched the txid).
+    guard header.kind == .reply, header.ordinal == requested else {
       reply.closeHandles()
       throw .wire(.unexpectedMessage)
     }
@@ -104,11 +122,32 @@ public struct IPCClientConnection: ~Copyable {
     return reply
   }
 
+  /// Reads what a timed-out call's reply may have left in the queue: late
+  /// replies are dropped (their handles closed), and any events read on the
+  /// way are kept for `nextEvent`.
+  mutating func drainLateReplies() {
+    guard mayHaveLateReply else { return }
+    mayHaveLateReply = false
+    while let m = try? Channel.read(channel) {
+      let message = IPCMessage(bytes: m.bytes, handles: m.handles)
+      if let header = try? message.header(), header.kind == .reply {
+        message.closeHandles()
+      } else {
+        pending.append(message)  // an event, or a message nextEvent rejects
+      }
+    }
+  }
+
   /// The next event to arrive before `deadline`.
   public mutating func nextEvent(deadline: Int64) throws(IPCError<Never>) -> (MessageHeader, IPCMessage) {
     while true {
-      let message = try receive(on: channel, deadline: deadline, Never.self)
-      let header = try ipcWire(Never.self) { () throws(WireError) in try message.header() }
+      let message: IPCMessage
+      if pending.isEmpty {
+        message = try receive(on: channel, deadline: deadline, Never.self)
+      } else {
+        message = pending.removeFirst()
+      }
+      let header = try ipcHeader(message, Never.self)
       switch header.kind {
       case .event: return (header, message)
       case .reply:
@@ -143,7 +182,7 @@ public final class IPCDeferral: @unchecked Sendable {
 
   /// Generated code, after the handler returned: whether it held the
   /// call, and so whether the reply waits.
-  public func deferred(_ header: MessageHeader) -> Bool {
+  public func deferred() -> Bool {
     defer {
       current = nil
       held = false
@@ -201,7 +240,7 @@ public struct IPCServerConnection: ~Copyable {
 
   /// A request's header; anything else breaks the protocol.
   public func request(in message: IPCMessage) throws(IPCError<Never>) -> MessageHeader {
-    let header = try ipcWire(Never.self) { () throws(WireError) in try message.header() }
+    let header = try ipcHeader(message, Never.self)
     guard header.kind == .request else {
       message.closeHandles()
       throw .wire(.unexpectedMessage)
