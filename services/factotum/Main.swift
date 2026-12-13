@@ -105,9 +105,9 @@ final class Asking: @unchecked Sendable {
   func done(_ id: UInt64) { lock.withLock { ids.removeAll { $0 == id } } }
 }
 
-/// The prompt's reply, an ndb entry.
+/// The prompt's reply, rc words (`once user='j k' !password=...`).
 func pairs(_ reply: [UInt8]) -> [NdbPair] {
-  reply.split(separator: 0x0A).flatMap { parseLine(Array($0)) }
+  rcPairs(reply) ?? []
 }
 
 /// The value of `name=` among `pairs`.
@@ -116,15 +116,15 @@ func value(_ name: String, in pairs: [NdbPair]) -> String? {
 }
 
 /// A key's or pattern's terms (rc-quoted, as factotum writes them) as the
-/// prompt's ndb attributes: `name=value`, or `name?` for one to type.
+/// prompt's words: `name=value`, or `name?` for one to type, each quoted as rc does.
 func attributes(_ text: String, secrets: Bool) -> String {
   guard let pattern = try? KeyPattern(text) else { return "" }
   var out = ""
   for t in pattern.terms {
     if let v = t.value {
-      out += " " + t.name + "=" + ndbQuoted(v)
+      out += " " + rcPair(t.name, v)
     } else if secrets {
-      out += " " + t.name + "?"
+      out += " " + rcQuoted(t.name + "?")
     }
   }
   return out
@@ -138,9 +138,9 @@ func ask(_ ns: Namespace, _ id: UInt64, _ question: Question, _ state: FactotumS
   switch question {
   case .confirm(let app, let key):
     // What the key is, its secrets (shown as `!name?`) left out.
-    entry = "ask=confirm app=" + ndbQuoted(app) + attributes(key, secrets: false)
+    entry = "ask=confirm " + rcPair("app", app) + attributes(key, secrets: false)
   case .key(let app, let pattern):
-    entry = "ask=key app=" + ndbQuoted(app) + attributes(pattern, secrets: true)
+    entry = "ask=key " + rcPair("app", app) + attributes(pattern, secrets: true)
     if (try? KeyPattern(pattern))?.terms.contains(where: { $0.name.utf8.elementsEqual("user".utf8) }) != true {
       entry += " user?"
     }
@@ -195,7 +195,7 @@ func followLock(_ ns: Namespace, _ state: FactotumState, _ u: Unlocking) {
       guard bytes.starts(with: "locked".utf8) else { continue }
       var again = false
       while true {
-        let entry = "ask=unlock user=" + ndbQuoted(user) + (again ? " again" : "") + " !password?\n"
+        let entry = "ask=unlock " + rcPair("user", user) + (again ? " again" : "") + " !password?\n"
         guard var prompt = try? ns.open("/svc/windows/prompt"), (try? prompt.writeText(entry)) != nil,
           let reply = try? prompt.read(offset: 0, max: 4096)
         else { break }

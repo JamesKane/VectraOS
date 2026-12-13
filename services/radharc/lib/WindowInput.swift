@@ -27,7 +27,11 @@ public enum WindowInput {
 /// Radharc's end of a window's ring.
 public struct InputProducer: ~Copyable {
   var ring: NativeRing
+  /// Events dropped, and `lost` markers made, since the ring was made.
   public private(set) var dropped = 0
+  public private(set) var lost = 0
+  /// A marker is in the ring, and may be unread: it stands for every drop until the ring has room again.
+  var marked = false
 
   @unsafe
   public init?(attaching base: UnsafeMutableRawPointer) {
@@ -37,13 +41,36 @@ public struct InputProducer: ~Copyable {
     ring = r
   }
 
-  /// Appends `event`. True if the client sleeps and its doorbell must be
-  /// rung; a full ring drops the event and counts it.
+  /// Appends `event`. True if the client sleeps and its doorbell must be rung.
+  ///
+  /// An ordinary event is published only with two slots free, so that the last is always there for a `lost`
+  /// marker: with one left, the marker is published in it and the event is dropped, counted, and so is each
+  /// one after it until the client has read enough that two are free again. A client that stops reading loses
+  /// its input, not Radharc its time, and knows it: a release dropped is never a button held for good.
   public mutating func push(_ event: InputEvent) -> Bool {
-    guard ring.space() > 0 else {
-      dropped += 1
-      return false
+    let room = ring.space()
+    if room >= 2 {
+      marked = false
+      return put(event)
     }
+    dropped += 1
+    guard room == 1, !marked else { return false }
+    marked = true
+    lost += 1
+    return put(InputEvent(kind: .lost, time: event.time))
+  }
+
+  /// Tells the client its input was taken from it (the prompt or the lock took the keys and the pointer): it
+  /// assumes nothing is held. Nothing if a marker is already unread.
+  public mutating func takeAway(time: Int64 = 0) -> Bool {
+    let room = ring.space()
+    if room >= 2 { marked = false }
+    guard !marked, room >= 1 else { return false }
+    lost += 1
+    return put(InputEvent(kind: .lost, time: time))
+  }
+
+  mutating func put(_ event: InputEvent) -> Bool {
     unsafe event.encode(into: ring.slot(0))
     return ring.publish(1)
   }

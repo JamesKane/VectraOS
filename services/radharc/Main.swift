@@ -204,6 +204,10 @@ final class WindowState: @unchecked Sendable {
   func deliver(_ e: InputEvent) {
     if io.ring.push(e) { try? Counter.add(io.doorbell, 1) }
   }
+  /// The prompt or the lock took the input: nothing this window had held is held.
+  func takeAway() {
+    if io.ring.takeAway(time: Clock.monotonic()) { try? Counter.add(io.doorbell, 1) }
+  }
 }
 
 @safe final class State: @unchecked Sendable {
@@ -243,6 +247,18 @@ final class WindowState: @unchecked Sendable {
   var replacedPresents = 0
   /// Input read, and events the windows' rings had no room for.
   var keys = 0
+  /// `status`'s line of what the windows' rings dropped (events past the room they had) and the `lost` markers
+  /// that told them so.
+  var inputLosses: String {
+    var dropped = 0, lost = 0
+    for ws in windows {
+      dropped += ws.io.ring.dropped
+      lost += ws.io.ring.lost
+    }
+    return "input dropped \(dropped) lost \(lost)\n"
+  }
+  /// A prompt or the lock had the input at the last event (windows are told once, when it comes).
+  var inputTaken = false
   /// The keyboard's repeat and layout (Desk.swift), once it is made.
   var kit: KeyboardKit? = nil
   var pointer = 0
@@ -880,6 +896,7 @@ final class WindowState: @unchecked Sendable {
   /// at each minute, and when the next starts.
   func tick(_ now: Int64) {
     tickMeters(now)
+    clip.expire(now: now)
     if !idle && now - max(lastInput, lastAnimated) >= idleAfter {
       idle = true
       for w in watchers { w.tree.ready(w.idle) }
@@ -1213,13 +1230,7 @@ func clipChannel(_ state: State, client: String, reads source: ClipSource, write
       return state.clipReaders
     }
     for (tree, node) in readers { tree.ready(node) }
-    // A secret entry is cleared after its life, whatever reads it.
-    if entry.secret {
-      _ = try? Thread.spawn {
-        sleep(until: now + Clipboard.secretLife)
-        state.lock.withLock { state.clip.expire(now: Clock.monotonic()) }
-      }.release()
-    }
+    // A secret entry is cleared after its life: by `tick` (each latch), and before any read or commit sees it.
   })
 }
 
@@ -2006,6 +2017,10 @@ func route(_ e: InputEvent, _ state: State) {
   }
   let now = Clock.monotonic()
   state.input(now)
+  // The prompt or the lock comes up: every window is told it holds nothing, and hears no release of what it held.
+  let taken = scene.prompts.showing != nil || scene.locked
+  if taken && !state.inputTaken { for ws in state.windows { ws.takeAway() } }
+  state.inputTaken = taken
   // Control-Alt-Delete (D118): Radharc's alone, always. Unlocked, it
   // locks; locked, it empties the unlock field.
   let both = InputEvent.Modifier.control | InputEvent.Modifier.alt
@@ -2090,8 +2105,11 @@ func route(_ e: InputEvent, _ state: State) {
       ws.deliver(e)
       if e.kind == .keyDown {
         if ws.keyAt == nil { ws.keyAt = (state.latches, Clock.monotonic()) }
-        scene.gave(ws.id)
-        state.inputReached(ws.id)
+        // A repeat is the press again, not the user's doing in this window: it never counts as input.
+        if e.flags & InputEvent.isRepeat == 0 {
+          scene.gave(ws.id)
+          state.inputReached(ws.id)
+        }
       }
     }
   case .pointerMotion:
@@ -2621,8 +2639,10 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
     let haveKeys = reading(ns, "/dev/kbd", state) { bytes in
       let events = keyboard.withLock { $0.decode(bytes, time: Clock.monotonic()) }
       for e in events {
+        // The window that gets the key: none while a prompt or the lock has the keys.
+        let target = state.scene.prompts.showing == nil && !state.scene.locked ? state.scene.focused : 0
         route(e, state)
-        kit.noted(e)
+        kit.noted(e, window: target)
       }
       for rune in KeyboardDecoder.typed(bytes) where state.scene.prompts.showing != nil {
         state.prompted(state.scene.promptTyped(rune, now: Clock.monotonic()))
@@ -2746,6 +2766,7 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
             + "focused \(state.scene.focused)\nframes \(state.frames)\n"
             + "pointer \(state.scene.pointer.x) \(state.scene.pointer.y)\nkeys \(state.keys) pointer events \(state.pointer)\n"
             + (state.kit?.summary ?? "")
+            + state.inputLosses
             + "prompts \(state.scene.prompts.queue.count) asked \(state.asked) ignored \(state.scene.prompts.ignored)\n"
             + "clip commits \(state.clip.commits) refused \(state.clipRefused) fed \(state.clipFeed.fed)\n"
             + "drags \(state.drags) drops \(state.drops)\n"

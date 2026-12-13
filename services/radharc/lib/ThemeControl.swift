@@ -7,6 +7,7 @@
 // that doesn't resolve, or fails the floor, is refused with the reason,
 // and the one before stays. Its owner locks it.
 
+import IPC
 import Themes
 
 public struct ThemeControl {
@@ -24,6 +25,8 @@ public struct ThemeControl {
   public private(set) var theme: Theme
   /// Raised by one at each change, from 1.
   public private(set) var generation: UInt64 = 1
+  /// The last stack put in force differed from the one before it.
+  var changedLast = false
   /// Why the last refused command was, if one was.
   public private(set) var refusal: String?
 
@@ -70,13 +73,23 @@ public struct ThemeControl {
       } catch { return error.text }
     }
     if let finding = ThemeCheck.floor(t, setting: "").first { return finding }
+    // It has to go out as one message (`theme/resolved`): a theme too large for one is refused here, not
+    // applied with the file left as it was.
+    guard RadharcIPC.ResolvedTheme(t, generation: generation + 1).encoded() != nil else {
+      return "\(theme): larger than a message of \(maxMessageBytes) bytes"
+    }
+    let changed = !(same(theme, name) && contrast == self.highContrast && sets.count == self.sets.count
+      && zip(sets, self.sets).allSatisfy { same($0.role, $1.role) && same($0.value, $1.value) }
+      && (variant == nil) == (self.variant == nil) && same(variant ?? "", self.variant ?? "")
+      && knobs.count == self.knobs.count && zip(knobs, self.knobs).allSatisfy { same($0.name, $1.name) && same($0.value, $1.value) })
     name = theme
     self.variant = variant
     self.sets = sets
     self.highContrast = contrast
     self.knobs = knobs
     self.theme = t
-    generation += 1
+    if changed { generation += 1 }
+    changedLast = changed
     return nil
   }
 
@@ -105,7 +118,7 @@ public struct ThemeControl {
   /// (or `default`). Whether it changed the theme; it
   /// throws the reason it was refused.
   public mutating func command(_ text: String) throws(ThemeCommandError) -> Bool {
-    let words = text.utf8.split(whereSeparator: { $0 == 0x20 || $0 == 0x09 || $0 == 0x0A })
+    let words = text.utf8.split(whereSeparator: { $0 == 0x20 || $0 == 0x09 || $0 == 0x0A || $0 == 0x0D })
       .map { String(decoding: $0, as: UTF8.self) }
     func refuse(_ why: String) -> ThemeCommandError {
       refusal = why
@@ -134,7 +147,7 @@ public struct ThemeControl {
     }
     if let refused { throw refuse(refused) }
     refusal = nil
-    return true
+    return changedLast
   }
 
   /// `active`'s text: the theme, its variant, the generation and high

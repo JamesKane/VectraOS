@@ -19,6 +19,9 @@ public struct KeyRepeat: Sendable {
   /// The key repeating: its press, as the window got it.
   var key: InputEvent? = nil
   var next: Int64 = 0
+  /// The window the repeating key went down in (0: none), set by whoever routes the press: its repeats go there
+  /// or nowhere.
+  public var window: UInt32 = 0
 
   /// Settings' `Keyboard:RepeatDelay` (ms) and `Keyboard:RepeatRate` (a
   /// second), kept within their ranges.
@@ -64,6 +67,23 @@ public struct KeyRepeat: Sendable {
       return true
     }
     if key != nil { key?.modifiers = e.modifiers }
+    return false
+  }
+
+  /// Ends the repeat, whatever key is held: its window lost the focus or went, or a prompt or the lock took the
+  /// keys. Whether one was repeating.
+  @discardableResult
+  public mutating func cancel() -> Bool {
+    defer { key = nil }
+    return key != nil
+  }
+
+  /// Whether a repeat due now may go on: the focus is still in the window the key went down in, and nothing
+  /// else (the prompt, the lock) has the keys. If not the repeat ends: a repeat is never the press of a key in a
+  /// window that didn't get it.
+  public mutating func permits(focused: UInt32, taken: Bool) -> Bool {
+    guard key != nil, taken || window == 0 || focused != window else { return true }
+    cancel()
     return false
   }
 

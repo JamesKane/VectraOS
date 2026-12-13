@@ -110,18 +110,31 @@ func clipRefusal(_ parts: [String]) -> String? {
 
 // MARK: The protocol review's failing checks (wave 6 of docs/review.md)
 
-/// `type=` is checked only up to its parameters; a quoted parameter may hold white space and more attributes. The
-/// feed (and a drag) write the type unquoted, so the entry read back is not the one written.
+/// A type is one word of tokens, parameters and all: the feed and a drag write it as it is read, so nothing in it
+/// is a line's syntax, and an entry comes back from the feed as it was.
 @Test func anEntryComesBackFromTheFeedAsItWas() throws {
-  let e = try clipEntry(["type=\"text/plain;x secret=1\" length=3\n", "abc"])
-  #expect(!e.secret)
-  let bytes = ClipFeed.encode(e)
+  #expect(clipRefusal(["type=\"text/plain;x secret=1\" length=3\n", "abc"]) != nil)
+  #expect(clipRefusal(["type=\"text/plain; charset=utf-8\" length=3\n", "abc"]) != nil)
+  #expect(clipRefusal(["type=text/plain;charset=\"utf-8\" length=3\n", "abc"]) != nil)
+  #expect(clipRefusal(["type=text/plain;a length=3\n", "abc"]) != nil)
+  let e = try clipEntry(["type=text/plain;charset=utf-8;format=flowed length=3\n", "abc", "type=image/png length=1\n", "x"])
   var w = ClipWriter(snarf: false)
   do throws(ClipRefusal) {
-    try w.write(bytes)
-    let back = try w.finish()
-    #expect(back == e, "read back as secret=\(back.secret), type \(back.representations.map { $0.type })")
+    try w.write(ClipFeed.encode(e))
+    #expect(try w.finish() == e)
   } catch {
     Issue.record("the feed's own form is refused: \(error.reason)")
   }
+}
+
+/// A secret entry's life is the clipboard's, not a thread's: it names when it ends, and ends there.
+@Test func aSecretEntryEndsWhereTheClipboardSaysAndNowhereElse() throws {
+  var c = Clipboard()
+  #expect(c.expiry == nil)
+  c.commit(try clipEntry(["type=text/plain length=1\n", "x"]), now: 5)
+  #expect(c.expiry == nil && !c.expire(now: 5 + Clipboard.secretLife))
+  c.commit(try clipEntry(["type=text/plain length=1 secret=1\n", "x"]), now: 10)
+  #expect(c.expiry == 10 + Clipboard.secretLife)
+  #expect(!c.expire(now: 10 + Clipboard.secretLife - 1) && c.entry != nil)
+  #expect(c.expire(now: 10 + Clipboard.secretLife) && c.entry == nil && c.expiry == nil)
 }

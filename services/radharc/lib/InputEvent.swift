@@ -20,6 +20,9 @@ public struct InputEvent: Equatable, Sendable {
     case buttonDown, buttonUp
     /// `x` horizontal, `y` vertical notches.
     case wheel
+    /// Events were lost: the ring was full, or the prompt or the lock took the input. The consumer must assume
+    /// no key or button is held (and ends a drag of its own); the event carries nothing else.
+    case lost
   }
 
   /// Modifier bits, after the event.

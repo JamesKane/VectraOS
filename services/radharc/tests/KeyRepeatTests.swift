@@ -114,3 +114,25 @@ let ms: Int64 = 1_000_000
   let at = g.decode([UInt8(ascii: "k")] + altgr + [0, UInt8(ascii: "k")] + altgr + [UInt8(ascii: "q"), 0], time: 1)
   #expect(at.last?.modifiers == 0)
 }
+
+/// A repeat is for the window the key went down in: the focus moving, a window going, or the prompt or lock
+/// taking the keys ends it, and nothing is due after.
+@Test func aRepeatEndsWhenItsWindowLosesTheFocusOrTheKeysAreTaken() {
+  var r = KeyRepeat(delayMs: 300, rate: 10)
+  r.note(down(4), now: 0)
+  r.window = 7
+  let stays = r.permits(focused: 7, taken: false)
+  #expect(stays && r.deadline != nil)
+  let moved = r.permits(focused: 8, taken: false)  // focus moved
+  #expect(!moved && r.deadline == nil && r.take(now: 10_000 * ms).isEmpty)
+  r.note(down(4), now: 0)
+  r.window = 7
+  let taken = r.permits(focused: 7, taken: true)  // a prompt or the lock
+  #expect(!taken && r.deadline == nil)
+  r.note(down(4), now: 0)  // went down in no window: nothing repeats
+  r.window = 0
+  let none = r.permits(focused: 7, taken: false)
+  #expect(!none && r.deadline == nil)
+  let was = r.cancel()
+  #expect(!was)
+}

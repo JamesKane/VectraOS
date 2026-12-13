@@ -33,8 +33,48 @@ import Testing
   popped = consumer.pop()
   #expect(popped == nil)
   for _ in 0..<WindowInput.slots + 3 { _ = producer.push(e) }
+  // The last slot is the marker's: 255 events fit, and the 4 after them are dropped and counted.
   let dropped = producer.dropped
-  #expect(dropped == 3)
+  #expect(dropped == 4 && producer.lost == 1)
+}
+
+func withRing(_ body: (inout InputProducer, inout InputConsumer) -> Void) {
+  let bytes = UnsafeMutableRawPointer.allocate(byteCount: WindowInput.size, alignment: 64)
+  defer { bytes.deallocate() }
+  bytes.initializeMemory(as: UInt8.self, repeating: 0, count: WindowInput.size)
+  _ = unsafe WindowInput.create(bytes)
+  var producer = unsafe InputProducer(attaching: bytes)!
+  var consumer = unsafe InputConsumer(attaching: bytes, size: WindowInput.size)!
+  body(&producer, &consumer)
+}
+
+/// A full ring never loses a release without saying so: the marker comes in order after what fit, then the
+/// events that follow once the client has read enough.
+@Test func aDroppedReleaseIsFollowedByALostMarker() {
+  withRing { producer, consumer in
+  _ = producer.push(InputEvent(kind: .buttonDown, code: 1))
+  for _ in 0..<WindowInput.slots * 2 { _ = producer.push(InputEvent(kind: .pointerMotion, x: 1)) }
+  _ = producer.push(InputEvent(kind: .buttonUp, code: 1))  // dropped
+  #expect(producer.dropped > 0 && producer.lost == 1)
+  var kinds: [InputEvent.Kind] = []
+  while let e = consumer.pop() { kinds.append(e.kind) }
+  #expect(kinds.count == WindowInput.slots && kinds.first == .buttonDown && kinds.last == .lost)
+  #expect(!kinds.contains(.buttonUp) && kinds.filter { $0 == .lost }.count == 1)
+  // Room again: events flow, after the marker.
+  _ = producer.push(InputEvent(kind: .keyDown, code: 4))
+  #expect(consumer.pop()?.kind == .keyDown && consumer.pop() == nil && producer.lost == 1)
+  }
+}
+
+/// The prompt or the lock taking the input is a marker too, once while it is unread, and an old client skips it.
+@Test func takingTheInputAwayIsALostMarkerOnce() {
+  withRing { producer, consumer in
+  _ = producer.push(InputEvent(kind: .keyDown, code: 4))
+  _ = producer.takeAway(time: 9)
+  #expect(consumer.pop()?.kind == .keyDown)
+  #expect(consumer.pop()?.kind == .lost && consumer.pop() == nil)
+  #expect(producer.lost == 1 && producer.dropped == 0)
+  }
 }
 
 @Test func keysComeFromWhatIsHeld() {

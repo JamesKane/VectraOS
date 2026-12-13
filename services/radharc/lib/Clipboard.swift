@@ -41,6 +41,15 @@ public struct ClipRepresentation: Equatable, Sendable {
     guard parts.count == 2, parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy(token) }) else {
       throw ClipRefusal(reason: "type= is a MIME type")
     }
+    // The parameters are checked as the type is: each `name=value` of tokens, so that the type is one word,
+    // written as it is read wherever it goes (the feed, a drag) with nothing in it that is a line's syntax.
+    let whole = type.utf8.split(separator: UInt8(ascii: ";"), omittingEmptySubsequences: false).dropFirst()
+    for parameter in whole {
+      let nv = parameter.split(separator: UInt8(ascii: "="), omittingEmptySubsequences: false)
+      guard nv.count == 2, nv.allSatisfy({ !$0.isEmpty && $0.allSatisfy(token) }) else {
+        throw ClipRefusal(reason: "type= parameters are name=value")
+      }
+    }
     let lower = bare.map { b -> UInt8 in
       let l = b >= 0x41 && b <= 0x5A ? b + 0x20 : b
       return l == UInt8(ascii: "/") ? UInt8(ascii: ".") : l
@@ -194,6 +203,12 @@ public struct Clipboard: Sendable {
     entry = e
     committed = now
     commits += 1
+  }
+
+  /// When the secret entry held ends, if one is held.
+  public var expiry: Int64? {
+    guard let e = entry, e.secret else { return nil }
+    return committed + Self.secretLife
   }
 
   /// Clears a secret entry held past its life; whether it did.

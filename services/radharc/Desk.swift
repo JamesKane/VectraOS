@@ -23,6 +23,7 @@
 
 import IPC
 import Kbdfs
+import NdbFile
 import Node
 import Radharc
 import Settings
@@ -683,7 +684,7 @@ func gated(_ tree: NodeTree, _ service: String, client: String, _ ns: Namespace,
     }
     let now = state.lock.withLock { () -> Bool in
       if state.desk.allowed(client, service) { return true }
-      let entry = "ask=confirm app=\(client) service=\(service) answers=session,always\n"
+      let entry = "ask=confirm \(rcPair("app", client)) service=\(service) answers=session,always\n"
       guard let q = try? PromptQuestion(parsing: Array(entry.utf8), id: state.scene.newPromptID(), asker: "radharc") else {
         _ = Handle(raw: raw)
         return false
@@ -749,10 +750,25 @@ final class KeyboardKit: @unchecked Sendable {
 
   init() throws(Status) { bell = try Counter.create() }
 
-  /// A key event a window was given: starts, moves or ends the repeat.
-  /// Under the state's lock.
-  func noted(_ e: InputEvent) {
-    if repeating.note(e, now: Clock.monotonic()) { try? Counter.add(bell, 1) }
+  /// A key event, given to `window` (0: to none, the prompt or the lock or no window having taken it): a press
+  /// starts or moves the repeat, in that window, and one nobody got ends it; a release ends it. Under the
+  /// state's lock.
+  func noted(_ e: InputEvent, window: UInt32) {
+    var changed = false
+    if e.kind == .keyDown, e.flags & InputEvent.isRepeat == 0, window == 0 {
+      changed = repeating.cancel()
+    } else {
+      changed = repeating.note(e, now: Clock.monotonic())
+      if e.kind == .keyDown, repeating.deadline != nil { repeating.window = window }
+    }
+    if changed { try? Counter.add(bell, 1) }
+  }
+
+  /// Whether a repeat due now may go on: the key's window still has the focus, and no prompt or lock has the
+  /// keys. If not it ends. Under the state's lock.
+  func mayRepeat(_ state: State) -> Bool {
+    let scene = state.scene
+    return repeating.permits(focused: scene.focused, taken: scene.prompts.showing != nil || scene.locked)
   }
 
   /// Settings' keyboard: the repeat's delay and rate, now, and the layout,
@@ -799,6 +815,7 @@ func runRepeat(_ state: State, _ kit: KeyboardKit) {
       }
     }
     state.lock.withLock {
+      guard kit.mayRepeat(state) else { return }
       for e in kit.repeating.take(now: Clock.monotonic()) {
         route(e, state)
         kit.sent += 1
