@@ -70,12 +70,22 @@ func extraValues() -> [Double] {
   #expect(LibC.hypot(3, 4) == 5 && LibC.hypot(-0.0, 0) == 0)
 }
 
-@Test func cbrtIsWithinTwoUlpsOfTheHost() {
-  for x in extraValues() + [.infinity, -.infinity, .nan, -0.0] {
-    let expected = HostSystem.cbrt(x), got = LibC.cbrt(x)
-    // (glibc's cbrt is itself off by up to an ulp.)
-    #expect(ulps(expected, got) <= 2, "cbrt(\(x)): host \(expected), ours \(got)")
+@Test func cbrtIsWithinOneUlpOfTheTrueRoot() {
+  // Judged by the cube's residual in double-double, not by the host's cbrt
+  // (glibc's is off by up to 3 ulps).
+  for x in extraValues() {
+    let got = LibC.cbrt(x)
+    guard x.isFinite, x != 0, abs(x) > 1e-290, abs(x) < 1e290 else { continue }
+    let s = got * got
+    let sLow = (-s).addingProduct(got, got)
+    let t = s * got
+    let tLow = (-t).addingProduct(s, got) + sLow * got
+    let residual = (t - x) + tLow
+    let error = abs(residual / (3 * got * got)) / got.ulp
+    #expect(error <= 1, "cbrt(\(x)) = \(got): off by \(error) ulps")
   }
+  for x in [Double.infinity, -.infinity] { #expect(LibC.cbrt(x) == x) }
+  #expect(LibC.cbrt(.nan).isNaN)
   #expect(LibC.cbrt(27) == 3 && LibC.cbrt(-8) == -2 && LibC.cbrt(-0.0).sign == .minus)
 }
 
