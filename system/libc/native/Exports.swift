@@ -111,14 +111,17 @@ struct StreamSink: FormatSink {
   }
 }
 
-@c public func td_format_buffer(_ buffer: UnsafeMutablePointer<CChar>?, _ size: Int, _ fmt: UnsafePointer<CChar>,
+/// size_t, clamped to what an Int holds: sprintf's limit is SIZE_MAX, a
+/// limit and not a negative number.
+@c public func td_format_buffer(_ buffer: UnsafeMutablePointer<CChar>?, _ limit: UInt, _ fmt: UnsafePointer<CChar>,
                                 _ ap: UnsafeMutableRawPointer) -> Int32
 {
+  let size = Int(min(limit, UInt(Int.max)))
   var args = unsafe VaArguments(ap: ap)
   var sink = unsafe BufferSink(buffer: UnsafeMutableRawPointer(buffer)?.assumingMemoryBound(to: UInt8.self), size: size)
   let n = unsafe format(UnsafeRawPointer(fmt).assumingMemoryBound(to: UInt8.self), &args, &sink)
   if let buffer = unsafe buffer, size > 0 { unsafe buffer[min(sink.n, size - 1)] = 0 }
-  return Int32(truncatingIfNeeded: n)
+  return printfResult(n)
 }
 
 @c public func td_format_stream(_ fd: Int32, _ fmt: UnsafePointer<CChar>, _ ap: UnsafeMutableRawPointer) -> Int32 {
@@ -126,7 +129,7 @@ struct StreamSink: FormatSink {
   var sink = StreamSink()
   let n = unsafe format(UnsafeRawPointer(fmt).assumingMemoryBound(to: UInt8.self), &args, &sink)
   sink.flush()
-  return Int32(truncatingIfNeeded: n)
+  return printfResult(n)
 }
 
 @c(strtod) public func exportedStrtod(_ s: UnsafePointer<CChar>, _ end: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>?)

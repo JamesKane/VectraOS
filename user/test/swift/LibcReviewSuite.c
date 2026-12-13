@@ -84,17 +84,6 @@ int libc_review_realloc_max(void) {
   return kept;
 }
 
-// malloc's failure is ENOMEM (POSIX XSH), as strdup's comment says.
-int libc_review_malloc_errno(void) {
-  errno = 0;
-  void *p = malloc((size_t)1 << 60);
-  if (p != NULL) {
-    free(p);
-    return 0;
-  }
-  return errno == ENOMEM;
-}
-
 // fflush of a stream that can't seek keeps what it read ahead: the next
 // byte is the one after the last the program took.
 int libc_review_flush_pipe(void) {

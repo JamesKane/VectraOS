@@ -53,6 +53,7 @@ func scan<A: ScanArguments>(_ input: UnsafePointer<UInt8>, _ format: UnsafePoint
     }
     var width = 0
     while unsafe format[i] >= 0x30 && format[i] <= 0x39 {
+      if width > (Int.max - 9) / 10 { return assigned }  // a width past what any input holds
       width = width * 10 + Int(unsafe format[i] - 0x30)
       i += 1
     }
@@ -100,10 +101,20 @@ func scan<A: ScanArguments>(_ input: UnsafePointer<UInt8>, _ format: UnsafePoint
       at += n
       converted = true
       if suppress { continue }
-      let value: UInt64 = withUnsafePointer(to: &text) { t in
-        let s = unsafe UnsafeRawPointer(t).assumingMemoryBound(to: CChar.self)
-        if conversion == 0x64 || conversion == 0x69 { return UInt64(bitPattern: unsafe strtoll(s, nil, base)) }
-        return unsafe strtoull(s, nil, base)
+      let signed = conversion == 0x64 || conversion == 0x69
+      var value: UInt64 = 0
+      if n < 79 {
+        value = withUnsafePointer(to: &text) { t in
+          let s = unsafe UnsafeRawPointer(t).assumingMemoryBound(to: CChar.self)
+          return signed ? UInt64(bitPattern: unsafe strtoll(s, nil, base)) : unsafe strtoull(s, nil, base)
+        }
+      } else {
+        // Longer than the buffer (leading zeros, say): the text itself, copied.
+        guard let s = unsafe strndup(UnsafeRawPointer(input + at - n).assumingMemoryBound(to: CChar.self), UInt(n)) else {
+          return assigned
+        }
+        value = signed ? UInt64(bitPattern: unsafe strtoll(s, nil, base)) : unsafe strtoull(s, nil, base)
+        unsafe cFree(s)
       }
       guard let p = unsafe args.pointer() else { return assigned }
       unsafe storeInteger(p, value, conversion == 0x70 ? 8 : size == 0 ? 4 : size)
@@ -116,17 +127,16 @@ func scan<A: ScanArguments>(_ input: UnsafePointer<UInt8>, _ format: UnsafePoint
       converted = true
       if suppress { continue }
       guard let p = unsafe args.pointer() else { return assigned }
-      withUnsafePointer(to: &text) { t in
-        let s = unsafe UnsafeRawPointer(t).assumingMemoryBound(to: CChar.self)
-        if size == 16 {
-          let bits = unsafe strtoldBits(s, nil)
-          unsafe p.storeBytes(of: UInt64(truncatingIfNeeded: bits), as: UInt64.self)
-          unsafe p.storeBytes(of: UInt64(truncatingIfNeeded: bits >> 64), toByteOffset: 8, as: UInt64.self)
-        } else if long {
-          unsafe p.storeBytes(of: strtod(s, nil), as: Double.self)
-        } else {
-          unsafe p.storeBytes(of: strtof(s, nil), as: Float.self)
+      if n < 511 {
+        withUnsafePointer(to: &text) { t in
+          unsafe storeFloat(UnsafeRawPointer(t).assumingMemoryBound(to: CChar.self), p, size, long)
         }
+      } else {
+        guard let s = unsafe strndup(UnsafeRawPointer(input + at - n).assumingMemoryBound(to: CChar.self), UInt(n)) else {
+          return assigned
+        }
+        unsafe storeFloat(s, p, size, long)
+        unsafe cFree(s)
       }
       assigned += 1
     case 0x73:  // s: non-white-space, then a NUL
@@ -211,6 +221,21 @@ func storeInteger(_ p: UnsafeMutableRawPointer, _ value: UInt64, _ size: Int) {
     c >= 0x30 && c <= 0x39 ? Int32(c - 0x30) : c >= 0x61 && c <= 0x7A ? Int32(c - 0x61 + 10)
     : c >= 0x41 && c <= 0x5A ? Int32(c - 0x41 + 10) : 99
   return d < base
+}
+
+@_extern(c, "free") func cFree(_ p: UnsafeMutableRawPointer?)
+
+/// The number in `s`, stored as the conversion's length says.
+func storeFloat(_ s: UnsafePointer<CChar>, _ p: UnsafeMutableRawPointer, _ size: Int, _ long: Bool) {
+  if size == 16 {
+    let bits = unsafe strtoldBits(s, nil)
+    unsafe p.storeBytes(of: UInt64(truncatingIfNeeded: bits), as: UInt64.self)
+    unsafe p.storeBytes(of: UInt64(truncatingIfNeeded: bits >> 64), toByteOffset: 8, as: UInt64.self)
+  } else if long {
+    unsafe p.storeBytes(of: strtod(s, nil), as: Double.self)
+  } else {
+    unsafe p.storeBytes(of: strtof(s, nil), as: Float.self)
+  }
 }
 
 /// The integer at `s` in `base` (0: by its prefix, as strtol's), at most

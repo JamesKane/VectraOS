@@ -166,16 +166,22 @@ int printf(const char *format, ...) {
 
 size_t fwrite(const void *p, size_t size, size_t n, FILE *f) {
   if (size == 0 || n == 0) return 0;
-  if (f->file) return td_file_write(f, p, size * n) / size;
+  size_t total;
+  if (__builtin_mul_overflow(size, n, &total)) {
+    f->error = 1;
+    errno = EOVERFLOW;
+    return 0;
+  }
+  if (f->file) return td_file_write(f, p, total) / size;
   if (f->fd == 0) {
     f->error = 1;
     errno = EBADF;
     return 0;
   }
   if (f->fd == 2) {
-    td_stderr_write(p, size * n);
+    td_stderr_write(p, total);
   } else {
-    td_stdout_write(p, size * n);
+    td_stdout_write(p, total);
   }
   return n;
 }
@@ -262,9 +268,15 @@ char *fgets(char *s, int n, FILE *f) {
 
 size_t fread(void *p, size_t size, size_t n, FILE *f) {
   if (size == 0 || n == 0) return 0;
-  if (f->file) return td_file_read(f, p, size * n) / size;
+  size_t want;
+  if (__builtin_mul_overflow(size, n, &want)) {
+    f->error = 1;
+    errno = EOVERFLOW;
+    return 0;
+  }
+  if (f->file) return td_file_read(f, p, want) / size;
   unsigned char *out = p;
-  size_t want = size * n, got = 0;
+  size_t got = 0;
   while (got < want && fill(f)) {
     size_t k = in_count - in_at < want - got ? in_count - in_at : want - got;
     __builtin_memcpy(out + got, in_buffer + in_at, k);

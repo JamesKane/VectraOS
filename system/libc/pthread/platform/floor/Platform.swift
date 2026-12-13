@@ -49,7 +49,7 @@ enum Platform {
   /// Gives up the handle of a thread that will free its own stack.
   static func detach(_ handle: UInt32) { FloorThreads.close(handle) }
   /// Ends the calling thread, freeing `stack` (0: someone else will) as it goes.
-  static func exit(unmapping stack: UInt) -> Never { FloorThreads.exit(unmapping: stack) }
+  static func exit(unmapping stack: UInt) -> Never { FloorThreads.exit(unmapping: stack == 0 ? nil : stack) }
   /// A started thread's entry returned: a detached one frees its stack.
   static func finished(unmapping stack: UInt) { if stack != 0 { FloorThreads.exit(unmapping: stack) } }
 }

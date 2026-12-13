@@ -47,11 +47,21 @@ enum Record {
   /// The calling thread's record.
   static var current: UnsafeMutableRawPointer {
     if let r = unsafe UnsafeMutableRawPointer(bitPattern: Platform.slot) { return unsafe r }
-    // (A thread pthreads didn't start; if the heap is out, there's no record to give.)
-    let r = unsafe make()!
+    // A thread pthreads didn't start. With the heap out it gets the spare
+    // record, which every such thread shares (its thread-specific values
+    // and mutex ownership are then shared too, but nothing traps).
+    guard let r = unsafe make() else {
+      let spare = unsafe withUnsafeMutablePointer(to: &spareRecord) { UnsafeMutableRawPointer($0) }
+      unsafe spare.storeBytes(of: UInt32.max, toByteOffset: Record.id, as: UInt32.self)
+      Platform.slot = UInt(bitPattern: spare)
+      return unsafe spare
+    }
     Platform.slot = UInt(bitPattern: r)
     return unsafe r
   }
+
+  /// The record for a foreign thread when there is no memory for its own.
+  nonisolated(unsafe) static var spareRecord = InlineArray<264, UInt64>(repeating: 0)
 
   /// The calling thread's id, for a mutex's owner.
   static var currentID: UInt32 { unsafe current.load(fromByteOffset: id, as: UInt32.self) }
@@ -92,6 +102,7 @@ public func pthread_create(_ thread: UnsafeMutablePointer<UInt>, _ attr: UnsafeR
   // The stack, then the word that says it's there (an atomic store after it).
   unsafe r.storeBytes(of: stack, toByteOffset: Record.stack, as: UInt.self)
   unsafe Word(r, Record.stackSet).value = 1
+  unsafe Word(r, Record.stackSet).wakeAll()
   if detached { Platform.detach(handle) }
   return 0
 }
@@ -100,7 +111,9 @@ public func pthread_create(_ thread: UnsafeMutablePointer<UInt>, _ attr: UnsafeR
 /// didn't start, which has no start routine, has none: 0).
 func stackOf(_ r: UnsafeMutableRawPointer) -> UInt {
   guard unsafe r.load(fromByteOffset: Record.start, as: UInt.self) != 0 else { return 0 }
-  while unsafe Word(r, Record.stackSet).value == 0 {}
+  // Asleep until pthread_create has stored it (it wakes the word after).
+  let set = unsafe Word(r, Record.stackSet)
+  while set.value == 0 { _ = set.wait(0, until: Platform.forever) }
   return unsafe r.load(fromByteOffset: Record.stack, as: UInt.self)
 }
 
