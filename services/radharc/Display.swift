@@ -243,14 +243,11 @@ final class DisplaySink: @unchecked Sendable {
   func shown(x: Int, y: Int) -> UInt32? {
     lock.withLock {
       // A frame handed over stays on the glass in its own pages until the next present.
-      if let o = outputs.first(where: { x >= $0.x && x < $0.x + $0.width && y >= 0 && y < $0.height }),
-        o.glassAddress != 0
-      {
+      guard let o = outputs.first(where: { x >= $0.x && x < $0.x + $0.width && y >= 0 && y < $0.height }) else { return nil }
+      if o.glassAddress != 0 {
         return unsafe UnsafePointer<UInt32>(bitPattern: o.glassAddress + UInt((y * o.width + x - o.x) * 4))!.pointee
       }
-      guard let o = outputs.first(where: { x >= $0.x && x < $0.x + $0.width && y >= 0 && y < $0.height }),
-        let front = o.buffers.front
-      else { return nil }
+      guard let front = o.buffers.front else { return nil }
       return unsafe UnsafePointer<UInt32>(bitPattern: o.addresses[front] + UInt((y * o.width + x - o.x) * 4))!.pointee
     }
   }
