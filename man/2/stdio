@@ -1,6 +1,6 @@
 page stdio 2
 summary standard streams, file streams, formatted output and input from strings
-names stdio printf fprintf snprintf sprintf vprintf vfprintf vsnprintf vsprintf asprintf vasprintf sscanf vsscanf fputc putc putchar fputs puts fwrite fflush fgetc getc getchar ungetc fgets fread feof ferror clearerr fopen fdopen fclose fileno setvbuf setbuf fseek fseeko ftell ftello rewind fgetpos fsetpos remove rename flockfile funlockfile ftrylockfile
+names stdio printf fprintf snprintf sprintf vprintf vfprintf vsnprintf vsprintf asprintf vasprintf sscanf vsscanf fputc putc putchar fputs puts fwrite fflush fgetc getc getchar ungetc fgets getline getdelim fread perror feof ferror clearerr fopen fdopen fclose fileno setvbuf setbuf fseek fseeko ftell ftello rewind fgetpos fsetpos remove rename flockfile funlockfile ftrylockfile
 src system/libc/include/stdio.h system/libc/native/stdio.c system/libc/native/Streams.swift system/libc/stdio/Format.swift system/libc/stdio/Decimal.swift system/libc/stdio/Scan.swift system/libc/native/Exports.swift system/fdio/native/Exports.swift
 keys printf scanf format stream stdout stderr stdin file fopen buffer seek character line
 lang c
@@ -47,6 +47,11 @@ int getchar(void);
 int ungetc(int c, FILE *f);
 char *fgets(char *__restrict s, int n, FILE *__restrict f);
 size_t fread(void *__restrict p, size_t size, size_t n, FILE *__restrict f);
+ssize_t getline(char **__restrict line, size_t *__restrict size,
+                FILE *__restrict f);
+ssize_t getdelim(char **__restrict line, size_t *__restrict size,
+                 int delimiter, FILE *__restrict f);
+void perror(const char *s);
 
 int feof(FILE *f);
 int ferror(FILE *f);
@@ -86,6 +91,7 @@ Any other writes `stdout` as the process's debuglog, one record for each line; a
 Writing to `stdin` fails with `EBADF`.
 
 `stdin` is read through a buffer of 4096 bytes from the process's standard input ring, or is empty if the process has none; standard output is flushed before each read.
+Threads may read `stdin` at once (each call takes the buffer's lock, and waits in it for input), and open and close file streams at once; one file stream is still not for two threads at once.
 `stdout` and `stderr` can't be read: reading them fails and sets the error indicator and `errno` to `EBADF`.
 The standard streams don't seek (`ESPIPE`), and `setvbuf` on one is accepted and changes nothing.
 
@@ -94,14 +100,15 @@ The standard streams don't seek (`ESPIPE`), and `setvbuf` on one is accepted and
 `fopen` opens <path> with open(2) (fcntl(2)) and makes a stream over it.
 <mode> is C's: `r` reads, `w` writes a file it creates or truncates, `a` writes at the end of a file it creates if needed; `+` after it both reads and writes; `b` changes nothing, `x` adds `O_EXCL` and `e` `O_CLOEXEC`.
 Another mode fails with `EINVAL`; otherwise `fopen` fails as `open` does, and a program built without the file library (fdio) finds it failing with `ENOENT`.
-`fdopen` makes a stream over the descriptor <fd>, which it doesn't check.
+`fdopen` makes a stream over the descriptor <fd>, which it doesn't check; with `a` each write goes to the end of the file, whether or not the descriptor was opened with `O_APPEND`.
 `fclose` writes out what is pending, closes the descriptor and frees the stream.
 
 A file stream is fully buffered, through 16 KiB of its own, unless `setvbuf` gives it another <mode> or a <buffer> of <size> bytes of the caller's; `setbuf` is `setvbuf` with `_IOFBF` and `BUFSIZ`, or `_IONBF` for a null <buffer>.
 A line-buffered stream is written out after each write with a newline in it, an unbuffered one at each write.
 Reading reads ahead a buffer at a time, unbuffered or not, and reads of more than the buffer go straight to the caller's memory.
 A stream may switch between reading and writing without an `fflush` or `fseek` between, which C requires: the switch writes out what is pending, or gives back what was read ahead.
-`fflush` of a file stream writes out what is pending and, for one read ahead, moves the descriptor back to the stream's position; `fflush(NULL)` does that for every open file stream, as `exit` does.
+`fflush` of a file stream writes out what is pending and, for one read ahead, moves the descriptor back to the stream's position; a descriptor that cannot seek (a pipe) keeps the read-ahead in the stream, so no input is lost.
+`fflush(NULL)` does that for every open file stream that can be written, and `exit` for every open one.
 
 `fseek` and `fseeko` move the stream to <offset> from the start, the current position or the end (`SEEK_SET`, `SEEK_CUR`, `SEEK_END`), after writing out what is pending, and clear the end-of-file indicator; `ftell` and `ftello` return the position, counting what is buffered.
 `rewind` seeks to the start and clears the error indicator, and `fgetpos` and `fsetpos` keep a position in an `fpos_t`.
@@ -111,13 +118,15 @@ A stream may switch between reading and writing without an `fflush` or `fseek` b
 
 `printf`, `fprintf`, `vprintf` and `vfprintf` write the formatted text to a stream (`printf` to `stdout`) and return the number of bytes written.
 `snprintf` and `vsnprintf` write at most <n> bytes including the terminating NUL, and return the length the whole output has, as C99 does; with <n> of 0 they write nothing and <s> may be null.
-`sprintf` and `vsprintf` are `snprintf` and `vsnprintf` without a limit.
+`sprintf` and `vsprintf` are `snprintf` and `vsnprintf` without a limit; <n> is a `size_t` of any size, and one past the largest `int` is a limit like any other.
+The text of a conversion is exact however long: `%.1500f` writes 1500 digits.
+A width or precision past `INT_MAX`, and an output of more than `INT_MAX` bytes, make the call return -1 with `errno` `EOVERFLOW`.
 `asprintf` and `vasprintf` put the text in a buffer of malloc's (stdlib(2)), which the caller frees, store it in <s> and return its length, or -1 if there is no memory.
 The `v` forms take a `va_list` that they copy, so the caller's is left as it was.
 
 `fputc`, `putc` and `putchar` write one byte and return it as an `unsigned char`, or `EOF` on error.
 `fputs` and `puts` write a string (`puts` adds a newline, and neither writes the terminating NUL) and return 0, or `EOF` on error.
-`fwrite` writes <size> times <n> bytes and returns the number of whole items written.
+`fwrite` writes <size> times <n> bytes and returns the number of whole items written; a product that overflows a `size_t` writes nothing, sets the error indicator and fails with `EOVERFLOW`.
 
 ## Formats
 
@@ -152,13 +161,15 @@ An unknown conversion ends the formatting and the function returns -1; the text 
 White space in <format> skips any white space, another character must match itself, and `%%` matches `%`.
 A conversion is `%`, an optional `*` (read, but assign nothing), a width, a length (`hh`, `h`, `l`, `ll`, `j`, `z`, `t`, `L`), and one of `d i o u x X p` (an integer as stdlib(2)'s strtol family reads it, `i` by its prefix; `p` a pointer, in hexadecimal), `a e f g` and their capitals (a `float`, with `l` a `double`, with `L` a `long double`, as strtod reads it: decimal, hexadecimal, `inf`, `infinity`, `nan`), `s` (bytes up to white space, then a NUL), `c` (the width's bytes, 1 without one, no NUL), `[` (a scanset: bytes in it, or with `^` not in it; `]` first is in it, and `a-z` is a range) and `n` (the bytes read so far, not an item).
 All but `c`, `[` and `n` skip white space first.
-A number is the longest start of the input, within the width, that is or begins the conversion's form; one that isn't a whole number is a matching failure.
+A number is the longest start of the input, within the width, that is or begins the conversion's form, of any length; one that isn't a whole number is a matching failure.
 
 ## Reading
 
 `fgetc`, `getc` and `getchar` return the next byte as an `unsigned char`, or `EOF` at the end of input or on an error.
 `fgets` reads up to <n> - 1 bytes, stopping after a newline, terminates them with a NUL and returns <s>; it returns a null pointer if it read nothing.
-`fread` reads up to <n> items of <size> bytes and returns the number of whole items read.
+`getline` and `getdelim` read up to and including a newline (or <delimiter>) into <line>, a buffer of malloc's that they grow and whose size they keep in <size> (start with a null <line> and a <size> of 0); the text ends in a NUL, and the length returned does not count it, or -1 at the end of the input with nothing read, or on an error.
+`perror` writes <s> and a colon and a space (if <s> is not empty), the message of `errno` and a newline to `stderr`.
+`fread` reads up to <n> items of <size> bytes and returns the number of whole items read; a product that overflows a `size_t` reads nothing, sets the error indicator and fails with `EOVERFLOW`.
 
 `feof` and `ferror` return the end-of-file and error indicators of a stream; `clearerr` clears both.
 On `stdin` the end-of-file indicator is not sticky: the next read asks the ring again.
@@ -186,7 +197,7 @@ unistd(2), stdlib(2), string(2), fcntl(2), stat(2), locale(2)
 A program that needs its diagnostics on standard error uses `fwrite` or `write` of unistd(2).
 
 A file stream has no lock: two threads may not use one at once.
-There is no `scanf` or `fscanf` from a stream, no `freopen`, `tmpfile`, `popen`, `perror` or `getline`, and no wide-character streams.
+There is no `scanf` or `fscanf` from a stream, no `freopen`, `tmpfile` or `popen`, and no wide-character streams.
 Mixing `getchar` with `read(0, ...)` loses data: the stream keeps what it read ahead.
 `fread` and `fgets` on `stdin` cannot tell an error from the end of input.
 Switching a stream over a pipe from reading to writing loses what it had read ahead.

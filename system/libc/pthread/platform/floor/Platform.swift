@@ -32,13 +32,13 @@ enum Platform {
   static func release(_ p: UnsafeMutableRawPointer) { unsafe free(p) }
 
   /// entry(arg) on a new thread: its handle and stack, or nil.
-  static func start(_ entry: @convention(c) (UInt) -> Void, _ arg: UInt) -> (handle: UInt32, stack: UInt)? {
-    FloorThreads.start(entry, arg).map { ($0.thread, $0.stack) }
+  static func start(_ entry: @convention(c) (UInt) -> Void, _ arg: UInt, stackSize: Int) -> (handle: UInt32, stack: UInt)? {
+    FloorThreads.start(entry, arg, stackSize: stackSize).map { ($0.thread, $0.stack) }
   }
   /// Waits for the thread to end, then frees its stack and handle.
-  static func join(_ handle: UInt32, _ stack: UInt) {
+  static func join(_ handle: UInt32, _ stack: UInt, stackSize: Int) {
     FloorThreads.waitEnded(handle)
-    FloorThreads.unmapStack(stack)
+    FloorThreads.unmapStack(stack, stackSize: stackSize)
     FloorThreads.close(handle)
   }
   /// Keeps a thread (nil: the calling one) to the CPUs of `mask`: 0 or
@@ -49,7 +49,11 @@ enum Platform {
   /// Gives up the handle of a thread that will free its own stack.
   static func detach(_ handle: UInt32) { FloorThreads.close(handle) }
   /// Ends the calling thread, freeing `stack` (0: someone else will) as it goes.
-  static func exit(unmapping stack: UInt) -> Never { FloorThreads.exit(unmapping: stack) }
+  static func exit(unmapping stack: UInt, stackSize: Int) -> Never {
+    FloorThreads.exit(unmapping: stack == 0 ? nil : stack, stackSize: stackSize)
+  }
   /// A started thread's entry returned: a detached one frees its stack.
-  static func finished(unmapping stack: UInt) { if stack != 0 { FloorThreads.exit(unmapping: stack) } }
+  static func finished(unmapping stack: UInt, stackSize: Int) {
+    if stack != 0 { FloorThreads.exit(unmapping: stack, stackSize: stackSize) }
+  }
 }

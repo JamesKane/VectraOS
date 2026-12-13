@@ -73,6 +73,7 @@ func format<A: FormatArguments, S: FormatSink>(_ format: UnsafePointer<UInt8>, _
       i += 1
     } else {
       while unsafe format[i] >= 0x30 && format[i] <= 0x39 {
+        if spec.width > (Int(Int32.max) - Int(unsafe format[i] - 0x30)) / 10 { return overflowed() }
         spec.width = spec.width * 10 + Int(unsafe format[i] - 0x30)
         i += 1
       }
@@ -87,6 +88,7 @@ func format<A: FormatArguments, S: FormatSink>(_ format: UnsafePointer<UInt8>, _
       } else {
         var p = 0
         while unsafe format[i] >= 0x30 && format[i] <= 0x39 {
+          if p > (Int(Int32.max) - Int(unsafe format[i] - 0x30)) / 10 { return overflowed() }
           p = p * 10 + Int(unsafe format[i] - 0x30)
           i += 1
         }
@@ -169,6 +171,22 @@ func format<A: FormatArguments, S: FormatSink>(_ format: UnsafePointer<UInt8>, _
   return count
 }
 
+/// A width or precision past INT_MAX: -1 with EOVERFLOW.
+func overflowed() -> Int {
+  Errno.set(Errno.overflow)
+  return -1
+}
+
+/// What printf returns for `n` bytes of output (or -1 from format): an
+/// int, or -1 with EOVERFLOW when the count doesn't fit one.
+func printfResult(_ n: Int) -> Int32 {
+  if n > Int(Int32.max) {
+    Errno.set(Errno.overflow)
+    return -1
+  }
+  return Int32(truncatingIfNeeded: n)
+}
+
 /// A conversion's flags, width and precision (-1: none given).
 struct Spec {
   var left = false, plus = false, space = false, alternate = false, zero = false
@@ -203,10 +221,10 @@ func signByte(_ negative: Bool, _ spec: Spec) -> UInt8? {
 /// Writes a field: sign, prefix, zeros to the width (with `zeroPad`), the
 /// body, and spaces on the side the flags say.
 func field<S: FormatSink>(sign: UInt8?, prefix: StaticString?, zeros: Int, body: UnsafePointer<UInt8>, _ n: Int,
-                          zeroPad: Bool, _ spec: Spec, _ sink: inout S, _ count: inout Int)
+                          zeroPad: Bool, _ spec: Spec, _ sink: inout S, _ count: inout Int, pad inserted: Pad = Pad())
 {
   let prefixCount = prefix?.utf8CodeUnitCount ?? 0
-  var length = (sign == nil ? 0 : 1) + prefixCount + zeros + n
+  var length = (sign == nil ? 0 : 1) + prefixCount + zeros + n + inserted.count
   var extraZeros = 0
   if zeroPad && !spec.left && spec.width > length {
     extraZeros = spec.width - length
@@ -228,10 +246,30 @@ func field<S: FormatSink>(sign: UInt8?, prefix: StaticString?, zeros: Int, body:
     count += 1
   }
   for j in 0..<n {
+    if j == inserted.at {
+      for _ in 0..<inserted.count {
+        sink.put(0x30)
+        count += 1
+      }
+    }
     sink.put(unsafe body[j])
     count += 1
   }
+  if inserted.at >= n {
+    for _ in 0..<inserted.count {
+      sink.put(0x30)
+      count += 1
+    }
+  }
   pad(spec.width - length, left: true, spec, &sink, &count)
+}
+
+/// Zeros a conversion's text has between its digits and what follows
+/// (a precision's, past the digits the value has), not kept in its
+/// buffer: `count` of them go in before the byte at `at`.
+struct Pad {
+  var at = 0
+  var count = 0
 }
 
 /// d i u o x X p.
@@ -344,20 +382,21 @@ func floating<S: FormatSink, let N: Int, let C: Int, let L: Int>(
   }
   // The text, built in a buffer: digits, a point, an exponent.
   var n = 0
+  var virtual = Pad()
   var prefix: StaticString? = nil
   switch conversion {
   case 0x61, 0x41:  // a A
-    hex(value, spec, upper, &out, &n)
+    hex(value, spec, upper, &out, &n, &virtual)
     prefix = upper ? "0X" : "0x"
   case 0x66, 0x46:  // f F
     let p = spec.precision < 0 ? 6 : spec.precision
     var d = Digits<C, L>(mantissa: value.mantissa, exponent: value.exponent, fractionDigits: p)
     d.round(keeping: d.point + p)
-    fixed(d, p, spec.alternate, &out, &n)
+    fixed(d, p, spec.alternate, &out, &n, &virtual)
   case 0x65, 0x45:  // e E
     let p = spec.precision < 0 ? 6 : spec.precision
     var (d, e) = significant(value, p + 1, digits)
-    exponential(&d, &e, p, spec.alternate, upper, &out, &n)
+    exponential(&d, &e, p, spec.alternate, upper, &out, &n, &virtual)
   default:  // g G
     var p = spec.precision < 0 ? 6 : spec.precision
     if p == 0 { p = 1 }
@@ -366,15 +405,15 @@ func floating<S: FormatSink, let N: Int, let C: Int, let L: Int>(
       // %f with p - 1 - e digits after the point.
       var f = Digits<C, L>(mantissa: value.mantissa, exponent: value.exponent, fractionDigits: p - 1 - e)
       f.round(keeping: f.point + p - 1 - e)
-      fixed(f, p - 1 - e, spec.alternate, &out, &n)
+      fixed(f, p - 1 - e, spec.alternate, &out, &n, &virtual)
     } else {
-      exponential(&d, &e, p - 1, spec.alternate, upper, &out, &n)
+      exponential(&d, &e, p - 1, spec.alternate, upper, &out, &n, &virtual)
     }
-    if !spec.alternate { stripZeros(&out, &n) }
+    if !spec.alternate { virtual = Pad(); stripZeros(&out, &n) }
   }
   withUnsafePointer(to: &out) { p in
     unsafe field(sign: sign, prefix: prefix, zeros: 0, body: UnsafeRawPointer(p).assumingMemoryBound(to: UInt8.self),
-                 n, zeroPad: spec.zero, spec, &sink, &count)
+                 n, zeroPad: spec.zero, spec, &sink, &count, pad: virtual)
   }
 }
 
@@ -405,7 +444,7 @@ func significant<let C: Int, let L: Int>(_ value: FloatValue, _ digits: Int, _: 
   if first == d.count {  // zero
     var z = Digits<C, L>(mantissa: 0, exponent: 0, fractionDigits: 0)
     z.count = 0
-    for _ in 0..<max(1, digits) { z.append(0x30) }
+    z.append(0x30)
     z.point = 1
     return (z, 0)
   }
@@ -421,18 +460,23 @@ func significant<let C: Int, let L: Int>(_ value: FloatValue, _ digits: Int, _: 
     d.count = digits
     e += 1
   }
-  while d.count < digits { d.append(0x30) }
-  return (d, e)
+  return (d, e)  // short of `digits`: the zeros past them are the caller's (a Pad)
 }
 
 /// d.ddd with `p` digits after the point, then e±XX.
 func exponential<let N: Int, let C: Int, let L: Int>(_ d: inout Digits<C, L>, _ e: inout Int, _ p: Int,
                                                      _ alternate: Bool, _ upper: Bool,
-                                                     _ out: inout InlineArray<N, UInt8>, _ n: inout Int)
+                                                     _ out: inout InlineArray<N, UInt8>, _ n: inout Int,
+                                                     _ virtual: inout Pad)
 {
   put(d.buffer[0], &out, &n)
   if p > 0 || alternate { put(0x2E, &out, &n) }
-  for j in 0..<p { put(j + 1 < d.count ? d.buffer[j + 1] : 0x30, &out, &n) }
+  var j = 0
+  while j < p && j + 1 < d.count {
+    put(d.buffer[j + 1], &out, &n)
+    j += 1
+  }
+  virtual = Pad(at: n, count: p - j)
   put(upper ? 0x45 : 0x65, &out, &n)
   put(e < 0 ? 0x2D : 0x2B, &out, &n)
   exponentDigits(e < 0 ? -e : e, minimum: 2, &out, &n)
@@ -456,11 +500,17 @@ func exponentDigits<let N: Int>(_ a: Int, minimum: Int, _ out: inout InlineArray
 
 /// The integer digits, then `p` after the point.
 func fixed<let N: Int, let C: Int, let L: Int>(_ d: Digits<C, L>, _ p: Int, _ alternate: Bool,
-                                               _ out: inout InlineArray<N, UInt8>, _ n: inout Int)
+                                               _ out: inout InlineArray<N, UInt8>, _ n: inout Int,
+                                               _ virtual: inout Pad)
 {
   for j in 0..<d.point { put(d.buffer[j], &out, &n) }
   if p > 0 || alternate { put(0x2E, &out, &n) }
-  for j in 0..<p { put(d.point + j < d.count ? d.buffer[d.point + j] : 0x30, &out, &n) }
+  var j = 0
+  while j < p && d.point + j < d.count {
+    put(d.buffer[d.point + j], &out, &n)
+    j += 1
+  }
+  virtual = Pad(at: n, count: p - j)
 }
 
 /// %g's trailing zeros (and a point left bare) removed, before an exponent.
@@ -489,7 +539,7 @@ func stripZeros<let N: Int>(_ out: inout InlineArray<N, UInt8>, _ n: inout Int) 
 /// and its first four bits in x87's, which stores it (as glibc prints
 /// them: 1.0L is 0x8p-3).
 func hex<let N: Int>(_ value: FloatValue, _ spec: Spec, _ upper: Bool, _ out: inout InlineArray<N, UInt8>,
-                     _ n: inout Int)
+                     _ n: inout Int, _ virtual: inout Pad)
 {
   let leadBits = value.explicitLeadingBit ? 4 : 1
   let fractionBits = value.precisionBits - leadBits
@@ -536,7 +586,7 @@ func hex<let N: Int>(_ value: FloatValue, _ spec: Spec, _ upper: Bool, _ out: in
     put(unsafe alphabet.utf8Start[Int((mantissa >> UInt128(4 * j)) & 0xF)], &out, &n)
     j -= 1
   }
-  for _ in 0..<max(0, spec.precision - digits) where spec.precision > nibbles { put(0x30, &out, &n) }
+  if spec.precision > nibbles { virtual = Pad(at: n, count: spec.precision - digits) }
   put(upper ? 0x50 : 0x70, &out, &n)
   put(exponent < 0 ? 0x2D : 0x2B, &out, &n)
   exponentDigits(exponent < 0 ? -exponent : exponent, minimum: 1, &out, &n)

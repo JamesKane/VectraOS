@@ -154,25 +154,6 @@ double log1p(double x) {
   if (u == 1) return x;
   return log(u) * x / (u - 1);
 }
-double cbrt(double x) {
-  if (x == 0) return x;
-  double a = fabs(x);
-  double r = exp(log(a) / 3);
-  r = r - (r * r * r - a) / (3 * r * r);
-  return x < 0 ? -r : r;
-}
-double hypot(double x, double y) {
-  double a = fabs(x), b = fabs(y);
-  if (a < b) {
-    double t = a;
-    a = b;
-    b = t;
-  }
-  if (a == 0) return 0;
-  double q = b / a;
-  return a * sqrt(1 + q * q);
-}
-
 float ldexpf(float x, int exponent) { return (float)ldexp(x, exponent); }
 float frexpf(float x, int *exponent) { return (float)frexp(x, exponent); }
 

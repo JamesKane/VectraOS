@@ -19,8 +19,10 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
+#include "td_native.h"  // td_lock_t: the floor's one lock
 #include "td_stdio_shim.h"
 
 typedef struct td_file FILE;
@@ -63,6 +65,13 @@ int td_file_sys_close(int fd) { return close(fd); }
 void *td_file_sys_alloc(size_t n) { return malloc(n); }
 void td_file_sys_free(void *p) { free(p); }
 int td_file_sys_atexit(void (*f)(void)) { return atexit(f); }
+
+// The open file streams' list (Streams.swift) and stdin's buffer each have a lock: the list is
+// shared by every stream, and stdin by every thread that reads it.
+static td_lock_t streams_lock;
+static td_lock_t stdin_lock;
+void td_streams_lock(void) { td_lock_acquire(&streams_lock); }
+void td_streams_unlock(void) { td_lock_release(&streams_lock); }
 
 int vsnprintf(char *buffer, size_t size, const char *format, va_list ap) {
   va_list copy;
@@ -166,16 +175,22 @@ int printf(const char *format, ...) {
 
 size_t fwrite(const void *p, size_t size, size_t n, FILE *f) {
   if (size == 0 || n == 0) return 0;
-  if (f->file) return td_file_write(f, p, size * n) / size;
+  size_t total;
+  if (__builtin_mul_overflow(size, n, &total)) {
+    f->error = 1;
+    errno = EOVERFLOW;
+    return 0;
+  }
+  if (f->file) return td_file_write(f, p, total) / size;
   if (f->fd == 0) {
     f->error = 1;
     errno = EBADF;
     return 0;
   }
   if (f->fd == 2) {
-    td_stderr_write(p, size * n);
+    td_stderr_write(p, total);
   } else {
-    td_stdout_write(p, size * n);
+    td_stdout_write(p, total);
   }
   return n;
 }
@@ -225,7 +240,10 @@ static int fill(FILE *f) {
 
 int fgetc(FILE *f) {
   if (f->file) return td_file_getc(f);
-  return fill(f) ? in_buffer[in_at++] : -1;
+  td_lock_acquire(&stdin_lock);
+  int c = fill(f) ? in_buffer[in_at++] : -1;
+  td_lock_release(&stdin_lock);
+  return c;
 }
 int getc(FILE *f) { return fgetc(f); }
 int getchar(void) { return fgetc(stdin); }
@@ -235,15 +253,75 @@ int getchar(void) { return fgetc(stdin); }
 int ungetc(int c, FILE *f) {
   if (f->file) return td_file_ungetc(c, f);
   if (c == EOF || f->fd != 0) return EOF;
+  td_lock_acquire(&stdin_lock);
   if (in_at == 0) {
-    if (in_count == sizeof in_buffer) return EOF;
+    if (in_count == sizeof in_buffer) {
+      td_lock_release(&stdin_lock);
+      return EOF;
+    }
     __builtin_memmove(in_buffer + 1, in_buffer, in_count);
     in_count++;
     in_at = 1;
   }
   in_buffer[--in_at] = (unsigned char)c;
+  td_lock_release(&stdin_lock);
   f->eof = 0;
   return (unsigned char)c;
+}
+
+// POSIX's getdelim: a line (or a record up to `delimiter`) read into a buffer of
+// malloc's that grows as needed; its length without the NUL, or -1 at the end of
+// the input with nothing read (or on an error: errno says).
+ssize_t getdelim(char **line, size_t *size, int delimiter, FILE *f) {
+  if (line == NULL || size == NULL) {
+    errno = EINVAL;
+    return -1;
+  }
+  if (*line == NULL) *size = 0;  // a null buffer is no buffer, whatever the size says
+  size_t n = 0;
+  for (;;) {
+    int c = fgetc(f);
+    if (c == EOF) {
+      if (n == 0 || ferror(f)) return -1;
+      break;
+    }
+    if (n + 2 > *size) {
+      size_t wanted = *size < 120 ? 120 : *size * 2;
+      if (wanted < *size || wanted > (size_t)INTPTR_MAX) {
+        errno = EOVERFLOW;
+        return -1;
+      }
+      char *grown = realloc(*line, wanted);
+      if (grown == NULL) {
+        errno = ENOMEM;
+        return -1;
+      }
+      *line = grown;
+      *size = wanted;
+    }
+    (*line)[n++] = (char)c;
+    if (c == delimiter) break;
+  }
+  (*line)[n] = 0;
+  return (ssize_t)n;
+}
+
+ssize_t getline(char **line, size_t *size, FILE *f) { return getdelim(line, size, '\n', f); }
+
+// perror: <s> and a colon and a space when <s> is not empty, then the message for
+// errno and a newline, to stderr in one write.
+void perror(const char *s) {
+  const char *message = strerror(errno);
+  char text[256];
+  size_t n = 0;
+  if (s != NULL && s[0] != 0) {
+    for (; s[n] != 0 && n < 120; n++) text[n] = s[n];
+    text[n++] = ':';
+    text[n++] = ' ';
+  }
+  for (size_t i = 0; message[i] != 0 && n < sizeof text - 1; i++) text[n++] = message[i];
+  text[n++] = '\n';
+  fwrite(text, 1, n, stderr);
 }
 
 char *fgets(char *s, int n, FILE *f) {
@@ -262,15 +340,23 @@ char *fgets(char *s, int n, FILE *f) {
 
 size_t fread(void *p, size_t size, size_t n, FILE *f) {
   if (size == 0 || n == 0) return 0;
-  if (f->file) return td_file_read(f, p, size * n) / size;
+  size_t want;
+  if (__builtin_mul_overflow(size, n, &want)) {
+    f->error = 1;
+    errno = EOVERFLOW;
+    return 0;
+  }
+  if (f->file) return td_file_read(f, p, want) / size;
   unsigned char *out = p;
-  size_t want = size * n, got = 0;
+  size_t got = 0;
+  td_lock_acquire(&stdin_lock);
   while (got < want && fill(f)) {
     size_t k = in_count - in_at < want - got ? in_count - in_at : want - got;
     __builtin_memcpy(out + got, in_buffer + in_at, k);
     in_at += k;
     got += k;
   }
+  td_lock_release(&stdin_lock);
   return got / size;
 }
 

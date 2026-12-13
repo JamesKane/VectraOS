@@ -30,6 +30,7 @@ size_t strspn(const char *s, const char *set);
 size_t strcspn(const char *s, const char *set);
 char *strpbrk(const char *s, const char *set);
 char *strstr(const char *haystack, const char *needle);
+char *strtok(char *__restrict s, const char *__restrict sep);  // one saved place for the program
 char *strtok_r(char *__restrict s, const char *__restrict sep, char **__restrict state);
 char *strdup(const char *s);
 char *strndup(const char *s, size_t n);

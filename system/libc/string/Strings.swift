@@ -220,6 +220,15 @@ public func strstr(_ haystack: UnsafePointer<CChar>, _ needle: UnsafePointer<CCh
   }
 }
 
+/// Where strtok left off: one place for the whole program, as C has it
+/// (§7.26.5.9); strtok_r keeps its own.
+nonisolated(unsafe) var strtokState: UnsafeMutablePointer<CChar>? = nil
+
+/// strtok_r with the program's one saved place.
+public func strtok(_ s: UnsafeMutablePointer<CChar>?, _ sep: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>? {
+  unsafe strtok_r(s, sep, &strtokState)
+}
+
 /// The next token of s (or of the string strtok_r left off in, when s is
 /// nil), delimited by sep's chars (POSIX's strtok_r; §7.26.5.9 for strtok).
 public func strtok_r(_ s: UnsafeMutablePointer<CChar>?, _ sep: UnsafePointer<CChar>,

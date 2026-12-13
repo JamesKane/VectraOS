@@ -50,5 +50,8 @@ uintptr_t td_va_pointer(void *ap);
 
 void td_stdout_write(const void *bytes, size_t n);
 void td_stdout_flush(void);
+/// The lock on the list of open file streams (the floor's one lock type).
+void td_streams_lock(void);
+void td_streams_unlock(void);
 void td_stderr_write(const void *bytes, size_t n);
 ptrdiff_t td_stdin_read(void *buffer, size_t n);

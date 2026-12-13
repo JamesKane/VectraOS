@@ -15,6 +15,7 @@
 enum Errno {
   static let invalid: Int32 = 22  // EINVAL
   static let range: Int32 = 34  // ERANGE
+  static let overflow: Int32 = 75  // EOVERFLOW
 
   @inline(__always) static func set(_ value: Int32) { unsafe errnoLocation().pointee = value }
 }

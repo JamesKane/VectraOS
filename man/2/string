@@ -1,6 +1,6 @@
 page string 2
 summary copy, compare and search memory and strings
-names string memcpy memmove memset memcmp memchr strlen strnlen strcmp strncmp strchr strrchr strcat strncpy strdup strndup strerror strerror_r strcpy strncat strspn strcspn strpbrk strstr strtok_r strcoll strxfrm strcoll_l strxfrm_l
+names string memcpy memmove memset memcmp memchr strlen strnlen strcmp strncmp strchr strrchr strcat strncpy strdup strndup strerror strerror_r strcpy strncat strspn strcspn strpbrk strstr strtok strtok_r strcoll strxfrm strcoll_l strxfrm_l
 src system/libc/include/string.h system/libc/string/Memory.swift system/libc/string/Strings.swift system/libc/string/Strerror.swift system/libc/native/stdlib.c system/libc/native/Exports.swift
 keys memory string copy length duplicate error message
 lang c
@@ -36,6 +36,7 @@ size_t strspn(const char *s, const char *set);
 size_t strcspn(const char *s, const char *set);
 char *strpbrk(const char *s, const char *set);
 char *strstr(const char *haystack, const char *needle);
+char *strtok(char *__restrict s, const char *__restrict sep);
 char *strtok_r(char *__restrict s, const char *__restrict sep,
                char **__restrict state);
 int strcoll(const char *a, const char *b);
@@ -85,6 +86,7 @@ The messages are the words of POSIX's descriptions of the errors (`No such file 
 `strcpy` copies <s> and its NUL to <d> and returns <d>; `strncat` appends at most <n> bytes of <s>, then a NUL, to the string at <d>.
 `strspn` returns the length of the start of <s> made of bytes in <set>, and `strcspn` that of the start made of bytes not in it; `strpbrk` returns a pointer to the first byte of <s> in <set>, or a null pointer.
 `strstr` returns a pointer to the first place <needle> occurs in <haystack>, <haystack> itself for an empty <needle>, or a null pointer.
+`strtok` is `strtok_r` over one saved place for the whole program, so two threads (or two scans) may not interleave.
 `strtok_r` returns the next token of <s> delimited by bytes of <sep>, writing a NUL after it, and keeps its place in <state>; with a null <s> it goes on from <state>, and it returns a null pointer when no token is left.
 
 ## Collation
@@ -103,4 +105,4 @@ strings(2), stdlib(2)
 
 The functions do not test their arguments: a null pointer faults.
 
-`<string.h>` declares no `strtok` (`strtok_r` is there) or `memccpy`.
+`<string.h>` declares no `memccpy`.

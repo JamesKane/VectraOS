@@ -18,7 +18,8 @@
 //   32  the thread's handle (0: one pthreads didn't start)
 //   40  its stack (0: the platform's to free, or none)
 //   48  1 once the stack is set (the thread starts before its creator knows it)
-//   56  thread-specific values: a key's (generation, value), 16 bytes each
+//   56  the stack size it was asked for, in bytes (0: the platform's default)
+//   64  thread-specific values: a key's (generation, value), 16 bytes each
 
 import TDAtomic
 
@@ -26,8 +27,8 @@ import TDAtomic
 public typealias StartRoutine = @convention(c) (UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer?
 
 enum Record {
-  static let state = 0, id = 4, result = 8, start = 16, arg = 24, handle = 32, stack = 40, stackSet = 48
-  static let values = 56
+  static let state = 0, id = 4, result = 8, start = 16, arg = 24, handle = 32, stack = 40, stackSet = 48, stackSize = 56
+  static let values = 64
   static let size = values + Keys.max * 16
   static let running: UInt32 = 0, finished: UInt32 = 1, detached: UInt32 = 2
 
@@ -44,14 +45,27 @@ enum Record {
 
   static func free(_ r: UnsafeMutableRawPointer) { unsafe Platform.release(r) }
 
+  /// The stack size the thread was created with (0: the default).
+  static func stackSizeOf(_ r: UnsafeMutableRawPointer) -> Int { unsafe Int(r.load(fromByteOffset: stackSize, as: UInt.self)) }
+
   /// The calling thread's record.
   static var current: UnsafeMutableRawPointer {
     if let r = unsafe UnsafeMutableRawPointer(bitPattern: Platform.slot) { return unsafe r }
-    // (A thread pthreads didn't start; if the heap is out, there's no record to give.)
-    let r = unsafe make()!
+    // A thread pthreads didn't start. With the heap out it gets the spare
+    // record, which every such thread shares (its thread-specific values
+    // and mutex ownership are then shared too, but nothing traps).
+    guard let r = unsafe make() else {
+      let spare = unsafe withUnsafeMutablePointer(to: &spareRecord) { UnsafeMutableRawPointer($0) }
+      unsafe spare.storeBytes(of: UInt32.max, toByteOffset: Record.id, as: UInt32.self)
+      Platform.slot = UInt(bitPattern: spare)
+      return unsafe spare
+    }
     Platform.slot = UInt(bitPattern: r)
     return unsafe r
   }
+
+  /// The record for a foreign thread when there is no memory for its own.
+  nonisolated(unsafe) static var spareRecord = InlineArray<272, UInt64>(repeating: 0)  // Record.size, and slack
 
   /// The calling thread's id, for a mutex's owner.
   static var currentID: UInt32 { unsafe current.load(fromByteOffset: id, as: UInt32.self) }
@@ -82,9 +96,13 @@ public func pthread_create(_ thread: UnsafeMutablePointer<UInt>, _ attr: UnsafeR
   if detached { unsafe r.storeBytes(of: Record.detached, toByteOffset: Record.state, as: UInt32.self) }
   unsafe r.storeBytes(of: unsafe unsafeBitCast(start, to: UInt.self), toByteOffset: Record.start, as: UInt.self)
   unsafe r.storeBytes(of: arg, toByteOffset: Record.arg, as: UnsafeMutableRawPointer?.self)
+  // The attribute's stack size (in KiB, at 4; 0: not set).
+  let kib = unsafe attr.map { unsafe $0.load(fromByteOffset: 4, as: UInt32.self) } ?? 0
+  let stackSize = Int(kib) * 1024
+  unsafe r.storeBytes(of: UInt(stackSize), toByteOffset: Record.stackSize, as: UInt.self)
   let address = UInt(bitPattern: r)
   unsafe thread.pointee = address
-  guard let (handle, stack) = Platform.start(threadEntry, address) else {
+  guard let (handle, stack) = Platform.start(threadEntry, address, stackSize: stackSize) else {
     unsafe Record.free(r)
     return Errno.EAGAIN
   }
@@ -92,6 +110,7 @@ public func pthread_create(_ thread: UnsafeMutablePointer<UInt>, _ attr: UnsafeR
   // The stack, then the word that says it's there (an atomic store after it).
   unsafe r.storeBytes(of: stack, toByteOffset: Record.stack, as: UInt.self)
   unsafe Word(r, Record.stackSet).value = 1
+  unsafe Word(r, Record.stackSet).wakeAll()
   if detached { Platform.detach(handle) }
   return 0
 }
@@ -100,7 +119,9 @@ public func pthread_create(_ thread: UnsafeMutablePointer<UInt>, _ attr: UnsafeR
 /// didn't start, which has no start routine, has none: 0).
 func stackOf(_ r: UnsafeMutableRawPointer) -> UInt {
   guard unsafe r.load(fromByteOffset: Record.start, as: UInt.self) != 0 else { return 0 }
-  while unsafe Word(r, Record.stackSet).value == 0 {}
+  // Asleep until pthread_create has stored it (it wakes the word after).
+  let set = unsafe Word(r, Record.stackSet)
+  while set.value == 0 { _ = set.wait(0, until: Platform.forever) }
   return unsafe r.load(fromByteOffset: Record.stack, as: UInt.self)
 }
 
@@ -111,8 +132,9 @@ let threadEntry: @convention(c) (UInt) -> Void = { address in
   let start = unsafe unsafeBitCast(r.load(fromByteOffset: Record.start, as: UInt.self), to: StartRoutine.self)
   let result = unsafe start(r.load(fromByteOffset: Record.arg, as: UnsafeMutableRawPointer?.self))
   _ = unsafe stackOf(r)
+  let size = unsafe Record.stackSizeOf(r)  // before finish: a detached thread's record is freed there
   let stack = unsafe Record.finish(r, result: result)
-  Platform.finished(unmapping: stack)
+  Platform.finished(unmapping: stack, stackSize: size)
 }
 
 /// Waits for `thread` to end, and frees it; its result in `result`.
@@ -121,7 +143,7 @@ public func pthread_join(_ thread: UInt, _ result: UnsafeMutablePointer<UnsafeMu
   if thread == Platform.slot { return Errno.EDEADLK }
   let handle = unsafe r.load(fromByteOffset: Record.handle, as: UInt32.self)
   guard handle != 0, unsafe Word(r, Record.state).value != Record.detached else { return Errno.EINVAL }
-  unsafe Platform.join(handle, stackOf(r))
+  unsafe Platform.join(handle, stackOf(r), stackSize: Record.stackSizeOf(r))
   if let result = unsafe result { unsafe result.pointee = unsafe r.load(fromByteOffset: Record.result, as: UnsafeMutableRawPointer?.self) }
   unsafe Record.free(r)
   return 0
@@ -140,7 +162,7 @@ public func pthread_detach(_ thread: UInt) -> Int32 {
     Platform.detach(handle)
   } else {
     // Finished: wait for its last instructions, then free what it left.
-    unsafe Platform.join(handle, stackOf(r))
+    unsafe Platform.join(handle, stackOf(r), stackSize: Record.stackSizeOf(r))
     unsafe Record.free(r)
   }
   return 0
@@ -166,8 +188,9 @@ public func pthread_equal(_ a: UInt, _ b: UInt) -> Int32 { a == b ? 1 : 0 }
 public func pthread_exit(_ result: UnsafeMutableRawPointer?) -> Never {
   let r = unsafe Record.current
   _ = unsafe stackOf(r)
+  let size = unsafe Record.stackSizeOf(r)  // before finish: a detached thread's record is freed there
   let stack = unsafe Record.finish(r, result: result)
-  Platform.exit(unmapping: stack)
+  Platform.exit(unmapping: stack, stackSize: size)
 }
 
 // MARK: Attributes: { detached, stack size in KiB }

@@ -13,7 +13,8 @@
 // one; here the switch flushes). ungetc gives back at least one byte at
 // any time, and more while the bytes before it are still buffered. Open
 // streams are written out by fflush(NULL) and at exit. A stream has no
-// lock: two threads may not use one at once.
+// lock: two threads may not use one at once (the list of open streams and
+// stdin's buffer have the floor's lock).
 
 import TDStdioShim
 
@@ -81,12 +82,14 @@ func makeStream(_ fd: Int32, _ read: Bool, _ write: Bool, _ append: Bool) -> Fil
   unsafe f.pointee.append = append ? 1 : 0
   unsafe f.pointee.buffering = fullyBuffered
   unsafe f.pointee.pushed = -1
+  td_streams_lock()
   unsafe f.pointee.next = openStreams
   unsafe openStreams = f
-  if !flushesAtExit {
-    flushesAtExit = true
-    _ = td_file_sys_atexit(flushAllStreams)
-  }
+  let first = !flushesAtExit
+  flushesAtExit = true
+  td_streams_unlock()
+  // (Registered outside the lock: exit may hold its own while it runs the handlers.)
+  if first { _ = td_file_sys_atexit(flushAllStreams) }
   return unsafe f
 }
 
@@ -97,7 +100,8 @@ func makeStream(_ fd: Int32, _ read: Bool, _ write: Bool, _ append: Bool) -> Fil
   }
   let fd = unsafe td_file_sys_open(path, m.flags)
   guard fd >= 0 else { return nil }
-  guard let f = unsafe makeStream(fd, m.read, m.write, m.append) else {
+  // (open's O_APPEND already puts each write at the end: the stream needn't.)
+  guard let f = unsafe makeStream(fd, m.read, m.write, false) else {
     _ = td_file_sys_close(fd)
     return nil
   }
@@ -132,6 +136,8 @@ func ensureBuffer(_ f: File) -> Bool {
 
 /// Writes all of `n` bytes; false (the stream's error set) if it couldn't.
 func writeAll(_ f: File, _ p: UnsafeRawPointer, _ n: Int) -> Bool {
+  // An fdopen "a" stream's descriptor may not have O_APPEND: its writes go to the end.
+  if unsafe f.pointee.append != 0 { _ = unsafe td_file_sys_seek(f.pointee.fd, 0, 2) }
   var done = 0
   while done < n {
     let k = unsafe td_file_sys_write(f.pointee.fd, p + done, n - done)
@@ -152,39 +158,53 @@ func unread(_ f: File) -> Int {
 
 /// Writes what's pending, and gives back what was read ahead (the
 /// descriptor's offset moved back to the stream's, where it can be).
-func flushStream(_ f: File) -> Bool {
+func flushStream(_ f: File, keepingReadAhead keep: Bool = false) -> Bool {
   if unsafe f.pointee.pending > 0 {
     let n = unsafe Int(f.pointee.pending)
     unsafe f.pointee.pending = 0
     guard unsafe writeAll(f, f.pointee.buffer, n) else { return false }
   }
   let back = unsafe unread(f)
-  if back > 0 { _ = unsafe td_file_sys_seek(f.pointee.fd, Int64(-back), 1) }
+  // fflush of a descriptor that can't seek back (a pipe, a terminal) keeps
+  // what was read ahead: dropping it would lose the input. Callers that
+  // need the buffer for something else drop it.
+  if back > 0 {
+    let seeked = unsafe td_file_sys_seek(f.pointee.fd, Int64(-back), 1) >= 0
+    if keep && !seeked { return true }
+  }
   unsafe f.pointee.at = 0
   unsafe f.pointee.count = 0
   unsafe f.pointee.pushed = -1
   return true
 }
 
-@c public func td_file_flush(_ f: File) -> Int32 { unsafe flushStream(f) ? 0 : endOfFile }
+@c public func td_file_flush(_ f: File) -> Int32 { unsafe flushStream(f, keepingReadAhead: true) ? 0 : endOfFile }
 
 /// Every open stream written out (fflush(NULL), and at exit).
-@c public func td_file_flush_all() -> Int32 {
+/// Every output stream written out (fflush(NULL)); at exit, input streams
+/// too give their read-ahead back.
+func flushStreams(outputOnly: Bool) -> Int32 {
   var result: Int32 = 0
+  td_streams_lock()
   var f = unsafe openStreams
   while let s = unsafe f {
-    if unsafe !flushStream(s) { result = endOfFile }
+    if unsafe !outputOnly || s.pointee.writable != 0, unsafe !flushStream(s, keepingReadAhead: true) { result = endOfFile }
     unsafe f = s.pointee.next
   }
+  td_streams_unlock()
   return result
 }
 
-@c public func flushAllStreams() { _ = td_file_flush_all() }
+@c public func td_file_flush_all() -> Int32 { flushStreams(outputOnly: true) }
+
+@c public func flushAllStreams() { _ = flushStreams(outputOnly: false) }
 
 @c public func td_file_close(_ f: File) -> Int32 {
   let flushed = unsafe flushStream(f)
   let closed = unsafe td_file_sys_close(f.pointee.fd) == 0
   // Out of the list.
+  td_streams_lock()
+  defer { td_streams_unlock() }
   if unsafe openStreams == f {
     unsafe openStreams = f.pointee.next
   } else {

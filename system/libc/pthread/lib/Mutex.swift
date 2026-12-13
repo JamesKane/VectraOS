@@ -88,6 +88,7 @@ public func pthread_mutex_trylock(_ m: UnsafeMutableRawPointer) -> Int32 {
     let owner = unsafe Word(m, 8), depth = unsafe Word(m, 12)
     if owner.value == Record.currentID {
       guard type == Mutex.recursive else { return Errno.EBUSY }
+      guard depth.value < UInt32.max else { return Errno.EAGAIN }
       depth.value += 1
       return 0
     }

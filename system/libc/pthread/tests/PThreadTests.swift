@@ -177,6 +177,21 @@ func after(_ ms: Int, clock: clockid_t = CLOCK_REALTIME) -> timespec {
 func pthreadsAnswerAsGlibcs() {}
 #endif
 
+/// trylock of a recursive mutex whose depth is at its limit fails with EAGAIN,
+/// as lock does, and doesn't wrap the depth to zero.
+@Test func trylockOfARecursiveMutexChecksItsDepth() {
+  let attr = Object(), m = Object()
+  _ = PThread.pthread_mutexattr_init(attr.p)
+  _ = PThread.pthread_mutexattr_settype(attr.p, 1)  // PTHREAD_MUTEX_RECURSIVE
+  _ = PThread.pthread_mutex_init(m.p, attr.p)
+  #expect(PThread.pthread_mutex_lock(m.p) == 0)
+  m.p.storeBytes(of: UInt32.max, toByteOffset: 12, as: UInt32.self)  // the depth word
+  #expect(PThread.pthread_mutex_trylock(m.p) == 11)  // EAGAIN
+  #expect(PThread.pthread_mutex_lock(m.p) == 11)
+  m.p.storeBytes(of: UInt32(1), toByteOffset: 12, as: UInt32.self)
+  #expect(PThread.pthread_mutex_unlock(m.p) == 0)
+}
+
 // MARK: Threads
 
 /// A thread's start: returns its argument plus one.

@@ -106,7 +106,9 @@ A thread is joined once; a second join uses freed memory.
 
 An attribute object holds the detach state (`PTHREAD_CREATE_JOINABLE`, the default, or `PTHREAD_CREATE_DETACHED`; `EINVAL` otherwise) and a stack size.
 `pthread_attr_setstacksize` fails with `EINVAL` below 16384 bytes.
-The size is only recorded: every thread has a stack of the same size, 256 KiB, and `pthread_attr_getstacksize` returns 256 KiB for an object that was not set.
+A thread made with the attribute object has a stack of that size, rounded up to whole pages, with an inaccessible guard page below it; one made without a size has 256 KiB.
+`pthread_attr_getstacksize` returns 256 KiB for an object that was not set.
+The size is kept in whole KiB, so one that is not a multiple of 1024 reads back rounded down; a size too large to map makes `pthread_create` fail with `EAGAIN`.
 
 ## Mutexes
 
@@ -156,7 +158,6 @@ time(2), sched(2)
 
 # BUGS
 
-`<pthread.h>` has no `pthread_cancel`, `pthread_kill`, `pthread_sigmask`, `pthread_atfork`, barriers, spin locks, `pthread_setname_np`, scheduling or affinity calls, `pthread_attr_setguardsize`, `pthread_attr_setstack`, `PTHREAD_STACK_MIN`, rwlock attribute functions, robust or process-shared mutexes, or priority protocols.
+`<pthread.h>` has no `pthread_cancel`, `pthread_kill`, `pthread_sigmask`, `pthread_atfork`, barriers, spin locks, `pthread_setname_np`, scheduling calls, affinity getters (`pthread_setaffinity_np` is in sched(2)), `pthread_attr_setguardsize`, `pthread_attr_setstack`, `PTHREAD_STACK_MIN`, rwlock attribute functions, robust or process-shared mutexes, or priority protocols.
 `pthread_rwlock_timedrdlock` and `timedwrlock` are not there either.
-The stack size of an attribute object has no effect.
 A deadlock on a normal mutex or on a read-write lock is not detected.
