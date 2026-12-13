@@ -23,6 +23,8 @@ public struct KeyboardDecoder: Sendable {
   /// Each usage's unshifted rune, by usage.
   var runes: [UInt32]
   public private(set) var held: [UInt32] = []
+  /// The usage each held rune went down as, parallel to `held`: its release is that key, whatever layout is in use then.
+  var heldUsages: [UInt16] = []
 
   public init(map: Keymap = .us) {
     runes = (0..<Keymap.usages).map { map[.none, UInt8($0)] }
@@ -88,13 +90,22 @@ public struct KeyboardDecoder: Sendable {
         rest = rest.dropFirst(length)
       }
       let mods = Self.modifiers(now)
-      for r in held where !now.contains(r) {
-        out.append(InputEvent(kind: .keyUp, code: usage(of: r), modifiers: mods, character: Self.character(r), time: time))
+      for (i, r) in held.enumerated() where !now.contains(r) {
+        out.append(InputEvent(kind: .keyUp, code: heldUsages[i], modifiers: mods, character: Self.character(r), time: time))
       }
-      for r in now where !held.contains(r) {
-        out.append(InputEvent(kind: .keyDown, code: usage(of: r), modifiers: mods, character: Self.character(r), time: time))
+      // In `now`'s order, so `held` and `heldUsages` stay parallel.
+      var usages: [UInt16] = []
+      for r in now {
+        if let i = held.firstIndex(of: r) {
+          usages.append(heldUsages[i])
+        } else {
+          let code = usage(of: r)
+          usages.append(code)
+          out.append(InputEvent(kind: .keyDown, code: code, modifiers: mods, character: Self.character(r), time: time))
+        }
       }
       held = now
+      heldUsages = usages
     }
     return out
   }
