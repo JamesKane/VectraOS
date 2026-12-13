@@ -71,7 +71,7 @@ start), so an entry removed before it moves nothing; a client treats a page
 that isn't the last and doesn't move it on as the server's error. What
 clients make in a directory a service lets them create in is bounded per
 directory: `maxClientNodes` nodes under it, `maxClientDepth` levels,
-`maxClientFile` bytes a file (`denied`; a file's length, `invalid`);
+`maxClientFile` bytes a file, or what the directory asks for (`denied`; a file's length, `invalid`);
 `clientNodes(under:)` says how many. Removing and freeing a tree is a loop,
 however deep.
 

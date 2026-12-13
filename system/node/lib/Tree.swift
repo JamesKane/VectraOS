@@ -60,6 +60,8 @@ public final class TreeNode: @unchecked Sendable {
   var removable = false
   /// On a directory a service made and clients create in: what they made under it.
   var quota: ClientQuota?
+  /// On such a directory: the most a file made under it may hold.
+  var clientFile = NodeTree.maxClientFile
   var detached = false
   var watchers: [Watcher] = []
   /// A stream's sessions holding reads on it.
@@ -430,10 +432,24 @@ public final class NodeTree: @unchecked Sendable {
 
   /// The directory at `path`, made (with any parents) if need be.
   @discardableResult
-  public func directory(_ path: String, allowsCreate: Bool = false) -> TreeNode {
+  /// `maxClientFile`: the most a file clients make under it may hold (a service
+  /// that stages big files, by default `NodeTree.maxClientFile`).
+  public func directory(_ path: String, allowsCreate: Bool = false, maxClientFile: Int = NodeTree.maxClientFile)
+    -> TreeNode
+  {
     let node = place(path, .directory(allowsCreate: allowsCreate))
-    locked { if case .directory = node.content { node.content = .directory(allowsCreate: allowsCreate) } }
+    locked {
+      if case .directory = node.content { node.content = .directory(allowsCreate: allowsCreate) }
+      node.clientFile = maxClientFile
+    }
     return node
+  }
+
+  /// The most `node`, a file clients made, may hold: its directory's (under the lock).
+  func clientFileLimit(_ node: TreeNode) -> Int {
+    var owner = node
+    while owner.removable, let up = owner.parent { owner = up }
+    return owner.clientFile
   }
 
   /// Runs `body` before each walk through, and each listing of, the
@@ -1112,7 +1128,7 @@ struct Session: NodeIPC.NodeHandler {
         } else {
           guard case .bytes(_, let writable) = at.content else { throw at.kind == .directory ? .isDirectory : .unsupported }
           guard writable else { throw .unsupported }
-          guard size <= (at.removable ? UInt64(NodeTree.maxClientFile) : UInt64(Int32.max)) else { throw .invalid }
+          guard size <= (at.removable ? UInt64(tree.clientFileLimit(at)) : UInt64(Int32.max)) else { throw .invalid }
         }
       }
       if let name = change.name, !NodeIPC.same(name, at.name), at.parent?.child(name) != nil { throw .exists }
@@ -1185,7 +1201,7 @@ extension NodeTree {
         guard writable else { throw .unsupported }
         guard offset <= UInt64(bytes.count) + UInt64(limit) else { throw .invalid }
         let start = Int(offset)
-        guard !node.removable || start + data.count <= NodeTree.maxClientFile else { throw .invalid }
+        guard !node.removable || start + data.count <= clientFileLimit(node) else { throw .invalid }
         if bytes.count < start + data.count { bytes += [UInt8](repeating: 0, count: start + data.count - bytes.count) }
         bytes.replaceSubrange(start..<(start + data.count), with: data)
         node.content = .bytes(bytes, writable: writable)
