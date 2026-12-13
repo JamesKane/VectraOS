@@ -2087,6 +2087,8 @@ func route(_ e: InputEvent, _ state: State) {
     case .wheel:
       state.pointer += 1
       if let view, let c = chooser, c.contains(scene.pointer.x, scene.pointer.y) { view.deliver(e) }
+    case .lost:
+      break  // Radharc's own marker, never read from a device
     }
     state.wake()
     return
@@ -2132,6 +2134,8 @@ func route(_ e: InputEvent, _ state: State) {
   case .wheel:
     state.pointer += 1
     pointerToWindow(e, state)
+  case .lost:
+    break
   }
   state.noteChanges()
   state.wake()
