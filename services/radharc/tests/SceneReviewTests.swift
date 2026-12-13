@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+// The scene review's checks (wave 6 of docs/review.md): each fails on the code as it was reviewed, for the reason its
+// comment gives. State and counts only, no clocks.
+
+import Radharc
+import Testing
+
+/// A mode change moves a panel (`keep`), and a zoomed window's area is what the panel leaves, so it is worked out
+/// after the panel has moved. The loop works the zoomed window out first, against the panel's old place.
+@Test func aZoomedWindowFollowsAPanelsNewPlaceOnAModeChange() {
+  let s = Scene(width: 800, height: 600)
+  let (bar, _) = s.open(title: "bar", width: 800, height: 30)
+  _ = s.setPanel(bar.id, true)
+  _ = s.place(bar.id, x: 0, y: 570)
+  let (w, _) = s.open(title: "w", width: 300, height: 200)
+  _ = s.zoom(w.id)
+  #expect(w.zoomed && w.frame.maxY == 570)
+  _ = s.resize(width: 1000, height: 800)
+  #expect(bar.frame.y == 770)
+  #expect(w.frame.maxY == bar.frame.y)
+}
+
+/// Embedding a view as an id another view has replaces that one, which stops showing: the screen where it was is
+/// damaged, as `unembed` and a replaced `embed` of the same view do.
+@Test func aReplacedViewsPlaceIsDamaged() {
+  let s = Scene(width: 800, height: 600)
+  let (host, _) = s.open(title: "host", width: 400, height: 300)
+  let (v1, _) = s.openView(title: "one", width: 50, height: 50)
+  let (v2, _) = s.openView(title: "two", width: 50, height: 50)
+  _ = s.embed(host: host.id, view: v1.id, id: 1, area: Rect(x: 10, y: 10, width: 50, height: 50))
+  _ = s.takeDamage()
+  _ = s.embed(host: host.id, view: v2.id, id: 1, area: Rect(x: 300, y: 200, width: 50, height: 50))
+  let old = Rect(x: host.content.x + 10, y: host.content.y + 10, width: 50, height: 50)
+  let d = s.takeDamage()
+  #expect(d.intersection(old) == old)
+}
+
+/// A panel's frame is its content: a press a border's width outside it is on what lies beneath, not on the panel
+/// (`borderRect` is the decorated window's, and `hit` uses it for every kind).
+@Test func aPressJustOutsideAPanelIsNotThePanels() {
+  let s = Scene(width: 800, height: 600)
+  let (w, _) = s.open(title: "w", width: 400, height: 300)
+  _ = s.move(w.id, x: 50, y: 50)
+  let (bar, _) = s.open(title: "bar", width: 200, height: 30)
+  _ = s.setPanel(bar.id, true)
+  _ = s.place(bar.id, x: 100, y: 100)
+  #expect(bar.frame == bar.content)
+  _ = s.moveTo(bar.content.x - 3, bar.content.y + 10)
+  #expect(!bar.frame.contains(s.pointer.x, s.pointer.y))
+  #expect(s.pointerTarget()?.window == w.id)
+}
+
+/// The same for a popup: a menu's own surface takes no press from beyond its edge.
+@Test func aPressJustOutsideAPopupIsNotThePopups() {
+  let s = Scene(width: 800, height: 600)
+  let (w, _) = s.open(title: "w", width: 400, height: 300)
+  _ = s.move(w.id, x: 50, y: 50)
+  let (p, _) = s.openPopup(owner: w.id, title: "menu", x: 100, y: 100, width: 100, height: 50)!
+  _ = s.moveTo(p.content.x - 3, p.content.y + 10)
+  #expect(!p.frame.contains(s.pointer.x, s.pointer.y))
+  #expect(s.pointerTarget()?.window == w.id)
+}
+
+/// A popup is the last in the stack but is never what focus falls to: closing the focused window gives it to the top
+/// window, not to another window's menu.
+@Test func closingTheFocusedWindowDoesNotFocusAPopup() {
+  let s = Scene(width: 800, height: 600)
+  let (a, _) = s.open(title: "a", width: 200, height: 100)
+  let (b, _) = s.open(title: "b", width: 200, height: 100)
+  let (p, _) = s.openPopup(owner: b.id, title: "menu", x: 10, y: 10, width: 50, height: 40)!
+  _ = s.top(a.id)
+  #expect(s.focused == a.id && s.windows.last === p)
+  _ = s.close(a.id)
+  #expect(s.focused != p.id)
+  #expect(s.focused == b.id)
+}
+
+/// Zooming a window of another workspace focuses it while it is not shown: `top` and `show` switch to its workspace
+/// first, `zoom` doesn't.
+@Test func zoomingAWindowOnAnotherWorkspaceDoesNotFocusItUnshown() {
+  let s = Scene(width: 800, height: 600)
+  let (a, _) = s.open(title: "a", width: 200, height: 100)
+  _ = s.switchTo(2)
+  #expect(a.away)
+  _ = s.zoom(a.id)
+  #expect(a.shows || s.focused != a.id)
+}
+
+/// Fullscreen raises and focuses the window, and a hidden one is not shown by it: focus is left on a window nobody
+/// can see or hit.
+@Test func fullscreenOnAHiddenWindowDoesNotFocusItHidden() {
+  let s = Scene(width: 800, height: 600)
+  let (a, _) = s.open(title: "a", width: 200, height: 100)
+  _ = s.hide(a.id)
+  #expect(a.hidden)
+  _ = s.setFullscreen(a.id, true)
+  #expect(a.shows || s.focused != a.id)
+}
+
+/// A press under way is judged again at each move: a window that went fullscreen under its tab's drag stays the
+/// screen.
+@Test func aTabDragDoesNotMoveAWindowThatWentFullscreen() {
+  let s = Scene(width: 800, height: 600)
+  let (w, _) = s.open(title: "w", width: 200, height: 100)
+  let tab = w.tab
+  _ = s.moveTo(tab.x + 4, tab.y + 4)
+  _ = s.button(down: true)
+  _ = s.moveBy(10, 10)
+  _ = s.setFullscreen(w.id, true)
+  _ = s.moveBy(30, 30)
+  #expect(w.content == Rect(x: 0, y: 0, width: 800, height: 600))
+}
+
+/// Likewise a window sent to another workspace under the drag: it is not shown, and the pointer doesn't move it.
+@Test func aTabDragDoesNotMoveAWindowOnAnotherWorkspace() {
+  let s = Scene(width: 800, height: 600)
+  let (w, _) = s.open(title: "w", width: 200, height: 100)
+  let tab = w.tab
+  _ = s.moveTo(tab.x + 4, tab.y + 4)
+  _ = s.button(down: true)
+  _ = s.moveBy(10, 10)
+  _ = s.switchTo(2)
+  let at = w.content
+  _ = s.moveBy(30, 30)
+  #expect(w.away && w.content == at)
+}
