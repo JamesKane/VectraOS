@@ -207,6 +207,29 @@ func compose1080(_ ns: Namespace) {
   }
 }
 
+/// Waits until the launcher says `name` has ended (exited, or failed to run), or lists no such service. No time limit:
+/// a program that hangs is for the test runner's timeout to catch.
+func ended(_ ns: Namespace, _ name: String) {
+  while has(ns, "/svc/launcher/status", prefix: name + " ")
+    && !has(ns, "/svc/launcher/status", prefix: name + " exited ") && !has(ns, "/svc/launcher/status", prefix: name + " failed ")
+  {
+    sleep(until: Clock.monotonic() + 50_000_000)
+  }
+}
+
+/// Waits until `ok`, or Radharc can't come to it: its service has ended, or it gave its GPU up. No time limit, as `ended`.
+func composes(_ ns: Namespace, _ ok: () -> Bool) -> Bool {
+  while !ok() {
+    if has(ns, "/svc/launcher/status", prefix: "windows exited ") || has(ns, "/svc/launcher/status", prefix: "windows failed ")
+      || has(ns, "/svc/windows/status", prefix: "renderer cpu (the GPU failed)")
+    {
+      return false
+    }
+    sleep(until: Clock.monotonic() + 50_000_000)
+  }
+  return true
+}
+
 @main struct ComposeTest {
   static func main() {
     // The process's namespace, which the SDK (Loinnir's window) shares: a Startup's handles are taken once.
@@ -218,7 +241,7 @@ func compose1080(_ ns: Namespace) {
     // desktop, on its display. The offscreen scenes and their timings are board-test's run's.
     if Startup.current.args.dropFirst().contains(where: { $0.utf8.elementsEqual("desktop".utf8) }) { desktop(ns) }
     // After loinnir-test: one GPU user at a time keeps the timings apart.
-    _ = within(120) { has(ns, "/svc/launcher/status", prefix: "loinnir-test exited") }
+    ended(ns, "loinnir-test")
     // It must have exited 0: its draws, and the core's cases on the Vulkan backend, judged what they read back.
     check(lines(ns, "/svc/launcher/status").contains { $0.starts(with: Array("loinnir-test exited 0 ".utf8)) },
           "loinnir-test drew and judged what the core's backend did")
@@ -226,7 +249,7 @@ func compose1080(_ ns: Namespace) {
     // loinnir-test as a service: it must have exited 0, having printed `ok: vulkan compute` and `ok: vulkan triangle`.
     // Where the image has none (the board's has it as an app, which board-test starts and judges), nothing is judged.
     if has(ns, "/svc/launcher/status", prefix: "vulkan-test ") && !has(ns, "/svc/launcher/status", prefix: "vulkan-test not started") {
-      _ = within(120) { has(ns, "/svc/launcher/status", prefix: "vulkan-test exited") }
+      ended(ns, "vulkan-test")
       check(lines(ns, "/svc/launcher/status").contains { $0.starts(with: Array("vulkan-test exited 0 ".utf8)) },
             "vulkan-test ran a compute shader and a triangle through the Vulkan loader")
     }
@@ -235,21 +258,21 @@ func compose1080(_ ns: Namespace) {
     // printed `ok: vulkan present frames`, `ok: vulkan present pixels`, `ok: vulkan present resize` and
     // `ok: vulkan present events`. Its window is closed when it exits, so what follows sees Radharc's desk.
     if has(ns, "/svc/launcher/status", prefix: "vulkan-present ") && !has(ns, "/svc/launcher/status", prefix: "vulkan-present not started") {
-      _ = within(240) { has(ns, "/svc/launcher/status", prefix: "vulkan-present exited") }
+      ended(ns, "vulkan-present")
       check(lines(ns, "/svc/launcher/status").contains { $0.starts(with: Array("vulkan-present exited 0 ".utf8)) },
             "vulkan-present presented 120 frames of a swapchain to a window of Radharc's and read what it composed")
     }
     // And kit-gpu-test (a Kit window drawn by UIGPU, D193, where tier 1 is built): its frames on the GPU, its pixels on the
     // screen, the theme followed, and a frame the GPU won't draw drawn on the CPU; it must have exited 0.
     if has(ns, "/svc/launcher/status", prefix: "kit-gpu-test ") && !has(ns, "/svc/launcher/status", prefix: "kit-gpu-test not started") {
-      _ = within(240) { has(ns, "/svc/launcher/status", prefix: "kit-gpu-test exited") }
+      ended(ns, "kit-gpu-test")
       check(lines(ns, "/svc/launcher/status").contains { $0.starts(with: Array("kit-gpu-test exited 0 ".utf8)) },
             "kit-gpu-test drew a Kit window on the GPU, followed the theme, and drew a refused frame on the CPU")
     }
     // And gl-test (OpenGL ES and EGL, D183, where tier 1 is built): a pbuffer's checks and a window of Radharc's; it must
     // have exited 0, having printed `gl-test: all checks passed`.
     if has(ns, "/svc/launcher/status", prefix: "gl-test ") && !has(ns, "/svc/launcher/status", prefix: "gl-test not started") {
-      _ = within(240) { has(ns, "/svc/launcher/status", prefix: "gl-test exited") }
+      ended(ns, "gl-test")
       check(lines(ns, "/svc/launcher/status").contains { $0.starts(with: Array("gl-test exited 0 ".utf8)) },
             "gl-test drew through OpenGL ES into a pbuffer and a window and read back what it drew")
     }
@@ -264,7 +287,7 @@ func compose1080(_ ns: Namespace) {
       return w[3].reduce(0) { $0 * 10 + Int($1) - 0x30 }
     }
     if radharcUp {
-      check(within(10) { gpuFrames() > 0 }, "Radharc composes on the GPU (\(gpuFrames()) frames)")
+      check(composes(ns) { gpuFrames() > 0 }, "Radharc composes on the GPU (\(gpuFrames()) frames)")
       var probe = (try? ns.open("/svc/windows/pixel"))
       _ = try? probe?.writeText("20 20")
       let desk = (try? probe?.readText()) ?? nil
@@ -390,7 +413,7 @@ func compose1080(_ ns: Namespace) {
 /// swapchain to a window of Radharc's and reads what was composed; Loinnir's window is presented with no CPU copy; and
 /// a window's GPU frame is sampled where it lies. Then the program exits.
 func desktop(_ ns: Namespace) -> Never {
-  check(within(10) { lines(ns, "/svc/windows/status").contains { $0.starts(with: Array("renderer gpu frames ".utf8)) } },
+  check(composes(ns) { lines(ns, "/svc/windows/status").contains { $0.starts(with: Array("renderer gpu frames ".utf8)) } },
         "Radharc composes on the GPU")
   // The compositor's GPU queue has its priority (D198): state, no time. Where the driver is the native Mali one, the desk's
   // renderer is realtime, which Radharc's manifest's system resource gave it the right to.
@@ -407,8 +430,8 @@ func desktop(_ ns: Namespace) -> Never {
   }
   if has(ns, "/svc/launcher/status", prefix: "vulkan-present ") {
     var ctl = try? ns.open("/svc/launcher/ctl")
-    _ = try? ctl?.writeText("start vulkan-present")
-    _ = within(240) { has(ns, "/svc/launcher/status", prefix: "vulkan-present exited") }
+    // A start that is refused leaves nothing to wait for.
+    if (try? ctl?.writeText("start vulkan-present")) != nil { ended(ns, "vulkan-present") }
     check(lines(ns, "/svc/launcher/status").contains { $0.starts(with: Array("vulkan-present exited 0 ".utf8)) },
           "vulkan-present presented 120 frames of a swapchain to a window of Radharc's and read what it composed")
   } else {

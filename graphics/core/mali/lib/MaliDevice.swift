@@ -6,26 +6,14 @@
 // backend (graphics/compiler) for SPIR-V, and the `csf` capset's client
 // through `MaliTransport`. Execute.swift runs a list.
 //
-// What it does now, and what it refuses (each refusal says so in words):
-//  - memory by intent, bound at 64-bit addresses of one VM;
-//  - linear images of rgba8, bgra8 and r8 to render into and copy from;
-//  - compute pipelines (one SPIR-V module, no descriptor buffers: the core's
-//    layout is the heap and a root pointer) and graphics pipelines (a vertex
-//    and a fragment module); dispatches and render passes of one draw;
-//  - the heap: sampled images (linear, which the texture unit reads as they
-//    are) and samplers, for the fragment stage of a draw; a draw is given a
-//    copy of the heap as it stands when its pass is built;
-//  - pipeline state (PipelineMapping.swift): depth and stencil targets, culling,
-//    the topologies, line width, blend factors, masks and constants (fixed
-//    function only), dynamic state, viewports and scissors, and up to eight
-//    colour targets; gpucore(2) says what is refused (polygon
-//    modes) and what is not yet (textures in compute
-//    shaders and the vertex stage, queries, loading depth).
+// What it does and what it refuses (each refusal says so in words) is
+// gpucore(2)'s.
 //
-// This v0 runs one submission at a time: a submission starts when the one
-// before it has finished, so the lists need no ordering between the render
-// and compute groups. Copies, blits, fills and clears with no draw are compute
-// kernels of the GPU's (Transfers.swift), in order with its passes.
+// At most two submissions are on the GPU: `submit` waits for the one before
+// the last. Each step waits on the GPU for the one before it (the chain), so
+// the lists need no ordering between the render and compute groups. Copies,
+// blits, fills and clears with no draw are compute kernels of the GPU's
+// (Transfers.swift), in order with its passes.
 
 import GPUCore
 
@@ -71,9 +59,10 @@ final class Region {
   let address: UInt64
   let size: Int
   /// Whether the CPU maps it cached (results it reads: readback memory, and the images the GPU draws into that the
-  /// CPU only reads), and whether the CPU's cache may then hold lines the GPU has since changed or the CPU has dirtied.
+  /// CPU only reads), and the last timeline value whose submission may have written it: until that value is seen
+  /// reached and the region maintained, the CPU's cache may hold lines the GPU has since changed.
   let cached: Bool
-  var touched = false
+  var writtenBy: UInt64 = 0
   /// A sparse resource's flags: the region is an address range whose pages `bindSparse` maps (its buffer a `SparseRange`).
   var sparse = SparseFlags()
   /// Part of a chunk of the arena (Arena.swift): nothing of its own to unbind or let go of.
@@ -303,13 +292,26 @@ public final class MaliDevice: GPUDevice, GPUQueue {
   /// The blend shaders made so far, by what they compute (09 section 9.10): one program for every draw and pipeline that needs it.
   var blendShaders: [(spec: BlendShaderSpec, shader: BlendShader)] = []
   var rule = TimelineRule()
+  /// A fault, a reset or the driver ended this context (`lose`).
+  var isLost = false
+  /// The submissions whose steps the chain has not yet been seen past: their signal and the chain's count after them;
+  /// and the last signal it was.
+  var chainEnds: [(signal: UInt64, chain: UInt64)] = []
+  var stepsRanTo: UInt64 = 0
+  /// The furthest value `wait` saw reached on the chain.
+  var reached: UInt64 = 0
+  /// Readback maintenance: the last value a written region owes it at, the value it was last done at, and the value
+  /// for which every cached region is already marked.
+  var lastWrite: UInt64 = 0, maintained: UInt64 = 0, writtenAllBy: UInt64 = 0
+  /// The images the plan's transfers write, and the first step of each transfer.
+  var dirtied: [(step: Int, image: ImageRecord)] = []
   /// The heap's descriptors as the client has written them: the samplers' words, and the textures' up to the highest
   /// one written. A draw gets a copy.
-  var samplerWords = [UInt32](repeating: 0, count: Heap.samplerSlots * Heap.entryWords) { didSet { heapGeneration &+= 1 } }
-  var textureWords: [UInt32] = [] { didSet { heapGeneration &+= 1 } }
+  var samplerWords = [UInt32](repeating: 0, count: Heap.samplerSlots * Heap.entryWords)
+  var textureWords: [UInt32] = []
   /// The storage images' descriptors (table 2), up to the highest slot written.
-  var storageWords: [UInt32] = [] { didSet { storageGeneration &+= 1 } }
-  /// Counts of the writes to the heap and to the storage table, and the copies the GPU last read of each: a pass or a
+  var storageWords: [UInt32] = []
+  /// Counts of the changes to the heap and to the storage table, and the copies the GPU last read of each: a pass or a
   /// dispatch is given the copy that stands while nothing has been written since.
   var heapGeneration = 0
   /// One past the highest sampler slot written.
@@ -528,8 +530,7 @@ public final class MaliDevice: GPUDevice, GPUQueue {
       computeLimits = nil
     }
     var l = DeviceLimits()
-    // No storage images, indirect or indexed work, queries or kept attachments yet (see this file's header). A pass
-    // of several draws is one tiler pass; a second pass over an image clears it (or doesn't care) as the first did.
+    // The features this starts from; the `enable` calls below add the rest.
     l.maxImageDimension = 4096
     l.features.sampledImages = true
     l.features.multipleDrawsPerPass = true
@@ -721,7 +722,9 @@ public final class MaliDevice: GPUDevice, GPUQueue {
     for r in [threadStorage, workgroupStorage, samplePatterns] { if let r { release([r]) } }
     for r in retired { release(r.regions) }
     for r in memories.all { release([r]) }
-    for i in images.all { release([i.region] + (i.planeRegion.map { [$0] } ?? [])) }
+    for i in images.all { release([i.region] + (i.planeRegion.map { [$0] } ?? []) + (i.crc.map { [$0.region] } ?? [])) }
+    for q in queries.all { release([q.region]) }
+    for r in [queryReadbackRegion, probeArrayRegion] { if let r { release([r]) } }
     for r in textureArrays { if let r { release([r]) } }
     for r in storageArrays { if let r { release([r]) } }
     transport.destroySync(timeline)
@@ -795,9 +798,14 @@ public final class MaliDevice: GPUDevice, GPUQueue {
     let size = max((bytes + 4095) & ~4095, 4096)
     let address = try takeAddress(size, window: window)
     lastProfile.buffers += 1
-    let buffer = try transport.createBuffer(size: size, cpuCached: cpuCached)
+    let buffer: any MaliBuffer
+    do { buffer = try transport.createBuffer(size: size, cpuCached: cpuCached) } catch {
+      giveBack(address, UInt64(size))
+      throw error
+    }
     do { try transport.bind(vm: vm, buffer: buffer, address: address, gpuCacheable: gpuCacheable) } catch {
       transport.destroyBuffer(buffer)
+      giveBack(address, UInt64(size))
       throw error
     }
     return Region(buffer: buffer, address: address, size: buffer.size)
@@ -814,9 +822,13 @@ public final class MaliDevice: GPUDevice, GPUQueue {
     let geometry = try makeRegion(TilerContext.defaultGeometryUnits * 4096, gpuCacheable: false)
     if let h = transport.createTilerHeap(vm: vm, chunkBytes: Self.tilerChunkBytes, maxChunks: tilerMaxChunks,
                                          targetInFlight: Self.tilerTargetInFlight) {
+      do { try makeHeapDescriptor(chunk: h.chunk) } catch {
+        transport.destroyTilerHeap(h.handle)
+        release([geometry])
+        throw error
+      }
       driverHeap = h
       tilerHeap = (nil, nil, geometry)
-      try makeHeapDescriptor(chunk: h.chunk)
       return (h.context, h.chunk, geometry.address)
     }
     let context = try makeRegion(4096, gpuCacheable: false)
@@ -829,7 +841,11 @@ public final class MaliDevice: GPUDevice, GPUQueue {
       i += 8
     }
     tilerHeap = (context, chunk, geometry)
-    try makeHeapDescriptor(chunk: chunk.address)
+    do { try makeHeapDescriptor(chunk: chunk.address) } catch {
+      tilerHeap = nil
+      release([context, chunk, geometry])
+      throw error
+    }
     return (context.address, chunk.address, geometry.address)
   }
 
@@ -861,8 +877,10 @@ public final class MaliDevice: GPUDevice, GPUQueue {
     reclaim()
   }
 
+  /// The driver's timeline, not `completed`: a step the chain shows as run may still have its stream's last
+  /// instructions ahead of it.
   func reclaim() {
-    let done = completed
+    let done = transport.readSync(timeline)
     retired.removeAll { r in
       guard r.value <= done else { return false }
       release(r.regions)
@@ -870,30 +888,30 @@ public final class MaliDevice: GPUDevice, GPUQueue {
     }
   }
 
-  /// The cached regions the step may have written, whose lines in the CPU's cache are now stale: a pass wrote its
-  /// target; a dispatch may have written any memory.
-  func gpuMayHaveWritten(_ step: Step) {
-    if case .render(let pass) = step {
-      if pass.target.region.cached { pass.target.region.touched = true }
-      for e in pass.extra where e.image.region.cached { e.image.region.touched = true }
-      return
-    }
+  /// The cached regions the step of the submission signalling `value` may have written, whose lines in the CPU's cache
+  /// are stale once it has run: a pass wrote its target; a dispatch may have written any memory.
+  func gpuMayHaveWritten(_ step: Step, by value: UInt64) {
     if case .timestamp = step { return }
-    for r in memories.all where r.cached { r.touched = true }
-    for i in images.all where i.region.cached { i.region.touched = true }
+    if writtenAllBy == value { return }
+    if case .render(let pass) = step {
+      if pass.target.region.cached { pass.target.region.writtenBy = value }
+      for e in pass.extra where e.image.region.cached { e.image.region.writtenBy = value }
+    } else {
+      writtenAllBy = value
+      for r in memories.all where r.cached { r.writtenBy = value }
+      for i in images.all where i.region.cached { i.region.writtenBy = value }
+    }
+    lastWrite = value
   }
 
-  /// Cleans and invalidates the CPU's cache over each cached region that is touched, so the CPU reads what the GPU
-  /// wrote and the GPU's own writes are not overwritten by dirty lines the CPU still holds.
-  func syncCached() {
-    for r in memories.all where r.cached && r.touched {
-      r.buffer.cleanInvalidate()
-      r.touched = false
-    }
-    for i in images.all where i.region.cached && i.region.touched {
-      i.region.buffer.cleanInvalidate()
-      i.region.touched = false
-    }
+  /// Cleans and invalidates the CPU's cache over each cached region written since the last time, now that the
+  /// timeline is seen at `value`: the CPU reads what the GPU wrote. A region a later submission also writes is
+  /// maintained again when its value is seen.
+  func syncCached(upTo value: UInt64) {
+    guard value > maintained, lastWrite > maintained else { return }
+    for r in memories.all where r.cached && r.writtenBy > maintained { r.buffer.cleanInvalidate() }
+    for i in images.all where i.region.cached && i.region.writtenBy > maintained { i.region.buffer.cleanInvalidate() }
+    maintained = value
   }
 
   public func allocate(_ intent: MemoryIntent, bytes: Int) throws(GPUError) -> GPUMemory {
@@ -1141,7 +1159,13 @@ public final class MaliDevice: GPUDevice, GPUQueue {
 
   // MARK: The timeline
 
-  public var completed: UInt64 { transport.readSync(timeline) }
+  /// The driver's timeline, or further where `wait` saw the chain ahead of it. Readback memory written by submissions
+  /// up to it is maintained before it is returned, so a fence that is only polled reads what the GPU wrote.
+  public var completed: UInt64 {
+    let value = max(transport.readSync(timeline), reached)
+    syncCached(upTo: value)
+    return value
+  }
 
   /// The timeline's sync is a kernel counter of the client's that the driver raises to each signalled value: a new handle to
   /// it that reads and waits.
@@ -1149,7 +1173,9 @@ public final class MaliDevice: GPUDevice, GPUQueue {
 
   public func wait(_ value: UInt64) throws(GPUError) {
     guard value > 0 else { return }
-    defer { syncCached() }
+    if isLost { throw .lost }
+    // A value no submission has signalled would never come.
+    guard value <= rule.lastSignalled else { throw .invalid("a wait for \(value), which nothing submitted signals") }
     // Everything submitted is done once every step has added its one to the chain, after its last tail's clean: the CPU sees it in
     // memory before the driver's interrupt raises the timeline. A frame loop's wait (GL's glFinish) watches the word for a while
     // first; the timeline's own wait is for a longer one, a fault, or another value.
@@ -1158,25 +1184,53 @@ public final class MaliDevice: GPUDevice, GPUQueue {
       while chainWord(c) < chainValue {
         if transport.nanoseconds() &- start > Self.spinNanoseconds { break }
       }
-      if chainWord(c) >= chainValue { return }
+      if chainWord(c) >= chainValue {
+        _ = stepsRan(upTo: value)
+        reached = value
+        syncCached(upTo: value)
+        reclaim()
+        return
+      }
     }
     guard transport.wait(sync: timeline, value: value, timeoutNanoseconds: 60_000_000_000) else {
       if let g = renderGroup, transport.groupState(g) != 0 {
-        dropGroup(g)
+        lose()
         throw .lost
       }
       throw .failed("a wait of the timeline for \(value)", code: 0)
     }
-    // The driver raises the timeline when a submission's jobs are over, well or not: once everything submitted is, every
-    // step has added its one to the chain, unless a fault ended the group.
-    if value >= rule.lastSignalled, let c = chainRegion, chainWord(c) < chainValue, let g = renderGroup {
-      let state = transport.groupState(g)
-      if state != 0 {
-        dropGroup(g)
-        throw faulted(state)
-      }
+    // The driver raises the timeline when a submission's jobs are over, well or not: once it has, the submission's steps
+    // have added theirs to the chain, unless a fault ended the group.
+    if !stepsRan(upTo: value), let g = renderGroup, transport.groupState(g) != 0 {
+      lose()
+      throw .lost
     }
+    syncCached(upTo: completed)
     reclaim()
+  }
+
+  /// Whether the chain shows that the steps of the submissions up to the one that reaches `value` have run.
+  func stepsRan(upTo value: UInt64) -> Bool {
+    guard let c = chainRegion else { return true }
+    let word = chainWord(c)
+    while let e = chainEnds.first, e.chain <= word {
+      stepsRanTo = e.signal
+      chainEnds.removeFirst()
+    }
+    if value <= stepsRanTo { return true }
+    guard let e = chainEnds.first(where: { $0.signal >= value }) ?? chainEnds.last else { return true }
+    return word >= e.chain
+  }
+
+  /// The context is of no more use: a fault or a reset ended the group, or the driver says so, and the driver makes
+  /// no group for it again. Every later submit and wait throws `.lost`; the caller makes a new device.
+  func lose() {
+    if isLost { return }
+    isLost = true
+    if let g = renderGroup {
+      transport.destroyGroup(g)
+      renderGroup = nil
+    }
   }
 
   /// The chain's sync object as the GPU last left it in memory.

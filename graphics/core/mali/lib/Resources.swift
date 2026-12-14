@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// Images, views and samplers of the Mali backend (gpucore(2); valhall 03 sections 3.7 to 3.9, 05): every image is linear in
-// memory the CPU maps, one plane for a colour format and one for each aspect of a depth or stencil format, all its mip levels,
-// layers and slices in the layout of 05 sections 5.5 and 5.5.4; a heap slot holds a texture descriptor over an array of plane
+// Images, views and samplers of the Mali backend (gpucore(2); valhall 03 sections 3.7 to 3.9, 05): an image is linear, tiled,
+// compressed (AFBC) or in the sparse layout, in memory of the VM, one plane for a colour format and one for each aspect of a
+// depth or stencil format, all its mip levels, layers and slices (05 sections 5.5 and 5.5.4); a heap slot holds a texture descriptor over an array of plane
 // descriptors, one for each (layer, level) the view covers (03 section 3.8.3).
 
 import GPUCore
@@ -440,12 +440,20 @@ extension MaliDevice {
     }
   }
 
-  func putEntry(_ words: [UInt32], at index: Int, in table: inout [UInt32]) {
+  /// Puts a descriptor's words in a table; whether that changed it (a frame that writes the same descriptor again needs
+  /// no new copy of the table).
+  func putEntry(_ words: [UInt32], at index: Int, in table: inout [UInt32]) -> Bool {
     let first = index * Heap.entryWords
+    var changed = false
     if table.count < first + Heap.entryWords {
       table.append(contentsOf: [UInt32](repeating: 0, count: first + Heap.entryWords - table.count))
+      changed = true
     }
-    for (i, w) in words.enumerated() { table[first + i] = w }
+    for (i, w) in words.enumerated() where table[first + i] != w {
+      table[first + i] = w
+      changed = true
+    }
+    return changed
   }
 
   public func writeTexture(_ index: UInt32, _ image: GPUImage) throws(GPUError) { try writeTexture(index, ImageView(image)) }
@@ -453,7 +461,7 @@ extension MaliDevice {
   public func writeTexture(_ index: UInt32, _ view: ImageView) throws(GPUError) {
     guard index < UInt32(Heap.textureSlots) else { throw .invalid("texture slot \(index)") }
     let v = try viewWords(view, use: .texture)
-    putEntry(v.words, at: Int(index), in: &textureWords)
+    if putEntry(v.words, at: Int(index), in: &textureWords) { heapGeneration &+= 1 }
     holdArray(v.array, slot: Int(index), in: &textureArrays)
   }
 
@@ -462,7 +470,7 @@ extension MaliDevice {
   public func writeStorageImage(_ index: UInt32, _ view: ImageView) throws(GPUError) {
     guard index < UInt32(Heap.storageSlots) else { throw .invalid("storage image slot \(index)") }
     let v = try viewWords(view, use: .storage)
-    putEntry(v.words, at: Int(index), in: &storageWords)
+    if putEntry(v.words, at: Int(index), in: &storageWords) { storageGeneration &+= 1 }
     holdArray(v.array, slot: Int(index), in: &storageArrays)
   }
 
@@ -534,7 +542,11 @@ extension MaliDevice {
       w.maxAnisotropy = anisotropic ? Int(min(sampler.maxAnisotropy, 32)) : 1
       words = try w.words()
     } catch { throw .invalid("a sampler the texture unit can't describe") }
-    for (i, w) in words.enumerated() { samplerWords[Int(index) * Heap.entryWords + i] = w }
-    samplerHigh = max(samplerHigh, Int(index) + 1)
+    var changed = putEntry(words, at: Int(index), in: &samplerWords)
+    if Int(index) >= samplerHigh {
+      samplerHigh = Int(index) + 1
+      changed = true
+    }
+    if changed { heapGeneration &+= 1 }
   }
 }
