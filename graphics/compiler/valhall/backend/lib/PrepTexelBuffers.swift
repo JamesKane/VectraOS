@@ -17,12 +17,11 @@
 #endif
 
 extension Prep {
-  static func guardTexelBuffers(_ f: inout Function) {
+  static func guardTexelBuffers(_ f: inout Function) throws(BackendError) {
     var rounds = 0
     var changed = true
-    while changed && rounds < 256 {
+    while changed {
       changed = false
-      rounds += 1
       search: for b in 0..<f.blocks.count {
         for (pos, id) in f.blocks[b].insts.enumerated() {
           let t = f.insts[id]
@@ -32,6 +31,8 @@ extension Prep {
             guard let found = addressUsers(f, block: b, at: pos) else { continue }
             users = found
           }
+          if rounds == maxRewrites { throw BackendError.unsupported("more than 256 texel buffer stores and atomics") }
+          rounds += 1
           guardAccess(&f, block: b, at: pos, users: users)
           changed = true
           break search

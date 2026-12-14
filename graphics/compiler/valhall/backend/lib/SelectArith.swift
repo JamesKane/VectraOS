@@ -271,7 +271,14 @@ extension Selector {
   }
 
   mutating func selectSelect(_ i: Inst) throws(BackendError) {
-    guard case .scalar(let s) = i.type else { throw BackendError.unsupported("a vector select") }
+    let s: Scalar
+    if case .scalar(let x) = i.type {
+      s = x
+    } else if i.type == .ptr(.global) {
+      s = .i64
+    } else {
+      throw BackendError.unsupported("a vector select")
+    }
     let c = i.args[0]
     // A single-use compare in this block selects in one instruction (CSEL, 11a.8).
     if s != .i64, fusedCmp[c], let ci = placedInst(c), let cmp = compareOf(ci) {

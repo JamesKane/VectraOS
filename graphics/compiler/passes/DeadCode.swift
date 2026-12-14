@@ -72,7 +72,8 @@ extension Function {
         case .store, .atomic, .barrier, .membar, .call, .imgstore: loads.removeAll()
         default: break
         }
-        guard i.op.isPure, i.result >= 0 else {
+        // Whether the invocation is a helper changes at a demote, so two such queries are not one value.
+        guard i.op.isPure, i.result >= 0, !(i.op == .builtin && i.imm == IRBuiltin.helperInvocation) else {
           kept.append(id)
           continue
         }

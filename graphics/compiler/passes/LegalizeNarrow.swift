@@ -105,6 +105,14 @@ extension Function {
             insts[id].args[1] = w1
           }
           out.append(id)
+        case .switch_:
+          // The cases are compared as 32-bit words, and a signed narrow literal comes sign extended.
+          if let s = narrow(i.args[0]) {
+            let w = widen(&self, i.args[0], signed: false)
+            insts[id].args[0] = w
+            insts[id].payload = i.payload.map { $0 & (s == .i8 ? 0xFF : 0xFFFF) }
+          }
+          out.append(id)
         case .lshr, .ashr:
           if narrow(i.args[0]) != nil {
             let w0 = widen(&self, i.args[0], signed: i.op == .ashr)
@@ -119,7 +127,6 @@ extension Function {
           out.append(id)
         case .sext, .zext:
           if let s = narrow(i.args[0]) {
-            let signed = i.op == .sext
             let t = emit(&self, .trunc, .scalar(s), [i.args[0]])
             let w = emit(&self, i.op, .i32, [t])
             if orig[i.result] == .i64 {
@@ -127,7 +134,6 @@ extension Function {
             } else {
               repl[i.result] = w
             }
-            _ = signed
           } else {
             out.append(id)
           }

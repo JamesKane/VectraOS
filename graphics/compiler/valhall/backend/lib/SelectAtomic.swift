@@ -26,6 +26,8 @@ extension Selector {
   }
 
   mutating func selectAtomicOrdered(_ i: Inst) throws(BackendError) {
+    // It may be on an image's texel (imgaddr).
+    if i.imm != AtomicKind.load { forgetImageReads() }
     let (release, acquire) = Selector.orderingOf(i.imm2)
     if release { add(MInst(op("NOP"), .fence)) }
     if i.imm == AtomicKind.load || i.imm == AtomicKind.store {

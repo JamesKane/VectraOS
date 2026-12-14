@@ -154,9 +154,8 @@ extension MFunc {
 
   /// Allocate, spilling when the registers run out.
   mutating func allocate(_ opts: BackendOptions) throws(BackendError) -> Allocation {
-    var rounds = 0
-    while rounds < 512 {
-      rounds += 1
+    // Each round spills one register and a spill's temporaries are not spilled, so it ends.
+    while true {
       let live = liveness()
       var regs32: [Int] = []
       var regs64: [Int] = []
@@ -189,7 +188,6 @@ extension MFunc {
       if victim < 0 { throw BackendError.outOfRegisters }
       try spill(victim)
     }
-    throw BackendError.outOfRegisters
   }
 
   /// Give `v` a stack slot: every write stores, every read fills (12a.1.7).

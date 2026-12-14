@@ -38,7 +38,8 @@ extension Selector {
     for v in 0..<nv {
       switch f.values[v].kind {
       case .constant(let bits):
-        loc[v] = .const(bits)
+        // A boolean is 0 or all ones, the IR's constant true is 1.
+        loc[v] = .const(f.values[v].type == .bool && bits != 0 ? 0xFFFF_FFFF : bits)
         if f.values[v].type == .i64 && bits >> 32 == 0 { zeroHigh[v] = true }
       case .undef: loc[v] = .const(0)
       default: break
@@ -324,7 +325,11 @@ extension Selector {
     }
     var staged: [Loc] = []
     for v in srcs {
-      if hazard, case .reg(let r) = loc[v] {
+      if case .ptr(let p) = loc[v] {
+        // A pointer that is followed at compile time is made an address, before any phi register is written (its base and
+        // offset may be another phi's).
+        staged.append(.reg(pointerPair(p, fresh: true)))
+      } else if hazard, case .reg(let r) = loc[v] {
         let t = newReg(mf.vregs[r].size)
         copyWords(.reg(t), .reg(r), size: mf.vregs[r].size)
         staged.append(.reg(t))
