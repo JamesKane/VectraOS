@@ -28,7 +28,7 @@ private let screenReaders: [(program: String, sources: [String])] = [
     let path = String(url.path.dropFirst(root.path.count + 1))
     // (Not this file's directory, which names `pixel` to look for it.)
     if [".build", "build", ".cache", ".git", ".swiftpm", ".claude", "docs"].contains(path) {
-      walk.skipDescendants()
+      if (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true { walk.skipDescendants() }
       continue
     }
     let source = (path.hasSuffix(".swift") || path.hasSuffix(".c")) && !path.hasSuffix("/ScreenReaderTests.swift")
