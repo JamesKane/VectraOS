@@ -57,6 +57,35 @@ import PCI
 import Sys
 import TDACPI
 
+/// The numbers devmgr gives each class's directories (ether0, sdF1, ...).
+struct Units {
+  private var ethers = 0, audios = 0, videos = 0, accels = 0, displays = 0, gpus = 0, links = 0, clocks = 0
+  /// Each sd(3) letter's units so far (D106).
+  private var disks: [(letter: String, count: Int)] = []
+
+  private static func take(_ n: inout Int) -> Int {
+    defer { n += 1 }
+    return n
+  }
+  mutating func takeEthers() -> Int { Units.take(&ethers) }
+  mutating func takeAudios() -> Int { Units.take(&audios) }
+  mutating func takeVideos() -> Int { Units.take(&videos) }
+  mutating func takeAccels() -> Int { Units.take(&accels) }
+  mutating func takeDisplays() -> Int { Units.take(&displays) }
+  mutating func takeGpus() -> Int { Units.take(&gpus) }
+  mutating func takeLinks() -> Int { Units.take(&links) }
+  mutating func takeClocks() -> Int { Units.take(&clocks) }
+  mutating func takeDisk(_ letter: String) -> Int {
+    var i = 0
+    while i < disks.count {
+      if same(disks[i].letter, letter) { return Units.take(&disks[i].count) }
+      i += 1
+    }
+    disks.append((letter, 1))
+    return 0
+  }
+}
+
 /// A device and what devmgr did about it.
 final class Entry: @unchecked Sendable {
   let device: Device
@@ -150,6 +179,9 @@ final class Findings: @unchecked Sendable {
   var acpi = "not yet\n"
   var devicetree = "not yet\n"
   var done = false
+  /// A service's state as its launcher has it, once there is one: what a
+  /// host that ended since it ran is said to be.
+  var launched: (@Sendable (String) -> String?)?
   /// The MMIO pages granted to each host (Pages.swift).
   let pages = PageLedger()
 
@@ -179,7 +211,13 @@ final class Findings: @unchecked Sendable {
         let dma = same(e.dma, "-") || same(e.dma, "none") ? "" : " coherence \(e.coherence.description)"
         // A device granted windows as VMOs says how many supplies hold them.
         let supplies = e.supplySet.map { $0.windows > 0 ? " supplies \($0.count)" : "" } ?? ""
-        return "\(e.device.name) \(e.device.ids) \(cls) \(e.service ?? "-") \(e.state) dma \(e.dma)\(dma)\(supplies)\n"
+        var state = e.state
+        if same(state, "running"), let service = e.service, let now = launched?(service), !same(now, "running"),
+          !same(now, "starting")
+        {
+          state = now
+        }
+        return "\(e.device.name) \(e.device.ids) \(cls) \(e.service ?? "-") \(state) dma \(e.dma)\(dma)\(supplies)\n"
       }.joined() + pages.sharedText + (done ? "bound \(entries.filter { same($0.state, "running") }.count)\n" : "")
     }
   }
@@ -258,18 +296,18 @@ struct LauncherHost: HostControl, @unchecked Sendable {
     // The host serves its tree once it has probed: up to 15 s.
     let deadline = Clock.monotonic() + 15_000_000_000
     while Clock.monotonic() < deadline {
-      if let channel = try? launcher.channel(to: service) {
-        _ = tree.mount("drivers/\(service)", channel)
+      if (try? launcher.channel(to: service)) != nil {
+        try? launcher.mount(service, [], in: tree, at: "drivers/\(service)")
         // A GPU's tree at dev/gpu<n> as well (D173): a device devmgr powers up
         // is started here, at boot too, not where other classes are mounted.
         // n is its place among the GPUs, so a restart mounts the same name.
-        if let d = e.driver, same(d.deviceClass, "gpu"), let again = try? launcher.channel(to: service) {
+        if let d = e.driver, same(d.deviceClass, "gpu") {
           var n = 0
           for x in entries {
             if x === e { break }
             if x.service != nil, let dx = x.driver, same(dx.deviceClass, "gpu") { n += 1 }
           }
-          _ = tree.mount("dev/gpu\(n)", again)
+          try? launcher.mount(service, [], in: tree, at: "dev/gpu\(n)")
         }
         findings.lock.withLock {
           e.state = "running"
@@ -468,12 +506,19 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
       for line in Directives.lines(text) where !line.isEmpty {
         let power = Handle(raw: powerRaw)  // borrowed: devmgr's for its life
         var failed: Status?
+        // After a refused reboot or power off: what `quiesce` stopped, on again.
+        let resume = {
+          busMastering.withLock { $0 }?.restore()
+          graphPower.withLock { $0 }?.restore()
+          quiesced.withLock { $0 = false }
+        }
         if same(line, "quiesce") {
           quiesce()
         } else if same(line, "reboot") {
           print("devmgr: rebooting, as /dev/reboot asked")
           quiesce()
           do throws(Status) { try Power.reboot(power) } catch { failed = error }
+          if failed != nil { resume() }
         } else if same(line, "poweroff") {
           print("devmgr: powering off, as /dev/reboot asked")
           quiesce()
@@ -485,6 +530,7 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
             print("devmgr: \(d.service) didn't take poweroff: asking the firmware")
           }
           do throws(Status) { try Power.poweroff(power, sleepTypes: sleepTypes.withLock { $0 }) } catch { failed = error }
+          if failed != nil { resume() }
         } else if same(line, "warmboot") {
           let already = quiesced.withLock { $0 }
           let stops = (already ? [] : [graphPower.withLock { $0 }, busMastering.withLock { $0 }]) + [treeResets.withLock { $0 }]
@@ -714,6 +760,7 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
     } catch {
       Process.fail("can't make a launcher: \(error.rawValue)")
     }
+    findings.lock.withLock { findings.launched = { launcher.state(of: $0) } }
     // The drivers' levels (`croi.log=`), which the launcher that started
     // devmgr handed on.
     launcher.logSpecs = LogSpec.specs(in: BootOptions.strings)
@@ -868,7 +915,11 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
           continue
         }
         mounted.append(p)
-        if let channel = try? launcher.channel(to: p) { startup.mount(channel, at: "/dev/provider/" + p) }
+        do throws(LaunchError) {
+          try launcher.mount(p, [], into: startup, at: "/dev/provider/" + p, for: service)
+        } catch {
+          print("devmgr: \(service): no /dev/provider/\(p): \(error.description)")
+        }
       }
       if let pair = unitPairs.first(where: { same($0.link, service) }),
         let node = platform.first(where: { same($0.service, pair.engine) })?.node
@@ -881,15 +932,15 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
           print("devmgr: \(service): no /dev/engine: \(error.rawValue)")
         }
       }
-      if let pair = unitPairs.first(where: { same($0.engine, service) }),
-        let channel = try? launcher.channel(to: pair.link)
-      {
-        startup.mount(channel, at: "/dev/link")
+      if let pair = unitPairs.first(where: { same($0.engine, service) }) {
+        do throws(LaunchError) { try launcher.mount(pair.link, [], into: startup, at: "/dev/link", for: service) } catch {
+          print("devmgr: \(service): no /dev/link: \(error.description)")
+        }
       }
-      if e.device.acpi?.usesSCMI == true, let scmi = agent.withLock({ $0 }), !same(scmi, service),
-        let channel = try? launcher.channel(to: scmi)
-      {
-        startup.mount(channel, at: "/dev/scmi")
+      if e.device.acpi?.usesSCMI == true, let scmi = agent.withLock({ $0 }), !same(scmi, service) {
+        do throws(LaunchError) { try launcher.mount(scmi, [], into: startup, at: "/dev/scmi", for: service) } catch {
+          print("devmgr: \(service): no /dev/scmi: \(error.description)")
+        }
       }
       // An input driver pushes its keys to kbdfs and its pointer's records
       // to the mouse service (D83): its own channel to each. So does a USB
@@ -1014,13 +1065,11 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
       }
       for h in made ?? [] { startup.add(raw: h.handle, info: h.info) }
     }
-    var ethers = 0, audios = 0, videos = 0, accels = 0, displays = 0, gpus = 0, links = 0, clocks = 0
-    // Each sd(3) letter's units so far (D106): sdF0, sdF1, ...
-    var disks: [(letter: String, count: Int)] = []
+    let numbers = Locked(Units())
     // The power class first: its tree is other hosts' /dev/scmi. Then the
     // link class: its tree is display hosts' /dev/link.
-    let isPower = { (e: Entry) -> Bool in isClass(e, "power") }
-    let isLink = { (e: Entry) -> Bool in isClass(e, "link") }
+    let isPower = { @Sendable (e: Entry) -> Bool in e.driver.map { same($0.deviceClass, "power") } == true }
+    let isLink = { @Sendable (e: Entry) -> Bool in e.driver.map { same($0.deviceClass, "link") } == true }
     // Then each after the providers its links name (Links.swift).
     let classed = entries.filter(isPower) + entries.filter(isLink) + entries.filter({ !isPower($0) && !isLink($0) })
     // Providers with no driver whose registers another's driver owns.
@@ -1087,7 +1136,10 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
       let said = "devmgr: \(device.service): power \(device.state)\(device.last.isEmpty ? "" : ", " + device.last)"
         + "\(device.detail.isEmpty ? "" : ": " + device.detail)"
       if on { Log.debug(said) } else { Log.error(said) }
-      if !on { findings.lock.withLock { e.state = "failed: power-up" } }
+      if !on {
+        findings.lock.withLock { e.state = "failed: power-up" }
+        findings.pages.release(host: device.service)
+      }
       return on
     }
     // `power DEVICE off|on` (D170 §4): one at a time, off the dispatcher's
@@ -1095,9 +1147,15 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
     let powerBusy = Locked(false)
     let transition: @Sendable (Int, Bool) -> Void = { i, on in
       var local = PowerController(now: { Clock.monotonic() })
-      let start = powers.withLock { p -> PowerDevice in
+      let started = powers.withLock { p -> PowerDevice? in
+        // Already there: a power-on would reset the device under its driver.
+        if same(p.devices[i].state, on ? "on" : "off") { return nil }
         p.devices[i].state = on ? "powering on" : "powering off"
         return p.devices[i]
+      }
+      guard let start = started else {
+        powerBusy.withLock { $0 = false }
+        return
       }
       local.devices = [start]
       var actuator = LauncherPower(launcher: launcher, agent: agent, path: start.path, resource: powerResource)
@@ -1129,7 +1187,8 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
         local.devices = powers.withLock { $0.devices }
         let done = local.quiesce(supplies: supplies, host: powerHost)
         let after = local.devices
-        powers.withLock { $0.devices = after }
+        // Only those quiesced: a bind may have added others since.
+        powers.withLock { p in for i in done { p.devices[i] = after[i] } }
         for i in done {
           let said = "devmgr: \(after[i].service): \(after[i].last)\(after[i].detail.isEmpty ? "" : ": " + after[i].detail)"
           if after[i].detail.isEmpty { Log.debug(said) } else { Log.warning(said) }
@@ -1140,7 +1199,11 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
         let indices = powers.withLock { p in p.devices.indices.filter { same(p.devices[$0].state, "quiesced") } }
         _ = try? Thread.spawn {
           for i in indices {
-            powerBusy.withLock { $0 = true }
+            while !powerBusy.withLock({ b -> Bool in
+              if b { return false }
+              b = true
+              return true
+            }) { sleep(until: Clock.monotonic() + 10_000_000) }
             transition(i, true)
           }
         }.release()
@@ -1200,8 +1263,100 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
         _ = thread.release()
       }
     })
+    // Once its host answers: its tree at drivers/S, its class's directory
+    // at the machine's names, each following the host's restarts.
+    let registering = Lock()
+    let register = { @Sendable (e: Entry) in
+      guard let service = e.service, !quiesced.withLock({ $0 }), findings.pages.refusal(of: service) == nil else { return }
+      registering.lock()
+      defer { registering.unlock() }
+      do throws(LaunchError) {
+          try launcher.mount(service, [], in: tree, at: "drivers/\(service)")
+          if isPower(e), e.device.acpi != nil {
+            agent.withLock { $0 = service }
+            // The SCMI agent's tree at dev/scmi: power(8)'s CPPC writes.
+            try launcher.mount(service, [], in: tree, at: "dev/scmi")
+          }
+          // The machine's power off, where its driver's manifest says so.
+          if let d = e.driver, d.powerOff {
+            driverPowerOff.withLock {
+              $0 = (service, {
+                var ctl = try? launcher.open(service)
+                return (try? ctl?.writeText("poweroff\n", "ctl")) != nil
+              })
+            }
+          }
+          // A NIC's ether(3) directory, at net/etherN (D82).
+          if let d = e.driver, same(d.deviceClass, "net") {
+            var host = try launcher.open(service)
+            if (try? host.open("ether")) != nil {
+              try launcher.mount(service, ["ether"], in: tree, at: "net/ether\(numbers.withLock { $0.takeEthers() })")
+            }
+          }
+          // A sound device's audio(3) directory, at dev/audio/<n> (D82, D179).
+          if let d = e.driver, same(d.deviceClass, "audio") {
+            var host = try launcher.open(service)
+            if (try? host.open("audio")) != nil {
+              try launcher.mount(service, ["audio"], in: tree, at: "dev/audio/\(numbers.withLock { $0.takeAudios() })")
+            }
+          }
+          // A video engine's video(3) directory, at dev/video/<n> (D207): the driver's tree is the class's
+          // directory (caps, status, clone and a directory a session).
+          if let d = e.driver, same(d.deviceClass, "video") {
+            try launcher.mount(service, [], in: tree, at: "dev/video/\(numbers.withLock { $0.takeVideos() })")
+          }
+          // An accelerator's accel(3) directory, at dev/accel/<n> (D208): the driver's tree is the class's directory.
+          if let d = e.driver, same(d.deviceClass, "accel") {
+            try launcher.mount(service, [], in: tree, at: "dev/accel/\(numbers.withLock { $0.takeAccels() })")
+          }
+          // A display's host tree (D120), at dev/display<n>: its `display`
+          // service and its `status`.
+          if let d = e.driver, same(d.deviceClass, "display") {
+            try launcher.mount(service, [], in: tree, at: "dev/display\(numbers.withLock { $0.takeDisplays() })")
+          }
+          // A GPU's host tree (D173), at dev/gpu<n>: its `gpu` service, the
+          // GPU class's Device, and its `status`.
+          if let d = e.driver, same(d.deviceClass, "gpu") {
+            try launcher.mount(service, [], in: tree, at: "dev/gpu\(numbers.withLock { $0.takeGpus() })")
+          }
+          // A display link's (a transmitter's, D146), at dev/link<n>: its
+          // `status`, `edid` and `link`.
+          if isLink(e) {
+            try launcher.mount(service, [], in: tree, at: "dev/link\(numbers.withLock { $0.takeLinks() })")
+          }
+          // A real-time clock's host, its tree with an `rtc`, at dev/rtc<n>:
+          // the time service's (time(8)).
+          // Of any class.
+          if e.driver != nil {
+            var host = try launcher.open(service)
+            if (try? host.open("rtc")) != nil {
+              try launcher.mount(service, [], in: tree, at: "dev/rtc\(numbers.withLock { $0.takeClocks() })")
+            }
+          }
+          // A disk's sd(3) directory, at dev/sd<letter><n>: a block driver's, or a USB host's, for its stick.
+          if let d = e.driver, !d.sdLetter.isEmpty {
+            var host = try launcher.open(service)
+            if (try? host.open("sd")) != nil {
+              let n = numbers.withLock { $0.takeDisk(d.sdLetter) }
+              try launcher.mount(service, ["sd"], in: tree, at: "dev/sd\(d.sdLetter)\(n)")
+            }
+          }
+          findings.lock.withLock {
+            e.state = "running"
+            e.running = true
+          }
+      } catch {
+        findings.lock.withLock { e.state = "failed" }
+        print("devmgr: \(service): \(error.description)")
+      }
+    }
     func bind(_ e: Entry) {
       guard let program = e.program, let service = e.service else { return }
+      // A quiesce came while the machine was being bound: nothing more is.
+      if quiesced.withLock({ $0 }) {
+        findings.lock.withLock { e.state = "not bound: quiesced" }
+        return
+      }
       // A page another host has, where either is exclusive (D167): not bound.
       let wanted = e.device.acpi.map { PageLedger.claims($0) } ?? e.device.dt.map { PageLedger.claims($0) } ?? []
       if !wanted.isEmpty, let held = findings.pages.claim(host: service, wanted) {
@@ -1231,99 +1386,27 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
       let said = DriverManifest.about(describe: e.driver?.describe ?? "", deviceClass: e.driver?.deviceClass ?? "", ids: e.device.ids)
       let manifest = "service \(service)\nprogram \(program)\n\(args)describe \(said)\nexport\nrestart on-failure\n"
       do throws(LaunchError) {
-        try launcher.start([(path: "devmgr/\(service)", text: manifest)])
+        let left = try launcher.start(
+          [(path: "devmgr/\(service)", text: manifest)], patience: hostPatience,
+          late: { _, failure in
+            guard let failure else { return register(e) }
+            findings.lock.withLock { e.state = "failed" }
+            print("devmgr: \(service): \(failure.description)")
+          })
         aboutText.withLock { $0 = DriverManifest.hostsAbout(launcher.about) }
         if let why = findings.pages.refusal(of: service) {
           findings.lock.withLock { e.state = "refused: " + why }
           print("devmgr: \(service): refused: \(why)")
+          // It runs without the resources it asked for: ended.
+          _ = try? launcher.end(service)
           return
         }
-        _ = tree.mount("drivers/\(service)", try launcher.channel(to: service))
-        if isPower(e), e.device.acpi != nil {
-          agent.withLock { $0 = service }
-          // The SCMI agent's tree at dev/scmi: power(8)'s CPPC writes.
-          _ = tree.mount("dev/scmi", try launcher.channel(to: service))
+        if left.contains(where: { same($0, service) }) {
+          findings.lock.withLock { e.state = "starting" }
+          print("devmgr: \(service): not answering yet")
+          return
         }
-        // The machine's power off, where its driver's manifest says so.
-        if let d = e.driver, d.powerOff {
-          driverPowerOff.withLock {
-            $0 = (service, {
-              var ctl = try? launcher.open(service)
-              return (try? ctl?.writeText("poweroff\n", "ctl")) != nil
-            })
-          }
-        }
-        // A NIC's ether(3) directory, at net/etherN (D82).
-        if let d = e.driver, same(d.deviceClass, "net") {
-          var host = NodeIPC.NodeClient(channel: try launcher.channel(to: service))
-          if let ether = try? host.open("ether") {
-            _ = tree.mount("net/ether\(ethers)", ether.takeChannel())
-            ethers += 1
-          }
-        }
-        // A sound device's audio(3) directory, at dev/audio/<n> (D82, D179).
-        if let d = e.driver, same(d.deviceClass, "audio") {
-          var host = NodeIPC.NodeClient(channel: try launcher.channel(to: service))
-          if let audio = try? host.open("audio") {
-            _ = tree.mount("dev/audio/\(audios)", audio.takeChannel())
-            audios += 1
-          }
-        }
-        // A video engine's video(3) directory, at dev/video/<n> (D207): the driver's tree is the class's
-        // directory (caps, status, clone and a directory a session).
-        if let d = e.driver, same(d.deviceClass, "video") {
-          _ = tree.mount("dev/video/\(videos)", try launcher.channel(to: service))
-          videos += 1
-        }
-        // An accelerator's accel(3) directory, at dev/accel/<n> (D208): the driver's tree is the class's directory.
-        if let d = e.driver, same(d.deviceClass, "accel") {
-          _ = tree.mount("dev/accel/\(accels)", try launcher.channel(to: service))
-          accels += 1
-        }
-        // A display's host tree (D120), at dev/display<n>: its `display`
-        // service and its `status`.
-        if let d = e.driver, same(d.deviceClass, "display") {
-          _ = tree.mount("dev/display\(displays)", try launcher.channel(to: service))
-          displays += 1
-        }
-        // A GPU's host tree (D173), at dev/gpu<n>: its `gpu` service, the
-        // GPU class's Device, and its `status`.
-        if let d = e.driver, same(d.deviceClass, "gpu") {
-          _ = tree.mount("dev/gpu\(gpus)", try launcher.channel(to: service))
-          gpus += 1
-        }
-        // A display link's (a transmitter's, D146), at dev/link<n>: its
-        // `status`, `edid` and `link`.
-        if isLink(e) {
-          _ = tree.mount("dev/link\(links)", try launcher.channel(to: service))
-          links += 1
-        }
-        // A real-time clock's host, its tree with an `rtc`, at dev/rtc<n>:
-        // the time service's (time(8)).
-        // Of any class.
-        if e.driver != nil {
-          var host = NodeIPC.NodeClient(channel: try launcher.channel(to: service))
-          if (try? host.open("rtc")) != nil {
-            _ = tree.mount("dev/rtc\(clocks)", try launcher.channel(to: service))
-            clocks += 1
-          }
-        }
-        // A disk's sd(3) directory, at dev/sd<letter><n>: a block driver's, or a USB host's, for its stick.
-        if let d = e.driver, !d.sdLetter.isEmpty {
-          var host = NodeIPC.NodeClient(channel: try launcher.channel(to: service))
-          if let sd = try? host.open("sd") {
-            let i = disks.firstIndex { same($0.letter, d.sdLetter) } ?? {
-              disks.append((d.sdLetter, 0))
-              return disks.count - 1
-            }()
-            _ = tree.mount("dev/sd\(d.sdLetter)\(disks[i].count)", sd.takeChannel())
-            disks[i].count += 1
-          }
-        }
-        findings.lock.withLock {
-          e.state = "running"
-          e.running = true
-        }
+        register(e)
       } catch {
         findings.lock.withLock { e.state = "failed" }
         print("devmgr: \(service): \(error.description)")
@@ -1338,6 +1421,13 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
       guard let service = e.service, var host = try? launcher.open(service) else { continue }
       let bus = HostedBus(text: (try? host.readText("pci")) ?? "")
       guard !bus.functions.isEmpty else { continue }
+      // Nothing of a bus that names what the host's node doesn't have.
+      let claims: HostNodeClaims? = e.device.dt.map { HostNodeClaims(node: $0) }
+      if let why = claims.map({ $0.refusal(of: bus) }) ?? "the host has no devicetree node" {
+        findings.lock.withLock { e.state = "refused: pci: " + why }
+        print("devmgr: \(service): refused: pci: \(why)")
+        continue
+      }
       let config = HostedConfig(mmioRoot: mmioRaw, bus: bus)
       let functions = config.addresses.compactMap { probe(config, $0) }
       let found = functions.map { f -> Entry in
@@ -1359,6 +1449,39 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
       }
       let controller = bus.msi.map { msiController($0, mmio: mmioRaw, irqs: irqRaw, msi: msiRaw, service: service) } ?? 0
       hosted.withLock { $0.append((config, found, controller)) }
+      // Its functions' bus mastering off at a quiesce, and at a panic.
+      let saved = Locked<[UInt16]>([])
+      busMastering.withLock { b in
+        let prior = b
+        b = (stop: {
+          prior?.stop()
+          saved.withLock { s in
+            s = config.addresses.map { config.read16($0, Register.command) }
+            for (a, command) in zip(config.addresses, s) {
+              config.write16(a, Register.command, command & ~Command.busMaster)
+            }
+          }
+        }, restore: {
+          saved.withLock { s in for (a, command) in zip(config.addresses, s) { config.write16(a, Register.command, command) } }
+          prior?.restore()
+        })
+      }
+      if powerRaw != 0 {
+        let power = Handle(raw: powerRaw)  // borrowed: devmgr's for its life
+        let root = Handle(raw: mmioRaw)
+        for a in config.addresses {
+          guard let page = config.page(a) else { continue }
+          let register = page + UInt64(Register.command)
+          do throws(Status) {
+            try PanicList.register(power: power, root: root, key: PanicList.key(a), register: register,
+                                   steps: PanicList.busMasterOff(register: register))
+          } catch {
+            print("devmgr: \(service): no panic quiesce for \(a.description): \(error.rawValue)")
+          }
+        }
+        _ = power.release()
+        _ = root.release()
+      }
       findings.lock.withLock { findings.entries += found }
       print("devmgr: \(service): \(functions.count) PCI functions on segment \(bus.segment)")
       for f in found { bind(f) }
@@ -1372,7 +1495,8 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
     // started again, since its device lost what the driver set.
     var bound: [(service: String, links: [DeviceLink])] = []
     findings.lock.withLock {
-      for e in entries where same(e.state, "running") {
+      // In bind order: each after its providers.
+      for e in Links.order(providers).map({ classed[$0] }) where same(e.state, "running") {
         guard let d = e.device.dt, let service = e.service else { continue }
         bound.append((service, d.links.filter { same($0.kind, "reset") }))
       }
@@ -1406,11 +1530,17 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
       treeResets.withLock {
         $0 = (stop: {
           for s in hostedServices { _ = try? launcher.end(s) }
-          for h in resettable { _ = try? launcher.end(h.service) }
+          for h in resettable.reversed() { _ = try? launcher.end(h.service) }
+          findings.lock.withLock {
+            for e in entries where e.service.map({ s in resettable.contains { same($0.service, s) } }) == true { e.running = false }
+          }
           resetAll("assert")
         }, restore: {
           resetAll("deassert")
           for h in resettable { _ = try? launcher.restart(h.service) }
+          findings.lock.withLock {
+            for e in entries where e.service.map({ s in resettable.contains { same($0.service, s) } }) == true { e.running = true }
+          }
           for s in hostedServices { _ = try? launcher.restart(s) }
         })
       }
@@ -1420,6 +1550,9 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
     while true { sleep(until: Int64.max) }
   }
 }
+
+/// How long a bind waits for a host to answer before the next is bound.
+let hostPatience: Int64 = 15_000_000_000
 
 /// A host's MSI block given to the kernel as a frame (D156), for its
 /// functions' allocations to come from: a raw handle devmgr keeps, or 0

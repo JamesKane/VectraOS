@@ -238,6 +238,10 @@ msi_allocate with count 0, object type 64):
   vector is unmasked in the frame, and nothing is mapped at the ITS or
   remapped. set_affinity: NOT_SUPPORTED. detach: masked in the frame,
   its handler cleared (no run firing it once that returns).
+- devmgr takes the block, the functions' configuration pages and the
+  memory windows from the host's `pci` only where the host's devicetree
+  node has them (`HostNodeClaims`, Hosted.swift: `reg`, `ranges`,
+  `interrupts`); a bus that names more is bound not at all.
 - Locks: the frame's lock (allocations, handlers) is taken before an
   object's lock when firing, as DeviceIrqs' table lock is; the frame's
   mask lock is a leaf.

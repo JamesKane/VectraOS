@@ -1,6 +1,6 @@
 page devmgr 8
 summary the device manager, which finds devices and runs their drivers
-src drivers/devmgr/Main.swift drivers/devmgr/lib/PowerOrder.swift drivers/devmgr/lib/Index.swift drivers/devmgr/lib/Grants.swift drivers/devmgr/lib/IOMMUs.swift drivers/devmgr/lib/Routing.swift drivers/devmgr/lib/Firmware.swift drivers/devmgr/lib/Devices.swift drivers/devmgr/lib/Platform.swift drivers/devmgr/lib/Performance.swift drivers/devmgr/lib/CPPCGrants.swift drivers/bus/dt/lib/Bus.swift drivers/bus/acpi/lib/Properties.swift drivers/devmgr/devmgr.manifest.in
+src drivers/devmgr/Main.swift drivers/devmgr/lib/PowerOrder.swift drivers/devmgr/lib/Index.swift drivers/devmgr/lib/Grants.swift drivers/devmgr/lib/IOMMUs.swift drivers/devmgr/lib/Routing.swift drivers/devmgr/lib/Firmware.swift drivers/devmgr/lib/Devices.swift drivers/devmgr/lib/Platform.swift drivers/devmgr/lib/Performance.swift drivers/devmgr/lib/CPPCGrants.swift drivers/devmgr/lib/Quarantine.swift drivers/devmgr/lib/Hosted.swift drivers/bus/dt/lib/Bus.swift drivers/bus/acpi/lib/Properties.swift drivers/devmgr/devmgr.manifest.in
 keys devices drivers pci acpi devicetree iommu dma bind host status power clocks resets scmi smc cppc thermal links providers
 
 # DESCRIPTION

@@ -5,6 +5,7 @@
 
 @testable import DevMgr
 import DeviceTreeBus
+import DriverHost
 import PCI
 import Sys
 import TDACPI
@@ -163,4 +164,22 @@ private func routesOfABadPin() throws {
   #expect(gone == [7])
   let after = kept.drain("h")
   #expect(after == [])
+}
+
+/// A host driver's `pci` names only what the host's node has: its reg
+/// (function pages, MSI registers), ranges (windows) and interrupts.
+@Test func aHostedBusOutsideItsHostsNodeIsRefused() {
+  let claims = HostNodeClaims(
+    reg: [(0xca80_0000, 0x1000), (0x9f00_0000, 0x2000)], interrupts: [141],
+    properties: "linux,pci-domain <0x0>\nranges <0x02000000 0x0 0x90000000 0x0 0x90000000 0x0 0x0f000000>\n")
+  func bus(_ text: String) -> HostedBus { HostedBus(text: text) }
+  let good = "memory 0x90000000 0x9effffff\nmsi dwc 0xca800820 0x1000 141\nfunction 01:00.0 0x9f000000\n"
+  #expect(claims.refusal(of: bus(good)) == nil)
+  #expect(claims.refusal(of: bus("function 01:00.0 0x80000000\n")) != nil)
+  #expect(claims.refusal(of: bus("memory 0x90000000 0x9fffffff\n")) != nil)
+  #expect(claims.refusal(of: bus("msi dwc 0x80000000 0x1000 141\n")) != nil)
+  #expect(claims.refusal(of: bus("msi dwc 0xca800820 0x1000 7\n")) != nil)
+  // A window that translates isn't one the CPU reaches at the bus's address.
+  let shifted = HostNodeClaims(reg: [], interrupts: [], properties: "ranges <0x02000000 0x0 0x0 0x0 0x90000000 0x0 0x1000>\n")
+  #expect(shifted.refusal(of: bus("memory 0x0 0xfff\n")) != nil)
 }

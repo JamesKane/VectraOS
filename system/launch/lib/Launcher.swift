@@ -520,8 +520,11 @@ public final class Launcher: @unchecked Sendable {
   /// doesn't answer in time is left to its own thread, which calls `late`
   /// when it does (with nil) or can't (with why), and what `start` was asked
   /// for carries on. So one silent service doesn't hold the others.
+  /// What it returns is the services it stopped waiting for.
+  @discardableResult
   public func start(_ files: [(path: String, text: String)], patience: Int64? = nil,
-                    late: (@Sendable (String, LaunchError?) -> Void)? = nil) throws(LaunchError) {
+                    late: (@Sendable (String, LaunchError?) -> Void)? = nil) throws(LaunchError) -> [String] {
+    var left: [String] = []
     var manifests: [Manifest] = []
     for f in files { manifests.append(try Manifest(file: f.path, text: f.text)) }
     let order = try launchOrder(manifests, programs: programs.map { $0.name })
@@ -573,7 +576,10 @@ public final class Launcher: @unchecked Sendable {
             p.outcome.abandoned = !p.outcome.done
             return p.outcome.abandoned
           }
-          if waiting { return }
+          if waiting {
+            left.append(p.name)
+            return
+          }
         }
         try? Thread.join(thread)
       }
@@ -633,6 +639,14 @@ public final class Launcher: @unchecked Sendable {
       pending.removeFirst()
       try finish(p)
     }
+    return left
+  }
+
+  /// `service`'s state as `status` says it (`running`, `starting`,
+  /// `failed`, `exited N`), or nil for one there isn't.
+  public func state(of service: String) -> String? {
+    guard let s = self.service(service) else { return nil }
+    return locked { s.state }
   }
 
   func startThreads() {
