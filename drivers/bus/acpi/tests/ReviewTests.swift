@@ -28,6 +28,19 @@ private func loaded(_ aml: [UInt8], _ host: RecordingHost) throws -> Namespace {
   #expect(throws: Never.self) { try ns.evaluate(ns.lookup("\\M2")!, host: host) }
 }
 
+@Test func aMethodsNamesDoNotGrowTheNamespace() throws {
+  // Method (M) { Name (T, 3) Return (T) }: what a _TMP does. T is gone
+  // from the tree after each call (aMethodsObjectsGoWhenItReturns) but its
+  // slot isn't, and at 2^20 slots every definition fails.
+  let aml = method(AML.nameObject("T", AML.integer(3)) + AML.returning(AML.name("T")))
+  let host = RecordingHost()
+  var ns = try loaded(aml, host)
+  _ = try ns.evaluate(ns.lookup("\\M")!, host: host)
+  let after = ns.nodes.count
+  for _ in 0..<100 { _ = try ns.evaluate(ns.lookup("\\M")!, host: host) }
+  #expect(ns.nodes.count == after, "\(ns.nodes.count - after) nodes kept by 100 calls")
+}
+
 @Test func aMethodsBufferFieldsDoNotGrowTheNamespace() throws {
   // CreateByteField in a method, as _DSM, _OSC and many _CRS do.
   let aml = method(AML.store(AML.buffer([0, 0, 0, 0]), AML.local(0))
@@ -42,13 +55,16 @@ private func loaded(_ aml: [UInt8], _ host: RecordingHost) throws -> Namespace {
 }
 
 @Test func aNameWhoseValueFailsDoesNotOutliveItsMethod() throws {
-  // Name (T, Mod (1, 0)) in a method: the call fails, and T goes with it.
-  let aml = method(AML.nameObject("T", AML.op(0x85, AML.integer(1), AML.integer(0), AML.none))
-                   + AML.returning(AML.name("T")))
+  // Name (T, Mod (7, Arg0)) in a method: M (0) fails, and T goes with it,
+  // so M (5) then makes its own.
+  let aml = method(AML.nameObject("T", AML.op(0x85, AML.integer(7), AML.arg(0), AML.none))
+                   + AML.returning(AML.name("T")), args: 1)
   let host = RecordingHost()
   var ns = try loaded(aml, host)
-  #expect(throws: ACPIError.divideByZero) { try ns.evaluate(ns.lookup("\\M")!, host: host) }
+  #expect(throws: ACPIError.divideByZero) { try ns.evaluate(ns.lookup("\\M")!, [.integer(0)], host: host) }
   #expect(ns.lookup("\\M.T") == nil)
+  let again = try? ns.evaluate(ns.lookup("\\M")!, [.integer(5)], host: host)
+  #expect(again?.integer == 2)
 }
 
 @Test func aByteFieldFarPastItsBufferIsRefused() throws {
