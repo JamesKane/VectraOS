@@ -1,0 +1,272 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+// The component review's checks on fs (docs/review.md): each says what the
+// service should do and, until it is fixed, doesn't. The ones that stop
+// the process run in a process of their own (exit tests).
+
+import Foundation
+import Fs
+import FsServer
+import IPC
+import Node
+import Sd
+import Sys
+import Taisce
+import Testing
+
+/// Runs `body` and drops what it answered: the check is that the service
+/// is still there to answer the next request.
+func answers(_ v: Volume) -> Bool {
+  (try? v.ns.list("/data")) != nil
+}
+
+/// A write whose end is past the last offset is refused, not a trap that
+/// takes the file system with it.
+@Test func aWriteAtTheTopOfTheOffsetsIsRefused() async {
+  await #expect(processExitsWith: .success) {
+    let v = try Volume(try Disk())
+    var a = try v.ns.create("/data/a", kind: .file)
+    _ = try? a.run([.write(offset: .max - 4, data: [UInt8](repeating: 1, count: 10))])
+    #expect(answers(v))
+  }
+}
+
+/// A length a client sets is refused or served: reading the file after
+/// doesn't stop the service.
+@Test func aHugeLengthDoesNotStopTheService() async {
+  await #expect(processExitsWith: .success) {
+    let v = try Volume(try Disk())
+    var a = try v.ns.create("/data/a", kind: .file)
+    try a.write(offset: 0, [1])
+    _ = try? v.ns.wstat("/data/a", NodeIPC.Wstat(size: .max))
+    var again = try v.ns.open("/data/a")
+    _ = try? again.read(offset: 0, max: 10)
+    #expect(answers(v))
+  }
+}
+
+/// `memory` of a file longer than any memory is refused.
+@Test func memoryOfAHugeFileIsRefused() async {
+  await #expect(processExitsWith: .success) {
+    let v = try Volume(try Disk())
+    var a = try v.ns.create("/data/a", kind: .file)
+    try v.ns.wstat("/data/a", NodeIPC.Wstat(size: 1 << 62))
+    #expect(throws: (any Error).self) { _ = try a.memory(executable: false) }
+    #expect(answers(v))
+  }
+}
+
+/// A listing of the snapshots' top from the last cursor gives nothing.
+@Test func aSnapshotListingFromTheLastCursorIsServed() async {
+  await #expect(processExitsWith: .success) {
+    let v = try Volume(try Disk())
+    var top = NodeIPC.NodeClient(channel: try v.service.snapshotRoot())
+    _ = try? top.run([.readdir(cursor: .max, max: 10, fields: 0)])
+    #expect(answers(v))
+  }
+}
+
+/// A write of nothing past a file's end changes neither its size nor what
+/// reading it gives.
+@Test func anEmptyWritePastTheEndChangesNothing() throws {
+  let v = try Volume(try Disk())
+  var a = try v.ns.create("/data/a", kind: .file)
+  try a.write(offset: 0, Array("hello".utf8))
+  _ = try a.run([.write(offset: 100, data: [])])
+  #expect(try a.stat().size == 5)
+  #expect(try a.read(offset: 0, max: 200) == Array("hello".utf8))
+}
+
+/// A file a client has mapped, changed by a received stream, reads as
+/// received.
+@Test func aReceivedChangeReachesAMappedFile() throws {
+  let a = try Volume(try Disk(blocks: 4096))
+  let b = try Volume(try Disk(blocks: 4096))
+  let ns = Namespace()
+  try ns.mount(try a.root(), at: "/a", create: true)
+  try ns.mount(try a.service.sendRoot(), at: "/a-send", create: true)
+  try ns.mount(try b.root(), at: "/b", create: true)
+  try ns.mount(try b.service.receiveRoot(), at: "/b-receive", create: true)
+  var f = try ns.create("/a/f", kind: .file)
+  try f.write(offset: 0, Array("first\n".utf8))
+  try a.service.control("snap")
+  #expect(waitFor(a, "snapshots 1"))
+  let first = String(a.service.status.split(separator: "\n").first { $0.hasPrefix("snap ") }!.split(separator: " ")[1])
+  try copyStream(ns, first, from: "/a-send", to: "/b-receive/a")
+  #expect(waitFor(b, "receive a to txg"))
+  let files = FileCache(ns)
+  #expect(try files.read("/b/recv/a/f", count: 100) == Array("first\n".utf8))
+
+  try f.write(offset: 0, Array("second\n".utf8))
+  try a.service.control("snap")
+  #expect(waitFor(a, "snapshots 2"))
+  let second = String(a.service.status.split(separator: "\n").last { $0.hasPrefix("snap ") }!.split(separator: " ")[1])
+  try copyStream(ns, first + " " + second, from: "/a-send", to: "/b-receive/a")
+  #expect(waitFor(b, "snapshots 2"))
+  #expect(try text(ns, "/b/recv/a/f") == "second\n")
+  #expect(try files.read("/b/recv/a/f", count: 100) == Array("second\n".utf8))
+}
+
+/// However many files clients hold mapped, another's write is kept: with
+/// as many as the cache keeps (4096), the next file's VMO is let go as soon
+/// as it is made, and what is written into it is never written back.
+@Test func aWriteIsKeptWhileManyFilesAreMapped() throws {
+  let v = try Volume(try Disk(blocks: 8192))
+  var root = FsIPC.DirectoryClient(channel: try v.root())
+  let files = FileCache(v.ns, capacity: 5000)
+  for i in 0..<4096 {
+    _ = try root.makeFile("m\(i)")
+    _ = try files.read("/data/m\(i)", count: 1)
+  }
+  #expect(v.service.mappedFiles == 4096)
+  var a = try v.ns.create("/data/new", kind: .file)
+  try a.write(offset: 0, Array("hello".utf8))
+  #expect(try text(v.ns, "/data/new") == "hello")
+  var d = FsIPC.DirectoryClient(channel: try v.root())
+  try d.sync()
+  #expect(try text(v.ns, "/data/new") == "hello")
+}
+
+/// A listing served once whole is served again: what is kept is cut into
+/// messages as the first pass was.
+@Test func aKeptListingWithAttributesFitsItsMessages() throws {
+  let v = try Volume(try Disk(blocks: 4096))
+  var root = FsIPC.DirectoryClient(channel: try v.root())
+  for i in 0..<300 {
+    var f = try root.makeFile("f\(i)")
+    try f.setAttribute(.string("Audio:Note", String(repeating: "x", count: 200)))
+  }
+  #expect(try root.listAll(attributes: ["Audio:Note"]).count == 300)  // kept as it is served
+  #expect(try root.listAll(attributes: ["Audio:Note"]).count == 300)  // from what is kept
+}
+
+/// `slot add passphrase` refuses an empty one, which no unlock takes: with
+/// it in the keybag, `slot remove` of the others locks the volume for good.
+@Test func anEmptyPassphraseIsNoSlot() throws {
+  let disk = try Disk()
+  let opening = try Opening(keybag: nil, encrypted: true, device: "/dev/sdZ0/data")
+  try opening.control("unlock words")
+  let (key, made) = opening.waitForKey()
+  let keybag = try #require(made)
+  let device = VolumeDevice(try NodeDevice(try disk.partition(), ctl: try disk.open("ctl")), sealing: Sealing(key))
+  let fs = try FileSystem.format(device, label: Array("data".utf8), uuid: Array(1...16), now: 1, keybag: keybag)
+  let dispatcher = try IPCDispatcher()
+  let service = try FsService(fs, device: "/dev/sdZ0/data", dispatcher: dispatcher, key: key)
+  opening.serving(service)
+  let running = Running(dispatcher)
+  defer { running.stop() }
+  // A newline ends the passphrase: what follows it is not part of it.
+  #expect(throws: NodeError.invalid) { try opening.control("slot add passphrase\nwords") }
+}
+
+/// Set once the disk's `flush` is to fail.
+final class Failing: @unchecked Sendable {
+  private let lock = NSLock()
+  private var on = false
+  var fails: Bool {
+    get { lock.withLock { on } }
+    set { lock.withLock { on = newValue } }
+  }
+}
+
+/// `ctl`'s `sync` answers that it is on the disk only if it is.
+@Test func aFailedSyncIsSaid() throws {
+  let disk = try Disk()
+  let failing = Failing()
+  let treeDispatcher = try IPCDispatcher()
+  let tree = NodeTree(dispatcher: treeDispatcher)
+  tree.text("ctl", read: { "" }, write: { (_: String) throws(NodeIPC.NodeError) in
+    if failing.fails { throw .io }
+  })
+  let ends = try Channel.create()
+  try tree.serve(ends.b)
+  let treeRunning = Running(treeDispatcher)
+  defer { treeRunning.stop() }
+  var top = NodeIPC.NodeClient(channel: ends.a)
+  let ctl = try top.open("ctl").takeChannel()
+  let device = VolumeDevice(try NodeDevice(try disk.partition(), ctl: ctl))
+  let fs = try FileSystem.format(device, label: Array("data".utf8), uuid: Array(1...16), now: 1)
+  let dispatcher = try IPCDispatcher()
+  let service = try FsService(fs, device: "/dev/sdZ0/data", dispatcher: dispatcher)
+  let running = Running(dispatcher)
+  defer { running.stop() }
+  let ns = Namespace()
+  try ns.mount(try service.root(), at: "/data", create: true)
+  _ = try ns.create("/data/a", kind: .file)
+  failing.fails = true
+  #expect(throws: NodeError.io) { try service.control("sync") }
+  #expect(service.status.contains("sync failed"))
+}
+
+/// A `clone` the service can't serve leaves the file's open count as it
+/// was: an open file still outlives its name.
+@Test func aCloneThatCannotBeServedLeavesTheFileOpen() throws {
+  let v = try Volume(try Disk())
+  var a = try v.ns.create("/data/a", kind: .file)
+  try a.write(offset: 0, Array("still here".utf8))
+  let before = sessions(v)
+  // An end with no WAIT right: the dispatcher can't bind it.
+  let ends = try Channel.create()
+  let bad = try ends.b.replace([.transfer, .read, .write])
+  try a.clone(bad)
+  _ = try a.stat()  // after the clone, on the same channel
+  #expect(sessions(v) == before)
+  var data = try v.ns.open("/data")
+  try data.remove("a")
+  #expect(try a.readText() == "still here")
+}
+
+/// The messages waiting on `end`, read and dropped.
+func drain(_ end: borrowing Handle) -> Int {
+  var n = 0
+  while let message = try? Channel.read(end) {
+    for h in message.handles { Sys.close(raw: h) }
+    n += 1
+  }
+  return n
+}
+
+/// A client that reads nothing is never left more messages than a channel
+/// holds (3500): past that the kernel's policy exception kills the writer
+/// (channel(2), D213), and with it the file system. A watched directory's
+/// changes, and a live query's matches.
+@Test func aClientThatReadsNothingIsNotWrittenPastTheLimit() throws {
+  let v = try Volume(try Disk(blocks: 8192))
+  var watcher = NodeIPC.NodeClient(channel: try v.root())
+  _ = try watcher.run([.watch(since: 0)])
+  let watched = watcher.takeChannel()
+  var root = FsIPC.DirectoryClient(channel: try v.root())
+  for i in 0..<3600 { _ = try root.makeFile("f\(i)") }
+  try root.sync()  // answered after the changes before it were sent
+  #expect(drain(watched) <= 3500)
+
+  let live = try root.live("size >= 0", scan: false)
+  try root.sync()
+  #expect(drain(live) <= 3500)
+}
+
+/// A send of a snapshot deleted under it says so.
+@Test func aSendOfADeletedSnapshotEnds() throws {
+  let v = try Volume(try Disk())
+  var a = try v.ns.create("/data/a", kind: .file)
+  try a.write(offset: 0, Array("kept".utf8))
+  try v.service.control("snap")
+  #expect(waitFor(v, "snapshots 1"))
+  let name = String(v.service.status.split(separator: "\n").first { $0.hasPrefix("snap ") }!.split(separator: " ")[1])
+  var send = NodeIPC.NodeClient(channel: try v.service.sendRoot())
+  try send.write(offset: 0, Array(name.utf8))
+  try v.service.control("unsnap " + name)
+  #expect(waitFor(v, "snapshots 0"))
+  #expect(throws: (any Error).self) { _ = try send.read(offset: 0, max: 4096) }
+}
+
+/// A node whose attributes don't fit one message is stat'ed or refused:
+/// the channel that asked is still served.
+@Test func aStatOfLargeAttributesKeepsTheChannel() throws {
+  let v = try Volume(try Disk(blocks: 4096))
+  var a = try v.ns.create("/data/a", kind: .file)
+  var f = FsIPC.FileClient(channel: try v.ns.connect("/data/a"))
+  for name in ["Audio:One", "Audio:Two"] { try f.setAttribute(.string(name, String(repeating: "x", count: 40_000))) }
+  _ = try? a.stat()
+  #expect(try a.stat(fields: NodeIPC.Fields.size).size == 0)
+}
