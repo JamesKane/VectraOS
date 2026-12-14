@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+import Synchronization
+
 /// Files and directories on the engine (filesystem.md §3): inodes,
 /// directory entries bucketed by name hash, extents, symlinks, and an
 /// orphan list. Every operation is one atomic batch.
@@ -818,7 +820,6 @@ public struct FileSystem<Device: BlockDevice>: ~Copyable, FileReading {
     }
     // Extents: inside their file, and no block in two of them. (The engine's
     // count then catches a data block that's also a node.)
-    let bs = UInt64(Self.blockSize)
     var data: UInt64 = 0
     var blocks = extents.map { Extent(start: $0.physical, count: $0.count) }
     blocks.sort { $0.start < $1.start }
