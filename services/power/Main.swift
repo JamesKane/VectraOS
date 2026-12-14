@@ -93,6 +93,14 @@ func loopMicroseconds() -> Int64 {
   return best
 }
 
+/// Whether devmgr's status says every driver has answered or failed
+/// (`bound N unanswered 0`).
+func answeredAll(_ status: String) -> Bool {
+  lines(status).contains {
+    $0.utf8.starts(with: "bound ".utf8) && $0.utf8.reversed().starts(with: " unanswered 0".utf8.reversed())
+  }
+}
+
 /// Writes one line to scmi's ctl (the SCMI agent's tree, devmgr's /dev/scmi):
 /// whether the agent took it.
 func writeSCMI(_ ns: Namespace, _ line: String) -> Bool {
@@ -147,7 +155,7 @@ func powerOff(_ ns: Namespace) {
         cpus = t
         break
       }
-      if lines(ns.readText("/svc/devmgr/status") ?? "").contains(where: { $0.utf8.starts(with: "bound ".utf8) }) {
+      if answeredAll(ns.readText("/svc/devmgr/status") ?? "") {
         cpus = t
         break
       }
@@ -157,7 +165,7 @@ func powerOff(_ ns: Namespace) {
     // devmgr mounts once it has bound its drivers.
     if lines(cpus).contains(where: { CPUControl.parse($0)?.address != nil }) {
       while Clock.monotonic() < until,
-        !lines(ns.readText("/svc/devmgr/status") ?? "").contains(where: { $0.utf8.starts(with: "bound ".utf8) })
+        !answeredAll(ns.readText("/svc/devmgr/status") ?? "")
       {
         Sys.sleep(until: Clock.monotonic() + 100_000_000)
       }

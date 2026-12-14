@@ -162,7 +162,9 @@ func devices(_ ns: Namespace) {
   let deadline = Clock.monotonic() + 30_000_000_000
   while Clock.monotonic() < deadline {
     status = ns.readText("/svc/devmgr/status") ?? ""
-    if line(status, startingWith: "bound ") != nil { break }
+    // Every driver's answer is waited for, to the deadline: one that never
+    // comes leaves `bound` said.
+    if holds(status, " unanswered 0\n") { break }
     sleep(until: Clock.monotonic() + 20_000_000)
   }
   print("launch-test: /svc/devmgr/status: \(status)")

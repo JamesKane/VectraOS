@@ -2543,10 +2543,12 @@ func faces(_ ns: Namespace) -> [OpenType.Font] {
 }
 
 /// Whether devmgr is still binding drivers (its status hasn't said
-/// `bound N` yet): a display may still come.
+/// `bound N unanswered 0` yet): a display may still come.
 func devmgrBinding(_ ns: Namespace) -> Bool {
   guard var f = try? ns.open("/svc/devmgr/status"), let text = try? f.readAll() else { return false }
-  return !text.split(separator: 0x0A).contains { $0.starts(with: Array("bound ".utf8)) }
+  return !text.split(separator: 0x0A).contains {
+    $0.starts(with: Array("bound ".utf8)) && $0.reversed().starts(with: " unanswered 0".utf8.reversed())
+  }
 }
 
 @main struct RadharcService {

@@ -45,7 +45,10 @@ func names(_ path: String) -> [String] {
     var status = ""
     while Clock.monotonic() < deadline {
       status = ns.readText("/svc/devmgr/status") ?? ""
-      if lines(status).contains(where: { $0.utf8.starts(with: "bound ".utf8) }) { break }
+      // Every driver's answer is waited for, to the deadline.
+      if lines(status).contains(where: { $0.utf8.starts(with: "bound ".utf8) && $0.utf8.reversed().starts(with: " unanswered 0".utf8.reversed()) }) {
+        break
+      }
       sleep(until: Clock.monotonic() + 100_000_000)
     }
     check(lines(status).contains { $0.utf8.starts(with: "bound ".utf8) }, "devmgr binds its drivers")

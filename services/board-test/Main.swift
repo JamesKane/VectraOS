@@ -82,7 +82,11 @@ func waitFor(_ ns: Namespace, _ path: String, until deadline: Int64, _ ready: (S
 /// devmgr: bound, every bound device's driver running with its DMA on an
 /// IOMMU, every IOMMU named to the kernel; the drivers' services.
 func devices(_ ns: Namespace, until deadline: Int64) -> [String] {
-  let status = waitFor(ns, "/svc/devmgr/status", until: deadline) { t in lines(t).contains { $0.utf8.starts(with: "bound ".utf8) } }
+  // Every driver's answer is waited for, to the deadline: each that hasn't
+  // come is that driver's check, below.
+  let status = waitFor(ns, "/svc/devmgr/status", until: deadline) { t in
+    lines(t).contains { $0.utf8.starts(with: "bound ".utf8) && $0.utf8.reversed().starts(with: " unanswered 0".utf8.reversed()) }
+  }
   check(lines(status).contains { $0.utf8.starts(with: "bound ".utf8) }, "devmgr binds its drivers")
   var hosts: [String] = []
   for l in lines(status) {

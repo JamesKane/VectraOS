@@ -99,12 +99,12 @@ let silent = ProgramEntry { start in
   #expect(m.volumeProblem(app: "a").map { "\($0)" } == "apps/a/manifest:5: 'machine' isn't allowed in an app on the volume")
 }
 
-/// A service that didn't answer on its export is `failed`: nothing is left
-/// of it running, which `apps` (a service with an icon is listed) says by
-/// not calling it `running`. Left alive, the supervisor's retry would start
+/// A service that closes its export and answers nothing is `failed`: nothing
+/// is left of it running, which `apps` (a service with an icon is listed) says
+/// by not calling it `running`. Left alive, the supervisor's retry would start
 /// a second instance beside it.
 @Test func aServiceThatDidNotAnswerIsNotLeftRunning() throws {
-  let l = try Launcher(programs: programs + [("stuck", stuck)], rootJob: try Job.root())
+  let l = try Launcher(programs: programs + [("silent", silent)], rootJob: try Job.root())
   defer { l.stop() }
   #expect(throws: LaunchError.self) {
     try l.start([("s.m", "service s\nprogram silent\nexport\nicon s.icon\n")])
@@ -317,24 +317,27 @@ private func waitsAsRunning(_ l: Launcher) -> Bool {
   #expect(client.connection.timeout != nil)
 }
 
-/// A service that takes its export and never serves it: a driver stuck in
-/// its bring-up.
-private let stuck = ProgramEntry { start in
-  let export = start.export()
-  while true { sleep(until: Clock.monotonic() + 10_000_000) }
-}
-
-/// One silent service doesn't hold the others where `start` is given a
-/// patience: it returns, and the next starts.
-@Test func aSilentServiceDoesNotStallTheNext() throws {
-  let l = try Launcher(programs: programs + [("stuck", stuck)], rootJob: try Job.root())
+/// `startUnawaited` returns without the service's answer, and says how it
+/// went when there is one: a silent service holds up no one, and ending it is
+/// its failure to answer.
+@Test func aServiceStartedUnawaitedSaysWhenItAnswers() throws {
+  let l = try Launcher(programs: programs + [("mute", mute)], rootJob: try Job.root())
   defer { l.stop() }
-  try l.start([("a.m", "service a\nprogram stuck\nexport\n")], patience: 50_000_000)
-  try l.start([("s.m", "service s\nprogram tree\nexport\n")])
-  #expect(waitFor(l, "s running restarts 0"), "\(l.status)")
-  // It hasn't answered: still starting, and not taken for running.
+  let silent = Locked<LaunchError??>(nil), served = Locked<LaunchError??>(nil)
+  try l.startUnawaited((path: "a.m", text: "service a\nprogram mute\nexport\n")) { e in
+    silent.withLock { $0 = .some(e) }
+  }
+  try l.startUnawaited((path: "s.m", text: "service s\nprogram tree\nexport\n")) { e in
+    served.withLock { $0 = .some(e) }
+  }
+  #expect(eventually { served.withLock { $0 != nil } })
+  #expect(served.withLock { $0 } == .some(nil), "\(l.status)")
+  // It hasn't answered: still starting, and nothing said of it.
   #expect(l.state(of: "a") == "starting")
+  #expect(silent.withLock { $0 == nil })
   try l.end("a")
+  #expect(eventually { silent.withLock { $0 != nil } })
+  #expect(silent.withLock { ($0 ?? nil) != nil }, "\(l.status)")
 }
 
 /// A mount made through the launcher reaches each new instance; one made of a

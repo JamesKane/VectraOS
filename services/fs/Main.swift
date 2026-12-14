@@ -104,7 +104,10 @@ func untilNext(_ at: Int64) -> Int64 {
     if let bound {
       while Clock.monotonic() < giveUp {
         let lines = (ns.readText(bound) ?? "").utf8.split(separator: 0x0A)
-        if let last = lines.last, last.starts(with: "bound ".utf8) { break }
+        // `bound N unanswered 0`: every driver has answered.
+        if let last = lines.last, last.starts(with: "bound ".utf8), last.reversed().starts(with: " unanswered 0".utf8.reversed()) {
+          break
+        }
         sleep(until: Clock.monotonic() + 10_000_000)
       }
     }

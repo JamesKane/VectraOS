@@ -599,6 +599,35 @@ the kernel.
   with its abort said once; budget `supply.end_to_clear` (limit not yet
   set, D169 §8).
 
+## devmgr's binding: hosts started without waiting
+
+devmgr starts each driver host and goes on: a thread of its own waits for the
+answer and queues it on a port devmgr's main thread reads, so the whole of
+binding is that thread's. `BindPlan` and `Numbering` (devmgr's Schedule.swift,
+host-tested by ScheduleTests) decide what happens; they start and time
+nothing.
+
+- A host waits, with no limit, for the providers before it in `Links.order`:
+  its links' (a sharing owner's included), the ACPI SCMI agent where it has
+  `usesSCMI`, and a display engine's transmitter. The last two are in no
+  link; the serial wait before hid them. A cycle's first doesn't wait.
+- A provider that fails (ends, closes its export, is refused a page or a
+  power-up) ends the wait: its consumers start without its mount.
+- Page claims (D167) are made for every device in one pass, in bind order,
+  before any host is started: the first still wins.
+- A name (`ether0`, `sdF0`, `audio/0` and the rest) is given in bind order:
+  once every earlier host that may take one of its family has ended. A PCI
+  host's bus, read when that host answers, holds a place after all the first
+  hosts, buses in the hosts' order. A host that never answers holds its
+  family's later names, which was chosen over leaving gaps: gaps would give
+  a number to a host that serves nothing (a disk that failed to start). An
+  `rtc` is in the record (driver(6)), or a silent host of any class would
+  hold the clock's name.
+- `bound <n> unanswered <m>` is said once nothing more can be started until a
+  host answers: a time limit is the only way to tell a silent host from a slow
+  one, and there is none. What needs every driver waits for `unanswered 0`,
+  to a limit of its own. Warm boot's resets ask what runs when it is asked.
+
 ## The panic quiesce list (D196)
 
 `system_powerctl(QUIESCE_SET)` (Kernel/PanicQuiesce.swift; the format, checks,

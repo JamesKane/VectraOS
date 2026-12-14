@@ -54,6 +54,9 @@ A device no driver serves, on purpose or for now, has a `leave` record instead (
   A block driver's, or a USB host controller's, whose stick is its one disk.
 : `poweroff`
   Its `ctl` takes `poweroff`, which turns the machine off, as a PMIC's driver can where the firmware can't: devmgr sends `/dev/reboot`'s `poweroff` there before asking the firmware (reboot(8)).
+: `rtc`
+  Its tree has an `rtc`, a real-time clock: devmgr binds it at `/dev/rtc0`, `rtc1`, and so on (devmgr(8)).
+  A driver whose record doesn't say so gets no such name.
 : `coherence`
   `coherence coherent|noncoherent SOURCE...`: whether its device's DMA is cache coherent, as observed, and where it was observed (a document, a board run, a vendor's driver read as documentation).
   It wins over the device's `_CCA`, and devmgr's `status` gives the source with the answer.
