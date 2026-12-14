@@ -6,6 +6,7 @@ names VMO.ChildOptions.noWrite VMO.zeroChildren VMO.child VMO.physical
 names VMO.executable VMO.setContentSize VMO.setCachePolicy VMO.map Mapping Mapping.address Mapping.length
 names Mapping.load Mapping.store Mapping.read Mapping.write VMO.setSize VMO.referenceChild
 names VMO.dontNeed VMO.cacheClean VMO.cacheCleanInvalidate VMO.evictHinted VMO.committedBytes
+names VMO.commit VMO.zero
 src system/sys/api/Objects.swift system/sys/backend/native/Kernel.swift
 keys vmo memory map mapping child slice snapshot cache physical mmio
 lang swift
@@ -47,6 +48,10 @@ enum VMO {
                   allowFaults: Bool = false) throws(Status) -> Mapping
   static func setSize(_ vmo: borrowing Handle, _ size: Int) throws(Status)
   static var referenceChild: UInt32 { get }
+  static func commit(_ vmo: borrowing Handle, offset: UInt64,
+                     length: Int) throws(Status)
+  static func zero(_ vmo: borrowing Handle, offset: UInt64,
+                   length: Int) throws(Status)
   static func dontNeed(_ vmo: borrowing Handle, offset: UInt64,
                        length: Int) throws(Status)
   static func cacheClean(_ vmo: borrowing Handle, offset: UInt64,
@@ -92,6 +97,10 @@ The launcher alone holds one, to start pushed builds (launcher(8)).
 `setSize` sets a resizable VMO's size, in whole pages (`vmo_set_size(2)`): pages past the new size go, and the room it grows by reads as zeros.
 `referenceChild` is the child option for a child that sees its parent's pages as they are, later changes included, as a pager VMO's reader needs (pager(2)).
 Hosted, neither a size nor a child can be set (`notSupported`).
+
+`commit` commits the range's pages, asking a pager for those it owes and waiting for them, so that a page it can't supply is an error here rather than a fault at the access (`CROI_VMO_OP_COMMIT`, vmo(2)).
+`zero` makes the range read as zeros (`CROI_VMO_OP_ZERO`): a pager VMO's whole pages become zeros the pager is not asked for.
+Both need `WRITE`, and hosted are `notSupported`.
 
 `dontNeed` hints that the range's pages are not needed (`CROI_VMO_OP_DONT_NEED`, vmo(2)): a pager VMO's, or its parent's through a reference child.
 Under memory pressure its clean pages are evicted first; touching a page undoes the hint.

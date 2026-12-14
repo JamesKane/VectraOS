@@ -336,3 +336,22 @@ func drain(_ end: borrowing Handle) -> Int {
   _ = try? a.stat()
   #expect(try a.stat(fields: NodeIPC.Fields.size).size == 0)
 }
+
+/// With --encrypt a plain volume is refused, and a volume that can't be
+/// mounted says why and takes no unlock.
+@Test func aVolumeThatCannotBeMountedSaysWhy() throws {
+  let disk = try Disk()
+  _ = try Volume(disk)  // formatted plain
+  var probe = VolumeDevice(try NodeDevice(try disk.partition(), ctl: try disk.open("ctl")))
+  let found = try Taisce.Volume.newestSuperblock(&probe)
+  #expect(Opening.refusal(found: found, encrypt: true) != nil)
+  #expect(Opening.refusal(found: found, encrypt: false) == nil)
+  #expect(Opening.refusal(found: nil, encrypt: true) == nil)
+
+  let opening = try Opening(keybag: nil, encrypted: false, device: "/dev/sdZ0/data")
+  opening.failed("a plain volume")
+  #expect(opening.status.contains("volume failed"))
+  #expect(opening.status.contains("error a plain volume"))
+  #expect(throws: NodeError.invalid) { try opening.control("unlock words") }
+  #expect(throws: NodeError.unsupported) { try opening.control("rebuild") }
+}
