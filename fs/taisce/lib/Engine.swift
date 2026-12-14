@@ -42,7 +42,11 @@ public struct Engine<Device: BlockDevice>: ~Copyable {
   public private(set) var txg: UInt64
   /// File data was written since the last commit: the commit's barrier
   /// covers it.
-  public var dataWritten = false
+  public var dataWritten = false {
+    didSet { if dataWritten { dataUnflushed = true } }
+  }
+  /// Some of it may not be durable yet: no flush since.
+  var dataUnflushed = false
   /// The operations since the last commit or fsync, for the intent log; and
   /// file blocks allocated for the batch about to be applied.
   var pendingOps: [IntentOp] = []
@@ -258,7 +262,8 @@ public struct Engine<Device: BlockDevice>: ~Copyable {
   /// and the readers then let go of them all. What a writer does when it
   /// runs out of space with `reclaimable` blocks waiting.
   public mutating func reclaim() throws(TaisceError) {
-    try commitGroup()
+    // Blocks held for a fall back come back only with a superblock written.
+    try commitGroup(always: store.volume.allocator.fallbackCount > 0)
     try commitGroup()
     waitForReaders()
   }
@@ -277,8 +282,13 @@ public struct Engine<Device: BlockDevice>: ~Copyable {
   /// File blocks the file system allocated for the batch it's about to apply.
   public mutating func noteAllocated(_ extents: [Extent]) { staged += extents }
 
-  /// The batch failed: those blocks aren't the log's business.
-  public mutating func dropStaged() { staged = [] }
+  /// The batch failed: those blocks aren't the log's business. (A failed
+  /// data change then writes back what it overwrote: that isn't durable
+  /// yet either.)
+  public mutating func dropStaged() {
+    staged = []
+    dataUnflushed = true
+  }
 
   /// File blocks let go after the last batch, with their births.
   public mutating func noteFreed(_ freed: [Freed]) {
@@ -287,15 +297,20 @@ public struct Engine<Device: BlockDevice>: ~Copyable {
     pendingOps[pendingOps.count - 1].freed += freed
   }
 
-  /// Makes everything applied durable without a group commit: the
-  /// operations since the last commit or fsync go to the intent log as one
-  /// record, then a barrier (which also covers the file data already
-  /// written). The blocks they allocated are pinned until the commit. If
-  /// the log is full, it commits the group instead.
+  /// Makes everything applied durable without a group commit: a barrier
+  /// after the file data already written, then the operations since the
+  /// last commit or fsync to the intent log as one record, then a barrier.
+  /// The first keeps a record from landing without the data it names. The
+  /// blocks they allocated are pinned until the commit. If the log is
+  /// full, it commits the group instead.
+  ///
+  /// A failed write or flush stops the engine: what reached the disk can't
+  /// be known, and writing on could change blocks a record that did land
+  /// names.
   public mutating func fsync() throws(TaisceError) {
     guard !stopped else { throw .readOnly }
     guard !pendingOps.isEmpty else {
-      if dataWritten { try store.volume.device.flush() }
+      try flushData()
       return
     }
     let sb = store.volume.superblock
@@ -306,12 +321,36 @@ public struct Engine<Device: BlockDevice>: ~Copyable {
       try commitGroup()
       return
     }
-    try store.volume.device.write(sb.layout.intentStart + intentAt, record)
-    try store.volume.device.flush()
+    try flushData()
+    do throws(TaisceError) {
+      try store.volume.device.write(sb.layout.intentStart + intentAt, record)
+      try store.volume.device.flush()
+    } catch {
+      stop()
+      throw error
+    }
     intentAt += blocks
     intentSeq += 1
     for op in pendingOps { for e in op.allocated { store.volume.allocator.pin(e) } }
     pendingOps = []
+  }
+
+  /// A barrier for the file data written since the last one, if any.
+  mutating func flushData() throws(TaisceError) {
+    guard dataUnflushed else { return }
+    do throws(TaisceError) {
+      try store.volume.device.flush()
+    } catch {
+      stop()
+      throw error
+    }
+    dataUnflushed = false
+  }
+
+  /// Whether `e` lies in the volume's data.
+  func inData(_ e: Extent) -> Bool {
+    let layout = store.volume.superblock.layout
+    return e.start >= layout.dataStart && e.start <= layout.dataEnd && e.count <= layout.dataEnd - e.start
   }
 
   /// Replays the intent records that build on the mounted superblock, in
@@ -335,6 +374,11 @@ public struct Engine<Device: BlockDevice>: ~Copyable {
       seq += 1
     }
     guard seq > 0 else { return }
+    // Every extent the records name, before any is used.
+    for op in ops {
+      for e in op.allocated where !inData(e) { throw .corrupt(.extent) }
+      for f in op.freed where !inData(f.extent) { throw .corrupt(.extent) }
+    }
     // Each logged block, with the last batch that allocated it; sorted.
     var lastAllocated: [(block: UInt64, op: Int)] = []
     for (i, op) in ops.enumerated() {
@@ -353,7 +397,17 @@ public struct Engine<Device: BlockDevice>: ~Copyable {
       return lo > 0 && lastAllocated[lo - 1].block == b && lastAllocated[lo - 1].op > i
     }
     for (i, op) in ops.enumerated() {
+      // A snapshot the record takes sees what the record's own copies let
+      // go (as `takeSnapshot` has it); one it deletes no longer does.
+      var deleted = false
+      for m in op.messages where m.tree == Self.snapshotTree {
+        if case .insert(_, let key, _) = m, key.count == 8 {
+          store.newestSnapshot = max(store.newestSnapshot, Self.bigEndianID(key))
+        }
+        if case .delete = m { deleted = true }
+      }
       try apply(op.messages)
+      if deleted { store.newestSnapshot = try snapshots().last?.txg ?? 0 }
       for f in op.freed {
         for b in f.extent.start..<f.extent.end where !allocatedAfter(b, i) {
           store.release(Extent(start: b, count: 1), birth: f.birth)
@@ -455,6 +509,7 @@ public struct Engine<Device: BlockDevice>: ~Copyable {
     retire(nil, retired)
     publish()
     dataWritten = false
+    dataUnflushed = false
     txg = store.volume.superblock.txg + 1
     // The new txg leaves every intent record behind.
     pendingOps = []
@@ -537,7 +592,9 @@ public struct Engine<Device: BlockDevice>: ~Copyable {
     var dead: UInt64 = 0
     for (key, value) in try scan(Self.deadlist, from: []) {
       guard key.count == 24, value.count == 8 else { throw .corrupt(.catalog) }
-      dead += value.get(UInt64.self, at: 0)
+      let count = value.get(UInt64.self, at: 0)
+      guard count <= store.volume.allocator.blockCount else { throw .corrupt(.catalog) }
+      dead += count
     }
     for d in store.dead { dead += d.extent.count }
     let a = store.volume.allocator
@@ -666,7 +723,9 @@ extension Engine {
       let birth = Self.bigEndianID(Array(key[8..<16]))
       guard birth > before else { continue }
       batch.append(.delete(tree: Self.deadlist, key: key))
-      freed.append(Extent(start: Self.bigEndianID(Array(key[16...])), count: value.get(UInt64.self, at: 0)))
+      let e = Extent(start: Self.bigEndianID(Array(key[16...])), count: value.get(UInt64.self, at: 0))
+      guard inData(e) else { throw .corrupt(.catalog) }
+      freed.append(e)
     }
     // Space is what this gives back: the reserve covers its copies.
     store.volume.allocator.reserveOpen = true
@@ -679,8 +738,80 @@ extension Engine {
       store.newestSnapshot = newest
       throw error
     }
+    // The deletion never goes to the intent log: a record of it without
+    // the frees, replayed, would leak them. If the commit below fails, it
+    // waits for the next one, with the frees.
+    pendingOps = []
     for e in freed { store.volume.allocator.free(e) }
     // Not through the intent log: the frees aren't in its records.
     try commitGroup(always: true)
+  }
+}
+
+// MARK: Repair
+
+extension Engine {
+  /// Rebuilds the bitmap of the volume's newest group from its trees, for
+  /// a volume that doesn't mount because the bitmap fails its checksum
+  /// (`.corrupt(.bitmapChecksum)`). What is in use is what `check` counts:
+  /// the reserved regions, every tree's nodes, the files' extents and the
+  /// deadlist. The group, its trees and its intent records stay as they
+  /// are; no older group is taken. True if it wrote anything.
+  ///
+  /// Every node read is checked against its checksum, and nothing is
+  /// written unless the walk completes with no block used twice. The
+  /// device must not be mounted, and for an encrypted volume it must be
+  /// sealed with the volume's key.
+  public static func rebuildBitmap(_ device: inout Device) throws(TaisceError) -> Bool {
+    let superblock = try Volume<Device>.newestSuperblock(&device)
+    guard superblock.keybag == nil || device.checksumKey != nil else { throw .locked }
+    guard superblock.keybag != nil || device.checksumKey == nil else { throw .invalid }
+    let layout = superblock.layout
+    var used = Allocator(blockCount: layout.blockCount, reserved: layout.dataStart, reservedTail: Layout.ringSlots)
+    var e = try Engine(Store(Volume(device: device, superblock: superblock, allocator: used)))
+    func claim(_ extent: Extent) throws(TaisceError) {
+      guard e.inData(extent) else { throw .corrupt(.extent) }
+      for b in extent.start..<extent.end where used.isUsed(b) { throw .corrupt(.leakedBlocks) }
+      used.claim(extent)
+    }
+    let catalog = e.catalog
+    var nodes = try catalog.nodeBlocks(&e.store)
+    for t in e.trees { nodes += try t.tree.nodeBlocks(&e.store) }
+    for block in nodes { try claim(Extent(start: block, count: UInt64(Layout.nodeBlocks))) }
+    for (key, value) in try e.scan(FSKey.tree, from: []) where key.count == 17 && key[8] == FSKey.extent {
+      let extent = try FileExtent.decode(start: FSKey.readU64(key, at: 9), value)
+      try claim(Extent(start: extent.physical, count: extent.count))
+    }
+    for (key, value) in try e.scan(deadlist, from: []) {
+      guard key.count == 24, value.count == 8 else { throw .corrupt(.catalog) }
+      try claim(Extent(start: bigEndianID(Array(key[16...])), count: value.get(UInt64.self, at: 0)))
+    }
+    // As `check`: what a snapshot sees must be among them.
+    for s in try e.snapshots() {
+      for t in try [(id: UInt64(0), tree: BTree(root: s.catalog), changed: false)] + e.snapshotTrees(s) {
+        for b in try t.tree.nodeBlocks(&e.store) where !used.isUsed(b) { throw .corrupt(.tree(.blockNotAllocated)) }
+      }
+    }
+
+    let key = device.checksumKey
+    let checksum = used.checksum(key: key)
+    let region = layout.bitmapStart(txg: superblock.txg)
+    let onDisk = try device.read(region, count: Int(layout.bitmapBlocks))
+    var current = try Allocator(blockCount: layout.blockCount, bitmap: onDisk)
+    if checksum == superblock.bitmapChecksum && current.checksum(key: key) == checksum { return false }
+    for (index, bytes) in used.allBlocks() { try device.write(region + index, bytes) }
+    try device.flush()
+    if checksum != superblock.bitmapChecksum {
+      // The same group's superblock with the bitmap's new checksum: the
+      // head copy, then the footer's, so one is always whole.
+      var next = superblock
+      next.bitmapChecksum = checksum
+      let block = next.encode(key: key)
+      try device.write(layout.headSlot(txg: next.txg), block)
+      try device.flush()
+      try device.write(layout.footerSlot(txg: next.txg), block)
+      try device.flush()
+    }
+    return true
   }
 }

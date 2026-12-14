@@ -323,3 +323,10 @@ As proposed, with these four choices:
 - **Sending:** the `file` role's listener exports fs's whole tree, so
   an import sees the volume at `volume/`, beside `snap/`, `send` and
   `receive/`.
+
+## Amended 2026-12-14: which superblock copies count
+
+Once a key has opened a slot, only the copies that key authenticates
+count. Before that, any copy with a keybag means ask for the key, so a
+newer plain copy on the disk doesn't make an encrypted volume read as
+plain. Rings that mix the two are not refused.

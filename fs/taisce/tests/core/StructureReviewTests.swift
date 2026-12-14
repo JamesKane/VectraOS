@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// Checks from the component review (docs/review.md, wave 3) of Taisce's
-// on-disk structure and crash safety. Each states what a correct volume
-// does; each failed when written.
+// Taisce's on-disk structure and crash safety: the tree under shrinking
+// values, fsync's barriers and failures, the superblock copies, what a
+// format leaves behind, repair, and crafted blocks. From the component
+// review (docs/review.md, wave 3).
 //
 // A trap would end the whole test process, so those run as exit tests:
 // the body must finish (returning or throwing is fine), not trap.
@@ -76,22 +77,22 @@ func shrunkTree(stopAtKeylessRoot: Bool) throws -> Engine<MemoryDevice> {
 @Test func shrinkingValuesLeavesATreeThatPassesItsCheck() throws {
   var e = try shrunkTree(stopAtKeylessRoot: true)
   try e.commitGroup()
-  _ = try e.check()  // throws corrupt(.tree(.childCount)) today
+  _ = try e.check()  // no internal node, the root either, is without a key
 }
 
 @Test func sixValuesShrunkInTurnDoNotTrap() async {
   await #expect(processExitsWith: .success) {
-    // The one leaf under the keyless root is still under a quarter full
-    // at the next replacement, which rebalances it with a sibling the
-    // root does not have.
+    // After the merge, later replacements leave the lone leaf under a
+    // quarter full: a keyless root left above it would have it rebalanced
+    // with a sibling it doesn't have.
     _ = try shrunkTree(stopAtKeylessRoot: false)
   }
 }
 
 // MARK: - Recovery
 
-/// fsync's one barrier covers the data and the record naming it: they can
-/// land in either order. Here the record lands and the data doesn't.
+/// What's between two barriers lands in any order: the record must not be
+/// in the same window as the data it names.
 @Test func anFsyncCutBeforeItsBarrierKeepsTheCommittedFile() throws {
   var fs = try FileSystem.format(RecordingDevice(MemoryDevice(blocks: 4096)), label: [], uuid: Array(1...16), now: 1)
   let f = try fs.create(1, n("f"), .file, mode: 0o644, now: 2)
@@ -103,15 +104,15 @@ func shrunkTree(stopAtKeylessRoot: Bool) throws -> Engine<MemoryDevice> {
   try fs.write(f, offset: 0, [UInt8](repeating: 2, count: 16_384), now: 4)
   try fs.fsync()
   let log = fs.engine.store.volume.device.log
-  // Power fails inside fsync's flush: of the window since the commit, only
+  // Power fails inside fsync's last flush: of the window it closes, only
   // the intent log's writes reached the disk.
-  let record = log[committed...].filter {
-    if case .write(let b, _) = $0 { return b >= layout.intentStart && b < layout.intentStart + layout.intentBlocks }
+  func isRecord(_ op: RecordingDevice<MemoryDevice>.Operation) -> Bool {
+    if case .write(let b, _) = op { return b >= layout.intentStart && b < layout.intentStart + layout.intentBlocks }
     return false
   }
-  #expect(!record.isEmpty)
-  #expect(log[committed...].filter { $0 == .flush }.count == 1, "one barrier for data and record")
-  let image = MemoryDevice(blocks: 4096).applying(Array(log[..<committed]) + record)
+  let first = try #require(log[committed...].firstIndex(where: isRecord))
+  let window = log[..<first].lastIndex(of: .flush).map { $0 + 1 } ?? 0
+  let image = MemoryDevice(blocks: 4096).applying(Array(log[..<max(window, committed)]) + log[window...].filter(isRecord))
   var after = try FileSystem.mount(image)  // it mounts
   // The fsync never returned, so either contents will do; neither is lost.
   // (CrashTests' workload writes no file data, so it cannot see this.)
@@ -146,9 +147,9 @@ func shrunkTree(stopAtKeylessRoot: Bool) throws -> Engine<MemoryDevice> {
   try fs.write(f, offset: 0, [UInt8](repeating: 1, count: 4096), now: 3)
   fs.engine.store.volume.device.failNextFlush = true
   #expect(throws: TaisceError.io(5)) { try fs.fsync() }  // the record is on the disk all the same
-  // The engine isn't stopped, and the logged block isn't pinned: it's
-  // rewritten in place.
-  _ = try? fs.write(f, offset: 0, [UInt8](repeating: 2, count: 4096), now: 4)
+  // Nothing more is written: the block the record names isn't pinned, and
+  // would be rewritten in place.
+  #expect(throws: TaisceError.readOnly) { try fs.write(f, offset: 0, [UInt8](repeating: 2, count: 4096), now: 4) }
   var after = try FileSystem.mount(fs.engine.store.volume.device.base)  // a crash
   #expect(throws: Never.self) { _ = try after.read(f, offset: 0, count: 4096) }
 }
@@ -275,8 +276,8 @@ func craftRecord(_ op: IntentOp) throws -> MemoryDevice {
 @Test func aNodeThatPointsBackAtACachedBlockIsRefused() async {
   await #expect(processExitsWith: .success) {
     var image = try newEngine().store.volume.device
-    // The root's child is the root's own block, under any checksum: the
-    // cache answers by block alone, and nothing checks levels.
+    // The root's child is the root's own block, under any checksum, which
+    // the cache answers by block alone: only the level refuses it.
     var root = Node(level: 1)
     root.setChild(0, NodePointer(block: 2000, checksum: .zero, birth: 1))
     _ = root.insert(at: 0, [5], right: NodePointer(block: 2000, checksum: .zero, birth: 1))
@@ -346,8 +347,8 @@ func craftRecord(_ op: IntentOp) throws -> MemoryDevice {
   }
 }
 
-/// Levels aren't checked against the parent's, so the depth of a walk is
-/// whatever the disk says: here a chain of nodes with one child each.
+/// A walk's depth is bounded by the levels, not by what the disk chains
+/// together: here a chain of nodes with one child each.
 @Test func aLongChainOfNodesIsRefusedNotRecursedInto() async {
   await #expect(processExitsWith: .success) {
     var image = try newEngine(blocks: 32_768).store.volume.device
@@ -382,4 +383,103 @@ func craftRecord(_ op: IntentOp) throws -> MemoryDevice {
     var e = try Engine.mount(image)
     do { _ = try e.check() } catch {}
   }
+}
+
+// MARK: - Repair and the rest
+
+/// Both copies of the slot the next group would be in: the volume may be
+/// newer than anything that can be read.
+@Test func theNewestGroupUnreadableRefusesTheMount() throws {
+  var e = try newEngine()
+  try e.apply([.insert(tree: 1, key: [1], value: [1])])
+  try e.commitGroup()
+  let sb = e.store.volume.superblock
+  var device = SlotFailingDevice(base: e.store.volume.device,
+                                 unreadable: [sb.layout.headSlot(txg: sb.txg), sb.layout.footerSlot(txg: sb.txg)])
+  #expect(throws: TaisceError.io(5)) { _ = try Volume.newestSuperblock(&device) }
+}
+
+struct SlotFailingDevice: BlockDevice {
+  var base: MemoryDevice
+  var unreadable: [UInt64]
+  var blockSize: Int { base.blockSize }
+  var blockCount: UInt64 { base.blockCount }
+  mutating func read(_ block: UInt64, count: Int) throws(TaisceError) -> [UInt8] {
+    for u in unreadable where u >= block && u < block + UInt64(count) { throw .io(5) }
+    return try base.read(block, count: count)
+  }
+  mutating func write(_ block: UInt64, _ bytes: [UInt8]) throws(TaisceError) { try base.write(block, bytes) }
+  mutating func flush() throws(TaisceError) {}
+}
+
+/// A volume with files, a snapshot that alone sees some blocks, and an
+/// fsynced write not yet committed.
+func repairWorkload() throws -> (MemoryDevice, UInt64) {
+  var fs = try newFS(blocks: 4096)
+  let f = try fs.create(root, n("f"), .file, mode: 0o644, now: 2)
+  try fs.write(f, offset: 0, [UInt8](repeating: 1, count: 100_000), now: 2)
+  try fs.sync()
+  try fs.engine.takeSnapshot(name: n("s"), now: 3)
+  try fs.write(f, offset: 0, [UInt8](repeating: 2, count: 100_000), now: 4)
+  try fs.sync()
+  try fs.write(f, offset: 0, [UInt8](repeating: 3, count: 5000), now: 5)
+  try fs.fsync()
+  return (fs.engine.store.volume.device, f)
+}
+
+@Test func aDamagedBitmapIsRebuiltFromTheTrees() throws {
+  var (image, f) = try repairWorkload()
+  var clean = image
+  #expect(try Engine<MemoryDevice>.rebuildBitmap(&clean) == false, "a sound volume is left alone")
+  #expect(clean.storage == image.storage)
+  let sb = try Volume.newestSuperblock(&image)
+  let region = sb.layout.bitmapStart(txg: sb.txg)
+  try image.write(region, [UInt8](repeating: 0, count: 4096))
+  #expect(throws: TaisceError.corrupt(.bitmapChecksum)) { _ = try FileSystem.mount(image) }
+  #expect(try Engine<MemoryDevice>.rebuildBitmap(&image) == true)
+  var after = try FileSystem.mount(image)
+  #expect(after.engine.store.volume.superblock.txg >= sb.txg)
+  #expect(try after.read(f, offset: 0, count: 5000) == [UInt8](repeating: 3, count: 5000), "the record replayed")
+  try after.check()
+}
+
+/// A superblock that names a bitmap with a leak in it: the rebuilt one has
+/// another checksum, and the same group's superblock takes it.
+@Test func aRebuildRewritesTheSuperblockWhenTheBitmapItNamesWasWrong() throws {
+  var (image, _) = try repairWorkload()
+  var sb = try Volume.newestSuperblock(&image)
+  let region = sb.layout.bitmapStart(txg: sb.txg)
+  var leaked = try Allocator(blockCount: sb.layout.blockCount,
+                             bitmap: try image.read(region, count: Int(sb.layout.bitmapBlocks)))
+  leaked.claim(Extent(start: 3500, count: 8))
+  for (i, bytes) in leaked.allBlocks() { try image.write(region + i, bytes) }
+  sb.bitmapChecksum = leaked.checksum(key: nil)
+  try image.write(sb.layout.headSlot(txg: sb.txg), sb.encode())
+  try image.write(sb.layout.footerSlot(txg: sb.txg), sb.encode())
+  #expect(try Engine<MemoryDevice>.rebuildBitmap(&image) == true)
+  var after = try FileSystem.mount(image)
+  try after.check()
+}
+
+/// Blocks held back for a fall back come back once a group commits, even
+/// one with nothing else to write.
+@Test func blocksHeldForAFallBackComeBack() throws {
+  var fs = try newFS(blocks: 2048)
+  let f = try fs.create(root, n("f"), .file, mode: 0o644, now: 2)
+  try fs.write(f, offset: 0, [UInt8](repeating: 1, count: 2_000_000), now: 3)
+  try fs.sync()
+  try fs.unlink(root, n("f"), now: 4)
+  try fs.sync()
+  var again = try FileSystem.mount(fs.engine.store.volume.device)
+  #expect(again.engine.store.volume.allocator.fallbackCount > 400)
+  try again.engine.reclaim()
+  #expect(again.engine.store.volume.allocator.waitingCount == 0)
+  try again.check()
+}
+
+/// With a key, a plain volume still says it is plain.
+@Test func aKeyForAPlainVolumeIsInvalid() throws {
+  let e = try newEngine(blocks: 1024)
+  let key = VolumeKey([UInt8](repeating: 3, count: 32))
+  #expect(throws: TaisceError.invalid) { _ = try Engine.mount(SealedDevice(e.store.volume.device, sealing: Sealing(key))) }
 }

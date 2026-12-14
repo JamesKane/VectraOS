@@ -94,6 +94,8 @@ public struct Superblock: Equatable, Sendable {
   static let authenticatorOffset = checksumOffset - 16
   static let keybagOffset = 1024
   static let encrypted: UInt32 = 1
+  static let maxBlockCount: UInt64 = 1 << 52
+  static let maxTxg: UInt64 = 1 << 62
 
   /// The block, its authenticator made with `key` (an encrypted volume's
   /// checksum key).
@@ -143,11 +145,17 @@ public struct Superblock: Equatable, Sendable {
     guard b.get(UInt32.self, at: 12) == UInt32(Layout.blockSize), b.get(UInt32.self, at: 40) == UInt32(Layout.nodeBlocks),
       b.get(UInt32.self, at: 44) == UInt32(Layout.ringSlots)
     else { throw .corrupt(.superblockLayout) }
-    let layout = Layout(unchecked: b.get(UInt64.self, at: 24), bitmapBlocks: b.get(UInt64.self, at: 32),
-                        intentBlocks: b.get(UInt64.self, at: 200))
-    guard layout.dataStart < layout.dataEnd,
-      layout.bitmapBlocks * UInt64(Layout.blockSize) * 8 >= layout.blockCount
+    // Bounded before any arithmetic on them: no volume's blocks, in bytes,
+    // pass 2^64, its regions are parts of it, and no volume commits 2^62
+    // groups.
+    let blockCount = b.get(UInt64.self, at: 24), bitmapBlocks = b.get(UInt64.self, at: 32)
+    let intentBlocks = b.get(UInt64.self, at: 200)
+    let bitsPerBlock = UInt64(Layout.blockSize * 8)
+    guard blockCount <= maxBlockCount, bitmapBlocks <= blockCount, intentBlocks <= blockCount,
+      bitmapBlocks >= (blockCount + bitsPerBlock - 1) / bitsPerBlock, b.get(UInt64.self, at: 16) < maxTxg
     else { throw .corrupt(.superblockLayout) }
+    let layout = Layout(unchecked: blockCount, bitmapBlocks: bitmapBlocks, intentBlocks: intentBlocks)
+    guard layout.dataStart < layout.dataEnd else { throw .corrupt(.superblockLayout) }
     let labelCount = min(Int(b[112]), 64)
     var s = Superblock(layout: layout, uuid: b.get(bytes: 16, at: 96), label: b.get(bytes: labelCount, at: 113),
                        createdNs: b.get(UInt64.self, at: 48))

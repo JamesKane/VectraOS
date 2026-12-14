@@ -17,8 +17,13 @@ A version 5 or 6 volume becomes 7 at its first commit: a version 5 volume's bloc
 
 Every change is made in memory, in a transaction group.
 A group commits by writing what it changed, a barrier, its superblock to a ring of copies at the start of the volume and another at its end, and a barrier: mounting takes the newest superblock whose checksum holds, so a crash leaves the volume as the last group that completed, never part of one.
-A file's sync makes what it wrote durable sooner, through an intent log, which mounting replays.
-A failed write to the disk stops all writing: the volume refuses changes, and goes on serving reads, until it is mounted again.
+A copy that can't be read is passed over for the others; if neither copy of the place the next group would be written can be read, mounting fails, since the volume may be newer than what was read.
+A file's sync makes what it wrote durable sooner, through an intent log, which mounting replays: a barrier after the files' data, then the log's record, then a second barrier, so a record is never on the disk without what it names.
+A failed write or flush to the disk stops all writing: the volume refuses changes, and goes on serving reads, until it is mounted again.
+Formatting a volume clears its intent log and its superblock rings, so nothing of what the disk held before is replayed.
+Mounting also holds back, until the first commit, the blocks only the group before the newest one uses, so that a mount that later has to fall back to that group finds them unchanged.
+A volume whose bitmap of blocks in use fails its checksum doesn't mount, and no older group is taken in its place: the bitmap can be rebuilt from the trees, each node of them checked against its checksum, which keeps the newest group and its intent log.
+A node is read at exactly one level below the one that points at it, so a walk of a tree ends, whatever the disk says.
 
 Files and directories carry typed attributes, each a name and a value: a string (UTF-8, NFC), a signed or unsigned 64-bit integer, a double, a time, a boolean, bytes, a reference to another node, or a type.
 Names are free, and by custom carry a namespace: `Audio:Year`, `MAIL:status`.
@@ -47,7 +52,8 @@ A passphrase slot's is derived by PBKDF2-HMAC-SHA256 from a passphrase and the s
 A swarm slot's is derived by BLAKE3 from a secret bound to a swarm member's key by McCallum and Relyea's exchange over Edwards25519, as Tang's is: the slot holds the member's public key S, a point C = cB for a c forgotten once the secret cS is made, and the member's address.
 To open it, a node sends the member X = C + eB for a random e, the member sends back sX, and the node's secret is sX - eS = cS; X is uniform, so the member learns nothing of C, and the slot's key never leaves the node.
 The member's key is a multiple of 8, so an X with a small-order part gets the same answer as without it.
-An encrypted volume's superblock also carries an authenticator, its bytes' checksum under the volume key: a copy anyone rewrote fails it, and mounting takes the newest copy that holds.
+An encrypted volume's superblock also carries an authenticator, its bytes' checksum under the volume key: a copy anyone rewrote fails it.
+Once the key is known, only copies it authenticates count, and mounting takes the newest of those; before that, any copy with a keybag means the volume is encrypted and its key is asked for, whatever plain copies are newer.
 A slot is added or removed by a commit, which rewrites only the superblock.
 Mounting an encrypted volume without its key fails with `locked`, and a plain one with a key, `invalid`.
 AES runs in the CPU's instructions where every CPU has them, AES-NI on amd64 and the Armv8 cryptography extension on arm64, and otherwise, as on rv64, in constant-time software: four blocks at once, their S-boxes one boolean circuit over bit-planes, with no table indexed by a secret.
@@ -61,6 +67,8 @@ fs(4), swarm(4), query(6), sd(3), vx-disk(1), vx-fsck(1), node(5)
 An encrypted volume's plain superblocks show its label, UUID, size and layout, when it was made, and how many commits and inodes it has had.
 XTS shows which blocks changed between two copies of the disk.
 A whole older copy of the disk, written back, mounts: nothing records which commit is the newest but the disk itself.
+Whether a volume is encrypted is read from the disk: one whose every superblock copy was rewritten as a plain volume's reads as plain.
+A copy with a forged keybag, newer than the rest, is the one whose key is asked for, so the right passphrase is refused until it is removed.
 A volume can't be encrypted in place, nor its key changed.
 Queries and live queries see the live volume only, though a snapshot keeps its indices.
 There are no permissions or owners over Node, and no symbolic links.
