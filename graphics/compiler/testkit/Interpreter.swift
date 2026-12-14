@@ -326,6 +326,13 @@ public final class Machine {
     let n = i.type.lanes
     var out: [UInt64] = []
     let kinds = i.args.map { f.values[$0].type.scalarKind ?? .i64 }
+    // A bitcast between lane counts regroups the bits, lane 0 lowest.
+    if i.op == .bitcast, f.values[i.args[0]].type.lanes != n {
+      let from = kinds[0].bits, to = i.type.scalarKind?.bits ?? 64
+      var bits: [UInt64] = []
+      for x in a[0] { for b in 0..<from { bits.append(x >> UInt64(b) & 1) } }
+      return (0..<n).map { k in (0..<to).reduce(UInt64(0)) { $0 | bits[k * to + $1] << UInt64($1) } }
+    }
     for k in 0..<n {
       var v: [UInt64] = []
       for x in a { v.append(x.count == 1 ? x[0] : x[k]) }

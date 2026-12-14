@@ -216,6 +216,39 @@ private func run(_ ir: IRModule) throws -> [UInt32] {
     #expect(throws: Never.self) { _ = try variants(text) }
   }
 
+  // Lane 0 is the low word, both ways.
+  @Test func aBitcastsLanesAreLowFirst() throws {
+    let text = compute(
+      capabilities: "OpCapability Int64",
+      types: """
+        %ulong = OpTypeInt 64 0
+        %v2uint = OpTypeVector %uint 2
+        %two = OpConstant %ulong 8589934592L
+        %u100 = OpConstant %uint 100
+        %u1000 = OpConstant %uint 1000
+        """,
+      body: """
+        %v = OpCompositeConstruct %v2uint %i %u1
+        %w = OpBitcast %ulong %v
+        %sh = OpShiftRightLogical %ulong %w %u32
+        %hi = OpUConvert %uint %sh
+        %lo = OpUConvert %uint %w
+        %wi = OpUConvert %ulong %i
+        %x = OpIAdd %ulong %wi %two
+        %b = OpBitcast %v2uint %x
+        %c0 = OpCompositeExtract %uint %b 0
+        %c1 = OpCompositeExtract %uint %b 1
+        %t0 = OpIMul %uint %hi %u1000
+        %t1 = OpIMul %uint %lo %u100
+        %t2 = OpIMul %uint %c1 %u10
+        %s0 = OpIAdd %uint %t0 %t1
+        %s1 = OpIAdd %uint %t2 %c0
+        %r = OpIAdd %uint %s0 %s1
+        OpStore %out %r
+        """)
+    for (name, ir) in try variants(text) { #expect(try run(ir) == [1020, 1121, 1222, 1323], "\(name)") }
+  }
+
   // Core shader instructions of a Vulkan 1.3 device that no page's BUGS lists.
   @Test func findILsbAndPackUnormLower() throws {
     for (name, body) in [

@@ -81,6 +81,39 @@ private func runWords(_ text: String, _ input: [UInt32]) throws -> [UInt32] {
     #expect(try runWords(text, [0]) == [17])
   }
 
+  /// A vector of two words and a 64-bit integer, the low word first.
+  @Test func aBitcastsLanesAreLowFirst() throws {
+    let text = oneInvocation(
+      """
+      %ulong = OpTypeInt 64 0
+      %v2uint = OpTypeVector %uint 2
+      %two = OpConstant %ulong 8589934592L
+      """,
+      """
+      %p0 = OpAccessChain %ptr_sb_uint %buf %u0 %u0
+      %i = OpLoad %uint %p0
+      %v = OpCompositeConstruct %v2uint %i %u1
+      %w = OpBitcast %ulong %v
+      %sh = OpShiftRightLogical %ulong %w %u32
+      %hi = OpUConvert %uint %sh
+      %lo = OpUConvert %uint %w
+      %wi = OpUConvert %ulong %i
+      %x = OpIAdd %ulong %wi %two
+      %b = OpBitcast %v2uint %x
+      %c0 = OpCompositeExtract %uint %b 0
+      %c1 = OpCompositeExtract %uint %b 1
+      %p1 = OpAccessChain %ptr_sb_uint %buf %u0 %u1
+      OpStore %p1 %hi
+      %p2 = OpAccessChain %ptr_sb_uint %buf %u0 %u2
+      OpStore %p2 %lo
+      %p3 = OpAccessChain %ptr_sb_uint %buf %u0 %u3
+      OpStore %p3 %c0
+      OpStore %p0 %c1
+      """
+    ).replacingOccurrences(of: "OpCapability Shader", with: "OpCapability Shader\nOpCapability Int64")
+    #expect(try runWords(text, [7, 0, 0, 0]) == [2, 1, 7, 7])
+  }
+
   /// Case values that differ only above bit 31.
   @Test func aSwitchOnASixtyFourBitSelectorComparesBothWords() throws {
     let text = oneInvocation(

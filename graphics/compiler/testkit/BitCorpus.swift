@@ -13,6 +13,8 @@ public enum BitCorpus {
     (Float(-0.0).bitPattern, Float(3).bitPattern), (Float(0.5).bitPattern, Float(-0.25).bitPattern),
     (0x0000_0001, Float(1).bitPattern), (Float.infinity.bitPattern, Float(2).bitPattern), (Float(3).bitPattern, 130),
     (Float(1).bitPattern, UInt32(bitPattern: -140)), (Float(1e-7).bitPattern, Float(1000).bitPattern),
+    (Float(-2).bitPattern, Float(-7.25).bitPattern), (0x3f80_1000, 0x3f80_3000), (Float(65520).bitPattern, Float(65504).bitPattern),
+    (Float.nan.bitPattern, Float(-65520).bitPattern), (0x7c00_fc00, 0x3c00_c000),
   ]
 
   private struct Case {
@@ -92,7 +94,7 @@ public enum BitCorpus {
         let a = fl(x)
         if a.isNaN { return nil }
         if a.isInfinite { return x & 0x8000_0000 }
-        return (a - a.rounded(.towardZero)).bitPattern
+        return (a - a.rounded(.towardZero)).bitPattern | x & 0x8000_0000
       },
       one("Modf whole", "%r%n = OpLoad %float %whole") { x, _ in result(fl(x).rounded(.towardZero)) },
       ext("Frexp significand", "%float", 51, "%fx %expo") { x, _ in
@@ -127,7 +129,16 @@ public enum BitCorpus {
     for (name, number, signed) in [("PackSnorm2x16", 56, true), ("PackUnorm2x16", 57, false)] {
       c.append(ext(name, "%uint", number, "%xy") { x, y in packed(x, signed, 16) | packed(y, signed, 16) << 16 })
     }
-    c.append(ext("PackHalf2x16", "%uint", 58, "%small") { _, _ in
+    c.append(ext("PackHalf2x16", "%uint", 58, "%xy") { x, y in
+      guard let low = half(x), let high = half(y) else { return nil }
+      return low | high << 16
+    })
+    for k in 0..<2 {
+      c.append(one("UnpackHalf2x16 \(k)", "%up%n = OpExtInst %v2float %glsl 62 %x\n%r%n = OpCompositeExtract %float %up%n \(k)") { x, _ in
+        unhalf(x >> UInt32(16 * k) & 0xffff)
+      })
+    }
+    c.append(ext("PackHalf2x16 of constants", "%uint", 58, "%small") { _, _ in
       // %small is (0.5, -2): exact halves.
       0xc000_3800
     })
@@ -145,6 +156,27 @@ public enum BitCorpus {
       }
     }
     return c
+  }
+
+  /// A float's half, ties to even; nil where it is left open (a NaN, and what a half can only hold as a denormal).
+  private static func half(_ x: UInt32) -> UInt32? {
+    let a = fl(x), sign = x >> 16 & 0x8000
+    if a.isNaN { return nil }
+    if a == 0 { return sign }
+    if abs(a) >= 65520 { return sign | 0x7c00 }
+    if abs(a) < 0x1p-14 { return nil }
+    var h = ((x >> 23 & 0xff) - 112) << 10 | (x >> 13 & 0x3ff)
+    let rest = x & 0x1fff
+    if rest > 0x1000 || (rest == 0x1000 && h & 1 == 1) { h += 1 }
+    return sign | h
+  }
+
+  /// A half's float, as bits; nil for a NaN or a denormal.
+  private static func unhalf(_ h: UInt32) -> UInt32? {
+    let sign = (h & 0x8000) << 16, exponent = h >> 10 & 0x1f, man = h & 0x3ff
+    if exponent == 0 { return man == 0 ? sign : nil }
+    if exponent == 31 { return man == 0 ? sign | 0x7f80_0000 : nil }
+    return sign | (exponent + 112) << 23 | man << 13
   }
 
   private static func pow2(_ e: Int) -> Double { Double(sign: .plus, exponent: e, significand: 1) }

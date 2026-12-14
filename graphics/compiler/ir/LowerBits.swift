@@ -173,7 +173,9 @@ extension Lowerer {
       let t = f.type(x)
       let whole = emit(.ftrunc, t, [x])
       let inf = emit(.fcmp, t.with(.bool), [emit(.fabs, t, [x]), fc(t, .infinity)], imm: FCmpPred.oeq)
-      let frac = sel(inf, signedZero(x), op2(.fsub, x, whole))
+      // Both results take x's sign, a zero one too.
+      let part = sel(inf, signedZero(x), op2(.fsub, x, whole))
+      let frac = cast(op2(.or, cast(part, .i32), cast(signedZero(x), .i32)), .f32)
       if n == 35 {
         try storeThrough(o[1], whole, i)
         result = [frac]
