@@ -334,3 +334,79 @@ func writeGPT(_ disk: RecordedDisk, _ parts: [(String, UInt64, UInt64)]) {
   }
   #expect(refused == .badName)
 }
+
+// MARK: Review checks (they fail until the fault is fixed)
+
+/// A disk that claims `sectors` and reads as zeros: what a device's
+/// capacity field can say (virtio's and NVMe's 64 bits, SCSI's READ
+/// CAPACITY(16)).
+final class VastDisk: Disk, @unchecked Sendable {
+  let name = "vast"
+  let sectors: UInt64
+  let sectorSize = 512
+  let readOnly = false
+  init(_ sectors: UInt64) { self.sectors = sectors }
+  func start(_ op: SdOp, sector: UInt64, _ data: SectorBuffer, done: @escaping @Sendable (NodeIPC.NodeError?) -> Void) {
+    data.bytes.initializeMemory(as: UInt8.self, repeating: 0)
+    done(nil)
+  }
+  func flush(done: @escaping @Sendable (NodeIPC.NodeError?) -> Void) { done(nil) }
+}
+
+/// A capacity whose bytes don't fit 64 bits is not to end the driver (a
+/// USB stick's ends xhci, keyboard and all).
+@Test func aCapacityPastWhatBytesCanCountDoesNotEndTheDriver() async {
+  await #expect(processExitsWith: .success) {
+    let s = try Served(VastDisk(1 << 56))
+    var data = try s.open("data")
+    _ = try? data.stat(fields: NodeIPC.Fields.size)
+  }
+}
+
+/// A disk whose reads can be made to fail.
+final class FailingDisk: Disk, @unchecked Sendable {
+  let base = RecordedDisk(sectors: 4096)
+  let fail = Locked(false)
+  var name: String { base.name }
+  var sectors: UInt64 { base.sectors }
+  var sectorSize: Int { base.sectorSize }
+  var readOnly: Bool { false }
+  func start(_ op: SdOp, sector: UInt64, _ data: SectorBuffer, done: @escaping @Sendable (NodeIPC.NodeError?) -> Void) {
+    if op == .read && fail.withLock({ $0 }) { return done(.io) }
+    base.start(op, sector: sector, data, done: done)
+  }
+  func flush(done: @escaping @Sendable (NodeIPC.NodeError?) -> Void) { base.flush(done: done) }
+}
+
+/// A `reread` whose reads fail says so and keeps the partitions, rather
+/// than taking the failure for a disk with no table.
+@Test func aRereadThatCannotReadTheTableFails() throws {
+  let disk = FailingDisk()
+  writeGPT(disk.base, [("taisce", 100, 1099)])
+  let s = try Served(disk)
+  disk.fail.withLock { $0 = true }
+  var ctl = try s.open("ctl")
+  #expect(throws: (any Error).self) { try ctl.write(offset: 0, Array("reread".utf8)) }
+  #expect(s.unit.partitions.map(\.name) == ["data", "taisce"])
+}
+
+/// A partition's name from the table adds no line of its own to ctl.
+@Test func aPartitionsNameAddsNoLineToCtl() throws {
+  let disk = RecordedDisk(sectors: 4096)
+  writeGPT(disk, [("x\npart data 34 100", 200, 299)])
+  let s = try Served(disk)
+  var ctl = try s.open("ctl")
+  let parts = try ctl.readText().split(separator: "\n").filter { $0.hasPrefix("part ") }
+  #expect(parts.count == 2, "ctl has \(parts)")
+}
+
+/// Every partition is served under a name of its own, so each can be
+/// opened: the number that tells a second of one name apart may make a
+/// name another entry already has.
+@Test func everyPartitionHasANameOfItsOwn() throws {
+  let disk = RecordedDisk(sectors: 4096)
+  writeGPT(disk, [("x3", 100, 199), ("x", 200, 299), ("x", 300, 399)])
+  let s = try Served(disk)
+  let names = s.unit.partitions.map(\.name)
+  #expect(Set(names).count == names.count, "names \(names)")
+}

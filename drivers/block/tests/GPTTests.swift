@@ -323,3 +323,63 @@ func foreignImage(sectorSize: Int = 512) throws -> [UInt8] {
   #expect(try s.names() == ["ctl", "data"])
   #expect(throws: (any Error).self) { try ctl.write(offset: 0, Array("rereadx".utf8)) }
 }
+
+// MARK: Review checks (they fail until the fault is fixed)
+
+/// A header of a new 16 MiB table, changed by `edit` and its checksum made
+/// again.
+func crafted(_ image: inout [UInt8], header sector: Int, _ edit: (inout [UInt8]) -> Void) {
+  var h = Array(image[(sector * 512)..<(sector * 512 + 512)])
+  edit(&h)
+  GPT.put(&h, 16, 0, 4)
+  GPT.put(&h, 16, UInt64(GPT.crc32(h[0..<92])), 4)
+  image.replaceSubrange((sector * 512)..<(sector * 512 + 512), with: h)
+}
+
+func newImage() throws -> [UInt8] {
+  var image = [UInt8](repeating: 0, count: 16 << 20)
+  apply(try GPT.table([GPT.Partition(name: "p", sectors: 2048)], sectors: UInt64(image.count / 512)) {
+    [UInt8](repeating: 3, count: 16)
+  }, to: &image)
+  return image
+}
+
+/// The reader asks for no more sectors than the disk has, whatever the
+/// header says its entries take (sd(3) allocates what is asked for).
+@Test func anEntryArrayLargerThanTheDiskIsNotAskedFor() throws {
+  var image = try newImage()
+  crafted(&image, header: 1) { h in
+    GPT.put(&h, 80, 1024, 4)
+    GPT.put(&h, 84, 1 << 26, 4)  // 64 MiB an entry
+  }
+  var most = 0
+  _ = GPT.Table.read(sectorSize: 512, sectors: UInt64(image.count / 512)) { sector, count in
+    most = Swift.max(most, count)
+    let at = Int(sector) * 512
+    return count <= 64 && at + count * 512 <= image.count ? Array(image[at..<(at + count * 512)]) : nil
+  }
+  #expect(most <= image.count / 512, "asked for \(most) sectors")
+}
+
+/// A backup header that puts its entries at the last 64-bit sector is a
+/// bad backup, not a trap.
+@Test func aBackupHeadersEntrySectorDoesNotOverflow() async {
+  await #expect(processExitsWith: .success) {
+    var image = try newImage()
+    crafted(&image, header: image.count / 512 - 1) { h in GPT.put(&h, 72, .max, 8) }
+    _ = table(of: image)
+  }
+}
+
+/// An entry that ends at the last 64-bit sector doesn't trap the free-space
+/// walk (`disk list`, the installer).
+@Test func anEntryEndingAtTheLastSectorNumberDoesNotTrap() async {
+  await #expect(processExitsWith: .success) {
+    var image = try newImage()
+    GPT.put(&image, 2 * 512 + 40, .max, 8)
+    let crc = GPT.crc32(Array(image[1024..<(1024 + 16384)]))
+    crafted(&image, header: 1) { h in GPT.put(&h, 88, UInt64(crc), 4) }
+    guard let t = table(of: image) else { return }
+    _ = t.free()
+  }
+}
