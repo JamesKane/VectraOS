@@ -403,3 +403,57 @@ final class Shared: @unchecked Sendable {
   let c = try NinePClient(e.client)
   #expect(throws: GateError.error("bad character in file name")) { _ = try c.attach(c.fid(), uname: "glenda", aname: "d/..") }
 }
+
+/// fs(4)'s own files are the node's: an export serves of /fs only the
+/// volume, its snapshots and the two streams, wherever it is rooted, so a
+/// caller can't snapshot, unsnap or change the keybag through `ctl`.
+@Test(arguments: ["/fs", "/"])
+func anExportKeepsFsOwnFilesToTheNode(rooted: String) throws {
+  let dispatcher = try IPCDispatcher()
+  let d = dispatcher
+  _ = try Thread.spawn { try? d.run() }.release()
+  defer { dispatcher.stop() }
+  let fs = NodeTree(dispatcher: dispatcher)
+  fs.text("status", read: { "volume taisce\n" })
+  fs.text("ctl", read: { "" }, write: { (_: String) throws(NodeError) in })
+  fs.file("volume/a", Array("a".utf8))
+  _ = fs.directory("snap")
+  _ = fs.directory("receive")
+  fs.file("send", [])
+  let mount = try Channel.create()
+  try fs.serve(mount.b)
+  let namespace = Namespace()
+  // A file at "/", so an export may be rooted there.
+  let top = NodeTree(dispatcher: dispatcher)
+  _ = top.directory("fs")
+  let root9 = try Channel.create()
+  try top.serve(root9.b)
+  try namespace.mount(root9.a, at: "/")
+  try namespace.mount(mount.a, at: "/fs")
+  let ends = try Channel.create()
+  let server = ByteStream.channel(ends.b)
+  _ = try Thread.spawn { _ = Export.serve(server, namespace: namespace, root: rooted) }.release()
+  let c = try NinePClient(ByteStream.channel(ends.a))
+  let root = c.fid()
+  _ = try c.attach(root, uname: "glenda", aname: "")
+  let prefix = rooted == "/" ? ["fs"] : []
+  func reaches(_ names: [String]) -> Bool {
+    let fid = c.fid()
+    let qids = try? c.walk(root, fid, prefix + names)
+    return qids?.count == prefix.count + names.count
+  }
+  #expect(!reaches(["ctl"]))
+  #expect(!reaches(["status"]))
+  #expect(!reaches(["volume", "..", "ctl"]))
+  #expect(reaches(["volume", "a"]))
+  #expect(reaches(["snap"]))
+  #expect(reaches(["send"]))
+  #expect(reaches(["receive"]))
+  let at = c.fid()
+  _ = try c.walk(root, at, prefix)
+  _ = try c.open(at, mode: OpenMode.read)
+  #expect(names(try c.read(at, offset: 0, count: 8192)).sorted() == ["receive", "send", "snap", "volume"])
+  #expect(throws: GateError.self) {
+    _ = try c.attach(c.fid(), uname: "glenda", aname: rooted == "/" ? "fs/ctl" : "ctl")
+  }
+}
