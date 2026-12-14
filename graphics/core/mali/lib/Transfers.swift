@@ -3,8 +3,9 @@
 // Copies, blits, clears, fills and resolves (gpucore(2), D174's amendment) run on the GPU, as compute jobs in order with the
 // list's passes and dispatches: the CPU neither waits for the GPU before one nor touches a pixel. The hardware has no copy
 // engine; the reference's copies are "a compute job or a draw" (valhall 05 section 5.11.10.1, R1.4), copies are compute or
-// fragment work for ordering (02 section 2.4), and every image here is linear in GPU memory (no AFBC) but a sparse image used partly
-// bound, which is in the 64 KiB layout (05 section 5.7: the kernels address its elements through its tiles, `tileWord`), so:
+// fragment work for ordering (02 section 2.4), and the kernels address an image by its layout (a sparse image used partly
+// bound is in the 64 KiB one, 05 section 5.7: its elements are reached through its tiles, `tileWord`; a pass writes AFBC, never
+// a kernel), so:
 //
 // - copies of buffers and images, fills, updates, clears and colour resolves are MaliShaders' `copy` kernel, which moves rows of
 //   1 to 16-byte units through memory accesses (as R1.4 has the reference read a buffer of any row length into an image's

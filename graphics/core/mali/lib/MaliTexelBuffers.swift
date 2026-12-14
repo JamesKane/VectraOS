@@ -92,11 +92,7 @@ extension MaliDevice {
       stride: UInt32(format.bytesPerTexel))
     d.conversion = format.word
     let words = d.words(arch: transport.info.arch)
-    let first = slot * Heap.entryWords
-    if storageWords.count < first + Heap.entryWords {
-      storageWords.append(contentsOf: [UInt32](repeating: 0, count: first + Heap.entryWords - storageWords.count))
-    }
-    for (i, w) in words.enumerated() { storageWords[first + i] = w }
+    if putEntry(words, at: slot, in: &storageWords) { storageGeneration &+= 1 }
   }
 
   func enableTexelBuffers() {

@@ -13,7 +13,7 @@
 // - Buffers and images bound only as a whole are bound by 4 KiB pages (the GPU's smallest). An image used partly bound is laid
 //   out in 64 KiB tiles (05 section 5.7), each tile one block: 256 x 256 texels of 1 byte down to 64 x 64 of 16, one slice deep
 //   for a volume (not Vulkan's standard 3D shape). Every level is whole tiles, so the mip tail is the last level of each layer.
-// - A bind is ordered as a submission is (this backend runs one at a time): it starts when everything submitted before it has
+// - A bind is ordered as a submission is: it starts when everything submitted before it has
 //   finished, which includes what `wait` names, and the timeline reaches `signal` when it is done.
 
 import GPUCore
@@ -57,7 +57,12 @@ extension MaliDevice {
     reclaim()
     let size = (bytes + page - 1) / page * page
     let address = try takeAddress(size, alignment: UInt64(size >= 2 << 20 ? 2 << 20 : page))
-    if flags.contains(.residency) { try transport.bindDummy(vm: vm, address: address, size: size, gpuCacheable: true) }
+    if flags.contains(.residency) {
+      do { try transport.bindDummy(vm: vm, address: address, size: size, gpuCacheable: true) } catch {
+        giveBack(address, UInt64(size))
+        throw error
+      }
+    }
     let region = Region(buffer: SparseRange(size: size), address: address, size: size)
     region.sparse = flags
     return region

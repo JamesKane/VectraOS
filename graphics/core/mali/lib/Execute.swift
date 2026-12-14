@@ -76,7 +76,15 @@ enum Step {
 extension MaliDevice {
   public func submit(_ list: GPUCommandList, wait: UInt64, signal: UInt64) throws(GPUError) {
     // A submission is laid out while the one before it runs; the one before that is done first, so at most two are on the GPU.
-    try self.wait(previousSignal)
+    if !isLost {
+      do throws(GPUError) { try self.wait(previousSignal) } catch { if !isLost { throw error } }
+    }
+    if isLost {
+      // Nothing runs on a lost device, but whoever waits for the value on the timeline's handle is let go, as the
+      // driver does for the work of a group that ended.
+      if rule.accept(wait: wait, signal: signal) == nil { transport.raiseSync(timeline, to: signal) }
+      throw .lost
+    }
     let start = clock()
     lastProfile = SubmitProfile()
     defer { lastProfile.totalNanoseconds = clock() &- start }
@@ -101,7 +109,8 @@ extension MaliDevice {
         let base = chainValue
         var jobs = try queueStartJobs(held: &held)
         for (i, step) in steps.enumerated() {
-          gpuMayHaveWritten(step)
+          gpuMayHaveWritten(step, by: signal)
+          invalidateDirtied(through: i)
           let k = base + UInt64(i)
           // A stream on the queue the step before ended on needs no wait: the queue runs its jobs in order, each to its last
           // slot's wait, and the next job starts with the driver's clean and invalidate of the caches. Only a stream on
@@ -128,10 +137,14 @@ extension MaliDevice {
           jobs += try self.jobs(step, chain: c, held: &held)
           chainQueue = queue
         }
+        invalidateDirtied(through: .max)
         try launch(group: try workGroup(), jobs: try oneJobAQueue(jobs, held: &held), signal: signal)
         chainValue = base + UInt64(steps.count)
+        chainEnds.append((signal, chainValue))
       }
     } catch {
+      if case .lost = error { lose() }
+      invalidateDirtied(through: .max)
       // Streams that never reached the GPU set no queue's state, nor which queue the last step ended on.
       (renderStarted, computeSlotsReady, computeResourceRequested) = started
       chainQueue = lastQueue
@@ -212,14 +225,27 @@ extension MaliDevice {
 
   // MARK: The plan
 
+  /// The CRC counters of the images the transfers up to step `step` write.
+  func invalidateDirtied(through step: Int) {
+    dirtied.removeAll { d in
+      guard d.step <= step else { return false }
+      d.image.invalidateCRC()
+      return true
+    }
+  }
+
   /// The steps of a list; a transfer's parameters are laid out in memory now, held until the submission is done.
   func plan(_ list: GPUCommandList, held: inout [Region]) throws(GPUError) -> [Step] {
     var steps: [Step] = []
+    dirtied.removeAll(keepingCapacity: true)
+    /// The timestamps written inside the pass being planned: of everything before them, the pass included.
+    var passTimestamps: [UInt64] = []
     func transfer(_ t: Transfer) throws(GPUError) {
-      // A kernel that writes an image changes its bytes behind its CRC table (valhall 08 section 8.6.4).
+      // A kernel that writes an image changes its bytes behind its CRC table (valhall 08 section 8.6.4). The counter
+      // is changed when the steps' jobs are built, in order (`invalidateDirtied`): a pass's job reads it then.
       switch t {
-      case .bufferToImage(_, let i, _), .clearColor(let i, _, _), .clearDepthStencil(let i, _, _, _): i.invalidateCRC()
-      case .copyImage(_, let i, _), .blit(_, let i, _, _), .resolve(_, let i, _): i.invalidateCRC()
+      case .bufferToImage(_, let i, _), .clearColor(let i, _, _), .clearDepthStencil(let i, _, _, _): dirtied.append((steps.count, i))
+      case .copyImage(_, let i, _), .blit(_, let i, _, _), .resolve(_, let i, _): dirtied.append((steps.count, i))
       default: break
       }
       steps += try transferSteps(t, held: &held)
@@ -421,6 +447,8 @@ extension MaliDevice {
             try transfer(.copyImage(z.image, r.image, [zsResolveRegion(z, v, r.view, layers: layers)]))
           }
         }
+        for address in passTimestamps { steps.append(.timestamp(address)) }
+        passTimestamps.removeAll(keepingCapacity: true)
         target = nil
         zs = nil
       case .setViewport(let x, let y, let w, let h):
@@ -537,7 +565,8 @@ extension MaliDevice {
       case .writeTimestamp(let set, let index, _):
         // Every step waits for the one before it to finish, so a timestamp is of everything before it, whatever stages it names.
         guard let q = queries[set.handle] else { throw .invalid("a query set that isn't this device's") }
-        steps.append(.timestamp(q.region.address + UInt64(index * 8)))
+        let address = q.region.address + UInt64(index * 8)
+        if target != nil { passTimestamps.append(address) } else { steps.append(.timestamp(address)) }
       case .dispatch(let p, let root, let x, let y, let z):
         guard case .compute(let shader, let layout)? = pipelines[p.handle] else {
           throw .invalid("a pipeline that isn't this device's compute pipeline")
@@ -862,13 +891,15 @@ extension MaliDevice {
     defer { lastProfile.waitNanoseconds &+= clock() &- t1 }
     guard transport.wait(sync: stepSync, value: stepValue, timeoutNanoseconds: 10_000_000_000) else {
       let state = transport.groupState(group)
-      if state != 0 { dropGroup(group) }
-      throw state != 0 ? faulted(state) : .failed("a pass didn't finish within 10 s", code: 0)
+      if state != 0 {
+        lose()
+        throw .lost
+      }
+      throw .failed("a pass didn't finish within 10 s", code: 0)
     }
-    let state = transport.groupState(group)
-    guard state == 0 else {
-      dropGroup(group)
-      throw faulted(state)
+    guard transport.groupState(group) == 0 else {
+      lose()
+      throw .lost
     }
   }
 
@@ -904,24 +935,6 @@ extension MaliDevice {
 
   /// The jobs the driver takes in one submit (its `maxJobs`).
   static let jobsPerSubmit = 256
-
-  /// A group that faulted is of no more use: its queues are gone and the next pass makes a group of its own, whose
-  /// queues start again. The steps it never ran added nothing to the chain, which starts again from the count submitted.
-  func dropGroup(_ group: UInt32) {
-    guard group == renderGroup else { return }
-    transport.destroyGroup(group)
-    renderGroup = nil
-    renderStarted = false
-    computeSlotsReady = false
-    computeResourceRequested = false
-    chainRegion?.buffer.store(chainValue, at: 0)
-    chainQueue = nil
-  }
-
-  /// A group that ended, in words (the driver reports the group's state, not the fault's address).
-  func faulted(_ state: UInt32) -> GPUError {
-    .failed("a pass ended its group (group state \(state), bit 1 is a fatal fault)", code: Int32(truncatingIfNeeded: state))
-  }
 
   /// The timestamps of the system's counter, stored at `addresses` once the compute queue has drained, on the compute
   /// group's queue (a stream of its own: the steps before it have all finished).
