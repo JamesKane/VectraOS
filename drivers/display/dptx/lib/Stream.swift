@@ -58,9 +58,10 @@ public struct StreamTiming: Equatable, Sendable {
     self.vPositive = vPositive
   }
 
-  /// Ordered as the engine needs it: sync after the active area, within the total.
+  /// Ordered as the engine needs it: sync after the active area, within the
+  /// total; and totals the main stream attributes' 16 bits hold.
   public var isValid: Bool {
-    clock > 0 && hActive > 0 && hActive < hSyncStart && hSyncStart < hSyncEnd && hSyncEnd <= hTotal && vActive > 0
+    hTotal <= 0xFFFF && vTotal <= 0xFFFF && clock > 0 && hActive > 0 && hActive < hSyncStart && hSyncStart < hSyncEnd && hSyncEnd <= hTotal && vActive > 0
       && vActive < vSyncStart && vSyncStart < vSyncEnd && vSyncEnd <= vTotal
   }
 
@@ -77,18 +78,27 @@ public enum LinkMath {
   /// A rate's link symbol clock in kHz (8b/10b: a byte a symbol a lane).
   public static func symbolClock(_ rate: UInt8) -> UInt32 { UInt32(rate) * 27_000 }
 
-  /// Whether `lanes` lanes at `rate` carry a stream of `clock` kHz at 24
-  /// bits a pixel, with 5 % to spare (the community's rule, after zero
+  /// The lane counts a link has.
+  public static let laneCounts = [1, 2, 4]
+
+  /// The fastest pixel clock (kHz, at 24 bits a pixel) `lanes` lanes at
+  /// `rate` carry with 5 % to spare (the community's rule, after zero
   /// margin failed in practice).
-  public static func carries(clock: UInt32, rate: UInt8, lanes: Int) -> Bool {
-    UInt64(clock) * 24 * 100 <= 95 * UInt64(symbolClock(rate)) * UInt64(lanes) * 8
+  static func fastest(rate: UInt8, lanes: Int) -> UInt32 {
+    UInt32(truncatingIfNeeded: 95 * UInt64(symbolClock(rate)) * UInt64(lanes) * 8 / (24 * 100))
   }
 
-  /// The fastest pixel clock (kHz, at 24 bits a pixel, no margin) the
-  /// sink's best link that bin/dptx trains carries.
+  /// Whether `lanes` lanes at `rate` carry a stream of `clock` kHz.
+  public static func carries(clock: UInt32, rate: UInt8, lanes: Int) -> Bool {
+    clock <= fastest(rate: rate, lanes: lanes)
+  }
+
+  /// The fastest pixel clock the sink's best link that bin/dptx trains
+  /// carries: `candidates` has one for it and none past it.
   public static func capacity(maxRate: UInt8, maxLanes: Int) -> UInt32 {
-    guard let best = rates.last(where: { $0 <= maxRate }), maxLanes > 0 else { return 0 }
-    return symbolClock(best) * UInt32(min(maxLanes, 4)) * 8 / 24
+    guard let rate = rates.last(where: { $0 <= maxRate }), let lanes = laneCounts.last(where: { $0 <= maxLanes })
+    else { return 0 }
+    return fastest(rate: rate, lanes: lanes)
   }
 
   /// The links that carry `clock`, best first: the slowest rate, and at it
@@ -96,7 +106,7 @@ public enum LinkMath {
   public static func candidates(clock: UInt32, maxRate: UInt8, maxLanes: Int) -> [(rate: UInt8, lanes: Int)] {
     var out: [(rate: UInt8, lanes: Int)] = []
     for r in rates where r <= maxRate {
-      for l in [1, 2, 4] where l <= maxLanes && carries(clock: clock, rate: r, lanes: l) { out.append((r, l)) }
+      for l in laneCounts where l <= maxLanes && carries(clock: clock, rate: r, lanes: l) { out.append((r, l)) }
     }
     return out
   }
@@ -108,6 +118,21 @@ public enum LinkMath {
     // (clock × 3 bytes) × 64 / (lanes × symbol clock), in sixteenths.
     let sixteenths = UInt64(clock) * 3 * 64 * 16 / (UInt64(lanes) * UInt64(symbolClock(rate)))
     return 64 | UInt32(truncatingIfNeeded: sixteenths / 16 & 0xFF) << 16 | UInt32(truncatingIfNeeded: sixteenths % 16) << 24
+  }
+
+  /// A stream's transfer unit and secondary window moved from one link to
+  /// another, as firmware had them for `from`; nil where either link has no
+  /// lanes or no rate.
+  public static func rescaled(transferUnit tu: UInt32, window: UInt32, from: (rate: UInt8, lanes: Int),
+                              to: (rate: UInt8, lanes: Int)) -> (transferUnit: UInt32, window: UInt32)?
+  {
+    guard from.lanes > 0, to.lanes > 0, from.rate > 0, to.rate > 0 else { return nil }
+    let old = UInt64(symbolClock(from.rate)) * UInt64(from.lanes)
+    let new = UInt64(symbolClock(to.rate)) * UInt64(to.lanes)
+    // Rounded up: a transfer unit short of the stream's data overflows.
+    let sixteenths = ((UInt64(tu >> 16 & 0xFF) * 16 + UInt64(tu >> 24 & 0xF)) * old + new - 1) / new
+    return (64 | UInt32(truncatingIfNeeded: sixteenths / 16 & 0xFF) << 16 | UInt32(sixteenths % 16) << 24,
+            UInt32(truncatingIfNeeded: UInt64(window) * UInt64(symbolClock(to.rate)) / UInt64(symbolClock(from.rate))))
   }
 
   /// Source 0's registers for `t` on `lanes` lanes at `rate`, in the

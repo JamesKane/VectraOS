@@ -1,6 +1,7 @@
 page linlon 3
 summary the Linlon-D6 display engine driver: the display class on the output firmware lit, its layer flipped and its mode set
 src drivers/display/linlon/Main.swift drivers/display/linlon/lib/Linlon.swift drivers/display/linlon/driver.manifest
+src drivers/display/lib/Owner.swift drivers/display/lib/Session.swift
 keys display linlon d71 komeda dpu flip scanout vblank framebuffer gop mode modeset timing pixel clock cix sky1 orange pi hdmi
 
 # DESCRIPTION
@@ -27,9 +28,13 @@ Otherwise it probes the engine:
 - the refresh is measured over 30 frames of the output unit's once-a-frame interrupt, which is then masked again.
 
 The display's one output, 0, is the layer's size.
+Its images and the output are its connections' as display-device-display(5) says: an image is its connection's alone, and the first connection to show, present or set a mode holds the output until it closes.
+A connection's close detaches its images, firmware's buffer shown first where one of them is on the screen.
 The engine has no AUX channel of its own: the EDID is its DisplayPort transmitter's, which dptx(3) reads.
 devmgr(8) mounts the transmitter's tree at linlon's `/dev/link`, and a thread follows its `link` (display-link-link(5)): the monitor there and its EDID, at once and at each change.
 The output is enabled while the link says a monitor is there; `edid` gives the EDID the link last gave, empty without one; and each change is told to every client as `outputsChanged`.
+linlon holds the link's control from its start, so no other client stops or starts the stream (dptx(3)).
+Where the link ends, its driver having started again, linlon opens it again, after waits that double from 100 ms to 5 s, and takes its control again.
 Without a link, the output is enabled and has no EDID.
 
 The engine reads memory through the display SMMU: devmgr(8) gives linlon a BTI for the engine's named component, which translates all five of its stream ids, and the IORT's reserved range keeps firmware's framebuffer reachable at its own address.
@@ -39,11 +44,13 @@ Where no IOMMU translates the engine, an image not contiguous in physical memory
 An image that is the GPU's own target (mali(3)'s `exportVMO`, a VMO with the rights to be transferred, read, mapped and measured: pinning asks MAP of a VMO) is attached as any other and shown with a `present` whose damage is empty areas: nothing on the CPU touched its pixels, so nothing is written back from the CPU's caches, and the GPU's pass has cleaned its own before its frame was done.
 `present` shows an image the output's size: it writes the damaged rows back from the CPU's caches, since the Sky1's engines don't snoop them, points the layer at the image as XRGB8888, sets the pipeline's configuration-valid bit, and waits for the configuration to latch at the next frame: the GCU's interrupt, or its raw status after 100 ms.
 So `present` returns once its frame is the one being scanned out, and a client that draws into an image while another is shown, as radharc(4) does, never tears.
+Where the configuration doesn't latch in 100 ms, `present` (and `flush` or `show`) fails, `unavailable`, and the image shown before stays pinned with the new one until a later configuration latches.
 `show` of an image is `present` of the whole image.
 `latched` gives when the last such latch's interrupt came, and 0 where none did.
 `flush` of the shown image writes its damage back and waits for the latch the same way; it tears where the client draws into the image being scanned out.
 A flush of an image that isn't shown does nothing.
-`show` of image 0 puts back firmware's buffer, its stride and its format; `detach` of the shown image does so first, so the engine never reads pages unpinned.
+`show` of image 0 puts back firmware's buffer, its stride and its format; `detach` of the shown image does so first.
+A detached image's pages stay pinned until a configuration without it has latched, so the engine never reads pages unpinned.
 
 `modes` gives the monitor's modes, from the EDID the link last gave (its detailed timings, those of its CTA-861 extension, and its established and standard timings and CTA video codes that a table of common VESA DMT and CTA-861 modes holds), the preferred one first, then the largest and fastest: those that one pixel a clock carries (up to 600 MHz), whose timing fits the timing controller's fields, and that the link carries (its `capacity`).
 Interlaced modes are left out.
@@ -55,6 +62,7 @@ Interlaced modes are left out.
 - the global control unit is made active for the pipeline, the latch's interrupt unmasked, and the data path built anew: each layer's alpha map; the layer, the shown image (or firmware's buffer) at its size up to the mode's; the compositor's input 0, opaque, over a black background the mode's size; the image processor, RGB at 8 bits a component; the timing controller, its syncs driven inverted as firmware drives them, and firmware's programmed and prefetch lines; then a latch;
 - the stream is started through the link for the mode at the clock the platform gave, which trains the link at another rate where it must (dptx(3)).
 Every client is then told `outputsChanged`, and the output is the mode's size and refresh.
+Where a step fails once the path is torn down (a latch missed, the clock not set, `ip_reset` not pulsed, the unit's mode not taken, the stream not started), `setMode` fails, `unavailable`, and the mode set before is set again; before a first mode set there is none to go back to, and the output stays as the failed one left it.
 Once a mode is set, the pipeline is linlon's own: an image of any size is shown, from the top left, over black where it is smaller than the mode and cut where it is larger.
 Before that, in firmware's path, `present` takes only an image the output's size.
 
@@ -73,7 +81,8 @@ The tree is served in devmgr(8)'s, at `drivers/linlon-acpi-_SB_.DPU<n>`, and mou
   Following a link, one more: `link: connected, <maker> <name>, preferred <w>x<h> at <hz> Hz, changes <n>` (or `no edid`), or `link: no monitor, changes <n>`.
   Then `modes <n>: <w>x<h> at <hz> Hz (<clock> kHz), ...`, and once a mode is set, `mode sets <n>: <mode>: <steps>`, the steps `path off`, `timing off`, `pixel clock <khz> kHz` (or `not set`), `path on` (each `(no latch)` where the latch didn't come), and `stream started` or `stream not started: <why>`.
 : `ctl`
-  Takes `mode <w>x<h>` or `mode <w>x<h>@<hz>`: the first of `modes` with that size (and that refresh, rounded to whole hertz) is set; the write fails, `invalid`, where none is, or as an I/O error where the stream didn't start.
+  Takes `mode <w>x<h>` or `mode <w>x<h>@<hz>`: the first of `modes` with that size (and that refresh, rounded to whole hertz) is set; the write fails, `invalid`, where none is, or as an I/O error where a step failed.
+  It fails, `denied`, while a connection holds the output, as radharc(4) does while it runs.
 
 # SEE ALSO
 
@@ -87,4 +96,5 @@ Modes come only from the EDID and the tables here; with no EDID there are none, 
 No mode over 600 MHz is offered: two pixels a clock and side-by-side composition aren't used.
 Claiming the engine's streams makes each invalid for a moment while it scans out firmware's framebuffer, so the screen may glitch once, as devmgr binds linlon.
 The pixel format is XRGB8888 only, and no scaler, rotation, AFBC or second layer is used.
-If linlon exits while an image is shown, the engine keeps scanning out the client's image, whose pages the kernel quarantines; nothing puts firmware's back.
+If linlon exits while an image is shown, the engine keeps scanning out the client's image, whose pages the kernel quarantines; nothing puts firmware's back, and a linlon started again takes that image for firmware's buffer.
+Whoever takes the output first holds it: a program that does before radharc(4) has keeps it dark to radharc until it closes.

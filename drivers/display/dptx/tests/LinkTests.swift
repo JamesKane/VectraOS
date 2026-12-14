@@ -42,8 +42,8 @@ let p1080 = StreamTiming(clock: 148_500, hActive: 1920, hSyncStart: 2008, hSyncE
   #expect(LinkMath.candidates(clock: 25_175, maxRate: 0x14, maxLanes: 4).first! == (0x06, 1))
   #expect(LinkMath.candidates(clock: 800_000, maxRate: 0x14, maxLanes: 4).isEmpty)
   // HBR2 x4 carries 720 MHz at 24 bits a pixel; HBR3 isn't trained.
-  #expect(LinkMath.capacity(maxRate: 0x14, maxLanes: 4) == 720_000)
-  #expect(LinkMath.capacity(maxRate: 0x1E, maxLanes: 4) == 720_000)
+  #expect(LinkMath.capacity(maxRate: 0x14, maxLanes: 4) == 684_000)
+  #expect(LinkMath.capacity(maxRate: 0x1E, maxLanes: 4) == 684_000)
 }
 
 @Test func theStreamsRegistersAreFirmwares() {

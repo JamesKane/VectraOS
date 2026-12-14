@@ -5,14 +5,18 @@
 import DPTX
 import Testing
 
-/// One rule spelled twice: `capacity` (which linlon offers modes by) has no
-/// margin, `carries` (which `start` trains by) keeps 5 %. DMT's 2560x1600 at
-/// 60 Hz on a sink whose best link is HBR x4 is offered and then refused,
-/// after the engine's path has been torn down.
-@Test func aModeWithinCapacityHasALinkThatCarriesIt() {
-  let clock: UInt32 = 348_500
-  #expect(clock <= LinkMath.capacity(maxRate: 0x0A, maxLanes: 4))  // linlon offers it
-  #expect(!LinkMath.candidates(clock: clock, maxRate: 0x0A, maxLanes: 4).isEmpty)
+/// One rule: a clock is within `capacity` (which linlon offers modes by) where
+/// a link carries it (which `start` trains by), for any sink.
+@Test(arguments: [UInt8(0x06), 0x0A, 0x14], [0, 1, 2, 3, 4, 5])
+func capacityIsTheFastestClockALinkCarries(rate: UInt8, lanes: Int) {
+  let clock = LinkMath.capacity(maxRate: rate, maxLanes: lanes)
+  if lanes > 0 { #expect(!LinkMath.candidates(clock: clock, maxRate: rate, maxLanes: lanes).isEmpty) }
+  #expect(LinkMath.candidates(clock: clock + 1, maxRate: rate, maxLanes: lanes).isEmpty)
+}
+
+/// DMT's 2560x1600 at 60 Hz isn't offered on a sink whose best link is HBR x4.
+@Test func aModeNoLinkCarriesIsNotWithinCapacity() {
+  #expect(LinkMath.capacity(maxRate: 0x0A, maxLanes: 4) < 348_500)
 }
 
 /// A `start` any client of the link may call: a timing `isValid` passes must
@@ -44,4 +48,36 @@ private struct SlowSink: TrainingCore {
   caps[0xE] = 0x7F
   _ = try sink.train(rate: 0x14, lanes: 4, caps: caps, enhancedFraming: false, downspread: false)
   #expect(sink.longest <= 16_000, "a step waited \(sink.longest) us")
+}
+
+/// Firmware's stream is scaled only between two links that are ones.
+@Test func aLinkWithNoRateScalesNothing() {
+  #expect(LinkMath.rescaled(transferUnit: 64, window: 1000, from: (0, 4), to: (0x0A, 4)) == nil)
+  #expect(LinkMath.rescaled(transferUnit: 64, window: 1000, from: (0x0A, 4), to: (0x0A, 0)) == nil)
+  let halved = LinkMath.rescaled(transferUnit: 64 | 32 << 16, window: 1000, from: (0x0A, 4), to: (0x14, 4))
+  #expect(halved?.transferUnit == 64 | 16 << 16 && halved?.window == 2000)
+}
+
+/// A sink whose EDID read fails: 0x00-0x0F and 0x200 answer, I2C does not.
+private struct NoEDID: AUXChannel {
+  var dead = false
+  mutating func transfer(_ r: AUXRequest) throws(AUXError) -> (AUXReply, [UInt8]) {
+    if dead { throw .timedOut }
+    if r.isI2C { return (.nack, []) }
+    var out = [UInt8](repeating: 0, count: r.count)
+    if r.address == 0x200 { out[0] = 1 }
+    if r.address == 0 { out[1] = 0x14; out[2] = 4 }
+    return (.ack, out)
+  }
+}
+
+/// Each read's values are its own: what failed is empty, not the last sink's.
+@Test func aFailedReadKeepsNothingOfTheLastSink() {
+  var sink = NoEDID()
+  let r = SinkReading.read(&sink, retry: {})
+  #expect(r.capabilities?.maxRate == 0x14 && r.count == 1 && r.edid.isEmpty && r.failure == .nack)
+  sink.dead = true
+  var waits = 0
+  let gone = SinkReading.read(&sink, retry: { waits += 1 })
+  #expect(gone.capabilities == nil && gone.count == 0 && gone.edid.isEmpty && gone.failure == .timedOut && waits == 4)
 }

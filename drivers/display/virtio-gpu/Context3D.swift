@@ -8,8 +8,7 @@
 // client gets a slice (croi K13a). A window is reused once its blob is
 // released and the parent says it has no children: no slice is left, nor
 // any mapping of one (croi can't revoke a VMO, so the client decides).
-// Without slices (an older croi), the client gets the window's VMO itself,
-// and the window waits for its context to close. Fences go as empty SUBMIT_3D requests
+// Fences go as empty SUBMIT_3D requests
 // on the stream's timeline; the device answers them once the work before
 // is done, and their syncs (the client's counters) are raised then.
 
@@ -23,8 +22,8 @@ import VirtioGPU
 final class ContextState {
   let id: UInt32
   let capset: UInt32
-  var blobs: [(resource: UInt32, size: UInt64, window: (offset: UInt64, size: UInt64)?, watch: UInt64?)] = []
-  var quarantine: [(offset: UInt64, size: UInt64)] = []
+  /// `watch` is the mapped one's window (WatchedWindow).
+  var blobs: [(resource: UInt32, size: UInt64, watch: UInt64?)] = []
   var syncs: [(id: UInt32, counter: UInt32)] = []
   var nextSync: UInt32 = 1
   init(id: UInt32, capset: UInt32) {
@@ -83,14 +82,19 @@ extension GPUDevice {
     windows = merged
   }
 
+  /// One context's most fences in flight: the rest are others'.
+  static var fenceShare: Int { slotCount * 2 / 3 }
+
   /// A fence on `timeline` of `context` raising `syncs` when it signals.
+  /// With its share or every slot in flight, it waits a second for one, in
+  /// all: the dispatcher serves every client.
   func fence(_ context: ContextState, timeline: UInt32, syncs: [GPUDeviceIPC.SyncValue]) throws(GPUDeviceIPC.GPUError) {
-    var free = lock.withLock { fences.firstIndex { $0 == nil } }
-    while free == nil {  // all in flight: wait for one
-      guard waitForInterrupt(deadline: Clock.monotonic() + 1_000_000_000) else { throw .lost }
-      free = lock.withLock { fences.firstIndex { $0 == nil } }
-    }
-    guard let i = free else { throw .lost }
+    let slot = GPU.take(within: 1_000_000_000, now: { Clock.monotonic() }, {
+      self.lock.withLock {
+        GPU.freeSlot(Self.slotCount, context: context.id, share: Self.fenceShare) { self.fences[$0]?.context.id }
+      }
+    }, wait: { self.waitForInterrupt(deadline: $0) })
+    guard let i = slot else { throw .lost }
     let request = GPU.submit3D(context.id, stream: [], fence: nextFence, ring: UInt8(timeline))
     nextFence += 1
     let at = unsafe UnsafeMutableRawPointer(bitPattern: slab.address + UInt(i * Self.slotSize))!
@@ -117,7 +121,9 @@ extension GPUDevice {
       guard let c = slot.context.syncs.first(where: { $0.id == s.id }) else { continue }
       let counter = Handle(raw: c.counter)  // borrowed
       // (Counters only add, D25: raised by the difference.)
-      if let now = try? Counter.read(counter), now < Int64(s.value) { try? Counter.add(counter, Int64(s.value) - now) }
+      if let now = try? Counter.read(counter), let step = GPU.counterStep(to: s.value, from: now) {
+        try? Counter.add(counter, step)
+      }
       _ = counter.release()
     }
   }
@@ -135,8 +141,6 @@ extension GPUDevice {
   /// Its blobs released, then it.
   func closeContext(_ c: ContextState) {
     for b in c.blobs { releaseBlob(c, b.resource) }
-    for w in c.quarantine { freeWindow(w) }
-    c.quarantine = []
     try? command3D(GPU.contextDestroy(c.id))
     contexts -= 1
   }
@@ -144,9 +148,9 @@ extension GPUDevice {
   func releaseBlob(_ c: ContextState, _ resource: UInt32) {
     guard let i = c.blobs.firstIndex(where: { $0.resource == resource }) else { return }
     let b = c.blobs.remove(at: i)
-    if let w = b.window {
+    if let key = b.watch {
       try? command3D(GPU.unmapBlob(c.id, resource: resource))
-      if let key = b.watch { windowReleased(key) } else { c.quarantine.append(w) }
+      windowReleased(key)
     }
     try? command3D(GPU.contextDetach(c.id, resource: resource))
     try? command3D(GPU.unref(id: resource))
@@ -198,13 +202,13 @@ final class ContextSession: GPUDeviceIPC.ContextHandler {
     gpu.nextID += 1
     try gpu.command3D(GPU.createBlob(context.id, resource: resource, flags: flags, blobID: id, size: size))
     try? gpu.command3D(GPU.contextAttach(context.id, resource: resource))  // the host may have attached it already
-    context.blobs.append((resource, size, nil, nil))
+    context.blobs.append((resource, size, nil))
     gpu.blobs += 1
     return resource
   }
 
   func map(resource: UInt32) throws(GPUDeviceIPC.GPUError) -> Handle {
-    guard let i = context.blobs.firstIndex(where: { $0.resource == resource }), context.blobs[i].window == nil,
+    guard let i = context.blobs.firstIndex(where: { $0.resource == resource }), context.blobs[i].watch == nil,
       let region = gpu.region
     else { throw .invalid }
     // A window the size the blob was made, in pages.
@@ -221,15 +225,21 @@ final class ContextSession: GPUDeviceIPC.ContextHandler {
     let bar = Handle(raw: gpu.barRaw)  // borrowed
     let made = try? VMO.physical(resource: bar, address: region.base + offset, size: Int(window.size))
     _ = bar.release()
-    guard let vmo = made else { throw .noMemory }
+    guard let vmo = made else {
+      unmap(resource, window)
+      throw .noMemory
+    }
     let policy: VMO.CachePolicy = cache == GPU.MapCache.cached ? .cached : cache == GPU.MapCache.writeCombined
       ? .writeCombining : .uncached
     try? VMO.setCachePolicy(vmo, policy)
-    context.blobs[i].window = window
-    // The client's slice, and the window watched until no slice is left.
+    // The client's slice, and the window watched until no slice is left:
+    // without either, it gets nothing, as a window is reused.
     guard let slice = try? VMO.child(vmo, options: VMO.ChildOptions.slice, offset: 0, size: Int(window.size)),
       let dispatcher = gpu.dispatcher
-    else { return vmo }
+    else {
+      unmap(resource, window)
+      throw .noMemory
+    }
     let key = gpu.nextWatch
     gpu.nextWatch += 1
     gpu.watched.append(WatchedWindow(key: key, window: window))
@@ -239,10 +249,17 @@ final class ContextSession: GPUDeviceIPC.ContextHandler {
       return false
     })) != nil else {
       gpu.watched.removeAll { $0.key == key }
-      return slice
+      unmap(resource, window)
+      throw .noMemory
     }
     context.blobs[i].watch = key
     return slice
+  }
+
+  /// A mapping that came to nothing: the blob unmapped, the window free.
+  func unmap(_ resource: UInt32, _ window: (offset: UInt64, size: UInt64)) {
+    try? gpu.command3D(GPU.unmapBlob(context.id, resource: resource))
+    gpu.freeWindow(window)
   }
 
   func release(resource: UInt32) {
