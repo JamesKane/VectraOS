@@ -49,8 +49,9 @@ extension NodeIPC.NodeClient {
     return Done(results: reply.results, node: node)
   }
 
-  /// The walks that lead to `path`, 16 names each.
-  public static func walks(_ path: String) -> [NodeIPC.Op] { walks(names: NodeIPC.names(path)) }
+  /// The walks that lead to `path`, 16 names each, its "." and ".."
+  /// resolved by name (`NodeIPC.resolved`).
+  public static func walks(_ path: String) -> [NodeIPC.Op] { walks(names: NodeIPC.resolved(NodeIPC.names(path))) }
 
   /// The walks through `names`, 16 each.
   public static func walks(names all: [String]) -> [NodeIPC.Op] {
@@ -86,7 +87,7 @@ extension NodeIPC.NodeClient {
   /// With `ahead`, up to that many of the node's first bytes too, from
   /// a server that gives them (`openAhead`).
   public mutating func open(_ path: String, stat fields: UInt32, ahead: UInt32 = 0) throws(Failure) -> Opened {
-    try open(names: NodeIPC.names(path), stat: fields, ahead: ahead)
+    try open(names: NodeIPC.resolved(NodeIPC.names(path)), stat: fields, ahead: ahead)
   }
 
   /// `open(_:stat:ahead:)` of the node `names` lead to.

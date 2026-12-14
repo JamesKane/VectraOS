@@ -202,7 +202,6 @@ struct TransferSession: NodeIPC.NodeHandler {
   }
 
   func step(_ at: TransferPlace, _ name: String) throws(NodeError) -> TransferPlace {
-    if NodeIPC.same(name, "..") { if case .receive = at { return .receiving } else { return at } }
     guard NodeIPC.isValidName(name) else { throw .badName }
     guard case .receiving = at else { throw .notDirectory }
     return .receive(Array(name.utf8))

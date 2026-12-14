@@ -150,22 +150,18 @@ struct SnapshotSession: NodeIPC.NodeHandler {
 
   /// One name walked from `at`.
   func step(_ at: SnapshotPlace, _ name: String) throws(NodeError) -> SnapshotPlace {
-    let up = NodeIPC.same(name, "..")
-    guard up || NodeIPC.isValidName(name) else { throw .badName }
+    guard NodeIPC.isValidName(name) else { throw .badName }
     let bytes = Array(name.utf8)
     switch at {
     case .top:
-      if up { return .top }
       guard service.snapshotYears().contains(bytes) else { throw .notFound }
       return .year(bytes)
     case .year(let y):
-      if up { return .top }
       guard let s = service.snapshots(in: y).first(where: { FsService.day($0.name) == bytes }) else { throw .notFound }
       return .node(txg: s.txg, ino: FileSystem<VolumeDevice>.root)
     case .node(let txg, let ino):
-      if up, ino == FileSystem<VolumeDevice>.root { return .year(FsService.year(try service.snapshot(txg).name)) }
       let next = try service.inSnapshot(txg) { (v: inout FileSystem<VolumeDevice>) throws(TaisceError) in
-        up ? try v.stat(ino).parent : try v.lookup(ino, bytes)
+        try v.lookup(ino, bytes)
       }
       return .node(txg: txg, ino: next)
     }

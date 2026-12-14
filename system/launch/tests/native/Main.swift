@@ -1402,8 +1402,8 @@ func fileBudgets(_ ns: Namespace) {
   check(syncs.count == 100, "100 fsyncs")
   print("launch-test: budget name=fs.fsync_p99 value=\(percentile(syncs, 0.99)) unit=ns")
 
-  // A group commit of 64: 64 files written (ten a batch: a walk to each,
-  // its write, a walk back), then the directory's sync.
+  // A group commit of 64: 64 files written (a batch each: the walk to it
+  // and its write), then the directory's sync.
   var made = 0
   for i in 0..<64 where (try? data.makeFile("group\(i)")) != nil { made += 1 }
   var commits: [Int64] = []
@@ -1412,13 +1412,9 @@ func fileBudgets(_ ns: Namespace) {
       var wrote = true
       var i = 0
       while i < 64 && wrote {
-        var ops: [NodeIPC.Op] = []
-        for j in i..<Swift.min(i + 10, 64) {
-          ops += [.walk(names: ["group\(j)"]), .write(offset: 0, data: [UInt8](repeating: UInt8(round), count: 512)),
-                  .walk(names: [".."])]
-        }
-        wrote = (try? dir.run(ops)) != nil
-        i += 10
+        wrote = (try? dir.run([.walk(names: ["group\(i)"]),
+                               .write(offset: 0, data: [UInt8](repeating: UInt8(round), count: 512))])) != nil
+        i += 1
       }
       let t = Clock.monotonic()
       guard wrote, (try? data.sync()) != nil else { break }
@@ -1455,7 +1451,7 @@ func fileBudgets(_ ns: Namespace) {
   }
 
   // 100k entries listed whole, warm: where timing is real, as creating
-  // them under TCG would take minutes. Sixteen made a message.
+  // them under TCG would take minutes. One made a message.
   guard Clock.timingIsReal else { return }
   guard var dir = try? data.makeDirectory("listing"), let raw = try? data.walk(to: "listing") else {
     return check(false, "a directory for the listing")
@@ -1463,13 +1459,11 @@ func fileBudgets(_ ns: Namespace) {
   var node = NodeIPC.NodeClient(channel: raw)
   made = 0
   while made < 100_000 {
-    var ops: [NodeIPC.Op] = []
-    for i in made..<Swift.min(made + 16, 100_000) { ops += [.create(name: "e\(i)", kind: .file), .walk(names: [".."])] }
-    do throws(NodeIPC.NodeClient.Failure) { _ = try node.run(ops) } catch {
+    do throws(NodeIPC.NodeClient.Failure) { _ = try node.run([.create(name: "e\(made)", kind: .file)]) } catch {
       print("launch-test: making entries stopped at \(made): \(NamespaceError(error).text)")
       break
     }
-    made += ops.count / 2
+    made += 1
   }
   check(made == 100_000, "100k entries made")
   _ = try? dir.listAll(attributes: [])  // served whole, so kept

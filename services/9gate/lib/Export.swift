@@ -283,6 +283,8 @@ public final class Export: @unchecked Sendable {
     case .tauth: throw Refusal("authentication not required")
     case .tattach(let fid, _, let uname, let aname):
       let path = aname.isEmpty ? [] : NodeIPC.names(aname)
+      // A path under the root, not a walk: ".." in it would leave it.
+      guard !path.contains(where: { NodeIPC.same($0, "..") }) else { throw Refusal(.badName) }
       let o = try opened(path)
       attached(uname)
       let qid = o.qid

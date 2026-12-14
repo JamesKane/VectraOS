@@ -830,7 +830,7 @@ struct Session: NodeIPC.NodeHandler {
   /// left when it is another service's node.
   func walk(_ names: [String], from start: TreeNode) throws(NodeError) -> ([NodeIPC.Qid], TreeNode, [String]) {
     guard names.count <= NodeIPC.maxWalk else { throw .tooManyNames }
-    guard names.allSatisfy({ NodeIPC.same($0, "..") || NodeIPC.isValidName($0) }) else { throw .badName }
+    guard names.allSatisfy(NodeIPC.isValidName) else { throw .badName }
     // The directories it passes through that refresh, brought up to date
     // first (each before what it holds is looked at).
     var hooks: [@Sendable () -> Void] = []
@@ -841,7 +841,7 @@ struct Session: NodeIPC.NodeHandler {
         var at: TreeNode? = start
         for name in [""] + names {
           guard let node = at, !node.detached else { break }
-          if !name.isEmpty { at = NodeIPC.same(name, "..") ? node.parent : node.child(name) }
+          if !name.isEmpty { at = node.child(name) }
           if !name.isEmpty, at == nil { break }
           if let n = name.isEmpty ? node : at, let r = n.refresh, !known.contains(where: { $0 === n }) {
             known.append(n)
@@ -857,13 +857,9 @@ struct Session: NodeIPC.NodeHandler {
       var qids: [NodeIPC.Qid] = []
       for (i, name) in names.enumerated() {
         if case .remote = at.content { return (qids, at, Array(names[i...])) }
-        if NodeIPC.same(name, "..") {
-          at = at.parent ?? at
-        } else {
-          guard at.kind == .directory else { throw .notDirectory }
-          guard let next = at.child(name) else { throw .notFound }
-          at = next
-        }
+        guard at.kind == .directory else { throw .notDirectory }
+        guard let next = at.child(name) else { throw .notFound }
+        at = next
         qids.append(at.qid)
       }
       return (qids, at, [])
