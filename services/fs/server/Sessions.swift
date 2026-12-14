@@ -76,7 +76,7 @@ extension NodeSession {
   /// The channel's node, with its rights, on the caller's channel.
   mutating func clone(_ channel: consuming Handle) {
     _ = try? service.serve(channel, ino, writable: session.writable, confined: session.confined,
-                           isDirectory: !session.file, grant: session.grant)
+                           isDirectory: !session.file, grant: session.made)
   }
 
   /// A batch from the channel's node; `at`, the node it ended at. With
@@ -135,7 +135,7 @@ extension NodeSession {
       return NodeIPC.Reply(results: results, failure: nil,
                            node: try service.channel(at, writable: session.writable, confined: session.confined,
                                                      isDirectory: walkedKind.map { $0 == .directory },
-                                                     grant: session.grant))
+                                                     grant: session.made))
     } catch {
       return failed(results, ops.count, error)  // the open itself
     }
@@ -163,7 +163,7 @@ extension NodeSession {
       let attributes = fields & NodeIPC.Fields.attributes == 0 ? [] : try s.attributes(ino).map {
         NodeIPC.Attribute(name: $0.name, kind: $0.kind, value: $0.value)
       }
-      guard attributes.reduce(0, { $0 + 48 + $1.name.utf8.count + $1.value.count }) <= FsService.largestReply
+      guard attributes.reduce(0, { $0 + 56 + $1.name.utf8.count + $1.value.count }) <= FsService.largestReply
       else { throw .tooLarge }
       return NodeIPC.Stat(qid: FsService.qid(ino, inode), name: name,
                           size: fields & NodeIPC.Fields.size != 0 ? inode.size : 0,
@@ -569,7 +569,7 @@ struct KeptListing {
 
   /// An entry's bytes in a reply, about.
   static func size(_ e: FsIPC.Entry) -> Int {
-    64 + e.name.utf8.count + e.attributes.reduce(0) { $0 + 48 + $1.name.utf8.count + $1.value.count }
+    72 + e.name.utf8.count + e.attributes.reduce(0) { $0 + 56 + $1.name.utf8.count + $1.value.count }
   }
 
   /// Whether it's the listing of `ino` with these attributes and status.

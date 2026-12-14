@@ -355,3 +355,31 @@ func drain(_ end: borrowing Handle) -> Int {
   #expect(throws: NodeError.invalid) { try opening.control("unlock words") }
   #expect(throws: NodeError.unsupported) { try opening.control("rebuild") }
 }
+
+/// Each program's channel, opened through fs's tree (whose mount channel
+/// forwards every program's walks), has limits of its own.
+@Test func eachChannelThroughTheTreeHasItsOwnLimits() throws {
+  let v = try Volume(try Disk(blocks: 8192))
+  let dispatcher = try IPCDispatcher()
+  let tree = NodeTree(dispatcher: dispatcher)
+  let mounted = try Channel.create(), export = try Channel.create()
+  try v.service.serveRoot(mounted.b)
+  tree.mount("volume", mounted.a, removeWhenGone: false)
+  try tree.serve(export.b)
+  let running = Running(dispatcher)
+  defer { running.stop() }
+
+  var client = NodeIPC.NodeClient(channel: export.a)
+  let spaces = [Namespace(), Namespace()]
+  for ns in spaces { try ns.mount(try client.open("volume").takeChannel(), at: "/data", create: true) }
+  var root = FsIPC.DirectoryClient(channel: try v.root())
+  for i in 0..<1025 { _ = try root.makeFile("q\(i)") }
+  var mapped = 0
+  for i in 0..<1025 {
+    var f = FsIPC.FileClient(channel: try spaces[0].connect("/data/q\(i)"))
+    if (try? f.map()) != nil { mapped += 1 }
+  }
+  #expect(mapped == 1024)
+  var other = FsIPC.FileClient(channel: try spaces[1].connect("/data/q1024"))
+  #expect(throws: Never.self) { _ = try other.map() }
+}

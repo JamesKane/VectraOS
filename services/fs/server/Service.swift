@@ -132,7 +132,10 @@ public final class FsService: @unchecked Sendable {
   /// The root directory served on `channel`, one made before the volume
   /// was mounted (an encrypted one, after its unlock).
   public func serveRoot(_ channel: consuming Handle) throws(Status) {
-    try serve(channel, FileSystem<VolumeDevice>.root, writable: true, confined: false, isDirectory: true)
+    // The tree's mount channel forwards every program's walks: what it
+    // makes is each a grant of its own.
+    try serve(channel, FileSystem<VolumeDevice>.root, writable: true, confined: false, isDirectory: true,
+              forwards: true)
   }
 
   /// The volume and what is open on it.
@@ -274,11 +277,12 @@ public final class FsService: @unchecked Sendable {
 
   /// Serves `ino` on `channel`: Directory or File, as `isDirectory` says.
   func serve(_ channel: consuming Handle, _ ino: UInt64, writable: Bool, confined: Bool, isDirectory: Bool,
-             grant: Grant = Grant()) throws(Status)
+             grant: Grant = Grant(), forwards: Bool = false) throws(Status)
   {
     guard grant.channels < Grant.channelLimit else { throw .noResources }
     let session = FsSession(ino: ino, service: self, file: !isDirectory, writable: writable, confined: confined,
                             grant: grant)
+    session.forwards = forwards
     let id: UInt64
     if isDirectory {
       id = try dispatcher.add(FsIPC.DirectoryServer(channel: channel, impl: DirectorySession(session: session, end: FsSessionEnd(session)))) {
@@ -456,7 +460,7 @@ public final class FsService: @unchecked Sendable {
   /// `session` watches `ino`, from the records after `seq` (0: none).
   func watch(_ session: FsSession, _ ino: UInt64, since seq: UInt64) throws(NodeError) -> UInt64 {
     if !watchers.contains(where: { $0.session === session && $0.ino == ino }) {
-      guard session.grant.watches < Grant.watchLimit else { throw .denied }
+      guard session.forwards || session.grant.watches < Grant.watchLimit else { throw .denied }
       session.grant.watches += 1
       watchers.append((session, ino))
     }
@@ -644,6 +648,11 @@ final class FsSession {
   var changes = ChangeQueue()
   /// What the channel it was opened from, and all it has opened, hold.
   let grant: Grant
+  /// The tree's mount channel, which forwards every program's walks: each
+  /// channel it makes is a grant of its own.
+  var forwards = false
+  /// The grant of a channel made from this one.
+  var made: Grant { forwards ? Grant() : grant }
   /// Counted in `sessions`, its grant and (a file's) the open files.
   var counted = false
   /// Set when its server goes: watchers drop it then (no weak references

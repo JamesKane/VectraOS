@@ -234,7 +234,7 @@ struct SnapshotSession: NodeIPC.NodeHandler {
         var bytes = 0
         for i in found.indices {
           let e = try Self.stat(&v, txg, found.rows[i].ino, inodes[i], Array(found.name(i)), fields)
-          let size = 64 + e.name.utf8.count + e.attributes.reduce(0) { $0 + 48 + $1.name.utf8.count + $1.value.count }
+          let size = 72 + e.name.utf8.count + e.attributes.reduce(0) { $0 + 56 + $1.name.utf8.count + $1.value.count }
           // Inside one message, entries sharing a cookie kept together.
           if i > 0, bytes + size > FsService.largestReply, found.rows[i].cookie != found.rows[i - 1].cookie { break }
           guard bytes + size <= FsService.largestReply else { throw .tooLarge }
