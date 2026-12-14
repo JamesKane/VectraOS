@@ -392,7 +392,9 @@ struct Port: ~Copyable {
     }
 }
 
-/// A VMO mapped into the root VMAR, unmapped when it goes. Suites read and
+/// A VMO mapped into the root VMAR, unmapped when it goes. The suites' VMOs
+/// include resizable, paged and short ones, so it takes the faults
+/// (`allowFaults`) unless a check says otherwise (VmoSuite.allowFaults). Suites read and
 /// write VMOs through mappings: vmo_read and vmo_write are cut in V1.
 struct Mapping: ~Copyable {
     let address: UInt64
@@ -400,9 +402,10 @@ struct Mapping: ~Copyable {
 
     init(_ vmo: borrowing Handle, offset: UInt64 = 0, length: UInt64,
          permissions: UInt32 = UInt32(CROI_VM_PERM_READ) | UInt32(CROI_VM_PERM_WRITE),
+         allowFaults: Bool = true,
          file: StaticString = #fileID, line: UInt = #line) {
         var at: UInt64 = 0
-        let status = unsafe croi_vmar_map(td_runtime_vmar_root, UInt32(permissions), 0,
+        let status = unsafe croi_vmar_map(td_runtime_vmar_root, UInt32(permissions) | (allowFaults ? UInt32(CROI_VM_ALLOW_FAULTS) : 0), 0,
                               vmo.raw, offset, length, &at)
         check(status, is: 0, "mapping a VMO", file: file, line: line)
         address = at

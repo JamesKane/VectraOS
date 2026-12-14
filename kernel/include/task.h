@@ -26,8 +26,14 @@ enum : uint32_t {  // vmar options (Zircon's ZX_VM_*)
   CROI_VM_RESERVATION = 1u << 28,
   CROI_VM_JIT = 1u << 29,
   CROI_VM_SPECIFIC = 1u << 4,
-  CROI_VM_REQUIRE_NON_RESIZABLE = 1u << 11,  // K13h: NOT_SUPPORTED for a resizable VMO
-  CROI_VM_ALLOW_FAULTS = 1u << 12,           // accepted (Zircon doesn't require it either)
+  // vmar_map refuses (NOT_SUPPORTED) a VMO that could fault or stall the
+  // mapper unless ALLOW_FAULTS is given: resizable, discardable, pager-backed
+  // or reading through to a pager, or a range past the VMO's end. (Zircon's
+  // vmar_map requires it for a discardable VMO and has a TODO for the rest.)
+  // REQUIRE_NON_RESIZABLE (K13h) stays in the ABI, refusing a resizable VMO
+  // even with ALLOW_FAULTS; Sys no longer passes it.
+  CROI_VM_REQUIRE_NON_RESIZABLE = 1u << 11,
+  CROI_VM_ALLOW_FAULTS = 1u << 12,
   CROI_VM_CAN_MAP_READ = 1u << 7,
   CROI_VM_CAN_MAP_WRITE = 1u << 8,
   CROI_VM_CAN_MAP_EXECUTE = 1u << 9,

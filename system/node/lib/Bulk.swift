@@ -92,8 +92,9 @@ func rungMeanwhile(_ bell: borrowing Handle) -> Bool {
     guard let sqSize, let cqSize, UInt64(sqSize) <= bulk.cqOffset, bulk.cqOffset <= bulk.dataOffset,
       UInt64(cqSize) <= bulk.dataOffset - bulk.cqOffset, bulk.dataOffset <= UInt64(size),
       bulk.dataSize <= UInt64(size) - bulk.dataOffset,
-      // A resizable VMO is refused at the map: its client could shrink it under the server.
-      let mapping = try? VMO.map(bulk.memory, length: size, nonResizable: true)
+      // Refused at the map unless plain memory: a resizable, discardable or pager-backed VMO
+      // could be shrunk, discarded or never supplied by its client under the server.
+      let mapping = try? VMO.map(bulk.memory, length: size)
     else { return nil }
     let base = unsafe mapping.address
     guard let sq = unsafe NativeRing(attaching: base, size: Int(bulk.cqOffset), producer: false,

@@ -148,7 +148,7 @@ extension FsService {
     if let pager = files.pager {
       do throws(Status) {
         let vmo = try Pager.vmo(pager.pager, port: pager.port, key: ino, size: capacity)
-        let mapping = try VMO.map(vmo, length: capacity)
+        let mapping = try VMO.map(vmo, length: capacity, allowFaults: true)  // the pager is this server: it supplies the pages
         pager.add(ino, vmo.raw, length: capacity)
         return FileVMO(ino: ino, vmo: vmo, mapping: mapping, size: size)
       } catch {
@@ -503,7 +503,7 @@ extension FsService {
       e.dirty = e.dirty.compactMap { $0.lowerBound < cap ? $0.lowerBound..<Swift.min($0.upperBound, cap) : nil }
       e.cleaning = e.cleaning.compactMap { $0.lowerBound < cap ? $0.lowerBound..<Swift.min($0.upperBound, cap) : nil }
       files.dirtyPages -= before - FileVMOs.pages(e.dirty)
-      e.mapping = try VMO.map(e.vmo, length: capacity)
+      e.mapping = try VMO.map(e.vmo, length: capacity, allowFaults: true)  // a pager VMO, resized
       files.pager?.resized(e.ino, length: capacity)
       return true
     } catch {

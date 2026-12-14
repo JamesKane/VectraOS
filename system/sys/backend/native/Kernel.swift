@@ -259,11 +259,11 @@ enum Kernel {
   }
 
   /// vmar_map, one item, on the root VMAR.
-  static func vmoMap(_ h: UInt32, _ offset: Int, _ length: Int, _ writable: Bool, _ nonResizable: Bool = false) throws(Status)
+  static func vmoMap(_ h: UInt32, _ offset: Int, _ length: Int, _ writable: Bool, _ allowFaults: Bool = false) throws(Status)
     -> UnsafeMutableRawPointer
   {
     let perms = CROI_VM_PERM_READ | (writable ? CROI_VM_PERM_WRITE : 0)
-      | (nonResizable ? CROI_VM_REQUIRE_NON_RESIZABLE : 0)
+      | (allowFaults ? CROI_VM_ALLOW_FAULTS : 0)
     let bytes = try pages(length)
     let mapped = try out(UInt64(0)) { p in
       unsafe croi_vmar_map(td_runtime_vmar_root, perms, 0, h, UInt64(offset), bytes,

@@ -491,8 +491,15 @@ PageList `grow`, syscall 233; vmo.h, task.h):
 - Past the end: `commit`/`lookup` refuse it under the lock, so faults fail
   (fatal page fault, OUT_OF_RANGE in its synth_code, D37; also when
   shrunk meanwhile). An anonymous VMO may be mapped past its end (Zircon's: it
-  may grow); vmar_map takes REQUIRE_NON_RESIZABLE (NOT_SUPPORTED on a
-  resizable VMO) and ALLOW_FAULTS (accepted).
+  may grow), but only with ALLOW_FAULTS: without it vmar_map refuses
+  (NOT_SUPPORTED, `TaskSyscalls.canFault`) a VMO that is resizable,
+  discardable, pager-backed or reading through to a pager (`pager != nil ||
+  readsFromPager`, also through a slice's or a reference's root), or a range
+  past its end. A client's pager that never supplies pages, or a client that
+  shrinks or discards a VMO, would otherwise fault or stall the server that
+  mapped it. Slices of a resizable VMO are refused at creation, a reference
+  to one is resizable itself, and a snapshot of a plain VMO is plain.
+  REQUIRE_NON_RESIZABLE stays (it refuses a resizable VMO even with the flag).
 - A pager VMO's grown space is a dirty zero interval (K14k's
   `ZeroInterval`): zeros owed to nobody, reported with IS_ZERO, handed
   back to the pager by WRITEBACK_BEGIN then END.
@@ -558,6 +565,12 @@ copy outside the lock; it is the vmo suite's `copyRace` now, reading
 through process_read_memory (V1 cut vmo_read, D37).
 
 ## The user pager (K13d)
+
+A pager VMO, and a snapshot that reads through to one, maps only with
+vmar_map's ALLOW_FAULTS (see "Past the end", `TaskSyscalls.canFault`):
+the mapper takes the faults, and so waits for the pager. The pager's own
+server (Taisce's fs, for its file VMOs) passes it, and so does a client of
+its mapped files; a server that maps a client's memory does not.
 
 The user pager, K13d (Kernel/Object/Pager.swift, User/PagerSyscalls.swift,
 syscalls 202-208; vmo.h; Todhchai's page cache and mmap for Taisce):

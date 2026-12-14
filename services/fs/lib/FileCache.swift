@@ -23,7 +23,7 @@ public final class MappedData: @unchecked Sendable {
 
   public init(_ map: consuming FsIPC.FileMap) throws(Status) {
     let size = try VMO.size(map.data)
-    mapping = try VMO.map(map.data, length: size, writable: false)
+    mapping = try VMO.map(map.data, length: size, writable: false, allowFaults: true)  // a paged file: its faults are meant
     table = try SlotTableMapping.shared(map.table)
     guard Int(map.slot) < MappedFile.slots else { throw .outOfRange }
     slot = unsafe MappedSlot(unsafe: table.mapping.address, slot: Int(map.slot))

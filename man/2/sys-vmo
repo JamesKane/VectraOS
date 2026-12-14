@@ -43,7 +43,8 @@ enum VMO {
   static func setCachePolicy(_ vmo: borrowing Handle,
                              _ policy: CachePolicy) throws(Status)
   static func map(_ vmo: borrowing Handle, offset: Int = 0, length: Int,
-                  writable: Bool = true) throws(Status) -> Mapping
+                  writable: Bool = true,
+                  allowFaults: Bool = false) throws(Status) -> Mapping
   static func setSize(_ vmo: borrowing Handle, _ size: Int) throws(Status)
   static var referenceChild: UInt32 { get }
   static func dontNeed(_ vmo: borrowing Handle, offset: UInt64,
@@ -103,6 +104,8 @@ A release build (vx-build(1)) refuses it however it is booted.
 `setCachePolicy` sets how the VMO's mappings are cached, one of `CachePolicy`; it works only while the VMO has no mappings (`vmo_set_cache_policy(2)`).
 
 `map` maps `length` bytes of the VMO from `offset`, a multiple of the page size, into this process, writable unless `writable` is false.
+Without `allowFaults` a VMO that could fault or stall the mapper is `notSupported`: a resizable, discardable or pager-backed one (or a reference, slice or snapshot of one), or a range past its end (`vmar_map(2)`).
+Pass it only where the mapper means to take those faults, as a pager's server does for its own VMOs.
 The `Mapping` unmaps itself when dropped.
 It keeps the VMO alive.
 Its `address` and `length` locate the memory.

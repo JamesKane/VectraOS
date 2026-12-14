@@ -31,6 +31,12 @@ matches the pinned tree where upstream docs or expectations say otherwise).
   addrs_count << 32`, eight arguments in six registers),
   pager_query_dirty_ranges (`pager | vmo << 32`, actual and avail through
   one `size_t out[2]`). Kind: deliberate. Impact: library wrappers.
+- **vmar_map enforces ALLOW_FAULTS for resizable and pager-backed VMOs too**
+  — Zircon refuses only a discardable VMO without it and leaves a TODO
+  for resizable and pager-backed ones; croi refuses all of them, and a
+  mapping past a VMO's end, so a server that maps a client's VMO cannot be
+  faulted or stalled by the client's shrink, discard or pager. Kind:
+  deliberate. Impact: a mapper of files or growing memory passes the flag.
 - **vmar_unmap_handle_close_thread_exit is a syscall** (75) — Zircon's is
   vDSO code; a failed close raises an undefined-instruction exception (as
   Zircon's vDSO traps). Kind: deliberate. Impact: none for callers.
