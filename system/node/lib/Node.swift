@@ -311,6 +311,11 @@ public enum NodeIPC {
     /// server has it. Nothing is answered: a server that can't serve it
     /// closes it, as its peer then sees.
     @since(7) @oneway func clone(_ node: consuming Handle)
+    /// What a `watch` sends: a change to the watched node, in order. A
+    /// server keeps at most 1024 changes unread on a channel; past that it
+    /// sends one `overflow` (look again) and drops the rest until the reader
+    /// has read, so a watcher that stops reading is never a cost to anyone.
+    /// A `watch` of `since` replays its backlog the same way.
     @event func changed(_ change: Change)
   }
 }

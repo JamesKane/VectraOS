@@ -251,7 +251,14 @@ func drain(_ end: borrowing Handle) -> Int {
   }
   for i in 0..<3600 { _ = try root.makeFile("f\(i)") }
   try barrier()
+  // Read to the `overflow` (the deadline only ends a check that would
+  // hang); then nothing more is on its way.
   var seen: [NodeIPC.ChangeKind] = []
+  while seen.last != .overflow {
+    guard case .changed(let c)? = try? watcher.nextEvent(deadline: Clock.monotonic() + 30_000_000_000) else { break }
+    seen.append(c.kind)
+  }
+  try barrier()
   while let e = try? watcher.nextEvent(deadline: 0) { if case .changed(let c) = e { seen.append(c.kind) } }
   #expect(seen.count == ChangeQueue.cap + 1)
   #expect(seen.last == .overflow)
