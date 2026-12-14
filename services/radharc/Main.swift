@@ -704,7 +704,7 @@ final class WindowState: @unchecked Sendable {
     lateGPU()
     var d = scene.takeDamage()
     guard !d.isEmpty else { return }
-    shadowSecurity.composed(trusted: trusted)
+    shadowSecurity.composed(trusted: trusted, locked: scene.locked, panel: scene.promptLayout?.panel)
     // A frame the GPU draws into a target the display shows as it is: no copy, nothing read by the CPU. It is shown
     // after the state's lock is dropped (`showDirect`): the driver's present returns at the display's latch, up to a
     // frame later, and a window's present waits for the lock.
@@ -2896,7 +2896,7 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
         state.lock.withLock {
           let (x, y) = state.probe
           guard x >= 0, y >= 0, x < state.scene.width, y < state.scene.height else { return "outside\n" }
-          if state.scene.promptLayout?.panel.contains(x, y) == true || !state.shadowSecurity.mayRead(trusted: state.trusted) {
+          if state.shadowSecurity.hidesPixel(x, y, locked: state.scene.locked, panel: state.scene.promptLayout?.panel) {
             return "000000\n"
           }
           // A frame shown as it is isn't in the shadow: the GPU copies it there for this.

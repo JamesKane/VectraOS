@@ -120,7 +120,7 @@ Escape is deny.
 A key's question has fields to type, a secret's drawn as bullets; tab goes to the next field, and return answers once.
 Its text is what `/dev/kbd` says was typed, shifted as typed.
 The prompt also frames the file chooser when a window calls `choose` (radharc-window(5)): a client whose manifest says `grant windows chooser` (tracker(4)) registers a `Chooser` channel at `chooser` (radharc-chooserprovider(5), radharc-chooser(5)), Radharc opens a view for it inside the prompt's panel and forwards keys, pointer and wheel to the view while the prompt's Cancel and Open or Save buttons stay under the half-second rule, and on confirm passes the confined file handle from `Chooser.confirm` back to the calling window (`chosen`).
-`pixel` reads the panel as black, so that what a client reads from the screen never holds it.
+`pixel` reads the panel as black, so that what a client reads from the screen never holds it: where it was too, until the next frame is composed without it, and every pixel while the lock screen is up or was in the last frame composed; the desk beneath a prompt reads as it is, dimmed.
 
 Radharc holds the clipboard: one entry, the representations of one thing, each a MIME type and its bytes, such as a text and an image of the same selection.
 Radharc keeps a copy of the entry, so it lasts after the client that wrote it has gone, until another entry replaces it whole or Radharc stops.
