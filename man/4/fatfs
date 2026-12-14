@@ -24,7 +24,7 @@ A partition that holds no FAT32 volume (FAT12, FAT16 or exFAT, or another file s
 ## The installed system's ESP
 
 `--system` names no partition: it serves the ESP of an installed VectraOS (install(8)).
-Waiting for devmgr's `--bound` status to say it has bound its devices, as fs(4) does, it looks through the partitions of every fixed disk (not a stick's, `/dev/sdU`) for the first that holds a FAT32 volume with `EFI/vectra`, `croi/kernel.elf` and `croi/bootfs.img`, which the installer writes, opening each read only and a partition that isn't FAT32 only to find that out.
+Waiting for devmgr's `--bound` status to say every driver has answered (`unanswered 0`), as fs(4) does, it looks through the partitions of every fixed disk (not a stick's, `/dev/sdU`) for the first that holds a FAT32 volume with `EFI/vectra`, `croi/kernel.elf` and `croi/bootfs.img`, which the installer writes, opening each read only and a partition that isn't FAT32 only to find that out.
 So the partition the machine booted from is the one served without the installer recording its place, and another system's ESP, which has none of these, is never opened for writing.
 The service is `esp` in an image that has it, `esp.manifest`: a volume with no installed system on a fixed disk (an image started by `vx remote boot`, or the installer's stick) still answers, with a `status` that says `no ESP of an installed system on a fixed disk` and no `volume`, so that the images that use it start.
 Two installed systems on the machine are told apart by nothing: the first partition found is served.

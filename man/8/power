@@ -8,14 +8,14 @@ keys power cppc cpc performance frequency clock thermal temperature trip passive
 power sets how fast the CPUs run and keeps the machine within its thermal limits.
 It is a service, started by launcher(8) from its manifest (manifest(6)), which gives it devmgr(8)'s tree, the CPU system resource (`cpucontrol`) and no memory-mapped resource.
 
-It reads devmgr's `cpus` once devmgr has loaded ACPI's namespace, or once devmgr has bound its drivers (`bound` in its `status`) where it is empty or holds a devicetree's CPUs: each processor's `_CPC` (ACPI's CPPC), its performance levels and its desired-performance register.
-For each CPU whose register is in memory (SystemMemory, 8 to 64 bits at bit 0), it writes the CPU's highest level by a `cppc <address> <level> <bits>` line to the ctl of the SCMI agent, scmi(3), which owns the register's page and which devmgr mounts at `/dev/scmi`; power waits for devmgr to have bound its drivers first.
+It reads devmgr's `cpus` once devmgr has loaded ACPI's namespace, or once every driver has answered devmgr (`unanswered 0` in its `status`) where it is empty or holds a devicetree's CPUs: each processor's `_CPC` (ACPI's CPPC), its performance levels and its desired-performance register.
+For each CPU whose register is in memory (SystemMemory, 8 to 64 bits at bit 0), it writes the CPU's highest level by a `cppc <address> <level> <bits>` line to the ctl of the SCMI agent, scmi(3), which owns the register's page and which devmgr mounts at `/dev/scmi`; power waits for every driver to have answered devmgr first.
 It maps no register itself.
 A register in a page the agent wasn't granted, or a machine with no SCMI agent, leaves that CPU at firmware's level: the write is refused, `status` says `registers not written` and counts the refusals, and the console says so.
 On the Orange Pi 6 Plus that is 12 CPUs whose registers are SCMI's fast channels in one page, to between 1800 and 2600 MHz, about 1.3 times firmware's level by the chain below.
 Before and after, it times a chain of five million dependent multiplies, which takes time in proportion to the clock it runs at, and says both.
 On a devicetree machine devmgr's `cpus` gives each CPU's operating points instead, each a rate and the voltage it needs, and the drivers of its clock and its supply (devmgr(8)).
-power takes them once devmgr has bound its drivers, leaving out a CPU whose clock's driver doesn't run, whose supply's driver doesn't, or which has no points; the CPUs on one clock move together.
+power takes them once every driver has answered devmgr, leaving out a CPU whose clock's driver doesn't run, whose supply's driver doesn't, or which has no points; the CPUs on one clock move together.
 A step's point is the fastest at or below the rate as far from the slowest point toward the fastest as the step is toward 8: on the Orange Pi RV2, 614.4 MHz at 0 and 1, 819.2 MHz at 2 to 4, 1228.8 MHz at 5 to 7, and 1.6 GHz at 8.
 Each move is written through the drivers' `ctl` files, in order: every supply raised to the most its CPUs then need (`voltage <regulator> <microvolts>`, p1(3)), then every clock (`clock <id> rate <hz>`, k1-syscon(3)), then every supply lowered; so a voltage is raised before the clock it lets run faster, and a clock slowed before its voltage drops.
 The first move, from firmware's point, which power doesn't know, first raises each supply to the most any point needs, unless its driver's `status` reads it there or above.

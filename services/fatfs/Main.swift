@@ -135,7 +135,10 @@ func serveNoSystem(_ start: Startup) -> Never {
     if let bound {
       while Clock.monotonic() < giveUp {
         let lines = (ns.readText(bound) ?? "").utf8.split(separator: 0x0A)
-        if let last = lines.last, last.starts(with: "bound ".utf8) { break }
+        // `bound N unanswered 0`: every driver has answered.
+        if let last = lines.last, last.starts(with: "bound ".utf8), last.reversed().starts(with: " unanswered 0".utf8.reversed()) {
+          break
+        }
         sleep(until: Clock.monotonic() + 10_000_000)
       }
       // The disks are bound: an installed system's ESP is there now or isn't (D202), a partition named gets its 10 s.

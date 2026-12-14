@@ -332,7 +332,9 @@ enum Installer {
     let noStick = options.stick.map { NodeIPC.same($0, "none") } ?? false
     let settled = Clock.monotonic() + 30_000_000_000
     func bound() -> Bool {
-      lines(ns.readText("/mnt/devmgr/status") ?? "").last.map { starts($0.first ?? "", with: "bound") } ?? false
+      // `bound N unanswered 0`: every driver has answered.
+      let last = lines(ns.readText("/mnt/devmgr/status") ?? "").last ?? []
+      return last.count == 4 && NodeIPC.same(last[0], "bound") && NodeIPC.same(last[3], "0")
     }
     while Clock.monotonic() < settled, !(bound() && (stick != nil || noStick)) {
       sleep(until: Clock.monotonic() + 500_000_000)

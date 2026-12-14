@@ -18,6 +18,7 @@
 //                                #   bus address, where firmware says nothing (D182)
 //     sd F                       # a disk's sd(3) letter: /dev/sdF0, sdF1, ...
 //     poweroff                   # its ctl takes `poweroff`: the machine off
+//     rtc                        # its tree has a real-time clock: /dev/rtc0, rtc1, ...
 //     coherence noncoherent SRC  # its device's DMA coherence as observed, and where
 //     own-mmu                    # its device translates through tables the driver writes
 //     firmware PATH              # a file of bootfs's lib/firmware its host may read (D164)
@@ -132,6 +133,9 @@ public struct DriverManifest: Sendable {
   /// Its `ctl` takes `poweroff`, which turns the machine off: /dev/reboot's
   /// `poweroff` goes to it before the firmware.
   public var powerOff = false
+  /// Its tree has an `rtc`, a real-time clock, which devmgr mounts as a
+  /// /dev/rtc<n>.
+  public var rtc = false
   /// Its device's DMA coherence as observed, which wins over `_CCA`
   /// (`coherence coherent|noncoherent SOURCE...`), and where it was observed.
   public var coherence: Bool?
@@ -216,7 +220,7 @@ public struct DriverIndex: Sendable {
   }
 
   /// The directives a driver's manifest takes (driver(6)).
-  public static let directives: [StaticString] = ["driver", "class", "describe", "fallback", "dma-bits", "dma-window", "sd", "poweroff", "coherence", "own-mmu", "power-up", "power-clocks", "power-resets", "power-write", "reset-pulse", "firmware", "leave", "reason", "match"]
+  public static let directives: [StaticString] = ["driver", "class", "describe", "fallback", "dma-bits", "dma-window", "sd", "poweroff", "rtc", "coherence", "own-mmu", "power-up", "power-clocks", "power-resets", "power-write", "reset-pulse", "firmware", "leave", "reason", "match"]
 
   /// Manifests, one after another (a driver starts at its `driver` line),
   /// read as directives (D86).
@@ -295,6 +299,9 @@ public struct DriverIndex: Sendable {
       } else if same(directive, "poweroff") {
         guard rest.isEmpty else { throw fail("'poweroff' takes nothing") }
         drivers[i].powerOff = true
+      } else if same(directive, "rtc") {
+        guard rest.isEmpty else { throw fail("'rtc' takes nothing") }
+        drivers[i].rtc = true
       } else if same(directive, "coherence") {
         guard rest.count >= 2, same(rest[0], "coherent") || same(rest[0], "noncoherent") else {
           throw fail("'coherence' takes 'coherent' or 'noncoherent' and where it was observed")

@@ -7,3 +7,5 @@ class power
 match dt spacemit,p1
 # Its ctl's `poweroff` turns the board off: /dev/reboot's goes to it.
 poweroff
+# Its tree has an `rtc`: devmgr binds it at /dev/rtc<n>.
+rtc

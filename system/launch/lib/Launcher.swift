@@ -98,8 +98,6 @@ public final class Launcher: @unchecked Sendable {
   final class Readiness: @unchecked Sendable {
     let lock = Lock()
     var error: LaunchError?
-    /// The wait has ended; `start` has stopped waiting for it.
-    var done = false, abandoned = false
   }
 
   /// A service and its current instance.
@@ -516,73 +514,18 @@ public final class Launcher: @unchecked Sendable {
 
   /// Reads the manifests and starts every service, each after those it
   /// uses are ready. Any error stops the launch, with its file and line.
-  /// With `patience`, no service is waited for longer than that: one that
-  /// doesn't answer in time is left to its own thread, which calls `late`
-  /// when it does (with nil) or can't (with why), and what `start` was asked
-  /// for carries on. So one silent service doesn't hold the others.
-  /// What it returns is the services it stopped waiting for.
-  @discardableResult
-  public func start(_ files: [(path: String, text: String)], patience: Int64? = nil,
-                    late: (@Sendable (String, LaunchError?) -> Void)? = nil) throws(LaunchError) -> [String] {
-    var left: [String] = []
+  public func start(_ files: [(path: String, text: String)]) throws(LaunchError) {
     var manifests: [Manifest] = []
     for f in files { manifests.append(try Manifest(file: f.path, text: f.text)) }
     let order = try launchOrder(manifests, programs: programs.map { $0.name })
-    for m in manifests {
-      for r in m.resources where !locked({ grantableResources.contains { $0.kind == r.kind } }) {
-        throw m.error(r.line, "no '\(r.kind.name)' resource to grant")
-      }
-      if m.programsLine != 0 && locked({ grantableBootfs }) == 0 { throw m.error(m.programsLine, "no bootfs to grant") }
-      if m.librariesLine != 0 && locked({ grantableBootfs }) == 0 { throw m.error(m.librariesLine, "no bootfs to grant") }
-      if m.bootfsLine != 0 && locked({ grantableBootfs }) == 0 { throw m.error(m.bootfsLine, "no bootfs to grant") }
-      if m.bootDataLine != 0 && locked({ grantableBootData }) == 0 {
-        throw m.error(m.bootDataLine, "no boot data to grant")
-      }
-      if m.debuglogLine != 0 && locked({ grantableDebuglog.ring }) == 0 {
-        throw m.error(m.debuglogLine, "no debuglog to grant")
-      }
-      if m.clockLine != 0 && locked({ utcPage }) == 0 { throw m.error(m.clockLine, "no UTC page to grant") }
-      if m.tracingLine != 0 && locked({ grantableTracing }) == 0 {
-        throw m.error(m.tracingLine, "no tracing resource to grant")
-      }
-      if m.infoLine != 0 && locked({ grantableInfo }) == 0 { throw m.error(m.infoLine, "no info resource to grant") }
-      if m.profileLine != 0 && locked({ grantableProfile }) == 0 {
-        throw m.error(m.profileLine, "no profile resource to grant")
-      }
-      if m.gpuPriorityLine != 0 && locked({ grantableGPUPriority }) == 0 {
-        throw m.error(m.gpuPriorityLine, "no GPU priority resource to grant")
-      }
-      if m.cpuControlLine != 0 && locked({ grantableCPUControl }) == 0 {
-        throw m.error(m.cpuControlLine, "no CPU resource to grant")
-      }
-      if m.powerLine != 0 && locked({ grantablePower }) == 0 { throw m.error(m.powerLine, "no power resource to grant") }
-      if m.iommuLine != 0 && locked({ grantableIOMMU }) == 0 { throw m.error(m.iommuLine, "no IOMMU resource to grant") }
-      if m.msiLine != 0 && locked({ grantableMSI }) == 0 { throw m.error(m.msiLine, "no MSI resource to grant") }
-      if m.reloadLine != 0 && locked({ grantableReload }) == 0 {
-        throw m.error(m.reloadLine, "no VMEX resource to grant (only images that push have one)")
-      }
-    }
+    for m in manifests { try checkGrantable(m) }
     startThreads()
     // Started one after another, each as soon as it has begun, and waited for
     // on a thread of its own: only what uses a service, and at the end the
     // launch, wait for it.
     var pending: [(name: String, thread: UInt32, outcome: Readiness)] = []
     func finish(_ p: (name: String, thread: UInt32, outcome: Readiness)) throws(LaunchError) {
-      if p.thread != 0 {
-        let thread = Handle(raw: p.thread)
-        if let patience {
-          _ = try? thread.wait(for: Signals.terminated, deadline: Clock.monotonic() + patience)
-          let waiting = p.outcome.lock.withLock {
-            p.outcome.abandoned = !p.outcome.done
-            return p.outcome.abandoned
-          }
-          if waiting {
-            left.append(p.name)
-            return
-          }
-        }
-        try? Thread.join(thread)
-      }
+      if p.thread != 0 { try? Thread.join(Handle(raw: p.thread)) }
       if let error = p.outcome.lock.withLock({ p.outcome.error }) { throw error }
     }
     func awaiting(_ name: String) throws(LaunchError) {
@@ -592,22 +535,7 @@ public final class Launcher: @unchecked Sendable {
     }
     for m in order {
       for g in m.grants where !NodeIPC.same(g.service, "env") { try awaiting(g.service) }
-      let service: Service
-      do throws(Status) {
-        // Under its note group's job (`notegroup`, started first), or the
-        // launcher's.
-        let group = locked { services.first { !m.noteGroup.isEmpty && NodeIPC.same($0.manifest.service, m.noteGroup) } }
-        let made = if let group { try Job.create(parent: group.job) } else { try Job.create(parent: job) }
-        mutex.lock()
-        service = Service(m, index: services.count, job: made)
-        services.append(service)
-        mutex.unlock()
-        // Named after its service (not every kernel can).
-        try? service.job.setName(m.service)
-      } catch {
-        throw LaunchError("\(m.file): can't make a job: \(error.rawValue)")
-      }
-      if m.grants.contains(where: { $0.viaSvc }) || m.launcherLine != 0 || m.machineLine != 0 || m.hotLine != 0 { try buildSvc(service) }
+      let service = try add(m)
       // An app waits to be asked for.
       if m.app != nil {
         locked { service.state = "stopped" }
@@ -615,31 +543,101 @@ public final class Launcher: @unchecked Sendable {
       }
       let begun = try begin(service)
       let outcome = Readiness()
-      let name = m.service
-      let wait: @Sendable () -> Void = { [self] in
-        var failure: LaunchError?
-        do throws(LaunchError) { try awaitReady(service, instance: begun.instance, export: begun.export) } catch {
-          failure = error
-        }
-        let abandoned = outcome.lock.withLock {
-          outcome.error = failure
-          outcome.done = true
-          return outcome.abandoned
-        }
-        if abandoned { late?(name, failure) }
-      }
-      if let thread = try? Thread.spawn(wait) {
-        pending.append((m.service, thread.release(), outcome))
-      } else {
-        wait()
-        try finish((m.service, 0, outcome))
-      }
+      let thread = waiter(service, begun) { error in outcome.lock.withLock { outcome.error = error } }
+      pending.append((m.service, thread, outcome))
     }
     while let p = pending.first {
       pending.removeFirst()
       try finish(p)
     }
-    return left
+  }
+
+  /// Starts the one service `file` describes and returns once its process
+  /// runs, without waiting for its answer: `answered` is called, on a thread
+  /// of its own, with nil when it has answered, or with why it can't. There
+  /// is no time limit. It isn't an app, and what it uses must have answered.
+  public func startUnawaited(_ file: (path: String, text: String),
+                             answered: @escaping @Sendable (LaunchError?) -> Void) throws(LaunchError) {
+    let m = try Manifest(file: file.path, text: file.text)
+    try checkGrantable(m)
+    startThreads()
+    let service = try add(m)
+    let thread = waiter(service, try begin(service), answered)
+    if thread != 0 { _ = Handle(raw: thread) }  // closed, not waited for
+  }
+
+  /// Waits for an instance that has begun on a thread of its own, which
+  /// hands how that went to `done`: the thread's handle, or 0 where there
+  /// is none and it has been waited for here.
+  private func waiter(_ service: Service, _ begun: (instance: Int, export: Export?),
+                      _ done: @escaping @Sendable (LaunchError?) -> Void) -> UInt32 {
+    let wait: @Sendable () -> Void = { [self] in
+      var failure: LaunchError?
+      do throws(LaunchError) { try awaitReady(service, instance: begun.instance, export: begun.export) } catch {
+        failure = error
+      }
+      done(failure)
+    }
+    if let thread = try? Thread.spawn(wait) { return thread.release() }
+    wait()
+    return 0
+  }
+
+  /// A service made from `m`, with its job and its /svc; not yet started.
+  private func add(_ m: Manifest) throws(LaunchError) -> Service {
+    let service: Service
+    do throws(Status) {
+      // Under its note group's job (`notegroup`, started first), or the
+      // launcher's.
+      let group = locked { services.first { !m.noteGroup.isEmpty && NodeIPC.same($0.manifest.service, m.noteGroup) } }
+      let made = if let group { try Job.create(parent: group.job) } else { try Job.create(parent: job) }
+      mutex.lock()
+      service = Service(m, index: services.count, job: made)
+      services.append(service)
+      mutex.unlock()
+      // Named after its service (not every kernel can).
+      try? service.job.setName(m.service)
+    } catch {
+      throw LaunchError("\(m.file): can't make a job: \(error.rawValue)")
+    }
+    if m.grants.contains(where: { $0.viaSvc }) || m.launcherLine != 0 || m.machineLine != 0 || m.hotLine != 0 { try buildSvc(service) }
+    return service
+  }
+
+  /// Whether what `m` asks to be granted is there to grant.
+  private func checkGrantable(_ m: Manifest) throws(LaunchError) {
+    for r in m.resources where !locked({ grantableResources.contains { $0.kind == r.kind } }) {
+      throw m.error(r.line, "no '\(r.kind.name)' resource to grant")
+    }
+    if m.programsLine != 0 && locked({ grantableBootfs }) == 0 { throw m.error(m.programsLine, "no bootfs to grant") }
+    if m.librariesLine != 0 && locked({ grantableBootfs }) == 0 { throw m.error(m.librariesLine, "no bootfs to grant") }
+    if m.bootfsLine != 0 && locked({ grantableBootfs }) == 0 { throw m.error(m.bootfsLine, "no bootfs to grant") }
+    if m.bootDataLine != 0 && locked({ grantableBootData }) == 0 {
+      throw m.error(m.bootDataLine, "no boot data to grant")
+    }
+    if m.debuglogLine != 0 && locked({ grantableDebuglog.ring }) == 0 {
+      throw m.error(m.debuglogLine, "no debuglog to grant")
+    }
+    if m.clockLine != 0 && locked({ utcPage }) == 0 { throw m.error(m.clockLine, "no UTC page to grant") }
+    if m.tracingLine != 0 && locked({ grantableTracing }) == 0 {
+      throw m.error(m.tracingLine, "no tracing resource to grant")
+    }
+    if m.infoLine != 0 && locked({ grantableInfo }) == 0 { throw m.error(m.infoLine, "no info resource to grant") }
+    if m.profileLine != 0 && locked({ grantableProfile }) == 0 {
+      throw m.error(m.profileLine, "no profile resource to grant")
+    }
+    if m.gpuPriorityLine != 0 && locked({ grantableGPUPriority }) == 0 {
+      throw m.error(m.gpuPriorityLine, "no GPU priority resource to grant")
+    }
+    if m.cpuControlLine != 0 && locked({ grantableCPUControl }) == 0 {
+      throw m.error(m.cpuControlLine, "no CPU resource to grant")
+    }
+    if m.powerLine != 0 && locked({ grantablePower }) == 0 { throw m.error(m.powerLine, "no power resource to grant") }
+    if m.iommuLine != 0 && locked({ grantableIOMMU }) == 0 { throw m.error(m.iommuLine, "no IOMMU resource to grant") }
+    if m.msiLine != 0 && locked({ grantableMSI }) == 0 { throw m.error(m.msiLine, "no MSI resource to grant") }
+    if m.reloadLine != 0 && locked({ grantableReload }) == 0 {
+      throw m.error(m.reloadLine, "no VMEX resource to grant (only images that push have one)")
+    }
   }
 
   /// `service`'s state as `status` says it (`running`, `starting`,

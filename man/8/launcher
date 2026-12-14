@@ -17,6 +17,7 @@ It reads every manifest in bootfs's `etc/manifests/` (manifest(6)), checks them 
 A service starts after every service it uses has answered on its tree; services marked `early` start first.
 The launcher waits for that answer as long as it takes, with no time limit: it comes, or the service ends or closes its export, and then the instance is ended and its state is `failed`.
 A service that stays silent is `starting` in `status`, and the log says once, after 5 seconds, that it is still waited for; only the services that use it, and the end of the launch, wait for it.
+devmgr(8), which runs its drivers with a launcher of its own, starts each without waiting for another's answer, and holds up only the drivers of the devices that need it.
 Once a service has answered, each later call the launcher makes on its tree (a new `/svc` or mount, the reconnection of its users after a restart) is bounded at 5 seconds, so one that hangs later can't hang the launcher; a reconnection that fails ends the instance as a service that didn't answer.
 A caller that opens a service that hasn't answered yet, or is being restarted, waits 5 seconds at most for it, and each call on what it opened at the service's root is bounded the same.
 An app (a manifest's `app`) isn't started at boot: it starts when `ctl`'s `start` asks for it, and nothing may use it.
