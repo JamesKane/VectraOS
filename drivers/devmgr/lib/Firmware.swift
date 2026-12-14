@@ -217,6 +217,9 @@ public final class MachineHost<Config: ConfigSpace>: ACPIHost, @unchecked Sendab
   public func timer() -> UInt64 { UInt64(Clock.monotonic() / 100) }
   public func debug(_ text: [UInt8]) { note("debug " + String(decoding: text, as: UTF8.self)) }
   public func fatal(type: UInt8, code: UInt32, argument: UInt64) { note("fatal \(type) \(code) \(argument)") }
+  public func namespaceFull(_ nodes: Int) {
+    Log.warning("devmgr: acpi: the namespace is full (\(nodes) objects): definitions fail from here")
+  }
 
   /// A word written to system memory through the host's mapping (a
   /// record's `power-write`).

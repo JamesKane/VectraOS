@@ -214,4 +214,6 @@ final class RecordingHost: ACPIHost {
   }
   func debug(_ text: [UInt8]) { debugged.append(String(decoding: text, as: UTF8.self)) }
   func fatal(type: UInt8, code: UInt32, argument: UInt64) { fatals += 1 }
+  var full: [Int] = []
+  func namespaceFull(_ nodes: Int) { full.append(nodes) }
 }

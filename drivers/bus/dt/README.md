@@ -13,13 +13,15 @@ the boot data carries it; `lib/fdt` reads it in place).
   bus leaves them, and what the kernel owns (the PLIC, APLIC, IMSICs, CLINT,
   GIC and its ITS, the arch timer) is not a device.
 - **Ranges:** each `reg` range, translated to the CPU's address through
-  each bus's `ranges` up to the root; one no bus translates is noted.
+  each bus's `ranges` up to the root; one no bus translates, or whose
+  address runs past the top, is noted.
 - **Interrupts:** `interrupts` on the node's `interrupt-parent` (its own
   or a bus's above it), or `interrupts-extended`, followed through each
   nexus's `interrupt-map` (and `interrupt-map-mask`) to a controller. On
   the kernel's controller an interrupt is its GSI: a PLIC's or APLIC's
   source, a GIC's SPI from 32 or PPI from 16, its trigger from the
-  flags cell (level-high without one). On another controller (a GPIO
+  flags cell (level-high without one). A GIC specifier that is no SPI
+  (0-987) or PPI (0-15) is noted as unresolved. On another controller (a GPIO
   block's) it is a link to that controller's device.
 - **DMA:** coherent unless the nearest `dma-coherent` or
   `dma-noncoherent`, on the node or a bus above it, says otherwise; the
@@ -55,7 +57,9 @@ the boot data carries it; `lib/fdt` reads it in place).
 - **Implied links:** a binding's that no phandle names: the K1's PCIe
   PHYs' calibration from the combo PHY, and its APMU's `clock pll` to
   the PLL unit (D162).
-- **CPUs** (D161, `Cpus.swift`): each enabled `/cpus/cpu@N`, its hart,
+- **CPUs** (D161, `Cpus.swift`): each enabled `/cpus/cpu@N`, its hart
+  (`reg`, read by `/cpus`' `#address-cells`; a CPU whose value is past 32
+  bits is left out),
   its clock and its `cpu-supply` (links, their providers found as a
   device's are), and the points of its `operating-points-v2` table,
   `opp-hz` and `opp-microvolt`'s target, slowest first; devmgr lists

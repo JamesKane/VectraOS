@@ -5,7 +5,9 @@ space as a `ConfigSpace` (ECAM's window, or a test's model), every
 function reachable from a root bus (multi-function devices, the buses
 behind bridges, each followed once), each function's identity, its BARs
 sized as the specification has it (all ones written with decoding off,
-the mask read back, everything restored) and its capability list (at
+the mask read back, everything restored; a BAR whose type says 64-bit in
+the header's last register has no upper half and is none) and its
+capability list (at
 most 48 entries, so a looped list ends). Tier 0, so devmgr (item 7c)
 runs it on the device. ECAM only: q35 and both virt machines have it,
 and there is no 0xCF8 port access (D74).

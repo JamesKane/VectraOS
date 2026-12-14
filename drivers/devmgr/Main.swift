@@ -345,7 +345,7 @@ final class ACPIState<C: ConfigSpace>: @unchecked Sendable {
     guard let d = ns.lookup(Array(path.utf8)) else { throw ACPIError.notFound }
     var nodes = [d]
     for p in try ns.deviceProperties(d, host: host) where p.name.elementsEqual("power-supply".utf8) {
-      nodes += TDACPI.Namespace.referencedNodes(p.value)
+      nodes += ns.referencedNodes(p.value)
     }
     nodes += npuCoreDevices(&ns, d, host: host)
     var resources: [Int] = []

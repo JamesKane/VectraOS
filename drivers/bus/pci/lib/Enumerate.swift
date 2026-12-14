@@ -157,9 +157,14 @@ public func sizeBARs<C: ConfigSpace>(_ config: C, _ at: FunctionAddress, count: 
       continue
     }
     let is64 = (original >> 1) & 3 == 2
+    // 64-bit in the last register: there is no upper half, and so no BAR.
+    if is64, i + 1 >= count {
+      i += 2
+      continue
+    }
     var address = UInt64(original & 0xFFFF_FFF0)
     var fullMask = UInt64(mask & 0xFFFF_FFF0) | (is64 ? 0 : 0xFFFF_FFFF_0000_0000)
-    if is64, i + 1 < count {
+    if is64 {
       let high = config.read32(at, offset + 4)
       config.write32(at, offset + 4, 0xFFFF_FFFF)
       let highMask = config.read32(at, offset + 4)

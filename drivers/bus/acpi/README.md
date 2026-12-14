@@ -34,6 +34,20 @@ every arch) loads the tables this boot was given and checks what the
 corpus tests check, a PCI host bridge's `_CRS` and `_PRT`, and on amd64
 `\_S5` and the CMOS clock (PNP0B00).
 
+A method's objects leave the tree and free their slots when it returns,
+so a long-running namespace holds only what stays. A stored reference to
+such an object (`NodeRef`) names the slot and its generation: once the
+method has returned it reads as `uninitialized`. An object outside any
+method is never freed, so the host's node numbers stay, and a `Notify`
+on a method's object is dropped.
+
+The limits on running code (calls, nesting, steps, a loop's time) are one
+block of code's and everything it runs, a definition inside a method
+included; a table's own blocks each begin again. A method or a block of
+load-time code that is abandoned releases the mutexes it took. A store
+copies packages 256 deep at most. A `_PRT` source naming nothing routes
+nothing.
+
 Not yet: the budgets todhchai's `acpi-bench` judged (loading the largest
 DSDT, `_STA` across every device), which come with devmgr, where the
 interpreter runs for real; and userboot's `\_S5` byte scan, which goes

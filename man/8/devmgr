@@ -203,6 +203,8 @@ devmgr prints to the log what it found, `devmgr: <n> PCI functions, <n> ACPI dev
 Each driver gets its level from `croi.log=` (logging(2)), by its service's name or the driver's: `croi.log=scmi=debug`.
 The lines of the `acpi` and `iommus` files, and each device's power going up, down or quiesced as asked, are DEBUG (logging(2)).
 What failed in loading ACPI's namespace, an IOMMU unit refused, no IOMMU at all and a power change that left its device stuck or late are warnings; a device that couldn't be powered up before its first start is an error.
+A `_PRT` entry whose source names nothing routes no interrupt.
+A method's objects go when it returns and their room is used again; the namespace holds 2^20 objects, and the first definition it refuses for want of room is warned of once.
 An error that stops it begins `devmgr:`.
 
 # BUGS

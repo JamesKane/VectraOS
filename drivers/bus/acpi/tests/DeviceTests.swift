@@ -144,9 +144,9 @@ import Testing
   let gpu = ns.lookup("\\_SB.GPU")!, supply = ns.lookup("\\_SB.SUP")!, pprs = ns.lookup("\\_SB.SUP.PPRS")!
   let properties = try ns.deviceProperties(gpu, host: host)
   #expect(properties.map { $0.name } == [Array("power-supply".utf8), Array("mboxes".utf8), Array("gpu-microvolt".utf8)])
-  #expect(Namespace.referencedNodes(properties[0].value) == [supply])
-  #expect(Namespace.referencedNodes(properties[1].value) == [supply, gpu])
-  #expect(Namespace.referencedNodes(properties[2].value).isEmpty)
+  #expect(ns.referencedNodes(properties[0].value) == [supply])
+  #expect(ns.referencedNodes(properties[1].value) == [supply, gpu])
+  #expect(ns.referencedNodes(properties[2].value).isEmpty)
   #expect(try ns.deviceProperties(supply, host: host).isEmpty)
   #expect(try ns.powerResources(supply, host: host) == [pprs])
   #expect(try ns.powerResources(gpu, host: host).isEmpty)
