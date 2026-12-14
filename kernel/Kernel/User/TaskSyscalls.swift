@@ -180,17 +180,18 @@ extension Syscalls {
         }
     }
 
-    /// vmar_map_view(vmar | perms << 32, vmar_offset, vmo, vmo_offset, len),
+    /// vmar_map_view(vmar | options << 32, vmar_offset, vmo, vmo_offset, len),
     /// ext 7 (K15b): [vmar_offset, +len) of a reservation now shows the VMO
     /// range, replacing whatever views were there atomically. Rights as
     /// vmar_map's (the VMAR's CAN_MAP_*, the VMO handle's per permission);
     /// W^X but in a JIT reservation with a key; the ceiling for later
-    /// vmar_protect is the VMO handle's.
+    /// vmar_protect is the VMO handle's. The options are the permissions and
+    /// ALLOW_FAULTS, without which what vmar_map refuses is refused here.
     private static func vmarMapView(_ table: borrowing HandleTable, _ a: InlineArray<6, UInt64>) throws(Status) {
         let perms = UInt32(CROI_VM_PERM_READ | CROI_VM_PERM_WRITE | CROI_VM_PERM_EXECUTE) | UInt32(CROI_VM_PERM_GUARDED)
         let options = UInt32(truncatingIfNeeded: a[0] >> 32)
-        guard options & ~perms == 0 else { throw .invalidArgs }
-        let rights = try vmRights(options)
+        guard options & ~(perms | UInt32(CROI_VM_ALLOW_FAULTS)) == 0 else { throw .invalidArgs }
+        let rights = try vmRights(options & perms)
         let vmar = try table.get(UInt32(truncatingIfNeeded: a[0]), type: .vmar, rights: handleRights(rights))
         let v = VmarPointer(object: vmar.object).info
         guard a[1] <= v.size, a[4] <= v.size - a[1] else { throw .invalidArgs }
@@ -201,6 +202,10 @@ extension Syscalls {
         if vmoRights.contains(.read) { ceiling.insert(.read) }
         if vmoRights.contains(.write) { ceiling.insert(.write) }
         if vmoRights.contains(.execute) { ceiling.insert(.execute) }
+        // vmar_map's refusal, before the views there are touched.
+        if options & UInt32(CROI_VM_ALLOW_FAULTS) == 0, canFault(vmo, offset: a[3], size: a[4]) {
+            throw .notSupported
+        }
         try vm { () throws(VmError) in
             try Vmo.withBorrowed(vmo) { (borrowed: borrowing Vmo) throws(VmError) in
                 try UserAspace.withView(v.aspace) { (aspace: borrowing UserAspace) throws(VmError) in
