@@ -78,3 +78,23 @@ useful for looking into an image but not needed for V4's exit;
 - the crash harness passes every write prefix over the block class's
   flush semantics;
 - a file written survives a cold boot and a warm one.
+
+## Amended 2026-12-14: crash safety (the component review)
+
+- fsync has two barriers: the files' data, then the intent record, then
+  the record's own. One barrier let a record land without its data. A
+  failed write or flush there stops the engine, as a commit's does.
+- Format writes zeros over the whole intent region before the first
+  superblock. A record names no volume, and the record format is
+  unchanged.
+- A mount with a bitmap that fails its checksum is still refused, with no
+  fall back a group. `Engine.rebuildBitmap` rebuilds it from the trees.
+- A mount holds what the group before the newest one uses, until a commit,
+  when that group's superblock and bitmap still hold.
+- A node's child is one level below it, checked on every walk.
+- A snapshot's deletion never goes to the intent log, which has no record
+  of its frees: one whose commit fails is durable at the next commit, not
+  through an fsync.
+
+The cost is a second flush in an fsync that wrote data, which
+`fs.fsync_p99` has to be judged against on the board.

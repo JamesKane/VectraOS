@@ -351,3 +351,10 @@ move or delete files outside its directory. What changed:
 - **The change journal** keeps its last 65,536 records, cut at a commit
   by 4,096 at most, and never its newest, so no superblock change.
 - **A file is at most 2^50 bytes.**
+
+## Amended 2026-12-14: which superblock copies count
+
+Once a key has opened a slot, only the copies that key authenticates
+count. Before that, any copy with a keybag means ask for the key, so a
+newer plain copy on the disk doesn't make an encrypted volume read as
+plain. Rings that mix the two are not refused.

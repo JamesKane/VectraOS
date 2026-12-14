@@ -37,14 +37,16 @@ public struct BTree: Equatable, Sendable {
   {
     guard !root.isNull else { return nil }
     var p = root
+    var level: UInt16? = nil
     while true {
-      let n = try store.node(p)
+      let n = try store.node(p, level: level)
       if n.isLeaf {
         let i = n.lowerBound(key)
         guard i < n.count, n.compare(i, key) == 0 else { return nil }
         return try n.withEntry(i) { _, v throws(TaisceError) in try body(v) }
       }
       p = n.child(n.childIndex(key))
+      level = n.level - 1
     }
   }
 
@@ -67,13 +69,14 @@ public struct BTree: Equatable, Sendable {
                                              _ body: (Int, Span<UInt8>) throws(TaisceError) -> Void) throws(TaisceError)
   {
     guard !root.isNull, !keys.isEmpty else { return }
-    try get(root, keys, 0..<keys.count, &store, body)
+    try get(root, nil, keys, 0..<keys.count, &store, body)
   }
 
-  func get<S: NodeSource & ~Copyable>(_ p: NodePointer, _ keys: [[UInt8]], _ range: Range<Int>, _ store: inout S,
+  func get<S: NodeSource & ~Copyable>(_ p: NodePointer, _ level: UInt16?, _ keys: [[UInt8]], _ range: Range<Int>,
+                                      _ store: inout S,
                                       _ body: (Int, Span<UInt8>) throws(TaisceError) -> Void) throws(TaisceError)
   {
-    let n = try store.node(p)
+    let n = try store.node(p, level: level)
     if n.isLeaf {
       var i = n.lowerBound(keys[range.lowerBound])
       for k in range {
@@ -99,7 +102,7 @@ public struct BTree: Equatable, Sendable {
       } else {
         end = range.upperBound
       }
-      try get(n.child(c), keys, k..<end, &store, body)
+      try get(n.child(c), n.level - 1, keys, k..<end, &store, body)
       k = end
     }
   }
@@ -109,20 +112,20 @@ public struct BTree: Equatable, Sendable {
     -> (key: [UInt8], value: [UInt8])?
   {
     guard !root.isNull else { return nil }
-    return try floor(root, key, &store)
+    return try floor(root, nil, key, &store)
   }
 
-  func floor<S: NodeSource & ~Copyable>(_ p: NodePointer, _ key: [UInt8], _ store: inout S) throws(TaisceError)
-    -> (key: [UInt8], value: [UInt8])?
+  func floor<S: NodeSource & ~Copyable>(_ p: NodePointer, _ level: UInt16?, _ key: [UInt8], _ store: inout S)
+    throws(TaisceError) -> (key: [UInt8], value: [UInt8])?
   {
-    let n = try store.node(p)
+    let n = try store.node(p, level: level)
     if n.isLeaf {
       let i = n.childIndex(key) - 1  // the number of keys ≤ key, less one
       return i >= 0 ? (n.key(i), n.value(i)) : nil
     }
     var c = n.childIndex(key)
     while c >= 0 {
-      if let found = try floor(n.child(c), key, &store) { return found }
+      if let found = try floor(n.child(c), n.level - 1, key, &store) { return found }
       c -= 1  // everything in the earlier child is below `key`
     }
     return nil
@@ -148,16 +151,16 @@ public struct BTree: Equatable, Sendable {
   {
     guard !root.isNull, limit > 0 else { return }
     var left = limit
-    try collect(root, from, to, &left, &store, body)
+    try collect(root, nil, from, to, &left, &store, body)
   }
 
   /// Visits the subtree in order, from the child covering `from`.
-  func collect<S: NodeSource & ~Copyable>(_ p: NodePointer, _ from: [UInt8], _ to: [UInt8]?, _ left: inout Int,
-                                          _ store: inout S,
+  func collect<S: NodeSource & ~Copyable>(_ p: NodePointer, _ level: UInt16?, _ from: [UInt8], _ to: [UInt8]?,
+                                          _ left: inout Int, _ store: inout S,
                                           _ body: (Span<UInt8>, Span<UInt8>) throws(TaisceError) -> Void)
     throws(TaisceError)
   {
-    let n = try store.node(p)
+    let n = try store.node(p, level: level)
     if n.isLeaf {
       var i = n.lowerBound(from)
       while i < n.count, left > 0 {
@@ -172,7 +175,7 @@ public struct BTree: Equatable, Sendable {
     while c <= n.count, left > 0 {
       // A child whose lower bound is at or past `to` holds nothing wanted.
       if c > 0, let to, n.compare(c - 1, to) >= 0 { return }
-      try collect(n.child(c), from, to, &left, &store, body)
+      try collect(n.child(c), n.level - 1, from, to, &left, &store, body)
       c += 1
     }
   }
@@ -195,8 +198,22 @@ public struct BTree: Equatable, Sendable {
       root = .fresh(block)
       return
     }
-    let (updated, split) = try insert(root, key, value, &store)
+    let (updated, split) = try insert(root, nil, key, value, &store)
     try grow(updated, split, &store)
+    try collapse(&store)
+  }
+
+  /// Takes keyless nodes off the top: an internal root with one child
+  /// hands over to it, and an empty leaf root empties the tree. A delete
+  /// leaves one, and so does an insert whose shorter value let the root's
+  /// only two children merge.
+  mutating func collapse<D>(_ store: inout Store<D>) throws(TaisceError) {
+    while !root.isNull {
+      let r = try store.node(root)
+      guard r.count == 0 else { return }
+      store.freeNode(root)
+      root = r.isLeaf ? .null : r.child(0)
+    }
   }
 
   /// Takes `updated` as the root, and if it split, a new root above it.
@@ -214,10 +231,10 @@ public struct BTree: Equatable, Sendable {
 
   /// Inserts into the subtree `p` points at: its new pointer, and if it
   /// split, the separator and the new right node.
-  func insert<D>(_ p: NodePointer, _ key: [UInt8], _ value: [UInt8], _ store: inout Store<D>)
+  func insert<D>(_ p: NodePointer, _ level: UInt16?, _ key: [UInt8], _ value: [UInt8], _ store: inout Store<D>)
     throws(TaisceError) -> (NodePointer, (separator: [UInt8], right: NodePointer)?)
   {
-    var n = try store.node(p)
+    var n = try store.node(p, level: level)
     if n.isLeaf {
       let i = n.lowerBound(key)
       if i < n.count && n.compare(i, key) == 0 {
@@ -227,12 +244,14 @@ public struct BTree: Equatable, Sendable {
       }
     } else {
       let c = n.childIndex(key)
-      let (child, split) = try insert(n.child(c), key, value, &store)
+      let (child, split) = try insert(n.child(c), n.level - 1, key, value, &store)
       n.setChild(c, child)
       if let (separator, right) = split {
         Self.change(&n) { $0.insert(at: c, separator, right: right) }
-      } else if try store.node(child).used < Self.minFill {
-        // A value replaced by a shorter one shrinks its leaf as a delete does.
+      } else if try store.node(child).used < Self.minFill && n.count > 0 {
+        // A value replaced by a shorter one shrinks its leaf as a delete
+        // does. (A keyless node has no sibling to share with; `collapse`
+        // takes it away.)
         try rebalance(&n, c, &store)
       }
     }
@@ -297,16 +316,10 @@ public struct BTree: Equatable, Sendable {
   @discardableResult
   public mutating func delete<D>(_ key: [UInt8], _ store: inout Store<D>) throws(TaisceError) -> Bool {
     guard !root.isNull else { return false }
-    let (found, updated, split) = try delete(root, key, &store)
+    let (found, updated, split) = try delete(root, nil, key, &store)
     guard found else { return false }
     try grow(updated, split, &store)
-    // Shrink from the top: an empty leaf root empties the tree, and an
-    // internal root with one child hands over to it.
-    let r = try store.node(root)
-    if r.count == 0 {
-      store.freeNode(root)
-      root = r.isLeaf ? .null : r.child(0)
-    }
+    try collapse(&store)
     return true
   }
 
@@ -314,10 +327,10 @@ public struct BTree: Equatable, Sendable {
   /// under a quarter full. Whether the key was there, the subtree's
   /// pointer (unchanged if it wasn't), and a split if a longer separator
   /// overfilled it.
-  func delete<D>(_ p: NodePointer, _ key: [UInt8], _ store: inout Store<D>) throws(TaisceError)
+  func delete<D>(_ p: NodePointer, _ level: UInt16?, _ key: [UInt8], _ store: inout Store<D>) throws(TaisceError)
     -> (Bool, NodePointer, (separator: [UInt8], right: NodePointer)?)
   {
-    var n = try store.node(p)
+    var n = try store.node(p, level: level)
     if n.isLeaf {
       let i = n.lowerBound(key)
       guard i < n.count, n.compare(i, key) == 0 else { return (false, p, nil) }
@@ -325,7 +338,7 @@ public struct BTree: Equatable, Sendable {
       return (true, .fresh(try store.update(p, n)), nil)
     }
     let c = n.childIndex(key)
-    let (found, child, split) = try delete(n.child(c), key, &store)
+    let (found, child, split) = try delete(n.child(c), n.level - 1, key, &store)
     guard found else { return (false, p, nil) }
     n.setChild(c, child)
     if let (separator, right) = split {
@@ -341,7 +354,8 @@ public struct BTree: Equatable, Sendable {
   func rebalance<D>(_ parent: inout Node, _ c: Int, _ store: inout Store<D>) throws(TaisceError) {
     let l = c + 1 <= parent.count ? c : c - 1  // the pair (l, l + 1)
     let leftPointer = parent.child(l), rightPointer = parent.child(l + 1)
-    let left = try store.node(leftPointer), right = try store.node(rightPointer)
+    let left = try store.node(leftPointer, level: parent.level - 1)
+    let right = try store.node(rightPointer, level: parent.level - 1)
     // Everything in one node, in order (an internal pair pulls the separator down).
     var all = Node(level: left.level, capacity: 2 * Node.bytes + BTree.maxKey + 64)
     if !left.isLeaf { all.setChild(0, left.child(0)) }
@@ -369,15 +383,15 @@ public struct BTree: Equatable, Sendable {
   public mutating func write<D>(_ store: inout Store<D>, txg: UInt64, _ out: inout [(block: UInt64, bytes: [UInt8])])
     throws(TaisceError)
   {
-    root = try write(root, txg, &store, &out)
+    root = try write(root, nil, txg, &store, &out)
   }
 
-  func write<D>(_ p: NodePointer, _ txg: UInt64, _ store: inout Store<D>,
+  func write<D>(_ p: NodePointer, _ level: UInt16?, _ txg: UInt64, _ store: inout Store<D>,
                 _ out: inout [(block: UInt64, bytes: [UInt8])]) throws(TaisceError) -> NodePointer {
     guard !p.isNull, store.volume.allocator.isFresh(p.block) else { return p }
-    var n = try store.node(p)
+    var n = try store.node(p, level: level)
     if !n.isLeaf {
-      for i in 0...n.count { n.setChild(i, try write(n.child(i), txg, &store, &out)) }
+      for i in 0...n.count { n.setChild(i, try write(n.child(i), n.level - 1, txg, &store, &out)) }
       store.put(p.block, n)
     }
     out.append((p.block, n.page))
@@ -390,10 +404,14 @@ public struct BTree: Equatable, Sendable {
     guard !root.isNull else { return [] }
     if try store.node(root).isLeaf { return [root] }
     var out: [NodePointer] = []
-    var stack = [root]
-    while let p = stack.popLast() {
-      let n = try store.node(p)
-      if n.level == 1 { out += n.children } else { stack += n.children.reversed() }
+    var stack: [(p: NodePointer, level: UInt16?)] = [(root, nil)]
+    while let (p, level) = stack.popLast() {
+      let n = try store.node(p, level: level)
+      if n.level == 1 {
+        out += n.children
+      } else {
+        stack += n.children.reversed().map { ($0, n.level - 1) }
+      }
     }
     return out
   }
@@ -401,11 +419,14 @@ public struct BTree: Equatable, Sendable {
   /// Every node's first block, root first.
   public func nodeBlocks<D>(_ store: inout Store<D>) throws(TaisceError) -> [UInt64] {
     var out: [UInt64] = []
-    var stack = root.isNull ? [] : [root]
-    while let p = stack.popLast() {
+    var stack: [(p: NodePointer, level: UInt16?)] = root.isNull ? [] : [(root, nil)]
+    // More nodes than the volume holds: some are pointed at twice.
+    let most = store.volume.allocator.blockCount / UInt64(Layout.nodeBlocks)
+    while let (p, level) = stack.popLast() {
       out.append(p.block)
-      let n = try store.node(p)
-      stack += n.children
+      guard UInt64(out.count) <= most else { throw .corrupt(.node) }
+      let n = try store.node(p, level: level)
+      if !n.isLeaf { stack += n.children.map { ($0, n.level - 1) } }
     }
     return out
   }
@@ -425,17 +446,20 @@ public struct BTree: Equatable, Sendable {
     var stats = Stats()
     guard !root.isNull else { return stats }
     var leafDepth: Int? = nil
-    try check(root, lower: nil, upper: nil, depth: 1, isRoot: true, &leafDepth, &stats, &store)
+    try check(root, level: nil, lower: nil, upper: nil, depth: 1, isRoot: true, &leafDepth, &stats, &store)
     stats.depth = leafDepth ?? 0
     return stats
   }
 
-  func check<D>(_ p: NodePointer, lower: [UInt8]?, upper: [UInt8]?, depth: Int, isRoot: Bool, _ leafDepth: inout Int?,
-                _ stats: inout Stats, _ store: inout Store<D>) throws(TaisceError) {
+  func check<D>(_ p: NodePointer, level: UInt16?, lower: [UInt8]?, upper: [UInt8]?, depth: Int, isRoot: Bool,
+                _ leafDepth: inout Int?, _ stats: inout Stats, _ store: inout Store<D>) throws(TaisceError) {
+    guard store.volume.allocator.contains(Extent(start: p.block, count: UInt64(Layout.nodeBlocks))) else {
+      throw .corrupt(.tree(.blockNotAllocated))
+    }
     for b in p.block..<(p.block + UInt64(Layout.nodeBlocks)) where !store.volume.allocator.isUsed(b) {
       throw .corrupt(.tree(.blockNotAllocated))
     }
-    let n = try store.node(p)
+    let n = try store.node(p, level: level)
     // A written node (not changed in this group) must match its pointer.
     if !store.volume.allocator.isFresh(p.block), Checksum(of: n.page, key: store.volume.device.checksumKey) != p.checksum {
       throw .corrupt(.checksum(p.block))
@@ -462,8 +486,8 @@ public struct BTree: Equatable, Sendable {
     }
     guard n.count > 0 else { throw .corrupt(.tree(.childCount)) }
     for c in 0...n.count {
-      try check(n.child(c), lower: c == 0 ? lower : n.key(c - 1), upper: c == n.count ? upper : n.key(c),
-                depth: depth + 1, isRoot: false, &leafDepth, &stats, &store)
+      try check(n.child(c), level: n.level - 1, lower: c == 0 ? lower : n.key(c - 1),
+                upper: c == n.count ? upper : n.key(c), depth: depth + 1, isRoot: false, &leafDepth, &stats, &store)
     }
   }
 }

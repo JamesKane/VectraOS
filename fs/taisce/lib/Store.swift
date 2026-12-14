@@ -6,6 +6,18 @@ public protocol NodeSource: ~Copyable {
   mutating func node(_ pointer: NodePointer) throws(TaisceError) -> Node
 }
 
+extension NodeSource where Self: ~Copyable {
+  /// The node `pointer` points at, which must be at `level` (any, if nil:
+  /// a root). Every walk down a tree asks for one level less than the
+  /// node it came from, so its depth is bounded (`Node.maxLevel`) and it
+  /// can't come back to where it was, whatever the disk or the cache says.
+  mutating func node(_ pointer: NodePointer, level: UInt16?) throws(TaisceError) -> Node {
+    let n = try node(pointer)
+    if let level, n.level != level { throw .corrupt(.node) }
+    return n
+  }
+}
+
 /// The volume, and the B+tree nodes in memory: a cache of clean nodes
 /// (each checked against its pointer's checksum when read) up to a budget
 /// of bytes, and the nodes changed in this transaction group, until the

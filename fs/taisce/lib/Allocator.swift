@@ -55,6 +55,13 @@ public struct Allocator: Sendable {
   /// Blocks past their deferral that a reader might still be reading
   /// (S1f): the engine releases them once the epochs say none can.
   var retired: [UInt64]
+  /// Blocks the group before the mounted one uses and it doesn't: not
+  /// handed out until a group commits, so that a mount that had to fall
+  /// back to that group would still find them as it left them (the held
+  /// and deferred of a session, which a mount would otherwise forget).
+  /// Empty when there are none.
+  var fallback: [UInt64] = []
+  private(set) var fallbackCount: UInt64 = 0
   /// Bitmap blocks changed since each on-disk bitmap was last written, a
   /// flag each (no hashed set: tier 0 links without libm, which Set's
   /// sizing uses).
@@ -134,7 +141,39 @@ public struct Allocator: Sendable {
   static func reserve(_ blockCount: UInt64) -> UInt64 { min(128, blockCount / 32) }
 
   /// Freed blocks waiting to be available again: held, deferred or retired.
-  public var waitingCount: UInt64 { heldCount + deferredCount + retiredCount }
+  public var waitingCount: UInt64 { heldCount + deferredCount + retiredCount + fallbackCount }
+
+  /// Holds back the blocks `previous`, the last group's bitmap as stored,
+  /// has in use and this one has free.
+  mutating func holdForFallback(_ previous: [UInt8]) {
+    var mine = [UInt64](repeating: 0, count: words.count)
+    var n: UInt64 = 0
+    for i in words.indices {
+      mine[i] = previous.get(UInt64.self, at: i * 8) & ~words[i]
+      n += UInt64(mine[i].nonzeroBitCount)
+    }
+    if n > 0 {
+      fallback = mine
+      fallbackCount = n
+    }
+  }
+
+  /// A group committed: a fall back goes to the mounted group now, which
+  /// uses none of them.
+  mutating func dropFallback() {
+    fallback = []
+    fallbackCount = 0
+  }
+
+  /// Whether `e` lies wholly on the volume.
+  func contains(_ e: Extent) -> Bool { e.start <= blockCount && e.count <= blockCount - e.start }
+
+  /// `e`'s blocks, those of them the volume has: what an extent read from
+  /// the disk may say past its end is no block.
+  func blocks(_ e: Extent) -> Range<UInt64> {
+    guard e.start < blockCount else { return 0..<0 }
+    return e.start..<(e.start + Swift.min(e.count, blockCount - e.start))
+  }
 
   /// Blocks an allocation may take now: free and available, less the
   /// reserve unless it's open.
@@ -143,27 +182,28 @@ public struct Allocator: Sendable {
     return reserveOpen ? available : available - min(available, reserve)
   }
 
-  public func isUsed(_ block: UInt64) -> Bool { words[Int(block / 64)] & (1 << (block % 64)) != 0 }
+  public func isUsed(_ block: UInt64) -> Bool { block < blockCount && words[Int(block / 64)] & (1 << (block % 64)) != 0 }
 
   /// Whether `block` may be handed out: free, and not held or deferred.
   func isAvailable(_ block: UInt64) -> Bool {
     let w = Int(block / 64)
-    return (words[w] | held[w] | deferred[w] | retired[w]) & (1 << (block % 64)) == 0
+    return (words[w] | held[w] | deferred[w] | retired[w] | (fallback.isEmpty ? 0 : fallback[w])) & (1 << (block % 64)) == 0
   }
 
   /// Whether `block` was allocated in the current group.
-  public func isFresh(_ block: UInt64) -> Bool { fresh[Int(block / 64)] & (1 << (block % 64)) != 0 }
+  public func isFresh(_ block: UInt64) -> Bool { block < blockCount && fresh[Int(block / 64)] & (1 << (block % 64)) != 0 }
 
   /// Whether `block` may be rewritten in place: allocated in this group and
   /// not yet promised to an fsync.
   public func isRewritable(_ block: UInt64) -> Bool {
+    guard block < blockCount else { return false }
     let w = Int(block / 64), bit: UInt64 = 1 << (block % 64)
     return fresh[w] & bit != 0 && logged[w] & bit == 0
   }
 
   /// The intent log now names `e`.
   public mutating func pin(_ e: Extent) {
-    for b in e.start..<e.end {
+    for b in blocks(e) {
       touch(Int(b / 64))
       logged[Int(b / 64)] |= 1 << (b % 64)
     }
@@ -261,7 +301,7 @@ public struct Allocator: Sendable {
 
   /// Makes retired blocks available: no reader can see them any more.
   public mutating func release(retired e: Extent) {
-    for b in e.start..<e.end {
+    for b in blocks(e) {
       let w = Int(b / 64), bit: UInt64 = 1 << (b % 64)
       if retired[w] & bit != 0 { retiredCount -= 1 }
       retired[w] &= ~bit
@@ -280,10 +320,14 @@ public struct Allocator: Sendable {
     blockHashes[index] = nil
   }
 
-  mutating func markUsed(_ e: Extent) { for b in e.start..<e.end { set(b, used: true) } }
+  mutating func markUsed(_ e: Extent) { for b in blocks(e) { set(b, used: true) } }
 
   mutating func take(_ e: Extent) {
-    for b in e.start..<e.end {
+    for b in blocks(e) {
+      if !fallback.isEmpty, fallback[Int(b / 64)] & (1 << (b % 64)) != 0 {
+        fallback[Int(b / 64)] &= ~(1 << (b % 64))
+        fallbackCount -= 1
+      }
       set(b, used: true)
       fresh[Int(b / 64)] |= 1 << (b % 64)
     }
@@ -300,7 +344,10 @@ public struct Allocator: Sendable {
     var scanned: UInt64 = 0
     while needed > 0 && scanned < blockCount {
       // Skip whole unavailable words quickly.
-      if b % 64 == 0, words[Int(b / 64)] | held[Int(b / 64)] | deferred[Int(b / 64)] | retired[Int(b / 64)] == ~0 {
+      if b % 64 == 0,
+        words[Int(b / 64)] | held[Int(b / 64)] | deferred[Int(b / 64)] | retired[Int(b / 64)]
+          | (fallback.isEmpty ? 0 : fallback[Int(b / 64)]) == ~0
+      {
         let step = min(64, blockCount - b)
         scanned += step
         b = b + step == blockCount ? 0 : b + step
@@ -356,7 +403,7 @@ public struct Allocator: Sendable {
   /// Frees `e`. Blocks allocated in this group are available again at
   /// once; others are held until the group commits.
   public mutating func free(_ e: Extent) {
-    for b in e.start..<e.end {
+    for b in blocks(e) {
       set(b, used: false)
       let w = Int(b / 64), bit: UInt64 = 1 << (b % 64)
       if fresh[w] & bit != 0 && logged[w] & bit == 0 {
@@ -370,7 +417,7 @@ public struct Allocator: Sendable {
 
   /// Undoes an allocation made in this group.
   mutating func release(_ e: Extent) {
-    for b in e.start..<e.end {
+    for b in blocks(e) {
       set(b, used: false)
       fresh[Int(b / 64)] &= ~(1 << (b % 64))
     }

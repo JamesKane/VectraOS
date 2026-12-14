@@ -21,11 +21,17 @@ public struct Layout: Equatable, Sendable {
   /// Superblock slots in each ring (head and footer).
   public static let ringSlots: UInt64 = 4
 
+  /// Blocks of one bitmap, a bit a block.
+  static func bitmapSize(_ blockCount: UInt64) -> UInt64 {
+    let bitsPerBlock = UInt64(blockSize * 8)
+    return (blockCount + bitsPerBlock - 1) / bitsPerBlock
+  }
+
+  /// The intent log: 1% of the volume, from 1 MiB to 16 MiB.
+  static func intentSize(_ blockCount: UInt64) -> UInt64 { min(max(blockCount / 100, 256), 4096) }
+
   public init(blockCount: UInt64) throws(TaisceError) {
-    let bitsPerBlock = UInt64(Self.blockSize * 8)
-    let bitmap = (blockCount + bitsPerBlock - 1) / bitsPerBlock
-    // The intent log: 1% of the volume, from 1 MiB to 16 MiB.
-    self.init(unchecked: blockCount, bitmapBlocks: bitmap, intentBlocks: min(max(blockCount / 100, 256), 4096))
+    self.init(unchecked: blockCount, bitmapBlocks: Self.bitmapSize(blockCount), intentBlocks: Self.intentSize(blockCount))
     // Room for at least a few nodes of data.
     guard dataStart + UInt64(Self.nodeBlocks) * 8 <= dataEnd, blockCount > 2 * Self.ringSlots else { throw .tooSmall }
   }
@@ -94,6 +100,8 @@ public struct Superblock: Equatable, Sendable {
   static let authenticatorOffset = checksumOffset - 16
   static let keybagOffset = 1024
   static let encrypted: UInt32 = 1
+  static let maxBlockCount: UInt64 = 1 << 52
+  static let maxTxg: UInt64 = 1 << 62
 
   /// The block, its authenticator made with `key` (an encrypted volume's
   /// checksum key).
@@ -143,11 +151,16 @@ public struct Superblock: Equatable, Sendable {
     guard b.get(UInt32.self, at: 12) == UInt32(Layout.blockSize), b.get(UInt32.self, at: 40) == UInt32(Layout.nodeBlocks),
       b.get(UInt32.self, at: 44) == UInt32(Layout.ringSlots)
     else { throw .corrupt(.superblockLayout) }
-    let layout = Layout(unchecked: b.get(UInt64.self, at: 24), bitmapBlocks: b.get(UInt64.self, at: 32),
-                        intentBlocks: b.get(UInt64.self, at: 200))
-    guard layout.dataStart < layout.dataEnd,
-      layout.bitmapBlocks * UInt64(Layout.blockSize) * 8 >= layout.blockCount
+    // Bounded before any arithmetic on them: no volume's blocks, in bytes,
+    // pass 2^64, no volume commits 2^62 groups, and its regions are the
+    // sizes format gives them, so none is read larger.
+    let blockCount = b.get(UInt64.self, at: 24), bitmapBlocks = b.get(UInt64.self, at: 32)
+    let intentBlocks = b.get(UInt64.self, at: 200)
+    guard blockCount <= maxBlockCount, bitmapBlocks == Layout.bitmapSize(blockCount),
+      intentBlocks == Layout.intentSize(blockCount), b.get(UInt64.self, at: 16) < maxTxg
     else { throw .corrupt(.superblockLayout) }
+    let layout = Layout(unchecked: blockCount, bitmapBlocks: bitmapBlocks, intentBlocks: intentBlocks)
+    guard layout.dataStart < layout.dataEnd else { throw .corrupt(.superblockLayout) }
     let labelCount = min(Int(b[112]), 64)
     var s = Superblock(layout: layout, uuid: b.get(bytes: 16, at: 96), label: b.get(bytes: labelCount, at: 113),
                        createdNs: b.get(UInt64.self, at: 48))
