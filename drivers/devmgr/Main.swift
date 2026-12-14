@@ -775,12 +775,9 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
     let kept = Locked(KeptBTIs())
     let stopDevice = Locked<(@Sendable (Entry) -> Bool)?>(nil)
     // A platform device's host writes `reset-done` once it has reset its
-    // device, before it pins anything.
-    let resetDone = { (base: String, service: String) in
-      _ = tree.text(base + "/reset-done", read: { "" }, write: { (_: String) throws(NodeError) in
-        KeptBTIs.release(kept.withLock { $0.drain(service) })
-      })
-    }
+    // device, before it pins anything: in a tree of its own, at its
+    // /dev/devmgr, so that no one else can say so for it.
+    let resetTrees = Locked<[(service: String, tree: NodeTree)]>([])
     // A provider's host's service, by its tree path or ACPI path, once it
     // runs.
     let providerService = { (path: String) -> String? in
@@ -824,7 +821,6 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
       tree.text(base + "/compatible", read: { d.compatibles.map { $0 + "\n" }.joined() })
       tree.text(base + "/links", read: { Links.text(d.links, service: providerService) })
       tree.text(base + "/node", read: { d.properties })
-      resetDone(base, service)
       platformDirectories.append((service, node))
     }
     for e in entries {
@@ -839,7 +835,6 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
       })
       tree.text(base + "/links", read: { Links.text(a.links, service: providerService) })
       tree.text(base + "/properties", read: { a.properties })
-      resetDone(base, service)
       if a.powered, let acpiState {
         let path = a.path
         // Until a driver sets it, what firmware left: its resources' _STA.
@@ -906,6 +901,20 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
           startup.mount(ends.b, at: at)
         } catch {
           print("devmgr: \(service): no \(at): \(error.rawValue)")
+        }
+      }
+      if e.device.pci == nil {
+        var own = resetTrees.withLock { $0.first { same($0.service, service) }?.tree }
+        if own == nil {
+          let made = NodeTree(dispatcher: dispatcher)
+          _ = made.text("reset-done", read: { "" }, write: { (_: String) throws(NodeError) in
+            KeptBTIs.release(kept.withLock { $0.drain(service) })
+          })
+          resetTrees.withLock { $0.append((service, made)) }
+          own = made
+        }
+        if let own, let ends = try? Channel.create(), (try? own.serve(ends.a)) != nil {
+          startup.mount(ends.b, at: "/dev/devmgr")
         }
       }
       // Its providers' trees (Links.swift), each started before it.

@@ -62,7 +62,7 @@ A device no driver serves, on purpose or for now, has a `leave` record instead (
   Its device translates through page tables its driver writes, so no IOMMU confines it whatever the firmware's tables name.
   devmgr gives it the BTI of a device behind no IOMMU, and the kernel warns, as it does for that one, that the device's DMA reaches physical memory.
   `vx hardware trust` lists the driver in its board's trusted base (vx-hardware(1)).
-  A driver that pins memory on a device no IOMMU translates, and that devmgr can't stop (it has no PCI bus mastering and no `power-up graph` reset), resets the device before its first pin and then writes to `reset-done` in its `/dev/acpi` or `/dev/dt`, which lets devmgr give back what an earlier instance left pinned (devmgr(8)).
+  A driver that pins memory on a device no IOMMU translates, and that devmgr can't stop (it has no PCI bus mastering and no `power-up graph` reset), resets the device before its first pin and then writes to `/dev/devmgr/reset-done`, which lets devmgr give back what an earlier instance left pinned (devmgr(8)).
 : `power-up`
   `power-up graph`: devmgr turns its device on before it starts the driver, in the order its links give: the SCMI power domains of `_DSD`'s `power-domains`, then its clocks (`CLKT`), then its power resources (`_PR0` and `_DSD`'s `power-supply`), then its resets released (`RSTL`).
   Each step goes through what owns it: the SCMI agent (scmi(3)), devmgr's own AML, the reset controller's driver (sky1-reset(3)).

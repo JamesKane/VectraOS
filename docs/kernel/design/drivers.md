@@ -517,8 +517,9 @@ the kernel.
   and refuse the next claim), and at the next start turns a PCI function's
   bus mastering off, or pulses a `power-up graph` device's resets, then
   releases and closes the copies and makes the new grants. Elsewhere the
-  host writes `reset-done` to its `/dev/acpi/reset-done` (or `/dev/dt/`)
-  once it has reset the device, before it pins anything; until one does,
+  host writes to its `/dev/devmgr/reset-done` (a tree of its own, which
+  only it is given) once it has reset the device, before it pins anything;
+  until one does,
   its pages stay pinned (Quarantine.swift).
 - Locks: supply -> object (the VMO's lock, an interrupt's or a BTI's header
   lock) while binding; the ending holds none across the wait or the clearing,

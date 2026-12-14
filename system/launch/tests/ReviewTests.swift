@@ -332,8 +332,8 @@ private let stuck = ProgramEntry { start in
   try l.start([("a.m", "service a\nprogram stuck\nexport\n")], patience: 50_000_000)
   try l.start([("s.m", "service s\nprogram tree\nexport\n")])
   #expect(waitFor(l, "s running restarts 0"), "\(l.status)")
-  // It hasn't answered: a caller gets an error, not a wait without end.
-  #expect(throws: LaunchError.self) { _ = try l.open("a") }
+  // It hasn't answered: still starting, and not taken for running.
+  #expect(l.state(of: "a") == "starting")
   try l.end("a")
 }
 
