@@ -22,6 +22,7 @@ enum VmoSuite {
         kernelWritesCleanPage()
         zeroRace()
         allowFaults()
+        viewFaults()
         print("swift: vmo passed")
     }
 
@@ -94,6 +95,54 @@ enum VmoSuite {
         let old = rw | UInt32(CROI_VM_REQUIRE_NON_RESIZABLE)
         check(map(resizable, 2 * pageSize, old), is: Status.notSupported, "REQUIRE_NON_RESIZABLE still refuses")
         check(map(plain, 2 * pageSize, old), is: 0, "and lets a fixed VMO by")
+    }
+
+    /// vmar_map_view refuses the same VMOs as vmar_map without
+    /// CROI_VM_ALLOW_FAULTS, in the options word beside the permissions; a
+    /// refused view leaves the one that was there.
+    static func viewFaults() {
+        let r = UInt32(CROI_VM_PERM_READ)
+        let rw = r | UInt32(CROI_VM_PERM_WRITE)
+        let faults = UInt32(CROI_VM_ALLOW_FAULTS)
+        check((rw | UInt32(CROI_VM_PERM_EXECUTE) | UInt32(CROI_VM_PERM_GUARDED)) & faults == 0,
+              "ALLOW_FAULTS is no permission bit")
+        var raw: UInt32 = 0
+        var base: UInt64 = 0
+        let options = UInt32(CROI_VM_CAN_MAP_READ) | UInt32(CROI_VM_CAN_MAP_WRITE) | UInt32(CROI_VM_RESERVATION)
+        check(Sys.call(CROI_SYS_VMAR_ALLOCATE, UInt64(td_runtime_vmar_root) | UInt64(options) << 32, 0, 4 * pageSize,
+                       Sys.address(&raw), Sys.address(&base)) == 0, "a reservation for views")
+        let views = Handle(adopting: raw)
+        func view(_ vmo: borrowing Handle, _ size: UInt64, _ options: UInt32, offset: UInt64 = 0) -> Int64 {
+            Sys.call(CROI_SYS_VMAR_MAP_VIEW, views.arg | UInt64(options) << 32, 0, vmo.arg, offset, size)
+        }
+        func refused(_ vmo: borrowing Handle, _ size: UInt64, _ what: StaticString, offset: UInt64 = 0) {
+            check(view(vmo, size, rw, offset: offset), is: Status.notSupported, what)
+            check(view(vmo, size, rw | faults, offset: offset), is: 0, what)
+        }
+        let plain = Handle(vmo: 2 * pageSize)
+        check(view(plain, 2 * pageSize, rw), is: 0, "a view of a plain VMO needs no flag")
+        check(view(plain, 2 * pageSize, rw | faults), is: 0, "and takes it")
+        refused(plain, 3 * pageSize, "a view past a VMO's end")
+        refused(plain, 2 * pageSize, "a view past its end from an offset", offset: pageSize)
+        let resizable = Handle(vmo: 2 * pageSize, options: UInt64(CROI_VMO_CREATE_RESIZABLE))
+        check(view(plain, pageSize, rw), is: 0, "a view to keep")
+        unsafe UnsafeMutablePointer<UInt64>(bitPattern: UInt(base))!.pointee = 0x5649_4557
+        check(view(resizable, pageSize, rw), is: Status.notSupported, "a view of a resizable VMO")
+        check(unsafe UnsafeMutablePointer<UInt64>(bitPattern: UInt(base))!.pointee == 0x5649_4557,
+              "a refused view leaves the one that was there")
+        refused(resizable, 2 * pageSize, "a resizable VMO's view")
+        let discardable = Handle(vmo: 2 * pageSize, options: 1 << 2)
+        refused(discardable, 2 * pageSize, "a discardable VMO's view")
+        let pager = Handle(creating: CROI_SYS_PAGER_CREATE)
+        let port = Port()
+        var made: UInt32 = 0
+        check(Sys.call(CROI_SYS_PAGER_CREATE_VMO, pager.arg, 0, port.handle.arg, 6, 2 * pageSize,
+                       Sys.address(&made)) == 0, "a pager VMO")
+        let paged = Handle(adopting: made)
+        refused(paged, 2 * pageSize, "a pager-backed VMO's view")
+        let snapshot = child(paged, UInt32(CROI_VMO_CHILD_SNAPSHOT_AT_LEAST_ON_WRITE), 0, 2 * pageSize)
+        refused(snapshot, 2 * pageSize, "a view reading through to a pager")
+        check(Sys.call(CROI_SYS_VMAR_DESTROY, views.arg), is: 0, "the reservation destroyed")
     }
 
     static func zeroRace() {
