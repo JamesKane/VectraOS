@@ -104,7 +104,7 @@ let silent = ProgramEntry { start in
 /// not calling it `running`. Left alive, the supervisor's retry would start
 /// a second instance beside it.
 @Test func aServiceThatDidNotAnswerIsNotLeftRunning() throws {
-  let l = try Launcher(programs: programs + [("silent", silent)], rootJob: try Job.root())
+  let l = try Launcher(programs: programs + [("stuck", stuck)], rootJob: try Job.root())
   defer { l.stop() }
   #expect(throws: LaunchError.self) {
     try l.start([("s.m", "service s\nprogram silent\nexport\nicon s.icon\n")])
@@ -315,4 +315,49 @@ private func waitsAsRunning(_ l: Launcher) -> Bool {
   try l.start([("s.m", "service s\nprogram tree\nexport\n")])
   let client = try l.open("s")
   #expect(client.connection.timeout != nil)
+}
+
+/// A service that takes its export and never serves it: a driver stuck in
+/// its bring-up.
+private let stuck = ProgramEntry { start in
+  let export = start.export()
+  while true { sleep(until: Clock.monotonic() + 10_000_000) }
+}
+
+/// One silent service doesn't hold the others where `start` is given a
+/// patience: it returns, and the next starts.
+@Test func aSilentServiceDoesNotStallTheNext() throws {
+  let l = try Launcher(programs: programs + [("stuck", stuck)], rootJob: try Job.root())
+  defer { l.stop() }
+  try l.start([("a.m", "service a\nprogram stuck\nexport\n")], patience: 50_000_000)
+  try l.start([("s.m", "service s\nprogram tree\nexport\n")])
+  #expect(waitFor(l, "s running restarts 0"), "\(l.status)")
+  // It hasn't answered: a caller gets an error, not a wait without end.
+  #expect(throws: LaunchError.self) { _ = try l.open("a") }
+  try l.end("a")
+}
+
+/// A mount made through the launcher reaches each new instance; one made of a
+/// channel alone goes with its instance.
+@Test func aMountMadeByTheLauncherSurvivesARestart() throws {
+  let l = try launcher()
+  defer { l.stop() }
+  try l.start([("s.m", "service s\nprogram tree\nexport\nrestart on-failure\n")])
+  let dispatcher = try IPCDispatcher()
+  let tree = NodeTree(dispatcher: dispatcher)
+  try l.mount("s", [], in: tree, at: "drivers/s")
+  let ends = try Channel.create()
+  try tree.serve(ends.a)
+  let thread = try Thread.spawn { _ = try? dispatcher.run() }
+  defer {
+    dispatcher.stop()
+    try? Thread.join(thread)
+  }
+  var client = NodeIPC.NodeClient(channel: ends.b)
+  let before = try client.open("drivers/s")
+  _ = consume before
+  try l.kill("s")
+  #expect(eventually { l.status.hasPrefix("s running restarts 1") }, "\(l.status)")
+  // The forwarder was pointed at the new instance.
+  #expect(eventually { (try? client.open("drivers/s")) != nil })
 }

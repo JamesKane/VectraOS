@@ -123,7 +123,7 @@ system/ipc/	all	IPCWireTests,IPCMacrosTests,IDLTests,IPCTests,RadharcTests	boot-
 system/ipc/macros/HotStateMacro.swift	all	IPCMacrosTests	boot-reload	man
 system/node/	all	NodeTests,IDLTests,IPTests,NdbTests,CpuTests,FsTests,SettingsTests,FDIOTests,CommandsTests,GateTests,RadharcTests,VideoTests	boot-node,boot-node-test-t1,boot-launch,boot-cpu,boot-desktop,boot-sdk,boot-deskbar,boot-settings,boot-venus,boot-devloop,boot-video	man
 system/fdio/	all	FDIOTests	boot-fdio-test,boot-launch,boot-cpu	man
-system/launch/	all	LaunchTests	boot-launch,boot-cpu,boot-persist,boot-desktop,boot-deskbar,boot-settings,boot-reload,boot-power,boot-devloop,boot-install-slots,boot-log,boot-log-debug,boot-log-component	man
+system/launch/	all	LaunchTests,DevMgrTests	boot-launch,boot-cpu,boot-persist,boot-desktop,boot-deskbar,boot-settings,boot-reload,boot-power,boot-devloop,boot-install-slots,boot-log,boot-log-debug,boot-log-component	man
 system/directives/	all	DirectivesTests,LaunchTests,DevMgrTests,GuideTests,ManualTests	boot-launch	man
 system/guide/	all	GuideTests,ManualTests,GuideViewerTests	boot-launch,boot-guide	man
 system/ndb/	all	NdbFileTests,NdbTests,ThemesTests,UICoreTests,RadharcTests,KitTests	boot-launch,boot-desktop,boot-kit,boot-terminal,boot-terminal-kvm,boot-vt	man
