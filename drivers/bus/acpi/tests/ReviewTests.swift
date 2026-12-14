@@ -67,6 +67,55 @@ private func loaded(_ aml: [UInt8], _ host: RecordingHost) throws -> Namespace {
   #expect(again?.integer == 2)
 }
 
+@Test func aSlotUsedAgainDoesNotAnswerToItsOldReference() throws {
+  // SET keeps a reference to its own X in G; M's Y then takes X's slot.
+  let aml = AML.nameObject("G", AML.integer(0))
+    + AML.method("SET", AML.nameObject("X", AML.integer(1)) + AML.op(0x9D, AML.op(0x71, AML.name("X")), AML.name("G")))
+    + method(AML.nameObject("Y", AML.integer(2)) + AML.returning(AML.op(0x83, AML.name("G"))))
+  let host = RecordingHost()
+  var ns = try loaded(aml, host)
+  _ = try ns.evaluate(ns.lookup("\\SET")!, host: host)
+  #expect(throws: ACPIError.uninitialized) { try ns.evaluate(ns.lookup("\\M")!, host: host) }
+}
+
+@Test func aNotifyOnAMethodsObjectIsDropped() throws {
+  // The host knows a node by its number, which is another's after the call.
+  let aml = method(AML.device("D", []) + AML.op(0x86, AML.name("D"), AML.integer(0x80)))
+  let host = RecordingHost()
+  var ns = try loaded(aml, host)
+  _ = try ns.evaluate(ns.lookup("\\M")!, host: host)
+  #expect(host.notifications.isEmpty)
+}
+
+@Test func aFullNamespaceIsSaidOnce() throws {
+  let aml = method(AML.nameObject("T", AML.integer(3)) + AML.returning(AML.name("T")))
+  let host = RecordingHost()
+  var ns = try loaded(aml, host)
+  ns.nodeLimit = ns.nodes.count
+  for _ in 0..<2 { #expect(throws: ACPIError.notFound) { try ns.evaluate(ns.lookup("\\M")!, host: host) } }
+  #expect(host.full == [ns.nodes.count])
+}
+
+@Test(.enabled(if: Corpus.tableFiles("orangepi-6-plus").contains("DSDT"), "no Sky1 tables: vx acpi import"))
+func theSky1sThermalAndPowerMethodsKeepNoSlots() throws {
+  // What devmgr evaluates again and again: each thermal zone's _TMP (at
+  // every read of `thermal`), and _STA, _ON and _OFF.
+  var ns = Namespace()
+  let host = RecordingHost()
+  for f in ["DSDT", "SSDT1", "SSDT2"] {
+    if let bytes = Corpus.bytes("orangepi-6-plus", f) { try ns.load(try Table(bytes), host: host) }
+  }
+  let wanted = ["_TMP", "_STA", "_ON_", "_OFF"]
+  let methods = (0..<ns.nodes.count).filter {
+    ns.isLive($0) && wanted.contains(String(decoding: ns.nodes[$0].name.bytes, as: UTF8.self))
+  }
+  #expect(!methods.isEmpty)
+  for m in methods { _ = try? ns.evaluate(m, host: host) }
+  let after = ns.nodes.count
+  for _ in 0..<20 { for m in methods { _ = try? ns.evaluate(m, host: host) } }
+  #expect(ns.nodes.count == after, "\(ns.nodes.count - after) slots kept by 20 rounds of \(methods.count) methods")
+}
+
 @Test func aByteFieldFarPastItsBufferIsRefused() throws {
   // Byte index 2^61 + 1: times 8 wraps to bit 8.
   let aml = AML.nameObject("B", AML.buffer([0, 0, 0, 0]))

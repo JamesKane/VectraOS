@@ -34,18 +34,26 @@ extension Namespace {
   /// each reference in a package, in order (a package may interleave
   /// them with integers, as a mailbox reference's channel; those are
   /// left out).
-  public static func referencedNodes(_ value: Datum) -> [Int] {
-    switch value {
-    case .reference(.node(let n)), .object(let n): return [n]
-    case .package(let p): return p.elements.flatMap { referencedNodes($0) }
-    default: return []
+  /// One that was a method's and has gone is left out. Nesting is walked
+  /// without recursion: AML decides how deep it goes.
+  public func referencedNodes(_ value: Datum) -> [Int] {
+    var out: [Int] = []
+    var pending: [Datum] = [value]
+    while let v = pending.popLast() {
+      switch v {
+      case .reference(.node(let r)), .object(let r):
+        if let n = live(r) { out.append(n) }
+      case .package(let p): pending += p.elements.reversed()
+      default: break
+      }
     }
+    return out
   }
 
   /// The power resources _PR0 names for `device`: what puts it in D0.
   public mutating func powerResources<H: ACPIHost>(_ device: Int, host: H) throws(ACPIError) -> [Int] {
     guard let v = try childValue(device, "_PR0", host: host) else { return [] }
-    return Self.referencedNodes(v).filter {
+    return referencedNodes(v).filter {
       if case .powerResource = nodes[$0].object { return true }
       return false
     }

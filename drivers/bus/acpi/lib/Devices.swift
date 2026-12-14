@@ -144,8 +144,10 @@ extension Namespace {
       var link: Int? = nil
       switch f[2] {
       case .integer: break  // 0: a GSI
-      case .reference(.node(let n)): link = n
-      case .object(let n): link = n
+      case .reference(.node(let r)), .object(let r):
+        // A link that was a method's and has gone routes nothing.
+        guard let n = live(r) else { continue }
+        link = n
       case .string(let s): link = lookup(s)
       default: throw ACPIError.typeMismatch
       }

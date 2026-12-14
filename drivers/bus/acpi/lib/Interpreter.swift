@@ -25,7 +25,7 @@ struct Frame {
   var scope: Int
   /// Nodes its definitions made, which go when it returns; nil for
   /// load-time code, whose definitions stay.
-  var temporaries: [Int]?
+  var temporaries: [NodeRef]?
 }
 
 /// Where a SuperName or Target puts a value.
@@ -85,7 +85,7 @@ struct Machine<Host: ACPIHost> {
   }
 
   /// A new call frame, with its serial number.
-  mutating func push(_ scope: Int, _ temporaries: [Int]?, _ ns: inout Namespace) {
+  mutating func push(_ scope: Int, _ temporaries: [NodeRef]?, _ ns: inout Namespace) {
     ns.frameSerial += 1
     frames.append(Frame(serial: ns.frameSerial, scope: scope, temporaries: temporaries))
   }
@@ -179,7 +179,7 @@ struct Machine<Host: ACPIHost> {
 
   /// A method's end: its temporary objects go.
   mutating func leave(_ ns: inout Namespace) {
-    for n in (frames[frame].temporaries ?? []).reversed() { ns.unlink(n) }
+    for r in (frames[frame].temporaries ?? []).reversed() { ns.free(r) }
     frames.removeLast()
   }
 
@@ -201,12 +201,33 @@ struct Machine<Host: ACPIHost> {
   /// Name's computed value) are evaluated now, in this frame: they may use
   /// its locals and arguments (§19.6.98: evaluated when the operator runs).
   mutating func define(_ c: inout Cursor, table: Int, ns: inout Namespace) throws(ACPIError) {
-    let before = ns.nodes.count
     let loader = Loader(table: table, run: runner)
+    let mark = open(&ns)
+    defer { close(mark, &ns) }
     try loader.term(&c, scope: frames[frame].scope, depth: frames.count, into: &ns)
-    for n in before..<ns.nodes.count where ns.nodes[n].parent >= 0 {
-      try materialize(n, &ns)
-      if frames[frame].temporaries != nil { frames[frame].temporaries!.append(n) }
+    for r in Array(ns.book[0].journal[mark...]) {
+      if let n = ns.live(r) { try materialize(n, &ns) }
+    }
+  }
+
+  /// Starts recording what is made; in a method, it is the method's.
+  func open(_ ns: inout Namespace) -> Int {
+    ns.book[0].journaling += 1
+    if frames[frame].temporaries != nil { ns.book[0].transient += 1 }
+    return ns.book[0].journal.count
+  }
+
+  /// Ends the recording begun at `mark`: a method takes what was made as
+  /// its own, whether or not the definition finished; load-time code
+  /// leaves it for whatever encloses it.
+  mutating func close(_ mark: Int, _ ns: inout Namespace) {
+    ns.book[0].journaling -= 1
+    if frames[frame].temporaries != nil {
+      ns.book[0].transient -= 1
+      frames[frame].temporaries! += ns.book[0].journal[mark...]
+      ns.book[0].journal.removeSubrange(mark...)
+    } else if ns.book[0].journaling == 0 {
+      ns.book[0].journal.removeAll()
     }
   }
 
@@ -296,7 +317,7 @@ struct Machine<Host: ACPIHost> {
       let target = try superName(&c, ns: &ns)
       let value = try integerValue(try evaluate(&c, ns: &ns), &ns)
       guard case .node(let n) = target else { throw ACPIError.typeMismatch }
-      host.notify(n, value)
+      if !ns.nodes[n].temporary { host.notify(n, value) }  // the host knows only what stays
     case 0x5B:
       switch try c.peek(1) {
       case 0x82, 0x83, 0x84, 0x85, 0x01, 0x02, 0x80, 0x88, 0x81, 0x86, 0x87:
@@ -391,7 +412,7 @@ struct Machine<Host: ACPIHost> {
       try store(v, to: try superName(&c, ns: &ns), &ns)
       return v
     case 0x71:  // RefOf
-      return .reference(try reference(to: try superName(&c, ns: &ns)))
+      return .reference(try reference(to: try superName(&c, ns: &ns), ns))
     case 0x72, 0x74, 0x77, 0x79, 0x7A, 0x7B, 0x7C, 0x7D, 0x7E, 0x7F, 0x85:
       let a = try integerValue(try evaluate(&c, ns: &ns), &ns)
       let b = try integerValue(try evaluate(&c, ns: &ns), &ns)
@@ -619,7 +640,7 @@ struct Machine<Host: ACPIHost> {
   /// A package's name element: a reference to what it names if that's
   /// there, else the path as a string, looked up when used.
   func nameElement(_ path: NamePath, scope: Int, _ ns: Namespace) -> Datum {
-    if let n = ns.resolve(path, from: scope) { return .reference(.node(n)) }
+    if let n = ns.resolve(path, from: scope) { return .reference(.node(ns.ref(n))) }
     return .string(ns.text(path))
   }
 
@@ -667,22 +688,28 @@ struct Machine<Host: ACPIHost> {
   mutating func namedTarget(_ c: inout Cursor, ns: inout Namespace) throws(ACPIError) -> Int {
     switch try superName(&c, ns: &ns) {
     case .node(let n): return n
-    case .reference(.node(let n)): return n
+    case .reference(.node(let r)): return try node(r, ns)
     case .arg(let i):
-      if case .reference(.node(let n)) = frames[frame].args[i] { return n }
-      if case .object(let n) = frames[frame].args[i] { return n }
+      if case .reference(.node(let r)) = frames[frame].args[i] { return try node(r, ns) }
+      if case .object(let r) = frames[frame].args[i] { return try node(r, ns) }
       throw ACPIError.typeMismatch
     case .local(let i):
-      if case .reference(.node(let n)) = frames[frame].locals[i] { return n }
-      if case .object(let n) = frames[frame].locals[i] { return n }
+      if case .reference(.node(let r)) = frames[frame].locals[i] { return try node(r, ns) }
+      if case .object(let r) = frames[frame].locals[i] { return try node(r, ns) }
       throw ACPIError.typeMismatch
     default: throw ACPIError.typeMismatch
     }
   }
 
-  func reference(to location: Location) throws(ACPIError) -> Reference {
+  /// The node a stored reference names, unless its method has returned.
+  func node(_ r: NodeRef, _ ns: Namespace) throws(ACPIError) -> Int {
+    guard let n = ns.live(r) else { throw ACPIError.uninitialized }
+    return n
+  }
+
+  func reference(to location: Location, _ ns: Namespace) throws(ACPIError) -> Reference {
     switch location {
-    case .node(let n): return .node(n)
+    case .node(let n): return .node(ns.ref(n))
     case .local(let i): return .local(i, frame: frames[frame].serial)
     case .arg(let i):
       if case .reference(let r) = frames[frame].args[i] { return r }
@@ -698,12 +725,12 @@ struct Machine<Host: ACPIHost> {
       let path = try c.nameString()
       guard let n = ns.resolve(path, from: frames[frame].scope) else { return nil }
       if case .external = ns.nodes[n].object { return nil }  // declared, never defined
-      return .node(n)
+      return .node(ns.ref(n))
     }
     let at = try superName(&c, ns: &ns)
     if case .local(let i) = at, case .uninitialized = frames[frame].locals[i] { return nil }
     if case .arg(let i) = at, case .uninitialized = frames[frame].args[i] { return nil }
-    return try reference(to: at)
+    return try reference(to: at, ns)
   }
 
   // MARK: Reading
@@ -717,7 +744,7 @@ struct Machine<Host: ACPIHost> {
       return readBits(b, off, bits, ns)
     case .field: return try readField(node, &ns)
     case .external: throw ACPIError.notFound
-    default: return .object(node)
+    default: return .object(ns.ref(node))
     }
   }
 
@@ -767,7 +794,7 @@ struct Machine<Host: ACPIHost> {
 
   mutating func read(_ r: Reference, _ ns: inout Namespace) throws(ACPIError) -> Datum {
     switch r {
-    case .node(let n): return try readNamed(n, &ns)
+    case .node(let r): return try readNamed(try node(r, ns), &ns)
     case .local(let i, let f): return frames[try frameIndex(f)].locals[i]
     case .arg(let i, let f): return frames[try frameIndex(f)].args[i]
     case .element(let p, let i): return p.elements[i]
@@ -806,11 +833,11 @@ struct Machine<Host: ACPIHost> {
     let total = UInt64(b.bytes.count) * 8
     guard bitLength > 0, bitLength <= total, bitOffset <= total - bitLength else { throw ACPIError.outOfBounds }
     let loader = Loader(table: 0)
-    let before = ns.nodes.count
+    let mark = open(&ns)
+    defer { close(mark, &ns) }
     guard let node = loader.define(path, in: frames[frame].scope, at: c.at, into: &ns) else { return }
     ns.setObject(node, .bufferField, table: ns.nodes[node].table)
     ns.data[node] = .bufferField(b, bitOffset: Int(bitOffset), bitLength: Int(bitLength))
-    if frames[frame].temporaries != nil, node >= before { frames[frame].temporaries!.append(node) }
   }
 
   // MARK: Storing (§19.3.5.8)
@@ -832,7 +859,7 @@ struct Machine<Host: ACPIHost> {
 
   mutating func store(_ v: Datum, through r: Reference, _ ns: inout Namespace) throws(ACPIError) {
     switch r {
-    case .node(let n): try storeNamed(v, n, &ns)
+    case .node(let r): try storeNamed(v, try node(r, ns), &ns)
     case .local(let i, let f): frames[try frameIndex(f)].locals[i] = copied(v)
     case .arg(let i, let f): frames[try frameIndex(f)].args[i] = copied(v)
     case .element(let p, let i): p.elements[i] = copied(v)
@@ -870,15 +897,19 @@ struct Machine<Host: ACPIHost> {
   /// CopyObject: no conversion; the destination takes the type (§19.6.17).
   mutating func copyObject(_ v: Datum, to location: Location, _ ns: inout Namespace) throws(ACPIError) {
     switch location {
-    case .node(let n), .reference(.node(let n)):
-      switch ns.nodes[n].object {
-      case .bufferField, .field: try storeNamed(v, n, &ns)  // fields keep their type
-      default:
-        ns.setObject(n, .value(.integer(0)), table: ns.nodes[n].table)
-        ns.data[n] = copied(v)
-      }
+    case .node(let n): try copyNamed(v, n, &ns)
+    case .reference(.node(let r)): try copyNamed(v, try node(r, ns), &ns)
     case .arg(let i): frames[frame].args[i] = copied(v)
     default: try store(v, to: location, &ns)
+    }
+  }
+
+  mutating func copyNamed(_ v: Datum, _ n: Int, _ ns: inout Namespace) throws(ACPIError) {
+    switch ns.nodes[n].object {
+    case .bufferField, .field: try storeNamed(v, n, &ns)  // fields keep their type
+    default:
+      ns.setObject(n, .value(.integer(0)), table: ns.nodes[n].table)
+      ns.data[n] = copied(v)
     }
   }
 
@@ -1126,12 +1157,13 @@ struct Machine<Host: ACPIHost> {
       }
     }
     switch location {
-    case .node(let n), .reference(.node(let n)): return try ofNode(n, &ns)
+    case .node(let n): return try ofNode(n, &ns)
+    case .reference(.node(let r)): return try ofNode(try node(r, ns), &ns)
     case .debug: return 16
     default:
       let d = try read(location, &ns)
-      if case .object(let n) = d { return try ofNode(n, &ns) }
-      if case .reference(.node(let n)) = d { return try ofNode(n, &ns) }
+      if case .object(let r) = d { return try ofNode(try node(r, ns), &ns) }
+      if case .reference(.node(let r)) = d { return try ofNode(try node(r, ns), &ns) }
       return d.typeCode
     }
   }
@@ -1144,8 +1176,12 @@ struct Machine<Host: ACPIHost> {
     case .string(let s): return s
     case .buffer: return try stringValue(d, &ns)
     case .package(let p): return Array("[Package of ".utf8) + decimal(UInt64(p.elements.count)) + [0x5D]
-    case .object(let n): return ns.path(n)
-    case .reference(.node(let n)): return Array("[Reference to ".utf8) + ns.path(n) + [0x5D]
+    case .object(let r):
+      guard let n = ns.live(r) else { return Array("[Object]".utf8) }
+      return ns.path(n)
+    case .reference(.node(let r)):
+      guard let n = ns.live(r) else { return Array("[Object]".utf8) }
+      return Array("[Reference to ".utf8) + ns.path(n) + [0x5D]
     default: return Array("[Object]".utf8)
     }
   }
@@ -1162,18 +1198,20 @@ struct Machine<Host: ACPIHost> {
   /// held is taken again. One thread runs AML here, so it never waits.
   mutating func acquire(_ n: Int, _ ns: inout Namespace) throws(ACPIError) {
     guard case .mutex(let level) = ns.nodes[n].object else { throw ACPIError.typeMismatch }
-    if let i = ns.heldMutexes.lastIndex(where: { $0.node == n }) {
-      ns.heldMutexes[i].count += 1
+    let ref = ns.ref(n)
+    if let i = ns.book[0].heldMutexes.lastIndex(where: { $0.ref == ref }) {
+      ns.book[0].heldMutexes[i].count += 1
       return
     }
-    if let top = ns.heldMutexes.last, top.syncLevel > Int(level) { throw ACPIError.mutexOrder }
-    ns.heldMutexes.append((n, Int(level), 1))
+    if let top = ns.book[0].heldMutexes.last, top.syncLevel > Int(level) { throw ACPIError.mutexOrder }
+    ns.book[0].heldMutexes.append((ref, Int(level), 1))
   }
 
   mutating func release(_ n: Int, _ ns: inout Namespace) throws(ACPIError) {
-    guard let i = ns.heldMutexes.lastIndex(where: { $0.node == n }) else { throw ACPIError.mutexOrder }
-    ns.heldMutexes[i].count -= 1
-    if ns.heldMutexes[i].count == 0 { ns.heldMutexes.remove(at: i) }
+    let ref = ns.ref(n)
+    guard let i = ns.book[0].heldMutexes.lastIndex(where: { $0.ref == ref }) else { throw ACPIError.mutexOrder }
+    ns.book[0].heldMutexes[i].count -= 1
+    if ns.book[0].heldMutexes[i].count == 0 { ns.book[0].heldMutexes.remove(at: i) }
   }
 }
 
@@ -1185,7 +1223,15 @@ extension Namespace {
     let index = addTable(table.bytes)
     var c = Cursor(bytes: table.bytes, at: Table.headerSize, end: table.length)
     let loader = Loader(table: index, run: Machine(host: host, self).runner)
+    defer { tellFull(host) }
     try loader.termList(&c, end: c.end, scope: Self.root, depth: 0, into: &self)
+  }
+
+  /// Tells the host, once, that a definition found the namespace full.
+  mutating func tellFull<H: ACPIHost>(_ host: H) {
+    guard book[0].refused, !book[0].toldRefused else { return }
+    book[0].toldRefused = true
+    host.namespaceFull(nodes.count)
   }
 
   /// Evaluates a node: a method is called with `args`; anything else is
@@ -1193,6 +1239,7 @@ extension Namespace {
   public mutating func evaluate<H: ACPIHost>(_ node: Int, _ args: [Datum] = [], host: H) throws(ACPIError) -> Datum {
     var m = Machine(host: host, self)
     m.push(Self.root, nil, &self)
+    defer { tellFull(host) }
     return try m.call(node, args, &self)
   }
 

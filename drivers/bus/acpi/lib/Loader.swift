@@ -213,10 +213,6 @@ struct Loader {
   /// existing one if it's only a placeholder (a scope made by a path, or
   /// an External). Nil for a second real definition, which is noted.
   func define(_ path: NamePath, in scope: Int, at offset: Int, into ns: inout Namespace) -> Int? {
-    guard ns.nodes.count < Namespace.maximumNodes else {
-      ns.note(.codeFailed(.tooManyObjects), table: table, offset: offset)
-      return nil
-    }
     guard let parent = ns.parentScope(path, from: scope), let name = path.segments.last else {
       ns.note(.notFound, table: table, offset: offset)
       return nil
@@ -228,6 +224,10 @@ struct Loader {
         ns.note(.alreadyDefined, table: table, offset: offset)
         return nil
       }
+    }
+    guard ns.room() else {
+      ns.note(.codeFailed(.tooManyObjects), table: table, offset: offset)
+      return nil
     }
     return ns.add(name, under: parent, .scope, table: table)
   }
@@ -290,7 +290,7 @@ struct Loader {
     // Only a placeholder: a real definition (here or in a later table)
     // replaces it, and one already made stays.
     if ns.find(path, from: scope) != nil { return }
-    guard let parent = ns.parentScope(path, from: scope), let name = path.segments.last else { return }
+    guard let parent = ns.parentScope(path, from: scope), let name = path.segments.last, ns.room() else { return }
     _ = ns.add(name, under: parent, .external(type: type, args: args), table: table)
   }
 

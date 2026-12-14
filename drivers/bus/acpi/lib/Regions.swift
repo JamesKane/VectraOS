@@ -31,6 +31,7 @@ public struct PCIAddress: Equatable, Sendable {
 extension ACPIHost {
   public func readRegion(_ access: RegionAccess) -> UInt64? { nil }
   public func writeRegion(_ access: RegionAccess, _ value: UInt64) -> Bool { false }
+  public func namespaceFull(_ nodes: Int) {}
 }
 
 /// A region's evaluated place.

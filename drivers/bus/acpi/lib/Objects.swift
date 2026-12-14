@@ -18,10 +18,24 @@ public final class PackageObject {
   public init(_ elements: [Datum]) { self.elements = elements }
 }
 
+/// A reference to a named object that may outlive it: a method's objects
+/// go when it returns and their slots are used again, so a slot is named
+/// together with its generation. An object outside any method is never
+/// freed, and its `node` alone names it.
+public struct NodeRef: Equatable, Sendable {
+  public var node: Int
+  public var generation: UInt32
+
+  public init(_ node: Int, generation: UInt32 = 0) {
+    self.node = node
+    self.generation = generation
+  }
+}
+
 /// Where a reference points (§19.6.112 RefOf, §19.6.62 Index).
 public enum Reference {
   /// A named object.
-  case node(Int)
+  case node(NodeRef)
   /// A method's LocalX or ArgX, in the call with this serial number.
   case local(Int, frame: Int)
   case arg(Int, frame: Int)
@@ -41,7 +55,7 @@ public enum Datum {
   case reference(Reference)
   /// A named object that isn't data (a device, mutex, region, method...),
   /// as an operand: Notify's target, ObjectType's subject, a package's name.
-  case object(Int)
+  case object(NodeRef)
   /// Bits of a buffer, made by CreateField and its kin (§19.6.18).
   case bufferField(BufferObject, bitOffset: Int, bitLength: Int)
 
@@ -86,6 +100,9 @@ public protocol ACPIHost: AnyObject {
   func debug(_ text: [UInt8])
   /// Fatal (§19.6.46): the OS logs it and shuts down in good time.
   func fatal(type: UInt8, code: UInt32, argument: UInt64)
+  /// The namespace holds `nodes` objects and refused a definition: said
+  /// once a namespace.
+  func namespaceFull(_ nodes: Int)
   /// An operation region access (Regions.swift): the value read, or nil
   /// if the host has no handler for it.
   func readRegion(_ access: RegionAccess) -> UInt64?
