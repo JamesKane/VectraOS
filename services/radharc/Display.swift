@@ -179,8 +179,23 @@ final class DisplaySink: @unchecked Sendable {
       }
       ids.append(id)
     }
+    o.glassImages += o.direct
     o.direct = ids
+    o.directShown = nil
     return true
+  }
+
+  /// The GPU's targets are no more (its context was lost): the next frames are the CPU's, or new targets'. The old
+  /// ones leave the driver once the next present has replaced them on the glass.
+  func dropDirect() {
+    lock.withLock {
+      for o in outputs {
+        o.glassImages += o.direct
+        o.direct = []
+        o.directShown = nil
+        o.directHeld = false
+      }
+    }
   }
 
   /// Shows target `i` of the GPU as it is: the driver is told of no damage, so it writes nothing back from the CPU's

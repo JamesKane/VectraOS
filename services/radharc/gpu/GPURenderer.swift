@@ -59,6 +59,11 @@ public final class GPURenderer {
   var images: [(window: UInt32, image: UInt32, texture: Texture, staging: GPUAllocation?, presents: UInt64, source: UInt64)] = []
   /// The images whose pages the device would not import: uploaded instead, and not tried again.
   var importRefused: [UInt64] = []
+  /// The images the device could not take at all (an import and an upload both refused), drawn as nothing, and the
+  /// window's presents then: tried again at its next.
+  var failed: [(window: UInt32, image: UInt32, source: UInt64, presents: UInt64)] = []
+  /// The widest and tallest image this device takes.
+  public var maxImageDimension: Int { Int(gpu.gpu.core.limits.maxImageDimension) }
   /// Presents of windows' images sampled where they lie, with nothing uploaded.
   public private(set) var imported = 0
   public private(set) var frames = 0
@@ -203,7 +208,11 @@ public final class GPURenderer {
       } else {
         if pixels.vmo != 0 { importRefused.append(pixels.source) }
         let t = try gpu.texture(.bgra8, width: Int32(pixels.width), height: Int32(pixels.height))
-        let s = try gpu.alloc(.upload, bytes: pixels.width * pixels.height * 4)
+        let s: GPUAllocation
+        do { s = try gpu.alloc(.upload, bytes: pixels.width * pixels.height * 4) } catch {
+          gpu.free(t)
+          throw error
+        }
         images.append((window, image, t, s, UInt64.max, pixels.source))
       }
       i = images.count - 1
@@ -229,6 +238,28 @@ public final class GPURenderer {
     return images[k].texture
   }
 
+  static let noImage = UInt32.max
+
+  /// The heap index of a window's image, or `noImage` where the device won't take it (said once).
+  func index(_ scene: Scene, window: UInt32, image: UInt32, _ cmd: inout CommandList) -> UInt32 {
+    guard let w = scene.window(window), let pixels = scene.pixels(window: window, image: image) else { return Self.noImage }
+    let known = failed.firstIndex { $0.source == pixels.source }
+    if let k = known, failed[k].presents == w.presents { return Self.noImage }
+    do throws(LoinnirError) {
+      guard let t = try texture(scene, window: window, image: image, &cmd) else { return Self.noImage }
+      if let k = known { failed.remove(at: k) }
+      return t.index
+    } catch {
+      if let k = known {
+        failed[k].presents = w.presents
+      } else {
+        failed.append((window, image, pixels.source, w.presents))
+        print("radharc: a window's image is left out: \(describe(error))")
+      }
+      return Self.noImage
+    }
+  }
+
   /// The frame's display list, kept between frames for its capacity, and
   /// its images' heap indices.
   var list = DrawList()
@@ -249,9 +280,13 @@ public final class GPURenderer {
         }
         return gone
       }
+      importRefused.removeAll { source in !images.contains { $0.source == source } }
+      failed.removeAll { scene.pixels(window: $0.window, image: $0.image)?.source != $0.source }
       // The list's images, as heap indices (uploaded if they've changed).
       heap.removeAll(keepingCapacity: true)
-      for ref in list.images { heap.append(try texture(scene, window: ref.window, image: ref.image, &cmd)?.index ?? 0) }
+      // One image the device won't take is that client's loss, not the frame's: it is left out. A device that is lost
+      // fails at the submit below.
+      for ref in list.images { heap.append(index(scene, window: ref.window, image: ref.image, &cmd)) }
       // The quads, into the instance buffer, behind one header, drawn by one draw.
       let per = max(list.quads.count, 1)
       let runs = max((list.quads.count + per - 1) / per, 1)
@@ -270,7 +305,9 @@ public final class GPURenderer {
       for k in list.quads.indices {
         var q = list.quads[k]
         switch q.kind {
-        case Quad.image: q.texture = heap[Int(q.texture)]
+        case Quad.image:
+          q.texture = heap[Int(q.texture)]
+          if q.texture == Self.noImage { (q.width, q.height, q.texture) = (0, 0, atlas.index) }
         case Quad.glyph:
           let index = q.texture >= Self.first && q.texture < last ? q.texture - Self.first : 0x3F - Self.first
           q.sx += Int32(index) * 8

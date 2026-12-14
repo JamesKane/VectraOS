@@ -69,12 +69,15 @@ final class ImageState: @unchecked Sendable {
   /// The images added so far (`Pixels.source`), counted under the state's lock.
   nonisolated(unsafe) static var sources: UInt64 = 0
   let id: UInt32
+  /// What it costs its client's budget (`ImageBudget`).
+  let bytes: Int
   let vmo: Handle
   let mapping: Mapping
   let acquire: Handle
   let release: Handle
-  init(id: UInt32, vmo: consuming Handle, mapping: consuming Mapping, acquire: consuming Handle, release: consuming Handle) {
+  init(id: UInt32, bytes: Int, vmo: consuming Handle, mapping: consuming Mapping, acquire: consuming Handle, release: consuming Handle) {
     self.id = id
+    self.bytes = bytes
     self.vmo = vmo
     self.mapping = mapping
     self.acquire = acquire
@@ -303,6 +306,9 @@ final class WindowState: @unchecked Sendable {
   var pointerSpace: (width: Int, height: Int)?
   /// The GPU's renderer (D121), where there is a GPU.
   var gpu: GPURenderer?
+  /// The renderers opened after one failed, and whether one is to be opened at the next frame (`gpuFailed`).
+  var reopen = GPUReopen()
+  var reopenDue = false
   /// Whether the GPU's frames are shown as they are (its two targets attached to the display's one output): nothing on
   /// the CPU copies or reads them.
   var directOn = false
@@ -687,6 +693,33 @@ final class WindowState: @unchecked Sendable {
     }
   }
 
+  /// A frame of the GPU's failed, or no new renderer opened. A lost context stays lost (a fault or a reset), so the
+  /// renderer is dropped whole; another is opened at the next frame, a few times, and then the CPU draws.
+  func gpuFailed(_ why: String) {
+    gpu = nil
+    gpuLate = nil
+    directOn = false
+    directShow = nil
+    directFailed = false
+    framebuffer.display?.dropDirect()
+    reopenDue = reopen.failed()
+    if reopenDue {
+      print("radharc: the GPU's frame failed (\(why)): opening a new renderer")
+    } else {
+      print("radharc: the GPU's frame failed (\(why)): composing on the CPU from now on")
+    }
+    scene.damageAll()
+    wake()
+  }
+
+  /// Opens the renderer `gpuFailed` asked for; the whole desk is composed again.
+  func reopenGPU() {
+    guard reopenDue else { return }
+    reopenDue = false
+    gpu = makeGPU(width: scene.width, height: scene.height)
+    if gpu == nil { gpuFailed("no renderer opened") } else { scene.damageAll() }
+  }
+
   /// Whether a trusted surface is up: the prompt, or the lock screen (D111, D118). A frame of the screen is never
   /// served then, nor of an image drawn then (D210).
   var trusted: Bool { scene.trusted }
@@ -702,6 +735,7 @@ final class WindowState: @unchecked Sendable {
     refreshFrames()
     refreshClocks()
     lateGPU()
+    reopenGPU()
     var d = scene.takeDamage()
     guard !d.isEmpty else { return }
     shadowSecurity.composed(trusted: trusted, locked: scene.locked, panel: scene.promptLayout?.panel)
@@ -713,14 +747,27 @@ final class WindowState: @unchecked Sendable {
         framebuffer.display?.directDrawn(i, secure: trusted)
         directShow = i
         frames += 1
+        reopen.drew()
         return
       }
       // It failed: the shadow wasn't kept up, so the CPU path draws the whole desk this time.
+      gpuFailed(g.failure ?? "?")
       d = Radharc.Rect(x: 0, y: 0, width: scene.width, height: scene.height)
     }
     directFailed = false
     // The GPU's (D121) where there is one, else the CPU's.
-    if !(unsafe gpu?.render(scene, damage: d, into: shadow) ?? false) {
+    var drawn = false
+    if let g = gpu {
+      drawn = unsafe g.render(scene, damage: d, into: shadow)
+      if drawn {
+        reopen.drew()
+      } else {
+        // The shadow may lack what the lost renderer held: the whole desk.
+        gpuFailed(g.failure ?? "?")
+        d = Radharc.Rect(x: 0, y: 0, width: scene.width, height: scene.height)
+      }
+    }
+    if !drawn {
       let font = Font.spleen8x16
       unsafe scene.compose(d, into: shadow, stride: scene.width) { c in
         var rows = InlineArray<16, UInt8>(repeating: 0)
@@ -1416,7 +1463,8 @@ struct WindowSession: RadharcIPC.WindowHandler {
   func addImage(id: UInt32, vmo: consuming Handle, width: UInt32, height: UInt32, stride: UInt32,
                 acquire: consuming Handle, release: consuming Handle) throws(RadharcIPC.WindowError)
   {
-    guard id != 0, id != Scene.clockImage, width > 0, height > 0, stride >= width, width <= 8192, height <= 8192 else {
+    let widest = state.lock.withLock { ImageExtent.limit(renderer: state.gpu?.maxImageDimension) }
+    guard id != 0, id != Scene.clockImage, width > 0, height > 0, stride >= width, Int(width) <= widest, Int(height) <= widest else {
       throw .invalid
     }
     let bytes = Int(stride) * Int(height) * 4
@@ -1437,13 +1485,23 @@ struct WindowSession: RadharcIPC.WindowHandler {
       ImageState.sources += 1
       return ImageState.sources
     }
-    let image = ImageState(id: id, vmo: vmo, mapping: mapping, acquire: acquire, release: release)
-    state.lock.withLock {
+    let image = ImageState(id: id, bytes: bytes, vmo: vmo, mapping: mapping, acquire: acquire, release: release)
+    let admitted = state.lock.withLock { () -> Bool in
+      var count = 0, held = 0
+      for other in state.windows where state.scene.window(other.id).map({ same($0.owner, client) }) ?? false {
+        for i in other.images where !(other.id == ws.id && i.id == id) {
+          count += 1
+          held += i.bytes
+        }
+      }
+      guard ImageBudget.admits(count: count, bytes: held, adding: bytes) else { return false }
       ws.images.removeAll { $0.id == id }
       state.scene.window(ws.id)?.images.removeAll { $0.id == id }
       ws.images.append(image)
       state.scene.window(ws.id)?.images.append((id, pixels))
+      return true
     }
+    guard admitted else { throw .unavailable }
   }
 
   func removeImage(id: UInt32) {
@@ -2791,7 +2849,7 @@ func devmgrBinding(_ ns: Namespace) -> Bool {
             + " most \(state.keyDraw.mostFrames) timed \(state.keyDraw.timed)\n"
             + mailboxStatus(state)
             + (state.firstShown.map { "first frame at \($0.at) \($0.title)\n" } ?? "")
-            + (state.gpu.map { "renderer gpu frames \($0.frames) last \($0.lastFrame / 1000) us on \($0.backend)\(state.directOn ? " scanout direct" : "")\n" } ?? "renderer cpu\n")
+            + (state.gpu.map { "renderer gpu frames \($0.frames) last \($0.lastFrame / 1000) us on \($0.backend)\(state.directOn ? " scanout direct" : "")\n" } ?? (state.reopen.gaveUp ? "renderer cpu (the GPU failed)\n" : "renderer cpu\n"))
             + (state.gpu.map { g in
               let t = g.composeTimes
               return "renderer compose median \(t.median / 1000) us most \(t.most / 1000) us of \(t.count) frames, queue priority \(g.priorityName)"
