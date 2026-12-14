@@ -723,6 +723,17 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
     // `power`, which runs its power resources' _ON or _OFF, AML being
     // devmgr's alone.
     var platformDirectories: [(service: String, node: TreeNode)] = []
+    // The BTIs no IOMMU translates, a copy each (Quarantine.swift), and how
+    // a device is stopped before what its last host pinned is given back.
+    let kept = Locked(KeptBTIs())
+    let stopDevice = Locked<(@Sendable (Entry) -> Bool)?>(nil)
+    // A platform device's host writes `reset-done` once it has reset its
+    // device, before it pins anything.
+    let resetDone = { (base: String, service: String) in
+      _ = tree.text(base + "/reset-done", read: { "" }, write: { (_: String) throws(NodeError) in
+        KeptBTIs.release(kept.withLock { $0.drain(service) })
+      })
+    }
     // A provider's host's service, by its tree path or ACPI path, once it
     // runs.
     let providerService = { (path: String) -> String? in
@@ -766,6 +777,7 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
       tree.text(base + "/compatible", read: { d.compatibles.map { $0 + "\n" }.joined() })
       tree.text(base + "/links", read: { Links.text(d.links, service: providerService) })
       tree.text(base + "/node", read: { d.properties })
+      resetDone(base, service)
       platformDirectories.append((service, node))
     }
     for e in entries {
@@ -780,6 +792,7 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
       })
       tree.text(base + "/links", read: { Links.text(a.links, service: providerService) })
       tree.text(base + "/properties", read: { a.properties })
+      resetDone(base, service)
       if a.powered, let acpiState {
         let path = a.path
         // Until a driver sets it, what firmware left: its resources' _STA.
@@ -833,6 +846,11 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
       let named = { (e: Entry) -> Bool in e.service.map { s in same(s, service) } == true }
       guard let e = entries.first(where: named) ?? hosted.withLock({ $0.flatMap { $0.entries }.first(where: named) })
       else { return }
+      // A host started again: its device stopped, what the last one left
+      // pinned given back.
+      if kept.withLock({ $0.begin(service) }), stopDevice.withLock({ $0 })?(e) == true {
+        KeptBTIs.release(kept.withLock { $0.drain(service) })
+      }
       if let node = platform.first(where: { same($0.service, service) })?.node {
         let at = e.device.dt != nil ? "/dev/dt" : "/dev/acpi"
         do throws(Status) {
@@ -986,6 +1004,14 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
       if let io { _ = io.release() }
       if let irqs { _ = irqs.release() }
       if let msi { _ = msi.release() }
+      if findings.lock.withLock({ DMAPath.untranslated(e.dma) }) {
+        for h in made ?? [] where h.info == DeviceHandle.bti {
+          let bti = Handle(raw: h.handle)
+          let copy = (try? bti.duplicate())?.release()
+          _ = bti.release()
+          if let copy { kept.withLock { $0.keep(service, copy) } }
+        }
+      }
       for h in made ?? [] { startup.add(raw: h.handle, info: h.info) }
     }
     var ethers = 0, audios = 0, videos = 0, accels = 0, displays = 0, gpus = 0, links = 0, clocks = 0
@@ -1119,6 +1145,37 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
           }
         }.release()
       })
+    }
+    // Stops a device whose host is gone: a PCI function's bus mastering off
+    // (its driver turns it on), a `power-up graph` device's resets asserted
+    // and released again. Whether it is stopped.
+    stopDevice.withLock {
+      $0 = { e in
+        if let f = e.device.pci {
+          if f.address.segment == 0, ecam.window(f.address.bus) != nil {
+            ecam.write16(f.address, Register.command, ecam.read16(f.address, Register.command) & ~Command.busMaster)
+            return true
+          }
+          guard let h = hosted.withLock({ $0.first { $0.config.bus.segment == f.address.segment } }) else { return false }
+          h.config.write16(f.address, Register.command, h.config.read16(f.address, Register.command) & ~Command.busMaster)
+          return true
+        }
+        guard let service = e.service,
+          let device = powers.withLock({ p in p.index(of: service).map { p.devices[$0] } })
+        else { return false }
+        // Being powered up: its resets have just been.
+        if same(device.state, "powering on") { return true }
+        guard same(device.state, "on") else { return false }
+        var actuator = LauncherPower(launcher: launcher, agent: agent, path: device.path, resource: powerResource)
+        actuator.memory = powerWrite
+        var reset = false
+        for step in device.steps {
+          guard case .reset = step else { continue }
+          guard actuator.run(PowerOrder.off(step)), actuator.run(PowerOrder.on(step, pulse: device.pulse)) else { return false }
+          reset = true
+        }
+        return reset
+      }
     }
     tree.text("power", read: { powers.withLock { $0.text } })
     tree.text("ctl", read: { powers.withLock { $0.text } }, write: { (text: String) throws(NodeError) in

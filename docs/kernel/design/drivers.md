@@ -507,8 +507,15 @@ the kernel.
   supply for each of seven links, and said it seven times), with the pins
   it has; `pmt_unpin` on
   it quarantines the pages instead of releasing them, and
-  `bti_release_quarantine` (devmgr, on the provider's report that the device
-  was reset) releases them (D169 §4).
+  `bti_release_quarantine` releases them (D169 §4). devmgr calls it on a
+  host started again, once the device is stopped: it keeps a copy of each
+  untranslated BTI (a translated one, kept, would hold the device attached
+  and refuse the next claim), and at the next start turns a PCI function's
+  bus mastering off, or pulses a `power-up graph` device's resets, then
+  releases and closes the copies and makes the new grants. Elsewhere the
+  host writes `reset-done` to its `/dev/acpi/reset-done` (or `/dev/dt/`)
+  once it has reset the device, before it pins anything; until one does,
+  its pages stay pinned (Quarantine.swift).
 - Locks: supply -> object (the VMO's lock, an interrupt's or a BTI's header
   lock) while binding; the ending holds none across the wait or the clearing,
   which take aspace -> vmo, an interrupt's lock -> its controller (irq table

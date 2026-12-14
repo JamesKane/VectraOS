@@ -135,3 +135,32 @@ private func routesOfABadPin() throws {
   #expect(mmios.lookup(0x900_0400, 4) == .window(7))
   #expect(mmios.lookup(0x900_1000, 4) == .none)
 }
+
+/// A unit that refuses a claim gives the device no BTI: the stub stands in
+/// only for a unit that doesn't cover it.
+@Test func aRefusedClaimGetsNoStubBTI() {
+  #expect(DMAPath.mayStandIn(refused: nil))
+  #expect(DMAPath.mayStandIn(refused: .outOfRange))
+  #expect(!DMAPath.mayStandIn(refused: .alreadyBound))
+  #expect(!DMAPath.mayStandIn(refused: .noResources))
+  #expect(DMAPath.untranslated(DMAPath.passthrough.note) && DMAPath.untranslated(DMAPath.ownMMU.note))
+  #expect(!DMAPath.untranslated("intel@0xfed90000"))
+}
+
+/// The copy of a host's untranslated BTI is released only once its instance
+/// is gone, and only that instance's.
+@Test func aKeptBTIIsReleasedOnlyAfterItsInstance() {
+  var kept = KeptBTIs()
+  let first = kept.begin("h")
+  kept.keep("h", 7)
+  kept.keep("other", 9)
+  let none = kept.drain("h")
+  let again = kept.begin("h")
+  kept.keep("h", 8)
+  #expect(!first && again)
+  #expect(none == [])
+  let gone = kept.drain("h")
+  #expect(gone == [7])
+  let after = kept.drain("h")
+  #expect(after == [])
+}

@@ -30,6 +30,9 @@ It works in this order.
   It is the same write as `quiesce`'s last step (`/dev/reboot`), for the panic only; `reboot`, `warmboot` and the launcher's shutdown still stop the drivers first.
   A function it can't register (the list holds 128) is counted as refused in `enumeration`.
 - It runs each bound device's driver as a service of its own, called `<driver>-<device>` (`edu-00:10.0`), with the manifest `export` and `restart on-failure`, so that a driver that fails is restarted.
+  Each tree of a driver's that devmgr mounts, in its own or in another driver's `/dev`, follows the restarts: while the driver is down its calls fail, and after one they reach the new instance; a driver left failed keeps its mounts, whose calls fail, and `status` gives its state.
+  A driver that doesn't answer within 15 seconds is left `starting` while the next is bound, and is mounted when it answers.
+  Once `quiesce` has been asked, devmgr binds no more (`not bound: quiesced`).
   The device is named `pci-<bus>:<device>.<function>`, `acpi-` and its namespace path without the leading backslash, or `dt-` and its node's name (`dt-ethernet@cac80000`; where two devices' nodes share a name, their paths' components joined by dots).
   Drivers whose class is `power` start first.
 
@@ -40,11 +43,18 @@ A function's configuration space is not exclusive, as devmgr reads it too.
 A PCI function's driver gets a resource for each memory or I/O range of its BARs, one for its 4 KiB of configuration space, the interrupt its pin is routed to by `_PRT` (for a function on the root bus), a single MSI-X or MSI vector if the function has the capability and the kernel can make one, and a bus transaction initiator (BTI) for its DMA on the IOMMU that covers the function, narrowed to the driver's `dma-bits`.
 A memory BAR's resource is at the address the CPU reaches it by: the BAR's bus address plus the translation of the root bridge window that decodes it, from the bridge's `_CRS` (`PNP0A08` or `PNP0A03`); a BAR that no window of its bridge decodes is left out.
 A function a host driver gives has its configuration space where the host fixed it, the host's memory windows as its bridge's, DMA narrowed to what the host reaches as well as to `dma-bits`, and its MSI vector from the host's MSI block, which devmgr gives the kernel as an MSI frame (msi(2)) from the host's description: its registers, its target and the interrupt it raises.
+devmgr binds nothing of a bus whose description names what the host's devicetree node doesn't have: a function's page or the MSI registers outside its `reg` ranges, a memory window its `ranges` don't pass through unchanged, an interrupt that isn't its; `status` says which.
 Where no IOMMU covers it, the BTI is the stub's, which lets the device reach all of memory, and `status` says so.
+A unit that covers the device and refuses the claim gives it no BTI at all, and `status` says why.
 So is the BTI of a device whose driver's record says `own-mmu` (driver(6)): its DMA is translated by tables its driver writes, so the IOMMU the tables name is left out, and `status` says `passthrough: own MMU, no IOMMU confines it`.
 Whether a device's DMA is cache coherent comes from its driver's record (`coherence`, driver(6)) first, then from its `_CCA` or, for a devicetree device, the nearest `dma-coherent` or `dma-noncoherent`, and where there is none it is taken as coherent.
 `status` ends the line of each device that has DMA with `coherence coherent (<source>)` or `coherence noncoherent (<source>)`, the source `_CCA`, `devicetree`, `record: ` and the record's words, or `none (taken as coherent)`.
 A device that is not coherent has its driver started with `--noncoherent`.
+
+A driver that ends with memory pinned for DMA leaves it in quarantine until its device is stopped (bti(2)).
+Behind an IOMMU the kernel blocks the device and gives the memory back.
+Elsewhere devmgr keeps a copy of the BTI and, when it starts the driver again, stops the device first and then releases the quarantine: a PCI function's bus mastering off (its driver turns it on again), a `power-up graph` device's resets asserted and released.
+Any other device's driver says so itself, by writing to `reset-done` in its `platform` directory once it has reset the device and before it pins anything; until it does, the memory stays pinned.
 An ACPI device's driver gets the memory and I/O ranges and the interrupts its `_CRS` names (sixteen at most), and a BTI: on the SMMUv3 where the IORT names it as a named component (its device object's path matched segment by segment), which translates every stream id the IORT gives it, and the stub's otherwise; where its `_CCA` says its DMA isn't cache coherent, the driver is started with the argument `--noncoherent`, and maps the memory it shares with the device uncached.
 Each interrupt is granted with its place in the device's description, which the driver asks for by index: the first as an interrupt of its trigger mode alone, as any driver that wants one interrupt takes it, and the others, by index and mode, so that a device's lines of one mode (a GPU's job, MMU and GPU interrupts) are told apart.
 An interrupt after the first that the kernel refuses is left out and its index stays empty.
@@ -53,12 +63,6 @@ For each link the device has to a provider (an SCMI power domain from `_DSD`'s `
 A device with no memory range has none.
 A device's interrupt isn't bound, since its driver makes the interrupt object itself.
 A driver whose record names firmware (`firmware PATH`, driver(6)) is given, at its host's `/lib/firmware`, a read-only tree of those files from bootfs's `lib/firmware/` and no others; a file bootfs lacks is logged as `no firmware <path>` and left out.
-Ending a device's supplies takes its VMOs and BTI from the driver before a provider cuts; the driver ends at the `SUPPLY_ENDING` signal, saying `<driver>: supply ending: releasing` at DEBUG (logging(2)), which releases everything it holds.
-Starting the driver again makes new VMOs and supplies.
-An ACPI device's driver gets each memory range as a physical VMO that devmgr made from its own resource, in the place of the resource: the driver maps it as it would the resource and learns the range from the VMO's name.
-For each link the device has to a provider (an SCMI power domain from `_DSD`'s `power-domains`, a clock from `CLKT`, its power resources, a reset from `RSTL`), in that order, devmgr holds a supply (supply(2)) and binds the device's VMOs and its BTI to it.
-A device with no memory range has none.
-A device's interrupt isn't bound, since its driver makes the interrupt object itself.
 Ending a device's supplies takes its VMOs and BTI from the driver before a provider cuts; the driver ends at the `SUPPLY_ENDING` signal, saying `<driver>: supply ending: releasing` at DEBUG (logging(2)), which releases everything it holds.
 Starting the driver again makes new VMOs and supplies.
 A devicetree device's driver gets a memory resource for each of its `reg` ranges, six at most, the interrupts the kernel's controller takes (sixteen at most, granted by index as an ACPI device's are), and the stub's BTI; where the nearest `dma-noncoherent` or `dma-coherent`, on its node or a bus above it, says its DMA isn't cache coherent (on RISC-V it is unless the tree says otherwise, on arm64 it isn't), the driver is started with `--noncoherent`.
@@ -135,9 +139,8 @@ The devices and what became of them:
   The ids are the PCI vendor and device in hexadecimal, or the ACPI hardware id or `-`.
   The class is the PCI class, subclass and programming interface, or `-`.
   The driver service is `-` where there is none.
-  The state is `unbound`, `ambiguous: ` and the drivers tied, `not started`, `running`, `failed`, `powered off` (its device cut by `ctl`'s `power`) or `refused: ` and the page that was another driver's.
-  DMA is `-` before a device is given its resources, `none` where it has no BTI, the IOMMU's name (`VT-d fed90000`) where it has one, `passthrough: no IOMMU covers it` for the stub, `translated by` and the IOMMU's name for a named component, or the IOMMU's name and `refused it:` and why (a named component refused then gets the stub's, `; passthrough`).
-  A device whose driver was given window VMOs ends its line with `supplies <n>`, the number of provider links holding supplies for it (0 where it has none).
+  The state is `unbound`, `ambiguous: ` and the drivers tied, `not started`, `running`, `failed`, `powered off` (its device cut by `ctl`'s `power`) `starting` (not answering yet), `not bound: quiesced`, `failed: power-up` or `refused: ` and why (the page that was another driver's, or what a host driver's `pci` claims that its node doesn't have); a driver that has ended since it ran says how (`exited <code>`, or `failed (restarted 5 times in 30 s)`).
+  DMA is `-` before a device is given its resources, `none` where it has no BTI, the IOMMU's name (`VT-d fed90000`) where it has one, `passthrough: no IOMMU covers it` for the stub, `translated by` and the IOMMU's name for a named component, or the IOMMU's name and `refused it:` and why, the device then having no BTI.
   A device whose driver was given window VMOs ends its line with `supplies <n>`, the number of provider links holding supplies for it (0 where it has none).
   A line `shared <first>-<last> <service>...` lists each run of pages granted to two or more drivers, after the devices; there is none while every grant is exclusive.
   When devmgr has finished, the last line is `bound <n>`, the number of drivers running.
@@ -164,7 +167,7 @@ The devices and what became of them:
   Then a line for each zone of a devicetree's `thermal-zones`, in the same form: its path (`/thermal-zones/<name>`), the reading of the sensor its `thermal-sensors` names, from that sensor's driver's `temperatures` (k1-tsensor(3)) when the file is read (`-` where the driver isn't running or has no reading), its first `passive` and first `critical` trip, and its `polling-delay` in tenths of a second.
 : `/svc/devmgr/dev`
   A directory for the devices' classes, to mount at `/dev`: each disk's sd(3) directory, `sdF0` and on.
-  It holds `reboot`, which takes a command a line, `reboot`, `poweroff`, `warmboot` or `quiesce`, through the power range its manifest gives it, and refuses anything else (`poweroff` goes first to the `ctl` of a running driver whose manifest says `poweroff`, driver(6)); each of the first three quiesces first, and `quiesce` only that, once a boot: every device powered by its graph that is on has its supplies ended and its driver ended, with no provider asked to cut (`/svc/devmgr/power` then says `quiesced`), then bus mastering goes off on every PCI function; the launcher writes `quiesce` at its stop (devmgr's manifest's `shutdown`, manifest(6)). It holds `warm`, whose `kernel`, `bootfs` and `cmdline` hold what a warm boot takes, each as long as its last write; before a warm boot devmgr quiesces the devices powered by their graph, turns bus mastering off on every PCI function it found through ECAM, ends the drivers of the functions a host driver gave, then each running devicetree device's driver (the hosts' among them), whatever its restart policy, then asserts the resets its links name (its providers' `ctl`, `reset <id> assert`; a driver first, since on the K1 a read of a block held in reset stalls the CPU that makes it), and if the kernel refuses turns bus mastering back on, releases the resets, powers the quiesced devices up again and starts those drivers again (reboot(8)).
+  It holds `reboot`, which takes a command a line, `reboot`, `poweroff`, `warmboot` or `quiesce`, through the power range its manifest gives it, and refuses anything else (`poweroff` goes first to the `ctl` of a running driver whose manifest says `poweroff`, driver(6)); each of the first three quiesces first, and `quiesce` only that, once a boot (a `reboot` or `poweroff` the kernel refuses starts again what `quiesce` stopped): every device powered by its graph that is on has its supplies ended and its driver ended, with no provider asked to cut (`/svc/devmgr/power` then says `quiesced`), then bus mastering goes off on every PCI function; the launcher writes `quiesce` at its stop (devmgr's manifest's `shutdown`, manifest(6)). It holds `warm`, whose `kernel`, `bootfs` and `cmdline` hold what a warm boot takes, each as long as its last write; before a warm boot devmgr quiesces the devices powered by their graph, turns bus mastering off on every PCI function it found, ends the drivers of the functions a host driver gave, then each running devicetree device's driver (the hosts' among them), whatever its restart policy, then asserts the resets its links name (its providers' `ctl`, `reset <id> assert`; a driver first, since on the K1 a read of a block held in reset stalls the CPU that makes it), and if the kernel refuses turns bus mastering back on, releases the resets, powers the quiesced devices up again and starts those drivers again (reboot(8)).
 : `/svc/devmgr/ctl`
   Takes a command a line: `power DEVICE off` and `power DEVICE on`, DEVICE the service of a driver whose record says `power-up graph` (`mali-acpi-_SB_.GPU_`) or its ACPI path (`\_SB_.GPU_`).
   The write returns at once; the transition runs in the background, one at a time (a second write while one runs fails as denied), and `power` shows where it stands.
@@ -173,6 +176,7 @@ The devices and what became of them:
   Each cut is given 500 ms to be confirmed; a provider that refuses, or takes longer, leaves the device `stuck` and its name in `power`.
   Every cut is asked for even after one failed, so the device is left as far down as it can be.
   The device stays down: a driver whose host was ended by it is not restarted by its policy.
+  A `power DEVICE on` for a device that is on, or `off` for one that is off, does nothing.
   `on` powers the device up as at boot, in its graph's order, makes its supplies again, and starts the driver's host, which probes its device; a step that isn't taken leaves it `failed` with its host not started.
   Reading `ctl` gives `power`'s text.
 : `/svc/devmgr/power`
@@ -188,8 +192,9 @@ The devices and what became of them:
   `node` has the properties of the device's node and of the nodes under it, a line each, `<name> <value>` with the value as dtc writes it (strings quoted, cells in angle brackets, other bytes in square ones, nothing for an empty one), a property of a node under it named by that node's path below the device's: `phy-mode "rgmii-id"`, `mdio-bus/phy@1/reg <0x1>`.
   An ACPI device's has `links`, in the same format, from `CLKT`, `RSTL`, `_DSD`'s `power-domains` (a `power-domain` link whose cell is the SCMI domain) and its `_CRS`'s connections (a clock's provider is `-`: the SCMI agent's tree is at `/dev/scmi`): `i2c - acpi-_SB_.I2C3 50`, `gpio int acpi-_SB_.GPI0 12 1`. An `spi` link's cells are the device's chip select, its speed in Hz, its mode (CPHA in bit 0, CPOL in bit 1, a chip select active high in bit 2, three wires in bit 3) and its word size: `spi - cdns-spi-acpi-_SB_.SPI0 1 500000 0 8`.
   Its `properties` has the device's `_DSD` device properties, a line each, `<name> <value>`: an integer in decimal, a string as it is, a reference as its namespace path, a package of those as its elements, space apart; a property of another kind is left out: `clock-frequency 400000`.
+  Both kinds have `reset-done`, which the driver writes once it has reset its device (above).
   `clocks` lists the device's clocks, `<SCMI id> <name>` a line, and `resets` its resets, `<controller's path> <index> <name>`, as CIX's `CLKT` and `RSTL` give them; both are empty on other firmware.
-  A device with power resources, in its own `_PR0` or that of the device its `_DSD` `power-supply` names, also has `power`: writing `on` runs the `_ON` of each resource devmgr hasn't turned on yet, whatever its `_STA` says (firmware can set its bit with the rest of `_ON` undone, as the CIX Sky1 does for its GPU's), then the device's `_PS0`; `off` runs `_PS3`, then the `_OFF` of each resource devmgr turned on.
+  A device with power resources, in its own `_PR0` or that of the device its `_DSD` `power-supply` names, also has `power`: writing `on` runs the `_ON` of each resource devmgr hasn't turned on yet, whatever its `_STA` says (firmware can set its bit with the rest of `_ON` undone, as the CIX Sky1 does for its GPU's), then the device's `_PS0`; `off` runs `_PS3`, then the `_OFF` of each resource devmgr turned on that no other device holds.
   A write fails if a method failed; reading gives the last state written, and before any, `on` if every one of those resources' `_STA` says it is on, as firmware left it, else `off`: a driver asks before it reads a device firmware may have left lit, as linlon(3) does.
   devmgr logs what it ran, `devmgr: <service>: power on: \_SB_.GPUP.PPRS._ON`.
 
@@ -214,18 +219,17 @@ A function gets one MSI vector.
 An ACPI device gets six ranges at most, its own and its linked ones together.
 A device with several ranges has one kernel supply for each link and each distinct range its windows lie in.
 Firmware memory a device is granted (the SMC's shared page) is a VMO that no supply holds, and a PCI or devicetree device's driver is given resources, with no supply.
-A device with several ranges has one kernel supply for each link and each distinct range its windows lie in.
-Firmware memory a device is granted (the SMC's shared page) is a VMO that no supply holds, and a PCI or devicetree device's driver is given resources, with no supply.
 A device whose registers share a page with another device's isn't bound if the other started first.
 The pages devmgr maps itself (an ACPI region, a configuration space it reads) are not in `status`'s accounting, and a device's range in one of them is refused as held elsewhere.
 A devicetree device's links reach its providers only through their drivers' trees: no driver yet serves power domains or a GPIO block's interrupts, and a provider held by another device (a PMIC behind an I2C controller) is that device's, whose driver doesn't serve it.
 An ACPI device's clocks are the SCMI agent's, at `/dev/scmi`, and its resets are its reset controllers' drivers (sky1-reset(3) on the Sky1), mounted at `/dev/provider`; no device is given a reset controller's registers.
 The units a devicetree's `iommus` names are not given to the kernel, so a device behind one has the stub's BTI.
-A power cut that a provider doesn't answer blocks its `ctl` write, which devmgr times but cannot interrupt, so the 500 ms is a check on how long it took, not a bound on how long it waits.
+A power cut waits up to 5 seconds for a provider that doesn't answer, so the 500 ms is a check on how long it took.
+No driver writes `reset-done` yet, so a platform device that isn't behind an IOMMU and has no resets in its graph keeps what a dead driver pinned until the machine restarts.
+A function a host driver gave is stopped by its bus mastering at a quiesce and in a panic, not by resetting the host.
 `power` is for devices whose driver's record says `power-up graph`; no other device can be cut.
 Powering a device up again does not undo the cuts of one step that failed part way: the steps before it stay on.
 A driver that keeps working after its supplies end is ended by devmgr.
 On a devicetree machine there is no ECAM: the loader makes no MCFG, even for a plain ECAM host, so PCI is only what a host driver gives.
-A power resource another device also names is turned off with either; nothing counts its users.
 
 The IOMMUs: VT-d devices behind bridges, AMD-Vi exclusion ranges and SMMUv1 and v2 are not handled, and a device they would cover has no BTI on an IOMMU.

@@ -101,6 +101,7 @@ public func grants(for f: Function, ecam: UInt64, startBus: UInt8, page: UInt64?
   let a = f.address
   let id = UInt64(a.bus) << 8 | UInt64(a.device) << 3 | UInt64(a.function)
   dma = "none"
+  var refused = false
   for unit in iommus where !ownMMU {
     let (bti, failure) = makeBTI(unit.raw, id)
     if bti != 0 {
@@ -108,9 +109,12 @@ public func grants(for f: Function, ecam: UInt64, startBus: UInt8, page: UInt64?
       try add(DeviceHandle.bti) { () throws(Status) in try narrow(bti, addressBits) }
       return out
     }
-    if let failure, failure != .outOfRange { dma = unit.name + " refused it: \(failure.rawValue)" }
+    if let failure, !DMAPath.mayStandIn(refused: failure) {
+      refused = true
+      dma = unit.name + " refused it: \(failure.rawValue)"
+    }
   }
-  if stub != 0 {
+  if stub != 0, !refused {
     let (bti, _) = makeBTI(stub, UInt64(a.segment) << 16 | id)
     if bti != 0 {
       dma = DMAPath.choose(ownMMU: ownMMU, named: false, stub: true).note
@@ -195,6 +199,7 @@ public func platformGrants(for d: Device.ACPIDevice, mmio: borrowing Handle, iop
   let name = Device(acpi: d).name
   dma = "none"
   firmware = call == nil ? "" : "no SMC resource"
+  var refused = false
   do throws(Status) {
     if let named, !ownMMU {
       let (bti, failure) = makeBTI(named.raw, named.id)
@@ -203,13 +208,14 @@ public func platformGrants(for d: Device.ACPIDevice, mmio: borrowing Handle, iop
         dma = "translated by " + named.name
       } else if let failure {
         dma = named.name + " refused it: \(failure.rawValue)"
+        refused = !DMAPath.mayStandIn(refused: failure)
       }
     }
-    if stub != 0, out.isEmpty {
+    if stub != 0, out.isEmpty, !refused {
       let (bti, _) = makeBTI(stub, id)
       if bti != 0 {
         out.append((DeviceHandle.bti, try narrow(bti, addressBits, window: window).release()))
-        dma = ownMMU || named == nil ? DMAPath.choose(ownMMU: ownMMU, named: false, stub: true).note : dma + "; passthrough"
+        dma = DMAPath.choose(ownMMU: ownMMU, named: false, stub: true).note
         if let window {
           dma += "; window 0x" + String(window.base, radix: 16) + " size 0x" + String(window.size, radix: 16)
             + " at bus 0x" + String(window.busBase, radix: 16)
