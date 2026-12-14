@@ -74,8 +74,9 @@ extension DMAMemory {
   /// Pins a VMO of the caller's for the device, a page to an address (its
   /// memory is the caller's: its mappings, its cache policy, its lifetime).
   /// Unpin with `DMA.unpin(pmt:)`.
-  public func pin(_ vmo: borrowing Handle, size: Int) throws(Status) -> (pmt: UInt32, addresses: [UInt64]) {
-    try DMA.pin(bti, vmo, offset: 0, size: size, options: [.read, .write], count: size / 4096)
+  /// `size` bytes from `offset`; the kernel takes at most 32768 pages in one pin.
+  public func pin(_ vmo: borrowing Handle, offset: Int = 0, size: Int) throws(Status) -> (pmt: UInt32, addresses: [UInt64]) {
+    try DMA.pin(bti, vmo, offset: offset, size: size, options: [.read, .write], count: size / 4096)
   }
 
   /// Gives back the allocation at device address `bus` (what `allocate`

@@ -106,7 +106,13 @@ struct FakeDevice: CSFBackend {
     maps[vm, default: []].append(Map(va: va, size: size, buffer: buffer, flags: flags, offset: offset))
     return true
   }
-  mutating func unmap(vm: Int, va: UInt64, size: UInt64) {
+  /// A 2 MiB block that can't be split: nothing is unmapped.
+  var failUnmap = false
+  var groupOverhead: UInt64 { 0 }
+  var losses = 0
+  mutating func deviceIsLost() { losses += 1 }
+  mutating func unmap(vm: Int, va: UInt64, size: UInt64) -> Bool {
+    if failUnmap { return false }
     var kept: [Map] = []
     for m in maps[vm] ?? [] {
       if m.va + m.size <= va || m.va >= va + size {
@@ -119,6 +125,7 @@ struct FakeDevice: CSFBackend {
       }
     }
     maps[vm] = kept
+    return true
   }
   mutating func attachGroup(group: Int, vm: Int, queues: [CSFQueueMemory]) -> Bool {
     groupVM[group] = vm
