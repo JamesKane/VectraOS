@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+import TDCrypto
+
 /// A change to apply to a value without reading it first: gefs's blind
 /// deltas (filesystem.md §4), such as "set mtime and size" or "bump the
 /// version".
@@ -379,23 +381,23 @@ public struct Engine<Device: BlockDevice>: ~Copyable {
       for e in op.allocated where !inData(e) { throw .corrupt(.extent) }
       for f in op.freed where !inData(f.extent) { throw .corrupt(.extent) }
     }
-    // Each logged block, with the last batch that allocated it; sorted.
-    var lastAllocated: [(block: UInt64, op: Int)] = []
-    for (i, op) in ops.enumerated() {
-      for e in op.allocated {
-        store.volume.allocator.claim(e)
-        for b in e.start..<e.end { lastAllocated.append((b, i)) }
+    // What each batch lets go for good: what no later one allocated again,
+    // and each block once. In runs, from the last batch back, so what the
+    // records name costs what it takes to hold them, not a word a block.
+    var allocated = BlockRuns(), released = BlockRuns()
+    var releases = [[(extent: Extent, birth: UInt64)]](repeating: [], count: ops.count)
+    for i in ops.indices.reversed() {
+      for f in ops[i].freed {
+        for gap in allocated.gaps(f.extent) {
+          for run in released.gaps(gap) {
+            releases[i].append((run, f.birth))
+            released.insert(run)
+          }
+        }
       }
+      for e in ops[i].allocated { allocated.insert(e) }
     }
-    lastAllocated.sort { $0.block < $1.block || ($0.block == $1.block && $0.op < $1.op) }
-    func allocatedAfter(_ b: UInt64, _ i: Int) -> Bool {
-      var lo = 0, hi = lastAllocated.count
-      while lo < hi {
-        let mid = (lo + hi) / 2
-        if lastAllocated[mid].block <= b { lo = mid + 1 } else { hi = mid }
-      }
-      return lo > 0 && lastAllocated[lo - 1].block == b && lastAllocated[lo - 1].op > i
-    }
+    for run in allocated.runs { store.volume.allocator.claim(run) }
     for (i, op) in ops.enumerated() {
       // A snapshot the record takes sees what the record's own copies let
       // go (as `takeSnapshot` has it); one it deletes no longer does.
@@ -408,11 +410,7 @@ public struct Engine<Device: BlockDevice>: ~Copyable {
       }
       try apply(op.messages)
       if deleted { store.newestSnapshot = try snapshots().last?.txg ?? 0 }
-      for f in op.freed {
-        for b in f.extent.start..<f.extent.end where !allocatedAfter(b, i) {
-          store.release(Extent(start: b, count: 1), birth: f.birth)
-        }
-      }
+      for r in releases[i] { store.release(r.extent, birth: r.birth) }
     }
     // Even if the records changed nothing: only a new txg retires them.
     try commitGroup(always: true)
@@ -592,9 +590,9 @@ public struct Engine<Device: BlockDevice>: ~Copyable {
     var dead: UInt64 = 0
     for (key, value) in try scan(Self.deadlist, from: []) {
       guard key.count == 24, value.count == 8 else { throw .corrupt(.catalog) }
-      let count = value.get(UInt64.self, at: 0)
-      guard count <= store.volume.allocator.blockCount else { throw .corrupt(.catalog) }
-      dead += count
+      let e = Extent(start: Self.bigEndianID(Array(key[16...])), count: value.get(UInt64.self, at: 0))
+      guard inData(e), dead <= store.volume.allocator.blockCount else { throw .corrupt(.catalog) }
+      dead += e.count
     }
     for d in store.dead { dead += d.extent.count }
     let a = store.volume.allocator
@@ -778,10 +776,13 @@ extension Engine {
     var nodes = try catalog.nodeBlocks(&e.store)
     for t in e.trees { nodes += try t.tree.nodeBlocks(&e.store) }
     for block in nodes { try claim(Extent(start: block, count: UInt64(Layout.nodeBlocks))) }
-    for (key, value) in try e.scan(FSKey.tree, from: []) where key.count == 17 && key[8] == FSKey.extent {
-      let extent = try FileExtent.decode(start: FSKey.readU64(key, at: 9), value)
-      try claim(Extent(start: extent.physical, count: extent.count))
+    var files: [Extent] = []
+    try e.root(FSKey.tree)?.scan(from: [], &e.store) { (k: Span<UInt8>, v: Span<UInt8>) throws(TaisceError) in
+      guard k.count == 17, k[8] == FSKey.extent else { return }
+      let x = try FileExtent.decode(start: FSKey.readU64(BTree.bytes(k), at: 9), BTree.bytes(v))
+      files.append(Extent(start: x.physical, count: x.count))
     }
+    for extent in files { try claim(extent) }
     for (key, value) in try e.scan(deadlist, from: []) {
       guard key.count == 24, value.count == 8 else { throw .corrupt(.catalog) }
       try claim(Extent(start: bigEndianID(Array(key[16...])), count: value.get(UInt64.self, at: 0)))
@@ -813,5 +814,51 @@ extension Engine {
       try device.flush()
     }
     return true
+  }
+}
+
+/// Runs of blocks, sorted, none touching: what intent records name, held
+/// by the run rather than the block.
+struct BlockRuns {
+  private(set) var runs: [Extent] = []
+
+  /// The first run that ends past `block`.
+  private func first(endingPast block: UInt64) -> Int {
+    var lo = 0, hi = runs.count
+    while lo < hi {
+      let mid = (lo + hi) / 2
+      if runs[mid].end <= block { lo = mid + 1 } else { hi = mid }
+    }
+    return lo
+  }
+
+  /// The parts of `e` in no run.
+  func gaps(_ e: Extent) -> [Extent] {
+    var out: [Extent] = []
+    var at = e.start
+    var i = first(endingPast: at)
+    while at < e.end {
+      let next = i < runs.count ? runs[i].start : e.end
+      if next > at { out.append(Extent(start: at, count: min(next, e.end) - at)) }
+      guard i < runs.count else { break }
+      at = max(at, runs[i].end)
+      i += 1
+    }
+    return out
+  }
+
+  /// Adds `e`, joining the runs it meets.
+  mutating func insert(_ e: Extent) {
+    guard e.count > 0 else { return }
+    var start = e.start, end = e.end
+    var i = first(endingPast: e.start)
+    if i > 0 && runs[i - 1].end == start { i -= 1 }
+    var j = i
+    while j < runs.count && runs[j].start <= end {
+      start = min(start, runs[j].start)
+      end = max(end, runs[j].end)
+      j += 1
+    }
+    runs.replaceSubrange(i..<j, with: [Extent(start: start, count: end - start)])
   }
 }

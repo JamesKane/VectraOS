@@ -23,7 +23,7 @@ A failed write or flush to the disk stops all writing: the volume refuses change
 Formatting a volume clears its intent log and its superblock rings, so nothing of what the disk held before is replayed.
 Mounting also holds back, until the first commit, the blocks only the group before the newest one uses, so that a mount that later has to fall back to that group finds them unchanged.
 A volume whose bitmap of blocks in use fails its checksum doesn't mount, and no older group is taken in its place: the bitmap can be rebuilt from the trees, each node of them checked against its checksum, which keeps the newest group and its intent log.
-A node is read at exactly one level below the one that points at it, so a walk of a tree ends, whatever the disk says.
+A node is read at exactly one level below the one that points at it, which bounds the depth of every walk of a tree, whatever the disk says.
 
 Files and directories carry typed attributes, each a name and a value: a string (UTF-8, NFC), a signed or unsigned 64-bit integer, a double, a time, a boolean, bytes, a reference to another node, or a type.
 Names are free, and by custom carry a namespace: `Audio:Year`, `MAIL:status`.
@@ -64,6 +64,7 @@ fs(4), swarm(4), query(6), sd(3), vx-disk(1), vx-fsck(1), node(5)
 
 # BUGS
 
+A volume crafted so that many nodes point at the same children can make mounting or checking it take practically for ever: depth is bounded, and the number of nodes walked isn't.
 An encrypted volume's plain superblocks show its label, UUID, size and layout, when it was made, and how many commits and inodes it has had.
 XTS shows which blocks changed between two copies of the disk.
 A whole older copy of the disk, written back, mounts: nothing records which commit is the newest but the disk itself.

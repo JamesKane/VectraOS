@@ -483,3 +483,57 @@ func repairWorkload() throws -> (MemoryDevice, UInt64) {
   let key = VolumeKey([UInt8](repeating: 3, count: 32))
   #expect(throws: TaisceError.invalid) { _ = try Engine.mount(SealedDevice(e.store.volume.device, sealing: Sealing(key))) }
 }
+
+/// Records that name the same great run over and over cost what the
+/// records take, not a word a block each time.
+@Test func runsOfBlocksKeepWhatTheyAreGiven() throws {
+  var runs = BlockRuns()
+  var rng = SplitMix(state: 11)
+  var model = [Bool](repeating: false, count: 300)
+  for _ in 0..<400 {
+    let start = UInt64(rng.below(280)), count = UInt64(rng.below(20))
+    let e = Extent(start: start, count: count)
+    let gaps = runs.gaps(e).flatMap { Array($0.start..<$0.end) }
+    #expect(gaps == (e.start..<e.end).filter { !model[Int($0)] })
+    if rng.below(2) == 0 {
+      runs.insert(e)
+      for b in e.start..<e.end { model[Int(b)] = true }
+    }
+    #expect(runs.runs.flatMap { Array($0.start..<$0.end) } == (0..<UInt64(300)).filter { model[Int($0)] })
+    #expect(zip(runs.runs, runs.runs.dropFirst()).allSatisfy { $0.end < $1.start })
+  }
+}
+
+@Test func aSuperblockWithARegionOfTheWrongSizeIsRefused() throws {
+  for (offset, value) in [(32, UInt64(40)), (200, UInt64(2000))] {  // bitmap blocks, intent blocks
+    var image = try newEngine().store.volume.device
+    try craftSuperblock(&image, at: offset, value)
+    // Slots 0 to 3 hold the crafted copy.
+    #expect(throws: TaisceError.corrupt(.superblockLayout)) { _ = try Volume.newestSuperblock(&image) }
+  }
+}
+
+@Test func aDeadlistRowPastTheVolumeFailsTheCheck() async {
+  await #expect(processExitsWith: .success) {
+    var e = try newEngine()
+    try e.apply([.insert(tree: Engine<MemoryDevice>.deadlist, key: Engine<MemoryDevice>.deadKey(5, 1, 3000),
+                         value: Engine<MemoryDevice>.u64(.max))])
+    #expect(throws: TaisceError.corrupt(.catalog)) { _ = try e.check() }
+  }
+}
+
+/// A mount judges the group before by the plain hash of its stored bitmap:
+/// the checksum a commit makes from its per-block subtrees must be that,
+/// on a bitmap of more than one block too.
+@Test func theBitmapsChecksumIsTheHashOfItsStoredWords() {
+  let blocks: UInt64 = 100_000
+  var a = Allocator(blockCount: blocks, reserved: 10)
+  for start: UInt64 in [100, 33_000, 70_001, 99_990] { a.claim(Extent(start: start, count: 7)) }
+  let stored = a.allBlocks().flatMap { $0.bytes }
+  let words = Int((blocks + 63) / 64) * 8
+  #expect(words > Layout.blockSize * 2)
+  for key in [nil, BLAKE3Key([UInt8](repeating: 9, count: 32))] {
+    var one = a  // its cached subtrees are one key's
+    #expect(one.checksum(key: key) == Checksum(of: Array(stored[0..<words]), key: key))
+  }
+}

@@ -92,6 +92,9 @@ useful for looking into an image but not needed for V4's exit;
 - A mount holds what the group before the newest one uses, until a commit,
   when that group's superblock and bitmap still hold.
 - A node's child is one level below it, checked on every walk.
+- A snapshot's deletion never goes to the intent log, which has no record
+  of its frees: one whose commit fails is durable at the next commit, not
+  through an fsync.
 
 The cost is a second flush in an fsync that wrote data, which
 `fs.fsync_p99` has to be judged against on the board.

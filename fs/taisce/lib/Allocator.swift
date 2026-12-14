@@ -61,7 +61,7 @@ public struct Allocator: Sendable {
   /// and deferred of a session, which a mount would otherwise forget).
   /// Empty when there are none.
   var fallback: [UInt64] = []
-  public private(set) var fallbackCount: UInt64 = 0
+  private(set) var fallbackCount: UInt64 = 0
   /// Bitmap blocks changed since each on-disk bitmap was last written, a
   /// flag each (no hashed set: tier 0 links without libm, which Set's
   /// sizing uses).
@@ -143,13 +143,13 @@ public struct Allocator: Sendable {
   /// Freed blocks waiting to be available again: held, deferred or retired.
   public var waitingCount: UInt64 { heldCount + deferredCount + retiredCount + fallbackCount }
 
-  /// Holds back the blocks `previous`, the last group's bitmap, has in use
-  /// and this one has free.
-  mutating func holdForFallback(_ previous: Allocator) {
+  /// Holds back the blocks `previous`, the last group's bitmap as stored,
+  /// has in use and this one has free.
+  mutating func holdForFallback(_ previous: [UInt8]) {
     var mine = [UInt64](repeating: 0, count: words.count)
     var n: UInt64 = 0
     for i in words.indices {
-      mine[i] = previous.words[i] & ~words[i]
+      mine[i] = previous.get(UInt64.self, at: i * 8) & ~words[i]
       n += UInt64(mine[i].nonzeroBitCount)
     }
     if n > 0 {
@@ -166,7 +166,7 @@ public struct Allocator: Sendable {
   }
 
   /// Whether `e` lies wholly on the volume.
-  public func contains(_ e: Extent) -> Bool { e.start <= blockCount && e.count <= blockCount - e.start }
+  func contains(_ e: Extent) -> Bool { e.start <= blockCount && e.count <= blockCount - e.start }
 
   /// `e`'s blocks, those of them the volume has: what an extent read from
   /// the disk may say past its end is no block.

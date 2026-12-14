@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+import TDCrypto
+
 /// A Taisce volume on a device: its superblock and free space (S1).
 ///
 /// A transaction group commits by superblock flip: everything it changed is
@@ -84,7 +86,7 @@ public struct Volume<Device: BlockDevice>: ~Copyable {
   /// The bitmap of the group before `newest`'s, if a copy of that group's
   /// superblock and the bitmap it names are both there; nil otherwise,
   /// when a mount couldn't fall back to it anyway.
-  static func previousBitmap(_ device: inout Device, _ newest: Superblock) -> Allocator? {
+  static func previousBitmap(_ device: inout Device, _ newest: Superblock) -> [UInt8]? {
     guard newest.txg > 1 else { return nil }
     let txg = newest.txg - 1
     let layout = newest.layout
@@ -92,11 +94,14 @@ public struct Volume<Device: BlockDevice>: ~Copyable {
       guard let bytes = try? device.read(slot, count: 1) else { continue }
       if let key = device.checksumKey, !Superblock.authentic(bytes, key: key) { continue }
       guard let s = try? Superblock.decode(bytes), s.txg == txg, s.layout == layout,
-        let bitmap = try? device.read(layout.bitmapStart(txg: txg), count: Int(layout.bitmapBlocks)),
-        var allocator = try? Allocator(blockCount: layout.blockCount, bitmap: bitmap),
-        allocator.checksum(key: device.checksumKey) == s.bitmapChecksum
+        let bitmap = try? device.read(layout.bitmapStart(txg: txg), count: Int(layout.bitmapBlocks))
       else { continue }
-      return allocator
+      // The checksum is of the words, not their last block's padding.
+      let words = Int((layout.blockCount + 63) / 64) * 8
+      guard words <= bitmap.count,
+        Checksum(of: Array(bitmap[0..<words]), key: device.checksumKey) == s.bitmapChecksum
+      else { continue }
+      return bitmap
     }
     return nil
   }
