@@ -227,6 +227,8 @@ The units a devicetree's `iommus` names are not given to the kernel, so a device
 A power cut waits up to 5 seconds for a provider that doesn't answer, so the 500 ms is a check on how long it took.
 No driver writes `reset-done` yet, so a platform device that isn't behind an IOMMU and has no resets in its graph keeps what a dead driver pinned until the machine restarts.
 A function a host driver gave is stopped by its bus mastering at a quiesce and in a panic, not by resetting the host.
+A provider's driver that hasn't answered within the 15 seconds is missed by the drivers bound after it: they get no `/dev/provider/<service>`, and one that is `power-up graph` and needs it is `failed`; nothing repairs them when it answers.
+A host driver of class `pci` still `starting` when the other drivers are bound has its bus never read.
 `power` is for devices whose driver's record says `power-up graph`; no other device can be cut.
 Powering a device up again does not undo the cuts of one step that failed part way: the steps before it stay on.
 A driver that keeps working after its supplies end is ended by devmgr.

@@ -183,3 +183,17 @@ private func routesOfABadPin() throws {
   let shifted = HostNodeClaims(reg: [], interrupts: [], properties: "ranges <0x02000000 0x0 0x0 0x0 0x90000000 0x0 0x1000>\n")
   #expect(shifted.refusal(of: bus("memory 0x0 0xfff\n")) != nil)
 }
+
+/// The K1's pcie1 node (k1.dtsi) as the tree bus gives it, and the bus
+/// k1-pcie serves for it: it must be taken.
+@Test func theK1sOwnPCIeHostIsNotRefused() {
+  let claims = HostNodeClaims(
+    reg: [(0xca40_0000, 0x1000), (0xca70_0000, 0x1_ff24), (0x9f00_0000, 0x2000), (0xc0c2_0000, 0x1000)],
+    interrupts: [142],
+    properties: "linux,pci-domain <0x1>\n#address-cells <0x3>\n#size-cells <0x2>\n"
+      + "ranges <0x1000000 0x0 0x0 0x0 0x9f002000 0x0 0x100000 0x2000000 0x0 0x90000000 0x0 0x90000000 0x0 0xf000000>\n"
+      + "pcie@0/ranges\n")
+  let bus = HostedBus(text: "segment 1\nmemory 0x90000000 0x9effffff\ndma-bits 31\n"
+    + "msi dwc 0xca400820 0x1000 142\nfunction 01:00.0 0x9f000000\n")
+  #expect(claims.refusal(of: bus) == nil)
+}
