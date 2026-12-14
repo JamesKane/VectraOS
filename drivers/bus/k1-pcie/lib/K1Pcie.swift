@@ -108,10 +108,12 @@ public struct SizedBAR: Equatable, Sendable {
 
   /// The BAR at `index` from its value as read (`original`) and with all
   /// ones written (`mask`, and `upperMask` for a 64-bit one's next
-  /// register): nil for an I/O BAR or one that decodes nothing.
+  /// register): nil for an I/O BAR, one that decodes nothing, or one that
+  /// says 64-bit in the last register, which has no upper half.
   public init?(index: Int, original: UInt32, mask: UInt32, upperMask: UInt32 = 0xFFFF_FFFF) {
     guard original & 1 == 0 else { return nil }
     let wide = original & 0x6 == 0x4
+    guard !wide || index < 5 else { return nil }
     let full = (wide ? UInt64(upperMask) << 32 : 0xFFFF_FFFF_0000_0000) | UInt64(mask & ~0xF)
     let size = ~full &+ 1
     guard full & 0xFFFF_FFF0 != 0 || wide, size != 0 else { return nil }
@@ -126,10 +128,16 @@ public enum Placement {
     var next = window.minimum
     var out: [(index: Int, address: UInt64)] = []
     for b in bars.sorted(by: { $0.size > $1.size || $0.size == $1.size && $0.index < $1.index }) {
-      let at = (next + b.size - 1) & ~(b.size - 1)
-      guard at >= next, at + b.size - 1 <= window.maximum else { return nil }
+      // A size is a power of two; a BAR whose mask says otherwise is larger
+      // than the address space.
+      guard b.size > 0, b.size & (b.size - 1) == 0 else { return nil }
+      let (up, past) = next.addingReportingOverflow(b.size - 1)
+      guard !past else { return nil }
+      let at = up & ~(b.size - 1)
+      let (last, over) = at.addingReportingOverflow(b.size - 1)
+      guard !over, last <= window.maximum else { return nil }
       out.append((b.index, at))
-      next = at + b.size
+      next = last &+ 1
     }
     return out.sorted { $0.index < $1.index }
   }

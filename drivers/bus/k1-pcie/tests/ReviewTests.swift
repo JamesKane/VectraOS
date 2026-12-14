@@ -6,12 +6,10 @@
 import K1Pcie
 import Testing
 
-@Test func theLastBARRegisterIsNeverTwoRegisters() throws {
-  // Type bits say 64-bit, but BAR 5 has no register after it: bin/k1-pcie
-  // sizes it as one (`i < 5`), and SizedBAR must agree, or its address's
-  // upper half is written to 0x28.
-  let b = try #require(SizedBAR(index: 5, original: 0x4, mask: 0xFFFF_C004))
-  #expect(!b.wide)
+@Test func theLastBARRegisterIsNeverTwoRegisters() {
+  // Type bits say 64-bit, but BAR 5 has no register after it: it is no BAR,
+  // or its address's upper half would be written to 0x28.
+  #expect(SizedBAR(index: 5, original: 0x4, mask: 0xFFFF_C004) == nil)
 }
 
 @Test func aBARLargerThanTheAddressSpaceDoesNotTrapPlacement() async {
