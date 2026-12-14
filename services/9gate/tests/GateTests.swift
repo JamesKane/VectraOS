@@ -240,6 +240,15 @@ func importMountsTheTree(sealed: Bool) throws {
   _ = try ns.create("/n/remote/tmp/sub", kind: .directory)
   var sub = try ns.open("/n/remote/tmp/sub")
   #expect(try sub.stat().qid.kind == .directory)
+  // ".." is no name on the wire (node(5)): the import sends none on.
+  var within = try ns.open("/n/remote/d")
+  var refused: NodeIPC.NodeError? = nil
+  do throws(NodeIPC.NodeClient.Failure) {
+    _ = try within.run([.walk(names: [".."])])
+  } catch {
+    if case .remote(let e) = error { refused = e }
+  }
+  #expect(refused == .badName)
   // Writes reach the tree itself.
   var notes = try ns.open("/n/remote/notes")
   _ = try notes.write(offset: 0, Array("noted".utf8))
@@ -385,4 +394,12 @@ final class Shared: @unchecked Sendable {
   let rest = try dir.readdir(cursor: first.next, max: 256)
   #expect(rest.entries.isEmpty)
   #expect(rest.done)
+}
+
+/// A name to attach at is a path below the export's root: ".." in it
+/// would leave the root, and is refused.
+@Test func exportRefusesAnAnameAboveItsRoot() throws {
+  let e = try Exported()
+  let c = try NinePClient(e.client)
+  #expect(throws: GateError.error("bad character in file name")) { _ = try c.attach(c.fid(), uname: "glenda", aname: "d/..") }
 }
