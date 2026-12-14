@@ -140,6 +140,7 @@ private let mode = DisplayDeviceIPC.Mode(width: 1, height: 1, refresh: 1, clock:
   // Another output is free, but the owner's image isn't the other's to show.
   #expect(refused { () throws(DisplayDeviceIPC.DisplayError) in try other.present(output: 1, image: mine, damage: []) }
     == .notFound)
+  #expect(refused { () throws(DisplayDeviceIPC.DisplayError) in try other.show(output: 2, image: 0) } == .notFound)
   other.detach(image: mine)
   #expect(engine.attached == [mine, theirs] && engine.calls == ["present \(mine)"])
   let client = owner!.client

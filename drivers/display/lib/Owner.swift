@@ -11,6 +11,9 @@ public struct Holders: Sendable {
 
   public init(_ count: Int) { holder = [UInt32](repeating: 0, count: count) }
 
+  /// How many outputs there can be.
+  public var count: Int { holder.count }
+
   /// A number for a connection just made.
   public mutating func newClient() -> UInt32 {
     clients &+= 1

@@ -36,7 +36,8 @@ public final class DisplaySession<Engine: DisplayEngine>: DisplayDeviceIPC.Displ
   }
 
   func claim(_ output: UInt32) throws(DisplayDeviceIPC.DisplayError) {
-    guard output < 0x1_0000, engine.holders.claim(Int(output), client) else { throw .unavailable }
+    guard output < UInt32(engine.holders.count) else { throw .notFound }
+    guard engine.holders.claim(Int(output), client) else { throw .unavailable }
   }
 
   func own(_ image: UInt32) throws(DisplayDeviceIPC.DisplayError) {

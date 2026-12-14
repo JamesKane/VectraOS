@@ -232,7 +232,7 @@ struct ModeSetting {
   /// 60 Hz). Whether it latched.
   @discardableResult func commit() -> Bool {
     // A latch that came late for an earlier commit isn't this one's.
-    let stale = regs.load32(D71.irqRawStatus)
+    let stale = regs.load32(D71.irqRawStatus) & cval
     if stale != 0 { regs.store32(D71.irqClear, stale) }
     regs.store32(configValid, 1)
     latchedAt = 0
