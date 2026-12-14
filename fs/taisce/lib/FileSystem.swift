@@ -42,10 +42,22 @@ public struct FileSystem<Device: BlockDevice>: ~Copyable, FileReading {
   /// The next change-journal sequence number.
   public internal(set) var nextSeq: UInt64 = 1
   /// A snapshot's trees, while `withSnapshot` reads them (S2).
-  var view: [(id: UInt64, tree: BTree, changed: Bool)]?
+  var view: SnapshotTrees?
+  typealias SnapshotTrees = [(id: UInt64, tree: BTree, changed: Bool)]
+  /// The snapshots streams read, sending or receiving: not deleted
+  /// meanwhile.
+  var sendHolds: [SendHold] = []
+  /// How many journal records a commit keeps, and how many it drops at
+  /// most.
+  var journalKeep: UInt64 = 65_536
+  var journalDrop = 4096
 
   public static var root: UInt64 { FSKey.rootDirectory }
   public static var maxName: Int { 255 }
+  /// The largest size of a file, 1 PiB: far past any volume, and small
+  /// enough that sizes, their block counts and sums of them never
+  /// overflow.
+  public static var maxFileSize: UInt64 { 1 << 50 }
   static var orphans: UInt64 { 2 }
   static var registry: UInt64 { 3 }
   static var journal: UInt64 { 4 }
@@ -114,8 +126,24 @@ public struct FileSystem<Device: BlockDevice>: ~Copyable, FileReading {
     }
   }
 
-  /// Makes everything so far durable, by committing the group.
-  public mutating func sync() throws(TaisceError) { try engine.commitGroup() }
+  /// Makes everything so far durable, by committing the group, the change
+  /// journal cut to its last records first.
+  public mutating func sync() throws(TaisceError) {
+    try boundJournal()
+    try engine.commitGroup()
+  }
+
+  /// Drops the journal's oldest records past `journalKeep`, `journalDrop`
+  /// at most.
+  mutating func boundJournal() throws(TaisceError) {
+    guard nextSeq > journalKeep else { return }
+    let old = try engine.scan(Self.journal, from: [], to: FSKey.u64(nextSeq - journalKeep), limit: journalDrop)
+    guard !old.isEmpty else { return }
+    // A full volume keeps them until there's room.
+    do throws(TaisceError) {
+      try engine.apply(old.map { .delete(tree: Self.journal, key: $0.key) })
+    } catch .noSpace {}
+  }
 
   /// An encrypted volume's keybag (nil for a plain one).
   public var keybag: Keybag? { engine.store.volume.superblock.keybag }
@@ -238,6 +266,8 @@ public struct FileSystem<Device: BlockDevice>: ~Copyable, FileReading {
     var c = Changes()
     var node = try inode(ino, &c)
     guard node.type != .directory else { throw .isDirectory }
+    // An orphan (unlinked, still open) is on its way out: no new name.
+    guard node.links > 0 else { throw .notFound }
     var parent = try inode(dir, &c)
     guard parent.type == .directory else { throw .notDirectory }
     guard try entry(dir, name, &c) == nil else { throw .exists }
@@ -385,6 +415,7 @@ public struct FileSystem<Device: BlockDevice>: ~Copyable, FileReading {
     var node = try inode(ino, &c)
     guard node.type == .file else { throw node.type == .directory ? .isDirectory : .invalid }
     guard !bytes.isEmpty else { return }
+    try Self.checkSize(offset, adding: bytes.count)
     let bs = UInt64(Self.blockSize)
     let end = offset + UInt64(bytes.count)
     let first = offset / bs, last = (end - 1) / bs
@@ -419,6 +450,7 @@ public struct FileSystem<Device: BlockDevice>: ~Copyable, FileReading {
       var c = Changes()
       let n = try fs.inode(ino, &c)
       guard n.type == .file else { throw n.type == .directory ? .isDirectory : .invalid }
+      try Self.checkSize(end)
       fs.journalData(&c, ino, n.parent)
       try fs.applyChanges(c)
       if let i = fs.behind.firstIndex(where: { $0.ino == ino }) {
@@ -454,7 +486,7 @@ public struct FileSystem<Device: BlockDevice>: ~Copyable, FileReading {
       node.ctime = max(node.ctime, b.ctime)
       node.version += b.versions
     }
-    let blocks = (node.size + bs - 1) / bs
+    let blocks = Self.blockCount(node.size)
     var freed: [Freed] = []
     do {
       for (offset, bytes) in pages where offset / bs < blocks {
@@ -495,11 +527,12 @@ public struct FileSystem<Device: BlockDevice>: ~Copyable, FileReading {
     var c = Changes()
     var node = try inode(ino, &c)
     guard node.type == .file else { throw node.type == .directory ? .isDirectory : .invalid }
+    try Self.checkSize(size)
     var freed: [Freed] = []
     do {
       if size < node.size {
         let bs = UInt64(Self.blockSize)
-        let keep = (size + bs - 1) / bs  // blocks that still hold data
+        let keep = Self.blockCount(size)  // blocks that still hold data
         // Bytes past the end of the last block stay zero, so growing later
         // reads zeros there.
         if size % bs != 0, try mapping(ino, size / bs, &c) != nil {
@@ -711,9 +744,6 @@ public struct FileSystem<Device: BlockDevice>: ~Copyable, FileReading {
 
   // MARK: Checking
 
-  /// Every invariant, the engine's and the file system's: what fsck checks.
-  /// Returns how many nodes the volume holds.
-  @discardableResult
   // What's kept is the live volume's: a snapshot's view keeps nothing.
   public func keptInode(_ ino: UInt64) -> Inode? { view == nil ? metadata.inode(ino) : nil }
   public mutating func keep(_ ino: UInt64, _ inode: Inode) { if view == nil { metadata.keep(ino, inode) } }
@@ -724,6 +754,9 @@ public struct FileSystem<Device: BlockDevice>: ~Copyable, FileReading {
     if view == nil { metadata.keep(dir, hash, name, ino) }
   }
 
+  /// Every invariant, the engine's and the file system's: what fsck checks.
+  /// Returns how many nodes the volume holds.
+  @discardableResult
   public mutating func check() throws(TaisceError) -> Int {
     // Every inode, and every name for it, from the keys themselves.
     var inodes: [(ino: UInt64, node: Inode, names: UInt32, subdirs: UInt32)] = []
@@ -793,7 +826,7 @@ public struct FileSystem<Device: BlockDevice>: ~Copyable, FileReading {
       throw .corrupt(.fileSystem(.sharedBlock))
     }
     for e in extents {
-      guard let i = index(e.ino), (e.start + e.count) * bs < inodes[i].node.size + bs else {
+      guard let i = index(e.ino), e.start + e.count <= Self.blockCount(inodes[i].node.size) else {
         throw .corrupt(.fileSystem(.extentPastEnd))
       }
       for b in e.physical..<(e.physical + e.count) where !engine.store.volume.allocator.isUsed(b) {
@@ -892,12 +925,15 @@ public struct FileSystem<Device: BlockDevice>: ~Copyable, FileReading {
   /// Applies an operation's changes as one batch; if it fails, the
   /// journal numbers it took are given back.
   mutating func applyChanges(_ c: Changes) throws(TaisceError) {
-    guard view == nil else { throw .readOnly }
+    let seq = nextSeq - UInt64(c.other.count { if case .insert(let t, _, _) = $0 { t == Self.journal } else { false } })
+    guard view == nil else {
+      nextSeq = seq
+      throw .readOnly
+    }
     // What the batch changes is dropped first; a batch that fails has
     // dropped it too, which costs a read.
     for e in c.entries { metadata.dropping(e.key) }
     for m in c.other where m.tree == FSKey.tree { metadata.dropping(m.key) }
-    let seq = nextSeq - UInt64(c.other.count { if case .insert(let t, _, _) = $0 { t == Self.journal } else { false } })
     do {
       try engine.apply(c.messages(FSKey.tree) + c.orphanMessages(Self.orphans) + c.other)
     } catch {
@@ -907,6 +943,18 @@ public struct FileSystem<Device: BlockDevice>: ~Copyable, FileReading {
   }
 
   // MARK: Helpers
+
+  /// Refuses a size, or an end `count` bytes past `offset`, past the
+  /// largest.
+  static func checkSize(_ offset: UInt64, adding count: Int = 0) throws(TaisceError) {
+    guard offset <= maxFileSize, UInt64(count) <= maxFileSize - offset else { throw .tooLarge }
+  }
+
+  /// The blocks a file of `size` bytes reaches into.
+  static func blockCount(_ size: UInt64) -> UInt64 {
+    let bs = UInt64(blockSize)
+    return size / bs + (size % bs == 0 ? 0 : 1)
+  }
 
   static func checkName(_ name: [UInt8]) throws(TaisceError) {
     guard name.count <= maxName else { throw .nameTooLong }
@@ -1117,9 +1165,19 @@ extension FileSystem {
     return try engine.takeSnapshot(name: name, now: now)
   }
 
-  /// Deletes a snapshot, freeing what it alone kept, and commits.
+  /// Deletes a snapshot, freeing what it alone kept, and commits. `busy`
+  /// while a stream from `send` still reads it, or a receive still compares
+  /// with it.
   public mutating func deleteSnapshot(_ s: SnapshotRecord) throws(TaisceError) {
+    guard !isBeingSent(s) else { throw .busy }
     try engine.deleteSnapshot(txg: s.txg)
+  }
+
+  /// Whether a stream that hasn't ended, nor been dropped, reads `s`, as
+  /// the snapshot sent or the one sent from, or a receiver compares with it.
+  public mutating func isBeingSent(_ s: SnapshotRecord) -> Bool {
+    sendHolds.removeAll { $0.released.load(ordering: .acquiring) }
+    return sendHolds.contains { $0.from == s.txg || $0.to == s.txg }
   }
 
   /// Runs `body` on the volume as snapshot `s` keeps it: reads only (a
@@ -1128,7 +1186,14 @@ extension FileSystem {
   public mutating func withSnapshot<T>(_ s: SnapshotRecord, _ body: (inout Self) throws(TaisceError) -> T)
     throws(TaisceError) -> T
   {
-    view = try engine.snapshotTrees(s)
+    try withTrees(try engine.snapshotTrees(s), body)
+  }
+
+  /// `withSnapshot`, given the snapshot's trees.
+  mutating func withTrees<T>(_ trees: SnapshotTrees, _ body: (inout Self) throws(TaisceError) -> T)
+    throws(TaisceError) -> T
+  {
+    view = trees
     defer { view = nil }
     return try body(&self)
   }

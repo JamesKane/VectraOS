@@ -114,7 +114,9 @@ struct FileVMOs {
   /// A VMO's size for a file of `size` bytes: whole pages, a quarter more
   /// to grow into, never none.
   static func capacity(for size: UInt64) -> Int {
-    let n = Int(size) + Int(size) / 4
+    // A size past the largest, as a volume from before could hold, is cut.
+    let size = Int(Swift.min(size, FileSystem<VolumeDevice>.maxFileSize))
+    let n = size + size / 4
     return Swift.max(page, (n + page - 1) & ~(page - 1))
   }
 
@@ -228,6 +230,8 @@ extension FsService {
   /// Writes `bytes` to `ino` at `offset`: behind, into its VMO, when it
   /// has one and the volume has room; else to the volume.
   func writeCached(_ ino: UInt64, offset: UInt64, _ bytes: [UInt8]) throws(TaisceError) {
+    let most = FileSystem<VolumeDevice>.maxFileSize
+    guard offset <= most, UInt64(bytes.count) <= most - offset else { throw .tooLarge }
     let end = offset + UInt64(bytes.count)
     guard !bytes.isEmpty, let e = try roomBehind(ino, offset, end) else {
       try fs.write(ino, offset: offset, bytes, now: FsService.now)

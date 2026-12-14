@@ -566,7 +566,8 @@ public final class FsService: @unchecked Sendable {
     case .isDirectory: .isDirectory
     case .notEmpty: .notEmpty
     case .nameTooLong: .badName
-    case .invalid: .invalid
+    case .invalid, .diverged, .unsupportedVersion: .invalid
+    case .tooLarge: .invalid
     default: .io
     }
   }

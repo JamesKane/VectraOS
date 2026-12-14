@@ -330,7 +330,10 @@ public final class Volume {
       }
       try makeFile(in: folder, named: given, contents: data)
     }
-    for (k, v) in e.attributes where k != FolderState.placeAttribute && k != Self.originAttribute {
+    // `sys:sent-` is what a received file came with: fs's own.
+    for (k, v) in e.attributes where k != FolderState.placeAttribute && k != Self.originAttribute
+      && !k.utf8.starts(with: "sys:sent-".utf8)
+    {
       try setAttribute(target, k, v)
     }
     return given

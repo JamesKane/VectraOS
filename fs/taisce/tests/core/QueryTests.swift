@@ -108,6 +108,7 @@ func library(_ fs: inout FileSystem<MemoryDevice>) throws -> [String: UInt64] {
   #expect(throws: TaisceError.journalTrimmed) { try again.update(&ahead) }
   var behind = live
   try again.setAttribute(ids["two.mp3"]!, n("user:x"), .bool(true), now: 9)
+  try again.setAttribute(ids["two.mp3"]!, n("user:x"), .bool(true), now: 9)  // the newest stays
   try again.trimJournal(through: again.nextSeq - 1)
   try again.setAttribute(ids["two.mp3"]!, n("user:x"), .bool(false), now: 9)
   #expect(throws: TaisceError.journalTrimmed) { try again.update(&behind) }

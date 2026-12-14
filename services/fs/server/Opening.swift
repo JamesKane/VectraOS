@@ -62,7 +62,9 @@ public final class Opening: @unchecked Sendable {
     guard encrypted, line.utf8.split(whereSeparator: { $0 == 0x20 || $0 == 0x0A || $0 == 0x09 }).first
       .map({ Array($0) == Array("unlock".utf8) }) ?? false
     else { throw .invalid }
-    try unlock(FsService.rest(line, after: 1))
+    var passphrase = FsService.rest(line, after: 1)
+    defer { Keybag.wipe(&passphrase) }
+    try unlock(passphrase)
   }
 
   /// Takes `key` (and a new volume's keybag), for the volume's thread.
@@ -186,6 +188,7 @@ public final class Opening: @unchecked Sendable {
         }
       }
       _ = try? input.write(offset: 0, Array("\n".utf8))
+      defer { Keybag.wipe(&line) }
       do throws(NodeError) {
         try unlock(line)
         say("unlocked")

@@ -22,7 +22,8 @@ public enum TaisceError: Error, Equatable, Sendable {
   /// On-disk structures disagree (what was found is the case's name).
   case corrupt(Corruption)
   /// A key or value larger than a node allows (BTree.maxKey, maxValue),
-  /// or a transaction group larger than the log.
+  /// a transaction group larger than the log, or a file past
+  /// `FileSystem.maxFileSize`.
   case tooLarge
   /// A delta for a key that isn't there.
   case missingKey
@@ -44,6 +45,12 @@ public enum TaisceError: Error, Equatable, Sendable {
   case journalTrimmed
   /// An encrypted volume opened without its key (S2): unlock it first.
   case locked
+  /// A snapshot a stream is being sent from can't be deleted until the
+  /// stream ends.
+  case busy
+  /// A directory received into no longer holds what the last stream left
+  /// there: only everything, into a new directory, puts it right.
+  case diverged
 }
 
 public enum Corruption: Equatable, Sendable {

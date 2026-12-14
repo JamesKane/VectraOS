@@ -80,7 +80,8 @@ public struct Keybag: Equatable, Sendable {
     public static func passphrase(_ passphrase: [UInt8], key: VolumeKey, salt: [UInt8],
                                   iterations: UInt32 = Slot.iterations) -> Slot {
       precondition(salt.count == 32, "a salt is 32 bytes")
-      let kek = PBKDF2.sha256(password: passphrase, salt: salt, iterations: Int(iterations), length: 64)
+      var kek = PBKDF2.sha256(password: passphrase, salt: salt, iterations: Int(iterations), length: 64)
+      defer { Keybag.wipe(&kek) }
       return Slot(kind: .passphrase, iterations: iterations, salt: salt, kek: kek, key: key)
     }
 
@@ -91,7 +92,9 @@ public struct Keybag: Equatable, Sendable {
       guard address.utf8.count <= addressSize, !address.isEmpty, !address.utf8.contains(0),
         let (point, secret) = McCallumRelyea.provision(member, random: random)
       else { return nil }
-      return Slot(kind: .swarm, member: member, point: point, address: address, kek: swarmKEK(secret), key: key)
+      var kek = swarmKEK(secret)
+      defer { Keybag.wipe(&kek) }
+      return Slot(kind: .swarm, member: member, point: point, address: address, kek: kek, key: key)
     }
 
     /// Byte for byte: String's == needs Unicode's tables, which tier 0
@@ -128,8 +131,11 @@ public struct Keybag: Equatable, Sendable {
 
     /// The volume key, if `passphrase` is this slot's.
     public func open(_ passphrase: [UInt8]) -> VolumeKey? {
-      guard kind == .passphrase else { return nil }
-      return open(kek: PBKDF2.sha256(password: passphrase, salt: salt, iterations: Int(iterations), length: 64))
+      // No iterations is a slot no one made (and PBKDF2 takes none).
+      guard kind == .passphrase, iterations > 0 else { return nil }
+      var kek = PBKDF2.sha256(password: passphrase, salt: salt, iterations: Int(iterations), length: 64)
+      defer { Keybag.wipe(&kek) }
+      return open(kek: kek)
     }
 
     /// What a swarm slot sends its member, from 64 random bytes: its key,
@@ -146,7 +152,9 @@ public struct Keybag: Equatable, Sendable {
       guard kind == .swarm, let secret = McCallumRelyea.recover(answer, blinding: blinding, publicKey: member) else {
         return nil
       }
-      return open(kek: Self.swarmKEK(secret))
+      var kek = Self.swarmKEK(secret)
+      defer { Keybag.wipe(&kek) }
+      return open(kek: kek)
     }
 
     /// kind u8, 3 bytes zero, iterations u32, salt, wrapped, 32 bytes
@@ -161,7 +169,7 @@ public struct Keybag: Equatable, Sendable {
       b.put(bytes: tag, at: 104)
       b.put(bytes: member, at: 136)
       b.put(bytes: point, at: 168)
-      b.put(bytes: Array(address.utf8), at: 200)
+      b.put(bytes: Array(address.utf8.prefix(Self.addressSize)), at: 200)
       return b
     }
 
@@ -169,9 +177,13 @@ public struct Keybag: Equatable, Sendable {
       let b = Array(b)
       guard let kind = Kind(rawValue: b[0]) else { return nil }
       let address = b[200..<Keybag.slotSize].prefix { $0 != 0 }
+      // An address that isn't UTF-8 would grow past the slot when encoded
+      // again: no slot of ours.
+      let text = String(decoding: address, as: UTF8.self)
+      guard text.utf8.elementsEqual(address) else { return nil }
       return Slot(kind: kind, iterations: b.get(UInt32.self, at: 4), salt: b.get(bytes: 32, at: 8),
                   wrapped: b.get(bytes: 32, at: 40), tag: b.get(bytes: 32, at: 104), member: b.get(bytes: 32, at: 136),
-                  point: b.get(bytes: 32, at: 168), address: String(decoding: address, as: UTF8.self))
+                  point: b.get(bytes: 32, at: 168), address: text)
     }
   }
 
@@ -188,6 +200,22 @@ public struct Keybag: Equatable, Sendable {
     }
     return nil
   }
+
+  /// Overwrites a passphrase or key-encryption key's buffer with zeros
+  /// before it's let go. Only that buffer: copies made of it on the way
+  /// (a line read, a message, the KDF's state, the volume key itself)
+  /// aren't wiped.
+  public static func wipe(_ secret: inout [UInt8]) {
+    secret.withUnsafeMutableBytes { b in
+      for i in 0..<b.count { unsafe b.storeBytes(of: 0, toByteOffset: i, as: UInt8.self) }
+    }
+    // Keep the stores: the buffer is read after them as far as the
+    // optimizer knows.
+    secret.withUnsafeBytes { b in unsafe blackHole(b.baseAddress) }
+  }
+
+  @inline(never)
+  static func blackHole(_ p: UnsafeRawPointer?) {}
 
   /// The swarm slots, each asked of its member at boot.
   public var swarmSlots: [Slot] { slots.compactMap { $0 }.filter { $0.kind == .swarm } }

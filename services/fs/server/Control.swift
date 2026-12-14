@@ -135,7 +135,8 @@ extension FsService {
         } catch {
           noteRequest("unsnap " + String(decoding: name, as: UTF8.self) + " failed: " + Self.words(error))
         }
-      case .addPassphrase(let passphrase):
+      case .addPassphrase(var passphrase):
+        defer { Keybag.wipe(&passphrase) }
         guard let key = volumeKey, var keybag = fs.keybag else { break }
         guard let free = keybag.slots.firstIndex(where: { $0 == nil }) else {
           noteRequest("slot add failed: every slot is taken")
@@ -206,6 +207,9 @@ extension FsService {
     switch e {
     case .notFound: "no such snapshot"
     case .noSpace: "no space"
+    case .busy: "being sent"
+    case .diverged: "what is here has changed since the last stream; send everything into a new directory"
+    case .unsupportedVersion: "another version's stream"
     case .readOnly: "the volume takes no changes"
     case .tooLarge: "too large"
     case .corrupt: "the volume is damaged"

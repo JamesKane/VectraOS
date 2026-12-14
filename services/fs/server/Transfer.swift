@@ -115,8 +115,7 @@ extension FsService {
       }
       try fs.receive(&state.receiver!, data, now: Self.now)
       state.at += UInt64(data.count)
-      if state.receiver!.done {
-        let s = try fs.takeSnapshot(now: Self.now)
+      if let s = state.receiver!.snapshot {
         commits += 1
         noteRequest("receive " + name + " to txg \(state.receiver!.to) done, snap " + String(decoding: s.name, as: UTF8.self))
       }

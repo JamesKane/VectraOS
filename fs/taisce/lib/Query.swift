@@ -86,6 +86,10 @@ public struct Query: Equatable, Sendable {
 struct QueryParser {
   let s: [UInt8]
   var at = 0
+  /// How many `!` and `(` are open: parsing, planning and matching recurse
+  /// that deep, on a thread's stack.
+  var depth = 0
+  static var maxDepth: Int { 64 }
 
   init(_ s: [UInt8]) { self.s = s }
 
@@ -139,6 +143,9 @@ struct QueryParser {
 
   mutating func not() throws(TaisceError) -> QueryExpr {
     space()
+    depth += 1
+    defer { depth -= 1 }
+    guard depth <= Self.maxDepth else { throw fail() }
     if at < s.count, s[at] == 0x21, !(at + 1 < s.count && s[at + 1] == 0x3D) {  // "!" but not "!="
       at += 1
       return .not(try not())
@@ -282,7 +289,10 @@ struct QueryParser {
       let v = (Double(whole) + fraction) * Double(factor)
       let signed = negative ? -v : v
       // A whole product is an integer: 4.5MB is 4,500,000 bytes.
-      if factor > 1, signed == Double(Int64(signed)) { return .int(Int64(signed)) }
+      if factor > 1 {
+        guard signed.magnitude < 9.2e18 else { throw fail() }
+        if let i = Int64(exactly: signed) { return .int(i) }
+      }
       return .double(signed)
     }
     let (v, o) = whole.multipliedReportingOverflow(by: factor)
@@ -333,7 +343,11 @@ struct QueryParser {
     let doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
     let days = era * 146_097 + doe - 719_468
-    return .time(((days * 24 + hh) * 60 + mm) * 60_000_000_000 + ss * 1_000_000_000)
+    // Nanoseconds in an Int64 reach from 1678 to 2262.
+    let (minutes, o1) = ((days * 24 + hh) * 60 + mm).multipliedReportingOverflow(by: 60_000_000_000)
+    let (ns, o2) = minutes.addingReportingOverflow(ss * 1_000_000_000)
+    guard !o1, !o2 else { throw fail() }
+    return .time(ns)
   }
 }
 

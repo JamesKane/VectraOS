@@ -323,3 +323,31 @@ As proposed, with these four choices:
 - **Sending:** the `file` role's listener exports fs's whole tree, so
   an import sees the volume at `volume/`, beside `snap/`, `send` and
   `receive/`.
+
+## Amended (the owner, 2026-12-14): receiving checks what it builds on
+
+The review of Taisce's interface (docs/review.md, wave 3) found that a
+received incremental could silently hold other bytes than sent, and
+move or delete files outside its directory. What changed:
+
+- **`sys:sent-ino`** is the receive directory's inode, the sender's
+  uuid and the sender's inode, so two directories never share a node.
+- **An incremental is compared** with the receiver's own snapshot taken
+  once the last stream was in, whose txg the directory keeps in
+  `sys:sent-base`: a node the sender held before, missing or changed
+  (`diverged`), refuses the stream, as does a deleted snapshot. Nodes
+  staged by a stream that stopped are put back to the snapshot first.
+  A stream that stopped while placing its nodes leaves a mark
+  (`sys:sent-finishing`), and only it can finish. Replicas made before
+  this need a whole resend.
+- **`sys:sent-` names are reserved.** Other `sys:` names stay usable.
+- **Stream version 2:** a record per node, per name and per attribute,
+  each kind's length capped from its 5-byte prefix. Version 1 is
+  refused.
+- **`unsnap` is refused** (`busy`) for the snapshots of a send that
+  hasn't ended, and for a receive's base.
+- **Wiped:** the passphrase and key-encryption key buffers only; copies
+  made on the way, the KDF's state and the volume key are not.
+- **The change journal** keeps its last 65,536 records, cut at a commit
+  by 4,096 at most, and never its newest, so no superblock change.
+- **A file is at most 2^50 bytes.**

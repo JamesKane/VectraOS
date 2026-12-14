@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// Checks of findings from the review of Taisce's interface (docs/review.md,
-// wave 3). Each fails until its finding is fixed. Those that would trap the
-// test process run in an exit test.
+// Taisce's interface (docs/review.md, wave 3): what a stream, a query, a
+// name, a size or a keybag may not do. Those that would trap the test
+// process run in an exit test.
 
 @testable import Taisce
 import Testing
@@ -21,7 +21,7 @@ func streamOf(_ x: inout FileSystem<MemoryDevice>, from: SnapshotRecord?, to: Sn
 /// `stream` without its last record (the end: a kind, a length, a count).
 func withoutEnd(_ stream: [UInt8]) -> [UInt8] { Array(stream.dropLast(13)) }
 
-@Suite struct TaisceReviewFindSend {
+@Suite struct TaisceInterfaceSend {
   @Test func aSecondDirectoryDoesNotTakeTheFirstOnesFiles() throws {
     var a = try newFS()
     let f = try a.create(root, n("f"), .file, mode: 0o644, now: 2)
@@ -48,7 +48,7 @@ func withoutEnd(_ stream: [UInt8]) -> [UInt8] { Array(stream.dropLast(13)) }
     try b.rename(into, n("f"), mine, n("kept"), now: 3)
     try a.unlink(root, n("f"), now: 4)
     let two = try a.takeSnapshot(now: noon + 1)
-    try transfer(&a, from: one, to: two, &b, into: into)
+    #expect(throws: TaisceError.diverged) { try transfer(&a, from: one, to: two, &b, into: into) }
     #expect((try? b.lookup(mine, n("kept"))) != nil, "the incremental deleted a file outside the directory received into")
   }
 
@@ -83,7 +83,6 @@ func withoutEnd(_ stream: [UInt8]) -> [UInt8] { Array(stream.dropLast(13)) }
     try a.unlink(root, n("brief"), now: 5)
     let three = try a.takeSnapshot(now: noon + 2)
     #expect(throws: Never.self) { try transfer(&a, from: one, to: three, &b, into: into) }
-    #expect(throws: Never.self, "nor the next try") { try transfer(&a, from: one, to: three, &b, into: into) }
   }
 
   @Test func aDataRecordPastTheLargestOffsetIsRefused() async {
@@ -115,29 +114,30 @@ func withoutEnd(_ stream: [UInt8]) -> [UInt8] { Array(stream.dropLast(13)) }
     #expect(throws: TaisceError.self) { try b.receive(&r, [1, 0xFF, 0xFF, 0xFF, 0xFF], now: 3) }
   }
 
-  @Test func aSnapshotDeletedMidSendIsNotCalledCorruption() throws {
+  @Test func aSnapshotBeingSentIsNotDeleted() throws {
     var a = try newFS()
-    for i in 0..<400 {
-      let f = try a.create(root, n("f\(i)"), .file, mode: 0o644, now: 2)
-      try a.write(f, offset: 0, pattern(UInt8(i % 200), 9000), now: 2)
-    }
+    let f = try a.create(root, n("f"), .file, mode: 0o644, now: 2)
+    try a.write(f, offset: 0, pattern(3, 100_000), now: 2)
     let one = try a.takeSnapshot(now: noon)
-    var s = try a.send(from: nil, to: one)
-    _ = try a.read(&s, max: 100)
-    for i in 0..<400 { try a.unlink(root, n("f\(i)"), now: 3) }
+    let two = try a.takeSnapshot(now: noon + 1)
+    var s = try a.send(from: one, to: two)
+    _ = try a.read(&s, max: 10)
+    #expect(a.isBeingSent(one) && a.isBeingSent(two))
+    #expect(throws: TaisceError.busy) { try a.deleteSnapshot(one) }
+    #expect(throws: TaisceError.busy) { try a.deleteSnapshot(two) }
+    while try !a.read(&s, max: 1 << 16).isEmpty {}
+    // Ended: released, though the stream is still held.
     try a.deleteSnapshot(one)
-    for i in 0..<400 {
-      let f = try a.create(root, n("g\(i)"), .file, mode: 0o644, now: 4)
-      try a.write(f, offset: 0, pattern(UInt8(i % 100), 9000), now: 4)
-      if i % 50 == 0 { try a.sync() }
+    do {
+      var dropped = try a.send(from: nil, to: two)
+      _ = try a.read(&dropped, max: 10)
+      #expect(throws: TaisceError.busy) { try a.deleteSnapshot(two) }
     }
-    var failure: TaisceError? = nil
-    do { while try !a.read(&s, max: 1 << 16).isEmpty {} } catch let e as TaisceError { failure = e }
-    if case .corrupt = failure { Issue.record("a deleted snapshot's stream reads as \(failure!)") }
+    try a.deleteSnapshot(two)
   }
 }
 
-@Suite struct TaisceReviewFindQuery {
+@Suite struct TaisceInterfaceQuery {
   @Test func aLargeDecimalWithAUnitIsRefused() async {
     await #expect(processExitsWith: .success) {
       _ = try? Query(n("size > 99999999999.5TB"))
@@ -245,7 +245,7 @@ func withoutEnd(_ stream: [UInt8]) -> [UInt8] { Array(stream.dropLast(13)) }
   }
 }
 
-@Suite struct TaisceReviewFindFiles {
+@Suite struct TaisceInterfaceFiles {
   @Test func anOrphanIsNotGivenANameAndThenFreed() throws {
     var fs = try newFS()
     let f = try fs.create(root, n("f"), .file, mode: 0o644, now: 2)
@@ -290,7 +290,7 @@ func withoutEnd(_ stream: [UInt8]) -> [UInt8] { Array(stream.dropLast(13)) }
   }
 }
 
- struct TaisceReviewFindNames {
+ struct TaisceInterfaceNames {
   /// A user's own index of the receiver's name, of another kind.
   @Test func aUsersIndexDoesNotBreakReceiving() throws {
     var a = try newFS()
@@ -298,7 +298,8 @@ func withoutEnd(_ stream: [UInt8]) -> [UInt8] { Array(stream.dropLast(13)) }
     try a.write(f, offset: 0, pattern(1, 20_000), now: 2)
     let one = try a.takeSnapshot(now: noon)
     var b = try newFS()
-    try b.declareIndex(n("sys:sent-ino"), .string)
+    #expect(throws: TaisceError.invalid) { try b.declareIndex(n("sys:sent-ino"), .string) }
+    try b.declareIndex(n("sys:other"), .string)
     let into = try b.create(root, n("recv"), .directory, mode: 0o755, now: 2)
     try transfer(&a, from: nil, to: one, &b, into: into)
     try a.write(f, offset: 16_384, n("changed"), now: 4)
@@ -311,7 +312,7 @@ func withoutEnd(_ stream: [UInt8]) -> [UInt8] { Array(stream.dropLast(13)) }
 
 /// The same from a superblock's own bytes (`Superblock.decode` hands them
 /// to `Keybag.decode`): slot 0's iterations at byte 4, its address at 200.
-@Suite struct TaisceReviewFindKeyBytes {
+@Suite struct TaisceInterfaceKeyBytes {
   static func slotBytes() -> [UInt8] {
     let key = VolumeKey([UInt8](repeating: 1, count: 32))
     return Keybag([.passphrase(n("p"), key: key, salt: [UInt8](repeating: 2, count: 32), iterations: 1)]).encode()
@@ -319,7 +320,7 @@ func withoutEnd(_ stream: [UInt8]) -> [UInt8] { Array(stream.dropLast(13)) }
 
   @Test func noIterationsReadFromDiskDoesNotTrapUnlock() async {
     await #expect(processExitsWith: .success) {
-      var b = TaisceReviewFindKeyBytes.slotBytes()
+      var b = TaisceInterfaceKeyBytes.slotBytes()
       for i in 4..<8 { b[i] = 0 }
       _ = Keybag.decode(b, at: 0).unlock(n("p"))
     }
@@ -327,9 +328,217 @@ func withoutEnd(_ stream: [UInt8]) -> [UInt8] { Array(stream.dropLast(13)) }
 
   @Test func anAddressReadFromDiskDoesNotTrapUnlock() async {
     await #expect(processExitsWith: .success) {
-      var b = TaisceReviewFindKeyBytes.slotBytes()
+      var b = TaisceInterfaceKeyBytes.slotBytes()
       for i in 200..<256 { b[i] = 0xFF }
       _ = Keybag.decode(b, at: 0).unlock(n("p"))
     }
+  }
+}
+
+@Suite struct TaisceInterfaceReceive {
+  @Test func theReservedNamesAreRefused() throws {
+    var fs = try newFS()
+    let f = try fs.create(root, n("f"), .file, mode: 0o644, now: 2)
+    #expect(throws: TaisceError.invalid) { try fs.setAttribute(f, n("sys:sent-ino"), .uint64(1), now: 2) }
+    #expect(throws: TaisceError.invalid) { try fs.removeAttribute(f, n("sys:sent-from"), now: 2) }
+    #expect(throws: TaisceError.invalid) { try fs.declareIndex(n("sys:sent-x"), .bytes) }
+    try fs.setAttribute(f, n("sys:type"), .string(n("text/plain")), now: 2)
+    // And in a stream: an attribute record renamed to one is refused.
+    try fs.setAttribute(f, n("user:abcdefgh"), .uint64(1), now: 2)
+    let one = try fs.takeSnapshot(now: noon)
+    var stream = try streamOf(&fs, from: nil, to: one)
+    let from = n("user:abcdefgh"), to = n("sys:sent-zzzz")
+    let at = try #require((0..<(stream.count - from.count)).first { Array(stream[$0..<($0 + from.count)]) == from })
+    stream.replaceSubrange(at..<(at + from.count), with: to)
+    var b = try newFS()
+    let into = try b.create(root, n("recv"), .directory, mode: 0o755, now: 2)
+    var r = b.receiver(into: into)
+    #expect(throws: TaisceError.invalid) { try b.receive(&r, stream, now: 3) }
+  }
+
+  @Test func aStreamOfVersionOneIsNamedSo() throws {
+    var a = try newFS()
+    let one = try a.takeSnapshot(now: noon)
+    var stream = try streamOf(&a, from: nil, to: one)
+    stream[9] = 1  // the header's version
+    var b = try newFS()
+    let into = try b.create(root, n("recv"), .directory, mode: 0o755, now: 2)
+    var r = b.receiver(into: into)
+    #expect(throws: TaisceError.unsupportedVersion(1)) { try b.receive(&r, stream, now: 3) }
+  }
+
+  /// A stream stops after changing a block; the next sends it unchanged
+  /// from the first snapshot, so the receiver must have put it back.
+  @Test func whatAStoppedStreamWroteIsPutBack() throws {
+    var a = try newFS()
+    let f = try a.create(root, n("f"), .file, mode: 0o644, now: 2)
+    try a.write(f, offset: 0, pattern(1, 20_000), now: 2)
+    try a.setAttribute(f, n("user:t"), .uint64(1), now: 2)
+    let one = try a.takeSnapshot(now: noon)
+    var b = try newFS()
+    let into = try b.create(root, n("recv"), .directory, mode: 0o755, now: 2)
+    try transfer(&a, from: nil, to: one, &b, into: into)
+    try a.write(f, offset: 4096, pattern(9, 4096), now: 3)
+    try a.write(f, offset: 30_000, pattern(9, 100), now: 3)
+    try a.setAttribute(f, n("user:t"), .uint64(2), now: 3)
+    let two = try a.takeSnapshot(now: noon + 1)
+    var r = b.receiver(into: into)
+    try b.receive(&r, withoutEnd(try streamOf(&a, from: one, to: two)), now: 4)
+    // Back to what it was, but for the time, then something else.
+    try a.write(f, offset: 4096, Array(pattern(1, 20_000)[4096..<8192]), now: 5)
+    try a.truncate(f, size: 20_000, now: 5)
+    try a.setAttribute(f, n("user:t"), .uint64(1), now: 5)
+    try a.write(f, offset: 12_288, n("three"), now: 5)
+    let three = try a.takeSnapshot(now: noon + 2)
+    try transfer(&a, from: one, to: three, &b, into: into)
+    try expectSame(&a, three, root, &b, into)
+    try b.check()
+  }
+
+  @Test func aStoppedWholeStreamLeavesNoDataBehindInAHole() throws {
+    var a = try newFS()
+    let f = try a.create(root, n("f"), .file, mode: 0o644, now: 2)
+    try a.write(f, offset: 0, pattern(1, 20_000), now: 2)
+    let one = try a.takeSnapshot(now: noon)
+    var b = try newFS()
+    let into = try b.create(root, n("recv"), .directory, mode: 0o755, now: 2)
+    var r = b.receiver(into: into)
+    try b.receive(&r, withoutEnd(try streamOf(&a, from: nil, to: one)), now: 3)
+    try a.truncate(f, size: 0, now: 4)
+    try a.write(f, offset: 16_384, n("end"), now: 4)
+    let two = try a.takeSnapshot(now: noon + 1)
+    try transfer(&a, from: nil, to: two, &b, into: into)
+    try expectSame(&a, two, root, &b, into)
+    try b.check()
+  }
+
+  /// A stream that stops while putting nodes in place (here: a directory
+  /// of the receiver's where a file goes) finishes when sent again, and no
+  /// other one is taken until it has.
+  @Test func aStreamStoppedWhilePlacingFinishesWhenSentAgain() throws {
+    var a = try newFS()
+    let f = try a.create(root, n("f"), .file, mode: 0o644, now: 2)
+    try a.write(f, offset: 0, pattern(1, 9000), now: 2)
+    let one = try a.takeSnapshot(now: noon)
+    var b = try newFS()
+    let into = try b.create(root, n("recv"), .directory, mode: 0o755, now: 2)
+    try transfer(&a, from: nil, to: one, &b, into: into)
+    try a.write(f, offset: 100, n("changed"), now: 3)
+    _ = try a.create(root, n("g"), .file, mode: 0o644, now: 3)
+    let two = try a.takeSnapshot(now: noon + 1)
+    let mine = try b.create(into, n("g"), .directory, mode: 0o755, now: 4)
+    _ = try b.create(mine, n("x"), .file, mode: 0o644, now: 4)
+    let stream = try streamOf(&a, from: one, to: two)
+    var r = b.receiver(into: into)
+    #expect(throws: TaisceError.self) { try b.receive(&r, stream, now: 5) }
+    try b.unlink(mine, n("x"), now: 6)
+    try b.rmdir(into, n("g"), now: 6)
+    let three = try a.takeSnapshot(now: noon + 2)
+    #expect(throws: TaisceError.diverged) { try transfer(&a, from: one, to: three, &b, into: into) }
+    try transfer(&a, from: one, to: two, &b, into: into)
+    try expectSame(&a, two, root, &b, into)
+    try b.check()
+  }
+
+  @Test func changesMadeOnTheReceiverRefuseTheNextStream() throws {
+    for change in 0..<4 {
+      var a = try newFS()
+      let d = try a.create(root, n("d"), .directory, mode: 0o755, now: 2)
+      let f = try a.create(d, n("f"), .file, mode: 0o644, now: 2)
+      try a.write(f, offset: 0, pattern(1, 9000), now: 2)
+      let one = try a.takeSnapshot(now: noon)
+      var b = try newFS()
+      let into = try b.create(root, n("recv"), .directory, mode: 0o755, now: 2)
+      try transfer(&a, from: nil, to: one, &b, into: into)
+      let there = try b.lookup(into, n("d"))
+      let file = try b.lookup(there, n("f"))
+      switch change {
+      case 0: try b.write(file, offset: 0, n("mine"), now: 3)
+      case 1: try b.setAttribute(file, n("user:mine"), .bool(true), now: 3)
+      case 2: try b.rename(into, n("d"), root, n("taken"), now: 3)  // out of recv, with the file
+      default:
+        // The snapshot it's compared with is gone.
+        for s in try b.snapshots() { try b.deleteSnapshot(s) }
+      }
+      try a.write(f, offset: 5000, n("theirs"), now: 4)
+      let two = try a.takeSnapshot(now: noon + 1)
+      #expect(throws: TaisceError.diverged, "change \(change)") { try transfer(&a, from: one, to: two, &b, into: into) }
+    }
+  }
+
+  @Test func theSnapshotAReceiveComparesWithIsNotDeleted() throws {
+    var a = try newFS()
+    let one = try a.takeSnapshot(now: noon)
+    var b = try newFS()
+    let into = try b.create(root, n("recv"), .directory, mode: 0o755, now: 2)
+    try transfer(&a, from: nil, to: one, &b, into: into)
+    let base = try #require(try b.snapshots().first)
+    _ = try a.create(root, n("f"), .file, mode: 0o644, now: 3)
+    let two = try a.takeSnapshot(now: noon + 1)
+    let stream = try streamOf(&a, from: one, to: two)
+    var r = b.receiver(into: into)
+    try b.receive(&r, withoutEnd(stream), now: 4)
+    #expect(throws: TaisceError.busy) { try b.deleteSnapshot(base) }
+    try b.receive(&r, Array(stream.suffix(13)), now: 4)
+    #expect(r.done && r.snapshot != nil)
+    try b.deleteSnapshot(base)
+    try expectSame(&a, two, root, &b, into)
+  }
+
+  @Test func aReceivedFileUnlinkedWhileOpenDoesNotStopTheNext() throws {
+    var a = try newFS()
+    let f = try a.create(root, n("f"), .file, mode: 0o644, now: 2)
+    try a.write(f, offset: 0, n("x"), now: 2)
+    let one = try a.takeSnapshot(now: noon)
+    var b = try newFS()
+    let into = try b.create(root, n("recv"), .directory, mode: 0o755, now: 2)
+    try transfer(&a, from: nil, to: one, &b, into: into)
+    let there = try b.lookup(into, n("f"))
+    b.opened(there)
+    try b.unlink(into, n("f"), now: 3)
+    try a.unlink(root, n("f"), now: 4)
+    let two = try a.takeSnapshot(now: noon + 1)
+    try transfer(&a, from: one, to: two, &b, into: into)
+    try b.closed(there)
+    try b.check()
+  }
+}
+
+@Suite struct TaisceInterfaceBounds {
+  @Test func sizesPastTheLargestAreRefused() throws {
+    var fs = try newFS()
+    let f = try fs.create(root, n("f"), .file, mode: 0o644, now: 2)
+    let most = FileSystem<MemoryDevice>.maxFileSize
+    #expect(throws: TaisceError.tooLarge) { try fs.truncate(f, size: most + 1, now: 3) }
+    #expect(throws: TaisceError.tooLarge) { try fs.write(f, offset: most - 1, n("ab"), now: 3) }
+    #expect(throws: TaisceError.tooLarge) { try fs.wroteBehind(f, through: most + 1, now: 3) }
+    // A file of the largest size, one block of it written, is sent by its
+    // blocks, not by its size.
+    try fs.truncate(f, size: most, now: 3)
+    try fs.write(f, offset: most - 3, n("end"), now: 3)
+    let one = try fs.takeSnapshot(now: noon)
+    #expect(try streamOf(&fs, from: nil, to: one).count < 10_000)
+    try fs.check()
+  }
+
+  @Test func aCommitCutsTheJournalToItsLastRecords() throws {
+    var fs = try newFS()
+    fs.journalKeep = 10
+    fs.journalDrop = 8
+    for i in 0..<20 { _ = try fs.create(root, n("f\(i)"), .file, mode: 0o644, now: 2) }
+    let next = fs.nextSeq  // 41: two records a file
+    try fs.sync()
+    #expect(try fs.journal(after: 0).first?.seq == 9)  // the cap
+    for _ in 0..<5 { try fs.sync() }
+    #expect(try fs.journal(after: 0).map(\.seq) == Array((next - 10)..<next))
+    // All of it asked for: the newest stays.
+    try fs.trimJournal(through: .max)
+    #expect(try fs.journal(after: 0).map(\.seq) == [next - 1])
+  }
+
+  @Test func aLongQueryNotDeepIsTaken() throws {
+    var fs = try newFS()
+    let text = [String](repeating: "!(size > 1)", count: 500).joined(separator: " && ")
+    #expect(try fs.query(n(text), scan: true) == [root])
   }
 }

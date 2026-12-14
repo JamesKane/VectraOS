@@ -12,12 +12,25 @@ extension FileSystem {
   static var maxInline: Int { 2048 }
   static var chunk: Int { 3072 }
   /// The largest attribute value.
-  public static var maxAttribute: Int { 16 << 20 }
+  public static var maxAttribute: Int { SendRecord.maxAttribute }
 
   // MARK: Attributes
 
   /// Sets an attribute, replacing what was there. Strings are stored in NFC.
+  /// `sys:sent-` names are receiving's own (`invalid`).
   public mutating func setAttribute(_ ino: UInt64, _ name: [UInt8], _ value: AttributeValue, now: UInt64)
+    throws(TaisceError)
+  {
+    try Self.checkNotOurs(name)
+    try setAnyAttribute(ino, name, value, now: now)
+  }
+
+  static func checkNotOurs(_ name: [UInt8]) throws(TaisceError) {
+    guard !SendRecord.isOurs(try FSKey.attributeName(name)) else { throw .invalid }
+  }
+
+  /// `setAttribute`, receiving's own names allowed.
+  mutating func setAnyAttribute(_ ino: UInt64, _ name: [UInt8], _ value: AttributeValue, now: UInt64)
     throws(TaisceError)
   {
     try reclaiming { (fs: inout Self) throws(TaisceError) in try fs.putAttribute(ino, name, value, now: now) }
@@ -69,6 +82,11 @@ extension FileSystem {
   /// Removes an attribute; false if there was none.
   @discardableResult
   public mutating func removeAttribute(_ ino: UInt64, _ name: [UInt8], now: UInt64) throws(TaisceError) -> Bool {
+    try Self.checkNotOurs(name)
+    return try removeAnyAttribute(ino, name, now: now)
+  }
+
+  mutating func removeAnyAttribute(_ ino: UInt64, _ name: [UInt8], now: UInt64) throws(TaisceError) -> Bool {
     try reclaiming { (fs: inout Self) throws(TaisceError) in try fs.deleteAttribute(ino, name, now: now) }
   }
 
@@ -113,6 +131,14 @@ extension FileSystem {
   public mutating func declareIndex(_ name: [UInt8], _ kind: AttributeKind, collation: Collation = .exact)
     throws(TaisceError)
   {
+    try Self.checkNotOurs(name)
+    try declareAnyIndex(name, kind, collation: collation)
+  }
+
+  /// `declareIndex`, receiving's own names allowed.
+  mutating func declareAnyIndex(_ name: [UInt8], _ kind: AttributeKind, collation: Collation = .exact)
+    throws(TaisceError)
+  {
     let name = try FSKey.attributeName(name)
     guard !indices.contains(where: { $0.name == name }) else { throw .exists }
     let tree = max(Self.firstDeclaredIndex, (indices.map { $0.tree }.max() ?? 0) + 1)
@@ -137,16 +163,15 @@ extension FileSystem {
     var c = Changes()
     var visited = 0
     var next = index.cursor
-    let from = FSKey.make(index.cursor, FSKey.inode)
-    for (key, _) in try engine.scan(FSKey.tree, from: from, limit: Int.max) {
-      guard key[8] == FSKey.inode else { continue }
+    // A node at a time: from each one's inode to the next node's, whose
+    // inode is its first key.
+    while visited < budget,
+      let (key, _) = try engine.scan(FSKey.tree, from: FSKey.make(next, FSKey.inode), limit: 1).first
+    {
       let ino = FSKey.readU64(key, at: 0)
-      if visited == budget {
-        next = ino
-        break
-      }
-      visited += 1
       next = ino + 1
+      guard key[8] == FSKey.inode else { continue }
+      visited += 1
       if let v = try attribute(ino, index.name), index.accepts(v) {
         c.other.append(.insert(tree: index.tree, key: index.key(v) + FSKey.u64(ino), value: []))
       }
@@ -166,7 +191,9 @@ extension FileSystem {
     guard let index = indices.first(where: { $0.name == name }), !index.building else { throw .notFound }
     let prefix = index.key(value)
     var out: [UInt64] = []
-    for (key, _) in try engine.scan(index.tree, from: prefix) {
+    // Past any node's number (and directory's) after the value.
+    let end = prefix + [UInt8](repeating: 0xFF, count: 17)
+    for (key, _) in try engine.scan(index.tree, from: prefix, to: end) {
       guard key.count >= prefix.count + 8, Array(key[..<prefix.count]) == prefix else { break }
       let ino = FSKey.readU64(key, at: prefix.count)
       if out.last != ino { out.append(ino) }
@@ -186,8 +213,10 @@ extension FileSystem {
   }
 
   /// Drops journal records up to and including `seq`, once every consumer
-  /// has seen them.
+  /// has seen them. The newest record stays: the next mount numbers on
+  /// from it.
   public mutating func trimJournal(through seq: UInt64) throws(TaisceError) {
+    let seq = Swift.min(seq, nextSeq >= 2 ? nextSeq - 2 : 0)
     try reclaiming { (fs: inout Self) throws(TaisceError) in
       let old = try fs.engine.scan(Self.journal, from: [], to: FSKey.u64(seq &+ 1))
       try fs.engine.apply(old.map { .delete(tree: Self.journal, key: $0.key) })

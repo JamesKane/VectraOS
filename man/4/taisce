@@ -22,11 +22,16 @@ A failed write to the disk stops all writing: the volume refuses changes, and go
 
 Files and directories carry typed attributes, each a name and a value: a string (UTF-8, NFC), a signed or unsigned 64-bit integer, a double, a time, a boolean, bytes, a reference to another node, or a type.
 Names are free, and by custom carry a namespace: `Audio:Year`, `MAIL:status`.
+Names that start `sys:sent-` are receiving's own (send(1)): they are read like any other, but can't be set, removed or indexed.
+An index orders long values by their first 512 bytes, fewer where many are zero.
+
+A file is at most 1 PiB (2^50 bytes); a longer one is refused (`tooLarge`).
 
 An index is declared on an attribute, with its type, and as caseless or not: from then on it is kept as files change, and what was there before is filled in.
 A query (query(6)) is answered through an index; one no index serves is refused unless the caller asks for a scan.
 
 The change journal records each change in order, a number each: the node, its parent, its name and why.
+It keeps the last 65,536 records: a commit drops older ones, 4,096 at most, and always keeps the newest, so numbers are never used twice.
 Watches (node(5)) and live queries are fed from it as changes are made in memory, so they may hear of one a crash then loses; a live query whose place the journal no longer holds is run again.
 
 A snapshot keeps the volume as one commit left it: a record of that commit's root, named by the caller (fs(4) names it by its date), nothing copied.
@@ -36,6 +41,7 @@ Deleting a snapshot frees those of the blocks the next snapshot kept that were w
 A snapshot's files are read as the live volume's are, through the same trees as they were then, checked against the same checksums.
 
 A snapshot can be sent to another volume, whole or as its changes since an earlier one (send(1)): the leaves the two snapshots' trees share are skipped unread, each node whose keys differ is sent whole, but for its data, of which only the blocks whose checksums differ, and the receiver applies the stream into a directory as ordinary changes.
+While a stream is being sent, the snapshots it reads can't be deleted, nor, while one is being received, the receiver's snapshot it is compared with.
 A stream is the files' plain bytes, whether either volume is encrypted: the receiver writes them under its own key.
 
 A volume can be encrypted, made so when it is formatted and not afterwards.
@@ -49,6 +55,7 @@ To open it, a node sends the member X = C + eB for a random e, the member sends 
 The member's key is a multiple of 8, so an X with a small-order part gets the same answer as without it.
 An encrypted volume's superblock also carries an authenticator, its bytes' checksum under the volume key: a copy anyone rewrote fails it, and mounting takes the newest copy that holds.
 A slot is added or removed by a commit, which rewrites only the superblock.
+A passphrase's derived key is overwritten with zeros once used, and fs overwrites the passphrase it was given.
 Mounting an encrypted volume without its key fails with `locked`, and a plain one with a key, `invalid`.
 AES runs in the CPU's instructions where every CPU has them, AES-NI on amd64 and the Armv8 cryptography extension on arm64, and otherwise, as on rv64, in constant-time software: four blocks at once, their S-boxes one boolean circuit over bit-planes, with no table indexed by a secret.
 
@@ -60,9 +67,10 @@ fs(4), swarm(4), query(6), sd(3), vx-disk(1), vx-fsck(1), node(5)
 
 An encrypted volume's plain superblocks show its label, UUID, size and layout, when it was made, and how many commits and inodes it has had.
 XTS shows which blocks changed between two copies of the disk.
+Only those buffers are wiped: copies of a passphrase made on its way (the line typed, the message carrying it), the key derivation's own state and the volume key stay in memory until reused.
 A whole older copy of the disk, written back, mounts: nothing records which commit is the newest but the disk itself.
 A volume can't be encrypted in place, nor its key changed.
 Queries and live queries see the live volume only, though a snapshot keeps its indices.
 There are no permissions or owners over Node, and no symbolic links.
-Wildcards in a query scan; there are no trigram indices.
+A wildcard uses an index only where its pattern starts with plain text; there are no trigram indices.
 A volume filled to its last blocks can't be emptied: a removal needs blocks for its copy-on-write and fails with `i/o error`, and the writes waiting for room are tried again at each commit, so fs commits without end.

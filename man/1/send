@@ -15,14 +15,26 @@ send [-i from] [-s source] snapshot target
 send copies a stream of a Taisce volume's snapshot (taisce(4)) from fs(4)'s `send` to another fs's `receive/`<sys>, which applies it to its volume's `recv/`<sys>.
 <snapshot> and <from> are snapshots' names, as `snap` lists them: `2026/1030`.
 Without `-i`, the stream is all of <snapshot>; with it, only what changed from <from> to <snapshot>, which the receiver must hold already, as the last stream it took.
+Neither <from> nor <snapshot> can be deleted (`unsnap`) until the stream has been read to its end, or its open closed.
 <source> is the `send` to read, `/svc/fs/send` by default, this node's.
 <target> is a `receive/`<sys> file, most often a member's through 9gate(4): its `file` role exports its fs tree, so `/svc/9gate/n/`<node>`/receive/`<sys> once imported.
 
 The stream is the snapshot's nodes, not its blocks: each file and directory that differs, its names, kind, mode, time and attributes, and only those of its blocks whose checksums differ.
 So an incremental after a small change is small, whatever the volume's size.
 The receiver applies it with ordinary changes, so its own indices and journal follow, and its own key encrypts it where it has one; between nodes the stream is sealed by 9gate's Noise IK.
-Each node received keeps the sender's volume and inode in its `sys:sent-ino` attribute, which the receiver indexes; `recv/`<sys> keeps the sender's volume in `sys:sent-from` and the snapshot it now holds in `sys:sent-txg`.
-Once a stream is applied, the receiver takes a snapshot of its own, so it keeps each one received.
+Each node received keeps `recv/`<sys>'s inode, the sender's volume and its inode there in its `sys:sent-ino` attribute, which the receiver indexes; so two directories receiving from one volume each keep their own files.
+`recv/`<sys> keeps the sender's volume in `sys:sent-from` and the snapshot it now holds in `sys:sent-txg`.
+Once a stream is applied, the receiver takes a snapshot of its own, so it keeps each one received, and names it in `sys:sent-base`.
+Attributes whose names start `sys:sent-` are written by receiving only: programs can't set or remove them, or declare an index on one, and a stream carrying one is refused.
+
+An incremental is applied only over what the last stream left.
+Before it changes or removes a node, the receiver compares it with that snapshot of its own, and refuses the stream if the node is missing, or its data, attributes, kind, mode, owner or place in `recv/`<sys> have changed; it refuses too if the snapshot has been deleted.
+Changes to nodes the stream doesn't name are left alone, until a later one names them.
+To start again after a refusal, remove or rename `recv/`<sys> and send the whole snapshot.
+A replica made before `sys:sent-base` was kept needs the same: its next incremental is refused.
+
+The stream is of version 2: a record for each node, for each of its names and for each attribute, and no record longer than its kind can be.
+A stream of another version is refused.
 
 send says how many bytes it sent.
 
@@ -43,11 +55,13 @@ fs(4), taisce(4), 9gate(4), swarm(4)
 
 # DIAGNOSTICS
 
-A stream the receiver refuses ends send with why: `bad arg in system call` for an incremental whose <from> isn't what `recv/`<sys> holds, `file already exists` for a whole snapshot into one that holds another.
-fs's `status` says how each receive went (fs(4)).
+A stream the receiver refuses ends send with why: `bad arg in system call` for an incremental whose <from> isn't what `recv/`<sys> holds, or over a `recv/`<sys> changed since, or for a stream of another version; `file already exists` for a whole snapshot into one that holds another.
+fs's `status` says how each receive went (fs(4)), and which of those it was: `what is here has changed since the last stream`, `another version's stream`.
 
 # BUGS
 
 A stream that fails partway leaves `recv/`<sys> as far as it got, with nodes in `recv/`<sys>`/.receiving`; the same stream sent again finishes it.
+A later stream from the same <from> puts those nodes back as they were and is applied in its place, unless the failed one stopped while putting its nodes into the tree: then only it can finish, or `recv/`<sys> be made again.
+A file of the receiver's own at a name a stream's node takes is replaced.
 A sender's file named `.receiving` at its volume's top would collide with that directory.
 Only one volume's streams should go to one <sys>: a second sender's whole snapshot there is refused.
