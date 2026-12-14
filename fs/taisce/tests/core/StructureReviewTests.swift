@@ -112,9 +112,11 @@ func shrunkTree(stopAtKeylessRoot: Bool) throws -> Engine<MemoryDevice> {
   #expect(!record.isEmpty)
   #expect(log[committed...].filter { $0 == .flush }.count == 1, "one barrier for data and record")
   let image = MemoryDevice(blocks: 4096).applying(Array(log[..<committed]) + record)
-  var after = try FileSystem.mount(image)
+  var after = try FileSystem.mount(image)  // it mounts
   // The fsync never returned, so either contents will do; neither is lost.
-  let got = try after.read(f, offset: 0, count: 16_384)
+  // (CrashTests' workload writes no file data, so it cannot see this.)
+  var got: [UInt8] = []
+  #expect(throws: Never.self, "the committed file cannot be read") { got = try after.read(f, offset: 0, count: 16_384) }
   #expect(got == old || got == [UInt8](repeating: 2, count: 16_384))
 }
 
@@ -183,8 +185,10 @@ func shrunkTree(stopAtKeylessRoot: Bool) throws -> Engine<MemoryDevice> {
   #expect(try back.read(f, offset: 0, count: 200_000) == first)
 }
 
-/// takeSnapshot's record can reach the intent log (its second commit
-/// failing for space); replay must then keep what that snapshot sees.
+/// State constructed, not reached: if takeSnapshot's second commit failed
+/// for space, its record would stay pending, a later fsync would log it, and
+/// replay, which leaves newestSnapshot at what the mount found, would free
+/// blocks the replayed snapshot sees.
 @Test func aReplayedSnapshotRecordProtectsItsBlocks() throws {
   var e = try newEngine()
   try e.apply([.insert(tree: 1, key: [1], value: [1])])
@@ -208,6 +212,8 @@ func shrunkTree(stopAtKeylessRoot: Bool) throws -> Engine<MemoryDevice> {
   var forged = Superblock(layout: e.store.volume.superblock.layout, uuid: Array(1...16), label: [], createdNs: 0)
   forged.txg = 100
   try image.write(forged.layout.headSlot(txg: forged.txg), forged.encode())
+  // fs(4) reads this, unsealed, to decide whether to ask for a key.
+  #expect(try Volume.newestSuperblock(&image).keybag != nil, "the volume now reads as plain")
   // man taisce: "mounting takes the newest copy that holds".
   #expect(throws: Never.self) { _ = try Engine.mount(SealedDevice(image, sealing: Sealing(key))) }
 }
@@ -324,5 +330,56 @@ func craftRecord(_ op: IntentOp) throws -> MemoryDevice {
     for i in 0..<8 { try fs.setAttribute(f, n("user:a\(i)"), .int64(1), now: 4) }
     try fs.sync()
     try fs.check()
+  }
+}
+
+/// The keyless root is committed, so it outlasts the mount that made it.
+@Test func aKeylessRootOnDiskStillTakesShrinkingWritesAfterARemount() async {
+  await #expect(processExitsWith: .success) {
+    var fs = try newFS(blocks: 4096)
+    let f = try fs.create(root, n("f"), .file, mode: 0o644, now: 2)
+    for i in 0..<8 { try fs.setAttribute(f, n("user:a\(i)"), .bytes([UInt8](repeating: 1, count: 2000)), now: 3) }
+    for i in 0..<2 { try fs.setAttribute(f, n("user:a\(i)"), .int64(1), now: 4) }
+    try fs.sync()
+    var again = try FileSystem.mount(fs.engine.store.volume.device)
+    for i in 2..<8 { try again.setAttribute(f, n("user:a\(i)"), .int64(1), now: 5) }
+  }
+}
+
+/// Levels aren't checked against the parent's, so the depth of a walk is
+/// whatever the disk says: here a chain of nodes with one child each.
+@Test func aLongChainOfNodesIsRefusedNotRecursedInto() async {
+  await #expect(processExitsWith: .success) {
+    var image = try newEngine(blocks: 32_768).store.volume.device
+    var leaf = Node(level: 0)
+    _ = leaf.insert(at: 0, [1], [1])
+    var pages: [(UInt64, Node)] = [(4000, leaf)]
+    var below = pointer(4000, leaf)
+    for i in 1...6000 {
+      var node = Node(level: 1)
+      node.setChild(0, below)
+      let at = 4000 + UInt64(i * Layout.nodeBlocks)
+      pages.append((at, node))
+      below = pointer(at, node)
+    }
+    try craftTree(&image, root: below, pages)
+    var e = try Engine.mount(image)
+    do { _ = try e.scan(1, from: []) } catch {}
+  }
+}
+
+/// vx fsck's own walk over a child past the device.
+@Test func theCheckRefusesAChildPointerPastTheDevice() async {
+  await #expect(processExitsWith: .success) {
+    var image = try newEngine().store.volume.device
+    var leaf = Node(level: 0)
+    _ = leaf.insert(at: 0, [1], [UInt8](repeating: 1, count: 3000))
+    _ = leaf.insert(at: 1, [3], [UInt8](repeating: 1, count: 3000))
+    var top = Node(level: 1)
+    top.setChild(0, pointer(2004, leaf))
+    _ = top.insert(at: 0, [5], right: NodePointer(block: 1 << 40, checksum: .zero, birth: 1))
+    try craftTree(&image, root: pointer(2000, top), [(2000, top), (2004, leaf)])
+    var e = try Engine.mount(image)
+    do { _ = try e.check() } catch {}
   }
 }
