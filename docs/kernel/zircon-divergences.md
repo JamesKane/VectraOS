@@ -37,6 +37,11 @@ matches the pinned tree where upstream docs or expectations say otherwise).
   mapping past a VMO's end, so a server that maps a client's VMO cannot be
   faulted or stalled by the client's shrink, discard or pager. Kind:
   deliberate. Impact: a mapper of files or growing memory passes the flag.
+- **vmar_map_view refuses the same, and takes ALLOW_FAULTS** — the
+  view's options word (`vmar | options << 32`) holds the permissions and the
+  flag, so a reservation is no way round vmar_map's refusal. Zircon has no
+  such call. Kind: deliberate. Impact: a viewer of such a VMO passes the
+  flag.
 - **vmar_unmap_handle_close_thread_exit is a syscall** (75) — Zircon's is
   vDSO code; a failed close raises an undefined-instruction exception (as
   Zircon's vDSO traps). Kind: deliberate. Impact: none for callers.

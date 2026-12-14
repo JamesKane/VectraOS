@@ -321,3 +321,16 @@ func writeGPT(_ disk: RecordedDisk, _ parts: [(String, UInt64, UInt64)]) {
                                 SdPartition(name: "esp", start: 2048, end: 18432),
                                 SdPartition(name: "taisce", start: 18432, end: 131072 - 33)])
 }
+
+/// ".." is no name on the wire (node(5)).
+@Test func aUnitRefusesDotDot() throws {
+  let s = try Served(RecordedDisk(sectors: 2048))
+  var ctl = try s.open("ctl")
+  var refused: NodeIPC.NodeError? = nil
+  do throws(NodeIPC.NodeClient.Failure) {
+    _ = try ctl.run([.walk(names: [".."])])
+  } catch {
+    if case .remote(let e) = error { refused = e }
+  }
+  #expect(refused == .badName)
+}

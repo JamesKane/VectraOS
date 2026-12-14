@@ -294,7 +294,9 @@ agreed with Todhchai 2026-10-12):
 - vmar_allocate's RESERVATION makes a child VMAR that holds its range for
   views: vmar_map and sub-VMARs refused there; vmar_map_view installs a
   view, atomically replacing what was there (K4b's `mapView`, with the VMO
-  handle's rights as the protect ceiling); vmar_unmap, vmar_protect and
+  handle's rights as the protect ceiling; it refuses what vmar_map refuses
+  without ALLOW_FAULTS, `TaskSyscalls.canFault`, before touching the views
+  there; VmoSuite.viewFaults); vmar_unmap, vmar_protect and
   vmar_op_range work on views; an unviewed page faults (guards by
   omission). JIT implies RESERVATION and takes a protection key on amd64
   with PKU: keys are per address space (`UserAspaceRecord.jitKeys`, 1-15;
@@ -566,8 +568,8 @@ through process_read_memory (V1 cut vmo_read, D37).
 
 ## The user pager (K13d)
 
-A pager VMO, and a snapshot that reads through to one, maps only with
-vmar_map's ALLOW_FAULTS (see "Past the end", `TaskSyscalls.canFault`):
+A pager VMO, and a snapshot that reads through to one, maps (and is viewed)
+only with ALLOW_FAULTS (see "Past the end", `TaskSyscalls.canFault`):
 the mapper takes the faults, and so waits for the pager. The pager's own
 server (Taisce's fs, for its file VMOs) passes it, and so does a client of
 its mapped files; a server that maps a client's memory does not.

@@ -102,6 +102,7 @@ Fids are the caller's: `fid` gives a free one, and `clunk` and `remove` give it 
 It answers a Tversion asking `9P2000.vx` with `9P2000.vx`, unless <extended> is false, and any other 9P2000 dialect with `9P2000`.
 Each Tattach's uname goes to <attached>, which may record it; nothing else uses it.
 Each fid is a channel to its file, found by its path under <root> through the namespace, so what the namespace mounts under <root> is served, and `..` at <root> stays there.
+A Tattach's aname is a path below <root>: one with `..` in it is refused.
 A walk that finds its first names and not the rest is a short walk, as 9P's is.
 Reads and writes are answered on threads of their own, so a read that waits, a console's, holds up nothing else; other requests are answered in order.
 A directory's read gives whole stats, from offset 0 or from where the last read ended; a union, or a directory with mount points below it, lists as the namespace does, its members' entries and the mount points merged.

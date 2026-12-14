@@ -488,3 +488,10 @@ func fails(_ code: NodeIPC.NodeError, _ body: () throws -> Void) -> Bool {
   #expect(fails(.invalid) { try served.write("volume", "audio") })
   #expect(fails(.unsupported) { try served.write("volume", "treble 50") })
 }
+
+/// ".." is no name on the wire (node(5)).
+@Test func theAudioDirectoryRefusesDotDot() throws {
+  let served = try ServedAudio(ModelAudio())
+  var ctl = try served.open("ctl")
+  #expect(fails(.badName) { _ = try ctl.run([.walk(names: [".."])]) })
+}

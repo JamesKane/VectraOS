@@ -784,3 +784,43 @@ func copyStream(_ ns: Namespace, _ spec: String, from source: String, to target:
   #expect(throws: NodeError.unsupported) { try v.service.control("slot add passphrase words") }
   #expect(!v.service.status.contains("keybag"))
 }
+
+/// ".." is no name on the wire, so a channel below the root reaches
+/// nothing above its node: not by a walk, not by a rename's path, not in
+/// the snapshots or the streams' tree.
+@Test func dotDotIsNoNameOnTheWire() throws {
+  let v = try Volume(try Disk(blocks: 4096))
+  _ = try v.ns.create("/data/dir", kind: .directory)
+  _ = try v.ns.create("/data/dir/b", kind: .file)
+  _ = try v.ns.create("/data/f", kind: .file)
+  var dir = try v.ns.open("/data/dir")
+  #expect(walkRefusal(&dir, [".."]) == .badName)
+  #expect(walkRefusal(&dir, ["b", ".."]) == .badName)
+  var d = FsIPC.DirectoryClient(channel: try v.ns.connect("/data/dir"))
+  #expect(refusal { () throws(IPCError<FsIPC.FsError>) in try d.rename("../f", to: "stolen") } == .badName)
+  #expect(refusal { () throws(IPCError<FsIPC.FsError>) in try d.rename("b", to: "../b") } == .badName)
+  #expect(try names(v.ns, "/data") == ["dir", "f"])
+  try v.ns.mount(try v.service.snapshotRoot(), at: "/snap", create: true)
+  try v.ns.mount(try v.service.sendRoot(), at: "/send", create: true)
+  try v.ns.mount(try v.service.receiveRoot(), at: "/receive", create: true)
+  try v.service.control("snap")
+  #expect(waitFor(v, "snapshots 1"))
+  var snap = try v.ns.open("/snap")
+  #expect(walkRefusal(&snap, [".."]) == .badName)
+  var year = try v.ns.open("/snap/" + (try names(v.ns, "/snap"))[0])
+  #expect(walkRefusal(&year, [".."]) == .badName)
+  var send = try v.ns.open("/send")
+  #expect(walkRefusal(&send, [".."]) == .badName)
+  var receive = try v.ns.open("/receive")
+  #expect(walkRefusal(&receive, [".."]) == .badName)
+}
+
+func walkRefusal(_ c: inout NodeIPC.NodeClient, _ names: [String]) -> NodeIPC.NodeError? {
+  do throws(NodeIPC.NodeClient.Failure) {
+    _ = try c.run([.walk(names: names)])
+  } catch {
+    if case .remote(let e) = error { return e }
+    return .io
+  }
+  return nil
+}

@@ -166,16 +166,12 @@ final class FatService: @unchecked Sendable {
     var at = try live(start)
     var qids: [NodeIPC.Qid] = []
     for name in names {
-      if NodeIPC.same(name, "..") {
-        at = at.parent ?? at
-      } else {
-        guard NodeIPC.isValidName(name) else { throw .badName }
-        guard at.entry.isDirectory else { throw .notDirectory }
-        let found: Entry?
-        do throws(FatError) { found = try volume.lookup(at.entry, Array(name.utf8)) } catch { throw fail(error) }
-        guard let found else { throw .notFound }
-        at = intern(found, in: at)
-      }
+      guard NodeIPC.isValidName(name) else { throw .badName }
+      guard at.entry.isDirectory else { throw .notDirectory }
+      let found: Entry?
+      do throws(FatError) { found = try volume.lookup(at.entry, Array(name.utf8)) } catch { throw fail(error) }
+      guard let found else { throw .notFound }
+      at = intern(found, in: at)
       qids.append(at.qid)
     }
     return (qids, at)

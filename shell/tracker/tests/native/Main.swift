@@ -181,12 +181,8 @@ func waitChosen(_ loop: inout Loop, _ wid: WindowID, seconds: Int) -> Bool? {
         var node = NodeIPC.NodeClient(channel: dirRaw)
         var made = 0
         while made < 100_000 {
-          var ops: [NodeIPC.Op] = []
-          for i in made..<Swift.min(made + 16, 100_000) {
-            ops += [.create(name: "e\(i)", kind: .file), .walk(names: [".."])]
-          }
-          guard (try? node.run(ops)) != nil else { break }
-          made += ops.count / 2
+          guard (try? node.run([.create(name: "e\(made)", kind: .file)])) != nil else { break }
+          made += 1
         }
         check(made == 100_000, "100k entries made for Tracker")
         func listAndSort() -> (count: Int, elapsed: Int64) {

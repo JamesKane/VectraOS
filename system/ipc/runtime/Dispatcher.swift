@@ -21,12 +21,13 @@ final class IPCOutbox {
     items.append(Channel.Outgoing(channel: channel, bytes: message.bytes, handles: message.handles))
   }
 
-  /// Drops entry `key`'s messages, closing their handles: before its
+  /// Drops entry `key`'s messages and those for `channel` sent for no
+  /// entry (from a watch's handler), closing their handles: before its
   /// channel closes, whose number may be reused.
-  func discard(_ key: UInt64) {
+  func discard(_ key: UInt64, channel: UInt32?) {
     var i = 0
     while i < keys.count {
-      if keys[i] == key {
+      if keys[i] == key || (keys[i] == 0 && items[i].channel == channel) {
         for h in items[i].handles { Sys.close(raw: h) }
         keys.remove(at: i)
         items.remove(at: i)
@@ -60,8 +61,9 @@ final class IPCOutbox {
 /// channel_write array, round after round until no channel has more. Another
 /// thread may ask it to do something for a server (`wake`, such as sending
 /// queued events), so each server is only ever touched by the dispatcher's
-/// thread. It can watch other objects too (`watch`: a ring's counter), on
-/// the same thread.
+/// thread. A channel whose reader has stopped taking what it is sent is
+/// closed (`backlogLimit`). It can watch other objects too (`watch`: a
+/// ring's counter), on the same thread.
 ///
 /// `add`, `watch`, `unwatch`, `wake` and `stop` may be called from any thread.
 public final class IPCDispatcher: @unchecked Sendable {
@@ -77,6 +79,9 @@ public final class IPCDispatcher: @unchecked Sendable {
     /// A wake packet is queued for it and not yet taken (under the
     /// entries' lock): another `wake` meanwhile queues nothing.
     var woken = false
+    /// A server's: what has been written to its channel since the kernel
+    /// was last asked how much of it is unread (the dispatcher's thread).
+    var written = 0
 
     init(server object: UInt32, handle: @escaping (IPCMessage) throws(IPCError<Never>) -> Void,
          wake: @escaping () throws(IPCError<Never>) -> Void) {
@@ -152,6 +157,14 @@ public final class IPCDispatcher: @unchecked Sendable {
   /// to the port: a channel that never runs dry doesn't keep the others,
   /// `stop` or `unwatch` waiting.
   static var roundsPerWakeup: Int { 8 }
+
+  /// A channel whose reader has this many messages unread is closed: it has
+  /// stopped reading, and the kernel ends a process that writes to a channel
+  /// past `kernelLimit` unread.
+  static var backlogLimit: Int { 1024 }
+  static var kernelLimit: Int { 3500 }
+  /// The kernel is asked once in this many writes to a channel.
+  static var writesPerCount: Int { 512 }
 
   let port: Handle
   let entries = Locked(Entries())
@@ -345,6 +358,7 @@ public final class IPCDispatcher: @unchecked Sendable {
     var ready = ready
     var rounds = 0
     while true {
+      dropBehind()
       for key in outbox.flush() { remove(key) }
       guard !ready.isEmpty else { return }
       if rounds == Self.roundsPerWakeup {
@@ -377,12 +391,45 @@ public final class IPCDispatcher: @unchecked Sendable {
     }
   }
 
+  /// Closes the channels whose readers are too far behind, before what is
+  /// held for them is written.
+  func dropBehind() {
+    var behind: [UInt64] = []
+    var i = 0
+    while i < outbox.keys.count {
+      // A run of one entry's messages.
+      let key = outbox.keys[i], channel = outbox.items[i].channel
+      var n = 1
+      while i + n < outbox.keys.count && outbox.keys[i + n] == key && outbox.items[i + n].channel == channel { n += 1 }
+      i += n
+      let found = entries.withLock { e -> (UInt64, Entry)? in
+        if let entry = e[key] { return (key, entry) }
+        for (id, entry) in zip(e.ids, e.all) where entry.handle != nil && entry.object == channel { return (id, entry) }
+        return nil
+      }
+      guard let (id, entry) = found, !behind.contains(id) else { continue }
+      entry.written += n
+      guard entry.written >= Self.writesPerCount else { continue }
+      let end = Handle(raw: channel)  // borrowed: its server owns it
+      // An end that can't be asked (no INSPECT: its client made it so) is
+      // closed too, or it would be written to until the kernel ends us.
+      let unread = try? Channel.pending(end)
+      _ = end.release()
+      if let unread, unread <= Self.backlogLimit, unread + n <= Self.kernelLimit {
+        entry.written = n  // not yet in the kernel's count
+      } else {
+        behind.append(id)
+      }
+    }
+    for id in behind { remove(id) }
+  }
+
   /// Drops an entry and its unsent messages: a server closes its channel,
   /// a watch its object, either ending its binding (outside the lock: a
   /// server's deinit may unwatch).
   func remove(_ key: UInt64) {
-    outbox.discard(key)
     let removed = entries.withLock { $0.remove(key) }
+    outbox.discard(key, channel: removed?.handle != nil ? removed?.object : nil)
     _ = removed
   }
 }

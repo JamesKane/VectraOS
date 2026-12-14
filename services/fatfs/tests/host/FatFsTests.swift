@@ -244,3 +244,18 @@ func contents(_ disk: MemoryDisk, _ path: String) throws -> [UInt8]? {
   let st = try r.ns.list("/esp/croi").first { $0.name == "croi.20261031" }
   #expect(st?.size == 40_000 && st?.qid.kind == .file)
 }
+
+/// ".." is no name on the wire (node(5)): a channel to a directory
+/// reaches nothing above it.
+@Test func aDirectoryRefusesDotDot() throws {
+  let (disk, _) = try otherSystemsDisk()
+  let r = try Running(disk)
+  var efi = try r.ns.open("/esp/EFI")
+  var refused: NodeIPC.NodeError? = nil
+  do throws(NodeIPC.NodeClient.Failure) {
+    _ = try efi.run([.walk(names: [".."])])
+  } catch {
+    if case .remote(let e) = error { refused = e }
+  }
+  #expect(refused == .badName)
+}

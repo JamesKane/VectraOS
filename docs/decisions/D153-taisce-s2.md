@@ -358,3 +358,20 @@ Once a key has opened a slot, only the copies that key authenticates
 count. Before that, any copy with a keybag means ask for the key, so a
 newer plain copy on the disk doesn't make an encrypted volume read as
 plain. Rings that mix the two are not refused.
+
+## Amended (the owner, 2026-12-14): the export keeps fs's own files
+
+"Members are already trusted with the whole volume, so this widens
+nothing" (§2) was not so: fs's whole tree holds `ctl`, so a member
+importing the `file` role's export could `unsnap` what the node kept
+and add or remove keybag slots, which is more than the volume. An
+export now serves of `/fs` only `volume/`, `snap/`, `send` and
+`receive/`; `ctl` and `status` are the node's own.
+
+The narrowing is in 9gate's export (`Export`), not in its mounts:
+mounting the four subtrees from fs would make the launcher walk into
+the volume before it starts 9gate, a walk that waits while the volume
+is locked or being checked, past the launcher's bound on it, and an
+optional mount that isn't there then is left out until 9gate restarts.
+So 9gate still holds a channel to fs's root, and what keeps a member out
+is the export refusing the walk, with `..` refused by every Node server.

@@ -359,12 +359,9 @@ struct SdSession: NodeIPC.NodeHandler {
         case .walk(let names):
           var qids: [NodeIPC.Qid] = []
           for name in names {
-            if NodeIPC.same(name, "..") {
-              at = 0
-            } else {
-              guard at == 0, let c = unit.child(name, m) else { throw .notFound }
-              at = c
-            }
+            guard NodeIPC.isValidName(name) else { throw .badName }
+            guard at == 0, let c = unit.child(name, m) else { throw .notFound }
+            at = c
             qids.append(unit.stat(at, m).qid)
           }
           results.append(.walked(qids))

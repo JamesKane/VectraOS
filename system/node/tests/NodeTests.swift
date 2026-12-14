@@ -129,10 +129,13 @@ func remoteError<R>(_ body: () throws(Client.Failure) -> R) -> NodeError? {
     == .tooManyNames)
   #expect(remoteError { () throws(Client.Failure) in try hello.walk("x") } == .notDirectory)
 
-  // ".." goes up, and stays at the root.
-  let up = try root.walk("data/../../status")
+  // ".." is no name on the wire: a path is resolved by name before it goes,
+  // and one that leads above the channel's node is refused.
   let statusPath = try status.stat(fields: 0).qid.path
-  #expect(up.map(\.path) == [qids[0].path, 1, 1, statusPath])
+  #expect(try root.walk("data/hello/../../status").map(\.path) == [statusPath])
+  #expect(remoteError { () throws(Client.Failure) in try root.run([.walk(names: [".."])]) } == .badName)
+  #expect(remoteError { () throws(Client.Failure) in try root.run([.walk(names: ["data", ".."])]) } == .badName)
+  #expect(remoteError { () throws(Client.Failure) in try root.walk("data/../../status") } == .badName)
 
   #expect(remoteError { () throws(Client.Failure) in try root.read(offset: 0, max: 10) } == .isDirectory)
   #expect(remoteError { () throws(Client.Failure) in try hello.readdir(cursor: 0, max: 10, fields: 0) } == .notDirectory)

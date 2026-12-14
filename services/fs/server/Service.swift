@@ -362,22 +362,21 @@ public final class FsService: @unchecked Sendable {
   }
 
   /// A node a walk reached: its inode as the walk read it, and the name
-  /// it was reached by (nil by `..`).
+  /// it was reached by.
   struct Reached {
     var ino: UInt64
     var inode: Inode
     var name: String?
   }
 
-  /// Walks `names` from `ino`, every one there (`..` above the root stays
-  /// at the root): a qid for each, where it ended, and what it reached
-  /// there (nil for no names).
+  /// Walks `names` from `ino`, every one there: a qid for each, where it
+  /// ended, and what it reached there (nil for no names).
   func walk(from ino: UInt64, _ names: [String]) throws(NodeError) -> ([NodeIPC.Qid], UInt64, Reached?) {
     guard names.count <= NodeIPC.maxWalk else { throw .tooManyNames }
-    guard names.allSatisfy({ NodeIPC.same($0, "..") || NodeIPC.isValidName($0) }) else { throw .badName }
+    guard names.allSatisfy(NodeIPC.isValidName) else { throw .badName }
     // Each node's inode read once: the next name's step reuses it. The
-    // first node's is read only if a step needs it: `..`, or a lookup
-    // that fails, which says notDirectory for a file.
+    // first node's is read only if a lookup fails, which says notDirectory
+    // for a file.
     var at = ino
     var inode: Inode? = nil
     var qids: [NodeIPC.Qid] = []
@@ -385,11 +384,6 @@ public final class FsService: @unchecked Sendable {
     for name in names {
       let (here, from) = (inode, at)
       at = try node { (s: FsService) throws(TaisceError) in
-        if NodeIPC.same(name, "..") {
-          if from == FileSystem<VolumeDevice>.root { return from }
-          if let here { return here.parent }
-          return try s.fs.stat(from).parent
-        }
         if let here, here.type != .directory { throw .notDirectory }
         do throws(TaisceError) {
           return try s.fs.lookup(from, Array(name.utf8))
@@ -403,18 +397,19 @@ public final class FsService: @unchecked Sendable {
       qids.append(Self.qid(at, reached))
     }
     guard let inode, let last = names.last else { return (qids, at, nil) }
-    return (qids, at, Reached(ino: at, inode: inode, name: NodeIPC.same(last, "..") ? nil : last))
+    return (qids, at, Reached(ino: at, inode: inode, name: last))
   }
 
   /// The directory a path below `ino` names, and its last name.
   func parent(of path: String, below ino: UInt64) throws(FsIPC.FsError) -> (UInt64, [UInt8]) {
     var names = NodeIPC.names(path)
-    guard let last = names.popLast(), NodeIPC.isValidName(last), !NodeIPC.same(last, "..") else { throw .badName }
+    guard let last = names.popLast(), NodeIPC.isValidName(last), names.allSatisfy(NodeIPC.isValidName) else {
+      throw .badName
+    }
     var at = ino
     for name in names {
-      guard NodeIPC.same(name, "..") || NodeIPC.isValidName(name) else { throw .badName }
       do throws(TaisceError) {
-        at = NodeIPC.same(name, "..") ? try fs.stat(at).parent : try fs.lookup(at, Array(name.utf8))
+        at = try fs.lookup(at, Array(name.utf8))
       } catch {
         throw Self.fsError(error)
       }

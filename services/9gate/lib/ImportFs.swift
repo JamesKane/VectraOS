@@ -88,7 +88,8 @@ extension ImportSession: FsIPC.FileHandler, FsIPC.DirectoryHandler {
 
   mutating func rename(_ from: String, to: String) throws(FsIPC.FsError) {
     let source = NodeIPC.names(from), target = NodeIPC.names(to)
-    guard !source.isEmpty, !target.isEmpty, NodeIPC.isValidName(target[target.count - 1]) else { throw .badName }
+    guard !source.isEmpty, !target.isEmpty, source.allSatisfy(NodeIPC.isValidName), target.allSatisfy(NodeIPC.isValidName)
+    else { throw .badName }
     let fid = state.fid
     try held { (gate: Import) throws(FsIPC.FsError) -> FsCall in
       try gate.rename(at: fid, source, to: target)

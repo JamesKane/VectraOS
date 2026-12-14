@@ -40,7 +40,11 @@ Protocol `todhchai.node.Node`, version 7, of library `NodeIPC`, its messages in 
 : `batch`
   Runs `ops` (at most 32) in order on a current node, which starts at
   this channel's; `walk` and `create` move it. A single operation is a
-  batch of one. A walk into another service's tree mounted in this one
+  batch of one. A walk's names are names: `.` and `..` are `badName`,
+  so a channel reaches nothing above its node, and a channel to a
+  directory of a tree gives that directory alone. A client resolves
+  them by name before it sends a path (`NodeClient`, a namespace,
+  fdio). A walk into another service's tree mounted in this one
   hands it the rest of the batch; the server answers its other
   channels meanwhile, so a service slow to answer holds up only the
   batches that reach it, and replies on different channels may come
