@@ -11,6 +11,7 @@ enum DmaSuite {
         let root = Handle(adopting: td_startup_take(croi_pa_hnd(UInt32(CROI_PA_RESOURCE), 0)))
         unpinAfterTheBTI(root)
         aBusOffsetMovesDeviceAddresses(root)
+        noWaitRefusesAPagersPages(root)
         print("swift: dma passed")
     }
 
@@ -88,6 +89,38 @@ enum DmaSuite {
         } else {
             check(false, "the page pins inside the window")
         }
+        _ = consume bti
+        _ = consume iommu
+    }
+
+    /// bti_pin's NO_WAIT: a page of a pager's VMO that isn't there is
+    /// SHOULD_WAIT, without a request (the option's own checks; the kernel's
+    /// self-test covers what is left behind).
+    static func noWaitRefusesAPagersPages(_ root: borrowing Handle) {
+        let system = InterruptSuite.resource(root, UInt32(CROI_RSRC_KIND_SYSTEM), UInt64(CROI_RSRC_SYSTEM_IOMMU_BASE), 1)
+        var desc: UInt8 = 0
+        var raw: UInt32 = 0
+        check(Sys.call(CROI_SYS_IOMMU_CREATE, system.arg, UInt64(CROI_IOMMU_TYPE_STUB), Sys.address(&desc), 1,
+                       Sys.address(&raw)) == 0, "the stub IOMMU")
+        let iommu = Handle(adopting: raw)
+        check(Sys.call(CROI_SYS_BTI_CREATE, iommu.arg, 0, 0x7E, Sys.address(&raw)) == 0, "a BTI")
+        let bti = Handle(adopting: raw)
+        check(Sys.call(CROI_SYS_PAGER_CREATE, 0, Sys.address(&raw)) == 0, "a pager")
+        let pager = Handle(adopting: raw)
+        check(Sys.call(CROI_SYS_PORT_CREATE, 0, Sys.address(&raw)) == 0, "a port")
+        let port = Handle(adopting: raw)
+        check(Sys.call(CROI_SYS_PAGER_CREATE_VMO, pager.arg, 0, port.arg, 1, pageSize, Sys.address(&raw)) == 0,
+              "a pager's VMO")
+        let vmo = Handle(adopting: raw)
+        var address: UInt64 = 0
+        var pmt: UInt32 = 0
+        let options = UInt64(CROI_BTI_PERM_READ) | UInt64(CROI_BTI_NO_WAIT)
+        check(Sys.call(CROI_SYS_BTI_PIN, bti.arg | options << 32, vmo.arg | 1 << 32, 0, pageSize,
+                       Sys.address(&address), Sys.address(&pmt)) == Status.shouldWait,
+              "NO_WAIT refuses a page its pager would supply")
+        _ = consume vmo
+        _ = consume port
+        _ = consume pager
         _ = consume bti
         _ = consume iommu
     }

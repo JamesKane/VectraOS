@@ -73,9 +73,11 @@ extension DMAMemory {
 
   /// Pins a VMO of the caller's for the device, a page to an address (its
   /// memory is the caller's: its mappings, its cache policy, its lifetime).
-  /// Unpin with `DMA.unpin(pmt:)`.
+  /// Unpin with `DMA.unpin(pmt:)`. A VMO another program supplied may be
+  /// pager-backed: a page its pager would have to supply is SHOULD_WAIT,
+  /// never a wait that stalls this driver.
   public func pin(_ vmo: borrowing Handle, size: Int) throws(Status) -> (pmt: UInt32, addresses: [UInt64]) {
-    try DMA.pin(bti, vmo, offset: 0, size: size, options: [.read, .write], count: size / 4096)
+    try DMA.pin(bti, vmo, offset: 0, size: size, options: [.read, .write, .noWait], count: size / 4096)
   }
 
   /// Gives back the allocation at device address `bus` (what `allocate`
