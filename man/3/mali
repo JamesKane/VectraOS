@@ -68,7 +68,7 @@ The lines are the GPU's own, wired and level-triggered, and are not polled.
 
 mali is a GPU class driver (class `gpu`): devmgr(8) mounts its tree at `/dev/gpu<n>`, and its `gpu` service is the class's Device (gpu-device-device(5)), which offers one capset, `csf` (0x1000).
 `open` on it returns a channel that speaks `todhchai.gpu.csf.Context` (gpu-csf-context(5)), one context to a client, closed with the channel: a context's groups end and its VMs, buffers and counters go.
-`info` reports the GPU's registers and the firmware's interface; `limits` reports the thread registers a user-side driver sizes its work from (THREAD_MAX_THREADS, THREAD_MAX_WORKGROUP_SIZE, THREAD_MAX_BARRIER_SIZE and THREAD_FEATURES, as read); `textureFeatures` reports TEXTURE_FEATURES[0], a bit for each compressed texture format the GPU has, which the backend reads to say which compressed formats it offers; `importBuffer` pins the pages of a VMO the client gives (the client keeps its own handle) as a buffer, to be bound like a created one, and changes nothing of how the CPU maps them.
+`info` reports the GPU's registers and the firmware's interface; `limits` reports the thread registers a user-side driver sizes its work from (THREAD_MAX_THREADS, THREAD_MAX_WORKGROUP_SIZE, THREAD_MAX_BARRIER_SIZE and THREAD_FEATURES, as read); `textureFeatures` reports TEXTURE_FEATURES[0], a bit for each compressed texture format the GPU has, which the backend reads to say which compressed formats it offers; `importBuffer` pins the pages of a VMO the client gives (the client keeps its own handle) as a buffer, to be bound like a created one, and changes nothing of how the CPU maps them; it fails, without waiting, for a pager's VMO with a page not yet there.
 A connection to the device may have 16 contexts open and the device 256; `open` past either gives `unavailable`.
 The objects and their limits are panthor's, the Linux driver's, without its ioctls:
 
@@ -123,7 +123,7 @@ A group ends when a command stream faults fatally, the GPU's MMU faults on its V
 A client posts its submissions (`post`, one-way: the call returns once the request is sent, and the driver's rings and doorbells run while the client goes on); a posted submission the driver refuses (a lost group, a bad job, an unknown sync) has its signals raised and sets bit 3 of its group's `groupState`, from then on.
 The context's other groups, and every other context, go on.
 
-The memory the GPU reads is pinned memory the CPU does not cache, so it does no cache maintenance: a buffer is a VMO set write-combining and pinned a page at a time (the client maps the same VMO); one made `cpuCached` keeps the CPU's cache (cleaned and invalidated before it is pinned) and its client maintains it, as above.
+The memory the GPU reads is pinned memory the CPU does not cache, so it does no cache maintenance: a buffer is a VMO set write-combining and pinned a page at a time (the client maps the same VMO); one made `cpuCached` keeps the CPU's cache (the kernel cleans and invalidates it as it pins it) and its client maintains it, as above.
 The doorbell, and a client's submit, follow a complete barrier (`dsb`), so stores to write-combining memory are out before the GPU is told to look. and the driver's rings, sync objects, suspend buffers and page tables are pinned allocations of its own.
 Each VM's page tables grow from pages of its own, up to 4 MiB of them, and go with the VM.
 A buffer past 128 MiB is pinned in pieces of that size.

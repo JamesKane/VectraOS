@@ -505,7 +505,7 @@ struct ModeSetting {
     // A page an address (`.contiguous` is for contiguous VMOs only): behind
     // the IOMMU they run on, one reservation; without one, rarely.
     let pages = bytes / 4096
-    guard let pinned = try? DMA.pin(bti, vmo, offset: 0, size: bytes, options: [.read], count: pages) else {
+    guard let pinned = try? DMA.pin(bti, vmo, offset: 0, size: bytes, options: [.read, .noWait], count: pages) else {
       refused += 1
       throw .unavailable
     }

@@ -1,7 +1,8 @@
 page sys-dma 2
 summary Sys DMA: IOMMUs, bus transaction initiators and pinned memory
 names sys-dma DMA DMA.Pin DMA.Pin.rawValue DMA.Pin.init DMA.Pin.read DMA.Pin.write
-names DMA.Pin.execute DMA.Pin.compress DMA.Pin.contiguous DMA.Properties
+names DMA.Pin.execute DMA.Pin.compress DMA.Pin.contiguous DMA.Pin.noWait
+names DMA.Properties
 names DMA.Properties.addressBits DMA.Properties.coherent
 names DMA.Properties.windowBase DMA.Properties.windowSize DMA.Properties.busOffset
 names DMA.Properties.init DMA.iommuSystemBase DMA.IOMMUType DMA.iommu
@@ -23,6 +24,7 @@ enum DMA {
     static var execute: Pin { get }
     static var compress: Pin { get }
     static var contiguous: Pin { get }
+    static var noWait: Pin { get }
   }
 
   struct Properties: Equatable, Sendable {
@@ -78,7 +80,7 @@ A device the unit does not cover is refused with `outOfRange` when its BTI is ma
 It is `iommu_create(2)`.
 
 `bti` makes the BTI for the device with `id`, by convention a PCI device's bus, device and function (`bti_create(2)`).
-`setProperties` sets the BTI's DMA properties and can only narrow them: device addresses are below 2 to the power `addressBits`, and, when `windowSize` is not 0, inside `windowBase` up to `windowBase + windowSize`; `coherent` says whether the memory is coherent (`bti_set_properties(2)`).
+`setProperties` sets the BTI's DMA properties and can only narrow them: device addresses are below 2 to the power `addressBits`, and, when `windowSize` is not 0, inside `windowBase` up to `windowBase + windowSize`; `coherent` says whether the device's DMA is cache coherent, and once false stays so; the kernel cleans from the CPUs' caches what a non-coherent BTI pins (`bti_set_properties(2)`).
 
 `contiguousVMO` makes a VMO of `size` bytes contiguous in device address space and inside the BTI's properties, aligned to 2 to the power `alignmentLog2` (`vmo_create_contiguous(2)`).
 
@@ -88,7 +90,7 @@ It is `bti_pin(2)`.
 `unpin` unpins and consumes the token (`pmt_unpin(2)`).
 A token closed while pinned is quarantined, its pages kept from reuse; `releaseQuarantine` releases the BTI's quarantined pages (`bti_release_quarantine(2)`).
 
-`Pin` holds the `bti_pin` options: `read`, `write` and `execute` permissions, `compress`, and `contiguous`.
+`Pin` holds the `bti_pin` options: `read`, `write` and `execute` permissions, `compress`, `contiguous`, and `noWait`, with which a page that the VMO's pager would have to supply is refused, `shouldWait`, instead of waited for: what a driver gives when it pins another program's VMO.
 
 # SEE ALSO
 

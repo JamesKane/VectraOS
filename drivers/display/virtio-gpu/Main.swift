@@ -239,7 +239,7 @@ final class Shared: @unchecked Sendable {
     guard let size = try? VMO.size(vmo), size >= bytes else { throw .invalid }
     let pinned: (pmt: UInt32, addresses: [UInt64])
     do throws(Status) {
-      pinned = try DMA.pin(bti, vmo, offset: 0, size: bytes, options: [.read], count: bytes / 4096)
+      pinned = try DMA.pin(bti, vmo, offset: 0, size: bytes, options: [.read, .noWait], count: bytes / 4096)
     } catch {
       throw .unavailable
     }

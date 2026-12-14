@@ -410,9 +410,8 @@ final class MaliCore: @unchecked Sendable {
     let bytes = (Int(size) + 4095) & ~4095
     guard let vmo = try? VMO.create(size: bytes) else { return nil }
     // Before it is pinned or mapped: the kernel cleans its cached lines (write-combining). A buffer the CPU keeps
-    // caching is left as it is: its client cleans and drops the zeroing's lines (CSFContext.createBuffer) before the
-    // GPU stores to it, so the driver, whose service must answer the firmware in time, does no cache operation over
-    // megabytes.
+    // caching is cleaned by the kernel as it is pinned (bti(2)), and its client cleans and drops what it writes later
+    // (CSFContext.createBuffer).
     if !cpuCached {
       guard (try? VMO.setCachePolicy(vmo, .writeCombining)) != nil else { return nil }
     }

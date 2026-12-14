@@ -39,6 +39,7 @@ Without a link, the output is enabled and has no EDID.
 
 The engine reads memory through the display SMMU: devmgr(8) gives linlon a BTI for the engine's named component, which translates all five of its stream ids, and the IORT's reserved range keeps firmware's framebuffer reachable at its own address.
 `attach` pins a client's image through that BTI as one run of device addresses, which the layer reads as it is: nothing is copied.
+An image in a pager's VMO with a page not yet there fails, `unavailable`, without waiting for the pager.
 Where no IOMMU translates the engine, an image not contiguous in physical memory can't be pinned so, and `attach` fails, `unavailable`.
 
 An image that is the GPU's own target (mali(3)'s `exportVMO`, a VMO with the rights to be transferred, read, mapped and measured: pinning asks MAP of a VMO) is attached as any other and shown with a `present` whose damage is empty areas: nothing on the CPU touched its pixels, so nothing is written back from the CPU's caches, and the GPU's pass has cleaned its own before its frame was done.

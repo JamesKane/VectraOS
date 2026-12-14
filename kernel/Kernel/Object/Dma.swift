@@ -229,7 +229,11 @@ enum Dma {
             let current = bti.pointee.properties
             let (base, end) = window(current)
             let (newBase, newEnd) = window(wanted)
-            guard wanted.address_bits <= current.address_bits, newBase >= base, newEnd <= end else {
+            // Non-coherent to coherent is a widening too: a holder would
+            // turn off the clean its pins get.
+            let noncoherent = UInt32(CROI_BTI_MEMORY_NONCOHERENT)
+            guard wanted.address_bits <= current.address_bits, newBase >= base, newEnd <= end,
+                  current.memory_type != noncoherent || wanted.memory_type == noncoherent else {
                 throw .accessDenied  // a widening
             }
             if wanted.bus_offset != 0 {
@@ -394,18 +398,46 @@ enum Dma {
     /// Pins the VMO's range, its pages paged in first. A pager's page can
     /// go (evicted, or dropped by a detach) between the two; then it is
     /// asked for again, a few times, before NO_MEMORY (review fix: the
-    /// first such race was NO_MEMORY).
-    private static func pinPages(_ vmo: VmoPointer, _ offset: UInt64, _ size: UInt64) throws(Status) {
+    /// first such race was NO_MEMORY). Without `wait`, nothing is asked of
+    /// a pager: a page it would have to supply is SHOULD_WAIT.
+    private static func pinPages(_ vmo: VmoPointer, _ offset: UInt64, _ size: UInt64, wait: Bool) throws(Status) {
         var tries = 0
         while true {
-            try Pagers.ensureRange(vmo, offset, size)
+            if wait {
+                try Pagers.ensureRange(vmo, offset, size)
+            } else if pagerGap(vmo, offset, size) {
+                throw .shouldWait
+            }
             do throws(VmError) {
                 try Vmo.withBorrowed(vmo) { (v: borrowing Vmo) throws(VmError) in try v.pin(offset: offset, size: size) }
                 return
             } catch {
-                guard error == .outOfMemory, tries < 8, pagerGap(vmo, offset, size) else { throw error.status }
+                guard error == .outOfMemory, pagerGap(vmo, offset, size) else { throw error.status }
+                guard wait else { throw .shouldWait }
+                guard tries < 8 else { throw error.status }
                 tries += 1
             }
+        }
+    }
+
+    /// Pages cleaned for non-coherent BTIs' pins, for the self-test.
+    static let pagesCleaned = Atomic<UInt64>(0)
+
+    /// A device that doesn't snoop reads memory, not the CPUs' caches: the
+    /// pinned pages' dirty lines (a commit's zeroes, a program's writes)
+    /// are written back before it is given their addresses, or it could
+    /// read what the memory held before, another's data. A page to a call,
+    /// so the VMO's lock is held for one page at a time. An uncached VMO
+    /// has no lines: `commit` and `setCachePolicy` cleaned them.
+    private static func cleanForDevice(_ vmo: VmoPointer, _ offset: UInt64, _ size: UInt64) {
+        guard vmo.inPhysmap, vmo.pointee.lock.withLock({ vmo.pointee.cache }) == .cached else { return }
+        var at = offset
+        while at < offset + size {
+            try? Vmo.withBorrowed(vmo) { (v: borrowing Vmo) throws(VmError) in
+                try v.cacheOp(offset: at, size: KernelLayout.pageSize, UInt32(CROI_CACHE_CLEAN_INVALIDATE))
+            }
+            pagesCleaned.wrappingAdd(1, ordering: .relaxed)
+            at += KernelLayout.pageSize
         }
     }
 
@@ -425,29 +457,30 @@ enum Dma {
     /// properties are read once, at the start; they can't change until the
     /// PMT counts as a live pin.
     static func pin(_ object: ObjectPointer, vmo: VmoPointer, offset: UInt64, size: UInt64,
-                    writable: Bool) throws(Status) -> ObjectPointer {
+                    writable: Bool, wait: Bool = true) throws(Status) -> ObjectPointer {
         guard size > 0 else { throw .invalidArgs }
         // D169: a BTI or a VMO whose supply ended is no longer usable.
         guard !vmo.leaseRevoked else { throw .badState }
         let properties = try beginPin(object)
         defer { endPin(object) }
-        return try pin(object, properties, vmo: vmo, offset: offset, size: size, writable: writable)
+        return try pin(object, properties, vmo: vmo, offset: offset, size: size, writable: writable, wait: wait)
     }
 
     private static func pin(_ object: ObjectPointer, _ properties: croi_bti_properties_t, vmo: VmoPointer,
-                            offset: UInt64, size: UInt64, writable: Bool) throws(Status) -> ObjectPointer {
+                            offset: UInt64, size: UInt64, writable: Bool, wait: Bool) throws(Status) -> ObjectPointer {
         let bti = BtiPointer(object: object)
         // Before paging in (review fix: ensureRange's loop trapped on a
         // range wrapping past 2^64).
         guard !offset.addingReportingOverflow(size).overflow, offset + size <= vmo.pointee.size else {
             throw .outOfRange
         }
-        try pinPages(vmo, offset, size)
+        try pinPages(vmo, offset, size, wait: wait)
         func unpinVmo() {
             try? Vmo.withBorrowed(vmo) { (v: borrowing Vmo) throws(VmError) in v.unpin(offset: offset, size: size) }
         }
         let (base, end) = window(properties)
         let cached = properties.memory_type != UInt32(CROI_BTI_MEMORY_NONCOHERENT)
+        if !cached { cleanForDevice(vmo, offset, size) }  // before it has an address
         var iova: UInt64 = 0
         if bti.pointee.domain != 0 {
             // I/O addresses from the window, each page mapped for the device.

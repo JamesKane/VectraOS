@@ -918,6 +918,9 @@ public enum DMA {
     public static var execute: Pin { Pin(rawValue: CROI_BTI_PERM_EXECUTE) }
     public static var compress: Pin { Pin(rawValue: CROI_BTI_COMPRESS) }
     public static var contiguous: Pin { Pin(rawValue: CROI_BTI_CONTIGUOUS) }
+    /// SHOULD_WAIT, rather than a wait on its pager, where a page of the
+    /// range isn't there: for a VMO another program supplied.
+    public static var noWait: Pin { Pin(rawValue: CROI_BTI_NO_WAIT) }
   }
 
   /// A BTI's DMA properties (bti_set_properties): addresses below

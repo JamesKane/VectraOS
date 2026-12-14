@@ -83,7 +83,7 @@ A port's `attach` takes what the client made, and the host takes a duplicate of 
   One pair; a second is refused with `exists`.
 : a tensor buffer, at `io`
   No slots, `dataSize` set: `memory` is the pool's next buffer.
-  The host pins the whole VMO for the device (a backend that needs one range refuses an attach whose pages aren't) and charges its size to the budget.
+  The host pins the whole VMO for the device, without waiting on a pager: an attach with a page its pager would have to supply is refused (a backend that needs one range refuses an attach whose pages aren't) and charges its size to the budget.
   The buffers are numbered in the order they are attached, from 0, at most 64.
   The VMO should be write-combining (VMO.setCachePolicy): a device that isn't cache coherent reads and writes it where it is, and the host does no cache maintenance.
 : the timeline, at `io`

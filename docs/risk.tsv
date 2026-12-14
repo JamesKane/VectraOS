@@ -53,6 +53,8 @@ kernel/Kernel/Irq/Aia.swift	rv64	-	boot-smoke,boot-aia	-
 kernel/Kernel/Irq/	all	-	boot-smoke,boot-smoke-apic-oneshot,boot-intremap-off,boot-lean,boot-launch,boot-warmboot,boot-panic-masked	-
 kernel/Kernel/Release/	all	-	boot-smoke	release
 kernel/Kernel/Tests/	all	-	boot-smoke,boot-lean,boot-sys,boot-board,boot-trace,boot-warmboot,boot-panic-early,boot-panic-masked	-
+kernel/Kernel/Tests/DmaCleanSelfTest.swift	all	-	boot-smoke	-
+kernel/Kernel/Tests/DmaNoWaitSelfTest.swift	all	-	boot-smoke	-
 kernel/Kernel/Tests/Stages.swift	all	-	boot-smoke,boot-lean,boot-sys,boot-board,boot-trace,boot-warmboot,boot-panic-early,boot-panic-masked	release
 kernel/Kernel/Time/	all	-	boot-smoke,boot-smoke-apic-oneshot,boot-lean,boot-lean-icount,boot-stuck	-
 kernel/Kernel/Sched/	all	-	boot-smoke,boot-trace,boot-lean,boot-sys,boot-launch,boot-reboot,boot-oom,boot-smoke-apic-oneshot,boot-lean-icount,boot-warmboot	-

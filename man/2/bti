@@ -58,13 +58,20 @@ The options are:
 : `CROI_BTI_CONTIGUOUS`
   One address for the whole range; the VMO must be contiguous.
 
-The two together, or any other option, is `CROI_ERR_INVALID_ARGS`; so is a pin with none of READ, WRITE and EXECUTE.
+: `CROI_BTI_NO_WAIT`
+  Never wait on a user pager (pager(2)): a page of the range that its pager would have to supply, in the pager's VMO or a child that reads from it, is `CROI_ERR_SHOULD_WAIT` at once, the pager not asked and nothing pinned.
+  Without it `bti_pin` asks for the page and waits for it, as long as the pager takes.
+  A driver that pins a VMO another program gave it sets it.
+
+COMPRESS with CONTIGUOUS, or any other option, is `CROI_ERR_INVALID_ARGS`; so is a pin with none of READ, WRITE and EXECUTE.
 A device is always able to read what it is given: a pin with WRITE alone needs only WRITE on the VMO's handle, and the device may still read those pages.
 The number of addresses must be exactly the number of pages, or 1 with CONTIGUOUS, else `CROI_ERR_INVALID_ARGS`.
 Pages outside the BTI's window, or whose device address (physical less the bus offset) is past its address width, are `CROI_ERR_OUT_OF_RANGE`.
 A VMO whose supply has ended, or one that ends during the pin, is `CROI_ERR_BAD_STATE`.
 A pager VMO's page that is evicted after it was paged in is asked for again; one that keeps going is `CROI_ERR_NO_MEMORY`.
 The pages stay committed and in place until the token is unpinned.
+Through a non-coherent BTI (below) the pages of a cached VMO are cleaned from the CPUs' caches to memory before their addresses are given, so the device never reads what the memory held before the zeroes or writes still in the cache.
+That is for what was written before the pin: what a program writes afterwards, and the lines it reads after the device writes, are its own to clean and invalidate.
 The PMT handle has INSPECT only: it cannot be duplicated or sent.
 
 ## pmt_unpin
@@ -109,6 +116,7 @@ typedef struct {
 
 A driver cannot widen what the device manager gave it: a larger <address_bits> or a window outside the present one is `CROI_ERR_ACCESS_DENIED`.
 <address_bits> is from 12 to 64 and <memory_type> one of the two, else `CROI_ERR_INVALID_ARGS`.
+The memory type says whether the device's DMA is cache coherent; the device manager sets it, and `CROI_BTI_MEMORY_NONCOHERENT` doesn't go back to `_COHERENT` (`CROI_ERR_ACCESS_DENIED`).
 The memory type and the bus offset change only while nothing is pinned or quarantined, and nothing changes while a `bti_pin` is in progress (`CROI_ERR_BAD_STATE`).
 Without an IOMMU the window is a check on physical addresses, and the device manager sets it and the bus offset from what the device reaches (driver(6)'s `dma-window`).
 A bus offset needs a BTI with no IOMMU, a window, and a window base at or above it, else `CROI_ERR_INVALID_ARGS`.
@@ -129,7 +137,11 @@ syscall(2), iommu(2), vmo(2), account(2), resource(2), supply(2)
 
 `CROI_ERR_BAD_HANDLE`, `CROI_ERR_WRONG_TYPE` and `CROI_ERR_ACCESS_DENIED` as for any handle; see syscall(2).
 `CROI_ERR_NO_MEMORY`: no memory.
+`CROI_ERR_SHOULD_WAIT` from `bti_pin` with `CROI_BTI_NO_WAIT`: a page of the range is its pager's to supply.
 `CROI_ERR_BAD_STATE` from `bti_create`: the unit stopped answering its command queue; it claims no more devices, and nothing resets it.
 `CROI_ERR_INTERNAL_ERROR` from `bti_create`: the unit didn't confirm the claim; the device's entry is put back as it was, and if the unit doesn't confirm that either, the kernel keeps the device's tables (and says so in the debuglog) rather than free memory the unit may still read.
 A pin whose unmap a unit didn't confirm is kept in quarantine, as with no IOMMU.
 
+# BUGS
+
+On a riscv64 machine without Zicbom the kernel has no cache operation, so a non-coherent BTI's pins clean nothing.

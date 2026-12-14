@@ -156,6 +156,8 @@ private func runKernelSelfTests(_ console: Uart) {
     PortSelfTest.run(console)
     ResourceSelfTest.run(console)
     SupplySelfTest.run(console)
+    DmaNoWaitSelfTest.run(console)
+    DmaCleanSelfTest.run(console)
     DeviceObjectsReviewSelfTest.run(console)
     VmoReviewSelfTest.run(console)
     AspaceReviewSelfTest.run(console)

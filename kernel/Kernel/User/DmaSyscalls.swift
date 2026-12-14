@@ -110,6 +110,8 @@ extension Syscalls {
                 remaining &= ~UInt32(CROI_BTI_CONTIGUOUS)
             }
         }
+        let wait = remaining & UInt32(CROI_BTI_NO_WAIT) == 0
+        remaining &= ~UInt32(CROI_BTI_NO_WAIT)
         guard remaining == 0 else { throw .invalidArgs }
         _ = compress  // the stub's minimum contiguity is a page: COMPRESS reports pages
         let expected = contiguous ? 1 : size / page
@@ -118,7 +120,7 @@ extension Syscalls {
         try check(a[5], MemoryLayout<UInt32>.size)
 
         let pmt = try Dma.pin(bti.object, vmo: record, offset: offset + shift, size: size,
-                              writable: options & UInt32(CROI_BTI_PERM_WRITE) != 0)
+                              writable: options & UInt32(CROI_BTI_PERM_WRITE) != 0, wait: wait)
         let value: UInt32
         do throws(Status) {
             for i in 0..<count {
