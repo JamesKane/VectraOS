@@ -92,16 +92,46 @@ private func unitsForAReservedRange(naming endpoints: Int) {
   #expect(ledger.grants.contains(PageGrant(host: "scmi", base: 0x6590000, size: 0x1000, exclusive: true)))
 }
 
-/// A second range inside pages the host holds is granted as a duplicate of
-/// the first range's handle, which says the first range: the driver maps the
-/// wrong registers (the Sky1's CIXH2030 has ranges at 0x9000310 and
-/// 0x9000400). A fix that says the range some other way changes this check.
-@Test func aSecondRangeInAPageIsNotTheFirstRangesHandle() throws {
-  let first = try Port.create()
-  let koid = try first.info().koid
+/// A power resource two devices share is cut only when neither wants it.
+@Test func aSharedPowerResourceIsCutByItsLastHolder() {
+  var use = ResourceUse()
+  let steps = [
+    use.on(1, for: "\\_SB_.GPU_"), use.on(1, for: "\\_SB_.GPUP"), use.on(1, for: "\\_SB_.GPUP"),  // again: held
+    use.off(1, for: "\\_SB_.GPUP"), use.off(1, for: "\\_SB_.GPUP"),  // it no longer holds it
+    use.off(1, for: "\\_SB_.GPU_"), use.off(1, for: "\\_SB_.GPU_"),
+  ]
+  #expect(steps == [true, false, false, false, false, true, false])
+}
+
+/// A root bus whose _PRT names pin 255 (there are four, 0 to 3).
+private func routesOfABadPin() throws {
+  func name(_ s: String, _ value: [UInt8]) -> [UInt8] { [0x08] + Array(s.utf8) + value }
+  let hid: [UInt8] = [0x0D] + Array("PNP0A08".utf8) + [0]
+  let route: [UInt8] = [0x12, 0x0C, 4, 0x0C, 0xFF, 0xFF, 1, 0, 0x0A, 0xFF, 0x00, 0x0A, 16]
+  let body = name("_HID", hid) + name("_PRT", [0x12, 0x0F, 1] + route)
+  var b = Array("DSDT".utf8) + [UInt8](repeating: 0, count: 32)
+  b += [0x5B, 0x82, UInt8(1 + 4 + body.count)] + Array("PCI0".utf8) + body
+  b[8] = 2
+  for i in 0..<4 { b[4 + i] = UInt8(truncatingIfNeeded: b.count >> (8 * i)) }
+  b[9] = 0 &- b.reduce(0, &+)
+  let host = MachineHost<RecordingConfig>(readMemory: { _, _ in nil }, writeMemory: { _, _, _ in false }, readPort: nil,
+                                          writePort: nil, config: nil)
+  var ns = Namespace(integerBits: 64)
+  try ns.load(try Table(b), host: host)
+  let routes = try ns.interruptRoutes(host: host)
+  precondition(routes.isEmpty)
+}
+
+@Test func aRoutingPinThatIsNoPinIsSkipped() async {
+  await #expect(processExitsWith: .success) { try! routesOfABadPin() }
+}
+
+/// A second range inside held pages is not granted the first's handle, and
+/// the first's again is.
+@Test func theFirstRangesHandleIsGivenForItself() {
   var mmios = MMIOGrants(ledger: PageLedger(), host: "h")
-  let raw = first.release()
-  mmios.held.append((0x900_0000, 0x900_1000, raw))  // as `make` leaves 0x9000310+4
-  let second = Handle(raw: try mmios.make(parent: Handle(raw: 0), base: 0x900_0400, size: 4, name: "h", exclusive: true))
-  #expect(try second.info().koid != koid)
+  mmios.held.append((0x900_0310, 4, 7))
+  #expect(mmios.lookup(0x900_0310, 4) == .same(7))
+  #expect(mmios.lookup(0x900_0400, 4) == .window(7))
+  #expect(mmios.lookup(0x900_1000, 4) == .none)
 }

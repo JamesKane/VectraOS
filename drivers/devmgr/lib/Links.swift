@@ -14,7 +14,8 @@ public enum Links {
   /// The order to start hosts in, given the hosts each one's links name
   /// (`providers[i]`, indices into the same list): each after its
   /// providers, otherwise in the order given. A cycle's hosts start in
-  /// the order given, the first of them before its providers.
+  /// the order given, the first of them before its providers, and before
+  /// what uses them.
   public static func order(_ providers: [[Int]]) -> [Int] {
     var started = [Bool](repeating: false, count: providers.count)
     var out: [Int] = []
@@ -22,11 +23,34 @@ public enum Links {
       let ready = providers.indices.first { i in
         !started[i] && providers[i].allSatisfy { $0 == i || !providers.indices.contains($0) || started[$0] }
       }
-      guard let i = ready ?? started.firstIndex(of: false) else { break }
+      guard let i = ready ?? breaker(providers, started) else { break }
       started[i] = true
       out.append(i)
     }
     return out
+  }
+
+  /// Where no host is ready, all wait in cycles: the first one in a cycle
+  /// that waits for nothing outside it, so that what uses a cycle's hosts
+  /// still starts after them.
+  static func breaker(_ providers: [[Int]], _ started: [Bool]) -> Int? {
+    // What `i` waits for, directly or not.
+    func reach(_ i: Int) -> [Bool] {
+      var seen = [Bool](repeating: false, count: providers.count)
+      var stack = [i]
+      while let at = stack.popLast() {
+        for p in providers[at] where p != at && providers.indices.contains(p) && !started[p] && !seen[p] {
+          seen[p] = true
+          stack.append(p)
+        }
+      }
+      return seen
+    }
+    for i in providers.indices where !started[i] {
+      let waits = reach(i)
+      if providers.indices.allSatisfy({ !waits[$0] || reach($0)[i] }) { return i }
+    }
+    return started.firstIndex(of: false)
   }
 
   /// Providers with no driver of their own whose registers are another's

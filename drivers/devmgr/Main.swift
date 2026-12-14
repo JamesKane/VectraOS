@@ -290,8 +290,8 @@ final class ACPIState<C: ConfigSpace>: @unchecked Sendable {
   let lock = Lock()
   var ns: TDACPI.Namespace
   let host: MachineHost<C>
-  /// The power resources devmgr has turned on.
-  var turnedOn: [Int] = []
+  /// The power resources devmgr has turned on, and the devices holding them.
+  var use = ResourceUse()
 
   init(_ ns: TDACPI.Namespace, host: MachineHost<C>) {
     self.ns = ns
@@ -310,9 +310,15 @@ final class ACPIState<C: ConfigSpace>: @unchecked Sendable {
       let (d, resources) = try powerResources(path)
       var ran: [String] = []
       if !on, try ns.childValue(d, "_PS3", host: host) != nil { ran.append("_PS3") }
-      for r in on ? resources : resources.reversed() where turnedOn.contains(r) != on {
+      for r in on ? resources : resources.reversed() {
+        // A resource is run for its first holder and cut after its last.
+        var next = use
+        guard on ? next.on(r, for: path) : next.off(r, for: path) else {
+          use = next
+          continue
+        }
         _ = try ns.setPower(r, on: on, checkStatus: false, host: host)
-        if on { turnedOn.append(r) } else { turnedOn.removeAll { $0 == r } }
+        use = next
         ran.append(String(decoding: ns.path(r), as: UTF8.self) + (on ? "._ON" : "._OFF"))
       }
       if on, try ns.childValue(d, "_PS0", host: host) != nil { ran.append("_PS0") }
@@ -822,7 +828,7 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
     let hosted = Locked<[(config: HostedConfig, entries: [Entry], msi: UInt32)]>([])
     // The trees that give hosts their firmware, kept for the process's life.
     let firmwareFiles = firmwareCollected
-    let firmwareTrees = Locked<[NodeTree]>([])
+    let firmwareTrees = Locked<[(service: String, tree: NodeTree)]>([])
     launcher.extraStartup = { service, startup in
       let named = { (e: Entry) -> Bool in e.service.map { s in same(s, service) } == true }
       guard let e = entries.first(where: named) ?? hosted.withLock({ $0.flatMap { $0.entries }.first(where: named) })
@@ -877,7 +883,12 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
       // Its firmware, only the files its record names, read only at its
       // /lib/firmware (D164): a tree of its own, so it can't read another
       // device's. A file bootfs lacks is left out, and the driver says so.
-      if let d = e.driver, !d.firmware.isEmpty {
+      // Made on its first start, and served again to each instance.
+      if let d = e.driver, !d.firmware.isEmpty,
+        let kept = firmwareTrees.withLock({ $0.first { same($0.service, service) }?.tree })
+      {
+        if let ends = try? Channel.create(), (try? kept.serve(ends.a)) != nil { startup.mount(ends.b, at: "/lib/firmware") }
+      } else if let d = e.driver, !d.firmware.isEmpty {
         let ftree = NodeTree(dispatcher: dispatcher)
         var given = 0
         let image = Handle(raw: bootfsRaw)
@@ -892,7 +903,7 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
         _ = image.release()
         if given > 0, let ends = try? Channel.create(), (try? ftree.serve(ends.a)) != nil {
           startup.mount(ends.b, at: "/lib/firmware")
-          firmwareTrees.withLock { $0.append(ftree) }
+          firmwareTrees.withLock { $0.append((service, ftree)) }
         }
       }
       let mmio = Handle(raw: mmioRaw)

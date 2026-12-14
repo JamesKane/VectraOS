@@ -293,6 +293,7 @@ public struct PowerController {
   public mutating func powerDown<A: PowerActuator, S: SupplyHolder, H: HostControl>(
     _ i: Int, _ actuator: A, supplies: S, host: H
   ) -> Bool {
+    if same(devices[i].state, "off") { return true }
     let start = now()
     var problem = ""
     // A supply the host didn't release is the kernel's to take at the deadline.
@@ -336,10 +337,12 @@ public struct PowerController {
   }
 
   /// `on` for a device that is down: the supplies made again, the steps
-  /// in order, the host started. Returns whether it runs.
+  /// in order, the host started. Returns whether it runs. One that is on
+  /// is left alone: its steps would reset it under its driver.
   public mutating func restore<A: PowerActuator, S: SupplyHolder, H: HostControl>(
     _ i: Int, _ actuator: A, supplies: S, host: H
   ) -> Bool {
+    if same(devices[i].state, "on") { return true }
     guard powerUp(i, actuator) else { return false }
     supplies.renew(devices[i].service)
     guard host.startHost(devices[i].service) else {
@@ -363,6 +366,29 @@ public struct PowerController {
   }
 
   func ms(_ ns: Int64) -> Int64 { ns / 1_000_000 }
+}
+
+/// Who holds each ACPI power resource devmgr has turned on: several devices
+/// may share one, which is cut only when none of them does.
+public struct ResourceUse: Sendable {
+  private var held: [(resource: Int, user: String)] = []
+
+  public init() {}
+
+  /// `user` wants `resource`; whether it must be turned on (no one holds it).
+  public mutating func on(_ resource: Int, for user: String) -> Bool {
+    let was = held.contains { $0.resource == resource }
+    if !held.contains(where: { $0.resource == resource && same($0.user, user) }) { held.append((resource, user)) }
+    return !was
+  }
+
+  /// `user` no longer wants `resource`; whether it must be turned off (it
+  /// held it, and no other does).
+  public mutating func off(_ resource: Int, for user: String) -> Bool {
+    guard let i = held.firstIndex(where: { $0.resource == resource && same($0.user, user) }) else { return false }
+    held.remove(at: i)
+    return !held.contains { $0.resource == resource }
+  }
 }
 
 /// A `ctl` line: `power DEVICE on|off`.
