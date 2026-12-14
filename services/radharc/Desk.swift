@@ -613,6 +613,14 @@ func serveShortcuts(_ raw: UInt32, _ client: String, recorded: Bool, _ state: St
   state.lock.withLock { state.desk.holders.append((key, 0, client, recorded, [], EventFlow())) }
   guard let id = try? state.dispatcher.add(server, wake: {
     (s: inout RadharcIPC.ShortcutsServer<ShortcutsSession>) throws(IPCError<Never>) in
+    // The kernel's count of presses the holder hasn't taken is the truth, asked when it said it read or we stopped.
+    if state.lock.withLock({ state.desk.holders.first(where: { $0.key == key })?.flow.needsCount }) == true,
+      let n = try? Channel.pending(s.connection.channel)
+    {
+      state.lock.withLock {
+        if let i = state.desk.holders.firstIndex(where: { $0.key == key }) { state.desk.holders[i].flow.counted(n) }
+      }
+    }
     let pressed = state.lock.withLock { () -> [UInt32] in
       guard let i = state.desk.holders.firstIndex(where: { $0.key == key }), !state.desk.holders[i].flow.behind else { return [] }
       defer { state.desk.holders[i].pressed.removeAll() }

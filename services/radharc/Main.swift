@@ -1813,6 +1813,11 @@ func startWindow(state: State, client: String, title: String, width: UInt32, hei
       var scaling: (aware: Bool, scalings: [RadharcIPC.Scaling], last: RadharcIPC.Scaling, sendLast: Bool) = (false, [], ws.lastScaling, false)
       // Each event is counted before it is written, so that its report can't come first.
       func counted() { state.lock.withLock { ws.flow.sent() } }
+      // The kernel's count of the events the client hasn't taken is the truth, asked when the client says it read
+      // (`heard`, only a wake-up) and when this end has stopped.
+      if state.lock.withLock({ ws.flow.needsCount }), let n = try? Channel.pending(s.connection.channel) {
+        state.lock.withLock { ws.flow.counted(n) }
+      }
       let (pending, frames, moves, gone, closeAsked, drags, chosen) = state.lock.withLock {
         () -> ([RadharcIPC.Configure], [RadharcIPC.Frame], [(x: Int32, y: Int32)], [UInt32], Bool, [DragEvent], [Bool]) in
         // A client that isn't reading is sent nothing more; `heard` wakes this again.
