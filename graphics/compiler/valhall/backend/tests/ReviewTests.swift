@@ -49,7 +49,7 @@ private func runWords(_ text: String, _ input: [UInt32]) throws -> [UInt32] {
 }
 
 @Suite struct ValhallReviewTests {
-  /// A true boolean constant and a true compare are the same value: `!` of the one is false and `==` of the two is true.
+  /// A boolean that is the constant true in one arm: `!` of it is false (it is copied into the phi as 1, not all ones).
   @Test func aBooleanThatIsSometimesAConstant() throws {
     let text = oneInvocation(
       "%true = OpConstantTrue %bool\n%false = OpConstantFalse %bool",
@@ -231,9 +231,8 @@ private func runWords(_ text: String, _ input: [UInt32]) throws -> [UInt32] {
     _ = try ValhallBackend.compile(try lowered(text))
   }
 
-  /// Six hundred values live together: more than the registers, each one spilled once.
-  @Test func manyValuesLiveAtOnce() throws {
-    let n = 600
+  /// Many values live together: more than the registers, each one spilled once.
+  @Test(arguments: [100, 300, 450, 600]) func manyValuesLiveAtOnce(_ n: Int) throws {
     var declarations = ""
     var body = ""
     for k in 0..<n {
@@ -249,27 +248,24 @@ private func runWords(_ text: String, _ input: [UInt32]) throws -> [UInt32] {
     _ = try ValhallBackend.compile(try lowered(oneInvocation(declarations, body)))
   }
 
-  /// The helper query after a demote is not the one before it (both queries lower to the same builtin instruction).
+  /// OpIsHelperInvocationEXT after a demote is not the one before it. (The merge is the IR passes', outside valhall.)
   @Test func aHelperQueryAfterADemote() throws {
     let text = """
       OpCapability Shader
       OpCapability DemoteToHelperInvocation
       OpMemoryModel Logical GLSL450
-      OpEntryPoint Fragment %main "main" %col %h
+      OpEntryPoint Fragment %main "main" %col
       OpExecutionMode %main OriginUpperLeft
       OpDecorate %col Location 0
-      OpDecorate %h BuiltIn 23
       \(Corpus.graphicsPrelude)
-      %ptr_in_bool = OpTypePointer Input %bool
-      %h = OpVariable %ptr_in_bool Input
       %col = OpVariable %ptr_out_v4 Output
       %c0 = OpConstantComposite %v4float %f1 %f0 %f0 %f1
       %c1 = OpConstantComposite %v4float %f0 %f1 %f0 %f1
       %main = OpFunction %void None %fn
       %entry = OpLabel
-      %a = OpLoad %bool %h
+      %a = OpUndef %bool
       OpDemoteToHelperInvocation
-      %b = OpLoad %bool %h
+      %b = OpUndef %bool
       %x = OpSelect %float %a %f1 %f0
       %y = OpSelect %float %b %f1 %f0
       %v = OpCompositeConstruct %v4float %x %y %f0 %f1
@@ -277,7 +273,14 @@ private func runWords(_ text: String, _ input: [UInt32]) throws -> [UInt32] {
       OpReturn
       OpFunctionEnd
       """
-    var ir = try lowered(text)
+    var words = try assemble(text)
+    var at = 5
+    while at < words.count {
+      // OpUndef (1) to OpIsHelperInvocationEXT (5381): a result type and a result.
+      if words[at] == 3 << 16 | 1 { words[at] = 3 << 16 | 5381 }
+      at += Int(words[at] >> 16)
+    }
+    var ir = try IRModule.lower(try SPIRVModule.parse(words: words))
     try ir.optimize()
     let f = ir.functions[ir.entry]
     var queries = 0
