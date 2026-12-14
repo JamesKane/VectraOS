@@ -202,6 +202,8 @@ public struct LoweringLayout: Sendable, Equatable {
   /// A compute stage whose workgroups are numbered from the dispatch's base (the pipeline was made with the dispatch-base flag):
   /// WorkgroupId and GlobalInvocationId are read as the hardware's plus the root block's `dispatchBase`.
   public var dispatchBase = false
+  /// The pipeline draws into several views (a view mask): an input attachment is read at the fragment's own view's layer.
+  public var multiview = false
   /// The index, among the pipeline layout's dynamic offsets (RootBlock.dynamicOffsetsOffset), of set `set`'s first.
   public func dynamicBase(set: Int) -> Int {
     var n = 0

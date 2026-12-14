@@ -589,6 +589,7 @@ func makeGraphicsPipeline(_ d: DeviceObject, _ pInfo: UnsafePointer<VkGraphicsPi
     }
   }
   // (With neither a render pass nor dynamic rendering's formats, the pipeline renders to no attachment.)
+  lowering.multiview = viewMask != 0
 
   // A pipeline of no attachment that discards rasterization draws nothing the core can keep, so one for a pass with no attachment is made without
   // the core: it is not compiled, and a draw with it, in such a pass, is skipped. One that rasterizes is the core's, which draws it in a pass

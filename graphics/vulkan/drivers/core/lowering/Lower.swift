@@ -59,6 +59,11 @@ struct VarInfo {
   /// The type of the element: the Block struct, or the image, sampler or sampled image.
   var leaf: UInt32 = 0
   var location: UInt32 = 0
+  /// For an image or sampler a function takes as a parameter: the parameter, which the rewrite makes the 64-bit address of
+  /// its descriptor (or of its array's first). 0 for a variable, whose descriptors are in a set.
+  var address: UInt32 = 0
+  /// Whether some call passes a parameter an element chosen as the program runs.
+  var varies = false
   /// For a dispatch built-in (a compute input the lowering offsets by the dispatch's base): its BuiltIn.
   var builtin: UInt32 = 0
 }
@@ -111,6 +116,7 @@ struct Rewriter {
   var usedPSB = false
   var usedInputAttachment = false
   var usedImageQuery = false
+  var usedViewIndex = false
 
   // Types and constants made once.
   var tUint: UInt32 = 0
@@ -133,6 +139,7 @@ struct Rewriter {
   var fnVertexIndex: UInt32 = 0
   var fnInstanceIndex: UInt32 = 0
   var fnFragCoord: UInt32 = 0
+  var fnViewIndex: UInt32 = 0
   var fnScratch: UInt32 = 0
   var fnSink: UInt32 = 0
 
@@ -310,6 +317,7 @@ struct Rewriter {
 
   mutating func run() throws(LoweringError) {
     rewriteGlobals()
+    rewriteParameters()
     try rewriteFunctions()
   }
 
@@ -331,6 +339,10 @@ struct Rewriter {
       extensions.append("SPV_KHR_physical_storage_buffer")
     }
     if usedImageQuery { add(&m.capabilities, SPV.capImageQuery) }
+    if usedViewIndex {
+      add(&m.capabilities, SPV.capMultiView)
+      if m.version < 0x0001_0300 { extensions.append("SPV_KHR_multiview") }
+    }
     if needRuntimeArray {
       add(&m.capabilities, SPV.capRuntimeDescriptorArray)
       extensions.append("SPV_EXT_descriptor_indexing")
