@@ -31,6 +31,7 @@ public struct PCIAddress: Equatable, Sendable {
 extension ACPIHost {
   public func readRegion(_ access: RegionAccess) -> UInt64? { nil }
   public func writeRegion(_ access: RegionAccess, _ value: UInt64) -> Bool { false }
+  public func namespaceFull(_ nodes: Int) {}
 }
 
 /// A region's evaluated place.
@@ -52,9 +53,9 @@ extension Machine {
     {
       (base, size) = (b, s)
     } else {
-      guard !evaluating.contains(node) else { throw ACPIError.recursive }
-      evaluating.append(node)
-      defer { evaluating.removeLast() }
+      guard !budget.evaluating.contains(node) else { throw ACPIError.recursive }
+      budget.evaluating.append(node)
+      defer { budget.evaluating.removeLast() }
       base = try integerValue(try datum(offset, &ns), &ns)
       size = try integerValue(try datum(length, &ns), &ns)
       ns.data[node] = .package(PackageObject([.integer(base), .integer(size)]))
@@ -173,9 +174,9 @@ extension Machine {
     guard case .field(let f) = ns.nodes[node].object else { throw ACPIError.typeMismatch }
     guard f.bitLength > 0 else { return .integer(0) }
     guard f.bitLength <= 1 << 20 else { throw ACPIError.tooLarge }
-    fieldDepth += 1
-    defer { fieldDepth -= 1 }
-    guard fieldDepth < 16 else { throw ACPIError.recursive }
+    budget.fieldDepth += 1
+    defer { budget.fieldDepth -= 1 }
+    guard budget.fieldDepth < 16 else { throw ACPIError.recursive }
     let width = try accessWidth(f)
     let unitBits = width * 8
     let start = Int(f.bitOffset), length = Int(f.bitLength)
@@ -203,9 +204,9 @@ extension Machine {
     guard case .field(let f) = ns.nodes[node].object else { throw ACPIError.typeMismatch }
     guard f.bitLength > 0 else { return }
     guard f.bitLength <= 1 << 20 else { throw ACPIError.tooLarge }
-    fieldDepth += 1
-    defer { fieldDepth -= 1 }
-    guard fieldDepth < 16 else { throw ACPIError.recursive }
+    budget.fieldDepth += 1
+    defer { budget.fieldDepth -= 1 }
+    guard budget.fieldDepth < 16 else { throw ACPIError.recursive }
     let width = try accessWidth(f)
     let unitBits = width * 8
     let start = Int(f.bitOffset), length = Int(f.bitLength)

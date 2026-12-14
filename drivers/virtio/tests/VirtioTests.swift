@@ -39,6 +39,9 @@ final class ModelBlock {
   var queue = (size: 0, desc: UInt64(0), driver: UInt64(0), device: UInt64(0), enabled: false)
   var lastAvailable: UInt16 = 0
   var maxSize = 8
+  /// Reads answered OK with no data written: a used length of the status
+  /// byte alone.
+  var silentReads = false
 
   init(sectors: Int, offer: UInt64) {
     disk = [UInt8](repeating: 0, count: sectors * 512)
@@ -92,7 +95,7 @@ final class ModelBlock {
       let type = header.load(as: UInt32.self), sector = Int(header.load(fromByteOffset: 8, as: UInt64.self))
       var written: UInt32 = 0, status: UInt8 = 0
       var offset = sector * 512
-      for b in chain.dropFirst().dropLast() {
+      for b in chain.dropFirst().dropLast() where !(silentReads && type == Block.read) {
         let p = at(b.address)
         for i in 0..<Int(b.length) {
           guard offset + i < disk.count else { status = 1; break }
@@ -345,4 +348,68 @@ func run(_ disk: VirtioDisk<ModelWindow>, _ op: SdOp, sector: UInt64, _ bytes: i
   #expect(ro.readOnly)
   var one = [UInt8](repeating: 1, count: 512)
   #expect(run(ro, .write, sector: 0, &one) == .some(.denied))
+}
+
+// MARK: Review checks (they fail until the fault is fixed)
+
+/// A used entry names a chain that is under way: one that names it again,
+/// or names no descriptor, ends nothing and frees nothing (§2.7.8).
+@Test func aUsedEntryForNothingUnderWayFreesNothing() {
+  let layout = QueueLayout(size: 8)
+  // Far more than the rings, so a descriptor read past them stays here.
+  let rings = UnsafeMutableRawPointer.allocate(byteCount: 2 << 20, alignment: 4096)
+  rings.initializeMemory(as: UInt8.self, repeating: 0, count: 2 << 20)
+  defer { rings.deallocate() }
+  let queue = SplitQueue(layout: layout, unsafe: rings, busAddress: UInt64(UInt(bitPattern: rings)))
+  let head = queue.submit([Buffer(address: 0x1000, length: 16, deviceWrites: false)])!
+  let used = rings + layout.used
+  // The head, the head again, and a descriptor the queue doesn't have.
+  for (i, id) in [UInt32(head), UInt32(head), 4000].enumerated() {
+    used.storeBytes(of: id, toByteOffset: 4 + 8 * i, as: UInt32.self)
+  }
+  used.storeBytes(of: UInt16(3), toByteOffset: 2, as: UInt16.self)
+  let done = queue.completed()
+  #expect(done.map(\.id) == [head], "completed \(done.map(\.id))")
+  #expect(queue.freeDescriptors == 8, "\(queue.freeDescriptors) descriptors free of 8")
+}
+
+/// The same used entry where the descriptor was never used: its address is
+/// zero, below the slots'. The driver goes on.
+@Test func aUsedEntryForAnUnusedDescriptorDoesNotEndTheDriver() async {
+  await #expect(processExitsWith: .success) {
+    let model = ModelBlock(sectors: 64, offer: Feature.version1)
+    let disk = try VirtioDisk(device: Device(common: model.common, device: model.config), notify: ModelWindow(),
+                              multiplier: 0, memory: HostMemory())
+    let used = model.at(model.queue.device)
+    used.storeBytes(of: UInt32(5), toByteOffset: 4, as: UInt32.self)
+    used.storeBytes(of: UInt16(1), toByteOffset: 2, as: UInt16.self)
+    disk.serviceInterrupt()
+  }
+}
+
+/// A read the device answers OK having written no data is not the data
+/// (§2.7.8.2): it isn't answered with what the slot's last request left.
+@Test func aReadTheDeviceWroteNothingForFails() throws {
+  let model = ModelBlock(sectors: 64, offer: Feature.version1)
+  let notify = ModelWindow()
+  notify.onWrite = { _, _, _ in model.process() }
+  let disk = try VirtioDisk(device: Device(common: model.common, device: model.config), notify: notify,
+                            multiplier: 0, memory: HostMemory())
+  var secret = [UInt8](repeating: 0xA5, count: 512)
+  #expect(run(disk, .write, sector: 0, &secret) == .some(nil))
+  model.silentReads = true
+  var back = [UInt8](repeating: 0, count: 512)
+  #expect(run(disk, .read, sector: 9, &back) == .some(.io))
+  #expect(back != secret)
+}
+
+/// A device that is gone reads as all ones: it is not set up as a disk.
+@Test func aDeviceThatReadsAllOnesIsNoDisk() {
+  let common = ModelWindow(), config = ModelWindow()
+  common.onRead = { _, width in width == 8 ? .max : (1 << (8 * UInt64(width))) - 1 }
+  config.onRead = common.onRead
+  #expect(throws: (any Error).self) {
+    _ = try VirtioDisk(device: Device(common: common, device: config), notify: ModelWindow(), multiplier: 0,
+                       memory: HostMemory())
+  }
 }

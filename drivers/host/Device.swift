@@ -213,6 +213,13 @@ public struct DeviceResources: ~Copyable {
   /// BAR `bar` (a physical VMO over the BAR is made for croi to program it).
   public func msixInterrupt(id: UInt32, bar: Int, offset: Int) throws(Status) -> Handle {
     guard msi != 0, let raw = bars.first(where: { $0.index == bar })?.handle else { throw .notFound }
+    // A window is a VMO over the range's pages already.
+    if let w = windows.first(where: { $0.index == bar }) {
+      let vmo = try borrowed(raw) { (h: borrowing Handle) throws(Status) in try h.duplicate() }
+      return try borrowed(msi) { (allocation: borrowing Handle) throws(Status) in
+        try Interrupt.msi(allocation: allocation, id: id, vmo: vmo, offset: offset + Int(w.base & 4095), msix: true)
+      }
+    }
     let vmo = try borrowed(raw) { (h: borrowing Handle) throws(Status) in
       let info = try Resource.info(h)
       let base = info.base & ~4095

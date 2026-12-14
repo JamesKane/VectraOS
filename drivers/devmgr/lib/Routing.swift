@@ -57,6 +57,8 @@ extension Namespace {
     guard let root = rootBridge(host: host), let routes = try routing(root, host: host) else { return [] }
     var out: [InterruptRoute] = []
     for r in routes {
+      // INTA to INTD, 0 to 3: a table's other number is no pin.
+      guard r.pin <= 3 else { continue }
       let slot = UInt8(truncatingIfNeeded: r.device), pin = r.pin + 1
       guard let link = r.link else {
         // A GSI directly: PCI's default, level and active low.

@@ -334,10 +334,17 @@ let ipc: [Target] = [
   .target(name: "UpdatePlan", path: "system/update/lib", swiftSettings: tier0),
   .testTarget(name: "UpdatePlanTests", dependencies: ["UpdatePlan"], path: "system/update/tests"),
   // An SD host controller's registers, commands, CSD and ADMA2 table
-  // (bin/sdhci's lib; its controller code is the driver's alone).
-  .target(name: "SdHostController", path: "drivers/block/sdhci/lib", exclude: ["Host.swift"], swiftSettings: tier0),
-  .testTarget(name: "SdhciTests", dependencies: ["SdHostController"], path: "drivers/block/sdhci/tests",
+  // (bin/sdhci's lib; its controller code over a model of the registers).
+  .target(name: "SdHostController", dependencies: ["CroiMMIO", "DriverHost", "IPC", "Node", "Sd", "Sys"],
+          path: "drivers/block/sdhci/lib", swiftSettings: tier0),
+  .testTarget(name: "SdhciTests", dependencies: ["SdHostController", "DriverHost", "Node", "Sd", "Sys"],
+              path: "drivers/block/sdhci/tests",
               exclude: ["native"]),
+  // An NVMe controller's setup, requests and reset (bin/nvme's lib), over a model of one.
+  .target(name: "NvmeController", dependencies: ["CroiMMIO", "DriverHost", "Node", "Sd", "Sys"],
+          path: "drivers/block/nvme/lib", swiftSettings: tier0),
+  .testTarget(name: "NvmeTests", dependencies: ["NvmeController", "DriverHost", "Node", "Sd", "Sys"],
+              path: "drivers/block/nvme/tests"),
   // The net class (D82): a NIC as Plan 9's ether(3) directory.
   .target(name: "NetClass", dependencies: ["Node", "IPC", "Sys"], path: "drivers/net/lib", swiftSettings: tier0),
   .testTarget(name: "NetClassTests", dependencies: ["HostSystem", "NetClass", "Node", "IPC", "Sys"], path: "drivers/net/tests"),

@@ -7,6 +7,7 @@
 // host's memory windows are its root bridge's.
 
 import CroiMMIO
+import DeviceTreeBus
 import DriverHost
 import PCI
 import Sys
@@ -102,5 +103,97 @@ public final class HostedConfig: ConfigSpace, @unchecked Sendable {
     case 2: croi_mmio_write16(at, UInt16(truncatingIfNeeded: value))
     default: croi_mmio_write32(at, value)
     }
+  }
+}
+
+/// What a host's node has, to check its `pci` against: its `reg` ranges, its
+/// interrupts and, where it has `ranges`, the windows they pass through.
+public struct HostNodeClaims: Sendable {
+  var reg: [(base: UInt64, size: UInt64)] = []
+  var interrupts: [UInt32] = []
+  /// The memory windows of its `ranges` that map bus addresses to the CPU's own.
+  var windows: [(minimum: UInt64, maximum: UInt64)] = []
+
+  public init(reg: [(base: UInt64, size: UInt64)], interrupts: [UInt32], properties: String) {
+    self.reg = reg
+    self.interrupts = interrupts
+    windows = HostNodeClaims.identity(properties)
+  }
+
+  public init(node: TreeDevice) {
+    self.init(reg: node.ranges.map { ($0.base, $0.size) }, interrupts: node.interrupts.map { $0.gsi },
+              properties: node.properties)
+  }
+
+  /// The `ranges` line's memory windows (space 2 or 3 in the first cell's
+  /// bits 24-25) whose PCI and CPU addresses are the same: seven cells each,
+  /// three of PCI address, two of the CPU's and two of size.
+  static func identity(_ properties: String) -> [(minimum: UInt64, maximum: UInt64)] {
+    var out: [(minimum: UInt64, maximum: UInt64)] = []
+    var cells: [UInt64] = []
+    var word: [UInt8] = []
+    var line: [[UInt8]] = []
+    func endWord() {
+      if !word.isEmpty { line.append(word) }
+      word = []
+    }
+    func endLine() {
+      endWord()
+      let words = line
+      line = []
+      guard let first = words.first, first.elementsEqual("ranges".utf8), cells.isEmpty else { return }
+      for w in words.dropFirst() {
+        if let v = cell(w) { cells.append(v) }
+      }
+    }
+    for c in properties.utf8 {
+      if c == 0x0A { endLine() } else if c == 0x20 || c == UInt8(ascii: "<") || c == UInt8(ascii: ">") { endWord() } else { word.append(c) }
+    }
+    endLine()
+    var i = 0
+    while i + 7 <= cells.count {
+      let space = cells[i] >> 24 & 3
+      let pci = cells[i + 1] << 32 | cells[i + 2], cpu = cells[i + 3] << 32 | cells[i + 4]
+      let size = cells[i + 5] << 32 | cells[i + 6]
+      if space >= 2, pci == cpu, size > 0 { out.append((pci, pci &+ (size - 1))) }
+      i += 7
+    }
+    return out
+  }
+
+  static func cell(_ w: [UInt8]) -> UInt64? {
+    let hex = w.count > 2 && w[0] == UInt8(ascii: "0") && w[1] == UInt8(ascii: "x")
+    var v: UInt64 = 0
+    var i = hex ? 2 : 0
+    while i < w.count {
+      let c = w[i]
+      let digit: UInt64
+      switch c {
+      case 0x30...0x39: digit = UInt64(c - 0x30)
+      case 0x61...0x66 where hex: digit = UInt64(c - 0x61 + 10)
+      case 0x41...0x46 where hex: digit = UInt64(c - 0x41 + 10)
+      default: return nil
+      }
+      v = v &* (hex ? 16 : 10) &+ digit
+      i += 1
+    }
+    return v
+  }
+
+  func inReg(_ base: UInt64, _ size: UInt64) -> Bool {
+    reg.contains { r in base >= r.base && size <= r.size && base - r.base <= r.size - size }
+  }
+
+  /// What `bus` names that the host doesn't have, or nil.
+  public func refusal(of bus: HostedBus) -> String? {
+    for f in bus.functions where !inReg(f.page, 4096) { return "function page " + Pages.hex(f.page) + " is not in its reg" }
+    for m in bus.memory where !windows.contains(where: { m.minimum >= $0.minimum && m.maximum <= $0.maximum }) {
+      return "memory window " + Pages.hex(m.minimum) + " is not in its ranges"
+    }
+    if let msi = bus.msi {
+      if !inReg(msi.registers, 16) { return "MSI registers " + Pages.hex(msi.registers) + " are not in its reg" }
+      if !interrupts.contains(msi.gsi) { return "interrupt \(msi.gsi) is not its own" }
+    }
+    return nil
   }
 }

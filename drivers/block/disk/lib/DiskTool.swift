@@ -122,36 +122,40 @@ enum DiskTool {
     let size = UInt64(t.sectorSize)
     say("disk \(dir) \(t.sectors) sectors of \(t.sectorSize) bytes")
     for e in t.used { say(line(e, size)) }
-    for x in t.free() { say("free \(x.first) \(x.last) \(DiskTool.size(x.sectors * size))") }
+    for x in t.free() { say("free \(x.first) \(x.last) \(DiskTool.size(GPT.byteCount(x.sectors, size)))") }
   }
 
   static func line(_ e: GPT.Entry, _ size: UInt64) -> String {
-    "part \(e.index + 1) \(GPT.name(ofType: e.type)) \(e.first) \(e.last) \(DiskTool.size(e.sectors * size)) \(e.name)"
+    "part \(e.index + 1) \(GPT.name(ofType: e.type)) \(e.first) \(e.last) \(DiskTool.size(GPT.byteCount(e.sectors, size))) \(e.name)"
   }
 
-  /// Writes the table's changes through `data`, flushes, reads the table
+  /// Writes the table's changes through `data`, flushing after the backup
+  /// copy and after the primary, reads the table
   /// back to see it is what was meant, and has sd read it again.
   static func commit(_ d: inout Device, _ t: GPT.Table, _ dir: String) throws(DiskFailure) {
     let step = NodeIPC.maxIO / d.sectorSize * d.sectorSize
-    for w in t.writes() {
-      var at = 0
-      while at < w.bytes.count {
-        let n = Swift.min(step, w.bytes.count - at)
-        do throws(NodeIPC.NodeClient.Failure) {
-          let wrote = try d.data.write(offset: w.offset + UInt64(at), Array(w.bytes[at..<(at + n)]))
-          guard Int(wrote) == n else { throw .remote(.io) }
-        } catch {
-          throw DiskFailure(text: "writing \(dir)/data: \(words(error)); the table may be half written")
+    for copy in t.writes() {
+      for w in copy {
+        var at = 0
+        while at < w.bytes.count {
+          let n = Swift.min(step, w.bytes.count - at)
+          do throws(NodeIPC.NodeClient.Failure) {
+            let wrote = try d.data.write(offset: w.offset + UInt64(at), Array(w.bytes[at..<(at + n)]))
+            guard Int(wrote) == n else { throw .remote(.io) }
+          } catch {
+            throw DiskFailure(text: "writing \(dir)/data: \(words(error)); the table may be half written")
+          }
+          at += n
         }
-        at += n
       }
-    }
-    do throws(NodeIPC.NodeClient.Failure) { try d.ctl.writeText("flush") } catch {
-      throw DiskFailure(text: "flushing \(dir): \(words(error))")
+      // This copy is durable before the other is touched.
+      do throws(NodeIPC.NodeClient.Failure) { try d.ctl.writeText("flush") } catch {
+        throw DiskFailure(text: "flushing \(dir): \(words(error))")
+      }
     }
     // What the disk now holds is the table meant, or nothing was done.
     let back = try table(&d, dir)
-    guard GPT.same(back.used, t.used) else { throw DiskFailure(text: "\(dir)'s table reads back other than it was written") }
+    guard !back.fromBackup, GPT.same(back.used, t.used) else { throw DiskFailure(text: "\(dir)'s table reads back other than it was written") }
     do throws(NodeIPC.NodeClient.Failure) { try d.ctl.writeText("reread") } catch {
       if case .remote(.denied) = error {
         throw DiskFailure(text: "table written, but \(dir) can't read it while a partition is open: close them and `echo reread >\(dir)/ctl`")

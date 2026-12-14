@@ -65,3 +65,31 @@ import Sys
   public func store16(_ o: Int, _ v: UInt16) { croi_mmio_write16(at(o, UInt16.self), v) }
   public func store8(_ o: Int, _ v: UInt8) { croi_mmio_write8(at(o, UInt8.self), v) }
 }
+
+/// A device's registers as a driver that is also checked over a model of
+/// its device takes them: the mapped window (`MappedRegisters`), or the
+/// model.
+public protocol RegisterFile: AnyObject {
+  func load8(_ o: Int) -> UInt8
+  func load16(_ o: Int) -> UInt16
+  func load32(_ o: Int) -> UInt32
+  func load64(_ o: Int) -> UInt64
+  func store8(_ o: Int, _ v: UInt8)
+  func store16(_ o: Int, _ v: UInt16)
+  func store32(_ o: Int, _ v: UInt32)
+  func store64(_ o: Int, _ v: UInt64)
+}
+
+/// A mapped window as a `RegisterFile`.
+public final class MappedRegisters: RegisterFile {
+  let regs: Registers
+  public init(_ regs: consuming Registers) { self.regs = regs }
+  public func load8(_ o: Int) -> UInt8 { regs.load8(o) }
+  public func load16(_ o: Int) -> UInt16 { regs.load16(o) }
+  public func load32(_ o: Int) -> UInt32 { regs.load32(o) }
+  public func load64(_ o: Int) -> UInt64 { regs.load64(o) }
+  public func store8(_ o: Int, _ v: UInt8) { regs.store8(o, v) }
+  public func store16(_ o: Int, _ v: UInt16) { regs.store16(o, v) }
+  public func store32(_ o: Int, _ v: UInt32) { regs.store32(o, v) }
+  public func store64(_ o: Int, _ v: UInt64) { regs.store64(o, v) }
+}

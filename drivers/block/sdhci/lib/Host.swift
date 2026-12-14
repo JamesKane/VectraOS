@@ -46,8 +46,25 @@ public struct Signalling {
   }
 }
 
-public final class Host: @unchecked Sendable {
-  let regs: Registers
+/// What bring-up learnt of the card.
+public struct SdCard: Sendable {
+  /// An eMMC rather than an SD card.
+  public var mmc: Bool
+  /// The bus's width, 4 or 8.
+  public var width: Int
+  public var rca: UInt32
+  public var highCapacity: Bool
+  public var sectors: UInt64
+  public var name: String
+  public var highSpeed: Bool
+  /// Its bus speed mode, as status says it: `high speed`, `SDR104`.
+  public var mode: String
+  /// Its CSD write protects it.
+  public var readOnly = false
+}
+
+public final class Host<R: RegisterFile>: @unchecked Sendable {
+  let regs: R
   /// The SpacemiT K1's registers past the standard ones are there.
   let k1: Bool
   public let version: UInt8
@@ -67,7 +84,7 @@ public final class Host: @unchecked Sendable {
   public private(set) var notes: [String] = []
 
   /// `base`, in Hz, where the capabilities don't give it (the K1's).
-  public init(_ regs: consuming Registers, k1: Bool, base: UInt64 = 0) {
+  public init(_ regs: R, k1: Bool, base: UInt64 = 0) {
     version = UInt8(truncatingIfNeeded: regs.load16(Register.hostVersion))
     capabilities = regs.load32(Register.capabilities)
     self.regs = regs
@@ -148,6 +165,19 @@ public final class Host: @unchecked Sendable {
     clock = actual
   }
 
+  /// After a transfer that failed, as the SD Host Controller
+  /// Specification's error recovery has it: the command and data lines
+  /// reset, the card's transfer stopped (CMD12), and its status read
+  /// (CMD13), which takes what CMD12 left it to say. Either command may
+  /// fail: the card may not have been in a transfer.
+  func recover(rca: UInt32) {
+    try? reset(Bits.resetCommand | Bits.resetData)
+    _ = try? send(12, 0, .busy, timeout: 100_000_000)
+    _ = try? send(13, rca << 16, .short, timeout: 100_000_000)
+    store16(Register.normalStatus, 0xFFFF)
+    store16(Register.errorStatus, 0xFFFF)
+  }
+
   /// Signals the end of a transfer and every error (after bring-up).
   public func enableInterrupts() {
     store16(Register.normalStatus, 0xFFFF)
@@ -226,25 +256,10 @@ public final class Host: @unchecked Sendable {
 
   // MARK: The card
 
-  /// What bring-up learnt of the card.
-  public struct Card: Sendable {
-    /// An eMMC rather than an SD card.
-    public var mmc: Bool
-    /// The bus's width, 4 or 8.
-    public var width: Int
-    public var rca: UInt32
-    public var highCapacity: Bool
-    public var sectors: UInt64
-    public var name: String
-    public var highSpeed: Bool
-    /// Its bus speed mode, as status says it: `high speed`, `SDR104`.
-    public var mode: String
-  }
-
   /// Brings up the card in the slot: an SD card, else, where nothing
   /// answers SD's ACMD41, an eMMC. A card that fails
   /// its switch to 1.8 V is brought up again at 3.3 V.
-  public func identify() throws(HostError) -> Card {
+  public func identify() throws(HostError) -> SdCard {
     do throws(HostError) {
       do throws(HostError) {
         return try identifySD(uhs: signalling != nil)
@@ -270,7 +285,7 @@ public final class Host: @unchecked Sendable {
   /// its CID, address and CSD, selected, a 4-bit bus, then its fastest
   /// bus speed: at 1.8 V, SDR104 or SDR50 as the slot allows, else SDR25;
   /// at 3.3 V, high speed (50 MHz) if it switches, else 25 MHz.
-  func identifySD(uhs: Bool) throws(HostError) -> Card {
+  func identifySD(uhs: Bool) throws(HostError) -> SdCard {
     speed = .defaultSpeed
     receiveDelay = nil
     try send(0, 0, .none)
@@ -323,8 +338,8 @@ public final class Host: @unchecked Sendable {
     }
     if speed == .defaultSpeed { try setClock(25_000_000) }
     let mode = speed == .highSpeed && at18 ? "SDR25" : speed.name
-    return Card(mmc: false, width: 4, rca: rca, highCapacity: ocr & OCR.highCapacity != 0, sectors: csd.sectors,
-                name: Sdhci.productName(cid), highSpeed: speed != .defaultSpeed, mode: mode)
+    return SdCard(mmc: false, width: 4, rca: rca, highCapacity: ocr & OCR.highCapacity != 0, sectors: csd.sectors,
+                  name: Sdhci.productName(cid), highSpeed: speed != .defaultSpeed, mode: mode, readOnly: csd.readOnly)
   }
 
   /// The card switched to bus speed `s` (CMD6, function group 1: its
@@ -450,7 +465,7 @@ public final class Host: @unchecked Sendable {
   /// then CMD6 switches: an 8-bit bus where the host has one, else 4-bit,
   /// and high speed (52 MHz) where the device has it, else 26 MHz. On the
   /// K1 the controller is put in its MMC mode first.
-  func identifyMMC() throws(HostError) -> Card {
+  func identifyMMC() throws(HostError) -> SdCard {
     if k1 { store32(K1.mmcControl, load32(K1.mmcControl) | K1.cardMode) }
     try send(0, 0, .none)
     var ocr: UInt32 = 0
@@ -484,10 +499,10 @@ public final class Host: @unchecked Sendable {
     // its size; at 2 GiB or below, by byte, its count 0 and its CSD's the
     // size.
     let sectorMode = ocr & OCR.highCapacity != 0
-    return Card(mmc: true, width: eight ? 8 : 4, rca: rca, highCapacity: sectorMode,
-                sectors: ext.sectors != 0 ? ext.sectors : csd.sectors,
-                name: Sdhci.productName(cid, mmc: true), highSpeed: highSpeed,
-                mode: highSpeed ? "high speed" : "default speed")
+    return SdCard(mmc: true, width: eight ? 8 : 4, rca: rca, highCapacity: sectorMode,
+                  sectors: ext.sectors != 0 ? ext.sectors : csd.sectors,
+                  name: Sdhci.productName(cid, mmc: true), highSpeed: highSpeed,
+                  mode: highSpeed ? "high speed" : "default speed", readOnly: csd.readOnly)
   }
 
   /// CMD6, a write of `value` to EXT_CSD byte `index`, waited out, then
@@ -502,18 +517,23 @@ public final class Host: @unchecked Sendable {
 /// The card as the block class's disk: requests split into pieces of the
 /// bounce buffer, one piece at a time, CMD18 or CMD25 (CMD17 or CMD24 for
 /// one sector) by ADMA2 with the controller's CMD12.
-public final class SdhciDisk: Disk, @unchecked Sendable {
+public final class SdhciDisk<R: RegisterFile>: Disk, @unchecked Sendable {
   public let name: String
   public let sectors: UInt64
   public let sectorSize = 512
-  public let readOnly = false
+  public var readOnly: Bool { card.readOnly }
   public let chunk: Int
   public private(set) var requests = 0
   public private(set) var failures = 0
   public private(set) var lastError: UInt16 = 0
+  /// The last transfer ended at the card's last sector: the next command
+  /// may answer with its OUT_OF_RANGE.
+  var reachedEnd = false
+  /// The card status bits of the last transfer it said had failed.
+  public private(set) var lastCardStatus: UInt32 = 0
 
-  let host: Host
-  let card: Host.Card
+  let host: Host<R>
+  let card: SdCard
   /// Kept: the buffer and table live as long as it does.
   let memory: DMAMemory
   let lock = Lock()
@@ -539,7 +559,7 @@ public final class SdhciDisk: Disk, @unchecked Sendable {
     }
   }
 
-  public init(_ host: Host, card: Host.Card, memory: DMAMemory, chunk: Int = 128 * 1024) throws(Status) {
+  public init(_ host: Host<R>, card: SdCard, memory: DMAMemory, chunk: Int = 128 * 1024) throws(Status) {
     let buffer = try unsafe memory.allocate(bytes: chunk)
     let table = try unsafe memory.allocate(bytes: 4096)
     guard unsafe buffer.bus + UInt64(chunk) <= 1 << 32, unsafe table.bus < 1 << 32 else { throw Status.outOfRange }
@@ -565,6 +585,7 @@ public final class SdhciDisk: Disk, @unchecked Sendable {
     guard data.count % sectorSize == 0, sector <= sectors, count <= sectors - sector, count > 0 else {
       return done(data.count == 0 ? nil : .invalid)
     }
+    if op == .write && readOnly { return done(.denied) }
     let pieces = (data.count + chunk - 1) / chunk
     let request = Request(pieces, done)
     var all: [Piece] = []
@@ -608,7 +629,10 @@ public final class SdhciDisk: Disk, @unchecked Sendable {
 
   /// Ends the piece under way if the controller says it has: a read's
   /// data copied out, `done` once a request's last piece is over; then
-  /// the next. An error resets the command and data lines and fails it.
+  /// the next. An error stops the card's transfer and fails it, as does a
+  /// card status that says the transfer failed: the data command's
+  /// response, and after a write CMD13's, since a card programs what it
+  /// took after it has answered.
   public func serviceInterrupt() {
     var ended: Request?
     lock.withLock {
@@ -620,10 +644,16 @@ public final class SdhciDisk: Disk, @unchecked Sendable {
       guard let piece = under else { return }
       under = nil
       requests += 1
-      if status & Bits.errorInterrupt != 0 {
-        failures += 1
+      var failed = status & Bits.errorInterrupt != 0
+      if failed {
         lastError = error
-        try? host.reset(Bits.resetCommand | Bits.resetData)
+        host.recover(rca: card.rca)
+      } else if let refused = refusal(piece) {
+        failed = true
+        lastCardStatus = refused
+      }
+      if failed {
+        failures += 1
         if piece.request.failure == nil { piece.request.failure = .io }
       } else if piece.read {
         croi_dma_barrier()  // the controller's writes before they are read
@@ -634,5 +664,46 @@ public final class SdhciDisk: Disk, @unchecked Sendable {
       sendNext()
     }
     if let r = ended { r.done(r.failure) }
+  }
+
+  /// Under the lock: what the card says was wrong with `piece`, whose
+  /// transfer the controller ended well; nil if nothing was.
+  func refusal(_ piece: Piece) -> UInt32? {
+    let after = reachedEnd
+    reachedEnd = piece.sector + UInt64(piece.data.count / sectorSize) == sectors
+    var first = host.load32(Register.response) & CardStatus.errors
+    if after { first &= ~CardStatus.outOfRange }
+    if first != 0 { return first }
+    guard !piece.read else { return nil }
+    var second: UInt32
+    do throws(HostError) { second = try host.send(13, card.rca << 16, .short)[0] & CardStatus.errors } catch {
+      return CardStatus.errors  // it doesn't say: not known to be written
+    }
+    if reachedEnd { second &= ~CardStatus.outOfRange }
+    return second != 0 ? second : nil
+  }
+
+  /// A request is past its deadline. What the controller has ended and not
+  /// been asked about, its data timeout among them, is taken first; then
+  /// the transfer is stopped and everything left fails.
+  public func reset() {
+    serviceInterrupt()
+    var ended: [Request] = []
+    lock.withLock {
+      var all = waiting
+      waiting = []
+      if let piece = under {
+        under = nil
+        all.insert(piece, at: 0)
+        host.recover(rca: card.rca)
+      }
+      for piece in all {
+        failures += 1
+        piece.request.failure = .io
+        piece.request.left -= 1
+        if piece.request.left == 0 { ended.append(piece.request) }
+      }
+    }
+    for r in ended { r.done(r.failure) }
   }
 }

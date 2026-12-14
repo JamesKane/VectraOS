@@ -9,7 +9,7 @@ drivers/audio/hda	7
 drivers/audio/lib	8
 drivers/audio/virtio-snd	13
 drivers/block/lib	23
-drivers/block/nvme	35
+drivers/block/nvme	34
 drivers/block/sdhci	13
 drivers/block/virtio-blk	12
 drivers/bus/acpi	5

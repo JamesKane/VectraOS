@@ -1,6 +1,6 @@
 page sd 3
 summary disks: the block class's directory
-src drivers/block/lib/Sd.swift drivers/block/lib/GPT.swift drivers/usb/xhci/Main.swift
+src drivers/block/lib/Sd.swift drivers/block/lib/GPT.swift drivers/block/lib/Deadline.swift drivers/usb/xhci/Main.swift
 keys disk block storage sd partition gpt sector flush reread ctl block class usb stick removable
 
 # SYNOPSIS
@@ -19,14 +19,17 @@ Each disk is a directory, as Plan 9's sd(3) has it: a disk service, or a driver 
   Reads as Plan 9's: `inquiry` and the disk's name, `geometry` with the number of sectors and the sector size, `alignment` with the sector size and 0, and a `part` <name> <start> <end> line for each partition, `data` first, <end> the sector after its last.
   It takes `flush`: what was written and answered before it is made durable (the device's cache flushed); on a disk with no cache, it is answered at once.
   It takes `reread`: the partition table is read again, and the partitions served are the table's now, as they are named and bounded there.
-  It is refused with `permission denied` while any partition (not `data`, which the program that writes the table has open) is open, as a partition's place in the table might have moved from under whoever holds it; and a disk whose table now fails its checks has only `data`.
+  It fails with an I/O error if the table can't be read, the partitions as they were.
+  It is refused with `permission denied` while any partition (not `data`, which the program that writes the table has open) is open, as a partition's place in the table might have moved from under whoever holds it; and a disk whose table now fails its checks, in both copies, has only `data`.
   A partition's channel is open until its holder closes it, and sd(3) learns of that when it next serves the channel, so a `reread` right after a close can be refused once more.
 : `data`
   The whole disk, its length the disk's.
 : <name>
   A partition, from the disk's GUID partition table, read when the disk is first served and when `ctl` is told to `reread`: a file named by the partition's name.
+  Each space and control character of a name is served as `_` (`EFI_System_Partition`), so that a `ctl` line is four words; the table's name is unchanged.
   A partition whose name a file can't have, or with none, is `part`<n>, its entry's number; a second of one name, or one named `data` or `ctl`, has the number after it.
-  A disk with no GUID partition table, or one whose header or entries fail their CRC, has only `data`.
+  A table whose primary header or entries fail their checks (the CRCs and bounds) is read from the backup, whose header is at the disk's last sector, and sd(3) logs that it did; neither copy is repaired.
+  A disk with no GUID partition table, or whose two copies both fail, has only `data`.
 
 A removable disk, a USB stick's, has its directory whether or not a stick is in: with none it is a disk of no sectors, `inquiry none` and `geometry 0 512`, with only `data`, empty, and a stick that is put in gives it the stick's geometry and partitions, its table read then.
 A file opened on one stick stays on it: once the stick is pulled out its requests fail, and they never reach the next one put in.
@@ -37,6 +40,9 @@ The table is changed by writing it through `data` (disk(1) does, with its checks
 A write must be whole sectors, at a sector's start, or it fails with `bad arg in system call`; one that runs past the partition's end is cut short there, and one at or past it writes nothing.
 On a read-only disk a write fails with `permission denied`.
 Each read and write is answered when the disk has done it, so a `flush` after them covers them all.
+
+A request the disk hasn't answered 30 seconds after it started, and a second more for each MiB then outstanding with it, has the driver reset the disk: nvme(3) and sdhci(3) reset their controllers and fail everything outstanding with an I/O error.
+virtio-blk(3) and xhci(3) only log it, and the request waits (xhci(3) times its own transfers out).
 
 `data` and each partition take a ring (node(5)), as a client moving its bulk attaches: each entry is a request to the disk, and entries are answered in the order the disk ends them.
 
@@ -74,5 +80,5 @@ ramdisk(4), virtio-blk(3), nvme(3), sdhci(3), xhci(3), fs(4), fatfs(4), devmgr(8
 # BUGS
 
 `ctl` has no `part` or `delpart`: the table on the disk is the one list of partitions, and a change to it is written and read again.
-A table read whole is no table if either its header or its entries fail their checksum, even when the backup copy is good; sd(3) doesn't repair one from the other.
+sd(3) doesn't repair one copy of a table from the other.
 There is no `raw`.

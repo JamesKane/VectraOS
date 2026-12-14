@@ -21,6 +21,9 @@ Requests go through one queue, as many at once as it has slots: up to 16, three 
 Each slot copies its data through 128 KiB of memory the device reaches through its own DMA; a larger request takes several slots, and one that finds none free waits for one, in order.
 The driver refuses a device that does not let the IOMMU translate its addresses (a virtio device must offer `ACCESS_PLATFORM`; QEMU's does with `iommu_platform=on`).
 A flush is the device's (`FLUSH`) when it keeps a write cache, and makes durable the writes it has finished; with no cache, writes are durable when done, and a flush is answered at once.
+A used entry for no request under way is passed over, and a read the device didn't say it wrote in full fails.
+A device whose registers read all ones, or that never says it was reset, isn't taken.
+A request past its deadline (sd(3)) is logged and waits: the device isn't reset.
 The device's interrupt is MSI-X where devmgr gave the driver an MSI vector, else INTx, and with INTx the driver also polls the queue every 50 ms against a lost interrupt.
 
 # FILES

@@ -357,7 +357,9 @@ public enum DeviceTreeBus {
           if let child = cells(t, at, cac), let to = cells(t, at + 4 * cac, pac), let size = cells(t, at + 4 * (cac + pac), sc),
             a >= child, a - child < size
           {
-            a = to + (a - child)
+            let (moved, past) = to.addingReportingOverflow(a - child)
+            guard !past else { return nil }
+            a = moved
             found = true
             break
           }
@@ -414,6 +416,9 @@ public enum DeviceTreeBus {
       if t.has(current, "interrupt-controller") {
         if let i = kernelInterrupt(t, current, spec) {
           device.interrupts.append(i)
+        } else if strings(t, current, "compatible").contains(where: { c in kernels.contains { same(c, $0) } }) {
+          // The kernel's, and no number of its: nothing else serves it.
+          device.notes.append("interrupt \(device.interrupts.count) unresolved")
         } else {
           device.links.append(DeviceLink(kind: "interrupt", provider: "", target: path(phandles, current), cells: spec))
         }
@@ -457,7 +462,8 @@ public enum DeviceTreeBus {
     if t.contains(controller, "compatible", "arm,gic-v3") || t.contains(controller, "compatible", "arm,gic-400")
       || t.contains(controller, "compatible", "arm,cortex-a15-gic")
     {
-      guard spec.count >= 3, spec[0] <= 1 else { return nil }
+      // SPIs are INTIDs 32-1019, PPIs 16-31.
+      guard spec.count >= 3, spec[0] <= 1, spec[1] <= (spec[0] == 0 ? 987 : 15) else { return nil }
       return TreeDevice.Interrupt(gsi: spec[1] + (spec[0] == 0 ? 32 : 16), trigger: trigger(spec[2]))
     }
     return nil

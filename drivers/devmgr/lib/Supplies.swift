@@ -108,6 +108,16 @@ public enum Supplies {
     return out
   }
 
+  /// The range window VMO `raw` (which stays the caller's) says it stands
+  /// for, or nil if it isn't one.
+  static func window(_ raw: UInt32) -> (base: UInt64, size: UInt64)? {
+    let h = Handle(raw: raw)
+    var name: String?
+    if let info = try? h.info(), info.type == ObjectType.vmo { name = try? h.name() }
+    _ = h.release()
+    return name.flatMap { DeviceHandle.parseWindow($0) }
+  }
+
   static func make(resource raw: UInt32) -> Handle? {
     let range = Handle(raw: raw)
     let supply = try? Supply.create(resource: range)
@@ -142,6 +152,19 @@ public enum Supplies {
       var isBAR = false
       for n in 0..<6 where out[i].info == DeviceHandle.bar(n) { isBAR = true }
       guard isBAR else { continue }
+      // A window made for a range inside another's pages (MMIOGrants): bound
+      // with that range's.
+      if let w = window(out[i].handle) {
+        let pages = Pages.span(w.base, w.size)
+        if let g = groups.firstIndex(where: { g in
+          let held = Pages.span(g.base, g.size)
+          return pages.first >= held.first && pages.end <= held.end
+        }) {
+          groups[g].vmos.append(out[i].handle)
+          windows += 1
+        }
+        continue
+      }
       let resource = Handle(raw: out[i].handle)
       guard let info = try? Resource.info(resource), info.kind == ResourceKind.mmio.rawValue, info.size > 0 else {
         _ = resource.release()

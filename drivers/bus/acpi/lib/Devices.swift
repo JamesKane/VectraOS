@@ -144,9 +144,15 @@ extension Namespace {
       var link: Int? = nil
       switch f[2] {
       case .integer: break  // 0: a GSI
-      case .reference(.node(let n)): link = n
-      case .object(let n): link = n
-      case .string(let s): link = lookup(s)
+      case .reference(.node(let r)), .object(let r):
+        // A link that was a method's and has gone routes nothing.
+        guard let n = live(r) else { continue }
+        link = n
+      case .string(let s):
+        // A name nothing answered to when the package was made: a link that
+        // isn't there routes nothing, and is no GSI.
+        guard let n = lookup(s, from: bridge) ?? lookup(s) else { continue }
+        link = n
       default: throw ACPIError.typeMismatch
       }
       out.append(PCIRoute(device: UInt16(truncatingIfNeeded: address >> 16), pin: UInt8(truncatingIfNeeded: pin),

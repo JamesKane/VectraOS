@@ -46,6 +46,8 @@ final class MemoryDisk: Disk, @unchecked Sendable {
     done(nil)
   }
 
+  func reset() {}
+
   func flush(done: @escaping @Sendable (NodeIPC.NodeError?) -> Void) {
     flushes.withLock { $0 += 1 }
     done(nil)

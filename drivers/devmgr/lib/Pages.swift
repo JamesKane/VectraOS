@@ -7,6 +7,7 @@
 // lists the pages two hosts have (`status`).
 
 import DeviceTreeBus
+import DriverHost
 import Sys
 
 /// Whether the ranges a device is linked to (`Device.LinkedRange`: SCMI's
@@ -22,9 +23,12 @@ public enum Pages {
   /// touches.
   public static func span(_ base: UInt64, _ size: UInt64) -> (first: UInt64, end: UInt64) {
     let first = base & ~4095
-    let last = base &+ size
-    let end = last < base ? UInt64.max & ~4095 : (last &+ 4095) & ~4095
-    return (first, max(end, first &+ 4096))
+    // The last page's end doesn't fit: the top of the address space, then.
+    let (last, over) = base.addingReportingOverflow(size)
+    let (up, overUp) = last.addingReportingOverflow(4095)
+    let (next, overNext) = first.addingReportingOverflow(4096)
+    let end = over || overUp ? UInt64.max : up & ~4095
+    return (first, max(end, overNext ? UInt64.max : next))
   }
 
   public static func hex(_ v: UInt64) -> String { "0x" + String(v, radix: 16) }
@@ -115,6 +119,11 @@ public final class PageLedger: @unchecked Sendable {
       s.refusals.removeAll { same($0.host, host) }
       return nil
     }
+  }
+
+  /// Forgets one recorded range.
+  public func release(_ grant: PageGrant) {
+    state.withLock { s in s.grants.removeAll { $0 == grant } }
   }
 
   /// Forgets `host`'s ranges (its grants failed, or it ended).
@@ -246,17 +255,54 @@ extension PageLedger {
 
 /// What a grants function makes its MMIO resources through: it records
 /// each range for its host, refuses one that shares a page with another
-/// host's, and makes it exclusive where asked (a range inside pages the
-/// host already has is a duplicate of that handle, since a resource grants
-/// whole pages).
+/// host's, and makes it exclusive where asked. A range inside pages the
+/// host already has can't have a resource of its own: the same range is a
+/// duplicate of that handle, and another is a window VMO over those pages
+/// that says which range it is (`DeviceHandle.windowName`).
 public struct MMIOGrants {
   let ledger: PageLedger?
   let host: String
-  var held: [(first: UInt64, end: UInt64, raw: UInt32)] = []
+  var held: [(base: UInt64, size: UInt64, raw: UInt32)] = []
+
+  /// What the grants already hold for [base, base + size): nothing, that
+  /// very range's handle, or one whose pages take it in.
+  enum Held: Equatable { case none, same(UInt32), window(UInt32) }
+
+  func lookup(_ base: UInt64, _ size: UInt64) -> Held {
+    let (first, end) = Pages.span(base, size)
+    for h in held {
+      if h.base == base && h.size == size { return .same(h.raw) }
+    }
+    for h in held {
+      let pages = Pages.span(h.base, h.size)
+      if first >= pages.first && end <= pages.end { return .window(h.raw) }
+    }
+    return .none
+  }
 
   public init(ledger: PageLedger? = nil, host: String = "") {
     self.ledger = ledger
     self.host = host
+  }
+
+  /// A VMO over pages [first, end) of held resource `raw`, named for the
+  /// range [base, base + size) it stands for; raw, the caller's.
+  static func window(under raw: UInt32, pages: (first: UInt64, end: UInt64), base: UInt64, size: UInt64)
+    throws(Status) -> UInt32
+  {
+    let source = Handle(raw: raw)  // still held
+    var failure = Status.ok
+    var made: UInt32 = 0
+    do throws(Status) {
+      let window = try VMO.physical(resource: source, address: pages.first, size: Int(pages.end - pages.first))
+      try window.setName(DeviceHandle.windowName(base: base, size: size))
+      made = window.release()
+    } catch {
+      failure = error
+    }
+    _ = source.release()
+    guard failure == .ok else { throw failure }
+    return made
   }
 
   /// A handle for [base, base + size) under `parent`, raw (the caller's).
@@ -266,8 +312,12 @@ public struct MMIOGrants {
     throws(Status) -> UInt32
   {
     let (first, end) = Pages.span(base, size)
-    if let h = held.first(where: { first >= $0.first && end <= $0.end }) {
-      let source = Handle(raw: h.raw)
+    switch lookup(base, size) {
+    case .none: break
+    case .window(let raw):
+      return try MMIOGrants.window(under: raw, pages: (first, end), base: base, size: size)
+    case .same(let raw):
+      let source = Handle(raw: raw)
       let copy: Handle
       do throws(Status) {
         copy = try source.duplicate()
@@ -280,14 +330,17 @@ public struct MMIOGrants {
     }
     // Started again: its grant again, through devmgr's kept copy.
     if exclusive, let ledger, let raw = ledger.kept(host: host, first: first, end: end) {
-      held.append((first, end, raw))
+      held.append((base, size, raw))
       return raw
     }
+    // Whether this range is one the host didn't have before.
+    let mine = PageGrant(host: host, base: base, size: size, exclusive: exclusive)
+    let fresh = ledger.map { !$0.grants.contains(mine) } ?? false
     if let ledger, ledger.claim(host: host, [(base, size, exclusive)]) != nil { throw .alreadyExists }
     do throws(Status) {
       let raw = try Sys.Resource.create(parent: parent, kind: .mmio, base: base, size: size, name: name,
                                         exclusive: exclusive).release()
-      held.append((first, end, raw))
+      held.append((base, size, raw))
       if exclusive, let ledger {
         let source = Handle(raw: raw)
         if let copy = try? source.duplicate() { ledger.keep(host: host, first: first, end: end, raw: copy.release()) }
@@ -295,8 +348,9 @@ public struct MMIOGrants {
       }
       return raw
     } catch {
+      // Only this range: the host still has what it was given.
       if let ledger {
-        ledger.release(host: host)
+        if fresh { ledger.release(mine) }
         if error == .notFound { ledger.refused(host: host, page: first) }
       }
       throw error

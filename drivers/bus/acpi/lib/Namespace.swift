@@ -115,6 +115,10 @@ public struct Node: Sendable {
   var firstChild = -1
   var lastChild = -1
   var next = -1
+  /// How often this slot has been freed (NodeRef).
+  var generation: UInt32 = 0
+  /// A method's object: it goes when the method returns.
+  var temporary = false
 }
 
 /// Something wrong in a table that loading went past (ACPICA does the
@@ -131,6 +135,25 @@ public struct LoadProblem: Equatable, Sendable {
   public var kind: Kind
   public var table: Int
   public var offset: Int
+}
+
+/// The namespace's state while code runs.
+struct Bookkeeping {
+  /// Mutexes held, innermost last, for sync-level order (§19.6.87).
+  var heldMutexes: [(ref: NodeRef, syncLevel: Int, count: Int)] = []
+  var nodeLimit = Namespace.maximumNodes
+  /// Slots a method's objects left, used before the tree grows.
+  var freeSlots: [Int] = []
+  /// Objects made while a definition in code runs (Machine.define), so
+  /// that it can finish them and a method can take them as its own.
+  var journal: [NodeRef] = []
+  var journaling = 0
+  /// Nonzero while what is made belongs to a method.
+  var transient = 0
+  /// A definition was refused for want of room, and whether the host
+  /// has been told.
+  var refused = false
+  var toldRefused = false
 }
 
 /// The ACPI namespace (§5.3): every table's objects in one tree, and
@@ -152,8 +175,15 @@ public struct Namespace {
   var frameSerial = 0
   /// The most nodes the namespace holds; definitions past it fail.
   public static let maximumNodes = 1 << 20
-  /// Mutexes held, innermost last, for sync-level order (§19.6.87).
-  var heldMutexes: [(node: Int, syncLevel: Int, count: Int)] = []
+  /// `maximumNodes`, or less (tests).
+  public var nodeLimit: Int {
+    get { book[0].nodeLimit }
+    set { book[0].nodeLimit = newValue }
+  }
+  /// What running code keeps (Bookkeeping), one element: the namespace
+  /// is passed by value all through the interpreter, and every word in it
+  /// is in each of those stack frames.
+  var book = [Bookkeeping()]
   /// Each loaded table's bytes, which Code spans point into.
   public private(set) var tables: [[UInt8]] = []
   /// Code outside any method, in load order, with its scope: run at load
@@ -200,10 +230,28 @@ public struct Namespace {
     return nil
   }
 
+  /// Whether another object fits; a refusal is remembered for the host.
+  mutating func room() -> Bool {
+    if !book[0].freeSlots.isEmpty || nodes.count < nodeLimit { return true }
+    book[0].refused = true
+    return false
+  }
+
   mutating func add(_ name: NameSeg, under parent: Int, _ object: Object, table: Int) -> Int {
-    let n = nodes.count
-    nodes.append(Node(name: name, parent: parent, object: object, table: table))
-    data.append(nil)
+    var node = Node(name: name, parent: parent, object: object, table: table)
+    node.temporary = book[0].transient > 0
+    let n: Int
+    if let free = book[0].freeSlots.popLast() {
+      n = free
+      node.generation = nodes[n].generation
+      nodes[n] = node
+      data[n] = nil
+    } else {
+      n = nodes.count
+      nodes.append(node)
+      data.append(nil)
+    }
+    if book[0].journaling > 0 { book[0].journal.append(ref(n)) }
     if nodes[parent].lastChild >= 0 { nodes[nodes[parent].lastChild].next = n } else { nodes[parent].firstChild = n }
     nodes[parent].lastChild = n
     return n
@@ -215,8 +263,34 @@ public struct Namespace {
     data[node] = nil
   }
 
-  /// Takes a node (and what's under it) out of the tree: a method's
-  /// temporary objects go when it returns (§19.6.85).
+  /// The reference to `node` as it is now.
+  public func ref(_ node: Int) -> NodeRef { NodeRef(node, generation: nodes[node].generation) }
+
+  /// The node `ref` names, or nil if it was a method's and has gone.
+  public func live(_ ref: NodeRef) -> Int? {
+    ref.node >= 0 && ref.node < nodes.count && nodes[ref.node].generation == ref.generation ? ref.node : nil
+  }
+
+  /// A method's end (§19.6.85): the object, and what's under it, leave the
+  /// tree and their slots are free for another.
+  mutating func free(_ ref: NodeRef) {
+    guard let top = live(ref) else { return }
+    var subtree = [top]
+    var i = 0
+    while i < subtree.count {
+      subtree += children(subtree[i])
+      i += 1
+    }
+    for n in subtree.reversed() {
+      unlink(n)
+      book[0].heldMutexes.removeAll { $0.ref.node == n }
+      nodes[n].object = .scope
+      nodes[n].generation &+= 1
+      book[0].freeSlots.append(n)
+    }
+  }
+
+  /// Takes a node out of the tree.
   mutating func unlink(_ node: Int) {
     let parent = nodes[node].parent
     guard parent >= 0 else { return }
@@ -263,7 +337,7 @@ public struct Namespace {
     if node == Self.root { return [0x5C] }
     var segs: [[UInt8]] = []
     var n = node
-    while n != Self.root {
+    while n > Self.root {
       segs.append(nodes[n].name.bytes)
       n = nodes[n].parent
     }

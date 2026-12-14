@@ -147,7 +147,7 @@ func disk(_ ns: Namespace, _ args: [String]) -> (said: [String], failure: String
       if (try? ctl.writeText("reread")) != nil { reread = true } else { sleep(until: Clock.monotonic() + 50_000_000) }
     }
     check(reread, "sd reads the table again")
-    check(sameNames(names(ns, dir), ["ctl", "data", "EFI System", "Basic data", "freebsd-ufs"]),
+    check(sameNames(names(ns, dir), ["ctl", "data", "EFI_System", "Basic_data", "freebsd-ufs"]),
           "sd serves the other system's partitions: \(text(names(ns, dir)))")
 
     // What the other system's table and bytes are, before.
@@ -185,7 +185,7 @@ func disk(_ ns: Namespace, _ args: [String]) -> (said: [String], failure: String
     check(same, "the other partitions' bytes are the same")
 
     // sd serves it after the re-read, and what is written to it is the disk's.
-    check(sameNames(names(ns, dir), ["ctl", "data", "EFI System", "Basic data", "freebsd-ufs", "taisce"]),
+    check(sameNames(names(ns, dir), ["ctl", "data", "EFI_System", "Basic_data", "freebsd-ufs", "taisce"]),
           "sd serves taisce: \(text(names(ns, dir)))")
     let size = (sectors - 34 - (laid[2].last + 1) + 1) * 512
     do {
@@ -223,13 +223,13 @@ func disk(_ ns: Namespace, _ args: [String]) -> (said: [String], failure: String
     while Clock.monotonic() < deadline, !reread {
       if (try? ctl.writeText("reread")) != nil { reread = true } else { sleep(until: Clock.monotonic() + 50_000_000) }
     }
-    check(reread && sameNames(names(ns, dir), ["ctl", "data", "EFI System", "Basic data", "freebsd-ufs", "taisce2"]),
+    check(reread && sameNames(names(ns, dir), ["ctl", "data", "EFI_System", "Basic_data", "freebsd-ufs", "taisce2"]),
           "closed, sd reads the table again: \(text(names(ns, dir)))")
 
     // Delete: its space is free again, and the others are as they were.
     let gone = disk(ns, [dir, "delete", "taisce2"])
     check(gone.failure == nil, "disk deletes taisce2")
-    check(sameNames(names(ns, dir), ["ctl", "data", "EFI System", "Basic data", "freebsd-ufs"]), "sd no longer serves it")
+    check(sameNames(names(ns, dir), ["ctl", "data", "EFI_System", "Basic_data", "freebsd-ufs"]), "sd no longer serves it")
     let last = table(&data)
     check(GPT.same(last?.used ?? [], before.used) && last?.free() == freeBefore, "the table is the other system's again")
     same = true

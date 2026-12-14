@@ -11,24 +11,25 @@ import TDACPI
 import Testing
 
 @Test func cixTablesNameTheGPUsClocksAndResets() {
+  let ns = Namespace()  // its predefined nodes stand for the devices
   let rst0 = 7, gpu = 9
   let clkt = Datum.package(PackageObject([
-    .package(PackageObject([.integer(0x1F), .string(Array("gpu_clk_core".utf8)), .reference(.node(gpu))])),
-    .package(PackageObject([.integer(0x20), .string(Array("gpu_clk_stacks".utf8)), .reference(.node(gpu))])),
+    .package(PackageObject([.integer(0x1F), .string(Array("gpu_clk_core".utf8)), .reference(.node(NodeRef(gpu)))])),
+    .package(PackageObject([.integer(0x20), .string(Array("gpu_clk_stacks".utf8)), .reference(.node(NodeRef(gpu)))])),
     .integer(3),  // not a package: left out
   ]))
   #expect(PlatformTables.clocks(clkt) == [DeviceLink(kind: "clock", name: "gpu_clk_core", provider: "", cells: [0x1F]),
                                          DeviceLink(kind: "clock", name: "gpu_clk_stacks", provider: "", cells: [0x20])])
   let rstl = Datum.package(PackageObject([
-    .package(PackageObject([.reference(.node(rst0)), .integer(9), .reference(.node(gpu)), .string(Array("gpu_reset".utf8))])),
-    .package(PackageObject([.reference(.node(rst0)), .integer(0x77), .reference(.node(gpu)),
+    .package(PackageObject([.reference(.node(NodeRef(rst0))), .integer(9), .reference(.node(NodeRef(gpu))), .string(Array("gpu_reset".utf8))])),
+    .package(PackageObject([.reference(.node(NodeRef(rst0))), .integer(0x77), .reference(.node(NodeRef(gpu))),
                             .string(Array("gpu_rcsu_reset".utf8))])),
   ]))
-  let resets = PlatformTables.resets(rstl)
+  let resets = PlatformTables.resets(rstl, in: ns)
   #expect(resets.map { $0.controller } == [rst0, rst0])
   #expect(resets.map { $0.index } == [9, 0x77])
   #expect(resets.map { $0.name } == ["gpu_reset", "gpu_rcsu_reset"])
-  #expect(PlatformTables.clocks(.integer(0)).isEmpty && PlatformTables.resets(.integer(0)).isEmpty)
+  #expect(PlatformTables.clocks(.integer(0)).isEmpty && PlatformTables.resets(.integer(0), in: ns).isEmpty)
 }
 
 @Test func linkedRangesFollowTheDevicesOwn() {
@@ -211,14 +212,15 @@ private func connectionNamespace() throws -> (ns: Namespace, rtc: Int, host: Mac
 }
 
 @Test func aClockControllersCLKANamesItsConsumers() {
-  let hda = 11, dma = 12
+  let ns = Namespace()
+  let hda = 1, dma = 2
   let clka = Datum.package(PackageObject([
-    .package(PackageObject([.integer(0x07), .string(Array("sysclk".utf8)), .reference(.node(hda))])),
-    .package(PackageObject([.integer(0x08), .string(Array("clk48m".utf8)), .reference(.node(hda))])),
-    .package(PackageObject([.integer(0x09), .string([]), .reference(.node(dma))])),
+    .package(PackageObject([.integer(0x07), .string(Array("sysclk".utf8)), .reference(.node(NodeRef(hda)))])),
+    .package(PackageObject([.integer(0x08), .string(Array("clk48m".utf8)), .reference(.node(NodeRef(hda)))])),
+    .package(PackageObject([.integer(0x09), .string([]), .reference(.node(NodeRef(dma)))])),
     .package(PackageObject([.integer(0x0A), .string(Array("x".utf8)), .integer(4)])),  // not a reference: skipped
   ]))
-  let lookups = PlatformTables.clockLookups(clka)
+  let lookups = PlatformTables.clockLookups(clka, in: ns)
   #expect(lookups.map { $0.index } == [7, 8, 9])
   #expect(lookups.map { $0.name } == ["sysclk", "clk48m", ""])
   #expect(lookups.map { $0.consumer } == [hda, hda, dma])

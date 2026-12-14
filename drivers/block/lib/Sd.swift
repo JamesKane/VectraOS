@@ -15,7 +15,8 @@
 // serves Node's attach (NodeRing): a ring entry is a disk request, started
 // on the dispatcher's thread and answered when the disk says, in any
 // order. A message's read or write waits on the dispatcher's thread. A
-// flush makes durable what was written and answered before it.
+// flush makes durable what was written and answered before it. A request
+// the disk doesn't answer in time has the disk reset (Deadline.swift).
 
 import IPC
 import Node
@@ -45,6 +46,16 @@ public protocol Disk: AnyObject, Sendable {
   /// Calls `done` once everything written and answered before it is
   /// durable (at once, with no cache to flush).
   func flush(done: @escaping @Sendable (NodeIPC.NodeError?) -> Void)
+  /// A request is past its deadline: the device is stopped and reset, and
+  /// everything outstanding fails, its buffers touched no more. A disk that
+  /// can't stop its device safely only says so.
+  func reset()
+}
+
+extension Disk {
+  /// The sectors served: no more than a 64-bit count of bytes holds, so
+  /// that `sectors * sectorSize` never overflows, whatever a device says.
+  public var capacity: UInt64 { min(sectors, UInt64(Int64.max) / UInt64(max(sectorSize, 1))) }
 }
 
 /// A partition: its name and sectors, `end` excluded.
@@ -89,27 +100,47 @@ public final class MemoryDisk: Disk, @unchecked Sendable {
   }
 
   public func flush(done: @escaping @Sendable (NodeIPC.NodeError?) -> Void) { done(nil) }
+
+  /// Nothing is ever outstanding.
+  public func reset() {}
+}
+
+/// A word one thread sleeps on and another moves.
+final class FutexWord: @unchecked Sendable {
+  let word = Atomic<UInt32>(0)
+
+  var value: UInt32 { word.load(ordering: .acquiring) }
+
+  /// Moves the word and wakes its sleeper.
+  func move() {
+    word.wrappingAdd(1, ordering: .releasing)
+    unsafe Futex.wake(address, count: 1)
+  }
+
+  /// Sleeps while the word is `seen`, until `deadline` at most.
+  func sleep(_ seen: UInt32, deadline: Int64 = infiniteDeadline) {
+    try? unsafe Futex.wait(address, current: seen, deadline: deadline)
+  }
+
+  var address: UnsafeMutablePointer<UInt32> {
+    unsafe withUnsafePointer(to: word) { unsafe UnsafeMutablePointer(mutating: UnsafeRawPointer($0).assumingMemoryBound(to: UInt32.self)) }
+  }
 }
 
 /// Waits for one request: the dispatcher's way to do a message's read,
 /// write or flush.
 final class Waiter: @unchecked Sendable {
-  let word = Atomic<UInt32>(0)
+  let done = FutexWord()
   var failure: NodeIPC.NodeError?
 
   func finish(_ e: NodeIPC.NodeError?) {
     failure = e
-    word.store(1, ordering: .releasing)
-    unsafe Futex.wake(address, count: 1)
+    done.move()
   }
 
   func wait() -> NodeIPC.NodeError? {
-    while word.load(ordering: .acquiring) == 0 { try? unsafe Futex.wait(address, current: 0) }
+    while done.value == 0 { done.sleep(0) }
     return failure
-  }
-
-  var address: UnsafeMutablePointer<UInt32> {
-    unsafe withUnsafePointer(to: word) { unsafe UnsafeMutablePointer(mutating: UnsafeRawPointer($0).assumingMemoryBound(to: UInt32.self)) }
   }
 }
 
@@ -124,6 +155,7 @@ final class NoMedium: Disk, @unchecked Sendable {
     done(.invalid)
   }
   func flush(done: @escaping @Sendable (NodeIPC.NodeError?) -> Void) { done(.io) }
+  func reset() {}
 }
 
 public final class SdUnit: @unchecked Sendable {
@@ -138,6 +170,8 @@ public final class SdUnit: @unchecked Sendable {
   let lock = Lock()
   var medium: Medium
   let dispatcher: IPCDispatcher
+  /// Every disk the unit has had is held to it.
+  let deadline: SdDeadline
   /// The sessions open on a partition of the table (not `data` or `ctl`):
   /// a `reread` waits for none.
   let opens = Atomic<Int>(0)
@@ -149,17 +183,30 @@ public final class SdUnit: @unchecked Sendable {
   /// The unit over `disk`, its partitions read from its GPT, served on
   /// `dispatcher`: one of its own, if a NodeTree mounts it, since a tree
   /// waits on its dispatcher's thread for a mount's answers.
-  public init(_ disk: Disk, dispatcher: IPCDispatcher) {
+  public init(_ disk: Disk, dispatcher: IPCDispatcher, deadline: SdDeadline = SdDeadline()) {
     self.dispatcher = dispatcher
-    medium = Medium(disk: disk,
-                    partitions: [SdPartition(name: "data", start: 0, end: disk.sectors)] + GPT.partitions(disk))
+    self.deadline = deadline
+    medium = Self.medium(Watched(disk, deadline))
   }
 
   /// A removable unit with no medium: a disk of no sectors, until
   /// `change(to:)`.
   public init(dispatcher: IPCDispatcher) {
     self.dispatcher = dispatcher
+    deadline = SdDeadline()
     medium = Medium(disk: NoMedium(), partitions: [SdPartition(name: "data", start: 0, end: 0)])
+  }
+
+  /// `disk` with its partitions: only `data` if its table can't be read,
+  /// which is said.
+  static func medium(_ disk: Disk) -> Medium {
+    var parts = [SdPartition(name: "data", start: 0, end: disk.capacity)]
+    if let more = GPT.partitions(disk) {
+      parts += more
+    } else {
+      Log.warning("sd: \(disk.name): its partition table can't be read")
+    }
+    return Medium(disk: disk, partitions: parts)
   }
 
   /// The unit's medium is now `disk`, its partitions read from its GPT, or
@@ -169,9 +216,9 @@ public final class SdUnit: @unchecked Sendable {
   /// unit locked, whether the change is still wanted (the medium may have
   /// gone meanwhile).
   public func change(to disk: Disk?, while valid: () -> Bool = { true }) {
-    let d: Disk = disk ?? NoMedium()
-    let parts = [SdPartition(name: "data", start: 0, end: d.sectors)] + (disk == nil ? [] : GPT.partitions(d))
-    lock.withLock { if valid() { medium = Medium(disk: d, partitions: parts) } }
+    let next = disk.map { Self.medium(Watched($0, deadline)) }
+      ?? Medium(disk: NoMedium(), partitions: [SdPartition(name: "data", start: 0, end: 0)])
+    lock.withLock { if valid() { medium = next } }
   }
 
   /// A channel to the unit's directory, to mount.
@@ -194,7 +241,7 @@ public final class SdUnit: @unchecked Sendable {
 
   static func control(_ m: Medium) -> String {
     let disk = m.disk
-    var text = "inquiry \(disk.name)\ngeometry \(disk.sectors) \(disk.sectorSize)\nalignment \(disk.sectorSize) 0\n"
+    var text = "inquiry \(disk.name)\ngeometry \(disk.capacity) \(disk.sectorSize)\nalignment \(disk.sectorSize) 0\n"
     for p in m.partitions { text += "part \(p.name) \(p.start) \(p.end)\n" }
     return text
   }
@@ -285,13 +332,15 @@ public final class SdUnit: @unchecked Sendable {
     }
   }
 
-  /// Reads the table again, and serves its partitions as it now has them.
+  /// Reads the table again, and serves its partitions as it now has them;
+  /// an i/o error, the partitions kept, if it can't be read.
   /// A partition open keeps it: its place in the table might have moved
   /// from under whoever has it. `data` and `ctl` may be open, as the
   /// program that writes the table has them.
   func reread(_ m: Medium) throws(NodeIPC.NodeError) {
     guard opens.load(ordering: .acquiring) == 0 else { throw .denied }
-    let parts = [SdPartition(name: "data", start: 0, end: m.disk.sectors)] + GPT.partitions(m.disk)
+    guard let more = GPT.partitions(m.disk) else { throw .io }
+    let parts = [SdPartition(name: "data", start: 0, end: m.disk.capacity)] + more
     // A new medium for the same disk, unless the disk went meanwhile.
     let installed = lock.withLock { () -> Bool in
       guard medium.disk === m.disk else { return false }
@@ -452,24 +501,43 @@ struct SdSession: NodeIPC.NodeHandler {
 
 extension GPT {
   /// A disk's partitions, from its table (`Table`): each named by its
-  /// entry's name. A name sd can't hold, or none, is `partN` (its entry's
-  /// number); a second of one name, and `data` and `ctl`, get the entry's
-  /// number after them. A header or table whose CRC is wrong is no table.
-  public static func partitions(_ disk: Disk) -> [SdPartition] {
-    guard disk.sectors > 2,
-      let table = Table.read(sectorSize: disk.sectorSize, sectors: disk.sectors, { read(disk, sector: $0, count: $1) })
-    else { return [] }
+  /// entry's name, its spaces and control bytes `_`, so that a name is one
+  /// word of `ctl`'s line. A name sd can't hold, or none, is `partN` (its
+  /// entry's number); `data`, `ctl` and a name already taken get the
+  /// entry's number after them, until no other has it. No table is no
+  /// partitions; nil is a table that couldn't be read. A table whose
+  /// primary copy fails its checks is the backup's, which is said.
+  public static func partitions(_ disk: Disk) -> [SdPartition]? {
+    let sectors = disk.capacity
+    guard sectors > 2 else { return [] }
+    var failed = false
+    let found = Table.read(sectorSize: disk.sectorSize, sectors: sectors) { sector, count in
+      let bytes = read(disk, sector: sector, count: count)
+      if bytes == nil { failed = true }
+      return bytes
+    }
+    guard let table = found else { return failed ? nil : [] }
+    if table.fromBackup {
+      Log.warning("sd: \(disk.name): the primary partition table is damaged: the backup's is served")
+    }
     var out: [SdPartition] = []
     for e in table.used {
-      guard e.first <= e.last, e.last < disk.sectors else { continue }
-      var name = e.name
-      let taken = NodeIPC.same(name, "data") || NodeIPC.same(name, "ctl")
-        || out.contains { NodeIPC.same($0.name, name) }
+      guard e.first <= e.last, e.last < sectors else { continue }
+      var name = servedName(e.name)
       if !NodeIPC.isValidName(name) || NodeIPC.same(name, "..") { name = "part\(e.index + 1)" }
-      else if taken { name += "\(e.index + 1)" }
+      while NodeIPC.same(name, "data") || NodeIPC.same(name, "ctl") || out.contains(where: { NodeIPC.same($0.name, name) }) {
+        name += "\(e.index + 1)"
+      }
       out.append(SdPartition(name: name, start: e.first, end: e.last + 1))
     }
     return out
+  }
+
+  /// `name` with each space and control byte made `_`.
+  static func servedName(_ name: String) -> String {
+    var bytes: [UInt8] = []
+    for b in name.utf8 { bytes.append(b <= 0x20 || b == 0x7F ? 0x5F : b) }
+    return String(decoding: bytes, as: UTF8.self)
   }
 
   static func read(_ disk: Disk, sector: UInt64, count: Int) -> [UInt8]? {

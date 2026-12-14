@@ -242,7 +242,7 @@ public struct Plan: Equatable {
       }
       pick = esps[0]
     }
-    let bytes = pick.sectors * UInt64(table.sectorSize)
+    let bytes = GPT.byteCount(pick.sectors, UInt64(table.sectorSize))
     guard bytes >= payload + espSlack else {
       throw InstallFailure("the ESP '\(pick.name)' is \(GPT.sizeText(bytes)), too small for \(GPT.sizeText(payload)) of files")
     }
@@ -268,9 +268,9 @@ public struct Plan: Equatable {
     // The room that is left for Taisce.
     let size = UInt64(table.sectorSize)
     let largest = table.free().map { $0.sectors }.max() ?? 0
-    guard largest * size >= Plan.minTaisce else {
+    guard GPT.byteCount(largest, size) >= Plan.minTaisce else {
       throw InstallFailure(
-        "\(largest == 0 ? "no free space is left" : "the largest free run left is \(GPT.sizeText(largest * size))") "
+        "\(largest == 0 ? "no free space is left" : "the largest free run left is \(GPT.sizeText(GPT.byteCount(largest, size)))") "
           + "for a Taisce volume, which needs \(GPT.sizeText(Plan.minTaisce)) at least")
     }
     let taisce: GPT.Entry
@@ -288,16 +288,37 @@ public struct Plan: Equatable {
     var out: [String] = []
     switch esp {
     case .existing(let e):
-      out.append("use the ESP '\(e.name)' (part \(e.index + 1), \(GPT.sizeText(e.sectors * size))): add \\EFI\\vectra and \\croi, keep its other files")
+      out.append("use the ESP '\(e.name)' (part \(e.index + 1), \(GPT.sizeText(GPT.byteCount(e.sectors, size)))): add \\EFI\\vectra and \\croi, keep its other files")
     case .made(let name, let sectors):
-      out.append("make an ESP '\(name)' of \(GPT.sizeText(sectors * size)) in free space and format it FAT32")
+      out.append("make an ESP '\(name)' of \(GPT.sizeText(GPT.byteCount(sectors, size))) in free space and format it FAT32")
     }
     if let keepTaisce {
-      out.append("keep the partition 'taisce' (part \(keepTaisce.index + 1), \(GPT.sizeText(keepTaisce.sectors * size))): fs mounts its volume as it is")
+      out.append("keep the partition 'taisce' (part \(keepTaisce.index + 1), \(GPT.sizeText(GPT.byteCount(keepTaisce.sectors, size)))): fs mounts its volume as it is")
       return out
     }
-    out.append(taisceSectors.map { "make a partition 'taisce' of \(GPT.sizeText($0 * size)) in free space" }
+    out.append(taisceSectors.map { "make a partition 'taisce' of \(GPT.sizeText(GPT.byteCount($0, size))) in free space" }
       ?? "make a partition 'taisce' of the largest free space left")
     return out
   }
+}
+
+/// The name sd(3) serves the partition starting at sector `first` under,
+/// as its unit's `ctl` lists it (`part NAME START END`); nil if it lists
+/// none there. The table's own name isn't it: sd(3) changes spaces and
+/// numbers a second of one name.
+public func servedPartitionName(ctl: String, first: UInt64) -> String? {
+  for line in ctl.utf8.split(separator: 0x0A) {
+    let w = line.split(separator: 0x20).map { String(decoding: $0, as: UTF8.self) }
+    guard w.count == 4, NodeIPC.same(w[0], "part"), !NodeIPC.same(w[1], "data") else { continue }
+    var start: UInt64 = 0, digits = !w[2].utf8.isEmpty
+    for d in w[2].utf8 {
+      guard d >= 0x30, d <= 0x39, start < UInt64.max / 10 - 1 else {
+        digits = false
+        break
+      }
+      start = start * 10 + UInt64(d - 0x30)
+    }
+    if digits, start == first { return w[1] }
+  }
+  return nil
 }

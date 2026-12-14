@@ -42,7 +42,7 @@ import Virtio
         lines.append("the device bypasses the IOMMU (no ACCESS_PLATFORM)")
         throw Status.notSupported
       }
-      let mib = (disk.sectors * UInt64(disk.sectorSize)) >> 20
+      let mib = disk.sectors / UInt64(max((1 << 20) / disk.sectorSize, 1))
       let flushes = disk.features & Block.Feature.flush != 0
       lines.append("\(disk.sectors) sectors (\(mib) MiB)\(disk.readOnly ? ", read-only" : "")"
         + "\(flushes ? ", a cache to flush" : ""), \(irq.msix ? "MSI-X" : "INTx")")

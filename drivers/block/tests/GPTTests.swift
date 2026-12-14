@@ -131,7 +131,7 @@ func foreignImage(sectorSize: Int = 512) throws -> [UInt8] {
     try t.delete("Basic data")
     #expect(t.free() == [GPT.Extent(first: one + mib(16, sectorSize), last: one + mib(48, sectorSize) - 1),
                          GPT.Extent(first: one + mib(64, sectorSize), last: t.lastUsable)])
-    apply(t.writes(), to: &image)
+    apply(t.writes().flatMap { $0 }, to: &image)
     #expect(try #require(table(of: image, sectorSize: sectorSize)).free().count == 2)
   }
 }
@@ -145,7 +145,7 @@ func foreignImage(sectorSize: Int = 512) throws -> [UInt8] {
     let new = try t.create(name: "taisce", type: GPT.taisceType, sectors: nil, guid: [UInt8](repeating: 0x77, count: 16))
     let one = mib(1, sectorSize)
     #expect(new.first == one + mib(64, sectorSize) && new.last == t.lastUsable && new.index == 3)
-    let writes = t.writes()
+    let writes = t.writes().flatMap { $0 }
     // Only the table's sectors are written, not one of a partition's.
     let first = Int(t.firstUsable) * sectorSize, end = (Int(t.lastUsable) + 1) * sectorSize
     for w in writes { #expect(Int(w.offset) + w.bytes.count <= first || Int(w.offset) >= end) }
@@ -165,9 +165,12 @@ func foreignImage(sectorSize: Int = 512) throws -> [UInt8] {
     #expect(GPT.le(image, last + 24, 8) == UInt64(image.count / sectorSize - 1) && GPT.le(image, last + 32, 8) == 1)
     #expect(GPT.le(image, last + 72, 8) == after.backupEntriesAt)
     #expect(UInt32(GPT.le(image, last + 88, 4)) == UInt32(GPT.le(image, sectorSize + 88, 4)))
-    // The checksums are right: a flipped bit in the entries is no table.
+    // The checksums are right: a flipped bit in the entries has the backup
+    // read in the primary's place, and one in both is no table.
     var bad = image
     bad[Int(after.entriesAt) * sectorSize + 3 * 128 + 33] ^= 1
+    #expect(table(of: bad, sectorSize: sectorSize)?.fromBackup == true)
+    bad[Int(after.backupEntriesAt) * sectorSize + 3 * 128 + 33] ^= 1
     #expect(table(of: bad, sectorSize: sectorSize) == nil)
     // The disk's GUID and the protective MBR stay as they were.
     #expect(after.diskGUID == t.diskGUID && Array(image[0..<sectorSize]) == Array(before[0..<sectorSize]))
@@ -184,7 +187,7 @@ func foreignImage(sectorSize: Int = 512) throws -> [UInt8] {
   #expect(b.first == mib(65))  // 30 MiB don't fit in the 24 MiB the hole has left
   let c = try t.create(name: "c", type: GPT.taisceType, sectors: nil, guid: [UInt8](repeating: 3, count: 16))
   #expect(c.first == mib(65 + 30) && c.last == t.lastUsable)  // the rest of the largest run
-  apply(t.writes(), to: &image)
+  apply(t.writes().flatMap { $0 }, to: &image)
   #expect(try #require(table(of: image)).used.map(\.name) == ["EFI System", "a", "freebsd-ufs", "b", "c"])
 }
 
@@ -233,7 +236,7 @@ func foreignImage(sectorSize: Int = 512) throws -> [UInt8] {
   #expect(throws: GPT.Failure.self) { try t.create(name: "more", type: GPT.taisceType, sectors: 2048, guid: more) }
   try t.delete("p77")
   try t.create(name: "more", type: GPT.taisceType, sectors: 2048, guid: more)
-  apply(t.writes(), to: &image)
+  apply(t.writes().flatMap { $0 }, to: &image)
   #expect(try #require(table(of: image)).used.count == 128)
 }
 
@@ -245,7 +248,7 @@ func foreignImage(sectorSize: Int = 512) throws -> [UInt8] {
   #expect(t.entry(2) == GPT.Entry(index: 2, type: ufs.type, unique: ufs.unique, first: ufs.first, last: ufs.last,
                                   attributes: ufs.attributes, name: "bsd"))
   try t.delete("#2")
-  apply(t.writes(), to: &image)
+  apply(t.writes().flatMap { $0 }, to: &image)
   let after = try #require(table(of: image))
   #expect(after.used.map(\.name) == ["EFI System", "bsd"])
   #expect(throws: GPT.Failure.self) { try after.find("#2") }
@@ -272,7 +275,7 @@ func foreignImage(sectorSize: Int = 512) throws -> [UInt8] {
   var image = try foreignImage()
   var t = try #require(table(of: image))
   try t.create(name: "Ünï😀", type: GPT.taisceType, sectors: 2048, guid: [UInt8](repeating: 1, count: 16))
-  apply(t.writes(), to: &image)
+  apply(t.writes().flatMap { $0 }, to: &image)
   #expect(try #require(table(of: image)).entry(3)?.name == "Ünï😀")
 }
 
@@ -283,21 +286,21 @@ func foreignImage(sectorSize: Int = 512) throws -> [UInt8] {
   let image = try foreignImage()
   disk.storage.withLock { s in s.replaceSubrange(0..<image.count, with: image) }
   let s = try Served(disk)
-  #expect(try s.names() == ["ctl", "data", "EFI System", "Basic data", "freebsd-ufs"])
+  #expect(try s.names() == ["ctl", "data", "EFI_System", "Basic_data", "freebsd-ufs"])
   var t = try #require(table(of: image))
   try t.delete("Basic data")
   try t.create(name: "taisce", type: GPT.taisceType, sectors: nil, guid: [UInt8](repeating: 3, count: 16))
   var data = try s.open("data")
-  for w in t.writes() { #expect(try data.write(offset: w.offset, w.bytes) == UInt32(w.bytes.count)) }
+  for w in t.writes().flatMap({ $0 }) { #expect(try data.write(offset: w.offset, w.bytes) == UInt32(w.bytes.count)) }
   // The table is read when asked: its writes change nothing until ctl says.
-  #expect(try s.names() == ["ctl", "data", "EFI System", "Basic data", "freebsd-ufs"])
+  #expect(try s.names() == ["ctl", "data", "EFI_System", "Basic_data", "freebsd-ufs"])
   var ctl = try s.open("ctl")
   // A partition open: refused, and the partitions as they were.
   do {
-    var held = try s.open("EFI System")
+    var held = try s.open("EFI_System")
     _ = try held.stat(fields: 0)
     #expect(throws: (any Error).self) { try ctl.write(offset: 0, Array("reread".utf8)) }
-    #expect(try s.names() == ["ctl", "data", "EFI System", "Basic data", "freebsd-ufs"])
+    #expect(try s.names() == ["ctl", "data", "EFI_System", "Basic_data", "freebsd-ufs"])
   }
   // Closed, it is read again (the unit learns of a close on its dispatcher's thread).
   var done = false
@@ -305,7 +308,7 @@ func foreignImage(sectorSize: Int = 512) throws -> [UInt8] {
     do { _ = try ctl.write(offset: 0, Array("reread".utf8)); done = true } catch { usleep(1000) }
   }
   #expect(done)
-  #expect(try s.names() == ["ctl", "data", "EFI System", "taisce", "freebsd-ufs"])
+  #expect(try s.names() == ["ctl", "data", "EFI_System", "taisce", "freebsd-ufs"])
   #expect(try ctl.readText().contains("part taisce \(mib(65)) \(t.lastUsable + 1)\n"))
   // The new partition serves, and its bytes are the disk's.
   var taisce = try s.open("taisce")
@@ -313,8 +316,12 @@ func foreignImage(sectorSize: Int = 512) throws -> [UInt8] {
   #expect(try taisce.write(offset: 0, block) == 4096)
   #expect(disk.bytes(mib(65), 4096) == block)
   _ = consume taisce
-  // `data` and `ctl` open do not keep it; a table that fails its checks is no table.
-  disk.storage.withLock { s in s[512 + 16] ^= 1 }
+  // `data` and `ctl` open do not keep it; a table whose two copies fail
+  // their checks is no table.
+  disk.storage.withLock { s in
+    s[512 + 16] ^= 1
+    s[s.count - 512 + 16] ^= 1
+  }
   var again = false
   for _ in 0..<5000 where !again {
     do { _ = try ctl.write(offset: 0, Array("reread".utf8)); again = true } catch { usleep(1000) }
@@ -322,4 +329,91 @@ func foreignImage(sectorSize: Int = 512) throws -> [UInt8] {
   #expect(again)
   #expect(try s.names() == ["ctl", "data"])
   #expect(throws: (any Error).self) { try ctl.write(offset: 0, Array("rereadx".utf8)) }
+}
+
+// MARK: Crafted and damaged tables
+
+/// A header of a new 16 MiB table, changed by `edit` and its checksum made
+/// again.
+func crafted(_ image: inout [UInt8], header sector: Int, _ edit: (inout [UInt8]) -> Void) {
+  var h = Array(image[(sector * 512)..<(sector * 512 + 512)])
+  edit(&h)
+  GPT.put(&h, 16, 0, 4)
+  GPT.put(&h, 16, UInt64(GPT.crc32(h[0..<92])), 4)
+  image.replaceSubrange((sector * 512)..<(sector * 512 + 512), with: h)
+}
+
+func newImage() throws -> [UInt8] {
+  var image = [UInt8](repeating: 0, count: 16 << 20)
+  apply(try GPT.table([GPT.Partition(name: "p", sectors: 2048)], sectors: UInt64(image.count / 512)) {
+    [UInt8](repeating: 3, count: 16)
+  }, to: &image)
+  return image
+}
+
+/// The reader asks for no more sectors than the disk has, whatever the
+/// header says its entries take (sd(3) allocates what is asked for).
+@Test func anEntryArrayLargerThanTheDiskIsNotAskedFor() throws {
+  var image = try newImage()
+  crafted(&image, header: 1) { h in
+    GPT.put(&h, 80, 1024, 4)
+    GPT.put(&h, 84, 1 << 26, 4)  // 64 MiB an entry
+  }
+  var most = 0
+  _ = GPT.Table.read(sectorSize: 512, sectors: UInt64(image.count / 512)) { sector, count in
+    most = Swift.max(most, count)
+    let at = Int(sector) * 512
+    return count <= 64 && at + count * 512 <= image.count ? Array(image[at..<(at + count * 512)]) : nil
+  }
+  #expect(most <= image.count / 512, "asked for \(most) sectors")
+}
+
+/// A backup header that puts its entries at the last 64-bit sector is a
+/// bad backup, not a trap.
+@Test func aBackupHeadersEntrySectorDoesNotOverflow() async {
+  await #expect(processExitsWith: .success) {
+    var image = try newImage()
+    crafted(&image, header: image.count / 512 - 1) { h in GPT.put(&h, 72, .max, 8) }
+    _ = table(of: image)
+  }
+}
+
+/// An entry that ends at the last 64-bit sector doesn't trap the free-space
+/// walk (`disk list`, the installer).
+@Test func anEntryEndingAtTheLastSectorNumberDoesNotTrap() async {
+  await #expect(processExitsWith: .success) {
+    var image = try newImage()
+    GPT.put(&image, 2 * 512 + 40, .max, 8)
+    let crc = GPT.crc32(Array(image[1024..<(1024 + 16384)]))
+    crafted(&image, header: 1) { h in GPT.put(&h, 88, UInt64(crc), 4) }
+    guard let t = table(of: image) else { return }
+    _ = t.free()
+  }
+}
+
+/// A primary that fails its checks has the backup read in its place, which
+/// is not edited.
+@Test func aDamagedPrimaryIsReadFromTheBackupAndNotEdited() throws {
+  var image = try newImage()
+  let good = table(of: image)!
+  #expect(!good.fromBackup)
+  image[512 + 16] ^= 1
+  var t = try #require(table(of: image))
+  #expect(t.fromBackup && GPT.same(t.used, good.used))
+  #expect(throws: GPT.Failure.self) { try t.delete("p") }
+  #expect(throws: GPT.Failure.self) {
+    try t.create(name: "q", type: GPT.taisceType, sectors: 2048, guid: [UInt8](repeating: 4, count: 16))
+  }
+  image[image.count - 512 + 16] ^= 1
+  #expect(table(of: image) == nil)
+}
+
+/// The backup copy is written and made durable before the primary: the two
+/// groups `writes` gives, which `disk` flushes between.
+@Test func theBackupIsItsOwnGroupOfWrites() throws {
+  let t = table(of: try newImage())!
+  let groups = t.writes()
+  #expect(groups.count == 2)
+  #expect(groups[0].allSatisfy { $0.offset >= t.backupEntriesAt * 512 })
+  #expect(groups[1].allSatisfy { $0.offset < t.backupEntriesAt * 512 })
 }

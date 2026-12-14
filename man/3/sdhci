@@ -42,9 +42,11 @@ Where no GPIO controller runs, or it refuses the watch, the log says so and the 
 Requests go through it one at a time: each copies its data through 128 KiB of memory the controller reaches through its own DMA, which an ADMA2 table of 32-bit descriptors covers in pieces of 32 KiB, and is CMD17 or CMD24 for one sector, CMD18 or CMD25 for more, ended by the controller's CMD12.
 A larger request is several pieces, and requests wait their turn in order.
 A high capacity card is addressed by sector, a standard one by byte.
-A write is on the card when its busy ends, before it is answered; a flush is answered at once.
+A transfer the controller ends well is judged by the card's status as well: the data command's response, and after a write CMD13's, since a card programs what it took after it has answered; a write is answered once both are clean, and a flush is answered at once.
+A card whose CSD write protects it (`PERM_WRITE_PROTECT` or `TMP_WRITE_PROTECT`) is served read-only.
 The controller's interrupt ends each piece, and the driver also polls every 50 ms against a lost one.
-An error resets the controller's command and data lines and fails the request.
+An error resets the controller's command and data lines, stops the card's transfer (CMD12), reads its status (CMD13) and fails the request.
+A request past its deadline (sd(3)) is first taken as the controller ended it, if it did; else its transfer is stopped the same way, and everything outstanding fails.
 Where devmgr says the device's DMA isn't coherent (the K1's), the memory is uncached.
 
 # FILES
@@ -55,7 +57,7 @@ The driver's tree is served in devmgr(8)'s, at `drivers/sdhci-<address>`.
   The card's sd(3) directory, which devmgr binds at `/dev/sdM`<n>; `ctl`'s `inquiry` is the card's or eMMC's product name from its CID.
 : `status`
   Read only.
-  `kind` (`sd` or `emmc`), `card` (its product name), `width` (the bus's bits), `sectors`, `capacity` (`high` or `standard`), `clock` (the card's, in Hz), `mode` (`default speed`, `high speed`, `SDR25`, `SDR50` or `SDR104`), `signalling` (`3.3 V` or `1.8 V`), `receive-delay <code> window <first>-<last>` where it was tuned, and `version` (the controller's specification), a line each; then the counts: `requests <n> failures <n>`, a request being a piece, with `last error 0x<n>` (the error status) after any failure, and `interrupts <n> polls <n>`, and with a card detect, `card-detect present|absent edges <n>`, the edges since the driver started.
+  `kind` (`sd` or `emmc`), `card` (its product name), `width` (the bus's bits), `sectors`, `capacity` (`high` or `standard`), `clock` (the card's, in Hz), `mode` (`default speed`, `high speed`, `SDR25`, `SDR50` or `SDR104`), `signalling` (`3.3 V` or `1.8 V`), `receive-delay <code> window <first>-<last>` where it was tuned, and `version` (the controller's specification), a line each; then the counts: `requests <n> failures <n>`, a request being a piece, with `last error 0x<n>` (the error status) and `card status 0x<n>` (the card's error bits, where it was the card that said the transfer failed) after any failure, and `interrupts <n> polls <n>`, and with a card detect, `card-detect present|absent edges <n>`, the edges since the driver started.
   If setup failed, the controller's version and base clock and the step that failed, then `FAILED: status <n>`.
   The driver's line in the log also gives what bring-up passed over, whether or not it then failed: a switch to 1.8 V that failed, with CMD and DAT[3:0]'s levels at each of its steps, or a UHS mode that failed and why, a supply that refused.
 

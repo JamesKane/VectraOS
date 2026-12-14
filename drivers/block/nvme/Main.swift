@@ -37,8 +37,8 @@ import Sys
       config.store16(4, config.load16(4) | 0x6)
       if let pcie = pciCapability(config, 0x10) { config.store16(pcie + 8, config.load16(pcie + 8) & ~UInt16(0x10)) }
       let irq = try PCIInterrupt(resources, config: config)
-      let disk = try NvmeDisk(try resources.map(bar: 0), memory: PinnedMemory(bti: bti))
-      let mib = (disk.sectors * UInt64(disk.sectorSize)) >> 20
+      let disk = try NvmeDisk(MappedRegisters(try resources.map(bar: 0)), memory: PinnedMemory(bti: bti))
+      let mib = disk.sectors / UInt64(max((1 << 20) / disk.sectorSize, 1))
       lines.append("\(disk.model), namespace \(disk.namespace): \(disk.sectors) sectors of \(disk.sectorSize) "
         + "(\(mib) MiB)\(disk.writeCache ? ", a cache to flush" : ""), \(irq.msix ? "MSI-X" : "INTx")")
       let thread = try InterruptThread(irq.handle, lossy: !irq.msix) { _, ack in

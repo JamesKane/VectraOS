@@ -62,6 +62,17 @@ attached buffers), which D82 replaced.
   `sd F`: 9front's for virtio), and `n` counts that letter's units. So
   the first virtio disk is `/dev/sdF0`.
 
+**A deadline** (added 2026-12-14, component review): the sd library
+times every request it gives a `Disk`, 30 s and a second for each MiB
+outstanding with it, and calls `Disk.reset()` when one is past it, once
+for that request; its clock is passed in, so its check moves time by
+hand. NVMe and SDHCI reset their controllers, which stops their DMA, and
+fail everything outstanding. virtio-blk only logs: its slots' memory is
+the device's until it answers. A USB stick's transfers are timed out by
+the bus. Rejected: a timer in each driver (one mechanism for the job), and
+a `reset` with a default that does nothing (a driver would get the
+deadline and no answer without saying so).
+
 **Checks.**
 - BlockTests (hosted), over a memory Disk that records its requests:
   - `ctl`'s lines;

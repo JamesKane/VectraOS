@@ -62,12 +62,15 @@ extension DeviceTreeBus {
     label(tree, root, path: "", depth: 0, &phandles)
     let paths = devices.map { $0.path }
     var out: [TreeCPU] = []
+    let addressCells = cellCount(tree, cpus, "#address-cells", 1)
     var node = tree.firstChild(of: cpus)
     while let n = node {
       node = tree.nextSibling(of: n)
       guard tree.isEnabled(n), strings(tree, n, "device_type").contains(where: { same($0, "cpu") }),
-        let hart = tree.u32(n, "reg")
+        addressCells >= 1, let reg = tree.property(n, "reg"), reg.count >= 4 * addressCells,
+        let id = cells(tree, reg.lowerBound, addressCells), id <= UInt64(UInt32.max)
       else { continue }
+      let hart = UInt32(id)
       let path = "/cpus/" + string(tree, tree.name(of: n))
       var scratch = TreeDevice(path: path, name: "", compatibles: [])
       links(tree, n, phandles, paths, &scratch)

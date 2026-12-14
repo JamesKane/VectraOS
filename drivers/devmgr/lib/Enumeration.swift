@@ -73,7 +73,7 @@ public func loadNamespace<C: ConfigSpace>(_ set: TableSet, host: MachineHost<C>,
   // provider.
   for (i, d) in linkedNodes.enumerated() {
     guard let clka = try? ns.childValue(d, "CLKA", host: host) else { continue }
-    for c in PlatformTables.clockLookups(clka) {
+    for c in PlatformTables.clockLookups(clka, in: ns) {
       guard let j = linkedNodes.firstIndex(of: c.consumer) else { continue }
       result.devices[j].links.append(DeviceLink(kind: "clock", name: c.name, provider: result.devices[i].path, cells: [c.index]))
     }
@@ -119,13 +119,13 @@ public func link<C: ConfigSpace>(_ device: inout Device.ACPIDevice, _ ns: inout 
   for p in properties {
     if p.name.elementsEqual("shmem".utf8) || p.name.elementsEqual("mboxes".utf8) {
       let role = String(decoding: p.name, as: UTF8.self)
-      for n in TDACPI.Namespace.referencedNodes(p.value) {
+      for n in ns.referencedNodes(p.value) {
         for r in mmioRanges(&ns, n, host: host) { device.linked.append(Device.LinkedRange(role: role, base: r.base, size: r.size)) }
       }
     } else if p.name.elementsEqual("dp_phy".utf8) {
       // A DisplayPort transmitter's PHY: a child of the PHY's device names
       // its port, and the PHY's registers are that device's (D146).
-      for n in TDACPI.Namespace.referencedNodes(p.value) where ns.nodes[n].parent >= 0 {
+      for n in ns.referencedNodes(p.value) where ns.nodes[n].parent >= 0 {
         for r in mmioRanges(&ns, ns.nodes[n].parent, host: host) {
           device.linked.append(Device.LinkedRange(role: "phy", base: r.base, size: r.size))
         }
@@ -134,11 +134,11 @@ public func link<C: ConfigSpace>(_ device: inout Device.ACPIDevice, _ ns: inout 
       // The Sky1's audio CRU, a register window of its own device
       // (CIXHA018) that the audio clock and reset units name (sky1-audio
       // 00 §0.6.1): its driver's registers.
-      for n in TDACPI.Namespace.referencedNodes(p.value) {
+      for n in ns.referencedNodes(p.value) {
         for r in mmioRanges(&ns, n, host: host) { device.linked.append(Device.LinkedRange(role: "cru", base: r.base, size: r.size)) }
       }
     } else if p.name.elementsEqual("power-supply".utf8) {
-      supplies += TDACPI.Namespace.referencedNodes(p.value)
+      supplies += ns.referencedNodes(p.value)
     } else if p.name.elementsEqual("power-domains".utf8) {
       device.usesSCMI = true
       // A reference to the SCMI agent's performance protocol (a child
@@ -148,7 +148,7 @@ public func link<C: ConfigSpace>(_ device: inout Device.ACPIDevice, _ ns: inout 
       // they named others' (the GPU's 0 is the audio domain, §1.3.3).
       // Only a power domain is in the graph (PowerOrder.swift).
       var performance = false
-      for n in TDACPI.Namespace.referencedNodes(p.value) {
+      for n in ns.referencedNodes(p.value) {
         let props = (try? ns.deviceProperties(n, host: host)) ?? []
         if PlatformTables.isPerformanceProtocol(props) { performance = true }
       }
@@ -160,7 +160,7 @@ public func link<C: ConfigSpace>(_ device: inout Device.ACPIDevice, _ ns: inout 
   if let rstl = try? ns.childValue(d, "RSTL", host: host) {
     // The controller's page is its driver's alone (D167): a device resets
     // through the provider, never by a range of its own.
-    for r in PlatformTables.resets(rstl) {
+    for r in PlatformTables.resets(rstl, in: ns) {
       device.links.append(DeviceLink(kind: "reset", name: r.name, provider: String(decoding: ns.path(r.controller), as: UTF8.self),
                                      cells: [r.index]))
     }

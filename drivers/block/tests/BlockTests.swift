@@ -11,7 +11,7 @@ import Foundation
 import FsServer
 import IPC
 import Node
-import Sd
+@testable import Sd
 import Sys
 import Taisce
 import Testing
@@ -69,6 +69,8 @@ final class RecordedDisk: Disk, @unchecked Sendable {
     }
     if stopped.withLock({ $0 }) || !later { work() } else { held.withLock { $0.append(work) } }
   }
+
+  func reset() {}
 
   func flush(done: @escaping @Sendable (NodeIPC.NodeError?) -> Void) {
     if inFlight.withLock({ $0 }) != 0 { flushedEarly.withLock { $0 = true } }
@@ -333,4 +335,152 @@ func writeGPT(_ disk: RecordedDisk, _ parts: [(String, UInt64, UInt64)]) {
     if case .remote(let e) = error { refused = e }
   }
   #expect(refused == .badName)
+}
+
+// MARK: Hostile disks, and the deadline
+
+/// A disk that claims `sectors` and reads as zeros: what a device's
+/// capacity field can say (virtio's and NVMe's 64 bits, SCSI's READ
+/// CAPACITY(16)).
+final class VastDisk: Disk, @unchecked Sendable {
+  let name = "vast"
+  let sectors: UInt64
+  let sectorSize = 512
+  let readOnly = false
+  init(_ sectors: UInt64) { self.sectors = sectors }
+  func start(_ op: SdOp, sector: UInt64, _ data: SectorBuffer, done: @escaping @Sendable (NodeIPC.NodeError?) -> Void) {
+    data.bytes.initializeMemory(as: UInt8.self, repeating: 0)
+    done(nil)
+  }
+  func flush(done: @escaping @Sendable (NodeIPC.NodeError?) -> Void) { done(nil) }
+  func reset() {}
+}
+
+/// A capacity whose bytes don't fit 64 bits is not to end the driver (a
+/// USB stick's ends xhci, keyboard and all).
+@Test func aCapacityPastWhatBytesCanCountDoesNotEndTheDriver() async {
+  await #expect(processExitsWith: .success) {
+    let s = try Served(VastDisk(1 << 56))
+    var data = try s.open("data")
+    _ = try? data.stat(fields: NodeIPC.Fields.size)
+  }
+}
+
+/// A disk whose reads can be made to fail.
+final class FailingDisk: Disk, @unchecked Sendable {
+  let base = RecordedDisk(sectors: 4096)
+  let fail = Locked(false)
+  var name: String { base.name }
+  var sectors: UInt64 { base.sectors }
+  var sectorSize: Int { base.sectorSize }
+  var readOnly: Bool { false }
+  func start(_ op: SdOp, sector: UInt64, _ data: SectorBuffer, done: @escaping @Sendable (NodeIPC.NodeError?) -> Void) {
+    if op == .read && fail.withLock({ $0 }) { return done(.io) }
+    base.start(op, sector: sector, data, done: done)
+  }
+  func flush(done: @escaping @Sendable (NodeIPC.NodeError?) -> Void) { base.flush(done: done) }
+  func reset() {}
+}
+
+/// A `reread` whose reads fail says so and keeps the partitions, rather
+/// than taking the failure for a disk with no table.
+@Test func aRereadThatCannotReadTheTableFails() throws {
+  let disk = FailingDisk()
+  writeGPT(disk.base, [("taisce", 100, 1099)])
+  let s = try Served(disk)
+  disk.fail.withLock { $0 = true }
+  var ctl = try s.open("ctl")
+  #expect(throws: (any Error).self) { try ctl.write(offset: 0, Array("reread".utf8)) }
+  #expect(s.unit.partitions.map(\.name) == ["data", "taisce"])
+}
+
+/// A partition's name from the table adds no line of its own to ctl.
+@Test func aPartitionsNameAddsNoLineToCtl() throws {
+  let disk = RecordedDisk(sectors: 4096)
+  writeGPT(disk, [("x\npart data 34 100", 200, 299)])
+  let s = try Served(disk)
+  var ctl = try s.open("ctl")
+  let parts = try ctl.readText().split(separator: "\n").filter { $0.hasPrefix("part ") }
+  #expect(parts.count == 2, "ctl has \(parts)")
+}
+
+/// Every partition is served under a name of its own, so each can be
+/// opened: the number that tells a second of one name apart may make a
+/// name another entry already has.
+@Test func everyPartitionHasANameOfItsOwn() throws {
+  let disk = RecordedDisk(sectors: 4096)
+  writeGPT(disk, [("x3", 100, 199), ("x", 200, 299), ("x", 300, 399)])
+  let s = try Served(disk)
+  let names = s.unit.partitions.map(\.name)
+  #expect(Set(names).count == names.count, "names \(names)")
+}
+
+/// Spaces and control bytes in a name are served as `_`, so a `ctl` line is
+/// four words.
+@Test func spacesInANameAreServedAsUnderscores() throws {
+  let disk = RecordedDisk(sectors: 4096)
+  writeGPT(disk, [("EFI System", 100, 199), ("EFI System", 200, 299)])
+  let s = try Served(disk)
+  #expect(s.unit.partitions.map(\.name) == ["data", "EFI_System", "EFI_System2"])
+}
+
+/// A disk that answers nothing until it is reset, which fails what it holds.
+final class SilentDisk: Disk, @unchecked Sendable {
+  let name = "silent0"
+  let sectors: UInt64 = 1 << 20
+  let sectorSize = 512
+  let readOnly = false
+  let held = Locked<[@Sendable (NodeIPC.NodeError?) -> Void]>([])
+  let resets = Locked(0)
+  func start(_ op: SdOp, sector: UInt64, _ data: SectorBuffer, done: @escaping @Sendable (NodeIPC.NodeError?) -> Void) {
+    held.withLock { $0.append(done) }
+  }
+  func flush(done: @escaping @Sendable (NodeIPC.NodeError?) -> Void) { held.withLock { $0.append(done) } }
+  func reset() {
+    resets.withLock { $0 += 1 }
+    let all = held.withLock { h in
+      defer { h = [] }
+      return h
+    }
+    for done in all { done(.io) }
+  }
+}
+
+/// A request unanswered for 30 s, and a second for each MiB outstanding
+/// with it, has its disk reset, once; one answered in time doesn't.
+@Test func aRequestPastItsDeadlineResetsItsDisk() {
+  let time = Locked<Int64>(0)
+  let deadline = SdDeadline(now: { time.withLock { $0 } }, watches: false)
+  let disk = SilentDisk()
+  let watched = Watched(disk, deadline)
+  let answers = Locked<[NodeIPC.NodeError?]>([])
+  var small = [UInt8](repeating: 0, count: 512)
+  var large = [UInt8](repeating: 0, count: 4 << 20)
+  small.withUnsafeMutableBytes { b in
+    watched.start(.read, sector: 0, unsafe SectorBuffer(b)) { e in answers.withLock { $0.append(e) } }
+    time.withLock { $0 = 29_000_000_000 }
+    deadline.check()
+    #expect(disk.resets.withLock { $0 } == 0)
+    time.withLock { $0 = 30_000_000_000 }
+    deadline.check()
+    deadline.check()
+    #expect(disk.resets.withLock { $0 } == 1)
+    #expect(answers.withLock { $0 } == [.io])
+  }
+  large.withUnsafeMutableBytes { b in
+    watched.start(.write, sector: 0, unsafe SectorBuffer(b)) { e in answers.withLock { $0.append(e) } }
+    time.withLock { $0 = 63_000_000_000 }  // 33 s on, of 34
+    deadline.check()
+    #expect(disk.resets.withLock { $0 } == 1)
+    time.withLock { $0 = 64_000_000_000 }
+    deadline.check()
+    #expect(disk.resets.withLock { $0 } == 2)
+  }
+  // Answered in time: nothing to reset for.
+  watched.flush { _ in }
+  let done = disk.held.withLock { $0.removeLast() }
+  done(nil)
+  time.withLock { $0 = 1000_000_000_000 }
+  deadline.check()
+  #expect(disk.resets.withLock { $0 } == 2)
 }

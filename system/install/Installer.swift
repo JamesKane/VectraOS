@@ -141,13 +141,14 @@ enum Installer {
     return found
   }
 
-  /// The file sd(3) serves a partition at: its name, or `part<n>` where the
-  /// name can't be a file's. The unit's `ctl` lists what it serves, by sector.
-  static func partitionPath(_ disk: String, _ e: GPT.Entry, _ ns: Namespace) -> String {
-    for w in lines(ns.readText(disk + "/ctl") ?? "") where w.count == 4 && NodeIPC.same(w[0], "part") {
-      if let first = DiskTool.number(w[2]), first == e.first { return disk + "/" + w[1] }
+  /// The file sd(3) serves a partition at, as the unit's `ctl` lists it by
+  /// sector; never a guess from the table's name, which may be another
+  /// partition's file.
+  static func partitionPath(_ disk: String, _ e: GPT.Entry, _ ns: Namespace) throws(InstallFailure) -> String {
+    guard let name = servedPartitionName(ctl: ns.readText(disk + "/ctl") ?? "", first: e.first) else {
+      throw InstallFailure("\(disk) serves no partition at sector \(e.first)")
     }
-    return disk + "/" + e.name
+    return disk + "/" + name
   }
 
   // MARK: FAT32
@@ -288,7 +289,9 @@ enum Installer {
       }
       guard let t = d.table else { continue }
       for e in t.used where e.type == GPT.efiType {
-        guard var v = try? mount(partitionPath(d.path, e, ns), d.path, sectorSize: d.sectorSize, ns) else { continue }
+        guard let path = try? partitionPath(d.path, e, ns),
+              var v = try? mount(path, d.path, sectorSize: d.sectorSize, ns)
+        else { continue }
         let root = v.root
         guard let croi = (try? v.lookup(root, Array("croi".utf8))) ?? nil, croi.isDirectory,
               (try? v.lookup(croi, Array("bootfs.img".utf8))) ?? nil != nil
@@ -301,7 +304,8 @@ enum Installer {
 
   /// The stick's `\croi\install`, if it has one: the words that answer what the installer asks.
   static func answers(on stick: (disk: FoundDisk, esp: GPT.Entry), _ ns: Namespace) -> [UInt8]? {
-    guard var v = try? mount(partitionPath(stick.disk.path, stick.esp, ns), stick.disk.path, sectorSize: stick.disk.sectorSize, ns)
+    guard let path = try? partitionPath(stick.disk.path, stick.esp, ns),
+          var v = try? mount(path, stick.disk.path, sectorSize: stick.disk.sectorSize, ns)
     else { return nil }
     let root = v.root
     guard let croi = (try? v.lookup(root, Array("croi".utf8))) ?? nil,
@@ -404,7 +408,7 @@ enum Installer {
     // An existing ESP is checked before anything is written, and let go:
     // sd(3) reads the new table only while no partition is open.
     if case .existing(let e) = plan.esp {
-      var v = try mount(partitionPath(target.path, e, ns), target.path, sectorSize: target.sectorSize, ns)
+      var v = try mount(try partitionPath(target.path, e, ns), target.path, sectorSize: target.sectorSize, ns)
       let (free, replaced) = try room(&v, files)
       guard free + replaced >= total else {
         throw InstallFailure("the ESP '\(e.name)' has \(GPT.sizeText(free + replaced)) for the files (\(GPT.sizeText(total))): not enough")
@@ -439,9 +443,10 @@ enum Installer {
       guard reread else { throw InstallFailure(error.text) }
     }
     let sectorBytes = UInt64(target.sectorSize)
-    let taiscePath = partitionPath(target.path, taisce, ns)
+    let taiscePath = try partitionPath(target.path, taisce, ns)
     if case .made = plan.esp {
-      say("made \(partitionPath(target.path, espEntry, ns)): EFI system partition, \(GPT.sizeText(espEntry.sectors * sectorBytes))")
+      let espPath = try partitionPath(target.path, espEntry, ns)
+      say("made \(espPath): EFI system partition, \(GPT.sizeText(espEntry.sectors * sectorBytes))")
     }
     if plan.keepTaisce == nil {
       say("made \(taiscePath): taisce, \(GPT.sizeText(taisce.sectors * sectorBytes))")
@@ -454,11 +459,11 @@ enum Installer {
     // The ESP: made and formatted, or the one that is there; then the files.
     var volume: Volume<NodeFatDevice>
     if case .made = plan.esp {
-      volume = try format(partitionPath(target.path, espEntry, ns), target.path, sectorSize: target.sectorSize,
+      volume = try format(try partitionPath(target.path, espEntry, ns), target.path, sectorSize: target.sectorSize,
                           first: espEntry.first, ns)
       say("formatted the ESP as FAT32")
     } else {
-      volume = try mount(partitionPath(target.path, espEntry, ns), target.path, sectorSize: target.sectorSize, ns)
+      volume = try mount(try partitionPath(target.path, espEntry, ns), target.path, sectorSize: target.sectorSize, ns)
     }
     for f in files {
       let dir = try directory(&volume, f.directory)
@@ -475,7 +480,7 @@ enum Installer {
       if noStick { return }
       throw InstallFailure("installed, but the boot entry's request has nowhere to go (--stick SD names the stick, `--stick none` says there is none)")
     }
-    var sv = try mount(partitionPath(stick.disk.path, stick.esp, ns), stick.disk.path, sectorSize: stick.disk.sectorSize, ns)
+    var sv = try mount(try partitionPath(stick.disk.path, stick.esp, ns), stick.disk.path, sectorSize: stick.disk.sectorSize, ns)
     let croi = try directory(&sv, ["croi"])
     try putText(&sv, request, in: croi, name: "bootentry")
     say("request on the stick, \\croi\\bootentry: place=\(place), the entry for \(loader) on \(espGUID), next")

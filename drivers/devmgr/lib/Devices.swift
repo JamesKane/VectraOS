@@ -226,6 +226,14 @@ public enum DMAPath: Equatable, Sendable {
     return stub ? .passthrough : .none
   }
 
+  /// Whether the stub's BTI may stand in for a unit's that wasn't given:
+  /// only where the unit doesn't cover the device. A claim it refused gives
+  /// the device no DMA, not DMA past the unit.
+  public static func mayStandIn(refused: Status?) -> Bool { refused == nil || refused == .outOfRange }
+
+  /// Whether a `status` note says the BTI is one no IOMMU translates.
+  public static func untranslated(_ note: String) -> Bool { note.utf8.starts(with: "passthrough".utf8) }
+
   /// What `status` says of the BTI's origin, for the stub's kinds.
   public var note: String {
     switch self {

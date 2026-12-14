@@ -82,7 +82,7 @@ public enum GPT {
         guard i == parts.count - 1 else { throw Failure(description: "only the last partition takes the rest") }
         n = end > at ? end - at : 0
       }
-      guard n > 0, at + n <= end else { throw Failure(description: "'\(p.name)' doesn't fit") }
+      guard n > 0, at <= end, n <= end - at else { throw Failure(description: "'\(p.name)' doesn't fit") }
       out.append(LaidOut(name: p.name, first: at, last: at + n - 1))
       at = (at + n + align - 1) / align * align
     }
@@ -158,7 +158,7 @@ public enum GPT {
     public var last: UInt64
     public var attributes: UInt64
     public var name: String
-    public var sectors: UInt64 { last >= first ? last - first + 1 : 0 }
+    public var sectors: UInt64 { last >= first ? GPT.sum(last - first, 1) : 0 }
 
     /// Whether `other` is the same entry in every field. Tier 0 code uses
     /// this and not `==`, which compares names by Unicode equivalence and
@@ -180,7 +180,7 @@ public enum GPT {
   public struct Extent: Equatable, Sendable {
     public var first: UInt64
     public var last: UInt64
-    public var sectors: UInt64 { last - first + 1 }
+    public var sectors: UInt64 { last >= first ? GPT.sum(last - first, 1) : 0 }
   }
 
   /// A disk's table: its header as read, and its entries' sectors. The
@@ -197,44 +197,72 @@ public enum GPT {
     /// Where the backup's entries are; 0 if the backup header isn't at the
     /// disk's last sector, and the table can't be edited.
     public let backupEntriesAt: UInt64
+    /// Read from the backup, the primary failing its checks: served, and
+    /// not edited.
+    public let fromBackup: Bool
 
     /// The table at sector 1 of a disk of `sectors` sectors of
     /// `sectorSize` bytes, `read` giving a run of sectors (nil if it
-    /// can't). Nil if there is no table: no header, or a checksum wrong.
+    /// can't); where that one fails its checks, the backup's, from the
+    /// header at the disk's last sector. Nil if neither is good: no
+    /// header, or a checksum wrong.
     public static func read(sectorSize: Int, sectors: UInt64, _ read: (_ sector: UInt64, _ count: Int) -> [UInt8]?)
       -> Table?
     {
-      guard sectorSize >= 512, sectors > 2, var header = read(1, 1), header.count == sectorSize,
-        Array(header[0..<8]) == signature
-      else { return nil }
+      guard sectorSize >= 512, sectors > 2 else { return nil }
+      let primary = copy(at: 1, sectorSize: sectorSize, sectors: sectors, read)
+      guard let found = primary ?? copy(at: sectors - 1, sectorSize: sectorSize, sectors: sectors, read) else {
+        return nil
+      }
+      let header = found.header, at = found.at, n = found.tableSectors
+      // The backup's entries: where its header, if it's at the last sector
+      // and good, says; else just before it, as UEFI lays them.
+      var backup: UInt64 = 0
+      if primary == nil {
+        backup = at
+      } else if le(header, 32, 8) == sectors - 1, sectors > n + 3 {
+        backup = sectors - 1 - n
+        if let b = sealed(sectors - 1, sectorSize: sectorSize, read) {
+          let at = le(b, 72, 8)
+          if at > 1, at < sectors - 1 - n { backup = at }
+        }
+      }
+      return Table(sectorSize: sectorSize, sectors: sectors, header: header, raw: found.raw, count: found.count,
+                   entrySize: found.entrySize, entriesAt: at, backupEntriesAt: backup, fromBackup: primary == nil)
+    }
+
+    /// The header at `sector`, if its signature and checksum are good.
+    static func sealed(_ sector: UInt64, sectorSize: Int, _ read: (UInt64, Int) -> [UInt8]?) -> [UInt8]? {
+      guard var header = read(sector, 1), header.count == sectorSize, Array(header[0..<8]) == signature else {
+        return nil
+      }
       let headerSize = Int(le(header, 12, 4)), headerCRC = UInt32(le(header, 16, 4))
       guard headerSize >= 92, headerSize <= header.count else { return nil }
       header.replaceSubrange(16..<20, with: [0, 0, 0, 0])
       guard crc32(header[0..<headerSize]) == headerCRC else { return nil }
       header.replaceSubrange(16..<20, with: [UInt8(headerCRC & 0xFF), UInt8(headerCRC >> 8 & 0xFF),
                                               UInt8(headerCRC >> 16 & 0xFF), UInt8(headerCRC >> 24)])
+      return header
+    }
+
+    /// One copy of the table: the header at `sector` and its entries. An
+    /// entry array past 1024 entries of 4 KiB, or past the disk, is no
+    /// table: what is asked for is what the reader allocates.
+    static func copy(at sector: UInt64, sectorSize: Int, sectors: UInt64, _ read: (UInt64, Int) -> [UInt8]?)
+      -> (header: [UInt8], raw: [UInt8], at: UInt64, tableSectors: UInt64, count: Int, entrySize: Int)?
+    {
+      guard let header = sealed(sector, sectorSize: sectorSize, read) else { return nil }
+      // A backup says where it is.
+      guard sector == 1 || le(header, 24, 8) == sector else { return nil }
       let at = le(header, 72, 8), count = Int(le(header, 80, 4)), size = Int(le(header, 84, 4))
-      guard size >= 128, count > 0, count <= 1024, at > 1, at < sectors else { return nil }
+      guard size >= 128, size <= 4096, size & (size - 1) == 0, count > 0, count <= 1024, at > 1, at < sectors else {
+        return nil
+      }
       let n = tableSectors(count: count, entrySize: size, sectorSize: sectorSize)
-      guard let raw = read(at, Int(n)), raw.count == Int(n) * sectorSize,
+      guard n <= sectors - at, let raw = read(at, Int(n)), raw.count == Int(n) * sectorSize,
         crc32(raw[0..<(count * size)]) == UInt32(le(header, 88, 4))
       else { return nil }
-      // The backup's entries: where its header, if it's at the last sector
-      // and good, says; else just before it, as UEFI lays them.
-      var backup: UInt64 = 0
-      if le(header, 32, 8) == sectors - 1, sectors > n + 3 {
-        backup = sectors - 1 - n
-        if var b = read(sectors - 1, 1), b.count == sectorSize, Array(b[0..<8]) == signature {
-          let size = Int(le(b, 12, 4)), crc = UInt32(le(b, 16, 4))
-          if size >= 92, size <= b.count {
-            b.replaceSubrange(16..<20, with: [0, 0, 0, 0])
-            let at = le(b, 72, 8)
-            if crc32(b[0..<size]) == crc, at > 1, at + n < sectors - 1 { backup = at }
-          }
-        }
-      }
-      return Table(sectorSize: sectorSize, sectors: sectors, header: header, raw: raw, count: count, entrySize: size,
-                   entriesAt: at, backupEntriesAt: backup)
+      return (header, raw, at, n, count, size)
     }
 
     /// The first and last sectors partitions may use.
@@ -247,6 +275,9 @@ public enum GPT {
     /// copies of the entries.
     public func checkEditable() throws(Failure) {
       let n = GPT.tableSectors(count: count, entrySize: entrySize, sectorSize: sectorSize)
+      guard !fromBackup else {
+        throw Failure(description: "the primary table is damaged: the backup's is read, and it won't be edited")
+      }
       guard le(header, 24, 8) == 1, backupEntriesAt != 0 else {
         throw Failure(description: "the table's backup isn't at the disk's end: it won't be edited")
       }
@@ -284,16 +315,18 @@ public enum GPT {
       var taken = used.filter { $0.first <= $0.last }.map { ($0.first, $0.last) }
       taken.sort { $0.0 < $1.0 }
       var out: [Extent] = []
+      // No further than the disk, whatever the header says.
+      let usable = Swift.min(lastUsable, sectors - 1)
       func gap(_ from: UInt64, _ to: UInt64) {
-        let start = (from + align - 1) / align * align
-        if start <= to, to - start + 1 >= align { out.append(Extent(first: start, last: to)) }
+        let start = GPT.sum(from, align - 1) / align * align
+        if start <= to, to - start >= align - 1 { out.append(Extent(first: start, last: to)) }
       }
       var cursor = firstUsable
       for (first, last) in taken {
-        if first > cursor { gap(cursor, Swift.min(first - 1, lastUsable)) }
-        if last + 1 > cursor { cursor = last + 1 }
+        if first > cursor { gap(cursor, Swift.min(first - 1, usable)) }
+        if last >= cursor { cursor = GPT.sum(last, 1) }
       }
-      if cursor <= lastUsable { gap(cursor, lastUsable) }
+      if cursor <= usable { gap(cursor, usable) }
       return out
     }
 
@@ -325,7 +358,7 @@ public enum GPT {
           throw Failure(description: "sector \(start) isn't in free space")
         }
         first = start
-        last = want.map { start + $0 - 1 } ?? run.last
+        last = want.map { $0 == 0 ? start : GPT.sum(start, $0 - 1) } ?? run.last
         guard want != 0, last >= first, last <= run.last else { throw Failure(description: "no room there for it") }
       } else if let want {
         guard want > 0, let run = runs.first(where: { $0.sectors >= want }) else {
@@ -395,10 +428,11 @@ public enum GPT {
       return entry(e.index)!
     }
 
-    /// The sectors to write, in this order, each its offset in bytes and
-    /// its bytes: the backup's entries and header, then the primary's, so
-    /// that a table is good at every step, an old one or the new.
-    public func writes() -> [(offset: UInt64, bytes: [UInt8])] {
+    /// The sectors to write, each its offset in bytes and its bytes, in
+    /// two groups: the backup's entries and header, then the primary's.
+    /// Each group is made durable before the next is written, so that one
+    /// copy is good at every step, the old table or the new.
+    public func writes() -> [[(offset: UInt64, bytes: [UInt8])]] {
       let size = UInt64(sectorSize)
       let tableCRC = UInt64(GPT.crc32(raw[0..<(count * entrySize)]))
       let last = sectors - 1
@@ -414,10 +448,8 @@ public enum GPT {
       GPT.put(&backup, 32, 1, 8)
       GPT.put(&backup, 72, backupEntriesAt, 8)
       return [
-        (backupEntriesAt * size, raw),
-        (last * size, seal(backup)),
-        (entriesAt * size, raw),
-        (size, seal(header)),
+        [(backupEntriesAt * size, raw), (last * size, seal(backup))],
+        [(entriesAt * size, raw), (size, seal(header))],
       ]
     }
   }
@@ -515,6 +547,19 @@ public enum GPT {
   }
 
   // MARK: Sizes
+
+  /// `a + b`, or the largest count if that is past it: a table's numbers
+  /// are the disk's to say.
+  public static func sum(_ a: UInt64, _ b: UInt64) -> UInt64 {
+    let (n, over) = a.addingReportingOverflow(b)
+    return over ? .max : n
+  }
+
+  /// `sectors` of `size` bytes, in bytes, or the largest count.
+  public static func byteCount(_ sectors: UInt64, _ size: UInt64) -> UInt64 {
+    let (n, over) = sectors.multipliedReportingOverflow(by: size)
+    return over ? .max : n
+  }
 
   /// A size of bytes: digits, then `K`, `M`, `G` or `T` (binary), or none.
   public static func bytes(_ text: String) -> UInt64? {

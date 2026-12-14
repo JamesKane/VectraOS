@@ -12,6 +12,10 @@
 // its slot. A request larger than a chunk takes several slots and ends
 // when the last does; one that finds no slot free waits, in order.
 //
+// A request past its deadline resets the controller (CC.EN off, its
+// queues made again) and fails everything outstanding. The queues' memory
+// is let go only once the controller is off.
+//
 // Two threads drive it: the dispatcher's starts requests (`start`,
 // `flush`), the interrupt's ends them (`serviceInterrupt`). One lock
 // covers the I/O queues and the slots; `done` is called after it drops.
@@ -54,16 +58,23 @@ enum Nvme {
       let cq = try unsafe memory.allocate(bytes: entries * 16)
       self.id = id
       self.entries = entries
-      submissions = unsafe UInt(bitPattern: sq.pointer)
-      submissionsBus = unsafe sq.bus
-      completions = unsafe UInt(bitPattern: cq.pointer)
-      completionsBus = unsafe cq.bus
+      (submissions, submissionsBus) = unsafe (UInt(bitPattern: sq.pointer), sq.bus)
+      (completions, completionsBus) = unsafe (UInt(bitPattern: cq.pointer), cq.bus)
+    }
+
+    /// Empty again, for a controller turned off and on.
+    mutating func restart() {
+      tail = 0
+      head = 0
+      phase = 1
+      unsafe UnsafeMutableRawPointer(bitPattern: completions)!.initializeMemory(as: UInt8.self, repeating: 0,
+                                                                                count: entries * 16)
     }
 
     func doorbell(_ stride: Int, completion: Bool) -> Int { 0x1000 + (2 * id + (completion ? 1 : 0)) * stride }
 
     /// Writes a 64-byte command at the tail and rings the doorbell.
-    mutating func submit(_ regs: borrowing Registers, stride: Int, opcode: UInt8, id cid: UInt16, nsid: UInt32 = 0,
+    mutating func submit<R: RegisterFile>(_ regs: R, stride: Int, opcode: UInt8, id cid: UInt16, nsid: UInt32 = 0,
                          prp1: UInt64 = 0, prp2: UInt64 = 0, cdw10: UInt32 = 0, cdw11: UInt32 = 0,
                          cdw12: UInt32 = 0) {
       let at = unsafe UnsafeMutableRawPointer(bitPattern: submissions + UInt(tail * 64))!
@@ -118,8 +129,8 @@ enum Nvme {
   }
 
   /// An admin command, polled to its end (5 s at most).
-  static func admin(_ regs: borrowing Registers, _ s: inout Setup, _ opcode: UInt8, nsid: UInt32 = 0,
-                    prp: UInt64 = 0, cdw10: UInt32 = 0, cdw11: UInt32 = 0) throws(Status) {
+  static func admin<R: RegisterFile>(_ regs: R, _ s: inout Setup, _ opcode: UInt8, nsid: UInt32 = 0,
+                                     prp: UInt64 = 0, cdw10: UInt32 = 0, cdw11: UInt32 = 0) throws(Status) {
     s.admin.submit(regs, stride: s.stride, opcode: opcode, id: 0, nsid: nsid, prp1: prp, cdw10: cdw10, cdw11: cdw11)
     var result: (id: UInt16, status: UInt16)?
     let answered = wait(5_000_000_000) {
@@ -131,32 +142,59 @@ enum Nvme {
     guard result?.status == 0 else { throw .io }
   }
 
-  /// Takes the controller from firmware disabled, enables it on new admin
-  /// queues, identifies it and its first active namespace (into
-  /// `identify`, a page it reaches at `identifyBus`), and makes the I/O
-  /// queue pair, its completions on vector 0.
-  static func setUp(_ regs: borrowing Registers, memory: DMAMemory, identify: UnsafeRawPointer,
-                    identifyBus: UInt64) throws(Status) -> Setup {
-    let cap = regs.load64(Reg.cap)
-    let timeout = Int64((cap >> 24) & 0xFF) * 500_000_000 + 500_000_000
-    guard (cap >> 37) & 1 != 0 else { throw .notSupported }  // the NVM command set
-    guard (cap >> 48) & 0xF == 0 else { throw .notSupported }  // 4 KiB pages allowed
-    let entries = min(queueSize, Int(cap & 0xFFFF) + 1)
+  /// How long CAP says the controller may take to turn on or off.
+  static func timeout(_ cap: UInt64) -> Int64 { Int64((cap >> 24) & 0xFF) * 500_000_000 + 500_000_000 }
 
-    // Disabled first: firmware's driver may have left it running.
+  /// The controller turned off (CC.EN, waited for): from then on it reads
+  /// and writes no memory. False if it never said it was.
+  static func disable<R: RegisterFile>(_ regs: R) -> Bool {
     if regs.load32(Reg.cc) & 1 != 0 { regs.store32(Reg.cc, regs.load32(Reg.cc) & ~1) }
-    guard wait(timeout, { regs.load32(Reg.csts) & 1 == 0 }) else { throw .timedOut }
+    return wait(timeout(regs.load64(Reg.cap))) { regs.load32(Reg.csts) & 1 == 0 }
+  }
 
-    var s = Setup(admin: try Queues(id: 0, entries: entries, memory: memory),
-                  io: try Queues(id: 1, entries: entries, memory: memory), stride: 4 << Int((cap >> 32) & 0xF))
+  /// The controller, off, turned on over its admin queues: the NVM command
+  /// set, 4 KiB pages, round robin, 64-byte submissions and 16-byte
+  /// completions.
+  static func enable<R: RegisterFile>(_ regs: R, _ s: Setup) throws(Status) {
+    let entries = s.admin.entries
     regs.store32(Reg.aqa, UInt32(entries - 1) << 16 | UInt32(entries - 1))
     regs.store64(Reg.asq, s.admin.submissionsBus)
     regs.store64(Reg.acq, s.admin.completionsBus)
     regs.store32(Reg.intMaskSet, 0xFFFF_FFFF)  // INTx masked while admin commands are polled
-    // Enabled: the NVM command set, 4 KiB pages, round robin, 64-byte
-    // submissions and 16-byte completions.
     regs.store32(Reg.cc, 6 << 16 | 4 << 20 | 1)
-    guard wait(timeout, { regs.load32(Reg.csts) & 3 != 0 }), regs.load32(Reg.csts) & 2 == 0 else { throw .io }
+    guard wait(timeout(regs.load64(Reg.cap)), { regs.load32(Reg.csts) & 3 != 0 }), regs.load32(Reg.csts) & 2 == 0 else {
+      throw .io
+    }
+  }
+
+  /// One I/O queue pair, its completions interrupting on vector 0.
+  static func makeQueues<R: RegisterFile>(_ regs: R, _ s: inout Setup) throws(Status) {
+    let entries = s.io.entries
+    try admin(regs, &s, Opcode.setFeatures, cdw10: 0x07, cdw11: 0)  // Number of Queues: one each
+    try admin(regs, &s, Opcode.createCQ, prp: s.io.completionsBus, cdw10: UInt32(entries - 1) << 16 | 1, cdw11: 2 | 1)
+    try admin(regs, &s, Opcode.createSQ, prp: s.io.submissionsBus, cdw10: UInt32(entries - 1) << 16 | 1,
+              cdw11: 1 << 16 | 1)
+    regs.store32(Reg.intMaskClear, 0xFFFF_FFFF)  // INTx unmasked
+  }
+
+  /// Takes the controller from firmware disabled, enables it on new admin
+  /// queues, identifies it and its first active namespace (into
+  /// `identify`, a page it reaches at `identifyBus`), and makes the I/O
+  /// queue pair.
+  static func setUp<R: RegisterFile>(_ regs: R, memory: DMAMemory, identify: UnsafeRawPointer,
+                                     identifyBus: UInt64) throws(Status) -> Setup {
+    let cap = regs.load64(Reg.cap)
+    guard (cap >> 37) & 1 != 0 else { throw .notSupported }  // the NVM command set
+    guard (cap >> 48) & 0xF == 0 else { throw .notSupported }  // 4 KiB pages allowed
+    let entries = min(queueSize, Int(cap & 0xFFFF) + 1)
+    guard entries >= 2 else { throw .notSupported }
+
+    // Disabled first: firmware's driver may have left it running.
+    guard disable(regs) else { throw .timedOut }
+
+    var s = Setup(admin: try Queues(id: 0, entries: entries, memory: memory),
+                  io: try Queues(id: 1, entries: entries, memory: memory), stride: 4 << Int((cap >> 32) & 0xF))
+    try enable(regs, s)
 
     func byte(_ at: Int) -> UInt8 { unsafe identify.load(fromByteOffset: at, as: UInt8.self) }
     func text(_ at: Int, _ n: Int) -> String {
@@ -168,7 +206,10 @@ enum Nvme {
     try admin(regs, &s, Opcode.identify, prp: identifyBus, cdw10: 1)
     s.serial = text(4, 20)
     s.model = text(24, 40)
-    if byte(77) != 0 { s.chunk = min(slotBytes, pageSize << Int(byte(77))) }
+    // MDTS is a power of two of pages, 0 for no limit; only one smaller
+    // than a slot shortens it.
+    let mdts = Int(byte(77))
+    if mdts > 0 && mdts < 5 { s.chunk = pageSize << mdts }
     s.writeCache = byte(525) & 1 != 0
     // The first active namespace (CNS 2), then its size and format.
     try admin(regs, &s, Opcode.identify, prp: identifyBus, cdw10: 2)
@@ -179,17 +220,16 @@ enum Nvme {
     let lbads = byte(128 + 4 * Int(byte(26) & 0xF) + 2)
     guard lbads >= 9, lbads <= 12 else { throw .notSupported }
     s.sectorSize = 1 << Int(lbads)
-    // One I/O queue pair, its completions interrupting on vector 0.
-    try admin(regs, &s, Opcode.setFeatures, cdw10: 0x07, cdw11: 0)  // Number of Queues: one each
-    try admin(regs, &s, Opcode.createCQ, prp: s.io.completionsBus, cdw10: UInt32(entries - 1) << 16 | 1, cdw11: 2 | 1)
-    try admin(regs, &s, Opcode.createSQ, prp: s.io.submissionsBus, cdw10: UInt32(entries - 1) << 16 | 1,
-              cdw11: 1 << 16 | 1)
-    regs.store32(Reg.intMaskClear, 0xFFFF_FFFF)  // INTx unmasked
+    try makeQueues(regs, &s)
     return s
   }
+
+  /// Memory a controller that would not turn off may still reach: never
+  /// given back.
+  nonisolated(unsafe) static var kept: [DMAMemory] = []
 }
 
-@safe public final class NvmeDisk: Disk, @unchecked Sendable {
+@safe public final class NvmeDisk<R: RegisterFile>: Disk, @unchecked Sendable {
   public let name = "nvme"
   public let sectors: UInt64
   public let sectorSize: Int
@@ -203,7 +243,11 @@ enum Nvme {
   public private(set) var requests = 0
   public private(set) var failures = 0
 
-  let regs: Registers
+  let regs: R
+  /// What setting up found: the admin queues, for a reset.
+  var admin: Nvme.Setup
+  /// A reset that failed: every request fails from then on.
+  public private(set) var dead = false
   let stride: Int
   /// Kept: the queues and slots live as long as it does.
   let memory: DMAMemory
@@ -232,19 +276,24 @@ enum Nvme {
     }
   }
 
-  /// Takes the controller over BAR 0's registers (Nvme.setUp).
-  public init(_ regs: consuming Registers, memory: DMAMemory) throws(Status) {
+  /// Takes the controller over BAR 0's registers (Nvme.setUp). A setup
+  /// that fails turns it off again before its memory is let go.
+  public init(_ regs: R, memory: DMAMemory) throws(Status) {
     let slots = try unsafe memory.allocate(bytes: Nvme.slotCount * Nvme.slotBytes)
     // A PRP list page a slot, and one more for Identify's data.
     let lists = try unsafe memory.allocate(bytes: (Nvme.slotCount + 1) * Nvme.pageSize)
     let identifyAt = Nvme.slotCount * Nvme.pageSize
-    let s = try unsafe Nvme.setUp(regs, memory: memory,
-                           identify: unsafe UnsafeRawPointer(lists.pointer + identifyAt),
-                           identifyBus: unsafe lists.bus + UInt64(identifyAt))
-    slotsAddress = unsafe UInt(bitPattern: slots.pointer)
-    slotsBus = unsafe slots.bus
-    listsAddress = unsafe UInt(bitPattern: lists.pointer)
-    listsBus = unsafe lists.bus
+    let s: Nvme.Setup
+    do throws(Status) {
+      s = try unsafe Nvme.setUp(regs, memory: memory, identify: unsafe UnsafeRawPointer(lists.pointer + identifyAt),
+                                identifyBus: unsafe lists.bus + UInt64(identifyAt))
+    } catch {
+      if !Nvme.disable(regs) { unsafe Nvme.kept.append(memory) }
+      throw error
+    }
+    (slotsAddress, slotsBus) = unsafe (UInt(bitPattern: slots.pointer), slots.bus)
+    (listsAddress, listsBus) = unsafe (UInt(bitPattern: lists.pointer), lists.bus)
+    admin = s
     io = s.io
     stride = s.stride
     model = s.model
@@ -254,10 +303,16 @@ enum Nvme {
     sectorSize = s.sectorSize
     writeCache = s.writeCache
     chunk = s.chunk
-    freeSlots = (0..<Nvme.slotCount).reversed().map { $0 }
+    // A submission queue holds one command less than its entries.
+    let count = min(Nvme.slotCount, s.io.entries - 1)
+    freeSlots = (0..<count).reversed().map { $0 }
     under = [Piece?](repeating: nil, count: Nvme.slotCount)
     self.memory = memory
     self.regs = regs
+  }
+
+  deinit {
+    if !Nvme.disable(regs) { unsafe Nvme.kept.append(memory) }
   }
 
   func slot(_ i: Int) -> UnsafeMutableRawPointer {
@@ -282,7 +337,12 @@ enum Nvme {
       all.append(Piece(opcode: op == .read ? Nvme.Opcode.read : Nvme.Opcode.write,
                        sector: sector + UInt64(at / sectorSize), data: part, request: request))
     }
-    lock.withLock { for piece in all { submitOrWait(piece) } }
+    let gone = lock.withLock { () -> Bool in
+      if dead { return true }
+      for piece in all { submitOrWait(piece) }
+      return false
+    }
+    if gone { done(.io) }
   }
 
   /// FLUSH where the controller keeps a volatile write cache; without one,
@@ -290,7 +350,12 @@ enum Nvme {
   public func flush(done: @escaping @Sendable (NodeIPC.NodeError?) -> Void) {
     guard writeCache else { return done(nil) }
     let request = Request(1, done)
-    lock.withLock { submitOrWait(Piece(opcode: Nvme.Opcode.flush, sector: 0, data: nil, request: request)) }
+    let gone = lock.withLock { () -> Bool in
+      if dead { return true }
+      submitOrWait(Piece(opcode: Nvme.Opcode.flush, sector: 0, data: nil, request: request))
+      return false
+    }
+    if gone { done(.io) }
   }
 
   func submitOrWait(_ piece: Piece) {
@@ -332,6 +397,7 @@ enum Nvme {
   public func serviceInterrupt() {
     var ended: [Request] = []
     lock.withLock {
+      guard !dead else { return }
       var any = false
       while let c = io.complete() {
         any = true
@@ -352,5 +418,50 @@ enum Nvme {
       if any { regs.store32(io.doorbell(stride, completion: true), UInt32(io.head)) }
     }
     for r in ended { r.done(r.failure) }
+  }
+
+  /// A request is past its deadline: what the controller has completed is
+  /// taken, then it is turned off, which stops its DMA, everything left
+  /// fails, and it is turned on again with its queues made anew.
+  public func reset() {
+    serviceInterrupt()
+    var ended: [Request] = []
+    lock.withLock {
+      guard !dead else { return }
+      let off = Nvme.disable(regs)
+      var all = waiting
+      waiting = []
+      for i in under.indices {
+        guard let piece = under[i] else { continue }
+        under[i] = nil
+        all.append(piece)
+        // A controller that stays on may still write the slot: not used again.
+        if off { freeSlots.append(i) }
+      }
+      for piece in all {
+        failures += 1
+        piece.request.failure = .io
+        piece.request.left -= 1
+        if piece.request.left == 0 { ended.append(piece.request) }
+      }
+      dead = !off || !restart()
+      Log.warning("nvme: \(model): reset\(dead ? " failed: the disk is gone" : "")")
+    }
+    for r in ended { r.done(r.failure) }
+  }
+
+  /// The controller, off, turned on again over the same queues.
+  func restart() -> Bool {
+    admin.admin.restart()
+    io.restart()
+    admin.io = io
+    do throws(Status) {
+      try Nvme.enable(regs, admin)
+      try Nvme.makeQueues(regs, &admin)
+    } catch {
+      _ = Nvme.disable(regs)
+      return false
+    }
+    return true
   }
 }

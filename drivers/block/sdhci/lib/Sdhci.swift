@@ -200,11 +200,15 @@ public struct CSD: Equatable, Sendable {
   /// version, its size always as a standard card's.
   public let structure: Int
   public let sectors: UInt64
+  /// PERM_WRITE_PROTECT or TMP_WRITE_PROTECT (bits 13 and 12, an SD
+  /// card's and an eMMC's): it takes no writes.
+  public let readOnly: Bool
 
   public init?(_ words: [UInt32], mmc: Bool = false) {
     guard words.count == 4 else { return nil }
     let bits = { (high: Int, low: Int) in Sdhci.bits(words, high, low) }
     structure = Int(bits(127, 126))
+    readOnly = bits(13, 12) != 0
     switch mmc ? 0 : structure {
     case 0:
       let size = bits(73, 62), multiplier = bits(49, 47), blockLength = bits(83, 80)
@@ -215,6 +219,18 @@ public struct CSD: Equatable, Sendable {
       return nil
     }
   }
+}
+
+/// A card's status, R1: the response of its data commands, and CMD13's.
+public enum CardStatus {
+  /// The bits that say a transfer failed: the address or length out of
+  /// range, a write protected block, a lock or CSD failure, the card's ECC
+  /// or controller, or an error it names no further. Not COM_CRC_ERROR and
+  /// ILLEGAL_COMMAND, which are the command before's.
+  public static let errors: UInt32 = 0xFD39_8000
+  /// OUT_OF_RANGE, which a card may also set after a multiple block write
+  /// that ends at its last sector, though nothing was wrong.
+  public static let outOfRange: UInt32 = 1 << 31
 }
 
 /// The OCR, ACMD41's answer.

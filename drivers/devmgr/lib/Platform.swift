@@ -72,12 +72,12 @@ public enum PlatformTables {
   /// connection's name (empty where it has none) and the consumer; the
   /// consumer as its node, for the caller to link. An entry whose index
   /// isn't an integer or whose consumer isn't a reference is skipped.
-  public static func clockLookups(_ table: Datum) -> [(index: UInt32, name: String, consumer: Int)] {
+  public static func clockLookups(_ table: Datum, in ns: Namespace) -> [(index: UInt32, name: String, consumer: Int)] {
     guard case .package(let p) = table else { return [] }
     var out: [(index: UInt32, name: String, consumer: Int)] = []
     for e in p.elements {
       guard case .package(let c) = e, c.elements.count >= 3, let index = c.elements[0].integer,
-        let consumer = Namespace.referencedNodes(c.elements[2]).first
+        let consumer = ns.referencedNodes(c.elements[2]).first
       else { continue }
       let name = c.elements[1].string.map { String(decoding: $0, as: UTF8.self) } ?? ""
       out.append((UInt32(truncatingIfNeeded: index), name, consumer))
@@ -87,11 +87,11 @@ public enum PlatformTables {
 
   /// RSTL's resets: packages of the controller, the index, the device and
   /// the name; the controller as its node, for the caller to name.
-  public static func resets(_ table: Datum) -> [(controller: Int, index: UInt32, name: String)] {
+  public static func resets(_ table: Datum, in ns: Namespace) -> [(controller: Int, index: UInt32, name: String)] {
     guard case .package(let p) = table else { return [] }
     var out: [(controller: Int, index: UInt32, name: String)] = []
     for e in p.elements {
-      guard case .package(let r) = e, r.elements.count >= 4, let controller = Namespace.referencedNodes(r.elements[0]).first,
+      guard case .package(let r) = e, r.elements.count >= 4, let controller = ns.referencedNodes(r.elements[0]).first,
         let index = r.elements[1].integer, let name = r.elements[3].string
       else { continue }
       out.append((controller, UInt32(truncatingIfNeeded: index), String(decoding: name, as: UTF8.self)))
@@ -190,7 +190,8 @@ public enum PlatformTables {
       var b: [UInt8] = []
       for c in s { b.append(c == 0x0A || c == 0x0D ? 0x20 : c) }
       return String(decoding: b, as: UTF8.self)
-    case .reference(.node(let n)), .object(let n):
+    case .reference(.node(let r)), .object(let r):
+      guard let n = ns.live(r) else { return nil }
       let path = ns.path(n)
       return String(decoding: path, as: UTF8.self)
     default: return nil
