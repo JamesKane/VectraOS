@@ -104,11 +104,17 @@ public enum IOMMUs {
       for r in dmar.reserved where r.segment == u.segment && r.limit >= r.base {
         let mine = endpoints(r.scopes).filter(covers)
         guard !mine.isEmpty else { continue }
-        reserved.u64(r.base)
-        reserved.u64(r.limit - r.base + 1)
-        reserved.u8(UInt8(mine.count * 8))
-        reserved.zeros(7)
-        for s in mine { scope(&reserved, s) }
+        // Its scopes' length is a byte: more are listed again, in parts.
+        var at = 0
+        while at < mine.count {
+          let part = min(mine.count - at, 31)
+          reserved.u64(r.base)
+          reserved.u64(r.limit - r.base + 1)
+          reserved.u8(UInt8(part * 8))
+          reserved.zeros(7)
+          for i in at..<at + part { scope(&reserved, mine[i]) }
+          at += part
+        }
       }
       guard scopes.count * 8 <= 255, reserved.out.count <= 0xFFFF else { continue }
       var b = Bytes()

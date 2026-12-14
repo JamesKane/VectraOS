@@ -104,8 +104,8 @@ through scmi(3), devmgr's `/dev/acpi/power` and sky1-reset(3).
   tree, which one thread serving it can't do while it waits. One
   transition at a time.
 - **The supplies** are behind `SupplyHolder` (`end`, `renew`);
-  `NoSupplies` is what stands in until Supplies.swift's holder is
-  passed in its place (Main.swift's `let supplies`).
+  devmgr passes `FindingsSupplies`, which ends what `Supplies.lease`
+  made for the host.
 - **The 500 ms** is checked by time after a cut returns: a provider that
   never answers blocks the write, which devmgr can't interrupt.
 - **Open for the board:** the `_DSD` `power-domains` value's shape

@@ -14,11 +14,12 @@ import PCI
 import Sys
 
 public enum PanicList {
-  /// The tag in a PCI function's key: `0x1000_0000 | bus << 8 | device << 3 | function`.
+  /// The tag in a PCI function's key:
+  /// `0x1000_0000 | segment << 16 | bus << 8 | device << 3 | function`.
   public static let pciTag: UInt32 = 0x1000_0000
 
   public static func key(_ a: FunctionAddress) -> UInt32 {
-    pciTag | UInt32(a.bus) << 8 | UInt32(a.device & 0x1F) << 3 | UInt32(a.function & 7)
+    pciTag | UInt32(a.segment & 0xFFF) << 16 | UInt32(a.bus) << 8 | UInt32(a.device & 0x1F) << 3 | UInt32(a.function & 7)
   }
 
   /// The physical address of a function's command register, in the window

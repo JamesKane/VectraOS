@@ -66,6 +66,10 @@ public final class Launcher: @unchecked Sendable {
   final class Export: @unchecked Sendable {
     let mutex = Lock()
     var client: NodeIPC.NodeClient
+    /// `ready` has returned: set and read under the launcher's lock, so
+    /// that a caller waiting for it doesn't wait on `mutex`, which `ready`
+    /// holds for as long as the service takes.
+    var answered = false
 
     init(_ channel: consuming Handle) {
       client = NodeIPC.NodeClient(channel: channel)
@@ -94,6 +98,8 @@ public final class Launcher: @unchecked Sendable {
   final class Readiness: @unchecked Sendable {
     let lock = Lock()
     var error: LaunchError?
+    /// The wait has ended; `start` has stopped waiting for it.
+    var done = false, abandoned = false
   }
 
   /// A service and its current instance.
@@ -129,8 +135,9 @@ public final class Launcher: @unchecked Sendable {
     /// `restart` was asked for: the next end restarts it, whatever its
     /// policy, and isn't counted against it.
     var restartAsked = false
-    /// `end` was asked for: the next end isn't restarted, whatever its
-    /// policy.
+    /// `end` was asked for, and nothing has asked for it to start again:
+    /// no end of it is restarted, whatever its policy, and an instance being
+    /// made is ended as it starts.
     var endAsked = false
     /// `start` was asked for (an app, D114): the supervisor starts it.
     var startAsked = false
@@ -509,7 +516,15 @@ public final class Launcher: @unchecked Sendable {
 
   /// Reads the manifests and starts every service, each after those it
   /// uses are ready. Any error stops the launch, with its file and line.
-  public func start(_ files: [(path: String, text: String)]) throws(LaunchError) {
+  /// With `patience`, no service is waited for longer than that: one that
+  /// doesn't answer in time is left to its own thread, which calls `late`
+  /// when it does (with nil) or can't (with why), and what `start` was asked
+  /// for carries on. So one silent service doesn't hold the others.
+  /// What it returns is the services it stopped waiting for.
+  @discardableResult
+  public func start(_ files: [(path: String, text: String)], patience: Int64? = nil,
+                    late: (@Sendable (String, LaunchError?) -> Void)? = nil) throws(LaunchError) -> [String] {
+    var left: [String] = []
     var manifests: [Manifest] = []
     for f in files { manifests.append(try Manifest(file: f.path, text: f.text)) }
     let order = try launchOrder(manifests, programs: programs.map { $0.name })
@@ -553,7 +568,21 @@ public final class Launcher: @unchecked Sendable {
     // launch, wait for it.
     var pending: [(name: String, thread: UInt32, outcome: Readiness)] = []
     func finish(_ p: (name: String, thread: UInt32, outcome: Readiness)) throws(LaunchError) {
-      if p.thread != 0 { try? Thread.join(Handle(raw: p.thread)) }
+      if p.thread != 0 {
+        let thread = Handle(raw: p.thread)
+        if let patience {
+          _ = try? thread.wait(for: Signals.terminated, deadline: Clock.monotonic() + patience)
+          let waiting = p.outcome.lock.withLock {
+            p.outcome.abandoned = !p.outcome.done
+            return p.outcome.abandoned
+          }
+          if waiting {
+            left.append(p.name)
+            return
+          }
+        }
+        try? Thread.join(thread)
+      }
       if let error = p.outcome.lock.withLock({ p.outcome.error }) { throw error }
     }
     func awaiting(_ name: String) throws(LaunchError) {
@@ -586,10 +615,18 @@ public final class Launcher: @unchecked Sendable {
       }
       let begun = try begin(service)
       let outcome = Readiness()
+      let name = m.service
       let wait: @Sendable () -> Void = { [self] in
+        var failure: LaunchError?
         do throws(LaunchError) { try awaitReady(service, instance: begun.instance, export: begun.export) } catch {
-          outcome.lock.withLock { outcome.error = error }
+          failure = error
         }
+        let abandoned = outcome.lock.withLock {
+          outcome.error = failure
+          outcome.done = true
+          return outcome.abandoned
+        }
+        if abandoned { late?(name, failure) }
       }
       if let thread = try? Thread.spawn(wait) {
         pending.append((m.service, thread.release(), outcome))
@@ -602,6 +639,14 @@ public final class Launcher: @unchecked Sendable {
       pending.removeFirst()
       try finish(p)
     }
+    return left
+  }
+
+  /// `service`'s state as `status` says it (`running`, `starting`,
+  /// `failed`, `exited N`), or nil for one there isn't.
+  public func state(of service: String) -> String? {
+    guard let s = self.service(service) else { return nil }
+    return locked { s.state }
   }
 
   func startThreads() {
@@ -784,6 +829,7 @@ public final class Launcher: @unchecked Sendable {
     s.export = export
     s.awaitingReady = export != nil
     let instance = s.instances
+    let unwanted = s.endAsked
     mutex.unlock()
     let borrowed = Handle(raw: raw)  // `s.process` owns it
     let bound = statusOf { () throws(Status) in
@@ -794,6 +840,8 @@ public final class Launcher: @unchecked Sendable {
       killInstance(s, instance)
       throw failed("\(bound!.rawValue)")
     }
+    // `end` came while this one was made.
+    if unwanted { killInstance(s, instance) }
     return (instance, export)
   }
 
@@ -841,6 +889,7 @@ public final class Launcher: @unchecked Sendable {
       do throws(NodeIPC.NodeClient.Failure) { try export.ready() } catch {
         throw notReady("didn't answer on its export")
       }
+      locked { export.answered = true }
     }
     let users = locked { s.usedBy }
     readied?(m.service)
@@ -1067,7 +1116,7 @@ public final class Launcher: @unchecked Sendable {
       } catch {
         locked { s.starting = false }
         settle(s)
-        if restart {
+        if restart && !locked({ s.endAsked }) {
           log?("\(name) didn't restart: \(error.description); tried again when another starts")
           locked { if !waiting.contains(where: { $0 === s }) { waiting.append(s) } }
         } else {
@@ -1187,10 +1236,7 @@ public final class Launcher: @unchecked Sendable {
       s.process = nil
       s.state = "exited \(code)"
       guard !stopping else { return false }
-      if s.endAsked {
-        s.endAsked = false
-        return false
-      }
+      if s.endAsked { return false }
       if s.restartAsked {
         s.restartAsked = false
         return !s.awaitingReady
@@ -1282,22 +1328,82 @@ public final class Launcher: @unchecked Sendable {
     return ends.a
   }
 
-  /// A new channel to a running service's tree: for tests, which stand
-  /// outside every namespace.
+  /// A client of a running service's tree, its calls bounded by
+  /// `exportTimeout`: a service that hangs can't hold its caller. What is
+  /// opened from it has no bound of its own.
   public func open(_ service: String) throws(LaunchError) -> NodeIPC.NodeClient {
-    NodeIPC.NodeClient(channel: try channel(to: service))
+    var client = NodeIPC.NodeClient(channel: try channel(to: service))
+    client.connection.timeout = Self.exportTimeout
+    return client
   }
 
-  /// A channel to a running service's tree, to mount elsewhere.
+  /// A channel to a running service's tree, to mount elsewhere. One that
+  /// hasn't answered yet is waited for, `exportTimeout` at most.
   public func channel(to service: String) throws(LaunchError) -> Handle {
-    guard let s = self.service(service), let export = locked({ s.export }) else {
-      throw LaunchError("no running service '\(service)'")
+    guard let s = self.service(service) else { throw LaunchError("no running service '\(service)'") }
+    let deadline = Clock.monotonic() + Self.exportTimeout
+    while true {
+      let (export, answered, coming) = locked { (s.export, s.export?.answered == true, s.process != nil || s.starting) }
+      guard let export else { throw LaunchError("no running service '\(service)'") }
+      if answered {
+        do throws(NodeIPC.NodeClient.Failure) { return try export.open([]) } catch {
+          throw LaunchError("service '\(service)' doesn't answer")
+        }
+      }
+      guard coming, Clock.monotonic() < deadline else { throw LaunchError("service '\(service)' doesn't answer") }
+      sleep(until: Clock.monotonic() + 2_000_000)
     }
+  }
+
+  /// Mounts the node `subpath` of `service`'s tree at `name` in `tree`, now
+  /// if it has answered and again on each new instance of it. While the
+  /// service is down the node stays, its calls failing `io`.
+  public func mount(_ service: String, _ subpath: [String], in tree: NodeTree, at name: String) throws(LaunchError) {
+    guard let s = self.service(service) else { throw LaunchError("no service '\(service)'") }
+    let export = locked { () -> Export? in
+      s.mountedBy.removeAll { m in m.tree === tree && NodeIPC.same(m.name, name) }
+      s.mountedBy.append((tree, name, subpath))
+      return s.export?.answered == true ? s.export : nil
+    }
+    guard let export else { return }
     do throws(NodeIPC.NodeClient.Failure) {
-      return try export.open([])
+      tree.mount(name, try export.open(subpath), removeWhenGone: false)
     } catch {
       throw LaunchError("service '\(service)' doesn't answer")
     }
+  }
+
+  /// Mounts the node `subpath` of `provider`'s tree at `path` in the
+  /// namespace `startup` gives `consumer`, which reconnects to it (the
+  /// launcher's forwarder) when `provider` starts again.
+  public func mount(_ provider: String, _ subpath: [String], into startup: Startup, at path: String,
+                    for consumer: String) throws(LaunchError) {
+    guard let user = self.service(consumer), self.service(provider) != nil else {
+      throw LaunchError("no service '\(provider)'")
+    }
+    let forwarders = locked { () -> NodeTree in
+      if let tree = user.forwarders { return tree }
+      let tree = NodeTree(dispatcher: dispatcher)
+      user.forwarders = tree
+      return tree
+    }
+    var name = provider
+    for part in subpath { name += "." + part }
+    name += ".p"
+    try mount(provider, subpath, in: forwarders, at: name)
+    guard let node = forwarders.node(name), let ends = try? Channel.create(), (try? forwarders.serve(ends.b, at: node)) != nil
+    else { throw LaunchError("service '\(provider)' doesn't answer") }
+    var client = NodeIPC.NodeClient(channel: try channel(to: provider))
+    client.connection.timeout = Self.exportTimeout
+    let channel: Handle
+    do throws(NodeIPC.NodeClient.Failure) {
+      var at = ""
+      for part in subpath { at += at.utf8.isEmpty ? part : "/" + part }
+      channel = try client.open(at).takeChannel()
+    } catch {
+      throw LaunchError("service '\(provider)' doesn't answer")
+    }
+    startup.mount(channel, at: path, reconnect: ends.a)
   }
 
   /// Waits until `service`'s current instance ends, and gives its return
@@ -1346,28 +1452,40 @@ public final class Launcher: @unchecked Sendable {
   }
 
   /// Ends a running service for good, whatever its restart policy, and
-  /// returns once its process has: devmgr's drivers before a warm boot,
-  /// so that none touches its device again. `restart` starts it again.
+  /// returns once it is down, one whose next instance is being made too:
+  /// devmgr's drivers before a warm boot, so that none touches its device
+  /// again. `restart` starts it again.
   public func end(_ service: String) throws(LaunchError) {
-    // Killed under the lock, which the supervisor takes to close the handle,
-    // and waited for on a duplicate of it: a kill always ends the process.
-    let raw = try locked { () throws(LaunchError) -> UInt32 in
+    let s = try locked { () throws(LaunchError) -> Service in
       guard let s = services.first(where: { NodeIPC.same($0.manifest.service, service) && !$0.removed }),
-        let raw = s.process?.raw
+        s.process != nil || s.starting || s.startAsked || s.restartAsked || waiting.contains(where: { $0 === s })
       else { throw LaunchError("no running service '\(service)'") }
-      let borrowed = Handle(raw: raw)  // `process` still owns it
-      let copy = try? borrowed.duplicate()
-      guard copy != nil else {
-        _ = borrowed.release()
-        throw LaunchError("can't end '\(service)'")
-      }
       s.endAsked = true
-      _ = try? Sys.kill(borrowed)
-      _ = borrowed.release()
-      return copy!.release()
+      s.startAsked = false
+      s.restartAsked = false
+      waiting.removeAll { $0 === s }
+      return s
     }
-    let p = Handle(raw: raw)
-    _ = try? p.wait(for: Signals.terminated)
+    while true {
+      // Killed under the lock, which the supervisor takes to close the
+      // handle, and waited for on a duplicate of it: a kill always ends the
+      // process. Stops if a `restart` came meanwhile.
+      let raw = try locked { () throws(LaunchError) -> UInt32? in
+        guard s.endAsked, let raw = s.process?.raw else { return nil }
+        let borrowed = Handle(raw: raw)  // `process` still owns it
+        let copy = try? borrowed.duplicate()
+        guard copy != nil else {
+          _ = borrowed.release()
+          throw LaunchError("can't end '\(service)'")
+        }
+        _ = try? Sys.kill(borrowed)
+        _ = borrowed.release()
+        return copy!.release()
+      }
+      if let raw { _ = try? Handle(raw: raw).wait(for: Signals.terminated) }
+      if !locked({ s.endAsked && s.starting }) { return }
+      sleep(until: Clock.monotonic() + 1_000_000)
+    }
   }
 
   /// Starts app `service` if it isn't running (D114), on the supervisor's
@@ -1381,6 +1499,7 @@ public final class Launcher: @unchecked Sendable {
       else {
         throw LaunchError("no app '\(service)'", kind: .notFound)
       }
+      s.endAsked = false
       guard s.process == nil, !s.startAsked, !s.starting else { return nil }
       s.startAsked = true
       s.startArgs = args
@@ -1479,6 +1598,7 @@ public final class Launcher: @unchecked Sendable {
       guard let s = services.first(where: { NodeIPC.same($0.manifest.service, service) && !$0.removed }) else {
         throw LaunchError("no service '\(service)'")
       }
+      s.endAsked = false
       s.restartAsked = true
       guard let raw = s.process?.raw else { return s.index }
       // Killed under the lock, which the supervisor takes to close the
