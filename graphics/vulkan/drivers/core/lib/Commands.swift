@@ -91,8 +91,7 @@ final class CommandPoolObject: CoreObject {
 
   /// Gives the arena to the device, to free when the timeline passes the last use.
   func releaseArena() {
-    // A buffer is reset or freed only once it is no longer pending, so nothing reads these.
-    for h in holes { device.gpu.destroy(h.image) }
+    device.retireImages(pendingValue, holes.map { $0.image })
     holes = []
     device.retireChunks(pendingValue, chunks)
     chunks = []
@@ -837,6 +836,7 @@ func core_vkCmdBeginRendering(_ commandBuffer: VkCommandBuffer?, _ pRenderingInf
     }
     unsafe colors.append(Attachment(view: v.view, load: load, store: suspending ? .store : attachmentStore(a.storeOp), resolve: resolve))
   }
+  loadHolesWithTheRest(&colors) { unsafe Handle.get(r.pColorAttachments[$0].imageView, ImageViewObject.self) == nil }
   var depthStencil: DepthStencilAttachment?
   let depth = unsafe r.pDepthAttachment
   let stencil = unsafe r.pStencilAttachment

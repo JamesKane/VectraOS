@@ -71,6 +71,13 @@ final class RenderPassObject: CoreObject {
 /// The format an unused colour attachment has in the core: a pipeline's targets name it, and the pass's stand-in is of it.
 let holeFormat = PixelFormat.rgba8
 
+/// A stand-in loads where a used colour attachment does: a device may only keep all of a pass's colour attachments or none.
+/// (What it holds is thrown away either way.)
+func loadHolesWithTheRest(_ colors: inout [Attachment], _ isHole: (Int) -> Bool) {
+  guard colors.indices.contains(where: { !isHole($0) && colors[$0].load == .load }) else { return }
+  for i in colors.indices where isHole(i) { colors[i].load = .load }
+}
+
 func attachmentStore(_ op: VkAttachmentStoreOp) -> StoreAction { op == VK_ATTACHMENT_STORE_OP_DONT_CARE ? .discard : .store }
 
 func core_vkDestroyRenderPass(_ device: VkDevice?, _ renderPass: VkRenderPass?, _ pAllocator: UnsafePointer<VkAllocationCallbacks>?) {
@@ -329,6 +336,7 @@ func subpassRendering(_ pass: RenderPassObject, _ index: Int, _ fb: FramebufferO
     if let r = s.resolves[k], r < fb.views.count { resolve = fb.views[r].view }
     colors.append(Attachment(view: fb.views[a].view, load: load, store: last && !pass.readLater(a, after: index) ? d.store : .store, resolve: resolve))
   }
+  loadHolesWithTheRest(&colors) { s.colors[$0] == nil }
   var depthStencil: DepthStencilAttachment?
   if let a = s.depthStencil {
     guard a < fb.views.count else { return nil }

@@ -198,6 +198,72 @@ extension VulkanCoreDriverTests {
     #expect(stale == 0, "\(stale) new objects read an old one's private data (\(reused) handles reused)")
   }
 
+  /// A wait for a value nothing has signalled yet looks again until it is, not only once.
+  @Test func reviewWaitBeforeSignalKeepsLooking() {
+    let vk = VK()
+    let d = Handle.get(vk.device, DeviceObject.self)!
+    var looks = 0
+    let r = waitForValues(d, {
+      looks += 1
+      return looks < 3 ? [nil] : [0]
+    }, all: true, timeout: .max)
+    #expect(r == VK_SUCCESS && looks == 3)
+  }
+
+  @Test func reviewSecondaryKeepsAnUnusedFormatsPlace() {
+    let vk = VK()
+    let pool = vk.commandPool()
+    var allocate = VkCommandBufferAllocateInfo()
+    allocate.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO
+    allocate.commandPool = pool
+    allocate.level = VK_COMMAND_BUFFER_LEVEL_SECONDARY
+    allocate.commandBufferCount = 1
+    var cb: VkCommandBuffer?
+    #expect(vk.fn("vkAllocateCommandBuffers", PFN_vkAllocateCommandBuffers.self)(vk.device, &allocate, &cb) == VK_SUCCESS)
+    let formats = [VK_FORMAT_UNDEFINED, VK_FORMAT_R8G8B8A8_UINT]
+    formats.withUnsafeBufferPointer { f in
+      var rendering = VkCommandBufferInheritanceRenderingInfo()
+      rendering.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_RENDERING_INFO
+      rendering.colorAttachmentCount = 2
+      rendering.pColorAttachmentFormats = f.baseAddress
+      withUnsafePointer(to: &rendering) { r in
+        var inherit = VkCommandBufferInheritanceInfo()
+        inherit.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO
+        inherit.pNext = UnsafeRawPointer(r)
+        withUnsafePointer(to: &inherit) { i in
+          var begin = VkCommandBufferBeginInfo()
+          begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO
+          begin.flags = VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT.rawValue
+          begin.pInheritanceInfo = i
+          #expect(vk.fn("vkBeginCommandBuffer", PFN_vkBeginCommandBuffer.self)(cb, &begin) == VK_SUCCESS)
+        }
+      }
+    }
+    let o = Handle.get(cb, CommandBufferObject.self)!
+    #expect(o.passColorFormats == [nil, .rgba8uint])
+    #expect(vk.end(cb) == VK_SUCCESS)
+  }
+
+  @Test func reviewMultiviewQueryTakesAnIndexForEachView() {
+    let vk = VK()
+    var info = VkQueryPoolCreateInfo()
+    info.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO
+    info.queryType = VK_QUERY_TYPE_TIMESTAMP
+    info.queryCount = 4
+    var pool: VkQueryPool?
+    #expect(vk.fn("vkCreateQueryPool", PFN_vkCreateQueryPool.self)(vk.device, &info, nil, &pool) == VK_SUCCESS)
+    let cb = vk.commandBuffer(vk.commandPool())
+    vk.begin(cb)
+    let o = Handle.get(cb, CommandBufferObject.self)!
+    o.passViewMask = 0b11
+    vk.fn("vkCmdWriteTimestamp", PFN_vkCmdWriteTimestamp.self)(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, pool, 0)
+    o.passViewMask = 0
+    #expect(vk.end(cb) == VK_SUCCESS)
+    #expect(vk.submit([cb]) == VK_SUCCESS)
+    let q = Handle.get(pool, QueryPoolObject.self)!
+    #expect(q.isAvailable(0) && q.isAvailable(1) && !q.isAvailable(2))
+  }
+
   // Run alone: REVIEW_TRAPS=1 swift test --filter reviewIgnoredSampler. It traps the process.
   @Test(.enabled(if: getenv("REVIEW_TRAPS") != nil)) func reviewIgnoredSamplerIsNotRead() {
     let vk = VK()

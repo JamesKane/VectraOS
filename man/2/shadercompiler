@@ -216,6 +216,7 @@ vx-shaders(1), loinnir(2), mali(3)
 
 # BUGS
 
+A function call with a vector argument is refused (`a vector operand of call is not supported`).
 A subgroup reduction or scan costs 16 permutes; vector 8 and 16-bit arithmetic is scalarised, not paired in the half-register forms.
 Derivatives in a compute shader, of 16-bit floats and of a cube image's explicit gradients are refused; the spec leaves open what the cube's four derivative words mean (12b.5.8).
 A fragment shader's Layer is read from the frame argument, where the driver must write it; a vertex shader's PointSize is accepted and not stored.

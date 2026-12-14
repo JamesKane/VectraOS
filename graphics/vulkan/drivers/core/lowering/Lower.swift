@@ -355,7 +355,15 @@ struct Rewriter {
       if needStorageTexelNonUniform { add(&m.capabilities, SPV.capStorageTexelBufferArrayNonUniformIndexing) }
     }
     // An input attachment is read as a texture now: the program's capability for it has nothing left to enable.
-    if usedInputAttachment { m.capabilities.removeAll { $0.w.first == SPV.capInputAttachment } }
+    if usedInputAttachment {
+      m.capabilities.removeAll { $0.w.first == SPV.capInputAttachment }
+      // Nor have its image types, which need that capability, and the pointers to them.
+      var subpass: [UInt32] = []
+      for g in m.globals where g.op == SPV.opTypeImage && g.w.count >= 3 && g.w[2] == 6 { subpass.append(g.w[0]) }
+      m.globals.removeAll { g in
+        g.op == SPV.opTypeImage && g.w.count >= 3 && g.w[2] == 6 || g.op == SPV.opTypePointer && g.w.count >= 3 && subpass.contains(g.w[2])
+      }
+    }
     if !version15 {
       for name in extensions {
         var have = false

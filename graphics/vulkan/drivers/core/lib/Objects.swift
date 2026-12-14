@@ -171,6 +171,8 @@ struct InFlight {
   var inFlight: [InFlight] = []
   /// Arena chunks to free once the timeline reaches their value.
   var retired: [(value: UInt64, memory: GPUMemory)] = []
+  /// Images of the layer's own to destroy likewise.
+  var retiredImages: [(value: UInt64, image: GPUImage)] = []
   /// Holds the tables below and the lists of work in flight: any thread may create, destroy or look at the device's objects.
   let state = DeviceGate()
   /// The images bound to memory, where one that is bound the same, and made alike, shares its core image (`bindImage`).
@@ -232,7 +234,12 @@ struct InFlight {
     // The memory is freed after the lists are let go of, outside the lock.
     var freed: [GPUMemory] = []
     var released: [InFlight] = []
+    var images: [GPUImage] = []
     state.run {
+      retiredImages.removeAll { r in
+        if r.value <= done { images.append(r.image) }
+        return r.value <= done
+      }
       var i = 0
       while i < retired.count {
         if retired[i].value <= done {
@@ -253,12 +260,18 @@ struct InFlight {
       }
     }
     for m in freed { gpu.free(m) }
+    for i in images { gpu.destroy(i) }
     released.removeAll()
   }
 
   /// Arena chunks to free once the timeline reaches `value`.
   func retireChunks(_ value: UInt64, _ chunks: [GPUMemory]) {
     state.run { for c in chunks { retired.append((value, c)) } }
+  }
+
+  /// Images to destroy once the timeline reaches `value`.
+  func retireImages(_ value: UInt64, _ images: [GPUImage]) {
+    state.run { for i in images { retiredImages.append((value, i)) } }
   }
 
   /// A submission's lists, in flight until the timeline reaches `signal`.
