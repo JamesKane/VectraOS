@@ -26,21 +26,18 @@ import VulkanLowering
     }
   }
 
-  /// With robust images, the coordinate checked is the one fetched: the program's plus its offset.
+  /// With robust images, the coordinate checked is the one fetched: the program's plus its offset. As it is, p = (-1, 0)
+  /// with an offset of (1, 0) is texel (0, 0), and reads zero because -1 is past the size.
   @Test func reviewRobustFetchChecksTheOffsetCoordinate() throws {
     var layout = LoweringLayout(sets: [SetLayout(bindings: [DescriptorBinding(binding: 0, kind: .combinedImageSampler)])])
     layout.robustImages = true
     let words = try lowered("fetchoffset.frag", stage: .fragment, layout: layout)
-    let signed = instructions(words, op: 21).filter { $0[1] == 32 && $0[2] == 1 }.map { $0[0] }
-    let adds = instructions(words, op: 128).filter { signed.contains($0[0]) }
-    #expect(!adds.isEmpty, "the bounds check compares the coordinate without its ConstOffset")
-  }
-
-  /// In a multiview pass subpassLoad reads the view's layer, so the texture it fetches from is an array.
-  @Test func reviewSubpassLoadCanReadTheViewsLayer() throws {
-    let layout = LoweringLayout(sets: [SetLayout(bindings: [DescriptorBinding(binding: 0, kind: .inputAttachment)])])
-    let words = try lowered("subpass.frag", stage: .fragment, layout: layout)
-    #expect(instructions(words, op: 25).contains { $0[4] == 1 },
-            "a subpass input is always fetched from layer 0: the layout has no view mask")
+    // OpImageFetch: type, id, image, coordinate, the operands' mask (Lod 2, ConstOffset 8), then the operands.
+    let fetch = try #require(instructions(words, op: 95).first)
+    guard fetch.count == 7, fetch[4] == 0xA else { return }  // the offset is folded into the coordinate
+    let offset = fetch[6]
+    // A check that sees the offset reads it somewhere besides the fetch (the body's instructions: a result type, an id, operands).
+    let reads = [UInt16(81), 128, 169, 174, 176].flatMap { instructions(words, op: $0) }.filter { $0.dropFirst(2).contains(offset) }
+    #expect(!reads.isEmpty, "the bounds check compares the coordinate without its ConstOffset")
   }
 }

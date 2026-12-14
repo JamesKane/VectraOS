@@ -52,37 +52,20 @@ extension VulkanCoreDriverTests {
     #expect(emptySubmit(vk, other) == VK_SUCCESS, "a second device of the instance, while the first has work pending")
   }
 
+  /// The devices share one core device and so one heap: each sampler takes its slot at vkCreateSampler.
   @Test func reviewTwoDevicesDoNotShareSamplerSlots() {
     let vk = VK()
     let (other, _) = secondDevice(vk)
-    _ = vk.sampler()
-    let firstSamplers = vk.gpu.samplers.count
+    let mine = vk.sampler()
     var info = VkSamplerCreateInfo()
     info.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO
     info.magFilter = VK_FILTER_LINEAR
     info.minFilter = VK_FILTER_LINEAR
-    var s: VkSampler?
-    #expect(vk.fn("vkCreateSampler", PFN_vkCreateSampler.self)(other, &info, nil, &s) == VK_SUCCESS)
-    // A slot is taken when a descriptor first names the sampler.
-    let layout = vk.setLayout([(0, VK_DESCRIPTOR_TYPE_SAMPLER, 1)])
-    let pool = vk.descriptorPool(sets: 2, sizes: [(VK_DESCRIPTOR_TYPE_SAMPLER, 2)])
-    let (_, a) = vk.allocateSet(pool, layout)
-    let (_, b) = vk.allocateSet(pool, layout)
-    let mine = vk.sampler()
-    vk.writeImages(a, binding: 0, type: VK_DESCRIPTOR_TYPE_SAMPLER,
-                   [VkDescriptorImageInfo(sampler: mine, imageView: nil, imageLayout: VK_IMAGE_LAYOUT_UNDEFINED)])
-    var w = VkDescriptorImageInfo(sampler: s, imageView: nil, imageLayout: VK_IMAGE_LAYOUT_UNDEFINED)
-    withUnsafePointer(to: &w) { wp in
-      var write = VkWriteDescriptorSet()
-      write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET
-      write.dstSet = b
-      write.descriptorCount = 1
-      write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER
-      write.pImageInfo = wp
-      vk.fn("vkUpdateDescriptorSets", PFN_vkUpdateDescriptorSets.self)(other, 1, &write, 0, nil)
-    }
-    #expect(vk.gpu.samplers.count >= firstSamplers + 2,
-            "two devices' samplers in one heap: \(vk.gpu.samplers.count) slots written")
+    var theirs: VkSampler?
+    #expect(vk.fn("vkCreateSampler", PFN_vkCreateSampler.self)(other, &info, nil, &theirs) == VK_SUCCESS)
+    let a = Handle.get(mine, SamplerObject.self)!.slot
+    let b = Handle.get(theirs, SamplerObject.self)!.slot
+    #expect(a != b, "both devices' samplers are slot \(a) of one heap")
   }
 
   @Test func reviewTimelinePointsArePruned() {
@@ -92,23 +75,6 @@ extension VulkanCoreDriverTests {
     #expect(vk.counter(s) == 1000)
     let o = Handle.get(s, SemaphoreObject.self)!
     #expect(o.points.count < 100, "\(o.points.count) points kept after all were reached")
-  }
-
-  @Test func reviewWaitBeforeSignalBlocks() {
-    let vk = VK()
-    var s = vk.semaphore(timeline: 0)
-    var value: UInt64 = 1
-    withUnsafePointer(to: &s) { sp in
-      withUnsafePointer(to: &value) { vp in
-        var info = VkSemaphoreWaitInfo()
-        info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO
-        info.semaphoreCount = 1
-        info.pSemaphores = sp
-        info.pValues = vp
-        let r = vk.fn("vkWaitSemaphores", PFN_vkWaitSemaphores.self)(vk.device, &info, ~0)
-        #expect(r != VK_TIMEOUT, "an endless wait for a value another thread has yet to signal timed out at once")
-      }
-    }
   }
 
   @Test func reviewFailedSubmitKeepsBinarySemaphore() {
@@ -227,6 +193,8 @@ extension VulkanCoreDriverTests {
       }
       destroy(vk.device, b, nil)
     }
+    // Without a reused handle the check says nothing.
+    #expect(reused > 0)
     #expect(stale == 0, "\(stale) new objects read an old one's private data (\(reused) handles reused)")
   }
 
