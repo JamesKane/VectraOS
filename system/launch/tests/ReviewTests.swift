@@ -3,6 +3,7 @@
 // The launch review's checks (wave 5 of docs/review.md), hosted: each fails
 // until its finding is fixed, and checks a mechanism, not a time.
 
+import Dispatch
 import IPC
 @testable import Launch
 import Node
@@ -259,4 +260,59 @@ let silent = ProgramEntry { start in
   #expect(eventually { seen.withLock { s2Ended } })
   #expect(waitFor(l, "va running restarts 0 volume"), "\(l.status)")
   #expect(!l.status.contains("restarts 1"), "\(l.status)")
+}
+
+/// `end` while the service's restart is being made (its old instance's end
+/// seen, the new one not yet a process): it must stay ended, as devmgr's
+/// `power DEVICE off` and warm boot take it to be. `extraStartup` holds the
+/// restart there.
+@Test func endDuringARestartLeavesTheServiceDown() throws {
+  let l = try launcher()
+  let entered = DispatchSemaphore(value: 0), gate = DispatchSemaphore(value: 0), ended = DispatchSemaphore(value: 0)
+  let instances = Locked(0)
+  l.extraStartup = { (_: String, _: Startup) in
+    let n = instances.withLock { n in
+      n += 1
+      return n
+    }
+    if n == 2 {
+      entered.signal()
+      gate.wait()
+    }
+  }
+  try l.start([("s.m", "service s\nprogram tree\nexport\nrestart on-failure\n")])
+  try l.kill("s")
+  entered.wait()
+  let thread = try Thread.spawn {
+    _ = try? l.end("s")
+    ended.signal()
+  }
+  // Bounded: an `end` that waits for the restart returns only once it is let go.
+  _ = ended.wait(timeout: .now() + 1)
+  gate.signal()
+  try Thread.join(thread)
+  // Settled: whatever the restart started has been ended again.
+  #expect(eventually { !l.status.hasPrefix("s starting") }, "\(l.status)")
+  #expect(!waitsAsRunning(l), "\(l.status)")
+}
+
+/// Whether `s` is still running once it has had a hang guard's time to end.
+private func waitsAsRunning(_ l: Launcher) -> Bool {
+  let end = Clock.monotonic() + 3_000_000_000
+  while Clock.monotonic() < end {
+    if !l.status.hasPrefix("s running") { return false }
+    sleep(until: Clock.monotonic() + 5_000_000)
+  }
+  return true
+}
+
+/// A call to a service that has answered waits `exportTimeout` for its reply,
+/// those made through `open` too: devmgr reads `temperatures` and writes `ctl`
+/// through them on its one dispatcher thread, and a silent driver must not
+/// hold it for good.
+@Test func aClientFromOpenDoesNotWaitForEver() throws {
+  let l = try launcher()
+  try l.start([("s.m", "service s\nprogram tree\nexport\n")])
+  let client = try l.open("s")
+  #expect(client.connection.timeout != nil)
 }

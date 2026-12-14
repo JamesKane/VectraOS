@@ -5,10 +5,6 @@
 
 @testable import DevMgr
 import DeviceTreeBus
-import Dispatch
-import IPC
-import Launch
-import Node
 import PCI
 import Sys
 import TDACPI
@@ -44,23 +40,28 @@ private final class Calls: PowerActuator, SupplyHolder, HostControl, @unchecked 
   #expect(calls.log == [])
 }
 
+/// devmgr's IOMMU list from a DMAR with one INCLUDE_PCI_ALL unit and a
+/// reserved range naming `endpoints` of its devices.
+private func unitsForAReservedRange(naming endpoints: Int) {
+  func le(_ v: UInt64, _ bytes: Int) -> [UInt8] { (0..<bytes).map { UInt8(truncatingIfNeeded: v >> (8 * UInt64($0))) } }
+  let unit = le(0, 2) + le(16, 2) + [1, 0] + le(0, 2) + le(0xFED9_0000, 8)
+  var scopes: [UInt8] = []
+  for d in 0..<endpoints { scopes += [1, 8, 0, 0, 0, 0, UInt8(d % 32), UInt8(d / 32)] }
+  let rmrr = le(1, 2) + le(UInt64(24 + scopes.count), 2) + le(0, 2) + le(0, 2) + le(0x7F00_0000, 8)
+    + le(0x7F00_FFFF, 8) + scopes
+  var b = Array("DMAR".utf8) + [UInt8](repeating: 0, count: 32) + [38, 1] + [UInt8](repeating: 0, count: 10) + unit + rmrr
+  for i in 0..<4 { b[4 + i] = UInt8(truncatingIfNeeded: b.count >> (8 * i)) }
+  b[9] = 0 &- b.reduce(0, &+)
+  let t = try! Table(b)
+  precondition(IOMMUs.units(TableSet([t]), functions: []).count <= 1)
+}
+
 /// An RMRR that names 32 or more endpoints a unit covers: its scope length
-/// doesn't fit the descriptor's byte, and devmgr must not trap on it.
+/// doesn't fit the descriptor's byte, and devmgr must not trap on it. 31 do
+/// fit.
 @Test func aReservedRangeNaming32EndpointsDoesNotTrap() async {
-  await #expect(processExitsWith: .success) {
-    func le(_ v: UInt64, _ bytes: Int) -> [UInt8] { (0..<bytes).map { UInt8(truncatingIfNeeded: v >> (8 * UInt64($0))) } }
-    // One INCLUDE_PCI_ALL unit and an RMRR for 32 endpoints.
-    let unit = le(0, 2) + le(16, 2) + [1, 0] + le(0, 2) + le(0xFED9_0000, 8)
-    var scopes: [UInt8] = []
-    for d in 0..<32 { scopes += [1, 8, 0, 0, 0, 0, UInt8(d), 0] }
-    let rmrr = le(1, 2) + le(UInt64(24 + scopes.count), 2) + le(0, 2) + le(0, 2) + le(0x7F00_0000, 8)
-      + le(0x7F00_FFFF, 8) + scopes
-    var b = Array("DMAR".utf8) + [UInt8](repeating: 0, count: 32) + [38, 1] + [UInt8](repeating: 0, count: 10) + unit + rmrr
-    for i in 0..<4 { b[4 + i] = UInt8(truncatingIfNeeded: b.count >> (8 * i)) }
-    b[9] = 0 &- b.reduce(0, &+)
-    let t = try! Table(b)
-    _ = IOMMUs.units(TableSet([t]), functions: [])
-  }
+  await #expect(processExitsWith: .success) { unitsForAReservedRange(naming: 31) }
+  await #expect(processExitsWith: .success) { unitsForAReservedRange(naming: 32) }
 }
 
 /// The last page of the address space: the page after it doesn't fit, and two
@@ -103,53 +104,4 @@ private final class Calls: PowerActuator, SupplyHolder, HostControl, @unchecked 
   mmios.held.append((0x900_0000, 0x900_1000, raw))  // as `make` leaves 0x9000310+4
   let second = Handle(raw: try mmios.make(parent: Handle(raw: 0), base: 0x900_0400, size: 4, name: "h", exclusive: true))
   #expect(try second.info().koid != koid)
-}
-
-/// Serves an empty tree and nothing else.
-private let server = ProgramEntry { start in
-  do throws(Status) {
-    let dispatcher = try IPCDispatcher()
-    let tree = NodeTree(dispatcher: dispatcher)
-    guard let export = start.export() else { Process.exit(code: 98) }
-    try tree.serve(export)
-    try dispatcher.run()
-  } catch {
-    Process.exit(code: 99)
-  }
-}
-
-/// `end` while the service's restart is being made (its old instance seen
-/// gone, the new one not yet a process): it must stay ended, as `power off`
-/// and a warm boot take it to be. `extraStartup` holds the restart there.
-@Test func endDuringARestartLeavesTheServiceDown() throws {
-  let launcher = try Launcher(programs: [("server", server)], rootJob: try Job.root())
-  let entered = DispatchSemaphore(value: 0), gate = DispatchSemaphore(value: 0), ended = DispatchSemaphore(value: 0)
-  let instances = Locked(0)
-  launcher.extraStartup = { (_: String, _: Startup) in
-    let n = instances.withLock { n in
-      n += 1
-      return n
-    }
-    if n == 2 {
-      entered.signal()
-      gate.wait()
-    }
-  }
-  try launcher.start([(path: "m", text: "service s\nprogram server\nexport\nrestart on-failure\n")])
-  try launcher.kill("s")
-  entered.wait()
-  let thread = try Thread.spawn {
-    _ = try? launcher.end("s")
-    ended.signal()
-  }
-  _ = ended.wait(timeout: .now() + 1)
-  gate.signal()
-  let deadline = Clock.monotonic() + 2_000_000_000
-  var ran = false
-  while !ran && Clock.monotonic() < deadline {
-    ran = launcher.status.utf8.starts(with: "s running".utf8)
-    sleep(until: Clock.monotonic() + 1_000_000)
-  }
-  try Thread.join(thread)
-  #expect(!ran, "\(launcher.status)")
 }
