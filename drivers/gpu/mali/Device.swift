@@ -13,8 +13,8 @@
 //
 // Interrupts: the bring-up polls the raw status of the block it waits on, with
 // all three masks at 0 (panthor 03 section 2.1.1 allows it). Once the
-// scheduler runs (Backend.swift), the JOB and MMU interrupts are unmasked and
-// served on threads of their own; the GPU line stays masked.
+// scheduler runs (Backend.swift), the JOB, MMU and GPU interrupts are unmasked
+// and served on threads of their own.
 
 import CroiMMIO
 import DriverHost
@@ -204,10 +204,10 @@ enum GPUTables {
   mutating func map(virt: UInt64, phys: UInt64, size: UInt64, _ a: MapAttributes) throws(MapError) {
     switch self {
     case .four(var b):
-      try b.map(virt: virt, phys: phys, size: size, a)
+      try b.mapOver(virt: virt, phys: phys, size: size, a)
       self = .four(b)
     case .three(var b):
-      try b.map(virt: virt, phys: phys, size: size, a)
+      try b.mapOver(virt: virt, phys: phys, size: size, a)
       self = .three(b)
     }
   }

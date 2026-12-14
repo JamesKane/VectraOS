@@ -326,7 +326,12 @@ public struct GroupScheduler<Link: FirmwareLink> {
 
   // MARK: VMs and groups
 
+  /// The lowest id no VM has. A destroyed VM's id comes back: it has no group and no address-space slot.
   public mutating func createVM() -> Int {
+    for i in 0..<vmAlive.count where !vmAlive[i] {
+      vmAlive[i] = true
+      return i
+    }
     vmAlive.append(true)
     return vmAlive.count - 1
   }
@@ -419,6 +424,17 @@ public struct GroupScheduler<Link: FirmwareLink> {
   public var nextTick: UInt64? {
     if !ticking { return nil }
     return (lastTick ?? 0) &+ config.tickPeriod
+  }
+
+  /// The earliest time a job on a slot runs out of time.
+  public var nextDeadline: UInt64? {
+    var t: UInt64?
+    for g in 0..<groups.count where groups[g].exists && groups[g].csg >= 0 {
+      for q in groups[g].queues {
+        if let d = q.deadline, t == nil || d < t! { t = d }
+      }
+    }
+    return t
   }
 
   // MARK: Submission

@@ -202,7 +202,7 @@ public enum GPUCSFIPC {
   /// A group's state (panthor 10 section 10.6.4): bit 0 the group was
   /// stopped with jobs unfinished (a timeout or a reset), bit 1 a queue hit a
   /// fatal fault (named in `fatalQueues`), bit 2 a reset others caused
-  /// ended it. A group with a bit set takes no more jobs. `resident` is
+  /// ended it, bit 3 a posted submission of the group's was refused. A group with bit 0, 1 or 2 takes no more jobs. `resident` is
   /// whether it holds a firmware slot.
   public struct GroupState: Equatable, Sendable {
     public var state: UInt32
@@ -248,7 +248,8 @@ public enum GPUCSFIPC {
     /// The handle goes at once; the VM lives until its groups are gone.
     func destroyVM(vm: UInt32) throws(GPUError)
 
-    /// Pinned write-combining memory of `size` bytes (`flags` is 0).
+    /// Pinned write-combining memory of `size` bytes (`flags` 0), or, with `flags` 1 (`cpuCached`), memory the client
+    /// maps cached and keeps in step with the GPU itself. `unavailable` past the context's limit.
     func createBuffer(size: UInt64, flags: UInt32) throws(GPUError) -> Buffer
     func destroyBuffer(id: UInt32) throws(GPUError)
     /// Map `size` bytes of the buffer from `offset` at `address` of the VM,
@@ -306,6 +307,8 @@ public enum GPUCSFIPC {
     /// its value; when the last job of the call is done, each signal is
     /// raised to its value, well or not (`groupState` says). A group that
     /// ended gives `lost`.
+    /// A signal is also raised when its group ends or is destroyed, or the context closes, with the job not run. A value
+    /// past 2^63 - 1 is `invalid`. `unavailable` with 1024 of the context's submissions still waiting to reach a ring.
     func submit(group: UInt32, jobs: [Job], waits: [SyncValue], signals: [SyncValue]) throws(GPUError)
 
     /// `submit` with no answer: the call returns once the request is sent, and the driver does the rest while the client goes

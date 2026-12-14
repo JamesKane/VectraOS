@@ -33,6 +33,17 @@ public enum CSFServiceError: Error, Equatable, Sendable {
   case notPermitted
 }
 
+/// A counter's value as the client's `UInt64` meets the kernel's `Int64`.
+public enum CSFCounterValue {
+  public static var most: UInt64 { UInt64(Int64.max) }
+
+  /// What to add to a counter at `now` to raise it to `value` (held at `most`), or nil if it is there already.
+  public static func delta(now: Int64, to value: UInt64) -> Int64? {
+    let target = Int64(min(value, most))
+    return now >= 0 && now < target ? target - now : nil
+  }
+}
+
 /// The right to groups of high and realtime priority (D198): a resource of the system kind whose range is the GPU priority
 /// range, which the launcher made for the one program whose bootfs manifest says `gpupriority` (the compositor's). A ranged
 /// root (size 0), the profile range and every other range are not it. The host passes what the kernel reported of the
@@ -195,8 +206,9 @@ public protocol CSFBackend: FirmwareLink {
   /// was there, and flush: all multiples of the GPU page. False if the
   /// tables can't grow.
   mutating func map(vm: Int, buffer: Int, offset: UInt64, size: UInt64, va: UInt64, flags: CSFMapFlags) -> Bool
-  /// Unmap a range (parts of it may be unmapped already) and flush.
-  mutating func unmap(vm: Int, va: UInt64, size: UInt64)
+  /// Unmap a range (parts of it may be unmapped already) and flush. False if a mapping of the range may be left in the
+  /// tables (a 2 MiB block that could not be split): what backs it must be kept.
+  mutating func unmap(vm: Int, va: UInt64, size: UInt64) -> Bool
 
   /// A group's kernel memory: the rings and sync objects at the addresses
   /// the service chose in the group's VM (its kernel region), mapped
@@ -205,6 +217,13 @@ public protocol CSFBackend: FirmwareLink {
   mutating func attachGroup(group: Int, vm: Int, queues: [CSFQueueMemory]) -> Bool
   /// After the scheduler forgot the group: all of it freed and unmapped.
   mutating func detachGroup(group: Int)
+  /// The memory `attachGroup` allocates beyond the queues' rings and control areas and the sync page (the firmware's
+  /// suspend buffers), for the context's limit.
+  var groupOverhead: UInt64 { get }
+
+  /// A full reset failed, so nothing is known to have stopped the GPU. Nothing is freed or unpinned from here on; the
+  /// host ends, and devmgr resets the device and gives back what stayed pinned. Called once.
+  mutating func deviceIsLost()
 
   /// A client's counter, by the raw handle value the service was given:
   /// its value now.
@@ -231,6 +250,22 @@ public struct CSFService<Backend: CSFBackend> {
   public static var maxHeapBytes: UInt64 { 2 << 30 }
   public static var minChunkSize: UInt64 { 128 << 10 }
   public static var maxChunkSize: UInt64 { 8 << 20 }
+  /// The most chunks `createHeap` makes at once.
+  public static var maxInitialChunks: UInt32 { 128 }
+  /// Open contexts on one connection to the device, and on the device.
+  public static var maxContextsPerConnection: Int { 16 }
+  public static var maxContexts: Int { 256 }
+  /// A context's submissions with jobs not yet all on a ring.
+  public static var maxWaiting: Int { 1024 }
+  /// A VM's bindings: each sparse bind makes one for each 2 MiB window it crosses.
+  public static var maxBindings: Int { 16384 }
+  /// What a queue takes beyond its ring (its control area), and a group beyond its queues (the sync page).
+  static var queueBytes: UInt64 { 8192 }
+  static var syncPageBytes: UInt64 { 4096 }
+  /// How often a submission waiting on a counter is looked at: this soon after it is made or something moved, doubling
+  /// to the most.
+  public static var pollFirst: UInt64 { 1_000_000 }
+  public static var pollMost: UInt64 { 50_000_000 }
 
   struct Binding {
     var va: UInt64
@@ -240,11 +275,14 @@ public struct CSFService<Backend: CSFBackend> {
     var flags: CSFMapFlags
   }
 
-  /// A VM, by the scheduler's id for it (never reused).
+  /// A VM, by the scheduler's id for it (reused once the VM is gone).
   struct VMRecord {
+    /// -1 once the context has closed.
     var context: Int
     var layout: UserVMLayout
     var bindings: [Binding] = []
+    /// Kernel buffers that could not be unmapped: freed with the tables.
+    var held: [Int] = []
     var liveGroups = 0
     /// Its handle is gone: it goes when its last group does.
     var dying = false
@@ -294,6 +332,8 @@ public struct CSFService<Backend: CSFBackend> {
     var queues: [CSFQueueMemory]
     var syncBase: UInt64
     var syncSize: UInt64
+    /// The group's memory, as the context is charged for it.
+    var bytes: UInt64
     /// A posted submission (`post`) of the group's was refused: its state says so from then on.
     var refused = false
   }
@@ -309,6 +349,9 @@ public struct CSFService<Backend: CSFBackend> {
     var groups = [GroupRecord?](repeating: nil, count: CSFService.maxGroups)
     var buffers: [BufferRecord] = []
     var nextBuffer: UInt32 = 1
+    /// The connection to the device that opened it.
+    var connection = 0
+    /// What the driver holds pinned for the context: its buffers, the dummy, its VMs' heaps and its groups' memory.
     var bytes: UInt64 = 0
     var syncs: [Sync] = []
     var nextSync: UInt32 = 1
@@ -343,6 +386,16 @@ public struct CSFService<Backend: CSFBackend> {
   var vms: [VMRecord] = []
   /// Groups their client let go of, until the scheduler has too.
   var zombies: [GroupRecord] = []
+  /// Buffers of closed contexts that a VM's tables may still map, by backend key: freed when the last of those VMs
+  /// is gone.
+  var orphans: [(key: Int, vms: [Int])] = []
+  /// The device's loss has been told to the backend.
+  var lossTold = false
+  /// When the next look at the waits is due, and the interval it was set with.
+  var pollAt: UInt64?
+  var pollInterval: UInt64 = 0
+  /// When whoever calls `pump` on time sleeps until (`plan`).
+  var sleepingUntil: UInt64 = 0
   /// Submissions with jobs still to go to rings, in order.
   var pending: [Submission] = []
   /// Submissions whose jobs are all on rings, awaiting their completions.
@@ -379,6 +432,22 @@ public struct CSFService<Backend: CSFBackend> {
 
   // MARK: Contexts
 
+  /// A context for a client on connection `connection`, within the connection's and the device's limits.
+  public mutating func open(connection: Int) throws(CSFServiceError) -> Int {
+    if scheduler.deviceLost { throw .lost }
+    var here = 0
+    var all = 0
+    for case let x? in contexts {
+      all += 1
+      if x.connection == connection { here += 1 }
+    }
+    if here >= Self.maxContextsPerConnection || all >= Self.maxContexts { throw .unavailable }
+    let c = openContext()
+    contexts[c]!.connection = connection
+    return c
+  }
+
+  /// A context with no limit applied (connection 0).
   public mutating func openContext() -> Int {
     var made = Context()
     made.allowed = allowedPriorities
@@ -405,19 +474,52 @@ public struct CSFService<Backend: CSFBackend> {
   }
 
   /// Everything of the context goes: its groups end, its VMs and buffers
-  /// with them, its counters are closed.
+  /// with them, its counters are raised for what will not run now and closed.
   public mutating func closeContext(_ c: Int) {
     guard c >= 0, c < contexts.count, contexts[c] != nil else { return }
+    for s in pending where s.context == c { raise(c, s.signals) }
+    for s in submitted where s.context == c { raise(c, s.signals) }
     pending.removeAll { $0.context == c }
     submitted.removeAll { $0.context == c }
     for h in 0..<Self.maxGroups where contexts[c]!.groups[h] != nil { try? destroyGroup(c, UInt32(h + 1)) }
     for h in 0..<Self.maxVMs where contexts[c]!.vms[h] != nil { try? destroyVM(c, UInt32(h + 1)) }
     for b in contexts[c]!.buffers { try? destroyBuffer(c, b.id) }
     for s in contexts[c]!.syncs { scheduler.link.closeCounter(s.counter) }
-    // Every VM's mappings, the dummy's among them, went with its handle.
-    if let d = contexts[c]!.dummy { scheduler.link.freeBuffer(d) }
+    // What a VM's tables may still map stays until that VM is gone.
+    for b in contexts[c]!.buffers { orphan(key: b.key, context: c, buffer: b.id) }
+    if let d = contexts[c]!.dummy { orphan(key: d, context: c, buffer: 0) }
+    for vm in 0..<vms.count where vms[vm].context == c { vms[vm].context = -1 }
     contexts[c] = nil
     reap()
+  }
+
+  /// Free a closing context's buffer, or keep it for the VMs that still map it.
+  mutating func orphan(key: Int, context c: Int, buffer id: UInt32) {
+    if scheduler.deviceLost { return }
+    var holders: [Int] = []
+    for vm in 0..<vms.count where vms[vm].context == c && !vms[vm].gone {
+      var holds = false
+      for b in vms[vm].bindings where b.buffer == id { holds = true }
+      if holds { holders.append(vm) }
+    }
+    if holders.isEmpty {
+      scheduler.link.freeBuffer(key)
+    } else {
+      orphans.append((key, holders))
+    }
+  }
+
+  /// Whether `bytes` more fit in the context's limit.
+  func room(_ c: Int, _ bytes: UInt64) -> Bool {
+    c >= 0 && c < contexts.count && contexts[c] != nil && contexts[c]!.bytes + bytes <= Self.maxContextBytes
+  }
+
+  mutating func charge(_ c: Int, _ bytes: UInt64) {
+    if c >= 0, c < contexts.count, contexts[c] != nil { contexts[c]!.bytes += bytes }
+  }
+
+  mutating func uncharge(_ c: Int, _ bytes: UInt64) {
+    if c >= 0, c < contexts.count, contexts[c] != nil { contexts[c]!.bytes -= min(bytes, contexts[c]!.bytes) }
   }
 
   func context(_ c: Int) throws(CSFServiceError) -> Context {
@@ -459,7 +561,8 @@ public struct CSFService<Backend: CSFBackend> {
   public mutating func destroyVM(_ c: Int, _ handle: UInt32) throws(CSFServiceError) {
     let vm = try vmID(c, handle)
     contexts[c]!.vms[Int(handle) - 1] = nil
-    dropBindings(vm: vm, lo: 0, hi: UInt64.max)
+    // Whole mappings, which need no split; one that fails all the same goes with the tables.
+    _ = dropBindings(vm: vm, lo: 0, hi: UInt64.max)
     vms[vm].dying = true
     reap()
   }
@@ -524,7 +627,7 @@ public struct CSFService<Backend: CSFBackend> {
   }
 
   mutating func releaseBufferIfDone(_ c: Int, _ id: UInt32) {
-    guard let i = bufferIndex(c, id) else { return }
+    guard !scheduler.deviceLost, let i = bufferIndex(c, id) else { return }
     let b = contexts[c]!.buffers[i]
     guard b.closed, b.refs == 0 else { return }
     scheduler.link.freeBuffer(b.key)
@@ -556,51 +659,75 @@ public struct CSFService<Backend: CSFBackend> {
     guard offset <= b.size, size <= b.size - offset else { throw .invalid }
     let f = CSFMapFlags(readOnly: flags & 1 != 0, noExec: flags & 2 != 0, uncached: flags & 4 != 0,
                          cacheable: flags & 8 != 0 && flags & 4 == 0)
-    dropBindings(vm: vm, lo: address, hi: address + size)
-    guard scheduler.link.map(vm: vm, buffer: b.key, offset: offset, size: size, va: address, flags: f) else {
-      throw .noMemory
+    // One more, and one more again where this cuts a mapping in two.
+    if vms[vm].bindings.count + 2 > Self.maxBindings { throw .unavailable }
+    // The replaced mapping's count goes down in here: keep this buffer while it is bound again.
+    contexts[c]!.buffers[i].refs += 1
+    let cleared = dropBindings(vm: vm, lo: address, hi: address + size)
+    var mapped = false
+    if cleared {
+      mapped = scheduler.link.map(vm: vm, buffer: b.key, offset: offset, size: size, va: address, flags: f)
     }
-    vms[vm].bindings.append(Binding(va: address, size: size, buffer: id, offset: offset, flags: f))
-    vms[vm].bindings.sort { $0.va < $1.va }
-    contexts[c]!.buffers[bufferIndex(c, id)!].refs += 1
+    // A failed map that can't be taken back is recorded as made, so its buffer is kept.
+    if mapped || cleared && !scheduler.link.unmap(vm: vm, va: address, size: size) {
+      record(vm, Binding(va: address, size: size, buffer: id, offset: offset, flags: f))
+    } else {
+      contexts[c]!.buffers[bufferIndex(c, id)!].refs -= 1
+    }
+    if !mapped { throw .noMemory }
+  }
+
+  /// Put a binding in its place: they are kept in address order.
+  mutating func record(_ vm: Int, _ b: Binding) {
+    var i = vms[vm].bindings.count
+    while i > 0 && vms[vm].bindings[i - 1].va > b.va { i -= 1 }
+    vms[vm].bindings.insert(b, at: i)
   }
 
   /// A SPARSE MAP (04 section 4.8.3): the range backed by the client's dummy, made zeroed at the first, VA x at dummy offset
   /// x mod 2 MiB, a mapping for each 2 MiB window it crosses; never executable. Buffer and offset are 0.
   mutating func bindDummy(_ c: Int, vm: Int, address: UInt64, size: UInt64, flags: UInt32) throws(CSFServiceError) {
     let window = Self.dummySize
+    let end = address + size
+    let windows = (end - 1) / window - address / window + 1
+    if windows + UInt64(vms[vm].bindings.count) + 1 > UInt64(Self.maxBindings) { throw .unavailable }
     if contexts[c]!.dummy == nil {
+      if !room(c, window) { throw .unavailable }
       guard let key = scheduler.link.allocateBuffer(size: window, cpuCached: false) else { throw .noMemory }
       contexts[c]!.dummy = key
+      charge(c, window)
     }
     let dummy = contexts[c]!.dummy!
     let f = CSFMapFlags(readOnly: flags & CSFBindFlags.readOnly != 0, noExec: true, uncached: flags & CSFBindFlags.uncached != 0,
                         cacheable: flags & CSFBindFlags.cacheable != 0 && flags & CSFBindFlags.uncached == 0)
-    dropBindings(vm: vm, lo: address, hi: address + size)
+    if !dropBindings(vm: vm, lo: address, hi: end) { throw .noMemory }
     var va = address
-    let end = address + size
     while va < end {
       let next = min((va / window + 1) * window, end)
+      let b = Binding(va: va, size: next - va, buffer: 0, offset: va % window, flags: f)
       guard scheduler.link.map(vm: vm, buffer: dummy, offset: va % window, size: next - va, va: va, flags: f) else {
-        dropBindings(vm: vm, lo: address, hi: va)
+        if !scheduler.link.unmap(vm: vm, va: va, size: next - va) { record(vm, b) }
+        _ = dropBindings(vm: vm, lo: address, hi: va)
         throw .noMemory
       }
-      vms[vm].bindings.append(Binding(va: va, size: next - va, buffer: 0, offset: va % window, flags: f))
+      record(vm, b)
       va = next
     }
-    vms[vm].bindings.sort { $0.va < $1.va }
   }
 
   /// 10.4.3's UNMAP: whatever is mapped in the range goes.
   public mutating func unbind(_ c: Int, vm handle: UInt32, address: UInt64, size: UInt64) throws(CSFServiceError) {
     let vm = try vmID(c, handle)
     do { try vms[vm].layout.validateBind(va: address, size: size) } catch { throw .invalid }
-    dropBindings(vm: vm, lo: address, hi: address + size)
+    if !dropBindings(vm: vm, lo: address, hi: address + size) { throw .noMemory }
   }
 
   /// Unmap [lo, hi) of the VM's user mappings: a mapping it overlaps is
   /// cut, and a buffer nothing maps and its handle let go of is freed.
-  mutating func dropBindings(vm: Int, lo: UInt64, hi: UInt64) {
+  /// False if a mapping could not be unmapped: it stays recorded whole, its
+  /// buffer with it.
+  mutating func dropBindings(vm: Int, lo: UInt64, hi: UInt64) -> Bool {
+    var all = true
     let c = vms[vm].context
     var kept: [Binding] = []
     var released: [UInt32] = []
@@ -613,7 +740,11 @@ public struct CSFService<Backend: CSFBackend> {
       }
       let cutLo = max(b.va, lo)
       let cutHi = min(end, hi)
-      scheduler.link.unmap(vm: vm, va: cutLo, size: cutHi - cutLo)
+      if !scheduler.link.unmap(vm: vm, va: cutLo, size: cutHi - cutLo) {
+        all = false
+        kept.append(b)
+        continue
+      }
       var pieces = 0
       if b.va < cutLo {
         var left = b
@@ -632,9 +763,8 @@ public struct CSFService<Backend: CSFBackend> {
       if pieces == 0 { released.append(b.buffer) }
       if pieces == 2 { added.append(b.buffer) }
     }
-    kept.sort { $0.va < $1.va }
     vms[vm].bindings = kept
-    guard c >= 0, c < contexts.count, contexts[c] != nil else { return }
+    guard c >= 0, c < contexts.count, contexts[c] != nil else { return all }
     for id in added {
       if let i = bufferIndex(c, id) { contexts[c]!.buffers[i].refs += 1 }
     }
@@ -642,6 +772,7 @@ public struct CSFService<Backend: CSFBackend> {
       if let i = bufferIndex(c, id) { contexts[c]!.buffers[i].refs -= 1 }
       releaseBufferIfDone(c, id)
     }
+    return all
   }
 
   // MARK: Groups
@@ -669,6 +800,9 @@ public struct CSFService<Backend: CSFBackend> {
       if r < 4096 || r > 65536 || r & (r - 1) != 0 || q.priority > 15 { throw .invalid }
     }
     guard let slot = contexts[c]!.groups.firstIndex(where: { $0 == nil }) else { throw .unavailable }
+    var bytes = Self.syncPageBytes + scheduler.link.groupOverhead
+    for q in queues { bytes += UInt64(q.ringSize) + Self.queueBytes }
+    if !room(c, bytes) { throw .unavailable }
 
     // The kernel memory's addresses, from the VM's kernel region.
     let syncSize = UInt64(queues.count) * 16
@@ -697,7 +831,9 @@ public struct CSFService<Backend: CSFBackend> {
       releaseKernel(vm: vm, taken)
       throw .noMemory
     }
-    contexts[c]!.groups[slot] = GroupRecord(sched: g, vm: vm, queues: memory, syncBase: syncBase, syncSize: syncSize)
+    contexts[c]!.groups[slot] = GroupRecord(sched: g, vm: vm, queues: memory, syncBase: syncBase, syncSize: syncSize,
+                                            bytes: bytes)
+    charge(c, bytes)
     vms[vm].liveGroups += 1
     return UInt32(slot + 1)
   }
@@ -712,12 +848,29 @@ public struct CSFService<Backend: CSFBackend> {
   /// resident group leaves at the next pass.
   public mutating func destroyGroup(_ c: Int, _ handle: UInt32) throws(CSFServiceError) {
     let g = try groupRecord(c, handle)
+    var i = 0
+    while i < pending.count {
+      if pending[i].context == c && pending[i].group == Int(handle) { abandon(i) } else { i += 1 }
+    }
     contexts[c]!.groups[Int(handle) - 1] = nil
-    pending.removeAll { $0.context == c && $0.group == Int(handle) }
-    submitted.removeAll { $0.context == c && $0.group == Int(handle) }
+    // Jobs on rings end with the group, and their completions raise the signals.
     try? scheduler.destroyGroup(g.sched)
     zombies.append(g)
     pump()
+  }
+
+  /// Submission `i` of `pending` gets no more jobs onto a ring: its signals are raised now if none is in flight, and
+  /// by the last of those if one is.
+  mutating func abandon(_ i: Int) {
+    let rest = pending[i].jobs.count - pending[i].issued
+    pending[i].remaining -= rest
+    pending[i].jobs.removeLast(rest)
+    let s = pending.remove(at: i)
+    if s.remaining == 0 {
+      raise(s.context, s.signals)
+    } else {
+      submitted.append(s)
+    }
   }
 
   /// 10.6.4: bit 0 timed out, bit 1 a fatal fault, bit 2 innocent.
@@ -747,24 +900,30 @@ public struct CSFService<Backend: CSFBackend> {
   /// executable (08 section 8.3.2): its key and address, or nil if there is no
   /// memory or no room. Never a client's buffer, never CPU-mappable by it.
   mutating func makeKernelBuffer(vm: Int, size: UInt64) -> HeapChunk? {
-    guard let key = scheduler.link.allocateBuffer(size: size, cpuCached: false) else { return nil }
+    let c = vms[vm].context
+    guard room(c, size), let key = scheduler.link.allocateBuffer(size: size, cpuCached: false) else { return nil }
     guard let va = vms[vm].layout.kernel.allocate(size: size) else {
       scheduler.link.freeBuffer(key)
       return nil
     }
+    charge(c, size)
     guard scheduler.link.map(vm: vm, buffer: key, offset: 0, size: size, va: va, flags: CSFMapFlags(noExec: true)) else {
-      _ = vms[vm].layout.kernel.release(at: va, size: size)
-      scheduler.link.freeBuffer(key)
+      dropKernelBuffer(vm: vm, HeapChunk(key: key, va: va), size: size)
       return nil
     }
     return HeapChunk(key: key, va: va)
   }
 
-  /// Give a kernel buffer back at once, without waiting for the GPU (08 section 8.5).
+  /// Give a kernel buffer back at once, without waiting for the GPU (08 section 8.5). One that can't be unmapped is
+  /// held, its addresses with it, until the VM's tables go.
   mutating func dropKernelBuffer(vm: Int, _ b: HeapChunk, size: UInt64) {
-    scheduler.link.unmap(vm: vm, va: b.va, size: size)
+    guard scheduler.link.unmap(vm: vm, va: b.va, size: size) else {
+      vms[vm].held.append(b.key)
+      return
+    }
     _ = vms[vm].layout.kernel.release(at: b.va, size: size)
     scheduler.link.freeBuffer(b.key)
+    uncharge(vms[vm].context, size)
   }
 
   /// A new chunk: its buffer is zero, so its 64-byte header is (08 section 8.3.3), but for `NEXT` as given.
@@ -790,7 +949,7 @@ public struct CSFService<Backend: CSFBackend> {
     if scheduler.deviceLost || vms[vm].dying { throw .lost }
     let size = UInt64(chunkSize)
     guard size >= Self.minChunkSize, size <= Self.maxChunkSize, size & (gpuPageSize - 1) == 0, initialChunks >= 1,
-      initialChunks <= maxChunks
+      initialChunks <= maxChunks, initialChunks <= Self.maxInitialChunks
     else { throw .invalid }
 
     if vms[vm].pool == nil {
@@ -843,6 +1002,26 @@ public struct CSFService<Backend: CSFBackend> {
       for k in h.chunks { scheduler.link.freeBuffer(k.key) }
     }
     scheduler.link.freeBuffer(pool.key)
+    uncharge(vms[vm].context, pool.bytes)
+  }
+
+  /// What only the VM's tables still mapped, after they are gone.
+  mutating func releaseHeld(vm: Int) {
+    let c = vms[vm].context
+    for b in vms[vm].bindings where b.buffer != 0 {
+      if c >= 0, c < contexts.count, contexts[c] != nil, let i = bufferIndex(c, b.buffer) {
+        contexts[c]!.buffers[i].refs -= 1
+        releaseBufferIfDone(c, b.buffer)
+      }
+    }
+    vms[vm].bindings = []
+    for key in vms[vm].held { scheduler.link.freeBuffer(key) }
+    vms[vm].held = []
+    var i = 0
+    while i < orphans.count {
+      orphans[i].vms.removeAll { $0 == vm }
+      if orphans[i].vms.isEmpty { scheduler.link.freeBuffer(orphans.remove(at: i).key) } else { i += 1 }
+    }
   }
 
   /// 08 section 8.4.2: the OOMs the firmware raised for groups still on a slot. Each is validated (step 5), then
@@ -963,10 +1142,16 @@ public struct CSFService<Backend: CSFBackend> {
   {
     let g = try groupRecord(c, handle)
     if scheduler.deviceLost { throw .lost }
-    markLost()
+    markLost(c)
     guard let info = scheduler.info(g.sched) else { throw .invalid }
     if contexts[c]!.lost || !info.runnable { throw .lost }
     if jobs.count > Self.maxJobs { throw .invalid }
+    // A counter holds an Int64.
+    for s in waits where s.value > CSFCounterValue.most { throw .invalid }
+    for s in signals where s.value > CSFCounterValue.most { throw .invalid }
+    var waiting = 0
+    for s in pending where s.context == c { waiting += 1 }
+    if waiting >= Self.maxWaiting { throw .unavailable }
     for j in jobs {
       if Int(j.queue) >= g.queues.count { throw .invalid }
       if (j.stream == 0) != (j.size == 0) { throw .invalid }
@@ -984,6 +1169,7 @@ public struct CSFService<Backend: CSFBackend> {
     _ = issuePending()
     // An empty job completes at once, on the scheduler's list.
     for d in scheduler.drainCompletions() { complete(d) }
+    if pending.contains(where: { $0.id == id }) { pollAt = nil }
     if !pending.isEmpty || scheduler.wantsRun { pump() }
     let took = scheduler.link.nanoseconds &- start
     if submitTimes.count < 256 { submitTimes.append(took) } else { submitTimes[submitCount % 256] = took }
@@ -1022,14 +1208,47 @@ public struct CSFService<Backend: CSFBackend> {
   // MARK: Time
 
   /// When the host should call `pump` next if nothing else wakes it (nil:
-  /// nothing is waiting on the clock).
+  /// nothing is waiting on the clock): the scheduler's tick, a job's time
+  /// limit, the next look at the waits.
   public var nextWake: UInt64? {
+    if scheduler.deviceLost { return nil }
     var t = scheduler.nextTick
-    if !pending.isEmpty {
-      let poll = scheduler.link.nanoseconds &+ 1_000_000
-      t = t.map { min($0, poll) } ?? poll
-    }
+    if let d = scheduler.nextDeadline { t = t.map { min($0, d) } ?? d }
+    if !pending.isEmpty, let poll = pollAt { t = t.map { min($0, poll) } ?? poll }
     return t
+  }
+
+  /// For the one caller that pumps on time: how long it may sleep, up to
+  /// `latest`. `takeKick` says when what it was told no longer holds.
+  public mutating func plan(latest: UInt64) -> UInt64 {
+    let t = min(nextWake ?? latest, latest)
+    sleepingUntil = t
+    return t
+  }
+
+  /// Whether the sleeper of `plan` must be woken: something is due sooner
+  /// than it sleeps. True once for each such time.
+  public mutating func takeKick() -> Bool {
+    guard let t = nextWake, t < sleepingUntil else { return false }
+    sleepingUntil = t
+    return true
+  }
+
+  /// The interval between looks at the waits starts short and doubles while nothing moves.
+  mutating func setPoll(moved: Bool) {
+    if pending.isEmpty {
+      pollAt = nil
+      return
+    }
+    let now = scheduler.link.nanoseconds
+    if pollAt == nil || moved {
+      pollInterval = Self.pollFirst
+    } else if let p = pollAt, now >= p {
+      pollInterval = min(pollInterval * 2, Self.pollMost)
+    } else {
+      return
+    }
+    pollAt = now &+ pollInterval
   }
 
   /// Run what is due: the firmware's events and the scheduler's tick and
@@ -1041,17 +1260,37 @@ public struct CSFService<Backend: CSFBackend> {
     busyMark = began
     defer { busyNow = !tags.isEmpty }
     var rounds = 0
+    var progressed = false
     while rounds < 8 {
       rounds += 1
       scheduler.run(now: scheduler.link.nanoseconds)
+      if scheduler.deviceLost {
+        lose()
+        return
+      }
       let answered = serveTilerRequests()
       let done = scheduler.drainCompletions()
       for c in done { complete(c) }
       let moved = issuePending()
       reap()
+      if moved { progressed = true }
       if done.isEmpty && !moved && !answered { break }
     }
     markLost()
+    setPoll(moved: progressed)
+  }
+
+  /// The device is lost: every signal a client may wait on rises, and the backend is told. Nothing is freed.
+  mutating func lose() {
+    if lossTold { return }
+    lossTold = true
+    for c in scheduler.drainCompletions() { complete(c) }
+    for s in pending { raise(s.context, s.signals) }
+    for s in submitted { raise(s.context, s.signals) }
+    pending = []
+    submitted = []
+    markLost()
+    scheduler.link.deviceIsLost()
   }
 
   /// Pending submissions that can go. True if any job went to a ring or
@@ -1063,12 +1302,14 @@ public struct CSFService<Backend: CSFBackend> {
     var blocked: [(Int, Int)] = []
     while i < pending.count {
       let s = pending[i]
-      if blocked.contains(where: { $0 == (s.context, s.group) }) {
-        i += 1
+      guard let g = try? groupRecord(s.context, UInt32(s.group)), scheduler.info(g.sched)?.runnable == true else {
+        // The group ended: what waits of it waits no longer.
+        abandon(i)
+        any = true
         continue
       }
-      guard let g = try? groupRecord(s.context, UInt32(s.group)) else {
-        pending.remove(at: i)
+      if blocked.contains(where: { $0 == (s.context, s.group) }) {
+        i += 1
         continue
       }
       var ready = true
@@ -1104,9 +1345,9 @@ public struct CSFService<Backend: CSFBackend> {
       if failed {
         // The group ended under it: the jobs on rings finish with the
         // group, and the rest never go.
-        let rest = pending[i].jobs.count - pending[i].issued
-        pending[i].remaining -= rest
-        pending[i].jobs.removeLast(rest)
+        abandon(i)
+        any = true
+        continue
       }
       if pending[i].issued == pending[i].jobs.count {
         let done = pending.remove(at: i)
@@ -1145,13 +1386,16 @@ public struct CSFService<Backend: CSFBackend> {
 
   /// A context with a group that can no longer run is lost.
   mutating func markLost() {
-    for c in 0..<contexts.count where contexts[c] != nil && !contexts[c]!.lost {
-      for h in 0..<Self.maxGroups {
-        guard let g = contexts[c]!.groups[h], let i = scheduler.info(g.sched) else { continue }
-        if !i.runnable {
-          contexts[c]!.lost = true
-          break
-        }
+    for c in 0..<contexts.count { markLost(c) }
+  }
+
+  mutating func markLost(_ c: Int) {
+    guard c >= 0, c < contexts.count, contexts[c] != nil, !contexts[c]!.lost else { return }
+    for h in 0..<Self.maxGroups {
+      guard let g = contexts[c]!.groups[h], let i = scheduler.info(g.sched) else { continue }
+      if !i.runnable {
+        contexts[c]!.lost = true
+        break
       }
     }
   }
@@ -1159,6 +1403,7 @@ public struct CSFService<Backend: CSFBackend> {
   /// Free the groups the scheduler has forgotten, and the VMs that waited
   /// for them.
   mutating func reap() {
+    if scheduler.deviceLost { return }
     var i = 0
     while i < zombies.count {
       let g = zombies[i]
@@ -1171,12 +1416,14 @@ public struct CSFService<Backend: CSFBackend> {
       var ranges: [(UInt64, UInt64)] = [(g.syncBase, g.syncSize)]
       for q in g.queues { ranges.append((q.ringVA, UInt64(q.ringSize))) }
       releaseKernel(vm: g.vm, ranges)
+      uncharge(vms[g.vm].context, g.bytes)
       vms[g.vm].liveGroups -= 1
     }
     for vm in 0..<vms.count where vms[vm].dying && !vms[vm].gone && vms[vm].liveGroups == 0 {
       if (try? scheduler.destroyVM(vm)) != nil {
         scheduler.link.destroyVM(vm)
         freeHeaps(vm: vm)
+        releaseHeld(vm: vm)
         vms[vm].gone = true
       }
     }
