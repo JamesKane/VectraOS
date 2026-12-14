@@ -134,6 +134,8 @@ extension Scene {
     spaces[current - 1].focused = focused
     current = n
     for w in windows where w.workspace > 0 { w.away = w.workspace != n }
+    // A press on a window that is away ends.
+    if let p = press, let w = window(p.window), w.away { press = nil }
     followOwners()
     damageAll()
     let last = spaces[n - 1].focused
@@ -154,6 +156,7 @@ extension Scene {
     if !w.away { add(damage: w.painted) }
     w.workspace = n
     w.away = n != current
+    if w.away { dropPress(id) }
     if spaces[n - 1].mode == .tile {
       spaces[n - 1].order.insert(id, at: 0)
       effects.append(.arrange(workspace: n))

@@ -250,8 +250,6 @@ public final class SceneWindow {
     let w = min(chrome?.tabWidth ?? Scene.tabWidth(title, scale: scale), content.width + 2 * border)
     return Rect(x: content.x - border, y: content.y - tabHeight - border, width: w, height: tabHeight)
   }
-  /// What the window covers: its frame less the space right of the tab.
-  public var bounds: Rect { frame }
   /// What drawing it touches: its frame, and the theme's glow past it.
   public var painted: Rect {
     guard !undecorated, let m = chrome?.margin, m > 0 else { return frame }
@@ -544,7 +542,10 @@ public final class Scene {
     // One output is the desk; the service sets several again once it has them (`setOutputs`).
     if outputs.count == 1 { outputs[0].area = Rect(x: 0, y: 0, width: w, height: h) }
     var effects: [SceneEffect] = []
-    for win in windows where !win.isView && win.popupOf == nil && !win.tiled {
+    // Zoomed windows last: their area is what the panels leave, where the panels now are.
+    for pass in 0..<2 {
+     for win in windows where !win.isView && win.popupOf == nil && !win.tiled {
+      if (pass == 1) != (win.zoomed && !(win.desktop || win.fullscreen)) { continue }
       let top = win.tabHeight + win.border
       if win.desktop || win.fullscreen {
         win.content = Rect(x: 0, y: 0, width: w, height: h)
@@ -561,6 +562,7 @@ public final class Scene {
       }
       win.asked = (win.content.width, win.content.height)
       effects.append(configure(win))
+     }
     }
     for n in spaces.indices where spaces[n].mode == .tile { effects.append(.arrange(workspace: n + 1)) }
     damageAll()
@@ -680,7 +682,32 @@ public final class Scene {
   }
 
   /// The topmost window that shows (not a view, not hidden).
-  var topVisible: SceneWindow? { windows.last { !$0.isView && $0.shows } }
+  /// Focus never falls to a popup: its keys stay with its owner.
+  var topVisible: SceneWindow? { windows.last { !$0.isView && $0.popupOf == nil && $0.shows } }
+
+  /// The topmost thing drawn, a popup too (what direct scanout must not skip).
+  var topShown: SceneWindow? { windows.last { !$0.isView && $0.shows } }
+
+  /// Whether a request from window `w`'s client may change focus or raise: only while the focused window is the
+  /// same client's (or none is), and `w` shows.
+  func mayFocus(_ w: SceneWindow) -> Bool {
+    guard w.shows else { return false }
+    guard focused != 0, let f = window(focused) else { return true }
+    return same(f.owner, w.owner)
+  }
+
+  /// A press under way on window `id` ends (the window changed under it).
+  func pressEnded(_ p: (window: UInt32, part: Part, x: Int, y: Int, origin: Rect, dragged: Bool), _ w: SceneWindow) -> Bool {
+    if !w.shows { return true }
+    switch p.part {
+    case .tab, .resize: return w.undecorated
+    default: return false
+    }
+  }
+
+  func dropPress(_ id: UInt32) {
+    if press?.window == id { press = nil }
+  }
 
   // MARK: Hiding and zooming (M6l)
 
@@ -692,6 +719,7 @@ public final class Scene {
     guard !w.hidden, !w.desktop, !w.panel, !w.isView, w.popupOf == nil else { return [] }
     add(damage: w.painted)
     let tiled = w.tiled
+    dropPress(id)
     w.hidden = true
     let effects = tiled ? rearrange(w) : []
     return effects + (focused == id ? focus(topVisible?.id ?? 0) : [])
@@ -724,12 +752,19 @@ public final class Scene {
   public func zoom(_ id: UInt32) -> [SceneEffect]? {
     guard let w = window(id) else { return nil }
     guard !w.undecorated, !w.isView, w.zoomable || w.zoomed else { return [] }
+    // Its workspace is shown, and a hidden window shows again, as `top` does.
+    var pre: [SceneEffect] = w.away ? (switchTo(w.workspace) ?? []) : []
+    if w.hidden {
+      w.hidden = false
+      add(damage: w.painted)
+      pre += rearrange(w)
+    }
     // Tiled, its zoom box makes it first in the order (the master).
     if w.tiled {
       spaces[w.workspace - 1].order.removeAll { $0 == id }
       spaces[w.workspace - 1].order.insert(id, at: 0)
       raise(id)
-      return rearrange(w) + focus(id)
+      return pre + rearrange(w) + focus(id)
     }
     add(damage: w.painted)
     if let back = w.zoomedFrom {
@@ -740,10 +775,9 @@ public final class Scene {
       w.content = zoomArea(for: w)
     }
     w.asked = (w.content.width, w.content.height)
-    w.hidden = false
     raise(id)
     add(damage: w.painted)
-    return [configure(w)] + focus(id)
+    return pre + [configure(w)] + focus(id)
   }
 
   /// Where window `w`'s content goes zoomed: the screen less what a panel
@@ -779,6 +813,7 @@ public final class Scene {
     if let r = screenRect(v) { add(damage: r) }
     // Another view embedded as `id` is replaced.
     for other in windows where other !== v && other.embedding?.host == host && other.embedding?.id == id {
+      if let r = screenRect(other) { add(damage: r) }
       other.embedding = nil
     }
     v.embedding = (host, id, area)
@@ -828,7 +863,9 @@ public final class Scene {
     p.owner = o.owner
     windows.append(p)
     add(damage: p.painted)
-    return (p, [configure(p)] + focus(owner))
+    // Focus moves to the owner only if the focused window is the same client's: a menu opened by a click or a key
+    // has it already (the press focused it).
+    return (p, [configure(p)] + (mayFocus(o) ? focus(owner) : []))
   }
 
   /// Popup `id` to (x, y) in its owner's content, `w` by `h`, once it
@@ -865,6 +902,7 @@ public final class Scene {
     guard let i = windows.firstIndex(where: { $0.id == id }) else { return nil }
     let w = windows[i]
     guard w.panel != on, !w.desktop, !w.isView else { return [] }
+    dropPress(id)
     let effects = onEveryWorkspace(w, on)
     add(damage: w.painted)
     windows.remove(at: i)
@@ -998,7 +1036,10 @@ public final class Scene {
   public func setDesktop(_ id: UInt32, _ on: Bool) -> [SceneEffect]? {
     guard let i = windows.firstIndex(where: { $0.id == id }) else { return nil }
     let w = windows[i]
-    guard w.desktop != on else { return [] }
+    // Roles are exclusive: a view, a popup, a panel is not the desktop.
+    guard !w.isView, w.popupOf == nil, !w.panel, w.desktop != on else { return [] }
+    let may = mayFocus(w)
+    dropPress(id)
     let arranging = onEveryWorkspace(w, on).filter { if case .arrange = $0 { true } else { false } }
     windows.remove(at: i)
     if on {
@@ -1009,14 +1050,23 @@ public final class Scene {
       windows.insert(w, at: firstNormal)
     } else {
       w.content = w.windowed ?? Rect(x: 40, y: 60, width: min(w.content.width, width / 2), height: min(w.content.height, height / 2))
-      insertOnTop(w)
+      if may {
+        insertOnTop(w)
+      } else {
+        windows.insert(w, at: windows.firstIndex { !$0.desktop } ?? windows.count)
+      }
     }
     w.desktop = on
     w.asked = (w.content.width, w.content.height)
     damageAll()
     // Gone beneath: the top window has focus, if there is one.
-    let top = windows.last { !$0.desktop && !$0.isView }
-    let focusing = on && focused == id && top != nil ? focus(top!.id) : !on ? focus(id) : []
+    let top = windows.last { !$0.desktop && !$0.isView && $0.popupOf == nil }
+    var focusing: [SceneEffect] = []
+    if on {
+      if focused == id, let top { focusing = focus(top.id) }
+    } else if may {
+      focusing = focus(id)
+    }
     return [configure(w)] + focusing + arranging
   }
 
@@ -1059,7 +1109,10 @@ public final class Scene {
   /// was. nil if there's no such window.
   public func setFullscreen(_ id: UInt32, _ on: Bool) -> [SceneEffect]? {
     guard let w = window(id) else { return nil }
-    guard w.fullscreen != on else { return [] }
+    // Roles are exclusive: a view, a popup, the desktop or a panel is not made fullscreen.
+    guard !w.isView, w.popupOf == nil, !w.desktop, !w.panel, w.fullscreen != on else { return [] }
+    let may = mayFocus(w)
+    dropPress(id)
     add(damage: w.painted)
     // Fullscreen leaves a tiled workspace's layout, at its spatial frame
     // when it comes back; and comes back into it.
@@ -1078,13 +1131,17 @@ public final class Scene {
     w.asked = (w.content.width, w.content.height)
     if !on { arranging = rearrange(w) }
     damageAll()
-    raise(id)
-    let focused = focus(id)
-    return [configure(w)] + focused + arranging
+    // It rises and is focused only for the focused client's own request; else it keeps its place in the stack.
+    var focusing: [SceneEffect] = []
+    if may {
+      raise(id)
+      focusing = focus(id)
+    }
+    return [configure(w)] + focusing + arranging
   }
 
   /// The topmost window, if it's fullscreen: what direct scanout may show.
-  public var fullscreenOnTop: SceneWindow? { topVisible.flatMap { $0.fullscreen ? $0 : nil } }
+  public var fullscreenOnTop: SceneWindow? { topShown.flatMap { $0.fullscreen ? $0 : nil } }
 
   /// Raises and focuses window `id`; nil if there's no such window.
   public func top(_ id: UInt32) -> [SceneEffect]? {
@@ -1108,7 +1165,8 @@ public final class Scene {
       if w.zoomBox.contains(x, y) { return (w, .zoom) }
       if w.tab.contains(x, y) { return (w, .tab) }
       if let e = w.resizeEdges(x, y) { return (w, .resize(e)) }
-      if w.borderRect.contains(x, y) { return (w, .content) }
+      // An undecorated window's frame is its content: nothing outside it is its own.
+      if (w.undecorated ? w.content : w.borderRect).contains(x, y) { return (w, .content) }
     }
     return nil
   }
@@ -1164,6 +1222,11 @@ public final class Scene {
       return dragMoved()
     }
     guard prompts.showing == nil, var p = press, let w = window(p.window) else { return [] }
+    // The window changed under the press (hidden, away, or undecorated for a tab or an edge): it ends.
+    if pressEnded(p, w) {
+      press = nil
+      return []
+    }
     let dx = nx - p.x, dy = ny - p.y
     if !p.dragged && (abs(dx) > 2 || abs(dy) > 2) { p.dragged = true }
     press = p
@@ -1257,6 +1320,7 @@ public final class Scene {
     guard let p = press else { return [] }
     press = nil
     defer { updateCursor() }
+    if let w = window(p.window), pressEnded(p, w) { return [] }
     // A box clicked: released over it, not dragged off.
     if p.part == .close || p.part == .zoom, let w = window(p.window) {
       guard !p.dragged, (p.part == .close ? w.closeBox : w.zoomBox).contains(pointer.x, pointer.y) else { return [] }

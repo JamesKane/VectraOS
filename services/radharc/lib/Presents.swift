@@ -162,12 +162,17 @@ public struct WindowPresents: Sendable {
   }
 
   /// Releases each of `ids` that nothing shown or queued reads, to the last present that read it.
-  func free(_ ids: [UInt32], _ releases: inout [ImageRelease]) {
+  mutating func free(_ ids: [UInt32], _ releases: inout [ImageRelease]) {
     for id in ids where !releases.contains(where: { $0.image == id }) {
       if shown?.used.contains(id) ?? false { continue }
       if queue.contains(where: { $0.used.contains(id) }) { continue }
       guard let last = lastUse.first(where: { $0.image == id }) else { continue }
       releases.append(ImageRelease(image: id, value: last.number))
+      // Released: its last use is kept no longer, so a client naming images that don't exist grows nothing.
+      lastUse.removeAll { $0.image == id }
     }
   }
+
+  /// How many images' last uses are kept (tests): only those a shown or queued present reads.
+  public var trackedImages: Int { lastUse.count }
 }
