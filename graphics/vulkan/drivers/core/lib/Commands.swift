@@ -65,8 +65,12 @@ final class CommandPoolObject: CoreObject {
   /// The pass of no attachment that `emptyPass` waits to begin: its area is the render area.
   var emptyInfo: RenderingInfo?
   var passIsRenderPass = false
-  /// The colour attachments' formats in the pass the core has, for clearAttachments.
-  var passColorFormats: [PixelFormat] = []
+  /// The colour attachments' formats in the pass the core has, for clearAttachments: nil for one that isn't used.
+  var passColorFormats: [PixelFormat?] = []
+  /// The pass's view mask: a query in a multiview pass takes one index for each view.
+  var passViewMask: UInt32 = 0
+  /// The targets made for the pass's unused colour attachments (the core's pass has a view for every index).
+  var holes: [(index: Int, image: GPUImage)] = []
   /// The render pass being run, its framebuffer, the clear values, the area and the subpass the core has.
   var running: (pass: RenderPassObject, framebuffer: FramebufferObject, clears: [VkClearValue], area: VkRect2D, subpass: Int)?
   /// A secondary buffer: its list is appended to a primary's.
@@ -87,6 +91,9 @@ final class CommandPoolObject: CoreObject {
 
   /// Gives the arena to the device, to free when the timeline passes the last use.
   func releaseArena() {
+    // A buffer is reset or freed only once it is no longer pending, so nothing reads these.
+    for h in holes { device.gpu.destroy(h.image) }
+    holes = []
     device.retireChunks(pendingValue, chunks)
     chunks = []
     chunkUsed = 0
@@ -115,6 +122,8 @@ final class CommandPoolObject: CoreObject {
     emptyPass = false
     emptyInfo = nil
     passIsRenderPass = false
+    passColorFormats = []
+    passViewMask = 0
     running = nil
     executed = []
     eventWrites = []
@@ -334,7 +343,25 @@ final class CommandPoolObject: CoreObject {
   }
 
   /// Begins the core's pass: what the pass sets the state to is not what the last pass left.
+  /// A view to stand for the unused colour attachment `index`: what is drawn into it is discarded.
+  func holeView(_ index: Int, width: Int32, height: Int32, layers: UInt32, samples: UInt32) -> ImageView? {
+    for h in holes where h.index == index {
+      let d = h.image.descriptor
+      if d.width == width && d.height == height && d.layers == layers && d.samples == samples { return ImageView(h.image) }
+    }
+    do throws(GPUError) {
+      let image = try device.gpu.makeImage(ImageDescriptor(format: holeFormat, width: width, height: height, layers: layers,
+                                                           samples: samples, usage: .renderTarget))
+      holes.append((index, image))
+      return ImageView(image)
+    } catch {
+      fail(vkResult(error), "a target for an unused colour attachment: \(error)")
+      return nil
+    }
+  }
+
   func begin(_ info: RenderingInfo, integerClears: [ClearAttachment] = []) {
+    passViewMask = info.viewMask
     if info.colors.isEmpty && info.depthStencil == nil {
       // The core's pass is begun at the first draw that needs one (a pipeline whose fragment shader stores through memory): most
       // passes of no attachment draw nothing, and a pass costs a colour target of the area's size.
@@ -352,7 +379,13 @@ final class CommandPoolObject: CoreObject {
     }
   }
 
+  /// The query at `index`, and in a multiview pass those of the other views, written by this buffer.
+  func wrote(_ q: QueryPoolObject, _ index: Int) {
+    for i in 0..<max(1, passViewMask.nonzeroBitCount) { queryOps.append(.written(q, index: index + i)) }
+  }
+
   func end() {
+    defer { passViewMask = 0 }
     if emptyPass {
       emptyPass = false
       return
@@ -496,13 +529,15 @@ func core_vkBeginCommandBuffer(_ commandBuffer: VkCommandBuffer?, _ pBeginInfo: 
       if let pass = unsafe Handle.get(inherit.pointee.renderPass, RenderPassObject.self),
         let targets = pass.targets(Int(unsafe inherit.pointee.subpass))
       {
-        b.passColorFormats = targets.colorFormats
+        let s = pass.subpasses[Int(unsafe inherit.pointee.subpass)]
+        b.passColorFormats = s.colors.map { $0.map { pass.attachments[$0].format } }
+        b.passViewMask = targets.viewMask
       } else if let r = unsafe findStructure(inherit.pointee.pNext, VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_RENDERING_INFO) {
         let rendering = unsafe r.load(as: VkCommandBufferInheritanceRenderingInfo.self)
-        var formats: [PixelFormat] = []
-        for i in 0..<Int(unsafe rendering.colorAttachmentCount) {
-          if let f = unsafe pixelFormat(rendering.pColorAttachmentFormats[i]) { formats.append(f) }
-        }
+        var formats: [PixelFormat?] = []
+        // (VK_FORMAT_UNDEFINED, an unused attachment, keeps its place.)
+        for i in 0..<Int(unsafe rendering.colorAttachmentCount) { formats.append(unsafe pixelFormat(rendering.pColorAttachmentFormats[i])) }
+        b.passViewMask = unsafe rendering.viewMask
         b.passColorFormats = formats
       }
     }
@@ -686,13 +721,13 @@ func core_vkCmdSetStencilReference(_ commandBuffer: VkCommandBuffer?, _ faceMask
 func beginSubpass(_ b: CommandBufferObject, _ index: Int) {
   guard let r = b.running else { return }
   let made = r.clears.withUnsafeBufferPointer { cp in
-    unsafe subpassRendering(r.pass, index, r.framebuffer, clears: cp.baseAddress, clearCount: cp.count, area: r.area)
+    unsafe subpassRendering(r.pass, index, r.framebuffer, clears: cp.baseAddress, clearCount: cp.count, area: r.area, holes: b)
   }
   guard let made else {
     b.fail(VK_ERROR_UNKNOWN, "a framebuffer with fewer attachments than its render pass")
     return
   }
-  b.passColorFormats = made.info.colors.map { $0.view.format }
+  b.passColorFormats = r.pass.subpasses[index].colors.map { $0.map { r.pass.attachments[$0].format } }
   b.begin(made.info, integerClears: made.integerClears)
 }
 
@@ -774,11 +809,24 @@ func core_vkCmdBeginRendering(_ commandBuffer: VkCommandBuffer?, _ pRenderingInf
   // begin, so the suspending one stores and the resuming one loads, whatever their ops say.
   let suspending = unsafe r.flags & VK_RENDERING_SUSPENDING_BIT.rawValue != 0
   let resuming = unsafe r.flags & VK_RENDERING_RESUMING_BIT.rawValue != 0
+  // What an unused colour attachment's stand-in is made like: a view the pass has, or the render area.
+  var like: ImageView?
+  for i in unsafe 0..<Int(r.colorAttachmentCount) where like == nil {
+    like = unsafe Handle.get(r.pColorAttachments[i].imageView, ImageViewObject.self)?.view
+  }
+  if like == nil { like = unsafe r.pDepthAttachment.flatMap { unsafe Handle.get($0.pointee.imageView, ImageViewObject.self) }?.view }
+  if like == nil { like = unsafe r.pStencilAttachment.flatMap { unsafe Handle.get($0.pointee.imageView, ImageViewObject.self) }?.view }
   for i in unsafe 0..<Int(r.colorAttachmentCount) {
     let a = unsafe r.pColorAttachments[i]
     guard let v = unsafe Handle.get(a.imageView, ImageViewObject.self) else {
-      b.fail(VK_ERROR_UNKNOWN, "a rendering attachment with no view")
-      return
+      let area = unsafe r.renderArea
+      let layers = unsafe r.viewMask != 0 ? UInt32(32 - r.viewMask.leadingZeroBitCount) : max(r.layerCount, 1)
+      guard let hole = b.holeView(i, width: like?.width ?? area.offset.x + Int32(area.extent.width),
+                                  height: like?.height ?? area.offset.y + Int32(area.extent.height), layers: layers,
+                                  samples: like?.samples ?? 1)
+      else { return }
+      colors.append(Attachment(view: hole, load: .dontCare, store: .discard))
+      continue
     }
     var resolve: ImageView?
     if unsafe a.resolveMode != VK_RESOLVE_MODE_NONE, let rv = unsafe Handle.get(a.resolveImageView, ImageViewObject.self) { resolve = rv.view }
@@ -817,7 +865,7 @@ func core_vkCmdBeginRendering(_ commandBuffer: VkCommandBuffer?, _ pRenderingInf
       clearDepth: depth?.pointee.clearValue.depthStencil.depth ?? 1, clearStencil: stencil?.pointee.clearValue.depthStencil.stencil ?? 0,
       resolve: resolve)
   }
-  let first = colors.first?.view ?? depthStencil?.view
+  let first = like
   var area: RenderArea?
   if let v = first {
     let a = unsafe r.renderArea
@@ -831,7 +879,9 @@ func core_vkCmdBeginRendering(_ commandBuffer: VkCommandBuffer?, _ pRenderingInf
   }
   let rendering = unsafe RenderingInfo(colors: colors, depthStencil: depthStencil, layerCount: r.viewMask != 0 ? 1 : max(r.layerCount, 1),
                                        viewMask: r.viewMask, renderArea: area)
-  b.passColorFormats = colors.map { $0.view.format }
+  b.passColorFormats = (0..<colors.count).map { i in
+    unsafe Handle.get(r.pColorAttachments[i].imageView, ImageViewObject.self) != nil ? colors[i].view.format : nil
+  }
   b.begin(rendering, integerClears: integer)
   b.passIsRenderPass = false
 }
@@ -1260,7 +1310,9 @@ func core_vkCmdClearAttachments(_ commandBuffer: VkCommandBuffer?, _ attachmentC
         b.fail(VK_ERROR_UNKNOWN, "a clear of a colour attachment the pass doesn't have")
         return
       }
-      attachments.append(.color(index: index, unsafe clearColor(a.clearValue.color, b.passColorFormats[index])))
+      // A clear of an unused attachment does nothing.
+      guard let format = b.passColorFormats[index] else { continue }
+      attachments.append(.color(index: index, unsafe clearColor(a.clearValue.color, format)))
     } else {
       let aspects = imageAspects(a.aspectMask)
       attachments.append(.depthStencil(aspects: aspects, depth: unsafe a.clearValue.depthStencil.depth, stencil: unsafe a.clearValue.depthStencil.stencil))
@@ -1280,11 +1332,12 @@ func core_vkCmdClearAttachments(_ commandBuffer: VkCommandBuffer?, _ attachmentC
 /// The core's stages for a Vulkan stage mask (either width): all of them where the mask names the ends of the pipe, the host
 /// or everything, which only need to be conservative.
 func stages(_ m: UInt64) -> PipelineStages {
-  let all: UInt64 = 0x10000 | 0x8000 | 0x4000
+  let all: UInt64 = 0x10000 | 0x8000 | 0x4000 | 0x2000 | 0x1
   if m & all != 0 { return .all }
   var s = PipelineStages(rawValue: 0)
   if m & 0x800 != 0 { s = s | .compute }
-  if m & (0x2 | 0x4 | 0x8 | 0x10 | 0x20 | 0x40) != 0 { s = s | .vertex }
+  // (Bits 36 to 38 are synchronization2's index input, vertex attribute input and pre-rasterization shaders.)
+  if m & (0x2 | 0x4 | 0x8 | 0x10 | 0x20 | 0x40 | 0x70_0000_0000) != 0 { s = s | .vertex }
   if m & (0x80 | 0x100 | 0x200 | 0x400) != 0 { s = s | .fragment }
   if m & (0x1000 | 0xF_0000_0000) != 0 { s = s | .transfer }
   return s.rawValue == 0 ? .all : s
@@ -1518,13 +1571,13 @@ func core_vkCmdWriteTimestamp(_ commandBuffer: VkCommandBuffer?, _ pipelineStage
 {
   guard let b = unsafe Handle.get(commandBuffer, CommandBufferObject.self), let q = unsafe Handle.get(queryPool, QueryPoolObject.self) else { return }
   b.list.writeTimestamp(q.set, index: Int(query), after: stages(UInt64(pipelineStage.rawValue)))
-  b.queryOps.append(.written(q, index: Int(query)))
+  b.wrote(q, Int(query))
 }
 
 func core_vkCmdWriteTimestamp2(_ commandBuffer: VkCommandBuffer?, _ stage: VkPipelineStageFlags2, _ queryPool: VkQueryPool?, _ query: UInt32) {
   guard let b = unsafe Handle.get(commandBuffer, CommandBufferObject.self), let q = unsafe Handle.get(queryPool, QueryPoolObject.self) else { return }
   b.list.writeTimestamp(q.set, index: Int(query), after: stages(stage))
-  b.queryOps.append(.written(q, index: Int(query)))
+  b.wrote(q, Int(query))
 }
 
 func core_vkCmdBeginQuery(_ commandBuffer: VkCommandBuffer?, _ queryPool: VkQueryPool?, _ query: UInt32, _ flags: VkQueryControlFlags) {
@@ -1535,7 +1588,7 @@ func core_vkCmdBeginQuery(_ commandBuffer: VkCommandBuffer?, _ queryPool: VkQuer
 func core_vkCmdEndQuery(_ commandBuffer: VkCommandBuffer?, _ queryPool: VkQueryPool?, _ query: UInt32) {
   guard let b = unsafe Handle.get(commandBuffer, CommandBufferObject.self), let q = unsafe Handle.get(queryPool, QueryPoolObject.self) else { return }
   b.list.endQuery(q.set, index: Int(query))
-  b.queryOps.append(.written(q, index: Int(query)))
+  b.wrote(q, Int(query))
 }
 
 func core_vkGetQueryPoolResults(_ device: VkDevice?, _ queryPool: VkQueryPool?, _ firstQuery: UInt32, _ queryCount: UInt32, _ dataSize: Int,

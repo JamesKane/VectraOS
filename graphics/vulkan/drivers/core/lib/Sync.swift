@@ -8,8 +8,16 @@
 //  - a timeline semaphore keeps the device value each of its values was signalled at, and a host signal is
 //    reached at once.
 // A wait for a value nothing has been submitted to signal can't be given to the core, which only waits for
-// values it has signalled: such a submission fails (VK_ERROR_FEATURE_NOT_PRESENT).
+// values it has signalled: such a submission fails (VK_ERROR_FEATURE_NOT_PRESENT). A host wait for one looks
+// again until it is signalled or the timeout passes.
 
+#if os(macOS)
+  import Darwin
+#elseif os(Linux)
+  import Glibc
+#else
+  import Sys
+#endif
 import GPUCore
 import TDVulkan
 
@@ -22,31 +30,66 @@ final class FenceObject: CoreObject {
   func done(_ completed: UInt64) -> Bool { signaled || (value != 0 && completed >= value) }
 }
 
+/// A semaphore: any thread may signal, wait for or read it, so its values are under its own lock.
 final class SemaphoreObject: CoreObject {
   let timeline: Bool
-  /// Binary: the device value that signalled it, or 0. Timeline: the highest value the host has signalled, or the first.
-  var value: UInt64
-  /// Timeline: each value a submission signals, with the device value it is reached at, in increasing order.
-  var points: [(semaphore: UInt64, device: UInt64)] = []
+  private let gate = DeviceGate()
+  /// Binary: the device value that signalled it, or 0. Timeline: the highest value reached that no point is kept for.
+  private(set) var value: UInt64
+  /// Timeline: each value a submission signals and the device has not reached, with the device value it is reached at, in
+  /// increasing order.
+  private(set) var points: [(semaphore: UInt64, device: UInt64)] = []
 
   init(timeline: Bool, initial: UInt64) {
     self.timeline = timeline
     value = initial
   }
 
+  /// The points the timeline has passed become the value (called under the lock).
+  private func prune(_ completed: UInt64) {
+    var n = 0
+    while n < points.count && points[n].device <= completed {
+      value = max(value, points[n].semaphore)
+      n += 1
+    }
+    points.removeFirst(n)
+  }
+
   /// The device value after which the semaphore has reached `v`: 0 if it already has, nil if no submission signals it.
   func deviceValue(reaching v: UInt64) -> UInt64? {
-    if v <= value { return 0 }
-    for p in points where p.semaphore >= v { return p.device }
-    return nil
+    gate.run {
+      if v <= value { return 0 }
+      for p in points where p.semaphore >= v { return p.device }
+      return nil
+    }
   }
 
   /// The timeline semaphore's value now.
   func counter(_ completed: UInt64) -> UInt64 {
-    var c = value
-    for p in points where p.device <= completed && p.semaphore > c { c = p.semaphore }
-    return c
+    gate.run {
+      prune(completed)
+      return value
+    }
   }
+
+  func hostSignal(_ v: UInt64) { gate.run { value = max(value, v) } }
+
+  /// A submission signals `v` at the device value `signal`.
+  func submitted(_ v: UInt64, at signal: UInt64, completed: UInt64) {
+    gate.run {
+      if timeline {
+        points.append((v, signal))
+        prune(completed)
+      } else {
+        value = signal
+      }
+    }
+  }
+
+  /// A binary semaphore's signal, and taking it.
+  func signal(_ deviceValue: UInt64) { gate.run { value = deviceValue } }
+  var signalledAt: UInt64 { gate.run { value } }
+  func consume() { gate.run { value = 0 } }
 }
 
 func core_vkCreateFence(_ device: VkDevice?, _ pCreateInfo: UnsafePointer<VkFenceCreateInfo>?, _ pAllocator: UnsafePointer<VkAllocationCallbacks>?,
@@ -77,44 +120,72 @@ func core_vkGetFenceStatus(_ device: VkDevice?, _ fence: VkFence?) -> VkResult {
   return f.done(d.gpu.completed) ? VK_SUCCESS : VK_NOT_READY
 }
 
-/// Waits until the device reaches the values `needed` (all of them, or the first of any), within `timeout`: a
-/// timeout of 0 only looks. The core's wait takes no time limit, so a longer one waits for the value.
-func waitForValues(_ d: DeviceObject, _ needed: [UInt64?], all: Bool, timeout: UInt64) -> VkResult {
-  let done = d.gpu.completed
-  if all {
-    if needed.contains(where: { $0 == nil }) { return VK_TIMEOUT }
+/// Nanoseconds of a monotonic clock, and a pause of `nanoseconds`.
+func monotonicNanoseconds() -> UInt64 {
+  #if os(macOS) || os(Linux)
+    var t = timespec()
+    unsafe clock_gettime(CLOCK_MONOTONIC, &t)
+    return UInt64(t.tv_sec) &* 1_000_000_000 &+ UInt64(t.tv_nsec)
+  #else
+    return UInt64(Clock.monotonic())
+  #endif
+}
+
+private func pause(_ nanoseconds: UInt64) {
+  #if os(macOS) || os(Linux)
+    var t = timespec(tv_sec: 0, tv_nsec: Int(nanoseconds))
+    unsafe nanosleep(&t, nil)
+  #else
+    sleep(until: Clock.monotonic() + Int64(nanoseconds))
+  #endif
+}
+
+/// Waits until the device reaches the values `needed` gives (all of them, or the first of any), within `timeout`: a timeout of 0
+/// only looks. While a value waited for is one nothing signals yet (nil), another thread may signal or submit it, so they are
+/// asked for again until the timeout. Once every value is known the core's wait takes over, which takes no time limit.
+func waitForValues(_ d: DeviceObject, _ needed: () -> [UInt64?], all: Bool, timeout: UInt64) -> VkResult {
+  let start = timeout == 0 ? 0 : monotonicNanoseconds()
+  var nap: UInt64 = 20_000
+  while true {
+    let values = needed()
+    let done = d.gpu.completed
     var top: UInt64 = 0
-    for n in needed { top = max(top, n!) }
-    if top <= done { return VK_SUCCESS }
+    var first: UInt64?
+    var unknown = false
+    var reached = false
+    for n in values {
+      guard let n else {
+        unknown = true
+        continue
+      }
+      top = max(top, n)
+      first = min(first ?? n, n)
+      if n <= done { reached = true }
+    }
+    if all ? !unknown && top <= done : reached { return VK_SUCCESS }
     if timeout == 0 { return VK_TIMEOUT }
-    do throws(GPUError) { try d.gpu.wait(top) } catch { return vkResult(error) }
-    d.retire()
-    return VK_SUCCESS
+    if !unknown {
+      do throws(GPUError) { try d.gpu.wait(all ? top : first ?? 0) } catch { return vkResult(error) }
+      d.retire()
+      return VK_SUCCESS
+    }
+    if monotonicNanoseconds() &- start >= timeout { return VK_TIMEOUT }
+    pause(nap)
+    nap = min(nap * 2, 1_000_000)
   }
-  var first: UInt64?
-  for n in needed {
-    guard let n else { continue }
-    if n <= done { return VK_SUCCESS }
-    first = min(first ?? n, n)
-  }
-  guard let first else { return VK_TIMEOUT }
-  if timeout == 0 { return VK_TIMEOUT }
-  do throws(GPUError) { try d.gpu.wait(first) } catch { return vkResult(error) }
-  d.retire()
-  return VK_SUCCESS
 }
 
 func core_vkWaitForFences(_ device: VkDevice?, _ fenceCount: UInt32, _ pFences: UnsafePointer<VkFence?>?, _ waitAll: VkBool32,
                           _ timeout: UInt64) -> VkResult
 {
   guard let d = unsafe Handle.get(device, DeviceObject.self) else { return VK_ERROR_DEVICE_LOST }
-  var needed: [UInt64?] = []
+  var fences: [FenceObject] = []
   for i in 0..<Int(fenceCount) {
     guard let f = unsafe Handle.get(pFences![i], FenceObject.self) else { return VK_ERROR_INITIALIZATION_FAILED }
-    // A signalled fence is reached already; one no submission signals can't be.
-    needed.append(f.signaled ? 0 : (f.value == 0 ? nil : f.value))
+    fences.append(f)
   }
-  return waitForValues(d, needed, all: waitAll != 0, timeout: timeout)
+  // A signalled fence is reached already; one no submission signals is not known to be.
+  return waitForValues(d, { fences.map { f -> UInt64? in f.signaled ? 0 : (f.value == 0 ? nil : f.value) } }, all: waitAll != 0, timeout: timeout)
 }
 
 func core_vkCreateSemaphore(_ device: VkDevice?, _ pCreateInfo: UnsafePointer<VkSemaphoreCreateInfo>?,
@@ -148,21 +219,21 @@ func core_vkSignalSemaphore(_ device: VkDevice?, _ pSignalInfo: UnsafePointer<Vk
   guard let i = unsafe pSignalInfo, let s = unsafe Handle.get(i.pointee.semaphore, SemaphoreObject.self), s.timeline else {
     return VK_ERROR_INITIALIZATION_FAILED
   }
-  s.value = max(s.value, unsafe i.pointee.value)
+  s.hostSignal(unsafe i.pointee.value)
   return VK_SUCCESS
 }
 
 func core_vkWaitSemaphores(_ device: VkDevice?, _ pWaitInfo: UnsafePointer<VkSemaphoreWaitInfo>?, _ timeout: UInt64) -> VkResult {
   guard let d = unsafe Handle.get(device, DeviceObject.self), let info = unsafe pWaitInfo else { return VK_ERROR_DEVICE_LOST }
-  var needed: [UInt64?] = []
+  var waits: [SubmitSemaphore] = []
   for i in 0..<Int(unsafe info.pointee.semaphoreCount) {
     guard let s = unsafe Handle.get(info.pointee.pSemaphores[i], SemaphoreObject.self), s.timeline else {
       return VK_ERROR_INITIALIZATION_FAILED
     }
-    needed.append(s.deviceValue(reaching: unsafe info.pointee.pValues[i]))
+    waits.append(SubmitSemaphore(semaphore: s, value: unsafe info.pointee.pValues[i]))
   }
   let any = unsafe info.pointee.flags & VK_SEMAPHORE_WAIT_ANY_BIT.rawValue != 0
-  return waitForValues(d, needed, all: !any, timeout: timeout)
+  return waitForValues(d, { waits.map { $0.semaphore.deviceValue(reaching: $0.value) } }, all: !any, timeout: timeout)
 }
 
 // MARK: Submission
@@ -172,8 +243,8 @@ struct SubmitSemaphore {
   var value: UInt64
 }
 
-/// The device value a batch waits for: the greatest its semaphores need (a binary semaphore is consumed), nil where one waits
-/// for a value nothing signals.
+/// The device value a batch waits for: the greatest its semaphores need, nil where one waits for a value nothing signals. A
+/// binary semaphore is taken (`batchTake`) once the submission is.
 func batchWait(_ waits: [SubmitSemaphore]) -> UInt64? {
   var wait: UInt64 = 0
   for w in waits {
@@ -184,18 +255,20 @@ func batchWait(_ waits: [SubmitSemaphore]) -> UInt64? {
       }
       wait = max(wait, v)
     } else {
-      wait = max(wait, w.semaphore.value)
-      w.semaphore.value = 0
+      wait = max(wait, w.semaphore.signalledAt)
     }
   }
   return wait
 }
 
+/// Takes the signals of the binary semaphores a submitted batch waited for.
+func batchTake(_ waits: [SubmitSemaphore]) {
+  for w in waits where !w.semaphore.timeline { w.semaphore.consume() }
+}
+
 /// A batch's semaphores signalled at the device value `signal`.
-func batchSignal(_ signals: [SubmitSemaphore], _ signal: UInt64) {
-  for s in signals {
-    if s.semaphore.timeline { s.semaphore.points.append((s.value, signal)) } else { s.semaphore.value = signal }
-  }
+func batchSignal(_ signals: [SubmitSemaphore], _ signal: UInt64, completed: UInt64) {
+  for s in signals { s.semaphore.submitted(s.value, at: signal, completed: completed) }
 }
 
 /// One batch: it waits, runs the command buffers' lists in order, and signals.
@@ -204,8 +277,11 @@ func submitBatch(_ q: QueueObject, waits: [SubmitSemaphore], buffers: [CommandBu
   guard let wait = batchWait(waits) else { return (VK_ERROR_FEATURE_NOT_PRESENT, 0) }
   var list = GPUCommandList()
   for b in buffers { list.append(contentsOf: b.list) }
-  let signal = d.nextValue()
-  do throws(GPUError) { try d.gpu.graphicsQueue.submit(list, wait: wait, signal: signal) } catch { return (vkResult(error), 0) }
+  let signal: UInt64
+  do throws(GPUError) {
+    signal = try d.submitNext { (v) throws(GPUError) in try d.gpu.graphicsQueue.submit(list, wait: wait, signal: v) }
+  } catch { return (vkResult(error), 0) }
+  batchTake(waits)
   var inFlight: [CommandBufferObject] = []
   for b in buffers {
     b.pendingValue = signal
@@ -224,7 +300,7 @@ func submitBatch(_ q: QueueObject, waits: [SubmitSemaphore], buffers: [CommandBu
     }
   }
   d.noteSubmitted(signal, inFlight)
-  batchSignal(signals, signal)
+  batchSignal(signals, signal, completed: d.gpu.completed)
   d.retire()
   return (VK_SUCCESS, signal)
 }
@@ -309,10 +385,12 @@ func core_vkQueueBindSparse(_ queue: VkQueue?, _ bindInfoCount: UInt32, _ pBindI
       return VK_ERROR_INITIALIZATION_FAILED
     }
     guard let wait = batchWait(waits) else { return VK_ERROR_FEATURE_NOT_PRESENT }
-    let signal = d.nextValue()
-    do throws(GPUError) { try d.gpu.graphicsQueue.bindSparse(bindings, wait: wait, signal: signal) } catch { return vkResult(error) }
-    d.noteSubmitted(signal, [])
-    batchSignal(signals, signal)
+    let signal: UInt64
+    do throws(GPUError) {
+      signal = try d.submitNext { (v) throws(GPUError) in try d.gpu.graphicsQueue.bindSparse(bindings, wait: wait, signal: v) }
+    } catch { return vkResult(error) }
+    batchTake(waits)
+    batchSignal(signals, signal, completed: d.gpu.completed)
     d.retire()
     last = signal
   }

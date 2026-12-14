@@ -19,8 +19,8 @@ struct PassAttachment {
 }
 
 struct Subpass {
-  /// Indices into the render pass's attachments.
-  var colors: [Int]
+  /// Indices into the render pass's attachments, nil for VK_ATTACHMENT_UNUSED.
+  var colors: [Int?]
   /// The attachment each colour attachment resolves into, or nil.
   var resolves: [Int?]
   var depthStencil: Int?
@@ -44,8 +44,8 @@ final class RenderPassObject: CoreObject {
     guard index < subpasses.count else { return nil }
     let s = subpasses[index]
     var count: UInt32 = 1
-    if let first = s.colors.first { count = attachments[first].samples } else if let d = s.depthStencil { count = attachments[d].samples }
-    return PipelineTargets(colorFormats: s.colors.map { attachments[$0].format }, depthStencilFormat: s.depthStencil.map { attachments[$0].format },
+    if let first = s.colors.lazy.compactMap({ $0 }).first { count = attachments[first].samples } else if let d = s.depthStencil { count = attachments[d].samples }
+    return PipelineTargets(colorFormats: s.colors.map { $0.map { attachments[$0].format } ?? holeFormat }, depthStencilFormat: s.depthStencil.map { attachments[$0].format },
                            samples: samples ?? count, viewMask: s.viewMask)
   }
 
@@ -67,6 +67,9 @@ final class RenderPassObject: CoreObject {
     return first.map { ($0, last) }
   }
 }
+
+/// The format an unused colour attachment has in the core: a pipeline's targets name it, and the pass's stand-in is of it.
+let holeFormat = PixelFormat.rgba8
 
 func attachmentStore(_ op: VkAttachmentStoreOp) -> StoreAction { op == VK_ATTACHMENT_STORE_OP_DONT_CARE ? .discard : .store }
 
@@ -92,10 +95,14 @@ private func makeRenderPass(_ attachments: [PassAttachment], _ builds: [SubpassB
       say("unsupported: a compute subpass")
       return nil
     }
-    var colors: [Int] = []
+    var colors: [Int?] = []
     for a in b.colors {
-      if a == ~0 || Int(a) >= attachments.count {
-        say("unsupported: a subpass attachment that is unused or out of range")
+      if a == ~0 {
+        colors.append(nil)
+        continue
+      }
+      if Int(a) >= attachments.count {
+        say("unsupported: a subpass attachment that is out of range")
         return nil
       }
       colors.append(Int(a))
@@ -285,13 +292,22 @@ func aspectLoad(_ op: VkAttachmentLoadOp) -> AspectLoad {
 /// The core's pass for subpass `index` of `pass` over `framebuffer`, with the clear values of the begin, and the clears of
 /// integer attachments that the pass must make once it has begun.
 func subpassRendering(_ pass: RenderPassObject, _ index: Int, _ fb: FramebufferObject, clears: UnsafePointer<VkClearValue>?,
-                      clearCount: Int, area: VkRect2D) -> (info: RenderingInfo, integerClears: [ClearAttachment])?
+                      clearCount: Int, area: VkRect2D, holes: CommandBufferObject) -> (info: RenderingInfo, integerClears: [ClearAttachment])?
 {
   let s = pass.subpasses[index]
   func clearValue(_ a: Int) -> VkClearValue { a < clearCount ? unsafe clears![a] : VkClearValue() }
   var colors: [Attachment] = []
   var integer: [ClearAttachment] = []
-  for (k, a) in s.colors.enumerated() {
+  for (k, used) in s.colors.enumerated() {
+    guard let a = used else {
+      // (As large as the framebuffer, with the pass's samples.)
+      var samples: UInt32 = 1
+      if let first = s.colors.lazy.compactMap({ $0 }).first { samples = pass.attachments[first].samples } else if let d = s.depthStencil { samples = pass.attachments[d].samples }
+      let layers = s.viewMask != 0 ? UInt32(32 - s.viewMask.leadingZeroBitCount) : fb.layers
+      guard let hole = holes.holeView(k, width: Int32(fb.width), height: Int32(fb.height), layers: layers, samples: samples) else { return nil }
+      colors.append(Attachment(view: hole, load: .dontCare, store: .discard))
+      continue
+    }
     guard a < fb.views.count else { return nil }
     let d = pass.attachments[a]
     let span = pass.span(a)

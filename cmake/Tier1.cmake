@@ -356,7 +356,7 @@ function(croi_tier1 bootfs_var depends_var)
        ${PROJECT_SOURCE_DIR}/graphics/vulkan/drivers/core/lib/*.swift)
   if(_vulkan_core_driver_t1)
     croi_tier1_library(VulkanCoreDriver SOURCES ${_vulkan_core_driver_t1}
-                       USES GPUCore VulkanLowering ShaderCompiler
+                       USES GPUCore VulkanLowering ShaderCompiler Sys
                        INCLUDES ${_gpu_c_includes})
     # (Windows.swift: the layer's windows are Radharc's, through the SDK.)
     croi_tier1_library(VulkanCoreRegistry SOURCES graphics/vulkan/drivers/core/registry/Registry.swift

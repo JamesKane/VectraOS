@@ -572,6 +572,10 @@ func makeGraphicsPipeline(_ d: DeviceObject, _ pInfo: UnsafePointer<VkGraphicsPi
     let info = unsafe ri.load(as: VkPipelineRenderingCreateInfo.self)
     viewMask = unsafe info.viewMask
     for k in unsafe 0..<Int(info.colorAttachmentCount) {
+      if unsafe info.pColorAttachmentFormats[k] == VK_FORMAT_UNDEFINED {
+        formats.append(holeFormat)
+        continue
+      }
       guard let f = pixelFormat(unsafe info.pColorAttachmentFormats[k]) else {
         say("unsupported: a colour attachment of format \(unsafe info.pColorAttachmentFormats[k].rawValue)")
         return VK_ERROR_FORMAT_NOT_SUPPORTED
