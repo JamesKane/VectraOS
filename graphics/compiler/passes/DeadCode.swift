@@ -57,7 +57,8 @@ extension Function {
         insts[id].args = i.args
         // A load of what an earlier load of the block read, with no write of memory between, is that load (a combined image
         // sampler's handle words, read again for every access).
-        if i.op == .load && i.result >= 0 {
+        // (A Volatile load, imm2 1, is its own access: it is neither merged nor read for a later one.)
+        if i.op == .load && i.result >= 0 && i.imm2 & 1 == 0 {
           if let e = loads.first(where: { let o = self.insts[$0]; return o.args == i.args && o.type == i.type && o.imm == i.imm
             && o.imm2 == i.imm2 && o.payload == i.payload }) {
             repl[i.result] = insts[e].result
@@ -88,7 +89,7 @@ extension Function {
         var found: Int? = nil
         if let s = table.find(h, { n in
           let o = self.insts[seen[n]]
-          return o.op == i.op && o.type == i.type && o.imm == i.imm && o.imm2 == i.imm2 && o.payload == i.payload
+          return o.op == i.op && o.precise == i.precise && o.type == i.type && o.imm == i.imm && o.imm2 == i.imm2 && o.payload == i.payload
             && self.sortedArgs(o) == args
         }) {
           found = seen[s]

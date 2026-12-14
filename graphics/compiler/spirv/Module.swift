@@ -44,6 +44,7 @@ public enum StorageClass {
 public enum Decor {
   public static let specId: UInt32 = 1
   public static let block: UInt32 = 2
+  public static let noContraction: UInt32 = 42
   public static let bufferBlock: UInt32 = 3
   public static let rowMajor: UInt32 = 4
   public static let colMajor: UInt32 = 5

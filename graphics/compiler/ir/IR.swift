@@ -55,6 +55,9 @@ public enum Scalar: Equatable, Sendable {
     case .f64: return 8
     }
   }
+  /// The bytes a value of this scalar takes in memory: a bool is a 32-bit word.
+  public var memoryBytes: Int { self == .bool ? 4 : bits / 8 }
+
   /// An integer scalar of this many bits.
   public static func int(bits: Int) -> Scalar? {
     switch bits {
@@ -409,6 +412,8 @@ public struct Inst: Equatable {
   public var imm2: Int = 0
   public var blocks: [BlockID] = []
   public var payload: [UInt64] = []
+  /// SPIR-V's NoContraction (GLSL `precise`): a float operation no pass may fuse with another or rewrite by approximation.
+  public var precise = false
 
   public init(_ op: IROp, _ type: IRType, _ args: [ValueID] = [], imm: Int = 0, imm2: Int = 0,
               blocks: [BlockID] = [], payload: [UInt64] = []) {

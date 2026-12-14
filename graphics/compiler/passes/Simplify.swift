@@ -211,6 +211,9 @@ extension Function {
       var out: [ValueID] = []
       for l in i.payload { out.append(constant(s, Int(l) < a.count ? a[Int(l)] : b[Int(l) - a.count])) }
       return constVector(out)
+    // A bitcast between lane counts regroups the bits: the scalarisation writes it out.
+    case .bitcast where values[i.args[0]].type.lanes != i.type.lanes:
+      return nil
     case .load, .store, .ptradd, .alloca, .atomic, .barrier, .membar, .builtin, .arraylen, .call, .phi, .ptrtoint,
       .inttoptr, .br, .condbr, .switch_, .ret, .unreachable, .stageIn, .stageOut, .kill, .demote, .tex, .imgload, .imgstore, .imgaddr, .descword, .deriv, .interp:
       return nil
@@ -355,7 +358,7 @@ extension Function {
 
 extension Function {
   /// A sum with a product used nowhere else, in the same block, is one fused multiply-add: `a * b + c` is `fma(a, b, c)` (SPIR-V
-  /// lets an implementation contract unless an operation says NoContraction, which the readers drop). A sum of weighted taps is
+  /// lets an implementation contract unless either operation says NoContraction, `Inst.precise`). A sum of weighted taps is
   /// then a chain of FMAs. 32-bit floats only. Returns whether anything changed.
   @discardableResult
   public mutating func contractMultiplyAdds() -> Bool {
@@ -364,11 +367,11 @@ extension Function {
     for (bi, b) in blocks.enumerated() { for id in b.insts { blockOf[id] = bi } }
     var changed = false
     for bi in 0..<blocks.count {
-      for id in blocks[bi].insts where insts[id].op == .fadd && insts[id].type == .f32 {
+      for id in blocks[bi].insts where insts[id].op == .fadd && insts[id].type == .f32 && !insts[id].precise {
         let i = insts[id]
         for k in 0..<2 {
           guard case .inst(let m) = values[i.args[k]].kind, blockOf[m] == bi, insts[m].op == .fmul, insts[m].type == .f32,
-            uses[i.args[k]] == 1 else { continue }
+            !insts[m].precise, uses[i.args[k]] == 1 else { continue }
           insts[id] = Inst(.fma, .f32, [insts[m].args[0], insts[m].args[1], i.args[1 - k]])
           insts[id].result = i.result
           changed = true

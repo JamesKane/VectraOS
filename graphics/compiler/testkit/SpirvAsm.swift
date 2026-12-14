@@ -64,6 +64,8 @@ private let opTable: [String: (code: UInt32, kind: Character)] = {
     OpImageSampleImplicitLod 87 T OpImageSampleExplicitLod 88 T OpSampledImage 86 T OpImageFetch 95 T OpImage 100 T
     OpDemoteToHelperInvocation 5380 - OpImageWrite 99 - OpCopyMemory 63 - OpCopyLogical 400 T OpImageRead 98 T
     OpImageTexelPointer 60 T OpImageQuerySize 104 T OpImageQueryLevels 106 T OpImageQuerySamples 107 T
+    OpQuantizeToF16 116 T OpIAddCarry 149 T OpISubBorrow 150 T OpUMulExtended 151 T OpSMulExtended 152 T
+    OpBitFieldInsert 201 T OpBitFieldSExtract 202 T OpBitFieldUExtract 203 T OpBitReverse 204 T OpBitCount 205 T OpModuleProcessed 330 -
     OpTerminateInvocation 4416 - OpSDot 4450 T OpUDot 4451 T OpSUDot 4452 T OpSDotAccSat 4453 T OpUDotAccSat 4454 T OpSUDotAccSat 4455 T
     """
   var t: [String: (code: UInt32, kind: Character)] = [:]
@@ -78,7 +80,7 @@ private let opTable: [String: (code: UInt32, kind: Character)] = {
 
 private let enums: [String: UInt32] = [
   // Capabilities
-  "Matrix": 0, "Shader": 1, "Float16": 9, "Float64": 10, "Int64": 11, "Int64Atomics": 12, "Int16": 22, "Int8": 39,
+  "Matrix": 0, "NoContraction": 42, "Shader": 1, "Float16": 9, "Float64": 10, "Int64": 11, "Int64Atomics": 12, "Int16": 22, "Int8": 39,
   "PhysicalStorageBufferAddresses": 5347, "ShaderNonUniform": 5301, "RuntimeDescriptorArray": 5302,
   "SampledImageArrayNonUniformIndexing": 5307, "DemoteToHelperInvocation": 5379, "NonUniform": 5300, "Geometry": 2, "Tessellation": 3, "ImageQuery": 50, "GroupNonUniform": 61,
   "SampledBuffer": 46, "ImageBuffer": 47, "StorageImageExtendedFormats": 49, "StorageImageArrayDynamicIndexing": 31, "StorageImageArrayNonUniformIndexing": 5309,

@@ -21,7 +21,7 @@ extension Function {
         let i = insts[id]
         k += 1
         switch i.op {
-        case .fdiv where i.type == .f32:
+        case .fdiv where i.type == .f32 && !i.precise:
           if let c = constantBits(i.args[1]) {
             let d = Float(bitPattern: UInt32(truncatingIfNeeded: c))
             let r = 1 / d
@@ -43,6 +43,7 @@ extension Function {
           guard other >= 0 else { continue }
           insts[id] = Inst(.fadd, .f32, [other, i.args[2]])
           insts[id].result = i.result
+          insts[id].precise = i.precise
           changed = true
         case .inttoptr:
           guard case .inst(let d) = values[i.args[0]].kind, insts[d].op == .iadd, values[insts[d].args[0]].type == .scalar(.i64),

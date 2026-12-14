@@ -398,14 +398,24 @@ extension Selector {
       }
     case .switch_:
       // A compare and a branch for each case, then the default.
-      let sel = opd(i.args[0])
+      let wide = f.values[i.args[0]].type == .i64 ? words64(i.args[0]) : nil
+      let sel = wide?.0 ?? opd(i.args[0])
       var k = 0
       while k < i.payload.count {
         let target = i.blocks[k + 1]
         let t = newReg()
         let cv = UInt32(truncatingIfNeeded: i.payload[k])
         let cOpd: Opd = smallConstant(cv).map { Opd.const($0) } ?? materialize(cv)
-        alu("ICMP_OR", "u32", dst: .reg(t, 0), sel, cOpd, .const(0), named: [("cmp", "eq"), ("rtype", "m1")])
+        if let wide {
+          // Both halves: the low words' result carries into the high words' compare, as compare64 does.
+          let high = UInt32(truncatingIfNeeded: i.payload[k] >> 32)
+          let hOpd: Opd = smallConstant(high).map { Opd.const($0) } ?? materialize(high)
+          let low = newReg()
+          alu("ICMP_MULTI", "u32", dst: .reg(low, 0), sel, cOpd, .const(0), named: [("cmp", "eq"), ("rtype", "c")])
+          alu("ICMP_MULTI", "u32", dst: .reg(t, 0), wide.1, hOpd, .reg(low, 0), named: [("cmp", "eq"), ("rtype", "m1")])
+        } else {
+          alu("ICMP_OR", "u32", dst: .reg(t, 0), sel, cOpd, .const(0), named: [("cmp", "eq"), ("rtype", "m1")])
+        }
         branchIf(.reg(t, 0), to: target, not: false)
         k += 1
       }

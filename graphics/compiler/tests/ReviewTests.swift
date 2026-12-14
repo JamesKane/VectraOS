@@ -136,8 +136,10 @@ private func run(_ ir: IRModule) throws -> [UInt32] {
     var m = try lowered(text)
     try m.optimize()
     try m.verify(scalar: true)
+    let before = try run(m)
     m.expandIntegerDivision()
     try m.verify(scalar: true)
+    #expect(try run(m) == before)
   }
 
   @Test func aFloatAtomicInALoopHeaderStillVerifies() throws {
@@ -151,8 +153,10 @@ private func run(_ ir: IRModule) throws -> [UInt32] {
     var m = try lowered(text)
     try m.optimize()
     try m.verify(scalar: true)
+    let before = try run(m)
     m.expandAtomics()
     try m.verify(scalar: true)
+    #expect(try run(m) == before)
   }
 
   // switch (uint16_t(i) + 65535us) { case 0: 7; default: 9 }: invocation 1 takes case 0.
@@ -237,5 +241,86 @@ private func run(_ ir: IRModule) throws -> [UInt32] {
     var d = try assemble(compute(body: "OpStore %out %i"))
     d.insert(contentsOf: [2 << 16 | 330, 0x0000_6261], at: 5)
     #expect(SPIRVModule.unsupported(words: d) == [])
+  }
+}
+
+// The expansions of LowerBits.swift, run on the IR at the edge inputs.
+@Suite struct BitInstructionTests {
+  @Test func everyInstructionGivesItsResultAtTheEdges() throws {
+    for (name, ir) in try variants(BitCorpus.text) {
+      for (x, y) in BitCorpus.inputs {
+        let mc = Machine(ir)
+        mc.setBuffer(0, 0, bytes([x, y] + [UInt32](repeating: 0, count: BitCorpus.names.count)))
+        try mc.dispatch(groups: (1, 1, 1))
+        let got = words(mc.storage[0]!)
+        for (k, e) in BitCorpus.expected(x, y).enumerated() {
+          if let e { #expect(got[k + 2] == e, "\(name) \(BitCorpus.names[k])(\(x), \(y)): \(got[k + 2]) != \(e)") }
+        }
+      }
+    }
+  }
+
+  @Test func copyMemoryNonSemanticAndTheWholeValueLimit() throws {
+    // OpCopyMemory of a whole array, and debug instructions at module scope and in a function.
+    let text = compute(
+      types: """
+        %arr = OpTypeArray %uint %u2
+        %ptr_fn_arr = OpTypePointer Function %arr
+        %ptr_fn_u = OpTypePointer Function %uint
+        %seven = OpConstant %uint 7
+        %init = OpConstantComposite %arr %seven %seven
+        %d0 = OpExtInst %void %dbg 1 %u0
+        """,
+      body: """
+        %a = OpVariable %ptr_fn_arr Function %init
+        %b = OpVariable %ptr_fn_arr Function
+        OpCopyMemory %b %a
+        %d1 = OpExtInst %void %dbg 2 %u0
+        %p = OpAccessChain %ptr_fn_u %b %u1
+        %v = OpLoad %uint %p
+        OpStore %out %v
+        """
+    ).replacingOccurrences(of: "OpMemoryModel", with: "%dbg = OpExtInstImport \"NonSemantic.Shader.DebugInfo.100\"\nOpMemoryModel")
+    for (name, ir) in try variants(text) { #expect(try run(ir) == [7, 7, 7, 7], "\(name)") }
+    #expect(SPIRVModule.unsupported(words: try assemble(text)) == [])
+    // Arrays of arrays multiply past the limit, in a null constant.
+    let big = compute(
+      types: """
+        %u100 = OpConstant %uint 100
+        %inner = OpTypeArray %uint %u100
+        %outer = OpTypeArray %inner %u100
+        %nothing = OpConstantNull %outer
+        """,
+      body: "%e = OpCompositeExtract %uint %nothing 0 0\nOpStore %out %e")
+    #expect(throws: CompileError.self) { try lowered(big) }
+  }
+
+  // GLSL `precise`: a product and a sum stay two operations, and the dot product's fused steps are split.
+  @Test func noContractionKeepsProductsAndSumsApart() throws {
+    let body = """
+      %v = OpConvertUToF %float %i
+      %m = OpFMul %float %v %v
+      %s = OpFAdd %float %m %v
+      %vec = OpCompositeConstruct %v4float %v %v %v %v
+      %d = OpDot %float %vec %vec
+      %t = OpFAdd %float %s %d
+      %r = OpConvertFToU %uint %t
+      OpStore %out %r
+      """
+    let plain = compute(types: "", body: body)
+    let precise = plain.replacingOccurrences(
+      of: "OpDecorate %uarr ArrayStride 4",
+      with: "OpDecorate %uarr ArrayStride 4\nOpDecorate %s NoContraction\nOpDecorate %d NoContraction")
+    var a = try lowered(precise)
+    #expect(opCount(a.functions[0], .fma) == 0)
+    try a.optimize()
+    for k in 0..<a.functions.count { _ = a.functions[k].contractMultiplyAdds() }
+    // %t may contract with nothing: its operands are a sum and a sum.
+    #expect(opCount(a.functions[0], .fma) == 0, "\(a.functions[0].text())")
+    var b = try lowered(plain)
+    try b.optimize()
+    for k in 0..<b.functions.count { _ = b.functions[k].contractMultiplyAdds() }
+    #expect(opCount(b.functions[0], .fma) > 0)
+    #expect(try run(a) == [0, 6, 22, 48])
   }
 }

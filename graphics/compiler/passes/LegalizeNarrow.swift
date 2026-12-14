@@ -217,6 +217,7 @@ extension Function {
             args.append(insts[n].result)
           }
           let r = makeInst(Inst(i.op, .f32, args))
+          insts[r].precise = i.precise
           out.append(r)
           let t = makeInst(Inst(.fptrunc, .scalar(.f16), [insts[r].result]))
           out.append(t)

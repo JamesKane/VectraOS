@@ -122,6 +122,7 @@ extension Function {
       shift = em(b, .shl, i32, [low32, constant(.i32, 3)])
     }
 
+    let b = isolateLoopHeader(b, tail: tail)
     let head = addBlock()
     let j = addBlock()
     blocks[j].kind = blocks[b].kind

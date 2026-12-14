@@ -452,7 +452,7 @@ extension Lowerer {
     let levelsMinusOne = emit(.uitofp, .f32, [levelBits])
     var clamped = emit(.fmin, .f32, [emit(.fmax, .f32, [lambda, minLod]), maxLod])
     clamped = emit(.fmin, .f32, [clamped, levelsMinusOne])
-    // Mode 0 (nearest) rounds half up: the ceiling of the value plus a half, less one.
+    // Mode 0 (nearest) rounds half down: the ceiling of the value plus a half, less one.
     let up = emit(.fceil, .f32, [emit(.fadd, .f32, [clamped, kHalf])])
     let nearest = emit(.fsub, .f32, [up, kOne])
     let isNone = emit(.icmp, .bool, [mode, f.constant(.i32, 1)], imm: ICmpPred.eq)

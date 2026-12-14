@@ -49,6 +49,86 @@ private func runWords(_ text: String, _ input: [UInt32]) throws -> [UInt32] {
 }
 
 @Suite struct ValhallReviewTests {
+  /// A bvec4 stored whole and read by component takes a word a lane, as an access chain indexes it.
+  @Test func aBoolVectorStoredWholeIsReadByComponent() throws {
+    var loads = ""
+    for k in 0..<4 {
+      loads += """
+          %p\(k) = OpAccessChain %ptr_fn_bool %m %u\(k)
+          %c\(k) = OpLoad %bool %p\(k)
+          %s\(k) = OpSelect %uint %c\(k) %u\(k == 0 ? 1 : k == 1 ? 2 : k == 2 ? 4 : 10) %u0
+
+        """
+    }
+    let text = oneInvocation(
+      """
+      %v4bool = OpTypeVector %bool 4
+      %ptr_fn_v4bool = OpTypePointer Function %v4bool
+      %ptr_fn_bool = OpTypePointer Function %bool
+      %true = OpConstantTrue %bool
+      %all = OpConstantComposite %v4bool %true %true %true %true
+      """,
+      """
+      %m = OpVariable %ptr_fn_v4bool Function
+      OpStore %m %all
+      \(loads)
+      %a = OpIAdd %uint %s0 %s1
+      %b = OpIAdd %uint %s2 %s3
+      %r = OpIAdd %uint %a %b
+      %out = OpAccessChain %ptr_sb_uint %buf %u0 %u0
+      OpStore %out %r
+      """)
+    #expect(try runWords(text, [0]) == [17])
+  }
+
+  /// Case values that differ only above bit 31.
+  @Test func aSwitchOnASixtyFourBitSelectorComparesBothWords() throws {
+    let text = oneInvocation(
+      """
+      %ulong = OpTypeInt 64 0
+      %u7 = OpConstant %uint 7
+      %u9 = OpConstant %uint 9
+      %high = OpConstant %ulong 4294967296L
+      """,
+      """
+      %p0 = OpAccessChain %ptr_sb_uint %buf %u0 %u0
+      %x = OpLoad %uint %p0
+      %w = OpUConvert %ulong %x
+      %s = OpIAdd %ulong %w %high
+      OpSelectionMerge %end None
+      OpSwitch %s %other 1L %low 4294967297L %both
+      %low = OpLabel
+      OpStore %p0 %u7
+      OpBranch %end
+      %both = OpLabel
+      OpStore %p0 %u9
+      OpBranch %end
+      %other = OpLabel
+      OpStore %p0 %u4
+      OpBranch %end
+      %end = OpLabel
+      """
+    ).replacingOccurrences(of: "OpCapability Shader", with: "OpCapability Shader\nOpCapability Int64")
+    #expect(try runWords(text, [1]) == [9])
+    #expect(try runWords(text, [2]) == [4])
+  }
+
+  /// The bit, extended-arithmetic and pack instructions as compiled.
+  @Test func theBitInstructionsOnTheHardwaresModel() throws {
+    let cs = try ValhallBackend.compile(try lowered(BitCorpus.text))
+    for (x, y) in BitCorpus.inputs {
+      let input = [x, y] + [UInt32](repeating: 0, count: BitCorpus.names.count)
+      let got = words(try HostRun.dispatch(cs, buffers: [Buffer(set: 0, binding: 0, bytes: bytes(input))], grid: (1, 1, 1))[0].bytes)
+      for (k, e) in BitCorpus.expected(x, y).enumerated() {
+        // The hardware divides by a reciprocal: an unpack's quotient may be an ulp off (Vulkan allows a division 2.5).
+        let slack: UInt32 = BitCorpus.names[k].utf8.starts(with: "Unpack".utf8) ? 1 : 0
+        if let e {
+          #expect(got[k + 2] &- e &+ slack <= 2 * slack, "\(BitCorpus.names[k])(\(x), \(y)): \(got[k + 2]) != \(e)")
+        }
+      }
+    }
+  }
+
   /// A boolean that is the constant true in one arm: `!` of it is false (it is copied into the phi as 1, not all ones).
   @Test func aBooleanThatIsSometimesAConstant() throws {
     let text = oneInvocation(
