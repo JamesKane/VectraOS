@@ -12,7 +12,7 @@ echo start vulkan-present >/svc/launcher/ctl
 # DESCRIPTION
 
 vulkan-present is a program of tier 1, in C: a Vulkan program that shows frames in a window as a port would, through `VK_KHR_surface` with our `VK_VECTRA_window_surface` and `VK_KHR_swapchain` (vulkansurface(2)).
-It is linked against the Vulkan layer's registry (vulkancore(2)) and the SDK's libraries, which the registry opens windows through, and its manifest says `use windows`: a window needs Radharc.
+It is linked against the Vulkan layer's registry (vulkancore(2)) and the SDK's libraries, which the registry opens windows through, and its manifest says `use windows`, since a window needs Radharc, and `grant windows capture`, without which Radharc serves it no `pixel` to read (radharc(4)).
 Like vulkan-test(8) it asks the loader for each command by name.
 
 It checks that the instance offers the two instance extensions and the device the swapchain; makes an instance with them, and a surface: a window of 320 by 240 titled `vulkan-present`.
@@ -49,7 +49,7 @@ On the Orange Pi 6 Plus it is an app of the desktop image (`user/tier1/vulkan-pr
 : `/svc/windows/list`
   Radharc's window list: for each window its id, its content rectangle, whether it has focus and its title (radharc(4)).
 : `/svc/windows/pixel`
-  Write `X Y`, read the composed pixel there as six hex digits.
+  Write `X Y`, read the composed pixel there as six hex digits; there only for a manifest that says `grant windows capture`.
 
 # SEE ALSO
 

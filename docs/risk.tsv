@@ -106,9 +106,9 @@ user/tier1/report.h	all	-	boot-venus,boot-board	man
 user/tier1/vulkan-test.c	all	-	boot-venus,boot-board	man
 user/tier1/vulkan-test.manifest	all	-	boot-venus,boot-board	man
 user/tier1/vulkan-test-board.manifest	all	-	boot-venus,boot-board	man
-user/tier1/vulkan-present.c	all	-	boot-venus	man
-user/tier1/vulkan-present.manifest	all	-	boot-venus	man
-user/tier1/vulkan-present-board.manifest	all	-	boot-board	man
+user/tier1/vulkan-present.c	all	RadharcTests	boot-venus	man
+user/tier1/vulkan-present.manifest	all	RadharcTests	boot-venus	man
+user/tier1/vulkan-present-board.manifest	all	RadharcTests	boot-board	man
 user/tier1/vulkan-shaders/	all	-	boot-venus,boot-board	man
 user/tier1/gl-test.c	all	-	boot-venus,boot-board	man
 user/tier1/gl-test.manifest	all	-	boot-venus	man

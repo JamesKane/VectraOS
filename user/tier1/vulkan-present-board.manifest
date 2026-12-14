@@ -6,4 +6,5 @@ program vulkan-present
 app vulkan-present
 test
 use windows
+grant windows capture
 mount /dev devmgr/dev

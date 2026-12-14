@@ -6,4 +6,5 @@ service vulkan-present
 describe Vulkan presentation test: draws into a window and checks what appears
 program vulkan-present
 use windows
+grant windows capture
 mount /dev devmgr/dev
