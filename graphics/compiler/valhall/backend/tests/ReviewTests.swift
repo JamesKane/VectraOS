@@ -79,6 +79,35 @@ private func runWords(_ text: String, _ input: [UInt32]) throws -> [UInt32] {
     #expect(got == [10, 2, 1], "\(got)")
   }
 
+  /// The loop-flag idiom: `if (!found)` after `found` was set to the constant true.
+  @Test func aBranchOnTheNegationOfAConstantTrue() throws {
+    let text = oneInvocation(
+      "%true = OpConstantTrue %bool\n%false = OpConstantFalse %bool",
+      """
+      %p0 = OpAccessChain %ptr_sb_uint %buf %u0 %u0
+      %x = OpLoad %uint %p0
+      %c = OpUGreaterThan %bool %x %u4
+      OpSelectionMerge %m None
+      OpBranchConditional %c %t %e
+      %t = OpLabel
+      OpBranch %m
+      %e = OpLabel
+      OpBranch %m
+      %m = OpLabel
+      %found = OpPhi %bool %true %t %false %e
+      %n = OpLogicalNot %bool %found
+      %p1 = OpAccessChain %ptr_sb_uint %buf %u0 %u1
+      OpSelectionMerge %done None
+      OpBranchConditional %n %not %done
+      %not = OpLabel
+      OpStore %p1 %u30
+      OpBranch %done
+      %done = OpLabel
+      """)
+    let got = try runWords(text, [10, 0])
+    #expect(got == [10, 0], "\(got)")
+  }
+
   /// A shared two-dimensional array indexed by two access chains, each index run-time.
   @Test func twoRunTimeStepsOfAPointer() throws {
     let text = oneInvocation(
