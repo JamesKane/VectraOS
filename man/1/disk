@@ -15,11 +15,11 @@ disk sd name name newname
 
 # DESCRIPTION
 
-disk edits a disk's GUID partition table through the sd(3) directory <sd> that serves it (`/dev/sdN0`): it reads the table from `data`, changes it, writes it back through `data`, has `ctl` flush it, reads it again to see that the disk holds what was meant, and tells `ctl` to `reread`, so that sd(3) serves the partitions as they now are.
-It makes no table; a disk with none, or whose checksums are wrong, is refused.
+disk edits a disk's GUID partition table through the sd(3) directory <sd> that serves it (`/dev/sdN0`): it reads the table from `data`, changes it, writes it back through `data`, one copy and then the other, has `ctl` flush after each, reads it again to see that the disk holds what was meant, and tells `ctl` to `reread`, so that sd(3) serves the partitions as they now are.
+It makes no table; a disk with none, or whose checksums are wrong, is refused, as is one whose primary copy fails its checks and is readable only from the backup.
 It never moves or resizes a partition and writes no sector but the table's (the protective MBR, the primary header and entries, the backup entries and the backup header at the disk's last sector), so another system's partitions, and the entries it doesn't change, keep every byte: their types, unique GUIDs and attributes too.
 It won't edit a table whose backup header isn't at the disk's last sector, as after a disk was cloned onto a larger one.
-The two copies are written backup first, so a power cut leaves a table that is good, as it was or as it is now.
+The two copies are written backup first, and the backup made durable before the primary is touched, so a power cut leaves a table that is good, as it was or as it is now.
 
 With no command, or `list`, it prints the disk, each partition and each run of free space:
 
@@ -80,6 +80,7 @@ sd(3), taisce(4), vx-disk(1), disk-test(8), install(8)
 `disk:` and why it stopped, nothing changed unless it says so:
 `has no GUID partition table, or its checksums are wrong`;
 `the table's backup isn't at the disk's end`;
+`the primary table is damaged: the backup's is read, and it won't be edited`;
 `the table is full: 128 partitions`;
 `no free space of <n> sectors`, `no free space`;
 `there is a partition named '<name>' already`;

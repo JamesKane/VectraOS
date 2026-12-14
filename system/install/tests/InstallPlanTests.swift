@@ -276,3 +276,14 @@ struct OptionTests {
     #expect(has(refusal(short, ["--esp", "new"], payload: board), "no free space of"))
   }
 }
+
+/// A partition's file is the one `ctl` lists at its sector, or none: never
+/// the table's name, which another partition may be served under.
+@Test func aPartitionsFileIsTheOneCtlListsAtItsSector() {
+  let ctl = "inquiry x\ngeometry 4096 512\nalignment 512 0\npart data 0 4096\npart EFI_System 100 200\n"
+    + "part EFI_System2 200 300\n"
+  #expect(servedPartitionName(ctl: ctl, first: 200) == "EFI_System2")
+  #expect(servedPartitionName(ctl: ctl, first: 100) == "EFI_System")
+  #expect(servedPartitionName(ctl: ctl, first: 0) == nil)
+  #expect(servedPartitionName(ctl: ctl, first: 300) == nil)
+}

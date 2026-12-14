@@ -17,9 +17,12 @@ sd N
 
 The driver takes the controller from firmware: it turns it off if firmware left it on, gives it a new admin queue pair and turns it on, with 4 KiB pages and the NVM command set.
 It asks the controller for its model, serial number, largest transfer and whether it keeps a volatile write cache, and the namespace for its size and its sector size, 512 to 4096 bytes; then makes one I/O queue pair of up to 64 entries, whose completions raise the interrupt.
-Requests go through it, as many at once as it has slots: 16, each copying its data through 128 KiB of memory the controller reaches through its own DMA (less where the controller's largest transfer is smaller), with a page for the list of the pages it spans.
+Requests go through it, as many at once as it has slots: 16, or one fewer than the queue's entries if that is less, each copying its data through 128 KiB of memory the controller reaches through its own DMA (less where the controller's largest transfer is smaller), with a page for the list of the pages it spans.
 A larger request takes several slots, and one that finds none free waits for one, in order.
 A flush is the controller's (`Flush`) when it keeps a write cache, and makes durable the writes it has finished; with no cache, writes are durable when done, and a flush is answered at once.
+A request past its deadline (sd(3)) resets the controller: what it has completed is taken, it is turned off, everything left fails, and it is turned on again with its queues made anew.
+A controller that won't come back fails every later request.
+It is also turned off before the driver lets go of the memory it was given, as when its setup fails.
 The controller's interrupt is MSI-X where devmgr gave the driver an MSI vector, else INTx, and with INTx the driver also polls the queue every 50 ms against a lost interrupt.
 It turns the function's relaxed ordering off, as FreeBSD does on the CIX Sky1 behind its IOMMU's translation.
 

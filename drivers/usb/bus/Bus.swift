@@ -474,7 +474,7 @@ final class Bus<Host: USBHost> {
       return
     }
     sticks.append((d, unit))
-    let mib = (disk.sectors * UInt64(disk.sectorSize)) >> 20
+    let mib = disk.sectors / UInt64(max((1 << 20) / disk.sectorSize, 1))
     d.what = "mass storage, \(disk.name), \(disk.sectors) sectors of \(disk.sectorSize) (\(mib) MiB)"
       + (disk.readOnly ? ", read only" : "")
   }

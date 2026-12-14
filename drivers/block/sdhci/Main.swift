@@ -182,9 +182,9 @@ final class CardDetect: @unchecked Sendable {
       guard let bti = resources.takeBTI() else { throw Status.notFound }
       let regs = try resources.map(bar: 0)
       guard regs.size >= Register.size else { throw Status.outOfRange }
-      let host = Host(regs, k1: links != nil, base: base)
+      let host = Host(MappedRegisters(regs), k1: links != nil, base: base)
       if uhs, let links { host.signalling = SdhciDriver.signalling(ns, links) }
-      let card: Host.Card
+      let card: SdCard
       do throws(HostError) {
         try host.setUp()
         card = try host.identify()
@@ -194,9 +194,9 @@ final class CardDetect: @unchecked Sendable {
         throw Status.notFound
       }
       let disk = try SdhciDisk(host, card: card, memory: PinnedMemory(bti: bti, coherent: !noncoherent))
-      let mib = (disk.sectors * UInt64(disk.sectorSize)) >> 20
+      let mib = disk.sectors / UInt64(max((1 << 20) / disk.sectorSize, 1))
       lines.append("\(card.mmc ? "eMMC" : "SD card") \(card.name): \(disk.sectors) sectors (\(mib) MiB), "
-        + "\(card.highCapacity ? "high capacity" : "standard capacity"), \(card.width)-bit at \(host.clock / 1_000_000) MHz"
+        + "\(card.readOnly ? "write protected, " : "")\(card.highCapacity ? "high capacity" : "standard capacity"), \(card.width)-bit at \(host.clock / 1_000_000) MHz"
         + " (\(card.mode)\(host.at18 ? ", 1.8 V" : ""))"
         + (host.receiveDelay.map { ", receive delay \($0.code) of \($0.window.lowerBound)-\($0.window.upperBound - 1)" } ?? "")
         + ", \(noncoherent ? "uncached DMA" : "coherent DMA")")
@@ -212,7 +212,7 @@ final class CardDetect: @unchecked Sendable {
           + "clock \(host.clock)\nmode \(card.mode)\nsignalling \(host.at18 ? "1.8" : "3.3") V\n"
           + (host.receiveDelay.map { "receive-delay \($0.code) window \($0.window.lowerBound)-\($0.window.upperBound - 1)\n" } ?? "")
           + "version \(host.version + 1)\nrequests \(disk.requests) failures \(disk.failures)"
-          + "\(disk.failures > 0 ? " last error 0x\(String(disk.lastError, radix: 16))" : "")\n"
+          + "\(disk.failures > 0 ? " last error 0x\(String(disk.lastError, radix: 16)) card status 0x\(String(disk.lastCardStatus, radix: 16))" : "")\n"
           + "interrupts \(i) polls \(p)\n" + (detect?.status ?? "")
       }
 

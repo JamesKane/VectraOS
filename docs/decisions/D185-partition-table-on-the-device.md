@@ -45,9 +45,24 @@ that `ctl` "takes `part` and `delpart` and re-reads the table".
   the padding after the entries. An edit changes the bytes of the entry
   it makes, deletes or names, and nothing of another; the headers' fields
   other than the entries' CRC and each header's CRC are copied. The write
-  is the backup's entries and header, then the primary's, so a reader
-  at any step finds a table, the old or the new. sd(3)'s partitions are
-  read from the same `Table`.
+  is the backup's entries and header, a flush, then the primary's and a
+  flush, so a reader at any step finds a table, the old or the new (one
+  flush after all four let the disk make the primary durable first,
+  component review, 2026-12-14). sd(3)'s partitions are read from the same
+  `Table`.
+- **A damaged primary is read from the backup** (amended 2026-12-14):
+  where the primary header or entries fail their checks, the header at the
+  disk's last sector and its entries are read, both checksums as for the
+  primary, and sd(3) logs that it is the backup it serves. Neither copy is
+  repaired, and `disk` won't edit such a table. The CRCs say only that a
+  copy is whole, so the reader bounds what a header claims: the entry size
+  (128 to 4096, a power of two), the count (1024 at most) and the arrays
+  within the disk.
+- **Names are served without spaces** (amended 2026-12-14): each space
+  and control byte of a name is `_` in sd(3)'s files, before duplicates are
+  numbered, as `ctl`'s `part` line is split on them. The table keeps the
+  name; a program that finds a partition by its table entry finds its file
+  by its first sector in `ctl`.
 - **What an edit may do.** It makes a partition only in free space (what
   no entry covers inside the header's usable range, from 1 MiB
   boundaries, in runs of at least 1 MiB), moves and resizes none, and
@@ -71,8 +86,8 @@ that `ctl` "takes `part` and `delpart` and re-reads the table".
   table can't be given one on the device. The installer needs neither.
 - A busy error in NodeError, which would let `reread` say why. It would
   change a wire enumeration every client decodes.
-- sd(3) repairing a table from the backup. It reads the primary or
-  nothing; UEFI's recovery is the firmware's.
+- sd(3) repairing a table from the backup: it only reads it; UEFI's
+  recovery is the firmware's.
 
 ## Test
 

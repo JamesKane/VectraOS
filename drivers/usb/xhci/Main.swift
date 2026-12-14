@@ -194,6 +194,12 @@ final class StickDisk: Disk, @unchecked Sendable {
     storage.submit(unsafe MassRequest(op == .read ? .read : .write, sector: sector, buffer: data.bytes) { done(Self.failure($0)) })
   }
 
+  /// The bus's thread owns the controller, and times each of its
+  /// transfers out itself: nothing to reset from here.
+  func reset() {
+    Log.warning("xhci: \(storage.name): a request unanswered: the bus's transfers have their own timeouts")
+  }
+
   func flush(done: @escaping @Sendable (NodeIPC.NodeError?) -> Void) {
     storage.submit(unsafe MassRequest(.flush, sector: 0, buffer: UnsafeMutableRawBufferPointer(start: nil, count: 0)) {
       done(Self.failure($0))

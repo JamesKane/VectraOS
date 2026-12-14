@@ -340,6 +340,11 @@ let ipc: [Target] = [
   .testTarget(name: "SdhciTests", dependencies: ["SdHostController", "DriverHost", "Node", "Sd", "Sys"],
               path: "drivers/block/sdhci/tests",
               exclude: ["native"]),
+  // An NVMe controller's setup, requests and reset (bin/nvme's lib), over a model of one.
+  .target(name: "NvmeController", dependencies: ["CroiMMIO", "DriverHost", "Node", "Sd", "Sys"],
+          path: "drivers/block/nvme/lib", swiftSettings: tier0),
+  .testTarget(name: "NvmeTests", dependencies: ["NvmeController", "DriverHost", "Node", "Sd", "Sys"],
+              path: "drivers/block/nvme/tests"),
   // The net class (D82): a NIC as Plan 9's ether(3) directory.
   .target(name: "NetClass", dependencies: ["Node", "IPC", "Sys"], path: "drivers/net/lib", swiftSettings: tier0),
   .testTarget(name: "NetClassTests", dependencies: ["HostSystem", "NetClass", "Node", "IPC", "Sys"], path: "drivers/net/tests"),

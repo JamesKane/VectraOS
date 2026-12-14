@@ -113,6 +113,8 @@ public enum VirtioError: Error, Equatable, Sendable {
   /// FEATURES_OK didn't stick: the device refused the features.
   case featuresRefused
   case noSuchQueue(Int)
+  /// The device didn't read back 0 after a reset: gone, or stuck.
+  case noReset
 }
 
 /// The common configuration's registers (§4.1.4.3).
@@ -150,11 +152,14 @@ public final class Device<W: Window> {
 
   public func set(status: UInt8) { common.write(Common.deviceStatus, width: 1, UInt64(status)) }
 
-  /// Writes 0 and waits for the device to read back 0 (§4.1.4.3.2).
-  public func reset() {
+  /// Writes 0 and waits for the device to read back 0 (§4.1.4.3.2); false
+  /// if it never did, as a device that is gone, which reads all ones.
+  @discardableResult
+  public func reset() -> Bool {
     set(status: 0)
     var spins = 0
     while status != 0, spins < 1_000_000 { spins += 1 }
+    return status == 0
   }
 
   /// The 64 feature bits the device offers.
@@ -177,7 +182,7 @@ public final class Device<W: Window> {
   /// (QEMU's virtio does unless `iommu_platform=on`, V2 7d), FEATURES_OK
   /// checked. The features in use.
   public func negotiate(_ wanted: UInt64) throws(VirtioError) -> UInt64 {
-    reset()
+    guard reset() else { throw .noReset }
     set(status: DeviceStatus.acknowledge)
     set(status: DeviceStatus.acknowledge | DeviceStatus.driver)
     let offer = offered

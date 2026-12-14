@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// bin/sdhci's requests over a model of the controller's registers: plain
-// memory (a VMO mapped twice, the driver's and the model's), the controller
-// played by the test. Review checks: they fail until the fault is fixed.
+// bin/sdhci's requests over a model of the controller and its card: the
+// registers as the SD Host Controller Specification has them (the status
+// registers cleared by writing ones, the reset bits clearing themselves),
+// each command answered as it is written, and the data transfers ended by
+// the test.
 
 import DriverHost
 import Node
 @testable import SdHostController
 import Sd
 import Sys
-import Synchronization
 import Testing
 
 final class ModelMemory: DMAMemory {
@@ -25,87 +26,173 @@ final class ModelMemory: DMAMemory {
   deinit { for p in regions { p.deallocate() } }
 }
 
-/// A disk over the model, and the model's view of the registers.
-final class Model {
-  let disk: SdhciDisk
-  let view: Mapping
-  init(_ disk: SdhciDisk, _ view: consuming Mapping) {
-    self.disk = disk
-    self.view = view
+/// The controller and the card behind it.
+final class ModelSd: RegisterFile {
+  var bytes = [UInt8](repeating: 0, count: 0x100)
+  /// The commands written, by index.
+  var commands: [Int] = []
+  /// What the card answers each command with (its R1).
+  var answers: [Int: UInt32] = [:]
+
+  func raw(_ o: Int, _ width: Int) -> UInt64 {
+    (0..<width).reduce(0) { $0 | UInt64(bytes[o + $1]) << (8 * UInt64($1)) }
+  }
+  func set(_ o: Int, _ width: Int, _ v: UInt64) {
+    for i in 0..<width { bytes[o + i] = UInt8(truncatingIfNeeded: v >> (8 * UInt64(i))) }
+  }
+  var normal: UInt16 {
+    get { UInt16(raw(Register.normalStatus, 2)) }
+    set { set(Register.normalStatus, 2, UInt64(newValue)) }
+  }
+  var error: UInt16 {
+    get { UInt16(raw(Register.errorStatus, 2)) }
+    set { set(Register.errorStatus, 2, UInt64(newValue)) }
+  }
+
+  func load8(_ o: Int) -> UInt8 { bytes[o] }
+  func load16(_ o: Int) -> UInt16 {
+    // The error interrupt is read only: an error bit is set.
+    if o == Register.normalStatus { return normal | (error != 0 ? Bits.errorInterrupt : 0) }
+    return UInt16(raw(o, 2))
+  }
+  func load32(_ o: Int) -> UInt32 { UInt32(raw(o, 4)) }
+  func load64(_ o: Int) -> UInt64 { raw(o, 8) }
+  func store8(_ o: Int, _ v: UInt8) {
+    if o == Register.softwareReset {
+      if v & (Bits.resetData | Bits.resetAll) != 0 { normal &= ~(Bits.transferComplete | Bits.dmaInterrupt) }
+      if v & (Bits.resetCommand | Bits.resetAll) != 0 { normal &= ~Bits.commandComplete }
+      return
+    }
+    bytes[o] = v
+  }
+  func store16(_ o: Int, _ v: UInt16) {
+    switch o {
+    case Register.normalStatus: normal &= ~v
+    case Register.errorStatus: error &= ~v
+    case Register.command:
+      set(o, 2, UInt64(v))
+      let index = Int(v >> 8)
+      commands.append(index)
+      set(Register.response, 4, UInt64(answers[index] ?? 0))
+      normal |= Bits.commandComplete
+      if v & 3 == 3 { normal |= Bits.transferComplete }  // busy, over at once
+    default: set(o, 2, UInt64(v))
+    }
+  }
+  func store32(_ o: Int, _ v: UInt32) { set(o, 4, UInt64(v)) }
+  func store64(_ o: Int, _ v: UInt64) { set(o, 8, v) }
+
+  /// The data transfer under way ends, well or with `error`.
+  func finish(error: UInt16 = 0) {
+    if error == 0 { normal |= Bits.transferComplete } else { self.error |= error }
   }
 }
 
-func modelDisk() throws -> Model {
-  let vmo = try VMO.create(size: 4096)
-  let registers = try Registers.map(window: vmo, base: 0, size: 0x100)
-  let view = try VMO.map(vmo, length: 4096)
-  let host = Host(registers, k1: false, base: 50_000_000)
-  let card = Host.Card(mmc: false, width: 4, rca: 1, highCapacity: true, sectors: 4096, name: "model",
-                       highSpeed: false, mode: "default speed")
-  return Model(try SdhciDisk(host, card: card, memory: ModelMemory()), view)
+func modelDisk(readOnly: Bool = false) throws -> (SdhciDisk<ModelSd>, ModelSd) {
+  let model = ModelSd()
+  let host = Host(model, k1: false, base: 50_000_000)
+  let card = SdCard(mmc: false, width: 4, rca: 1, highCapacity: true, sectors: 4096, name: "model",
+                    highSpeed: false, mode: "default speed", readOnly: readOnly)
+  return (try SdhciDisk(host, card: card, memory: ModelMemory()), model)
 }
 
-final class Answer: @unchecked Sendable {
-  var value: NodeIPC.NodeError??
+/// What each request was answered, in order.
+final class Answers: @unchecked Sendable {
+  var all: [NodeIPC.NodeError?] = []
 }
 
-/// A write the card refuses in its response (R1's WP_VIOLATION, a write
-/// protected card: it takes the data and discards it) is not answered as
-/// written.
-@Test func aWriteTheCardRefusesFails() throws {
-  let model = try modelDisk()
-  let disk = model.disk
-  let at = model.view.address
-  let answer = Answer()
+/// Starts a request over `bytes`, which the caller keeps until it ends.
+func start(_ disk: SdhciDisk<ModelSd>, _ op: SdOp, _ sector: UInt64, _ bytes: UnsafeMutableRawBufferPointer,
+           _ answers: Answers) {
+  disk.start(op, sector: sector, unsafe SectorBuffer(bytes)) { answers.all.append($0) }
+}
+
+/// A card programs a write after it has answered it: what goes wrong then
+/// is in CMD13's status, and the write isn't answered as done.
+@Test func aWriteTheCardFailsAfterItsAnswerFails() throws {
+  let (disk, model) = try modelDisk()
+  let answers = Answers()
   var bytes = [UInt8](repeating: 7, count: 512)
   bytes.withUnsafeMutableBytes { b in
-    disk.start(.write, sector: 8, unsafe SectorBuffer(b)) { answer.value = .some($0) }
-    at.storeBytes(of: UInt32(1 << 26), toByteOffset: Register.response, as: UInt32.self)
-    at.storeBytes(of: Bits.commandComplete | Bits.transferComplete, toByteOffset: Register.normalStatus, as: UInt16.self)
+    start(disk, .write, 8, b, answers)
+    model.finish()
+    disk.serviceInterrupt()
+    #expect(answers.all == [nil])
+    model.answers[13] = 1 << 19  // ERROR, the write's own answer clean
+    start(disk, .write, 9, b, answers)
+    model.finish()
     disk.serviceInterrupt()
   }
-  #expect(answer.value != nil)
-  #expect(answer.value != .some(nil), "the refused write was answered as done")
+  #expect(answers.all == [nil, .io])
+  #expect(model.commands == [24, 13, 24, 13])
+}
+
+/// The data command's response says what was wrong with it.
+@Test func aReadTheCardRefusesInItsResponseFails() throws {
+  let (disk, model) = try modelDisk()
+  let answers = Answers()
+  var bytes = [UInt8](repeating: 0, count: 512)
+  model.answers[17] = 1 << 31  // OUT_OF_RANGE
+  bytes.withUnsafeMutableBytes { b in
+    start(disk, .read, 8, b, answers)
+    model.finish()
+    disk.serviceInterrupt()
+  }
+  #expect(answers.all == [.io])
 }
 
 /// After a data error the card is still in its transfer: the driver stops
-/// it (CMD12, the SD Host Controller Specification's error recovery) before
-/// the next command, or the card takes no other.
+/// it (CMD12), reads its status, and the next request goes on.
 @Test func aDataErrorIsFollowedByCMD12() throws {
-  let model = try modelDisk()
-  let disk = model.disk
-  let at = UInt(bitPattern: model.view.address)
-  let seen = Mutex<[UInt16]>([])
-  let stop = Atomic<Bool>(false), stopped = Atomic<Bool>(false)
+  let (disk, model) = try modelDisk()
+  let answers = Answers()
   var bytes = [UInt8](repeating: 0, count: 4096)
   bytes.withUnsafeMutableBytes { b in
-    disk.start(.read, sector: 8, unsafe SectorBuffer(b)) { _ in }
-    // The controller from here: it ends resets, notes each command and
-    // completes it.
-    _ = try? Sys.Thread.spawn {
-      let r = UnsafeMutableRawPointer(bitPattern: at)!
-      var last = r.load(fromByteOffset: Register.command, as: UInt16.self)
-      while !stop.load(ordering: .acquiring) {
-        if r.load(fromByteOffset: Register.softwareReset, as: UInt8.self) != 0 {
-          r.storeBytes(of: UInt8(0), toByteOffset: Register.softwareReset, as: UInt8.self)
-        }
-        let c = r.load(fromByteOffset: Register.command, as: UInt16.self)
-        if c != last {
-          last = c
-          seen.withLock { $0.append(c) }
-          r.storeBytes(of: Bits.commandComplete | Bits.transferComplete, toByteOffset: Register.normalStatus, as: UInt16.self)
-        }
-      }
-      stopped.store(true, ordering: .releasing)
-    }.release()
-    model.view.address.storeBytes(of: Bits.errorInterrupt, toByteOffset: Register.normalStatus, as: UInt16.self)
-    model.view.address.storeBytes(of: UInt16(1 << 5), toByteOffset: Register.errorStatus, as: UInt16.self)  // data CRC
+    start(disk, .read, 8, b, answers)
+    model.finish(error: 1 << 5)  // data CRC
     disk.serviceInterrupt()
-    // What it issued is in the register, noted by now or about to be.
-    let final = model.view.address.load(fromByteOffset: Register.command, as: UInt16.self)
-    stop.store(true, ordering: .releasing)
-    while !stopped.load(ordering: .acquiring) {}
-    let commands = seen.withLock { $0 } + [final]
-    #expect(commands.contains { $0 >> 8 == 12 }, "commands after the error: \(commands.map { $0 >> 8 })")
+    #expect(model.commands == [18, 12, 13])
+    start(disk, .read, 8, b, answers)
+    disk.serviceInterrupt()  // nothing of the failed one's is left to end it
+    #expect(answers.all == [.io])
+    model.finish()
+    disk.serviceInterrupt()
   }
+  #expect(answers.all == [.io, nil])
+}
+
+/// A write-protected card (its CSD) takes no write.
+@Test func aWriteProtectedCardIsReadOnly() throws {
+  let (disk, model) = try modelDisk(readOnly: true)
+  #expect(disk.readOnly)
+  let answers = Answers()
+  var bytes = [UInt8](repeating: 0, count: 512)
+  bytes.withUnsafeMutableBytes { b in start(disk, .write, 0, b, answers) }
+  #expect(answers.all == [.denied])
+  #expect(model.commands.isEmpty)
+  // CSD bit n is word bit n - 8: TMP_WRITE_PROTECT is 12, PERM 13.
+  #expect(CSD([1 << 4, 0, 0, 1 << 22])?.readOnly == true)
+  #expect(CSD([1 << 5, 0, 0, 1 << 22])?.readOnly == true)
+  #expect(CSD([0, 0, 0, 1 << 22])?.readOnly == false)
+}
+
+/// A reset fails everything outstanding, the card's transfer stopped; a
+/// transfer the controller had ended is answered as it ended.
+@Test func aResetFailsWhatIsOutstanding() throws {
+  let (disk, model) = try modelDisk()
+  let answers = Answers()
+  var bytes = [UInt8](repeating: 0, count: 512)
+  bytes.withUnsafeMutableBytes { b in
+    start(disk, .read, 0, b, answers)
+    start(disk, .read, 1, b, answers)
+    disk.reset()
+    #expect(answers.all == [.io, .io])
+    #expect(model.commands == [17, 12, 13])
+    // Ended, its interrupt lost: taken as it ended, the one behind it failed.
+    start(disk, .read, 2, b, answers)
+    start(disk, .read, 3, b, answers)
+    model.finish()
+    disk.reset()
+  }
+  #expect(answers.all == [.io, .io, nil, .io])
 }

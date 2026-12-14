@@ -133,6 +133,14 @@ import Virtio
     lock.withLock { for piece in all { submitOrWait(piece) } }
   }
 
+  /// The device isn't reset for a late request: its slot's memory is its
+  /// until it answers, and a reset it might ignore would not make it safe.
+  /// The request waits.
+  public func reset() {
+    let n = lock.withLock { under.reduce(0) { $0 + ($1 == nil ? 0 : 1) } }
+    print("virtio-blk: a request unanswered past its deadline, \(n) under way: the device is not reset")
+  }
+
   /// FLUSH if the device keeps a write cache (§5.2.6.2): it makes durable
   /// the writes it has completed, which are the ones answered. Without
   /// one, writes are durable when done.
@@ -182,11 +190,15 @@ import Virtio
     var ended: [Request] = []
     lock.withLock {
       for c in queue.completed() {
+        guard c.address >= slotsBus, (c.address - slotsBus) / UInt64(stride) < UInt64(slotCount) else { continue }
         let i = Int((c.address - slotsBus) / UInt64(stride))
-        guard i >= 0, i < slotCount, let piece = under[i] else { continue }
+        guard let piece = under[i] else { continue }
         under[i] = nil
         let s = unsafe slot(i)
-        let status = unsafe s.load(fromByteOffset: 16, as: UInt8.self)
+        var status = unsafe s.load(fromByteOffset: 16, as: UInt8.self)
+        // A read is its data and the status byte: what the device didn't
+        // say it wrote is the slot's last request (§2.7.8.2).
+        if status == Block.ok, piece.type == Block.read, let data = piece.data, c.written <= data.count { status = 1 }
         requests += 1
         if status != Block.ok {
           failures += 1

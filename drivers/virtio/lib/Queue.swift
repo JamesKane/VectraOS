@@ -54,6 +54,13 @@ public struct Buffer: Equatable, Sendable {
   var free: [UInt16]
   var availableIndex: UInt16 = 0
   var usedSeen: UInt16 = 0
+  /// The driver's own record of each chain it made available, so that
+  /// nothing the device can write says what a completion frees: whether an
+  /// id is a chain's head under way, its first buffer's address, and each
+  /// descriptor's next (nil: the chain's last).
+  var underWay: [Bool]
+  var first: [UInt64]
+  var next: [UInt16?]
 
   /// The rings at `memory` (zeroed, `layout.bytes` long, kept by the
   /// caller), which the device reaches at `busAddress`.
@@ -62,6 +69,9 @@ public struct Buffer: Equatable, Sendable {
     base = unsafe UInt(bitPattern: memory)
     self.busAddress = busAddress
     free = (0..<layout.size).reversed().map { UInt16($0) }
+    underWay = [Bool](repeating: false, count: layout.size)
+    first = [UInt64](repeating: 0, count: layout.size)
+    next = [UInt16?](repeating: nil, count: layout.size)
   }
 
   public var descriptorsAddress: UInt64 { busAddress + UInt64(layout.descriptors) }
@@ -90,7 +100,10 @@ public struct Buffer: Equatable, Sendable {
       store(b.length, at + 8)
       store(UInt16(last ? 0 : 1) | (b.deviceWrites ? 2 : 0), at + 12)  // NEXT, WRITE
       store(last ? UInt16(0) : ids[i + 1], at + 14)
+      next[Int(ids[i])] = last ? nil : ids[i + 1]
     }
+    underWay[Int(ids[0])] = true
+    first[Int(ids[0])] = buffers[0].address
     store(ids[0], layout.available + 4 + 2 * (Int(availableIndex) % layout.size))
     availableIndex &+= 1
     // The ring's entry before its index (§2.7.13: a write barrier between).
@@ -122,23 +135,29 @@ public struct Buffer: Equatable, Sendable {
   /// the bytes it wrote, and its first buffer's bus address (which names
   /// the request's buffer without a table of ids: a driver posting buffers
   /// again would otherwise have to read every completion's id before
-  /// posting, since the ids are free again and may be reused at once).
+  /// posting, since the ids are free again and may be reused at once). A
+  /// used entry that names no chain under way (out of range, not a head,
+  /// or named already) is passed over, and frees nothing; an index further
+  /// ahead than the queue is long is no index, and is left.
   public func completed() -> [(id: UInt16, written: UInt32, address: UInt64)] {
     var out: [(id: UInt16, written: UInt32, address: UInt64)] = []
     let deviceIndex: UInt16 = load(layout.used + 2, UInt16.self)
     croi_dma_barrier()  // the entries after the index that covers them
+    guard Int(deviceIndex &- usedSeen) <= layout.size else { return out }
     while usedSeen != deviceIndex {
       let at = layout.used + 4 + 8 * (Int(usedSeen) % layout.size)
-      let id = UInt16(truncatingIfNeeded: load(at, UInt32.self))
-      out.append((id, load(at + 4, UInt32.self), load(layout.descriptors + 16 * Int(id), UInt64.self)))
-      var d = id
-      while true {
-        free.append(d)
-        let flags: UInt16 = load(layout.descriptors + 16 * Int(d) + 12, UInt16.self)
-        guard flags & 1 != 0 else { break }
-        d = load(layout.descriptors + 16 * Int(d) + 14, UInt16.self)
-      }
+      let named = load(at, UInt32.self)
       usedSeen &+= 1
+      guard named < layout.size, underWay[Int(named)] else { continue }
+      let id = UInt16(named)
+      underWay[Int(id)] = false
+      out.append((id, load(at + 4, UInt32.self), first[Int(id)]))
+      var d: UInt16? = id
+      while let i = d {
+        free.append(i)
+        d = next[Int(i)]
+        next[Int(i)] = nil
+      }
     }
     return out
   }
