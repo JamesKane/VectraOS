@@ -1174,6 +1174,8 @@ public final class MaliDevice: GPUDevice, GPUQueue {
   public func wait(_ value: UInt64) throws(GPUError) {
     guard value > 0 else { return }
     if isLost { throw .lost }
+    // A value no submission has signalled would never come.
+    guard value <= rule.lastSignalled else { throw .invalid("a wait for \(value), which nothing submitted signals") }
     // Everything submitted is done once every step has added its one to the chain, after its last tail's clean: the CPU sees it in
     // memory before the driver's interrupt raises the timeline. A frame loop's wait (GL's glFinish) watches the word for a while
     // first; the timeline's own wait is for a longer one, a fault, or another value.

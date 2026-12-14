@@ -106,6 +106,20 @@ private func copying(_ from: GPUMemory, _ to: GPUMemory) -> GPUCommandList {
     #expect(gpu.completed >= 1, "a fence waited for reads NOT_READY")
   }
 
+  /// gpucore(2): a value no submission has signalled is refused at once.
+  @Test func aWaitForAValueNeverSubmittedIsInvalid() throws {
+    let (gpu, _) = try device()
+    let a = try gpu.allocate(.upload, bytes: 64), b = try gpu.allocate(.device, bytes: 64)
+    try gpu.graphicsQueue.submit(copying(a, b), wait: 0, signal: 2)
+    try gpu.wait(1)
+    do throws(GPUError) {
+      try gpu.wait(3)
+      Issue.record("a wait for a value nothing signals returned")
+    } catch {
+      if case .invalid = error {} else { Issue.record("\(error)") }
+    }
+  }
+
   /// A write between two passes of one image changes the counter their checksums are made with.
   @Test func aCopyBetweenTwoPassesInvalidatesTheFirstPassChecksums() throws {
     let (gpu, t) = try device()

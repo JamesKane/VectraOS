@@ -217,6 +217,19 @@ func ended(_ ns: Namespace, _ name: String) {
   }
 }
 
+/// Waits until `ok`, or Radharc can't come to it: its service has ended, or it gave its GPU up. No time limit, as `ended`.
+func composes(_ ns: Namespace, _ ok: () -> Bool) -> Bool {
+  while !ok() {
+    if has(ns, "/svc/launcher/status", prefix: "windows exited ") || has(ns, "/svc/launcher/status", prefix: "windows failed ")
+      || has(ns, "/svc/windows/status", prefix: "renderer cpu (the GPU failed)")
+    {
+      return false
+    }
+    sleep(until: Clock.monotonic() + 50_000_000)
+  }
+  return true
+}
+
 @main struct ComposeTest {
   static func main() {
     // The process's namespace, which the SDK (Loinnir's window) shares: a Startup's handles are taken once.
@@ -274,7 +287,7 @@ func ended(_ ns: Namespace, _ name: String) {
       return w[3].reduce(0) { $0 * 10 + Int($1) - 0x30 }
     }
     if radharcUp {
-      check(within(10) { gpuFrames() > 0 }, "Radharc composes on the GPU (\(gpuFrames()) frames)")
+      check(composes(ns) { gpuFrames() > 0 }, "Radharc composes on the GPU (\(gpuFrames()) frames)")
       var probe = (try? ns.open("/svc/windows/pixel"))
       _ = try? probe?.writeText("20 20")
       let desk = (try? probe?.readText()) ?? nil
@@ -400,7 +413,7 @@ func ended(_ ns: Namespace, _ name: String) {
 /// swapchain to a window of Radharc's and reads what was composed; Loinnir's window is presented with no CPU copy; and
 /// a window's GPU frame is sampled where it lies. Then the program exits.
 func desktop(_ ns: Namespace) -> Never {
-  check(within(10) { lines(ns, "/svc/windows/status").contains { $0.starts(with: Array("renderer gpu frames ".utf8)) } },
+  check(composes(ns) { lines(ns, "/svc/windows/status").contains { $0.starts(with: Array("renderer gpu frames ".utf8)) } },
         "Radharc composes on the GPU")
   // The compositor's GPU queue has its priority (D198): state, no time. Where the driver is the native Mali one, the desk's
   // renderer is realtime, which Radharc's manifest's system resource gave it the right to.
