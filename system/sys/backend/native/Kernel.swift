@@ -144,6 +144,10 @@ enum Kernel {
     try out((UInt32(0), UInt32(0))) { p in croi_syscall(CROI_SYS_CHANNEL_CREATE, 0, p, p + 4, 0, 0) }
   }
 
+  static func channelPending(_ h: UInt32) throws(Status) -> Int {
+    Int(try getInfo(h, UInt32(CROI_INFO_CHANNEL_PENDING), croi_info_channel_pending_t()).pending)
+  }
+
   static func channelWrite(_ h: UInt32, _ bytes: [UInt8], _ handles: [UInt32]) throws(Status) {
     let r = unsafe bytes.withUnsafeBytes { b in
       unsafe handles.withUnsafeBufferPointer { hs in

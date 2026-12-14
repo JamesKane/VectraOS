@@ -14,6 +14,7 @@ enum ChannelSuite {
         mayDiscard()
         batches()
         largeMessages()
+        pending()
         print("swift: channel passed")
     }
 
@@ -278,5 +279,64 @@ enum ChannelSuite {
         }
         check(Sys.writeChannel(channel.a.arg, bytes: buffers.address, count: limit + 1, handles: 0, handleCount: 0)
                   == Status.outOfRange, "one byte over the limit")
+    }
+
+    /// CROI_INFO_CHANNEL_PENDING: what this end wrote that its peer has not
+    /// read, for both ends, falling as the peer reads; zero once the peer is
+    /// closed; refused on another type of handle and without INSPECT.
+    static func pending() {
+        func count(_ handle: UInt64) -> (Int64, UInt64) {
+            var info = croi_info_channel_pending_t(pending: 99)
+            let status = Sys.call(CROI_SYS_OBJECT_GET_INFO, handle, UInt64(CROI_INFO_CHANNEL_PENDING),
+                                  Sys.address(&info), UInt64(MemoryLayout<croi_info_channel_pending_t>.size))
+            return (status, info.pending)
+        }
+        let channel = Pair()
+        check(count(channel.a.arg) == (0, 0) && count(channel.b.arg) == (0, 0), "nothing pending at first")
+        for _ in 0..<5 { check(write(channel.a.arg, "x") == 0, "a message written") }
+        for _ in 0..<2 { check(write(channel.b.arg, "y") == 0, "a message written the other way") }
+        check(count(channel.a.arg) == (0, 5) && count(channel.b.arg) == (0, 2), "each end counts its own writes")
+        var message = Received()
+        check(message.read(channel.b) == 0 && message.read(channel.b) == 0, "the peer reads two")
+        check(count(channel.a.arg) == (0, 3) && count(channel.b.arg) == (0, 2), "the writer's count fell by two")
+        check(message.read(channel.a) == 0, "the first end reads one")
+        check(count(channel.a.arg) == (0, 3) && count(channel.b.arg) == (0, 1), "and the other's by one")
+        for _ in 0..<3 { check(message.read(channel.b) == 0, "the peer reads the rest") }
+        check(message.read(channel.b) == Status.shouldWait && count(channel.a.arg) == (0, 0), "none left")
+
+        // A message the peer cannot take whole stays queued, and counted.
+        check(write(channel.a.arg, "long message") == 0, "written")
+        check(message.read(channel.b, bytes: 2) == Status.bufferTooSmall && count(channel.a.arg) == (0, 1),
+              "a read that fails leaves it counted")
+        check(message.read(channel.b) == 0 && count(channel.a.arg) == (0, 0), "a read that works clears it")
+        check(write(channel.a.arg, "long message") == 0, "written again")
+        var actual: UInt64 = 0
+        check(Sys.readChannel(channel.b.arg, UInt64(CROI_CHANNEL_READ_MAY_DISCARD), bytes: 0, handles: 0, capacity: 0,
+                              &actual) == Status.bufferTooSmall && count(channel.a.arg) == (0, 0), "MAY_DISCARD drops it")
+
+        // Another type of handle, a bad one, a short buffer.
+        let counter = Handle(creating: CROI_SYS_COUNTER_CREATE)
+        check(count(counter.arg).0 == Status.wrongType, "a counter is refused")
+        check(count(0x7FFF_FFF0).0 == Status.badHandle, "a bad handle is refused")
+        var small = croi_info_channel_pending_t()
+        check(Sys.call(CROI_SYS_OBJECT_GET_INFO, channel.b.arg, UInt64(CROI_INFO_CHANNEL_PENDING), Sys.address(&small), 4)
+                  == Status.bufferTooSmall, "a buffer too small")
+
+        // Without INSPECT.
+        let other = Pair()
+        var narrow: UInt32 = 0
+        check(Sys.duplicate(other.a.arg, UInt64(CROI_RIGHT_READ | CROI_RIGHT_WRITE), &narrow,
+                            UInt64(CROI_HANDLE_DUPLICATE_CONSUME)) == 0, "an end without INSPECT")
+        check(count(UInt64(narrow)).0 == Status.accessDenied, "is refused")
+        check(croi_handle_close(narrow) == 0, "and closes")
+
+        // Messages the peer never read are gone when it closes.
+        var raw0: UInt32 = 0, raw1: UInt32 = 0
+        check(Sys.call(CROI_SYS_CHANNEL_CREATE, 0, Sys.address(&raw0), Sys.address(&raw1)) == 0, "another channel")
+        check(write(UInt64(raw0), "one") == 0 && write(UInt64(raw0), "two") == 0 && count(UInt64(raw0)) == (0, 2),
+              "two written")
+        check(croi_handle_close(raw1) == 0, "the peer closes")
+        check(count(UInt64(raw0)) == (0, 0), "and none is pending")
+        check(croi_handle_close(raw0) == 0, "this end closes")
     }
 }

@@ -6,6 +6,7 @@ describe Shortcuts: runs the desktop's key combinations
 group desktop
 program chords
 use windows
+grant windows manage
 grant windows shortcuts
 mount /data fs/volume optional
 restart on-failure

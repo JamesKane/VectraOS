@@ -85,3 +85,15 @@ func aRefusedCommandLeavesTheTheme(_ command: String, _ reason: String) {
   #expect(try c.settle(theme: "platinum-indigo", highContrast: false, knobs: [("accent", "accent.warm"), ("depth", "3")]))
   #expect(c.refusal == nil)
 }
+
+/// A command that leaves the stack as it is changes nothing and raises no generation, which every window that
+/// follows the theme would redraw for; a CR ends a word as a line's end does.
+@Test func aCommandThatChangesNothingRaisesNoGeneration() throws {
+  var c = ThemeControl(preferred: "platinum-indigo", installed: shipped)
+  let g = c.generation
+  #expect(try !c.command("contrast off"))
+  #expect(try !c.command("load platinum-indigo\r\n"))
+  #expect(c.generation == g)
+  #expect(try c.command("contrast on\r\n"))
+  #expect(c.generation == g + 1)
+}

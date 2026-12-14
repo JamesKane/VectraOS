@@ -110,6 +110,44 @@ func lending<R, E: Error>(_ raw: UInt32, _ body: (borrowing Handle) throws(E) ->
   #expect(counter.type == ObjectType.counter && counter.relatedKoid == 0)
 }
 
+@Test func pendingCountsWhatThePeerHasNotRead() throws {
+  let ends = try Channel.create()
+  let a = ends.a, b = ends.b
+  #expect(try Channel.pending(a) == 0 && Channel.pending(b) == 0)
+  for _ in 0..<5 { try Channel.write(a, bytes: [1, 2, 3, 4, 5]) }
+  for _ in 0..<2 { try Channel.write(b, bytes: [9]) }
+  #expect(try Channel.pending(a) == 5 && Channel.pending(b) == 2)
+  _ = try Channel.read(b)
+  _ = try Channel.read(b)
+  #expect(try Channel.pending(a) == 3 && Channel.pending(b) == 2)
+  _ = try Channel.read(a)
+  #expect(try Channel.pending(a) == 3 && Channel.pending(b) == 1)
+  for _ in 0..<3 { _ = try Channel.read(b) }
+  #expect(try Channel.pending(a) == 0)
+}
+
+@Test func pendingIsRefusedWithoutInspectOrOnAnotherType() throws {
+  let counter = try Counter.create()
+  #expect(statusOf { () throws(Status) in try Channel.pending(counter) } == .wrongType)
+  let ends = try Channel.create()
+  let narrow = try ends.a.replace([.read, .write])
+  #expect(statusOf { () throws(Status) in try Channel.pending(narrow) } == .accessDenied)
+  try Channel.write(narrow, bytes: [1])
+  #expect(try Channel.pending(ends.b) == 0)
+}
+
+@Test func pendingIsZeroOnceThePeerIsClosed() throws {
+  let ends = try Channel.create()
+  let a = ends.a
+  var b: Handle? = ends.b
+  try Channel.write(a, bytes: [1])
+  try Channel.write(a, bytes: [2])
+  #expect(try Channel.pending(a) == 2)
+  b = nil
+  #expect(try Channel.pending(a) == 0)
+  #expect(statusOf { () throws(Status) in try Channel.write(a, bytes: [3]) } == .peerClosed)
+}
+
 @Test func flowIDsAreCroisSplitmix() {
   // Reference values from an independent splitmix64 (ipc.h's croi_flow_id).
   #expect(flowID(channel: 1024, txid: 1) == 0x9d61_a03a_3cfc_0647)

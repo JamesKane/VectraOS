@@ -608,6 +608,26 @@ func deafChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClient
   check(at == 199, "told it has read, Radharc sends where the window is now")
 }
 
+/// Review (wave 6): an image in a VMO its client can resize is refused, as Node refuses one (CROI_VM_REQUIRE_NON_RESIZABLE):
+/// the client could shrink it, or back it with a pager it never serves, under the compositor that reads it to compose.
+func resizableImageChecks(_ compositor: inout RadharcIPC.CompositorClient) {
+  guard let opened = try? compositor.open(title: "resizable", width: 64, height: 64) else {
+    check(false, "a window for a resizable image opens")
+    return
+  }
+  var window = RadharcIPC.WindowClient(channel: opened.takeWindow())
+  guard let pager = try? Pager.create(), let port = try? Port.create(),
+    let vmo = try? Pager.vmo(pager, port: port, key: 1, size: 64 * 64 * 4, resizable: true),
+    let acquire = try? Counter.create(), let release = try? Counter.create(), let shared = try? vmo.duplicate()
+  else {
+    check(false, "a resizable VMO is made")
+    return
+  }
+  let taken = (try? window.addImage(id: 1, vmo: shared, width: 64, height: 64, stride: 64, acquire: acquire, release: release)) != nil
+  check(!taken, "an image in a VMO its client can resize is refused")
+  _ = consume window
+}
+
 @main struct DesktopTest {
   static func main() {
     let ns: Namespace
@@ -992,6 +1012,7 @@ func deafChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClient
 
     frameChecks(ns, &compositor, &ring, doorbell, &window, screen: (sw, sh))
     mailboxChecks(ns, &compositor)
+    resizableImageChecks(&compositor)
     floodChecks(ns, &compositor)
     deafChecks(ns, &compositor)
 

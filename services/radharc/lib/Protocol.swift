@@ -383,7 +383,8 @@ public enum RadharcIPC {
   public protocol Window {
     func setTitle(_ title: String)
     /// Image `id`: `width` by `height` 32-bit 0x00RRGGBB pixels in `vmo`,
-    /// `stride` pixels a row, sRGB, opaque until tagged (`tagImage`).
+    /// `stride` pixels a row, sRGB, opaque until tagged (`tagImage`). A `vmo` that is resizable, discardable or
+    /// pager-backed is refused, as `invalid`: the compositor reads the pixels where they lie and must not fault.
     func addImage(id: UInt32, vmo: consuming Handle, width: UInt32, height: UInt32, stride: UInt32, acquire: consuming Handle,
                   release: consuming Handle) throws(WindowError)
     func removeImage(id: UInt32)

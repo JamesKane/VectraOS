@@ -41,7 +41,8 @@ Channels carry control and the transfer of handles; bulk data goes by shared mem
 
 An end asserts `CROI_SIGNAL_READABLE` when messages wait, `CROI_SIGNAL_WRITABLE` when it can be written and `CROI_SIGNAL_PEER_CLOSED` once the other end is gone; bind them to a port with object_bind(2).
 An end is gone when its last handle closes, even while a `channel_call` through it still waits; a message holding the end's handle counts as one.
-object_get_info(2) gives the koid of the other end.
+object_get_info(2) gives the koid of the other end, and, with `CROI_INFO_CHANNEL_PENDING` (INSPECT), how many messages written through an end the other end has not read: the other end's queue, 0 once it is closed.
+A writer that must not be killed by a reader that stops reading reads that count before it writes and holds back when it nears 3500; it is the only writer on its end and the reader can only lower the count, so the count read is never less than the room left.
 
 ## channel_create
 
@@ -74,7 +75,7 @@ Items are all done: a failed one does not stop the later ones.
 The call returns how many succeeded and writes each item's <status>.
 An item whose channel's other end is closed has `CROI_ERR_PEER_CLOSED`.
 A nonzero <options> or <reserved> is `CROI_ERR_INVALID_ARGS`.
-Writing to an end whose peer holds more than 3500 unread messages still succeeds, and raises a policy exception (job(2)).
+Writing to an end whose peer holds more than 3500 unread messages still succeeds, and raises a policy exception (job(2)); there is no bounded write, so a writer asks for the count first (above).
 
 The first four bytes of a message are its transaction id, if it has four.
 A message written to the peer of a channel that has a `channel_call` pending, whose first four bytes are that call's id, is the reply to the call and goes to the caller, not the queue.

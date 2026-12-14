@@ -5,6 +5,7 @@
 service notices-test
 program notices-test
 use windows
+grant windows manage
 use notices
 launcher
 mount /data fs/volume

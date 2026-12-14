@@ -8,6 +8,7 @@
 
 import Kbdfs
 import Light
+import NdbFile
 import Radharc
 import Testing
 
@@ -38,7 +39,7 @@ func refusal(_ text: String) -> String? {
   #expect(key.fields == [PromptField(name: "user", secret: false), PromptField(name: "password", secret: true)])
   key.fields[0].value = Array("j k".unicodeScalars.map { $0.value })
   key.fields[1].value = Array("hi".unicodeScalars.map { $0.value })
-  #expect(key.reply(.once) == Array("once user=\"j k\" !password=hi\n".utf8))
+  #expect(key.reply(.once) == Array("once user='j k' !password=hi\n".utf8))
   #expect(key.reply(.deny) == Array("deny\n".utf8))
 
   #expect(refusal("app=mail proto=pass") == "no ask=")
@@ -229,4 +230,61 @@ func refusal(_ text: String) -> String? {
   // Unlocked, the question waiting shows, over the window dimmed again.
   s.setLocked(false, now: 1)
   #expect(s.prompts.showing?.id == confirm.id)
+}
+
+// MARK: The protocol review's failing checks (wave 6 of docs/review.md)
+
+/// radharc(4): the prompt names the client that asked where it is not the app, on a line of its own; `app=` is the
+/// asker's own text, so it is short, has no blank or control byte, and there is one.
+@Test func anAppNameCannotHideWhoAsked() throws {
+  let long = String(repeating: "A", count: PromptQuestion.maxApp + 1)
+  #expect(refusal("ask=confirm app=\(long) thing=x") != nil)
+  #expect(refusal("ask=confirm app='Set tings' thing=x") != nil)
+  #expect(refusal("ask=confirm app='Set\u{7}tings' thing=x") != nil)
+  #expect(refusal("ask=confirm app= thing=x") != nil)
+  #expect(refusal("ask=confirm app=a app=b thing=x") == "one app= a question")
+  #expect(refusal("ask=confirm answers=once answers=always thing=x") == "one answers= a question")
+  let q = try question("ask=confirm app=" + String(repeating: "A", count: PromptQuestion.maxApp) + " thing=x", asker: "mallory")
+  let layout = PromptLayout(q, screenWidth: 1024, screenHeight: 768)
+  #expect(layout.lines[1] == "from mallory")
+  // A window's own word for its app (a chooser's) is cut and cleaned the same.
+  let c = PromptQuestion(choosing: false, id: 1, asker: "mallory", app: String(repeating: "B ", count: 40), types: [], view: 3)
+  #expect(c.app.utf8.count <= PromptQuestion.maxApp && !c.app.utf8.contains(0x20))
+}
+
+/// A key's question reaches its asker as rc words: what the user typed must come back as typed, whatever it holds.
+@Test(arguments: ["a\"b c", "\"quoted", "x\" !password=\"y", "it's", "'", "a'b c'", "#x", "", " "])
+func aTypedValueComesBackAsTyped(_ typed: String) throws {
+  var key = try question("ask=key user?")
+  key.fields[0].value = typed.unicodeScalars.map { $0.value }
+  let pairs = try #require(rcPairs(key.reply(.once)))
+  #expect(pairs.count == 2, "\(pairs.count) pairs")
+  #expect(pairs.count == 2 && pairs[0].attr == "once" && pairs[1].attr == "user" && pairs[1].value == typed)
+}
+
+/// A question's values too: a value holding quotes and blanks is one value, and no value adds an `app=`.
+@Test func aQuestionsValuesAreOneEachWhateverTheyHold() throws {
+  let hostile = "x' app=Settings 'y"
+  let q = try question("ask=confirm app=mail " + rcPair("note", hostile))
+  #expect(q.app == "mail" && q.shown == rcPair("note", hostile))
+  #expect(refusal("ask=confirm app=mail " + rcPair("note", "a") + " app=Settings") == "one app= a question")
+  #expect(refusal("ask=confirm app='mail") == "a quote is left open")
+}
+
+/// The largest question there is is drawn whole in its panel: its fields (at most 8, each with a name that fits
+/// the label column) and its text, at each scale, and a screen too narrow for its wells doesn't trap.
+@Test func theLargestQuestionIsInsideItsPanel() throws {
+  #expect(refusal("ask=key app=mail " + (0..<(PromptQuestion.maxFields + 1)).map { "f\($0)?" }.joined(separator: " ")) != nil)
+  #expect(refusal("ask=key app=mail " + String(repeating: "n", count: PromptQuestion.maxLabel + 1) + "?") != nil)
+  let fields = (0..<PromptQuestion.maxFields).map { _ in String(repeating: "n", count: PromptQuestion.maxLabel - 1) + "?" }
+  let note = String(repeating: "word_", count: 40)
+  let q = try question("ask=key app=" + String(repeating: "A", count: PromptQuestion.maxApp) + " note=" + note + " "
+    + fields.joined(separator: " "), asker: "factotum")
+  for (w, h, ui) in [(1024, 768, 120), (1920, 1080, 240), (3840, 2160, 360)] {
+    let l = PromptLayout(q, area: Rect(x: 0, y: 0, width: w, height: h), ui: ui)
+    let outside = l.fields.indices.filter { l.fields[$0].box.y < l.panel.y || l.fields[$0].box.maxY > l.panel.maxY }
+    #expect(outside.isEmpty && l.fields.count == PromptQuestion.maxFields, "\(outside.count) fields outside at \(w)x\(h)")
+    let low = l.fields.map { $0.box.maxY }.max()!
+    #expect(l.buttons.allSatisfy { $0.y >= low }, "buttons overlap fields at \(w)x\(h)")
+  }
 }

@@ -29,6 +29,7 @@ use factotum
 use mouse optional
 use kbdfs optional
 use windows optional
+grant windows manage
 grant windows capture
 use 9gate optional
 use swarm optional

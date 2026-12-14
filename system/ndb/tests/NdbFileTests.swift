@@ -41,3 +41,13 @@ let sample = """
   #expect(ndbQuoted("a#b") == "\"a#b\"")
   #expect(ndbQuoted("plain") == "plain")
 }
+
+/// rc's quoting (the prompt's): any value is one word and comes back as it went, whatever bytes it holds.
+@Test(arguments: ["plain", "", " ", "a b", "it's", "'", "''", "a\"b c", "#x", "x=y", "a\nb", "\t"])
+func aValueIsOneWordAndComesBack(_ value: String) throws {
+  let words = try #require(rcWords(Array(rcQuoted(value).utf8)))
+  #expect(words == [value])
+  let pairs = try #require(rcPairs(Array(("n " + rcPair("k", value) + " " + rcPair("a b", value)).utf8)))
+  #expect(pairs.map { $0.attr } == ["n", "k", "a b"] && pairs[1].value == value && pairs[2].value == value)
+  #expect(rcWords(Array("'open".utf8)) == nil)
+}

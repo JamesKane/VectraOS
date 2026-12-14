@@ -3,4 +3,5 @@
 service display-test
 program display-test
 use windows
+grant windows capture
 mount /dev devmgr/dev

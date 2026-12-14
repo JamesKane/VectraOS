@@ -9,6 +9,7 @@ program tracker
 export
 launcher
 use windows
+grant windows shell
 grant windows chooser
 use fs
 mount /data fs/volume

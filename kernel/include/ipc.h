@@ -18,6 +18,9 @@ enum : uint32_t {
   // in every handle table and in channel messages in flight. A mapping
   // keeps a VMO alive without a handle: see vmo.h's ZERO_CHILDREN.
   CROI_INFO_HANDLE_COUNT = 19,
+  // croi_info_channel_pending_t (needs INSPECT; croi's own): the messages
+  // written through this end that its peer has not read.
+  CROI_INFO_CHANNEL_PENDING = 0x10006,
   // handle_duplicate's options (D34): CONSUME closes the handle, even on
   // failure, and needs no DUPLICATE right (handle_replace until D34).
   CROI_HANDLE_DUPLICATE_CONSUME = 1u << 0,
@@ -47,6 +50,13 @@ _Static_assert(sizeof(croi_handle_duplicate_item_t) == 24);
 typedef struct {
   uint32_t handle_count;
 } croi_info_handle_count_t;
+
+// CROI_INFO_CHANNEL_PENDING: the messages this end has written that its
+// peer has not read; 0 once the peer is closed. A write that leaves more
+// than 3500 raises the policy exception (channel(2)).
+typedef struct {
+  uint64_t pending;
+} croi_info_channel_pending_t;
 
 // zx_info_vmar_t.
 typedef struct {

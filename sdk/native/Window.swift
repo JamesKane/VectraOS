@@ -182,6 +182,10 @@ final class NativeWindow {
   var lastTarget: Deadline?
   var presentTarget: (number: Int64, target: Deadline)?
   var pointer = (x: 0.0, y: 0.0)
+  /// The keys (by usage) and pointer buttons (by code) the window has been told are down, so that Radharc's
+  /// `lost` (events dropped, or the prompt or the lock took the input) ends each, as a release would.
+  var heldKeys: [(code: UInt16, key: Key)] = []
+  var heldButtons: [UInt16] = []
 
   init(id: WindowID, slot: Int, title: String, client: consuming RadharcIPC.WindowClient, input: NativeInput,
        config: Configure)
@@ -237,13 +241,26 @@ final class NativeWindow {
       let key = Key(usage: KeyUsage(rawValue: e.code), modifiers: m, character: e.character,
                     isRepeat: e.flags & InputEvent.isRepeat != 0,
                     time: e.time > 0 ? Deadline(ns: UInt64(e.time)) : nil, typed: UInt32(clamping: e.ax))
+      heldKeys.removeAll { $0.code == e.code }
+      if e.kind == .keyDown { heldKeys.append((e.code, key)) }
       loop.append(e.kind == .keyDown ? .keyDown(key) : .keyUp(key), window: id)
     case .pointerAbsolute, .pointerMotion:
       pointer = (Double(e.x), Double(e.y))
       loop.append(.pointer(Pointer(action: .motion, x: pointer.x, y: pointer.y, modifiers: m)), window: id)
     case .buttonDown, .buttonUp:
+      heldButtons.removeAll { $0 == e.code }
+      if e.kind == .buttonDown { heldButtons.append(e.code) }
       let action: Pointer.Action = e.kind == .buttonDown ? .down(button(e.code)) : .up(button(e.code))
       loop.append(.pointer(Pointer(action: action, x: pointer.x, y: pointer.y, modifiers: m)), window: id)
+    case .lost:
+      // Nothing is held: each key and button the window thinks is down comes up, which ends a drag of its own.
+      let keys = heldKeys, buttons = heldButtons
+      heldKeys = []
+      heldButtons = []
+      for k in keys { loop.append(.keyUp(k.key), window: id) }
+      for b in buttons {
+        loop.append(.pointer(Pointer(action: .up(button(b)), x: pointer.x, y: pointer.y, modifiers: m)), window: id)
+      }
     case .wheel:
       // A notch is 10 points; Radharc's is positive up, the SDK's down.
       let sx = Double(e.x), sy = -Double(e.y)

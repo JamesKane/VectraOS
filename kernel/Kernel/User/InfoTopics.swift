@@ -95,6 +95,11 @@ extension Syscalls {
                 let object = try table.get(handle, rights: .inspect)
                 return croi_info_handle_count_t(handle_count: object.object.header.handleCount.load(ordering: .relaxed))
             }
+        case UInt64(CROI_INFO_CHANNEL_PENDING):
+            try answer(a[2], a[3]) { () throws(Status) -> croi_info_channel_pending_t in
+                let channel = try table.get(handle, type: .channel, rights: .inspect)
+                return croi_info_channel_pending_t(pending: UInt64(Channels.unreadByPeer(channel.object)))
+            }
         case UInt64(CROI_INFO_HANDLE_BASIC):
             try answer(a[2], a[3]) { () throws(Status) -> croi_info_handle_basic_t in
                 var rights = Rights()

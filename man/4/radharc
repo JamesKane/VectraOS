@@ -31,6 +31,8 @@ A window's pixels are images the client shares: 32-bit `0x00RRGGBB` words, sRGB,
 The client presents layers, solid colours or images at places in the window, drawn for the size of a configure Radharc sent it.
 An image drawn for an older size is shown at its own size, cropped, never stretched.
 
+A window may share 64 images (adding one past that fails with `unavailable`; one of an id it has already replaces that image), none over 128 MiB from its stride, height and 4 bytes a pixel (`invalid`), and a client may own 128 windows, its views and popups too (a further `open` fails with `invalid`).
+When /dev/kbd, /dev/mouse or the display driver's events end, Radharc opens them again, after waits that grow from 100 ms to 5 s.
 An image is opaque sRGB unless the client tags it (`tagImage`): a tag names its pixels' transfer, primaries and alpha.
 Radharc composes only sRGB with BT.709's primaries, and refuses a tag naming another transfer or other primaries with the error that names it (`transfer`, `primaries`).
 An image tagged with alpha, premultiplied or straight, has it in each pixel's top byte, and is blended over the layers beneath it in linear light (light(2)); an opaque image, a solid layer and the decorations are copied.
@@ -95,19 +97,21 @@ A client that mapped it keeps the theme it mapped; the file is the new one's aft
 Radharc reads the keyboard from kbdfs(4)'s `/dev/kbd` and the pointer from mouse(4)'s `/dev/mouse`.
 Keys go to the focused window, with the HID usage of the key, its unshifted character and the modifiers held after it; the usage is the keymap's for the rune `/dev/kbd` names.
 A key held down repeats: the last key pressed, unless it is a modifier or a lock (Caps, Num or Scroll), goes to the focused window again, flagged as a repeat (radharc-window(5)'s `isRepeat`), after `Keyboard:RepeatDelay` milliseconds and then `Keyboard:RepeatRate` times a second (settings(2), preferences(4)), until it is released; pressing another key moves the repeat to it, and releasing the repeating key ends it.
+A repeat goes only to the window the key went down in, and ends if the focus moves from it, it goes, or the prompt or the lock takes the keys (the key held to answer a prompt does not go on in the window beneath); a repeat is never taken as the window's having had input, which the clipboard's read rule asks for.
 Among Radharc's threads, the repeat's sleeps until a key goes down and wakes only at each repeat due, so an idle desktop has no wakeup from it.
 Chords and the lock's Control-Alt-Delete hear a press once, never its repeats.
 A key event also carries what the key typed with the modifiers held, in the layout in force, which a toolkit types: `Keyboard:Layout` (`us`, `uk` or `de`) is written to kbdfs(4)'s `layout` as it changes, and Radharc reads the keymap back to turn the runes `/dev/kbd` names into usages.
 AltGr is not Alt: a key with it held is typed, and the window hears no Alt.
 The pointer moves the cursor and works the windows, and the window under it hears where it is in its own content, its buttons (1 the left, 2 the right, 3 the middle) and the wheel's notches.
-A window's input comes on a ring of its own, 256 events of 40 bytes, with a counter as its doorbell; a window that does not read its ring loses what does not fit.
+A window's input comes on a ring of its own, 256 events of 40 bytes, with a counter as its doorbell; a window that does not read its ring loses what does not fit: an event is kept only with two slots free, and with one left Radharc puts a `lost` event in it, then drops and counts what follows until there is room again.
+A window that reads `lost` takes no key or button to be held, which the toolkit makes as releases; Radharc sends it too to every window when the prompt or the lock takes the input, so what a window held when it comes up is never held for good.
 
 Radharc draws the trusted prompt, which only the user's own keyboard and pointer answer.
 A client whose manifest says `grant windows prompt` (factotum's does) asks a question by opening `prompt`, writing it, and reading the answer, which the read waits for; closing the file before then withdraws the question.
 Questions wait in turn, the oldest on screen.
 The prompt is a panel over every window, the rest of the screen dimmed to a quarter of its light, drawn in colours of its own that no theme reaches: a black strip, a seal, and its buttons.
 Its lengths and its text are a whole number of times the face's 8 by 16 cells: as many times as the UI scale of the output it is on (the one the pointer was on when it was asked) comes to, to the nearest whole number, halves down, so 1 up to 150%, 2 up to 250% and 3 past it; the seal keeps its size.
-It names the app it asks for, as the question gives it, and, where the client that asked (as the launcher names it) is not that app, the client: `mail (from factotum)`; then what it asks for in words, `wants to use shortcuts`.
+It names the app it asks for, as the question gives it (32 bytes at most, no blank or control byte), and, where the client that asked (as the launcher names it) is not that app, the client on a line of its own, `mail` then `from factotum`; then what it asks for in words, `wants to use shortcuts`.
 The buttons are verbs: Deny, Always allow, Allow this session, Allow once.
 The default button, ringed, is the answer the Return key gives: Deny for a question that asks leave to do something, the one answer for a key to type or a file to choose.
 While it is up, no window gets a key, a click or the pointer; the pointer moves only the cursor.
@@ -116,7 +120,7 @@ Escape is deny.
 A key's question has fields to type, a secret's drawn as bullets; tab goes to the next field, and return answers once.
 Its text is what `/dev/kbd` says was typed, shifted as typed.
 The prompt also frames the file chooser when a window calls `choose` (radharc-window(5)): a client whose manifest says `grant windows chooser` (tracker(4)) registers a `Chooser` channel at `chooser` (radharc-chooserprovider(5), radharc-chooser(5)), Radharc opens a view for it inside the prompt's panel and forwards keys, pointer and wheel to the view while the prompt's Cancel and Open or Save buttons stay under the half-second rule, and on confirm passes the confined file handle from `Chooser.confirm` back to the calling window (`chosen`).
-`pixel` reads the panel as black, so that what a client reads from the screen never holds it.
+`pixel` reads the panel as black, so that what a client reads from the screen never holds it: where it was too, until the next frame is composed without it, and every pixel while the lock screen is up or was in the last frame composed; the desk beneath a prompt reads as it is, dimmed.
 
 Radharc holds the clipboard: one entry, the representations of one thing, each a MIME type and its bytes, such as a text and an image of the same selection.
 Radharc keeps a copy of the entry, so it lasts after the client that wrote it has gone, until another entry replaces it whole or Radharc stops.
@@ -161,7 +165,7 @@ The output goes on showing that image until its next present; Radharc makes anot
 Asked again before the next present, an output gives the same image.
 A channel may take eight frames, since Radharc can't see when a holder lets one go.
 No frame is given while the prompt or the lock screen is up (`secure`), nor of an image that was drawn while one was: the prompt, which `pixel` reads as black, is in no frame.
-Where the screen is the boot framebuffer, which holds no image of Radharc's, the frame is the composed desk copied into pages of their own.
+Where the screen is the boot framebuffer, which holds no image of Radharc's, the frame is the composed desk copied into pages of their own, and none is given between the prompt's or the lock screen's going and the next frame composed without it (`secure`), since its pixels are in the composed desk until then.
 Where the GPU's frames are shown as they are (`scanout direct`), `capture` gives none (`invalid`).
 `status`' `capture` line counts the holders and the frames given.
 drive(1)'s `shot` takes a frame of each output and saves them as a PNG.
@@ -183,7 +187,9 @@ A press outside an undecorated window (a panel, a popup, the desktop, a fullscre
 Focus never falls to a popup, closing or hiding the focused window gives it to the top window that is not one.
 A connection to `windows` hears of the list's changes only when it asks (`watch`), once for each ask, with the list as it then is.
 A window's events and `shortcuts`' presses are written without being asked for, so their reader says what it has read, with `heard`, every 64 events, which the SDK does for every program built on it.
-With 256 unreported, Radharc writes that connection no more: it keeps the latest configure, frame and move and where a drag is, and one press for each chord, and sends them at the next `heard`.
+What `heard` says is a reason to look, not the count: Radharc asks the kernel how many of the messages it wrote on that connection the client hasn't read (channel(2)), when the client says it has read and when it has stopped writing, and believes only that.
+With 256 unread, Radharc writes that connection no more: it keeps the latest configure, frame and move and where a drag is, and one press for each chord, and sends them when the kernel's count has fallen, which the next `heard` of a client that reads makes it look for.
+A client that says `heard` without reading gains nothing and is written no more than 256 messages.
 
 The manifest:
 
@@ -208,16 +214,23 @@ restart on-failure
 
 # FILES
 
-Each client has its own tree at `/svc/windows`; the files are the same in each.
+Each client has its own tree at `/svc/windows`; the files are the same in each, but for what its manifest's `grant windows` lines leave out.
+A client sees and works on the windows it owns, the ones its own program opened: `list`, the `windows` service's list, entries, hidden and `changed`, and its verbs on a window (move, resize, top, hide, show, zoom and close) are those of its own windows, and a verb on another's fails with `invalid`.
+`grant windows manage` (the manifest only; no question is asked, as for `layout` and `clipboard`) lifts that: every client's windows are listed and worked on, the workspace verbs, `workspaces` and `ctl` are the client's, and so is `theme/ctl`; deskbar(4), chords(4) and cpu(1) have it.
+Without it `ctl` and `theme/ctl` fail with `denied`, and `theme` has everything else.
+`grant windows shell` lets a client's windows take the desktop's role (`setRole`) or a panel's (`setPanel`); without it each fails with `unavailable`. tracker(4), deskbar(4) and notices(4) have it.
+`pixel` is there only for a client whose manifest says `grant windows capture`.
+Two programs of one name are one client to this, and can work on each other's windows.
 
 : `status`
   Read only.
-  A line each: the theme in force (`theme <name> variant <variant>`, `none` for no variant); the screen (`screen <w>x<h>`); the scale set for every output and each output's place and scale (`scale auto|<n>%`, `output <id> <w>x<h>+<x> <n>% auto|set`); the framebuffer (`display framebuffer <w>x<h> stride <s> <format>`), or a display driver's outputs and the times they were resized (`display display<n> outputs <id> <w>x<h>+<x>, ..., resizes <n>`); the input read (`input keys /dev/kbd, pointer /dev/mouse`, or `no keys`, `no pointer`); the vblank's period, and whether the display's latches set it (`vblank display|synthetic <ns> ns`); the latch thread's profile (`latch deadline 4 ms of each 16.7 ms, admitted`, `refused (<reason>)` or `none (...)`); the frames latched (`latches <n>`); how late the latch woke and how long after its vblank the frame was out (drawn, where the display shows the GPU's frames as they are: they are given to it after the composing is done, so that a window's present never waits for the display), over the last 120 frames (`late median <n> us max <n> us`, `shown ...`); the windows (`windows <n>`), the popups, which the window list leaves out, and a line for each, bottom to top, with its owner's id and its content's x, y, width and height on the screen (`popups <n>`, `popup <owner> <x> <y> <w> <h>`; each level of an open cascaded menu is one), the focused one (`focused <id>`), the frames composed (`frames <n>`), the pointer (`pointer <x> <y>`), the input routed (`keys <n> pointer events <n>`), the keyboard's layout and the repeat's delay and rate, and the repeats sent (`keyboard <layout> repeat <ms> ms <n> a second sent <n>`), and the prompt's questions queued, those asked since it started, and the clicks and keys that came too soon (`prompts <n> asked <n> ignored <n>`); the clipboard's entries committed since it started, the reads it refused, and the entries given to `clipboard` (`clip commits <n> refused <n> fed <n>`); the drags started and those dropped (`drags <n> drops <n>`); the windows showing the clock and the frames that changed only the clocks (`clocks <n> frames <n>`); the windows with a frame-rate meter (`meters <n>`); `idle` or `active`; the workspace shown (`workspace <n> of <count>`); the layouts registered, the verbs they refused, the calls that failed or were late, and the layouts replaced by another registering under their name (`layouts <name>... refused <n> failed <n> replaced <n>`, `-` for none); the latches begun after their vblank, each a frame missed (`missed <n> frames`); the frames the last mode switch of the shown workspace took to be on screen, and the switches timed (`switch <n> frames switches <n>`); the `shortcuts` holders, the chords they hold, and the chords pressed (`shortcuts <n> chords <n> pressed <n>`); the lock, the clients ready to unlock, the locks, the unlocks and the Control-Alt-Deletes (`lock locked|unlocked ready <n> locks <n> unlocks <n> attentions <n>`); and the frames the last theme change took until every window following the theme showed it, and the changes timed (`theme switch <n> frames switches <n>`); the renderer, `renderer cpu`, or `renderer gpu frames <n> last <us> us on <driver>` (`vulkan` or `mali`), the frames the GPU composed and the last one's time, submit to done, then on a line of its own `renderer compose median <us> us most <us> us of <n> frames, queue priority <name>` (the median and the most of the last 120 frames' GPU time, and the priority the renderer's queue has, with `(refused: ...)` when it asked for realtime and was refused); the time from a key pressed in a window to the window's next present, and the latches until that present was shown, the last and the most, and how many keys were timed (`key draw <us> us most <us> us shown <n> frames most <n> timed <n>`); the windows presenting mailbox and the presents replaced in all since it started (`mailbox windows <n> replaced <n>`), and a line for each such window with its presents taken and replaced (`mailbox <id> presents <n> replaced <n>`); and the last window shown for the first time, with the monotonic time it was (`first frame at <ns> <title>`), from which a cold start is timed.
+  A line each: the theme in force (`theme <name> variant <variant>`, `none` for no variant); the screen (`screen <w>x<h>`); the scale set for every output and each output's place and scale (`scale auto|<n>%`, `output <id> <w>x<h>+<x> <n>% auto|set`); the framebuffer (`display framebuffer <w>x<h> stride <s> <format>`), or a display driver's outputs and the times they were resized (`display display<n> outputs <id> <w>x<h>+<x>, ..., resizes <n>`); the input read (`input keys /dev/kbd, pointer /dev/mouse`, or `no keys`, `no pointer`); the vblank's period, and whether the display's latches set it (`vblank display|synthetic <ns> ns`); the latch thread's profile (`latch deadline 4 ms of each 16.7 ms, admitted`, `refused (<reason>)` or `none (...)`); the frames latched (`latches <n>`); how late the latch woke and how long after its vblank the frame was out (drawn, where the display shows the GPU's frames as they are: they are given to it after the composing is done, so that a window's present never waits for the display), over the last 120 frames (`late median <n> us max <n> us`, `shown ...`); the windows (`windows <n>`), the popups, which the window list leaves out, and a line for each, bottom to top, with its owner's id and its content's x, y, width and height on the screen (`popups <n>`, `popup <owner> <x> <y> <w> <h>`; each level of an open cascaded menu is one), the focused one (`focused <id>`), the frames composed (`frames <n>`), the pointer (`pointer <x> <y>`), the input routed (`keys <n> pointer events <n>`), the keyboard's layout and the repeat's delay and rate, and the repeats sent (`keyboard <layout> repeat <ms> ms <n> a second sent <n>`), the events the windows' rings dropped and the `lost` markers they were told by (`input dropped <n> lost <n>`), and the prompt's questions queued, those asked since it started, and the clicks and keys that came too soon (`prompts <n> asked <n> ignored <n>`); the clipboard's entries committed since it started, the reads it refused, and the entries given to `clipboard` (`clip commits <n> refused <n> fed <n>`); the drags started and those dropped (`drags <n> drops <n>`); the windows showing the clock and the frames that changed only the clocks (`clocks <n> frames <n>`); the windows with a frame-rate meter (`meters <n>`); `idle` or `active`; the workspace shown (`workspace <n> of <count>`); the layouts registered, the verbs they refused, the calls that failed or were late, and the layouts replaced by another registering under their name (`layouts <name>... refused <n> failed <n> replaced <n>`, `-` for none); the latches begun after their vblank, each a frame missed (`missed <n> frames`); the frames the last mode switch of the shown workspace took to be on screen, and the switches timed (`switch <n> frames switches <n>`); the `shortcuts` holders, the chords they hold, and the chords pressed (`shortcuts <n> chords <n> pressed <n>`); the lock, the clients ready to unlock, the locks, the unlocks and the Control-Alt-Deletes (`lock locked|unlocked ready <n> locks <n> unlocks <n> attentions <n>`); and the frames the last theme change took until every window following the theme showed it, and the changes timed (`theme switch <n> frames switches <n>`); the renderer, `renderer cpu`, or `renderer gpu frames <n> last <us> us on <driver>` (`vulkan` or `mali`), the frames the GPU composed and the last one's time, submit to done, then on a line of its own `renderer compose median <us> us most <us> us of <n> frames, queue priority <name>` (the median and the most of the last 120 frames' GPU time, and the priority the renderer's queue has, with `(refused: ...)` when it asked for realtime and was refused); the time from a key pressed in a window to the window's next present, and the latches until that present was shown, the last and the most, and how many keys were timed (`key draw <us> us most <us> us shown <n> frames most <n> timed <n>`); the windows presenting mailbox and the presents replaced in all since it started (`mailbox windows <n> replaced <n>`), and a line for each such window with its presents taken and replaced (`mailbox <id> presents <n> replaced <n>`); and the last window shown for the first time, with the monotonic time it was (`first frame at <ns> <title>`), from which a cold start is timed.
 The first frame on the screen that has shown the desktop's window and a panel (Tracker's and Deskbar's) is the boot's desktop: Radharc logs `radharc: desktop up at <ms> ms` and `budget name=boot.desktop` in nanoseconds since the kernel started, against 3 s, once.
 : `list`
   Read only.
   A line a window, bottom to top: its id, its content's x, y, width and height on the screen, `focused` or `-`, and its title.
   A view, shown only inside a window, has no line.
+  A client without `grant windows manage` has a line for its own windows only.
 : `workspaces`
   Read only.
   A line a workspace: its number, `space` or `tile`, its layout, `current` or `-`, its windows, and its layout's parameters if it has any.
@@ -248,14 +261,15 @@ The first frame on the screen that has shown the desktop's window and a panel (T
 : `pixel`
   A write of `x y` chooses a pixel of the screen; a read gives the pixel there as six hex digits, `rrggbb`, or `outside`, and `000000` within the trusted prompt.
   It is read back from the memory the output shows: the boot framebuffer, or the display driver's image last presented (the GPU's frame where it is shown as it is), so a frame is there only once it has been copied and presented; before the first, `000000`.
+  It reads `000000` too from the moment the prompt or the lock screen is up until the next frame composed without it, since what it shows stays in memory until then.
 : `prompt`
   Only with `grant windows prompt`.
-  Each open asks one question: a write of one ndb(6) entry, a read that waits for its answer, and gives it once.
-  The entry's `ask=confirm` asks to allow something, and `ask=key` asks for a key's fields: each attribute written `name?` is a field, `!name?` a secret one.
+  Each open asks one question: a write of one line of words as rc reads them (rc(1): a word with blanks or quotes is in quotes, `'it''s'`), a read that waits for its answer, and gives it once.
+  The question's `ask=confirm` asks to allow something, and `ask=key` asks for a key's fields: each word written `name?` is a field, `!name?` a secret one; there are 8 fields at most, each name 10 bytes at most.
   `ask=unlock`, with a field, is the lock screen's question, asked only by a client granted `lock`.
-  `app=` names the app it asks for (the asker if none); `answers=` the answers it offers besides deny, from `once`, `session` and `always` (`once` if none); its other attributes say what it asks about, shown as written, 256 bytes at most, and no secret.
-  The answer is a line: the answer's word, and for a key its fields after it, `once user=jk !password=secret`.
-  A write that isn't such an entry, or a second write, fails with `invalid`.
+  `app=` names the app it asks for (the asker if none), once; `answers=` the answers it offers besides deny, from `once`, `session` and `always` (`once` if none), once; its other words say what it asks about, shown as written, 256 bytes at most, and no secret.
+  The answer is a line of words in the same quoting: the answer's word, and for a key its fields after it, `once user=jk !password='it''s a secret'`; what was typed comes back as typed, whatever bytes it holds.
+  A write that isn't such a question, or a second write, fails with `invalid`.
 : `snarf`
   The clipboard's text.
   A read gives the entry's `text/plain` representation, or nothing if it has none; it fails with `denied` unless this client's window is focused and has had a key or a press since.
@@ -265,7 +279,7 @@ The first frame on the screen that has shown the desktop's window and a panel (T
   Listed, or walked into, by a client that may not read the clipboard, it holds only `new`.
 : `clip/new`
   Write only: a whole entry, on one open.
-  Each representation is a line, `type=<mime type> length=<n>`, and then its `n` bytes; the first line may add `secret=1`, an entry cleared 30 seconds after it is committed.
+  Each representation is a line, `type=<mime type> length=<n>`, and then its `n` bytes; the type is `type/subtype`, with parameters, if any, `;name=value` of tokens, no blank or quote; the first line may add `secret=1`, an entry cleared 30 seconds after it is committed.
   An entry has 1 to 16 representations, no two of one name, 16 MiB in all at most, and `text/plain` 1 MiB at most.
   It replaces the clipboard when the file is closed, if what was written ends where a representation does; a write that breaks these rules fails with `invalid`, and the entry is not committed.
 : `drag`
@@ -317,7 +331,6 @@ A window that spans two outputs is at the scale of the one that holds more of it
 The windows terminal(4) opens are as many logical pixels as its wctl's rectangles say device pixels, so at more than 100% they are larger than the rectangles.
 Dragging the left or top edge shows the window where it was until the button is let go.
 A window that says it is not zoomable keeps the zoom box in the plain frame drawn before its theme's first frame is ready.
-A client that reports with `heard` what it hasn't read is believed, and can still have Radharc killed by the kernel past 3500 unread messages, with every window lost.
 Apps can't have themes of their own, and there is no output's layer: one resolved theme is served to every client.
 The frame's edges are made from a small one's, so a body whose gradient or pattern changes along an edge has its middle repeated there.
 Every face in `/lib/fonts` is read whole when Radharc starts, those the theme doesn't name too.
@@ -327,7 +340,7 @@ The keyboard has three layouts, with no dead keys, so accents are typed only whe
 Only an image's alpha, and a frame's, are blended: a solid layer is opaque, a window has no opacity of its own, and the cursor is drawn in a one-bit shape, so nothing at its edges is blended.
 Other transfers and primaries are refused, not converted: the display's colour isn't known, and is taken to be sRGB.
 A client's image is never scanned out as it is. On the GPU, every frame is composed whole and waited for, and, but on one output the desk's size with the native Mali driver, copied through memory the CPU reads. On a display driver's outputs, an output that comes or goes is said in the log but not acted on until Radharc restarts (only a size change is), an output's EDID gives only its width, for its scale, and its colour isn't used.
-Of the gated services only `shortcuts` and `capture` are there, and there are no other secure surfaces: a manifest's `grant windows` lines other than `prompt`, `chooser`, `layout`, `shortcuts`, `capture`, `clipboard` and `lock` are refused.
+Of the gated services only `shortcuts` and `capture` are there, and there are no other secure surfaces: a manifest's `grant windows` lines other than `prompt`, `chooser`, `layout`, `shortcuts`, `capture`, `clipboard`, `lock`, `shell` and `manage` are refused.
 A GPU that shows its frames as they are (the native Mali driver on one output) gives `capture` no frame yet.
 While a `capture` channel is open Deskbar shows a lamp naming the holder (`capturing`, above); `status` and Settings' grants say who holds one too.
 For a question asked on `prompt`, `session` and `always` are words for its asker to keep: Radharc records only its own gated services' grants.
@@ -336,7 +349,6 @@ There is one output, and the workspaces' count is read only when Radharc starts.
 An app's frame is kept by its name alone, so two windows of one app share one, the last closed.
 Switching workspaces and modes isn't animated.
 Its text is in the console's 8 by 16 font.
-A key or button held down when the prompt shows never comes up for the window that had it.
 The clipboard is at `/svc/windows`, not yet in each window's `/dev` but a terminal window's.
 Nothing empties the clipboard but a secret entry's end.
 A client killed between two representations of an entry commits the ones it finished.

@@ -715,6 +715,15 @@ public final class HostKernel: @unchecked Sendable {
     update(peer, set: Signals.readable)
   }
 
+  /// CROI_INFO_CHANNEL_PENDING: the messages written through `handle` that
+  /// its peer has not read (the peer's queue; 0 once it is closed).
+  public func channelPending(_ handle: UInt32) throws(Status) -> Int {
+    try locked { () throws(Status) in
+      let end = try lookup(handle, .inspect, as: ChannelEnd.self)
+      return (end.peer as? ChannelEnd)?.queue.count ?? 0
+    }
+  }
+
   public func channelWrite(_ handle: UInt32, bytes: [UInt8], handles: [UInt32]) throws(Status) {
     try locked { () throws(Status) in
       var failure: Status? = nil

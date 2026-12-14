@@ -76,11 +76,21 @@ func serveCapture(_ raw: UInt32, _ client: String, recorded: Bool, _ state: Stat
   }
   let server = RadharcIPC.CaptureServer(channel: Handle(raw: raw),
                                         impl: CaptureSession(state: state, tally: CaptureTally(), end: end))
-  guard let id = try? state.dispatcher.add(server) else { return }
+  // Held before the server is live (server 0 until it is), so that `end` of a client that closes at once removes it.
+  state.lock.withLock {
+    state.desk.captors.append((key, 0, client, recorded))
+    state.noteCapturing()
+  }
+  guard let id = try? state.dispatcher.add(server) else {
+    state.lock.withLock {
+      state.desk.captors.removeAll { $0.key == key }
+      state.noteCapturing()
+    }
+    return
+  }
   print("radharc: \(client) holds capture")
   state.lock.withLock {
-    state.desk.captors.append((key, id, client, recorded))
-    state.noteCapturing()
+    if let i = state.desk.captors.firstIndex(where: { $0.key == key }) { state.desk.captors[i].server = id }
   }
 }
 
@@ -89,7 +99,7 @@ extension State {
   /// into pages of their own, read only. Under the lock.
   func copyFrame(output: UInt32) -> DisplaySink.Taken {
     guard output == 0 else { return .refused(.invalid) }
-    guard !trusted else { return .refused(.secure) }
+    guard shadowSecurity.mayRead(trusted: trusted) else { return .refused(.secure) }
     guard frames > 0 else { return .refused(.nothing) }
     let width = scene.width, height = scene.height
     let bytes = (width * height * 4 + 4095) & ~4095

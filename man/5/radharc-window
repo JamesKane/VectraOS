@@ -110,7 +110,8 @@ Protocol `todhchai.radharc.Window`, version 17, of library `RadharcIPC`, its mes
 
 : `addImage`
   Image `id`: `width` by `height` 32-bit 0x00RRGGBB pixels in `vmo`,
-  `stride` pixels a row, sRGB, opaque until tagged (`tagImage`).
+  `stride` pixels a row, sRGB, opaque until tagged (`tagImage`). A `vmo` that is resizable, discardable or
+  pager-backed is refused, as `invalid`: the compositor reads the pixels where they lie and must not fault.
 : `tagImage`
   What image `id`'s pixels mean, from its next present on: with alpha,
   their top byte is it. A transfer or primaries other than sRGB's is

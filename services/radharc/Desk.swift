@@ -23,6 +23,7 @@
 
 import IPC
 import Kbdfs
+import NdbFile
 import Node
 import Radharc
 import Settings
@@ -31,6 +32,8 @@ import Sys
 /// The work the worker does, in order.
 enum DeskJob {
   case register(UInt32)
+  /// The app's last frame (spatial memory), read off the lock, for a window that named its app.
+  case place(window: UInt32, app: String)
   case arrange(Int)
   case act(Int, String)
   case store(area: String, name: String, value: SettingValue)
@@ -117,6 +120,13 @@ final class Desk: @unchecked Sendable {
   var nextChord: UInt32 = 0
   var consumed: [UInt16] = []
   var chordsPressed = 0
+
+  /// A key came up where chords aren't matched (the lock screen, the prompt): one a chord took when it went down is no
+  /// longer held, or its next plain press would be taken as a repeat.
+  func released(_ e: InputEvent) {
+    guard e.kind == .keyUp, let i = consumed.firstIndex(of: e.code) else { return }
+    consumed.remove(at: i)
+  }
   /// Gated questions up, and what the user allowed this session.
   var asking: [GatedAsk] = []
   var session: [String] = []
@@ -193,6 +203,13 @@ func runDesk(_ state: State, _ ns: Namespace) {
           for (i, s) in state.scene.spaces.enumerated() where s.mode == .tile && same(s.layout, name) {
             state.desk.ask(.arrange(i + 1))
           }
+        }
+      case .place(let id, let app):
+        guard let kept = keptFrame(app, ns) else { continue }
+        state.lock.withLock {
+          placeAtKept(id, app, kept, state)
+          state.noteChanges()
+          state.wake()
         }
       case .arrange(let n):
         guard let t = state.lock.withLock({ state.scene.tiling(n) }) else { continue }
@@ -574,7 +591,7 @@ struct ShortcutsSession: RadharcIPC.ShortcutsHandler {
     state.lock.withLock {
       guard let i = state.desk.holders.firstIndex(where: { $0.key == key }) else { return }
       state.desk.holders[i].flow.heard(events)
-      state.dispatcher.wake(state.desk.holders[i].server)
+      if state.desk.holders[i].server != 0 { state.dispatcher.wake(state.desk.holders[i].server) }
     }
   }
 }
@@ -592,8 +609,19 @@ func serveShortcuts(_ raw: UInt32, _ client: String, recorded: Bool, _ state: St
     }
   }
   let server = RadharcIPC.ShortcutsServer(channel: Handle(raw: raw), impl: ShortcutsSession(state: state, key: key, end: end))
+  // Held before the server is live (server 0 until it is): a client that closes at once is removed by `end`, not left
+  // behind by an append that came after it.
+  state.lock.withLock { state.desk.holders.append((key, 0, client, recorded, [], EventFlow())) }
   guard let id = try? state.dispatcher.add(server, wake: {
     (s: inout RadharcIPC.ShortcutsServer<ShortcutsSession>) throws(IPCError<Never>) in
+    // The kernel's count of presses the holder hasn't taken is the truth, asked when it said it read or we stopped.
+    if state.lock.withLock({ state.desk.holders.first(where: { $0.key == key })?.flow.needsCount }) == true,
+      let n = try? Channel.pending(s.connection.channel)
+    {
+      state.lock.withLock {
+        if let i = state.desk.holders.firstIndex(where: { $0.key == key }) { state.desk.holders[i].flow.counted(n) }
+      }
+    }
     let pressed = state.lock.withLock { () -> [UInt32] in
       guard let i = state.desk.holders.firstIndex(where: { $0.key == key }), !state.desk.holders[i].flow.behind else { return [] }
       defer { state.desk.holders[i].pressed.removeAll() }
@@ -605,9 +633,14 @@ func serveShortcuts(_ raw: UInt32, _ client: String, recorded: Bool, _ state: St
       }
       try RadharcIPC.ShortcutsEventSender.sendPressed(p, on: s.connection)
     }
-  }) else { return }
+  }) else {
+    state.lock.withLock { state.desk.holders.removeAll { $0.key == key } }
+    return
+  }
   print("radharc: \(client) holds shortcuts")
-  state.lock.withLock { state.desk.holders.append((key, id, client, recorded, [], EventFlow())) }
+  state.lock.withLock {
+    if let i = state.desk.holders.firstIndex(where: { $0.key == key }) { state.desk.holders[i].server = id }
+  }
 }
 
 /// A key matched against the chords held, before focus: a chord's holder
@@ -623,7 +656,7 @@ func chordTaken(_ e: InputEvent, _ state: State) -> Bool {
     // One a chord for a holder that is behind.
     if !desk.holders[k].flow.behind || !desk.holders[k].pressed.contains(c.id) { desk.holders[k].pressed.append(c.id) }
     desk.chordsPressed += 1
-    state.dispatcher.wake(desk.holders[k].server)
+    if desk.holders[k].server != 0 { state.dispatcher.wake(desk.holders[k].server) }
     desk.consumed.append(e.code)
     return true
   }
@@ -651,7 +684,7 @@ func gated(_ tree: NodeTree, _ service: String, client: String, _ ns: Namespace,
     }
     let now = state.lock.withLock { () -> Bool in
       if state.desk.allowed(client, service) { return true }
-      let entry = "ask=confirm app=\(client) service=\(service) answers=session,always\n"
+      let entry = "ask=confirm \(rcPair("app", client)) service=\(service) answers=session,always\n"
       guard let q = try? PromptQuestion(parsing: Array(entry.utf8), id: state.scene.newPromptID(), asker: "radharc") else {
         _ = Handle(raw: raw)
         return false
@@ -685,12 +718,12 @@ func followGrants(_ state: State, _ ns: Namespace, _ kit: KeyboardKit) {
       state.wake()
     }
     guard Settings.touches(c, Grants.area) else { continue }
-    let held = state.lock.withLock { state.desk.holders.filter { $0.recorded }.map { ($0.server, $0.client) } }
+    let held = state.lock.withLock { state.desk.holders.filter { $0.recorded && $0.server != 0 }.map { ($0.server, $0.client) } }
     for (server, client) in held where Grants.recorded(client, "shortcuts", ns) != true {
       print("radharc: \(client)'s shortcuts revoked")
       state.dispatcher.unwatch(server)
     }
-    let captors = state.lock.withLock { state.desk.captors.filter { $0.recorded }.map { ($0.server, $0.client) } }
+    let captors = state.lock.withLock { state.desk.captors.filter { $0.recorded && $0.server != 0 }.map { ($0.server, $0.client) } }
     for (server, client) in captors where Grants.recorded(client, "capture", ns) != true {
       print("radharc: \(client)'s capture revoked")
       state.dispatcher.unwatch(server)
@@ -717,10 +750,25 @@ final class KeyboardKit: @unchecked Sendable {
 
   init() throws(Status) { bell = try Counter.create() }
 
-  /// A key event a window was given: starts, moves or ends the repeat.
-  /// Under the state's lock.
-  func noted(_ e: InputEvent) {
-    if repeating.note(e, now: Clock.monotonic()) { try? Counter.add(bell, 1) }
+  /// A key event, given to `window` (0: to none, the prompt or the lock or no window having taken it): a press
+  /// starts or moves the repeat, in that window, and one nobody got ends it; a release ends it. Under the
+  /// state's lock.
+  func noted(_ e: InputEvent, window: UInt32) {
+    var changed = false
+    if e.kind == .keyDown, e.flags & InputEvent.isRepeat == 0, window == 0 {
+      changed = repeating.cancel()
+    } else {
+      changed = repeating.note(e, now: Clock.monotonic())
+      if e.kind == .keyDown, repeating.deadline != nil { repeating.window = window }
+    }
+    if changed { try? Counter.add(bell, 1) }
+  }
+
+  /// Whether a repeat due now may go on: the key's window still has the focus, and no prompt or lock has the
+  /// keys. If not it ends. Under the state's lock.
+  func mayRepeat(_ state: State) -> Bool {
+    let scene = state.scene
+    return repeating.permits(focused: scene.focused, taken: scene.prompts.showing != nil || scene.locked)
   }
 
   /// Settings' keyboard: the repeat's delay and rate, now, and the layout,
@@ -767,6 +815,7 @@ func runRepeat(_ state: State, _ kit: KeyboardKit) {
       }
     }
     state.lock.withLock {
+      guard kit.mayRepeat(state) else { return }
       for e in kit.repeating.take(now: Clock.monotonic()) {
         route(e, state)
         kit.sent += 1

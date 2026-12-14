@@ -29,7 +29,7 @@ func ask(_ text: String, id: UInt64 = 1, asker: String = "factotum") throws -> P
 @Test func theQuestionNamesNoServiceOrProcess() throws {
   let q = try ask("ask=confirm app=Chords service=shortcuts\n", asker: "radharc")
   let l = PromptLayout(q, screenWidth: 1280, screenHeight: 800)
-  #expect(l.lines[0] == "Chords (from radharc)" && l.lines[1] == "wants to use shortcuts")
+  #expect(l.lines == ["Chords", "from radharc", "wants to use shortcuts"])
   let own = try ask("ask=confirm app=mail user=jk\n", asker: "mail")
   #expect(PromptLayout(own, screenWidth: 1280, screenHeight: 800).lines == ["mail", "wants to use user: jk"])
 }

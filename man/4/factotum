@@ -46,6 +46,7 @@ The protocols:
 A session that would ask the user (`proto=pass`, a key with `confirm=always` or `confirm=once`, a key that isn't there) asks on Radharc's trusted prompt, where the image has Radharc (radharc(4); factotum's manifest says `use windows optional` and `grant windows prompt`).
 A key's use is asked as `ask=confirm`, naming the app and the key, its secrets left out, and allowed only by *once*; `confirm=once` then lets that app use the key again until factotum restarts.
 A key that isn't there is asked as `ask=key`, its pattern with `user?` (unless it names a user) and `!password?` to type, and what is typed is added as a key with the pattern's attributes.
+The question is words quoted as rc quotes them, one for each attribute whatever its value holds; the prompt refuses one whose app name is over 32 bytes, with more than 8 fields to type or with a field's name over 10 bytes, and such a session is refused.
 In an image without Radharc, nothing asks the user, and such a session is refused.
 
 The login key, `key proto=pass role=server service=login user=<name> !password=<secret>`, is the one user's: its `user` names them, and its password unlocks Radharc's lock screen.

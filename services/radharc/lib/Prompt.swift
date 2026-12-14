@@ -5,7 +5,8 @@
 // user's own keys and pointer answer. Pure: Main reads the devices and
 // serves `prompt`; the scene draws what is here.
 //
-// A question is one ndb(6) entry: `ask=confirm` (allow it or not) or
+// A question is a line of rc words (`name=value`, a value with blanks or quotes in quotes, `'it''s'`, as
+// factotum writes keys; its reply is the same), at most one `app=` and one `answers=`: `ask=confirm` (allow it or not) or
 // `ask=key` (type a key's fields: `user?`, and `!password?`, a secret,
 // drawn as bullets), `app=` the app it asks for, `answers=` the answers
 // it offers besides deny (once, session, always; once if it says none),
@@ -99,13 +100,23 @@ public struct PromptQuestion: Equatable, Sendable {
 
   /// The longest `shown` taken, in bytes.
   public static let maxShown = 256
+  /// The longest `app=`, in bytes (a task's name is as long), and the most fields a question may ask the user to
+  /// type, and the longest a field's name: what the panel's text column and its label column hold.
+  public static let maxApp = 32
+  public static let maxFields = 8
+  public static let maxLabel = 10
+
+  /// Whether `name` can be an app's: not empty, at most `maxApp` bytes, no blank or control byte.
+  static func isAppName(_ name: String) -> Bool {
+    !name.utf8.isEmpty && name.utf8.count <= maxApp && name.utf8.allSatisfy { $0 > 0x20 && $0 != 0x7F }
+  }
 
   /// The question in `text`, an ndb entry, asked by `asker`.
   public init(parsing text: [UInt8], id: UInt64, asker: String) throws(PromptRefusal) {
-    var pairs: [NdbPair] = []
-    for line in text.split(separator: 0x0A) { pairs += parseLine(Array(line)) }
+    guard let pairs = rcPairs(text) else { throw PromptRefusal(reason: "a quote is left open") }
     var kind: Kind?
     var app = asker
+    var named = false, answered = false
     var offered: [PromptAnswer] = [.once]
     var shown: [String] = []
     var details: [String] = []
@@ -123,9 +134,15 @@ public struct PromptQuestion: Equatable, Sendable {
           throw PromptRefusal(reason: "ask= is confirm, key or unlock")
         }
       } else if same(p.attr, "app") {
-        guard !p.value.isEmpty else { throw PromptRefusal(reason: "app= names an app") }
+        guard !named else { throw PromptRefusal(reason: "one app= a question") }
+        named = true
+        guard Self.isAppName(p.value) else {
+          throw PromptRefusal(reason: "app= is a name of at most \(Self.maxApp) bytes, with no blank or control byte")
+        }
         app = p.value
       } else if same(p.attr, "answers") {
+        guard !answered else { throw PromptRefusal(reason: "one answers= a question") }
+        answered = true
         offered = []
         for w in p.value.utf8.split(separator: UInt8(ascii: ",")) {
           guard let a = PromptAnswer(word: String(decoding: w, as: UTF8.self)) else {
@@ -140,10 +157,12 @@ public struct PromptQuestion: Equatable, Sendable {
         let secret = name.first == UInt8(ascii: "!")
         if secret { name.removeFirst() }
         guard !name.isEmpty else { throw PromptRefusal(reason: "a field without a name") }
+        guard name.count <= Self.maxLabel else { throw PromptRefusal(reason: "a field's name is at most \(Self.maxLabel) bytes") }
+        guard fields.count < Self.maxFields else { throw PromptRefusal(reason: "more than \(Self.maxFields) fields") }
         fields.append(PromptField(name: String(decoding: name, as: UTF8.self), secret: secret))
       } else {
         guard p.attr.utf8.first != UInt8(ascii: "!") else { throw PromptRefusal(reason: "a question holds no secret") }
-        shown.append(p.value.isEmpty ? p.attr : p.attr + "=" + ndbQuoted(p.value))
+        shown.append(p.value.isEmpty ? p.attr : p.attr + "=" + rcQuoted(p.value))
         details.append(p.value.isEmpty ? p.attr : same(p.attr, "service") ? p.value : p.attr + ": " + p.value)
       }
     }
@@ -170,7 +189,9 @@ public struct PromptQuestion: Equatable, Sendable {
   public init(choosing save: Bool, id: UInt64, asker: String, app: String, types: [String], view: UInt32) {
     self.id = id
     self.asker = asker
-    self.app = app.isEmpty ? asker : app
+    // The window's own word (`setApp`): what fits the first line, with nothing that can't be seen.
+    let named = String(decoding: app.utf8.filter { $0 > 0x20 && $0 != 0x7F }.prefix(Self.maxApp), as: UTF8.self)
+    self.app = named.isEmpty ? asker : named
     self.kind = .choose(save: save)
     let joined = types.joined(separator: ", ")
     self.shown = String(decoding: joined.utf8.prefix(Self.maxShown), as: UTF8.self)
@@ -207,7 +228,7 @@ public struct PromptQuestion: Equatable, Sendable {
       for f in fields {
         var value: [UInt8] = []
         for r in f.value { value += UTF8Text.encode(r) }
-        line += " " + (f.secret ? "!" : "") + f.name + "=" + ndbQuoted(String(decoding: value, as: UTF8.self))
+        line += " " + rcPair((f.secret ? "!" : "") + f.name, String(decoding: value, as: UTF8.self))
       }
     }
     return Array((line + "\n").utf8)
@@ -263,8 +284,10 @@ public struct PromptLayout: Equatable, Sendable {
     let (buttonHeight, buttonGap, textX, chooserHeight) = (Self.buttonHeight * k, Self.buttonGap * k, Self.textX * k,
                                                           Self.chooserHeight * k)
     let columns = (Self.width * k - textX - margin) / (8 * k)
-    // Who asks, as the launcher names it, only where it isn't the app.
-    var lines = [same(q.app, q.asker) ? q.app : q.app + " (from " + q.asker + ")"]
+    // Who asks, as the launcher names it, on a line of its own where it isn't the app: the app's name is the
+    // asker's text, and never pushes it out of sight.
+    var lines = [q.app]
+    if !same(q.app, q.asker) { lines.append("from " + q.asker) }
     let askText: String
     switch q.kind {
     case .confirm: askText = "wants to use " + q.details
@@ -588,7 +611,7 @@ extension PromptLayout {
       var shown = String.UnicodeScalarView()
       for r in qf.value { shown.append(qf.secret ? Unicode.Scalar(0x2022)! : Unicode.Scalar(r) ?? "?") }
       // The end of a long one shows.
-      let room = (f.box.width - 8 * k) / (8 * k) - 1
+      let room = max(0, (f.box.width - 8 * k) / (8 * k) - 1)
       let tail = String(String.UnicodeScalarView(shown.suffix(room)))
       text(tail, f.box.x + 4 * k, f.box.y + 3 * k, Trusted.ink, until: f.box.maxX - 4 * k)
       if i == field {
