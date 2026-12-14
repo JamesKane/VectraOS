@@ -10,6 +10,7 @@
 // is given (D48), the RTC's on amd64, and checks the services' trees
 // against their pages' FILES (D86). It exits 0 if every check passed.
 
+import CroiSyscall
 import Fs
 import Guide
 import IPC
@@ -1103,6 +1104,39 @@ func queries(_ ns: Namespace) {
   let after = (try? cache.read("/data/q1", count: 64)) ?? []
   check(before == Array("mapped bytes".utf8) && after == Array("MAPPED bytes".utf8) && cache.misses == 1,
         "a mapped file reads from memory, kept current")
+  mappedCuts(ns, &data)
+}
+
+/// A file's data mapped, then cut and removed under the mapping (the
+/// component review's checks, native only: there is a pager). The mapping
+/// keeps its length, so no client that is copying under an older size
+/// touches a page that has gone; and a removed file's pages, never read
+/// before, still read. The last is asked of the kernel (a channel write
+/// from the page), which answers an error where a touch would kill.
+func mappedCuts(_ ns: Namespace, _ data: inout FsIPC.DirectoryClient) {
+  guard var cut = try? data.makeFile("q3"), (try? cut.write([UInt8](repeating: 3, count: 65536))) != nil,
+    let map = try? cut.map(), let held = try? VMO.size(map.data)
+  else { return check(false, "a file to map and cut") }
+  _ = try? cut.resize(10)
+  check((try? VMO.size(map.data)).map { $0 >= held } ?? false, "a cut leaves a held mapping its pages")
+
+  // Sized and never read or written: none of its pages is in memory. Its
+  // channel is closed (and fs has heard, by the sync) before the remove, so
+  // nothing but the mapping holds it.
+  func mapOnly() -> FsIPC.FileMap? {
+    guard var gone = try? data.makeFile("q4"), (try? gone.resize(1 << 20)) != nil else { return nil }
+    return try? gone.map()
+  }
+  guard let other = mapOnly(), (try? data.sync()) != nil, let size = try? VMO.size(other.data),
+    let m = try? VMO.map(other.data, length: size, writable: false, allowFaults: true),
+    var top = try? ns.open("/data"), let ends = try? Channel.create()
+  else { return check(false, "a file to map and remove") }
+  // The control: while the file is there, a page not yet in memory reads so.
+  let there = unsafe croi_channel_write(ends.a.raw, 0, m.address + (3 << 18), 8, nil, 0)
+  check(there == 0, "a held mapping reads a page the pager brings")
+  guard (try? top.remove("q4")) != nil else { return check(false, "the mapped file removed") }
+  let wrote = unsafe croi_channel_write(ends.a.raw, 0, m.address + (1 << 19), 8, nil, 0)
+  check(wrote == 0, "a removed file's held mapping still reads")
 }
 
 /// fs(4)'s volume at /data (D8), on the virtio disk's taisce partition: a
