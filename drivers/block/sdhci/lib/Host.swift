@@ -526,6 +526,9 @@ public final class SdhciDisk<R: RegisterFile>: Disk, @unchecked Sendable {
   public private(set) var requests = 0
   public private(set) var failures = 0
   public private(set) var lastError: UInt16 = 0
+  /// The last transfer ended at the card's last sector: the next command
+  /// may answer with its OUT_OF_RANGE.
+  var reachedEnd = false
   /// The card status bits of the last transfer it said had failed.
   public private(set) var lastCardStatus: UInt32 = 0
 
@@ -666,15 +669,18 @@ public final class SdhciDisk<R: RegisterFile>: Disk, @unchecked Sendable {
   /// Under the lock: what the card says was wrong with `piece`, whose
   /// transfer the controller ended well; nil if nothing was.
   func refusal(_ piece: Piece) -> UInt32? {
-    let first = host.load32(Register.response) & CardStatus.errors
+    let after = reachedEnd
+    reachedEnd = piece.sector + UInt64(piece.data.count / sectorSize) == sectors
+    var first = host.load32(Register.response) & CardStatus.errors
+    if after { first &= ~CardStatus.outOfRange }
     if first != 0 { return first }
     guard !piece.read else { return nil }
-    var after: UInt32
-    do throws(HostError) { after = try host.send(13, card.rca << 16, .short)[0] & CardStatus.errors } catch {
+    var second: UInt32
+    do throws(HostError) { second = try host.send(13, card.rca << 16, .short)[0] & CardStatus.errors } catch {
       return CardStatus.errors  // it doesn't say: not known to be written
     }
-    if piece.sector + UInt64(piece.data.count / sectorSize) == sectors { after &= ~CardStatus.outOfRange }
-    return after != 0 ? after : nil
+    if reachedEnd { second &= ~CardStatus.outOfRange }
+    return second != 0 ? second : nil
   }
 
   /// A request is past its deadline. What the controller has ended and not

@@ -196,3 +196,25 @@ func start(_ disk: SdhciDisk<ModelSd>, _ op: SdOp, _ sector: UInt64, _ bytes: Un
   }
   #expect(answers.all == [.io, .io, nil, .io])
 }
+
+/// A card may set OUT_OF_RANGE after a transfer that reached its last
+/// sector, and say so in the next command's response: that one succeeded.
+@Test func outOfRangeLeftByTheLastSectorFailsNothing() throws {
+  let (disk, model) = try modelDisk()
+  let answers = Answers()
+  var bytes = [UInt8](repeating: 0, count: 1024)
+  bytes.withUnsafeMutableBytes { b in
+    start(disk, .read, 4094, b, answers)
+    model.finish()
+    disk.serviceInterrupt()
+    model.answers[18] = 1 << 31
+    start(disk, .read, 0, b, answers)
+    model.finish()
+    disk.serviceInterrupt()
+    // Anywhere else it is the transfer's own.
+    start(disk, .read, 0, b, answers)
+    model.finish()
+    disk.serviceInterrupt()
+  }
+  #expect(answers.all == [nil, nil, .io])
+}
