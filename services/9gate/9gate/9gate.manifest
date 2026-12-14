@@ -3,7 +3,9 @@
 # cs's, and exports from its own namespace, which holds devmgr's /dev so
 # another node can mount this one's devices, and fs's tree at /fs (the
 # volume, its snapshots, send and receive), which a swarm file node
-# exports (D152, D153). Its handshakes run through
+# exports (D152, D153). `/fs` is fs's whole tree, so that 9gate opens it
+# while the volume is locked; its exports serve of it only those four
+# (fs's ctl and status stay the node's). Its handshakes run through
 # factotum, granted the node's noise-ik key and nothing else (D75).
 # Nothing listens until a client's ctl line says so.
 service 9gate
