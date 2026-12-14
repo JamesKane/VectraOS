@@ -53,6 +53,12 @@ matches the pinned tree where upstream docs or expectations say otherwise).
   answers only the current version and refuses older ones as unknown
   topics (NOT_SUPPORTED). The numbers are Zircon's. Kind: deliberate.
   Impact: a binary built against an older Zircon SDK; nothing here is.
+- **CROI_INFO_CHANNEL_PENDING** (0x10006) — an info topic on a channel end:
+  the messages written through it that the peer has not read. Zircon has no
+  such topic for channels (ZX_INFO_SOCKET reports a socket's buffered
+  bytes, the nearest thing); its writers learn of a full queue by the
+  CHANNEL_FULL_WRITE policy exception, after the write. Kind: addition
+  (D213 amended). Impact: none for callers.
 - **Test-only syscall 6** (`TestHooks`) — croi's self-test hook. Kind:
   deliberate. Impact: none outside tests.
 - **No debug_write** (V1, D28) — Zircon's zx_debug_write prints to the

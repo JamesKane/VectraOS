@@ -39,6 +39,15 @@ public enum Channel {
     try Kernel.channelRead(channel.raw)
   }
 
+  /// How many messages written through `channel` its peer has not read (0
+  /// once the peer is closed; they are dropped with it). Needs INSPECT. The
+  /// kernel raises a policy exception on a write past 3500, so a writer
+  /// that must not trust its reader reads this before it writes: it is the
+  /// end's only writer, and the reader can only lower the count.
+  public static func pending(_ channel: borrowing Handle) throws(Status) -> Int {
+    try Kernel.channelPending(channel.raw)
+  }
+
   /// An item's buffer address: `offset` bytes into `base`, or 0 for an
   /// empty buffer (whose base may be nil).
   static func itemAddress(_ base: UnsafeRawPointer?, _ offset: Int) -> UInt64 {

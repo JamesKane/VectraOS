@@ -43,3 +43,24 @@ program; the console; `chords`.
 A client that says it has read what it hasn't is believed: this guards
 Radharc against a hung or stuck client, not a hostile one. Other
 services that write events to their clients have no such limit.
+
+## Amended (2026-12-13, the owner)
+
+The kernel topic "Not chosen" above is chosen after all, to close what
+"What it doesn't cover" left: a client that lies in `heard` can still get
+Radharc killed.
+
+- A channel end has an info topic, `CROI_INFO_CHANNEL_PENDING` (0x10006,
+  INSPECT; channel(2)): how many messages written through the end its
+  peer has not read, 0 once the peer is closed. Sys gives it as
+  `Channel.pending(_:)`.
+- A writer to a client it does not trust reads the count before it
+  writes. It is its end's only writer and the reader only lowers the
+  count, so the count read is never less than the room left and there is
+  no race. `heard(events)` stays, as the wake-up that tells the writer
+  to look and to send what it held, and is no longer believed.
+- The kernel has no bounded write: `Channel.write` still queues past
+  3500 and raises the policy exception, so every writer that does not
+  trust its reader has to ask first.
+- Radharc's `EventFlow` and the SDK adopt it in a later change; this one
+  adds the topic, its Sys call and their checks, and changes no user.

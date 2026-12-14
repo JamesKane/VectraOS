@@ -45,6 +45,7 @@ Pass <topic> as given: a topic that has grown carries its version in bits 31:28,
 | Topic | On | Right | Answer |
 | `CROI_INFO_HANDLE_BASIC` | any handle | none | `croi_info_handle_basic_t`: koid, the handle's rights, type, the peer's koid for a channel |
 | `CROI_INFO_HANDLE_COUNT` | any handle | INSPECT | `croi_info_handle_count_t`: handles to the object, in every table and in messages in flight |
+| `CROI_INFO_CHANNEL_PENDING` | channel end | INSPECT | `croi_info_channel_pending_t`: how many messages written through this end its peer has not read; 0 once the peer is closed |
 | `CROI_INFO_PROCESS` | process | INSPECT | return code, start time, flags (started, exited, debugger attached); counts |
 | `CROI_INFO_PROCESS_THREADS` | process | ENUMERATE | koids of its threads; counts |
 | `CROI_INFO_PROCESS_MAPS` | process | INSPECT | the address space as `croi_info_maps_t`, depth first; counts |

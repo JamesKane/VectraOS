@@ -551,6 +551,15 @@ TaskSyscalls `vmarOpRange`, syscall 76; task.h, vmo.h):
   with OP_CHILDREN (never for COMMIT/DECOMMIT/PREFETCH). Checked whole
   under the aspace lock, then done piece by piece without it (pagers may
   be waited for); `UserAspacePointer.mapPresent` maps what the VMO has.
+- CHANNEL_PENDING (0x10006, croi's own; INSPECT on a channel end): the
+  messages written through the end that its peer has not read, which is
+  the peer's `queued` count read under the pair's lock (0 once the peer is
+  closed, its queue went with it). `Channel.write` always queues and
+  there is no bounded write, so this is how a writer that doesn't trust
+  its reader stays under `maxPending` (D213's amendment); the writer is
+  its end's only writer and the reader only lowers the count, so reading
+  it first has no race. Check: ChannelSuite `pending`, and Sys's
+  `Channel.pending` over both backends.
 - Mode 17's `info_topics`.
 
 ## object_bind (V1)

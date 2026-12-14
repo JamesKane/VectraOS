@@ -50,6 +50,7 @@ enum Kernel {
   }
 
   static func channelCreate() throws(Status) -> (UInt32, UInt32) { try k.channelCreate() }
+  static func channelPending(_ h: UInt32) throws(Status) -> Int { try k.channelPending(h) }
   static func channelWrite(_ h: UInt32, _ bytes: [UInt8], _ handles: [UInt32]) throws(Status) {
     try k.channelWrite(h, bytes: bytes, handles: handles)
   }
