@@ -10,6 +10,7 @@
 // is given (D48), the RTC's on amd64, and checks the services' trees
 // against their pages' FILES (D86). It exits 0 if every check passed.
 
+import CroiSyscall
 import Fs
 import Guide
 import IPC
@@ -1103,6 +1104,39 @@ func queries(_ ns: Namespace) {
   let after = (try? cache.read("/data/q1", count: 64)) ?? []
   check(before == Array("mapped bytes".utf8) && after == Array("MAPPED bytes".utf8) && cache.misses == 1,
         "a mapped file reads from memory, kept current")
+  mappedCuts(ns, &data)
+}
+
+/// A file's data mapped, then cut and removed under the mapping (the
+/// component review's checks, native only: there is a pager). The mapping
+/// keeps its length, so no client that is copying under an older size
+/// touches a page that has gone; and a removed file's pages, never read
+/// before, still read. The last is asked of the kernel (a channel write
+/// from the page), which answers an error where a touch would kill.
+func mappedCuts(_ ns: Namespace, _ data: inout FsIPC.DirectoryClient) {
+  guard var cut = try? data.makeFile("q3"), (try? cut.write([UInt8](repeating: 3, count: 65536))) != nil,
+    let map = try? cut.map(), let held = try? VMO.size(map.data)
+  else { return check(false, "a file to map and cut") }
+  _ = try? cut.resize(10)
+  check((try? VMO.size(map.data)).map { $0 >= held } ?? false, "a cut leaves a held mapping its pages")
+
+  // Sized and never read or written: none of its pages is in memory. Its
+  // channel is closed (and fs has heard, by the sync) before the remove, so
+  // nothing but the mapping holds it.
+  func mapOnly() -> FsIPC.FileMap? {
+    guard var gone = try? data.makeFile("q4"), (try? gone.resize(1 << 20)) != nil else { return nil }
+    return try? gone.map()
+  }
+  guard let other = mapOnly(), (try? data.sync()) != nil, let size = try? VMO.size(other.data),
+    let m = try? VMO.map(other.data, length: size, writable: false, allowFaults: true),
+    var top = try? ns.open("/data"), let ends = try? Channel.create()
+  else { return check(false, "a file to map and remove") }
+  // The control: while the file is there, a page not yet in memory reads so.
+  let there = unsafe croi_channel_write(ends.a.raw, 0, m.address + (3 << 18), 8, nil, 0)
+  check(there == 0, "a held mapping reads a page the pager brings")
+  guard (try? top.remove("q4")) != nil else { return check(false, "the mapped file removed") }
+  let wrote = unsafe croi_channel_write(ends.a.raw, 0, m.address + (1 << 19), 8, nil, 0)
+  check(wrote == 0, "a removed file's held mapping still reads")
 }
 
 /// fs(4)'s volume at /data (D8), on the virtio disk's taisce partition: a
@@ -1402,8 +1436,8 @@ func fileBudgets(_ ns: Namespace) {
   check(syncs.count == 100, "100 fsyncs")
   print("launch-test: budget name=fs.fsync_p99 value=\(percentile(syncs, 0.99)) unit=ns")
 
-  // A group commit of 64: 64 files written (ten a batch: a walk to each,
-  // its write, a walk back), then the directory's sync.
+  // A group commit of 64: 64 files written (a batch each: the walk to it
+  // and its write), then the directory's sync.
   var made = 0
   for i in 0..<64 where (try? data.makeFile("group\(i)")) != nil { made += 1 }
   var commits: [Int64] = []
@@ -1412,13 +1446,9 @@ func fileBudgets(_ ns: Namespace) {
       var wrote = true
       var i = 0
       while i < 64 && wrote {
-        var ops: [NodeIPC.Op] = []
-        for j in i..<Swift.min(i + 10, 64) {
-          ops += [.walk(names: ["group\(j)"]), .write(offset: 0, data: [UInt8](repeating: UInt8(round), count: 512)),
-                  .walk(names: [".."])]
-        }
-        wrote = (try? dir.run(ops)) != nil
-        i += 10
+        wrote = (try? dir.run([.walk(names: ["group\(i)"]),
+                               .write(offset: 0, data: [UInt8](repeating: UInt8(round), count: 512))])) != nil
+        i += 1
       }
       let t = Clock.monotonic()
       guard wrote, (try? data.sync()) != nil else { break }
@@ -1455,7 +1485,7 @@ func fileBudgets(_ ns: Namespace) {
   }
 
   // 100k entries listed whole, warm: where timing is real, as creating
-  // them under TCG would take minutes. Sixteen made a message.
+  // them under TCG would take minutes. One made a message.
   guard Clock.timingIsReal else { return }
   guard var dir = try? data.makeDirectory("listing"), let raw = try? data.walk(to: "listing") else {
     return check(false, "a directory for the listing")
@@ -1463,13 +1493,11 @@ func fileBudgets(_ ns: Namespace) {
   var node = NodeIPC.NodeClient(channel: raw)
   made = 0
   while made < 100_000 {
-    var ops: [NodeIPC.Op] = []
-    for i in made..<Swift.min(made + 16, 100_000) { ops += [.create(name: "e\(i)", kind: .file), .walk(names: [".."])] }
-    do throws(NodeIPC.NodeClient.Failure) { _ = try node.run(ops) } catch {
+    do throws(NodeIPC.NodeClient.Failure) { _ = try node.run([.create(name: "e\(made)", kind: .file)]) } catch {
       print("launch-test: making entries stopped at \(made): \(NamespaceError(error).text)")
       break
     }
-    made += ops.count / 2
+    made += 1
   }
   check(made == 100_000, "100k entries made")
   _ = try? dir.listAll(attributes: [])  // served whole, so kept

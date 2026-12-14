@@ -65,8 +65,9 @@ until a volume service needs them.
 
 ## Names, listings and what clients make
 
-No node is called "." or ".." (`NodeIPC.isValidName`): ".." is the parent
-in a walk. A listing's cursor is the path of the last entry given (0: the
+No node is called "." or ".." (`NodeIPC.isValidName`), and no walk takes
+either: a path's are resolved by name by its client (`NodeIPC.resolved`,
+`Namespace.clean`), so a channel to a subdirectory confines. A listing's cursor is the path of the last entry given (0: the
 start), so an entry removed before it moves nothing; a client treats a page
 that isn't the last and doesn't move it on as the server's error. What
 clients make in a directory a service lets them create in is bounded per

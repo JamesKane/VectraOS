@@ -91,3 +91,74 @@ final class Seen: Sendable {
   _ = consume c
   Sys.close(raw: mine)
 }
+
+/// A client that stops reading is hung up on once it is far behind, long
+/// before the kernel's channel limit would end the server for writing to
+/// it; one still within reach of its messages, and the others, are served.
+@Test func aReaderFarBehindIsClosedAndOthersAreServed() throws {
+  let d = try IPCDispatcher()
+  let behind = try Channel.create(), other = try Channel.create()
+  let wakes = Seen()
+  let id = try d.add(TestIPC.EchoServer(channel: behind.b, impl: EchoImpl())) {
+    (s: inout TestIPC.EchoServer<EchoImpl>) throws(IPCError<Never>) in
+    for n in UInt32(0)..<100 { try s.sendTicked(n, label: "unread") }
+    wakes.value.add(1, ordering: .relaxed)
+  }
+  _ = try d.add(TestIPC.EchoServer(channel: other.b, impl: EchoImpl()))
+  let thread = try Thread.spawn { try? d.run() }
+  var client = TestIPC.EchoClient(channel: other.a)
+
+  // 900 unread: still open (the call after them is answered in turn).
+  for i in Int64(1)...9 {
+    d.wake(id)
+    #expect(eventually { wakes.value.load(ordering: .relaxed) == i })
+  }
+  #expect(try client.say("x", times: 1) == "x")
+  #expect(d.count == 2)
+  // Up to 3000, still short of the kernel's 3500.
+  for i in Int64(10)...30 where d.count == 2 {
+    d.wake(id)
+    #expect(eventually { wakes.value.load(ordering: .relaxed) == i || d.count == 1 })
+  }
+  #expect(eventually { d.count == 1 })
+  #expect(try client.say("y", times: 1) == "y")
+  // It was the backlog: the reader, still open, finds more than the limit
+  // and less than the kernel's, then its peer gone.
+  var unread = 0
+  var end: Status? = nil
+  while end == nil {
+    do throws(Status) {
+      _ = try Channel.read(behind.a)
+      unread += 1
+    } catch { end = error }
+  }
+  #expect(unread > 1024 && unread < 3500)
+  #expect(end == .peerClosed)
+
+  d.stop()
+  _ = try Thread.join(thread)
+}
+
+/// A client can hand a server a channel end that can't be asked how much is
+/// unread: it is closed too, not written to until the kernel's limit.
+@Test func anEndThatCantBeAskedIsClosed() throws {
+  let d = try IPCDispatcher()
+  let ends = try Channel.create()
+  let narrow = try ends.b.replace([.read, .write, .wait, .transfer])
+  let wakes = Seen()
+  let id = try d.add(TestIPC.EchoServer(channel: narrow, impl: EchoImpl())) {
+    (s: inout TestIPC.EchoServer<EchoImpl>) throws(IPCError<Never>) in
+    for n in UInt32(0)..<100 { try s.sendTicked(n, label: "unread") }
+    wakes.value.add(1, ordering: .relaxed)
+  }
+  let thread = try Thread.spawn { try? d.run() }
+  for i in Int64(1)...10 where d.count == 1 {
+    d.wake(id)
+    #expect(eventually { wakes.value.load(ordering: .relaxed) == i || d.count == 0 })
+  }
+  #expect(eventually { d.count == 0 })
+  d.stop()
+  _ = try Thread.join(thread)
+  // The reader's end was held open throughout.
+  _ = try? Channel.read(ends.a)
+}

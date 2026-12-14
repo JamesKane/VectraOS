@@ -22,11 +22,24 @@ enum TransferPlace {
 
 /// One open's stream: one sending, or one being received.
 final class TransferState {
+  /// The service counting it among its transfers, once it has one.
+  var counted: FsService?
+  deinit {
+    stream = nil  // lets its snapshots be deleted again
+    receiver = nil
+    if let counted {
+      counted.transfers -= 1
+      counted.render()
+    }
+  }
   var stream: SendStream?
   var receiver: Receiver?
   /// The offset the next read or write must be at: streams go in order.
   var at: UInt64 = 0
   var failed = false
+  /// Of the files a receive has touched, those whose VMOs are the
+  /// volume's again.
+  var refreshed = 0
 }
 
 extension FsService {
@@ -54,6 +67,13 @@ extension FsService {
     }
   }
 
+  /// A send or a receive began: `status` names what it holds.
+  func started(_ state: TransferState) {
+    state.counted = self
+    transfers += 1
+    render()
+  }
+
   /// A send's start: `[A] B`, snapshots' names.
   func startSend(_ state: TransferState, _ spec: [UInt8]) throws(NodeError) {
     guard state.stream == nil else { throw .exists }
@@ -68,6 +88,7 @@ extension FsService {
     let to = try named(words[words.count - 1])
     do throws(TaisceError) {
       state.stream = try fs.send(from: from, to: to)
+      started(state)
     } catch {
       throw Self.nodeError(error)
     }
@@ -108,26 +129,39 @@ extension FsService {
         // Writes behind first: the stream's writes go to the volume.
         _ = writeBackAll()
         state.receiver = fs.receiver(into: try receiveDirectory(sys))
-      }
-      defer {
-        for ino in state.receiver!.touched { cacheGone(ino) }
-        cacheRenamed()
+        started(state)
       }
       try fs.receive(&state.receiver!, data, now: Self.now)
+      // A file's VMO is the volume's again once its data is all in: the
+      // last touched may still be coming.
+      refresh(state, to: state.receiver!.done ? state.receiver!.touched.count : state.receiver!.touched.count - 1)
+      cacheRenamed()
       state.at += UInt64(data.count)
-      if state.receiver!.done {
-        let s = try fs.takeSnapshot(now: Self.now)
+      if let s = state.receiver!.snapshot {
         commits += 1
         noteRequest("receive " + name + " to txg \(state.receiver!.to) done, snap " + String(decoding: s.name, as: UTF8.self))
       }
     } catch {
       state.failed = true
+      refresh(state, to: state.receiver?.touched.count ?? 0)
+      cacheRenamed()
+      state.receiver = nil  // its base snapshot isn't held by a stream that's over
       noteRequest("receive " + name + " failed: " + Self.words(error))
       changed()
       throw Self.nodeError(error)
     }
     changed()
     return UInt32(data.count)
+  }
+
+  /// The VMOs of the files a receive has changed, up to the `end`th it
+  /// touched, made the volume's again.
+  func refresh(_ state: TransferState, to end: Int) {
+    guard let touched = state.receiver?.touched else { return }
+    while state.refreshed < end {
+      cacheReplaced(touched[state.refreshed])
+      state.refreshed += 1
+    }
   }
 
   /// The volume's `recv/`'s directories.
@@ -202,7 +236,6 @@ struct TransferSession: NodeIPC.NodeHandler {
   }
 
   func step(_ at: TransferPlace, _ name: String) throws(NodeError) -> TransferPlace {
-    if NodeIPC.same(name, "..") { if case .receive = at { return .receiving } else { return at } }
     guard NodeIPC.isValidName(name) else { throw .badName }
     guard case .receiving = at else { throw .notDirectory }
     return .receive(Array(name.utf8))

@@ -29,8 +29,8 @@ int64_t vmar_unmap_handle_close_thread_exit(uint32_t vmar,
 /* CROI_SYS_VMAR_OP_RANGE */
 int64_t vmar_op_range(uint32_t vmar, uint32_t op, uint64_t addr, uint64_t len,
                       uint64_t buffer, uint64_t buffer_size);
-/* CROI_SYS_VMAR_MAP_VIEW: vmar | perms << 32 */
-int64_t vmar_map_view(uint64_t vmar_perms, uint64_t vmar_offset, uint32_t vmo,
+/* CROI_SYS_VMAR_MAP_VIEW: vmar | options << 32 */
+int64_t vmar_map_view(uint64_t vmar_options, uint64_t vmar_offset, uint32_t vmo,
                       uint64_t vmo_offset, uint64_t len);
 
 int64_t croi_vmar_map(uint32_t vmar, uint32_t options, uint64_t vmar_offset,
@@ -192,7 +192,9 @@ Any other op is `CROI_ERR_INVALID_ARGS`.
 ## vmar_map_view
 
 `vmar_map_view` shows [<vmo_offset>, <vmo_offset> + <len>) of a VMO at <vmar_offset> in a reservation, replacing whatever views were there, atomically: other threads see the old view or the new one, never a hole.
-The first argument packs the handle and the permissions: <vmar> in the low 32 bits and `CROI_VM_PERM_*` in the high 32.
+The first argument packs the handle and the options: <vmar> in the low 32 bits and, in the high 32, `CROI_VM_PERM_*` and, if wanted, `CROI_VM_ALLOW_FAULTS`.
+Without `CROI_VM_ALLOW_FAULTS` a view is refused with `CROI_ERR_NOT_SUPPORTED` for the VMOs vmar_map refuses without it (above): one that could fault or stall the mapper.
+Any other bit is `CROI_ERR_INVALID_ARGS`.
 The VMAR must be a reservation, and the range inside it (`CROI_ERR_INVALID_ARGS`).
 Rights are as for vmar_map; the VMO's handle also gives the ceiling for a later vmar_protect.
 Writable with executable is allowed only in a JIT reservation that has a protection key.

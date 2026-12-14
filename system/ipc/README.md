@@ -37,6 +37,14 @@ channel, each server handling its message (generated `handle(_:)`), and one
 connection's outbox). `wake`, `unwatch` and `stop` are packets too, so
 servers are only touched on the dispatcher's thread.
 
+A client that stops reading is hung up on: before it writes, once in 512
+writes to a channel, the dispatcher asks how many messages are unread
+(`Channel.pending`), and closes a channel with more than 1024, so the
+kernel's limit of 3500, which ends the writer, is not reached; an end it
+may not ask about (its client gave it without INSPECT) is closed too. Replies and
+events count alike; what a server writes itself (a held reply) is in the
+kernel's count but does not prompt a look.
+
 ## Tests
 
 `swift test` runs them hosted (`tests/wire`, `tests/macros`, `tests/idl`,

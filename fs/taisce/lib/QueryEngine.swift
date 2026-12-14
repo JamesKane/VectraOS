@@ -98,15 +98,23 @@ extension FileSystem {
     }
   }
 
+  /// Whether `ino` is a result of `e`: a node that's gone, or that no name
+  /// holds (unlinked, still open), is none, whatever `e` says of it.
   mutating func matches(_ ino: UInt64, _ e: QueryExpr) throws(TaisceError) -> Bool {
+    guard let v = try engine.get(FSKey.tree, FSKey.make(ino, FSKey.inode)), try Inode.decode(v).links > 0
+    else { return false }
+    return try satisfies(ino, e)
+  }
+
+  mutating func satisfies(_ ino: UInt64, _ e: QueryExpr) throws(TaisceError) -> Bool {
     switch e {
     case .and(let parts):
-      for p in parts where try !matches(ino, p) { return false }
+      for p in parts where try !satisfies(ino, p) { return false }
       return true
     case .or(let parts):
-      for p in parts where try matches(ino, p) { return true }
+      for p in parts where try satisfies(ino, p) { return true }
       return false
-    case .not(let inner): return try !matches(ino, inner)
+    case .not(let inner): return try !satisfies(ino, inner)
     case .term(let t):
       // A node with several values (names) matches if any one does.
       for v in try values(ino, t.attribute) where Self.test(v, t) { return true }
@@ -153,7 +161,7 @@ extension FileSystem {
       return b < 0 ? 1 : sign(a, UInt64(b))
     case (.int64(let a), .double(let b)), (.time(let a), .double(let b)): return sign(Double(a), b)
     case (.uint64(let a), .double(let b)): return sign(Double(a), b)
-    case (.double(let a), .int(let b)): return sign(a, Double(b))
+    case (.double(let a), .int(let b)): return a.isNaN ? nil : sign(a, Double(b))
     case (.double(let a), .double(let b)): return a.isNaN || b.isNaN ? nil : sign(a, b)
     case (.bool(let a), .bool(let b)): return a == b ? 0 : a ? 1 : -1
     default: return nil
@@ -314,7 +322,7 @@ extension FileSystem {
   /// literal prefix; nil if it starts with a wildcard.
   func prefixRange(_ p: [PatternPiece], _ index: IndexInfo) -> (from: [UInt8], to: [UInt8]?)? {
     guard Self.isString(index.kind), case .text(let t)? = p.first, !t.isEmpty else { return nil }
-    let folded = index.collation == .caseFolded ? (Text.caselessKey(t) ?? t) : t
+    let folded = IndexKey.cut(index.collation == .caseFolded ? (Text.caselessKey(t) ?? t) : t)
     // The prefix as the index escapes it, without the terminator.
     var prefix = IndexKey.escaped(folded)
     prefix.removeLast(2)

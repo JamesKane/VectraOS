@@ -41,7 +41,10 @@ public enum ToolSupport {
   /// "512M", "4G", "100000" (bytes); 1024-based.
   public static func size(_ text: String) -> UInt64? {
     let units: [Character: UInt64] = ["K": 1 << 10, "M": 1 << 20, "G": 1 << 30, "T": 1 << 40]
-    if let last = text.last, let u = units[last.uppercased().first!], let n = UInt64(text.dropLast()) { return n * u }
+    if let last = text.last, let u = units[last.uppercased().first!], let n = UInt64(text.dropLast()) {
+      let (bytes, overflow) = n.multipliedReportingOverflow(by: u)
+      return overflow ? nil : bytes
+    }
     return UInt64(text)
   }
 

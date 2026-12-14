@@ -121,6 +121,20 @@ public struct IndexInfo: Equatable, Sendable {
 public enum IndexKey {
   /// Longer strings are cut in the key; a query re-reads the attribute.
   static let maxString = 512
+  /// The longest escaped string: with a node's number after it, a key.
+  static var maxEncoded: Int { BTree.maxKey - 8 }
+
+  /// As much of `s` as a key holds, escaped (a 0x00 takes two bytes).
+  static func cut(_ s: [UInt8]) -> [UInt8] {
+    var used = 2  // the terminator
+    var n = 0
+    while n < s.count && n < maxString {
+      used += s[n] == 0 ? 2 : 1
+      if used > maxEncoded { break }
+      n += 1
+    }
+    return Array(s[..<n])
+  }
 
   public static func encode(_ v: AttributeValue, _ collation: Collation) -> [UInt8] {
     func be(_ x: UInt64) -> [UInt8] { (0..<8).map { UInt8(truncatingIfNeeded: x >> (56 - 8 * $0)) } }
@@ -134,8 +148,8 @@ public enum IndexKey {
     case .bool(let b): return [b ? 1 : 0]
     case .string(let s), .type(let s):
       let text = collation == .caseFolded ? (Text.caselessKey(s) ?? s) : s
-      return escaped(Array(text.prefix(maxString)))
-    case .bytes(let s): return escaped(Array(s.prefix(maxString)))
+      return escaped(cut(text))
+    case .bytes(let s): return escaped(cut(s))
     }
   }
 

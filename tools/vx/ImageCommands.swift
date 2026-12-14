@@ -70,7 +70,11 @@ func byteSize(_ text: String) -> UInt64? {
   case "G": 1 << 30
   default: nil
   }
-  if let unit { return UInt64(text.dropLast()).map { $0 * unit } }
+  if let unit {
+    guard let n = UInt64(text.dropLast()) else { return nil }
+    let (bytes, overflow) = n.multipliedReportingOverflow(by: unit)
+    return overflow ? nil : bytes
+  }
   return UInt64(text)
 }
 
@@ -164,18 +168,28 @@ func diskCommand(_ arguments: [String]) -> Bool {
     fsync(fd)
   }
   if blank { return true }
+  // What was just written: a disk's size can't be asked on macOS, so its
+  // table isn't read back, but laid out again.
+  var made = [(name: String, type: [UInt8], first: UInt64, last: UInt64)]()
+  if device {
+    let laid = (try? GPT.layout(parts, sectors: size / UInt64(GPT.sectorSize))) ?? []
+    made = zip(laid, parts).map { (name: $0.name, type: $1.type, first: $0.first, last: $0.last) }
+  } else {
+    made = partitions(args[0])
+  }
+  let disk = device ? size / UInt64(Layout.blockSize) : nil
   // Each EFI system partition a FAT32 volume (D132), labelled ESP.
-  for p in partitions(args[0]) where p.type == GPT.efiType {
+  for p in made where p.type == GPT.efiType {
     fatFormat(args[0], offset: p.first * UInt64(GPT.sectorSize), length: (p.last + 1 - p.first) * UInt64(GPT.sectorSize),
               label: "ESP", hidden: UInt32(truncatingIfNeeded: p.first))
   }
   // Each partition a Taisce volume, labelled with its name (D105); the
   // first holds the manual, if asked.
   var first = true
-  for p in partitions(args[0]) where p.type == GPT.taisceType {
+  for p in made where p.type == GPT.taisceType {
     do throws(TaisceError) {
       let sealing = passphrase.map { ToolSupport.newKey(passphrase: $0) }
-      var fs = try FileSystem.format(SealedDevice(try window(args[0], p), sealing: sealing.map { Sealing($0.key) }),
+      var fs = try FileSystem.format(SealedDevice(try window(args[0], p, disk: disk), sealing: sealing.map { Sealing($0.key) }),
                                      label: Array(p.name.utf8), uuid: ToolSupport.uuid(), now: ToolSupport.now,
                                      keybag: sealing?.keybag)
       if first, let manual { try putManual(root: manual, in: &fs) }
@@ -233,12 +247,13 @@ func partitions(_ path: String) -> [(name: String, type: [UInt8], first: UInt64,
 }
 
 /// A partition of the image as a device, in Taisce's blocks.
-func window(_ path: String, _ p: (name: String, type: [UInt8], first: UInt64, last: UInt64)) throws(TaisceError)
-  -> WindowDevice<FileDevice>
+func window(_ path: String, _ p: (name: String, type: [UInt8], first: UInt64, last: UInt64), disk: UInt64? = nil)
+  throws(TaisceError) -> WindowDevice<FileDevice>
 {
   let perBlock = UInt64(Layout.blockSize / GPT.sectorSize)
   guard p.first % perBlock == 0 else { throw .outOfRange }
-  return try WindowDevice(try FileDevice(path: path), first: p.first / perBlock, count: (p.last + 1 - p.first) / perBlock)
+  let base = if let disk { try FileDevice(path: path, disk: disk) } else { try FileDevice(path: path) }
+  return try WindowDevice(base, first: p.first / perBlock, count: (p.last + 1 - p.first) / perBlock)
 }
 
 /// vx fsck FILE [PARTITION] (vx-disk(1)): mounts the image's Taisce volume

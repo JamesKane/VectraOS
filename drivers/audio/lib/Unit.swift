@@ -273,12 +273,9 @@ struct AudioSession: NodeIPC.NodeHandler {
         case .walk(let names):
           var qids: [NodeIPC.Qid] = []
           for name in names {
-            if NodeIPC.same(name, "..") {
-              at = AudioNode.directory
-            } else {
-              guard at == AudioNode.directory, let c = AudioNode.child(name) else { throw .notFound }
-              at = c
-            }
+            guard NodeIPC.isValidName(name) else { throw .badName }
+            guard at == AudioNode.directory, let c = AudioNode.child(name) else { throw .notFound }
+            at = c
             qids.append(AudioNode.stat(at).qid)
           }
           results.append(.walked(qids))

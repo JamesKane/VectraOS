@@ -76,7 +76,7 @@ extension NodeSession {
   /// The channel's node, with its rights, on the caller's channel.
   mutating func clone(_ channel: consuming Handle) {
     _ = try? service.serve(channel, ino, writable: session.writable, confined: session.confined,
-                           isDirectory: !session.file)
+                           isDirectory: !session.file, grant: session.made)
   }
 
   /// A batch from the channel's node; `at`, the node it ended at. With
@@ -110,7 +110,7 @@ extension NodeSession {
           reached = nil
           results.append(.wrote(try write(at, offset: offset, data)))
         case .watch(let since):
-          results.append(.watching(service.watch(session, at, since: since)))
+          results.append(.watching(try service.watch(session, at, since: since)))
         case .create(let name, let kind):
           walkedKind = nil
           reached = nil
@@ -134,7 +134,8 @@ extension NodeSession {
       }
       return NodeIPC.Reply(results: results, failure: nil,
                            node: try service.channel(at, writable: session.writable, confined: session.confined,
-                                                     isDirectory: walkedKind.map { $0 == .directory }))
+                                                     isDirectory: walkedKind.map { $0 == .directory },
+                                                     grant: session.made))
     } catch {
       return failed(results, ops.count, error)  // the open itself
     }
@@ -162,6 +163,8 @@ extension NodeSession {
       let attributes = fields & NodeIPC.Fields.attributes == 0 ? [] : try s.attributes(ino).map {
         NodeIPC.Attribute(name: $0.name, kind: $0.kind, value: $0.value)
       }
+      guard attributes.reduce(0, { $0 + 56 + $1.name.utf8.count + $1.value.count }) <= FsService.largestReply
+      else { throw .tooLarge }
       return NodeIPC.Stat(qid: FsService.qid(ino, inode), name: name,
                           size: fields & NodeIPC.Fields.size != 0 ? inode.size : 0,
                           modified: fields & NodeIPC.Fields.modified != 0 ? Int64(inode.mtime) : 0,
@@ -262,13 +265,14 @@ extension NodeSession {
 
   /// The file's bytes copied into a VMO, which can't run.
   func memory(executable: Bool) throws(NodeError) -> NodeIPC.Memory {
+    guard !executable else { throw .denied }
     let ino = self.ino
     let bytes = try service.node { (s: FsService) throws(TaisceError) in
       let inode = try s.fs.stat(ino)
       guard inode.type != .directory else { throw .isDirectory }
+      guard inode.size <= FsService.largestMemory else { throw .tooLarge }
       return try s.readCached(ino, offset: 0, count: Int(inode.size), inode)
     }
-    guard !executable else { throw .denied }
     do throws(Status) {
       let vmo = try VMO.create(size: Swift.max(bytes.count, 1))
       if !bytes.isEmpty {
@@ -282,10 +286,12 @@ extension NodeSession {
   }
 
   /// Plan 9's wstat, all or none: a new name in its directory (none
-  /// there by it), a time, a file's length.
+  /// there by it), a file's length, a time. What can be refused is checked
+  /// before anything changes.
   func wstat(_ change: NodeIPC.Wstat) throws(NodeError) {
     guard session.writable else { throw .denied }
-    if session.confined, change.name != nil { throw .denied }
+    // A confined capability changes only its file's bytes and length.
+    if session.confined, change.name != nil || change.modified != nil { throw .denied }
     let ino = self.ino
     if let name = change.name, !NodeIPC.isValidName(name) || NodeIPC.same(name, "..") { throw .badName }
     // The root has no name to change, nor is it the client's to touch.
@@ -304,14 +310,32 @@ extension NodeSession {
           place = (dir, old)
         }
       }
-      if change.size != nil { guard inode.type != .directory else { throw .isDirectory } }
+      if let size = change.size {
+        guard inode.type != .directory else { throw .isDirectory }
+        guard size <= FileSystem<VolumeDevice>.maxFileSize else { throw .tooLarge }
+        try s.makeRoom(ino, to: size)
+      }
       let now = FsService.now
-      if let size = change.size { try s.resizeFile(ino, to: size, now: now) }
-      if let modified = change.modified { try s.fs.setAttributes(ino, mtime: UInt64(clamping: modified), now: now) }
-      if let (dir, old) = place, let name = change.name { try s.fs.rename(dir, old, dir, Array(name.utf8), now: now) }
+      var changed = false
+      defer {
+        if changed {
+          if change.name != nil { s.cacheRenamed() }  // any mapped file's path may have moved
+          s.changed()
+        }
+      }
+      if let (dir, old) = place, let name = change.name {
+        try s.fs.rename(dir, old, dir, Array(name.utf8), now: now)
+        changed = true
+      }
+      if let size = change.size {
+        try s.resizeFile(ino, to: size, now: now)
+        changed = true
+      }
+      if let modified = change.modified {
+        try s.fs.setAttributes(ino, mtime: UInt64(clamping: modified), now: now)
+        changed = true
+      }
     }
-    if change.name != nil { service.cacheRenamed() }  // any mapped file's path may have moved
-    service.changed()
   }
 
   // MARK: Attributes
@@ -321,6 +345,7 @@ extension NodeSession {
     let value = try service.call { (s: FsService) throws(TaisceError) in try s.fs.attribute(ino, Array(name.utf8)) }
     guard let value else { throw .notFound }
     let (kind, bytes) = FsService.encode(value)
+    guard bytes.count <= FsService.largestReply else { throw .tooLarge }
     return FsIPC.Attribute(name: name, kind: kind, value: bytes)
   }
 
@@ -375,10 +400,20 @@ struct DirectorySession: NodeSession, FsIPC.DirectoryHandler {
 
   mutating func query(_ text: String, scan: Bool) throws(FsIPC.FsError) -> [FsIPC.Match] {
     let found = try service.call { (s: FsService) throws(TaisceError) in try s.fs.query(Array(text.utf8), scan: scan) }
-    return found.map { FsIPC.Match(node: $0, path: service.path($0)) }
+    var matches: [FsIPC.Match] = []
+    var bytes = 0
+    for ino in found {
+      let m = FsIPC.Match(node: ino, path: service.path(ino))
+      bytes += 32 + m.path.utf8.count
+      guard bytes <= FsService.largestReply else { throw .tooLarge }
+      matches.append(m)
+    }
+    return matches
   }
 
-  mutating func live(_ text: String, scan: Bool) throws(FsIPC.FsError) -> Handle { try service.live(text, scan: scan) }
+  mutating func live(_ text: String, scan: Bool) throws(FsIPC.FsError) -> Handle {
+    try service.live(text, scan: scan, for: session.grant)
+  }
 
   /// Indexes what was there before it was declared, too, before it answers.
   mutating func declareIndex(_ name: String, kind: UInt8, caseless: Bool) throws(FsIPC.FsError) {
@@ -413,12 +448,14 @@ struct FileSession: NodeSession, FsIPC.FileHandler {
     service.changed()
   }
 
-  mutating func map() throws(FsIPC.FsError) -> FsIPC.FileMap { try service.mapFile(ino) }
+  mutating func map() throws(FsIPC.FsError) -> FsIPC.FileMap { try service.mapFile(ino, for: session.grant) }
 
   mutating func capability(writable: Bool) throws(FsIPC.FsError) -> Handle {
     guard !writable || session.writable else { throw .readOnly }
     do throws(NodeError) {
-      return try service.channel(ino, writable: writable, confined: true)
+      return try service.channel(ino, writable: writable, confined: true, grant: session.grant)
+    } catch .denied {
+      throw .noSpace  // the grant's channels
     } catch {
       throw .io
     }
@@ -430,6 +467,11 @@ struct FileSession: NodeSession, FsIPC.FileHandler {
 }
 
 extension FsService {
+  /// The most bytes of values a reply carries, inside one message.
+  static let largestReply = 60_000
+  /// The most `memory` copies.
+  static let largestMemory: UInt64 = 256 << 20
+
   /// Entries of directory `ino` from `cursor` (0: the start; else one more
   /// than the last listed's hash), with the attributes named (nil: all).
   /// A batch ends at a hash boundary, so entries that share one come
@@ -463,7 +505,13 @@ extension FsService {
         let entry = FsIPC.Entry(name: String(decoding: found.name(i), as: UTF8.self), node: e.ino, kind: e.type.rawValue,
                                 size: inode?.size ?? 0, modified: Int64(inode?.mtime ?? 0),
                                 attributes: names?.isEmpty == true ? [] : try attributes(e.ino, only: names))
-        bytes += 64 + entry.name.utf8.count + entry.attributes.reduce(0) { $0 + 48 + $1.name.utf8.count + $1.value.count }
+        let size = KeptListing.size(entry)
+        if !entries.isEmpty, bytes + size > Self.largestReply, cookie != last {
+          done = false
+          break
+        }
+        guard bytes + size <= Self.largestReply else { throw TaisceError.tooLarge }
+        bytes += size
         entries.append(entry)
         cookies.append(cookie)
         last = cookie
@@ -505,9 +553,23 @@ struct KeptListing {
       if cookies[mid] < cursor { lo = mid + 1 } else { hi = mid }
     }
     var end = Swift.min(lo + limit, entries.count)
+    // A batch stays inside one message, as a listing read from the volume does.
+    var bytes = 0
+    for i in lo..<Swift.max(lo, end) {
+      bytes += Self.size(entries[i])
+      if bytes > 32_768, i > lo, cookies[i] != cookies[i - 1] {
+        end = i
+        break
+      }
+    }
     while end < entries.count && end > lo && cookies[end] == cookies[end - 1] { end += 1 }
     let next = end > lo ? cookies[end - 1] &+ 1 : cursor
     return FsIPC.Listing(entries: Array(entries[lo..<end]), next: next, done: end >= entries.count)
+  }
+
+  /// An entry's bytes in a reply, about.
+  static func size(_ e: FsIPC.Entry) -> Int {
+    72 + e.name.utf8.count + e.attributes.reduce(0) { $0 + 56 + $1.name.utf8.count + $1.value.count }
   }
 
   /// Whether it's the listing of `ino` with these attributes and status.

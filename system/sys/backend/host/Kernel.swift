@@ -106,6 +106,9 @@ enum Kernel {
   static func vmoSetCachePolicy(_ h: UInt32, _ policy: VMO.CachePolicy) throws(Status) { throw .notSupported }
   static func vmoSetSize(_ vmo: UInt32, _ size: Int) throws(Status) { throw .notSupported }
   static func vmoDontNeed(_ vmo: UInt32, _ offset: UInt64, _ length: UInt64) throws(Status) {}  // no pager: ignored
+  static func vmoOpRange(_ vmo: UInt32, _ op: UInt64, _ offset: UInt64, _ length: UInt64) throws(Status) {
+    throw .notSupported  // no pager, no pages to commit or drop
+  }
   static func vmoCacheClean(_ vmo: UInt32, _ offset: UInt64, _ length: UInt64) throws(Status) {}  // no device: nothing to clean
   static func vmoCacheCleanInvalidate(_ vmo: UInt32, _ offset: UInt64, _ length: UInt64) throws(Status) {}
   static func evictHinted(_ pages: Int) throws(Status) -> Int { throw .notSupported }

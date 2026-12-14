@@ -283,6 +283,8 @@ public final class Export: @unchecked Sendable {
     case .tauth: throw Refusal("authentication not required")
     case .tattach(let fid, _, let uname, let aname):
       let path = aname.isEmpty ? [] : NodeIPC.names(aname)
+      // A path under the root, not a walk: ".." in it would leave it.
+      guard !path.contains(where: { NodeIPC.same($0, "..") }) else { throw Refusal(.badName) }
       let o = try opened(path)
       attached(uname)
       let qid = o.qid
@@ -469,8 +471,20 @@ public final class Export: @unchecked Sendable {
     return full
   }
 
+  /// What an export serves of `/fs`, fs(4)'s tree in 9gate's namespace: the
+  /// volume, its snapshots and the two streams. Its `ctl`, which unsnaps
+  /// and changes the keybag, and its `status` are the node's own. Every
+  /// walk and attach comes through `opened`, so this is where they stop.
+  static let fsServed = ["volume", "snap", "send", "receive"]
+
+  static func serves(_ full: String) -> Bool {
+    guard let names = try? Namespace.clean(full), names.count >= 2, NodeIPC.same(names[0], "fs") else { return true }
+    return fsServed.contains { NodeIPC.same($0, names[1]) }
+  }
+
   func opened(_ path: [String]) throws(Refusal) -> Opened {
     let full = fullPath(path)
+    guard Self.serves(full) else { throw Refusal(NodeIPC.NodeError.notFound) }
     var client: NodeIPC.NodeClient
     do throws(NamespaceError) { client = try namespace.open(full) } catch { throw Refusal(error) }
     let s: NodeIPC.Stat
@@ -499,7 +513,7 @@ public final class Export: @unchecked Sendable {
       if namespace.merges(full) {
         let all: [NodeIPC.Stat]
         do throws(NamespaceError) { all = try namespace.list(full) } catch { throw Refusal(error) }
-        for s in all { if let b = dir(s).encode() { f.left += b } }
+        for s in all where Self.serves(full + "/" + s.name) { if let b = dir(s).encode() { f.left += b } }
         f.listed = true
       }
     } else if offset != f.dirOffset {
@@ -520,7 +534,8 @@ public final class Export: @unchecked Sendable {
       let batch = try f.file.call { (c: inout NodeIPC.NodeClient) throws(Refusal) -> NodeIPC.DirBatch in
         do throws(NodeIPC.NodeClient.Failure) { return try c.readdir(cursor: f.cursor, max: 64) } catch { throw Refusal(error) }
       }
-      for s in batch.entries { if let b = dir(s).encode() { f.left += b } }
+      let full = fullPath(f.path)
+      for s in batch.entries where Self.serves(full + "/" + s.name) { if let b = dir(s).encode() { f.left += b } }
       f.cursor = batch.next
       f.listed = batch.done
       if batch.entries.isEmpty && !batch.done { break }

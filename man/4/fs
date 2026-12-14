@@ -7,7 +7,7 @@ keys file system taisce volume data disk commit sync attribute snapshot snap dum
 # SYNOPSIS
 
 ```text
-fs [--format LABEL [--encrypt]] [--check] [--daily HH:MM]
+fs [--format LABEL] [--encrypt] [--check] [--daily HH:MM]
    [--bound STATUS] PARTITION ...
 
 status
@@ -24,7 +24,9 @@ With `--bound`, it first waits, within the same 10 s, until the last line of dev
 The fs service serves a Taisce volume, the one file system, kept on a disk's partition in its namespace: the manifest's is the virtio disk's `/dev/sdF0/taisce` (virtio-blk(3)), which vx-disk(1) makes with a volume on it; in the board images (board-test(8)) it is the first of `/dev/sdN0/taisce` and `/dev/sdN1/taisce` (nvme(3)) and `/dev/sdM0/taisce` (sdhci(3), the Orange Pi RV2's microSD card) there once devmgr has bound its devices, formatted the first time.
 devmgr binds the disk a moment into the boot, so fs waits for the partition, up to 10 s, before it gives up.
 With `--format`, a partition that holds no volume gets a new one labelled `LABEL`; otherwise one that holds none is an error.
-With `--encrypt` too, the new volume is encrypted (taisce(4)), and fs makes it when the first `unlock` written to `ctl` gives its passphrase, which becomes its first slot.
+With `--encrypt`, a new volume is encrypted (taisce(4)), and fs makes it when the first `unlock` written to `ctl` gives its passphrase, which becomes its first slot; a volume found that is not encrypted is refused, so a plain disk put in place of an encrypted one is not served.
+A volume that can't be mounted (no volume there, a damaged one, or a plain one with `--encrypt`) leaves fs running: it says why on the console, `status` says `volume failed` and why, and walks into the volume fail.
+A volume whose free-space bitmap fails its checksum is the one that can be mended: `ctl` takes `rebuild-bitmap`, which rebuilds the bitmap from the volume's trees and mounts it; walks into the volume wait meanwhile.
 An encrypted volume is mounted only once a passphrase one of its slots takes is typed at the console's prompt or written to `ctl` as `unlock`, or a swarm slot's member answers for it.
 fs says `fs: <partition>: encrypted; its passphrase is asked for on the console`, and asks `passphrase for <partition>: ` through kbdfs(4)'s `cons`, which its manifest mounts at `/mnt/kbdfs`, with raw mode on, so what is typed is not shown; Backspace and `^U` edit the line, and a passphrase no slot takes is asked for again.
 Meanwhile fs says `fs: <partition>: asking the swarm member at <address> too` for each swarm slot, and asks each slot's member through `/net`, which its manifest mounts if the image has the network stack (ip(4)).
@@ -43,11 +45,11 @@ A file's channel takes a ring too, as a client moving its bulk attaches (`cp`, F
 Its tree holds:
 
 : `status`
-  Until the volume is mounted, `volume locked` and its device.
-  Then the volume's label, its device, the last committed transaction group (`txg`), the channels and fids open on it (`sessions`), its live queries (`live-queries`), the files whose bytes it keeps in memory (`files`), the bytes of theirs in memory (`resident`, asked of the kernel at most once a second, as a file is opened or closed or a group commits) and those written but not yet committed (`dirty`), then `paged` when a pager fills them on demand, the groups committed since it started (`commits`), its blocks, free blocks and block size, and how many snapshots it holds (`snapshots`); on an encrypted volume, `keybag` and each of its four slots, `passphrase`, `swarm=`<address> or `empty`; then a line for each of the last four `ctl` requests and streams received, `snap` <name> `taken`, `unsnap` <name> `deleted`, `slot` <n> `passphrase added`, `slot` <n> `swarm` <address> `added`, `slot` <n> `removed`, `receive` <sys> `to txg` <txg> `done, snap` <name>, or what failed; with `--check`, the check's line.
+  Until the volume is mounted, `volume locked` and its device; if it can't be mounted, `volume failed`, its device and `error` <why>.
+  Then the volume's label, its device, the last committed transaction group (`txg`), the channels and fids open on it (`sessions`), its live queries (`live-queries`), the files whose bytes it keeps in memory (`files`), the bytes of theirs in memory (`resident`, asked of the kernel at most once a second, as a file is opened or closed or a group commits) and those written but not yet committed (`dirty`), then `paged` when a pager fills them on demand, the groups committed since it started (`commits`), its blocks, free blocks and block size, how many snapshots it holds (`snapshots`), and a `held` <name> line for each a send or receive under way is using; on an encrypted volume, `keybag` and each of its four slots, `passphrase`, `swarm=`<address> or `empty`; then a line for each of the last four `ctl` requests and streams received, `snap` <name> `taken`, `unsnap` <name> `deleted`, `slot` <n> `passphrase added`, `slot` <n> `swarm` <address> `added`, `slot` <n> `removed`, `receive` <sys> `to txg` <txg> `done, snap` <name>, or what failed; with `--check`, the check's line.
 : `ctl`
-  Takes `sync`, which commits a group now and answers once it is on the disk (4 s at most; the launcher writes it when the machine is restarted or powered off, launcher(8)); `snap`, which commits and keeps the volume as that commit left it, and `unsnap` <name>, which deletes the snapshot of that name (`2026/1030`) and frees what only it kept.
-  On an encrypted volume it takes `slot add passphrase` <words>, which wraps the volume key in the first empty slot under the rest of the line, spaces and all; `slot add swarm` <address> <key>, which wraps it in the first empty slot for the swarm member whose unlock key is <key>, 64 lowercase hex digits (its `unlock` line in swarm(4)'s `status`), and which answers at <address>, a dial string of at most 56 bytes (`tcp!192.168.0.31!17021`); and `slot remove` <n>, which empties slot <n> unless it is the last one filled.
+  Takes `sync`, which commits a group now and answers once it is on the disk, or fails if the commit did (4 s at most; the launcher writes it when the machine is restarted or powered off, launcher(8)); `snap`, which commits and keeps the volume as that commit left it, and `unsnap` <name>, which deletes the snapshot of that name (`2026/1030`) and frees what only it kept; one a send is still reading, or a receive is comparing with (send(1)), is kept, and `status` says `unsnap` <name> `failed: in use by a send or receive`.
+  On an encrypted volume it takes `slot add passphrase` <words>, which wraps the volume key in the first empty slot under the rest of the line, spaces and all, which may not be empty; `slot add swarm` <address> <key>, which wraps it in the first empty slot for the swarm member whose unlock key is <key>, 64 lowercase hex digits (its `unlock` line in swarm(4)'s `status`), and which answers at <address>, a dial string of at most 56 bytes (`tcp!192.168.0.31!17021`); and `slot remove` <n>, which empties slot <n> unless it is the last one filled.
   Each commits only the superblock.
   On a plain one they fail with `unsupported`.
   Any other line fails with `bad arg in system call`.
@@ -60,7 +62,7 @@ Its tree holds:
   Manifests mount it as they mount the volume: `mount /n/dump fs/snap`.
 : `send`
   A snapshot's stream, for send(1): write `[`<from>`]` <snapshot>, snapshots' names, then read the stream, in order, from offset 0, until a read gives nothing.
-  Each open sends one stream.
+  Each open sends one stream; the snapshots it streams can't be deleted until it ends or closes.
 : `receive/`<sys>
   A stream written to it, in order, from offset 0, is applied to the volume's `recv/`<sys>, made if it isn't there, which then takes a snapshot; one stream an open.
   Any name walks; a listing gives the volume's `recv/` directories.
@@ -81,16 +83,20 @@ A write goes to the volume at once instead when the file has no VMO, or when the
 A channel also keeps fids (node(5)'s `openFid`): files and directories open on it without channels of their own, with its rights, until they are clunked or it closes.
 A file's channel or fid keeps the file while it is open: removed, it is gone from its directory, and is freed when its last one closes.
 `memory` gives a copy of a file's bytes, which can't run.
+A wstat checks what it can refuse before it changes anything.
+`memory` copies at most 256 MiB, and a file's length, and the offset a write reaches, at most 1 PiB (2^50 bytes).
+A reply that would not fit one message is refused: a stat or an attribute past 60,000 bytes of attributes, and a query whose matches are more; listings are cut into messages instead.
 It speaks the fs protocol too, which fdio's truncation, rename and sync use: typed attributes, listings with them, renames between directories, a file's resize, and sync.
 In it a directory also takes:
 
 - `query`: the files whose attributes match a query (query(6)), through a declared index (`needsIndex` without one, unless the call allows a scan), as their nodes and paths.
-- `live`: a channel on which a query's matches come now, then `current`, then each file as it starts or stops matching or changes; `reset` and the matches again if the volume's journal has moved past the query.
+- `live`: a channel on which a query's matches come now, then `current`, then each file as it starts or stops matching or changes; `reset` and the matches again if the volume's journal has moved past the query, or if more changes waited than the channel holds. At most 1024 changes wait unread; the rest follow as the reader says it has read (`heard`, every 256 changes is enough).
 - `declareIndex` and `indices`: an index on an attribute, filled from what is there before the call returns.
 - `wholeListing`: the directory's whole listing in one read-only memory object, once a batched listing has been served from start to end and the volume hasn't changed since (`cold` otherwise); the next batched listings come from what it kept.
 
 A file takes `map`: a read-only child of the file's VMO, its bytes at their own offsets, kept current as the file is written or resized, so a read is a copy from memory; with it the volume's slot table, read-only, and the file's slot there, which says the file's size under a seqlock (Mapped.swift).
-A rename anywhere or the file's removal marks the slot gone, and its reader looks the file up again, as it does for bytes past what it mapped; a removed file's VMO stays while a child of it is held.
+A rename anywhere or the file's removal marks the slot gone, and its reader looks the file up again, as it does for bytes past what it mapped; a removed file's VMO stays while a child of it is held, and so do its bytes on the volume, freed once nothing holds them.
+A file cut while a child is held keeps its VMO's size, the bytes past the new end read as zeros, and it shrinks once none is held.
 A file also takes `capability(writable:)`: a confined channel to that file alone, read-only when `writable` is false, which walks nowhere but to itself (a walk of no names) and cannot remove or rename the file, as tracker(4)'s file chooser returns to a calling window.
 
 A file's `memory` is a copy of its bytes that can't run, and its `map` a child without the right to execute: fs makes nothing runnable.
@@ -101,6 +107,9 @@ Every change is in memory at once.
 A transaction group commits a second after the first change since the last, sooner when many blocks or pages written behind wait, and at once on a directory's sync; a file's sync writes the intent log instead.
 Either writes back every file's pages first.
 Watchers and live queries hear of a change as it is made in memory, so they may hear of one a crash then loses.
+A watcher that stops reading is left at most 1024 changes and one `overflow` (node(5)).
+
+Each channel opened through fs's tree, and every channel and fid made from it (a program's mount and what it opens), may together hold 4096 channels and fids, 256 watches, 64 live queries and 1024 mapped files; past a limit the request is refused.
 
 # EXAMPLES
 
@@ -157,13 +166,16 @@ taisce(4), kbdfs(4), swarm(4), ip(4), query(6), sd(3), virtio-blk(3), vx-disk(1)
 
 # DIAGNOSTICS
 
-fs prints why it stopped, `no partition PATH` or `no volume on PATH`, and exits 1.
+fs prints why it stopped, `no partition PATH`, and exits 1.
+A volume it can't mount it says as `fs: <partition>:` and why, and it stays up.
 On an encrypted volume it says `a passphrase no slot takes` for each one refused at the prompt, and `unlocked`, or `unlocked by the swarm member at` <address>.
 A call the service doesn't do yet fails with `unsupported`.
 
 # BUGS
 
 There are no permissions, owners or symbolic links over Node.
+Only a damaged bitmap is mended: other damage leaves the volume unmounted.
+A program's mount and the channels cloned from it for its children share one limit.
 Files open when fs restarts stay closed; `/data` itself reconnects to the new fs (launcher(8)).
 Free space is a bitmap held in memory six times over (in use, and blocks held, deferred, retired, allocated and logged in the current groups): about 180 MB on a 1 TB partition.
 A commit's work on the bitmap grows with what changed since the last, except the first after the volume is mounted, which hashes the whole bitmap (about 40 ms a terabyte on the dev machine); requests wait while a commit runs.

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
+import TDCrypto
+
 /// A Taisce volume on a device: its superblock and free space (S1).
 ///
 /// A transaction group commits by superblock flip: everything it changed is
@@ -31,6 +33,16 @@ public struct Volume<Device: BlockDevice>: ~Copyable {
     for slot in 0..<Layout.ringSlots {
       try device.write(slot, zero)
       try device.write(layout.dataEnd + slot, zero)
+    }
+    // Nor any intent record: a new volume's first groups have the numbers
+    // an earlier one's had, and a record names no volume.
+    let chunk = 64
+    let zeros = [UInt8](repeating: 0, count: chunk * Layout.blockSize)
+    var at: UInt64 = 0
+    while at < layout.intentBlocks {
+      let n = Int(min(UInt64(chunk), layout.intentBlocks - at))
+      try device.write(layout.intentStart + at, n == chunk ? zeros : Array(zeros[0..<(n * Layout.blockSize)]))
+      at += UInt64(n)
     }
     // Both bitmaps, then the first superblock.
     let bitmap = allocator.allBlocks()
@@ -64,27 +76,84 @@ public struct Volume<Device: BlockDevice>: ~Copyable {
     // the next commit, which writes it, writes all of it: its own changes
     // alone would leave stale whatever this group changed.
     allocator.markDirty(region: Int((superblock.txg + 1) % 2))
+    // If the group before this one could still be mounted (its superblock
+    // and bitmap hold), what it uses and this one doesn't stays unused
+    // until the next commit.
+    if let before = previousBitmap(&device, superblock) { allocator.holdForFallback(before) }
     return Volume(device: device, superblock: superblock, allocator: allocator)
   }
 
-  /// The newest valid superblock among the head ring and the footer ring;
-  /// on a sealed device, the newest its key authenticates. Unsealed, an
-  /// encrypted volume's newest copy is read for its keybag.
+  /// The bitmap of the group before `newest`'s, if a copy of that group's
+  /// superblock and the bitmap it names are both there; nil otherwise,
+  /// when a mount couldn't fall back to it anyway.
+  static func previousBitmap(_ device: inout Device, _ newest: Superblock) -> [UInt8]? {
+    guard newest.txg > 1 else { return nil }
+    let txg = newest.txg - 1
+    let layout = newest.layout
+    for slot in [layout.headSlot(txg: txg), layout.footerSlot(txg: txg)] {
+      guard let bytes = try? device.read(slot, count: 1) else { continue }
+      if let key = device.checksumKey, !Superblock.authentic(bytes, key: key) { continue }
+      guard let s = try? Superblock.decode(bytes), s.txg == txg, s.layout == layout,
+        let bitmap = try? device.read(layout.bitmapStart(txg: txg), count: Int(layout.bitmapBlocks))
+      else { continue }
+      // The checksum is of the words, not their last block's padding.
+      let words = Int((layout.blockCount + 63) / 64) * 8
+      guard words <= bitmap.count,
+        Checksum(of: Array(bitmap[0..<words]), key: device.checksumKey) == s.bitmapChecksum
+      else { continue }
+      return bitmap
+    }
+    return nil
+  }
+
+  /// The newest valid superblock among the head ring and the footer ring.
+  /// On a sealed device only copies its key authenticates count. Unsealed,
+  /// any copy with a keybag comes before every plain one (ask for a key).
+  ///
+  /// A copy that can't be read is passed over, unless both copies of the
+  /// slot the next group would be in can't: then the volume may be newer
+  /// than anything read, and the read's error is thrown.
   public static func newestSuperblock(_ device: inout Device) throws(TaisceError) -> Superblock {
     guard device.blockSize == Layout.blockSize, device.blockCount > 2 * Layout.ringSlots else { throw .notAVolume }
-    var newest: Superblock?
+    var newestPlain: Superblock?, newestEncrypted: Superblock?
+    var sawEncrypted = false
+    var failure: TaisceError?
+    var unread = [Int](repeating: 0, count: Int(Layout.ringSlots))
     let key = device.checksumKey
-    func consider(_ block: UInt64) throws(TaisceError) {
-      let bytes = try device.read(block, count: 1)
-      guard let s = try Superblock.decode(bytes) else { return }
-      if let key, s.keybag != nil, !Superblock.authentic(bytes, key: key) { return }
-      if newest.map({ s.txg > $0.txg }) ?? true { newest = s }
+    func consider(_ block: UInt64, slot: UInt64) throws(TaisceError) {
+      let bytes: [UInt8]
+      do throws(TaisceError) {
+        bytes = try device.read(block, count: 1)
+      } catch {
+        failure = error
+        unread[Int(slot)] += 1
+        return
+      }
+      let authentic = key.map { Superblock.authentic(bytes, key: $0) } ?? false
+      let decoded: Superblock?
+      do throws(TaisceError) {
+        decoded = try Superblock.decode(bytes)
+      } catch .corrupt where key != nil && !authentic {
+        return  // nothing the key's holder wrote
+      }
+      guard let s = decoded else { return }
+      if s.keybag != nil { sawEncrypted = true }
+      if key != nil && s.keybag != nil && !authentic { return }
+      if s.keybag != nil {
+        if newestEncrypted.map({ s.txg > $0.txg }) ?? true { newestEncrypted = s }
+      } else {
+        if newestPlain.map({ s.txg > $0.txg }) ?? true { newestPlain = s }
+      }
     }
     for slot in 0..<Layout.ringSlots {
-      try consider(slot)
-      try consider(device.blockCount - Layout.ringSlots + slot)
+      try consider(slot, slot: slot)
+      try consider(device.blockCount - Layout.ringSlots + slot, slot: slot)
     }
-    guard let superblock = newest else { throw .notAVolume }
+    // With a key, a plain copy counts only to say the volume is plain
+    // (`open`'s `invalid`): never beside an encrypted one.
+    let newest = key == nil ? newestEncrypted ?? newestPlain : newestEncrypted ?? (sawEncrypted ? nil : newestPlain)
+    guard let superblock = newest else { throw failure ?? .notAVolume }
+    if let failure, unread[Int((superblock.txg + 1) % Layout.ringSlots)] == 2 { throw failure }
     guard superblock.layout.blockCount == device.blockCount else { throw .corrupt(.superblockLayout) }
     return superblock
   }
@@ -119,6 +188,7 @@ public struct Volume<Device: BlockDevice>: ~Copyable {
     try device.write(layout.footerSlot(txg: next.txg), block)
     try device.flush()
     superblock = next
+    allocator.dropFallback()
     return allocator.groupCommitted()
   }
 }

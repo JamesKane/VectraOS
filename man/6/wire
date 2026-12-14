@@ -113,6 +113,7 @@ Negative codes are the framework's, the transport's status values: a server answ
 Code 0 is no code, and a receiver rejects an error reply that has it.
 
 There is no cancel and no epitaph: a call ends with its reply or its channel's closing, and kinds 4 and 5, and flag bit 0, are reserved.
+A client must read what it is sent: a service closes a channel with more than about a thousand replies and events unread, or one it may not ask about (a channel end without the INSPECT right).
 
 # SEE ALSO
 

@@ -34,6 +34,10 @@ A literal is one of:
 `in lo..<hi` is a range without its end and `in lo...hi` with it; `in [a, b, c]` is any of a list.
 `order by` sorts the matches by an attribute, and `limit` keeps the first <n>.
 
+A result is a node that is there under a name: one removed, or unlinked while still open, matches nothing, whatever the query says.
+`!` and parentheses nest 64 deep at most.
+A time is from 1678 to 2262.
+
 At least one term must be answered through a declared index on its attribute; a query with none fails with `needsIndex`, unless the caller asks for a scan.
 
 # EXAMPLES
@@ -49,4 +53,4 @@ taisce(4), fs(4)
 
 # DIAGNOSTICS
 
-A query that doesn't parse fails with `badQuery`.
+A query that doesn't parse fails with `badQuery`, as does one nested too deep, a time out of range, or a number with a unit too large for 64 bits.

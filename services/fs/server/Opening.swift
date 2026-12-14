@@ -36,7 +36,13 @@ public final class Opening: @unchecked Sendable {
   /// A new volume's keybag, made by its first `unlock`.
   var made: Keybag?
   var service: FsService?
+  /// Why the volume couldn't be mounted, whether `rebuild-bitmap` may
+  /// mend it, and whether it has been asked for.
+  var failure: String?
+  var rebuildable = false
+  var rebuildAsked = false
   let bell: Handle
+  let rebuildBell: Handle
   /// The prompt's and the swarm's threads say a line at a time (a
   /// process's threads printing at once mix their lines).
   let saying = Lock()
@@ -46,23 +52,86 @@ public final class Opening: @unchecked Sendable {
     self.encrypted = encrypted
     self.device = device
     bell = try Counter.create()
+    rebuildBell = try Counter.create()
+  }
+
+  /// Why a volume found (`superblock`, nil if none) can't be served with
+  /// `--encrypt` or not: a plain one is never taken for an encrypted one.
+  public static func refusal(found superblock: Superblock?, encrypt: Bool) -> String? {
+    guard encrypt, let superblock, superblock.keybag == nil else { return nil }
+    return "a plain volume, and --encrypt asks for an encrypted one"
+  }
+
+  /// The volume couldn't be mounted: `status` says why from now on, and fs
+  /// stays up.
+  public func failed(_ why: String, rebuildable: Bool = false) {
+    lock.withLock {
+      failure = why
+      self.rebuildable = rebuildable
+    }
+    say(why)
+  }
+
+  /// Mounts the volume on the device `device` makes, on the volume's
+  /// thread. A damaged free-space bitmap waits for `rebuild-bitmap` on
+  /// `ctl`, is rebuilt from the trees and the mount tried again. Nil once
+  /// it has said why the volume can't be mounted (`words` gives an error's).
+  public func mount(_ device: () -> VolumeDevice, cacheBytes: Int, words: (TaisceError) -> String)
+    -> FileSystem<VolumeDevice>?
+  {
+    var rebuilt = false
+    while true {
+      do throws(TaisceError) {
+        return try FileSystem.mount(device(), cacheBytes: cacheBytes)
+      } catch .corrupt(.bitmapChecksum) where !rebuilt {
+        failed("can't mount: the free-space bitmap is damaged; write rebuild-bitmap to ctl", rebuildable: true)
+        try? Counter.wait(rebuildBell, until: 1)
+        var damaged = device()
+        do throws(TaisceError) {
+          _ = try Engine<VolumeDevice>.rebuildBitmap(&damaged)
+        } catch {
+          failed("can't rebuild the bitmap: " + words(error))
+          return nil
+        }
+        rebuilt = true
+        lock.withLock { failure = nil }
+        say("the free-space bitmap is rebuilt")
+      } catch {
+        failed("can't mount: " + words(error))
+        return nil
+      }
+    }
   }
 
   public var status: String {
     if let s = lock.withLock({ service }) { return s.status }
+    if let why = lock.withLock({ failure }) { return "volume failed\ndevice \(device)\nerror \(why)\n" }
     let unlocked = lock.withLock { key != nil }
     let state = !encrypted ? "mounting" : unlocked ? "unlocked, mounting" : keybag == nil ? "locked, new" : "locked"
     return "volume " + state + "\ndevice \(device)\n"
   }
 
   /// A `ctl` line: the service's once it serves; `unlock PASSPHRASE` until
-  /// then, which `denied` refuses.
+  /// then, which `denied` refuses. A volume with a damaged bitmap takes
+  /// `rebuild-bitmap`.
   public func control(_ line: String) throws(NodeError) {
     if let s = lock.withLock({ service }) { return try s.control(line) }
+    if lock.withLock({ failure != nil }) {
+      guard FsService.words(line) == [Array("rebuild-bitmap".utf8)] else { throw .invalid }
+      try lock.withLock { () throws(NodeError) in
+        guard rebuildable else { throw .unsupported }
+        guard !rebuildAsked else { throw .exists }
+        rebuildAsked = true
+      }
+      try? Counter.add(rebuildBell, 1)
+      return
+    }
     guard encrypted, line.utf8.split(whereSeparator: { $0 == 0x20 || $0 == 0x0A || $0 == 0x09 }).first
       .map({ Array($0) == Array("unlock".utf8) }) ?? false
     else { throw .invalid }
-    try unlock(FsService.rest(line, after: 1))
+    var passphrase = FsService.rest(line, after: 1)
+    defer { Keybag.wipe(&passphrase) }
+    try unlock(passphrase)
   }
 
   /// Takes `key` (and a new volume's keybag), for the volume's thread.
@@ -186,6 +255,7 @@ public final class Opening: @unchecked Sendable {
         }
       }
       _ = try? input.write(offset: 0, Array("\n".utf8))
+      defer { Keybag.wipe(&line) }
       do throws(NodeError) {
         try unlock(line)
         say("unlocked")

@@ -126,8 +126,9 @@ public enum NodeIPC {
 
   /// One operation of a batch, on the current node.
   public enum Op: Equatable, Sendable {
-    /// Moves the current node down `names` (at most 16; "..": the parent).
-    /// Every name must be there. No names: stays.
+    /// Moves the current node down `names` (at most 16), each a name: ".."
+    /// is `badName`, so a channel reaches nothing above its node. Every
+    /// name must be there. No names: stays.
     case walk(names: [String])
     case stat(fields: UInt32)
     case readdir(cursor: UInt64, max: UInt32, fields: UInt32)
@@ -263,7 +264,11 @@ public enum NodeIPC {
   public protocol Node {
     /// Runs `ops` (at most 32) in order on a current node, which starts at
     /// this channel's; `walk` and `create` move it. A single operation is a
-    /// batch of one. A walk into another service's tree mounted in this one
+    /// batch of one. A walk's names are names: `.` and `..` are `badName`,
+    /// so a channel reaches nothing above its node, and a channel to a
+    /// directory of a tree gives that directory alone. A client resolves
+    /// them by name before it sends a path (`NodeClient`, a namespace,
+    /// fdio). A walk into another service's tree mounted in this one
     /// hands it the rest of the batch; the server answers its other
     /// channels meanwhile, so a service slow to answer holds up only the
     /// batches that reach it, and replies on different channels may come
@@ -311,6 +316,11 @@ public enum NodeIPC {
     /// server has it. Nothing is answered: a server that can't serve it
     /// closes it, as its peer then sees.
     @since(7) @oneway func clone(_ node: consuming Handle)
+    /// What a `watch` sends: a change to the watched node, in order. A
+    /// server keeps at most 1024 changes unread on a channel; past that it
+    /// sends one `overflow` (look again) and drops the rest until the reader
+    /// has read, so a watcher that stops reading is never a cost to anyone.
+    /// A `watch` of `since` replays its backlog the same way.
     @event func changed(_ change: Change)
   }
 }
@@ -343,7 +353,8 @@ extension NodeIPC {
   /// needs Unicode tables tier 0 doesn't link.)
   public static func isValidName(_ name: String) -> Bool {
     let utf8 = name.utf8
-    // "." and ".." are the walk's own: the parent is ".."; no node is called either.
+    // "." and ".." are a path's, resolved by name before it goes on the
+    // wire (`resolved`): no node is called either, and no walk takes one.
     let dots = utf8.allSatisfy { $0 == 0x2E } && utf8.count <= 2
     return !utf8.isEmpty && utf8.count <= 255 && !dots && !utf8.contains(0x2F) && !utf8.contains(0)
   }
@@ -353,6 +364,22 @@ extension NodeIPC {
   /// tables tier 0 doesn't link.)
   public static func names(_ path: String) -> [String] {
     path.utf8.split(separator: 0x2F).map { String(decoding: $0, as: UTF8.self) }
+  }
+
+  /// A path's names as a walk takes them: "." dropped, and ".." taking back
+  /// the name before it. One with no name before it, which would lead above
+  /// the channel's node, stays, and the server refuses it.
+  public static func resolved(_ names: [String]) -> [String] {
+    var out: [String] = []
+    for name in names {
+      if same(name, ".") { continue }
+      if same(name, ".."), let last = out.last, !same(last, "..") {
+        out.removeLast()
+      } else {
+        out.append(name)
+      }
+    }
+    return out
   }
 
   /// Whether two names are the same bytes.

@@ -103,6 +103,10 @@ func fsRefusal(_ body: () throws(IPCError<FsIPC.FsError>) -> Void) -> FsIPC.FsEr
   #expect(read(v.ns, "/data/d1/b2") == "renamed")
   #expect(fsRefusal { () throws(IPCError<FsIPC.FsError>) in try root.rename("d1/nothing", to: "d2/x") } == .notFound)
 
+  // ".." is no name in a path on the wire.
+  #expect(fsRefusal { () throws(IPCError<FsIPC.FsError>) in try root.rename("d1/../d1/b2", to: "d1/x") } == .badName)
+  #expect(fsRefusal { () throws(IPCError<FsIPC.FsError>) in try root.rename("d1/b2", to: "../x") } == .badName)
+
   // A resize is a wstat of the length; a sync, one that changes nothing.
   var c = try v.file("/n/d1/c")
   try c.resize(3)

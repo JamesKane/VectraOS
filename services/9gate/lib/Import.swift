@@ -154,6 +154,8 @@ public final class Import: @unchecked Sendable {
         switch ops[i] {
         case .walk(let names):
           guard names.count <= NodeIPC.maxWalk else { throw .tooManyNames }
+          // The other node's 9P walk takes "..": none is passed to it.
+          guard names.allSatisfy(NodeIPC.isValidName) else { throw .badName }
           let to = client.fid()
           let qids: [Qid]
           do throws(GateError) { qids = try client.walk(at, to, names) } catch {

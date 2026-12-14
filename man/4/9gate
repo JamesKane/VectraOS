@@ -20,6 +20,7 @@ Every connection between nodes is sealed by Noise IK (noise(2)), with the prolog
 A plain listener serves peers that speak no Noise, Linux's v9fs and 9front: 9P2000 alone on the connection, without authentication, to callers from the addresses it allows.
 It reaches the network through its namespace's `/net`, the stack's (ip(4)) with cs's (ndb(8)), and exports from its own namespace, which holds the node's devices at `/dev`, devmgr's (devmgr(8)): a listener whose root is `/dev` lets another node mount them.
 It also holds fs(4)'s tree at `/fs`, where the node has one: the volume at `/fs/volume`, its snapshots, and `send` and `receive`, which a swarm file node exports (swarm(4)).
+An export, whatever its root, serves of `/fs` only `volume`, `snap`, `send` and `receive`: fs's `ctl` and `status` are the node's own, and a walk or attach to them fails as to a file that isn't there.
 
 This node's key is factotum's (factotum(4)): 9gate's manifest grants it `proto=noise-ik`, and 9gate runs each handshake through factotum's sessions, passing the messages, so it never holds the key.
 Nothing listens until a line in `ctl` says so.

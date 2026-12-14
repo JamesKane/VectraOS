@@ -60,6 +60,8 @@ final class FileVMO {
   var handedOut = false
   /// Unlinked while mapped: dropped once no child is held.
   var gone = false
+  /// The grants that map it (Service.swift), each counted until it goes.
+  var grants: [Grant] = []
 
   init(ino: UInt64, vmo: consuming Handle, mapping: consuming Mapping, size: UInt64) {
     self.ino = ino
@@ -114,7 +116,9 @@ struct FileVMOs {
   /// A VMO's size for a file of `size` bytes: whole pages, a quarter more
   /// to grow into, never none.
   static func capacity(for size: UInt64) -> Int {
-    let n = Int(size) + Int(size) / 4
+    // A size past the largest, as a volume from before could hold, is cut.
+    let size = Int(Swift.min(size, FileSystem<VolumeDevice>.maxFileSize))
+    let n = size + size / 4
     return Swift.max(page, (n + page - 1) & ~(page - 1))
   }
 
@@ -136,10 +140,12 @@ extension FsService {
     let node: Inode
     if let inode { node = inode } else { node = try fs.stat(ino) }
     guard node.type != .directory else { throw .isDirectory }
-    guard let entry = try makeFileVMO(ino, size: node.size) else { return nil }
+    // A size a disk says past what is cached is read from the volume.
+    guard node.size <= FileSystem<VolumeDevice>.maxFileSize, let entry = try makeFileVMO(ino, size: node.size)
+    else { return nil }
     entry.used = files.clock
     files.entries.insert(entry, at: i)
-    if files.entries.count > FileVMOs.kept { dropLeastUsed() }
+    if files.entries.count > FileVMOs.kept { dropLeastUsed(keeping: entry) }
     return entry
   }
 
@@ -176,10 +182,11 @@ extension FsService {
     return entry
   }
 
-  /// Forgets the entry used least long ago that has nothing to make clean.
-  func dropLeastUsed() {
+  /// Forgets the entry used least long ago that has nothing to make clean
+  /// and no holder, but not `keep`, which its caller is about to use.
+  func dropLeastUsed(keeping keep: FileVMO) {
     var oldest = -1
-    for (j, e) in files.entries.enumerated() where !e.written && !e.handedOut {
+    for (j, e) in files.entries.enumerated() where !e.written && !e.handedOut && e !== keep {
       if oldest < 0 || e.used < files.entries[oldest].used { oldest = j }
     }
     if oldest >= 0 { dropFileVMO(at: oldest) }
@@ -194,13 +201,36 @@ extension FsService {
     }
     let e = files.entries.remove(at: i)
     if let s = e.slot { files.table?.slot(s).setFlags(MappedFile.replaced) }
+    release(e)
     guard let pager = files.pager else { return true }
     pager.remove(e.ino)
     try? Pager.detach(pager.pager, e.vmo)
     return true
   }
 
+  /// The grants that map `e` count it no more.
+  func release(_ e: FileVMO) {
+    for g in e.grants { g.mapped.removeAll { $0 == e.ino } }
+    e.grants = []
+  }
+
   // MARK: Reads
+
+  /// The pages of `e` from `offset` to `end` brought in before fs touches
+  /// them in its mapping, so a page the pager can't supply is an error
+  /// here and not a fault that would end fs.
+  func ready(_ e: FileVMO, _ offset: UInt64, _ end: UInt64) throws(TaisceError) {
+    guard files.pager != nil else { return }
+    let p = UInt64(FileVMOs.page)
+    let from = offset / p * p
+    let to = Swift.min((end + p - 1) / p * p, UInt64(e.capacity))
+    guard from < to else { return }
+    do throws(Status) {
+      try VMO.commit(e.vmo, offset: from, length: Int(to - from))
+    } catch {
+      throw .io(error.rawValue)
+    }
+  }
 
   /// Up to `buffer.count` bytes of `ino` from `offset` into `buffer`,
   /// through its VMO: how many, fewer at the end of the file.
@@ -208,6 +238,7 @@ extension FsService {
     throws(TaisceError) -> Int
   {
     guard let e = try fileVMO(ino, inode) else { return try unsafe fs.read(ino, offset: offset, into: buffer) }
+    if offset < e.size { try ready(e, offset, offset + Swift.min(UInt64(buffer.count), e.size - offset)) }
     return unsafe e.read(offset, into: buffer)
   }
 
@@ -218,6 +249,7 @@ extension FsService {
       return try fs.read(ino, offset: offset, count: count)
     }
     let n = offset >= e.size ? 0 : Int(Swift.min(UInt64(count), e.size - offset))
+    if n > 0 { try ready(e, offset, offset + UInt64(n)) }
     return unsafe [UInt8](unsafeUninitializedCapacity: n) { b, made in
       made = unsafe e.read(offset, into: UnsafeMutableRawBufferPointer(b))
     }
@@ -228,11 +260,20 @@ extension FsService {
   /// Writes `bytes` to `ino` at `offset`: behind, into its VMO, when it
   /// has one and the volume has room; else to the volume.
   func writeCached(_ ino: UInt64, offset: UInt64, _ bytes: [UInt8]) throws(TaisceError) {
+    let most = FileSystem<VolumeDevice>.maxFileSize
+    guard offset <= most, UInt64(bytes.count) <= most - offset else { throw .tooLarge }
     let end = offset + UInt64(bytes.count)
-    guard !bytes.isEmpty, let e = try roomBehind(ino, offset, end) else {
+    // An empty write changes nothing, wherever it is.
+    guard !bytes.isEmpty else {
+      guard try fs.stat(ino).type != .directory else { throw .isDirectory }
+      return
+    }
+    try makeRoom(ino, to: end)
+    guard let e = try roomBehind(ino, offset, end) else {
       try fs.write(ino, offset: offset, bytes, now: FsService.now)
       return cacheWritten(ino, bytes, at: offset)
     }
+    try ready(e, offset, end)
     try fs.wroteBehind(ino, through: end, now: FsService.now)
     changing(e) {
       unsafe bytes.withUnsafeBytes { b in
@@ -259,6 +300,16 @@ extension FsService {
       if grow(e, at: files.index(ino).0, to: end) { return e }
     }
     return nil
+  }
+
+  /// Before a change that leaves `ino` with `end` bytes: a VMO clients
+  /// hold grows first, or the change is refused and its VMO kept.
+  func makeRoom(_ ino: UInt64, to end: UInt64) throws(TaisceError) {
+    let (i, found) = files.index(ino)
+    guard found, files.pager != nil else { return }
+    let e = files.entries[i]
+    guard e.handedOut, end > UInt64(e.capacity) else { return }
+    guard resize(e, to: FileVMOs.capacity(for: end)) else { throw .noSpace }
   }
 
   func roomFor(_ pages: Int) -> Bool {
@@ -291,6 +342,11 @@ extension FsService {
     let e = files.entries[i]
     let end = offset + UInt64(bytes.count)
     guard grow(e, at: i, to: end) else { return }
+    do throws(TaisceError) { try ready(e, offset, end) } catch {
+      // The volume has them; the cache doesn't, so it goes if it can.
+      if !e.handedOut { dropFileVMO(at: files.index(ino).0) }
+      return
+    }
     changing(e) {
       unsafe bytes.withUnsafeBytes { b in
         unsafe (e.mapping.address + Int(offset)).copyMemory(from: b.baseAddress!, byteCount: b.count)
@@ -303,6 +359,8 @@ extension FsService {
   /// Sets `ino`'s size: what it has behind is written back first, so
   /// that no group holds the new size without the bytes below it.
   func resizeFile(_ ino: UInt64, to size: UInt64, now: UInt64) throws(TaisceError) {
+    guard size <= FileSystem<VolumeDevice>.maxFileSize else { throw .tooLarge }
+    try makeRoom(ino, to: size)
     let (i, found) = files.index(ino)
     if found { try writeBack(files.entries[i]) }
     try fs.truncate(ino, size: size, now: now)
@@ -380,23 +438,79 @@ extension FsService {
     guard found else { return }
     let e = files.entries[i]
     if size < e.size {
-      // Natively the pages past the new room go with a smaller VMO; the
-      // old bytes left inside it, to the old end, become zeros, so that a
-      // later write past them shows a hole.
-      if files.pager != nil, !resize(e, at: i, to: FileVMOs.capacity(for: size)) { return }
+      // Natively the pages past the new room go with a smaller VMO, unless
+      // a client holds it (a smaller one would fault its mapping): it keeps
+      // its size until the last child goes (`unmapped`). The old bytes left
+      // inside it, to the old end, become zeros, so that a later write past
+      // them shows a hole.
+      if files.pager != nil, !e.handedOut, !resize(e, to: FileVMOs.capacity(for: size)) {
+        dropFileVMO(at: i)
+        return
+      }
       let zeroTo = Swift.min(e.size, UInt64(e.capacity))
       changing(e) {
-        if zeroTo > size {
-          unsafe (e.mapping.address + Int(size)).initializeMemory(as: UInt8.self, repeating: 0, count: Int(zeroTo - size))
-        }
+        if zeroTo > size { zero(e, from: size, to: zeroTo) }
         e.size = size
       }
-      if zeroTo > size { markDirty(e, size, zeroTo) }
       return
     } else if !grow(e, at: i, to: size) {
       return
     }
     changing(e) { e.size = size }
+  }
+
+  /// `e`'s bytes from `from` to `to` made zeros: the first page's rest in
+  /// fs's mapping, the whole pages after it without bringing them in.
+  func zero(_ e: FileVMO, from: UInt64, to: UInt64) {
+    let p = UInt64(FileVMOs.page)
+    let whole = files.pager == nil ? to : Swift.min(to, (from + p - 1) / p * p)
+    if whole > from, (try? ready(e, from, whole)) != nil {
+      unsafe (e.mapping.address + Int(from)).initializeMemory(as: UInt8.self, repeating: 0, count: Int(whole - from))
+      markDirty(e, from, whole)
+    }
+    guard to > whole, let pager = files.pager else { return }
+    let length = Int(Swift.min((to + p - 1) / p * p, UInt64(e.capacity)) - whole)
+    guard length > 0, (try? VMO.zero(e.vmo, offset: whole, length: length)) != nil else { return }
+    // Zeros the volume has once the next commit is durable.
+    try? Pager.writebackBegin(pager.pager, e.vmo, offset: whole, length: length)
+    e.cleaning.append(whole..<(whole + UInt64(length)))
+  }
+
+  /// After the volume was changed under `ino` (a receive): the VMO's bytes
+  /// and size are the volume's again. One nobody holds is dropped, to be
+  /// read afresh.
+  func cacheReplaced(_ ino: UInt64) {
+    let (i, found) = files.index(ino)
+    guard found else { return }
+    let e = files.entries[i]
+    // What was written behind the change is gone with it.
+    files.dirtyPages -= FileVMOs.pages(e.dirty)
+    e.dirty = []
+    guard let inode = try? fs.stat(ino) else { return cacheGone(ino) }
+    guard e.handedOut, inode.size <= FileSystem<VolumeDevice>.maxFileSize else {
+      dropFileVMO(at: i)
+      return
+    }
+    guard grow(e, at: i, to: inode.size) else { return }
+    let old = e.size
+    guard (try? ready(e, 0, inode.size)) != nil else { return }
+    var at: UInt64 = 0
+    changing(e) {
+      while at < inode.size {
+        let n = Int(Swift.min(inode.size - at, 1 << 20))
+        let got = (try? unsafe fs.read(ino, offset: at, into: UnsafeMutableRawBufferPointer(
+          start: e.mapping.address + Int(at), count: n))) ?? 0
+        if got == 0 { break }
+        at += UInt64(got)
+      }
+      if old > inode.size { zero(e, from: inode.size, to: Swift.min(old, UInt64(e.capacity))) }
+      e.size = inode.size
+    }
+    guard let pager = files.pager, inode.size > 0 else { return }
+    let p = UInt64(FileVMOs.page)
+    let range: Range<UInt64> = 0..<((inode.size + p - 1) / p * p)
+    try? Pager.writebackBegin(pager.pager, e.vmo, offset: 0, length: Int(range.upperBound))
+    e.cleaning.append(range)
   }
 
   /// After an unlink: its VMO goes, once no client maps it; its slot
@@ -429,8 +543,10 @@ extension FsService {
 
   /// `ino`'s data mapped for a client: a REFERENCE child of its VMO,
   /// read-only, the slot table and its slot.
-  func mapFile(_ ino: UInt64) throws(FsIPC.FsError) -> FsIPC.FileMap {
+  func mapFile(_ ino: UInt64, for grant: Grant) throws(FsIPC.FsError) -> FsIPC.FileMap {
     guard let table = files.table else { throw .unsupported }
+    let counted = grant.mapped.contains(ino)
+    guard counted || grant.mapped.count < Grant.mapLimit else { throw .noSpace }
     let found: FileVMO?
     do throws(TaisceError) { found = try fileVMO(ino) } catch { throw Self.fsError(error) }
     guard let e = found, !e.gone else { throw .noSpace }
@@ -447,14 +563,20 @@ extension FsService {
         if !e.handedOut {
           // Until the last child goes: its slots are freed then.
           try dispatcher.watch(try e.vmo.duplicate(), signals: VMO.zeroChildren) { [self] _ in
-            unmapped(ino)
-            return false
+            !unmapped(ino)
           }
+          // Held as an open file, so that removing it keeps its bytes for
+          // the pager while a client maps it.
+          fs.opened(ino)
         }
       } else {
         data = try e.vmo.duplicate(rights)
       }
       e.handedOut = true
+      if !counted {
+        grant.mapped.append(ino)
+        e.grants.append(grant)
+      }
       render()
       return FsIPC.FileMap(data: data, table: try table.vmo.duplicate(rights), slot: UInt32(e.slot!))
     } catch {
@@ -462,20 +584,29 @@ extension FsService {
     }
   }
 
-  /// No client maps `ino` any more: its slots are free, and an unlinked
-  /// file's VMO goes.
-  func unmapped(_ ino: UInt64) {
+  /// No client maps `ino` any more: its slots are free, an unlinked file's
+  /// VMO goes and a cut one shrinks. False if a child was made again since
+  /// the signal rose.
+  func unmapped(_ ino: UInt64) -> Bool {
     let (i, found) = files.index(ino)
-    guard found else { return }
+    guard found else { return true }
     let e = files.entries[i]
+    guard (try? e.vmo.wait(for: VMO.zeroChildren, deadline: 0)) != nil else { return false }
     if let table = files.table {
       for s in e.retired + (e.slot.map { [$0] } ?? []) { table.release(s) }
     }
     e.retired = []
     e.slot = nil
     e.handedOut = false
-    if e.gone { dropFileVMO(at: i) }
+    release(e)
+    if e.gone {
+      dropFileVMO(at: i)
+    } else if e.capacity > FileVMOs.capacity(for: e.size), !resize(e, to: FileVMOs.capacity(for: e.size)) {
+      dropFileVMO(at: i)
+    }
+    try? fs.closed(ino)
     render()
+    return true
   }
 
   /// How many files clients map.
@@ -489,11 +620,14 @@ extension FsService {
       dropFileVMO(at: i)
       return false
     }
-    return resize(e, at: i, to: FileVMOs.capacity(for: end))
+    if resize(e, to: FileVMOs.capacity(for: end)) { return true }
+    if !e.handedOut { dropFileVMO(at: i) }
+    return false
   }
 
-  /// `e`'s VMO made `capacity` bytes, and mapped again; dropped if that fails.
-  func resize(_ e: FileVMO, at i: Int, to capacity: Int) -> Bool {
+  /// `e`'s VMO made `capacity` bytes, and mapped again; false, its mapping
+  /// as it was, if that can't be.
+  func resize(_ e: FileVMO, to capacity: Int) -> Bool {
     guard capacity != e.capacity else { return true }
     do throws(Status) {
       try VMO.setSize(e.vmo, capacity)
@@ -507,7 +641,6 @@ extension FsService {
       files.pager?.resized(e.ino, length: capacity)
       return true
     } catch {
-      dropFileVMO(at: i)
       return false
     }
   }
@@ -633,7 +766,14 @@ final class PagerThread: @unchecked Sendable {
       switch read {
       case .success(let got):
         if got < n { unsafe (auxMapping.address + got).initializeMemory(as: UInt8.self, repeating: 0, count: n - got) }
-        try? Pager.supply(pager, vmo, offset: at, length: n, from: aux)
+        do throws(Status) {
+          try Pager.supply(pager, vmo, offset: at, length: n, from: aux)
+        } catch {
+          // Whoever waits for these pages hears of it, rather than waiting.
+          try? Pager.fail(pager, vmo, offset: r.offset, length: r.length, .io)
+          _ = vmo.release()
+          return
+        }
       case .failure(let e):
         let status: Status = if case .corrupt(.checksum) = e { .ioDataIntegrity } else { .io }
         try? Pager.fail(pager, vmo, offset: r.offset, length: r.length, status)

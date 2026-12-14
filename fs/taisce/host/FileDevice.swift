@@ -26,10 +26,20 @@ public struct FileDevice: ConcurrentReadable {
       guard ftruncate(fd, off_t(blocks) * off_t(Layout.blockSize)) == 0 else { throw .io(errno) }
       blockCount = blocks
     } else {
-      var st = stat()
-      guard fstat(fd, &st) == 0 else { throw .io(errno) }
-      blockCount = UInt64(st.st_size) / UInt64(Layout.blockSize)
+      // The end, which a block device has and fstat's size hasn't.
+      let size = lseek(fd, 0, SEEK_END)
+      guard size >= 0 else { throw .io(errno) }
+      blockCount = UInt64(size) / UInt64(Layout.blockSize)
     }
+  }
+
+  /// Opens the disk at `path`, `blocks` long: for one whose size can't be
+  /// asked (macOS's disk devices).
+  public init(path: String, disk blocks: UInt64) throws(TaisceError) {
+    let fd = open(path, O_RDWR | O_CLOEXEC)
+    guard fd >= 0 else { throw .io(errno) }
+    file = FileHandle(fd)
+    blockCount = blocks
   }
 
   public mutating func read(_ block: UInt64, count: Int) throws(TaisceError) -> [UInt8] {
@@ -38,7 +48,7 @@ public struct FileDevice: ConcurrentReadable {
 
   /// pread: any thread, any time (S1f's readers).
   public func readConcurrently(_ block: UInt64, count: Int) throws(TaisceError) -> [UInt8] {
-    guard count >= 0, block + UInt64(count) <= blockCount else { throw .outOfRange }
+    guard count >= 0, block <= blockCount, UInt64(count) <= blockCount - block else { throw .outOfRange }
     var bytes = [UInt8](repeating: 0, count: count * blockSize)
     let wanted = bytes.count
     let n = bytes.withUnsafeMutableBytes { pread(file.fd, $0.baseAddress, wanted, off_t(block) * off_t(blockSize)) }
@@ -47,7 +57,7 @@ public struct FileDevice: ConcurrentReadable {
   }
 
   public mutating func write(_ block: UInt64, _ bytes: [UInt8]) throws(TaisceError) {
-    guard bytes.count % blockSize == 0, block + UInt64(bytes.count / blockSize) <= blockCount else {
+    guard bytes.count % blockSize == 0, block <= blockCount, UInt64(bytes.count / blockSize) <= blockCount - block else {
       throw .outOfRange
     }
     let n = bytes.withUnsafeBytes { pwrite(file.fd, $0.baseAddress, bytes.count, off_t(block) * off_t(blockSize)) }

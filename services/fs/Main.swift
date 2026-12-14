@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// bin/fs [--format LABEL [--encrypt]] [--check] [--daily HH:MM] [--bound STATUS]
+// bin/fs [--format LABEL] [--encrypt] [--check] [--daily HH:MM] [--bound STATUS]
 // PARTITION ... (fs(4)): a Taisce volume on a disk's partition in its
 // namespace, the first of those named to be there (`/dev/sdZ0/data`,
 // ramdisk(4)'s), or with --bound, the first named once devmgr's STATUS
@@ -8,8 +8,10 @@
 // at `volume` in its tree, beside its snapshots at `snap`, `send` and
 // `receive` (S2, D153), `ctl` and `status`. With --format, a partition that
 // holds no volume gets one labelled LABEL, its UUID from the kernel's
-// CPRNG; with --encrypt too, an encrypted one (D153 §3), made when the
-// first `unlock` on `ctl` gives its passphrase. An encrypted volume is
+// CPRNG; with --encrypt, an encrypted one (D153 §3), made when the first
+// `unlock` on `ctl` gives its passphrase, and a plain volume is refused. A
+// volume that can't be mounted is said why in `status`, and fs stays up. An
+// encrypted volume is
 // mounted once `unlock` gives a passphrase one of its slots takes, or one
 // is typed at the console's prompt (kbdfs's cons, Opening.swift), or a swarm
 // slot's member answers for it through /net. Until
@@ -48,7 +50,7 @@ func words(_ e: TaisceError) -> String {
   }
 }
 
-let usage = "usage: fs [--format LABEL [--encrypt]] [--check] [--daily HH:MM] [--bound STATUS] PARTITION ..."
+let usage = "usage: fs [--format LABEL] [--encrypt] [--check] [--daily HH:MM] [--bound STATUS] PARTITION ..."
 
 /// HH:MM as nanoseconds into a day, or nil.
 func dayTime(_ text: String) -> Int64? {
@@ -90,7 +92,7 @@ func untilNext(_ at: Int64) -> Int64 {
         paths.append(arg)
       }
     }
-    guard !paths.isEmpty, label != nil || !encrypt else { Process.fail(usage) }
+    guard !paths.isEmpty else { Process.fail(usage) }
     let ns: Namespace
     do throws(NamespaceError) { ns = try Namespace(start) } catch { Process.fail("no namespace") }
     // devmgr binds disks a moment into the boot: the partitions are waited
@@ -127,15 +129,17 @@ func untilNext(_ at: Int64) -> Int64 {
       Process.fail("no volume on \(path)")
     }
     // The newest superblock, read before any key is known: whether there
-    // is a volume, and whether it is encrypted.
+    // is a volume, and whether it is encrypted. A failure is said, and fs
+    // stays up.
     var probe = VolumeDevice(partition)
-    let found: Superblock?
+    var found: Superblock? = nil
+    var unmountable: String? = nil
     do throws(TaisceError) { found = try Volume.newestSuperblock(&probe) } catch .notAVolume where label != nil {
-      found = nil
     } catch {
-      Process.fail("no volume on \(path)")
+      unmountable = "no volume: " + words(error)
     }
-    let encrypted = found.map { $0.keybag != nil } ?? encrypt
+    unmountable = unmountable ?? Opening.refusal(found: found, encrypt: encrypt)
+    let encrypted = unmountable == nil && (found.map { $0.keybag != nil } ?? encrypt)
     let (name, volumeLabel) = (path, label ?? "")
     do throws(Status) {
       let opening = try Opening(keybag: found?.keybag, encrypted: encrypted, device: path)
@@ -165,6 +169,10 @@ func untilNext(_ at: Int64) -> Int64 {
       let root = try Channel.create(), snap = try Channel.create()
       let send = try Channel.create(), receive = try Channel.create()
       let ends = (root.b.release(), snap.b.release(), send.b.release(), receive.b.release())
+      if let why = unmountable {
+        opening.failed(why)
+        for end in [ends.0, ends.1, ends.2, ends.3] { close(raw: end) }
+      } else {
       _ = try Thread.spawn {
         var key: VolumeKey? = nil, keybag: Keybag? = nil
         if encrypted { (key, keybag) = opening.waitForKey() }
@@ -172,18 +180,22 @@ func untilNext(_ at: Int64) -> Int64 {
         // sizes its vnodes and ZFS its cache from it), and never below the
         // store's default.
         let cacheBytes = Swift.max(Store<VolumeDevice>.defaultCacheBytes, Int(KMemStats.physical / 64))
-        let device = VolumeDevice(partition, sealing: key.map { Sealing($0) })
-        var fs: FileSystem<VolumeDevice>
-        do throws(TaisceError) {
-          if found == nil {
-            guard let uuid = try? CPRNG.draw(count: 16) else { Process.fail("no random bytes") }
-            fs = try FileSystem.format(device, label: Array(volumeLabel.utf8), uuid: uuid, now: FsService.now,
-                                       keybag: keybag, cacheBytes: cacheBytes)
-          } else {
-            fs = try FileSystem.mount(device, cacheBytes: cacheBytes)
+        let device = { VolumeDevice(partition, sealing: key.map { Sealing($0) }) }
+        var made: FileSystem<VolumeDevice>? = nil
+        if found == nil {
+          guard let uuid = try? CPRNG.draw(count: 16) else { Process.fail("no random bytes") }
+          do throws(TaisceError) {
+            made = try FileSystem.format(device(), label: Array(volumeLabel.utf8), uuid: uuid, now: FsService.now,
+                                         keybag: keybag, cacheBytes: cacheBytes)
+          } catch {
+            opening.failed("can't format: " + words(error))
           }
-        } catch {
-          Process.fail("no volume on \(name)")
+        } else {
+          made = opening.mount(device, cacheBytes: cacheBytes, words: words)
+        }
+        guard let fs = made.take() else {
+          for end in [ends.0, ends.1, ends.2, ends.3] { close(raw: end) }
+          return
         }
         let service: FsService
         do throws(Status) {
@@ -217,6 +229,7 @@ func untilNext(_ at: Int64) -> Int64 {
         }
         do throws(Status) { try volume.run() } catch { Process.fail("the volume's dispatcher: \(error)") }
       }.release()
+      }
       let dispatcher = try IPCDispatcher()
       let tree = NodeTree(dispatcher: dispatcher)
       tree.text("status", read: { opening.status })
