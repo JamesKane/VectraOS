@@ -291,7 +291,9 @@ void td_stdio_end(void) {
   td_lock_release(&table_lock);
   for (unsigned i = 0; i < count; i++) {
     descriptor_t *d = &stdio.d[i];
-    if (d->fd < 0) continue;
+    // A reader has no end mark to write, and its lock is held by any thread
+    // asleep in a read of it: taking it would keep the process from ending.
+    if (d->fd < 0 || d->reads) continue;
     td_lock_acquire(&d->lock);
     end_entry(d, false);
     td_lock_release(&d->lock);
