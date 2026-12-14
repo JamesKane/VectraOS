@@ -513,6 +513,9 @@ extension GraphicsPipelineDescriptor {
     if geometry != nil && !f.geometryShader { return .unsupported("geometry shaders") }
     if (tessellationControl != nil || tessellationEvaluation != nil) && !f.tessellation { return .unsupported("tessellation") }
     if !specialization.isEmpty && !f.specializationConstants { return .unsupported("specialization constants") }
+    for module in [vertex, fragment, geometry, tessellationControl, tessellationEvaluation] {
+      if let module, let e = SpecializationConstant.check(specialization, against: module) { return e }
+    }
     if viewportCount > 1 && (!f.multiViewport || viewportCount > limits.maxViewports) {
       return .unsupported("a pipeline of \(viewportCount) viewports")
     }
@@ -545,31 +548,23 @@ struct ListRules {
       case .endRendering:
         if pass == nil { return .invalid("a pass ends that didn't begin") }
         pass = nil
-      case .setViewport, .setScissor:
+      case .setViewport(let x, let y, let width, let height):
         if pass == nil { return .invalid("a viewport or scissor outside a pass") }
+        if let e = viewport(Viewport(x: x, y: y, width: width, height: height)) { return e }
+      case .setScissor(let x, let y, let width, let height):
+        if pass == nil { return .invalid("a viewport or scissor outside a pass") }
+        if let e = scissor(RenderArea(x: x, y: y, width: width, height: height)) { return e }
       case .setViewports(let first, let viewports):
         if pass == nil { return .invalid("a viewport or scissor outside a pass") }
         if let e = viewportRange(first, viewports.count) { return e }
         for v in viewports {
-          if !(v.width > 0) || v.height == 0 || !v.height.isFinite || !v.x.isFinite || !v.y.isFinite {
-            return .invalid("a viewport of \(v.width) x \(v.height)")
-          }
-          if !(v.minDepth >= 0 && v.minDepth <= 1 && v.maxDepth >= 0 && v.maxDepth <= 1) { return .invalid("a viewport's depths outside 0 to 1") }
-          if let l = limits {
-            if l.maxViewportWidth > 0 && (v.width > Float(l.maxViewportWidth) || abs(v.height) > Float(l.maxViewportHeight)) {
-              return .unsupported("a viewport of \(v.width) x \(v.height)")
-            }
-            if l.viewportBoundsMax > l.viewportBoundsMin {
-              let xs = [v.x, v.x + v.width], ys = [v.y, v.y + v.height]
-              for c in xs + ys where c < l.viewportBoundsMin || c > l.viewportBoundsMax { return .unsupported("a viewport past the device's bounds") }
-            }
-          }
+          if let e = viewport(v) { return e }
         }
       case .setScissors(let first, let scissors):
         if pass == nil { return .invalid("a viewport or scissor outside a pass") }
         if let e = viewportRange(first, scissors.count) { return e }
-        for r in scissors where r.x < 0 || r.y < 0 || Int(r.x) + Int(r.width) > Int(Int32.max) || Int(r.y) + Int(r.height) > Int(Int32.max) {
-          return .invalid("a scissor before its attachments' origin or past the largest offset")
+        for r in scissors {
+          if let e = scissor(r) { return e }
         }
       case .draw(let p, _, _, _, _, _):
         if let e = drawable(p, pass) { return e }
@@ -579,22 +574,20 @@ struct ListRules {
         if let e = drawable(p, pass) { return e }
         if !features.indexedDraw { return .unsupported("indexed draws") }
         if offset < 0 || offset + (Int(first) + Int(count)) * type.bytes > indices.size { return .invalid("indices past their memory") }
+        if offset % type.bytes != 0 { return .invalid("indices off an index") }
         passDraws += 1
         if passDraws > 1 && !features.multipleDrawsPerPass { return .unsupported("more than one draw in a pass") }
       case .drawIndirect(let p, _, let args, let offset, let count, let stride):
         if let e = drawable(p, pass) { return e }
         if !features.indirectDraw { return .unsupported("indirect draws") }
-        if offset < 0 || stride < 16 || count > 0 && offset + (Int(count) - 1) * Int(stride) + 16 > args.size {
-          return .invalid("indirect arguments past their memory")
-        }
+        if let e = indirect(args, offset, count, stride, 16) { return e }
         passDraws += 1
         if passDraws > 1 && !features.multipleDrawsPerPass { return .unsupported("more than one draw in a pass") }
-      case .drawIndexedIndirect(let p, _, _, _, _, let args, let offset, let count, let stride):
+      case .drawIndexedIndirect(let p, _, let indices, let indexOffset, let type, let args, let offset, let count, let stride):
         if let e = drawable(p, pass) { return e }
         if !features.indirectDraw || !features.indexedDraw { return .unsupported("indirect indexed draws") }
-        if offset < 0 || stride < 20 || count > 0 && offset + (Int(count) - 1) * Int(stride) + 20 > args.size {
-          return .invalid("indirect arguments past their memory")
-        }
+        if let e = boundIndices(indices, indexOffset, type) { return e }
+        if let e = indirect(args, offset, count, stride, 20) { return e }
         passDraws += 1
         if passDraws > 1 && !features.multipleDrawsPerPass { return .unsupported("more than one draw in a pass") }
       case .drawIndirectCount(let p, _, let args, let offset, let counts, let countOffset, let maxCount, let stride):
@@ -603,10 +596,10 @@ struct ListRules {
         if !features.indirectDraw || !features.drawIndirectCount { return .unsupported("indirect draws with a count") }
         passDraws += 1
         if passDraws > 1 && !features.multipleDrawsPerPass { return .unsupported("more than one draw in a pass") }
-      case .drawIndexedIndirectCount(let p, _, let indices, let indexOffset, _, let args, let offset, let counts, let countOffset,
+      case .drawIndexedIndirectCount(let p, _, let indices, let indexOffset, let type, let args, let offset, let counts, let countOffset,
                                      let maxCount, let stride):
         if let e = drawable(p, pass) { return e }
-        if indexOffset < 0 || indexOffset > indices.size { return .invalid("indices past their memory") }
+        if let e = boundIndices(indices, indexOffset, type) { return e }
         if let e = indirectCount(args, offset, counts, countOffset, maxCount, stride, 20) { return e }
         if !features.indirectDraw || !features.indexedDraw || !features.drawIndirectCount {
           return .unsupported("indirect indexed draws with a count")
@@ -621,7 +614,7 @@ struct ListRules {
         if pass != nil { return .invalid("a dispatch inside a pass") }
         if p.kind != .compute { return .invalid("a dispatch of a graphics pipeline") }
         if !features.indirectDispatch { return .unsupported("indirect dispatch") }
-        if offset < 0 || offset + 12 > args.size { return .invalid("indirect arguments past their memory") }
+        if let e = indirect(args, offset, 1, 12, 12) { return e }
       case .copyBuffer(let from, let fo, let dst, let dstOffset, let bytes):
         if pass != nil { return .invalid("a copy inside a pass") }
         if bytes < 0 || fo < 0 || dstOffset < 0 || fo + bytes > from.size || dstOffset + bytes > dst.size { return .invalid("a copy past its memory") }
@@ -751,6 +744,48 @@ struct ListRules {
     return nil
   }
 
+  /// One viewport's values, by the singular command or the plural.
+  private func viewport(_ v: Viewport) -> GPUError? {
+    if !(v.width > 0) || v.height == 0 || !v.height.isFinite || !v.x.isFinite || !v.y.isFinite {
+      return .invalid("a viewport of \(v.width) x \(v.height)")
+    }
+    if !(v.minDepth >= 0 && v.minDepth <= 1 && v.maxDepth >= 0 && v.maxDepth <= 1) { return .invalid("a viewport's depths outside 0 to 1") }
+    if let l = limits {
+      if l.maxViewportWidth > 0 && (v.width > Float(l.maxViewportWidth) || abs(v.height) > Float(l.maxViewportHeight)) {
+        return .unsupported("a viewport of \(v.width) x \(v.height)")
+      }
+      if l.viewportBoundsMax > l.viewportBoundsMin {
+        let xs = [v.x, v.x + v.width], ys = [v.y, v.y + v.height]
+        for c in xs + ys where c < l.viewportBoundsMin || c > l.viewportBoundsMax { return .unsupported("a viewport past the device's bounds") }
+      }
+    }
+    return nil
+  }
+
+  /// One scissor's values.
+  private func scissor(_ r: RenderArea) -> GPUError? {
+    if r.x < 0 || r.y < 0 || Int(r.x) + Int(r.width) > Int(Int32.max) || Int(r.y) + Int(r.height) > Int(Int32.max) {
+      return .invalid("a scissor before its attachments' origin or past the largest offset")
+    }
+    return nil
+  }
+
+  /// The arguments of `count` indirect draws of `record` bytes each: from `offset`, `stride` apart, on words and inside `args`.
+  private func indirect(_ args: GPUMemory, _ offset: Int, _ count: UInt32, _ stride: UInt32, _ record: Int) -> GPUError? {
+    if offset % 4 != 0 || count > 1 && stride % 4 != 0 { return .invalid("indirect arguments off their words") }
+    if offset < 0 || stride < UInt32(record) || count > 0 && offset + (Int(count) - 1) * Int(stride) + record > args.size {
+      return .invalid("indirect arguments past their memory")
+    }
+    return nil
+  }
+
+  /// The index buffer of an indirect draw, whose counts aren't known here: bound at an index, inside its memory.
+  private func boundIndices(_ indices: GPUMemory, _ offset: Int, _ type: IndexType) -> GPUError? {
+    if offset < 0 || offset >= indices.size { return .invalid("indices past their memory") }
+    if offset % type.bytes != 0 { return .invalid("indices off an index") }
+    return nil
+  }
+
   /// Viewports or scissors `first` on, `count` of them: one at least, and past the first only where the device has more.
   private func viewportRange(_ first: UInt32, _ count: Int) -> GPUError? {
     if count == 0 { return .invalid("no viewports or scissors") }
@@ -852,10 +887,9 @@ struct ListRules {
     guard let pass else { return .invalid("a draw outside a pass") }
     if p.kind != .graphics { return .invalid("a draw with a compute pipeline") }
     if let t = p.targets {
-      var formats: [PixelFormat] = []
-      for a in pass.colors { formats.append(a.view.format) }
-      if t.colorFormats != formats || t.depthStencilFormat != pass.depthStencil?.view.format || t.samples != pass.samples
-        || t.viewMask != pass.viewMask {
+      // (Compared in place: a draw allocates nothing here.)
+      if t.colorFormats.count != pass.colors.count || t.depthStencilFormat != pass.depthStencil?.view.format || t.samples != pass.samples
+        || t.viewMask != pass.viewMask || !t.colorFormats.indices.allSatisfy({ t.colorFormats[$0] == pass.colors[$0].view.format }) {
         return .invalid("a draw with a pipeline made for other attachments")
       }
     }

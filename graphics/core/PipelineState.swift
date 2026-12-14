@@ -344,16 +344,64 @@ public struct PipelineTargets: Sendable, Equatable {
   }
 }
 
-/// The value of one specialization constant, as the bits of a 32-bit or 64-bit value.
+/// The value of one specialization constant, with its size: the module declares the constant's type, and the value given
+/// is of that size.
 public struct SpecializationConstant: Sendable, Equatable {
   public var id: UInt32
-  public var value: UInt64
-  public init(id: UInt32, value: UInt64) {
+  /// The value's bits, in the low `size` bytes.
+  public private(set) var value: UInt64
+  /// Bytes: 1, 2, 4 or 8; a boolean is 4 (VkBool32).
+  public private(set) var size: Int
+  private init(_ id: UInt32, _ value: UInt64, _ size: Int) {
     self.id = id
     self.value = value
+    self.size = size
   }
-  public init(id: UInt32, bool: Bool) { self.init(id: id, value: bool ? 1 : 0) }
-  public init(id: UInt32, int32: Int32) { self.init(id: id, value: UInt64(UInt32(bitPattern: int32))) }
-  public init(id: UInt32, uint32: UInt32) { self.init(id: id, value: UInt64(uint32)) }
-  public init(id: UInt32, float32: Float) { self.init(id: id, value: UInt64(float32.bitPattern)) }
+  public init(id: UInt32, bool: Bool) { self.init(id, bool ? 1 : 0, 4) }
+  public init(id: UInt32, int8: Int8) { self.init(id, UInt64(UInt8(bitPattern: int8)), 1) }
+  public init(id: UInt32, uint8: UInt8) { self.init(id, UInt64(uint8), 1) }
+  public init(id: UInt32, int16: Int16) { self.init(id, UInt64(UInt16(bitPattern: int16)), 2) }
+  public init(id: UInt32, uint16: UInt16) { self.init(id, UInt64(uint16), 2) }
+  public init(id: UInt32, int32: Int32) { self.init(id, UInt64(UInt32(bitPattern: int32)), 4) }
+  public init(id: UInt32, uint32: UInt32) { self.init(id, UInt64(uint32), 4) }
+  public init(id: UInt32, int64: Int64) { self.init(id, UInt64(bitPattern: int64), 8) }
+  public init(id: UInt32, uint64: UInt64) { self.init(id, uint64, 8) }
+  public init(id: UInt32, float32: Float) { self.init(id, UInt64(float32.bitPattern), 4) }
+  public init(id: UInt32, float64: Double) { self.init(id, float64.bitPattern, 8) }
+
+  /// The error where the SPIR-V module declares one of `constants` with another size. An id the module doesn't declare is
+  /// no error (it is another stage's), and neither is a module this can't read (the backend judges it).
+  public static func check(_ constants: [SpecializationConstant], against spirv: [UInt8]) -> GPUError? {
+    if constants.isEmpty || spirv.count < 20 || spirv.count % 4 != 0 { return nil }
+    func word(_ i: Int) -> UInt32 {
+      UInt32(spirv[4 * i]) | UInt32(spirv[4 * i + 1]) << 8 | UInt32(spirv[4 * i + 2]) << 16 | UInt32(spirv[4 * i + 3]) << 24
+    }
+    if word(0) != 0x0723_0203 { return nil }
+    // (Arrays, not dictionaries: tier 0 links without libm. Decorations come before types and constants in a module.)
+    var specIds: [(result: UInt32, id: UInt32)] = []
+    var scalars: [(type: UInt32, size: Int)] = []
+    var at = 5
+    let words = spirv.count / 4
+    while at < words {
+      let length = Int(word(at) >> 16), opcode = word(at) & 0xFFFF
+      if length == 0 || at + length > words { return nil }
+      switch opcode {
+      case 71 where length >= 4 && word(at + 2) == 1: specIds.append((word(at + 1), word(at + 3)))  // OpDecorate SpecId
+      case 20 where length >= 2: scalars.append((word(at + 1), 4))  // OpTypeBool
+      case 21 where length >= 3, 22 where length >= 3: scalars.append((word(at + 1), Int(word(at + 2)) / 8))  // OpTypeInt, Float
+      case 48, 49, 50 where length >= 3:  // OpSpecConstantTrue, False, and OpSpecConstant
+        let type = word(at + 1), result = word(at + 2)
+        for s in specIds where s.result == result {
+          for k in constants where k.id == s.id {
+            for t in scalars where t.type == type && t.size != k.size {
+              return .invalid("specialization constant \(k.id) is \(t.size) bytes in the module, and \(k.size) are given")
+            }
+          }
+        }
+      default: break
+      }
+      at += length
+    }
+    return nil
+  }
 }

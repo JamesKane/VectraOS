@@ -169,6 +169,14 @@ extension VulkanDevice {
     for b in bindings.images {
       guard let r = images[b.image.handle], let req = r.sparse else { throw .invalid("an image that isn't this device's sparse image") }
       let memory = try unsafe bindMemory(b.memory, b.memoryOffset, req)
+      if let m = b.memory {
+        // The memory holds a page for every block of the box (Vulkan reads that much of it, whatever its size).
+        guard let shape = try sparseImageRequirements(b.image).first(where: { $0.format.aspects.contains(b.aspects) })
+        else { throw .invalid("a block bind of an aspect with no blocks") }
+        if b.memoryOffset + b.memoryBytes(blockShape: shape.format.blockShape, page: Int(max(req.alignment, 1))) > m.size {
+          throw .invalid("a block bind past its memory")
+        }
+      }
       let sub = VkImageSubresource(aspectMask: vkAspects(b.aspects), mipLevel: b.mip, arrayLayer: b.layer)
       unsafe imageBinds.append(VkSparseImageMemoryBind(subresource: sub, offset: VkOffset3D(x: b.offset.x, y: b.offset.y, z: b.offset.z),
                                                        extent: VkExtent3D(width: b.extent.width, height: b.extent.height,
@@ -234,5 +242,8 @@ extension VulkanDevice {
     _ = rule.accept(wait: wait, signal: signal)
     // The next submission waits for the bind.
     sparseBound = signal
+    // A sparse image has memory now: it leaves the undefined layout with the next list.
+    for b in bindings.opaque where b.memory != nil { if let r = images[b.image.handle] { place(r) } }
+    for b in bindings.images where b.memory != nil { if let r = images[b.image.handle] { place(r) } }
   }
 }

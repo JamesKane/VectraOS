@@ -3,7 +3,7 @@
 // A render pass of compiled draws (D174 step 3): the pass of RenderPass.swift with a list of draws in place of its one
 // triangle. Each draw has its own shaders, push constants, blend descriptor and heap handles; they run one after the
 // other in the one tiler pass, so a later draw blends over an earlier one in the tile buffer (a pass that loads its
-// target from memory needs frame shaders, 08, which this recipe does not make). Textures are the descriptor heap
+// targets from memory does it with frame shaders, 08: `FramePreload`). Textures are the descriptor heap
 // (Images.swift): the caller lays the heap, its texels and its plane descriptors in memory of its own and tells the
 // recipe where the heap is; the recipe makes the resource table (one 64-byte block, the heap as table 1) and gives
 // the fragment stage its address as `FRAGMENT_SRT`. The streams are RenderPass.build's (02 section 2.6).
@@ -164,8 +164,6 @@ public struct PassDraw: Sendable {
   /// neither changed since): what is read from those for one is the other's.
   public func sharesState(with other: PassDraw) -> Bool { shared === other.shared }
 
-  /// A draw with `template`'s shaders, blends, state and bindings (shared, not copied) and counts and push constants of its own:
-  /// `push`, or `root` as words 0 and 1 with no array made.
   /// A draw with this one's shaders, blends, state and bindings, as `init(sharingState:)` makes, read where this draw is (an
   /// array's element) rather than from a copy of it.
   public func sharing(vertexCount: Int, instanceCount: Int = 1, root: UInt64) -> PassDraw {
@@ -180,6 +178,8 @@ public struct PassDraw: Sendable {
     self.root = root
   }
 
+  /// A draw with `template`'s shaders, blends, state and bindings (shared, not copied) and counts and push constants of its own:
+  /// `push`, or `root` as words 0 and 1 with no array made.
   public init(sharingState template: PassDraw, vertexCount: Int, instanceCount: Int = 1, push: [UInt32] = [], root: UInt64? = nil) {
     shared = template.shared
     self.vertexCount = vertexCount
@@ -340,7 +340,7 @@ public struct DrawPassRequest: Sendable {
   public var viewMask: UInt32 = 0
   /// A probe of the hardware: hand back only the last context's chunk list (the leak of 07 section 7.10), to see what shows it.
   public var finishLastContextOnly = false
-  /// A probe of the pass's own time: eight 64-bit timestamps stored here as the streams run (`PassStamp`), or nil.
+  /// A probe of the pass's own time: seven 64-bit timestamps stored here as the streams run (`PassStamp`), or nil.
   public var stamps: UInt64?
   /// A probe of the recipe's own time: a clock, read at each phase's end into `RenderPass.phaseNanoseconds`.
   public var clock: (@Sendable () -> UInt64)? = nil

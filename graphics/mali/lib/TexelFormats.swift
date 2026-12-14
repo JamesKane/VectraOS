@@ -111,12 +111,6 @@ extension TexelFormat {
       astc: ASTCPlaneFields(blockWidth: blockWidth, blockHeight: blockHeight, wide: !srgb))
   }
 
-  /// This format as another view of the same texels (a sRGB view of the linear bytes, or the reverse).
-  public func withSRGB(_ on: Bool) -> TexelFormat {
-    var f = self
-    f.srgb = on
-    return f
-  }
 }
 
 /// The `TEXTURE_FEATURES[0]` bits of 05 section 5.4.2: which compressed formats the GPU has. A driver must not expose a

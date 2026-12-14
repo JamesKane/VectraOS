@@ -2,9 +2,9 @@
 
 // The Vulkan backend's memory, images and heap: buffers with device
 // addresses (memory by intent), images with the layout the backend tracks,
-// and the one bindless heap, a descriptor set of three arrays (sampled
+// and the one bindless heap, a descriptor set of up to five arrays (sampled
 // images at binding 0, samplers at 1, storage images at 2 where the device
-// has them).
+// has them, texel buffers at 3 and 4).
 
 import GPUCore
 import Vulkan
@@ -93,7 +93,7 @@ func vkAspects(_ a: ImageAspects) -> UInt32 {
   return m
 }
 
-/// A pipeline.
+/// A sampler.
 @safe final class SamplerRecord {
   let sampler: VkSampler
   init(_ sampler: VkSampler) { unsafe self.sampler = unsafe sampler }
@@ -260,13 +260,16 @@ extension VulkanDevice {
     unsafe try vkCheck(c.vkCreateBuffer!(device, &info, nil, &buffer), "vkCreateBuffer")
     var needs = VkMemoryRequirements()
     unsafe c.vkGetBufferMemoryRequirements!(device, buffer, &needs)
+    // Memory the CPU maps is coherent, so nothing is flushed or invalidated by hand; readback memory is cached too
+    // where a type is both.
+    let coherent = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT.rawValue | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT.rawValue
     let wanted: UInt32 = switch intent {
-    case .upload: VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT.rawValue | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT.rawValue
-    case .readback: VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT.rawValue | VK_MEMORY_PROPERTY_HOST_CACHED_BIT.rawValue
+    case .upload: coherent
+    case .readback: coherent | VK_MEMORY_PROPERTY_HOST_CACHED_BIT.rawValue
     case .device: VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT.rawValue
     }
     guard let type = memoryType(needs.memoryTypeBits, wanted)
-      ?? (intent == .readback ? memoryType(needs.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT.rawValue) : nil)
+      ?? (intent == .readback ? memoryType(needs.memoryTypeBits, coherent) : nil)
     else {
       unsafe c.vkDestroyBuffer!(device, buffer, nil)
       throw .unsupported("no memory type for \(intent)")
@@ -370,12 +373,22 @@ extension VulkanDevice {
     guard r != VK_ERROR_OUT_OF_DEVICE_MEMORY, r != VK_ERROR_OUT_OF_HOST_MEMORY else { throw .outOfMemory("an image") }
     try vkCheck(r, "vkAllocateMemory")
     _ = unsafe c.vkBindImageMemory!(device, image, memory, 0)
-    let handle = images.insert(unsafe ImageRecord(image: image!, memory: memory!, descriptor: d))
-    return GPUImage(handle: handle, descriptor: d)
+    let record = unsafe ImageRecord(image: image!, memory: memory!, descriptor: d)
+    place(record)
+    return GPUImage(handle: images.insert(record), descriptor: d)
+  }
+
+  /// Has the next list move `record` out of the undefined layout, where a shader may reach it through the heap.
+  func place(_ record: ImageRecord) {
+    guard record.descriptor.usage.contains(.storage) || record.descriptor.usage.contains(.sampled),
+      record.layout == VK_IMAGE_LAYOUT_UNDEFINED, !unplaced.contains(where: { $0 === record })
+    else { return }
+    unplaced.append(record)
   }
 
   public func destroy(_ image: GPUImage) {
     guard let record = images.remove(image.handle) else { return }
+    unplaced.removeAll { $0 === record }
     retire(.image(record))
   }
 
