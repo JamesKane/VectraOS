@@ -146,8 +146,10 @@ enum IrqTimeReviewSelfTest {
 
     private static let spendThenBlock: Thread.Entry = { address in
         let queue = QueuePointer(address: address)
-        Scheduler.locked { _ = Scheduler.block(on: queue, deadline: .max) }  // the handoff wakes it
+        // Masked before the block, so `locked` gives interrupts back still masked:
+        // nothing can spend the 1 ms budget and end the borrow before it is read.
         let saved = arch_interrupts_save()
+        Scheduler.locked { _ = Scheduler.block(on: queue, deadline: .max) }  // the handoff wakes it
         borrowedCpu.store(Scheduler.borrowedCpu(), ordering: .releasing)
         Clock.delay(nanoseconds: 3 * ms)  // three times the budget; masked, nothing preempts
         Scheduler.locked { _ = Scheduler.block(on: queue, deadline: .max) }
