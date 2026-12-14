@@ -74,10 +74,15 @@ public enum DisplayDeviceIPC {
     /// The output's EDID, if the device has one (empty otherwise).
     func edid(output: UInt32) throws(DisplayError) -> [UInt8]
     /// `vmo` (its first `width` × `height` pixels, rows packed) as an image
-    /// the device reads; its id.
+    /// the device reads; its id. The image is this connection's: another's
+    /// `detach` of it does nothing, and another's `flush`, `show` and `present`
+    /// of it fail, `notFound`.
     func attach(vmo: consuming Handle, width: UInt32, height: UInt32) throws(DisplayError) -> UInt32
     func detach(image: UInt32)
-    /// The output shows the image (0: nothing).
+    /// The output shows the image (0: what it showed before any image,
+    /// nothing or firmware's buffer). The first connection to `show`,
+    /// `present` or `setMode` holds the output until it closes; another's
+    /// fail, `unavailable`.
     func show(output: UInt32, image: UInt32) throws(DisplayError)
     /// The image's `damage` goes to the screen, when the call returns.
     func flush(image: UInt32, damage: [Area]) throws(DisplayError)

@@ -21,8 +21,6 @@ public enum D71 {
   public static let coreID = 0x004
   /// Bits 0-7 the blocks (the GCU and reserved ones among them), 8-10 the pipelines.
   public static let coreInfo = 0x008
-  /// Which units have an interrupt pending (Global).
-  public static let globalIRQStatus = 0x010
   /// Written 1: the pipeline's shadowed registers latch at its next frame.
   public static let configValid0 = 0x0D4
   public static let configValid1 = 0x0D8
@@ -32,7 +30,6 @@ public enum D71 {
   public static let irqRawStatus = 0x0A0
   public static let irqClear = 0x0A4
   public static let irqMask = 0x0A8
-  public static let irqStatus = 0x0AC
   public static let status = 0x0B0
   public static let control = 0x0D0
 
@@ -87,9 +84,6 @@ public enum D71 {
   /// The GCU's interrupts: pipeline 0's and 1's configuration latched.
   public static let cval0: UInt32 = 1 << 0
   public static let cval1: UInt32 = 1 << 1
-  /// In globalIRQStatus: the GCU's, and each output unit's.
-  public static let globalGCU: UInt32 = 1 << 0
-  public static let globalDOU0: UInt32 = 1 << 24
   /// An output unit's: its programmed line reached, once a frame.
   public static let douPL0: UInt32 = 1 << 13
 
