@@ -141,7 +141,7 @@ if(CROI_DEBUG)
              ProgramSelfTest UserSpaceSelfTest VdsoSelfTest FpSelfTest UserSelfTest SyscallSelfTest PmuSelfTest SamplerSelfTest
              TraceSelfTest AspaceSelfTest VmoSelfTest RegionSelfTest ShootdownSelfTest PageTableAudit PhysicalSelfTest
              AccountSelfTest JitSelfTest HeapFaultSelfTest DeviceObjectsReviewSelfTest VmoReviewSelfTest AspaceReviewSelfTest
-             AspaceMutexSelfTest IommuReviewSelfTest ArchReviewSelfTest
+             AspaceMutexSelfTest IommuReviewSelfTest ArchReviewSelfTest DmaNoWaitSelfTest DmaCleanSelfTest
              MutexCheckSelfTest MutexRaceSelfTest CoreReviewSelfTest IrqTimeReviewSelfTest)
     list(APPEND _kernel_tests Kernel/Tests/${_t}.swift)
   endforeach()

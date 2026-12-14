@@ -49,7 +49,7 @@ A unit that covers the device and refuses the claim gives it no BTI at all, and 
 So is the BTI of a device whose driver's record says `own-mmu` (driver(6)): its DMA is translated by tables its driver writes, so the IOMMU the tables name is left out, and `status` says `passthrough: own MMU, no IOMMU confines it`.
 Whether a device's DMA is cache coherent comes from its driver's record (`coherence`, driver(6)) first, then from its `_CCA` or, for a devicetree device, the nearest `dma-coherent` or `dma-noncoherent`, and where there is none it is taken as coherent.
 `status` ends the line of each device that has DMA with `coherence coherent (<source>)` or `coherence noncoherent (<source>)`, the source `_CCA`, `devicetree`, `record: ` and the record's words, or `none (taken as coherent)`.
-A device that is not coherent has its driver started with `--noncoherent`.
+A device that is not coherent has its driver started with `--noncoherent`, and its BTI is made non-coherent (bti(2)): the kernel cleans what it pins from the CPUs' caches, gives it uncached contiguous memory and, behind an SMMU, maps its pages non-cacheable.
 
 A driver that ends with memory pinned for DMA leaves it in quarantine until its device is stopped (bti(2)).
 Behind an IOMMU the kernel blocks the device and gives the memory back.

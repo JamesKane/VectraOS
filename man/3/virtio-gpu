@@ -29,6 +29,7 @@ Its interrupt is MSI-X where devmgr gave it a vector, else INTx; the device's co
   An output's EDID (`GET_EDID`), or nothing if the device has no EDID.
 : `attach`
   A client's memory, at least `width` by `height` 32-bit pixels, rows packed, becomes a 2D resource the device reads: its pages are pinned through the device's BTI and given as the resource's backing.
+  A pager's VMO with a page not yet there is refused, `unavailable`, without waiting for the pager.
 : `detach`
   The resource goes and its pages are unpinned.
 : `show`

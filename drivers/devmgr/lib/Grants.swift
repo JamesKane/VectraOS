@@ -33,8 +33,8 @@ public func grants(for f: Function, ecam: UInt64, startBus: UInt8, page: UInt64?
                    mmio: borrowing Handle,
                    ioports: borrowing Handle?, interrupt: InterruptRoute? = nil, irqs: borrowing Handle? = nil,
                    iommus: [(raw: UInt32, name: String)] = [], stub: UInt32 = 0, addressBits: UInt32 = 64,
-                   msi: borrowing Handle? = nil, ownMMU: Bool = false, pages: PageLedger? = nil, host: String = "",
-                   dma: inout String)
+                   msi: borrowing Handle? = nil, ownMMU: Bool = false, coherent: Bool = true, pages: PageLedger? = nil,
+                   host: String = "", dma: inout String)
   throws(Status) -> [(info: UInt32, handle: UInt32)]
 {
   var out: [(info: UInt32, handle: UInt32)] = []
@@ -106,7 +106,7 @@ public func grants(for f: Function, ecam: UInt64, startBus: UInt8, page: UInt64?
     let (bti, failure) = makeBTI(unit.raw, id)
     if bti != 0 {
       dma = unit.name
-      try add(DeviceHandle.bti) { () throws(Status) in try narrow(bti, addressBits) }
+      try add(DeviceHandle.bti) { () throws(Status) in try narrow(bti, addressBits, coherent: coherent) }
       return out
     }
     if let failure, !DMAPath.mayStandIn(refused: failure) {
@@ -118,7 +118,7 @@ public func grants(for f: Function, ecam: UInt64, startBus: UInt8, page: UInt64?
     let (bti, _) = makeBTI(stub, UInt64(a.segment) << 16 | id)
     if bti != 0 {
       dma = DMAPath.choose(ownMMU: ownMMU, named: false, stub: true).note
-      try add(DeviceHandle.bti) { () throws(Status) in try narrow(bti, addressBits) }
+      try add(DeviceHandle.bti) { () throws(Status) in try narrow(bti, addressBits, coherent: coherent) }
     }
   }
   return out
@@ -138,16 +138,18 @@ func makeBTI(_ iommu: UInt32, _ id: UInt64) -> (UInt32, Status?) {
   return made
 }
 
-/// BTI `raw` narrowed to the device's address width (bti_set_properties),
-/// as a handle; closed if that fails.
-func narrow(_ raw: UInt32, _ addressBits: UInt32, window: DMAWindow? = nil) throws(Status) -> Handle {
+/// BTI `raw` narrowed to the device's address width and its DMA's coherence
+/// (bti_set_properties), as a handle; closed if that fails. The coherence
+/// goes in the call that sets the window: the kernel cleans what a
+/// non-coherent BTI pins.
+func narrow(_ raw: UInt32, _ addressBits: UInt32, window: DMAWindow? = nil, coherent: Bool = true) throws(Status) -> Handle {
   let bti = Handle(raw: raw)
   if let w = window {
     // A passthrough BTI's reach and bus offset (D182).
-    try DMA.setProperties(bti, DMA.Properties(addressBits: addressBits, windowBase: w.base, windowSize: w.size,
-                                              busOffset: w.busOffset))
-  } else if addressBits < 64 {
-    try DMA.setProperties(bti, DMA.Properties(addressBits: addressBits))
+    try DMA.setProperties(bti, DMA.Properties(addressBits: addressBits, coherent: coherent, windowBase: w.base,
+                                              windowSize: w.size, busOffset: w.busOffset))
+  } else if addressBits < 64 || !coherent {
+    try DMA.setProperties(bti, DMA.Properties(addressBits: addressBits, coherent: coherent))
   }
   return bti
 }
@@ -190,7 +192,7 @@ public enum InterruptGrants {
 public func platformGrants(for d: Device.ACPIDevice, mmio: borrowing Handle, ioports: borrowing Handle?,
                            irqs: borrowing Handle?, named: (raw: UInt32, name: String, id: UInt64)? = nil, stub: UInt32 = 0,
                            id: UInt64 = 0, addressBits: UInt32 = 64, window: DMAWindow? = nil, ownMMU: Bool = false,
-                           call: FirmwareCall? = nil, smc: borrowing Handle? = nil, pages: PageLedger? = nil,
+                           coherent: Bool = true, call: FirmwareCall? = nil, smc: borrowing Handle? = nil, pages: PageLedger? = nil,
                            host: String = "", firmware: inout String, dma: inout String) throws(Status) -> [(info: UInt32, handle: UInt32)]
 {
   var out: [(info: UInt32, handle: UInt32)] = []
@@ -204,7 +206,7 @@ public func platformGrants(for d: Device.ACPIDevice, mmio: borrowing Handle, iop
     if let named, !ownMMU {
       let (bti, failure) = makeBTI(named.raw, named.id)
       if bti != 0 {
-        out.append((DeviceHandle.bti, try narrow(bti, addressBits).release()))
+        out.append((DeviceHandle.bti, try narrow(bti, addressBits, coherent: coherent).release()))
         dma = "translated by " + named.name
       } else if let failure {
         dma = named.name + " refused it: \(failure.rawValue)"
@@ -214,7 +216,7 @@ public func platformGrants(for d: Device.ACPIDevice, mmio: borrowing Handle, iop
     if stub != 0, out.isEmpty, !refused {
       let (bti, _) = makeBTI(stub, id)
       if bti != 0 {
-        out.append((DeviceHandle.bti, try narrow(bti, addressBits, window: window).release()))
+        out.append((DeviceHandle.bti, try narrow(bti, addressBits, window: window, coherent: coherent).release()))
         dma = DMAPath.choose(ownMMU: ownMMU, named: false, stub: true).note
         if let window {
           dma += "; window 0x" + String(window.base, radix: 16) + " size 0x" + String(window.size, radix: 16)
@@ -296,7 +298,7 @@ public func platformGrants(for d: Device.ACPIDevice, mmio: borrowing Handle, iop
 /// 0: none), narrowed to `addressBits`. Its `iommus` units aren't the
 /// kernel's yet. `dma` says where the BTI came from.
 public func treeGrants(for d: TreeDevice, mmio: borrowing Handle, irqs: borrowing Handle?, stub: UInt32 = 0,
-                       id: UInt64 = 0, addressBits: UInt32 = 64, ownMMU: Bool = false,
+                       id: UInt64 = 0, addressBits: UInt32 = 64, ownMMU: Bool = false, coherent: Bool = true,
                        pages: PageLedger? = nil, host: String = "", dma: inout String) throws(Status) -> [(info: UInt32, handle: UInt32)]
 {
   var out: [(info: UInt32, handle: UInt32)] = []
@@ -307,7 +309,7 @@ public func treeGrants(for d: TreeDevice, mmio: borrowing Handle, irqs: borrowin
     if stub != 0 {
       let (bti, _) = makeBTI(stub, id)
       if bti != 0 {
-        out.append((DeviceHandle.bti, try narrow(bti, addressBits).release()))
+        out.append((DeviceHandle.bti, try narrow(bti, addressBits, coherent: coherent).release()))
         dma = DMAPath.choose(ownMMU: ownMMU, named: false, stub: true).note
       }
     }

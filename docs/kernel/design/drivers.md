@@ -417,6 +417,30 @@ syscalls 150-156; Todhchai item 14 without an IOMMU):
   vmo_create_contiguous allocates inside (`floor`/`limit` through
   ContiguousPool and the PMM) with the memory type as cache policy
   (non-coherent: uncached). devmgr narrows before granting the BTI.
+- The memory type is the only way the kernel knows a device's coherence
+  (D168's answer, devmgr's): devmgr sets it in the call that narrows,
+  and non-coherent never goes back (ACCESS_DENIED, as a widening), or a
+  driver could turn off its pins' clean. It also makes the BTI's
+  contiguous VMOs uncached and its SMMU leaves Normal non-cacheable.
+- A non-coherent BTI's pin cleans and invalidates the pinned pages of a
+  cached VMO in the physmap before mapping them or giving their
+  addresses (`Dma.cleanForDevice`): a commit zeroes through the cached
+  physmap and the PMM doesn't scrub, so RAM behind a dirty zero line is
+  the page's last owner's, which a device that doesn't snoop would read.
+  One page to a `cacheOp`, so the VMO's SpinLock is held over one page's
+  lines; an uncached VMO was cleaned by `commit` or `setCachePolicy`.
+  It covers what was written before the pin only: a program's later
+  writes and reads are its own to clean and invalidate.
+- `CROI_BTI_NO_WAIT` (croi's, bit 16): `pinPages` never calls
+  `Pagers.ensureRange`; a `pagerGap` anywhere in the range, before the
+  pin or after an eviction raced it, is SHOULD_WAIT and the pager is not
+  asked. Drivers set it for VMOs a program gave them: pinned from the
+  one dispatcher, a pager that never answered stalled the driver for the
+  300 s of the request (the Mali driver's `importBuffer`, holding its
+  server lock).
+- Boot self-tests `DmaNoWaitSelfTest` and `DmaCleanSelfTest` (the clean
+  as a count of pages: QEMU's caches are coherent), and the `dma`
+  suite's `NO_WAIT` check through the syscall.
 - Creating a no-IOMMU BTI writes a debuglog record naming the BTI id and
   the creating process's koid (a recorded trust decision): a WARNING for
   the boot's first, DEBUG after (the Orange Pi 6 Plus made 38 of them a

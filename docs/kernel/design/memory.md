@@ -644,6 +644,11 @@ syscalls 202-208; vmo.h; Todhchai's page cache and mmap for Taisce):
   two mappings' writes. The vmo suite's `faultStatuses`: a FAIL's status
   and a detached VMO's BAD_STATE in faults' exceptions (D37).
 
+A pin with `CROI_BTI_NO_WAIT` asks a pager for nothing: an absent page
+it would supply refuses the pin (drivers.md, DMA). A non-coherent BTI's
+pin also writes the pinned pages back to memory, so that what `commit`
+zeroed through the cached physmap is what a device reads there.
+
 ## Zero intervals (K14k)
 
 Zero intervals, K14k (Pager.swift `ZeroInterval`, `VmoRecord.zeros`;

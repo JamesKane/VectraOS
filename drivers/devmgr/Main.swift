@@ -1000,7 +1000,8 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
         made = try? grants(for: f, ecam: configBase, startBus: w.startBus, bridge: bridge, mmio: mmio, ioports: io,
                            interrupt: route,
                            irqs: irqs, iommus: units, stub: stub, addressBits: e.driver?.addressBits ?? 64, msi: msi,
-                           ownMMU: e.driver?.ownMMU ?? false, pages: findings.pages, host: service, dma: &dma)
+                           ownMMU: e.driver?.ownMMU ?? false, coherent: e.coherence.coherent, pages: findings.pages,
+                           host: service, dma: &dma)
         findings.lock.withLock { e.dma = dma }
       } else if let f = e.device.pci,
         let h = hosted.withLock({ $0.first { $0.config.bus.segment == f.address.segment } })
@@ -1013,7 +1014,8 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
         made = try? grants(for: f, ecam: 0, startBus: f.address.bus, page: h.config.page(f.address),
                            bridge: h.config.bridge, mmio: mmio, ioports: nil, stub: stub,
                            addressBits: min(e.driver?.addressBits ?? 64, h.config.bus.dmaBits), msi: controller,
-                           ownMMU: e.driver?.ownMMU ?? false, pages: findings.pages, host: service, dma: &dma)
+                           ownMMU: e.driver?.ownMMU ?? false, coherent: e.coherence.coherent, pages: findings.pages,
+                           host: service, dma: &dma)
         if let controller { _ = controller.release() }
         findings.lock.withLock { e.dma = dma }
       } else if let a = e.device.acpi {
@@ -1029,7 +1031,7 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
         do throws(Status) {
           made = try platformGrants(for: a, mmio: mmio, ioports: io, irqs: irqs, named: named, stub: stub, id: id,
                                    addressBits: e.driver?.addressBits ?? 64, window: e.driver?.dmaWindow,
-                                   ownMMU: e.driver?.ownMMU ?? false,
+                                   ownMMU: e.driver?.ownMMU ?? false, coherent: e.coherence.coherent,
                                    call: FirmwareCall.rule(oemID: oemID, oemTableID: oemTableID, hid: a.hid), smc: smc,
                                    pages: findings.pages, host: service, firmware: &firmware, dma: &dma)
         } catch {
@@ -1056,7 +1058,8 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
         let id = UInt64(1) << 32 | UInt64(entries.firstIndex { $0 === e } ?? 0)
         made = try? treeGrants(for: d, mmio: mmio, irqs: irqs, stub: stub, id: id,
                                addressBits: min(e.driver?.addressBits ?? 64, d.dmaBits),
-                               ownMMU: e.driver?.ownMMU ?? false, pages: findings.pages, host: service, dma: &dma)
+                               ownMMU: e.driver?.ownMMU ?? false, coherent: e.coherence.coherent,
+                               pages: findings.pages, host: service, dma: &dma)
         findings.lock.withLock { e.dma = dma }
       }
       if made == nil { findings.pages.release(host: service) }

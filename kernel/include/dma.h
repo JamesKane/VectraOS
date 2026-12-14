@@ -62,7 +62,8 @@
 // address width, the window of device addresses it may use, and its
 // memory type. bti_set_properties can only narrow them (a driver can't
 // widen what devmgr gave it); the memory type changes only while nothing
-// is pinned. bti_pin refuses pages outside them (OUT_OF_RANGE), and
+// is pinned, and never from non-coherent back to coherent. A non-coherent
+// BTI's bti_pin cleans the pinned pages from the CPUs' caches. It refuses pages outside them (OUT_OF_RANGE), and
 // vmo_create_contiguous(bti, ...) allocates inside them, with the BTI's
 // memory type as the VMO's cache policy (non-coherent devices get
 // uncached memory; never device memory). With no IOMMU, device addresses
@@ -86,6 +87,9 @@ enum : uint32_t {
   CROI_BTI_PERM_EXECUTE = 1u << 2,
   CROI_BTI_COMPRESS = 1u << 3,
   CROI_BTI_CONTIGUOUS = 1u << 4,
+  // croi's: SHOULD_WAIT, never a wait on a user pager, where a page of the
+  // range would need one.
+  CROI_BTI_NO_WAIT = 1u << 16,
 
   // croi_bti_properties_t.memory_type.
   CROI_BTI_MEMORY_COHERENT = 0,     // Normal write-back (the default)
