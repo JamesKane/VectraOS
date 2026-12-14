@@ -47,6 +47,8 @@ public final class FsService: @unchecked Sendable {
   var building: [KeptListing] = []
   var sessions = 0
   var commits = 0
+  /// The sends and receives under way, whose snapshots can't be deleted.
+  var transfers = 0
   /// `status`'s numbers, as the volume's thread last left them, for the
   /// tree's, which makes the text when it is read: an open and a close
   /// each leave them, and formatting the text there was a twentieth of a
@@ -79,6 +81,7 @@ public final class FsService: @unchecked Sendable {
     var free: UInt64 = 0
     var checked = ""
     var snapshots = 0
+    var held = ""
     var requestLines: [String] = []
     var keybag = ""
   }
@@ -152,7 +155,7 @@ public final class FsService: @unchecked Sendable {
       blocks \(s.blocks) free \(s.free) size \(Layout.blockSize)
       snapshots \(s.snapshots)
 
-      """ + (s.keybag.isEmpty ? "" : "keybag " + s.keybag + "\n") + s.requestLines.map { $0 + "\n" }.joined()
+      """ + s.held + (s.keybag.isEmpty ? "" : "keybag " + s.keybag + "\n") + s.requestLines.map { $0 + "\n" }.joined()
       + (s.checked.isEmpty ? "" : s.checked + "\n")
   }
 
@@ -182,6 +185,12 @@ public final class FsService: @unchecked Sendable {
         .joined(separator: " ")
     } ?? ""
     let (fileCount, paged) = (files.entries.count, files.pager != nil)
+    var held = ""
+    if transfers > 0 {
+      for snapshot in (try? fs.snapshots()) ?? [] where fs.isBeingSent(snapshot) {
+        held += "held " + String(decoding: snapshot.name, as: UTF8.self) + "\n"
+      }
+    }
     let dirty = files.entries.reduce(0) { $0 + FileVMOs.pages($1.dirty) + FileVMOs.pages($1.cleaning) } * 4096
     // What is resident asks the kernel of each file's VMO, so at most
     // once a second: an open and a close each render.
@@ -205,6 +214,7 @@ public final class FsService: @unchecked Sendable {
       shown.free = free
       shown.checked = checked
       shown.keybag = keybag
+      shown.held = held
     }
   }
 

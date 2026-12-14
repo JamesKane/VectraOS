@@ -22,13 +22,21 @@ enum TransferPlace {
 
 /// One open's stream: one sending, or one being received.
 final class TransferState {
+  /// The service counting it among its transfers, once it has one.
+  var counted: FsService?
+  deinit {
+    stream = nil  // lets its snapshots be deleted again
+    receiver = nil
+    if let counted {
+      counted.transfers -= 1
+      counted.render()
+    }
+  }
   var stream: SendStream?
   var receiver: Receiver?
   /// The offset the next read or write must be at: streams go in order.
   var at: UInt64 = 0
   var failed = false
-  /// The snapshots a send streams from, by txg.
-  var sending: [UInt64] = []
   /// Of the files a receive has touched, those whose VMOs are the
   /// volume's again.
   var refreshed = 0
@@ -59,6 +67,13 @@ extension FsService {
     }
   }
 
+  /// A send or a receive began: `status` names what it holds.
+  func started(_ state: TransferState) {
+    state.counted = self
+    transfers += 1
+    render()
+  }
+
   /// A send's start: `[A] B`, snapshots' names.
   func startSend(_ state: TransferState, _ spec: [UInt8]) throws(NodeError) {
     guard state.stream == nil else { throw .exists }
@@ -73,7 +88,7 @@ extension FsService {
     let to = try named(words[words.count - 1])
     do throws(TaisceError) {
       state.stream = try fs.send(from: from, to: to)
-      state.sending = [from, to].compactMap { $0?.txg }
+      started(state)
     } catch {
       throw Self.nodeError(error)
     }
@@ -82,12 +97,6 @@ extension FsService {
   func readSend(_ state: TransferState, offset: UInt64, max: UInt32) throws(NodeError) -> [UInt8] {
     guard state.stream != nil else { throw .invalid }
     guard offset == state.at else { throw .invalid }
-    // A snapshot deleted since took its blocks with it: the stream ends.
-    let held = snapshotList()
-    guard state.sending.allSatisfy({ txg in held.contains { $0.txg == txg } }) else {
-      noteRequest("send failed: a snapshot it streams was deleted")
-      throw .notFound
-    }
     do throws(TaisceError) {
       let bytes = try fs.read(&state.stream!, max: Swift.min(Int(max), NodeIPC.maxIO))
       state.at += UInt64(bytes.count)
@@ -120,6 +129,7 @@ extension FsService {
         // Writes behind first: the stream's writes go to the volume.
         _ = writeBackAll()
         state.receiver = fs.receiver(into: try receiveDirectory(sys))
+        started(state)
       }
       try fs.receive(&state.receiver!, data, now: Self.now)
       // A file's VMO is the volume's again once its data is all in: the

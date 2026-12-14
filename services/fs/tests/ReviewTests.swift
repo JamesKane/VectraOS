@@ -353,7 +353,43 @@ func drain(_ end: borrowing Handle) -> Int {
   #expect(opening.status.contains("volume failed"))
   #expect(opening.status.contains("error a plain volume"))
   #expect(throws: NodeError.invalid) { try opening.control("unlock words") }
-  #expect(throws: NodeError.unsupported) { try opening.control("rebuild") }
+  // Only a damaged bitmap is mended.
+  #expect(throws: NodeError.unsupported) { try opening.control("rebuild-bitmap") }
+}
+
+/// A damaged free-space bitmap waits, said in `status`, for
+/// `rebuild-bitmap`, then the volume mounts with what it held.
+@Test func aDamagedBitmapWaitsForItsRebuild() throws {
+  let disk = try Disk()
+  do {
+    let v = try Volume(disk)
+    var a = try v.ns.create("/data/a", kind: .file)
+    try a.write(offset: 0, Array("kept".utf8))
+    var root = FsIPC.DirectoryClient(channel: try v.root())
+    try root.sync()
+  }
+  let partition = try NodeDevice(try disk.partition(), ctl: try disk.open("ctl"))
+  var damaged = VolumeDevice(partition)
+  let superblock = try Taisce.Volume.newestSuperblock(&damaged)
+  try damaged.write(superblock.layout.bitmapStart(txg: superblock.txg), [UInt8](repeating: 0, count: 4096))
+
+  let opening = try Opening(keybag: nil, encrypted: false, device: "/dev/sdZ0/data")
+  let mounted = DispatchSemaphore(value: 0)
+  nonisolated(unsafe) var found = false
+  Foundation.Thread {
+    var fs = opening.mount({ VolumeDevice(partition) }, cacheBytes: 1 << 20, words: { "\($0)" })
+    if var volume = fs.take() {
+      let root = FileSystem<VolumeDevice>.root
+      found = (try? volume.read(volume.lookup(root, Array("a".utf8)), offset: 0, count: 4)) == Array("kept".utf8)
+    }
+    mounted.signal()
+  }.start()
+  // The deadline only ends a check that would hang.
+  for _ in 0..<3000 where !opening.status.contains("rebuild-bitmap") { usleep(10_000) }
+  #expect(opening.status.contains("volume failed"))
+  try opening.control("rebuild-bitmap")
+  #expect(mounted.wait(timeout: .now() + 30) == .success)
+  #expect(found)
 }
 
 /// Each program's channel, opened through fs's tree (whose mount channel

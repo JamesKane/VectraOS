@@ -180,18 +180,20 @@ func untilNext(_ at: Int64) -> Int64 {
         // sizes its vnodes and ZFS its cache from it), and never below the
         // store's default.
         let cacheBytes = Swift.max(Store<VolumeDevice>.defaultCacheBytes, Int(KMemStats.physical / 64))
-        let device = VolumeDevice(partition, sealing: key.map { Sealing($0) })
-        var fs: FileSystem<VolumeDevice>
-        do throws(TaisceError) {
-          if found == nil {
-            guard let uuid = try? CPRNG.draw(count: 16) else { Process.fail("no random bytes") }
-            fs = try FileSystem.format(device, label: Array(volumeLabel.utf8), uuid: uuid, now: FsService.now,
-                                       keybag: keybag, cacheBytes: cacheBytes)
-          } else {
-            fs = try FileSystem.mount(device, cacheBytes: cacheBytes)
+        let device = { VolumeDevice(partition, sealing: key.map { Sealing($0) }) }
+        var made: FileSystem<VolumeDevice>? = nil
+        if found == nil {
+          guard let uuid = try? CPRNG.draw(count: 16) else { Process.fail("no random bytes") }
+          do throws(TaisceError) {
+            made = try FileSystem.format(device(), label: Array(volumeLabel.utf8), uuid: uuid, now: FsService.now,
+                                         keybag: keybag, cacheBytes: cacheBytes)
+          } catch {
+            opening.failed("can't format: " + words(error))
           }
-        } catch {
-          opening.failed("can't mount: " + words(error))
+        } else {
+          made = opening.mount(device, cacheBytes: cacheBytes, words: words)
+        }
+        guard let fs = made.take() else {
           for end in [ends.0, ends.1, ends.2, ends.3] { close(raw: end) }
           return
         }
