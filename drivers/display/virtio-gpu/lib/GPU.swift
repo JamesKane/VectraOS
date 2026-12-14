@@ -12,7 +12,6 @@ public enum GPU {
   public enum Feature {
     public static let virgl: UInt64 = 1 << 0
     public static let edid: UInt64 = 1 << 1
-    public static let resourceUUID: UInt64 = 1 << 2
     public static let resourceBlob: UInt64 = 1 << 3
   }
 
@@ -31,8 +30,8 @@ public enum GPU {
            capsets: UInt32(truncatingIfNeeded: d.config(12, width: 4)))
   }
 
-  /// The control queue's index, and the cursor queue's.
-  public static let controlQueue = 0, cursorQueue = 1
+  /// The control queue's index.
+  public static let controlQueue = 0
 
   /// The configuration's `events_read` (at 0) and `events_clear` (at 4)
   /// bit for a display change (§5.7.4).
@@ -48,7 +47,7 @@ public enum GPU {
   /// Response types: OK ones, and the first error.
   public enum Response {
     public static let okNoData: UInt32 = 0x1100, okDisplayInfo: UInt32 = 0x1101, okEDID: UInt32 = 0x1104,
-      errorBase: UInt32 = 0x1200
+      errorBase: UInt32 = 0x1200, invalidResource: UInt32 = 0x1203
   }
   /// B8G8R8X8_UNORM: bytes B, G, R, X, so a little-endian 0x00RRGGBB word.
   public static let formatB8G8R8X8: UInt32 = 2

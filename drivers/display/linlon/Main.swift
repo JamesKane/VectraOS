@@ -21,6 +21,8 @@
 //   image, sets the GCU's configuration-valid bit and waits for the latch
 //   at the next frame, so it returns once its frame is the one being
 //   scanned out. show of 0 puts firmware's buffer back.
+// - An image and the output are their connections' (Session.swift), and a
+//   detached image stays pinned until the engine can't be reading it.
 // - The modes are the monitor's (its EDID, through the transmitter's
 //   link) that the link and one pixel a clock carry. A mode set (D146,
 //   linlon-dpu 08 §8.5): the transmitter's stream stopped; the pipeline
@@ -109,26 +111,61 @@ struct Blocks {
 }
 
 /// The engine's own channel to its transmitter's link, for calls (the
-/// follower's thread has its own, for events).
+/// follower's thread has its own, for events). The engine's driver owns the
+/// link from its connection: a `start` of no timing, which is refused,
+/// takes it.
 final class LinkControl: @unchecked Sendable {
-  var client: DisplayLinkIPC.LinkClient
-  init(raw: UInt32) { client = DisplayLinkIPC.LinkClient(channel: Handle(raw: raw)) }
-  func capacity() -> UInt32 { (try? client.capacity()) ?? 0 }
-  func stop() { try? client.stop() }
+  let ns: Namespace
+  /// The dispatcher's calls, and the follower's reconnect.
+  let lock = Lock()
+  var client: DisplayLinkIPC.LinkClient?
+
+  init(_ ns: Namespace) {
+    self.ns = ns
+    lock.withLock { connect() }
+  }
+
+  /// A channel opened anew, and the link taken on it. The lock is held.
+  func connect() {
+    client = nil
+    guard let ch = try? ns.connect("/dev/link/link") else { return }
+    client = DisplayLinkIPC.LinkClient(channel: ch)
+    _ = try? client?.start(timing: DisplayLinkIPC.Timing(clock: 0, hActive: 0, hSyncStart: 0, hSyncEnd: 0, hTotal: 0,
+                                                         vActive: 0, vSyncStart: 0, vSyncEnd: 0, vTotal: 0, flags: 0))
+  }
+
+  /// The transmitter's driver started again.
+  func reconnect() { lock.withLock { connect() } }
+
+  func capacity() -> UInt32 { lock.withLock { (try? client?.capacity()) ?? 0 } }
+  func stop() { lock.withLock { _ = try? client?.stop() } }
   /// Nil if it started, else why not.
   func start(_ t: DisplayLinkIPC.Timing) -> String? {
-    do throws(IPCError<DisplayLinkIPC.LinkError>) {
-      try client.start(timing: t)
-      return nil
-    } catch {
-      switch error {
-      case .remote(.noSink): return "no monitor"
-      case .remote(.tooFast): return "no link carries it"
-      case .remote(.invalid): return "the transmitter refused the timing"
-      case .remote(.trainingFailed): return "no link trained"
-      case .transport, .wire: return "the link didn't answer"
+    lock.withLock {
+      do throws(IPCError<DisplayLinkIPC.LinkError>) {
+        guard client != nil else { return "the link didn't answer" }
+        try client?.start(timing: t)
+        return nil
+      } catch {
+        switch error {
+        case .remote(.noSink): return "no monitor"
+        case .remote(.tooFast): return "no link carries it"
+        case .remote(.invalid): return "the transmitter refused the timing"
+        case .remote(.trainingFailed): return "no link trained"
+        case .transport, .wire: return "the link didn't answer"
+        }
       }
     }
+  }
+}
+
+/// What a mode set did, and the first step it couldn't.
+struct Steps {
+  var said: [String] = []
+  var failed: String?
+  mutating func add(_ ok: Bool, _ done: String, _ not: String) {
+    said.append(ok ? done : not)
+    if !ok && failed == nil { failed = not }
   }
 }
 
@@ -144,7 +181,13 @@ struct ModeSetting {
 }
 
 /// The live engine, as the dispatcher's thread drives it.
-@safe final class Engine: DisplayDeviceIPC.DisplayHandler, @unchecked Sendable {
+@safe final class Engine: DisplayEngine, @unchecked Sendable {
+  /// Who holds output 0 (Session.swift).
+  var holders = Holders(1)
+  /// What the engine may be reading, and the images detached while it may
+  /// still be reading them: pinned until a later configuration latches.
+  var reading = Reading(0)
+  var retired: [Image] = []
   let regs: Registers
   let irq: InterruptPort
   let blocks: Blocks
@@ -188,6 +231,9 @@ struct ModeSetting {
   /// interrupt, or its raw status at the deadline (100 ms, six frames at
   /// 60 Hz). Whether it latched.
   @discardableResult func commit() -> Bool {
+    // A latch that came late for an earlier commit isn't this one's.
+    let stale = regs.load32(D71.irqRawStatus) & cval
+    if stale != 0 { regs.store32(D71.irqClear, stale) }
     regs.store32(configValid, 1)
     latchedAt = 0
     let deadline = Clock.monotonic() + 100_000_000
@@ -207,10 +253,16 @@ struct ModeSetting {
     }
   }
 
-  /// Points the layer at `low`/`high` and latches it, the layer (and,
-  /// once the path is the engine's, the compositor's input) the image's
-  /// size up to the mode's.
-  func latch(low: UInt32, high: UInt32, stride: UInt32, format: UInt32, width w: UInt32, height h: UInt32) {
+  /// Unpins what was detached and the engine no longer reads.
+  func reap() { retired.removeAll { !reading.mayRead($0.id) } }
+
+  /// Points the layer at `low`/`high`, image `id`'s (0: firmware's buffer),
+  /// and latches it, the layer (and, once the path is the engine's, the
+  /// compositor's input) the image's size up to the mode's. Whether it
+  /// latched.
+  func latch(id: UInt32, low: UInt32, high: UInt32, stride: UInt32, format: UInt32, width w: UInt32, height h: UInt32)
+    -> Bool
+  {
     regs.store32(layer + D71.p0Low, low)
     regs.store32(layer + D71.p0High, high)
     regs.store32(layer + D71.p0Stride, stride)
@@ -221,25 +273,29 @@ struct ModeSetting {
       regs.store32(cu + D71.cuInputSize(0), size)
     }
     flips += 1
-    if commit() { latched += 1 } else { timeouts += 1 }
+    let done = commit()
+    if done { latched += 1 } else { timeouts += 1 }
+    reading.latched(id, done: done)
+    reap()
+    return done
   }
 
   /// The image on the layer, from the next frame.
-  func latch(_ img: Image) {
-    latch(low: UInt32(truncatingIfNeeded: img.bus), high: UInt32(truncatingIfNeeded: img.bus >> 32),
+  func latch(_ img: Image) -> Bool {
+    latch(id: img.id, low: UInt32(truncatingIfNeeded: img.bus), high: UInt32(truncatingIfNeeded: img.bus >> 32),
           stride: img.width * 4, format: D71.xrgb8888, width: img.width, height: img.height)
+  }
+
+  /// Firmware's buffer on the layer.
+  func latchSaved() -> Bool {
+    latch(id: 0, low: saved.low, high: saved.high, stride: saved.stride, format: saved.format, width: saved.width,
+          height: saved.height)
   }
 
   /// The rows `damage` touches (none: all) written back from the CPU's
   /// caches: the engine doesn't snoop them.
   func clean(_ img: Image, _ damage: [DisplayDeviceIPC.Area]) {
-    var top = img.height, bottom: UInt32 = 0
-    for a in damage where a.width > 0 && a.height > 0 && a.y < img.height {
-      top = min(top, a.y)
-      bottom = max(bottom, min(img.height, a.y + a.height))
-    }
-    if damage.isEmpty { (top, bottom) = (0, img.height) }
-    guard top < bottom else { return }
+    guard let (top, bottom) = damagedRows(damage, width: img.width, height: img.height) else { return }
     let row = UInt64(img.width) * 4
     try? VMO.cacheClean(img.vmo, offset: UInt64(top) * row, length: Int(UInt64(bottom - top) * row))
     croi_dma_barrier()  // the pixels before the pointer that shows them
@@ -259,7 +315,22 @@ struct ModeSetting {
     }
   }
 
-  /// The mode `m` set (the sequence in the header). Nil if it runs, else why not.
+  /// The mode `m` set; where a step of it fails after the path was torn down
+  /// and a mode had been set before, that one set again (firmware's can't
+  /// be). Nil if `m` runs, else why not.
+  func change(_ m: ModeTiming) -> String? {
+    let before = mode, sets = modeSets
+    guard let why = apply(m) else { return nil }
+    if let before, before != m, modeSets != sets {
+      let said = lastModeSet
+      let back = apply(before)
+      lastModeSet = said + "; back to " + before.text + (back.map { ": " + $0 } ?? "")
+    }
+    return why
+  }
+
+  /// The sequence in the header. Nil if every step was done, else the first
+  /// that wasn't.
   func apply(_ m: ModeTiming) -> String? {
     guard let setting, let control else { return "no pixel clock, reset or link to set a mode with" }
     guard let cu = blocks.compositor, let ips = blocks.processor else { return "no compositor or image processor" }
@@ -269,7 +340,7 @@ struct ModeSetting {
                                     vPositive: m.vPositive != invertSyncs)
     else { return "the timing controller can't hold it" }
     modeSets += 1
-    var steps: [String] = []
+    var steps = Steps()
     control.stop()
 
     // Two latches (03 §3.6): the layers, the compositor's inputs and the
@@ -284,12 +355,17 @@ struct ModeSetting {
       regs.store32(b + D71.inputID(0), 0)
       regs.store32(b + D71.inputID(1), 0)
     }
-    steps.append(commit() ? "path off" : "path off (no latch)")
+    let off = commit()
+    if off {
+      reading.stopped()
+      reap()
+    }
+    steps.add(off, "path off", "path off (no latch)")
     regs.store32(ips + D71.inputID(0), 0)
     regs.store32(ips + D71.inputID(1), 0)
     regs.store32(ips + D71.control, 0)
     regs.store32(blocks.timing + D71.control, regs.load32(blocks.timing + D71.control) & ~D71.bsEnable)
-    steps.append(commit() ? "timing off" : "timing off (no latch)")
+    steps.add(commit(), "timing off", "timing off (no latch)")
     setGCUMode(0)
 
     // The pixel clock, gated while it changes, read back once it has.
@@ -300,16 +376,16 @@ struct ModeSetting {
       command(ns, "/dev/scmi/ctl", "clock \(id) on")
     {
       if let hz = rateSet(ns, id), hz > 0 { clock = hz / 1000 }
-      steps.append("pixel clock \(clock) kHz")
+      steps.said.append("pixel clock \(clock) kHz")
     } else {
       _ = command(ns, "/dev/scmi/ctl", "clock \(id) on")
-      steps.append("pixel clock not set")
+      steps.add(false, "", "pixel clock not set")
     }
 
     // ip_reset pulsed, through its controller's driver: assert, 1 ms,
     // release, 1 ms (08 §8.4).
     if !command(ns, "/dev/provider/\(setting.resetProvider)/ctl", "reset \(setting.resetIndex) pulse 1000") {
-      steps.append("ip_reset not pulsed")
+      steps.add(false, "", "ip_reset not pulsed")
     }
 
     // The path anew (03 §3.8): the GCU active, the latch's interrupt,
@@ -352,7 +428,11 @@ struct ModeSetting {
     regs.store32(t + D71.progLine, blocks.lines.prog)
     regs.store32(t + D71.prefetchLine, blocks.lines.prefetch)
     regs.store32(t + D71.control, D71.bsEnable | D71.bsVideoMode)
-    steps.append((active ? "" : "gcu mode not taken, ") + (commit() ? "path on" : "path on (no latch)"))
+    if !active { steps.add(false, "", "gcu mode not taken") }
+    let on = commit()
+    reading.latched(img?.id ?? 0, done: on)
+    reap()
+    steps.add(on, "path on", "path on (no latch)")
 
     mode = m
     width = m.hActive
@@ -364,8 +444,8 @@ struct ModeSetting {
       clock: clock, hActive: m.hActive, hSyncStart: m.hSyncStart, hSyncEnd: m.hSyncEnd, hTotal: m.hTotal,
       vActive: m.vActive, vSyncStart: m.vSyncStart, vSyncEnd: m.vSyncEnd, vTotal: m.vTotal,
       flags: (m.hPositive ? 1 : 0) | (m.vPositive ? 2 : 0)))
-    steps.append(why.map { "stream not started: " + $0 } ?? "stream started")
-    lastModeSet = m.text + ": " + steps.joined(separator: ", ")
+    steps.add(why == nil, "stream started", "stream not started: " + (why ?? ""))
+    lastModeSet = m.text + ": " + steps.said.joined(separator: ", ")
     print("linlon: mode " + lastModeSet)
     // Every client told the output changed.
     let servers = link.lock.withLock { () -> [UInt64] in
@@ -373,7 +453,7 @@ struct ModeSetting {
       return link.clients.map { $0.server }
     }
     if let d = link.dispatcher { for s in servers { d.wake(s) } }
-    return why
+    return steps.failed
   }
 
   /// The GCU's operating mode asked for and read back (03 §3.3: up to
@@ -413,7 +493,7 @@ struct ModeSetting {
     guard let m = modeTimings().first(where: {
       $0.hActive == mode.width && $0.vActive == mode.height && $0.refresh == mode.refresh && $0.clock == mode.clock
     }) else { throw .invalid }
-    if apply(m) != nil { throw .unavailable }
+    if change(m) != nil { throw .unavailable }
   }
 
   /// Pinned through the BTI as one run: refused where no IOMMU
@@ -440,21 +520,26 @@ struct ModeSetting {
     return id
   }
 
-  /// Firmware's buffer back first where the image is shown, so the
-  /// engine never reads pages unpinned.
+  /// Where the engine may be reading the image, it is given something else
+  /// first; the image stays pinned until a configuration without it latches.
   func detach(image: UInt32) {
-    if shown == image { try? show(output: 0, image: 0) }
-    images.removeAll { $0.id == image }
+    guard let i = images.firstIndex(where: { $0.id == image }) else { return }
+    if shown == image {
+      try? show(output: 0, image: 0)
+    } else if reading.mayRead(image) {
+      // A latch was missed: the image meant to be shown, latched again.
+      if let img = images.first(where: { $0.id == shown }) { _ = latch(img) } else { _ = latchSaved() }
+    }
+    retired.append(images.remove(at: i))
+    reap()
   }
 
   func show(output: UInt32, image: UInt32) throws(DisplayDeviceIPC.DisplayError) {
     guard output == 0 else { throw .notFound }
     if image == 0 {
-      if shown != 0 {
-        latch(low: saved.low, high: saved.high, stride: saved.stride, format: saved.format, width: saved.width,
-              height: saved.height)
-      }
+      if shown == 0 && reading.ids == [0] { return }
       shown = 0
+      if !latchSaved() { throw .unavailable }
       return
     }
     try present(output: output, image: image, damage: [])
@@ -467,9 +552,11 @@ struct ModeSetting {
     guard let img = images.first(where: { $0.id == image }) else { throw .notFound }
     guard image == shown else { return }  // on no screen
     clean(img, damage)
-    latch(img)
+    if !latch(img) { throw .unavailable }
   }
 
+  /// `unavailable` where the frame didn't latch: the layer points at the
+  /// image, and the engine may read it or what it showed before.
   func present(output: UInt32, image: UInt32, damage: [DisplayDeviceIPC.Area]) throws(DisplayDeviceIPC.DisplayError) {
     guard output == 0 else { throw .notFound }
     guard let img = images.first(where: { $0.id == image }) else { throw .notFound }
@@ -477,8 +564,8 @@ struct ModeSetting {
     // the image is the output's size.
     guard mode != nil || (img.width == width && img.height == height) else { throw .invalid }
     clean(img, damage)
-    latch(img)
     shown = image
+    if !latch(img) { throw .unavailable }
   }
 
   func latched(output: UInt32) throws(DisplayDeviceIPC.DisplayError) -> Int64 {
@@ -647,7 +734,7 @@ func modeSetting(_ ns: Namespace, pipeline: Int) -> (ModeSetting?, String) {
     var linkChannel: UInt32 = 0
     if let engine, let ns, let ch = try? ns.connect("/dev/link/link") {
       linkChannel = ch.release()
-      if let ctl = try? ns.connect("/dev/link/link") { engine.control = LinkControl(raw: ctl.release()) }
+      engine.control = LinkControl(ns)
       lines.append("following the transmitter's link")
     }
     if let engine, let ns {
@@ -659,9 +746,9 @@ func modeSetting(_ ns: Namespace, pipeline: Int) -> (ModeSetting?, String) {
 
     do throws(Status) {
       let dispatcher = try IPCDispatcher()
-      if let engine, linkChannel != 0 {
+      if let engine, let ns, let control = engine.control, linkChannel != 0 {
         let raw = linkChannel
-        _ = try? Thread.spawn { follow(raw, engine.link, dispatcher) }.release()
+        _ = try? Thread.spawn { follow(raw, ns, engine.link, control, dispatcher) }.release()
       }
       engine?.link.dispatcher = dispatcher
       let tree = NodeTree(dispatcher: dispatcher)
@@ -689,10 +776,12 @@ func modeSetting(_ ns: Namespace, pipeline: Int) -> (ModeSetting?, String) {
           let size = spec[0].split(separator: 0x78).map { Array($0) }
           guard size.count == 2, let width = number(size[0]), let height = number(size[1]) else { throw .invalid }
           let hz = spec.count == 2 ? number(spec[1]) : nil
+          // The output's owner alone changes it.
+          if e.holders.held(0) { throw .denied }
           guard let m = e.modeTimings().first(where: {
             $0.hActive == width && $0.vActive == height && (hz == nil || ($0.refresh + 500) / 1000 == hz)
           }) else { throw .invalid }
-          if e.apply(m) != nil { throw .io }
+          if e.change(m) != nil { throw .io }
         }
       })
       // The display class: no outputs where the engine isn't live. Each
@@ -700,19 +789,22 @@ func modeSetting(_ ns: Namespace, pipeline: Int) -> (ModeSetting?, String) {
       tree.service("display") { (channel: consuming Handle) throws(Status) in
         if let engine {
           let link = engine.link
-          let c = DisplayClient()
+          let session = DisplaySession(engine) { client in
+            link.lock.withLock { link.clients.removeAll { $0.client == client } }
+          }
+          let client = session.client
           let told = link.lock.withLock { link.changes }
-          c.id = try dispatcher.add(DisplayDeviceIPC.DisplayServer(channel: channel, impl: engine)) {
-            (s: inout DisplayDeviceIPC.DisplayServer<Engine>) throws(IPCError<Never>) in
+          let server = try dispatcher.add(DisplayDeviceIPC.DisplayServer(channel: channel, impl: session)) {
+            (s: inout DisplayDeviceIPC.DisplayServer<DisplaySession<Engine>>) throws(IPCError<Never>) in
             let tell = link.lock.withLock { () -> Bool in
-              guard let i = link.clients.firstIndex(where: { $0.server == c.id }), link.clients[i].told != link.changes
+              guard let i = link.clients.firstIndex(where: { $0.client == client }), link.clients[i].told != link.changes
               else { return false }
               link.clients[i].told = link.changes
               return true
             }
             if tell { try DisplayDeviceIPC.DisplayEventSender.sendOutputsChanged(on: s.connection) }
           }
-          link.lock.withLock { link.clients.append((c.id, told)) }
+          link.lock.withLock { link.clients.append((client, server, told)) }
         } else {
           _ = try dispatcher.add(DisplayDeviceIPC.DisplayServer(channel: channel, impl: Unlit()))
         }
@@ -756,40 +848,53 @@ final class LinkState: @unchecked Sendable {
   var edid: [UInt8] = []
   /// The changes clients are told of: the link's, and modes set.
   var changes = 0
-  /// The display class's clients: each one's server, and the changes it
-  /// was told of.
-  var clients: [(server: UInt64, told: Int)] = []
+  /// The display class's clients: each one's number and server, and the
+  /// changes it was told of.
+  var clients: [(client: UInt32, server: UInt64, told: Int)] = []
   var dispatcher: IPCDispatcher?
 }
 
-/// A display client's server id, once added.
-final class DisplayClient: @unchecked Sendable {
-  var id: UInt64 = 0
-}
-
 /// Follows the transmitter's link on channel `raw`: the sink and its EDID
-/// at once and at each change, and the display's clients told of it.
-func follow(_ raw: UInt32, _ link: LinkState, _ dispatcher: IPCDispatcher) {
-  var client = DisplayLinkIPC.LinkClient(channel: Handle(raw: raw))
+/// at once and at each change, and the display's clients told of it. Where
+/// the channel ends (its driver started again), it is opened again, after
+/// waits that grow, and the engine's own with it.
+func follow(_ raw: UInt32, _ ns: Namespace, _ link: LinkState, _ control: LinkControl, _ dispatcher: IPCDispatcher) {
+  var channel = raw
   var first = true
+  var pause: Int64 = 100_000_000
   while true {
-    if !first {
-      guard let e = try? client.nextEvent() else { return }
-      guard case .sinkChanged = e else { continue }
+    var client = DisplayLinkIPC.LinkClient(channel: Handle(raw: channel))
+    var read = true
+    while true {
+      if !read {
+        guard let e = try? client.nextEvent() else { break }
+        guard case .sinkChanged = e else { continue }
+      }
+      read = false
+      guard let sink = try? client.sink(), let edid = try? client.edid() else { break }
+      pause = 100_000_000
+      let servers = link.lock.withLock { () -> [UInt64] in
+        link.followed = true
+        link.connected = sink.connected
+        link.edid = edid
+        if !first { link.changes += 1 }
+        return link.clients.map { $0.server }
+      }
+      if !first {
+        print("linlon: the link changed: " + (sink.connected ? "a monitor" : "no monitor"))
+        for s in servers { dispatcher.wake(s) }
+      }
+      first = false
     }
-    let sink = try? client.sink()
-    let edid = (try? client.edid()) ?? []
-    let servers = link.lock.withLock { () -> [UInt64] in
-      link.followed = true
-      link.connected = sink?.connected ?? true
-      link.edid = edid
-      if !first { link.changes += 1 }
-      return link.clients.map { $0.server }
+    print("linlon: the link ended")
+    while true {
+      sleep(until: Clock.monotonic() + pause)
+      pause = min(pause * 2, 5_000_000_000)
+      if let again = try? ns.connect("/dev/link/link") {
+        channel = again.release()
+        break
+      }
     }
-    if !first {
-      print("linlon: the link changed: " + (sink?.connected == false ? "no monitor" : "a monitor"))
-      for s in servers { dispatcher.wake(s) }
-    }
-    first = false
+    control.reconnect()
   }
 }

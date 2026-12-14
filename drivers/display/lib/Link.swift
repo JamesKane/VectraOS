@@ -74,10 +74,13 @@ public enum DisplayLinkIPC {
     /// The fastest pixel clock (kHz) the sink's best link carries at 24
     /// bits a pixel; 0 without a sink.
     @since(2) func capacity() -> UInt32
-    /// The stream stopped, while the engine changes its timing.
+    /// The stream stopped, while the engine changes its timing. The first
+    /// connection to `stop` or `start` holds the link until it closes;
+    /// another's `stop` does nothing.
     @since(2) func stop()
     /// The stream started for `timing`, the link trained first where the
-    /// one up doesn't carry it.
+    /// one up doesn't carry it. Another connection's fails, `invalid`, while
+    /// one holds the link.
     @since(2) func start(timing: Timing) throws(LinkError)
   }
 }

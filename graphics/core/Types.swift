@@ -538,7 +538,7 @@ public struct DeviceFeatures: Sendable, Equatable {
 
 public struct DeviceLimits: Sendable, Equatable {
   public var features = DeviceFeatures()
-  /// Slots in the heap's three arrays.
+  /// Slots in the heap's arrays.
   public var heapTextures: UInt32 = 0
   public var heapSamplers: UInt32 = 0
   public var heapStorageImages: UInt32 = 0

@@ -31,18 +31,30 @@ import Sys
 /// address.
 final class ClientBuffer {
   let vmo: Handle
-  let pmt: UInt32
+  /// One for each pin: the kernel takes at most `pinMost` bytes in one.
+  let pmts: [UInt32]
   let pages: [UInt64]
   let size: Int
 
-  init(vmo: consuming Handle, pmt: UInt32, pages: [UInt64], size: Int) {
+  static var pinMost: Int { 32768 * 4096 }
+
+  init(vmo: consuming Handle, pmts: [UInt32], pages: [UInt64], size: Int) {
     self.vmo = vmo
-    self.pmt = pmt
+    self.pmts = pmts
     self.pages = pages
     self.size = size
   }
 
-  deinit { try? DMA.unpin(pmt: pmt) }
+  deinit {
+    for pmt in pmts { try? DMA.unpin(pmt: pmt) }
+  }
+}
+
+/// What waits for a reset before it may be freed (lib/Retire.swift).
+enum Retired {
+  case buffer(ClientBuffer)
+  case tables(TableStore)
+  case block(Block)
 }
 
 /// A user VM: its tables, from pages of its own.
@@ -103,6 +115,10 @@ final class MaliCore: @unchecked Sendable {
 
   var vms: [UserVM?] = []
   var buffers: [ClientBuffer?] = []
+  /// Memory whose translations may not be gone.
+  var retired = RetireList<Retired>()
+  /// Group memory that could not be unmapped: never given back.
+  var stuck: [Block] = []
   /// What each address-space slot holds: a VM's id, -1 for nothing, -2 for the MCU.
   var slotVM = [Int](repeating: -1, count: 32)
   /// MMU_IRQ_MASK as written: a fault bit for each slot that holds a user VM.
@@ -158,7 +174,9 @@ final class MaliCore: @unchecked Sendable {
 
   /// A control step that failed: said in status, and the GPU is reset (04
   /// section 4.3.3 and 4.4.1: a command that times out schedules a reset).
+  /// Until that reset has succeeded, nothing is freed.
   func fail(_ f: ControlFailure) {
+    retired.doubt()
     note("\(f.step): \(f.why)")
     let cause = "\(f.step): \(f.why)"
     if !pendingEvents.contains(where: { if case .resetRequested = $0 { return true } else { return false } }) {
@@ -251,14 +269,14 @@ final class MaliCore: @unchecked Sendable {
   }
 
   /// A change of a VM's tables over [start, end): under LOCK, a cache flush and
-  /// UNLOCK where the VM holds a slot (04 section 4.4.1), plain otherwise.
+  /// UNLOCK where the VM holds a slot (04 section 4.4.1), plain otherwise. What
+  /// comes back is what the tables now say, whatever the commands did: one that
+  /// fails asks for a reset (`fail`), which the freeing waits for, and the
+  /// tables, which a reset keeps, are changed all the same.
   func update(_ target: MapTarget, start: UInt64, end: UInt64, _ body: (inout GPUTables) -> Bool) -> Bool {
     let held = slot(of: target)
     if let s = held {
-      do throws(ControlFailure) { try control.lockAddressSpace(slot: s, start: start, end: end) } catch {
-        fail(error)
-        return false
-      }
+      do throws(ControlFailure) { try control.lockAddressSpace(slot: s, start: start, end: end) } catch { fail(error) }
     }
     var ok = false
     switch target {
@@ -274,7 +292,6 @@ final class MaliCore: @unchecked Sendable {
         try control.unlockAddressSpace(slot: s)
       } catch {
         fail(error)
-        return false
       }
     }
     return ok
@@ -286,12 +303,17 @@ final class MaliCore: @unchecked Sendable {
       do throws(MapError) {
         try t.map(virt: va, phys: block.bus, size: UInt64(block.size), a)
         return true
-      } catch { return false }
+      } catch {
+        // What went in goes again: the whole range, so no block is split.
+        try? t.unmap(virt: va, size: UInt64(block.size))
+        return false
+      }
     }
   }
 
-  func unmapRange(_ target: MapTarget, va: UInt64, size: UInt64) {
-    _ = update(target, start: va, end: va + size) { t in
+  /// False if a mapping of the range may be left.
+  func unmapRange(_ target: MapTarget, va: UInt64, size: UInt64) -> Bool {
+    update(target, start: va, end: va + size) { t in
       do throws(MapError) {
         try t.unmap(virt: va, size: size)
         return true
@@ -319,7 +341,7 @@ final class MaliCore: @unchecked Sendable {
     // The tables must not go while a slot may still point at them (04 section 4.10).
     if let s = slot(of: .user(vm)) { disable(slot: s) }
     vms[vm] = nil
-    u.store.freeAll()
+    if retired.mayFree(.tables(u.store)) { u.store.freeAll() }
   }
 
   /// The full disable of a slot.
@@ -356,42 +378,58 @@ final class MaliCore: @unchecked Sendable {
 
   // MARK: Buffers
 
+  /// Pins the whole VMO, `ClientBuffer.pinMost` at a time, or nothing.
+  func pinAll(_ vmo: borrowing Handle, size: Int) -> (pmts: [UInt32], pages: [UInt64])? {
+    var pmts: [UInt32] = []
+    var pages: [UInt64] = []
+    var at = 0
+    while at < size {
+      let n = min(ClientBuffer.pinMost, size - at)
+      guard let pinned = try? memory.pin(vmo, offset: at, size: n) else {
+        for pmt in pmts { try? DMA.unpin(pmt: pmt) }
+        return nil
+      }
+      pmts.append(pinned.pmt)
+      pages.append(contentsOf: pinned.addresses)
+      at += n
+    }
+    return (pmts, pages)
+  }
+
+  func keep(_ b: ClientBuffer) -> Int {
+    for i in 0..<buffers.count where buffers[i] == nil {
+      buffers[i] = b
+      return i + 1
+    }
+    buffers.append(b)
+    return buffers.count
+  }
+
   func allocateBuffer(size: UInt64, cpuCached: Bool) -> Int? {
     guard size > 0, size <= 1 << 32 else { return nil }
     let bytes = (Int(size) + 4095) & ~4095
     guard let vmo = try? VMO.create(size: bytes) else { return nil }
     // Before it is pinned or mapped: the kernel cleans its cached lines (write-combining). A buffer the CPU keeps
-    // caching is left as it is: its client cleans and drops the zeroing's lines (CSFContext.createBuffer) before the
-    // GPU stores to it, so the driver, whose service must answer the firmware in time, does no cache operation over
-    // megabytes.
+    // caching is cleaned by the kernel as it is pinned (bti(2)), and its client cleans and drops what it writes later
+    // (CSFContext.createBuffer).
     if !cpuCached {
       guard (try? VMO.setCachePolicy(vmo, .writeCombining)) != nil else { return nil }
     }
-    guard let pinned = try? memory.pin(vmo, size: bytes) else { return nil }
-    let b = ClientBuffer(vmo: vmo, pmt: pinned.pmt, pages: pinned.addresses, size: bytes)
-    for i in 0..<buffers.count where buffers[i] == nil {
-      buffers[i] = b
-      return i + 1
-    }
-    buffers.append(b)
-    return buffers.count
+    guard let pinned = pinAll(vmo, size: bytes) else { return nil }
+    return keep(ClientBuffer(vmo: vmo, pmts: pinned.pmts, pages: pinned.pages, size: bytes))
   }
 
   /// A client's VMO, pinned as a buffer: its pages as they are (the CPU mappings and their cache policy are the VMO's owner's;
   /// the GPU maps them as the bind says). `size` bytes, a multiple of the GPU page.
   func importBuffer(vmo: consuming Handle, size: UInt64) -> Int? {
-    guard size > 0, size <= 1 << 32, size & 4095 == 0, let pinned = try? memory.pin(vmo, size: Int(size)) else { return nil }
-    let b = ClientBuffer(vmo: vmo, pmt: pinned.pmt, pages: pinned.addresses, size: Int(size))
-    for i in 0..<buffers.count where buffers[i] == nil {
-      buffers[i] = b
-      return i + 1
-    }
-    buffers.append(b)
-    return buffers.count
+    guard size > 0, size <= 1 << 32, size & 4095 == 0, let pinned = pinAll(vmo, size: Int(size)) else { return nil }
+    return keep(ClientBuffer(vmo: vmo, pmts: pinned.pmts, pages: pinned.pages, size: Int(size)))
   }
 
   func freeBuffer(_ key: Int) {
-    guard key >= 1, key <= buffers.count else { return }
+    guard key >= 1, key <= buffers.count, let b = buffers[key - 1] else { return }
+    // Dropped here, its pins go with it; held, they stay.
+    _ = retired.mayFree(.buffer(b))
     buffers[key - 1] = nil
   }
 
@@ -439,9 +477,10 @@ final class MaliCore: @unchecked Sendable {
     return ok
   }
 
-  func unmap(vm: Int, va: UInt64, size: UInt64) {
-    guard vm >= 0, vm < vms.count, vms[vm] != nil, size > 0 else { return }
-    unmapRange(.user(vm), va: va, size: size)
+  func unmap(vm: Int, va: UInt64, size: UInt64) -> Bool {
+    // No tables, nothing mapped.
+    guard vm >= 0, vm < vms.count, vms[vm] != nil, size > 0 else { return true }
+    return unmapRange(.user(vm), va: va, size: size)
   }
 
   // MARK: Groups
@@ -502,12 +541,24 @@ final class MaliCore: @unchecked Sendable {
   }
 
   func teardown(_ g: GroupMem) {
-    if g.vm >= 0 { for m in g.userMaps { unmapRange(.user(g.vm), va: m.va, size: m.size) } }
-    for m in g.mcuMaps {
-      unmapRange(.mcu, va: m.va, size: m.size)
-      _ = mcu.window.release(at: m.va, size: m.size)
+    var all = true
+    if g.vm >= 0 {
+      for m in g.userMaps where !unmapRange(.user(g.vm), va: m.va, size: m.size) { all = false }
     }
-    for b in g.blocks { b.free(memory) }
+    for m in g.mcuMaps {
+      if unmapRange(.mcu, va: m.va, size: m.size) {
+        _ = mcu.window.release(at: m.va, size: m.size)
+      } else {
+        all = false
+      }
+    }
+    for b in g.blocks {
+      if !all {
+        stuck.append(b)
+      } else if retired.mayFree(.block(b)) {
+        b.free(memory)
+      }
+    }
     g.blocks = []
     g.queues = []
   }
@@ -569,6 +620,14 @@ final class MaliCore: @unchecked Sendable {
     window.store32(GPUControlRegister.jobIrqClear, 0xFFFF_FFFF)
     window.store32(GPUControlRegister.mmuIrqClear, 0xFFFF_FFFF)
     link.rebooted(host: host)
+    // No translation is left anywhere: what waited for that goes now.
+    for held in retired.drain() {
+      switch held {
+      case .buffer: break  // its pins go with the last reference
+      case .tables(let store): store.freeAll()
+      case .block(let b): b.free(memory)
+      }
+    }
     enableInterrupts()
     note("GPU reset \(resets): the firmware answers")
     return true
@@ -637,7 +696,18 @@ struct MaliDevice: CSFBackend {
   mutating func map(vm: Int, buffer: Int, offset: UInt64, size: UInt64, va: UInt64, flags: CSFMapFlags) -> Bool {
     core.map(vm: vm, buffer: buffer, offset: offset, size: size, va: va, flags: flags)
   }
-  mutating func unmap(vm: Int, va: UInt64, size: UInt64) { core.unmap(vm: vm, va: va, size: size) }
+  mutating func unmap(vm: Int, va: UInt64, size: UInt64) -> Bool { core.unmap(vm: vm, va: va, size: size) }
+  var groupOverhead: UInt64 {
+    let layout = core.link.host.layout.groups[0]
+    return UInt64(max(0, layout.suspendSize)) + UInt64(max(0, layout.protmSuspendSize))
+  }
+  /// The host ends here, with nothing unpinned: devmgr keeps its BTI, resets the GPU and only then gives the pins
+  /// back, and the launcher starts another.
+  mutating func deviceIsLost() {
+    Log.error("mali: the GPU did not come back from a reset:"
+      + " the host ends for devmgr to reset the device")
+    Process.exit(code: 1)
+  }
   mutating func attachGroup(group: Int, vm: Int, queues: [CSFQueueMemory]) -> Bool {
     core.attachGroup(group: group, vm: vm, queues: queues)
   }

@@ -179,8 +179,23 @@ final class DisplaySink: @unchecked Sendable {
       }
       ids.append(id)
     }
+    o.glassImages += o.direct
     o.direct = ids
+    o.directShown = nil
     return true
+  }
+
+  /// The GPU's targets are no more (its context was lost): the next frames are the CPU's, or new targets'. The old
+  /// ones leave the driver once the next present has replaced them on the glass.
+  func dropDirect() {
+    lock.withLock {
+      for o in outputs {
+        o.glassImages += o.direct
+        o.direct = []
+        o.directShown = nil
+        o.directHeld = false
+      }
+    }
   }
 
   /// Shows target `i` of the GPU as it is: the driver is told of no damage, so it writes nothing back from the CPU's
@@ -203,6 +218,11 @@ final class DisplaySink: @unchecked Sendable {
     }
     failures += 1
     return false
+  }
+
+  /// Output `output` set to `mode`; no frame is presented meanwhile.
+  func setMode(_ output: UInt32, _ mode: DisplayDeviceIPC.Mode) -> Bool {
+    lock.withLock { (try? client.setMode(output: output, mode: mode)) != nil }
   }
 
   /// The enabled outputs' sizes, as `all` has them.
@@ -398,8 +418,9 @@ final class DisplaySink: @unchecked Sendable {
 /// Each enabled output set to its monitor's preferred mode where it
 /// should be (`wantsPreferredMode`); the driver then says the outputs
 /// changed. `monitors` is the EDID last seen on each. Called with no lock
-/// held: a mode takes the driver a while.
-func preferModes(_ client: inout DisplayDeviceIPC.DisplayClient, _ all: [DisplayDeviceIPC.Output],
+/// held: a mode takes the driver a while. The mode is set on the sink's
+/// channel, which presents and so owns the output (display-device-display(5)).
+func preferModes(_ client: inout DisplayDeviceIPC.DisplayClient, _ sink: DisplaySink, _ all: [DisplayDeviceIPC.Output],
                  _ monitors: inout [(output: UInt32, edid: [UInt8])]) {
   for o in all where o.enabled {
     let modes = (try? client.modes(output: o.id)) ?? []
@@ -410,7 +431,7 @@ func preferModes(_ client: inout DisplayDeviceIPC.DisplayClient, _ all: [Display
     if let seen { monitors[seen].edid = edid } else { monitors.append((o.id, edid)) }
     guard wantsPreferredMode(width: o.width, height: o.height, modes: modes.map { ($0.width, $0.height) }, newMonitor: new)
     else { continue }
-    let set = (try? client.setMode(output: o.id, mode: preferred)) != nil
+    let set = sink.setMode(o.id, preferred)
     print("radharc: output \(o.id) was \(o.width)x\(o.height); its monitor's \(preferred.width)x\(preferred.height) "
       + (set ? "set" : "could not be set"))
   }
@@ -435,7 +456,7 @@ func followOutputs(_ ns: Namespace, _ path: String, _ sink: DisplaySink, _ state
     var client = DisplayDeviceIPC.DisplayClient(channel: Handle(raw: raw))
     while true {
       let all = (try? client.outputs()) ?? []
-      preferModes(&client, all, &monitors)
+      preferModes(&client, sink, all, &monitors)
       let now = all.filter { $0.enabled }.map { "\($0.id) \($0.width)x\($0.height)" }
       let resized = state.lock.withLock { () -> Bool in
         if told {

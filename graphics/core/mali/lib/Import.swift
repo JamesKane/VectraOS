@@ -79,6 +79,7 @@ extension MaliDevice {
     }
     do { try transport.bind(vm: vm, buffer: buffer, address: address, gpuCacheable: gpuCacheable) } catch {
       transport.destroyBuffer(buffer)
+      giveBack(address, UInt64(size))
       throw error
     }
     return Region(buffer: buffer, address: address, size: buffer.size)

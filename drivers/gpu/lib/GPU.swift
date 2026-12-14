@@ -40,6 +40,7 @@ public enum GPUDeviceIPC {
     /// command-stream GPU's own, whose context speaks `GPUCSFIPC.Context`).
     func capsets() -> [UInt32]
     /// A context on capset `capset`: its channel, which speaks Context.
+    /// `unavailable` where the driver limits its contexts and one more would pass the limit.
     func open(capset: UInt32) throws(GPUError) -> Handle
   }
 

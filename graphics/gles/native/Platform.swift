@@ -52,7 +52,7 @@ final class NativePlatform: GLPlatform {
       device = mali
     } else {
       let venus = unsafe unsafeBitCast(connectVenus(), to: PFN_vkGetInstanceProcAddr.self)
-      device = try VulkanDevice(choose: .anyPreferDiscrete, storageImages: false, texelBuffers: false,
+      device = try VulkanDevice(storageImages: false, texelBuffers: false,
                                 library: VulkanLibrary(getInstanceProcAddr: venus))
     }
     print("gles: OpenGL ES over the core's \(device.backend) backend, on \(device.name)")

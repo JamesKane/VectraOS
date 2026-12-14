@@ -361,6 +361,7 @@ final class FakeDevice: GPUDevice {
 
   func makeComputePipeline(spirv: [UInt8], specialization: [SpecializationConstant]) throws(GPUError) -> GPUPipeline {
     if !specialization.isEmpty && !limits.features.specializationConstants { throw .unsupported("specialization constants") }
+    if let e = SpecializationConstant.check(specialization, against: spirv) { throw e }
     return try makeComputePipeline(spirv: spirv)
   }
 

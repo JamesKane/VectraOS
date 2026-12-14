@@ -12,8 +12,8 @@
 //    behind a pointer of `.upload` memory are the GPU's to read from the next
 //    `submit` on; a `.readback` allocation's are the CPU's to read once the
 //    timeline has reached the value that submission signalled.
-//  - There is one bindless heap per device, three arrays: textures (sampled
-//    images), samplers and storage images. The caller owns the indices: it
+//  - There is one bindless heap per device, five arrays: textures (sampled
+//    images), samplers, storage images, and uniform and storage texel buffers. The caller owns the indices: it
 //    writes a slot, and a shader names the slot. A slot may be rewritten at
 //    any time; work already submitted keeps the descriptor it was submitted
 //    with. Slots the device's limits give; past them a write is `.invalid`.

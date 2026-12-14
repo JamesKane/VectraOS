@@ -35,10 +35,13 @@ Protocol `vectraos.display.link.Link`, version 2, of library `DisplayLinkIPC`, i
   The fastest pixel clock (kHz) the sink's best link carries at 24
   bits a pixel; 0 without a sink.
 : `stop`
-  The stream stopped, while the engine changes its timing.
+  The stream stopped, while the engine changes its timing. The first
+  connection to `stop` or `start` holds the link until it closes;
+  another's `stop` does nothing.
 : `start`
   The stream started for `timing`, the link trained first where the
-  one up doesn't carry it.
+  one up doesn't carry it. Another connection's fails, `invalid`, while
+  one holds the link.
 
 @node layouts Message layouts
 

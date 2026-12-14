@@ -312,7 +312,7 @@ let ipc: [Target] = [
   .target(name: "PageTables", path: "lib/pagetables/PageTables"),
   // The `csf` capset's server (D173 section 7), over a backend; the driver host compiles Service.swift with its
   // Main.swift, and ServiceIPC.swift (the protocol's side, which needs the IPC macro's module) only there.
-  .target(name: "MaliService", dependencies: ["Mali"], path: "drivers/gpu/mali", sources: ["Service.swift"],
+  .target(name: "MaliService", dependencies: ["Mali", "PageTables"], path: "drivers/gpu/mali", sources: ["Service.swift", "Blocks.swift"],
           swiftSettings: tier0),
   .testTarget(name: "MaliTests", dependencies: ["Mali", "MaliService", "PageTables"], path: "drivers/gpu/mali/tests",
               exclude: ["Model"]),

@@ -115,18 +115,23 @@ final class UploadRing {
   }
 }
 
-/// The heap's texture and sampler slots, as the library hands them out.
+/// The heap's texture and sampler slots, as the library hands them out. A slot is written again only once the GPU is past
+/// every list that read it: a submitted list's descriptors are the ones it was submitted with (gpucore(2)).
 final class HeapSlots {
   let device: any GPUDevice
   let limits: DeviceLimits
+  /// An epoch's timeline value is this plus the epoch (`Frame.value(ofEpoch:)`).
+  let valueBase: UInt64
   private var nextTexture: UInt32 = 0
   private var freeTextures: [UInt32] = []
-  /// Slots let go of while the open list may read them: free after its submission.
+  /// Slots let go of while the open list may read them.
   private var releasing: [UInt32] = []
+  /// Slots whose lists are submitted, each free once the timeline reaches its value, in the values' order.
+  private var retiring: [(value: UInt64, slot: UInt32)] = []
   struct SamplerEntry {
     var descriptor: SamplerDescriptor
     var generation: UInt64
-    /// The open list's epoch that last read it.
+    /// The epoch of the last list that read it.
     var openUse: UInt64
   }
   var samplers: [SamplerEntry] = []
@@ -134,23 +139,43 @@ final class HeapSlots {
   /// Sampler slots written, for the stats.
   var writes = 0
 
-  init(device: any GPUDevice, limits: DeviceLimits) {
+  init(device: any GPUDevice, limits: DeviceLimits, valueBase: UInt64) {
     self.device = device
     self.limits = limits
+    self.valueBase = valueBase
   }
 
   func takeTextureSlot() throws(GPUError) -> UInt32 {
+    if freeTextures.isEmpty && !retiring.isEmpty { reclaim() }
     if let s = freeTextures.popLast() { return s }
-    guard nextTexture < limits.heapTextures else { throw .outOfMemory("the heap's \(limits.heapTextures) texture slots") }
-    defer { nextTexture += 1 }
-    return nextTexture
+    if nextTexture < limits.heapTextures {
+      defer { nextTexture += 1 }
+      return nextTexture
+    }
+    // Every slot is taken: the first to retire is waited for.
+    guard let first = retiring.first else { throw .outOfMemory("the heap's \(limits.heapTextures) texture slots") }
+    try device.wait(first.value)
+    reclaim()
+    guard let s = freeTextures.popLast() else { throw .outOfMemory("the heap's \(limits.heapTextures) texture slots") }
+    return s
   }
 
   func releaseTextureSlot(_ s: UInt32) { releasing.append(s) }
 
-  func submitted() {
-    freeTextures += releasing
-    releasing = []
+  /// The open list is submitted and signals `value`.
+  func submitted(_ value: UInt64) {
+    for s in releasing { retiring.append((value, s)) }
+    releasing.removeAll(keepingCapacity: true)
+  }
+
+  private func reclaim() {
+    let done = device.completed
+    var n = 0
+    while n < retiring.count && retiring[n].value <= done {
+      freeTextures.append(retiring[n].slot)
+      n += 1
+    }
+    retiring.removeFirst(n)
   }
 
   /// The slot of a sampler of `d` for the open list of `epoch`: one there is, or one written now; nil when every slot is
@@ -167,12 +192,14 @@ final class HeapSlots {
       samplers.append(SamplerEntry(descriptor: d, generation: generations, openUse: epoch))
       return (UInt32(samplers.count - 1), generations)
     }
-    // The one the open list doesn't read that was read longest ago.
+    // The one the open list doesn't read that was read longest ago, once the list that read it is done.
     var pick = -1
     for i in samplers.indices where samplers[i].openUse != epoch {
       if pick < 0 || samplers[i].openUse < samplers[pick].openUse { pick = i }
     }
     guard pick >= 0 else { return nil }
+    let read = valueBase + samplers[pick].openUse
+    if read > device.completed { try device.wait(read) }
     try device.writeSampler(UInt32(pick), d)
     writes += 1
     samplers[pick] = SamplerEntry(descriptor: d, generation: generations, openUse: epoch)
@@ -296,9 +323,9 @@ final class Frame {
     self.device = device
     limits = device.limits
     ring = UploadRing(device: device)
-    heap = HeapSlots(device: device, limits: limits)
     // The first epoch is 1.
     valueBase = device.completed
+    heap = HeapSlots(device: device, limits: limits, valueBase: valueBase)
     lastSubmitted = device.completed
   }
 
@@ -463,7 +490,7 @@ final class Frame {
     lastSubmitted = value
     submissions += 1
     ring.submitted(value)
-    heap.submitted()
+    heap.submitted(value)
     for i in releaseImages { device.destroy(i) }
     for m in releaseMemory { device.free(m) }
     for p in releasePipelines { device.destroy(p) }

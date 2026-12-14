@@ -208,6 +208,45 @@ public struct SinkCapabilities: Equatable, Sendable {
   }
 }
 
+/// What one read of the sink found: each value this read's own, or none.
+public struct SinkReading: Sendable {
+  public var capabilities: SinkCapabilities?
+  public var rawCapabilities: [UInt8] = []
+  public var count = 0
+  public var edid: [UInt8] = []
+  public var failure: AUXError?
+
+  public init() {}
+
+  /// Reads the DPCD and, where a sink is, the EDID. `retry` waits before
+  /// another try of the first read: a sink just plugged may take up to
+  /// 500 ms to answer.
+  public static func read(_ aux: inout some AUXChannel, retry: () -> Void) -> SinkReading {
+    var out = SinkReading()
+    do throws(AUXError) {
+      var caps: [UInt8] = []
+      for attempt in 0..<5 {
+        do throws(AUXError) {
+          caps = try aux.readDPCD(0x000, count: 16)
+          break
+        } catch {
+          if attempt == 4 { throw error }
+          retry()
+        }
+      }
+      let c = SinkCapabilities(caps)
+      out.capabilities = c
+      out.rawCapabilities = caps
+      out.count = sinkCount(try aux.readDPCD(0x200, count: 1)[0])
+      // A branch with no sink behind it has no EDID to give.
+      out.edid = c.branch && out.count == 0 ? [] : try aux.readEDID()
+    } catch {
+      out.failure = error
+    }
+    return out
+  }
+}
+
 /// The sink count in DPCD 0x200: bits 5:0 and bit 7 above them.
 public func sinkCount(_ byte: UInt8) -> Int { Int(byte & 0x3F) | Int(byte & 0x80) >> 1 }
 
@@ -324,8 +363,9 @@ extension TrainingCore {
   public mutating func train(rate: UInt8, lanes: Int, caps: [UInt8], enhancedFraming: Bool,
                              downspread: Bool) throws(AUXError) -> TrainingResult {
     // The intervals the sink asks for (0x00E): 0 is 100 us for clock
-    // recovery and 400 us for equalisation, else 4 ms a step.
-    let interval = caps.count > 0xE ? Int(caps[0xE] & 0x7F) : 0
+    // recovery and 400 us for equalisation, else 4 ms a step, at most 16 ms
+    // (values past 4 are reserved).
+    let interval = caps.count > 0xE ? min(Int(caps[0xE] & 0x7F), 4) : 0
     let crWait = interval == 0 ? 100 : interval * 4000
     let eqWait = interval == 0 ? 400 : interval * 4000
 

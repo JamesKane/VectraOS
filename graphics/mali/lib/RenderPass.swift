@@ -10,6 +10,9 @@
 // allocates the block, the colour target, the tiler heap's chunk and the
 // geometry buffer, writes the bytes and submits. Nothing here touches the GPU.
 //
+// The device's passes are lists of draws (RenderPassDraws.swift): this one-triangle request is gpu-test's probe of the
+// hardware, with shaders assembled by hand, and no second path of the product.
+//
 // Two stream layouts (02 section 2.1 gives three queues, one per kind of
 // work, and ordering between them only through sync objects):
 //  - `.splitQueues` is the spec's own: queue 0 (vertex/tiler) heap-sets,

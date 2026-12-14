@@ -160,9 +160,6 @@ public struct ComputeDispatchImage: Equatable, Sendable {
 }
 
 public enum ComputeDispatch {
-  /// The alignment of the block, and of each record in it (the stream's is 64; the binary's 128 by policy).
-  public static let blockAlignment = 4096
-
   /// The registers the recipe uses beyond the staging registers 0 to 39: a zero for the flush id.
   public static func build(
     at base: UInt64, capacity: Int, request r: ComputeDispatchRequest, registers: CSRegisterMap,

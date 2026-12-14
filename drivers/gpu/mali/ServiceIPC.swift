@@ -4,9 +4,10 @@
 // `GPUCSFIPC.Context` served from a `CSFService` (Service.swift), one
 // context to a client. The host's Device makes one `CSFServer` over its
 // backend, serves `server.deviceSession` as the class's Device (capset
-// `GPUCapset.csf`), and calls `server.pump()` from the job interrupt's
-// thread and at `server.nextWake`. Calls from the dispatcher's thread
-// and the pump meet at the server's lock, which is the service's.
+// `GPUCapset.csf`) to each connection, calls `server.pump()` from the
+// interrupts' threads and runs `server.clock` on one of its own, for what
+// falls due. Calls from the dispatcher's thread and the pumps meet at the
+// server's lock, which is the service's.
 
 import GPUDevice
 import IPC
@@ -27,8 +28,8 @@ enum CSFCounters {
   /// Raised by the difference: counters only add (D25).
   static func raise(_ raw: UInt32, to value: UInt64) {
     let counter = Handle(raw: raw)  // borrowed
-    if let now = try? Counter.read(counter), now >= 0, UInt64(now) < value {
-      try? Counter.add(counter, Int64(value) - now)
+    if let now = try? Counter.read(counter), let add = CSFCounterValue.delta(now: now, to: value) {
+      try? Counter.add(counter, add)
     }
     _ = counter.release()
   }
@@ -57,6 +58,9 @@ public final class CSFServer<Backend: CSFBackend>: @unchecked Sendable {
   let importVMO: (consuming Handle, UInt64) -> Int?
   /// Whether a handle is the right to the privileged priorities (D198): the host asks the kernel what it is.
   let holdsPriorityRight: (borrowing Handle) -> Bool
+  /// Added to when something falls due before the clock thread would wake (0: none could be made).
+  let kick: UInt32
+  var connections = 0
 
   public init(service: consuming CSFService<Backend>, dispatcher: IPCDispatcher, bufferVMO: @escaping (Int) -> Handle?,
               importVMO: @escaping (consuming Handle, UInt64) -> Int? = { _, _ in nil },
@@ -66,37 +70,75 @@ public final class CSFServer<Backend: CSFBackend>: @unchecked Sendable {
     self.bufferVMO = bufferVMO
     self.importVMO = importVMO
     self.holdsPriorityRight = holdsPriorityRight
+    var made: UInt32 = 0
+    if let counter = try? Counter.create() { made = counter.release() }
+    kick = made
   }
 
-  /// The class's Device for this GPU.
-  public var deviceSession: CSFDeviceSession<Backend> { CSFDeviceSession(server: self) }
+  /// The class's Device for this GPU, for one connection.
+  public var deviceSession: CSFDeviceSession<Backend> {
+    lock.lock()
+    defer { lock.unlock() }
+    connections += 1
+    return CSFDeviceSession(server: self, connection: connections)
+  }
+
+  /// Unlock after a call that may have set an earlier time to pump at.
+  func unlock() {
+    let wake = service.takeKick()
+    lock.unlock()
+    if wake && kick != 0 {
+      let counter = Handle(raw: kick)  // borrowed
+      try? Counter.add(counter, 1)
+      _ = counter.release()
+    }
+  }
 
   /// What is due (see `CSFService.pump`).
   public func pump() {
     lock.lock()
     service.pump()
-    lock.unlock()
+    unlock()
   }
 
-  public var nextWake: UInt64? {
-    lock.lock()
-    defer { lock.unlock() }
-    return service.nextWake
+  /// The thread that pumps on time: at the service's next time or `watchdog`'s (read under the lock), and sooner when
+  /// a call kicks it. Returns only if there is no counter to sleep on.
+  public func clock(watchdog: () -> Int64) {
+    guard kick != 0 else { return }
+    let counter = Handle(raw: kick)  // borrowed
+    var seen: Int64 = 0
+    while true {
+      lock.lock()
+      let until = Int64(truncatingIfNeeded: service.plan(latest: UInt64(max(0, watchdog()))))
+      lock.unlock()
+      // Not sooner than 1 ms: a time already past (a halt for the power, with nothing polled) must not spin.
+      try? Counter.wait(counter, until: seen + 1, deadline: max(until, Clock.monotonic() + 1_000_000))
+      seen = (try? Counter.read(counter)) ?? seen
+      pump()
+    }
   }
 }
 
 /// The class's Device over a CSF GPU: the one capset.
 public struct CSFDeviceSession<Backend: CSFBackend>: GPUDeviceIPC.DeviceHandler {
   let server: CSFServer<Backend>
+  let connection: Int
 
   public func capsets() -> [UInt32] { [GPUCapset.csf] }
 
   public func open(capset: UInt32) throws(GPUDeviceIPC.GPUError) -> Handle {
     guard capset == GPUCapset.csf else { throw .notFound }
     guard let ends = try? Channel.create() else { throw .noMemory }
+    let id: Int
     server.lock.lock()
-    let id = server.service.openContext()
+    do throws(CSFServiceError) {
+      id = try server.service.open(connection: connection)
+    } catch {
+      server.lock.unlock()
+      throw error == .lost ? .lost : .unavailable
+    }
     server.lock.unlock()
+    // The session closes the context when it goes, added or not.
     let session = CSFContextSession(server: server, context: id)
     let theirs = ends.b.release()
     guard (try? server.dispatcher.add(GPUCSFIPC.ContextServer(channel: Handle(raw: theirs), impl: session))) != nil
@@ -118,7 +160,7 @@ public final class CSFContextSession<Backend: CSFBackend>: GPUCSFIPC.ContextHand
   deinit {
     server.lock.lock()
     server.service.closeContext(context)
-    server.lock.unlock()
+    server.unlock()
   }
 
   public func info() -> GPUCSFIPC.Info {
@@ -166,7 +208,7 @@ public final class CSFContextSession<Backend: CSFBackend>: GPUCSFIPC.ContextHand
 
   public func destroyVM(vm: UInt32) throws(GPUCSFIPC.GPUError) {
     server.lock.lock()
-    defer { server.lock.unlock() }
+    defer { server.unlock() }
     do { try server.service.destroyVM(context, vm) } catch { throw gpuError(error) }
   }
 
@@ -228,7 +270,7 @@ public final class CSFContextSession<Backend: CSFBackend>: GPUCSFIPC.ContextHand
     var configs: [(ringSize: UInt32, priority: UInt32)] = []
     for q in queues { configs.append((q.ringSize, q.priority)) }
     server.lock.lock()
-    defer { server.lock.unlock() }
+    defer { server.unlock() }
     do { return try server.service.createGroup(context, vm: vm, queues: configs, priority: priority) } catch {
       throw gpuError(error)
     }
@@ -236,7 +278,7 @@ public final class CSFContextSession<Backend: CSFBackend>: GPUCSFIPC.ContextHand
 
   public func destroyGroup(group: UInt32) throws(GPUCSFIPC.GPUError) {
     server.lock.lock()
-    defer { server.lock.unlock() }
+    defer { server.unlock() }
     do { try server.service.destroyGroup(context, group) } catch { throw gpuError(error) }
   }
 
@@ -279,7 +321,7 @@ public final class CSFContextSession<Backend: CSFBackend>: GPUCSFIPC.ContextHand
   public func removeSync(id: UInt32) {
     server.lock.lock()
     server.service.removeSync(context, id)
-    server.lock.unlock()
+    server.unlock()
   }
 
   public func post(group: UInt32, jobs: [GPUCSFIPC.Job], waits: [GPUCSFIPC.SyncValue], signals: [GPUCSFIPC.SyncValue]) {
@@ -290,7 +332,7 @@ public final class CSFContextSession<Backend: CSFBackend>: GPUCSFIPC.ContextHand
     var ss: [CSFSync] = []
     for s in signals { ss.append(CSFSync(id: s.id, value: s.value)) }
     server.lock.lock()
-    defer { server.lock.unlock() }
+    defer { server.unlock() }
     server.service.post(context, group: group, jobs: js, waits: ws, signals: ss)
   }
 
@@ -303,7 +345,7 @@ public final class CSFContextSession<Backend: CSFBackend>: GPUCSFIPC.ContextHand
     var ss: [CSFSync] = []
     for s in signals { ss.append(CSFSync(id: s.id, value: s.value)) }
     server.lock.lock()
-    defer { server.lock.unlock() }
+    defer { server.unlock() }
     do { try server.service.submit(context, group: group, jobs: js, waits: ws, signals: ss) } catch {
       throw gpuError(error)
     }

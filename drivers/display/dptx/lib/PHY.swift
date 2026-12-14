@@ -117,7 +117,6 @@ public enum ComboPHY {
 /// The transmitter's window onto its PHY's interface (sky1-dp-tx 03
 /// §3.10, its third `_CRS` range), by byte offset.
 public enum PHYInterface {
-  public static let commonReady = 0x44
   public static let dataEnable = 0x50
   public static let powerStateRequest = 0x60
   public static let powerStateAck = 0x64
@@ -125,7 +124,6 @@ public enum PHYInterface {
   public static let pllClockAck = 0x6C
   /// ID_REV: bits 31:16 0x54 for the USB-C combo PHY's interface.
   public static let idRevision = 0xFC
-  public static let comboType: UInt32 = 0x54
 
   // LANE_PWR_STATE_REQ's states.
   public static let a0: UInt32 = 0x1

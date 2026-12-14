@@ -3,6 +3,7 @@ summary the virtio GPU driver: the display class over virtio-gpu's 2D commands, 
 names virtio-gpu DisplayDeviceIPC GPU
 src drivers/display/virtio-gpu/Main.swift drivers/display/virtio-gpu/Context3D.swift drivers/display/virtio-gpu/driver.manifest
 src drivers/display/virtio-gpu/lib/GPU.swift drivers/display/virtio-gpu/lib/GPU3D.swift drivers/display/lib/Display.swift
+src drivers/display/virtio-gpu/lib/Waiting.swift drivers/display/lib/Owner.swift drivers/display/lib/Session.swift
 src drivers/gpu/lib/GPU.swift drivers/gpu/client/Client.swift
 keys display gpu virtio scanout output edid hotplug framebuffer venus 3d blob context capset
 
@@ -19,9 +20,10 @@ match pci 1af4:1050
 
 The driver takes the device's EDID feature if it offers it, and refuses a device that does not let the IOMMU translate its addresses (`ACCESS_PLATFORM`; QEMU's with `iommu_platform=on`).
 It sends one request at a time on the control queue, a request the device reads and a response it writes, and waits for the answer for up to a second.
+A request not answered by then fails, and its areas stay the device's: the next waits for that answer before it is written.
 Its interrupt is MSI-X where devmgr gave it a vector, else INTx; the device's configuration interrupt comes on the same one.
 
-`Display`'s calls:
+`Display`'s calls, its images and its scanouts its connections' as display-device-display(5) says (a connection's close detaches its images):
 
 : `outputs`
   The device's scanouts (`GET_DISPLAY_INFO`): each enabled one, and the first always, with its size; the refresh is 60 Hz, as QEMU's is.
@@ -31,7 +33,7 @@ Its interrupt is MSI-X where devmgr gave it a vector, else INTx; the device's co
   A client's memory, at least `width` by `height` 32-bit pixels, rows packed, becomes a 2D resource the device reads: its pages are pinned through the device's BTI and given as the resource's backing.
   A pager's VMO with a page not yet there is refused, `unavailable`, without waiting for the pager.
 : `detach`
-  The resource goes and its pages are unpinned.
+  The scanouts that show it show nothing, the resource goes, and its pages are unpinned once the device has answered that it is gone; until then they stay pinned.
 : `show`
   An output shows an image (`SET_SCANOUT`), or nothing for image 0.
 : `latched`
@@ -50,6 +52,7 @@ radharc(4) is its client: it composes onto the enabled outputs.
 Where the device offers virgl, blob resources and context init together, the driver also serves the GPU class at `gpu` (gpu-device-device(5), gpu-device-context(5)): the device's capability sets, and a context on one (Venus's is 4) whose renderer is the host's.
 A context makes blobs, the renderer's memory for its objects or memory shared with it, and maps a mappable one at a window of the device's host-visible region, a BAR: the client gets a slice of a physical VMO over that window, cached as the host says, and the window is reused once the blob is released and no slice of it is left.
 A context runs command streams (`SUBMIT_3D`), and a stream's syncs, the client's counters, are raised to their values when the device answers a fence on the stream's timeline.
+24 fences can be in flight, 16 of them one context's; a `submit` with none free for it waits a second for one and then fails, `lost`.
 The Venus client driver in loinnir(2)'s stack is its client.
 
 # FILES
@@ -69,5 +72,6 @@ radharc(4), loinnir(2), devmgr(8), driver(6), display-device-display(5), gpu-dev
 # BUGS
 
 There is no cursor queue, and no scanout of a blob.
+A fence the device never answers keeps its slot, its context closed or not: 24 of them end fenced submission for every client.
 Suspend and resume aren't there.
 A change of outputs is told, but no test sees one: QEMU can't plug a display in a test.

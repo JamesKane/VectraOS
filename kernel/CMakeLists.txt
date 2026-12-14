@@ -622,6 +622,7 @@ croi_user_program(${_mali} PIE SYS IPC SWIFT ${PROJECT_SOURCE_DIR}/drivers/gpu/m
                   ${PROJECT_SOURCE_DIR}/lib/pagetables/PageTables/PageTableFormat.swift
                   ${PROJECT_SOURCE_DIR}/lib/pagetables/PageTables/PageTableBuilder.swift
                   ${PROJECT_SOURCE_DIR}/lib/pagetables/PageTables/GPUPageTable.swift
+                  ${PROJECT_SOURCE_DIR}/drivers/gpu/mali/lib/Retire.swift ${PROJECT_SOURCE_DIR}/drivers/gpu/mali/Blocks.swift
                   ${PROJECT_SOURCE_DIR}/drivers/gpu/mali/Service.swift ${PROJECT_SOURCE_DIR}/drivers/gpu/mali/ServiceIPC.swift)
 # bin/gpu-test (gpu-test(8), D173, D174): a client of the GPU class's csf capset. Its command streams, descriptors
 # and compute dispatch are MaliCore's (graphics/mali), compiled in, as are its render pass recipe, tiler and

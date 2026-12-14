@@ -178,11 +178,18 @@ public final class GPUContext: @unchecked Sendable {
       }
       return true
     }
-    while true {
-      for s in syncs where try reached(s) { return true }
-      guard Clock.monotonic() < deadline else { return false }
-      sleep(until: min(deadline, Clock.monotonic() + 100_000))
+    for s in syncs where try reached(s) { return true }
+    if syncs.isEmpty { return false }
+    // A binding for each on a port of this wait's own, which goes with them.
+    guard let port = try? Port.create() else { throw .failed }
+    for (k, s) in syncs.enumerated() {
+      guard let raw = counter(s.id) else { throw .failed }
+      guard (try? Port.bind(port, Binding.value(raw, Int64(min(s.value, UInt64(Int64.max))), key: UInt64(k)))) != nil
+      else { throw .failed }
     }
+    let woke = Result { () throws(Status) in _ = try Port.wait(port, deadline: deadline) }
+    if case .failure(let e) = woke { if e == .timedOut { return false } else { throw .failed } }
+    return true
   }
 
   public func pause(nanoseconds: UInt64) { sleep(until: Clock.monotonic() + Int64(nanoseconds)) }

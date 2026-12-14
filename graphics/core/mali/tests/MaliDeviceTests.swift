@@ -268,7 +268,8 @@ func trianglePipeline(_ gpu: MaliDevice, _ format: PixelFormat = .rgba8) throws 
     #expect(t.heapsDestroyed == [1])
   }
 
-  @Test func aGroupThatFaultedIsDroppedAndTheNextPassMakesANewOneWithItsQueuesStarted() throws {
+  /// The driver makes no group again for a context one of whose groups ended, so the device is lost with it.
+  @Test func aGroupThatFaultedLosesTheDevice() throws {
     let (gpu, t) = try device()
     let pipeline = try trianglePipeline(gpu)
     let target = try gpu.makeImage(ImageDescriptor(format: .rgba8, width: 64, height: 64, usage: .renderTarget | .copySource))
@@ -284,14 +285,13 @@ func trianglePipeline(_ gpu: MaliDevice, _ format: PixelFormat = .rgba8) throws 
     try gpu.run(list(), signal: 1)
     t.groupFault = 2
     // The fault is found when the list's value is waited for: the driver raised it, but the steps never added to the chain.
-    #expect(throws: GPUError.self) { try gpu.run(list(), signal: 2) }
-    #expect(gpu.completed == 2)
+    #expect(throws: GPUError.lost) { try gpu.run(list(), signal: 2) }
+    #expect(gpu.completed == 2 && t.groups.isEmpty)
     t.groupFault = 0
-    try gpu.run(list(), signal: 3)
-    // The faulted group was let go of, and the next list made a new one (the pass and the copy on its queues).
-    #expect(t.groups.count == 1 && gpu.completed == 3)
-    #expect(t.submits.count == 3 && t.submits[2].group != t.submits[0].group)
-    #expect(t.submits[2].jobs.map { $0.queue } == [0, 1, 2, 0, 1, 2])
+    // Nothing more is submitted, and whoever waits for a later value's sync is let go.
+    #expect(throws: GPUError.lost) { try gpu.run(list(), signal: 3) }
+    #expect(throws: GPUError.lost) { try gpu.wait(2) }
+    #expect(t.submits.count == 2 && t.groups.isEmpty && gpu.completed == 3)
   }
 
   @Test func readbackMemoryAndATargetOnlyTheCPUReadsAreCachedAndMaintained() throws {

@@ -333,7 +333,7 @@ private func desc(_ f: PixelFormat = .rgba8, _ w: Int32 = 16, _ h: Int32 = 16, d
     #expect(invalid(pipeline(tess: true)))  // stages without a patch list
     #expect(invalid(pipeline(restart: true)))  // a list
     #expect(invalid(pipeline(topology: .lineList, restart: true)))
-    #expect(invalid(pipeline(spec: [SpecializationConstant(id: 1, value: 2), SpecializationConstant(id: 1, value: 3)])))
+    #expect(invalid(pipeline(spec: [SpecializationConstant(id: 1, uint32: 2), SpecializationConstant(id: 1, uint32: 3)])))
     var half = pipeline(topology: .patchList, patch: 3, tess: true)
     half.tessellationEvaluation = nil
     #expect(invalid(half))

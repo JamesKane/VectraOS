@@ -37,15 +37,10 @@ public struct EDID: Equatable, Sendable {
     name = ""
     preferred = nil
     for d in stride(from: 54, to: 126, by: 18) {
-      let pixelClock = Int(bytes[d]) | Int(bytes[d + 1]) << 8  // 10 kHz
-      if pixelClock != 0 {
-        guard preferred == nil else { continue }
-        let w = Int(bytes[d + 2]) | Int(bytes[d + 4] >> 4) << 8
-        let hBlank = Int(bytes[d + 3]) | Int(bytes[d + 4] & 0xF) << 8
-        let h = Int(bytes[d + 5]) | Int(bytes[d + 7] >> 4) << 8
-        let vBlank = Int(bytes[d + 6]) | Int(bytes[d + 7] & 0xF) << 8
-        let total = (w + hBlank) * (h + vBlank)
-        preferred = (w, h, total == 0 ? 0 : Int((Int64(pixelClock) * 10_000_000 + Int64(total / 2)) / Int64(total)))
+      if bytes[d] != 0 || bytes[d + 1] != 0 {
+        if preferred == nil, let m = Self.detailed(bytes, d) {
+          preferred = (Int(m.hActive), Int(m.vActive), Int(m.refresh))
+        }
       } else if bytes[d + 3] == 0xFC {
         // Up to 13 characters, ended by a line feed, padded with spaces.
         var text: [UInt8] = []
@@ -122,11 +117,13 @@ extension EDID {
     var ctaDetailed: [ModeTiming] = [], videoCodes: [UInt8] = []
     for b in 1..<(bytes.count / 128) where bytes[b * 128] == 0x02 {
       let base = b * 128, dtds = Int(bytes[base + 2])
-      // Data blocks from byte 4 up to the detailed timings: video (tag 2)'s codes.
+      // Data blocks from byte 4 up to the detailed timings (within the block,
+      // whatever byte 2 says): video (tag 2)'s codes.
       var i = base + 4
-      while dtds >= 4, i < base + dtds {
+      let end = base + min(dtds, 127)
+      while dtds >= 4, i < end {
         let tag = bytes[i] >> 5, length = Int(bytes[i] & 0x1F)
-        if tag == 2 { for c in bytes[(i + 1)..<min(i + 1 + length, base + dtds)] { videoCodes.append(c & 0x7F) } }
+        if tag == 2 { for c in bytes[(i + 1)..<min(i + 1 + length, end)] { videoCodes.append(c & 0x7F) } }
         i += 1 + length
       }
       var d = base + dtds

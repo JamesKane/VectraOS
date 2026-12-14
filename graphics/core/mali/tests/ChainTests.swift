@@ -205,7 +205,7 @@ func chainUse(_ words: [UInt64], address: UInt64) -> (waits: [UInt64], adds: Int
     var held: [Region] = []
     let first = try gpu.snapshotHeap(held: &held)
     #expect(try gpu.snapshotHeap(held: &held) === first && held.isEmpty)
-    gpu.samplerWords[0] = 1
+    try gpu.writeSampler(1, SamplerDescriptor(filter: .linear))
     let second = try gpu.snapshotHeap(held: &held)
     // A new copy, and the old one goes with the submission that replaced it.
     #expect(second !== first && held.count == 1 && held[0] === first)

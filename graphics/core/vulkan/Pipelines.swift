@@ -45,22 +45,19 @@ extension VulkanDevice {
     return unsafe m!
   }
 
-  /// The specialization of a stage: each constant's value, as the 32 bits its id names.
+  /// The specialization of a stage: each constant's value, in the bytes of its size.
   private func specialization(_ constants: [SpecializationConstant], _ s: Scratch) -> UnsafePointer<VkSpecializationInfo>? {
     if constants.isEmpty { return nil }
     var entries: [VkSpecializationMapEntry] = []
-    var data: [UInt32] = []
+    var data: [UInt8] = []
     for k in constants {
-      // A value with bits past the 32nd is a 64-bit constant (the core's value is 64 bits and doesn't say); the rest are 32.
-      let wide = k.value >> 32 != 0
-      entries.append(VkSpecializationMapEntry(constantID: k.id, offset: UInt32(data.count * 4), size: wide ? 8 : 4))
-      data.append(UInt32(truncatingIfNeeded: k.value))
-      if wide { data.append(UInt32(truncatingIfNeeded: k.value >> 32)) }
+      entries.append(VkSpecializationMapEntry(constantID: k.id, offset: UInt32(data.count), size: k.size))
+      for byte in 0..<k.size { data.append(UInt8(truncatingIfNeeded: k.value >> (8 * byte))) }
     }
     var info = unsafe VkSpecializationInfo()
     unsafe info.mapEntryCount = UInt32(entries.count)
     unsafe info.pMapEntries = unsafe UnsafePointer(s.array(entries))
-    unsafe info.dataSize = data.count * 4
+    unsafe info.dataSize = data.count
     unsafe info.pData = unsafe UnsafeRawPointer(s.array(data))
     return unsafe UnsafePointer(s.make(info))
   }
@@ -244,6 +241,7 @@ extension VulkanDevice {
     let c = vk.commands
     if !constants.isEmpty && !limits.features.specializationConstants { throw .unsupported("specialization constants") }
     if let e = subgroups.check(limits: limits) { throw e }
+    if let e = SpecializationConstant.check(constants, against: spirv) { throw e }
     let module = try shaderModule(spirv)
     defer { unsafe c.vkDestroyShaderModule!(device, module, nil) }
     let s = Scratch()

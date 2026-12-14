@@ -178,11 +178,8 @@ import Sys
 /// events, the address spaces' faults and the GPU block's (faults, reset and cache
 /// clean completions).
 func serveInterrupts(_ core: MaliCore, _ server: CSFServer<MaliDevice>, resources: inout DeviceResources) {
-  let next: @Sendable () -> Int64? = {
-    let watchdog = core.nextWatchdog
-    guard let wake = server.nextWake else { return watchdog }
-    return min(Int64(truncatingIfNeeded: wake), watchdog)
-  }
+  // The threads only answer their lines: the times are the clock thread's, below.
+  let next: @Sendable () -> Int64? = { nil }
   var threads: [(String, InterruptThread)] = []
   var missing = ""
   // The GPU block's line (index 2, panthor 11 section 11.4): where it can't be had, the faults are read
@@ -215,6 +212,7 @@ func serveInterrupts(_ core: MaliCore, _ server: CSFServer<MaliDevice>, resource
     core.served = "polled every 2 ms: no interrupt for " + missing
   }
   server.lock.unlock()
+  _ = try? Thread.spawn { server.clock(watchdog: { core.nextWatchdog }) }.release()
   if !missing.isEmpty {
     _ = try? Thread.spawn {
       while true {

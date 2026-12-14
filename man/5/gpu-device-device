@@ -24,6 +24,7 @@ Protocol `todhchai.gpu.device.Device`, version 1, of library `GPUDeviceIPC`, its
   command-stream GPU's own, whose context speaks `GPUCSFIPC.Context`).
 : `open`
   A context on capset `capset`: its channel, which speaks Context.
+  `unavailable` where the driver limits its contexts and one more would pass the limit.
 
 @node layouts Message layouts
 

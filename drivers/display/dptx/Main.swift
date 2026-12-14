@@ -237,8 +237,11 @@ final class Sink: @unchecked Sendable {
   /// while it is firmware's.
   var timing: StreamTiming?
   var started = 0, lastStart = ""
-  /// The link's clients: each one's server, and the changes it was told of.
-  var clients: [(server: UInt64, told: Int)] = []
+  /// The link's clients: each one's number and server, and the changes it
+  /// was told of.
+  var clients: [(client: UInt32, server: UInt64, told: Int)] = []
+  /// Who may stop and start the stream: the first connection that did.
+  var holders = Holders(1)
   nonisolated(unsafe) static var dispatcher: IPCDispatcher?
   /// The syncs' polarity as sent: as the mode has them, as firmware
   /// sends them.
@@ -252,34 +255,12 @@ final class Sink: @unchecked Sendable {
   func read(_ core: Core) {
     var aux = core
     hpd = core.hpd
-    failure = ""
-    guard hpd else {
-      capabilities = nil
-      count = 0
-      edid = []
-      return
-    }
-    do throws(AUXError) {
-      // A sink just plugged may take up to 500 ms to answer (DisplayPort).
-      var caps: [UInt8] = []
-      for attempt in 0..<5 {
-        do throws(AUXError) {
-          caps = try aux.readDPCD(0x000, count: 16)
-          break
-        } catch {
-          if attempt == 4 { throw error }
-          sleep(until: Clock.monotonic() + 100_000_000)
-        }
-      }
-      let c = SinkCapabilities(caps)
-      capabilities = c
-      rawCapabilities = caps
-      count = sinkCount(try aux.readDPCD(0x200, count: 1)[0])
-      // A branch with no sink behind it has no EDID to give.
-      edid = c.branch && count == 0 ? [] : try aux.readEDID()
-    } catch {
-      failure = error.name
-    }
+    let r = hpd ? SinkReading.read(&aux) { sleep(until: Clock.monotonic() + 100_000_000) } : SinkReading()
+    capabilities = r.capabilities
+    rawCapabilities = r.rawCapabilities
+    count = r.count
+    edid = r.edid
+    failure = r.failure?.name ?? ""
   }
 
   var text: String {
@@ -369,17 +350,13 @@ final class Sink: @unchecked Sendable {
       if let a = core.adapter { a.store(VideoAdapter.pipeline0, a.load(VideoAdapter.pipeline0) & ~VideoAdapter.fieldMask) }
       return
     }
-    guard from.lanes > 0, to.lanes > 0, from != to else { return }
-    let old = UInt64(LinkMath.symbolClock(from.rate)) * UInt64(from.lanes)
-    let new = UInt64(LinkMath.symbolClock(to.rate)) * UInt64(to.lanes)
-    let tu = core.regs.load32(DPTXRegisters.transferUnit)
-    // Rounded up: a transfer unit short of the stream's data overflows.
-    let sixteenths = ((UInt64(tu >> 16 & 0xFF) * 16 + UInt64(tu >> 24 & 0xF)) * old + new - 1) / new
+    guard from != to,
+      let scaled = LinkMath.rescaled(transferUnit: core.regs.load32(DPTXRegisters.transferUnit),
+                                     window: core.regs.load32(DPTXRegisters.secondaryDataWindow), from: from, to: to)
+    else { return }
     core.regs.store32(DPTXRegisters.transferUnit, 64)
-    core.regs.store32(DPTXRegisters.transferUnit, 64 | UInt32(sixteenths / 16 & 0xFF) << 16 | UInt32(sixteenths % 16) << 24)
-    let window = UInt64(core.regs.load32(DPTXRegisters.secondaryDataWindow))
-    core.regs.store32(DPTXRegisters.secondaryDataWindow,
-                      UInt32(truncatingIfNeeded: window * UInt64(LinkMath.symbolClock(to.rate)) / UInt64(LinkMath.symbolClock(from.rate))))
+    core.regs.store32(DPTXRegisters.transferUnit, scaled.transferUnit)
+    core.regs.store32(DPTXRegisters.secondaryDataWindow, scaled.window)
     let width = core.regs.load32(DPTXRegisters.hResolution)
     core.regs.store32(DPTXRegisters.userDataCount, (width * 3 + UInt32(to.lanes) - 1) / UInt32(to.lanes))
   }
@@ -584,12 +561,14 @@ func rateCode(_ name: [UInt8]) -> UInt8? {
     var lines = probed.lines
     let core = probed.core, sink = probed.sink
     if let core, let sink {
-      sink.lock.withLock { sink.read(core) }
-      // Only HPD's two interrupts, after the cause firmware left is read away.
+      // Only HPD's two interrupts, after the cause firmware left is read away,
+      // and both before the sink is: a change meanwhile is then heard.
       _ = core.regs.load32(DPTXRegisters.interruptCause)
-      if let handle = try? resources.interrupt() {
+      let handle = try? resources.interrupt()
+      if handle != nil { core.regs.store32(DPTXRegisters.interruptMask, DPTXRegisters.hpdOnlyMask) }
+      sink.lock.withLock { sink.read(core) }
+      if let handle {
         let raw = handle.release()
-        core.regs.store32(DPTXRegisters.interruptMask, DPTXRegisters.hpdOnlyMask)
         _ = try? Thread.spawn { watch(raw, core, sink) }.release()
         lines.append("watching hpd")
       } else {
@@ -628,6 +607,8 @@ func rateCode(_ name: [UInt8]) -> UInt8? {
       // `train RATE LANES`: the link at another rate, the stream kept.
       tree.text("ctl", read: { "" }, write: { (text: String) throws(NodeError) in
         guard let sink, let core else { throw .io }
+        // The link's owner alone changes it (a display engine's driver holds it from its start).
+        if sink.lock.withLock({ sink.holders.held(0) }) { throw .denied }
         for line in text.utf8.split(separator: 0x0A) {
           let w = line.split(separator: 0x20).map { Array($0) }
           guard w.count == 3, w[0] == Array("train".utf8), let rate = rateCode(w[1]),
@@ -641,19 +622,19 @@ func rateCode(_ name: [UInt8]) -> UInt8? {
       Sink.dispatcher = dispatcher
       tree.service("link") { (channel: consuming Handle) throws(Status) in
         guard let sink, let core else { throw .notSupported }
-        let c = LinkClient()
-        let told = sink.lock.withLock { sink.changes }
-        c.id = try dispatcher.add(DisplayLinkIPC.LinkServer(channel: channel, impl: LinkSession(sink: sink, core: core))) {
+        let (client, told) = sink.lock.withLock { (sink.holders.newClient(), sink.changes) }
+        let session = LinkSession(sink: sink, core: core, client: client)
+        let server = try dispatcher.add(DisplayLinkIPC.LinkServer(channel: channel, impl: session)) {
           (s: inout DisplayLinkIPC.LinkServer<LinkSession>) throws(IPCError<Never>) in
           let tell = sink.lock.withLock { () -> Bool in
-            guard let i = sink.clients.firstIndex(where: { $0.server == c.id }), sink.clients[i].told != sink.changes
+            guard let i = sink.clients.firstIndex(where: { $0.client == client }), sink.clients[i].told != sink.changes
             else { return false }
             sink.clients[i].told = sink.changes
             return true
           }
           if tell { try DisplayLinkIPC.LinkEventSender.sendSinkChanged(on: s.connection) }
         }
-        sink.lock.withLock { sink.clients.append((c.id, told)) }
+        sink.lock.withLock { sink.clients.append((client, server, told)) }
       }
       guard let export = start.export() else { Process.exit(code: 2) }
       try tree.serve(export)
@@ -665,18 +646,23 @@ func rateCode(_ name: [UInt8]) -> UInt8? {
   }
 }
 
-/// A link client's server id, once added.
-final class LinkClient: @unchecked Sendable {
-  var id: UInt64 = 0
-}
-
-/// One client's view of the link.
+/// One client's view of the link. The first to stop or start the stream owns
+/// that until its connection closes; the reads are open to all.
 final class LinkSession: DisplayLinkIPC.LinkHandler, @unchecked Sendable {
   let state: Sink
   let core: Core
-  init(sink: Sink, core: Core) {
+  let client: UInt32
+  init(sink: Sink, core: Core, client: UInt32) {
     state = sink
     self.core = core
+    self.client = client
+  }
+
+  deinit {
+    state.lock.withLock {
+      state.holders.release(client)
+      state.clients.removeAll { $0.client == client }
+    }
   }
 
   func sink() -> DisplayLinkIPC.Sink {
@@ -692,13 +678,21 @@ final class LinkSession: DisplayLinkIPC.LinkHandler, @unchecked Sendable {
     }
   }
 
-  func stop() { state.lock.withLock { _ = state.stopStream(core) } }
+  func stop() {
+    state.lock.withLock {
+      guard state.holders.claim(0, client) else { return }
+      _ = state.stopStream(core)
+    }
+  }
 
   func start(timing: DisplayLinkIPC.Timing) throws(DisplayLinkIPC.LinkError) {
     let t = StreamTiming(clock: timing.clock, hActive: timing.hActive, hSyncStart: timing.hSyncStart,
                          hSyncEnd: timing.hSyncEnd, hTotal: timing.hTotal, vActive: timing.vActive,
                          vSyncStart: timing.vSyncStart, vSyncEnd: timing.vSyncEnd, vTotal: timing.vTotal,
                          hPositive: timing.flags & 1 != 0, vPositive: timing.flags & 2 != 0)
-    try state.lock.withLock { () throws(DisplayLinkIPC.LinkError) in try state.start(core, t) }
+    try state.lock.withLock { () throws(DisplayLinkIPC.LinkError) in
+      guard state.holders.claim(0, client) else { throw .invalid }
+      try state.start(core, t)
+    }
   }
 }

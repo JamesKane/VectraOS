@@ -59,6 +59,9 @@ func edidBlock(extensions: UInt8 = 0) -> [UInt8] {
   b[59] = UInt8(2160 & 0xFF)
   b[60] = 62
   b[61] = UInt8(2160 >> 8) << 4
+  b[62] = 48  // horizontal front porch and sync, then both of the vertical's
+  b[63] = 32
+  b[64] = 3 << 4 | 5
   // Monitor name descriptor.
   b[72 + 3] = 0xFC
   let name = Array("U2720Q\n      ".utf8)

@@ -2,13 +2,14 @@
 
 // bin/virtio-gpu (D120, after todhchai's): the driver host for a virtio
 // GPU (Virtual I/O Device 1.2 §5.7), its 2D part, serving the display
-// class (`DisplayDeviceIPC.Display`, version 2):
+// class (`DisplayDeviceIPC.Display`, version 5), its images and scanouts
+// their connections' (Session.swift):
 //
 // - outputs: GET_DISPLAY_INFO's scanouts, and GET_EDID's bytes;
 // - attach: a 2D resource (B8G8R8X8) over the client's VMO, its pages
 //   pinned through the BTI as the resource's backing;
-// - show: SET_SCANOUT; flush: TRANSFER_TO_HOST_2D, then RESOURCE_FLUSH,
-//   for each damaged rectangle;
+// - show and present: SET_SCANOUT; flush and present: TRANSFER_TO_HOST_2D,
+//   then RESOURCE_FLUSH, for each damaged rectangle;
 // - outputsChanged: the device's VIRTIO_GPU_EVENT_DISPLAY, from its
 //   configuration change interrupt, to every client.
 //
@@ -53,12 +54,17 @@ final class Shared: @unchecked Sendable {
   let lock = Lock()
   /// Display events seen, and those each client was told of.
   var events = 0
-  var clients: [(server: UInt64, told: Int)] = []
+  var clients: [(client: UInt32, server: UInt64, told: Int)] = []
   var interrupts = 0
 }
 
 /// The device, as the dispatcher's thread drives it.
-@safe final class GPUDevice: DisplayDeviceIPC.DisplayHandler, @unchecked Sendable {
+@safe final class GPUDevice: DisplayEngine, @unchecked Sendable {
+  /// Who holds each scanout (Session.swift).
+  var holders = Holders(GPU.maxScanouts)
+  /// Images let go of that the device may still reach: pinned until it
+  /// answers that it can't.
+  var stuck: [Image] = []
   let queue: SplitQueue
   let pci: PCIDevice
   let notifyAt: Int
@@ -75,10 +81,9 @@ final class Shared: @unchecked Sendable {
   /// What each scanout shows, as `show` and `present` set it.
   var showing = [UInt32](repeating: 0, count: GPU.maxScanouts)
   var failures = 0, flushes = 0
-  /// The queue, `answered` and the fences, both threads' (see above).
+  /// The queue, `area` and the fences, both threads' (see above).
   let lock = Lock()
-  /// Whether the request in the request area has been answered.
-  var answered = false
+  var area = GPU.RequestArea()
   // The 3D side (Context3D.swift).
   static let slotSize = 128, slotCount = 24
   /// Fence requests (at 0) and their answers (at 64), a slot each.
@@ -116,7 +121,7 @@ final class Shared: @unchecked Sendable {
     lock.withLock {
       for c in queue.completed() {
         if c.address == request.bus {
-          answered = true
+          area.answered()
         } else if c.address >= slab.bus, c.address < slab.bus + UInt64(Self.slotCount * Self.slotSize) {
           completeFence(Int((c.address - slab.bus) / UInt64(Self.slotSize)))
         }
@@ -124,15 +129,18 @@ final class Shared: @unchecked Sendable {
     }
   }
 
-  /// Harvests, waits for the next interrupt (at most 1 ms: a lost one
-  /// costs a poll), harvests again; false past `deadline`.
-  func waitForInterrupt(deadline: Int64) -> Bool {
-    harvest()
+  /// Harvests, waits for the next interrupt unless `done` already (at most
+  /// 1 ms: a lost one costs a poll), harvests again; false past `deadline`.
+  func waitForInterrupt(deadline: Int64, done: () -> Bool = { false }) -> Bool {
     let b = Handle(raw: bell)  // borrowed
+    // Read before the harvest: a ring after it is waited for no longer.
     let rung = (try? Counter.read(b)) ?? 0
-    _ = try? Counter.wait(b, until: rung + 1, deadline: min(deadline, Clock.monotonic() + 1_000_000))
-    _ = b.release()
     harvest()
+    if !done() {
+      _ = try? Counter.wait(b, until: rung + 1, deadline: min(deadline, Clock.monotonic() + 1_000_000))
+      harvest()
+    }
+    _ = b.release()
     return Clock.monotonic() < deadline
   }
 
@@ -143,18 +151,24 @@ final class Shared: @unchecked Sendable {
     return ok
   }
 
-  /// One request and its response (`size` bytes of it).
+  /// One request and its response (`size` bytes of it). A request the
+  /// device never answered keeps the area: later ones wait, and time out.
   func send(_ bytes: [UInt8], response size: Int) throws(Status) -> [UInt8] {
     guard bytes.count <= request.size, size <= response.size else { throw .outOfRange }
-    lock.withLock { answered = false }
+    let deadline = Clock.monotonic() + 1_000_000_000
+    let free = { !self.lock.withLock { self.area.inFlight } }
+    while !free() && waitForInterrupt(deadline: deadline, done: free) {}
+    guard lock.withLock({ area.begin() }) else { throw .timedOut }
     let base = unsafe UnsafeMutableRawPointer(bitPattern: request.address)!
     bytes.withUnsafeBytes { unsafe base.copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
     guard submit([Buffer(address: request.bus, length: UInt32(bytes.count), deviceWrites: false),
                   Buffer(address: response.bus, length: UInt32(size), deviceWrites: true)])
-    else { throw .noResources }
-    let deadline = Clock.monotonic() + 1_000_000_000
-    while !lock.withLock({ answered }) && waitForInterrupt(deadline: deadline) {}
-    guard lock.withLock({ answered }) else { throw .timedOut }
+    else {
+      lock.withLock { area.answered() }
+      throw .noResources
+    }
+    while !free() && waitForInterrupt(deadline: deadline, done: free) {}
+    guard free() else { throw .timedOut }
     let out = unsafe UnsafeRawPointer(bitPattern: response.address)!
     return (0..<size).map { unsafe out.load(fromByteOffset: $0, as: UInt8.self) }
   }
@@ -170,6 +184,22 @@ final class Shared: @unchecked Sendable {
   func readScanouts() {
     if let r = try? send(GPU.getDisplayInfo(), response: GPU.displayInfoSize), let modes = GPU.displayInfo(r) {
       scanouts = modes
+    }
+  }
+
+  /// The device's last word on an image: whether it reaches its pages no
+  /// longer.
+  func release(_ resource: UInt32) -> Bool {
+    _ = try? send(GPU.detachBacking(resource: resource), response: GPU.headerSize)
+    guard let r = try? send(GPU.unref(id: resource), response: GPU.headerSize) else { return false }
+    return GPU.released(r)
+  }
+
+  /// Unpins what the device has let go of.
+  func reap() {
+    var i = 0
+    while i < stuck.count {
+      if release(stuck[i].id) { stuck.remove(at: i) } else { i += 1 }  // removing unpins
     }
   }
 
@@ -219,6 +249,11 @@ final class Shared: @unchecked Sendable {
       try command(GPU.createResource(id: id, width: width, height: height))
       try command(GPU.attachBacking(resource: id, pages: pinned.addresses, page: 4096))
     } catch {
+      guard release(id) else {
+        // The device didn't answer: it may hold the pages yet.
+        stuck.append(Image(id: id, width: width, height: height, vmo: vmo, pmt: pinned.pmt))
+        throw error
+      }
       try? DMA.unpin(pmt: pinned.pmt)
       throw error
     }
@@ -228,10 +263,12 @@ final class Shared: @unchecked Sendable {
 
   func detach(image: UInt32) {
     guard let i = images.firstIndex(where: { $0.id == image }) else { return }
-    try? command(GPU.detachBacking(resource: image))
-    try? command(GPU.unref(id: image))
-    for o in showing.indices where showing[o] == image { showing[o] = 0 }
-    images.remove(at: i)  // unpins
+    for o in showing.indices where showing[o] == image {
+      try? command(GPU.setScanout(UInt32(o), resource: 0, GPU.Rect(x: 0, y: 0, width: 0, height: 0)))
+      showing[o] = 0
+    }
+    stuck.append(images.remove(at: i))
+    reap()
   }
 
   func show(output: UInt32, image: UInt32) throws(DisplayDeviceIPC.DisplayError) {
@@ -280,17 +317,11 @@ final class Shared: @unchecked Sendable {
     let whole = DisplayDeviceIPC.Area(x: 0, y: 0, width: img.width, height: img.height)
     var out: [GPU.Rect] = []
     for d in damage.isEmpty ? [whole] : damage {
-      guard d.x < img.width, d.y < img.height else { continue }
-      let r = GPU.Rect(x: d.x, y: d.y, width: min(d.width, img.width - d.x), height: min(d.height, img.height - d.y))
-      if r.width > 0, r.height > 0 { out.append(r) }
+      let r = DisplayRect(x: d.x, y: d.y, width: d.width, height: d.height).clipped(img.width, img.height)
+      if !r.isEmpty { out.append(GPU.Rect(x: r.x, y: r.y, width: r.width, height: r.height)) }
     }
     return out
   }
-}
-
-/// A client of `display`: its server's id, once added.
-final class Client: @unchecked Sendable {
-  var id: UInt64 = 0
 }
 
 @main struct VirtioGPUDriver {
@@ -414,19 +445,22 @@ final class Client: @unchecked Sendable {
           }
         }
         tree.service("display") { (channel: consuming Handle) throws(Status) in
-          let c = Client()
+          let session = DisplaySession(gpu) { client in
+            shared.lock.withLock { shared.clients.removeAll { $0.client == client } }
+          }
+          let client = session.client
           let told = shared.lock.withLock { shared.events }
-          c.id = try dispatcher.add(DisplayDeviceIPC.DisplayServer(channel: channel, impl: gpu)) {
-            (s: inout DisplayDeviceIPC.DisplayServer<GPUDevice>) throws(IPCError<Never>) in
+          let server = try dispatcher.add(DisplayDeviceIPC.DisplayServer(channel: channel, impl: session)) {
+            (s: inout DisplayDeviceIPC.DisplayServer<DisplaySession<GPUDevice>>) throws(IPCError<Never>) in
             let tell = shared.lock.withLock { () -> Bool in
-              guard let i = shared.clients.firstIndex(where: { $0.server == c.id }), shared.clients[i].told != shared.events
+              guard let i = shared.clients.firstIndex(where: { $0.client == client }), shared.clients[i].told != shared.events
               else { return false }
               shared.clients[i].told = shared.events
               return true
             }
             if tell { try DisplayDeviceIPC.DisplayEventSender.sendOutputsChanged(on: s.connection) }
           }
-          shared.lock.withLock { shared.clients.append((c.id, told)) }
+          shared.lock.withLock { shared.clients.append((client, server, told)) }
         }
       }
       guard let export = start.export() else { Process.exit(code: 2) }
