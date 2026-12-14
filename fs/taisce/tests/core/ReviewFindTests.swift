@@ -4,7 +4,7 @@
 // wave 3). Each fails until its finding is fixed. Those that would trap the
 // test process run in an exit test.
 
-import Taisce
+@testable import Taisce
 import Testing
 
 /// The whole of a stream from `from` to `to`.
@@ -83,6 +83,7 @@ func withoutEnd(_ stream: [UInt8]) -> [UInt8] { Array(stream.dropLast(13)) }
     try a.unlink(root, n("brief"), now: 5)
     let three = try a.takeSnapshot(now: noon + 2)
     #expect(throws: Never.self) { try transfer(&a, from: one, to: three, &b, into: into) }
+    #expect(throws: Never.self, "nor the next try") { try transfer(&a, from: one, to: three, &b, into: into) }
   }
 
   @Test func aDataRecordPastTheLargestOffsetIsRefused() async {
@@ -217,6 +218,20 @@ func withoutEnd(_ stream: [UInt8]) -> [UInt8] { Array(stream.dropLast(13)) }
     }
   }
 
+  /// The stuck back-fill then stops every receive: receiving back-fills
+  /// whatever is building first.
+  @Test func aStuckIndexDoesNotStopReceiving() throws {
+    var a = try newFS()
+    let one = try a.takeSnapshot(now: noon)
+    var b = try newFS()
+    let f = try b.create(root, n("f"), .file, mode: 0o644, now: 2)
+    try b.setAttribute(f, n("user:b"), .bytes([UInt8](repeating: 0, count: 1000)), now: 2)
+    try b.declareIndex(n("user:b"), .bytes)
+    let into = try b.create(root, n("recv"), .directory, mode: 0o755, now: 2)
+    #expect(throws: Never.self) { try transfer(&a, from: nil, to: one, &b, into: into) }
+  }
+
+
   /// A change refused on a snapshot's view takes no journal number.
   @Test func aRefusedChangeLeavesNoGapInTheJournal() throws {
     var fs = try newFS()
@@ -275,31 +290,7 @@ func withoutEnd(_ stream: [UInt8]) -> [UInt8] { Array(stream.dropLast(13)) }
   }
 }
 
-/// A passphrase slot as a disk could hold it: a superblock is read, and
-/// its keybag with it, before anything can authenticate either.
-@Suite struct TaisceReviewFindKeys {
-  @Test func aSlotOfNoIterationsDoesNotTrapUnlock() async {
-    await #expect(processExitsWith: .success) {
-      let key = VolumeKey([UInt8](repeating: 1, count: 32))
-      var slot = Keybag.Slot.passphrase(n("p"), key: key, salt: [UInt8](repeating: 2, count: 32), iterations: 1)
-      slot.iterations = 0
-      _ = Keybag([slot]).unlock(n("p"))
-    }
-  }
-
-  /// 56 bytes of 0xFF for an address decode as 56 replacement characters,
-  /// 168 bytes, which don't fit back into the slot.
-  @Test func anAddressThatIsNotUTF8DoesNotTrapUnlock() async {
-    await #expect(processExitsWith: .success) {
-      let key = VolumeKey([UInt8](repeating: 1, count: 32))
-      var slot = Keybag.Slot.passphrase(n("p"), key: key, salt: [UInt8](repeating: 2, count: 32), iterations: 1)
-      slot.address = String(decoding: [UInt8](repeating: 0xFF, count: 56), as: UTF8.self)
-      _ = Keybag([slot]).unlock(n("p"))
-    }
-  }
-}
-
-@Suite struct TaisceReviewFindNames {
+ struct TaisceReviewFindNames {
   /// A user's own index of the receiver's name, of another kind.
   @Test func aUsersIndexDoesNotBreakReceiving() throws {
     var a = try newFS()
@@ -315,5 +306,30 @@ func withoutEnd(_ stream: [UInt8]) -> [UInt8] { Array(stream.dropLast(13)) }
     do { try transfer(&a, from: one, to: two, &b, into: into) } catch { return }
     let got = try b.read(try b.lookup(into, n("f")), offset: 0, count: 16)
     #expect(got == Array(pattern(1, 20_000).prefix(16)))
+  }
+}
+
+/// The same from a superblock's own bytes (`Superblock.decode` hands them
+/// to `Keybag.decode`): slot 0's iterations at byte 4, its address at 200.
+@Suite struct TaisceReviewFindKeyBytes {
+  static func slotBytes() -> [UInt8] {
+    let key = VolumeKey([UInt8](repeating: 1, count: 32))
+    return Keybag([.passphrase(n("p"), key: key, salt: [UInt8](repeating: 2, count: 32), iterations: 1)]).encode()
+  }
+
+  @Test func noIterationsReadFromDiskDoesNotTrapUnlock() async {
+    await #expect(processExitsWith: .success) {
+      var b = TaisceReviewFindKeyBytes.slotBytes()
+      for i in 4..<8 { b[i] = 0 }
+      _ = Keybag.decode(b, at: 0).unlock(n("p"))
+    }
+  }
+
+  @Test func anAddressReadFromDiskDoesNotTrapUnlock() async {
+    await #expect(processExitsWith: .success) {
+      var b = TaisceReviewFindKeyBytes.slotBytes()
+      for i in 200..<256 { b[i] = 0xFF }
+      _ = Keybag.decode(b, at: 0).unlock(n("p"))
+    }
   }
 }
