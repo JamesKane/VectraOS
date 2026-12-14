@@ -60,8 +60,6 @@ public final class FsService: @unchecked Sendable {
   /// (Control.swift).
   var requests: [ControlRequest] = []
   let requestBell: Handle
-  /// Rung each time a `sync` has been run (Control.swift).
-  let syncDone: Handle
   static let syncPatience: Int64 = 4_000_000_000
   /// An encrypted volume's key, which a new slot wraps; nil for a plain one.
   let volumeKey: VolumeKey?
@@ -111,7 +109,6 @@ public final class FsService: @unchecked Sendable {
     committer = try Committer(bell: try bell.duplicate(), delay: Self.commitDelay)
     let asked = try Counter.create()
     requestBell = try asked.duplicate()
-    syncDone = try Counter.create()
     // A strong capture (no weak references in tier 0): the service lasts
     // as long as its process.
     try dispatcher.watch(bell, signals: Signals.positive) { [self] _ in
@@ -255,9 +252,11 @@ public final class FsService: @unchecked Sendable {
 
   /// A channel to `ino`: Directory or File, as it is (`isDirectory`, if
   /// the caller has just looked).
-  func channel(_ ino: UInt64, writable: Bool = true, confined: Bool = false, isDirectory known: Bool? = nil)
-    throws(NodeError) -> Handle
+  func channel(_ ino: UInt64, writable: Bool = true, confined: Bool = false, isDirectory known: Bool? = nil,
+               grant: Grant? = nil) throws(NodeError) -> Handle
   {
+    let grant = grant ?? Grant()
+    guard grant.channels < Grant.channelLimit else { throw .denied }
     let isDirectory: Bool
     if let known {
       isDirectory = known
@@ -266,7 +265,7 @@ public final class FsService: @unchecked Sendable {
     }
     do throws(Status) {
       let ends = try Channel.create()
-      try serve(ends.b, ino, writable: writable, confined: confined, isDirectory: isDirectory)
+      try serve(ends.b, ino, writable: writable, confined: confined, isDirectory: isDirectory, grant: grant)
       return ends.a
     } catch {
       throw .io
@@ -274,32 +273,44 @@ public final class FsService: @unchecked Sendable {
   }
 
   /// Serves `ino` on `channel`: Directory or File, as `isDirectory` says.
-  func serve(_ channel: consuming Handle, _ ino: UInt64, writable: Bool, confined: Bool, isDirectory: Bool)
-    throws(Status)
+  func serve(_ channel: consuming Handle, _ ino: UInt64, writable: Bool, confined: Bool, isDirectory: Bool,
+             grant: Grant = Grant()) throws(Status)
   {
-    let session = FsSession(ino: ino, service: self, file: !isDirectory, writable: writable, confined: confined)
+    guard grant.channels < Grant.channelLimit else { throw .noResources }
+    let session = FsSession(ino: ino, service: self, file: !isDirectory, writable: writable, confined: confined,
+                            grant: grant)
     let id: UInt64
     if isDirectory {
       id = try dispatcher.add(FsIPC.DirectoryServer(channel: channel, impl: DirectorySession(session: session, end: FsSessionEnd(session)))) {
         (s: inout FsIPC.DirectoryServer<DirectorySession>) throws(IPCError<Never>) in
-        for c in session.takePending() { try NodeIPC.NodeEventSender.sendChanged(c, on: s.connection) }
+        for c in session.changesToSend(s.connection) { try NodeIPC.NodeEventSender.sendChanged(c, on: s.connection) }
       }
     } else {
       id = try dispatcher.add(FsIPC.FileServer(channel: channel, impl: FileSession(session: session, end: FsSessionEnd(session)))) {
         (s: inout FsIPC.FileServer<FileSession>) throws(IPCError<Never>) in
-        for c in session.takePending() { try NodeIPC.NodeEventSender.sendChanged(c, on: s.connection) }
+        for c in session.changesToSend(s.connection) { try NodeIPC.NodeEventSender.sendChanged(c, on: s.connection) }
       }
-      fs.opened(ino)  // an open file outlives its last name (an orphan)
     }
     session.id = id
-    sessions += 1
+    // Counted only now it is served: an end before this counts nothing.
+    count(session)
     render()
+  }
+
+  /// Counts an open session: its grant's channel, and a file held open, so
+  /// that it outlives its last name (an orphan).
+  func count(_ session: FsSession) {
+    session.counted = true
+    session.grant.channels += 1
+    sessions += 1
+    if session.file { fs.opened(session.ino) }
   }
 
   /// Fid `fid` of `owner`'s channel, at `ino`: a session of its own, with
   /// the channel's rights and no channel (`isDirectory`, if the caller
   /// has just looked).
   func openFid(_ fid: UInt32, _ ino: UInt64, of owner: FsSession, isDirectory known: Bool? = nil) throws(NodeError) {
+    guard owner.grant.channels < Grant.channelLimit else { throw .denied }
     let isDirectory: Bool
     if let known {
       isDirectory = known
@@ -307,10 +318,9 @@ public final class FsService: @unchecked Sendable {
       isDirectory = try node { (s: FsService) throws(TaisceError) in try s.fs.stat(ino).type == .directory }
     }
     let session = FsSession(ino: ino, service: self, file: !isDirectory, writable: owner.writable,
-                            confined: owner.confined)
+                            confined: owner.confined, grant: owner.grant)
     owner.fids.append((fid, session))
-    if !isDirectory { fs.opened(ino) }
-    sessions += 1
+    count(session)
     render()
   }
 
@@ -324,6 +334,14 @@ public final class FsService: @unchecked Sendable {
   /// A session's end, on the dispatcher's thread.
   func ended(_ session: FsSession) {
     session.closed = true
+    watchers.removeAll { w in
+      guard w.session === session else { return false }
+      w.session.grant.watches -= 1
+      return true
+    }
+    guard session.counted else { return }
+    session.counted = false
+    session.grant.channels -= 1
     sessions -= 1
     if session.file { try? fs.closed(session.ino) }
     render()
@@ -406,12 +424,11 @@ public final class FsService: @unchecked Sendable {
   func tell() {
     guard let records = try? fs.journal(after: journalSeen), let last = records.last else { return }
     journalSeen = last.seq
-    watchers.removeAll { $0.session.closed }
     var woken: [FsSession] = []
     for r in records {
       for w in watchers {
         if let change = Self.change(r, for: w.ino) {
-          w.session.pending.append(change)
+          w.session.changes.append(change)
           if !woken.contains(where: { $0 === w.session }) { woken.append(w.session) }
         }
       }
@@ -437,19 +454,25 @@ public final class FsService: @unchecked Sendable {
   }
 
   /// `session` watches `ino`, from the records after `seq` (0: none).
-  func watch(_ session: FsSession, _ ino: UInt64, since seq: UInt64) -> UInt64 {
-    if !watchers.contains(where: { $0.session === session && $0.ino == ino }) { watchers.append((session, ino)) }
+  func watch(_ session: FsSession, _ ino: UInt64, since seq: UInt64) throws(NodeError) -> UInt64 {
+    if !watchers.contains(where: { $0.session === session && $0.ino == ino }) {
+      guard session.grant.watches < Grant.watchLimit else { throw .denied }
+      session.grant.watches += 1
+      watchers.append((session, ino))
+    }
     let now = fs.nextSeq - 1
     guard seq > 0, seq < now else { return now }
     do throws(TaisceError) {
       let records = try fs.journal(after: seq)
       guard records.first?.seq == seq + 1 else { throw .journalTrimmed }
-      session.pending += records.prefix { $0.seq <= journalSeen }.compactMap { Self.change($0, for: ino) }
+      for r in records.prefix(while: { $0.seq <= journalSeen }) {
+        if let change = Self.change(r, for: ino) { session.changes.append(change) }
+      }
     } catch {
-      session.pending.append(NodeIPC.Change(seq: now, node: ino, kind: .overflow, name: ""))
+      session.changes.append(NodeIPC.Change(seq: now, node: ino, kind: .overflow, name: ""))
     }
     // Sent once this reply has gone.
-    if !session.pending.isEmpty { dispatcher.wake(session.id) }
+    if !session.changes.isEmpty { dispatcher.wake(session.id) }
     return now
   }
 
@@ -463,19 +486,28 @@ public final class FsService: @unchecked Sendable {
 
   /// Starts a live query: the client's end of its channel, which hears
   /// the matches now, then `current`, then each change.
-  func live(_ text: String, scan: Bool) throws(FsIPC.FsError) -> Handle {
+  func live(_ text: String, scan: Bool, for grant: Grant) throws(FsIPC.FsError) -> Handle {
+    lives.removeAll { $0.closed }
+    guard grant.lives < Grant.liveLimit else { throw .noSpace }
     let query = try call { (s: FsService) throws(TaisceError) in try s.fs.live(Array(text.utf8), scan: scan) }
     do throws(Status) {
       let ends = try Channel.create()
-      let state = LiveState(query: query, text: text, scan: scan)
-      state.pending = query.results.map { added($0, seq: query.seq) }
-        + [FsIPC.QueryChange(kind: .current, node: 0, path: "", seq: query.seq)]
-      state.id = try dispatcher.add(FsIPC.LiveQueryServer(channel: ends.b, impl: LiveSession(state: state))) {
-        (s: inout FsIPC.LiveQueryServer<LiveSession>) throws(IPCError<Never>) in
-        let changes = state.pending
-        state.pending = []
-        for c in changes { try s.sendChanged(c) }
+      let state = LiveState(query: query, text: text, scan: scan, grant: grant)
+      state.all(matches(query))
+      let session = LiveSession(state: state, service: self)
+      state.id = try dispatcher.add(FsIPC.LiveQueryServer(channel: ends.b, impl: session)) {
+        [self] (s: inout FsIPC.LiveQueryServer<LiveSession>) throws(IPCError<Never>) in
+        let unread = (try? Channel.pending(s.connection.channel)) ?? ChangeQueue.cap
+        let room = ChangeQueue.cap - unread
+        guard room > 0 else { return }
+        // What overflowed is made up by running the query again.
+        if state.owesReset, let again = try? fs.live(Array(state.text.utf8), scan: state.scan) {
+          state.query = again
+          state.all([FsIPC.QueryChange(kind: .reset, node: 0, path: "", seq: again.seq)] + matches(again))
+        }
+        for c in state.take(room) { try s.sendChanged(c) }
       }
+      grant.lives += 1
       lives.append(state)
       dispatcher.wake(state.id)
       render()
@@ -489,9 +521,17 @@ public final class FsService: @unchecked Sendable {
     FsIPC.QueryChange(kind: .added, node: ino, path: path(ino), seq: seq)
   }
 
+  /// A query's matches and `current`.
+  func matches(_ query: LiveQuery) -> [FsIPC.QueryChange] {
+    query.results.map { added($0, seq: query.seq) }
+      + [FsIPC.QueryChange(kind: .current, node: 0, path: "", seq: query.seq)]
+  }
+
   /// Brings a live query up to date; if the journal no longer reaches it,
   /// runs it again: `reset`, its matches, `current`.
   func update(_ live: LiveState) {
+    // The rerun that is owed will say it all.
+    guard !live.owesReset else { return dispatcher.wake(live.id) }
     var changes: [FsIPC.QueryChange] = []
     do throws(TaisceError) {
       for u in try fs.update(&live.query) {
@@ -504,12 +544,11 @@ public final class FsService: @unchecked Sendable {
     } catch {
       guard let again = try? fs.live(Array(live.text.utf8), scan: live.scan) else { return }
       live.query = again
-      changes = [FsIPC.QueryChange(kind: .reset, node: 0, path: "", seq: again.seq)]
-        + again.results.map { added($0, seq: again.seq) }
-        + [FsIPC.QueryChange(kind: .current, node: 0, path: "", seq: again.seq)]
+      live.all([FsIPC.QueryChange(kind: .reset, node: 0, path: "", seq: again.seq)] + matches(again))
+      return dispatcher.wake(live.id)
     }
     guard !changes.isEmpty else { return }
-    live.pending += changes
+    live.add(changes)
     dispatcher.wake(live.id)
   }
 
@@ -566,8 +605,7 @@ public final class FsService: @unchecked Sendable {
     case .isDirectory: .isDirectory
     case .notEmpty: .notEmpty
     case .nameTooLong: .badName
-    case .invalid, .diverged, .unsupportedVersion: .invalid
-    case .tooLarge: .invalid
+    case .invalid, .diverged, .unsupportedVersion, .tooLarge: .invalid
     default: .io
     }
   }
@@ -603,7 +641,11 @@ final class FsSession {
   /// itself in its parent directory.
   let confined: Bool
   var id: UInt64 = 0
-  var pending: [NodeIPC.Change] = []
+  var changes = ChangeQueue()
+  /// What the channel it was opened from, and all it has opened, hold.
+  let grant: Grant
+  /// Counted in `sessions`, its grant and (a file's) the open files.
+  var counted = false
   /// Set when its server goes: watchers drop it then (no weak references
   /// in tier 0).
   var closed = false
@@ -613,7 +655,9 @@ final class FsSession {
   /// order: a process's few open files.
   var fids: [(fid: UInt32, session: FsSession)] = []
 
-  init(ino: UInt64, service: FsService, file: Bool, writable: Bool = true, confined: Bool = false) {
+  init(ino: UInt64, service: FsService, file: Bool, writable: Bool = true, confined: Bool = false,
+       grant: Grant) {
+    self.grant = grant
     self.ino = ino
     self.service = service
     self.file = file
@@ -627,10 +671,28 @@ final class FsSession {
     return nil
   }
 
-  func takePending() -> [NodeIPC.Change] {
-    defer { pending = [] }
-    return pending
+  /// Its watch's changes, as many as its channel's reader has room for.
+  func changesToSend(_ connection: borrowing IPCServerConnection) -> [NodeIPC.Change] {
+    guard !changes.isEmpty else { return [] }
+    return changes.take(unread: (try? Channel.pending(connection.channel)) ?? ChangeQueue.cap)
   }
+}
+
+/// What a client of one channel may hold open at once: its channels and
+/// fids, watches, live queries and mapped files. The channel a volume is
+/// opened from, and every channel and fid made from it (a clone, an open,
+/// a capability), share one. Past a limit the request is refused.
+final class Grant {
+  var channels = 0
+  var watches = 0
+  var lives = 0
+  /// The files it maps.
+  var mapped: [UInt64] = []
+
+  static let channelLimit = 4096
+  static let watchLimit = 256
+  static let liveLimit = 64
+  static let mapLimit = 1024
 }
 
 /// Held only by a session's server: when the dispatcher drops the server
@@ -654,25 +716,74 @@ final class LiveState {
   let scan: Bool
   var id: UInt64 = 0
   var pending: [FsIPC.QueryChange] = []
+  /// Of `pending`'s head, those of a match set, however many: the limit on
+  /// changes waiting is on those after it.
+  var matches = 0
+  /// Changes were dropped: the query runs again, and says so.
+  var owesReset = false
   var closed = false
+  let grant: Grant
 
-  init(query: LiveQuery, text: String, scan: Bool) {
+  init(query: LiveQuery, text: String, scan: Bool, grant: Grant) {
     self.query = query
     self.text = text
     self.scan = scan
+    self.grant = grant
+  }
+
+  /// A whole match set, in place of anything waiting.
+  func all(_ set: [FsIPC.QueryChange]) {
+    pending = set
+    matches = set.count
+    owesReset = false
+  }
+
+  /// Changes after those waiting; past the limit they are dropped, and a
+  /// rerun is owed.
+  func add(_ changes: [FsIPC.QueryChange]) {
+    guard pending.count - matches + changes.count <= ChangeQueue.cap else {
+      pending = []
+      matches = 0
+      owesReset = true
+      return
+    }
+    pending += changes
+  }
+
+  /// Up to `room` of those waiting, in order.
+  func take(_ room: Int) -> [FsIPC.QueryChange] {
+    let n = Swift.min(room, pending.count)
+    let out = Array(pending[0..<n])
+    pending.removeFirst(n)
+    matches = Swift.max(0, matches - n)
+    return out
   }
 }
 
-/// A live query's channel takes no requests; when it goes, so does the query.
+/// A live query's channel takes one request, `heard`; when it goes, so does
+/// the query.
 struct LiveSession: FsIPC.LiveQueryHandler {
   let owner: LiveOwner
-  init(state: LiveState) { owner = LiveOwner(state) }
+  let service: FsService
+  init(state: LiveState, service: FsService) {
+    owner = LiveOwner(state)
+    self.service = service
+  }
+
+  /// The reader has read some: send what waited for it.
+  mutating func heard() {
+    if !owner.state.pending.isEmpty || owner.state.owesReset { service.dispatcher.wake(owner.state.id) }
+  }
 }
 
 final class LiveOwner {
   let state: LiveState
   init(_ state: LiveState) { self.state = state }
-  deinit { state.closed = true }
+  deinit {
+    state.closed = true
+    state.grant.lives -= 1
+    state.pending = []
+  }
 }
 
 /// Rings `bell` `delay` after each request: a thread, asleep in the

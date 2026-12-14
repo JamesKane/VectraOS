@@ -381,6 +381,19 @@ public enum VMO {
     try Kernel.vmoDontNeed(vmo.raw, offset, UInt64(length))
   }
 
+  /// Commits the range's pages, asking a pager for those it owes and
+  /// waiting for them (CROI_VMO_OP_COMMIT): the pager's failure is thrown
+  /// here, not a fault at the access. Needs WRITE.
+  public static func commit(_ vmo: borrowing Handle, offset: UInt64, length: Int) throws(Status) {
+    try Kernel.vmoOpRange(vmo.raw, UInt64(CROI_VMO_OP_COMMIT), offset, UInt64(length))
+  }
+
+  /// Makes the range read as zeros (CROI_VMO_OP_ZERO): a pager VMO's whole
+  /// pages become zeros the pager isn't asked for. Needs WRITE.
+  public static func zero(_ vmo: borrowing Handle, offset: UInt64, length: Int) throws(Status) {
+    try Kernel.vmoOpRange(vmo.raw, UInt64(CROI_VMO_OP_ZERO), offset, UInt64(length))
+  }
+
   /// Writes the range's cached lines back to memory, for a device that
   /// doesn't snoop the CPU's caches to read (CROI_VMO_OP_CACHE_CLEAN).
   public static func cacheClean(_ vmo: borrowing Handle, offset: UInt64, length: Int) throws(Status) {

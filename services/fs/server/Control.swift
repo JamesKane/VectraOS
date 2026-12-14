@@ -19,8 +19,15 @@ enum ControlRequest {
   /// A swarm member's address and mcr key.
   case addSwarm(String, [UInt8])
   case removeSlot(Int)
-  /// `sync`: commit now, and ring `syncDone` once it has been.
-  case sync
+  /// `sync`: commit now, and ring its ticket once it has been.
+  case sync(SyncTicket)
+}
+
+/// One `sync`'s answer: whether its commit failed, set before `done` rings.
+final class SyncTicket: @unchecked Sendable {
+  let done: Handle
+  var failed = false
+  init(_ done: consuming Handle) { self.done = done }
 }
 
 extension FsService {
@@ -29,15 +36,18 @@ extension FsService {
     let words = Self.words(line)
     let request: ControlRequest
     if words == [Array("sync".utf8)] {
-      // Waits for the commit, so a write that returns says it is on the disk.
-      let before = (try? Counter.read(syncDone)) ?? 0
-      lock.withLock { requests.append(.sync) }
+      // Waits for the commit, so a write that returns says it is on the disk;
+      // one that failed is the write's error.
+      let ticket: SyncTicket
+      do throws(Status) { ticket = SyncTicket(try Counter.create()) } catch { throw .io }
+      lock.withLock { requests.append(.sync(ticket)) }
       try? Counter.add(requestBell, 1)
       do throws(Status) {
-        try Counter.wait(syncDone, until: before + 1, deadline: Clock.monotonic() + Self.syncPatience)
+        try Counter.wait(ticket.done, until: 1, deadline: Clock.monotonic() + Self.syncPatience)
       } catch {
         throw .io
       }
+      if lock.withLock({ ticket.failed }) { throw .io }
       return
     } else if words == [Array("snap".utf8)] {
       request = .snap
@@ -47,7 +57,10 @@ extension FsService {
       words[2] == Array("passphrase".utf8)
     {
       guard volumeKey != nil else { throw .unsupported }
-      request = .addPassphrase(Self.rest(line, after: 3))
+      // An empty passphrase (a newline ends the line) is one anyone knows.
+      let passphrase = Self.rest(line, after: 3)
+      guard !passphrase.isEmpty else { throw .invalid }
+      request = .addPassphrase(passphrase)
     } else if words.count == 5, words[0] == Array("slot".utf8), words[1] == Array("add".utf8),
       words[2] == Array("swarm".utf8), words[3].count <= Keybag.Slot.addressSize, let key = Self.unhex(words[4]),
       key.count == 32
@@ -110,10 +123,11 @@ extension FsService {
     }
     for request in asked {
       switch request {
-      case .sync:
+      case .sync(let ticket):
         let failed: TaisceError? = { do throws(TaisceError) { try commit(); return nil } catch { return error } }()
         noteRequest(failed == nil ? "sync done" : "sync failed: " + Self.words(failed!))
-        try? Counter.add(syncDone, 1)
+        lock.withLock { ticket.failed = failed != nil }
+        try? Counter.add(ticket.done, 1)
       case .snap:
         // Writes behind first: a snapshot is what's committed.
         let failed = writeBackAll()

@@ -216,13 +216,14 @@ struct SnapshotSession: NodeIPC.NodeHandler {
       } else {
         names = service.snapshotYears()
       }
-      let from = Int(clamping: cursor), to = Swift.min(names.count, from + limit)
+      // A cursor past the end lists nothing (and doesn't overflow below).
+      let from = Swift.min(Int(clamping: cursor), names.count), to = Swift.min(names.count, from + limit)
       var entries: [NodeIPC.Stat] = []
-      for i in from..<Swift.max(from, to) {
+      for i in from..<to {
         let child = try step(at, String(decoding: names[i], as: UTF8.self))
         entries.append(try stat(child, fields))
       }
-      return NodeIPC.DirBatch(entries: entries, next: UInt64(Swift.max(from, to)), done: to >= names.count)
+      return NodeIPC.DirBatch(entries: entries, next: UInt64(to), done: to >= names.count)
     case .node(let txg, let ino):
       // The cursor is one past the last entry's cookie, as fs's listings.
       let (found, entries) = try service.inSnapshot(txg) {
@@ -230,14 +231,22 @@ struct SnapshotSession: NodeIPC.NodeHandler {
         let found = try v.list(ino, after: cursor == 0 ? nil : cursor - 1, limit: limit)
         let inodes = try v.stats(found.rows.map { $0.ino })
         var entries: [NodeIPC.Stat] = []
+        var bytes = 0
         for i in found.indices {
-          entries.append(try Self.stat(&v, txg, found.rows[i].ino, inodes[i], Array(found.name(i)), fields))
+          let e = try Self.stat(&v, txg, found.rows[i].ino, inodes[i], Array(found.name(i)), fields)
+          let size = 64 + e.name.utf8.count + e.attributes.reduce(0) { $0 + 48 + $1.name.utf8.count + $1.value.count }
+          // Inside one message, entries sharing a cookie kept together.
+          if i > 0, bytes + size > FsService.largestReply, found.rows[i].cookie != found.rows[i - 1].cookie { break }
+          guard bytes + size <= FsService.largestReply else { throw .tooLarge }
+          bytes += size
+          entries.append(e)
         }
         return (found, entries)
       }
       let buckets = found.rows.reduce(into: [UInt64]()) { if $0.last != $1.cookie { $0.append($1.cookie) } }
-      let next = (found.rows.last?.cookie ?? cursor &- 1) &+ 1
-      return NodeIPC.DirBatch(entries: entries, next: next, done: buckets.count < limit)
+      let next = entries.isEmpty ? cursor : found.rows[entries.count - 1].cookie &+ 1
+      return NodeIPC.DirBatch(entries: entries, next: next,
+                              done: entries.count == found.rows.count && buckets.count < limit)
     }
   }
 

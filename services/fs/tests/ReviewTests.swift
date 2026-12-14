@@ -50,7 +50,10 @@ func answers(_ v: Volume) -> Bool {
   await #expect(processExitsWith: .success) {
     let v = try Volume(try Disk())
     var a = try v.ns.create("/data/a", kind: .file)
-    try v.ns.wstat("/data/a", NodeIPC.Wstat(size: 1 << 62))
+    // Past what is cached: refused.
+    #expect(throws: (any Error).self) { try v.ns.wstat("/data/a", NodeIPC.Wstat(size: 1 << 62)) }
+    // Sparse and within it, but more than memory() copies.
+    try v.ns.wstat("/data/a", NodeIPC.Wstat(size: 1 << 40))
     #expect(throws: (any Error).self) { _ = try a.memory(executable: false) }
     #expect(answers(v))
   }
@@ -113,10 +116,13 @@ func answers(_ v: Volume) -> Bool {
 @Test func aWriteIsKeptWhileManyFilesAreMapped() throws {
   let v = try Volume(try Disk(blocks: 8192))
   var root = FsIPC.DirectoryClient(channel: try v.root())
-  let files = FileCache(v.ns, capacity: 5000)
+  // Four clients, each at its own limit of mapped files.
+  let spaces = (0..<4).map { _ in Namespace() }
+  for ns in spaces { try ns.mount(try v.root(), at: "/data", create: true) }
+  let files = spaces.map { FileCache($0, capacity: 5000) }
   for i in 0..<4096 {
     _ = try root.makeFile("m\(i)")
-    _ = try files.read("/data/m\(i)", count: 1)
+    _ = try files[i / 1024].read("/data/m\(i)", count: 1)
   }
   #expect(v.service.mappedFiles == 4096)
   var a = try v.ns.create("/data/new", kind: .file)
@@ -229,20 +235,74 @@ func drain(_ end: borrowing Handle) -> Int {
 /// A client that reads nothing is never left more messages than a channel
 /// holds (3500): past that the kernel's policy exception kills the writer
 /// (channel(2), D213), and with it the file system. A watched directory's
-/// changes, and a live query's matches.
+/// changes stop at the limit with one `overflow`; a live query's matches
+/// wait, and all come to a reader that says it has read, as does the whole
+/// query again after more changes than wait.
 @Test func aClientThatReadsNothingIsNotWrittenPastTheLimit() throws {
   let v = try Volume(try Disk(blocks: 8192))
   var watcher = NodeIPC.NodeClient(channel: try v.root())
   _ = try watcher.run([.watch(since: 0)])
-  let watched = watcher.takeChannel()
   var root = FsIPC.DirectoryClient(channel: try v.root())
+  // Two: the first is answered after what was queued before it, the
+  // second after what that round queued.
+  func barrier() throws {
+    try root.sync()
+    try root.sync()
+  }
   for i in 0..<3600 { _ = try root.makeFile("f\(i)") }
-  try root.sync()  // answered after the changes before it were sent
-  #expect(drain(watched) <= 3500)
+  try barrier()
+  var seen: [NodeIPC.ChangeKind] = []
+  while let e = try? watcher.nextEvent(deadline: 0) { if case .changed(let c) = e { seen.append(c.kind) } }
+  #expect(seen.count == ChangeQueue.cap + 1)
+  #expect(seen.last == .overflow)
+  #expect(seen.filter { $0 == .overflow }.count == 1)
 
-  let live = try root.live("size >= 0", scan: false)
-  try root.sync()
-  #expect(drain(live) <= 3500)
+  var live = FsIPC.LiveQueryClient(channel: try root.live("size >= 0", scan: false))
+  try barrier()
+  // What waits unread, however far the service has got: never past the cap.
+  var first: [FsIPC.QueryChange] = []
+  while let e = try? live.nextEvent(deadline: 0) { if case .changed(let c) = e { first.append(c) } }
+  #expect(first.count <= ChangeQueue.cap)
+  // A reader that says it has read gets the rest. Each turn waits for one
+  // event (the deadline only ends a check that would hang).
+  func read(into got: inout [FsIPC.QueryChange], until done: ([FsIPC.QueryChange]) -> Bool) throws {
+    while !done(got) {
+      try live.heard()
+      guard case .changed(let c)? = try? live.nextEvent(deadline: Clock.monotonic() + 30_000_000_000) else { return }
+      got.append(c)
+    }
+  }
+  try read(into: &first) { $0.last?.kind == .current }
+  #expect(first.filter { $0.kind == .added }.count >= 3600)
+  #expect(first.last?.kind == .current)
+
+  // Unread again, and more changes than wait: the query comes anew.
+  for i in 3600..<5700 { _ = try root.makeFile("f\(i)") }
+  var after: [FsIPC.QueryChange] = []
+  try read(into: &after) { got in
+    got.last?.kind == .current && got.contains { $0.kind == .reset }
+  }
+  let reset = after.lastIndex { $0.kind == .reset }
+  #expect(reset != nil)
+  if let reset { #expect(after[reset...].filter { $0.kind == .added }.count >= 5700) }
+  #expect(after.last?.kind == .current)
+}
+
+/// What one channel's clients may hold open is bounded, and the rest of the
+/// service goes on: mapped files here, past 1024.
+@Test func aClientsMappedFilesAreBounded() throws {
+  let v = try Volume(try Disk(blocks: 8192))
+  var root = FsIPC.DirectoryClient(channel: try v.root())
+  let ns = Namespace()
+  try ns.mount(try v.root(), at: "/data", create: true)
+  var mapped = 0
+  for i in 0..<1030 {
+    _ = try root.makeFile("q\(i)")
+    var c = FsIPC.FileClient(channel: try ns.connect("/data/q\(i)"))
+    if (try? c.map()) != nil { mapped += 1 }
+  }
+  #expect(mapped == 1024)
+  #expect(answers(v))
 }
 
 /// A snapshot being sent is not deleted, or its send says it has been.

@@ -36,6 +36,8 @@ public final class Opening: @unchecked Sendable {
   /// A new volume's keybag, made by its first `unlock`.
   var made: Keybag?
   var service: FsService?
+  /// Why the volume couldn't be mounted.
+  var failure: String?
   let bell: Handle
   /// The prompt's and the swarm's threads say a line at a time (a
   /// process's threads printing at once mix their lines).
@@ -48,17 +50,40 @@ public final class Opening: @unchecked Sendable {
     bell = try Counter.create()
   }
 
+  /// Why a volume found (`superblock`, nil if none) can't be served with
+  /// `--encrypt` or not: a plain one is never taken for an encrypted one.
+  public static func refusal(found superblock: Superblock?, encrypt: Bool) -> String? {
+    guard encrypt, let superblock, superblock.keybag == nil else { return nil }
+    return "a plain volume, and --encrypt asks for an encrypted one"
+  }
+
+  /// The volume couldn't be mounted: `status` says why from now on, and fs
+  /// stays up.
+  public func failed(_ why: String) {
+    lock.withLock { failure = why }
+    say(why)
+  }
+
   public var status: String {
     if let s = lock.withLock({ service }) { return s.status }
+    if let why = lock.withLock({ failure }) { return "volume failed\ndevice \(device)\nerror \(why)\n" }
     let unlocked = lock.withLock { key != nil }
     let state = !encrypted ? "mounting" : unlocked ? "unlocked, mounting" : keybag == nil ? "locked, new" : "locked"
     return "volume " + state + "\ndevice \(device)\n"
   }
 
   /// A `ctl` line: the service's once it serves; `unlock PASSPHRASE` until
-  /// then, which `denied` refuses.
+  /// then, which `denied` refuses. A volume that didn't mount takes
+  /// `rebuild`.
   public func control(_ line: String) throws(NodeError) {
     if let s = lock.withLock({ service }) { return try s.control(line) }
+    if lock.withLock({ failure != nil }) {
+      guard FsService.words(line) == [Array("rebuild".utf8)] else { throw .invalid }
+      // TAISCE BITMAP REBUILD GOES HERE: Taisce has no operation that
+      // rebuilds a volume's free-space bitmap from its trees yet. When it
+      // has, call it on the partition, then let the volume be mounted.
+      throw .unsupported
+    }
     guard encrypted, line.utf8.split(whereSeparator: { $0 == 0x20 || $0 == 0x0A || $0 == 0x09 }).first
       .map({ Array($0) == Array("unlock".utf8) }) ?? false
     else { throw .invalid }

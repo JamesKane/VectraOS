@@ -291,6 +291,10 @@ enum Kernel {
     try check(croi_syscall6(CROI_SYS_VMO_OP_RANGE, UInt64(vmo), UInt64(CROI_VMO_OP_DONT_NEED), offset, length, 0, 0))
   }
 
+  static func vmoOpRange(_ vmo: UInt32, _ op: UInt64, _ offset: UInt64, _ length: UInt64) throws(Status) {
+    try check(croi_syscall6(CROI_SYS_VMO_OP_RANGE, UInt64(vmo), op, offset, length, 0, 0))
+  }
+
   static func vmoCacheClean(_ vmo: UInt32, _ offset: UInt64, _ length: UInt64) throws(Status) {
     try check(croi_syscall6(CROI_SYS_VMO_OP_RANGE, UInt64(vmo), UInt64(CROI_VMO_OP_CACHE_CLEAN), offset, length, 0, 0))
   }

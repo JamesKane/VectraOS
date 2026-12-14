@@ -320,7 +320,7 @@ final class Watcher: @unchecked Sendable {
 /// watchers ask).
 final class SessionState: @unchecked Sendable {
   var id: UInt64 = 0
-  var pending: [NodeIPC.Change] = []
+  var changes = ChangeQueue()
   var closed = false
   /// Its calls held for later (D84), and the reads and writes held (D94):
   /// on `stream`, the stream node the session is at.
@@ -652,7 +652,7 @@ public final class NodeTree: @unchecked Sendable {
     node.log.append(change)
     if node.log.count > Self.logLength { node.lostThrough = node.log.removeFirst().seq }
     node.watchers.removeAll { $0.session.closed }
-    for w in node.watchers { w.session.pending.append(change) }
+    for w in node.watchers { w.session.changes.append(change) }
     return node.watchers
   }
 
@@ -704,11 +704,11 @@ public final class NodeTree: @unchecked Sendable {
       try answerHeld(state, &s)
       state.bulk?.answerHeld()
       settle(state)
-      let changes = locked { () -> [NodeIPC.Change] in
-        defer { state.pending = [] }
-        return state.pending
+      // Its changes, as many as its reader has room for (Changes.swift).
+      if locked({ !state.changes.isEmpty }) {
+        let unread = (try? Channel.pending(s.connection.channel)) ?? ChangeQueue.cap
+        for c in locked({ state.changes.take(unread: unread) }) { try s.sendChanged(c) }
       }
-      for c in changes { try s.sendChanged(c) }
     }
   }
 }
@@ -1063,10 +1063,10 @@ struct Session: NodeIPC.NodeHandler {
       if !at.watchers.contains(where: { $0.session === state }) { at.watchers.append(Watcher(state)) }
       guard seq > 0 else { return (tree.seq, false) }
       if at.lostThrough > seq {
-        state.pending.append(NodeIPC.Change(seq: tree.seq, node: at.path, kind: .overflow, name: at.name))
+        state.changes.append(NodeIPC.Change(seq: tree.seq, node: at.path, kind: .overflow, name: at.name))
       }
-      state.pending += at.log.filter { $0.seq > seq }
-      return (tree.seq, !state.pending.isEmpty)
+      for c in at.log where c.seq > seq { state.changes.append(c) }
+      return (tree.seq, !state.changes.isEmpty)
     }
     // Sent once this reply has gone.
     if replay { tree.dispatcher.wake(state.id) }

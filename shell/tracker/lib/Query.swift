@@ -49,6 +49,7 @@ extension Volume {
   /// A live query's changes, from its matches now on.
   public struct LiveQuery: ~Copyable {
     var client: FsIPC.LiveQueryClient
+    var read = 0
 
     /// Its channel, to wait on (readable: changes to take).
     public func withChannel<R>(_ body: (borrowing Handle) -> R) -> R { body(client.connection.channel) }
@@ -59,7 +60,12 @@ extension Volume {
       var out: [FsIPC.QueryChange] = []
       var until = deadline
       while let e = try? client.nextEvent(deadline: until) {
-        if case .changed(let c) = e { out.append(c) }
+        if case .changed(let c) = e {
+          out.append(c)
+          // The service holds what the channel has no room for until told.
+          read += 1
+          if read % 256 == 0 { try? client.heard() }
+        }
         until = 0
       }
       return out

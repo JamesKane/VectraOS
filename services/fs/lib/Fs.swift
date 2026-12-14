@@ -13,7 +13,7 @@
 import IPC
 import Node
 
-@IPCLibrary(id: "todhchai.fs", version: 5)
+@IPCLibrary(id: "todhchai.fs", version: 6)
 public enum FsIPC {
   public enum FsError: Int32, IPCErrorCode, Sendable {
     case notFound = 1
@@ -206,8 +206,13 @@ public enum FsIPC {
     func sync() throws(FsError)
   }
 
-  /// A live query's channel: events only. Close it to end the query.
+  /// A live query's channel: its changes, and one request. Close it to end
+  /// the query. At most 1024 changes wait unread; the service holds the
+  /// rest until the reader says, by `heard`, that it has read some (every
+  /// 256 changes is enough).
   public protocol LiveQuery {
     @event func changed(_ change: QueryChange)
+    /// The reader has read some changes: send those that waited.
+    @since(6) @oneway func heard()
   }
 }
