@@ -38,7 +38,29 @@ enum Location {
   case reference(Reference)
 }
 
-typealias Runner = (inout Namespace, Code, Int) throws(ACPIError) -> Void
+/// Runs a block of load-time code: its scope, and how deep among the
+/// table's terms it stands.
+typealias Runner = (inout Namespace, Code, Int, Int) throws(ACPIError) -> Void
+
+/// What bounds running code, shared by a block of load-time code and all
+/// that it runs, however many machines that takes: a definition in a
+/// method that holds code must not begin the limits again.
+final class Budget {
+  /// Method calls, blocks of load-time code and deferred values in progress.
+  var calls = 0
+  /// How deep expressions are nested now.
+  var depth = 0
+  /// How deep statement lists are nested now.
+  var nesting = 0
+  /// How deep field accesses are nested (an index field's index is itself a field).
+  var fieldDepth = 0
+  /// Statements and expressions run so far.
+  var steps = 0
+  /// When the outermost While running began, by the host's timer.
+  var loopStart: UInt64?
+  /// Regions and Names being evaluated now: met again, they depend on themselves.
+  var evaluating: [Int] = []
+}
 
 // How deep running code may go. Real firmware is shallow: calling every
 // method in the corpus reached 14 levels of expressions, 9 of statements
@@ -56,29 +78,19 @@ struct Machine<Host: ACPIHost> {
   var frames: [Frame] = []
   /// Iterations a single While may take before it's abandoned.
   var loopLimit = 1 << 20
-  /// How deep expressions are nested now.
-  var depth = 0
-  /// How deep statement lists are nested now.
-  var nesting = 0
-  /// How deep field accesses are nested (an index field's index is itself a field).
-  var fieldDepth = 0
-  /// Statements and expressions run so far, and the budget.
-  var steps = 0
+  var budget: Budget
+  /// Statements and expressions that may run.
   var stepLimit = 1 << 26
   var loopTimeout: UInt64 = 300_000_000
-  /// Regions and Names being evaluated now: met again, they depend on themselves.
-  var evaluating: [Int] = []
+  /// How deep among a table's terms the code running stands.
+  var termDepth = 0
 
   /// The largest string or buffer the interpreter makes.
   static var maximumObjectBytes: Int { 1 << 24 }
 
-  init(host: Host, loopLimit: Int = 1 << 20) {
+  init(host: Host, _ ns: Namespace, budget: Budget = Budget()) {
     self.host = host
-    self.loopLimit = loopLimit
-  }
-
-  init(host: Host, _ ns: Namespace) {
-    self.host = host
+    self.budget = budget
     loopLimit = ns.loopLimit
     stepLimit = ns.stepLimit
     loopTimeout = ns.loopTimeout
@@ -88,6 +100,12 @@ struct Machine<Host: ACPIHost> {
   mutating func push(_ scope: Int, _ temporaries: [NodeRef]?, _ ns: inout Namespace) {
     ns.frameSerial += 1
     frames.append(Frame(serial: ns.frameSerial, scope: scope, temporaries: temporaries))
+    budget.calls += 1
+  }
+
+  mutating func pop() {
+    frames.removeLast()
+    budget.calls -= 1
   }
 
   /// The frame with this serial number, if its call hasn't returned.
@@ -101,8 +119,8 @@ struct Machine<Host: ACPIHost> {
   }
 
   mutating func step() throws(ACPIError) {
-    steps += 1
-    guard steps <= stepLimit else { throw ACPIError.stepLimit }
+    budget.steps += 1
+    guard budget.steps <= stepLimit else { throw ACPIError.stepLimit }
   }
 
   /// Follows references to what they finally point at (a few at most:
@@ -123,11 +141,13 @@ struct Machine<Host: ACPIHost> {
   var frame: Int { frames.count - 1 }
 
   /// What definitions inside code use to run code of their own (a Device
-  /// defined in a method, with load-time code in it).
-  var runner: Runner {
+  /// defined in a method, with load-time code in it). With no budget given,
+  /// each block has its own: a table's own blocks.
+  func runner(_ shared: Budget?) -> Runner {
     let host = self.host
-    return { (ns: inout Namespace, code: Code, scope: Int) throws(ACPIError) in
-      var m = Machine(host: host, ns)
+    return { (ns: inout Namespace, code: Code, scope: Int, depth: Int) throws(ACPIError) in
+      var m = Machine(host: host, ns, budget: shared ?? Budget())
+      m.termDepth = depth
       try m.runLoadCode(&ns, code, scope)
     }
   }
@@ -138,12 +158,19 @@ struct Machine<Host: ACPIHost> {
   // MARK: Running code
 
   mutating func runLoadCode(_ ns: inout Namespace, _ code: Code, _ scope: Int) throws(ACPIError) {
+    guard budget.calls < maximumCalls else { throw ACPIError.callTooDeep }
     push(scope, nil, &ns)
-    defer { frames.removeLast() }
-    var c = Cursor(bytes: ns.tables[code.table], at: code.start, end: code.end)
-    switch try termList(&c, end: code.end, table: code.table, ns: &ns) {
-    case .breakLoop, .continueLoop: throw ACPIError.misplacedBreak
-    default: break
+    defer { pop() }
+    let held = ns.book[0].heldMutexes
+    do throws(ACPIError) {
+      var c = Cursor(bytes: ns.tables[code.table], at: code.start, end: code.end)
+      switch try termList(&c, end: code.end, table: code.table, ns: &ns) {
+      case .breakLoop, .continueLoop: throw ACPIError.misplacedBreak
+      default: break
+      }
+    } catch {
+      ns.book[0].heldMutexes = held  // what it took is nobody's now
+      throw error
     }
   }
 
@@ -155,7 +182,7 @@ struct Machine<Host: ACPIHost> {
       guard let name = args.first else { throw ACPIError.typeMismatch }
       return truth(host.supportsInterface(try stringValue(name, &ns)), ns)
     case .method(_, _, _, let body):
-      guard frames.count < maximumCalls else { throw ACPIError.callTooDeep }
+      guard budget.calls < maximumCalls else { throw ACPIError.callTooDeep }
       push(node, [], &ns)
       for (i, a) in args.prefix(7).enumerated() { frames[frame].args[i] = a }
       var c = Cursor(bytes: ns.tables[body.table], at: body.start, end: body.end)
@@ -180,13 +207,13 @@ struct Machine<Host: ACPIHost> {
   /// A method's end: its temporary objects go.
   mutating func leave(_ ns: inout Namespace) {
     for r in (frames[frame].temporaries ?? []).reversed() { ns.free(r) }
-    frames.removeLast()
+    pop()
   }
 
   mutating func termList(_ c: inout Cursor, end: Int, table: Int, ns: inout Namespace) throws(ACPIError) -> Flow {
-    nesting += 1
-    defer { nesting -= 1 }
-    guard nesting < maximumStatementNesting else { throw ACPIError.tooDeep }
+    budget.nesting += 1
+    defer { budget.nesting -= 1 }
+    guard budget.nesting < maximumStatementNesting else { throw ACPIError.tooDeep }
     while c.at < end {
       let flow = try statement(&c, table: table, ns: &ns)
       if case .next = flow { continue }
@@ -201,10 +228,10 @@ struct Machine<Host: ACPIHost> {
   /// Name's computed value) are evaluated now, in this frame: they may use
   /// its locals and arguments (§19.6.98: evaluated when the operator runs).
   mutating func define(_ c: inout Cursor, table: Int, ns: inout Namespace) throws(ACPIError) {
-    let loader = Loader(table: table, run: runner)
+    let loader = Loader(table: table, run: runner(budget))
     let mark = open(&ns)
     defer { close(mark, &ns) }
-    try loader.term(&c, scope: frames[frame].scope, depth: frames.count, into: &ns)
+    try loader.term(&c, scope: frames[frame].scope, depth: max(termDepth, budget.calls), into: &ns)
     for r in Array(ns.book[0].journal[mark...]) {
       if let n = ns.live(r) { try materialize(n, &ns) }
     }
@@ -291,7 +318,11 @@ struct Machine<Host: ACPIHost> {
       let end = try c.pkgEnd()
       let top = c.at
       var iterations = 0
-      let started = host.timer()
+      // The time is the outermost loop's: a loop in code a loop runs doesn't begin it again.
+      let outermost = budget.loopStart == nil
+      let started = budget.loopStart ?? host.timer()
+      budget.loopStart = started
+      defer { if outermost { budget.loopStart = nil } }
       while true {
         c.at = top
         guard try integerValue(try evaluate(&c, ns: &ns), &ns) != 0 else { break }
@@ -357,9 +388,9 @@ struct Machine<Host: ACPIHost> {
   // MARK: Expressions
 
   mutating func evaluate(_ c: inout Cursor, ns: inout Namespace) throws(ACPIError) -> Datum {
-    depth += 1
-    defer { depth -= 1 }
-    guard depth < maximumExpressionDepth else { throw ACPIError.tooDeep }
+    budget.depth += 1
+    defer { budget.depth -= 1 }
+    guard budget.depth < maximumExpressionDepth else { throw ACPIError.tooDeep }
     try step()
     if try c.atName() {
       let path = try c.nameString()
@@ -515,7 +546,8 @@ struct Machine<Host: ACPIHost> {
       case 0x8D: bits = 1
       default: bits = 64
       }
-      let offset = op == 0x8D ? index : index &* 8
+      let (offset, past) = index.multipliedReportingOverflow(by: op == 0x8D ? 1 : 8)
+      guard !past else { throw ACPIError.outOfBounds }
       try createField(&c, source, bitOffset: offset, bitLength: UInt64(bits), &ns)
       return .uninitialized
     case 0x8E:  // ObjectType
@@ -753,9 +785,9 @@ struct Machine<Host: ACPIHost> {
   mutating func value(of node: Int, _ ns: inout Namespace) throws(ACPIError) -> Datum {
     if let d = ns.data[node] { return d }
     guard case .value(let v) = ns.nodes[node].object else { throw ACPIError.typeMismatch }
-    guard !evaluating.contains(node) else { throw ACPIError.recursive }
-    evaluating.append(node)
-    defer { evaluating.removeLast() }
+    guard !budget.evaluating.contains(node) else { throw ACPIError.recursive }
+    budget.evaluating.append(node)
+    defer { budget.evaluating.removeLast() }
     let d = try datum(v, &ns)
     ns.data[node] = d
     return d
@@ -774,7 +806,7 @@ struct Machine<Host: ACPIHost> {
     case .name(let path, let scope): return nameElement(path, scope: scope, ns)
     case .deferred(let code, let scope):
       push(scope, nil, &ns)
-      defer { frames.removeLast() }
+      defer { pop() }
       var c = Cursor(bytes: ns.tables[code.table], at: code.start, end: code.end)
       return try evaluate(&c, ns: &ns)
     }
@@ -846,11 +878,11 @@ struct Machine<Host: ACPIHost> {
     switch location {
     case .none: return
     case .debug: host.debug(try debugText(v, &ns))
-    case .local(let i): frames[frame].locals[i] = copied(v)
+    case .local(let i): frames[frame].locals[i] = try copied(v)
     case .arg(let i):
       // An ArgX holding a reference writes through it (§19.3.5.8.1).
       if case .reference(let r) = frames[frame].args[i] { try store(v, through: r, &ns) } else {
-        frames[frame].args[i] = copied(v)
+        frames[frame].args[i] = try copied(v)
       }
     case .node(let n): try storeNamed(v, n, &ns)
     case .reference(let r): try store(v, through: r, &ns)
@@ -860,9 +892,9 @@ struct Machine<Host: ACPIHost> {
   mutating func store(_ v: Datum, through r: Reference, _ ns: inout Namespace) throws(ACPIError) {
     switch r {
     case .node(let r): try storeNamed(v, try node(r, ns), &ns)
-    case .local(let i, let f): frames[try frameIndex(f)].locals[i] = copied(v)
-    case .arg(let i, let f): frames[try frameIndex(f)].args[i] = copied(v)
-    case .element(let p, let i): p.elements[i] = copied(v)
+    case .local(let i, let f): frames[try frameIndex(f)].locals[i] = try copied(v)
+    case .arg(let i, let f): frames[try frameIndex(f)].args[i] = try copied(v)
+    case .element(let p, let i): p.elements[i] = try copied(v)
     case .byte(let b, let i): b.bytes[i] = UInt8(truncatingIfNeeded: try integerValue(v, &ns))
     }
   }
@@ -881,7 +913,7 @@ struct Machine<Host: ACPIHost> {
         var bytes = [UInt8](repeating: 0, count: b.bytes.count)
         for i in 0..<min(source.count, bytes.count) { bytes[i] = source[i] }
         b.bytes = bytes
-      default: ns.data[n] = copied(v)
+      default: ns.data[n] = try copied(v)
       }
     case .bufferField:
       guard case .bufferField(let b, let off, let bits)? = ns.data[n] else { throw ACPIError.uninitialized }
@@ -889,7 +921,7 @@ struct Machine<Host: ACPIHost> {
     case .field: try writeField(n, try fieldBytes(v, &ns), &ns)
     case .scope where ns.nodes[n].table >= 0:
       ns.setObject(n, .value(.integer(0)), table: ns.nodes[n].table)
-      ns.data[n] = copied(v)
+      ns.data[n] = try copied(v)
     default: throw ACPIError.typeMismatch
     }
   }
@@ -899,7 +931,7 @@ struct Machine<Host: ACPIHost> {
     switch location {
     case .node(let n): try copyNamed(v, n, &ns)
     case .reference(.node(let r)): try copyNamed(v, try node(r, ns), &ns)
-    case .arg(let i): frames[frame].args[i] = copied(v)
+    case .arg(let i): frames[frame].args[i] = try copied(v)
     default: try store(v, to: location, &ns)
     }
   }
@@ -909,7 +941,7 @@ struct Machine<Host: ACPIHost> {
     case .bufferField, .field: try storeNamed(v, n, &ns)  // fields keep their type
     default:
       ns.setObject(n, .value(.integer(0)), table: ns.nodes[n].table)
-      ns.data[n] = copied(v)
+      ns.data[n] = try copied(v)
     }
   }
 
@@ -1222,7 +1254,7 @@ extension Namespace {
   public mutating func load<H: ACPIHost>(_ table: Table, host: H) throws(ACPIError) {
     let index = addTable(table.bytes)
     var c = Cursor(bytes: table.bytes, at: Table.headerSize, end: table.length)
-    let loader = Loader(table: index, run: Machine(host: host, self).runner)
+    let loader = Loader(table: index, run: Machine(host: host, self).runner(nil))
     defer { tellFull(host) }
     try loader.termList(&c, end: c.end, scope: Self.root, depth: 0, into: &self)
   }
@@ -1240,7 +1272,13 @@ extension Namespace {
     var m = Machine(host: host, self)
     m.push(Self.root, nil, &self)
     defer { tellFull(host) }
-    return try m.call(node, args, &self)
+    let held = book[0].heldMutexes
+    do throws(ACPIError) {
+      return try m.call(node, args, &self)
+    } catch {
+      book[0].heldMutexes = held  // an aborted method releases what it took
+      throw error
+    }
   }
 
   /// A path as text, for a name element nothing answers to yet.

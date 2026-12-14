@@ -41,6 +41,13 @@ method has returned it reads as `uninitialized`. An object outside any
 method is never freed, so the host's node numbers stay, and a `Notify`
 on a method's object is dropped.
 
+The limits on running code (calls, nesting, steps, a loop's time) are one
+block of code's and everything it runs, a definition inside a method
+included; a table's own blocks each begin again. A method or a block of
+load-time code that is abandoned releases the mutexes it took. A store
+copies packages 256 deep at most. A `_PRT` source naming nothing routes
+nothing.
+
 Not yet: the budgets todhchai's `acpi-bench` judged (loading the largest
 DSDT, `_STA` across every device), which come with devmgr, where the
 interpreter runs for real; and userboot's `\_S5` byte scan, which goes

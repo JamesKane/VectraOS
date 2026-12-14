@@ -16,6 +16,25 @@ public final class BufferObject {
 public final class PackageObject {
   public var elements: [Datum]
   public init(_ elements: [Datum]) { self.elements = elements }
+
+  /// The packages only this one holds are emptied here, one after another:
+  /// left to release each other they would recurse as deep as AML nested
+  /// them.
+  deinit {
+    var pending: [PackageObject] = []
+    Self.take(&elements, into: &pending)
+    while var p = pending.popLast() {
+      if isKnownUniquelyReferenced(&p) { Self.take(&p.elements, into: &pending) }
+    }
+  }
+
+  static func take(_ elements: inout [Datum], into pending: inout [PackageObject]) {
+    for i in elements.indices {
+      guard case .package(let p) = elements[i] else { continue }
+      pending.append(p)
+      elements[i] = .uninitialized
+    }
+  }
 }
 
 /// A reference to a named object that may outlive it: a method's objects
@@ -73,13 +92,22 @@ public enum Datum {
   }
 }
 
+/// The deepest nest of packages a store copies: a table can write no
+/// deeper (maximumDepth), and code that builds one does so in a loop.
+let maximumPackageDepth = 256
+
 /// A copy, for Store (§19.3.5.8): new buffers and packages (elements
 /// copied likewise), references and objects as they are.
-func copied(_ d: Datum) -> Datum {
+func copied(_ d: Datum, depth: Int = 0) throws(ACPIError) -> Datum {
   switch d {
-  case .buffer(let b): .buffer(BufferObject(b.bytes))
-  case .package(let p): .package(PackageObject(p.elements.map { copied($0) }))
-  default: d
+  case .buffer(let b): return .buffer(BufferObject(b.bytes))
+  case .package(let p):
+    guard depth < maximumPackageDepth else { throw ACPIError.tooDeep }
+    var elements: [Datum] = []
+    elements.reserveCapacity(p.elements.count)
+    for e in p.elements { elements.append(try copied(e, depth: depth + 1)) }
+    return .package(PackageObject(elements))
+  default: return d
   }
 }
 

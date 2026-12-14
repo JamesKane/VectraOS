@@ -127,8 +127,15 @@ func theSky1sThermalAndPowerMethodsKeepNoSlots() throws {
   // Method (M) { Scope (\_SB) { M () } }, called: the code in the Scope
   // runs on a machine of its own, with no frames, depth or steps counted.
   await #expect(processExitsWith: .success) {
-    let aml = AML.method("M", AML.scope("\\_SB", AML.name("\\M")))
-    _ = try? run(aml)
+    let bytes = AML.dsdt(AML.method("M", AML.scope("\\_SB", AML.name("\\M"))))
+    withStack(2 << 20) {
+      do {
+        var ns = Namespace()
+        let host = RecordingHost()
+        try ns.load(try Table(bytes), host: host)
+        _ = try ns.evaluate(ns.lookup("\\M")!, host: host)
+      } catch {}
+    }
   }
 }
 
