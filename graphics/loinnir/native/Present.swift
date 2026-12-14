@@ -29,7 +29,7 @@ func loinnirPlatformSetup() {
 func loinnirOpenDevice() throws(GPUError) -> any GPUDevice {
   if CSFContext.isOffered() { return try MaliDevice() }
   // The heap's storage-image and texel-buffer arrays, where the device has them: the core's cases (loinnir-test) use them.
-  return try VulkanDevice(choose: .anyPreferDiscrete, storageImages: true, texelBuffers: true)
+  return try VulkanDevice(storageImages: true, texelBuffers: true)
 }
 
 /// One image of a window's ring: what the GPU draws into, the texture over it, and the window's number for it.

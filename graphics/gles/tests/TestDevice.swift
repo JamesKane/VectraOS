@@ -15,7 +15,7 @@ final class TestQueue: GPUQueue {
     if let e = device.rule.accept(wait: wait, signal: signal) { throw e }
     device.run(list)
     device.submitted.append(list)
-    device.reached = signal
+    if !device.holds { device.reached = signal }
   }
   func bindSparse(_ bindings: SparseBindings, wait: UInt64, signal: UInt64) throws(GPUError) { throw .unsupported("sparse") }
 }
@@ -26,6 +26,8 @@ final class TestDevice: GPUDevice {
   var limits: DeviceLimits
   var rule = TimelineRule()
   var reached: UInt64 = 0
+  /// Submitted lists stay unfinished until a wait for them, as a GPU that is behind.
+  var holds = false
   var submitted: [GPUCommandList] = []
   var nextHandle: UInt64 = 1
   var pipelines: [UInt64: GraphicsPipelineDescriptor] = [:]
@@ -138,6 +140,7 @@ final class TestDevice: GPUDevice {
 
   var completed: UInt64 { reached }
   func wait(_ value: UInt64) throws(GPUError) {
+    if holds && value <= rule.lastSignalled { reached = max(reached, value) }
     guard value <= reached else { throw .invalid("a wait for \(value), the timeline is at \(reached)") }
   }
 

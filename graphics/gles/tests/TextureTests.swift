@@ -205,3 +205,33 @@ extension GLTests {
     #expect(image.width == 4)
   }
 }
+
+/// The heap's slots are written again only once the GPU is past the lists that read them (gpucore(2): a submitted list's
+/// descriptors are the ones it was submitted with).
+@Suite struct HeapSlotTests {
+  @Test func aTextureSlotWaitsForTheListThatReadIt() throws {
+    let device = TestDevice()
+    device.holds = true
+    let heap = HeapSlots(device: device, limits: device.limits, valueBase: 0)
+    let first = try heap.takeTextureSlot()
+    heap.releaseTextureSlot(first)
+    try device.graphicsQueue.submit(GPUCommandList(), wait: 0, signal: 1)
+    heap.submitted(1)
+    #expect(try heap.takeTextureSlot() != first)
+    device.reached = 1
+    #expect(try heap.takeTextureSlot() == first)
+  }
+
+  @Test func aSamplerSlotIsWrittenAgainOnlyAfterItsListIsDone() throws {
+    let device = TestDevice(heapSamplers: 2)
+    device.holds = true
+    let heap = HeapSlots(device: device, limits: device.limits, valueBase: 0)
+    _ = try heap.samplerSlot(SamplerDescriptor(filter: .nearest), epoch: 1)
+    _ = try heap.samplerSlot(SamplerDescriptor(filter: .linear), epoch: 1)
+    try device.graphicsQueue.submit(GPUCommandList(), wait: 0, signal: 1)
+    #expect(device.reached == 0)
+    let third = try heap.samplerSlot(SamplerDescriptor(filter: .linear, addressMode: .repeat), epoch: 2)
+    #expect(third != nil)
+    #expect(device.reached == 1)
+  }
+}

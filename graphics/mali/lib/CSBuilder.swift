@@ -29,8 +29,6 @@ public struct CSRegisterMap: Equatable, Sendable {
     self.unpreserved = max(unpreserved, 4)
   }
 
-  /// Registers 0 to 39 stage a compute run (01 section 1.9.2); 0 to 65 an IDVS run.
-  public static let computeStagingEnd = 40
   /// The first scratch register (02 section 2.10: 66 to 115 on arch 12; 66 to 83 on arch 10 and 11).
   public static let firstScratch = 66
 
@@ -135,8 +133,6 @@ public struct CSBuilder: Sendable {
   public mutating func wait(mask: UInt16) { emit(CSInstruction.wait(mask: mask)) }
   /// WAIT on every slot.
   public mutating func waitAll() { emit(CSInstruction.wait(mask: scoreboards.allSlots)) }
-  /// Wait for the endpoint slot the initial state selects: every RUN_* the stream issued.
-  public mutating func waitForRuns() { emit(CSInstruction.wait(mask: scoreboards.slotMask(CSScoreboards.firstRotating))) }
 
   // MARK: Caches (01 section 1.8, 02 sections 2.5.2 and 2.9.1)
 

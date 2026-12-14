@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// Failing checks of the graphics review's findings in the core's rules (docs/review.md). Each states what gpucore(2)
-// says, and fails until the rule does it.
+// What the graphics review found the core's rules missed (docs/review.md), each a check of what gpucore(2) says.
 
 import Testing
 
@@ -64,7 +63,7 @@ import Testing
 }
 
 @Suite struct ReviewSparseTests {
-  /// `SparseBindings.validate` refuses sparse memory bound into a buffer or an opaque range, and not into blocks.
+  /// Blocks refuse sparse memory, as buffer and opaque binds do.
   @Test func sparseMemoryIsNotBoundIntoAnImagesBlocks() throws {
     let limits = FakeDevice.fullLimits()
     let memory = unsafe GPUMemory(handle: 9, address: 0x1000, pointer: nil, size: 65536, intent: .device, sparse: .binding)
@@ -72,5 +71,47 @@ import Testing
                                                                 sparse: .binding | .residency))
     let bind = SparseImageBind(image: image, extent: Extent3D(width: 128, height: 128), memory: memory)
     #expect(verdict(SparseBindings(images: [bind]).validate(limits: limits)) == "invalid")
+  }
+
+  @Test func aBlockBindReadsAPageForEachBlockItsBoxTouches() {
+    let image = GPUImage(handle: 7, descriptor: ImageDescriptor(format: .rgba8, width: 512, height: 512, usage: .sampled,
+                                                                sparse: .binding | .residency))
+    let shape = Extent3D(width: 128, height: 128)
+    let whole = SparseImageBind(image: image, extent: Extent3D(width: 256, height: 128), memory: nil)
+    let ragged = SparseImageBind(image: image, extent: Extent3D(width: 129, height: 129), memory: nil)
+    #expect(whole.memoryBytes(blockShape: shape, page: 65536) == 2 * 65536)
+    #expect(ragged.memoryBytes(blockShape: shape, page: 65536) == 4 * 65536)
+  }
+}
+
+/// A SPIR-V module that declares constant `id` as a `bits`-bit integer: the header, the decoration, the type and the
+/// constant.
+private func specModule(id: UInt32, bits: UInt32) -> [UInt8] {
+  var words: [UInt32] = [0x0723_0203, 0x0001_0600, 0, 8, 0]
+  words += [4 << 16 | 71, 2, 1, id]  // OpDecorate %2 SpecId id
+  words += [4 << 16 | 21, 1, bits, 0]  // %1 = OpTypeInt bits 0
+  words += bits > 32 ? [5 << 16 | 50, 1, 2, 0, 0] : [4 << 16 | 50, 1, 2, 0]  // %2 = OpSpecConstant %1 0
+  return words.flatMap { w in (0..<4).map { UInt8(truncatingIfNeeded: w >> (8 * $0)) } }
+}
+
+@Suite struct ReviewSpecializationTests {
+  @Test func aConstantIsGivenInTheSizeItsModuleDeclares() throws {
+    let gpu = fullDevice()
+    func make(_ bits: UInt32, _ k: SpecializationConstant) -> String {
+      do throws(GPUError) {
+        _ = try gpu.makeComputePipeline(spirv: specModule(id: 3, bits: bits), specialization: [k])
+        return "ok"
+      } catch {
+        return verdict(error)
+      }
+    }
+    // A 64-bit constant of a small value is still 64 bits.
+    #expect(make(64, SpecializationConstant(id: 3, uint64: 1)) == "ok")
+    #expect(make(64, SpecializationConstant(id: 3, uint32: 1)) == "invalid")
+    #expect(make(32, SpecializationConstant(id: 3, uint64: 1)) == "invalid")
+    #expect(make(16, SpecializationConstant(id: 3, int16: -1)) == "ok")
+    #expect(make(8, SpecializationConstant(id: 3, bool: true)) == "invalid")
+    // Another stage's id says nothing here.
+    #expect(make(32, SpecializationConstant(id: 4, uint64: 1)) == "ok")
   }
 }

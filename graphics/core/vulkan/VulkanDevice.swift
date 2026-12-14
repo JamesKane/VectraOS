@@ -2,8 +2,8 @@
 
 // The core over Vulkan (D174 section 5; gpucore(2)): the backend Venus is reached
 // through under QEMU, and the one a host's own Vulkan is. It is Loinnir's
-// Vulkan code moved behind the core: the device with the extensions that share
-// images as dmabufs and the 1.2/1.3 features dynamic rendering, the bindless
+// Vulkan code moved behind the core: the device with the extension that shares
+// memory as VMOs and the 1.2/1.3 features dynamic rendering, the bindless
 // heap, buffer device addresses and the timeline need, the one pipeline
 // layout (the heap, and a root pointer as push constants), the timeline as a
 // timeline semaphore, and the layout transitions a recorded list needs.
@@ -44,14 +44,6 @@ struct Slots<T> {
   var all: [T] { items.compactMap { $0 } }
 }
 
-/// Which Vulkan device to take.
-public enum VulkanDeviceChoice {
-  /// The one a DRM node names (the compositor's).
-  case drm((major: UInt32, minor: UInt32))
-  /// The first discrete GPU, else the first one.
-  case anyPreferDiscrete
-}
-
 @safe public final class VulkanDevice: GPUDevice {
   public let vk: VulkanLibrary
   @safe public let instance: VkInstance
@@ -78,6 +70,12 @@ public enum VulkanDeviceChoice {
   var samplers: [SamplerRecord?] = []
   /// Command buffers in flight, by the value their submission signals.
   var pending: [(value: UInt64, commands: VkCommandBuffer)] = unsafe []
+  /// Command buffers the GPU is done with, for the next lists.
+  var spare: [VkCommandBuffer] = unsafe []
+  /// Images still in the undefined layout that a shader may reach through the heap: the next list places them.
+  var unplaced: [ImageRecord] = []
+  /// The layouts the list being replayed has moved images from, to put back if it is refused.
+  var layoutUndo: [(ImageRecord, VkImageLayout)] = []
   /// What was freed, destroyed once the timeline passes the value it was freed at.
   var retired: [(value: UInt64, thing: Retired)] = []
 
@@ -93,20 +91,10 @@ public enum VulkanDeviceChoice {
   /// and gets those it has. Taken where the device has them: a VkDeviceMemory's VMO, for Radharc (natively).
   static let optionalExtensions: [StaticString] = ["VK_FUCHSIA_external_memory", "VK_EXT_custom_border_color"]
 
-  static let deviceExtensions: [StaticString] = [
-    "VK_KHR_external_memory_fd", "VK_EXT_external_memory_dma_buf", "VK_EXT_image_drm_format_modifier",
-    "VK_EXT_queue_family_foreign", "VK_EXT_physical_device_drm",
-  ]
 
-  /// A device with no window: the first discrete GPU, else the first one (tests and offscreen work).
-  public convenience init() throws(GPUError) {
-    try self.init(choose: .anyPreferDiscrete, storageImages: false)
-  }
-
-  /// `library` is the commands to use: another driver's, reached directly (`VulkanLibrary(getInstanceProcAddr:)`); by
-  /// default our loader's.
-  public init(choose: VulkanDeviceChoice, storageImages: Bool = false, texelBuffers: Bool = false,
-              library: VulkanLibrary? = nil) throws(GPUError) {
+  /// The first discrete GPU, else the first one. `library` is the commands to use: another driver's, reached directly
+  /// (`VulkanLibrary(getInstanceProcAddr:)`); by default our loader's.
+  public init(storageImages: Bool = false, texelBuffers: Bool = false, library: VulkanLibrary? = nil) throws(GPUError) {
     if let library = library {
       vk = library
     } else {
@@ -142,49 +130,24 @@ public enum VulkanDeviceChoice {
     unsafe vk.loadInstance(inst)
     c = vk.commands
 
-    // The physical device: the compositor's (by DRM node), or any.
+    // The physical device: the first discrete GPU, else the first one.
     var count: UInt32 = 0
     _ = unsafe c.vkEnumeratePhysicalDevices!(inst, &count, nil)
     var all = unsafe [VkPhysicalDevice?](repeating: nil, count: Int(count))
     _ = unsafe c.vkEnumeratePhysicalDevices!(inst, &count, &all)
-    var chosen: VkPhysicalDevice?
-    var chosenName = ""
-    if case .anyPreferDiscrete = choose {
-      let usable = unsafe all.compactMap { unsafe $0 }
-      func props(_ p: VkPhysicalDevice) -> VkPhysicalDeviceProperties {
-        var v = VkPhysicalDeviceProperties()
-        unsafe c.vkGetPhysicalDeviceProperties!(p, &v)
-        return v
-      }
-      unsafe chosen = usable.first { unsafe props($0).deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU } ?? usable.first
-      if let p = unsafe chosen {
-        chosenName = unsafe withUnsafeBytes(of: props(p).deviceName) { unsafe String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
-      }
+    let usable = unsafe all.compactMap { unsafe $0 }
+    func props(_ p: VkPhysicalDevice) -> VkPhysicalDeviceProperties {
+      var v = VkPhysicalDeviceProperties()
+      unsafe c.vkGetPhysicalDeviceProperties!(p, &v)
+      return v
     }
-    let (major, minor): (UInt32, UInt32) = if case .drm(let d) = choose { (d.major, d.minor) } else { (0, 0) }
-    for unsafe case let p? in unsafe all where unsafe chosen == nil {
-      guard unsafe Self.supports(c, p, Self.deviceExtensions) else { continue }
-      var drm = unsafe VkPhysicalDeviceDrmPropertiesEXT()
-      unsafe drm.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRM_PROPERTIES_EXT
-      var props = unsafe VkPhysicalDeviceProperties2()
-      unsafe props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2
-      withUnsafeMutablePointer(to: &drm) { d in
-        unsafe props.pNext = UnsafeMutableRawPointer(d)
-        unsafe c.vkGetPhysicalDeviceProperties2!(p, &props)
-      }
-      let primary = unsafe drm.hasPrimary != 0 && UInt32(drm.primaryMajor) == major && UInt32(drm.primaryMinor) == minor
-      let render = unsafe drm.hasRender != 0 && UInt32(drm.renderMajor) == major && UInt32(drm.renderMinor) == minor
-      if primary || render {
-        unsafe chosen = unsafe p
-        chosenName = unsafe withUnsafeBytes(of: props.properties.deviceName) { unsafe String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
-        break
-      }
-    }
-    guard let physical = unsafe chosen else {
+    guard let physical = unsafe usable.first(where: { unsafe props($0).deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU }) ?? usable.first
+    else {
       unsafe c.vkDestroyInstance!(inst, nil)
-      throw .noDevice(major == 0 ? "no usable Vulkan device" : "no Vulkan device is the compositor's (DRM \(major):\(minor))")
+      throw .noDevice("no usable Vulkan device")
     }
     self.physical = unsafe physical
+    let chosenName = unsafe withUnsafeBytes(of: props(physical).deviceName) { unsafe String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
     name = chosenName
 
     // A graphics queue.
@@ -212,10 +175,7 @@ public enum VulkanDeviceChoice {
 
     // The device, with the features the core uses and the ones the device has of those it names.
     var dev: VkDevice?
-    let required = if case .drm = choose { Self.deviceExtensions } else {
-      Self.deviceExtensions.filter { unsafe Self.supports(c, physical, [$0]) }
-    }
-    let wanted = required + Self.optionalExtensions.filter { unsafe Self.supports(c, physical, [$0]) }
+    let wanted = Self.optionalExtensions.filter { unsafe Self.supports(c, physical, [$0]) }
     let extensionNames = unsafe wanted.map { unsafe UnsafeRawPointer($0.utf8Start).assumingMemoryBound(to: CChar.self) }
     var priority: Float = 1
     let result: VkResult = unsafe enabled.withChain { chain in
@@ -346,6 +306,8 @@ public enum VulkanDeviceChoice {
   }
 
   public func wait(_ value: UInt64) throws(GPUError) {
+    // Every value is signalled by work already taken: one past the last would be waited for with no end.
+    if value > rule.lastSignalled { throw .invalid("a wait for \(value), which nothing has signalled (\(rule.lastSignalled) is the last)") }
     let c = vk.commands
     var semaphore: VkSemaphore? = timeline
     var v = value
@@ -367,11 +329,9 @@ public enum VulkanDeviceChoice {
   func reclaim() {
     let done = completed
     destroyRetired(done)
-    let c = vk.commands
     unsafe pending.removeAll { p in
       guard unsafe p.value <= done else { return false }
-      var b: VkCommandBuffer? = unsafe p.commands
-      unsafe c.vkFreeCommandBuffers!(device, commandPool, 1, &b)
+      unsafe spare.append(p.commands)
       return true
     }
   }
@@ -409,5 +369,6 @@ public enum VulkanDeviceChoice {
 
 /// Throws a Vulkan failure as a core error.
 func vkCheck(_ r: VkResult, _ what: String) throws(GPUError) {
+  if r == VK_ERROR_DEVICE_LOST { throw .lost }
   guard r == VK_SUCCESS else { throw .failed(what, code: r.rawValue) }
 }

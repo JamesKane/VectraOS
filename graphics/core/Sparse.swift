@@ -152,6 +152,13 @@ public struct SparseImageBind: Sendable, Equatable {
     self.memory = memory
     self.memoryOffset = memoryOffset
   }
+
+  /// The bytes of memory the bind reads: a page (`page` bytes) for each block of `shape` texels its box touches. A backend
+  /// that knows the image's block holds `memoryOffset` plus this to the memory's size.
+  public func memoryBytes(blockShape shape: Extent3D, page: Int) -> Int {
+    func blocks(_ n: UInt32, _ each: UInt32) -> Int { (Int(n) + Int(max(each, 1)) - 1) / Int(max(each, 1)) }
+    return blocks(extent.width, shape.width) * blocks(extent.height, shape.height) * blocks(extent.depth, shape.depth) * page
+  }
 }
 
 /// What one `bindSparse` binds: ranges of buffers, opaque ranges of images, and blocks of images. They take effect in order,
@@ -277,6 +284,8 @@ extension SparseBindings {
         return .invalid("a block bind past its level")
       }
       if b.memoryOffset < 0 { return .invalid("a block bind before its memory") }
+      // Sparse memory is refused as for the other binds; how much of the memory the box takes is the block's, the backend's to hold.
+      if let e = memoryError(b.memory, b.memoryOffset, 1) { return e }
     }
     return nil
   }

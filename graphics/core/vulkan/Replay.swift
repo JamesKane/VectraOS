@@ -6,7 +6,8 @@
 // moves the images it names to the layout it needs, and sampled images go
 // back to resting ready to sample (ImageRecord.restLayout). Barriers are the
 // simple and safe ones (all earlier work, all later work), as before; finer
-// when a budget asks.
+// when a budget asks. Each list begins with the images yet to leave the
+// undefined layout and ends by making its writes the host's to read.
 
 import GPUCore
 import Vulkan
@@ -24,28 +25,24 @@ extension VulkanDevice: GPUQueue {
     if let e = rule.check(wait: wait, signal: signal) { throw e }
     reclaim()
     let c = vk.commands
-    var info = unsafe VkCommandBufferAllocateInfo()
-    unsafe info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO
-    unsafe info.commandPool = commandPool
-    unsafe info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY
-    unsafe info.commandBufferCount = 1
-    var allocated: VkCommandBuffer?
-    unsafe try vkCheck(c.vkAllocateCommandBuffers!(device, &info, &allocated), "vkAllocateCommandBuffers")
-    let cb = unsafe allocated!
+    let cb = try unsafe commandBuffer()
+    // Nothing is recorded as done until the queue has taken the list: a refused one leaves the images' layouts, the images
+    // yet to be placed and the timeline's value for the next.
+    var submitted = false
+    layoutUndo.removeAll(keepingCapacity: true)
+    defer {
+      if !submitted {
+        for (record, layout) in layoutUndo.reversed() { record.layout = layout }
+        var b: VkCommandBuffer? = unsafe cb
+        unsafe c.vkFreeCommandBuffers!(device, commandPool, 1, &b)
+      }
+    }
     var begin = unsafe VkCommandBufferBeginInfo()
     unsafe begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO
     unsafe begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT.rawValue
-    _ = unsafe c.vkBeginCommandBuffer!(cb, &begin)
-    do {
-      try replay(list, into: cb)
-    } catch {
-      var b: VkCommandBuffer? = unsafe cb
-      unsafe c.vkFreeCommandBuffers!(device, commandPool, 1, &b)
-      throw error
-    }
-    _ = unsafe c.vkEndCommandBuffer!(cb)
-    // Only a list that replayed moves the timeline's rule: a refused one leaves the value for the next.
-    _ = rule.accept(wait: wait, signal: signal)
+    unsafe try vkCheck(c.vkBeginCommandBuffer!(cb, &begin), "vkBeginCommandBuffer")
+    try replay(list, into: cb)
+    unsafe try vkCheck(c.vkEndCommandBuffer!(cb), "vkEndCommandBuffer")
 
     // A sparse bind isn't ordered with command buffers but through the timeline: the list waits for the last one.
     let wait = max(wait, sparseBound)
@@ -84,7 +81,23 @@ extension VulkanDevice: GPUQueue {
       }
     }
     try vkCheck(r, "vkQueueSubmit")
+    submitted = true
+    _ = rule.accept(wait: wait, signal: signal)
+    unplaced.removeAll(keepingCapacity: true)
     unsafe pending.append((signal, cb))
+  }
+
+  /// A command buffer for a list: one the GPU is done with, or a new one.
+  func commandBuffer() throws(GPUError) -> VkCommandBuffer {
+    if let cb = unsafe spare.popLast() { return unsafe cb }
+    var info = unsafe VkCommandBufferAllocateInfo()
+    unsafe info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO
+    unsafe info.commandPool = commandPool
+    unsafe info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY
+    unsafe info.commandBufferCount = 1
+    var allocated: VkCommandBuffer?
+    unsafe try vkCheck(vk.commands.vkAllocateCommandBuffers!(device, &info, &allocated), "vkAllocateCommandBuffers")
+    return unsafe allocated!
   }
 
   func image(_ i: GPUImage) throws(GPUError) -> ImageRecord {
@@ -128,6 +141,11 @@ extension VulkanDevice: GPUQueue {
     unsafe memory.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT.rawValue | VK_ACCESS_MEMORY_WRITE_BIT.rawValue
     unsafe c.vkCmdPipelineBarrier!(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT.rawValue, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT.rawValue,
                                    0, 1, &memory, 0, nil, 0, nil)
+    // Images made since the last list leave the undefined layout before any command: a shader may write or read one
+    // through the heap with no command naming it, and a later transition from undefined could discard what it wrote.
+    for record in unplaced where record.layout == VK_IMAGE_LAYOUT_UNDEFINED {
+      transition(cb, record, to: record.restLayout)
+    }
 
     for command in list.commands {
       switch command {
@@ -323,6 +341,13 @@ extension VulkanDevice: GPUQueue {
         unsafe c.vkCmdEndQuery!(cb, try queries(set).pool, UInt32(index))
       }
     }
+    // What the list wrote is the host's to read once the timeline has passed: a semaphore's signal does not say so.
+    var host = unsafe VkMemoryBarrier()
+    unsafe host.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER
+    unsafe host.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT.rawValue
+    unsafe host.dstAccessMask = VK_ACCESS_HOST_READ_BIT.rawValue
+    unsafe c.vkCmdPipelineBarrier!(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT.rawValue, VK_PIPELINE_STAGE_HOST_BIT.rawValue,
+                                   0, 1, &host, 0, nil, 0, nil)
   }
 
   /// A whole-image copy: mip 0 of layer 0, tightly packed.
@@ -511,6 +536,7 @@ extension VulkanDevice: GPUQueue {
     unsafe b.subresourceRange = record.fullRange
     unsafe c.vkCmdPipelineBarrier!(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT.rawValue, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT.rawValue,
                                    0, 0, nil, 0, nil, 1, &b)
+    layoutUndo.append((record, record.layout))
     record.layout = layout
   }
 }
