@@ -659,6 +659,53 @@ func copyStream(_ ns: Namespace, _ spec: String, from source: String, to target:
   #expect(waitFor(b, "receive a failed"))
 }
 
+/// A send or a receive that is closed before its end lets its snapshots
+/// be deleted again.
+@Test func aClosedTransferReleasesItsSnapshots() throws {
+  let a = try Volume(try Disk(blocks: 4096))
+  let b = try Volume(try Disk(blocks: 4096))
+  let ns = Namespace()
+  try ns.mount(try a.root(), at: "/a", create: true)
+  try ns.mount(try a.service.sendRoot(), at: "/a-send", create: true)
+  try ns.mount(try b.service.receiveRoot(), at: "/b-receive", create: true)
+  var f = try ns.create("/a/f", kind: .file)
+  try f.write(offset: 0, [UInt8](repeating: 1, count: 20_000))
+  func snapshots(_ v: Volume) -> [String] {
+    v.service.status.split(separator: "\n").filter { $0.hasPrefix("snap ") }.map { String($0.split(separator: " ")[1]) }
+  }
+  try a.service.control("snap")
+  #expect(waitFor(a, "snapshots 1"))
+  let first = snapshots(a)[0]
+  try copyStream(ns, first, from: "/a-send", to: "/b-receive/a")
+  #expect(waitFor(b, "receive a to txg"))
+  try f.write(offset: 0, Array("x".utf8))
+  try a.service.control("snap")
+  #expect(waitFor(a, "snapshots 2"))
+  let second = snapshots(a)[1]
+  let base = String(b.service.status.split(separator: "\n").first { $0.contains("done, snap ") }!.split(separator: " ").last!)
+  do {
+    var src = try ns.open("/a-send")
+    try src.write(offset: 0, Array((first + " " + second).utf8))
+    var dst = try ns.open("/b-receive/a")
+    _ = try dst.write(offset: 0, try src.read(offset: 0, max: 64))  // the header, no more
+    try a.service.control("unsnap " + first)
+    #expect(waitFor(a, "failed: in use by a send or receive"))
+    try b.service.control("unsnap " + base)
+    #expect(waitFor(b, "failed: in use by a send or receive"))
+    _ = try src.stat()  // open until here
+    _ = try dst.stat()
+  }
+  // Both closed; the service hears of it in its own time.
+  for (v, name) in [(a, first), (b, base)] {
+    let done = "unsnap " + name + " deleted"
+    for _ in 0..<200 where !v.service.status.contains(done) {
+      try v.service.control("unsnap " + name)
+      usleep(50_000)
+    }
+    #expect(v.service.status.contains(done))
+  }
+}
+
 /// An encrypted volume (S2, D153 §3): made by its first `unlock`, which
 /// becomes its first slot; a slot added through `ctl`; then, mounted
 /// again, locked until `unlock` gives a passphrase a slot takes.

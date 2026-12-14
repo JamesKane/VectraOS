@@ -121,6 +121,7 @@ extension FsService {
       }
     } catch {
       state.failed = true
+      state.receiver = nil  // its base snapshot isn't held by a stream that's over
       noteRequest("receive " + name + " failed: " + Self.words(error))
       changed()
       throw Self.nodeError(error)

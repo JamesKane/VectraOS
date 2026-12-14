@@ -83,6 +83,9 @@ func withoutEnd(_ stream: [UInt8]) -> [UInt8] { Array(stream.dropLast(13)) }
     try a.unlink(root, n("brief"), now: 5)
     let three = try a.takeSnapshot(now: noon + 2)
     #expect(throws: Never.self) { try transfer(&a, from: one, to: three, &b, into: into) }
+    try expectSame(&a, three, root, &b, into)
+    // It's in: the same stream again builds on what's no longer held.
+    #expect(throws: TaisceError.invalid) { try transfer(&a, from: one, to: three, &b, into: into) }
   }
 
   @Test func aDataRecordPastTheLargestOffsetIsRefused() async {
@@ -170,6 +173,17 @@ func withoutEnd(_ stream: [UInt8]) -> [UInt8] { Array(stream.dropLast(13)) }
     try fs.unlink(root, n("f"), now: 3)
     _ = try fs.update(&live)
     #expect(!live.results.contains(f), "the removed file is still a result")
+  }
+
+  @Test func aNodeThatNeverMatchedIsNotAddedWhenRemoved() throws {
+    var fs = try newFS()
+    let f = try fs.create(root, n("f"), .file, mode: 0o644, now: 2)
+    var live = try fs.live(n("!(size < 100)"), scan: true)
+    #expect(!live.results.contains(f))
+    try fs.unlink(root, n("f"), now: 3)
+    let updates = try fs.update(&live)
+    #expect(!updates.contains { if case .added(f, _) = $0 { true } else { false } })
+    #expect(!live.results.contains(f))
   }
 
   @Test func anUnlinkedOpenFileIsNotAResult() throws {

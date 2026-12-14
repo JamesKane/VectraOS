@@ -16,6 +16,7 @@ send copies a stream of a Taisce volume's snapshot (taisce(4)) from fs(4)'s `sen
 <snapshot> and <from> are snapshots' names, as `snap` lists them: `2026/1030`.
 Without `-i`, the stream is all of <snapshot>; with it, only what changed from <from> to <snapshot>, which the receiver must hold already, as the last stream it took.
 Neither <from> nor <snapshot> can be deleted (`unsnap`) until the stream has been read to its end, or its open closed.
+While an incremental is being received, neither can the receiver's snapshot it is compared with.
 <source> is the `send` to read, `/svc/fs/send` by default, this node's.
 <target> is a `receive/`<sys> file, most often a member's through 9gate(4): its `file` role exports its fs tree, so `/svc/9gate/n/`<node>`/receive/`<sys> once imported.
 
@@ -31,7 +32,7 @@ An incremental is applied only over what the last stream left.
 Before it changes or removes a node, the receiver compares it with that snapshot of its own, and refuses the stream if the node is missing, or its data, attributes, kind, mode, owner or place in `recv/`<sys> have changed; it refuses too if the snapshot has been deleted.
 Changes to nodes the stream doesn't name are left alone, until a later one names them.
 To start again after a refusal, remove or rename `recv/`<sys> and send the whole snapshot.
-A replica made before `sys:sent-base` was kept needs the same: its next incremental is refused.
+A `recv/`<sys> with no `sys:sent-base` takes no incremental: send it the whole snapshot the same way.
 
 The stream is of version 2: a record for each node, for each of its names and for each attribute, and no record longer than its kind can be.
 A stream of another version is refused.

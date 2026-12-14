@@ -207,7 +207,7 @@ extension FsService {
     switch e {
     case .notFound: "no such snapshot"
     case .noSpace: "no space"
-    case .busy: "being sent"
+    case .busy: "in use by a send or receive"
     case .diverged: "what is here has changed since the last stream; send everything into a new directory"
     case .unsupportedVersion: "another version's stream"
     case .readOnly: "the volume takes no changes"
