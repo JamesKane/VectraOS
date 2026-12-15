@@ -382,7 +382,6 @@ struct Parser {
   }
 
   mutating func invariantStatement() throws(SyntaxError) {
-    let at0 = tok.at
     try expect("invariant")
     repeat {
       let n = tok
@@ -399,7 +398,6 @@ struct Parser {
       }
       prog.variables[v].invariant = true
     } while accept(",")
-    _ = at0
     try expect(";")
   }
 
@@ -510,7 +508,9 @@ struct Parser {
       if storage == .constant {
         if e.type.isError {
           v.value = [Scalar](repeating: .f(0), count: prog.flatCount(t))
-        } else if let val = e.value { v.value = val } else if !e.type.isError && !isConstantExpression(e) {
+        } else if let val = e.value {
+          v.value = val
+        } else if !isConstantExpression(e) {
           diags.error(e.at, "'\(name.text)': a const variable's initializer must be a constant expression")
         }
       } else if global && !e.type.isError && !isConstantExpression(e) {
@@ -850,8 +850,7 @@ struct Parser {
 
   /// A loop's condition: an expression, or a declaration of a bool with its initializer.
   mutating func loopCondition(_ pre: inout [Stmt]) throws(SyntaxError) -> Expr {
-    if let t = typeAt(tok), peek().kind == .identifier, !peek(2).is("(") {
-      _ = t
+    if typeAt(tok) != nil, peek().kind == .identifier, !peek(2).is("(") {
       let at0 = tok.at
       let (type, prec) = try typeSpecifier()
       let n = try identifier("a name")

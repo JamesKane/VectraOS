@@ -508,7 +508,6 @@ extension CodeGen {
     case .dFdy: return emit(SpvOp.dPdy, rt, [a[0]], relaxed: relaxed)
     case .fwidth: return emit(SpvOp.fwidth, rt, [a[0]], relaxed: relaxed)
     default:
-      a = []
       errors.append("built-in function \(f) has no code")
       return b.undef(rt)
     }

@@ -50,7 +50,6 @@ struct StageLayout {
   /// The uniform block's members after the driver's words: each uniform's name and its offset.
   var blockMembers: [(name: String, offset: Int)] = []
   var blockBytes = 0
-  var driver = false
   var samplerBindings: [String: Int] = [:]
   /// Each varying the fragment stage reads: its first location.
   var varyings: [String: Int] = [:]
