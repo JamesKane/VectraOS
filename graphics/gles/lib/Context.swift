@@ -85,6 +85,8 @@ public final class GLContext {
   var vertexArrays = NameTable<GLVertexArray>()
   var constantAttributes = [Float](repeating: 0, count: 4 * maxVertexAttribs)
   var program: GLProgram?
+  /// The library's own program for a clear under a colour mask (MaskedClear.swift).
+  var maskedClear: GLProgram?
   var activeTexture = 0
   static let textureUnits = 8
   var textures2D = [GLTexture?](repeating: nil, count: GLContext.textureUnits)

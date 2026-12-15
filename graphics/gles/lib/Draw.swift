@@ -720,6 +720,12 @@ extension GLContext {
     if mask & GL_STENCIL_BUFFER_BIT != 0, t.hasStencil, stencilFront.writeMask & 0xFF != 0 {
       c.stencil = UInt32(bitPattern: clearStencil) & 0xFF
     }
+    // A colour kept in part by glColorMask is drawn; what is left (depth, stencil) is cleared as below.
+    if let color = c.color, !(colorMask.0 && colorMask.1 && colorMask.2 && (colorMask.3 || !t.colorAlpha)) {
+      if clearMasked((color.0, color.1, color.2, t.colorAlpha ? color.3 : 1), t) { c.color = nil } else {
+        say("a clear under a colour mask: the library's clear program could not be made, the mask is ignored")
+      }
+    }
     guard c.color != nil || c.depth != nil || c.stencil != nil else { return }
     let area = coreScissor(t)
     let whole = area.x == 0 && area.y == 0 && area.width == UInt32(t.width) && area.height == UInt32(t.height)
