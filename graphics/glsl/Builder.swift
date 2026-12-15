@@ -99,6 +99,7 @@ enum Decoration {
   static let arrayStride: UInt32 = 6
   static let builtIn: UInt32 = 11
   static let invariant: UInt32 = 18
+  static let noContraction: UInt32 = 42
   static let location: UInt32 = 30
   static let binding: UInt32 = 33
   static let descriptorSet: UInt32 = 34

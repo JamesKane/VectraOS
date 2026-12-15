@@ -69,6 +69,8 @@ struct CodeGen {
   var b = Builder()
   let prog: Program
   let layout: StageLayout
+  /// Above zero while the value of a `precise` variable is computed.
+  var preciseDepth = 0
   var places: [Int: Place] = [:]
   var code: [UInt32] = []
   var locals: [UInt32] = []
@@ -93,11 +95,17 @@ struct CodeGen {
 
   // MARK: emitting
 
+  /// The float arithmetic a `precise` value keeps whole (SPIR-V NoContraction).
+  static let contractible: Set<UInt16> = [
+    SpvOp.fNegate, SpvOp.fAdd, SpvOp.fSub, SpvOp.fMul, SpvOp.fDiv, SpvOp.vectorTimesScalar, SpvOp.dot,
+  ]
+
   @discardableResult
   mutating func emit(_ op: UInt16, _ type: UInt32, _ operands: [UInt32], relaxed: Bool = false) -> UInt32 {
     let r = b.id()
     code += Builder.instruction(op, [type, r] + operands)
     if relaxed { b.decorate(r, Decoration.relaxedPrecision) }
+    if preciseDepth > 0 && CodeGen.contractible.contains(op) { b.decorate(r, Decoration.noContraction) }
     return r
   }
 

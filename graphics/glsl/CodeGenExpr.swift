@@ -21,6 +21,9 @@ extension CodeGen {
     case .binary(let op, let l, let r):
       return binary(op, l, r, e)
     case .assign(let op, let l, let r):
+      let precise = isPrecise(l)
+      if precise { preciseDepth += 1 }
+      defer { if precise { preciseDepth -= 1 } }
       let lr = ref(l)
       var v = value(r)
       if let o = op {
@@ -34,6 +37,9 @@ extension CodeGen {
       store(lr, v)
       return v
     case .increment(let inc, let prefix, let a):
+      let precise = isPrecise(a)
+      if precise { preciseDepth += 1 }
+      defer { if precise { preciseDepth -= 1 } }
       let lr = ref(a)
       let old = load(lr, relaxed: relaxed)
       let nv = arith(inc ? .add : .sub, old, a.type, one(a.type), a.type, a.type, relaxed: relaxed)
@@ -51,11 +57,19 @@ extension CodeGen {
     case .construct(let args):
       return construct(e.type, args, relaxed: relaxed)
     case .declare(let v, let i):
+      if prog.variables[v].precise { preciseDepth += 1 }
+      defer { if prog.variables[v].precise { preciseDepth -= 1 } }
       let x = value(i)
       let p = place(v)
       if case .memory(let ptr, _, _, _) = p { emitVoid(SpvOp.store, [ptr, x]) }
       return x
     }
+  }
+
+  /// The expression names (a part of) a `precise` variable.
+  func isPrecise(_ e: Expr) -> Bool {
+    guard let v = root(e) else { return false }
+    return prog.variables[v].precise
   }
 
   /// The expression has no effect but its value: it can be computed whether or not it is needed.

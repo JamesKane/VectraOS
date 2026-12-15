@@ -152,6 +152,8 @@ struct Variable: Sendable {
   var declaredPrecision: Precision = .none
   var qualifier: ParamQualifier = .in
   var invariant = false
+  /// Written `precise` (or named by a `precise` statement): what contributes to its value is not contracted.
+  var precise = false
   var builtin: BuiltinVariable = .none
   /// A constant's folded value.
   var value: [Scalar]? = nil
