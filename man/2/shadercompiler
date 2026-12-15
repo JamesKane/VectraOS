@@ -222,7 +222,6 @@ Derivatives in a compute shader, of 16-bit floats and of a cube image's explicit
 A fragment shader's Layer is read from the frame argument, where the driver must write it; a vertex shader's PointSize is accepted and not stored.
 Row-major matrices, the Determinant and MatrixInverse extended instructions, ClipDistance and CullDistance, geometry and tessellation, subgroup operations at a scope other than Subgroup, group operations other than Reduce, InclusiveScan, ExclusiveScan and ClusteredReduce are refused.
 The bit, extended-arithmetic, float-remainder and pack instructions are refused for 8, 16 and 64-bit operands.
-Where the Valhall backend splits a loop's header block (to inline a call there, or to rewrite a texel buffer or image atomic access), the loop's annotation moves off the header.
 Functions are not inlined by the compiler; a function with a vector or aggregate parameter or result is refused by the scalarisation or the lowering (the Valhall backend inlines first).
 Arrays of buffers are refused.
 

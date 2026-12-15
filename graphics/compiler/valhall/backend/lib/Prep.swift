@@ -49,6 +49,7 @@ enum Prep {
 
   private static func inline(_ m: inout IRModule, block bi: Int, at k: Int) {
     var f = m.functions[m.entry]
+    let (bi, k) = f.isolateLoopHeader(bi, at: k)
     let callId = f.blocks[bi].insts[k]
     let call = f.insts[callId]
     let callee = m.functions[call.imm]
@@ -320,6 +321,7 @@ enum Prep {
   }
 
   private static func expand(_ f: inout Function, block b: Int, at pos: Int, texture: Bool, sampler: Bool) {
+    let (b, pos) = f.isolateLoopHeader(b, at: pos)
     let first = f.insts[f.blocks[b].insts[pos]]
     // The access: this instruction and the others of the block with the same operands (its other components).
     var group: [Int] = []

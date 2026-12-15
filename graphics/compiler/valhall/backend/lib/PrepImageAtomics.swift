@@ -53,6 +53,7 @@ extension Prep {
   }
 
   private static func expandAtomic(_ f: inout Function, block b: Int, at pos: Int, users: [Int]) {
+    let (b, pos) = f.isolateLoopHeader(b, at: pos)
     let addressId = f.blocks[b].insts[pos]
     let first = f.insts[addressId]
     let group = [addressId] + users
