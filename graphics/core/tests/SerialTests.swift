@@ -100,3 +100,24 @@ final class OverlapDevice: GPUDevice {
     #expect(throws: GPUError.self) { try shared.allocate(.upload, bytes: 0) }
   }
 }
+
+@Suite struct TimedWaitTests {
+  /// A timed wait says whether the timeline reached the value, and a value nothing signals is refused by the rule, not waited for.
+  @Test func aTimedWaitAnswersWhetherTheTimelineReachedTheValue() throws {
+    let device = FakeDevice()
+    device.reached = 5
+    #expect(try device.wait(5, timeoutNanoseconds: 1))
+    #expect(try device.wait(3, timeoutNanoseconds: 0))
+    #expect(try !device.wait(6, timeoutNanoseconds: 1_000))
+    // Through a serial device it is the same answer.
+    let shared = SerialDevice(device)
+    #expect(try shared.wait(5, timeoutNanoseconds: 1))
+    #expect(try !shared.wait(6, timeoutNanoseconds: 1))
+  }
+
+  /// A device with no timed wait of its own answers what it has now.
+  @Test func aDeviceWithoutATimedWaitAnswersWhatItHasNow() throws {
+    let device = OverlapDevice()
+    #expect(try device.wait(0, timeoutNanoseconds: 1_000_000))
+  }
+}

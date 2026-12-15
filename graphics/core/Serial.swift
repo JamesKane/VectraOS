@@ -145,6 +145,10 @@ public final class SerialDevice: GPUDevice, @unchecked Sendable {
     try gate.call { () throws(GPUError) in try inner.wait(value) }
   }
 
+  public func wait(_ value: UInt64, timeoutNanoseconds: UInt64) throws(GPUError) -> Bool {
+    try gate.call { () throws(GPUError) in try inner.wait(value, timeoutNanoseconds: timeoutNanoseconds) }
+  }
+
   public func exportHandle(_ memory: GPUMemory) -> UInt32? { gate.run { inner.exportHandle(memory) } }
   public func exportHandle(_ image: GPUImage) -> UInt32? { gate.run { inner.exportHandle(image) } }
   public func exportWindowHandle(_ image: GPUImage) -> (handle: UInt32, rowBytes: Int)? { gate.run { inner.exportWindowHandle(image) } }

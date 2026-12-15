@@ -108,6 +108,9 @@ public protocol GPUDevice: AnyObject {
   var completed: UInt64 { get }
   /// Until the timeline reaches `value`.
   func wait(_ value: UInt64) throws(GPUError)
+  /// Until the timeline reaches `value` or `timeoutNanoseconds` have passed, counted from the call: whether it reached it. A device
+  /// with no timed wait (the default) answers what it has: whether it is there now.
+  func wait(_ value: UInt64, timeoutNanoseconds: UInt64) throws(GPUError) -> Bool
 
   /// A new handle (a system handle: a VMO) to `memory`'s pages, to give another process; nil where the device
   /// can't share memory that way (the default).
@@ -168,6 +171,7 @@ extension GPUDevice {
     if priority != .medium { throw .unsupported("queue priorities") }
   }
 
+  public func wait(_ value: UInt64, timeoutNanoseconds: UInt64) throws(GPUError) -> Bool { completed >= value }
   public func exportHandle(_ memory: GPUMemory) -> UInt32? { nil }
   public func exportHandle(_ image: GPUImage) -> UInt32? { nil }
   public func exportWindowHandle(_ image: GPUImage) -> (handle: UInt32, rowBytes: Int)? { nil }

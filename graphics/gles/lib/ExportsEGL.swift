@@ -63,7 +63,7 @@ func eglString(_ key: EGLint, _ text: String) -> UnsafePointer<CChar> {
 @c(gles_eglInitialize) public func gles_eglInitialize(_ dpy: EGLHandle?, _ major: UnsafeMutablePointer<EGLint>?,
                                                       _ minor: UnsafeMutablePointer<EGLint>?) -> EGLBoolean {
   guard let d = unsafe egl.display(dpy, initialized: false) else { return 0 }
-  let e = d.initialize()
+  let e = egl.stateLock.withLock { _ in d.initialize() }
   guard e == EGL_SUCCESS else {
     egl.fail(e)
     return 0
@@ -74,13 +74,15 @@ func eglString(_ key: EGLint, _ text: String) -> UnsafePointer<CChar> {
 }
 @c(gles_eglTerminate) public func gles_eglTerminate(_ dpy: EGLHandle?) -> EGLBoolean {
   guard let d = unsafe egl.display(dpy, initialized: false) else { return 0 }
-  d.initialized = false
-  for (h, s) in egl.surfaces where !egl.isCurrent(s.boundContext) {
-    s.release()
-    egl.surfaces[h] = nil
+  egl.stateLock.withLock { _ in
+    d.initialized = false
+    for (h, s) in egl.surfaces where !egl.isCurrent(s.boundContext) {
+      s.release()
+      _ = egl.surfaces.removeValue(forKey: h)
+    }
+    for (h, c) in egl.contexts where !egl.isCurrent(c) { _ = egl.contexts.removeValue(forKey: h) }
+    egl.syncs.removeAll()
   }
-  for (h, c) in egl.contexts where !egl.isCurrent(c) { egl.contexts[h] = nil }
-  egl.syncs = [:]
   return ok()
 }
 @c(gles_eglQueryString) public func gles_eglQueryString(_ dpy: EGLHandle?, _ name: EGLint) -> UnsafePointer<CChar>? {
@@ -410,13 +412,7 @@ func writeConfigs(_ list: [EGLConfigInfo], _ out: UnsafeMutablePointer<EGLHandle
     do throws(GPUError) { try device.wait(value) } catch { return 0 }
     return EGL_CONDITION_SATISFIED
   }
-  // A deadline: the core has no timed wait, so poll its timeline until the clock passes it (no clock: one look only).
-  let start = unsafe glesClock()
-  while true {
-    if device.completed >= value { return EGL_CONDITION_SATISFIED }
-    let now = unsafe glesClock()
-    if now == 0 || now &- start >= timeout { return EGL_TIMEOUT_EXPIRED }
-  }
+  do throws(GPUError) { return try device.wait(value, timeoutNanoseconds: timeout) ? EGL_CONDITION_SATISFIED : EGL_TIMEOUT_EXPIRED } catch { return 0 }
 }
 @c(gles_eglWaitSync) public func gles_eglWaitSync(_ dpy: EGLHandle?, _ sync: EGLHandle?, _ flags: EGLint) -> EGLBoolean {
   // The GPU's work is in order on its one queue: a wait in it has nothing to wait for.

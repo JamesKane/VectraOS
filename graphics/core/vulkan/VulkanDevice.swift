@@ -327,6 +327,27 @@ struct Slots<T> {
     reclaim()
   }
 
+  public func wait(_ value: UInt64, timeoutNanoseconds: UInt64) throws(GPUError) -> Bool {
+    if value > rule.lastSignalled { throw .invalid("a wait for \(value), which nothing has signalled (\(rule.lastSignalled) is the last)") }
+    let c = vk.commands
+    var semaphore: VkSemaphore? = timeline
+    var v = value
+    let r: VkResult = withUnsafePointer(to: &semaphore) { sp in
+      withUnsafePointer(to: &v) { vp in
+        var info = unsafe VkSemaphoreWaitInfo()
+        unsafe info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO
+        unsafe info.semaphoreCount = 1
+        unsafe info.pSemaphores = unsafe sp
+        unsafe info.pValues = unsafe vp
+        return unsafe c.vkWaitSemaphores!(device, &info, timeoutNanoseconds)
+      }
+    }
+    if r == VK_TIMEOUT { return false }
+    try vkCheck(r, "vkWaitSemaphores")
+    reclaim()
+    return true
+  }
+
   /// Frees what the GPU is done with: command buffers, and what was freed.
   func reclaim() {
     let done = completed

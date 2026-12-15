@@ -5,6 +5,8 @@
 // expanded, a float state is clamped into an integer, what is current is per thread, and a framebuffer's attachments
 // are judged per level and per format.
 
+import Dispatch
+import Foundation
 import GPUCore
 import Testing
 
@@ -284,5 +286,86 @@ extension GLTests {
     gles_glGetIntegerv(GL_VIEWPORT, &v)
     #expect(v[2] == dims[0] && v[3] == dims[1])
     #expect(h.error() == GL_NO_ERROR)
+  }
+}
+
+extension GLTests {
+  /// Four threads, each with a context of one share group made current on a surface of its own: each sees only its own EGL
+  /// error, and the names they generate together are all different. What each thread holds is state, so the result does not
+  /// depend on how the threads interleave; run under the thread sanitizer it has no race.
+  @Test func limitsThreadsKeepTheirOwnErrorsAndShareOneNameSpace() {
+    let d = display()
+    let c = choose(d, [EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT])[0]
+    let first = gles_eglCreateContext(d, c, nil, [EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE])
+    let threads = 4, names = 100
+    var contexts = [first]
+    for _ in 1..<threads { contexts.append(gles_eglCreateContext(d, c, first, [EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE])) }
+    var surfaces: [EGLHandle?] = []
+    for _ in 0..<threads { surfaces.append(gles_eglCreatePbufferSurface(d, c, [EGL_WIDTH, 8, EGL_HEIGHT, 8, EGL_NONE])) }
+    unsafe glesThread = { UInt(bitPattern: ObjectIdentifier(Thread.current).hashValue) }
+    defer { unsafe glesThread = { 0 } }
+    // The addresses are passed as integers: a handle is not Sendable.
+    let ctx = contexts.map { UInt(bitPattern: $0) }, surf = surfaces.map { UInt(bitPattern: $0) }, display = UInt(bitPattern: d)
+    let lock = NSLock()
+    nonisolated(unsafe) var generated: [GLuint] = []
+    nonisolated(unsafe) var mismatches = 0
+    let done = DispatchGroup()
+    for t in 0..<threads {
+      done.enter()
+      Thread.detachNewThread {
+        let d = EGLHandle(bitPattern: display), cx = EGLHandle(bitPattern: ctx[t]), s = EGLHandle(bitPattern: surf[t])
+        var bad = gles_eglMakeCurrent(d, s, s, cx) != 1
+        var mine: [GLuint] = []
+        for i in 0..<names {
+          var b: GLuint = 0
+          gles_glGenBuffers(1, &b)
+          mine.append(b)
+          if i == names / 2 {
+            if t % 2 == 1 {
+              // A refusal on this thread only.
+              _ = gles_eglDestroySurface(d, nil)
+              bad = bad || gles_eglGetError() != EGL_BAD_SURFACE
+            } else {
+              _ = gles_eglWaitClient()
+              bad = bad || gles_eglGetError() != EGL_SUCCESS
+            }
+          }
+        }
+        bad = bad || gles_eglMakeCurrent(d, nil, nil, nil) != 1
+        lock.lock()
+        generated += mine
+        if bad { mismatches += 1 }
+        lock.unlock()
+        done.leave()
+      }
+    }
+    done.wait()
+    #expect(mismatches == 0)
+    #expect(generated.count == threads * names)
+    #expect(Set(generated).count == generated.count)
+  }
+}
+
+extension GLTests {
+  /// An indexed draw's greatest index is what decides whether a buffer's array is read in place; the answer is kept with the
+  /// element buffer until its bytes change.
+  @Test func limitsTheIndexRangeOfAnElementBufferFollowsItsBytes() {
+    let h = Harness()
+    var e: GLuint = 0
+    gles_glGenBuffers(1, &e)
+    gles_glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, e)
+    var indices: [UInt16] = [3, 1, 2]
+    gles_glBufferData(GL_ELEMENT_ARRAY_BUFFER, 6, &indices, GL_STATIC_DRAW)
+    let b = h.gl.vertexArray.elementBuffer!
+    func range() -> (Int, Int) {
+      unsafe b.bytes!.withMemoryRebound(to: UInt8.self, capacity: 6) {
+        unsafe h.gl.vertexRange(first: 0, count: 3, indices: UnsafeRawPointer($0), type: GL_UNSIGNED_SHORT, buffer: b, offset: 0)
+      }
+    }
+    #expect(range() == (1, 3))
+    var big: UInt16 = 900
+    gles_glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, 2, 2, &big)
+    #expect(range() == (2, 900))
+    #expect(b.indexRanges.count == 1)
   }
 }

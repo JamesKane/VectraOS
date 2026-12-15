@@ -35,9 +35,7 @@ extension GLContext {
   }
 
   func newShaderName() -> GLuint {
-    while share.shaderObjects[share.nextShaderName] != nil || share.nextShaderName == 0 { share.nextShaderName &+= 1 }
-    defer { share.nextShaderName &+= 1 }
-    return share.nextShaderName
+    share.shaderObjects.newName()
   }
 
   func createShader(_ type: GLenum) -> GLuint {

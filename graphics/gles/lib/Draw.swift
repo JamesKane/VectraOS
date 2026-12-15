@@ -389,8 +389,23 @@ extension GLContext {
   // MARK: Vertex input
 
   /// The vertices a draw reads, first and last: GL's for DrawArrays, the indices' least and greatest for DrawElements.
-  func vertexRange(first: Int, count: Int, indices: UnsafeRawPointer?, type: GLenum) -> (Int, Int) {
+  /// (An element buffer's answer is kept with the buffer, for the bytes it holds: the scan is made again only after a write.)
+  func vertexRange(first: Int, count: Int, indices: UnsafeRawPointer?, type: GLenum, buffer: GLBuffer? = nil, offset: Int = 0)
+    -> (Int, Int)
+  {
     guard let p = unsafe indices else { return (first, first + count - 1) }
+    if let b = buffer, let hit = b.indexRanges.first(where: { $0.offset == offset && $0.count == count && $0.type == type && $0.generation == b.generation }) {
+      return (hit.low, hit.high)
+    }
+    let found = unsafe scanIndices(p, count: count, type: type)
+    if let b = buffer {
+      b.indexRanges = Array(b.indexRanges.filter { $0.generation == b.generation }.suffix(3))
+      b.indexRanges.append((offset, count, type, b.generation, found.0, found.1))
+    }
+    return found
+  }
+
+  func scanIndices(_ p: UnsafeRawPointer, count: Int, type: GLenum) -> (Int, Int) {
     var lo = Int.max, hi = 0
     for i in 0..<count {
       let v: Int
@@ -425,11 +440,10 @@ extension GLContext {
 
   /// Fills `root`'s vertex buffers for the program's attributes, and gives the layout the vertex stage reads them as.
   /// `range` is the vertices read (needed only where something is copied: `rangeOf` gives it, once).
-  /// A buffer-backed array's vertices are bounds-checked: an element past the buffer's end reads as zero, never other memory.
-  /// A native array read in place by the device is checked for an unindexed draw (the range is known); for an indexed draw
-  /// the index values are not scanned each draw, so an index past the buffer is the device's to bound (its robust access).
-  func vertexInputs(_ program: GLProgram, root: UnsafeMutableRawPointer, indexed: Bool, range rangeOf: () -> (Int, Int))
-    throws(GPUError)
+  /// A buffer-backed array's vertices are bounds-checked: an element past the buffer's end reads as zero, never other memory. A native
+  /// array the device would read in place is read so only where every vertex the draw reaches (an indexed draw: the indices'
+  /// greatest) lies in the buffer; else it is copied, with the missing vertices zero. The GLES lowering is does not make robust buffer access.
+  func vertexInputs(_ program: GLProgram, root: UnsafeMutableRawPointer, range rangeOf: () -> (Int, Int)) throws(GPUError)
     -> VertexLayout
   {
     var layout = VertexLayout()
@@ -450,12 +464,8 @@ extension GLContext {
         let native = nativeVertexFormat(size: a.size, type: a.type, normalized: a.normalized)
         var inPlace = false
         if let b = a.buffer, let native, s % 4 == 0, a.pointer % 4 == 0, UInt32(s) <= VertexLayout.maxStride {
-          if indexed {
-            inPlace = true
-          } else {
-            if range == nil { range = rangeOf() }
-            inPlace = Self.vertexFits(a, stride: s, elementBytes: native.bytes, first: range!.0, last: range!.1, in: b.size)
-          }
+          if range == nil { range = rangeOf() }
+          inPlace = Self.vertexFits(a, stride: s, elementBytes: native.bytes, first: range!.0, last: range!.1, in: b.size)
         }
         if inPlace, let b = a.buffer, let native {
           // Read where it is.
@@ -553,6 +563,8 @@ extension GLContext {
     var indexType = IndexType.uint16
     var indexPointer: UnsafeRawPointer?
     var glIndexType = GL_UNSIGNED_SHORT
+    var indexBuffer: GLBuffer?
+    var indexStart = 0
     var drawCount = count
     if case .indices(let type, let offset) = indices {
       glIndexType = type
@@ -561,6 +573,8 @@ extension GLContext {
         guard let start = Int(exactly: offset), start <= b.size, count * size <= b.size - start, let bytes = unsafe b.bytes
         else { return fail(.invalidOperation) }
         unsafe indexPointer = UnsafeRawPointer(bytes) + start
+        indexBuffer = b
+        indexStart = start
         if type != GL_UNSIGNED_BYTE && start % size == 0 && mode != GL_LINE_LOOP {
           indexMemory = try deviceCopy(b)
           indexOffset = start
@@ -608,8 +622,8 @@ extension GLContext {
     let rootBytes = 96
     let root = try frame.ring.allocate(rootBytes + record)
     unsafe root.pointer.initializeMemory(as: UInt8.self, repeating: 0, count: rootBytes)
-    let layout = try unsafe vertexInputs(program, root: root.pointer, indexed: indexPointer != nil) {
-      unsafe vertexRange(first: first, count: count, indices: indexPointer, type: glIndexType)
+    let layout = try unsafe vertexInputs(program, root: root.pointer) {
+      unsafe vertexRange(first: first, count: count, indices: indexPointer, type: glIndexType, buffer: indexBuffer, offset: indexStart)
     }
     unsafe root.pointer.storeBytes(of: root.address + UInt64(rootBytes), toByteOffset: RootBlock.setsOffset, as: UInt64.self)
     if let at = program.interface.driverWords, let block = unsafe program.block, at + 28 <= program.blockBytes {
