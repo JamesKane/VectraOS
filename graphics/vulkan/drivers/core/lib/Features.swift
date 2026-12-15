@@ -365,7 +365,7 @@ func formatProperties(_ format: VkFormat, _ l: DeviceLimits) -> VkFormatProperti
   if let px = pixelFormat(format) {
     let bits = formatFeatureBits(px, l)
     f.optimalTilingFeatures = VkFormatFeatureFlags(bits)
-    f.linearTilingFeatures = VkFormatFeatureFlags(bits)
+    // No linear tiling: nothing connects a linear image to the memory bound to it.
     f.bufferFeatures = VkFormatFeatureFlags(bufferFeatureBits(px, l))
   }
   // A vertex attribute's format needs no image name: the formats the pipelines fetch are the vertex buffer's.

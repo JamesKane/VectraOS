@@ -67,9 +67,22 @@ extension Rewriter {
     let coordinateType = idType[Int(coordinate)]
     var coordinateElement = coordinateType
     if case .vector(let e, _)? = typeOf(coordinateType) { coordinateElement = e }
+    // The fetch's offset (ConstOffset or Offset, after the level), which the coordinate checked takes too: the layer has none.
+    var moved: UInt32 = 0
+    if w.count >= 5 && w[4] & 0x18 != 0 {
+      let at = w[4] & 2 != 0 ? 6 : 5
+      if at < w.count && check(w[at]) { moved = w[at] }
+    }
+    let moves = components - (arrayed ? 1 : 0)
     var inside: UInt32 = 0
     for k in 0..<components {
-      let c = components == 1 ? coordinate : emit(SPV.opCompositeExtract, coordinateElement, [coordinate, UInt32(k)], pre: false)
+      var c = components == 1 ? coordinate : emit(SPV.opCompositeExtract, coordinateElement, [coordinate, UInt32(k)], pre: false)
+      if moved != 0 && k < moves {
+        var type = idType[Int(moved)]
+        if case .vector(let e, _)? = typeOf(type) { type = e }
+        let by = moves == 1 ? moved : emit(SPV.opCompositeExtract, type, [moved, UInt32(k)], pre: false)
+        c = emit(SPV.opIAdd, coordinateElement, [c, by], pre: false)
+      }
       let s = components == 1 ? size : emit(SPV.opCompositeExtract, int, [size, UInt32(k)], pre: false)
       let cu = emit(SPV.opBitcast, unsigned, [c], pre: false)
       let su = emit(SPV.opBitcast, unsigned, [s], pre: false)

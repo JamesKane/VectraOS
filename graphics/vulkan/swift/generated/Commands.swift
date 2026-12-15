@@ -328,6 +328,10 @@ import TDVulkan
   public var vkCmdSetRepresentativeFragmentTestEnableNV: PFN_vkCmdSetRepresentativeFragmentTestEnableNV?
   public var vkCmdSetCoverageReductionModeNV: PFN_vkCmdSetCoverageReductionModeNV?
   public var vkCmdSetDepthClampRangeEXT: PFN_vkCmdSetDepthClampRangeEXT?
+  public var vkCreatePrivateDataSlotEXT: PFN_vkCreatePrivateDataSlotEXT?
+  public var vkDestroyPrivateDataSlotEXT: PFN_vkDestroyPrivateDataSlotEXT?
+  public var vkSetPrivateDataEXT: PFN_vkSetPrivateDataEXT?
+  public var vkGetPrivateDataEXT: PFN_vkGetPrivateDataEXT?
   public var vkGetMemoryZirconHandleFUCHSIA: PFN_vkGetMemoryZirconHandleFUCHSIA?
   public var vkGetMemoryZirconHandlePropertiesFUCHSIA: PFN_vkGetMemoryZirconHandlePropertiesFUCHSIA?
   public var vkCreateSwapchainKHR: PFN_vkCreateSwapchainKHR?
@@ -670,6 +674,10 @@ import TDVulkan
     unsafe vkCmdSetRepresentativeFragmentTestEnableNV = unsafeBitCast(get(instance, "vkCmdSetRepresentativeFragmentTestEnableNV"), to: PFN_vkCmdSetRepresentativeFragmentTestEnableNV?.self)
     unsafe vkCmdSetCoverageReductionModeNV = unsafeBitCast(get(instance, "vkCmdSetCoverageReductionModeNV"), to: PFN_vkCmdSetCoverageReductionModeNV?.self)
     unsafe vkCmdSetDepthClampRangeEXT = unsafeBitCast(get(instance, "vkCmdSetDepthClampRangeEXT"), to: PFN_vkCmdSetDepthClampRangeEXT?.self)
+    unsafe vkCreatePrivateDataSlotEXT = unsafeBitCast(get(instance, "vkCreatePrivateDataSlotEXT"), to: PFN_vkCreatePrivateDataSlotEXT?.self)
+    unsafe vkDestroyPrivateDataSlotEXT = unsafeBitCast(get(instance, "vkDestroyPrivateDataSlotEXT"), to: PFN_vkDestroyPrivateDataSlotEXT?.self)
+    unsafe vkSetPrivateDataEXT = unsafeBitCast(get(instance, "vkSetPrivateDataEXT"), to: PFN_vkSetPrivateDataEXT?.self)
+    unsafe vkGetPrivateDataEXT = unsafeBitCast(get(instance, "vkGetPrivateDataEXT"), to: PFN_vkGetPrivateDataEXT?.self)
     unsafe vkGetMemoryZirconHandleFUCHSIA = unsafeBitCast(get(instance, "vkGetMemoryZirconHandleFUCHSIA"), to: PFN_vkGetMemoryZirconHandleFUCHSIA?.self)
     unsafe vkGetMemoryZirconHandlePropertiesFUCHSIA = unsafeBitCast(get(instance, "vkGetMemoryZirconHandlePropertiesFUCHSIA"), to: PFN_vkGetMemoryZirconHandlePropertiesFUCHSIA?.self)
     unsafe vkCreateSwapchainKHR = unsafeBitCast(get(instance, "vkCreateSwapchainKHR"), to: PFN_vkCreateSwapchainKHR?.self)
@@ -682,7 +690,7 @@ import TDVulkan
     unsafe vkAcquireNextImage2KHR = unsafeBitCast(get(instance, "vkAcquireNextImage2KHR"), to: PFN_vkAcquireNextImage2KHR?.self)
   }
 
-  /// Device commands, straight from the driver.
+  /// Device commands, as vkGetDeviceProcAddr gives them.
   public mutating func loadDevice(_ get: PFN_vkGetDeviceProcAddr, _ device: VkDevice) {
     unsafe vkDestroyDevice = unsafeBitCast(get(device, "vkDestroyDevice"), to: PFN_vkDestroyDevice?.self)
     unsafe vkGetDeviceQueue = unsafeBitCast(get(device, "vkGetDeviceQueue"), to: PFN_vkGetDeviceQueue?.self)
@@ -966,6 +974,10 @@ import TDVulkan
     unsafe vkCmdSetRepresentativeFragmentTestEnableNV = unsafeBitCast(get(device, "vkCmdSetRepresentativeFragmentTestEnableNV"), to: PFN_vkCmdSetRepresentativeFragmentTestEnableNV?.self)
     unsafe vkCmdSetCoverageReductionModeNV = unsafeBitCast(get(device, "vkCmdSetCoverageReductionModeNV"), to: PFN_vkCmdSetCoverageReductionModeNV?.self)
     unsafe vkCmdSetDepthClampRangeEXT = unsafeBitCast(get(device, "vkCmdSetDepthClampRangeEXT"), to: PFN_vkCmdSetDepthClampRangeEXT?.self)
+    unsafe vkCreatePrivateDataSlotEXT = unsafeBitCast(get(device, "vkCreatePrivateDataSlotEXT"), to: PFN_vkCreatePrivateDataSlotEXT?.self)
+    unsafe vkDestroyPrivateDataSlotEXT = unsafeBitCast(get(device, "vkDestroyPrivateDataSlotEXT"), to: PFN_vkDestroyPrivateDataSlotEXT?.self)
+    unsafe vkSetPrivateDataEXT = unsafeBitCast(get(device, "vkSetPrivateDataEXT"), to: PFN_vkSetPrivateDataEXT?.self)
+    unsafe vkGetPrivateDataEXT = unsafeBitCast(get(device, "vkGetPrivateDataEXT"), to: PFN_vkGetPrivateDataEXT?.self)
     unsafe vkGetMemoryZirconHandleFUCHSIA = unsafeBitCast(get(device, "vkGetMemoryZirconHandleFUCHSIA"), to: PFN_vkGetMemoryZirconHandleFUCHSIA?.self)
     unsafe vkGetMemoryZirconHandlePropertiesFUCHSIA = unsafeBitCast(get(device, "vkGetMemoryZirconHandlePropertiesFUCHSIA"), to: PFN_vkGetMemoryZirconHandlePropertiesFUCHSIA?.self)
     unsafe vkCreateSwapchainKHR = unsafeBitCast(get(device, "vkCreateSwapchainKHR"), to: PFN_vkCreateSwapchainKHR?.self)

@@ -16,6 +16,25 @@ extension Function {
     return x
   }
 
+  /// For a pass about to split block `b`, whose terminator is at the end of `tail`: a loop header keeps its annotation and its
+  /// phis alone and branches to a new plain block that takes the rest, and that block is the one to split. A header that was
+  /// its own continue target hands that to the new block. Returns the block to split (`b` if it heads no loop).
+  public mutating func isolateLoopHeader(_ b: BlockID, tail: [Int]) -> BlockID {
+    guard blocks[b].kind == .loop, let last = tail.last else { return b }
+    let rest = addBlock()
+    let phis = blocks[b].insts.prefix { insts[$0].op == .phi }.count
+    blocks[rest].insts = Array(blocks[b].insts[phis...])
+    blocks[b].insts = Array(blocks[b].insts[..<phis])
+    for succ in insts[last].blocks {
+      for pid in blocks[succ].insts where insts[pid].op == .phi {
+        for n in 0..<insts[pid].blocks.count where insts[pid].blocks[n] == b { insts[pid].blocks[n] = rest }
+      }
+    }
+    append(Inst(.br, .void, [], blocks: [rest]), to: b)
+    if blocks[b].continueTarget == b { blocks[b].continueTarget = rest }
+    return rest
+  }
+
   /// Rewrite every operand of every placed instruction through a table.
   mutating func apply(_ repl: [ValueID]) {
     for b in blocks {

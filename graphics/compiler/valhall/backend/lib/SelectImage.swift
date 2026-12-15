@@ -78,6 +78,20 @@ extension Selector {
     guard !isVertex else { throw BackendError.unsupported(what + " in a vertex shader") }
   }
 
+  /// A write of memory, or a barrier, may change what an earlier access read: later ones are made again.
+  mutating func forgetImageReads() {
+    texGroups.removeAll { $0.block == cur }
+  }
+
+  /// Before a store to an image or a texel buffer, or an atomic on one. The write and the accesses before and after it to the
+  /// same texel are in program order for one invocation, which the messages do not give by themselves (the board: a store then
+  /// an atomic add lost the add): everything in flight completes before the next instruction.
+  mutating func beforeImageWrite() {
+    forgetImageReads()
+    add(MInst(op("NOP"), .fence))
+    imageWritten = true
+  }
+
   mutating func selectImageLoad(_ i: Inst) throws(BackendError) {
     if ImgFlags.isBuffer(i.imm) { return try selectTexelBufferLoad(i) }
     for g in texGroups where g.block == cur && g.imm == i.imm && g.args == i.args && g.payload == i.payload {
@@ -85,6 +99,7 @@ extension Selector {
       return
     }
     let channels = ImgFlags.channels(i.imm)
+    if imageWritten { add(MInst(op("NOP"), .fence)) }
     let h = imageHandle(i)
     let (x, z) = imageCoordinates(i)
     let sw = newReg(channels)
@@ -123,6 +138,7 @@ extension Selector {
     if ImgFlags.isBuffer(i.imm) { return try selectTexelBufferStore(i) }
     let channels = ImgFlags.channels(i.imm)
     let first = ImgFlags.addressCount(i.imm)
+    beforeImageWrite()
     let a = imageAddress(i)
     let sr = newReg(channels)
     for k in 0..<channels { stage(i.args[first + k], into: .reg(sr, k)) }
@@ -175,7 +191,7 @@ extension Selector {
     guard Prep.isUniform(f, i.args[0]) else {
       throw BackendError.unsupported("an atomic on a storage image chosen by a value that differs between lanes")
     }
-    if ImgFlags.isBuffer(i.imm) { forgetTexelFetches() }
+    beforeImageWrite()
     let a = ImgFlags.isBuffer(i.imm) ? bufferAddress(i).address : imageAddress(i)
     let p = newReg(2)
     alu("MOV", "i32", dst: .reg(p, 0), .reg(a, 0))

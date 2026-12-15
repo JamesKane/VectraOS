@@ -19,17 +19,18 @@
 #endif
 
 extension Prep {
-  static func uniformImageAtomics(_ f: inout Function) {
+  static func uniformImageAtomics(_ f: inout Function) throws(BackendError) {
     var rounds = 0
     var changed = true
-    while changed && rounds < 256 {
+    while changed {
       changed = false
-      rounds += 1
       search: for b in 0..<f.blocks.count {
         for (pos, id) in f.blocks[b].insts.enumerated() {
           let t = f.insts[id]
           guard t.op == .imgaddr, !isUniform(f, t.args[0]) else { continue }
           guard let users = atomicUsers(f, block: b, at: pos) else { continue }
+          if rounds == maxRewrites { throw BackendError.unsupported("more than 256 image atomics at a varying index") }
+          rounds += 1
           expandAtomic(&f, block: b, at: pos, users: users)
           changed = true
           break search

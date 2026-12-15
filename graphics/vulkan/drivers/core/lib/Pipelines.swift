@@ -572,6 +572,10 @@ func makeGraphicsPipeline(_ d: DeviceObject, _ pInfo: UnsafePointer<VkGraphicsPi
     let info = unsafe ri.load(as: VkPipelineRenderingCreateInfo.self)
     viewMask = unsafe info.viewMask
     for k in unsafe 0..<Int(info.colorAttachmentCount) {
+      if unsafe info.pColorAttachmentFormats[k] == VK_FORMAT_UNDEFINED {
+        formats.append(holeFormat)
+        continue
+      }
       guard let f = pixelFormat(unsafe info.pColorAttachmentFormats[k]) else {
         say("unsupported: a colour attachment of format \(unsafe info.pColorAttachmentFormats[k].rawValue)")
         return VK_ERROR_FORMAT_NOT_SUPPORTED
@@ -585,6 +589,7 @@ func makeGraphicsPipeline(_ d: DeviceObject, _ pInfo: UnsafePointer<VkGraphicsPi
     }
   }
   // (With neither a render pass nor dynamic rendering's formats, the pipeline renders to no attachment.)
+  lowering.multiview = viewMask != 0
 
   // A pipeline of no attachment that discards rasterization draws nothing the core can keep, so one for a pass with no attachment is made without
   // the core: it is not compiled, and a draw with it, in such a pass, is skipped. One that rasterizes is the core's, which draws it in a pass

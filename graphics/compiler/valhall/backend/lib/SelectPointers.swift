@@ -16,13 +16,23 @@ extension Selector {
     case .reg, .binding: break
     default: throw BackendError.unsupported("ptrtoint of a local pointer")
     }
-    if case .reg(let r) = p.base, p.offset == 0, p.dyn < 0, mf.vregs[r].size == 2 {
-      loc[i.result] = .reg(r)
-      return
-    }
+    loc[i.result] = .reg(pointerPair(p))
+  }
+
+  /// The register pair holding a global pointer's address: its base pair when it has no offset (unless `fresh`), else a new
+  /// one with the offsets added up.
+  mutating func pointerPair(_ p: PtrVal, fresh: Bool = false) -> Int {
+    if !fresh, case .reg(let r) = p.base, p.offset == 0, p.dyn < 0, mf.vregs[r].size == 2 { return r }
     let (base, imm) = address(p, wide: true)
-    let d = def64(i)
-    alu("IADD", "u64", dst: d, base, imm == 0 ? .const(0) : pairConstant(UInt64(bitPattern: Int64(imm))))
+    let d = newReg(2)
+    alu("IADD", "u64", dst: .reg(d, 0), base, imm == 0 ? .const(0) : pairConstant(UInt64(bitPattern: Int64(imm))))
+    return d
+  }
+
+  /// A global pointer value as a 64-bit operand.
+  mutating func pointerOpd(_ v: ValueID) -> Opd {
+    if case .ptr(let p) = loc[v] { return .reg(pointerPair(p), 0) }
+    return opd64(v)
   }
 
   /// `inttoptr`: the pair that holds the integer is the pointer.

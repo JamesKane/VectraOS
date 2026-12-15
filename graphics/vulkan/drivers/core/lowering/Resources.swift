@@ -63,6 +63,8 @@ extension Rewriter {
       vars.append(v)
     }
 
+    try classifyParameters()
+
     // Which of them a function names where a pointer goes.
     for f in m.functions {
       for inst in f {
@@ -74,7 +76,7 @@ extension Rewriter {
     }
 
     // What the used ones need: the layout's entry, and a type the lowering takes.
-    for vi in vars.indices where vars[vi].used {
+    for vi in vars.indices where vars[vi].used && vars[vi].address == 0 {
       var v = vars[vi]
       switch v.kind {
       case .buffer:
@@ -95,22 +97,7 @@ extension Rewriter {
         }
         v.set = set
         v.binding = binding
-        switch typeOf(v.leaf) {
-        case .sampler?: v.descriptor = .sampler
-        case .sampledImage(let image)?:
-          try checkImage(image)
-          v.descriptor = .combinedImageSampler
-        case .image(_, let dim, _, _, _, let usage)?:
-          try checkImage(v.leaf)
-          if dim == 5 {
-            v.descriptor = usage == 2 ? .storageTexelBuffer : .uniformTexelBuffer
-          } else if dim == 6 {
-            v.descriptor = .inputAttachment
-          } else {
-            v.descriptor = usage == 2 ? .storageImage : .sampledImage
-          }
-        default: throw .invalid("\(describe(v.id)) is not an image or a sampler")
-        }
+        v.descriptor = try opaqueDescriptor(v)
         try place(&v)
         usedPSB = true
       case .pushConstant:
@@ -127,6 +114,146 @@ extension Rewriter {
       }
       vars[vi] = v
     }
+  }
+
+  /// The kind of descriptor a variable or parameter of images or samplers is.
+  func opaqueDescriptor(_ v: VarInfo) throws(LoweringError) -> DescriptorKind {
+    switch typeOf(v.leaf) {
+    case .sampler?: return .sampler
+    case .sampledImage(let image)?:
+      try checkImage(image)
+      return .combinedImageSampler
+    case .image(_, let dim, _, _, _, let usage)?:
+      try checkImage(v.leaf)
+      if dim == 5 { return usage == 2 ? .storageTexelBuffer : .uniformTexelBuffer }
+      if dim == 6 { return .inputAttachment }
+      return usage == 2 ? .storageImage : .sampledImage
+    default: throw .invalid("\(describe(v.id)) is not an image or a sampler")
+    }
+  }
+
+  // MARK: images and samplers passed to functions
+
+  /// A function's parameters that point at images or samplers: each stands for a variable whose descriptors are at the address
+  /// the call passes. A call's argument is the variable, an element of its array, or a parameter passed on.
+  mutating func classifyParameters() throws(LoweringError) {
+    var parameters = [[UInt32]](repeating: [], count: m.functions.count)
+    for (f, function) in m.functions.enumerated() {
+      for inst in function where inst.op == SPV.opFunctionParameter && inst.w.count >= 2 && check(inst.w[1]) {
+        parameters[f].append(inst.w[1])
+        guard case .pointer(let storage, var leaf)? = typeOf(inst.w[0]), storage == SPV.uniformConstant, opaqueLeaf(leaf) != nil
+        else { continue }
+        var v = VarInfo(id: inst.w[1], type: inst.w[0], kind: .opaque)
+        switch typeOf(leaf) {
+        case .array(let e, let length)?:
+          v.arrayed = true
+          v.count = constant(length).map { UInt32(truncatingIfNeeded: $0) }
+          leaf = e
+        case .runtimeArray(let e)?:
+          v.arrayed = true
+          leaf = e
+        default: break
+        }
+        v.leaf = leaf
+        v.used = true
+        v.address = inst.w[1]
+        v.descriptor = try opaqueDescriptor(v)
+        usedPSB = true
+        varOf[Int(v.id)] = Int32(vars.count)
+        vars.append(v)
+      }
+    }
+    // Which parameters vary between lanes: those a call gives a chosen element, or one that varies already.
+    var chosen = [Bool](repeating: false, count: Int(originalBound))
+    for function in m.functions {
+      for inst in function where (inst.op == SPV.opAccessChain || inst.op == SPV.opInBoundsAccessChain) && inst.w.count == 4 {
+        if check(inst.w[1]) && check(inst.w[3]) { chosen[Int(inst.w[1])] = constant(inst.w[3]) == nil }
+      }
+    }
+    var changed = true
+    while changed {
+      changed = false
+      for function in m.functions {
+        for inst in function where inst.op == SPV.opFunctionCall && inst.w.count >= 3 {
+          var callee = -1
+          for (f, body) in m.functions.enumerated() where body.first.map({ $0.w.count >= 2 && $0.w[1] == inst.w[2] }) == true { callee = f }
+          guard callee >= 0 else { continue }
+          for (i, p) in parameters[callee].enumerated() where 3 + i < inst.w.count && varOf[Int(p)] >= 0 {
+            let a = inst.w[3 + i]
+            guard check(a), !vars[Int(varOf[Int(p)])].varies else { continue }
+            if chosen[Int(a)] || (varOf[Int(a)] >= 0 && vars[Int(varOf[Int(a)])].varies) {
+              vars[Int(varOf[Int(p)])].varies = true
+              changed = true
+            }
+          }
+        }
+      }
+    }
+  }
+
+  /// The functions' types and parameters take the address. Two types that become the same are one (a type is declared once).
+  mutating func rewriteParameters() {
+    var any = false
+    for v in vars where v.address != 0 { any = true }
+    guard any else { return }
+    let address = ulongType()
+    var replaced: [(from: UInt32, to: UInt32)] = []
+    var seen: [[UInt32]] = []
+    var kept: [RawInst] = []
+    for var g in m.globals {
+      if g.op == SPV.opTypeFunction, g.w.count >= 2 {
+        for at in 2..<g.w.count {
+          if case .pointer(let storage, let pointee)? = typeOf(g.w[at]), storage == SPV.uniformConstant, opaqueLeaf(pointee) != nil {
+            g.w[at] = address
+          }
+        }
+        var same: UInt32 = 0
+        for s in seen where s.dropFirst().elementsEqual(g.w.dropFirst()) { same = s[0] }
+        if same != 0 {
+          replaced.append((g.w[0], same))
+          continue
+        }
+        seen.append(g.w)
+      }
+      kept.append(g)
+    }
+    // (The address type, made here, must come before the function types that name it.)
+    var first: [RawInst] = []
+    for g in newGlobals where g.w.first == address { first.append(g) }
+    newGlobals.removeAll { $0.w.first == address }
+    var at = 0
+    while at < kept.count && kept[at].op != SPV.opTypeFunction { at += 1 }
+    kept.insert(contentsOf: first, at: at)
+    m.globals = kept
+    for f in m.functions.indices {
+      for k in m.functions[f].indices {
+        let inst = m.functions[f][k]
+        if inst.op == SPV.opFunction, inst.w.count >= 4 {
+          for r in replaced where r.from == inst.w[3] { m.functions[f][k].w[3] = r.to }
+        } else if inst.op == SPV.opFunctionParameter, inst.w.count >= 2, check(inst.w[1]), varOf[Int(inst.w[1])] >= 0,
+          vars[Int(varOf[Int(inst.w[1])])].address != 0
+        {
+          m.functions[f][k].w[0] = address
+        }
+      }
+    }
+  }
+
+  /// A call: an image or sampler argument becomes its descriptor's address.
+  mutating func rewriteCall(_ inst: RawInst) throws(LoweringError) {
+    try refuseBufferPointers(inst)
+    var out = inst
+    for at in Rewriter.pointerWords(inst) where at < inst.w.count {
+      let id = inst.w[at]
+      guard check(id) else { continue }
+      if varOf[Int(id)] >= 0 {
+        let v = vars[Int(varOf[Int(id)])]
+        out.w[at] = v.kind == .opaque ? descriptorAddress(v, .constant(0), pre: false) : try substitute(Int(varOf[Int(id)]), inst)
+      } else if opaqueVar[Int(id)] >= 0, let index = opaqueIndex[Int(id)] {
+        out.w[at] = descriptorAddress(vars[Int(opaqueVar[Int(id)])], index, pre: false)
+      }
+    }
+    body.append(out)
   }
 
   func isStorage(_ pointerType: UInt32, _ storage: UInt32) -> Bool {
@@ -271,7 +398,7 @@ extension Rewriter {
 
   /// The 64-bit address of descriptor `index` of the variable's binding, in its set's record.
   mutating func descriptorAddress(_ v: VarInfo, _ index: ElementIndex, pre: Bool) -> UInt32 {
-    let base = setAddress(Int(v.set))
+    let base = v.address != 0 ? v.address : setAddress(Int(v.set))
     switch index {
     case .constant(let i): return offset(base, by: UInt64(v.recordOffset) + UInt64(descriptorSize) * i, pre: pre)
     case .dynamic(let id):
@@ -353,6 +480,7 @@ extension Rewriter {
       fnVertexIndex = 0
       fnInstanceIndex = 0
       fnFragCoord = 0
+      fnViewIndex = 0
       fnScratch = 0
       fnSink = 0
       if f[0].w[1] == entryFunction {
@@ -375,6 +503,7 @@ extension Rewriter {
     case SPV.opAccessChain, SPV.opInBoundsAccessChain, SPV.opPtrAccessChain, SPV.opInBoundsPtrAccessChain:
       try rewriteChain(inst)
     case SPV.opArrayLength: try rewriteArrayLength(inst)
+    case SPV.opFunctionCall: try rewriteCall(inst)
     case SPV.opImageRead where inst.w.count >= 4 && check(inst.w[2]) && inputImage[Int(inst.w[2])]: try rewriteSubpassRead(inst)
     case SPV.opImageTexelPointer: try rewriteTexelPointer(inst)
     case SPV.opImageFetch where layout.robustImages:
@@ -651,7 +780,7 @@ extension Rewriter {
   mutating func loadHandle(_ inst: RawInst, variable vi: Int, index: ElementIndex) throws(LoweringError) {
     let v = vars[vi]
     let result = inst.w[1]
-    var dynamic = false
+    var dynamic = v.varies
     if case .dynamic = index { dynamic = true }
     let desc = descriptorAddress(v, index, pre: false)
     switch v.descriptor {
@@ -667,7 +796,8 @@ extension Rewriter {
     case .inputAttachment:
       // The attachment is a texture of the heap: a 2D image of the same texel type, which OpImageRead then fetches from.
       guard case .image(let sampled, _, _, _, _, _)? = typeOf(v.leaf) else { throw .invalid("an input attachment without an image") }
-      let texture = findType(SPV.opTypeImage, [sampled, 1, 0, 0, 0, 1, 0])
+      // (Under multiview the attachment has a layer for each view.)
+      let texture = findType(SPV.opTypeImage, [sampled, 1, 0, layout.multiview ? 1 : 0, 0, 1, 0])
       let slot = loadWord(at: desc, pre: false)
       _ = loadFromHeap(0, element: texture, slot: slot, result: result, dynamic: dynamic)
       if check(result) { inputImage[Int(result)] = true }
@@ -718,7 +848,16 @@ extension Rewriter {
   mutating func rewriteSubpassRead(_ inst: RawInst) throws(LoweringError) {
     let w = inst.w
     if w.count > 4 { throw .unsupported("an image operand on subpassLoad") }
-    let position = fragmentPosition()
+    var position = fragmentPosition()
+    if layout.multiview {
+      if fnViewIndex == 0 {
+        let index = indexBuiltin(SPV.builtInViewIndex)
+        fnViewIndex = emit(SPV.opBitcast, intType(), [index], pre: true)
+        usedViewIndex = true
+      }
+      let ivec3 = findType(SPV.opTypeVector, [intType(), 3])
+      position = emit(SPV.opCompositeConstruct, ivec3, [position, fnViewIndex], pre: false)
+    }
     emitAs(SPV.opImageFetch, w[0], w[1], [w[2], position, 2, uint(0)], pre: false)
   }
 
@@ -747,7 +886,7 @@ extension Rewriter {
     guard v.descriptor == .storageImage || v.descriptor == .storageTexelBuffer else {
       throw .invalid("a texel pointer into \(describe(v.id)), which is not a storage image or a storage texel buffer")
     }
-    var dynamic = false
+    var dynamic = v.varies
     if case .dynamic = index { dynamic = true }
     let desc = descriptorAddress(v, index, pre: false)
     let slot = loadWord(at: desc, pre: false)

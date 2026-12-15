@@ -139,7 +139,7 @@ public struct LoaderGenerator {
       out += "@c(\(c.name)) public func \(c.name)(\(list))\(c.returns.map { " -> \($0)" } ?? "") {\n"
       switch c.level {
       case .instance:
-        out += "  guard let (t, driverInstance) = unsafe loaderFirstDriver(\(first)), let f = unsafe t.pointee.\(c.name) else { \(failure) }\n"
+        out += "  guard let (t, driverInstance) = unsafe loaderDriver(\(first)), let f = unsafe t.pointee.\(c.name) else { \(failure) }\n"
         args[0] = "driverInstance"
       case .physical:
         out += "  guard let f = unsafe loaderInstanceTable(\(first))?.pointee.\(c.name) else { \(failure) }\n"
@@ -154,6 +154,10 @@ public struct LoaderGenerator {
     for c in commands.sorted(by: { $0.name < $1.name }) {
       out += "  (\"\(c.name)\", \(c.level.rawValue), unsafeBitCast(\(c.name) as PFN_\(c.name), to: PFN_vkVoidFunction.self)),\n"
     }
+    out += "]\n\n"
+    out += "/// The commands Loader.swift writes by hand.\n"
+    out += "let loaderHandwrittenNames: [StaticString] = [\n"
+    for c in loaderHandwritten { out += "  \"\(c)\",\n" }
     out += "]\n"
     return out
   }

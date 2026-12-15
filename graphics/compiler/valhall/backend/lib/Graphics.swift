@@ -103,11 +103,11 @@ extension ValhallBackend {
       do { try m.verify(scalar: true) } catch { throw BackendError.frontEnd(error.message) }
     }
     var f = m.functions[m.entry]
-    if !vertex { Prep.guardTexelBuffers(&f) }
+    if !vertex { try Prep.guardTexelBuffers(&f) }
     // A handle that differs between lanes is made uniform by a loop (a fragment warp mixes instances).
     if !vertex && options.uniformTextureHandles {
-      Prep.uniformImageAtomics(&f)
-      Prep.uniformTextureHandles(&f)
+      try Prep.uniformImageAtomics(&f)
+      try Prep.uniformTextureHandles(&f)
     }
     // The position's work in the position pass only, the varyings' in the varying pass only.
     let groups = vertex ? Prep.divideVertexPasses(&f, m, options) : nil

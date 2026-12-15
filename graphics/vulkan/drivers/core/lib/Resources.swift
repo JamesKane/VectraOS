@@ -229,12 +229,12 @@ func core_vkCreateBufferView(_ device: VkDevice?, _ pCreateInfo: UnsafePointer<V
   }
   do throws(GPUError) {
     if buffer.usage & VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT.rawValue != 0 {
-      guard let slot = d.takeSlot(&d.texelSlots) else { return VK_ERROR_OUT_OF_DEVICE_MEMORY }
+      guard let slot = d.takeSlot(.texel) else { return VK_ERROR_OUT_OF_DEVICE_MEMORY }
       view.texelSlot = slot
       try d.gpu.writeTexelBuffer(slot, core)
     }
     if buffer.usage & VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT.rawValue != 0 {
-      guard let slot = d.takeSlot(&d.storageTexelSlots) else {
+      guard let slot = d.takeSlot(.storageTexel) else {
         releaseBufferViewSlots(d, view)
         return VK_ERROR_OUT_OF_DEVICE_MEMORY
       }
@@ -250,8 +250,8 @@ func core_vkCreateBufferView(_ device: VkDevice?, _ pCreateInfo: UnsafePointer<V
 }
 
 func releaseBufferViewSlots(_ d: DeviceObject, _ v: BufferViewObject) {
-  if let s = v.texelSlot { d.giveSlot(&d.texelSlots, s) }
-  if let s = v.storageTexelSlot { d.giveSlot(&d.storageTexelSlots, s) }
+  if let s = v.texelSlot { d.giveSlot(.texel, s) }
+  if let s = v.storageTexelSlot { d.giveSlot(.storageTexel, s) }
   v.texelSlot = nil
   v.storageTexelSlot = nil
 }
@@ -357,6 +357,10 @@ func core_vkCreateImage(_ device: VkDevice?, _ pCreateInfo: UnsafePointer<VkImag
     return VK_ERROR_FEATURE_NOT_PRESENT
   }
   let sparse = unsafe sparseFlags(c.flags, binding: binding, residency: residency, aliased: aliased) ?? SparseFlags()
+  guard unsafe c.tiling == VK_IMAGE_TILING_OPTIMAL else {
+    say("unsupported: a linear image")
+    return VK_ERROR_FEATURE_NOT_PRESENT
+  }
   guard let format = unsafe pixelFormat(c.format) else {
     say(unsafe "unsupported: an image of format \(c.format.rawValue)")
     return VK_ERROR_FORMAT_NOT_SUPPORTED
@@ -530,9 +534,9 @@ final class ImageViewObject: CoreObject {
     if let textureSlot { return textureSlot }
     guard textured else { return nil }
     let d = image.device
-    guard let slot = d.takeSlot(&d.textureSlots) else { return nil }
+    guard let slot = d.takeSlot(.texture) else { return nil }
     do throws(GPUError) { try d.gpu.writeTexture(slot, view) } catch {
-      d.giveSlot(&d.textureSlots, slot)
+      d.giveSlot(.texture, slot)
       return nil
     }
     textureSlot = slot
@@ -544,12 +548,12 @@ final class ImageViewObject: CoreObject {
     if let storageSlot { return storageSlot }
     guard stored else { return nil }
     let d = image.device
-    guard let slot = d.takeSlot(&d.storageSlots) else { return nil }
+    guard let slot = d.takeSlot(.storageImage) else { return nil }
     // A storage image reads and writes the texels as they are: Vulkan allows a mapping only where the view is sampled.
     var storage = view
     storage.swizzle = .identity
     do throws(GPUError) { try d.gpu.writeStorageImage(slot, storage) } catch {
-      d.giveSlot(&d.storageSlots, slot)
+      d.giveSlot(.storageImage, slot)
       return nil
     }
     storageSlot = slot
@@ -628,8 +632,8 @@ func core_vkCreateImageView(_ device: VkDevice?, _ pCreateInfo: UnsafePointer<Vk
 }
 
 func releaseViewSlots(_ d: DeviceObject, _ v: ImageViewObject) {
-  if let s = v.textureSlot { d.giveSlot(&d.textureSlots, s) }
-  if let s = v.storageSlot { d.giveSlot(&d.storageSlots, s) }
+  if let s = v.textureSlot { d.giveSlot(.texture, s) }
+  if let s = v.storageSlot { d.giveSlot(.storageImage, s) }
   v.textureSlot = nil
   v.storageSlot = nil
 }
@@ -715,11 +719,11 @@ func core_vkCreateSampler(_ device: VkDevice?, _ pCreateInfo: UnsafePointer<VkSa
     addressModeW: w, borderColor: border, mipLodBias: c.mipLodBias, minLod: c.minLod, maxLod: c.maxLod,
     maxAnisotropy: c.anisotropyEnable != 0 ? c.maxAnisotropy : 1, compare: c.compareEnable != 0 ? compareOp(c.compareOp) : nil,
     unnormalizedCoordinates: c.unnormalizedCoordinates != 0, customBorderColor: addressedAtBorder ? custom : nil)
-  guard let slot = d.takeSlot(&d.samplerSlots) else { return VK_ERROR_OUT_OF_DEVICE_MEMORY }
+  guard let slot = d.takeSlot(.sampler) else { return VK_ERROR_OUT_OF_DEVICE_MEMORY }
   do throws(GPUError) {
     try d.gpu.writeSampler(slot, descriptor)
   } catch {
-    d.giveSlot(&d.samplerSlots, slot)
+    d.giveSlot(.sampler, slot)
     return vkResult(error)
   }
   unsafe pSampler.pointee = Handle.make(SamplerObject(slot: slot))
@@ -728,6 +732,6 @@ func core_vkCreateSampler(_ device: VkDevice?, _ pCreateInfo: UnsafePointer<VkSa
 
 func core_vkDestroySampler(_ device: VkDevice?, _ sampler: VkSampler?, _ pAllocator: UnsafePointer<VkAllocationCallbacks>?) {
   guard let d = unsafe Handle.get(device, DeviceObject.self), let s = unsafe Handle.get(sampler, SamplerObject.self) else { return }
-  d.giveSlot(&d.samplerSlots, s.slot)
+  d.giveSlot(.sampler, s.slot)
   unsafe Handle.destroy(sampler)
 }

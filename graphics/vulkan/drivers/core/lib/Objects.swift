@@ -33,7 +33,10 @@ let vkErrorInvalidShader = VkResult(rawValue: -1000012000)
 
 func say(_ s: String) { unsafe CoreDriver.message?(s) }
 
-class CoreObject {}
+class CoreObject {
+  /// The application's private data for this object (VK_EXT_private_data), by slot; under `privateDataGate`.
+  var privateData: [(slot: UInt64, type: UInt32, value: UInt64)] = []
+}
 
 enum Handle {
   static let loaderMagic: UInt64 = 0x01CD_C0DE
@@ -104,8 +107,48 @@ func vkResult(_ e: LoweringError) -> VkResult {
 }
 
 final class PhysicalDeviceObject: CoreObject {
+  let core: SharedCore
+  var gpu: any GPUDevice { core.gpu }
+  init(gpu: any GPUDevice) { self.core = SharedCore(gpu) }
+}
+
+/// The kinds of slot the core's heap has.
+enum SlotKind: Int, CaseIterable {
+  case texture, sampler, storageImage, texel, storageTexel
+}
+
+/// What the devices made from one instance share: the core's device has one heap and one timeline, so the heap's slots and the
+/// timeline's next value are given out here, under a lock.
+final class SharedCore {
   let gpu: any GPUDevice
-  init(gpu: any GPUDevice) { self.gpu = gpu }
+  /// Held over the slot tables.
+  private let slotGate = DeviceGate()
+  /// Held from a value's choice until the submission that signals it has been taken.
+  let submitGate = DeviceGate()
+  /// The highest timeline value any device's submissions signal (under `submitGate`).
+  var lastSubmitted: UInt64 = 0
+  private var slots: [[Bool]]
+
+  init(_ gpu: any GPUDevice) {
+    self.gpu = gpu
+    let l = gpu.limits
+    slots = [l.heapTextures, l.heapSamplers, l.heapStorageImages, l.heapTexelBuffers, l.heapStorageTexelBuffers]
+      .map { [Bool](repeating: false, count: Int($0)) }
+  }
+
+  func take(_ kind: SlotKind) -> UInt32? {
+    slotGate.run {
+      for i in slots[kind.rawValue].indices where !slots[kind.rawValue][i] {
+        slots[kind.rawValue][i] = true
+        return UInt32(i)
+      }
+      return nil
+    }
+  }
+
+  func give(_ kind: SlotKind, _ slot: UInt32) {
+    slotGate.run { slots[kind.rawValue][Int(slot)] = false }
+  }
 }
 
 final class QueueObject: CoreObject {
@@ -120,33 +163,22 @@ struct InFlight {
 }
 
 @safe final class DeviceObject: CoreObject {
-  let gpu: any GPUDevice
+  let core: SharedCore
+  var gpu: any GPUDevice { core.gpu }
   var queueHandle: OpaquePointer?
   /// The highest timeline value this device's submissions signal.
   var lastSubmitted: UInt64 = 0
   var inFlight: [InFlight] = []
   /// Arena chunks to free once the timeline reaches their value.
   var retired: [(value: UInt64, memory: GPUMemory)] = []
+  /// Images of the layer's own to destroy likewise.
+  var retiredImages: [(value: UInt64, image: GPUImage)] = []
   /// Holds the tables below and the lists of work in flight: any thread may create, destroy or look at the device's objects.
   let state = DeviceGate()
   /// The images bound to memory, where one that is bound the same, and made alike, shares its core image (`bindImage`).
   var boundImages: [ImageObject] = []
-  var textureSlots: [Bool]
-  var samplerSlots: [Bool]
-  var storageSlots: [Bool]
-  /// The heap's uniform and storage texel-buffer slots in use.
-  var texelSlots: [Bool]
-  var storageTexelSlots: [Bool]
 
-  init(gpu: any GPUDevice) {
-    self.gpu = gpu
-    let l = gpu.limits
-    textureSlots = [Bool](repeating: false, count: Int(l.heapTextures))
-    samplerSlots = [Bool](repeating: false, count: Int(l.heapSamplers))
-    storageSlots = [Bool](repeating: false, count: Int(l.heapStorageImages))
-    texelSlots = [Bool](repeating: false, count: Int(l.heapTexelBuffers))
-    storageTexelSlots = [Bool](repeating: false, count: Int(l.heapStorageTexelBuffers))
-  }
+  init(core: SharedCore) { self.core = core }
 
   /// The extensions the device was made with: the commands of the others are not given out by vkGetDeviceProcAddr.
   var enabledExtensions: [String] = []
@@ -185,8 +217,16 @@ struct InFlight {
     scratch = nil
   }
 
-  /// The next value this device's timeline can be signalled to.
-  func nextValue() -> UInt64 { max(lastSubmitted, gpu.completed) + 1 }
+  /// Submits with the timeline's next value, which `body` is given: the value counts only if the submission was taken.
+  func submitNext(_ body: (UInt64) throws(GPUError) -> Void) throws(GPUError) -> UInt64 {
+    try core.submitGate.call { () throws(GPUError) -> UInt64 in
+      let signal = max(core.lastSubmitted, core.gpu.completed) + 1
+      try body(signal)
+      core.lastSubmitted = signal
+      state.run { lastSubmitted = max(lastSubmitted, signal) }
+      return signal
+    }
+  }
 
   /// Frees the arena memory the timeline has passed; the command buffers that held it let go.
   func retire() {
@@ -194,7 +234,12 @@ struct InFlight {
     // The memory is freed after the lists are let go of, outside the lock.
     var freed: [GPUMemory] = []
     var released: [InFlight] = []
+    var images: [GPUImage] = []
     state.run {
+      retiredImages.removeAll { r in
+        if r.value <= done { images.append(r.image) }
+        return r.value <= done
+      }
       var i = 0
       while i < retired.count {
         if retired[i].value <= done {
@@ -215,6 +260,7 @@ struct InFlight {
       }
     }
     for m in freed { gpu.free(m) }
+    for i in images { gpu.destroy(i) }
     released.removeAll()
   }
 
@@ -223,10 +269,14 @@ struct InFlight {
     state.run { for c in chunks { retired.append((value, c)) } }
   }
 
+  /// Images to destroy once the timeline reaches `value`.
+  func retireImages(_ value: UInt64, _ images: [GPUImage]) {
+    state.run { for i in images { retiredImages.append((value, i)) } }
+  }
+
   /// A submission's lists, in flight until the timeline reaches `signal`.
   func noteSubmitted(_ signal: UInt64, _ buffers: [CommandBufferObject]) {
     state.run {
-      lastSubmitted = max(lastSubmitted, signal)
       for b in buffers { inFlight.append(InFlight(value: signal, buffer: b)) }
     }
   }
@@ -240,18 +290,8 @@ struct InFlight {
     return VK_SUCCESS
   }
 
-  func takeSlot(_ slots: inout [Bool]) -> UInt32? {
-    state.run {
-      for i in slots.indices where !slots[i] {
-        slots[i] = true
-        return UInt32(i)
-      }
-      return nil
-    }
-  }
+  func takeSlot(_ kind: SlotKind) -> UInt32? { core.take(kind) }
 
   /// Gives a slot back.
-  func giveSlot(_ slots: inout [Bool], _ slot: UInt32) {
-    state.run { slots[Int(slot)] = false }
-  }
+  func giveSlot(_ kind: SlotKind, _ slot: UInt32) { core.give(kind, slot) }
 }

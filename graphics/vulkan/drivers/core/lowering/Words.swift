@@ -135,6 +135,11 @@ enum SPV {
   static let decDescriptorSet: UInt32 = 34
   static let decOffset: UInt32 = 35
   static let decNonUniform: UInt32 = 5300
+  static let decFlat: UInt32 = 14
+  static let decComponent: UInt32 = 31
+  static let builtInViewIndex: UInt32 = 4440
+  static let capMultiView: UInt32 = 4439
+  static let opFunctionParameter: UInt16 = 55
 
   // Built-ins.
   static let builtInWorkgroupSize: UInt32 = 25

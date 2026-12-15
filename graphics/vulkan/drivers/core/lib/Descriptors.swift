@@ -416,10 +416,14 @@ func writeDescriptor(_ set: DescriptorSetObject, _ at: Int, _ kind: DescriptorKi
     address = unsafe a + info.offset
     range = unsafe info.range == ~0 ? b.size - min(info.offset, b.size) : info.range
   }
+  // A member the descriptor's type has no use for may hold anything, so it is not looked at.
+  let immutable = set.layout.hasImmutableSamplers(binding)
+  let samples = (kind == .sampler || kind == .combinedImageSampler) && !immutable
   unsafe storeDescriptor(
-    p, kind, address: address, range: range, view: unsafe image.flatMap { unsafe Handle.get($0.imageView, ImageViewObject.self) },
-    sampler: unsafe image.flatMap { unsafe Handle.get($0.sampler, SamplerObject.self) },
-    keepSampler: set.layout.hasImmutableSamplers(binding), bufferView: unsafe Handle.get(texel, BufferViewObject.self))
+    p, kind, address: address, range: range,
+    view: unsafe kind == .sampler ? nil : image.flatMap { unsafe Handle.get($0.imageView, ImageViewObject.self) },
+    sampler: unsafe samples ? image.flatMap { unsafe Handle.get($0.sampler, SamplerObject.self) } : nil,
+    keepSampler: immutable, bufferView: unsafe Handle.get(texel, BufferViewObject.self))
 }
 
 // MARK: Descriptor buffers (VK_EXT_descriptor_buffer)
@@ -536,9 +540,15 @@ func core_vkUpdateDescriptorSets(_ device: VkDevice?, _ descriptorWriteCount: UI
       guard let at = unsafe descriptorLocation(set.layout.layout, binding: w.dstBinding, element: w.dstArrayElement + UInt32(k)) else {
         break
       }
-      let buffer: VkDescriptorBufferInfo? = unsafe w.pBufferInfo.map { unsafe $0[k] }
-      let image: VkDescriptorImageInfo? = unsafe w.pImageInfo.map { unsafe $0[k] }
-      let texel: VkBufferView? = unsafe w.pTexelBufferView.flatMap { unsafe $0[k] }
+      // Only the array the type names is read: the other two pointers may hold anything.
+      var buffer: VkDescriptorBufferInfo?
+      var image: VkDescriptorImageInfo?
+      var texel: VkBufferView?
+      switch at.kind {
+      case .uniformBuffer, .storageBuffer: unsafe buffer = w.pBufferInfo.map { unsafe $0[k] }
+      case .uniformTexelBuffer, .storageTexelBuffer: unsafe texel = w.pTexelBufferView.flatMap { unsafe $0[k] }
+      default: unsafe image = w.pImageInfo.map { unsafe $0[k] }
+      }
       unsafe writeDescriptor(set, at.offset, at.kind, binding: at.binding, buffer: buffer, image: image, texel: texel)
     }
   }

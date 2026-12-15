@@ -151,8 +151,8 @@ index 0000000..7e08750
 +    info.width = fullscreen ? 800 : static_cast<uint32_t>(requested_width);
 +    info.height = fullscreen ? 600 : static_cast<uint32_t>(requested_height);
 +
-+    auto const create_surface = instance_command<PFN_vkCreateVectraWindowSurface>(
-+        instance, "vkCreateVectraWindowSurface");
++    auto const create_surface = instance_command<PFN_vkCreateVectraWindowSurfaceVECTRA>(
++        instance, "vkCreateVectraWindowSurfaceVECTRA");
 +
 +    VkSurfaceKHR raw = VK_NULL_HANDLE;
 +    auto const result = create_surface(instance, &info, nullptr, &raw);

@@ -181,6 +181,17 @@ public enum Op {
   public static let returnValue: UInt16 = 254
   public static let unreachable: UInt16 = 255
   public static let noLine: UInt16 = 317
+  public static let moduleProcessed: UInt16 = 330
+  public static let quantizeToF16: UInt16 = 116
+  public static let iAddCarry: UInt16 = 149
+  public static let iSubBorrow: UInt16 = 150
+  public static let uMulExtended: UInt16 = 151
+  public static let sMulExtended: UInt16 = 152
+  public static let bitFieldInsert: UInt16 = 201
+  public static let bitFieldSExtract: UInt16 = 202
+  public static let bitFieldUExtract: UInt16 = 203
+  public static let bitReverse: UInt16 = 204
+  public static let bitCount: UInt16 = 205
   public static let copyLogical: UInt16 = 400
   public static let sampledImage: UInt16 = 86
   public static let imageSampleImplicitLod: UInt16 = 87
@@ -293,6 +304,11 @@ enum OpTable {
       (Op.copyLogical, "OpCopyLogical"), (Op.imageRead, "OpImageRead"), (Op.imageQuerySize, "OpImageQuerySize"),
       (Op.imageTexelPointer, "OpImageTexelPointer"), (Op.imageQueryLevels, "OpImageQueryLevels"),
       (Op.imageQuerySamples, "OpImageQuerySamples"),
+      // Expanded into the IR's operations (LowerBits.swift).
+      (Op.quantizeToF16, "OpQuantizeToF16"), (Op.iAddCarry, "OpIAddCarry"), (Op.iSubBorrow, "OpISubBorrow"),
+      (Op.uMulExtended, "OpUMulExtended"), (Op.sMulExtended, "OpSMulExtended"), (Op.bitFieldInsert, "OpBitFieldInsert"),
+      (Op.bitFieldSExtract, "OpBitFieldSExtract"), (Op.bitFieldUExtract, "OpBitFieldUExtract"),
+      (Op.bitReverse, "OpBitReverse"), (Op.bitCount, "OpBitCount"),
     ] as [(UInt16, String)] where c < 512 { add(c, n, 3) }
     // Parsed, refused by name.
     for (c, n) in [
@@ -304,12 +320,10 @@ enum OpTable {
       (91, "OpImageSampleProjImplicitLod"), (92, "OpImageSampleProjExplicitLod"),
       (96, "OpImageGather"), (97, "OpImageDrefGather"),
       (101, "OpImageQueryFormat"), (103, "OpImageQuerySizeLod"),
-      (116, "OpQuantizeToF16"), (118, "OpSatConvertSToU"),
+      (118, "OpSatConvertSToU"),
       (119, "OpSatConvertUToS"), (143, "OpMatrixTimesScalar"), (144, "OpVectorTimesMatrix"),
       (145, "OpMatrixTimesVector"), (146, "OpMatrixTimesMatrix"), (147, "OpOuterProduct"),
-      (149, "OpIAddCarry"), (150, "OpISubBorrow"), (151, "OpUMulExtended"), (152, "OpSMulExtended"),
-      (201, "OpBitFieldInsert"), (202, "OpBitFieldSInsert"), (203, "OpBitFieldUExtract"),
-      (204, "OpBitFieldSExtract"), (205, "OpBitReverse"), (206, "OpBitCount"), (207, "OpDPdx"),
+      (207, "OpDPdx"),
       (208, "OpDPdy"), (209, "OpFwidth"), (231, "OpAtomicCompareExchangeWeak"),
     ] as [(UInt16, String)] { add(c, n, 3 | 4) }
     for (c, n) in [
@@ -317,7 +331,8 @@ enum OpTable {
       (218, "OpEmitVertex"), (219, "OpEndPrimitive"), (256, "OpLifetimeStart"),
       (257, "OpLifetimeStop"),
     ] as [(UInt16, String)] { add(c, n, 4) }
-    add(Op.copyMemory, "OpCopyMemory", 4)
+    add(Op.copyMemory, "OpCopyMemory", 0)
+    add(Op.moduleProcessed, "OpModuleProcessed", 0)
     // Supported (the image samples, gathers and queries of LowerTexture.swift, the derivatives): over the refused list above.
     for (c, n) in [
       (89, "OpImageSampleDrefImplicitLod"), (90, "OpImageSampleDrefExplicitLod"), (91, "OpImageSampleProjImplicitLod"),

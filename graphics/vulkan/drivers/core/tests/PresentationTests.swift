@@ -145,8 +145,8 @@ final class Presenter {
       info.pTitle = UnsafePointer(t.baseAddress)
       info.width = 640
       info.height = 480
-      let r = vk.fn("vkCreateVectraWindowSurface", PFN_vkCreateVectraWindowSurface.self)(vk.instance, &info, nil, &surface)
-      precondition(r == VK_SUCCESS, "vkCreateVectraWindowSurface \(r)")
+      let r = vk.fn("vkCreateVectraWindowSurfaceVECTRA", PFN_vkCreateVectraWindowSurfaceVECTRA.self)(vk.instance, &info, nil, &surface)
+      precondition(r == VK_SUCCESS, "vkCreateVectraWindowSurfaceVECTRA \(r)")
     }
   }
 
@@ -284,7 +284,7 @@ extension VulkanCoreDriverTests {
     info.sType = VkStructureType(rawValue: 1_899_999_000)
     info.width = 8
     info.height = 8
-    #expect(vk.fn("vkCreateVectraWindowSurface", PFN_vkCreateVectraWindowSurface.self)(vk.instance, &info, nil, &surface) == VK_ERROR_EXTENSION_NOT_PRESENT)
+    #expect(vk.fn("vkCreateVectraWindowSurfaceVECTRA", PFN_vkCreateVectraWindowSurfaceVECTRA.self)(vk.instance, &info, nil, &surface) == VK_ERROR_EXTENSION_NOT_PRESENT)
   }
 
   @Test func noCompositorIsAFailureToInitialize() throws {
@@ -298,7 +298,7 @@ extension VulkanCoreDriverTests {
     info.sType = VkStructureType(rawValue: 1_899_999_000)
     info.width = 8
     info.height = 8
-    #expect(vk.fn("vkCreateVectraWindowSurface", PFN_vkCreateVectraWindowSurface.self)(vk.instance, &info, nil, &surface) == VK_ERROR_INITIALIZATION_FAILED)
+    #expect(vk.fn("vkCreateVectraWindowSurfaceVECTRA", PFN_vkCreateVectraWindowSurfaceVECTRA.self)(vk.instance, &info, nil, &surface) == VK_ERROR_INITIALIZATION_FAILED)
   }
 
   @Test func aSwapchainIsTheCoresPresentImagesGivenToTheWindow() throws {

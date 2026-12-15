@@ -214,7 +214,7 @@ driver(6), manifest(6), launcher(8), reboot(8), intro(3), virtio-input(3), virti
 
 # DIAGNOSTICS
 
-devmgr prints to the log what it found, `devmgr: <n> PCI functions, <n> ACPI devices, <n> devicetree devices, <n> IOMMUs; <n> to bind`, and `devmgr: bound <n> unanswered <m>` when it has started what it can, and why any driver could not be started.
+devmgr prints to the log what it found, `devmgr: <n> PCI functions, <n> ACPI devices, <n> devicetree devices, <n> IOMMUs; <n> to bind`, `devmgr: started <n> hosts` when it has started what it can, `devmgr: bound <n> unanswered 0` once every host has answered or failed, and why any driver could not be started.
 Each driver gets its level from `croi.log=` (logging(2)), by its service's name or the driver's: `croi.log=scmi=debug`.
 The lines of the `acpi` and `iommus` files, and each device's power going up, down or quiesced as asked, are DEBUG (logging(2)).
 What failed in loading ACPI's namespace, an IOMMU unit refused, no IOMMU at all and a power change that left its device stuck or late are warnings; a device that couldn't be powered up before its first start is an error.

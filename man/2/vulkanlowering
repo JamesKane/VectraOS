@@ -94,7 +94,7 @@ buffer, storage texel buffer
 combined image sampler       u32 textureSlot, u32 samplerSlot
 ```
 
-A heap slot belongs to the object: an image view takes its slot when it is made and a sampler takes its slot when it is made.
+A heap slot belongs to the object: a sampler takes its slot when it is made, and an image view when it is first written to a descriptor.
 The addresses of the root block, the set records and the buffers are multiples of 16, which the code's loads and stores rely on; so are the vertex buffers' addresses, plus their offsets, to 4.
 
 Buffers.
@@ -119,7 +119,11 @@ The images are 1D, 2D, 3D or cube (the 1D, 2D and cube ones arrayed or not), sin
 A 1D image is the heap's like a 2D one: the compiler reads and writes its texels (sampled, fetched and storage), and an array of 1D images has a layer.
 A storage texel buffer's `OpImageTexelPointer` (an atomic add, say) is the element of the binding 4 array at the slot, named as a pointer, so the atomic works on the texel.
 The compiler takes the buffer images (`OpImageFetch` of a `samplerBuffer`, and `OpImageRead`, `OpImageWrite` and `OpImageTexelPointer` of an `imageBuffer` whose format the program says) as the same accesses as a storage image's, with the element index for a coordinate; the Valhall backend refuses them by name (valhallbackend(2)).
+A function that takes an image, a sampler, a combined image sampler or an array of them as a parameter takes its descriptor's address instead, a `u64`: the call passes the address of the variable's descriptor, of the array element's, or the parameter's own, and the callee reads the heap from it as from a variable.
+A parameter that any call gives an element chosen as the program runs is read `NonUniform`.
+A handle chosen by `OpSelect` or `OpPhi` is refused.
 An input attachment (`subpassLoad`, an `OpImageRead` of a `SubpassData` image at coordinate (0, 0)) is a fetch: the variable's slot is the texture of the attachment's view, in a `texture2D` of the same texel type, and the read becomes `OpImageFetch` of it at the integer position of the fragment (`FragCoord`'s x and y, truncated, read once at the top of the function; the built-in is declared if the program has none), at level 0.
+With `LoweringLayout.multiview` the attachment is a `texture2DArray` and the fetch's third coordinate is `ViewIndex` (the `MultiView` capability is declared), so each view reads its own layer.
 The `InputAttachment` capability is dropped, since nothing of it is left.
 An image operand of `SignExtend` or `ZeroExtend` on a storage image's read or write changes nothing and is dropped.
 
@@ -131,12 +135,14 @@ The layout's `pushConstantBytes` may not go over 128.
 
 Vertex input.
 In a vertex shader, each `Input` variable with a `Location` (not a built-in) is a `Private` variable that the entry function sets before anything else, from the attribute at its location: `vertexBuffer[binding] + index * stride + offset`, in words, with `index` the `VertexIndex` built-in or, for a per-instance binding, the `InstanceIndex`.
-Each is converted by the attribute's format: a 32-bit float, unsigned or signed integer, or `rgba8Unorm` (each byte over 255) to the program's float, `uint` or `int` (or a vector of them, of as many components as the program has).
+A matrix takes a location for each column, each with its own attribute, and a `Component` decoration starts the variable at that component of its location.
+Each is converted by the attribute's format (one to four 32-bit floats, unsigned or signed integers, or one to four bytes as unorm, snorm, uscaled, sscaled, uint or sint) to the program's float, `uint` or `int` (or a vector of them, of as many components as the program has).
 A component the format doesn't have is 0, and 1 for the fourth, as Vulkan says.
 The built-ins are declared if the program doesn't, and are shared with the program's own.
 The inputs are no longer in the entry point's interface (those of SPIR-V before 1.4), and are `Private` variables in it where it lists them all.
 A float input needs a float attribute and an integer input an integer one.
-Offsets and strides are multiples of 4.
+An attribute of four bytes may be at any address: it is read from the one or two aligned words that hold it.
+The offsets and strides of the 32-bit formats are multiples of 4.
 
 Dispatch from a base.
 With `LoweringLayout.dispatchBase` (a compute pipeline made with `VK_PIPELINE_CREATE_DISPATCH_BASE`), each `WorkgroupId` and `GlobalInvocationId` input the program uses is a `Private` variable that the entry function sets before anything else, from a built-in of its own plus the first workgroup the dispatch was given: three words at `RootBlock.dispatchBaseOffset` (552) of the root block, which is then `RootBlock.dispatchBaseSize` (564) bytes and zero for a dispatch that has no base (`vkCmdDispatch`, `vkCmdDispatchIndirect`).
@@ -150,19 +156,19 @@ It is valid SPIR-V, and is taken by the compiler's reader (shadercompiler(2)) as
 
 Robust access.
 With `LoweringLayout.robustBuffers`, each load, store and atomic through a pointer made from a buffer descriptor is checked against the descriptor's range: an access that is not wholly inside `[address, address + range)` (the address after the dynamic offset) is sent to the device's scratch memory, a read to its zeros and a write or atomic to a part that only they touch, by selecting between two addresses, so the program's control flow is unchanged.
-The root block then has two more members, after the dynamic offsets: `u64 scratch` at offset 288, the address of `RootBlock.scratchBytes` zeros followed by as many bytes shaders may write, and `u64 vertexBufferRange[8]` at offset 296, the bytes each vertex buffer has from its address; the block is 360 bytes (`RootBlock.robustSize`).
+The root block then has two more members, after the dynamic offsets: `u64 scratch` at offset 352, the address of `RootBlock.scratchBytes` zeros followed by as many bytes shaders may write, and `u64 vertexBufferRange[16]` at offset 360, the bytes each vertex buffer has from its address; the block is 488 bytes (`RootBlock.robustSize`).
 A vertex fetch is checked as a whole attribute against its buffer's range, and reads the scratch zeros if it is not inside.
 `OpCopyMemory` between a buffer and anything is a bounded load and a bounded store.
 An access of more than `RootBlock.scratchBytes`, a buffer pointer that reaches a call, a select or a phi, and `OpCopyMemorySized` on a buffer pointer, are `unsupported` rather than left unchecked.
 Push constants are not checked.
-With `LoweringLayout.robustImages`, `OpImageFetch` of a 1D or 2D sampled image or a texel buffer, and `OpImageRead` of a storage texel buffer, return zero in every channel where a coordinate is outside the image's size at the level, or the level outside its levels: the instruction queries the size and the levels as the program could (the `ImageQuery` capability is declared) and selects each channel.
+With `LoweringLayout.robustImages`, `OpImageFetch` of a 1D or 2D sampled image or a texel buffer, and `OpImageRead` of a storage texel buffer, return zero in every channel where a coordinate (with the fetch's `ConstOffset` or `Offset` added) is outside the image's size at the level, or the level outside its levels: the instruction queries the size and the levels as the program could (the `ImageQuery` capability is declared) and selects each channel.
 A storage image's own reads, writes and atomics are the hardware's, which reads (0, 0, 0, 1) and changes nothing past the edge.
 A fetch of a 2D multisampled image by a sample (and no other image operand) is bounded by the image's size and its samples (`OpImageQuerySamples`): a sample past them reads zero.
 Any other fetch of a multisampled image is `unsupported` with the flag.
 
 Errors.
 `unsupported` names what the layer leaves out, `invalid` what the program and the layout disagree about, `malformed` what isn't SPIR-V.
-What it leaves out: a rect image (`a rect image`), a 3D or cube storage image (`a 3D storage image`, `a cube storage image`), `a multisampled storage image` (and `a multisampled input attachment`; a multisampled texture is fetched a sample at a time), `an array of arrays of descriptors`, `a pointer access chain into a descriptor`, `a pointer access chain into an array of buffers`, `an access chain into an element of a descriptor array`, a descriptor, an array of buffers or an element of a descriptor array named as a whole (passed to a function, copied, selected between), `OpArrayLength of anything but a buffer`, and a vertex input that is a matrix (`a matrix vertex input`), an array, a structure or not 32 bits wide (`a vertex input of 64-bit type`).
+What it leaves out: a rect image (`a rect image`), a 3D or cube storage image (`a 3D storage image`, `a cube storage image`), `a multisampled storage image` (and `a multisampled input attachment`; a multisampled texture is fetched a sample at a time), `an array of arrays of descriptors`, `a pointer access chain into a descriptor`, `a pointer access chain into an array of buffers`, `an access chain into an element of a descriptor array`, an array of buffers named as a whole, a buffer passed to a function as an element of its array, a descriptor or an element of a descriptor array copied or selected between, `OpArrayLength of anything but a buffer`, and a vertex input that is an array, a structure or not 32 bits wide (`a vertex input of 64-bit type`).
 A descriptor the program uses that the layout lacks (its set, its binding, or the kind), a vertex input with no attribute, a push constant block over 128 bytes, a stage that isn't the entry point's, or an entry point that isn't there, are `invalid`.
 A binding the program declares and never uses needs nothing of the layout.
 
@@ -172,10 +178,9 @@ gpucore(2), shadercompiler(2), valhallbackend(2), loinnir(2)
 
 # BUGS
 
-The length of a runtime array of buffer elements whose stride isn't a power of two is an integer division, which the Valhall backend does not select, so it refuses such a program by name; a power of two is a shift and compiles.
-The core's pipelines read the heap in the fragment stage only, so a texture or sampler in a compute or vertex shader is lowered and then refused by the core.
+The compiler takes no vector argument to a function (shadercompiler(2)), so a program that passes one is refused there.
 `OpArrayLength` of a descriptor whose range is less than the array's offset gives a huge count, not 0.
-With robust buffers, a vertex fetch of an attribute at an odd offset or stride reads each byte from the aligned word that holds it, which can be up to three bytes past the buffer's range inside the same page; and the checks assume a descriptor's range is the buffer's, so a range a descriptor holds that is more than its buffer is not bounded to the buffer.
+With robust buffers, a vertex fetch of an attribute at an odd offset or stride reads the aligned words that hold it, which can be up to three bytes past the buffer's range inside the same page; and the checks assume a descriptor's range is the buffer's, so a range a descriptor holds that is more than its buffer is not bounded to the buffer.
 With robust images, a storage image that is not a texel buffer is the hardware's, measured on the board for one format only (R32UI), and a texel buffer's load is checked against its element count, not the memory behind it.
 An index into an array of buffers or images is not checked against the descriptor array's size.
 The alignment promised to every access is the type's natural one (a `vec3` 16): a buffer address that is not that aligned is undefined.

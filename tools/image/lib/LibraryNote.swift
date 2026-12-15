@@ -103,3 +103,32 @@ public func libraryNoteSource(_ libraries: [(soname: [UInt8], buildID: [UInt8])]
   lines.append("};")
   return lines.joined(separator: "\n") + "\n"
 }
+
+/// Whether a shared object's dynamic symbol table (SHT_DYNSYM) defines
+/// `symbol`.
+public func definesDynamicSymbol(_ elf: [UInt8], _ symbol: [UInt8]) throws(FormatError) -> Bool {
+  try elf.checked(0, 64)
+  let shoff = Int(elf.u64(0x28)), shentsize = Int(elf.u16(0x3A)), shnum = Int(elf.u16(0x3C))
+  func section(_ i: Int) throws(FormatError) -> (type: UInt32, offset: Int, size: Int, link: Int, entsize: Int) {
+    let at = shoff + i * shentsize
+    try elf.checked(at, 64)
+    return (elf.u32(at + 4), Int(elf.u64(at + 24)), Int(elf.u64(at + 32)), Int(elf.u32(at + 40)), Int(elf.u64(at + 56)))
+  }
+  for i in 0..<shnum {
+    let table = try section(i)
+    guard table.type == 11, table.entsize >= 24 else { continue }
+    let strings = try section(table.link)
+    try elf.checked(table.offset, table.size)
+    try elf.checked(strings.offset, strings.size)
+    for at in stride(from: table.offset, through: table.offset + table.size - table.entsize, by: table.entsize) {
+      guard elf.u16(at + 6) != 0 else { continue }  // SHN_UNDEF
+      let name = strings.offset + Int(elf.u32(at))
+      guard name + symbol.count < strings.offset + strings.size else { continue }
+      if elf[name..<name + symbol.count].elementsEqual(symbol), elf[name + symbol.count] == 0 { return true }
+    }
+  }
+  return false
+}
+
+/// The symbol a Vulkan driver registry gives the loader (vulkanloader(2)).
+public let vulkanRegistrySymbol = "td_vulkan_driver"

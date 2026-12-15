@@ -88,6 +88,11 @@ enum Supported {
     default: return "#\(d)"
     }
   }
+  /// GLSL.std.450, and any non-semantic set (SPV_KHR_non_semantic_info), whose instructions are skipped.
+  static func extInstSetOK(_ s: String) -> Bool {
+    s.utf8.elementsEqual("GLSL.std.450".utf8) || s.utf8.starts(with: "NonSemantic.".utf8)
+  }
+
   static func decorationOK(_ d: UInt32) -> Bool {
     d <= 47 || d == 5300 || d == 4469 || d == 4470 || d == 5355 || d == 5356
   }
@@ -321,7 +326,7 @@ private struct Parser {
         m.extensions.append(Parser.string(i.operands, from: 0).0)
       case Op.extInstImport:
         let (s, _) = Parser.string(i.operands, from: 0)
-        guard s.utf8.elementsEqual("GLSL.std.450".utf8) else { throw err(i, "extended instruction set \(s) is not supported") }
+        guard Supported.extInstSetOK(s) else { throw err(i, "extended instruction set \(s) is not supported") }
         try define(i, Kind.extImport)
         m.extInstImports.append((id: i.result, name: s))
       case Op.memoryModel:
@@ -347,7 +352,10 @@ private struct Parser {
         guard i.operands.count >= 2 else { throw err(i, "too few operands") }
         m.executionModes.append(
           SPIRVExecutionMode(function: i.operands[0], mode: i.operands[1], operands: Array(i.operands[2...])))
-      case Op.source, Op.sourceContinued, Op.sourceExtension, Op.line, Op.noLine, Op.nop: break
+      case Op.source, Op.sourceContinued, Op.sourceExtension, Op.line, Op.noLine, Op.nop, Op.moduleProcessed: break
+      // A non-semantic set's instructions (debug information) say nothing about what the shader does.
+      case Op.extInst where isNonSemantic(i.operands.first):
+        try define(i, Kind.extImport)
       case Op.string:
         try define(i, Kind.string)
       case Op.name:
@@ -454,7 +462,11 @@ private struct Parser {
       guard o.count == 1 else { throw err(i, "needs a width") }
       switch o[0] {
       case 32: break
-      case 16: if !m.hasCapability(9) { throw err(i, "16-bit floats need capability Float16") }
+      // Declared for storage alone under the 16-bit storage capabilities, as a 16-bit integer is (requireWidth).
+      case 16:
+        if !m.hasCapability(9) && !m.hasCapability(4433) && !m.hasCapability(4434) && !m.hasCapability(4435) {
+          throw err(i, "16-bit floats need capability Float16")
+        }
       case 64: if !m.hasCapability(10) { throw err(i, "64-bit floats need capability Float64") }
       default: throw err(i, "float width \(o[0]) is not supported")
       }
@@ -517,6 +529,10 @@ private struct Parser {
       m.types[id] = .function(returns: o[0], params: Array(o[1...]))
     default: break
     }
+  }
+
+  private func isNonSemantic(_ set: UInt32?) -> Bool {
+    m.extInstImports.contains { $0.id == set && $0.name.utf8.starts(with: "NonSemantic.".utf8) }
   }
 
   func specId(_ id: UInt32) -> UInt32? { m.decoration(id, Decor.specId)?.first }
@@ -691,7 +707,7 @@ extension SPIRVModule {
         if w.count > 1 && w[1] != 5 && w[1] != 0 && w[1] != 4 { note("execution model \(Supported.executionModelName(w[1]))") }
       case Op.extInstImport:
         let s = Parser.string(Array(w[2...]), from: 0).0
-        if !s.utf8.elementsEqual("GLSL.std.450".utf8) { note("extended instruction set \(s)") }
+        if !Supported.extInstSetOK(s) { note("extended instruction set \(s)") }
       case Op.decorate:
         if w.count > 2 && !Supported.decorationOK(w[2]) { note("decoration \(Supported.decorationName(w[2]))") }
       case Op.typePointer:

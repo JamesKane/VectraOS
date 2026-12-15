@@ -12,8 +12,7 @@
 // have to change across the module.
 
 extension Function {
-  /// Replace vectors with scalars. Throws for a vector parameter, return or
-  /// bitcast between different lane counts.
+  /// Replace vectors with scalars. Throws for a vector parameter or return.
   public mutating func scalarize() throws(CompileError) {
     var hasVector = false
     for v in values where v.type.isVector { hasVector = true }
@@ -92,7 +91,7 @@ extension Function {
           let p = scalar(i.args[0])
           let space = values[p].type
           var l: [ValueID] = []
-          let esz = max(1, s.bits / 8)
+          let esz = s.memoryBytes
           for k in 0..<n {
             var ptr = p
             if k > 0 {
@@ -107,7 +106,7 @@ extension Function {
           let space = values[p].type
           let vl = try laneValues(&self, i.args[1], lanes)
           guard case .vector(let s, _) = values[i.args[1]].type else { fatalError("vector store") }
-          let esz = max(1, s.bits / 8)
+          let esz = s.memoryBytes
           for k in 0..<vl.count {
             var ptr = p
             if k > 0 {
@@ -138,10 +137,38 @@ extension Function {
           }
           lanes[i.result] = l
           pendingPhis.append((id, ids))
-        case .bitcast:
-          guard values[i.args[0]].type.lanes == n else {
-            throw CompileError("scalarize \(name): a bitcast between different lane counts")
+        case .bitcast where values[i.args[0]].type.lanes != i.type.lanes:
+          // The same bits in lanes of another width: SPIR-V puts lane 0 in the low bits.
+          let from = values[i.args[0]].type
+          guard let fs = from.scalarKind, let ts = i.type.scalarKind, let fi = Scalar.int(bits: fs.bits),
+            let ti = Scalar.int(bits: ts.bits)
+          else { throw CompileError("scalarize \(name): a bitcast of \(from.name) to \(i.type.name)") }
+          var src = from.isVector ? try laneValues(&self, i.args[0], lanes) : [scalar(i.args[0])]
+          if fs.isFloat { src = src.map { add(&self, Inst(.bitcast, .scalar(fi), [$0])) } }
+          var out: [ValueID] = []
+          if fs.bits < ts.bits {
+            let per = ts.bits / fs.bits
+            for k in 0..<i.type.lanes {
+              var acc = add(&self, Inst(.zext, .scalar(ti), [src[k * per]]))
+              for j in 1..<per {
+                let wide = add(&self, Inst(.zext, .scalar(ti), [src[k * per + j]]))
+                let up = add(&self, Inst(.shl, .scalar(ti), [wide, constant(ti, UInt64(j * fs.bits))]))
+                acc = add(&self, Inst(.or, .scalar(ti), [acc, up]))
+              }
+              out.append(acc)
+            }
+          } else {
+            for x in src {
+              for j in 0..<(fs.bits / ts.bits) {
+                var part = x
+                if j > 0 { part = add(&self, Inst(.lshr, .scalar(fi), [x, constant(fi, UInt64(j * ts.bits))])) }
+                out.append(add(&self, Inst(.trunc, .scalar(ti), [part])))
+              }
+            }
           }
+          if ts.isFloat { out = out.map { add(&self, Inst(.bitcast, .scalar(ts), [$0])) } }
+          if i.type.isVector { lanes[i.result] = out } else { map[i.result] = out[0] }
+        case .bitcast:
           let a = try laneValues(&self, i.args[0], lanes)
           var l: [ValueID] = []
           for k in 0..<n { l.append(add(&self, Inst(.bitcast, elem, [a[k]]))) }

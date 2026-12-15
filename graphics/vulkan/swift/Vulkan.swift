@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// What both builds of the Vulkan bindings share (M5h): errors, the version
-// number, and the command table (generated/Commands.swift). The library
-// that fills the table is the host's loader on Linux (hosted/Library.swift)
-// and ours natively (native/Library.swift).
+// What both builds of the Vulkan bindings share: errors, the version number,
+// and the command table (generated/Commands.swift). The library that fills
+// the table is the host's Vulkan loader in a hosted build (hosted/Library.swift)
+// and ours, linked in, on VectraOS (native/Library.swift).
 
 @_exported import TDVulkan
 
 public enum VulkanError: Error, Equatable {
-  /// No Vulkan loader on this host (libvulkan.so.1).
+  /// No Vulkan loader on this host (libvulkan.so.1, or libvulkan.1.dylib on a Mac).
   case noLoader
   /// A call returned an error.
   case failed(String, VkResult)

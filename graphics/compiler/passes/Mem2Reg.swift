@@ -65,7 +65,10 @@ extension Function {
     return u
   }
 
-  private func sizeOf(_ t: IRType) -> Int { max(1, (t.totalBits + 7) / 8) }
+  private func sizeOf(_ t: IRType) -> Int {
+    if let s = t.scalarKind, s == .bool { return s.memoryBytes * t.lanes }
+    return max(1, (t.totalBits + 7) / 8)
+  }
 
   private mutating func splitAllocas() -> Bool {
     var changed = false

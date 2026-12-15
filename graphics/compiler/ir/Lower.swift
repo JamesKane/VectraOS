@@ -217,7 +217,11 @@ struct Lowerer {
     }
     for b in sf.blocks {
       cur = BlockID(blockOf[Int(b.label)])
-      for i in b.instructions { try lowerInstruction(i) }
+      for i in b.instructions {
+        let first = f.insts.count
+        try lowerInstruction(i)
+        if i.result != 0 && m.decoration(i.result, Decor.noContraction) != nil { makePrecise(from: first, i) }
+      }
     }
     for p in phis {
       for (leaf, inst) in p.insts.enumerated() {
@@ -242,6 +246,26 @@ struct Lowerer {
   @discardableResult
   mutating func emit(_ op: IROp, _ type: IRType, _ args: [ValueID], imm: Int = 0, imm2: Int = 0) -> ValueID {
     f.append(Inst(op, type, args, imm: imm, imm2: imm2), to: cur)
+  }
+
+  /// NoContraction on `i`'s result: what `i` lowered to is precise, and a fused multiply-add the lowering wrote for a
+  /// product and a sum (OpDot, the matrix products, FMix and the geometric functions) is the two again. GLSL.std.450 Fma
+  /// asks for the fused one, and pow, exp and log rely on theirs.
+  mutating func makePrecise(from first: Int, _ i: SPIRVInstruction) {
+    var split = true
+    if i.op == Op.extInst {
+      let n = i.operands.count > 1 ? i.operands[1] : 0
+      split = n == 46 || (n >= 66 && n <= 72)
+    }
+    for id in first..<f.insts.count {
+      f.insts[id].precise = true
+      guard split, f.insts[id].op == .fma, let at = f.blocks[cur].insts.firstIndex(of: id) else { continue }
+      let inst = f.insts[id]
+      let product = f.insert(Inst(.fmul, inst.type, [inst.args[0], inst.args[1]]), in: cur, at: at)
+      f.insts[f.insts.count - 1].precise = true
+      f.insts[id].op = .fadd
+      f.insts[id].args = [product, inst.args[2]]
+    }
   }
 
   mutating func cInt(_ s: Scalar, _ v: Int) -> ValueID { f.constant(s, UInt64(bitPattern: Int64(v))) }
@@ -492,6 +516,7 @@ struct Lowerer {
       for o in spec where o.id == s { bits = o.bits }
       return [f.constant(sk, bits)]
     }
+    try checkWhole(c.type, i)
     switch c.kind {
     case .bool(let b): return [f.constant(.bool, b ? 1 : 0)]
     case .scalar(let v):
@@ -884,36 +909,24 @@ struct Lowerer {
         try storeLeaves(pointee, ptr: p, off: 0, values: init_, at: 0, space: .function, align: a, volatile: false, i)
       }
     case Op.load:
-      let ptrId = o[0]
-      if m.variableIndex[Int(ptrId)] >= 0 { _ = try leaves(ptrId, i) }
-      if let s = sym[Int(ptrId)] {
-        let t = try irType(i.type, i)
-        if s.stage >= 0 {
-          guard s.elements.isEmpty || s.element >= 0 else { throw fail(i, "a whole Input array is read an element at a time") }
-          lv[Int(i.result)] = [loadInput(s, t)]
-        } else {
-          lv[Int(i.result)] = [emit(.builtin, t, [], imm: s.builtin, imm2: s.component)]
-        }
-        return
+      lv[Int(i.result)] = try loadThrough(o[0], i.type, o, from: 1, i)
+    case Op.copyMemory:
+      // A load of the source and a store to the target; a second set of memory operands is the source's.
+      guard o.count >= 2, case .pointer(_, let pointee)? = m.type(m.idType[Int(o[0])]) else {
+        throw fail(i, "needs a target and a source pointer")
       }
-      let p = try val(ptrId, i)
-      guard case .ptr(let space) = f.type(p) else { throw fail(i, "operand %\(ptrId) is not a pointer") }
-      let access = try memoryAccess(o, from: 1, i)
-      if let scope = access.visible { f.append(Inst(.membar, .void, [], imm2: scope << 32 | 0x2), to: cur) }
-      let r = try loadLeaves(i.type, ptr: p, off: 0, space: space, align: access.align, volatile: access.volatile, i)
-      lv[Int(i.result)] = r
+      var source = 2
+      if o.count > 2 {
+        let mask = o[2]
+        let next = 3 + (mask & 0x2 != 0 ? 1 : 0) + (mask & 0x8 != 0 ? 1 : 0) + (mask & 0x10 != 0 ? 1 : 0)
+        if o.count > next { source = next }
+      }
+      let vs = try loadThrough(o[1], pointee, o, from: source, i)
+      try storeThrough(o[0], vs, o, from: 2, i)
     case Op.store:
-      let ptrId = o[0]
-      if m.variableIndex[Int(ptrId)] >= 0 { _ = try leaves(ptrId, i) }
-      guard sym[Int(ptrId)] == nil else { throw fail(i, "a store to a builtin input") }
-      let p = try val(ptrId, i)
-      guard case .ptr(let space) = f.type(p), case .pointer(_, let pointee)? = m.type(m.idType[Int(ptrId)]) else {
-        throw fail(i, "operand %\(ptrId) is not a pointer")
-      }
-      let access = try memoryAccess(o, from: 2, i)
+      if m.variableIndex[Int(o[0])] >= 0 { _ = try leaves(o[0], i) }
       let vs = try leaves(o[1], i)
-      try storeLeaves(pointee, ptr: p, off: 0, values: vs, at: 0, space: space, align: access.align, volatile: access.volatile, i)
-      if let scope = access.available { f.append(Inst(.membar, .void, [], imm2: scope << 32 | 0x4), to: cur) }
+      try storeThrough(o[0], vs, o, from: 2, i)
     case Op.accessChain, Op.inBoundsAccessChain:
       try lowerChain(i, element: false)
     case Op.ptrAccessChain, Op.inBoundsPtrAccessChain:
@@ -1026,12 +1039,79 @@ struct Lowerer {
     }
   }
 
+  /// The value an OpLoad of `ptrId` gives, with the memory operands at `from` in `o`.
+  mutating func loadThrough(_ ptrId: UInt32, _ type: UInt32, _ o: [UInt32], from: Int, _ i: SPIRVInstruction)
+    throws(CompileError) -> [ValueID]
+  {
+    if m.variableIndex[Int(ptrId)] >= 0 { _ = try leaves(ptrId, i) }
+    if let s = sym[Int(ptrId)] {
+      let t = try irType(type, i)
+      if s.stage >= 0 {
+        guard s.elements.isEmpty || s.element >= 0 else { throw fail(i, "a whole Input array is read an element at a time") }
+        return [loadInput(s, t)]
+      }
+      return [emit(.builtin, t, [], imm: s.builtin, imm2: s.component)]
+    }
+    let p = try val(ptrId, i)
+    guard case .ptr(let space) = f.type(p) else { throw fail(i, "operand %\(ptrId) is not a pointer") }
+    let access = try memoryAccess(o, from: from, i)
+    if let scope = access.visible { f.append(Inst(.membar, .void, [], imm2: scope << 32 | 0x2), to: cur) }
+    return try loadLeaves(type, ptr: p, off: 0, space: space, align: access.align, volatile: access.volatile, i)
+  }
+
+  /// What an OpStore of `vs` through `ptrId` does.
+  mutating func storeThrough(_ ptrId: UInt32, _ vs: [ValueID], _ o: [UInt32], from: Int, _ i: SPIRVInstruction)
+    throws(CompileError)
+  {
+    if m.variableIndex[Int(ptrId)] >= 0 { _ = try leaves(ptrId, i) }
+    guard sym[Int(ptrId)] == nil else { throw fail(i, "a store to a builtin input") }
+    let p = try val(ptrId, i)
+    guard case .ptr(let space) = f.type(p), case .pointer(_, let pointee)? = m.type(m.idType[Int(ptrId)]) else {
+      throw fail(i, "operand %\(ptrId) is not a pointer")
+    }
+    let access = try memoryAccess(o, from: from, i)
+    try storeLeaves(pointee, ptr: p, off: 0, values: vs, at: 0, space: space, align: access.align, volatile: access.volatile, i)
+    if let scope = access.available { f.append(Inst(.membar, .void, [], imm2: scope << 32 | 0x4), to: cur) }
+  }
+
+  /// One value through a pointer, as Modf and Frexp store their second result.
+  mutating func storeThrough(_ ptrId: UInt32, _ v: ValueID, _ i: SPIRVInstruction) throws(CompileError) {
+    try storeThrough(ptrId, [v], [], from: 0, i)
+  }
+
   func constOperand(_ id: UInt32, _ i: SPIRVInstruction) throws(CompileError) -> UInt64 {
     guard m.constant(id) != nil else { throw fail(i, "operand %\(id) must be a constant") }
     return try evalInt(id, i)
   }
 
+  /// The most parts a value held whole (loaded, stored, null, undefined or constructed) may have.
+  static let maxLeaves = 4096
+
+  /// Refuse a type whose whole value has more than `maxLeaves` parts, before it is expanded.
+  func checkWhole(_ t: UInt32, _ i: SPIRVInstruction) throws(CompileError) {
+    guard try wholeLeaves(t, i) <= Lowerer.maxLeaves else {
+      throw fail(i, "a whole value of more than \(Lowerer.maxLeaves) parts is not supported")
+    }
+  }
+
+  /// A type's part count, saturating above `maxLeaves`.
+  private func wholeLeaves(_ t: UInt32, _ i: SPIRVInstruction) throws(CompileError) -> Int {
+    let over = Lowerer.maxLeaves + 1
+    switch m.type(t) {
+    case .structure(let ms)?:
+      var n = 0
+      for x in ms { n = min(over, n + (try wholeLeaves(x, i))) }
+      return n
+    case .array(let e, let len)?:
+      let n = Int(min(try evalInt(len, i), UInt64(over)))
+      return min(over, n * (try wholeLeaves(e, i)))
+    case .matrix(_, let n)?: return n
+    default: return 1
+    }
+  }
+
   func leafTypesOf(_ t: UInt32, _ i: SPIRVInstruction) throws(CompileError) -> [IRType] {
+    try checkWhole(t, i)
     var r: [IRType] = []
     try leafTypes(t, i, into: &r)
     return r
@@ -1081,6 +1161,7 @@ struct Lowerer {
     _ t: UInt32, ptr: ValueID, off: Int, space: AddrSpace, align: Int, volatile: Bool, mstride: Int? = nil,
     _ i: SPIRVInstruction
   ) throws(CompileError) -> [ValueID] {
+    try checkWhole(t, i)
     switch m.type(t) {
     case .structure(let ms)?:
       let l = try structLayout(t, i)
@@ -1101,7 +1182,6 @@ struct Lowerer {
     case .array(let e, let len)?:
       let stride = try arrayStride(t, e, i)
       let n = Int(try evalInt(len, i))
-      guard n <= 4096 else { throw fail(i, "loading a whole array of \(n) elements is not supported") }
       var all: [ValueID] = []
       for k in 0..<n {
         all.append(
@@ -1128,6 +1208,7 @@ struct Lowerer {
     _ t: UInt32, ptr: ValueID, off: Int, values: [ValueID], at: Int, space: AddrSpace, align: Int, volatile: Bool,
     _ i: SPIRVInstruction
   ) throws(CompileError) {
+    try checkWhole(t, i)
     var idx = at
     try storeWalk(t, ptr: ptr, off: off, values: values, idx: &idx, align: align, volatile: volatile, mstride: nil, i)
   }
@@ -1152,7 +1233,6 @@ struct Lowerer {
     case .array(let e, let len)?:
       let stride = try arrayStride(t, e, i)
       let n = Int(try evalInt(len, i))
-      guard n <= 4096 else { throw fail(i, "storing a whole array of \(n) elements is not supported") }
       for k in 0..<n {
         try storeWalk(e, ptr: ptr, off: off + k * stride, values: values, idx: &idx, align: align, volatile: volatile,
                       mstride: mstride, i)

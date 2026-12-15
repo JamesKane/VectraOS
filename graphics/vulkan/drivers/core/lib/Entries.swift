@@ -182,16 +182,20 @@ func core_vkGetDescriptorSetLayoutSupport(_ device: VkDevice?, _ pCreateInfo: Un
 
 // MARK: Private data
 
-/// A slot (VK_PRIVATE_DATA_SLOT): a value for each (object type, handle) the application has set.
+/// A slot (VK_PRIVATE_DATA_SLOT). Its values are kept with the objects they are set on, so a new object starts with none; a
+/// slot's number is never used again.
 final class PrivateDataSlotObject: CoreObject {
-  var types: [UInt32] = []
-  var handles: [UInt64] = []
-  var values: [UInt64] = []
+  let number: UInt64
+  init(number: UInt64) { self.number = number }
+}
 
-  func index(_ type: UInt32, _ handle: UInt64) -> Int? {
-    for i in types.indices where types[i] == type && handles[i] == handle { return i }
-    return nil
-  }
+/// Over every object's private data, and the slots' numbering.
+private let privateDataGate = DeviceGate()
+private nonisolated(unsafe) var privateDataSlots: UInt64 = 0
+
+/// The object a private data call names: every handle of the layer's is one of its `Handle`s.
+private func named(_ handle: UInt64) -> CoreObject? {
+  unsafe Handle.get(OpaquePointer(bitPattern: UInt(truncatingIfNeeded: handle)), CoreObject.self)
 }
 
 func core_vkCreatePrivateDataSlot(_ device: VkDevice?, _ pCreateInfo: UnsafePointer<VkPrivateDataSlotCreateInfo>?,
@@ -199,7 +203,11 @@ func core_vkCreatePrivateDataSlot(_ device: VkDevice?, _ pCreateInfo: UnsafePoin
                                   _ pPrivateDataSlot: UnsafeMutablePointer<VkPrivateDataSlot?>?) -> VkResult
 {
   guard let out = unsafe pPrivateDataSlot else { return VK_ERROR_INITIALIZATION_FAILED }
-  unsafe out.pointee = Handle.make(PrivateDataSlotObject())
+  let number = privateDataGate.run { () -> UInt64 in
+    unsafe privateDataSlots += 1
+    return unsafe privateDataSlots
+  }
+  unsafe out.pointee = Handle.make(PrivateDataSlotObject(number: number))
   return VK_SUCCESS
 }
 
@@ -211,10 +219,13 @@ func core_vkSetPrivateData(_ device: VkDevice?, _ objectType: VkObjectType, _ ob
                            _ data: UInt64) -> VkResult
 {
   guard let s = unsafe Handle.get(privateDataSlot, PrivateDataSlotObject.self) else { return VK_ERROR_INITIALIZATION_FAILED }
-  if let i = s.index(objectType.rawValue, objectHandle) { s.values[i] = data } else {
-    s.types.append(objectType.rawValue)
-    s.handles.append(objectHandle)
-    s.values.append(data)
+  guard let o = named(objectHandle) else { return VK_ERROR_INITIALIZATION_FAILED }
+  privateDataGate.run {
+    for i in o.privateData.indices where o.privateData[i].slot == s.number && o.privateData[i].type == objectType.rawValue {
+      o.privateData[i].value = data
+      return
+    }
+    o.privateData.append((s.number, objectType.rawValue, data))
   }
   return VK_SUCCESS
 }
@@ -223,11 +234,11 @@ func core_vkGetPrivateData(_ device: VkDevice?, _ objectType: VkObjectType, _ ob
                            _ pData: UnsafeMutablePointer<UInt64>?)
 {
   guard let out = unsafe pData else { return }
-  if let s = unsafe Handle.get(privateDataSlot, PrivateDataSlotObject.self), let i = s.index(objectType.rawValue, objectHandle) {
-    unsafe out.pointee = s.values[i]
-  } else {
-    unsafe out.pointee = 0
+  var value: UInt64 = 0
+  if let s = unsafe Handle.get(privateDataSlot, PrivateDataSlotObject.self), let o = named(objectHandle) {
+    privateDataGate.run { for d in o.privateData where d.slot == s.number && d.type == objectType.rawValue { value = d.value } }
   }
+  unsafe out.pointee = value
 }
 
 // MARK: Descriptor update templates

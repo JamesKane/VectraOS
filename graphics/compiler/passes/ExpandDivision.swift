@@ -128,7 +128,8 @@ extension Function {
     return (q, r)
   }
 
-  private mutating func expandDivision(_ b: BlockID, _ k: Int) {
+  private mutating func expandDivision(_ at: BlockID, _ k: Int) {
+    var b = at
     let id = blocks[b].insts[k]
     let inst = insts[id]
     guard case .scalar(let s) = inst.type else { return }
@@ -193,6 +194,7 @@ extension Function {
       (quotient, remainder) = unsignedDivRem32(b, ua, divisor)
     } else {
       // pre (this block), sm (both below 2^32), head (the loop), done, join (the rest of the block).
+      b = isolateLoopHeader(b, tail: tail)
       let sm = addBlock(), head = addBlock(), done = addBlock(), j = addBlock()
       join = j
       blocks[j].kind = blocks[b].kind

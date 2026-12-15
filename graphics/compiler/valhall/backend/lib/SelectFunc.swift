@@ -38,7 +38,8 @@ extension Selector {
     for v in 0..<nv {
       switch f.values[v].kind {
       case .constant(let bits):
-        loc[v] = .const(bits)
+        // A boolean is 0 or all ones, the IR's constant true is 1.
+        loc[v] = .const(f.values[v].type == .bool && bits != 0 ? 0xFFFF_FFFF : bits)
         if f.values[v].type == .i64 && bits >> 32 == 0 { zeroHigh[v] = true }
       case .undef: loc[v] = .const(0)
       default: break
@@ -324,7 +325,11 @@ extension Selector {
     }
     var staged: [Loc] = []
     for v in srcs {
-      if hazard, case .reg(let r) = loc[v] {
+      if case .ptr(let p) = loc[v] {
+        // A pointer that is followed at compile time is made an address, before any phi register is written (its base and
+        // offset may be another phi's).
+        staged.append(.reg(pointerPair(p, fresh: true)))
+      } else if hazard, case .reg(let r) = loc[v] {
         let t = newReg(mf.vregs[r].size)
         copyWords(.reg(t), .reg(r), size: mf.vregs[r].size)
         staged.append(.reg(t))
@@ -393,14 +398,24 @@ extension Selector {
       }
     case .switch_:
       // A compare and a branch for each case, then the default.
-      let sel = opd(i.args[0])
+      let wide = f.values[i.args[0]].type == .i64 ? words64(i.args[0]) : nil
+      let sel = wide?.0 ?? opd(i.args[0])
       var k = 0
       while k < i.payload.count {
         let target = i.blocks[k + 1]
         let t = newReg()
         let cv = UInt32(truncatingIfNeeded: i.payload[k])
         let cOpd: Opd = smallConstant(cv).map { Opd.const($0) } ?? materialize(cv)
-        alu("ICMP_OR", "u32", dst: .reg(t, 0), sel, cOpd, .const(0), named: [("cmp", "eq"), ("rtype", "m1")])
+        if let wide {
+          // Both halves: the low words' result carries into the high words' compare, as compare64 does.
+          let high = UInt32(truncatingIfNeeded: i.payload[k] >> 32)
+          let hOpd: Opd = smallConstant(high).map { Opd.const($0) } ?? materialize(high)
+          let low = newReg()
+          alu("ICMP_MULTI", "u32", dst: .reg(low, 0), sel, cOpd, .const(0), named: [("cmp", "eq"), ("rtype", "c")])
+          alu("ICMP_MULTI", "u32", dst: .reg(t, 0), wide.1, hOpd, .reg(low, 0), named: [("cmp", "eq"), ("rtype", "m1")])
+        } else {
+          alu("ICMP_OR", "u32", dst: .reg(t, 0), sel, cOpd, .const(0), named: [("cmp", "eq"), ("rtype", "m1")])
+        }
         branchIf(.reg(t, 0), to: target, not: false)
         k += 1
       }

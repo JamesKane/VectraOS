@@ -323,7 +323,7 @@ public struct CHeaderGenerator {
       \(load(instance + device, via: "get", handle: "instance"))
         }
 
-        /// Device commands, straight from the driver.
+        /// Device commands, as vkGetDeviceProcAddr gives them.
         public mutating func loadDevice(_ get: PFN_vkGetDeviceProcAddr, _ device: VkDevice) {
       \(load(device, via: "get", handle: "device"))
         }

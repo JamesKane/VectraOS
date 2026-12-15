@@ -78,36 +78,37 @@ extension Selector {
       p.dyn = copyToRegV(opd(base))
       p.shift = foldedShift[o]
     } else {
-      // A run-time offset: a 32-bit value (a 64-bit one is its low word).
-      let off = opd(o)
+      // A run-time offset: a 32-bit value (a 64-bit one is its low word). A multiply folded into this use has no register:
+      // it is made here.
+      let off = foldedShift[o] >= 0 ? shiftedLeft(opd(foldedBase[o]), foldedShift[o]) : opd(o)
       if case .reg(let b) = p.base, mf.vregs[b].size == 2, f.values[o].type == .i64 {
-        // A global pointer plus a 64-bit offset.
-        let (lo, hi) = words64(o)
-        _ = hi
-        _ = lo
+        // A global pointer plus a 64-bit offset (after any earlier run-time offset).
+        var q = p
+        q.offset = 0
+        let base = pointerPair(q)
         let t = newReg(2)
-        alu("IADD", "u64", dst: .reg(t, 0), .reg(b, 0), opd64(o))
+        alu("IADD", "u64", dst: .reg(t, 0), .reg(base, 0), opd64(o))
         p = PtrVal(base: .reg(t), offset: p.offset)
+      } else if p.dyn >= 0 {
+        // Two run-time offsets: add them in a register.
+        let cur = shiftedLeft(.reg(p.dyn, 0), p.shift)
+        let t = newReg()
+        alu("IADD", "u32", dst: .reg(t, 0), cur, off)
+        p.dyn = t
+        p.shift = 0
       } else {
-        if p.dyn >= 0 {
-          // Two run-time offsets: add them in a register.
-          var cur: Opd = .reg(p.dyn, 0)
-          if p.shift != 0 {
-            let t = newReg()
-            alu("LSHIFT_OR", "i32", dst: .reg(t, 0), cur, shiftAmount(p.shift)!.0, .const(0), set: [("wd1", shiftAmount(p.shift)!.1)])
-            cur = .reg(t, 0)
-          }
-          let t = newReg()
-          alu("IADD", "u32", dst: .reg(t, 0), cur, off)
-          p.dyn = t
-          p.shift = 0
-        } else {
-          p.dyn = copyToRegV(off)
-          p.shift = 0
-        }
+        p.dyn = copyToRegV(off)
+        p.shift = 0
       }
     }
     loc[i.result] = .ptr(p)
+  }
+
+  mutating func shiftedLeft(_ o: Opd, _ n: Int) -> Opd {
+    guard n != 0, let (amt, lane) = shiftAmount(n) else { return o }
+    let t = newReg()
+    alu("LSHIFT_OR", "i32", dst: .reg(t, 0), o, amt, .const(0), set: [("wd1", lane)])
+    return .reg(t, 0)
   }
 
   mutating func copyToRegV(_ o: Opd) -> Int {
@@ -178,7 +179,6 @@ extension Selector {
     case .i64:
       let d = def64(i)
       message("LOAD", "i64", address: a, offset: imm, write: d, memory: 1, named: [("access", accessFor(p))])
-    case .i8, .i16, .f16: try selectNarrowLoad(i, s, p)
     default: throw BackendError.unsupported("a load of " + s.name)
     }
   }
@@ -186,7 +186,14 @@ extension Selector {
   mutating func selectStore(_ i: Inst) throws(BackendError) {
     let p = ptr(i.args[0])
     let v = i.args[1]
-    guard case .scalar(let s) = f.values[v].type else { throw BackendError.unsupported("a vector store") }
+    let s: Scalar
+    if case .scalar(let x) = f.values[v].type {
+      s = x
+    } else if f.values[v].type == .ptr(.global) {
+      s = .i64
+    } else {
+      throw BackendError.unsupported("a vector store")
+    }
     if case .stack = p.base, s == .i64 {
       let (lo, hi) = words64(v)
       let words = [copyToReg(lo), copyToReg(hi)]
@@ -432,6 +439,8 @@ extension Selector {
   }
 
   mutating func selectBarrier(_ i: Inst) {
+    // What another invocation wrote may be read after it.
+    forgetImageReads()
     if i.op == .barrier && (i.imm == 3 || i.imm == 4) {
       // Subgroup or invocation execution scope: no instruction (12a.9); the memory semantics' waits remain.
       let (release, acquire) = Selector.orderingOf(i.imm2)

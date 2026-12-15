@@ -18,8 +18,8 @@ private func call<T>(_ name: String, _ type: T.Type) -> T {
   return unsafeBitCast(p!, to: T.self)
 }
 
-// In VulkanLayerTests' serialized suite: each test sets the process-wide CoreDriver.device, so a suite of its own would race the others.
-extension VulkanLayerTests {
+// In VulkanLayerTests' suite, under the serialized VulkanCoreDriverTests: each test sets the process-wide CoreDriver.device.
+extension VulkanCoreDriverTests.VulkanLayerTests {
   /// An instance over a Mali device on a fake transport that grants `granted` (bit p: priority p).
   private func open(granted: UInt32) throws -> (physical: VkPhysicalDevice?, mali: MaliDevice) {
     let transport = FakeTransport()
@@ -87,11 +87,12 @@ extension VulkanLayerTests {
 
   @Test func aQueueAskedForAPriorityTheProcessLacksIsNotPermitted() throws {
     let t = try open(granted: 0b0011)
-    #expect(create(t.physical, VK_QUEUE_GLOBAL_PRIORITY_HIGH) == VK_ERROR_NOT_PERMITTED)
-    #expect(create(t.physical, VK_QUEUE_GLOBAL_PRIORITY_REALTIME) == VK_ERROR_NOT_PERMITTED)
+    let enabled = ["VK_KHR_global_priority"]
+    #expect(create(t.physical, VK_QUEUE_GLOBAL_PRIORITY_HIGH, extensions: enabled) == VK_ERROR_NOT_PERMITTED)
+    #expect(create(t.physical, VK_QUEUE_GLOBAL_PRIORITY_REALTIME, extensions: enabled) == VK_ERROR_NOT_PERMITTED)
     #expect(t.mali.priority == .medium)
     // A value that is none of the four is no priority at all.
-    #expect(create(t.physical, VkQueueGlobalPriority(rawValue: 77)) == VK_ERROR_INITIALIZATION_FAILED)
+    #expect(create(t.physical, VkQueueGlobalPriority(rawValue: 77), extensions: enabled) == VK_ERROR_INITIALIZATION_FAILED)
   }
 
   @Test func theQueueIsMadeAtThePriorityAskedFor() throws {
@@ -100,10 +101,34 @@ extension VulkanLayerTests {
     #expect(t.mali.priority == .realtime)
   }
 
+  /// The names vkEnumerateDeviceExtensionProperties lists.
+  private func listed(_ physical: VkPhysicalDevice?) -> [String] {
+    let enumerate = call("vkEnumerateDeviceExtensionProperties", PFN_vkEnumerateDeviceExtensionProperties.self)
+    var n: UInt32 = 0
+    #expect(enumerate(physical, nil, &n, nil) == VK_SUCCESS)
+    var some = [VkExtensionProperties](repeating: VkExtensionProperties(), count: Int(n))
+    #expect(enumerate(physical, nil, &n, &some) == VK_SUCCESS)
+    return some.prefix(Int(n)).map { e in
+      withUnsafeBytes(of: e.extensionName) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+    }
+  }
+
   @Test func theExtensionsAreListedWhereTheDeviceHasPriorities() throws {
+    let priorities = ["VK_KHR_global_priority", "VK_EXT_global_priority"]
     let t = try open(granted: 0b0011)
-    #expect(create(t.physical, nil, extensions: ["VK_EXT_global_priority"]) == VK_SUCCESS)
-    #expect(create(t.physical, nil, extensions: ["VK_KHR_global_priority"]) == VK_SUCCESS)
+    let names = listed(t.physical)
+    for name in priorities {
+      #expect(names.contains(name))
+      #expect(create(t.physical, nil, extensions: [name]) == VK_SUCCESS)
+    }
     #expect(create(t.physical, nil, extensions: ["VK_NOT_AN_EXTENSION"]) == VK_ERROR_EXTENSION_NOT_PRESENT)
+    // One priority alone is no choice: neither is listed, or can be enabled.
+    let one = try open(granted: 0b0010)
+    let without = listed(one.physical)
+    #expect(!without.isEmpty)
+    for name in priorities {
+      #expect(!without.contains(name))
+      #expect(create(one.physical, nil, extensions: [name]) == VK_ERROR_EXTENSION_NOT_PRESENT)
+    }
   }
 }

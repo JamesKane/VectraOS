@@ -2,7 +2,7 @@
 
 // Presentation (D174, "Presentation, as designed"; vulkansurface(2), vulkancore(2)): VK_KHR_surface, VK_KHR_swapchain and
 // our own VK_VECTRA_window_surface over the core.
-//  - A surface is a window of Radharc's, opened by `vkCreateVectraWindowSurface` through `CoreDriver.windowSystem` (the
+//  - A surface is a window of Radharc's, opened by `vkCreateVectraWindowSurfaceVECTRA` through `CoreDriver.windowSystem` (the
 //    registry gives the SDK's; a test gives a fake). The layer never touches the SDK or a VMO itself.
 //  - A swapchain is a ring of the core's present images (`GPUDevice.makePresentImage`): ordinary images the application
 //    renders into, whose pages are given to the window as its images. Presenting one is the GPU's copy for the window (where
@@ -166,7 +166,7 @@ func instanceExtensions() -> [(name: String, version: UInt32)] {
 
 private let vectraWindowSurfaceCreateInfoType = VkStructureType(rawValue: 1_899_999_000)
 
-func core_vkCreateVectraWindowSurface(_ instance: VkInstance?, _ pCreateInfo: UnsafePointer<VkVectraWindowSurfaceCreateInfo>?,
+func core_vkCreateVectraWindowSurfaceVECTRA(_ instance: VkInstance?, _ pCreateInfo: UnsafePointer<VkVectraWindowSurfaceCreateInfo>?,
                                       _ pAllocator: UnsafePointer<VkAllocationCallbacks>?,
                                       _ pSurface: UnsafeMutablePointer<VkSurfaceKHR?>?) -> VkResult
 {
@@ -487,7 +487,7 @@ func acquireNext(_ s: SwapchainObject, timeout: UInt64, semaphore: VkSemaphore?,
       s.images[i].acquired = true
       let drawn = s.images[i].drawn
       let done = drawn == 0 || s.device.gpu.completed >= drawn
-      if let sem = unsafe Handle.get(semaphore, SemaphoreObject.self) { sem.value = done ? 0 : drawn }
+      if let sem = unsafe Handle.get(semaphore, SemaphoreObject.self) { sem.signal(done ? 0 : drawn) }
       if let f = unsafe Handle.get(fence, FenceObject.self) {
         f.signaled = done
         f.value = done ? 0 : drawn
@@ -516,7 +516,7 @@ func acquireHeadless(_ s: SwapchainObject, semaphore: VkSemaphore?, fence: VkFen
   s.images[i].acquired = true
   let drawn = s.images[i].drawn
   let done = drawn == 0 || s.device.gpu.completed >= drawn
-  if let sem = unsafe Handle.get(semaphore, SemaphoreObject.self) { sem.value = done ? 0 : drawn }
+  if let sem = unsafe Handle.get(semaphore, SemaphoreObject.self) { sem.signal(done ? 0 : drawn) }
   if let f = unsafe Handle.get(fence, FenceObject.self) {
     f.signaled = done
     f.value = done ? 0 : drawn
@@ -567,10 +567,7 @@ func presentImage(_ q: QueueObject, _ s: SwapchainObject, index: Int, wait: UInt
     var list = GPUCommandList()
     frame.recordPresent(into: &list)
     if !list.commands.isEmpty {
-      let signal = d.nextValue()
-      try d.gpu.graphicsQueue.submit(list, wait: wait, signal: signal)
-      d.noteSubmitted(signal, [])
-      drawn = signal
+      drawn = try d.submitNext { (signal) throws(GPUError) in try d.gpu.graphicsQueue.submit(list, wait: wait, signal: signal) }
     }
     if !timeline && drawn > 0 { try d.gpu.wait(drawn) }
     // MAILBOX: the last present drawn before this one reaches Radharc, so it replaces the one before it at once.
@@ -600,8 +597,8 @@ func core_vkQueuePresentKHR(_ queue: VkQueue?, _ pPresentInfo: UnsafePointer<VkP
     guard let sem = unsafe Handle.get(info.pointee.pWaitSemaphores[k], SemaphoreObject.self), !sem.timeline else {
       return VK_ERROR_INITIALIZATION_FAILED
     }
-    wait = max(wait, sem.value)
-    sem.value = 0
+    wait = max(wait, sem.signalledAt)
+    sem.consume()
   }
   var overall = VK_SUCCESS
   for i in 0..<Int(unsafe info.pointee.swapchainCount) {

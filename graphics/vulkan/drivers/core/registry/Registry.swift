@@ -46,8 +46,7 @@ func openCoreDevice() throws(GPUError) -> any GPUDevice {
 }
 
 @_silgen_name("td_vulkan_driver")
-public func tdVulkanDriver(_ index: Int) -> (@convention(c) (OpaquePointer?, UnsafePointer<CChar>?) -> UnsafeRawPointer?)? {
-  guard index == 0 else { return nil }
+public func tdVulkanDriver() -> (@convention(c) (OpaquePointer?, UnsafePointer<CChar>?) -> UnsafeRawPointer?)? {
   coreRegistered.lock.withLock {
     guard !coreRegistered.tried else { return }
     coreRegistered.tried = true

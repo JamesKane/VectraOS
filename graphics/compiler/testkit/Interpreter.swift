@@ -173,7 +173,7 @@ public final class Machine {
     }
   }
 
-  private func bytes(_ t: IRType) -> Int { max(1, t.element.totalBits / 8) }
+  private func bytes(_ t: IRType) -> Int { t.scalarKind?.memoryBytes ?? max(1, t.element.totalBits / 8) }
 
   // MARK: execution
 
@@ -326,6 +326,13 @@ public final class Machine {
     let n = i.type.lanes
     var out: [UInt64] = []
     let kinds = i.args.map { f.values[$0].type.scalarKind ?? .i64 }
+    // A bitcast between lane counts regroups the bits, lane 0 lowest.
+    if i.op == .bitcast, f.values[i.args[0]].type.lanes != n {
+      let from = kinds[0].bits, to = i.type.scalarKind?.bits ?? 64
+      var bits: [UInt64] = []
+      for x in a[0] { for b in 0..<from { bits.append(x >> UInt64(b) & 1) } }
+      return (0..<n).map { k in (0..<to).reduce(UInt64(0)) { $0 | bits[k * to + $1] << UInt64($1) } }
+    }
     for k in 0..<n {
       var v: [UInt64] = []
       for x in a { v.append(x.count == 1 ? x[0] : x[k]) }
@@ -440,8 +447,12 @@ public final class Machine {
     case .fptoui:
       let d = kinds[0] == .f64 ? db(v[0]) : Double(fl(v[0]))
       return UInt64(d)
-    case .fpext: return Double(fl(v[0])).bitPattern
-    case .fptrunc: return fb(Float(db(v[0])))
+    case .fpext:
+      if kinds[0] == .f16 { return rk == .f64 ? Double(halfValue(v[0])).bitPattern : fb(halfValue(v[0])) }
+      return Double(fl(v[0])).bitPattern
+    case .fptrunc:
+      if rk == .f16 { return halfBits(kinds[0] == .f64 ? Float(db(v[0])) : fl(v[0])) }
+      return fb(Float(db(v[0])))
     default: throw InterpError(description: "the interpreter doesn't run \(i.op.rawValue)")
     }
   }
@@ -468,3 +479,24 @@ public func words(_ b: [UInt8]) -> [UInt32] {
 }
 
 public func floats(_ b: [UInt8]) -> [Float] { words(b).map { Float(bitPattern: $0) } }
+
+// A half's value and the half a float rounds to (ties to even).
+private func halfValue(_ bits: UInt64) -> Float {
+  let sign: Float = bits & 0x8000 != 0 ? -1 : 1
+  let e = Int(bits >> 10) & 0x1f, man = Int(bits & 0x3ff)
+  if e == 31 { return man != 0 ? .nan : sign * .infinity }
+  if e == 0 { return sign * Float(man) * 0x1p-24 }
+  return sign * Float(sign: .plus, exponent: e - 25, significand: Float(man | 0x400))
+}
+
+private func halfBits(_ x: Float) -> UInt64 {
+  let b = x.bitPattern
+  let sign = UInt64(b >> 31) << 15
+  if x.isNaN { return sign | 0x7e00 }
+  let a = abs(x)
+  if a >= 65520 { return sign | 0x7c00 }
+  if a < 0x1p-14 { return sign | UInt64((a * 0x1p24).rounded(.toNearestOrEven)) }
+  let e = a.exponent
+  let man = (a.significand * 1024).rounded(.toNearestOrEven)  // in [1024, 2048]
+  return sign | (UInt64(e + 15) << 10) &+ UInt64(man - 1024)
+}

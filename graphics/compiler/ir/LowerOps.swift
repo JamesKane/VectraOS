@@ -41,7 +41,7 @@ let glslNames: [String] = [
   "Atan2", "Pow", "Exp", "Log", "Exp2", "Log2", "Sqrt", "InverseSqrt", "Determinant", "MatrixInverse", "Modf",
   "ModfStruct", "FMin", "UMin", "SMin", "FMax", "UMax", "SMax", "FClamp", "UClamp", "SClamp", "FMix", "IMix",
   "Step", "SmoothStep", "Fma", "Frexp", "FrexpStruct", "Ldexp", "PackSnorm4x8", "PackUnorm4x8", "PackSnorm2x16",
-  "PackUnorm2x16", "PackHalf2x16", "UnpackSnorm2x16", "UnpackUnorm2x16", "UnpackHalf2x16", "UnpackSnorm4x8",
+  "PackUnorm2x16", "PackHalf2x16", "PackDouble2x32", "UnpackSnorm2x16", "UnpackUnorm2x16", "UnpackHalf2x16", "UnpackSnorm4x8",
   "UnpackUnorm4x8", "UnpackDouble2x32", "Length", "Distance", "Cross", "Normalize", "FaceForward", "Reflect",
   "Refract", "FindILsb", "FindSMsb", "FindUMsb", "InterpolateAtCentroid", "InterpolateAtSample",
   "InterpolateAtOffset", "NMin", "NMax", "NClamp",
@@ -343,6 +343,7 @@ extension Lowerer {
         guard scalars.count == n else { throw fail(i, "the constituents make \(scalars.count) lanes, not \(n)") }
         lv[Int(i.result)] = [makeVector(scalars)]
       } else {
+        try checkWhole(i.type, i)
         var all: [ValueID] = []
         for p in o { all.append(contentsOf: try leaves(p, i)) }
         guard all.count == (try leafCount(i.type, i)) else { throw fail(i, "the constituents don't fill the type") }
@@ -354,8 +355,9 @@ extension Lowerer {
       try lowerMatrixOp(i)
     case Op.extInst:
       try lowerExtInst(i)
-    case Op.fRem, Op.fMod:
-      throw fail(i, "not supported yet")
+    case Op.fRem, Op.fMod, Op.quantizeToF16, Op.bitCount, Op.bitReverse, Op.bitFieldInsert, Op.bitFieldSExtract,
+      Op.bitFieldUExtract, Op.iAddCarry, Op.iSubBorrow, Op.uMulExtended, Op.sMulExtended:
+      try lowerBitOp(i)
     default:
       if let info = OpTable.info(i.op) { throw fail(i, "\(info.name) is not supported yet") }
       throw fail(i, "unknown instruction")
@@ -507,12 +509,17 @@ extension Lowerer {
   mutating func lowerExtInst(_ i: SPIRVInstruction) throws(CompileError) {
     let o = i.operands
     guard o.count >= 2 else { throw fail(i, "needs a set and an instruction") }
-    guard m.extInstImports.contains(where: { $0.id == o[0] }) else { throw fail(i, "set %\(o[0]) is not imported") }
+    guard let set = m.extInstImports.first(where: { $0.id == o[0] }) else { throw fail(i, "set %\(o[0]) is not imported") }
+    if !set.name.utf8.elementsEqual("GLSL.std.450".utf8) { return }  // non-semantic
     let n = Int(o[1])
     let name = n < glslNames.count ? glslNames[n] : "#\(n)"
     // The interpolation functions take a pointer to an input, followed symbolically.
     if n >= 76 && n <= 78 {
       try lowerInterpolation(i, n)
+      return
+    }
+    if n == 35 || n == 36 || (n >= 51 && n <= 65) || (n >= 73 && n <= 75) {
+      try lowerBitExt(n, i)
       return
     }
     var a: [ValueID] = []

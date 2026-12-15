@@ -1593,6 +1593,7 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
       })
     }
     var said = false
+    var saidBound = false
     while true {
       var moved = true
       while moved {
@@ -1614,13 +1615,18 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
         let state = Entry.waiting(on: provider)
         findings.lock.withLock { binding.entries[id].state = state }
       }
-      // Nothing more can be started until a host answers: `bound`, so that
-      // one that never does can't keep it from being said.
+      // Nothing more can be started until a host answers: `started` is said now,
+      // `bound` when none is left to answer (a host that never does keeps it unsaid).
       let unanswered = binding.plan.unanswered
       findings.lock.withLock { findings.unanswered = unanswered }
+      let running = entries.filter { same($0.state, "running") }.count
       if !said {
         said = true
-        print("devmgr: bound \(entries.filter { same($0.state, "running") }.count) unanswered \(unanswered)")
+        print("devmgr: started \(running) hosts")
+      }
+      if unanswered == 0, !saidBound {
+        saidBound = true
+        print("devmgr: bound \(running) unanswered 0")
       }
       let port = Handle(raw: answers)  // borrowed: devmgr's for its life
       let packet = try? Port.wait(port, deadline: infiniteDeadline)

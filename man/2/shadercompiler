@@ -61,6 +61,7 @@ It is Swift, tier 0: no collections of hashed keys, no existentials, typed error
 `SPIRVModule.parse` reads a binary and checks its structure: the header, that each id is defined once and is of the kind its use needs, that types are well formed, that every block ends in one terminator, that a merge instruction is followed by the branch it belongs to, that phis come first, and that branch targets and phi predecessors are blocks of the function.
 Capabilities are checked against the types that need them.
 What it accepts: the capabilities Shader, Matrix (implied), Int8, Int16, Int64, Int64Atomics, Float16, Float64, PhysicalStorageBufferAddresses, InterpolationFunction, the GroupNonUniform family (Vote, Arithmetic, Ballot, Shuffle, ShuffleRelative, Clustered, Quad), the 8 and 16-bit storage capabilities and the float atomics (AtomicFloat16AddEXT, AtomicFloat32AddEXT, AtomicFloat16MinMaxEXT, AtomicFloat32MinMaxEXT); the integer dot products' DotProduct, DotProductInputAll, DotProductInput4x8Bit and DotProductInput4x8BitPacked; VulkanMemoryModel and VulkanMemoryModelDeviceScope; the Logical and PhysicalStorageBuffer64 addressing models with the GLSL450 or Vulkan memory model; the execution models GLCompute, Vertex and Fragment; void, bool, integer, float, vector, matrix (of float columns), array, runtime array, struct, pointer (OpTypeForwardPointer declares one before its pointee) and function types; constants, composites, null and undefined values, specialization constants and OpSpecConstantOp on integers; storage classes Input, Output, Uniform, StorageBuffer, Workgroup, Private, Function, PushConstant and PhysicalStorageBuffer; structured control flow; the GLSL.std.450 extended set.
+A `NonSemantic.` set is accepted too, and a 16-bit float, like a 16-bit integer, may be declared under a 16-bit storage capability alone.
 Decorations are kept as data on the module (`decoration`, `memberDecoration`); the lowering reads BuiltIn, DescriptorSet, Binding, Offset, ArrayStride, MatrixStride and RowMajor.
 
 An unsupported feature is refused by name, with the instruction: `OpTypeImage %5: not supported by the compiler`, `OpCapability: capability Geometry is not supported`.
@@ -142,10 +143,10 @@ An alloca whose address escapes, or that is indexed by a run-time value, stays.
 After that the promotion runs again, and then to a fixed point:
 `foldConstants` evaluates operations on constants (wrapping integers, IEEE f32 and f64 arithmetic; f16, a division by zero, an oversized shift and an out-of-range float to integer are left alone);
 `propagateCopies` forwards the values that only copy: a phi of one value, a select of equal arms, an extract of a vector just built, `x + 0`, `x * 1`, and for floats `x * 0` (zero), `x + 0`, `x - 0` and a fused multiply-add with a zero factor (the addend), as SPIR-V for Vulkan keeps no signed zeros, infinities or NaNs unless the shader asks;
-`eliminateCommonSubexpressions` merges equal pure instructions within a block (commutative operations in either order), and equal loads of a block while no store, atomic, barrier or call comes between them;
+`eliminateCommonSubexpressions` merges equal pure instructions within a block (commutative operations in either order), and equal loads of a block while no store, atomic, barrier or call comes between them; a query of whether the invocation is a helper is never merged, since a demote changes it;
 `eliminateDeadCode` removes what nothing live uses, phi cycles included.
 In a vertex or fragment shader `reduceStrength` also runs in the loop: a 32-bit float division by a constant whose reciprocal is a normal float becomes a product with the reciprocal, any other division (but a reciprocal) a product with the reciprocal of the divisor, so that the reciprocals of one divisor are one value; `fma(a, 1, c)` becomes `a + c`; and `inttoptr(x + c)`, with c a constant of 16 signed bits, becomes `inttoptr(x)` plus c as a pointer, so a load takes c as its offset.
-In a vertex or fragment shader, when that fixed point is reached, `contractMultiplyAdds` makes a 32-bit float sum with a product of the same block used nowhere else one fused multiply-add (SPIR-V allows contraction; the readers drop NoContraction, so a shader can't forbid it), and the loop goes again.
+In a vertex or fragment shader, when that fixed point is reached, `contractMultiplyAdds` makes a 32-bit float sum with a product of the same block used nowhere else one fused multiply-add (SPIR-V allows contraction, except of an operation marked `precise`: see Precision), and the loop goes again.
 Each pass can be run alone; each returns whether it changed anything.
 
 Two passes are a backend's to run, after `optimize`:
@@ -160,13 +161,28 @@ It defines what SPIR-V leaves undefined: a divisor of zero gives what the refere
 `expandLongConversions` likewise rewrites the conversions between 64-bit integers and f32, rounding to nearest even and truncating from float.
 Vectors are left for the backend to refuse; 8 and 16-bit integers go through `legalizeNarrowIntegers` first.
 
-`legalizeNarrowIntegers` (scalarised IR, before the division expansion) makes every `i8` and `i16` value an `i32` whose upper bits are not defined: an operation that wraps needs no fix, and one that reads the upper bits first widens the operand by the type's own signedness, as a `trunc` to the narrow type and a `sext` or `zext` back (comparisons, min and max, division and remainder, right shifts, conversions to wider integers and to float).
+`legalizeNarrowIntegers` (scalarised IR, before the division expansion) makes every `i8` and `i16` value an `i32` whose upper bits are not defined: an operation that wraps needs no fix, and one that reads the upper bits first widens the operand by the type's own signedness, as a `trunc` to the narrow type and a `sext` or `zext` back (comparisons, min and max, division and remainder, right shifts, conversions to wider integers and to float, and a switch's selector, whose cases are masked to the narrow width).
 Memory keeps the narrow type: a load gives the narrow value and a `zext` widens it, a store takes a `trunc`.
 `promoteHalfMath` computes the `f16` division, square root, reciprocal square root, exp2, log2, sine, cosine and rounding to an integer in binary32 and rounds once.
 
 `expandAtomics` builds what the hardware has no instruction for.
 A float add, minimum or maximum on a binary32 or binary16 location, and every read-modify-write on an 8 or 16-bit location, is a loop on the containing aligned 32-bit word: read it, compute the new word (from the float value of the old one, or by replacing the lane), compare-exchange, and go round until the exchange returns the word read.
 A float exchange is the integer exchange on the bits; an 8 or 16-bit atomic load or store is a plain access with the barriers the semantics ask for.
+
+## Bit, arithmetic and pack instructions
+
+OpBitCount, OpBitReverse, OpBitFieldInsert, OpBitFieldSExtract, OpBitFieldUExtract, OpIAddCarry, OpISubBorrow, OpUMulExtended, OpSMulExtended, OpFRem, OpFMod and OpQuantizeToF16, and GLSL.std.450's Modf, ModfStruct, Frexp, FrexpStruct, Ldexp, FindILsb, FindSMsb, FindUMsb and the packs and unpacks, are written out in the IR's operations when lowered, on scalars and vectors.
+Their operands are 32 bits (PackDouble2x32 and UnpackDouble2x32 are the bits of a double).
+findLSB of 0, findUMsb of 0 and findSMsb of 0 or -1 are -1; a bit field of count 0 is empty; modf of an infinity is a zero of its sign and the infinity; ldexp is zero or infinity beyond the float's range; FMod is x - y * floor(x / y) and FRem x - y * trunc(x / y), with their precision.
+
+OpCopyMemory is a load and a store of the pointee, with each pointer's memory operands.
+OpModuleProcessed and the instructions of a `NonSemantic.` set are accepted and ignored.
+A bitcast between vectors of different lane counts, or a vector and a scalar, puts lane 0 in the low bits.
+
+## Precision
+
+A result decorated NoContraction (GLSL `precise`) is marked `precise` in the IR: no pass fuses it with another operation or replaces its division by a reciprocal.
+The multiply-adds the lowering writes for OpDot, the matrix products, FMix and the geometric functions are then a multiply and an add; GLSL.std.450 Fma stays fused.
 
 ## Integer dot products
 
@@ -200,10 +216,13 @@ vx-shaders(1), loinnir(2), mali(3)
 
 # BUGS
 
+A function call with a vector argument is refused (`a vector operand of call is not supported`).
 A subgroup reduction or scan costs 16 permutes; vector 8 and 16-bit arithmetic is scalarised, not paired in the half-register forms.
 Derivatives in a compute shader, of 16-bit floats and of a cube image's explicit gradients are refused; the spec leaves open what the cube's four derivative words mean (12b.5.8).
 A fragment shader's Layer is read from the frame argument, where the driver must write it; a vertex shader's PointSize is accepted and not stored.
-Row-major matrices, the Determinant and MatrixInverse extended instructions, ClipDistance and CullDistance, geometry and tessellation, subgroup operations at a scope other than Subgroup, group operations other than Reduce, InclusiveScan, ExclusiveScan and ClusteredReduce, and OpFRem and OpFMod are refused.
+Row-major matrices, the Determinant and MatrixInverse extended instructions, ClipDistance and CullDistance, geometry and tessellation, subgroup operations at a scope other than Subgroup, group operations other than Reduce, InclusiveScan, ExclusiveScan and ClusteredReduce are refused.
+The bit, extended-arithmetic, float-remainder and pack instructions are refused for 8, 16 and 64-bit operands.
+Where the Valhall backend splits a loop's header block (to inline a call there, or to rewrite a texel buffer or image atomic access), the loop's annotation moves off the header.
 Functions are not inlined by the compiler; a function with a vector or aggregate parameter or result is refused by the scalarisation or the lowering (the Valhall backend inlines first).
 Arrays of buffers are refused.
 
@@ -241,6 +260,6 @@ Capabilities ShaderNonUniform, RuntimeDescriptorArray, SampledImageArrayNonUnifo
 Rectangle, buffer and subpass images, a multisampled image read other than by OpImageFetch, a fetch of a cube image, a gather of an image that is not 2D or cube, a texel type other than 32-bit float or integer, the MinLod operand, Grad on a cube image, a projective depth compare, derivatives outside a fragment shader or of other than f32, combined image samplers, and an image or sampler passed to a function or through a phi are refused by name.
 A fragment shader's built-ins SampleId, SamplePosition, SampleMask (in and out), HelperInvocation, PointCoord, PrimitiveId, Layer, FragDepth and FragStencilRefEXT and a vertex shader's BaseVertex, BaseInstance, DrawIndex, Layer and ViewportIndex are lowered (the first group as `builtin` values, the outputs as stage outputs); capabilities Geometry, SampleRateShading, GroupNonUniform, ShaderLayer, ShaderViewportIndex and DrawParameters are accepted for them, and StencilExportEXT (with the StencilRefReplacingEXT mode) for FragStencilRefEXT, and MultiView for ViewIndex (a vertex shader's is lowered as a `builtin` the backend makes a constant; a fragment shader's is its layer).
 ClipDistance, CullDistance, barycentrics and a fragment shader's ViewportIndex are refused by name: the hardware has none (valhall 14.3.7).
-A struct or array loaded or stored whole is limited to 4096 leaves.
+A value held whole (loaded, stored, copied, constructed, null or undefined) is limited to 4096 scalar, vector or column parts.
 Volatile and Coherent decorations on variables are ignored; only a memory operand's Volatile counts.
 `pow` is written as exp2(y * log2 x), so it is defined only where GLSL's is (x > 0); with a constant whole exponent it is also defined for other x, where GLSL leaves it undefined.

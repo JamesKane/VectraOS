@@ -244,6 +244,9 @@ enum Prep {
     m.functions[m.entry] = f
   }
 
+  /// The most accesses one of the rewrite passes makes over (a shader with more is refused).
+  static let maxRewrites = 256
+
   // MARK: texture handles (valhall 12b.2.1, 15 Q16)
 
   /// Whether a value is the same in every lane of a warp: what a constant, a push constant, or arithmetic on such is. A
@@ -257,7 +260,11 @@ enum Prep {
     case .inst(let id):
       let i = f.insts[id]
       switch i.op {
-      case .lane: return true
+      case .lane:
+        // A ballot (imm 0) is one mask for the warp; a permute is uniform when the lane it reads is (a broadcast, as the
+        // handle loops make), not when each lane picks its own (a shuffle).
+        if i.imm == 0 { return true }
+        return i.imm == 1 && isUniform(f, i.args[1], depth: depth + 1)
       case .load:
         // A load at an address every lane has gives every lane the same value: push constants, uniform and storage
         // buffers, global memory through a root pointer (private and function memory are each lane's own).
@@ -289,21 +296,21 @@ enum Prep {
   ///   post:  the rest of the block, the results from the phis
   ///
   /// The count bounds the loop at the warp's 16 lanes: a handle loop that could not finish ends rather than hangs.
-  static func uniformTextureHandles(_ f: inout Function) {
+  static func uniformTextureHandles(_ f: inout Function) throws(BackendError) {
     var rounds = 0
     var changed = true
-    while changed && rounds < 256 {
+    while changed {
       changed = false
-      rounds += 1
       search: for b in 0..<f.blocks.count {
         for (pos, id) in f.blocks[b].insts.enumerated() {
           let t = f.insts[id]
           guard t.op == .tex || t.op == .imgload || t.op == .imgstore || t.op == .descword else { continue }
-          var needTexture = !isUniform(f, t.args[0])
+          let needTexture = !isUniform(f, t.args[0])
           let hasSampler = t.op == .tex && t.payload.count > 1 && t.payload[1] != UInt64.max && t.args.count > 1
           let needSampler = hasSampler && !isUniform(f, t.args[1])
           if !needTexture && !needSampler { continue }
-          if !needTexture { needTexture = false }
+          if rounds == maxRewrites { throw BackendError.unsupported("more than 256 image accesses at a varying index") }
+          rounds += 1
           expand(&f, block: b, at: pos, texture: needTexture, sampler: needSampler)
           changed = true
           break search

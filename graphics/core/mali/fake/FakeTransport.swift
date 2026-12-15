@@ -8,7 +8,7 @@
 import GPUCore
 import GPUCoreMali
 
-// Shared by the Mali backend's tests (graphics/core/mali/tests) and the Vulkan layer's (graphics/vulkan/layer-tests).
+// Shared by the Mali backend's tests (graphics/core/mali/tests) and the Vulkan layer's (graphics/vulkan/drivers/core/tests).
 
 public final class FakeBuffer: MaliBuffer {
   public let size: Int

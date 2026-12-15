@@ -130,13 +130,13 @@ enum NoteTools {
   static let clang = find("clang"), lld = find("ld.lld")
 
   /// A shared object named `soname`, linked with or without a build ID.
-  static func library(_ soname: String, buildID: Bool) throws -> [UInt8] {
+  static func library(_ soname: String, buildID: Bool, source: String = "int x(void) { return 1; }\n") throws -> [UInt8] {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("note-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: dir) }
     let c = dir.appendingPathComponent("x.c").path, o = dir.appendingPathComponent("x.o").path
     let so = dir.appendingPathComponent(soname).path
-    try "int x(void) { return 1; }\n".write(toFile: c, atomically: true, encoding: .utf8)
+    try source.write(toFile: c, atomically: true, encoding: .utf8)
     for (tool, args) in [(clang!, ["--target=x86_64-unknown-none-elf", "-fPIC", "-c", c, "-o", o]),
                          (lld!, ["-shared", "-soname", soname, o, "-o", so] + (buildID ? ["--build-id=sha1"] : []))] {
       let p = Process()
@@ -155,6 +155,17 @@ func aLibrarysSonameAndBuildIDAreRead() throws {
   #expect(soname == Array("libx.so".utf8))
   #expect(id.count == 20)
   #expect(throws: FormatError.self) { try sonameAndBuildID(NoteTools.library("liby.so", buildID: false)) }
+}
+
+// What library-note refuses two of: a library that defines the registry's symbol, not one that only uses it.
+@Test(.enabled(if: NoteTools.clang != nil && NoteTools.lld != nil))
+func aDefinedDynamicSymbolIsFound() throws {
+  let symbol = Array(vulkanRegistrySymbol.utf8)
+  let defines = try NoteTools.library("liba.so", buildID: true, source: "int td_vulkan_driver(void) { return 1; }\n")
+  let uses = try NoteTools.library("libb.so", buildID: true,
+                                   source: "int td_vulkan_driver(void); int y(void) { return td_vulkan_driver(); }\n")
+  #expect(try definesDynamicSymbol(defines, symbol))
+  #expect(try !definesDynamicSymbol(uses, symbol))
 }
 
 @Test func theNoteHoldsEachLibrarysBuildIDAndSoname() {
