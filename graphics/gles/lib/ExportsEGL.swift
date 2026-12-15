@@ -75,11 +75,12 @@ func eglString(_ key: EGLint, _ text: String) -> UnsafePointer<CChar> {
 @c(gles_eglTerminate) public func gles_eglTerminate(_ dpy: EGLHandle?) -> EGLBoolean {
   guard let d = unsafe egl.display(dpy, initialized: false) else { return 0 }
   d.initialized = false
-  for (h, s) in egl.surfaces where s.boundContext == nil || s.boundContext !== egl.current {
+  for (h, s) in egl.surfaces where !egl.isCurrent(s.boundContext) {
     s.release()
     egl.surfaces[h] = nil
   }
-  for (h, c) in egl.contexts where c !== egl.current { egl.contexts[h] = nil }
+  for (h, c) in egl.contexts where !egl.isCurrent(c) { egl.contexts[h] = nil }
+  egl.syncs = [:]
   return ok()
 }
 @c(gles_eglQueryString) public func gles_eglQueryString(_ dpy: EGLHandle?, _ name: EGLint) -> UnsafePointer<CChar>? {
@@ -308,7 +309,7 @@ func writeConfigs(_ list: [EGLConfigInfo], _ out: UnsafeMutablePointer<EGLHandle
       egl.fail(EGL_BAD_MATCH)
       return 0
     }
-    egl.makeCurrent(nil, draw: nil)
+    _ = egl.makeCurrent(nil, draw: nil)
     return ok()
   }
   guard unsafe egl.display(dpy) != nil, let c = unsafe egl.context(context) else { return 0 }
@@ -321,7 +322,7 @@ func writeConfigs(_ list: [EGLConfigInfo], _ out: UnsafeMutablePointer<EGLHandle
     guard let found = unsafe egl.surface(draw) else { return 0 }
     s = found
   }
-  egl.makeCurrent(c, draw: s)
+  guard egl.makeCurrent(c, draw: s) else { return 0 }
   return ok()
 }
 @c(gles_eglGetCurrentContext) public func gles_eglGetCurrentContext() -> EGLHandle? { unsafe egl.handle(of: egl.current) }
@@ -352,7 +353,7 @@ func writeConfigs(_ list: [EGLConfigInfo], _ out: UnsafeMutablePointer<EGLHandle
   return ok()
 }
 @c(gles_eglReleaseThread) public func gles_eglReleaseThread() -> EGLBoolean {
-  egl.makeCurrent(nil, draw: nil)
+  _ = egl.makeCurrent(nil, draw: nil)
   return ok()
 }
 @c(gles_eglWaitClient) public func gles_eglWaitClient() -> EGLBoolean {
@@ -405,8 +406,17 @@ func writeConfigs(_ list: [EGLConfigInfo], _ out: UnsafeMutablePointer<EGLHandle
   }
   if device.completed >= value { return EGL_CONDITION_SATISFIED }
   if timeout == 0 { return EGL_TIMEOUT_EXPIRED }
-  do throws(GPUError) { try device.wait(value) } catch { return 0 }
-  return EGL_CONDITION_SATISFIED
+  if timeout == UInt64.max {
+    do throws(GPUError) { try device.wait(value) } catch { return 0 }
+    return EGL_CONDITION_SATISFIED
+  }
+  // A deadline: the core has no timed wait, so poll its timeline until the clock passes it (no clock: one look only).
+  let start = unsafe glesClock()
+  while true {
+    if device.completed >= value { return EGL_CONDITION_SATISFIED }
+    let now = unsafe glesClock()
+    if now == 0 || now &- start >= timeout { return EGL_TIMEOUT_EXPIRED }
+  }
 }
 @c(gles_eglWaitSync) public func gles_eglWaitSync(_ dpy: EGLHandle?, _ sync: EGLHandle?, _ flags: EGLint) -> EGLBoolean {
   // The GPU's work is in order on its one queue: a wait in it has nothing to wait for.

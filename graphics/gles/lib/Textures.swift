@@ -74,6 +74,7 @@ extension GLContext {
 
   func texParameter(_ target: GLenum, _ pname: GLenum, int value: GLint?, float fvalue: Float?) {
     guard let t = boundTexture(target) else { return fail(.invalidEnum) }
+    if let f = fvalue, !(f >= -2_147_483_648 && f < 2_147_483_648) { return fail(.invalidEnum) }
     let v = GLenum(bitPattern: value ?? Int32(fvalue ?? 0))
     switch pname {
     case GL_TEXTURE_MIN_FILTER:
@@ -207,6 +208,38 @@ extension GLContext {
     frame.noteWrite(image)
   }
 
+  /// Keeps the texels of a level that has no image to go to yet.
+  func keepPending(_ t: GLTexture, face: Int, level: Int, width: Int32, height: Int32, format: GLenum, type: GLenum,
+                   pixels: UnsafeRawPointer, pixelBytes: Int) {
+    guard width > 0, height > 0 else { return }
+    let rowBytes = clientRowBytes(width: Int(width), pixelBytes: pixelBytes, alignment: unpackAlignment)
+    let used = rowBytes * (Int(height) - 1) + Int(width) * pixelBytes
+    var bytes = [UInt8](repeating: 0, count: rowBytes * Int(height))
+    for i in 0..<used { bytes[i] = unsafe pixels.load(fromByteOffset: i, as: UInt8.self) }
+    t.pending.append(PendingTexels(face: face, level: level, width: width, height: height, format: format, type: type,
+                                   pixelBytes: pixelBytes, alignment: unpackAlignment, bytes: bytes))
+  }
+
+  /// Level 0 has made the image: the levels given before it go into it, those still the size the chain wants.
+  func uploadPending(_ t: GLTexture) throws(GPUError) {
+    let pending = t.pending
+    t.pending = []
+    let saved = unpackAlignment
+    defer { unpackAlignment = saved }
+    for e in pending {
+      guard let lv = t.level(face: e.face, e.level), lv.width == e.width, lv.height == e.height else { continue }
+      unpackAlignment = e.alignment
+      var failure: GPUError?
+      e.bytes.withUnsafeBytes { (b: UnsafeRawBufferPointer) in
+        do throws(GPUError) {
+          try unsafe upload(t, face: e.face, level: e.level, x: 0, y: 0, width: e.width, height: e.height, format: e.format,
+                          type: e.type, pixels: b.baseAddress!, pixelBytes: e.pixelBytes)
+        } catch { failure = error }
+      }
+      if let failure { throw failure }
+    }
+  }
+
   func texImage2D(_ target: GLenum, _ level: GLint, _ internalFormat: GLint, _ width: GLsizei, _ height: GLsizei,
                   _ border: GLint, _ format: GLenum, _ type: GLenum, _ pixels: UnsafeRawPointer?) {
     guard let (t, face) = imageTarget(target) else { return fail(.invalidEnum) }
@@ -224,6 +257,7 @@ extension GLContext {
     if target != GL_TEXTURE_2D && width != height { return fail(.invalidValue) }
     let isDepth = format == GL_DEPTH_COMPONENT || format == GL_DEPTH_STENCIL_OES
     if isDepth && (target != GL_TEXTURE_2D || level != 0) { return fail(.invalidOperation) }
+    t.pending.removeAll { $0.face == face && $0.level == Int(level) }
     // The level as GL has it now.
     while t.levels[face].count <= Int(level) { t.levels[face].append(nil) }
     t.levels[face][Int(level)] = TextureLevel(width: width, height: height, internalFormat: format)
@@ -244,9 +278,15 @@ extension GLContext {
       }
       if level == 0, case .color(let alpha) = kind, case .color = t.kind { t.kind = .color(alpha: alpha) }
       if let pixels = unsafe pixels {
-        try unsafe upload(t, face: face, level: Int(level), x: 0, y: 0, width: width, height: height, format: format, type: type,
-                          pixels: pixels, pixelBytes: pixelBytes)
+        if t.image == nil {
+          unsafe keepPending(t, face: face, level: Int(level), width: width, height: height, format: format, type: type,
+                             pixels: pixels, pixelBytes: pixelBytes)
+        } else {
+          try unsafe upload(t, face: face, level: Int(level), x: 0, y: 0, width: width, height: height, format: format, type: type,
+                            pixels: pixels, pixelBytes: pixelBytes)
+        }
       }
+      if level == 0, t.image != nil, !t.pending.isEmpty { try uploadPending(t) }
     } catch { fail(error) }
   }
 
@@ -260,7 +300,7 @@ extension GLContext {
     }
     guard level >= 0, width >= 0, height >= 0, x >= 0, y >= 0 else { return fail(.invalidValue) }
     guard let lv = t.level(face: face, Int(level)) else { return fail(.invalidOperation) }
-    guard x + width <= lv.width, y + height <= lv.height else { return fail(.invalidValue) }
+    guard Int64(x) + Int64(width) <= Int64(lv.width), Int64(y) + Int64(height) <= Int64(lv.height) else { return fail(.invalidValue) }
     guard lv.internalFormat == format else { return fail(.invalidOperation) }
     guard let pixels = unsafe pixels, width > 0, height > 0 else { return }
     do throws(GPUError) {
@@ -279,9 +319,9 @@ extension GLContext {
     do throws(GPUError) { src = try copyable(color, width: target.width, height: target.height) } catch { return fail(error) }
     // The part of the rectangle inside the framebuffer.
     let x0 = max(x, 0), y0 = max(y, 0)
-    let x1 = min(x + width, target.width), y1 = min(y + height, target.height)
+    let x1 = Self.clampedEdge(x, width, target.width), y1 = Self.clampedEdge(y, height, target.height)
     guard x1 > x0, y1 > y0 else { return }
-    let ox = dx + (x0 - x), oy = dy + (y0 - y)
+    let ox = Int32(Int64(dx) + Int64(x0) - Int64(x)), oy = Int32(Int64(dy) + Int64(y0) - Int64(y))
     frame.endPass()
     frame.barrier(before: [src.image.handle, image.handle])
     let srcLayers = ImageSubresourceLayers(mip: src.baseMip, baseLayer: src.baseLayer)
@@ -343,7 +383,7 @@ extension GLContext {
     guard let (t, face) = imageTarget(target) else { return fail(.invalidEnum) }
     guard level >= 0, width >= 0, height >= 0, xoffset >= 0, yoffset >= 0 else { return fail(.invalidValue) }
     guard let lv = t.level(face: face, Int(level)) else { return fail(.invalidOperation) }
-    guard xoffset + width <= lv.width, yoffset + height <= lv.height else { return fail(.invalidValue) }
+    guard Int64(xoffset) + Int64(width) <= Int64(lv.width), Int64(yoffset) + Int64(height) <= Int64(lv.height) else { return fail(.invalidValue) }
     guard let fb = currentTarget() else { return }
     guard copyCompatible(lv.internalFormat, fb) else { return fail(.invalidOperation) }
     do throws(GPUError) { try promote(t, usage: GLContext.copies, mips: t.image?.mipLevels ?? 1) } catch { return fail(error) }

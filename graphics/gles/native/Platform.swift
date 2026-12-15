@@ -12,16 +12,19 @@ import Node
 import Sys
 import Vulkan
 import VX
+import VectraOSLibc
 
 /// VenusClient's connection (graphics/vulkan/drivers/venus), by its symbol, as the registry has it.
 @_silgen_name("td_venus_connect")
 func connectVenus() -> @convention(c) (OpaquePointer?, UnsafePointer<CChar>?) -> UnsafeRawPointer?
 
 func defaultPlatform() -> (any GLPlatform)? {
-  // The library's messages go to the program's output; the stats' clock is the monotonic one, and Mali's account of a
+  // The library's messages go to the program's output; the stats' clock is the monotonic one, a thread's identity its pthread's, and Mali's account of a
   // submission is its last profile.
   unsafe glesLog = { print($0) }
   unsafe glesClock = { Deadline.now.ns }
+  // What is current is per thread (EGL).
+  unsafe glesThread = { UInt(pthread_self()) }
   unsafe glesDeviceProfile = { device in
     guard let mali = device as? MaliDevice else { return nil }
     let p = mali.lastProfile

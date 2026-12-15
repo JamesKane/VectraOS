@@ -193,8 +193,8 @@ public final class GLContext {
       GL_ONE_MINUS_SRC_ALPHA, GL_DST_ALPHA, GL_ONE_MINUS_DST_ALPHA, GL_CONSTANT_COLOR, GL_ONE_MINUS_CONSTANT_COLOR,
       GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA:
       true
-    // GL ES 2.0 takes SRC_ALPHA_SATURATE as a source and a destination factor alike.
-    case GL_SRC_ALPHA_SATURATE: true
+    // ES 2.0 table 4.1: SRC_ALPHA_SATURATE is a source factor only.
+    case GL_SRC_ALPHA_SATURATE: !destination
     default: false
     }
   }
@@ -288,10 +288,12 @@ public final class GLContext {
     lineWidth = w
   }
 
+  /// The viewport's largest side: what the clamp keeps it to and GL_MAX_VIEWPORT_DIMS says.
+  var maxViewportSize: GLsizei { max(frame.limits.maxImageDimension, 4096) }
+
   func setViewport(_ x: GLint, _ y: GLint, _ w: GLsizei, _ h: GLsizei) {
     guard w >= 0, h >= 0 else { return fail(.invalidValue) }
-    let maxSize = GLsizei(max(frame.limits.maxImageDimension, 4096))
-    viewport = (x, y, min(w, maxSize), min(h, maxSize))
+    viewport = (x, y, min(w, maxViewportSize), min(h, maxViewportSize))
   }
 
   func setScissor(_ x: GLint, _ y: GLint, _ w: GLsizei, _ h: GLsizei) {
@@ -386,6 +388,7 @@ public final class GLContext {
     guard let bound = bufferTarget(target) else { return fail(.invalidEnum) }
     guard usage == GL_STREAM_DRAW || usage == GL_STATIC_DRAW || usage == GL_DYNAMIC_DRAW else { return fail(.invalidEnum) }
     guard size >= 0 else { return fail(.invalidValue) }
+    guard size <= GLBuffer.maxBytes else { return fail(.outOfMemory) }
     guard let b = bound else { return fail(.invalidOperation) }
     if b.mapped { b.mapped = false }
     if b.size != size, let m = b.memory {
@@ -399,7 +402,7 @@ public final class GLContext {
     guard let bound = bufferTarget(target) else { return fail(.invalidEnum) }
     guard offset >= 0, size >= 0 else { return fail(.invalidValue) }
     guard let b = bound else { return fail(.invalidOperation) }
-    guard offset + size <= b.size else { return fail(.invalidValue) }
+    guard Int64(offset) + Int64(size) <= Int64(b.size) else { return fail(.invalidValue) }
     guard !b.mapped else { return fail(.invalidOperation) }
     guard size > 0, let data = unsafe data, let bytes = unsafe b.bytes else { return }
     unsafe (bytes + offset).copyMemory(from: data, byteCount: size)
@@ -688,7 +691,8 @@ public final class GLContext {
     case GL_TEXTURE_CUBE_MAP_POSITIVE_X...GL_TEXTURE_CUBE_MAP_NEGATIVE_Z: face = Int(texTarget - GL_TEXTURE_CUBE_MAP_POSITIVE_X)
     default: return fail(.invalidEnum)
     }
-    guard level >= 0, level < 16 else { return fail(.invalidValue) }
+    // OES_fbo_render_mipmap: any level the texture can have.
+    guard level >= 0, level < Int32(fullMipCount(maxTextureSize, maxTextureSize)) else { return fail(.invalidValue) }
     guard let t = share.textures[name] else { return fail(.invalidOperation) }
     let cube = texTarget != GL_TEXTURE_2D
     guard t.target == (cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D) else { return fail(.invalidOperation) }
@@ -727,7 +731,10 @@ public final class GLContext {
       return true
     }
     if !f.color.isNone {
-      guard let c = attachmentView(f.color), case .color(let alpha) = c.kind, c.width > 0, c.height > 0 else {
+      // Alpha, luminance and luminance-alpha texels are not colour-renderable (ES 2.0 section 4.4.5).
+      guard let c = attachmentView(f.color), case .color(let alpha) = c.kind, c.width > 0, c.height > 0,
+        c.internalFormat != GL_ALPHA, c.internalFormat != GL_LUMINANCE, c.internalFormat != GL_LUMINANCE_ALPHA
+      else {
         return (GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT, nil)
       }
       guard check((c.width, c.height)) else { return (GL_FRAMEBUFFER_INCOMPLETE_DIMENSIONS, nil) }
@@ -794,14 +801,20 @@ public final class GLContext {
 
   /// The bound framebuffer's target, or nil (and INVALID_FRAMEBUFFER_OPERATION recorded) where it is incomplete.
   func currentTarget() -> RenderTarget? {
+    guard let target = completeTarget() else {
+      fail(.invalidFramebufferOperation)
+      return nil
+    }
+    return target
+  }
+
+  /// The bound framebuffer's target where it is complete (kept while nothing it is made of changes), else nil, with no error.
+  func completeTarget() -> RenderTarget? {
     let name = framebuffer?.name ?? 0
     let surfaceSerial = surface?.serial ?? 0
     if let c = targetCache, c.framebuffer == name, c.serial == attachmentSerial, c.surface == surfaceSerial { return c.0 }
     let (status, target) = framebufferStatus()
-    guard status == GL_FRAMEBUFFER_COMPLETE, let target else {
-      fail(.invalidFramebufferOperation)
-      return nil
-    }
+    guard status == GL_FRAMEBUFFER_COMPLETE, let target else { return nil }
     targetIDs &+= 1
     target.id = targetIDs
     targetCache = (target, name, attachmentSerial, surfaceSerial)

@@ -14,6 +14,8 @@ import GPUCore
   let name: GLuint
   /// The CPU's copy (`size` bytes; mapped by MapBufferOES).
   var bytes: UnsafeMutableRawPointer?
+  /// The largest store a buffer is given: a size past it is OUT_OF_MEMORY (the host allocation cannot fail softly).
+  static let maxBytes = 1 << 30
   var size = 0
   var usage: GLenum = GL_STATIC_DRAW
   /// The device's copy and the bytes of it that are behind the CPU's (`dirtyLow ..< dirtyHigh`).
@@ -69,6 +71,19 @@ struct TextureLevel: Equatable {
 /// A texture object: 2D or cube, its levels as GL specified them, and the device's image of the full mip chain of level
 /// 0's size (a level GL never gave is never read: a sampler that doesn't mip reads level 0 alone, and one that does reads
 /// a texture whose levels are all there).
+/// A level's client texels held until the texture has an image (rows padded to `alignment`).
+struct PendingTexels {
+  var face: Int
+  var level: Int
+  var width: Int32
+  var height: Int32
+  var format: GLenum
+  var type: GLenum
+  var pixelBytes: Int
+  var alignment: Int
+  var bytes: [UInt8]
+}
+
 final class GLTexture {
   let name: GLuint
   /// GL_TEXTURE_2D or GL_TEXTURE_CUBE_MAP once first bound; 0 before.
@@ -93,6 +108,9 @@ final class GLTexture {
   var completeCache: Bool?
   /// The open list's epoch that last read it (the frame knows that list's timeline value).
   var openUse: UInt64 = 0
+  /// Texels given to a level past 0 before level 0 (legal, and the texture is incomplete until the chain is consistent):
+  /// kept as the client gave them until level 0 arrives and makes the image.
+  var pending: [PendingTexels] = []
   var deleted = false
 
   init(name: GLuint) { self.name = name }

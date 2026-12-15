@@ -76,3 +76,12 @@ func isPowerOfTwo(_ v: Int32) -> Bool { v > 0 && v & (v - 1) == 0 }
 /// egl.h's constants that are casts, which the generated file leaves out.
 public let EGL_DONT_CARE: EGLint = -1
 public let EGL_UNKNOWN: EGLint = -1
+
+extension Int32 {
+  /// A float as GL gives it as an integer (ES 2.0 section 2.1.2): rounded, clamped to the range, NaN as 0.
+  init(clampingFloat f: Float) {
+    if f.isNaN { self = 0 } else if f >= 2_147_483_648 { self = .max } else if f <= -2_147_483_648 { self = .min } else {
+      self = Int32(f.rounded())
+    }
+  }
+}

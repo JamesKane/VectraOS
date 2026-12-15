@@ -159,11 +159,9 @@ extension GLContext {
   func linkProgram(_ name: GLuint) {
     guard let p = program(name) else { return }
     lastPipeline = nil
-    if program === p {
-      // The program in use is re-linked: what the open list recorded keeps its pipelines.
-      for (_, pipeline) in p.pipelines { frame.release(pipeline) }
-      p.pipelines = [:]
-    }
+    // Re-linked, in use or not: what the open list recorded keeps its pipelines until it is submitted.
+    for (_, pipeline) in p.pipelines { frame.release(pipeline) }
+    p.pipelines = [:]
     p.link()
     if p.linkStatus { pipelineSerial &+= 1 }
   }
@@ -226,8 +224,7 @@ extension GLContext {
     }
     guard count >= 0 else { return fail(.invalidValue) }
     guard let (p, l, u) = uniformTarget(location), let values = unsafe values else { return }
-    if let first = u.samplerBinding {
-      _ = first
+    if u.samplerBinding != nil {
       guard integers, components == 1 else { return fail(.invalidOperation) }
       guard count <= 1 || u.arraySize > 1 else { return fail(.invalidOperation) }
       for i in 0..<min(Int(count), u.arraySize - l.element) {
