@@ -378,6 +378,11 @@ public final class EGLContextObject {
 /// (the program's thread id); left alone, every caller is one thread.
 public nonisolated(unsafe) var glesThread: () -> UInt = { 0 }
 
+/// The calling thread's own word of storage (the platform's thread-specific data), where the current GL context's address is kept so a GL call
+/// finds it without the slot table's lock. Left nil (host tests), calls go through the table.
+public nonisolated(unsafe) var glesLocalGet: (() -> UnsafeRawPointer?)?
+public nonisolated(unsafe) var glesLocalSet: ((UnsafeRawPointer?) -> Void)?
+
 /// EGL's objects by handle: a table that threads may use at once, each call whole.
 final class HandleTable<Value>: @unchecked Sendable, Sequence {
   private struct State: @unchecked Sendable { var items: [UInt: Value] = [:] }
@@ -671,10 +676,7 @@ public final class EGLState: @unchecked Sendable {
       if let s = old.draw, s.destroyed == false, surfaces.values.contains(where: { $0 === s }) == false { s.release() }
       if old.destroyed { contexts.removeAll { $0 === old } }
     }
-    withThreadSlot {
-      $0.egl = context
-      $0.gl = context?.gl
-    }
+    setThreadGL(context?.gl, egl: .some(context))
     guard let context else { return true }
     if let d = context.draw, d !== draw { context.gl.frame.endPass() }
     context.draw = draw
