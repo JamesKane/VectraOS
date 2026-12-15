@@ -1545,6 +1545,7 @@ final class CoreCases {
     lap("pipeline state", t)
     // The Mali backend's resources (ResourceCases.swift).
     if d.backend.utf8.elementsEqual("mali".utf8) { resourceCases() }
+    placedImages()
     // A check that failed without ending the run (`bad`) fails it here, on every backend, after all have run.
     if softFailures != 0 { fail("\(softFailures) core checks failed") }
     note("loinnir-test: core cases: \(passed) passed, \(skipped) skipped, \((Clock.monotonic() - start) / 1_000_000) ms")

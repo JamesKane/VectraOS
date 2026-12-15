@@ -289,3 +289,4 @@ The interpreter's texture unit is a model (filters, address modes, levels from t
 Whether an explicit level applies the sampler's bias and limits, how a cube's face-selecting direction form numbers the faces, what the gradient descriptor holds beyond the level, and the other open questions of 12b are for the board.
 The wide form of the handle, the flag in the ISA's register type field and the helper lanes' retiring are the board's to confirm.
 The heap handles are computed by the shader with 32-bit adds, so an index beyond the heap's size is the hardware's to refuse, and a combined image sampler is refused.
+A message's staging registers are not waited on before they are written again: the backend relies on instruction order, as the reference compilers do, whose own comment says the hardware reads the staging registers when the message issues; no hardware document confirms it.
