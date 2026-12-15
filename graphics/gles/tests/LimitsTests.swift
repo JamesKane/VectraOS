@@ -369,3 +369,26 @@ extension GLTests {
     #expect(b.indexRanges.count == 1)
   }
 }
+
+@Suite(.serialized) struct ThreadStorageTests {
+  /// With the platform's own thread storage, a GL call finds its context there; setting another or none replaces it.
+  @Test func currentContextFollowsThreadStorage() {
+    nonisolated(unsafe) var word: UnsafeRawPointer?
+    unsafe glesLocalGet = { unsafe word }
+    unsafe glesLocalSet = { unsafe word = $0 }
+    defer {
+      unsafe glesLocalGet = nil
+      unsafe glesLocalSet = nil
+      unsafe currentContext = nil
+    }
+    let a = GLContext(frame: Frame(device: TestDevice()), share: nil)
+    let b = GLContext(frame: Frame(device: TestDevice()), share: nil)
+    unsafe currentContext = a
+    #expect(unsafe currentContext === a)
+    unsafe currentContext = b
+    #expect(unsafe currentContext === b)
+    unsafe currentContext = nil
+    #expect(unsafe word == nil)
+    #expect(unsafe currentContext == nil)
+  }
+}

@@ -8,10 +8,23 @@ import GPUCore
 /// The context GL calls go to: the calling thread's, which eglMakeCurrent sets (EGL: current per thread).
 public var currentContext: GLContext? {
   get {
+    // The thread's own storage first (no lock): it holds what this thread's slot holds, set and cleared with it.
+    if let p = unsafe glesLocalGet?() { return unsafe Unmanaged<GLContext>.fromOpaque(p).takeUnretainedValue() }
+    if unsafe glesLocalGet != nil { return nil }
     let id = unsafe glesThread()
     return threadSlots.withLock { $0.first(where: { $0.thread == id })?.gl }
   }
-  set { withThreadSlot { $0.gl = newValue } }
+  set { setThreadGL(newValue) }
+}
+
+/// Makes `gl` the calling thread's context: its slot, then its own storage (cleared first, set once the slot holds the context).
+func setThreadGL(_ gl: GLContext?, egl: EGLContextObject?? = nil) {
+  if let set = unsafe glesLocalSet { unsafe set(nil) }
+  withThreadSlot {
+    if let egl { $0.egl = egl }
+    $0.gl = gl
+  }
+  if let gl, let set = unsafe glesLocalSet { unsafe set(UnsafeRawPointer(Unmanaged.passUnretained(gl).toOpaque())) }
 }
 
 @inline(__always) func gl() -> GLContext? { currentContext }

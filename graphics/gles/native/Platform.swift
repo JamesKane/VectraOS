@@ -25,6 +25,11 @@ func defaultPlatform() -> (any GLPlatform)? {
   unsafe glesClock = { Deadline.now.ns }
   // What is current is per thread (EGL).
   unsafe glesThread = { UInt(pthread_self()) }
+  var key = pthread_key_t()
+  if pthread_key_create(&key, nil) == 0 {
+    unsafe glesLocalGet = { UnsafeRawPointer(pthread_getspecific(key)) }
+    unsafe glesLocalSet = { _ = pthread_setspecific(key, $0) }
+  }
   unsafe glesDeviceProfile = { device in
     guard let mali = device as? MaliDevice else { return nil }
     let p = mali.lastProfile
