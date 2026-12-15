@@ -52,52 +52,20 @@ func formatCode(_ f: PixelFormat?) -> UInt8 {
   }
 }
 
-func blendFactor(_ f: GLenum) -> BlendingFactor {
-  switch f {
-  case GL_ZERO: .zero
-  case GL_SRC_COLOR: .srcColor
-  case GL_ONE_MINUS_SRC_COLOR: .oneMinusSrcColor
-  case GL_DST_COLOR: .dstColor
-  case GL_ONE_MINUS_DST_COLOR: .oneMinusDstColor
-  case GL_SRC_ALPHA: .srcAlpha
-  case GL_ONE_MINUS_SRC_ALPHA: .oneMinusSrcAlpha
-  case GL_DST_ALPHA: .dstAlpha
-  case GL_ONE_MINUS_DST_ALPHA: .oneMinusDstAlpha
-  case GL_CONSTANT_COLOR: .constantColor
-  case GL_ONE_MINUS_CONSTANT_COLOR: .oneMinusConstantColor
-  case GL_CONSTANT_ALPHA: .constantAlpha
-  case GL_ONE_MINUS_CONSTANT_ALPHA: .oneMinusConstantAlpha
-  case GL_SRC_ALPHA_SATURATE: .srcAlphaSaturate
-  default: .one
-  }
-}
-
-/// A GL blend factor as four bits (its place among GL's).
-func blendCode(_ f: GLenum) -> UInt32 {
-  switch f {
-  case GL_ZERO: 0
-  case GL_ONE: 1
-  case GL_SRC_COLOR: 2
-  case GL_ONE_MINUS_SRC_COLOR: 3
-  case GL_DST_COLOR: 4
-  case GL_ONE_MINUS_DST_COLOR: 5
-  case GL_SRC_ALPHA: 6
-  case GL_ONE_MINUS_SRC_ALPHA: 7
-  case GL_DST_ALPHA: 8
-  case GL_ONE_MINUS_DST_ALPHA: 9
-  case GL_CONSTANT_COLOR: 10
-  case GL_ONE_MINUS_CONSTANT_COLOR: 11
-  case GL_CONSTANT_ALPHA: 12
-  case GL_ONE_MINUS_CONSTANT_ALPHA: 13
-  default: 14
-  }
-}
-
-let blendFactors: [GLenum] = [
-  GL_ZERO, GL_ONE, GL_SRC_COLOR, GL_ONE_MINUS_SRC_COLOR, GL_DST_COLOR, GL_ONE_MINUS_DST_COLOR, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA,
-  GL_DST_ALPHA, GL_ONE_MINUS_DST_ALPHA, GL_CONSTANT_COLOR, GL_ONE_MINUS_CONSTANT_COLOR, GL_CONSTANT_ALPHA,
-  GL_ONE_MINUS_CONSTANT_ALPHA, GL_SRC_ALPHA_SATURATE,
+/// GL's blend factors with the core's, in GL's order: a factor's place is the four bits the pipeline key keeps it as.
+let blendFactors: [(gl: GLenum, core: BlendingFactor)] = [
+  (GL_ZERO, .zero), (GL_ONE, .one), (GL_SRC_COLOR, .srcColor), (GL_ONE_MINUS_SRC_COLOR, .oneMinusSrcColor),
+  (GL_DST_COLOR, .dstColor), (GL_ONE_MINUS_DST_COLOR, .oneMinusDstColor), (GL_SRC_ALPHA, .srcAlpha),
+  (GL_ONE_MINUS_SRC_ALPHA, .oneMinusSrcAlpha), (GL_DST_ALPHA, .dstAlpha), (GL_ONE_MINUS_DST_ALPHA, .oneMinusDstAlpha),
+  (GL_CONSTANT_COLOR, .constantColor), (GL_ONE_MINUS_CONSTANT_COLOR, .oneMinusConstantColor),
+  (GL_CONSTANT_ALPHA, .constantAlpha), (GL_ONE_MINUS_CONSTANT_ALPHA, .oneMinusConstantAlpha),
+  (GL_SRC_ALPHA_SATURATE, .srcAlphaSaturate),
 ]
+
+/// A GL blend factor as four bits (its place among `blendFactors`).
+func blendCode(_ f: GLenum) -> UInt32 { UInt32(blendFactors.firstIndex { $0.gl == f } ?? blendFactors.count - 1) }
+
+func blendFactor(_ code: UInt32) -> BlendingFactor { blendFactors[Int(code & 15)].core }
 
 func blendOp(_ e: GLenum) -> BlendOp {
   switch e {
@@ -243,10 +211,10 @@ extension GLContext {
     blendState.writeMask = ColorMask(rawValue: UInt8((f >> 12) & 15))
     if on(0) {
       blendState.enabled = true
-      blendState.srcColor = blendFactor(blendFactors[Int(key.blend & 15)])
-      blendState.dstColor = blendFactor(blendFactors[Int((key.blend >> 4) & 15)])
-      blendState.srcAlpha = blendFactor(blendFactors[Int((key.blend >> 8) & 15)])
-      blendState.dstAlpha = blendFactor(blendFactors[Int((key.blend >> 12) & 15)])
+      blendState.srcColor = blendFactor(key.blend)
+      blendState.dstColor = blendFactor(key.blend >> 4)
+      blendState.srcAlpha = blendFactor(key.blend >> 8)
+      blendState.dstAlpha = blendFactor(key.blend >> 12)
       blendState.colorOp = blendOp(GL_FUNC_ADD + ((key.blend >> 16) & 15))
       blendState.alphaOp = blendOp(GL_FUNC_ADD + ((key.blend >> 20) & 15))
     }

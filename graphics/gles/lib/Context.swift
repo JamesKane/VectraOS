@@ -190,15 +190,8 @@ public final class GLContext {
   // MARK: Fixed state
 
   static func isBlendFactor(_ f: GLenum, destination: Bool) -> Bool {
-    switch f {
-    case GL_ZERO, GL_ONE, GL_SRC_COLOR, GL_ONE_MINUS_SRC_COLOR, GL_DST_COLOR, GL_ONE_MINUS_DST_COLOR, GL_SRC_ALPHA,
-      GL_ONE_MINUS_SRC_ALPHA, GL_DST_ALPHA, GL_ONE_MINUS_DST_ALPHA, GL_CONSTANT_COLOR, GL_ONE_MINUS_CONSTANT_COLOR,
-      GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA:
-      true
     // ES 2.0 table 4.1: SRC_ALPHA_SATURATE is a source factor only.
-    case GL_SRC_ALPHA_SATURATE: !destination
-    default: false
-    }
+    blendFactors.contains { $0.gl == f } && !(destination && f == GL_SRC_ALPHA_SATURATE)
   }
 
   func blendFuncSeparate(_ sRGB: GLenum, _ dRGB: GLenum, _ sA: GLenum, _ dA: GLenum) {
