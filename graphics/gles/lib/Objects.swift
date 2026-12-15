@@ -50,7 +50,8 @@ import Synchronization
 
   /// Bumps with every write; what was learned of the bytes (the least and greatest index of a range) is good for one value.
   var generation: UInt64 = 0
-  var indexRanges: [(offset: Int, count: Int, type: GLenum, generation: UInt64, low: Int, high: Int)] = []
+  var indexRanges: [IndexRangeKey: (Int, Int)] = [:]
+  var indexRangesGeneration: UInt64 = 0
 
   func markDirty(_ low: Int, _ high: Int) {
     generation &+= 1
@@ -312,4 +313,11 @@ final class ShareGroup {
   var renderbuffers = NameTable<GLRenderbuffer>()
   /// Shaders and programs share one namespace.
   let shaderObjects = ShaderNames()
+}
+
+/// A draw's index range in an element buffer: what `vertexRange` keeps per buffer, so a scene of many draws scans each once.
+struct IndexRangeKey: Hashable {
+  var offset: Int
+  var count: Int
+  var type: GLenum
 }

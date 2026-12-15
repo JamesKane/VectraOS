@@ -394,13 +394,18 @@ extension GLContext {
     -> (Int, Int)
   {
     guard let p = unsafe indices else { return (first, first + count - 1) }
-    if let b = buffer, let hit = b.indexRanges.first(where: { $0.offset == offset && $0.count == count && $0.type == type && $0.generation == b.generation }) {
-      return (hit.low, hit.high)
+    let key = IndexRangeKey(offset: offset, count: count, type: type)
+    if let b = buffer {
+      if b.indexRangesGeneration != b.generation {
+        b.indexRanges.removeAll(keepingCapacity: true)
+        b.indexRangesGeneration = b.generation
+      }
+      if let hit = b.indexRanges[key] { return hit }
     }
     let found = unsafe scanIndices(p, count: count, type: type)
     if let b = buffer {
-      b.indexRanges = Array(b.indexRanges.filter { $0.generation == b.generation }.suffix(3))
-      b.indexRanges.append((offset, count, type, b.generation, found.0, found.1))
+      if b.indexRanges.count >= 4096 { b.indexRanges.removeAll(keepingCapacity: true) }
+      b.indexRanges[key] = found
     }
     return found
   }
@@ -427,6 +432,14 @@ extension GLContext {
     let (end, o2) = base.addingReportingOverflow(span)
     let (total, o3) = end.addingReportingOverflow(elementBytes)
     return !(o1 || o2 || o3) && total <= size && first >= 0
+  }
+
+  /// Where vertex `first` is, when vertices `first...last` all lie in the source (a client array's are the client's to get right).
+  static func wholeSource(_ a: VertexAttribState, stride: Int, elementBytes: Int, first: Int, last: Int) -> UnsafeRawPointer? {
+    guard let b = a.buffer else { return unsafe UnsafeRawPointer(bitPattern: a.pointer).map { unsafe $0 + first * stride } }
+    guard let bytes = unsafe b.bytes, vertexFits(a, stride: stride, elementBytes: elementBytes, first: first, last: last, in: b.size)
+    else { return nil }
+    return unsafe UnsafeRawPointer(bytes) + Int(a.pointer) + first * stride
   }
 
   /// Where vertex `vertex` of an array is read from: its buffer's bytes if it lies wholly inside them, nil if it does not
@@ -487,10 +500,15 @@ extension GLContext {
           if let native {
             let tight = native.bytes
             let u = try frame.ring.allocate(max(count * tight, 16))
-            unsafe u.pointer.initializeMemory(as: UInt8.self, repeating: 0, count: max(count * tight, 16))
-            for v in 0..<count {
-              if let from = unsafe Self.vertexSource(a, stride: s, elementBytes: tight, vertex: lo + v) {
-                unsafe (u.pointer + v * tight).copyMemory(from: from, byteCount: tight)
+            if let whole = unsafe Self.wholeSource(a, stride: s, elementBytes: tight, first: lo, last: hi) {
+              // Every vertex lies in the source (checked once): copied without a check each.
+              for v in 0..<count { unsafe (u.pointer + v * tight).copyMemory(from: whole + v * s, byteCount: tight) }
+            } else {
+              unsafe u.pointer.initializeMemory(as: UInt8.self, repeating: 0, count: max(count * tight, 16))
+              for v in 0..<count {
+                if let from = unsafe Self.vertexSource(a, stride: s, elementBytes: tight, vertex: lo + v) {
+                  unsafe (u.pointer + v * tight).copyMemory(from: from, byteCount: tight)
+                }
               }
             }
             address = u.address &- UInt64(lo * tight)
@@ -499,13 +517,17 @@ extension GLContext {
           } else {
             let tight = 4 * a.size
             let u = try frame.ring.allocate(max(count * tight, 16))
-            unsafe u.pointer.initializeMemory(as: UInt8.self, repeating: 0, count: max(count * tight, 16))
             let component = attributeComponentBytes(a.type) ?? 4
+            if let whole = unsafe Self.wholeSource(a, stride: s, elementBytes: a.size * component, first: lo, last: hi) {
+              unsafe convertAttribute(whole, count: count, size: a.size, type: a.type, normalized: a.normalized, stride: s, into: u.pointer)
+            } else {
+            unsafe u.pointer.initializeMemory(as: UInt8.self, repeating: 0, count: max(count * tight, 16))
             for v in 0..<count {
               if let from = unsafe Self.vertexSource(a, stride: s, elementBytes: a.size * component, vertex: lo + v) {
                 unsafe convertAttribute(from, count: 1, size: a.size, type: a.type, normalized: a.normalized, stride: s,
                                         into: u.pointer + v * tight)
               }
+            }
             }
             address = u.address &- UInt64(lo * tight)
             format = floatVertexFormat(a.size)
