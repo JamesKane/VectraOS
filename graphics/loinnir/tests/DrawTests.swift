@@ -62,8 +62,8 @@ struct DrawTests {
     let readback = try gpu.alloc(.readback, bytes: 64 * 64 * 4)
 
     var cmd = try gpu.commands()
-    cmd.render(to: .texture(target), clear: (0, 0, 1, 1)) { r in r.draw(pso, root: verts.address, vertices: 3) }
-    cmd.copy(target, to: readback)
+    try cmd.render(to: .texture(target), clear: (0, 0, 1, 1)) { r in r.draw(pso, root: verts.address, vertices: 3) }
+    try cmd.copy(target, to: readback)
     try gpu.wait(try gpu.submit(cmd))
 
     #expect(pixel(readback, target, 2, 2) == [255, 0, 0, 255])  // inside: red
@@ -75,21 +75,21 @@ struct DrawTests {
     // Two textures, so the one sampled isn't at index 0.
     _ = try gpu.texture(.rgba8, width: 8, height: 8)
     let source = try gpu.texture(.rgba8, width: 8, height: 8)
-    #expect(source.index == 1)
+    #expect(source.heapIndex == 1)
     let target = try gpu.texture(.rgba8, width: 32, height: 32, renderTarget: true)
 
     let pixels = try gpu.alloc(.upload, bytes: 8 * 8 * 4)
     let p = pixels.pointer!.assumingMemoryBound(to: UInt8.self)
     for i in 0..<64 { (p[i * 4], p[i * 4 + 1], p[i * 4 + 2], p[i * 4 + 3]) = (10, 200, 30, 255) }
     let params = try gpu.alloc(.upload, bytes: 16)
-    params.pointer!.storeBytes(of: source.index, as: UInt32.self)
+    params.pointer!.storeBytes(of: source.heapIndex, as: UInt32.self)
     let pso = try gpu.pipeline(vertex: spirv("textured.vert"), fragment: spirv("textured.frag"), target: .rgba8)
     let readback = try gpu.alloc(.readback, bytes: 32 * 32 * 4)
 
     var cmd = try gpu.commands()
-    cmd.copy(pixels, to: source)
-    cmd.render(to: .texture(target), clear: (0, 0, 0, 1)) { r in r.draw(pso, root: params.address, vertices: 6) }
-    cmd.copy(target, to: readback)
+    try cmd.copy(pixels, to: source)
+    try cmd.render(to: .texture(target), clear: (0, 0, 0, 1)) { r in r.draw(pso, root: params.address, vertices: 6) }
+    try cmd.copy(target, to: readback)
     try gpu.wait(try gpu.submit(cmd))
 
     #expect(pixel(readback, target, 16, 16) == [10, 200, 30, 255])
@@ -119,8 +119,8 @@ struct CoreDrawTests {
     let target = try gpu.texture(.rgba8, width: 16, height: 16, renderTarget: true, sampled: false)
     let readback = try gpu.alloc(.readback, bytes: 16 * 16 * 4)
     var cmd = try gpu.commands()
-    cmd.render(to: .texture(target), clear: (1, 0, 0, 1)) { _ in }
-    cmd.copy(target, to: readback)
+    try cmd.render(to: .texture(target), clear: (1, 0, 0, 1)) { _ in }
+    try cmd.copy(target, to: readback)
     try gpu.wait(try gpu.submit(cmd))
     #expect(pixel(readback, target, 3, 3) == [255, 0, 0, 255])
     #expect(gpu.gpu.backend == "vulkan" && gpu.gpu.canSample)
@@ -132,6 +132,6 @@ struct CoreDrawTests {
     gpu.free(a)
     try gpu.wait(try gpu.submit(try gpu.commands()))
     let b = try gpu.texture(.rgba8, width: 4, height: 4)
-    #expect(b.index == a.index)
+    #expect(b.heapIndex == a.heapIndex)
   }
 }

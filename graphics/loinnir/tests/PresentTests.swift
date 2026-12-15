@@ -16,7 +16,7 @@ import Todhchai
 func gpuFramesReachTheGlassThroughDmabuf() throws {
   var loop = try Loop()
   let win = try loop.openWindow("todhchai-gpu-test", width: 320, height: 200)
-  let gpu = try Loinnir.open(window: win, loop: &loop)
+  let gpu = try Loinnir.open(window: win)
   var config: Configure?
   var frames: [Frame] = []
   var drawn = 0
@@ -46,7 +46,7 @@ func gpuFramesReachTheGlassThroughDmabuf() throws {
 func aTriangleIsDrawnIntoAWindow() throws {
   var loop = try Loop()
   let win = try loop.openWindow("todhchai-triangle-test", width: 320, height: 200)
-  let gpu = try Loinnir.open(window: win, loop: &loop)
+  let gpu = try Loinnir.open(window: win)
   let pso = try gpu.pipeline(vertex: spirv("triangle.vert"), fragment: spirv("triangle.frag"), target: .bgra8)
   let verts = try gpu.alloc(.upload, bytes: 3 * 32)
   let f = verts.pointer!.assumingMemoryBound(to: Float.self)
@@ -67,7 +67,7 @@ func aTriangleIsDrawnIntoAWindow() throws {
         frames.append(fr)
         guard let c = config, let target = try gpu.frame(&loop, c) else { break }
         var cmd = try gpu.commands()
-        cmd.render(to: target, clear: (0.1, 0.1, 0.1, 1)) { r in r.draw(pso, root: verts.address, vertices: 3) }
+        try cmd.render(to: target, clear: (0.1, 0.1, 0.1, 1)) { r in r.draw(pso, root: verts.address, vertices: 3) }
         try gpu.present(&loop, c, after: try gpu.submit(cmd))
         drawn += 1
         loop.requestFrame(win)

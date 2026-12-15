@@ -50,7 +50,7 @@ extension Session {
   /// which.
   public func drawOnGPU() {
     gpu = { window, loop in
-      guard let device = try? Loinnir.open(window: window, loop: &loop, format: .bgra8srgb),
+      guard let device = try? Loinnir.open(window: window, format: .bgra8srgb),
         let renderer = try? UIGPURenderer(device, target: .bgra8srgb)
       else { return nil }
       return UIGPUWindow(gpu: device, renderer: renderer)

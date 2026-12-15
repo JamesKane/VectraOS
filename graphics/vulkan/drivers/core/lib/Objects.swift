@@ -82,7 +82,7 @@ func vkResult(_ e: GPUError) -> VkResult {
     if e.isNotPermitted { return VK_ERROR_NOT_PERMITTED }
     say("failed: \(what)")
     return VK_ERROR_UNKNOWN
-  case .noDevice: return VK_ERROR_INITIALIZATION_FAILED
+  case .noDevice, .noLoader: return VK_ERROR_INITIALIZATION_FAILED
   case .lost: return VK_ERROR_DEVICE_LOST
   }
 }

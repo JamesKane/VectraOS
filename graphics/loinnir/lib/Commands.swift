@@ -12,33 +12,39 @@ import GPUCore
 
   init(owner: Loinnir) { self.owner = owner }
 
-  /// Draws into `target`, cleared to `clear` first if given (else its contents are kept).
+  /// Draws into `target`, cleared to `clear` first if given (else its contents are kept). A texture that was freed throws
+  /// `.staleTexture` and records nothing.
   public mutating func render(to target: RenderTarget, clear: (Float, Float, Float, Float)? = nil,
-                              _ body: (inout RenderPass) -> Void) {
-    guard let image = resolve(target) else { return }
+                              _ body: (inout RenderPass) -> Void) throws(LoinnirError) {
+    let image = try resolve(target)
     let load: LoadAction = if let clear { .clear(clear.0, clear.1, clear.2, clear.3) } else { .load }
     core.beginRendering(RenderingInfo(colors: [Attachment(image: image, load: load, store: .store)]))
+    // The pass records into the list itself (swapped in, then back), so its commands are not copied onto the list's.
     var pass = RenderPass()
+    swap(&pass.recorded, &core)
     body(&pass)
-    core.append(contentsOf: pass.recorded)
+    swap(&pass.recorded, &core)
     core.endRendering()
   }
 
-  /// Copies `from` (tightly packed pixels) into `texture`.
-  public mutating func copy(_ from: GPUAllocation, to texture: Texture) {
-    guard let image = owner.textures[texture.index] else { return }
-    core.copy(from.memory, to: image)
+  /// Copies `from` (tightly packed pixels) into `texture`. `.staleTexture` if it was freed.
+  public mutating func copy(_ from: GPUAllocation, to texture: Texture) throws(LoinnirError) {
+    core.copy(from.memory, to: try image(texture))
   }
 
-  /// Copies `texture`'s pixels into `to` (tightly packed), to read back.
-  public mutating func copy(_ texture: Texture, to: GPUAllocation) {
-    guard let image = owner.textures[texture.index] else { return }
-    core.copy(image, to: to.memory)
+  /// Copies `texture`'s pixels into `to` (tightly packed), to read back. `.staleTexture` if it was freed.
+  public mutating func copy(_ texture: Texture, to: GPUAllocation) throws(LoinnirError) {
+    core.copy(try image(texture), to: to.memory)
   }
 
-  func resolve(_ target: RenderTarget) -> GPUImage? {
+  func image(_ texture: Texture) throws(LoinnirError) -> GPUImage {
+    guard let image = owner.textures.image(texture) else { throw .staleTexture }
+    return image
+  }
+
+  func resolve(_ target: RenderTarget) throws(LoinnirError) -> GPUImage {
     switch target {
-    case .texture(let t): return owner.textures[t.index]
+    case .texture(let t): return try image(t)
     case .backbuffer(let r): return r.image
     }
   }

@@ -104,7 +104,7 @@ struct Slots<T> {
         vk = try VulkanLibrary()
       } catch {
         switch error {
-        case .noLoader: throw .noDevice("no Vulkan loader")
+        case .noLoader: throw .noLoader
         case .missing(let what): throw .unsupported("no " + what)
         case .failed(let call, let result): throw .failed(call, code: result.rawValue)
         }

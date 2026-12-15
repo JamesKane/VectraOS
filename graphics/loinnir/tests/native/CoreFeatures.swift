@@ -187,6 +187,7 @@ final class CoreChecks {
       case .outOfMemory(let w): why = "out of memory: " + w
       case .failed(let call, let code): why = "\(call) failed with \(code)"
       case .noDevice(let w): why = "no device: " + w
+      case .noLoader: why = "no Vulkan loader"
       case .lost: why = "the GPU was lost"
       }
       note("loinnir-test: FEATURE FAILED: \(name): \(why)")

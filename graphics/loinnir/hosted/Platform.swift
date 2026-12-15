@@ -8,7 +8,19 @@
 import GPUCore
 import GPUCoreVulkan
 
+#if canImport(Darwin)
+  import Darwin
+#elseif canImport(Glibc)
+  import Glibc
+#endif
+
 func loinnirPlatformSetup() {}
 
 /// The device Loinnir draws with: the first discrete GPU, else the first one.
 func loinnirOpenDevice() throws(GPUError) -> any GPUDevice { try VulkanDevice() }
+
+/// The calling thread, as a number (Loinnir's debug check that an instance is used from one thread).
+func loinnirThreadID() -> UInt { unsafe unsafeBitCast(pthread_self(), to: UInt.self) }
+
+/// The size of the VMO behind a handle: nil here, where an import has no VMO to ask.
+func loinnirVmoSize(_ vmo: UInt32) -> Int? { nil }

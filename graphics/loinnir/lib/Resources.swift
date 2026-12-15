@@ -57,23 +57,40 @@ public enum TextureFormat: Sendable {
   var bytesPerPixel: Int { self == .r8 ? 1 : 4 }
 }
 
-/// A texture: `index` is its place in the heap, which shaders use.
+/// A texture, by handle: its place in Loinnir's table and the generation that place was made for, so a copy kept past
+/// `free` names nothing (a call on it is refused, and the next texture in the place is not touched). A texture a shader
+/// samples also has a place in the heap, `heapIndex`; one made with `sampled: false` has none.
 public struct Texture: Hashable, Sendable {
-  public let index: UInt32
+  let table: UInt32
+  let generation: UInt32
+  let heapSlot: UInt32
   public let width: Int32
   public let height: Int32
   public let format: TextureFormat
+
+  static let noHeapSlot = UInt32.max
+
+  /// Whether it has a place in the heap (`sampled: true`).
+  public var isSampled: Bool { heapSlot != Self.noHeapSlot }
+
+  /// How a shader names it: its place in the heap. Only a sampled texture has one.
+  public var heapIndex: UInt32 {
+    precondition(isSampled, "a texture made with sampled: false has no heap index")
+    return heapSlot
+  }
 }
 
 extension Loinnir {
-  /// Frees a texture once the GPU is past the work submitted so far; its
-  /// heap index can then be another's.
-  public func free(_ texture: Texture) {
-    guard let image = textures[texture.index] else { return }
-    textures[texture.index] = nil
-    core.destroy(image)
-    retiredSlots.append((timelineValue, texture.index))
+  /// Frees a texture once the GPU is past the work submitted so far; its heap index (if it has one) can then be
+  /// another's. A handle already freed, or another Loinnir's, frees nothing and gives false.
+  @discardableResult
+  public func free(_ texture: Texture) -> Bool {
+    checkThread()
+    guard let entry = textures.remove(texture) else { return false }
+    core.destroy(entry.image)
+    if entry.heapSlot != Texture.noHeapSlot { retiredSlots.append((timelineValue, entry.heapSlot)) }
     reclaim()
+    return true
   }
 
   /// Frees memory once the GPU is past the work submitted so far.
@@ -84,6 +101,7 @@ extension Loinnir {
 
   /// `bytes` of memory of `kind`, with its GPU address.
   public func alloc(_ kind: MemoryKind, bytes: Int) throws(LoinnirError) -> GPUAllocation {
+    checkThread()
     do { return GPUAllocation(try core.allocate(kind.core, bytes: bytes)) } catch { throw LoinnirError(error) }
   }
 
@@ -93,6 +111,7 @@ extension Loinnir {
   /// still makes it.
   public func texture(_ format: TextureFormat, width: Int32, height: Int32, renderTarget: Bool = false,
                       sampled: Bool = true, scanout: Bool = false) throws(LoinnirError) -> Texture {
+    checkThread()
     if sampled && !core.limits.features.sampledImages {
       throw .unsupported("\(core.name)'s driver (\(core.backend)) has no sampled images yet")
     }
@@ -103,69 +122,72 @@ extension Loinnir {
     // for the CPU to read, and keep its cache in step.
     if renderTarget && !sampled { usage = .copySource | .renderTarget }
     // One a display shows as it is (a render target that is never sampled): `exportVMO` gives the display its pages.
-    if scanout && renderTarget && !sampled { usage = usage | .scanout }
+    if scanout {
+      guard renderTarget && !sampled else { throw .unsupported("a scanout texture is a render target that is never sampled") }
+      usage = usage | .scanout
+    }
     let image: GPUImage
     do { image = try core.makeImage(ImageDescriptor(format: format.core, width: width, height: height, usage: usage)) } catch {
       throw LoinnirError(error)
     }
     reclaim()
-    guard sampled else {
-      // Unsampled: it has an index, as every texture does, but nothing is written to the heap there.
-      let slot = takeSlot()
-      textures[slot] = image
-      return Texture(index: slot, width: width, height: height, format: format)
-    }
-    let slot = takeSlot()
-    guard slot < core.limits.heapTextures else {
-      freeSlots.append(slot)
-      core.destroy(image)
-      throw .unsupported("the texture heap is full")
-    }
-    do { try core.writeTexture(slot, image) } catch {
-      freeSlots.append(slot)
-      core.destroy(image)
-      throw LoinnirError(error)
-    }
-    textures[slot] = image
-    return Texture(index: slot, width: width, height: height, format: format)
+    return try register(image, format: format, sampled: sampled)
   }
 
-  /// A texture over another process's image of `width` by `height` four-byte pixels, `stride` pixels from one row to the next
+  /// A texture over another process's image of `width` by `height` pixels of `format`'s size, `stride` pixels from one row to the next
   /// (a window's, `GPUDevice.exportWindowHandle`): sampled where it lies, never copied. `vmo` stays the caller's (the device maps its own
   /// reference to the pages); `.unsupported` where the device can't import (`DeviceFeatures.importHandle`). `free(_:)`
   /// lets the pages go.
   public func importTexture(_ vmo: UInt32, format: TextureFormat, width: Int32, height: Int32, stride: Int32) throws(LoinnirError)
     -> Texture
   {
+    checkThread()
     guard core.limits.features.importHandle, core.limits.features.sampledImages else {
       throw .unsupported("\(core.name)'s driver (\(core.backend)) can't sample another process's image")
     }
+    guard width > 0, height > 0, stride >= width else {
+      throw .unsupported("an image of \(width) by \(height) pixels with rows \(stride) pixels apart")
+    }
+    let rowBytes = Int(stride) * format.bytesPerPixel
+    let needed = rowBytes * Int(height - 1) + Int(width) * format.bytesPerPixel
+    if let have = loinnirVmoSize(vmo), have < needed {
+      throw .unsupported("an image of \(needed) bytes in a VMO of \(have)")
+    }
     let image: GPUImage
     let d = ImageDescriptor(format: format.core, width: width, height: height, usage: .sampled)
-    do { image = try core.importHandle(vmo, as: d, rowBytes: Int(stride) * format.core.bytesPerPixel) }
-    catch { throw LoinnirError(error) }
+    do { image = try core.importHandle(vmo, as: d, rowBytes: rowBytes) } catch { throw LoinnirError(error) }
     reclaim()
-    let slot = takeSlot()
-    guard slot < core.limits.heapTextures else {
-      freeSlots.append(slot)
-      core.destroy(image)
-      throw .unsupported("the texture heap is full")
+    return try register(image, format: format, sampled: true)
+  }
+
+  /// Puts a made image in the table, and in the heap if it is sampled; the image is destroyed if that fails.
+  private func register(_ image: GPUImage, format: TextureFormat, sampled: Bool) throws(LoinnirError) -> Texture {
+    var heapSlot = Texture.noHeapSlot
+    if sampled {
+      let slot = takeSlot()
+      guard slot < core.limits.heapTextures else {
+        freeSlots.append(slot)
+        core.destroy(image)
+        throw .outOfMemory("the texture heap is full")
+      }
+      do { try core.writeTexture(slot, image) } catch {
+        freeSlots.append(slot)
+        core.destroy(image)
+        throw LoinnirError(error)
+      }
+      heapSlot = slot
     }
-    do { try core.writeTexture(slot, image) } catch {
-      freeSlots.append(slot)
-      core.destroy(image)
-      throw LoinnirError(error)
-    }
-    textures[slot] = image
-    return Texture(index: slot, width: width, height: height, format: format)
+    let (table, generation) = textures.insert(image, heapSlot: heapSlot)
+    return Texture(table: table, generation: generation, heapSlot: heapSlot, width: image.width, height: image.height,
+                   format: format)
   }
 
   /// A texture over an image the core made elsewhere (a window's present image, `GPUDevice.makePresentImage`): one a pass
-  /// draws into and nothing samples, with a slot as every texture has. `free(_:)` destroys the image with it.
+  /// draws into and nothing samples, so with no heap slot. `free(_:)` destroys the image with it.
   func adopt(_ image: GPUImage, format: TextureFormat) -> Texture {
-    let slot = takeSlot()
-    textures[slot] = image
-    return Texture(index: slot, width: image.width, height: image.height, format: format)
+    let (table, generation) = textures.insert(image, heapSlot: Texture.noHeapSlot)
+    return Texture(table: table, generation: generation, heapSlot: Texture.noHeapSlot, width: image.width,
+                   height: image.height, format: format)
   }
 
   func takeSlot() -> UInt32 {
