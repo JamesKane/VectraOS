@@ -115,6 +115,14 @@ final class FakeDevice: GPUDevice {
     l.sparse.residencyNonResidentStrict = true
     l.formatTable = []
     for f in PixelFormat.all { l.setFormat(f, capabilities(of: f)) }
+    for f in PixelFormat.all {
+      var c = capabilities(of: f)
+      c.sampledSamples = .one
+      c.renderSamples = .one
+      c.storageSamples = .one
+      c.depthSamples = .one
+      l.setPlacedFormat(f, c)
+    }
     return l
   }
 
@@ -223,6 +231,7 @@ final class FakeDevice: GPUDevice {
     f.storageTexelBuffers = true
     f.multiViewport = true
     f.shaderOutputViewportIndex = true
+    f.placedImages = true
     f.sparseBinding = true
     f.sparseResidencyBuffer = true
     f.sparseResidencyImage2D = true

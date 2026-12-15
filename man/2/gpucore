@@ -14,10 +14,11 @@ names ComponentSwizzle ComponentMapping CustomBorderColor BufferView TexelBuffer
 names GraphicsPipelineDescriptor.check ImageView.check Viewport SparseFlags SparseProperties SparseMemoryRequirements
 names SparseImageFormatProperties SparseImageRequirements SparseBufferBind SparseImageOpaqueBind SparseImageBind SparseBindings
 names SparseBindings.validate GPUQueue.bindSparse GPUDevice.makeSparseBuffer GPUDevice.sparseRequirements
+names PlacedRequirements PlacedLayout DeviceLimits.placedFormats GPUDevice.placedRequirements GPUDevice.placedLayout GPUDevice.place
 names VulkanDevice VulkanDeviceChoice MaliDevice CSFTransport MaliTransport MaliBuffer MaliJob MaliGPUInfo
 names GPUPriority GPUDevice.priority GPUDevice.grantedPriorities GPUDevice.requestPriority GPUError.isNotPermitted
 src graphics/core/Types.swift graphics/core/Formats.swift graphics/core/Images.swift graphics/core/PipelineState.swift
-src graphics/core/Commands.swift graphics/core/Rules.swift graphics/core/Device.swift graphics/core/Sparse.swift graphics/core/vulkan/Sparse.swift
+src graphics/core/Commands.swift graphics/core/Rules.swift graphics/core/Device.swift graphics/core/Sparse.swift graphics/core/Placed.swift graphics/core/mali/lib/Placed.swift graphics/core/vulkan/Placed.swift graphics/core/vulkan/Sparse.swift
 src graphics/core/vulkan/VulkanDevice.swift graphics/core/vulkan/Resources.swift graphics/core/vulkan/Pipelines.swift
 src graphics/core/vulkan/Capabilities.swift graphics/core/vulkan/Mapping.swift
 src graphics/core/vulkan/Replay.swift graphics/core/mali/lib/Transport.swift graphics/core/mali/lib/MaliDevice.swift
@@ -78,6 +79,12 @@ protocol GPUDevice: AnyObject {
     throws(GPUError) -> [SparseImageRequirements]
   func sparseImageFormats(_ format: PixelFormat, dimension: ImageDimension,
     samples: UInt32, usage: ImageUsage) -> [SparseImageFormatProperties]
+  func placedRequirements(_ image: GPUImage)
+    throws(GPUError) -> PlacedRequirements
+  func placedLayout(_ image: GPUImage, aspect: ImageAspects, mip: UInt32,
+    layer: UInt32) throws(GPUError) -> PlacedLayout
+  func place(_ image: GPUImage, in memory: GPUMemory,
+    offset: Int) throws(GPUError)
   func importHandle(_ vmo: UInt32, intent: MemoryIntent,
                     bytes: Int) throws(GPUError) -> GPUMemory
   func importHandle(_ vmo: UInt32,
@@ -320,6 +327,7 @@ A list that breaks them is `.invalid`; a list that needs what the device can't d
 - commands: `copyImage`, `blitImage`, `resolveImage`, `resolveAttachments`, `depthStencilResolve`, `imageRegionCopies`, `fillBuffer`, `updateBuffer`, `clearImage`, `clearAttachments`, `drawIndirectCount`, `pipelineStatisticsQueries`, `importHandle`, `presentDirect`;
 - what shaders may do (SPIR-V's capabilities): `shaderFloat16`, `shaderInt8`, `shaderInt16`, `shaderInt64`, `shaderFloat64`, `subgroupOperations`, `shaderAtomic32`, `shaderAtomic64`, `shaderImageAtomics`, `shaderDerivatives`, the storage image formats, clip and cull distances, gather, minimum level of detail, draw parameters, demote, terminate invocation, the integer dot products, zero-initialized workgroup memory, the Vulkan memory model and its Device scope, subgroup size control and full subgroups, layer and viewport index, stencil export, sample-rate shading and float controls;
 - viewports: `multiViewport`, and `shaderOutputViewportIndex` (ViewportIndex from the vertex stage; `shaderViewportIndexLayer` is Layer from it);
+- placed images: `placedImages`;
 - sparse resources: `sparseBinding`, `sparseResidencyBuffer`, `sparseResidencyImage2D`, `sparseResidencyImage3D`, `sparseResidency2Samples` to `sparseResidency16Samples`, `sparseResidencyAliased`, `shaderResourceResidency`;
 - the ones the core had: `computeQueue`, `indirectDispatch`, `indirectDraw`, `indexedDraw`, `sampledImages`, `storageImages`, `timestampQueries`, `occlusionQueries`, `loadAttachments`, `multipleDrawsPerPass`.
 
@@ -335,6 +343,19 @@ A resource made with `.binding` is wholly bound before work uses it; with `.resi
 `SparseBindings.validate` judges the binds' shape (a resource that isn't sparse, memory that is, a range past either, blocks past a level or of an image without residency are `.invalid`); a bind off the pages, or of memory of a kind the resource can't take, is the backend's to refuse. A block bind reads a page of memory for each block its box touches (`SparseImageBind.memoryBytes`), and the Vulkan backend refuses one that would read past its memory.
 The shape is one every GPU with page tables has: a bind is a run of the memory's pages put at the resource's addresses, and a range bound to nothing is unmapped or mapped to a page of zeros.
 A device without them keeps the defaults, which refuse with `.unsupported`.
+
+## Placed images
+
+A placed image is one whose descriptor's `placed` is set: made with no memory, laid out in linear rows, and put by `place` at an offset of memory the application allocated (any intent), so that the CPU may map the memory and write or read the texels, and two images placed at one offset share them.
+It is the sparse image's shape with the memory coming later: `makeImage` judges the descriptor, `placedRequirements` gives the bytes it needs from its offset and the alignment of that offset, `placedLayout` gives the offset, size, row pitch, layer pitch and slice pitch of each aspect of each level and layer from the start of the image (valid before it is placed), and `place` binds it, once.
+The layout is the device's and told, never the application's to choose; texels are as the format's bytes say, row after row, and the bytes between rows are the device's.
+Nothing is cleared by placing: the texels are the memory's.
+A placed image is not sparse, not `scanout` and has one sample (`.invalid`); a device without `placedImages` refuses it with `.unsupported`.
+What it may be used for is `DeviceLimits.placedFormats`, a table like `formats` (its sample sets are one), which a backend fills from what its linear layout does.
+The Mali backend lays it out as every linear image is, rows a multiple of 64 bytes, never AFBC or 64 KiB tiled, with no CRC table (a CPU write would leave a checksum no one cleared), and places it at the memory's address plus the offset, a multiple of 64; each view of it has plane descriptors of its own.
+The Vulkan backend makes it `VK_IMAGE_TILING_LINEAR`, takes its layout from `vkGetImageSubresourceLayout` and its formats from the host's linear tiling features, and binds it to the memory of a buffer (`vkBindImageMemory`), refusing a memory whose type the host doesn't allow.
+A device without them keeps the defaults, which refuse with `.unsupported`.
+What a pass draws into a placed image, and what the texture unit reads from CPU-written memory, is as for any linear image; the CPU reads what the GPU wrote once the timeline has reached the value of the submission that wrote it, as for readback memory.
 
 ## The timeline
 

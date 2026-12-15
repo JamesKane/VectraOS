@@ -151,6 +151,14 @@ public protocol GPUDevice: AnyObject {
   /// How a sparse image of the format, kind, samples and usage would be bound: one entry for each aspect, none where it can't be.
   func sparseImageFormats(_ format: PixelFormat, dimension: ImageDimension, samples: UInt32, usage: ImageUsage)
     -> [SparseImageFormatProperties]
+
+  // Placed images (Placed.swift; `DeviceFeatures.placedImages`). A device without them keeps the defaults, which refuse.
+  /// What a placed image (`ImageDescriptor.placed`) needs of its memory.
+  func placedRequirements(_ image: GPUImage) throws(GPUError) -> PlacedRequirements
+  /// Where a subresource of a placed image is, from the start of the image: valid before the image is placed.
+  func placedLayout(_ image: GPUImage, aspect: ImageAspects, mip: UInt32, layer: UInt32) throws(GPUError) -> PlacedLayout
+  /// Puts a placed image's texels in `memory` from `offset` (a multiple of the requirements' alignment, with room for their size). An image is placed once (`.invalid` again); two images placed at one offset share the bytes. The texels are the memory's: nothing is cleared.
+  func place(_ image: GPUImage, in memory: GPUMemory, offset: Int) throws(GPUError)
 }
 
 extension GPUDevice {

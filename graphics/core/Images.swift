@@ -53,9 +53,13 @@ public struct ImageDescriptor: Sendable, Equatable {
   /// A sparse image (`SparseFlags`): made with no memory, its pages bound by the queue's `bindSparse`. Empty for an image the
   /// device gives memory when it makes it.
   public var sparse: SparseFlags
+  /// A placed image (Placed.swift): made with no memory, its texels put by `place` at an offset of memory the application
+  /// mapped, in linear rows. Not sparse, not shown, one sample.
+  public var placed: Bool
   public init(format: PixelFormat, width: Int32, height: Int32, depth: Int32 = 1, mipLevels: UInt32 = 1, layers: UInt32 = 1,
-              samples: UInt32 = 1, dimension: ImageDimension = .d2, usage: ImageUsage, sparse: SparseFlags = SparseFlags()) {
+              samples: UInt32 = 1, dimension: ImageDimension = .d2, usage: ImageUsage, sparse: SparseFlags = SparseFlags(), placed: Bool = false) {
     self.sparse = sparse
+    self.placed = placed
     self.format = format
     self.width = width
     self.height = height

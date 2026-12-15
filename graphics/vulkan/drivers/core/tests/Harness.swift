@@ -105,11 +105,20 @@ final class FakeGPU: GPUDevice {
     l.subgroupSize = 32
     l.formatTable = []
     for f in PixelFormat.all { l.setFormat(f, capabilities(of: f)) }
+    for f in PixelFormat.all {
+      var c = capabilities(of: f)
+      c.sampledSamples = .one
+      c.renderSamples = .one
+      c.storageSamples = .one
+      c.depthSamples = .one
+      l.setPlacedFormat(f, c)
+    }
     return l
   }
 
   static func fullFeatures() -> DeviceFeatures {
     var f = DeviceFeatures()
+    f.placedImages = true
     f.computeQueue = true
     f.indirectDispatch = true
     f.indirectDraw = true
@@ -389,6 +398,35 @@ final class FakeGPU: GPUDevice {
     [SparseImageRequirements(format: SparseImageFormatProperties(aspects: .color, blockShape: Extent3D(width: 128, height: 128),
                                                                  singleMipTail: true),
                              mipTailFirstLevel: 1, mipTailSize: sparsePage, mipTailOffset: 3 * sparsePage, mipTailStride: 0)]
+  }
+
+  // Placed images: rows 64 bytes apart (a texel row rounded up), each level after the one before, each layer after the last.
+  var placements: [(image: UInt64, memory: UInt64, offset: Int)] = []
+  func placedRows(_ d: ImageDescriptor, _ mip: UInt32) -> (pitch: Int, size: Int) {
+    let e = d.mipExtent(mip)
+    let block = d.format.texelBlock
+    let pitch = (Int(e.width) * block.bytes + 63) / 64 * 64
+    return (pitch, pitch * Int(e.height))
+  }
+  func placedRequirements(_ image: GPUImage) throws(GPUError) -> PlacedRequirements {
+    guard image.descriptor.placed else { throw .invalid("an image that isn't placed") }
+    var layer = 0
+    for m in 0..<image.mipLevels { layer += placedRows(image.descriptor, m).size * Int(max(image.depth >> Int32(m), 1)) }
+    return PlacedRequirements(size: layer * Int(image.layers), alignment: 64)
+  }
+  func placedLayout(_ image: GPUImage, aspect: ImageAspects, mip: UInt32, layer: UInt32) throws(GPUError) -> PlacedLayout {
+    let need = try placedRequirements(image)
+    let layerBytes = need.size / Int(image.layers)
+    var offset = Int(layer) * layerBytes
+    for m in 0..<mip { offset += placedRows(image.descriptor, m).size }
+    let rows = placedRows(image.descriptor, mip)
+    return PlacedLayout(offset: offset, size: rows.size, rowPitch: rows.pitch, arrayPitch: layerBytes, depthPitch: rows.size)
+  }
+  func place(_ image: GPUImage, in memory: GPUMemory, offset: Int) throws(GPUError) {
+    guard image.descriptor.placed else { throw .invalid("an image that isn't placed") }
+    guard !placements.contains(where: { $0.image == image.handle }) else { throw .invalid("placed twice") }
+    guard offset % 64 == 0, offset + (try placedRequirements(image)).size <= memory.size else { throw .invalid("placed out of its memory") }
+    placements.append((image.handle, memory.handle, offset))
   }
 
   func sparseImageFormats(_ format: PixelFormat, dimension: ImageDimension, samples: UInt32, usage: ImageUsage) -> [SparseImageFormatProperties] {

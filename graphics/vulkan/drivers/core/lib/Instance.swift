@@ -430,7 +430,9 @@ func core_vkGetPhysicalDeviceImageFormatProperties(_ physicalDevice: VkPhysicalD
     return VK_ERROR_INITIALIZATION_FAILED
   }
   // A combination the device doesn't support comes back with every member zero.
-  guard tiling == VK_IMAGE_TILING_OPTIMAL, let props = imageFormatProperties(format, type, usage, flags, d.gpu.limits) else {
+  guard tiling == VK_IMAGE_TILING_OPTIMAL || tiling == VK_IMAGE_TILING_LINEAR,
+    let props = imageFormatProperties(format, type, usage, flags, d.gpu.limits, placed: tiling == VK_IMAGE_TILING_LINEAR)
+  else {
     unsafe p.pointee = VkImageFormatProperties()
     return VK_ERROR_FORMAT_NOT_SUPPORTED
   }
@@ -445,8 +447,9 @@ func core_vkGetPhysicalDeviceImageFormatProperties2(_ physicalDevice: VkPhysical
   guard let d = unsafe Handle.get(physicalDevice, PhysicalDeviceObject.self), let i = unsafe pImageFormatInfo,
     let p = unsafe pImageFormatProperties
   else { return VK_ERROR_INITIALIZATION_FAILED }
-  guard unsafe i.pointee.tiling == VK_IMAGE_TILING_OPTIMAL,
-    let props = unsafe imageFormatProperties(i.pointee.format, i.pointee.type, i.pointee.usage, i.pointee.flags, d.gpu.limits)
+  guard unsafe i.pointee.tiling == VK_IMAGE_TILING_OPTIMAL || i.pointee.tiling == VK_IMAGE_TILING_LINEAR,
+    let props = unsafe imageFormatProperties(i.pointee.format, i.pointee.type, i.pointee.usage, i.pointee.flags, d.gpu.limits,
+                                             placed: i.pointee.tiling == VK_IMAGE_TILING_LINEAR)
   else {
     unsafe p.pointee.imageFormatProperties = VkImageFormatProperties()
     return VK_ERROR_FORMAT_NOT_SUPPORTED

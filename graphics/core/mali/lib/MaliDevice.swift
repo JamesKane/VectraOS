@@ -79,7 +79,11 @@ final class Region {
 /// A linear image: its memory, and where its rows are. A sampled image's region ends with its plane descriptor
 /// (`planeAt`, what a texture descriptor's surface array points at), written when the image is made.
 final class ImageRecord {
-  let region: Region
+  /// The image's pages: its own, or (a placed image) a slice of its memory's, from `place`.
+  var region: Region
+  /// A placed image: the bytes it takes of its memory, and the memory's region, kept while it is placed there.
+  var placedBytes: Int?
+  var parent: Region?
   let descriptor: ImageDescriptor
   let rowStride: Int
   let layout: ImageLayout
@@ -610,6 +614,7 @@ public final class MaliDevice: GPUDevice, GPUQueue {
     enableMultiview()
     enableSparse()
     enableShaderCapabilities()
+    enablePlaced()
   }
 
   /// The pure integer formats as colour attachments (valhall 05 section 5.3.7: renderable, blended through a shader): a raw tile
@@ -896,6 +901,9 @@ public final class MaliDevice: GPUDevice, GPUQueue {
     if case .render(let pass) = step {
       if pass.target.region.cached { pass.target.region.writtenBy = value }
       for e in pass.extra where e.image.region.cached { e.image.region.writtenBy = value }
+      // A placed image's slice is never cached itself: its memory's lines are the CPU's to drop.
+      if let p = pass.target.parent, p.cached { p.writtenBy = value }
+      for e in pass.extra { if let p = e.image.parent, p.cached { p.writtenBy = value } }
     } else {
       writtenAllBy = value
       for r in memories.all where r.cached { r.writtenBy = value }

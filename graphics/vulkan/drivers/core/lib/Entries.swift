@@ -404,12 +404,21 @@ func core_vkGetDeviceImageSparseMemoryRequirements(_ device: VkDevice?, _ pInfo:
 }
 
 /// Where a subresource is in an image's memory as the layer states it: the mip levels of a layer one after another, each layer after
-/// the one before, every row tightly packed (an image's memory is the device's, and nothing maps one).
+/// the one before, every row tightly packed (an image's memory is the device's, and nothing maps one); a placed (LINEAR) image's is the core's.
 func core_vkGetImageSubresourceLayout(_ device: VkDevice?, _ image: VkImage?, _ pSubresource: UnsafePointer<VkImageSubresource>?,
                                       _ pLayout: UnsafeMutablePointer<VkSubresourceLayout>?)
 {
   guard let i = unsafe Handle.get(image, ImageObject.self), let s = unsafe pSubresource, let out = unsafe pLayout else { return }
   let d = i.image.descriptor
+  // A placed image's layout is the core's, and its memory is the application's.
+  if d.placed {
+    let aspect = imageAspects(unsafe s.pointee.aspectMask)
+    let first: ImageAspects = aspect.contains(.color) ? .color : aspect.contains(.depth) ? .depth : .stencil
+    guard let p = try? i.device.gpu.placedLayout(i.image, aspect: first, mip: unsafe s.pointee.mipLevel, layer: unsafe s.pointee.arrayLayer) else { return }
+    unsafe out.pointee = VkSubresourceLayout(offset: UInt64(p.offset), size: UInt64(p.size), rowPitch: UInt64(p.rowPitch),
+                                             arrayPitch: UInt64(p.arrayPitch), depthPitch: UInt64(p.depthPitch))
+    return
+  }
   var layer: UInt64 = 0
   for level in 0..<d.mipLevels { layer += UInt64(d.byteSize(mip: level)) }
   var offset = UInt64(unsafe s.pointee.arrayLayer) * layer

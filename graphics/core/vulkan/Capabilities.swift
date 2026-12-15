@@ -385,10 +385,7 @@ import Vulkan
     l.timestampPeriodPicoseconds = timestampBits > 0 ? UInt64(limits.timestampPeriod * 1000) : 0
 
     // Each format's capabilities, from what the device says it can do with it.
-    for format in PixelFormat.all {
-      var props = VkFormatProperties()
-      unsafe c.vkGetPhysicalDeviceFormatProperties!(physical, format.vk, &props)
-      let t = props.optimalTilingFeatures
+    func capabilities(_ format: PixelFormat, _ t: UInt32, _ b: UInt32, texel: Bool) -> FormatCapabilities? {
       func has(_ bit: VkFormatFeatureFlagBits) -> Bool { t & bit.rawValue != 0 }
       var caps = FormatCapabilities()
       caps.sampled = has(VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)
@@ -400,12 +397,11 @@ import Vulkan
       caps.depthTarget = has(VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)
       caps.blitSource = has(VK_FORMAT_FEATURE_BLIT_SRC_BIT)
       caps.blitDestination = has(VK_FORMAT_FEATURE_BLIT_DST_BIT)
-      let b = props.bufferFeatures
-      caps.texelBuffer = texelOK && b & VK_FORMAT_FEATURE_UNIFORM_TEXEL_BUFFER_BIT.rawValue != 0
-      caps.storageTexelBuffer = texelOK && b & VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT.rawValue != 0
+      caps.texelBuffer = texel && b & VK_FORMAT_FEATURE_UNIFORM_TEXEL_BUFFER_BIT.rawValue != 0
+      caps.storageTexelBuffer = texel && b & VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT.rawValue != 0
       caps.storageTexelBufferAtomic = caps.storageTexelBuffer && b & VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_ATOMIC_BIT.rawValue != 0
       if !(caps.sampled || caps.renderTarget || caps.storage || caps.depthTarget || caps.blitSource || caps.blitDestination
-        || caps.texelBuffer || caps.storageTexelBuffer) { continue }
+        || caps.texelBuffer || caps.storageTexelBuffer) { return nil }
       let sampledSamples: UInt32
       if format.isDepthStencil {
         sampledSamples = limits.sampledImageDepthSampleCounts
@@ -419,7 +415,21 @@ import Vulkan
                                                    : limits.framebufferColorSampleCounts & limits.sampledImageIntegerSampleCounts) | 1)
       caps.depthSamples = SampleCounts(rawValue: limits.framebufferDepthSampleCounts | limits.framebufferStencilSampleCounts | 1)
       caps.storageSamples = SampleCounts(rawValue: limits.storageImageSampleCounts | 1)
-      l.setFormat(format, caps)
+      return caps
+    }
+    for format in PixelFormat.all {
+      var props = VkFormatProperties()
+      unsafe c.vkGetPhysicalDeviceFormatProperties!(physical, format.vk, &props)
+      if let caps = capabilities(format, props.optimalTilingFeatures, props.bufferFeatures, texel: texelOK) { l.setFormat(format, caps) }
+      // Placed images are linear: what the host says of linear tiling, of the images alone (their memory is the application's).
+      if var caps = capabilities(format, props.linearTilingFeatures, 0, texel: false) {
+        caps.sampledSamples = .one
+        caps.renderSamples = .one
+        caps.storageSamples = .one
+        caps.depthSamples = .one
+        l.setPlacedFormat(format, caps)
+        f.placedImages = true
+      }
     }
     f.shaderImageAtomics = l.formats(.r32uint).storageAtomic
     for format in PixelFormat.all where l.formats(format).depthTarget {

@@ -157,12 +157,68 @@ extension VulkanCoreDriverTests {
     #expect(r == VK_SUCCESS, "a null imageView is an unused attachment: \(r) \(vk.messages)")
   }
 
-  @Test func reviewLinearTilingIsNotAdvertisedUnbacked() {
-    let vk = VK()
+  @Test func reviewLinearImagesAreThePlacedImagesOfTheCore() {
+    let vk = VK(gpu: FakeGPU(limits: FakeGPU.fullLimits()))
     var p = VkFormatProperties()
     vk.fn("vkGetPhysicalDeviceFormatProperties", PFN_vkGetPhysicalDeviceFormatProperties.self)(vk.physical, VK_FORMAT_R8G8B8A8_UNORM, &p)
-    // Nothing connects a linear image to the memory bound to it: what the host writes there never reaches the image.
-    #expect(p.linearTilingFeatures == 0, "linear features \(p.linearTilingFeatures) with no linear images")
+    // The linear features are the core's placed formats'; an optimal image's stay the optimal ones.
+    #expect(p.linearTilingFeatures == VkFormatFeatureFlags(formatFeatureBits(.rgba8, vk.gpu.limits, placed: true)) && p.linearTilingFeatures != 0)
+    let usage = VK_IMAGE_USAGE_SAMPLED_BIT.rawValue | VK_IMAGE_USAGE_TRANSFER_SRC_BIT.rawValue | VK_IMAGE_USAGE_TRANSFER_DST_BIT.rawValue
+    var props = VkImageFormatProperties()
+    let query = vk.fn("vkGetPhysicalDeviceImageFormatProperties", PFN_vkGetPhysicalDeviceImageFormatProperties.self)
+    #expect(query(vk.physical, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_LINEAR, usage, 0, &props) == VK_SUCCESS)
+    #expect(props.sampleCounts == 1)
+
+    // A linear image sets `placed`, and its requirements, its layout and where it is bound are the core's.
+    var info = VkImageCreateInfo()
+    info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO
+    info.imageType = VK_IMAGE_TYPE_2D
+    info.format = VK_FORMAT_R8G8B8A8_UNORM
+    info.extent = VkExtent3D(width: 10, height: 5, depth: 1)
+    info.mipLevels = 2
+    info.arrayLayers = 2
+    info.samples = VK_SAMPLE_COUNT_1_BIT
+    info.tiling = VK_IMAGE_TILING_LINEAR
+    info.usage = usage
+    var image: VkImage?
+    let create = vk.fn("vkCreateImage", PFN_vkCreateImage.self)
+    #expect(create(vk.device, &info, nil, &image) == VK_SUCCESS)
+    #expect(vk.gpu.images.last?.descriptor.placed == true)
+    var need = VkMemoryRequirements()
+    vk.fn("vkGetImageMemoryRequirements", PFN_vkGetImageMemoryRequirements.self)(vk.device, image, &need)
+    let coreImage = vk.gpu.images.last!
+    #expect(try! vk.gpu.placedRequirements(coreImage) == PlacedRequirements(size: Int(need.size), alignment: Int(need.alignment)))
+    var sub = VkImageSubresource(aspectMask: VK_IMAGE_ASPECT_COLOR_BIT.rawValue, mipLevel: 1, arrayLayer: 1)
+    var layout = VkSubresourceLayout()
+    vk.fn("vkGetImageSubresourceLayout", PFN_vkGetImageSubresourceLayout.self)(vk.device, image, &sub, &layout)
+    let told = try! vk.gpu.placedLayout(coreImage, aspect: .color, mip: 1, layer: 1)
+    #expect(Int(layout.offset) == told.offset && Int(layout.rowPitch) == told.rowPitch && told.rowPitch == 64 && layout.offset > 0)
+
+    // Binding places it, and two images bound at one offset share the memory: no texels are shared by the layer, the core's do.
+    let memory = vk.allocate(MemoryTypes.upload, 1 << 16)
+    let bind = vk.fn("vkBindImageMemory", PFN_vkBindImageMemory.self)
+    #expect(bind(vk.device, image, memory, 256) == VK_SUCCESS)
+    var other: VkImage?
+    #expect(create(vk.device, &info, nil, &other) == VK_SUCCESS)
+    #expect(bind(vk.device, other, memory, 256) == VK_SUCCESS)
+    #expect(vk.gpu.placements.count == 2 && vk.gpu.placements[0].offset == 256 && vk.gpu.placements[0].memory == vk.gpu.placements[1].memory
+      && vk.gpu.placements[0].offset == vk.gpu.placements[1].offset && vk.gpu.placements[0].image != vk.gpu.placements[1].image)
+    // The memory is one the application maps: its pointer, at the offset, is where the core puts the texels.
+    let mapped = vk.map(memory)
+    #expect(mapped == UnsafeMutableRawPointer(bitPattern: UInt(vk.gpu.allocations.last!.address)))
+    // An image that doesn't fit its memory isn't bound.
+    var third: VkImage?
+    #expect(create(vk.device, &info, nil, &third) == VK_SUCCESS)
+    #expect(bind(vk.device, third, memory, (1 << 16) - 64) != VK_SUCCESS)
+    // Past what a linear image is: sparse and multisampled.
+    info.samples = VK_SAMPLE_COUNT_4_BIT
+    var bad: VkImage?
+    #expect(create(vk.device, &info, nil, &bad) != VK_SUCCESS)
+    // A device without placed images advertises no linear features.
+    let plain = VK()
+    var q = VkFormatProperties()
+    plain.fn("vkGetPhysicalDeviceFormatProperties", PFN_vkGetPhysicalDeviceFormatProperties.self)(plain.physical, VK_FORMAT_R8G8B8A8_UNORM, &q)
+    #expect(q.linearTilingFeatures == 0)
   }
 
   @Test func reviewPrivateDataOfANewObjectIsZero() {

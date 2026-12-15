@@ -365,7 +365,8 @@ func formatProperties(_ format: VkFormat, _ l: DeviceLimits) -> VkFormatProperti
   if let px = pixelFormat(format) {
     let bits = formatFeatureBits(px, l)
     f.optimalTilingFeatures = VkFormatFeatureFlags(bits)
-    // No linear tiling: nothing connects a linear image to the memory bound to it.
+    // Linear tiling is the core's placed images: the memory the application maps, and the image put in it.
+    f.linearTilingFeatures = VkFormatFeatureFlags(formatFeatureBits(px, l, placed: true))
     f.bufferFeatures = VkFormatFeatureFlags(bufferFeatureBits(px, l))
   }
   // A vertex attribute's format needs no image name: the formats the pipelines fetch are the vertex buffer's.
@@ -387,15 +388,16 @@ func bufferFeatureBits(_ format: PixelFormat, _ limits: DeviceLimits) -> UInt32 
 }
 
 /// What an image of the format, type, usage and flags may be on the device, or nil where none can be made.
-func imageFormatProperties(_ format: VkFormat, _ type: VkImageType, _ usage: UInt32, _ flags: UInt32, _ l: DeviceLimits)
-  -> VkImageFormatProperties?
+func imageFormatProperties(_ format: VkFormat, _ type: VkImageType, _ usage: UInt32, _ flags: UInt32, _ l: DeviceLimits,
+                           placed: Bool = false) -> VkImageFormatProperties?
 {
   guard let px = pixelFormat(format) else { return nil }
   let f = l.features
   var listed = false
-  for e in l.formatTable where e.format == px { listed = true }
+  if placed && !f.placedImages { return nil }
+  for e in (placed ? l.placedFormatTable : l.formatTable) where e.format == px { listed = true }
   guard listed else { return nil }
-  let c = l.formats(px)
+  let c = placed ? l.placedFormats(px) : l.formats(px)
   // Flags: cube and mutable-format images only.
   let known = VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT.rawValue | VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT.rawValue
   if flags & ~known != 0 { return nil }
@@ -446,7 +448,7 @@ func imageFormatProperties(_ format: VkFormat, _ type: VkImageType, _ usage: UIn
     any = true
   }
   if !any { samples = 1 }
-  if !f.multisample || dimension3 { samples = 1 }
+  if !f.multisample || dimension3 || placed { samples = 1 }
   if px.isCompressed { samples = 1 }
   samples &= sampleCountMask(l.maxSamples)
   if samples == 0 { samples = 1 }

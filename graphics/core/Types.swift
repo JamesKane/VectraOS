@@ -518,6 +518,8 @@ public struct DeviceFeatures: Sendable, Equatable {
 
   // Sparse resources (Sparse.swift).
   /// Sparse buffers and images whose pages are bound by the queue's `bindSparse` (`SparseFlags.binding`), wholly bound before use.
+  /// Images placed in memory at an offset, in linear rows the device reports (`ImageDescriptor.placed`, Placed.swift).
+  public var placedImages = false
   public var sparseBinding = false
   /// Sparse buffers used while only partly bound (`SparseFlags.residency`).
   public var sparseResidencyBuffer = false
@@ -597,5 +599,7 @@ public struct DeviceLimits: Sendable, Equatable {
   public var sparse = SparseProperties()
   /// What the device does with each format it lists; read with `formats(_:)`.
   public var formatTable: [FormatEntry] = []
+  /// What the device does with each format in a placed image; read with `placedFormats(_:)`.
+  public var placedFormatTable: [FormatEntry] = []
   public init() {}
 }

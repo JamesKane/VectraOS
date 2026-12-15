@@ -143,7 +143,7 @@ extension VulkanDevice: GPUQueue {
                                    0, 1, &memory, 0, nil, 0, nil)
     // Images made since the last list leave the undefined layout before any command: a shader may write or read one
     // through the heap with no command naming it, and a later transition from undefined could discard what it wrote.
-    for record in unplaced where record.layout == VK_IMAGE_LAYOUT_UNDEFINED {
+    for record in unplaced where record.layout == VK_IMAGE_LAYOUT_UNDEFINED || record.layout == VK_IMAGE_LAYOUT_PREINITIALIZED {
       transition(cb, record, to: record.restLayout)
     }
 

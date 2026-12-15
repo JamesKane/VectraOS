@@ -272,6 +272,7 @@ extension MaliDevice {
     }
     reclaim()
     if !d.sparse.isEmpty, let e = sparseImageError(d) { throw e }
+    if d.placed { return try makePlacedImage(d) }
     // Linear, but for a sparse image used partly bound: the 64 KiB layout, whose tiles are its blocks (valhall 05 section 5.7.3).
     var kind: ImageLayoutKind = d.sparse.contains(.residency) ? .interleaved64K : .linear
     if afbcEligible(d) {
@@ -391,6 +392,7 @@ extension MaliDevice {
   /// format uses the array the image keeps.
   func viewWords(_ view: ImageView, use: HeapUse) throws(GPUError) -> (words: [UInt32], array: Region?) {
     guard let record = images[view.image.handle] else { throw .invalid("an image that isn't this device's") }
+    if record.placedBytes != nil && record.parent == nil { throw .invalid("a view of a placed image that isn't placed") }
     if let e = view.check(for: use, limits: baseLimits) { throw e }
     let aspect = view.format.isDepthStencil ? view.aspects : ImageAspects.color
     guard let plane = plane(record, aspect), let texel = view.format.texelFormat(aspect: aspect) else {

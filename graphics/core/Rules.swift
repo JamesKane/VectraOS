@@ -340,6 +340,7 @@ extension ImageDescriptor {
         return .invalid("a scanout image that isn't one four-byte colour layer")
       }
     }
+    if let e = placedError(limits) { return e }
     if let e = sparseError(limits) { return e }
     // What the device lacks.
     if width > limits.maxImageDimension || height > limits.maxImageDimension {
@@ -366,9 +367,9 @@ extension ImageDescriptor {
     if format.hasDepth && !f.depth { return .unsupported("depth formats") }
     if format.hasStencil && !f.stencil { return .unsupported("stencil formats") }
     var listed = false
-    for e in limits.formatTable where e.format == format { listed = true }
-    if !listed { return .unsupported("an image of \(format)") }
-    let c = limits.formats(format)
+    for e in (placed ? limits.placedFormatTable : limits.formatTable) where e.format == format { listed = true }
+    if !listed { return .unsupported(placed ? "a placed image of \(format)" : "an image of \(format)") }
+    let c = placed ? limits.placedFormats(format) : limits.formats(format)
     if usage.contains(.sampled) && !(c.sampled && c.sampledSamples.contains(samples)) { return .unsupported("a sampled image of \(format)") }
     if usage.contains(.renderTarget) && !(c.renderTarget && c.renderSamples.contains(samples)) {
       return .unsupported("a render target of \(format)")
