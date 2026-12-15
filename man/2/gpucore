@@ -315,6 +315,7 @@ They include the old ones (a draw outside a pass, a dispatch inside one, a copy 
 - a state command is inside a pass, and its values are in range;
 - the arguments of an indirect draw or dispatch, and a counted draw's count, are inside their memory and on words (the offset, and the stride where there are several); an index offset is at an index, and an indirect draw's is inside its index buffer;
 - a query is of the kind its set is, and its index is in the set.
+- a pass uses a query once: the same set and index begun or timestamped twice in one pass is refused (a device resets a query before each use, and not inside a pass), while two passes may use one.
 
 A list that breaks them is `.invalid`; a list that needs what the device can't do is `.unsupported`.
 

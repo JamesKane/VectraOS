@@ -43,8 +43,7 @@ public let venusClientExtensions = ["VK_FUCHSIA_external_memory"]
 /// Commands the renderer refuses (venus-protocol.md §16.3): never encoded.
 public let venusRefused: [String] = [
   "vkGetInstanceProcAddr", "vkGetDeviceProcAddr", "vkEnumerateInstanceLayerProperties",
-  "vkEnumerateDeviceLayerProperties", "vkMapMemory", "vkUnmapMemory", "vkFlushMappedMemoryRanges",
-  "vkInvalidateMappedMemoryRanges", "vkUpdateDescriptorSetWithTemplate", "vkGetDeviceQueue", "vkQueueWaitIdle",
+  "vkEnumerateDeviceLayerProperties", "vkMapMemory", "vkUnmapMemory", "vkUpdateDescriptorSetWithTemplate", "vkGetDeviceQueue", "vkQueueWaitIdle",
   "vkDeviceWaitIdle",
 ]
 
@@ -846,7 +845,7 @@ public struct VenusGenerator {
     "vkDestroyFence", "vkResetFences", "vkGetFenceStatus", "vkWaitForFences", "vkAllocateMemory", "vkFreeMemory",
     "vkMapMemory", "vkUnmapMemory", "vkFlushMappedMemoryRanges", "vkInvalidateMappedMemoryRanges",
     "vkAllocateCommandBuffers", "vkFreeCommandBuffers", "vkBeginCommandBuffer", "vkEndCommandBuffer",
-    "vkResetCommandBuffer", "vkGetMemoryZirconHandleFUCHSIA", "vkQueueBindSparse",
+    "vkCreateCommandPool", "vkDestroyCommandPool", "vkResetCommandPool", "vkResetCommandBuffer", "vkGetMemoryZirconHandleFUCHSIA", "vkQueueBindSparse",
   ]
 
   /// One generated entry point: a vkCmd records into its command buffer;

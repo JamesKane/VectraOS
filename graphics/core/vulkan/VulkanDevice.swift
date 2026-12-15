@@ -56,6 +56,8 @@ struct Slots<T> {
   public let backend = "vulkan"
   public private(set) var limits = DeviceLimits()
 
+  /// Each memory type's property flags, asked of the device once.
+  let memoryTypeFlags: [VkMemoryPropertyFlags]
   let heap: Heap
   @safe let pipelineLayout: VkPipelineLayout
   @safe let timeline: VkSemaphore
@@ -149,6 +151,11 @@ struct Slots<T> {
       throw .noDevice("no usable Vulkan device")
     }
     self.physical = unsafe physical
+    var memoryProps = VkPhysicalDeviceMemoryProperties()
+    unsafe c.vkGetPhysicalDeviceMemoryProperties!(physical, &memoryProps)
+    memoryTypeFlags = withUnsafeBytes(of: memoryProps.memoryTypes) { b in
+      unsafe Array(b.bindMemory(to: VkMemoryType.self).prefix(Int(memoryProps.memoryTypeCount))).map { unsafe $0.propertyFlags }
+    }
     let chosenName = unsafe withUnsafeBytes(of: props(physical).deviceName) { unsafe String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
     name = chosenName
 
@@ -206,7 +213,24 @@ struct Slots<T> {
       throw .failed("vkCreateDevice on \(chosenName)", code: result.rawValue)
     }
     unsafe device = dev
-    do { unsafe try vk.loadDevice(dev) } catch { throw .failed("loading the device's commands", code: 0) }
+    // Past here, a step that fails takes down what the earlier ones made, newest first: an init that throws never
+    // runs deinit, which would have.
+    var madePool: VkCommandPool?
+    var madeHeap: Heap?
+    var madeLayout: VkPipelineLayout?
+    func abandon() {
+      if let h = madeHeap { unsafe h.destroy(c, dev) }
+      if let l = unsafe madeLayout { unsafe c.vkDestroyPipelineLayout!(dev, l, nil) }
+      if let p = unsafe madePool { unsafe c.vkDestroyCommandPool!(dev, p, nil) }
+      unsafe c.vkDestroyDevice!(dev, nil)
+      unsafe c.vkDestroyInstance!(inst, nil)
+    }
+    do { unsafe try vk.loadDevice(dev) } catch {
+      // The device's commands didn't load: the instance's loader can still destroy it.
+      unsafe c.vkDestroyDevice?(dev, nil)
+      unsafe c.vkDestroyInstance!(inst, nil)
+      throw .failed("loading the device's commands", code: 0)
+    }
     c = vk.commands
     var q: VkQueue?
     unsafe c.vkGetDeviceQueue!(dev, UInt32(graphics), 0, &q)
@@ -217,12 +241,23 @@ struct Slots<T> {
     unsafe poolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT.rawValue
     unsafe poolInfo.queueFamilyIndex = UInt32(graphics)
     var pool: VkCommandPool?
-    _ = unsafe c.vkCreateCommandPool!(dev, &poolInfo, nil, &pool)
-    commandPool = unsafe pool!
+    let poolMade = unsafe c.vkCreateCommandPool!(dev, &poolInfo, nil, &pool)
+    guard poolMade == VK_SUCCESS, let pool = unsafe pool else {
+      abandon()
+      throw .failed("vkCreateCommandPool", code: poolMade.rawValue)
+    }
+    unsafe madePool = pool
+    commandPool = unsafe pool
 
     // The heap, the one pipeline layout (the heap, and 16 bytes of push constants: the root pointer and 8 spare),
     // and the timeline.
-    heap = try Heap(c, dev, samplerSlots: have.samplerSlots, storageImages: storageOK, texelBuffers: texelOK)
+    do {
+      heap = try Heap(c, dev, samplerSlots: have.samplerSlots, storageImages: storageOK, texelBuffers: texelOK)
+    } catch {
+      abandon()
+      throw error
+    }
+    madeHeap = heap
     var range = VkPushConstantRange(stageFlags: VK_SHADER_STAGE_ALL.rawValue, offset: 0, size: 16)
     var setLayout: VkDescriptorSetLayout? = unsafe heap.layout
     var layout: VkPipelineLayout?
@@ -237,7 +272,11 @@ struct Slots<T> {
         return unsafe c.vkCreatePipelineLayout!(dev, &info, nil, &layout)
       }
     }
-    try vkCheck(r, "vkCreatePipelineLayout")
+    do { try vkCheck(r, "vkCreatePipelineLayout") } catch {
+      abandon()
+      throw error
+    }
+    unsafe madeLayout = layout
     pipelineLayout = unsafe layout!
 
     var typeInfo = unsafe VkSemaphoreTypeCreateInfo()
@@ -250,7 +289,10 @@ struct Slots<T> {
       unsafe info.pNext = unsafe UnsafeRawPointer(tp)
       return unsafe c.vkCreateSemaphore!(dev, &info, nil, &semaphore)
     }
-    try vkCheck(s, "vkCreateSemaphore (timeline)")
+    do { try vkCheck(s, "vkCreateSemaphore (timeline)") } catch {
+      abandon()
+      throw error
+    }
     timeline = unsafe semaphore!
 
     let l = unsafe have.deviceLimits(c, physical, storageOK: storageOK, texelOK: texelOK, timestampBits: timestampBits,

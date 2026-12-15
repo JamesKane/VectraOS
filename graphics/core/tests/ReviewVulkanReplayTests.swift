@@ -1,20 +1,18 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-// Component review of the Vulkan backend (docs/review.md): findings in what `validate` lets through that
-// `VulkanDevice.submit`'s replay (graphics/core/vulkan/Replay.swift) can't carry out. The backend has no host
-// test target (it needs a Vulkan loader), so the check is on the contract's side: what the replay needs, a list
-// must be refused for. They fail on purpose until the rule or the replay changes.
+// What the Vulkan backend's replay (graphics/core/vulkan/Replay.swift) needs of a list, checked on the contract's
+// side: the backend has no host test target (it needs a Vulkan loader). The replay resets a query before each use,
+// and Vulkan allows a reset only outside a render pass instance, so it resets a pass's queries before the pass
+// begins and one used outside a pass just before its use. That carries every list the rules let through but one
+// that uses the same query twice inside one pass, which the rules refuse.
 
 import Testing
 
 @testable import GPUCore
 
 @Suite struct VulkanReplayReviewTests {
-  /// Replay.swift `.writeTimestamp`: emits vkCmdResetQueryPool before the timestamp, and Vulkan allows a reset
-  /// only outside a render pass instance. Rules.swift's `.writeTimestamp` has no `pass != nil` arm, so a list with
-  /// a timestamp between beginRendering and endRendering validates and replays an invalid command stream (on the
-  /// host's validation layers a failed VUID; on a driver, undefined).
-  @Test func aTimestampInsideAPassCannotBeReplayedSoItIsRefused() throws {
+  /// A timestamp inside a pass is valid Vulkan (its reset is hoisted before the pass).
+  @Test func aTimestampInsideAPassIsAccepted() throws {
     let gpu = FakeDevice()
     let image = try target(gpu)
     let stamps = try gpu.makeQuerySet(.timestamp, count: 1)
@@ -22,14 +20,27 @@ import Testing
     list.beginRendering(RenderingInfo(colors: [Attachment(image: image, load: .dontCare)]))
     list.writeTimestamp(stamps, index: 0)
     list.endRendering()
+    #expect(list.validate(features: gpu.limits.features) == nil)
+  }
+
+  /// One pass can't use one query twice: a single reset before the pass would leave the second use on a query that
+  /// has been written.
+  @Test func aQueryUsedTwiceInOnePassIsRefused() throws {
+    let gpu = FakeDevice()
+    let image = try target(gpu)
+    let counts = try gpu.makeQuerySet(.occlusion, count: 1)
+    var list = GPUCommandList()
+    list.render(RenderingInfo(colors: [Attachment(image: image, load: .dontCare)])) { r in
+      r.beginQuery(counts, index: 0)
+      r.endQuery(counts, index: 0)
+      r.beginQuery(counts, index: 0)
+      r.endQuery(counts, index: 0)
+    }
     #expect(list.validate(features: gpu.limits.features) != nil)
   }
 
-  /// Replay.swift `replay`: queries to be counted are reset once, at the top of the list, for each `.beginQuery`
-  /// it finds. A list that begins the same query twice (two passes, both counting into index 0) resets it once,
-  /// and its second begin runs on a query that has ended and not been reset (a VUID failure; undefined results).
-  /// Rules.swift `query` has no check that a query begins once in a list. Expected: refused, or reset before each.
-  @Test func aQueryBegunTwiceInOneListIsRefusedSinceTheReplayResetsItOnce() throws {
+  /// Two passes using one query are fine: each pass's queries are reset before it.
+  @Test func aQueryBegunInTwoPassesIsAccepted() throws {
     let gpu = FakeDevice()
     let image = try target(gpu)
     let counts = try gpu.makeQuerySet(.occlusion, count: 1)
@@ -40,6 +51,6 @@ import Testing
         r.endQuery(counts, index: 0)
       }
     }
-    #expect(list.validate(features: gpu.limits.features) != nil)
+    #expect(list.validate(features: gpu.limits.features) == nil)
   }
 }

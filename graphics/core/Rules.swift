@@ -539,6 +539,13 @@ struct ListRules {
   func run(_ commands: [Command]) -> GPUError? {
     var pass: RenderingInfo?
     var passDraws = 0
+    // The queries a pass uses (begins and timestamps): the replay resets each before the pass, so a pass may use one once.
+    var passQueries: [(handle: UInt64, index: Int)] = []
+    func usedAgain(_ set: GPUQuerySet, _ index: Int) -> Bool {
+      for q in passQueries where q.handle == set.handle && q.index == index { return true }
+      passQueries.append((set.handle, index))
+      return false
+    }
     for c in commands {
       switch c {
       case .beginRendering(let info):
@@ -546,6 +553,7 @@ struct ListRules {
         if let e = begin(info) { return e }
         pass = info
         passDraws = 0
+        passQueries = []
       case .endRendering:
         if pass == nil { return .invalid("a pass ends that didn't begin") }
         pass = nil
@@ -636,7 +644,11 @@ struct ListRules {
         if set.kind != .timestamp { return .invalid("a timestamp into an occlusion set") }
         if !features.timestampQueries { return .unsupported("timestamp queries") }
         if index < 0 || index >= set.count { return .invalid("a query past its set") }
-      case .beginQuery(let set, let index), .endQuery(let set, let index):
+        if pass != nil, usedAgain(set, index) { return .invalid("a query used twice in one pass") }
+      case .beginQuery(let set, let index):
+        if let e = query(set, index, pass) { return e }
+        if pass != nil, usedAgain(set, index) { return .invalid("a query used twice in one pass") }
+      case .endQuery(let set, let index):
         if let e = query(set, index, pass) { return e }
       case .copyImage(let src, let dst, let regions):
         if let e = copyImage(src, dst, regions, pass) { return e }

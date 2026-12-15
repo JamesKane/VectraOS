@@ -42,7 +42,13 @@ import Venus
       extraOffset: Self.extraOffset, extraSize: 4)
     var e = VenusEncoder()
     unsafe Venus.vkCreateRingMESA(&e, reply: false, Self.id, &info)
-    try transport.submit(e.bytes, timeline: 0, syncs: [])
+    do throws(VenusLost) {
+      try transport.submit(e.bytes, timeline: 0, syncs: [])
+    } catch {
+      // A throwing init never runs deinit, and the caller never gets the ring to destroy.
+      unsafe transport.release(resource: resource, address: memory, size: Self.totalSize)
+      throw error
+    }
   }
 
   /// Stops the renderer's ring thread, then frees the memory (§12.7).
