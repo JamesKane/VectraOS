@@ -419,7 +419,7 @@ func makeGraphicsPipeline(_ d: DeviceObject, _ pInfo: UnsafePointer<VkGraphicsPi
       dynamicStride = true
     }
   }
-  if dynamicStride && !features.extendedDynamicState {
+  if dynamicStride && !features.dynamicStates.contains(.state1) {
     say("unsupported: the dynamic state \(VK_DYNAMIC_STATE_VERTEX_INPUT_BINDING_STRIDE.rawValue)")
     return VK_ERROR_FEATURE_NOT_PRESENT
   }
@@ -530,7 +530,7 @@ func makeGraphicsPipeline(_ d: DeviceObject, _ pInfo: UnsafePointer<VkGraphicsPi
       } else if s == VK_DYNAMIC_STATE_VERTEX_INPUT_BINDING_STRIDE {
         // Found above.
       } else if let bit = coreDynamicState(s) {
-        if bit.intersects(.extended) && !features.extendedDynamicState {
+        if !(bit & .extended).isSubset(of: features.dynamicStates) {
           say("unsupported: the dynamic state \(s.rawValue)")
           return VK_ERROR_FEATURE_NOT_PRESENT
         }

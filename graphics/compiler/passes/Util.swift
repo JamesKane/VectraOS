@@ -35,6 +35,15 @@ extension Function {
     return rest
   }
 
+  /// For a backend split of block `b` at position `pos` (instructions before it stay, the rest moves on): isolates a loop header
+  /// as above, the terminator being the last instruction of the block. Returns the block to split and the position in it.
+  public mutating func isolateLoopHeader(_ b: BlockID, at pos: Int) -> (block: BlockID, pos: Int) {
+    guard blocks[b].kind == .loop, let last = blocks[b].insts.last else { return (b, pos) }
+    let phis = blocks[b].insts.prefix { insts[$0].op == .phi }.count
+    let rest = isolateLoopHeader(b, tail: [last])
+    return (rest, pos - phis)
+  }
+
   /// Rewrite every operand of every placed instruction through a table.
   mutating func apply(_ repl: [ValueID]) {
     for b in blocks {

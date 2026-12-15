@@ -54,6 +54,9 @@ import Vulkan
   let descriptor: ImageDescriptor
   /// A sparse image's requirements: its opaque size, the page, and the memory types binds may use.
   var sparse: VkMemoryRequirements?
+  /// A placed image's memory requirements, and where it is bound (it binds once: `place`).
+  var placedNeeds: VkMemoryRequirements?
+  var placedIn: BufferRecord?
   var layout = VK_IMAGE_LAYOUT_UNDEFINED
   var views: [CachedView] = []
   init(image: VkImage, memory: VkDeviceMemory?, descriptor: ImageDescriptor, sparse: VkMemoryRequirements? = nil) {
@@ -71,6 +74,8 @@ import Vulkan
   /// The layout the image rests in between commands: storage images in general (shaders write and read them),
   /// sampled ones ready to sample, others where the last command left them.
   var restLayout: VkImageLayout {
+    // The host may read and write a linear image's memory only while the image is in general (or preinitialized).
+    if descriptor.placed { return VK_IMAGE_LAYOUT_GENERAL }
     if descriptor.usage.contains(.storage) { return VK_IMAGE_LAYOUT_GENERAL }
     if descriptor.usage.contains(.sampled) {
       return descriptor.format.isDepthStencil ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
@@ -102,7 +107,13 @@ func vkAspects(_ a: ImageAspects) -> UInt32 {
 /// A pipeline.
 @safe final class PipelineRecord {
   let pipeline: VkPipeline
-  init(_ pipeline: VkPipeline) { unsafe self.pipeline = unsafe pipeline }
+  /// A graphics pipeline's descriptor without its shaders: the states it leaves to commands, and the values it has for the rest
+  /// (`DynamicValues.effective`).
+  let descriptor: GraphicsPipelineDescriptor?
+  init(_ pipeline: VkPipeline, descriptor: GraphicsPipelineDescriptor? = nil) {
+    unsafe self.pipeline = unsafe pipeline
+    self.descriptor = descriptor
+  }
 }
 
 /// A set of queries.
@@ -340,7 +351,7 @@ extension VulkanDevice {
     unsafe info.mipLevels = d.mipLevels
     unsafe info.arrayLayers = d.layers
     unsafe info.samples = vkSamples(d.samples)
-    unsafe info.tiling = VK_IMAGE_TILING_OPTIMAL
+    unsafe info.tiling = d.placed ? VK_IMAGE_TILING_LINEAR : VK_IMAGE_TILING_OPTIMAL
     var usage: UInt32 = 0
     if d.usage.contains(.sampled) { usage |= VK_IMAGE_USAGE_SAMPLED_BIT.rawValue }
     if d.usage.contains(.renderTarget) { usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT.rawValue }
@@ -348,12 +359,29 @@ extension VulkanDevice {
     if d.usage.contains(.storage) { usage |= VK_IMAGE_USAGE_STORAGE_BIT.rawValue }
     if d.usage.contains(.copySource) { usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT.rawValue }
     if d.usage.contains(.copyDestination) { usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT.rawValue }
+    // The host takes a linear image of fewer shapes than an optimal one: ask it before making one.
+    if d.placed {
+      var p = VkImageFormatProperties()
+      let r = unsafe c.vkGetPhysicalDeviceImageFormatProperties!(physical, d.format.vk, d.dimension.vkImageType, VK_IMAGE_TILING_LINEAR,
+                                                                 usage, flags, &p)
+      guard r == VK_SUCCESS, UInt32(d.width) <= p.maxExtent.width, UInt32(d.height) <= p.maxExtent.height,
+        UInt32(d.depth) <= p.maxExtent.depth, d.mipLevels <= p.maxMipLevels, d.layers <= p.maxArrayLayers
+      else { throw .unsupported("a placed image of this shape: the host's linear images are fewer") }
+    }
     unsafe info.usage = usage
-    unsafe info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED
+    // A placed image's texels are the application's before the first use: preinitialized keeps them.
+    unsafe info.initialLayout = d.placed ? VK_IMAGE_LAYOUT_PREINITIALIZED : VK_IMAGE_LAYOUT_UNDEFINED
     var image: VkImage?
     unsafe try vkCheck(c.vkCreateImage!(device, &info, nil, &image), "vkCreateImage")
     var needs = VkMemoryRequirements()
     unsafe c.vkGetImageMemoryRequirements!(device, image, &needs)
+    // A placed image has no memory until `place` binds it to the application's.
+    if d.placed {
+      let record = unsafe ImageRecord(image: image!, memory: nil, descriptor: d)
+      record.placedNeeds = needs
+      record.layout = VK_IMAGE_LAYOUT_PREINITIALIZED
+      return GPUImage(handle: images.insert(record), descriptor: d)
+    }
     // A sparse image has no memory until its pages are bound.
     if !d.sparse.isEmpty {
       let handle = images.insert(unsafe ImageRecord(image: image!, memory: nil, descriptor: d, sparse: needs))
@@ -381,7 +409,7 @@ extension VulkanDevice {
   /// Has the next list move `record` out of the undefined layout, where a shader may reach it through the heap.
   func place(_ record: ImageRecord) {
     guard record.descriptor.usage.contains(.storage) || record.descriptor.usage.contains(.sampled),
-      record.layout == VK_IMAGE_LAYOUT_UNDEFINED, !unplaced.contains(where: { $0 === record })
+      (record.layout == VK_IMAGE_LAYOUT_UNDEFINED || record.layout == VK_IMAGE_LAYOUT_PREINITIALIZED), !unplaced.contains(where: { $0 === record })
     else { return }
     unplaced.append(record)
   }

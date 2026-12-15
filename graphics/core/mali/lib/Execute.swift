@@ -263,6 +263,7 @@ extension MaliDevice {
     var queryCells: [(QueryRecord, Int)] = []
     var zs: ZSBinding?
     var dyn = DynamicValues()
+    var pv = PassValues()
     var extraTargets: [(image: ImageRecord, clear: [Float])] = []
     var samples = 1
     var stores: [Bool] = []
@@ -342,6 +343,7 @@ extension MaliDevice {
         queryCells = []
         usesHeap = false
         dyn = DynamicValues()
+        pv = PassValues()
         dynVersion &+= 1
         zs = nil
         if let ds = info.depthStencil {
@@ -454,11 +456,11 @@ extension MaliDevice {
       case .setViewport(let x, let y, let w, let h):
         dynVersion &+= 1
         guard target != nil else { throw .invalid("a viewport outside a pass") }
-        dyn.viewport = DrawViewport(x: x, y: y, width: w, height: h)
+        pv.viewport = DrawViewport(x: x, y: y, width: w, height: h)
       case .setScissor(let x, let y, let w, let h):
         dynVersion &+= 1
         guard target != nil else { throw .invalid("a scissor outside a pass") }
-        dyn.scissor = PipelineMapping.scissorBox(x: Int(x), y: Int(y), width: Int(w), height: Int(h), targetWidth: planSize.width, targetHeight: planSize.height)
+        pv.scissor = PipelineMapping.scissorBox(x: Int(x), y: Int(y), width: Int(w), height: Int(h), targetWidth: planSize.width, targetHeight: planSize.height)
       // Viewports and scissors from `first`, each with its depth range: the first is the draw's own, the rest the scissor array's
       // (RenderPassDraws) for a vertex shader that picks one.
       case .setViewports(let first, let vs):
@@ -467,9 +469,9 @@ extension MaliDevice {
         for (k, v) in vs.enumerated() {
           let at = Int(first) + k
           let viewport = DrawViewport(x: v.x, y: v.y, width: v.width, height: v.height, minDepth: v.minDepth, maxDepth: v.maxDepth)
-          while dyn.viewports.count <= at { dyn.viewports.append(nil) }
-          dyn.viewports[at] = viewport
-          if at == 0 { dyn.viewport = viewport }
+          while pv.viewports.count <= at { pv.viewports.append(nil) }
+          pv.viewports[at] = viewport
+          if at == 0 { pv.viewport = viewport }
         }
       case .setScissors(let first, let rs):
         dynVersion &+= 1
@@ -478,33 +480,33 @@ extension MaliDevice {
           let at = Int(first) + k
           let box = PipelineMapping.scissorBox(x: Int(r.x), y: Int(r.y), width: Int(r.width), height: Int(r.height),
                                                targetWidth: planSize.width, targetHeight: planSize.height)
-          while dyn.scissors.count <= at { dyn.scissors.append(nil) }
-          dyn.scissors[at] = box
-          if at == 0 { dyn.scissor = box }
+          while pv.scissors.count <= at { pv.scissors.append(nil) }
+          pv.scissors[at] = box
+          if at == 0 { pv.scissor = box }
         }
       case .setBlendConstants(let k):
         dynVersion &+= 1
-        dyn.constants = k
+        pv.constants = k
       case .setStencilReference(let faces, let v):
         dynVersion &+= 1
-        if faces.rawValue & 1 != 0 { dyn.frontReference = v }
-        if faces.rawValue & 2 != 0 { dyn.backReference = v }
+        if faces.rawValue & 1 != 0 { pv.frontReference = v }
+        if faces.rawValue & 2 != 0 { pv.backReference = v }
       case .setStencilCompareMask(let faces, let v):
         dynVersion &+= 1
-        if faces.rawValue & 1 != 0 { dyn.frontCompareMask = v }
-        if faces.rawValue & 2 != 0 { dyn.backCompareMask = v }
+        if faces.rawValue & 1 != 0 { pv.frontCompareMask = v }
+        if faces.rawValue & 2 != 0 { pv.backCompareMask = v }
       case .setStencilWriteMask(let faces, let v):
         dynVersion &+= 1
-        if faces.rawValue & 1 != 0 { dyn.frontWriteMask = v }
-        if faces.rawValue & 2 != 0 { dyn.backWriteMask = v }
+        if faces.rawValue & 1 != 0 { pv.frontWriteMask = v }
+        if faces.rawValue & 2 != 0 { pv.backWriteMask = v }
       case .setDepthBias(let c, let clamp, let slope):
         dynVersion &+= 1
-        dyn.biasConstant = c
-        dyn.biasClamp = clamp
-        dyn.biasSlope = slope
+        pv.biasConstant = c
+        pv.biasClamp = clamp
+        pv.biasSlope = slope
       case .setLineWidth(let w):
         dynVersion &+= 1
-        dyn.lineWidth = w
+        pv.lineWidth = w
       case .setState(let change):
         dynVersion &+= 1
         guard target != nil else { throw .invalid("a state command outside a pass") }
@@ -518,7 +520,7 @@ extension MaliDevice {
         { break }
         try appendDraw(
           p, root: root, into: &draws, usesHeap: &usesHeap, target: target, vertices: Int(vertices), instances: Int(instances),
-          vertexOffset: Int32(truncatingIfNeeded: firstVertex), firstInstance: firstInstance, query: activeQuery, dynamic: dyn, zs: zs)
+          vertexOffset: Int32(truncatingIfNeeded: firstVertex), firstInstance: firstInstance, query: activeQuery, dynamic: dyn, pv: pv, zs: zs)
       case .drawIndexed(let p, let root, let indices, let indexOffset, let type, let count, let instances, let firstIndex,
                         let vertexOffset, let firstInstance):
         if instances == 0 { break }
@@ -529,14 +531,14 @@ extension MaliDevice {
         { break }
         try appendDraw(
           p, root: root, into: &draws, usesHeap: &usesHeap, target: target, vertices: Int(count), instances: Int(instances),
-          vertexOffset: vertexOffset, firstInstance: firstInstance, indices: source, firstIndex: firstIndex, query: activeQuery, dynamic: dyn, zs: zs)
+          vertexOffset: vertexOffset, firstInstance: firstInstance, indices: source, firstIndex: firstIndex, query: activeQuery, dynamic: dyn, pv: pv, zs: zs)
       case .drawIndirect(let p, let root, let arguments, let offset, let count, let stride):
         guard let m = memories[arguments.handle] else { throw .invalid("memory that isn't this device's") }
         for i in 0..<Int(count) {
           let at = m.address + UInt64(offset) + UInt64(i) * UInt64(stride)
           try appendDraw(
             p, root: root, into: &draws, usesHeap: &usesHeap, target: target, vertices: 0, instances: 0, vertexOffset: 0,
-            firstInstance: 0, indirect: IndirectArguments(address: at), query: activeQuery, dynamic: dyn, zs: zs)
+            firstInstance: 0, indirect: IndirectArguments(address: at), query: activeQuery, dynamic: dyn, pv: pv, zs: zs)
         }
       case .drawIndexedIndirect(let p, let root, let indices, let indexOffset, let type, let arguments, let offset, let count,
                                 let stride):
@@ -546,7 +548,7 @@ extension MaliDevice {
           let at = m.address + UInt64(offset) + UInt64(i) * UInt64(stride)
           try appendDraw(
             p, root: root, into: &draws, usesHeap: &usesHeap, target: target, vertices: 0, instances: 0, vertexOffset: 0,
-            firstInstance: 0, indices: source, indirect: IndirectArguments(address: at), query: activeQuery, dynamic: dyn, zs: zs)
+            firstInstance: 0, indices: source, indirect: IndirectArguments(address: at), query: activeQuery, dynamic: dyn, pv: pv, zs: zs)
         }
       case .beginQuery(let set, let index):
         guard target != nil else { throw .invalid("an occlusion query outside a pass") }
@@ -718,7 +720,7 @@ extension MaliDevice {
   func appendDraw(
     _ p: GPUPipeline, root: UInt64, into draws: inout [PassDraw], usesHeap: inout Bool, target: ImageRecord?, vertices: Int,
     instances: Int, vertexOffset: Int32, firstInstance: UInt32, indices: IndexSource? = nil, firstIndex: UInt32 = 0,
-    indirect: IndirectArguments? = nil, query: UInt64, dynamic dyn: DynamicValues, zs: ZSBinding?
+    indirect: IndirectArguments? = nil, query: UInt64, dynamic dyn: DynamicValues, pv: PassValues, zs: ZSBinding?
   ) throws(GPUError) {
     let t0 = clock()
     defer { lastProfile.drawNanoseconds &+= clock() &- t0 }
@@ -758,7 +760,7 @@ extension MaliDevice {
     _ = record
     // What the draw's pipeline, the pass's dynamic values and its size make (the pipeline state, the blends and their shaders):
     // the last draw's while those are the same, as they are for most draws of a pass.
-    let constants = state.dynamic.contains(.blendConstants) ? dyn.constants : state.constants
+    let constants = state.dynamic.contains(.blendConstants) ? pv.constants : state.constants
     let cached = drawCache.first { $0.pipeline == p.handle && $0.version == dynVersion && $0.width == planSize.width
       && $0.height == planSize.height && $0.constants == constants }
     var pipelineState: DrawPipelineState
@@ -770,7 +772,7 @@ extension MaliDevice {
       extraBlends = c.extra
       blendShaders = c.shaders
     } else {
-      pipelineState = PipelineMapping.drawState(state, dyn, width: planSize.width, height: planSize.height)
+      pipelineState = PipelineMapping.drawState(state, dyn, pv, width: planSize.width, height: planSize.height)
       // The blend of each target with the constants in force (09 section 9.7.1): a target the blender can't do has a blend shader,
       // which the pass's block holds (RenderPass.build), the fragment shader calls, and reads the constants from its FAU.
       let targets = PipelineMapping.blendTargets(state, constants: constants)

@@ -204,7 +204,7 @@ public struct BlendConstants: Sendable, Equatable {
 }
 
 /// The state a pass's commands set in place of the pipeline's own (`DeviceFeatures.dynamicState`; the states from `cullMode` on
-/// need `DeviceFeatures.extendedDynamicState` too). The viewport and scissor are always set by commands.
+/// are those `DeviceFeatures.dynamicStates` names). The viewport and scissor are always set by commands.
 public struct DynamicStates: Sendable, Equatable {
   public var rawValue: UInt64
   public init(rawValue: UInt64 = 0) { self.rawValue = rawValue }
@@ -236,6 +236,12 @@ public struct DynamicStates: Sendable, Equatable {
   public static let blendEnable = DynamicStates(rawValue: 1 << 25)
   public static let blendEquation = DynamicStates(rawValue: 1 << 26)
   public static let writeMask = DynamicStates(rawValue: 1 << 27)
+  /// The states of VK_EXT_extended_dynamic_state (the cull mode to the stencil operations), and of VK_EXT_extended_dynamic_state2
+  /// but for the logic operation: Vulkan 1.3 has both in its core. The logic operation, and the states of
+  /// VK_EXT_extended_dynamic_state3 (`state3`), each have a feature of their own.
+  public static let state1 = DynamicStates(rawValue: 0xFF80)
+  public static let state2 = DynamicStates(rawValue: 1 << 16 | 1 << 17 | 1 << 18)
+  public static let state3 = DynamicStates(rawValue: 1 << 20 | 1 << 21 | 1 << 22 | 1 << 23 | 1 << 24 | 1 << 25 | 1 << 26 | 1 << 27)
   /// Every state past the first seven, which the core has always had.
   public static let extended = DynamicStates(rawValue: ((1 << 28) - 1) & ~UInt64(127))
 
@@ -243,6 +249,11 @@ public struct DynamicStates: Sendable, Equatable {
   public func contains(_ other: DynamicStates) -> Bool { rawValue & other.rawValue == other.rawValue }
   public func intersects(_ other: DynamicStates) -> Bool { rawValue & other.rawValue != 0 }
   public static func | (a: DynamicStates, b: DynamicStates) -> DynamicStates { DynamicStates(rawValue: a.rawValue | b.rawValue) }
+  public static func & (a: DynamicStates, b: DynamicStates) -> DynamicStates { DynamicStates(rawValue: a.rawValue & b.rawValue) }
+  /// Whether every state of `self` is one of `other`.
+  public func isSubset(of other: DynamicStates) -> Bool { rawValue & ~other.rawValue == 0 }
+  /// The states of `self` that `other` hasn't.
+  public func subtracting(_ other: DynamicStates) -> DynamicStates { DynamicStates(rawValue: rawValue & ~other.rawValue) }
 }
 
 /// A blend equation (the factors and operations, not whether it is on or which channels it writes), one for each colour target of
@@ -266,7 +277,7 @@ public struct ColorBlendEquation: Sendable, Equatable {
 }
 
 /// A state a pass's command sets in place of the pipeline's, for the draws after it (`Command.setState`). The pipeline named it in
-/// its `dynamic` (`DynamicStates`, the bit `state` gives), and the device has `DeviceFeatures.extendedDynamicState`.
+/// its `dynamic` (`DynamicStates`, the bit `state` gives), and `DeviceFeatures.dynamicStates` has it.
 public enum DynamicChange: Sendable, Equatable {
   case cullMode(CullMode)
   case frontFace(FrontFace)
@@ -403,5 +414,136 @@ public struct SpecializationConstant: Sendable, Equatable {
       at += length
     }
     return nil
+  }
+}
+
+/// The state a pass's commands set (`Command.setState`) past the seven the core has always had, as the draws after it see it: nil
+/// until a command sets a state, and the pipeline's own value stands until then. A pass starts with none set; a pipeline bound
+/// in the pass leaves them. Every backend keeps one: Mali lays it over the draw's `GraphicsState`, and the Vulkan backend sends
+/// `effective(for:)` to the host.
+public struct DynamicValues: Sendable, Equatable {
+  public var cullMode: CullMode?
+  public var frontFace: FrontFace?
+  public var topology: PrimitiveTopology?
+  public var depthTest: Bool?
+  public var depthWrite: Bool?
+  public var depthCompare: CompareOp?
+  public var depthBoundsTest: Bool?
+  public var stencilTest: Bool?
+  public var frontOps: StencilOps?
+  public var backOps: StencilOps?
+  public var rasterizerDiscard: Bool?
+  public var depthBiasEnable: Bool?
+  public var primitiveRestart: Bool?
+  public var logicOp: LogicOp?
+  public var logicOpEnable: Bool?
+  public var polygonMode: PolygonMode?
+  public var depthClamp: Bool?
+  public var sampleMask: UInt64?
+  public var alphaToCoverage: Bool?
+  public var blendEnable: [Bool?] = []
+  public var blendEquation: [ColorBlendEquation?] = []
+  public var writeMask: [ColorMask?] = []
+
+  public init() {}
+
+  /// The four stencil operations of one face.
+  public struct StencilOps: Sendable, Equatable {
+    public var fail: StencilOp
+    public var pass: StencilOp
+    public var depthFail: StencilOp
+    public var compare: CompareOp
+    public init(fail: StencilOp, pass: StencilOp, depthFail: StencilOp, compare: CompareOp) {
+      self.fail = fail
+      self.pass = pass
+      self.depthFail = depthFail
+      self.compare = compare
+    }
+  }
+
+  public mutating func apply(_ change: DynamicChange) {
+    switch change {
+    case .cullMode(let v): cullMode = v
+    case .frontFace(let v): frontFace = v
+    case .primitiveTopology(let v): topology = v
+    case .depthTest(let v): depthTest = v
+    case .depthWrite(let v): depthWrite = v
+    case .depthCompare(let v): depthCompare = v
+    case .depthBoundsTest(let v): depthBoundsTest = v
+    case .stencilTest(let v): stencilTest = v
+    case .stencilOp(let faces, let fail, let pass, let depthFail, let compare):
+      let ops = StencilOps(fail: fail, pass: pass, depthFail: depthFail, compare: compare)
+      if faces.rawValue & 1 != 0 { frontOps = ops }
+      if faces.rawValue & 2 != 0 { backOps = ops }
+    case .rasterizerDiscard(let v): rasterizerDiscard = v
+    case .depthBiasEnable(let v): depthBiasEnable = v
+    case .primitiveRestart(let v): primitiveRestart = v
+    case .logicOp(let v): logicOp = v
+    case .logicOpEnable(let v): logicOpEnable = v
+    case .polygonMode(let v): polygonMode = v
+    case .depthClamp(let v): depthClamp = v
+    case .sampleMask(let v): sampleMask = v
+    case .alphaToCoverage(let v): alphaToCoverage = v
+    case .blendEnable(let first, let values):
+      while blendEnable.count < Int(first) + values.count { blendEnable.append(nil) }
+      for (k, v) in values.enumerated() { blendEnable[Int(first) + k] = v }
+    case .blendEquation(let first, let values):
+      while blendEquation.count < Int(first) + values.count { blendEquation.append(nil) }
+      for (k, v) in values.enumerated() { blendEquation[Int(first) + k] = v }
+    case .writeMask(let first, let values):
+      while writeMask.count < Int(first) + values.count { writeMask.append(nil) }
+      for (k, v) in values.enumerated() { writeMask[Int(first) + k] = v }
+    }
+  }
+}
+
+
+extension DynamicValues {
+  /// The value of every state the pipeline `d` leaves to commands (`DynamicStates.extended`), as a draw with it bound sees it: what
+  /// a command set, else the pipeline's own. A backend whose host leaves unset state undefined sends these after a bind; the
+  /// states per colour target are one change over all of the pipeline's targets, and a stencil op one for each face.
+  public func effective(for d: GraphicsPipelineDescriptor) -> [DynamicChange] {
+    let s = d.dynamic
+    var out: [DynamicChange] = []
+    if s.contains(.cullMode) { out.append(.cullMode(cullMode ?? d.rasterization.cull)) }
+    if s.contains(.frontFace) { out.append(.frontFace(frontFace ?? d.rasterization.frontFace)) }
+    if s.contains(.primitiveTopology) { out.append(.primitiveTopology(topology ?? d.topology)) }
+    if s.contains(.depthTest) { out.append(.depthTest(depthTest ?? d.depthStencil.depthTest)) }
+    if s.contains(.depthWrite) { out.append(.depthWrite(depthWrite ?? d.depthStencil.depthWrite)) }
+    if s.contains(.depthCompare) { out.append(.depthCompare(depthCompare ?? d.depthStencil.depthCompare)) }
+    if s.contains(.depthBoundsTest) { out.append(.depthBoundsTest(depthBoundsTest ?? d.depthStencil.depthBoundsTest)) }
+    if s.contains(.stencilTest) { out.append(.stencilTest(stencilTest ?? d.depthStencil.stencilTest)) }
+    if s.contains(.stencilOp) {
+      for (faces, set, own) in [(StencilFaces.front, frontOps, d.depthStencil.front), (.back, backOps, d.depthStencil.back)] {
+        let o = set ?? StencilOps(fail: own.failOp, pass: own.passOp, depthFail: own.depthFailOp, compare: own.compare)
+        out.append(.stencilOp(faces, fail: o.fail, pass: o.pass, depthFail: o.depthFail, compare: o.compare))
+      }
+    }
+    if s.contains(.rasterizerDiscard) { out.append(.rasterizerDiscard(rasterizerDiscard ?? d.rasterization.rasterizerDiscard)) }
+    if s.contains(.depthBiasEnable) { out.append(.depthBiasEnable(depthBiasEnable ?? d.rasterization.depthBias)) }
+    if s.contains(.primitiveRestart) { out.append(.primitiveRestart(primitiveRestart ?? d.primitiveRestart)) }
+    if s.contains(.logicOp) { out.append(.logicOp(logicOp ?? d.logicOp ?? .copy)) }
+    if s.contains(.logicOpEnable) { out.append(.logicOpEnable(logicOpEnable ?? (d.logicOp != nil))) }
+    if s.contains(.polygonMode) { out.append(.polygonMode(polygonMode ?? d.rasterization.polygonMode)) }
+    if s.contains(.depthClamp) { out.append(.depthClamp(depthClamp ?? d.rasterization.depthClamp)) }
+    if s.contains(.sampleMask) { out.append(.sampleMask(sampleMask ?? d.multisample.sampleMask)) }
+    if s.contains(.alphaToCoverage) { out.append(.alphaToCoverage(alphaToCoverage ?? d.multisample.alphaToCoverage)) }
+    if s.intersects(.blendEnable | .blendEquation | .writeMask) {
+      let own = d.effectiveBlends
+      var enables: [Bool] = []
+      var equations: [ColorBlendEquation] = []
+      var masks: [ColorMask] = []
+      for (i, b) in own.enumerated() {
+        enables.append((i < blendEnable.count ? blendEnable[i] : nil) ?? b.enabled)
+        equations.append((i < blendEquation.count ? blendEquation[i] : nil) ?? ColorBlendEquation(
+          srcColor: b.srcColor, dstColor: b.dstColor, colorOp: b.colorOp, srcAlpha: b.srcAlpha, dstAlpha: b.dstAlpha,
+          alphaOp: b.alphaOp))
+        masks.append((i < writeMask.count ? writeMask[i] : nil) ?? b.writeMask)
+      }
+      if s.contains(.blendEnable) { out.append(.blendEnable(first: 0, enables)) }
+      if s.contains(.blendEquation) { out.append(.blendEquation(first: 0, equations)) }
+      if s.contains(.writeMask) { out.append(.writeMask(first: 0, masks)) }
+    }
+    return out
   }
 }

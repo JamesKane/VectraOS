@@ -430,3 +430,55 @@ private func runWords(_ text: String, _ input: [UInt32]) throws -> [UInt32] {
     #expect(queries == 2, "\(queries)")
   }
 }
+
+/// A loop whose header holds the work, so that a split the backend makes there (an inlined call, a float atomic's
+/// compare-exchange loop) has to leave the loop's annotation on a header: the loop must still run its four rounds.
+@Suite struct ValhallLoopHeaderSplitTests {
+  private static func loop(_ declarations: String, work: String) -> String {
+    oneInvocation(
+      declarations,
+      """
+      %p0 = OpAccessChain %ptr_sb_uint %buf %u0 %u0
+      OpBranch %loop
+      %loop = OpLabel
+      %n = OpPhi %uint %u0 %entry %next %loop
+      \(work)
+      %next = OpIAdd %uint %n %u1
+      %more = OpULessThan %bool %next %u4
+      OpLoopMerge %exit %loop None
+      OpBranchConditional %more %loop %exit
+      %exit = OpLabel
+      OpStore %p0 %next
+      """)
+  }
+
+  @Test func anInlinedCallInALoopHeaderKeepsTheLoop() throws {
+    let text = Self.loop(
+      """
+      %fn_bump = OpTypeFunction %uint %uint
+      %bump = OpFunction %uint None %fn_bump
+      %v = OpFunctionParameter %uint
+      %bentry = OpLabel
+      %w = OpIAdd %uint %v %u3
+      OpReturnValue %w
+      OpFunctionEnd
+      """,
+      work: """
+        %c = OpFunctionCall %uint %bump %n
+        %q = OpAccessChain %ptr_sb_uint %buf %u0 %u1
+        OpStore %q %c
+        """)
+    #expect(try runWords(text, [0, 0]) == [4, 6])
+  }
+
+  @Test func aFloatAtomicInALoopHeaderKeepsTheLoop() throws {
+    let text = Self.loop(
+      """
+      %ptr_wg_float = OpTypePointer Workgroup %float
+      %acc = OpVariable %ptr_wg_float Workgroup
+      """,
+      work: "%old = OpAtomicFAddEXT %float %acc %u1 %u0 %f1")
+      .replacingOccurrences(of: "OpCapability Shader", with: "OpCapability Shader\nOpCapability AtomicFloat32AddEXT\nOpExtension \"SPV_EXT_shader_atomic_float_add\"")
+    #expect(try runWords(text, [0, 0])[0] == 4)
+  }
+}

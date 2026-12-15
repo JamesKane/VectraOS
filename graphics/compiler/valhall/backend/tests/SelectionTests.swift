@@ -195,8 +195,8 @@ func pressureShader(_ n: Int) -> String {
     #expect(fill.listing.contains("SHADD.u64"))
     #expect(fill.listing.contains("shift:2"))
     let saxpy = try compileText(Corpus.saxpy)
-    // The multiply is an FMA with a negative-zero addend; the bound check is one compare and one branch.
-    #expect(saxpy.listing.contains("0x0.neg"))
+    // The multiply and the add are one FMA; the bound check is one compare and one branch.
+    #expect(!saxpy.listing.contains("FADD"))
     #expect(saxpy.listing.contains("BRANCH"))
     // The push constant is read in place from the FAU.
     #expect(saxpy.listing.contains("u2.w0") && saxpy.listing.contains("u2.w1"))
@@ -305,14 +305,13 @@ func pressureShader(_ n: Int) -> String {
     #expect(
       saxpy.listing == """
         ICMP_OR.u32.m1.lt r0, r60, u2.w1, 0x0
-        BRANCH.not.reconverge r0^, offset:11
+        BRANCH.not.reconverge r0^, offset:10
         SHADD.u64 r0:r1, u0, r60:r61.w0, shift:2
         LOAD.i32.slot0 @r2, [r0^:r1^], offset:0
         SHADD.u64 r0:r1, u1, r60:r61.w0, shift:2
         LOAD.i32.slot1 @r3, [r0^:r1^], offset:0
-        NOP.wait0
-        FMA.f32.wait1 r0, u2.w0, r2^, 0x0.neg
-        FADD.f32 r0, r0^, r3^
+        NOP.wait01
+        FMA.f32 r0, u2.w0, r2^, r3^
         SHADD.u64 r2:r3, u1, r60^:r61^.w0, shift:2
         STORE.i32.slot2 @r0, [r2^:r3^], offset:0
         NOP.wait2

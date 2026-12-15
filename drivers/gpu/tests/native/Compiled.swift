@@ -237,8 +237,8 @@ extension GPUTest {
       check(true, "compiled globalID ran (64 invocations, the buffer exact)")
     }
 
-    // y = a * x + y for the first n of 128 elements. The backend multiplies and adds, each rounded; so
-    // does the CPU's check.
+    // y = a * x + y for the first n of 128 elements. The compiler contracts the product and the sum into one FMA, rounded
+    // once; the CPU's check fuses them too (addingProduct).
     let a: Float = 2.5
     let n: UInt32 = 100
     var x: [UInt32] = []
@@ -250,8 +250,7 @@ extension GPUTest {
       x.append(xv.bitPattern)
       y.append(yv.bitPattern)
       if UInt32(i) < n {
-        let product = a * xv
-        yWant.append((product + yv).bitPattern)
+        yWant.append(yv.addingProduct(a, xv).bitPattern)
       } else {
         yWant.append(yv.bitPattern)
       }

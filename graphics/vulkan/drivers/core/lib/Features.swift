@@ -161,28 +161,28 @@ private func b32(_ v: Bool) -> VkBool32 { v ? 1 : 0 }
   if type == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT {
     return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceExtendedDynamicStateFeaturesEXT>.size, flags: 1) { q, d in
       unsafe q.assumingMemoryBound(to: VkPhysicalDeviceExtendedDynamicStateFeaturesEXT.self).pointee.extendedDynamicState =
-        b32(d.extendedDynamicState)
+        b32(d.dynamicStates.contains(.state1))
     }
   }
   if type == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_2_FEATURES_EXT {
     return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceExtendedDynamicState2FeaturesEXT>.size, flags: 3) { q, d in
       let s = unsafe q.assumingMemoryBound(to: VkPhysicalDeviceExtendedDynamicState2FeaturesEXT.self)
-      unsafe s.pointee.extendedDynamicState2 = b32(d.extendedDynamicState)
-      unsafe s.pointee.extendedDynamicState2LogicOp = b32(d.extendedDynamicState && d.logicOps)
+      unsafe s.pointee.extendedDynamicState2 = b32(d.dynamicStates.contains(.state2))
+      unsafe s.pointee.extendedDynamicState2LogicOp = b32(d.dynamicStates.contains(.logicOp) && d.logicOps)
     }
   }
   if type == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_3_FEATURES_EXT {
     return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceExtendedDynamicState3FeaturesEXT>.size, flags: 31) { q, d in
       let s = unsafe q.assumingMemoryBound(to: VkPhysicalDeviceExtendedDynamicState3FeaturesEXT.self)
-      let on = d.extendedDynamicState
-      unsafe s.pointee.extendedDynamicState3DepthClampEnable = b32(on && d.depthClamp)
-      unsafe s.pointee.extendedDynamicState3PolygonMode = b32(on && d.fillModeNonSolid)
-      unsafe s.pointee.extendedDynamicState3SampleMask = b32(on && d.multisample)
-      unsafe s.pointee.extendedDynamicState3AlphaToCoverageEnable = b32(on && d.alphaToCoverage)
-      unsafe s.pointee.extendedDynamicState3LogicOpEnable = b32(on && d.logicOps)
-      unsafe s.pointee.extendedDynamicState3ColorBlendEnable = b32(on && d.generalBlend)
-      unsafe s.pointee.extendedDynamicState3ColorBlendEquation = b32(on && d.generalBlend)
-      unsafe s.pointee.extendedDynamicState3ColorWriteMask = b32(on && d.generalBlend)
+      let m = d.dynamicStates
+      unsafe s.pointee.extendedDynamicState3DepthClampEnable = b32(m.contains(.depthClamp) && d.depthClamp)
+      unsafe s.pointee.extendedDynamicState3PolygonMode = b32(m.contains(.polygonMode) && d.fillModeNonSolid)
+      unsafe s.pointee.extendedDynamicState3SampleMask = b32(m.contains(.sampleMask) && d.multisample)
+      unsafe s.pointee.extendedDynamicState3AlphaToCoverageEnable = b32(m.contains(.alphaToCoverage) && d.alphaToCoverage)
+      unsafe s.pointee.extendedDynamicState3LogicOpEnable = b32(m.contains(.logicOpEnable) && d.logicOps)
+      unsafe s.pointee.extendedDynamicState3ColorBlendEnable = b32(m.contains(.blendEnable) && d.generalBlend)
+      unsafe s.pointee.extendedDynamicState3ColorBlendEquation = b32(m.contains(.blendEquation) && d.generalBlend)
+      unsafe s.pointee.extendedDynamicState3ColorWriteMask = b32(m.contains(.writeMask) && d.generalBlend)
     }
   }
   if type == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GLOBAL_PRIORITY_QUERY_FEATURES {
@@ -365,7 +365,8 @@ func formatProperties(_ format: VkFormat, _ l: DeviceLimits) -> VkFormatProperti
   if let px = pixelFormat(format) {
     let bits = formatFeatureBits(px, l)
     f.optimalTilingFeatures = VkFormatFeatureFlags(bits)
-    // No linear tiling: nothing connects a linear image to the memory bound to it.
+    // Linear tiling is the core's placed images: the memory the application maps, and the image put in it.
+    f.linearTilingFeatures = VkFormatFeatureFlags(formatFeatureBits(px, l, placed: true))
     f.bufferFeatures = VkFormatFeatureFlags(bufferFeatureBits(px, l))
   }
   // A vertex attribute's format needs no image name: the formats the pipelines fetch are the vertex buffer's.
@@ -387,15 +388,16 @@ func bufferFeatureBits(_ format: PixelFormat, _ limits: DeviceLimits) -> UInt32 
 }
 
 /// What an image of the format, type, usage and flags may be on the device, or nil where none can be made.
-func imageFormatProperties(_ format: VkFormat, _ type: VkImageType, _ usage: UInt32, _ flags: UInt32, _ l: DeviceLimits)
-  -> VkImageFormatProperties?
+func imageFormatProperties(_ format: VkFormat, _ type: VkImageType, _ usage: UInt32, _ flags: UInt32, _ l: DeviceLimits,
+                           placed: Bool = false) -> VkImageFormatProperties?
 {
   guard let px = pixelFormat(format) else { return nil }
   let f = l.features
   var listed = false
-  for e in l.formatTable where e.format == px { listed = true }
+  if placed && !f.placedImages { return nil }
+  for e in (placed ? l.placedFormatTable : l.formatTable) where e.format == px { listed = true }
   guard listed else { return nil }
-  let c = l.formats(px)
+  let c = placed ? l.placedFormats(px) : l.formats(px)
   // Flags: cube and mutable-format images only.
   let known = VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT.rawValue | VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT.rawValue
   if flags & ~known != 0 { return nil }
@@ -446,7 +448,7 @@ func imageFormatProperties(_ format: VkFormat, _ type: VkImageType, _ usage: UIn
     any = true
   }
   if !any { samples = 1 }
-  if !f.multisample || dimension3 { samples = 1 }
+  if !f.multisample || dimension3 || placed { samples = 1 }
   if px.isCompressed { samples = 1 }
   samples &= sampleCountMask(l.maxSamples)
   if samples == 0 { samples = 1 }

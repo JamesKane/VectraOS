@@ -17,6 +17,10 @@ struct ReplayState {
   var boundGraphics: UInt64 = 0
   var boundCompute: UInt64 = 0
   var pass: [ImageRecord] = []
+  /// The states the pass's commands set past the first seven (`setState`), which are the pipelines' where none did, and whether one
+  /// changed since the bound pipeline was sent them.
+  var dynamic = DynamicValues()
+  var dynamicChanged = false
 }
 
 extension VulkanDevice: GPUQueue {
@@ -143,7 +147,7 @@ extension VulkanDevice: GPUQueue {
                                    0, 1, &memory, 0, nil, 0, nil)
     // Images made since the last list leave the undefined layout before any command: a shader may write or read one
     // through the heap with no command naming it, and a later transition from undefined could discard what it wrote.
-    for record in unplaced where record.layout == VK_IMAGE_LAYOUT_UNDEFINED {
+    for record in unplaced where record.layout == VK_IMAGE_LAYOUT_UNDEFINED || record.layout == VK_IMAGE_LAYOUT_PREINITIALIZED {
       transition(cb, record, to: record.restLayout)
     }
 
@@ -322,9 +326,9 @@ extension VulkanDevice: GPUQueue {
         unsafe c.vkCmdSetDepthBounds!(cb, lo, hi)
       case .setLineWidth(let w):
         unsafe c.vkCmdSetLineWidth!(cb, w)
-      case .setState:
-        // This device doesn't report `extendedDynamicState`, so the list's rules refuse these before a replay.
-        throw .unsupported("extended dynamic state")
+      case .setState(let change):
+        state.dynamic.apply(change)
+        state.dynamicChanged = true
       case .barrier(let from, let to), .imageBarrier(let from, let to, _, _):
         var memory = unsafe VkMemoryBarrier()
         unsafe memory.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER
@@ -488,14 +492,24 @@ extension VulkanDevice: GPUQueue {
     unsafe c.vkCmdSetViewport!(cb, 0, UInt32(count), &viewports)
     unsafe c.vkCmdSetScissor!(cb, 0, UInt32(count), &scissors)
     state.boundGraphics = 0
+    state.dynamic = DynamicValues()
+    state.dynamicChanged = false
   }
 
   @safe private func bindGraphics(_ p: GPUPipeline, root: UInt64, _ cb: VkCommandBuffer, _ state: inout ReplayState) throws(GPUError) {
     let c = vk.commands
+    var resend = state.dynamicChanged
     if state.boundGraphics != p.handle {
       unsafe c.vkCmdBindPipeline!(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, try pipeline(p))
       state.boundGraphics = p.handle
+      resend = true
     }
+    // The host leaves a state undefined that no command set, and drops one after a pipeline that fixed it: what the pipeline leaves
+    // to commands is sent at a bind and whenever a command changed one.
+    if resend, let record = pipelines[p.handle], let d = record.descriptor, !(d.dynamic & .extended).isEmpty {
+      for change in state.dynamic.effective(for: d) { try send(change, d, cb) }
+    }
+    state.dynamicChanged = false
     var r = root
     unsafe c.vkCmdPushConstants!(cb, pipelineLayout, VK_SHADER_STAGE_ALL.rawValue, 0, 8, &r)
   }
@@ -538,5 +552,74 @@ extension VulkanDevice: GPUQueue {
                                    0, 0, nil, 0, nil, 1, &b)
     layoutUndo.append((record, record.layout))
     record.layout = layout
+  }
+}
+
+extension VulkanDevice {
+  /// One state a pipeline left to commands, as the host's command; `d` is the pipeline's (its sample count sizes a sample mask).
+  @safe func send(_ change: DynamicChange, _ d: GraphicsPipelineDescriptor, _ cb: VkCommandBuffer) throws(GPUError) {
+    let c = vk.commands
+    switch change {
+    case .cullMode(let m):
+      let bits: VkCullModeFlagBits
+      switch m {
+      case .none: bits = VK_CULL_MODE_NONE
+      case .front: bits = VK_CULL_MODE_FRONT_BIT
+      case .back: bits = VK_CULL_MODE_BACK_BIT
+      case .frontAndBack: bits = VK_CULL_MODE_FRONT_AND_BACK
+      }
+      unsafe c.vkCmdSetCullMode!(cb, bits.rawValue)
+    case .frontFace(let f):
+      unsafe c.vkCmdSetFrontFace!(cb, f == .clockwise ? VK_FRONT_FACE_CLOCKWISE : VK_FRONT_FACE_COUNTER_CLOCKWISE)
+    case .primitiveTopology(let t): unsafe c.vkCmdSetPrimitiveTopology!(cb, t.vk)
+    case .depthTest(let on): unsafe c.vkCmdSetDepthTestEnable!(cb, on ? 1 : 0)
+    case .depthWrite(let on): unsafe c.vkCmdSetDepthWriteEnable!(cb, on ? 1 : 0)
+    case .depthCompare(let op): unsafe c.vkCmdSetDepthCompareOp!(cb, op.vk)
+    case .depthBoundsTest(let on): unsafe c.vkCmdSetDepthBoundsTestEnable!(cb, on ? 1 : 0)
+    case .stencilTest(let on): unsafe c.vkCmdSetStencilTestEnable!(cb, on ? 1 : 0)
+    case .stencilOp(let faces, let fail, let pass, let depthFail, let compare):
+      unsafe c.vkCmdSetStencilOp!(cb, UInt32(faces.rawValue), fail.vk, pass.vk, depthFail.vk, compare.vk)
+    case .rasterizerDiscard(let on): unsafe c.vkCmdSetRasterizerDiscardEnable!(cb, on ? 1 : 0)
+    case .depthBiasEnable(let on): unsafe c.vkCmdSetDepthBiasEnable!(cb, on ? 1 : 0)
+    case .primitiveRestart(let on): unsafe c.vkCmdSetPrimitiveRestartEnable!(cb, on ? 1 : 0)
+    case .logicOp(let op): unsafe try ext(c.vkCmdSetLogicOpEXT, "vkCmdSetLogicOpEXT")(cb, op.vk)
+    case .logicOpEnable(let on): unsafe try ext(c.vkCmdSetLogicOpEnableEXT, "vkCmdSetLogicOpEnableEXT")(cb, on ? 1 : 0)
+    case .polygonMode(let m):
+      let mode = m == .fill ? VK_POLYGON_MODE_FILL : m == .line ? VK_POLYGON_MODE_LINE : VK_POLYGON_MODE_POINT
+      unsafe try ext(c.vkCmdSetPolygonModeEXT, "vkCmdSetPolygonModeEXT")(cb, mode)
+    case .depthClamp(let on): unsafe try ext(c.vkCmdSetDepthClampEnableEXT, "vkCmdSetDepthClampEnableEXT")(cb, on ? 1 : 0)
+    case .sampleMask(let mask):
+      // One word for each 32 samples the pipeline's pass has.
+      var words: [UInt32] = [UInt32(truncatingIfNeeded: mask)]
+      if d.multisample.samples > 32 { words.append(UInt32(truncatingIfNeeded: mask >> 32)) }
+      let samples = VkSampleCountFlagBits(rawValue: d.multisample.samples)
+      let set = unsafe try ext(c.vkCmdSetSampleMaskEXT, "vkCmdSetSampleMaskEXT")
+      words.withUnsafeBufferPointer { unsafe set(cb, samples, $0.baseAddress) }
+    case .alphaToCoverage(let on):
+      unsafe try ext(c.vkCmdSetAlphaToCoverageEnableEXT, "vkCmdSetAlphaToCoverageEnableEXT")(cb, on ? 1 : 0)
+    case .blendEnable(let first, let values):
+      let set = unsafe try ext(c.vkCmdSetColorBlendEnableEXT, "vkCmdSetColorBlendEnableEXT")
+      let words = values.map { $0 ? UInt32(1) : 0 }
+      words.withUnsafeBufferPointer { unsafe set(cb, first, UInt32($0.count), $0.baseAddress) }
+    case .blendEquation(let first, let values):
+      let set = unsafe try ext(c.vkCmdSetColorBlendEquationEXT, "vkCmdSetColorBlendEquationEXT")
+      let equations = values.map {
+        VkColorBlendEquationEXT(
+          srcColorBlendFactor: $0.srcColor.vk, dstColorBlendFactor: $0.dstColor.vk, colorBlendOp: $0.colorOp.vk,
+          srcAlphaBlendFactor: $0.srcAlpha.vk, dstAlphaBlendFactor: $0.dstAlpha.vk, alphaBlendOp: $0.alphaOp.vk)
+      }
+      equations.withUnsafeBufferPointer { unsafe set(cb, first, UInt32($0.count), $0.baseAddress) }
+    case .writeMask(let first, let values):
+      let set = unsafe try ext(c.vkCmdSetColorWriteMaskEXT, "vkCmdSetColorWriteMaskEXT")
+      let masks = values.map { UInt32($0.rawValue) }
+      masks.withUnsafeBufferPointer { unsafe set(cb, first, UInt32($0.count), $0.baseAddress) }
+    }
+  }
+
+  /// A command the host has only as an extension's: a pipeline can name its state only where the device's `dynamicStates` has it,
+  /// which it has from the extension having loaded, so a missing one is the device's fault.
+  private func ext<T>(_ command: T?, _ name: String) throws(GPUError) -> T {
+    guard let command else { throw .unsupported("the host has no \(name)") }
+    return command
   }
 }

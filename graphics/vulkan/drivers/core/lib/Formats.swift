@@ -84,11 +84,11 @@ func imageAspects(_ mask: VkImageAspectFlags) -> ImageAspects {
 
 /// The Vulkan feature bits of a format on this device: the core's capabilities, as Vulkan words them. A format the device
 /// doesn't list has none.
-func formatFeatureBits(_ format: PixelFormat, _ limits: DeviceLimits) -> UInt32 {
+func formatFeatureBits(_ format: PixelFormat, _ limits: DeviceLimits, placed: Bool = false) -> UInt32 {
   var listed = false
-  for e in limits.formatTable where e.format == format { listed = true }
+  for e in (placed ? limits.placedFormatTable : limits.formatTable) where e.format == format { listed = true }
   guard listed else { return 0 }
-  let c = limits.formats(format)
+  let c = placed ? limits.placedFormats(format) : limits.formats(format)
   let f = limits.features
   var bits: UInt32 = 0
   func add(_ b: VkFormatFeatureFlagBits) { bits |= b.rawValue }

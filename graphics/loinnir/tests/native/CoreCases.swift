@@ -74,7 +74,7 @@ final class CoreCases {
   /// The cases whose lines are printed again at the end (the board's serial console drops lines): multisampling, the clears and
   /// the kept depth and stencil.
   func reprinted(_ what: String) -> Bool {
-    for prefix in ["msaa", "integer targets", "clears", "transfers", "blit", "copy region", "depth kept", "stencil kept", "layers", "heap return", "multiview", "viewports", "sparse", "2d array", "1d array"] where what.utf8.starts(with: prefix.utf8) { return true }
+    for prefix in ["msaa", "integer targets", "clears", "transfers", "blit", "copy region", "depth kept", "stencil kept", "layers", "heap return", "multiview", "viewports", "sparse", "2d array", "1d array", "placed"] where what.utf8.starts(with: prefix.utf8) { return true }
     return false
   }
 
@@ -1545,6 +1545,7 @@ final class CoreCases {
     lap("pipeline state", t)
     // The Mali backend's resources (ResourceCases.swift).
     if d.backend.utf8.elementsEqual("mali".utf8) { resourceCases() }
+    placedImages()
     // A check that failed without ending the run (`bad`) fails it here, on every backend, after all have run.
     if softFailures != 0 { fail("\(softFailures) core checks failed") }
     note("loinnir-test: core cases: \(passed) passed, \(skipped) skipped, \((Clock.monotonic() - start) / 1_000_000) ms")

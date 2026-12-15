@@ -27,6 +27,8 @@ struct Parser {
   var overloads: [String: [Int]] = [:]
   var function = -1
   var loops = 0
+  /// The declaration being parsed was written `precise`.
+  var pendingPrecise = false
   /// The global variables the function being parsed uses (or the global initializers', when -1).
   var uses: [Int] = []
   var globalUses: [Int] = []
@@ -321,6 +323,21 @@ struct Parser {
     precisions[precisions.count - 1][t.basic] = p
   }
 
+  /// `precise name, name;` after `precise` was taken: every name is a declared variable.
+  mutating func preciseStatement() throws(SyntaxError) {
+    repeat {
+      let n = tok
+      guard n.kind == .identifier else { throw syntax("syntax error: expected a name after precise, found \(describe(tok))") }
+      k += 1
+      guard case .variable(let v)? = lookup(n.text) else {
+        diags.error(n.at, "'\(n.text)': undeclared identifier")
+        continue
+      }
+      prog.variables[v].precise = true
+    } while accept(",")
+    try expect(";")
+  }
+
   mutating func invariantStatement() throws(SyntaxError) {
     let at0 = tok.at
     try expect("invariant")
@@ -348,6 +365,15 @@ struct Parser {
     let at0 = tok.at
     var invariant = false
     var storage = global ? Storage.global : Storage.local
+    var precise = false
+    if at("precise") && startsPrecise() {
+      k += 1
+      if case .variable? = lookup(tok.text) {
+        try preciseStatement()
+        return
+      }
+      precise = true
+    }
     if accept("invariant") {
       invariant = true
       if !global { diags.error(at0, "invariant is only for global declarations") }
@@ -381,6 +407,8 @@ struct Parser {
       try functionDeclaration(returning: type, precision: prec, name: name)
       return
     }
+    pendingPrecise = precise
+    defer { pendingPrecise = false }
     try declarators(type, prec, storage: storage, invariant: invariant, first: name, global: global)
   }
 
@@ -422,6 +450,7 @@ struct Parser {
     var v = Variable(name: name.text, type: t, precision: p, storage: storage, at: name.at)
     v.declaredPrecision = prec ?? .none
     v.invariant = invariant || (prog.invariantAll && storage == .varying)
+    v.precise = pendingPrecise
     var initializer: Expr? = nil
     if accept("=") {
       if storage == .uniform || storage == .attribute || storage == .varying {
@@ -793,6 +822,15 @@ struct Parser {
     return e
   }
 
+  /// `precise` (GLSL ES 3.20 and 4.50) opens a declaration or a statement naming variables; elsewhere it is a name, as in ES 1.00.
+  func startsPrecise() -> Bool {
+    let n = peek()
+    guard n.kind == .identifier else { return false }
+    if typeAt(n) != nil || Parser.precisionKeyword(n.text) != nil || ["const", "invariant"].contains(n.text) { return true }
+    if case .variable? = lookup(n.text) { return peek(2).is(",") || peek(2).is(";") }
+    return false
+  }
+
   func isDeclarationStart() -> Bool {
     let t = tok
     guard t.kind == .identifier else { return false }
@@ -800,6 +838,7 @@ struct Parser {
     case "const", "attribute", "uniform", "varying", "invariant", "lowp", "mediump", "highp", "struct": return true
     default: break
     }
+    if t.text == "precise" && startsPrecise() { return true }
     if typeAt(t) != nil {
       // A constructor call is an expression.
       return !peek().is("(")

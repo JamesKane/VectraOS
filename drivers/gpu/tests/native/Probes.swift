@@ -121,6 +121,8 @@ extension GPUTest {
     let mul: [UInt32] = [(a * xf[0]).bitPattern, (a * xf[1]).bitPattern]
     let sum: [UInt32] = [(xf[0] + yf[0]).bitPattern, (xf[1] + yf[1]).bitPattern]
     let full: [UInt32] = [(a * xf[0] + yf[0]).bitPattern, (a * xf[1] + yf[1]).bitPattern]
+    // The compiler's saxpy is one FMA, rounded once; h to p are cut from the earlier listing, a product and then a sum.
+    let fused: [UInt32] = [yf[0].addingProduct(a, xf[0]).bitPattern, yf[1].addingProduct(a, xf[1]).bitPattern]
     // What each variant should store at y[0] and y[1], in the order of ProbeShaders.variants.
     let wants: [[UInt32]] = [
       [x[0], x[1]],  // a: x stored unchanged
@@ -128,8 +130,8 @@ extension GPUTest {
       [abits, abits],  // b2: IADD_IMM of a
       mul, mul, mul, mul, mul, mul,  // c, c2, d, d2, d3, e: a * x
       sum,  // f: x + y
-      full,  // g: the listing
-      full, full,  // h, i: the listing with the FMA's destination or wait changed
+      fused,  // g: the listing
+      full, full,  // h, i: the earlier listing (an FMA, then an FADD) with the FMA's destination or wait changed
       full, full,  // j, k: the listing without its compare and branch, and without the branch
       [0xFFFF_FFFF, 0xFFFF_FFFF],  // m: the compare's result for a lane below n (all ones)
       [y[0], y[1]],  // n: y stored through the listing

@@ -27,7 +27,12 @@ extension CodeGen {
       let ptr = local(x.type, name: x.name)
       places[v] = .memory(ptr, StorageClass.function, laid: false, prefix: [])
       if x.precision.relaxed { b.decorate(ptr, Decoration.relaxedPrecision) }
-      if let e = i { emitVoid(SpvOp.store, [ptr, value(e)]) }
+      if let e = i {
+        if x.precise { preciseDepth += 1 }
+        let v = value(e)
+        if x.precise { preciseDepth -= 1 }
+        emitVoid(SpvOp.store, [ptr, v])
+      }
     case .block(let b):
       statements(b)
     case .ifElse(let c, let a, let e):

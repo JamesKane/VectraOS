@@ -340,6 +340,7 @@ extension ImageDescriptor {
         return .invalid("a scanout image that isn't one four-byte colour layer")
       }
     }
+    if let e = placedError(limits) { return e }
     if let e = sparseError(limits) { return e }
     // What the device lacks.
     if width > limits.maxImageDimension || height > limits.maxImageDimension {
@@ -366,9 +367,9 @@ extension ImageDescriptor {
     if format.hasDepth && !f.depth { return .unsupported("depth formats") }
     if format.hasStencil && !f.stencil { return .unsupported("stencil formats") }
     var listed = false
-    for e in limits.formatTable where e.format == format { listed = true }
-    if !listed { return .unsupported("an image of \(format)") }
-    let c = limits.formats(format)
+    for e in (placed ? limits.placedFormatTable : limits.formatTable) where e.format == format { listed = true }
+    if !listed { return .unsupported(placed ? "a placed image of \(format)" : "an image of \(format)") }
+    let c = placed ? limits.placedFormats(format) : limits.formats(format)
     if usage.contains(.sampled) && !(c.sampled && c.sampledSamples.contains(samples)) { return .unsupported("a sampled image of \(format)") }
     if usage.contains(.renderTarget) && !(c.renderTarget && c.renderSamples.contains(samples)) {
       return .unsupported("a render target of \(format)")
@@ -504,7 +505,7 @@ extension GraphicsPipelineDescriptor {
       return .unsupported("blend constants")
     }
     if !dynamic.isEmpty && !f.dynamicState { return .unsupported("dynamic state") }
-    if dynamic.intersects(.extended) && !f.extendedDynamicState { return .unsupported("extended dynamic state") }
+    if !(dynamic & .extended).isSubset(of: f.dynamicStates) { return .unsupported("extended dynamic state") }
     if (topology == .lineStrip || topology == .triangleFan) && !f.extendedTopologies { return .unsupported("line strips and triangle fans") }
     if topology == .patchList && (!f.tessellation || patchControlPoints > limits.maxPatchControlPoints) {
       return .unsupported("patch lists")
@@ -696,7 +697,7 @@ struct ListRules {
 
   /// A `setState` command: the device must take it, and a value it can't draw with is refused in words.
   private func stateChange(_ change: DynamicChange) -> GPUError? {
-    if !features.dynamicState || !features.extendedDynamicState { return .unsupported("extended dynamic state") }
+    if !features.dynamicState || !change.state.isSubset(of: features.dynamicStates) { return .unsupported("extended dynamic state") }
     let f = features
     switch change {
     case .cullMode(let m):

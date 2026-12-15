@@ -1171,6 +1171,121 @@ func venus_vkGetDeviceImageSparseMemoryRequirements(_ device: VkDevice?, _ pInfo
   _ = try? context.locked { () throws(VenusLost) in try unsafe context.call(Venus.vkGetDeviceImageSparseMemoryRequirements_replySize(device, pInfo, pSparseMemoryRequirementCount, pSparseMemoryRequirements), { e in unsafe Venus.vkGetDeviceImageSparseMemoryRequirements(&e, reply: true, device, pInfo, pSparseMemoryRequirementCount, pSparseMemoryRequirements) }, { (d: inout VenusDecoder) throws(VenusError) in try unsafe Venus.vkGetDeviceImageSparseMemoryRequirements_reply(&d, device, pInfo, pSparseMemoryRequirementCount, pSparseMemoryRequirements) }) }
 }
 
+func venus_vkCmdSetPatchControlPointsEXT(_ commandBuffer: VkCommandBuffer?, _ patchControlPoints: UInt32) {
+  guard let cb = unsafe state(commandBuffer, CommandBufferState.self) else { return }
+  unsafe Venus.vkCmdSetPatchControlPointsEXT(&cb.encoder, reply: false, commandBuffer, patchControlPoints)
+}
+
+func venus_vkCmdSetLogicOpEXT(_ commandBuffer: VkCommandBuffer?, _ logicOp: VkLogicOp) {
+  guard let cb = unsafe state(commandBuffer, CommandBufferState.self) else { return }
+  unsafe Venus.vkCmdSetLogicOpEXT(&cb.encoder, reply: false, commandBuffer, logicOp)
+}
+
+func venus_vkCmdSetTessellationDomainOriginEXT(_ commandBuffer: VkCommandBuffer?, _ domainOrigin: VkTessellationDomainOrigin) {
+  guard let cb = unsafe state(commandBuffer, CommandBufferState.self) else { return }
+  unsafe Venus.vkCmdSetTessellationDomainOriginEXT(&cb.encoder, reply: false, commandBuffer, domainOrigin)
+}
+
+func venus_vkCmdSetDepthClampEnableEXT(_ commandBuffer: VkCommandBuffer?, _ depthClampEnable: VkBool32) {
+  guard let cb = unsafe state(commandBuffer, CommandBufferState.self) else { return }
+  unsafe Venus.vkCmdSetDepthClampEnableEXT(&cb.encoder, reply: false, commandBuffer, depthClampEnable)
+}
+
+func venus_vkCmdSetPolygonModeEXT(_ commandBuffer: VkCommandBuffer?, _ polygonMode: VkPolygonMode) {
+  guard let cb = unsafe state(commandBuffer, CommandBufferState.self) else { return }
+  unsafe Venus.vkCmdSetPolygonModeEXT(&cb.encoder, reply: false, commandBuffer, polygonMode)
+}
+
+func venus_vkCmdSetRasterizationSamplesEXT(_ commandBuffer: VkCommandBuffer?, _ rasterizationSamples: VkSampleCountFlagBits) {
+  guard let cb = unsafe state(commandBuffer, CommandBufferState.self) else { return }
+  unsafe Venus.vkCmdSetRasterizationSamplesEXT(&cb.encoder, reply: false, commandBuffer, rasterizationSamples)
+}
+
+func venus_vkCmdSetSampleMaskEXT(_ commandBuffer: VkCommandBuffer?, _ samples: VkSampleCountFlagBits, _ pSampleMask: UnsafePointer<VkSampleMask>?) {
+  guard let cb = unsafe state(commandBuffer, CommandBufferState.self) else { return }
+  unsafe Venus.vkCmdSetSampleMaskEXT(&cb.encoder, reply: false, commandBuffer, samples, pSampleMask)
+}
+
+func venus_vkCmdSetAlphaToCoverageEnableEXT(_ commandBuffer: VkCommandBuffer?, _ alphaToCoverageEnable: VkBool32) {
+  guard let cb = unsafe state(commandBuffer, CommandBufferState.self) else { return }
+  unsafe Venus.vkCmdSetAlphaToCoverageEnableEXT(&cb.encoder, reply: false, commandBuffer, alphaToCoverageEnable)
+}
+
+func venus_vkCmdSetAlphaToOneEnableEXT(_ commandBuffer: VkCommandBuffer?, _ alphaToOneEnable: VkBool32) {
+  guard let cb = unsafe state(commandBuffer, CommandBufferState.self) else { return }
+  unsafe Venus.vkCmdSetAlphaToOneEnableEXT(&cb.encoder, reply: false, commandBuffer, alphaToOneEnable)
+}
+
+func venus_vkCmdSetLogicOpEnableEXT(_ commandBuffer: VkCommandBuffer?, _ logicOpEnable: VkBool32) {
+  guard let cb = unsafe state(commandBuffer, CommandBufferState.self) else { return }
+  unsafe Venus.vkCmdSetLogicOpEnableEXT(&cb.encoder, reply: false, commandBuffer, logicOpEnable)
+}
+
+func venus_vkCmdSetColorBlendEnableEXT(_ commandBuffer: VkCommandBuffer?, _ firstAttachment: UInt32, _ attachmentCount: UInt32, _ pColorBlendEnables: UnsafePointer<VkBool32>?) {
+  guard let cb = unsafe state(commandBuffer, CommandBufferState.self) else { return }
+  unsafe Venus.vkCmdSetColorBlendEnableEXT(&cb.encoder, reply: false, commandBuffer, firstAttachment, attachmentCount, pColorBlendEnables)
+}
+
+func venus_vkCmdSetColorBlendEquationEXT(_ commandBuffer: VkCommandBuffer?, _ firstAttachment: UInt32, _ attachmentCount: UInt32, _ pColorBlendEquations: UnsafePointer<VkColorBlendEquationEXT>?) {
+  guard let cb = unsafe state(commandBuffer, CommandBufferState.self) else { return }
+  unsafe Venus.vkCmdSetColorBlendEquationEXT(&cb.encoder, reply: false, commandBuffer, firstAttachment, attachmentCount, pColorBlendEquations)
+}
+
+func venus_vkCmdSetColorWriteMaskEXT(_ commandBuffer: VkCommandBuffer?, _ firstAttachment: UInt32, _ attachmentCount: UInt32, _ pColorWriteMasks: UnsafePointer<VkColorComponentFlags>?) {
+  guard let cb = unsafe state(commandBuffer, CommandBufferState.self) else { return }
+  unsafe Venus.vkCmdSetColorWriteMaskEXT(&cb.encoder, reply: false, commandBuffer, firstAttachment, attachmentCount, pColorWriteMasks)
+}
+
+func venus_vkCmdSetRasterizationStreamEXT(_ commandBuffer: VkCommandBuffer?, _ rasterizationStream: UInt32) {
+  guard let cb = unsafe state(commandBuffer, CommandBufferState.self) else { return }
+  unsafe Venus.vkCmdSetRasterizationStreamEXT(&cb.encoder, reply: false, commandBuffer, rasterizationStream)
+}
+
+func venus_vkCmdSetConservativeRasterizationModeEXT(_ commandBuffer: VkCommandBuffer?, _ conservativeRasterizationMode: VkConservativeRasterizationModeEXT) {
+  guard let cb = unsafe state(commandBuffer, CommandBufferState.self) else { return }
+  unsafe Venus.vkCmdSetConservativeRasterizationModeEXT(&cb.encoder, reply: false, commandBuffer, conservativeRasterizationMode)
+}
+
+func venus_vkCmdSetExtraPrimitiveOverestimationSizeEXT(_ commandBuffer: VkCommandBuffer?, _ extraPrimitiveOverestimationSize: Float) {
+  guard let cb = unsafe state(commandBuffer, CommandBufferState.self) else { return }
+  unsafe Venus.vkCmdSetExtraPrimitiveOverestimationSizeEXT(&cb.encoder, reply: false, commandBuffer, extraPrimitiveOverestimationSize)
+}
+
+func venus_vkCmdSetDepthClipEnableEXT(_ commandBuffer: VkCommandBuffer?, _ depthClipEnable: VkBool32) {
+  guard let cb = unsafe state(commandBuffer, CommandBufferState.self) else { return }
+  unsafe Venus.vkCmdSetDepthClipEnableEXT(&cb.encoder, reply: false, commandBuffer, depthClipEnable)
+}
+
+func venus_vkCmdSetSampleLocationsEnableEXT(_ commandBuffer: VkCommandBuffer?, _ sampleLocationsEnable: VkBool32) {
+  guard let cb = unsafe state(commandBuffer, CommandBufferState.self) else { return }
+  unsafe Venus.vkCmdSetSampleLocationsEnableEXT(&cb.encoder, reply: false, commandBuffer, sampleLocationsEnable)
+}
+
+func venus_vkCmdSetColorBlendAdvancedEXT(_ commandBuffer: VkCommandBuffer?, _ firstAttachment: UInt32, _ attachmentCount: UInt32, _ pColorBlendAdvanced: UnsafePointer<VkColorBlendAdvancedEXT>?) {
+  guard let cb = unsafe state(commandBuffer, CommandBufferState.self) else { return }
+  unsafe Venus.vkCmdSetColorBlendAdvancedEXT(&cb.encoder, reply: false, commandBuffer, firstAttachment, attachmentCount, pColorBlendAdvanced)
+}
+
+func venus_vkCmdSetProvokingVertexModeEXT(_ commandBuffer: VkCommandBuffer?, _ provokingVertexMode: VkProvokingVertexModeEXT) {
+  guard let cb = unsafe state(commandBuffer, CommandBufferState.self) else { return }
+  unsafe Venus.vkCmdSetProvokingVertexModeEXT(&cb.encoder, reply: false, commandBuffer, provokingVertexMode)
+}
+
+func venus_vkCmdSetLineRasterizationModeEXT(_ commandBuffer: VkCommandBuffer?, _ lineRasterizationMode: VkLineRasterizationMode) {
+  guard let cb = unsafe state(commandBuffer, CommandBufferState.self) else { return }
+  unsafe Venus.vkCmdSetLineRasterizationModeEXT(&cb.encoder, reply: false, commandBuffer, lineRasterizationMode)
+}
+
+func venus_vkCmdSetLineStippleEnableEXT(_ commandBuffer: VkCommandBuffer?, _ stippledLineEnable: VkBool32) {
+  guard let cb = unsafe state(commandBuffer, CommandBufferState.self) else { return }
+  unsafe Venus.vkCmdSetLineStippleEnableEXT(&cb.encoder, reply: false, commandBuffer, stippledLineEnable)
+}
+
+func venus_vkCmdSetDepthClipNegativeOneToOneEXT(_ commandBuffer: VkCommandBuffer?, _ negativeOneToOne: VkBool32) {
+  guard let cb = unsafe state(commandBuffer, CommandBufferState.self) else { return }
+  unsafe Venus.vkCmdSetDepthClipNegativeOneToOneEXT(&cb.encoder, reply: false, commandBuffer, negativeOneToOne)
+}
+
 /// Every entry point, by name.
 let venusEntries: [(name: StaticString, function: PFN_vkVoidFunction)] = [
   ("vkAllocateCommandBuffers", unsafe unsafeBitCast(venus_vkAllocateCommandBuffers as PFN_vkAllocateCommandBuffers, to: PFN_vkVoidFunction.self)),
@@ -1229,23 +1344,45 @@ let venusEntries: [(name: StaticString, function: PFN_vkVoidFunction)] = [
   ("vkCmdResetQueryPool", unsafe unsafeBitCast(venus_vkCmdResetQueryPool as PFN_vkCmdResetQueryPool, to: PFN_vkVoidFunction.self)),
   ("vkCmdResolveImage", unsafe unsafeBitCast(venus_vkCmdResolveImage as PFN_vkCmdResolveImage, to: PFN_vkVoidFunction.self)),
   ("vkCmdResolveImage2", unsafe unsafeBitCast(venus_vkCmdResolveImage2 as PFN_vkCmdResolveImage2, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetAlphaToCoverageEnableEXT", unsafe unsafeBitCast(venus_vkCmdSetAlphaToCoverageEnableEXT as PFN_vkCmdSetAlphaToCoverageEnableEXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetAlphaToOneEnableEXT", unsafe unsafeBitCast(venus_vkCmdSetAlphaToOneEnableEXT as PFN_vkCmdSetAlphaToOneEnableEXT, to: PFN_vkVoidFunction.self)),
   ("vkCmdSetBlendConstants", unsafe unsafeBitCast(venus_vkCmdSetBlendConstants as PFN_vkCmdSetBlendConstants, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetColorBlendAdvancedEXT", unsafe unsafeBitCast(venus_vkCmdSetColorBlendAdvancedEXT as PFN_vkCmdSetColorBlendAdvancedEXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetColorBlendEnableEXT", unsafe unsafeBitCast(venus_vkCmdSetColorBlendEnableEXT as PFN_vkCmdSetColorBlendEnableEXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetColorBlendEquationEXT", unsafe unsafeBitCast(venus_vkCmdSetColorBlendEquationEXT as PFN_vkCmdSetColorBlendEquationEXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetColorWriteMaskEXT", unsafe unsafeBitCast(venus_vkCmdSetColorWriteMaskEXT as PFN_vkCmdSetColorWriteMaskEXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetConservativeRasterizationModeEXT", unsafe unsafeBitCast(venus_vkCmdSetConservativeRasterizationModeEXT as PFN_vkCmdSetConservativeRasterizationModeEXT, to: PFN_vkVoidFunction.self)),
   ("vkCmdSetCullMode", unsafe unsafeBitCast(venus_vkCmdSetCullMode as PFN_vkCmdSetCullMode, to: PFN_vkVoidFunction.self)),
   ("vkCmdSetDepthBias", unsafe unsafeBitCast(venus_vkCmdSetDepthBias as PFN_vkCmdSetDepthBias, to: PFN_vkVoidFunction.self)),
   ("vkCmdSetDepthBiasEnable", unsafe unsafeBitCast(venus_vkCmdSetDepthBiasEnable as PFN_vkCmdSetDepthBiasEnable, to: PFN_vkVoidFunction.self)),
   ("vkCmdSetDepthBounds", unsafe unsafeBitCast(venus_vkCmdSetDepthBounds as PFN_vkCmdSetDepthBounds, to: PFN_vkVoidFunction.self)),
   ("vkCmdSetDepthBoundsTestEnable", unsafe unsafeBitCast(venus_vkCmdSetDepthBoundsTestEnable as PFN_vkCmdSetDepthBoundsTestEnable, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetDepthClampEnableEXT", unsafe unsafeBitCast(venus_vkCmdSetDepthClampEnableEXT as PFN_vkCmdSetDepthClampEnableEXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetDepthClipEnableEXT", unsafe unsafeBitCast(venus_vkCmdSetDepthClipEnableEXT as PFN_vkCmdSetDepthClipEnableEXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetDepthClipNegativeOneToOneEXT", unsafe unsafeBitCast(venus_vkCmdSetDepthClipNegativeOneToOneEXT as PFN_vkCmdSetDepthClipNegativeOneToOneEXT, to: PFN_vkVoidFunction.self)),
   ("vkCmdSetDepthCompareOp", unsafe unsafeBitCast(venus_vkCmdSetDepthCompareOp as PFN_vkCmdSetDepthCompareOp, to: PFN_vkVoidFunction.self)),
   ("vkCmdSetDepthTestEnable", unsafe unsafeBitCast(venus_vkCmdSetDepthTestEnable as PFN_vkCmdSetDepthTestEnable, to: PFN_vkVoidFunction.self)),
   ("vkCmdSetDepthWriteEnable", unsafe unsafeBitCast(venus_vkCmdSetDepthWriteEnable as PFN_vkCmdSetDepthWriteEnable, to: PFN_vkVoidFunction.self)),
   ("vkCmdSetDeviceMask", unsafe unsafeBitCast(venus_vkCmdSetDeviceMask as PFN_vkCmdSetDeviceMask, to: PFN_vkVoidFunction.self)),
   ("vkCmdSetEvent", unsafe unsafeBitCast(venus_vkCmdSetEvent as PFN_vkCmdSetEvent, to: PFN_vkVoidFunction.self)),
   ("vkCmdSetEvent2", unsafe unsafeBitCast(venus_vkCmdSetEvent2 as PFN_vkCmdSetEvent2, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetExtraPrimitiveOverestimationSizeEXT", unsafe unsafeBitCast(venus_vkCmdSetExtraPrimitiveOverestimationSizeEXT as PFN_vkCmdSetExtraPrimitiveOverestimationSizeEXT, to: PFN_vkVoidFunction.self)),
   ("vkCmdSetFrontFace", unsafe unsafeBitCast(venus_vkCmdSetFrontFace as PFN_vkCmdSetFrontFace, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetLineRasterizationModeEXT", unsafe unsafeBitCast(venus_vkCmdSetLineRasterizationModeEXT as PFN_vkCmdSetLineRasterizationModeEXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetLineStippleEnableEXT", unsafe unsafeBitCast(venus_vkCmdSetLineStippleEnableEXT as PFN_vkCmdSetLineStippleEnableEXT, to: PFN_vkVoidFunction.self)),
   ("vkCmdSetLineWidth", unsafe unsafeBitCast(venus_vkCmdSetLineWidth as PFN_vkCmdSetLineWidth, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetLogicOpEXT", unsafe unsafeBitCast(venus_vkCmdSetLogicOpEXT as PFN_vkCmdSetLogicOpEXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetLogicOpEnableEXT", unsafe unsafeBitCast(venus_vkCmdSetLogicOpEnableEXT as PFN_vkCmdSetLogicOpEnableEXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetPatchControlPointsEXT", unsafe unsafeBitCast(venus_vkCmdSetPatchControlPointsEXT as PFN_vkCmdSetPatchControlPointsEXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetPolygonModeEXT", unsafe unsafeBitCast(venus_vkCmdSetPolygonModeEXT as PFN_vkCmdSetPolygonModeEXT, to: PFN_vkVoidFunction.self)),
   ("vkCmdSetPrimitiveRestartEnable", unsafe unsafeBitCast(venus_vkCmdSetPrimitiveRestartEnable as PFN_vkCmdSetPrimitiveRestartEnable, to: PFN_vkVoidFunction.self)),
   ("vkCmdSetPrimitiveTopology", unsafe unsafeBitCast(venus_vkCmdSetPrimitiveTopology as PFN_vkCmdSetPrimitiveTopology, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetProvokingVertexModeEXT", unsafe unsafeBitCast(venus_vkCmdSetProvokingVertexModeEXT as PFN_vkCmdSetProvokingVertexModeEXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetRasterizationSamplesEXT", unsafe unsafeBitCast(venus_vkCmdSetRasterizationSamplesEXT as PFN_vkCmdSetRasterizationSamplesEXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetRasterizationStreamEXT", unsafe unsafeBitCast(venus_vkCmdSetRasterizationStreamEXT as PFN_vkCmdSetRasterizationStreamEXT, to: PFN_vkVoidFunction.self)),
   ("vkCmdSetRasterizerDiscardEnable", unsafe unsafeBitCast(venus_vkCmdSetRasterizerDiscardEnable as PFN_vkCmdSetRasterizerDiscardEnable, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetSampleLocationsEnableEXT", unsafe unsafeBitCast(venus_vkCmdSetSampleLocationsEnableEXT as PFN_vkCmdSetSampleLocationsEnableEXT, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetSampleMaskEXT", unsafe unsafeBitCast(venus_vkCmdSetSampleMaskEXT as PFN_vkCmdSetSampleMaskEXT, to: PFN_vkVoidFunction.self)),
   ("vkCmdSetScissor", unsafe unsafeBitCast(venus_vkCmdSetScissor as PFN_vkCmdSetScissor, to: PFN_vkVoidFunction.self)),
   ("vkCmdSetScissorWithCount", unsafe unsafeBitCast(venus_vkCmdSetScissorWithCount as PFN_vkCmdSetScissorWithCount, to: PFN_vkVoidFunction.self)),
   ("vkCmdSetStencilCompareMask", unsafe unsafeBitCast(venus_vkCmdSetStencilCompareMask as PFN_vkCmdSetStencilCompareMask, to: PFN_vkVoidFunction.self)),
@@ -1253,6 +1390,7 @@ let venusEntries: [(name: StaticString, function: PFN_vkVoidFunction)] = [
   ("vkCmdSetStencilReference", unsafe unsafeBitCast(venus_vkCmdSetStencilReference as PFN_vkCmdSetStencilReference, to: PFN_vkVoidFunction.self)),
   ("vkCmdSetStencilTestEnable", unsafe unsafeBitCast(venus_vkCmdSetStencilTestEnable as PFN_vkCmdSetStencilTestEnable, to: PFN_vkVoidFunction.self)),
   ("vkCmdSetStencilWriteMask", unsafe unsafeBitCast(venus_vkCmdSetStencilWriteMask as PFN_vkCmdSetStencilWriteMask, to: PFN_vkVoidFunction.self)),
+  ("vkCmdSetTessellationDomainOriginEXT", unsafe unsafeBitCast(venus_vkCmdSetTessellationDomainOriginEXT as PFN_vkCmdSetTessellationDomainOriginEXT, to: PFN_vkVoidFunction.self)),
   ("vkCmdSetViewport", unsafe unsafeBitCast(venus_vkCmdSetViewport as PFN_vkCmdSetViewport, to: PFN_vkVoidFunction.self)),
   ("vkCmdSetViewportWithCount", unsafe unsafeBitCast(venus_vkCmdSetViewportWithCount as PFN_vkCmdSetViewportWithCount, to: PFN_vkVoidFunction.self)),
   ("vkCmdUpdateBuffer", unsafe unsafeBitCast(venus_vkCmdUpdateBuffer as PFN_vkCmdUpdateBuffer, to: PFN_vkVoidFunction.self)),

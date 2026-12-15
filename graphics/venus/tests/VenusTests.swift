@@ -299,4 +299,45 @@ func bytes(_ text: String) -> [UInt8] { text.split(separator: " ").map { UInt8($
     #expect(swift == (try read("graphics/venus/lib/generated/Protocol.swift")), "regenerate: vkgen --venus")
     #expect(entries == (try read("graphics/venus/driver/generated/Entries.swift")), "regenerate: vkgen --venus")
   }
+
+  /// The states of VK_EXT_extended_dynamic_state2 and _3 that the layer sends a host (a pipeline's blend, mask and polygon mode left to
+  /// commands) are commands the renderer dispatches: each has its command type below the renderer's last (`venusMaxCommandType`), is
+  /// in the protocol, and goes on the wire as its type, its flags and the command buffer's id, then its parameters.
+  @Test func theExtendedDynamicStateCommandsAreOnTheWire() {
+    let commandBuffer = FakeObject(7)
+    let types: [(name: String, type: Int)] = [
+      ("vkCmdSetLogicOpEXT", 234), ("vkCmdSetPolygonModeEXT", 258), ("vkCmdSetSampleMaskEXT", 260), ("vkCmdSetColorBlendEquationEXT", 265),
+    ]
+    for t in types { #expect(t.type <= venusMaxCommandType, "\(t.name)") }
+    #expect(venusRendererExtensions.contains("VK_EXT_extended_dynamic_state2") && venusRendererExtensions.contains("VK_EXT_extended_dynamic_state3"))
+    func head(_ e: VenusEncoder, _ type: Int) -> Bool {
+      var expected: [UInt8] = []
+      withUnsafeBytes(of: UInt32(type).littleEndian) { expected += $0 }
+      expected += [0, 0, 0, 0]
+      withUnsafeBytes(of: UInt64(7).littleEndian) { expected += $0 }
+      return Array(e.bytes[..<16]) == expected
+    }
+    var logic = VenusEncoder()
+    Venus.vkCmdSetLogicOpEXT(&logic, reply: false, commandBuffer.handle, VK_LOGIC_OP_XOR)
+    #expect(head(logic, 234) && logic.count == 16 + 4)
+    var polygon = VenusEncoder()
+    Venus.vkCmdSetPolygonModeEXT(&polygon, reply: false, commandBuffer.handle, VK_POLYGON_MODE_LINE)
+    #expect(head(polygon, 258) && polygon.count == 16 + 4)
+    // A sample mask is an array of as many words as the samples need (one for each 32), after the count.
+    var words: [VkSampleMask] = [0x5, 0x3]
+    var mask = VenusEncoder()
+    words.withUnsafeBufferPointer {
+      Venus.vkCmdSetSampleMaskEXT(&mask, reply: false, commandBuffer.handle, VK_SAMPLE_COUNT_64_BIT, $0.baseAddress)
+    }
+    #expect(head(mask, 260))
+    #expect(mask.count > 16 + 4 + 2 * 4)
+    // The equations are structs in an array: the first target, the count, then the marker and each equation's six members.
+    var equations = [VkColorBlendEquationEXT](repeating: VkColorBlendEquationEXT(), count: 2)
+    var blend = VenusEncoder()
+    equations.withUnsafeBufferPointer {
+      Venus.vkCmdSetColorBlendEquationEXT(&blend, reply: false, commandBuffer.handle, 1, 2, $0.baseAddress)
+    }
+    #expect(head(blend, 265))
+    #expect(blend.count >= 16 + 4 + 4 + 8 + 2 * 6 * 4)
+  }
 }

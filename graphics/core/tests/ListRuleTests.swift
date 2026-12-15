@@ -698,7 +698,7 @@ private func list(_ body: (inout GPUCommandList) -> Void) -> GPUCommandList {
     for (name, change, off) in all {
       #expect(verdict(inPass { $0.setState(change) }) == "ok", "\(name) in a pass")
       #expect(verdict(list { $0.setState(change) }) == "invalid", "\(name) outside a pass")
-      #expect(verdict(inPass { $0.setState(change) }, without { $0.extendedDynamicState = false }) == "unsupported", "\(name) without the feature")
+      #expect(verdict(inPass { $0.setState(change) }, without { $0.dynamicStates = DynamicStates() }) == "unsupported", "\(name) without the feature")
       #expect(verdict(inPass { $0.setState(change) }, without { $0.dynamicState = false }) == "unsupported", "\(name) without dynamic state")
       if let off { #expect(verdict(inPass { $0.setState(change) }, without(off)) == "unsupported", "\(name) without what it needs") }
     }
@@ -717,12 +717,44 @@ private func list(_ body: (inout GPUCommandList) -> Void) -> GPUCommandList {
     #expect(verdict(inPass { $0.setState(.blendEquation(first: 0, [equation])) }, without { $0.dualSourceBlend = false }) == "unsupported")
   }
 
+  @Test func aMaskNamesTheStatesADeviceTakes() throws {
+    // Vulkan 1.3's own set, as a device that has only that reports it: the logic operation and the third extension's states are not
+    // among them.
+    var core13 = fullLimits
+    core13.features.dynamicStates = .state1 | .state2
+    let gpu = fullDevice()
+    let target = try image(gpu, usage: .renderTarget)
+    func inPass(_ change: DynamicChange, _ l: DeviceLimits) -> String {
+      var l2 = GPUCommandList()
+      l2.render(colorPass(target)) { $0.setState(change) }
+      return l2.validate(limits: l) == nil ? "ok" : "refused"
+    }
+    #expect(inPass(.cullMode(.back), core13) == "ok")
+    #expect(inPass(.rasterizerDiscard(true), core13) == "ok")
+    #expect(inPass(.logicOp(.xor), core13) == "refused")
+    #expect(inPass(.polygonMode(.line), core13) == "refused")
+    #expect(inPass(.blendEnable(first: 0, [true]), core13) == "refused")
+    // A pipeline is held to the same set.
+    var d = GraphicsPipelineDescriptor(vertex: module, fragment: module, colorFormats: [.rgba8], dynamic: .cullMode | .depthBiasEnable)
+    #expect(d.check(limits: core13) == nil)
+    d.dynamic = .cullMode | .polygonMode
+    #expect(d.check(limits: core13) != nil)
+    d.dynamic = .cullMode | .state3
+    var third = core13
+    third.features.dynamicStates = .state1 | .state3
+    #expect(d.check(limits: third) == nil)
+    third.features.dynamicStates = .state1 | (.state3.subtracting(.writeMask))
+    #expect(d.check(limits: third) != nil)
+    #expect(DynamicStates.state1.isSubset(of: .extended) && DynamicStates.state3.isSubset(of: .extended))
+    #expect(!DynamicStates.state1.intersects(.state2) && !DynamicStates.state2.intersects(.state3))
+  }
+
   @Test func aPipelineThatLeavesTheExtendedStatesToCommandsNeedsTheFeature() throws {
     let gpu = fullDevice()
     var d = GraphicsPipelineDescriptor(vertex: module, fragment: module, colorFormats: [.rgba8], dynamic: .cullMode | .writeMask)
     #expect(d.check(limits: fullLimits) == nil)
     var lacking = fullLimits
-    lacking.features.extendedDynamicState = false
+    lacking.features.dynamicStates = DynamicStates()
     #expect(d.check(limits: lacking) != nil)
     // The first seven are as they were.
     d.dynamic = .blendConstants | .lineWidth

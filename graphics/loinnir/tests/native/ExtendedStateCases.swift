@@ -24,24 +24,30 @@ extension CoreCases {
     static let over = ColorBlendEquation(srcColor: .srcAlpha, dstColor: .oneMinusSrcAlpha, colorOp: .add, srcAlpha: .one,
                                          dstAlpha: .oneMinusSrcAlpha, alphaOp: .add)
 
-    func apply(_ c: inout GPUCommandList) {
+    func apply(_ c: inout GPUCommandList, blends: Bool) {
       c.setState(.cullMode(cull))
       c.setState(.frontFace(front))
       c.setState(.depthTest(depthTest))
       c.setState(.depthWrite(depthWrite))
       c.setState(.depthCompare(compare))
       c.setState(.rasterizerDiscard(discard))
-      c.setState(.blendEnable(first: 0, [blend]))
-      c.setState(.blendEquation(first: 0, [Self.over]))
-      c.setState(.writeMask(first: 0, [mask]))
+      if blends {
+        c.setState(.blendEnable(first: 0, [blend]))
+        c.setState(.blendEquation(first: 0, [Self.over]))
+        c.setState(.writeMask(first: 0, [mask]))
+      }
     }
   }
 
   func extendedStateCases() throws(GPUError) -> Int {
-    guard f.extendedDynamicState, f.generalBlend, f.cullModes, f.rasterizerDiscard, f.depth, let format = depthFormat() else {
+    let culls: DynamicStates = .cullMode | .frontFace | .depthTest | .depthWrite | .depthCompare | .rasterizerDiscard
+    let blendStates: DynamicStates = .blendEnable | .blendEquation | .writeMask
+    guard f.dynamicStates.contains(culls), f.cullModes, f.rasterizerDiscard, f.depth, let format = depthFormat() else {
       skip("extended dynamic state", "the device doesn't take it")
       return 0
     }
+    // The blends are the third extension's states, which a device may not take though it takes the rest.
+    let blends = f.dynamicStates.contains(blendStates) && f.generalBlend
     let tiles = 11
     let width = 4 * tiles
     let green = Self.green, blue = Self.blue, red = Self.red
@@ -69,59 +75,59 @@ extension CoreCases {
       tile(0)
       var v = ExtendedValues()
       v.mask = .red | .green
-      v.apply(&c)
+      v.apply(&c, blends: blends)
       draw(pso, 3)
       // 1 and 2: the blend on, the pass's equation (source alpha over), and off.
       tile(1)
       v = ExtendedValues()
       v.blend = true
-      v.apply(&c)
+      v.apply(&c, blends: blends)
       draw(pso, 4)
       tile(2)
       v.blend = false
-      v.apply(&c)
+      v.apply(&c, blends: blends)
       draw(pso, 4)
       // 3, 4 and 5: a depth written by one draw and tested by the next, farther (fails), nearer (passes), and with the test off.
       tile(3)
       v = ExtendedValues()
       v.depthTest = true
       v.depthWrite = true
-      v.apply(&c)
+      v.apply(&c, blends: blends)
       draw(pso, 0)
       v.depthWrite = false
       v.compare = .less
-      v.apply(&c)
+      v.apply(&c, blends: blends)
       draw(pso, 1)
       tile(4)
       v.depthWrite = true
       v.compare = .always
-      v.apply(&c)
+      v.apply(&c, blends: blends)
       draw(pso, 0)
       v.depthWrite = false
       v.compare = .less
-      v.apply(&c)
+      v.apply(&c, blends: blends)
       draw(pso, 2)
       tile(5)
       v.depthWrite = true
       v.compare = .always
-      v.apply(&c)
+      v.apply(&c, blends: blends)
       draw(pso, 0)
       v.depthTest = false
-      v.apply(&c)
+      v.apply(&c, blends: blends)
       draw(pso, 1)
       // 6: green, then a red that is discarded.
       tile(6)
       v = ExtendedValues()
-      v.apply(&c)
+      v.apply(&c, blends: blends)
       draw(pso, 3)
       v.discard = true
-      v.apply(&c)
+      v.apply(&c, blends: blends)
       draw(pso, 0)
       // 7: culled by the pass's cull mode (back, counter-clockwise front); 8: the same by a pipeline that says it.
       tile(7)
       v = ExtendedValues()
       v.cull = .back
-      v.apply(&c)
+      v.apply(&c, blends: blends)
       draw(pso, 5)
       draw(pso, 6)
       tile(8)
@@ -130,24 +136,26 @@ extension CoreCases {
       // 9: the other face culled; 10: the back culled with the front face the other way, which is the same.
       tile(9)
       v.cull = .front
-      v.apply(&c)
+      v.apply(&c, blends: blends)
       draw(pso, 5)
       draw(pso, 6)
       tile(10)
       v.cull = .back
       v.front = .clockwise
-      v.apply(&c)
+      v.apply(&c, blends: blends)
       draw(pso, 5)
       draw(pso, 6)
     }
     let px = try readBack(list, target)
     var failed = 0
     func inTile(_ x: Int, _ i: Int) -> Bool { x / 4 == i }
-    failed += softJudge("extended state: a write mask of red and green keeps blue and alpha", px, width, 4) { x, _ in
-      inTile(x, 0) ? [0, 255, 255, 255] : nil
-    }
-    failed += softJudge("extended state: blend on over the pass's equation, and off, between draws", px, width, 4, tolerance: 1) { x, _ in
-      inTile(x, 1) ? [128, 0, 128, 255] : inTile(x, 2) ? [255, 0, 0, 128] : nil
+    if blends {
+      failed += softJudge("extended state: a write mask of red and green keeps blue and alpha", px, width, 4) { x, _ in
+        inTile(x, 0) ? [0, 255, 255, 255] : nil
+      }
+      failed += softJudge("extended state: blend on over the pass's equation, and off, between draws", px, width, 4, tolerance: 1) { x, _ in
+        inTile(x, 1) ? [128, 0, 128, 255] : inTile(x, 2) ? [255, 0, 0, 128] : nil
+      }
     }
     failed += softJudge("extended state: depth written, then a farther and a nearer rectangle tested, then no test", px, width, 4) { x, _ in
       inTile(x, 3) ? red : inTile(x, 4) ? green : inTile(x, 5) ? green : nil

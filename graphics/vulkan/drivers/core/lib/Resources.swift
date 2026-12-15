@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // Memory, buffers, images, views and samplers (D174 step 5, part 3). A `VkBuffer` is its memory plus an offset; a
-// `VkImage` is a core image made at `vkCreateImage`, and binding memory to it records nothing; a view or a sampler
+// `VkImage` is a core image made at `vkCreateImage`, and binding memory to it records nothing (a LINEAR image is a placed image,
+// and binding puts it in the memory); a view or a sampler
 // that the heap reaches takes its slot when it is made. A sparse buffer is the core's sparse buffer, made with the
 // `VkBuffer`, and a sparse image the core's sparse image; their pages are bound by `vkQueueBindSparse` (Sync.swift).
 
@@ -289,7 +290,14 @@ final class ImageObject: CoreObject {
 /// Binds `image` to `memory` at `offset`. The core's images have memory of their own (the requirements are nominal), so what
 /// aliases is what is bound to the same place and made alike: such an image reads the texels of the one before it, so it takes that
 /// image's. Where the images differ, or overlap by a different offset, they stay apart.
-func bindImage(_ image: ImageObject, memory: VkDeviceMemory?, offset: UInt64) {
+func bindImage(_ image: ImageObject, memory: VkDeviceMemory?, offset: UInt64) -> VkResult {
+  // A placed image is put in the memory: what aliases is what the core places at one offset.
+  if image.image.descriptor.placed {
+    guard let m = unsafe Handle.get(memory, MemoryObject.self) else { return VK_ERROR_INITIALIZATION_FAILED }
+    do throws(GPUError) { try image.device.gpu.place(image.image, in: m.gpu, offset: Int(offset)) } catch { return vkResult(error) }
+    image.device.state.run { image.bound = (unsafe UInt(bitPattern: memory), offset) }
+    return VK_SUCCESS
+  }
   let place = (memory: unsafe UInt(bitPattern: memory), offset: offset)
   let d = image.device
   var alias: ImageObject?
@@ -303,10 +311,11 @@ func bindImage(_ image: ImageObject, memory: VkDeviceMemory?, offset: UInt64) {
     }
     if !d.boundImages.contains(where: { $0 === image }) { d.boundImages.append(image) }
   }
-  guard let alias, image.shared.users == 1 else { return }
+  guard let alias, image.shared.users == 1 else { return VK_SUCCESS }
   d.gpu.destroy(image.image)
   alias.shared.users += 1
   image.shared = alias.shared
+  return VK_SUCCESS
 }
 
 /// The core's usage for a Vulkan image's, or nil where it names one the core hasn't.
@@ -357,10 +366,12 @@ func core_vkCreateImage(_ device: VkDevice?, _ pCreateInfo: UnsafePointer<VkImag
     return VK_ERROR_FEATURE_NOT_PRESENT
   }
   let sparse = unsafe sparseFlags(c.flags, binding: binding, residency: residency, aliased: aliased) ?? SparseFlags()
-  guard unsafe c.tiling == VK_IMAGE_TILING_OPTIMAL else {
-    say("unsupported: a linear image")
+  // A linear image is the core's placed image: its texels are put in memory the application maps (bindImage).
+  guard unsafe c.tiling == VK_IMAGE_TILING_OPTIMAL || c.tiling == VK_IMAGE_TILING_LINEAR else {
+    say("unsupported: an image of a tiling past optimal and linear")
     return VK_ERROR_FEATURE_NOT_PRESENT
   }
+  let placed = unsafe c.tiling == VK_IMAGE_TILING_LINEAR
   guard let format = unsafe pixelFormat(c.format) else {
     say(unsafe "unsupported: an image of format \(c.format.rawValue)")
     return VK_ERROR_FORMAT_NOT_SUPPORTED
@@ -383,7 +394,7 @@ func core_vkCreateImage(_ device: VkDevice?, _ pCreateInfo: UnsafePointer<VkImag
   }
   let descriptor = unsafe ImageDescriptor(
     format: format, width: Int32(c.extent.width), height: Int32(c.extent.height), depth: depth, mipLevels: c.mipLevels,
-    layers: c.arrayLayers, samples: c.samples.rawValue, dimension: dimension, usage: usage, sparse: sparse)
+    layers: c.arrayLayers, samples: c.samples.rawValue, dimension: dimension, usage: usage, sparse: sparse, placed: placed)
   do throws(GPUError) {
     let image = try d.gpu.makeImage(descriptor)
     let mutable = unsafe c.flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT.rawValue != 0
@@ -404,6 +415,11 @@ func core_vkDestroyImage(_ device: VkDevice?, _ image: VkImage?, _ pAllocator: U
 /// An image's memory is the device's: the requirements are nominal (every texel of every mip level and layer, in any
 /// type), and binding keeps nothing.
 func imageRequirements(_ i: ImageObject) -> VkMemoryRequirements {
+  // A placed image: the core says how much memory, and how it is aligned; any of the types may hold it (the device says at `place`).
+  if i.image.descriptor.placed, let need = try? i.device.gpu.placedRequirements(i.image) {
+    let a = UInt64(max(need.alignment, 1))
+    return VkMemoryRequirements(size: (UInt64(need.size) + a - 1) / a * a, alignment: a, memoryTypeBits: MemoryTypes.allBits)
+  }
   // A sparse image: its opaque range in the core's pages, bound from the device's own memory.
   if !i.image.descriptor.sparse.isEmpty, let need = try? i.device.gpu.sparseRequirements(i.image) {
     let page = UInt64(max(need.pageBytes, 1))
@@ -499,14 +515,16 @@ func core_vkGetImageSparseMemoryRequirements2(_ device: VkDevice?, _ pInfo: Unsa
 
 func core_vkBindImageMemory(_ device: VkDevice?, _ image: VkImage?, _ memory: VkDeviceMemory?, _ memoryOffset: VkDeviceSize) -> VkResult {
   guard let i = unsafe Handle.get(image, ImageObject.self) else { return VK_ERROR_INITIALIZATION_FAILED }
-  unsafe bindImage(i, memory: memory, offset: UInt64(memoryOffset))
-  return VK_SUCCESS
+  return unsafe bindImage(i, memory: memory, offset: UInt64(memoryOffset))
 }
 
 func core_vkBindImageMemory2(_ device: VkDevice?, _ bindInfoCount: UInt32, _ pBindInfos: UnsafePointer<VkBindImageMemoryInfo>?) -> VkResult {
   for k in 0..<Int(bindInfoCount) {
     guard let i = unsafe Handle.get(pBindInfos![k].image, ImageObject.self) else { return VK_ERROR_INITIALIZATION_FAILED }
-    if let memory = unsafe pBindInfos![k].memory { unsafe bindImage(i, memory: memory, offset: UInt64(unsafe pBindInfos![k].memoryOffset)) }
+    if let memory = unsafe pBindInfos![k].memory {
+      let r = unsafe bindImage(i, memory: memory, offset: UInt64(unsafe pBindInfos![k].memoryOffset))
+      if r != VK_SUCCESS { return r }
+    }
   }
   return VK_SUCCESS
 }

@@ -220,7 +220,9 @@ func clientExtensions(_ context: VenusContext) -> [StaticString] {
 /// number: their structs are on the wire (venusRendererExtensions), and
 /// the driver adds nothing of its own to them. Each is offered where the
 /// renderer's device offers it and its protocol carries it.
-let forwardedExtensions: [(name: StaticString, number: Int)] = [("VK_EXT_custom_border_color", 288)]
+let forwardedExtensions: [(name: StaticString, number: Int)] = [
+  ("VK_EXT_custom_border_color", 288), ("VK_EXT_extended_dynamic_state2", 378), ("VK_EXT_extended_dynamic_state3", 456),
+]
 
 /// Whether the bytes of `name` (no terminator) are `s`'s.
 func sameName(_ name: [UInt8], _ s: StaticString) -> Bool {

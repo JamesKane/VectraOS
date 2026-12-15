@@ -55,6 +55,7 @@ extension Prep {
   }
 
   private static func guardAccess(_ f: inout Function, block b: Int, at pos: Int, users: [Int]) {
+    let (b, pos) = f.isolateLoopHeader(b, at: pos)
     let accessId = f.blocks[b].insts[pos]
     let first = f.insts[accessId]
     let rest = Array(f.blocks[b].insts[(pos + 1)...]).filter { !users.contains($0) }

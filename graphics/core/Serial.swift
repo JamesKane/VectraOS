@@ -179,6 +179,18 @@ public final class SerialDevice: GPUDevice, @unchecked Sendable {
   {
     gate.run { inner.sparseImageFormats(format, dimension: dimension, samples: samples, usage: usage) }
   }
+
+  public func placedRequirements(_ image: GPUImage) throws(GPUError) -> PlacedRequirements {
+    try gate.call { () throws(GPUError) in try inner.placedRequirements(image) }
+  }
+
+  public func placedLayout(_ image: GPUImage, aspect: ImageAspects, mip: UInt32, layer: UInt32) throws(GPUError) -> PlacedLayout {
+    try gate.call { () throws(GPUError) in try inner.placedLayout(image, aspect: aspect, mip: mip, layer: layer) }
+  }
+
+  public func place(_ image: GPUImage, in memory: GPUMemory, offset: Int) throws(GPUError) {
+    try gate.call { () throws(GPUError) in try inner.place(image, in: memory, offset: offset) }
+  }
 }
 
 #endif // !hasFeature(Embedded)

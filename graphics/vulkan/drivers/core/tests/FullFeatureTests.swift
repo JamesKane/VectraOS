@@ -958,6 +958,34 @@ extension VulkanCoreDriverTests {
     #expect(buildPipeline(old, old.pipelineLayout([]), renderPass(old), p).0 == VK_ERROR_FEATURE_NOT_PRESENT)
   }
 
+  @Test func extendedDynamicStateIsSentWhereItDiffersOnAPartialMask() throws {
+    // A device that takes Vulkan 1.3's states only: its features and extensions say so, and a pipeline naming another is refused.
+    var limits = FakeGPU.fullLimits()
+    limits.features.dynamicStates = .state1 | .state2
+    let vk = VK(gpu: FakeGPU(limits: limits))
+    let layout = vk.pipelineLayout([])
+    let (_, pass) = makePass(vk, [vk.attachment(VK_FORMAT_R8G8B8A8_UNORM)], [SubpassSpec(colors: [0])])
+    var taken = Pieces()
+    taken.dynamic += [VK_DYNAMIC_STATE_CULL_MODE, VK_DYNAMIC_STATE_RASTERIZER_DISCARD_ENABLE, VK_DYNAMIC_STATE_DEPTH_BIAS_ENABLE]
+    #expect(buildPipeline(vk, layout, pass, taken).0 == VK_SUCCESS)
+    #expect(vk.gpu.graphicsPipelines.last?.dynamic == .cullMode | .rasterizerDiscard | .depthBiasEnable)
+    for state in [VK_DYNAMIC_STATE_LOGIC_OP_EXT, VK_DYNAMIC_STATE_POLYGON_MODE_EXT, VK_DYNAMIC_STATE_COLOR_BLEND_ENABLE_EXT,
+                  VK_DYNAMIC_STATE_SAMPLE_MASK_EXT] {
+      var refused = Pieces()
+      refused.dynamic += [VK_DYNAMIC_STATE_CULL_MODE, state]
+      #expect(buildPipeline(vk, layout, pass, refused).0 == VK_ERROR_FEATURE_NOT_PRESENT, "\(state.rawValue)")
+    }
+    let names = extensions(of: vk.gpu).map { $0.name }
+    #expect(names.contains("VK_EXT_extended_dynamic_state") && names.contains("VK_EXT_extended_dynamic_state2"))
+    #expect(!names.contains("VK_EXT_extended_dynamic_state3"))
+    // The features it reports are the mask's.
+    var out = VkPhysicalDeviceExtendedDynamicState2FeaturesEXT()
+    unsafe withUnsafeMutablePointer(to: &out) { p in
+      unsafe featureStructure(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_2_FEATURES_EXT)?.fill(UnsafeMutableRawPointer(p), limits.features)
+    }
+    #expect(out.extendedDynamicState2 == 1 && out.extendedDynamicState2LogicOp == 0)
+  }
+
   @Test func extendedDynamicStateIsSentWhereItDiffers() throws {
     let vk = fullVK()
     let layout = vk.pipelineLayout([])

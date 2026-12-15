@@ -80,10 +80,11 @@ func extensions(of gpu: (any GPUDevice)?) -> [(name: String, version: UInt32)] {
   out.append(("VK_EXT_private_data", 1))
   if let gpu, gpu.limits.features.customBorderColor { out.append(("VK_EXT_custom_border_color", 12)) }
   // The state a pipeline leaves to commands, where the device takes it (Vulkan 1.3's own set needs no extension).
-  if let gpu, gpu.limits.features.extendedDynamicState {
-    out.append(("VK_EXT_extended_dynamic_state", 1))
-    out.append(("VK_EXT_extended_dynamic_state2", 1))
-    out.append(("VK_EXT_extended_dynamic_state3", 2))
+  if let gpu {
+    let states = gpu.limits.features.dynamicStates
+    if states.contains(.state1) { out.append(("VK_EXT_extended_dynamic_state", 1)) }
+    if states.contains(.state2) { out.append(("VK_EXT_extended_dynamic_state2", 1)) }
+    if states.intersects(.state3) { out.append(("VK_EXT_extended_dynamic_state3", 2)) }
   }
   // Queue priorities (D198), where the device has more than one.
   if let gpu, hasGlobalPriorities(gpu) {
@@ -430,7 +431,9 @@ func core_vkGetPhysicalDeviceImageFormatProperties(_ physicalDevice: VkPhysicalD
     return VK_ERROR_INITIALIZATION_FAILED
   }
   // A combination the device doesn't support comes back with every member zero.
-  guard tiling == VK_IMAGE_TILING_OPTIMAL, let props = imageFormatProperties(format, type, usage, flags, d.gpu.limits) else {
+  guard tiling == VK_IMAGE_TILING_OPTIMAL || tiling == VK_IMAGE_TILING_LINEAR,
+    let props = imageFormatProperties(format, type, usage, flags, d.gpu.limits, placed: tiling == VK_IMAGE_TILING_LINEAR)
+  else {
     unsafe p.pointee = VkImageFormatProperties()
     return VK_ERROR_FORMAT_NOT_SUPPORTED
   }
@@ -445,8 +448,9 @@ func core_vkGetPhysicalDeviceImageFormatProperties2(_ physicalDevice: VkPhysical
   guard let d = unsafe Handle.get(physicalDevice, PhysicalDeviceObject.self), let i = unsafe pImageFormatInfo,
     let p = unsafe pImageFormatProperties
   else { return VK_ERROR_INITIALIZATION_FAILED }
-  guard unsafe i.pointee.tiling == VK_IMAGE_TILING_OPTIMAL,
-    let props = unsafe imageFormatProperties(i.pointee.format, i.pointee.type, i.pointee.usage, i.pointee.flags, d.gpu.limits)
+  guard unsafe i.pointee.tiling == VK_IMAGE_TILING_OPTIMAL || i.pointee.tiling == VK_IMAGE_TILING_LINEAR,
+    let props = unsafe imageFormatProperties(i.pointee.format, i.pointee.type, i.pointee.usage, i.pointee.flags, d.gpu.limits,
+                                             placed: i.pointee.tiling == VK_IMAGE_TILING_LINEAR)
   else {
     unsafe p.pointee.imageFormatProperties = VkImageFormatProperties()
     return VK_ERROR_FORMAT_NOT_SUPPORTED
