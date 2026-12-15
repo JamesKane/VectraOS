@@ -38,6 +38,7 @@ Files with the same contents share one copy.
 ## library-note
 
 `vx library-note` writes C that records which build of each library <lib.so> a program or library was linked against, for linkmap(6)'s check.
+It fails where two of them define `td_vulkan_driver`: a program has one Vulkan driver (vulkanloader(2)).
 It reads each library's `DT_SONAME` and GNU build ID and writes, in <out.c>, a byte array in the section `.note.croi.libraries`: an ELF note for each library, of owner `croi` and type 0x100, whose descriptor is the build ID's length as a 32-bit word, the build ID, then the soname.
 The build compiles it into anything linked against libraries.
 A library without a build ID (one not linked with `--build-id`) or a soname is refused.
