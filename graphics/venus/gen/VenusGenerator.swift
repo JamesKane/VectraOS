@@ -31,7 +31,9 @@ public let venusSelection = VulkanSelection(
 /// The renderer's device extensions the client driver forwards where the
 /// renderer offers them (Driver.swift's `forwardedExtensions`): their structs
 /// go on the wire in chains like core ones.
-public let venusRendererExtensions = ["VK_EXT_custom_border_color"]
+public let venusRendererExtensions = [
+  "VK_EXT_custom_border_color", "VK_EXT_extended_dynamic_state2", "VK_EXT_extended_dynamic_state3",
+]
 
 /// Extensions the client driver implements itself (M5j): their types are in
 /// the header, but never on the wire (the renderer doesn't know them; their
