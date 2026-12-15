@@ -232,7 +232,7 @@ extension Parser {
   mutating func reference(_ v: Int, at: SourceLocation) -> Expr {
     let x = prog.variables[v]
     prog.variables[v].read = true
-    if x.storage != .local && x.storage != .param && x.storage != .constant && !uses.contains(v) { uses.append(v) }
+    if x.storage != .local && x.storage != .param && x.storage != .constant { noteUse(v) }
     var e = Expr(type: x.type, precision: x.precision, kind: .variable(v), at: at)
     if x.storage == .constant, let val = x.value { e.value = val }
     return e
@@ -260,7 +260,7 @@ extension Parser {
         return nil
       }
       prog.variables[v].written = true
-      if x.storage != .local && x.storage != .param && !uses.contains(v) { uses.append(v) }
+      if x.storage != .local && x.storage != .param { noteUse(v) }
       return v
     case .swizzle(let b, let c):
       for (i, a) in c.enumerated() where c[(i + 1)...].contains(a) {

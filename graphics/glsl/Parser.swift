@@ -160,7 +160,7 @@ struct Parser {
   mutating func checkName(_ t: Token) {
     if t.text.hasPrefix("gl_") {
       diags.error(t.at, "'\(t.text)': names beginning with gl_ are reserved")
-    } else if t.text.utf8.count > 1, Preprocessor(stage: prog.stage, diags: Diagnostics()).containsDoubleUnderscore(t.text) {
+    } else if t.text.utf8.count > 1, containsDoubleUnderscore(t.text) {
       diags.warning(t.at, "'\(t.text)': names containing __ are reserved")
     }
     if let old = scopes[scopes.count - 1][t.text] {

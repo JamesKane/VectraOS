@@ -277,15 +277,6 @@ struct Preprocessor {
     macros[n.text] = m
   }
 
-  func containsDoubleUnderscore(_ s: String) -> Bool {
-    var last: UInt8 = 0
-    for c in s.utf8 {
-      if c == 95 && last == 95 { return true }
-      last = c
-    }
-    return false
-  }
-
   func same(_ a: Macro, _ b: Macro) -> Bool {
     guard a.params == b.params, a.body.count == b.body.count else { return false }
     for (x, y) in zip(a.body, b.body) where x.text != y.text || (x.space != y.space) { return false }
@@ -601,4 +592,14 @@ private struct ExprParser {
     }
     return lhs
   }
+}
+
+/// The name has two underscores in a row (GLSL ES reserves such names).
+func containsDoubleUnderscore(_ s: String) -> Bool {
+  var last: UInt8 = 0
+  for c in s.utf8 {
+    if c == 95 && last == 95 { return true }
+    last = c
+  }
+  return false
 }

@@ -99,6 +99,7 @@ struct CodeGen {
   init(prog: Program, layout: StageLayout) {
     self.prog = prog
     self.layout = layout
+    for (i, m) in layout.blockMembers.enumerated() where blockIndex[m.name] == nil { blockIndex[m.name] = i }
   }
 
   // MARK: emitting
@@ -330,7 +331,7 @@ struct CodeGen {
     case .uniform:
       if prog.hasSampler(x.type) && std140(x.type).size == 0 {
         p = .sampler(x.name)
-      } else if let i = layout.blockMembers.firstIndex(where: { $0.name == x.name }) {
+      } else if let i = blockIndex[x.name] {
         p = .memory(blockVariable(), StorageClass.uniform, laid: true, prefix: [.member(i + 7)])
       } else {
         errors.append("uniform \(x.name) has no place in the block")
@@ -353,8 +354,10 @@ struct CodeGen {
     var ms: [UInt32] = []
     for _ in 0..<7 { ms.append(b.float) }
     var offsets: [Int] = (0..<7).map { $0 * 4 }
+    var uniformNamed: [String: Int] = [:]
+    for (i, x) in prog.variables.enumerated() where x.storage == .uniform && uniformNamed[x.name] == nil { uniformNamed[x.name] = i }
     for m in layout.blockMembers {
-      guard let v = prog.variables.firstIndex(where: { $0.storage == .uniform && $0.name == m.name }) else {
+      guard let v = uniformNamed[m.name] else {
         // The other stage's uniform: this stage declares a word at its offset (the members after it have theirs).
         ms.append(b.float)
         offsets.append(m.offset)

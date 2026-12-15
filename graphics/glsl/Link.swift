@@ -117,9 +117,11 @@ public func link(
   var varyings: [LinkedVarying] = []
   var location = 0
   var types: [GType] = []
+  var vertexVaryings: [String: Int] = [:]
+  for (i, y) in vp.variables.enumerated() where y.storage == .varying && vertexVaryings[y.name] == nil { vertexVaryings[y.name] = i }
   for v in fUsed where fp.variables[v].storage == .varying {
     let x = fp.variables[v]
-    guard let vi = vp.variables.firstIndex(where: { $0.storage == .varying && $0.name == x.name }) else {
+    guard let vi = vertexVaryings[x.name] else {
       d.error("varying '\(x.name)' is read by the fragment shader but not declared in the vertex shader")
       continue
     }
@@ -163,6 +165,15 @@ public func link(
   var binding = 1
   var samplerBindings: [String: Int] = [:]
   var stageSamplers = [0, 0]
+  /// The uniforms laid out so far, by name, each with the samplers it holds.
+  var laidOut: [String: Int] = [:]
+  // Each stage's uniforms by name (the first of a name), and which variables each stage reaches.
+  var uniformNamed: [[String: Int]] = [[:], [:]]
+  var reached: [[Bool]] = [[Bool](repeating: false, count: vp.variables.count), [Bool](repeating: false, count: fp.variables.count)]
+  for (si, p, used) in [(0, vp, vUsed), (1, fp, fUsed)] {
+    for (i, y) in p.variables.enumerated() where y.storage == .uniform && uniformNamed[si][y.name] == nil { uniformNamed[si][y.name] = i }
+    for v in used { reached[si][v] = true }
+  }
   for (si, p, used) in [(0, vp, vUsed), (1, fp, fUsed)] {
     let other = si == 0 ? fp : vp
     var vectors = 0
@@ -172,8 +183,8 @@ public func link(
       // uses the uniform). The precision qualifiers written must match where both use it (a warning otherwise); a
       // declaration that takes its stage's default precision has none, as in Mesa's link (a highp default in one stage
       // and a mediump default in the other link).
-      if let oi = other.variables.firstIndex(where: { $0.storage == .uniform && $0.name == x.name }),
-        si == 0 || !vUsed.contains(where: { vp.variables[$0].name == x.name && vp.variables[$0].storage == .uniform })
+      if let oi = uniformNamed[1 - si][x.name],
+        si == 0 || !(uniformNamed[0][x.name].map { reached[0][$0] } ?? false)
       {
         let y = other.variables[oi]
         if !Program.sameType(x.type, p, y.type, other) {
@@ -181,7 +192,7 @@ public func link(
           continue
         }
         if Parser.precisionBasic(x.type) != nil && x.declaredPrecision != y.declaredPrecision {
-          let bothUse = (si == 0 ? fUsed : vUsed).contains(oi)
+          let bothUse = reached[1 - si][oi]
           let msg = "uniform '\(x.name)' is declared \(x.declaredPrecision == .none ? "with no precision" : x.declaredPrecision.name) in the \(si == 0 ? "vertex" : "fragment") shader and \(y.declaredPrecision == .none ? "with none" : y.declaredPrecision.name) in the other"
           if bothUse {
             d.error(msg)
@@ -202,13 +213,13 @@ public func link(
       }
       var leaves: [ActiveUniform] = []
       let lay = p.std140(x.type)
-      let known = blockMembers.contains { $0.name == x.name } || uniforms.contains { $0.name == x.name || $0.name.hasPrefix(x.name + ".") || $0.name.hasPrefix(x.name + "[") }
-      if known {
-        for u in uniforms where u.isSampler && (u.name == x.name || u.name.hasPrefix(x.name + ".") || u.name.hasPrefix(x.name + "[")) {
-          stageSamplers[si] += u.arraySize
-        }
+      // The other stage's declaration of this uniform was laid out already: its samplers count for this stage too.
+      if let samplers = laidOut[x.name] {
+        stageSamplers[si] += samplers
         continue
       }
+      var samplers = 0
+      defer { laidOut[x.name] = samplers }
       var start = -1
       if lay.size > 0 {
         offset = roundUp(offset, lay.align)
@@ -226,6 +237,7 @@ public func link(
             samplerBindings[base] = binding + i
           }
           binding += u.arraySize
+          samplers += u.arraySize
           stageSamplers[si] += u.arraySize
         }
         uniforms.append(u)
