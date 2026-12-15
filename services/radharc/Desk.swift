@@ -86,6 +86,8 @@ final class Desk: @unchecked Sendable {
   /// nothing is arranged or kept).
   let bell: Handle = (try? Counter.create()) ?? Handle(raw: 0)
   var jobs: [DeskJob] = []
+  /// The Settings writes asked and not yet stored (`.store` jobs, queued or running).
+  var writes = PendingWrites()
   /// The layouts registered, by name (the worker keeps their channels),
   /// and those replaced by another of their name.
   var layouts: [String] = []
@@ -136,6 +138,7 @@ final class Desk: @unchecked Sendable {
   func ask(_ job: DeskJob) {
     // One arrange of a workspace waiting is enough.
     if case .arrange(let n) = job, jobs.contains(where: { if case .arrange(n) = $0 { true } else { false } }) { return }
+    if case .store(let area, _, _) = job { writes.asked(area) }
     jobs.append(job)
     try? Counter.add(bell, 1)
   }
@@ -248,17 +251,13 @@ func runDesk(_ state: State, _ ns: Namespace) {
         }
       case .store(let area, let name, let value):
         if !Settings.store(area, name, value, ns) { print("radharc: can't keep \(name)") }
+        state.lock.withLock { state.desk.writes.finished(area) }
       case .serve(let a):
         a.serve(a.raw, a.recorded)
       case .theme:
-        // A write to Appearance or Workspaces still to come would make what
+        // A write to Appearance or Workspaces queued or running would make what
         // is read now stale; its watch event asks again.
-        let pending = state.lock.withLock {
-          state.desk.jobs.contains { j in
-            if case .store(let area, _, _) = j { return same(area, "Appearance") || same(area, "Workspaces") }
-            return false
-          }
-        }
+        let pending = state.lock.withLock { state.desk.writes.holds(["Appearance", "Workspaces"]) }
         if !pending { settleTheme(state, ns) }
       }
     }
@@ -479,6 +478,13 @@ func settleTheme(_ state: State, _ ns: Namespace) {
 /// `Outputs:<id>:Scale`. With no volume, the scales stay as `ctl` left them.
 func settleScale(_ state: State, _ ns: Namespace) {
   guard (try? ns.open("/data")) != nil else { return }
+  let areas = ["Appearance", "Outputs"]
+  // What is read while a write to these areas is pending, or across one, is older than the write: the write's own
+  // watch event settles again.
+  let readAt = state.lock.withLock { () -> Int? in
+    state.desk.writes.holds(areas) ? nil : state.desk.writes.generation
+  }
+  guard let readAt else { return }
   var everywhere = 0
   if case .string(let s) = Settings.value(Settings.scale, ns), let p = UIScale.percent(word: s) { everywhere = p }
   var own: [(id: UInt32, percent: Int)] = []
@@ -491,6 +497,7 @@ func settleScale(_ state: State, _ ns: Namespace) {
     own.append((UInt32(parts[1].reduce(0) { $0 * 10 + Int($1 - 0x30) }), Int(p)))
   }
   state.lock.withLock {
+    guard state.desk.writes.allows(readAt: readAt, of: areas) else { return }
     let unchanged = own.count == state.scaleOf.count && own.allSatisfy { o in state.ownScale(o.id) == o.percent }
     guard everywhere != state.scaleEverywhere || !unchanged else { return }
     state.scaleEverywhere = everywhere
