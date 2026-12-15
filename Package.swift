@@ -541,7 +541,10 @@ let text: [Target] = [
   // vkGetInstanceProcAddr over a fake device.
   .target(name: "VulkanCoreDriver", dependencies: ["GPUCore", "TDVulkan", "VulkanLowering"], path: "graphics/vulkan/drivers/core",
           exclude: ["lowering", "tests"], sources: ["lib"], swiftSettings: tier0),
-  .testTarget(name: "VulkanCoreDriverTests", dependencies: ["VulkanCoreDriver", "GPUCore", "TDVulkan", "VulkanLowering"],
+  // Its tests, over a fake device, and whole over the Mali backend on a fake transport with the real lowering (D174 step
+  // 5): one target, since every test sets the process-wide CoreDriver statics. Host only.
+  .testTarget(name: "VulkanCoreDriverTests",
+              dependencies: ["VulkanCoreDriver", "GPUCore", "GPUCoreMali", "MaliFakeTransport", "TDVulkan", "VulkanLowering", "VulkanGen"],
               path: "graphics/vulkan/drivers/core/tests"),
   // The shader compiler (D174): the SPIR-V reader, the SSA IR with its
   // lowering and passes. Each GPU's backend is a target of its own in a
@@ -591,10 +594,6 @@ let text: [Target] = [
           exclude: ["native", "tests", "fake", "shaders"], sources: ["lib"], swiftSettings: tier0),
   // The fake transport the Mali backend's tests and the Vulkan layer's run it over (host only).
   .target(name: "MaliFakeTransport", dependencies: ["GPUCore", "GPUCoreMali"], path: "graphics/core/mali/fake"),
-  // The Vulkan layer over the Mali backend, with the real lowering (D174 step 5): host only.
-  .testTarget(name: "VulkanLayerTests",
-              dependencies: ["VulkanCoreDriver", "VulkanLowering", "GPUCore", "GPUCoreMali", "MaliFakeTransport", "TDVulkan"],
-              path: "graphics/vulkan/layer-tests"),
   // OpenGL ES 2.0 and EGL over the core (D183; gles(3), egl(3)): the state machine on GPUDevice and the lowering, its
   // C names exported. Hosted it has no platform (hosted/); its tests give it a fake device, and the Mali backend over the
   // fake transport, where the real lowering and the Valhall compiler take its pipelines.

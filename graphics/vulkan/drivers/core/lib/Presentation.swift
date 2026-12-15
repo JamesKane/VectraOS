@@ -2,7 +2,7 @@
 
 // Presentation (D174, "Presentation, as designed"; vulkansurface(2), vulkancore(2)): VK_KHR_surface, VK_KHR_swapchain and
 // our own VK_VECTRA_window_surface over the core.
-//  - A surface is a window of Radharc's, opened by `vkCreateVectraWindowSurface` through `CoreDriver.windowSystem` (the
+//  - A surface is a window of Radharc's, opened by `vkCreateVectraWindowSurfaceVECTRA` through `CoreDriver.windowSystem` (the
 //    registry gives the SDK's; a test gives a fake). The layer never touches the SDK or a VMO itself.
 //  - A swapchain is a ring of the core's present images (`GPUDevice.makePresentImage`): ordinary images the application
 //    renders into, whose pages are given to the window as its images. Presenting one is the GPU's copy for the window (where
@@ -166,7 +166,7 @@ func instanceExtensions() -> [(name: String, version: UInt32)] {
 
 private let vectraWindowSurfaceCreateInfoType = VkStructureType(rawValue: 1_899_999_000)
 
-func core_vkCreateVectraWindowSurface(_ instance: VkInstance?, _ pCreateInfo: UnsafePointer<VkVectraWindowSurfaceCreateInfo>?,
+func core_vkCreateVectraWindowSurfaceVECTRA(_ instance: VkInstance?, _ pCreateInfo: UnsafePointer<VkVectraWindowSurfaceCreateInfo>?,
                                       _ pAllocator: UnsafePointer<VkAllocationCallbacks>?,
                                       _ pSurface: UnsafeMutablePointer<VkSurfaceKHR?>?) -> VkResult
 {

@@ -40,7 +40,7 @@ extern PFN_vkVoidFunction vkGetInstanceProcAddr(VkInstance instance, const char 
   X(vkGetPhysicalDeviceSurfaceSupportKHR) X(vkGetPhysicalDeviceSurfaceCapabilitiesKHR)                                \
   X(vkGetPhysicalDeviceSurfaceFormatsKHR) X(vkGetPhysicalDeviceSurfacePresentModesKHR) X(vkCreateSwapchainKHR)        \
   X(vkDestroySwapchainKHR) X(vkGetSwapchainImagesKHR) X(vkAcquireNextImageKHR) X(vkQueuePresentKHR)                   \
-  X(vkEnumerateInstanceExtensionProperties) X(vkEnumerateDeviceExtensionProperties) X(vkCreateVectraWindowSurface)    \
+  X(vkEnumerateInstanceExtensionProperties) X(vkEnumerateDeviceExtensionProperties) X(vkCreateVectraWindowSurfaceVECTRA)    \
   X(vkPollVectraWindowEventsVECTRA) X(vkSetVectraWindowFullscreenVECTRA) X(vkResetCommandBuffer)
 
 static struct {
@@ -545,7 +545,7 @@ int main(void) {
   // The window, as a surface.
   VkVectraWindowSurfaceCreateInfo surface_info = {.sType = VK_STRUCTURE_TYPE_VECTRA_WINDOW_SURFACE_CREATE_INFO,
                                                   .pTitle = "vulkan-present", .width = window_width, .height = window_height};
-  if (!succeeded(vk.vkCreateVectraWindowSurface(instance, &surface_info, NULL, &surface), "vkCreateVectraWindowSurface")) return 1;
+  if (!succeeded(vk.vkCreateVectraWindowSurfaceVECTRA(instance, &surface_info, NULL, &surface), "vkCreateVectraWindowSurfaceVECTRA")) return 1;
   VkBool32 supported = VK_FALSE;
   vk.vkGetPhysicalDeviceSurfaceSupportKHR(physical, family, surface, &supported);
   check(supported == VK_TRUE, "the queue family presents to the surface");

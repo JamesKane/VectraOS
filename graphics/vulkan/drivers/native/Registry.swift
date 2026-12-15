@@ -11,7 +11,6 @@ import VenusClient
 #endif
 
 @_silgen_name("td_vulkan_driver")
-public func tdVulkanDriver(_ index: Int) -> (@convention(c) (OpaquePointer?, UnsafePointer<CChar>?) -> UnsafeRawPointer?)? {
-  guard index == 0 else { return nil }
+public func tdVulkanDriver() -> (@convention(c) (OpaquePointer?, UnsafePointer<CChar>?) -> UnsafeRawPointer?)? {
   return unsafe connectVenus()
 }

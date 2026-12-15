@@ -162,7 +162,7 @@ graphics/vulkan/drivers/core/	all	VulkanCoreDriverTests	boot-venus	man
 graphics/mali/	all	MaliCoreTests,GPUCoreMaliTests	boot-board	man
 graphics/loinnir/	all	LoinnirTests,GPUCoreTests	boot-venus,boot-board	man
 graphics/core/	all	GPUCoreTests,GPUCoreMaliTests,LoinnirTests	boot-venus,boot-board	man
-graphics/core/mali/	all	GPUCoreMaliTests,GPUCoreTests,VulkanLayerTests,GLESTests	boot-board	man
+graphics/core/mali/	all	GPUCoreMaliTests,GPUCoreTests,VulkanCoreDriverTests,GLESTests	boot-board	man
 graphics/venus/	all	VenusTests,VenusDriverTests,LoinnirTests	boot-venus	man
 graphics/compiler/	all	ShaderCompilerTests,ValhallBackendTests,ValhallAluTests,VulkanLoweringTests,GPUCoreMaliTests,GLSLTests	boot-venus	man
 graphics/compiler/testkit/	-	ShaderCompilerTests,ValhallBackendTests,ValhallAluTests,VulkanLoweringTests	-	-
@@ -172,8 +172,7 @@ graphics/compiler/valhall/	all	ValhallISATests	boot-venus	man
 graphics/compiler/valhall/alu/	-	ValhallAluTests	-	man
 graphics/vulkan/drivers/core/lowering/	all	VulkanLoweringTests,GLESTests	boot-venus	man
 graphics/glsl/	all	GLSLTests,GLESTests	-	man
-graphics/vulkan/layer-tests/	-	VulkanLayerTests	-	-
-graphics/core/mali/fake/	-	GPUCoreMaliTests,VulkanLayerTests,GLESTests	-	-
+graphics/core/mali/fake/	-	GPUCoreMaliTests,VulkanCoreDriverTests,GLESTests	-	-
 graphics/gles/	all	GLESTests	boot-venus,boot-board	man
 graphics/gles/tests/	-	GLESTests	-	-
 tools/iconsgen/	-	UICoreTests	-	man

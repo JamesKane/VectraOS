@@ -35,9 +35,20 @@ func elf2efiCommand(_ args: [String]) -> Bool {
 func libraryNoteCommand(_ args: [String]) -> Bool {
   guard args.count >= 2 else { fail("usage: vx library-note OUT.c LIB.so...") }
   var libraries: [(soname: [UInt8], buildID: [UInt8])] = []
+  // One Vulkan driver a program: the dynamic linker would take the first of two, silently.
+  var registry: [UInt8]?
   for path in args.dropFirst() {
     do {
-      libraries.append(try sonameAndBuildID(readBytes(path)))
+      let elf = readBytes(path)
+      let library = try sonameAndBuildID(elf)
+      libraries.append(library)
+      if try definesDynamicSymbol(elf, Array(vulkanRegistrySymbol.utf8)) {
+        if let registry, registry != library.soname {
+          fail("library-note: two Vulkan driver registries: \(String(decoding: registry, as: UTF8.self)) and "
+            + "\(String(decoding: library.soname, as: UTF8.self)) both define \(vulkanRegistrySymbol)")
+        }
+        registry = library.soname
+      }
     } catch {
       fail("library-note: \(path): \(error)")
     }

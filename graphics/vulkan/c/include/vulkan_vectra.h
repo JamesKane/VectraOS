@@ -5,8 +5,8 @@
 // placeholder that no Khronos extension holds. A port of a Vulkan program reaches the glass with this and VK_KHR_swapchain
 // and nothing else; no Wayland, X11 or Win32 surface exists on VectraOS.
 //
-// The extension names two instance commands and one create-info structure. The loader (our own) gives them out through
-// vkGetInstanceProcAddr; they are declared here, not in td_vulkan.h, which vkgen writes from Khronos's vk.xml.
+// The extension names three instance commands, a create-info structure and an event structure. The loader (our own,
+// vulkanloader(2)) gives the commands out through vkGetInstanceProcAddr; they are declared here, not in td_vulkan.h, which vkgen writes from Khronos's vk.xml.
 
 #ifndef VULKAN_VECTRA_H
 #define VULKAN_VECTRA_H
@@ -73,7 +73,7 @@ typedef struct VkVectraWindowEventVECTRA {
   uint32_t pressed;
 } VkVectraWindowEventVECTRA;
 
-typedef VkResult (VKAPI_PTR *PFN_vkCreateVectraWindowSurface)(VkInstance instance,
+typedef VkResult (VKAPI_PTR *PFN_vkCreateVectraWindowSurfaceVECTRA)(VkInstance instance,
     const VkVectraWindowSurfaceCreateInfo *pCreateInfo, const VkAllocationCallbacks *pAllocator, VkSurfaceKHR *pSurface);
 typedef VkResult (VKAPI_PTR *PFN_vkPollVectraWindowEventsVECTRA)(VkInstance instance, VkSurfaceKHR surface,
     uint32_t *pEventCount, VkVectraWindowEventVECTRA *pEvents);
@@ -81,8 +81,9 @@ typedef VkResult (VKAPI_PTR *PFN_vkSetVectraWindowFullscreenVECTRA)(VkInstance i
 
 #ifndef __swift__  // (the loader implements them in Swift)
 // Opens a window of Radharc's on the app's behalf and returns it as a surface. VK_ERROR_INITIALIZATION_FAILED if there is
-// no compositor, and VK_ERROR_EXTENSION_NOT_PRESENT if the instance was made without the extension.
-VkResult vkCreateVectraWindowSurface(VkInstance instance, const VkVectraWindowSurfaceCreateInfo *pCreateInfo,
+// no compositor or the create-info is bad, and VK_ERROR_EXTENSION_NOT_PRESENT if the driver has no window system (all three
+// commands answer that where the driver doesn't have them at all).
+VkResult vkCreateVectraWindowSurfaceVECTRA(VkInstance instance, const VkVectraWindowSurfaceCreateInfo *pCreateInfo,
                                      const VkAllocationCallbacks *pAllocator, VkSurfaceKHR *pSurface);
 
 // Takes the events that have happened since the last call: up to *pEventCount of them into pEvents, and *pEventCount is

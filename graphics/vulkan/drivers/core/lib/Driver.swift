@@ -104,7 +104,7 @@ let coreEntries: [(name: StaticString, function: PFN_vkVoidFunction)] = [
   ("vkCreateSemaphore", unsafe unsafeBitCast(core_vkCreateSemaphore as PFN_vkCreateSemaphore, to: PFN_vkVoidFunction.self)),
   ("vkCreateShaderModule", unsafe unsafeBitCast(core_vkCreateShaderModule as PFN_vkCreateShaderModule, to: PFN_vkVoidFunction.self)),
   ("vkCreateSwapchainKHR", unsafe unsafeBitCast(core_vkCreateSwapchainKHR as PFN_vkCreateSwapchainKHR, to: PFN_vkVoidFunction.self)),
-  ("vkCreateVectraWindowSurface", unsafe unsafeBitCast(core_vkCreateVectraWindowSurface as PFN_vkCreateVectraWindowSurface, to: PFN_vkVoidFunction.self)),
+  ("vkCreateVectraWindowSurfaceVECTRA", unsafe unsafeBitCast(core_vkCreateVectraWindowSurfaceVECTRA as PFN_vkCreateVectraWindowSurfaceVECTRA, to: PFN_vkVoidFunction.self)),
   ("vkDestroyBuffer", unsafe unsafeBitCast(core_vkDestroyBuffer as PFN_vkDestroyBuffer, to: PFN_vkVoidFunction.self)),
   ("vkDestroyBufferView", unsafe unsafeBitCast(core_vkDestroyBufferView as PFN_vkDestroyBufferView, to: PFN_vkVoidFunction.self)),
   ("vkDestroyCommandPool", unsafe unsafeBitCast(core_vkDestroyCommandPool as PFN_vkDestroyCommandPool, to: PFN_vkVoidFunction.self)),
@@ -318,7 +318,7 @@ func entryLevel(_ name: UnsafePointer<CChar>) -> EntryLevel {
   if unsafe nameStarts(name, "vkGetPhysicalDevice") || nameIs(name, "vkDestroyInstance") || nameIs(name, "vkEnumeratePhysicalDevices")
     || nameIs(name, "vkEnumeratePhysicalDeviceGroups") || nameIs(name, "vkCreateDevice") || nameIs(name, "vkEnumerateDeviceExtensionProperties")
     || nameIs(name, "vkEnumerateDeviceLayerProperties") || nameIs(name, "vkCreateHeadlessSurfaceEXT")
-    || nameIs(name, "vkCreateVectraWindowSurface") || nameIs(name, "vkPollVectraWindowEventsVECTRA")
+    || nameIs(name, "vkCreateVectraWindowSurfaceVECTRA") || nameIs(name, "vkPollVectraWindowEventsVECTRA")
     || nameIs(name, "vkSetVectraWindowFullscreenVECTRA") || nameIs(name, "vkDestroySurfaceKHR")
   {
     return .instance

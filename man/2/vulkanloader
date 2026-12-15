@@ -1,0 +1,60 @@
+page vulkanloader 2
+summary the Vulkan loader: the Vulkan C ABI over the one driver a program is linked with
+names vulkanloader td_vulkan_driver tdVulkanDriver VulkanInstanceTable VulkanDeviceTable LoaderInstance loaderEntries
+src graphics/vulkan/loader/Loader.swift graphics/vulkan/loader/Vendor.swift graphics/vulkan/loader/generated/Dispatch.swift
+src graphics/vulkan/gen/LoaderGenerator.swift graphics/vulkan/gen/Selection.swift graphics/vulkan/drivers/native/Registry.swift
+src graphics/vulkan/drivers/core/registry/Registry.swift graphics/vulkan/drivers/hosted/Registry.swift tools/image/lib/LibraryNote.swift
+keys vulkan loader driver registry icd dispatch trampoline instance device extension venus layer
+lang swift
+
+# SYNOPSIS
+
+```c
+#include "td_vulkan.h"
+
+VkResult vkCreateInstance(const VkInstanceCreateInfo *,
+    const VkAllocationCallbacks *, VkInstance *);
+PFN_vkVoidFunction vkGetInstanceProcAddr(VkInstance, const char *);
+PFN_vkVoidFunction vkGetDeviceProcAddr(VkDevice, const char *);
+```
+
+```swift
+@_silgen_name("td_vulkan_driver")
+public func tdVulkanDriver() ->
+  (@convention(c) (OpaquePointer?, UnsafePointer<CChar>?) -> UnsafeRawPointer?)?
+```
+
+# DESCRIPTION
+
+The loader is how a program calls Vulkan on VectraOS: it exports the commands of Vulkan 1.0 to 1.4 and of the extensions in `gen/Selection.swift` under their C names, and hands each call to the program's driver.
+There are no layers, no manifest files and nothing is looked for at run time.
+
+A program has one driver.
+It comes from `td_vulkan_driver`, which a registry module linked into the program defines and which gives the driver's `vk_icdGetInstanceProcAddr` in plain pointers, or nil for none.
+The registries are: the Vulkan layer's (vulkancore(2)), over the core of the GPU there is; Venus over the GPU class; and, on a development host, Venus over vtest, which the loader and it make into `libtdvulkan`.
+Two registries in one program do not link: a static link has a duplicate symbol, and `vx library-note`, which every program's shared libraries are named to at its link, refuses two that define `td_vulkan_driver`.
+
+`vkCreateInstance` makes the driver's instance and takes its list of physical devices then, which `vkEnumeratePhysicalDevices` gives out for the instance's life.
+An error from the driver, in making the instance or in listing its devices, is the call's result and no instance is made.
+With no driver the result is `VK_ERROR_INCOMPATIBLE_DRIVER`.
+`vkEnumerateInstanceExtensionProperties` and `vkEnumerateInstanceVersion` are the driver's answers.
+
+`vkGetInstanceProcAddr` gives the loader's own entry point for a command the driver has, of any level, and nil for one it doesn't.
+`vkGetDeviceProcAddr` gives the driver's own pointer for a device command, so calls through it go straight to the driver; the commands the loader must see (`vkGetDeviceProcAddr`, `vkDestroyDevice`, `vkGetDeviceQueue`, `vkGetDeviceQueue2`, `vkAllocateCommandBuffers`) are the loader's.
+A command the loader doesn't know is nil, whatever the driver says.
+A trampoline for a command the driver lacks returns `VK_ERROR_EXTENSION_NOT_PRESENT` where the command returns a `VkResult`, 0 where it returns another value, and otherwise does nothing.
+
+The window surface commands of vulkansurface(2) are not in Khronos's registry; the loader writes them by hand and gives them out through `vkGetInstanceProcAddr` when the driver has them.
+
+A dispatchable object's first word, where a driver leaves the loader's magic value, holds the driver's dispatch table once the loader has seen the object.
+
+The dispatch in `generated/Dispatch.swift` is written by `vkgen --loader` from `data/vulkan/vk.xml` and the selection.
+
+# SEE ALSO
+
+vulkancore(2), vulkansurface(2), linkmap(6)
+
+# BUGS
+
+`vkEnumeratePhysicalDevices` gives the devices there were when the instance was made.
+The C names are exported for Vulkan 1.0 to 1.4 and the selected extensions only: a driver's command outside them can't be reached.

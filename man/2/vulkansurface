@@ -1,6 +1,6 @@
 page vulkansurface 2
 summary VK_VECTRA_window_surface, VK_KHR_surface and VK_KHR_swapchain: a Radharc window as a Vulkan surface, and swapchains of GPU images that the window shows with no copy by the CPU
-names vulkansurface VK_VECTRA_window_surface vkCreateVectraWindowSurface vkPollVectraWindowEventsVECTRA vkSetVectraWindowFullscreenVECTRA VkVectraWindowSurfaceCreateInfo VkVectraWindowEventVECTRA VK_EXT_headless_surface vkCreateHeadlessSurfaceEXT
+names vulkansurface VK_VECTRA_window_surface vkCreateVectraWindowSurfaceVECTRA vkPollVectraWindowEventsVECTRA vkSetVectraWindowFullscreenVECTRA VkVectraWindowSurfaceCreateInfo VkVectraWindowEventVECTRA VK_EXT_headless_surface vkCreateHeadlessSurfaceEXT
 names WindowSystem PresentWindow WindowEvent PresentOutcome CoreDriver.windowSystem VXWindows
 src graphics/vulkan/c/include/vulkan_vectra.h graphics/vulkan/loader/Vendor.swift graphics/vulkan/drivers/core/lib/Presentation.swift
 src graphics/vulkan/drivers/core/registry/Windows.swift graphics/core/Present.swift sdk/native/Window.swift
@@ -25,7 +25,7 @@ typedef struct VkVectraWindowSurfaceCreateInfo {
   uint32_t width, height;  // points
 } VkVectraWindowSurfaceCreateInfo;
 
-VkResult vkCreateVectraWindowSurface(VkInstance,
+VkResult vkCreateVectraWindowSurfaceVECTRA(VkInstance,
     const VkVectraWindowSurfaceCreateInfo *, const VkAllocationCallbacks *,
     VkSurfaceKHR *);
 VkResult vkPollVectraWindowEventsVECTRA(VkInstance, VkSurfaceKHR,
@@ -48,7 +48,7 @@ VectraOS has no Wayland, X11 or Win32 surface; a program that presents makes a s
 The extensions are the layer's: the instance extensions `VK_KHR_surface` and `VK_EXT_headless_surface` and the device extension `VK_KHR_swapchain` always, and `VK_VECTRA_window_surface` where the layer has a window system (the registry gives it the SDK's, sdk(2)).
 `VECTRA` is our vendor tag, unregistered, and `vulkan_vectra.h` declares what vk.xml doesn't have; the loader gives the three commands out through `vkGetInstanceProcAddr` as it does every instance-level command.
 
-`vkCreateVectraWindowSurface` opens a window of `width` by `height` points titled `pTitle` and returns it as a surface, once Radharc has told it its size; `VK_ERROR_INITIALIZATION_FAILED` if there is no compositor (the program's manifest says `use windows`), and `VK_ERROR_EXTENSION_NOT_PRESENT` where the layer has no window system.
+`vkCreateVectraWindowSurfaceVECTRA` opens a window of `width` by `height` points titled `pTitle` and returns it as a surface, once Radharc has told it its size; `VK_ERROR_INITIALIZATION_FAILED` if there is no compositor (the program's manifest says `use windows`), and `VK_ERROR_EXTENSION_NOT_PRESENT` where the layer has no window system.
 `vkDestroySurfaceKHR` closes the window.
 A surface is used by one thread at a time.
 
