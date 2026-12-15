@@ -189,6 +189,7 @@ extension VulkanDevice {
     if d.contains(.depthBias) { dynamicStates.append(VK_DYNAMIC_STATE_DEPTH_BIAS) }
     if d.contains(.depthBounds) { dynamicStates.append(VK_DYNAMIC_STATE_DEPTH_BOUNDS) }
     if d.contains(.lineWidth) { dynamicStates.append(VK_DYNAMIC_STATE_LINE_WIDTH) }
+    for (bit, state) in Self.extendedStates where d.contains(bit) { dynamicStates.append(state) }
     var dynamic = unsafe VkPipelineDynamicStateCreateInfo()
     unsafe dynamic.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO
     unsafe dynamic.dynamicStateCount = UInt32(dynamicStates.count)
@@ -223,7 +224,7 @@ extension VulkanDevice {
     var pipeline: VkPipeline?
     let result = unsafe c.vkCreateGraphicsPipelines!(device, nil, 1, &info, nil, &pipeline)
     try vkCheck(result, "vkCreateGraphicsPipelines")
-    return GPUPipeline(handle: pipelines.insert(unsafe PipelineRecord(pipeline!)), kind: .graphics, targets: descriptor.targets)
+    return GPUPipeline(handle: pipelines.insert(unsafe PipelineRecord(pipeline!, descriptor: descriptor.withoutCode)), kind: .graphics, targets: descriptor.targets)
   }
 
   public func makeComputePipeline(spirv: [UInt8]) throws(GPUError) -> GPUPipeline {
@@ -270,5 +271,36 @@ extension VulkanDevice {
   public func destroy(_ pipeline: GPUPipeline) {
     guard let p = pipelines.remove(pipeline.handle) else { return }
     retire(.pipeline(p))
+  }
+}
+
+extension VulkanDevice {
+  /// The states of `DynamicStates.extended` and the host's dynamic state for each (`vkCmdSet*` commands in `Replay.swift`).
+  static let extendedStates: [(DynamicStates, VkDynamicState)] = [
+    (.cullMode, VK_DYNAMIC_STATE_CULL_MODE), (.frontFace, VK_DYNAMIC_STATE_FRONT_FACE),
+    (.primitiveTopology, VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY), (.depthTest, VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE),
+    (.depthWrite, VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE), (.depthCompare, VK_DYNAMIC_STATE_DEPTH_COMPARE_OP),
+    (.depthBoundsTest, VK_DYNAMIC_STATE_DEPTH_BOUNDS_TEST_ENABLE), (.stencilTest, VK_DYNAMIC_STATE_STENCIL_TEST_ENABLE),
+    (.stencilOp, VK_DYNAMIC_STATE_STENCIL_OP), (.rasterizerDiscard, VK_DYNAMIC_STATE_RASTERIZER_DISCARD_ENABLE),
+    (.depthBiasEnable, VK_DYNAMIC_STATE_DEPTH_BIAS_ENABLE), (.primitiveRestart, VK_DYNAMIC_STATE_PRIMITIVE_RESTART_ENABLE),
+    (.logicOp, VK_DYNAMIC_STATE_LOGIC_OP_EXT), (.logicOpEnable, VK_DYNAMIC_STATE_LOGIC_OP_ENABLE_EXT),
+    (.polygonMode, VK_DYNAMIC_STATE_POLYGON_MODE_EXT), (.depthClamp, VK_DYNAMIC_STATE_DEPTH_CLAMP_ENABLE_EXT),
+    (.sampleMask, VK_DYNAMIC_STATE_SAMPLE_MASK_EXT), (.alphaToCoverage, VK_DYNAMIC_STATE_ALPHA_TO_COVERAGE_ENABLE_EXT),
+    (.blendEnable, VK_DYNAMIC_STATE_COLOR_BLEND_ENABLE_EXT), (.blendEquation, VK_DYNAMIC_STATE_COLOR_BLEND_EQUATION_EXT),
+    (.writeMask, VK_DYNAMIC_STATE_COLOR_WRITE_MASK_EXT),
+  ]
+}
+
+extension GraphicsPipelineDescriptor {
+  /// The descriptor with no shader code: what a record keeps of it.
+  var withoutCode: GraphicsPipelineDescriptor {
+    var d = self
+    d.vertex = []
+    d.fragment = []
+    d.geometry = nil
+    d.tessellationControl = nil
+    d.tessellationEvaluation = nil
+    d.specialization = []
+    return d
   }
 }

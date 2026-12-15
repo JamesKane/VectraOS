@@ -19,6 +19,11 @@ import Vulkan
   /// VK_EXT_custom_border_color's features, and whether the device has the extension (the structure is chained only then).
   var customBorder = unsafe VkPhysicalDeviceCustomBorderColorFeaturesEXT()
   var hasCustomBorder = false
+  /// VK_EXT_extended_dynamic_state2's and _state3's features, and whether the device has each extension.
+  var eds2 = unsafe VkPhysicalDeviceExtendedDynamicState2FeaturesEXT()
+  var eds3 = unsafe VkPhysicalDeviceExtendedDynamicState3FeaturesEXT()
+  var hasEds2 = false
+  var hasEds3 = false
   var limits = VkPhysicalDeviceLimits()
   var sparse = VkPhysicalDeviceSparseProperties()
   /// The Vulkan version the device reports. A device of 1.3 or later has every feature the spec makes mandatory of it, which is how
@@ -33,16 +38,22 @@ import Vulkan
     unsafe p12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES
     unsafe p13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_PROPERTIES
     unsafe customBorder.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CUSTOM_BORDER_COLOR_FEATURES_EXT
+    unsafe eds2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_2_FEATURES_EXT
+    unsafe eds3.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_3_FEATURES_EXT
   }
 
   /// What the device has.
   static func query(_ c: VulkanCommands, _ physical: VkPhysicalDevice) -> HostFeatures {
     var h = HostFeatures()
     h.hasCustomBorder = unsafe VulkanDevice.supports(c, physical, ["VK_EXT_custom_border_color"])
+    h.hasEds2 = unsafe VulkanDevice.supports(c, physical, ["VK_EXT_extended_dynamic_state2"])
+    h.hasEds3 = unsafe VulkanDevice.supports(c, physical, ["VK_EXT_extended_dynamic_state3"])
     var all = unsafe VkPhysicalDeviceFeatures2()
     unsafe all.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2
     unsafe withUnsafeMutablePointer(to: &h.customBorder) { pcb in
-    unsafe h.f13.pNext = h.hasCustomBorder ? unsafe UnsafeMutableRawPointer(pcb) : nil
+    unsafe withUnsafeMutablePointer(to: &h.eds2) { p2 in
+    unsafe withUnsafeMutablePointer(to: &h.eds3) { p3 in
+    unsafe h.f13.pNext = unsafe Self.chain(pcb, p2, p3, h.hasCustomBorder, h.hasEds2, h.hasEds3)
     unsafe withUnsafeMutablePointer(to: &h.f13) { p13 in
       unsafe h.f12.pNext = unsafe UnsafeMutableRawPointer(p13)
       unsafe withUnsafeMutablePointer(to: &h.f12) { p12 in
@@ -54,7 +65,11 @@ import Vulkan
       }
     }
     }
+    }
+    }
     unsafe h.customBorder.pNext = nil
+    unsafe h.eds2.pNext = nil
+    unsafe h.eds3.pNext = nil
     unsafe h.f11.pNext = nil
     unsafe h.f12.pNext = nil
     unsafe h.f13.pNext = nil
@@ -120,6 +135,18 @@ import Vulkan
     e.hasCustomBorder = hasCustomBorder
     unsafe e.customBorder.customBorderColors = customBorder.customBorderColors
     unsafe e.customBorder.customBorderColorWithoutFormat = customBorder.customBorderColorWithoutFormat
+    e.hasEds2 = hasEds2
+    e.hasEds3 = hasEds3
+    unsafe e.eds2.extendedDynamicState2LogicOp = unsafe eds2.extendedDynamicState2LogicOp
+    unsafe e.eds2.extendedDynamicState2 = unsafe eds2.extendedDynamicState2
+    unsafe e.eds3.extendedDynamicState3PolygonMode = unsafe eds3.extendedDynamicState3PolygonMode
+    unsafe e.eds3.extendedDynamicState3DepthClampEnable = unsafe eds3.extendedDynamicState3DepthClampEnable
+    unsafe e.eds3.extendedDynamicState3SampleMask = unsafe eds3.extendedDynamicState3SampleMask
+    unsafe e.eds3.extendedDynamicState3AlphaToCoverageEnable = unsafe eds3.extendedDynamicState3AlphaToCoverageEnable
+    unsafe e.eds3.extendedDynamicState3LogicOpEnable = unsafe eds3.extendedDynamicState3LogicOpEnable
+    unsafe e.eds3.extendedDynamicState3ColorBlendEnable = unsafe eds3.extendedDynamicState3ColorBlendEnable
+    unsafe e.eds3.extendedDynamicState3ColorBlendEquation = unsafe eds3.extendedDynamicState3ColorBlendEquation
+    unsafe e.eds3.extendedDynamicState3ColorWriteMask = unsafe eds3.extendedDynamicState3ColorWriteMask
     unsafe e.core.samplerAnisotropy = core.samplerAnisotropy
     unsafe e.core.depthClamp = core.depthClamp
     unsafe e.core.depthBiasClamp = core.depthBiasClamp
@@ -197,9 +224,11 @@ import Vulkan
     var all = unsafe VkPhysicalDeviceFeatures2()
     unsafe all.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2
     unsafe all.features = core
-    let haveBorder = hasCustomBorder
+    let (haveBorder, have2, have3) = (hasCustomBorder, hasEds2, hasEds3)
     return unsafe withUnsafeMutablePointer(to: &customBorder) { pcb in
-      unsafe f13.pNext = haveBorder ? unsafe UnsafeMutableRawPointer(pcb) : nil
+      return unsafe withUnsafeMutablePointer(to: &eds2) { p2 in
+      return unsafe withUnsafeMutablePointer(to: &eds3) { p3 in
+      unsafe f13.pNext = unsafe Self.chain(pcb, p2, p3, haveBorder, have2, have3)
       return unsafe withUnsafeMutablePointer(to: &f13) { p13 in
         unsafe f12.pNext = unsafe UnsafeMutableRawPointer(p13)
         return unsafe withUnsafeMutablePointer(to: &f12) { p12 in
@@ -210,7 +239,31 @@ import Vulkan
           }
         }
       }
+      }
+      }
     }
+  }
+
+  /// The features chained from the 1.3 structure: custom border colours and the dynamic states', each only where the device has its
+  /// extension.
+  static func chain(_ border: UnsafeMutablePointer<VkPhysicalDeviceCustomBorderColorFeaturesEXT>,
+                    _ eds2: UnsafeMutablePointer<VkPhysicalDeviceExtendedDynamicState2FeaturesEXT>,
+                    _ eds3: UnsafeMutablePointer<VkPhysicalDeviceExtendedDynamicState3FeaturesEXT>,
+                    _ hasBorder: Bool, _ has2: Bool, _ has3: Bool) -> UnsafeMutableRawPointer? {
+    nonisolated(unsafe) var next: UnsafeMutableRawPointer?
+    if has3 {
+      unsafe eds3.pointee.pNext = unsafe next
+      unsafe next = unsafe UnsafeMutableRawPointer(eds3)
+    }
+    if has2 {
+      unsafe eds2.pointee.pNext = unsafe next
+      unsafe next = unsafe UnsafeMutableRawPointer(eds2)
+    }
+    if hasBorder {
+      unsafe border.pointee.pNext = unsafe next
+      unsafe next = unsafe UnsafeMutableRawPointer(border)
+    }
+    return unsafe next
   }
 
   /// The core's limits and features as this device offers them.
@@ -278,6 +331,22 @@ import Vulkan
     f.alphaToOne = false
     f.specializationConstants = required
     f.dynamicState = required
+    // Vulkan 1.3 has the states of VK_EXT_extended_dynamic_state and _state2 (but the logic operation) in its core; the others have
+    // features of their own (`HostFeatures.eds2`, `eds3`).
+    if required { f.dynamicStates = .state1 | .state2 }
+    // Each of these has a feature of its own, on the extension, and a command the host must have given out (a Venus driver of a protocol
+    // without it gives none): nothing is taken from a device that lacks either.
+    if unsafe hasEds2 && eds2.extendedDynamicState2LogicOp != 0 && core.logicOp != 0 && (unsafe c.vkCmdSetLogicOpEXT != nil) { f.dynamicStates = f.dynamicStates | .logicOp }
+    if unsafe hasEds3 {
+      if unsafe eds3.extendedDynamicState3PolygonMode != 0, unsafe c.vkCmdSetPolygonModeEXT != nil { f.dynamicStates = f.dynamicStates | .polygonMode }
+      if unsafe eds3.extendedDynamicState3DepthClampEnable != 0, unsafe c.vkCmdSetDepthClampEnableEXT != nil { f.dynamicStates = f.dynamicStates | .depthClamp }
+      if unsafe eds3.extendedDynamicState3SampleMask != 0, unsafe c.vkCmdSetSampleMaskEXT != nil { f.dynamicStates = f.dynamicStates | .sampleMask }
+      if unsafe eds3.extendedDynamicState3AlphaToCoverageEnable != 0, unsafe c.vkCmdSetAlphaToCoverageEnableEXT != nil { f.dynamicStates = f.dynamicStates | .alphaToCoverage }
+      if unsafe eds3.extendedDynamicState3LogicOpEnable != 0, unsafe c.vkCmdSetLogicOpEnableEXT != nil { f.dynamicStates = f.dynamicStates | .logicOpEnable }
+      if unsafe eds3.extendedDynamicState3ColorBlendEnable != 0, unsafe c.vkCmdSetColorBlendEnableEXT != nil { f.dynamicStates = f.dynamicStates | .blendEnable }
+      if unsafe eds3.extendedDynamicState3ColorBlendEquation != 0, unsafe c.vkCmdSetColorBlendEquationEXT != nil { f.dynamicStates = f.dynamicStates | .blendEquation }
+      if unsafe eds3.extendedDynamicState3ColorWriteMask != 0, unsafe c.vkCmdSetColorWriteMaskEXT != nil { f.dynamicStates = f.dynamicStates | .writeMask }
+    }
     // Commands.
     f.copyImage = required && transfer
     f.blitImage = required && transfer

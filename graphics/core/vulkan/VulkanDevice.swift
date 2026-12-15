@@ -89,7 +89,9 @@ struct Slots<T> {
 
   /// What sharing images with the host's compositor needs (presenting); offscreen, a device without them will do,
   /// and gets those it has. Taken where the device has them: a VkDeviceMemory's VMO, for Radharc (natively).
-  static let optionalExtensions: [StaticString] = ["VK_FUCHSIA_external_memory", "VK_EXT_custom_border_color"]
+  static let optionalExtensions: [StaticString] = [
+    "VK_FUCHSIA_external_memory", "VK_EXT_custom_border_color", "VK_EXT_extended_dynamic_state2", "VK_EXT_extended_dynamic_state3",
+  ]
 
 
   /// The first discrete GPU, else the first one. `library` is the commands to use: another driver's, reached directly

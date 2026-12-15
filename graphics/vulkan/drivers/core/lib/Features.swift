@@ -161,28 +161,28 @@ private func b32(_ v: Bool) -> VkBool32 { v ? 1 : 0 }
   if type == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT {
     return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceExtendedDynamicStateFeaturesEXT>.size, flags: 1) { q, d in
       unsafe q.assumingMemoryBound(to: VkPhysicalDeviceExtendedDynamicStateFeaturesEXT.self).pointee.extendedDynamicState =
-        b32(d.extendedDynamicState)
+        b32(d.dynamicStates.contains(.state1))
     }
   }
   if type == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_2_FEATURES_EXT {
     return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceExtendedDynamicState2FeaturesEXT>.size, flags: 3) { q, d in
       let s = unsafe q.assumingMemoryBound(to: VkPhysicalDeviceExtendedDynamicState2FeaturesEXT.self)
-      unsafe s.pointee.extendedDynamicState2 = b32(d.extendedDynamicState)
-      unsafe s.pointee.extendedDynamicState2LogicOp = b32(d.extendedDynamicState && d.logicOps)
+      unsafe s.pointee.extendedDynamicState2 = b32(d.dynamicStates.contains(.state2))
+      unsafe s.pointee.extendedDynamicState2LogicOp = b32(d.dynamicStates.contains(.logicOp) && d.logicOps)
     }
   }
   if type == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_3_FEATURES_EXT {
     return unsafe FeatureStructure(size: MemoryLayout<VkPhysicalDeviceExtendedDynamicState3FeaturesEXT>.size, flags: 31) { q, d in
       let s = unsafe q.assumingMemoryBound(to: VkPhysicalDeviceExtendedDynamicState3FeaturesEXT.self)
-      let on = d.extendedDynamicState
-      unsafe s.pointee.extendedDynamicState3DepthClampEnable = b32(on && d.depthClamp)
-      unsafe s.pointee.extendedDynamicState3PolygonMode = b32(on && d.fillModeNonSolid)
-      unsafe s.pointee.extendedDynamicState3SampleMask = b32(on && d.multisample)
-      unsafe s.pointee.extendedDynamicState3AlphaToCoverageEnable = b32(on && d.alphaToCoverage)
-      unsafe s.pointee.extendedDynamicState3LogicOpEnable = b32(on && d.logicOps)
-      unsafe s.pointee.extendedDynamicState3ColorBlendEnable = b32(on && d.generalBlend)
-      unsafe s.pointee.extendedDynamicState3ColorBlendEquation = b32(on && d.generalBlend)
-      unsafe s.pointee.extendedDynamicState3ColorWriteMask = b32(on && d.generalBlend)
+      let m = d.dynamicStates
+      unsafe s.pointee.extendedDynamicState3DepthClampEnable = b32(m.contains(.depthClamp) && d.depthClamp)
+      unsafe s.pointee.extendedDynamicState3PolygonMode = b32(m.contains(.polygonMode) && d.fillModeNonSolid)
+      unsafe s.pointee.extendedDynamicState3SampleMask = b32(m.contains(.sampleMask) && d.multisample)
+      unsafe s.pointee.extendedDynamicState3AlphaToCoverageEnable = b32(m.contains(.alphaToCoverage) && d.alphaToCoverage)
+      unsafe s.pointee.extendedDynamicState3LogicOpEnable = b32(m.contains(.logicOpEnable) && d.logicOps)
+      unsafe s.pointee.extendedDynamicState3ColorBlendEnable = b32(m.contains(.blendEnable) && d.generalBlend)
+      unsafe s.pointee.extendedDynamicState3ColorBlendEquation = b32(m.contains(.blendEquation) && d.generalBlend)
+      unsafe s.pointee.extendedDynamicState3ColorWriteMask = b32(m.contains(.writeMask) && d.generalBlend)
     }
   }
   if type == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GLOBAL_PRIORITY_QUERY_FEATURES {

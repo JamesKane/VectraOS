@@ -177,7 +177,7 @@ final class FakeDevice: GPUDevice {
     f.alphaToOne = true
     f.specializationConstants = true
     f.dynamicState = true
-    f.extendedDynamicState = true
+    f.dynamicStates = .extended
     f.multipleColorAttachments = true
     f.copyImage = true
     f.blitImage = true

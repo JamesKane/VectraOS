@@ -505,7 +505,7 @@ extension GraphicsPipelineDescriptor {
       return .unsupported("blend constants")
     }
     if !dynamic.isEmpty && !f.dynamicState { return .unsupported("dynamic state") }
-    if dynamic.intersects(.extended) && !f.extendedDynamicState { return .unsupported("extended dynamic state") }
+    if !(dynamic & .extended).isSubset(of: f.dynamicStates) { return .unsupported("extended dynamic state") }
     if (topology == .lineStrip || topology == .triangleFan) && !f.extendedTopologies { return .unsupported("line strips and triangle fans") }
     if topology == .patchList && (!f.tessellation || patchControlPoints > limits.maxPatchControlPoints) {
       return .unsupported("patch lists")
@@ -697,7 +697,7 @@ struct ListRules {
 
   /// A `setState` command: the device must take it, and a value it can't draw with is refused in words.
   private func stateChange(_ change: DynamicChange) -> GPUError? {
-    if !features.dynamicState || !features.extendedDynamicState { return .unsupported("extended dynamic state") }
+    if !features.dynamicState || !change.state.isSubset(of: features.dynamicStates) { return .unsupported("extended dynamic state") }
     let f = features
     switch change {
     case .cullMode(let m):

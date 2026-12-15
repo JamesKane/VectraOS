@@ -357,7 +357,7 @@ public enum Command: Sendable, Equatable {
   case setDepthBias(constant: Float, clamp: Float, slope: Float)
   case setDepthBounds(min: Float, max: Float)
   case setLineWidth(Float)
-  /// One of the states past those (`DynamicChange`; `DeviceFeatures.extendedDynamicState`).
+  /// One of the states past those (`DynamicChange`; `DeviceFeatures.dynamicStates`).
   case setState(DynamicChange)
   /// Draws as many as the 32-bit count at `countOffset` of `countBuffer` says, up to `maxDrawCount`.
   case drawIndirectCount(GPUPipeline, root: UInt64, arguments: GPUMemory, offset: Int, countBuffer: GPUMemory, countOffset: Int,

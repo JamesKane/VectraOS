@@ -18,7 +18,7 @@ public let loinnirSelection = VulkanSelection(
     "VK_EXT_shader_object",
     // Private data under its extension's names (the commands are also Vulkan 1.3's).
     "VK_EXT_private_data",
-    // The state a pipeline leaves to commands (the layer's `extendedDynamicState` core feature; Vulkan 1.3 has the first set).
+    // The state a pipeline leaves to commands (the layer's `DeviceFeatures.dynamicStates`; Vulkan 1.3 has the first sets).
     "VK_EXT_extended_dynamic_state",
     "VK_EXT_extended_dynamic_state2",
     "VK_EXT_extended_dynamic_state3",

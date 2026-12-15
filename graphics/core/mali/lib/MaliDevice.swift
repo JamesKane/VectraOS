@@ -576,7 +576,7 @@ public final class MaliDevice: GPUDevice, GPUQueue {
     l.features.dynamicState = true
     // Every draw has its own descriptors (the draw's flags, the depth and stencil descriptor, the blend descriptors and their shaders),
     // so each state a command sets is laid over the pipeline's when the draw is made (`GraphicsState.applying`).
-    l.features.extendedDynamicState = true
+    l.features.dynamicStates = .extended
     l.features.multipleColorAttachments = true
     l.features.independentBlend = true
     l.maxColorAttachments = 8

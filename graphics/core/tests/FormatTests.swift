@@ -159,7 +159,9 @@ private func fact(_ f: PixelFormat) -> (name: String, blockSize: Int, blockWidth
   @Test func theFakeFullDeviceHasEveryFeature() {
     // Every Bool of DeviceFeatures is true on the full device: a flag added without being set there is found here.
     let f = FakeDevice.fullFeatures()
-    for child in Mirror(reflecting: f).children {
+    // (`dynamicStates` is a set, full when it has every state: checked beside.)
+    #expect(f.dynamicStates == .extended)
+    for child in Mirror(reflecting: f).children where child.label != "dynamicStates" {
       #expect(child.value as? Bool == true, "\(child.label ?? "?") is not set on the full device")
     }
   }
@@ -167,7 +169,8 @@ private func fact(_ f: PixelFormat) -> (name: String, blockSize: Int, blockWidth
   @Test func aDefaultDeviceHasNoNewFeature() {
     // Every flag the core gained is false by default: a device that doesn't say has none.
     let f = DeviceFeatures()
-    for child in Mirror(reflecting: f).children {
+    #expect(f.dynamicStates.isEmpty)
+    for child in Mirror(reflecting: f).children where child.label != "dynamicStates" {
       #expect(child.value as? Bool == false, "\(child.label ?? "?") defaults to true")
     }
     #expect(DeviceLimits().formatTable.isEmpty && DeviceLimits().maxSamples == 1)

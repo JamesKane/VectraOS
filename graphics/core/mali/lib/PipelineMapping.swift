@@ -36,92 +36,6 @@ struct GraphicsState {
   var viewportCount = 1
 }
 
-/// The state a pass's commands set, as the draws after them see it.
-struct DynamicValues {
-  var viewport: DrawViewport?
-  var scissor: ScissorBox?
-  /// Every viewport and scissor set (the first is `viewport` and `scissor` too); nil: the whole target.
-  var viewports: [DrawViewport?] = []
-  var scissors: [ScissorBox?] = []
-  var constants = BlendConstants()
-  var frontReference: UInt32 = 0
-  var backReference: UInt32 = 0
-  var frontCompareMask: UInt32 = 0xFF
-  var backCompareMask: UInt32 = 0xFF
-  var frontWriteMask: UInt32 = 0xFF
-  var backWriteMask: UInt32 = 0xFF
-  var biasConstant: Float = 0
-  var biasClamp: Float = 0
-  var biasSlope: Float = 0
-  var lineWidth: Float = 1
-  // The states past those (`DynamicChange`), nil until a command sets them; `GraphicsState.applying` lays them over the pipeline's.
-  var cullMode: CullMode?
-  var frontFace: FrontFace?
-  var topology: PrimitiveTopology?
-  var depthTest: Bool?
-  var depthWrite: Bool?
-  var depthCompare: CompareOp?
-  var depthBoundsTest: Bool?
-  var stencilTest: Bool?
-  var frontOps: StencilOps?
-  var backOps: StencilOps?
-  var rasterizerDiscard: Bool?
-  var depthBiasEnable: Bool?
-  var primitiveRestart: Bool?
-  var logicOp: LogicOp?
-  var logicOpEnable: Bool?
-  var polygonMode: PolygonMode?
-  var depthClamp: Bool?
-  var sampleMask: UInt64?
-  var alphaToCoverage: Bool?
-  var blendEnable: [Bool?] = []
-  var blendEquation: [ColorBlendEquation?] = []
-  var writeMask: [ColorMask?] = []
-
-  /// The four stencil operations of one face.
-  struct StencilOps: Equatable {
-    var fail: StencilOp
-    var pass: StencilOp
-    var depthFail: StencilOp
-    var compare: CompareOp
-  }
-
-  mutating func apply(_ change: DynamicChange) {
-    switch change {
-    case .cullMode(let v): cullMode = v
-    case .frontFace(let v): frontFace = v
-    case .primitiveTopology(let v): topology = v
-    case .depthTest(let v): depthTest = v
-    case .depthWrite(let v): depthWrite = v
-    case .depthCompare(let v): depthCompare = v
-    case .depthBoundsTest(let v): depthBoundsTest = v
-    case .stencilTest(let v): stencilTest = v
-    case .stencilOp(let faces, let fail, let pass, let depthFail, let compare):
-      let ops = StencilOps(fail: fail, pass: pass, depthFail: depthFail, compare: compare)
-      if faces.rawValue & 1 != 0 { frontOps = ops }
-      if faces.rawValue & 2 != 0 { backOps = ops }
-    case .rasterizerDiscard(let v): rasterizerDiscard = v
-    case .depthBiasEnable(let v): depthBiasEnable = v
-    case .primitiveRestart(let v): primitiveRestart = v
-    case .logicOp(let v): logicOp = v
-    case .logicOpEnable(let v): logicOpEnable = v
-    case .polygonMode(let v): polygonMode = v
-    case .depthClamp(let v): depthClamp = v
-    case .sampleMask(let v): sampleMask = v
-    case .alphaToCoverage(let v): alphaToCoverage = v
-    case .blendEnable(let first, let values):
-      while blendEnable.count < Int(first) + values.count { blendEnable.append(nil) }
-      for (k, v) in values.enumerated() { blendEnable[Int(first) + k] = v }
-    case .blendEquation(let first, let values):
-      while blendEquation.count < Int(first) + values.count { blendEquation.append(nil) }
-      for (k, v) in values.enumerated() { blendEquation[Int(first) + k] = v }
-    case .writeMask(let first, let values):
-      while writeMask.count < Int(first) + values.count { writeMask.append(nil) }
-      for (k, v) in values.enumerated() { writeMask[Int(first) + k] = v }
-    }
-  }
-}
-
 extension GraphicsState {
   /// The state of a draw: the pipeline's, with each state it leaves to commands (`DynamicStates.extended`) taken from `dyn`, where a
   /// command set it. The pipeline's own value stands where none did.
@@ -358,7 +272,7 @@ enum PipelineMapping {
 
   /// The state of a draw of `state`'s pipeline with `dyn` in force, on a target of `width` by `height`. `hasDepth` and
   /// `hasStencil` say what the pass has; a test the pass can't hold was refused when the list was judged.
-  static func drawState(_ state: GraphicsState, _ dyn: DynamicValues, width: Int, height: Int) -> DrawPipelineState {
+  static func drawState(_ state: GraphicsState, _ dyn: DynamicValues, _ pv: PassValues = PassValues(), width: Int, height: Int) -> DrawPipelineState {
     var s = DrawPipelineState()
     s.mode = (try? mode(state.topology)) ?? .triangles
     s.primitiveRestart = state.restart
@@ -371,15 +285,15 @@ enum PipelineMapping {
     if state.topology == .pointList {
       s.primitiveSize = 1
     } else if state.topology == .lineList || state.topology == .lineStrip {
-      let w = state.dynamic.contains(.lineWidth) ? dyn.lineWidth : r.lineWidth
+      let w = state.dynamic.contains(.lineWidth) ? pv.lineWidth : r.lineWidth
       s.primitiveSize = min(max(w, 0), maxLineWidth)
     }
-    s.viewport = dyn.viewport
-    s.scissor = dyn.scissor
+    s.viewport = pv.viewport
+    s.scissor = pv.scissor
     // All of them, for a vertex shader that writes ViewportIndex (RenderPassDraws' scissor array).
     for k in 0..<max(state.viewportCount, 1) {
-      s.viewports.append(k == 0 ? dyn.viewport : k < dyn.viewports.count ? dyn.viewports[k] : nil)
-      s.scissors.append(k == 0 ? dyn.scissor : k < dyn.scissors.count ? dyn.scissors[k] : nil)
+      s.viewports.append(k == 0 ? pv.viewport : k < pv.viewports.count ? pv.viewports[k] : nil)
+      s.scissors.append(k == 0 ? pv.scissor : k < pv.scissors.count ? pv.scissors[k] : nil)
     }
     // The sample mask (flags 1, 6.9.2), sample shading (binary on this hardware: any fraction above 0 shades every sample, 6.9.4)
     // and alpha to coverage (the hardware's own mapping, 6.9.4).
@@ -411,20 +325,20 @@ enum PipelineMapping {
         }
         let dynamic = state.dynamic
         z.front = face(
-          d.front, reference: dynamic.contains(.stencilReference) ? dyn.frontReference : d.front.reference,
-          compareMask: dynamic.contains(.stencilCompareMask) ? dyn.frontCompareMask : d.front.compareMask,
-          writeMask: dynamic.contains(.stencilWriteMask) ? dyn.frontWriteMask : d.front.writeMask)
+          d.front, reference: dynamic.contains(.stencilReference) ? pv.frontReference : d.front.reference,
+          compareMask: dynamic.contains(.stencilCompareMask) ? pv.frontCompareMask : d.front.compareMask,
+          writeMask: dynamic.contains(.stencilWriteMask) ? pv.frontWriteMask : d.front.writeMask)
         z.back = face(
-          d.back, reference: dynamic.contains(.stencilReference) ? dyn.backReference : d.back.reference,
-          compareMask: dynamic.contains(.stencilCompareMask) ? dyn.backCompareMask : d.back.compareMask,
-          writeMask: dynamic.contains(.stencilWriteMask) ? dyn.backWriteMask : d.back.writeMask)
+          d.back, reference: dynamic.contains(.stencilReference) ? pv.backReference : d.back.reference,
+          compareMask: dynamic.contains(.stencilCompareMask) ? pv.backCompareMask : d.back.compareMask,
+          writeMask: dynamic.contains(.stencilWriteMask) ? pv.backWriteMask : d.back.writeMask)
       }
       if r.depthBias {
         z.depthBias = true
         if state.dynamic.contains(.depthBias) {
-          z.biasConstant = dyn.biasConstant
-          z.biasSlope = dyn.biasSlope
-          z.biasClamp = dyn.biasClamp
+          z.biasConstant = pv.biasConstant
+          z.biasSlope = pv.biasSlope
+          z.biasClamp = pv.biasClamp
         } else {
           z.biasConstant = r.depthBiasConstant
           z.biasSlope = r.depthBiasSlope
@@ -439,4 +353,26 @@ enum PipelineMapping {
     }
     return s
   }
+}
+
+/// The base states a pass's commands set that Mali draws with (the viewports and scissors, the blend constants, the stencil
+/// references and masks, the depth bias and the line width); the states past those are `DynamicValues`, shared with the other
+/// backends.
+struct PassValues {
+  var viewport: DrawViewport?
+  var scissor: ScissorBox?
+  /// Every viewport and scissor set (the first is `viewport` and `scissor` too); nil: the whole target.
+  var viewports: [DrawViewport?] = []
+  var scissors: [ScissorBox?] = []
+  var constants = BlendConstants()
+  var frontReference: UInt32 = 0
+  var backReference: UInt32 = 0
+  var frontCompareMask: UInt32 = 0xFF
+  var backCompareMask: UInt32 = 0xFF
+  var frontWriteMask: UInt32 = 0xFF
+  var backWriteMask: UInt32 = 0xFF
+  var biasConstant: Float = 0
+  var biasClamp: Float = 0
+  var biasSlope: Float = 0
+  var lineWidth: Float = 1
 }

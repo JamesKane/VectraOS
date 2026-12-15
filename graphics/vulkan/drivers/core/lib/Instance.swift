@@ -80,10 +80,11 @@ func extensions(of gpu: (any GPUDevice)?) -> [(name: String, version: UInt32)] {
   out.append(("VK_EXT_private_data", 1))
   if let gpu, gpu.limits.features.customBorderColor { out.append(("VK_EXT_custom_border_color", 12)) }
   // The state a pipeline leaves to commands, where the device takes it (Vulkan 1.3's own set needs no extension).
-  if let gpu, gpu.limits.features.extendedDynamicState {
-    out.append(("VK_EXT_extended_dynamic_state", 1))
-    out.append(("VK_EXT_extended_dynamic_state2", 1))
-    out.append(("VK_EXT_extended_dynamic_state3", 2))
+  if let gpu {
+    let states = gpu.limits.features.dynamicStates
+    if states.contains(.state1) { out.append(("VK_EXT_extended_dynamic_state", 1)) }
+    if states.contains(.state2) { out.append(("VK_EXT_extended_dynamic_state2", 1)) }
+    if states.intersects(.state3) { out.append(("VK_EXT_extended_dynamic_state3", 2)) }
   }
   // Queue priorities (D198), where the device has more than one.
   if let gpu, hasGlobalPriorities(gpu) {

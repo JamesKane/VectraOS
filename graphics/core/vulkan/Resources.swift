@@ -107,7 +107,13 @@ func vkAspects(_ a: ImageAspects) -> UInt32 {
 /// A pipeline.
 @safe final class PipelineRecord {
   let pipeline: VkPipeline
-  init(_ pipeline: VkPipeline) { unsafe self.pipeline = unsafe pipeline }
+  /// A graphics pipeline's descriptor without its shaders: the states it leaves to commands, and the values it has for the rest
+  /// (`DynamicValues.effective`).
+  let descriptor: GraphicsPipelineDescriptor?
+  init(_ pipeline: VkPipeline, descriptor: GraphicsPipelineDescriptor? = nil) {
+    unsafe self.pipeline = unsafe pipeline
+    self.descriptor = descriptor
+  }
 }
 
 /// A set of queries.

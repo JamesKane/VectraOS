@@ -162,6 +162,7 @@ graphics/vulkan/drivers/core/	all	VulkanCoreDriverTests	boot-venus	man
 graphics/mali/	all	MaliCoreTests,GPUCoreMaliTests	boot-board	man
 graphics/loinnir/	all	LoinnirTests,GPUCoreTests	boot-venus,boot-board	man
 graphics/core/	all	GPUCoreTests,GPUCoreMaliTests,LoinnirTests,VulkanCoreDriverTests	boot-venus,boot-board	man
+graphics/core/vulkan/	all	GPUCoreTests,VulkanCoreDriverTests,VenusDriverTests,LoinnirTests	boot-venus	man
 graphics/core/mali/	all	GPUCoreMaliTests,GPUCoreTests,VulkanCoreDriverTests,GLESTests	boot-board	man
 graphics/venus/	all	VenusTests,VenusDriverTests,LoinnirTests	boot-venus	man
 graphics/compiler/	all	ShaderCompilerTests,ValhallBackendTests,ValhallAluTests,VulkanLoweringTests,GPUCoreMaliTests,GLSLTests	boot-venus	man
