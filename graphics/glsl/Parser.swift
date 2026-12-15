@@ -31,8 +31,23 @@ struct Parser {
   var pendingPrecise = false
   /// The global variables the function being parsed uses (or the global initializers', when -1).
   var uses: [Int] = []
-  var globalUses: [Int] = []
+  /// The stamp that marks, in `usesStamp` (a slot a variable), the variables `uses` already holds.
+  var usesStamp: [Int] = []
+  var stamp = 0
   var calls: [Int] = []
+  /// Notes that the function being parsed uses a global variable, once.
+  mutating func noteUse(_ v: Int) {
+    if usesStamp.count <= v { usesStamp += [Int](repeating: 0, count: v + 1 - usesStamp.count + 64) }
+    if usesStamp[v] != stamp {
+      usesStamp[v] = stamp
+      uses.append(v)
+    }
+  }
+
+  /// How deep the expressions and statements being parsed nest (`Limits.nesting`), and how many structure definitions
+  /// are open.
+  var depth = 0
+  var structDepth = 0
 
   static let reserved: Set<String> = [
     "asm", "class", "union", "enum", "typedef", "template", "this", "packed", "goto", "switch", "default", "inline",
@@ -77,6 +92,20 @@ struct Parser {
   }
 
   func describe(_ t: Token) -> String { t.kind == .end ? "the end of the shader" : "'\(t.text)'" }
+
+  /// One level deeper in expressions and statements (`Limits.nesting`): a syntax error past it, before the recursion.
+  mutating func enter() throws(SyntaxError) {
+    depth += 1
+    if depth > Limits.nesting { throw syntax("the shader nests more than \(Limits.nesting) levels of expressions, statements and structures") }
+  }
+
+  mutating func leave() { depth -= 1 }
+
+  /// The expression, unless its tree is deeper than `Limits.nesting` (a long chain of operators makes a deep tree).
+  mutating func shallow(_ e: Expr) throws(SyntaxError) -> Expr {
+    if e.depth > Limits.nesting { throw syntax("the expression nests more than \(Limits.nesting) levels") }
+    return e
+  }
 
   mutating func syntax(_ msg: String) -> SyntaxError {
     diags.error(tok.at, msg)
@@ -206,6 +235,7 @@ struct Parser {
       k += 1
     }
     if at("struct") {
+      if structDepth > 0 { diags.error(tok.at, "a structure cannot be defined inside a structure") }
       let s = try structSpecifier()
       if p != nil { diags.error(tok.at, "a precision qualifier does not apply to a structure") }
       return (GType(basic: .structure, structID: s), nil)
@@ -235,8 +265,13 @@ struct Parser {
     var name: Token? = nil
     if !at("{") { name = try identifier("a structure name") }
     try expect("{")
+    try enter()
+    defer { leave() }
+    structDepth += 1
+    defer { structDepth -= 1 }
     var members: [StructMember] = []
     while !at("}") {
+      if tok.kind == .end { throw syntax("syntax error: the structure's members are not closed") }
       if at("const") || at("uniform") || at("attribute") || at("varying") || at("invariant") {
         diags.error(tok.at, "a structure member cannot be qualified '\(tok.text)'")
         k += 1
@@ -258,8 +293,12 @@ struct Parser {
     }
     try expect("}")
     if members.isEmpty { diags.error(at0, "a structure needs at least one member") }
-    let id = prog.structs.count
-    prog.structs.append(StructDef(name: name?.text ?? "__anon\(id)", members: members))
+    let id = prog.addStruct(name: name?.text ?? "__anon\(prog.structs.count)", members: members)
+    if prog.structs[id].nesting > Limits.nesting {
+      diags.error(at0, "structures nest more than \(Limits.nesting) deep")
+    } else if prog.structs[id].nodes > Limits.structNodes {
+      diags.error(at0, "a structure of more than \(Limits.structNodes) members and members of members is too large")
+    }
     if let n = name {
       checkName(n)
       scopes[scopes.count - 1][n.text] = .structure(id)
@@ -276,6 +315,10 @@ struct Parser {
     }
     if n <= 0 {
       diags.error(e.at, "an array's size must be greater than zero")
+      return 1
+    }
+    if n > Limits.arraySize {
+      diags.error(e.at, "an array's size is limited to \(Limits.arraySize)")
       return 1
     }
     return Int(n)
@@ -446,6 +489,11 @@ struct Parser {
     default:
       if prog.hasSampler(t) { diags.error(name.at, "'\(name.text)': a sampler can only be a uniform or a function parameter") }
     }
+    var t = t
+    if storage == .constant && prog.flatCount(t) > Limits.constantComponents {
+      diags.error(name.at, "'\(name.text)': a constant of more than \(Limits.constantComponents) components is too large")
+      t = .error
+    }
     let p = resolvePrecision(t, prec, at: name.at)
     var v = Variable(name: name.text, type: t, precision: p, storage: storage, at: name.at)
     v.declaredPrecision = prec ?? .none
@@ -531,7 +579,7 @@ struct Parser {
         let precision = resolvePrecision(pt, pp, at: pat)
         var v = Variable(name: pn?.text ?? "", type: pt, precision: precision, storage: .param, at: pn?.at ?? pat)
         v.qualifier = q
-        if isConst { v.storage = .param }
+        v.readOnly = isConst
         params.append(v)
         paramNames.append(pn)
       } while accept(",")
@@ -553,10 +601,11 @@ struct Parser {
       if lookup(name.text) != nil, scopes[1][name.text] != nil {
         diags.error(name.at, "'\(name.text)' is already declared and is not a function")
       }
-      if builtinFunctionNames.contains(name.text) {
-        diags.error(name.at, "'\(name.text)' is a built-in function and cannot be redeclared or overloaded")
-      }
       if name.text.hasPrefix("gl_") { diags.error(name.at, "'\(name.text)': names beginning with gl_ are reserved") }
+    }
+    // Section 8: a program may overload a built-in function, not redefine one (a signature the built-in already has).
+    if id < 0 && builtinFunctionNames.contains(name.text) && builtinTakes(name.text, params.map { $0.type }, at: name.at) {
+      diags.error(name.at, "'\(name.text)' is a built-in function and cannot be redeclared with the same parameters")
     }
     if id >= 0 {
       let f = prog.functions[id]
@@ -595,6 +644,7 @@ struct Parser {
     }
     function = id
     uses = []
+    stamp += 1
     calls = []
     try expect("{")
     var body: [Stmt] = []
@@ -654,6 +704,8 @@ struct Parser {
   // MARK: statements
 
   mutating func statement() throws(SyntaxError) -> [Stmt] {
+    try enter()
+    defer { leave() }
     let t = tok
     if t.is("{") {
       k += 1

@@ -36,6 +36,9 @@ struct Ref {
   var steps: [Step]
   /// Components of the vector the steps reach.
   var swizzle: [Int]?
+  /// A swizzle indexed by a value that is not a constant: the int's id. The reference is the one component of the
+  /// swizzle (of at least two) that it names.
+  var lane: UInt32? = nil
   /// The type the steps reach (the vector a swizzle takes from).
   var type: GType
   /// A uniform's name, for its samplers' bindings when it is a structure in the block that holds some.
@@ -84,6 +87,12 @@ struct CodeGen {
   var laidStructs: [Int: (id: UInt32, size: Int, map: [Int?])] = [:]
   var epilogue: [(from: UInt32, type: GType, outputs: [UInt32])] = []
   var errors: [String] = []
+  /// The inlined code passed `Limits.spirvWords`.
+  var tooLarge = false
+  /// What a call of each function costs (`computeCosts`).
+  var fnCost: [Int] = []
+  /// Each uniform of the block by name: its place in `layout.blockMembers`.
+  var blockIndex: [String: Int] = [:]
   /// The entry block's first instructions after its variables: the uniforms' loads.
   var prologue: [UInt32] = []
   var uniformValues: [String: UInt32] = [:]
@@ -276,11 +285,13 @@ struct CodeGen {
         r.type = e.type
         return r
       }
-      // A swizzle indexed: the component it names.
+      // A swizzle indexed: the component it names, or by a value the one of its components that value says.
       if let c = i.value {
         r.swizzle = [r.swizzle![Int(c[0].int)]]
         return r
       }
+      r.lane = value(i)
+      return r
     case .swizzle(let base, let comps) where e.value == nil:
       var r = ref(base)
       if let s = r.swizzle {
@@ -431,7 +442,10 @@ struct CodeGen {
     }
     if let s = r.swizzle {
       let st = GType(basic: r.type.basic, rows: s.count)
-      if s.count == 1 {
+      if let lane = r.lane {
+        let sv = emit(SpvOp.vectorShuffle, ty(st), [v, v] + s.map { UInt32($0) })
+        v = emit(SpvOp.vectorExtractDynamic, ty(st.scalar), [sv, lane])
+      } else if s.count == 1 {
         v = emit(SpvOp.compositeExtract, ty(st), [v, UInt32(s[0])])
       } else {
         v = emit(SpvOp.vectorShuffle, ty(st), [v, v] + s.map { UInt32($0) })
@@ -535,6 +549,29 @@ struct CodeGen {
   mutating func store(_ r: Ref, _ v: UInt32) {
     guard case .memory = r.root else {
       errors.append("a store to a value")
+      return
+    }
+    if let s = r.swizzle, let lane = r.lane {
+      // Component c of the vector is the new value where the index names the swizzle's place for c, and the old one's
+      // otherwise.
+      var whole = r
+      whole.swizzle = nil
+      whole.lane = nil
+      let (p, _, _) = pointerTo(whole)
+      let old = emit(SpvOp.load, ty(r.type), [p])
+      let st = ty(r.type.scalar)
+      var parts: [UInt32] = []
+      for c in 0..<r.type.rows {
+        let oldC = emit(SpvOp.compositeExtract, st, [old, UInt32(c)])
+        guard let k = s.firstIndex(of: c) else {
+          parts.append(oldC)
+          continue
+        }
+        let hit = emit(SpvOp.iEqual, b.bool, [lane, b.constant(int: Int32(k))])
+        parts.append(emit(SpvOp.select, st, [hit, v, oldC]))
+      }
+      let nv = emit(SpvOp.compositeConstruct, ty(r.type), parts)
+      emitVoid(SpvOp.store, [p, nv])
       return
     }
     if let s = r.swizzle {

@@ -50,8 +50,18 @@ func uniformVectors(_ prog: Program, _ t: GType) -> Int {
   let n = t.isArray ? t.arraySize : 1
   let e = t.element
   if e.isSampler { return 0 }
-  if e.isStruct { return n * prog.structs[e.structID].members.reduce(0) { $0 + uniformVectors(prog, $1.type) } }
+  if e.isStruct { return saturatingProduct(n, prog.structs[e.structID].members.reduce(0) { saturatingSum($0, uniformVectors(prog, $1.type)) }) }
   return n * (e.isMatrix ? e.cols : 1)
+}
+
+/// The leaves a uniform makes in `flatten` (one for each scalar, vector, matrix or sampler array of a structure or an
+/// array), and the bindings of its samplers, at most `Limits.saturation`.
+func uniformLeaves(_ prog: Program, _ t: GType) -> Int {
+  let n = t.isArray ? t.arraySize : 1
+  let e = t.element
+  if e.isStruct { return saturatingProduct(n, prog.structs[e.structID].members.reduce(0) { saturatingSum($0, uniformLeaves(prog, $1.type)) }) }
+  // An array of samplers is one leaf, with a binding for each element.
+  return e.isSampler ? n : 1
 }
 
 /// GL ES 2.0's packing (GLSL ES 1.00 appendix A.7) estimated: the rows of four the varyings fill, a vec3's spare column
@@ -121,6 +131,11 @@ public func link(
     if (y.invariant || vp.invariantAll) != (x.invariant || fp.invariantAll) {
       d.error("varying '\(x.name)' is invariant in one shader and not in the other")
     }
+    // Before the leaves are listed: an array of more vectors than the implementation has is not expanded.
+    if varyingRows([x.type]) > options.limits.maxVaryingVectors {
+      d.error("varying '\(x.name)' needs \(varyingRows([x.type])) vectors; the implementation has \(options.limits.maxVaryingVectors)")
+      continue
+    }
     vLayout.varyings[x.name] = location
     fLayout.varyings[x.name] = location
     varyings.append(LinkedVarying(name: x.name, type: glType(x.type), arraySize: x.type.isArray ? x.type.arraySize : 1, location: UInt32(location)))
@@ -175,7 +190,16 @@ public func link(
           d.warning(msg)
         }
       }
-      vectors += uniformVectors(p, x.type)
+      let need = uniformVectors(p, x.type)
+      vectors = saturatingSum(vectors, need)
+      let limit = si == 0 ? options.limits.maxVertexUniformVectors : options.limits.maxFragmentUniformVectors
+      // Before the layout or the leaves are made: a uniform past the limit (or of more members than a program can
+      // name) is not expanded.
+      if need > limit { continue }
+      if uniformLeaves(p, x.type) > Limits.arraySize {
+        d.error("uniform '\(x.name)' has more than \(Limits.arraySize) members")
+        continue
+      }
       var leaves: [ActiveUniform] = []
       let lay = p.std140(x.type)
       let known = blockMembers.contains { $0.name == x.name } || uniforms.contains { $0.name == x.name || $0.name.hasPrefix(x.name + ".") || $0.name.hasPrefix(x.name + "[") }

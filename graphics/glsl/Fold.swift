@@ -124,17 +124,6 @@ enum Fold {
       }
       return [Scalar](repeating: s, count: t.components)
     }
-    if args.count == 1 && args[0].type.isMatrix && t.isMatrix {
-      let m = args[0].type.cols
-      let v = args[0].value!
-      var r: [Scalar] = []
-      for c in 0..<t.cols {
-        for row in 0..<t.rows {
-          if c < m && row < m { r.append(v[c * m + row]) } else { r.append(.f(c == row ? 1 : 0)) }
-        }
-      }
-      return r
-    }
     var all: [Scalar] = []
     for a in args { all += a.value! }
     return Array(all[0..<t.components]).map { $0.converted(to: b) }

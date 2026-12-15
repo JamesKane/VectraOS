@@ -8,10 +8,14 @@
 
 import Testing
 
+/// On a thread of 64 MB (`onBigStack`): a debug build's frames are many times a release build's, and the limits that
+/// refuse these programs are measured for a stack of a megabyte or two, not the 512 KB of a test thread.
 private func glslCompile(_ src: String, _ stage: GLSLStage = .fragment) -> String? {
-  switch compile(source: Array(src.utf8), stage: stage) {
-  case .success: return nil
-  case .failure(let e): return e.log
+  onBigStack {
+    switch compile(source: Array(src.utf8), stage: stage) {
+    case .success: return nil
+    case .failure(let e): return e.log
+    }
   }
 }
 
@@ -139,10 +143,9 @@ private let fragHead = "precision mediump float;\n"
     for i in 1...depth { fs += "float f\(i)(float x) { return f\(i - 1)(x) + f\(i - 1)(x + 1.0); }\n" }
     fs += "void main() { gl_FragColor = vec4(f\(depth)(u)); }\n"
     let vs = "attribute vec4 p;\nvoid main() { gl_Position = p; }\n"
-    do {
-      let p = try linkProgram(vs, fs)
-      #expect(p.fragmentSPIRV.count < 1 << 18, "a \(fs.utf8.count)-byte shader made \(p.fragmentSPIRV.count) words")
-    } catch {}
+    let source = fs
+    let words = onBigStack { (try? linkProgram(vs, source))?.fragmentSPIRV.count }
+    if let n = words { #expect(n < 1 << 18, "a \(fs.utf8.count)-byte shader made \(n) words") }
   }
 
   /// R14 (runs alone: traps). An array of structures that hold arrays: Layout.swift `std140` multiplies `stride *

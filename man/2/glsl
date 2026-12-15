@@ -56,13 +56,22 @@ It defines `__LINE__`, `__FILE__`, `__VERSION__` (100), `GL_ES` (1), `GL_FRAGMEN
 An undefined name in an `#if` is an error, as GLSL ES says (C would take 0); a macro whose name begins with `GL_` is an error, one with `__` a warning.
 `#version 100` or no `#version` at all is accepted; any other version is an error.
 `#extension GL_OES_standard_derivatives : enable` (or `warn`, or `require`) declares `dFdx`, `dFdy` and `fwidth` in a fragment shader; an unknown extension is an error to require and a warning to enable.
-A backslash before a newline continues the line, as most compilers allow.
+A `#extension` after a line of tokens (a declaration, a statement) is an error; other directives may come before it.
+A backslash before a newline continues the line, as most compilers allow: a line comment ending in one goes on to the next line.
+A `#line` number or source string number above 2147483647 is an error.
+The integer operators of an `#if` wrap on overflow (`INT64_MIN / -1` is `INT64_MIN`).
 
-The language is chapters 4 to 8: the types (`float`, `int`, `bool`, the vectors, `mat2` to `mat4`, `sampler2D`, `samplerCube`, structures and arrays of one dimension), the qualifiers (`const`, `attribute`, `uniform`, `varying`, `in`, `out`, `inout`, the precisions, `invariant` and `precise`, and the default precision statements), functions with prototypes and overloading, every statement (`if`, `for`, `while`, `do`, `break`, `continue`, `return`, `discard`), every operator of section 5 with its shapes (a scalar spread over a vector or a matrix, a matrix product the linear algebra one), the swizzles (in any one of the sets `xyzw`, `rgba` and `stpq`) and those that are l-values, the constructors of section 5.4 (a scalar spread or on a matrix's diagonal, a vector or a matrix from any mixture of scalars, vectors and matrices, a matrix from a matrix, a structure from its members), every built-in function of chapter 8 with the texture lookups and their `Bias`, `Proj` and `Lod` forms, the built-in variables and constants of chapter 7, and `gl_DepthRange`.
+The language is chapters 4 to 8: the types (`float`, `int`, `bool`, the vectors, `mat2` to `mat4`, `sampler2D`, `samplerCube`, structures and arrays of one dimension), the qualifiers (`const`, `attribute`, `uniform`, `varying`, `in`, `out`, `inout`, the precisions, `invariant` and `precise`, and the default precision statements), functions with prototypes and overloading (a program may overload a built-in function with a signature the built-in does not have, and may not redefine one it has; a `const in` parameter cannot be assigned), every statement (`if`, `for`, `while`, `do`, `break`, `continue`, `return`, `discard`), every operator of section 5 with its shapes (a scalar spread over a vector or a matrix, a matrix product the linear algebra one), the swizzles (in any one of the sets `xyzw`, `rgba` and `stpq`) and those that are l-values, the constructors of section 5.4 (a scalar spread or on a matrix's diagonal, a vector or a matrix from any mixture of scalars and vectors, a structure from its members; a matrix from a matrix, as in later versions, is an error), every built-in function of chapter 8 with the texture lookups and their `Bias`, `Proj` and `Lod` forms, the built-in variables and constants of chapter 7, and `gl_DepthRange`.
 There are no implicit conversions: `float x = 1;` is an error.
+An integer constant above 2147483647 (in any base) is an error; a float constant too large for binary32, as `1e999`, is infinity.
+A swizzle indexed by a value that is not a constant (`v.xy[i]`) reads and writes as a vector's index does.
+A structure cannot be defined inside another structure's definition.
 A fragment shader has no default float precision, so a float declared in one without `precision mediump float;` (or a qualifier of its own) is an error.
 Recursion is an error; a function declared and not defined is a link error only if main reaches it.
 Constant expressions are folded in binary32: the initializers of const variables, array sizes and every constant the program computes; the trigonometric, exponential and logarithmic built-ins are constant expressions but are computed by the program, not folded.
+
+The compiler's own limits, past which a program is an error in the log and not a crash, before the work or the memory it would take: a source of 1 MiB (1,048,576 bytes); 64 levels of nesting in expressions (parentheses, operators in a chain, calls, indices), statements and structures, and 64 nested calls of user functions when they are inlined; macro arguments nested 64 deep and 1 MiB of macro replacement (a token counts its text and 8 bytes); an array of 65,536 elements; a structure of 65,536 members and members of members; a constant of 1,048,576 components; a uniform of more than 65,536 members (a sampler array counting its elements) and one that needs more vectors than its stage's limit; a varying array past `maxVaryingVectors`; and 1,048,576 words of SPIR-V in a stage once every call is inlined.
+The parser recurses once for each level of nesting: a level takes about 7.5 KB of the thread's stack in an optimized build (28 KB unoptimized), so the 64 levels take half a megabyte.
 
 `GLSLLimits` gives the built-in constants and what the link enforces: `maxVertexAttribs` 8, `maxVertexUniformVectors` and `maxFragmentUniformVectors` 256, `maxVaryingVectors` 15, `maxVertexTextureImageUnits` and `maxTextureImageUnits` 16, `maxCombinedTextureImageUnits` 32, `maxDrawBuffers` 1.
 
@@ -138,6 +147,9 @@ vulkanlowering(2), shadercompiler(2), valhallbackend(2), gpucore(2)
 Every message is in the log; `compile` fails when the log has an error, `link` throws when its has one.
 
 # BUGS
+
+A program that nests expressions or statements to the limit of 64 needs a stack of about a megabyte (2 MB unoptimized); a thread with less is not told so, it overflows.
+The limits are not GL's: a program under them can still be too big for the compiler, and one over them could have compiled.
 
 A cube sampler's SPIR-V is made, but the layer's lowering refuses a cube image, so a program that samples one (`textureCube`) does not reach the device.
 The core and the Valhall backend have no texture access in a vertex stage, so a vertex shader that samples (glmark2's terrain) is linked and lowered and then refused.

@@ -37,6 +37,9 @@ public struct GLSLShader: Sendable {
 /// Compiles one shader's source: a result whatever happens, as glCompileShader always has a log; on failure the
 /// error's log says why.
 public func compile(source: [UInt8], stage: GLSLStage, limits: GLSLLimits = GLSLLimits()) -> Result<GLSLShader, GLSLError> {
+  if source.count > Limits.sourceBytes {
+    return .failure(GLSLError(log: "ERROR: the source is \(source.count) bytes; the limit is \(Limits.sourceBytes)\n"))
+  }
   var lexer = Lexer(source, diags: Diagnostics())
   let (tokens, d0) = lexer.run()
   var pp = Preprocessor(stage: stage, diags: d0)

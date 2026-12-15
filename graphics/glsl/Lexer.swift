@@ -109,7 +109,15 @@ struct Lexer {
         continue
       }
       if c == 47 && peek(1) == 47 {
-        while i < src.count && src[i] != 10 && src[i] != 13 { i += 1 }
+        // A backslash before the newline continues the comment, as it continues any line.
+        while i < src.count && src[i] != 10 && src[i] != 13 {
+          if src[i] == 92 && (peek(1) == 10 || (peek(1) == 13 && peek(2) == 10)) {
+            i += peek(1) == 13 ? 2 : 1
+            line += 1
+            lineStart = i + 1
+          }
+          i += 1
+        }
         space = true
         continue
       }

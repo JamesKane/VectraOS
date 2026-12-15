@@ -200,7 +200,7 @@ private func preprocess(_ src: String, stage: GLSLStage = .vertex) -> (text: Str
       ("void main() { float switch; }", v, "'switch' is a reserved keyword"),
       ("void main() { vec4 v = vec4(1.0, 2.0); }", v, "too few components for a constructor of vec4"),
       ("void main() { vec2 v = vec2(1.0, 2.0, 3.0); }", v, "too many arguments to a constructor of vec2"),
-      ("void main() { mat2 m = mat2(mat2(1.0), 1.0); }", v, "a matrix constructed from a matrix takes that one argument"),
+      ("void main() { mat2 m = mat2(mat2(1.0), 1.0); }", v, "a matrix cannot be constructed from a matrix"),
       ("struct S { float a; }; void main() { S s = S(1); }", v, "member a of S is float, not int"),
       ("void main() { float f = 1.0f; }", v, "a float constant has no suffix"),
       ("void main() { int i = 4294967296; }", v, "is too large"),

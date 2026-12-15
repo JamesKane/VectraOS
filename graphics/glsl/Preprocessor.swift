@@ -35,6 +35,11 @@ struct Preprocessor {
   var lineDelta = 0
   var sourceNumber = 0
   var sawContent = false
+  /// A line of tokens that is not a directive has been seen (in text that is kept).
+  var sawToken = false
+  /// The bytes the macros' replacements have made so far, against `Limits.macroOutputBytes`; the limit's message once.
+  var expanded = 0
+  var tooBig = false
   var derivatives = false
   var invariantAll = false
   /// Each open conditional: whether its text is being kept, whether a branch has been taken, whether #else was seen.
@@ -74,6 +79,7 @@ struct Preprocessor {
           directive(line, end: SourceLocation(source: sourceNumber, line: nl.line + lineDelta, column: nl.column))
         } else if active && !line.isEmpty {
           sawContent = true
+          sawToken = true
           pending += line
         }
         if tokens[k].kind == .end { break }
@@ -191,10 +197,14 @@ struct Preprocessor {
         diags.error(name.at, "#line needs a line number")
         return
       }
+      if n > Int(Int32.max) {
+        diags.error(l.at, "#line's line number \(l.text) is too large")
+        return
+      }
       // The line after this one is line n.
       lineDelta += n - (end.line + 1)
       if ex.count > 1 {
-        if ex[1].kind == .number, let s = Int(ex[1].text) { sourceNumber = s } else { diags.error(ex[1].at, "#line's source string number must be an integer") }
+        if ex[1].kind == .number, let s = Int(ex[1].text), s <= Int(Int32.max) { sourceNumber = s } else { diags.error(ex[1].at, "#line's source string number must be an integer") }
       }
     default:
       diags.error(name.at, "unknown directive #\(name.text)")
@@ -283,6 +293,10 @@ struct Preprocessor {
   }
 
   mutating func extensionDirective(_ rest: [Token], at: SourceLocation) {
+    if sawToken {
+      diags.error(at, "#extension must come before any token that is not a directive")
+      return
+    }
     guard rest.count == 3, rest[0].kind == .identifier, rest[1].is(":"), rest[2].kind == .identifier else {
       diags.error(at, "#extension needs a name, a colon and a behaviour")
       return
@@ -317,16 +331,20 @@ struct Preprocessor {
 
   // MARK: expansion
 
-  /// Expands the macros in `input`, rescanning each replacement (C 6.10.3.4).
-  mutating func expand(_ input: [Token]) -> [Token] {
-    var ts = input
+  /// Expands the macros in `input`, rescanning each replacement (C 6.10.3.4). The tokens still to scan are a stack (the next
+  /// one last), so a replacement is pushed and not spliced in; `depth` is how many macros' arguments this expansion is
+  /// inside.
+  mutating func expand(_ input: [Token], depth: Int = 0) -> [Token] {
+    if tooBig { return [] }
+    if depth > Limits.macroDepth {
+      limit("macro arguments nest more than \(Limits.macroDepth) deep", at: input.first?.at ?? SourceLocation())
+      return []
+    }
+    var stack = Array(input.reversed())
     var result: [Token] = []
-    var i = 0
-    while i < ts.count {
-      let t = ts[i]
+    while let t = stack.popLast() {
       guard t.kind == .identifier, !t.hide.contains(t.text), let m = macros[t.text] else {
         result.append(t)
-        i += 1
         continue
       }
       if t.text == "__LINE__" || t.text == "__FILE__" {
@@ -334,7 +352,6 @@ struct Preprocessor {
         r.kind = .number
         r.text = t.text == "__LINE__" ? String(t.at.line) : String(t.at.source)
         result.append(r)
-        i += 1
         continue
       }
       guard let params = m.params else {
@@ -344,49 +361,47 @@ struct Preprocessor {
           rep[j].hide = t.hide + [t.text]
         }
         if !rep.isEmpty { rep[0].space = t.space }
-        ts.replaceSubrange(i..<(i + 1), with: rep)
+        if !charge(rep, at: t.at) { return result }
+        stack.append(contentsOf: rep.reversed())
         continue
       }
       // A function-like macro's name not followed by '(' is just a name.
-      guard i + 1 < ts.count, ts[i + 1].is("(") else {
+      guard let next = stack.last, next.is("(") else {
         result.append(t)
-        i += 1
         continue
       }
+      stack.removeLast()
       var args: [[Token]] = [[]]
-      var depth = 0
-      var j = i + 2
-      var closed = false
-      while j < ts.count {
-        let a = ts[j]
-        if a.is("(") { depth += 1 }
+      var nest = 0
+      var closer: Token? = nil
+      while let a = stack.popLast() {
+        if a.is("(") { nest += 1 }
         if a.is(")") {
-          if depth == 0 {
-            closed = true
+          if nest == 0 {
+            closer = a
             break
           }
-          depth -= 1
+          nest -= 1
         }
-        if a.is(",") && depth == 0 {
+        if a.is(",") && nest == 0 {
           args.append([])
         } else {
           args[args.count - 1].append(a)
         }
-        j += 1
       }
-      guard closed else {
+      guard let close = closer else {
         diags.error(t.at, "unterminated call of macro \(t.text)")
         return result
       }
       if params.isEmpty && args.count == 1 && args[0].isEmpty { args = [] }
       guard args.count == params.count else {
         diags.error(t.at, "macro \(t.text) takes \(params.count) argument\(params.count == 1 ? "" : "s"), given \(args.count)")
-        i = j + 1
         continue
       }
-      let hide = t.hide.filter { ts[j].hide.contains($0) } + [t.text]
+      let hide = t.hide.filter { close.hide.contains($0) } + [t.text]
       var expandedArgs: [[Token]] = []
-      for a in args { expandedArgs.append(expand(a)) }
+      for a in args { expandedArgs.append(expand(a, depth: depth + 1)) }
+      if tooBig { return result }
       var rep: [Token] = []
       for b in m.body {
         if b.kind == .identifier, let p = params.firstIndex(of: b.text) {
@@ -402,9 +417,26 @@ struct Preprocessor {
         rep[k].hide = rep[k].hide + hide
       }
       if !rep.isEmpty { rep[0].space = t.space }
-      ts.replaceSubrange(i...j, with: rep)
+      if !charge(rep, at: t.at) { return result }
+      stack.append(contentsOf: rep.reversed())
     }
     return result
+  }
+
+  /// Counts a replacement against `Limits.macroOutputBytes`; false (with the error logged) when it is past.
+  mutating func charge(_ rep: [Token], at: SourceLocation) -> Bool {
+    // A token costs its text and 8 bytes for what else it carries (its place, its hide set).
+    for x in rep { expanded += x.text.utf8.count + 8 }
+    if expanded > Limits.macroOutputBytes {
+      limit("macro expansion makes more than \(Limits.macroOutputBytes) bytes", at: at)
+      return false
+    }
+    return true
+  }
+
+  mutating func limit(_ message: String, at: SourceLocation) {
+    if !tooBig { diags.error(at, message) }
+    tooBig = true
   }
 
   // MARK: #if expressions
@@ -457,6 +489,8 @@ private struct ExprParser {
   let at: SourceLocation
   var k = 0
   var failed: (SourceLocation, String)? = nil
+  /// How deep parentheses, unary operators and `?:` nest, against `Limits.nesting`.
+  var depth = 0
 
   init(ts: [Token], at: SourceLocation) {
     self.ts = ts
@@ -479,6 +513,12 @@ private struct ExprParser {
     }
     let t = ts[k]
     k += 1
+    depth += 1
+    defer { depth -= 1 }
+    if depth > Limits.nesting {
+      fail(t.at, "a preprocessor expression nests more than \(Limits.nesting) levels")
+      return 0
+    }
     if t.is("(") {
       let v = parse(0)
       if k < ts.count && ts[k].is(")") { k += 1 } else { fail(t.at, "missing ')' in a preprocessor expression") }
@@ -514,6 +554,12 @@ private struct ExprParser {
       let t = ts[k]
       if t.is("?") && minPrec == 0 {
         k += 1
+        depth += 1
+        defer { depth -= 1 }
+        if depth > Limits.nesting {
+          fail(t.at, "a preprocessor expression nests more than \(Limits.nesting) levels")
+          return 0
+        }
         let a = parse(0)
         guard k < ts.count, ts[k].is(":") else {
           fail(t.at, "missing ':' in a preprocessor expression")
@@ -549,7 +595,8 @@ private struct ExprParser {
           fail(t.at, "division by zero in a preprocessor expression")
           return 0
         }
-        lhs = t.text == "/" ? lhs / rhs : lhs % rhs
+        // Int64.min / -1 overflows: the result wraps, as the other operators' do.
+        lhs = t.text == "/" ? lhs.dividedReportingOverflow(by: rhs).partialValue : lhs.remainderReportingOverflow(dividingBy: rhs).partialValue
       }
     }
     return lhs

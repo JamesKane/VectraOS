@@ -283,8 +283,8 @@ extension CodeGen {
     case .block(let ss): return ss.reduce(0) { $0 + stmtCost($1) }
     case .ifElse(let c, let a, let b): return size(c) + stmtCost(a) + (b.map { stmtCost($0) } ?? 0)
     case .loop(let i, let c, let st, let b):
-      return 8 * (i.reduce(0) { $0 + stmtCost($1) } + (c.map { size($0) } ?? 0) + (st.map { size($0) } ?? 0) + stmtCost(b))
-    case .doWhile(let b, let c): return 8 * (stmtCost(b) + size(c))
+      return min(8 * (i.reduce(0) { $0 + stmtCost($1) } + (c.map { size($0) } ?? 0) + (st.map { size($0) } ?? 0) + stmtCost(b)), CodeGen.costCap)
+    case .doWhile(let b, let c): return min(8 * (stmtCost(b) + size(c)), CodeGen.costCap)
     case .ret(let x, _): return 1 + (x.map { size($0) } ?? 0)
     default: return 1
     }
@@ -299,8 +299,34 @@ extension CodeGen {
     case .binary(_, let a, let b), .comma(let a, let b), .assign(_, let a, let b): return x.type.components + size(a) + size(b)
     case .select(let a, let b, let c): return 1 + size(a) + size(b) + size(c)
     case .builtin(_, let args), .construct(let args): return args.reduce(4) { $0 + size($1) }
-    case .call(let f, let args): return args.reduce(prog.functions[f].body?.reduce(0) { $0 + stmtCost($1) } ?? 1) { $0 + size($1) }
+    case .call(let f, let args): return args.reduce(fnCost[f]) { $0 + size($1) }
     case .declare(_, let i): return 1 + size(i)
+    }
+  }
+
+  /// A cost no estimate passes (a loop in a loop is eight times the inner one, to any depth).
+  static let costCap = 1 << 30
+
+  /// What each function's body costs once, callees first, so `size` of a call is a lookup (a chain of functions that each
+  /// call the last twice is 2^depth to walk).
+  mutating func computeCosts() {
+    let n = prog.functions.count
+    fnCost = [Int](repeating: 1, count: n)
+    var pending = [Int](repeating: 0, count: n)
+    var callers = [[Int]](repeating: [], count: n)
+    for f in 0..<n {
+      for c in prog.functions[f].calls {
+        pending[f] += 1
+        callers[c].append(f)
+      }
+    }
+    var ready = (0..<n).filter { pending[$0] == 0 }
+    while let f = ready.popLast() {
+      if let body = prog.functions[f].body { fnCost[f] = min(body.reduce(0) { $0 + stmtCost($1) }, CodeGen.costCap) }
+      for c in callers[f] {
+        pending[c] -= 1
+        if pending[c] == 0 { ready.append(c) }
+      }
     }
   }
 
@@ -370,6 +396,17 @@ extension CodeGen {
     let f = prog.functions[fi]
     guard let body = f.body else {
       errors.append("function '\(f.name)' is called but not defined")
+      return nil
+    }
+    // Every call copies the function's body: a program of a few functions that call one another twice each is millions
+    // of words. Past the limit nothing more is inlined (the link fails with this message).
+    if frames.count >= Limits.nesting {
+      errors.append("calls nest more than \(Limits.nesting) deep")
+      return nil
+    }
+    if code.count > Limits.spirvWords {
+      if !tooLarge { errors.append("the code is more than \(Limits.spirvWords) words once every call is inlined") }
+      tooLarge = true
       return nil
     }
     var copyBack: [(Ref, UInt32)] = []
@@ -459,6 +496,7 @@ extension CodeGen {
   }
 
   func typeAfterRef(_ r: Ref) -> GType {
+    if r.lane != nil { return r.type.scalar }
     if let s = r.swizzle { return GType(basic: r.type.basic, rows: s.count) }
     return r.type
   }

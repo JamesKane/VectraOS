@@ -59,6 +59,7 @@ extension CodeGen {
 
   /// The stage's module.
   mutating func generate() -> [UInt32] {
+    computeCosts()
     let vertex = prog.stage == .vertex
     let (_, used) = CodeGen.reach(prog)
     let entryLabel = b.id()

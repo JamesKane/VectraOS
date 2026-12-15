@@ -10,7 +10,7 @@ extension Program {
     if t.isArray {
       let e = std140(t.element)
       let stride = roundUp(e.size, max(e.align, 16))
-      return (max(e.align, 16), stride * t.arraySize)
+      return (max(e.align, 16), saturatingProduct(stride, t.arraySize))
     }
     if t.isSampler { return (1, 0) }
     if t.isStruct {
@@ -19,7 +19,7 @@ extension Program {
       for m in structs[t.structID].members {
         let x = std140(m.type)
         if x.size == 0 { continue }
-        off = roundUp(off, x.align) + x.size
+        off = saturatingSum(roundUp(off, x.align), x.size)
         align = max(align, x.align)
       }
       return (align, roundUp(off, align))

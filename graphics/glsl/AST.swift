@@ -76,7 +76,41 @@ struct StructMember: Sendable {
 struct StructDef: Sendable {
   var name: String
   var members: [StructMember]
+  /// What `Program.addStruct` worked out once, so no walk of the types repeats a structure's members (a chain of
+  /// structures that each hold the last twice is as many walks as 2^depth): the scalar components of a value, saturating
+  /// at `Limits.saturation`; how deeply structures nest; how many type nodes the members make; whether a sampler or an
+  /// array is inside.
+  var flat = 0
+  var nesting = 1
+  var nodes = 1
+  var holdsSampler = false
+  var holdsArray = false
 }
+
+/// The compiler's own limits (documented in glsl(2)); a program past one is refused with a log error, before the
+/// work or the memory it would take.
+enum Limits {
+  static let sourceBytes = 1 << 20
+  static let nesting = 64
+  static let macroDepth = 64
+  static let macroOutputBytes = 1 << 20
+  static let arraySize = 65_536
+  static let structNodes = 65_536
+  /// A constant's scalar components.
+  static let constantComponents = 1 << 20
+  static let spirvWords = 1 << 20
+  /// A count that multiplies stops here, far above anything the limits above allow and far below overflow.
+  static let saturation = 1 << 40
+}
+
+/// a * b, stopping at `Limits.saturation`.
+func saturatingProduct(_ a: Int, _ b: Int) -> Int {
+  let (p, o) = a.multipliedReportingOverflow(by: b)
+  return o ? Limits.saturation : min(p, Limits.saturation)
+}
+
+/// a + b, stopping at `Limits.saturation`.
+func saturatingSum(_ a: Int, _ b: Int) -> Int { min(a &+ b, Limits.saturation) }
 
 /// A folded constant: its scalar components in order (a matrix's column by column, a structure's members, an array's
 /// elements).
@@ -161,6 +195,8 @@ struct Variable: Sendable {
   var written = false
   /// The program reads it.
   var read = false
+  /// A `const in` parameter: it can be read and not written.
+  var readOnly = false
 }
 
 enum UnaryOp: UInt8, Sendable { case neg, not, plus }
@@ -193,6 +229,25 @@ struct Expr: Sendable {
   var at: SourceLocation
   /// Its folded value, when it is a constant expression the compiler can fold.
   var value: [Scalar]? = nil
+  /// How deep the tree under it goes (a leaf 1); `Limits.nesting` bounds it, so no pass over a tree takes a deep stack.
+  private(set) var depth = 1
+
+  init(type: GType, precision: Precision, kind: Kind, at: SourceLocation, value: [Scalar]? = nil) {
+    self.type = type
+    self.precision = precision
+    self.kind = kind
+    self.at = at
+    self.value = value
+    var d = 0
+    switch kind {
+    case .constant, .variable: break
+    case .swizzle(let a, _), .field(let a, _), .unary(_, let a), .increment(_, _, let a), .declare(_, let a): d = a.depth
+    case .index(let a, let b), .binary(_, let a, let b), .assign(_, let a, let b), .comma(let a, let b): d = max(a.depth, b.depth)
+    case .select(let a, let b, let c): d = max(a.depth, b.depth, c.depth)
+    case .call(_, let args), .builtin(_, let args), .construct(let args): for a in args { d = max(d, a.depth) }
+    }
+    depth = d + 1
+  }
 
   indirect enum Kind: Sendable {
     /// A constant (its `value`).
@@ -302,24 +357,41 @@ struct Program: Sendable {
   /// The type contains a sampler (a structure with one, or an array of them).
   func hasSampler(_ t: GType) -> Bool {
     if t.isSampler { return true }
-    if t.element.isStruct { return structs[t.structID].members.contains { hasSampler($0.type) } }
+    if t.element.isStruct { return structs[t.structID].holdsSampler }
     return false
   }
 
   func hasArray(_ t: GType) -> Bool {
     if t.isArray { return true }
-    if t.isStruct { return structs[t.structID].members.contains { hasArray($0.type) } }
+    if t.isStruct { return structs[t.structID].holdsArray }
     return false
   }
 
-  /// The scalar components of a value of this type (its folded form's length).
+  /// The scalar components of a value of this type (its folded form's length), at most `Limits.saturation`.
   func flatCount(_ t: GType) -> Int {
-    var n = 0
-    if t.element.isStruct {
-      for m in structs[t.structID].members { n += flatCount(m.type) }
-    } else {
-      n = t.components
+    let n = t.element.isStruct ? structs[t.structID].flat : t.components
+    return t.isArray ? saturatingProduct(n, t.arraySize) : n
+  }
+
+  /// Adds a structure, with what is worked out from its members once.
+  mutating func addStruct(name: String, members: [StructMember]) -> Int {
+    var d = StructDef(name: name, members: members)
+    d.flat = 0
+    for m in members {
+      d.flat = saturatingSum(d.flat, flatCount(m.type))
+      if m.type.element.isStruct {
+        let s = structs[m.type.structID]
+        d.nesting = max(d.nesting, s.nesting + 1)
+        d.nodes = saturatingSum(d.nodes, s.nodes)
+        if s.holdsSampler { d.holdsSampler = true }
+        if s.holdsArray { d.holdsArray = true }
+      } else {
+        d.nodes = saturatingSum(d.nodes, 1)
+        if m.type.isSampler { d.holdsSampler = true }
+      }
+      if m.type.isArray { d.holdsArray = true }
     }
-    return t.isArray ? n * t.arraySize : n
+    structs.append(d)
+    return structs.count - 1
   }
 }
