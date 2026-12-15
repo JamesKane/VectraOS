@@ -38,8 +38,9 @@ func loinnirThreadID() -> UInt { UInt(ThreadSlot.value) }
 /// The size of the VMO behind `vmo`, which stays the caller's; nil if it can't be asked.
 func loinnirVmoSize(_ vmo: UInt32) -> Int? {
   let borrowed = Handle(raw: vmo)
-  defer { _ = borrowed.release() }
-  return try? VMO.size(borrowed)
+  let size = try? VMO.size(borrowed)
+  _ = borrowed.release()
+  return size
 }
 
 /// One image of a window's ring: what the GPU draws into, the texture over it, and the window's number for it.
