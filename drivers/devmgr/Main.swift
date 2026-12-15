@@ -1622,7 +1622,8 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
       let running = entries.filter { same($0.state, "running") }.count
       if !said {
         said = true
-        print("devmgr: started \(running) hosts")
+        let started = entries.filter { same($0.state, "running") || same($0.state, "starting") }.count
+        print("devmgr: started \(started) hosts")
       }
       if unanswered == 0, !saidBound {
         saidBound = true
