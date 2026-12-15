@@ -92,13 +92,27 @@ enum Op {
 }
 
 /// A module's instructions, by where each starts in its words.
+/// What a binary may ask of the library (glShaderBinary takes any bytes): refused past these.
+enum SpirvLimits {
+  /// Words in a module, and its id bound.
+  static let words = 1 << 20
+  static let idBound = 1 << 20
+  /// A structure inside a structure, and the elements of any array in a block or of sampler.
+  static let nesting = 8
+  static let arrayElements = 1 << 16
+  /// Uniforms a block flattens to, and the block's bytes.
+  static let uniforms = 4096
+  static let blockBytes = 1 << 20
+}
+
 struct SpirvModule {
   var words: [UInt32]
   /// (start, opcode, word count) of each instruction.
   var instructions: [(at: Int, op: UInt32, count: Int)] = []
 
   init?(_ words: [UInt32]) {
-    guard words.count >= 5, words[0] == 0x0723_0203 else { return nil }
+    guard words.count >= 5, words.count <= SpirvLimits.words, words[0] == 0x0723_0203, words[3] <= UInt32(SpirvLimits.idBound)
+    else { return nil }
     self.words = words
     var i = 5
     while i < words.count {
@@ -250,13 +264,14 @@ private func blockUniforms(_ info: SpirvInfo, size: inout Int) throws(ReflectErr
     guard info.decoration(variable.id, Op.descriptorSet) ?? 0 == 0, info.decoration(variable.id, Op.binding) == 0,
       case .pointer(_, let block)? = info.types[variable.type], case .structure? = info.types[block]
     else { continue }
-    try flatten(info, structure: block, prefix: "", base: 0, into: &out, size: &size)
+    try flatten(info, structure: block, prefix: "", base: 0, depth: 0, fanout: 1, into: &out, size: &size)
   }
   return out
 }
 
-private func flatten(_ info: SpirvInfo, structure: UInt32, prefix: String, base: Int, into out: inout [ActiveUniform],
+private func flatten(_ info: SpirvInfo, structure: UInt32, prefix: String, base: Int, depth: Int, fanout: Int, into out: inout [ActiveUniform],
                      size: inout Int) throws(ReflectError) {
+  guard depth < SpirvLimits.nesting else { throw .malformed("structures nested past \(SpirvLimits.nesting) deep") }
   guard case .structure(let members)? = info.types[structure] else { return }
   for (m, type) in members.enumerated() {
     let name = prefix + (info.memberNames[structure]?[UInt32(m)] ?? "_\(m)")
@@ -270,22 +285,32 @@ private func flatten(_ info: SpirvInfo, structure: UInt32, prefix: String, base:
     var stride = 0
     if case .array(let e, let length)? = info.types[type] {
       element = e
-      count = Int(info.constants[length] ?? 1)
+      count = try arrayCount(info, length, name)
       stride = Int(info.decoration(type, Op.arrayStride) ?? 16)
     }
+    guard fanout * count <= SpirvLimits.uniforms else { throw .malformed("\(name) is past \(SpirvLimits.uniforms) elements") }
     if case .structure? = info.types[element] {
       for i in 0..<count {
         let p = stride == 0 && count == 1 && !isArray(info, type) ? name + "." : name + "[\(i)]."
-        try flatten(info, structure: element, prefix: p, base: at + i * stride, into: &out, size: &size)
+        try flatten(info, structure: element, prefix: p, base: at + i * stride, depth: depth + 1, fanout: fanout * count, into: &out, size: &size)
       }
       continue
     }
     guard let glType = info.glType(element) else { throw .unsupported("the uniform \(name)'s type") }
+    guard out.count < SpirvLimits.uniforms else { throw .malformed("more than \(SpirvLimits.uniforms) uniforms") }
     let isArr = isArray(info, type)
     out.append(ActiveUniform(name: isArr ? name + "[0]" : name, type: glType, arraySize: count, offset: at, arrayStride: stride,
                              matrixStride: matrixStride))
     size = max(size, at + max(count - 1, 0) * stride + valueBytes(glType, matrixStride: matrixStride))
+    guard size <= SpirvLimits.blockBytes else { throw .malformed("a uniform block past \(SpirvLimits.blockBytes) bytes") }
   }
+}
+
+/// The length of an array, from its length constant: at most `SpirvLimits.arrayElements`.
+private func arrayCount(_ info: SpirvInfo, _ length: UInt32, _ name: String) throws(ReflectError) -> Int {
+  let n = Int(info.constants[length] ?? 1)
+  guard n <= SpirvLimits.arrayElements else { throw .malformed("the array \(name) has \(n) elements") }
+  return n
 }
 
 private func isArray(_ info: SpirvInfo, _ t: UInt32) -> Bool {
@@ -327,7 +352,7 @@ private func samplerUniforms(_ info: SpirvInfo) throws(ReflectError) -> [ActiveU
     var arrayed = false
     if case .array(let e, let length)? = info.types[t] {
       t = e
-      count = Int(info.constants[length] ?? 1)
+      count = try arrayCount(info, length, info.names[variable.id] ?? "a sampler")
       arrayed = true
     }
     guard case .sampledImage(let image)? = info.types[t], case .image(let dim)? = info.types[image] else {

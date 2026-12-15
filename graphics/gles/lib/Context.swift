@@ -404,7 +404,7 @@ public final class GLContext {
     guard let bound = bufferTarget(target) else { return fail(.invalidEnum) }
     guard offset >= 0, size >= 0 else { return fail(.invalidValue) }
     guard let b = bound else { return fail(.invalidOperation) }
-    guard Int64(offset) + Int64(size) <= Int64(b.size) else { return fail(.invalidValue) }
+    guard offset <= b.size, size <= b.size - offset else { return fail(.invalidValue) }
     guard !b.mapped else { return fail(.invalidOperation) }
     guard size > 0, let data = unsafe data, let bytes = unsafe b.bytes else { return }
     unsafe (bytes + offset).copyMemory(from: data, byteCount: size)
