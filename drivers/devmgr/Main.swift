@@ -179,6 +179,8 @@ final class Findings: @unchecked Sendable {
   var acpi = "not yet\n"
   var devicetree = "not yet\n"
   var done = false
+  /// The line saying every host has answered has been printed.
+  private var answered = false
   /// A service's state as its launcher has it, once there is one: what a
   /// host that ended since it ran is said to be.
   var launched: (@Sendable (String) -> String?)?
@@ -198,6 +200,16 @@ final class Findings: @unchecked Sendable {
   func end(service: String, afterNs: Int64) -> [SupplyEnding] {
     let set = lock.withLock { entries.first { $0.service.map { same($0, service) } == true }?.supplySet }
     return set?.end(afterNs: afterNs) ?? []
+  }
+
+  /// Once, when the binding is done and no host is still to answer: what says
+  /// so. A host that failed to answer is not waited for.
+  func answeredLine() -> String? {
+    lock.withLock {
+      guard done, !answered, !entries.contains(where: { same($0.state, "starting") }) else { return nil }
+      answered = true
+      return "devmgr: bound \(entries.filter { same($0.state, "running") }.count) unanswered 0"
+    }
   }
 
   var status: String {
@@ -1401,9 +1413,13 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
         let left = try launcher.start(
           [(path: "devmgr/\(service)", text: manifest)], patience: hostPatience,
           late: { _, failure in
-            guard let failure else { return register(e) }
-            findings.lock.withLock { e.state = "failed" }
-            print("devmgr: \(service): \(failure.description)")
+            if let failure {
+              findings.lock.withLock { e.state = "failed" }
+              print("devmgr: \(service): \(failure.description)")
+            } else {
+              register(e)
+            }
+            if let line = findings.answeredLine() { print(line) }
           })
         aboutText.withLock { $0 = DriverManifest.hostsAbout(launcher.about) }
         if let why = findings.pages.refusal(of: service) {
@@ -1557,8 +1573,13 @@ func read(_ bootfs: borrowing Handle, _ file: ProgramEntry) -> [UInt8]? {
         })
       }
     }
+    // The hosts that run, and those still to answer.
+    let started = findings.lock.withLock {
+      findings.entries.filter { same($0.state, "running") || same($0.state, "starting") }.count
+    }
+    print("devmgr: started \(started) hosts")
     findings.lock.withLock { findings.done = true }
-    print("devmgr: bound \(entries.filter { same($0.state, "running") }.count)")
+    if let line = findings.answeredLine() { print(line) }
     while true { sleep(until: Int64.max) }
   }
 }
