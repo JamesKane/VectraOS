@@ -57,7 +57,7 @@ func loinnirPresentCheck(_ ns: Namespace) {
     }
     waited += 1
   }
-  guard let first = config, let gpu = try? Loinnir.open(window: win, loop: &loop) else {
+  guard let first = config, let gpu = try? Loinnir.open(window: win) else {
     check(false, "Loinnir opens on the window")
     return
   }

@@ -409,23 +409,38 @@ func createDevice(_ physicalDevice: VkPhysicalDevice?, _ physical: PhysicalDevic
         unsafe VenusHandle.free(h)
         return r
       }
-      // Every queue now, each bound to a timeline of its own (§14.2).
-      for i in 0..<Int(unsafe info.pointee.queueCreateInfoCount) {
-        let q = unsafe info.pointee.pQueueCreateInfos[i]
-        for index in unsafe 0..<q.queueCount {
-          guard let timeline = context.newTimeline() else { return VK_ERROR_TOO_MANY_OBJECTS }
-          let queue = QueueState(context, device: device, timeline: timeline, sync: try context.transport.createSync(0))
-          let qh = unsafe VenusHandle.make(id: context.newID(), state: queue, dispatchable: true)
-          var qhandle: VkQueue? = unsafe qh
-          var ring = unsafe VkDeviceQueueTimelineInfoMESA(sType: VK_STRUCTURE_TYPE_DEVICE_QUEUE_TIMELINE_INFO_MESA, pNext: nil,
-                                                   ringIdx: timeline)
-          try withUnsafePointer(to: &ring) { ring throws(VenusLost) in
-            var queueInfo = unsafe VkDeviceQueueInfo2(sType: VK_STRUCTURE_TYPE_DEVICE_QUEUE_INFO_2, pNext: UnsafeRawPointer(ring),
-                                                      flags: q.flags, queueFamilyIndex: q.queueFamilyIndex, queueIndex: index)
-            try context.send { e in unsafe Venus.vkGetDeviceQueue2(&e, reply: false, h, &queueInfo, &qhandle) }
+      // Every queue now, each bound to a timeline of its own (§14.2). Whatever fails after the renderer
+      // made the device takes it down again, with the queues' syncs and handles, so nothing is left.
+      do throws(DeviceFailure) {
+        for i in 0..<Int(unsafe info.pointee.queueCreateInfoCount) {
+          let q = unsafe info.pointee.pQueueCreateInfos[i]
+          for index in unsafe 0..<q.queueCount {
+            guard let timeline = context.newTimeline() else { throw .tooMany }
+            let sync: UInt32
+            do throws(VenusLost) { sync = try context.transport.createSync(0) } catch {
+              context.releaseTimeline(timeline)
+              throw .lost
+            }
+            let queue = QueueState(context, device: device, timeline: timeline, sync: sync)
+            let qh = unsafe VenusHandle.make(id: context.newID(), state: queue, dispatchable: true)
+            unsafe device.queues.append((q.queueFamilyIndex, index, q.flags, qh))
+            var qhandle: VkQueue? = unsafe qh
+            var ring = unsafe VkDeviceQueueTimelineInfoMESA(sType: VK_STRUCTURE_TYPE_DEVICE_QUEUE_TIMELINE_INFO_MESA, pNext: nil,
+                                                     ringIdx: timeline)
+            do throws(VenusLost) {
+              try withUnsafePointer(to: &ring) { ring throws(VenusLost) in
+                var queueInfo = unsafe VkDeviceQueueInfo2(sType: VK_STRUCTURE_TYPE_DEVICE_QUEUE_INFO_2, pNext: UnsafeRawPointer(ring),
+                                                          flags: q.flags, queueFamilyIndex: q.queueFamilyIndex, queueIndex: index)
+                try context.send { e in unsafe Venus.vkGetDeviceQueue2(&e, reply: false, h, &queueInfo, &qhandle) }
+              }
+            } catch {
+              throw .lost
+            }
           }
-          unsafe device.queues.append((q.queueFamilyIndex, index, q.flags, qh))
         }
+      } catch {
+        try? destroy(device, context)
+        return error == .tooMany ? VK_ERROR_TOO_MANY_OBJECTS : lostResult
       }
       unsafe pDevice.pointee = h
       return r
@@ -435,21 +450,32 @@ func createDevice(_ physicalDevice: VkPhysicalDevice?, _ physical: PhysicalDevic
   }
 }
 
+/// Why a device couldn't be made after the renderer made it.
+enum DeviceFailure: Error { case tooMany, lost }
+
+/// Takes a device down: the renderer's, then its queues' syncs, timelines and handles, then its own handle.
+/// Under the lock. The caller has the renderer's device in a state it can destroy (no work in flight, as Vulkan asks).
+func destroy(_ s: DeviceState, _ context: VenusContext) throws(VenusLost) {
+  defer {
+    for unsafe q in unsafe s.queues {
+      if let qs = unsafe state(q.handle, QueueState.self) {
+        context.transport.destroySync(qs.sync)
+        context.releaseTimeline(qs.timeline)
+      }
+      unsafe VenusHandle.free(q.handle)
+    }
+    unsafe s.queues = []
+    unsafe VenusHandle.free(s.handle)
+  }
+  let device = unsafe s.handle
+  try context.send { e in unsafe Venus.vkDestroyDevice(&e, reply: false, device, nil) }
+  try context.flush()
+}
+
 func venus_vkDestroyDevice(_ device: VkDevice?, _ pAllocator: UnsafePointer<VkAllocationCallbacks>?) {
   guard let s = unsafe state(device, DeviceState.self) else { return }
   let context = s.context
-  _ = try? context.locked { () throws(VenusLost) in
-    try context.send { e in unsafe Venus.vkDestroyDevice(&e, reply: false, device, nil) }
-    try context.flush()
-  }
-  for unsafe q in unsafe s.queues {
-    if let qs = unsafe state(q.handle, QueueState.self) {
-      context.transport.destroySync(qs.sync)
-      unsafe VenusHandle.free(qs.idleFence)  // the device took the fence itself
-    }
-    unsafe VenusHandle.free(q.handle)
-  }
-  unsafe VenusHandle.free(device)
+  _ = try? context.locked { () throws(VenusLost) in try destroy(s, context) }
 }
 
 func venus_vkGetDeviceQueue(_ device: VkDevice?, _ queueFamilyIndex: UInt32, _ queueIndex: UInt32,
@@ -468,8 +494,8 @@ func venus_vkGetDeviceQueue2(_ device: VkDevice?, _ pQueueInfo: UnsafePointer<Vk
   }?.handle
 }
 
-/// A submission's stream: through the ring alone when the renderer waits on
-/// fences itself, else on the queue's timeline with its sync's next value.
+/// A submission's stream, on the queue's timeline with its sync's next value: the fence it names, and
+/// every wait on the queue, wait on that sync, which needs no reply and holds no lock.
 func submit(_ queue: VkQueue?, _ fence: VkFence?, _ encode: (inout VenusEncoder) -> Void) -> VkResult {
   guard let q = unsafe state(queue, QueueState.self) else { return VK_ERROR_INITIALIZATION_FAILED }
   let context = q.context
@@ -478,10 +504,6 @@ func submit(_ queue: VkQueue?, _ fence: VkFence?, _ encode: (inout VenusEncoder)
       var e = VenusEncoder()
       encode(&e)
       q.submitted += 1
-      if context.rendererWaits {
-        try context.send(e.bytes)
-        return
-      }
       try context.send(e.bytes, timeline: q.timeline, syncs: [(q.sync, q.submitted)])
       if let f = unsafe state(fence, FenceState.self) {
         f.sync = q.sync
@@ -516,68 +538,51 @@ func venus_vkQueueSubmit2(_ queue: VkQueue?, _ submitCount: UInt32, _ pSubmits: 
   unsafe submit(queue, fence) { e in unsafe Venus.vkQueueSubmit2(&e, reply: false, queue, submitCount, pSubmits, fence) }
 }
 
-/// Fences waited on by the renderer, in calls of at most a second (a
-/// call's reply is waited for a minute at most): VK_SUCCESS, VK_TIMEOUT
-/// when `timeout` passes, or lost.
+/// How long a wait that may still be given work sleeps between looks.
+let pollChunk: UInt64 = 1_000_000
+
+/// Waits for fences on the queues' syncs, without the lock: the lock is taken to read what each fence waits for and
+/// dropped before the transport blocks. A fence that no submission has named since its reset (`value == 0`) has no
+/// sync to wait on yet, so the wait looks again every `pollChunk` while it lasts, since another thread's submit may
+/// name it: VK_SUCCESS, VK_TIMEOUT when `timeout` passes, or lost.
 func rendererWait(_ context: VenusContext, _ device: VkDevice?, _ fences: UnsafePointer<VkFence?>?, _ count: UInt32,
                   waitAll: VkBool32, timeout: UInt64) -> VkResult
 {
   var left = timeout
+  let any = waitAll == 0
   while true {
-    let chunk = min(left, 1_000_000_000)
-    let r: VkResult
-    do {
-      r = try context.locked { () throws(VenusLost) -> VkResult in
-        try unsafe context.call(Venus.vkWaitForFences_replySize(device, count, fences, waitAll, chunk),
-                                { e in unsafe Venus.vkWaitForFences(&e, reply: true, device, count, fences, waitAll, chunk) },
-                                { (d: inout VenusDecoder) throws(VenusError) -> VkResult in
-                                  try unsafe Venus.vkWaitForFences_reply(&d, device, count, fences, waitAll, chunk)
-                                })
+    var targets: [(id: UInt32, value: UInt64)] = []
+    var done = 0, never = 0
+    _ = try? context.locked { () throws(VenusLost) in
+      for i in 0..<Int(count) {
+        guard let f = unsafe state(fences?[i], FenceState.self) else { continue }
+        if f.signaled { done += 1 } else if f.value == 0 { never += 1 } else { targets.append((f.sync, f.value)) }
       }
-    } catch {
-      return lostResult
     }
-    guard r == VK_TIMEOUT, left > chunk else { return r }
-    if left != UInt64.max { left -= chunk }
-  }
-}
-
-/// Until each queue's work is done: an empty submission with the queue's
-/// own fence, waited on by the renderer; or each queue's sync.
-func idle(_ queues: [QueueState]) -> VkResult {
-  guard let context = queues.first?.context else { return VK_SUCCESS }
-  if context.rendererWaits {
-    for q in queues {
-      guard let device = unsafe q.device.handle else { continue }
+    if any ? (done > 0 || count == 0) : (never == 0 && targets.isEmpty) { return VK_SUCCESS }
+    let blocked = never > 0  // another thread's submit may still name one
+    let chunk = blocked ? min(left, pollChunk) : left
+    if !targets.isEmpty && (any || !blocked) {
       do {
-        try context.locked { () throws(VenusLost) in
-          if unsafe q.idleFence == nil {
-            var info = unsafe VkFenceCreateInfo()
-            unsafe info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO
-            var handle: VkFence? = unsafe VenusHandle.make(id: context.newID(), state: nil, dispatchable: false)
-            _ = try unsafe context.call(Venus.vkCreateFence_replySize(device, &info, nil, &handle),
-                                        { e in unsafe Venus.vkCreateFence(&e, reply: true, device, &info, nil, &handle) },
-                                        { (d: inout VenusDecoder) throws(VenusError) -> VkResult in
-                                          try unsafe Venus.vkCreateFence_reply(&d, device, &info, nil, &handle)
-                                        })
-            unsafe q.idleFence = handle
-          }
-          let fence = unsafe q.idleFence
-          let queueHandle = unsafe q.device.queues.first { unsafe state($0.handle, QueueState.self) === q }?.handle
-          try context.send { e in unsafe Venus.vkQueueSubmit(&e, reply: false, queueHandle, 0, nil, fence) }
-        }
+        if try context.transport.wait(targets, any: any, timeoutNanoseconds: chunk) { return VK_SUCCESS }
       } catch {
         return lostResult
       }
-      var fence = unsafe q.idleFence
-      let r = unsafe rendererWait(context, device, &fence, 1, waitAll: 1, timeout: UInt64.max)
-      guard r == VK_SUCCESS else { return r }
-      _ = try? context.locked { () throws(VenusLost) in
-        try context.send { e in unsafe Venus.vkResetFences(&e, reply: false, device, 1, &fence) }
-      }
+    } else if chunk > 0 {
+      context.transport.pause(nanoseconds: chunk)
     }
-    return VK_SUCCESS
+    if left == UInt64.max {
+      if !blocked { return VK_TIMEOUT }
+      continue
+    }
+    guard chunk < left else { return VK_TIMEOUT }
+    left -= chunk
   }
+}
+
+/// Until each queue's work is done: its sync's value, waited on outside the lock. Two threads may wait on one queue.
+func idle(_ queues: [QueueState]) -> VkResult {
+  guard let context = queues.first?.context else { return VK_SUCCESS }
   let targets: [(id: UInt32, value: UInt64)]
   do {
     targets = try context.locked { () throws(VenusLost) in queues.map { ($0.sync, $0.submitted) } }
@@ -658,48 +663,19 @@ func venus_vkResetFences(_ device: VkDevice?, _ fenceCount: UInt32, _ pFences: U
 
 func venus_vkGetFenceStatus(_ device: VkDevice?, _ fence: VkFence?) -> VkResult {
   guard let f = unsafe state(fence, FenceState.self) else { return VK_ERROR_INITIALIZATION_FAILED }
-  if f.context.rendererWaits {
-    do {
-      return try f.context.locked { () throws(VenusLost) -> VkResult in
-        try unsafe f.context.call(Venus.vkGetFenceStatus_replySize(device, fence),
-                                  { e in unsafe Venus.vkGetFenceStatus(&e, reply: true, device, fence) },
-                                  { (d: inout VenusDecoder) throws(VenusError) -> VkResult in
-                                    try unsafe Venus.vkGetFenceStatus_reply(&d, device, fence)
-                                  })
-      }
-    } catch {
-      return lostResult
-    }
-  }
-  if f.signaled { return VK_SUCCESS }
-  guard f.value > 0 else { return VK_NOT_READY }
-  guard let now = try? f.context.transport.readSync(f.sync) else { return lostResult }
-  return now >= f.value ? VK_SUCCESS : VK_NOT_READY
+  let looked = try? f.context.locked { () throws(VenusLost) in (f.signaled, f.sync, f.value) }
+  guard let (signaled, sync, value) = looked else { return lostResult }
+  if signaled { return VK_SUCCESS }
+  guard value > 0 else { return VK_NOT_READY }
+  guard let now = try? f.context.transport.readSync(sync) else { return lostResult }
+  return now >= value ? VK_SUCCESS : VK_NOT_READY
 }
 
 func venus_vkWaitForFences(_ device: VkDevice?, _ fenceCount: UInt32, _ pFences: UnsafePointer<VkFence?>?,
                            _ waitAll: VkBool32, _ timeout: UInt64) -> VkResult
 {
   guard let context = unsafe VenusHandle.context(device) else { return VK_ERROR_INITIALIZATION_FAILED }
-  if context.rendererWaits {
-    return unsafe rendererWait(context, device, pFences, fenceCount, waitAll: waitAll, timeout: timeout)
-  }
-  var targets: [(id: UInt32, value: UInt64)] = []
-  var done = 0, never = 0
-  _ = try? context.locked { () throws(VenusLost) in
-    for i in 0..<Int(fenceCount) {
-      guard let f = unsafe state(pFences?[i], FenceState.self) else { continue }
-      if f.signaled { done += 1 } else if f.value == 0 { never += 1 } else { targets.append((f.sync, f.value)) }
-    }
-  }
-  if waitAll == 0 && done > 0 { return VK_SUCCESS }
-  if targets.isEmpty { return never == 0 ? VK_SUCCESS : VK_TIMEOUT }
-  if waitAll != 0 && never > 0 { return VK_TIMEOUT }  // never submitted since its reset: can't signal
-  do {
-    return try context.transport.wait(targets, any: waitAll == 0, timeoutNanoseconds: timeout) ? VK_SUCCESS : VK_TIMEOUT
-  } catch {
-    return lostResult
-  }
+  return unsafe rendererWait(context, device, pFences, fenceCount, waitAll: waitAll, timeout: timeout)
 }
 
 // MARK: Memory
@@ -722,12 +698,22 @@ func venus_vkAllocateMemory(_ device: VkDevice?, _ pAllocateInfo: UnsafePointer<
       // and a hypervisor maps only whole pages into the guest (KVM emulates
       // a partly-mapped page's accesses, and can't emulate SSE ones).
       let index = Int(unsafe info.pointee.memoryTypeIndex)
-      let flags = withUnsafeBytes(of: dev.physical.memory.memoryTypes) { b in
-        unsafe b.load(fromByteOffset: index * MemoryLayout<VkMemoryType>.stride, as: VkMemoryType.self).propertyFlags
+      // An index past the table is the application's error: the renderer refuses it, and it is not host-visible here.
+      var flags: VkMemoryPropertyFlags = 0
+      if index < 32 {
+        flags = withUnsafeBytes(of: dev.physical.memory.memoryTypes) { b in
+          unsafe b.load(fromByteOffset: index * MemoryLayout<VkMemoryType>.stride, as: VkMemoryType.self).propertyFlags
+        }
       }
-      let hostVisible = index < 32 && flags & 2 != 0  // VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT
+      let hostVisible = flags & 2 != 0  // VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT
       var sized = unsafe info.pointee
-      if hostVisible { unsafe sized.allocationSize = unsafe (sized.allocationSize + 4095) & ~4095 }
+      if hostVisible {
+        let (rounded, overflow) = unsafe sized.allocationSize.addingReportingOverflow(4095)
+        // Too large to round: no device has that much memory.
+        if overflow || rounded > UInt64(Int.max) { unsafe VenusHandle.free(h); return VK_ERROR_OUT_OF_DEVICE_MEMORY }
+        unsafe sized.allocationSize = rounded & ~4095
+      }
+      memory.coherent = flags & 4 != 0  // VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
       let r = try unsafe context.call(Venus.vkAllocateMemory_replySize(device, &sized, nil, &handle),
                                       { e in unsafe Venus.vkAllocateMemory(&e, reply: true, device, &sized, nil, &handle) },
                                       { (d: inout VenusDecoder) throws(VenusError) -> VkResult in
@@ -775,14 +761,121 @@ func venus_vkMapMemory(_ device: VkDevice?, _ memory: VkDeviceMemory?, _ offset:
 
 func venus_vkUnmapMemory(_ device: VkDevice?, _ memory: VkDeviceMemory?) {}
 
-// Coherent through the blob's mapping (§13.2): nothing to do.
+/// The ranges of non-coherent memory among `ranges`: a blob's mapping is the guest's view of host memory, and only
+/// the host's driver can flush or invalidate its caches for them. Coherent ranges need nothing, and are not sent.
+func nonCoherent(_ count: UInt32, _ ranges: UnsafePointer<VkMappedMemoryRange>?) -> [VkMappedMemoryRange] {
+  var out: [VkMappedMemoryRange] = unsafe []
+  for i in 0..<Int(count) {
+    guard let r = unsafe ranges?[i] else { continue }
+    if let m = unsafe state(r.memory, MemoryState.self), !m.coherent { unsafe out.append(r) }
+  }
+  return unsafe out
+}
+
 func venus_vkFlushMappedMemoryRanges(_ device: VkDevice?, _ memoryRangeCount: UInt32,
-                                     _ pMemoryRanges: UnsafePointer<VkMappedMemoryRange>?) -> VkResult { VK_SUCCESS }
+                                     _ pMemoryRanges: UnsafePointer<VkMappedMemoryRange>?) -> VkResult
+{
+  guard let context = unsafe VenusHandle.context(device) else { return VK_ERROR_INITIALIZATION_FAILED }
+  var ranges = unsafe nonCoherent(memoryRangeCount, pMemoryRanges)
+  guard unsafe !ranges.isEmpty else { return VK_SUCCESS }
+  let n = unsafe UInt32(ranges.count)
+  do {
+    return try unsafe ranges.withUnsafeBufferPointer { b throws(VenusLost) -> VkResult in
+      try context.locked { () throws(VenusLost) -> VkResult in
+        try unsafe context.call(Venus.vkFlushMappedMemoryRanges_replySize(device, n, b.baseAddress),
+                                { e in unsafe Venus.vkFlushMappedMemoryRanges(&e, reply: true, device, n, b.baseAddress) },
+                                { (d: inout VenusDecoder) throws(VenusError) -> VkResult in
+                                  try unsafe Venus.vkFlushMappedMemoryRanges_reply(&d, device, n, b.baseAddress)
+                                })
+      }
+    }
+  } catch {
+    return lostResult
+  }
+}
 
 func venus_vkInvalidateMappedMemoryRanges(_ device: VkDevice?, _ memoryRangeCount: UInt32,
-                                          _ pMemoryRanges: UnsafePointer<VkMappedMemoryRange>?) -> VkResult { VK_SUCCESS }
+                                          _ pMemoryRanges: UnsafePointer<VkMappedMemoryRange>?) -> VkResult
+{
+  guard let context = unsafe VenusHandle.context(device) else { return VK_ERROR_INITIALIZATION_FAILED }
+  var ranges = unsafe nonCoherent(memoryRangeCount, pMemoryRanges)
+  guard unsafe !ranges.isEmpty else { return VK_SUCCESS }
+  let n = unsafe UInt32(ranges.count)
+  do {
+    return try unsafe ranges.withUnsafeBufferPointer { b throws(VenusLost) -> VkResult in
+      try context.locked { () throws(VenusLost) -> VkResult in
+        try unsafe context.call(Venus.vkInvalidateMappedMemoryRanges_replySize(device, n, b.baseAddress),
+                                { e in unsafe Venus.vkInvalidateMappedMemoryRanges(&e, reply: true, device, n, b.baseAddress) },
+                                { (d: inout VenusDecoder) throws(VenusError) -> VkResult in
+                                  try unsafe Venus.vkInvalidateMappedMemoryRanges_reply(&d, device, n, b.baseAddress)
+                                })
+      }
+    }
+  } catch {
+    return lostResult
+  }
+}
 
-// MARK: Command buffers
+// MARK: Command pools and buffers
+
+func venus_vkCreateCommandPool(_ device: VkDevice?, _ pCreateInfo: UnsafePointer<VkCommandPoolCreateInfo>?,
+                               _ pAllocator: UnsafePointer<VkAllocationCallbacks>?,
+                               _ pCommandPool: UnsafeMutablePointer<VkCommandPool?>?) -> VkResult
+{
+  guard let context = unsafe VenusHandle.context(device), let pCommandPool = unsafe pCommandPool else { return lostResult }
+  do {
+    return try context.locked { () throws(VenusLost) -> VkResult in
+      let h = unsafe VenusHandle.make(id: context.newID(), state: PoolState(context), dispatchable: false)
+      var handle: VkCommandPool? = unsafe h
+      let r = try unsafe context.call(Venus.vkCreateCommandPool_replySize(device, pCreateInfo, nil, &handle),
+                                      { e in unsafe Venus.vkCreateCommandPool(&e, reply: true, device, pCreateInfo, nil, &handle) },
+                                      { (d: inout VenusDecoder) throws(VenusError) -> VkResult in
+                                        try unsafe Venus.vkCreateCommandPool_reply(&d, device, pCreateInfo, nil, &handle)
+                                      })
+      guard r == VK_SUCCESS else {
+        unsafe VenusHandle.free(h)
+        return r
+      }
+      unsafe pCommandPool.pointee = h
+      return r
+    }
+  } catch {
+    return lostResult
+  }
+}
+
+/// Destroying a pool frees the command buffers made from it (Vulkan's rule), whether or not the application
+/// freed them first.
+func venus_vkDestroyCommandPool(_ device: VkDevice?, _ commandPool: VkCommandPool?, _ pAllocator: UnsafePointer<VkAllocationCallbacks>?) {
+  guard let context = unsafe VenusHandle.context(device), unsafe commandPool != nil else { return }
+  _ = try? context.locked { () throws(VenusLost) in
+    try context.send { e in unsafe Venus.vkDestroyCommandPool(&e, reply: false, device, commandPool, nil) }
+  }
+  if let pool = unsafe state(commandPool, PoolState.self) {
+    for unsafe b in unsafe pool.buffers { unsafe VenusHandle.free(b) }
+    unsafe pool.buffers = []
+  }
+  unsafe VenusHandle.free(commandPool)
+}
+
+/// Resetting a pool returns its command buffers to the initial state: recordings in progress are dropped.
+func venus_vkResetCommandPool(_ device: VkDevice?, _ commandPool: VkCommandPool?, _ flags: VkCommandPoolResetFlags) -> VkResult {
+  guard let context = unsafe VenusHandle.context(device) else { return lostResult }
+  do {
+    return try context.locked { () throws(VenusLost) -> VkResult in
+      if let pool = unsafe state(commandPool, PoolState.self) {
+        for unsafe b in unsafe pool.buffers { unsafe state(b, CommandBufferState.self)?.encoder = VenusEncoder() }
+      }
+      return try unsafe context.call(Venus.vkResetCommandPool_replySize(device, commandPool, flags),
+                                     { e in unsafe Venus.vkResetCommandPool(&e, reply: true, device, commandPool, flags) },
+                                     { (d: inout VenusDecoder) throws(VenusError) -> VkResult in
+                                       try unsafe Venus.vkResetCommandPool_reply(&d, device, commandPool, flags)
+                                     })
+    }
+  } catch {
+    return lostResult
+  }
+}
 
 func venus_vkAllocateCommandBuffers(_ device: VkDevice?, _ pAllocateInfo: UnsafePointer<VkCommandBufferAllocateInfo>?,
                                     _ pCommandBuffers: UnsafeMutablePointer<VkCommandBuffer?>?) -> VkResult
@@ -805,6 +898,8 @@ func venus_vkAllocateCommandBuffers(_ device: VkDevice?, _ pAllocateInfo: Unsafe
           unsafe VenusHandle.free(out[i])
           unsafe out[i] = nil
         }
+      } else if let pool = unsafe state(info.pointee.commandPool, PoolState.self) {
+        for i in 0..<n { if let b = unsafe out[i] { unsafe pool.buffers.append(b) } }
       }
       return r
     }
@@ -822,7 +917,12 @@ func venus_vkFreeCommandBuffers(_ device: VkDevice?, _ commandPool: VkCommandPoo
       unsafe Venus.vkFreeCommandBuffers(&e, reply: false, device, commandPool, commandBufferCount, p)
     }
   }
-  for i in 0..<Int(commandBufferCount) { unsafe VenusHandle.free(p[i]) }
+  let pool = unsafe state(commandPool, PoolState.self)
+  for i in 0..<Int(commandBufferCount) {
+    guard let b = unsafe p[i] else { continue }
+    if let pool, let at = unsafe pool.buffers.firstIndex(of: b) { unsafe pool.buffers.remove(at: at) }
+    unsafe VenusHandle.free(b)
+  }
 }
 
 func venus_vkBeginCommandBuffer(_ commandBuffer: VkCommandBuffer?, _ pBeginInfo: UnsafePointer<VkCommandBufferBeginInfo>?)

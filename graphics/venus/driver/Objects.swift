@@ -81,8 +81,6 @@ final class PhysicalDeviceState: VenusState {
   let timeline: UInt32
   let sync: UInt32
   var submitted: UInt64 = 0
-  /// A fence of the driver's, for idle waits through the renderer.
-  var idleFence: OpaquePointer?
   init(_ context: VenusContext, device: DeviceState, timeline: UInt32, sync: UInt32) {
     self.device = device
     self.timeline = timeline
@@ -101,6 +99,8 @@ final class FenceState: VenusState {
 
 /// Device memory: its blob, when host-visible.
 @safe final class MemoryState: VenusState {
+  /// Whether its type is HOST_COHERENT: a non-coherent one has its flushes and invalidations forwarded.
+  var coherent = true
   var resource: UInt32 = 0
   var address: UnsafeMutableRawPointer?
   var size = 0
@@ -110,4 +110,9 @@ final class FenceState: VenusState {
 /// at vkEndCommandBuffer.
 final class CommandBufferState: VenusState {
   var encoder = VenusEncoder()
+}
+
+/// A command pool: the command buffers made from it (their handles), which its destruction frees.
+@safe final class PoolState: VenusState {
+  var buffers: [OpaquePointer] = unsafe []
 }

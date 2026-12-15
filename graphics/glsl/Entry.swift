@@ -8,20 +8,33 @@ extension CodeGen {
   static func reach(_ prog: Program) -> (functions: [Int], variables: [Int]) {
     guard prog.main >= 0 else { return ([], []) }
     var fs: [Int] = []
+    var seen = [Bool](repeating: false, count: prog.functions.count)
     var work = [prog.main]
     while let f = work.popLast() {
-      if fs.contains(f) { continue }
+      if seen[f] { continue }
+      seen[f] = true
       fs.append(f)
       work += prog.functions[f].calls
     }
     var vs: [Int] = []
-    for f in fs { for v in prog.functions[f].uses where !vs.contains(v) { vs.append(v) } }
+    var used = [Bool](repeating: false, count: prog.variables.count)
+    for f in fs {
+      for v in prog.functions[f].uses where !used[v] {
+        used[v] = true
+        vs.append(v)
+      }
+    }
     return (fs, vs)
   }
 
   /// The leaves of a varying's or attribute's type: a vector or float each (a matrix's columns, an array's elements).
   func leaves(_ t: GType) -> [GType] {
-    if t.isArray { return [GType](repeating: t.element, count: t.arraySize).flatMap { leaves($0) } }
+    if t.isArray {
+      let one = leaves(t.element)
+      var all: [GType] = []
+      for _ in 0..<t.arraySize { all += one }
+      return all
+    }
     if t.isMatrix { return [GType](repeating: t.column, count: t.cols) }
     return [t]
   }
@@ -59,6 +72,7 @@ extension CodeGen {
 
   /// The stage's module.
   mutating func generate() -> [UInt32] {
+    computeCosts()
     let vertex = prog.stage == .vertex
     let (_, used) = CodeGen.reach(prog)
     let entryLabel = b.id()

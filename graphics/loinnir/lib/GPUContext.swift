@@ -17,19 +17,26 @@ public enum LoinnirError: Error, Equatable {
   case window(String)
   /// No device is the compositor's, or none can render what it takes, or this one's driver doesn't do it yet.
   case unsupported(String)
+  /// The GPU is gone (a reset or a lost group): make another device and everything made on it again.
+  case lost
+  /// The GPU or its driver is out of memory, heap slots or addresses (what ran out, in words): free something and try again.
+  case outOfMemory(String)
+  /// A texture handle whose texture was freed (or came from another Loinnir): the call did nothing.
+  case staleTexture
 }
 
 extension LoinnirError {
   /// A core error as Loinnir's has always said it: a failed call carries its name and result as a Vulkan
-  /// failure (whichever backend failed), a missing loader is a missing loader, the rest are `unsupported`.
+  /// failure (whichever backend failed), a missing loader is a missing loader, a lost device and an exhausted one are their own, the rest are `unsupported`.
   init(_ e: GPUError) {
     switch e {
     case .failed(let call, let code): self = .vulkan(.failed(call, VkResult(rawValue: code)))
-    case .noDevice(let why): self = why.utf8.elementsEqual("no Vulkan loader".utf8) ? .vulkan(.noLoader) : .unsupported(why)
+    case .noLoader: self = .vulkan(.noLoader)
+    case .noDevice(let why): self = .unsupported(why)
     case .unsupported(let why): self = .unsupported(why)
     case .invalid(let why): self = .unsupported("invalid: " + why)
-    case .outOfMemory(let what): self = .unsupported("out of memory: " + what)
-    case .lost: self = .unsupported("the GPU was lost")
+    case .outOfMemory(let what): self = .outOfMemory(what)
+    case .lost: self = .lost
     }
   }
 }

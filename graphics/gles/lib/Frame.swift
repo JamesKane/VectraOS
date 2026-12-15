@@ -304,7 +304,7 @@ final class Frame {
   /// Device resources to free once the open list is submitted.
   private var releaseImages: [GPUImage] = []
   private var releaseMemory: [GPUMemory] = []
-  private var releasePipelines: [GPUPipeline] = []
+  var releasePipelines: [GPUPipeline] = []
   /// Memory a buffer moved off, with the bytes it was for, each free once the GPU passes the value.
   var spareBuffers: [(memory: GPUMemory, bytes: Int, readyAt: UInt64)] = []
   /// A texture slot of a 1 by 1 image of (0, 0, 0, 1): what an incomplete texture reads.

@@ -188,6 +188,7 @@ extension CoreCases {
     case .outOfMemory(let what): Log.error("loinnir-test: FAILED: pipeline: \(name): out of memory: \(what)")
     case .failed(let call, let code): Log.error("loinnir-test: FAILED: pipeline: \(name): \(call) failed with \(code)")
     case .noDevice(let why): Log.error("loinnir-test: FAILED: pipeline: \(name): no device: \(why)")
+    case .noLoader: Log.error("loinnir-test: FAILED: pipeline: \(name): no Vulkan loader")
     case .lost: fail("pipeline: \(name): the GPU was lost")
     }
   }

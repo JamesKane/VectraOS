@@ -98,7 +98,7 @@ func uiGPUChecks(_ ns: Namespace) {
           times.append(Clock.monotonic() - start)
           if frame == 0 {
             var cmd = try gpu.commands()
-            cmd.copy(target, to: back)
+            try cmd.copy(target, to: back)
             try gpu.wait(try gpu.submit(cmd))
           }
         } catch {
@@ -206,6 +206,9 @@ func uiGPUChecks(_ ns: Namespace) {
 func describe(_ e: LoinnirError) -> String {
   switch e {
   case .vulkan(.noLoader): return "no Vulkan loader"
+  case .lost: return "the GPU was lost"
+  case .outOfMemory(let what): return "out of memory: " + what
+  case .staleTexture: return "a texture that was freed"
   case .vulkan(.missing(let name)): return "no " + name
   case .vulkan(.failed(let call, let result)): return call + " failed: \(result.rawValue)"
   case .window(let why): return "the window: " + why

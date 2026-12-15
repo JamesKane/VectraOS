@@ -6,6 +6,7 @@
 // blocks, which are host memory (an address is its pointer).
 
 import GPUCore
+import VulkanLowering
 
 final class TestQueue: GPUQueue {
   unowned let device: TestDevice
@@ -155,6 +156,8 @@ final class TestDevice: GPUDevice {
 
   var draws: [(pipeline: GPUPipeline, root: UInt64, indexed: Bool, count: UInt32)] = []
   var passes: [RenderingInfo] = []
+  /// The scissor the list last set (nil: none yet).
+  var scissor: ClearRect?
 
   func run(_ list: GPUCommandList) {
     var pass: RenderingInfo?
@@ -167,6 +170,7 @@ final class TestDevice: GPUDevice {
           if case .clear(let r, let g, let b, let al) = a.load { fill(a.view.image, [r, g, b, al], nil) }
         }
       case .endRendering: pass = nil
+      case .setScissor(let x, let y, let w, let h): scissor = ClearRect(x: x, y: y, width: w, height: h)
       case .clearAttachments(let attachments, let rects):
         guard let p = pass else { continue }
         for a in attachments {
@@ -174,6 +178,14 @@ final class TestDevice: GPUDevice {
         }
       case .draw(let p, let root, let count, _, _, _):
         draws.append((p, root, false, count))
+        // The library's clear under a colour mask (MaskedClear.swift): a strip of four vertices, blend state with a partial mask,
+        // the colour the program's uniform, at 32: after the 28 bytes of the driver words, std140-aligned. Its channels the mask keeps are written inside the scissor.
+        if let d = pipelines[p.handle], count == 4, let b = d.attachmentBlends?.first, b.writeMask != .all, let target = pass?.colors.first {
+          let sets = UnsafeRawPointer(bitPattern: UInt(root))!.load(fromByteOffset: RootBlock.setsOffset, as: UInt64.self)
+          let block = UnsafeRawPointer(bitPattern: UInt(sets))!.load(as: UInt64.self)
+          let rgba = (0..<4).map { UnsafeRawPointer(bitPattern: UInt(block))!.load(fromByteOffset: 32 + 4 * $0, as: Float.self) }
+          fill(target.view.image, rgba, scissor, mask: b.writeMask)
+        }
         // The library's copy by a draw (no blend state of GL's, no depth): the source texture's texels into the target.
         if let d = pipelines[p.handle], d.attachmentBlends == nil, d.depthStencilFormat == nil, let target = pass?.colors.first,
           let source = textures[UInt32(UnsafeRawPointer(bitPattern: UInt(root))!.load(fromByteOffset: 96, as: UInt32.self))],
@@ -194,7 +206,7 @@ final class TestDevice: GPUDevice {
     }
   }
 
-  func fill(_ image: GPUImage, _ color: [Float], _ rect: ClearRect?) {
+  func fill(_ image: GPUImage, _ color: [Float], _ rect: ClearRect?, mask: ColorMask = .all) {
     guard image.format == .rgba8 || image.format == .bgra8 else { return }
     var v = color.map { UInt8(($0 * 255).rounded()) }
     if image.format == .bgra8 { v = [v[2], v[1], v[0], v[3]] }
@@ -203,7 +215,9 @@ final class TestDevice: GPUDevice {
     let x1 = rect.map { x0 + Int($0.width) } ?? w, y1 = rect.map { y0 + Int($0.height) } ?? h
     for y in y0..<y1 {
       for x in x0..<x1 {
-        for c in 0..<4 { contents[image.handle]![(y * w + x) * 4 + c] = v[c] }
+        for c in 0..<4 where mask.rawValue & (1 << (image.format == .bgra8 ? [2, 1, 0, 3][c] : c)) != 0 {
+          contents[image.handle]![(y * w + x) * 4 + c] = v[c]
+        }
       }
     }
   }

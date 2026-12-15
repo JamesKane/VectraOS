@@ -127,16 +127,10 @@ extension VulkanDevice: GPUQueue {
   @safe func replay(_ list: GPUCommandList, into cb: VkCommandBuffer) throws(GPUError) {
     let c = vk.commands
     var state = ReplayState()
-    // The heap, bound for both kinds of pipeline; queries to be counted are reset before any pass.
+    // The heap, bound for both kinds of pipeline.
     var heapSet: VkDescriptorSet? = unsafe heap.set
     for point in [VK_PIPELINE_BIND_POINT_GRAPHICS, VK_PIPELINE_BIND_POINT_COMPUTE] {
       unsafe c.vkCmdBindDescriptorSets!(cb, point, pipelineLayout, 0, 1, &heapSet, 0, nil)
-    }
-    for command in list.commands {
-      if case .beginQuery(let set, let index) = command {
-        let q = try queries(set)
-        unsafe c.vkCmdResetQueryPool!(cb, q.pool, UInt32(index), 1)
-      }
     }
     // Earlier submissions' writes are visible to this one's reads.
     var memory = unsafe VkMemoryBarrier()
@@ -151,11 +145,24 @@ extension VulkanDevice: GPUQueue {
       transition(cb, record, to: record.restLayout)
     }
 
-    for command in list.commands {
+    // A query is reset before each use, and a reset is not allowed inside a pass: a pass's queries are reset before
+    // it begins, and one used outside a pass (a timestamp, a statistics query) just before its use.
+    var inPass = false
+    for (at, command) in list.commands.enumerated() {
       switch command {
       case .beginRendering(let info):
+        for later in list.commands[(at + 1)...] {
+          if case .endRendering = later { break }
+          switch later {
+          case .writeTimestamp(let set, let index, _), .beginQuery(let set, let index):
+            unsafe c.vkCmdResetQueryPool!(cb, try queries(set).pool, UInt32(index), 1)
+          default: break
+          }
+        }
+        inPass = true
         try begin(info, into: cb, &state)
       case .endRendering:
+        inPass = false
         unsafe c.vkCmdEndRendering!(cb)
         for record in state.pass where record.restLayout != record.layout {
           transition(cb, record, to: record.restLayout)
@@ -337,10 +344,12 @@ extension VulkanDevice: GPUQueue {
         unsafe c.vkCmdPipelineBarrier!(cb, stageMask(from), stageMask(to), 0, 1, &memory, 0, nil, 0, nil)
       case .writeTimestamp(let set, let index, let after):
         let q = try queries(set)
-        unsafe c.vkCmdResetQueryPool!(cb, q.pool, UInt32(index), 1)
+        if !inPass { unsafe c.vkCmdResetQueryPool!(cb, q.pool, UInt32(index), 1) }
         unsafe c.vkCmdWriteTimestamp!(cb, VkPipelineStageFlagBits(rawValue: stageMask(after)), q.pool, UInt32(index))
       case .beginQuery(let set, let index):
-        unsafe c.vkCmdBeginQuery!(cb, try queries(set).pool, UInt32(index), 0)
+        let q = try queries(set)
+        if !inPass { unsafe c.vkCmdResetQueryPool!(cb, q.pool, UInt32(index), 1) }
+        unsafe c.vkCmdBeginQuery!(cb, q.pool, UInt32(index), 0)
       case .endQuery(let set, let index):
         unsafe c.vkCmdEndQuery!(cb, try queries(set).pool, UInt32(index))
       }
@@ -529,7 +538,8 @@ extension VulkanDevice: GPUQueue {
     if s.contains(.compute) { m |= VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT.rawValue }
     if s.contains(.vertex) { m |= VK_PIPELINE_STAGE_VERTEX_INPUT_BIT.rawValue | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT.rawValue }
     if s.contains(.fragment) {
-      m |= VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT.rawValue | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT.rawValue
+      m |= VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT.rawValue | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT.rawValue
+        | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT.rawValue | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT.rawValue
     }
     if s.contains(.transfer) { m |= VK_PIPELINE_STAGE_TRANSFER_BIT.rawValue }
     return m == 0 ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT.rawValue : m

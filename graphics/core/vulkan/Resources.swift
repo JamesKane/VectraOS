@@ -606,10 +606,11 @@ extension VulkanDevice {
 
   // MARK: Helpers
 
+  /// The first memory type `bits` allows with all of `wanted`, from the flags read at creation.
   func memoryType(_ bits: UInt32, _ wanted: UInt32) -> UInt32? {
-    var props = VkPhysicalDeviceMemoryProperties()
-    unsafe vk.commands.vkGetPhysicalDeviceMemoryProperties!(physical, &props)
-    let types = withUnsafeBytes(of: props.memoryTypes) { unsafe Array($0.bindMemory(to: VkMemoryType.self)) }
-    return (0..<props.memoryTypeCount).first { bits & (1 << $0) != 0 && types[Int($0)].propertyFlags & wanted == wanted }
+    for (i, flags) in memoryTypeFlags.enumerated() where bits & (1 << UInt32(i)) != 0 && flags & wanted == wanted {
+      return UInt32(i)
+    }
+    return nil
   }
 }

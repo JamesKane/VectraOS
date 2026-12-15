@@ -11,6 +11,7 @@
 // for the compositor: a frame it can't take now isn't shown, and the next is drawn into another image.
 
 import GPUCore
+import Synchronization
 
 /// What presenting an image of a window came to.
 public enum WindowPresent: Equatable, Sendable {
@@ -373,17 +374,93 @@ public final class EGLContextObject {
   }
 }
 
-/// EGL's state: its objects by handle, its last error and what is current. A thread's state is the process's.
+/// The calling thread's identity, which what is current is kept by (EGL: a thread has one current context). The platform sets it
+/// (the program's thread id); left alone, every caller is one thread.
+public nonisolated(unsafe) var glesThread: () -> UInt = { 0 }
+
+/// The calling thread's own word of storage (the platform's thread-specific data), where the current GL context's address is kept so a GL call
+/// finds it without the slot table's lock. Left nil (host tests), calls go through the table.
+public nonisolated(unsafe) var glesLocalGet: (() -> UnsafeRawPointer?)?
+public nonisolated(unsafe) var glesLocalSet: ((UnsafeRawPointer?) -> Void)?
+
+/// EGL's objects by handle: a table that threads may use at once, each call whole.
+final class HandleTable<Value>: @unchecked Sendable, Sequence {
+  private struct State: @unchecked Sendable { var items: [UInt: Value] = [:] }
+  private let state = Mutex(State())
+  subscript(key: UInt) -> Value? {
+    get { state.withLock { $0.items[key] } }
+    set { state.withLock { $0.items[key] = newValue } }
+  }
+  var values: [Value] { state.withLock { Array($0.items.values) } }
+  var isEmpty: Bool { state.withLock { $0.items.isEmpty } }
+  /// The table as it is now: a walk of it may change it.
+  func makeIterator() -> IndexingIterator<[(key: UInt, value: Value)]> { state.withLock { Array($0.items.map { (key: $0.key, value: $0.value) }) }.makeIterator() }
+  func removeValue(forKey key: UInt) -> Value? { state.withLock { $0.items.removeValue(forKey: key) } }
+  func removeAll() { state.withLock { $0.items = [:] } }
+  func removeAll(where gone: (Value) -> Bool) { state.withLock { s in s.items = s.items.filter { !gone($0.value) } } }
+}
+
+/// What a thread has current: EGL's context object, and the GL context its calls go to (a test may set the latter alone).
+struct ThreadSlot: @unchecked Sendable {
+  var thread: UInt
+  var egl: EGLContextObject?
+  var gl: GLContext?
+  var error: EGLint = EGL_SUCCESS
+}
+
+/// Threads with something current. The table is the one part of EGL's state that threads share under a lock.
+let threadSlots = Mutex<[ThreadSlot]>([])
+
+/// Runs `body` on the calling thread's slot (made if there is none, dropped when it holds nothing).
+func withThreadSlot<R>(_ body: (inout ThreadSlot) -> R) -> R {
+  let id = unsafe glesThread()
+  return threadSlots.withLock { slots in
+    let i: Int
+    if let found = slots.firstIndex(where: { $0.thread == id }) { i = found } else {
+      slots.append(ThreadSlot(thread: id))
+      i = slots.count - 1
+    }
+    let r = body(&slots[i])
+    if slots[i].egl == nil && slots[i].gl == nil && slots[i].error == EGL_SUCCESS { slots.remove(at: i) }
+    return r
+  }
+}
+
+/// EGL's state: its objects by handle, its last error and what is current. What is current is per thread (`threadSlots`); the rest is the process's.
 public final class EGLState: @unchecked Sendable {
   public static let shared = EGLState()
   let display = EGLDisplayObject()
-  public var error: EGLint = EGL_SUCCESS
+  /// The calling thread's last error (EGL: each thread has its own).
+  public var error: EGLint {
+    get {
+      let id = unsafe glesThread()
+      return threadSlots.withLock { $0.first(where: { $0.thread == id })?.error ?? EGL_SUCCESS }
+    }
+    set { withThreadSlot { $0.error = newValue } }
+  }
   var api: EGLenum = EGLenum(EGL_OPENGL_ES_API)
-  var surfaces: [UInt: EGLSurfaceObject] = [:]
-  var contexts: [UInt: EGLContextObject] = [:]
-  var syncs: [UInt: UInt64] = [:]
-  var nextHandle: UInt = 0x1000
-  var current: EGLContextObject?
+  /// Held while a surface's or context's link to what is current (`boundContext`, `draw`, `destroyed`) or the display's state changes: those
+  /// are made whole against another thread's call. (Never held across a wait or taken inside another lock.)
+  let stateLock = Mutex<Void>(())
+  let surfaces = HandleTable<EGLSurfaceObject>()
+  let contexts = HandleTable<EGLContextObject>()
+  let syncs = HandleTable<UInt64>()
+  private let nextHandle = Mutex<UInt>(0x1000)
+  /// The calling thread's current context.
+  var current: EGLContextObject? {
+    get {
+      let id = unsafe glesThread()
+      return threadSlots.withLock { $0.first(where: { $0.thread == id })?.egl }
+    }
+    set { withThreadSlot { $0.egl = newValue } }
+  }
+
+  /// Whether `context` is current on any thread (`other`: on any but the caller's).
+  func isCurrent(_ context: EGLContextObject?, other: Bool = false) -> Bool {
+    guard let context else { return false }
+    let id = unsafe glesThread()
+    return threadSlots.withLock { $0.contains { $0.egl === context && (!other || $0.thread != id) } }
+  }
 
   /// The display handle: one, whatever display is asked for.
   static let displayHandle: UInt = 0xD15
@@ -391,8 +468,7 @@ public final class EGLState: @unchecked Sendable {
   static let configBase: UInt = 0xC0_0000
 
   func handle() -> UInt {
-    nextHandle += 16
-    return nextHandle
+    nextHandle.withLock { $0 += 16; return $0 }
   }
 
   func fail(_ e: EGLint) { error = e }
@@ -577,34 +653,54 @@ public final class EGLState: @unchecked Sendable {
     return unsafe UnsafeMutableRawPointer(bitPattern: h)
   }
 
-  func makeCurrent(_ context: EGLContextObject?, draw: EGLSurfaceObject?) {
-    if let old = current, old !== context {
+  /// EGL_BAD_ACCESS (false) where `context` is current on another thread.
+  func makeCurrent(_ context: EGLContextObject?, draw: EGLSurfaceObject?) -> Bool {
+    stateLock.withLock { _ in makeCurrentLocked(context, draw: draw) }
+  }
+
+  private func makeCurrentLocked(_ context: EGLContextObject?, draw: EGLSurfaceObject?) -> Bool {
+    if isCurrent(context, other: true) {
+      fail(EGL_BAD_ACCESS)
+      return false
+    }
+    let old = current
+    if let old, old === context, let oldDraw = old.draw, oldDraw !== draw {
+      // The same context on another surface: the first is no longer its.
+      old.gl.frame.endPass()
+      oldDraw.boundContext = nil
+      if !oldDraw.destroyed, !surfaces.values.contains(where: { $0 === oldDraw }) { oldDraw.release() }
+    }
+    if let old, old !== context {
       old.gl.frame.endPass()
       old.draw?.boundContext = nil
       if let s = old.draw, s.destroyed == false, surfaces.values.contains(where: { $0 === s }) == false { s.release() }
-      if old.destroyed { contexts = contexts.filter { $0.value !== old } }
+      if old.destroyed { contexts.removeAll { $0 === old } }
     }
-    current = context
-    unsafe currentContext = context?.gl
-    guard let context else { return }
+    setThreadGL(context?.gl, egl: .some(context))
+    guard let context else { return true }
     if let d = context.draw, d !== draw { context.gl.frame.endPass() }
     context.draw = draw
     draw?.boundContext = context
     context.gl.madeCurrent(draw)
-  }
-
-  func destroySurface(_ h: UnsafeMutableRawPointer?) -> Bool {
-    guard let s = unsafe surface(h) else { return false }
-    surfaces[UInt(bitPattern: h)] = nil
-    // Current to a context: it goes when that context is released.
-    if s.boundContext == nil || s.boundContext !== current { s.release() }
     return true
   }
 
-  func destroyContext(_ h: UnsafeMutableRawPointer?) -> Bool {
+  func destroySurface(_ h: UnsafeMutableRawPointer?) -> Bool { unsafe stateLock.withLock { _ in unsafe destroySurfaceLocked(h) } }
+
+  private func destroySurfaceLocked(_ h: UnsafeMutableRawPointer?) -> Bool {
+    guard let s = unsafe surface(h) else { return false }
+    _ = surfaces.removeValue(forKey: UInt(bitPattern: h))
+    // Current to a context: it goes when that context is released.
+    if !isCurrent(s.boundContext) { s.release() }
+    return true
+  }
+
+  func destroyContext(_ h: UnsafeMutableRawPointer?) -> Bool { unsafe stateLock.withLock { _ in unsafe destroyContextLocked(h) } }
+
+  private func destroyContextLocked(_ h: UnsafeMutableRawPointer?) -> Bool {
     guard let c = unsafe context(h) else { return false }
     c.destroyed = true
-    if c !== current { contexts[UInt(bitPattern: h)] = nil }
+    if !isCurrent(c) { _ = contexts.removeValue(forKey: UInt(bitPattern: h)) }
     return true
   }
 }

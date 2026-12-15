@@ -51,7 +51,8 @@ extension CodeGen {
       _ = value(a)
       return value(c)
     case .call(let f, let args):
-      return inline(f, args) ?? b.undef(ty(e.type))
+      // A void call has no value (id 0, which nothing reads); a call that made none of a type has an undefined one.
+      return inline(f, args) ?? (e.type == .void ? 0 : b.undef(ty(e.type)))
     case .builtin(let f, let args):
       return builtin(f, args, e)
     case .construct(let args):
@@ -350,26 +351,6 @@ extension CodeGen {
       }
       return emit(SpvOp.compositeConstruct, ty(t), cols)
     }
-    if args.count == 1 && a0.isMatrix && t.isMatrix {
-      var cols: [UInt32] = []
-      for c in 0..<t.cols {
-        if c < a0.cols {
-          let src = column(vals[0], a0, c)
-          if a0.rows == t.rows {
-            cols.append(src)
-          } else if a0.rows > t.rows {
-            cols.append(emit(SpvOp.vectorShuffle, ty(t.column), [src, src] + (0..<t.rows).map { UInt32($0) }))
-          } else {
-            var parts = components(src, a0.column)
-            for r in a0.rows..<t.rows { parts.append(b.constant(float: r == c ? 1 : 0)) }
-            cols.append(emit(SpvOp.compositeConstruct, ty(t.column), parts))
-          }
-        } else {
-          cols.append(constant(t.column, (0..<t.rows).map { .f($0 == c ? 1 : 0) }))
-        }
-      }
-      return emit(SpvOp.compositeConstruct, ty(t), cols)
-    }
     // Component by component, each converted, as many as the type takes.
     var comps: [UInt32] = []
     for (a, v) in zip(args, vals) {
@@ -527,7 +508,6 @@ extension CodeGen {
     case .dFdy: return emit(SpvOp.dPdy, rt, [a[0]], relaxed: relaxed)
     case .fwidth: return emit(SpvOp.fwidth, rt, [a[0]], relaxed: relaxed)
     default:
-      a = []
       errors.append("built-in function \(f) has no code")
       return b.undef(rt)
     }

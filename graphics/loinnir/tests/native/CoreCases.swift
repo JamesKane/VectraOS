@@ -85,6 +85,7 @@ final class CoreCases {
     case .outOfMemory(let what): fail("\(name): out of memory: \(what)")
     case .failed(let call, let code): fail("\(name): \(call) failed with \(code)")
     case .noDevice(let why): fail("\(name): no device: \(why)")
+    case .noLoader: fail("\(name): no Vulkan loader")
     case .lost: fail("\(name): the GPU was lost")
     }
   }

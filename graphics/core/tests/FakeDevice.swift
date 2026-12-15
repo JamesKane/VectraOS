@@ -410,4 +410,7 @@ final class FakeDevice: GPUDevice {
   func wait(_ value: UInt64) throws(GPUError) {
     guard value <= reached else { throw .invalid("a wait for \(value), the timeline is at \(reached)") }
   }
+
+  /// A timed wait of the fake: submissions are done as they are taken, so what is not reached now is not reached by any timeout.
+  func wait(_ value: UInt64, timeoutNanoseconds: UInt64) throws(GPUError) -> Bool { value <= reached }
 }

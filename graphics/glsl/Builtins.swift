@@ -56,6 +56,14 @@ extension Parser {
     variable("gl_DepthRange", GType(basic: .structure, structID: s), .high, .depthRange)
   }
 
+  /// The built-in function has a signature that takes these parameter types (no message is logged).
+  mutating func builtinTakes(_ name: String, _ types: [GType], at: SourceLocation) -> Bool {
+    let saved = diags
+    defer { diags = saved }
+    let args = types.map { Expr(type: $0, precision: .medium, kind: .variable(-1), at: at) }
+    return !builtinCall(Token(kind: .identifier, text: name, at: at, space: false), args).type.isError
+  }
+
   /// A call of a built-in function: the signature that takes these arguments, or an error.
   mutating func builtinCall(_ name: Token, _ args: [Expr]) -> Expr {
     let n = name.text

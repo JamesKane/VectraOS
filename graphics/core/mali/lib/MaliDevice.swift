@@ -1217,6 +1217,27 @@ public final class MaliDevice: GPUDevice, GPUQueue {
     reclaim()
   }
 
+  /// `wait` for at most `timeoutNanoseconds`: false where the timeline did not reach `value` in that time.
+  public func wait(_ value: UInt64, timeoutNanoseconds: UInt64) throws(GPUError) -> Bool {
+    guard value > 0 else { return true }
+    if isLost { throw .lost }
+    guard value <= rule.lastSignalled else { throw .invalid("a wait for \(value), which nothing submitted signals") }
+    guard transport.wait(sync: timeline, value: value, timeoutNanoseconds: timeoutNanoseconds) else {
+      if let g = renderGroup, transport.groupState(g) != 0 {
+        lose()
+        throw .lost
+      }
+      return false
+    }
+    if !stepsRan(upTo: value), let g = renderGroup, transport.groupState(g) != 0 {
+      lose()
+      throw .lost
+    }
+    syncCached(upTo: completed)
+    reclaim()
+    return true
+  }
+
   /// Whether the chain shows that the steps of the submissions up to the one that reaches `value` have run.
   func stepsRan(upTo value: UInt64) -> Bool {
     guard let c = chainRegion else { return true }

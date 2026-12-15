@@ -32,6 +32,17 @@ func loinnirOpenDevice() throws(GPUError) -> any GPUDevice {
   return try VulkanDevice(storageImages: true, texelBuffers: true)
 }
 
+/// The calling thread, as a number (Loinnir's debug check that an instance is used from one thread): the thread's own word (libc's record), which a thread libc did not start leaves 0, so the check passes there.
+func loinnirThreadID() -> UInt { UInt(ThreadSlot.value) }
+
+/// The size of the VMO behind `vmo`, which stays the caller's; nil if it can't be asked.
+func loinnirVmoSize(_ vmo: UInt32) -> Int? {
+  let borrowed = Handle(raw: vmo)
+  let size = try? VMO.size(borrowed)
+  _ = borrowed.release()
+  return size
+}
+
 /// One image of a window's ring: what the GPU draws into, the texture over it, and the window's number for it.
 struct PresentSlot {
   let frame: PresentImage
@@ -58,6 +69,13 @@ final class NativePresentation: LoinnirPresentation {
     self.window = window
     self.format = format
   }
+
+  /// The staging memory of the ring's frames, given back when the Loinnir goes (its textures are destroyed with the table's).
+  /// The window and its loop may be gone, so the window's numbers are not removed.
+  func releaseFrames(_ core: any GPUDevice) {
+    for s in ring { if let staging = s.frame.staging { core.free(staging) } }
+    ring = []
+  }
 }
 
 extension Loinnir {
@@ -71,13 +89,13 @@ extension Loinnir {
   /// A new handle to a `scanout` texture's VMO, for a display to show it as it is; nil where the driver can't, or the
   /// texture's rows are not as the display reads them.
   public func exportVMO(_ texture: Texture) -> Handle? {
-    guard let image = textures[texture.index], let raw = core.exportHandle(image) else { return nil }
+    guard let image = textures.image(texture), let raw = core.exportHandle(image) else { return nil }
     return Handle(raw: raw)
   }
 
   /// A GPU for drawing into `window`, whose frames' format is `format`: `.bgra8`, or `.bgra8srgb`, whose bytes are
   /// sRGB, for blending in linear light.
-  public static func open(window: WindowID, loop: inout Loop, format: TextureFormat = .bgra8) throws(LoinnirError) -> Loinnir {
+  public static func open(window: WindowID, format: TextureFormat = .bgra8) throws(LoinnirError) -> Loinnir {
     guard format == .bgra8 || format == .bgra8srgb else { throw .unsupported("a window's frames of this format") }
     let gpu = try Loinnir(gpu: try GPUContext())
     gpu.presentation = NativePresentation(window: window, format: format)
@@ -95,49 +113,70 @@ extension Loinnir {
   /// Takes the ring's images back from the window and the device, once the GPU is done with them.
   func dropRing(_ p: NativePresentation, _ loop: inout Loop) throws(LoinnirError) {
     if !p.ring.isEmpty { try wait(timelineValue) }
-    for s in p.ring {
-      loop.removeImage(p.window, image: s.image)
-      let staging = s.frame.staging
-      free(s.texture)
-      if let staging { core.free(staging) }
-    }
+    for s in p.ring { releaseSlot(s, p, &loop) }
     p.ring = []
     p.drawing = nil
   }
 
-  /// The ring for a window of `width` by `height` pixels.
+  /// One slot of a ring given back: the window's number for it, its texture, and the staging memory a copying device has.
+  private func releaseSlot(_ s: PresentSlot, _ p: NativePresentation, _ loop: inout Loop) {
+    loop.removeImage(p.window, image: s.image)
+    releaseFrame(s)
+  }
+
+  private func releaseFrame(_ s: PresentSlot) {
+    let staging = s.frame.staging
+    free(s.texture)
+    if let staging { core.free(staging) }
+  }
+
+  /// The ring for a window of `width` by `height` pixels: all of its images, or none (one that fails gives back the ones made).
   func makeRing(_ p: NativePresentation, _ loop: inout Loop, width: Int32, height: Int32) throws(LoinnirError) {
-    for _ in 0..<NativePresentation.ringSize {
-      let frame: PresentImage
-      do { frame = try core.makePresentImage(format: p.format.core, width: width, height: height, usage: .renderTarget) } catch {
-        throw LoinnirError(error)
-      }
-      guard let raw = frame.exportHandle(core) else {
-        core.destroy(frame)
-        throw .unsupported("the device can't share a frame with a window")
-      }
-      let vmo = Handle(raw: raw)
-      let image: UInt32
-      let timeline = core.timelineHandle()
-      do {
-        if let timeline {
-          image = try loop.addImage(p.window, vmo: vmo, width: width, height: height, stride: frame.stridePixels,
-                                    acquire: Handle(raw: timeline))
-        } else {
-          image = try loop.addImage(p.window, vmo: vmo, width: width, height: height, stride: frame.stridePixels)
-        }
-      } catch {
-        core.destroy(frame)
-        throw .window("\(error)")
-      }
-      p.ring.append(PresentSlot(frame: frame, texture: adopt(frame.image, format: p.format), image: image, timeline: timeline != nil))
+    guard width > 0, height > 0 else { throw .unsupported("a window of \(width) by \(height) pixels") }
+    var made: [PresentSlot] = []
+    do {
+      for _ in 0..<NativePresentation.ringSize { made.append(try makeSlot(p, &loop, width: width, height: height)) }
+    } catch {
+      for s in made { releaseSlot(s, p, &loop) }
+      throw error
     }
+    p.ring = made
+  }
+
+  private func makeSlot(_ p: NativePresentation, _ loop: inout Loop, width: Int32, height: Int32) throws(LoinnirError)
+    -> PresentSlot
+  {
+    let frame: PresentImage
+    do { frame = try core.makePresentImage(format: p.format.core, width: width, height: height, usage: .renderTarget) } catch {
+      throw LoinnirError(error)
+    }
+    guard let raw = frame.exportHandle(core) else {
+      core.destroy(frame)
+      throw .unsupported("the device can't share a frame with a window")
+    }
+    let vmo = Handle(raw: raw)
+    let image: UInt32
+    let timeline = core.timelineHandle()
+    do {
+      if let timeline {
+        image = try loop.addImage(p.window, vmo: vmo, width: width, height: height, stride: frame.stridePixels,
+                                  acquire: Handle(raw: timeline))
+      } else {
+        image = try loop.addImage(p.window, vmo: vmo, width: width, height: height, stride: frame.stridePixels)
+      }
+    } catch {
+      core.destroy(frame)
+      throw .window("\(error)")
+    }
+    return PresentSlot(frame: frame, texture: adopt(frame.image, format: p.format), image: image, timeline: timeline != nil)
   }
 
   /// The image to draw this frame into, sized for `config`: a free one of the window's ring, or nil if Radharc still
   /// reads all of them (the frame is dropped).
   public func frame(_ loop: inout Loop, _ config: Configure) throws(LoinnirError) -> RenderTarget? {
+    checkThread()
     guard let p = native else { throw .unsupported("this Loinnir has no window") }
+    // A ring is made at one size (`makeRing` takes one), so its first image says the whole ring's.
     if let s = p.ring.first, s.texture.width != config.pixelWidth || s.texture.height != config.pixelHeight {
       try dropRing(p, &loop)
     }
@@ -156,13 +195,14 @@ extension Loinnir {
   /// the device gives it) says it is drawn; where it doesn't, the CPU waits for it first. A frame the window has no credit
   /// for (its last present is not shown yet) is dropped.
   public func present(_ loop: inout Loop, _ config: Configure, after value: UInt64) throws(LoinnirError) {
+    checkThread()
     guard let p = native, let i = p.drawing else { return }
     p.drawing = nil
     let slot = p.ring[i]
     var drawn = value
     if let staging = slot.frame.staging {
       var cmd = try commands()
-      cmd.copy(slot.texture, to: GPUAllocation(staging))
+      try cmd.copy(slot.texture, to: GPUAllocation(staging))
       drawn = try submit(cmd)
     }
     if slot.timeline { reclaim() } else { try wait(drawn) }
@@ -185,7 +225,7 @@ extension Loinnir {
   {
     guard let target = try frame(&loop, config) else { return false }
     var cmd = try commands()
-    cmd.render(to: target, clear: color) { _ in }
+    try cmd.render(to: target, clear: color) { _ in }
     try present(&loop, config, after: try submit(cmd))
     return true
   }

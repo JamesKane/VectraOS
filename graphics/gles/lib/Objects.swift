@@ -6,6 +6,7 @@
 // is submitted) when it is deleted or re-specified.
 
 import GPUCore
+import Synchronization
 
 /// A buffer object: the CPU's copy of its bytes, which every call writes, and the device's copy a draw reads, brought up
 /// to date before the draw. A device copy the GPU may still read (submitted, or in the open list) is never written: the
@@ -14,6 +15,8 @@ import GPUCore
   let name: GLuint
   /// The CPU's copy (`size` bytes; mapped by MapBufferOES).
   var bytes: UnsafeMutableRawPointer?
+  /// The largest store a buffer is given: a size past it is OUT_OF_MEMORY (the host allocation cannot fail softly).
+  static let maxBytes = 1 << 30
   var size = 0
   var usage: GLenum = GL_STATIC_DRAW
   /// The device's copy and the bytes of it that are behind the CPU's (`dirtyLow ..< dirtyHigh`).
@@ -45,7 +48,13 @@ import GPUCore
     markDirty(0, count)
   }
 
+  /// Bumps with every write; what was learned of the bytes (the least and greatest index of a range) is good for one value.
+  var generation: UInt64 = 0
+  var indexRanges: [IndexRangeKey: (Int, Int)] = [:]
+  var indexRangesGeneration: UInt64 = 0
+
   func markDirty(_ low: Int, _ high: Int) {
+    generation &+= 1
     if dirtyHigh <= dirtyLow {
       dirtyLow = low
       dirtyHigh = high
@@ -69,6 +78,19 @@ struct TextureLevel: Equatable {
 /// A texture object: 2D or cube, its levels as GL specified them, and the device's image of the full mip chain of level
 /// 0's size (a level GL never gave is never read: a sampler that doesn't mip reads level 0 alone, and one that does reads
 /// a texture whose levels are all there).
+/// A level's client texels held until the texture has an image (rows padded to `alignment`).
+struct PendingTexels {
+  var face: Int
+  var level: Int
+  var width: Int32
+  var height: Int32
+  var format: GLenum
+  var type: GLenum
+  var pixelBytes: Int
+  var alignment: Int
+  var bytes: [UInt8]
+}
+
 final class GLTexture {
   let name: GLuint
   /// GL_TEXTURE_2D or GL_TEXTURE_CUBE_MAP once first bound; 0 before.
@@ -93,6 +115,9 @@ final class GLTexture {
   var completeCache: Bool?
   /// The open list's epoch that last read it (the frame knows that list's timeline value).
   var openUse: UInt64 = 0
+  /// Texels given to a level past 0 before level 0 (legal, and the texture is incomplete until the chain is consistent):
+  /// kept as the client gave them until level 0 arrives and makes the image.
+  var pending: [PendingTexels] = []
   var deleted = false
 
   init(name: GLuint) { self.name = name }
@@ -214,33 +239,69 @@ final class GLVertexArray {
 /// The vertex attributes a program may have: one root-block vertex buffer each (RootBlock.maxVertexBuffers).
 let maxVertexAttribs = 8
 
-/// The names of one kind of object, and the objects they name.
-struct NameTable<T: AnyObject> {
-  private(set) var objects: [GLuint: T] = [:]
-  /// Names generated but not yet bound to an object.
-  private var reserved: [GLuint: Bool] = [:]
-  private var next: GLuint = 1
+/// The names of one kind of object, and the objects they name. Contexts of one share group may be on different threads, so
+/// the table is locked: each call is whole (a generated name is not generated twice, a removal is seen by the next lookup).
+final class NameTable<T: AnyObject>: @unchecked Sendable {
+  private struct State: @unchecked Sendable {
+    var objects: [GLuint: T] = [:]
+    /// Names generated but not yet bound to an object.
+    var reserved: [GLuint: Bool] = [:]
+    var next: GLuint = 1
+  }
+  private let state = Mutex(State())
 
-  mutating func generate() -> GLuint {
-    while objects[next] != nil || reserved[next] != nil { next &+= 1 }
-    let n = next
-    reserved[n] = true
-    next &+= 1
-    return n
+  /// The objects now, by name.
+  var objects: [GLuint: T] { state.withLock { $0.objects } }
+
+  func generate() -> GLuint {
+    state.withLock { s in
+      while s.objects[s.next] != nil || s.reserved[s.next] != nil { s.next &+= 1 }
+      let n = s.next
+      s.reserved[n] = true
+      s.next &+= 1
+      return n
+    }
   }
 
-  subscript(name: GLuint) -> T? { objects[name] }
+  subscript(name: GLuint) -> T? { state.withLock { $0.objects[name] } }
 
-  func isName(_ name: GLuint) -> Bool { objects[name] != nil || reserved[name] != nil }
+  func isName(_ name: GLuint) -> Bool { state.withLock { $0.objects[name] != nil || $0.reserved[name] != nil } }
 
-  mutating func insert(_ name: GLuint, _ object: T) {
-    reserved[name] = nil
-    objects[name] = object
+  func insert(_ name: GLuint, _ object: T) {
+    state.withLock { s in
+      s.reserved[name] = nil
+      s.objects[name] = object
+    }
   }
 
-  mutating func remove(_ name: GLuint) -> T? {
-    reserved[name] = nil
-    return objects.removeValue(forKey: name)
+  func remove(_ name: GLuint) -> T? {
+    state.withLock { s in
+      s.reserved[name] = nil
+      return s.objects.removeValue(forKey: name)
+    }
+  }
+}
+
+/// A share group's shaders and programs, which share one namespace; locked as `NameTable` is.
+final class ShaderNames: @unchecked Sendable {
+  private struct State: @unchecked Sendable {
+    var objects: [GLuint: AnyObject] = [:]
+    var next: GLuint = 1
+  }
+  private let state = Mutex(State())
+
+  subscript(name: GLuint) -> AnyObject? {
+    get { state.withLock { $0.objects[name] } }
+    set { state.withLock { $0.objects[name] = newValue } }
+  }
+
+  /// A name no object has, kept for the caller.
+  func newName() -> GLuint {
+    state.withLock { s in
+      while s.objects[s.next] != nil || s.next == 0 { s.next &+= 1 }
+      defer { s.next &+= 1 }
+      return s.next
+    }
   }
 }
 
@@ -251,6 +312,12 @@ final class ShareGroup {
   var textures = NameTable<GLTexture>()
   var renderbuffers = NameTable<GLRenderbuffer>()
   /// Shaders and programs share one namespace.
-  var shaderObjects: [GLuint: AnyObject] = [:]
-  var nextShaderName: GLuint = 1
+  let shaderObjects = ShaderNames()
+}
+
+/// A draw's index range in an element buffer: what `vertexRange` keeps per buffer, so a scene of many draws scans each once.
+struct IndexRangeKey: Hashable {
+  var offset: Int
+  var count: Int
+  var type: GLenum
 }

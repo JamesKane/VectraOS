@@ -17,7 +17,7 @@ It needs `/dev` from devmgr, as every GPU program does.
 
 It first draws a triangle through the root pointer, once with a constant colour (a fragment shader of no inputs) and once with a colour from the vertices, into a 64 by 64 image cleared to blue.
 Every pixel more than a pixel from the diagonal must be exactly the triangle's colour if inside and exactly the clear if outside.
-Then it samples a texture from the heap by index over a 32 by 32 target, and checks that two submissions count up the timeline.
+Then it samples a texture from the heap by its heap index over a 32 by 32 target, and checks that two submissions count up the timeline.
 It reports as test(6) does: a passing check is a DEBUG line, `loinnir-test: ok: Loinnir drew a triangle on the core` for the first, a failing one an ERROR line, `loinnir-test: FAILED:` and what failed, after the last 128 lines of detail; its other lines are detail, and its `budget` lines are always printed.
 
 On the Vulkan backend (Venus under QEMU, or a host's Vulkan) it goes on to the core's full feature set.

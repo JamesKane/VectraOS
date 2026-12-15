@@ -95,7 +95,7 @@ public final class UIGPURenderer {
     atlas.pixels.withUnsafeBytes { source in
       if let from = source.baseAddress, bytes > 0 { unsafe staging.pointer!.copyMemory(from: from, byteCount: bytes) }
     }
-    cmd.copy(staging, to: texture)
+    try cmd.copy(staging, to: texture)
     m.generation = atlas.generation
     m.count = atlas.count
     uploads += 1
@@ -145,8 +145,8 @@ public final class UIGPURenderer {
       buffers[slot] = try gpu.alloc(.upload, bytes: size)
     }
     guard let buffer = buffers[slot], let base = unsafe buffer.pointer else { throw .unsupported("no instance buffer") }
-    let heap = UILowering.Heap(coverage: coverage.texture?.index ?? 0, field: field.texture?.index ?? 0,
-                               image: image.texture?.index ?? 0, contrastStep: UInt32(painter.contrast.step),
+    let heap = UILowering.Heap(coverage: coverage.texture?.heapIndex ?? 0, field: field.texture?.heapIndex ?? 0,
+                               image: image.texture?.heapIndex ?? 0, contrastStep: UInt32(painter.contrast.step),
                                fieldRange: Float(painter.cache.fieldRange))
     guard let count = unsafe UILowering.lower(list, width: width, height: height, heap: heap, ground: background, clear: clear,
                                        into: base, capacity: buffer.size)
@@ -155,7 +155,7 @@ public final class UIGPURenderer {
 
     let address = buffer.address
     if count > 0 {
-      cmd.render(to: target, clear: (0, 0, 0, 1)) { r in
+      try cmd.render(to: target, clear: (0, 0, 0, 1)) { r in
         r.draw(pipeline, root: address, vertices: 6, instances: UInt32(count))
       }
     }

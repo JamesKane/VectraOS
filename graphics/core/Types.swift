@@ -22,6 +22,8 @@ public enum GPUError: Error, Equatable, Sendable {
   case failed(String, code: Int32)
   /// No device: nothing offers what this backend needs.
   case noDevice(String)
+  /// No device: the host has no Vulkan loader to open (the Vulkan backend's `noDevice`, apart so a caller can tell it).
+  case noLoader
   /// The device is gone (a reset or a lost group); make another.
   case lost
 }

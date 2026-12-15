@@ -1,0 +1,87 @@
+page venus 2
+summary the Venus client driver: Vulkan over a virtio-gpu 3D context, commands sent to the host's renderer through a ring, with the objects, queues and fences a program sees kept here
+names venus VenusDriver VenusDriver.connect VenusDriver.useRing VenusContext VenusTransport VenusLost VenusBlob VenusEncoder venusEntries
+src graphics/venus/driver/Context.swift graphics/venus/driver/Driver.swift graphics/venus/driver/Objects.swift graphics/venus/driver/Ring.swift
+src graphics/venus/driver/generated/Entries.swift graphics/venus/lib/Wire.swift graphics/venus/lib/generated/Protocol.swift
+src graphics/venus/vtest/Vtest.swift graphics/vulkan/drivers/venus/Library.swift
+keys venus vulkan driver virtio gpu renderer ring transport vtest timeline fence queue command pool memory blob
+lang swift
+
+# SYNOPSIS
+
+```swift
+enum VenusDriver {
+  /// Makes the transport of a new instance; set before the first instance.
+  static var connect: (() -> (any VenusTransport)?)?
+  /// Whether contexts use a ring; direct submissions otherwise.
+  static var useRing: Bool
+  static func procAddress(_ name: UnsafePointer<CChar>?) -> PFN_vkVoidFunction?
+}
+protocol VenusTransport: AnyObject {
+  var capset: [UInt8] { get }
+  var timelines: UInt32 { get }   // 64 unless the transport says
+  func lock(); func unlock()
+  func createSharedMemory(size: Int) throws(VenusLost)
+    -> (resource: UInt32, address: UnsafeMutableRawPointer)
+  func createBlob(id: UInt64, size: Int, flags: UInt32) throws(VenusLost)
+    -> (resource: UInt32, address: UnsafeMutableRawPointer?)
+  func release(resource: UInt32, address: UnsafeMutableRawPointer?, size: Int)
+  func createSync(_ initial: UInt64) throws(VenusLost) -> UInt32
+  func destroySync(_ id: UInt32)
+  func readSync(_ id: UInt32) throws(VenusLost) -> UInt64
+  func writeSync(_ id: UInt32, _ value: UInt64) throws(VenusLost)
+  func submit(_ stream: [UInt8], timeline: UInt32,
+              syncs: [(id: UInt32, value: UInt64)]) throws(VenusLost)
+  func wait(_ syncs: [(id: UInt32, value: UInt64)], any: Bool,
+            timeoutNanoseconds: UInt64) throws(VenusLost) -> Bool
+  func pause(nanoseconds: UInt64)
+  func exportVMO(resource: UInt32) -> UInt32?
+  var canExportVMOs: Bool { get }
+}
+```
+
+# DESCRIPTION
+
+The driver is a Vulkan 1.3 driver for the loader (vulkanloader(2)) that runs no GPU code itself: it encodes each command in Venus's wire format and a renderer on the host decodes and runs it.
+`connect` gives it a transport on a GPU context: vtest's socket to a `virgl_test_server --venus` on a development host, or the GPU class's context on the system.
+An instance is one Venus context, and everything made through it shares the context's object ids, which are never reused.
+
+Commands reach the renderer through a ring, a buffer in shared memory the renderer's thread polls, so they cost no request to the transport.
+A stream larger than a sixteenth of the ring goes through a staging area the ring runs.
+A command with a reply sets a reply stream in shared memory, waits for the ring to reach it and decodes the answer; such a call, and every command that makes or destroys an object, holds the transport's lock while it runs.
+Without a ring each stream is a submission and waits on the context's CPU timeline.
+A context whose renderer stops answering, or whose reply cannot be read, is lost: every later call returns `VK_ERROR_DEVICE_LOST`.
+A context that cannot start its ring gives back what it took.
+
+Each queue is bound to a timeline of its own and a sync that counts its submissions.
+A submission is a stream on the queue's timeline that sets the sync to its number once the work before it has run, and a fence given to it waits for that number.
+A fence wait, `vkQueueWaitIdle` and `vkDeviceWaitIdle` block the calling thread on those syncs with the lock released, so other threads go on recording and submitting, and two threads may wait on one queue.
+A fence no submission has named since its reset has nothing to wait on yet: its wait looks again every millisecond, because another thread's submission may name it, until its timeout.
+A fence is signaled when its sync has reached its number; `vkGetFenceStatus` reads the sync.
+A transport has a number of timelines, one of them the CPU's.
+A device takes one for each of its queues and gives them back when it is destroyed, so devices can be made and destroyed without end; making a device that wants more than are free fails with `VK_ERROR_TOO_MANY_OBJECTS` and leaves nothing of it behind.
+
+Command buffers are recorded here and sent whole at `vkEndCommandBuffer`.
+A command pool keeps the command buffers made from it: `vkFreeCommandBuffers` drops them from it, `vkResetCommandPool` empties the recordings, and `vkDestroyCommandPool` frees every buffer left, as Vulkan says it does.
+
+Host-visible memory is a blob of whole pages, mapped once when it is allocated, and `vkMapMemory` hands out an address in it.
+The blob is the host's memory, so for a memory type that is not `HOST_COHERENT` the application's `vkFlushMappedMemoryRanges` and `vkInvalidateMappedMemoryRanges` are sent to the renderer, for just those ranges; ranges of coherent memory are not sent.
+Which memory types a device has is the renderer's: the driver hides none.
+A memory type index past the device's, or an allocation that cannot be rounded to pages, is refused.
+
+Vulkan 1.3 and the extensions the renderer's protocol carries and its device offers are reported: `VK_EXT_custom_border_color`, `VK_EXT_extended_dynamic_state2` and `3`, and, where the transport can export a blob as a VMO, `VK_FUCHSIA_external_memory`, which the driver implements itself.
+No instance extension or layer is offered.
+The commands, structs and encoders are written by `vkgen --venus` (vkgen(1)) from the registries in `data/venus`; `Wire.swift` is the wire format's reading and writing.
+
+# SEE ALSO
+
+vulkanloader(2), vulkancore(2), vkgen(1), linkmap(6)
+
+# BUGS
+
+The driver offers no instance extensions, so no surface can be made through it.
+A call that has a reply holds the transport's lock until the renderer has answered, so a slow command stalls the other threads' commands for that long.
+A fence wait is a wait on the transport's sync, which on QEMU's virtio-gpu is signaled when QEMU next polls, up to 10 ms after the work is done.
+A fence that is waited on before any submission has named it is polled, not waited for.
+Memory that is not `HOST_COHERENT` is flushed and invalidated through the renderer, which may not act on the calls; the application's data is in the mapping either way.
+A context has at most as many queues, across its devices at one time, as the transport has timelines less one.

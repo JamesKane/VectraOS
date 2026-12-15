@@ -25,7 +25,7 @@ enum StateValue {
   var asIntegers: [Int32] {
     switch self {
     case .integers(let v): v.map { Int32(truncatingIfNeeded: $0) }
-    case .floats(let v): v.map { Int32(($0).rounded()) }
+    case .floats(let v): v.map { Int32(clampingFloat: $0) }
     case .booleans(let v): v.map { $0 ? 1 : 0 }
     case .normalized(let v):
       v.map { f in
@@ -49,7 +49,7 @@ extension GLContext {
   var extensions: [String] {
     var e = ["GL_OES_mapbuffer", "GL_OES_element_index_uint", "GL_OES_depth_texture", "GL_OES_depth24", "GL_OES_depth32",
              "GL_OES_rgb8_rgba8", "GL_OES_texture_npot", "GL_OES_vertex_array_object", "GL_EXT_texture_format_BGRA8888",
-             "GL_EXT_discard_framebuffer"]
+             "GL_EXT_discard_framebuffer", "GL_OES_fbo_render_mipmap"]
     if storage(forRenderbuffer: GL_DEPTH24_STENCIL8_OES) != nil { e.append("GL_OES_packed_depth_stencil") }
     if frame.limits.features.samplerAnisotropy { e.append("GL_EXT_texture_filter_anisotropic") }
     return e
@@ -83,19 +83,18 @@ extension GLContext {
   /// The value of state `pname`, or nil (and INVALID_ENUM) for a pname GL ES 2.0 doesn't have.
   func state(_ pname: GLenum) -> StateValue? {
     let maxTexture = Int64(maxTextureSize)
-    let target = framebufferStatus().1
     func ints(_ v: Int64...) -> StateValue { .integers(v) }
     switch pname {
     case GL_ACTIVE_TEXTURE: return ints(Int64(GL_TEXTURE0) + Int64(activeTexture))
     case GL_ALIASED_LINE_WIDTH_RANGE:
       return .floats([1, frame.limits.features.wideLines ? frame.limits.maxLineWidth : 1])
     case GL_ALIASED_POINT_SIZE_RANGE: return .floats([1, 1024])
-    case GL_RED_BITS: return ints(Int64(target?.redBits ?? 0))
-    case GL_GREEN_BITS: return ints(Int64(target?.greenBits ?? 0))
-    case GL_BLUE_BITS: return ints(Int64(target?.blueBits ?? 0))
-    case GL_ALPHA_BITS: return ints(Int64(target?.alphaBits ?? 0))
-    case GL_DEPTH_BITS: return ints(Int64(target?.depthBits ?? 0))
-    case GL_STENCIL_BITS: return ints(Int64(target?.stencilBits ?? 0))
+    case GL_RED_BITS: return ints(Int64(completeTarget()?.redBits ?? 0))
+    case GL_GREEN_BITS: return ints(Int64(completeTarget()?.greenBits ?? 0))
+    case GL_BLUE_BITS: return ints(Int64(completeTarget()?.blueBits ?? 0))
+    case GL_ALPHA_BITS: return ints(Int64(completeTarget()?.alphaBits ?? 0))
+    case GL_DEPTH_BITS: return ints(Int64(completeTarget()?.depthBits ?? 0))
+    case GL_STENCIL_BITS: return ints(Int64(completeTarget()?.stencilBits ?? 0))
     case GL_ARRAY_BUFFER_BINDING: return ints(name(arrayBuffer))
     case GL_ELEMENT_ARRAY_BUFFER_BINDING: return ints(name(vertexArray.elementBuffer))
     case GL_VERTEX_ARRAY_BINDING_OES: return ints(Int64(vertexArray.name))
@@ -132,7 +131,7 @@ extension GLContext {
     case GL_MAX_FRAGMENT_UNIFORM_VECTORS, GL_MAX_VERTEX_UNIFORM_VECTORS: return ints(256)
     case GL_MAX_VARYING_VECTORS: return ints(15)
     case GL_MAX_VERTEX_ATTRIBS: return ints(Int64(maxVertexAttribs))
-    case GL_MAX_VIEWPORT_DIMS: return ints(maxTexture, maxTexture)
+    case GL_MAX_VIEWPORT_DIMS: return ints(Int64(maxViewportSize), Int64(maxViewportSize))
     case GL_NUM_SHADER_BINARY_FORMATS: return ints(1)
     case GL_SHADER_BINARY_FORMATS: return ints(Int64(GL_SHADER_BINARY_FORMAT_SPIR_V))
     case GL_SHADER_COMPILER: return .booleans([unsafe shaderFrontEnd != nil])
@@ -263,7 +262,7 @@ extension GLContext {
     case (GL_FRAMEBUFFER_ATTACHMENT_TEXTURE_CUBE_MAP_FACE, .texture(let t, _, let face)):
       return t.target == GL_TEXTURE_CUBE_MAP ? GLint(GL_TEXTURE_CUBE_MAP_POSITIVE_X) + GLint(face) : 0
     default:
-      fail(a.isNone && pname != GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE ? .invalidEnum : .invalidEnum)
+      fail(.invalidEnum)
       return nil
     }
   }

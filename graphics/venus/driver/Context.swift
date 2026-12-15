@@ -46,6 +46,13 @@ public protocol VenusTransport: AnyObject {
   func exportVMO(resource: UInt32) -> UInt32?
   /// Whether `exportVMO` can give anything.
   var canExportVMOs: Bool { get }
+  /// How many timelines the context has: 0 is the CPU's, a queue takes one of 1..<timelines.
+  var timelines: UInt32 { get }
+}
+
+extension VenusTransport {
+  /// The GPU class's contexts have 64 (the wire's ring index is a byte, below 64).
+  public var timelines: UInt32 { 64 }
 }
 
 /// The blob flags (§1.5).
@@ -60,11 +67,6 @@ public enum VenusBlob {
   public let transport: any VenusTransport
   /// The renderer's vk.xml version (capset), which bounds what we report.
   public let rendererVersion: UInt32
-  /// Whether the renderer runs blocking fence waits itself (capset's
-  /// allow_vk_wait_syncs, §14.4): fences are then waited on there, and
-  /// answered through the ring, not through the transport's syncs, which
-  /// virtio-gpu signals only when QEMU next polls (every 10 ms).
-  public let rendererWaits: Bool
   /// Whether its blobs' memory can be handed out as VMOs.
   public let canExportVMOs: Bool
   /// The extensions the renderer's protocol carries (capset's
@@ -79,8 +81,9 @@ public enum VenusBlob {
   var replySize: Int
   let cpuSync: UInt32
   var cpuValue: UInt64 = 0
-  /// Queue timelines handed out (1-63; 0 is the CPU's).
+  /// Queue timelines handed out (1 up to the transport's count; 0 is the CPU's), and those given back.
   var nextTimeline: UInt32 = 1
+  var freeTimelines: [UInt32] = []
   public private(set) var lost = false
   /// The ring commands go through (§10), unless the context was made
   /// without one (`direct`): then each is a transport submission.
@@ -98,7 +101,6 @@ public enum VenusBlob {
     // §1.5: wire format 1, and a renderer of at least Vulkan 1.1.
     guard u32(0) == 1, u32(4) >= (1 << 22 | 1 << 12) else { throw VenusLost() }
     rendererVersion = u32(4)
-    rendererWaits = u32(148) != 0
     var mask: [UInt32] = []
     for i in 0..<32 { mask.append(u32(20 + 4 * i)) }
     extensionMask = mask
@@ -108,7 +110,18 @@ public enum VenusBlob {
     unsafe replyAddress = r.address
     replySize = 1 << 20
     cpuSync = try transport.createSync(0)
-    ring = direct ? nil : try VenusRing(transport)
+    // A throwing init never runs deinit: give back what was taken before the ring failed.
+    if direct {
+      ring = nil
+    } else {
+      do throws(VenusLost) {
+        ring = try VenusRing(transport)
+      } catch {
+        unsafe transport.release(resource: replyResource, address: replyAddress, size: replySize)
+        transport.destroySync(cpuSync)
+        throw error
+      }
+    }
   }
 
   /// Whether the renderer's protocol carries extension number `n`.
@@ -132,12 +145,16 @@ public enum VenusBlob {
     return nextObjectID
   }
 
-  /// A queue timeline. Under the lock.
+  /// A queue timeline: one given back by a destroyed device, else the next unused, below the transport's count. Under the lock.
   func newTimeline() -> UInt32? {
-    guard nextTimeline < 64 else { return nil }
+    if let t = freeTimelines.popLast() { return t }
+    guard nextTimeline < transport.timelines else { return nil }
     defer { nextTimeline += 1 }
     return nextTimeline
   }
+
+  /// Gives a timeline back (its queue is gone and its work done). Under the lock.
+  func releaseTimeline(_ t: UInt32) { freeTimelines.append(t) }
 
   /// Runs `body` under the transport's lock.
   public func locked<R>(_ body: () throws(VenusLost) -> R) throws(VenusLost) -> R {

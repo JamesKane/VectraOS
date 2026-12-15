@@ -5,15 +5,35 @@
 
 import GPUCore
 
-/// The context GL calls go to: the process's, which eglMakeCurrent sets.
-public nonisolated(unsafe) var currentContext: GLContext?
+/// The context GL calls go to: the calling thread's, which eglMakeCurrent sets (EGL: current per thread).
+public var currentContext: GLContext? {
+  get {
+    // The thread's own storage first (no lock): it holds what this thread's slot holds, set and cleared with it.
+    if let p = unsafe glesLocalGet?() { return unsafe Unmanaged<GLContext>.fromOpaque(p).takeUnretainedValue() }
+    if unsafe glesLocalGet != nil { return nil }
+    let id = unsafe glesThread()
+    return threadSlots.withLock { $0.first(where: { $0.thread == id })?.gl }
+  }
+  set { setThreadGL(newValue) }
+}
 
-@inline(__always) func gl() -> GLContext? { unsafe currentContext }
+/// Makes `gl` the calling thread's context: its slot, then its own storage (cleared first, set once the slot holds the context).
+func setThreadGL(_ gl: GLContext?, egl: EGLContextObject?? = nil) {
+  if let set = unsafe glesLocalSet { unsafe set(nil) }
+  withThreadSlot {
+    if let egl { $0.egl = egl }
+    $0.gl = gl
+  }
+  if let gl, let set = unsafe glesLocalSet { unsafe set(UnsafeRawPointer(Unmanaged.passUnretained(gl).toOpaque())) }
+}
+
+@inline(__always) func gl() -> GLContext? { currentContext }
 
 /// Writes `text` into a client's buffer of `size` bytes as GL's info calls do: as much as fits, NUL-terminated, and its
 /// length without the NUL in `length`.
-func copyOut(_ text: String, _ size: GLsizei, _ length: UnsafeMutablePointer<GLsizei>?, _ out: UnsafeMutablePointer<GLchar>?) {
+func copyOut(_ c: GLContext, _ text: String, _ size: GLsizei, _ length: UnsafeMutablePointer<GLsizei>?, _ out: UnsafeMutablePointer<GLchar>?) {
   let bytes = Array(text.utf8)
+  guard size >= 0 else { return c.fail(.invalidValue) }
   guard size > 0, let out = unsafe out else {
     unsafe length?.pointee = 0
     return
@@ -169,7 +189,7 @@ nonisolated(unsafe) var stringCache: [GLenum: UnsafeMutablePointer<GLubyte>] = u
 }
 @c(gles_glGetVertexAttribiv) public func gles_glGetVertexAttribiv(_ i: GLuint, _ pname: GLenum, _ params: UnsafeMutablePointer<GLint>?) {
   guard let v = gl()?.vertexAttribState(i, pname), let params = unsafe params else { return }
-  for (k, x) in v.enumerated() { unsafe params[k] = pname == GL_CURRENT_VERTEX_ATTRIB ? GLint(x.rounded()) : GLint(x) }
+  for (k, x) in v.enumerated() { unsafe params[k] = pname == GL_CURRENT_VERTEX_ATTRIB ? GLint(clampingFloat: x.rounded()) : GLint(clampingFloat: x) }
 }
 @c(gles_glGetVertexAttribPointerv) public func gles_glGetVertexAttribPointerv(_ i: GLuint, _ pname: GLenum,
                                                                               _ out: UnsafeMutablePointer<UnsafeMutableRawPointer?>?) {
@@ -328,13 +348,13 @@ nonisolated(unsafe) var stringCache: [GLenum: UnsafeMutablePointer<GLubyte>] = u
 }
 @c(gles_glGetShaderInfoLog) public func gles_glGetShaderInfoLog(_ name: GLuint, _ size: GLsizei, _ length: UnsafeMutablePointer<GLsizei>?,
                                                                 _ out: UnsafeMutablePointer<GLchar>?) {
-  guard let s = gl()?.shader(name) else { return }
-  unsafe copyOut(s.log, size, length, out)
+  guard let c = gl(), let s = c.shader(name) else { return }
+  unsafe copyOut(c, s.log, size, length, out)
 }
 @c(gles_glGetShaderSource) public func gles_glGetShaderSource(_ name: GLuint, _ size: GLsizei, _ length: UnsafeMutablePointer<GLsizei>?,
                                                               _ out: UnsafeMutablePointer<GLchar>?) {
-  guard let s = gl()?.shader(name) else { return }
-  unsafe copyOut(String(decoding: s.source, as: UTF8.self), size, length, out)
+  guard let c = gl(), let s = c.shader(name) else { return }
+  unsafe copyOut(c, String(decoding: s.source, as: UTF8.self), size, length, out)
 }
 @c(gles_glGetShaderPrecisionFormat) public func gles_glGetShaderPrecisionFormat(_ shaderType: GLenum, _ precision: GLenum,
                                                                                 _ range: UnsafeMutablePointer<GLint>?,
@@ -371,8 +391,8 @@ nonisolated(unsafe) var stringCache: [GLenum: UnsafeMutablePointer<GLubyte>] = u
 }
 @c(gles_glGetProgramInfoLog) public func gles_glGetProgramInfoLog(_ name: GLuint, _ size: GLsizei, _ length: UnsafeMutablePointer<GLsizei>?,
                                                                   _ out: UnsafeMutablePointer<GLchar>?) {
-  guard let p = gl()?.program(name) else { return }
-  unsafe copyOut(p.log, size, length, out)
+  guard let c = gl(), let p = c.program(name) else { return }
+  unsafe copyOut(c, p.log, size, length, out)
 }
 @c(gles_glGetAttachedShaders) public func gles_glGetAttachedShaders(_ name: GLuint, _ maxCount: GLsizei,
                                                                     _ count: UnsafeMutablePointer<GLsizei>?,
@@ -403,7 +423,7 @@ nonisolated(unsafe) var stringCache: [GLenum: UnsafeMutablePointer<GLubyte>] = u
   guard let c = gl(), let p = c.program(name) else { return }
   guard Int(index) < p.interface.attributes.count else { return c.fail(.invalidValue) }
   let a = p.interface.attributes[Int(index)]
-  unsafe copyOut(a.name, size, length, out)
+  unsafe copyOut(c, a.name, size, length, out)
   unsafe arraySize?.pointee = GLint(a.arraySize)
   unsafe type?.pointee = a.type
 }
@@ -413,7 +433,7 @@ nonisolated(unsafe) var stringCache: [GLenum: UnsafeMutablePointer<GLubyte>] = u
   guard let c = gl(), let p = c.program(name) else { return }
   guard Int(index) < p.interface.uniforms.count else { return c.fail(.invalidValue) }
   let u = p.interface.uniforms[Int(index)]
-  unsafe copyOut(u.name, size, length, out)
+  unsafe copyOut(c, u.name, size, length, out)
   unsafe arraySize?.pointee = GLint(u.arraySize)
   unsafe type?.pointee = u.type
 }
@@ -432,7 +452,7 @@ nonisolated(unsafe) var stringCache: [GLenum: UnsafeMutablePointer<GLubyte>] = u
 }
 @c(gles_glGetUniformiv) public func gles_glGetUniformiv(_ name: GLuint, _ location: GLint, _ params: UnsafeMutablePointer<GLint>?) {
   guard let v = gl()?.getUniform(name, location), let params = unsafe params else { return }
-  for (i, x) in v.enumerated() { unsafe params[i] = GLint(x) }
+  for (i, x) in v.enumerated() { unsafe params[i] = GLint(clampingFloat: x) }
 }
 
 // MARK: Uniforms

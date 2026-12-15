@@ -46,12 +46,7 @@ public struct VenusEncoder {
   }
 
   public mutating func u32(_ v: UInt32) {
-    if !measuring {
-      bytes.append(UInt8(truncatingIfNeeded: v))
-      bytes.append(UInt8(truncatingIfNeeded: v >> 8))
-      bytes.append(UInt8(truncatingIfNeeded: v >> 16))
-      bytes.append(UInt8(truncatingIfNeeded: v >> 24))
-    }
+    if !measuring { withUnsafeBytes(of: v.littleEndian) { b in unsafe bytes.append(contentsOf: b) } }
     count += 4
   }
 
@@ -68,7 +63,7 @@ public struct VenusEncoder {
   public mutating func raw<T: BitwiseCopyable>(_ v: T) {
     let size = MemoryLayout<T>.size
     if !measuring {
-      withUnsafeBytes(of: v) { b in for i in 0..<size { bytes.append(unsafe b[i]) } }
+      withUnsafeBytes(of: v) { b in unsafe bytes.append(contentsOf: b) }
     }
     count += size
     pad()
@@ -78,9 +73,9 @@ public struct VenusEncoder {
   public mutating func bytes(_ p: UnsafeRawPointer?, count n: Int) {
     if !measuring {
       if let p = unsafe p {
-        for i in 0..<n { bytes.append(unsafe p.load(fromByteOffset: i, as: UInt8.self)) }
+        unsafe bytes.append(contentsOf: UnsafeRawBufferPointer(start: p, count: n))
       } else {
-        for _ in 0..<n { bytes.append(0) }
+        bytes.append(contentsOf: repeatElement(0, count: n))
       }
     }
     count += n

@@ -17,7 +17,7 @@ extension Parser {
         e = .error(c.at)
         continue
       }
-      e = Expr(type: r.type, precision: r.precision, kind: .comma(e, r), at: c.at)
+      e = try shallow(Expr(type: r.type, precision: r.precision, kind: .comma(e, r), at: c.at))
     }
     return e
   }
@@ -26,6 +26,8 @@ extension Parser {
   static let reservedAssign: Set<String> = ["%=", "<<=", ">>=", "&=", "|=", "^="]
 
   mutating func assignment() throws(SyntaxError) -> Expr {
+    try enter()
+    defer { leave() }
     let lhs = try conditional()
     if tok.kind == .punct, Parser.reservedAssign.contains(tok.text) {
       throw syntax("'\(tok.text)' is a reserved operator")
@@ -34,7 +36,7 @@ extension Parser {
     let o = tok
     k += 1
     let rhs = try assignment()
-    return assign(op, lhs, rhs, at: o.at)
+    return try shallow(assign(op, lhs, rhs, at: o.at))
   }
 
   mutating func conditional() throws(SyntaxError) -> Expr {
@@ -45,7 +47,7 @@ extension Parser {
     let a = try expression()
     try expect(":")
     let b = try assignment()
-    return select(c, a, b, at: q.at)
+    return try shallow(select(c, a, b, at: q.at))
   }
 
   static let binaryPrecedence: [String: Int] = [
@@ -76,7 +78,7 @@ extension Parser {
       case "*": op = .mul
       default: op = .div
       }
-      lhs = binaryOp(op, lhs, rhs, at: o.at)
+      lhs = try shallow(binaryOp(op, lhs, rhs, at: o.at))
     }
     return lhs
   }
@@ -86,13 +88,17 @@ extension Parser {
     if t.is("~") { throw syntax("'~' is a reserved operator") }
     if t.is("-") || t.is("+") || t.is("!") {
       k += 1
+      try enter()
+      defer { leave() }
       let e = try unary()
-      return unaryOp(t.is("-") ? .neg : t.is("!") ? .not : .plus, e, at: t.at)
+      return try shallow(unaryOp(t.is("-") ? .neg : t.is("!") ? .not : .plus, e, at: t.at))
     }
     if t.is("++") || t.is("--") {
       k += 1
+      try enter()
+      defer { leave() }
       let e = try unary()
-      return increment(t.is("++"), prefix: true, e, at: t.at)
+      return try shallow(increment(t.is("++"), prefix: true, e, at: t.at))
     }
     return try postfix()
   }
@@ -105,16 +111,16 @@ extension Parser {
         k += 1
         let i = try expression()
         try expect("]")
-        e = index(e, i, at: t.at)
+        e = try shallow(index(e, i, at: t.at))
       } else if t.is(".") {
         k += 1
         guard tok.kind == .identifier else { throw syntax("syntax error: expected a field or a swizzle after '.', found \(describe(tok))") }
         let n = tok
         k += 1
-        e = field(e, n)
+        e = try shallow(field(e, n))
       } else if t.is("++") || t.is("--") {
         k += 1
-        e = increment(t.is("++"), prefix: false, e, at: t.at)
+        e = try shallow(increment(t.is("++"), prefix: false, e, at: t.at))
       } else {
         return e
       }
@@ -136,14 +142,14 @@ extension Parser {
         k += 1
         guard at("(") else { throw syntax("syntax error: unexpected type name '\(t.text)'") }
         let args = try arguments()
-        return construct(ty, args, at: t.at)
+        return try shallow(construct(ty, args, at: t.at))
       }
       if Parser.reserved.contains(t.text) { throw syntax("'\(t.text)' is a reserved keyword") }
       if Parser.keywords.contains(t.text) { throw syntax("syntax error: unexpected '\(t.text)'") }
       k += 1
       if at("(") {
         let args = try arguments()
-        return call(t, args)
+        return try shallow(call(t, args))
       }
       return variableReference(t)
     case .punct:
@@ -198,11 +204,11 @@ extension Parser {
       diags.error(t.at, "'\(t.text)' is not a valid integer constant")
       return .error(t.at)
     }
-    if x > 0xFFFF_FFFF {
-      diags.error(t.at, "integer constant \(t.text) is too large")
+    if x > UInt64(Int32.max) {
+      diags.error(t.at, "integer constant \(t.text) is too large (an int is at most \(Int32.max))")
       return .error(t.at)
     }
-    return Expr(type: .int, precision: .none, kind: .constant, at: t.at, value: [.i(Int32(bitPattern: UInt32(x)))])
+    return Expr(type: .int, precision: .none, kind: .constant, at: t.at, value: [.i(Int32(x))])
   }
 
   // MARK: names
@@ -226,7 +232,7 @@ extension Parser {
   mutating func reference(_ v: Int, at: SourceLocation) -> Expr {
     let x = prog.variables[v]
     prog.variables[v].read = true
-    if x.storage != .local && x.storage != .param && x.storage != .constant && !uses.contains(v) { uses.append(v) }
+    if x.storage != .local && x.storage != .param && x.storage != .constant { noteUse(v) }
     var e = Expr(type: x.type, precision: x.precision, kind: .variable(v), at: at)
     if x.storage == .constant, let val = x.value { e.value = val }
     return e
@@ -242,6 +248,7 @@ extension Parser {
       var why: String? = nil
       switch x.storage {
       case .constant: why = "a const variable"
+      case .param where x.readOnly: why = "a const parameter"
       case .uniform: why = "a uniform"
       case .attribute: why = "an attribute"
       case .varying where prog.stage == .fragment: why = "a varying in a fragment shader"
@@ -253,7 +260,7 @@ extension Parser {
         return nil
       }
       prog.variables[v].written = true
-      if x.storage != .local && x.storage != .param && !uses.contains(v) { uses.append(v) }
+      if x.storage != .local && x.storage != .param { noteUse(v) }
       return v
     case .swizzle(let b, let c):
       for (i, a) in c.enumerated() where c[(i + 1)...].contains(a) {
@@ -516,6 +523,8 @@ extension Parser {
         }
         return Expr(type: def.returnType, precision: def.returnPrecision, kind: .call(f, args), at: name.at)
       }
+      // A built-in the user overloaded is still there for the signatures the user did not write.
+      if builtinFunctionNames.contains(name.text) { return builtinCall(name, args) }
       diags.error(name.at, "no overload of '\(name.text)' takes (\(args.map { prog.name($0.type) }.joined(separator: ", ")))")
       return .error(name.at)
     }
@@ -556,11 +565,11 @@ extension Parser {
       return .error(at)
     }
     let need = t.components
-    if t.isMatrix && args.count > 1 && args.contains(where: { $0.type.isMatrix }) {
-      diags.error(at, "a matrix constructed from a matrix takes that one argument")
+    if t.isMatrix && args.contains(where: { $0.type.isMatrix }) {
+      diags.error(at, "a matrix cannot be constructed from a matrix in GLSL ES 1.00")
       return .error(at)
     }
-    if !(args.count == 1 && (args[0].type.isScalar || (t.isMatrix && args[0].type.isMatrix))) {
+    if !(args.count == 1 && args[0].type.isScalar) {
       var have = 0
       for (i, a) in args.enumerated() {
         if have >= need {

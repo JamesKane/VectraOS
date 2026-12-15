@@ -52,52 +52,20 @@ func formatCode(_ f: PixelFormat?) -> UInt8 {
   }
 }
 
-func blendFactor(_ f: GLenum) -> BlendingFactor {
-  switch f {
-  case GL_ZERO: .zero
-  case GL_SRC_COLOR: .srcColor
-  case GL_ONE_MINUS_SRC_COLOR: .oneMinusSrcColor
-  case GL_DST_COLOR: .dstColor
-  case GL_ONE_MINUS_DST_COLOR: .oneMinusDstColor
-  case GL_SRC_ALPHA: .srcAlpha
-  case GL_ONE_MINUS_SRC_ALPHA: .oneMinusSrcAlpha
-  case GL_DST_ALPHA: .dstAlpha
-  case GL_ONE_MINUS_DST_ALPHA: .oneMinusDstAlpha
-  case GL_CONSTANT_COLOR: .constantColor
-  case GL_ONE_MINUS_CONSTANT_COLOR: .oneMinusConstantColor
-  case GL_CONSTANT_ALPHA: .constantAlpha
-  case GL_ONE_MINUS_CONSTANT_ALPHA: .oneMinusConstantAlpha
-  case GL_SRC_ALPHA_SATURATE: .srcAlphaSaturate
-  default: .one
-  }
-}
-
-/// A GL blend factor as four bits (its place among GL's).
-func blendCode(_ f: GLenum) -> UInt32 {
-  switch f {
-  case GL_ZERO: 0
-  case GL_ONE: 1
-  case GL_SRC_COLOR: 2
-  case GL_ONE_MINUS_SRC_COLOR: 3
-  case GL_DST_COLOR: 4
-  case GL_ONE_MINUS_DST_COLOR: 5
-  case GL_SRC_ALPHA: 6
-  case GL_ONE_MINUS_SRC_ALPHA: 7
-  case GL_DST_ALPHA: 8
-  case GL_ONE_MINUS_DST_ALPHA: 9
-  case GL_CONSTANT_COLOR: 10
-  case GL_ONE_MINUS_CONSTANT_COLOR: 11
-  case GL_CONSTANT_ALPHA: 12
-  case GL_ONE_MINUS_CONSTANT_ALPHA: 13
-  default: 14
-  }
-}
-
-let blendFactors: [GLenum] = [
-  GL_ZERO, GL_ONE, GL_SRC_COLOR, GL_ONE_MINUS_SRC_COLOR, GL_DST_COLOR, GL_ONE_MINUS_DST_COLOR, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA,
-  GL_DST_ALPHA, GL_ONE_MINUS_DST_ALPHA, GL_CONSTANT_COLOR, GL_ONE_MINUS_CONSTANT_COLOR, GL_CONSTANT_ALPHA,
-  GL_ONE_MINUS_CONSTANT_ALPHA, GL_SRC_ALPHA_SATURATE,
+/// GL's blend factors with the core's, in GL's order: a factor's place is the four bits the pipeline key keeps it as.
+let blendFactors: [(gl: GLenum, core: BlendingFactor)] = [
+  (GL_ZERO, .zero), (GL_ONE, .one), (GL_SRC_COLOR, .srcColor), (GL_ONE_MINUS_SRC_COLOR, .oneMinusSrcColor),
+  (GL_DST_COLOR, .dstColor), (GL_ONE_MINUS_DST_COLOR, .oneMinusDstColor), (GL_SRC_ALPHA, .srcAlpha),
+  (GL_ONE_MINUS_SRC_ALPHA, .oneMinusSrcAlpha), (GL_DST_ALPHA, .dstAlpha), (GL_ONE_MINUS_DST_ALPHA, .oneMinusDstAlpha),
+  (GL_CONSTANT_COLOR, .constantColor), (GL_ONE_MINUS_CONSTANT_COLOR, .oneMinusConstantColor),
+  (GL_CONSTANT_ALPHA, .constantAlpha), (GL_ONE_MINUS_CONSTANT_ALPHA, .oneMinusConstantAlpha),
+  (GL_SRC_ALPHA_SATURATE, .srcAlphaSaturate),
 ]
+
+/// A GL blend factor as four bits (its place among `blendFactors`).
+func blendCode(_ f: GLenum) -> UInt32 { UInt32(blendFactors.firstIndex { $0.gl == f } ?? blendFactors.count - 1) }
+
+func blendFactor(_ code: UInt32) -> BlendingFactor { blendFactors[Int(code & 15)].core }
 
 func blendOp(_ e: GLenum) -> BlendOp {
   switch e {
@@ -243,10 +211,10 @@ extension GLContext {
     blendState.writeMask = ColorMask(rawValue: UInt8((f >> 12) & 15))
     if on(0) {
       blendState.enabled = true
-      blendState.srcColor = blendFactor(blendFactors[Int(key.blend & 15)])
-      blendState.dstColor = blendFactor(blendFactors[Int((key.blend >> 4) & 15)])
-      blendState.srcAlpha = blendFactor(blendFactors[Int((key.blend >> 8) & 15)])
-      blendState.dstAlpha = blendFactor(blendFactors[Int((key.blend >> 12) & 15)])
+      blendState.srcColor = blendFactor(key.blend)
+      blendState.dstColor = blendFactor(key.blend >> 4)
+      blendState.srcAlpha = blendFactor(key.blend >> 8)
+      blendState.dstAlpha = blendFactor(key.blend >> 12)
       blendState.colorOp = blendOp(GL_FUNC_ADD + ((key.blend >> 16) & 15))
       blendState.alphaOp = blendOp(GL_FUNC_ADD + ((key.blend >> 20) & 15))
     }
@@ -350,10 +318,15 @@ extension GLContext {
   }
 
   /// The scissor (or, with the test off, the whole target) clamped to `target`, in the core's coordinates.
+  /// `origin + extent` clamped to 0...limit, summed wide so a huge extent reaches the edge instead of wrapping.
+  static func clampedEdge(_ origin: Int32, _ extent: Int32, _ limit: Int32) -> Int32 {
+    Int32(min(max(Int64(origin) + Int64(extent), 0), Int64(limit)))
+  }
+
   func coreScissor(_ t: RenderTarget) -> RenderArea {
     guard scissorTest else { return RenderArea(width: UInt32(t.width), height: UInt32(t.height)) }
     let x0 = min(max(scissor.x, 0), t.width), y0 = min(max(scissor.y, 0), t.height)
-    let x1 = min(max(scissor.x &+ scissor.width, 0), t.width), y1 = min(max(scissor.y &+ scissor.height, 0), t.height)
+    let x1 = Self.clampedEdge(scissor.x, scissor.width, t.width), y1 = Self.clampedEdge(scissor.y, scissor.height, t.height)
     let y = t.flipped ? t.height - y1 : y0
     return RenderArea(x: x0, y: y, width: UInt32(max(x1 - x0, 0)), height: UInt32(max(y1 - y0, 0)))
   }
@@ -416,8 +389,28 @@ extension GLContext {
   // MARK: Vertex input
 
   /// The vertices a draw reads, first and last: GL's for DrawArrays, the indices' least and greatest for DrawElements.
-  func vertexRange(first: Int, count: Int, indices: UnsafeRawPointer?, type: GLenum) -> (Int, Int) {
+  /// (An element buffer's answer is kept with the buffer, for the bytes it holds: the scan is made again only after a write.)
+  func vertexRange(first: Int, count: Int, indices: UnsafeRawPointer?, type: GLenum, buffer: GLBuffer? = nil, offset: Int = 0)
+    -> (Int, Int)
+  {
     guard let p = unsafe indices else { return (first, first + count - 1) }
+    let key = IndexRangeKey(offset: offset, count: count, type: type)
+    if let b = buffer {
+      if b.indexRangesGeneration != b.generation {
+        b.indexRanges.removeAll(keepingCapacity: true)
+        b.indexRangesGeneration = b.generation
+      }
+      if let hit = b.indexRanges[key] { return hit }
+    }
+    let found = unsafe scanIndices(p, count: count, type: type)
+    if let b = buffer {
+      if b.indexRanges.count >= 4096 { b.indexRanges.removeAll(keepingCapacity: true) }
+      b.indexRanges[key] = found
+    }
+    return found
+  }
+
+  func scanIndices(_ p: UnsafeRawPointer, count: Int, type: GLenum) -> (Int, Int) {
     var lo = Int.max, hi = 0
     for i in 0..<count {
       let v: Int
@@ -432,14 +425,43 @@ extension GLContext {
     return lo <= hi ? (lo, hi) : (0, 0)
   }
 
+  /// Whether vertices `first...last` of a buffer-backed array lie inside a buffer of `size` bytes.
+  static func vertexFits(_ a: VertexAttribState, stride: Int, elementBytes: Int, first: Int, last: Int, in size: Int) -> Bool {
+    guard first >= 0, last >= first, let base = Int(exactly: a.pointer) else { return false }
+    let (span, o1) = last.multipliedReportingOverflow(by: stride)
+    let (end, o2) = base.addingReportingOverflow(span)
+    let (total, o3) = end.addingReportingOverflow(elementBytes)
+    return !(o1 || o2 || o3) && total <= size && first >= 0
+  }
+
+  /// Where vertex `first` is, when vertices `first...last` all lie in the source (a client array's are the client's to get right).
+  static func wholeSource(_ a: VertexAttribState, stride: Int, elementBytes: Int, first: Int, last: Int) -> UnsafeRawPointer? {
+    guard let b = a.buffer else { return unsafe UnsafeRawPointer(bitPattern: a.pointer).map { unsafe $0 + first * stride } }
+    guard let bytes = unsafe b.bytes, vertexFits(a, stride: stride, elementBytes: elementBytes, first: first, last: last, in: b.size)
+    else { return nil }
+    return unsafe UnsafeRawPointer(bytes) + Int(a.pointer) + first * stride
+  }
+
+  /// Where vertex `vertex` of an array is read from: its buffer's bytes if it lies wholly inside them, nil if it does not
+  /// (it reads as zero); a client array's address is the client's to get right.
+  static func vertexSource(_ a: VertexAttribState, stride: Int, elementBytes: Int, vertex: Int) -> UnsafeRawPointer? {
+    guard let b = a.buffer else { return unsafe UnsafeRawPointer(bitPattern: a.pointer).map { unsafe $0 + vertex * stride } }
+    guard let bytes = unsafe b.bytes, vertexFits(a, stride: stride, elementBytes: elementBytes, first: vertex, last: vertex, in: b.size)
+    else { return nil }
+    return unsafe UnsafeRawPointer(bytes) + Int(a.pointer) + vertex * stride
+  }
+
   /// Fills `root`'s vertex buffers for the program's attributes, and gives the layout the vertex stage reads them as.
   /// `range` is the vertices read (needed only where something is copied: `rangeOf` gives it, once).
+  /// A buffer-backed array's vertices are bounds-checked: an element past the buffer's end reads as zero, never other memory. A native
+  /// array the device would read in place is read so only where every vertex the draw reaches (an indexed draw: the indices'
+  /// greatest) lies in the buffer; else it is copied, with the missing vertices zero. The GLES lowering is does not make robust buffer access.
   func vertexInputs(_ program: GLProgram, root: UnsafeMutableRawPointer, range rangeOf: () -> (Int, Int)) throws(GPUError)
     -> VertexLayout
   {
     var layout = VertexLayout()
     var range: (Int, Int)?
-    for (n, location) in program.attributeLocations.enumerated() {
+    for location in program.attributeLocations {
       let a = vertexArray.attributes[Int(location)]
       var address: UInt64
       var format: VertexFormat
@@ -453,7 +475,12 @@ extension GLContext {
       } else {
         let s = a.effectiveStride
         let native = nativeVertexFormat(size: a.size, type: a.type, normalized: a.normalized)
+        var inPlace = false
         if let b = a.buffer, let native, s % 4 == 0, a.pointer % 4 == 0, UInt32(s) <= VertexLayout.maxStride {
+          if range == nil { range = rangeOf() }
+          inPlace = Self.vertexFits(a, stride: s, elementBytes: native.bytes, first: range!.0, last: range!.1, in: b.size)
+        }
+        if inPlace, let b = a.buffer, let native {
           // Read where it is.
           guard let m = try deviceCopy(b) else {
             address = 0
@@ -470,18 +497,18 @@ extension GLContext {
           if range == nil { range = rangeOf() }
           let (lo, hi) = range!
           let count = hi - lo + 1
-          var source: UnsafeRawPointer?
-          if let b = a.buffer {
-            if let bytes = unsafe b.bytes { unsafe source = UnsafeRawPointer(bytes) + Int(a.pointer) }
-          } else {
-            unsafe source = UnsafeRawPointer(bitPattern: a.pointer)
-          }
           if let native {
             let tight = native.bytes
             let u = try frame.ring.allocate(max(count * tight, 16))
-            if let source = unsafe source {
+            if let whole = unsafe Self.wholeSource(a, stride: s, elementBytes: tight, first: lo, last: hi) {
+              // Every vertex lies in the source (checked once): copied without a check each.
+              for v in 0..<count { unsafe (u.pointer + v * tight).copyMemory(from: whole + v * s, byteCount: tight) }
+            } else {
+              unsafe u.pointer.initializeMemory(as: UInt8.self, repeating: 0, count: max(count * tight, 16))
               for v in 0..<count {
-                unsafe (u.pointer + v * tight).copyMemory(from: source + (lo + v) * s, byteCount: tight)
+                if let from = unsafe Self.vertexSource(a, stride: s, elementBytes: tight, vertex: lo + v) {
+                  unsafe (u.pointer + v * tight).copyMemory(from: from, byteCount: tight)
+                }
               }
             }
             address = u.address &- UInt64(lo * tight)
@@ -490,9 +517,17 @@ extension GLContext {
           } else {
             let tight = 4 * a.size
             let u = try frame.ring.allocate(max(count * tight, 16))
-            if let source = unsafe source {
-              unsafe convertAttribute(source + lo * s, count: count, size: a.size, type: a.type, normalized: a.normalized, stride: s,
-                                      into: u.pointer)
+            let component = attributeComponentBytes(a.type) ?? 4
+            if let whole = unsafe Self.wholeSource(a, stride: s, elementBytes: a.size * component, first: lo, last: hi) {
+              unsafe convertAttribute(whole, count: count, size: a.size, type: a.type, normalized: a.normalized, stride: s, into: u.pointer)
+            } else {
+            unsafe u.pointer.initializeMemory(as: UInt8.self, repeating: 0, count: max(count * tight, 16))
+            for v in 0..<count {
+              if let from = unsafe Self.vertexSource(a, stride: s, elementBytes: a.size * component, vertex: lo + v) {
+                unsafe convertAttribute(from, count: 1, size: a.size, type: a.type, normalized: a.normalized, stride: s,
+                                        into: u.pointer + v * tight)
+              }
+            }
             }
             address = u.address &- UInt64(lo * tight)
             format = floatVertexFormat(a.size)
@@ -500,7 +535,6 @@ extension GLContext {
           }
         }
       }
-      _ = n
       unsafe root.storeBytes(of: address, toByteOffset: RootBlock.vertexBuffersOffset + 8 * Int(location), as: UInt64.self)
       layout.append(format: vertexFormatCode(format), stride: stride)
     }
@@ -551,16 +585,21 @@ extension GLContext {
     var indexType = IndexType.uint16
     var indexPointer: UnsafeRawPointer?
     var glIndexType = GL_UNSIGNED_SHORT
+    var indexBuffer: GLBuffer?
+    var indexStart = 0
     var drawCount = count
     if case .indices(let type, let offset) = indices {
       glIndexType = type
       let size = type == GL_UNSIGNED_BYTE ? 1 : type == GL_UNSIGNED_SHORT ? 2 : 4
       if let b = vertexArray.elementBuffer {
-        guard Int(offset) + count * size <= b.size, let bytes = unsafe b.bytes else { return fail(.invalidOperation) }
-        unsafe indexPointer = UnsafeRawPointer(bytes) + Int(offset)
-        if type != GL_UNSIGNED_BYTE && Int(offset) % size == 0 && mode != GL_LINE_LOOP {
+        guard let start = Int(exactly: offset), start <= b.size, count * size <= b.size - start, let bytes = unsafe b.bytes
+        else { return fail(.invalidOperation) }
+        unsafe indexPointer = UnsafeRawPointer(bytes) + start
+        indexBuffer = b
+        indexStart = start
+        if type != GL_UNSIGNED_BYTE && start % size == 0 && mode != GL_LINE_LOOP {
           indexMemory = try deviceCopy(b)
-          indexOffset = Int(offset)
+          indexOffset = start
           indexType = type == GL_UNSIGNED_INT ? .uint32 : .uint16
         }
       } else {
@@ -606,7 +645,7 @@ extension GLContext {
     let root = try frame.ring.allocate(rootBytes + record)
     unsafe root.pointer.initializeMemory(as: UInt8.self, repeating: 0, count: rootBytes)
     let layout = try unsafe vertexInputs(program, root: root.pointer) {
-      unsafe vertexRange(first: first, count: count, indices: indexPointer, type: glIndexType)
+      unsafe vertexRange(first: first, count: count, indices: indexPointer, type: glIndexType, buffer: indexBuffer, offset: indexStart)
     }
     unsafe root.pointer.storeBytes(of: root.address + UInt64(rootBytes), toByteOffset: RootBlock.setsOffset, as: UInt64.self)
     if let at = program.interface.driverWords, let block = unsafe program.block, at + 28 <= program.blockBytes {
@@ -685,6 +724,12 @@ extension GLContext {
     if mask & GL_STENCIL_BUFFER_BIT != 0, t.hasStencil, stencilFront.writeMask & 0xFF != 0 {
       c.stencil = UInt32(bitPattern: clearStencil) & 0xFF
     }
+    // A colour kept in part by glColorMask is drawn; what is left (depth, stencil) is cleared as below.
+    if let color = c.color, !(colorMask.0 && colorMask.1 && colorMask.2 && (colorMask.3 || !t.colorAlpha)) {
+      if clearMasked((color.0, color.1, color.2, t.colorAlpha ? color.3 : 1), t) { c.color = nil } else {
+        say("a clear under a colour mask: the library's clear program could not be made, the mask is ignored")
+      }
+    }
     guard c.color != nil || c.depth != nil || c.stencil != nil else { return }
     let area = coreScissor(t)
     let whole = area.x == 0 && area.y == 0 && area.width == UInt32(t.width) && area.height == UInt32(t.height)
@@ -759,7 +804,7 @@ extension GLContext {
     guard format == GL_RGBA, type == GL_UNSIGNED_BYTE else { return fail(.invalidOperation) }
     guard let t = currentTarget() else { return }
     guard let color = t.color, let pixels = unsafe pixels, width > 0, height > 0 else { return }
-    let x0 = max(x, 0), y0 = max(y, 0), x1 = min(x + width, t.width), y1 = min(y + height, t.height)
+    let x0 = max(x, 0), y0 = max(y, 0), x1 = Self.clampedEdge(x, width, t.width), y1 = Self.clampedEdge(y, height, t.height)
     guard x1 > x0, y1 > y0 else { return }
     let w = Int(x1 - x0), h = Int(y1 - y0)
     do throws(GPUError) {
@@ -775,7 +820,7 @@ extension GLContext {
       ])
       try frame.finish()
       let rowBytes = align(Int(width) * 4, packAlignment)
-      let out = unsafe pixels + Int(y0 - y) * rowBytes + Int(x0 - x) * 4
+      let out = unsafe pixels + (Int(y0) - Int(y)) * rowBytes + (Int(x0) - Int(x)) * 4
       unsafe readBack(m.pointer!, sourceRowBytes: w * 4, width: w, height: h, bgra: color.format == .bgra8 || color.format == .bgra8srgb,
                       flip: t.flipped, opaque: !t.colorAlpha, into: out, rowBytes: rowBytes)
     } catch { fail(error) }

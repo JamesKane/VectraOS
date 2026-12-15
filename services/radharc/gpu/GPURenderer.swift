@@ -153,8 +153,8 @@ public final class GPURenderer {
     let shape = Scene.cursorTexture
     cursor = try gpu.texture(.bgra8, width: Int32(shape.width), height: Int32(shape.height))
     var cmd = try gpu.commands()
-    cmd.copy(atlasPixels, to: atlas)
-    cmd.copy(sealPixels, to: seal)
+    try cmd.copy(atlasPixels, to: atlas)
+    try cmd.copy(sealPixels, to: seal)
     try gpu.wait(try gpu.submit(cmd))
     gpu.free(atlasPixels)
     gpu.free(sealPixels)
@@ -175,7 +175,7 @@ public final class GPURenderer {
     for i in 0..<shape.width * shape.height {
       unsafe cp[i] = sheet[i] == 0 ? 0 : 0xFF00_0000 | (sheet[i] == 1 ? colors.0 : colors.1)
     }
-    cmd.copy(pixels, to: cursor)
+    try cmd.copy(pixels, to: cursor)
     spent.append(pixels)
   }
 
@@ -226,7 +226,7 @@ public final class GPURenderer {
       if let staging = images[k].staging {
         let into = unsafe staging.pointer!
         for y in 0..<pixels.height { unsafe pixels.copyRow(y, into: into + y * pixels.width * 4) }
-        cmd.copy(staging, to: images[k].texture)
+        try cmd.copy(staging, to: images[k].texture)
       } else {
         let vmo = Handle(raw: pixels.vmo)  // borrowed: the ImageState keeps it
         try? VMO.cacheClean(vmo, offset: 0, length: pixels.stride * pixels.height * 4)
@@ -248,7 +248,7 @@ public final class GPURenderer {
     do throws(LoinnirError) {
       guard let t = try texture(scene, window: window, image: image, &cmd) else { return Self.noImage }
       if let k = known { failed.remove(at: k) }
-      return t.index
+      return t.heapIndex
     } catch {
       if let k = known {
         failed[k].presents = w.presents
@@ -307,16 +307,16 @@ public final class GPURenderer {
         switch q.kind {
         case Quad.image:
           q.texture = heap[Int(q.texture)]
-          if q.texture == Self.noImage { (q.width, q.height, q.texture) = (0, 0, atlas.index) }
+          if q.texture == Self.noImage { (q.width, q.height, q.texture) = (0, 0, atlas.heapIndex) }
         case Quad.glyph:
           let index = q.texture >= Self.first && q.texture < last ? q.texture - Self.first : 0x3F - Self.first
           q.sx += Int32(index) * 8
-          q.texture = atlas.index
-        case Quad.cursor: q.texture = cursor.index
+          q.texture = atlas.heapIndex
+        case Quad.cursor: q.texture = cursor.heapIndex
         case Quad.seal:
           q.sx += Int32(Scene.sealRadius)
           q.sy += Int32(Scene.sealRadius)
-          q.texture = seal.index
+          q.texture = seal.heapIndex
         default: break
         }
         unsafe (base + (k / per) * stride + Self.headerBytes + (k % per) * Self.quadBytes)
@@ -324,7 +324,7 @@ public final class GPURenderer {
       }
       let count = UInt32(list.quads.count)
       // Cleared first (a tiler needs to know before the pass begins; the desk's fill covers it all anyway).
-      cmd.render(to: .texture(target), clear: (0, 0, 0, 1)) { r in
+      try cmd.render(to: .texture(target), clear: (0, 0, 0, 1)) { r in
         for run in 0..<runs {
           r.draw(pipeline, root: quads.address + UInt64(run * stride), vertices: 6,
                  instances: UInt32(min(per, Int(count) - run * per)))
@@ -440,7 +440,7 @@ public final class GPURenderer {
   public func readFront(_ damage: Rect, into shadow: UnsafeMutablePointer<UInt32>) throws(LoinnirError) {
     let start = Clock.monotonic()
     var back = try gpu.commands()
-    back.copy(frontHeld ?? targets[front], to: readback)
+    try back.copy(frontHeld ?? targets[front], to: readback)
     try gpu.wait(try gpu.submit(back))
     let read = Clock.monotonic()
     lastReadback = read - start
@@ -457,6 +457,9 @@ public final class GPURenderer {
 func describe(_ e: LoinnirError) -> String {
   switch e {
   case .vulkan(.noLoader): return "no Vulkan loader"
+  case .lost: return "the GPU was lost"
+  case .outOfMemory(let what): return "out of memory: " + what
+  case .staleTexture: return "a texture that was freed"
   case .vulkan(.missing(let name)): return "no " + name
   case .vulkan(.failed(let call, let result)): return call + " failed: \(result.rawValue)"
   case .window(let why): return "the window: " + why

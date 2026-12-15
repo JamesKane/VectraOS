@@ -34,6 +34,9 @@ import Sys
       case .missing(let name): return "the driver has no \(name)"
       }
     case .window(let why): return "window: " + why
+    case .lost: return "the GPU was lost"
+    case .outOfMemory(let what): return "out of memory: " + what
+    case .staleTexture: return "a texture that was freed"
     case .unsupported(let why): return why
     }
   }
@@ -93,8 +96,8 @@ import Sys
     }
     let readback = try gpu.alloc(.readback, bytes: 64 * 64 * 4)
     var cmd = try gpu.commands()
-    cmd.render(to: .texture(target), clear: (0, 0, 1, 1)) { r in r.draw(pso, root: verts.address, vertices: 3) }
-    cmd.copy(target, to: readback)
+    try cmd.render(to: .texture(target), clear: (0, 0, 1, 1)) { r in r.draw(pso, root: verts.address, vertices: 3) }
+    try cmd.copy(target, to: readback)
     try gpu.wait(try gpu.submit(cmd))
     let clear: [UInt8] = [0, 0, 255, 255]
     var inside = 0
@@ -166,7 +169,7 @@ import Sys
     let gpu = try Loinnir.headless()
     _ = try gpu.texture(.rgba8, width: 8, height: 8)
     let source = try gpu.texture(.rgba8, width: 8, height: 8)
-    guard source.index == 1 else { fail("textured: index \(source.index)") }
+    guard source.heapIndex == 1 else { fail("textured: index \(source.heapIndex)") }
     let target = try gpu.texture(.rgba8, width: 32, height: 32, renderTarget: true)
     let pixels = try gpu.alloc(.upload, bytes: 8 * 8 * 4)
     let p = unsafe pixels.pointer!.assumingMemoryBound(to: UInt8.self)
@@ -177,13 +180,13 @@ import Sys
       unsafe p[i * 4 + 3] = 255
     }
     let params = try gpu.alloc(.upload, bytes: 16)
-    unsafe params.pointer!.storeBytes(of: source.index, as: UInt32.self)
+    unsafe params.pointer!.storeBytes(of: source.heapIndex, as: UInt32.self)
     let pso = try gpu.pipeline(vertex: LoinnirShaders.texturedVert, fragment: LoinnirShaders.texturedFrag, target: .rgba8)
     let readback = try gpu.alloc(.readback, bytes: 32 * 32 * 4)
     var cmd = try gpu.commands()
-    cmd.copy(pixels, to: source)
-    cmd.render(to: .texture(target), clear: (0, 0, 0, 1)) { r in r.draw(pso, root: params.address, vertices: 6) }
-    cmd.copy(target, to: readback)
+    try cmd.copy(pixels, to: source)
+    try cmd.render(to: .texture(target), clear: (0, 0, 0, 1)) { r in r.draw(pso, root: params.address, vertices: 6) }
+    try cmd.copy(target, to: readback)
     try gpu.wait(try gpu.submit(cmd))
     for (x, y) in [(16, 16), (1, 30)] where pixel(readback, 32, x, y) != [10, 200, 30, 255] {
       fail("textured: (\(x), \(y)) is \(pixel(readback, 32, x, y))")
@@ -214,6 +217,7 @@ import Sys
       case .outOfMemory(let what): fail("core features: out of memory: " + what)
       case .failed(let call, let code): fail("core features: \(call) failed with \(code)")
       case .noDevice(let why): fail("core features: no device: " + why)
+      case .noLoader: fail("core features: no Vulkan loader")
       case .lost: fail("core features: the GPU was lost")
       }
     }

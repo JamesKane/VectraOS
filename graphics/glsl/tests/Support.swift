@@ -43,7 +43,9 @@ func linkProgram(
   let v = try compileShader(vs, .vertex)
   let f = try compileShader(fs, .fragment)
   do {
-    return try link(vertex: v, fragment: f, attributeBindings: bindings, options: options)
+    let p = try link(vertex: v, fragment: f, attributeBindings: bindings, options: options)
+    validateModules(p)
+    return p
   } catch {
     throw TestFailure("link failed:\n\(error.log)")
   }

@@ -512,33 +512,6 @@ func venus_vkGetRenderAreaGranularity(_ device: VkDevice?, _ renderPass: VkRende
   _ = try? context.locked { () throws(VenusLost) in try unsafe context.call(Venus.vkGetRenderAreaGranularity_replySize(device, renderPass, pGranularity), { e in unsafe Venus.vkGetRenderAreaGranularity(&e, reply: true, device, renderPass, pGranularity) }, { (d: inout VenusDecoder) throws(VenusError) in try unsafe Venus.vkGetRenderAreaGranularity_reply(&d, device, renderPass, pGranularity) }) }
 }
 
-func venus_vkCreateCommandPool(_ device: VkDevice?, _ pCreateInfo: UnsafePointer<VkCommandPoolCreateInfo>?, _ pAllocator: UnsafePointer<VkAllocationCallbacks>?, _ pCommandPool: UnsafeMutablePointer<VkCommandPool?>?) -> VkResult {
-  guard let context = unsafe VenusHandle.context(device) else { return lostResult }
-  do {
-    return try context.locked { () throws(VenusLost) -> VkResult in
-      unsafe pCommandPool?.pointee = VenusHandle.make(id: context.newID(), state: nil, dispatchable: false)
-      let r = try unsafe context.call(Venus.vkCreateCommandPool_replySize(device, pCreateInfo, pAllocator, pCommandPool), { e in unsafe Venus.vkCreateCommandPool(&e, reply: true, device, pCreateInfo, pAllocator, pCommandPool) }, { (d: inout VenusDecoder) throws(VenusError) -> VkResult in try unsafe Venus.vkCreateCommandPool_reply(&d, device, pCreateInfo, pAllocator, pCommandPool) })
-      if r != VK_SUCCESS {
-        unsafe VenusHandle.free(pCommandPool?.pointee); unsafe pCommandPool?.pointee = nil
-      }
-      return r
-    }
-  } catch {
-    return lostResult
-  }
-}
-
-func venus_vkDestroyCommandPool(_ device: VkDevice?, _ commandPool: VkCommandPool?, _ pAllocator: UnsafePointer<VkAllocationCallbacks>?) {
-  guard let context = unsafe VenusHandle.context(device) else { return }
-  _ = try? context.locked { () throws(VenusLost) in try context.send { e in unsafe Venus.vkDestroyCommandPool(&e, reply: false, device, commandPool, pAllocator) } }
-  unsafe VenusHandle.free(commandPool)
-}
-
-func venus_vkResetCommandPool(_ device: VkDevice?, _ commandPool: VkCommandPool?, _ flags: VkCommandPoolResetFlags) -> VkResult {
-  guard let context = unsafe VenusHandle.context(device) else { return lostResult }
-  do { return try context.locked { () throws(VenusLost) -> VkResult in try unsafe context.call(Venus.vkResetCommandPool_replySize(device, commandPool, flags), { e in unsafe Venus.vkResetCommandPool(&e, reply: true, device, commandPool, flags) }, { (d: inout VenusDecoder) throws(VenusError) -> VkResult in try unsafe Venus.vkResetCommandPool_reply(&d, device, commandPool, flags) }) } } catch { return lostResult }
-}
-
 func venus_vkCmdBindPipeline(_ commandBuffer: VkCommandBuffer?, _ pipelineBindPoint: VkPipelineBindPoint, _ pipeline: VkPipeline?) {
   guard let cb = unsafe state(commandBuffer, CommandBufferState.self) else { return }
   unsafe Venus.vkCmdBindPipeline(&cb.encoder, reply: false, commandBuffer, pipelineBindPoint, pipeline)
