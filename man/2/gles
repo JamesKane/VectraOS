@@ -5,12 +5,12 @@ names GL_SHADER_BINARY_FORMAT_SPIR_V glShaderBinary glMapBufferOES glUnmapBuffer
 src graphics/gles/lib/Types.swift graphics/gles/lib/Objects.swift graphics/gles/lib/Shaders.swift graphics/gles/lib/Spirv.swift
 src graphics/gles/lib/Pixels.swift graphics/gles/lib/Frame.swift graphics/gles/lib/Context.swift graphics/gles/lib/Textures.swift
 src graphics/gles/lib/Programs.swift graphics/gles/lib/Draw.swift graphics/gles/lib/Queries.swift graphics/gles/lib/ExportsGL.swift
-src graphics/gles/lib/GLSLFrontEnd.swift graphics/gles/lib/Stats.swift graphics/gles/lib/Copies.swift
+src graphics/gles/lib/GLSLFrontEnd.swift graphics/gles/lib/Stats.swift graphics/gles/lib/Copies.swift graphics/gles/lib/MaskedClear.swift
 src graphics/gles/shaders/blit.vert graphics/gles/shaders/blit.frag graphics/gles/shaders/downsample.frag graphics/gles/lib/generated/GLESShaders.swift graphics/gles/lib/generated/Constants.swift graphics/gles/hosted/Platform.swift
 src graphics/gles/c/libGLESv2.c graphics/gles/c/generate.sh graphics/gles/include/GLES2/gl2.h graphics/gles/include/GLES2/gl2ext.h
 src graphics/gles/include/GLES2/gl2platform.h graphics/gles/include/KHR/khrplatform.h graphics/gles/README.md
 src graphics/gles/tests/Support.swift graphics/gles/tests/TestDevice.swift graphics/gles/tests/StateTests.swift
-src graphics/gles/tests/TextureTests.swift graphics/gles/tests/ProgramTests.swift
+src graphics/gles/tests/TextureTests.swift graphics/gles/tests/ProgramTests.swift graphics/gles/tests/LimitsTests.swift graphics/gles/tests/ReviewTests.swift
 keys opengl gles gl es 2.0 glsl shader texture buffer framebuffer renderbuffer draw pass pipeline uniform gpu core tier 1
 lang c
 
@@ -42,7 +42,7 @@ The list is submitted at `glFlush`, `glFinish`, a swap, `glReadPixels` and a fen
 
 Each draw writes, into an upload ring of the frame's, a root block and set record as vulkanlowering(2) lays them out: the set record's binding 0 is the program's uniform block, and each later binding a sampler's texture and sampler slots.
 Each vertex attribute location is a vertex buffer of its own.
-A buffer's float attribute (and four normalized unsigned bytes) is read where it is, at an offset and stride that are multiples of 4; a client array is copied into the ring from the first vertex the draw reads to the last (the index range is found by reading the indices); an attribute of another type, or misaligned, is converted to floats as it is copied; a disabled attribute is its constant (`glVertexAttrib4f`), a vertex buffer of stride 0.
+A buffer's float attribute (and four normalized unsigned bytes) is read where it is, at an offset and stride that are multiples of 4 (for a draw of arrays; an indexed draw leaves an index past the buffer to the device's bounds on that read); a client array is copied into the ring from the first vertex the draw reads to the last (the index range is found by reading the indices); an attribute of another type, or misaligned, is converted to floats as it is copied, and a vertex of a buffer's array that lies past the buffer's end reads as zero (a client array's memory is the client's to get right); a disabled attribute is its constant (`glVertexAttrib4f`), a vertex buffer of stride 0.
 `GL_UNSIGNED_BYTE` indices are widened to shorts, and `GL_LINE_LOOP` is a strip of indices that ends where it began.
 A program's uniform block is copied into the ring when a `glUniform*` changed it since its last copy.
 
@@ -53,6 +53,12 @@ A pass's begin is recorded as it ends, so what it stores is known: an attachment
 An attachment none of the pass's draws or clears used (a depth buffer no draw tested, a colour buffer every draw masked) is neither loaded nor stored, so it keeps what it held; a depth or stencil clear of a renderbuffer's or a surface's image that no draw of its pass used becomes the clear the next pass that uses it begins with.
 A framebuffer with no colour attachment is drawn with a scratch colour attachment of its size that nothing writes or stores, since the Mali backend's passes have one.
 
+## Clears
+
+`glClear` of the colour buffer through a colour mask that keeps a channel is a draw: a strip of two triangles over the target, in a program of the library's own (MaskedClear.swift), under the mask and the scissor, with blend, depth, stencil, culling and coverage off; their state is put back after.
+A clear of depth or stencil, and of colour with every channel written, is a load of the pass or a clear of its attachments.
+Where the device has no clears inside a pass and the clear is of part of the target, nothing is cleared (said on `gles:`).
+
 ## Objects
 
 A buffer keeps its bytes on the CPU, which every call writes, and a copy on the device that a draw brings up to date; a copy the GPU may still read (submitted, or in the open list) is never written: the buffer moves to other memory, which goes back once the GPU is past it.
@@ -62,6 +68,8 @@ Every colour texture and renderbuffer is the device's `rgba8`, whatever its GL f
 A format without alpha reads alpha 1; a colour attachment without alpha is drawn with alpha's write off and cleared with alpha 1.
 An image GL only draws into and samples is made with no copy usage and one level, so that a device may lay it out for its passes alone (Mali's AFBC): a pbuffer's and a headless window's image, a colour renderbuffer, a depth texture made with no texels, a texture made with no texels.
 A texture given texels is made with the copy usages; one given a level past 0, or `glGenerateMipmap`, has the full mip chain of its level 0's size.
+Texels given to a level past 0 before level 0 are kept as given and go into the image when level 0 makes it, those levels still the size level 0's chain asks for; until then the texture is incomplete.
+A texture's level is renderable (`GL_OES_fbo_render_mipmap` is advertised), if the level exists and the image holds it; a texture of `GL_ALPHA`, `GL_LUMINANCE` or `GL_LUMINANCE_ALPHA` is not colour-renderable and its attachment is `GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT`.
 A texture that needs what its image hasn't (an upload into a texture made with no texels, mipmaps, `glCopyTexImage2D` into it) is made again, its texels copied, or, from an image no copy reads, its level 0 drawn over by a pass of the library's own (a triangle over the target fetching each texel, graphics/gles/shaders).
 `glReadPixels` and `glCopyTexImage2D` from an image no copy reads draw it into a copyable scratch image first.
 A level GL never gave is never read, since a texture is complete (GL ES 2.0's 3.7.10) or reads (0, 0, 0, 1).
@@ -106,7 +114,9 @@ egl(2), glsl(2), gpucore(2), vulkanlowering(2), gl-test(8)
 
 A pass split by a draw that reads what the frame wrote loads its attachments again; a depth and stencil attachment of both planes can't be loaded on Mali.
 An upload into a texture, a `glCopyTexImage2D` and a `glGenerateMipmap` end the open pass even when it doesn't read the image.
-A clear with the colour mask partly off clears every channel; a partial stencil write mask clears all of the stencil.
+A partial stencil write mask clears all of the stencil.
+A `glBufferData` of over 1 GiB is `GL_OUT_OF_MEMORY` whatever the machine could give.
+A texture's level given before level 0 and not of the size the chain asks for is dropped when level 0 arrives.
 A texture drawn into and then made again keeps only level 0 of each face; the depth textures made again lose what they held (said on `gles:`).
 `glCopyTexImage2D` into `GL_LUMINANCE` or `GL_ALPHA` keeps the framebuffer's other channels in the texture, which a shader reads.
 A cube map's sampler is refused by vulkanlowering(2) (`a cube image`), so a program with a `samplerCube` doesn't link.
@@ -114,4 +124,4 @@ A program given as SPIR-V draws into a window with the viewport flipped, so its 
 A buffer's attribute of another type than float is converted at every draw, not once.
 `glDiscardFramebufferEXT` discards only from the open pass: what an ended pass stored stays stored.
 A device whose samplers take one filter (Mali) samples with the magnification filter where GL's two differ.
-The current context is the process's, not each thread's.
+A context is used by one thread at a time; GL calls go to the calling thread's current context (egl(2)).

@@ -1,6 +1,6 @@
 page egl 2
 summary EGL 1.5 over the core: the one display, its configs, pbuffers, windows of Radharc's, GL ES 2.0 contexts, and the C names in libEGL.so
-names egl EGL libEGL.so vectra_egl_window EGLNativeWindowType GLPlatform GLWindow WindowPresent glPlatform
+names egl EGL libEGL.so vectra_egl_window EGLNativeWindowType GLPlatform GLWindow WindowPresent glPlatform glesThread
 names eglGetDisplay eglGetPlatformDisplay eglInitialize eglChooseConfig eglCreateWindowSurface eglCreatePbufferSurface
 names eglCreateContext eglMakeCurrent eglSwapBuffers eglSwapInterval eglGetProcAddress eglCreateSync
 src graphics/gles/lib/EGL.swift graphics/gles/lib/ExportsEGL.swift graphics/gles/native/Platform.swift
@@ -29,7 +29,7 @@ EGL is the library of gles(2)'s other half: its C names are in `libEGL.so`, each
 
 There is one display: `eglGetDisplay` gives it whatever it is asked for (`EGL_DEFAULT_DISPLAY`), and so does `eglGetPlatformDisplay`, whatever the platform.
 `eglInitialize` opens the GPU's core device, once: the Mali backend where the GPU class offers the `csf` capset, else the core's Vulkan backend over Venus (it prints `gles: OpenGL ES over the core's <backend> backend, on <name>`); it reports version 1.5.
-`eglTerminate` gives back what isn't current.
+`eglTerminate` gives back what isn't current and ends the fences.
 
 The configs are RGBA8888, RGB888 and RGB565 colour, each with depth 0, 16 or 24 bits and stencil 0 or 8 where the device has a target of that depth and stencil (on Mali: no stencil with depth, since it has no combined target), each a window and a pbuffer, renderable and conformant for OpenGL ES 2 only, single-sampled, swap intervals 0 and 1.
 Every colour config's image is the device's `rgba8` (a window's `bgra8`); a config without alpha reads alpha 1, and a 565 config reports its bits.
@@ -48,11 +48,15 @@ Its contents after a swap are undefined (`EGL_SWAP_BEHAVIOR` is `EGL_BUFFER_DEST
 
 `eglCreateContext` makes a GL ES 2.0 context (`EGL_CONTEXT_CLIENT_VERSION` 2); any other version is `EGL_BAD_MATCH`, and only `EGL_OPENGL_ES_API` binds.
 A context shares buffers, textures, renderbuffers, shaders and programs with the context it is made sharing; framebuffers and vertex arrays are its own.
+What is current is per thread: each thread has its own current context and GL calls go to it.
+A context current on another thread is `EGL_BAD_ACCESS` to `eglMakeCurrent`; one context is used by one thread at a time (a context's own state is not locked), and EGL's other state (objects by handle, the last error) is the process's.
+The library names a thread by `glesThread`, which a platform sets (the native platform: the pthread's identity; unset, every caller is one thread).
+Making a context current on another surface lets the first go (a destroyed one is freed then).
 `eglMakeCurrent` takes one surface for drawing and reading (another for reading is `EGL_BAD_MATCH`), or none (`EGL_KHR_surfaceless_context`); a context's first sets its viewport and scissor to the surface's size.
 A surface or context destroyed while current goes when it is released.
-`eglWaitClient` and `eglWaitGL` are `glFinish`; `eglReleaseThread` releases the current context.
+`eglWaitClient` and `eglWaitGL` are `glFinish`; `eglReleaseThread` releases the calling thread's current context.
 
-A fence (`eglCreateSync` of `EGL_SYNC_FENCE`) submits the open list and is the timeline value it signals; `eglClientWaitSync` waits for it, `eglWaitSync` returns at once (the GPU's work is in one queue, in order).
+A fence (`eglCreateSync` of `EGL_SYNC_FENCE`) submits the open list and is the timeline value it signals; `eglClientWaitSync` waits for it (forever, or a timeout in nanoseconds counted from the call: the core has no timed wait, so a timeout polls the timeline against `glesClock`), `eglWaitSync` returns at once (the GPU's work is in one queue, in order).
 
 `eglQueryString` gives `VectraOS`, `1.5 VectraOS`, `OpenGL_ES` and the extensions `EGL_KHR_create_context EGL_KHR_surfaceless_context EGL_KHR_fence_sync`; of no display, `EGL_EXT_client_extensions EGL_EXT_platform_base`.
 
@@ -62,7 +66,8 @@ gles(2), gpucore(2), vulkansurface(2), sdk(2), radharc(4), gl-test(8)
 
 # BUGS
 
-EGL's state, and the current context, are the process's, not each thread's.
+EGL's objects and its last error are the process's, not each thread's, and the tables of objects are not locked: only what is current is per thread.
+A timed `eglClientWaitSync` polls, spending the CPU until its deadline.
 A window that changes size keeps its surface's size.
 Pixmap surfaces, `eglBindTexImage`, `eglCopyBuffers` and EGL images are refused.
 A window's image is presented opaque, whatever its config's alpha.
