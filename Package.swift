@@ -530,7 +530,7 @@ let text: [Target] = [
   // Loinnir: the SDK's GPU library, on the core.
   .target(name: "Loinnir", dependencies: ["GPUCore", "GPUCoreVulkan", "Vulkan"], path: "graphics/loinnir", sources: ["lib", "hosted"],
           swiftSettings: tier0),
-  .testTarget(name: "LoinnirTests", dependencies: ["Loinnir"], path: "graphics/loinnir/tests",
+  .testTarget(name: "LoinnirTests", dependencies: ["Loinnir", "GPUCore"], path: "graphics/loinnir/tests",
               exclude: ["shaders", "PresentTests.swift", "native"]),
   // The Vulkan layer's lowering (D174 step 5): a Vulkan program's SPIR-V rewritten onto the core's root block and
   // heap; the ABI it shares with the layer's driver (graphics/vulkan/drivers/core).
