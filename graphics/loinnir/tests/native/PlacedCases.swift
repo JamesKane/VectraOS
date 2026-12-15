@@ -19,7 +19,9 @@ extension CoreCases {
   }
 
   func placedImages() {
+    let before = passed, skippedBefore = skipped
     do throws(GPUError) { try placedImagesRun() } catch { caught("placed images", error) }
+    Log.info("loinnir-test: placed images: \(passed - before) checks passed, \(skipped - skippedBefore) skipped")
   }
 
   private func placedImagesRun() throws(GPUError) {
