@@ -280,7 +280,7 @@ public func vkGetDeviceProcAddr(_ device: VkDevice?, _ pName: UnsafePointer<CCha
     if unsafe equal(pName, "vkGetDeviceProcAddr") { return e.function }
     let theirs = unsafe gdpa(device, pName)
     let ours = loaderHandwrittenNames.contains { unsafe equal(pName, $0) }
-    return unsafe ours && theirs != nil ? e.function : theirs
+    return ours && theirs != nil ? e.function : theirs
   }
   return nil
 }
