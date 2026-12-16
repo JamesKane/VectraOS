@@ -61,6 +61,17 @@ set(CROI_LINK_FLAGS
   -zmax-page-size=4096 -zseparate-loadable-segments
   --gc-sections --orphan-handling=error --build-id=sha1)
 
+# The Athanor kernel stands alone until the loader hands off to it
+# (docs/athanor-rework-scope.md): its own tree, arm64 only, run through QEMU's -kernel.
+set(CROI_KERNEL "croi" CACHE STRING "Which kernel to build: croi, or athanor (the athanor branch)")
+if(CROI_KERNEL STREQUAL "athanor")
+  enable_testing()
+  add_subdirectory(kernel-athanor)
+  return()
+elseif(NOT CROI_KERNEL STREQUAL "croi")
+  message(FATAL_ERROR "CROI_KERNEL must be croi or athanor (got '${CROI_KERNEL}')")
+endif()
+
 include(cmake/CroiImage.cmake)
 
 add_subdirectory(lib/rt)

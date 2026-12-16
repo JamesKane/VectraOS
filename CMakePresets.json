@@ -13,6 +13,7 @@
     { "name": "amd64", "inherits": "base", "cacheVariables": { "CROI_ARCH": "amd64" } },
     { "name": "arm64", "inherits": "base", "cacheVariables": { "CROI_ARCH": "arm64" } },
     { "name": "rv64",  "inherits": "base", "cacheVariables": { "CROI_ARCH": "rv64" } },
+    { "name": "arm64-athanor", "inherits": "arm64", "cacheVariables": { "CROI_KERNEL": "athanor" } },
     { "name": "amd64-release", "inherits": "amd64", "cacheVariables": { "CROI_DEBUG": "OFF" } },
     { "name": "arm64-release", "inherits": "arm64", "cacheVariables": { "CROI_DEBUG": "OFF" } },
     { "name": "rv64-release",  "inherits": "rv64",  "cacheVariables": { "CROI_DEBUG": "OFF" } }
@@ -21,6 +22,7 @@
     { "name": "amd64", "configurePreset": "amd64" },
     { "name": "arm64", "configurePreset": "arm64" },
     { "name": "rv64",  "configurePreset": "rv64" },
+    { "name": "arm64-athanor", "configurePreset": "arm64-athanor" },
     { "name": "amd64-release", "configurePreset": "amd64-release" },
     { "name": "arm64-release", "configurePreset": "arm64-release" },
     { "name": "rv64-release",  "configurePreset": "rv64-release" }
@@ -29,6 +31,7 @@
     { "name": "amd64", "configurePreset": "amd64", "output": { "outputOnFailure": true } },
     { "name": "arm64", "configurePreset": "arm64", "output": { "outputOnFailure": true } },
     { "name": "rv64",  "configurePreset": "rv64",  "output": { "outputOnFailure": true } },
+    { "name": "arm64-athanor", "configurePreset": "arm64-athanor", "output": { "outputOnFailure": true } },
     { "name": "amd64-release", "configurePreset": "amd64-release", "output": { "outputOnFailure": true },
       "filter": { "include": { "name": "^boot-release$" } } },
     { "name": "arm64-release", "configurePreset": "arm64-release", "output": { "outputOnFailure": true },

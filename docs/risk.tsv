@@ -347,3 +347,4 @@ crypto/lib/Field256.swift	all	CryptoTests,TLSTests	boot-smoke,boot-tls	-
 crypto/lib/RSA.swift	all	CryptoTests,TLSTests	boot-smoke,boot-tls	-
 kernel/Kernel/WarmBoot.swift	amd64,arm64	-	boot-warmboot,boot-cpu,boot-crash-warm,boot-panic-masked	man
 tools/host/	-	ACPITests,CommandsTests,CpuTests,FDIOTests,Fat32Tests,IPTests,LibCTests,ManualTests,MutateTests,NdbTests,NetClassTests,NodeTests,PThreadTests,ProcTests,SysTests,TLSTests,TaisceTests,TraceTests,UICoreTests,VulkanTests	-	risk
+kernel-athanor/	arm64	-	athanor-boot,athanor-boot-control	-
