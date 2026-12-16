@@ -262,9 +262,8 @@ wait for the last three.
 
 Still open: which tests count (the 35 suites and 50 kernel test files port
 or are re-derived, dropping any that are timing-shaped, per the owner's
-standing rule), and whether Athanor's spike results, if measured on a
-build other than Embedded Swift, need re-measuring on the branch's build
-before they count as closed.
+standing rule). Athanor's kernel is Embedded Swift too, so its spike
+results are measured on the branch's language and count as they stand.
 
 Design questions go to the owner with a Fable agent's recommendation, one
 agent at a time.
