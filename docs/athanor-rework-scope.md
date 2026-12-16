@@ -161,10 +161,12 @@ compatibility layer between them. Main keeps Croi; V6h is on hold (§9), so main
 branch rebases on main
 for as long as main moves.
 
-**Phase 0: paper.** The per-call syscall map; the Node decision (§4.1)
-with a spike on real batch sizes; the §5 gaps decided; Q13, Q6 and the
-syscall numbers settled; D2 superseded. No tree changes except decisions
-and docs.
+**Phase 0: paper and spikes.** The per-call syscall map; the Node decision
+(§4.1) with a spike on real batch sizes; the §5 gaps decided and written
+into Athanor's designs; Q13, Q6 and the syscall numbers settled; S1's
+hardware leg and S3's target closed; D2 superseded. No tree changes except
+decisions and docs. **Exit: every phase 1 gate in §8 is closed. The branch
+opens then, not before.**
 
 **Phase 1: the Athanor kernel reaches Croi's floor on arm64 QEMU.**
 Domain, Thread, Memory and `vm_map`, Endpoint with Badge, Signal and
@@ -192,6 +194,11 @@ are fixed or accepted in the open. Then Croi is deleted, with its
 provenance row and decisions marked superseded.
 
 ## 8. Gates from Athanor's open items
+
+**Gate the branch (phase 0's exit):** S1 hardware leg, S3 target, Q6, Q13,
+the §5 gap designs, and the Node carriage spike. **Gate phase 3:** S6 and
+S8. **Gates anything that clones address spaces:** S5. The branch does not
+wait for the last three.
 
 - **S3 (call round trip).** Cross-core is 2.1 µs against a 1.5 µs target.
   Croi's `channel_call` limit on the Sky1 is 2.45 µs and its target 1 µs;
@@ -233,16 +240,31 @@ provenance row and decisions marked superseded.
 5. **V6h is on hold** while the kernel is replaced. Its table stays in the
    roadmap; the roadmap's "Where things stand" says so when the branch
    opens.
-6. **Wait for Athanor to settle.** No tree work (phase 1 on) begins until
-   Athanor's draft stops moving: S1's hardware leg, S3's target, S5, S6,
-   S8, Q6, Q13, and the gap designs of item 3 closed or decided. My
-   reading: phase 0's paper work that Athanor's text does not depend on
-   (the per-call syscall map, the Node spike) may run meanwhile. Confirm.
+6. **The branch opens when the phase 1 gates close** (§8): S1's hardware
+   leg, S3's target, Q6, Q13, the gap designs of item 3 and the Node
+   carriage spike, each answered by a spike or an owner decision. S5, S6
+   and S8 gate phase 3, not the branch. Phase 0's paper work that
+   Athanor's text does not depend on (the per-call syscall map, the Node
+   spike) runs meanwhile.
+7. **VectraOS owns the Swift kernel build; Athanor owns the design.**
+   `../Athanor-workspace` exists to go or no-go the design. When the
+   kernel developed on the branch is complete, it moves there as a
+   reusable component. Until then, implementation findings go back as
+   follows:
+   - A change any consumer of Athanor would need is **patched directly
+     into Athanor's designs** (and its decisions), in the same piece of
+     work as the code that found it.
+   - A change only VectraOS needs (its Sys API, Node, the Zircon-shaped
+     userland it keeps compatible with) stays in this repository's
+     Athanor divergence file (§10).
+   - The test for which is which: would a second consumer of the kernel
+     have to make the same change? If yes, it is the design's.
 
 Still open: which tests count (the 35 suites and 50 kernel test files port
 or are re-derived, dropping any that are timing-shaped, per the owner's
-standing rule), and how the Athanor repository and this branch exchange
-design changes while both move.
+standing rule), and whether Athanor's spike results, if measured on a
+build other than Embedded Swift, need re-measuring on the branch's build
+before they count as closed.
 
 Design questions go to the owner with a Fable agent's recommendation, one
 agent at a time.
@@ -253,8 +275,11 @@ agent at a time.
 - `docs/provenance.md` and `IMPORTS.tsv`: Athanor as a fourth source, each
   lifted file a row, imported files byte-identical at import.
 - `docs/kernel/` (`rules.md`, `README.md`, `roadmap.md`, `design/*`,
-  `zircon-divergences.md`): the divergence file becomes Athanor's
-  divergences from its design; the `../fuchsia` pin and `vx bench
+  `zircon-divergences.md`): the divergence file becomes the ledger of
+  differences from Athanor's design that only VectraOS needs (§9 item 7).
+  A row names the difference, its evidence and why it is not the design's.
+  A finding any consumer would need goes into Athanor's design instead, and
+  gets no row; the `../fuchsia` pin and `vx bench
   --zircon` retire or are rewritten, since Zircon is no longer the
   reference.
 - Every syscall's man page (D86), in the same commit as the call, and
@@ -272,13 +297,19 @@ agent at a time.
 ## 11. Risks
 
 1. **Two lineages, one kernel** (Athanor's own risk 1), and now a third:
-   VectraOS's userland, written to the first.
+   VectraOS's userland, written to the first. Item 7 of §9 is the
+   mitigation: one design, patched directly, and the kernel moves to
+   Athanor when complete. The risk that stays is a finding sorted into the
+   wrong side (VectraOS-only when any consumer would need it), which the
+   second-consumer test is there to catch.
 2. **The long tail.** The kernel is the smaller half. Dozens of drivers and
    services, each with hardware-only behaviour proved on the Sky1, must be
    re-proved there, and the board is shared.
 3. **Draft churn.** Athanor is at draft 3, revised after review and again
-   after spikes S1 and S2 (the pin rule changed). Building before its ABI
-   is fixed repeats work.
+   after spikes S1 and S2 (the pin rule changed). The branch opens only
+   when the phase 1 gates close, which removes most of it. What is left
+   is design patches the build sends back; those land in Athanor first and
+   the branch rebases on them.
 4. **Performance is unproved on the rebuilt paths.** Athanor measures a
    spike, not a kernel carrying the desktop; `timer.wake_error_p99` and the
    glmark2 shadow budget are already near their limits on Croi.
