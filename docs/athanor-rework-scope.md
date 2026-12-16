@@ -1,0 +1,287 @@
+# Scope: replacing Croi with Athanor
+
+Status: a scope, not a decision. Nothing here is built. Sizes are lines and
+files, measured from this tree on 2026-12-16 and from
+`../Athanor-workspace` (design drafts 3, spikes S1 to S7, kernel
+milestones 1 to 9). Athanor is not fully specified; where this page leans
+on a rule that may move, it says so.
+
+## 1. The verdict
+
+This is not a swap of `kernel/`. Athanor changes the kernel's ABI, and
+VectraOS's userland is written to Croi's Zircon-shaped one. Athanor drops
+channels, ports and counters (design 00 §2) and replaces job and process
+with Domain, VMO and VMAR with Memory, and BTI, PMT, resource and
+interrupt with Lease, Part, Stream, Line and Window. What the swap
+costs is the userland's port to a new object model. The seam that
+limits it is `system/sys` (about 6k lines), and the callers above it
+are the bulk: roughly 80 files use `Channel.`, 150 use VMO or VMAR names,
+150 use `Job.`/`Process.`, 40 use `Counter.`, 30 use `Interrupt.`,
+and 32 suites in `user/test/swift` import `CroiSyscall`.
+
+Three things make it tractable. The data plane (one ring, D43) is
+unchanged in layout and in principle. The model-checked lifetime
+libraries and the hardware Crucible work carry over. And Athanor's own
+spikes already pin down the parts most likely to go wrong.
+
+Two things make it hard. **Node's messages do not fit an Endpoint**
+(§4.1), and **Athanor today is 4.2k lines on arm64 only** against Croi's
+~33k kernel lines and 5.2k of arch code on three architectures (§2).
+
+## 2. Where each side stands
+
+| | Croi (here) | Athanor (workspace) |
+|---|---|---|
+| Kernel Swift | 42.7k in `kernel/Kernel` (Object 9.5k, Tests 10.0k, Vm 5.4k, Iommu 4.2k, User 4.0k, Sched 3.9k, Irq 2.4k, Time 1.7k, Trace 1.1k, Acpi 0.5k) plus the top-level files | `kernel/src` and `lib/*`, 4.2k in all, with the checker |
+| Arch code | amd64 1.8k, arm64 2.2k, rv64 1.2k | arm64 only |
+| Objects | ~25 kinds (job, process, thread, VMO, VMAR, channel, port, counter, futex, interrupt, MSI, BTI, PMT, resource, pager, account, supply, ...) | 14, in design only |
+| Syscalls | 91 (the status line; `syscall.h` names 109) | roughly 80 listed, none numbered |
+| Hardware | Boots and runs the desktop on the Sky1, amd64, rv64 in QEMU | S3 and S4 ran on the Sky1; nothing else |
+| Open | none at the kernel level | S1 hardware leg, S3 cross-core target missed, S5, S6, S8, Q13 (generation width) |
+
+## 3. Object map
+
+| Croi | Athanor | Change |
+|---|---|---|
+| job, process | `Domain` | Cheap create, no ambient authority, budget in the domain. Job policy has no home (§5) |
+| thread | `Thread` | Same; fault endpoint replaces exception channels |
+| scheduling context (EDF, CBS) | `Sched_Context` | Gains core classes, capacity-normalised budgets; loses deadline *donation* for priority lending (D3 of Athanor) |
+| VMO, VMAR | `Memory` + `vm_map` | Address space is a domain property, not an object; kinds are Zero, Eager, Paged, Contiguous, Device; sealed memory is new |
+| channel | `Endpoint` + `Badge` | Synchronous call, no kernel queue of messages (§4.1) |
+| port, `object_bind`, port rings | `Wait_Set` | The kernel-written port ring (D44) has no equivalent (§5) |
+| counter | `Signal` (bits or timeline) + `Doorbell` | Doorbell adds last-ringer notice, which replaces peer-closed on the negotiating channel |
+| futex | `addr_wait`/`addr_wake` | Direct |
+| interrupt, MSI | `Line` | Timestamp, mask, moderate |
+| BTI, PMT | `Stream` (Translated, Direct, Shared-address) | Kernel computes device addresses; Direct streams are listed (K.49) |
+| resource | `Lease` + `Part` | Spec is wider (DMA identity 32 bits, wired interrupts) |
+| MMIO VMO | `Window` | Lease-derived; severed on lease end |
+| supply (D169, D170) | `Supply` | Already `[C]`; semantics kept, `Pinned` kept |
+| pager | `Memory` Paged, `mem_pager`, `mem_supply` | Clone-of-paged reads through (chains of 32) |
+| account | domain budget (reserve, limit, quantum draw) | Hierarchical; pressure is a `Signal` |
+| debuglog, trace | none | Gap (§5) |
+| exceptions | fault endpoint | Direct |
+| SMC | `Trap` | Direct |
+
+## 4. The two problems that shape the work
+
+### 4.1 Node does not fit an Endpoint as specified
+
+A channel carries 65,536 bytes and 64 handles
+(`kernel/include/ipc.h`, `system/ipc/wire/Limits.swift`). Node batches
+(D18, D64) are built to fill that, and servers read many channels at once
+and reply to all (D41). An Athanor Endpoint carries 256 inline bytes and 3
+capabilities, one call per thread, queue bounded by `Busy`
+(design 03 §1).
+
+Four ways out, to be chosen by the owner (§9):
+
+1. **Raise the Endpoint limits** to Croi's (64 KiB, 64 caps). Cheapest for
+   userland; the kernel then copies up to 64 KiB per call, which the design
+   avoids on purpose. It also puts a frame-sized buffer in every blocked
+   call.
+2. **Carry the batch in a `Memory` and the call in the Endpoint.** The call
+   names an offset and length in a sealed request region both sides map;
+   the 256 bytes hold the header. This is the ring's large-payload shape
+   (02 §4) used for control. Node's codec changes where it reads; its wire
+   format (D6) does not.
+3. **Move Node onto a ring pair** with a Doorbell and use Endpoints only to
+   open and badge the session. This is what D67 already does for bulk
+   reads, extended to everything. It makes Node a ring protocol and gives
+   up `Endpoint`'s direct handoff for its hot path.
+4. **Have Athanor add a queued-message channel.** Rejected in advance: it
+   is the thing Athanor deliberately left behind and breaks one mechanism
+   per job.
+
+Recommendation, to be tested rather than assumed: option 2 for the batch
+and the capabilities, because it keeps one wire format and the two-entry
+shape. Needs a spike with Node's real batch sizes before the ABI is fixed.
+
+Beside it: D41's many-channels-at-once server becomes one Wait_Set over
+Endpoints plus `ipc_reply_recv`, which is D220's idea (a reply that takes
+the next request) already in Athanor's ABI. The owner rejected D220 on
+Croi at 0.13 µs saved of 0.43 needed, so Athanor's call target (2.1 µs
+cross-core today, 1.5 µs wanted) is a gate, not a given (§8).
+
+### 4.2 The Sys API is Zircon-shaped
+
+`system/sys/api/Objects.swift` (1.5k lines) exposes `Channel`, `Port`,
+`Counter`, `Vmo` and the rest. A "port to Athanor" that keeps this
+surface is a compatibility shim over a different kernel: principle 1
+forbids it, and it costs a copy at the seam. So the Sys API changes
+shape, and every caller moves with it. The host backend
+(`SysHost`, 307 lines) already shows the seam supports two
+backends, so the new API can be built and tested on the host before any
+kernel runs it.
+
+## 5. Gaps: Croi has it, Athanor has no equivalent
+
+Each is either *extend Athanor* or *VectraOS drops it*. Verified in
+Croi's tree; whether Athanor's text covers it is from design 00 to 09.
+The per-call map of all 91 is phase 0's deliverable; this is by group.
+
+| Croi feature | Athanor | Lean |
+|---|---|---|
+| Debuglog and trace as kernel-produced rings (D38, D50) | None. 03 says the kernel queues calls, never data | Extend: a kernel *producer* of the one ring, sealed, one writer. Not a new mechanism; an OVERWRITE-mode ring |
+| Kernel-written port rings (D44) | `waitset_wait` returns several events by syscall | Drop; the wait set is the one wait. Check `ring_kicks = 0` and the wake budgets still hold |
+| JIT reservations, dual-view (Vm/Jit.swift) | W^X with `MINT_EXEC`; dual-view is open (Q6) | Extend: decide Q6 before ABI freeze. Only matters if a program generates code (not yet, architecture §2) |
+| Process memory read/write, suspend, hardware breakpoints and single-step | `debug_op`, no detail | Extend: a debug authority on a domain. Needed by `vx cpu`, crashd and the debugger |
+| Job policy, CPU reservations, per-job limits | Domain budgets; core reservation not described | Extend or fold into `sched_configure`; check what launcher and `vx` use |
+| `vmo_set_size` (resizable, Taisce's mapped files) | Sealed memory refuses resize; Paged is not described as resizable | Extend |
+| Page loaning (clean paged memory lent to the contiguous pool) | Deferred to Q11 | Defer; matters only on 1 to 2 GB machines |
+| EDF/CBS deadline *donation* on calls | Priority lending only (D3) | Accept the loss, but re-run the audio and display budgets (D213, D214): a deadline thread must not call synchronously |
+| Account pressure ports | Pressure `Signal` | Direct |
+| Event, eventpair, socket, fifo, stream, clock, timer | Already cut in V1 (D20 to D31) | No work |
+| Several scheduler classes (intent: frame, interactive, ...) | Fixed, Timeshare, Deadline plus `hint` | Map by the Sys layer; check D68 (capacity-aware thermal scheduling) lines up with `capacity`/`efficiency` |
+| ACPI-only, no devicetree (kernel rules) | Crucible's boot group | Keep: the loader already makes the tables |
+
+## 6. Blast radius by layer
+
+| Layer | What changes | Size |
+|---|---|---|
+| `boot/`, `lib/{handoff,elf,pagetables,fmt,acpi,fdt,dtacpi,rt}` | Carries over; handoff gains Athanor's profile and platform report | small |
+| `kernel/arch/*` | Becomes Crucible per arch; the traps, context and timer code stay, the Zircon-shaped entry changes | 5.2k, adapted |
+| `kernel/Kernel/{Iommu,Irq,Acpi,Time}` | Crucible implementations behind `Stream`, `Line`; mostly kept | ~9k, adapted |
+| `kernel/Kernel/{Object,Vm,Sched,User}` | Rewritten against Athanor's objects | ~23k replaced by the new kernel |
+| `kernel/Kernel/Tests` (50 files) and `user/test/swift` (35 suites) | Rewritten for the new objects; model checks (ChannelLife, PortLife) go, SupplyLife, DmaLife, TlbLife, Quiesce stay | ~10k + suites |
+| `user/include/croi/*.h`, `user/vdso` | New ABI headers, new vDSO and support page; `idlc` emits the C headers | 465 lines of headers, plus per-object headers |
+| `system/sys` (api, floor, backend/native, host) | New API shape, new backend, floor's thread and wait code | ~6k |
+| `system/{libc,ld,launch,node,ipc,fdio,trace}` | Move to the new Sys API; Node onto §4.1's choice; libc's pthread and futex onto `addr_wait` | ~50 files |
+| Services, drivers, fs, ui, graphics (the 30-plus targets importing Sys) | Port by class; devmgr changes most (Parts and Leases replace its BTI/MSI grants) | the long tail |
+| `user/userboot`, `user/m2`, `user/icount`, `tier1` | Rewritten; m2's budgets keep their names and history | 6 targets |
+| `tools/toolchain` | The `*-vectraos` sysroot's C ABI headers and libc port; tier 1 relinks | 12 llvm patches to check |
+| `tools/vx` | `boot`, `test --changed` map, `bench` (m2 names), `icount`, and the Zircon parity bench retire | `docs/risk.tsv` rows rewritten |
+
+## 7. Phases
+
+Sized by what each leaves working, not by calendar. The work lives on one
+long-running feature branch (§9). Croi stays buildable and tested on it
+until the last phase, with the new kernel beside it (`kernel-athanor/`
+next to `kernel/`, chosen by a CMake option). Do not build a
+compatibility layer between them. Main keeps Croi; V6h is on hold (§9), so main moves little, and the
+branch rebases on main
+for as long as main moves.
+
+**Phase 0: paper.** The per-call syscall map; the Node decision (§4.1)
+with a spike on real batch sizes; the §5 gaps decided; Q13, Q6 and the
+syscall numbers settled; D2 superseded. No tree changes except decisions
+and docs.
+
+**Phase 1: the Athanor kernel reaches Croi's floor on arm64 QEMU.**
+Domain, Thread, Memory and `vm_map`, Endpoint with Badge, Signal and
+Doorbell, Wait_Set, `addr_wait`, scheduling contexts, per-core queues over
+the split lock S4 chose, fault endpoint, the kernel's ring producer for
+the log. Exit: userboot starts bootfs's first process, with host and QEMU
+checks, and the model-checked libraries pass on the real code.
+
+**Phase 2: userland base.** The new Sys API, floor and native backend;
+libc, ld, launch, Node (§4.1) and the wire format over them; rc. Exit:
+V2's `cat /svc/*/status` under rc, as it ran on Croi.
+
+**Phase 3: hardware.** Lease, Part, Window, Line, Stream, Trap, Supply;
+IOMMU and interrupt controllers as Crucible; devmgr; virtio, input,
+block; Taisce on disk, the bring-up link. Exit: V3 and V4's checks.
+
+**Phase 4: the desktop and the other arches.** Radharc, GPU through Venus,
+audio, net, the SDK; amd64 and then rv64 Crucible (rv64 at milestone
+exits, per CLAUDE.md). Athanor builds rv64 *early* to keep Crucible
+honest (09 §2); do that here, before phase 4 is declared done.
+
+**Phase 5: the board.** The Sky1: Mali, display, NVMe, video, NPU; every
+`vx bench` budget judged against `sky1.tsv`; the budgets that still miss
+are fixed or accepted in the open. Then Croi is deleted, with its
+provenance row and decisions marked superseded.
+
+## 8. Gates from Athanor's open items
+
+- **S3 (call round trip).** Cross-core is 2.1 µs against a 1.5 µs target.
+  Croi's `channel_call` limit on the Sky1 is 2.45 µs and its target 1 µs;
+  Athanor meets the limit and misses the target on both. Phase 2 must not
+  start until the cross-core number and the handoff verdict (8 to 13 %
+  margin, flips between builds) are settled.
+- **S4 (lock).** The one lock collapses (2 to 5 % of linear at 8 cores);
+  the split scales. Start phase 1 with the split lock, in the order
+  design 07 §5.3 gives. The design's *own* rule cannot be read literally.
+- **S5 (clone), S6 (direct DMA), S8 (two supplies)** have host legs only
+  or none. S6 and S8 gate phase 3, S5 gates anything that clones
+  address spaces (Taisce's mapped files, `rfork`).
+- **Q13 (generation width).** 31 bits wrap in minutes of a tight loop.
+  Settle before any handle is minted in a user ABI.
+- **S1 hardware leg.** If the shared line is not slower, keep Croi's
+  ring unchanged; S1 is inconclusive, so no ring change before it closes.
+  Only the *wake* changes (counter and port to Doorbell and Signal).
+- **Arm64 only.** Athanor has no amd64 or rv64 code. The branch's `vx ci`
+  matrix runs the new kernel on arm64 until the second arch exists; the
+  merge to main waits for all three (§9).
+
+## 9. Decisions (the owner, 2026-12-16)
+
+1. **Beside, on a long-running feature branch.** Not in place. D2 (2026-10-15)
+   rejected a new kernel mined from croi because it reached a boot slower;
+   that held when a boot was the point. Here the ABI differs throughout, so
+   in-place edits would pass through a hybrid with two bulk and two wait
+   mechanisms.
+2. **Node's carriage (§4.1) is decided by a spike**, on real batch sizes,
+   not by argument. Option 2 stays the lean to beat. The spike can run on
+   the host against `SysHost`, before any Athanor kernel exists.
+3. **Every §5 gap is extended in Athanor**, not dropped. The owner calls
+   them design misses, inspection above all: process memory access,
+   suspend, breakpoints and the log and trace rings are Athanor's to
+   specify, so the debug authority's design comes before phase 1 and goes
+   back into Athanor's `08`/`09`. (Page loaning stays deferred as Q11, and
+   the kernel-written port ring goes with ports.)
+4. **The Sys API changes shape** (§4.2); the caller edits follow.
+5. **V6h is on hold** while the kernel is replaced. Its table stays in the
+   roadmap; the roadmap's "Where things stand" says so when the branch
+   opens.
+6. **Wait for Athanor to settle.** No tree work (phase 1 on) begins until
+   Athanor's draft stops moving: S1's hardware leg, S3's target, S5, S6,
+   S8, Q6, Q13, and the gap designs of item 3 closed or decided. My
+   reading: phase 0's paper work that Athanor's text does not depend on
+   (the per-call syscall map, the Node spike) may run meanwhile. Confirm.
+
+Still open: which tests count (the 35 suites and 50 kernel test files port
+or are re-derived, dropping any that are timing-shaped, per the owner's
+standing rule), and how the Athanor repository and this branch exchange
+design changes while both move.
+
+Design questions go to the owner with a Fable agent's recommendation, one
+agent at a time.
+
+## 10. Repo obligations when it starts
+
+- A decision superseding D2, and one each for §9's items.
+- `docs/provenance.md` and `IMPORTS.tsv`: Athanor as a fourth source, each
+  lifted file a row, imported files byte-identical at import.
+- `docs/kernel/` (`rules.md`, `README.md`, `roadmap.md`, `design/*`,
+  `zircon-divergences.md`): the divergence file becomes Athanor's
+  divergences from its design; the `../fuchsia` pin and `vx bench
+  --zircon` retire or are rewritten, since Zircon is no longer the
+  reference.
+- Every syscall's man page (D86), in the same commit as the call, and
+  `man/missing` stays empty.
+- `CLAUDE.md`'s kernel section and status; `docs/architecture.md` §2;
+  `docs/syscall-audit.md` (its ceiling "only goes down": the new count is
+  set, not inherited).
+- Budgets keep their names and their `sky1.tsv` history; none is loosened
+  in the change that would fail it. New budgets (Athanor's 07 §9 list:
+  zero-fill fault, unmap, clone, longest masked step) land with their
+  check and a milestone.
+- `docs/risk.tsv`, so `vx test --changed` knows the new paths.
+- New tests are Embedded Swift suites (D20, D21), not `usertest.c`.
+
+## 11. Risks
+
+1. **Two lineages, one kernel** (Athanor's own risk 1), and now a third:
+   VectraOS's userland, written to the first.
+2. **The long tail.** The kernel is the smaller half. Dozens of drivers and
+   services, each with hardware-only behaviour proved on the Sky1, must be
+   re-proved there, and the board is shared.
+3. **Draft churn.** Athanor is at draft 3, revised after review and again
+   after spikes S1 and S2 (the pin rule changed). Building before its ABI
+   is fixed repeats work.
+4. **Performance is unproved on the rebuilt paths.** Athanor measures a
+   spike, not a kernel carrying the desktop; `timer.wake_error_p99` and the
+   glmark2 shadow budget are already near their limits on Croi.
+5. **A gap found late.** §5 was read from the design text and Croi's
+   tree, not from every call site. The per-call map in phase 0 is what
+   closes it.
