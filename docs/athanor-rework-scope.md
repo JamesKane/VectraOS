@@ -165,8 +165,9 @@ for as long as main moves.
 (§4.1) with a spike on real batch sizes; the §5 gaps decided and written
 into Athanor's designs; Q13, Q6 and the syscall numbers settled; S1's
 hardware leg and S3's target closed; D2 superseded. No tree changes except
-decisions and docs. **Exit: every phase 1 gate in §8 is closed. The branch
-opens then, not before.**
+decisions and docs. Runs beside phase 1, not before it (§9 item 8): the
+branch opened on 2026-12-16 and phase 0's items close as the build needs
+them, in the order §8 gives.
 
 **Phase 1: the Athanor kernel reaches Croi's floor on arm64 QEMU.**
 Domain, Thread, Memory and `vm_map`, Endpoint with Badge, Signal and
@@ -195,22 +196,35 @@ provenance row and decisions marked superseded.
 
 ## 8. Gates from Athanor's open items
 
-**Gate the branch (phase 0's exit):** S1 hardware leg, S3 target, Q6, Q13,
-the §5 gap designs, and the Node carriage spike. **Gate phase 3:** S6 and
-S8. **Gates anything that clones address spaces:** S5. The branch does not
-wait for the last three.
+The branch is open (§9 item 8), so these gate *work on it*, not its start.
+Status from `../Athanor-workspace` at `6209e01` (2026-12-16):
 
-- **S3 (call round trip).** Cross-core is 2.1 µs against a 1.5 µs target.
-  Croi's `channel_call` limit on the Sky1 is 2.45 µs and its target 1 µs;
-  Athanor meets the limit and misses the target on both. Phase 2 must not
-  start until the cross-core number and the handoff verdict (8 to 13 %
-  margin, flips between builds) are settled.
+**Gate phase 1's ABI (nothing is minted in a user ABI before these):** Q13,
+Q6, and the §5 gap designs, which this repository now writes into Athanor's
+designs. **Gate phase 2:** the Node carriage spike, the call-ABI choice, and
+S3's target recorded as met or revised. **Gate phase 3:** S6's EL0 leg and
+S8's board leg. **Gates anything that clones address spaces:** S5's
+multi-space leg. **S1's hardware leg** gates only a change to the ring.
+
+- **S3 (call round trip).** Settled in substance: handoff is out (margin
+  8.0 to 12.4 % across eight builds, a link-layout effect), and the split
+  lock is `Run`'s default. Cross-core is 1.87 µs (full frame) and 1.68 µs
+  (short frame) in `wfe`, against a 1.5 µs target and Croi's 2.45 µs limit.
+  Only polling cores reach 1.5 µs, and the owner has ruled polling out. To
+  record: the target revised or the miss accepted; the call ABI (short
+  frame 1.75 µs, full frame 2.13 µs); AMD64's leg.
 - **S4 (lock).** The one lock collapses (2 to 5 % of linear at 8 cores);
   the split scales. Start phase 1 with the split lock, in the order
   design 07 §5.3 gives. The design's *own* rule cannot be read literally.
-- **S5 (clone), S6 (direct DMA), S8 (two supplies)** have host legs only
-  or none. S6 and S8 gate phase 3, S5 gates anything that clones
-  address spaces (Taisce's mapped files, `rfork`).
+- **S5 (clone), S6 (direct DMA), S8 (two supplies).** S5 and S6 have board
+  legs (milestones 17, 18): a 1 GiB clone is 9 to 13 µs; 0 late DMA writes
+  in 20 of 20 kills. Open: S5 with more than one address space or core;
+  S6 with a real EL0 driver crash and a device that ignores reset; S8's
+  board leg (no device chosen). S8's host leg found that D169's refusal of
+  a revoked bind lets a provider cut under a live translation, so
+  VectraOS's supply code carries that fix. S6 and S8 gate phase 3, S5
+  gates anything that clones address spaces (Taisce's mapped files,
+  `rfork`).
 - **Q13 (generation width).** 31 bits wrap in minutes of a tight loop.
   Settle before any handle is minted in a user ABI.
 - **S1 hardware leg.** If the shared line is not slower, keep Croi's
@@ -240,7 +254,7 @@ wait for the last three.
 5. **V6h is on hold** while the kernel is replaced. Its table stays in the
    roadmap; the roadmap's "Where things stand" says so when the branch
    opens.
-6. **The branch opens when the phase 1 gates close** (§8): S1's hardware
+6. **Superseded by item 8.** *Was:* the branch opens when the phase 1 gates close (§8): S1's hardware
    leg, S3's target, Q6, Q13, the gap designs of item 3 and the Node
    carriage spike, each answered by a spike or an owner decision. S5, S6
    and S8 gate phase 3, not the branch. Phase 0's paper work that
@@ -259,6 +273,17 @@ wait for the last three.
      Athanor divergence file (§10).
    - The test for which is which: would a second consumer of the kernel
      have to make the same change? If yes, it is the design's.
+
+8. **The branch opens now (the owner, 2026-12-16).** Athanor's spikes have
+   run far enough (S3 and S4 settled on the board; S5 and S6 have board
+   legs) that building is the best way to close what is left. VectraOS
+   takes ownership of development *and* of updating Athanor's designs, as
+   item 7 says: a gap or an open question is closed by writing the design
+   in `../Athanor-workspace/design/` and building to it, not by waiting for
+   a spike. Items 6's list stays the work list, ordered by §8's gates: no
+   handle is minted in a user ABI before Q13 and Q6 are decided, and phase
+   2 waits for the Node spike. The first lifted code is Athanor's kernel
+   milestones and BM libraries, byte-identical, in `kernel-athanor/`.
 
 Still open: which tests count (the 35 suites and 50 kernel test files port
 or are re-derived, dropping any that are timing-shaped, per the owner's
