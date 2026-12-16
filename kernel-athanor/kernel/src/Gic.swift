@@ -1,0 +1,83 @@
+// [BM] Milestone 7: a core's wake by a GICv3 SGI instead of `wfe`/`sev`, to measure what the S3 cross-core call pays for waking.
+// No interrupt is ever TAKEN: PSTATE.I stays set; an idle core sleeps in `wfi` (a pending interrupt wakes it even when masked), then reads
+// ICC_IAR1 to acknowledge. So there is no vector, no handler and no state to save: the wake is the whole of the mechanism under test.
+// GIC addresses come from the handoff (words 8, 9: GICD, the redistributor range); QEMU virt's otherwise.
+import KernelC
+
+let gicReadyAddress: UInt64 = kdata + 0xD060     // cores whose CPU interface is up (their self-SGI test passed)
+let wakeAddress: UInt64 = kdata + 0xD068         // how a core is woken: 0 wfe/sev, 1 GIC SGI, 2 wfe/sev for cores 0 and 1 while every other core sleeps in wfi (set by the run)
+
+func gicd() -> UInt64 { hasLoader() && loaderWord(8) != 0 ? loaderWord(8) : 0x0800_0000 }
+func gicr() -> UInt64 { hasLoader() && loaderWord(9) != 0 ? loaderWord(9) : 0x080A_0000 }
+
+/// The redistributor frame of this core: the frame whose GICR_TYPER affinity is the core's MPIDR (frames are 128 KiB, 256 KiB with VLPIS).
+/// If no frame names the core (QEMU on hvf, whose GICR_TYPER reads 0 in every frame: Apple's GIC), the frame is the core's dense index
+/// times 128 KiB, and `gicByIndexAddress` counts how many cores were placed that way: it is said at boot, never silent.
+let gicByIndexAddress: UInt64 = kdata + 0xD070
+func redistributor(_ mpidr: UInt64, index: UInt64) -> UInt64? {
+    let want = (((mpidr >> 32) & 0xff) << 24) | (mpidr & 0xff_ffff)
+    var base = gicr()
+    var n = 0
+    while n < 64 {
+        let lo = UInt64(arch_mmio_read32(base + 8)), hi = UInt64(arch_mmio_read32(base + 12))
+        if hi == want { return base }
+        if lo & 0x10 != 0 { break }                           // Last
+        base += lo & 0x2 != 0 ? 0x4_0000 : 0x2_0000
+        n += 1
+    }
+    if hasLoader() { return nil }                              // a board's TYPER is the truth: no guessing
+    _ = unsafe NativeWorld.fetchAdd(unsafe ptr(gicByIndexAddress), 1, .acqRel)
+    return gicr() + index * 0x2_0000
+}
+
+/// The distributor, once, by the boot core: affinity routing and group-1 enabled.
+func gicDistributorInit() {
+    arch_mmio_write32(gicd(), (1 << 4) | (1 << 1))             // ARE_NS, EnableGrp1NS
+    var spin = 0
+    while arch_mmio_read32(gicd()) & 0x8000_0000 != 0 && spin < 1_000_000 { spin += 1 }   // RWP
+}
+
+/// This core's redistributor and CPU interface. Returns 0 if an SGI to itself arrived (the self-test), 1 if no redistributor has this core's affinity, else 100 + what it read.
+func gicCpuInit(_ core: UInt64) -> UInt64 {
+    guard let rd0 = redistributor(mpidrOf(core), index: core) else { return 1 }
+    let waker = arch_mmio_read32(rd0 + 0x14)
+    arch_mmio_write32(rd0 + 0x14, waker & ~2)                  // ProcessorSleep off
+    var spin = 0
+    while arch_mmio_read32(rd0 + 0x14) & 4 != 0 && spin < 1_000_000 { spin += 1 }        // ChildrenAsleep
+    let sgi = rd0 + 0x1_0000
+    arch_mmio_write32(sgi + 0x80, 0xffff_ffff)                 // IGROUPR0: group 1
+    arch_mmio_write32(sgi + 0xD00, 0)                          // IGRPMODR0: non-secure
+    arch_mmio_write32(sgi + 0x400, 0x8080_8080)                // IPRIORITYR: SGIs 0-3
+    arch_mmio_write32(sgi + 0x100, 0xffff)                     // ISENABLER0: SGIs 0-15
+    arch_gic_cpu_enable()
+    // the self-test: an SGI to this core must wake a masked `wfi` and read back as interrupt 0
+    arch_sgi(mpidrOf(core))
+    arch_wfi()
+    let got = arch_gic_ack()
+    return got == 0 ? 0 : 100 + got
+}
+
+/// Wakes `core`.
+func kick(_ core: UInt64) {
+    if rd(pollAddress) != 0 { return }                    // E2: the other core is spinning on its own condition
+    if rd(wakeAddress) == 1 { arch_sgi(mpidrOf(core)) } else { arch_sev() }
+}
+
+/// Sleeps until woken: one `wfe`, or one `wfi` and the acknowledgements of whatever woke it. Callers loop on their own condition.
+func idleWait() {
+    let mode = rd(wakeAddress)
+    if rd(pollAddress) != 0 && (arch_core_index() == 0 || arch_core_index() == rd(peerAddress)) { return }   // E2: the client's core and the server's poll; the caller loops on its condition
+    if mode == 1 || (mode >= 2 && arch_core_index() >= mode) {
+        arch_wfi()
+        while arch_gic_ack() != 1023 {}
+    } else { arch_wfe() }
+}
+
+/// Every other core, both ways (a new run: whichever way an idle core waits, it hears).
+func kickAll(_ me: UInt64) {
+    arch_sev()
+    if rd(gicReadyAddress) == coresOnline {
+        var c: UInt64 = 0
+        while c < coresOnline { if c != me { arch_sgi(mpidrOf(c)) }; c += 1 }
+    }
+}

@@ -2,7 +2,11 @@
 
 Where each part of VectraOS comes from, and how it gets here. All three
 source repositories are BSD-3-Clause by the same author, so code moves
-between them freely. `IMPORTS.tsv` at the repository root lists every
+between them freely. On the `athanor` branch a fourth source joins them:
+`../Athanor-workspace` (repo `athanor` in `IMPORTS.tsv`), whose kernel and
+Embedded libraries are lifted into `kernel-athanor/` at the same relative
+paths. This repository builds that kernel and writes what it learns back
+into Athanor's designs (`docs/athanor-rework-scope.md` §9, items 7 and 8). `IMPORTS.tsv` at the repository root lists every
 imported file with its source repository, commit and path. Imported files
 start out byte-identical to their source.
 

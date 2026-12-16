@@ -1,0 +1,251 @@
+// What Swift cannot say. Declared in kernel/include/arch.h.
+.text
+#include "handoff.h"
+.globl arch_core_index
+arch_core_index:
+    mrs     x0, tpidr_el1                    // set by _start: the dense index
+    ret
+.globl arch_midr
+arch_midr:
+    mrs     x0, midr_el1
+    ret
+.globl arch_mpidr
+arch_mpidr:
+    mrs     x0, mpidr_el1
+    ret
+.globl arch_cntfrq
+arch_cntfrq:
+    mrs     x0, cntfrq_el0
+    ret
+.globl arch_cntvct
+arch_cntvct:
+    isb
+    mrs     x0, cntvct_el0
+    ret
+.globl arch_current_el
+arch_current_el:
+    mrs     x0, CurrentEL
+    lsr     x0, x0, #2
+    ret
+.globl arch_mmio_write32
+arch_mmio_write32:
+    str     w1, [x0]
+    ret
+.globl arch_mmio_read32
+arch_mmio_read32:
+    ldr     w0, [x0]
+    ret
+.globl arch_dc_cvac
+arch_dc_cvac:                                // x0 = address, x1 = length: clean to the point of coherency
+    add     x1, x0, x1
+    bic     x0, x0, #63
+1:  dc      cvac, x0
+    add     x0, x0, #64
+    cmp     x0, x1
+    b.lo    1b
+    dsb     sy
+    ret
+.globl arch_dc_ivac
+arch_dc_ivac:                                // x0 = address, x1 = length: invalidate (callers clean first: no line is dirty)
+    add     x1, x0, x1
+    bic     x0, x0, #63
+1:  dc      ivac, x0
+    add     x0, x0, #64
+    cmp     x0, x1
+    b.lo    1b
+    dsb     sy
+    ret
+.globl arch_dsb_sy
+arch_dsb_sy:
+    dsb     sy
+    ret
+.globl arch_wfe
+arch_wfe:
+    wfe
+    ret
+.globl arch_sev
+arch_sev:
+    dsb     ish
+    sev
+    ret
+.globl arch_halt
+arch_halt:
+    msr     daifset, #0xf
+1:  wfe
+    b       1b
+.globl arch_entry_address
+arch_entry_address:
+    adrp    x0, _start
+    add     x0, x0, :lo12:_start
+    ret
+// PSCI: the conduit is the firmware's (the FADT's flag, in the handoff): QEMU virt without EL2 takes hvc, the board smc.
+.macro psci
+    ldr     x9, =HANDOFF
+    ldr     x10, [x9]
+    ldr     x11, =HANDOFF_MAGIC
+    cmp     x10, x11
+    b.ne    1f
+    ldr     x10, [x9, #16]
+    cbnz    x10, 2f
+1:  hvc     #0
+    b       3f
+2:  smc     #0
+3:
+.endm
+// int64_t arch_psci_cpu_on(mpidr, entry, context)
+.globl arch_psci_cpu_on
+arch_psci_cpu_on:
+    mov     x3, x2
+    mov     x2, x1
+    mov     x1, x0
+    ldr     x0, =0xC4000003                  // CPU_ON (SMC64 calling convention)
+    psci
+    ret
+// Where a run ends. QEMU: SYSTEM_OFF (the process exits). The board: SYSTEM_RESET, never OFF (off would need the owner's
+// finger); its watchdog is the backstop for a reset that does not come.
+.globl arch_psci_system_off
+arch_psci_system_off:
+#ifdef BOARD
+    ldr     x0, =0x84000009                  // SYSTEM_RESET
+#else
+    ldr     x0, =0x84000008                  // SYSTEM_OFF
+#endif
+    psci
+    b       arch_halt
+
+.globl arch_user_blob_start
+arch_user_blob_start:
+    adrp    x0, user_blob_start
+    add     x0, x0, :lo12:user_blob_start
+    ret
+.globl arch_user_blob_end
+arch_user_blob_end:
+    adrp    x0, user_blob_end
+    add     x0, x0, :lo12:user_blob_end
+    ret
+.globl arch_sync_icache
+arch_sync_icache:
+    add     x1, x0, x1
+    bic     x0, x0, #63
+1:  dc      cvau, x0
+    add     x0, x0, #64
+    cmp     x0, x1
+    b.lo    1b
+    dsb     ish
+    ic      ialluis
+    dsb     ish
+    isb
+    ret
+.globl arch_enter_user
+arch_enter_user:
+    mov     x2, #2                           // CNTKCTL_EL1.EL0VCTEN: EL0 may read the counter
+    msr     cntkctl_el1, x2
+    msr     elr_el1, x0
+    msr     sp_el0, x1
+    mov     x2, #0x80
+    msr     spsr_el1, x2                     // EL0t, IRQs masked (see el0Spsr in Sched.swift)
+    isb
+    eret
+
+// void arch_set_ttbr0(value): the domain's table and ASID. No TLB flush: ASIDs tell the entries apart.
+.globl arch_set_ttbr0
+arch_set_ttbr0:
+    msr     ttbr0_el1, x0
+    isb
+    ret
+.globl arch_tlb_flush_all
+arch_tlb_flush_all:
+    dsb     ishst
+    tlbi    vmalle1
+    dsb     ish
+    isb
+    ret
+.globl arch_cntvct_fast
+arch_cntvct_fast:
+    mrs     x0, cntvct_el0                   // no isb: for the kernel's own timing of itself
+    ret
+
+// ---- milestone 5: frames and faults ----
+.globl arch_zero_page
+arch_zero_page:                              // x0 = physical address of a 4 KiB page
+    add     x1, x0, #4096
+1:  stp     xzr, xzr, [x0], #16
+    stp     xzr, xzr, [x0], #16
+    stp     xzr, xzr, [x0], #16
+    stp     xzr, xzr, [x0], #16
+    cmp     x0, x1
+    b.lo    1b
+    ret
+.globl arch_copy_page
+arch_copy_page:                              // x0 = to, x1 = from
+    add     x2, x0, #4096
+1:  ldp     x3, x4, [x1], #16
+    stp     x3, x4, [x0], #16
+    ldp     x3, x4, [x1], #16
+    stp     x3, x4, [x0], #16
+    cmp     x0, x2
+    b.lo    1b
+    ret
+.globl arch_far
+arch_far:
+    mrs     x0, far_el1
+    ret
+.globl arch_dsb_ishst
+arch_dsb_ishst:
+    dsb     ishst
+    ret
+.globl arch_tlb_flush_asid
+arch_tlb_flush_asid:                         // x0 = asid
+    lsl     x0, x0, #48
+    dsb     ishst
+    tlbi    aside1is, x0
+    dsb     ish
+    isb
+    ret
+
+// ---- milestone 7: the GICv3 CPU interface (system registers) and SGIs ----
+.globl arch_wfi
+arch_wfi:
+    wfi                                      // wakes on a pending interrupt even with PSTATE.I set
+    ret
+// void arch_gic_cpu_enable(void): this core takes group-1 interrupts at every priority into ICC_IAR1 (none are delivered as exceptions: PSTATE.I stays set)
+.globl arch_gic_cpu_enable
+arch_gic_cpu_enable:
+    mrs     x0, S3_0_C12_C12_5               // ICC_SRE_EL1
+    orr     x0, x0, #1
+    msr     S3_0_C12_C12_5, x0
+    isb
+    mov     x0, #0xff
+    msr     S3_0_C4_C6_0, x0                 // ICC_PMR_EL1
+    msr     S3_0_C12_C12_3, xzr              // ICC_BPR1_EL1
+    mov     x0, #1
+    msr     S3_0_C12_C12_7, x0               // ICC_IGRPEN1_EL1
+    isb
+    ret
+// uint64_t arch_gic_ack(void): the interrupt id (1023: none), and end of interrupt for a real one
+.globl arch_gic_ack
+arch_gic_ack:
+    mrs     x0, S3_0_C12_C12_0               // ICC_IAR1_EL1
+    and     x1, x0, #0xffffff
+    cmp     x1, #1020
+    b.hs    1f
+    msr     S3_0_C12_C12_1, x1               // ICC_EOIR1_EL1
+    isb
+1:  mov     x0, x1
+    ret
+// void arch_sgi(mpidr): SGI 0 to the core with that (masked) MPIDR; Aff0 must be below 16
+.globl arch_sgi
+arch_sgi:
+    and     x1, x0, #0xf
+    mov     x2, #1
+    lsl     x2, x2, x1
+    ubfx    x3, x0, #8, #8
+    orr     x2, x2, x3, lsl #16
+    ubfx    x3, x0, #16, #8
+    orr     x2, x2, x3, lsl #32
+    ubfx    x3, x0, #32, #8
+    orr     x2, x2, x3, lsl #48
+    dsb     ishst
+    msr     S3_0_C12_C11_5, x2               // ICC_SGI1R_EL1
+    isb
+    ret

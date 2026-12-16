@@ -1,0 +1,62 @@
+// [BM] Milestone 1: every core boots, takes the console in turn, and reports itself.
+import KernelC
+
+let maxCores = 16
+nonisolated(unsafe) var onlineWord: UInt64 = 0
+
+@inline(never) func counterPointer() -> UnsafeMutableRawPointer {
+    withUnsafeMutablePointer(to: &onlineWord) { UnsafeMutableRawPointer($0) }
+}
+
+@_cdecl("kernel_main")
+public func kernelMain(_ core: UInt64) {
+    if core == 0 {
+        if hasLoader() { uartBase = loaderWord(1) }
+        zeroKernelMemory()
+        gicDistributorInit()
+    }
+    console {
+        putsRaw("core "); putDecRaw(core)
+        putsRaw(" up: EL"); putDecRaw(arch_current_el())
+        putsRaw(", counter "); putDecRaw(arch_cntfrq()); putsRaw(" Hz, midr "); putHexRaw(arch_midr() & 0xffff_ffff)
+        putsRaw(" mpidr "); putHexRaw(arch_mpidr() & 0xff_ffff_ffff); putsRaw("\n")
+    }
+    let gicStatus = gicCpuInit(core)
+    if gicStatus == 0 { _ = unsafe NativeWorld.fetchAdd(ptr(gicReadyAddress), 1, .acqRel) }
+    else { console { putsRaw("gic: core "); putDecRaw(core); putsRaw(" self-test status "); putDecRaw(gicStatus); putsRaw("\n") } }
+    // Counted after the line is out, so the boot core cannot power off mid-line.
+    _ = unsafe NativeWorld.fetchAdd(counterPointer(), 1, .acqRel)
+    arch_sev()
+    if core != 0 { secondaryLoop(core) }
+
+    // The boot core starts the others (PSCI CPU_ON) until the firmware refuses one.
+    var started: UInt64 = 1
+    var next: UInt64 = 1
+    while next < coreCount() {
+        let status = arch_psci_cpu_on(mpidrOf(next), arch_entry_address(), next)
+        if status != 0 { break }
+        started += 1; next += 1
+    }
+    while unsafe NativeWorld.load(counterPointer(), .acquire) < started { arch_wfe() }
+    console {
+        putsRaw("athanor: "); putDecRaw(started); putsRaw(" cores online\n")
+    }
+    coresOnline = started
+    console {
+        putsRaw("gic: "); putDecRaw(rd(gicReadyAddress)); putsRaw(" of "); putDecRaw(started)
+        putsRaw(" cores took an SGI sent to themselves (GICD "); putHexRaw(gicd()); putsRaw(", GICR "); putHexRaw(gicr())
+        putsRaw("; "); putDecRaw(rd(gicByIndexAddress)); putsRaw(" redistributors placed by core index, not by GICR_TYPER)\n")
+    }
+    setupKernelObjects()
+    memorySelfTest(cores: started)
+    runBenchmarks(started: started)
+    startUser()
+}
+
+@_cdecl("kernel_exception")
+public func kernelException(_ vector: UInt64, _ esr: UInt64, _ elr: UInt64, _ far: UInt64) {
+    putsRaw("\nEXCEPTION vector "); putDecRaw(vector)
+    putsRaw(" esr "); putHexRaw(esr); putsRaw(" elr "); putHexRaw(elr); putsRaw(" far "); putHexRaw(far)
+    putsRaw("\n")
+    arch_halt()
+}
