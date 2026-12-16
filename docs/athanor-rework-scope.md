@@ -199,9 +199,7 @@ provenance row and decisions marked superseded.
 The branch is open (§9 item 8), so these gate *work on it*, not its start.
 Status from `../Athanor-workspace` at `6209e01` (2026-12-16):
 
-**Gate phase 1's ABI (nothing is minted in a user ABI before these):** Q13,
-Q6, and the §5 gap designs, which this repository now writes into Athanor's
-designs. **Gate phase 2:** the Node carriage spike, the call-ABI choice, and
+**Phase 1's ABI gates, now designed (Athanor `9071d5f`, 2026-12-16):** Q13 and Q6 are decided (D8: a 16-bit pin count, 47-bit generation, retire at saturation; D9: a JIT-flag `Memory`), and the §5 gaps are designed in Athanor (`design/10` debugging, `02` §10 log rings, `04` §7.1 resize, `06` §4.1 reservation) and reviewed, **but none has run**. Their checks, S9 and the S2, S5 and S7 additions, are what remain **Gate phase 2:** the Node carriage spike, the call-ABI choice, and
 S3's target recorded as met or revised. **Gate phase 3:** S6's EL0 leg and
 S8's board leg. **Gates anything that clones address spaces:** S5's
 multi-space leg. **S1's hardware leg** gates only a change to the ring.
