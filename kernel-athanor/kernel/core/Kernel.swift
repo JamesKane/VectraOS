@@ -85,9 +85,8 @@ enum Kernel {
             return end(core, cur, frame, code: faultExit | address)
         case .call:
             if let ipc = ipcCall(core, cur, frame) { return ipc }
-            let r = Syscall.dispatch(table: Domain.capTable(Thread.domain(cur)), arena: arena, number: Crucible.readWord(frame + 8 * 8),
-                                     Crucible.readWord(frame), Crucible.readWord(frame + 8), Crucible.readWord(frame + 16),
-                                     Crucible.readWord(frame + 24), Crucible.readWord(frame + 32), Crucible.readWord(frame + 40), caller: cur, domain: Thread.domain(cur))
+            let r = Syscall.dispatch(table: Domain.capTable(Thread.domain(cur)), arena: arena, number: Crucible.callNumber(frame),
+                                     arg(frame, 0), arg(frame, 1), arg(frame, 2), arg(frame, 3), arg(frame, 4), arg(frame, 5), caller: cur, domain: Thread.domain(cur))
             if let code = r.endsCaller { return end(core, cur, frame, code: code) }
             if Thread.killed(cur) { return end(core, cur, frame, code: killedExit) }                 // a call that killed its own domain
             if let w = r.waitsOn {
@@ -146,7 +145,7 @@ extension Kernel {
 
 // MARK: the IPC calls (they sleep and switch, so they live here, not in the dispatcher)
 extension Kernel {
-    private static func arg(_ frame: UInt64, _ i: UInt64) -> UInt64 { Crucible.readWord(frame + i * 8) }
+    private static func arg(_ frame: UInt64, _ i: UInt64) -> UInt64 { Crucible.argument(frame, Int(i)) }
 
     /// Makes `t` known to the arena of threads (a reply token names it there). Threads made by `thread_create` already are.
     static func register(_ t: UInt64) -> Bool {
@@ -178,7 +177,7 @@ extension Kernel {
 
     /// The four IPC calls, or `nil` when the frame's call is not one of them.
     private static func ipcCall(_ core: Int, _ cur: UInt64, _ frame: UInt64) -> Resume? {
-        guard let call = Call(rawValue: UInt32(truncatingIfNeeded: arg(frame, 8))) else { return nil }
+        guard let call = Call(rawValue: UInt32(truncatingIfNeeded: Crucible.callNumber(frame))) else { return nil }
         let outcome: IpcOutcome
         switch call {
         case .ipcCall, .ipcRecv, .ipcReplyRecv, .ipcReply, .signalWait, .waitsetWait: copy(from: frame, to: Thread.registers(cur))        // the registers it sleeps with

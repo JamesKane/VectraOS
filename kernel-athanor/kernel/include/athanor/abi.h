@@ -3,10 +3,9 @@
 // keeps the same values in Swift (core/Abi.swift) and a host test compares the two, so neither can drift. A call number is
 // never reused: a retired one is renamed ATH_CALL_RETIRED_n and answers ATH_UNSUPPORTED.
 //
-// Registers. arm64: `svc #0`, number in x8, arguments x0..x5, status in x0, results in x1..x3. amd64: `syscall`, number in
-// eax, arguments rdi, rsi, rdx, r10, r8, r9, status in rax, results in rdi, rsi, rdx. Every call clobbers the caller-saved
-// registers of the C ABI of its architecture. (The short frame for ipc_call, ipc_recv and ipc_reply_recv is the owner's
-// call, not yet made.)
+// Registers. arm64: `svc #0`, number in x8, arguments x0..x5, status in x0, results in x1..x4. amd64: `syscall`, number in
+// eax, arguments rdi, rsi, rdx, r10, r8, r9, status in rax, results in rdi, rsi, rdx, r8 (the owner, 2026-12-17; `syscall` itself takes rcx and r11). Every call clobbers the caller-saved
+// registers of the C ABI of its architecture. (The short frame for ipc_call, ipc_recv and ipc_reply_recv is below.)
 #pragma once
 #include <stdint.h>
 
@@ -141,7 +140,7 @@ enum : uint64_t {
     ATH_FAULT_PERMISSION = 2,      // kind: the mapping does not allow the access
     ATH_FAULT_WRITE = 1,           // flags bit 0
     ATH_VERDICT_RESUME = 0,        // run the instruction again
-    ATH_VERDICT_RESUME_AT = 1,     // reply words: pc, [sp, [x0]]; nothing else changes
+    ATH_VERDICT_RESUME_AT = 1,     // reply words: pc, [sp, [first argument register: x0, rdi]]; nothing else changes
     ATH_VERDICT_KILL_THREAD = 2,
     ATH_VERDICT_KILL_DOMAIN = 3,   // reply word 0: the exit code
 };

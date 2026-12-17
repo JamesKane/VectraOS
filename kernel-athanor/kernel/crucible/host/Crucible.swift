@@ -120,6 +120,13 @@ extension Crucible {
         writeWord(frame, arg); writeWord(frame + 31 * 8, sp); writeWord(frame + 32 * 8, entry)
     }
     static func setResult(_ frame: UInt64, _ index: Int, _ value: UInt64) { writeWord(frame + UInt64(index) * 8, value) }
+    static func callNumber(_ frame: UInt64) -> UInt64 { readWord(frame + 8 * 8) }
+    static func argument(_ frame: UInt64, _ index: Int) -> UInt64 { readWord(frame + UInt64(index) * 8) }
+    static func programCounter(_ frame: UInt64) -> UInt64 { readWord(frame + 32 * 8) }
+    static func setProgramCounter(_ frame: UInt64, _ value: UInt64) { writeWord(frame + 32 * 8, value) }
+    static func stackPointer(_ frame: UInt64) -> UInt64 { readWord(frame + 31 * 8) }
+    static func setStackPointer(_ frame: UInt64, _ value: UInt64) { writeWord(frame + 31 * 8, value) }
+    static func setFirstArgument(_ frame: UInt64, _ value: UInt64) { writeWord(frame, value) }
     static func restartCall(_ frame: UInt64) { writeWord(frame + 32 * 8, readWord(frame + 32 * 8) &- 4) }
     static func activateBoot() {}
     nonisolated(unsafe) static var consoleOutput: [UInt8] = []

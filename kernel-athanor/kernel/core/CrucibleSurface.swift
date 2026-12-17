@@ -73,6 +73,15 @@ protocol CrucibleContext {
     static var frameWords: Int { get }
     static func initFrame(_ frame: UInt64, entry: UInt64, sp: UInt64, arg: UInt64)
     static func setResult(_ frame: UInt64, _ index: Int, _ value: UInt64)
+    /// The call a thread made: its number and its arguments 0 to 5, as the ABI header's registers hold them.
+    static func callNumber(_ frame: UInt64) -> UInt64
+    static func argument(_ frame: UInt64, _ index: Int) -> UInt64
+    /// The program counter, stack pointer and first argument register of a saved frame (a fault call reports them; ResumeAt changes them).
+    static func programCounter(_ frame: UInt64) -> UInt64
+    static func setProgramCounter(_ frame: UInt64, _ value: UInt64)
+    static func stackPointer(_ frame: UInt64) -> UInt64
+    static func setStackPointer(_ frame: UInt64, _ value: UInt64)
+    static func setFirstArgument(_ frame: UInt64, _ value: UInt64)
     /// Makes `root` this core's user address space. Host: a note for the tests.
     static func activate(_ root: UInt64)
     /// This core stops using any domain's address space (it runs on the kernel's own), so that space can be freed.

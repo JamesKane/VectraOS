@@ -319,8 +319,8 @@ extension Ipc {
         Crucible.writeWord(m, Thread.selfIndex(me) | Thread.selfGeneration(me) << 24)
         Crucible.writeWord(m + 8, translation ? 1 : 2)
         Crucible.writeWord(m + 16, address)
-        Crucible.writeWord(m + 24, Crucible.readWord(r + 32 * 8))
-        Crucible.writeWord(m + 32, Crucible.readWord(r + 31 * 8))
+        Crucible.writeWord(m + 24, Crucible.programCounter(r))
+        Crucible.writeWord(m + 32, Crucible.stackPointer(r))
         Crucible.writeWord(m + 40, syndrome); Crucible.writeWord(m + 48, 0)
         Crucible.writeWord(m + 56, write ? 1 : 0)
         _ = Thread.nextCallSerial(me)
@@ -348,9 +348,9 @@ extension Ipc {
         switch verdict {
         case .resume: _ = Scheduler.wake(client)
         case .resumeAt:
-            Crucible.writeWord(r + 32 * 8, Crucible.readWord(m))
-            if words >= 2 { Crucible.writeWord(r + 31 * 8, Crucible.readWord(m + 8)) }
-            if words >= 3 { Crucible.writeWord(r, Crucible.readWord(m + 16)) }
+            Crucible.setProgramCounter(r, Crucible.readWord(m))
+            if words >= 2 { Crucible.setStackPointer(r, Crucible.readWord(m + 8)) }
+            if words >= 3 { Crucible.setFirstArgument(r, Crucible.readWord(m + 16)) }
             _ = Scheduler.wake(client)
         case .killThread:
             Thread.setExit(client, Kernel.faultExit | Crucible.readWord(Thread.messageAddress(client) + 16))             // the fault's code: a handler that ends the thread says why
