@@ -64,6 +64,7 @@ enum CapTable {
 
     /// Puts a capability in the table. `nil` when the table is full.
     static func install(_ base: UInt64, kind: Kind, index: UInt64, objectGeneration: UInt64, rights: Rights, extra: UInt64 = 0) -> Handle? {
+        if kind == .badge, !Ipc.badgeRef(index: index, generation: objectGeneration, value: extra, made: true) { return nil }
         var i: UInt64
         let head = Crucible.readWord(base + wFreeHead * 8)
         if head != 0 {
@@ -103,7 +104,12 @@ enum CapTable {
 
     /// cap_close: the slot is emptied and its generation moves on. No pin: the object may be dead already.
     static func close(_ base: UInt64, _ h: Handle) -> Status {
-        if case .status(let s) = find(base, h, kind: nil, need: Rights(bits: 0)) { return s }
+        var badge: Entry? = nil
+        switch find(base, h, kind: nil, need: Rights(bits: 0)) {
+        case .status(let s): return s
+        case .entry(let e): if e.kind == .badge { badge = e }
+        }
+        defer { if let b = badge { _ = Ipc.badgeRef(index: b.index, generation: b.objectGeneration, value: b.extra, made: false) } }
         let s = slot(base, h.slot)
         let next = h.generation + 1
         Crucible.writeWord(s, next)                                                   // kind 0: empty

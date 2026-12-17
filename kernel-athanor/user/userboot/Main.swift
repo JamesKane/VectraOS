@@ -213,6 +213,12 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64) {
     let served4 = serveBootstrap(client, buffer, extra: clientHandle.r1)
     if served4 != 0 { die(served4 + 40, domain) }
     if exitCode(of: client.domain) != 0 { die(103, domain) }
+    // the client's reaping closed its badge: the server was told, before this call, that session 1 ended
+    let probe = sys(Call.badgeMint, service.r1, 99)
+    if probe.status != 0 { die(105, domain) }
+    let q = sys(Call.ipcCall, probe.r1, address(of: &ipcBuffer), 0, 4, 1)
+    if q.status != 0 || ipcBuffer.0 != 1 { die(106, domain) }
+    _ = sys(Call.capClose, probe.r1)
     _ = sys(Call.domainKill, server.domain, 0x55)
     if exitCode(of: server.domain) != 0x55 { die(104, domain) }
     log("athanor: userboot: a Node client attached to the status server and read through its session memory\n")

@@ -22,6 +22,11 @@ enum Ipc {
     static let defaultLimit: UInt64 = 64
     private static let wLock: UInt64 = 0, wFirstCall: UInt64 = 1, wLastCall: UInt64 = 2, wCalls: UInt64 = 3, wLimit: UInt64 = 4
     private static let wFirstRecv: UInt64 = 5, wLastRecv: UInt64 = 6, wState: UInt64 = 7
+    // Badge accounting (the BADGE_GONE notice): words 32 to 95 hold 32 (value, live handles) pairs; words 96 to 111 a ring of up to 16 values whose
+    // last handle closed, with its count at 112 and its first at 113. A notice reaches the server as a kernel message: token 0, tag `badgeGoneTag`,
+    // words with `kernelOrigin` set, and the value as the badge.
+    private static let wBadges: UInt64 = 32, badgeSlots: UInt64 = 32, wNotices: UInt64 = 96, noticeSlots: UInt64 = 16, wNoticeCount: UInt64 = 112, wNoticeFirst: UInt64 = 113
+    static let badgeGoneTag: UInt64 = 1
 
     static func create() -> UInt64? {
         guard let ep = FrameTable.alloc() else { return nil }
@@ -32,7 +37,7 @@ enum Ipc {
     private static func unlock(_ ep: UInt64) { unsafe CoreWorld.unlock(Crucible.pointer(ep + wLock * 8)) }
     private static func get(_ ep: UInt64, _ w: UInt64) -> UInt64 { Crucible.readWord(ep + w * 8) }
     private static func put(_ ep: UInt64, _ w: UInt64, _ v: UInt64) { Crucible.writeWord(ep + w * 8, v) }
-    static func queued(_ ep: UInt64) -> UInt64 { get(ep, wCalls) }
+    static func queued(_ ep: UInt64) -> UInt64 { get(ep, wCalls) + get(ep, wNoticeCount) }
     static func lockRecord(_ ep: UInt64) { lock(ep) }
     static func unlockRecord(_ ep: UInt64) { unlock(ep) }
     /// How many calls may wait on the endpoint (the owner of it chooses; `endpoint_configure` will).
@@ -192,6 +197,11 @@ enum Ipc {
         Thread.setReplyBuffer(me, buffer, words: capacity)
         lock(ep)
         if get(ep, wState) != 0 { unlock(ep); return .result(status: .revoked, r1: 0, r2: 0, r3: 0, r4: 0) }
+        if get(ep, wNoticeCount) != 0 {                                                               // a badge's last handle closed: told first, before more calls
+            let value = takeNotice(ep)
+            unlock(ep)
+            return .result(status: .ok, r1: 0, r2: badgeGoneTag, r3: kernelOrigin, r4: value)
+        }
         let client = pop(ep, wFirstCall, wLastCall)
         if client == 0 {
             if deadline != 0 { guard deadline > Crucible.nanoseconds() else { unlock(ep); return .result(status: .timedOut, r1: 0, r2: 0, r3: 0, r4: 0) }
@@ -208,6 +218,54 @@ enum Ipc {
         let d = deliver(client, toServer: me)
         if d.status != .ok { fail(client, d.status); return .result(status: d.status, r1: 0, r2: 0, r3: 0, r4: 0) }
         return .result(status: .ok, r1: d.token, r2: d.tag, r3: d.words, r4: d.badge)
+    }
+
+    private static func takeNotice(_ ep: UInt64) -> UInt64 {
+        let first = get(ep, wNoticeFirst)
+        let v = get(ep, wNotices + first)
+        put(ep, wNoticeFirst, (first + 1) % noticeSlots); put(ep, wNoticeCount, get(ep, wNoticeCount) - 1)
+        return v
+    }
+
+    /// A badge handle for `value` on the endpoint was made (`delta` 1) or closed (0). The last close queues a BADGE_GONE notice for the server.
+    /// `false` when the accounting table is full (the handle is not made). Called by the capability table, with no lock held.
+    static func badgeRef(index: UInt64, generation: UInt64, value: UInt64, made: Bool) -> Bool {
+        let base = Kernel.arena(.endpoint)
+        guard case .pinned = Arena.pin(base, index, generation: generation) else { return true }
+        let ep = Arena.data(base, index)
+        var server: UInt64 = 0
+        lock(ep)
+        var free: UInt64? = nil, found: UInt64? = nil, i: UInt64 = 0
+        while i < badgeSlots {
+            let c = get(ep, wBadges + i * 2 + 1)
+            if c == 0 { if free == nil { free = i } } else if get(ep, wBadges + i * 2) == value { found = i; break }
+            i += 1
+        }
+        var ok = true
+        if made {
+            if let f = found { put(ep, wBadges + f * 2 + 1, get(ep, wBadges + f * 2 + 1) + 1) }
+            else if let f = free { put(ep, wBadges + f * 2, value); put(ep, wBadges + f * 2 + 1, 1) }
+            else { ok = false }
+        } else if let f = found {
+            let c = get(ep, wBadges + f * 2 + 1) - 1
+            put(ep, wBadges + f * 2 + 1, c)
+            if c == 0, get(ep, wState) == 0, get(ep, wNoticeCount) < noticeSlots {
+                put(ep, wNotices + (get(ep, wNoticeFirst) + get(ep, wNoticeCount)) % noticeSlots, value)
+                put(ep, wNoticeCount, get(ep, wNoticeCount) + 1)
+                server = pop(ep, wFirstRecv, wLastRecv)
+                if server != 0 {
+                    let v = takeNotice(ep), r = Thread.registers(server)
+                    Crucible.setResult(r, 0, 0); Crucible.setResult(r, 1, 0); Crucible.setResult(r, 2, badgeGoneTag); Crucible.setResult(r, 3, kernelOrigin); Crucible.setResult(r, 4, v)
+                } else {
+                    var e: UInt64 = 0
+                    while e < WaitSets.maxWatchers { WaitSets.post(get(ep, WaitSets.watchersFrom + e * 2), get(ep, WaitSets.watchersFrom + e * 2 + 1), bits: 1); e += 1 }
+                }
+            }
+        }
+        unlock(ep)
+        if server != 0 { _ = Scheduler.wake(server) }
+        Arena.unpin(base, index)
+        return ok
     }
 
     /// ipc_reply(token, buffer, words, tag): the caller gets the reply and runs; the token is spent.

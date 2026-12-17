@@ -122,6 +122,28 @@ extension Core {
             #expect(Self.get(w, cbuf, 2)[1] != got[1])
         }
 
+        @Test func theLastBadgeHandleClosingTellsTheServer() throws {
+            let w = Self.world()
+            let table = Domain.capTable(w.dom)
+            let (cs, copy) = CapTable.copy(table, Handle(raw: w.badge), rights: Rights.call, arena: { Kernel.arena($0) })
+            #expect(cs == .ok && copy != nil)
+            let ep = Arena.data(Kernel.arena(.endpoint), Handle(raw: w.endpoint).slot)
+            #expect(CapTable.close(table, Handle(raw: w.badge)) == .ok && Ipc.queued(ep) == 0)          // one handle is left
+            #expect(CapTable.close(table, copy!) == .ok && Ipc.queued(ep) == 1)                         // the last: a notice is queued
+            #expect(Self.server(w, .ipcRecv, w.endpoint, w.base + 0x400, 8) == .resume)
+            #expect(Crucible.readWord(w.fs) == 0 && Crucible.readWord(w.fs + 8) == 0 && Crucible.readWord(w.fs + 16) == Ipc.badgeGoneTag)
+            #expect(Crucible.readWord(w.fs + 24) == Ipc.kernelOrigin && Crucible.readWord(w.fs + 32) == 0xb0b)
+            #expect(Ipc.queued(ep) == 0)
+        }
+
+        @Test func aReceiverWaitingForCallsIsWokenByTheNotice() throws {
+            let w = Self.world()
+            let table = Domain.capTable(w.dom)
+            #expect(Self.server(w, .ipcRecv, w.endpoint, w.base + 0x400, 8) == .idle)                  // nothing to receive: it waits
+            #expect(CapTable.close(table, Handle(raw: w.badge)) == .ok)
+            #expect(Crucible.readWord(Thread.registers(w.server) + 16) == Ipc.badgeGoneTag && Crucible.readWord(Thread.registers(w.server) + 32) == 0xb0b)
+        }
+
         @Test func aCapabilityWithoutGrantIsRefused() throws {
             let w = Self.world()
             let table = Domain.capTable(w.dom)

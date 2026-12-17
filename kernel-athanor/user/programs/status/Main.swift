@@ -4,6 +4,7 @@
 
 struct Session { var base: UInt64; var size: UInt64 }
 nonisolated(unsafe) var sessions: (Session, Session, Session, Session) = (Session(base: 0, size: 0), Session(base: 0, size: 0), Session(base: 0, size: 0), Session(base: 0, size: 0))
+nonisolated(unsafe) var ended: UInt64 = 0
 nonisolated(unsafe) var message: (UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64,
                                   UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64) =
     (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
@@ -26,6 +27,14 @@ public func userMain(_ bootstrap: UInt64, _ unused: UInt64) {
         let r = sys(Call.ipcRecv, service, buf, 32)
         if r.status != 0 { continue }
         let token = r.r1, tag = r.r2, words = r.r3 & 0xffff_ffff, badge = r.r4
+        if r.r3 >> 63 != 0, tag == 1 {                                                          // BADGE_GONE: the session's last handle closed
+            if badge >= 1, badge <= 4, load64(sessionBase(badge) + 8) != 0 {
+                _ = sys(Call.vmUnmap, s.own, load64(sessionBase(badge)), load64(sessionBase(badge) + 8))
+                store64(sessionBase(badge), 0); store64(sessionBase(badge) + 8, 0)
+                ended += 1
+            }
+            continue
+        }
         switch tag {
         case Node.attach:
             // words: version, bytes, the Memory handle (travelling)
@@ -40,6 +49,10 @@ public func userMain(_ bootstrap: UInt64, _ unused: UInt64) {
             if b.status != 0 { _ = sys(Call.ipcReply, token, buf, 0, 4); continue }
             message.0 = b.r1
             _ = sys(Call.ipcReply, token, buf, 1 | 1 << 8, 0)                       // tag 0, one word, and it is a handle
+            _ = sys(Call.capClose, b.r1)                                           // the client holds the badge now; ours would keep the session alive
+        case 4:                                                                                     // how many sessions have ended
+            message.0 = ended
+            _ = sys(Call.ipcReply, token, buf, 1, 0)
         case Node.inline:
             _ = sys(Call.ipcReply, token, buf, words, 0)                            // echoed
         case Node.call:
