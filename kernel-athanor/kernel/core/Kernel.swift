@@ -45,18 +45,24 @@ enum Kernel {
 
     /// The next thread to run on `core`, loaded over `frame`, its address space made current; `.idle` when nothing is ready.
     fileprivate static func switchTo(_ core: Int, frame: UInt64) -> Resume {
-        guard let t = Scheduler.pickNext(core) else { return .idle }
+        guard let t = Scheduler.pickNext(core) else { Deadlines.beginSlice(core, now: 0); return .idle }
+        Deadlines.beginSlice(core, now: Crucible.nanoseconds())
         copy(from: Thread.registers(t), to: frame)
         Crucible.activate(Domain.root(Thread.domain(t)))
         return .resume
     }
 
+    /// Ends the waits whose deadline has come (the core's timer fired, in a thread or in idle).
+    static func expire(_ core: Int) { Deadlines.expire(core, now: Crucible.nanoseconds()) }
+
     static func enter(core: Int, cause: Cause, frame: UInt64) -> Resume {
         let cur = Scheduler.current(core)
+        if case .tick = cause { expire(core) }
         guard cur != 0 else { return .idle }
         switch cause {
         case .tick:
             count(33)
+            if Crucible.nanoseconds() < Deadlines.sliceEnd(core), Scheduler.queued(core) == 0 { return .resume }     // a deadline's tick, not the slice's end
             copy(from: frame, to: Thread.registers(cur))
             Scheduler.leave(core, requeue: true, ticks: Thread.slice(cur))
             return switchTo(core, frame: frame)
@@ -73,10 +79,12 @@ enum Kernel {
             if let w = r.waitsOn {
                 copy(from: frame, to: Thread.registers(cur))                                     // the thread's registers, with a result for its wake
                 Crucible.setResult(Thread.registers(cur), 0, 0)
-                switch Wait.wait(domain: Thread.domain(cur), address: w.address, expected: w.expected, thread: cur, core: core) {
+                switch Wait.wait(domain: Thread.domain(cur), address: w.address, expected: w.expected, deadline: w.deadline, thread: cur, core: core) {
                 case .blocked: return switchTo(core, frame: frame)
                 case .changed: Crucible.setResult(frame, 0, UInt64(Status.wouldBlock.rawValue)); return .resume
                 case .invalid: Crucible.setResult(frame, 0, UInt64(Status.invalid.rawValue)); return .resume
+                case .timedOut: Crucible.setResult(frame, 0, UInt64(Status.timedOut.rawValue)); return .resume
+                case .limit: Crucible.setResult(frame, 0, UInt64(Status.limit.rawValue)); return .resume
                 }
             }
             Crucible.setResult(frame, 0, UInt64(r.status.rawValue)); Crucible.setResult(frame, 1, r.r1)
@@ -134,7 +142,7 @@ extension Kernel {
         let (s, e) = CapTable.resolve(table, Handle(raw: arg(frame, 0)), kind: .signal, need: .waitFor, arena: { arena($0) })
         guard s == .ok, let e else { return .result(status: s, r1: 0, r2: 0, r3: 0, r4: 0) }
         defer { Arena.unpin(arena(.signal), e.index) }
-        return Signals.wait(Arena.data(arena(.signal), e.index), mask: arg(frame, 1), block: arg(frame, 2) & 1 == 0, me: cur, core: core)
+        return Signals.wait(Arena.data(arena(.signal), e.index), index: e.index, generation: e.objectGeneration, mask: arg(frame, 1), deadline: arg(frame, 2), me: cur, core: core)
     }
 
     private static func setIpcResult(_ frame: UInt64, _ s: Status, _ r1: UInt64, _ r2: UInt64, _ r3: UInt64, _ r4: UInt64) {
@@ -152,11 +160,11 @@ extension Kernel {
         }
         switch call {
         case .ipcCall:
-            outcome = Ipc.call(me: cur, core: core, handle: arg(frame, 0), buffer: arg(frame, 1), words: arg(frame, 2), tag: arg(frame, 3), replyWords: arg(frame, 4))
+            outcome = Ipc.call(me: cur, core: core, handle: arg(frame, 0), buffer: arg(frame, 1), words: arg(frame, 2), tag: arg(frame, 3), replyWords: arg(frame, 4), deadline: arg(frame, 5))
         case .signalWait:
             outcome = signalWait(core, cur, frame)
         case .ipcRecv:
-            outcome = Ipc.recv(me: cur, core: core, handle: arg(frame, 0), buffer: arg(frame, 1), capacity: arg(frame, 2))
+            outcome = Ipc.recv(me: cur, core: core, handle: arg(frame, 0), buffer: arg(frame, 1), capacity: arg(frame, 2), deadline: arg(frame, 3))
         case .ipcReply:
             outcome = .result(status: Ipc.reply(me: cur, token: arg(frame, 0), buffer: arg(frame, 1), words: arg(frame, 2), tag: arg(frame, 3)), r1: 0, r2: 0, r3: 0, r4: 0)
         default:                                                                                                      // ipc_reply_recv

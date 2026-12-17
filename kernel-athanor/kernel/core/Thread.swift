@@ -54,6 +54,15 @@ enum Thread {
     private static let wRecvBuf: UInt64 = 50, wRecvTag: UInt64 = 51, wCallTag: UInt64 = 52, wCallLen: UInt64 = 53, wBadge: UInt64 = 54, wCallState: UInt64 = 55
     private static let wCallEndpoint: UInt64 = 56, wReplyBuf: UInt64 = 57, wReplyCap: UInt64 = 58
     private static let wWaitMask: UInt64 = 60
+    private static let wWaitCore: UInt64 = 116, wWaitKind: UInt64 = 117, wWaitIndex: UInt64 = 118, wWaitGen: UInt64 = 119
+    static func waitCore(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wWaitCore * 8) }
+    static func waitKind(_ t: UInt64) -> WaitKind { WaitKind(rawValue: Crucible.readWord(t + wWaitKind * 8)) ?? .none }
+    static func waitIndex(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wWaitIndex * 8) }
+    static func waitGeneration(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wWaitGen * 8) }
+    static func setWait(_ t: UInt64, kind: WaitKind, index: UInt64, generation: UInt64, core: Int) {
+        Crucible.writeWord(t + wWaitCore * 8, UInt64(core)); Crucible.writeWord(t + wWaitKind * 8, kind.rawValue)
+        Crucible.writeWord(t + wWaitIndex * 8, index); Crucible.writeWord(t + wWaitGen * 8, generation)
+    }
     static func waitMask(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wWaitMask * 8) }
     static func setWaitMask(_ t: UInt64, _ v: UInt64) { Crucible.writeWord(t + wWaitMask * 8, v) }
     static func messageAddress(_ t: UInt64) -> UInt64 { t + message * 8 }

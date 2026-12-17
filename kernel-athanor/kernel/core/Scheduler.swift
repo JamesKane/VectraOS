@@ -28,7 +28,7 @@ enum Scheduler {
         return true
     }
     static var coreCount: Int { unsafe count }
-    fileprivate static func rec(_ core: Int) -> UInt64 { Crucible.readWord(unsafe cores + UInt64(core) * 8) }
+    static func rec(_ core: Int) -> UInt64 { Crucible.readWord(unsafe cores + UInt64(core) * 8) }
     private static func lock(_ r: UInt64) { unsafe CoreWorld.lock(Crucible.pointer(r + wLock * 8)) }
     private static func unlock(_ r: UInt64) { unsafe CoreWorld.unlock(Crucible.pointer(r + wLock * 8)) }
     private static func head(_ r: UInt64, _ level: UInt64) -> UInt64 { Crucible.readWord(r + (wHeads + level) * 8) }
@@ -147,6 +147,7 @@ enum Scheduler {
     /// Wakes a blocked thread: it queues where `place` says. Anything else is refused (`false`): a wake never makes a thread run twice.
     static func wake(_ t: UInt64) -> Bool {
         guard Thread.state(t) == .blocked else { return false }
+        Deadlines.remove(t)
         Thread.setBlockedOn(t, 0)
         enqueue(t, on: place(t))
         return true

@@ -73,7 +73,7 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
                    "^athanor: EL0 address space: 7 of 7 checks passed$"
                    "^athanor: EL0 address space: kernel sees 0x0*abc and 0x0*777, untouched pages absent, read-only page 0x0*, 2 faults refused, 0 frames leaked$"
                    "^athanor: threads: 8 of 8 checks passed, preempted yes, 2 exits, 1 fault kill, 0 frames leaked$"
-                   "^athanor: threads on 4 cores: 11 of 11 checks passed, 0 frames leaked$"
+                   "^athanor: threads on 4 cores: 12 of 12 checks passed, 0 frames leaked$"
                    "^athanor:   exits 9, every core ran a thread: yes, timers armed at idle: 0$"
                    "^athanor: cmdline ${ATHANOR_CMDLINE_BYTES} bytes: \"${ATHANOR_CMDLINE}\"$")
   # EN-12: the checks can fail. Without a handoff the kernel says so; this expects that line and must not get it.
@@ -99,7 +99,7 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
   # ... and so is the four-core run's
   add_test(NAME athanor-uefi-boot-smp-control
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4
-                   "^athanor: threads on 4 cores: 10 of 11 checks passed")
+                   "^athanor: threads on 4 cores: 11 of 12 checks passed")
   # ... the frame table's exercise is checked against one that failed ...
   add_test(NAME athanor-uefi-boot-frames-control
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4

@@ -9,7 +9,7 @@ struct SyscallResult {
     /// The caller ends here (thread_exit): the trap leaves its registers alone and takes another thread; this is the exit code.
     var endsCaller: UInt64? = nil
     /// addr_wait asks the kernel to sleep the caller on (address, expected) if it still holds: the dispatcher only checks the arguments.
-    var waitsOn: (address: UInt64, expected: UInt64)? = nil
+    var waitsOn: (address: UInt64, expected: UInt64, deadline: UInt64)? = nil
 }
 
 enum Syscall {
@@ -48,9 +48,9 @@ enum Syscall {
         case .threadExit:
             return SyscallResult(status: caller == 0 ? .invalid : .ok, endsCaller: caller == 0 ? nil : a0)
         case .addrWait:
-            guard a2 == 0, a3 == 0 else { return SyscallResult(status: .unsupported) }          // no deadline and no owner yet
+            guard a3 == 0 else { return SyscallResult(status: .unsupported) }                    // no owner yet (priority lending, with Endpoint)
             guard caller != 0, a0 & 3 == 0, a0 >= Domain.firstMappable, a0 < Crucible.userLimit else { return SyscallResult(status: .invalid) }
-            return SyscallResult(status: .ok, waitsOn: (a0, a1))
+            return SyscallResult(status: .ok, waitsOn: (a0, a1, a2))
         case .addrWake:
             guard domain != 0, a0 & 3 == 0 else { return SyscallResult(status: .invalid) }
             return SyscallResult(status: .ok, r1: Wait.wake(domain: domain, address: a0, count: a1))

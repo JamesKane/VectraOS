@@ -107,6 +107,11 @@ extension Crucible {
     nonisolated(unsafe) static var kicks: [Int] = []
     static var currentCore: Int { unsafe hostCore }
     static func kick(_ core: Int) { unsafe kicks.append(core) }
+    nonisolated(unsafe) static var clock: UInt64 = 1_000        // the host's time: a test moves it
+    nonisolated(unsafe) static var timerAt: UInt64 = 0         // what the timer is set to (0: stopped)
+    static func nanoseconds() -> UInt64 { unsafe clock }
+    static func armTimer(atNanoseconds at: UInt64) { unsafe timerAt = at }
+    static func stopTimer() { unsafe timerAt = 0 }
 
     static var frameWords: Int { 34 }
     static func initFrame(_ frame: UInt64, entry: UInt64, sp: UInt64, arg: UInt64) {

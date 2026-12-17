@@ -163,9 +163,33 @@ mc_blob_start:
     cmp     x9, #0                           // check 7: the server saw the badge 0x77 on every call
     cset    x9, eq
     add     x23, x23, x9
+    mov     x8, #22                          // signal_create
+    svc     #0
+    mov     x26, x1
+    mrs     x9, cntvct_el0                   // check 8: a signal_wait with a deadline 3 ms ahead ends with TimedOut, and not before it
+    mrs     x10, cntfrq_el0
+    mov     x11, #1000000000
+    mul     x12, x9, x11
+    udiv    x12, x12, x10                    // now, in nanoseconds
+    add     x12, x12, #3000000               // the deadline
+    mov     x8, #24
+    mov     x0, x26
+    mov     x1, #1
+    mov     x2, x12
+    svc     #0
+    mov     x25, x0
+    mrs     x9, cntvct_el0
+    mul     x9, x9, x11
+    udiv    x9, x9, x10                      // after the wait, in nanoseconds
+    cmp     x25, #0x15
+    cset    x13, eq
+    cmp     x9, x12
+    cset    x14, hs
+    and     x13, x13, x14
+    add     x23, x23, x13
     mov     x8, #0xff
     mov     x0, x23
-    mov     x1, #7
+    mov     x1, #8
     svc     #0
 9:  b       9b
 pong:

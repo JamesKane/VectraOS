@@ -65,7 +65,7 @@ extension Core {
         @Test func badArgumentsAreRefused() throws {
             let w = Self.world()
             Crucible.hostCore = 0
-            for (args, want) in [([w.word, 0, 5, 0], Status.unsupported), ([w.word, 0, 0, 9], .unsupported), ([w.word + 1, 0, 0, 0], .invalid), ([0x10, 0, 0, 0], .invalid), ([0x7000_0000, 0, 0, 0], .invalid)] as [([UInt64], Status)] {
+            for (args, want) in [([w.word, 0, 5, 0], Status.timedOut), ([w.word, 0, 0, 9], .unsupported), ([w.word + 1, 0, 0, 0], .invalid), ([0x10, 0, 0, 0], .invalid), ([0x7000_0000, 0, 0, 0], .invalid)] as [([UInt64], Status)] {
                 KernelTests.call(w.fa, .addrWait, args[0], args[1], args[2], args[3])
                 #expect(Kernel.enter(core: 0, cause: .call, frame: w.fa) == .resume)
                 #expect(Crucible.readWord(w.fa) == UInt64(want.rawValue), "\(args)")

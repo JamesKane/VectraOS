@@ -61,6 +61,10 @@ protocol CrucibleCpu {
     static var coreCount: Int { get }
     static var currentCore: Int { get }
     static func kick(_ core: Int)
+    /// Time (07 §2): monotonic nanoseconds, and this core's one-shot timer, set to an absolute time (a time past fires at once) or stopped.
+    static func nanoseconds() -> UInt64
+    static func armTimer(atNanoseconds: UInt64)
+    static func stopTimer()
 }
 
 /// A thread's registers (07 §2, Context). The core never reads one: it asks for a frame that will start at `entry` with stack `sp`

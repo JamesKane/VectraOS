@@ -9,10 +9,7 @@ nonisolated(unsafe) var threadTotal: UInt64 = 0
 nonisolated(unsafe) var threadUnitTicks: UInt64 = 0
 
 /// Arms the timer for the thread that now runs on this core: its slice, in milliseconds of the counter.
-func armSlice(_ core: Int) {
-    let t = Scheduler.current(core)
-    if t != 0 { arch_timer_arm(Thread.slice(t) &* threadUnitTicks) }
-}
+func armSlice(_ core: Int) { Deadlines.program(core) }
 
 func threadSelfTest() {
     guard hasLoader() else { return }
@@ -111,7 +108,9 @@ func athanorCoreLoop(_ core: UInt64, until end: UInt64 = mcDoneAddress) {
             armSlice(Int(core))
             arch_run_frame(frame)                          // returns when the core has nothing left to run
         } else {
+            Deadlines.program(Int(core))                    // the earliest deadline of a wait, if any, wakes it
             arch_wfi()                                     // a kick (SGI) or the end
+            arch_timer_stop(); Kernel.expire(Int(core))
             while arch_gic_ack() != 1023 {}
         }
     }
@@ -196,7 +195,7 @@ func multiCoreTest(started: UInt64) {
     if timersArmed == 0 { passed += 1 }
     if leaked == 0 { passed += 1 }
     console {
-        putsRaw("athanor: threads on "); putDecRaw(started); putsRaw(" cores: "); putDecRaw(passed); putsRaw(" of 11 checks passed, ")
+        putsRaw("athanor: threads on "); putDecRaw(started); putsRaw(" cores: "); putDecRaw(passed); putsRaw(" of 12 checks passed, ")
         putDecRaw(leaked); putsRaw(" frames leaked\n")
         putsRaw("athanor:   exits "); putDecRaw(exits); putsRaw(", every core ran a thread: "); putsRaw(everyCoreRan ? "yes" : "NO")
         putsRaw(", timers armed at idle: "); putDecRaw(timersArmed); putsRaw("\n")

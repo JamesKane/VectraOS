@@ -26,7 +26,7 @@ extension Core {
 
         @Test func statusMatchesTheHeader() throws {
             let h = try Self.header()
-            let swift: [(String, Status)] = [("ATH_OK", .ok), ("ATH_BAD_HANDLE", .badHandle), ("ATH_NO_RIGHTS", .noRights), ("ATH_INVALID", .invalid), ("ATH_WOULD_BLOCK", .wouldBlock), ("ATH_BUSY", .busy),
+            let swift: [(String, Status)] = [("ATH_OK", .ok), ("ATH_BAD_HANDLE", .badHandle), ("ATH_NO_RIGHTS", .noRights), ("ATH_INVALID", .invalid), ("ATH_WOULD_BLOCK", .wouldBlock), ("ATH_BUSY", .busy), ("ATH_TIMED_OUT", .timedOut),
                 ("ATH_NO_MEMORY", .noMemory), ("ATH_UNSUPPORTED", .unsupported), ("ATH_BUDGET_EXCEEDED", .budgetExceeded),
                 ("ATH_REVOKED", .revoked), ("ATH_CANCELED", .canceled), ("ATH_STALE", .stale), ("ATH_POISONED", .poisoned), ("ATH_LIMIT", .limit)]
             for (name, s) in swift { #expect(h[name] == UInt64(s.rawValue), "\(name)") }

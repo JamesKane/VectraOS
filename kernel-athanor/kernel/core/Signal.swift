@@ -42,12 +42,14 @@ enum Signals {
     }
 
     /// Takes the bits of `mask`, or sleeps (`block`) or says WouldBlock.
-    static func wait(_ s: UInt64, mask: UInt64, block: Bool, me: UInt64, core: Int) -> IpcOutcome {
+    static func wait(_ s: UInt64, index: UInt64, generation: UInt64, mask: UInt64, deadline: UInt64, me: UInt64, core: Int) -> IpcOutcome {
         guard mask != 0 else { return .result(status: .invalid, r1: 0, r2: 0, r3: 0, r4: 0) }
         lock(s)
         let take = get(s, wBits) & mask
         if take != 0 { put(s, wBits, get(s, wBits) & ~take); unlock(s); return .result(status: .ok, r1: take, r2: 0, r3: 0, r4: 0) }
-        guard block else { unlock(s); return .result(status: .wouldBlock, r1: 0, r2: 0, r3: 0, r4: 0) }
+        let now = Crucible.nanoseconds()
+        guard deadline == 0 || deadline > now else { unlock(s); return .result(status: deadline == 1 ? .wouldBlock : .timedOut, r1: 0, r2: 0, r3: 0, r4: 0) }
+        if deadline != 0, !Deadlines.add(core, me, deadline: deadline, kind: .signal, index: index, generation: generation) { unlock(s); return .result(status: .limit, r1: 0, r2: 0, r3: 0, r4: 0) }
         Thread.setWaitMask(me, mask)
         Thread.setCallNext(me, 0)
         if get(s, wLast) == 0 { put(s, wFirst, me) } else { Thread.setCallNext(get(s, wLast), me) }
@@ -55,6 +57,23 @@ enum Signals {
         Scheduler.leave(core, requeue: false, as: .blocked, ticks: 0)
         unlock(s)
         return .blocked
+    }
+
+    /// Takes `t` out of the waiters. `true` if it was there.
+    static func cancel(_ s: UInt64, _ t: UInt64) -> Bool {
+        lock(s)
+        var prev: UInt64 = 0, w = get(s, wFirst)
+        while w != 0 {
+            let next = Thread.callNext(w)
+            if w == t {
+                if prev == 0 { put(s, wFirst, next) } else { Thread.setCallNext(prev, next) }
+                if next == 0 { put(s, wLast, prev) }
+                put(s, wWaiters, get(s, wWaiters) - 1); Thread.setCallNext(t, 0)
+                unlock(s); return true
+            }
+            prev = w; w = next
+        }
+        unlock(s); return false
     }
 
     /// Part 2 of the signal's destroy: every waiter fails `Revoked`.

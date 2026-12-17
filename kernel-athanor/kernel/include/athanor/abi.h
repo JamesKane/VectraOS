@@ -31,6 +31,7 @@ enum ath_status : uint32_t {
     ATH_WOULD_BLOCK = 0x04,
     ATH_UNSUPPORTED = 0x06,
     ATH_BUSY = 0x0a,
+    ATH_TIMED_OUT = 0x15,
     ATH_BUDGET_EXCEEDED = 0x07,
     ATH_REVOKED = 0x0e,
     ATH_CANCELED = 0x17,
@@ -111,7 +112,7 @@ enum ath_call : uint32_t {
     ATH_CALL_BADGE_MINT = 21,      // (endpoint, value) -> badge handle (needs MANAGE; the handle has CALL and GRANT)
     ATH_CALL_SIGNAL_CREATE = 22,   // () -> signal handle (GRANT, DESTROY, INSPECT, MANAGE, RAISE, WAIT)
     ATH_CALL_SIGNAL_RAISE = 23,    // (signal, bits)
-    ATH_CALL_SIGNAL_WAIT = 24,     // (signal, mask, flags: 1 = do not block) -> the bits taken; deadlines are not yet supported
+    ATH_CALL_SIGNAL_WAIT = 24,     // (signal, mask, deadline) -> the bits taken; a deadline is absolute nanoseconds (0: none; 1, always past: poll, WouldBlock)
 };
 
 // The owner's ceiling (2026-12-17): at most 64 calls, numbers 1 to 64, none reused. A call past it needs the owner.

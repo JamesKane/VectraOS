@@ -552,3 +552,16 @@ GRANT, so it cannot be sent. A full table fails the call `NoMemory` and undoes t
 waiter list under the signal's lock; a raise that satisfies a waiter's mask hands it the bits and clears them in the same step, so
 two waiters never share a raise. A destroyed signal fails its waiters `Revoked`. Not yet: a deadline (needs 5f's timer queue),
 timeline mode, poison, Doorbell, Wait_Set. Tests: host `SignalTests`.
+
+### Slice 5f-1 (2026-12-17): deadlines and the per-core timer queue
+
+`core/Deadlines.swift`: each core's scheduler record holds up to 80 waits with a deadline (design 06 §4). The deadline is absolute
+nanoseconds on the Crucible's monotonic clock (`Crucible.nanoseconds`; arm64: the virtual counter, converted in 128 bits); 0 means
+none, and a time already past never sleeps (`TimedOut`; for `signal_wait`, deadline 1 is the poll and says `WouldBlock`). A wait with
+a deadline is entered on the core it blocks on; that core's timer takes it off, pins the object it waits on (kind, arena index,
+generation), takes the thread out of the object's queue under the object's lock and wakes it with `TimedOut` (0x15). A waker that
+got there first makes the cancel find nothing, so a wait ends once; a wake removes the entry (`Scheduler.wake`). The core's
+timer is set to the sooner of the slice's end and the earliest deadline (`Deadlines.program`); a tick before the slice ends and with
+nothing queued resumes the thread. Calls: `addr_wait` a2, `signal_wait` a2, `ipc_call` a5, `ipc_recv` a3; `ipc_reply_recv` has
+no deadline (its registers are full: use `ipc_reply` then `ipc_recv`). `owner` is still refused. Tests: host `DeadlineTests`, and
+the 4-core EL0 program waits on a signal for 3 ms (check 8, 12 in all).

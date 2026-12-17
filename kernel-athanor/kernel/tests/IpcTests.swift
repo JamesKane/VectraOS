@@ -36,7 +36,7 @@ extension Core {
             return (0..<n).map { Crucible.readWord(f + UInt64($0) * 8) }
         }
         static func client(_ w: World, _ n: Call, _ a: UInt64...) -> Resume {
-            Crucible.hostCore = 1; KernelTests.call(w.fc, n, a.count > 0 ? a[0] : 0, a.count > 1 ? a[1] : 0, a.count > 2 ? a[2] : 0, a.count > 3 ? a[3] : 0, a.count > 4 ? a[4] : 0)
+            Crucible.hostCore = 1; KernelTests.call(w.fc, n, a.count > 0 ? a[0] : 0, a.count > 1 ? a[1] : 0, a.count > 2 ? a[2] : 0, a.count > 3 ? a[3] : 0, a.count > 4 ? a[4] : 0, a.count > 5 ? a[5] : 0)
             return Kernel.enter(core: 1, cause: .call, frame: w.fc)
         }
         static func server(_ w: World, _ n: Call, _ a: UInt64...) -> Resume {

@@ -7,7 +7,7 @@
 // Frame: word 0 the lock, 1 the first waiter record (a record index + 1, 0 none), 2 the last, 3 the free list, 4 waiting; records of
 // 4 words from word 8: thread, domain, address, next.
 
-enum WaitResult { case blocked, changed, invalid }
+enum WaitResult { case blocked, changed, invalid, timedOut, limit }
 
 enum Wait {
     static let capacity: UInt64 = 127
@@ -41,15 +41,36 @@ enum Wait {
         return Crucible.readWord(t.pa & ~7) >> ((t.pa & 4) * 8) & 0xffff_ffff
     }
 
+    /// Takes `t` out of the wait table. `true` if it was there.
+    static func cancel(_ t: UInt64) -> Bool {
+        lock()
+        var prev: UInt64 = 0, n = get(wFirst)
+        while n != 0 {
+            let next = Crucible.readWord(rec(n) + 24)
+            if Crucible.readWord(rec(n)) == t {
+                if prev == 0 { put(wFirst, next) } else { Crucible.writeWord(rec(prev) + 24, next) }
+                if next == 0 { put(wLast, prev) }
+                Crucible.writeWord(rec(n) + 24, get(wFree)); put(wFree, n); put(wWaiting, get(wWaiting) - 1)
+                unlock(); return true
+            }
+            prev = n; n = next
+        }
+        unlock(); return false
+    }
+
     /// `thread` (running on `core`, its registers already saved) waits on `address` if the word holds `expected`. `.blocked`: it has
     /// left the core and sleeps until a wake. `.changed`: the word was not `expected`. `.invalid`: an address nothing maps, or no record.
-    static func wait(domain: UInt64, address: UInt64, expected: UInt64, thread: UInt64, core: Int) -> WaitResult {
+    static func wait(domain: UInt64, address: UInt64, expected: UInt64, deadline: UInt64 = 0, thread: UInt64, core: Int) -> WaitResult {
         guard address & 3 == 0, load(domain, address) != nil else { return .invalid }         // fill first, outside the wait lock
         lock()
         guard let v = load(domain, address) else { unlock(); return .invalid }                // a page that went away meanwhile
         if v != expected & 0xffff_ffff { unlock(); return .changed }
         let n = get(wFree)
         guard n != 0 else { unlock(); return .invalid }
+        if deadline != 0 {
+            guard deadline > Crucible.nanoseconds() else { unlock(); return .timedOut }
+            guard Deadlines.add(core, thread, deadline: deadline, kind: .address, index: 0, generation: 0) else { unlock(); return .limit }
+        }
         put(wFree, Crucible.readWord(rec(n) + 3 * 8))
         Crucible.writeWord(rec(n), thread); Crucible.writeWord(rec(n) + 8, domain); Crucible.writeWord(rec(n) + 16, address); Crucible.writeWord(rec(n) + 24, 0)
         if get(wLast) == 0 { put(wFirst, n) } else { Crucible.writeWord(rec(get(wLast)) + 24, n) }
