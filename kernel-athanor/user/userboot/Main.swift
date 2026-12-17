@@ -252,6 +252,26 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64) {
     _ = sys(Call.domainKill, echod.domain, 0x56)
     if exitCode(of: echod.domain) != 0x56 { die(114, domain) }
     log("athanor: userboot: generated IPC clients and servers talked across two domains\n")
+    // The Node protocol over a served tree, from another domain.
+    let tree = sys(Call.endpointCreate)
+    if tree.status != 0 { die(130, domain) }
+    let (nodesrv, why9) = spawn("athanor/nodesrv", me: domain, sched: sched.r1, faults: ep.r1)
+    if why9 != 0 { die(why9 + 130, domain) }
+    let treeServer = sys(Call.capCopy, tree.r1, rightReply | rightManage, nodesrv.domain)
+    if treeServer.status != 0 { die(131, domain) }
+    let served8 = launch(nodesrv, extra: treeServer.r1)
+    if served8 != 0 { die(served8 + 140, domain) }
+    let (nodeget, why10) = spawn("athanor/nodeget", me: domain, sched: sched.r1, faults: ep.r1)
+    if why10 != 0 { die(why10 + 150, domain) }
+    let treeClient = sys(Call.capCopy, tree.r1, rightCall | rightGrant, nodeget.domain)
+    if treeClient.status != 0 { die(132, domain) }
+    let served9 = launch(nodeget, extra: treeClient.r1)
+    if served9 != 0 { die(served9 + 160, domain) }
+    let getExit = exitCode(of: nodeget.domain)
+    if getExit != 0 { die(0x3000 + getExit, domain) }
+    _ = sys(Call.domainKill, nodesrv.domain, 0x57)
+    if exitCode(of: nodesrv.domain) != 0x57 { die(133, domain) }
+    log("athanor: userboot: a Node client walked and read a served tree, and used a node capability\n")
     die(Step.ok, domain)
 }
 

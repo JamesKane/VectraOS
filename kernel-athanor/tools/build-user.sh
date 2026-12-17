@@ -11,7 +11,8 @@ case "$arch" in
   amd64) triple=x86_64-unknown-none-elf; extra=(-Xcc -mno-sse -Xcc -mno-mmx -Xcc -mno-red-zone); cextra=(-mgeneral-regs-only -mno-red-zone) ;;
   *) echo "unknown arch $arch" >&2; exit 2 ;;
 esac
-case "$prog" in echod|echocall|echocount) ipc=1 ;; *) ipc=0 ;; esac
+ipc=0; echo=0; node=0
+case "$prog" in echod|echocall|echocount) ipc=1; echo=1 ;; nodeprobe|nodesrv|nodeget) ipc=1; node=1 ;; esac
 case "$prog" in userboot) main="$here/user/userboot/Main.swift" ;; *) main="$here/user/programs/$prog/Main.swift" ;; esac
 lib="$here/user/lib"
 sys="$here/user/sys"
@@ -27,8 +28,15 @@ if [ "$ipc" = 1 ]; then
   "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name Trace -emit-module -emit-module-path "$tmp/Trace.swiftmodule" -c "$here"/user/trace/*.swift -o "$tmp/trace.o"
   "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name IPCWire -emit-module -emit-module-path "$tmp/IPCWire.swiftmodule" -c "$here"/user/ipcwire/*.swift -o "$tmp/ipcwire.o"
   "$tc/swiftc" "${flags[@]}" -I "$tmp" -load-plugin-executable "$plugin#AthIPCMacros" -module-name IPC -emit-module -emit-module-path "$tmp/IPC.swiftmodule" -c "$here"/user/ipc/*.swift -o "$tmp/ipc.o"
-  "$tc/swiftc" "${flags[@]}" -I "$tmp" -load-plugin-executable "$plugin#AthIPCMacros" -module-name EchoLib -emit-module -emit-module-path "$tmp/EchoLib.swiftmodule" -c "$here"/user/echolib/*.swift -o "$tmp/echolib.o"
-  objs=("$tmp/trace.o" "$tmp/ipcwire.o" "$tmp/ipc.o" "$tmp/echolib.o")
+  objs=("$tmp/trace.o" "$tmp/ipcwire.o" "$tmp/ipc.o")
+  if [ "$echo" = 1 ]; then
+    "$tc/swiftc" "${flags[@]}" -I "$tmp" -load-plugin-executable "$plugin#AthIPCMacros" -module-name EchoLib -emit-module -emit-module-path "$tmp/EchoLib.swiftmodule" -c "$here"/user/echolib/*.swift -o "$tmp/echolib.o"
+    objs+=("$tmp/echolib.o")
+  fi
+  if [ "$node" = 1 ]; then
+    "$tc/swiftc" "${flags[@]}" -I "$tmp" -load-plugin-executable "$plugin#AthIPCMacros" -module-name Node -emit-module -emit-module-path "$tmp/Node.swiftmodule" -c "$here"/user/node/*.swift -o "$tmp/node.o"
+    objs+=("$tmp/node.o")
+  fi
 fi
 "$tc/swiftc" "${flags[@]}" -module-name "User_$prog" -I "$tmp" -c "$main" -o "$tmp/main.o"
 # One segment for the headers and code, one for data: loadable at 128 GiB + 64 KiB (Crucible.userBase and a little).
