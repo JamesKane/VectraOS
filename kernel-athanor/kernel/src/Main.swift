@@ -53,6 +53,7 @@ public func kernelMain(_ core: UInt64) {
     reportHandoffMemory()
     bootFrameTable()
     abiSelfTest()
+    vmSelfTest()
     console {
         putsRaw("gic: "); putDecRaw(rd(gicReadyAddress)); putsRaw(" of "); putDecRaw(started)
         putsRaw(" cores took an SGI sent to themselves (GICD "); putHexRaw(gicd()); putsRaw(", GICR "); putHexRaw(gicr())

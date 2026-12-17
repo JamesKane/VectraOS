@@ -39,6 +39,8 @@ struct Access: Equatable {
 /// gives it (`tableFrame`: a zeroed frame's physical address, or `nil`), and gives them back through `release` when the root goes.
 /// Every virtual address is a page's (4 KiB aligned) and below `userLimit`.
 protocol CrucibleTranslation {
+    /// The lowest and the highest-plus-one virtual address the machine lets user mappings take (the first granule stays unmapped).
+    static var userBase: UInt64 { get }
     static var userLimit: UInt64 { get }
     /// A new, empty address space.
     static func newRoot(tableFrame: () -> UInt64?) -> UInt64?

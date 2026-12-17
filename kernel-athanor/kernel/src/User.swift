@@ -44,6 +44,7 @@ func reportNull(_ base: UnsafeMutablePointer<UInt64>, _ batches: Int, _ name: St
 
 @_cdecl("kernel_sync_lower")
 public func kernelSyncLower(_ frame: UnsafeMutablePointer<UInt64>, _ esr: UInt64) {
+    if abiMode == 2, esr >> 26 == 0x24 { unsafe vmFault(frame, esr: esr); return }          // the address-space test (VmTest.swift)
     if abiMode != 0, esr >> 26 == 0x15 { unsafe abiSyscall(frame); return }          // the ABI test (AbiTest.swift)
     if esr >> 26 == 0x24, unsafe handleFault(arch_core_index(), frame) { return }     // a zero-fill fault: retry the access
     if esr >> 26 != 0x15 {                    // not an SVC from AArch64

@@ -52,6 +52,7 @@ enum Crucible: CrucibleSurface, CrucibleTranslation {
 
 // MARK: translation: a software page table, so the core's address-space code runs on the host.
 extension Crucible {
+    static var userBase: UInt64 { 0x1_0000 }
     static var userLimit: UInt64 { 1 << 47 }
 
     /// root -> (page -> (physical address, access bits)), the table frames each root holds, and the 2 MiB regions that cost one.

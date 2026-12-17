@@ -71,3 +71,6 @@ void arch_run_user(uint64_t entry, uint64_t user_sp);
 void arch_leave_user(void) __attribute__((noreturn));
 uint64_t arch_abi_blob_start(void);
 uint64_t arch_abi_blob_end(void);
+void arch_tlbi_va(uint64_t operand);
+uint64_t arch_vm_blob_start(void);
+uint64_t arch_vm_blob_end(void);

@@ -37,6 +37,7 @@ func abiSyscall(_ frame: UnsafeMutablePointer<UInt64>) {
     let number = unsafe frame[8]
     if number == 0xff {                                       // the test's report; not part of the ABI
         let passed = unsafe frame[0], total = unsafe frame[1]
+        if abiMode == 2 { console { putsRaw("athanor: EL0 address space: "); putDecRaw(passed); putsRaw(" of "); putDecRaw(total); putsRaw(" checks passed\n") }; arch_leave_user() }
         console { putsRaw("athanor: EL0 ABI test: "); putDecRaw(passed); putsRaw(" of "); putDecRaw(total); putsRaw(" checks passed\n") }
         arch_leave_user()
     }

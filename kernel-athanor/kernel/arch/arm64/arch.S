@@ -320,3 +320,20 @@ arch_abi_blob_end:
 user_save:
     .space  128
 .text
+.globl arch_tlbi_va
+arch_tlbi_va:                                 // x0 = VA[55:12] | ASID << 48: one page of one address space, on every core
+    dsb     ishst
+    tlbi    vae1is, x0
+    dsb     ish
+    isb
+    ret
+.globl arch_vm_blob_start
+arch_vm_blob_start:
+    adrp    x0, vm_blob_start
+    add     x0, x0, :lo12:vm_blob_start
+    ret
+.globl arch_vm_blob_end
+arch_vm_blob_end:
+    adrp    x0, vm_blob_end
+    add     x0, x0, :lo12:vm_blob_end
+    ret

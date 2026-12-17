@@ -9,7 +9,7 @@
 
 enum Domain {
     static let pageBytes: UInt64 = 4096
-    static let firstMappable: UInt64 = 0x1_0000          // the lowest granules stay unmapped (04 §3)
+    static var firstMappable: UInt64 { Crucible.userBase }       // the lowest granules stay unmapped (04 §3); the machine says where user space starts
     static let capacity: UInt64 = 127
     private static let wRoot: UInt64 = 0, wCount: UInt64 = 1, wLock: UInt64 = 2, wFirst: UInt64 = 4
 

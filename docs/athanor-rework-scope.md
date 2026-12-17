@@ -463,3 +463,13 @@ a full mapping list and a full frame table say `NoMemory`. **Known limits:** `Me
 at once, which a step still pinning the object would race (slice 5, with the scheduler, brings the lock and a part 2 hook);
 the domain lock is not taken yet. **4b:** the arm64 Crucible's page tables, an ASID, the fault path from EL0 and `vm_*` / `mem_create`
 as calls (with their numbers, and Memory's map rights, which the design lacks: MAP_READ, MAP_WRITE and MAP_EXEC are proposed).
+
+**Slice 4b (2026-12-17): the arm64 user address space, run.** `Crucible` (arm64) builds the user half of the page tables: a domain's
+level-1 table is a copy of the boot table's kernel entries plus user entries in [128 GiB, 512 GiB) (4 KiB pages, tables lent by
+the core, ASID in the root's top bits, `tlbi vae1is` per change, UXN unless execute, read-only or read-write at EL0). Until slice 2b
+the kernel is identity-mapped under TTBR0, which is why user space sits above 128 GiB and why ASIDs run out at 255 domains (no
+recycling yet). `vm_test.S` is an EL0 program in its own Domain: zero-fill on touch, write-back, a write to a read-only page and a
+load from nowhere are refused and stepped over; the kernel then reads the frames behind the pages, destroys everything and counts
+frames. Boot checks `athanor-uefi-boot` (7 of 7, 0 frames leaked) and `athanor-uefi-boot-vm-control` (6 of 7, must fail).
+**Open for slice 4c:** `vm_*` and `mem_create` as calls (numbers, Memory map rights), the per-domain lock (slice 5), a second core
+unmapping (stale TLB) and an ASID allocator that recycles.

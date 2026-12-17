@@ -90,13 +90,108 @@ enum Crucible: CrucibleSurface, CrucibleTranslation {
     }
 }
 
-// MARK: translation. Built in slice 4b (the user half of the page tables); until then no address space can be made.
+// MARK: translation (the user half of the page tables), 4 KiB granule, 39-bit addresses, one TTBR0 per domain.
+// Until the kernel moves to the higher half (slice 2b) it runs identity-mapped under TTBR0, so a domain's level-1 table starts as a
+// copy of the boot table's first 128 entries (the device blocks, the kernel's RAM, the direct map) and user mappings live in
+// entries 128 to 511: user space is [128 GiB, 512 GiB) for now. A root is the table's physical address with its ASID in bits 48
+// to 63 (8-bit ASIDs, so at most 255 domains until the allocator learns to recycle); that is what TTBR0 takes.
 extension Crucible {
-    static var userLimit: UInt64 { 1 << 39 }
-    static func newRoot(tableFrame: () -> UInt64?) -> UInt64? { nil }
-    static func map(_ root: UInt64, _ va: UInt64, _ pa: UInt64, _ access: Access, tableFrame: () -> UInt64?) -> Bool { false }
-    static func unmap(_ root: UInt64, _ va: UInt64) -> UInt64? { nil }
-    static func protect(_ root: UInt64, _ va: UInt64, _ access: Access) -> Bool { false }
-    static func translate(_ root: UInt64, _ va: UInt64) -> (pa: UInt64, access: Access)? { nil }
-    static func destroyRoot(_ root: UInt64, release: (UInt64) -> Void) {}
+    static var userBase: UInt64 { 128 * gib }
+    static var userLimit: UInt64 { 512 * gib }
+    nonisolated(unsafe) private static var nextAsid: UInt64 = 1
+
+    private static let addressMask: UInt64 = 0x0000_ffff_ffff_f000
+    private static func table(_ root: UInt64) -> UInt64 { root & addressMask }
+
+    static func newRoot(tableFrame: () -> UInt64?) -> UInt64? {
+        guard nextAsid < 256, let frame = tableFrame() else { return nil }
+        let boot = arch_l1_table()
+        var i: UInt64 = 0
+        while i < 128 { writeWord(frame + i * 8, readWord(boot + i * 8)); i += 1 }    // the kernel's own mappings
+        let asid = nextAsid
+        nextAsid += 1
+        return frame | asid << 48
+    }
+
+    /// The physical address of the level-3 entry for `va`, creating the tables on the way when `tableFrame` is given.
+    private static func slot(_ root: UInt64, _ va: UInt64, create: Bool, frame: () -> UInt64?) -> UInt64? {
+        guard va >= userBase, va < userLimit else { return nil }
+        var t = table(root)
+        var shift: UInt64 = 30
+        while shift > 12 {
+            let at = t + ((va >> shift) & 0x1ff) * 8
+            var e = readWord(at)
+            if e & 3 != 3 {
+                guard create, e == 0, let next = frame() else { return nil }
+                e = next | 3
+                writeWord(at, e)
+            }
+            t = e & addressMask
+            shift -= 9
+        }
+        return t + ((va >> 12) & 0x1ff) * 8
+    }
+
+    private static func descriptor(_ pa: UInt64, _ access: Access) -> UInt64 {
+        let ap: UInt64 = access.canWrite ? 1 << 6 : 3 << 6                   // EL0 read/write, or read-only for both
+        return pa | 3 | (1 << 2) | ap | (3 << 8) | (1 << 10) | (1 << 11) | (1 << 53) | (access.canExec ? 0 : 1 << 54)   // normal, inner-shareable, AF, nG, never PXN-executable, UXN unless exec
+    }
+
+    private static func invalidate(_ root: UInt64, _ va: UInt64) { arch_tlbi_va((va >> 12) | (root >> 48) << 48) }
+
+    static func map(_ root: UInt64, _ va: UInt64, _ pa: UInt64, _ access: Access, tableFrame: () -> UInt64?) -> Bool {
+        guard va & 4095 == 0, pa & 4095 == 0, let s = slot(root, va, create: true, frame: tableFrame), readWord(s) == 0 else { return false }
+        writeWord(s, descriptor(pa, access))
+        arch_dsb_ishst()
+        return true
+    }
+
+    static func unmap(_ root: UInt64, _ va: UInt64) -> UInt64? {
+        guard let s = slot(root, va, create: false, frame: { nil }), readWord(s) & 3 == 3 else { return nil }
+        let pa = readWord(s) & addressMask
+        writeWord(s, 0)
+        invalidate(root, va)
+        return pa
+    }
+
+    static func protect(_ root: UInt64, _ va: UInt64, _ access: Access) -> Bool {
+        guard let s = slot(root, va, create: false, frame: { nil }), readWord(s) & 3 == 3 else { return false }
+        writeWord(s, descriptor(readWord(s) & addressMask, access))
+        invalidate(root, va)
+        return true
+    }
+
+    static func translate(_ root: UInt64, _ va: UInt64) -> (pa: UInt64, access: Access)? {
+        guard let s = slot(root, va & ~4095, create: false, frame: { nil }) else { return nil }
+        let e = readWord(s)
+        guard e & 3 == 3 else { return nil }
+        let bits: UInt8 = 1 | (e & (1 << 7) == 0 ? 2 : 0) | (e & (1 << 54) == 0 ? 4 : 0)
+        return ((e & addressMask) + (va & 4095), Access(bits: bits))
+    }
+
+    static func destroyRoot(_ root: UInt64, release: (UInt64) -> Void) {
+        let l1 = table(root)
+        var i: UInt64 = 128
+        while i < 512 {
+            let e1 = readWord(l1 + i * 8)
+            if e1 & 3 == 3 {
+                let l2 = e1 & addressMask
+                var j: UInt64 = 0
+                while j < 512 {
+                    let e2 = readWord(l2 + j * 8)
+                    if e2 & 3 == 3 { release(e2 & addressMask) }
+                    j += 1
+                }
+                release(l2)
+            }
+            i += 1
+        }
+        release(l1)
+        arch_tlb_flush_all()
+    }
+
+    /// Makes `root` the user address space of this core (TTBR0, with its ASID).
+    static func activate(_ root: UInt64) { arch_set_ttbr0(root) }
+    /// Back to the boot table (ASID 0).
+    static func activateBoot() { arch_set_ttbr0(arch_l1_table()) }
 }
