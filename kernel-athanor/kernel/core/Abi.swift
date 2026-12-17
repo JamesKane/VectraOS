@@ -2,7 +2,7 @@
 // compares every value here, so neither can drift (Q15).
 
 enum Status: UInt32 {
-    case ok = 0x00, badHandle = 0x01, noRights = 0x02, invalid = 0x03, noMemory = 0x05, unsupported = 0x06
+    case ok = 0x00, badHandle = 0x01, noRights = 0x02, invalid = 0x03, wouldBlock = 0x04, noMemory = 0x05, unsupported = 0x06
     case budgetExceeded = 0x07, revoked = 0x0e, canceled = 0x17, stale = 0x18, poisoned = 0x19, limit = 0x1a
 }
 
@@ -23,7 +23,7 @@ struct Rights: Equatable {
     static let mapRead = Rights(bits: 1 << 8), mapWrite = Rights(bits: 1 << 9), mapExec = Rights(bits: 1 << 10)
 }
 
-enum Call: UInt32 { case capClose = 1, capAttenuate, capCopy, capInfo, memCreate, vmMap, vmUnmap, vmProtect, schedCreate, threadCreate, threadStart, threadExit, threadInfo }
+enum Call: UInt32 { case capClose = 1, capAttenuate, capCopy, capInfo, memCreate, vmMap, vmUnmap, vmProtect, schedCreate, threadCreate, threadStart, threadExit, threadInfo, addrWait, addrWake }
 
 /// A handle: slot in bits 0 to 23, slot generation in 24 to 63. 0 is null; generations start at 1; all ones is retired.
 struct Handle: Equatable {

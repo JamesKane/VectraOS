@@ -8,12 +8,14 @@ struct SyscallResult {
     var r1: UInt64 = 0, r2: UInt64 = 0, r3: UInt64 = 0
     /// The caller ends here (thread_exit): the trap leaves its registers alone and takes another thread; this is the exit code.
     var endsCaller: UInt64? = nil
+    /// addr_wait asks the kernel to sleep the caller on (address, expected) if it still holds: the dispatcher only checks the arguments.
+    var waitsOn: (address: UInt64, expected: UInt64)? = nil
 }
 
 enum Syscall {
     /// `table` is the calling domain's capability table; `arena` gives the arena of a kind.
     static func dispatch(table: UInt64, arena: (Kind) -> UInt64, number: UInt64, _ a0: UInt64, _ a1: UInt64, _ a2: UInt64,
-                         _ a3: UInt64 = 0, _ a4: UInt64 = 0, _ a5: UInt64 = 0, caller: UInt64 = 0) -> SyscallResult {
+                         _ a3: UInt64 = 0, _ a4: UInt64 = 0, _ a5: UInt64 = 0, caller: UInt64 = 0, domain: UInt64 = 0) -> SyscallResult {
         guard number >> 32 == 0, let call = Call(rawValue: UInt32(truncatingIfNeeded: number)) else { return SyscallResult(status: .unsupported) }
         let h = Handle(raw: a0)
         switch call {
@@ -45,6 +47,13 @@ enum Syscall {
             return withThread(table, arena, h, need: .start) { Scheduler.start($0) ? .ok : .invalid }
         case .threadExit:
             return SyscallResult(status: caller == 0 ? .invalid : .ok, endsCaller: caller == 0 ? nil : a0)
+        case .addrWait:
+            guard a2 == 0, a3 == 0 else { return SyscallResult(status: .unsupported) }          // no deadline and no owner yet
+            guard caller != 0, a0 & 3 == 0, a0 >= Domain.firstMappable, a0 < Crucible.userLimit else { return SyscallResult(status: .invalid) }
+            return SyscallResult(status: .ok, waitsOn: (a0, a1))
+        case .addrWake:
+            guard domain != 0, a0 & 3 == 0 else { return SyscallResult(status: .invalid) }
+            return SyscallResult(status: .ok, r1: Wait.wake(domain: domain, address: a0, count: a1))
         case .threadInfo:
             var r = SyscallResult(status: .ok)
             let s = withThread(table, arena, h, need: .inspect) { t in r.r1 = Thread.state(t).rawValue; r.r2 = Thread.exitCode(t); return .ok }

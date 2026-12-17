@@ -28,6 +28,7 @@ enum ath_status : uint32_t {
     ATH_NO_RIGHTS = 0x02,
     ATH_INVALID = 0x03,
     ATH_NO_MEMORY = 0x05,
+    ATH_WOULD_BLOCK = 0x04,
     ATH_UNSUPPORTED = 0x06,
     ATH_BUDGET_EXCEEDED = 0x07,
     ATH_REVOKED = 0x0e,
@@ -93,4 +94,6 @@ enum ath_call : uint32_t {
     ATH_CALL_THREAD_START = 11,    // (thread)
     ATH_CALL_THREAD_EXIT = 12,     // (code): does not return
     ATH_CALL_THREAD_INFO = 13,     // (thread) -> state, exit code
+    ATH_CALL_ADDR_WAIT = 14,       // (address, expected, deadline, owner): sleeps while the 32-bit word holds expected; WouldBlock if it does not
+    ATH_CALL_ADDR_WAKE = 15,       // (address, count) -> woken
 };

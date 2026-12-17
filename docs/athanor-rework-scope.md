@@ -514,3 +514,13 @@ frame leaked. A bug the run found: two cores faulting on the same page, the seco
 answers true for a page another core filled; a permission fault is never filled). **Not yet:** the cross-core unmap-and-touch check
 (slice 8's kill makes it the same story), Croi's `Sched.swift`, `Faults.swift` and the bench glue still in the image (they go with
 userboot, 5f and 10), stealing, the mailbox.
+
+**Slice 5e (2026-12-17): `addr_wait` and `addr_wake`.** `addr_wait(address, expected, deadline, owner)` (14) sleeps while the 32-bit word
+at a private address still holds `expected`, `WouldBlock` (0x04, new) if it does not; `addr_wake(address, count)` (15) wakes the oldest
+waiters of (domain, address) and returns how many. The check and the queuing are one step under the wait lock, and the caller leaves
+its core under that lock, so a wake that follows a change cannot be lost; records are a bounded pool of 127. `deadline` and `owner` are
+refused `Unsupported` for now: a deadline needs a timer queue per core, `owner` needs the priority lending that comes with Endpoint
+(slice 6). EL0 check: the boot thread and a second thread hand a turn to each other 500 times across cores through the two calls, and
+the count is exact (the multi-core boot line is now "9 of 9 checks"; the boot core is a scheduler core like the others until the boot
+thread reports, wherever it ran). **Next:** 5f (`sched_configure`, `sched_info`, `core_info`, the budget refill timer and the deadline
+timer queue, stealing if kept), then slice 6 (Endpoint) needs the owner's short-frame decision.

@@ -78,6 +78,11 @@ func threadTrap(_ frame: UnsafeMutablePointer<UInt64>, _ esr: UInt64) {
     let f = UInt64(UInt(bitPattern: frame))
     if esr >> 26 == 0x15, unsafe frame[8] == 0xff {                          // the test's own report: not a kernel call
         threadPassed = unsafe frame[0]; threadTotal = unsafe frame[1]
+        if unsafe NativeWorld.load(ptr(mcGoAddress), .acquire) == 1 {            // the several-core run: the boot core is waiting for this, in its own loop
+            unsafe NativeWorld.store(ptr(mcReportedAddress), 1, .release)
+            arch_sgi(mpidrOf(0)); arch_sev()
+        }
+        arch_timer_stop()
         arch_leave_user()
     }
     let dfsc = esr & 0x3f
@@ -94,13 +99,14 @@ let mcGoAddress: UInt64 = benchBase + 0x8c0          // 1: the other cores run t
 let mcDoneAddress: UInt64 = benchBase + 0x900
 let mcExitedAddress: UInt64 = benchBase + 0x940      // cores that left the loop
 let mcTimersAddress: UInt64 = benchBase + 0x980      // cores whose timer was still armed when they went idle at the end
+let mcReportedAddress: UInt64 = benchBase + 0x9c0      // the boot thread has reported (from whichever core it was on)
 let mcFramesAddress: UInt64 = benchBase + 0xa00      // each core's frame, by index (8 bytes each)
 
 /// A core other than the boot core, while the multi-core test runs: pick a thread, run it until it idles the core, wait to be kicked.
-func athanorCoreLoop(_ core: UInt64) {
+func athanorCoreLoop(_ core: UInt64, until end: UInt64 = mcDoneAddress) {
     gicEnableTimer(core)
     let frame = unsafe NativeWorld.load(ptr(mcFramesAddress + core * 8), .acquire)
-    while unsafe NativeWorld.load(ptr(mcDoneAddress), .acquire) == 0 {
+    while unsafe NativeWorld.load(ptr(end), .acquire) == 0 {
         if Kernel.begin(core: Int(core), frame: frame) == .resume {
             armSlice(Int(core))
             arch_run_frame(frame)                          // returns when the core has nothing left to run
@@ -111,8 +117,10 @@ func athanorCoreLoop(_ core: UInt64) {
     }
     _ = unsafe NativeWorld.fetchAdd(ptr(mcTimersAddress), arch_timer_enabled(), .acqRel)
     arch_timer_stop()
-    _ = unsafe NativeWorld.fetchAdd(ptr(mcExitedAddress), 1, .acqRel)
-    arch_sev()
+    if end == mcDoneAddress {
+        _ = unsafe NativeWorld.fetchAdd(ptr(mcExitedAddress), 1, .acqRel)
+        arch_sev()
+    }
 }
 
 func multiCoreTest(started: UInt64) {
@@ -144,6 +152,7 @@ func multiCoreTest(started: UInt64) {
     }
     unsafe NativeWorld.store(ptr(mcDoneAddress), 0, .relaxed); unsafe NativeWorld.store(ptr(mcExitedAddress), 0, .relaxed)
     unsafe NativeWorld.store(ptr(mcTimersAddress), 0, .relaxed)
+    unsafe NativeWorld.store(ptr(mcReportedAddress), 0, .relaxed)
     threadUnitTicks = arch_cntfrq() / 1000
     wr(wakeAddress, 1)                                       // idle cores are woken by SGI
     Scheduler.enqueue(boot, on: 0)
@@ -151,12 +160,7 @@ func multiCoreTest(started: UInt64) {
     abiMode = 3
     unsafe NativeWorld.store(ptr(mcGoAddress), 1, .release)
     arch_sev()
-    let myFrame = unsafe NativeWorld.load(ptr(mcFramesAddress), .relaxed)
-    if Kernel.begin(core: 0, frame: myFrame) == .resume {
-        armSlice(0)
-        arch_run_frame(myFrame)
-    }
-    arch_timer_stop()
+    athanorCoreLoop(0, until: mcReportedAddress)             // the boot core is a core like the others until the boot thread reports
     // The boot thread reported: every worker has counted itself done. Let the other cores finish and say what they found.
     unsafe NativeWorld.store(ptr(mcDoneAddress), 1, .release)
     c = 1
@@ -187,12 +191,12 @@ func multiCoreTest(started: UInt64) {
     wr(wakeAddress, 0)
     let leaked = free0 &- FrameTable.freeFrames
     var passed = passedInEL0
-    if exits == 8 { passed += 1 }
+    if exits == 9 { passed += 1 }
     if everyCoreRan { passed += 1 }
     if timersArmed == 0 { passed += 1 }
     if leaked == 0 { passed += 1 }
     console {
-        putsRaw("athanor: threads on "); putDecRaw(started); putsRaw(" cores: "); putDecRaw(passed); putsRaw(" of 7 checks passed, ")
+        putsRaw("athanor: threads on "); putDecRaw(started); putsRaw(" cores: "); putDecRaw(passed); putsRaw(" of 9 checks passed, ")
         putDecRaw(leaked); putsRaw(" frames leaked\n")
         putsRaw("athanor:   exits "); putDecRaw(exits); putsRaw(", every core ran a thread: "); putsRaw(everyCoreRan ? "yes" : "NO")
         putsRaw(", timers armed at idle: "); putDecRaw(timersArmed); putsRaw("\n")

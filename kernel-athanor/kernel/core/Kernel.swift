@@ -29,6 +29,7 @@ enum Kernel {
     /// Makes an arena for each kind that has objects so far. `false` when a frame is missing.
     static func boot() -> Bool {
         guard let t = FrameTable.alloc() else { return false }
+        guard Wait.boot() else { return false }
         for k in [Kind.domain, .memory, .thread, .schedContext] {
             guard let f = FrameTable.alloc(), Arena.format(at: f, bytes: 4096, kind: k) != nil else { return false }
             Crucible.writeWord(t + UInt64(k.rawValue) * 8, f)
@@ -66,8 +67,17 @@ enum Kernel {
         case .call:
             let r = Syscall.dispatch(table: Domain.capTable(Thread.domain(cur)), arena: arena, number: Crucible.readWord(frame + 8 * 8),
                                      Crucible.readWord(frame), Crucible.readWord(frame + 8), Crucible.readWord(frame + 16),
-                                     Crucible.readWord(frame + 24), Crucible.readWord(frame + 32), Crucible.readWord(frame + 40), caller: cur)
+                                     Crucible.readWord(frame + 24), Crucible.readWord(frame + 32), Crucible.readWord(frame + 40), caller: cur, domain: Thread.domain(cur))
             if let code = r.endsCaller { return end(core, cur, frame, code: code) }
+            if let w = r.waitsOn {
+                copy(from: frame, to: Thread.registers(cur))                                     // the thread's registers, with a result for its wake
+                Crucible.setResult(Thread.registers(cur), 0, 0)
+                switch Wait.wait(domain: Thread.domain(cur), address: w.address, expected: w.expected, thread: cur, core: core) {
+                case .blocked: return switchTo(core, frame: frame)
+                case .changed: Crucible.setResult(frame, 0, UInt64(Status.wouldBlock.rawValue)); return .resume
+                case .invalid: Crucible.setResult(frame, 0, UInt64(Status.invalid.rawValue)); return .resume
+                }
+            }
             Crucible.setResult(frame, 0, UInt64(r.status.rawValue)); Crucible.setResult(frame, 1, r.r1)
             Crucible.setResult(frame, 2, r.r2); Crucible.setResult(frame, 3, r.r3)
             return .resume
@@ -103,5 +113,6 @@ extension Kernel {
             FrameTable.free(base)
         }
         FrameTable.free(unsafe arenaTable)
+        Wait.shutdown()
     }
 }
