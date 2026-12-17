@@ -61,7 +61,32 @@ func run() throws(Status) -> UInt64 {
     guard id & 0xff == 0xed else { return 8 }
     mmioWrite32(regs + 4, 0x1234_5678)
     guard mmioRead32(regs + 4) == ~0x1234_5678 else { return 9 }                           // the liveness register answers the complement
-    bar = 0
+    // The device's interrupt, as a Line: raise it by its own register, wait for the event, read the time, clear its cause and ack.
+#if arch(arm64)
+    let number: UInt64 = 32 + 3 + (device % 4)                                              // QEMU virt: INTA of a slot, swizzled onto the 4 PCI SPIs
+    let level = true, low = false
+#else
+    let number = UInt64(mmioRead32(found + 0x3c) & 0xff)                                    // firmware wrote the I/O APIC input here
+    let level = true, low = true
+#endif
+    let set = try WaitSet.create()
+    let line = try Line.make(lease, number: number, level: level, activeLow: low)
+    try WaitSet.watch(set, line, mask: 1, cookie: 0x11e8)
+    mmioWrite32(regs + 0x60, 0x100)                                                         // edu: raise interrupt 0x100
+    var events = Events()
+    try WaitSet.wait(set, into: &events)
+    guard events.count == 1, events.cookie(0) == 0x11e8, events.bits(0) == 1 else { return 10 }
+    let (when, count) = try Line.info(line)
+    guard when != 0, count == 1, mmioRead32(regs + 0x24) == 0x100 else { return 11 }
+    mmioWrite32(regs + 0x64, 0x100)                                                         // edu: clear the cause
+    try Line.ack(line)
+    mmioWrite32(regs + 0x60, 0x101)                                                         // and once more: the Line is armed again
+    events = Events()
+    try WaitSet.wait(set, into: &events)
+    guard events.count == 1, try Line.info(line).count == 2 else { return 12 }
+    mmioWrite32(regs + 0x64, 0x101)
+    try Line.ack(line)
+    Log.write("athanor: hwprobe: edu's interrupt came as a Line event twice, with its time\n")
     Log.write("athanor: hwprobe: the firmware tables, PCI configuration and a device's registers through leased windows\n")
     return 0
 }

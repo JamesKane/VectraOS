@@ -91,3 +91,11 @@ func gicEnableTimer(_ core: UInt64) {
     arch_mmio_write32(sgi + 0x41c, 0x8080_8080)                // IPRIORITYR for PPIs 24-27
     arch_mmio_write32(sgi + 0x100, 0xffff | (1 << 27))         // ISENABLER0
 }
+
+/// A wired interrupt (a GIC SPI) has been acknowledged: the Line bound to it, if any, takes it.
+func lineInterrupt(_ id: UInt64) { if let slot = Lines.slot(forNumber: id) { Lines.fire(slot: slot) } }
+
+/// Every interrupt pending on this core, acknowledged: wired ones go to their Lines. The core is idle and unmasked by `wfi` alone.
+func drainInterrupts() {
+    while true { let id = arch_gic_ack(); if id == 1023 { return }; lineInterrupt(id) }
+}

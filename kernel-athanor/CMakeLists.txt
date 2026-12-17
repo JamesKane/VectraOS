@@ -106,6 +106,7 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
                    "^alpha: ok$"
                    "^beta: ok$"
                    "^athanor: userboot: rc ran cat on /svc/[*]/status$"
+                   "^athanor: hwprobe: edu.s interrupt came as a Line event twice, with its time$"
                    "^athanor: hwprobe: the firmware tables, PCI configuration and a device's registers through leased windows$"
                    "^athanor: userboot: a Node client attached to the status server and read through its session memory$"
                    "^athanor: userboot: its domain ended \\(reaped\\), exit code 0, 0 threads left, 0 frames leaked$"

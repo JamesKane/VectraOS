@@ -68,6 +68,11 @@ protocol CrucibleCpu {
     static func nanoseconds() -> UInt64
     static func armTimer(atNanoseconds: UInt64)
     static func stopTimer()
+    /// A wired interrupt (08, Line): `number` is the controller's (arm64 a GIC interrupt id, amd64 an I/O APIC input), `slot` the kernel's index for it
+    /// (amd64 gives it vector 50 + slot). Configured and routed to the boot core, left masked. False if the controller has no such interrupt.
+    static func lineConfigure(_ number: UInt64, slot: UInt64, level: Bool, activeLow: Bool) -> Bool
+    /// Masks or unmasks it at the controller.
+    static func lineMask(_ number: UInt64, slot: UInt64, masked: Bool)
     static func relax()
     /// Makes the instructions written to the physical page visible to instruction fetch (a mapping with execute is made over memory a program wrote).
     static func syncCode(_ physical: UInt64)

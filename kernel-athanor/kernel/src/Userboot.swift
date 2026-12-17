@@ -108,6 +108,17 @@ func userbootSelfTest() {
     guard Kernel.begin(core: 0, frame: frameMem) == .resume else { fail("begin"); return }
     armSlice(0)
     arch_run_frame(frameMem)                                                                    // returns when the core has nothing left to run
+    // Nothing to run is not the end while the program lives: its threads wait for an interrupt, a deadline or a call. The core sleeps until one comes.
+    while Domain.state(dom) != 2, Domain.liveThreads(dom) > 0 {
+        if Kernel.begin(core: 0, frame: frameMem) == .resume { armSlice(0); arch_run_frame(frameMem); continue }
+        Deadlines.program(0)
+#if arch(arm64)
+        arch_wfi(); drainInterrupts()
+#else
+        arch_idle()
+#endif
+        Crucible.stopTimer(); Kernel.expire(0)
+    }
     Crucible.stopTimer()
     abiMode = 0
     Crucible.activateBoot()

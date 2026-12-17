@@ -282,9 +282,9 @@ extension Syscall {
         guard s == .ok, let e else { return SyscallResult(status: s) }
         defer { Arena.unpin(arena(.waitSet), e.index) }
         guard case .entry(let src) = CapTable.find(table, source, kind: nil, need: Rights(bits: 0)) else { return SyscallResult(status: .badHandle) }
-        guard src.kind == .signal || src.kind == .endpoint || src.kind == .domain else { return SyscallResult(status: .invalid) }       // a set cannot watch a set
-        guard src.rights.contains(src.kind == .signal ? Rights.waitFor : src.kind == .domain ? Rights.inspect : Rights.reply) else { return SyscallResult(status: .noRights) }
-        guard src.kind == .signal || mask & ~1 == 0 else { return SyscallResult(status: .invalid) }              // an endpoint has one bit
+        guard src.kind == .signal || src.kind == .line || src.kind == .endpoint || src.kind == .domain else { return SyscallResult(status: .invalid) }       // a set cannot watch a set
+        guard src.rights.contains(src.kind == .signal || src.kind == .line ? Rights.waitFor : src.kind == .domain ? Rights.inspect : Rights.reply) else { return SyscallResult(status: .noRights) }
+        guard src.kind == .signal || src.kind == .line || mask & ~1 == 0 else { return SyscallResult(status: .invalid) }              // an endpoint has one bit
         guard case .pinned = Arena.pin(arena(src.kind), src.index, generation: src.objectGeneration) else { return SyscallResult(status: .revoked) }
         defer { Arena.unpin(arena(src.kind), src.index) }
         return SyscallResult(status: WaitSets.watch(set: Arena.data(arena(.waitSet), e.index), source: src.kind, sourceIndex: src.index,

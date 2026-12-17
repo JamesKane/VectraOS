@@ -224,6 +224,24 @@ extension Crucible {
         arch_timer_arm(at > now ? max(1, ticks(ofNanoseconds: at - now)) : 1)
     }
     static func stopTimer() { arch_timer_stop() }
+    static func lineConfigure(_ number: UInt64, slot: UInt64, level: Bool, activeLow: Bool) -> Bool {
+        guard number >= 32, number < 1020 else { return false }
+        let d = gicd()
+        arch_mmio_write32(d + 0x180 + (number / 32) * 4, 1 << UInt32(number % 32))                                  // ICENABLER: off while it is set up
+        arch_mmio_write32(d + 0x80 + (number / 32) * 4, arch_mmio_read32(d + 0x80 + (number / 32) * 4) | 1 << UInt32(number % 32))   // IGROUPR: group 1
+        let cfg = d + 0xc00 + (number / 16) * 4, shift = UInt32(number % 16) * 2 + 1
+        arch_mmio_write32(cfg, level ? arch_mmio_read32(cfg) & ~(1 << shift) : arch_mmio_read32(cfg) | 1 << shift)   // ICFGR: bit 1 edge
+        let prio = d + 0x400 + (number & ~3), pshift = UInt32(number % 4) * 8
+        arch_mmio_write32(prio, (arch_mmio_read32(prio) & ~(0xff << pshift)) | 0x80 << pshift)
+        let route = mpidrOf(0)
+        arch_mmio_write32(d + 0x6000 + number * 8, UInt32(truncatingIfNeeded: route & 0xff_ffff))                    // IROUTER: the boot core
+        arch_mmio_write32(d + 0x6000 + number * 8 + 4, UInt32(truncatingIfNeeded: (route >> 32) & 0xff))
+        return true
+    }
+    static func lineMask(_ number: UInt64, slot: UInt64, masked: Bool) {
+        guard number >= 32, number < 1020 else { return }
+        arch_mmio_write32(gicd() + (masked ? 0x180 : 0x100) + (number / 32) * 4, 1 << UInt32(number % 32))
+    }
     static func relax() {}
     static func syncCode(_ physical: UInt64) { arch_sync_icache(physical, 4096) }
     static var counterHz: UInt64 { arch_cntfrq() }

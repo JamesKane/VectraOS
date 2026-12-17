@@ -54,3 +54,20 @@ public func deviceRead32(_ address: UInt64) -> UInt64 {
     return deviceRead8(address) | deviceRead8(address + 1) << 8 | deviceRead8(address + 2) << 16 | deviceRead8(address + 3) << 24
 }
 public func deviceRead64(_ address: UInt64) -> UInt64 { deviceRead32(address) | deviceRead32(address + 4) << 32 }
+
+public enum Line {
+    /// A Line on interrupt `number` of the controller (a GIC interrupt id, an I/O APIC input): watch it in a Wait_Set (bit 0), `ack` after each event.
+    public static func make(_ lease: borrowing Handle, number: UInt64, level: Bool = true, activeLow: Bool = false) throws(Status) -> Handle {
+        let r = sys(Call.lease, 2, lease.raw, number, (level ? 1 : 0) | (activeLow ? 2 : 0))
+        try r.check()
+        return Handle(raw: r.r1)
+    }
+    /// Takes the event back and unmasks the interrupt (the device's own cause must have been cleared first).
+    public static func ack(_ line: borrowing Handle) throws(Status) { try sys(Call.lease, 3, line.raw).check() }
+    /// When the last interrupt came (ns, the kernel's clock), and how many have come.
+    public static func info(_ line: borrowing Handle) throws(Status) -> (time: UInt64, count: UInt64) {
+        let r = sys(Call.lease, 4, line.raw)
+        try r.check()
+        return (r.r1, r.r2)
+    }
+}

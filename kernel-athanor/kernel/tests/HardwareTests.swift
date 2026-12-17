@@ -10,11 +10,12 @@ extension Core {
         static func arena(_ k: Kind) -> UInt64 { arenas[Int(k.rawValue)] }
         static func setup(authority: UInt64) -> UInt64 {
             FrameTableTests.handoff(FrameTableTests.machine(freeMiB: 32)); _ = FrameTable.boot()
-            for k in [Kind.domain, .memory, .lease, .window] {
+            for k in [Kind.domain, .memory, .lease, .window, .line] {
                 arenas[Int(k.rawValue)] = FrameTable.alloc()!
                 _ = Arena.format(at: arenas[Int(k.rawValue)], bytes: 4096, kind: k)
             }
             table = FrameTable.alloc()!
+            _ = Lines.boot()
             _ = CapTable.format(at: table, bytes: 4096)
             rec = Domain.create()!
             Domain.setAuthority(rec, authority)
@@ -66,6 +67,28 @@ extension Core {
             #expect(Self.call(.vmProtect, d, map.r1, 4096, 1).status == .ok)
             #expect(Self.call(.vmUnmap, d, map.r1, 2 * 4096).status == .ok && Domain.mappingCount(Self.rec) == 0)
             #expect(FrameTable.freeFrames + 4 >= free)                                                  // tables only: no object frames were held or freed
+        }
+
+        @Test func aLineIsAnInterruptThatBecomesAnEventAndIsHeldUntilAcknowledged() throws {
+            _ = Self.setup(authority: Domain.authorityHardware)
+            let lease = Self.call(.lease, 0).r1
+            let l = Self.call(.lease, 2, lease, 40, 1)
+            #expect(l.status == .ok)
+            #expect(Self.call(.lease, 2, lease, 40, 1).status == .busy)                          // one line to an interrupt
+            #expect(Self.call(.lease, 2, lease, 5000, 0).status == .invalid)
+            let slot = try #require(Lines.slot(forNumber: 40))
+            guard case .entry(let entry) = CapTable.find(Self.table, Handle(raw: l.r1), kind: .line, need: Rights(bits: 0)) else { Issue.record("no line"); return }
+            let rec = Arena.data(Self.arena(.line), entry.index)
+            #expect(Signals.bits(rec) == 0)
+            Lines.fire(slot: slot)
+            #expect(Signals.bits(rec) == 1)
+            let info = Self.call(.lease, 4, l.r1)
+            #expect(info.status == .ok && info.r2 == 1 && info.r3 == 40)
+            #expect(Self.call(.lease, 3, l.r1).status == .ok && Signals.bits(rec) == 0)
+            Arena.destroy(Self.arena(.line), entry.index)                                         // the object ends (its domain ended)
+            #expect(Lines.slot(forNumber: 40) == nil)                                           // the number is free again
+            Lines.fire(slot: slot)                                                              // a late interrupt reaches nothing
+            #expect(Self.call(.lease, 2, lease, 40, 0).status == .ok)
         }
     }
 }

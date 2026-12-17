@@ -293,6 +293,22 @@ extension Crucible {
         let count = delta / 1_000_000_000 * lapicHz + delta % 1_000_000_000 * lapicHz / 1_000_000_000
         arch_mmio_write32(lapic(0x380), UInt32(truncatingIfNeeded: min(max(count, 1), 0xffff_ffff)))
     }
+    static let lineVectorBase: UInt64 = 50, ioapicBase: UInt64 = 0xfec0_0000
+    private static func ioapicWrite(_ index: UInt32, _ value: UInt32) {
+        arch_mmio_write32(ioapicBase, index); arch_mmio_write32(ioapicBase + 0x10, value)
+    }
+    private static func ioapicRead(_ index: UInt32) -> UInt32 { arch_mmio_write32(ioapicBase, index); return arch_mmio_read32(ioapicBase + 0x10) }
+    static func lineConfigure(_ number: UInt64, slot: UInt64, level: Bool, activeLow: Bool) -> Bool {
+        guard number < UInt64((ioapicRead(1) >> 16) & 0xff) + 1, slot < 8 else { return false }
+        let n = UInt32(number)
+        ioapicWrite(0x11 + 2 * n, UInt32(truncatingIfNeeded: Handoff.word(16)) << 24)                    // the boot core's APIC id
+        ioapicWrite(0x10 + 2 * n, UInt32(lineVectorBase + slot) | (level ? 1 << 15 : 0) | (activeLow ? 1 << 13 : 0) | 1 << 16)   // fixed, physical, masked
+        return true
+    }
+    static func lineMask(_ number: UInt64, slot: UInt64, masked: Bool) {
+        let n = UInt32(number), v = ioapicRead(0x10 + 2 * n)
+        ioapicWrite(0x10 + 2 * n, masked ? v | 1 << 16 : v & ~(1 << 16))
+    }
     static func stopTimer() {
         if hasTscDeadline { arch_wrmsr(0x6e0, 0) } else { arch_mmio_write32(lapic(0x380), 0) }
     }

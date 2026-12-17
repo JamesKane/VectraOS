@@ -45,6 +45,9 @@ enum Signals {
         while woken != 0 { let n = Thread.callNext(woken); Thread.setCallNext(woken, 0); _ = Scheduler.wake(woken); woken = n }
     }
 
+    /// Clears `bits` (a Line takes its bit back when it is acknowledged).
+    static func clear(_ s: UInt64, _ bits: UInt64) { lock(s); put(s, wBits, get(s, wBits) & ~bits); unlock(s) }
+
     /// Takes the bits of `mask`, or sleeps (`block`) or says WouldBlock.
     static func wait(_ s: UInt64, index: UInt64, generation: UInt64, mask: UInt64, deadline: UInt64, me: UInt64, core: Int) -> IpcOutcome {
         guard mask != 0 else { return .result(status: .invalid, r1: 0, r2: 0, r3: 0, r4: 0) }

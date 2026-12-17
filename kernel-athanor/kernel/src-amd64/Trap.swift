@@ -16,6 +16,9 @@ public func kernelTrap(_ frame: UInt64) {
     let vector = Crucible.readWord(frame + 15 * 8)
     if vector == Crucible.shootdownVector { Crucible.serviceFlush(); Crucible.endOfInterrupt(); return }
     if vector == Crucible.kickVector { Crucible.endOfInterrupt(); return }        // it woke the core; what it was for is in memory
+    if vector >= Crucible.lineVectorBase, vector < Crucible.lineVectorBase + Lines.slots {      // a wired interrupt: its Line (masked there first), then the end of the interrupt
+        Lines.fire(slot: vector - Crucible.lineVectorBase); Crucible.endOfInterrupt(); return
+    }
     if vector == 255 { return }                                                      // spurious: no end of interrupt
     if vector == Crucible.timerVector, Crucible.readWord(frame + 18 * 8) & 3 == 0 {   // the timer, in an idle core's `hlt`
         Crucible.stopTimer(); Crucible.endOfInterrupt(); return

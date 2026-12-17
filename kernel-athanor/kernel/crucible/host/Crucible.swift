@@ -112,6 +112,8 @@ extension Crucible {
     static func nanoseconds() -> UInt64 { unsafe clock }
     static func armTimer(atNanoseconds at: UInt64) { unsafe timerAt = at }
     static func stopTimer() { unsafe timerAt = 0 }
+    static func lineConfigure(_ number: UInt64, slot: UInt64, level: Bool, activeLow: Bool) -> Bool { number < 1024 }
+    static func lineMask(_ number: UInt64, slot: UInt64, masked: Bool) {}
     static func relax() {}
     static func syncCode(_ physical: UInt64) {}
     static var counterHz: UInt64 { 1_000_000_000 }
