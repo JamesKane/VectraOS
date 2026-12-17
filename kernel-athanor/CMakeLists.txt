@@ -2,6 +2,10 @@
 # -DCROI_KERNEL=athanor. Lifted from ../Athanor-workspace (IMPORTS.tsv): one Embedded Swift
 # module plus assembly, built by tools/build-kernel.sh with this build's toolchain. It runs
 # on QEMU virt (AArch64) through `-kernel`; the loader's handoff comes later (phase 1).
+if(CROI_ARCH STREQUAL "amd64")
+  include(${CMAKE_CURRENT_LIST_DIR}/amd64.cmake)
+  return()
+endif()
 if(NOT CROI_ARCH STREQUAL "arm64")
   message(FATAL_ERROR "CROI_KERNEL=athanor builds for arm64 only (Athanor has no other arch yet)")
 endif()

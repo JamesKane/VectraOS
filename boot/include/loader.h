@@ -40,6 +40,16 @@ uint32_t croi_arch_mmio_read32(uint64_t addr);
 void croi_arch_mmio_write32(uint64_t addr, uint32_t value);
 [[noreturn]] void croi_arch_enter_flat(uint64_t entry);
 #endif
+#if defined(__x86_64__)
+// The Athanor profile (amd64, boot/arch/amd64/enter_flat.S): the boot CPU's initial APIC id (named as arm64's MPIDR so the profile reads
+// alike), 32-bit memory-mapped register access, port I/O, and the flat entry (interrupts off, rdi = 0).
+uint64_t croi_arch_mpidr(void);
+uint32_t croi_arch_mmio_read32(uint64_t addr);
+void croi_arch_mmio_write32(uint64_t addr, uint32_t value);
+void croi_arch_outb(uint16_t port, uint8_t value);
+uint8_t croi_arch_inb(uint16_t port);
+[[noreturn]] void croi_arch_enter_flat(uint64_t entry);
+#endif
 
 // KASLR's fallback entropy when the firmware has no EFI_RNG_PROTOCOL: the
 // CPU's random number instruction (amd64 RDRAND, arm64 RNDR) if it has

@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Builds the Athanor kernel image for amd64 (QEMU q35 under edk2, entered by the loader's Athanor profile): ONE Embedded Swift module
+# (the core, the amd64 Crucible, the amd64 harness) plus the assembly. RAM_BASE is 0x1_0000_0000, as arm64's --board. Output:
+# $ATHANOR_OUT/athanor.elf (a fixed-address ET_EXEC; the objects are position independent so no 32-bit absolute relocation appears
+# above 4 GiB). Extra Swift sources may follow `--`.
+set -euo pipefail
+here="$(cd "$(dirname "$0")/.." && pwd)"
+tc="${ATHANOR_TOOLCHAIN_BIN:-$HOME/Library/Developer/Toolchains/swift-6.4.0-RELEASE.xctoolchain/usr/bin}"
+out="${ATHANOR_OUT:-$here/build/kernel-amd64}"; mkdir -p "$out"
+ram=0x100000000
+extra=(); if [ "${1:-}" = "--" ]; then shift; extra=("$@"); fi
+cflags=(-target x86_64-unknown-none-elf -mno-red-zone -mgeneral-regs-only -fPIE -ffreestanding -O2 -DRAM_BASE=$ram -I "$here/kernel/include")
+for s in start arch; do "$tc/clang" "${cflags[@]}" -c "$here/kernel/arch/amd64/$s.S" -o "$out/$s.o"; done
+"$tc/swiftc" -target x86_64-unknown-none-elf -enable-experimental-feature Embedded -enable-experimental-feature Lifetimes \
+  -parse-as-library -wmo -Osize -strict-memory-safety -Werror StrictMemorySafety -Werror EmbeddedRestrictions \
+  -Wwarning PerformanceHints -enforce-exclusivity=unchecked -Xfrontend -function-sections -Xfrontend -disable-stack-protector -module-name Kernel \
+  -Xcc -mno-red-zone -Xcc -mno-sse -Xcc -mno-mmx -Xcc -fPIE -I "$here/kernel/include" \
+  -c "$here"/lib/ring/src/Memory.swift "$here"/lib/object/src/*.swift "$here"/lib/memory/src/*.swift "$here"/lib/stream/src/*.swift \
+  "$here"/kernel/core/*.swift "$here"/kernel/crucible/amd64/*.swift "$here"/kernel/src-amd64/*.swift \
+  "$here"/kernel/src/Console.swift "$here"/kernel/src/HandoffReport.swift ${extra[@]+"${extra[@]}"} \
+  -o "$out/kernel.o"
+"$tc/ld.lld" -nostdlib --gc-sections --defsym=RAM_BASE=$ram -T "$here/kernel/arch/amd64/link.ld" -o "$out/athanor.elf" \
+  "$out/start.o" "$out/arch.o" "$out/kernel.o"
+echo "built $out/athanor.elf"

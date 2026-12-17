@@ -3,6 +3,22 @@
 #pragma once
 #include <stdint.h>
 
+#if defined(__x86_64__)
+// amd64's machine helpers (kernel/arch/amd64/arch.S).
+void arch_outb(uint16_t port, uint8_t value);
+uint8_t arch_inb(uint16_t port);
+void arch_zero_page(uint64_t physical);
+void arch_halt(void) __attribute__((noreturn));
+uint64_t arch_boot_pdpt(void);                  // the boot PDPT (1 GiB pages), the direct map's
+uint64_t arch_boot_pml4(void);
+uint64_t arch_dmap_pool(void);                  // 16 zeroed pages for page directories
+void arch_tlb_flush_all(void);
+void arch_invlpg(uint64_t address);
+void arch_set_cr3(uint64_t root);
+uint64_t arch_rdtsc(void);
+void arch_pause(void);
+#else
+
 uint64_t arch_core_index(void);                 // MPIDR_EL1.Aff0 (QEMU virt: the cpu number)
 uint64_t arch_midr(void);                       // MIDR_EL1: the core type
 uint64_t arch_mpidr(void);
@@ -83,3 +99,4 @@ uint64_t arch_thr_blob_end(void);
 uint64_t arch_timer_enabled(void);
 uint64_t arch_mc_blob_start(void);
 uint64_t arch_mc_blob_end(void);
+#endif

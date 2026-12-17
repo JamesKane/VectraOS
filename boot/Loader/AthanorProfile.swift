@@ -62,6 +62,7 @@ private struct Platform {
     return unsafe withPhysical(phys, size: length, body)
 }
 
+#if arch(arm64)
 /// The cores, GIC, PSCI conduit and watchdog from the MADT, FADT and GTDT. The MADT's GICC entries give the MPIDRs (masked to
 /// affinity, as the kernel compares them), in table order; the boot core, `bootMpidr`, is moved to index 0.
 @unsafe private func readPlatform(_ acpi: Acpi, bootMpidr: UInt64) -> Platform {
@@ -116,6 +117,43 @@ private func rawPut(_ uart: UInt64, _ text: StaticString) {
         croi_arch_mmio_write32(uart, UInt32(unsafe text.utf8Start[i]))
     }
 }
+#else
+/// The cores from the MADT: local APICs (type 0) and x2APICs (type 9) that are enabled, by APIC id in table order, the boot core moved to
+/// index 0; the local APIC's address (the MADT's, word at 36) goes in `gicd`, where the arm64 profile keeps its GIC distributor.
+@unsafe private func readPlatform(_ acpi: Acpi, bootMpidr: UInt64) -> Platform {
+    var platform = Platform()
+    if let madt = acpi.table("APIC") {
+        unsafe withTable(madt) { (t: RawSpan) in
+            platform.gicd = word(t, 36, 4)
+            var p = 44
+            while p + 2 <= t.byteCount, word(t, p + 1, 1) != 0 {
+                switch word(t, p, 1) {
+                case 0x00 where word(t, p + 4, 4) & 1 != 0 && platform.cores < athanorMaxCores:
+                    platform.mpidr[platform.cores] = word(t, p + 3, 1); platform.cores += 1
+                case 0x09 where word(t, p + 8, 4) & 1 != 0 && platform.cores < athanorMaxCores:
+                    platform.mpidr[platform.cores] = word(t, p + 4, 4); platform.cores += 1
+                default: break
+                }
+                p += Int(word(t, p + 1, 1))
+            }
+        }
+    }
+    for i in 0..<platform.cores where platform.mpidr[i] == bootMpidr {
+        platform.mpidr[i] = platform.mpidr[0]
+        platform.mpidr[0] = bootMpidr
+        break
+    }
+    return platform
+}
+
+/// COM1, for after boot services.
+private func rawPut(_ port: UInt64, _ text: StaticString) {
+    for i in 0..<text.utf8CodeUnitCount {
+        while croi_arch_inb(UInt16(truncatingIfNeeded: port + 5)) & 0x20 == 0 {}
+        croi_arch_outb(UInt16(truncatingIfNeeded: port), unsafe text.utf8Start[i])
+    }
+}
+#endif
 
 /// The Athanor profile's body, called from `croi_loader_main` in place of the croi `bootKernel`. Only returns by throwing.
 @unsafe func athanorBoot(
@@ -197,9 +235,17 @@ private func rawPut(_ uart: UInt64, _ text: StaticString) {
     guard let acpi = unsafe Acpi(systemTable: systemTable) else { throw .unsupported("no ACPI tables", 0) }
     var uart = croi_uart_t()
     if let dbg2 = acpi.dbg2Console() { uart = dbg2 } else if let spcr = acpi.spcrConsole() { uart = spcr }
+#if arch(arm64)
     guard uart.kind == CROI_UART_PL011 else { throw .unsupported("the console is not a PL011 UART (DBG2, SPCR)", UInt64(uart.kind)) }
     let frequency = croi_arch_cntfrq()
     let bootMpidr = croi_arch_mpidr() & 0xff00_ffffff
+#else
+    uart.base = 0x3f8                                                      // COM1 (q35, and PCs generally)
+    let t0 = croi_arch_counter()                                           // the TSC's rate, against firmware's own stall
+    boot.stall(20_000)
+    let frequency = (croi_arch_counter() - t0) * 50
+    let bootMpidr = croi_arch_mpidr() & 0xff
+#endif
     let platform = unsafe readPlatform(acpi, bootMpidr: bootMpidr)
     guard platform.cores > 0, platform.mpidr[0] == bootMpidr else { throw .unsupported("this core is not in the MADT", bootMpidr) }
     console.write("acpi: RSDP ")

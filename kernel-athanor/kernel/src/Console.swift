@@ -3,6 +3,15 @@
 import KernelC
 
 nonisolated(unsafe) var consoleLockWord: UInt64 = 0
+#if arch(x86_64)
+nonisolated(unsafe) var uartBase: UInt64 = 0x3f8             // COM1's port; the handoff's word 1
+
+func putc(_ c: UInt8) {
+    var spin = 0
+    while arch_inb(UInt16(truncatingIfNeeded: uartBase + 5)) & 0x20 == 0 && spin < 2_000_000 { spin += 1 }     // line status: transmit holding register empty
+    arch_outb(UInt16(truncatingIfNeeded: uartBase), c)
+}
+#else
 nonisolated(unsafe) var uartBase: UInt64 = 0x0900_0000       // QEMU virt's; the handoff's on a board
 
 func putc(_ c: UInt8) {
@@ -11,6 +20,7 @@ func putc(_ c: UInt8) {
     while arch_mmio_read32(uartBase + 0x18) & 0x20 != 0 && spin < 2_000_000 { spin += 1 }
     arch_mmio_write32(uartBase, UInt32(c))
 }
+#endif
 
 func putsRaw(_ s: StaticString) {
     var i = 0

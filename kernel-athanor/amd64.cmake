@@ -1,0 +1,50 @@
+# The Athanor kernel on amd64 (docs/athanor-rework-scope.md): built by tools/build-kernel-amd64.sh, started from an ESP by the UEFI
+# loader's Athanor profile under edk2 on QEMU q35, as arm64's --board image is on virt. Included by CMakeLists.txt for CROI_ARCH=amd64.
+set(ATHANOR_ELF ${CMAKE_BINARY_DIR}/athanor-amd64/athanor.elf)
+file(GLOB_RECURSE _athanor_sources CONFIGURE_DEPENDS
+     ${CMAKE_CURRENT_SOURCE_DIR}/kernel/*.swift ${CMAKE_CURRENT_SOURCE_DIR}/kernel/*.S
+     ${CMAKE_CURRENT_SOURCE_DIR}/kernel/*.h ${CMAKE_CURRENT_SOURCE_DIR}/kernel/*.ld
+     ${CMAKE_CURRENT_SOURCE_DIR}/lib/*.swift)
+add_custom_command(OUTPUT ${ATHANOR_ELF}
+  COMMAND ${CMAKE_COMMAND} -E env
+          ATHANOR_TOOLCHAIN_BIN=${CROI_TOOLCHAIN_DIR}/usr/bin ATHANOR_OUT=${CMAKE_BINARY_DIR}/athanor-amd64
+          ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-kernel-amd64.sh
+  DEPENDS ${_athanor_sources} ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-kernel-amd64.sh
+  COMMENT "Building the Athanor kernel for amd64")
+set(ATHANOR_BOOTFS ${CMAKE_BINARY_DIR}/athanor-bootfs.img)
+add_custom_command(OUTPUT ${ATHANOR_BOOTFS}
+  COMMAND ${VX} mkbootfs ${ATHANOR_BOOTFS} athanor/kernel.elf=${ATHANOR_ELF}
+  DEPENDS vx ${VX} ${ATHANOR_ELF}
+  COMMENT "Making the Athanor test bootfs")
+set(ATHANOR_CMDLINE "athanor.test=handoff athanor.answer=42")
+string(LENGTH "${ATHANOR_CMDLINE}" ATHANOR_CMDLINE_BYTES)
+file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/athanor-cmdline CONTENT "${ATHANOR_CMDLINE}\n")
+set(ATHANOR_ESP ${CMAKE_BINARY_DIR}/esp-athanor)
+add_custom_target(athanor-esp ALL
+  COMMAND ${CMAKE_COMMAND} -E make_directory ${ATHANOR_ESP}/EFI/BOOT ${ATHANOR_ESP}/croi
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+          $<TARGET_PROPERTY:loader-efi,CROI_EFI_FILE> ${ATHANOR_ESP}/EFI/BOOT/${CROI_EFI_BOOT_NAME}
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different ${ATHANOR_ELF} ${ATHANOR_ESP}/croi/kernel.elf
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different ${ATHANOR_BOOTFS} ${ATHANOR_ESP}/croi/bootfs.img
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_BINARY_DIR}/athanor-cmdline ${ATHANOR_ESP}/croi/cmdline
+  DEPENDS ${ATHANOR_ELF} ${ATHANOR_BOOTFS} loader-efi)
+
+find_program(ATHANOR_QEMU qemu-system-x86_64)
+if(ATHANOR_QEMU)
+  set(_boot ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh)
+  set(_env ATHANOR_ARCH=amd64)
+  add_test(NAME athanor-uefi-boot
+           COMMAND ${_boot} --rsdp --bootfs ${ATHANOR_BOOTFS} ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4
+                   "^athanor: platform from the loader's handoff: uart 0x0*3f8, 4 cores listed, TSC [0-9]+ Hz$"
+                   "^athanor: free RAM [0-9]+ MiB in [0-9]+ ranges .*, kernel layout ok$"
+                   "^athanor: cmdline ${ATHANOR_CMDLINE_BYTES} bytes: \"${ATHANOR_CMDLINE}\"$"
+                   "^athanor: amd64 slice 1 done$")
+  # EN-12: the checks can fail. A pattern that cannot appear must not.
+  add_test(NAME athanor-uefi-boot-control
+           COMMAND ${_boot} ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 "^athanor: no loader handoff$")
+  add_test(NAME athanor-uefi-boot-bootfs-control
+           COMMAND ${_boot} --bootfs ${ATHANOR_ELF} ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4)
+  set_tests_properties(athanor-uefi-boot-control athanor-uefi-boot-bootfs-control PROPERTIES WILL_FAIL TRUE)
+  set_tests_properties(athanor-uefi-boot PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_BOOT_SECONDS=60")
+  set_tests_properties(athanor-uefi-boot-control athanor-uefi-boot-bootfs-control PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_BOOT_SECONDS=15")
+endif()
