@@ -17,6 +17,8 @@
 enum WaitSets {
     static let slots: UInt64 = 63, maxEvents: UInt64 = 8, maxWatchers: UInt64 = 8
     static let watchersFrom: UInt64 = 16
+    /// Where a source's watcher entries start: a Domain's record keeps its mappings low, so its entries sit at the end (words 496 to 511).
+    static func entriesFrom(_ kind: Kind) -> UInt64 { kind == .domain ? 496 : watchersFrom }
     private static let wLock: UInt64 = 0, wFirst: UInt64 = 1, wLast: UInt64 = 2, wWaiter: UInt64 = 3, wUsed: UInt64 = 4, wFree: UInt64 = 5, wIndex: UInt64 = 6, wGen: UInt64 = 7
     private static let fActive: UInt64 = 1, fQueued: UInt64 = 2, fDead: UInt64 = 4
 
@@ -103,35 +105,35 @@ enum WaitSets {
 
     // MARK: a source's watcher entries (the caller holds the source's lock)
 
-    static func entryFree(_ src: UInt64) -> UInt64? {
+    static func entryFree(_ src: UInt64, from: UInt64 = watchersFrom) -> UInt64? {
         var i: UInt64 = 0
-        while i < maxWatchers { if Crucible.readWord(src + (watchersFrom + i * 2) * 8) == 0 { return i }; i += 1 }
+        while i < maxWatchers { if Crucible.readWord(src + (from + i * 2) * 8) == 0 { return i }; i += 1 }
         return nil
     }
-    static func entryFind(_ src: UInt64, setIndex: UInt64, slot: UInt64) -> UInt64? {
+    static func entryFind(_ src: UInt64, setIndex: UInt64, slot: UInt64, from: UInt64 = watchersFrom) -> UInt64? {
         var i: UInt64 = 0
-        while i < maxWatchers { if Crucible.readWord(src + (watchersFrom + i * 2) * 8) == (setIndex << 8 | slot) + 1 { return i }; i += 1 }
+        while i < maxWatchers { if Crucible.readWord(src + (from + i * 2) * 8) == (setIndex << 8 | slot) + 1 { return i }; i += 1 }
         return nil
     }
     /// Each watcher of `src` is told it is gone (the source's part 2).
-    static func sourceEnds(_ src: UInt64) {
+    static func sourceEnds(_ src: UInt64, from: UInt64 = watchersFrom) {
         var i: UInt64 = 0
         while i < maxWatchers {
-            let e0 = Crucible.readWord(src + (watchersFrom + i * 2) * 8), e1 = Crucible.readWord(src + (watchersFrom + i * 2 + 1) * 8)
-            Crucible.writeWord(src + (watchersFrom + i * 2) * 8, 0)
+            let e0 = Crucible.readWord(src + (from + i * 2) * 8), e1 = Crucible.readWord(src + (from + i * 2 + 1) * 8)
+            Crucible.writeWord(src + (from + i * 2) * 8, 0)
             if e0 != 0 { postDead(e0, e1) }
             i += 1
         }
     }
     /// The bits a source has set that `mask` asks for (its lock held): what a new watch is shown.
     private static func current(_ kind: Kind, _ rec: UInt64, _ mask: UInt64) -> UInt64 {
-        kind == .signal ? Signals.bits(rec) & mask : (Ipc.queued(rec) != 0 ? 1 & mask : 0)
+        kind == .signal ? Signals.bits(rec) & mask : kind == .domain ? (Domain.state(rec) == 2 ? 1 & mask : 0) : (Ipc.queued(rec) != 0 ? 1 & mask : 0)
     }
-    private static func lockSource(_ kind: Kind, _ rec: UInt64) { if kind == .signal { Signals.lockRecord(rec) } else { Ipc.lockRecord(rec) } }
-    private static func unlockSource(_ kind: Kind, _ rec: UInt64) { if kind == .signal { Signals.unlockRecord(rec) } else { Ipc.unlockRecord(rec) } }
+    private static func lockSource(_ kind: Kind, _ rec: UInt64) { if kind == .signal { Signals.lockRecord(rec) } else if kind == .domain { Domain.lockWatchers(rec) } else { Ipc.lockRecord(rec) } }
+    private static func unlockSource(_ kind: Kind, _ rec: UInt64) { if kind == .signal { Signals.unlockRecord(rec) } else if kind == .domain { Domain.unlockWatchers(rec) } else { Ipc.unlockRecord(rec) } }
     /// The ends of a set's registration in its source (the source's lock held).
-    private static func dropEntry(_ src: UInt64, setIndex: UInt64, slot: UInt64) {
-        if let i = entryFind(src, setIndex: setIndex, slot: slot) { Crucible.writeWord(src + (watchersFrom + i * 2) * 8, 0); Crucible.writeWord(src + (watchersFrom + i * 2 + 1) * 8, 0) }
+    private static func dropEntry(_ src: UInt64, setIndex: UInt64, slot: UInt64, from: UInt64) {
+        if let i = entryFind(src, setIndex: setIndex, slot: slot, from: from) { Crucible.writeWord(src + (from + i * 2) * 8, 0); Crucible.writeWord(src + (from + i * 2 + 1) * 8, 0) }
     }
 
     // MARK: watch
@@ -152,7 +154,7 @@ enum WaitSets {
             let r = reg(s, slot)
             if mask == 0 {
                 if Crucible.readWord(r) & fQueued != 0 { unlinkAt(s, slot) }
-                dropEntry(rec, setIndex: setIndex, slot: slot)
+                dropEntry(rec, setIndex: setIndex, slot: slot, from: entriesFrom(kind))
                 freeReg(s, slot)
             } else {
                 Crucible.writeWord(r + 4 * 8, mask); Crucible.writeWord(r + 6 * 8, cookie)
@@ -161,13 +163,13 @@ enum WaitSets {
         } else if mask != 0 {
             let n = get(s, wFree)
             if n == 0 { status = .limit }
-            else if let e = entryFree(rec) {
+            else if let e = entryFree(rec, from: entriesFrom(kind)) {
                 let slot = n - 1, r = reg(s, slot)
                 put(s, wFree, Crucible.readWord(r + 7 * 8)); put(s, wUsed, get(s, wUsed) + 1)
                 Crucible.writeWord(r, fActive); Crucible.writeWord(r + 8, UInt64(kind.rawValue)); Crucible.writeWord(r + 16, sourceIndex)
                 Crucible.writeWord(r + 24, sourceGeneration); Crucible.writeWord(r + 32, mask); Crucible.writeWord(r + 48, cookie)
                 Crucible.writeWord(r + 40, current(kind, rec, mask))                          // what is already set is shown
-                Crucible.writeWord(rec + (watchersFrom + e * 2) * 8, (setIndex << 8 | slot) + 1); Crucible.writeWord(rec + (watchersFrom + e * 2 + 1) * 8, setGen)
+                Crucible.writeWord(rec + (entriesFrom(kind) + e * 2) * 8, (setIndex << 8 | slot) + 1); Crucible.writeWord(rec + (entriesFrom(kind) + e * 2 + 1) * 8, setGen)
                 if Crucible.readWord(r + 40) != 0 { link(s, slot) }
             } else { status = .limit }
         }
@@ -250,7 +252,7 @@ enum WaitSets {
                 let base = Kernel.arena(kind)
                 if case .pinned = Arena.pin(base, Crucible.readWord(r + 16), generation: Crucible.readWord(r + 24)) {
                     let rec = Arena.data(base, Crucible.readWord(r + 16))
-                    lockSource(kind, rec); dropEntry(rec, setIndex: setIndex, slot: i); unlockSource(kind, rec)
+                    lockSource(kind, rec); dropEntry(rec, setIndex: setIndex, slot: i, from: entriesFrom(kind)); unlockSource(kind, rec)
                     Arena.unpin(base, Crucible.readWord(r + 16))
                 }
             }

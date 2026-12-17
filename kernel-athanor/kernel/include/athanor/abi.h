@@ -115,7 +115,7 @@ enum ath_call : uint32_t {
     ATH_CALL_SIGNAL_RAISE = 23,    // (signal, bits)
     ATH_CALL_SIGNAL_WAIT = 24,     // (signal, mask, deadline) -> the bits taken; a deadline is absolute nanoseconds (0: none; 1, always past: poll, WouldBlock)
     ATH_CALL_WAITSET_CREATE = 25,  // (0) -> set handle (GRANT, DESTROY, INSPECT, MANAGE, WAIT)
-    ATH_CALL_WAITSET_WATCH = 26,   // (set, source, mask, cookie): mask 0 unwatches; a Signal source needs WAIT, an Endpoint REPLY
+    ATH_CALL_WAITSET_WATCH = 26,   // (set, source, mask, cookie): mask 0 unwatches; a Signal source needs WAIT, an Endpoint REPLY, a Domain INSPECT (bit 0: the domain has ended; the domain is reaped when it fires)
     ATH_CALL_WAITSET_WAIT = 27,    // (set, buffer, capacity, deadline) -> count; events are 4 words: cookie, bits, kind | flags << 32 (1 = DEAD), 0
     ATH_CALL_DOMAIN_CREATE = 28,   // (flags: bit 0 LOG, bit 1 MINT_EXEC; only what the caller holds) -> domain handle (GRANT, DESTROY, INSPECT, MANAGE, KILL)
     ATH_CALL_DOMAIN_KILL = 29,     // (domain, code): ends the domain; needs KILL

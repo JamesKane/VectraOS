@@ -28,6 +28,9 @@ enum Domain {
         Crucible.writeWord(rec + 491 * 8, generation); Crucible.writeWord(rec + 492 * 8, badge); Crucible.writeWord(rec + 490 * 8, index + 1)
     }
     static func clearFaultBinding(_ rec: UInt64) { Crucible.writeWord(rec + 490 * 8, 0) }
+    /// The lock of the Domain's watcher entries (word 493; the entries are words 496 to 511): held while a watcher is added, dropped or told.
+    static func lockWatchers(_ rec: UInt64) { unsafe CoreWorld.lock(Crucible.pointer(rec + 493 * 8)) }
+    static func unlockWatchers(_ rec: UInt64) { unsafe CoreWorld.unlock(Crucible.pointer(rec + 493 * 8)) }
     static func state(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wState * 8) }
     static func setState(_ rec: UInt64, _ v: UInt64) { Crucible.writeWord(rec + wState * 8, v) }
     static func exitCode(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wExitCode * 8) }
@@ -56,6 +59,8 @@ enum Domain {
         guard let table = FrameTable.alloc(), CapTable.format(at: table, bytes: 4096) != nil else { FrameTable.free(rec); return nil }
         guard let root = Crucible.newRoot(tableFrame: { FrameTable.alloc() }) else { FrameTable.free(table); FrameTable.free(rec); return nil }
         Crucible.writeWord(rec + wTable * 8, table)
+        var z: UInt64 = 493
+        while z < 512 { Crucible.writeWord(rec + z * 8, 0); z += 1 }                          // the watcher lock and entries
         Crucible.writeWord(rec + wRoot * 8, root); Crucible.writeWord(rec + wCount * 8, 0); Crucible.writeWord(rec + wLock * 8, 0)
         SupportPage.map(into: root)
         return rec
@@ -84,6 +89,7 @@ enum Domain {
     /// and the table stay until the arena object ends (`release`), for the handles that still name them.
     static func reap(_ rec: UInt64, depth: UInt64 = 0) {
         guard unsafe NativeWorld.exchange(Crucible.pointer(rec + wState * 8), 2, .acqRel) != 2 else { return }
+        defer { lockWatchers(rec); var e: UInt64 = 0; while e < WaitSets.maxWatchers { WaitSets.post(Crucible.readWord(rec + (496 + e * 2) * 8), Crucible.readWord(rec + (497 + e * 2) * 8), bits: 1); e += 1 }; unlockWatchers(rec) }
         Crucible.activateBoot()
         while mappingCount(rec) > 0 { _ = unmapLocked(rec, va: mapping(rec, 0).va, pages: mapping(rec, 0).pages) }
         Crucible.destroyRoot(root(rec), release: { FrameTable.free($0) })
@@ -117,6 +123,7 @@ enum Domain {
 
     /// Part 2 of the domain object's destroy: the record and the table go once the domain has been reaped (one that still runs is left, as a thread is).
     static func release(_ rec: UInt64) {
+        lockWatchers(rec); WaitSets.sourceEnds(rec, from: 496); unlockWatchers(rec)
         guard state(rec) == 2 else { return }
         FrameTable.free(capTable(rec)); FrameTable.free(rec)
     }

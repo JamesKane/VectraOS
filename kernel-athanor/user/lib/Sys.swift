@@ -15,6 +15,7 @@ enum Call {
     static let addrWait: UInt64 = 14, addrWake: UInt64 = 15, ipcCall: UInt64 = 16, ipcRecv: UInt64 = 17, ipcReply: UInt64 = 18, ipcReplyRecv: UInt64 = 19
     static let endpointCreate: UInt64 = 20, badgeMint: UInt64 = 21, domainCreate: UInt64 = 28, domainKill: UInt64 = 29, faultBind: UInt64 = 30
     static let domainInfo: UInt64 = 31, logWrite: UInt64 = 32
+    static let signalCreate: UInt64 = 22, signalRaise: UInt64 = 23, signalWait: UInt64 = 24, waitsetCreate: UInt64 = 25, waitsetWatch: UInt64 = 26, waitsetWait: UInt64 = 27
 }
 
 enum Prot { static let read: UInt64 = 1, write: UInt64 = 2, exec: UInt64 = 4 }

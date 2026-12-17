@@ -105,11 +105,17 @@ func serveBootstrap(_ child: Child, _ buffer: UInt64, extra: UInt64 = 0) -> UInt
     return 0
 }
 
-/// Waits until the domain has ended and returns its exit code (domain_info; no waiting object for a domain yet).
+nonisolated(unsafe) var exitSet: UInt64 = 0
+nonisolated(unsafe) var exitEvents: (UInt64, UInt64, UInt64, UInt64) = (0, 0, 0, 0)
+
+/// Waits until the domain has ended (a Wait_Set watching it) and returns its exit code.
 func exitCode(of domain: UInt64) -> UInt64 {
+    if exitSet == 0 { let s = sys(Call.waitsetCreate); if s.status != 0 { return 0xdead }; exitSet = s.r1 }
+    if sys(Call.waitsetWatch, exitSet, domain, 1, domain).status != 0 { return 0xdead }
     while true {
         let info = sys(Call.domainInfo, domain)
-        if info.status == 0, info.r1 == 2 { return info.r2 }
+        if info.status == 0, info.r1 == 2 { _ = sys(Call.waitsetWatch, exitSet, domain, 0, 0); return info.r2 }
+        _ = sys(Call.waitsetWait, exitSet, address(of: &exitEvents), 1, 0)
     }
 }
 
