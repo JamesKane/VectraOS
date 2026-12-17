@@ -156,6 +156,24 @@ enum FrameTable {
     }
 
     /// Gives an allocated frame back. A frame that is not allocated (free, reserved, in a hole) is refused: `false`.
+    /// `n` frames at consecutive addresses, zeroed (an arena is reached by arithmetic, so it needs them). The frames are taken one by one and
+    /// are consecutive while the free list is untouched (boot, before anything else allocates); otherwise `nil`, and everything is given back.
+    static func allocRun(_ n: UInt64) -> UInt64? {
+        guard n > 0 else { return nil }
+        var lo: UInt64 = ~0, hi: UInt64 = 0, taken: UInt64 = 0, chain: UInt64 = 0
+        while taken < n, let f = alloc() {
+            Crucible.writeWord(f, chain); chain = f                                          // the frames are linked through their own first word
+            lo = min(lo, f); hi = max(hi, f); taken += 1
+        }
+        let run = taken == n && (hi - lo) / pageBytes + 1 == n
+        while chain != 0 {
+            let next = Crucible.readWord(chain)
+            if run { Crucible.writeWord(chain, 0) } else { free(chain) }
+            chain = next
+        }
+        return run ? lo : nil
+    }
+
     @discardableResult static func free(_ pa: UInt64) -> Bool {
         let a = recordAddress(pa)
         lock(); defer { unlock() }

@@ -34,6 +34,8 @@ enum Arena {
         return capacity
     }
 
+    /// How many frames the arena spans.
+    static func frames(_ base: UInt64) -> UInt64 { (headerBytes + capacity(base) * slotBytes + 4095) / 4096 }
     static func capacity(_ base: UInt64) -> UInt64 { Crucible.readWord(base + wCapacity * 8) }
     static func slot(_ base: UInt64, _ index: UInt64) -> UInt64 { base + headerBytes + index * slotBytes }
     private static func ptr(_ base: UInt64, _ index: UInt64) -> UnsafeMutableRawPointer { unsafe Crucible.pointer(slot(base, index)) }

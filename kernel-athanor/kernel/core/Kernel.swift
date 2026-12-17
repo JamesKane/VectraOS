@@ -27,11 +27,14 @@ enum Kernel {
     static func arena(_ k: Kind) -> UInt64 { Crucible.readWord(unsafe arenaTable + UInt64(k.rawValue) * 8) }
 
     /// Makes an arena for each kind that has objects so far. `false` when a frame is missing.
+    /// Frames an arena spans: 8 frames hold 511 objects of a kind.
+    static let arenaFrames: UInt64 = 8
+
     static func boot() -> Bool {
         guard let t = FrameTable.alloc() else { return false }
         guard Wait.boot() else { return false }
         for k in [Kind.domain, .memory, .thread, .schedContext, .endpoint, .signal, .waitSet] {
-            guard let f = FrameTable.alloc(), Arena.format(at: f, bytes: 4096, kind: k) != nil else { return false }
+            guard let f = FrameTable.allocRun(arenaFrames), Arena.format(at: f, bytes: arenaFrames * 4096, kind: k) != nil else { return false }
             Crucible.writeWord(t + UInt64(k.rawValue) * 8, f)
         }
         unsafe arenaTable = t
@@ -119,7 +122,8 @@ extension Kernel {
                 }
                 i += 1
             }
-            FrameTable.free(base)
+            var fr: UInt64 = 0
+            while fr < Arena.frames(base) { FrameTable.free(base + fr * 4096); fr += 1 }
         }
         FrameTable.free(unsafe arenaTable)
         Wait.shutdown()
