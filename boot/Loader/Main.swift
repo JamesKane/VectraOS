@@ -383,7 +383,7 @@ private func mapping(
 
 /// The GOP's current mode as a croi framebuffer; format CROI_PIXEL_NONE if
 /// there's no GOP or it has no linear framebuffer (Blt only).
-@unsafe private func findFramebuffer(_ boot: BootServices) -> croi_framebuffer_t {
+@unsafe func findFramebuffer(_ boot: BootServices) -> croi_framebuffer_t {
     var framebuffer = croi_framebuffer_t()
     guard let gop = try? unsafe boot.locateProtocol(.graphicsOutput, as: EFI_GRAPHICS_OUTPUT_PROTOCOL.self),
           let mode = unsafe gop.pointee.Mode, let info = unsafe mode.pointee.Info

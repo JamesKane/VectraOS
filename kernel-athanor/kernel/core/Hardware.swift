@@ -70,6 +70,8 @@ enum Hardware {
             return SyscallResult(status: .ok, r1: h.raw)
         case 2, 3, 4:
             return line(table, arena, op: op, a1, a2, a3)
+        case 8:
+            return platform(table, arena, lease: a1, what: a2)
         case 5, 6, 7:
             return stream(table, arena, domain: domain, op: op, a1, a2, a3, a4, a5)
         default:
@@ -192,6 +194,20 @@ enum Lines {
         Signals.clear(rec, 1)
         let number = Crucible.readWord(rec + 5 * 8)
         if let slot = slot(forNumber: number) { Crucible.lineMask(number, slot: slot, masked: false) }
+    }
+}
+
+extension Hardware {
+    /// lease op 8 PLATFORM(lease, what): facts of the machine the loader found. what 0: the boot framebuffer -> base, size, and one word of width,
+    /// height, stride (16 bits each) and format << 48 (1 RGBX, 2 BGRX); `invalid` when there is none.
+    static func platform(_ table: UInt64, _ arena: (Kind) -> UInt64, lease: UInt64, what: UInt64) -> SyscallResult {
+        let (s, e) = CapTable.resolve(table, Handle(raw: lease), kind: .lease, need: .inspect, arena: arena)
+        guard s == .ok, let e else { return SyscallResult(status: s) }
+        Arena.unpin(arena(.lease), e.index)
+        guard what == 0, Handoff.isPresent, Handoff.word(32) != 0 else { return SyscallResult(status: .invalid) }
+        let size = Handoff.word(34), line = Handoff.word(35)
+        let packed = (size & 0xffff) | (size >> 32 & 0xffff) << 16 | (line & 0xffff) << 32 | (line >> 32 & 0xff) << 48
+        return SyscallResult(status: .ok, r1: Handoff.word(32), r2: Handoff.word(33), r3: packed)
     }
 }
 

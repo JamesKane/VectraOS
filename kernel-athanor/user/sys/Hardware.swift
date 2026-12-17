@@ -103,3 +103,18 @@ public enum Stream {
 /// One access of a device register's own width (1, 2, 4 or 8 bytes, aligned).
 public func mmioRead(_ address: UInt64, width: Int) -> UInt64 { ath_mmio_read(address, UInt64(width)) }
 public func mmioWrite(_ address: UInt64, width: Int, _ value: UInt64) { ath_mmio_write(address, UInt64(width), value) }
+
+/// The boot framebuffer the loader found (the root lease asks): where it is, its size and its pixels.
+public struct Framebuffer {
+    public var base: UInt64, size: UInt64
+    public var width: UInt64, height: UInt64, stride: UInt64
+    public var bgr: Bool                                       // byte 0 is blue (format 2); else red (format 1)
+}
+
+extension Lease {
+    public static func framebuffer(_ lease: borrowing Handle) throws(Status) -> Framebuffer {
+        let r = sys(Call.lease, 8, lease.raw, 0)
+        try r.check()
+        return Framebuffer(base: r.r1, size: r.r2, width: r.r3 & 0xffff, height: r.r3 >> 16 & 0xffff, stride: r.r3 >> 32 & 0xffff, bgr: r.r3 >> 48 == 2)
+    }
+}

@@ -329,6 +329,12 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64) {
     if taiStart != 0 { die(taiStart + 260, domain) }
     let taiExit = exitCode(of: taiChild.domain)
     if taiExit != 0 { die(0x7000 + taiExit, domain) }
+    let (fbChild, whyF) = spawn("athanor/fbprobe", me: domain, sched: sched.r1, faults: ep.r1, authority: 5)
+    if whyF != 0 { die(whyF + 270, domain) }
+    let fbStart = launch(fbChild)
+    if fbStart != 0 { die(fbStart + 280, domain) }
+    let fbExit = exitCode(of: fbChild.domain)
+    if fbExit != 0 { die(0x8000 + fbExit, domain) }
     die(Step.ok, domain)
 }
 

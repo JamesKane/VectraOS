@@ -30,7 +30,7 @@ else
   qemu-system-aarch64 -machine virt,acpi=on,gic-version=3,virtualization=on -accel tcg -cpu max -smp "$cores" -m 6G \
     -display none -monitor none -serial "file:$log" -no-reboot \
     -drive "if=pflash,format=raw,readonly=on,file=$edk2/aarch64/QEMU_EFI-pflash.raw" -drive "if=pflash,format=raw,file=$work/vars.raw" \
-    -drive "if=none,format=raw,file=fat:rw:$esp,id=esp" -device virtio-blk-pci,drive=esp -device edu -drive "if=none,format=raw,file=$data,id=d0" -device virtio-blk-pci,drive=d0 >/dev/null 2>&1 &
+    -drive "if=none,format=raw,file=fat:rw:$esp,id=esp" -device virtio-blk-pci,drive=esp -device edu -device ramfb -drive "if=none,format=raw,file=$data,id=d0" -device virtio-blk-pci,drive=d0 >/dev/null 2>&1 &
 fi
 qpid=$!
 if [ -n "$bootfs" ]; then

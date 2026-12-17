@@ -7,8 +7,9 @@
 //   { u64 base, u64 size, u32 type, u32 0 } covering the machine's memory as the firmware map left it: type 1 is free RAM, 9 the
 //   kernel's own (the two GiB of its layout, RAM_BASE and the next), 11 bootfs, any other the loader's reserved or device memory.
 //   14 the ACPI RSDP's physical address (0: none; the tables are firmware's memory, which the kernel does not map yet: devmgr reads them),
-//   15 the kernel command line's physical address (0: none): a NUL-terminated string at RAM_BASE + 0x10100, at most 3839 bytes, its
+//   15 the kernel command line's physical address (0: none): a NUL-terminated string at RAM_BASE + 0x10200, at most 3839 bytes, its
 //   trailing white space dropped, in the kernel's mapped RAM.
+//   32 the boot framebuffer's physical address (0: none), 33 its size in bytes, 34 width | height << 32 (pixels), 35 stride (pixels a line) | format << 32 (1 RGBX, 2 BGRX, 3 bit masks: not supported here).
 // RAM_BASE and USER_PA come from the build (tools/build-kernel.sh).
 #pragma once
 #define HANDOFF (RAM_BASE + 0x10000)

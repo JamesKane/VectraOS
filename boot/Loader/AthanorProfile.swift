@@ -27,8 +27,8 @@ private let athanorMagic: UInt64 = 0x3152_4f4e_4854_4100  // "\0ATHNOR1"
 private let athanorMaxCores = 16
 /// The range table (handoff.h, words 12 and 13) sits in the handoff's 64 KiB, after its words: [0x11000, 0x80000).
 /// The command line (word 15) sits between the handoff's words and the range table.
-private let athanorCmdlineAt: UInt64 = 0x10100
-private let athanorCmdlineMax: UInt64 = 0x11000 - 0x10100 - 1
+private let athanorCmdlineAt: UInt64 = 0x10200
+private let athanorCmdlineMax: UInt64 = 0x11000 - 0x10200 - 1
 private let athanorRangeTableAt: UInt64 = 0x11000
 private let athanorRangeTableBytes: UInt64 = 0x80000 - 0x11000
 
@@ -247,6 +247,7 @@ private func rawPut(_ port: UInt64, _ text: StaticString) {
     let bootMpidr = croi_arch_mpidr() & 0xff
 #endif
     let platform = unsafe readPlatform(acpi, bootMpidr: bootMpidr)
+    let framebuffer = unsafe findFramebuffer(boot)
     guard platform.cores > 0, platform.mpidr[0] == bootMpidr else { throw .unsupported("this core is not in the MADT", bootMpidr) }
     console.write("acpi: RSDP ")
     console.write(hex: acpi.rsdp)
@@ -279,7 +280,13 @@ private func rawPut(_ port: UInt64, _ text: StaticString) {
 
     // The handoff: words at RAM_BASE + 0x10000 (handoff.h); the magic last.
     let handoff = unsafe UnsafeMutablePointer<UInt64>(bitPattern: UInt(athanorRam + 0x10000))!
-    for i in 0..<(16 + athanorMaxCores) { unsafe handoff[i] = 0 }
+    for i in 0..<(16 + athanorMaxCores + 8) { unsafe handoff[i] = 0 }
+    if framebuffer.format != CROI_PIXEL_NONE {                              // words 32 to 37: the boot framebuffer (handoff.h)
+        unsafe handoff[32] = framebuffer.base
+        unsafe handoff[33] = framebuffer.size
+        unsafe handoff[34] = UInt64(framebuffer.width) | UInt64(framebuffer.height) << 32
+        unsafe handoff[35] = UInt64(framebuffer.stride) | UInt64(framebuffer.format) << 32
+    }
     unsafe handoff[1] = uart.base
     unsafe handoff[2] = platform.smc
     unsafe handoff[3] = UInt64(platform.cores)
