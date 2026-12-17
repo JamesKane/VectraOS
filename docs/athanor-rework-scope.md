@@ -439,3 +439,13 @@ now, with `Crucible.pointer` for atomics): every way a handle can be wrong, a re
 object's destruction revoking every handle in O(1), a pin holding the slot until the step ends, both retirements, full
 table and arena. **Not yet:** the trap entry and the calls from EL0 (the image's harness still has its own `svc`
 handlers; replacing them is slices 4 to 8), the per-domain lock, and the call-by-number dispatch table.
+
+**Slice 3b (2026-12-17): the ABI's calls from EL0.** `core/Syscall.swift` dispatches the four `cap_*` calls from registers (number,
+three arguments in; status and three results out; 0, retired or unmade numbers answer `unsupported`) and has host checks.
+The image's lower-EL trap hands an `svc` to it while `abiMode` is set (the harness's own call numbers are not the ABI's, so
+the harness's dispatcher is untouched until slices 4 to 8 replace it). `arch/arm64/abi_test.S` is an EL0 program that makes
+17 checks through `svc` with the numbers of `abi.h` (a stale, null, wrong, dead-object and over-asking handle among them) and
+reports through call 0xff, which exists for the test only; `arch_run_user` / `arch_leave_user` let the boot core run it and
+carry on booting. `athanor-uefi-boot` checks "17 of 17", a control expects "16 of 17" and must fail; the whole athanor ctest
+set (8 tests) runs in 97 s. No man page yet: the calls' pages come with the Athanor manual (D86 applies from the merge);
+the athanor kernel is not what `vx man` documents today. **Next:** per-domain lock and `Domain` (slice 4), then Thread, scheduler and timer (5).

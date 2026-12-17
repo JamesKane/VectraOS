@@ -65,3 +65,9 @@ void arch_dsb_sy(void);
 // Slice 2: the direct map. The boot level-1 table, and a pool of 16 zeroed pages for level-2 tables (4096 bytes each).
 uint64_t arch_l1_table(void);
 uint64_t arch_dmap_pool(void);
+
+// Slice 3b: a program at EL0 that returns to the caller when it ends (arch_leave_user, from its exception).
+void arch_run_user(uint64_t entry, uint64_t user_sp);
+void arch_leave_user(void) __attribute__((noreturn));
+uint64_t arch_abi_blob_start(void);
+uint64_t arch_abi_blob_end(void);

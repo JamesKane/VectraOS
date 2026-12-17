@@ -52,6 +52,7 @@ public func kernelMain(_ core: UInt64) {
     coresOnline = started
     reportHandoffMemory()
     bootFrameTable()
+    abiSelfTest()
     console {
         putsRaw("gic: "); putDecRaw(rd(gicReadyAddress)); putsRaw(" of "); putDecRaw(started)
         putsRaw(" cores took an SGI sent to themselves (GICD "); putHexRaw(gicd()); putsRaw(", GICR "); putHexRaw(gicr())

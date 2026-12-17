@@ -69,6 +69,7 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
                    "^athanor: 4 cores online" "^athanor: platform from the loader's handoff: uart .*, 4 cores listed"
                    "^athanor: free RAM [0-9]+ MiB in [0-9]+ ranges .*, kernel layout ok$"
                    "^athanor: frame table: [0-9]+ frames, [0-9]+ free, [0-9]+ reserved, table [0-9]+ bytes at 0x[0-9a-f]+, 256 frames taken, dirtied, freed, taken zeroed and freed, balanced$"
+                   "^athanor: EL0 ABI test: 17 of 17 checks passed$"
                    "^athanor: cmdline ${ATHANOR_CMDLINE_BYTES} bytes: \"${ATHANOR_CMDLINE}\"$")
   # EN-12: the checks can fail. Without a handoff the kernel says so; this expects that line and must not get it.
   add_test(NAME athanor-uefi-boot-control
@@ -78,6 +79,10 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
   add_test(NAME athanor-uefi-boot-cmdline-control
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4
                    "^athanor: cmdline [0-9]+ bytes: \"athanor.test=something-else\"$")
+  # ... the EL0 program's count is checked against a wrong one ...
+  add_test(NAME athanor-uefi-boot-abi-control
+           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4
+                   "^athanor: EL0 ABI test: 16 of 17 checks passed$")
   # ... the frame table's exercise is checked against one that failed ...
   add_test(NAME athanor-uefi-boot-frames-control
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4
@@ -85,8 +90,8 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
   # ... and the bootfs lines are checked against a file that is not the ESP's bootfs.
   add_test(NAME athanor-uefi-boot-bootfs-control
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh --bootfs ${ATHANOR_BOARD_ELF} ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4)
-  set_tests_properties(athanor-uefi-boot-control athanor-uefi-boot-bootfs-control athanor-uefi-boot-cmdline-control athanor-uefi-boot-frames-control PROPERTIES WILL_FAIL TRUE)
+  set_tests_properties(athanor-uefi-boot-control athanor-uefi-boot-bootfs-control athanor-uefi-boot-cmdline-control athanor-uefi-boot-frames-control athanor-uefi-boot-abi-control PROPERTIES WILL_FAIL TRUE)
   # A boot takes about 6 s on a quiet machine; the cap is generous. The control can only fail, so it waits less.
   set_tests_properties(athanor-uefi-boot PROPERTIES ENVIRONMENT ATHANOR_BOOT_SECONDS=60)
-  set_tests_properties(athanor-uefi-boot-control athanor-uefi-boot-bootfs-control athanor-uefi-boot-cmdline-control athanor-uefi-boot-frames-control PROPERTIES ENVIRONMENT ATHANOR_BOOT_SECONDS=15)
+  set_tests_properties(athanor-uefi-boot-control athanor-uefi-boot-bootfs-control athanor-uefi-boot-cmdline-control athanor-uefi-boot-frames-control athanor-uefi-boot-abi-control PROPERTIES ENVIRONMENT ATHANOR_BOOT_SECONDS=15)
 endif()

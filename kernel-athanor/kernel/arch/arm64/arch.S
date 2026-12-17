@@ -268,3 +268,55 @@ arch_dmap_pool:
 dmap_pool:
     .space  4096 * 16
 .text
+
+// ---- slice 3b: calls from EL0 ----
+// void arch_run_user(entry, user_sp): enters EL0 and RETURNS (to this call's caller) when the program ends in arch_leave_user.
+// The callee-saved registers and the stack pointer wait in user_save: one boot-core test runs at a time.
+.globl arch_run_user
+arch_run_user:
+    adrp    x2, user_save
+    add     x2, x2, :lo12:user_save
+    stp     x19, x20, [x2, #0]
+    stp     x21, x22, [x2, #16]
+    stp     x23, x24, [x2, #32]
+    stp     x25, x26, [x2, #48]
+    stp     x27, x28, [x2, #64]
+    stp     x29, x30, [x2, #80]
+    mov     x3, sp
+    str     x3, [x2, #96]
+    mov     x2, #2                           // CNTKCTL_EL1.EL0VCTEN
+    msr     cntkctl_el1, x2
+    msr     elr_el1, x0
+    msr     sp_el0, x1
+    mov     x2, #0x80
+    msr     spsr_el1, x2                     // EL0t, IRQs masked
+    isb
+    eret
+.globl arch_leave_user
+arch_leave_user:                              // from the exception's kernel stack: back to arch_run_user's caller
+    adrp    x2, user_save
+    add     x2, x2, :lo12:user_save
+    ldp     x19, x20, [x2, #0]
+    ldp     x21, x22, [x2, #16]
+    ldp     x23, x24, [x2, #32]
+    ldp     x25, x26, [x2, #48]
+    ldp     x27, x28, [x2, #64]
+    ldp     x29, x30, [x2, #80]
+    ldr     x3, [x2, #96]
+    mov     sp, x3
+    ret
+.globl arch_abi_blob_start
+arch_abi_blob_start:
+    adrp    x0, abi_blob_start
+    add     x0, x0, :lo12:abi_blob_start
+    ret
+.globl arch_abi_blob_end
+arch_abi_blob_end:
+    adrp    x0, abi_blob_end
+    add     x0, x0, :lo12:abi_blob_end
+    ret
+.section .bss.user_save, "aw", %nobits
+.balign 16
+user_save:
+    .space  128
+.text
