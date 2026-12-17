@@ -26,6 +26,9 @@ private let athanorBlock: UInt64 = 0x4000_0000
 private let athanorMagic: UInt64 = 0x3152_4f4e_4854_4100  // "\0ATHNOR1"
 private let athanorMaxCores = 16
 /// The range table (handoff.h, words 12 and 13) sits in the handoff's 64 KiB, after its words: [0x11000, 0x80000).
+/// The command line (word 15) sits between the handoff's words and the range table.
+private let athanorCmdlineAt: UInt64 = 0x10100
+private let athanorCmdlineMax: UInt64 = 0x11000 - 0x10100 - 1
 private let athanorRangeTableAt: UInt64 = 0x11000
 private let athanorRangeTableBytes: UInt64 = 0x80000 - 0x11000
 
@@ -138,7 +141,22 @@ private func rawPut(_ uart: UInt64, _ text: StaticString) {
     // bootfs.img, if the ESP has one, at the start of the third GiB: the kernel's own two are its layout's, and it maps this one.
     let bootfsAt = athanorRam + 2 * athanorBlock
     let bootfsSize = try unsafe volume.readInto(Slots.bootfsPath(.a), at: bootfsAt, type: CroiMemoryType.bootfs) ?? 0
+    let cmdline = try unsafe volume.readIntoPool(Slots.cmdlinePath(.a))
     _ = consume volume  // its deinit calls firmware: it closes before ExitBootServices
+    // The command line, into the handoff's page after its words, NUL-terminated, white space trimmed from the end.
+    let cmdlineAt = athanorRam + athanorCmdlineAt
+    var cmdlineLength = 0
+    if let cmdline = unsafe cmdline {
+        let text = unsafe cmdline.buffer.assumingMemoryBound(to: UInt8.self)
+        var length = unsafe cmdline.size
+        while length > 0, unsafe text[length - 1] <= 0x20 { length -= 1 }
+        guard UInt64(length) <= athanorCmdlineMax else { throw .unsupported("the kernel command line is longer than the handoff's room", UInt64(length)) }
+        let destination = unsafe UnsafeMutablePointer<UInt8>(bitPattern: UInt(cmdlineAt))!
+        for i in 0..<length { unsafe destination[i] = text[i] }
+        unsafe destination[length] = 0
+        cmdlineLength = length
+        unsafe boot.freePool(cmdline.buffer)
+    }
     let (entry, imageEnd) = try unsafe withPhysical(UInt64(UInt(bitPattern: file.buffer)), size: file.size) {
         (bytes: RawSpan) throws(LoaderError) -> (UInt64, UInt64) in
         let elf: ElfImage
@@ -184,6 +202,11 @@ private func rawPut(_ uart: UInt64, _ text: StaticString) {
     let bootMpidr = croi_arch_mpidr() & 0xff00_ffffff
     let platform = unsafe readPlatform(acpi, bootMpidr: bootMpidr)
     guard platform.cores > 0, platform.mpidr[0] == bootMpidr else { throw .unsupported("this core is not in the MADT", bootMpidr) }
+    console.write("acpi: RSDP ")
+    console.write(hex: acpi.rsdp)
+    console.write(", cmdline ")
+    console.write(decimal: UInt64(cmdlineLength))
+    console.write(" bytes\n")
     console.write("platform: uart ")
     console.write(hex: uart.base)
     console.write(platform.smc != 0 ? ", psci smc, cores " : ", psci hvc, cores ")
@@ -222,6 +245,8 @@ private func rawPut(_ uart: UInt64, _ text: StaticString) {
     unsafe handoff[9] = platform.gicr
     unsafe handoff[10] = bootfsSize > 0 ? bootfsAt : 0
     unsafe handoff[11] = UInt64(bootfsSize)
+    unsafe handoff[14] = acpi.rsdp
+    unsafe handoff[15] = cmdlineLength > 0 ? cmdlineAt : 0
     for i in 0..<platform.cores { unsafe handoff[16 + i] = platform.mpidr[i] }
     unsafe handoff[0] = athanorMagic
     console.write("athanor profile: starting kernel\n")

@@ -3,6 +3,9 @@
 // is what the memory manager takes over from it, and bootfs is what userboot will read.
 import KernelC
 
+/// One byte of RAM the kernel maps (the command line is a string, not words).
+private func rdByte(_ a: UInt64) -> UInt8 { UInt8(truncatingIfNeeded: rd(a & ~7) >> ((a & 7) * 8)) }
+
 private let rangeTypeFree: UInt64 = 1
 private let rangeTypeKernel: UInt64 = 9
 private let rangeTypeBootfs: UInt64 = 11
@@ -30,6 +33,9 @@ func reportHandoffMemory() {
     }
     var sum: UInt64 = 0, at = bootfs   // before the console's lock: bootfs may be large
     while bootfs != 0, at + 8 <= bootfs + bootfsSize { sum = sum &+ rd(at); at += 8 }
+    let rsdp = loaderWord(14), cmdline = loaderWord(15)
+    var cmdlineLength: UInt64 = 0   // before the console's lock
+    while cmdline != 0, cmdlineLength < 4096, rdByte(cmdline + cmdlineLength) != 0 { cmdlineLength += 1 }
     let agrees = ordered && freeInLayout == 0 && kernelCovered == layoutEnd - ramBase
     console {
         putsRaw("athanor: free RAM "); putDecRaw(free >> 20); putsRaw(" MiB in "); putDecRaw(freeRanges)
@@ -42,6 +48,15 @@ func reportHandoffMemory() {
             putsRaw("\n")
         } else {
             putsRaw("athanor: no bootfs\n")
+        }
+        putsRaw("athanor: ACPI RSDP at "); putHexRaw(rsdp); putsRaw("\n")
+        if cmdline != 0 {
+            putsRaw("athanor: cmdline "); putDecRaw(cmdlineLength); putsRaw(" bytes: \"")
+            var i: UInt64 = 0
+            while i < cmdlineLength { putc(rdByte(cmdline + i)); i += 1 }
+            putsRaw("\"\n")
+        } else {
+            putsRaw("athanor: no cmdline\n")
         }
     }
 }

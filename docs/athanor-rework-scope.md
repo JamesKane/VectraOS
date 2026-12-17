@@ -295,8 +295,10 @@ multi-space leg. **S1's hardware leg** gates only a change to the ring.
    GiB, which the kernel maps read-only) and the firmware's memory map as typed ranges;
    the kernel checks the table against its own layout and the test reads bootfs back
    (size, first word, sum of all its words). The kernel's frames are still its fixed
-   layout: the memory manager is what takes over the table. Open: no RSDP or command line
-   yet; the handoff's words are fixed at
+   layout: the memory manager is what takes over the table. It carries the ACPI RSDP's address
+   (the tables are in firmware memory the kernel does not map yet, so devmgr will read them) and the
+   kernel command line (`\croi\cmdline`, a NUL-terminated string in the handoff's page); the test
+   checks both, the RSDP against the one the loader printed. Open: the handoff's words are fixed at
    `RAM_BASE + 0x10000` and the image at `RAM_BASE + 0x80000`, so a loader that picks
    addresses (KASLR) needs a handoff that is passed, not found: a question for Athanor's
    design (its boot group). The SBSA watchdog's arm and kick never ran: QEMU virt's GTDT has

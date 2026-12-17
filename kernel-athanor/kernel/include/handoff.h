@@ -6,6 +6,9 @@
 //   12 the range table's physical address, 13 its entry count. The table is sorted, non-overlapping 24-byte entries
 //   { u64 base, u64 size, u32 type, u32 0 } covering the machine's memory as the firmware map left it: type 1 is free RAM, 9 the
 //   kernel's own (the two GiB of its layout, RAM_BASE and the next), 11 bootfs, any other the loader's reserved or device memory.
+//   14 the ACPI RSDP's physical address (0: none; the tables are firmware's memory, which the kernel does not map yet: devmgr reads them),
+//   15 the kernel command line's physical address (0: none): a NUL-terminated string at RAM_BASE + 0x10100, at most 3839 bytes, its
+//   trailing white space dropped, in the kernel's mapped RAM.
 // RAM_BASE and USER_PA come from the build (tools/build-kernel.sh).
 #pragma once
 #define HANDOFF (RAM_BASE + 0x10000)

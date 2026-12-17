@@ -47,6 +47,10 @@ add_custom_command(OUTPUT ${ATHANOR_BOOTFS}
   COMMAND ${VX} mkbootfs ${ATHANOR_BOOTFS} athanor/kernel.elf=${ATHANOR_BOARD_ELF}
   DEPENDS vx ${VX} ${ATHANOR_BOARD_ELF}
   COMMENT "Making the Athanor test bootfs")
+# The kernel command line the handoff carries (\croi\cmdline; the file ends in a newline, as croi's does).
+set(ATHANOR_CMDLINE "athanor.test=handoff athanor.answer=42")
+string(LENGTH "${ATHANOR_CMDLINE}" ATHANOR_CMDLINE_BYTES)
+file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/athanor-cmdline CONTENT "${ATHANOR_CMDLINE}\n")
 set(ATHANOR_ESP ${CMAKE_BINARY_DIR}/esp-athanor)
 add_custom_target(athanor-esp ALL
   COMMAND ${CMAKE_COMMAND} -E make_directory ${ATHANOR_ESP}/EFI/BOOT ${ATHANOR_ESP}/croi
@@ -54,24 +58,30 @@ add_custom_target(athanor-esp ALL
           $<TARGET_PROPERTY:loader-efi,CROI_EFI_FILE> ${ATHANOR_ESP}/EFI/BOOT/${CROI_EFI_BOOT_NAME}
   COMMAND ${CMAKE_COMMAND} -E copy_if_different ${ATHANOR_BOARD_ELF} ${ATHANOR_ESP}/croi/kernel.elf
   COMMAND ${CMAKE_COMMAND} -E copy_if_different ${ATHANOR_BOOTFS} ${ATHANOR_ESP}/croi/bootfs.img
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_BINARY_DIR}/athanor-cmdline ${ATHANOR_ESP}/croi/cmdline
   DEPENDS loader-efi ${ATHANOR_BOARD_ELF} ${ATHANOR_BOOTFS}
   COMMENT "Assembling the Athanor EFI system partition")
 
 if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
   # The handoff was read: the kernel says which platform it took (it falls back to QEMU virt's without a handoff).
   add_test(NAME athanor-uefi-boot
-           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh --bootfs ${ATHANOR_BOOTFS} ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4
+           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh --rsdp --bootfs ${ATHANOR_BOOTFS} ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4
                    "^athanor: 4 cores online" "^athanor: platform from the loader's handoff: uart .*, 4 cores listed"
-                   "^athanor: free RAM [0-9]+ MiB in [0-9]+ ranges .*, kernel layout ok$")
+                   "^athanor: free RAM [0-9]+ MiB in [0-9]+ ranges .*, kernel layout ok$"
+                   "^athanor: cmdline ${ATHANOR_CMDLINE_BYTES} bytes: \"${ATHANOR_CMDLINE}\"$")
   # EN-12: the checks can fail. Without a handoff the kernel says so; this expects that line and must not get it.
   add_test(NAME athanor-uefi-boot-control
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4
                    "^athanor: platform from QEMU virt defaults")
+  # ... the command line is checked against another one ...
+  add_test(NAME athanor-uefi-boot-cmdline-control
+           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4
+                   "^athanor: cmdline [0-9]+ bytes: \"athanor.test=something-else\"$")
   # ... and the bootfs lines are checked against a file that is not the ESP's bootfs.
   add_test(NAME athanor-uefi-boot-bootfs-control
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh --bootfs ${ATHANOR_BOARD_ELF} ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4)
-  set_tests_properties(athanor-uefi-boot-control athanor-uefi-boot-bootfs-control PROPERTIES WILL_FAIL TRUE)
+  set_tests_properties(athanor-uefi-boot-control athanor-uefi-boot-bootfs-control athanor-uefi-boot-cmdline-control PROPERTIES WILL_FAIL TRUE)
   # A boot takes about 6 s on a quiet machine; the cap is generous. The control can only fail, so it waits less.
   set_tests_properties(athanor-uefi-boot PROPERTIES ENVIRONMENT ATHANOR_BOOT_SECONDS=60)
-  set_tests_properties(athanor-uefi-boot-control athanor-uefi-boot-bootfs-control PROPERTIES ENVIRONMENT ATHANOR_BOOT_SECONDS=15)
+  set_tests_properties(athanor-uefi-boot-control athanor-uefi-boot-bootfs-control athanor-uefi-boot-cmdline-control PROPERTIES ENVIRONMENT ATHANOR_BOOT_SECONDS=15)
 endif()
