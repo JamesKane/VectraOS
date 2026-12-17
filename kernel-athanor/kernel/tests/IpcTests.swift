@@ -1,0 +1,128 @@
+// [BM] Endpoint, badge and the four IPC calls on the host: a server thread on core 0 and a client on core 1 in one domain,
+// buffers in a mapped data page.
+import Testing
+@testable import AthanorCore
+
+extension Core {
+    @Suite struct IpcTests {
+        struct World { var dom: UInt64, server: UInt64, client: UInt64, fs: UInt64, fc: UInt64, base: UInt64, endpoint: UInt64, badge: UInt64 }
+
+        static func world(badgeValue: UInt64 = 0xb0b) -> World {
+            let (d, fs) = KernelTests.boot()
+            let fc = FrameTable.alloc()!
+            let m = MemoryObject.create(Kernel.arena(.memory), pages: 1, eager: false)!
+            let h = MemoryObject.header(Arena.data(Kernel.arena(.memory), m.index))
+            let (st, va) = Domain.map(d, header: h, objectPages: 1, offset: 0, pages: 1, hint: 0, access: Access(bits: 3), ceiling: Access(bits: 3), eager: false)
+            #expect(st == .ok)
+            let sv = KernelTests.makeOn0(d, arg: 1)
+            let cl = Thread.create(domain: d, sched: Thread.sched(sv), entry: 0x10000, sp: 0, arg: 2, core: 1)!
+            Scheduler.enqueue(cl, on: 1)
+            #expect(Kernel.register(sv) && Kernel.register(cl))
+            Crucible.hostCore = 0; #expect(Kernel.begin(core: 0, frame: fs) == .resume)
+            Crucible.hostCore = 1; #expect(Kernel.begin(core: 1, frame: fc) == .resume)
+            Crucible.hostCore = 0
+            KernelTests.call(fs, .endpointCreate); #expect(Kernel.enter(core: 0, cause: .call, frame: fs) == .resume)
+            let ep = Crucible.readWord(fs + 8)
+            KernelTests.call(fs, .badgeMint, ep, badgeValue); #expect(Kernel.enter(core: 0, cause: .call, frame: fs) == .resume)
+            return World(dom: d, server: sv, client: cl, fs: fs, fc: fc, base: va, endpoint: ep, badge: Crucible.readWord(fs + 8))
+        }
+        static func put(_ w: World, _ va: UInt64, _ words: [UInt64]) {
+            for (i, v) in words.enumerated() { #expect(UserMemory.write(w.dom, va + UInt64(i) * 8, words: 1, from: scratch(v))) }
+        }
+        static func scratch(_ v: UInt64) -> UInt64 { let f = FrameTable.alloc()!; Crucible.writeWord(f, v); return f }
+        static func get(_ w: World, _ va: UInt64, _ n: Int) -> [UInt64] {
+            let f = FrameTable.alloc()!
+            #expect(UserMemory.read(w.dom, va, words: UInt64(n), to: f))
+            return (0..<n).map { Crucible.readWord(f + UInt64($0) * 8) }
+        }
+        static func client(_ w: World, _ n: Call, _ a: UInt64...) -> Resume {
+            Crucible.hostCore = 1; KernelTests.call(w.fc, n, a.count > 0 ? a[0] : 0, a.count > 1 ? a[1] : 0, a.count > 2 ? a[2] : 0, a.count > 3 ? a[3] : 0, a.count > 4 ? a[4] : 0)
+            return Kernel.enter(core: 1, cause: .call, frame: w.fc)
+        }
+        static func server(_ w: World, _ n: Call, _ a: UInt64...) -> Resume {
+            Crucible.hostCore = 0; KernelTests.call(w.fs, n, a.count > 0 ? a[0] : 0, a.count > 1 ? a[1] : 0, a.count > 2 ? a[2] : 0, a.count > 3 ? a[3] : 0, a.count > 4 ? a[4] : 0)
+            Crucible.writeWord(w.fs + 5 * 8, a.count > 5 ? a[5] : 0)
+            return Kernel.enter(core: 0, cause: .call, frame: w.fs)
+        }
+
+        @Test func aCallIsReceivedWithItsBadgeAndAnsweredByAReply() throws {
+            let w = Self.world()
+            let cbuf = w.base, sbuf = w.base + 0x400
+            Self.put(w, cbuf, [11, 22, 33])
+            #expect(Self.client(w, .ipcCall, w.badge, cbuf, 3, 0x7a6, 4) == .idle)                  // no server yet: the client sleeps (core 1 has nothing else)
+            #expect(Thread.state(w.client) == .blocked)
+            #expect(Self.server(w, .ipcRecv, w.endpoint, sbuf, 8) == .resume)
+            #expect(Crucible.readWord(w.fs) == 0)                                                   // status ok
+            let token = Crucible.readWord(w.fs + 8)
+            #expect(Crucible.readWord(w.fs + 16) == 0x7a6 && Crucible.readWord(w.fs + 24) == 3 && Crucible.readWord(w.fs + 32) == 0xb0b)   // tag, words, badge
+            #expect(Self.get(w, sbuf, 3) == [11, 22, 33])
+            Self.put(w, sbuf + 0x100, [99, 98])
+            Crucible.kicks = []
+            #expect(Self.server(w, .ipcReply, token, sbuf + 0x100, 2, 0x5e5) == .resume && Crucible.readWord(w.fs) == 0)
+            #expect(Thread.state(w.client) == .ready && Crucible.kicks == [1])
+            #expect(Self.get(w, cbuf, 2) == [99, 98])                                               // the reply is in the caller\x27s buffer
+            Crucible.hostCore = 1
+            #expect(Kernel.begin(core: 1, frame: w.fc) == .resume)
+            #expect(Crucible.readWord(w.fc) == 0 && Crucible.readWord(w.fc + 8) == 0x5e5 && Crucible.readWord(w.fc + 16) == 2)
+            #expect(Self.server(w, .ipcReply, token, sbuf + 0x100, 2, 0) == .resume && Crucible.readWord(w.fs) == UInt64(Status.revoked.rawValue))   // a token is spent
+        }
+
+        @Test func aWaitingServerIsHandedTheCallAtOnce() throws {
+            let w = Self.world()
+            let cbuf = w.base, sbuf = w.base + 0x400
+            Self.put(w, cbuf, [5, 6])
+            #expect(Self.server(w, .ipcRecv, w.endpoint, sbuf, 8) == .idle && Thread.state(w.server) == .blocked)
+            Crucible.kicks = []
+            #expect(Self.client(w, .ipcCall, w.badge, cbuf, 2, 0x11, 1) == .idle)
+            #expect(Thread.state(w.server) == .ready && Thread.state(w.client) == .blocked && Crucible.kicks == [0])
+            Crucible.hostCore = 0
+            #expect(Kernel.begin(core: 0, frame: w.fs) == .resume)
+            #expect(Crucible.readWord(w.fs) == 0 && Crucible.readWord(w.fs + 16) == 0x11 && Crucible.readWord(w.fs + 24) == 2 && Crucible.readWord(w.fs + 32) == 0xb0b)
+            #expect(Self.get(w, sbuf, 2) == [5, 6])
+        }
+
+        @Test func callsAreReceivedInOrderAndThePastTheLimitIsBusy() throws {
+            let w = Self.world()
+            Ipc.setLimit(Arena.data(Kernel.arena(.endpoint), Handle(raw: w.endpoint).slot), 2)
+            Self.put(w, w.base, [1])
+            var frames: [UInt64] = [w.fc], cores = [1]
+            for c in [2, 3] {                                                                      // two more clients, on cores 2 and 3
+                let t = Thread.create(domain: w.dom, sched: Thread.sched(w.server), entry: 0x10000, sp: 0, arg: UInt64(c), core: c)!
+                #expect(Kernel.register(t)); Scheduler.enqueue(t, on: c)
+                let f = FrameTable.alloc()!; Crucible.hostCore = c
+                #expect(Kernel.begin(core: c, frame: f) == .resume); frames.append(f); cores.append(c)
+            }
+            for (i, tag) in [100, 200].enumerated() {
+                Crucible.hostCore = cores[i]; KernelTests.call(frames[i], .ipcCall, w.badge, w.base, 1, UInt64(tag), 1)
+                #expect(Kernel.enter(core: cores[i], cause: .call, frame: frames[i]) == .idle)      // queued
+            }
+            Crucible.hostCore = 3; KernelTests.call(frames[2], .ipcCall, w.badge, w.base, 1, 300, 1)
+            #expect(Kernel.enter(core: 3, cause: .call, frame: frames[2]) == .resume)                // a third does not fit
+            #expect(Crucible.readWord(frames[2]) == UInt64(Status.busy.rawValue))
+            #expect(Self.server(w, .ipcRecv, w.endpoint, w.base + 0x400, 8) == .resume && Crucible.readWord(w.fs + 16) == 100)     // in order
+            #expect(Self.server(w, .ipcRecv, w.endpoint, w.base + 0x400, 8) == .resume && Crucible.readWord(w.fs + 16) == 200)
+        }
+
+        @Test func anEndedEndpointFailsItsQueuedCallers() throws {
+            let w = Self.world()
+            Self.put(w, w.base, [1])
+            #expect(Self.client(w, .ipcCall, w.badge, w.base, 1, 1, 1) == .idle)
+            #expect(Ipc.queued(Arena.data(Kernel.arena(.endpoint), Handle(raw: w.endpoint).slot)) == 1)
+            let ep = Handle(raw: w.endpoint)
+            Arena.destroy(Kernel.arena(.endpoint), ep.slot)                                          // the object ends: part 2 runs at once
+            #expect(Thread.state(w.client) == .ready)
+            Crucible.hostCore = 1
+            #expect(Kernel.begin(core: 1, frame: w.fc) == .resume && Crucible.readWord(w.fc) == UInt64(Status.revoked.rawValue))
+            #expect(Self.client(w, .ipcCall, w.badge, w.base, 1, 1, 1) == .resume && Crucible.readWord(w.fc) == UInt64(Status.revoked.rawValue))   // and a later call
+        }
+
+        @Test func aBadBufferOrAHandleOfTheWrongKindIsRefused() throws {
+            let w = Self.world()
+            #expect(Self.client(w, .ipcCall, w.badge, 0x10, 1, 1, 1) == .resume && Crucible.readWord(w.fc) == UInt64(Status.invalid.rawValue))   // unmapped
+            #expect(Self.client(w, .ipcCall, w.badge, w.base, 40, 1, 1) == .resume && Crucible.readWord(w.fc) == UInt64(Status.invalid.rawValue))  // over 32 words
+            #expect(Self.client(w, .ipcRecv, w.badge, w.base, 8) == .resume && Crucible.readWord(w.fc) == UInt64(Status.noRights.rawValue))        // a badge cannot receive
+            KernelTests.call(w.fs, .endpointCreate); _ = Kernel.enter(core: 0, cause: .call, frame: w.fs)
+            #expect(Self.client(w, .ipcCall, 0, w.base, 1, 1, 1) == .resume && Crucible.readWord(w.fc) == UInt64(Status.badHandle.rawValue))
+        }
+    }
+}

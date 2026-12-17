@@ -1,0 +1,201 @@
+// [BM] Endpoint and the four IPC calls (design 03 §1, §2): `ipc_call`, `ipc_recv`, `ipc_reply`, `ipc_reply_recv`, and `endpoint_create`
+// and `badge_mint` to make them. The kernel queues calls, never data: a request is up to 32 words (256 bytes) copied from the caller's
+// buffer into its own thread record, and from there into the server's buffer; the reply goes the other way. Calls on an endpoint are
+// received in order. No capabilities travel yet (slice 6b), and no direct hand-off (03 §1: out of the first kernel).
+//
+// Who sleeps where: a caller leaves its core UNDER THE ENDPOINT'S LOCK, as a waiter does under the wait lock, so a server that sees
+// its request can reply before the caller has finished blocking and still find it blocked. A receiver likewise. The user copies
+// happen outside the lock (they take a domain's lock, which comes first in the order: 07 §5.2).
+//
+// The endpoint record (one frame): word 0 lock, 1 and 2 first and last queued call (client thread records, linked by `callNext`),
+// 3 queued count, 4 queue limit, 5 and 6 first and last waiting receiver, 7 state (1 ended).
+// A reply token is a capability (kind ReplyToken) in the server's table naming the caller's thread slot and generation, with the
+// call's serial in the extra word: one-shot (the reply closes it), never grantable (no GRANT right), dead when the call dies.
+
+enum IpcOutcome {
+    case result(status: Status, r1: UInt64, r2: UInt64, r3: UInt64, r4: UInt64)
+    case blocked
+}
+
+enum Ipc {
+    static let callRight = Rights(bits: 1 << 8), replyRight = Rights(bits: 1 << 9)
+    static let defaultLimit: UInt64 = 64
+    private static let wLock: UInt64 = 0, wFirstCall: UInt64 = 1, wLastCall: UInt64 = 2, wCalls: UInt64 = 3, wLimit: UInt64 = 4
+    private static let wFirstRecv: UInt64 = 5, wLastRecv: UInt64 = 6, wState: UInt64 = 7
+
+    static func create() -> UInt64? {
+        guard let ep = FrameTable.alloc() else { return nil }
+        Crucible.writeWord(ep + wLimit * 8, defaultLimit)
+        return ep
+    }
+    private static func lock(_ ep: UInt64) { unsafe CoreWorld.lock(Crucible.pointer(ep + wLock * 8)) }
+    private static func unlock(_ ep: UInt64) { unsafe CoreWorld.unlock(Crucible.pointer(ep + wLock * 8)) }
+    private static func get(_ ep: UInt64, _ w: UInt64) -> UInt64 { Crucible.readWord(ep + w * 8) }
+    private static func put(_ ep: UInt64, _ w: UInt64, _ v: UInt64) { Crucible.writeWord(ep + w * 8, v) }
+    static func queued(_ ep: UInt64) -> UInt64 { get(ep, wCalls) }
+    /// How many calls may wait on the endpoint (the owner of it chooses; `endpoint_configure` will).
+    static func setLimit(_ ep: UInt64, _ n: UInt64) { put(ep, wLimit, n) }
+
+    /// Appends `t` to the list headed by words `first` and `last` (linked through `callNext`).
+    private static func push(_ ep: UInt64, _ first: UInt64, _ last: UInt64, _ t: UInt64) {
+        Thread.setCallNext(t, 0)
+        if get(ep, last) == 0 { put(ep, first, t) } else { Thread.setCallNext(get(ep, last), t) }
+        put(ep, last, t)
+    }
+    private static func pop(_ ep: UInt64, _ first: UInt64, _ last: UInt64) -> UInt64 {
+        let t = get(ep, first)
+        guard t != 0 else { return 0 }
+        put(ep, first, Thread.callNext(t))
+        if Thread.callNext(t) == 0 { put(ep, last, 0) }
+        Thread.setCallNext(t, 0)
+        return t
+    }
+
+    /// The endpoint a handle names (an Endpoint handle, or a Badge: whose value is then the caller's identity), pinned. The caller unpins.
+    static func resolve(_ table: UInt64, _ h: Handle, need: Rights) -> (Status, UInt64, UInt64, UInt64, UInt64)? {   // status, record, badge, index, (generation)
+        switch CapTable.find(table, h, kind: nil, need: need) {
+        case .status(let s): return (s, 0, 0, 0, 0)
+        case .entry(let e):
+            guard e.kind == .endpoint || (e.kind == .badge && need == callRight) else { return (.badHandle, 0, 0, 0, 0) }
+            switch Arena.pin(Kernel.arena(.endpoint), e.index, generation: e.objectGeneration) {
+            case .pinned: return (.ok, Arena.data(Kernel.arena(.endpoint), e.index), e.kind == .badge ? e.extra : 0, e.index, 0)
+            case .gone: return (.revoked, 0, 0, 0, 0)
+            case .limit: return (.limit, 0, 0, 0, 0)
+            }
+        }
+    }
+
+    // MARK: delivery
+
+    /// Hands the request in `client`'s record to a server whose buffer is `buffer` (`capacity` words): copies it, makes the reply token in
+    /// the server's table. The values the server's `ipc_recv` returns, or why not.
+    private static func deliver(_ client: UInt64, toServer server: UInt64) -> (status: Status, token: UInt64, tag: UInt64, words: UInt64, badge: UInt64) {
+        let words = Thread.callLen(client)
+        guard words <= Thread.replyCapacity(server) else { return (.invalid, 0, 0, 0, 0) }            // its buffer is too small for this call
+        guard UserMemory.write(Thread.domain(server), Thread.replyBuffer(server), words: words, from: Thread.messageAddress(client)) else { return (.invalid, 0, 0, 0, 0) }
+        guard let token = CapTable.install(Domain.capTable(Thread.domain(server)), kind: .replyToken, index: Thread.selfIndex(client),
+                                           objectGeneration: Thread.selfGeneration(client), rights: Rights(bits: 0), extra: Thread.callSerial(client)) else { return (.noMemory, 0, 0, 0, 0) }
+        return (.ok, token.raw, Thread.callTag(client), words, Thread.badge(client))
+    }
+
+    /// Ends `client`'s call with `status` (nobody served it): its registers get the status and it runs again.
+    private static func fail(_ client: UInt64, _ status: Status) {
+        Thread.setCallState(client, 0)
+        Crucible.setResult(Thread.registers(client), 0, UInt64(status.rawValue))
+        _ = Scheduler.wake(client)
+    }
+
+    /// Queues or serves a request already in `me`'s record. Under the endpoint lock; `me` leaves its core before it is visible.
+    private static func submit(_ ep: UInt64, me: UInt64, core: Int) -> IpcOutcome? {
+        lock(ep)
+        if get(ep, wState) != 0 { unlock(ep); return .result(status: .revoked, r1: 0, r2: 0, r3: 0, r4: 0) }
+        let server = pop(ep, wFirstRecv, wLastRecv)
+        if server == 0 {
+            guard get(ep, wCalls) < get(ep, wLimit) else { unlock(ep); return .result(status: .busy, r1: 0, r2: 0, r3: 0, r4: 0) }
+            push(ep, wFirstCall, wLastCall, me); put(ep, wCalls, get(ep, wCalls) + 1)
+            Thread.setCallState(me, 1)
+            Scheduler.leave(core, requeue: false, as: .blocked, ticks: 0)
+            unlock(ep)
+            return .blocked
+        }
+        Thread.setCallState(me, 2)
+        Scheduler.leave(core, requeue: false, as: .blocked, ticks: 0)
+        unlock(ep)
+        let d = deliver(me, toServer: server)                                                          // outside the lock: it takes the server's domain
+        if d.status == .ok {
+            let r = Thread.registers(server)
+            Crucible.setResult(r, 0, 0); Crucible.setResult(r, 1, d.token); Crucible.setResult(r, 2, d.tag); Crucible.setResult(r, 3, d.words); Crucible.setResult(r, 4, d.badge)
+        } else {
+            Crucible.setResult(Thread.registers(server), 0, UInt64(d.status.rawValue))                // the server's recv fails; the client's call with it
+            fail(me, d.status)
+        }
+        _ = Scheduler.wake(server)
+        return .blocked
+    }
+
+    // MARK: the calls
+
+    /// ipc_call(endpoint or badge, buffer, words, tag, reply words): results status, reply tag, reply words.
+    static func call(me: UInt64, core: Int, handle: UInt64, buffer: UInt64, words: UInt64, tag: UInt64, replyWords: UInt64) -> IpcOutcome {
+        guard words <= Thread.messageWords, replyWords <= Thread.messageWords else { return .result(status: .invalid, r1: 0, r2: 0, r3: 0, r4: 0) }
+        guard let (s, ep, badge, index, _) = resolve(Domain.capTable(Thread.domain(me)), Handle(raw: handle), need: callRight) else { return .result(status: .badHandle, r1: 0, r2: 0, r3: 0, r4: 0) }
+        guard s == .ok else { return .result(status: s, r1: 0, r2: 0, r3: 0, r4: 0) }
+        defer { Arena.unpin(Kernel.arena(.endpoint), index) }
+        guard UserMemory.read(Thread.domain(me), buffer, words: words, to: Thread.messageAddress(me)) else { return .result(status: .invalid, r1: 0, r2: 0, r3: 0, r4: 0) }
+        _ = Thread.nextCallSerial(me)
+        Thread.setCall(me, tag: tag, words: words); Thread.setBadge(me, badge); Thread.setReplyBuffer(me, buffer, words: replyWords)
+        Thread.setCallEndpoint(me, ep)
+        return submit(ep, me: me, core: core) ?? .blocked
+    }
+
+    /// ipc_recv(endpoint, buffer, capacity words): results status, token, tag, words, badge.
+    static func recv(me: UInt64, core: Int, handle: UInt64, buffer: UInt64, capacity: UInt64) -> IpcOutcome {
+        guard capacity <= Thread.messageWords else { return .result(status: .invalid, r1: 0, r2: 0, r3: 0, r4: 0) }
+        guard let (s, ep, _, index, _) = resolve(Domain.capTable(Thread.domain(me)), Handle(raw: handle), need: replyRight) else { return .result(status: .badHandle, r1: 0, r2: 0, r3: 0, r4: 0) }
+        guard s == .ok else { return .result(status: s, r1: 0, r2: 0, r3: 0, r4: 0) }
+        defer { Arena.unpin(Kernel.arena(.endpoint), index) }
+        Thread.setReplyBuffer(me, buffer, words: capacity)
+        lock(ep)
+        if get(ep, wState) != 0 { unlock(ep); return .result(status: .revoked, r1: 0, r2: 0, r3: 0, r4: 0) }
+        let client = pop(ep, wFirstCall, wLastCall)
+        if client == 0 {
+            push(ep, wFirstRecv, wLastRecv, me)
+            Scheduler.leave(core, requeue: false, as: .blocked, ticks: 0)
+            unlock(ep)
+            return .blocked
+        }
+        put(ep, wCalls, get(ep, wCalls) - 1)
+        Thread.setCallState(client, 2)
+        unlock(ep)
+        let d = deliver(client, toServer: me)
+        if d.status != .ok { fail(client, d.status); return .result(status: d.status, r1: 0, r2: 0, r3: 0, r4: 0) }
+        return .result(status: .ok, r1: d.token, r2: d.tag, r3: d.words, r4: d.badge)
+    }
+
+    /// ipc_reply(token, buffer, words, tag): the caller gets the reply and runs; the token is spent.
+    static func reply(me: UInt64, token: UInt64, buffer: UInt64, words: UInt64, tag: UInt64) -> Status {
+        guard words <= Thread.messageWords else { return .invalid }
+        let table = Domain.capTable(Thread.domain(me))
+        guard case .entry(let e) = CapTable.find(table, Handle(raw: token), kind: .replyToken, need: Rights(bits: 0)) else {
+            if case .status(let s) = CapTable.find(table, Handle(raw: token), kind: .replyToken, need: Rights(bits: 0)) { return s }
+            return .badHandle
+        }
+        switch Arena.pin(Kernel.arena(.thread), e.index, generation: e.objectGeneration) {
+        case .gone: _ = CapTable.close(table, Handle(raw: token)); return .revoked                       // the caller is gone: the call died with it
+        case .limit: return .limit
+        case .pinned: break
+        }
+        defer { Arena.unpin(Kernel.arena(.thread), e.index) }
+        let client = Arena.data(Kernel.arena(.thread), e.index)
+        guard Thread.callState(client) == 2, Thread.callSerial(client) == e.extra else { _ = CapTable.close(table, Handle(raw: token)); return .revoked }
+        guard words <= Thread.replyCapacity(client) else { return .invalid }                               // too big for its buffer: the token is kept
+        guard UserMemory.read(Thread.domain(me), buffer, words: words, to: Thread.messageAddress(me)) else { return .invalid }
+        guard UserMemory.write(Thread.domain(client), Thread.replyBuffer(client), words: words, from: Thread.messageAddress(me)) else { return .invalid }
+        _ = CapTable.close(table, Handle(raw: token))
+        Thread.setCallState(client, 0)
+        let r = Thread.registers(client)
+        Crucible.setResult(r, 0, 0); Crucible.setResult(r, 1, tag); Crucible.setResult(r, 2, words)
+        _ = Scheduler.wake(client)
+        return .ok
+    }
+
+    /// The endpoint ends (part 2 of its destroy): every queued caller fails `Revoked`, every waiting receiver too.
+    static func close(_ ep: UInt64) {
+        lock(ep)
+        put(ep, wState, 1)
+        var callers: UInt64 = 0, receivers: UInt64 = 0
+        var t = get(ep, wFirstCall)
+        while t != 0 { let n = Thread.callNext(t); Thread.setCallNext(t, callers); callers = t; t = n }
+        t = get(ep, wFirstRecv)
+        while t != 0 { let n = Thread.callNext(t); Thread.setCallNext(t, receivers); receivers = t; t = n }
+        put(ep, wFirstCall, 0); put(ep, wLastCall, 0); put(ep, wFirstRecv, 0); put(ep, wLastRecv, 0); put(ep, wCalls, 0)
+        unlock(ep)
+        while callers != 0 { let n = Thread.callNext(callers); fail(callers, .revoked); callers = n }
+        while receivers != 0 {
+            let n = Thread.callNext(receivers)
+            Crucible.setResult(Thread.registers(receivers), 0, UInt64(Status.revoked.rawValue)); _ = Scheduler.wake(receivers)
+            receivers = n
+        }
+        FrameTable.free(ep)
+    }
+}

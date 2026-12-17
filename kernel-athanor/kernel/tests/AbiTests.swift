@@ -26,7 +26,7 @@ extension Core {
 
         @Test func statusMatchesTheHeader() throws {
             let h = try Self.header()
-            let swift: [(String, Status)] = [("ATH_OK", .ok), ("ATH_BAD_HANDLE", .badHandle), ("ATH_NO_RIGHTS", .noRights), ("ATH_INVALID", .invalid), ("ATH_WOULD_BLOCK", .wouldBlock),
+            let swift: [(String, Status)] = [("ATH_OK", .ok), ("ATH_BAD_HANDLE", .badHandle), ("ATH_NO_RIGHTS", .noRights), ("ATH_INVALID", .invalid), ("ATH_WOULD_BLOCK", .wouldBlock), ("ATH_BUSY", .busy),
                 ("ATH_NO_MEMORY", .noMemory), ("ATH_UNSUPPORTED", .unsupported), ("ATH_BUDGET_EXCEEDED", .budgetExceeded),
                 ("ATH_REVOKED", .revoked), ("ATH_CANCELED", .canceled), ("ATH_STALE", .stale), ("ATH_POISONED", .poisoned), ("ATH_LIMIT", .limit)]
             for (name, s) in swift { #expect(h[name] == UInt64(s.rawValue), "\(name)") }
@@ -57,8 +57,10 @@ extension Core {
             #expect(h["ATH_CALL_THREAD_START"] == UInt64(Call.threadStart.rawValue)); #expect(h["ATH_CALL_THREAD_EXIT"] == UInt64(Call.threadExit.rawValue))
             #expect(h["ATH_CALL_THREAD_INFO"] == UInt64(Call.threadInfo.rawValue)); #expect(h["ATH_RIGHT_BIND"] == UInt64(Rights.bind.bits)); #expect(h["ATH_RIGHT_START"] == UInt64(Rights.start.bits))
             #expect(h["ATH_CALL_ADDR_WAIT"] == UInt64(Call.addrWait.rawValue)); #expect(h["ATH_CALL_ADDR_WAKE"] == UInt64(Call.addrWake.rawValue))
+            for (n, c) in [("IPC_CALL", Call.ipcCall), ("IPC_RECV", .ipcRecv), ("IPC_REPLY", .ipcReply), ("IPC_REPLY_RECV", .ipcReplyRecv), ("ENDPOINT_CREATE", .endpointCreate), ("BADGE_MINT", .badgeMint)] { #expect(h["ATH_CALL_" + n] == UInt64(c.rawValue), "\(n)") }
+            #expect(h["ATH_RIGHT_CALL"] == UInt64(Rights.call.bits)); #expect(h["ATH_RIGHT_REPLY"] == UInt64(Rights.reply.bits))
             #expect(h["ATH_CALL_LIMIT"] == 64)
-            #expect(h.keys.filter { $0.hasPrefix("ATH_CALL_") }.count == 16)
+            #expect(h.keys.filter { $0.hasPrefix("ATH_CALL_") }.count == 22)
             #expect(h["ATH_HANDLE_SLOT_BITS"] == Handle.slotBits); #expect(h["ATH_HANDLE_GENERATION_BITS"] == Handle.generationBits)
         }
 

@@ -30,6 +30,7 @@ enum ath_status : uint32_t {
     ATH_NO_MEMORY = 0x05,
     ATH_WOULD_BLOCK = 0x04,
     ATH_UNSUPPORTED = 0x06,
+    ATH_BUSY = 0x0a,
     ATH_BUDGET_EXCEEDED = 0x07,
     ATH_REVOKED = 0x0e,
     ATH_CANCELED = 0x17,
@@ -77,6 +78,9 @@ enum ath_rights : uint32_t {
     // Scheduling context: a thread may be bound to it. Thread: it may be started.
     ATH_RIGHT_BIND = 1u << 8,
     ATH_RIGHT_START = 1u << 8,
+    // Endpoint: a client may call it, a server may receive on it and reply. (A Badge handle has CALL.)
+    ATH_RIGHT_CALL = 1u << 8,
+    ATH_RIGHT_REPLY = 1u << 9,
 };
 
 // Calls, numbered from 1 in the order they are implemented (00 §6). 0 is never a call.
@@ -96,13 +100,19 @@ enum ath_call : uint32_t {
     ATH_CALL_THREAD_INFO = 13,     // (thread) -> state, exit code
     ATH_CALL_ADDR_WAIT = 14,       // (address, expected, deadline, owner): sleeps while the 32-bit word holds expected; WouldBlock if it does not
     ATH_CALL_ADDR_WAKE = 15,       // (address, count) -> woken
+    ATH_CALL_IPC_CALL = 16,        // (endpoint or badge, buffer, words, tag, reply words) -> reply tag, reply words; SHORT FRAME
+    ATH_CALL_IPC_RECV = 17,        // (endpoint, buffer, capacity words) -> token, tag, words, badge; SHORT FRAME
+    ATH_CALL_IPC_REPLY = 18,       // (token, buffer, words, tag)
+    ATH_CALL_IPC_REPLY_RECV = 19,  // (endpoint, token, buffer, words, tag, receive buffer) -> as ipc_recv; SHORT FRAME
+    ATH_CALL_ENDPOINT_CREATE = 20, // () -> endpoint handle
+    ATH_CALL_BADGE_MINT = 21,      // (endpoint, value) -> badge handle (needs MANAGE; the handle has CALL and GRANT)
 };
 
 // The owner's ceiling (2026-12-17): at most 64 calls, numbers 1 to 64, none reused. A call past it needs the owner.
 enum : uint32_t {
     ATH_CALL_LIMIT = 64,
 };
-static_assert(ATH_CALL_ADDR_WAKE <= ATH_CALL_LIMIT, "more calls than the ABI's ceiling");
+static_assert(ATH_CALL_BADGE_MINT <= ATH_CALL_LIMIT, "more calls than the ABI's ceiling");
 
 // ipc_call, ipc_recv and ipc_reply_recv take the SHORT FRAME (owner, 2026-12-17): they may clobber the callee-saved registers
 // (arm64 x19 to x29; amd64 rbx, rbp, r12 to r15), so a thread blocked in one has them undefined and debug_regs_get reports zero.

@@ -54,6 +54,12 @@ enum Syscall {
         case .addrWake:
             guard domain != 0, a0 & 3 == 0 else { return SyscallResult(status: .invalid) }
             return SyscallResult(status: .ok, r1: Wait.wake(domain: domain, address: a0, count: a1))
+        case .endpointCreate:
+            return endpointCreate(table, arena)
+        case .badgeMint:
+            return badgeMint(table, arena, h, value: a1)
+        case .ipcCall, .ipcRecv, .ipcReply, .ipcReplyRecv:
+            return SyscallResult(status: .invalid)             // these sleep and switch: the trap upcall runs them (Kernel.enter)
         case .threadInfo:
             var r = SyscallResult(status: .ok)
             let s = withThread(table, arena, h, need: .inspect) { t in r.r1 = Thread.state(t).rawValue; r.r2 = Thread.exitCode(t); return .ok }
@@ -150,11 +156,37 @@ extension Syscall {
         guard let t = Thread.create(domain: Arena.data(arena(.domain), d.index), sched: Arena.data(arena(.schedContext), s.index),
                                     entry: entry, sp: sp, arg: arg, core: Crucible.currentCore) else { return SyscallResult(status: .noMemory) }
         guard let made = Arena.allocate(arena(.thread), data: t) else { Thread.release(t); return SyscallResult(status: .noMemory) }
+        Thread.setSelf(t, index: made.index, generation: made.generation)
         let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.start.bits)
         guard let h = CapTable.install(table, kind: .thread, index: made.index, objectGeneration: made.generation, rights: rights) else {
             Arena.destroy(arena(.thread), made.index)
             return SyscallResult(status: .noMemory)
         }
         return SyscallResult(status: .ok, r1: h.raw)
+    }
+}
+
+// MARK: endpoints and badges (03 §1, §2)
+extension Syscall {
+    /// endpoint_create(): a new Endpoint; the handle may call, receive and reply, manage (mint badges) and grant.
+    static func endpointCreate(_ table: UInt64, _ arena: (Kind) -> UInt64) -> SyscallResult {
+        guard let rec = Ipc.create() else { return SyscallResult(status: .noMemory) }
+        guard let made = Arena.allocate(arena(.endpoint), data: rec) else { FrameTable.free(rec); return SyscallResult(status: .noMemory) }
+        let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.manage.bits | Rights.call.bits | Rights.reply.bits)
+        guard let h = CapTable.install(table, kind: .endpoint, index: made.index, objectGeneration: made.generation, rights: rights) else {
+            Arena.destroy(arena(.endpoint), made.index)
+            return SyscallResult(status: .noMemory)
+        }
+        return SyscallResult(status: .ok, r1: h.raw)
+    }
+
+    /// badge_mint(endpoint, value): a handle that calls the endpoint and arrives with `value`, which the client cannot change.
+    static func badgeMint(_ table: UInt64, _ arena: (Kind) -> UInt64, _ h: Handle, value: UInt64) -> SyscallResult {
+        let (s, e) = CapTable.resolve(table, h, kind: .endpoint, need: .manage, arena: arena)
+        guard s == .ok, let e else { return SyscallResult(status: s) }
+        defer { Arena.unpin(arena(.endpoint), e.index) }
+        guard let b = CapTable.install(table, kind: .badge, index: e.index, objectGeneration: e.objectGeneration,
+                                       rights: Rights(bits: Rights.grant.bits | Rights.call.bits), extra: value) else { return SyscallResult(status: .noMemory) }
+        return SyscallResult(status: .ok, r1: b.raw)
     }
 }

@@ -47,4 +47,33 @@ enum Thread {
     static func exitCode(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wExit * 8) }
     static func setExit(_ t: UInt64, _ v: UInt64) { Crucible.writeWord(t + wExit * 8, v) }
     static func registers(_ t: UInt64) -> UInt64 { t + regs * 8 }
+
+    // MARK: the call in flight (03 section 1): words 12 to 15 and 50 to 63 are bookkeeping, 64 to 95 the message (a request, then the reply).
+    static let message: UInt64 = 64, messageWords: UInt64 = 32
+    private static let wCallNext: UInt64 = 12, wSelf: UInt64 = 13, wSelfGen: UInt64 = 14, wCallSerial: UInt64 = 15
+    private static let wRecvBuf: UInt64 = 50, wRecvTag: UInt64 = 51, wCallTag: UInt64 = 52, wCallLen: UInt64 = 53, wBadge: UInt64 = 54, wCallState: UInt64 = 55
+    private static let wCallEndpoint: UInt64 = 56, wReplyBuf: UInt64 = 57, wReplyCap: UInt64 = 58
+    static func messageAddress(_ t: UInt64) -> UInt64 { t + message * 8 }
+    static func callNext(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wCallNext * 8) }
+    static func setCallNext(_ t: UInt64, _ v: UInt64) { Crucible.writeWord(t + wCallNext * 8, v) }
+    /// The thread's own arena slot (set when it is registered), which a reply token names.
+    static func selfIndex(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wSelf * 8) }
+    static func selfGeneration(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wSelfGen * 8) }
+    static func setSelf(_ t: UInt64, index: UInt64, generation: UInt64) { Crucible.writeWord(t + wSelf * 8, index); Crucible.writeWord(t + wSelfGen * 8, generation) }
+    static func callSerial(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wCallSerial * 8) }
+    static func nextCallSerial(_ t: UInt64) -> UInt64 { let s = callSerial(t) + 1; Crucible.writeWord(t + wCallSerial * 8, s); return s }
+    static func callTag(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wCallTag * 8) }
+    static func callLen(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wCallLen * 8) }
+    static func setCall(_ t: UInt64, tag: UInt64, words: UInt64) { Crucible.writeWord(t + wCallTag * 8, tag); Crucible.writeWord(t + wCallLen * 8, words) }
+    static func badge(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wBadge * 8) }
+    static func setBadge(_ t: UInt64, _ v: UInt64) { Crucible.writeWord(t + wBadge * 8, v) }
+    /// 0 none, 1 queued on an endpoint, 2 taken by a server (a reply is owed).
+    static func callState(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wCallState * 8) }
+    static func setCallState(_ t: UInt64, _ v: UInt64) { Crucible.writeWord(t + wCallState * 8, v) }
+    static func callEndpoint(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wCallEndpoint * 8) }
+    static func setCallEndpoint(_ t: UInt64, _ v: UInt64) { Crucible.writeWord(t + wCallEndpoint * 8, v) }
+    /// Where the thread wants the reply (a caller) or the next request (a receiver): a user buffer and its size in words.
+    static func replyBuffer(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wReplyBuf * 8) }
+    static func replyCapacity(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wReplyCap * 8) }
+    static func setReplyBuffer(_ t: UInt64, _ va: UInt64, words: UInt64) { Crucible.writeWord(t + wReplyBuf * 8, va); Crucible.writeWord(t + wReplyCap * 8, words) }
 }

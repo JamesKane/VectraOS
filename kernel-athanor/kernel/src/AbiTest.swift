@@ -11,7 +11,7 @@ let abiUserBase: UInt64 = 0x8000_0000, abiUserData: UInt64 = 0x8010_0000
 /// Boot core, once, after the frame table. Does nothing without one (QEMU's -kernel has no handoff, so no frames from it).
 func abiSelfTest() {
     guard hasLoader(), let arenaPage = FrameTable.alloc(), let tablePage = FrameTable.alloc() else { return }
-    guard Arena.format(at: arenaPage, bytes: 4096, kind: .endpoint) != nil, CapTable.format(at: tablePage, bytes: 4096) != nil,
+    guard Arena.format(at: arenaPage, bytes: 4096, kind: .doorbell) != nil, CapTable.format(at: tablePage, bytes: 4096) != nil,
           let live = Arena.allocate(arenaPage, data: 7), let dead = Arena.allocate(arenaPage, data: 8),
           let h = CapTable.install(tablePage, kind: .endpoint, index: live.index, objectGeneration: live.generation,
                                    rights: Rights(bits: Rights.grant.bits | Rights.inspect.bits)),

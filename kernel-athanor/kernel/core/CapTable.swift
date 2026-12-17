@@ -32,7 +32,7 @@ enum CapTable {
     private static func kind(_ w0: UInt64) -> UInt32 { UInt32(truncatingIfNeeded: (w0 >> 40) & 0xff) }
 
     /// What a slot says about a handle.
-    struct Entry { var kind: Kind; var index: UInt64; var objectGeneration: UInt64; var rights: Rights }
+    struct Entry { var kind: Kind; var index: UInt64; var objectGeneration: UInt64; var rights: Rights; var extra: UInt64 = 0 }
     enum Found { case entry(Entry), status(Status) }
 
     /// 01 §1, without the pin: the handle names the slot's current occupant, of the kind asked for (`nil`: any), with the rights.
@@ -48,11 +48,11 @@ enum CapTable {
         let w1 = Crucible.readWord(s + 8)
         let rights = Rights(bits: UInt32(truncatingIfNeeded: w1))
         if !rights.contains(need) { return .status(.noRights) }
-        return .entry(Entry(kind: k, index: w1 >> 32, objectGeneration: Crucible.readWord(s + 16), rights: rights))
+        return .entry(Entry(kind: k, index: w1 >> 32, objectGeneration: Crucible.readWord(s + 16), rights: rights, extra: Crucible.readWord(s + 24)))
     }
 
     /// Puts a capability in the table. `nil` when the table is full.
-    static func install(_ base: UInt64, kind: Kind, index: UInt64, objectGeneration: UInt64, rights: Rights) -> Handle? {
+    static func install(_ base: UInt64, kind: Kind, index: UInt64, objectGeneration: UInt64, rights: Rights, extra: UInt64 = 0) -> Handle? {
         var i: UInt64
         let head = Crucible.readWord(base + wFreeHead * 8)
         if head != 0 {
@@ -69,6 +69,7 @@ enum CapTable {
         Crucible.writeWord(s, gen | UInt64(kind.rawValue) << 40)
         Crucible.writeWord(s + 8, UInt64(rights.bits) | index << 32)
         Crucible.writeWord(s + 16, objectGeneration)
+        Crucible.writeWord(s + 24, extra)                                               // word 3 is free while the slot is full
         Crucible.writeWord(base + wUsed * 8, used(base) + 1)
         return Handle(slot: i, generation: gen)
     }
@@ -123,7 +124,7 @@ enum CapTable {
         guard st == .ok, let e = entry else { return (st, nil) }
         defer { Arena.unpin(arena(e.kind), e.index) }
         guard e.rights.contains(rights) else { return (.noRights, nil) }
-        guard let n = install(base, kind: e.kind, index: e.index, objectGeneration: e.objectGeneration, rights: rights) else { return (.noMemory, nil) }
+        guard let n = install(base, kind: e.kind, index: e.index, objectGeneration: e.objectGeneration, rights: rights, extra: e.extra) else { return (.noMemory, nil) }
         return (.ok, n)
     }
 

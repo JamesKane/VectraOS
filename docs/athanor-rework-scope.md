@@ -524,3 +524,16 @@ refused `Unsupported` for now: a deadline needs a timer queue per core, `owner` 
 the count is exact (the multi-core boot line is now "9 of 9 checks"; the boot core is a scheduler core like the others until the boot
 thread reports, wherever it ran). **Next:** 5f (`sched_configure`, `sched_info`, `core_info`, the budget refill timer and the deadline
 timer queue, stealing if kept), then slice 6 (Endpoint) needs the owner's short-frame decision.
+
+### Slice 6a (2026-12-17): Endpoint, Badge and the IPC calls
+
+`endpoint_create` (20), `badge_mint` (21), `ipc_call` (16), `ipc_recv` (17), `ipc_reply` (18), `ipc_reply_recv` (19), with the
+short frame (owner, 2026-12-17) and the 64-call ceiling (`ATH_CALL_LIMIT`). `core/Ipc.swift`: an endpoint is one frame
+(lock, call queue with a limit, receiver list); a caller or receiver leaves its core under the endpoint's lock, so a reply cannot
+beat the block. A request is up to 32 words copied through the caller's thread record (`UserMemory`, the one way into a
+domain's memory). The reply token is a capability of kind ReplyToken (no rights, the call's serial in the slot's extra word),
+spent by the reply, dead with its call. A badge is a capability (kind Badge, extra word = value) with CALL. Status `Busy` (0x0a)
+past the queue limit. An ended endpoint fails its queued callers and waiting receivers `Revoked`. Not yet: capabilities in
+messages (6b), priority lending and addr_wait `owner` (6c), direct hand-off (out of the first kernel), badge_revoke and the
+`BADGE_GONE` notice. Tests: host `IpcTests` (5), and the 4-core EL0 program now makes 200 calls through a server thread
+(checks 6 and 7, 11 in all).

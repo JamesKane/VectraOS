@@ -11,7 +11,7 @@ extension Core {
         /// A fresh arena of `slots` objects and a table of `caps` capabilities.
         static func world(slots: UInt64 = 4, caps: UInt64 = 8) {
             Crucible.reset()
-            _ = Arena.format(at: arenaAt, bytes: Arena.headerBytes + slots * Arena.slotBytes, kind: .endpoint)
+            _ = Arena.format(at: arenaAt, bytes: Arena.headerBytes + slots * Arena.slotBytes, kind: .doorbell)       // a kind whose part 2 does nothing: the objects here hold test numbers
             _ = CapTable.format(at: tableAt, bytes: CapTable.headerBytes + caps * CapTable.slotBytes)
         }
         static func newCap(rights: Rights = .grant, data: UInt64 = 7) -> (Handle, UInt64, UInt64) {

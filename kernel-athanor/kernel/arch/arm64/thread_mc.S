@@ -93,9 +93,79 @@ mc_blob_start:
     cmp     x9, #500                         // check 5: it took exactly 500 turns
     cset    x9, eq
     add     x23, x23, x9
+    mov     x8, #20                          // endpoint_create
+    svc     #0
+    mov     x25, x0
+    mov     x26, x1                          // the endpoint
+    mov     x8, #21                          // badge_mint(endpoint, 0x77)
+    mov     x0, x26
+    mov     x1, #0x77
+    svc     #0
+    orr     x25, x25, x0
+    mov     x28, x1                          // the badge: the client's handle
+    adr     x2, srv                          // a server thread, given the endpoint as its argument
+    mov     x8, #10
+    mov     x0, x19
+    mov     x1, x21
+    mov     x3, #0
+    mov     x4, x26
+    svc     #0
+    orr     x25, x25, x0
+    mov     x29, x1
+    mov     x8, #11
+    mov     x0, x1
+    svc     #0
+    orr     x25, x25, x0
+    mov     x27, #1                          // 200 calls: tag i, words {i, 3i}; the reply must be tag i+0x100, words {i+1, 3i+1}
+11: add     x9, x27, x27, lsl #1
+    stp     x27, x9, [x20, #0x100]
+    mov     x8, #16                          // ipc_call(badge, buffer, 2 words, tag i, up to 2 words back)
+    mov     x0, x28
+    add     x1, x20, #0x100
+    mov     x2, #2
+    mov     x3, x27
+    mov     x4, #2
+    svc     #0
+    orr     x25, x25, x0                     // status
+    add     x9, x27, #0x100
+    eor     x9, x9, x1                       // reply tag
+    orr     x25, x25, x9
+    eor     x9, x2, #2                       // reply words
+    orr     x25, x25, x9
+    ldp     x9, x10, [x20, #0x100]
+    add     x11, x27, #1
+    eor     x9, x9, x11
+    orr     x25, x25, x9
+    add     x11, x27, x27, lsl #1
+    add     x11, x11, #1
+    eor     x10, x10, x11
+    orr     x25, x25, x10
+    add     x27, x27, #1
+    cmp     x27, #201
+    b.ne    11b
+    mov     x8, #16                          // the shutdown call: tag 0xffff
+    mov     x0, x28
+    add     x1, x20, #0x100
+    mov     x2, #2
+    mov     x3, #0xffff
+    mov     x4, #2
+    svc     #0
+    orr     x25, x25, x0
+12: mov     x8, #13                          // the server exits after it
+    mov     x0, x29
+    svc     #0
+    cmp     x1, #4
+    b.ne    12b
+    cmp     x25, #0                          // check 6: every call, tag, length and word was right
+    cset    x9, eq
+    add     x23, x23, x9
+    ldr     x9, [x20, #0x38]
+    cmp     x9, #0                           // check 7: the server saw the badge 0x77 on every call
+    cset    x9, eq
+    add     x23, x23, x9
     mov     x8, #0xff
     mov     x0, x23
-    mov     x1, #5
+    mov     x1, #7
     svc     #0
 9:  b       9b
 pong:
@@ -126,6 +196,49 @@ pong:
     mov     x8, #12
     svc     #0
 9:  b       9b
+srv:
+    adr     x20, mc_blob_start
+    add     x20, x20, #0x1000
+    add     x21, x20, #0x300                 // this thread's receive buffer
+    mov     x19, x0                          // the endpoint
+    mov     x8, #17                          // ipc_recv(endpoint, buffer, 32 words): token x1, tag x2, words x3, badge x4
+    mov     x0, x19
+    mov     x1, x21
+    mov     x2, #32
+    svc     #0
+13: mov     x22, x1
+    mov     x24, x2
+    cmp     x4, #0x77
+    b.eq    14f
+    mov     x9, #1
+    add     x10, x20, #0x38
+    ldaddal x9, x11, [x10]                   // a call that did not carry the badge
+14: ldp     x9, x10, [x21]
+    add     x9, x9, #1
+    add     x10, x10, #1
+    stp     x9, x10, [x21]
+    cmp     x24, #0xffff
+    b.eq    15f
+    mov     x8, #19                          // ipc_reply_recv(endpoint, token, buffer, 2, tag+0x100, buffer)
+    mov     x0, x19
+    mov     x1, x22
+    mov     x2, x21
+    mov     x3, #2
+    add     x4, x24, #0x100
+    mov     x5, x21
+    svc     #0
+    cbz     x0, 13b
+    b       16f
+15: mov     x8, #18                          // the last: ipc_reply, then out
+    mov     x0, x22
+    mov     x1, x21
+    mov     x2, #2
+    add     x3, x24, #0x100
+    svc     #0
+16: mov     x0, #0
+    mov     x8, #12
+    svc     #0
+17: b       17b
 worker:
     adr     x20, mc_blob_start
     add     x20, x20, #0x1000

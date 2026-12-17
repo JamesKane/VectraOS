@@ -2,7 +2,7 @@
 // compares every value here, so neither can drift (Q15).
 
 enum Status: UInt32 {
-    case ok = 0x00, badHandle = 0x01, noRights = 0x02, invalid = 0x03, wouldBlock = 0x04, noMemory = 0x05, unsupported = 0x06
+    case ok = 0x00, badHandle = 0x01, noRights = 0x02, invalid = 0x03, wouldBlock = 0x04, noMemory = 0x05, unsupported = 0x06, busy = 0x0a
     case budgetExceeded = 0x07, revoked = 0x0e, canceled = 0x17, stale = 0x18, poisoned = 0x19, limit = 0x1a
 }
 
@@ -19,11 +19,11 @@ struct Rights: Equatable {
     static let debug = Rights(bits: 1 << 3), manage = Rights(bits: 1 << 4)
     static let common: UInt32 = 0xff
     // Memory's own (bit 8 up): what a mapping of it may allow. Execute is never minted by `mem_create` (04 §3).
-    static let bind = Rights(bits: 1 << 8), start = Rights(bits: 1 << 8)       // a scheduling context's, a thread's
+    static let bind = Rights(bits: 1 << 8), start = Rights(bits: 1 << 8), call = Rights(bits: 1 << 8), reply = Rights(bits: 1 << 9)
     static let mapRead = Rights(bits: 1 << 8), mapWrite = Rights(bits: 1 << 9), mapExec = Rights(bits: 1 << 10)
 }
 
-enum Call: UInt32 { case capClose = 1, capAttenuate, capCopy, capInfo, memCreate, vmMap, vmUnmap, vmProtect, schedCreate, threadCreate, threadStart, threadExit, threadInfo, addrWait, addrWake }
+enum Call: UInt32 { case capClose = 1, capAttenuate, capCopy, capInfo, memCreate, vmMap, vmUnmap, vmProtect, schedCreate, threadCreate, threadStart, threadExit, threadInfo, addrWait, addrWake, ipcCall, ipcRecv, ipcReply, ipcReplyRecv, endpointCreate, badgeMint }
 
 /// A handle: slot in bits 0 to 23, slot generation in 24 to 63. 0 is null; generations start at 1; all ones is retired.
 struct Handle: Equatable {

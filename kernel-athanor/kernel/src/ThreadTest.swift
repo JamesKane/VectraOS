@@ -196,7 +196,7 @@ func multiCoreTest(started: UInt64) {
     if timersArmed == 0 { passed += 1 }
     if leaked == 0 { passed += 1 }
     console {
-        putsRaw("athanor: threads on "); putDecRaw(started); putsRaw(" cores: "); putDecRaw(passed); putsRaw(" of 9 checks passed, ")
+        putsRaw("athanor: threads on "); putDecRaw(started); putsRaw(" cores: "); putDecRaw(passed); putsRaw(" of 11 checks passed, ")
         putDecRaw(leaked); putsRaw(" frames leaked\n")
         putsRaw("athanor:   exits "); putDecRaw(exits); putsRaw(", every core ran a thread: "); putsRaw(everyCoreRan ? "yes" : "NO")
         putsRaw(", timers armed at idle: "); putDecRaw(timersArmed); putsRaw("\n")

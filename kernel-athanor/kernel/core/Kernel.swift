@@ -30,7 +30,7 @@ enum Kernel {
     static func boot() -> Bool {
         guard let t = FrameTable.alloc() else { return false }
         guard Wait.boot() else { return false }
-        for k in [Kind.domain, .memory, .thread, .schedContext] {
+        for k in [Kind.domain, .memory, .thread, .schedContext, .endpoint] {
             guard let f = FrameTable.alloc(), Arena.format(at: f, bytes: 4096, kind: k) != nil else { return false }
             Crucible.writeWord(t + UInt64(k.rawValue) * 8, f)
         }
@@ -38,13 +38,13 @@ enum Kernel {
         return true
     }
 
-    private static func copy(from: UInt64, to: UInt64) {
+    fileprivate static func copy(from: UInt64, to: UInt64) {
         var i: UInt64 = 0
         while i < UInt64(Crucible.frameWords) { Crucible.writeWord(to + i * 8, Crucible.readWord(from + i * 8)); i += 1 }
     }
 
     /// The next thread to run on `core`, loaded over `frame`, its address space made current; `.idle` when nothing is ready.
-    private static func switchTo(_ core: Int, frame: UInt64) -> Resume {
+    fileprivate static func switchTo(_ core: Int, frame: UInt64) -> Resume {
         guard let t = Scheduler.pickNext(core) else { return .idle }
         copy(from: Thread.registers(t), to: frame)
         Crucible.activate(Domain.root(Thread.domain(t)))
@@ -65,6 +65,7 @@ enum Kernel {
             count(34)
             return end(core, cur, frame, code: faultExit | address)
         case .call:
+            if let ipc = ipcCall(core, cur, frame) { return ipc }
             let r = Syscall.dispatch(table: Domain.capTable(Thread.domain(cur)), arena: arena, number: Crucible.readWord(frame + 8 * 8),
                                      Crucible.readWord(frame), Crucible.readWord(frame + 8), Crucible.readWord(frame + 16),
                                      Crucible.readWord(frame + 24), Crucible.readWord(frame + 32), Crucible.readWord(frame + 40), caller: cur, domain: Thread.domain(cur))
@@ -98,7 +99,7 @@ enum Kernel {
 extension Kernel {
     /// Ends every object the arenas hold and gives the arenas back (test teardown; a running kernel never does this).
     static func teardown() {
-        for k in [Kind.thread, .schedContext, .memory, .domain] {
+        for k in [Kind.thread, .endpoint, .schedContext, .memory, .domain] {
             let base = arena(k)
             var i: UInt64 = 0
             while i < Arena.capacity(base) {
@@ -114,5 +115,50 @@ extension Kernel {
         }
         FrameTable.free(unsafe arenaTable)
         Wait.shutdown()
+    }
+}
+
+// MARK: the IPC calls (they sleep and switch, so they live here, not in the dispatcher)
+extension Kernel {
+    private static func arg(_ frame: UInt64, _ i: UInt64) -> UInt64 { Crucible.readWord(frame + i * 8) }
+
+    /// Makes `t` known to the arena of threads (a reply token names it there). Threads made by `thread_create` already are.
+    static func register(_ t: UInt64) -> Bool {
+        guard let made = Arena.allocate(arena(.thread), data: t) else { return false }
+        Thread.setSelf(t, index: made.index, generation: made.generation)
+        return true
+    }
+
+    private static func setIpcResult(_ frame: UInt64, _ s: Status, _ r1: UInt64, _ r2: UInt64, _ r3: UInt64, _ r4: UInt64) {
+        Crucible.setResult(frame, 0, UInt64(s.rawValue)); Crucible.setResult(frame, 1, r1); Crucible.setResult(frame, 2, r2)
+        Crucible.setResult(frame, 3, r3); Crucible.setResult(frame, 4, r4)
+    }
+
+    /// The four IPC calls, or `nil` when the frame's call is not one of them.
+    private static func ipcCall(_ core: Int, _ cur: UInt64, _ frame: UInt64) -> Resume? {
+        guard let call = Call(rawValue: UInt32(truncatingIfNeeded: arg(frame, 8))) else { return nil }
+        let outcome: IpcOutcome
+        switch call {
+        case .ipcCall, .ipcRecv, .ipcReplyRecv, .ipcReply: copy(from: frame, to: Thread.registers(cur))        // the registers it sleeps with
+        default: return nil
+        }
+        switch call {
+        case .ipcCall:
+            outcome = Ipc.call(me: cur, core: core, handle: arg(frame, 0), buffer: arg(frame, 1), words: arg(frame, 2), tag: arg(frame, 3), replyWords: arg(frame, 4))
+        case .ipcRecv:
+            outcome = Ipc.recv(me: cur, core: core, handle: arg(frame, 0), buffer: arg(frame, 1), capacity: arg(frame, 2))
+        case .ipcReply:
+            outcome = .result(status: Ipc.reply(me: cur, token: arg(frame, 0), buffer: arg(frame, 1), words: arg(frame, 2), tag: arg(frame, 3)), r1: 0, r2: 0, r3: 0, r4: 0)
+        default:                                                                                                      // ipc_reply_recv
+            let s = Ipc.reply(me: cur, token: arg(frame, 1), buffer: arg(frame, 2), words: arg(frame, 3), tag: arg(frame, 4))
+            outcome = s == .ok ? Ipc.recv(me: cur, core: core, handle: arg(frame, 0), buffer: arg(frame, 5), capacity: Thread.messageWords)
+                               : .result(status: s, r1: 0, r2: 0, r3: 0, r4: 0)
+        }
+        switch outcome {
+        case .blocked: return switchTo(core, frame: frame)
+        case .result(let s, let r1, let r2, let r3, let r4):
+            setIpcResult(frame, s, r1, r2, r3, r4)
+            return .resume
+        }
     }
 }
