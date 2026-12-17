@@ -1,5 +1,7 @@
 // [BM] hello: a program started by userboot in a domain of its own. Its argument is its bootstrap endpoint. It logs, calls the endpoint
 // with one word, receives a handle to its own domain in the reply, and ends the domain with 7.
+
+import Sys
 nonisolated(unsafe) var buffer: (UInt64, UInt64, UInt64, UInt64) = (0xfeed, 0, 0, 0)
 
 @_cdecl("user_main")

@@ -6,6 +6,8 @@
 //  2. it starts two programs from bootfs in domains of their own: `hello` is given a bootstrap endpoint, calls it and exits with 7 through
 //     a handle to its own domain; `crash` reads unmapped memory and the parent, which is its fault endpoint, kills its domain with 0x42.
 
+import Sys
+
 enum Step { static let ok: UInt64 = 0 }
 
 // Memory the kernel reads and writes through its address: globals, so the compiler does not assume a call leaves them alone.

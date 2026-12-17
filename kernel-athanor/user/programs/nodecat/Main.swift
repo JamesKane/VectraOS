@@ -2,6 +2,8 @@
 // back in the reply), echoes a message inline, reads the status text through the session Memory and checks the bytes, and sends an
 // out-of-range request that must be refused. It exits 0 when all of that holds.
 
+import Sys
+
 nonisolated(unsafe) var out: (UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64) = (0, 0, 0, 0, 0, 0, 0, 0)
 
 @_cdecl("user_main")

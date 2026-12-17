@@ -2,6 +2,8 @@
 // client creates and sends with its attach call, a badge naming the session, and requests either inline (echoed) or as offsets into the
 // session Memory (a status text written into the client's reply region).
 
+import Sys
+
 struct Session { var base: UInt64; var size: UInt64 }
 nonisolated(unsafe) var sessions: (Session, Session, Session, Session) = (Session(base: 0, size: 0), Session(base: 0, size: 0), Session(base: 0, size: 0), Session(base: 0, size: 0))
 nonisolated(unsafe) var ended: UInt64 = 0

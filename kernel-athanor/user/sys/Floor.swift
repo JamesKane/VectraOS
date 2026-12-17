@@ -1,20 +1,20 @@
 // [BM] The floor of a user program (phase 2): a heap over vm_map, a futex mutex on addr_wait, threads and the counter. A program
 // calls `floorInit` with the handles its parent sent (its own Domain and a SchedContext); the heap works before that from a static area.
 
-@_extern(c, "ath_cas32") func ath_cas32(_ a: UInt64, _ expected: UInt32, _ desired: UInt32) -> UInt32
-@_extern(c, "ath_xchg32") func ath_xchg32(_ a: UInt64, _ v: UInt32) -> UInt32
-@_extern(c, "ath_add32") func ath_add32(_ a: UInt64, _ v: UInt32) -> UInt32
-@_extern(c, "ath_load32") func ath_load32(_ a: UInt64) -> UInt32
-@_extern(c, "ath_counter") func ath_counter() -> UInt64
+@_extern(c, "ath_cas32") public func ath_cas32(_ a: UInt64, _ expected: UInt32, _ desired: UInt32) -> UInt32
+@_extern(c, "ath_xchg32") public func ath_xchg32(_ a: UInt64, _ v: UInt32) -> UInt32
+@_extern(c, "ath_add32") public func ath_add32(_ a: UInt64, _ v: UInt32) -> UInt32
+@_extern(c, "ath_load32") public func ath_load32(_ a: UInt64) -> UInt32
+@_extern(c, "ath_counter") public func ath_counter() -> UInt64
 
 nonisolated(unsafe) var floorDomain: UInt64 = 0
 nonisolated(unsafe) var floorSched: UInt64 = 0
 
-func floorInit(domain: UInt64, sched: UInt64) { floorDomain = domain; floorSched = sched }
+public func floorInit(domain: UInt64, sched: UInt64) { floorDomain = domain; floorSched = sched }
 
 // MARK: lock (Drepper's three-state futex mutex: 0 free, 1 held, 2 held with waiters)
 
-func lock(_ a: UInt64) {
+public func lock(_ a: UInt64) {
     var c = ath_cas32(a, 0, 1)
     if c == 0 { return }
     if c != 2 { c = ath_xchg32(a, 2) }
@@ -24,7 +24,7 @@ func lock(_ a: UInt64) {
     }
 }
 
-func unlock(_ a: UInt64) { if ath_xchg32(a, 0) == 2 { _ = sys(Call.addrWake, a, 1) } }
+public func unlock(_ a: UInt64) { if ath_xchg32(a, 0) == 2 { _ = sys(Call.addrWake, a, 1) } }
 
 // MARK: the heap: power-of-two blocks with a 16-byte header (class, or 0xff and the base for an aligned block), free lists by class
 
@@ -35,11 +35,11 @@ nonisolated(unsafe) var heapFree: (UInt64, UInt64, UInt64, UInt64, UInt64, UInt6
 nonisolated(unsafe) var chunkNext: UInt64 = 0
 nonisolated(unsafe) var chunkEnd: UInt64 = 0
 
-@_extern(c, "ath_boot_heap") func ath_boot_heap() -> UInt64
+@_extern(c, "ath_boot_heap") public func ath_boot_heap() -> UInt64
 
-func freeListAddress(_ cls: Int) -> UInt64 { address(of: &heapFree) + UInt64(cls) * 8 }
+public func freeListAddress(_ cls: Int) -> UInt64 { address(of: &heapFree) + UInt64(cls) * 8 }
 
-func growHeap(_ need: UInt64) -> Bool {
+public func growHeap(_ need: UInt64) -> Bool {
     if chunkEnd == 0 && floorDomain == 0 {                                           // the first chunk: the static area
         chunkNext = ath_boot_heap(); chunkEnd = chunkNext + 16384 * 8
         if need <= chunkEnd - chunkNext { return true }
@@ -55,7 +55,7 @@ func growHeap(_ need: UInt64) -> Bool {
     return true
 }
 
-func classOf(_ total: UInt64) -> Int {
+public func classOf(_ total: UInt64) -> Int {
     var c = 5, s: UInt64 = 32
     while s < total { s <<= 1; c += 1 }
     return c
@@ -116,7 +116,7 @@ public func posix_memalign(_ out: UnsafeMutablePointer<UnsafeMutableRawPointer?>
 // MARK: threads
 
 /// Starts `entry(arg)` on a new thread of this domain, with a stack of `pages` pages; returns the thread handle, or 0.
-func startThread(_ entry: @convention(c) (UInt64) -> Void, _ arg: UInt64, pages: UInt64 = 8) -> UInt64 {
+public func startThread(_ entry: @convention(c) (UInt64) -> Void, _ arg: UInt64, pages: UInt64 = 8) -> UInt64 {
     guard let rec = malloc(16) else { return 0 }
     let r = UInt64(UInt(bitPattern: rec))
     store64(r, UInt64(unsafe unsafeBitCast(entry, to: UInt.self))); store64(r + 8, arg)
@@ -133,7 +133,7 @@ func startThread(_ entry: @convention(c) (UInt64) -> Void, _ arg: UInt64, pages:
 }
 
 @_cdecl("floor_thread_entry")
-func floorThreadEntry(_ rec: UInt64) {
+public func floorThreadEntry(_ rec: UInt64) {
     let fn = unsafe unsafeBitCast(UInt(load64(rec)), to: (@convention(c) (UInt64) -> Void).self)
     let arg = load64(rec + 8)
     free(UnsafeMutableRawPointer(bitPattern: UInt(rec)))
@@ -144,5 +144,5 @@ func floorThreadEntry(_ rec: UInt64) {
 
 // MARK: time (the support page: word 2 is the counter's rate, word 3 its kind)
 
-func counterHz() -> UInt64 { load64(supportPage + 16) }
-func counterNow() -> UInt64 { ath_counter() }
+public func counterHz() -> UInt64 { load64(supportPage + 16) }
+public func counterNow() -> UInt64 { ath_counter() }

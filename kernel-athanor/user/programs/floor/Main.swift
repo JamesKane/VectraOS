@@ -1,5 +1,7 @@
 // [BM] floor: exercises the floor of a user program: the heap (arrays, a class, an aligned block), the futex mutex under three threads,
 // and the counter. Started by userboot, which answers its bootstrap call with its own Domain and a SchedContext.
+
+import Sys
 nonisolated(unsafe) var request: (UInt64, UInt64, UInt64, UInt64) = (0, 0, 0, 0)
 nonisolated(unsafe) var counter: UInt64 = 0
 nonisolated(unsafe) var counterLock: UInt32 = 0
