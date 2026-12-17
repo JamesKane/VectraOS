@@ -158,7 +158,7 @@ enum FrameTable {
     /// Gives an allocated frame back. A frame that is not allocated (free, reserved, in a hole) is refused: `false`.
     /// `n` frames at consecutive addresses, zeroed (an arena is reached by arithmetic, so it needs them): a run of free frames is found in the
     /// records and taken out of the free list. `nil` when no run is left. It walks the table and the free list: for boot, not for a hot path.
-    static func allocRun(_ n: UInt64) -> UInt64? {
+    static func allocRun(_ n: UInt64, below limit: UInt64 = ~0) -> UInt64? {
         guard n > 0 else { return nil }
         lock()
         var lo: UInt64 = 0
@@ -169,7 +169,7 @@ enum FrameTable {
             var run: UInt64 = 0, i: UInt64 = 0
             while i < count {
                 if Crucible.readWord(records + i * recordBytes + 8) >> 48 == UInt64(FrameState.free.rawValue) { run += 1 } else { run = 0 }
-                if run == n { lo = start + (i + 1 - n) * pageBytes; break search }
+                if run == n { let first = start + (i + 1 - n) * pageBytes; if first + n * pageBytes <= limit { lo = first; break search }; i = count }
                 i += 1
             }
             r += 1

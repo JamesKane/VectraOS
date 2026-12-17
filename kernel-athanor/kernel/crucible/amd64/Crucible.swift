@@ -144,7 +144,35 @@ extension Crucible {
     }
 
     /// Every core that may hold the page's translation drops it (one core for now: the shootdown IPI comes with the other cores).
-    private static func shootdown(_ va: UInt64) { arch_invlpg(va) }
+    private static func shootdown(_ va: UInt64) {
+        arch_invlpg(va)
+        guard smpBase != 0, coresOnline > 1 else { return }
+        let me = currentCore, n = Int(coresOnline)
+        var c = 0
+        while c < n {                                                          // ask every other core, then wait for each
+            if c != me { askFlush(c) }
+            c += 1
+        }
+        c = 0
+        while c < n {
+            if c != me { while !flushed(c) { serviceFlush(); arch_pause() } }
+            c += 1
+        }
+    }
+    // A core's request count and the count it has served (Smp): a request is served when `done` reaches the count the asker saw.
+    private static func askFlush(_ core: Int) {
+        _ = Smp.add(Smp.flushRequests + UInt64(core), 1)
+        kickShootdown(core)
+    }
+    private static func flushed(_ core: Int) -> Bool { Smp.load(Smp.flushDone + UInt64(core)) >= Smp.load(Smp.flushRequests + UInt64(core)) }
+    private static func kickShootdown(_ core: Int) { sendIpi(apic: Handoff.word(16 + UInt64(core)), low: 0x4000 | shootdownVector) }
+    /// This core serves what has been asked of it: one full flush answers every request counted before it.
+    static func serviceFlush() {
+        guard smpBase != 0 else { return }
+        let me = UInt64(currentCore)
+        let asked = Smp.load(Smp.flushRequests + me)
+        if Smp.load(Smp.flushDone + me) < asked { arch_tlb_flush_all(); Smp.store(Smp.flushDone + me, asked) }
+    }
 
     static func translate(_ root: UInt64, _ va: UInt64) -> (pa: UInt64, access: Access)? {
         guard let s = slot(root, va & ~4095, create: false, frame: { nil }) else { return nil }
@@ -197,8 +225,26 @@ extension Crucible {
 // rflags, rsp, ss. A call's number is rax, its arguments rdi rsi rdx r10 r8 r9, its results rax rdi rsi rdx r8 (abi.h).
 extension Crucible {
     static var coreCount: Int { Int(coresOnline) }
-    static var currentCore: Int { 0 }                       // one core until the others start (slice 7)
-    static func kick(_ core: Int) {}
+    static var currentCore: Int { Int(arch_core_index()) }
+    static let kickVector: UInt64 = 48, shootdownVector: UInt64 = 49
+    /// A fixed interrupt to the core: it leaves `hlt`, and the handler (Trap.swift) returns at once; what woke it is in memory.
+    static func kick(_ core: Int) { sendIpi(apic: Handoff.word(16 + UInt64(core)), low: 0x4000 | kickVector) }
+
+    /// One write of the LAPIC's interrupt command register (its high half names the target by APIC id), then until it has been taken.
+    static func sendIpi(apic: UInt64, low: UInt64) {
+        arch_mmio_write32(lapic(0x310), UInt32(truncatingIfNeeded: apic << 24))
+        arch_mmio_write32(lapic(0x300), UInt32(truncatingIfNeeded: low))
+        while arch_mmio_read32(lapic(0x300)) & 0x1000 != 0 { arch_pause() }
+    }
+    /// Waits for hardware that has its own pace (a core waking from INIT): the TSC says when.
+    static func stall(microseconds us: UInt64) {
+        let t0 = arch_rdtsc(), span = tscHz / 1_000_000 * us
+        while arch_rdtsc() &- t0 < span { arch_pause() }
+    }
+    /// A spin lock's wait: another core's shootdown may be waiting for this one, which it cannot get with interrupts masked, so the wait answers it.
+    static func relax() { arch_pause(); serviceFlush() }
+    static var timerArmed: Bool { hasTscDeadline ? arch_rdmsr(0x6e0) != 0 : arch_mmio_read32(lapic(0x390)) != 0 }
+
 
     // Time: the TSC, in nanoseconds at the rate the loader measured (handoff word 7). Two parts: a count times 10^9 does not fit 64 bits.
     private static var tscHz: UInt64 { Handoff.word(7) }

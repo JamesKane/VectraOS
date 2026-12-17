@@ -65,6 +65,7 @@ protocol CrucibleCpu {
     static func nanoseconds() -> UInt64
     static func armTimer(atNanoseconds: UInt64)
     static func stopTimer()
+    static func relax()
 }
 
 /// A thread's registers (07 §2, Context). The core never reads one: it asks for a frame that will start at `entry` with stack `sp`

@@ -112,6 +112,7 @@ extension Crucible {
     static func nanoseconds() -> UInt64 { unsafe clock }
     static func armTimer(atNanoseconds at: UInt64) { unsafe timerAt = at }
     static func stopTimer() { unsafe timerAt = 0 }
+    static func relax() {}
 
     static var frameWords: Int { 34 }
     static func initFrame(_ frame: UInt64, entry: UInt64, sp: UInt64, arg: UInt64) {

@@ -14,6 +14,12 @@ func unexpectedTrap(_ frame: UInt64) -> Never {
 @_cdecl("kernel_trap")
 public func kernelTrap(_ frame: UInt64) {
     let vector = Crucible.readWord(frame + 15 * 8)
+    if vector == Crucible.shootdownVector { Crucible.serviceFlush(); Crucible.endOfInterrupt(); return }
+    if vector == Crucible.kickVector { Crucible.endOfInterrupt(); return }        // it woke the core; what it was for is in memory
+    if vector == 255 { return }                                                      // spurious: no end of interrupt
+    if vector == Crucible.timerVector, Crucible.readWord(frame + 18 * 8) & 3 == 0 {   // the timer, in an idle core's `hlt`
+        Crucible.stopTimer(); Crucible.endOfInterrupt(); return
+    }
     if abiMode == 3 { threadTrap(frame, vector: vector); return }
     if vector == 0x80 {                                   // `syscall`
         if abiMode != 0 { abiSyscall(frame); return }

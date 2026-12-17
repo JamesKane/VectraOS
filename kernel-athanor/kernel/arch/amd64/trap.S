@@ -30,7 +30,7 @@ isr_\n:
 .irp n, 8,10,11,12,13,14,17,21,29,30
     isr \n, 1
 .endr
-.irp n, 32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,255
+.irp n, 32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,255
     isr \n, 0
 .endr
 
@@ -268,6 +268,42 @@ arch_idt_init:
     jb      1b
     ret
 
+.globl arch_apstack_top                       // (core): the stack a started core runs its own code on, apart from its trap stack
+arch_apstack_top:
+    lea     apstacks(%rip), %rax
+    mov     %rdi, %rdx
+    inc     %rdx
+    imul    $KSTACK_SIZE, %rdx
+    add     %rdx, %rax
+    ret
+
+// A started core arrives here (arch/amd64/ap.S), in long mode on the trampoline's tables, rdi = its index, on its own stack.
+.globl ap_entry
+ap_entry:
+    mov     %rdi, %r12
+    lea     boot_pml4(%rip), %rax
+    mov     %rax, %cr3
+    call    arch_cpu_init
+    push    $0x08
+    lea     1f(%rip), %rax
+    push    %rax
+    lretq
+1:  mov     %r12, %rdi
+    call    ap_main
+    jmp     arch_halt
+
+.globl arch_idle                             // wait for an interrupt with interrupts on, and come back with them off
+arch_idle:
+    sti
+    hlt
+    cli
+    ret
+
+.globl arch_ap_entry
+arch_ap_entry:
+    lea     ap_entry(%rip), %rax
+    ret
+
 .globl arch_core_index
 arch_core_index:
     mov     %gs:16, %rax
@@ -276,10 +312,10 @@ arch_core_index:
 .section .rodata
 .balign 8
 isr_table:
-.irp n, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47
+.irp n, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49
     .quad   isr_\n
 .endr
-    .skip   (255 - 47 - 1) * 8
+    .skip   (255 - 49 - 1) * 8
     .quad   isr_255
 
 .section .data
@@ -317,4 +353,7 @@ user_frame:
     .skip   22 * 8
 .balign 4096
 kstacks:
+    .skip   KSTACK_SIZE * (MAX_CORES + 1)
+.balign 4096
+apstacks:
     .skip   KSTACK_SIZE * (MAX_CORES + 1)

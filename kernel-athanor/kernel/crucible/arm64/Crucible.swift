@@ -223,6 +223,7 @@ extension Crucible {
         arch_timer_arm(at > now ? max(1, ticks(ofNanoseconds: at - now)) : 1)
     }
     static func stopTimer() { arch_timer_stop() }
+    static func relax() {}
 
     static var frameWords: Int { 34 }
     static func initFrame(_ frame: UInt64, entry: UInt64, sp: UInt64, arg: UInt64) {

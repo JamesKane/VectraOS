@@ -55,7 +55,7 @@ func threadSelfTest() {
 
 /// The traps while abiMode is 3: the timer ends the slice, a call or a fault goes to the core's kernel.
 func threadTrap(_ frame: UInt64, vector: UInt64) {
-    let core = 0
+    let core = Crucible.currentCore
     if vector == Crucible.timerVector {
         Crucible.stopTimer(); Crucible.endOfInterrupt()
         if Kernel.enter(core: core, cause: .tick, frame: frame) == .resume { armSlice(core) } else { arch_leave_user() }
@@ -65,6 +65,10 @@ func threadTrap(_ frame: UInt64, vector: UInt64) {
     if vector == 0x80 {
         if Crucible.callNumber(frame) == 0xff {               // the test's own report: not a kernel call
             threadPassed = Crucible.argument(frame, 0); threadTotal = Crucible.argument(frame, 1)
+            if Smp.load(Smp.go) == 1 {                          // the several-core run: the boot core is waiting for this, in its own loop
+                Smp.store(Smp.reported, 1)
+                Crucible.kick(0)
+            }
             Crucible.stopTimer()
             arch_leave_user()
         }

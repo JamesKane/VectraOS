@@ -26,10 +26,13 @@ public func kernelMain(_ core: UInt64) {
     }
     reportHandoffMemory()
     bootFrameTable()
+    coresOnline = startCores()
+    console { putsRaw("athanor: "); putDecRaw(coresOnline); putsRaw(" cores online\n") }
     abiSelfTest()
     vmSelfTest()
     threadSelfTest()
     userbootSelfTest()
+    multiCoreTest(started: coresOnline)
     console { putsRaw("athanor: amd64 slice 1 done\n") }
     arch_halt()
 }

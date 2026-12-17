@@ -45,7 +45,7 @@ enum CoreWorld: World {
     @inline(__always) static func fetchAdd(_ a: UnsafeMutableRawPointer, _ v: UInt64, _ o: Order) -> UInt64 { unsafe NativeWorld.fetchAdd(a, v, o) }
     @inline(__always) static func exchange(_ a: UnsafeMutableRawPointer, _ v: UInt64, _ o: Order) -> UInt64 { unsafe NativeWorld.exchange(a, v, o) }
     @inline(__always) static func fetchMax(_ a: UnsafeMutableRawPointer, _ v: UInt64, _ o: Order) -> UInt64 { unsafe NativeWorld.fetchMax(a, v, o) }
-    static func lock(_ a: UnsafeMutableRawPointer) { unsafe NativeWorld.lock(a) }
+    static func lock(_ a: UnsafeMutableRawPointer) { while unsafe NativeWorld.exchange(a, 1, .acquire) != 0 { Crucible.relax() } }
     static func unlock(_ a: UnsafeMutableRawPointer) { unsafe NativeWorld.unlock(a) }
     static func signal(_ doorbell: Int) { unsafe NativeWorld.signal(doorbell) }
 
