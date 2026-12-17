@@ -3,7 +3,7 @@
 // the floor in two stages and ends its domain with a step number as the exit code (0 for success):
 //  1. a second thread in this domain faults; the fault arrives as a call on the fault endpoint, is answered ResumeAt, and the thread's
 //     own call follows (also: the support page, the thread pointer, mem_create and vm_map for the thread's stack);
-//  2. it starts two programs from bootfs in domains of their own: `hello` is given a bootstrap endpoint, calls it and exits with 7 through
+//  2. it starts two programs from bootfs in domains of their own: `hello` is given a startup block and exits with 7 through
 //     a handle to its own domain; `crash` reads unmapped memory and the parent, which is its fault endpoint, kills its domain with 0x42.
 
 import Sys
@@ -45,12 +45,12 @@ func bootfsFind(_ name: StaticString) -> (offset: UInt64, length: UInt64)? {
     return nil
 }
 
-struct Child { var domain: UInt64; var endpoint: UInt64; var thread: UInt64; var sched: UInt64 }
+struct Child { var domain: UInt64; var entry: UInt64; var me: UInt64; var sched: UInt64 }
 
-/// Starts the program `name` from bootfs in a new domain, with a bootstrap endpoint as its argument. A nonzero second value is the step
-/// that failed (30 + the part).
+/// Starts the program `name` from bootfs in a new domain, loaded and ready: `launch` gives it its startup block and its thread. A nonzero second
+/// value is the step that failed (30 + the part).
 func spawn(_ name: StaticString, me: UInt64, sched: UInt64, faults: UInt64) -> (Child, UInt64) {
-    let none = Child(domain: 0, endpoint: 0, thread: 0, sched: 0)
+    let none = Child(domain: 0, entry: 0, me: 0, sched: sched)
     guard let file = bootfsFind(name) else { return (none, 31) }
     let elf = bootBase + file.offset
     guard load32(elf) == 0x464c_457f, load8(elf + 4) == 2 else { return (none, 32) }
@@ -82,28 +82,26 @@ func spawn(_ name: StaticString, me: UInt64, sched: UInt64, faults: UInt64) -> (
     if sys(Call.vmMap, d.r1, stack.r1, 0, 4 * 4096, childStack, Prot.read | Prot.write).status != 0 { return (none, 38) }
     _ = sys(Call.capClose, stack.r1)
     if sys(Call.faultBind, d.r1, faults).status != 0 { return (none, 43) }
-    let ep = sys(Call.endpointCreate)
-    if ep.status != 0 { return (none, 39) }
-    let given = sys(Call.capCopy, ep.r1, rightCall, d.r1)                         // the child's bootstrap handle, in its own table
-    if given.status != 0 { return (none, 40) }
-    let schedCopy = sys(Call.capCopy, sched, rightCall, d.r1)                      // the right to bind threads, for the child's own threads
-    if schedCopy.status != 0 { return (none, 44) }
-    let t = sys(Call.threadCreate, d.r1, sched, entry, childStack + 4 * 4096, given.r1, 0)
-    if t.status != 0 { return (none, 41) }
-    if sys(Call.threadStart, t.r1).status != 0 { return (none, 42) }
-    return (Child(domain: d.r1, endpoint: ep.r1, thread: t.r1, sched: schedCopy.r1), 0)
+    return (Child(domain: d.r1, entry: entry, me: me, sched: sched), 0)
 }
 
-/// Answers the child's first call on its bootstrap endpoint with the handles it needs: its own Domain (to kill, map and make threads) and the
-/// SchedContext. Returns the step that failed, or 0.
-func serveBootstrap(_ child: Child, _ buffer: UInt64, extra: UInt64 = 0) -> UInt64 {
-    let hi = sys(Call.ipcRecv, child.endpoint, buffer, 8)
-    if hi.status != 0 { return 60 }
-    if hi.r2 != 0x77 { return 61 }
+/// Gives the child its startup block (its own Domain, the SchedContext, `extra` as a user0 handle that is already in its table) and starts
+/// its thread, with the block's address as the argument. Returns the step that failed, or 0.
+func launch(_ child: Child, extra: UInt64 = 0) -> UInt64 {
+    var block = StartupBuilder()
+    block.args.append("program")
     let own = sys(Call.capCopy, child.domain, rightKill | rightInspect | rightManage, child.domain)
     if own.status != 0 { return 62 }
-    ipcBuffer.0 = own.r1; ipcBuffer.1 = child.sched; ipcBuffer.2 = extra
-    if sys(Call.ipcReply, hi.r1, buffer, 3, 0x78).status != 0 { return 63 }
+    block.add(HandleType.domainSelf, raw: own.r1)
+    let schedCopy = sys(Call.capCopy, child.sched, rightCall, child.domain)
+    if schedCopy.status != 0 { return 44 }
+    block.add(HandleType.schedContext, raw: schedCopy.r1)
+    if extra != 0 { block.add(HandleType.user0, raw: extra) }
+    guard let at = try? block.install(into: child.domain, from: child.me) else { return 64 }
+    let t = sys(Call.threadCreate, child.domain, child.sched, child.entry, childStack + 4 * 4096, at, 0)
+    if t.status != 0 { return 41 }
+    if sys(Call.threadStart, t.r1).status != 0 { return 42 }
+    _ = sys(Call.capClose, t.r1)
     return 0
 }
 
@@ -180,12 +178,14 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64) {
     bootBase = whole.r1; bootSize = end
     let (hello, why) = spawn("athanor/hello", me: domain, sched: sched.r1, faults: ep.r1)
     if why != 0 { die(why, domain) }
-    let served = serveBootstrap(hello, buffer)
+    let served = launch(hello)
     if served != 0 { die(served, domain) }
     if exitCode(of: hello.domain) != 7 { die(64, domain) }
     log("athanor: userboot: hello ran in a domain of its own and ended with 7\n")
     let (crash, why2) = spawn("athanor/crash", me: domain, sched: sched.r1, faults: ep.r1)
     if why2 != 0 { die(why2 + 20, domain) }
+    let served1 = launch(crash)
+    if served1 != 0 { die(served1 + 10, domain) }
     let cf = sys(Call.ipcRecv, ep.r1, buffer, 8)
     if cf.status != 0 { die(71, domain) }
     if cf.r3 != 8 | (1 << 63) || ipcBuffer.2 != faultAddress { die(72, domain) }
@@ -195,7 +195,7 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64) {
     log("athanor: userboot: crash faulted and its domain was killed by its fault endpoint\n")
     let (floorChild, why3) = spawn("athanor/floor", me: domain, sched: sched.r1, faults: ep.r1)
     if why3 != 0 { die(why3 + 40, domain) }
-    let served2 = serveBootstrap(floorChild, buffer)
+    let served2 = launch(floorChild)
     if served2 != 0 { die(served2 + 20, domain) }
     if exitCode(of: floorChild.domain) != 0 { die(90, domain) }
     log("athanor: userboot: floor ran and ended with 0\n")
@@ -206,13 +206,13 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64) {
     if why4 != 0 { die(why4 + 50, domain) }
     let serverHandle = sys(Call.capCopy, service.r1, rightReply | rightManage, server.domain)
     if serverHandle.status != 0 { die(101, domain) }
-    let served3 = serveBootstrap(server, buffer, extra: serverHandle.r1)
+    let served3 = launch(server, extra: serverHandle.r1)
     if served3 != 0 { die(served3 + 30, domain) }
     let (client, why5) = spawn("athanor/nodecat", me: domain, sched: sched.r1, faults: ep.r1)
     if why5 != 0 { die(why5 + 60, domain) }
     let clientHandle = sys(Call.capCopy, service.r1, rightCall, client.domain)
     if clientHandle.status != 0 { die(102, domain) }
-    let served4 = serveBootstrap(client, buffer, extra: clientHandle.r1)
+    let served4 = launch(client, extra: clientHandle.r1)
     if served4 != 0 { die(served4 + 40, domain) }
     if exitCode(of: client.domain) != 0 { die(103, domain) }
     // the client's reaping closed its badge: the server was told, before this call, that session 1 ended
@@ -231,13 +231,13 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64) {
     if why6 != 0 { die(why6 + 70, domain) }
     let echoServer = sys(Call.capCopy, echo.r1, rightReply | rightManage, echod.domain)
     if echoServer.status != 0 { die(111, domain) }
-    let served5 = serveBootstrap(echod, buffer, extra: echoServer.r1)
+    let served5 = launch(echod, extra: echoServer.r1)
     if served5 != 0 { die(served5 + 80, domain) }
     let (echocall, why7) = spawn("athanor/echocall", me: domain, sched: sched.r1, faults: ep.r1)
     if why7 != 0 { die(why7 + 90, domain) }
     let echoClient = sys(Call.capCopy, echo.r1, rightCall, echocall.domain)
     if echoClient.status != 0 { die(112, domain) }
-    let served6 = serveBootstrap(echocall, buffer, extra: echoClient.r1)
+    let served6 = launch(echocall, extra: echoClient.r1)
     if served6 != 0 { die(served6 + 100, domain) }
     let echoExit = exitCode(of: echocall.domain)
     if echoExit != 0 { die(0x1000 + echoExit, domain) }
@@ -245,7 +245,7 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64) {
     if why8 != 0 { die(why8 + 110, domain) }
     let countClient = sys(Call.capCopy, echo.r1, rightCall, echocount.domain)
     if countClient.status != 0 { die(115, domain) }
-    let served7 = serveBootstrap(echocount, buffer, extra: countClient.r1)
+    let served7 = launch(echocount, extra: countClient.r1)
     if served7 != 0 { die(served7 + 120, domain) }
     let countExit = exitCode(of: echocount.domain)
     if countExit != 0 { die(0x2000 + countExit, domain) }

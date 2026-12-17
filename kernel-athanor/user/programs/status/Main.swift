@@ -77,7 +77,7 @@ func serve(_ service: borrowing Handle) throws(Status) {
 @_cdecl("user_main")
 public func userMain(_ bootstrap: UInt64, _ unused: UInt64) {
     do {
-        let service = try Startup.run(bootstrap: bootstrap)
+        let service = try Startup.service(at: bootstrap)
         Log.write("athanor: status: serving\n")
         try serve(service)
     } catch { Process.exit(0xe000 | UInt64(error.rawValue)) }

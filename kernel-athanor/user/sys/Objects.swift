@@ -179,20 +179,3 @@ public enum Domain {
         try sys(Call.faultBind, domain.raw, endpoint.raw).check()
     }
 }
-
-// MARK: startup
-
-public enum Startup {
-    /// The first call of a started program: asks its parent over `bootstrap` (the endpoint handle it was started with) for its own Domain, a
-    /// SchedContext and one handle the parent chose. Sets `Process`; returns that handle (raw 0 if the parent chose none).
-    public static func run(bootstrap: UInt64) throws(Status) -> Handle {
-        let boot = Handle(raw: bootstrap)
-        var m = Message()
-        m.count = 0
-        let tag = try Endpoint.call(boot, tag: 0x77, &m)
-        _ = boot.release()
-        guard tag == 0x78, m.count == 3 else { throw Status.invalid }
-        Process.use(own: m[0], sched: m[1])
-        return Handle(raw: m[2])
-    }
-}

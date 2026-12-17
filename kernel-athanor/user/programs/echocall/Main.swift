@@ -17,7 +17,7 @@ func why<E: IPCErrorCode>(_ step: UInt64, _ error: IPCError<E>) -> UInt64 {
 }
 
 func run(_ bootstrap: UInt64) throws(Status) -> UInt64 {
-    let service = try Startup.run(bootstrap: bootstrap)
+    let service = try Startup.service(at: bootstrap)
     let session = try IPCSession.attach(to: service)
     var client = TestIPC.LoudClient(session: session)
     do throws(IPCError<EchoError>) { if try client.say("ab", times: 3) != "ababab" { return 10 } } catch { return why(1, error) }

@@ -4,7 +4,7 @@
 import Sys
 
 func run(_ bootstrap: UInt64) throws(Status) -> UInt64 {
-    let service = try Startup.run(bootstrap: bootstrap)
+    let service = try Startup.service(at: bootstrap)
     let memory = try Memory.create(pages: 16)
     let region = try Memory.map(memory, length: 16 * 4096, Prot.read | Prot.write)
     var m = Message()

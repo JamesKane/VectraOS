@@ -31,10 +31,8 @@ func worker(_ id: UInt64) {
 
 @_cdecl("user_main")
 public func userMain(_ bootstrap: UInt64, _ unused: UInt64) {
-    let r = sys(Call.ipcCall, bootstrap, address(of: &request), 0, 0x77, 3)
-    if r.status != 0 || r.r2 != 3 { _ = sys(Call.threadExit, 1); while true {} }
-    let own = request.0
-    floorInit(domain: own, sched: request.1)
+    guard (try? Startup.run(at: bootstrap)) != nil else { _ = sys(Call.threadExit, 1); while true {} }
+    let own = Process.own
     var failed: UInt64 = 0
     // the heap: an array that grows (copies through malloc, free), a class, a block aligned to 4096
     var numbers: [UInt64] = []

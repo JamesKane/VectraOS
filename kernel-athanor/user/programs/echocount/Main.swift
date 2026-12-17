@@ -4,7 +4,7 @@ import IPC
 import EchoLib
 
 func run(_ bootstrap: UInt64) throws(Status) -> UInt64 {
-    let service = try Startup.run(bootstrap: bootstrap)
+    let service = try Startup.service(at: bootstrap)
     let session = try IPCSession.attach(to: service)
     var client = TestIPC.LoudClient(session: session)
     do throws(IPCError<Never>) { if try client.shout("sessions") != "1" { return 1 } } catch { return 2 }
