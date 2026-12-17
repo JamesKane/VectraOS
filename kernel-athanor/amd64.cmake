@@ -11,11 +11,12 @@ add_custom_command(OUTPUT ${ATHANOR_ELF}
           ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-kernel-amd64.sh
   DEPENDS ${_athanor_sources} ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-kernel-amd64.sh
   COMMENT "Building the Athanor kernel for amd64")
+file(GLOB _userboot_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/user/userboot/swift/*)
 set(ATHANOR_USERBOOT ${CMAKE_BINARY_DIR}/athanor-userboot.elf)
 add_custom_command(OUTPUT ${ATHANOR_USERBOOT}
   COMMAND ${CMAKE_COMMAND} -E env ATHANOR_TOOLCHAIN_BIN=${CROI_TOOLCHAIN_DIR}/usr/bin
-          ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-userboot-amd64.sh ${ATHANOR_USERBOOT}
-  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/user/userboot/start_amd64.S ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-userboot-amd64.sh
+          ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-userboot-swift.sh amd64 ${ATHANOR_USERBOOT}
+  DEPENDS ${_userboot_sources} ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-userboot-swift.sh
   COMMENT "Building userboot for amd64")
 set(ATHANOR_BOOTFS ${CMAKE_BINARY_DIR}/athanor-bootfs.img)
 add_custom_command(OUTPUT ${ATHANOR_BOOTFS}
@@ -48,7 +49,7 @@ if(ATHANOR_QEMU)
                    "^athanor: EL0 address space: 7 of 7 checks passed$"
                    "^athanor: EL0 address space: kernel sees 0x0*abc and 0x0*777, untouched pages absent, read-only page 0x0*, 2 faults refused, 0 frames leaked$"
                    "^athanor: threads: 8 of 8 checks passed, preempted yes, 1 exits, 1 fault kill, 0 frames leaked$"
-                   "^athanor: userboot: athanor/userboot is [0-9]+ bytes, 2 segments, entry 0x0*2000010000$"
+                   "^athanor: userboot: athanor/userboot is [0-9]+ bytes, 2 segments, entry 0x0*2000010[0-9a-f]+$"
                    "^athanor: userboot runs in its own domain, loaded from bootfs$"
                    "^athanor: userboot: a fault became a call and its thread resumed at the recovery address$"
                    "^athanor: userboot: its domain ended \\(reaped\\), exit code 0, 0 threads left, 0 frames leaked$"
