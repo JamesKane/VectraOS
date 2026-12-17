@@ -31,7 +31,7 @@ extension Core {
                 ("ATH_NO_MEMORY", .noMemory), ("ATH_UNSUPPORTED", .unsupported), ("ATH_BUDGET_EXCEEDED", .budgetExceeded),
                 ("ATH_REVOKED", .revoked), ("ATH_CANCELED", .canceled), ("ATH_STALE", .stale), ("ATH_POISONED", .poisoned), ("ATH_LIMIT", .limit)]
             for (name, s) in swift { #expect(h[name] == UInt64(s.rawValue), "\(name)") }
-            #expect(h.keys.filter { $0.hasPrefix("ATH_") && !$0.contains("_KIND_") && !$0.hasPrefix("ATH_RIGHT") && !$0.hasPrefix("ATH_CALL_") && !$0.hasPrefix("ATH_FAULT_") && !$0.hasPrefix("ATH_SUPPORT_") && !$0.hasPrefix("ATH_COUNTER_") && !$0.hasPrefix("ATH_ABI_") && !$0.hasPrefix("ATH_VERDICT_") && !$0.hasPrefix("ATH_HANDLE") }.count == swift.count)
+            #expect(h.keys.filter { $0.hasPrefix("ATH_") && !$0.contains("_KIND_") && !$0.hasPrefix("ATH_RIGHT") && !$0.hasPrefix("ATH_CALL_") && !$0.hasPrefix("ATH_FAULT_") && !$0.hasPrefix("ATH_SUPPORT_") && !$0.hasPrefix("ATH_COUNTER_") && !$0.hasPrefix("ATH_ABI_") && !$0.hasPrefix("ATH_VERDICT_") && !$0.hasPrefix("ATH_TAG_") && !$0.hasPrefix("ATH_HANDLE") }.count == swift.count)
         }
 
         @Test func kindsMatchTheHeader() throws {
