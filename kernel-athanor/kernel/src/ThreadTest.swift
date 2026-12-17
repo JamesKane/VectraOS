@@ -83,8 +83,10 @@ func threadTrap(_ frame: UnsafeMutablePointer<UInt64>, _ esr: UInt64) {
         arch_leave_user()
     }
     let dfsc = esr & 0x3f
-    let cause: Cause = esr >> 26 == 0x24 ? .fault(address: arch_far(), write: esr & (1 << 6) != 0, translation: dfsc >= 4 && dfsc <= 7, syndrome: esr) : .call
-    if esr >> 26 != 0x24, esr >> 26 != 0x15 { arch_psci_system_off() }
+    let ec = esr >> 26                                    // 0x24 a data abort, 0x20 an instruction abort (its syndrome has no write bit), 0x15 a call
+    let aborted = ec == 0x24 || ec == 0x20
+    let cause: Cause = aborted ? .fault(address: arch_far(), write: ec == 0x24 && esr & (1 << 6) != 0, translation: dfsc >= 4 && dfsc <= 7, syndrome: esr) : .call
+    if !aborted, ec != 0x15 { arch_psci_system_off() }
     let before = Scheduler.current(core)                 // a call or a filled fault leaves the slice running: the timer is not re-armed
     guard Kernel.enter(core: core, cause: cause, frame: f) == .resume else { arch_timer_stop(); arch_leave_user() }
     if Scheduler.current(core) != before { armSlice(core) }

@@ -113,6 +113,7 @@ extension Crucible {
     static func armTimer(atNanoseconds at: UInt64) { unsafe timerAt = at }
     static func stopTimer() { unsafe timerAt = 0 }
     static func relax() {}
+    static func syncCode(_ physical: UInt64) {}
     static var counterHz: UInt64 { 1_000_000_000 }
     static var counterKind: UInt64 { 1 }
     nonisolated(unsafe) static var threadPointer: UInt64 = 0
@@ -132,6 +133,7 @@ extension Crucible {
     static func stackPointer(_ frame: UInt64) -> UInt64 { readWord(frame + 31 * 8) }
     static func setStackPointer(_ frame: UInt64, _ value: UInt64) { writeWord(frame + 31 * 8, value) }
     static func setFirstArgument(_ frame: UInt64, _ value: UInt64) { writeWord(frame, value) }
+    static func setSecondArgument(_ frame: UInt64, _ value: UInt64) { writeWord(frame + 8, value) }
     static func restartCall(_ frame: UInt64) { writeWord(frame + 32 * 8, readWord(frame + 32 * 8) &- 4) }
     static func activateBoot() {}
     nonisolated(unsafe) static var consoleOutput: [UInt8] = []

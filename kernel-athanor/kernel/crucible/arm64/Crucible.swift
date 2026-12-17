@@ -224,6 +224,7 @@ extension Crucible {
     }
     static func stopTimer() { arch_timer_stop() }
     static func relax() {}
+    static func syncCode(_ physical: UInt64) { arch_sync_icache(physical, 4096) }
     static var counterHz: UInt64 { arch_cntfrq() }
     static var counterKind: UInt64 { 1 }
     static func setThreadPointer(_ value: UInt64) { arch_set_tpidr_el0(value) }
@@ -243,6 +244,7 @@ extension Crucible {
     static func stackPointer(_ frame: UInt64) -> UInt64 { readWord(frame + 31 * 8) }
     static func setStackPointer(_ frame: UInt64, _ value: UInt64) { writeWord(frame + 31 * 8, value) }
     static func setFirstArgument(_ frame: UInt64, _ value: UInt64) { writeWord(frame, value) }
+    static func setSecondArgument(_ frame: UInt64, _ value: UInt64) { writeWord(frame + 8, value) }
     /// Makes a thread blocked in a call issue it again when it next runs (the instruction before the saved pc is the `svc`; arguments are intact).
     static func restartCall(_ frame: UInt64) { writeWord(frame + 32 * 8, readWord(frame + 32 * 8) &- 4) }
 }

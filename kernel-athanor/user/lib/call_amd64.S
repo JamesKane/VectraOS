@@ -47,5 +47,5 @@ ath_touch:
 
     .globl _start
 _start:
-    call    userboot_main                    // rdi: the domain's handle; the stack is the kernel's
+    call    user_main                    // rdi: the domain's handle; the stack is the kernel's
 1:  jmp     1b

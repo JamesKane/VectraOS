@@ -11,17 +11,23 @@ add_custom_command(OUTPUT ${ATHANOR_ELF}
           ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-kernel-amd64.sh
   DEPENDS ${_athanor_sources} ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-kernel-amd64.sh
   COMMENT "Building the Athanor kernel for amd64")
-file(GLOB _userboot_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/user/userboot/swift/*)
+file(GLOB_RECURSE _user_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/user/*.swift ${CMAKE_CURRENT_SOURCE_DIR}/user/lib/*)
+set(ATHANOR_USER_PROGRAMS userboot hello crash)
+set(ATHANOR_USER_ELFS)
+foreach(_p ${ATHANOR_USER_PROGRAMS})
+  set(_elf ${CMAKE_BINARY_DIR}/athanor-${_p}.elf)
+  add_custom_command(OUTPUT ${_elf}
+    COMMAND ${CMAKE_COMMAND} -E env ATHANOR_TOOLCHAIN_BIN=${CROI_TOOLCHAIN_DIR}/usr/bin
+            ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-user.sh amd64 ${_p} ${_elf}
+    DEPENDS ${_user_sources} ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-user.sh
+    COMMENT "Building the user program ${_p}")
+  list(APPEND ATHANOR_USER_ELFS ${_elf})
+endforeach()
 set(ATHANOR_USERBOOT ${CMAKE_BINARY_DIR}/athanor-userboot.elf)
-add_custom_command(OUTPUT ${ATHANOR_USERBOOT}
-  COMMAND ${CMAKE_COMMAND} -E env ATHANOR_TOOLCHAIN_BIN=${CROI_TOOLCHAIN_DIR}/usr/bin
-          ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-userboot-swift.sh amd64 ${ATHANOR_USERBOOT}
-  DEPENDS ${_userboot_sources} ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-userboot-swift.sh
-  COMMENT "Building userboot for amd64")
 set(ATHANOR_BOOTFS ${CMAKE_BINARY_DIR}/athanor-bootfs.img)
 add_custom_command(OUTPUT ${ATHANOR_BOOTFS}
-  COMMAND ${VX} mkbootfs ${ATHANOR_BOOTFS} athanor/kernel.elf=${ATHANOR_ELF} athanor/userboot=${ATHANOR_USERBOOT}
-  DEPENDS vx ${VX} ${ATHANOR_ELF} ${ATHANOR_USERBOOT}
+  COMMAND ${VX} mkbootfs ${ATHANOR_BOOTFS} athanor/kernel.elf=${ATHANOR_ELF} athanor/userboot=${CMAKE_BINARY_DIR}/athanor-userboot.elf athanor/hello=${CMAKE_BINARY_DIR}/athanor-hello.elf athanor/crash=${CMAKE_BINARY_DIR}/athanor-crash.elf
+  DEPENDS vx ${VX} ${ATHANOR_ELF} ${ATHANOR_USER_ELFS}
   COMMENT "Making the Athanor test bootfs")
 set(ATHANOR_CMDLINE "athanor.test=handoff athanor.answer=42")
 string(LENGTH "${ATHANOR_CMDLINE}" ATHANOR_CMDLINE_BYTES)
@@ -52,6 +58,8 @@ if(ATHANOR_QEMU)
                    "^athanor: userboot: athanor/userboot is [0-9]+ bytes, 2 segments, entry 0x0*2000010[0-9a-f]+$"
                    "^athanor: userboot runs in its own domain, loaded from bootfs$"
                    "^athanor: userboot: a fault became a call and its thread resumed at the recovery address$"
+                   "^athanor: userboot: hello ran in a domain of its own and ended with 7$"
+                   "^athanor: userboot: crash faulted and its domain was killed by its fault endpoint$"
                    "^athanor: userboot: its domain ended \\(reaped\\), exit code 0, 0 threads left, 0 frames leaked$"
                    "^athanor: 4 cores online$"
                    "^athanor: threads on 4 cores: 12 of 12 checks passed, 0 frames leaked$"

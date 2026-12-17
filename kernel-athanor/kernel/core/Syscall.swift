@@ -39,7 +39,7 @@ enum Syscall {
             let (s, kind, rights) = CapTable.info(table, h)
             return SyscallResult(status: s, r1: UInt64(kind.rawValue), r2: UInt64(rights.bits))
         case .memCreate:
-            return memCreate(table, arena, pages: a0, flags: a1)
+            return memCreate(table, arena, pages: a0, flags: a1, authority: Domain.authority(domain))
         case .vmMap:
             return vmMap(table, arena, a0, a1, offset: a2, length: a3, hint: a4, prot: a5)
         case .vmUnmap:
@@ -116,10 +116,11 @@ extension Syscall {
 
     /// mem_create(pages, flags): a Memory object, Zero (bit 0 of `flags` clear) or Eager, with read and write to map it. The handle
     /// has no execute: new code comes from MINT_EXEC (04 §3), not from here.
-    static func memCreate(_ table: UInt64, _ arena: (Kind) -> UInt64, pages: UInt64, flags: UInt64) -> SyscallResult {
-        guard flags & ~1 == 0 else { return SyscallResult(status: .invalid) }
+    static func memCreate(_ table: UInt64, _ arena: (Kind) -> UInt64, pages: UInt64, flags: UInt64, authority: UInt64 = 0) -> SyscallResult {
+        guard flags & ~3 == 0 else { return SyscallResult(status: .invalid) }
+        guard flags & 2 == 0 || authority & Domain.authorityMintExec != 0 else { return SyscallResult(status: .noRights) }      // Exec: only MINT_EXEC mints it
         guard let made = MemoryObject.create(arena(.memory), pages: pages, eager: flags & 1 != 0, owner: CapTable.owner(table)) else { return SyscallResult(status: .noMemory) }
-        let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.mapRead.bits | Rights.mapWrite.bits)
+        let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.mapRead.bits | Rights.mapWrite.bits | (flags & 2 != 0 ? Rights.mapExec.bits : 0))
         guard let h = CapTable.install(table, kind: .memory, index: made.index, objectGeneration: made.generation, rights: rights) else {
             MemoryObject.destroy(arena(.memory), made.index)
             return SyscallResult(status: .noMemory)
@@ -147,6 +148,14 @@ extension Syscall {
         let data = Arena.data(arena(.memory), m.index)
         let (st, va) = Domain.map(Arena.data(arena(.domain), d.index), header: MemoryObject.header(data), objectPages: MemoryObject.pages(data),
                                   offset: offset / page, pages: length / page, hint: hint, access: want, ceiling: ceiling(m.rights), eager: false)
+        if st == .ok, want.canExec {                                                          // code a program wrote must be fetchable
+            var p: UInt64 = 0
+            while p < length / page {
+                let f = CorePages.lookup(MemoryObject.header(data), offset / page + p)
+                if f != 0 { Crucible.syncCode(UInt64(f) << 12) }
+                p += 1
+            }
+        }
         return SyscallResult(status: st, r1: va)
     }
 }

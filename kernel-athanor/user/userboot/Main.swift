@@ -1,0 +1,194 @@
+// [BM] userboot, in Embedded Swift: the first user program, loaded from bootfs by the kernel into a domain of its own with the LOG and
+// MINT_EXEC authorities. Its first argument is its Domain handle and its second a Memory handle holding the bootfs image. It proves
+// the floor in two stages and ends its domain with a step number as the exit code (0 for success):
+//  1. a second thread in this domain faults; the fault arrives as a call on the fault endpoint, is answered ResumeAt, and the thread's
+//     own call follows (also: the support page, the thread pointer, mem_create and vm_map for the thread's stack);
+//  2. it starts two programs from bootfs in domains of their own: `hello` is given a bootstrap endpoint, calls it and exits with 7 through
+//     a handle to its own domain; `crash` reads unmapped memory and the parent, which is its fault endpoint, kills its domain with 0x42.
+
+enum Step { static let ok: UInt64 = 0 }
+
+// Memory the kernel reads and writes through its address: globals, so the compiler does not assume a call leaves them alone.
+nonisolated(unsafe) var childEndpoint: UInt64 = 0
+nonisolated(unsafe) var childTag: UInt64 = 0
+nonisolated(unsafe) var threadCell: UInt64 = 0x7157
+nonisolated(unsafe) var ipcBuffer: (UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64) = (0, 0, 0, 0, 0, 0, 0, 0)
+nonisolated(unsafe) var bootBase: UInt64 = 0
+nonisolated(unsafe) var bootSize: UInt64 = 0
+
+let faultAddress: UInt64 = 0x28_0000_0000
+let threadWord: UInt64 = 0x7157
+let childStack: UInt64 = 0x20_0010_0000                  // 1 MiB above the code: the stack of a started program
+let rightGrant: UInt64 = 1, rightInspect: UInt64 = 4, rightKill: UInt64 = 1 << 8, rightCall: UInt64 = 1 << 8, rightManage: UInt64 = 16
+
+func die(_ step: UInt64, _ domain: UInt64) -> Never { exit(domain, step) }
+
+// MARK: bootfs and ELF
+
+/// The file `name` in the bootfs image mapped at `bootBase`: its offset and length (the format of lib/loader's bootfs reader).
+func bootfsFind(_ name: StaticString) -> (offset: UInt64, length: UInt64)? {
+    guard bootSize >= 16, load32(bootBase) == 0xA56D_3FF9 else { return nil }
+    let end = 16 + load32(bootBase + 4)
+    var at: UInt64 = 16
+    while at + 12 <= end {
+        let nameLength = load32(bootBase + at), dataLength = load32(bootBase + at + 4), dataOffset = load32(bootBase + at + 8)
+        guard nameLength >= 1 else { return nil }
+        if Int(nameLength) - 1 == name.utf8CodeUnitCount {
+            var same = true, i = 0
+            while i < name.utf8CodeUnitCount { if load8(bootBase + at + 12 + UInt64(i)) != UInt64(unsafe name.utf8Start[i]) { same = false; break }; i += 1 }
+            if same { return (dataOffset, dataLength) }
+        }
+        at += (12 + nameLength + 3) & ~3
+    }
+    return nil
+}
+
+struct Child { var domain: UInt64; var endpoint: UInt64; var thread: UInt64 }
+
+/// Starts the program `name` from bootfs in a new domain, with a bootstrap endpoint as its argument. A nonzero second value is the step
+/// that failed (30 + the part).
+func spawn(_ name: StaticString, me: UInt64, sched: UInt64, faults: UInt64) -> (Child, UInt64) {
+    let none = Child(domain: 0, endpoint: 0, thread: 0)
+    guard let file = bootfsFind(name) else { return (none, 31) }
+    let elf = bootBase + file.offset
+    guard load32(elf) == 0x464c_457f, load8(elf + 4) == 2 else { return (none, 32) }
+    let entry = load64(elf + 0x18), phoff = load64(elf + 0x20), phnum = load8(elf + 0x38) | load8(elf + 0x39) << 8
+    let d = sys(Call.domainCreate, 1)                                           // LOG
+    if d.status != 0 { return (none, 33) }
+    var p: UInt64 = 0
+    while p < phnum {
+        let ph = elf + phoff + p * 56
+        p += 1
+        if load32(ph) != 1 { continue }                                           // PT_LOAD
+        let flags = load32(ph + 4), offset = load64(ph + 8), vaddr = load64(ph + 16), filesz = load64(ph + 32), memsz = load64(ph + 40)
+        let lead = vaddr & 4095, pages = (lead + memsz + 4095) >> 12, length = pages << 12
+        let wantsExec = flags & 1 != 0
+        let prot = (flags & 4 != 0 ? Prot.read : 0) | (flags & 2 != 0 ? Prot.write : 0) | (wantsExec ? Prot.exec : 0)
+        let mem = sys(Call.memCreate, pages, wantsExec ? 3 : 1)                    // eager, and executable where the segment is
+        if mem.status != 0 { return (none, 34) }
+        let mine = sys(Call.vmMap, me, mem.r1, 0, length, 0, Prot.read | Prot.write)
+        if mine.status != 0 { return (none, 35) }
+        var i: UInt64 = 0
+        while i < filesz { store8(mine.r1 + lead + i, load8(elf + offset + i)); i += 1 }
+        _ = sys(Call.vmUnmap, me, mine.r1, length)
+        let theirs = sys(Call.vmMap, d.r1, mem.r1, 0, length, vaddr & ~4095, prot)
+        if theirs.status != 0 { return (none, 36) }
+        _ = sys(Call.capClose, mem.r1)
+    }
+    let stack = sys(Call.memCreate, 4, 0)
+    if stack.status != 0 { return (none, 37) }
+    if sys(Call.vmMap, d.r1, stack.r1, 0, 4 * 4096, childStack, Prot.read | Prot.write).status != 0 { return (none, 38) }
+    _ = sys(Call.capClose, stack.r1)
+    if sys(Call.faultBind, d.r1, faults).status != 0 { return (none, 43) }
+    let ep = sys(Call.endpointCreate)
+    if ep.status != 0 { return (none, 39) }
+    let given = sys(Call.capCopy, ep.r1, rightCall, d.r1)                         // the child's bootstrap handle, in its own table
+    if given.status != 0 { return (none, 40) }
+    let t = sys(Call.threadCreate, d.r1, sched, entry, childStack + 4 * 4096, given.r1, 0)
+    if t.status != 0 { return (none, 41) }
+    if sys(Call.threadStart, t.r1).status != 0 { return (none, 42) }
+    return (Child(domain: d.r1, endpoint: ep.r1, thread: t.r1), 0)
+}
+
+/// Waits until the domain has ended and returns its exit code (domain_info; no waiting object for a domain yet).
+func exitCode(of domain: UInt64) -> UInt64 {
+    while true {
+        let info = sys(Call.domainInfo, domain)
+        if info.status == 0, info.r1 == 2 { return info.r2 }
+    }
+}
+
+// MARK: entry
+
+@_cdecl("user_main")
+public func userMain(_ domain: UInt64, _ bootfs: UInt64) {
+    log("athanor: userboot runs in its own domain, loaded from bootfs\n")
+    if load64(supportPage) != 1 { die(20, domain) }                              // the ABI version
+    if load64(supportPage + 16) == 0 { die(21, domain) }                         // the counter's rate
+    let ep = sys(Call.endpointCreate)
+    if ep.status != 0 { die(1, domain) }
+    if sys(Call.faultBind, domain, ep.r1).status != 0 { die(2, domain) }
+    let sched = sys(Call.schedCreate, 0, 5, 2, 0, 0)
+    if sched.status != 0 { die(3, domain) }
+    // Stage 1: a thread of this domain, on a stack made with mem_create and vm_map.
+    let mem = sys(Call.memCreate, 1, 0)
+    if mem.status != 0 { die(30, domain) }
+    let map = sys(Call.vmMap, domain, mem.r1, 0, 4096, 0, 3)
+    if map.status != 0 { die(31, domain) }
+    let entry = UInt64(unsafe unsafeBitCast(childMain as @convention(c) (UInt64) -> Void, to: UInt.self))
+    let thread = sys(Call.threadCreate, domain, sched.r1, entry, map.r1 + 4096, ep.r1, address(of: &threadCell))
+    if thread.status != 0 { die(4, domain) }
+    if sys(Call.threadStart, thread.r1).status != 0 { die(5, domain) }
+    let buffer = address(of: &ipcBuffer)
+    let fault = sys(Call.ipcRecv, ep.r1, buffer, 8)                              // its fault, as a call
+    if fault.status != 0 { die(6, domain) }
+    if fault.r3 != 8 | (1 << 63) { die(7, domain) }                              // 8 words, from the kernel
+    if ipcBuffer.1 != 1 { die(8, domain) }                                       // kind: unmapped
+    if ipcBuffer.2 != faultAddress { die(9, domain) }
+    ipcBuffer.0 = UInt64(unsafe unsafeBitCast(recoverMain as @convention(c) () -> Void, to: UInt.self))
+    if sys(Call.ipcReply, fault.r1, buffer, 1, 1).status != 0 { die(10, domain) }          // ResumeAt
+    let call = sys(Call.ipcRecv, ep.r1, buffer, 8)                               // the thread's own call
+    if call.status != 0 { die(11, domain) }
+    if call.r3 != 0 { die(12, domain) }
+    if call.r2 != 0x55 { die(13, domain) }                                       // its thread pointer was right
+    _ = sys(Call.ipcReply, call.r1, buffer, 0, 0)
+    log("athanor: userboot: a fault became a call and its thread resumed at the recovery address\n")
+    // Stage 2: programs from bootfs.
+    let size = sys(Call.capInfo, bootfs)                                         // (the kernel passed a Memory handle)
+    if size.status != 0 { die(50, domain) }
+    bootSize = 1 << 20                                                           // the image's size is its directory's end; mapped generously
+    let image = sys(Call.vmMap, domain, bootfs, 0, 4096, 0, Prot.read)
+    if image.status != 0 { die(51, domain) }
+    bootBase = image.r1
+    let dirSize = 16 + load32(bootBase + 4)
+    let pagesNeeded = (dirSize + 4095) >> 12
+    if pagesNeeded > 1 { _ = sys(Call.vmUnmap, domain, bootBase, 4096); bootBase = sys(Call.vmMap, domain, bootfs, 0, pagesNeeded << 12, 0, Prot.read).r1 }
+    // Map the whole image: its size is the last file's end; ask the directory.
+    var end: UInt64 = dirSize
+    var at: UInt64 = 16
+    while at + 12 <= dirSize {
+        let nameLength = load32(bootBase + at), dataLength = load32(bootBase + at + 4), dataOffset = load32(bootBase + at + 8)
+        if dataOffset + dataLength > end { end = dataOffset + dataLength }
+        at += (12 + nameLength + 3) & ~3
+    }
+    _ = sys(Call.vmUnmap, domain, bootBase, pagesNeeded << 12)
+    let whole = sys(Call.vmMap, domain, bootfs, 0, ((end + 4095) >> 12) << 12, 0, Prot.read)
+    if whole.status != 0 { die(52, domain) }
+    bootBase = whole.r1; bootSize = end
+    let (hello, why) = spawn("athanor/hello", me: domain, sched: sched.r1, faults: ep.r1)
+    if why != 0 { die(why, domain) }
+    let hi = sys(Call.ipcRecv, hello.endpoint, buffer, 8)                        // hello's first call: tag 0x77, one word
+    if hi.status != 0 { die(60, domain) }
+    if hi.r2 != 0x77 || hi.r3 != 1 || ipcBuffer.0 != 0xfeed { die(61, domain) }
+    let own = sys(Call.capCopy, hello.domain, rightKill | rightInspect, hello.domain)      // a handle to its own domain, in its table
+    if own.status != 0 { die(62, domain) }
+    ipcBuffer.0 = own.r1
+    if sys(Call.ipcReply, hi.r1, buffer, 1, 0x78).status != 0 { die(63, domain) }
+    if exitCode(of: hello.domain) != 7 { die(64, domain) }
+    log("athanor: userboot: hello ran in a domain of its own and ended with 7\n")
+    let (crash, why2) = spawn("athanor/crash", me: domain, sched: sched.r1, faults: ep.r1)
+    if why2 != 0 { die(why2 + 20, domain) }
+    let cf = sys(Call.ipcRecv, ep.r1, buffer, 8)
+    if cf.status != 0 { die(71, domain) }
+    if cf.r3 != 8 | (1 << 63) || ipcBuffer.2 != faultAddress { die(72, domain) }
+    ipcBuffer.0 = 0x42
+    if sys(Call.ipcReply, cf.r1, buffer, 1, 3).status != 0 { die(73, domain) }              // KillDomain
+    if exitCode(of: crash.domain) != 0x42 { die(74, domain) }
+    log("athanor: userboot: crash faulted and its domain was killed by its fault endpoint\n")
+    die(Step.ok, domain)
+}
+
+@_cdecl("child_main")
+func childMain(_ endpoint: UInt64) {
+    childEndpoint = endpoint
+    childTag = ath_thread_word() == threadWord ? 0x55 : 0x66
+    ath_touch(faultAddress)                                                          // faults; answered with ResumeAt recoverMain
+    _ = sys(Call.threadExit, 99)
+}
+
+@_cdecl("recover_main")
+func recoverMain() {
+    _ = sys(Call.ipcCall, childEndpoint, address(of: &ipcBuffer), 0, childTag, 0)             // a buffer even for no words
+    _ = sys(Call.threadExit, 0)
+    while true {}
+}

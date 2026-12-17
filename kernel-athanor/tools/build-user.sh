@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Builds one user program in Embedded Swift for one arch: its Main.swift plus user/lib (Sys.swift, the call stub, rt.c), one ELF at the
+# start of user space.
+#   tools/build-user.sh arm64|amd64 userboot|hello|crash OUT.elf
+set -euo pipefail
+here="$(cd "$(dirname "$0")/.." && pwd)"
+tc="${ATHANOR_TOOLCHAIN_BIN:-$HOME/Library/Developer/Toolchains/swift-6.4.0-RELEASE.xctoolchain/usr/bin}"
+arch="$1"; prog="$2"; out="$3"; tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+case "$arch" in
+  arm64) triple=aarch64-none-none-elf; extra=(); cextra=() ;;
+  amd64) triple=x86_64-unknown-none-elf; extra=(-Xcc -mno-sse -Xcc -mno-mmx -Xcc -mno-red-zone); cextra=(-mgeneral-regs-only -mno-red-zone) ;;
+  *) echo "unknown arch $arch" >&2; exit 2 ;;
+esac
+case "$prog" in userboot) main="$here/user/userboot/Main.swift" ;; *) main="$here/user/programs/$prog/Main.swift" ;; esac
+lib="$here/user/lib"
+"$tc/clang" -target $triple ${cextra[@]+"${cextra[@]}"} -ffreestanding -c "$lib/call_$arch.S" -o "$tmp/call.o"
+"$tc/clang" -target $triple ${cextra[@]+"${cextra[@]}"} -ffreestanding -fno-builtin -O2 -c "$lib/rt.c" -o "$tmp/rt.o"
+"$tc/swiftc" -target $triple -enable-experimental-feature Embedded -enable-experimental-feature Extern -parse-as-library -wmo -Osize \
+  -module-name "User_$prog" -Xfrontend -function-sections -Xfrontend -disable-stack-protector ${extra[@]+"${extra[@]}"} \
+  -c "$lib/Sys.swift" "$main" -o "$tmp/main.o"
+# One segment for the headers and code, one for data: loadable at 128 GiB + 64 KiB (Crucible.userBase and a little).
+"$tc/ld.lld" -nostdlib -static --gc-sections -z max-page-size=4096 -z common-page-size=4096 -z noseparate-code --no-rosegment \
+  --image-base=0x2000010000 -e _start -o "$out" "$tmp/call.o" "$tmp/rt.o" "$tmp/main.o"

@@ -15,6 +15,7 @@ enum Domain {
     private static let wState: UInt64 = 484, wExitCode: UInt64 = 485, wLive: UInt64 = 486, wSelf: UInt64 = 487, wParent: UInt64 = 488
     /// What the domain may do beyond its capabilities (bits a parent can only pass on if it has them): 1 LOG.
     static let authorityLog: UInt64 = 1
+    static let authorityMintExec: UInt64 = 2
     private static let wAuthority: UInt64 = 489
     static func authority(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wAuthority * 8) }
     static func setAuthority(_ rec: UInt64, _ v: UInt64) { Crucible.writeWord(rec + wAuthority * 8, v) }
@@ -68,7 +69,7 @@ enum Domain {
     /// domain_kill: marks the domain dying, ends its threads (each ends at its next entry to the kernel, or is discarded when picked) and,
     /// when the last one has ended, reaps it. `depth` bounds the recursion into the domains it made.
     static func kill(_ rec: UInt64, code: UInt64, depth: UInt64 = 0) {
-        guard unsafe NativeWorld.exchange(Crucible.pointer(rec + wState * 8), 1, .acqRel) == 0 else { return }          // one killer
+        guard state(rec) == 0, unsafe NativeWorld.exchange(Crucible.pointer(rec + wState * 8), 1, .acqRel) == 0 else { return }          // one killer; a domain already dying or reaped stays so
         setExitCode(rec, code)
         let base = Kernel.arena(.thread)
         var i: UInt64 = 0

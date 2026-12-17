@@ -41,7 +41,7 @@ func userbootSelfTest() {
     guard Kernel.boot() else { fail("arenas"); return }
     guard let dom = Domain.create(), let dobj = Arena.allocate(Kernel.arena(.domain), data: dom) else { fail("domain"); return }
     Domain.setIdentity(dom, index: dobj.index, parent: 0)
-    Domain.setAuthority(dom, Domain.authorityLog)
+    Domain.setAuthority(dom, Domain.authorityLog | Domain.authorityMintExec)
     var segments: UInt64 = 0, p: UInt64 = 0
     while p < phnum {
         let ph = elf + phoff + p * 56
@@ -78,6 +78,19 @@ func userbootSelfTest() {
           let t = Thread.create(domain: dom, sched: sched, entry: entry, sp: stackBase + 4 * 4096, arg: dhandle.raw, core: 0),
           let tobj = Arena.allocate(Kernel.arena(.thread), data: t, owner: dobj.index + 1) else { fail("thread"); return }
     Thread.setSelf(t, index: tobj.index, generation: tobj.generation)
+    // The bootfs image as a Memory the program can map (a copy: the kernel's own frames are not Memory objects), in its second argument.
+    guard let bootMem = MemoryObject.create(Kernel.arena(.memory), pages: (h.bootfsSize + 4095) >> 12, eager: true, owner: dobj.index + 1) else { fail("bootfs memory"); return }
+    let bh = MemoryObject.header(Arena.data(Kernel.arena(.memory), bootMem.index))
+    var off: UInt64 = 0
+    while off < h.bootfsSize {
+        let frame = UInt64(CorePages.lookup(bh, off >> 12)) << 12
+        var w: UInt64 = 0
+        while w < 4096, off + w < h.bootfsSize { Crucible.writeWord(frame + w, Crucible.readWord(h.bootfs + off + w)); w += 8 }
+        off += 4096
+    }
+    guard let bootHandle = CapTable.install(Domain.capTable(dom), kind: .memory, index: bootMem.index, objectGeneration: bootMem.generation,
+                                            rights: Rights(bits: Rights.grant.bits | Rights.inspect.bits | Rights.mapRead.bits)) else { fail("bootfs handle"); return }
+    Crucible.setSecondArgument(Thread.registers(t), bootHandle.raw)
     Domain.threadAdded(dom)
     console {
         putsRaw("athanor: userboot: athanor/userboot is "); putDecRaw(file.length); putsRaw(" bytes, "); putDecRaw(segments)

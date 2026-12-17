@@ -92,9 +92,9 @@ enum ath_rights : uint32_t {
 enum ath_call : uint32_t {
     ATH_CALL_CAP_CLOSE = 1,
     ATH_CALL_CAP_ATTENUATE = 2,
-    ATH_CALL_CAP_COPY = 3,
+    ATH_CALL_CAP_COPY = 3,         // (handle, rights[, domain]) -> new handle; with a Domain handle that has MANAGE, the copy goes into that domain's table
     ATH_CALL_CAP_INFO = 4,
-    ATH_CALL_MEM_CREATE = 5,       // (pages, flags) -> memory handle; flags bit 0 Eager
+    ATH_CALL_MEM_CREATE = 5,       // (pages, flags) -> memory handle; flags bit 0 Eager, bit 1 Exec (the handle may be mapped executable; needs the MINT_EXEC authority)
     ATH_CALL_VM_MAP = 6,           // (domain, memory, offset, len, hint, prot) -> address
     ATH_CALL_VM_UNMAP = 7,         // (domain, address, len)
     ATH_CALL_VM_PROTECT = 8,       // (domain, address, len, prot)
@@ -117,7 +117,7 @@ enum ath_call : uint32_t {
     ATH_CALL_WAITSET_CREATE = 25,  // (0) -> set handle (GRANT, DESTROY, INSPECT, MANAGE, WAIT)
     ATH_CALL_WAITSET_WATCH = 26,   // (set, source, mask, cookie): mask 0 unwatches; a Signal source needs WAIT, an Endpoint REPLY
     ATH_CALL_WAITSET_WAIT = 27,    // (set, buffer, capacity, deadline) -> count; events are 4 words: cookie, bits, kind | flags << 32 (1 = DEAD), 0
-    ATH_CALL_DOMAIN_CREATE = 28,   // () -> domain handle (GRANT, DESTROY, INSPECT, MANAGE, KILL)
+    ATH_CALL_DOMAIN_CREATE = 28,   // (flags: bit 0 LOG, bit 1 MINT_EXEC; only what the caller holds) -> domain handle (GRANT, DESTROY, INSPECT, MANAGE, KILL)
     ATH_CALL_DOMAIN_KILL = 29,     // (domain, code): ends the domain; needs KILL
     ATH_CALL_FAULT_BIND = 30,      // (domain, endpoint or badge with CALL; 0 unbinds): the domain's unfillable faults become calls on it; needs MANAGE
     ATH_CALL_DOMAIN_INFO = 31,     // (domain) -> state (0 live, 1 dying, 2 dead), exit code, live threads

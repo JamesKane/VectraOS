@@ -53,7 +53,7 @@ extension Core {
             let noManage = Self.call(.capCopy, d, UInt64(Rights.grant.bits)).r1
             #expect(Self.call(.vmMap, noManage, m, 0, 4096, 0, 1).status == .noRights)       // a Domain handle without MANAGE
             #expect(Self.call(.vmMap, m, m, 0, 4096, 0, 1).status == .badHandle)             // a Memory handle is not a Domain
-            #expect(Self.call(.memCreate, 1, 2).status == .invalid)
+            #expect(Self.call(.memCreate, 1, 4).status == .invalid)
             #expect(Self.call(.memCreate, 0, 0).status == .noMemory)
         }
     }

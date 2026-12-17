@@ -240,6 +240,7 @@ extension Crucible {
     }
     /// A spin lock's wait: another core's shootdown may be waiting for this one, which it cannot get with interrupts masked, so the wait answers it.
     static func relax() { arch_pause(); serviceFlush() }
+    static func syncCode(_ physical: UInt64) {}
     static var counterHz: UInt64 { tscHz }
     static var counterKind: UInt64 { 2 }
     static func setThreadPointer(_ value: UInt64) { arch_wrmsr(0xc0000100, value) }
@@ -319,6 +320,7 @@ extension Crucible {
     static func stackPointer(_ frame: UInt64) -> UInt64 { readWord(frame + UInt64(wRsp) * 8) }
     static func setStackPointer(_ frame: UInt64, _ value: UInt64) { writeWord(frame + UInt64(wRsp) * 8, value) }
     static func setFirstArgument(_ frame: UInt64, _ value: UInt64) { writeWord(frame + UInt64(wRdi) * 8, value) }
+    static func setSecondArgument(_ frame: UInt64, _ value: UInt64) { writeWord(frame + UInt64(wRsi) * 8, value) }
     static func restartCall(_ frame: UInt64) { writeWord(frame + UInt64(wRip) * 8, readWord(frame + UInt64(wRip) * 8) &- 2) }     // `syscall` is two bytes
 }
 

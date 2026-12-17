@@ -66,6 +66,8 @@ protocol CrucibleCpu {
     static func armTimer(atNanoseconds: UInt64)
     static func stopTimer()
     static func relax()
+    /// Makes the instructions written to the physical page visible to instruction fetch (a mapping with execute is made over memory a program wrote).
+    static func syncCode(_ physical: UInt64)
     /// The user-readable clock (support page): ticks a second and which counter it is (abi.h ATH_COUNTER_*).
     static var counterHz: UInt64 { get }
     static var counterKind: UInt64 { get }
@@ -88,6 +90,8 @@ protocol CrucibleContext {
     static func stackPointer(_ frame: UInt64) -> UInt64
     static func setStackPointer(_ frame: UInt64, _ value: UInt64)
     static func setFirstArgument(_ frame: UInt64, _ value: UInt64)
+    /// The second argument register (x1, rsi): the first thread of the first program gets its bootfs handle there.
+    static func setSecondArgument(_ frame: UInt64, _ value: UInt64)
     /// Makes `root` this core's user address space. Host: a note for the tests.
     static func activate(_ root: UInt64)
     /// This core stops using any domain's address space (it runs on the kernel's own), so that space can be freed.

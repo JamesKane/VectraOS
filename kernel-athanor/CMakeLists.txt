@@ -45,18 +45,24 @@ add_custom_command(OUTPUT ${ATHANOR_BOARD_ELF}
           ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-kernel.sh --board
   DEPENDS ${_athanor_sources} ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-kernel.sh
   COMMENT "Building the Athanor kernel for the board's layout")
-file(GLOB _userboot_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/user/userboot/swift/*)
+file(GLOB_RECURSE _user_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/user/*.swift ${CMAKE_CURRENT_SOURCE_DIR}/user/lib/*)
+set(ATHANOR_USER_PROGRAMS userboot hello crash)
+set(ATHANOR_USER_ELFS)
+foreach(_p ${ATHANOR_USER_PROGRAMS})
+  set(_elf ${CMAKE_BINARY_DIR}/athanor-${_p}.elf)
+  add_custom_command(OUTPUT ${_elf}
+    COMMAND ${CMAKE_COMMAND} -E env ATHANOR_TOOLCHAIN_BIN=${CROI_TOOLCHAIN_DIR}/usr/bin
+            ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-user.sh arm64 ${_p} ${_elf}
+    DEPENDS ${_user_sources} ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-user.sh
+    COMMENT "Building the user program ${_p}")
+  list(APPEND ATHANOR_USER_ELFS ${_elf})
+endforeach()
 set(ATHANOR_USERBOOT ${CMAKE_BINARY_DIR}/athanor-userboot.elf)
-add_custom_command(OUTPUT ${ATHANOR_USERBOOT}
-  COMMAND ${CMAKE_COMMAND} -E env ATHANOR_TOOLCHAIN_BIN=${CROI_TOOLCHAIN_DIR}/usr/bin
-          ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-userboot-swift.sh arm64 ${ATHANOR_USERBOOT}
-  DEPENDS ${_userboot_sources} ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-userboot-swift.sh
-  COMMENT "Building the first user program")
 # A bootfs image (vx mkbootfs) of one real file, the kernel's own ELF: big enough to span pages, and a file the test can read back.
 set(ATHANOR_BOOTFS ${CMAKE_BINARY_DIR}/athanor-bootfs.img)
 add_custom_command(OUTPUT ${ATHANOR_BOOTFS}
-  COMMAND ${VX} mkbootfs ${ATHANOR_BOOTFS} athanor/kernel.elf=${ATHANOR_BOARD_ELF} athanor/userboot=${ATHANOR_USERBOOT}
-  DEPENDS vx ${VX} ${ATHANOR_BOARD_ELF} ${ATHANOR_USERBOOT}
+  COMMAND ${VX} mkbootfs ${ATHANOR_BOOTFS} athanor/kernel.elf=${ATHANOR_BOARD_ELF} athanor/userboot=${CMAKE_BINARY_DIR}/athanor-userboot.elf athanor/hello=${CMAKE_BINARY_DIR}/athanor-hello.elf athanor/crash=${CMAKE_BINARY_DIR}/athanor-crash.elf
+  DEPENDS vx ${VX} ${ATHANOR_BOARD_ELF} ${ATHANOR_USER_ELFS}
   COMMENT "Making the Athanor test bootfs")
 # The kernel command line the handoff carries (\croi\cmdline; the file ends in a newline, as croi's does).
 set(ATHANOR_CMDLINE "athanor.test=handoff athanor.answer=42")
@@ -87,6 +93,8 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
                    "^athanor: userboot: athanor/userboot is [0-9]+ bytes, 2 segments, entry 0x0*2000010[0-9a-f]+$"
                    "^athanor: userboot runs in its own domain, loaded from bootfs$"
                    "^athanor: userboot: a fault became a call and its thread resumed at the recovery address$"
+                   "^athanor: userboot: hello ran in a domain of its own and ended with 7$"
+                   "^athanor: userboot: crash faulted and its domain was killed by its fault endpoint$"
                    "^athanor: userboot: its domain ended \\(reaped\\), exit code 0, 0 threads left, 0 frames leaked$"
                    "^athanor: threads on 4 cores: 12 of 12 checks passed, 0 frames leaked$"
                    "^athanor:   exits 10, every core ran a thread: yes, timers armed at idle: 0$"
