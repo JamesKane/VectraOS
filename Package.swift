@@ -52,6 +52,13 @@ let ipc: [Target] = [
     "IPCModel", .product(name: "SwiftParser", package: "swift-syntax"),
   ], path: "system/ipc/idl"),
   .executableTarget(name: "idlc", dependencies: ["IDL"], path: "tools/idlc"),
+  // Athanor's copy of the generator: its clients call sessions on endpoints, its servers answer tokens (kernel-athanor/user/ipcmacros).
+  .macro(name: "AthIPCMacros", dependencies: [
+    "IPCModel", "IPCWire",
+    .product(name: "SwiftSyntaxMacros", package: "swift-syntax"),
+    .product(name: "SwiftCompilerPlugin", package: "swift-syntax"),
+  ], path: "kernel-athanor/user/ipcmacros"),
+  .target(name: "AthIPCBuild", dependencies: ["AthIPCMacros"], path: "kernel-athanor/user/ipcbuild"),
   .target(name: "IPC", dependencies: ["IPCWire", "Sys", "Trace", "IPCMacros"], path: "system/ipc/runtime",
           swiftSettings: tier0),
   // td_wire.h: the wire format in C, over V1's calls (croi/syscall.h, whose

@@ -62,3 +62,6 @@ public func startup(_ bootstrap: UInt64) -> (own: UInt64, sched: UInt64, extra: 
     guard r.status == 0, r.r2 == 3 else { return nil }
     return (startupBuffer.0, startupBuffer.1, startupBuffer.2)
 }
+
+/// Closes a raw handle nothing owns (one read from a message that is being dropped).
+public func close(raw: UInt64) { _ = sys(Call.capClose, raw) }

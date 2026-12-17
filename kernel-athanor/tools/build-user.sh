@@ -11,15 +11,26 @@ case "$arch" in
   amd64) triple=x86_64-unknown-none-elf; extra=(-Xcc -mno-sse -Xcc -mno-mmx -Xcc -mno-red-zone); cextra=(-mgeneral-regs-only -mno-red-zone) ;;
   *) echo "unknown arch $arch" >&2; exit 2 ;;
 esac
+case "$prog" in echod|echocall) ipc=1 ;; *) ipc=0 ;; esac
 case "$prog" in userboot) main="$here/user/userboot/Main.swift" ;; *) main="$here/user/programs/$prog/Main.swift" ;; esac
 lib="$here/user/lib"
 sys="$here/user/sys"
 "$tc/clang" -target $triple ${cextra[@]+"${cextra[@]}"} -ffreestanding -c "$lib/call_$arch.S" -o "$tmp/call.o"
 "$tc/clang" -target $triple ${cextra[@]+"${cextra[@]}"} -ffreestanding -fno-builtin -fPIE -O2 -c "$lib/rt.c" -o "$tmp/rt.o"
-flags=(-target $triple -enable-experimental-feature Embedded -enable-experimental-feature Extern -parse-as-library -wmo -Osize -Xfrontend -function-sections -Xfrontend -disable-stack-protector ${extra[@]+"${extra[@]}"})
+flags=(-target $triple -enable-experimental-feature Lifetimes -enable-experimental-feature Embedded -enable-experimental-feature Extern -parse-as-library -wmo -Osize -Xfrontend -function-sections -Xfrontend -disable-stack-protector ${extra[@]+"${extra[@]}"})
 # Sys is a module of its own (user/sys): every program imports it.
 "$tc/swiftc" "${flags[@]}" -module-name Sys -emit-module -emit-module-path "$tmp/Sys.swiftmodule" -c "$sys"/*.swift -o "$tmp/sys.o"
+objs=()
+if [ "$ipc" = 1 ]; then
+  plugin="$here/../.build/debug/AthIPCMacros"
+  [ -x "$plugin" ] || plugin="$(cd "$here/.." && pwd)/.build/debug/AthIPCMacros"
+  "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name Trace -emit-module -emit-module-path "$tmp/Trace.swiftmodule" -c "$here"/user/trace/*.swift -o "$tmp/trace.o"
+  "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name IPCWire -emit-module -emit-module-path "$tmp/IPCWire.swiftmodule" -c "$here"/user/ipcwire/*.swift -o "$tmp/ipcwire.o"
+  "$tc/swiftc" "${flags[@]}" -I "$tmp" -load-plugin-executable "$plugin#AthIPCMacros" -module-name IPC -emit-module -emit-module-path "$tmp/IPC.swiftmodule" -c "$here"/user/ipc/*.swift -o "$tmp/ipc.o"
+  "$tc/swiftc" "${flags[@]}" -I "$tmp" -load-plugin-executable "$plugin#AthIPCMacros" -module-name EchoLib -emit-module -emit-module-path "$tmp/EchoLib.swiftmodule" -c "$here"/user/echolib/*.swift -o "$tmp/echolib.o"
+  objs=("$tmp/trace.o" "$tmp/ipcwire.o" "$tmp/ipc.o" "$tmp/echolib.o")
+fi
 "$tc/swiftc" "${flags[@]}" -module-name "User_$prog" -I "$tmp" -c "$main" -o "$tmp/main.o"
 # One segment for the headers and code, one for data: loadable at 128 GiB + 64 KiB (Crucible.userBase and a little).
 "$tc/ld.lld" -nostdlib -static --gc-sections -z max-page-size=4096 -z common-page-size=4096 -z noseparate-code --no-rosegment \
-  --image-base=0x2000010000 -e _start -o "$out" "$tmp/call.o" "$tmp/rt.o" "$tmp/sys.o" "$tmp/main.o"
+  --image-base=0x2000010000 -e _start -o "$out" "$tmp/call.o" "$tmp/rt.o" "$tmp/sys.o" ${objs[@]+"${objs[@]}"} "$tmp/main.o" $([ "$ipc" = 1 ] && echo "$tc/../lib/swift/embedded/$triple/libswiftUnicodeDataTables.a")

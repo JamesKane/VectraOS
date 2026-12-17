@@ -20,6 +20,7 @@ enum Syscall {
         let h = Handle(raw: a0)
         switch call {
         case .capClose:
+            if case .entry(let e) = CapTable.find(table, h, kind: nil, need: Rights(bits: 0)), e.kind == .replyToken { Ipc.abandon(e) }     // a token dropped unanswered tells its caller
             return SyscallResult(status: CapTable.close(table, h))
         case .capAttenuate:
             guard a1 >> 32 == 0 else { return SyscallResult(status: .invalid) }

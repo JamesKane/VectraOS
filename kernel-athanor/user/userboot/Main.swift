@@ -224,6 +224,26 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64) {
     _ = sys(Call.domainKill, server.domain, 0x55)
     if exitCode(of: server.domain) != 0x55 { die(104, domain) }
     log("athanor: userboot: a Node client attached to the status server and read through its session memory\n")
+    // The IPC runtime: the generated Echo server in one domain, its generated client in another.
+    let echo = sys(Call.endpointCreate)
+    if echo.status != 0 { die(110, domain) }
+    let (echod, why6) = spawn("athanor/echod", me: domain, sched: sched.r1, faults: ep.r1)
+    if why6 != 0 { die(why6 + 70, domain) }
+    let echoServer = sys(Call.capCopy, echo.r1, rightReply | rightManage, echod.domain)
+    if echoServer.status != 0 { die(111, domain) }
+    let served5 = serveBootstrap(echod, buffer, extra: echoServer.r1)
+    if served5 != 0 { die(served5 + 80, domain) }
+    let (echocall, why7) = spawn("athanor/echocall", me: domain, sched: sched.r1, faults: ep.r1)
+    if why7 != 0 { die(why7 + 90, domain) }
+    let echoClient = sys(Call.capCopy, echo.r1, rightCall, echocall.domain)
+    if echoClient.status != 0 { die(112, domain) }
+    let served6 = serveBootstrap(echocall, buffer, extra: echoClient.r1)
+    if served6 != 0 { die(served6 + 100, domain) }
+    let echoExit = exitCode(of: echocall.domain)
+    if echoExit != 0 { die(0x1000 + echoExit, domain) }
+    _ = sys(Call.domainKill, echod.domain, 0x56)
+    if exitCode(of: echod.domain) != 0x56 { die(114, domain) }
+    log("athanor: userboot: generated IPC clients and servers talked across two domains\n")
     die(Step.ok, domain)
 }
 
