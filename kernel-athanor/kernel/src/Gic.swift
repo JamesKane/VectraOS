@@ -85,6 +85,7 @@ func athanor_kick(_ core: UInt64) { kick(core) }
 
 /// The virtual timer's interrupt (PPI 27) on this core: group 1, enabled. Its handler is `kernelIrqLower` (ThreadTest.swift).
 func gicEnableTimer(_ core: UInt64) {
+    arch_el0_counter()
     guard let rd0 = redistributor(mpidrOf(core), index: core) else { return }
     let sgi = rd0 + 0x1_0000
     arch_mmio_write32(sgi + 0x41c, 0x8080_8080)                // IPRIORITYR for PPIs 24-27

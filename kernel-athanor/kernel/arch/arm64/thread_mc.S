@@ -168,10 +168,13 @@ mc_blob_start:
     mov     x26, x1
     mrs     x9, cntvct_el0                   // check 8: a signal_wait with a deadline 3 ms ahead ends with TimedOut, and not before it
     mrs     x10, cntfrq_el0
-    mov     x11, #1000000000
+    movz    x11, #0xca00
+    movk    x11, #0x3b9a, lsl #16            // 10^9
     mul     x12, x9, x11
     udiv    x12, x12, x10                    // now, in nanoseconds
-    add     x12, x12, #3000000               // the deadline
+    movz    x13, #0xc6c0
+    movk    x13, #0x2d, lsl #16              // 3 ms = 3000000 = 0x2dc6c0
+    add     x12, x12, x13                    // the deadline
     mov     x8, #24
     mov     x0, x26
     mov     x1, #1
@@ -241,7 +244,8 @@ srv:
     add     x9, x9, #1
     add     x10, x10, #1
     stp     x9, x10, [x21]
-    cmp     x24, #0xffff
+    mov     x10, #0xffff
+    cmp     x24, x10
     b.eq    15f
     mov     x8, #19                          // ipc_reply_recv(endpoint, token, buffer, 2, tag+0x100, buffer)
     mov     x0, x19

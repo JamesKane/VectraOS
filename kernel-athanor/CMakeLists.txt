@@ -41,11 +41,17 @@ add_custom_command(OUTPUT ${ATHANOR_BOARD_ELF}
           ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-kernel.sh --board
   DEPENDS ${_athanor_sources} ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-kernel.sh
   COMMENT "Building the Athanor kernel for the board's layout")
+set(ATHANOR_USERBOOT ${CMAKE_BINARY_DIR}/athanor-userboot.elf)
+add_custom_command(OUTPUT ${ATHANOR_USERBOOT}
+  COMMAND ${CMAKE_COMMAND} -E env ATHANOR_TOOLCHAIN_BIN=${CROI_TOOLCHAIN_DIR}/usr/bin
+          ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-userboot.sh ${ATHANOR_USERBOOT}
+  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/user/userboot/start.S ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-userboot.sh
+  COMMENT "Building the first user program")
 # A bootfs image (vx mkbootfs) of one real file, the kernel's own ELF: big enough to span pages, and a file the test can read back.
 set(ATHANOR_BOOTFS ${CMAKE_BINARY_DIR}/athanor-bootfs.img)
 add_custom_command(OUTPUT ${ATHANOR_BOOTFS}
-  COMMAND ${VX} mkbootfs ${ATHANOR_BOOTFS} athanor/kernel.elf=${ATHANOR_BOARD_ELF}
-  DEPENDS vx ${VX} ${ATHANOR_BOARD_ELF}
+  COMMAND ${VX} mkbootfs ${ATHANOR_BOOTFS} athanor/kernel.elf=${ATHANOR_BOARD_ELF} athanor/userboot=${ATHANOR_USERBOOT}
+  DEPENDS vx ${VX} ${ATHANOR_BOARD_ELF} ${ATHANOR_USERBOOT}
   COMMENT "Making the Athanor test bootfs")
 # The kernel command line the handoff carries (\croi\cmdline; the file ends in a newline, as croi's does).
 set(ATHANOR_CMDLINE "athanor.test=handoff athanor.answer=42")
@@ -73,8 +79,11 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
                    "^athanor: EL0 address space: 7 of 7 checks passed$"
                    "^athanor: EL0 address space: kernel sees 0x0*abc and 0x0*777, untouched pages absent, read-only page 0x0*, 2 faults refused, 0 frames leaked$"
                    "^athanor: threads: 8 of 8 checks passed, preempted yes, 2 exits, 1 fault kill, 0 frames leaked$"
+                   "^athanor: userboot: athanor/userboot is [0-9]+ bytes, 2 segments, entry 0x0*2000010000$"
+                   "^athanor: userboot runs in its own domain, loaded from bootfs$"
+                   "^athanor: userboot: its domain ended \\(reaped\\), exit code 0, 0 threads left, 0 frames leaked$"
                    "^athanor: threads on 4 cores: 12 of 12 checks passed, 0 frames leaked$"
-                   "^athanor:   exits 9, every core ran a thread: yes, timers armed at idle: 0$"
+                   "^athanor:   exits 10, every core ran a thread: yes, timers armed at idle: 0$"
                    "^athanor: cmdline ${ATHANOR_CMDLINE_BYTES} bytes: \"${ATHANOR_CMDLINE}\"$")
   # EN-12: the checks can fail. Without a handoff the kernel says so; this expects that line and must not get it.
   add_test(NAME athanor-uefi-boot-control
@@ -100,6 +109,10 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
   add_test(NAME athanor-uefi-boot-smp-control
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4
                    "^athanor: threads on 4 cores: 11 of 12 checks passed")
+  # ... and the first user program's exit code against another
+  add_test(NAME athanor-uefi-boot-userboot-control
+           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4
+                   "^athanor: userboot: its domain ended \\(reaped\\), exit code 1,")
   # ... the frame table's exercise is checked against one that failed ...
   add_test(NAME athanor-uefi-boot-frames-control
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4
@@ -107,8 +120,8 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
   # ... and the bootfs lines are checked against a file that is not the ESP's bootfs.
   add_test(NAME athanor-uefi-boot-bootfs-control
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh --bootfs ${ATHANOR_BOARD_ELF} ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4)
-  set_tests_properties(athanor-uefi-boot-control athanor-uefi-boot-bootfs-control athanor-uefi-boot-cmdline-control athanor-uefi-boot-frames-control athanor-uefi-boot-abi-control athanor-uefi-boot-vm-control athanor-uefi-boot-threads-control athanor-uefi-boot-smp-control PROPERTIES WILL_FAIL TRUE)
+  set_tests_properties(athanor-uefi-boot-control athanor-uefi-boot-bootfs-control athanor-uefi-boot-cmdline-control athanor-uefi-boot-frames-control athanor-uefi-boot-abi-control athanor-uefi-boot-vm-control athanor-uefi-boot-threads-control athanor-uefi-boot-smp-control athanor-uefi-boot-userboot-control PROPERTIES WILL_FAIL TRUE)
   # A boot takes about 6 s on a quiet machine; the cap is generous. The control can only fail, so it waits less.
   set_tests_properties(athanor-uefi-boot PROPERTIES ENVIRONMENT ATHANOR_BOOT_SECONDS=60)
-  set_tests_properties(athanor-uefi-boot-control athanor-uefi-boot-bootfs-control athanor-uefi-boot-cmdline-control athanor-uefi-boot-frames-control athanor-uefi-boot-abi-control athanor-uefi-boot-vm-control athanor-uefi-boot-threads-control athanor-uefi-boot-smp-control PROPERTIES ENVIRONMENT ATHANOR_BOOT_SECONDS=15)
+  set_tests_properties(athanor-uefi-boot-control athanor-uefi-boot-bootfs-control athanor-uefi-boot-cmdline-control athanor-uefi-boot-frames-control athanor-uefi-boot-abi-control athanor-uefi-boot-vm-control athanor-uefi-boot-threads-control athanor-uefi-boot-smp-control athanor-uefi-boot-userboot-control PROPERTIES ENVIRONMENT ATHANOR_BOOT_SECONDS=15)
 endif()

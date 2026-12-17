@@ -142,7 +142,7 @@ func multiCoreTest(started: UInt64) {
     guard let dobj = Arena.allocate(Kernel.arena(.domain), data: dom),
           let dhandle = CapTable.install(Domain.capTable(dom), kind: .domain, index: dobj.index, objectGeneration: dobj.generation, rights: .manage),
           let sched = SchedContext.create(kind: .fixed, priority: 5, quantum: 2, budget: 0, period: 0),
-          let boot = Thread.create(domain: dom, sched: sched, entry: at, sp: 0, arg: dhandle.raw, core: 0) else { fail("boot thread"); return }
+          let boot = Thread.create(domain: dom, sched: sched, entry: at, sp: 0, arg: dhandle.raw, core: 0), Kernel.register(boot) else { fail("boot thread"); return }
     var c: UInt64 = 0
     while c < started {                                      // a frame for each core's trap
         guard let f = FrameTable.alloc() else { fail("frames"); return }
@@ -190,7 +190,7 @@ func multiCoreTest(started: UInt64) {
     wr(wakeAddress, 0)
     let leaked = free0 &- FrameTable.freeFrames
     var passed = passedInEL0
-    if exits == 9 { passed += 1 }
+    if exits == 10 { passed += 1 }                                  // eight workers, the ping-pong thread, the server
     if everyCoreRan { passed += 1 }
     if timersArmed == 0 { passed += 1 }
     if leaked == 0 { passed += 1 }

@@ -424,3 +424,11 @@ arch_mc_blob_end:
     adrp    x0, mc_blob_end
     add     x0, x0, :lo12:mc_blob_end
     ret
+
+// EL0 may read the counter (CNTKCTL_EL1.EL0VCTEN and EL0PCTEN): a user program reads time without a call.
+.globl arch_el0_counter
+arch_el0_counter:
+    mrs     x0, cntkctl_el1
+    orr     x0, x0, #3
+    msr     cntkctl_el1, x0
+    ret

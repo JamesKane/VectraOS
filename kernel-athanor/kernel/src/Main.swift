@@ -55,6 +55,7 @@ public func kernelMain(_ core: UInt64) {
     abiSelfTest()
     vmSelfTest()
     threadSelfTest()
+    userbootSelfTest()
     multiCoreTest(started: started)
     console {
         putsRaw("gic: "); putDecRaw(rd(gicReadyAddress)); putsRaw(" of "); putDecRaw(started)

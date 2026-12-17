@@ -1,0 +1,107 @@
+// [BM] The first user program, loaded from bootfs (slice 10a): the kernel makes a domain for `athanor/userboot`, maps the ELF's loadable
+// segments from fresh Memory objects (the bytes copied in; text readable and executable, data readable and writable), a stack,
+// gives the domain a Domain handle (x0) and the LOG authority, and starts one thread. What it prints is its own; its domain ends
+// when it calls `domain_kill` on itself, and the kernel then checks that nothing leaked. The bootfs directory is read here with
+// plain byte loads (lib/loader's reader works on spans for the ProgramLoader); one more reader is a thin copy, to go when userboot
+// is itself the loader of everything else.
+import KernelC
+
+private func rd8(_ a: UInt64) -> UInt64 { (Crucible.readWord(a & ~7) >> ((a & 7) * 8)) & 0xff }
+private func rd32(_ a: UInt64) -> UInt64 { rd8(a) | rd8(a + 1) << 8 | rd8(a + 2) << 16 | rd8(a + 3) << 24 }
+private func rd64(_ a: UInt64) -> UInt64 { rd32(a) | rd32(a + 4) << 32 }
+
+/// The file `name` in the bootfs image at `base` (`size` bytes): its offset and length.
+private func bootfsFind(_ base: UInt64, _ size: UInt64, _ name: StaticString) -> (offset: UInt64, length: UInt64)? {
+    guard size >= 16, rd32(base) == 0xA56D_3FF9 else { return nil }
+    let end = 16 + rd32(base + 4)
+    guard end <= size else { return nil }
+    var at: UInt64 = 16
+    while at + 12 <= end {
+        let nameLength = rd32(base + at), dataLength = rd32(base + at + 4), dataOffset = rd32(base + at + 8)
+        guard nameLength >= 1, at + 12 + nameLength <= end else { return nil }
+        if Int(nameLength) - 1 == name.utf8CodeUnitCount {
+            var same = true, i = 0
+            while i < name.utf8CodeUnitCount { if rd8(base + at + 12 + UInt64(i)) != UInt64(unsafe name.utf8Start[i]) { same = false; break }; i += 1 }
+            if same { return dataOffset + dataLength <= size ? (dataOffset, dataLength) : nil }
+        }
+        at += (12 + nameLength + 3) & ~3
+    }
+    return nil
+}
+
+func userbootSelfTest() {
+    guard hasLoader(), let h = HandoffSummary.read(), h.hasBootfs else { return }
+    let free0 = FrameTable.freeFrames
+    func fail(_ why: StaticString) { console { putsRaw("athanor: userboot: failed: "); putsRaw(why); putsRaw("\n") } }
+    guard let file = bootfsFind(h.bootfs, h.bootfsSize, "athanor/userboot") else { fail("not in bootfs"); return }
+    let elf = h.bootfs + file.offset
+    guard rd32(elf) == 0x464c_457f, rd8(elf + 4) == 2, rd8(elf + 5) == 1, rd64(elf + 0x20) != 0 else { fail("not an ELF"); return }   // 64-bit, little-endian
+    let entry = rd64(elf + 0x18), phoff = rd64(elf + 0x20), phnum = rd8(elf + 0x38) | rd8(elf + 0x39) << 8
+    guard Scheduler.boot(cores: 1) else { fail("scheduler"); return }
+    guard Kernel.boot() else { fail("arenas"); return }
+    guard let dom = Domain.create(), let dobj = Arena.allocate(Kernel.arena(.domain), data: dom) else { fail("domain"); return }
+    Domain.setIdentity(dom, index: dobj.index, parent: 0)
+    Domain.setAuthority(dom, Domain.authorityLog)
+    var segments: UInt64 = 0, p: UInt64 = 0
+    while p < phnum {
+        let ph = elf + phoff + p * 56
+        p += 1
+        guard rd32(ph) == 1 else { continue }                                                  // PT_LOAD
+        let flags = rd32(ph + 4), offset = rd64(ph + 8), vaddr = rd64(ph + 16), filesz = rd64(ph + 32), memsz = rd64(ph + 40)
+        guard offset + filesz <= file.length, filesz <= memsz, vaddr >= Domain.firstMappable else { fail("bad segment"); return }
+        let lead = vaddr & 4095, pages = (lead + memsz + 4095) >> 12
+        let access = Access(bits: UInt8((flags & 4 != 0 ? 1 : 0) | (flags & 2 != 0 ? 2 : 0) | (flags & 1 != 0 ? 4 : 0)))
+        guard let obj = MemoryObject.create(Kernel.arena(.memory), pages: pages, eager: true, owner: dobj.index + 1) else { fail("segment memory"); return }
+        let header = MemoryObject.header(Arena.data(Kernel.arena(.memory), obj.index))
+        var i: UInt64 = 0
+        while i < filesz {                                                                      // the bytes in, one at a time through the page frames
+            let to = lead + i
+            let frame = UInt64(CorePages.lookup(header, to >> 12)) << 12
+            let word = frame + (to & 4095 & ~7)
+            let shift = (to & 7) * 8
+            Crucible.writeWord(word, (Crucible.readWord(word) & ~(0xff << shift)) | rd8(elf + offset + i) << shift)
+            i += 1
+        }
+        let (st, _) = Domain.map(dom, header: header, objectPages: pages, offset: 0, pages: pages, hint: vaddr & ~4095, access: access, ceiling: access, eager: true)
+        guard st == .ok else { fail("segment map"); return }
+        if flags & 1 != 0 { i = 0; while i < pages { arch_sync_icache(UInt64(CorePages.lookup(header, i)) << 12, 4096); i += 1 } }
+        segments += 1
+    }
+    // Four pages of stack, below the first segment, and the domain's handle to itself.
+    guard let stk = MemoryObject.create(Kernel.arena(.memory), pages: 4, eager: false, owner: dobj.index + 1) else { fail("stack"); return }
+    let sh = MemoryObject.header(Arena.data(Kernel.arena(.memory), stk.index)), rw = Access(bits: 3)
+    let stackBase: UInt64 = Crucible.userBase + 0x4000_0000                                    // userBase + 1 GiB
+    guard Domain.map(dom, header: sh, objectPages: 4, offset: 0, pages: 4, hint: stackBase, access: rw, ceiling: rw, eager: false).0 == .ok else { fail("stack map"); return }
+    guard let sched = SchedContext.create(kind: .fixed, priority: 5, quantum: 2, budget: 0, period: 0),
+          let dhandle = CapTable.install(Domain.capTable(dom), kind: .domain, index: dobj.index, objectGeneration: dobj.generation,
+                                         rights: Rights(bits: Rights.manage.bits | Syscall.killRight.bits | Rights.inspect.bits)),
+          let t = Thread.create(domain: dom, sched: sched, entry: entry, sp: stackBase + 4 * 4096, arg: dhandle.raw, core: 0),
+          let tobj = Arena.allocate(Kernel.arena(.thread), data: t, owner: dobj.index + 1) else { fail("thread"); return }
+    Thread.setSelf(t, index: tobj.index, generation: tobj.generation)
+    Domain.threadAdded(dom)
+    console {
+        putsRaw("athanor: userboot: athanor/userboot is "); putDecRaw(file.length); putsRaw(" bytes, "); putDecRaw(segments)
+        putsRaw(" segments, entry "); putHexRaw(entry); putsRaw("\n")
+    }
+    Scheduler.enqueue(t, on: 0)
+    threadUnitTicks = arch_cntfrq() / 1000
+    gicEnableTimer(0)
+    guard let frameMem = FrameTable.alloc() else { fail("frame"); return }
+    abiMode = 3
+    guard Kernel.begin(core: 0, frame: frameMem) == .resume else { fail("begin"); return }
+    armSlice(0)
+    arch_run_frame(frameMem)                                                                    // returns when the core has nothing left to run
+    arch_timer_stop()
+    abiMode = 0
+    Crucible.activateBoot()
+    let state = Domain.state(dom), code = Domain.exitCode(dom), live = Domain.liveThreads(dom)
+    FrameTable.free(frameMem)
+    SchedContext.release(sched)
+    Kernel.teardown()
+    Scheduler.shutdown()
+    let leaked = free0 &- FrameTable.freeFrames
+    console {
+        putsRaw("athanor: userboot: its domain ended ("); putsRaw(state == 2 ? "reaped" : "NOT REAPED"); putsRaw("), exit code ")
+        putDecRaw(code); putsRaw(", "); putDecRaw(live); putsRaw(" threads left, "); putDecRaw(leaked); putsRaw(" frames leaked\n")
+    }
+}

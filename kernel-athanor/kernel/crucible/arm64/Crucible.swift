@@ -208,14 +208,14 @@ extension Crucible {
     static var currentCore: Int { Int(arch_core_index()) }
     static func kick(_ core: Int) { athanor_kick(UInt64(core)) }
 
-    // Time: the virtual counter, in nanoseconds (the product is done in 128 bits: a counter times 10^9 does not fit 64).
+    // Time: the virtual counter, in nanoseconds (the product is done in two parts: a counter times 10^9 does not fit 64, and the kernel has no 128-bit divide).
     private static func nanoseconds(ofTicks t: UInt64) -> UInt64 {
-        let (high, low) = t.multipliedFullWidth(by: 1_000_000_000)
-        return arch_cntfrq().dividingFullWidth((high, low)).quotient
+        let f = arch_cntfrq()                                           // whole seconds first: the remainder times 10^9 fits 64 bits for any real frequency
+        return t / f * 1_000_000_000 + t % f * 1_000_000_000 / f
     }
     private static func ticks(ofNanoseconds n: UInt64) -> UInt64 {
-        let (high, low) = n.multipliedFullWidth(by: arch_cntfrq())
-        return UInt64(1_000_000_000).dividingFullWidth((high, low)).quotient
+        let f = arch_cntfrq()
+        return n / 1_000_000_000 * f + n % 1_000_000_000 * f / 1_000_000_000
     }
     static func nanoseconds() -> UInt64 { nanoseconds(ofTicks: arch_cntvct()) }
     static func armTimer(atNanoseconds at: UInt64) {
