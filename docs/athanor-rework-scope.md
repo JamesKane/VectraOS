@@ -291,9 +291,14 @@ multi-space leg. **S1's hardware leg** gates only a change to the ring.
    `athanor-uefi-boot` starts it from an ESP under edk2: the loader claims the RAM the
    kernel is linked in, copies its ET_EXEC image, fills the flat handoff from ACPI and enters
    it with the MMU off. The kernel says which platform it took, so the test fails without a
-   read handoff. Open: the kernel's own handoff words are fixed at `RAM_BASE + 0x10000`
-   and its image at `RAM_BASE + 0x80000`; a loader that picks addresses (KASLR) needs
-   a handoff that is passed, not found: a question for Athanor's design (its boot group), when phase 1 reaches userboot.
+   read handoff. Open: the handoff carries no bootfs, RSDP, command line or free-RAM
+   description, which userboot needs (phase 1's exit); its words are fixed at
+   `RAM_BASE + 0x10000` and the image at `RAM_BASE + 0x80000`, so a loader that picks
+   addresses (KASLR) needs a handoff that is passed, not found: a question for Athanor's
+   design (its boot group). The SBSA watchdog's arm and kick never ran: QEMU virt's GTDT has
+   none, so its first test is the board, where a missed kick resets it. The athanor ctests are
+   not in `vx test --changed`'s plan (vx knows only the croi trees); run them with
+   `ctest --preset arm64-athanor`.
 
 Still open: which tests count (the 35 suites and 50 kernel test files port
 or are re-derived, dropping any that are timing-shaped, per the owner's
