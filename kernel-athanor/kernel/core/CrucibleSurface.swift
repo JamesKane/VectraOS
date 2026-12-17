@@ -69,4 +69,6 @@ protocol CrucibleContext {
     static var frameWords: Int { get }
     static func initFrame(_ frame: UInt64, entry: UInt64, sp: UInt64, arg: UInt64)
     static func setResult(_ frame: UInt64, _ index: Int, _ value: UInt64)
+    /// Makes `root` this core's user address space. Host: a note for the tests.
+    static func activate(_ root: UInt64)
 }

@@ -11,25 +11,30 @@ enum Domain {
     static let pageBytes: UInt64 = 4096
     static var firstMappable: UInt64 { Crucible.userBase }       // the lowest granules stay unmapped (04 §3); the machine says where user space starts
     static let capacity: UInt64 = 127
-    private static let wRoot: UInt64 = 0, wCount: UInt64 = 1, wLock: UInt64 = 2, wFirst: UInt64 = 4
+    private static let wRoot: UInt64 = 0, wCount: UInt64 = 1, wLock: UInt64 = 2, wTable: UInt64 = 3, wFirst: UInt64 = 4
 
     // MARK: lifetime
 
     /// A new domain: a record frame and an empty address space. Returns the record's address.
     static func create() -> UInt64? {
         guard let rec = FrameTable.alloc() else { return nil }
-        guard let root = Crucible.newRoot(tableFrame: { FrameTable.alloc() }) else { FrameTable.free(rec); return nil }
+        guard let table = FrameTable.alloc(), CapTable.format(at: table, bytes: 4096) != nil else { FrameTable.free(rec); return nil }
+        guard let root = Crucible.newRoot(tableFrame: { FrameTable.alloc() }) else { FrameTable.free(table); FrameTable.free(rec); return nil }
+        Crucible.writeWord(rec + wTable * 8, table)
         Crucible.writeWord(rec + wRoot * 8, root); Crucible.writeWord(rec + wCount * 8, 0); Crucible.writeWord(rec + wLock * 8, 0)
         return rec
     }
 
     static func root(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wRoot * 8) }
+    /// The domain's capability table (a frame).
+    static func capTable(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wTable * 8) }
     static func mappingCount(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wCount * 8) }
 
     /// Unmaps everything, gives the objects' references back, frees the tables and the record.
     static func destroy(_ rec: UInt64) {
         while mappingCount(rec) > 0 { _ = unmapLocked(rec, va: mapping(rec, 0).va, pages: mapping(rec, 0).pages) }
         Crucible.destroyRoot(root(rec), release: { FrameTable.free($0) })
+        FrameTable.free(capTable(rec))
         FrameTable.free(rec)
     }
 

@@ -494,3 +494,13 @@ takes the target core's lock instead of posting to a mailbox (no compare-exchang
 changing a caller); a Sched_Context and a Thread are one frame each (packing later); a thread that is queued or running is not freed
 by `scrub` (domain_kill, slice 8, takes it off first). **Next:** 5c, the arm64 context switch, timer and the thread calls on the boot
 core (replaces `abiMode` and `arch_run_user`), then 5d, secondaries.
+
+**Slice 5c (2026-12-17): threads on the boot core.** `Kernel.enter(core, cause, frame)` (core/Kernel.swift, host-tested) is the trap's one
+upcall: a tick preempts (the frame goes into the thread, the next thread's registers come out over it), a call goes through the
+dispatcher, a fault is filled by the domain or ends the thread. New calls: `sched_create` (9), `thread_create` (10), `thread_start` (11),
+`thread_exit` (12), `thread_info` (13); rights BIND (a context) and START (a thread). The arm64 machine part: the IRQ-from-EL0 vector,
+`arch_run_frame`, the virtual timer (PPI 27) armed per slice, TTBR0 per domain. EL0 check (`thread_test.S`, boot line "threads: 8 of 8
+checks passed, preempted yes, 2 exits, 1 fault kill, 0 frames leaked"): a thread makes a context and a thread through the calls and
+spins without yielding until the child has run, which only the timer allows on one core; a second thread faults and ends with the
+fault's code; a thread handle is refused where a context's is wanted. No timing is asserted. **Still the harness's:** `abiMode` routes
+the tests; 5d moves the secondary cores into the scheduler and removes Sched.swift, Faults.swift, User.swift and the Croi bench glue.

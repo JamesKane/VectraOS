@@ -6,12 +6,14 @@
 struct SyscallResult {
     var status: Status
     var r1: UInt64 = 0, r2: UInt64 = 0, r3: UInt64 = 0
+    /// The caller ends here (thread_exit): the trap leaves its registers alone and takes another thread; this is the exit code.
+    var endsCaller: UInt64? = nil
 }
 
 enum Syscall {
     /// `table` is the calling domain's capability table; `arena` gives the arena of a kind.
     static func dispatch(table: UInt64, arena: (Kind) -> UInt64, number: UInt64, _ a0: UInt64, _ a1: UInt64, _ a2: UInt64,
-                         _ a3: UInt64 = 0, _ a4: UInt64 = 0, _ a5: UInt64 = 0) -> SyscallResult {
+                         _ a3: UInt64 = 0, _ a4: UInt64 = 0, _ a5: UInt64 = 0, caller: UInt64 = 0) -> SyscallResult {
         guard number >> 32 == 0, let call = Call(rawValue: UInt32(truncatingIfNeeded: number)) else { return SyscallResult(status: .unsupported) }
         let h = Handle(raw: a0)
         switch call {
@@ -35,6 +37,18 @@ enum Syscall {
             return withDomain(table, arena, h) { Domain.unmap($0, va: a1, length: a2) }
         case .vmProtect:
             return withDomain(table, arena, h) { Domain.protect($0, va: a1, length: a2, prot: a3) }
+        case .schedCreate:
+            return schedCreate(table, arena, kind: a0, priority: a1, quantum: a2, budget: a3, period: a4)
+        case .threadCreate:
+            return threadCreate(table, arena, a0, a1, entry: a2, sp: a3, arg: a4)
+        case .threadStart:
+            return withThread(table, arena, h, need: .start) { Scheduler.start($0) ? .ok : .invalid }
+        case .threadExit:
+            return SyscallResult(status: caller == 0 ? .invalid : .ok, endsCaller: caller == 0 ? nil : a0)
+        case .threadInfo:
+            var r = SyscallResult(status: .ok)
+            let s = withThread(table, arena, h, need: .inspect) { t in r.r1 = Thread.state(t).rawValue; r.r2 = Thread.exitCode(t); return .ok }
+            return s.status == .ok ? r : s
         }
     }
 }
@@ -87,5 +101,51 @@ extension Syscall {
         let (st, va) = Domain.map(Arena.data(arena(.domain), d.index), header: MemoryObject.header(data), objectPages: MemoryObject.pages(data),
                                   offset: offset / page, pages: length / page, hint: hint, access: want, ceiling: ceiling(m.rights), eager: false)
         return SyscallResult(status: st, r1: va)
+    }
+}
+
+// MARK: scheduling contexts and threads (06 §2, 01 §2)
+extension Syscall {
+    /// sched_create(kind, priority, quantum, budget, period). Not yet gated by a ceiling or a SCHED authority (06 §2's priority
+    /// ceiling lands with `sched_configure`); the handle is the right to bind threads to it.
+    static func schedCreate(_ table: UInt64, _ arena: (Kind) -> UInt64, kind: UInt64, priority: UInt64, quantum: UInt64, budget: UInt64, period: UInt64) -> SyscallResult {
+        guard let k = SchedKind(rawValue: kind) else { return SyscallResult(status: .unsupported) }          // Deadline: not yet
+        guard let rec = SchedContext.create(kind: k, priority: priority, quantum: quantum, budget: budget, period: period) else { return SyscallResult(status: .invalid) }
+        guard let made = Arena.allocate(arena(.schedContext), data: rec) else { SchedContext.release(rec); return SyscallResult(status: .noMemory) }
+        let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.bind.bits)
+        guard let h = CapTable.install(table, kind: .schedContext, index: made.index, objectGeneration: made.generation, rights: rights) else {
+            Arena.destroy(arena(.schedContext), made.index)
+            return SyscallResult(status: .noMemory)
+        }
+        return SyscallResult(status: .ok, r1: h.raw)
+    }
+
+    static func withThread(_ table: UInt64, _ arena: (Kind) -> UInt64, _ h: Handle, need: Rights, _ body: (UInt64) -> Status) -> SyscallResult {
+        let (s, e) = CapTable.resolve(table, h, kind: .thread, need: need, arena: arena)
+        guard s == .ok, let e else { return SyscallResult(status: s) }
+        let st = body(Arena.data(arena(.thread), e.index))
+        Arena.unpin(arena(.thread), e.index)
+        return SyscallResult(status: st)
+    }
+
+    /// thread_create(domain, sched, entry, sp, arg): a thread of `domain` bound to `sched`, not yet started. The domain needs MANAGE and
+    /// the context BIND. The entry and the stack are the new thread's own addresses: nothing here looks at them (a bad one faults it).
+    static func threadCreate(_ table: UInt64, _ arena: (Kind) -> UInt64, _ dom: UInt64, _ sched: UInt64, entry: UInt64, sp: UInt64, arg: UInt64) -> SyscallResult {
+        let (ds, d) = CapTable.resolve(table, Handle(raw: dom), kind: .domain, need: .manage, arena: arena)
+        guard ds == .ok, let d else { return SyscallResult(status: ds) }
+        defer { Arena.unpin(arena(.domain), d.index) }
+        let (ss, s) = CapTable.resolve(table, Handle(raw: sched), kind: .schedContext, need: .bind, arena: arena)
+        guard ss == .ok, let s else { return SyscallResult(status: ss) }
+        defer { Arena.unpin(arena(.schedContext), s.index) }
+        guard entry < Crucible.userLimit, sp < Crucible.userLimit else { return SyscallResult(status: .invalid) }
+        guard let t = Thread.create(domain: Arena.data(arena(.domain), d.index), sched: Arena.data(arena(.schedContext), s.index),
+                                    entry: entry, sp: sp, arg: arg, core: Crucible.currentCore) else { return SyscallResult(status: .noMemory) }
+        guard let made = Arena.allocate(arena(.thread), data: t) else { Thread.release(t); return SyscallResult(status: .noMemory) }
+        let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.start.bits)
+        guard let h = CapTable.install(table, kind: .thread, index: made.index, objectGeneration: made.generation, rights: rights) else {
+            Arena.destroy(arena(.thread), made.index)
+            return SyscallResult(status: .noMemory)
+        }
+        return SyscallResult(status: .ok, r1: h.raw)
     }
 }

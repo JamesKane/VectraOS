@@ -19,10 +19,11 @@ struct Rights: Equatable {
     static let debug = Rights(bits: 1 << 3), manage = Rights(bits: 1 << 4)
     static let common: UInt32 = 0xff
     // Memory's own (bit 8 up): what a mapping of it may allow. Execute is never minted by `mem_create` (04 §3).
+    static let bind = Rights(bits: 1 << 8), start = Rights(bits: 1 << 8)       // a scheduling context's, a thread's
     static let mapRead = Rights(bits: 1 << 8), mapWrite = Rights(bits: 1 << 9), mapExec = Rights(bits: 1 << 10)
 }
 
-enum Call: UInt32 { case capClose = 1, capAttenuate, capCopy, capInfo, memCreate, vmMap, vmUnmap, vmProtect }
+enum Call: UInt32 { case capClose = 1, capAttenuate, capCopy, capInfo, memCreate, vmMap, vmUnmap, vmProtect, schedCreate, threadCreate, threadStart, threadExit, threadInfo }
 
 /// A handle: slot in bits 0 to 23, slot generation in 24 to 63. 0 is null; generations start at 1; all ones is retired.
 struct Handle: Equatable {

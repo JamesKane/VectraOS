@@ -238,7 +238,8 @@ vectors:
     vector 7
 .balign 0x80
     b       sync_lower                       // vector 8: synchronous exception from EL0 (AArch64)
-    vector 9
+.balign 0x80
+    b       irq_lower                        // vector 9: interrupt from EL0 (the timer, and the other cores' kicks)
     vector 10
     vector 11
     vector 12
@@ -246,7 +247,8 @@ vectors:
     vector 14
     vector 15
 // A full frame (x0-x30, sp_el0, elr, spsr = 34 words, 16-byte aligned) as a real entry would save.
-sync_lower:
+.macro LOWER_ENTRY name, handler
+\name:
     sub     sp, sp, #288
     stp     x0, x1, [sp, #0]
     stp     x2, x3, [sp, #16]
@@ -272,7 +274,7 @@ sync_lower:
     stp     x1, x2, [sp, #256]
     mov     x0, sp
     mrs     x1, esr_el1
-    bl      kernel_sync_lower
+    bl      \handler
     ldp     x30, x0, [sp, #240]
     ldp     x1, x2, [sp, #256]
     msr     sp_el0, x0
@@ -295,6 +297,9 @@ sync_lower:
     ldp     x28, x29, [sp, #224]
     add     sp, sp, #288
     eret
+.endm
+LOWER_ENTRY sync_lower, kernel_sync_lower
+LOWER_ENTRY irq_lower, kernel_irq_lower
 // void arch_resume(frame): continue the thread whose saved frame this is, on a fresh kernel stack
 // (the kernel keeps no per-thread stack: a frame is the whole saved state). Does not return.
 .globl arch_resume

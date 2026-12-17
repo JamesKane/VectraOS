@@ -116,3 +116,7 @@ extension Crucible {
     }
     static func setResult(_ frame: UInt64, _ index: Int, _ value: UInt64) { writeWord(frame + UInt64(index) * 8, value) }
 }
+extension Crucible {
+    nonisolated(unsafe) static var activeRoot: UInt64 = 0
+    static func activate(_ root: UInt64) { unsafe activeRoot = root }
+}

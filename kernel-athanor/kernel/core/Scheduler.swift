@@ -10,7 +10,7 @@
 enum Scheduler {
     private static let wLock: UInt64 = 0, wBitmap: UInt64 = 8, wCurrent: UInt64 = 12, wQueued: UInt64 = 13, wIdle: UInt64 = 14
     private static let wTicks: UInt64 = 15, wSwitches: UInt64 = 16, wHeads: UInt64 = 64
-    nonisolated(unsafe) private static var cores: UInt64 = 0           // the frame of core records' addresses
+    nonisolated(unsafe) fileprivate static var cores: UInt64 = 0           // the frame of core records' addresses
     nonisolated(unsafe) private static var count = 0
     nonisolated(unsafe) private static var spread: UInt64 = 0
 
@@ -28,7 +28,7 @@ enum Scheduler {
         return true
     }
     static var coreCount: Int { unsafe count }
-    private static func rec(_ core: Int) -> UInt64 { Crucible.readWord(unsafe cores + UInt64(core) * 8) }
+    fileprivate static func rec(_ core: Int) -> UInt64 { Crucible.readWord(unsafe cores + UInt64(core) * 8) }
     private static func lock(_ r: UInt64) { unsafe CoreWorld.lock(Crucible.pointer(r + wLock * 8)) }
     private static func unlock(_ r: UInt64) { unsafe CoreWorld.unlock(Crucible.pointer(r + wLock * 8)) }
     private static func head(_ r: UInt64, _ level: UInt64) -> UInt64 { Crucible.readWord(r + (wHeads + level) * 8) }
@@ -156,5 +156,14 @@ enum Scheduler {
     static func releaseThrottled(_ t: UInt64) -> Bool {
         guard Thread.state(t) == .blocked, Thread.blockedOn(t) == throttled else { return false }
         return wake(t)
+    }
+}
+
+extension Scheduler {
+    /// Gives the core records back (test teardown).
+    static func shutdown() {
+        var i = 0
+        while i < coreCount { FrameTable.free(rec(i)); i += 1 }
+        FrameTable.free(unsafe cores)
     }
 }

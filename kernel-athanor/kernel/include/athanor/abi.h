@@ -73,6 +73,9 @@ enum ath_rights : uint32_t {
     ATH_RIGHT_MAP_READ = 1u << 8,
     ATH_RIGHT_MAP_WRITE = 1u << 9,
     ATH_RIGHT_MAP_EXEC = 1u << 10,
+    // Scheduling context: a thread may be bound to it. Thread: it may be started.
+    ATH_RIGHT_BIND = 1u << 8,
+    ATH_RIGHT_START = 1u << 8,
 };
 
 // Calls, numbered from 1 in the order they are implemented (00 §6). 0 is never a call.
@@ -85,4 +88,9 @@ enum ath_call : uint32_t {
     ATH_CALL_VM_MAP = 6,           // (domain, memory, offset, len, hint, prot) -> address
     ATH_CALL_VM_UNMAP = 7,         // (domain, address, len)
     ATH_CALL_VM_PROTECT = 8,       // (domain, address, len, prot)
+    ATH_CALL_SCHED_CREATE = 9,     // (kind, priority, quantum, budget, period) -> scheduling-context handle
+    ATH_CALL_THREAD_CREATE = 10,   // (domain, sched, entry, sp, arg) -> thread handle; made, not started
+    ATH_CALL_THREAD_START = 11,    // (thread)
+    ATH_CALL_THREAD_EXIT = 12,     // (code): does not return
+    ATH_CALL_THREAD_INFO = 13,     // (thread) -> state, exit code
 };

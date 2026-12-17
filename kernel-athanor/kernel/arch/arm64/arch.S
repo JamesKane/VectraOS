@@ -337,3 +337,68 @@ arch_vm_blob_end:
     adrp    x0, vm_blob_end
     add     x0, x0, :lo12:vm_blob_end
     ret
+
+// void arch_run_frame(frame): enters EL0 on a saved frame (x0-x30, sp, elr, spsr: 34 words) and RETURNS to this call's caller when the
+// threads are done (arch_leave_user). Same bookkeeping as arch_run_user.
+.globl arch_run_frame
+arch_run_frame:
+    adrp    x2, user_save
+    add     x2, x2, :lo12:user_save
+    stp     x19, x20, [x2, #0]
+    stp     x21, x22, [x2, #16]
+    stp     x23, x24, [x2, #32]
+    stp     x25, x26, [x2, #48]
+    stp     x27, x28, [x2, #64]
+    stp     x29, x30, [x2, #80]
+    mov     x3, sp
+    str     x3, [x2, #96]
+    mov     x2, #2                           // CNTKCTL_EL1.EL0VCTEN
+    msr     cntkctl_el1, x2
+    mov     x30, x0
+    ldr     x1, [x30, #248]
+    msr     sp_el0, x1
+    ldp     x2, x3, [x30, #256]
+    msr     elr_el1, x2
+    msr     spsr_el1, x3
+    ldp     x0, x1, [x30, #0]
+    ldp     x2, x3, [x30, #16]
+    ldp     x4, x5, [x30, #32]
+    ldp     x6, x7, [x30, #48]
+    ldp     x8, x9, [x30, #64]
+    ldp     x10, x11, [x30, #80]
+    ldp     x12, x13, [x30, #96]
+    ldp     x14, x15, [x30, #112]
+    ldp     x16, x17, [x30, #128]
+    ldp     x18, x19, [x30, #144]
+    ldp     x20, x21, [x30, #160]
+    ldp     x22, x23, [x30, #176]
+    ldp     x24, x25, [x30, #192]
+    ldp     x26, x27, [x30, #208]
+    ldp     x28, x29, [x30, #224]
+    ldr     x30, [x30, #240]
+    isb
+    eret
+
+// void arch_timer_arm(ticks): the virtual timer fires once, `ticks` counter ticks from now (a one-shot per core). arch_timer_stop cancels it.
+.globl arch_timer_arm
+arch_timer_arm:
+    msr     cntv_tval_el0, x0
+    mov     x1, #1
+    msr     cntv_ctl_el0, x1                 // enabled, unmasked
+    isb
+    ret
+.globl arch_timer_stop
+arch_timer_stop:
+    msr     cntv_ctl_el0, xzr
+    isb
+    ret
+.globl arch_thr_blob_start
+arch_thr_blob_start:
+    adrp    x0, thr_blob_start
+    add     x0, x0, :lo12:thr_blob_start
+    ret
+.globl arch_thr_blob_end
+arch_thr_blob_end:
+    adrp    x0, thr_blob_end
+    add     x0, x0, :lo12:thr_blob_end
+    ret

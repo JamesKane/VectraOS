@@ -74,3 +74,8 @@ uint64_t arch_abi_blob_end(void);
 void arch_tlbi_va(uint64_t operand);
 uint64_t arch_vm_blob_start(void);
 uint64_t arch_vm_blob_end(void);
+void arch_run_frame(uint64_t frame);
+void arch_timer_arm(uint64_t ticks);
+void arch_timer_stop(void);
+uint64_t arch_thr_blob_start(void);
+uint64_t arch_thr_blob_end(void);

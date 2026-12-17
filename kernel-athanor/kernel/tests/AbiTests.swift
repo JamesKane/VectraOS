@@ -53,7 +53,10 @@ extension Core {
             #expect(h["ATH_CALL_MEM_CREATE"] == UInt64(Call.memCreate.rawValue)); #expect(h["ATH_CALL_VM_MAP"] == UInt64(Call.vmMap.rawValue))
             #expect(h["ATH_CALL_VM_UNMAP"] == UInt64(Call.vmUnmap.rawValue)); #expect(h["ATH_CALL_VM_PROTECT"] == UInt64(Call.vmProtect.rawValue))
             #expect(h["ATH_RIGHT_MAP_READ"] == UInt64(Rights.mapRead.bits)); #expect(h["ATH_RIGHT_MAP_WRITE"] == UInt64(Rights.mapWrite.bits)); #expect(h["ATH_RIGHT_MAP_EXEC"] == UInt64(Rights.mapExec.bits))
-            #expect(h.keys.filter { $0.hasPrefix("ATH_CALL_") }.count == 8)
+            #expect(h["ATH_CALL_SCHED_CREATE"] == UInt64(Call.schedCreate.rawValue)); #expect(h["ATH_CALL_THREAD_CREATE"] == UInt64(Call.threadCreate.rawValue))
+            #expect(h["ATH_CALL_THREAD_START"] == UInt64(Call.threadStart.rawValue)); #expect(h["ATH_CALL_THREAD_EXIT"] == UInt64(Call.threadExit.rawValue))
+            #expect(h["ATH_CALL_THREAD_INFO"] == UInt64(Call.threadInfo.rawValue)); #expect(h["ATH_RIGHT_BIND"] == UInt64(Rights.bind.bits)); #expect(h["ATH_RIGHT_START"] == UInt64(Rights.start.bits))
+            #expect(h.keys.filter { $0.hasPrefix("ATH_CALL_") }.count == 13)
             #expect(h["ATH_HANDLE_SLOT_BITS"] == Handle.slotBits); #expect(h["ATH_HANDLE_GENERATION_BITS"] == Handle.generationBits)
         }
 
