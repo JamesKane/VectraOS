@@ -12,7 +12,7 @@ add_custom_command(OUTPUT ${ATHANOR_ELF}
   DEPENDS ${_athanor_sources} ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-kernel-amd64.sh
   COMMENT "Building the Athanor kernel for amd64")
 file(GLOB_RECURSE _user_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/user/*.swift ${CMAKE_CURRENT_SOURCE_DIR}/user/lib/*)
-set(ATHANOR_USER_PROGRAMS userboot hello crash)
+set(ATHANOR_USER_PROGRAMS userboot hello crash floor)
 set(ATHANOR_USER_ELFS)
 foreach(_p ${ATHANOR_USER_PROGRAMS})
   set(_elf ${CMAKE_BINARY_DIR}/athanor-${_p}.elf)
@@ -26,7 +26,7 @@ endforeach()
 set(ATHANOR_USERBOOT ${CMAKE_BINARY_DIR}/athanor-userboot.elf)
 set(ATHANOR_BOOTFS ${CMAKE_BINARY_DIR}/athanor-bootfs.img)
 add_custom_command(OUTPUT ${ATHANOR_BOOTFS}
-  COMMAND ${VX} mkbootfs ${ATHANOR_BOOTFS} athanor/kernel.elf=${ATHANOR_ELF} athanor/userboot=${CMAKE_BINARY_DIR}/athanor-userboot.elf athanor/hello=${CMAKE_BINARY_DIR}/athanor-hello.elf athanor/crash=${CMAKE_BINARY_DIR}/athanor-crash.elf
+  COMMAND ${VX} mkbootfs ${ATHANOR_BOOTFS} athanor/kernel.elf=${ATHANOR_ELF} athanor/userboot=${CMAKE_BINARY_DIR}/athanor-userboot.elf athanor/hello=${CMAKE_BINARY_DIR}/athanor-hello.elf athanor/crash=${CMAKE_BINARY_DIR}/athanor-crash.elf athanor/floor=${CMAKE_BINARY_DIR}/athanor-floor.elf
   DEPENDS vx ${VX} ${ATHANOR_ELF} ${ATHANOR_USER_ELFS}
   COMMENT "Making the Athanor test bootfs")
 set(ATHANOR_CMDLINE "athanor.test=handoff athanor.answer=42")
@@ -60,6 +60,8 @@ if(ATHANOR_QEMU)
                    "^athanor: userboot: a fault became a call and its thread resumed at the recovery address$"
                    "^athanor: userboot: hello ran in a domain of its own and ended with 7$"
                    "^athanor: userboot: crash faulted and its domain was killed by its fault endpoint$"
+                   "^athanor: floor: heap, mutex across threads and the counter work$"
+                   "^athanor: userboot: floor ran and ended with 0$"
                    "^athanor: userboot: its domain ended \\(reaped\\), exit code 0, 0 threads left, 0 frames leaked$"
                    "^athanor: 4 cores online$"
                    "^athanor: threads on 4 cores: 12 of 12 checks passed, 0 frames leaked$"

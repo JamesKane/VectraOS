@@ -14,10 +14,10 @@ esac
 case "$prog" in userboot) main="$here/user/userboot/Main.swift" ;; *) main="$here/user/programs/$prog/Main.swift" ;; esac
 lib="$here/user/lib"
 "$tc/clang" -target $triple ${cextra[@]+"${cextra[@]}"} -ffreestanding -c "$lib/call_$arch.S" -o "$tmp/call.o"
-"$tc/clang" -target $triple ${cextra[@]+"${cextra[@]}"} -ffreestanding -fno-builtin -O2 -c "$lib/rt.c" -o "$tmp/rt.o"
+"$tc/clang" -target $triple ${cextra[@]+"${cextra[@]}"} -ffreestanding -fno-builtin -fPIE -O2 -c "$lib/rt.c" -o "$tmp/rt.o"
 "$tc/swiftc" -target $triple -enable-experimental-feature Embedded -enable-experimental-feature Extern -parse-as-library -wmo -Osize \
   -module-name "User_$prog" -Xfrontend -function-sections -Xfrontend -disable-stack-protector ${extra[@]+"${extra[@]}"} \
-  -c "$lib/Sys.swift" "$main" -o "$tmp/main.o"
+  -c "$lib/Sys.swift" "$lib/Floor.swift" "$main" -o "$tmp/main.o"
 # One segment for the headers and code, one for data: loadable at 128 GiB + 64 KiB (Crucible.userBase and a little).
 "$tc/ld.lld" -nostdlib -static --gc-sections -z max-page-size=4096 -z common-page-size=4096 -z noseparate-code --no-rosegment \
   --image-base=0x2000010000 -e _start -o "$out" "$tmp/call.o" "$tmp/rt.o" "$tmp/main.o"

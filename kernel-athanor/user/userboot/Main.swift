@@ -43,12 +43,12 @@ func bootfsFind(_ name: StaticString) -> (offset: UInt64, length: UInt64)? {
     return nil
 }
 
-struct Child { var domain: UInt64; var endpoint: UInt64; var thread: UInt64 }
+struct Child { var domain: UInt64; var endpoint: UInt64; var thread: UInt64; var sched: UInt64 }
 
 /// Starts the program `name` from bootfs in a new domain, with a bootstrap endpoint as its argument. A nonzero second value is the step
 /// that failed (30 + the part).
 func spawn(_ name: StaticString, me: UInt64, sched: UInt64, faults: UInt64) -> (Child, UInt64) {
-    let none = Child(domain: 0, endpoint: 0, thread: 0)
+    let none = Child(domain: 0, endpoint: 0, thread: 0, sched: 0)
     guard let file = bootfsFind(name) else { return (none, 31) }
     let elf = bootBase + file.offset
     guard load32(elf) == 0x464c_457f, load8(elf + 4) == 2 else { return (none, 32) }
@@ -84,10 +84,25 @@ func spawn(_ name: StaticString, me: UInt64, sched: UInt64, faults: UInt64) -> (
     if ep.status != 0 { return (none, 39) }
     let given = sys(Call.capCopy, ep.r1, rightCall, d.r1)                         // the child's bootstrap handle, in its own table
     if given.status != 0 { return (none, 40) }
+    let schedCopy = sys(Call.capCopy, sched, rightCall, d.r1)                      // the right to bind threads, for the child's own threads
+    if schedCopy.status != 0 { return (none, 44) }
     let t = sys(Call.threadCreate, d.r1, sched, entry, childStack + 4 * 4096, given.r1, 0)
     if t.status != 0 { return (none, 41) }
     if sys(Call.threadStart, t.r1).status != 0 { return (none, 42) }
-    return (Child(domain: d.r1, endpoint: ep.r1, thread: t.r1), 0)
+    return (Child(domain: d.r1, endpoint: ep.r1, thread: t.r1, sched: schedCopy.r1), 0)
+}
+
+/// Answers the child's first call on its bootstrap endpoint with the handles it needs: its own Domain (to kill, map and make threads) and the
+/// SchedContext. Returns the step that failed, or 0.
+func serveBootstrap(_ child: Child, _ buffer: UInt64) -> UInt64 {
+    let hi = sys(Call.ipcRecv, child.endpoint, buffer, 8)
+    if hi.status != 0 { return 60 }
+    if hi.r2 != 0x77 { return 61 }
+    let own = sys(Call.capCopy, child.domain, rightKill | rightInspect | rightManage, child.domain)
+    if own.status != 0 { return 62 }
+    ipcBuffer.0 = own.r1; ipcBuffer.1 = child.sched
+    if sys(Call.ipcReply, hi.r1, buffer, 2, 0x78).status != 0 { return 63 }
+    return 0
 }
 
 /// Waits until the domain has ended and returns its exit code (domain_info; no waiting object for a domain yet).
@@ -157,13 +172,8 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64) {
     bootBase = whole.r1; bootSize = end
     let (hello, why) = spawn("athanor/hello", me: domain, sched: sched.r1, faults: ep.r1)
     if why != 0 { die(why, domain) }
-    let hi = sys(Call.ipcRecv, hello.endpoint, buffer, 8)                        // hello's first call: tag 0x77, one word
-    if hi.status != 0 { die(60, domain) }
-    if hi.r2 != 0x77 || hi.r3 != 1 || ipcBuffer.0 != 0xfeed { die(61, domain) }
-    let own = sys(Call.capCopy, hello.domain, rightKill | rightInspect, hello.domain)      // a handle to its own domain, in its table
-    if own.status != 0 { die(62, domain) }
-    ipcBuffer.0 = own.r1
-    if sys(Call.ipcReply, hi.r1, buffer, 1, 0x78).status != 0 { die(63, domain) }
+    let served = serveBootstrap(hello, buffer)
+    if served != 0 { die(served, domain) }
     if exitCode(of: hello.domain) != 7 { die(64, domain) }
     log("athanor: userboot: hello ran in a domain of its own and ended with 7\n")
     let (crash, why2) = spawn("athanor/crash", me: domain, sched: sched.r1, faults: ep.r1)
@@ -175,6 +185,12 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64) {
     if sys(Call.ipcReply, cf.r1, buffer, 1, 3).status != 0 { die(73, domain) }              // KillDomain
     if exitCode(of: crash.domain) != 0x42 { die(74, domain) }
     log("athanor: userboot: crash faulted and its domain was killed by its fault endpoint\n")
+    let (floorChild, why3) = spawn("athanor/floor", me: domain, sched: sched.r1, faults: ep.r1)
+    if why3 != 0 { die(why3 + 40, domain) }
+    let served2 = serveBootstrap(floorChild, buffer)
+    if served2 != 0 { die(served2 + 20, domain) }
+    if exitCode(of: floorChild.domain) != 0 { die(90, domain) }
+    log("athanor: userboot: floor ran and ended with 0\n")
     die(Step.ok, domain)
 }
 
