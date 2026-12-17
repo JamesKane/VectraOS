@@ -13,6 +13,9 @@ enum Crucible: CrucibleSurface {
     @inline(__always) static func readWord(_ address: UInt64) -> UInt64 {
         unsafe UnsafeMutablePointer<UInt64>(bitPattern: UInt(address))!.pointee
     }
+    @inline(__always) static func pointer(_ address: UInt64) -> UnsafeMutableRawPointer {
+        unsafe UnsafeMutableRawPointer(bitPattern: UInt(address))!
+    }
     @inline(__always) static func writeWord(_ address: UInt64, _ value: UInt64) {
         unsafe UnsafeMutablePointer<UInt64>(bitPattern: UInt(address))!.pointee = value
     }

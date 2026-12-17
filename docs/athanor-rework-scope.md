@@ -429,3 +429,13 @@ leaves device-mapped in this QEMU configuration.
   `debug_regs_get` define those as zero for a thread blocked in a call): **the owner's call, needed before slice 6.**
 - **Home:** one C23 header, `kernel-athanor/kernel/include/athanor/abi.h`, with typed enums and `static_assert`s (Q15),
   a golden-value check, and an ABI version word in the support page. A retired number is renamed `..._RETIRED_n`, never reused.
+
+**Slice 3a (2026-12-17): arenas, capability tables and the four cap_* calls, on the host and in the image's build.** `core/Arena.swift`
+(boot-sized arrays of 64-byte slots run by lib/object's `CountedSlot`, with D8's word and retirement; one exchange claims a
+free slot) and `core/CapTable.swift` (01 §1's lookup with both generations; `cap_close`, `cap_attenuate`, `cap_copy`,
+`cap_info`). Decisions the design left open, taken there: attenuate shrinks the slot's rights in place, copy stays in one
+table until `Domain` exists, close takes no pin. 27 host checks over real pages (the host Crucible's pages are real memory
+now, with `Crucible.pointer` for atomics): every way a handle can be wrong, a reused slot never named by an old handle, an
+object's destruction revoking every handle in O(1), a pin holding the slot until the step ends, both retirements, full
+table and arena. **Not yet:** the trap entry and the calls from EL0 (the image's harness still has its own `svc`
+handlers; replacing them is slices 4 to 8), the per-domain lock, and the call-by-number dispatch table.

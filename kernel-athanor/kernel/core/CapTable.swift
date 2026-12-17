@@ -1,0 +1,143 @@
+// [BM] A domain's capability table (design 01 §1) and the four calls on it: cap_close, cap_attenuate, cap_copy, cap_info.
+// A handle names (slot, slot generation); a slot holds (kind, object index, object generation, rights). Closing a slot moves
+// its generation on, so a stale handle never names the slot's next occupant; destroying an object moves *its* generation on,
+// so every handle to it, in every domain, stops resolving, with no scan. `resolve` is 01 §1's `lookup`.
+//
+// A slot is 32 bytes: w0 slot generation (low 40 bits) and kind (bits 40..47, 0 = empty); w1 rights (low 32) and object index
+// (high 32); w2 object generation; w3 the next free slot + 1 while the slot is empty. Handle generations start at 1 (0 is the
+// null handle); a slot whose generation reaches the last is retired, never reused. One domain's table has one lock (slice 4);
+// until then it is for one core at a time.
+//
+// Decisions the design leaves open, taken here: `cap_attenuate` shrinks the slot's rights IN PLACE (a second handle would
+// duplicate a capability without GRANT); `cap_copy` makes a new handle in the same table (another domain's needs `Domain`, with
+// slice 4) and needs GRANT; `cap_close` works on a slot whose object is already dead (it takes no pin).
+
+enum CapTable {
+    static let headerBytes: UInt64 = 64, slotBytes: UInt64 = 32
+    private static let wCapacity: UInt64 = 0, wFreeHead: UInt64 = 1, wUsed: UInt64 = 2, wBump: UInt64 = 3
+    /// The kind-specific rights start at bit 8 and are numbered with their kinds: until then only the common bits are known.
+    static let knownRights = Rights.common
+
+    static func format(at base: UInt64, bytes: UInt64) -> UInt64? {
+        guard bytes >= headerBytes + slotBytes else { return nil }
+        let capacity = min((bytes - headerBytes) / slotBytes, (1 << Handle.slotBits) - 1)
+        Crucible.writeWord(base, capacity); Crucible.writeWord(base + 8, 0); Crucible.writeWord(base + 16, 0); Crucible.writeWord(base + 24, 0)
+        return capacity
+    }
+
+    static func capacity(_ base: UInt64) -> UInt64 { Crucible.readWord(base + wCapacity * 8) }
+    static func used(_ base: UInt64) -> UInt64 { Crucible.readWord(base + wUsed * 8) }
+    private static func slot(_ base: UInt64, _ i: UInt64) -> UInt64 { base + headerBytes + i * slotBytes }
+    private static func generation(_ w0: UInt64) -> UInt64 { w0 & Handle.maxGeneration }
+    private static func kind(_ w0: UInt64) -> UInt32 { UInt32(truncatingIfNeeded: (w0 >> 40) & 0xff) }
+
+    /// What a slot says about a handle.
+    struct Entry { var kind: Kind; var index: UInt64; var objectGeneration: UInt64; var rights: Rights }
+    enum Found { case entry(Entry), status(Status) }
+
+    /// 01 §1, without the pin: the handle names the slot's current occupant, of the kind asked for (`nil`: any), with the rights.
+    static func find(_ base: UInt64, _ h: Handle, kind want: Kind?, need: Rights) -> Found {
+        guard h.raw != 0, h.slot < capacity(base) else { return .status(.badHandle) }
+        let s = slot(base, h.slot)
+        let w0 = Crucible.readWord(s)
+        let gen = generation(w0)
+        if h.generation < gen { return .status(.revoked) }                           // an earlier occupant: stale
+        if h.generation > gen || kind(w0) == 0 { return .status(.badHandle) }        // never issued, or empty
+        guard let k = Kind(rawValue: kind(w0)) else { return .status(.badHandle) }
+        if let want, want != k { return .status(.badHandle) }
+        let w1 = Crucible.readWord(s + 8)
+        let rights = Rights(bits: UInt32(truncatingIfNeeded: w1))
+        if !rights.contains(need) { return .status(.noRights) }
+        return .entry(Entry(kind: k, index: w1 >> 32, objectGeneration: Crucible.readWord(s + 16), rights: rights))
+    }
+
+    /// Puts a capability in the table. `nil` when the table is full.
+    static func install(_ base: UInt64, kind: Kind, index: UInt64, objectGeneration: UInt64, rights: Rights) -> Handle? {
+        var i: UInt64
+        let head = Crucible.readWord(base + wFreeHead * 8)
+        if head != 0 {
+            i = head - 1
+            Crucible.writeWord(base + wFreeHead * 8, Crucible.readWord(slot(base, i) + 24))
+        } else {
+            i = Crucible.readWord(base + wBump * 8)
+            guard i < capacity(base) else { return nil }
+            Crucible.writeWord(base + wBump * 8, i + 1)
+            Crucible.writeWord(slot(base, i), 1)                                      // a fresh slot: generation 1, empty
+        }
+        let s = slot(base, i)
+        let gen = generation(Crucible.readWord(s))
+        Crucible.writeWord(s, gen | UInt64(kind.rawValue) << 40)
+        Crucible.writeWord(s + 8, UInt64(rights.bits) | index << 32)
+        Crucible.writeWord(s + 16, objectGeneration)
+        Crucible.writeWord(base + wUsed * 8, used(base) + 1)
+        return Handle(slot: i, generation: gen)
+    }
+
+    /// `resolve` is `lookup` with the pin: the object must be alive at the generation the slot names (`Revoked` otherwise).
+    /// The caller unpins when its step is done. `arena` is the base of the arena of the handle's kind.
+    static func resolve(_ base: UInt64, _ h: Handle, kind: Kind, need: Rights, arena: (Kind) -> UInt64) -> (Status, Entry?) {
+        switch find(base, h, kind: kind, need: need) {
+        case .status(let s): return (s, nil)
+        case .entry(let e):
+            switch Arena.pin(arena(e.kind), e.index, generation: e.objectGeneration) {
+            case .pinned: return (.ok, e)
+            case .gone: return (.revoked, nil)
+            case .limit: return (.limit, nil)
+            }
+        }
+    }
+
+    // MARK: the calls
+
+    /// cap_close: the slot is emptied and its generation moves on. No pin: the object may be dead already.
+    static func close(_ base: UInt64, _ h: Handle) -> Status {
+        if case .status(let s) = find(base, h, kind: nil, need: Rights(bits: 0)) { return s }
+        let s = slot(base, h.slot)
+        let next = h.generation + 1
+        Crucible.writeWord(s, next)                                                   // kind 0: empty
+        Crucible.writeWord(base + wUsed * 8, used(base) - 1)
+        if next >= Handle.maxGeneration { return .ok }                                // retired: never on the free list
+        Crucible.writeWord(s + 24, Crucible.readWord(base + wFreeHead * 8))
+        Crucible.writeWord(base + wFreeHead * 8, h.slot + 1)
+        return .ok
+    }
+
+    /// cap_attenuate: the slot keeps only the rights in `keep`, which must be a subset of its rights (`NoRights`) and name no
+    /// right the kind lacks (`Invalid`).
+    static func attenuate(_ base: UInt64, _ h: Handle, keep: Rights) -> Status {
+        guard keep.bits & ~knownRights == 0 else { return .invalid }
+        switch find(base, h, kind: nil, need: Rights(bits: 0)) {
+        case .status(let s): return s
+        case .entry(let e):
+            if !e.rights.contains(keep) { return .noRights }
+            let s = slot(base, h.slot)
+            Crucible.writeWord(s + 8, UInt64(keep.bits) | e.index << 32)
+            return .ok
+        }
+    }
+
+    /// cap_copy: a new handle for the same object with `rights` (a subset), when the source has GRANT. The object must be alive.
+    static func copy(_ base: UInt64, _ h: Handle, rights: Rights, arena: (Kind) -> UInt64) -> (Status, Handle?) {
+        guard rights.bits & ~knownRights == 0 else { return (.invalid, nil) }
+        let (st, entry) = resolve(base, h, kind: kindOf(base, h), need: .grant, arena: arena)
+        guard st == .ok, let e = entry else { return (st, nil) }
+        defer { Arena.unpin(arena(e.kind), e.index) }
+        guard e.rights.contains(rights) else { return (.noRights, nil) }
+        guard let n = install(base, kind: e.kind, index: e.index, objectGeneration: e.objectGeneration, rights: rights) else { return (.noMemory, nil) }
+        return (.ok, n)
+    }
+
+    /// cap_info: the handle's kind and rights.
+    static func info(_ base: UInt64, _ h: Handle) -> (Status, Kind, Rights) {
+        switch find(base, h, kind: nil, need: Rights(bits: 0)) {
+        case .status(let s): return (s, .none, Rights(bits: 0))
+        case .entry(let e): return (.ok, e.kind, e.rights)
+        }
+    }
+
+    /// The kind a handle's slot holds, for a call that does not know it (the caller still checks the handle in `find`).
+    private static func kindOf(_ base: UInt64, _ h: Handle) -> Kind {
+        guard h.slot < capacity(base) else { return .none }
+        return Kind(rawValue: kind(Crucible.readWord(slot(base, h.slot)))) ?? .none
+    }
+}

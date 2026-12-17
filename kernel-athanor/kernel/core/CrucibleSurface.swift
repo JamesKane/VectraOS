@@ -15,6 +15,8 @@ protocol CrucibleSurface {
     static func writeWord(_ address: UInt64, _ value: UInt64)
     /// Zero one 4 KiB page of physical memory (K.43: a frame is zeroed before a domain can see it).
     static func zeroPage(_ address: UInt64)
+    /// The memory at `address` as a pointer, for the atomics of lib/object (kernel memory is mapped at its own address; the host backs each page with real memory).
+    static func pointer(_ address: UInt64) -> UnsafeMutableRawPointer
     /// Translation: make RAM `[base, base + size)` readable (and, when `writable`, writable) by the kernel at its own address,
     /// never executable.
     /// Returns the part the kernel can now use (the machine may map in coarser units than 4 KiB, and drops what it cannot

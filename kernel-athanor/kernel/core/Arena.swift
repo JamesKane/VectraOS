@@ -1,0 +1,74 @@
+// [BM] An object arena (design 01 §1, §3; 07 §4): a boot-sized array of 64-byte slots of one kind, each slot the state word
+// and the words of lib/object (`SlotWord`), run by `CountedSlot`, the code S2 checks. Generations are D8's: 47 bits, a slot
+// that reaches the last one is retired. The arena lives in memory the caller gives it (frames from the frame table).
+//
+// A slot starts free, dead, at generation 0. `allocate` claims a free slot with one exchange (so two cores cannot claim one),
+// and `create` hands out its generation; `destroy` is part 1 of the two-part destroy, and part 2 (the last unpin, or destroy
+// itself) frees the slot again. The scan for a free slot starts at a rotating hint and is bounded by the arena's size.
+
+enum Arena {
+    typealias Pins = CountedSlot<NativeWorld, SoundPins>
+    static let slotBytes = UInt64(SlotWord.size)
+    static let headerBytes: UInt64 = 64
+    private static let wCapacity: UInt64 = 0, wKind: UInt64 = 1, wHint: UInt64 = 2, wMagic: UInt64 = 3
+    static let magic: UInt64 = 0x4152_454e_4100_0001
+
+    /// Lays an arena out in `bytes` at `base` (64-byte aligned). Returns its capacity, or `nil` if not even one slot fits.
+    static func format(at base: UInt64, bytes: UInt64, kind: Kind) -> UInt64? {
+        guard base & 63 == 0, bytes >= headerBytes + slotBytes else { return nil }
+        let capacity = (bytes - headerBytes) / slotBytes
+        Crucible.writeWord(base + wCapacity * 8, capacity); Crucible.writeWord(base + wKind * 8, UInt64(kind.rawValue))
+        Crucible.writeWord(base + wHint * 8, 0); Crucible.writeWord(base + wMagic * 8, magic)
+        var i: UInt64 = 0
+        while i < capacity {
+            let s = slot(base, i)
+            Crucible.writeWord(s + UInt64(SlotWord.state), SoundPins.dead)      // generation 0, dead, no pins: a free slot
+            Crucible.writeWord(s + UInt64(SlotWord.data), 0)
+            Crucible.writeWord(s + UInt64(SlotWord.free), 1)
+            Crucible.writeWord(s + UInt64(SlotWord.claim), 0)
+            Crucible.writeWord(s + UInt64(SlotWord.waiters), 0)
+            Crucible.writeWord(s + UInt64(SlotWord.lock), 0)
+            i += 1
+        }
+        return capacity
+    }
+
+    static func capacity(_ base: UInt64) -> UInt64 { Crucible.readWord(base + wCapacity * 8) }
+    static func slot(_ base: UInt64, _ index: UInt64) -> UInt64 { base + headerBytes + index * slotBytes }
+    private static func ptr(_ base: UInt64, _ index: UInt64) -> UnsafeMutableRawPointer { unsafe Crucible.pointer(slot(base, index)) }
+
+    /// Claims a free slot and makes the object: returns its index and generation, or `nil` when the arena is full.
+    static func allocate(_ base: UInt64, data: UInt64) -> (index: UInt64, generation: UInt64)? {
+        let cap = capacity(base)
+        let start = Crucible.readWord(base + wHint * 8)
+        var n: UInt64 = 0
+        while n < cap {
+            let i = (start + n) % cap
+            let p = unsafe ptr(base, i)
+            if unsafe NativeWorld.load(p + SlotWord.free, .relaxed) == 1,
+               unsafe NativeWorld.exchange(p + SlotWord.free, 0, .acqRel) == 1 {          // one claimer wins
+                let g = unsafe Pins.create(p, data: data)
+                Crucible.writeWord(base + wHint * 8, (i + 1) % cap)
+                return (i, g)
+            }
+            n += 1
+        }
+        return nil
+    }
+
+    /// Part 1 of destroy. The slot is freed by part 2 (here, or at the last unpin) unless its generation is the last: then it is retired.
+    static func destroy(_ base: UInt64, _ index: UInt64) {
+        guard index < capacity(base) else { return }
+        unsafe Pins.kill(ptr(base, index))
+    }
+
+    static func pin(_ base: UInt64, _ index: UInt64, generation: UInt64) -> PinResult {
+        guard index < capacity(base) else { return .gone }
+        return unsafe Pins.tryPinResult(ptr(base, index), gen: generation)
+    }
+    static func unpin(_ base: UInt64, _ index: UInt64) { unsafe Pins.unpin(ptr(base, index)) }
+
+    /// The object's one data word (stands for its memory until the kinds have records of their own).
+    static func data(_ base: UInt64, _ index: UInt64) -> UInt64 { Crucible.readWord(slot(base, index) + UInt64(SlotWord.data)) }
+    static func isFree(_ base: UInt64, _ index: UInt64) -> Bool { Crucible.readWord(slot(base, index) + UInt64(SlotWord.free)) == 1 }
+}

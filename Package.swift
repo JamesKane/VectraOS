@@ -312,7 +312,7 @@ let ipc: [Target] = [
   .target(name: "PageTables", path: "lib/pagetables/PageTables"),
   // Athanor's core and the host Crucible (K.5: the core runs unmodified on a host). The image build (kernel-athanor/tools/build-kernel.sh)
   // compiles the same core files with the arm64 Crucible; a core file that reaches for C or an architecture fails here.
-  .target(name: "AthanorCore", path: "kernel-athanor", sources: ["kernel/core", "kernel/crucible/host", "lib/memory/src"], swiftSettings: tier0),
+  .target(name: "AthanorCore", path: "kernel-athanor", sources: ["kernel/core", "kernel/crucible/host", "lib/memory/src", "lib/object/src", "lib/ring/src/Memory.swift"], swiftSettings: tier0),
   .testTarget(name: "AthanorCoreTests", dependencies: ["AthanorCore"], path: "kernel-athanor/kernel/tests"),
   // The `csf` capset's server (D173 section 7), over a backend; the driver host compiles Service.swift with its
   // Main.swift, and ServiceIPC.swift (the protocol's side, which needs the IPC macro's module) only there.
