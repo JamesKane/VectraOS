@@ -29,6 +29,7 @@ public func kernelMain(_ core: UInt64) {
     abiSelfTest()
     vmSelfTest()
     threadSelfTest()
+    userbootSelfTest()
     console { putsRaw("athanor: amd64 slice 1 done\n") }
     arch_halt()
 }

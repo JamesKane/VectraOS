@@ -84,14 +84,18 @@ func userbootSelfTest() {
         putsRaw(" segments, entry "); putHexRaw(entry); putsRaw("\n")
     }
     Scheduler.enqueue(t, on: 0)
+#if arch(arm64)
     threadUnitTicks = arch_cntfrq() / 1000
     gicEnableTimer(0)
+#else
+    Crucible.startLapic()
+#endif
     guard let frameMem = FrameTable.alloc() else { fail("frame"); return }
     abiMode = 3
     guard Kernel.begin(core: 0, frame: frameMem) == .resume else { fail("begin"); return }
     armSlice(0)
     arch_run_frame(frameMem)                                                                    // returns when the core has nothing left to run
-    arch_timer_stop()
+    Crucible.stopTimer()
     abiMode = 0
     Crucible.activateBoot()
     let state = Domain.state(dom), code = Domain.exitCode(dom), live = Domain.liveThreads(dom)

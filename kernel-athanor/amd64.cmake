@@ -11,10 +11,16 @@ add_custom_command(OUTPUT ${ATHANOR_ELF}
           ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-kernel-amd64.sh
   DEPENDS ${_athanor_sources} ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-kernel-amd64.sh
   COMMENT "Building the Athanor kernel for amd64")
+set(ATHANOR_USERBOOT ${CMAKE_BINARY_DIR}/athanor-userboot.elf)
+add_custom_command(OUTPUT ${ATHANOR_USERBOOT}
+  COMMAND ${CMAKE_COMMAND} -E env ATHANOR_TOOLCHAIN_BIN=${CROI_TOOLCHAIN_DIR}/usr/bin
+          ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-userboot-amd64.sh ${ATHANOR_USERBOOT}
+  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/user/userboot/start_amd64.S ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-userboot-amd64.sh
+  COMMENT "Building userboot for amd64")
 set(ATHANOR_BOOTFS ${CMAKE_BINARY_DIR}/athanor-bootfs.img)
 add_custom_command(OUTPUT ${ATHANOR_BOOTFS}
-  COMMAND ${VX} mkbootfs ${ATHANOR_BOOTFS} athanor/kernel.elf=${ATHANOR_ELF}
-  DEPENDS vx ${VX} ${ATHANOR_ELF}
+  COMMAND ${VX} mkbootfs ${ATHANOR_BOOTFS} athanor/kernel.elf=${ATHANOR_ELF} athanor/userboot=${ATHANOR_USERBOOT}
+  DEPENDS vx ${VX} ${ATHANOR_ELF} ${ATHANOR_USERBOOT}
   COMMENT "Making the Athanor test bootfs")
 set(ATHANOR_CMDLINE "athanor.test=handoff athanor.answer=42")
 string(LENGTH "${ATHANOR_CMDLINE}" ATHANOR_CMDLINE_BYTES)
@@ -42,6 +48,10 @@ if(ATHANOR_QEMU)
                    "^athanor: EL0 address space: 7 of 7 checks passed$"
                    "^athanor: EL0 address space: kernel sees 0x0*abc and 0x0*777, untouched pages absent, read-only page 0x0*, 2 faults refused, 0 frames leaked$"
                    "^athanor: threads: 8 of 8 checks passed, preempted yes, 1 exits, 1 fault kill, 0 frames leaked$"
+                   "^athanor: userboot: athanor/userboot is [0-9]+ bytes, 2 segments, entry 0x0*2000010000$"
+                   "^athanor: userboot runs in its own domain, loaded from bootfs$"
+                   "^athanor: userboot: a fault became a call and its thread resumed at the recovery address$"
+                   "^athanor: userboot: its domain ended \\(reaped\\), exit code 0, 0 threads left, 0 frames leaked$"
                    "^athanor: cmdline ${ATHANOR_CMDLINE_BYTES} bytes: \"${ATHANOR_CMDLINE}\"$"
                    "^athanor: amd64 slice 1 done$")
   # EN-12: the checks can fail. A pattern that cannot appear must not.
@@ -55,9 +65,11 @@ if(ATHANOR_QEMU)
            COMMAND ${_boot} ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 "^athanor: EL0 address space: 6 of 7 checks passed$")
   add_test(NAME athanor-uefi-boot-threads-control
            COMMAND ${_boot} ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 "^athanor: threads: 7 of 8 checks passed")
+  add_test(NAME athanor-uefi-boot-userboot-control
+           COMMAND ${_boot} ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 "^athanor: userboot: its domain ended \\(reaped\\), exit code 1,")
   add_test(NAME athanor-uefi-boot-bootfs-control
            COMMAND ${_boot} --bootfs ${ATHANOR_ELF} ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4)
-  set_tests_properties(athanor-uefi-boot-control athanor-uefi-boot-bootfs-control athanor-uefi-boot-frames-control athanor-uefi-boot-abi-control athanor-uefi-boot-vm-control athanor-uefi-boot-threads-control PROPERTIES WILL_FAIL TRUE)
+  set_tests_properties(athanor-uefi-boot-control athanor-uefi-boot-bootfs-control athanor-uefi-boot-frames-control athanor-uefi-boot-abi-control athanor-uefi-boot-vm-control athanor-uefi-boot-threads-control athanor-uefi-boot-userboot-control PROPERTIES WILL_FAIL TRUE)
   set_tests_properties(athanor-uefi-boot PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_BOOT_SECONDS=60")
-  set_tests_properties(athanor-uefi-boot-control athanor-uefi-boot-bootfs-control athanor-uefi-boot-frames-control athanor-uefi-boot-abi-control athanor-uefi-boot-vm-control athanor-uefi-boot-threads-control PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_BOOT_SECONDS=15")
+  set_tests_properties(athanor-uefi-boot-control athanor-uefi-boot-bootfs-control athanor-uefi-boot-frames-control athanor-uefi-boot-abi-control athanor-uefi-boot-vm-control athanor-uefi-boot-threads-control athanor-uefi-boot-userboot-control PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_BOOT_SECONDS=15")
 endif()

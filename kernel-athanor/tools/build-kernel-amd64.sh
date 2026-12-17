@@ -17,7 +17,7 @@ for s in start arch trap abi_test vm_test thread_test; do "$tc/clang" "${cflags[
   -Xcc -mno-red-zone -Xcc -mno-sse -Xcc -mno-mmx -Xcc -fPIE -I "$here/kernel/include" \
   -c "$here"/lib/ring/src/Memory.swift "$here"/lib/object/src/*.swift "$here"/lib/memory/src/*.swift "$here"/lib/stream/src/*.swift \
   "$here"/kernel/core/*.swift "$here"/kernel/crucible/amd64/*.swift "$here"/kernel/src-amd64/*.swift \
-  "$here"/kernel/src/Console.swift "$here"/kernel/src/HandoffReport.swift "$here"/kernel/src/AbiTest.swift "$here"/kernel/src/VmTest.swift ${extra[@]+"${extra[@]}"} \
+  "$here"/kernel/src/Console.swift "$here"/kernel/src/HandoffReport.swift "$here"/kernel/src/AbiTest.swift "$here"/kernel/src/VmTest.swift "$here"/kernel/src/Userboot.swift ${extra[@]+"${extra[@]}"} \
   -o "$out/kernel.o"
 "$tc/ld.lld" -nostdlib --gc-sections --defsym=RAM_BASE=$ram -T "$here/kernel/arch/amd64/link.ld" -o "$out/athanor.elf" \
   "$out/start.o" "$out/arch.o" "$out/trap.o" "$out/abi_test.o" "$out/vm_test.o" "$out/thread_test.o" "$out/kernel.o"
