@@ -323,6 +323,12 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64) {
     if blkStart != 0 { die(blkStart + 240, domain) }
     let blkExit = exitCode(of: blkChild.domain)
     if blkExit != 0 { die(0x6000 + blkExit, domain) }
+    let (taiChild, whyT) = spawn("athanor/taisced", me: domain, sched: sched.r1, faults: ep.r1, authority: 5)
+    if whyT != 0 { die(whyT + 250, domain) }
+    let taiStart = launch(taiChild)
+    if taiStart != 0 { die(taiStart + 260, domain) }
+    let taiExit = exitCode(of: taiChild.domain)
+    if taiExit != 0 { die(0x7000 + taiExit, domain) }
     die(Step.ok, domain)
 }
 

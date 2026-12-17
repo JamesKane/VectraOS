@@ -12,7 +12,7 @@ add_custom_command(OUTPUT ${ATHANOR_ELF}
   DEPENDS ${_athanor_sources} ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-kernel-amd64.sh
   COMMENT "Building the Athanor kernel for amd64")
 file(GLOB_RECURSE _user_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/user/*.swift ${CMAKE_CURRENT_SOURCE_DIR}/user/lib/*)
-set(ATHANOR_USER_PROGRAMS userboot hello crash floor status nodecat echod echocall echocount nodesrv nodeget cat rc hwprobe blkprobe)
+set(ATHANOR_USER_PROGRAMS userboot hello crash floor status nodecat echod echocall echocount nodesrv nodeget cat rc hwprobe blkprobe taisced)
 set(ATHANOR_USER_ELFS)
 foreach(_p ${ATHANOR_USER_PROGRAMS})
   set(_elf ${CMAKE_BINARY_DIR}/athanor-${_p}.elf)
@@ -26,7 +26,7 @@ endforeach()
 set(ATHANOR_USERBOOT ${CMAKE_BINARY_DIR}/athanor-userboot.elf)
 set(ATHANOR_BOOTFS ${CMAKE_BINARY_DIR}/athanor-bootfs.img)
 add_custom_command(OUTPUT ${ATHANOR_BOOTFS}
-  COMMAND ${VX} mkbootfs ${ATHANOR_BOOTFS} athanor/kernel.elf=${ATHANOR_ELF} athanor/userboot=${CMAKE_BINARY_DIR}/athanor-userboot.elf athanor/hello=${CMAKE_BINARY_DIR}/athanor-hello.elf athanor/crash=${CMAKE_BINARY_DIR}/athanor-crash.elf athanor/floor=${CMAKE_BINARY_DIR}/athanor-floor.elf athanor/status=${CMAKE_BINARY_DIR}/athanor-status.elf athanor/nodecat=${CMAKE_BINARY_DIR}/athanor-nodecat.elf athanor/echod=${CMAKE_BINARY_DIR}/athanor-echod.elf athanor/echocall=${CMAKE_BINARY_DIR}/athanor-echocall.elf athanor/echocount=${CMAKE_BINARY_DIR}/athanor-echocount.elf athanor/nodesrv=${CMAKE_BINARY_DIR}/athanor-nodesrv.elf athanor/nodeget=${CMAKE_BINARY_DIR}/athanor-nodeget.elf athanor/cat=${CMAKE_BINARY_DIR}/athanor-cat.elf athanor/rc=${CMAKE_BINARY_DIR}/athanor-rc.elf athanor/hwprobe=${CMAKE_BINARY_DIR}/athanor-hwprobe.elf athanor/blkprobe=${CMAKE_BINARY_DIR}/athanor-blkprobe.elf
+  COMMAND ${VX} mkbootfs ${ATHANOR_BOOTFS} athanor/kernel.elf=${ATHANOR_ELF} athanor/userboot=${CMAKE_BINARY_DIR}/athanor-userboot.elf athanor/hello=${CMAKE_BINARY_DIR}/athanor-hello.elf athanor/crash=${CMAKE_BINARY_DIR}/athanor-crash.elf athanor/floor=${CMAKE_BINARY_DIR}/athanor-floor.elf athanor/status=${CMAKE_BINARY_DIR}/athanor-status.elf athanor/nodecat=${CMAKE_BINARY_DIR}/athanor-nodecat.elf athanor/echod=${CMAKE_BINARY_DIR}/athanor-echod.elf athanor/echocall=${CMAKE_BINARY_DIR}/athanor-echocall.elf athanor/echocount=${CMAKE_BINARY_DIR}/athanor-echocount.elf athanor/nodesrv=${CMAKE_BINARY_DIR}/athanor-nodesrv.elf athanor/nodeget=${CMAKE_BINARY_DIR}/athanor-nodeget.elf athanor/cat=${CMAKE_BINARY_DIR}/athanor-cat.elf athanor/rc=${CMAKE_BINARY_DIR}/athanor-rc.elf athanor/hwprobe=${CMAKE_BINARY_DIR}/athanor-hwprobe.elf athanor/blkprobe=${CMAKE_BINARY_DIR}/athanor-blkprobe.elf athanor/taisced=${CMAKE_BINARY_DIR}/athanor-taisced.elf
   DEPENDS vx ${VX} ${ATHANOR_ELF} ${ATHANOR_USER_ELFS}
   COMMENT "Making the Athanor test bootfs")
 set(ATHANOR_CMDLINE "athanor.test=handoff athanor.answer=42")
@@ -76,6 +76,7 @@ if(ATHANOR_QEMU)
                    "^athanor: hwprobe: the firmware tables, PCI configuration and a device's registers through leased windows$"
                    "^athanor: blkprobe: virtio-blk at 00:[0-9a-f]+\.0, 32768 sectors$"
                    "^athanor: blkprobe: wrote and read back 3 runs of 4 KiB through the virtqueue, [0-9]+ interrupts$"
+                   "^athanor: taisced: (formatted a blank disk|mounted the volume), boot [0-9]+$"
                    "^athanor: userboot: a Node client attached to the status server and read through its session memory$"
                    "^athanor: userboot: its domain ended \\(reaped\\), exit code 0, 0 threads left, 0 frames leaked$"
                    "^athanor: 4 cores online$"
@@ -83,6 +84,9 @@ if(ATHANOR_QEMU)
                    "^athanor: cmdline ${ATHANOR_CMDLINE_BYTES} bytes: \"${ATHANOR_CMDLINE}\"$"
                    "^athanor: amd64 slice 1 done$")
   # EN-12: the checks can fail. A pattern that cannot appear must not.
+  add_test(NAME athanor-uefi-boot-persist
+           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-persist.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4)
+  set_tests_properties(athanor-uefi-boot-persist PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_BOOT_SECONDS=60")
   add_test(NAME athanor-uefi-boot-control
            COMMAND ${_boot} ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 "^athanor: no loader handoff$")
   add_test(NAME athanor-uefi-boot-frames-control

@@ -12,7 +12,7 @@ case "$arch" in
   *) echo "unknown arch $arch" >&2; exit 2 ;;
 esac
 ipc=0; echo=0; node=0; fdio=0; rcmod=0; virtio=0
-case "$prog" in hwprobe|blkprobe) virtio=1 ;; esac
+case "$prog" in hwprobe|blkprobe|taisced) virtio=1 ;; esac
 case "$prog" in echod|echocall|echocount) ipc=1; echo=1 ;; nodeprobe|nodesrv|nodeget) ipc=1; node=1 ;; cat) ipc=1; node=1; fdio=1 ;; rc) ipc=1; node=1; fdio=1; rcmod=1 ;; esac
 case "$prog" in userboot) main="$here/user/userboot/Main.swift" ;; *) main="$here/user/programs/$prog/Main.swift" ;; esac
 lib="$here/user/lib"
@@ -28,9 +28,17 @@ if [ "$virtio" = 1 ]; then
   "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name Virtio -emit-module -emit-module-path "$tmp/Virtio.swiftmodule" -c "$here"/../drivers/virtio/lib/{Transport,Queue,Devices}.swift -o "$tmp/virtio.o"
   "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name PCI -emit-module -emit-module-path "$tmp/PCI.swiftmodule" -c "$here"/user/pci/PCI.swift -o "$tmp/pci.o"
   objs=("$tmp/croimmio.o" "$tmp/virtio.o" "$tmp/pci.o")
-  if [ "$prog" = blkprobe ]; then
+  if [ "$prog" = blkprobe ] || [ "$prog" = taisced ]; then
     "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name VirtioBlk -emit-module -emit-module-path "$tmp/VirtioBlk.swiftmodule" -c "$here"/user/virtioblk/*.swift -o "$tmp/virtioblk.o"
     objs+=("$tmp/virtioblk.o")
+  fi
+  if [ "$prog" = taisced ]; then
+    "$tc/clang" -target $triple ${cextra[@]+"${cextra[@]}"} -ffreestanding -O2 -I "$here/../crypto/accel/include" -c "$here/user/taisce/td_aes_stub.c" -o "$tmp/td_aes_stub.o"
+    "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name TDUnicode -emit-module -emit-module-path "$tmp/TDUnicode.swiftmodule" -c $(find "$here/../text/unicode/lib" -name "*.swift") -o "$tmp/tdunicode.o"
+    "$tc/swiftc" "${flags[@]}" -I "$tmp" -I "$here/../crypto/accel/include" -module-name TDCrypto -emit-module -emit-module-path "$tmp/TDCrypto.swiftmodule" -c "$here"/../crypto/lib/*.swift -o "$tmp/tdcrypto.o"
+    "$tc/swiftc" "${flags[@]}" -I "$tmp" -I "$here/../crypto/accel/include" -module-name Taisce -emit-module -emit-module-path "$tmp/Taisce.swiftmodule" -c "$here"/../fs/taisce/lib/*.swift -o "$tmp/taisce.o"
+    "$tc/swiftc" "${flags[@]}" -I "$tmp" -I "$here/../crypto/accel/include" -module-name TaisceDisk -emit-module -emit-module-path "$tmp/TaisceDisk.swiftmodule" -c "$here"/user/taisce/DiskDevice.swift -o "$tmp/taiscedisk.o"
+    objs+=("$tmp/td_aes_stub.o" "$tmp/tdunicode.o" "$tmp/tdcrypto.o" "$tmp/taisce.o" "$tmp/taiscedisk.o")
   fi
 fi
 if [ "$ipc" = 1 ]; then
@@ -57,7 +65,7 @@ if [ "$ipc" = 1 ]; then
     fi
   fi
 fi
-"$tc/swiftc" "${flags[@]}" -module-name "User_$prog" -I "$tmp" -c "$main" -o "$tmp/main.o"
+"$tc/swiftc" "${flags[@]}" -module-name "User_$prog" -I "$tmp" -I "$here/../crypto/accel/include" -c "$main" -o "$tmp/main.o"
 # One segment for the headers and code, one for data: loadable at 128 GiB + 64 KiB (Crucible.userBase and a little).
 "$tc/ld.lld" -nostdlib -static --gc-sections -z max-page-size=4096 -z common-page-size=4096 -z noseparate-code --no-rosegment \
   --image-base=0x2000010000 -e _start -o "$out" "$tmp/call.o" "$tmp/rt.o" "$tmp/sys.o" ${objs[@]+"${objs[@]}"} "$tmp/main.o" $([ "$ipc" = 1 ] && echo "$tc/../lib/swift/embedded/$triple/libswiftUnicodeDataTables.a")

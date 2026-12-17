@@ -17,19 +17,20 @@ limit="${ATHANOR_BOOT_SECONDS:-120}"
 work="$(mktemp -d)"; log="$work/console.log"; qpid=""
 trap '[ -n "$qpid" ] && kill "$qpid" 2>/dev/null; rm -rf "$work"' EXIT
 : >"$log"
-truncate -s 16M "$work/data.img"
+data="${ATHANOR_DISK:-$work/data.img}"
+[ -e "$data" ] || truncate -s 16M "$data"
 if [ "${ATHANOR_ARCH:-arm64}" = "amd64" ]; then
   cp "$edk2/ovmf/OVMF_VARS.fd" "$work/vars.raw"
   qemu-system-x86_64 -machine q35 -accel tcg -cpu max -smp "$cores" -m 6G \
     -display none -monitor none -serial "file:$log" -no-reboot \
     -drive "if=pflash,format=raw,readonly=on,file=$edk2/ovmf/OVMF_CODE.fd" -drive "if=pflash,format=raw,file=$work/vars.raw" \
-    -drive "if=none,format=raw,file=fat:rw:$esp,id=esp" -device virtio-blk-pci,drive=esp -device edu -drive "if=none,format=raw,file=$work/data.img,id=d0" -device virtio-blk-pci,drive=d0 >/dev/null 2>&1 &
+    -drive "if=none,format=raw,file=fat:rw:$esp,id=esp" -device virtio-blk-pci,drive=esp -device edu -drive "if=none,format=raw,file=$data,id=d0" -device virtio-blk-pci,drive=d0 >/dev/null 2>&1 &
 else
   cp "$edk2/aarch64/vars-template-pflash.raw" "$work/vars.raw"
   qemu-system-aarch64 -machine virt,acpi=on,gic-version=3,virtualization=on -accel tcg -cpu max -smp "$cores" -m 6G \
     -display none -monitor none -serial "file:$log" -no-reboot \
     -drive "if=pflash,format=raw,readonly=on,file=$edk2/aarch64/QEMU_EFI-pflash.raw" -drive "if=pflash,format=raw,file=$work/vars.raw" \
-    -drive "if=none,format=raw,file=fat:rw:$esp,id=esp" -device virtio-blk-pci,drive=esp -device edu -drive "if=none,format=raw,file=$work/data.img,id=d0" -device virtio-blk-pci,drive=d0 >/dev/null 2>&1 &
+    -drive "if=none,format=raw,file=fat:rw:$esp,id=esp" -device virtio-blk-pci,drive=esp -device edu -drive "if=none,format=raw,file=$data,id=d0" -device virtio-blk-pci,drive=d0 >/dev/null 2>&1 &
 fi
 qpid=$!
 if [ -n "$bootfs" ]; then

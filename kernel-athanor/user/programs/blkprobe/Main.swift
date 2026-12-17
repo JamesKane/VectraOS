@@ -17,7 +17,7 @@ func run() throws(Status) -> UInt64 {
     guard let p = unsafe UnsafeMutableRawPointer(bitPattern: UInt(at)) else { return 3 }
     var round: UInt64 = 0
     while round < 3 {
-        let sector: UInt64 = 8 + round * 17
+        let sector: UInt64 = disk.sectors / 2 + round * 17            // the middle of the disk: the volume on it is taisced's
         var k: UInt64 = 0
         while k < 4096 { store8(at + k, (k &* 7 &+ round &* 31 &+ 1) & 0xff); k += 1 }
         try disk.write(sector: sector, count: 8, from: p)
