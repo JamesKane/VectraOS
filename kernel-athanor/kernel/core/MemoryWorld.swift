@@ -54,5 +54,7 @@ enum CoreWorld: World {
         let kind = unsafe NativeWorld.load(slot + kindWord, .relaxed)
         let data = unsafe NativeWorld.load(slot + SlotWord.data, .relaxed)
         if kind == UInt64(Kind.memory.rawValue) { MemoryObject.release(MemoryObject.header(data)) }
+        if kind == UInt64(Kind.thread.rawValue) { Thread.release(data) }
+        if kind == UInt64(Kind.schedContext.rawValue) { SchedContext.release(data) }
     }
 }

@@ -3,7 +3,7 @@
 // functions directly: each moves behind this enum in the slice that rewrites it.
 import KernelC
 
-enum Crucible: CrucibleSurface, CrucibleTranslation {
+enum Crucible: CrucibleSurface, CrucibleTranslation, CrucibleCpu, CrucibleContext {
     #if BOARD
     static var ramBase: UInt64 { 0x1_0000_0000 }   // the board's RAM below 4 GiB is firmware's and a hole; this is conventional memory
     #else
@@ -194,4 +194,20 @@ extension Crucible {
     static func activate(_ root: UInt64) { arch_set_ttbr0(root) }
     /// Back to the boot table (ASID 0).
     static func activateBoot() { arch_set_ttbr0(arch_l1_table()) }
+}
+
+// MARK: cores and context. A frame is the trap's saved state: x0 to x30, sp, elr, spsr (34 words; x0 is argument 0 and the status).
+extension Crucible {
+    static var coreCount: Int { Int(coresOnline) }
+    static var currentCore: Int { Int(arch_core_index()) }
+    static func kick(_ core: Int) { athanor_kick(UInt64(core)) }
+
+    static var frameWords: Int { 34 }
+    static func initFrame(_ frame: UInt64, entry: UInt64, sp: UInt64, arg: UInt64) {
+        var i: UInt64 = 0
+        while i < 34 { writeWord(frame + i * 8, 0); i += 1 }
+        writeWord(frame, arg); writeWord(frame + 31 * 8, sp); writeWord(frame + 32 * 8, entry)
+        writeWord(frame + 33 * 8, 0)                           // spsr: EL0t, interrupts on
+    }
+    static func setResult(_ frame: UInt64, _ index: Int, _ value: UInt64) { writeWord(frame + UInt64(index) * 8, value) }
 }

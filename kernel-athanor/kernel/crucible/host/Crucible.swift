@@ -2,7 +2,7 @@
 // each backed by real memory so the atomics of lib/object can run on it; a read of a page nobody wrote counts as stray and reads
 // 0, so a test can say the core read nothing it should not. (Host only: the kernel image has no Dictionary.)
 
-enum Crucible: CrucibleSurface, CrucibleTranslation {
+enum Crucible: CrucibleSurface, CrucibleTranslation, CrucibleCpu, CrucibleContext {
     static var ramBase: UInt64 { 0x4000_0000 }
 
     nonisolated(unsafe) static var pages: [UInt64: UnsafeMutableRawPointer] = unsafe [:]
@@ -98,4 +98,21 @@ extension Crucible {
         for f in unsafe tableFrames[root] ?? [] { release(f) }
         unsafe spaces[root] = nil; unsafe tableFrames[root] = nil; unsafe regions[root] = nil
     }
+}
+
+// MARK: cores and context: virtual cores a test moves between, and a frame that is plain memory.
+extension Crucible {
+    static var coreCount: Int { 4 }
+    nonisolated(unsafe) static var hostCore = 0
+    nonisolated(unsafe) static var kicks: [Int] = []
+    static var currentCore: Int { unsafe hostCore }
+    static func kick(_ core: Int) { unsafe kicks.append(core) }
+
+    static var frameWords: Int { 34 }
+    static func initFrame(_ frame: UInt64, entry: UInt64, sp: UInt64, arg: UInt64) {
+        var i: UInt64 = 0
+        while i < 34 { writeWord(frame + i * 8, 0); i += 1 }
+        writeWord(frame, arg); writeWord(frame + 31 * 8, sp); writeWord(frame + 32 * 8, entry)
+    }
+    static func setResult(_ frame: UInt64, _ index: Int, _ value: UInt64) { writeWord(frame + UInt64(index) * 8, value) }
 }

@@ -54,3 +54,19 @@ protocol CrucibleTranslation {
     /// Frees the root and every table frame it holds, through `release`. Mappings must be gone, or are dropped without ceremony.
     static func destroyRoot(_ root: UInt64, release: (UInt64) -> Void)
 }
+
+/// The cores (07 §2). `currentCore` is the index of the core running this code (0 is the boot core); `kick` interrupts another core so it
+/// looks at its queue. The host's cores are virtual: the tests say which one is running.
+protocol CrucibleCpu {
+    static var coreCount: Int { get }
+    static var currentCore: Int { get }
+    static func kick(_ core: Int)
+}
+
+/// A thread's registers (07 §2, Context). The core never reads one: it asks for a frame that will start at `entry` with stack `sp`
+/// and argument `arg`, and for the argument and result registers of a call. A frame is `frameWords` words at an address the core gives.
+protocol CrucibleContext {
+    static var frameWords: Int { get }
+    static func initFrame(_ frame: UInt64, entry: UInt64, sp: UInt64, arg: UInt64)
+    static func setResult(_ frame: UInt64, _ index: Int, _ value: UInt64)
+}

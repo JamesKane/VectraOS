@@ -81,3 +81,4 @@ func kickAll(_ me: UInt64) {
         while c < coresOnline { if c != me { arch_sgi(mpidrOf(c)) }; c += 1 }
     }
 }
+func athanor_kick(_ core: UInt64) { kick(core) }

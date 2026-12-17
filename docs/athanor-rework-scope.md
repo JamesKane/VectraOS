@@ -480,3 +480,17 @@ Memory's own rights (design 04 lacked them): MAP_READ (1<<8), MAP_WRITE (1<<9), 
 handle's map rights and the access it asks for must be inside them, so `mem_create` (read and write only) can never yield
 executable memory, which comes from MINT_EXEC. A Domain handle needs MANAGE for the three `vm_*` calls. Known: `eager` is not
 passed through `vm_map` (an Eager object's pages exist already; mapping stays lazy); the design should say so.
+
+**Slice 5a/5b (2026-12-17): the object's part 2, locks, and the run queues on the host.** Owner decisions taken for slice 5: `addr_wait`
+and `addr_wake` come forward from slice 7 (private key, no `owner`); the thread calls are `thread_create(domain, sched, entry, sp,
+arg)` (made, not started), `thread_start`, `thread_exit`, `thread_info`, no `thread_yield`; the workspace's lib/object gained
+`World.scrub` first (workspace b74242f; S2 models the hook and a scrub-at-kill flaw), re-lifted here. Done: `CoreWorld` runs the
+arenas and its `scrub` gives a Memory object's reference back after the last pin; the frame table's free list and each domain's
+address space take their locks; `core/SchedContext.swift` (priority, quantum, budget taken in slices by `beginRun` and given back by
+`endRun`, a refill), `core/Thread.swift` (one frame: bookkeeping and the Crucible's register frame), `core/Scheduler.swift` (a record
+per core with its own lock and a 256-level queue; place, start, pick, leave, wake, throttle and release); the Crucible gains the Cpu
+(`coreCount`, `currentCore`, `kick`) and Context (`frameWords`, `initFrame`, `setResult`) groups. **Deviations to record:** a wake
+takes the target core's lock instead of posting to a mailbox (no compare-exchange in `World` yet; the mailbox can replace it without
+changing a caller); a Sched_Context and a Thread are one frame each (packing later); a thread that is queued or running is not freed
+by `scrub` (domain_kill, slice 8, takes it off first). **Next:** 5c, the arm64 context switch, timer and the thread calls on the boot
+core (replaces `abiMode` and `arch_run_user`), then 5d, secondaries.
