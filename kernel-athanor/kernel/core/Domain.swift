@@ -5,7 +5,7 @@
 //
 // The record (one frame): word 0 root, 1 mapping count, 2 lock (slice 4's per-domain lock: held for one call), 4.. the mappings,
 // four words each: va, pages | access << 56 | ceiling << 48, header | offset << 32, reserved. A domain holds at most 127.
-// Every mapping holds one reference on its object's index header. Not yet: the lock is not taken (one core at a time).
+// Every mapping holds one reference on its object's index header.
 
 enum Domain {
     static let pageBytes: UInt64 = 4096
@@ -28,7 +28,7 @@ enum Domain {
 
     /// Unmaps everything, gives the objects' references back, frees the tables and the record.
     static func destroy(_ rec: UInt64) {
-        while mappingCount(rec) > 0 { _ = unmap(rec, va: mapping(rec, 0).va, pages: mapping(rec, 0).pages) }
+        while mappingCount(rec) > 0 { _ = unmapLocked(rec, va: mapping(rec, 0).va, pages: mapping(rec, 0).pages) }
         Crucible.destroyRoot(root(rec), release: { FrameTable.free($0) })
         FrameTable.free(rec)
     }
@@ -101,9 +101,26 @@ enum Domain {
 
     // MARK: vm_map, vm_unmap, vm_protect
 
+    // Each call takes the domain's lock (word 2, 07 section 5.3 step 1) for the one step and gives it back. The lock is a leaf over the
+    // frame table's and the page index's: nothing here waits on another object.
+    private static func lock(_ rec: UInt64) { unsafe CoreWorld.lock(Crucible.pointer(rec + wLock * 8)) }
+    private static func unlock(_ rec: UInt64) { unsafe CoreWorld.unlock(Crucible.pointer(rec + wLock * 8)) }
+
+    static func map(_ rec: UInt64, header: UInt32, objectPages: UInt64, offset: UInt64, pages: UInt64, hint: UInt64,
+                    access: Access, ceiling: Access, eager: Bool) -> (Status, UInt64) {
+        lock(rec); defer { unlock(rec) }
+        return mapLocked(rec, header: header, objectPages: objectPages, offset: offset, pages: pages, hint: hint, access: access, ceiling: ceiling, eager: eager)
+    }
+    static func unmap(_ rec: UInt64, va: UInt64, pages: UInt64) -> Status { lock(rec); defer { unlock(rec) }; return unmapLocked(rec, va: va, pages: pages) }
+    static func protect(_ rec: UInt64, va: UInt64, pages: UInt64, access: Access) -> Status {
+        lock(rec); defer { unlock(rec) }
+        return protectLocked(rec, va: va, pages: pages, access: access)
+    }
+    static func fault(_ rec: UInt64, _ va: UInt64, want: Access) -> Bool { lock(rec); defer { unlock(rec) }; return faultLocked(rec, va, want: want) }
+
     /// Maps `pages` pages of an object (`header`, of `objectPages` pages) from page `offset`. `hint` 0: the lowest free address.
     /// `ceiling` is what the mapper's rights to the object allow; `access` must be inside it and never write and execute.
-    static func map(_ rec: UInt64, header: UInt32, objectPages: UInt64, offset: UInt64, pages: UInt64, hint: UInt64,
+    static func mapLocked(_ rec: UInt64, header: UInt32, objectPages: UInt64, offset: UInt64, pages: UInt64, hint: UInt64,
                     access: Access, ceiling: Access, eager: Bool) -> (Status, UInt64) {
         guard pages > 0, offset <= objectPages, pages <= objectPages - offset, access.bits & ~ceiling.bits == 0 else { return (.invalid, 0) }
         guard !access.isWX else { return (.noRights, 0) }
@@ -126,7 +143,7 @@ enum Domain {
         if eager {
             var p: UInt64 = 0
             while p < pages {
-                if !fault(rec, at + p * pageBytes, want: Access(bits: 0)) { _ = unmap(rec, va: at, pages: pages); return (.noMemory, 0) }
+                if !faultLocked(rec, at + p * pageBytes, want: Access(bits: 0)) { _ = unmapLocked(rec, va: at, pages: pages); return (.noMemory, 0) }
                 p += 1
             }
         }
@@ -152,7 +169,7 @@ enum Domain {
         return protect(rec, va: va, pages: length / pageBytes, access: a)
     }
 
-    static func unmap(_ rec: UInt64, va: UInt64, pages: UInt64) -> Status {
+    static func unmapLocked(_ rec: UInt64, va: UInt64, pages: UInt64) -> Status {
         guard va & (pageBytes - 1) == 0, pages > 0, va >= firstMappable, va + pages * pageBytes <= Crucible.userLimit else { return .invalid }
         let a = va, b = va + pages * pageBytes
         // A mapping that strictly contains the range splits in two: that needs a slot, checked before anything changes.
@@ -183,7 +200,7 @@ enum Domain {
 
     /// vm_protect: `[va, va + pages)` must be mapped throughout; its access becomes `access`, inside each mapping's ceiling and never
     /// write and execute together. The pages already mapped change at once; the rest take it when touched.
-    static func protect(_ rec: UInt64, va: UInt64, pages: UInt64, access: Access) -> Status {
+    static func protectLocked(_ rec: UInt64, va: UInt64, pages: UInt64, access: Access) -> Status {
         guard va & (pageBytes - 1) == 0, pages > 0, va >= firstMappable, va + pages * pageBytes <= Crucible.userLimit else { return .invalid }
         guard !access.isWX else { return .noRights }
         guard access.bits != 0 else { return .invalid }
@@ -228,7 +245,7 @@ enum Domain {
     /// A touch of `va` that found no page mapped (or, for a write, a page without write access): makes the page present.
     /// `want` is what the touch needs (`Access(bits: 0)`: nothing, an Eager object being mapped). `false`: nothing is mapped there,
     /// the mapping does not allow it, or the frames ran out.
-    static func fault(_ rec: UInt64, _ va: UInt64, want: Access) -> Bool {
+    static func faultLocked(_ rec: UInt64, _ va: UInt64, want: Access) -> Bool {
         guard let f = find(rec, va) else { return false }
         let m = f.mapping
         guard m.access.bits & want.bits == want.bits else { return false }

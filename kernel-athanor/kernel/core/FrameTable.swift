@@ -19,11 +19,14 @@ enum FrameTable {
     private static let wMagic: UInt64 = 0, wFreeHead: UInt64 = 1, wFree: UInt64 = 2, wAllocated: UInt64 = 3
     private static let wReserved: UInt64 = 4, wTotal: UInt64 = 5, wRanges: UInt64 = 6, wRecordBytes: UInt64 = 7
     private static let firstRange: UInt64 = 8       // then 3 words a range: first frame address, frame count, records address
+    private static let wLock: UInt64 = 504         // the free list's lock, alone on its cache line: a leaf lock (07 section 5.2)
 
     nonisolated(unsafe) private static var header: UInt64 = 0
 
     private static func hword(_ w: UInt64) -> UInt64 { Crucible.readWord(unsafe header + w * 8) }
     private static func put(_ w: UInt64, _ v: UInt64) { Crucible.writeWord(unsafe header + w * 8, v) }
+    private static func lock() { unsafe CoreWorld.lock(Crucible.pointer(unsafe header + wLock * 8)) }
+    private static func unlock() { unsafe CoreWorld.unlock(Crucible.pointer(unsafe header + wLock * 8)) }
     @inline(__always) private static func up(_ x: UInt64) -> UInt64 { (x + pageBytes - 1) & ~(pageBytes - 1) }
 
     /// What boot did: the table's address and size, for the memory manager to reserve and for a report.
@@ -139,20 +142,23 @@ enum FrameTable {
 
     /// The next free frame, zeroed (K.43), or `nil` when none is left.
     static func alloc() -> UInt64? {
+        lock()
         let head = hword(wFreeHead)
-        guard head != 0 else { return nil }
+        guard head != 0 else { unlock(); return nil }
         let pa = head << 12
         let a = recordAddress(pa)
         let next = Crucible.readWord(a + 8) & 0xffff_ffff
         put(wFreeHead, next); put(wFree, hword(wFree) - 1); put(wAllocated, hword(wAllocated) + 1)
         Crucible.writeWord(a, 0); Crucible.writeWord(a + 8, UInt64(FrameState.allocated.rawValue) << 48)
-        Crucible.zeroPage(pa)
+        unlock()
+        Crucible.zeroPage(pa)                               // outside the lock: the frame is ours
         return pa
     }
 
     /// Gives an allocated frame back. A frame that is not allocated (free, reserved, in a hole) is refused: `false`.
     @discardableResult static func free(_ pa: UInt64) -> Bool {
         let a = recordAddress(pa)
+        lock(); defer { unlock() }
         guard a != 0, Crucible.readWord(a + 8) >> 48 == UInt64(FrameState.allocated.rawValue) else { return false }
         let head = hword(wFreeHead)
         Crucible.writeWord(a, 0)
