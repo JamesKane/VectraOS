@@ -1,0 +1,80 @@
+// [BM] The Athanor system-call ABI: what user space and the kernel agree on (design 00 §6, 01 §1; approved by the owner
+// 2026-12-17, docs/athanor-rework-scope.md §12). One header, typed C23 enums with static_asserts (Q15); the kernel's core
+// keeps the same values in Swift (core/Abi.swift) and a host test compares the two, so neither can drift. A call number is
+// never reused: a retired one is renamed ATH_CALL_RETIRED_n and answers ATH_UNSUPPORTED.
+//
+// Registers. arm64: `svc #0`, number in x8, arguments x0..x5, status in x0, results in x1..x3. amd64: `syscall`, number in
+// eax, arguments rdi, rsi, rdx, r10, r8, r9, status in rax, results in rdi, rsi, rdx. Every call clobbers the caller-saved
+// registers of the C ABI of its architecture. (The short frame for ipc_call, ipc_recv and ipc_reply_recv is the owner's
+// call, not yet made.)
+#pragma once
+#include <stdint.h>
+
+// A handle is a u64: slot in bits 0..23, slot generation in bits 24..63. 0 is the null handle; generations start at 1;
+// all ones is retired and never minted.
+typedef uint64_t ath_handle_t;
+enum : uint64_t {
+    ATH_HANDLE_SLOT_BITS = 24,
+    ATH_HANDLE_GENERATION_BITS = 40,
+    ATH_HANDLE_NULL = 0,
+};
+static_assert(ATH_HANDLE_SLOT_BITS + ATH_HANDLE_GENERATION_BITS == 64, "a handle is one 64-bit register");
+
+// Status: 0 is Ok and nothing else; results travel in other registers. 0x00..0x16 are Quark's wire values (0x04, Quark's
+// KindMismatch, is unused: a wrong kind is BadHandle, 01 §1); the rest are Athanor's.
+enum ath_status : uint32_t {
+    ATH_OK = 0x00,
+    ATH_BAD_HANDLE = 0x01,
+    ATH_NO_RIGHTS = 0x02,
+    ATH_INVALID = 0x03,
+    ATH_NO_MEMORY = 0x05,
+    ATH_UNSUPPORTED = 0x06,
+    ATH_BUDGET_EXCEEDED = 0x07,
+    ATH_REVOKED = 0x0e,
+    ATH_CANCELED = 0x17,
+    ATH_STALE = 0x18,
+    ATH_POISONED = 0x19,
+    ATH_LIMIT = 0x1a,
+};
+
+// Object kinds (00 §4) and the auxiliary capability kinds. 0 is no kind.
+enum ath_kind : uint32_t {
+    ATH_KIND_NONE = 0,
+    ATH_KIND_DOMAIN = 1,
+    ATH_KIND_THREAD = 2,
+    ATH_KIND_SCHED_CONTEXT = 3,
+    ATH_KIND_MEMORY = 4,
+    ATH_KIND_ENDPOINT = 5,
+    ATH_KIND_SIGNAL = 6,
+    ATH_KIND_WAIT_SET = 7,
+    ATH_KIND_DOORBELL = 8,
+    ATH_KIND_WINDOW = 9,
+    ATH_KIND_LINE = 10,
+    ATH_KIND_STREAM = 11,
+    ATH_KIND_TRAP = 12,
+    ATH_KIND_LEASE = 13,
+    ATH_KIND_SUPPLY = 14,
+    // 15 is reserved for Submit_Ring (00 §4).
+    ATH_KIND_PART = 16,
+    ATH_KIND_REPLY_TOKEN = 17,
+    ATH_KIND_BADGE = 18,
+    ATH_KIND_STOP = 19,
+};
+
+// Rights: a u32 in the slot. Bits 0..7 are common; 8.. are the kind's own and are numbered in the slice that makes the kind.
+enum ath_rights : uint32_t {
+    ATH_RIGHT_GRANT = 1u << 0,     // copy the capability, send it (no separate transfer right)
+    ATH_RIGHT_DESTROY = 1u << 1,
+    ATH_RIGHT_INSPECT = 1u << 2,
+    ATH_RIGHT_DEBUG = 1u << 3,
+    ATH_RIGHT_MANAGE = 1u << 4,
+    ATH_RIGHTS_COMMON = 0xff,
+};
+
+// Calls, numbered from 1 in the order they are implemented (00 §6). 0 is never a call.
+enum ath_call : uint32_t {
+    ATH_CALL_CAP_CLOSE = 1,
+    ATH_CALL_CAP_ATTENUATE = 2,
+    ATH_CALL_CAP_COPY = 3,
+    ATH_CALL_CAP_INFO = 4,
+};

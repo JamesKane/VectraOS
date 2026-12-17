@@ -30,21 +30,17 @@ import AthRing
 #endif
 
 public enum SlotWord {
-    public static var state: Int { 0 }     // generation << 33 | dead << 32 | pins
+    public static var state: Int { 0 }     // generation (47) | dead (1) | pins (16): D8; the widths are the Flaws' (a model narrows the pin field)
     public static var data: Int { 8 }      // the object's contents (stands for its memory)
     public static var free: Int { 16 }     // 1: the slot may be reused
     public static var claim: Int { 24 }    // the generation whose part 2 has been taken
     public static var waiters: Int { 32 }  // threads queued on the object
     public static var lock: Int { 40 }     // LockedSlot's object lock
     public static var size: Int { 64 }
-    public static var dead: UInt64 { 1 << 32 }
-    public static var genOne: UInt64 { 1 << 33 }
-    public static var pinMask: UInt64 { 0xffff_ffff }
     public static var poison: UInt64 { 0xdead }
     /// Doorbells part 2 rings.
     public static var wakeWaiters: Int { 0 }
     public static var slotFree: Int { 1 }
-    @inline(__always) public static func generation(_ state: UInt64) -> UInt64 { state >> 33 }
 }
 
 public protocol Flaws {
@@ -63,6 +59,16 @@ public protocol Flaws {
     /// The second design: the claim is a tag compared for EQUALITY (`exchange(claim, tag) != tag`),
     /// so a stale unpinner's older tag still wins after a newer death has claimed.
     static var equalityClaim: Bool { get }
+    /// D8: the pin field's width in bits (the generation takes the rest, less the dead bit). 16 in the kernel; a model narrows it so an overflow is reachable.
+    static var pinBits: UInt64 { get }
+    /// D8: how far below the field's end a pin is refused (`Limit`): the pins other cores may have added and not yet undone.
+    static var pinHeadroom: UInt64 { get }
+    /// D8: the last generation a slot may reach; a slot that reaches it is retired, never reused or wrapped.
+    static var generationMax: UInt64 { get }
+    /// The overflow guard is missing: a pin is counted whatever the count, and a carry out of the field sets *dead*.
+    static var noPinGuard: Bool { get }
+    /// A slot at the maximum generation is reused (and so wraps).
+    static var neverRetires: Bool { get }
 }
 extension Flaws {
     public static var checkBeforePin: Bool { false }
@@ -72,7 +78,21 @@ extension Flaws {
     public static var uncountedPins: Bool { false }
     public static var untaggedClaim: Bool { false }
     public static var equalityClaim: Bool { false }
+    public static var pinBits: UInt64 { 16 }
+    public static var pinHeadroom: UInt64 { 1025 }              // boot checks cores x P + 2 x cores + 1 < 2^16 (D8)
+    public static var generationMax: UInt64 { (1 << 47) - 1 }
+    public static var noPinGuard: Bool { false }
+    public static var neverRetires: Bool { false }
+    public static var dead: UInt64 { 1 << pinBits }
+    public static var genOne: UInt64 { 1 << (pinBits + 1) }
+    public static var pinMask: UInt64 { dead - 1 }
+    /// A pin is refused when this many are already held.
+    public static var pinLimit: UInt64 { pinMask - pinHeadroom }
+    @inline(__always) public static func generation(_ state: UInt64) -> UInt64 { state >> (pinBits + 1) }
 }
+
+/// What `tryPin` found.
+public enum PinResult { case pinned, gone, limit }
 public enum SoundPins: Flaws {}
 
 /// Under the object lock the lock orders everything, so its words are relaxed.
@@ -93,6 +113,8 @@ func reclaim<W: World, F: Flaws>(_: W.Type, _: F.Type, _ s: UnsafeMutableRawPoin
     }
     if !F.drainAtKill { unsafe drain(W.self, s) }
     unsafe W.store(s + SlotWord.data, SlotWord.poison, .relaxed)
+    // D8: a slot whose generation reached its maximum is RETIRED: never marked free, so never reused and never wrapped.
+    if !F.neverRetires, tag >= F.generationMax { return }
     unsafe W.store(s + SlotWord.free, 1, ord(.release, locked))
     W.signal(SlotWord.slotFree)
 }
@@ -107,18 +129,18 @@ enum Core<W: World, F: Flaws> {
     @inline(__always)
     static func unpin(_ s: UnsafeMutableRawPointer, locked: Bool) {
         let old = unsafe W.fetchAdd(s + SlotWord.state, UInt64.max, ord(.acqRel, locked))  // -1
-        if old & SlotWord.dead != 0, old & SlotWord.pinMask == 1, !F.leakAtLastUnpin {
-            unsafe reclaim(W.self, F.self, s, tag: SlotWord.generation(old), locked: locked)
+        if old & F.dead != 0, old & F.pinMask == 1, !F.leakAtLastUnpin {
+            unsafe reclaim(W.self, F.self, s, tag: F.generation(old), locked: locked)
         }
     }
 
     @inline(__always)
     static func kill(_ s: UnsafeMutableRawPointer, locked: Bool) {
         // Part 1, one atomic step: the generation moves on and new pins stop.
-        let old = unsafe W.fetchAdd(s + SlotWord.state, SlotWord.dead &+ SlotWord.genOne, ord(.acqRel, locked))
+        let old = unsafe W.fetchAdd(s + SlotWord.state, F.dead &+ F.genOne, ord(.acqRel, locked))
         if F.drainAtKill { unsafe drain(W.self, s) }
-        if old & SlotWord.pinMask == 0 || F.freeAtKill {
-            unsafe reclaim(W.self, F.self, s, tag: SlotWord.generation(old) &+ 1, locked: locked)
+        if old & F.pinMask == 0 || F.freeAtKill {
+            unsafe reclaim(W.self, F.self, s, tag: F.generation(old) &+ 1, locked: locked)
         }
     }
 
@@ -129,28 +151,36 @@ enum Core<W: World, F: Flaws> {
         // try_pin has counted for itself. A release: it publishes the contents above. The
         // generation stays: it is the dead one's, moved on by kill, so every handle to the
         // old object is already stale.
-        let old = unsafe W.fetchAdd(s + SlotWord.state, 0 &- SlotWord.dead, ord(.release, locked))
+        let old = unsafe W.fetchAdd(s + SlotWord.state, 0 &- F.dead, ord(.release, locked))
         if F.untaggedClaim { unsafe W.store(s + SlotWord.claim, 0, .relaxed) }
         unsafe W.store(s + SlotWord.free, 0, .relaxed)
-        return SlotWord.generation(old)
+        return F.generation(old)
     }
 }
 
 public enum CountedSlot<W: World, F: Flaws> {
-    /// Takes a pin on the object named by `gen`. False: it is gone (Revoked).
-    public static func tryPin(_ s: UnsafeMutableRawPointer, gen: UInt64) -> Bool {
+    /// Takes a pin on the object named by `gen`. False: it is gone (Revoked), or the pin count is at its limit (see `tryPinResult`).
+    public static func tryPin(_ s: UnsafeMutableRawPointer, gen: UInt64) -> Bool { unsafe tryPinResult(s, gen: gen) == .pinned }
+
+    public static func tryPinResult(_ s: UnsafeMutableRawPointer, gen: UInt64) -> PinResult {
         if F.checkBeforePin {
             let seen = unsafe W.load(s + SlotWord.state, .acquire)
-            guard SlotWord.generation(seen) == gen, seen & SlotWord.dead == 0 else { return false }
+            guard F.generation(seen) == gen, seen & F.dead == 0 else { return .gone }
             _ = unsafe W.fetchAdd(s + SlotWord.state, 1, .acquire)
-            return true
+            return .pinned
         }
         // Count first, and read what was there in the same step: a pin that finds the object
         // dead, or another generation (the slot was reused), gives itself back.
         let old = unsafe W.fetchAdd(s + SlotWord.state, 1, .acquire)
-        if old & SlotWord.dead == 0, SlotWord.generation(old) == gen { return true }
+        // D8: the count is guarded in release builds too. A carry out of the field would set *dead*, and another core's unpin would then
+        // run part 2 on a live object. Refuse (`Limit`) and give the count back; the headroom covers the pins other cores have added.
+        if !F.noPinGuard, old & F.pinMask >= F.pinLimit {
+            unsafe Core<W, F>.unpin(s, locked: false)
+            return .limit
+        }
+        if old & F.dead == 0, F.generation(old) == gen { return .pinned }
         unsafe Core<W, F>.unpin(s, locked: false)
-        return false
+        return .gone
     }
 
     public static func unpin(_ s: UnsafeMutableRawPointer) { unsafe Core<W, F>.unpin(s, locked: false) }
@@ -161,13 +191,16 @@ public enum CountedSlot<W: World, F: Flaws> {
 }
 
 public enum LockedSlot<W: World, F: Flaws> {
-    public static func tryPin(_ s: UnsafeMutableRawPointer, gen: UInt64) -> Bool {
+    public static func tryPin(_ s: UnsafeMutableRawPointer, gen: UInt64) -> Bool { unsafe tryPinResult(s, gen: gen) == .pinned }
+
+    public static func tryPinResult(_ s: UnsafeMutableRawPointer, gen: UInt64) -> PinResult {
         unsafe W.lock(s + SlotWord.lock)
         defer { unsafe W.unlock(s + SlotWord.lock) }
         let seen = unsafe W.load(s + SlotWord.state, .relaxed)
-        guard SlotWord.generation(seen) == gen, seen & SlotWord.dead == 0 else { return false }
+        guard F.generation(seen) == gen, seen & F.dead == 0 else { return .gone }
+        if !F.noPinGuard, seen & F.pinMask >= F.pinLimit { return .limit }   // under the lock nothing is in flight
         if !F.uncountedPins { _ = unsafe W.fetchAdd(s + SlotWord.state, 1, .relaxed) }
-        return true
+        return .pinned
     }
 
     public static func unpin(_ s: UnsafeMutableRawPointer) {
