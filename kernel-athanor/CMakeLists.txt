@@ -31,3 +31,36 @@ if(ATHANOR_QEMU)
   set_tests_properties(athanor-boot athanor-boot-control PROPERTIES
                        ENVIRONMENT ATHANOR_BOOT_SECONDS=20)
 endif()
+
+# Through the loader (boot/Loader/AthanorProfile.swift): the board's layout (RAM at 0x1_0000_0000, `build-kernel.sh --board`),
+# started from an ESP by the UEFI loader under edk2, as on the Orange Pi 6 Plus. The ESP holds the loader and the kernel only.
+set(ATHANOR_BOARD_ELF ${CMAKE_BINARY_DIR}/athanor-board/athanor.elf)
+add_custom_command(OUTPUT ${ATHANOR_BOARD_ELF}
+  COMMAND ${CMAKE_COMMAND} -E env
+          ATHANOR_TOOLCHAIN_BIN=${CROI_TOOLCHAIN_DIR}/usr/bin ATHANOR_OUT=${CMAKE_BINARY_DIR}/athanor-board
+          ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-kernel.sh --board
+  DEPENDS ${_athanor_sources} ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-kernel.sh
+  COMMENT "Building the Athanor kernel for the board's layout")
+set(ATHANOR_ESP ${CMAKE_BINARY_DIR}/esp-athanor)
+add_custom_target(athanor-esp ALL
+  COMMAND ${CMAKE_COMMAND} -E make_directory ${ATHANOR_ESP}/EFI/BOOT ${ATHANOR_ESP}/croi
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+          $<TARGET_PROPERTY:loader-efi,CROI_EFI_FILE> ${ATHANOR_ESP}/EFI/BOOT/${CROI_EFI_BOOT_NAME}
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different ${ATHANOR_BOARD_ELF} ${ATHANOR_ESP}/croi/kernel.elf
+  DEPENDS loader-efi ${ATHANOR_BOARD_ELF}
+  COMMENT "Assembling the Athanor EFI system partition")
+
+if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
+  # The handoff was read: the kernel says which platform it took (it falls back to QEMU virt's without a handoff).
+  add_test(NAME athanor-uefi-boot
+           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4
+                   "^athanor: 4 cores online" "^athanor: platform from the loader's handoff: uart .*, 4 cores listed")
+  # EN-12: the checks can fail. Without a handoff the kernel says so; this expects that line and must not get it.
+  add_test(NAME athanor-uefi-boot-control
+           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4
+                   "^athanor: platform from QEMU virt defaults")
+  set_tests_properties(athanor-uefi-boot-control PROPERTIES WILL_FAIL TRUE)
+  # A boot takes about 6 s on a quiet machine; the cap is generous. The control can only fail, so it waits less.
+  set_tests_properties(athanor-uefi-boot PROPERTIES ENVIRONMENT ATHANOR_BOOT_SECONDS=60)
+  set_tests_properties(athanor-uefi-boot-control PROPERTIES ENVIRONMENT ATHANOR_BOOT_SECONDS=15)
+endif()

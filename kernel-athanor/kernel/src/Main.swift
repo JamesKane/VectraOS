@@ -41,6 +41,14 @@ public func kernelMain(_ core: UInt64) {
     console {
         putsRaw("athanor: "); putDecRaw(started); putsRaw(" cores online\n")
     }
+    console {
+        if hasLoader() {
+            putsRaw("athanor: platform from the loader's handoff: uart "); putHexRaw(uartBase); putsRaw(", psci ")
+            putsRaw(loaderWord(2) == 0 ? "hvc" : "smc"); putsRaw(", "); putDecRaw(loaderWord(3)); putsRaw(" cores listed\n")
+        } else {
+            putsRaw("athanor: platform from QEMU virt defaults (no handoff)\n")
+        }
+    }
     coresOnline = started
     console {
         putsRaw("gic: "); putDecRaw(rd(gicReadyAddress)); putsRaw(" of "); putDecRaw(started)

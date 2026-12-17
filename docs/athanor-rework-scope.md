@@ -285,6 +285,16 @@ multi-space leg. **S1's hardware leg** gates only a change to the ring.
    2 waits for the Node spike. The first lifted code is Athanor's kernel
    milestones and BM libraries, byte-identical, in `kernel-athanor/`.
 
+   *Status, 2026-12-16:* the CMake wiring and the loader's Athanor profile are in.
+   `-DCROI_KERNEL=athanor` builds the loader (`CROI_KERNEL` selects the profile at compile
+   time; the croi path is the same code) and the kernel for the board's layout (RAM at `0x1_0000_0000`), and
+   `athanor-uefi-boot` starts it from an ESP under edk2: the loader claims the RAM the
+   kernel is linked in, copies its ET_EXEC image, fills the flat handoff from ACPI and enters
+   it with the MMU off. The kernel says which platform it took, so the test fails without a
+   read handoff. Open: the kernel's own handoff words are fixed at `RAM_BASE + 0x10000`
+   and its image at `RAM_BASE + 0x80000`; a loader that picks addresses (KASLR) needs
+   a handoff that is passed, not found: a question for Athanor's design (its boot group), when phase 1 reaches userboot.
+
 Still open: which tests count (the 35 suites and 50 kernel test files port
 or are re-derived, dropping any that are timing-shaped, per the owner's
 standing rule). Athanor's kernel is Embedded Swift too, so its spike

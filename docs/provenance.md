@@ -10,6 +10,10 @@ into Athanor's designs (`docs/athanor-rework-scope.md` §9, items 7 and 8). `IMP
 imported file with its source repository, commit and path. Imported files
 start out byte-identical to their source.
 
+The loader's Athanor profile (`boot/Loader/AthanorProfile.swift`, `boot/arch/arm64/enter_flat.S`) is a rewrite in Swift of
+Athanor's `boot/stub.c` (its board bring-up loader) over VectraOS's loader pieces, so it has no `IMPORTS.tsv` row: it
+reads ACPI, fills the kernel's handoff and enters the kernel flat, as the stub did, and keeps none of its C.
+
 The actions in the tables:
 
 | Action | Meaning |

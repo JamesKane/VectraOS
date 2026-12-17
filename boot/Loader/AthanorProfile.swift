@@ -1,0 +1,239 @@
+#if ATHANOR
+// The Athanor profile (-DCROI_KERNEL=athanor, arm64): what the loader does for a kernel that runs flat. The kernel is a
+// fixed-address ELF (ET_EXEC, linked for `build-kernel.sh --board`: RAM_BASE 0x1_0000_0000), not a KASLR'd static PIE, and
+// it asks for no page tables and no memory map. The loader
+//   1. claims the two 1 GiB blocks of RAM the kernel's layout assumes (its image and handoff in the first, its user block in the
+//      second), before anything else is allocated, and stops with a message if firmware holds any of it;
+//   2. reads \croi\kernel.elf and copies each segment to where it is linked;
+//   3. fills the handoff (kernel-athanor/kernel/include/handoff.h, 8-byte words at RAM_BASE + 0x10000) from ACPI: the console
+//      (DBG2, then SPCR), the PSCI conduit (FADT), the GIC (MADT), the cores' MPIDRs (MADT, this core first) and the SBSA
+//      watchdog (GTDT);
+//   4. cleans the image to the point of coherency, exits boot services, arms the watchdog, and enters the kernel with the
+//      MMU and caches off (croi_arch_enter_flat), at the level firmware used.
+// The steps follow ../Athanor-workspace's boot/stub.c, the board bring-up's loader, which this replaces. The kernel opens no
+// volume, no command line and no bootfs yet; the slot record, boot entries, KASLR and the croi handoff are not part of it.
+import AcpiRoot
+import BootSlot
+import CEFI
+import CHandoff
+import CLoader
+import Elf
+import Fmt
+
+/// `build-kernel.sh --board`'s RAM_BASE; the image is linked at RAM_BASE + 0x80000 and the handoff is at RAM_BASE + 0x10000.
+private let athanorRam: UInt64 = 0x1_0000_0000
+private let athanorBlock: UInt64 = 0x4000_0000
+private let athanorMagic: UInt64 = 0x3152_4f4e_4854_4100  // "\0ATHNOR1"
+private let athanorMaxCores = 16
+
+/// Reads `bytes` at `offset` as a little-endian integer; 0 beyond the table, so a short table reads as absent.
+private func word(_ table: RawSpan, _ offset: Int, _ width: Int) -> UInt64 {
+    guard offset >= 0, offset + width <= table.byteCount else { return 0 }
+    var value: UInt64 = 0
+    var i = width - 1
+    while i >= 0 {
+        value = value << 8 | UInt64(table.load(fromByteOffset: offset + i, as: UInt8.self))
+        i -= 1
+    }
+    return value
+}
+
+/// What the handoff takes from ACPI.
+private struct Platform {
+    var uart: UInt64 = 0
+    var smc: UInt64 = 0
+    var cores = 0
+    var mpidr = InlineArray<16, UInt64>(repeating: 0)
+    var gicd: UInt64 = 0
+    var gicr: UInt64 = 0
+    var watchdogControl: UInt64 = 0
+    var watchdogRefresh: UInt64 = 0
+}
+
+/// Runs `body` over the whole table at `phys`.
+@unsafe private func withTable<R>(_ phys: UInt64, _ body: (RawSpan) -> R) -> R {
+    let length = unsafe withPhysical(phys, size: 8) { Int(word($0, 4, 4)) }
+    return unsafe withPhysical(phys, size: length, body)
+}
+
+/// The cores, GIC, PSCI conduit and watchdog from the MADT, FADT and GTDT. The MADT's GICC entries give the MPIDRs (masked to
+/// affinity, as the kernel compares them), in table order; the boot core, `bootMpidr`, is moved to index 0.
+@unsafe private func readPlatform(_ acpi: Acpi, bootMpidr: UInt64) -> Platform {
+    var platform = Platform()
+    if let fadt = acpi.table("FACP") {
+        // ARM boot architecture flags at 129: bit 1 says HVC is the conduit, else SMC.
+        unsafe platform.smc = withTable(fadt) { $0.byteCount > 130 && word($0, 129, 2) & 2 == 0 ? 1 : 0 }
+    }
+    if let madt = acpi.table("APIC") {
+        unsafe withTable(madt) { (t: RawSpan) in
+            var p = 44
+            while p + 2 <= t.byteCount, word(t, p + 1, 1) != 0 {
+                switch word(t, p, 1) {
+                case 0x0c: platform.gicd = word(t, p + 8, 8)                      // GIC distributor
+                case 0x0e: if platform.gicr == 0 { platform.gicr = word(t, p + 4, 8) }  // redistributor range (the first)
+                case 0x0b where word(t, p + 12, 4) & 1 != 0 && platform.cores < athanorMaxCores:   // GICC, enabled
+                    platform.mpidr[platform.cores] = word(t, p + 68, 8) & 0xff00_ffffff
+                    platform.cores += 1
+                default: break
+                }
+                p += Int(word(t, p + 1, 1))
+            }
+        }
+    }
+    // The boot core is index 0: the kernel numbers cores by position in this list.
+    for i in 0..<platform.cores where platform.mpidr[i] == bootMpidr {
+        platform.mpidr[i] = platform.mpidr[0]
+        platform.mpidr[0] = bootMpidr
+        break
+    }
+    if let gtdt = acpi.table("GTDT") {
+        unsafe withTable(gtdt) { (t: RawSpan) in
+            // Platform timers: the count at 88, their offset at 92; a type-1 entry is an SBSA watchdog.
+            var offset = Int(word(t, 92, 4))
+            for _ in 0..<Int(word(t, 88, 4)) {
+                guard offset + 28 <= t.byteCount, word(t, offset + 1, 2) != 0 else { break }
+                if word(t, offset, 1) == 1, platform.watchdogControl == 0 {
+                    platform.watchdogRefresh = word(t, offset + 4, 8)
+                    platform.watchdogControl = word(t, offset + 12, 8)
+                }
+                offset += Int(word(t, offset + 1, 2))
+            }
+        }
+    }
+    return platform
+}
+
+/// Straight to a PL011-compatible UART, for after boot services (the firmware's console is gone).
+private func rawPut(_ uart: UInt64, _ text: StaticString) {
+    for i in 0..<text.utf8CodeUnitCount {
+        while croi_arch_mmio_read32(uart + 0x18) & 0x20 != 0 {}
+        croi_arch_mmio_write32(uart, UInt32(unsafe text.utf8Start[i]))
+    }
+}
+
+/// The Athanor profile's body, called from `croi_loader_main` in place of the croi `bootKernel`. Only returns by throwing.
+@unsafe func athanorBoot(
+    image: EFI_HANDLE?, systemTable: UnsafeMutablePointer<EFI_SYSTEM_TABLE>, console: Console
+) throws(LoaderError) -> Never {
+    let boot = unsafe BootServices(systemTable.pointee.BootServices)
+    boot.disableWatchdog()
+    guard croi_arch_unsupported() == 0 else { throw .unsupported("CPU state left by firmware", croi_arch_unsupported()) }
+
+    // The RAM the kernel assumes, first: every allocation below could otherwise land in it.
+    for block: UInt64 in 0..<2 {
+        let at = athanorRam + block * athanorBlock
+        guard boot.claimPages(at: at, count: athanorBlock / pageSize, type: CroiMemoryType.kernel) else {
+            throw .unsupported("the 1 GiB of RAM the kernel is linked in is not free", at)
+        }
+    }
+
+    // The kernel's ELF, each segment at its link address (virtual = physical).
+    let volume = try unsafe BootVolume(image: image, boot: boot)
+    guard let file = try unsafe volume.readIntoPool(Slots.kernelPath(.a)) else {
+        throw .kernel("\\croi\\kernel.elf not found")
+    }
+    _ = consume volume  // its deinit calls firmware: it closes before ExitBootServices
+    let (entry, imageEnd) = try unsafe withPhysical(UInt64(UInt(bitPattern: file.buffer)), size: file.size) {
+        (bytes: RawSpan) throws(LoaderError) -> (UInt64, UInt64) in
+        let elf: ElfImage
+        do throws(ElfImage.Error) {
+            elf = try ElfImage(parsing: bytes)
+        } catch {
+            throw .kernel(error.reason)
+        }
+        guard elf.kind == .executable else { throw .kernel("not a fixed-address executable (ET_EXEC)") }
+        var end: UInt64 = 0
+        for i in 0..<elf.segmentCount {
+            let segment = elf.segments[i]
+            guard segment.vaddr >= athanorRam + 0x80000, segment.memsz <= athanorBlock,
+                  segment.vaddr + segment.memsz <= athanorRam + athanorBlock,
+                  segment.filesz <= segment.memsz, segment.offset + segment.filesz <= UInt64(bytes.byteCount)
+            else { throw .kernel("a segment is outside the RAM the kernel is linked for (build-kernel.sh --board)") }
+            let destination = unsafe UnsafeMutableRawPointer(bitPattern: UInt(segment.vaddr))!
+            unsafe destination.copyMemory(from: file.buffer + Int(segment.offset), byteCount: Int(segment.filesz))
+            unsafe (destination + Int(segment.filesz)).initializeMemory(
+                as: UInt8.self, repeating: 0, count: Int(segment.memsz - segment.filesz))
+            end = max(end, segment.vaddr + segment.memsz)
+        }
+        return (elf.entry, end)
+    }
+    unsafe boot.freePool(file.buffer)
+    console.write("kernel: image to ")
+    console.write(hex: imageEnd)
+    console.write(", entry ")
+    console.write(hex: entry)
+    console.write("\n")
+
+    // The platform, from ACPI.
+    guard let acpi = unsafe Acpi(systemTable: systemTable) else { throw .unsupported("no ACPI tables", 0) }
+    var uart = croi_uart_t()
+    if let dbg2 = acpi.dbg2Console() { uart = dbg2 } else if let spcr = acpi.spcrConsole() { uart = spcr }
+    guard uart.kind == CROI_UART_PL011 else { throw .unsupported("the console is not a PL011 UART (DBG2, SPCR)", UInt64(uart.kind)) }
+    let frequency = croi_arch_cntfrq()
+    let bootMpidr = croi_arch_mpidr() & 0xff00_ffffff
+    let platform = unsafe readPlatform(acpi, bootMpidr: bootMpidr)
+    guard platform.cores > 0, platform.mpidr[0] == bootMpidr else { throw .unsupported("this core is not in the MADT", bootMpidr) }
+    console.write("platform: uart ")
+    console.write(hex: uart.base)
+    console.write(platform.smc != 0 ? ", psci smc, cores " : ", psci hvc, cores ")
+    console.write(decimal: UInt64(platform.cores))
+    console.write(", GICD ")
+    console.write(hex: platform.gicd)
+    console.write(" GICR ")
+    console.write(hex: platform.gicr)
+    console.write(", watchdog ")
+    console.write(hex: platform.watchdogControl)
+    console.write(", counter ")
+    console.write(decimal: frequency)
+    console.write(" Hz\n")
+
+    // The SBSA watchdog is the only backstop once boot services are gone (firmware's own stops with them). WOR counts system
+    // counter ticks, 32 bits in revision 0, 48 from 1; the reset comes at the second timeout, so 2 x WOR. The kernel refreshes
+    // it by rewriting WOR (the Sky1's refresh frame doesn't work).
+    var wor: UInt64 = 0
+    if platform.watchdogControl != 0 {
+        let revision = (UInt64(croi_arch_mmio_read32(platform.watchdogControl + 0xFCC)) >> 16) & 0xf
+        let cap: UInt64 = revision != 0 ? (1 << 48) - 1 : 0xffff_ffff
+        wor = min(15 * frequency, cap)
+    }
+
+    // The handoff: words at RAM_BASE + 0x10000 (handoff.h); the magic last.
+    let handoff = unsafe UnsafeMutablePointer<UInt64>(bitPattern: UInt(athanorRam + 0x10000))!
+    for i in 0..<(16 + athanorMaxCores) { unsafe handoff[i] = 0 }
+    unsafe handoff[1] = uart.base
+    unsafe handoff[2] = platform.smc
+    unsafe handoff[3] = UInt64(platform.cores)
+    unsafe handoff[4] = platform.watchdogControl
+    unsafe handoff[5] = wor
+    unsafe handoff[6] = platform.watchdogRefresh
+    unsafe handoff[7] = frequency
+    unsafe handoff[8] = platform.gicd
+    unsafe handoff[9] = platform.gicr
+    for i in 0..<platform.cores { unsafe handoff[16 + i] = platform.mpidr[i] }
+    unsafe handoff[0] = athanorMagic
+    // The handoff, the image, its .bss and the boot stacks reach the kernel through caches it hasn't turned on.
+    croi_arch_clean_dcache(athanorRam, roundUp(imageEnd, to: pageSize) + 0x80000 - athanorRam)
+
+    console.write("athanor profile: starting kernel\n")
+    var map = try MemoryMap(boot: boot)
+    boot.stall(300_000)  // let the console drain
+    try map.refresh(boot: boot)
+    var status = unsafe boot.exitBootServices(image: image, key: map.key)
+    if status == EFI_INVALID_PARAMETER {  // the map changed under us; retry once
+        try map.refresh(boot: boot)
+        status = unsafe boot.exitBootServices(image: image, key: map.key)
+    }
+    guard status == EFI_SUCCESS else { throw .firmware("ExitBootServices", status) }
+
+    rawPut(uart.base, "[eb]")
+    if wor != 0 {
+        croi_arch_mmio_write32(platform.watchdogControl + 8, UInt32(truncatingIfNeeded: wor))
+        if (croi_arch_mmio_read32(platform.watchdogControl + 0xFCC) >> 16) & 0xf != 0 {
+            croi_arch_mmio_write32(platform.watchdogControl + 12, UInt32(truncatingIfNeeded: wor >> 32))
+        }
+        croi_arch_mmio_write32(platform.watchdogControl, 1)
+    }
+    rawPut(uart.base, "[jump]\n")
+    croi_arch_enter_flat(entry)
+}
+#endif

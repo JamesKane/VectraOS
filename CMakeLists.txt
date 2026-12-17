@@ -65,6 +65,12 @@ set(CROI_LINK_FLAGS
 # (docs/athanor-rework-scope.md): its own tree, arm64 only, run through QEMU's -kernel.
 set(CROI_KERNEL "croi" CACHE STRING "Which kernel to build: croi, or athanor (the athanor branch)")
 if(CROI_KERNEL STREQUAL "athanor")
+  # The loader (its Athanor profile, boot/Loader/AthanorProfile.swift) and what it links, then the kernel and its ESP.
+  include(cmake/CroiImage.cmake)
+  foreach(_lib rt handoff fmt pagetables acpi fdt dtacpi bootentry bootslot elf)
+    add_subdirectory(lib/${_lib})
+  endforeach()
+  add_subdirectory(boot)
   enable_testing()
   add_subdirectory(kernel-athanor)
   return()

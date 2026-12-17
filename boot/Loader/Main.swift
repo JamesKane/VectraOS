@@ -30,7 +30,11 @@ func croi_loader_main(
     console.write(archName)
     console.write(")\n")
     do {
+        #if ATHANOR
+        try unsafe athanorBoot(image: image, systemTable: systemTable, console: console)
+        #else
         try unsafe bootKernel(image: image, systemTable: systemTable, console: console)
+        #endif
     } catch {
         error.report(to: console)
     }

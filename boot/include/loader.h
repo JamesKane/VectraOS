@@ -31,6 +31,14 @@ void croi_arch_cpu_ids(uint64_t ids[_Nonnull 4]);
 // point of coherency. No-op where caches are coherent with page walks/fetch.
 void croi_arch_clean_dcache(uint64_t addr, uint64_t size);
 
+// The Athanor profile (arm64 only, boot/arch/arm64/enter_flat.S): the boot CPU's MPIDR_EL1, CNTFRQ_EL0, a 32-bit device
+// register read and write, and the entry that runs a kernel flat (MMU and caches off, at the level firmware used).
+uint64_t croi_arch_mpidr(void);
+uint64_t croi_arch_cntfrq(void);
+uint32_t croi_arch_mmio_read32(uint64_t addr);
+void croi_arch_mmio_write32(uint64_t addr, uint32_t value);
+[[noreturn]] void croi_arch_enter_flat(uint64_t entry);
+
 // KASLR's fallback entropy when the firmware has no EFI_RNG_PROTOCOL: the
 // CPU's random number instruction (amd64 RDRAND, arm64 RNDR) if it has
 // one, else 0 and *strong = 0, the caller then mixing in the counter.
