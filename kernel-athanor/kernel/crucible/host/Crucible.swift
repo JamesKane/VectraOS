@@ -113,6 +113,10 @@ extension Crucible {
     static func armTimer(atNanoseconds at: UInt64) { unsafe timerAt = at }
     static func stopTimer() { unsafe timerAt = 0 }
     static func relax() {}
+    static var counterHz: UInt64 { 1_000_000_000 }
+    static var counterKind: UInt64 { 1 }
+    nonisolated(unsafe) static var threadPointer: UInt64 = 0
+    static func setThreadPointer(_ value: UInt64) { unsafe threadPointer = value }
 
     static var frameWords: Int { 34 }
     static func initFrame(_ frame: UInt64, entry: UInt64, sp: UInt64, arg: UInt64) {

@@ -49,7 +49,7 @@ enum Syscall {
         case .schedCreate:
             return schedCreate(table, arena, kind: a0, priority: a1, quantum: a2, budget: a3, period: a4)
         case .threadCreate:
-            return threadCreate(table, arena, a0, a1, entry: a2, sp: a3, arg: a4)
+            return threadCreate(table, arena, a0, a1, entry: a2, sp: a3, arg: a4, tls: a5)
         case .threadStart:
             return withThread(table, arena, h, need: .start) { Scheduler.start($0) ? .ok : .invalid }
         case .threadExit:
@@ -177,7 +177,7 @@ extension Syscall {
 
     /// thread_create(domain, sched, entry, sp, arg): a thread of `domain` bound to `sched`, not yet started. The domain needs MANAGE and
     /// the context BIND. The entry and the stack are the new thread's own addresses: nothing here looks at them (a bad one faults it).
-    static func threadCreate(_ table: UInt64, _ arena: (Kind) -> UInt64, _ dom: UInt64, _ sched: UInt64, entry: UInt64, sp: UInt64, arg: UInt64) -> SyscallResult {
+    static func threadCreate(_ table: UInt64, _ arena: (Kind) -> UInt64, _ dom: UInt64, _ sched: UInt64, entry: UInt64, sp: UInt64, arg: UInt64, tls: UInt64) -> SyscallResult {
         let (ds, d) = CapTable.resolve(table, Handle(raw: dom), kind: .domain, need: .manage, arena: arena)
         guard ds == .ok, let d else { return SyscallResult(status: ds) }
         defer { Arena.unpin(arena(.domain), d.index) }
@@ -187,7 +187,7 @@ extension Syscall {
         defer { Arena.unpin(arena(.schedContext), s.index) }
         guard entry < Crucible.userLimit, sp < Crucible.userLimit else { return SyscallResult(status: .invalid) }
         guard let t = Thread.create(domain: Arena.data(arena(.domain), d.index), sched: Arena.data(arena(.schedContext), s.index),
-                                    entry: entry, sp: sp, arg: arg, core: Crucible.currentCore) else { return SyscallResult(status: .noMemory) }
+                                    entry: entry, sp: sp, arg: arg, core: Crucible.currentCore, tls: tls) else { return SyscallResult(status: .noMemory) }
         guard let made = Arena.allocate(arena(.thread), data: t, owner: CapTable.owner(table)) else { Thread.release(t); return SyscallResult(status: .noMemory) }
         Domain.threadAdded(Arena.data(arena(.domain), d.index))
         Thread.setSelf(t, index: made.index, generation: made.generation)

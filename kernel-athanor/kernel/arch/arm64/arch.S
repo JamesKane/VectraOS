@@ -432,3 +432,8 @@ arch_el0_counter:
     orr     x0, x0, #3
     msr     cntkctl_el1, x0
     ret
+
+.globl arch_set_tpidr_el0
+arch_set_tpidr_el0:                           // (value): the user thread pointer
+    msr     tpidr_el0, x0
+    ret

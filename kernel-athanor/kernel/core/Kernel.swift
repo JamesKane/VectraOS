@@ -55,6 +55,7 @@ enum Kernel {
         Deadlines.beginSlice(core, now: Crucible.nanoseconds())
         copy(from: Thread.registers(t), to: frame)
         Crucible.activate(Domain.root(Thread.domain(t)))
+        Crucible.setThreadPointer(Thread.tls(t))
         return .resume
     }
 

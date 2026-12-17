@@ -19,7 +19,7 @@ extension Core {
                 v = v.trimmingCharacters(in: .whitespaces)
                 if v.hasPrefix("1ull << ") { out[parts[0]] = 1 << UInt64(v.dropFirst(8))! }
                 else if v.hasPrefix("1u << ") { out[parts[0]] = 1 << UInt64(v.dropFirst(6))! }
-                else if v.hasPrefix("0x") { out[parts[0]] = UInt64(v.dropFirst(2), radix: 16)! }
+                else if v.hasPrefix("0x") { out[parts[0]] = UInt64(v.dropFirst(2).replacingOccurrences(of: "ull", with: ""), radix: 16)! }
                 else if let n = UInt64(v) { out[parts[0]] = n }
             }
             return out
@@ -31,7 +31,7 @@ extension Core {
                 ("ATH_NO_MEMORY", .noMemory), ("ATH_UNSUPPORTED", .unsupported), ("ATH_BUDGET_EXCEEDED", .budgetExceeded),
                 ("ATH_REVOKED", .revoked), ("ATH_CANCELED", .canceled), ("ATH_STALE", .stale), ("ATH_POISONED", .poisoned), ("ATH_LIMIT", .limit)]
             for (name, s) in swift { #expect(h[name] == UInt64(s.rawValue), "\(name)") }
-            #expect(h.keys.filter { $0.hasPrefix("ATH_") && !$0.contains("_KIND_") && !$0.hasPrefix("ATH_RIGHT") && !$0.hasPrefix("ATH_CALL_") && !$0.hasPrefix("ATH_FAULT_") && !$0.hasPrefix("ATH_VERDICT_") && !$0.hasPrefix("ATH_HANDLE") }.count == swift.count)
+            #expect(h.keys.filter { $0.hasPrefix("ATH_") && !$0.contains("_KIND_") && !$0.hasPrefix("ATH_RIGHT") && !$0.hasPrefix("ATH_CALL_") && !$0.hasPrefix("ATH_FAULT_") && !$0.hasPrefix("ATH_SUPPORT_") && !$0.hasPrefix("ATH_COUNTER_") && !$0.hasPrefix("ATH_ABI_") && !$0.hasPrefix("ATH_VERDICT_") && !$0.hasPrefix("ATH_HANDLE") }.count == swift.count)
         }
 
         @Test func kindsMatchTheHeader() throws {
@@ -65,6 +65,7 @@ extension Core {
             #expect(h["ATH_RIGHT_KILL"] == UInt64(Syscall.killRight.bits))
             #expect(h["ATH_RIGHT_CALL"] == UInt64(Rights.call.bits)); #expect(h["ATH_RIGHT_REPLY"] == UInt64(Rights.reply.bits))
             #expect(h["ATH_CALL_LIMIT"] == 64)
+            #expect(h["ATH_SUPPORT_ADDRESS"] == SupportPage.address)
             #expect(h.keys.filter { $0.hasPrefix("ATH_CALL_") }.count == 33)
             #expect(h["ATH_HANDLE_SLOT_BITS"] == Handle.slotBits); #expect(h["ATH_HANDLE_GENERATION_BITS"] == Handle.generationBits)
         }

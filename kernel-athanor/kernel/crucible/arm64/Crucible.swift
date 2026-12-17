@@ -224,6 +224,9 @@ extension Crucible {
     }
     static func stopTimer() { arch_timer_stop() }
     static func relax() {}
+    static var counterHz: UInt64 { arch_cntfrq() }
+    static var counterKind: UInt64 { 1 }
+    static func setThreadPointer(_ value: UInt64) { arch_set_tpidr_el0(value) }
 
     static var frameWords: Int { 34 }
     static func initFrame(_ frame: UInt64, entry: UInt64, sp: UInt64, arg: UInt64) {

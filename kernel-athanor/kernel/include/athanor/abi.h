@@ -99,7 +99,7 @@ enum ath_call : uint32_t {
     ATH_CALL_VM_UNMAP = 7,         // (domain, address, len)
     ATH_CALL_VM_PROTECT = 8,       // (domain, address, len, prot)
     ATH_CALL_SCHED_CREATE = 9,     // (kind, priority, quantum, budget, period) -> scheduling-context handle
-    ATH_CALL_THREAD_CREATE = 10,   // (domain, sched, entry, sp, arg) -> thread handle; made, not started
+    ATH_CALL_THREAD_CREATE = 10,   // (domain, sched, entry, sp, arg, tls) -> thread handle; made, not started; the kernel loads tls into the user thread pointer (tpidr_el0, FS base) whenever the thread runs
     ATH_CALL_THREAD_START = 11,    // (thread)
     ATH_CALL_THREAD_EXIT = 12,     // (code): does not return
     ATH_CALL_THREAD_INFO = 13,     // (thread) -> state, exit code
@@ -148,3 +148,18 @@ enum : uint64_t {
 // ipc_call, ipc_recv and ipc_reply_recv take the SHORT FRAME (owner, 2026-12-17): they may clobber the callee-saved registers
 // (arm64 x19 to x29; amd64 rbx, rbp, r12 to r15), so a thread blocked in one has them undefined and debug_regs_get reports zero.
 // Every other call keeps every register but the status and result registers.
+
+// The support page (owner, 2026-12-17; design 00 section 6): one read-only page the kernel maps into every domain at ATH_SUPPORT_ADDRESS
+// (the second-last page of the user window, 512 GiB - 8 KiB). Time is read here, not through a call: the clock is the CPU's own counter
+// (arm64 cntvct_el0, amd64 rdtsc), `counter_hz` ticks a second, so nanoseconds = counter * 10^9 / counter_hz (128-bit product).
+// Words (64-bit): 0 the ABI version, 1 the cores online, 2 counter_hz, 3 the counter kind, 4 to 511 zero (reserved).
+enum : uint64_t {
+    ATH_SUPPORT_ADDRESS = 0x7fffffe000ull,
+    ATH_SUPPORT_VERSION = 0,
+    ATH_SUPPORT_CORES = 1,
+    ATH_SUPPORT_COUNTER_HZ = 2,
+    ATH_SUPPORT_COUNTER_KIND = 3,
+    ATH_COUNTER_ARM_CNTVCT = 1,
+    ATH_COUNTER_X86_TSC = 2,
+    ATH_ABI_VERSION = 1,
+};

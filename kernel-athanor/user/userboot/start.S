@@ -12,7 +12,17 @@ _start:
     mov     x1, #(msg_end - msg)
     mov     x8, #32                          // log_write
     svc     #0
-    mov     x8, #20                          // endpoint_create -> handle
+    ldr     x9, =0x7fffffe000               // the support page: ABI version 1, a counter rate
+    ldr     x10, [x9]
+    cmp     x10, #1
+    b.eq    20f
+    mov     x9, #20
+    b       die
+20: ldr     x10, [x9, #16]
+    cbnz    x10, 21f
+    mov     x9, #21
+    b       die
+21: mov     x8, #20                          // endpoint_create -> handle
     svc     #0
     cbnz    x0, 1f
     mov     x20, x1
@@ -42,6 +52,9 @@ _start:
     adr     x2, child
     mov     x3, #0
     mov     x4, x20
+    sub     x5, sp, #0x200                   // the thread pointer: a stack word the thread reads back
+    ldr     x9, =0x7157
+    str     x9, [x5]
     mov     x8, #10
     svc     #0
     cbz     x0, 5f
@@ -130,6 +143,13 @@ die:
 // The second thread: reads memory nobody mapped. Its fault is answered with ResumeAt the label below, where it makes an ordinary call.
 child:
     mov     x19, x0                          // the endpoint
+    mrs     x9, tpidr_el0                    // thread_create's tls: the word it points at
+    ldr     x9, [x9]
+    ldr     x10, =0x7157
+    mov     x22, #0x55
+    mov     x11, #0x66
+    cmp     x9, x10
+    csel    x22, x22, x11, eq                // the tag of its call says whether it did
     mov     x2, #0x28
     lsl     x2, x2, #32
     ldr     x3, [x2]                         // faults
@@ -141,7 +161,7 @@ recover:
     mov     x0, x19                          // ipc_call(endpoint, a buffer (unread: 0 words), 0 words, tag 0x55, 0 reply words)
     adr     x1, recover
     mov     x2, #0
-    mov     x3, #0x55
+    mov     x3, x22
     mov     x4, #0
     mov     x5, #0
     mov     x8, #16

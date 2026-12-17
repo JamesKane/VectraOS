@@ -56,6 +56,7 @@ enum Domain {
         guard let root = Crucible.newRoot(tableFrame: { FrameTable.alloc() }) else { FrameTable.free(table); FrameTable.free(rec); return nil }
         Crucible.writeWord(rec + wTable * 8, table)
         Crucible.writeWord(rec + wRoot * 8, root); Crucible.writeWord(rec + wCount * 8, 0); Crucible.writeWord(rec + wLock * 8, 0)
+        SupportPage.map(into: root)
         return rec
     }
 

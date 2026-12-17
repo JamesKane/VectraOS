@@ -193,10 +193,7 @@ extension Crucible {
                 while j < 512 {
                     let e2 = readWord(pd + j * 8)
                     if e2 & present != 0 {
-                        let pt = e2 & addressMask
-                        var k: UInt64 = 0
-                        while k < 512 { let e3 = readWord(pt + k * 8); if e3 & present != 0 { release(e3 & addressMask) }; k += 1 }
-                        release(pt)
+                        release(e2 & addressMask)                 // the table; its pages are the mappings' (and the support page is the kernel's)
                     }
                     j += 1
                 }
@@ -243,6 +240,9 @@ extension Crucible {
     }
     /// A spin lock's wait: another core's shootdown may be waiting for this one, which it cannot get with interrupts masked, so the wait answers it.
     static func relax() { arch_pause(); serviceFlush() }
+    static var counterHz: UInt64 { tscHz }
+    static var counterKind: UInt64 { 2 }
+    static func setThreadPointer(_ value: UInt64) { arch_wrmsr(0xc0000100, value) }
     static var timerArmed: Bool { hasTscDeadline ? arch_rdmsr(0x6e0) != 0 : arch_mmio_read32(lapic(0x390)) != 0 }
 
 

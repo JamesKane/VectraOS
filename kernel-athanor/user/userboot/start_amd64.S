@@ -11,6 +11,13 @@ _start:
     mov     $(msg_end - msg), %esi
     mov     $32, %eax                        // log_write
     syscall
+    movabs  $0x7fffffe000, %rax            // the support page: ABI version 1, a counter rate
+    mov     $20, %ebp
+    cmpq    $1, (%rax)
+    jne     die
+    mov     $21, %ebp
+    cmpq    $0, 16(%rax)
+    je      die
     mov     $20, %eax                        // endpoint_create -> handle
     syscall
     mov     $1, %ebp
@@ -41,6 +48,8 @@ _start:
     lea     child(%rip), %rdx
     xor     %r10d, %r10d
     mov     %r13, %r8
+    lea     -0x200(%rsp), %r9                // the thread pointer: a stack word the thread reads back
+    movq    $0x7157, (%r9)
     syscall
     mov     $4, %ebp
     test    %rax, %rax
@@ -119,6 +128,12 @@ die:
 // The second thread: reads memory nobody mapped. Its fault is answered with ResumeAt the label below, where it makes an ordinary call.
 child:
     mov     %rdi, %r12                       // the endpoint
+    mov     %fs:0, %rax                      // thread_create's tls: the word it points at
+    mov     $0x66, %r13d
+    cmp     $0x7157, %rax
+    jne     1f
+    mov     $0x55, %r13d                     // the tag of its call says whether it did
+1:
     movabs  $0x2800000000, %rax
     mov     (%rax), %rbx                     // faults
     mov     $12, %eax                        // not reached when the fault is answered with ResumeAt
@@ -130,7 +145,7 @@ recover:
     mov     %r12, %rdi
     lea     recover(%rip), %rsi
     xor     %edx, %edx
-    mov     $0x55, %r10d
+    mov     %r13, %r10
     xor     %r8d, %r8d
     xor     %r9d, %r9d
     syscall

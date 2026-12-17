@@ -15,11 +15,12 @@ enum Thread {
     static var maxFrameWords: Int { 512 - Int(regs) }
 
     /// A thread made but not started: `entry`, `sp` and `arg` are its first registers.
-    static func create(domain: UInt64, sched: UInt64, entry: UInt64, sp: UInt64, arg: UInt64, core: Int) -> UInt64? {
+    static func create(domain: UInt64, sched: UInt64, entry: UInt64, sp: UInt64, arg: UInt64, core: Int, tls: UInt64 = 0) -> UInt64? {
         guard Crucible.frameWords <= maxFrameWords, let t = FrameTable.alloc() else { return nil }
         Crucible.writeWord(t + wState * 8, ThreadState.created.rawValue)
         Crucible.writeWord(t + wDomain * 8, domain); Crucible.writeWord(t + wSched * 8, sched)
         Crucible.writeWord(t + wLast * 8, UInt64(core))
+        Crucible.writeWord(t + wTls * 8, tls)
         Crucible.initFrame(t + regs * 8, entry: entry, sp: sp, arg: arg)
         return t
     }
@@ -55,6 +56,9 @@ enum Thread {
     private static let wCallEndpoint: UInt64 = 56, wReplyBuf: UInt64 = 57, wReplyCap: UInt64 = 58
     private static let wWaitMask: UInt64 = 60
     private static let wKilled: UInt64 = 120
+    private static let wTls: UInt64 = 140
+    /// The thread pointer the kernel loads whenever the thread is switched in (thread_create's last argument).
+    static func tls(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wTls * 8) }
     /// Set by a kill: the thread ends at its next entry to the kernel, or is discarded when a core picks it (it never runs again).
     static func killed(_ t: UInt64) -> Bool { Crucible.readWord(t + wKilled * 8) != 0 }
     static func setKilled(_ t: UInt64) { Crucible.writeWord(t + wKilled * 8, 1) }

@@ -74,6 +74,7 @@ void arch_enter_user(uint64_t entry, uint64_t user_sp) __attribute__((noreturn))
 // Milestone 3.
 void arch_resume(uint64_t *frame) __attribute__((noreturn));
 void arch_set_ttbr0(uint64_t value);
+void arch_set_tpidr_el0(uint64_t value);
 uint64_t arch_client_blob_start(void);
 uint64_t arch_client_blob_end(void);
 uint64_t arch_s5_client_start(void);

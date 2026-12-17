@@ -58,4 +58,5 @@ func bootFrameTable() {
         putDecRaw(FrameTable.reservedFrames); putsRaw(" reserved, table "); putDecRaw(t.tableBytes); putsRaw(" bytes at ")
         putHexRaw(t.tableAddress); putsRaw(ok ? ", 256 frames taken, dirtied, freed, taken zeroed and freed, balanced\n" : ", EXERCISE FAILED"); if !ok { putsRaw(" (zeroed "); putDecRaw(zeroed ? 1 : 0); putsRaw(", taken "); putDecRaw(taken); putsRaw(", balanced "); putDecRaw(FrameTable.balanced ? 1 : 0); putsRaw(", free "); putDecRaw(FrameTable.freeFrames); putsRaw(")\n") }
     }
+    SupportPage.install()                       // after the exercise, before any test counts frames
 }

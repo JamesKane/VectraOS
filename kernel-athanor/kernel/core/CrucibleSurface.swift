@@ -66,6 +66,11 @@ protocol CrucibleCpu {
     static func armTimer(atNanoseconds: UInt64)
     static func stopTimer()
     static func relax()
+    /// The user-readable clock (support page): ticks a second and which counter it is (abi.h ATH_COUNTER_*).
+    static var counterHz: UInt64 { get }
+    static var counterKind: UInt64 { get }
+    /// The user thread pointer (TLS base) of the thread now running: tpidr_el0, FS base.
+    static func setThreadPointer(_ value: UInt64)
 }
 
 /// A thread's registers (07 §2, Context). The core never reads one: it asks for a frame that will start at `entry` with stack `sp`
