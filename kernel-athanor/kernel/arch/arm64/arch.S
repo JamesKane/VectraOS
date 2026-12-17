@@ -276,6 +276,8 @@ dmap_pool:
 arch_run_user:
     adrp    x2, user_save
     add     x2, x2, :lo12:user_save
+    mrs     x4, tpidr_el1                    // this core's index: one save area each (128 bytes)
+    add     x2, x2, x4, lsl #7
     stp     x19, x20, [x2, #0]
     stp     x21, x22, [x2, #16]
     stp     x23, x24, [x2, #32]
@@ -296,6 +298,8 @@ arch_run_user:
 arch_leave_user:                              // from the exception's kernel stack: back to arch_run_user's caller
     adrp    x2, user_save
     add     x2, x2, :lo12:user_save
+    mrs     x4, tpidr_el1                    // this core's index: one save area each (128 bytes)
+    add     x2, x2, x4, lsl #7
     ldp     x19, x20, [x2, #0]
     ldp     x21, x22, [x2, #16]
     ldp     x23, x24, [x2, #32]
@@ -318,7 +322,7 @@ arch_abi_blob_end:
 .section .bss.user_save, "aw", %nobits
 .balign 16
 user_save:
-    .space  128
+    .space  128 * 16                 // MAX_CORES
 .text
 .globl arch_tlbi_va
 arch_tlbi_va:                                 // x0 = VA[55:12] | ASID << 48: one page of one address space, on every core
@@ -344,6 +348,8 @@ arch_vm_blob_end:
 arch_run_frame:
     adrp    x2, user_save
     add     x2, x2, :lo12:user_save
+    mrs     x4, tpidr_el1                    // this core's index: one save area each (128 bytes)
+    add     x2, x2, x4, lsl #7
     stp     x19, x20, [x2, #0]
     stp     x21, x22, [x2, #16]
     stp     x23, x24, [x2, #32]
@@ -401,4 +407,20 @@ arch_thr_blob_start:
 arch_thr_blob_end:
     adrp    x0, thr_blob_end
     add     x0, x0, :lo12:thr_blob_end
+    ret
+
+.globl arch_timer_enabled
+arch_timer_enabled:                          // 1 while this core's virtual timer is armed
+    mrs     x0, cntv_ctl_el0
+    and     x0, x0, #1
+    ret
+.globl arch_mc_blob_start
+arch_mc_blob_start:
+    adrp    x0, mc_blob_start
+    add     x0, x0, :lo12:mc_blob_start
+    ret
+.globl arch_mc_blob_end
+arch_mc_blob_end:
+    adrp    x0, mc_blob_end
+    add     x0, x0, :lo12:mc_blob_end
     ret

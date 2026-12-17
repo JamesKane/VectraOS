@@ -504,3 +504,13 @@ checks passed, preempted yes, 2 exits, 1 fault kill, 0 frames leaked"): a thread
 spins without yielding until the child has run, which only the timer allows on one core; a second thread faults and ends with the
 fault's code; a thread handle is refused where a context's is wanted. No timing is asserted. **Still the harness's:** `abiMode` routes
 the tests; 5d moves the secondary cores into the scheduler and removes Sched.swift, Faults.swift, User.swift and the Croi bench glue.
+
+**Slice 5d (2026-12-17): the other cores run threads.** Each core has its own save area for entering EL0 (`user_save` by core index); the
+cores other than the boot core run `athanorCoreLoop` while a test is on: pick a thread, run it until the core has nothing left, wait
+for the SGI a wake sends, stop when told. The EL0 check (`thread_mc.S`, "threads on 4 cores: 7 of 7 checks passed, 0 frames leaked"):
+the boot thread makes eight workers through the calls, each adds to one shared word 400000 times with an atomic add, and the sum is
+exact; the kernel checks every worker exited, every core ran a thread, no core's timer was still armed when it went idle, and no
+frame leaked. A bug the run found: two cores faulting on the same page, the second must retry, not be refused (`Domain.fault`
+answers true for a page another core filled; a permission fault is never filled). **Not yet:** the cross-core unmap-and-touch check
+(slice 8's kill makes it the same story), Croi's `Sched.swift`, `Faults.swift` and the bench glue still in the image (they go with
+userboot, 5f and 10), stealing, the mailbox.

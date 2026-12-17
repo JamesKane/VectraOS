@@ -37,7 +37,7 @@ extension Core {
             let t = try #require(Crucible.translate(Domain.root(d), va + 4096))
             #expect(t.access == Self.rw && Crucible.readWord(t.pa) == 0)                    // zero-filled
             #expect(Crucible.translate(Domain.root(d), va) == nil && Crucible.translate(Domain.root(d), va + 8192) == nil)   // only the touched page
-            #expect(!Domain.fault(d, va + 4096, want: .read))                               // present: not a fault
+            #expect(Domain.fault(d, va + 4096, want: .read))                                // filled already (by another core, say): retry
             #expect(!Domain.fault(d, va + 4 * 4096, want: .read))                           // past the mapping
             #expect(CoreFrames.mapRefs(UInt32(truncatingIfNeeded: t.pa >> 12)) == 1)
         }

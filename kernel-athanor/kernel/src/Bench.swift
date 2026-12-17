@@ -86,6 +86,7 @@ func pingPong(_ core: UInt64) -> (UInt64, UInt64, UInt64) {
 func secondaryLoop(_ core: UInt64) -> Never {
     var seen: UInt64 = 0
     while true {
+        if unsafe NativeWorld.load(ptr(mcGoAddress), .acquire) == 1 { athanorCoreLoop(core); while unsafe NativeWorld.load(ptr(mcGoAddress), .acquire) == 1 { arch_wfe() } }
         let word = unsafe NativeWorld.load(ptr(phaseAddress), .acquire)
         if word == seen { arch_wfe(); continue }
         seen = word

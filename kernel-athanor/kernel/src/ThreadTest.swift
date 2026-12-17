@@ -80,9 +80,121 @@ func threadTrap(_ frame: UnsafeMutablePointer<UInt64>, _ esr: UInt64) {
         threadPassed = unsafe frame[0]; threadTotal = unsafe frame[1]
         arch_leave_user()
     }
-    let cause: Cause = esr >> 26 == 0x24 ? .fault(address: arch_far(), write: esr & (1 << 6) != 0) : .call
+    let dfsc = esr & 0x3f
+    let cause: Cause = esr >> 26 == 0x24 ? .fault(address: arch_far(), write: esr & (1 << 6) != 0, translation: dfsc >= 4 && dfsc <= 7) : .call
     if esr >> 26 != 0x24, esr >> 26 != 0x15 { arch_psci_system_off() }
     let before = Scheduler.current(core)                 // a call or a filled fault leaves the slice running: the timer is not re-armed
     guard Kernel.enter(core: core, cause: cause, frame: f) == .resume else { arch_timer_stop(); arch_leave_user() }
     if Scheduler.current(core) != before { armSlice(core) }
+}
+
+// MARK: several cores
+// Shared words between the boot core and the others (the bench's region, above its own).
+let mcGoAddress: UInt64 = benchBase + 0x8c0          // 1: the other cores run the scheduler (until mcDone)
+let mcDoneAddress: UInt64 = benchBase + 0x900
+let mcExitedAddress: UInt64 = benchBase + 0x940      // cores that left the loop
+let mcTimersAddress: UInt64 = benchBase + 0x980      // cores whose timer was still armed when they went idle at the end
+let mcFramesAddress: UInt64 = benchBase + 0xa00      // each core's frame, by index (8 bytes each)
+
+/// A core other than the boot core, while the multi-core test runs: pick a thread, run it until it idles the core, wait to be kicked.
+func athanorCoreLoop(_ core: UInt64) {
+    gicEnableTimer(core)
+    let frame = unsafe NativeWorld.load(ptr(mcFramesAddress + core * 8), .acquire)
+    while unsafe NativeWorld.load(ptr(mcDoneAddress), .acquire) == 0 {
+        if Kernel.begin(core: Int(core), frame: frame) == .resume {
+            armSlice(Int(core))
+            arch_run_frame(frame)                          // returns when the core has nothing left to run
+        } else {
+            arch_wfi()                                     // a kick (SGI) or the end
+            while arch_gic_ack() != 1023 {}
+        }
+    }
+    _ = unsafe NativeWorld.fetchAdd(ptr(mcTimersAddress), arch_timer_enabled(), .acqRel)
+    arch_timer_stop()
+    _ = unsafe NativeWorld.fetchAdd(ptr(mcExitedAddress), 1, .acqRel)
+    arch_sev()
+}
+
+func multiCoreTest(started: UInt64) {
+    guard hasLoader(), started > 1 else { return }
+    let free0 = FrameTable.freeFrames
+    func fail(_ why: StaticString) { console { putsRaw("athanor: threads on cores: setup failed: "); putsRaw(why); putsRaw("\n") } }
+    guard Scheduler.boot(cores: Int(started)), Kernel.boot() else { fail("scheduler"); return }
+    guard let dom = Domain.create(), let code = MemoryObject.create(Kernel.arena(.memory), pages: 1, eager: true),
+          let data = MemoryObject.create(Kernel.arena(.memory), pages: 2, eager: false) else { fail("objects"); return }
+    let ch = MemoryObject.header(Arena.data(Kernel.arena(.memory), code.index)), dh = MemoryObject.header(Arena.data(Kernel.arena(.memory), data.index))
+    let rx = Access(bits: 5), rw = Access(bits: 3)
+    let (s1, at) = Domain.map(dom, header: ch, objectPages: 1, offset: 0, pages: 1, hint: 0, access: rx, ceiling: rx, eager: true)
+    let (s2, d) = Domain.map(dom, header: dh, objectPages: 2, offset: 0, pages: 2, hint: 0, access: rw, ceiling: rw, eager: false)
+    guard s1 == .ok, s2 == .ok, d == at + 0x1000 else { fail("mappings"); return }
+    let start = arch_mc_blob_start(), bytes = arch_mc_blob_end() &- start
+    let frame = UInt64(CorePages.lookup(ch, 0)) << 12
+    var i: UInt64 = 0
+    while i < bytes { Crucible.writeWord(frame + i, Crucible.readWord(start + i)); i += 8 }
+    arch_sync_icache(frame, bytes)
+    guard let dobj = Arena.allocate(Kernel.arena(.domain), data: dom),
+          let dhandle = CapTable.install(Domain.capTable(dom), kind: .domain, index: dobj.index, objectGeneration: dobj.generation, rights: .manage),
+          let sched = SchedContext.create(kind: .fixed, priority: 5, quantum: 2, budget: 0, period: 0),
+          let boot = Thread.create(domain: dom, sched: sched, entry: at, sp: 0, arg: dhandle.raw, core: 0) else { fail("boot thread"); return }
+    var c: UInt64 = 0
+    while c < started {                                      // a frame for each core's trap
+        guard let f = FrameTable.alloc() else { fail("frames"); return }
+        unsafe NativeWorld.store(ptr(mcFramesAddress + c * 8), f, .relaxed)
+        c += 1
+    }
+    unsafe NativeWorld.store(ptr(mcDoneAddress), 0, .relaxed); unsafe NativeWorld.store(ptr(mcExitedAddress), 0, .relaxed)
+    unsafe NativeWorld.store(ptr(mcTimersAddress), 0, .relaxed)
+    threadUnitTicks = arch_cntfrq() / 1000
+    wr(wakeAddress, 1)                                       // idle cores are woken by SGI
+    Scheduler.enqueue(boot, on: 0)
+    gicEnableTimer(0)
+    abiMode = 3
+    unsafe NativeWorld.store(ptr(mcGoAddress), 1, .release)
+    arch_sev()
+    let myFrame = unsafe NativeWorld.load(ptr(mcFramesAddress), .relaxed)
+    if Kernel.begin(core: 0, frame: myFrame) == .resume {
+        armSlice(0)
+        arch_run_frame(myFrame)
+    }
+    arch_timer_stop()
+    // The boot thread reported: every worker has counted itself done. Let the other cores finish and say what they found.
+    unsafe NativeWorld.store(ptr(mcDoneAddress), 1, .release)
+    c = 1
+    while c < started { arch_sgi(mpidrOf(c)); c += 1 }
+    arch_sev()
+    while unsafe NativeWorld.load(ptr(mcExitedAddress), .acquire) < started - 1 { arch_wfe() }
+    abiMode = 0
+    unsafe NativeWorld.store(ptr(mcGoAddress), 0, .release)
+    Crucible.activateBoot()
+    let exits = Kernel.exits
+    var everyCoreRan = true
+    c = 0
+    while c < started { let n = Scheduler.switches(Int(c)); if n == 0 { everyCoreRan = false }; c += 1 }
+    let timersArmed = unsafe NativeWorld.load(ptr(mcTimersAddress), .acquire)
+    let passedInEL0 = threadPassed
+    console {                                                  // before the records go
+        putsRaw("athanor:   switches per core:")
+        var k: UInt64 = 0
+        while k < started { putsRaw(" "); putDecRaw(Scheduler.switches(Int(k))); k += 1 }
+        putsRaw("\n")
+    }
+    c = 0
+    while c < started { FrameTable.free(unsafe NativeWorld.load(ptr(mcFramesAddress + c * 8), .relaxed)); c += 1 }
+    SchedContext.release(sched)
+    Thread.setState(boot, .exited); Thread.release(boot)
+    Kernel.teardown()
+    Scheduler.shutdown()
+    wr(wakeAddress, 0)
+    let leaked = free0 &- FrameTable.freeFrames
+    var passed = passedInEL0
+    if exits == 8 { passed += 1 }
+    if everyCoreRan { passed += 1 }
+    if timersArmed == 0 { passed += 1 }
+    if leaked == 0 { passed += 1 }
+    console {
+        putsRaw("athanor: threads on "); putDecRaw(started); putsRaw(" cores: "); putDecRaw(passed); putsRaw(" of 7 checks passed, ")
+        putDecRaw(leaked); putsRaw(" frames leaked\n")
+        putsRaw("athanor:   exits "); putDecRaw(exits); putsRaw(", every core ran a thread: "); putsRaw(everyCoreRan ? "yes" : "NO")
+        putsRaw(", timers armed at idle: "); putDecRaw(timersArmed); putsRaw("\n")
+    }
 }

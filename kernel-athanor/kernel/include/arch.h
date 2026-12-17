@@ -79,3 +79,6 @@ void arch_timer_arm(uint64_t ticks);
 void arch_timer_stop(void);
 uint64_t arch_thr_blob_start(void);
 uint64_t arch_thr_blob_end(void);
+uint64_t arch_timer_enabled(void);
+uint64_t arch_mc_blob_start(void);
+uint64_t arch_mc_blob_end(void);

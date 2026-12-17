@@ -257,7 +257,7 @@ enum Domain {
         let page = va & ~(pageBytes - 1)
         let frame = CorePages.writable(m.header, m.offset + (page - m.va) / pageBytes)      // a hole is filled with a zeroed page
         guard frame != 0 else { return false }
-        if Crucible.translate(root(rec), page) != nil { return false }                       // present: the access is what is wrong, not the page
+        if Crucible.translate(root(rec), page) != nil { return true }                        // another core filled it first: the access was checked above, retry
         guard Crucible.map(root(rec), page, UInt64(frame) << 12, m.access, tableFrame: { FrameTable.alloc() }) else { return false }
         CoreFrames.addMapRef(frame)
         return true
