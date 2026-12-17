@@ -2,7 +2,7 @@
 // each backed by real memory so the atomics of lib/object can run on it; a read of a page nobody wrote counts as stray and reads
 // 0, so a test can say the core read nothing it should not. (Host only: the kernel image has no Dictionary.)
 
-enum Crucible: CrucibleSurface {
+enum Crucible: CrucibleSurface, CrucibleTranslation {
     static var ramBase: UInt64 { 0x4000_0000 }
 
     nonisolated(unsafe) static var pages: [UInt64: UnsafeMutableRawPointer] = unsafe [:]
@@ -16,6 +16,7 @@ enum Crucible: CrucibleSurface {
         var i = 0
         while unsafe i < all.count { unsafe all[i].deallocate(); i += 1 }
         unsafe pages = [:]; unsafe strayReads = 0; unsafe unmappable = []; unsafe mapped = []
+        unsafe spaces = [:]; unsafe tableFrames = [:]; unsafe regions = [:]
     }
 
     private static func page(_ address: UInt64, create: Bool) -> UnsafeMutableRawPointer? {
@@ -46,5 +47,54 @@ enum Crucible: CrucibleSurface {
     static func readWord(_ address: UInt64) -> UInt64 {
         guard address & 7 == 0, let p = unsafe page(address, create: false) else { unsafe strayReads += 1; return 0 }
         return unsafe (p + Int(address & 4095)).load(as: UInt64.self)
+    }
+}
+
+// MARK: translation: a software page table, so the core's address-space code runs on the host.
+extension Crucible {
+    static var userLimit: UInt64 { 1 << 47 }
+
+    /// root -> (page -> (physical address, access bits)), the table frames each root holds, and the 2 MiB regions that cost one.
+    nonisolated(unsafe) static var spaces: [UInt64: [UInt64: (UInt64, UInt8)]] = [:]
+    nonisolated(unsafe) static var tableFrames: [UInt64: [UInt64]] = [:]
+    nonisolated(unsafe) static var regions: [UInt64: Set<UInt64>] = [:]
+
+    static func newRoot(tableFrame: () -> UInt64?) -> UInt64? {
+        guard let root = tableFrame() else { return nil }
+        unsafe spaces[root] = [:]; unsafe tableFrames[root] = [root]; unsafe regions[root] = []
+        return root
+    }
+
+    static func map(_ root: UInt64, _ va: UInt64, _ pa: UInt64, _ access: Access, tableFrame: () -> UInt64?) -> Bool {
+        guard unsafe spaces[root] != nil, va & 4095 == 0, va < userLimit, unsafe spaces[root]![va] == nil else { return false }
+        let region = va >> 21
+        if unsafe !(regions[root]!.contains(region)) {                     // the first page of a 2 MiB region costs a table frame
+            guard let t = tableFrame() else { return false }
+            unsafe tableFrames[root]!.append(t); unsafe regions[root]!.insert(region)
+        }
+        unsafe spaces[root]![va] = (pa, access.bits)
+        return true
+    }
+
+    static func unmap(_ root: UInt64, _ va: UInt64) -> UInt64? {
+        guard let e = unsafe spaces[root]?[va] else { return nil }
+        unsafe spaces[root]![va] = nil
+        return e.0
+    }
+
+    static func protect(_ root: UInt64, _ va: UInt64, _ access: Access) -> Bool {
+        guard let e = unsafe spaces[root]?[va] else { return false }
+        unsafe spaces[root]![va] = (e.0, access.bits)
+        return true
+    }
+
+    static func translate(_ root: UInt64, _ va: UInt64) -> (pa: UInt64, access: Access)? {
+        guard let e = unsafe spaces[root]?[va & ~4095] else { return nil }
+        return (e.0 + (va & 4095), Access(bits: e.1))
+    }
+
+    static func destroyRoot(_ root: UInt64, release: (UInt64) -> Void) {
+        for f in unsafe tableFrames[root] ?? [] { release(f) }
+        unsafe spaces[root] = nil; unsafe tableFrames[root] = nil; unsafe regions[root] = nil
     }
 }

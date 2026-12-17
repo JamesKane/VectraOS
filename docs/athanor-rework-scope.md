@@ -449,3 +449,17 @@ reports through call 0xff, which exists for the test only; `arch_run_user` / `ar
 carry on booting. `athanor-uefi-boot` checks "17 of 17", a control expects "16 of 17" and must fail; the whole athanor ctest
 set (8 tests) runs in 97 s. No man page yet: the calls' pages come with the Athanor manual (D86 applies from the merge);
 the athanor kernel is not what `vx man` documents today. **Next:** per-domain lock and `Domain` (slice 4), then Thread, scheduler and timer (5).
+
+**Slice 4a (2026-12-17): Memory, Domain and the address space's bookkeeping, on the host.** `core/MemoryObject.swift` (Zero and Eager
+objects over lib/memory's page index and the frame table; the index header's referrer count is the object plus every mapping,
+so destroying the object leaves its mappings working), `core/MemoryWorld.swift` (`CoreFrames`, lib/memory's `MemWorld` made of
+frame records: referrers in the high half of a record's first word, page-table entries in the low half), `core/Domain.swift`
+(a domain's root and up to 127 mappings in one frame; `map`, `unmap` and `protect` with partial ranges splitting a mapping,
+W^X, a ceiling that a protect never rises above, a zero-fill `fault`) and the Crucible's Translation group (`CrucibleTranslation`:
+`newRoot`, `map`, `unmap`, `protect`, `translate`, `destroyRoot`, table frames lent by the core). The host Crucible has a
+software page table; arm64's is a placeholder until 4b. 38 host checks, among them: only the touched page appears, zero-filled;
+two domains see different memory at one address; a 600-page object, split three ways by a protect, leaves not one frame behind;
+a full mapping list and a full frame table say `NoMemory`. **Known limits:** `MemoryObject.destroy` drops the object's reference
+at once, which a step still pinning the object would race (slice 5, with the scheduler, brings the lock and a part 2 hook);
+the domain lock is not taken yet. **4b:** the arm64 Crucible's page tables, an ASID, the fault path from EL0 and `vm_*` / `mem_create`
+as calls (with their numbers, and Memory's map rights, which the design lacks: MAP_READ, MAP_WRITE and MAP_EXEC are proposed).

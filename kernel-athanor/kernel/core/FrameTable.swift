@@ -115,7 +115,7 @@ enum FrameTable {
     // MARK: lookup
 
     /// The record of the frame at `pa`, or 0 when no range holds it (a hole, the kernel's, unaligned).
-    private static func recordAddress(_ pa: UInt64) -> UInt64 {
+    static func recordAddress(_ pa: UInt64) -> UInt64 {
         guard unsafe header != 0, pa & (pageBytes - 1) == 0 else { return 0 }
         var lo: UInt64 = 0, hi = hword(wRanges)         // the ranges are sorted: binary search
         while lo < hi {
@@ -155,6 +155,7 @@ enum FrameTable {
         let a = recordAddress(pa)
         guard a != 0, Crucible.readWord(a + 8) >> 48 == UInt64(FrameState.allocated.rawValue) else { return false }
         let head = hword(wFreeHead)
+        Crucible.writeWord(a, 0)
         Crucible.writeWord(a + 8, (head & 0xffff_ffff) | UInt64(FrameState.free.rawValue) << 48)
         put(wFreeHead, pa >> 12); put(wFree, hword(wFree) + 1); put(wAllocated, hword(wAllocated) - 1)
         return true

@@ -23,3 +23,32 @@ protocol CrucibleSurface {
     /// map), or `nil` when none of it. Mapping what is already mapped is not an error: the same call twice returns the same.
     static func mapDirect(_ base: UInt64, _ size: UInt64, writable: Bool) -> (base: UInt64, size: UInt64)?
 }
+
+/// What a mapping allows. Never write and execute together (W^X, 04 §3); the core refuses it before it asks the machine.
+struct Access: Equatable {
+    var bits: UInt8
+    static let read = Access(bits: 1), write = Access(bits: 2), exec = Access(bits: 4)
+    static let none = Access(bits: 0)
+    var canRead: Bool { bits & 1 != 0 }
+    var canWrite: Bool { bits & 2 != 0 }
+    var canExec: Bool { bits & 4 != 0 }
+    var isWX: Bool { bits & 6 == 6 }
+}
+
+/// Translation (07 §2), the user half. A root names one address space. The machine builds its page tables out of frames the core
+/// gives it (`tableFrame`: a zeroed frame's physical address, or `nil`), and gives them back through `release` when the root goes.
+/// Every virtual address is a page's (4 KiB aligned) and below `userLimit`.
+protocol CrucibleTranslation {
+    static var userLimit: UInt64 { get }
+    /// A new, empty address space.
+    static func newRoot(tableFrame: () -> UInt64?) -> UInt64?
+    /// Maps one page. `false` when a table frame is needed and none is left, or the page is already mapped.
+    static func map(_ root: UInt64, _ va: UInt64, _ pa: UInt64, _ access: Access, tableFrame: () -> UInt64?) -> Bool
+    /// Unmaps one page and invalidates it on every core. The page's physical address, or `nil` when it was not mapped.
+    static func unmap(_ root: UInt64, _ va: UInt64) -> UInt64?
+    /// Changes one mapped page's access. `false` when it is not mapped.
+    static func protect(_ root: UInt64, _ va: UInt64, _ access: Access) -> Bool
+    static func translate(_ root: UInt64, _ va: UInt64) -> (pa: UInt64, access: Access)?
+    /// Frees the root and every table frame it holds, through `release`. Mappings must be gone, or are dropped without ceremony.
+    static func destroyRoot(_ root: UInt64, release: (UInt64) -> Void)
+}

@@ -3,7 +3,7 @@
 // functions directly: each moves behind this enum in the slice that rewrites it.
 import KernelC
 
-enum Crucible: CrucibleSurface {
+enum Crucible: CrucibleSurface, CrucibleTranslation {
     #if BOARD
     static var ramBase: UInt64 { 0x1_0000_0000 }   // the board's RAM below 4 GiB is firmware's and a hole; this is conventional memory
     #else
@@ -88,4 +88,15 @@ enum Crucible: CrucibleSurface {
         }
         return true
     }
+}
+
+// MARK: translation. Built in slice 4b (the user half of the page tables); until then no address space can be made.
+extension Crucible {
+    static var userLimit: UInt64 { 1 << 39 }
+    static func newRoot(tableFrame: () -> UInt64?) -> UInt64? { nil }
+    static func map(_ root: UInt64, _ va: UInt64, _ pa: UInt64, _ access: Access, tableFrame: () -> UInt64?) -> Bool { false }
+    static func unmap(_ root: UInt64, _ va: UInt64) -> UInt64? { nil }
+    static func protect(_ root: UInt64, _ va: UInt64, _ access: Access) -> Bool { false }
+    static func translate(_ root: UInt64, _ va: UInt64) -> (pa: UInt64, access: Access)? { nil }
+    static func destroyRoot(_ root: UInt64, release: (UInt64) -> Void) {}
 }
