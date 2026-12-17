@@ -113,13 +113,16 @@ enum ath_call : uint32_t {
     ATH_CALL_SIGNAL_CREATE = 22,   // () -> signal handle (GRANT, DESTROY, INSPECT, MANAGE, RAISE, WAIT)
     ATH_CALL_SIGNAL_RAISE = 23,    // (signal, bits)
     ATH_CALL_SIGNAL_WAIT = 24,     // (signal, mask, deadline) -> the bits taken; a deadline is absolute nanoseconds (0: none; 1, always past: poll, WouldBlock)
+    ATH_CALL_WAITSET_CREATE = 25,  // (0) -> set handle (GRANT, DESTROY, INSPECT, MANAGE, WAIT)
+    ATH_CALL_WAITSET_WATCH = 26,   // (set, source, mask, cookie): mask 0 unwatches; a Signal source needs WAIT, an Endpoint REPLY
+    ATH_CALL_WAITSET_WAIT = 27,    // (set, buffer, capacity, deadline) -> count; events are 4 words: cookie, bits, kind | flags << 32 (1 = DEAD), 0
 };
 
 // The owner's ceiling (2026-12-17): at most 64 calls, numbers 1 to 64, none reused. A call past it needs the owner.
 enum : uint32_t {
     ATH_CALL_LIMIT = 64,
 };
-static_assert(ATH_CALL_SIGNAL_WAIT <= ATH_CALL_LIMIT, "more calls than the ABI's ceiling");
+static_assert(ATH_CALL_WAITSET_WAIT <= ATH_CALL_LIMIT, "more calls than the ABI's ceiling");
 
 // ipc_call, ipc_recv and ipc_reply_recv take the SHORT FRAME (owner, 2026-12-17): they may clobber the callee-saved registers
 // (arm64 x19 to x29; amd64 rbx, rbp, r12 to r15), so a thread blocked in one has them undefined and debug_regs_get reports zero.

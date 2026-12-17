@@ -226,4 +226,6 @@ extension Crucible {
         writeWord(frame + 33 * 8, 0)                           // spsr: EL0t, interrupts on
     }
     static func setResult(_ frame: UInt64, _ index: Int, _ value: UInt64) { writeWord(frame + UInt64(index) * 8, value) }
+    /// Makes a thread blocked in a call issue it again when it next runs (the instruction before the saved pc is the `svc`; arguments are intact).
+    static func restartCall(_ frame: UInt64) { writeWord(frame + 32 * 8, readWord(frame + 32 * 8) &- 4) }
 }

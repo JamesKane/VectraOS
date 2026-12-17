@@ -54,6 +54,8 @@ enum Thread {
     private static let wRecvBuf: UInt64 = 50, wRecvTag: UInt64 = 51, wCallTag: UInt64 = 52, wCallLen: UInt64 = 53, wBadge: UInt64 = 54, wCallState: UInt64 = 55
     private static let wCallEndpoint: UInt64 = 56, wReplyBuf: UInt64 = 57, wReplyCap: UInt64 = 58
     private static let wWaitMask: UInt64 = 60
+    /// The registration slots of the events a Wait_Set drain has staged (8 words from 121).
+    static func slotWord(_ t: UInt64, _ k: UInt64) -> UInt64 { t + (121 + k) * 8 }
     private static let wWaitCore: UInt64 = 116, wWaitKind: UInt64 = 117, wWaitIndex: UInt64 = 118, wWaitGen: UInt64 = 119
     static func waitCore(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wWaitCore * 8) }
     static func waitKind(_ t: UInt64) -> WaitKind { WaitKind(rawValue: Crucible.readWord(t + wWaitKind * 8)) ?? .none }

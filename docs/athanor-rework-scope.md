@@ -565,3 +565,23 @@ timer is set to the sooner of the slice's end and the earliest deadline (`Deadli
 nothing queued resumes the thread. Calls: `addr_wait` a2, `signal_wait` a2, `ipc_call` a5, `ipc_recv` a3; `ipc_reply_recv` has
 no deadline (its registers are full: use `ipc_reply` then `ipc_recv`). `owner` is still refused. Tests: host `DeadlineTests`, and
 the 4-core EL0 program waits on a signal for 3 ms (check 8, 12 in all).
+
+### Owner decisions, 2026-12-17 (after the Fable design review of Wait_Set, domains and userboot)
+
+- **Call ceiling:** fit the full design under 64 by merging by rule now: one `info(handle, topic)` for the info calls, one mint call for
+  the lease kinds, one line-control call. Numbers 25 to 32 are planned: `waitset_create/watch/wait` 25-27, `domain_create` 28,
+  `domain_kill` 29, `fault_bind` 30, `domain_info` 31, `log_write` 32.
+- **Console before Leases:** `log_write(buffer, len)` (32), gated by a LOG authority on the domain.
+- **Userland port:** rewrite the floor, Sys and the native backend on Athanor's calls; no Croi-syscall compatibility layer (scope §7, §9).
+- Wait_Set design (Fable): one waiter per set; 63 registrations a set, 8 per source; 4-word event records, at most 8 a wait; a watch
+  copies what is already set; a destroyed source posts one DEAD event per registration. Domain lifecycle and userboot as in the
+  review (kill in restartable steps; fault delivery as a kernel call on a bound endpoint; userboot gets Domain, bootfs Memory, Sched_Context).
+
+### Slice 7b (2026-12-17): Wait_Set
+
+`waitset_create` (25), `waitset_watch` (26), `waitset_wait` (27), `core/WaitSet.swift`, as the Fable review recommended: one waiter a set,
+63 registrations a set, 8 watchers a source, events of 4 words (cookie, bits, kind | DEAD << 32, 0), at most 8 a wait. Sources so
+far: Signal (its bits) and Endpoint (READABLE, posted on every queued call). A poster wakes the waiter by restarting its call
+(`Crucible.restartCall`: the saved pc moves back over the `svc`), so the waiter drains in its own context and no user page is touched
+under a lock. A fault while copying out puts every bit back. Not yet: Thread and Domain sources (with `domain_kill`), timelines, `BADGE_GONE`.
+Tests: host `WaitSetTests` (7).

@@ -57,11 +57,11 @@ extension Core {
             #expect(h["ATH_CALL_THREAD_START"] == UInt64(Call.threadStart.rawValue)); #expect(h["ATH_CALL_THREAD_EXIT"] == UInt64(Call.threadExit.rawValue))
             #expect(h["ATH_CALL_THREAD_INFO"] == UInt64(Call.threadInfo.rawValue)); #expect(h["ATH_RIGHT_BIND"] == UInt64(Rights.bind.bits)); #expect(h["ATH_RIGHT_START"] == UInt64(Rights.start.bits))
             #expect(h["ATH_CALL_ADDR_WAIT"] == UInt64(Call.addrWait.rawValue)); #expect(h["ATH_CALL_ADDR_WAKE"] == UInt64(Call.addrWake.rawValue))
-            for (n, c) in [("IPC_CALL", Call.ipcCall), ("IPC_RECV", .ipcRecv), ("IPC_REPLY", .ipcReply), ("IPC_REPLY_RECV", .ipcReplyRecv), ("ENDPOINT_CREATE", .endpointCreate), ("BADGE_MINT", .badgeMint), ("SIGNAL_CREATE", .signalCreate), ("SIGNAL_RAISE", .signalRaise), ("SIGNAL_WAIT", .signalWait)] { #expect(h["ATH_CALL_" + n] == UInt64(c.rawValue), "\(n)") }
+            for (n, c) in [("IPC_CALL", Call.ipcCall), ("IPC_RECV", .ipcRecv), ("IPC_REPLY", .ipcReply), ("IPC_REPLY_RECV", .ipcReplyRecv), ("ENDPOINT_CREATE", .endpointCreate), ("BADGE_MINT", .badgeMint), ("SIGNAL_CREATE", .signalCreate), ("SIGNAL_RAISE", .signalRaise), ("SIGNAL_WAIT", .signalWait), ("WAITSET_CREATE", .waitsetCreate), ("WAITSET_WATCH", .waitsetWatch), ("WAITSET_WAIT", .waitsetWait)] { #expect(h["ATH_CALL_" + n] == UInt64(c.rawValue), "\(n)") }
             #expect(h["ATH_RIGHT_RAISE"] == UInt64(Rights.raise.bits)); #expect(h["ATH_RIGHT_WAIT"] == UInt64(Rights.waitFor.bits))
             #expect(h["ATH_RIGHT_CALL"] == UInt64(Rights.call.bits)); #expect(h["ATH_RIGHT_REPLY"] == UInt64(Rights.reply.bits))
             #expect(h["ATH_CALL_LIMIT"] == 64)
-            #expect(h.keys.filter { $0.hasPrefix("ATH_CALL_") }.count == 25)
+            #expect(h.keys.filter { $0.hasPrefix("ATH_CALL_") }.count == 28)
             #expect(h["ATH_HANDLE_SLOT_BITS"] == Handle.slotBits); #expect(h["ATH_HANDLE_GENERATION_BITS"] == Handle.generationBits)
         }
 

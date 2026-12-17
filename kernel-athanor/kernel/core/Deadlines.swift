@@ -11,7 +11,7 @@
 // (nanoseconds, 0 none), entries from 352: (deadline, thread) pairs. At most 80 waits with deadlines per core; beyond it the wait
 // fails `Limit` (a bound, not a hidden allocation).
 
-enum WaitKind: UInt64 { case none = 0, address = 1, signal = 2, call = 3, receive = 4 }
+enum WaitKind: UInt64 { case none = 0, address = 1, signal = 2, call = 3, receive = 4, waitSet = 5 }
 
 enum Deadlines {
     static let capacity: UInt64 = 80
@@ -101,6 +101,11 @@ enum Deadlines {
             let rec = Arena.data(base, index)
             if kind == .signal { return Signals.cancel(rec, t) }
             return Ipc.cancel(rec, t, receiving: kind == .receive)
+        case .waitSet:
+            let base = Kernel.arena(.waitSet)
+            guard case .pinned = Arena.pin(base, index, generation: generation) else { return false }
+            defer { Arena.unpin(base, index) }
+            return WaitSets.cancel(Arena.data(base, index), t)
         case .none: return false
         }
     }

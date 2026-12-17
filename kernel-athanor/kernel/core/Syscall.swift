@@ -54,6 +54,12 @@ enum Syscall {
         case .addrWake:
             guard domain != 0, a0 & 3 == 0 else { return SyscallResult(status: .invalid) }
             return SyscallResult(status: .ok, r1: Wait.wake(domain: domain, address: a0, count: a1))
+        case .waitsetCreate:
+            return waitsetCreate(table, arena)
+        case .waitsetWatch:
+            return waitsetWatch(table, arena, h, source: Handle(raw: a1), mask: a2, cookie: a3)
+        case .waitsetWait:
+            return SyscallResult(status: .invalid)            // it may sleep: the trap upcall runs it
         case .signalCreate:
             return signalCreate(table, arena)
         case .signalRaise:
@@ -216,5 +222,35 @@ extension Syscall {
         defer { Arena.unpin(arena(.signal), e.index) }
         Signals.raise(Arena.data(arena(.signal), e.index), bits)
         return SyscallResult(status: .ok)
+    }
+}
+
+// MARK: wait sets (03 §5)
+extension Syscall {
+    static func waitsetCreate(_ table: UInt64, _ arena: (Kind) -> UInt64) -> SyscallResult {
+        guard let rec = WaitSets.create() else { return SyscallResult(status: .noMemory) }
+        guard let made = Arena.allocate(arena(.waitSet), data: rec) else { WaitSets.close(rec); return SyscallResult(status: .noMemory) }
+        WaitSets.setIdentity(rec, index: made.index, generation: made.generation)
+        let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.manage.bits | Rights.waitFor.bits)
+        guard let h = CapTable.install(table, kind: .waitSet, index: made.index, objectGeneration: made.generation, rights: rights) else {
+            Arena.destroy(arena(.waitSet), made.index)
+            return SyscallResult(status: .noMemory)
+        }
+        return SyscallResult(status: .ok, r1: h.raw)
+    }
+
+    /// waitset_watch(set, source, mask, cookie): a Signal needs WAIT on the source handle, an Endpoint REPLY; mask 0 unwatches.
+    static func waitsetWatch(_ table: UInt64, _ arena: (Kind) -> UInt64, _ h: Handle, source: Handle, mask: UInt64, cookie: UInt64) -> SyscallResult {
+        let (s, e) = CapTable.resolve(table, h, kind: .waitSet, need: .manage, arena: arena)
+        guard s == .ok, let e else { return SyscallResult(status: s) }
+        defer { Arena.unpin(arena(.waitSet), e.index) }
+        guard case .entry(let src) = CapTable.find(table, source, kind: nil, need: Rights(bits: 0)) else { return SyscallResult(status: .badHandle) }
+        guard src.kind == .signal || src.kind == .endpoint else { return SyscallResult(status: .invalid) }       // a set cannot watch a set
+        guard src.rights.contains(src.kind == .signal ? Rights.waitFor : Rights.reply) else { return SyscallResult(status: .noRights) }
+        guard src.kind == .signal || mask & ~1 == 0 else { return SyscallResult(status: .invalid) }              // an endpoint has one bit
+        guard case .pinned = Arena.pin(arena(src.kind), src.index, generation: src.objectGeneration) else { return SyscallResult(status: .revoked) }
+        defer { Arena.unpin(arena(src.kind), src.index) }
+        return SyscallResult(status: WaitSets.watch(set: Arena.data(arena(.waitSet), e.index), source: src.kind, sourceIndex: src.index,
+                                                    sourceGeneration: src.objectGeneration, source: Arena.data(arena(src.kind), src.index), mask: mask, cookie: cookie))
     }
 }

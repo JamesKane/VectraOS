@@ -16,6 +16,8 @@ enum Signals {
     private static func get(_ s: UInt64, _ w: UInt64) -> UInt64 { Crucible.readWord(s + w * 8) }
     private static func put(_ s: UInt64, _ w: UInt64, _ v: UInt64) { Crucible.writeWord(s + w * 8, v) }
     static func bits(_ s: UInt64) -> UInt64 { get(s, wBits) }
+    static func lockRecord(_ s: UInt64) { lock(s) }
+    static func unlockRecord(_ s: UInt64) { unlock(s) }
     static func waiters(_ s: UInt64) -> UInt64 { get(s, wWaiters) }
 
     /// ORs `raised` in and wakes every waiter whose mask now has a bit set, giving it those bits.
@@ -23,6 +25,8 @@ enum Signals {
         var woken: UInt64 = 0
         lock(s)
         put(s, wBits, get(s, wBits) | raised)
+        var e: UInt64 = 0
+        while e < WaitSets.maxWatchers { WaitSets.post(get(s, WaitSets.watchersFrom + e * 2), get(s, WaitSets.watchersFrom + e * 2 + 1), bits: raised); e += 1 }
         var prev: UInt64 = 0, t = get(s, wFirst)
         while t != 0 {
             let next = Thread.callNext(t)
@@ -81,6 +85,7 @@ enum Signals {
         lock(s)
         var t = get(s, wFirst)
         put(s, wFirst, 0); put(s, wLast, 0); put(s, wWaiters, 0)
+        WaitSets.sourceEnds(s)
         unlock(s)
         while t != 0 {
             let n = Thread.callNext(t); Thread.setCallNext(t, 0)

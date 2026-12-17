@@ -33,6 +33,8 @@ enum Ipc {
     private static func get(_ ep: UInt64, _ w: UInt64) -> UInt64 { Crucible.readWord(ep + w * 8) }
     private static func put(_ ep: UInt64, _ w: UInt64, _ v: UInt64) { Crucible.writeWord(ep + w * 8, v) }
     static func queued(_ ep: UInt64) -> UInt64 { get(ep, wCalls) }
+    static func lockRecord(_ ep: UInt64) { lock(ep) }
+    static func unlockRecord(_ ep: UInt64) { unlock(ep) }
     /// How many calls may wait on the endpoint (the owner of it chooses; `endpoint_configure` will).
     static func setLimit(_ ep: UInt64, _ n: UInt64) { put(ep, wLimit, n) }
 
@@ -137,6 +139,8 @@ enum Ipc {
             if deadline != 0 { guard deadline > Crucible.nanoseconds() else { unlock(ep); return .result(status: .timedOut, r1: 0, r2: 0, r3: 0, r4: 0) }
                 guard Deadlines.add(core, me, deadline: deadline, kind: .call, index: index, generation: generation) else { unlock(ep); return .result(status: .limit, r1: 0, r2: 0, r3: 0, r4: 0) } }
             push(ep, wFirstCall, wLastCall, me); put(ep, wCalls, get(ep, wCalls) + 1)
+            var e: UInt64 = 0
+            while e < WaitSets.maxWatchers { WaitSets.post(get(ep, WaitSets.watchersFrom + e * 2), get(ep, WaitSets.watchersFrom + e * 2 + 1), bits: 1); e += 1 }
             Thread.setCallState(me, 1)
             Scheduler.leave(core, requeue: false, as: .blocked, ticks: 0)
             unlock(ep)
@@ -262,6 +266,7 @@ enum Ipc {
         t = get(ep, wFirstRecv)
         while t != 0 { let n = Thread.callNext(t); Thread.setCallNext(t, receivers); receivers = t; t = n }
         put(ep, wFirstCall, 0); put(ep, wLastCall, 0); put(ep, wFirstRecv, 0); put(ep, wLastRecv, 0); put(ep, wCalls, 0)
+        WaitSets.sourceEnds(ep)
         unlock(ep)
         while callers != 0 { let n = Thread.callNext(callers); fail(callers, .revoked); callers = n }
         while receivers != 0 {
