@@ -20,7 +20,7 @@ nonisolated(unsafe) var bootSize: UInt64 = 0
 
 let faultAddress: UInt64 = 0x28_0000_0000
 let threadWord: UInt64 = 0x7157
-let childStack: UInt64 = 0x20_0010_0000                  // 1 MiB above the code: the stack of a started program
+let childStack: UInt64 = 0x21_0000_0000                  // 4 GiB above the code: the stack of a started program (Sys.Spawned.stackBase)
 let rightGrant: UInt64 = 1, rightInspect: UInt64 = 4, rightKill: UInt64 = 1 << 8, rightCall: UInt64 = 1 << 8, rightReply: UInt64 = 1 << 9, rightManage: UInt64 = 16
 
 func die(_ step: UInt64, _ domain: UInt64) -> Never { exit(domain, step) }
@@ -49,13 +49,13 @@ struct Child { var domain: UInt64; var entry: UInt64; var me: UInt64; var sched:
 
 /// Starts the program `name` from bootfs in a new domain, loaded and ready: `launch` gives it its startup block and its thread. A nonzero second
 /// value is the step that failed (30 + the part).
-func spawn(_ name: StaticString, me: UInt64, sched: UInt64, faults: UInt64) -> (Child, UInt64) {
+func spawn(_ name: StaticString, me: UInt64, sched: UInt64, faults: UInt64, authority: UInt64 = 1) -> (Child, UInt64) {
     let none = Child(domain: 0, entry: 0, me: 0, sched: sched)
     guard let file = bootfsFind(name) else { return (none, 31) }
     let elf = bootBase + file.offset
     guard load32(elf) == 0x464c_457f, load8(elf + 4) == 2 else { return (none, 32) }
     let entry = load64(elf + 0x18), phoff = load64(elf + 0x20), phnum = load8(elf + 0x38) | load8(elf + 0x39) << 8
-    let d = sys(Call.domainCreate, 1)                                           // LOG
+    let d = sys(Call.domainCreate, authority)                                 // 1 LOG, 2 MINT_EXEC
     if d.status != 0 { return (none, 33) }
     var p: UInt64 = 0
     while p < phnum {
@@ -87,13 +87,17 @@ func spawn(_ name: StaticString, me: UInt64, sched: UInt64, faults: UInt64) -> (
 
 /// Gives the child its startup block (its own Domain, the SchedContext, `extra` as a user0 handle that is already in its table) and starts
 /// its thread, with the block's address as the argument. Returns the step that failed, or 0.
-func launch(_ child: Child, extra: UInt64 = 0) -> UInt64 {
+func launch(_ child: Child, extra: UInt64 = 0, args: [String] = ["program"], names: [String] = [], mounts: [UInt64] = [], bootfsHandle: UInt64 = 0) -> UInt64 {
     var block = StartupBuilder()
-    block.args.append("program")
+    block.args = args
+    block.names = names
+    var m: UInt32 = 0
+    for h in mounts { block.add(HandleType.nsDir, argument: m, raw: h); m += 1 }
+    if bootfsHandle != 0 { block.add(HandleType.bootfs, raw: bootfsHandle) }
     let own = sys(Call.capCopy, child.domain, rightKill | rightInspect | rightManage, child.domain)
     if own.status != 0 { return 62 }
     block.add(HandleType.domainSelf, raw: own.r1)
-    let schedCopy = sys(Call.capCopy, child.sched, rightCall, child.domain)
+    let schedCopy = sys(Call.capCopy, child.sched, rightCall | rightGrant, child.domain)
     if schedCopy.status != 0 { return 44 }
     block.add(HandleType.schedContext, raw: schedCopy.r1)
     if extra != 0 { block.add(HandleType.user0, raw: extra) }
@@ -272,6 +276,40 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64) {
     _ = sys(Call.domainKill, nodesrv.domain, 0x57)
     if exitCode(of: nodesrv.domain) != 0x57 { die(133, domain) }
     log("athanor: userboot: a Node client walked and read a served tree, and used a node capability\n")
+    // rc, started with two mounts under /svc, runs a command that starts cat on a glob of them.
+    var servers: [Child] = []
+    var mountsAt: [UInt64] = []
+    for name in ["alpha", "beta"] {
+        let ep = sys(Call.endpointCreate)
+        if ep.status != 0 { die(170, domain) }
+        let (srv, whyS) = spawn("athanor/nodesrv", me: domain, sched: sched.r1, faults: ep.r1)
+        if whyS != 0 { die(whyS + 170, domain) }
+        let given = sys(Call.capCopy, ep.r1, rightReply | rightManage, srv.domain)
+        if given.status != 0 { die(171, domain) }
+        let st = launch(srv, extra: given.r1, args: ["nodesrv", name])
+        if st != 0 { die(st + 180, domain) }
+        servers.append(srv)
+        mountsAt.append(ep.r1)
+    }
+    let (rc, whyR) = spawn("athanor/rc", me: domain, sched: sched.r1, faults: ep.r1, authority: 3)
+    if whyR != 0 { die(whyR + 190, domain) }
+    var rcMounts: [UInt64] = []
+    for e in mountsAt {
+        let h = sys(Call.capCopy, e, rightCall | rightGrant, rc.domain)
+        if h.status != 0 { die(172, domain) }
+        rcMounts.append(h.r1)
+    }
+    let rcBoot = sys(Call.capCopy, bootfs, 1 << 8, rc.domain)
+    if rcBoot.status != 0 { die(173, domain) }
+    let rcStart = launch(rc, args: ["rc", "-c", "cat /svc/*/status"], names: ["/svc/alpha", "/svc/beta"], mounts: rcMounts, bootfsHandle: rcBoot.r1)
+    if rcStart != 0 { die(rcStart + 200, domain) }
+    let rcExit = exitCode(of: rc.domain)
+    if rcExit != 0 { die(0x4000 + rcExit, domain) }
+    for s in servers {
+        _ = sys(Call.domainKill, s.domain, 0x58)
+        if exitCode(of: s.domain) != 0x58 { die(174, domain) }
+    }
+    log("athanor: userboot: rc ran cat on /svc/*/status\n")
     die(Step.ok, domain)
 }
 

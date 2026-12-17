@@ -1,0 +1,186 @@
+// [BM] File access over Node: a namespace (a table of mounts, each a handle that attaches to a Node service: a node capability or a
+// service's endpoint) and file descriptors over it. A path is resolved by its longest mount prefix; what lies above the mounts is a
+// directory made of their names. A file is opened as a fid on the mount's session (`openFid`) and read with `fidBatch`; reads of one
+// descriptor are sequential. Descriptors 0 to 2 are the console: written by `Log`, read as empty.
+
+import IPC
+import Node
+
+public enum FSError: Error {
+    case notFound, notDirectory, isDirectory, badDescriptor, io, noMount
+}
+
+/// A mount: where it is in the namespace, and the session its operations go on.
+public final class Mount {
+    public let path: [String]
+    public let handle: UInt64
+    var client: NodeIPC.NodeClient
+    var nextFid: UInt32 = 1
+
+    init(path: [String], handle: consuming Handle) throws(Status) {
+        let raw = handle.raw
+        let session = try IPCSession.attach(to: handle)
+        client = NodeIPC.NodeClient(session: session)
+        self.path = path
+        self.handle = raw
+        _ = handle.release()                                                    // the table keeps it, so it can be passed on
+    }
+}
+
+final class OpenFile {
+    let mount: Mount
+    let fid: UInt32
+    var offset: UInt64 = 0
+    let directory: Bool
+    init(mount: Mount, fid: UInt32, directory: Bool) { self.mount = mount; self.fid = fid; self.directory = directory }
+}
+
+public enum FS {
+    nonisolated(unsafe) public static var mounts: [Mount] = []
+    nonisolated(unsafe) static var files: [OpenFile?] = []
+
+    /// Mounts `handle` at the absolute `path`.
+    public static func mount(_ path: String, _ handle: consuming Handle) throws(Status) {
+        mounts.append(try Mount(path: NodeIPC.resolved(NodeIPC.names(path)), handle: handle))
+    }
+
+    static func hasPrefix(_ names: [String], _ prefix: [String]) -> Bool {
+        guard prefix.count <= names.count else { return false }
+        var i = 0
+        while i < prefix.count { if !NodeIPC.same(names[i], prefix[i]) { return false }; i += 1 }
+        return true
+    }
+
+    /// The mount that holds `names`, and the names below it.
+    static func resolve(_ names: [String]) -> (mount: Mount, rest: [String])? {
+        var best: Mount? = nil
+        for m in mounts where hasPrefix(names, m.path) { if best == nil || m.path.count > best!.path.count { best = m } }
+        guard let m = best else { return nil }
+        return (m, Array(names[m.path.count...]))
+    }
+
+    /// The names the mounts make directly under `names` (a directory above them).
+    static func synthetic(_ names: [String]) -> [String]? {
+        var out: [String] = []
+        var found = false
+        for m in mounts where m.path.count > names.count && hasPrefix(m.path, names) {
+            found = true
+            let next = m.path[names.count]
+            var seen = false
+            for o in out where NodeIPC.same(o, next) { seen = true }
+            if !seen { out.append(next) }
+        }
+        return found ? out : nil
+    }
+
+    static func failure(_ e: IPCError<NodeIPC.NodeError>) -> FSError {
+        if case .remote(let r) = e {
+            switch r {
+            case .notFound: return .notFound
+            case .notDirectory: return .notDirectory
+            case .isDirectory: return .isDirectory
+            default: return .io
+            }
+        }
+        return .io
+    }
+
+    static func failure(_ f: NodeIPC.Failure) -> FSError {
+        switch f.error {
+        case .notFound: return .notFound
+        case .notDirectory: return .notDirectory
+        case .isDirectory: return .isDirectory
+        default: return .io
+        }
+    }
+
+    /// Opens `path` (absolute) for reading: a descriptor from 3 up.
+    public static func open(_ path: String) throws(FSError) -> Int32 {
+        let names = NodeIPC.resolved(NodeIPC.names(path))
+        guard let (mount, rest) = resolve(names) else {
+            if synthetic(names) != nil { return take(OpenFile(mount: mounts[0], fid: 0, directory: true)) }
+            throw .notFound
+        }
+        let fid = mount.nextFid
+        mount.nextFid += 1
+        let ops: [NodeIPC.Op] = rest.isEmpty ? [.stat(fields: 0)] : [.walk(names: rest), .stat(fields: 0)]
+        let a: NodeIPC.Ahead
+        do throws(IPCError<NodeIPC.NodeError>) { a = try mount.client.openFid(ops, fid: fid, ahead: 0, clunk: []) } catch { throw failure(error) }
+        if let f = a.failure { throw failure(f) }
+        guard case .stat(let st) = a.results[a.results.count - 1] else { throw .io }
+        return take(OpenFile(mount: mount, fid: fid, directory: st.qid.kind == .directory))
+    }
+
+    static func take(_ file: OpenFile) -> Int32 {
+        var i = 0
+        while i < files.count, files[i] != nil { i += 1 }
+        if i == files.count { files.append(nil) }
+        files[i] = file
+        return Int32(i + 3)
+    }
+
+    /// The next bytes of `fd` (at most `max`); empty at the end.
+    public static func read(_ fd: Int32, max: Int) throws(FSError) -> [UInt8] {
+        guard fd >= 3, Int(fd) - 3 < files.count, let f = files[Int(fd) - 3] else { throw .badDescriptor }
+        if f.directory { throw .isDirectory }
+        let r: NodeIPC.Reply
+        do throws(IPCError<NodeIPC.NodeError>) {
+            r = try f.mount.client.fidBatch(f.fid, [.read(offset: f.offset, max: UInt32(Swift.min(max, NodeIPC.maxIO)))], open: false, clunk: [])
+        } catch { throw failure(error) }
+        if let fail = r.failure { throw failure(fail) }
+        guard case .data(let d) = r.results[0] else { throw .io }
+        f.offset += UInt64(d.count)
+        return d
+    }
+
+    public static func close(_ fd: Int32) {
+        guard fd >= 3, Int(fd) - 3 < files.count, let f = files[Int(fd) - 3] else { return }
+        files[Int(fd) - 3] = nil
+        if f.fid != 0 { try? f.mount.client.clunk([f.fid]) }
+    }
+
+    /// The names in the directory `path`.
+    public static func list(_ path: String) throws(FSError) -> [String] {
+        let names = NodeIPC.resolved(NodeIPC.names(path))
+        guard let (mount, rest) = resolve(names) else {
+            if let s = synthetic(names) { return s }
+            throw .notFound
+        }
+        var out: [String] = []
+        var cursor: UInt64 = 0
+        while true {
+            let ops: [NodeIPC.Op] = rest.isEmpty ? [.readdir(cursor: cursor, max: 16, fields: 0)] : [.walk(names: rest), .readdir(cursor: cursor, max: 16, fields: 0)]
+            let r: NodeIPC.Reply
+            do throws(IPCError<Never>) { r = try mount.client.batch(ops, open: false) } catch { throw .io }
+            if let f = r.failure { throw failure(f) }
+            guard case .dir(let batch) = r.results[r.results.count - 1] else { throw .io }
+            for e in batch.entries { out.append(e.name) }
+            if batch.done { break }
+            cursor = batch.next
+        }
+        if let s = synthetic(names) { for n in s { out.append(n) } }
+        return out
+    }
+
+    /// Whether `path` is a directory.
+    public static func isDirectory(_ path: String) -> Bool {
+        let names = NodeIPC.resolved(NodeIPC.names(path))
+        guard let (mount, rest) = resolve(names) else { return synthetic(names) != nil }
+        if rest.isEmpty { return true }
+        guard let r = try? mount.client.batch([.walk(names: rest), .stat(fields: 0)], open: false), r.failure == nil,
+              case .stat(let st) = r.results[1] else { return false }
+        return st.qid.kind == .directory
+    }
+
+    /// Whether `path` exists.
+    public static func exists(_ path: String) -> Bool {
+        let names = NodeIPC.resolved(NodeIPC.names(path))
+        guard let (mount, rest) = resolve(names) else { return synthetic(names) != nil }
+        if rest.isEmpty { return true }
+        guard let r = try? mount.client.batch([.walk(names: rest)], open: false) else { return false }
+        return r.failure == nil
+    }
+
+    /// Writes to the console (descriptors 1 and 2).
+    public static func writeConsole(_ bytes: [UInt8]) { Log.write(String(decoding: bytes, as: UTF8.self)) }
+}

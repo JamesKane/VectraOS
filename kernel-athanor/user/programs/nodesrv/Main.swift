@@ -6,9 +6,14 @@ func text(_ s: String) -> [UInt8] { Array(s.utf8) }
 
 @_cdecl("user_main")
 public func userMain(_ startup: UInt64, _ unused: UInt64) {
-    do {
-        let endpoint = try Startup.service(at: startup)
+    do throws(Status) {
+        var started = try Startup.run(at: startup)
+        guard let endpoint = started.take(HandleType.user0) else { throw Status.invalid }
         let tree = Tree()
+        if started.args.count > 1 {
+            let name = started.args[1]
+            tree.file("status", in: tree.root) { text(name + ": ok\n") }
+        }
         let svc = tree.directory("svc", in: tree.root)
         tree.file("status", in: svc) { text("status: ok\n") }
         tree.file("big", in: svc) { [UInt8](repeating: 0x42, count: 40_000) }
