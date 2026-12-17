@@ -57,7 +57,8 @@ extension Core {
             #expect(h["ATH_CALL_THREAD_START"] == UInt64(Call.threadStart.rawValue)); #expect(h["ATH_CALL_THREAD_EXIT"] == UInt64(Call.threadExit.rawValue))
             #expect(h["ATH_CALL_THREAD_INFO"] == UInt64(Call.threadInfo.rawValue)); #expect(h["ATH_RIGHT_BIND"] == UInt64(Rights.bind.bits)); #expect(h["ATH_RIGHT_START"] == UInt64(Rights.start.bits))
             #expect(h["ATH_CALL_ADDR_WAIT"] == UInt64(Call.addrWait.rawValue)); #expect(h["ATH_CALL_ADDR_WAKE"] == UInt64(Call.addrWake.rawValue))
-            #expect(h.keys.filter { $0.hasPrefix("ATH_CALL_") }.count == 15)
+            #expect(h["ATH_CALL_LIMIT"] == 64)
+            #expect(h.keys.filter { $0.hasPrefix("ATH_CALL_") }.count == 16)
             #expect(h["ATH_HANDLE_SLOT_BITS"] == Handle.slotBits); #expect(h["ATH_HANDLE_GENERATION_BITS"] == Handle.generationBits)
         }
 

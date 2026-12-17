@@ -97,3 +97,13 @@ enum ath_call : uint32_t {
     ATH_CALL_ADDR_WAIT = 14,       // (address, expected, deadline, owner): sleeps while the 32-bit word holds expected; WouldBlock if it does not
     ATH_CALL_ADDR_WAKE = 15,       // (address, count) -> woken
 };
+
+// The owner's ceiling (2026-12-17): at most 64 calls, numbers 1 to 64, none reused. A call past it needs the owner.
+enum : uint32_t {
+    ATH_CALL_LIMIT = 64,
+};
+static_assert(ATH_CALL_ADDR_WAKE <= ATH_CALL_LIMIT, "more calls than the ABI's ceiling");
+
+// ipc_call, ipc_recv and ipc_reply_recv take the SHORT FRAME (owner, 2026-12-17): they may clobber the callee-saved registers
+// (arm64 x19 to x29; amd64 rbx, rbp, r12 to r15), so a thread blocked in one has them undefined and debug_regs_get reports zero.
+// Every other call keeps every register but the status and result registers.
