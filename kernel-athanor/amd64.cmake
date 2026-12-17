@@ -12,7 +12,7 @@ add_custom_command(OUTPUT ${ATHANOR_ELF}
   DEPENDS ${_athanor_sources} ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-kernel-amd64.sh
   COMMENT "Building the Athanor kernel for amd64")
 file(GLOB_RECURSE _user_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/user/*.swift ${CMAKE_CURRENT_SOURCE_DIR}/user/lib/*)
-set(ATHANOR_USER_PROGRAMS userboot hello crash floor status nodecat echod echocall)
+set(ATHANOR_USER_PROGRAMS userboot hello crash floor status nodecat echod echocall echocount)
 set(ATHANOR_USER_ELFS)
 foreach(_p ${ATHANOR_USER_PROGRAMS})
   set(_elf ${CMAKE_BINARY_DIR}/athanor-${_p}.elf)
@@ -26,7 +26,7 @@ endforeach()
 set(ATHANOR_USERBOOT ${CMAKE_BINARY_DIR}/athanor-userboot.elf)
 set(ATHANOR_BOOTFS ${CMAKE_BINARY_DIR}/athanor-bootfs.img)
 add_custom_command(OUTPUT ${ATHANOR_BOOTFS}
-  COMMAND ${VX} mkbootfs ${ATHANOR_BOOTFS} athanor/kernel.elf=${ATHANOR_ELF} athanor/userboot=${CMAKE_BINARY_DIR}/athanor-userboot.elf athanor/hello=${CMAKE_BINARY_DIR}/athanor-hello.elf athanor/crash=${CMAKE_BINARY_DIR}/athanor-crash.elf athanor/floor=${CMAKE_BINARY_DIR}/athanor-floor.elf athanor/status=${CMAKE_BINARY_DIR}/athanor-status.elf athanor/nodecat=${CMAKE_BINARY_DIR}/athanor-nodecat.elf athanor/echod=${CMAKE_BINARY_DIR}/athanor-echod.elf athanor/echocall=${CMAKE_BINARY_DIR}/athanor-echocall.elf
+  COMMAND ${VX} mkbootfs ${ATHANOR_BOOTFS} athanor/kernel.elf=${ATHANOR_ELF} athanor/userboot=${CMAKE_BINARY_DIR}/athanor-userboot.elf athanor/hello=${CMAKE_BINARY_DIR}/athanor-hello.elf athanor/crash=${CMAKE_BINARY_DIR}/athanor-crash.elf athanor/floor=${CMAKE_BINARY_DIR}/athanor-floor.elf athanor/status=${CMAKE_BINARY_DIR}/athanor-status.elf athanor/nodecat=${CMAKE_BINARY_DIR}/athanor-nodecat.elf athanor/echod=${CMAKE_BINARY_DIR}/athanor-echod.elf athanor/echocall=${CMAKE_BINARY_DIR}/athanor-echocall.elf athanor/echocount=${CMAKE_BINARY_DIR}/athanor-echocount.elf
   DEPENDS vx ${VX} ${ATHANOR_ELF} ${ATHANOR_USER_ELFS}
   COMMENT "Making the Athanor test bootfs")
 set(ATHANOR_CMDLINE "athanor.test=handoff athanor.answer=42")
@@ -65,6 +65,7 @@ if(ATHANOR_QEMU)
                    "^athanor: nodecat: attach, inline echo, a 1000-byte read through the session memory, and a refused range$"
                    "^athanor: echocall: calls, errors, a 40 KiB body both ways, a handle and a one-way request all came back right$"
                    "^athanor: userboot: generated IPC clients and servers talked across two domains$"
+                   "^athanor: echocount: the first client's session had ended, only this one is attached$"
                    "^athanor: userboot: a Node client attached to the status server and read through its session memory$"
                    "^athanor: userboot: its domain ended \\(reaped\\), exit code 0, 0 threads left, 0 frames leaked$"
                    "^athanor: 4 cores online$"

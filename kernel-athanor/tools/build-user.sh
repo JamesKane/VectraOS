@@ -11,7 +11,7 @@ case "$arch" in
   amd64) triple=x86_64-unknown-none-elf; extra=(-Xcc -mno-sse -Xcc -mno-mmx -Xcc -mno-red-zone); cextra=(-mgeneral-regs-only -mno-red-zone) ;;
   *) echo "unknown arch $arch" >&2; exit 2 ;;
 esac
-case "$prog" in echod|echocall) ipc=1 ;; *) ipc=0 ;; esac
+case "$prog" in echod|echocall|echocount) ipc=1 ;; *) ipc=0 ;; esac
 case "$prog" in userboot) main="$here/user/userboot/Main.swift" ;; *) main="$here/user/programs/$prog/Main.swift" ;; esac
 lib="$here/user/lib"
 sys="$here/user/sys"

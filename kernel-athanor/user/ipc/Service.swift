@@ -3,6 +3,9 @@
 
 import Sys
 
+/// Sessions attached to the service in this program (one service per program), for tests and gauges.
+nonisolated(unsafe) public var ipcLiveSessions = 0
+
 public struct IPCService: ~Copyable {
   public let endpoint: Handle
   var bases: [UInt64] = []
@@ -67,6 +70,7 @@ public struct IPCService: ~Copyable {
       return
     }
     bases[id] = base; sizes[id] = m[1]
+    ipcLiveSessions += 1
     m[0] = badge.raw; m.count = 1; m.handleCount = 1
     try? Endpoint.reply(token, tag: 0, &m)                                   // the client holds the badge; ours closes with `badge`
   }
@@ -75,6 +79,7 @@ public struct IPCService: ~Copyable {
     guard badge >= 1, Int(badge) <= bases.count, sizes[Int(badge) - 1] != 0 else { return }
     try? Memory.unmap(bases[Int(badge) - 1], length: sizes[Int(badge) - 1])
     bases[Int(badge) - 1] = 0; sizes[Int(badge) - 1] = 0
+    ipcLiveSessions -= 1
   }
 
   /// The wire message a call carries: inline, or read from the session Memory.

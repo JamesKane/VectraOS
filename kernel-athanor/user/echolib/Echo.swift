@@ -149,7 +149,8 @@ public struct LoudImpl: TestIPC.LoudHandler {
 
   /// ASCII only: tier 0 links no Unicode case tables.
   public mutating func shout(_ text: String) -> String {
-    String(decoding: text.utf8.map { $0 >= 0x61 && $0 <= 0x7a ? $0 - 0x20 : $0 }, as: UTF8.self)
+    if text == "sessions" { return ipcLiveSessions == 1 ? "1" : ipcLiveSessions == 2 ? "2" : "many" }
+    return String(decoding: text.utf8.map { $0 >= 0x61 && $0 <= 0x7a ? $0 - 0x20 : $0 }, as: UTF8.self)
   }
 
   public mutating func say(_ text: String, times: UInt32) throws(EchoError) -> String { try echo.say(text, times: times) }

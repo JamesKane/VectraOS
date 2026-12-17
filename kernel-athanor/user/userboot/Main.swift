@@ -241,6 +241,14 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64) {
     if served6 != 0 { die(served6 + 100, domain) }
     let echoExit = exitCode(of: echocall.domain)
     if echoExit != 0 { die(0x1000 + echoExit, domain) }
+    let (echocount, why8) = spawn("athanor/echocount", me: domain, sched: sched.r1, faults: ep.r1)
+    if why8 != 0 { die(why8 + 110, domain) }
+    let countClient = sys(Call.capCopy, echo.r1, rightCall, echocount.domain)
+    if countClient.status != 0 { die(115, domain) }
+    let served7 = serveBootstrap(echocount, buffer, extra: countClient.r1)
+    if served7 != 0 { die(served7 + 120, domain) }
+    let countExit = exitCode(of: echocount.domain)
+    if countExit != 0 { die(0x2000 + countExit, domain) }
     _ = sys(Call.domainKill, echod.domain, 0x56)
     if exitCode(of: echod.domain) != 0x56 { die(114, domain) }
     log("athanor: userboot: generated IPC clients and servers talked across two domains\n")
