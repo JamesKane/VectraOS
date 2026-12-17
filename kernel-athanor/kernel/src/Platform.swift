@@ -3,16 +3,10 @@
 // QEMU virt's.
 import KernelC
 
-#if BOARD
-let ramBase: UInt64 = 0x1_0000_0000     // the board's RAM below 4 GiB is firmware's and a hole; this is conventional memory
-#else
-let ramBase: UInt64 = 0x4000_0000
-#endif
-let loaderBase: UInt64 = ramBase + 0x1_0000
-let loaderMagic: UInt64 = 0x3152_4f4e_4854_4100
-
-func loaderWord(_ i: UInt64) -> UInt64 { rd(loaderBase + i * 8) }
-func hasLoader() -> Bool { loaderWord(0) == loaderMagic }
+// RAM's start and the handoff's words are the core's (core/Handoff.swift), through the Crucible (crucible/arm64).
+var ramBase: UInt64 { Crucible.ramBase }
+func loaderWord(_ i: UInt64) -> UInt64 { Handoff.word(i) }
+func hasLoader() -> Bool { Handoff.isPresent }
 func coreCount() -> UInt64 { hasLoader() ? min(loaderWord(3), UInt64(maxCores)) : UInt64(maxCores) }
 func mpidrOf(_ core: UInt64) -> UInt64 { hasLoader() ? loaderWord(16 + core) : core }
 

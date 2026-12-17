@@ -390,3 +390,10 @@ the choice is not clear, to the owner (answers below are the owner's).
 4. **Still the owner's, asked when reached:** the call ABI (Fable recommends the short frame, needed by slice 6),
    which Croi tests port, the syscall ceiling. The Node spike and the per-call map of Croi's 91 syscalls run on the
    host before slice 6, because Node's carriage can change the Endpoint's message limits (`03` §1).
+
+**Slice 1 (2026-12-17): the Crucible's first cut.** `kernel-athanor/kernel/core/` holds the portable part and imports no
+C (`CrucibleSurface`, the handoff reader); `crucible/arm64/` and `crucible/host/` each define the one `enum Crucible`
+a build has. The core builds in the image (`tools/build-kernel.sh`) and on the host (`swift test --filter
+AthanorCoreTests`, 6 checks, three of them controls): a core file that names an `arch_` function fails the host build.
+The harness (`kernel/src`, from the spikes) still calls `arch_*` directly; each file moves behind `Crucible` in the slice
+that rewrites it. Surface so far: `ramBase` and `readWord`. No behaviour changed: the six ctests pass as before.

@@ -310,6 +310,10 @@ let ipc: [Target] = [
   .testTarget(name: "VideoTests", dependencies: ["HostSystem", "VideoClass", "VideoStreams", "Node", "IPC", "Sys"], path: "drivers/video/tests"),
   // The page-table formats the loader and kernel build with (their CMake builds it too) and the GPU's.
   .target(name: "PageTables", path: "lib/pagetables/PageTables"),
+  // Athanor's core and the host Crucible (K.5: the core runs unmodified on a host). The image build (kernel-athanor/tools/build-kernel.sh)
+  // compiles the same core files with the arm64 Crucible; a core file that reaches for C or an architecture fails here.
+  .target(name: "AthanorCore", path: "kernel-athanor/kernel", sources: ["core", "crucible/host"], swiftSettings: tier0),
+  .testTarget(name: "AthanorCoreTests", dependencies: ["AthanorCore"], path: "kernel-athanor/kernel/tests"),
   // The `csf` capset's server (D173 section 7), over a backend; the driver host compiles Service.swift with its
   // Main.swift, and ServiceIPC.swift (the protocol's side, which needs the IPC macro's module) only there.
   .target(name: "MaliService", dependencies: ["Mali", "PageTables"], path: "drivers/gpu/mali", sources: ["Service.swift", "Blocks.swift"],
