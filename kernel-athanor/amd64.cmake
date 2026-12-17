@@ -41,6 +41,7 @@ if(ATHANOR_QEMU)
                    "^athanor: EL0 ABI test: 17 of 17 checks passed$"
                    "^athanor: EL0 address space: 7 of 7 checks passed$"
                    "^athanor: EL0 address space: kernel sees 0x0*abc and 0x0*777, untouched pages absent, read-only page 0x0*, 2 faults refused, 0 frames leaked$"
+                   "^athanor: threads: 8 of 8 checks passed, preempted yes, 1 exits, 1 fault kill, 0 frames leaked$"
                    "^athanor: cmdline ${ATHANOR_CMDLINE_BYTES} bytes: \"${ATHANOR_CMDLINE}\"$"
                    "^athanor: amd64 slice 1 done$")
   # EN-12: the checks can fail. A pattern that cannot appear must not.
@@ -52,9 +53,11 @@ if(ATHANOR_QEMU)
            COMMAND ${_boot} ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 "^athanor: EL0 ABI test: 16 of 17 checks passed$")
   add_test(NAME athanor-uefi-boot-vm-control
            COMMAND ${_boot} ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 "^athanor: EL0 address space: 6 of 7 checks passed$")
+  add_test(NAME athanor-uefi-boot-threads-control
+           COMMAND ${_boot} ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 "^athanor: threads: 7 of 8 checks passed")
   add_test(NAME athanor-uefi-boot-bootfs-control
            COMMAND ${_boot} --bootfs ${ATHANOR_ELF} ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4)
-  set_tests_properties(athanor-uefi-boot-control athanor-uefi-boot-bootfs-control athanor-uefi-boot-frames-control athanor-uefi-boot-abi-control athanor-uefi-boot-vm-control PROPERTIES WILL_FAIL TRUE)
+  set_tests_properties(athanor-uefi-boot-control athanor-uefi-boot-bootfs-control athanor-uefi-boot-frames-control athanor-uefi-boot-abi-control athanor-uefi-boot-vm-control athanor-uefi-boot-threads-control PROPERTIES WILL_FAIL TRUE)
   set_tests_properties(athanor-uefi-boot PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_BOOT_SECONDS=60")
-  set_tests_properties(athanor-uefi-boot-control athanor-uefi-boot-bootfs-control athanor-uefi-boot-frames-control athanor-uefi-boot-abi-control athanor-uefi-boot-vm-control PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_BOOT_SECONDS=15")
+  set_tests_properties(athanor-uefi-boot-control athanor-uefi-boot-bootfs-control athanor-uefi-boot-frames-control athanor-uefi-boot-abi-control athanor-uefi-boot-vm-control athanor-uefi-boot-threads-control PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_BOOT_SECONDS=15")
 endif()

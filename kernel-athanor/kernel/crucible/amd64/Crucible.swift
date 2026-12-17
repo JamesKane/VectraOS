@@ -207,8 +207,48 @@ extension Crucible {
         return t / f * 1_000_000_000 + t % f * 1_000_000_000 / f
     }
     static func nanoseconds() -> UInt64 { nanoseconds(ofTicks: arch_rdtsc()) }
-    static func armTimer(atNanoseconds at: UInt64) { fatalHalt() }          // slice 5: the LAPIC
-    static func stopTimer() {}
+    // The LAPIC timer in TSC-deadline mode: one write of an absolute count arms it, a zero disarms it. The LAPIC's registers are at the
+    // address the loader read from the MADT (handoff word 8), in the direct map's uncached gigabytes.
+    static let timerVector: UInt64 = 32
+    private static func lapic(_ reg: UInt64) -> UInt64 { Handoff.word(8) + reg }
+    /// This core's LAPIC: enabled, with the timer in TSC-deadline mode on `timerVector`.
+    static func startLapic() {
+        arch_wrmsr(0x1b, (arch_rdmsr(0x1b) | 0x800) & ~0x400)                  // IA32_APIC_BASE: enabled, xAPIC mode
+        arch_mmio_write32(lapic(0x80), 0)                                       // TPR: everything
+        arch_mmio_write32(lapic(0xf0), 0x1ff)                                   // SVR: enabled, spurious vector 255
+        if hasTscDeadline {
+            arch_mmio_write32(lapic(0x320), UInt32(timerVector) | 2 << 17)     // the timer: TSC-deadline, unmasked
+        } else {                                                                  // (QEMU's TCG has none: a one-shot count, measured against the TSC)
+            arch_mmio_write32(lapic(0x3e0), 0xb)                                // divide by 1
+            if lapicHz == 0 {
+                arch_mmio_write32(lapic(0x320), UInt32(timerVector) | 1 << 16)  // masked while it is measured
+                arch_mmio_write32(lapic(0x380), 0xffff_ffff)
+                let t0 = arch_rdtsc(), span = tscHz / 200
+                while arch_rdtsc() &- t0 < span {}
+                let left = UInt64(arch_mmio_read32(lapic(0x390)))
+                arch_mmio_write32(lapic(0x380), 0)
+                lapicHz = (0xffff_ffff - left) * 200
+            }
+            arch_mmio_write32(lapic(0x320), UInt32(timerVector))                // one-shot, unmasked
+        }
+    }
+    nonisolated(unsafe) private static var lapicHz: UInt64 = 0
+    static var hasTscDeadline: Bool { arch_cpuid_ecx1() & (1 << 24) != 0 }
+    static func endOfInterrupt() { arch_mmio_write32(lapic(0xb0), 0) }
+    private static func ticks(ofNanoseconds n: UInt64) -> UInt64 {
+        let f = tscHz
+        return n / 1_000_000_000 * f + n % 1_000_000_000 * f / 1_000_000_000
+    }
+    static func armTimer(atNanoseconds at: UInt64) {
+        if hasTscDeadline { arch_wrmsr(0x6e0, max(ticks(ofNanoseconds: at), 1)); return }
+        let now = nanoseconds()
+        let delta = at > now ? at - now : 1
+        let count = delta / 1_000_000_000 * lapicHz + delta % 1_000_000_000 * lapicHz / 1_000_000_000
+        arch_mmio_write32(lapic(0x380), UInt32(truncatingIfNeeded: min(max(count, 1), 0xffff_ffff)))
+    }
+    static func stopTimer() {
+        if hasTscDeadline { arch_wrmsr(0x6e0, 0) } else { arch_mmio_write32(lapic(0x380), 0) }
+    }
 
     static var frameWords: Int { 22 }
     private static let wRax = 0, wRdx = 3, wRsi = 4, wRdi = 5, wR8 = 7, wR9 = 8, wR10 = 9, wRip = 17, wCs = 18, wFlags = 19, wRsp = 20, wSs = 21

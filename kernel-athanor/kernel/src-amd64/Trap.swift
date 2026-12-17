@@ -2,20 +2,24 @@
 // harness test is running, as on arm64 (kernel/src/User.swift): 1 the ABI test, 2 the address-space test, 3 the thread test.
 import KernelC
 
+func unexpectedTrap(_ frame: UInt64) -> Never {
+    console {
+        putsRaw("athanor: UNEXPECTED trap, vector "); putDecRaw(Crucible.readWord(frame + 15 * 8)); putsRaw(", error "); putHexRaw(Crucible.readWord(frame + 16 * 8))
+        putsRaw(", rip "); putHexRaw(Crucible.readWord(frame + 17 * 8)); putsRaw(", cs "); putHexRaw(Crucible.readWord(frame + 18 * 8))
+        putsRaw(", cr2 "); putHexRaw(arch_cr2()); putsRaw("\n")
+    }
+    arch_halt()
+}
 
 @_cdecl("kernel_trap")
 public func kernelTrap(_ frame: UInt64) {
     let vector = Crucible.readWord(frame + 15 * 8)
+    if abiMode == 3 { threadTrap(frame, vector: vector); return }
     if vector == 0x80 {                                   // `syscall`
         if abiMode != 0 { abiSyscall(frame); return }
     } else if vector == 14 {                              // page fault: error bit 0 = protection (else not present), bit 1 = write
         let error = Crucible.readWord(frame + 16 * 8)
         if abiMode == 2 { vmFault(frame, address: arch_cr2(), write: error & 2 != 0, translation: error & 1 == 0); return }
     }
-    console {
-        putsRaw("athanor: UNEXPECTED trap, vector "); putDecRaw(vector); putsRaw(", error "); putHexRaw(Crucible.readWord(frame + 16 * 8))
-        putsRaw(", rip "); putHexRaw(Crucible.readWord(frame + 17 * 8)); putsRaw(", cs "); putHexRaw(Crucible.readWord(frame + 18 * 8))
-        putsRaw(", cr2 "); putHexRaw(arch_cr2()); putsRaw("\n")
-    }
-    arch_halt()
+    unexpectedTrap(frame)
 }

@@ -91,3 +91,44 @@ arch_vm_blob_end:
 arch_cr2:
     mov     %cr2, %rax
     ret
+
+.globl arch_mmio_write32
+arch_mmio_write32:
+    mov     %esi, (%rdi)
+    ret
+.globl arch_mmio_read32
+arch_mmio_read32:
+    mov     (%rdi), %eax
+    ret
+.globl arch_wrmsr
+arch_wrmsr:                                  // (msr, value)
+    mov     %edi, %ecx
+    mov     %esi, %eax
+    mov     %rsi, %rdx
+    shr     $32, %rdx
+    wrmsr
+    ret
+.globl arch_rdmsr
+arch_rdmsr:
+    mov     %edi, %ecx
+    rdmsr
+    shl     $32, %rdx
+    or      %rdx, %rax
+    ret
+.globl arch_cpuid_ecx1
+arch_cpuid_ecx1:                             // CPUID.1:ECX
+    push    %rbx
+    mov     $1, %eax
+    xor     %ecx, %ecx
+    cpuid
+    mov     %ecx, %eax
+    pop     %rbx
+    ret
+.globl arch_thr_blob_start
+arch_thr_blob_start:
+    lea     thr_blob_start(%rip), %rax
+    ret
+.globl arch_thr_blob_end
+arch_thr_blob_end:
+    lea     thr_blob_end(%rip), %rax
+    ret
