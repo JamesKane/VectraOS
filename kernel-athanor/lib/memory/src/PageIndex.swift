@@ -122,6 +122,38 @@ public enum Pages<W: MemWorld, F: IndexFlaws> {
         W.free(obj)
     }
 
+    /// Drops every page from `from` on (a shrink): whole subtrees past it are released, a node on the boundary is made private first. False if
+    /// that copy ran out of memory (nothing is half done that a second call cannot finish).
+    public static func truncate(_ obj: UInt32, from: UInt64) -> Bool {
+        let root = UInt32(truncatingIfNeeded: W.load(obj, rootWord))
+        return cut(root, level: height(obj), base: 0, from: from)
+    }
+
+    private static func cut(_ node: UInt32, level: Int, base: UInt64, from: UInt64) -> Bool {
+        let span: UInt64 = 1 << UInt64(bits * (level - 1))
+        for k in 0..<fanout {
+            let childBase = base + UInt64(k) * span
+            if childBase + span <= from { continue }
+            let e = W.load(node, k)
+            if e == 0 || e == pending { continue }
+            var child = UInt32(truncatingIfNeeded: e)
+            if childBase >= from {
+                W.store(node, k, 0)
+                if lastDrop(child) {
+                    if level > 1 { releaseChildren(child, level: level - 1) }
+                    W.free(child)
+                }
+            } else if level > 1 {                                   // the boundary: below it stays, so the node must be ours
+                if W.sharers(child) > 1 {
+                    child = breakNode(parent: node, at: k, child: child, level: level - 1)
+                    if child == 0 { return false }
+                }
+                if !cut(child, level: level - 1, base: childBase, from: from) { return false }
+            }
+        }
+        return true
+    }
+
     /// The page frame holding `page`, or 0 for a hole. Never changes anything.
     public static func lookup(_ obj: UInt32, _ page: UInt64) -> UInt32 {
         var node = UInt32(truncatingIfNeeded: W.load(obj, rootWord))

@@ -9,7 +9,7 @@ extension Core {
 
         static func s(_ w: IpcTests.World, _ n: Call, _ a: UInt64...) -> UInt64 {
             Crucible.hostCore = 0
-            KernelTests.call(w.fs, n, a.count > 0 ? a[0] : 0, a.count > 1 ? a[1] : 0, a.count > 2 ? a[2] : 0, a.count > 3 ? a[3] : 0, a.count > 4 ? a[4] : 0)
+            KernelTests.call(w.fs, n, a.count > 0 ? a[0] : 0, a.count > 1 ? a[1] : 0, a.count > 2 ? a[2] : 0, a.count > 3 ? a[3] : 0, a.count > 4 ? a[4] : 0, a.count > 5 ? a[5] : 0)
             _ = Kernel.enter(core: 0, cause: .call, frame: w.fs)
             return Crucible.readWord(w.fs)
         }
@@ -31,7 +31,7 @@ extension Core {
         }
         static func inChild(_ k: Child, _ n: Call, _ a: UInt64...) -> Resume {
             Crucible.hostCore = k.core
-            KernelTests.call(k.frame, n, a.count > 0 ? a[0] : 0, a.count > 1 ? a[1] : 0, a.count > 2 ? a[2] : 0, a.count > 3 ? a[3] : 0, a.count > 4 ? a[4] : 0)
+            KernelTests.call(k.frame, n, a.count > 0 ? a[0] : 0, a.count > 1 ? a[1] : 0, a.count > 2 ? a[2] : 0, a.count > 3 ? a[3] : 0, a.count > 4 ? a[4] : 0, a.count > 5 ? a[5] : 0)
             return Kernel.enter(core: k.core, cause: .call, frame: k.frame)
         }
         static func info(_ w: IpcTests.World, _ k: Child) -> (state: UInt64, code: UInt64, live: UInt64) {

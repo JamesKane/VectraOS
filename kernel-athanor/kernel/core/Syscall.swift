@@ -40,7 +40,7 @@ enum Syscall {
             let (s, kind, rights) = CapTable.info(table, h)
             return SyscallResult(status: s, r1: UInt64(kind.rawValue), r2: UInt64(rights.bits))
         case .memCreate:
-            return memCreate(table, arena, pages: a0, flags: a1, authority: Domain.authority(domain))
+            return memCreate(table, arena, pages: a0, flags: a1, max: a2, pager: a3, authority: Domain.authority(domain))
         case .vmMap:
             return vmMap(table, arena, a0, a1, offset: a2, length: a3, hint: a4, prot: a5)
         case .vmUnmap:
@@ -64,6 +64,8 @@ enum Syscall {
             return SyscallResult(status: .ok, r1: Wait.wake(domain: domain, address: a0, count: a1))
         case .domainKill:
             return domainKill(table, arena, h, code: a1)
+        case .mem:
+            return mem(table, arena, op: a0, a1, a2, a3, a4, a5)
         case .faultBind:
             return faultBind(table, arena, h, a1)
         case .logWrite:
@@ -119,8 +121,9 @@ extension Syscall {
 
     /// mem_create(pages, flags): a Memory object, Zero (bit 0 of `flags` clear) or Eager, with read and write to map it. The handle
     /// has no execute: new code comes from MINT_EXEC (04 §3), not from here.
-    static func memCreate(_ table: UInt64, _ arena: (Kind) -> UInt64, pages: UInt64, flags: UInt64, authority: UInt64 = 0) -> SyscallResult {
-        guard flags & ~3 == 0 else { return SyscallResult(status: .invalid) }
+    static func memCreate(_ table: UInt64, _ arena: (Kind) -> UInt64, pages: UInt64, flags: UInt64, max: UInt64 = 0, pager: UInt64 = 0, authority: UInt64 = 0) -> SyscallResult {
+        guard flags & ~15 == 0 else { return SyscallResult(status: .invalid) }
+        if flags & 12 != 0 { return memCreateFlagged(table, arena, pages: pages, flags: flags, max: max, pager: pager) }
         guard flags & 2 == 0 || authority & Domain.authorityMintExec != 0 else { return SyscallResult(status: .noRights) }      // Exec: only MINT_EXEC mints it
         guard let made = MemoryObject.create(arena(.memory), pages: pages, eager: flags & 1 != 0, owner: CapTable.owner(table)) else { return SyscallResult(status: .noMemory) }
         let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.mapRead.bits | Rights.mapWrite.bits | (flags & 2 != 0 ? Rights.mapExec.bits : 0))
@@ -129,6 +132,74 @@ extension Syscall {
             return SyscallResult(status: .noMemory)
         }
         return SyscallResult(status: .ok, r1: h.raw)
+    }
+
+    /// mem_create with bit 2 (Resizable: `max` is the most pages it may reach) and/or bit 3 (Paged: `pager` is an Endpoint or Badge handle with CALL, whose
+    /// server fills pages). Zero-filled only: not with Eager or Exec.
+    static func memCreateFlagged(_ table: UInt64, _ arena: (Kind) -> UInt64, pages: UInt64, flags: UInt64, max: UInt64, pager: UInt64) -> SyscallResult {
+        guard flags & 3 == 0 else { return SyscallResult(status: .invalid) }
+        let resizable = flags & 4 != 0, paged = flags & 8 != 0
+        let most = resizable ? max : pages
+        var binding: (index: UInt64, generation: UInt64, badge: UInt64)? = nil
+        if paged {
+            guard let (es, _, badge, index, generation) = Ipc.resolve(table, Handle(raw: pager), need: Ipc.callRight) else { return SyscallResult(status: .badHandle) }
+            guard es == .ok else { return SyscallResult(status: es) }
+            Arena.unpin(Kernel.arena(.endpoint), index)
+            binding = (index, generation, badge)
+        }
+        let kind = (resizable ? MemoryObject.flagResizable : 0) | (paged ? MemoryObject.flagPaged : 0)
+        guard pages > 0, most >= pages else { return SyscallResult(status: .invalid) }
+        guard let made = MemoryObject.createFlagged(arena(.memory), pages: pages, maxPages: most, flags: kind, pager: binding, owner: CapTable.owner(table)) else { return SyscallResult(status: .noMemory) }
+        let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.mapRead.bits | Rights.mapWrite.bits | (resizable ? Rights.resize.bits : 0) | (paged ? Rights.manage.bits : 0))
+        guard let h = CapTable.install(table, kind: .memory, index: made.index, objectGeneration: made.generation, rights: rights) else {
+            MemoryObject.destroy(arena(.memory), made.index)
+            return SyscallResult(status: .noMemory)
+        }
+        return SyscallResult(status: .ok, r1: h.raw)
+    }
+
+    /// mem(op, ...): op 0 RESIZE(memory, pages) -> the old size; op 1 SUPPLY(paged, first page, source, source page, count) -> pages filled. 2 and 3 are SCAN and DISCARD (not built).
+    static func mem(_ table: UInt64, _ arena: (Kind) -> UInt64, op: UInt64, _ a1: UInt64, _ a2: UInt64, _ a3: UInt64, _ a4: UInt64, _ a5: UInt64) -> SyscallResult {
+        switch op {
+        case 0:
+            let (s, e) = CapTable.resolve(table, Handle(raw: a1), kind: .memory, need: Rights.resize, arena: arena)
+            guard s == .ok, let e else { return SyscallResult(status: s) }
+            defer { Arena.unpin(arena(.memory), e.index) }
+            let data = Arena.data(arena(.memory), e.index), h = MemoryObject.header(data)
+            guard MemoryObject.flags(h) & MemoryObject.flagResizable != 0, a2 > 0, a2 <= MemoryObject.pages(data) else { return SyscallResult(status: .invalid) }
+            let old = MemoryObject.size(h)
+            MemoryObject.setSize(h, a2)
+            if a2 < old {                                                    // a shrink: every mapping gives up the pages, then the object does
+                Domain.sever(header: h, from: a2)
+                guard CorePages.truncate(h, from: a2) else { return SyscallResult(status: .noMemory, r1: old) }
+            }
+            return SyscallResult(status: .ok, r1: old)
+        case 1:
+            let (ds, d) = CapTable.resolve(table, Handle(raw: a1), kind: .memory, need: .manage, arena: arena)
+            guard ds == .ok, let d else { return SyscallResult(status: ds) }
+            defer { Arena.unpin(arena(.memory), d.index) }
+            let (ss, s) = CapTable.resolve(table, Handle(raw: a3), kind: .memory, need: Rights.mapRead, arena: arena)
+            guard ss == .ok, let s else { return SyscallResult(status: ss) }
+            defer { Arena.unpin(arena(.memory), s.index) }
+            let dst = MemoryObject.header(Arena.data(arena(.memory), d.index)), src = MemoryObject.header(Arena.data(arena(.memory), s.index))
+            let srcPages = MemoryObject.pages(Arena.data(arena(.memory), s.index))
+            guard MemoryObject.flags(dst) & MemoryObject.flagPaged != 0, a5 > 0, a5 <= 512, a2 <= MemoryObject.size(dst), a5 <= MemoryObject.size(dst) - a2,
+                  a4 <= srcPages, a5 <= srcPages - a4 else { return SyscallResult(status: .invalid) }
+            var filled: UInt64 = 0, k: UInt64 = 0
+            while k < a5 {
+                if CorePages.lookup(dst, a2 + k) == 0 {
+                    let df = CorePages.writable(dst, a2 + k)
+                    guard df != 0 else { return SyscallResult(status: .noMemory, r1: filled) }
+                    let sf = CorePages.lookup(src, a4 + k)
+                    if sf != 0 { CoreFrames.copy(df, sf) }
+                    filled += 1
+                }
+                k += 1
+            }
+            return SyscallResult(status: .ok, r1: filled)
+        case 2, 3: return SyscallResult(status: .unsupported)
+        default: return SyscallResult(status: .invalid)
+        }
     }
 
     /// Runs `body` with the address space of the Domain `h` names (it needs MANAGE), the Domain pinned meanwhile.

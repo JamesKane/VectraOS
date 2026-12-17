@@ -363,26 +363,32 @@ enum Ipc {
 extension Ipc {
     static let kernelOrigin: UInt64 = 1 << 63
     static let faultWords: UInt64 = 8
+    static let pageTag: UInt64 = 2
     enum Verdict: UInt64 { case resume = 0, resumeAt, killThread, killDomain }
 
     /// Makes `me`'s fault a call on its domain's fault endpoint. `false` when there is nowhere to send it (none bound, or its endpoint is gone):
     /// the caller ends the domain. `true`: `me` is blocked in the call (its registers are the frame it faulted with).
-    static func fault(me: UInt64, core: Int, translation: Bool, write: Bool, address: UInt64, syndrome: UInt64) -> Bool {
-        guard let b = Domain.faultBinding(Thread.domain(me)) else { return false }
+    static func fault(me: UInt64, core: Int, translation: Bool, write: Bool, address: UInt64, syndrome: UInt64, kind: UInt64 = 0,
+                      pager: (index: UInt64, generation: UInt64, badge: UInt64, page: UInt64)? = nil) -> Bool {
+        guard let b = pager.map({ (index: $0.index, generation: $0.generation, badge: $0.badge) }) ?? Domain.faultBinding(Thread.domain(me)) else { return false }
         let base = Kernel.arena(.endpoint)
         guard case .pinned = Arena.pin(base, b.index, generation: b.generation) else { return false }
         defer { Arena.unpin(base, b.index) }
         let ep = Arena.data(base, b.index)
         let m = Thread.messageAddress(me), r = Thread.registers(me)
         Crucible.writeWord(m, Thread.selfIndex(me) | Thread.selfGeneration(me) << 24)
-        Crucible.writeWord(m + 8, translation ? 1 : 2)
+        Crucible.writeWord(m + 8, kind != 0 ? kind : translation ? 1 : 2)
         Crucible.writeWord(m + 16, address)
         Crucible.writeWord(m + 24, Crucible.programCounter(r))
         Crucible.writeWord(m + 32, Crucible.stackPointer(r))
         Crucible.writeWord(m + 40, syndrome); Crucible.writeWord(m + 48, 0)
         Crucible.writeWord(m + 56, write ? 1 : 0)
         _ = Thread.nextCallSerial(me)
-        Thread.setCall(me, tag: 0, words: faultWords); Thread.setBadge(me, b.badge); Thread.setReplyBuffer(me, 0, words: 0)
+        if let p = pager {                                                                       // a page request: the thread, the page, one page, write or not
+            Crucible.writeWord(m, Thread.selfIndex(me) | Thread.selfGeneration(me) << 24)
+            Crucible.writeWord(m + 8, p.page); Crucible.writeWord(m + 16, 1); Crucible.writeWord(m + 24, write ? 1 : 0)
+        }
+        Thread.setCall(me, tag: pager != nil ? pageTag : 0, words: pager != nil ? 4 : faultWords); Thread.setBadge(me, b.badge); Thread.setReplyBuffer(me, 0, words: 0)
         Thread.setCallEndpoint(me, ep); Thread.setStagedCount(me, 0); Thread.setFaultCall(me, true)
         if case .result = submit(ep, index: b.index, generation: b.generation, deadline: 0, me: me, core: core, bypass: true) ?? .blocked {
             Thread.setFaultCall(me, false); return false

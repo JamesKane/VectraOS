@@ -335,6 +335,44 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64) {
     if fbStart != 0 { die(fbStart + 280, domain) }
     let fbExit = exitCode(of: fbChild.domain)
     if fbExit != 0 { die(0x8000 + fbExit, domain) }
+    // Paged and resizable memory: userboot is the pager of a Paged memory; its child reads two pages and the pager hears of each once.
+    let mapRW: UInt64 = (1 << 8) | (1 << 9)
+    let pg = sys(Call.endpointCreate)
+    let paged = sys(Call.memCreate, 4, 8, 0, pg.r1)
+    let staging = sys(Call.memCreate, 1, 1)
+    let stagingAt = sys(Call.vmMap, domain, staging.r1, 0, 4096, 0, Prot.read | Prot.write)
+    if pg.status != 0 || paged.status != 0 || staging.status != 0 || stagingAt.status != 0 { die(0x9001, domain) }
+    let (pagedChild, whyP) = spawn("athanor/pageuser", me: domain, sched: sched.r1, faults: ep.r1)
+    if whyP != 0 { die(whyP + 290, domain) }
+    let given = sys(Call.capCopy, paged.r1, mapRW | rightGrant, pagedChild.domain)
+    if given.status != 0 { die(0x9002, domain) }
+    let startedP = launch(pagedChild, extra: given.r1, args: ["pageuser", "paged"])
+    if startedP != 0 { die(startedP + 300, domain) }
+    var asked: UInt64 = 0
+    while asked < 2 {
+        let req = sys(Call.ipcRecv, pg.r1, buffer, 8)
+        if req.status != 0 || req.r2 != 2 || req.r3 != 4 | (1 << 63) { die(0x9003, domain) }
+        let page = ipcBuffer.1
+        if page != 1 && page != 3 { die(0x9004, domain) }
+        store8(stagingAt.r1, 0x40 + page)
+        let supplied = sys(Call.mem, 1, paged.r1, page, staging.r1, 0, 1)
+        if supplied.status != 0 || supplied.r1 != 1 { die(0x9005, domain) }
+        if sys(Call.ipcReply, req.r1, buffer, 0, 0).status != 0 { die(0x9006, domain) }
+        asked += 1
+    }
+    if exitCode(of: pagedChild.domain) != 0 { die(0x9007, domain) }
+    for mode in ["resize", "self"] {
+        let (c, why) = spawn("athanor/pageuser", me: domain, sched: sched.r1, faults: ep.r1)
+        if why != 0 { die(why + 310, domain) }
+        let st = launch(c, args: ["pageuser", mode])
+        if st != 0 { die(st + 320, domain) }
+        let f = sys(Call.ipcRecv, ep.r1, buffer, 8)
+        if f.status != 0 || f.r3 != 8 | (1 << 63) || ipcBuffer.1 != 3 { die(0x9008, domain) }          // a bus error
+        ipcBuffer.0 = 0x42
+        if sys(Call.ipcReply, f.r1, buffer, 1, 3).status != 0 { die(0x9009, domain) }
+        if exitCode(of: c.domain) != 0x42 { die(0x900a, domain) }
+    }
+    log("athanor: userboot: paged memory, resize and self-paging checked\n")
     die(Step.ok, domain)
 }
 

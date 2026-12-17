@@ -79,7 +79,21 @@ enum Kernel {
             if translation, Domain.fault(Thread.domain(cur), address & ~4095, want: write ? .write : .read) { return .resume }
             count(34)
             copy(from: frame, to: Thread.registers(cur))                                          // the registers a handler reads and changes
-            if Ipc.fault(me: cur, core: core, translation: translation, write: write, address: address, syndrome: syndrome) {
+            var delivered = false
+            let dom = Thread.domain(cur)
+            switch translation ? Domain.classify(dom, address & ~4095, want: write ? .write : .read) : .none {
+            case .bus:
+                delivered = Ipc.fault(me: cur, core: core, translation: true, write: write, address: address, syndrome: syndrome, kind: 3)
+            case .page(let index, let generation, let badge, let page):
+                if Arena.owner(arena(.endpoint), index) != CapTable.owner(Domain.capTable(dom)) {          // a domain does not page its own memory
+                    delivered = Ipc.fault(me: cur, core: core, translation: true, write: write, address: address, syndrome: syndrome,
+                                          pager: (index, generation, badge, page))
+                }
+                if !delivered { delivered = Ipc.fault(me: cur, core: core, translation: true, write: write, address: address, syndrome: syndrome, kind: 3) }
+            case .none:
+                delivered = Ipc.fault(me: cur, core: core, translation: translation, write: write, address: address, syndrome: syndrome)
+            }
+            if delivered {
                 if Thread.killed(cur) { Threads.unblock(cur) }
                 return switchTo(core, frame: frame)
             }

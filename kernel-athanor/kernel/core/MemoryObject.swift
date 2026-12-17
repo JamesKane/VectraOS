@@ -40,6 +40,27 @@ enum MemoryObject {
     /// so a step on another core that still holds it reads intact pages. Mappings keep the pages.
     static func destroy(_ arena: UInt64, _ index: UInt64) { Arena.destroy(arena, index) }
 
+    // Resizable and Paged objects (04 §6): header-frame words 3 size (pages now), 4 flags, 6 to 8 the pager (endpoint index + 1, generation, badge).
+    static let flagResizable: UInt64 = 1, flagPaged: UInt64 = 2
+    static func flags(_ h: UInt32) -> UInt64 { CoreFrames.load(h, 4) }
+    static func size(_ h: UInt32) -> UInt64 { CoreFrames.load(h, 3) }
+    static func setSize(_ h: UInt32, _ pages: UInt64) { CoreFrames.store(h, 3, pages) }
+    static func pager(_ h: UInt32) -> (index: UInt64, generation: UInt64, badge: UInt64)? {
+        let i = CoreFrames.load(h, 6)
+        return i == 0 ? nil : (i - 1, CoreFrames.load(h, 7), CoreFrames.load(h, 8))
+    }
+
+    /// A resizable and/or paged object: the arena word holds the most it may reach (`maxPages`, or `pages` when only paged); `pages` is the size now.
+    static func createFlagged(_ arena: UInt64, pages: UInt64, maxPages: UInt64, flags: UInt64, pager: (index: UInt64, generation: UInt64, badge: UInt64)?, owner: UInt64) -> (index: UInt64, generation: UInt64)? {
+        guard pages > 0, maxPages >= pages, maxPages <= Self.maxPages else { return nil }
+        let obj = CorePages.create(height: height(for: maxPages))
+        guard obj != 0 else { return nil }
+        CoreFrames.store(obj, 3, pages); CoreFrames.store(obj, 4, flags)
+        if let p = pager { CoreFrames.store(obj, 6, p.index + 1); CoreFrames.store(obj, 7, p.generation); CoreFrames.store(obj, 8, p.badge) }
+        guard let made = Arena.allocate(arena, data: pack(header: obj, pages: maxPages), owner: owner) else { CorePages.destroy(obj); return nil }
+        return made
+    }
+
     static func hold(_ header: UInt32) { CoreFrames.addSharer(header) }
     static func release(_ header: UInt32) { if CoreFrames.dropSharer(header) { CorePages.destroy(header) } }
 }

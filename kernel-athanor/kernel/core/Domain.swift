@@ -366,6 +366,46 @@ enum Domain {
         return .ok
     }
 
+    /// A shrink: every mapping of the object (in every domain) gives up its pages from object page `from` on. The mapping records stay, so a
+    /// touch there finds a mapping and the object's size and faults as a bus error.
+    static func sever(header: UInt32, from: UInt64) {
+        let base = Kernel.arena(.domain)
+        var i: UInt64 = 0
+        while i < Arena.capacity(base) {
+            if !Arena.isFree(base, i) {
+                let rec = Arena.data(base, i)
+                lock(rec)
+                var k: UInt64 = 0
+                while k < mappingCount(rec) {
+                    let m = mapping(rec, k)
+                    if m.header == header, !m.access.isDevice, m.offset + m.pages > from {
+                        let first = m.offset >= from ? m.va : m.va + (from - m.offset) * pageBytes
+                        unmapPages(rec, m, from: first, to: m.end)
+                    }
+                    k += 1
+                }
+                unlock(rec)
+            }
+            i += 1
+        }
+    }
+
+    enum Missing { case none, bus, page(index: UInt64, generation: UInt64, badge: UInt64, page: UInt64) }
+
+    /// After a fault that `fault` did not fill: past the end of a resizable object it is a bus error; a hole in a Paged object is a request to its pager.
+    static func classify(_ rec: UInt64, _ va: UInt64, want: Access) -> Missing {
+        lock(rec); defer { unlock(rec) }
+        guard let f = find(rec, va) else { return .none }
+        let m = f.mapping
+        guard m.access.bits & want.bits == want.bits, !m.access.isDevice else { return .none }
+        let flags = MemoryObject.flags(m.header)
+        guard flags != 0 else { return .none }
+        let p = m.offset + ((va & ~(pageBytes - 1)) - m.va) / pageBytes
+        if p >= MemoryObject.size(m.header) { return .bus }
+        guard flags & MemoryObject.flagPaged != 0, CorePages.lookup(m.header, p) == 0, let pager = MemoryObject.pager(m.header) else { return .none }
+        return .page(index: pager.index, generation: pager.generation, badge: pager.badge, page: p)
+    }
+
     // MARK: faults
 
     /// A touch of `va` that found no page mapped (or, for a write, a page without write access): makes the page present.
@@ -379,6 +419,12 @@ enum Domain {
         if m.access.isDevice {                                                                  // a window: the device's own page, no frame of ours
             if Crucible.translate(root(rec), page) != nil { return true }
             return Crucible.map(root(rec), page, (m.offset + (page - m.va) / pageBytes) << 12, m.access, tableFrame: { FrameTable.alloc() })
+        }
+        let flags = MemoryObject.flags(m.header)
+        if flags != 0 {                                                                           // resizable or paged: past the size, or a hole the pager fills, is not ours to fill
+            let p = m.offset + (page - m.va) / pageBytes
+            if p >= MemoryObject.size(m.header) { return false }
+            if flags & MemoryObject.flagPaged != 0, CorePages.lookup(m.header, p) == 0 { return false }
         }
         let frame = CorePages.writable(m.header, m.offset + (page - m.va) / pageBytes)      // a hole is filled with a zeroed page
         guard frame != 0 else { return false }

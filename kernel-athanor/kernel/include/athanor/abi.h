@@ -75,6 +75,7 @@ enum ath_rights : uint32_t {
     ATH_RIGHT_MAP_READ = 1u << 8,
     ATH_RIGHT_MAP_WRITE = 1u << 9,
     ATH_RIGHT_MAP_EXEC = 1u << 10,
+    ATH_RIGHT_RESIZE = 1u << 11,   // Memory: mem op RESIZE (a resizable memory's handle has it)
     // Scheduling context: a thread may be bound to it. Thread: it may be started.
     ATH_RIGHT_BIND = 1u << 8,
     ATH_RIGHT_START = 1u << 8,
@@ -94,7 +95,7 @@ enum ath_call : uint32_t {
     ATH_CALL_CAP_ATTENUATE = 2,
     ATH_CALL_CAP_COPY = 3,         // (handle, rights[, domain]) -> new handle; with a Domain handle that has MANAGE, the copy goes into that domain's table
     ATH_CALL_CAP_INFO = 4,
-    ATH_CALL_MEM_CREATE = 5,       // (pages, flags) -> memory handle; flags bit 0 Eager, bit 1 Exec (the handle may be mapped executable; needs the MINT_EXEC authority)
+    ATH_CALL_MEM_CREATE = 5,       // (pages, flags, max, pager) -> memory handle; flags bit 0 Eager, bit 1 Exec (the handle may be mapped executable; needs the MINT_EXEC authority), bit 2 Resizable (max is the most pages it may reach; the handle gains RESIZE), bit 3 Paged (pager is an Endpoint or Badge handle with CALL whose server fills the pages; the handle gains MANAGE). Resizable and Paged are Zero kinds: not with Eager or Exec. Pages past the size, or mapped beyond it, fault as a bus error
     ATH_CALL_VM_MAP = 6,           // (domain, memory, offset, len, hint, prot) -> address
     ATH_CALL_VM_UNMAP = 7,         // (domain, address, len)
     ATH_CALL_VM_PROTECT = 8,       // (domain, address, len, prot)
@@ -123,13 +124,14 @@ enum ath_call : uint32_t {
     ATH_CALL_DOMAIN_INFO = 31,     // (domain) -> state (0 live, 1 dying, 2 dead), exit code, live threads
     ATH_CALL_LOG_WRITE = 32,       // (buffer, length <= 256): bytes to the console; needs the LOG authority (domain_create flags, a0: 1 = LOG, only if the caller has it)
     ATH_CALL_LEASE = 33,           // (op, a1, a2, a3): hardware, one call for the family. op 0 ROOT -> lease handle (GRANT, DESTROY, INSPECT, MANAGE), rsdp address; needs the HARDWARE authority (domain_create flags bit 2). op 1 WINDOW(lease, base, length) -> window handle (GRANT, DESTROY, INSPECT, MAP_READ, MAP_WRITE): pages inside the lease, none of them memory (RAM, the kernel, the handoff, the boot filesystem; `noRights` otherwise). vm_map of a window maps its pages as Device memory (never cached, never executable; offset and length in bytes into the window). op 2 LINE(lease, number, flags: bit 0 level, bit 1 active low) -> line handle (GRANT, DESTROY, INSPECT, WAIT): an interrupt of the controller (a GIC interrupt id, an I/O APIC input); `busy` if another line holds it; a Wait_Set watches it (bit 0). The kernel masks it as it takes it. op 3 ACK(line): clears the event and unmasks. op 4 INFO(line) -> time of the last interrupt (ns), how many have come, the number. op 5 STREAM(lease, requester id) -> stream handle (GRANT, DESTROY, INSPECT, MANAGE): a PCI function's DMA identity. op 6 ATTACH(stream, memory, offset, length, buffer) -> pages: pins the pages (they are made present and private) and writes the device address of each to the caller's buffer, one word each (at most 512 pages; the memory handle needs MAP_READ and MAP_WRITE). op 7 DETACH(stream, memory, offset, length): the same range as an attach. op 8 PLATFORM(lease, what): what 0, the boot framebuffer -> base, size, and a word of width | height << 16 | stride << 32 | format << 48 (1 RGBX, 2 BGRX); `invalid` if the loader found none
+    ATH_CALL_MEM = 34,             // (op, a1..a5): op 0 RESIZE(memory, pages) -> the old size (needs RESIZE; a shrink takes the pages away from every mapping first). op 1 SUPPLY(paged memory, first page, source memory, source page, count <= 512) -> pages filled: copies the source's pages into the holes of a Paged memory (needs MANAGE on it, MAP_READ on the source); a hole in the source supplies zeros; pages already there are left alone. Ops 2 and 3 are reserved
 };
 
 // The owner's ceiling (2026-12-17): at most 64 calls, numbers 1 to 64, none reused. A call past it needs the owner.
 enum : uint32_t {
     ATH_CALL_LIMIT = 64,
 };
-static_assert(ATH_CALL_LEASE <= ATH_CALL_LIMIT, "more calls than the ABI's ceiling");
+static_assert(ATH_CALL_MEM <= ATH_CALL_LIMIT, "more calls than the ABI's ceiling");
 
 // A fault the kernel cannot fill is a call it makes on the faulting domain's fault endpoint (design 10 section 5): tag 0, 8 words (thread id,
 // kind, address, pc, sp, syndrome 0, syndrome 1, flags), and bit 63 of the words value the server's ipc_recv returns set (no ipc_call can set
@@ -139,6 +141,8 @@ enum : uint64_t {
     ATH_FAULT_KERNEL_ORIGIN = 1ull << 63,
     ATH_FAULT_UNMAPPED = 1,        // kind: the page is missing (and no mapping fills it)
     ATH_FAULT_PERMISSION = 2,      // kind: the mapping does not allow the access
+    ATH_FAULT_BUS = 3,             // kind: the page is past the end of a resizable memory, or its pager is gone or is this domain
+    ATH_TAG_PAGE = 2,              // a Paged memory's hole, as a call on its pager (kernel origin): the thread, the page, 1, flags bit 0 write; the badge names the memory. Supply, then reply RESUME
     ATH_FAULT_WRITE = 1,           // flags bit 0
     ATH_VERDICT_RESUME = 0,        // run the instruction again
     ATH_VERDICT_RESUME_AT = 1,     // reply words: pc, [sp, [first argument register: x0, rdi]]; nothing else changes
