@@ -1,0 +1,71 @@
+// [BM] lease and windows through registers, on the host: the root lease needs the HARDWARE authority, a window is never over memory, and
+// a window maps as Device memory that no frame backs.
+import Testing
+@testable import AthanorCore
+
+extension Core {
+    @Suite struct HardwareTests {
+        nonisolated(unsafe) static var arenas: [UInt64] = [UInt64](repeating: 0, count: 32)
+        nonisolated(unsafe) static var table: UInt64 = 0, dom: UInt64 = 0, rec: UInt64 = 0
+        static func arena(_ k: Kind) -> UInt64 { arenas[Int(k.rawValue)] }
+        static func setup(authority: UInt64) -> UInt64 {
+            FrameTableTests.handoff(FrameTableTests.machine(freeMiB: 32)); _ = FrameTable.boot()
+            for k in [Kind.domain, .memory, .lease, .window] {
+                arenas[Int(k.rawValue)] = FrameTable.alloc()!
+                _ = Arena.format(at: arenas[Int(k.rawValue)], bytes: 4096, kind: k)
+            }
+            table = FrameTable.alloc()!
+            _ = CapTable.format(at: table, bytes: 4096)
+            rec = Domain.create()!
+            Domain.setAuthority(rec, authority)
+            let o = Arena.allocate(arena(.domain), data: rec)!
+            dom = CapTable.install(table, kind: .domain, index: o.index, objectGeneration: o.generation, rights: Rights(bits: Rights.manage.bits | Rights.grant.bits))!.raw
+            return dom
+        }
+        static func call(_ c: Call, _ a: UInt64...) -> SyscallResult {
+            let p = a + [UInt64](repeating: 0, count: 6 - a.count)
+            return Syscall.dispatch(table: table, arena: arena, number: UInt64(c.rawValue), p[0], p[1], p[2], p[3], p[4], p[5], domain: rec)
+        }
+
+        @Test func theRootLeaseNeedsTheHardwareAuthority() {
+            _ = Self.setup(authority: Domain.authorityLog)
+            #expect(Self.call(.lease, 0).status == .noRights)
+            _ = Self.setup(authority: Domain.authorityHardware)
+            let r = Self.call(.lease, 0)
+            #expect(r.status == .ok && r.r1 != 0)
+            #expect(Self.call(.lease, 7).status == .invalid)
+        }
+
+        @Test func aWindowIsInsideTheLeaseAndNeverOverMemory() {
+            _ = Self.setup(authority: Domain.authorityHardware)
+            let lease = Self.call(.lease, 0).r1
+            let device: UInt64 = 0x40_0000_0000
+            #expect(Self.call(.lease, 1, lease, device, 4096).status == .ok)
+            #expect(Self.call(.lease, 1, lease, device + 1, 4096).status == .invalid)                 // not page aligned
+            #expect(Self.call(.lease, 1, lease, device, 0).status == .invalid)
+            #expect(Self.call(.lease, 1, lease, Crucible.ramBase, 4096).status == .noRights)           // RAM
+            #expect(Self.call(.lease, 1, lease, Crucible.ramBase + 0x20_0000, 1 << 20).status == .noRights)
+            let narrow = Self.call(.capCopy, lease, UInt64(Rights.grant.bits)).r1                      // without MANAGE
+            #expect(Self.call(.lease, 1, narrow, device, 4096).status == .noRights)
+            #expect(Self.call(.lease, 1, Self.dom, device, 4096).status == .badHandle)                  // a Domain is not a lease
+        }
+
+        @Test func aWindowMapsAsDeviceMemoryWithNoFrameBehindIt() throws {
+            let d = Self.setup(authority: Domain.authorityHardware)
+            let lease = Self.call(.lease, 0).r1
+            let device: UInt64 = 0x40_0000_0000
+            let window = Self.call(.lease, 1, lease, device, 3 * 4096).r1
+            let free = FrameTable.freeFrames
+            #expect(Self.call(.vmMap, d, window, 0, 4096, 0, 4).status == .noRights)                   // never executable
+            #expect(Self.call(.vmMap, d, window, 2 * 4096, 2 * 4096, 0, 3).status == .invalid)         // past the window
+            let map = Self.call(.vmMap, d, window, 4096, 2 * 4096, 0, 3)
+            #expect(map.status == .ok)
+            #expect(Domain.fault(Self.rec, map.r1 + 4096, want: .write))
+            let t = try #require(Crucible.translate(Domain.root(Self.rec), map.r1 + 4096))
+            #expect(t.pa == device + 2 * 4096)
+            #expect(Self.call(.vmProtect, d, map.r1, 4096, 1).status == .ok)
+            #expect(Self.call(.vmUnmap, d, map.r1, 2 * 4096).status == .ok && Domain.mappingCount(Self.rec) == 0)
+            #expect(FrameTable.freeFrames + 4 >= free)                                                  // tables only: no object frames were held or freed
+        }
+    }
+}

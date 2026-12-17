@@ -117,18 +117,19 @@ enum ath_call : uint32_t {
     ATH_CALL_WAITSET_CREATE = 25,  // (0) -> set handle (GRANT, DESTROY, INSPECT, MANAGE, WAIT)
     ATH_CALL_WAITSET_WATCH = 26,   // (set, source, mask, cookie): mask 0 unwatches; a Signal source needs WAIT, an Endpoint REPLY, a Domain INSPECT (bit 0: the domain has ended; the domain is reaped when it fires)
     ATH_CALL_WAITSET_WAIT = 27,    // (set, buffer, capacity, deadline) -> count; events are 4 words: cookie, bits, kind | flags << 32 (1 = DEAD), 0
-    ATH_CALL_DOMAIN_CREATE = 28,   // (flags: bit 0 LOG, bit 1 MINT_EXEC; only what the caller holds) -> domain handle (GRANT, DESTROY, INSPECT, MANAGE, KILL)
+    ATH_CALL_DOMAIN_CREATE = 28,   // (flags: bit 0 LOG, bit 1 MINT_EXEC, bit 2 HARDWARE; only what the caller holds) -> domain handle (GRANT, DESTROY, INSPECT, MANAGE, KILL)
     ATH_CALL_DOMAIN_KILL = 29,     // (domain, code): ends the domain; needs KILL
     ATH_CALL_FAULT_BIND = 30,      // (domain, endpoint or badge with CALL; 0 unbinds): the domain's unfillable faults become calls on it; needs MANAGE
     ATH_CALL_DOMAIN_INFO = 31,     // (domain) -> state (0 live, 1 dying, 2 dead), exit code, live threads
     ATH_CALL_LOG_WRITE = 32,       // (buffer, length <= 256): bytes to the console; needs the LOG authority (domain_create flags, a0: 1 = LOG, only if the caller has it)
+    ATH_CALL_LEASE = 33,           // (op, a1, a2, a3): hardware, one call for the family. op 0 ROOT -> lease handle (GRANT, DESTROY, INSPECT, MANAGE), rsdp address; needs the HARDWARE authority (domain_create flags bit 2). op 1 WINDOW(lease, base, length) -> window handle (GRANT, DESTROY, INSPECT, MAP_READ, MAP_WRITE): pages inside the lease, none of them memory (RAM, the kernel, the handoff, the boot filesystem; `noRights` otherwise). vm_map of a window maps its pages as Device memory (never cached, never executable; offset and length in bytes into the window)
 };
 
 // The owner's ceiling (2026-12-17): at most 64 calls, numbers 1 to 64, none reused. A call past it needs the owner.
 enum : uint32_t {
     ATH_CALL_LIMIT = 64,
 };
-static_assert(ATH_CALL_LOG_WRITE <= ATH_CALL_LIMIT, "more calls than the ABI's ceiling");
+static_assert(ATH_CALL_LEASE <= ATH_CALL_LIMIT, "more calls than the ABI's ceiling");
 
 // A fault the kernel cannot fill is a call it makes on the faulting domain's fault endpoint (design 10 section 5): tag 0, 8 words (thread id,
 // kind, address, pc, sp, syndrome 0, syndrome 1, flags), and bit 63 of the words value the server's ipc_recv returns set (no ipc_call can set

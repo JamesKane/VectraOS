@@ -134,6 +134,7 @@ extension Crucible {
 
     private static func descriptor(_ pa: UInt64, _ access: Access) -> UInt64 {
         let ap: UInt64 = access.canWrite ? 1 << 6 : 3 << 6                   // EL0 read/write, or read-only for both
+        if access.isDevice { return pa | 3 | ap | (2 << 8) | (1 << 10) | (1 << 11) | (1 << 53) | (1 << 54) }     // attr 0 (Device-nGnRnE), outer-shareable, never executable
         return pa | 3 | (1 << 2) | ap | (3 << 8) | (1 << 10) | (1 << 11) | (1 << 53) | (access.canExec ? 0 : 1 << 54)   // normal, inner-shareable, AF, nG, never PXN-executable, UXN unless exec
     }
 

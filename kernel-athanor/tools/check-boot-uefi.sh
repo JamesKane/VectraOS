@@ -22,13 +22,13 @@ if [ "${ATHANOR_ARCH:-arm64}" = "amd64" ]; then
   qemu-system-x86_64 -machine q35 -accel tcg -cpu max -smp "$cores" -m 6G \
     -display none -monitor none -serial "file:$log" -no-reboot \
     -drive "if=pflash,format=raw,readonly=on,file=$edk2/ovmf/OVMF_CODE.fd" -drive "if=pflash,format=raw,file=$work/vars.raw" \
-    -drive "if=none,format=raw,file=fat:rw:$esp,id=esp" -device virtio-blk-pci,drive=esp >/dev/null 2>&1 &
+    -drive "if=none,format=raw,file=fat:rw:$esp,id=esp" -device virtio-blk-pci,drive=esp -device edu >/dev/null 2>&1 &
 else
   cp "$edk2/aarch64/vars-template-pflash.raw" "$work/vars.raw"
   qemu-system-aarch64 -machine virt,acpi=on,gic-version=3,virtualization=on -accel tcg -cpu max -smp "$cores" -m 6G \
     -display none -monitor none -serial "file:$log" -no-reboot \
     -drive "if=pflash,format=raw,readonly=on,file=$edk2/aarch64/QEMU_EFI-pflash.raw" -drive "if=pflash,format=raw,file=$work/vars.raw" \
-    -drive "if=none,format=raw,file=fat:rw:$esp,id=esp" -device virtio-blk-pci,drive=esp >/dev/null 2>&1 &
+    -drive "if=none,format=raw,file=fat:rw:$esp,id=esp" -device virtio-blk-pci,drive=esp -device edu >/dev/null 2>&1 &
 fi
 qpid=$!
 if [ -n "$bootfs" ]; then

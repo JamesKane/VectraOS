@@ -310,6 +310,13 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64) {
         if exitCode(of: s.domain) != 0x58 { die(174, domain) }
     }
     log("athanor: userboot: rc ran cat on /svc/*/status\n")
+    // Hardware: a program holding the HARDWARE authority finds a PCI device through leased windows.
+    let (hwChild, whyH) = spawn("athanor/hwprobe", me: domain, sched: sched.r1, faults: ep.r1, authority: 5)
+    if whyH != 0 { die(whyH + 210, domain) }
+    let probeStart = launch(hwChild)
+    if probeStart != 0 { die(probeStart + 220, domain) }
+    let probeExit = exitCode(of: hwChild.domain)
+    if probeExit != 0 { die(0x5000 + probeExit, domain) }
     die(Step.ok, domain)
 }
 

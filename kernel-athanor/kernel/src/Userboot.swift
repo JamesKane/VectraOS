@@ -41,7 +41,7 @@ func userbootSelfTest() {
     guard Kernel.boot() else { fail("arenas"); return }
     guard let dom = Domain.create(), let dobj = Arena.allocate(Kernel.arena(.domain), data: dom) else { fail("domain"); return }
     Domain.setIdentity(dom, index: dobj.index, parent: 0)
-    Domain.setAuthority(dom, Domain.authorityLog | Domain.authorityMintExec)
+    Domain.setAuthority(dom, Domain.authorityLog | Domain.authorityMintExec | Domain.authorityHardware)
     var segments: UInt64 = 0, p: UInt64 = 0
     while p < phnum {
         let ph = elf + phoff + p * 56

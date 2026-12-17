@@ -16,6 +16,7 @@ enum Domain {
     /// What the domain may do beyond its capabilities (bits a parent can only pass on if it has them): 1 LOG.
     static let authorityLog: UInt64 = 1
     static let authorityMintExec: UInt64 = 2
+    static let authorityHardware: UInt64 = 4
     private static let wAuthority: UInt64 = 489
     static func authority(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wAuthority * 8) }
     static func setAuthority(_ rec: UInt64, _ v: UInt64) { Crucible.writeWord(rec + wAuthority * 8, v) }
@@ -253,11 +254,32 @@ enum Domain {
         return (.ok, at)
     }
 
+    /// Maps `pages` pages of a window (physical pages from `firstPage`, `objectPages` of them) from page `offset`, as Device memory: present when
+    /// touched, no object held, no frame counted.
+    static func mapDevice(_ rec: UInt64, firstPage: UInt64, objectPages: UInt64, offset: UInt64, pages: UInt64, hint: UInt64,
+                          access: Access, ceiling: Access) -> (Status, UInt64) {
+        lock(rec); defer { unlock(rec) }
+        guard pages > 0, offset <= objectPages, pages <= objectPages - offset, access.bits & ~ceiling.bits == 0, access.bits != 0, !access.isWX else { return (.invalid, 0) }
+        guard pages <= (Crucible.userLimit - firstMappable) / pageBytes, hint & (pageBytes - 1) == 0, mappingCount(rec) < capacity else { return (.invalid, 0) }
+        let bytes = pages * pageBytes
+        let at: UInt64
+        if hint != 0 {
+            guard hint >= firstMappable, hint + bytes <= Crucible.userLimit, !overlaps(rec, hint, hint + bytes) else { return (.invalid, 0) }
+            at = hint
+        } else {
+            guard let g = gap(rec, bytes: bytes) else { return (.noMemory, 0) }
+            at = g
+        }
+        append(rec, Mapping(va: at, pages: pages, access: Access(bits: access.bits | Access.device.bits), ceiling: Access(bits: ceiling.bits | Access.device.bits),
+                            header: 0, offset: firstPage + offset))
+        return (.ok, at)
+    }
+
     /// Takes the pages of `[va, va + pages)` out of the address space: the machine unmaps them, the frames' mapping counts drop.
     private static func unmapPages(_ rec: UInt64, _ m: Mapping, from a: UInt64, to b: UInt64) {
         var v = a
         while v < b {
-            if let pa = Crucible.unmap(root(rec), v) { CoreFrames.dropMapRef(UInt32(truncatingIfNeeded: pa >> 12)) }
+            if let pa = Crucible.unmap(root(rec), v), !m.access.isDevice { CoreFrames.dropMapRef(UInt32(truncatingIfNeeded: pa >> 12)) }
             v += pageBytes
         }
     }
@@ -284,13 +306,13 @@ enum Domain {
             let lo = max(a, m.va), hi = min(b, m.end)
             unmapPages(rec, m, from: lo, to: hi)
             let left = lo > m.va, right = hi < m.end
-            if !left && !right { MemoryObject.release(m.header); remove(rec, i); continue }       // all of it: the slot now holds another one
+            if !left && !right { if !m.access.isDevice { MemoryObject.release(m.header) }; remove(rec, i); continue }       // all of it: the slot now holds another one
             if left {
                 var l = m; l.pages = (lo - m.va) / pageBytes
                 store(rec, i, l)
                 if right {
                     var r = m; r.va = hi; r.pages = (m.end - hi) / pageBytes; r.offset = m.offset + (hi - m.va) / pageBytes
-                    MemoryObject.hold(m.header); append(rec, r)
+                    if !m.access.isDevice { MemoryObject.hold(m.header) }; append(rec, r)
                 }
             } else {
                 var r = m; r.va = hi; r.pages = (m.end - hi) / pageBytes; r.offset = m.offset + (hi - m.va) / pageBytes
@@ -327,16 +349,17 @@ enum Domain {
             let m = mapping(rec, i)
             guard a < m.end && b > m.va else { i += 1; continue }
             let lo = max(a, m.va), hi = min(b, m.end)
-            var mid = m; mid.va = lo; mid.pages = (hi - lo) / pageBytes; mid.offset = m.offset + (lo - m.va) / pageBytes; mid.access = access
+            var mid = m; mid.va = lo; mid.pages = (hi - lo) / pageBytes; mid.offset = m.offset + (lo - m.va) / pageBytes
+            mid.access = m.access.isDevice ? Access(bits: access.bits | Access.device.bits) : access
             var v2 = lo
-            while v2 < hi { _ = Crucible.protect(root(rec), v2, access); v2 += pageBytes }      // pages not yet touched are not mapped: no-op
+            while v2 < hi { _ = Crucible.protect(root(rec), v2, mid.access); v2 += pageBytes }      // pages not yet touched are not mapped: no-op
             if lo > m.va {
                 var l = m; l.pages = (lo - m.va) / pageBytes
-                store(rec, i, l); MemoryObject.hold(m.header); append(rec, mid)
+                store(rec, i, l); if !m.access.isDevice { MemoryObject.hold(m.header) }; append(rec, mid)
             } else { store(rec, i, mid) }
             if hi < m.end {
                 var r = m; r.va = hi; r.pages = (m.end - hi) / pageBytes; r.offset = m.offset + (hi - m.va) / pageBytes
-                MemoryObject.hold(m.header); append(rec, r)
+                if !m.access.isDevice { MemoryObject.hold(m.header) }; append(rec, r)
             }
             i += 1
         }
@@ -353,6 +376,10 @@ enum Domain {
         let m = f.mapping
         guard m.access.bits & want.bits == want.bits else { return false }
         let page = va & ~(pageBytes - 1)
+        if m.access.isDevice {                                                                  // a window: the device's own page, no frame of ours
+            if Crucible.translate(root(rec), page) != nil { return true }
+            return Crucible.map(root(rec), page, (m.offset + (page - m.va) / pageBytes) << 12, m.access, tableFrame: { FrameTable.alloc() })
+        }
         let frame = CorePages.writable(m.header, m.offset + (page - m.va) / pageBytes)      // a hole is filled with a zeroed page
         guard frame != 0 else { return false }
         if Crucible.translate(root(rec), page) != nil { return true }                        // another core filled it first: the access was checked above, retry

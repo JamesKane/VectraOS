@@ -71,6 +71,8 @@ enum Syscall {
             guard a1 <= 256, UserMemory.readBytes(domain, a0, count: a1, to: Thread.messageAddress(caller)) else { return SyscallResult(status: .invalid) }
             Crucible.consoleWrite(Thread.messageAddress(caller), a1)
             return SyscallResult(status: .ok)
+        case .lease:
+            return Hardware.lease(table, arena, domain: domain, op: a0, a1, a2, a3)
         case .domainCreate:
             return domainCreate(table, arena, authority: a0 & Domain.authority(domain))
         case .domainInfo:
@@ -140,6 +142,9 @@ extension Syscall {
 
     static func vmMap(_ table: UInt64, _ arena: (Kind) -> UInt64, _ dom: UInt64, _ mem: UInt64, offset: UInt64, length: UInt64, hint: UInt64, prot: UInt64) -> SyscallResult {
         guard let want = access(prot), offset & (page - 1) == 0, length & (page - 1) == 0, length > 0 else { return SyscallResult(status: .invalid) }
+        if case .entry(let named) = CapTable.find(table, Handle(raw: mem), kind: nil, need: Rights(bits: 0)), named.kind == .window {
+            return Hardware.map(table, arena, dom: dom, window: mem, offset: offset, length: length, hint: hint, want: want)
+        }
         let (ds, d) = CapTable.resolve(table, Handle(raw: dom), kind: .domain, need: .manage, arena: arena)
         guard ds == .ok, let d else { return SyscallResult(status: ds) }
         defer { Arena.unpin(arena(.domain), d.index) }

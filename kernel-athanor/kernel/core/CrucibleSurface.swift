@@ -28,6 +28,9 @@ protocol CrucibleSurface {
 struct Access: Equatable {
     var bits: UInt8
     static let read = Access(bits: 1), write = Access(bits: 2), exec = Access(bits: 4)
+    /// Device memory (a window's): never cached, never executable. Not a user's choice: only a window's mapping carries it.
+    static let device = Access(bits: 8)
+    var isDevice: Bool { bits & 8 != 0 }
     static let none = Access(bits: 0)
     var canRead: Bool { bits & 1 != 0 }
     var canWrite: Bool { bits & 2 != 0 }

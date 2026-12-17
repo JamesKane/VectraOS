@@ -119,7 +119,7 @@ extension Crucible {
     }
 
     private static func entry(_ pa: UInt64, _ access: Access) -> UInt64 {
-        pa | present | userBit | 0x60 | (access.canWrite ? writableBit : 0) | (access.canExec ? 0 : nx)      // accessed and dirty set: the walker never writes them
+        pa | present | userBit | 0x60 | (access.isDevice ? 0x18 : 0) | (access.canWrite ? writableBit : 0) | (access.canExec ? 0 : nx)      // accessed and dirty set: the walker never writes them
     }
 
     static func map(_ root: UInt64, _ va: UInt64, _ pa: UInt64, _ access: Access, tableFrame: () -> UInt64?) -> Bool {
