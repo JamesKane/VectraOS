@@ -397,3 +397,15 @@ a build has. The core builds in the image (`tools/build-kernel.sh`) and on the h
 AthanorCoreTests`, 6 checks, three of them controls): a core file that names an `arch_` function fails the host build.
 The harness (`kernel/src`, from the spikes) still calls `arch_*` directly; each file moves behind `Crucible` in the slice
 that rewrites it. Surface so far: `ramBase` and `readWord`. No behaviour changed: the six ctests pass as before.
+
+**Slice 2a (2026-12-17): frames from the handoff's range table.** `core/FrameTable.swift`: one 16-byte `Frame` record per
+frame of the free and bootfs ranges (no records for holes, the kernel's own, or RAM the machine cannot map), the table at
+the start of the largest free range with its own frames reserved, a free stack, K.43 (a frame is zeroed before it is
+returned), refusal of a free of anything not allocated. Its size equals `Sizing.budget`'s frame table for the same map
+(checked at 128 MiB and 1 GiB). The Crucible gained `writeWord`, `zeroPage` and `mapDirect` (Translation): the arm64 one
+maps each range in 1 GiB blocks where a GiB is whole and 2 MiB blocks elsewhere, rounded in, never executable, splitting
+the read-only bootfs GiB so the RAM after bootfs is writable. In the image, the boot core builds the table and exercises
+it (256 frames dirtied, freed, retaken zeroed, freed): `athanor-uefi-boot` checks the line and a control expects a failure.
+Open for 2b: the higher-half kernel and the handoff passed in a register (amd64 needs both), per-core magazines (with
+the scheduler), the section index of 07 §4 (a sorted range list stands in), and the lower 3 GiB the board-layout kernel
+leaves device-mapped in this QEMU configuration.

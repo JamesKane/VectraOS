@@ -28,3 +28,34 @@ func reportHandoffMemory() {
         }
     }
 }
+
+/// Builds the core's frame table from the handoff (mapping the RAM it names) and exercises it: 256 frames taken and
+/// dirtied, given back, taken again and found zeroed (K.43), given back. The frames are chained through their own first
+/// word, so nothing else holds them. Boot core, once. Does nothing without a handoff.
+func bootFrameTable() {
+    guard hasLoader() else { return }
+    guard let t = FrameTable.boot() else {
+        console { putsRaw("athanor: frame table: NONE (no mapped free range could hold it)\n") }
+        return
+    }
+    var zeroed = true, taken: UInt64 = 0
+    var round = 0
+    while round < 2 {
+        var last: UInt64 = 0
+        taken = 0
+        while taken < 256, let pa = FrameTable.alloc() {
+            var w: UInt64 = 0
+            while w < 512 { if Crucible.readWord(pa + w * 8) != 0 { zeroed = false }; w += 1 }   // the second round finds zeros
+            Crucible.writeWord(pa, last); Crucible.writeWord(pa + 4088, ~0)                     // dirty it; chain the last one
+            last = pa; taken += 1
+        }
+        while last != 0 { let before = Crucible.readWord(last); if !FrameTable.free(last) { zeroed = false }; last = before }
+        round += 1
+    }
+    let ok = zeroed && taken == 256 && FrameTable.balanced && FrameTable.freeFrames == t.free
+    console {
+        putsRaw("athanor: frame table: "); putDecRaw(t.frames); putsRaw(" frames, "); putDecRaw(t.free); putsRaw(" free, ")
+        putDecRaw(FrameTable.reservedFrames); putsRaw(" reserved, table "); putDecRaw(t.tableBytes); putsRaw(" bytes at ")
+        putHexRaw(t.tableAddress); putsRaw(ok ? ", 256 frames taken, dirtied, freed, taken zeroed and freed, balanced\n" : ", EXERCISE FAILED\n")
+    }
+}

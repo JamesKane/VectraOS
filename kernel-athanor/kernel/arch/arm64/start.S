@@ -191,6 +191,7 @@ park:
 // read/write/execute (AP=01), never executed by the kernel (PXN), backed by USER_PA (milestone 2's shared address space;
 // domains replace it from milestone 3); QEMU only: [3, 4) GiB kernel-only RAM. AF, inner-shareable for normal.
 .section .data.l1_table, "aw", %progbits
+.globl l1_table
 .balign 4096
 l1_table:
     .quad   0x0000000000000000 | (1 << 0) | (0 << 2) | (1 << 10) | (2 << 8) | (1 << 53) | (1 << 54)

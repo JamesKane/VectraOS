@@ -81,3 +81,12 @@ struct HandoffSummary {
         UInt8(truncatingIfNeeded: Crucible.readWord(address & ~7) >> ((address & 7) * 8))
     }
 }
+
+extension Handoff {
+    /// The loader's range table (words 12 and 13): entry `i` is { base, size, type }.
+    static var rangeCount: UInt64 { word(13) }
+    static func range(_ i: UInt64) -> (base: UInt64, size: UInt64, type: UInt64) {
+        let at = word(12) + i * 24
+        return (Crucible.readWord(at), Crucible.readWord(at + 8), Crucible.readWord(at + 16) & 0xffff_ffff)
+    }
+}

@@ -249,3 +249,22 @@ arch_sgi:
     msr     S3_0_C12_C11_5, x2               // ICC_SGI1R_EL1
     isb
     ret
+
+// ---- slice 2: the direct map ----
+// The boot page table and a pool of table pages for the direct map's 2 MiB leaves (zeroed with .bss; the Swift side
+// counts what it has used). Assembly because Swift cannot place a page-aligned static.
+.globl arch_l1_table
+arch_l1_table:
+    adrp    x0, l1_table
+    add     x0, x0, :lo12:l1_table
+    ret
+.globl arch_dmap_pool
+arch_dmap_pool:
+    adrp    x0, dmap_pool
+    add     x0, x0, :lo12:dmap_pool
+    ret
+.section .bss.dmap_pool, "aw", %nobits
+.balign 4096
+dmap_pool:
+    .space  4096 * 16
+.text

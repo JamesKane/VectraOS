@@ -1,0 +1,171 @@
+// [BM] The frame table (Athanor design 04 §2, 07 §4): one 16-byte record per 4 KiB frame of the RAM the loader left to the
+// kernel, built at boot from the handoff's range table, sized by that RAM and nothing else. Holes take no records.
+// Free ranges (type 1) and bootfs's (type 11, kept reserved: userboot maps it) have records; the kernel's own (type 9)
+// and every other range have none. The table sits at the start of the largest free range, its own frames reserved.
+//
+// The record is lib/memory's `Frame` (S7 measured it); a frame is named by its physical address, and its link is the next
+// free frame's number (address >> 12; frame 0 means none, so RAM at address 0 is never handed out).
+// This is the single-core form: a free stack, no lock. The per-core magazines and the allocator lock come with the
+// scheduler (design 07 §5.2); the sharer and mapping counts come with the memory objects that own them.
+// Tests: kernel/tests/FrameTableTests.swift. K.43: `alloc` zeroes the frame before it returns it.
+
+enum FrameTable {
+    static let pageBytes: UInt64 = 4096
+    static let recordBytes: UInt64 = 16
+    static let maxRanges: UInt64 = 64
+    static let magic: UInt64 = 0x4652_4d54_424c_0001
+
+    // The header page, which is the first page of the table's own memory.
+    private static let wMagic: UInt64 = 0, wFreeHead: UInt64 = 1, wFree: UInt64 = 2, wAllocated: UInt64 = 3
+    private static let wReserved: UInt64 = 4, wTotal: UInt64 = 5, wRanges: UInt64 = 6, wRecordBytes: UInt64 = 7
+    private static let firstRange: UInt64 = 8       // then 3 words a range: first frame address, frame count, records address
+
+    nonisolated(unsafe) private static var header: UInt64 = 0
+
+    private static func hword(_ w: UInt64) -> UInt64 { Crucible.readWord(unsafe header + w * 8) }
+    private static func put(_ w: UInt64, _ v: UInt64) { Crucible.writeWord(unsafe header + w * 8, v) }
+    @inline(__always) private static func up(_ x: UInt64) -> UInt64 { (x + pageBytes - 1) & ~(pageBytes - 1) }
+
+    /// What boot did: the table's address and size, for the memory manager to reserve and for a report.
+    struct Booted {
+        var tableAddress: UInt64
+        var tableBytes: UInt64
+        var recordBytes: UInt64      // the records alone (the header page is the rest)
+        var frames: UInt64
+        var free: UInt64
+    }
+
+    /// The part of a range the kernel can use: page aligned, and mapped by the Crucible (which may round it in).
+    private static func usable(_ base: UInt64, _ size: UInt64, isBootfs: Bool) -> (UInt64, UInt64)? {
+        let start = up(base), end = (base + size) & ~(pageBytes - 1)
+        guard end > start, let m = Crucible.mapDirect(start, end - start, writable: !isBootfs) else { return nil }
+        return (m.base, m.base + m.size)
+    }
+
+    // MARK: boot
+
+    /// Builds the table from the handoff's range table. `nil` without a handoff, with no free range big enough to hold the
+    /// table, or with more ranges than the header holds.
+    static func boot() -> Booted? {
+        guard Handoff.isPresent else { return nil }
+        // Pass 1: the ranges that get records, page aligned, and the largest free one.
+        var ranges: UInt64 = 0, frames: UInt64 = 0, records: UInt64 = 0
+        var bestSize: UInt64 = 0, bestBase: UInt64 = 0
+        var i: UInt64 = 0
+        while i < Handoff.rangeCount {
+            let r = Handoff.range(i)
+            i += 1
+            guard r.type == Handoff.rangeFree || r.type == Handoff.rangeBootfs else { continue }
+            guard let (start, end) = usable(r.base, r.size, isBootfs: r.type == Handoff.rangeBootfs) else { continue }
+            ranges += 1
+            frames += (end - start) / pageBytes
+            records += up((end - start) / pageBytes * recordBytes)
+            if r.type == Handoff.rangeFree && end - start > bestSize { bestSize = end - start; bestBase = start }
+        }
+        guard ranges > 0, ranges <= maxRanges, frames > 0 else { return nil }
+        let bytes = pageBytes + records
+        guard bestSize >= bytes else { return nil }
+        let table = bestBase
+        unsafe header = table
+        put(wMagic, magic); put(wRanges, ranges); put(wTotal, frames); put(wRecordBytes, records)
+        put(wFree, 0); put(wAllocated, 0); put(wReserved, 0); put(wFreeHead, 0)
+
+        // Pass 2: the range index, then every record. Records are written in address order; the free stack is built in
+        // reverse (highest first) so the lowest frame is handed out first.
+        var n: UInt64 = 0, at = table + pageBytes
+        i = 0
+        while i < Handoff.rangeCount {
+            let r = Handoff.range(i)
+            i += 1
+            guard r.type == Handoff.rangeFree || r.type == Handoff.rangeBootfs else { continue }
+            guard let (start, end) = usable(r.base, r.size, isBootfs: r.type == Handoff.rangeBootfs) else { continue }
+            let count = (end - start) / pageBytes
+            let w = firstRange + n * 3
+            put(w, start); put(w + 1, count)
+            put(w + 2, at | (r.type == Handoff.rangeBootfs ? 1 : 0))   // the records' address is page aligned: bit 0 says bootfs
+            at += up(count * recordBytes)
+            n += 1
+        }
+        var reserved: UInt64 = 0, free: UInt64 = 0, head: UInt64 = 0
+        var k = ranges
+        while k > 0 {
+            k -= 1
+            let w = firstRange + k * 3
+            let start = hword(w), count = hword(w + 1), tag = hword(w + 2)
+            let records = tag & ~1, isBootfs = tag & 1 != 0
+            var f = count
+            while f > 0 {
+                f -= 1
+                let pa = start + f * pageBytes
+                let a = records + f * recordBytes
+                let inTable = pa >= table && pa < table + bytes
+                if isBootfs || inTable {
+                    Crucible.writeWord(a, 0); Crucible.writeWord(a + 8, UInt64(FrameState.reserved.rawValue) << 48)
+                    reserved += 1
+                } else {
+                    Crucible.writeWord(a, 0); Crucible.writeWord(a + 8, (head & 0xffff_ffff) | UInt64(FrameState.free.rawValue) << 48)
+                    head = pa >> 12; free += 1
+                }
+            }
+        }
+        put(wFreeHead, head); put(wFree, free); put(wReserved, reserved)
+        return Booted(tableAddress: table, tableBytes: bytes, recordBytes: records, frames: frames, free: free)
+    }
+
+    // MARK: lookup
+
+    /// The record of the frame at `pa`, or 0 when no range holds it (a hole, the kernel's, unaligned).
+    private static func recordAddress(_ pa: UInt64) -> UInt64 {
+        guard unsafe header != 0, pa & (pageBytes - 1) == 0 else { return 0 }
+        var lo: UInt64 = 0, hi = hword(wRanges)         // the ranges are sorted: binary search
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            let w = firstRange + mid * 3
+            let start = hword(w), count = hword(w + 1)
+            if pa < start { hi = mid }
+            else if pa >= start + count * pageBytes { lo = mid + 1 }
+            else { return (hword(w + 2) & ~1) + (pa - start) / pageBytes * recordBytes }
+        }
+        return 0
+    }
+
+    static func state(of pa: UInt64) -> FrameState? {
+        let a = recordAddress(pa)
+        guard a != 0 else { return nil }
+        return FrameState(rawValue: UInt8(truncatingIfNeeded: Crucible.readWord(a + 8) >> 48))
+    }
+
+    // MARK: allocation
+
+    /// The next free frame, zeroed (K.43), or `nil` when none is left.
+    static func alloc() -> UInt64? {
+        let head = hword(wFreeHead)
+        guard head != 0 else { return nil }
+        let pa = head << 12
+        let a = recordAddress(pa)
+        let next = Crucible.readWord(a + 8) & 0xffff_ffff
+        put(wFreeHead, next); put(wFree, hword(wFree) - 1); put(wAllocated, hword(wAllocated) + 1)
+        Crucible.writeWord(a, 0); Crucible.writeWord(a + 8, UInt64(FrameState.allocated.rawValue) << 48)
+        Crucible.zeroPage(pa)
+        return pa
+    }
+
+    /// Gives an allocated frame back. A frame that is not allocated (free, reserved, in a hole) is refused: `false`.
+    @discardableResult static func free(_ pa: UInt64) -> Bool {
+        let a = recordAddress(pa)
+        guard a != 0, Crucible.readWord(a + 8) >> 48 == UInt64(FrameState.allocated.rawValue) else { return false }
+        let head = hword(wFreeHead)
+        Crucible.writeWord(a + 8, (head & 0xffff_ffff) | UInt64(FrameState.free.rawValue) << 48)
+        put(wFreeHead, pa >> 12); put(wFree, hword(wFree) + 1); put(wAllocated, hword(wAllocated) - 1)
+        return true
+    }
+
+    // MARK: counts
+
+    static var total: UInt64 { hword(wTotal) }
+    static var freeFrames: UInt64 { hword(wFree) }
+    static var allocatedFrames: UInt64 { hword(wAllocated) }
+    static var reservedFrames: UInt64 { hword(wReserved) }
+    /// Every frame is in exactly one state.
+    static var balanced: Bool { freeFrames + allocatedFrames + reservedFrames == total }
+}

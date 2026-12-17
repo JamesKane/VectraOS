@@ -3,7 +3,8 @@
 import Testing
 @testable import AthanorCore
 
-@Suite(.serialized) struct HandoffTests {
+extension Core {
+@Suite struct HandoffTests {
     static let ram: UInt64 = 0x4000_0000
     static let table = ram + 0x11000
     static let cmdline = ram + 0x10100
@@ -85,4 +86,5 @@ import Testing
         let h = try #require(HandoffSummary.read())
         #expect(h.bootfsRanged == false)
     }
+}
 }

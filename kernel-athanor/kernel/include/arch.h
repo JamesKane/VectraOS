@@ -61,3 +61,7 @@ void arch_sgi(uint64_t mpidr);
 void arch_dc_cvac(uint64_t address, uint64_t length);
 void arch_dc_ivac(uint64_t address, uint64_t length);
 void arch_dsb_sy(void);
+
+// Slice 2: the direct map. The boot level-1 table, and a pool of 16 zeroed pages for level-2 tables (4096 bytes each).
+uint64_t arch_l1_table(void);
+uint64_t arch_dmap_pool(void);

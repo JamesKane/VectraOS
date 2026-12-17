@@ -11,4 +11,13 @@ protocol CrucibleSurface {
     static var ramBase: UInt64 { get }
     /// One aligned 64-bit word of memory the kernel can read: the loader's handoff, a range table, bootfs.
     static func readWord(_ address: UInt64) -> UInt64
+    /// One aligned 64-bit word of memory the kernel can write.
+    static func writeWord(_ address: UInt64, _ value: UInt64)
+    /// Zero one 4 KiB page of physical memory (K.43: a frame is zeroed before a domain can see it).
+    static func zeroPage(_ address: UInt64)
+    /// Translation: make RAM `[base, base + size)` readable (and, when `writable`, writable) by the kernel at its own address,
+    /// never executable.
+    /// Returns the part the kernel can now use (the machine may map in coarser units than 4 KiB, and drops what it cannot
+    /// map), or `nil` when none of it. Mapping what is already mapped is not an error: the same call twice returns the same.
+    static func mapDirect(_ base: UInt64, _ size: UInt64, writable: Bool) -> (base: UInt64, size: UInt64)?
 }
