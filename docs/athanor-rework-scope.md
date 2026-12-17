@@ -610,3 +610,9 @@ the domain made, including child domains. The record and table go with the arena
 thread's address space (`Crucible.activateBoot`) before it counts the thread out, so the tables can be freed. Mapping limit per domain: 120.
 Not yet: budgets (`charge()`), the fault endpoint, EXITED/DEAD events for watchers, a kill racing `thread_create` into a dying domain
 beyond the state check. Tests: host `KillTests` (5).
+
+### Slice 8b (2026-12-17): log_write
+
+`log_write(buffer, length <= 256)` (32): bytes to the console, whole under the console lock. It needs the LOG authority, a bit on the domain
+record that `domain_create(flags)` passes on only if the caller has it (the root domain has it). It reads user bytes at any alignment
+through `UserMemory.readBytes`. Tests: host `LogTests`.

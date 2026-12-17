@@ -13,6 +13,11 @@ enum Domain {
     static let capacity: UInt64 = 120
     // Lifecycle words, after the mappings: state (0 live, 1 dying, 2 dead), exit code, live threads, own arena index + 1, parent index + 1.
     private static let wState: UInt64 = 484, wExitCode: UInt64 = 485, wLive: UInt64 = 486, wSelf: UInt64 = 487, wParent: UInt64 = 488
+    /// What the domain may do beyond its capabilities (bits a parent can only pass on if it has them): 1 LOG.
+    static let authorityLog: UInt64 = 1
+    private static let wAuthority: UInt64 = 489
+    static func authority(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wAuthority * 8) }
+    static func setAuthority(_ rec: UInt64, _ v: UInt64) { Crucible.writeWord(rec + wAuthority * 8, v) }
     static func state(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wState * 8) }
     static func setState(_ rec: UInt64, _ v: UInt64) { Crucible.writeWord(rec + wState * 8, v) }
     static func exitCode(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wExitCode * 8) }

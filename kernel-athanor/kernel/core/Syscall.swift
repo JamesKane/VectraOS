@@ -65,8 +65,13 @@ enum Syscall {
             return domainKill(table, arena, h, code: a1)
         case .faultBind:
             return SyscallResult(status: .unsupported)         // the fault endpoint comes with the supervisor (slice 8c)
+        case .logWrite:
+            guard caller != 0, Domain.authority(domain) & Domain.authorityLog != 0 else { return SyscallResult(status: .noRights) }
+            guard a1 <= 256, UserMemory.readBytes(domain, a0, count: a1, to: Thread.messageAddress(caller)) else { return SyscallResult(status: .invalid) }
+            Crucible.consoleWrite(Thread.messageAddress(caller), a1)
+            return SyscallResult(status: .ok)
         case .domainCreate:
-            return domainCreate(table, arena)
+            return domainCreate(table, arena, authority: a0 & Domain.authority(domain))
         case .domainInfo:
             return domainInfo(table, arena, h)
         case .waitsetCreate:
@@ -277,10 +282,11 @@ extension Syscall {
     static let killRight = Rights(bits: 1 << 8)
 
     /// domain_create(): an empty domain (an empty address space and a capability table) owned by the caller; the handle may manage, kill and inspect it.
-    static func domainCreate(_ table: UInt64, _ arena: (Kind) -> UInt64) -> SyscallResult {
+    static func domainCreate(_ table: UInt64, _ arena: (Kind) -> UInt64, authority: UInt64 = 0) -> SyscallResult {
         guard let rec = Domain.create() else { return SyscallResult(status: .noMemory) }
         guard let made = Arena.allocate(arena(.domain), data: rec, owner: CapTable.owner(table)) else { Domain.destroy(rec); return SyscallResult(status: .noMemory) }
         Domain.setIdentity(rec, index: made.index, parent: CapTable.owner(table))
+        Domain.setAuthority(rec, authority)
         let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.manage.bits | killRight.bits)
         guard let h = CapTable.install(table, kind: .domain, index: made.index, objectGeneration: made.generation, rights: rights) else {
             Arena.destroy(arena(.domain), made.index)

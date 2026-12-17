@@ -77,6 +77,8 @@ protocol CrucibleContext {
     static func activate(_ root: UInt64)
     /// This core stops using any domain's address space (it runs on the kernel's own), so that space can be freed.
     static func activateBoot()
+    /// `count` bytes at a kernel address, to the console (whole: lines from different cores do not mix inside one call).
+    static func consoleWrite(_ kernelAddress: UInt64, _ count: UInt64)
     /// A thread blocked in a call will issue it again when it next runs (its saved pc moves back over the call instruction).
     static func restartCall(_ frame: UInt64)
 }

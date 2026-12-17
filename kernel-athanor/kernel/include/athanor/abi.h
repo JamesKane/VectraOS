@@ -122,13 +122,14 @@ enum ath_call : uint32_t {
     ATH_CALL_DOMAIN_KILL = 29,     // (domain, code): ends the domain; needs KILL
     ATH_CALL_FAULT_BIND = 30,      // (target, endpoint)
     ATH_CALL_DOMAIN_INFO = 31,     // (domain) -> state (0 live, 1 dying, 2 dead), exit code, live threads
+    ATH_CALL_LOG_WRITE = 32,       // (buffer, length <= 256): bytes to the console; needs the LOG authority (domain_create flags, a0: 1 = LOG, only if the caller has it)
 };
 
 // The owner's ceiling (2026-12-17): at most 64 calls, numbers 1 to 64, none reused. A call past it needs the owner.
 enum : uint32_t {
     ATH_CALL_LIMIT = 64,
 };
-static_assert(ATH_CALL_DOMAIN_INFO <= ATH_CALL_LIMIT, "more calls than the ABI's ceiling");
+static_assert(ATH_CALL_LOG_WRITE <= ATH_CALL_LIMIT, "more calls than the ABI's ceiling");
 
 // ipc_call, ipc_recv and ipc_reply_recv take the SHORT FRAME (owner, 2026-12-17): they may clobber the callee-saved registers
 // (arm64 x19 to x29; amd64 rbx, rbp, r12 to r15), so a thread blocked in one has them undefined and debug_regs_get reports zero.

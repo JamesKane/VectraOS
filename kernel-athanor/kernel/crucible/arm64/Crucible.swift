@@ -194,6 +194,12 @@ extension Crucible {
     static func activate(_ root: UInt64) { arch_set_ttbr0(root) }
     /// Back to the boot table (ASID 0).
     static func activateBoot() { arch_set_ttbr0(arch_l1_table()) }
+    static func consoleWrite(_ a: UInt64, _ count: UInt64) {
+        console {
+            var i: UInt64 = 0
+            while i < count { putc(UInt8(truncatingIfNeeded: readWord((a + i) & ~7) >> (((a + i) & 7) * 8))); i += 1 }
+        }
+    }
 }
 
 // MARK: cores and context. A frame is the trap's saved state: x0 to x30, sp, elr, spsr (34 words; x0 is argument 0 and the status).

@@ -21,6 +21,20 @@ enum UserMemory {
         return true
     }
 
+    /// `count` bytes (at most 256) from `domain`'s `va`, any alignment, into the kernel at `to` (8-aligned). `false`: not readable.
+    static func readBytes(_ domain: UInt64, _ va: UInt64, count: UInt64, to: UInt64) -> Bool {
+        guard count <= 256, va >= Domain.firstMappable, va + count <= Crucible.userLimit else { return false }
+        var i: UInt64 = 0
+        while i < count {
+            guard let pa = physical(domain, va + i, .read) else { return false }
+            let b = (Crucible.readWord(pa & ~7) >> ((pa & 7) * 8)) & 0xff
+            let w = to + (i & ~7)
+            Crucible.writeWord(w, (Crucible.readWord(w) & ~(0xff << ((i & 7) * 8))) | b << ((i & 7) * 8))
+            i += 1
+        }
+        return true
+    }
+
     /// `words` words from the kernel at `from` into `domain`'s `va`.
     static func write(_ domain: UInt64, _ va: UInt64, words: UInt64, from: UInt64) -> Bool {
         guard va & 7 == 0, words <= 512, va >= Domain.firstMappable, va + words * 8 <= Crucible.userLimit else { return false }
