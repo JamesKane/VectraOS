@@ -17,6 +17,18 @@ void arch_invlpg(uint64_t address);
 void arch_set_cr3(uint64_t root);
 uint64_t arch_rdtsc(void);
 void arch_pause(void);
+void arch_sync_icache(uint64_t address, uint64_t length);
+uint64_t arch_abi_blob_start(void);
+uint64_t arch_abi_blob_end(void);
+uint64_t arch_vm_blob_start(void);
+uint64_t arch_vm_blob_end(void);
+uint64_t arch_cr2(void);
+void arch_cpu_init(uint64_t core);                // this core's GDT, TSS, IDT, GS and `syscall` MSRs
+void arch_idt_init(void);                       // the IDT, once
+uint64_t arch_core_index(void);
+void arch_run_frame(uint64_t frame);            // leaves for user mode on a frame; returns when arch_leave_user runs
+void arch_run_user(uint64_t entry, uint64_t user_sp);
+void arch_leave_user(void) __attribute__((noreturn));
 #else
 
 uint64_t arch_core_index(void);                 // MPIDR_EL1.Aff0 (QEMU virt: the cpu number)

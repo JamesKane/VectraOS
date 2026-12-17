@@ -13,6 +13,8 @@ func coreCount() -> UInt64 { hasLoader() ? min(loaderWord(3), UInt64(maxCores)) 
 
 @_cdecl("kernel_main")
 public func kernelMain(_ core: UInt64) {
+    arch_idt_init()
+    arch_cpu_init(0)
     if hasLoader() { uartBase = loaderWord(1) }
     console {
         if hasLoader() {
@@ -24,6 +26,8 @@ public func kernelMain(_ core: UInt64) {
     }
     reportHandoffMemory()
     bootFrameTable()
+    abiSelfTest()
+    vmSelfTest()
     console { putsRaw("athanor: amd64 slice 1 done\n") }
     arch_halt()
 }

@@ -95,7 +95,7 @@ extension Crucible {
         let boot = arch_boot_pdpt()
         var i: UInt64 = 0
         while i < 128 { writeWord(top + i * 8, readWord(boot + i * 8)); i += 1 }      // the kernel's own mappings
-        writeWord(pml4, top | present | writableBit)
+        writeWord(pml4, top | present | writableBit | userBit)
         return pml4
     }
 

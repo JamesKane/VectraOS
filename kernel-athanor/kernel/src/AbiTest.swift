@@ -6,7 +6,11 @@ import KernelC
 nonisolated(unsafe) var abiMode: UInt64 = 0
 nonisolated(unsafe) var abiTable: UInt64 = 0
 nonisolated(unsafe) var abiArena: UInt64 = 0
+#if arch(x86_64)
+let abiUserBase: UInt64 = 0x20_0000_0000, abiUserData: UInt64 = 0x20_0010_0000      // the user window's first GiB, which start.S maps onto the user block
+#else
 let abiUserBase: UInt64 = 0x8000_0000, abiUserData: UInt64 = 0x8010_0000
+#endif
 
 /// Boot core, once, after the frame table. Does nothing without one (QEMU's -kernel has no handoff, so no frames from it).
 func abiSelfTest() {
@@ -23,8 +27,8 @@ func abiSelfTest() {
     abiTable = tablePage; abiArena = arenaPage
     let start = arch_abi_blob_start(), bytes = arch_abi_blob_end() &- start
     var i: UInt64 = 0
-    while i < bytes { wr(abiUserBase + i, rd(start + i)); i += 8 }
-    wr(abiUserData, h.raw); wr(abiUserData + 8, hd.raw)
+    while i < bytes { Crucible.writeWord(abiUserBase + i, Crucible.readWord(start + i)); i += 8 }
+    Crucible.writeWord(abiUserData, h.raw); Crucible.writeWord(abiUserData + 8, hd.raw)
     arch_sync_icache(abiUserBase, bytes)
     abiMode = 1
     arch_run_user(abiUserBase, abiUserBase + 0x20_0000)
@@ -33,14 +37,15 @@ func abiSelfTest() {
 }
 
 /// An `svc` from the test program: number in x8, arguments x0..x2, status in x0, results x1..x3.
-func abiSyscall(_ frame: UnsafeMutablePointer<UInt64>) {
-    let number = unsafe frame[8]
+func abiSyscall(_ frame: UInt64) {
+    let number = Crucible.callNumber(frame)
     if number == 0xff {                                       // the test's report; not part of the ABI
-        let passed = unsafe frame[0], total = unsafe frame[1]
+        let passed = Crucible.argument(frame, 0), total = Crucible.argument(frame, 1)
         if abiMode == 2 { console { putsRaw("athanor: EL0 address space: "); putDecRaw(passed); putsRaw(" of "); putDecRaw(total); putsRaw(" checks passed\n") }; arch_leave_user() }
         console { putsRaw("athanor: EL0 ABI test: "); putDecRaw(passed); putsRaw(" of "); putDecRaw(total); putsRaw(" checks passed\n") }
         arch_leave_user()
     }
-    let r = Syscall.dispatch(table: abiTable, arena: { _ in abiArena }, number: number, unsafe frame[0], unsafe frame[1], unsafe frame[2], unsafe frame[3], unsafe frame[4], unsafe frame[5])
-    unsafe frame[0] = UInt64(r.status.rawValue); unsafe frame[1] = r.r1; unsafe frame[2] = r.r2; unsafe frame[3] = r.r3
+    let r = Syscall.dispatch(table: abiTable, arena: { _ in abiArena }, number: number, Crucible.argument(frame, 0), Crucible.argument(frame, 1),
+                             Crucible.argument(frame, 2), Crucible.argument(frame, 3), Crucible.argument(frame, 4), Crucible.argument(frame, 5))
+    Crucible.setResult(frame, 0, UInt64(r.status.rawValue)); Crucible.setResult(frame, 1, r.r1); Crucible.setResult(frame, 2, r.r2); Crucible.setResult(frame, 3, r.r3)
 }

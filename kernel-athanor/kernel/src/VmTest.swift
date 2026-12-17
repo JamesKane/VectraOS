@@ -50,11 +50,14 @@ func vmSelfTest() {
 }
 
 /// A data abort from the program: fill the page if a mapping allows the access, else refuse it and step over the instruction.
-func vmFault(_ frame: UnsafeMutablePointer<UInt64>, esr: UInt64) {
-    let write = esr & (1 << 6) != 0
-    let dfsc = esr & 0x3f
-    let translation = dfsc >= 4 && dfsc <= 7
-    if translation, Domain.fault(vmDomain, arch_far() & ~4095, want: write ? .write : .read) { return }
+func vmFault(_ frame: UInt64, address: UInt64, write: Bool, translation: Bool) {
+    if translation, Domain.fault(vmDomain, address & ~4095, want: write ? .write : .read) { return }
     vmRefused += 1
-    unsafe frame[32] = unsafe frame[32] &+ 4                  // elr: past the faulting load or store
+    Crucible.setProgramCounter(frame, Crucible.programCounter(frame) &+ faultStep)       // past the faulting load or store
 }
+
+#if arch(x86_64)
+let faultStep: UInt64 = 3             // the blob's faulting instructions are all 3 bytes
+#else
+let faultStep: UInt64 = 4
+#endif

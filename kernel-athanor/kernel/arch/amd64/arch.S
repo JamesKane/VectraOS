@@ -65,3 +65,29 @@ arch_set_cr3:
 arch_boot_pml4:
     lea     boot_pml4(%rip), %rax
     ret
+
+.globl arch_sync_icache
+arch_sync_icache:
+    ret
+
+.globl arch_abi_blob_start
+arch_abi_blob_start:
+    lea     abi_blob_start(%rip), %rax
+    ret
+.globl arch_abi_blob_end
+arch_abi_blob_end:
+    lea     abi_blob_end(%rip), %rax
+    ret
+.globl arch_vm_blob_start
+arch_vm_blob_start:
+    lea     vm_blob_start(%rip), %rax
+    ret
+.globl arch_vm_blob_end
+arch_vm_blob_end:
+    lea     vm_blob_end(%rip), %rax
+    ret
+
+.globl arch_cr2
+arch_cr2:
+    mov     %cr2, %rax
+    ret

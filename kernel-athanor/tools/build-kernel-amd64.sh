@@ -10,15 +10,15 @@ out="${ATHANOR_OUT:-$here/build/kernel-amd64}"; mkdir -p "$out"
 ram=0x100000000
 extra=(); if [ "${1:-}" = "--" ]; then shift; extra=("$@"); fi
 cflags=(-target x86_64-unknown-none-elf -mno-red-zone -mgeneral-regs-only -fPIE -ffreestanding -O2 -DRAM_BASE=$ram -I "$here/kernel/include")
-for s in start arch; do "$tc/clang" "${cflags[@]}" -c "$here/kernel/arch/amd64/$s.S" -o "$out/$s.o"; done
+for s in start arch trap abi_test vm_test; do "$tc/clang" "${cflags[@]}" -c "$here/kernel/arch/amd64/$s.S" -o "$out/$s.o"; done
 "$tc/swiftc" -target x86_64-unknown-none-elf -enable-experimental-feature Embedded -enable-experimental-feature Lifetimes \
   -parse-as-library -wmo -Osize -strict-memory-safety -Werror StrictMemorySafety -Werror EmbeddedRestrictions \
   -Wwarning PerformanceHints -enforce-exclusivity=unchecked -Xfrontend -function-sections -Xfrontend -disable-stack-protector -module-name Kernel \
   -Xcc -mno-red-zone -Xcc -mno-sse -Xcc -mno-mmx -Xcc -fPIE -I "$here/kernel/include" \
   -c "$here"/lib/ring/src/Memory.swift "$here"/lib/object/src/*.swift "$here"/lib/memory/src/*.swift "$here"/lib/stream/src/*.swift \
   "$here"/kernel/core/*.swift "$here"/kernel/crucible/amd64/*.swift "$here"/kernel/src-amd64/*.swift \
-  "$here"/kernel/src/Console.swift "$here"/kernel/src/HandoffReport.swift ${extra[@]+"${extra[@]}"} \
+  "$here"/kernel/src/Console.swift "$here"/kernel/src/HandoffReport.swift "$here"/kernel/src/AbiTest.swift "$here"/kernel/src/VmTest.swift ${extra[@]+"${extra[@]}"} \
   -o "$out/kernel.o"
 "$tc/ld.lld" -nostdlib --gc-sections --defsym=RAM_BASE=$ram -T "$here/kernel/arch/amd64/link.ld" -o "$out/athanor.elf" \
-  "$out/start.o" "$out/arch.o" "$out/kernel.o"
+  "$out/start.o" "$out/arch.o" "$out/trap.o" "$out/abi_test.o" "$out/vm_test.o" "$out/kernel.o"
 echo "built $out/athanor.elf"

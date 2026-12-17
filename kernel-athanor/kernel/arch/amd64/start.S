@@ -36,8 +36,10 @@ _start:
     inc     %ecx
     cmp     $7, %ecx
     jb      1b
+    movabs  $0x140000087, %rax                // PDPT[128], the user window's first GiB: the second GiB of RAM (the user block), user-accessible, executable
+    mov     %rax, 128 * 8(%rdi)
     lea     boot_pdpt(%rip), %rax
-    or      $3, %rax
+    or      $7, %rax                         // present, writable, user (the leaves below say who may)
     lea     boot_pml4(%rip), %rdi
     mov     %rax, (%rdi)
     // Long-mode controls: NXE (execute-disable in the tables), WP; the GDT; then the new tables.
@@ -72,20 +74,6 @@ arch_halt:
     cli
 1:  hlt
     jmp     1b
-
-.section .rodata
-.balign 16
-gdt:
-    .quad   0                                // 0x00
-    .quad   0x00af9a000000ffff               // 0x08 kernel code, 64-bit
-    .quad   0x00cf92000000ffff               // 0x10 kernel data
-    .quad   0x00cff2000000ffff               // 0x18 (user data for a 32-bit sysret; unused)
-    .quad   0x00cff2000000ffff               // 0x20 user data
-    .quad   0x00affa000000ffff               // 0x28 user code, 64-bit
-gdt_end:
-gdt_descriptor:
-    .word   gdt_end - gdt - 1
-    .quad   gdt
 
 .section .bss
 .balign 4096
