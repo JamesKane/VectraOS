@@ -362,3 +362,31 @@ agent at a time.
 5. **A gap found late.** §5 was read from the design text and Croi's
    tree, not from every call site. The per-call map in phase 0 is what
    closes it.
+
+## 12. The goal and its plan (the owner, 2026-12-17)
+
+**Goal:** complete the Athanor implementation for arm64 and amd64 in QEMU. Design decisions go to Fable and, where
+the choice is not clear, to the owner (answers below are the owner's).
+
+1. **Done means phases 1 to 3 on both arches, plus one desktop boot without Venus.** Every call in Athanor's `00` §6
+   is numbered, has its manual page and a suite check, and the `lib/check` models pass on the real code;
+   userboot starts bootfs's first process; `cat /svc/*/status` runs under rc; the bring-up link (`vx cpu`, warm
+   boot), `/data` across reboots and DMA through each IOMMU pass; `boot-rio` draws with software scan-out and the
+   screen is judged in-guest. **Deferred:** GPU through Venus, audio, net beyond the link, TLS, 9gate, swarm, SDK hot
+   reload, rv64, the board, Croi's deletion, `Submit_Ring`, Q9, Q11, NUMA. The debug calls (`design/10`), `mem_resize`
+   and Paged memory stay: `vx cpu` and Taisce need them. Done is a branch that passes, not a merge: §8 still makes
+   the merge wait for rv64.
+2. **amd64 comes early:** right after arm64's userboot and before phase 2, so the Crucible boundary is proven by two
+   arches before the libc and syscall entry are built on it. Crucible groups needed first (`07` §2): Boot,
+   Translation, TLB, Context, Traps, Time, Interrupts with IPIs, Barriers, instruction-cache sync. The handoff
+   becomes passed (a register), not found at `RAM_BASE + 0x10000`, and the kernel runs in the higher half, because
+   UEFI starts amd64 in long mode.
+3. **Order of phase 1 (Fable's, each commit-sized with its own check):** (1) the Crucible cut, with a host Crucible;
+   (2) frames from the handoff's range table; (3) arenas, handles, `K.47`'s word with D8, `cap_*`, trap entry;
+   (4) Domain, Memory (Zero, Eager), `vm_*`; (5) Thread, `Sched_Context`, core locks, timer, IPI; (6) Endpoint,
+   Badge, `ipc_*`; (7) Signal, Doorbell, Wait_Set, `addr_wait`; (8) fault endpoint and `domain_kill` in `K` steps;
+   (9) log ring and support page; (10) userboot, then amd64's Crucible. The ABI is minted in one C23 header with
+   `static_assert`s; each call is numbered in the commit that implements it, with its manual page.
+4. **Still the owner's, asked when reached:** the call ABI (Fable recommends the short frame, needed by slice 6),
+   which Croi tests port, the syscall ceiling. The Node spike and the per-call map of Croi's 91 syscalls run on the
+   host before slice 6, because Node's carriage can change the Endpoint's message limits (`03` §1).
