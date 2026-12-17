@@ -9,7 +9,7 @@ func map(_ lease: borrowing Handle, _ phys: UInt64, _ length: UInt64) throws(Sta
     let base = phys & ~4095
     let size = (phys + length + 4095) & ~4095 - base
     let w = try Lease.window(lease, base: base, length: size)
-    let at = try Window.map(w, length: size)
+    let at = try Windows.map(w, length: size)
     _ = w.release()                                                                       // the mapping stays
     return at + (phys & 4095)
 }

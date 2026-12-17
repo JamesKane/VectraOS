@@ -34,3 +34,23 @@ unsigned long ath_counter(void) {
 // The static area the heap uses until the program knows its Domain: 128 KiB of zeroed memory in the image (.bss).
 static unsigned long boot_heap[16384];
 unsigned long ath_boot_heap(void) { return (unsigned long)boot_heap; }
+
+// Device registers and DMA ordering (user/sys/Hardware.swift, user/pci): one access of the register's own width, which Swift cannot promise,
+// and a full fence between a ring's entry and the index that publishes it.
+unsigned long ath_mmio_read(unsigned long a, unsigned width) {
+    switch (width) {
+    case 1: return *(volatile unsigned char *)a;
+    case 2: return *(volatile unsigned short *)a;
+    case 4: return *(volatile unsigned *)a;
+    default: return *(volatile unsigned long *)a;
+    }
+}
+void ath_mmio_write(unsigned long a, unsigned width, unsigned long v) {
+    switch (width) {
+    case 1: *(volatile unsigned char *)a = (unsigned char)v; break;
+    case 2: *(volatile unsigned short *)a = (unsigned short)v; break;
+    case 4: *(volatile unsigned *)a = (unsigned)v; break;
+    default: *(volatile unsigned long *)a = v; break;
+    }
+}
+void ath_dma_barrier(void) { __atomic_thread_fence(__ATOMIC_SEQ_CST); }

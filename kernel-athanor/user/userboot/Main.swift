@@ -317,6 +317,12 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64) {
     if probeStart != 0 { die(probeStart + 220, domain) }
     let probeExit = exitCode(of: hwChild.domain)
     if probeExit != 0 { die(0x5000 + probeExit, domain) }
+    let (blkChild, whyB) = spawn("athanor/blkprobe", me: domain, sched: sched.r1, faults: ep.r1, authority: 5)
+    if whyB != 0 { die(whyB + 230, domain) }
+    let blkStart = launch(blkChild)
+    if blkStart != 0 { die(blkStart + 240, domain) }
+    let blkExit = exitCode(of: blkChild.domain)
+    if blkExit != 0 { die(0x6000 + blkExit, domain) }
     die(Step.ok, domain)
 }
 

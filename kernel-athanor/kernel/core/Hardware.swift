@@ -113,11 +113,16 @@ enum Lines {
         table = t
         return true
     }
+    /// Why the last `bind` said no: busy (taken, or no slot left), invalid (the controller has no such input), noMemory.
+    nonisolated(unsafe) private static var failure: Status = .busy
+    static var lastFailure: Status { unsafe failure }
     static func shutdown() { if table != 0 { FrameTable.free(table); table = 0 } }
 
     /// Binds `number` to a new line; its record and slot.
     static func bind(number: UInt64, level: Bool, activeLow: Bool) -> (record: UInt64, slot: UInt64)? {
-        guard table != 0, let rec = Signals.create() else { return nil }
+        guard table != 0, let rec = Signals.create() else { unsafe failure = .noMemory; return nil }
+        unsafe failure = .busy
+
         var found: UInt64? = nil
         lock()
         var i: UInt64 = 0
@@ -131,6 +136,7 @@ enum Lines {
             Crucible.writeWord(rec + 5 * 8, number); Crucible.writeWord(rec + 6 * 8, 0); Crucible.writeWord(rec + 7 * 8, 0)
             Crucible.writeWord(table + (tFrom + slot * 2) * 8, number + 1); Crucible.writeWord(table + (tFrom + slot * 2 + 1) * 8, rec)
             unlock()
+            unsafe failure = .invalid
             if Crucible.lineConfigure(number, slot: slot, level: level, activeLow: activeLow) {
                 Crucible.lineMask(number, slot: slot, masked: false)
                 return (rec, slot)
@@ -197,7 +203,7 @@ extension Hardware {
             let (s, e) = CapTable.resolve(table, Handle(raw: a1), kind: .lease, need: .manage, arena: arena)
             guard s == .ok, let e else { return SyscallResult(status: s) }
             defer { Arena.unpin(arena(.lease), e.index) }
-            guard let (rec, _) = Lines.bind(number: a2, level: a3 & 1 != 0, activeLow: a3 & 2 != 0) else { return SyscallResult(status: .busy) }
+            guard let (rec, _) = Lines.bind(number: a2, level: a3 & 1 != 0, activeLow: a3 & 2 != 0) else { return SyscallResult(status: Lines.lastFailure) }
             guard let made = Arena.allocate(arena(.line), data: rec, owner: CapTable.owner(table)) else { Lines.close(rec); return SyscallResult(status: .noMemory) }
             let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.waitFor.bits)
             guard let h = CapTable.install(table, kind: .line, index: made.index, objectGeneration: made.generation, rights: rights) else {

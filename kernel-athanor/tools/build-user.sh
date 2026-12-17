@@ -11,7 +11,8 @@ case "$arch" in
   amd64) triple=x86_64-unknown-none-elf; extra=(-Xcc -mno-sse -Xcc -mno-mmx -Xcc -mno-red-zone); cextra=(-mgeneral-regs-only -mno-red-zone) ;;
   *) echo "unknown arch $arch" >&2; exit 2 ;;
 esac
-ipc=0; echo=0; node=0; fdio=0; rcmod=0
+ipc=0; echo=0; node=0; fdio=0; rcmod=0; virtio=0
+case "$prog" in hwprobe|blkprobe) virtio=1 ;; esac
 case "$prog" in echod|echocall|echocount) ipc=1; echo=1 ;; nodeprobe|nodesrv|nodeget) ipc=1; node=1 ;; cat) ipc=1; node=1; fdio=1 ;; rc) ipc=1; node=1; fdio=1; rcmod=1 ;; esac
 case "$prog" in userboot) main="$here/user/userboot/Main.swift" ;; *) main="$here/user/programs/$prog/Main.swift" ;; esac
 lib="$here/user/lib"
@@ -22,13 +23,23 @@ flags=(-target $triple -enable-experimental-feature Lifetimes -enable-experiment
 # Sys is a module of its own (user/sys): every program imports it.
 "$tc/swiftc" "${flags[@]}" -module-name Sys -emit-module -emit-module-path "$tmp/Sys.swiftmodule" -c "$sys"/*.swift -o "$tmp/sys.o"
 objs=()
+if [ "$virtio" = 1 ]; then
+  "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name CroiMMIO -emit-module -emit-module-path "$tmp/CroiMMIO.swiftmodule" -c "$here"/user/pci/CroiMMIO.swift -o "$tmp/croimmio.o"
+  "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name Virtio -emit-module -emit-module-path "$tmp/Virtio.swiftmodule" -c "$here"/../drivers/virtio/lib/{Transport,Queue,Devices}.swift -o "$tmp/virtio.o"
+  "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name PCI -emit-module -emit-module-path "$tmp/PCI.swiftmodule" -c "$here"/user/pci/PCI.swift -o "$tmp/pci.o"
+  objs=("$tmp/croimmio.o" "$tmp/virtio.o" "$tmp/pci.o")
+  if [ "$prog" = blkprobe ]; then
+    "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name VirtioBlk -emit-module -emit-module-path "$tmp/VirtioBlk.swiftmodule" -c "$here"/user/virtioblk/*.swift -o "$tmp/virtioblk.o"
+    objs+=("$tmp/virtioblk.o")
+  fi
+fi
 if [ "$ipc" = 1 ]; then
   plugin="$here/../.build/debug/AthIPCMacros"
   [ -x "$plugin" ] || plugin="$(cd "$here/.." && pwd)/.build/debug/AthIPCMacros"
   "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name Trace -emit-module -emit-module-path "$tmp/Trace.swiftmodule" -c "$here"/user/trace/*.swift -o "$tmp/trace.o"
   "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name IPCWire -emit-module -emit-module-path "$tmp/IPCWire.swiftmodule" -c "$here"/user/ipcwire/*.swift -o "$tmp/ipcwire.o"
   "$tc/swiftc" "${flags[@]}" -I "$tmp" -load-plugin-executable "$plugin#AthIPCMacros" -module-name IPC -emit-module -emit-module-path "$tmp/IPC.swiftmodule" -c "$here"/user/ipc/*.swift -o "$tmp/ipc.o"
-  objs=("$tmp/trace.o" "$tmp/ipcwire.o" "$tmp/ipc.o")
+  objs+=("$tmp/trace.o" "$tmp/ipcwire.o" "$tmp/ipc.o")
   if [ "$echo" = 1 ]; then
     "$tc/swiftc" "${flags[@]}" -I "$tmp" -load-plugin-executable "$plugin#AthIPCMacros" -module-name EchoLib -emit-module -emit-module-path "$tmp/EchoLib.swiftmodule" -c "$here"/user/echolib/*.swift -o "$tmp/echolib.o"
     objs+=("$tmp/echolib.o")

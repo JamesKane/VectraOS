@@ -24,7 +24,7 @@ public enum Lease {
     }
 }
 
-public enum Window {
+public enum Windows {
     /// Maps `length` bytes of `window` from `offset` into this domain (Device memory); the address.
     public static func map(_ window: borrowing Handle, offset: UInt64 = 0, length: UInt64, writable: Bool = true) throws(Status) -> UInt64 {
         let r = sys(Call.vmMap, Process.own, window.raw, offset, length, 0, writable ? Prot.read | Prot.write : Prot.read)
@@ -95,3 +95,11 @@ public enum Stream {
 @inline(never) public func mmioWrite64(_ address: UInt64, _ value: UInt64) {
     mmioWrite32(address, UInt32(truncatingIfNeeded: value)); mmioWrite32(address + 4, UInt32(truncatingIfNeeded: value >> 32))
 }
+
+@_extern(c, "ath_mmio_read") func ath_mmio_read(_ address: UInt64, _ width: UInt64) -> UInt64
+@_extern(c, "ath_mmio_write") func ath_mmio_write(_ address: UInt64, _ width: UInt64, _ value: UInt64)
+@_extern(c, "ath_dma_barrier") public func ath_dma_barrier()
+
+/// One access of a device register's own width (1, 2, 4 or 8 bytes, aligned).
+public func mmioRead(_ address: UInt64, width: Int) -> UInt64 { ath_mmio_read(address, UInt64(width)) }
+public func mmioWrite(_ address: UInt64, width: Int, _ value: UInt64) { ath_mmio_write(address, UInt64(width), value) }

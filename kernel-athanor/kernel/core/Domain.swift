@@ -109,7 +109,7 @@ enum Domain {
     }
 
     private static func destroyOwned(_ me: UInt64, depth: UInt64) {
-        for k in [Kind.domain, .thread, .waitSet, .signal, .endpoint, .schedContext, .memory] {
+        for k in [Kind.domain, .thread, .waitSet, .line, .stream, .window, .lease, .signal, .endpoint, .schedContext, .memory] {
             let base = Kernel.arena(k)
             var i: UInt64 = 0
             while i < Arena.capacity(base) {
