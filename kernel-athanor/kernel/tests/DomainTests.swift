@@ -94,6 +94,19 @@ extension Core {
             #expect(FrameTable.balanced)
         }
 
+        @Test func destroyWaitsForAPinnedStep() throws {
+            let (arena, free0) = Self.world()
+            let made = try #require(MemoryObject.create(arena, pages: 3, eager: true))
+            let o = (header: MemoryObject.header(Arena.data(arena, made.index)), index: made.index)
+            let g = made.generation
+            #expect(Arena.pin(arena, o.index, generation: g) == .pinned)                               // a step on another core holds it
+            MemoryObject.destroy(arena, o.index)                                                         // part 1 only
+            #expect(CorePages.lookup(o.header, 0) != 0 && FrameTable.freeFrames < free0)               // its pages are intact
+            #expect(Arena.pin(arena, o.index, generation: g) == .gone)                                  // no new pin
+            Arena.unpin(arena, o.index)                                                                  // the last pin: part 2
+            #expect(FrameTable.freeFrames == free0 && FrameTable.balanced)                              // the pages went with it
+        }
+
         @Test func framesAreAllReturned() throws {
             let (arena, free0) = Self.world()
             let before = FrameTable.freeFrames

@@ -21,6 +21,13 @@ public protocol World {
     static func unlock(_ a: UnsafeMutableRawPointer)
     /// Wakes the sleepers on doorbell `n`.
     static func signal(_ doorbell: Int)
+    /// Part 2 of destroy, for the object itself (D8 follow-up): runs once per death, after the last pin is gone and before the slot
+    /// is poisoned, so the object's data word is still its own. The kernel releases what the object holds here (a Memory
+    /// object's pages). It runs on whichever core dropped the last pin, so it takes no lock a pinner may hold.
+    static func scrub(_ slot: UnsafeMutableRawPointer)
+}
+extension World {
+    @inline(__always) public static func scrub(_ slot: UnsafeMutableRawPointer) {}
 }
 
 /// The hardware's atomics. `signal` is the kernel's job and does nothing here.

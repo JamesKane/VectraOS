@@ -7,7 +7,7 @@
 // itself) frees the slot again. The scan for a free slot starts at a rotating hint and is bounded by the arena's size.
 
 enum Arena {
-    typealias Pins = CountedSlot<NativeWorld, SoundPins>
+    typealias Pins = CountedSlot<CoreWorld, SoundPins>
     static let slotBytes = UInt64(SlotWord.size)
     static let headerBytes: UInt64 = 64
     private static let wCapacity: UInt64 = 0, wKind: UInt64 = 1, wHint: UInt64 = 2, wMagic: UInt64 = 3
@@ -28,6 +28,7 @@ enum Arena {
             Crucible.writeWord(s + UInt64(SlotWord.claim), 0)
             Crucible.writeWord(s + UInt64(SlotWord.waiters), 0)
             Crucible.writeWord(s + UInt64(SlotWord.lock), 0)
+            Crucible.writeWord(s + UInt64(CoreWorld.kindWord), UInt64(kind.rawValue))
             i += 1
         }
         return capacity

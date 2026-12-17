@@ -34,3 +34,25 @@ extension CoreFrames {
     static func addMapRef(_ f: UInt32) { _ = unsafe NativeWorld.fetchAdd(word(f), 1, .relaxed) }
     static func dropMapRef(_ f: UInt32) { _ = unsafe NativeWorld.fetchAdd(word(f), ~0, .acqRel) }
 }
+
+/// The world arenas run their slots in: the hardware's atomics, and `scrub`, part 2 of the object itself (lib/object `World.scrub`),
+/// which runs once per death after the last pin and before the slot is poisoned, on the core that dropped it. The slot's kind word
+/// (set at `format`) says what the object holds. Nothing here may take a lock a pinner can hold: a Memory object gives its index
+/// header's reference back, which takes the frame table's alone.
+enum CoreWorld: World {
+    @inline(__always) static func load(_ a: UnsafeRawPointer, _ o: Order) -> UInt64 { unsafe NativeWorld.load(a, o) }
+    @inline(__always) static func store(_ a: UnsafeMutableRawPointer, _ v: UInt64, _ o: Order) { unsafe NativeWorld.store(a, v, o) }
+    @inline(__always) static func fetchAdd(_ a: UnsafeMutableRawPointer, _ v: UInt64, _ o: Order) -> UInt64 { unsafe NativeWorld.fetchAdd(a, v, o) }
+    @inline(__always) static func exchange(_ a: UnsafeMutableRawPointer, _ v: UInt64, _ o: Order) -> UInt64 { unsafe NativeWorld.exchange(a, v, o) }
+    @inline(__always) static func fetchMax(_ a: UnsafeMutableRawPointer, _ v: UInt64, _ o: Order) -> UInt64 { unsafe NativeWorld.fetchMax(a, v, o) }
+    static func lock(_ a: UnsafeMutableRawPointer) { unsafe NativeWorld.lock(a) }
+    static func unlock(_ a: UnsafeMutableRawPointer) { unsafe NativeWorld.unlock(a) }
+    static func signal(_ doorbell: Int) { unsafe NativeWorld.signal(doorbell) }
+
+    static var kindWord: Int { 48 }
+    static func scrub(_ slot: UnsafeMutableRawPointer) {
+        let kind = unsafe NativeWorld.load(slot + kindWord, .relaxed)
+        let data = unsafe NativeWorld.load(slot + SlotWord.data, .relaxed)
+        if kind == UInt64(Kind.memory.rawValue) { MemoryObject.release(MemoryObject.header(data)) }
+    }
+}

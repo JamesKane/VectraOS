@@ -50,6 +50,8 @@ public protocol Flaws {
     static var freeAtKill: Bool { get }
     /// the wait queue is drained by part 1 instead of part 2.
     static var drainAtKill: Bool { get }
+    /// The deliberate flaw: the object's part 2 (`scrub`) runs at kill, while pinned steps may still read the object.
+    static var scrubAtKill: Bool { get }
     /// the last unpin of a dead object forgets part 2: the slot leaks.
     static var leakAtLastUnpin: Bool { get }
     /// LockedSlot: pins are not counted ("the lock is the pin", kept past the unlock).
@@ -74,6 +76,7 @@ extension Flaws {
     public static var checkBeforePin: Bool { false }
     public static var freeAtKill: Bool { false }
     public static var drainAtKill: Bool { false }
+    public static var scrubAtKill: Bool { false }
     public static var leakAtLastUnpin: Bool { false }
     public static var uncountedPins: Bool { false }
     public static var untaggedClaim: Bool { false }
@@ -112,6 +115,7 @@ func reclaim<W: World, F: Flaws>(_: W.Type, _: F.Type, _ s: UnsafeMutableRawPoin
         guard unsafe W.fetchMax(s + SlotWord.claim, tag, ord(.acqRel, locked)) < tag else { return }
     }
     if !F.drainAtKill { unsafe drain(W.self, s) }
+    if !F.scrubAtKill { unsafe W.scrub(s) }
     unsafe W.store(s + SlotWord.data, SlotWord.poison, .relaxed)
     // D8: a slot whose generation reached its maximum is RETIRED: never marked free, so never reused and never wrapped.
     if !F.neverRetires, tag >= F.generationMax { return }
@@ -139,6 +143,7 @@ enum Core<W: World, F: Flaws> {
         // Part 1, one atomic step: the generation moves on and new pins stop.
         let old = unsafe W.fetchAdd(s + SlotWord.state, F.dead &+ F.genOne, ord(.acqRel, locked))
         if F.drainAtKill { unsafe drain(W.self, s) }
+        if F.scrubAtKill { unsafe W.scrub(s) }
         if old & F.pinMask == 0 || F.freeAtKill {
             unsafe reclaim(W.self, F.self, s, tag: F.generation(old) &+ 1, locked: locked)
         }

@@ -4,8 +4,8 @@
 // every mapping of it (a mapping is not a handle, 01 §1), so destroying the object leaves live mappings working, and the pages
 // go with the last of them.
 //
-// Not yet: the single-core assumption of slice 4: `destroy` drops the object's reference at once, which a step still pinning the
-// object would race (the lock and the part 2 hook come with the scheduler, slice 5).
+// Destroy is the two parts of 01 §3: `destroy` ends the object (part 1); the object's own reference goes in `CoreWorld.scrub`, after
+// the last pin, wherever that is dropped.
 
 enum MemoryObject {
     static let maxPages: UInt64 = 1 << 36
@@ -36,12 +36,9 @@ enum MemoryObject {
         return made
     }
 
-    /// The object ends: no new handle resolves, and the object's own reference goes. Mappings keep the pages.
-    static func destroy(_ arena: UInt64, _ index: UInt64) {
-        let data = Arena.data(arena, index)
-        Arena.destroy(arena, index)
-        release(header(data))
-    }
+    /// The object ends: no new handle resolves (part 1). Its own reference goes when the last pin does (part 2: `CoreWorld.scrub`),
+    /// so a step on another core that still holds it reads intact pages. Mappings keep the pages.
+    static func destroy(_ arena: UInt64, _ index: UInt64) { Arena.destroy(arena, index) }
 
     static func hold(_ header: UInt32) { CoreFrames.addSharer(header) }
     static func release(_ header: UInt32) { if CoreFrames.dropSharer(header) { CorePages.destroy(header) } }
