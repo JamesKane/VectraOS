@@ -585,3 +585,14 @@ far: Signal (its bits) and Endpoint (READABLE, posted on every queued call). A p
 (`Crucible.restartCall`: the saved pc moves back over the `svc`), so the waiter drains in its own context and no user page is touched
 under a lock. A fault while copying out puts every bit back. Not yet: Thread and Domain sources (with `domain_kill`), timelines, `BADGE_GONE`.
 Tests: host `WaitSetTests` (7).
+
+### Findings for slice 8 (2026-12-17, before it starts)
+
+- **Arena size:** every kind's arena is one frame, so at most 63 objects of a kind (63 threads, 63 endpoints, 63 domains). Phase 2's
+  userland needs far more threads and endpoints: the arenas must grow to several frames (the frame table has no contiguous
+  allocation; the kernel maps RAM directly, so either a contiguous allocator or an arena of chained frames). Decide before userboot.
+- **Domain record:** its 127 mappings fill the frame (words 4 to 511); the lifecycle words (state, exit code, parent, live-thread count)
+  need room: take the mapping limit to 120.
+- **domain_kill needs:** every blocking site records what the thread waits on (only deadline waits do today); `Scheduler.remove` for a
+  queued thread; a pending-kill flag and a kick for a thread running on another core (it ends at its next entry); a count of live threads
+  so the last one reaps the domain (mappings, root, table slots); the call's serial moved on so a server's reply to a killed caller is `Revoked`.
