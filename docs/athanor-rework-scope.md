@@ -545,3 +545,10 @@ Up to 3 capabilities each way. The last `n` words of a message are handles; `n` 
 moves with the rights it has (attenuate first to send less); the sender keeps its own. The kernel stages them in the thread
 record, installs them in the other side's table at delivery, and writes the new handles over the words. A reply token has no
 GRANT, so it cannot be sent. A full table fails the call `NoMemory` and undoes the installs. Tests: host `IpcTests` (2 more).
+
+### Slice 7a (2026-12-17): Signal, bit mode
+
+`signal_create` (22), `signal_raise` (23, RAISE), `signal_wait` (24, WAIT; flag 1 polls). `core/Signal.swift`: 64 sticky bits and a
+waiter list under the signal's lock; a raise that satisfies a waiter's mask hands it the bits and clears them in the same step, so
+two waiters never share a raise. A destroyed signal fails its waiters `Revoked`. Not yet: a deadline (needs 5f's timer queue),
+timeline mode, poison, Doorbell, Wait_Set. Tests: host `SignalTests`.

@@ -30,7 +30,7 @@ enum Kernel {
     static func boot() -> Bool {
         guard let t = FrameTable.alloc() else { return false }
         guard Wait.boot() else { return false }
-        for k in [Kind.domain, .memory, .thread, .schedContext, .endpoint] {
+        for k in [Kind.domain, .memory, .thread, .schedContext, .endpoint, .signal] {
             guard let f = FrameTable.alloc(), Arena.format(at: f, bytes: 4096, kind: k) != nil else { return false }
             Crucible.writeWord(t + UInt64(k.rawValue) * 8, f)
         }
@@ -99,7 +99,7 @@ enum Kernel {
 extension Kernel {
     /// Ends every object the arenas hold and gives the arenas back (test teardown; a running kernel never does this).
     static func teardown() {
-        for k in [Kind.thread, .endpoint, .schedContext, .memory, .domain] {
+        for k in [Kind.thread, .signal, .endpoint, .schedContext, .memory, .domain] {
             let base = arena(k)
             var i: UInt64 = 0
             while i < Arena.capacity(base) {
@@ -129,6 +129,14 @@ extension Kernel {
         return true
     }
 
+    private static func signalWait(_ core: Int, _ cur: UInt64, _ frame: UInt64) -> IpcOutcome {
+        let table = Domain.capTable(Thread.domain(cur))
+        let (s, e) = CapTable.resolve(table, Handle(raw: arg(frame, 0)), kind: .signal, need: .waitFor, arena: { arena($0) })
+        guard s == .ok, let e else { return .result(status: s, r1: 0, r2: 0, r3: 0, r4: 0) }
+        defer { Arena.unpin(arena(.signal), e.index) }
+        return Signals.wait(Arena.data(arena(.signal), e.index), mask: arg(frame, 1), block: arg(frame, 2) & 1 == 0, me: cur, core: core)
+    }
+
     private static func setIpcResult(_ frame: UInt64, _ s: Status, _ r1: UInt64, _ r2: UInt64, _ r3: UInt64, _ r4: UInt64) {
         Crucible.setResult(frame, 0, UInt64(s.rawValue)); Crucible.setResult(frame, 1, r1); Crucible.setResult(frame, 2, r2)
         Crucible.setResult(frame, 3, r3); Crucible.setResult(frame, 4, r4)
@@ -139,12 +147,14 @@ extension Kernel {
         guard let call = Call(rawValue: UInt32(truncatingIfNeeded: arg(frame, 8))) else { return nil }
         let outcome: IpcOutcome
         switch call {
-        case .ipcCall, .ipcRecv, .ipcReplyRecv, .ipcReply: copy(from: frame, to: Thread.registers(cur))        // the registers it sleeps with
+        case .ipcCall, .ipcRecv, .ipcReplyRecv, .ipcReply, .signalWait: copy(from: frame, to: Thread.registers(cur))        // the registers it sleeps with
         default: return nil
         }
         switch call {
         case .ipcCall:
             outcome = Ipc.call(me: cur, core: core, handle: arg(frame, 0), buffer: arg(frame, 1), words: arg(frame, 2), tag: arg(frame, 3), replyWords: arg(frame, 4))
+        case .signalWait:
+            outcome = signalWait(core, cur, frame)
         case .ipcRecv:
             outcome = Ipc.recv(me: cur, core: core, handle: arg(frame, 0), buffer: arg(frame, 1), capacity: arg(frame, 2))
         case .ipcReply:

@@ -54,6 +54,12 @@ enum Syscall {
         case .addrWake:
             guard domain != 0, a0 & 3 == 0 else { return SyscallResult(status: .invalid) }
             return SyscallResult(status: .ok, r1: Wait.wake(domain: domain, address: a0, count: a1))
+        case .signalCreate:
+            return signalCreate(table, arena)
+        case .signalRaise:
+            return signalRaise(table, arena, h, bits: a1)
+        case .signalWait:
+            return SyscallResult(status: .invalid)            // it may sleep: the trap upcall runs it
         case .endpointCreate:
             return endpointCreate(table, arena)
         case .badgeMint:
@@ -188,5 +194,27 @@ extension Syscall {
         guard let b = CapTable.install(table, kind: .badge, index: e.index, objectGeneration: e.objectGeneration,
                                        rights: Rights(bits: Rights.grant.bits | Rights.call.bits), extra: value) else { return SyscallResult(status: .noMemory) }
         return SyscallResult(status: .ok, r1: b.raw)
+    }
+}
+
+// MARK: signals (03 §3)
+extension Syscall {
+    static func signalCreate(_ table: UInt64, _ arena: (Kind) -> UInt64) -> SyscallResult {
+        guard let rec = Signals.create() else { return SyscallResult(status: .noMemory) }
+        guard let made = Arena.allocate(arena(.signal), data: rec) else { FrameTable.free(rec); return SyscallResult(status: .noMemory) }
+        let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.manage.bits | Rights.raise.bits | Rights.waitFor.bits)
+        guard let h = CapTable.install(table, kind: .signal, index: made.index, objectGeneration: made.generation, rights: rights) else {
+            Arena.destroy(arena(.signal), made.index)
+            return SyscallResult(status: .noMemory)
+        }
+        return SyscallResult(status: .ok, r1: h.raw)
+    }
+
+    static func signalRaise(_ table: UInt64, _ arena: (Kind) -> UInt64, _ h: Handle, bits: UInt64) -> SyscallResult {
+        let (s, e) = CapTable.resolve(table, h, kind: .signal, need: .raise, arena: arena)
+        guard s == .ok, let e else { return SyscallResult(status: s) }
+        defer { Arena.unpin(arena(.signal), e.index) }
+        Signals.raise(Arena.data(arena(.signal), e.index), bits)
+        return SyscallResult(status: .ok)
     }
 }

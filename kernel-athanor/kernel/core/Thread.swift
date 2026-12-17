@@ -53,6 +53,9 @@ enum Thread {
     private static let wCallNext: UInt64 = 12, wSelf: UInt64 = 13, wSelfGen: UInt64 = 14, wCallSerial: UInt64 = 15
     private static let wRecvBuf: UInt64 = 50, wRecvTag: UInt64 = 51, wCallTag: UInt64 = 52, wCallLen: UInt64 = 53, wBadge: UInt64 = 54, wCallState: UInt64 = 55
     private static let wCallEndpoint: UInt64 = 56, wReplyBuf: UInt64 = 57, wReplyCap: UInt64 = 58
+    private static let wWaitMask: UInt64 = 60
+    static func waitMask(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wWaitMask * 8) }
+    static func setWaitMask(_ t: UInt64, _ v: UInt64) { Crucible.writeWord(t + wWaitMask * 8, v) }
     static func messageAddress(_ t: UInt64) -> UInt64 { t + message * 8 }
     /// Capabilities staged for a message (up to 3, 5 words each from word 100): kind, object index, object generation, rights, extra.
     static let maxCaps: UInt64 = 3

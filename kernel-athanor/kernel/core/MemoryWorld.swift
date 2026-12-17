@@ -56,6 +56,7 @@ enum CoreWorld: World {
         if kind == UInt64(Kind.memory.rawValue) { MemoryObject.release(MemoryObject.header(data)) }
         if kind == UInt64(Kind.thread.rawValue) { Thread.release(data) }
         if kind == UInt64(Kind.endpoint.rawValue) { Ipc.close(data) }
+        if kind == UInt64(Kind.signal.rawValue) { Signals.close(data) }
         if kind == UInt64(Kind.schedContext.rawValue) { SchedContext.release(data) }
     }
 }

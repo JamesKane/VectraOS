@@ -81,6 +81,9 @@ enum ath_rights : uint32_t {
     // Endpoint: a client may call it, a server may receive on it and reply. (A Badge handle has CALL.)
     ATH_RIGHT_CALL = 1u << 8,
     ATH_RIGHT_REPLY = 1u << 9,
+    // Signal: raise bits, wait for bits.
+    ATH_RIGHT_RAISE = 1u << 8,
+    ATH_RIGHT_WAIT = 1u << 9,
 };
 
 // Calls, numbered from 1 in the order they are implemented (00 §6). 0 is never a call.
@@ -106,13 +109,16 @@ enum ath_call : uint32_t {
     ATH_CALL_IPC_REPLY_RECV = 19,  // (endpoint, token, buffer, words, tag, receive buffer) -> as ipc_recv; SHORT FRAME
     ATH_CALL_ENDPOINT_CREATE = 20, // () -> endpoint handle
     ATH_CALL_BADGE_MINT = 21,      // (endpoint, value) -> badge handle (needs MANAGE; the handle has CALL and GRANT)
+    ATH_CALL_SIGNAL_CREATE = 22,   // () -> signal handle (GRANT, DESTROY, INSPECT, MANAGE, RAISE, WAIT)
+    ATH_CALL_SIGNAL_RAISE = 23,    // (signal, bits)
+    ATH_CALL_SIGNAL_WAIT = 24,     // (signal, mask, flags: 1 = do not block) -> the bits taken; deadlines are not yet supported
 };
 
 // The owner's ceiling (2026-12-17): at most 64 calls, numbers 1 to 64, none reused. A call past it needs the owner.
 enum : uint32_t {
     ATH_CALL_LIMIT = 64,
 };
-static_assert(ATH_CALL_BADGE_MINT <= ATH_CALL_LIMIT, "more calls than the ABI's ceiling");
+static_assert(ATH_CALL_SIGNAL_WAIT <= ATH_CALL_LIMIT, "more calls than the ABI's ceiling");
 
 // ipc_call, ipc_recv and ipc_reply_recv take the SHORT FRAME (owner, 2026-12-17): they may clobber the callee-saved registers
 // (arm64 x19 to x29; amd64 rbx, rbp, r12 to r15), so a thread blocked in one has them undefined and debug_regs_get reports zero.
