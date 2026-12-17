@@ -37,14 +37,17 @@ if(ATHANOR_QEMU)
            COMMAND ${_boot} --rsdp --bootfs ${ATHANOR_BOOTFS} ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4
                    "^athanor: platform from the loader's handoff: uart 0x0*3f8, 4 cores listed, TSC [0-9]+ Hz$"
                    "^athanor: free RAM [0-9]+ MiB in [0-9]+ ranges .*, kernel layout ok$"
+                   "^athanor: frame table: [0-9]+ frames, [0-9]+ free, [0-9]+ reserved, table [0-9]+ bytes at 0x[0-9a-f]+, 256 frames taken, dirtied, freed, taken zeroed and freed, balanced$"
                    "^athanor: cmdline ${ATHANOR_CMDLINE_BYTES} bytes: \"${ATHANOR_CMDLINE}\"$"
                    "^athanor: amd64 slice 1 done$")
   # EN-12: the checks can fail. A pattern that cannot appear must not.
   add_test(NAME athanor-uefi-boot-control
            COMMAND ${_boot} ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 "^athanor: no loader handoff$")
+  add_test(NAME athanor-uefi-boot-frames-control
+           COMMAND ${_boot} ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 "^athanor: frame table: .*EXERCISE FAILED$")
   add_test(NAME athanor-uefi-boot-bootfs-control
            COMMAND ${_boot} --bootfs ${ATHANOR_ELF} ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4)
-  set_tests_properties(athanor-uefi-boot-control athanor-uefi-boot-bootfs-control PROPERTIES WILL_FAIL TRUE)
+  set_tests_properties(athanor-uefi-boot-control athanor-uefi-boot-bootfs-control athanor-uefi-boot-frames-control PROPERTIES WILL_FAIL TRUE)
   set_tests_properties(athanor-uefi-boot PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_BOOT_SECONDS=60")
-  set_tests_properties(athanor-uefi-boot-control athanor-uefi-boot-bootfs-control PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_BOOT_SECONDS=15")
+  set_tests_properties(athanor-uefi-boot-control athanor-uefi-boot-bootfs-control athanor-uefi-boot-frames-control PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_BOOT_SECONDS=15")
 endif()

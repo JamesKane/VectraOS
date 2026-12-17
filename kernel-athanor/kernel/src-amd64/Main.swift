@@ -23,6 +23,7 @@ public func kernelMain(_ core: UInt64) {
         }
     }
     reportHandoffMemory()
+    bootFrameTable()
     console { putsRaw("athanor: amd64 slice 1 done\n") }
     arch_halt()
 }

@@ -40,7 +40,7 @@ enum FrameTable {
 
     /// The part of a range the kernel can use: page aligned, and mapped by the Crucible (which may round it in).
     private static func usable(_ base: UInt64, _ size: UInt64, isBootfs: Bool) -> (UInt64, UInt64)? {
-        let start = up(base), end = (base + size) & ~(pageBytes - 1)
+        let start = up(max(base, pageBytes)), end = (base + size) & ~(pageBytes - 1)      // page 0 is never offered: frame 0 means "none" in the free list
         guard end > start, let m = Crucible.mapDirect(start, end - start, writable: !isBootfs) else { return nil }
         return (m.base, m.base + m.size)
     }
