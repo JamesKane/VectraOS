@@ -143,6 +143,15 @@ enum Domain {
     }
 
     /// vm_unmap: the part of every mapping inside `[va, va + pages)` goes. Holes are not an error.
+    static func unmap(_ rec: UInt64, va: UInt64, length: UInt64) -> Status {
+        guard length & (pageBytes - 1) == 0, length > 0 else { return .invalid }
+        return unmap(rec, va: va, pages: length / pageBytes)
+    }
+    static func protect(_ rec: UInt64, va: UInt64, length: UInt64, prot: UInt64) -> Status {
+        guard length & (pageBytes - 1) == 0, length > 0, let a = Syscall.access(prot) else { return .invalid }
+        return protect(rec, va: va, pages: length / pageBytes, access: a)
+    }
+
     static func unmap(_ rec: UInt64, va: UInt64, pages: UInt64) -> Status {
         guard va & (pageBytes - 1) == 0, pages > 0, va >= firstMappable, va + pages * pageBytes <= Crucible.userLimit else { return .invalid }
         let a = va, b = va + pages * pageBytes

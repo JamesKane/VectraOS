@@ -92,7 +92,7 @@ extension Core {
             #expect(CapTable.attenuate(Self.tableAt, h, keep: Rights(bits: Rights.grant.bits | Rights.inspect.bits)) == .ok)
             #expect(Self.resolves(h, need: .destroy) == .noRights)                                     // gone, in place
             #expect(CapTable.attenuate(Self.tableAt, h, keep: .destroy) == .noRights)                  // cannot be got back
-            #expect(CapTable.attenuate(Self.tableAt, h, keep: Rights(bits: 1 << 9)) == .invalid)        // a right no kind has yet
+            #expect(CapTable.attenuate(Self.tableAt, h, keep: Rights(bits: 1 << 20)) == .invalid)       // a right no kind has
             let (c, copy) = CapTable.copy(Self.tableAt, h, rights: .inspect, arena: Self.arena)
             #expect(c == .ok && Self.resolves(copy!, need: .inspect) == .ok && Self.resolves(copy!, need: .grant) == .noRights)
             #expect(CapTable.copy(Self.tableAt, h, rights: .destroy, arena: Self.arena).0 == .noRights) // more than the source has

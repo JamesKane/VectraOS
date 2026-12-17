@@ -41,6 +41,6 @@ func abiSyscall(_ frame: UnsafeMutablePointer<UInt64>) {
         console { putsRaw("athanor: EL0 ABI test: "); putDecRaw(passed); putsRaw(" of "); putDecRaw(total); putsRaw(" checks passed\n") }
         arch_leave_user()
     }
-    let r = Syscall.dispatch(table: abiTable, arena: { _ in abiArena }, number: number, unsafe frame[0], unsafe frame[1], unsafe frame[2])
+    let r = Syscall.dispatch(table: abiTable, arena: { _ in abiArena }, number: number, unsafe frame[0], unsafe frame[1], unsafe frame[2], unsafe frame[3], unsafe frame[4], unsafe frame[5])
     unsafe frame[0] = UInt64(r.status.rawValue); unsafe frame[1] = r.r1; unsafe frame[2] = r.r2; unsafe frame[3] = r.r3
 }

@@ -69,6 +69,10 @@ enum ath_rights : uint32_t {
     ATH_RIGHT_DEBUG = 1u << 3,
     ATH_RIGHT_MANAGE = 1u << 4,
     ATH_RIGHTS_COMMON = 0xff,
+    // Memory: what a mapping of it may allow. `mem_create` gives read and write; execute is minted only by MINT_EXEC.
+    ATH_RIGHT_MAP_READ = 1u << 8,
+    ATH_RIGHT_MAP_WRITE = 1u << 9,
+    ATH_RIGHT_MAP_EXEC = 1u << 10,
 };
 
 // Calls, numbered from 1 in the order they are implemented (00 §6). 0 is never a call.
@@ -77,4 +81,8 @@ enum ath_call : uint32_t {
     ATH_CALL_CAP_ATTENUATE = 2,
     ATH_CALL_CAP_COPY = 3,
     ATH_CALL_CAP_INFO = 4,
+    ATH_CALL_MEM_CREATE = 5,       // (pages, flags) -> memory handle; flags bit 0 Eager
+    ATH_CALL_VM_MAP = 6,           // (domain, memory, offset, len, hint, prot) -> address
+    ATH_CALL_VM_UNMAP = 7,         // (domain, address, len)
+    ATH_CALL_VM_PROTECT = 8,       // (domain, address, len, prot)
 };

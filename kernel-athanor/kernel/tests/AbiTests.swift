@@ -50,7 +50,10 @@ extension Core {
             #expect(h["ATH_RIGHT_MANAGE"] == UInt64(Rights.manage.bits)); #expect(h["ATH_RIGHTS_COMMON"] == UInt64(Rights.common))
             #expect(h["ATH_CALL_CAP_CLOSE"] == UInt64(Call.capClose.rawValue)); #expect(h["ATH_CALL_CAP_ATTENUATE"] == UInt64(Call.capAttenuate.rawValue))
             #expect(h["ATH_CALL_CAP_COPY"] == UInt64(Call.capCopy.rawValue)); #expect(h["ATH_CALL_CAP_INFO"] == UInt64(Call.capInfo.rawValue))
-            #expect(h.keys.filter { $0.hasPrefix("ATH_CALL_") }.count == 4)
+            #expect(h["ATH_CALL_MEM_CREATE"] == UInt64(Call.memCreate.rawValue)); #expect(h["ATH_CALL_VM_MAP"] == UInt64(Call.vmMap.rawValue))
+            #expect(h["ATH_CALL_VM_UNMAP"] == UInt64(Call.vmUnmap.rawValue)); #expect(h["ATH_CALL_VM_PROTECT"] == UInt64(Call.vmProtect.rawValue))
+            #expect(h["ATH_RIGHT_MAP_READ"] == UInt64(Rights.mapRead.bits)); #expect(h["ATH_RIGHT_MAP_WRITE"] == UInt64(Rights.mapWrite.bits)); #expect(h["ATH_RIGHT_MAP_EXEC"] == UInt64(Rights.mapExec.bits))
+            #expect(h.keys.filter { $0.hasPrefix("ATH_CALL_") }.count == 8)
             #expect(h["ATH_HANDLE_SLOT_BITS"] == Handle.slotBits); #expect(h["ATH_HANDLE_GENERATION_BITS"] == Handle.generationBits)
         }
 

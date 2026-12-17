@@ -16,7 +16,7 @@ enum CapTable {
     static let headerBytes: UInt64 = 64, slotBytes: UInt64 = 32
     private static let wCapacity: UInt64 = 0, wFreeHead: UInt64 = 1, wUsed: UInt64 = 2, wBump: UInt64 = 3
     /// The kind-specific rights start at bit 8 and are numbered with their kinds: until then only the common bits are known.
-    static let knownRights = Rights.common
+    static let knownRights = Rights.common | 0xff00         // the kinds' own bits (8 to 15) so far; a copy or attenuation is a subset of the source in any case
 
     static func format(at base: UInt64, bytes: UInt64) -> UInt64? {
         guard bytes >= headerBytes + slotBytes else { return nil }

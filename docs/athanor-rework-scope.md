@@ -473,3 +473,10 @@ load from nowhere are refused and stepped over; the kernel then reads the frames
 frames. Boot checks `athanor-uefi-boot` (7 of 7, 0 frames leaked) and `athanor-uefi-boot-vm-control` (6 of 7, must fail).
 **Open for slice 4c:** `vm_*` and `mem_create` as calls (numbers, Memory map rights), the per-domain lock (slice 5), a second core
 unmapping (stale TLB) and an ASID allocator that recycles.
+
+**Slice 4c (2026-12-17): the memory calls.** `mem_create(pages, flags)` (5), `vm_map(domain, memory, offset, len, hint, prot)` (6),
+`vm_unmap(domain, address, len)` (7), `vm_protect(domain, address, len, prot)` (8); the dispatcher now takes six argument registers.
+Memory's own rights (design 04 lacked them): MAP_READ (1<<8), MAP_WRITE (1<<9), MAP_EXEC (1<<10); a mapping's ceiling is the
+handle's map rights and the access it asks for must be inside them, so `mem_create` (read and write only) can never yield
+executable memory, which comes from MINT_EXEC. A Domain handle needs MANAGE for the three `vm_*` calls. Known: `eager` is not
+passed through `vm_map` (an Eager object's pages exist already; mapping stays lazy); the design should say so.

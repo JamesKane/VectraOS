@@ -51,9 +51,9 @@ abi_blob_start:
     mov     x1, #4
     svc     #0
     chk     x0, 2
-    mov     x8, #2                           // cap_attenuate(live, a right no kind has yet): Invalid
+    mov     x8, #2                           // cap_attenuate(live, a right no kind has): Invalid
     mov     x0, x23
-    mov     x1, #0x200
+    mov     x1, #0x100000
     svc     #0
     chk     x0, 3
     mov     x8, #3                           // cap_copy(live, GRANT): ok, a new handle
