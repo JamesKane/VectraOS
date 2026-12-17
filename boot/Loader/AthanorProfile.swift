@@ -25,6 +25,9 @@ private let athanorRam: UInt64 = 0x1_0000_0000
 private let athanorBlock: UInt64 = 0x4000_0000
 private let athanorMagic: UInt64 = 0x3152_4f4e_4854_4100  // "\0ATHNOR1"
 private let athanorMaxCores = 16
+/// The range table (handoff.h, words 12 and 13) sits in the handoff's 64 KiB, after its words: [0x11000, 0x80000).
+private let athanorRangeTableAt: UInt64 = 0x11000
+private let athanorRangeTableBytes: UInt64 = 0x80000 - 0x11000
 
 /// Reads `bytes` at `offset` as a little-endian integer; 0 beyond the table, so a short table reads as absent.
 private func word(_ table: RawSpan, _ offset: Int, _ width: Int) -> UInt64 {
@@ -132,6 +135,9 @@ private func rawPut(_ uart: UInt64, _ text: StaticString) {
     guard let file = try unsafe volume.readIntoPool(Slots.kernelPath(.a)) else {
         throw .kernel("\\croi\\kernel.elf not found")
     }
+    // bootfs.img, if the ESP has one, at the start of the third GiB: the kernel's own two are its layout's, and it maps this one.
+    let bootfsAt = athanorRam + 2 * athanorBlock
+    let bootfsSize = try unsafe volume.readInto(Slots.bootfsPath(.a), at: bootfsAt, type: CroiMemoryType.bootfs) ?? 0
     _ = consume volume  // its deinit calls firmware: it closes before ExitBootServices
     let (entry, imageEnd) = try unsafe withPhysical(UInt64(UInt(bitPattern: file.buffer)), size: file.size) {
         (bytes: RawSpan) throws(LoaderError) -> (UInt64, UInt64) in
@@ -158,6 +164,11 @@ private func rawPut(_ uart: UInt64, _ text: StaticString) {
         return (elf.entry, end)
     }
     unsafe boot.freePool(file.buffer)
+    console.write("bootfs: ")
+    console.write(decimal: UInt64(bootfsSize))
+    console.write(" bytes at ")
+    console.write(hex: bootfsSize > 0 ? bootfsAt : 0)
+    console.write("\n")
     console.write("kernel: image to ")
     console.write(hex: imageEnd)
     console.write(", entry ")
@@ -209,13 +220,14 @@ private func rawPut(_ uart: UInt64, _ text: StaticString) {
     unsafe handoff[7] = frequency
     unsafe handoff[8] = platform.gicd
     unsafe handoff[9] = platform.gicr
+    unsafe handoff[10] = bootfsSize > 0 ? bootfsAt : 0
+    unsafe handoff[11] = UInt64(bootfsSize)
     for i in 0..<platform.cores { unsafe handoff[16 + i] = platform.mpidr[i] }
     unsafe handoff[0] = athanorMagic
-    // The handoff, the image, its .bss and the boot stacks reach the kernel through caches it hasn't turned on.
-    croi_arch_clean_dcache(athanorRam, roundUp(imageEnd, to: pageSize) + 0x80000 - athanorRam)
-
     console.write("athanor profile: starting kernel\n")
     var map = try MemoryMap(boot: boot)
+    let tableCapacity = Int(athanorRangeTableBytes / UInt64(MemoryLayout<croi_mem_range_t>.size))
+    guard map.maxCount <= tableCapacity else { throw .unsupported("the firmware memory map is larger than the handoff's range table", UInt64(map.maxCount)) }
     boot.stall(300_000)  // let the console drain
     try map.refresh(boot: boot)
     var status = unsafe boot.exitBootServices(image: image, key: map.key)
@@ -225,6 +237,15 @@ private func rawPut(_ uart: UInt64, _ text: StaticString) {
     }
     guard status == EFI_SUCCESS else { throw .firmware("ExitBootServices", status) }
 
+    // The memory map is final: the range table the kernel reads (what is free, what is its own, where bootfs is), then everything
+    // the kernel will read before it turns its caches on reaches the point of coherency.
+    let ranges = unsafe UnsafeMutablePointer<croi_mem_range_t>(bitPattern: UInt(athanorRam + athanorRangeTableAt))!
+    let rangeCount = unsafe buildRangeTable(from: map, into: ranges, capacity: tableCapacity)
+    unsafe handoff[12] = athanorRam + athanorRangeTableAt
+    unsafe handoff[13] = UInt64(rangeCount)
+    croi_arch_clean_dcache(athanorRam, roundUp(imageEnd, to: pageSize) + 0x80000 - athanorRam)
+    if bootfsSize > 0 { croi_arch_clean_dcache(bootfsAt, UInt64(bootfsSize)) }
+    croi_arch_clean_dcache(athanorRam + athanorRangeTableAt, UInt64(rangeCount * MemoryLayout<croi_mem_range_t>.size))
     rawPut(uart.base, "[eb]")
     if wor != 0 {
         croi_arch_mmio_write32(platform.watchdogControl + 8, UInt32(truncatingIfNeeded: wor))

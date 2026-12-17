@@ -291,14 +291,19 @@ multi-space leg. **S1's hardware leg** gates only a change to the ring.
    `athanor-uefi-boot` starts it from an ESP under edk2: the loader claims the RAM the
    kernel is linked in, copies its ET_EXEC image, fills the flat handoff from ACPI and enters
    it with the MMU off. The kernel says which platform it took, so the test fails without a
-   read handoff. Open: the handoff carries no bootfs, RSDP, command line or free-RAM
-   description, which userboot needs (phase 1's exit); its words are fixed at
+   read handoff. The handoff also carries bootfs (read to `RAM_BASE + 2 GiB`, the third
+   GiB, which the kernel maps read-only) and the firmware's memory map as typed ranges;
+   the kernel checks the table against its own layout and the test reads bootfs back
+   (size, first word, sum of all its words). The kernel's frames are still its fixed
+   layout: the memory manager is what takes over the table. Open: no RSDP or command line
+   yet; the handoff's words are fixed at
    `RAM_BASE + 0x10000` and the image at `RAM_BASE + 0x80000`, so a loader that picks
    addresses (KASLR) needs a handoff that is passed, not found: a question for Athanor's
    design (its boot group). The SBSA watchdog's arm and kick never ran: QEMU virt's GTDT has
    none, so its first test is the board, where a missed kick resets it. The athanor ctests are
-   not in `vx test --changed`'s plan (vx knows only the croi trees); run them with
-   `ctest --preset arm64-athanor`.
+   not in `vx test --changed`'s plan, and their risk rows name none: `vx test --check` reads the
+   croi tree's tests (and passed vacuously until `build/arm64` existed). Run them with
+   `ctest --preset arm64-athanor`; teaching vx that preset is open.
 
 Still open: which tests count (the 35 suites and 50 kernel test files port
 or are re-derived, dropping any that are timing-shaped, per the owner's

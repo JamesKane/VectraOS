@@ -203,6 +203,8 @@ l1_table:
     USER_BLOCK
     .org    l1_table + 8 * (RAM_BASE >> 30)
     RAM_BLOCK
+    .org    l1_table + 8 * ((RAM_BASE >> 30) + 2)    // the third GiB: the loader's bootfs (handoff word 10), read-only for the kernel and never executed
+    .quad   (RAM_BASE + 0x80000000) | (1 << 0) | (1 << 2) | (1 << 7) | (1 << 10) | (3 << 8) | (1 << 53) | (1 << 54)
 #else
     RAM_BLOCK                                // index 1
     USER_BLOCK                               // index 2
