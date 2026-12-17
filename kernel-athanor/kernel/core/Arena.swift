@@ -36,12 +36,15 @@ enum Arena {
 
     /// How many frames the arena spans.
     static func frames(_ base: UInt64) -> UInt64 { (headerBytes + capacity(base) * slotBytes + 4095) / 4096 }
+    /// The word of a slot that names the domain that made the object (its arena index + 1; 0 none): a kill destroys what a domain made.
+    static let ownerOffset: UInt64 = 56
+    static func owner(_ base: UInt64, _ index: UInt64) -> UInt64 { Crucible.readWord(slot(base, index) + ownerOffset) }
     static func capacity(_ base: UInt64) -> UInt64 { Crucible.readWord(base + wCapacity * 8) }
     static func slot(_ base: UInt64, _ index: UInt64) -> UInt64 { base + headerBytes + index * slotBytes }
     private static func ptr(_ base: UInt64, _ index: UInt64) -> UnsafeMutableRawPointer { unsafe Crucible.pointer(slot(base, index)) }
 
     /// Claims a free slot and makes the object: returns its index and generation, or `nil` when the arena is full.
-    static func allocate(_ base: UInt64, data: UInt64) -> (index: UInt64, generation: UInt64)? {
+    static func allocate(_ base: UInt64, data: UInt64, owner: UInt64 = 0) -> (index: UInt64, generation: UInt64)? {
         let cap = capacity(base)
         let start = Crucible.readWord(base + wHint * 8)
         var n: UInt64 = 0
@@ -51,6 +54,7 @@ enum Arena {
             if unsafe NativeWorld.load(p + SlotWord.free, .relaxed) == 1,
                unsafe NativeWorld.exchange(p + SlotWord.free, 0, .acqRel) == 1 {          // one claimer wins
                 let g = unsafe Pins.create(p, data: data)
+                Crucible.writeWord(slot(base, i) + ownerOffset, owner)
                 Crucible.writeWord(base + wHint * 8, (i + 1) % cap)
                 return (i, g)
             }

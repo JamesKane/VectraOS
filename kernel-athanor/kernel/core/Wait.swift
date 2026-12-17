@@ -76,6 +76,7 @@ enum Wait {
         if get(wLast) == 0 { put(wFirst, n) } else { Crucible.writeWord(rec(get(wLast)) + 24, n) }
         put(wLast, n); put(wWaiting, get(wWaiting) + 1)
         Thread.setBlockedOn(thread, address | 1 << 62)                                       // what it waits on (10 section 6.1)
+        Thread.setWaitObject(thread, kind: .address, index: 0, generation: 0)
         Scheduler.leave(core, requeue: false, as: .blocked, ticks: 0)                        // under the lock: a wake that follows finds it blocked
         unlock()
         return .blocked

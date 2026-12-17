@@ -114,6 +114,11 @@ enum Scheduler {
         lock(r)
         while let l = highest(r) {
             let t = unlinkFirst(r, l)
+            if Thread.killed(t) {                                                         // ended by a kill while it waited its turn: never runs
+                Thread.setState(t, .exited); unlock(r)
+                Crucible.activateBoot(); Threads.ended(t)
+                lock(r); continue
+            }
             guard let slice = SchedContext.beginRun(Thread.sched(t)) else {
                 Thread.setState(t, .blocked); Thread.setBlockedOn(t, throttled)       // released at the refill
                 continue

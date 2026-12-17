@@ -142,11 +142,13 @@ enum Ipc {
             var e: UInt64 = 0
             while e < WaitSets.maxWatchers { WaitSets.post(get(ep, WaitSets.watchersFrom + e * 2), get(ep, WaitSets.watchersFrom + e * 2 + 1), bits: 1); e += 1 }
             Thread.setCallState(me, 1)
+            Thread.setWaitObject(me, kind: .call, index: index, generation: generation)
             Scheduler.leave(core, requeue: false, as: .blocked, ticks: 0)
             unlock(ep)
             return .blocked
         }
         Thread.setCallState(me, 2)
+        Thread.setWaitObject(me, kind: .call, index: index, generation: generation)
         Scheduler.leave(core, requeue: false, as: .blocked, ticks: 0)
         unlock(ep)
         let d = deliver(me, toServer: server)                                                          // outside the lock: it takes the server's domain
@@ -193,6 +195,7 @@ enum Ipc {
             if deadline != 0 { guard deadline > Crucible.nanoseconds() else { unlock(ep); return .result(status: .timedOut, r1: 0, r2: 0, r3: 0, r4: 0) }
                 guard Deadlines.add(core, me, deadline: deadline, kind: .receive, index: index, generation: generation) else { unlock(ep); return .result(status: .limit, r1: 0, r2: 0, r3: 0, r4: 0) } }
             push(ep, wFirstRecv, wLastRecv, me)
+            Thread.setWaitObject(me, kind: .receive, index: index, generation: generation)
             Scheduler.leave(core, requeue: false, as: .blocked, ticks: 0)
             unlock(ep)
             return .blocked
@@ -235,6 +238,19 @@ enum Ipc {
         Crucible.setResult(r, 0, 0); Crucible.setResult(r, 1, tag); Crucible.setResult(r, 2, words | caps << 32)
         _ = Scheduler.wake(client)
         return .ok
+    }
+
+    /// A reply token was closed unanswered (its holder ended): the caller it names is told `Canceled`.
+    static func abandon(_ token: CapTable.Entry) {
+        let base = Kernel.arena(.thread)
+        guard case .pinned = Arena.pin(base, token.index, generation: token.objectGeneration) else { return }
+        let client = Arena.data(base, token.index)
+        if Thread.callState(client) == 2, Thread.callSerial(client) == token.extra {
+            Thread.setCallState(client, 0)
+            Crucible.setResult(Thread.registers(client), 0, UInt64(Status.canceled.rawValue))
+            _ = Scheduler.wake(client)
+        }
+        Arena.unpin(base, token.index)
     }
 
     /// Takes `t` out of the call queue or the receivers. `true` if it was there (and, for a call, not yet taken by a server).

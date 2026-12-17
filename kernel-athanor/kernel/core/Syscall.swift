@@ -26,7 +26,14 @@ enum Syscall {
             return SyscallResult(status: CapTable.attenuate(table, h, keep: Rights(bits: UInt32(truncatingIfNeeded: a1))))
         case .capCopy:
             guard a1 >> 32 == 0 else { return SyscallResult(status: .invalid) }
-            let (s, n) = CapTable.copy(table, h, rights: Rights(bits: UInt32(truncatingIfNeeded: a1)), arena: arena)
+            var dest: UInt64? = nil
+            if a2 != 0 {                                                                          // into another domain's table: that domain needs MANAGE
+                let (ds, d) = CapTable.resolve(table, Handle(raw: a2), kind: .domain, need: .manage, arena: arena)
+                guard ds == .ok, let d else { return SyscallResult(status: ds) }
+                dest = Domain.capTable(Arena.data(arena(.domain), d.index))
+                Arena.unpin(arena(.domain), d.index)
+            }
+            let (s, n) = CapTable.copy(table, h, rights: Rights(bits: UInt32(truncatingIfNeeded: a1)), into: dest, arena: arena)
             return SyscallResult(status: s, r1: n?.raw ?? 0)
         case .capInfo:
             let (s, kind, rights) = CapTable.info(table, h)
@@ -54,6 +61,14 @@ enum Syscall {
         case .addrWake:
             guard domain != 0, a0 & 3 == 0 else { return SyscallResult(status: .invalid) }
             return SyscallResult(status: .ok, r1: Wait.wake(domain: domain, address: a0, count: a1))
+        case .domainKill:
+            return domainKill(table, arena, h, code: a1)
+        case .faultBind:
+            return SyscallResult(status: .unsupported)         // the fault endpoint comes with the supervisor (slice 8c)
+        case .domainCreate:
+            return domainCreate(table, arena)
+        case .domainInfo:
+            return domainInfo(table, arena, h)
         case .waitsetCreate:
             return waitsetCreate(table, arena)
         case .waitsetWatch:
@@ -98,7 +113,7 @@ extension Syscall {
     /// has no execute: new code comes from MINT_EXEC (04 §3), not from here.
     static func memCreate(_ table: UInt64, _ arena: (Kind) -> UInt64, pages: UInt64, flags: UInt64) -> SyscallResult {
         guard flags & ~1 == 0 else { return SyscallResult(status: .invalid) }
-        guard let made = MemoryObject.create(arena(.memory), pages: pages, eager: flags & 1 != 0) else { return SyscallResult(status: .noMemory) }
+        guard let made = MemoryObject.create(arena(.memory), pages: pages, eager: flags & 1 != 0, owner: CapTable.owner(table)) else { return SyscallResult(status: .noMemory) }
         let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.mapRead.bits | Rights.mapWrite.bits)
         guard let h = CapTable.install(table, kind: .memory, index: made.index, objectGeneration: made.generation, rights: rights) else {
             MemoryObject.destroy(arena(.memory), made.index)
@@ -138,7 +153,7 @@ extension Syscall {
     static func schedCreate(_ table: UInt64, _ arena: (Kind) -> UInt64, kind: UInt64, priority: UInt64, quantum: UInt64, budget: UInt64, period: UInt64) -> SyscallResult {
         guard let k = SchedKind(rawValue: kind) else { return SyscallResult(status: .unsupported) }          // Deadline: not yet
         guard let rec = SchedContext.create(kind: k, priority: priority, quantum: quantum, budget: budget, period: period) else { return SyscallResult(status: .invalid) }
-        guard let made = Arena.allocate(arena(.schedContext), data: rec) else { SchedContext.release(rec); return SyscallResult(status: .noMemory) }
+        guard let made = Arena.allocate(arena(.schedContext), data: rec, owner: CapTable.owner(table)) else { SchedContext.release(rec); return SyscallResult(status: .noMemory) }
         let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.bind.bits)
         guard let h = CapTable.install(table, kind: .schedContext, index: made.index, objectGeneration: made.generation, rights: rights) else {
             Arena.destroy(arena(.schedContext), made.index)
@@ -161,13 +176,15 @@ extension Syscall {
         let (ds, d) = CapTable.resolve(table, Handle(raw: dom), kind: .domain, need: .manage, arena: arena)
         guard ds == .ok, let d else { return SyscallResult(status: ds) }
         defer { Arena.unpin(arena(.domain), d.index) }
+        guard Domain.state(Arena.data(arena(.domain), d.index)) == 0 else { return SyscallResult(status: .revoked) }       // a dying domain makes no thread
         let (ss, s) = CapTable.resolve(table, Handle(raw: sched), kind: .schedContext, need: .bind, arena: arena)
         guard ss == .ok, let s else { return SyscallResult(status: ss) }
         defer { Arena.unpin(arena(.schedContext), s.index) }
         guard entry < Crucible.userLimit, sp < Crucible.userLimit else { return SyscallResult(status: .invalid) }
         guard let t = Thread.create(domain: Arena.data(arena(.domain), d.index), sched: Arena.data(arena(.schedContext), s.index),
                                     entry: entry, sp: sp, arg: arg, core: Crucible.currentCore) else { return SyscallResult(status: .noMemory) }
-        guard let made = Arena.allocate(arena(.thread), data: t) else { Thread.release(t); return SyscallResult(status: .noMemory) }
+        guard let made = Arena.allocate(arena(.thread), data: t, owner: CapTable.owner(table)) else { Thread.release(t); return SyscallResult(status: .noMemory) }
+        Domain.threadAdded(Arena.data(arena(.domain), d.index))
         Thread.setSelf(t, index: made.index, generation: made.generation)
         let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.start.bits)
         guard let h = CapTable.install(table, kind: .thread, index: made.index, objectGeneration: made.generation, rights: rights) else {
@@ -183,7 +200,7 @@ extension Syscall {
     /// endpoint_create(): a new Endpoint; the handle may call, receive and reply, manage (mint badges) and grant.
     static func endpointCreate(_ table: UInt64, _ arena: (Kind) -> UInt64) -> SyscallResult {
         guard let rec = Ipc.create() else { return SyscallResult(status: .noMemory) }
-        guard let made = Arena.allocate(arena(.endpoint), data: rec) else { FrameTable.free(rec); return SyscallResult(status: .noMemory) }
+        guard let made = Arena.allocate(arena(.endpoint), data: rec, owner: CapTable.owner(table)) else { FrameTable.free(rec); return SyscallResult(status: .noMemory) }
         let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.manage.bits | Rights.call.bits | Rights.reply.bits)
         guard let h = CapTable.install(table, kind: .endpoint, index: made.index, objectGeneration: made.generation, rights: rights) else {
             Arena.destroy(arena(.endpoint), made.index)
@@ -207,7 +224,7 @@ extension Syscall {
 extension Syscall {
     static func signalCreate(_ table: UInt64, _ arena: (Kind) -> UInt64) -> SyscallResult {
         guard let rec = Signals.create() else { return SyscallResult(status: .noMemory) }
-        guard let made = Arena.allocate(arena(.signal), data: rec) else { FrameTable.free(rec); return SyscallResult(status: .noMemory) }
+        guard let made = Arena.allocate(arena(.signal), data: rec, owner: CapTable.owner(table)) else { FrameTable.free(rec); return SyscallResult(status: .noMemory) }
         let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.manage.bits | Rights.raise.bits | Rights.waitFor.bits)
         guard let h = CapTable.install(table, kind: .signal, index: made.index, objectGeneration: made.generation, rights: rights) else {
             Arena.destroy(arena(.signal), made.index)
@@ -229,7 +246,7 @@ extension Syscall {
 extension Syscall {
     static func waitsetCreate(_ table: UInt64, _ arena: (Kind) -> UInt64) -> SyscallResult {
         guard let rec = WaitSets.create() else { return SyscallResult(status: .noMemory) }
-        guard let made = Arena.allocate(arena(.waitSet), data: rec) else { WaitSets.close(rec); return SyscallResult(status: .noMemory) }
+        guard let made = Arena.allocate(arena(.waitSet), data: rec, owner: CapTable.owner(table)) else { WaitSets.close(rec); return SyscallResult(status: .noMemory) }
         WaitSets.setIdentity(rec, index: made.index, generation: made.generation)
         let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.manage.bits | Rights.waitFor.bits)
         guard let h = CapTable.install(table, kind: .waitSet, index: made.index, objectGeneration: made.generation, rights: rights) else {
@@ -252,5 +269,43 @@ extension Syscall {
         defer { Arena.unpin(arena(src.kind), src.index) }
         return SyscallResult(status: WaitSets.watch(set: Arena.data(arena(.waitSet), e.index), source: src.kind, sourceIndex: src.index,
                                                     sourceGeneration: src.objectGeneration, source: Arena.data(arena(src.kind), src.index), mask: mask, cookie: cookie))
+    }
+}
+
+// MARK: domains (01 §2)
+extension Syscall {
+    static let killRight = Rights(bits: 1 << 8)
+
+    /// domain_create(): an empty domain (an empty address space and a capability table) owned by the caller; the handle may manage, kill and inspect it.
+    static func domainCreate(_ table: UInt64, _ arena: (Kind) -> UInt64) -> SyscallResult {
+        guard let rec = Domain.create() else { return SyscallResult(status: .noMemory) }
+        guard let made = Arena.allocate(arena(.domain), data: rec, owner: CapTable.owner(table)) else { Domain.destroy(rec); return SyscallResult(status: .noMemory) }
+        Domain.setIdentity(rec, index: made.index, parent: CapTable.owner(table))
+        let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.manage.bits | killRight.bits)
+        guard let h = CapTable.install(table, kind: .domain, index: made.index, objectGeneration: made.generation, rights: rights) else {
+            Arena.destroy(arena(.domain), made.index)
+            return SyscallResult(status: .noMemory)
+        }
+        return SyscallResult(status: .ok, r1: h.raw)
+    }
+
+    /// domain_info(domain): state (0 live, 1 dying, 2 dead), exit code, live threads.
+    static func domainInfo(_ table: UInt64, _ arena: (Kind) -> UInt64, _ h: Handle) -> SyscallResult {
+        let (s, e) = CapTable.resolve(table, h, kind: .domain, need: .inspect, arena: arena)
+        guard s == .ok, let e else { return SyscallResult(status: s) }
+        defer { Arena.unpin(arena(.domain), e.index) }
+        let rec = Arena.data(arena(.domain), e.index)
+        return SyscallResult(status: .ok, r1: Domain.state(rec), r2: Domain.exitCode(rec), r3: Domain.liveThreads(rec))
+    }
+}
+
+extension Syscall {
+    /// domain_kill(domain, code): ends the domain. It may name the caller's own (that is `exit`): the caller ends when the call returns.
+    static func domainKill(_ table: UInt64, _ arena: (Kind) -> UInt64, _ h: Handle, code: UInt64) -> SyscallResult {
+        let (s, e) = CapTable.resolve(table, h, kind: .domain, need: killRight, arena: arena)
+        guard s == .ok, let e else { return SyscallResult(status: s) }
+        defer { Arena.unpin(arena(.domain), e.index) }
+        Domain.kill(Arena.data(arena(.domain), e.index), code: code)
+        return SyscallResult(status: .ok)
     }
 }

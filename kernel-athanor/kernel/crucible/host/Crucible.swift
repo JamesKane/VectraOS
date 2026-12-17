@@ -121,6 +121,7 @@ extension Crucible {
     }
     static func setResult(_ frame: UInt64, _ index: Int, _ value: UInt64) { writeWord(frame + UInt64(index) * 8, value) }
     static func restartCall(_ frame: UInt64) { writeWord(frame + 32 * 8, readWord(frame + 32 * 8) &- 4) }
+    static func activateBoot() {}
 }
 extension Crucible {
     nonisolated(unsafe) static var activeRoot: UInt64 = 0

@@ -21,7 +21,7 @@ enum MemoryObject {
     }
 
     /// Makes an object of `pages` pages in `arena`. `eager`: every page is allocated now.
-    static func create(_ arena: UInt64, pages: UInt64, eager: Bool) -> (index: UInt64, generation: UInt64)? {
+    static func create(_ arena: UInt64, pages: UInt64, eager: Bool, owner: UInt64 = 0) -> (index: UInt64, generation: UInt64)? {
         guard pages > 0, pages <= maxPages else { return nil }
         let obj = CorePages.create(height: height(for: pages))
         guard obj != 0 else { return nil }
@@ -32,7 +32,7 @@ enum MemoryObject {
                 p += 1
             }
         }
-        guard let made = Arena.allocate(arena, data: pack(header: obj, pages: pages)) else { CorePages.destroy(obj); return nil }
+        guard let made = Arena.allocate(arena, data: pack(header: obj, pages: pages), owner: owner) else { CorePages.destroy(obj); return nil }
         return made
     }
 

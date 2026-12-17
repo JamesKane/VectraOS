@@ -58,6 +58,7 @@ enum Signals {
         Thread.setCallNext(me, 0)
         if get(s, wLast) == 0 { put(s, wFirst, me) } else { Thread.setCallNext(get(s, wLast), me) }
         put(s, wLast, me); put(s, wWaiters, get(s, wWaiters) + 1)
+        Thread.setWaitObject(me, kind: .signal, index: index, generation: generation)
         Scheduler.leave(core, requeue: false, as: .blocked, ticks: 0)
         unlock(s)
         return .blocked

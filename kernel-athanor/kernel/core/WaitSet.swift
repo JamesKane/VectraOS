@@ -205,6 +205,7 @@ enum WaitSets {
             guard Deadlines.add(core, me, deadline: deadline, kind: .waitSet, index: get(s, wIndex), generation: get(s, wGen)) else { unlock(s); return .result(status: .limit, r1: 0, r2: 0, r3: 0, r4: 0) }
         }
         put(s, wWaiter, me)
+        Thread.setWaitObject(me, kind: .waitSet, index: get(s, wIndex), generation: get(s, wGen))
         Scheduler.leave(core, requeue: false, as: .blocked, ticks: 0)
         unlock(s)
         return .blocked

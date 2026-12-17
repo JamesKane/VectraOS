@@ -25,6 +25,17 @@ enum CapTable {
         return capacity
     }
 
+    /// The domain this table belongs to (its arena index + 1), word 4 of the header: what the domain makes is owned by it.
+    static func owner(_ base: UInt64) -> UInt64 { Crucible.readWord(base + 32) }
+    static func setOwner(_ base: UInt64, _ v: UInt64) { Crucible.writeWord(base + 32, v) }
+    /// Slots that have ever been used (the table's high-water mark), and the capability in slot `i` if it holds one.
+    static func bumped(_ base: UInt64) -> UInt64 { Crucible.readWord(base + wBump * 8) }
+    static func entryAt(_ base: UInt64, _ i: UInt64) -> (Handle, Entry)? {
+        let w0 = Crucible.readWord(slot(base, i))
+        let h = Handle(slot: i, generation: generation(w0))
+        guard kind(w0) != 0, case .entry(let e) = find(base, h, kind: nil, need: Rights(bits: 0)) else { return nil }
+        return (h, e)
+    }
     static func capacity(_ base: UInt64) -> UInt64 { Crucible.readWord(base + wCapacity * 8) }
     static func used(_ base: UInt64) -> UInt64 { Crucible.readWord(base + wUsed * 8) }
     private static func slot(_ base: UInt64, _ i: UInt64) -> UInt64 { base + headerBytes + i * slotBytes }
@@ -118,13 +129,13 @@ enum CapTable {
     }
 
     /// cap_copy: a new handle for the same object with `rights` (a subset), when the source has GRANT. The object must be alive.
-    static func copy(_ base: UInt64, _ h: Handle, rights: Rights, arena: (Kind) -> UInt64) -> (Status, Handle?) {
+    static func copy(_ base: UInt64, _ h: Handle, rights: Rights, into dest: UInt64? = nil, arena: (Kind) -> UInt64) -> (Status, Handle?) {
         guard rights.bits & ~knownRights == 0 else { return (.invalid, nil) }
         let (st, entry) = resolve(base, h, kind: kindOf(base, h), need: .grant, arena: arena)
         guard st == .ok, let e = entry else { return (st, nil) }
         defer { Arena.unpin(arena(e.kind), e.index) }
         guard e.rights.contains(rights) else { return (.noRights, nil) }
-        guard let n = install(base, kind: e.kind, index: e.index, objectGeneration: e.objectGeneration, rights: rights, extra: e.extra) else { return (.noMemory, nil) }
+        guard let n = install(dest ?? base, kind: e.kind, index: e.index, objectGeneration: e.objectGeneration, rights: rights, extra: e.extra) else { return (.noMemory, nil) }
         return (.ok, n)
     }
 

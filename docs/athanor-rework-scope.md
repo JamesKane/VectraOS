@@ -596,3 +596,17 @@ Tests: host `WaitSetTests` (7).
 - **domain_kill needs:** every blocking site records what the thread waits on (only deadline waits do today); `Scheduler.remove` for a
   queued thread; a pending-kill flag and a kick for a thread running on another core (it ends at its next entry); a count of live threads
   so the last one reaps the domain (mappings, root, table slots); the call's serial moved on so a server's reply to a killed caller is `Revoked`.
+
+### Slice 8a (2026-12-17): domain_create, domain_kill, domain_info
+
+`domain_create` (28), `domain_kill` (29, KILL), `domain_info` (31); `fault_bind` (30) is numbered and answers `Unsupported` until the
+supervisor (8c). Every object records the domain that made it (arena slot byte 56; the capability table's header names its domain), and
+`cap_copy` gained a2 = destination domain (MANAGE), the way a parent hands a child its first capabilities. A kill marks the domain
+dying and every thread of it (`core/ThreadKill.swift`): a queued thread is discarded when a core picks it, a running one is kicked
+and ends at its next entry to the kernel, a sleeping one is taken out of its wait (every blocking site records its object) and woken to
+be discarded, a call a server holds has its serial moved on (the reply is `Revoked`). The last thread to end reaps the domain
+(`Domain.reap`): mappings and page tables, every capability (a reply token closed unanswered tells its caller `Canceled`), and everything
+the domain made, including child domains. The record and table go with the arena object (`Domain.release`). Every core drops a dead
+thread's address space (`Crucible.activateBoot`) before it counts the thread out, so the tables can be freed. Mapping limit per domain: 120.
+Not yet: budgets (`charge()`), the fault endpoint, EXITED/DEAD events for watchers, a kill racing `thread_create` into a dying domain
+beyond the state check. Tests: host `KillTests` (5).

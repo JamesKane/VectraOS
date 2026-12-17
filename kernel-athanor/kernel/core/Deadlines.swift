@@ -90,6 +90,7 @@ enum Deadlines {
     }
 
     /// Takes `t` out of the object it waits on. `true` if it was still there.
+    static func cancelWait(_ t: UInt64) -> Bool { cancel(t, kind: Thread.waitKind(t), index: Thread.waitIndex(t), generation: Thread.waitGeneration(t)) }
     private static func cancel(_ t: UInt64, kind: WaitKind, index: UInt64, generation: UInt64) -> Bool {
         switch kind {
         case .address: return Wait.cancel(t)

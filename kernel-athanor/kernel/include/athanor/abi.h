@@ -85,6 +85,8 @@ enum ath_rights : uint32_t {
     // Signal: raise bits, wait for bits.
     ATH_RIGHT_RAISE = 1u << 8,
     ATH_RIGHT_WAIT = 1u << 9,
+    // Domain: end it.
+    ATH_RIGHT_KILL = 1u << 8,
 };
 
 // Calls, numbered from 1 in the order they are implemented (00 §6). 0 is never a call.
@@ -116,13 +118,17 @@ enum ath_call : uint32_t {
     ATH_CALL_WAITSET_CREATE = 25,  // (0) -> set handle (GRANT, DESTROY, INSPECT, MANAGE, WAIT)
     ATH_CALL_WAITSET_WATCH = 26,   // (set, source, mask, cookie): mask 0 unwatches; a Signal source needs WAIT, an Endpoint REPLY
     ATH_CALL_WAITSET_WAIT = 27,    // (set, buffer, capacity, deadline) -> count; events are 4 words: cookie, bits, kind | flags << 32 (1 = DEAD), 0
+    ATH_CALL_DOMAIN_CREATE = 28,   // () -> domain handle (GRANT, DESTROY, INSPECT, MANAGE, KILL)
+    ATH_CALL_DOMAIN_KILL = 29,     // (domain, code): ends the domain; needs KILL
+    ATH_CALL_FAULT_BIND = 30,      // (target, endpoint)
+    ATH_CALL_DOMAIN_INFO = 31,     // (domain) -> state (0 live, 1 dying, 2 dead), exit code, live threads
 };
 
 // The owner's ceiling (2026-12-17): at most 64 calls, numbers 1 to 64, none reused. A call past it needs the owner.
 enum : uint32_t {
     ATH_CALL_LIMIT = 64,
 };
-static_assert(ATH_CALL_WAITSET_WAIT <= ATH_CALL_LIMIT, "more calls than the ABI's ceiling");
+static_assert(ATH_CALL_DOMAIN_INFO <= ATH_CALL_LIMIT, "more calls than the ABI's ceiling");
 
 // ipc_call, ipc_recv and ipc_reply_recv take the SHORT FRAME (owner, 2026-12-17): they may clobber the callee-saved registers
 // (arm64 x19 to x29; amd64 rbx, rbp, r12 to r15), so a thread blocked in one has them undefined and debug_regs_get reports zero.

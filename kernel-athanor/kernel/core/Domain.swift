@@ -10,7 +10,27 @@
 enum Domain {
     static let pageBytes: UInt64 = 4096
     static var firstMappable: UInt64 { Crucible.userBase }       // the lowest granules stay unmapped (04 §3); the machine says where user space starts
-    static let capacity: UInt64 = 127
+    static let capacity: UInt64 = 120
+    // Lifecycle words, after the mappings: state (0 live, 1 dying, 2 dead), exit code, live threads, own arena index + 1, parent index + 1.
+    private static let wState: UInt64 = 484, wExitCode: UInt64 = 485, wLive: UInt64 = 486, wSelf: UInt64 = 487, wParent: UInt64 = 488
+    static func state(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wState * 8) }
+    static func setState(_ rec: UInt64, _ v: UInt64) { Crucible.writeWord(rec + wState * 8, v) }
+    static func exitCode(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wExitCode * 8) }
+    static func setExitCode(_ rec: UInt64, _ v: UInt64) { Crucible.writeWord(rec + wExitCode * 8, v) }
+    static func liveThreads(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wLive * 8) }
+    static func selfIndex(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wSelf * 8) }
+    static func parent(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wParent * 8) }
+    /// Says which arena slot holds the record (what the domain makes is owned by it) and which domain made it.
+    static func setIdentity(_ rec: UInt64, index: UInt64, parent: UInt64) {
+        Crucible.writeWord(rec + wSelf * 8, index + 1); Crucible.writeWord(rec + wParent * 8, parent)
+        CapTable.setOwner(capTable(rec), index + 1)
+    }
+    static func threadAdded(_ rec: UInt64) { _ = unsafe NativeWorld.fetchAdd(Crucible.pointer(rec + wLive * 8), 1, .acqRel) }
+    /// A thread of the domain has ended: `true` if it was the last and the domain is dying (the caller reaps it).
+    static func threadEnded(_ rec: UInt64) -> Bool {
+        let before = unsafe NativeWorld.fetchAdd(Crucible.pointer(rec + wLive * 8), UInt64.max, .acqRel)       // minus one
+        return before == 1 && state(rec) == 1
+    }
     private static let wRoot: UInt64 = 0, wCount: UInt64 = 1, wLock: UInt64 = 2, wTable: UInt64 = 3, wFirst: UInt64 = 4
 
     // MARK: lifetime
@@ -29,6 +49,61 @@ enum Domain {
     /// The domain's capability table (a frame).
     static func capTable(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wTable * 8) }
     static func mappingCount(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wCount * 8) }
+
+    /// domain_kill: marks the domain dying, ends its threads (each ends at its next entry to the kernel, or is discarded when picked) and,
+    /// when the last one has ended, reaps it. `depth` bounds the recursion into the domains it made.
+    static func kill(_ rec: UInt64, code: UInt64, depth: UInt64 = 0) {
+        guard unsafe NativeWorld.exchange(Crucible.pointer(rec + wState * 8), 1, .acqRel) == 0 else { return }          // one killer
+        setExitCode(rec, code)
+        let base = Kernel.arena(.thread)
+        var i: UInt64 = 0
+        while i < Arena.capacity(base) {
+            if !Arena.isFree(base, i), Thread.domain(Arena.data(base, i)) == rec { Threads.kill(Arena.data(base, i)) }
+            i += 1
+        }
+        if liveThreads(rec) == 0 { reap(rec, depth: depth) }
+    }
+
+    /// The domain has no thread left (or a test ends it): its address space goes, its capabilities close, what it made is destroyed. The record
+    /// and the table stay until the arena object ends (`release`), for the handles that still name them.
+    static func reap(_ rec: UInt64, depth: UInt64 = 0) {
+        guard unsafe NativeWorld.exchange(Crucible.pointer(rec + wState * 8), 2, .acqRel) != 2 else { return }
+        Crucible.activateBoot()
+        while mappingCount(rec) > 0 { _ = unmapLocked(rec, va: mapping(rec, 0).va, pages: mapping(rec, 0).pages) }
+        Crucible.destroyRoot(root(rec), release: { FrameTable.free($0) })
+        Crucible.writeWord(rec + wRoot * 8, 0)
+        let table = capTable(rec)
+        var s: UInt64 = 0
+        while s < CapTable.bumped(table) {
+            if let (h, e) = CapTable.entryAt(table, s) {
+                if e.kind == .replyToken { Ipc.abandon(e) }                                  // the client of an unanswered call is told
+                _ = CapTable.close(table, h)
+            }
+            s += 1
+        }
+        let me = selfIndex(rec)
+        if me != 0, depth < 8 { destroyOwned(me, depth: depth) }
+    }
+
+    private static func destroyOwned(_ me: UInt64, depth: UInt64) {
+        for k in [Kind.domain, .thread, .waitSet, .signal, .endpoint, .schedContext, .memory] {
+            let base = Kernel.arena(k)
+            var i: UInt64 = 0
+            while i < Arena.capacity(base) {
+                if !Arena.isFree(base, i), Arena.owner(base, i) == me {
+                    if k == .domain { kill(Arena.data(base, i), code: Kernel.killedExit, depth: depth + 1) }
+                    Arena.destroy(base, i)
+                }
+                i += 1
+            }
+        }
+    }
+
+    /// Part 2 of the domain object's destroy: the record and the table go once the domain has been reaped (one that still runs is left, as a thread is).
+    static func release(_ rec: UInt64) {
+        guard state(rec) == 2 else { return }
+        FrameTable.free(capTable(rec)); FrameTable.free(rec)
+    }
 
     /// Unmaps everything, gives the objects' references back, frees the tables and the record.
     static func destroy(_ rec: UInt64) {

@@ -75,6 +75,8 @@ protocol CrucibleContext {
     static func setResult(_ frame: UInt64, _ index: Int, _ value: UInt64)
     /// Makes `root` this core's user address space. Host: a note for the tests.
     static func activate(_ root: UInt64)
+    /// This core stops using any domain's address space (it runs on the kernel's own), so that space can be freed.
+    static func activateBoot()
     /// A thread blocked in a call will issue it again when it next runs (its saved pc moves back over the call instruction).
     static func restartCall(_ frame: UInt64)
 }

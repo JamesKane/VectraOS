@@ -24,11 +24,14 @@ enum Kernel {
     /// The exit code a thread gets when a fault cannot be filled.
     static let faultExit: UInt64 = 0xfa17_0000_0000_0000
 
-    static func arena(_ k: Kind) -> UInt64 { Crucible.readWord(unsafe arenaTable + UInt64(k.rawValue) * 8) }
+    /// A Badge is a capability on an Endpoint, so it pins in the Endpoint's arena.
+    static func arena(_ k: Kind) -> UInt64 { Crucible.readWord(unsafe arenaTable + UInt64((k == .badge ? Kind.endpoint : k).rawValue) * 8) }
 
     /// Makes an arena for each kind that has objects so far. `false` when a frame is missing.
     /// Frames an arena spans: 8 frames hold 511 objects of a kind.
     static let arenaFrames: UInt64 = 8
+    /// The exit code of a thread that a kill ended.
+    static let killedExit: UInt64 = 0xdead << 48
 
     static func boot() -> Bool {
         guard let t = FrameTable.alloc() else { return false }
@@ -48,7 +51,7 @@ enum Kernel {
 
     /// The next thread to run on `core`, loaded over `frame`, its address space made current; `.idle` when nothing is ready.
     fileprivate static func switchTo(_ core: Int, frame: UInt64) -> Resume {
-        guard let t = Scheduler.pickNext(core) else { Deadlines.beginSlice(core, now: 0); return .idle }
+        guard let t = Scheduler.pickNext(core) else { Crucible.activateBoot(); Deadlines.beginSlice(core, now: 0); return .idle }
         Deadlines.beginSlice(core, now: Crucible.nanoseconds())
         copy(from: Thread.registers(t), to: frame)
         Crucible.activate(Domain.root(Thread.domain(t)))
@@ -61,6 +64,7 @@ enum Kernel {
     static func enter(core: Int, cause: Cause, frame: UInt64) -> Resume {
         let cur = Scheduler.current(core)
         if case .tick = cause { expire(core) }
+        if cur != 0, Thread.killed(cur) { return end(core, cur, frame, code: killedExit) }
         guard cur != 0 else { return .idle }
         switch cause {
         case .tick:
@@ -79,11 +83,14 @@ enum Kernel {
                                      Crucible.readWord(frame), Crucible.readWord(frame + 8), Crucible.readWord(frame + 16),
                                      Crucible.readWord(frame + 24), Crucible.readWord(frame + 32), Crucible.readWord(frame + 40), caller: cur, domain: Thread.domain(cur))
             if let code = r.endsCaller { return end(core, cur, frame, code: code) }
+            if Thread.killed(cur) { return end(core, cur, frame, code: killedExit) }                 // a call that killed its own domain
             if let w = r.waitsOn {
                 copy(from: frame, to: Thread.registers(cur))                                     // the thread's registers, with a result for its wake
                 Crucible.setResult(Thread.registers(cur), 0, 0)
                 switch Wait.wait(domain: Thread.domain(cur), address: w.address, expected: w.expected, deadline: w.deadline, thread: cur, core: core) {
-                case .blocked: return switchTo(core, frame: frame)
+                case .blocked:
+                    if Thread.killed(cur) { Threads.unblock(cur) }
+                    return switchTo(core, frame: frame)
                 case .changed: Crucible.setResult(frame, 0, UInt64(Status.wouldBlock.rawValue)); return .resume
                 case .invalid: Crucible.setResult(frame, 0, UInt64(Status.invalid.rawValue)); return .resume
                 case .timedOut: Crucible.setResult(frame, 0, UInt64(Status.timedOut.rawValue)); return .resume
@@ -100,6 +107,7 @@ enum Kernel {
         count(32)
         Thread.setExit(t, code)
         Scheduler.leave(core, requeue: false, as: .exited, ticks: Thread.slice(t))
+        Crucible.activateBoot(); Threads.ended(t)
         return switchTo(core, frame: frame)
     }
 
@@ -117,7 +125,7 @@ extension Kernel {
                 if !Arena.isFree(base, i) {
                     let data = Arena.data(base, i)
                     if k == .thread { Thread.setState(data, .exited) }          // a thread that ran is not freed by a scrub otherwise
-                    if k == .domain { Domain.destroy(data) }
+                    if k == .domain { Domain.reap(data) }
                     Arena.destroy(base, i)
                 }
                 i += 1
@@ -187,7 +195,9 @@ extension Kernel {
                                : .result(status: s, r1: 0, r2: 0, r3: 0, r4: 0)
         }
         switch outcome {
-        case .blocked: return switchTo(core, frame: frame)
+        case .blocked:
+            if Thread.killed(cur) { Threads.unblock(cur) }                                         // a kill that came while it went to sleep
+            return switchTo(core, frame: frame)
         case .result(let s, let r1, let r2, let r3, let r4):
             setIpcResult(frame, s, r1, r2, r3, r4)
             return .resume
