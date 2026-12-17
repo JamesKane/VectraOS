@@ -409,3 +409,23 @@ it (256 frames dirtied, freed, retaken zeroed, freed): `athanor-uefi-boot` check
 Open for 2b: the higher-half kernel and the handoff passed in a register (amd64 needs both), per-core magazines (with
 the scheduler), the section index of 07 §4 (a sorted range list stands in), and the lower 3 GiB the board-layout kernel
 leaves device-mapped in this QEMU configuration.
+
+**Slice 3's ABI, as Fable recommends it (2026-12-17; the owner's to approve before it is minted).**
+- **Handle:** `u64` in one register: slot in bits 0 to 23 (2^24 slots a domain at most), `slot_generation` in bits 24 to 63. Raw 0
+  is the null handle, generations start at 1, all ones is retired and never minted. Stale handles as 01 §1 says: out of
+  range, empty, ahead or wrong kind is `BadHandle`; behind, or a failed `try_pin`, is `Revoked`. (Quark's is 32/32; 40 bits of
+  generation take about 30 hours of a tight loop to wrap, where 31 took minutes.) `cap_close` must work on a slot whose object
+  is dead, without a pin (01 does not say).
+- **Rights:** `u32` in the slot. Common bits 0 to 7: `GRANT`, `DESTROY`, `INSPECT`, `DEBUG`, `MANAGE`; kind-specific from bit 8
+  (Domain `KILL`, Endpoint `CALL`/`REPLY`, Signal and Doorbell `SIGNAL`, Memory `RESIZE`), each numbered in its kind's slice.
+  `MINT_EXEC`, `PAGER` and `RESERVE` are domain authorities fixed at creation (01 §2), not rights. Missing from the design,
+  to add: Memory's map rights (read, write, exec), `WATCH` (a wait-set source), `WAIT`. No `TRANSFER`: `GRANT` covers copy and send.
+- **Status:** small non-negative integers, 0 is `Ok`, alone in x0/rax, results in other registers. Quark's wire values 0x00 to
+  0x16 kept, then `Canceled` 0x17, `Stale` 0x18, `Poisoned` 0x19, `Limit` 0x1A (distinct from `BudgetExceeded`).
+- **Registers:** arm64 `svc #0`, number in x8, arguments x0 to x5, status x0, results x1 to x3; amd64 `syscall`, number in eax,
+  arguments rdi, rsi, rdx, r10, r8, r9, status rax, results rdi, rsi, rdx. Numbers sequential from 1 in implementation order
+  (`cap_close` 1, `cap_attenuate` 2, `cap_copy` 3, `cap_info` 4), 0 invalid, never reused. Only `ipc_call`, `ipc_recv` and
+  `ipc_reply_recv` would take the short frame (about 190 ns cross-core, but it clobbers callee-saved registers and makes
+  `debug_regs_get` define those as zero for a thread blocked in a call): **the owner's call, needed before slice 6.**
+- **Home:** one C23 header, `kernel-athanor/kernel/include/athanor/abi.h`, with typed enums and `static_assert`s (Q15),
+  a golden-value check, and an ABI version word in the support page. A retired number is renamed `..._RETIRED_n`, never reused.
