@@ -145,6 +145,10 @@ enum : uint64_t {
     ATH_VERDICT_KILL_DOMAIN = 3,   // reply word 0: the exit code
 };
 
+// Capabilities in messages (owner, 2026-12-17): a message of up to 32 words may end with up to 3 handles, each needing GRANT. The sender gives their
+// count in bits 8 and 9 of the `words` argument (ipc_call, ipc_reply, ipc_reply_recv; the low byte is the word count, the handles being its last
+// words). The receiver finds the new handles, in its own table, in the last words of the buffer, and the count in bits 32 and up of the words value
+// the call returns (that value still counts the handles among the words). A full table fails the call with NoMemory for both sides.
 // ipc_call, ipc_recv and ipc_reply_recv take the SHORT FRAME (owner, 2026-12-17): they may clobber the callee-saved registers
 // (arm64 x19 to x29; amd64 rbx, rbp, r12 to r15), so a thread blocked in one has them undefined and debug_regs_get reports zero.
 // Every other call keeps every register but the status and result registers.

@@ -19,7 +19,7 @@ nonisolated(unsafe) var bootSize: UInt64 = 0
 let faultAddress: UInt64 = 0x28_0000_0000
 let threadWord: UInt64 = 0x7157
 let childStack: UInt64 = 0x20_0010_0000                  // 1 MiB above the code: the stack of a started program
-let rightGrant: UInt64 = 1, rightInspect: UInt64 = 4, rightKill: UInt64 = 1 << 8, rightCall: UInt64 = 1 << 8, rightManage: UInt64 = 16
+let rightGrant: UInt64 = 1, rightInspect: UInt64 = 4, rightKill: UInt64 = 1 << 8, rightCall: UInt64 = 1 << 8, rightReply: UInt64 = 1 << 9, rightManage: UInt64 = 16
 
 func die(_ step: UInt64, _ domain: UInt64) -> Never { exit(domain, step) }
 
@@ -94,14 +94,14 @@ func spawn(_ name: StaticString, me: UInt64, sched: UInt64, faults: UInt64) -> (
 
 /// Answers the child's first call on its bootstrap endpoint with the handles it needs: its own Domain (to kill, map and make threads) and the
 /// SchedContext. Returns the step that failed, or 0.
-func serveBootstrap(_ child: Child, _ buffer: UInt64) -> UInt64 {
+func serveBootstrap(_ child: Child, _ buffer: UInt64, extra: UInt64 = 0) -> UInt64 {
     let hi = sys(Call.ipcRecv, child.endpoint, buffer, 8)
     if hi.status != 0 { return 60 }
     if hi.r2 != 0x77 { return 61 }
     let own = sys(Call.capCopy, child.domain, rightKill | rightInspect | rightManage, child.domain)
     if own.status != 0 { return 62 }
-    ipcBuffer.0 = own.r1; ipcBuffer.1 = child.sched
-    if sys(Call.ipcReply, hi.r1, buffer, 2, 0x78).status != 0 { return 63 }
+    ipcBuffer.0 = own.r1; ipcBuffer.1 = child.sched; ipcBuffer.2 = extra
+    if sys(Call.ipcReply, hi.r1, buffer, 3, 0x78).status != 0 { return 63 }
     return 0
 }
 
@@ -191,6 +191,25 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64) {
     if served2 != 0 { die(served2 + 20, domain) }
     if exitCode(of: floorChild.domain) != 0 { die(90, domain) }
     log("athanor: userboot: floor ran and ended with 0\n")
+    // The Node slice: a status server on an endpoint of ours, and a client that attaches with its own Memory.
+    let service = sys(Call.endpointCreate)
+    if service.status != 0 { die(100, domain) }
+    let (server, why4) = spawn("athanor/status", me: domain, sched: sched.r1, faults: ep.r1)
+    if why4 != 0 { die(why4 + 50, domain) }
+    let serverHandle = sys(Call.capCopy, service.r1, rightReply | rightManage, server.domain)
+    if serverHandle.status != 0 { die(101, domain) }
+    let served3 = serveBootstrap(server, buffer, extra: serverHandle.r1)
+    if served3 != 0 { die(served3 + 30, domain) }
+    let (client, why5) = spawn("athanor/nodecat", me: domain, sched: sched.r1, faults: ep.r1)
+    if why5 != 0 { die(why5 + 60, domain) }
+    let clientHandle = sys(Call.capCopy, service.r1, rightCall, client.domain)
+    if clientHandle.status != 0 { die(102, domain) }
+    let served4 = serveBootstrap(client, buffer, extra: clientHandle.r1)
+    if served4 != 0 { die(served4 + 40, domain) }
+    if exitCode(of: client.domain) != 0 { die(103, domain) }
+    _ = sys(Call.domainKill, server.domain, 0x55)
+    if exitCode(of: server.domain) != 0x55 { die(104, domain) }
+    log("athanor: userboot: a Node client attached to the status server and read through its session memory\n")
     die(Step.ok, domain)
 }
 

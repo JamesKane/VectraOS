@@ -29,8 +29,8 @@ func worker(_ id: UInt64) {
 
 @_cdecl("user_main")
 public func userMain(_ bootstrap: UInt64, _ unused: UInt64) {
-    let r = sys(Call.ipcCall, bootstrap, address(of: &request), 0, 0x77, 2)
-    if r.status != 0 || r.r2 != 2 { _ = sys(Call.threadExit, 1); while true {} }
+    let r = sys(Call.ipcCall, bootstrap, address(of: &request), 0, 0x77, 3)
+    if r.status != 0 || r.r2 != 3 { _ = sys(Call.threadExit, 1); while true {} }
     let own = request.0
     floorInit(domain: own, sched: request.1)
     var failed: UInt64 = 0

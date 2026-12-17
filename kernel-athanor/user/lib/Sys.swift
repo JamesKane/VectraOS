@@ -47,3 +47,17 @@ func exit(_ domain: UInt64, _ code: UInt64) -> Never {
     _ = sys(Call.domainKill, domain, code)
     while true {}
 }
+
+// MARK: startup and the Node transport
+
+enum Node { static let attach: UInt64 = 1, inline: UInt64 = 2, call: UInt64 = 3 }
+
+nonisolated(unsafe) var startupBuffer: (UInt64, UInt64, UInt64, UInt64) = (0, 0, 0, 0)
+
+/// The first call of a started program: asks its parent, over the bootstrap endpoint, for its own Domain, a SchedContext and one handle
+/// that the parent has chosen (0 for none).
+func startup(_ bootstrap: UInt64) -> (own: UInt64, sched: UInt64, extra: UInt64)? {
+    let r = sys(Call.ipcCall, bootstrap, address(of: &startupBuffer), 0, 0x77, 3)
+    guard r.status == 0, r.r2 == 3 else { return nil }
+    return (startupBuffer.0, startupBuffer.1, startupBuffer.2)
+}
