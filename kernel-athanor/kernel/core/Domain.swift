@@ -18,6 +18,15 @@ enum Domain {
     private static let wAuthority: UInt64 = 489
     static func authority(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wAuthority * 8) }
     static func setAuthority(_ rec: UInt64, _ v: UInt64) { Crucible.writeWord(rec + wAuthority * 8, v) }
+    /// The fault binding (words 490 to 492; index+1 so zero is none): the endpoint index, its generation, the badge the server sees. Weak: no reference.
+    static func faultBinding(_ rec: UInt64) -> (index: UInt64, generation: UInt64, badge: UInt64)? {
+        let i = Crucible.readWord(rec + 490 * 8)
+        return i == 0 ? nil : (i - 1, Crucible.readWord(rec + 491 * 8), Crucible.readWord(rec + 492 * 8))
+    }
+    static func setFaultBinding(_ rec: UInt64, index: UInt64, generation: UInt64, badge: UInt64) {
+        Crucible.writeWord(rec + 491 * 8, generation); Crucible.writeWord(rec + 492 * 8, badge); Crucible.writeWord(rec + 490 * 8, index + 1)
+    }
+    static func clearFaultBinding(_ rec: UInt64) { Crucible.writeWord(rec + 490 * 8, 0) }
     static func state(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wState * 8) }
     static func setState(_ rec: UInt64, _ v: UInt64) { Crucible.writeWord(rec + wState * 8, v) }
     static func exitCode(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wExitCode * 8) }

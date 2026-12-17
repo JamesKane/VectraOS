@@ -616,3 +616,16 @@ beyond the state check. Tests: host `KillTests` (5).
 `log_write(buffer, length <= 256)` (32): bytes to the console, whole under the console lock. It needs the LOG authority, a bit on the domain
 record that `domain_create(flags)` passes on only if the caller has it (the root domain has it). It reads user bytes at any alignment
 through `UserMemory.readBytes`. Tests: host `LogTests`.
+
+### Slice 8c: the fault endpoint (2026-12-17; the owner approved Fable's design)
+
+`fault_bind(domain, endpoint or badge with CALL)` (MANAGE on the domain; 0 unbinds; the binding is three words of the domain record, weak,
+not inherited). A fault the kernel cannot fill becomes a call the kernel makes for the faulting thread on that endpoint, past the queue limit:
+tag 0, eight words (thread id, kind 1 unmapped / 2 permission, address, pc, sp, syndrome 0 = ESR, syndrome 1, flags bit 0 = write), and bit 63
+of the words value `ipc_recv` returns set (no `ipc_call` can set it). The reply tag is the verdict: 0 Resume, 1 ResumeAt (words pc, [sp, [x0]]),
+2 KillThread (exit code `faultExit | address`), 3 KillDomain (word 0 the code). An unknown verdict, a capability or too few words is Invalid and
+keeps the token. With no endpoint bound, or one that ended, or a server that ends or cannot take 8 words, the faulting domain ends (design 01 §6;
+before this only the thread ended). Not built: a Thread handle as the target, the interposer (`debug_interpose`), the REPLY-holder count (a
+server that closes its handle without destroying the endpoint leaves its faulters parked, though they stay killable). Tests: `FaultTests` (host,
+9), and userboot proves it on arm64 (a second thread reads unmapped memory; the first answers ResumeAt, then takes the thread's ordinary call
+with bit 63 clear); the thread test's boot thread answers a fault with KillThread.

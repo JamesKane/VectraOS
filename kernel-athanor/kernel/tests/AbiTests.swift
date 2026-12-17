@@ -17,7 +17,8 @@ extension Core {
                 var v = parts[1]
                 if let c = v.firstIndex(where: { $0 == "," || $0 == "/" }) { v = String(v[..<c]) }
                 v = v.trimmingCharacters(in: .whitespaces)
-                if v.hasPrefix("1u << ") { out[parts[0]] = 1 << UInt64(v.dropFirst(6))! }
+                if v.hasPrefix("1ull << ") { out[parts[0]] = 1 << UInt64(v.dropFirst(8))! }
+                else if v.hasPrefix("1u << ") { out[parts[0]] = 1 << UInt64(v.dropFirst(6))! }
                 else if v.hasPrefix("0x") { out[parts[0]] = UInt64(v.dropFirst(2), radix: 16)! }
                 else if let n = UInt64(v) { out[parts[0]] = n }
             }
@@ -30,7 +31,7 @@ extension Core {
                 ("ATH_NO_MEMORY", .noMemory), ("ATH_UNSUPPORTED", .unsupported), ("ATH_BUDGET_EXCEEDED", .budgetExceeded),
                 ("ATH_REVOKED", .revoked), ("ATH_CANCELED", .canceled), ("ATH_STALE", .stale), ("ATH_POISONED", .poisoned), ("ATH_LIMIT", .limit)]
             for (name, s) in swift { #expect(h[name] == UInt64(s.rawValue), "\(name)") }
-            #expect(h.keys.filter { $0.hasPrefix("ATH_") && !$0.contains("_KIND_") && !$0.hasPrefix("ATH_RIGHT") && !$0.hasPrefix("ATH_CALL_") && !$0.hasPrefix("ATH_HANDLE") }.count == swift.count)
+            #expect(h.keys.filter { $0.hasPrefix("ATH_") && !$0.contains("_KIND_") && !$0.hasPrefix("ATH_RIGHT") && !$0.hasPrefix("ATH_CALL_") && !$0.hasPrefix("ATH_FAULT_") && !$0.hasPrefix("ATH_VERDICT_") && !$0.hasPrefix("ATH_HANDLE") }.count == swift.count)
         }
 
         @Test func kindsMatchTheHeader() throws {
@@ -58,6 +59,8 @@ extension Core {
             #expect(h["ATH_CALL_THREAD_INFO"] == UInt64(Call.threadInfo.rawValue)); #expect(h["ATH_RIGHT_BIND"] == UInt64(Rights.bind.bits)); #expect(h["ATH_RIGHT_START"] == UInt64(Rights.start.bits))
             #expect(h["ATH_CALL_ADDR_WAIT"] == UInt64(Call.addrWait.rawValue)); #expect(h["ATH_CALL_ADDR_WAKE"] == UInt64(Call.addrWake.rawValue))
             for (n, c) in [("IPC_CALL", Call.ipcCall), ("IPC_RECV", .ipcRecv), ("IPC_REPLY", .ipcReply), ("IPC_REPLY_RECV", .ipcReplyRecv), ("ENDPOINT_CREATE", .endpointCreate), ("BADGE_MINT", .badgeMint), ("SIGNAL_CREATE", .signalCreate), ("SIGNAL_RAISE", .signalRaise), ("SIGNAL_WAIT", .signalWait), ("WAITSET_CREATE", .waitsetCreate), ("WAITSET_WATCH", .waitsetWatch), ("WAITSET_WAIT", .waitsetWait), ("DOMAIN_CREATE", .domainCreate), ("DOMAIN_KILL", .domainKill), ("FAULT_BIND", .faultBind), ("DOMAIN_INFO", .domainInfo), ("LOG_WRITE", .logWrite)] { #expect(h["ATH_CALL_" + n] == UInt64(c.rawValue), "\(n)") }
+            #expect(h["ATH_FAULT_WORDS"] == Ipc.faultWords && h["ATH_FAULT_KERNEL_ORIGIN"] == Ipc.kernelOrigin)
+            #expect(h["ATH_VERDICT_RESUME"] == Ipc.Verdict.resume.rawValue && h["ATH_VERDICT_RESUME_AT"] == Ipc.Verdict.resumeAt.rawValue && h["ATH_VERDICT_KILL_THREAD"] == Ipc.Verdict.killThread.rawValue && h["ATH_VERDICT_KILL_DOMAIN"] == Ipc.Verdict.killDomain.rawValue)
             #expect(h["ATH_RIGHT_RAISE"] == UInt64(Rights.raise.bits)); #expect(h["ATH_RIGHT_WAIT"] == UInt64(Rights.waitFor.bits))
             #expect(h["ATH_RIGHT_KILL"] == UInt64(Syscall.killRight.bits))
             #expect(h["ATH_RIGHT_CALL"] == UInt64(Rights.call.bits)); #expect(h["ATH_RIGHT_REPLY"] == UInt64(Rights.reply.bits))

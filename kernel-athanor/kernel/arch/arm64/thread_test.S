@@ -1,6 +1,6 @@
 // Slice 5c's EL0 programs: the boot thread makes a scheduling context and a thread through the calls, starts it, and spins without ever
 // yielding until the new thread has run, which only a timer preemption allows on one core. A second thread touches memory nothing
-// maps and must end with the fault's exit code. Position independent; D, the data page, is the code page + 0x1000.
+// maps; this thread answers its fault (a call on the endpoint bound to the domain) with KillThread, and it must end with the fault's code. Position independent; D, the data page, is the code page + 0x1000.
 .section .rodata.user, "a", %progbits
 .globl thr_blob_start
 .globl thr_blob_end
@@ -54,6 +54,13 @@ thr_blob_start:
     cmp     x1, #4
     b.ne    2b
     chk     x2, 0x55                         // ... with its exit code
+    mov     x8, #20                          // endpoint_create; fault_bind(self, endpoint): this thread answers the faults of the next
+    svc     #0
+    mov     x25, x1
+    mov     x8, #30
+    mov     x0, x19
+    mov     x1, x25
+    svc     #0
     adr     x2, faulter                      // a thread that touches nothing mapped
     mov     x8, #10
     mov     x0, x19
@@ -64,6 +71,17 @@ thr_blob_start:
     mov     x22, x1
     mov     x8, #11
     mov     x0, x22
+    svc     #0
+    mov     x8, #17                          // ipc_recv: its fault, as a call
+    mov     x0, x25
+    add     x1, x20, #0x100
+    mov     x2, #8
+    svc     #0
+    mov     x8, #18                          // ipc_reply(token, buffer, no words, KillThread)
+    mov     x0, x1
+    add     x1, x20, #0x100
+    mov     x2, #0
+    mov     x3, #2
     svc     #0
 3:  mov     x8, #13
     mov     x0, x22

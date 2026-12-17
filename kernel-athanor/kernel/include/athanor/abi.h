@@ -120,7 +120,7 @@ enum ath_call : uint32_t {
     ATH_CALL_WAITSET_WAIT = 27,    // (set, buffer, capacity, deadline) -> count; events are 4 words: cookie, bits, kind | flags << 32 (1 = DEAD), 0
     ATH_CALL_DOMAIN_CREATE = 28,   // () -> domain handle (GRANT, DESTROY, INSPECT, MANAGE, KILL)
     ATH_CALL_DOMAIN_KILL = 29,     // (domain, code): ends the domain; needs KILL
-    ATH_CALL_FAULT_BIND = 30,      // (target, endpoint)
+    ATH_CALL_FAULT_BIND = 30,      // (domain, endpoint or badge with CALL; 0 unbinds): the domain's unfillable faults become calls on it; needs MANAGE
     ATH_CALL_DOMAIN_INFO = 31,     // (domain) -> state (0 live, 1 dying, 2 dead), exit code, live threads
     ATH_CALL_LOG_WRITE = 32,       // (buffer, length <= 256): bytes to the console; needs the LOG authority (domain_create flags, a0: 1 = LOG, only if the caller has it)
 };
@@ -130,6 +130,21 @@ enum : uint32_t {
     ATH_CALL_LIMIT = 64,
 };
 static_assert(ATH_CALL_LOG_WRITE <= ATH_CALL_LIMIT, "more calls than the ABI's ceiling");
+
+// A fault the kernel cannot fill is a call it makes on the faulting domain's fault endpoint (design 10 section 5): tag 0, 8 words (thread id,
+// kind, address, pc, sp, syndrome 0, syndrome 1, flags), and bit 63 of the words value the server's ipc_recv returns set (no ipc_call can set
+// it). The server's ipc_reply tag is the verdict. A fault with no endpoint to go to ends the domain.
+enum : uint64_t {
+    ATH_FAULT_WORDS = 8,
+    ATH_FAULT_KERNEL_ORIGIN = 1ull << 63,
+    ATH_FAULT_UNMAPPED = 1,        // kind: the page is missing (and no mapping fills it)
+    ATH_FAULT_PERMISSION = 2,      // kind: the mapping does not allow the access
+    ATH_FAULT_WRITE = 1,           // flags bit 0
+    ATH_VERDICT_RESUME = 0,        // run the instruction again
+    ATH_VERDICT_RESUME_AT = 1,     // reply words: pc, [sp, [x0]]; nothing else changes
+    ATH_VERDICT_KILL_THREAD = 2,
+    ATH_VERDICT_KILL_DOMAIN = 3,   // reply word 0: the exit code
+};
 
 // ipc_call, ipc_recv and ipc_reply_recv take the SHORT FRAME (owner, 2026-12-17): they may clobber the callee-saved registers
 // (arm64 x19 to x29; amd64 rbx, rbp, r12 to r15), so a thread blocked in one has them undefined and debug_regs_get reports zero.

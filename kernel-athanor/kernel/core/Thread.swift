@@ -58,6 +58,9 @@ enum Thread {
     /// Set by a kill: the thread ends at its next entry to the kernel, or is discarded when a core picks it (it never runs again).
     static func killed(_ t: UInt64) -> Bool { Crucible.readWord(t + wKilled * 8) != 0 }
     static func setKilled(_ t: UInt64) { Crucible.writeWord(t + wKilled * 8, 1) }
+    /// Set while the thread's call is a fault the kernel made for it (slice 8c): a failed call ends its domain instead of giving it a status.
+    static func faultCall(_ t: UInt64) -> Bool { Crucible.readWord(t + 62 * 8) != 0 }
+    static func setFaultCall(_ t: UInt64, _ v: Bool) { Crucible.writeWord(t + 62 * 8, v ? 1 : 0) }
     /// What the thread waits on, for a kill to take it out (the deadline queue sets the core too).
     static func setWaitObject(_ t: UInt64, kind: WaitKind, index: UInt64, generation: UInt64) {
         Crucible.writeWord(t + wWaitKind * 8, kind.rawValue); Crucible.writeWord(t + wWaitIndex * 8, index); Crucible.writeWord(t + wWaitGen * 8, generation)

@@ -9,7 +9,7 @@
 enum Cause {
     case call                       // an `svc` or `syscall`: the number and arguments are in the frame
     case tick                       // the timer: the running thread's slice is over
-    case fault(address: UInt64, write: Bool, translation: Bool = true)   // translation: the page was missing (else a permission fault: never fillable)
+    case fault(address: UInt64, write: Bool, translation: Bool = true, syndrome: UInt64 = 0)   // translation: the page was missing (else a permission fault: never fillable)
 }
 enum Resume { case resume, idle }
 
@@ -73,9 +73,15 @@ enum Kernel {
             copy(from: frame, to: Thread.registers(cur))
             Scheduler.leave(core, requeue: true, ticks: Thread.slice(cur))
             return switchTo(core, frame: frame)
-        case .fault(let address, let write, let translation):
+        case .fault(let address, let write, let translation, let syndrome):
             if translation, Domain.fault(Thread.domain(cur), address & ~4095, want: write ? .write : .read) { return .resume }
             count(34)
+            copy(from: frame, to: Thread.registers(cur))                                          // the registers a handler reads and changes
+            if Ipc.fault(me: cur, core: core, translation: translation, write: write, address: address, syndrome: syndrome) {
+                if Thread.killed(cur) { Threads.unblock(cur) }
+                return switchTo(core, frame: frame)
+            }
+            Domain.kill(Thread.domain(cur), code: faultExit | address)                               // nobody to tell: the domain ends (design 01 section 6)
             return end(core, cur, frame, code: faultExit | address)
         case .call:
             if let ipc = ipcCall(core, cur, frame) { return ipc }

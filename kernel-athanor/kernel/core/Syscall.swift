@@ -64,7 +64,7 @@ enum Syscall {
         case .domainKill:
             return domainKill(table, arena, h, code: a1)
         case .faultBind:
-            return SyscallResult(status: .unsupported)         // the fault endpoint comes with the supervisor (slice 8c)
+            return faultBind(table, arena, h, a1)
         case .logWrite:
             guard caller != 0, Domain.authority(domain) & Domain.authorityLog != 0 else { return SyscallResult(status: .noRights) }
             guard a1 <= 256, UserMemory.readBytes(domain, a0, count: a1, to: Thread.messageAddress(caller)) else { return SyscallResult(status: .invalid) }
@@ -307,6 +307,20 @@ extension Syscall {
 
 extension Syscall {
     /// domain_kill(domain, code): ends the domain. It may name the caller's own (that is `exit`): the caller ends when the call returns.
+    /// fault_bind(domain, endpoint): the domain's unfillable faults become calls on the endpoint (an Endpoint or Badge with CALL); 0 unbinds. MANAGE on the domain.
+    static func faultBind(_ table: UInt64, _ arena: (Kind) -> UInt64, _ h: Handle, _ endpoint: UInt64) -> SyscallResult {
+        let (s, e) = CapTable.resolve(table, h, kind: .domain, need: .manage, arena: arena)
+        guard s == .ok, let e else { return SyscallResult(status: s) }
+        defer { Arena.unpin(arena(.domain), e.index) }
+        let rec = Arena.data(arena(.domain), e.index)
+        if endpoint == 0 { Domain.clearFaultBinding(rec); return SyscallResult(status: .ok) }
+        guard let (es, _, badge, index, generation) = Ipc.resolve(table, Handle(raw: endpoint), need: Ipc.callRight) else { return SyscallResult(status: .badHandle) }
+        guard es == .ok else { return SyscallResult(status: es) }
+        defer { Arena.unpin(Kernel.arena(.endpoint), index) }
+        Domain.setFaultBinding(rec, index: index, generation: generation, badge: badge)
+        return SyscallResult(status: .ok)
+    }
+
     static func domainKill(_ table: UInt64, _ arena: (Kind) -> UInt64, _ h: Handle, code: UInt64) -> SyscallResult {
         let (s, e) = CapTable.resolve(table, h, kind: .domain, need: killRight, arena: arena)
         guard s == .ok, let e else { return SyscallResult(status: s) }

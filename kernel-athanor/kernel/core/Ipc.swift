@@ -119,23 +119,24 @@ enum Ipc {
         guard let token = CapTable.install(sTable, kind: .replyToken, index: Thread.selfIndex(client),
                                            objectGeneration: Thread.selfGeneration(client), rights: Rights(bits: 0), extra: Thread.callSerial(client)) else { return (.noMemory, 0, 0, 0, 0) }
         Thread.setStagedCount(client, 0)
-        return (.ok, token.raw, Thread.callTag(client), words | nCaps << 32, Thread.badge(client))
+        return (.ok, token.raw, Thread.callTag(client), words | nCaps << 32 | (Thread.faultCall(client) ? Ipc.kernelOrigin : 0), Thread.badge(client))
     }
 
     /// Ends `client`'s call with `status` (nobody served it): its registers get the status and it runs again.
     private static func fail(_ client: UInt64, _ status: Status) {
+        if Thread.faultCall(client) { endFault(client); return }
         Thread.setCallState(client, 0)
         Crucible.setResult(Thread.registers(client), 0, UInt64(status.rawValue))
         _ = Scheduler.wake(client)
     }
 
     /// Queues or serves a request already in `me`'s record. Under the endpoint lock; `me` leaves its core before it is visible.
-    private static func submit(_ ep: UInt64, index: UInt64, generation: UInt64, deadline: UInt64, me: UInt64, core: Int) -> IpcOutcome? {
+    private static func submit(_ ep: UInt64, index: UInt64, generation: UInt64, deadline: UInt64, me: UInt64, core: Int, bypass: Bool = false) -> IpcOutcome? {
         lock(ep)
         if get(ep, wState) != 0 { unlock(ep); return .result(status: .revoked, r1: 0, r2: 0, r3: 0, r4: 0) }
         let server = pop(ep, wFirstRecv, wLastRecv)
         if server == 0 {
-            guard get(ep, wCalls) < get(ep, wLimit) else { unlock(ep); return .result(status: .busy, r1: 0, r2: 0, r3: 0, r4: 0) }
+            guard bypass || get(ep, wCalls) < get(ep, wLimit) else { unlock(ep); return .result(status: .busy, r1: 0, r2: 0, r3: 0, r4: 0) }
             if deadline != 0 { guard deadline > Crucible.nanoseconds() else { unlock(ep); return .result(status: .timedOut, r1: 0, r2: 0, r3: 0, r4: 0) }
                 guard Deadlines.add(core, me, deadline: deadline, kind: .call, index: index, generation: generation) else { unlock(ep); return .result(status: .limit, r1: 0, r2: 0, r3: 0, r4: 0) } }
             push(ep, wFirstCall, wLastCall, me); put(ep, wCalls, get(ep, wCalls) + 1)
@@ -176,6 +177,7 @@ enum Ipc {
         let st = stage(me, table: Domain.capTable(Thread.domain(me)), words: words, caps: caps)
         guard st == .ok else { return .result(status: st, r1: 0, r2: 0, r3: 0, r4: 0) }
         _ = Thread.nextCallSerial(me)
+        Thread.setFaultCall(me, false)
         Thread.setCall(me, tag: tag, words: words); Thread.setBadge(me, badge); Thread.setReplyBuffer(me, buffer, words: replyWords)
         Thread.setCallEndpoint(me, ep)
         return submit(ep, index: index, generation: generation, deadline: deadline, me: me, core: core) ?? .blocked
@@ -225,6 +227,7 @@ enum Ipc {
         defer { Arena.unpin(Kernel.arena(.thread), e.index) }
         let client = Arena.data(Kernel.arena(.thread), e.index)
         guard Thread.callState(client) == 2, Thread.callSerial(client) == e.extra else { _ = CapTable.close(table, Handle(raw: token)); return .revoked }
+        if Thread.faultCall(client) { return faultReply(me, client, table: table, token: token, buffer: buffer, words: words, caps: caps, tag: tag) }
         guard words <= Thread.replyCapacity(client) else { return .invalid }                               // too big for its buffer: the token is kept
         guard UserMemory.read(Thread.domain(me), buffer, words: words, to: Thread.messageAddress(me)) else { return .invalid }
         let st = stage(me, table: table, words: words, caps: caps)
@@ -246,6 +249,7 @@ enum Ipc {
         guard case .pinned = Arena.pin(base, token.index, generation: token.objectGeneration) else { return }
         let client = Arena.data(base, token.index)
         if Thread.callState(client) == 2, Thread.callSerial(client) == token.extra {
+            if Thread.faultCall(client) { endFault(client); Arena.unpin(base, token.index); return }
             Thread.setCallState(client, 0)
             Crucible.setResult(Thread.registers(client), 0, UInt64(Status.canceled.rawValue))
             _ = Scheduler.wake(client)
@@ -291,5 +295,68 @@ enum Ipc {
             receivers = n
         }
         FrameTable.free(ep)
+    }
+}
+
+// MARK: faults as calls (design 10 section 5, slice 8c)
+// A fault the kernel cannot fill is a call it makes for the thread, on the endpoint its domain's fault binding names: 8 words (thread id,
+// kind, address, pc, sp, two syndrome words, flags), tag 0, and bit 63 of the words the server receives set (an `ipc_call` cannot set it).
+// The server's reply tag is the verdict. The queue limit does not apply: a living thread has at most one such call.
+extension Ipc {
+    static let kernelOrigin: UInt64 = 1 << 63
+    static let faultWords: UInt64 = 8
+    enum Verdict: UInt64 { case resume = 0, resumeAt, killThread, killDomain }
+
+    /// Makes `me`'s fault a call on its domain's fault endpoint. `false` when there is nowhere to send it (none bound, or its endpoint is gone):
+    /// the caller ends the domain. `true`: `me` is blocked in the call (its registers are the frame it faulted with).
+    static func fault(me: UInt64, core: Int, translation: Bool, write: Bool, address: UInt64, syndrome: UInt64) -> Bool {
+        guard let b = Domain.faultBinding(Thread.domain(me)) else { return false }
+        let base = Kernel.arena(.endpoint)
+        guard case .pinned = Arena.pin(base, b.index, generation: b.generation) else { return false }
+        defer { Arena.unpin(base, b.index) }
+        let ep = Arena.data(base, b.index)
+        let m = Thread.messageAddress(me), r = Thread.registers(me)
+        Crucible.writeWord(m, Thread.selfIndex(me) | Thread.selfGeneration(me) << 24)
+        Crucible.writeWord(m + 8, translation ? 1 : 2)
+        Crucible.writeWord(m + 16, address)
+        Crucible.writeWord(m + 24, Crucible.readWord(r + 32 * 8))
+        Crucible.writeWord(m + 32, Crucible.readWord(r + 31 * 8))
+        Crucible.writeWord(m + 40, syndrome); Crucible.writeWord(m + 48, 0)
+        Crucible.writeWord(m + 56, write ? 1 : 0)
+        _ = Thread.nextCallSerial(me)
+        Thread.setCall(me, tag: 0, words: faultWords); Thread.setBadge(me, b.badge); Thread.setReplyBuffer(me, 0, words: 0)
+        Thread.setCallEndpoint(me, ep); Thread.setStagedCount(me, 0); Thread.setFaultCall(me, true)
+        if case .result = submit(ep, index: b.index, generation: b.generation, deadline: 0, me: me, core: core, bypass: true) ?? .blocked {
+            Thread.setFaultCall(me, false); return false
+        }
+        return true
+    }
+
+    /// A fault call that cannot be answered (its endpoint ended, its server ended, its buffer is too small): the faulting domain ends.
+    static func endFault(_ client: UInt64) {
+        Thread.setCallState(client, 0); Thread.setFaultCall(client, false)
+        Domain.kill(Thread.domain(client), code: Kernel.faultExit | Crucible.readWord(Thread.messageAddress(client) + 16))
+    }
+
+    /// The server's reply to a fault call: the tag is the verdict; an unknown verdict, capabilities or too few words are `Invalid` and keep the token.
+    fileprivate static func faultReply(_ me: UInt64, _ client: UInt64, table: UInt64, token: UInt64, buffer: UInt64, words: UInt64, caps: UInt64, tag: UInt64) -> Status {
+        guard caps == 0, let verdict = Verdict(rawValue: tag), words >= (verdict == .resumeAt ? 1 : 0) else { return .invalid }
+        guard UserMemory.read(Thread.domain(me), buffer, words: words, to: Thread.messageAddress(me)) else { return .invalid }
+        let m = Thread.messageAddress(me), r = Thread.registers(client)
+        _ = CapTable.close(table, Handle(raw: token))
+        Thread.setCallState(client, 0); Thread.setFaultCall(client, false)
+        switch verdict {
+        case .resume: _ = Scheduler.wake(client)
+        case .resumeAt:
+            Crucible.writeWord(r + 32 * 8, Crucible.readWord(m))
+            if words >= 2 { Crucible.writeWord(r + 31 * 8, Crucible.readWord(m + 8)) }
+            if words >= 3 { Crucible.writeWord(r, Crucible.readWord(m + 16)) }
+            _ = Scheduler.wake(client)
+        case .killThread:
+            Thread.setExit(client, Kernel.faultExit | Crucible.readWord(Thread.messageAddress(client) + 16))             // the fault's code: a handler that ends the thread says why
+            Threads.kill(client)
+        case .killDomain: Domain.kill(Thread.domain(client), code: words >= 1 ? Crucible.readWord(m) : 0)
+        }
+        return .ok
     }
 }
