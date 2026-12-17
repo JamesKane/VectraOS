@@ -65,6 +65,44 @@ enum Ipc {
         }
     }
 
+    // MARK: capabilities in messages (the last `n` words of a message are handles; `n` rides in bits 8 and 9 of the words argument)
+
+    static func split(_ arg: UInt64) -> (words: UInt64, caps: UInt64) { (arg & 0xff, (arg >> 8) & 3) }
+
+    /// Stages the capabilities named by the last `n` words of `t`'s message: each needs GRANT, and goes on with the rights it has here.
+    private static func stage(_ t: UInt64, table: UInt64, words: UInt64, caps n: UInt64) -> Status {
+        guard n <= Thread.maxCaps, n <= words else { return .invalid }
+        Thread.setStagedCount(t, 0)
+        var i: UInt64 = 0
+        while i < n {
+            let h = Handle(raw: Crucible.readWord(Thread.messageAddress(t) + (words - n + i) * 8))
+            switch CapTable.find(table, h, kind: nil, need: .grant) {
+            case .status(let s): return s
+            case .entry(let e): Thread.stage(t, i, e)
+            }
+            i += 1
+        }
+        Thread.setStagedCount(t, n)
+        return .ok
+    }
+
+    /// Installs `from`'s staged capabilities in `table`, and writes the new handles over the last words of `from`'s message.
+    private static func unstage(_ from: UInt64, into table: UInt64, words: UInt64) -> Status {
+        let n = Thread.stagedCount(from)
+        var made: UInt64 = 0
+        while made < n {
+            guard let e = Thread.staged(from, made),
+                  let h = CapTable.install(table, kind: e.kind, index: e.index, objectGeneration: e.objectGeneration, rights: e.rights, extra: e.extra) else {
+                var j: UInt64 = 0                                                                   // the table is full: undo what was made
+                while j < made { _ = CapTable.close(table, Handle(raw: Crucible.readWord(Thread.messageAddress(from) + (words - n + j) * 8))); j += 1 }
+                return .noMemory
+            }
+            Crucible.writeWord(Thread.messageAddress(from) + (words - n + made) * 8, h.raw)
+            made += 1
+        }
+        return .ok
+    }
+
     // MARK: delivery
 
     /// Hands the request in `client`'s record to a server whose buffer is `buffer` (`capacity` words): copies it, makes the reply token in
@@ -72,10 +110,14 @@ enum Ipc {
     private static func deliver(_ client: UInt64, toServer server: UInt64) -> (status: Status, token: UInt64, tag: UInt64, words: UInt64, badge: UInt64) {
         let words = Thread.callLen(client)
         guard words <= Thread.replyCapacity(server) else { return (.invalid, 0, 0, 0, 0) }            // its buffer is too small for this call
+        let sTable = Domain.capTable(Thread.domain(server))
+        let nCaps = Thread.stagedCount(client)
+        if nCaps > 0 { let u = unstage(client, into: sTable, words: words); guard u == .ok else { return (u, 0, 0, 0, 0) } }
         guard UserMemory.write(Thread.domain(server), Thread.replyBuffer(server), words: words, from: Thread.messageAddress(client)) else { return (.invalid, 0, 0, 0, 0) }
-        guard let token = CapTable.install(Domain.capTable(Thread.domain(server)), kind: .replyToken, index: Thread.selfIndex(client),
+        guard let token = CapTable.install(sTable, kind: .replyToken, index: Thread.selfIndex(client),
                                            objectGeneration: Thread.selfGeneration(client), rights: Rights(bits: 0), extra: Thread.callSerial(client)) else { return (.noMemory, 0, 0, 0, 0) }
-        return (.ok, token.raw, Thread.callTag(client), words, Thread.badge(client))
+        Thread.setStagedCount(client, 0)
+        return (.ok, token.raw, Thread.callTag(client), words | nCaps << 32, Thread.badge(client))
     }
 
     /// Ends `client`'s call with `status` (nobody served it): its registers get the status and it runs again.
@@ -116,12 +158,15 @@ enum Ipc {
     // MARK: the calls
 
     /// ipc_call(endpoint or badge, buffer, words, tag, reply words): results status, reply tag, reply words.
-    static func call(me: UInt64, core: Int, handle: UInt64, buffer: UInt64, words: UInt64, tag: UInt64, replyWords: UInt64) -> IpcOutcome {
+    static func call(me: UInt64, core: Int, handle: UInt64, buffer: UInt64, words wordsArg: UInt64, tag: UInt64, replyWords: UInt64) -> IpcOutcome {
+        let (words, caps) = split(wordsArg)
         guard words <= Thread.messageWords, replyWords <= Thread.messageWords else { return .result(status: .invalid, r1: 0, r2: 0, r3: 0, r4: 0) }
         guard let (s, ep, badge, index, _) = resolve(Domain.capTable(Thread.domain(me)), Handle(raw: handle), need: callRight) else { return .result(status: .badHandle, r1: 0, r2: 0, r3: 0, r4: 0) }
         guard s == .ok else { return .result(status: s, r1: 0, r2: 0, r3: 0, r4: 0) }
         defer { Arena.unpin(Kernel.arena(.endpoint), index) }
         guard UserMemory.read(Thread.domain(me), buffer, words: words, to: Thread.messageAddress(me)) else { return .result(status: .invalid, r1: 0, r2: 0, r3: 0, r4: 0) }
+        let st = stage(me, table: Domain.capTable(Thread.domain(me)), words: words, caps: caps)
+        guard st == .ok else { return .result(status: st, r1: 0, r2: 0, r3: 0, r4: 0) }
         _ = Thread.nextCallSerial(me)
         Thread.setCall(me, tag: tag, words: words); Thread.setBadge(me, badge); Thread.setReplyBuffer(me, buffer, words: replyWords)
         Thread.setCallEndpoint(me, ep)
@@ -153,7 +198,8 @@ enum Ipc {
     }
 
     /// ipc_reply(token, buffer, words, tag): the caller gets the reply and runs; the token is spent.
-    static func reply(me: UInt64, token: UInt64, buffer: UInt64, words: UInt64, tag: UInt64) -> Status {
+    static func reply(me: UInt64, token: UInt64, buffer: UInt64, words wordsArg: UInt64, tag: UInt64) -> Status {
+        let (words, caps) = split(wordsArg)
         guard words <= Thread.messageWords else { return .invalid }
         let table = Domain.capTable(Thread.domain(me))
         guard case .entry(let e) = CapTable.find(table, Handle(raw: token), kind: .replyToken, need: Rights(bits: 0)) else {
@@ -170,11 +216,15 @@ enum Ipc {
         guard Thread.callState(client) == 2, Thread.callSerial(client) == e.extra else { _ = CapTable.close(table, Handle(raw: token)); return .revoked }
         guard words <= Thread.replyCapacity(client) else { return .invalid }                               // too big for its buffer: the token is kept
         guard UserMemory.read(Thread.domain(me), buffer, words: words, to: Thread.messageAddress(me)) else { return .invalid }
+        let st = stage(me, table: table, words: words, caps: caps)
+        guard st == .ok else { return st }
+        let cu = unstage(me, into: Domain.capTable(Thread.domain(client)), words: words)
+        guard cu == .ok else { return cu }
         guard UserMemory.write(Thread.domain(client), Thread.replyBuffer(client), words: words, from: Thread.messageAddress(me)) else { return .invalid }
         _ = CapTable.close(table, Handle(raw: token))
         Thread.setCallState(client, 0)
         let r = Thread.registers(client)
-        Crucible.setResult(r, 0, 0); Crucible.setResult(r, 1, tag); Crucible.setResult(r, 2, words)
+        Crucible.setResult(r, 0, 0); Crucible.setResult(r, 1, tag); Crucible.setResult(r, 2, words | caps << 32)
         _ = Scheduler.wake(client)
         return .ok
     }

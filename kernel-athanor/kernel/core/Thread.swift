@@ -54,6 +54,22 @@ enum Thread {
     private static let wRecvBuf: UInt64 = 50, wRecvTag: UInt64 = 51, wCallTag: UInt64 = 52, wCallLen: UInt64 = 53, wBadge: UInt64 = 54, wCallState: UInt64 = 55
     private static let wCallEndpoint: UInt64 = 56, wReplyBuf: UInt64 = 57, wReplyCap: UInt64 = 58
     static func messageAddress(_ t: UInt64) -> UInt64 { t + message * 8 }
+    /// Capabilities staged for a message (up to 3, 5 words each from word 100): kind, object index, object generation, rights, extra.
+    static let maxCaps: UInt64 = 3
+    private static let wCaps: UInt64 = 59, wStaged: UInt64 = 100
+    static func stagedCount(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wCaps * 8) }
+    static func setStagedCount(_ t: UInt64, _ n: UInt64) { Crucible.writeWord(t + wCaps * 8, n) }
+    static func staged(_ t: UInt64, _ i: UInt64) -> CapTable.Entry? {
+        let b = t + (wStaged + i * 5) * 8
+        guard let k = Kind(rawValue: UInt32(truncatingIfNeeded: Crucible.readWord(b))) else { return nil }
+        return CapTable.Entry(kind: k, index: Crucible.readWord(b + 8), objectGeneration: Crucible.readWord(b + 16),
+                              rights: Rights(bits: UInt32(truncatingIfNeeded: Crucible.readWord(b + 24))), extra: Crucible.readWord(b + 32))
+    }
+    static func stage(_ t: UInt64, _ i: UInt64, _ e: CapTable.Entry) {
+        let b = t + (wStaged + i * 5) * 8
+        Crucible.writeWord(b, UInt64(e.kind.rawValue)); Crucible.writeWord(b + 8, e.index); Crucible.writeWord(b + 16, e.objectGeneration)
+        Crucible.writeWord(b + 24, UInt64(e.rights.bits)); Crucible.writeWord(b + 32, e.extra)
+    }
     static func callNext(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wCallNext * 8) }
     static func setCallNext(_ t: UInt64, _ v: UInt64) { Crucible.writeWord(t + wCallNext * 8, v) }
     /// The thread's own arena slot (set when it is registered), which a reply token names.

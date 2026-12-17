@@ -103,6 +103,36 @@ extension Core {
             #expect(Self.server(w, .ipcRecv, w.endpoint, w.base + 0x400, 8) == .resume && Crucible.readWord(w.fs + 16) == 200)
         }
 
+        @Test func aCapabilityTravelsWithTheCallAndTheReply() throws {
+            let w = Self.world()
+            let table = Domain.capTable(w.dom)
+            let cbuf = w.base, sbuf = w.base + 0x400
+            Self.put(w, cbuf, [7, w.badge])
+            #expect(Self.client(w, .ipcCall, w.badge, cbuf, 2 | 1 << 8, 1, 4) == .idle)
+            #expect(Self.server(w, .ipcRecv, w.endpoint, sbuf, 8) == .resume)
+            #expect(Crucible.readWord(w.fs + 24) == 2 | 1 << 32)                                    // two words, one capability
+            let got = Self.get(w, sbuf, 2)
+            #expect(got[0] == 7 && got[1] != w.badge)                                               // the handle is the receiver's own
+            guard case .entry(let e) = CapTable.find(table, Handle(raw: got[1]), kind: .badge, need: .call) else { Issue.record("no badge"); return }
+            #expect(e.extra == 0xb0b)
+            // and back: the server sends the same capability in its reply
+            Self.put(w, sbuf + 0x100, [8, got[1]])
+            #expect(Self.server(w, .ipcReply, Crucible.readWord(w.fs + 8), sbuf + 0x100, 2 | 1 << 8, 2) == .resume && Crucible.readWord(w.fs) == 0)
+            #expect(Crucible.readWord(Thread.registers(w.client) + 16) == 2 | 1 << 32)
+            #expect(Self.get(w, cbuf, 2)[1] != got[1])
+        }
+
+        @Test func aCapabilityWithoutGrantIsRefused() throws {
+            let w = Self.world()
+            let table = Domain.capTable(w.dom)
+            _ = CapTable.attenuate(table, Handle(raw: w.badge), keep: Rights.call)
+            Self.put(w, w.base, [7, w.badge])
+            #expect(Self.client(w, .ipcCall, w.badge, w.base, 2 | 1 << 8, 1, 4) == .resume && Crucible.readWord(w.fc) == UInt64(Status.noRights.rawValue))
+            Self.put(w, w.base, [7, 0x1234])
+            #expect(Self.client(w, .ipcCall, w.endpoint, w.base, 2 | 1 << 8, 1, 4) == .resume && Crucible.readWord(w.fc) == UInt64(Status.badHandle.rawValue))
+            #expect(Self.client(w, .ipcCall, w.endpoint, w.base, 1 | 3 << 8, 1, 4) == .resume && Crucible.readWord(w.fc) == UInt64(Status.invalid.rawValue))   // more caps than words
+        }
+
         @Test func anEndedEndpointFailsItsQueuedCallers() throws {
             let w = Self.world()
             Self.put(w, w.base, [1])

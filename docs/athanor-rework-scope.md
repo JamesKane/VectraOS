@@ -537,3 +537,11 @@ past the queue limit. An ended endpoint fails its queued callers and waiting rec
 messages (6b), priority lending and addr_wait `owner` (6c), direct hand-off (out of the first kernel), badge_revoke and the
 `BADGE_GONE` notice. Tests: host `IpcTests` (5), and the 4-core EL0 program now makes 200 calls through a server thread
 (checks 6 and 7, 11 in all).
+
+### Slice 6b (2026-12-17): capabilities in messages
+
+Up to 3 capabilities each way. The last `n` words of a message are handles; `n` rides in bits 8 and 9 of the `words` argument of
+`ipc_call`, `ipc_reply` and `ipc_reply_recv`, and comes back in bits 32 and 33 of the words result. Each handle needs GRANT and
+moves with the rights it has (attenuate first to send less); the sender keeps its own. The kernel stages them in the thread
+record, installs them in the other side's table at delivery, and writes the new handles over the words. A reply token has no
+GRANT, so it cannot be sent. A full table fails the call `NoMemory` and undoes the installs. Tests: host `IpcTests` (2 more).
