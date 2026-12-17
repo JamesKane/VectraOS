@@ -41,7 +41,7 @@ enum Hardware {
         return false
     }
 
-    static func lease(_ table: UInt64, _ arena: (Kind) -> UInt64, domain: UInt64, op: UInt64, _ a1: UInt64, _ a2: UInt64, _ a3: UInt64) -> SyscallResult {
+    static func lease(_ table: UInt64, _ arena: (Kind) -> UInt64, domain: UInt64, op: UInt64, _ a1: UInt64, _ a2: UInt64, _ a3: UInt64, _ a4: UInt64 = 0, _ a5: UInt64 = 0) -> SyscallResult {
         switch op {
         case opRoot:
             guard Domain.authority(domain) & Domain.authorityHardware != 0 else { return SyscallResult(status: .noRights) }
@@ -70,6 +70,8 @@ enum Hardware {
             return SyscallResult(status: .ok, r1: h.raw)
         case 2, 3, 4:
             return line(table, arena, op: op, a1, a2, a3)
+        case 5, 6, 7:
+            return stream(table, arena, domain: domain, op: op, a1, a2, a3, a4, a5)
         default:
             return SyscallResult(status: .invalid)
         }
@@ -213,5 +215,111 @@ extension Hardware {
         default:
             return SyscallResult(status: .invalid)
         }
+    }
+}
+
+// MARK: streams (design 05 §5)
+// A Stream is a device's DMA identity (a PCI requester id) held by one owner. `stream_attach` names the pages of a Memory object the device may
+// reach and returns the device address of each page (a page list, one word each, written to the caller's buffer): the physical addresses on a machine
+// without an IOMMU, the addresses in the device's own table on one with. The pages are pinned until `detach` or until the stream ends.
+//     lease op 5 STREAM(lease, requester id) -> stream handle (GRANT, DESTROY, INSPECT, MANAGE)
+//     lease op 6 ATTACH(stream, memory, offset, length, buffer) -> pages attached; the memory handle needs MAP_READ and MAP_WRITE
+//     lease op 7 DETACH(stream, memory, offset, length)
+// Record: word 0 lock, word 1 requester id, words 8 on: attachments of three words (header frame + 1, first page, pages).
+enum Streams {
+    static let maxAttachments: UInt64 = 160, maxPagesPerCall: UInt64 = 512
+    private static let wLock: UInt64 = 0, wId: UInt64 = 1, wFrom: UInt64 = 8
+    private static func lock(_ s: UInt64) { unsafe CoreWorld.lock(Crucible.pointer(s + wLock * 8)) }
+    private static func unlock(_ s: UInt64) { unsafe CoreWorld.unlock(Crucible.pointer(s + wLock * 8)) }
+    static func create(requester: UInt64) -> UInt64? {
+        guard let s = FrameTable.alloc() else { return nil }
+        Crucible.writeWord(s + wId * 8, requester)
+        return s
+    }
+    /// The device address of page `index` of `header`: a physical address (no IOMMU).
+    static func deviceAddress(_ header: UInt32, _ index: UInt64) -> UInt64 { UInt64(CorePages.lookup(header, index)) << 12 }
+
+    /// Pins and lists `pages` pages from `first`; false if the stream is full.
+    static func attach(_ s: UInt64, header: UInt32, first: UInt64, pages: UInt64) -> Bool {
+        lock(s); defer { unlock(s) }
+        var i: UInt64 = 0
+        while i < maxAttachments {
+            let at = s + (wFrom + i * 3) * 8
+            if Crucible.readWord(at) == 0 {
+                Crucible.writeWord(at, UInt64(header) + 1); Crucible.writeWord(at + 8, first); Crucible.writeWord(at + 16, pages)
+                MemoryObject.hold(header)
+                return true
+            }
+            i += 1
+        }
+        return false
+    }
+    static func detach(_ s: UInt64, header: UInt32, first: UInt64, pages: UInt64) -> Bool {
+        lock(s); defer { unlock(s) }
+        var i: UInt64 = 0
+        while i < maxAttachments {
+            let at = s + (wFrom + i * 3) * 8
+            if Crucible.readWord(at) == UInt64(header) + 1, Crucible.readWord(at + 8) == first, Crucible.readWord(at + 16) == pages {
+                Crucible.writeWord(at, 0)
+                MemoryObject.release(header)
+                return true
+            }
+            i += 1
+        }
+        return false
+    }
+    static func close(_ s: UInt64) {
+        var i: UInt64 = 0
+        while i < maxAttachments {
+            let at = s + (wFrom + i * 3) * 8
+            let h = Crucible.readWord(at)
+            if h != 0 { Crucible.writeWord(at, 0); MemoryObject.release(UInt32(truncatingIfNeeded: h - 1)) }
+            i += 1
+        }
+        FrameTable.free(s)
+    }
+}
+
+extension Hardware {
+    static func stream(_ table: UInt64, _ arena: (Kind) -> UInt64, domain: UInt64, op: UInt64, _ a1: UInt64, _ a2: UInt64, _ a3: UInt64, _ a4: UInt64, _ a5: UInt64) -> SyscallResult {
+        if op == 5 {
+            guard a2 < 1 << 16 else { return SyscallResult(status: .invalid) }
+            let (s, e) = CapTable.resolve(table, Handle(raw: a1), kind: .lease, need: .manage, arena: arena)
+            guard s == .ok, let e else { return SyscallResult(status: s) }
+            defer { Arena.unpin(arena(.lease), e.index) }
+            guard let rec = Streams.create(requester: a2) else { return SyscallResult(status: .noMemory) }
+            guard let made = Arena.allocate(arena(.stream), data: rec, owner: CapTable.owner(table)) else { Streams.close(rec); return SyscallResult(status: .noMemory) }
+            let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.manage.bits)
+            guard let h = CapTable.install(table, kind: .stream, index: made.index, objectGeneration: made.generation, rights: rights) else {
+                Arena.destroy(arena(.stream), made.index)
+                return SyscallResult(status: .noMemory)
+            }
+            return SyscallResult(status: .ok, r1: h.raw)
+        }
+        // 6 and 7: a stream and a memory object
+        guard a3 & 4095 == 0, a4 & 4095 == 0, a4 > 0, a4 >> 12 <= Streams.maxPagesPerCall else { return SyscallResult(status: .invalid) }
+        let (ss, se) = CapTable.resolve(table, Handle(raw: a1), kind: .stream, need: .manage, arena: arena)
+        guard ss == .ok, let se else { return SyscallResult(status: ss) }
+        defer { Arena.unpin(arena(.stream), se.index) }
+        let need = Rights(bits: Rights.mapRead.bits | Rights.mapWrite.bits)
+        let (ms, me) = CapTable.resolve(table, Handle(raw: a2), kind: .memory, need: need, arena: arena)
+        guard ms == .ok, let me else { return SyscallResult(status: ms) }
+        defer { Arena.unpin(arena(.memory), me.index) }
+        let data = Arena.data(arena(.memory), me.index)
+        let header = MemoryObject.header(data), first = a3 >> 12, count = a4 >> 12
+        guard first + count <= MemoryObject.pages(data) else { return SyscallResult(status: .invalid) }
+        let rec = Arena.data(arena(.stream), se.index)
+        if op == 7 { return SyscallResult(status: Streams.detach(rec, header: header, first: first, pages: count) ? .ok : .invalid) }
+        guard op == 6, let list = FrameTable.alloc() else { return SyscallResult(status: op == 6 ? .noMemory : .invalid) }
+        defer { FrameTable.free(list) }
+        var i: UInt64 = 0
+        while i < count {                                                                          // every page present and private to the object
+            guard CorePages.writable(header, first + i) != 0 else { return SyscallResult(status: .noMemory) }
+            Crucible.writeWord(list + i * 8, Streams.deviceAddress(header, first + i))
+            i += 1
+        }
+        guard UserMemory.write(domain, a5, words: count, from: list) else { return SyscallResult(status: .invalid) }
+        guard Streams.attach(rec, header: header, first: first, pages: count) else { return SyscallResult(status: .limit) }
+        return SyscallResult(status: .ok, r1: count)
     }
 }

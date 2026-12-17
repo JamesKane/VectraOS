@@ -87,6 +87,38 @@ func run() throws(Status) -> UInt64 {
     mmioWrite32(regs + 0x64, 0x101)
     try Line.ack(line)
     Log.write("athanor: hwprobe: edu's interrupt came as a Line event twice, with its time\n")
+    // DMA: edu copies 64 bytes from a page of ours into its buffer and back into another page, through a Stream's device addresses, and says so with its interrupt.
+    let stream = try Stream.make(lease, requester: device << 3)
+    let memory = try Memory.create(pages: 3, eager: true)
+    let at = try Memory.map(memory, length: 12288, Prot.read | Prot.write)
+    guard let list = unsafe UnsafeMutablePointer<UInt64>(bitPattern: UInt(at + 8192)) else { return 13 }                // the third page holds the list
+    let attached = try Stream.attach(stream, memory, length: 8192, addresses: list)
+    let pages = (load64(at + 8192), load64(at + 8200))
+    guard attached == 2 else { return 13 }
+    var k: UInt64 = 0
+#if arch(arm64)
+    // edu masks DMA addresses to 28 bits, and arm64's RAM starts above that: only the attach and the page list can be checked here (virtio's DMA checks the rest).
+    guard pages.0 != 0, pages.1 != 0, pages.0 != pages.1 else { return 17 }
+    try Stream.detach(stream, memory, length: 8192)
+    Log.write("athanor: hwprobe: a Stream attached and detached two pages and listed their device addresses\n")
+    k = 0
+#else
+    while k < 64 { store8(at + k, k * 3 + 1); store8(at + 4096 + k, 0); k += 1 }
+    mmioWrite64(regs + 0x80, pages.0); mmioWrite64(regs + 0x88, 0x40000); mmioWrite64(regs + 0x90, 64)
+    mmioWrite64(regs + 0x98, 1 | 4)                                                          // RAM to the device, with an interrupt
+    events = Events(); try WaitSet.wait(set, into: &events)
+    guard events.count == 1 else { return 14 }
+    mmioWrite32(regs + 0x64, 0x100); try Line.ack(line)
+    mmioWrite64(regs + 0x80, 0x40000); mmioWrite64(regs + 0x88, pages.1); mmioWrite64(regs + 0x90, 64)
+    mmioWrite64(regs + 0x98, 1 | 2 | 4)                                                      // the device to RAM, with an interrupt
+    events = Events(); try WaitSet.wait(set, into: &events)
+    guard events.count == 1 else { return 15 }
+    mmioWrite32(regs + 0x64, 0x100); try Line.ack(line)
+    k = 0
+    while k < 64 { if load8(at + 4096 + k) != (k * 3 + 1) & 0xff { return 16 }; k += 1 }
+    try Stream.detach(stream, memory, length: 8192)
+    Log.write("athanor: hwprobe: edu moved 64 bytes through a Stream to its buffer and back\n")
+#endif
     Log.write("athanor: hwprobe: the firmware tables, PCI configuration and a device's registers through leased windows\n")
     return 0
 }

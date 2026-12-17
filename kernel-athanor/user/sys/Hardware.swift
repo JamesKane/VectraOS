@@ -71,3 +71,27 @@ public enum Line {
         return (r.r1, r.r2)
     }
 }
+
+public enum Stream {
+    /// The DMA identity of the PCI function `requester` (bus << 8 | device << 3 | function).
+    public static func make(_ lease: borrowing Handle, requester: UInt64) throws(Status) -> Handle {
+        let r = sys(Call.lease, 5, lease.raw, requester)
+        try r.check()
+        return Handle(raw: r.r1)
+    }
+    /// Makes `length` bytes of `memory` from `offset` reachable by the device; writes the device address of each page to `addresses`.
+    @discardableResult
+    public static func attach(_ stream: borrowing Handle, _ memory: borrowing Handle, offset: UInt64 = 0, length: UInt64,
+                              addresses: UnsafeMutablePointer<UInt64>) throws(Status) -> UInt64 {
+        let r = sys(Call.lease, 6, stream.raw, memory.raw, offset, length, UInt64(UInt(bitPattern: addresses)))
+        try r.check()
+        return r.r1
+    }
+    public static func detach(_ stream: borrowing Handle, _ memory: borrowing Handle, offset: UInt64 = 0, length: UInt64) throws(Status) {
+        try sys(Call.lease, 7, stream.raw, memory.raw, offset, length).check()
+    }
+}
+
+@inline(never) public func mmioWrite64(_ address: UInt64, _ value: UInt64) {
+    mmioWrite32(address, UInt32(truncatingIfNeeded: value)); mmioWrite32(address + 4, UInt32(truncatingIfNeeded: value >> 32))
+}

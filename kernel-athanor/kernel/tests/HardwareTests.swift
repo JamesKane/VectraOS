@@ -10,7 +10,7 @@ extension Core {
         static func arena(_ k: Kind) -> UInt64 { arenas[Int(k.rawValue)] }
         static func setup(authority: UInt64) -> UInt64 {
             FrameTableTests.handoff(FrameTableTests.machine(freeMiB: 32)); _ = FrameTable.boot()
-            for k in [Kind.domain, .memory, .lease, .window, .line] {
+            for k in [Kind.domain, .memory, .lease, .window, .line, .stream] {
                 arenas[Int(k.rawValue)] = FrameTable.alloc()!
                 _ = Arena.format(at: arenas[Int(k.rawValue)], bytes: 4096, kind: k)
             }
@@ -89,6 +89,30 @@ extension Core {
             #expect(Lines.slot(forNumber: 40) == nil)                                           // the number is free again
             Lines.fire(slot: slot)                                                              // a late interrupt reaches nothing
             #expect(Self.call(.lease, 2, lease, 40, 0).status == .ok)
+        }
+
+        @Test func aStreamPinsPagesAndListsTheirDeviceAddresses() throws {
+            let d = Self.setup(authority: Domain.authorityHardware)
+            let lease = Self.call(.lease, 0).r1
+            let stream = Self.call(.lease, 5, lease, 0x18)
+            #expect(stream.status == .ok)
+            #expect(Self.call(.lease, 5, lease, 1 << 16).status == .invalid)
+            let m = Self.call(.memCreate, 3, 1).r1
+            let at = Self.call(.vmMap, d, m, 0, 3 * 4096, 0, 3).r1
+            let out = at + 2 * 4096
+            let attached = Self.call(.lease, 6, stream.r1, m, 0, 2 * 4096, out)
+            #expect(attached.status == .ok && attached.r1 == 2)
+            let rec = Self.rec
+            _ = rec
+            guard case .entry(let e) = CapTable.find(Self.table, Handle(raw: m), kind: .memory, need: Rights(bits: 0)) else { Issue.record("no memory"); return }
+            let header = MemoryObject.header(Arena.data(Self.arena(.memory), e.index))
+            #expect(CorePages.lookup(header, 0) != 0 && CorePages.lookup(header, 1) != 0)
+            #expect(Self.call(.lease, 6, stream.r1, m, 0, 4 * 4096, out).status == .invalid)            // past the object
+            #expect(Self.call(.lease, 6, stream.r1, m, 100, 4096, out).status == .invalid)             // not a page
+            #expect(Self.call(.lease, 7, stream.r1, m, 0, 3 * 4096).status == .invalid)                // not what was attached
+            #expect(Self.call(.lease, 7, stream.r1, m, 0, 2 * 4096).status == .ok)
+            let ro = Self.call(.capCopy, m, UInt64(Rights.mapRead.bits)).r1
+            #expect(Self.call(.lease, 6, stream.r1, ro, 0, 4096, out).status == .noRights)          // a device writes: it needs write
         }
     }
 }

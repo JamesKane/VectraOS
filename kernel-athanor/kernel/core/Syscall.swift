@@ -72,7 +72,7 @@ enum Syscall {
             Crucible.consoleWrite(Thread.messageAddress(caller), a1)
             return SyscallResult(status: .ok)
         case .lease:
-            return Hardware.lease(table, arena, domain: domain, op: a0, a1, a2, a3)
+            return Hardware.lease(table, arena, domain: domain, op: a0, a1, a2, a3, a4, a5)
         case .domainCreate:
             return domainCreate(table, arena, authority: a0 & Domain.authority(domain))
         case .domainInfo:
