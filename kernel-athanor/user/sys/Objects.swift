@@ -95,9 +95,9 @@ public enum Endpoint {
         return r.r1
     }
 
-    /// Waits for the next call (or kernel message) on `endpoint` (it needs REPLY); the message is in `m`.
-    public static func receive(_ endpoint: borrowing Handle, into m: inout Message) throws(Status) -> Received {
-        let r = sys(Call.ipcRecv, endpoint.raw, m.address(), UInt64(Message.capacity))
+    /// Waits for the next call (or kernel message) on `endpoint` (it needs REPLY); the message is in `m`. `deadline` 1 polls: `wouldBlock` when none is queued.
+    public static func receive(_ endpoint: borrowing Handle, into m: inout Message, deadline: UInt64 = 0) throws(Status) -> Received {
+        let r = sys(Call.ipcRecv, endpoint.raw, m.address(), UInt64(Message.capacity), deadline)
         try r.check()
         m.take(words: r.r3 & ~(1 << 63))
         return Received(token: ReplyToken(raw: r.r1), tag: r.r2, badge: r.r4, fromKernel: r.r3 >> 63 != 0)
