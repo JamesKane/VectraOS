@@ -38,6 +38,16 @@ enum Syscall {
             return SyscallResult(status: s, r1: n?.raw ?? 0)
         case .capInfo:
             let (s, kind, rights) = CapTable.info(table, h)
+            if s == .ok, kind == .memory {                         // a Memory also says its size (pages now) and flags (1 resizable, 2 paged)
+                let (rs, e) = CapTable.resolve(table, h, kind: .memory, need: Rights(bits: 0), arena: arena)
+                if rs == .ok, let e {
+                    defer { Arena.unpin(arena(.memory), e.index) }
+                    let data = Arena.data(arena(.memory), e.index), header = MemoryObject.header(data)
+                    let flags = MemoryObject.flags(header)
+                    let pages = flags != 0 ? MemoryObject.size(header) : MemoryObject.pages(data)         // a plain Memory never changes size
+                    return SyscallResult(status: s, r1: UInt64(kind.rawValue), r2: UInt64(rights.bits), r3: pages | flags << 60)
+                }
+            }
             return SyscallResult(status: s, r1: UInt64(kind.rawValue), r2: UInt64(rights.bits))
         case .memCreate:
             return memCreate(table, arena, pages: a0, flags: a1, max: a2, pager: a3, authority: Domain.authority(domain))

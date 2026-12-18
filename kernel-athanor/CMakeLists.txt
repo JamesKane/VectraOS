@@ -121,6 +121,7 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
                    "^athanor: gfxprobe: UICore drew a quad into a canvas$"
                    "^athanor: gfxprobe: the canvas is on the framebuffer$"
                    "^athanor: dispatchtest: two endpoints, a signal, a wake and a timer served on one thread$"
+                   "^athanor: dispatchtest: 200 memories mapped, 200 badge values live, a Memory told its size and flags\$"
                    "^athanor: inputprobe: QEMU Virtio Keyboard, QEMU Virtio Tablet \\(x [0-9]+..[0-9]+, y [0-9]+..[0-9]+\\)\$"
                    "^athanor: inputprobe: key 30 down and up, pointer at [0-9]+,[0-9]+, button down\$"
                    "^athanor: userboot: a Node client attached to the status server and read through its session memory$"

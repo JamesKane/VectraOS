@@ -94,7 +94,7 @@ enum ath_call : uint32_t {
     ATH_CALL_CAP_CLOSE = 1,
     ATH_CALL_CAP_ATTENUATE = 2,
     ATH_CALL_CAP_COPY = 3,         // (handle, rights[, domain]) -> new handle; with a Domain handle that has MANAGE, the copy goes into that domain's table
-    ATH_CALL_CAP_INFO = 4,
+    ATH_CALL_CAP_INFO = 4,         // (handle) -> kind, rights; a Memory also returns its size in pages now (r3 bits 0-59) and flags (r3 bits 60-63: 1 resizable, 2 paged)
     ATH_CALL_MEM_CREATE = 5,       // (pages, flags, max, pager) -> memory handle; flags bit 0 Eager, bit 1 Exec (the handle may be mapped executable; needs the MINT_EXEC authority), bit 2 Resizable (max is the most pages it may reach; the handle gains RESIZE), bit 3 Paged (pager is an Endpoint or Badge handle with CALL whose server fills the pages; the handle gains MANAGE). Resizable and Paged are Zero kinds: not with Eager or Exec. Pages past the size, or mapped beyond it, fault as a bus error
     ATH_CALL_VM_MAP = 6,           // (domain, memory, offset, len, hint, prot) -> address
     ATH_CALL_VM_UNMAP = 7,         // (domain, address, len)
@@ -158,7 +158,7 @@ enum : uint64_t {
 // the call returns (that value still counts the handles among the words). A full table fails the call with NoMemory for both sides.
 // BADGE_GONE (owner, 2026-12-17): when the last handle to a badge value on an endpoint closes (a client ended or closed it), the endpoint's next
 // ipc_recv returns, before any queued call, a kernel message: status OK, token 0 (nothing to reply to), tag ATH_TAG_BADGE_GONE, words with bit 63
-// set and no payload, and the value as the badge. A server holds no handle to a badge it handed out, or the session never ends. At most 32 values
+// set and no payload, and the value as the badge. A server holds no handle to a badge it handed out, or the session never ends. At most 256 values
 // are live per endpoint (badge_mint and a handle's copy fail past that) and 16 notices wait.
 // ipc_call, ipc_recv and ipc_reply_recv take the SHORT FRAME (owner, 2026-12-17): they may clobber the callee-saved registers
 // (arm64 x19 to x29; amd64 rbx, rbp, r12 to r15), so a thread blocked in one has them undefined and debug_regs_get reports zero.

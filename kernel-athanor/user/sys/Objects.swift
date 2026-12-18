@@ -55,6 +55,16 @@ public enum Memory {
     }
 }
 
+extension Memory {
+    /// A Memory's size in pages now, and whether it is resizable or paged (cap_info).
+    public static func info(_ memory: borrowing Handle) throws(Status) -> (pages: UInt64, resizable: Bool, paged: Bool) {
+        let r = sys(Call.capInfo, memory.raw)
+        try r.check()
+        guard r.r1 == 4 else { throw .invalid }
+        return (r.r3 & 0x0fff_ffff_ffff_ffff, r.r3 >> 60 & 1 != 0, r.r3 >> 60 & 2 != 0)
+    }
+}
+
 // MARK: Endpoint
 
 /// The right to answer one call: consumed by `Endpoint.reply`. Dropped, it closes (the caller is told Canceled when its holder ends).

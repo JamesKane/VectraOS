@@ -9,8 +9,13 @@
 
 enum Domain {
     static let pageBytes: UInt64 = 4096
+    /// Frames of a domain's capability table: 8 hold 1022 handles.
+    static let capFrames: UInt64 = 8
     static var firstMappable: UInt64 { Crucible.userBase }       // the lowest granules stay unmapped (04 §3); the machine says where user space starts
-    static let capacity: UInt64 = 120
+    static let firstFrameEntries: UInt64 = 120
+    /// A second frame (word 494 of the record) holds 128 more entries once a domain maps more than the first frame's 120.
+    static let capacity: UInt64 = 248
+    private static let wOverflow: UInt64 = 494
     // Lifecycle words, after the mappings: state (0 live, 1 dying, 2 dead), exit code, live threads, own arena index + 1, parent index + 1.
     private static let wState: UInt64 = 484, wExitCode: UInt64 = 485, wLive: UInt64 = 486, wSelf: UInt64 = 487, wParent: UInt64 = 488
     /// What the domain may do beyond its capabilities (bits a parent can only pass on if it has them): 1 LOG.
@@ -57,9 +62,10 @@ enum Domain {
     /// A new domain: a record frame and an empty address space. Returns the record's address.
     static func create() -> UInt64? {
         guard let rec = FrameTable.alloc() else { return nil }
-        guard let table = FrameTable.alloc(), CapTable.format(at: table, bytes: 4096) != nil else { FrameTable.free(rec); return nil }
-        guard let root = Crucible.newRoot(tableFrame: { FrameTable.alloc() }) else { FrameTable.free(table); FrameTable.free(rec); return nil }
+        guard let table = FrameTable.allocRun(capFrames), CapTable.format(at: table, bytes: capFrames * 4096) != nil else { FrameTable.free(rec); return nil }
+        guard let root = Crucible.newRoot(tableFrame: { FrameTable.alloc() }) else { var k: UInt64 = 0; while k < capFrames { FrameTable.free(table + k * pageBytes); k += 1 }; FrameTable.free(rec); return nil }
         Crucible.writeWord(rec + wTable * 8, table)
+        Crucible.writeWord(rec + wOverflow * 8, 0)
         var z: UInt64 = 493
         while z < 512 { Crucible.writeWord(rec + z * 8, 0); z += 1 }                          // the watcher lock and entries
         Crucible.writeWord(rec + wRoot * 8, root); Crucible.writeWord(rec + wCount * 8, 0); Crucible.writeWord(rec + wLock * 8, 0)
@@ -126,15 +132,23 @@ enum Domain {
     static func release(_ rec: UInt64) {
         lockWatchers(rec); WaitSets.sourceEnds(rec, from: 496); unlockWatchers(rec)
         guard state(rec) == 2 else { return }
-        FrameTable.free(capTable(rec)); FrameTable.free(rec)
+        freeRecord(rec)
+    }
+
+    private static func freeRecord(_ rec: UInt64) {
+        let table = capTable(rec)
+        var i: UInt64 = 0
+        while i < capFrames { FrameTable.free(table + i * pageBytes); i += 1 }
+        let o = Crucible.readWord(rec + wOverflow * 8)
+        if o != 0 { FrameTable.free(o) }
+        FrameTable.free(rec)
     }
 
     /// Unmaps everything, gives the objects' references back, frees the tables and the record.
     static func destroy(_ rec: UInt64) {
         while mappingCount(rec) > 0 { _ = unmapLocked(rec, va: mapping(rec, 0).va, pages: mapping(rec, 0).pages) }
         Crucible.destroyRoot(root(rec), release: { FrameTable.free($0) })
-        FrameTable.free(capTable(rec))
-        FrameTable.free(rec)
+        freeRecord(rec)
     }
 
     // MARK: the list
@@ -142,7 +156,20 @@ enum Domain {
     struct Mapping { var va: UInt64; var pages: UInt64; var access: Access; var ceiling: Access; var header: UInt32; var offset: UInt64
         var end: UInt64 { va + pages * Domain.pageBytes } }
 
-    private static func entry(_ rec: UInt64, _ i: UInt64) -> UInt64 { rec + (wFirst + i * 4) * 8 }
+    private static func entry(_ rec: UInt64, _ i: UInt64) -> UInt64 {
+        i < firstFrameEntries ? rec + (wFirst + i * 4) * 8 : Crucible.readWord(rec + wOverflow * 8) + (i - firstFrameEntries) * 32
+    }
+
+    /// Whether `extra` more mappings fit, making the overflow frame when they need it.
+    static func room(_ rec: UInt64, _ extra: UInt64 = 1) -> Bool {
+        let need = mappingCount(rec) + extra
+        guard need <= capacity else { return false }
+        if need > firstFrameEntries, Crucible.readWord(rec + wOverflow * 8) == 0 {
+            guard let f = FrameTable.alloc() else { return false }
+            Crucible.writeWord(rec + wOverflow * 8, f)
+        }
+        return true
+    }
 
     static func mapping(_ rec: UInt64, _ i: UInt64) -> Mapping {
         let e = entry(rec, i)
@@ -231,7 +258,7 @@ enum Domain {
         guard access.bits != 0 else { return (.invalid, 0) }
         guard pages <= (Crucible.userLimit - firstMappable) / pageBytes else { return (.invalid, 0) }
         guard hint & (pageBytes - 1) == 0 else { return (.invalid, 0) }
-        guard mappingCount(rec) < capacity else { return (.noMemory, 0) }
+        guard room(rec) else { return (.noMemory, 0) }
         let bytes = pages * pageBytes
         let at: UInt64
         if hint != 0 {
@@ -260,7 +287,7 @@ enum Domain {
                           access: Access, ceiling: Access) -> (Status, UInt64) {
         lock(rec); defer { unlock(rec) }
         guard pages > 0, offset <= objectPages, pages <= objectPages - offset, access.bits & ~ceiling.bits == 0, access.bits != 0, !access.isWX else { return (.invalid, 0) }
-        guard pages <= (Crucible.userLimit - firstMappable) / pageBytes, hint & (pageBytes - 1) == 0, mappingCount(rec) < capacity else { return (.invalid, 0) }
+        guard pages <= (Crucible.userLimit - firstMappable) / pageBytes, hint & (pageBytes - 1) == 0, room(rec) else { return (.invalid, 0) }
         let bytes = pages * pageBytes
         let at: UInt64
         if hint != 0 {
@@ -298,7 +325,7 @@ enum Domain {
         guard va & (pageBytes - 1) == 0, pages > 0, va >= firstMappable, va + pages * pageBytes <= Crucible.userLimit else { return .invalid }
         let a = va, b = va + pages * pageBytes
         // A mapping that strictly contains the range splits in two: that needs a slot, checked before anything changes.
-        if let f = find(rec, a), f.mapping.va < a, b < f.mapping.end, find(rec, b - 1)?.index == f.index, mappingCount(rec) >= capacity { return .noMemory }
+        if let f = find(rec, a), f.mapping.va < a, b < f.mapping.end, find(rec, b - 1)?.index == f.index, !room(rec) { return .noMemory }
         var i: UInt64 = 0
         while i < mappingCount(rec) {
             let m = mapping(rec, i)
@@ -343,7 +370,7 @@ enum Domain {
             if a < m.end && b > m.va { if m.va < a { splits += 1 }; if m.end > b { splits += 1 } }
             i += 1
         }
-        guard mappingCount(rec) + splits <= capacity else { return .noMemory }
+        guard room(rec, splits) else { return .noMemory }
         i = 0
         while i < mappingCount(rec) {
             let m = mapping(rec, i)

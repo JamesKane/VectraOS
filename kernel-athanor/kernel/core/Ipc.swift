@@ -22,19 +22,23 @@ enum Ipc {
     static let defaultLimit: UInt64 = 64
     private static let wLock: UInt64 = 0, wFirstCall: UInt64 = 1, wLastCall: UInt64 = 2, wCalls: UInt64 = 3, wLimit: UInt64 = 4
     private static let wFirstRecv: UInt64 = 5, wLastRecv: UInt64 = 6, wState: UInt64 = 7
-    // Badge accounting (the BADGE_GONE notice): words 32 to 95 hold 32 (value, live handles) pairs; words 96 to 111 a ring of up to 16 values whose
+    // Badge accounting (the BADGE_GONE notice): a frame (word 8 holds its address) holds 256 (value, live handles) pairs; words 96 to 111 a ring of up to 16 values whose
     // last handle closed, with its count at 112 and its first at 113. A notice reaches the server as a kernel message: token 0, tag `badgeGoneTag`,
     // words with `kernelOrigin` set, and the value as the badge.
-    private static let wBadges: UInt64 = 32, badgeSlots: UInt64 = 32, wNotices: UInt64 = 96, noticeSlots: UInt64 = 16, wNoticeCount: UInt64 = 112, wNoticeFirst: UInt64 = 113
+    private static let wBadges: UInt64 = 32, badgeSlots: UInt64 = 256, wBadgeFrame: UInt64 = 8, wNotices: UInt64 = 96, noticeSlots: UInt64 = 16, wNoticeCount: UInt64 = 112, wNoticeFirst: UInt64 = 113
     static let badgeGoneTag: UInt64 = 1
 
     static func create() -> UInt64? {
         guard let ep = FrameTable.alloc() else { return nil }
+        guard let badges = FrameTable.alloc() else { FrameTable.free(ep); return nil }
+        Crucible.writeWord(ep + wBadgeFrame * 8, badges)
         Crucible.writeWord(ep + wLimit * 8, defaultLimit)
         return ep
     }
     private static func lock(_ ep: UInt64) { unsafe CoreWorld.lock(Crucible.pointer(ep + wLock * 8)) }
     private static func unlock(_ ep: UInt64) { unsafe CoreWorld.unlock(Crucible.pointer(ep + wLock * 8)) }
+    private static func badgeWord(_ ep: UInt64, _ w: UInt64) -> UInt64 { Crucible.readWord(Crucible.readWord(ep + wBadgeFrame * 8) + w * 8) }
+    private static func setBadgeWord(_ ep: UInt64, _ w: UInt64, _ v: UInt64) { Crucible.writeWord(Crucible.readWord(ep + wBadgeFrame * 8) + w * 8, v) }
     private static func get(_ ep: UInt64, _ w: UInt64) -> UInt64 { Crucible.readWord(ep + w * 8) }
     private static func put(_ ep: UInt64, _ w: UInt64, _ v: UInt64) { Crucible.writeWord(ep + w * 8, v) }
     static func queued(_ ep: UInt64) -> UInt64 { get(ep, wCalls) + get(ep, wNoticeCount) }
@@ -238,18 +242,18 @@ enum Ipc {
         lock(ep)
         var free: UInt64? = nil, found: UInt64? = nil, i: UInt64 = 0
         while i < badgeSlots {
-            let c = get(ep, wBadges + i * 2 + 1)
-            if c == 0 { if free == nil { free = i } } else if get(ep, wBadges + i * 2) == value { found = i; break }
+            let c = badgeWord(ep, i * 2 + 1)
+            if c == 0 { if free == nil { free = i } } else if badgeWord(ep, i * 2) == value { found = i; break }
             i += 1
         }
         var ok = true
         if made {
-            if let f = found { put(ep, wBadges + f * 2 + 1, get(ep, wBadges + f * 2 + 1) + 1) }
-            else if let f = free { put(ep, wBadges + f * 2, value); put(ep, wBadges + f * 2 + 1, 1) }
+            if let f = found { setBadgeWord(ep, f * 2 + 1, badgeWord(ep, f * 2 + 1) + 1) }
+            else if let f = free { setBadgeWord(ep, f * 2, value); setBadgeWord(ep, f * 2 + 1, 1) }
             else { ok = false }
         } else if let f = found {
-            let c = get(ep, wBadges + f * 2 + 1) - 1
-            put(ep, wBadges + f * 2 + 1, c)
+            let c = badgeWord(ep, f * 2 + 1) - 1
+            setBadgeWord(ep, f * 2 + 1, c)
             if c == 0, get(ep, wState) == 0, get(ep, wNoticeCount) < noticeSlots {
                 put(ep, wNotices + (get(ep, wNoticeFirst) + get(ep, wNoticeCount)) % noticeSlots, value)
                 put(ep, wNoticeCount, get(ep, wNoticeCount) + 1)
@@ -353,6 +357,7 @@ enum Ipc {
             Crucible.setResult(Thread.registers(receivers), 0, UInt64(Status.revoked.rawValue)); _ = Scheduler.wake(receivers)
             receivers = n
         }
+        FrameTable.free(get(ep, wBadgeFrame))
         FrameTable.free(ep)
     }
 }
