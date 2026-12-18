@@ -74,6 +74,7 @@ func radharcMain(_ started: inout Started) throws(Status) {
   Log.write("athanor: radharc: painted \(String(pixel, radix: 16)) on \(fb.width)x\(fb.height)\n")
   if started.args.count > 1, started.args[1] == "once" { Process.exit(pixel == 0 ? 3 : 0) }
   guard let endpoint = started.take(HandleType.user0) else { throw Status.invalid }
+  let ns = Namespace(&started)
   // The client's tree: one, for the program the launcher starts beside it, with every grant the desktop-test uses.
   let view = tree.makeView()
   let grants = ["prompt", "chooser", "layout", "shortcuts", "capture", "clipboard", "lock", "shell", "manage"]
@@ -81,6 +82,20 @@ func radharcMain(_ started: inout Started) throws(Status) {
   state.kit = kit
   let inputs = startInput(state, kit)
   _ = try Thread.spawn { runRepeat(state, kit) }
+  // Settings: workspaces, the lock and the scale as kept, the theme Settings hold, the desk worker, the keyboard's repeat and layout, the grants followed.
+  state.desk.ns = ns
+  state.lock.withLock {
+    restoreWorkspaces(state, ns)
+    restoreLock(state, ns)
+  }
+  settleScale(state, ns)
+  state.lock.withLock {
+    state.desk.themedSpace = state.scene.current
+    state.desk.ask(.theme)
+  }
+  _ = try Thread.spawn { runDesk(state, ns) }
+  kit.apply(state, ns)
+  _ = try Thread.spawn { followGrants(state, ns, kit) }
   populate(state, view, client: "desktop-test", grants: grants, inputs: inputs,
            display: "framebuffer \(fb.width)x\(fb.height) stride \(fb.stride)", admitted: "none")
   let service = IPCService(endpoint: endpoint, rootNode: view.base.id)

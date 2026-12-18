@@ -421,6 +421,9 @@ func keyboardRepeatChecks(_ ns: Namespace, _ ring: inout InputConsumer, _ bell: 
       .map { $0.reduce(0) { $0 * 10 + Int($1) - 0x30 } }  // delay, rate, repeats sent
   }
   _ = waitFor(&ring, bell, seconds: 5) { $0.kind == .keyUp }
+  // (Radharc follows Settings as they change: the delay and rate that storeChecks put back may not have reached it yet.)
+  let settled = Clock.monotonic() + 20_000_000_000
+  while keyboard().prefix(2) != [500, 30], Clock.monotonic() < settled { sleep(until: Clock.monotonic() + 20_000_000) }
   let idle = keyboard()
   check(idle.count == 3 && idle[0] == 500 && idle[1] == 30, "Radharc says the default repeat: 500 ms, 30 a second")
   check(!waitFor(&ring, bell, seconds: 2) { $0.kind == .keyDown } && keyboard().last == idle.last, "with no key held nothing repeats")
@@ -436,6 +439,28 @@ func keyboardRepeatChecks(_ ns: Namespace, _ ring: inout InputConsumer, _ bell: 
   let sent = keyboard().last ?? 0
   check(sent >= held.repeats.count, "Radharc counts the repeats it sent")
   check(!waitFor(&ring, bell, seconds: 2) { $0.kind == .keyDown } && keyboard().last == sent, "after the release nothing repeats")
+
+  // Settings' delay and rate: 300 ms and 10 a second.
+  func until(_ done: () -> Bool) -> Bool {
+    let deadline = Clock.monotonic() + 60_000_000_000
+    while !done() {
+      if Clock.monotonic() > deadline { return false }
+      sleep(until: Clock.monotonic() + 20_000_000)
+    }
+    return true
+  }
+  check(Settings.set(Settings.repeatDelay, .int(300), ns) && Settings.set(Settings.repeatRate, .int(10), ns), "the repeat's delay and rate set in Settings")
+  check(until { keyboard().prefix(2) == [300, 10] }, "Radharc follows them")
+  let slow = holdKey("b", &ring, bell)
+  check(slow.released && !slow.repeats.isEmpty, "at 10 a second a held key repeats")
+  if let p = slow.press, let first = slow.repeats.first {
+    check(first.time - p.time >= 300_000_000, "none comes before the 300 ms delay")
+  } else {
+    check(false, "the slower repeats have times")
+  }
+  _ = Settings.set(Settings.repeatDelay, .int(500), ns)
+  _ = Settings.set(Settings.repeatRate, .int(30), ns)
+  check(until { keyboard().prefix(2) == [500, 30] }, "the defaults again")
 }
 
 /// The data volume (`\/data`) under Settings: a setting stored comes back, from the volume's attributes, and a watch on the folder hears of it.
