@@ -381,3 +381,58 @@ func resizableImageChecks(_ compositor: inout RadharcIPC.CompositorClient) {
   _ = consume window
 }
 
+
+/// What the window's ring gets while a key is held until its first repeat has come (no time is guessed: the key is released when
+/// the repeat is seen): the press, the repeats and whether the release came.
+func holdKey(_ name: String, _ ring: inout InputConsumer, _ bell: Bell)
+  -> (press: InputEvent?, repeats: [InputEvent], released: Bool)
+{
+  print("qemu: keydown \(name)")
+  var press: InputEvent? = nil
+  var repeats: [InputEvent] = []
+  var released = false
+  var letGo = false
+  _ = waitFor(&ring, bell, seconds: 60) { e in
+    if e.kind == .keyDown && e.flags & InputEvent.isRepeat == 0 && press == nil {
+      press = e
+    } else if e.kind == .keyDown {
+      repeats.append(e)
+      if !letGo {
+        letGo = true
+        print("qemu: keyup \(name)")
+      }
+    } else if e.kind == .keyUp {
+      released = true
+      return true
+    }
+    return false
+  }
+  return (press, repeats, released)
+}
+
+/// Key repeat at the defaults (radharc(4)): a held key repeats after the delay and stops on release, and nothing repeats with no key
+/// held. (The delay and rate Settings hold, and the layout, are checked with Settings.)
+func keyboardRepeatChecks(_ ns: Namespace, _ ring: inout InputConsumer, _ bell: Bell) {
+  func keyboard() -> [Int] {
+    let line = Array((ns.readText("/svc/windows/status") ?? "").utf8).split(separator: 0x0A)
+      .first { $0.starts(with: Array("keyboard ".utf8)) } ?? []
+    return line.split(separator: 0x20).filter { $0.allSatisfy { $0 >= 0x30 && $0 <= 0x39 } }
+      .map { $0.reduce(0) { $0 * 10 + Int($1) - 0x30 } }  // delay, rate, repeats sent
+  }
+  _ = waitFor(&ring, bell, seconds: 5) { $0.kind == .keyUp }
+  let idle = keyboard()
+  check(idle.count == 3 && idle[0] == 500 && idle[1] == 30, "Radharc says the default repeat: 500 ms, 30 a second")
+  check(!waitFor(&ring, bell, seconds: 2) { $0.kind == .keyDown } && keyboard().last == idle.last, "with no key held nothing repeats")
+  let held = holdKey("a", &ring, bell)
+  check(held.released && held.press?.code == 0x04, "a held key goes down once and comes up")
+  check(!held.repeats.isEmpty && held.repeats.allSatisfy { $0.code == 0x04 && $0.character == 0x61 }
+          && held.repeats.allSatisfy { $0.flags & InputEvent.isRepeat != 0 && $0.ax == 0x61 }, "it repeats while held, flagged, with its character")
+  if let p = held.press, let first = held.repeats.first {
+    check(first.time - p.time >= 500_000_000, "no repeat comes before the 500 ms delay")
+  } else {
+    check(false, "the repeats have times")
+  }
+  let sent = keyboard().last ?? 0
+  check(sent >= held.repeats.count, "Radharc counts the repeats it sent")
+  check(!waitFor(&ring, bell, seconds: 2) { $0.kind == .keyDown } && keyboard().last == sent, "after the release nothing repeats")
+}

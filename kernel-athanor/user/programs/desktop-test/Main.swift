@@ -135,6 +135,7 @@ func run(_ started: inout Started) throws(Status) {
     return e.kind == .keyDown
   }
   check(typed && key?.code == 0x04 && key?.character == 0x61, "a key typed comes to the focused window: a, usage 4")
+  keyboardRepeatChecks(ns, &ring, bell)
   frameChecks(ns, &compositor, &ring, bell, &window, screen: (Int(screen?.width ?? 0), Int(screen?.height ?? 0)))
   mailboxChecks(ns, &compositor)
   floodChecks(ns, &compositor)
