@@ -82,6 +82,7 @@ if(ATHANOR_QEMU)
                    "^athanor: pageuser: paged memory read back what its pager supplied$"
                    "^athanor: pageuser: resize grew, shrank and grew again$"
                    "^athanor: userboot: paged memory, resize and self-paging checked$"
+                   "^athanor: userboot: debug stopped a thread, read and wrote its memory, and resumed it$"
                    "^athanor: userboot: a Node client attached to the status server and read through its session memory$"
                    "^athanor: userboot: its domain ended \\(reaped\\), exit code 0, 0 threads left, 0 frames leaked$"
                    "^athanor: 4 cores online$"

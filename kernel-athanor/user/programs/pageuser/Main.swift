@@ -44,6 +44,13 @@ public func userMain(_ startup: UInt64, _ unused: UInt64) {
         r = sys(Call.mem, 0, m.r1, 1)
         ath_touch(va + 2 * pageBytes)                                                                  // past the end now: a bus error
         Process.exit(0xa017)
+    } else if mode == Array("spin".utf8) {                                      // counts in the page userboot shared (word 0), says where it mapped it (word 1)
+        guard let h = started.take(HandleType.user0) else { log("athanor: pageuser: spin has no handle\n"); Process.exit(0xa030) }
+        let va = map(h.raw, pages: 1)
+        _ = consume h
+        log("athanor: pageuser: spinning\n")
+        mmioWrite64(va + 8, va)
+        while true { mmioWrite64(va, mmioRead64(va) &+ 1) }                                               // device accessors: volatile, so the loop is not "no side effects"
     } else if mode == Array("self".utf8) {
         let e = sys(Call.endpointCreate)
         if e.status != 0 { Process.exit(0xa020) }

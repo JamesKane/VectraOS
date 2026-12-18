@@ -373,6 +373,34 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64) {
         if exitCode(of: c.domain) != 0x42 { die(0x900a, domain) }
     }
     log("athanor: userboot: paged memory, resize and self-paging checked\n")
+    // Debugging: stop a spinning thread of another domain, read and write its memory and registers, resume it.
+    let shared = sys(Call.memCreate, 1, 1)
+    let sharedHere = sys(Call.vmMap, domain, shared.r1, 0, 4096, 0, Prot.read | Prot.write)
+    if shared.status != 0 || sharedHere.status != 0 { die(0x9101, domain) }
+    let (spinner, whyS) = spawn("athanor/pageuser", me: domain, sched: sched.r1, faults: ep.r1)
+    if whyS != 0 { die(whyS + 330, domain) }
+    let sharedThere = sys(Call.capCopy, shared.r1, mapRW | rightGrant, spinner.domain)
+    if sharedThere.status != 0 { die(0x9102, domain) }
+    if launch(spinner, extra: sharedThere.r1, args: ["pageuser", "spin"]) != 0 { die(0x9103, domain) }
+    var spins: UInt64 = 0
+    while mmioRead64(sharedHere.r1 + 8) == 0 || mmioRead64(sharedHere.r1) == 0 { pause(); spins += 1; if spins > 400_000_000 { logHex(mmioRead64(sharedHere.r1)); logHex(mmioRead64(sharedHere.r1 + 8)); die(0x9104, domain) } }       // it runs
+    let spinAt = mmioRead64(sharedHere.r1 + 8)
+    let listed = sys(Call.debug, 0, spinner.domain, 0, buffer, 4)
+    if listed.status != 0 || listed.r1 != 1 { die(0x9105, domain) }
+    let opened = sys(Call.debug, 1, spinner.domain, ipcBuffer.0)
+    if opened.status != 0 { die(0x9106, domain) }
+    let stopped = sys(Call.debug, 2, opened.r1)
+    if stopped.status != 0 || stopped.r1 != 1 { die(0x9107, domain) }
+    while sys(Call.debug, 4, opened.r1, buffer, 4).status != 0 { pause(); spins += 1; if spins > 4_000_000_000 { die(0x9108, domain) } }            // not running any more
+    let seen = sys(Call.debug, 6, spinner.domain, spinAt, buffer, 1)
+    if seen.status != 0 || seen.r1 != 1 || ipcBuffer.0 != mmioRead64(sharedHere.r1) { die(0x9109, domain) }                                    // what it counted, and no more
+    ipcBuffer.0 = 1 << 40
+    if sys(Call.debug, 7, spinner.domain, spinAt, buffer, 1).status != 0 || mmioRead64(sharedHere.r1) != 1 << 40 { die(0x910a, domain) }       // a write into a stopped domain
+    if sys(Call.debug, 3, opened.r1).r1 != 0 { die(0x910b, domain) }
+    while mmioRead64(sharedHere.r1) == 1 << 40 { pause(); spins += 1; if spins > 4_000_000_000 { die(0x910c, domain) } }                                 // it counts on from there
+    log("athanor: userboot: debug stopped a thread, read and wrote its memory, and resumed it\n")
+    _ = sys(Call.domainKill, spinner.domain, 0x55)
+    if exitCode(of: spinner.domain) != 0x55 { die(0x910d, domain) }
     die(Step.ok, domain)
 }
 
@@ -390,3 +418,18 @@ func recoverMain() {
     _ = sys(Call.threadExit, 0)
     while true {}
 }
+
+/// The value as 16 hex digits and a newline on the console, for the checks that stop with a number to explain.
+func logHex(_ v: UInt64) {
+    let digits: StaticString = "0123456789abcdef"
+    var i: UInt64 = 0
+    while i < 16 { _ = sys(Call.logWrite, UInt64(UInt(bitPattern: unsafe digits.utf8Start)) + ((v >> ((15 - i) * 4)) & 15), 1); i += 1 }
+    log("\n")
+}
+
+/// Gives the core to whoever else waits for it: a wait on a word that cannot change, whose deadline is long past.
+func pause() {
+    let word = address(of: &pauseWord)
+    _ = sys(Call.addrWait, word, 0, 1, 0)
+}
+nonisolated(unsafe) var pauseWord: UInt64 = 0

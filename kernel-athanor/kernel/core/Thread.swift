@@ -57,6 +57,16 @@ enum Thread {
     private static let wWaitMask: UInt64 = 60
     private static let wKilled: UInt64 = 120
     private static let wTls: UInt64 = 140
+    private static let wStop: UInt64 = 142
+    /// The debugger's stops on the thread (10 section 3): while it is above zero the thread is parked instead of run.
+    static func stopCount(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wStop * 8) }
+    /// Adds `by` (1 or -1, never below zero); the new count.
+    static func addStop(_ t: UInt64, _ by: Int) -> UInt64 {
+        let n = stopCount(t)
+        let v = by < 0 ? (n > 0 ? n - 1 : 0) : n + 1
+        Crucible.writeWord(t + wStop * 8, v)
+        return v
+    }
     /// The thread pointer the kernel loads whenever the thread is switched in (thread_create's last argument).
     static func tls(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wTls * 8) }
     /// Set by a kill: the thread ends at its next entry to the kernel, or is discarded when a core picks it (it never runs again).

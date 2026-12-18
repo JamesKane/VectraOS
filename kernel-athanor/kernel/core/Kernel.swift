@@ -67,6 +67,11 @@ enum Kernel {
         let cur = Scheduler.current(core)
         if case .tick = cause { expire(core) }
         if cur != 0, Thread.killed(cur) { return end(core, cur, frame, code: killedExit) }
+        if case .tick = cause, Thread.stopCount(cur) > 0 {                                              // stopped while it ran: back to the queue, where it is parked
+            copy(from: frame, to: Thread.registers(cur))
+            Scheduler.leave(core, requeue: true, ticks: Thread.slice(cur))
+            return switchTo(core, frame: frame)
+        }
         guard cur != 0 else { return .idle }
         switch cause {
         case .tick:

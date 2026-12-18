@@ -64,6 +64,8 @@ enum Syscall {
             return SyscallResult(status: .ok, r1: Wait.wake(domain: domain, address: a0, count: a1))
         case .domainKill:
             return domainKill(table, arena, h, code: a1)
+        case .debug:
+            return Debug.call(table, arena, op: a0, a1, a2, a3, a4, caller: caller, domain: domain)
         case .mem:
             return mem(table, arena, op: a0, a1, a2, a3, a4, a5)
         case .faultBind:
@@ -277,7 +279,7 @@ extension Syscall {
         guard let made = Arena.allocate(arena(.thread), data: t, owner: CapTable.owner(table)) else { Thread.release(t); return SyscallResult(status: .noMemory) }
         Domain.threadAdded(Arena.data(arena(.domain), d.index))
         Thread.setSelf(t, index: made.index, generation: made.generation)
-        let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.start.bits)
+        let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.start.bits | Rights.debug.bits)
         guard let h = CapTable.install(table, kind: .thread, index: made.index, objectGeneration: made.generation, rights: rights) else {
             Arena.destroy(arena(.thread), made.index)
             return SyscallResult(status: .noMemory)
@@ -373,7 +375,7 @@ extension Syscall {
         guard let made = Arena.allocate(arena(.domain), data: rec, owner: CapTable.owner(table)) else { Domain.destroy(rec); return SyscallResult(status: .noMemory) }
         Domain.setIdentity(rec, index: made.index, parent: CapTable.owner(table))
         Domain.setAuthority(rec, authority)
-        let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.manage.bits | killRight.bits)
+        let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.manage.bits | killRight.bits | Rights.debug.bits)
         guard let h = CapTable.install(table, kind: .domain, index: made.index, objectGeneration: made.generation, rights: rights) else {
             Arena.destroy(arena(.domain), made.index)
             return SyscallResult(status: .noMemory)

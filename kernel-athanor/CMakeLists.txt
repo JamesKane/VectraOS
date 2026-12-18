@@ -117,6 +117,7 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
                    "^athanor: pageuser: paged memory read back what its pager supplied$"
                    "^athanor: pageuser: resize grew, shrank and grew again$"
                    "^athanor: userboot: paged memory, resize and self-paging checked$"
+                   "^athanor: userboot: debug stopped a thread, read and wrote its memory, and resumed it$"
                    "^athanor: userboot: a Node client attached to the status server and read through its session memory$"
                    "^athanor: userboot: its domain ended \\(reaped\\), exit code 0, 0 threads left, 0 frames leaked$"
                    "^athanor: threads on 4 cores: 12 of 12 checks passed, 0 frames leaked$"

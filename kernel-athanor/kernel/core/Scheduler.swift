@@ -119,6 +119,10 @@ enum Scheduler {
                 Crucible.activateBoot(); Threads.ended(t)
                 lock(r); continue
             }
+            if Thread.stopCount(t) > 0 {                                                  // a debugger holds it: parked until the last resume
+                Thread.setState(t, .blocked); Thread.setBlockedOn(t, parked)
+                continue
+            }
             guard let slice = SchedContext.beginRun(Thread.sched(t)) else {
                 Thread.setState(t, .blocked); Thread.setBlockedOn(t, throttled)       // released at the refill
                 continue
@@ -134,6 +138,7 @@ enum Scheduler {
         return nil
     }
     static let throttled: UInt64 = 1 << 63                       // blockedOn: waiting for a budget refill, not on an object
+    static let parked: UInt64 = 1 << 62                          // blockedOn: held by a debugger's stop (core/Debug.swift)
 
     /// The running thread leaves the core: `ticks` of its slice were used. It goes back on the queue (`requeue`), blocks, or exits.
     static func leave(_ core: Int, requeue: Bool, as end: ThreadState = .blocked, ticks: UInt64) {
