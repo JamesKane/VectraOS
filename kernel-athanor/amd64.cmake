@@ -66,7 +66,7 @@ if(ATHANOR_QEMU)
                    "^athanor: echocall: calls, errors, a 40 KiB body both ways, a handle and a one-way request all came back right$"
                    "^athanor: userboot: generated IPC clients and servers talked across two domains$"
                    "^athanor: echocount: the first client's session had ended, only this one is attached$"
-                   "^athanor: nodeget: walks, reads, a listing, a fid with 32 KiB through the session memory, a node capability's own session, and a namespace with writes, create, remove, a watch's event, Memory and a service node$"
+                   "^athanor: nodeget: walks, reads, a listing, a fid with 32 KiB through the session memory, a node capability's own session, and a namespace with writes, create, remove, a watch's event, Memory, a service node, held reads at a stream and 300 sessions dropped$"
                    "^athanor: userboot: a Node client walked and read a served tree, and used a node capability$"
                    "^alpha: ok$"
                    "^beta: ok$"

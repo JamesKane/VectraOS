@@ -3,6 +3,10 @@
 import IPC
 import Node
 
+nonisolated(unsafe) var pauseWord: UInt64 = 0
+func pause() { _ = sys(Call.addrWait, address(of: &pauseWord), 0, 1, 0) }
+func number(_ s: String?) -> Int? { guard let s else { return nil }; var n = 0; var any = false; for b in s.utf8 { if b >= 0x30 && b <= 0x39 { n = n * 10 + Int(b - 0x30); any = true } }; return any ? n : nil }
+
 func bytesEqual(_ a: [UInt8], _ s: String) -> Bool { a.elementsEqual(s.utf8) }
 
 func run(_ startup: UInt64) throws(Status) -> UInt64 {
@@ -72,8 +76,43 @@ func run(_ startup: UInt64) throws(Status) -> UInt64 {
         let bound = try IPCSession.attach(to: chan)
         var own = NodeIPC.NodeClient(session: bound)
         guard try own.stat().qid.kind == .service else { return 63 }
+        // a read at a stream waits until another session writes: the writer waits for the server to say one call is held
+        let raw = service.raw
+        var reader = try ns.open("/svc/pipe")
+        let writer = try Thread.spawn {
+            let h = Handle(raw: raw)
+            if let s = try? IPCSession.attach(to: h) {
+                var c = NodeIPC.NodeClient(session: s)
+                while (try? c.readText("svc/waiting")) != "1\n" { pause() }
+                _ = try? c.writeText("hello pipe", "svc/pipe")
+            }
+            _ = h.release()
+        }
+        let got = try reader.read(offset: 0, max: 100)
+        guard bytesEqual(got, "hello pipe") else { return 70 }
+        _ = consume writer
+        // a status answered on change: the first read is at once, the second waits for the next change
+        var changing = try ns.open("/svc/state")
+        guard try changing.readText() == "seen\n" else { return 71 }
+        let changer = try Thread.spawn {
+            let h = Handle(raw: raw)
+            if let s = try? IPCSession.attach(to: h) {
+                var c = NodeIPC.NodeClient(session: s)
+                while (try? c.readText("svc/waiting")) != "1\n" { pause() }
+                _ = try? c.writeText("later", "svc/ctl")
+            }
+            _ = h.release()
+        }
+        guard try changing.readText() == "later\n" else { return 72 }
+        _ = consume changer
+        // 300 opened and dropped: the server is back to the sessions it had
+        guard let before = number(ns.readText("/svc/sessions")) else { return 80 }
+        for _ in 0..<300 { var c = try ns.open("/svc/status"); _ = try c.read(offset: 0, max: 1) }
+        var settled = false
+        for _ in 0..<2000 { if let now = number(ns.readText("/svc/sessions")), now <= before { settled = true; break }; pause() }
+        guard settled else { return 81 }
     } catch { return 64 }
-    Log.write("athanor: nodeget: walks, reads, a listing, a fid with 32 KiB through the session memory, a node capability's own session, and a namespace with writes, create, remove, a watch's event, Memory and a service node\n")
+    Log.write("athanor: nodeget: walks, reads, a listing, a fid with 32 KiB through the session memory, a node capability's own session, and a namespace with writes, create, remove, a watch's event, Memory, a service node, held reads at a stream and 300 sessions dropped\n")
     return 0
 }
 

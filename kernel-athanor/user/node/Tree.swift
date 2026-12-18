@@ -12,6 +12,25 @@ public final class HeldHandle {
   public init(_ handle: consuming Handle) { self.handle = handle }
 }
 
+/// What a stream leaf does: a read takes what is there (nil: nothing yet, the read waits; empty: the end), a write says how many bytes went (nil: none can, the write waits). `session` is the session the call came on.
+public final class StreamSource {
+  let take: (UInt64, Int) -> [UInt8]?
+  let write: ((UInt64, [UInt8]) -> Result<UInt32, NodeIPC.NodeError>?)?
+  public init(take: @escaping (UInt64, Int) -> [UInt8]?, write: ((UInt64, [UInt8]) -> Result<UInt32, NodeIPC.NodeError>?)? = nil) {
+    self.take = take; self.write = write
+  }
+}
+
+/// A call held at a stream.
+struct StreamWait {
+  var session: UInt64
+  var node: UInt64
+  var max: Int
+  var data: [UInt8]
+  var isWrite: Bool
+  var armed: Bool
+}
+
 public final class TreeNode {
   public let id: UInt64
   public var name: String
@@ -35,6 +54,7 @@ public final class TreeNode {
   /// A service node's endpoint (nil: this server's own).
   var endpoint: HeldHandle?
   var gone = false
+  var stream: StreamSource?
 
   init(id: UInt64, name: String, kind: NodeIPC.NodeKind, parent: UInt64, content: (() -> [UInt8])?) {
     self.id = id; self.name = name; self.kind = kind; self.parent = parent; self.content = content
@@ -56,8 +76,21 @@ public final class Tree {
   static let logLimit = 256
   /// Called with (node) after a client wrote to or removed a node, or made one (for a server that keeps its own state).
   public var onChange: ((NodeIPC.ChangeKind, TreeNode) -> Void)?
+  /// Guards the tree: a request runs under it, and so does anything that changes its shape. Closures a leaf runs hold it, so they may not call a tree method that takes it again.
+  public let lock = Lock()
+  /// Guards the watchers and the change log, so a thread that holds another lock may still call `touch`.
+  let watchLock = Lock()
+  /// Calls held at streams, for the server to answer when `ready` says so.
+  public let deferral = IPCDeferral()
+  var waits: [StreamWait] = []
+  let waitLock = Lock()
+  /// Called with a session id when it ends (per-session state of a leaf).
+  public var sessionHooks: [(UInt64) -> Void] = []
   /// The node a closed client capability last named, for `lastClosed` (a server that waits for its client to let go).
   public private(set) var lastClosed: UInt64 = 0
+
+  /// How many calls are held at streams.
+  public var heldCount: Int { waitLock.lock(); defer { waitLock.unlock() }; return waits.count }
 
   public init() { nodes.append(TreeNode(id: 0, name: "", kind: .directory, parent: 0, content: nil)) }
 
@@ -71,6 +104,11 @@ public final class Tree {
 
   @discardableResult
   public func directory(_ name: String, in parent: TreeNode) -> TreeNode {
+    lock.lock(); defer { lock.unlock() }
+    return makeDirectory(name, in: parent)
+  }
+
+  func makeDirectory(_ name: String, in parent: TreeNode) -> TreeNode {
     let n = TreeNode(id: UInt64(nodes.count), name: name, kind: .directory, parent: parent.id, content: nil)
     add(n, to: parent)
     return n
@@ -78,6 +116,7 @@ public final class Tree {
 
   @discardableResult
   public func file(_ name: String, in parent: TreeNode, _ content: @escaping () -> [UInt8]) -> TreeNode {
+    lock.lock(); defer { lock.unlock() }
     let n = TreeNode(id: UInt64(nodes.count), name: name, kind: .file, parent: parent.id, content: content)
     add(n, to: parent)
     return n
@@ -94,6 +133,11 @@ public final class Tree {
   /// A file of bytes that clients may rewrite.
   @discardableResult
   public func bytes(_ name: String, in parent: TreeNode, _ initial: [UInt8] = []) -> TreeNode {
+    lock.lock(); defer { lock.unlock() }
+    return makeBytes(name, in: parent, initial)
+  }
+
+  func makeBytes(_ name: String, in parent: TreeNode, _ initial: [UInt8] = []) -> TreeNode {
     let n = TreeNode(id: UInt64(nodes.count), name: name, kind: .file, parent: parent.id, content: nil)
     n.stored = initial; n.isStored = true
     n.content = { n.stored }
@@ -104,6 +148,7 @@ public final class Tree {
   /// A Memory leaf: `memory(executable:)` on it gives a read-only copy of `handle`; `size` bytes are the file's.
   @discardableResult
   public func memory(_ name: String, in parent: TreeNode, handle: consuming Handle, size: UInt64) -> TreeNode {
+    lock.lock(); defer { lock.unlock() }
     let n = TreeNode(id: UInt64(nodes.count), name: name, kind: .file, parent: parent.id, content: nil)
     n.memory = HeldHandle(handle); n.memorySize = size
     add(n, to: parent)
@@ -113,6 +158,7 @@ public final class Tree {
   /// A service leaf: opening it gives `endpoint` (a copy that calls), or with none, a capability for this server's own endpoint bound to the node.
   @discardableResult
   public func service(_ name: String, in parent: TreeNode, endpoint: consuming Handle? = nil) -> TreeNode {
+    lock.lock(); defer { lock.unlock() }
     let n = TreeNode(id: UInt64(nodes.count), name: name, kind: .service, parent: parent.id, content: nil)
     if let e = endpoint.take() { n.endpoint = HeldHandle(e) }
     add(n, to: parent)
@@ -127,8 +173,13 @@ public final class Tree {
 
   /// The node is gone: removed from its directory and unreachable. Its children go with it.
   public func remove(_ n: TreeNode) {
+    lock.lock(); defer { lock.unlock() }
+    removeLocked(n)
+  }
+
+  func removeLocked(_ n: TreeNode) {
     guard n.id != 0, !n.gone else { return }
-    for c in n.children { remove(c) }
+    for c in n.children { removeLocked(c) }
     n.gone = true
     let p = nodes[Int(n.parent)]
     var i = 0
@@ -139,6 +190,7 @@ public final class Tree {
   }
 
   func changed(_ kind: NodeIPC.ChangeKind, node: UInt64, name: String) {
+    watchLock.lock(); defer { watchLock.unlock() }
     sequence &+= 1
     let c = NodeIPC.Change(seq: sequence, node: node, kind: kind, name: name)
     log.append(c)
@@ -161,10 +213,82 @@ public final class Tree {
     while i < fidSessions.count {
       if fidSessions[i] == session { fidSessions.remove(at: i); fidNumbers.remove(at: i); fidNodes.remove(at: i) } else { i += 1 }
     }
+    watchLock.lock()
     i = 0
     while i < watchSessions.count {
       if watchSessions[i] == session { watchSessions.remove(at: i); watchNodes.remove(at: i) } else { i += 1 }
     }
+    watchLock.unlock()
+    waitLock.lock()
+    i = 0
+    while i < waits.count { if waits[i].session == session { waits.remove(at: i) } else { i += 1 } }
+    waitLock.unlock()
+    deferral.drop(session: session)
+    for hook in sessionHooks { hook(session) }
+  }
+
+  /// A stream leaf: reads and writes wait for it (`ready`).
+  @discardableResult
+  public func stream(_ name: String, in parent: TreeNode, _ source: StreamSource) -> TreeNode {
+    let n = TreeNode(id: UInt64(nodes.count), name: name, kind: .file, parent: parent.id, content: nil)
+    n.stream = source
+    lock.lock(); add(n, to: parent); lock.unlock()
+    return n
+  }
+
+  /// A status answered on change: each session that reads it gets `text` at once, then a read waits until `text` differs from what that session read last.
+  @discardableResult
+  public func changing(_ name: String, in parent: TreeNode, _ text: @escaping () -> String) -> TreeNode {
+    let seen = SessionTable<[UInt8]>()
+    sessionHooks.append { seen.forget($0) }
+    return stream(name, in: parent, StreamSource(take: { session, max in
+      let now = Array(text().utf8)
+      if let last = seen[session], last == now { return nil }
+      seen[session] = now
+      return Array(now.prefix(max))
+    }))
+  }
+
+  /// The stream at `node` may have bytes for its waiting readers, or room for its waiting writers: each held call tries again, in the order it came. Any thread may call it.
+  public func ready(_ node: TreeNode) {
+    var i = 0
+    while true {
+      waitLock.lock()
+      while i < waits.count, !(waits[i].node == node.id && waits[i].armed) { i += 1 }
+      guard i < waits.count else { waitLock.unlock(); return }
+      let w = waits[i]
+      waitLock.unlock()
+      if answer(w, node) { waitLock.lock(); var j = 0; while j < waits.count { if waits[j].session == w.session { waits.remove(at: j); break }; j += 1 }; waitLock.unlock() } else { i += 1 }
+    }
+  }
+
+  /// Tries to answer a held call; true if it was answered (or its session is gone).
+  func answer(_ w: StreamWait, _ node: TreeNode) -> Bool {
+    guard let source = node.stream, !node.gone else { return true }
+    let reply: NodeIPC.Reply
+    if w.isWrite {
+      guard let result = source.write?(w.session, w.data) else { return false }
+      switch result {
+      case .success(let n): reply = NodeIPC.Reply(results: [.wrote(n)], failure: nil, node: nil)
+      case .failure(let e): reply = NodeIPC.Reply(results: [], failure: NodeIPC.Failure(index: 0, code: e.rawValue), node: nil)
+      }
+    } else {
+      guard let bytes = source.take(w.session, w.max) else { return false }
+      reply = NodeIPC.Reply(results: [.data(bytes)], failure: nil, node: nil)
+    }
+    guard let parked = deferral.take(session: w.session) else { return false }
+    if let message = try? NodeIPC._reply_Node_batch(reply, to: parked.header) { try? parked.answer(message) }
+    return true
+  }
+
+  /// Arms the calls held during the request just served (the server's `ipcAfterServe`), and tries them once: what they wait for may have come meanwhile.
+  public func commitWaits() {
+    waitLock.lock()
+    var fresh: [StreamWait] = []
+    var i = 0
+    while i < waits.count { if !waits[i].armed { waits[i].armed = true; fresh.append(waits[i]) }; i += 1 }
+    waitLock.unlock()
+    for w in fresh where w.node < UInt64(nodes.count) { ready(nodes[Int(w.node)]) }
   }
 
   /// A capability for `node` was closed (`ipcOnGone` with session 0).
@@ -223,6 +347,11 @@ public final class Tree {
         results.append(.dir(NodeIPC.DirBatch(entries: entries, next: UInt64(at), done: at >= here.children.count)))
       case .read(let offset, let max):
         guard here.kind != .directory else { return (results, fail(.isDirectory), current) }
+        if let source = here.stream {
+          results.append(.data(source.take(ipcCurrent.session, Swift.min(Int(max), NodeIPC.maxIO)) ?? []))     // not the call that begins a batch: what is there, maybe nothing
+          index += 1
+          continue
+        }
         guard let content = here.content else { return (results, fail(.unsupported), current) }
         let bytes = content()
         let start = Swift.min(Int(offset), bytes.count)
@@ -230,6 +359,16 @@ public final class Tree {
         results.append(.data(Array(bytes[start..<end])))
       case .write(let offset, let data):
         guard here.kind != .directory else { return (results, fail(.isDirectory), current) }
+        if let source = here.stream {
+          guard let write = source.write else { return (results, fail(.unsupported), current) }
+          switch write(ipcCurrent.session, data) {
+          case .none: results.append(.wrote(0))
+          case .some(.success(let n)): results.append(.wrote(n))
+          case .some(.failure(let e)): return (results, fail(e), current)
+          }
+          index += 1
+          continue
+        }
         if here.isStored {
           guard data.count <= NodeIPC.maxIO, offset <= UInt64(here.stored.count) else { return (results, fail(.invalid), current) }
           let at = Int(offset)
@@ -246,6 +385,7 @@ public final class Tree {
         results.append(.wrote(UInt32(data.count)))
       case .watch(let since):
         if let session = watchSession {
+          watchLock.lock(); defer { watchLock.unlock() }
           var present = false
           var i = 0
           while i < watchSessions.count { if watchSessions[i] == session, watchNodes[i] == current { present = true }; i += 1 }
@@ -260,8 +400,8 @@ public final class Tree {
         for c in here.children where NodeIPC.same(c.name, name) { return (results, fail(.exists), current) }
         let made: TreeNode
         switch kind {
-        case .file: made = bytes(name, in: here)
-        case .directory: made = directory(name, in: here); made.creatable = true
+        case .file: made = makeBytes(name, in: here)
+        case .directory: made = makeDirectory(name, in: here); made.creatable = true
         case .service: return (results, fail(.unsupported), current)
         }
         made.removable = true
@@ -272,7 +412,7 @@ public final class Tree {
         guard here.id != 0, here.removable else { return (results, fail(.denied), current) }
         if !here.children.isEmpty { return (results, fail(.notEmpty), current) }
         onChange?(.removed, here)
-        remove(here)
+        removeLocked(here)
         results.append(.removed)
       }
       index += 1
@@ -290,6 +430,8 @@ public struct TreeServer: NodeIPC.NodeHandler {
   public init(tree: Tree) { self.tree = tree }
 
   public mutating func batch(_ ops: [NodeIPC.Op], open: Bool) -> NodeIPC.Reply {
+    tree.lock.lock(); defer { tree.lock.unlock() }
+    if let held = tree.streamIO(ops, from: ipcCurrent.node) { return held }
     let r = tree.run(ops, from: ipcCurrent.node)
     return reply(r, open: open, ops: ops.count)
   }
@@ -315,6 +457,7 @@ public struct TreeServer: NodeIPC.NodeHandler {
   public mutating func attach(_ bulk: consuming NodeIPC.Bulk) throws(NodeIPC.NodeError) { throw .unsupported }
 
   public mutating func memory(executable: Bool) throws(NodeIPC.NodeError) -> NodeIPC.Memory {
+    tree.lock.lock(); defer { tree.lock.unlock() }
     let n = tree.nodes[Int(ipcCurrent.node)]
     guard let held = n.memory, !n.gone else { throw .unsupported }
     if executable { throw .denied }
@@ -323,6 +466,7 @@ public struct TreeServer: NodeIPC.NodeHandler {
   }
 
   public mutating func wstat(_ change: NodeIPC.Wstat) throws(NodeIPC.NodeError) {
+    tree.lock.lock(); defer { tree.lock.unlock() }
     let n = tree.nodes[Int(ipcCurrent.node)]
     guard n.id != 0, !n.gone, n.removable else { throw .denied }
     if let size = change.size {
@@ -339,6 +483,7 @@ public struct TreeServer: NodeIPC.NodeHandler {
   }
 
   public mutating func openAhead(_ ops: [NodeIPC.Op], max: UInt32) -> NodeIPC.Ahead {
+    tree.lock.lock(); defer { tree.lock.unlock() }
     let r = tree.run(ops, from: ipcCurrent.node)
     let n = tree.nodes[Int(r.current)]
     let node = reply(r, open: true, ops: ops.count)
@@ -350,7 +495,8 @@ public struct TreeServer: NodeIPC.NodeHandler {
   }
 
   public mutating func openFid(_ ops: [NodeIPC.Op], fid: UInt32, ahead: UInt32, clunk: [UInt32]) throws(NodeIPC.NodeError) -> NodeIPC.Ahead {
-    try self.clunk(clunk)
+    tree.lock.lock(); defer { tree.lock.unlock() }
+    try self.clunkLocked(clunk)
     if tree.fid(ipcCurrent.session, fid) != nil { throw .exists }
     let r = tree.run(ops, from: ipcCurrent.node)
     if r.failure != nil { return NodeIPC.Ahead(results: r.results, failure: r.failure, node: nil, data: nil) }
@@ -362,14 +508,21 @@ public struct TreeServer: NodeIPC.NodeHandler {
   }
 
   public mutating func fidBatch(_ fid: UInt32, _ ops: [NodeIPC.Op], open: Bool, clunk: [UInt32]) throws(NodeIPC.NodeError) -> NodeIPC.Reply {
-    try self.clunk(clunk)
+    tree.lock.lock(); defer { tree.lock.unlock() }
+    try self.clunkLocked(clunk)
     guard let i = tree.fid(ipcCurrent.session, fid) else { throw .notFound }
     for op in ops { if case .watch = op { throw .unsupported } }
+    if let held = tree.streamIO(ops, from: tree.fidNodes[i]) { return held }
     let r = tree.run(ops, from: tree.fidNodes[i])
     return reply(r, open: open, ops: ops.count)
   }
 
   public mutating func clunk(_ fids: [UInt32]) throws(NodeIPC.NodeError) {
+    tree.lock.lock(); defer { tree.lock.unlock() }
+    try clunkLocked(fids)
+  }
+
+  mutating func clunkLocked(_ fids: [UInt32]) throws(NodeIPC.NodeError) {
     for f in fids { if let i = tree.fid(ipcCurrent.session, f) { tree.fidSessions.remove(at: i); tree.fidNumbers.remove(at: i); tree.fidNodes.remove(at: i) } }
   }
 
@@ -381,5 +534,64 @@ extension NodeIPC.Reply {
   public consuming func takeNode() -> Handle? {
     let node = self.node
     return node
+  }
+}
+
+/// Per-session state of a leaf: a value for each session that has one, forgotten when the session ends (`Tree.sessionHooks`).
+public final class SessionTable<Value> {
+  var sessions: [UInt64] = []
+  var values: [Value] = []
+  let lock = Lock()
+  public init() {}
+
+  public subscript(session: UInt64) -> Value? {
+    get {
+      lock.lock(); defer { lock.unlock() }
+      var i = 0
+      while i < sessions.count { if sessions[i] == session { return values[i] }; i += 1 }
+      return nil
+    }
+    set {
+      lock.lock(); defer { lock.unlock() }
+      var i = 0
+      while i < sessions.count { if sessions[i] == session { break }; i += 1 }
+      if let v = newValue {
+        if i < sessions.count { values[i] = v } else { sessions.append(session); values.append(v) }
+      } else if i < sessions.count {
+        sessions.remove(at: i); values.remove(at: i)
+      }
+    }
+  }
+
+  public func forget(_ session: UInt64) { self[session] = nil }
+}
+
+extension Tree {
+  /// A batch of one read or write at a stream, as the call that begins it: the bytes if the stream has them, else the call is held (the reply returned is then not sent) until `ready`. nil for any other batch.
+  func streamIO(_ ops: [NodeIPC.Op], from start: UInt64) -> NodeIPC.Reply? {
+    guard ops.count == 1, start < UInt64(nodes.count) else { return nil }
+    let node = nodes[Int(start)]
+    guard let source = node.stream, !node.gone else { return nil }
+    let session = ipcCurrent.session
+    switch ops[0] {
+    case .read(_, let max):
+      let n = Swift.min(Int(max), NodeIPC.maxIO)
+      if let bytes = source.take(session, n) { return NodeIPC.Reply(results: [.data(bytes)], failure: nil, node: nil) }
+      return hold(StreamWait(session: session, node: start, max: n, data: [], isWrite: false, armed: false))
+    case .write(_, let data):
+      guard let write = source.write else { return NodeIPC.Reply(results: [], failure: NodeIPC.Failure(index: 0, code: NodeIPC.NodeError.unsupported.rawValue), node: nil) }
+      guard let result = write(session, data) else { return hold(StreamWait(session: session, node: start, max: 0, data: data, isWrite: true, armed: false)) }
+      switch result {
+      case .success(let n): return NodeIPC.Reply(results: [.wrote(n)], failure: nil, node: nil)
+      case .failure(let e): return NodeIPC.Reply(results: [], failure: NodeIPC.Failure(index: 0, code: e.rawValue), node: nil)
+      }
+    default: return nil
+    }
+  }
+
+  func hold(_ w: StreamWait) -> NodeIPC.Reply {
+    guard deferral.hold() != nil else { return NodeIPC.Reply(results: [], failure: NodeIPC.Failure(index: 0, code: NodeIPC.NodeError.io.rawValue), node: nil) }
+    waitLock.lock(); waits.append(w); waitLock.unlock()
+    return NodeIPC.Reply(results: [], failure: nil, node: nil)
   }
 }

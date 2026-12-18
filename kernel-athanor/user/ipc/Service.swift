@@ -17,6 +17,8 @@ nonisolated(unsafe) public var ipcCurrent = IPCContext(session: 0, node: 0)
 nonisolated(unsafe) public var ipcLiveSessions = 0
 /// Called with (session, node) when a session ends, and with (0, node) when a node capability's last copy closes.
 nonisolated(unsafe) public var ipcOnGone: ((UInt64, UInt64) -> Void)? = nil
+/// Called on the serve thread after each request is served (a held call has its token parked by then).
+nonisolated(unsafe) public var ipcAfterServe: (() -> Void)? = nil
 
 public final class IPCService {
   public let endpoint: Handle
@@ -30,6 +32,8 @@ public final class IPCService {
   var bases: [UInt64] = []
   var sizes: [UInt64] = []
   var sinks: [IPCEventSink?] = []
+  /// Guards the tables against `connection(for:)`, which other threads call (a render thread sending an event): the serve thread alone changes them, and holds it while it does.
+  let tableLock = Lock()
 
   public init(endpoint: consuming Handle, rootNode: UInt64 = 0) { self.endpoint = endpoint; self.rootNode = rootNode; IPCService.current = self }
 
@@ -49,6 +53,7 @@ public final class IPCService {
 
   /// A capability naming `node`: a badge handle to give away. Its last close tells `ipcOnGone`.
   public func mint(node: UInt64) throws(Status) -> Handle {
+    tableLock.lock(); defer { tableLock.unlock() }
     let id = allocate()
     let badge = try Endpoint.badge(endpoint, value: UInt64(id + 1))
     kinds[id] = 2; nodes[id] = node
@@ -76,6 +81,7 @@ public final class IPCService {
         guard let request = unpack(&m, tag: got.tag, region: region) else { refuse(got.token, IPCTag.malformed, &m); continue }
         ipcCurrent = IPCContext(session: got.badge, node: nodes[id])
         do throws(IPCError<Never>) { try server.handle(request, token: got.token, region: region) } catch {}
+        ipcAfterServe?()
       default:
         refuse(got.token, IPCTag.malformed, &m)
       }
@@ -84,6 +90,7 @@ public final class IPCService {
 
   /// A connection that sends events to the client of `session` (the badge value a request came on, `ipcCurrent.session`); nil if it has ended.
   public func connection(for session: UInt64) -> IPCServerConnection? {
+    tableLock.lock(); defer { tableLock.unlock() }
     guard let id = self.session(of: session), let sink = sinks[id] else { return nil }
     var c = IPCServerConnection()
     c.sink = sink
@@ -112,14 +119,17 @@ public final class IPCService {
     }
     let memory = Handle(raw: m[2]), signal = Handle(raw: m[3])
     guard let base = try? Memory.map(memory, length: m[1] + IPCEventRing.bytes, Prot.read | Prot.write) else { refuse(token, IPCTag.noSession, &m); return }
+    tableLock.lock()
     let id = allocate()
     guard let session = try? Endpoint.badge(endpoint, value: UInt64(id + 1)) else {
+      tableLock.unlock()
       try? Memory.unmap(base, length: m[1] + IPCEventRing.bytes)
       refuse(token, IPCTag.noSession, &m)
       return
     }
     kinds[id] = 1; nodes[id] = node; bases[id] = base; sizes[id] = m[1]
     sinks[id] = IPCEventSink(signal: signal, ring: base + m[1])
+    tableLock.unlock()
     ipcLiveSessions += 1
     m[0] = session.raw; m.count = 1; m.handleCount = 1
     try? Endpoint.reply(token, tag: 0, &m)                                   // the client holds the badge; ours closes with `session`
@@ -136,7 +146,9 @@ public final class IPCService {
     } else {
       ipcOnGone?(0, nodes[id])
     }
+    tableLock.lock()
     kinds[id] = 0; nodes[id] = 0; bases[id] = 0; sizes[id] = 0; sinks[id] = nil
+    tableLock.unlock()
   }
 
   /// The wire message a call carries: inline, or read from the session Memory.

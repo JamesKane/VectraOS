@@ -273,6 +273,11 @@ public struct IPCClientConnection: ~Copyable {
 public final class IPCDeferral {
   var current: MessageHeader?
   var held = false
+  /// The header of the call just held, until `IPCServerConnection.end` parks its token.
+  var pending: MessageHeader?
+  let lock = Lock()
+  /// Calls held and not yet answered, oldest first.
+  public var parked: [IPCParked] = []
 
   public init() {}
 
@@ -282,11 +287,33 @@ public final class IPCDeferral {
   }
 
   public func deferred() -> Bool {
-    defer {
-      current = nil
-      held = false
-    }
-    return held
+    let was = held
+    if was { pending = current }
+    current = nil
+    held = false
+    return was
+  }
+
+  /// The oldest call held for `session`, taken out (nil if none).
+  public func take(session: UInt64) -> IPCParked? {
+    lock.lock(); defer { lock.unlock() }
+    var i = 0
+    while i < parked.count { if parked[i].session == session { return parked.remove(at: i) }; i += 1 }
+    return nil
+  }
+
+  /// Whether a call is held for `session`.
+  public func holds(session: UInt64) -> Bool {
+    lock.lock(); defer { lock.unlock() }
+    for p in parked where p.session == session { return true }
+    return false
+  }
+
+  /// The session ended: its held calls go (their tokens close).
+  public func drop(session: UInt64) {
+    lock.lock(); defer { lock.unlock() }
+    var i = 0
+    while i < parked.count { if parked[i].session == session { parked.remove(at: i) } else { i += 1 } }
   }
 
   public func hold() -> MessageHeader? {
@@ -344,7 +371,16 @@ public struct IPCServerConnection: ~Copyable {
   }
 
   /// The request is over: a token still held (the handler did not answer, and did not defer) is dropped, which tells the caller.
-  public func end() { box.token = nil }
+  public func end() {
+    if let d = deferral, let header = d.pending, let token = box.token.take() {
+      d.lock.lock()
+      d.parked.append(IPCParked(session: ipcCurrent.session, header: header, token: token, region: region))
+      d.lock.unlock()
+    } else {
+      box.token = nil
+    }
+    deferral?.pending = nil
+  }
 
   public func received(_ header: MessageHeader, trace: TraceName) {}
 
@@ -370,19 +406,7 @@ public struct IPCServerConnection: ~Copyable {
       message.closeHandles()
       throw .transport(.badHandle)
     }
-    var m = Message()
-    guard let inline = pack(message, into: &m, region: region, offset: region.half) else {
-      message.closeHandles()
-      try? Endpoint.reply(token, tag: IPCTag.tooBig, &m)
-      throw .wire(.truncated)
-    }
-    do throws(Status) {
-      try Endpoint.reply(token, tag: inline ? IPCTag.replyInline : IPCTag.replyMemory, &m)
-    } catch {
-      message.closeHandles()
-      throw .transport(error)
-    }
-    message.closeHandles()
+    try sendReply(message, token: token, region: region)
   }
 
   /// The next request's header; anything else breaks the protocol.
@@ -435,4 +459,38 @@ extension IPCClientConnection {
       do throws(Status) { _ = try Signal.wait(session.signal, mask: 1, deadline: deadline == infiniteDeadline ? 0 : UInt64(max(deadline, 2))) } catch { throw .transport(error) }
     }
   }
+}
+
+/// A call a handler held (`IPCDeferral.hold`): its header, the session it came on and the token to answer it with, whenever that is.
+public final class IPCParked {
+  public let session: UInt64
+  public let header: MessageHeader
+  var token: ReplyToken?
+  let region: IPCRegion
+  init(session: UInt64, header: MessageHeader, token: consuming ReplyToken, region: IPCRegion) {
+    self.session = session; self.header = header; self.token = consume token; self.region = region
+  }
+
+  /// Answers the call with `message` (a reply the method's `_reply_` encoder made).
+  public func answer(_ message: IPCMessage) throws(IPCError<Never>) {
+    guard let token = token.take() else { message.closeHandles(); throw .transport(.badHandle) }
+    try sendReply(message, token: token, region: region)
+  }
+}
+
+/// Packs `message` for the session `region` and replies with `token`.
+func sendReply(_ message: IPCMessage, token: consuming ReplyToken, region: IPCRegion) throws(IPCError<Never>) {
+  var m = Message()
+  guard let inline = pack(message, into: &m, region: region, offset: region.half) else {
+    message.closeHandles()
+    try? Endpoint.reply(token, tag: IPCTag.tooBig, &m)
+    throw .wire(.truncated)
+  }
+  do throws(Status) {
+    try Endpoint.reply(token, tag: inline ? IPCTag.replyInline : IPCTag.replyMemory, &m)
+  } catch {
+    message.closeHandles()
+    throw .transport(error)
+  }
+  message.closeHandles()
 }
