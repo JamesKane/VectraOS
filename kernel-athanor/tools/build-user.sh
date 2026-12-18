@@ -58,6 +58,7 @@ if [ "$gfx" = 1 ]; then
   mod GlyphAtlas text/atlas/lib; mod Light ui/light/lib; mod PixelKernels ui/kernels/lib; mod TextLayout text/layout/lib; mod NdbFile system/ndb/lib
   mod Themes ui/theme/lib; mod AccessTree ui/access/lib; mod UICore ui/core/lib
 fi
+if [ "$prog" = launcher ]; then mod Directives system/directives/lib; fi
 if [ "$ipc" = 1 ]; then
   plugin="$here/../.build/debug/AthIPCMacros"
   [ -x "$plugin" ] || plugin="$(cd "$here/.." && pwd)/.build/debug/AthIPCMacros"

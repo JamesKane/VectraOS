@@ -1,6 +1,6 @@
 // [BM] Starting a program: its ELF from a bootfs image, loaded into a new domain, then a startup block (Startup.swift) and a thread.
 // `Spawn.load` makes the domain and maps the image; the caller copies the handles it wants the program to have (`Spawned.give`), builds
-// a block and calls `start`. The program's stack is at `stackBase`, 4 pages; its first fault, with no fault endpoint bound, ends its domain.
+// a block and calls `start`. The program's stack is at `stackBase`, 4 pages unless asked for more (lazily filled); its first fault, with no fault endpoint bound, ends its domain.
 
 /// A bootfs image mapped in this domain (the Memory the kernel gave userboot, passed on).
 public struct Bootfs {
@@ -56,6 +56,7 @@ public struct Spawned {
     let entry: UInt64
     let me: UInt64
     let sched: UInt64
+    let stackPages: UInt64
 
     public static let stackBase: UInt64 = 0x21_0000_0000
 
@@ -72,7 +73,7 @@ public struct Spawned {
         block.add(HandleType.domainSelf, raw: try give(domain, rights: Rights.kill.bits | Rights.inspect.bits | Rights.manage.bits))
         block.add(HandleType.schedContext, raw: try give(sched, rights: Rights.call.bits | Rights.grant.bits))
         let at = try block.install(into: domain, from: me)
-        let t = sys(Call.threadCreate, domain, sched, entry, Spawned.stackBase + 4 * 4096, at, 0)
+        let t = sys(Call.threadCreate, domain, sched, entry, Spawned.stackBase + stackPages * 4096, at, 0)
         try t.check()
         let started = sys(Call.threadStart, t.r1)
         _ = sys(Call.capClose, t.r1)
@@ -82,7 +83,7 @@ public struct Spawned {
 
 public enum Spawn {
     /// Loads the program `name` of `bootfs` into a new domain that holds `authority` (1 log, 2 mint-executable, as `domain_create`).
-    public static func load(_ bootfs: Bootfs, _ name: String, me: UInt64, sched: UInt64, authority: UInt64) throws(Status) -> Spawned {
+    public static func load(_ bootfs: Bootfs, _ name: String, me: UInt64, sched: UInt64, authority: UInt64, stackPages: UInt64 = 4) throws(Status) -> Spawned {
         guard let file = bootfs.find(name) else { throw Status.invalid }
         let elf = bootfs.base + file.offset
         guard ld32(elf) == 0x464c_457f, load8(elf + 4) == 2 else { throw Status.invalid }
@@ -109,12 +110,12 @@ public enum Spawn {
             _ = sys(Call.capClose, mem.r1)
             try theirs.check()
         }
-        let stack = sys(Call.memCreate, 4, 0)
+        let stack = sys(Call.memCreate, stackPages, 0)
         try stack.check()
-        let mapped = sys(Call.vmMap, d.r1, stack.r1, 0, 4 * 4096, Spawned.stackBase, Prot.read | Prot.write)
+        let mapped = sys(Call.vmMap, d.r1, stack.r1, 0, stackPages * 4096, Spawned.stackBase, Prot.read | Prot.write)
         _ = sys(Call.capClose, stack.r1)
         try mapped.check()
-        return Spawned(domain: d.r1, entry: entry, me: me, sched: sched)
+        return Spawned(domain: d.r1, entry: entry, me: me, sched: sched, stackPages: stackPages)
     }
 }
 

@@ -1,0 +1,7 @@
+# The data volume: Taisce on the virtio disk, served at /data.
+service taisced
+program athanor/taisced
+arg serve
+export
+authority 5
+stack 64

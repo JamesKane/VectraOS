@@ -1,0 +1,8 @@
+# The desktop's done-test: its exit ends the launch.
+service desktop-test
+program athanor/desktop-test
+stack 64
+until
+mount /svc/windows radharc
+mount /data taisced
+mount /mnt/console console

@@ -1,0 +1,8 @@
+# The desktop: Radharc draws, serves the windows, themes and capture trees, and reads its settings from /data.
+service radharc
+program athanor/radharc
+export
+authority 5
+stack 64
+bootfs
+mount /data taisced
