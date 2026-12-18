@@ -101,7 +101,7 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
                    "^athanor: echocall: calls, errors, a 40 KiB body both ways, a handle and a one-way request all came back right$"
                    "^athanor: userboot: generated IPC clients and servers talked across two domains$"
                    "^athanor: echocount: the first client's session had ended, only this one is attached$"
-                   "^athanor: nodeget: walks, reads, a listing, a fid with 32 KiB through the session memory, and a node capability's own session$"
+                   "^athanor: nodeget: walks, reads, a listing, a fid with 32 KiB through the session memory, a node capability's own session, and a namespace with writes, create, remove, a watch's event, Memory and a service node$"
                    "^athanor: userboot: a Node client walked and read a served tree, and used a node capability$"
                    "^alpha: ok$"
                    "^beta: ok$"

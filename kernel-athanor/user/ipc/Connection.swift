@@ -175,6 +175,9 @@ public struct IPCSession: ~Copyable {
 
   init(badge: consuming Handle, region: IPCRegion, signal: consuming Handle, ring: UInt64) { self.badge = badge; self.region = region; self.signal = signal; self.ring = ring }
 
+  /// The session ends with its owner: the Memory unmaps (the badge and Signal close with their fields, and the service is told by BADGE_GONE).
+  deinit { try? Memory.unmap(region.base, length: region.size + IPCEventRing.bytes) }
+
   /// Attaches to a service: makes the session Memory (`pages` pages, half for requests and half for replies), sends it with the call, and
   /// keeps the badge the service answers with.
   public static func attach(to service: borrowing Handle, pages: UInt64 = 32) throws(Status) -> IPCSession {

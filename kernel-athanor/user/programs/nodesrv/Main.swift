@@ -19,6 +19,21 @@ public func userMain(_ startup: UInt64, _ unused: UInt64) {
         tree.file("big", in: svc) { [UInt8](repeating: 0x42, count: 40_000) }
         let etc = tree.directory("etc", in: tree.root)
         tree.file("motd", in: etc) { text("welcome\n") }
+        final class Box { var value = "idle" }
+        let state = Box()
+        tree.text("ctl", in: svc, read: { text(state.value + "\n") }, write: { _, d in
+            if d.count > 16 { return .invalid }
+            state.value = String(decoding: d, as: UTF8.self); return nil
+        })
+        let tmp = tree.directory("tmp", in: tree.root)
+        tmp.creatable = true
+        let page = try Memory.create(pages: 1)
+        let at = try Memory.map(page, length: 4096, Prot.read | Prot.write)
+        var k: UInt64 = 0
+        for b in "memory node".utf8 { store8(at + k, UInt64(b)); k += 1 }
+        try Memory.unmap(at, length: 4096)
+        tree.memory("blob", in: etc, handle: page, size: 11)
+        tree.service("self", in: svc)
         ipcOnGone = { session, node in if session != 0 { tree.sessionEnded(session) } }
         let service = IPCService(endpoint: endpoint, rootNode: 0)
         var server = NodeIPC.NodeServer(impl: TreeServer(tree: tree))

@@ -14,7 +14,7 @@ func run(_ startup: UInt64) throws(Status) -> UInt64 {
         guard r.failure == nil, r.results.count == 3, case .stat(let st) = r.results[1], st.size == 11, case .data(let d) = r.results[2],
               bytesEqual(d, "status: ok\n") else { return 10 }
         let l = try node.batch([.readdir(cursor: 0, max: 10, fields: 0)], open: false)
-        guard l.failure == nil, case .dir(let dir) = l.results[0], dir.entries.count == 2, dir.done else { return 11 }
+        guard l.failure == nil, case .dir(let dir) = l.results[0], dir.entries.count == 3, dir.done else { return 11 }
         let bad = try node.batch([.walk(names: [".."])], open: false)
         guard let f = bad.failure, f.code == NodeIPC.NodeError.badName.rawValue else { return 12 }
         let missing = try node.batch([.walk(names: ["nothing"])], open: false)
@@ -44,7 +44,36 @@ func run(_ startup: UInt64) throws(Status) -> UInt64 {
         let n = try svc.batch([.walk(names: ["svc"])], open: false)
         guard n.failure != nil else { return 34 }
     } catch { return 35 }
-    Log.write("athanor: nodeget: walks, reads, a listing, a fid with 32 KiB through the session memory, and a node capability's own session\n")
+    // a namespace over the service: whole-path calls, a writer, create and remove, a watch's event, Memory, a service node
+    let ns = Namespace()
+    do { try ns.mount(try service.copy(Rights.call | Rights.grant), at: "/") } catch { return 50 }
+    guard ns.readText("/svc/status") == "status: ok\n" else { return 51 }
+    guard ns.writeText("/svc/ctl", "busy"), ns.readText("/svc/ctl") == "busy\n" else { return 52 }
+    guard !ns.writeText("/svc/status", "no") else { return 53 }
+    do {
+        try ns.create("/tmp/a", kind: .file)
+        guard ns.writeText("/tmp/a", "hello"), ns.readText("/tmp/a") == "hello" else { return 54 }
+        guard try ns.list("/tmp").count == 1 else { return 55 }
+        try ns.remove("/tmp/a")
+        guard try ns.list("/tmp").isEmpty else { return 56 }
+        do { try ns.create("/svc/new", kind: .file); return 57 } catch .unsupported {} catch { return 58 }
+        var watcher = try ns.open("/svc/ctl")
+        _ = try? watcher.watch()
+        guard ns.writeText("/svc/ctl", "seen") else { return 59 }
+        let event = try watcher.nextEvent(deadline: Clock.monotonic() + 1_000_000_000_000)
+        guard case .changed(let change) = event, change.kind == .modified else { return 60 }
+        let blob = try ns.memory("/etc/blob", executable: false)
+        guard blob.size == 11 else { return 61 }
+        let at = try Memory.map(blob.vmo, length: 4096, Prot.read)
+        let first = load8(at), last = load8(at + 10)
+        try Memory.unmap(at, length: 4096)
+        guard first == 0x6d, last == 0x65 else { return 62 }
+        let chan = try ns.connect("/svc/self")
+        let bound = try IPCSession.attach(to: chan)
+        var own = NodeIPC.NodeClient(session: bound)
+        guard try own.stat().qid.kind == .service else { return 63 }
+    } catch { return 64 }
+    Log.write("athanor: nodeget: walks, reads, a listing, a fid with 32 KiB through the session memory, a node capability's own session, and a namespace with writes, create, remove, a watch's event, Memory and a service node\n")
     return 0
 }
 
