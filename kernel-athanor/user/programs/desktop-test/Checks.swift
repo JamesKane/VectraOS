@@ -534,3 +534,141 @@ func pointerChecks(_ ns: Namespace, _ ring: inout InputConsumer, _ bell: Bell) {
   let after = ns.readText("/svc/windows/status") ?? ""
   check(holds(after, "\nkeys ") && !holds(after, "\nkeys 0 "), "Radharc counts the keys it routed")
 }
+
+/// Polls `done` until it holds, for up to ten seconds.
+func until(_ done: () -> Bool) -> Bool {
+  let deadline = Clock.monotonic() + 10_000_000_000
+  while !done() {
+    if Clock.monotonic() > deadline { return false }
+    sleep(until: Clock.monotonic() + 20_000_000)
+  }
+  return true
+}
+
+/// `rgb` (0xRRGGBB) as the prompt's dimming leaves it, as six hex digits.
+func dimmed(_ rgb: UInt32) -> String {
+  func d(_ v: UInt32) -> UInt32 { Light.encode(Light.decode(v) / 4) }
+  return hex6(d(rgb >> 16 & 0xFF) << 16 | d(rgb >> 8 & 0xFF) << 8 | d(rgb & 0xFF))
+}
+
+/// The pointer moved to (x, y) and clicked, once the question has been up long enough for a click to land.
+func click(_ ns: Namespace, _ x: Int, _ y: Int) -> Bool {
+  sleep(until: Clock.monotonic() + 700_000_000)
+  let p = statusNumbers(ns, "pointer")
+  guard p.count == 2 else { return false }
+  print("qemu: mouse_move \(x - p[0]) \(y - p[1])")
+  guard until({ statusNumbers(ns, "pointer") == [x, y] }) else { return false }
+  print("qemu: mouse_button 1")
+  sleep(until: Clock.monotonic() + 100_000_000)
+  print("qemu: mouse_button 0")
+  return true
+}
+
+func center(_ r: Rect) -> (Int, Int) { (r.x + r.width / 2, r.y + r.height / 2) }
+
+/// What an open of `prompt` has been answered.
+func answer(_ file: inout NodeIPC.NodeClient) -> String {
+  String(decoding: (try? file.read(offset: 0, max: 512)) ?? [], as: UTF8.self)
+}
+
+/// The trusted prompt and the capture service: a question asked on `prompt` is up over every window, black to `pixel`, the rest
+/// dimmed, and no window hears a key; a click on Once answers it; one closed is withdrawn and the next shows; escape denies; a key's
+/// fields are typed into it; and a capture channel gets the desk as the output presented it, and no frame while the prompt is up.
+func promptChecks(_ ns: Namespace, screen: (width: Int, height: Int), _ ring: inout InputConsumer, _ bell: Bell) {
+  func layout(_ entry: String, asker: String = "desktop-test") -> PromptLayout? {
+    guard let q = try? PromptQuestion(parsing: Array(entry.utf8), id: 0, asker: asker) else { return nil }
+    return PromptLayout(q, screenWidth: screen.width, screenHeight: screen.height)
+  }
+  func numbers(_ word: String) -> [Int] { statusNumbers(ns, word) }
+  func queued(_ n: Int) -> Bool { until { numbers("prompts").first == n } }
+
+  let confirm = "ask=confirm thing=desktop-test\n"
+  guard let cl = layout(confirm), var asking = try? ns.open("/svc/windows/prompt") else {
+    check(false, "a client granted it opens /svc/windows/prompt")
+    return
+  }
+  // Capture: the desk as the output presented it, handed over, not copied. The grant is recorded, as an answered prompt leaves it.
+  check(Grants.record("desktop-test", "capture", true, ns), "the capture grant is recorded")
+  guard let captureCap = try? ns.connect("/svc/windows/capture"), let captureSession = try? IPCSession.attach(to: captureCap) else {
+    check(false, "a client granted it opens /svc/windows/capture")
+    return
+  }
+  var c = RadharcIPC.CaptureClient(session: captureSession)
+  check(until { (ns.readText("/svc/windows/capturing") ?? "").utf8.elementsEqual("desktop-test\n".utf8) }, "`capturing` names the holder")
+  /// The word of `frame` at (x, y), as 0xRRGGBB.
+  func word(_ f: borrowing RadharcIPC.CaptureFrame, _ x: Int, _ y: Int) -> UInt32? {
+    let bytes = UInt64(Int(f.stride) * Int(f.height))
+    guard x < Int(f.width), y < Int(f.height), let m = try? Mapping(f.image, length: bytes, writable: false) else { return nil }
+    return unsafe m.address.load(fromByteOffset: y * Int(f.stride) + x * 4, as: UInt32.self) & 0xFF_FFFF
+  }
+  var before: UInt64 = 0
+  let outputs = (try? c.outputs()) ?? []
+  check(outputs.count == 1 && outputs[0].x == 0, "capture lists the screen's output")
+  if let o = outputs.first, let f = try? c.frame(output: o.index) {
+    check(f.width == o.width && f.height == o.height && f.stride == f.width * 4, "a frame is the output's size")
+    check(word(f, 20, 20) == 0x3F_5868 && word(f, 150, 180) == composedPixel(ns, 150, 180), "and holds what pixel reads: the desk and the window")
+    before = f.serial
+    check(f.serial > 0, "its serial counts the frames the output presented")
+    check((try? Mapping(f.image, length: 4096, writable: true)) == nil, "a frame can't be written")
+  } else {
+    check(false, "capture gave the first frame")
+  }
+  check((try? asking.writeText(confirm)) != nil && queued(1), "a question asked is up")
+  let (px, py) = center(cl.panel)
+  if let o = outputs.first {
+    // While the prompt is up there is no frame, though one asked for earlier is as it was.
+    do throws(IPCError<RadharcIPC.CaptureError>) {
+      _ = try c.frame(output: o.index)
+      check(false, "no frame while the prompt is up")
+    } catch {
+      if case .remote(.secure) = error { check(true, "no frame while the prompt is up") } else { check(false, "no frame while the prompt is up") }
+    }
+  }
+  check(pixel(ns, px, py, is: "000000"), "the prompt is black to pixel")
+  check(until { pixel(ns, 20, 20, is: dimmed(0x3F_5868)) }, "the desk beneath it is dimmed, once it is drawn")
+  check(cl.panel.contains(150, 180) || pixel(ns, 150, 180, is: dimmed(0x33_6699)), "and the window too")
+  let keysBefore = numbers("keys").first ?? 0
+  print("qemu: sendkey b")
+  check(until { (numbers("keys").first ?? 0) > keysBefore }
+          && !waitFor(&ring, bell, seconds: 1) { $0.kind == .keyDown || $0.kind == .keyUp },
+        "while it is up, a key reaches no window")
+  let (ox, oy) = center(cl.buttons[cl.buttons.count - 1])
+  check(click(ns, ox, oy) && answer(&asking).utf8.elementsEqual("once\n".utf8), "a click on Once answers once")
+  check(queued(0) && until { pixel(ns, 20, 20, is: "3f5868") }, "answered, it goes, and the desk is as it was")
+  if let o = outputs.first {
+    var served = false
+    for _ in 0..<50 where !served {
+      if let f = try? c.frame(output: o.index), f.serial > before, word(f, 20, 20) == 0x3F_5868 { served = true }
+    }
+    check(served, "once it is answered, a frame is served again, of the desk as it is")
+  }
+  _ = consume asking
+
+  // Two asked: the first on screen; closed, it is withdrawn and the second shows; escape denies it.
+  if var older = try? ns.open("/svc/windows/prompt"), var newer = try? ns.open("/svc/windows/prompt") {
+    check((try? older.writeText(confirm)) != nil && (try? newer.writeText("ask=confirm thing=second\n")) != nil && queued(2), "questions queue")
+    _ = consume older
+    check(queued(1), "one closed is withdrawn")
+    sleep(until: Clock.monotonic() + 700_000_000)
+    print("qemu: sendkey esc")
+    check(answer(&newer).utf8.elementsEqual("deny\n".utf8), "escape denies")
+    _ = consume newer
+  } else {
+    check(false, "questions queue")
+  }
+  _ = queued(0)
+
+  // A key typed into it: `jk`, tab, `hi`, return.
+  let keyQuestion = "ask=key server=test user? !password?\n"
+  if var typing = try? ns.open("/svc/windows/prompt"), (try? typing.writeText(keyQuestion)) != nil, queued(1) {
+    sleep(until: Clock.monotonic() + 700_000_000)
+    print("qemu: sendkey j k tab h i ret")
+    check(answer(&typing).utf8.elementsEqual("once user=jk !password=hi\n".utf8), "a key's fields are typed into it")
+    _ = consume typing
+  } else {
+    check(false, "a key's question is up")
+  }
+  _ = queued(0)
+  check(numbers("prompts").count == 3 && numbers("prompts")[1] == 4, "status counts the questions asked")
+  _ = consume c
+}

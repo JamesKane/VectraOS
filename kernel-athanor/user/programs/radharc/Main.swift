@@ -62,6 +62,7 @@ func radharcMain(_ started: inout Started) throws(Status) {
   }
   _ = try Thread.spawn { runLatch(state) }
   _ = try Thread.spawn { state.flusher.run() }
+  _ = try Thread.spawn { state.runLater() }
   state.lock.withLock { state.wake() }
   // The first frame: the desk's colour shows at the corner.
   var tries = 0
@@ -103,6 +104,7 @@ func radharcMain(_ started: inout Started) throws(Status) {
     switch state.route(node)?.route ?? .tree {
     case .window: windowAttached(state, session: session, node: node)
     case .windows: windowsAttached(state, session: session, node: node)
+    case .capture: if let r = state.route(node) { captureAttached(state, session: session, client: r.client, ns) }
     default: tree.sessionAttached(session, node: node)
     }
   }
@@ -111,6 +113,7 @@ func radharcMain(_ started: inout Started) throws(Status) {
     case .window:
       if let id = state.route(node)?.window, session != 0, windowDetached(state, node: node) { closeWindow(state, id) }
     case .windows: if session != 0 { state.lock.withLock { state.subscribers.removeAll { $0.key == session } }; state.flusher.drop(session) }
+    case .capture: if session != 0 { captureEnded(state, session: session) }
     default: if session != 0 { tree.sessionEnded(session, node: node) }
     }
   }

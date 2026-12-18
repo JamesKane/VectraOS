@@ -133,6 +133,8 @@ final class Desk: @unchecked Sendable {
   var holders: [(key: UInt64, server: UInt64, client: String, recorded: Bool, pressed: [UInt32], flow: EventFlow)] = []
   /// The holders of `capture` (D210): whether a recorded grant let each in.
   var captors: [(key: UInt64, server: UInt64, client: String, recorded: Bool)] = []
+  /// The frames each captor (the same index) has taken.
+  var captureTaken: [Int] = []
 
   /// The `capturing` file: the holders' names, one to a line in the order they came, or `none`.
   func capturingText() -> String {
@@ -190,7 +192,7 @@ final class Desk: @unchecked Sendable {
       session.append(a.client + "." + a.service)
       ask(.serve(a))
     } else {
-      _ = Handle(raw: a.raw)  // closed: refused
+      // refused: the session is left without the service (its calls are denied)
       print("radharc: \(a.client) was refused \(a.service)")
     }
     return true
@@ -693,7 +695,7 @@ func followGrants(_ state: State, _ ns: Namespace, _ kit: KeyboardKit) {
     let captors = state.lock.withLock { state.desk.captors.filter { $0.recorded && $0.server != 0 }.map { ($0.server, $0.client) } }
     for (server, client) in captors where Grants.recorded(client, "capture", ns) != true {
       print("radharc: \(client)'s capture revoked")
-      state.dropServer(server)
+      captureEnded(state, session: server)
     }
   }
 }

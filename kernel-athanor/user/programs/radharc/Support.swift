@@ -111,7 +111,7 @@ func clipChannel(_ state: State, client: String, reads source: ClipSource, write
       state.clipFeed.add(entry, seq: state.clip.commits, source: app, origin: w?.title ?? "")
       return state.clipReaders
     }
-    for (tree, node) in readers { tree.ready(node) }
+    for (tree, node) in readers { state.later { tree.ready(node) } }
     // A secret entry is cleared after its life: by `tick` (each latch), and before any read or commit sees it.
   })
 }

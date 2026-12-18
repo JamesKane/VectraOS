@@ -140,6 +140,7 @@ func run(_ started: inout Started) throws(Status) {
   storeChecks(ns)
   keyboardRepeatChecks(ns, &ring, bell)
   pointerChecks(ns, &ring, bell)
+  promptChecks(ns, screen: (Int(screen?.width ?? 0), Int(screen?.height ?? 0)), &ring, bell)
   frameChecks(ns, &compositor, &ring, bell, &window, screen: (Int(screen?.width ?? 0), Int(screen?.height ?? 0)))
   mailboxChecks(ns, &compositor)
   floodChecks(ns, &compositor)

@@ -718,6 +718,7 @@ struct RadharcRouter: IPCServing, ~Copyable {
   var compositor: RadharcIPC.CompositorServer<CompositorSession>
   var window: RadharcIPC.WindowServer<WindowSession>
   var windows: RadharcIPC.WindowsServer<WindowsSession>
+  var capture: RadharcIPC.CaptureServer<CaptureSession>
   let state: State
 
   init(state: State, tree: Tree) {
@@ -727,6 +728,7 @@ struct RadharcRouter: IPCServing, ~Copyable {
     compositor = RadharcIPC.CompositorServer(impl: CompositorSession(state: state))
     window = RadharcIPC.WindowServer(impl: WindowSession(state: state))
     windows = RadharcIPC.WindowsServer(impl: WindowsSession(state: state))
+    capture = RadharcIPC.CaptureServer(impl: CaptureSession(state: state))
   }
 
   mutating func handle(_ message: IPCMessage, token: consuming ReplyToken, region: IPCRegion) throws(IPCError<Never>) {
@@ -734,6 +736,7 @@ struct RadharcRouter: IPCServing, ~Copyable {
     case .compositor: try compositor.handle(message, token: token, region: region)
     case .window: try window.handle(message, token: token, region: region)
     case .windows: try windows.handle(message, token: token, region: region)
+    case .capture: try capture.handle(message, token: token, region: region)
     default: try tree.handle(message, token: token, region: region)
     }
   }

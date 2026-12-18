@@ -229,6 +229,28 @@ final class WindowState: @unchecked Sendable {
   /// Tells the window server `id` it has events to send (set by the server; the dispatcher of Croi did this).
   func notify(_ id: UInt64) { flusher.notify(id) }
   func dropServer(_ id: UInt64) { flusher.drop(id) }
+  /// Work that must not run under `lock` (a held read answered runs its stream, which takes `lock`): queued here, run by `runLater`.
+  let laterLock = Lock()
+  var laterQueue: [() -> Void] = []
+  let laterBell: Counter = try! Counter.create()
+  func later(_ body: @escaping () -> Void) {
+    laterLock.lock(); laterQueue.append(body); laterLock.unlock()
+    try? laterBell.add(1)
+  }
+  func runLater() {
+    var seen: Int64 = 0
+    while true {
+      _ = try? laterBell.wait(until: seen + 1)
+      seen = laterBell.read()
+      while true {
+        laterLock.lock()
+        let next = laterQueue.isEmpty ? nil : laterQueue.removeFirst()
+        laterLock.unlock()
+        guard let body = next else { break }
+        body()
+      }
+    }
+  }
   /// The tree this program serves, its sessions' events' thread, and what each node of a session speaks (Server.swift).
   var tree: Tree!
   let flusher: Flusher = try! Flusher()
@@ -301,6 +323,8 @@ final class WindowState: @unchecked Sendable {
   /// One confirm at a time; taken under no other lock.
   let confirmLock = Lock()
   var asked = 0
+  /// The frames `capture` has handed over.
+  var captured = 0
   /// The clipboard, and the reads it refused.
   var clip = Clipboard()
   var clipRefused = 0
@@ -467,7 +491,7 @@ final class WindowState: @unchecked Sendable {
     scene.setLocked(true, now: now)
     locks += 1
     desk.ask(.store(area: "Lock", name: "Lock:Locked", value: .bool(true)))
-    for (t, n) in lockNodes { t.ready(n) }
+    for (t, n) in lockNodes { later { t.ready(n) } }
     noteChanges()
     wake()
     return true
@@ -478,7 +502,7 @@ final class WindowState: @unchecked Sendable {
     scene.setLocked(false, now: now)
     unlocks += 1
     desk.ask(.store(area: "Lock", name: "Lock:Locked", value: .bool(false)))
-    for (t, n) in lockNodes { t.ready(n) }
+    for (t, n) in lockNodes { later { t.ready(n) } }
     noteChanges()
     wake()
   }
@@ -827,7 +851,7 @@ final class WindowState: @unchecked Sendable {
     clip.expire(now: now)
     if !idle && now - max(lastInput, lastAnimated) >= idleAfter {
       idle = true
-      for w in watchers { w.tree.ready(w.idle) }
+      for w in watchers { later { w.tree.ready(w.idle) } }
     }
     if lockAfter > 0, !scene.locked, now - lastInput >= lockAfter { _ = lockScreen(now: now) }
     guard scene.windows.contains(where: { $0.clock != nil }) else {
@@ -887,7 +911,7 @@ final class WindowState: @unchecked Sendable {
     lastAnimated = now
     guard idle else { return }
     idle = false
-    for w in watchers { w.tree.ready(w.idle) }
+    for w in watchers { later { w.tree.ready(w.idle) } }
   }
 
   /// Input came (before it is routed): the desktop is active again.
@@ -895,13 +919,13 @@ final class WindowState: @unchecked Sendable {
     lastInput = now
     guard idle else { return }
     idle = false
-    for w in watchers { w.tree.ready(w.idle) }
+    for w in watchers { later { w.tree.ready(w.idle) } }
     wake()  // the idle deadline is armed again
   }
 
   /// A `capture` channel came or went: whoever reads `capturing` is told.
   func noteCapturing() {
-    for w in watchers { w.tree.ready(w.capturing) }
+    for w in watchers { later { w.tree.ready(w.capturing) } }
   }
 
   /// After a latch: the pacing's p99 lateness, told when it moves 100 us.
@@ -909,7 +933,7 @@ final class WindowState: @unchecked Sendable {
     let p = pacingP99
     guard p > pacingShown ? p - pacingShown >= 100 : pacingShown - p >= 100 else { return }
     pacingShown = p
-    for w in watchers { w.tree.ready(w.pacing) }
+    for w in watchers { later { w.tree.ready(w.pacing) } }
   }
 
   /// The 99th percentile of the recent latches' lateness, in microseconds.
@@ -946,7 +970,7 @@ final class WindowState: @unchecked Sendable {
     if let i = asks.firstIndex(where: { $0.id == id }) {
       let ask = asks.remove(at: i)
       ask.reply = reply
-      if let node = ask.node { ask.tree.ready(node) }
+      if let node = ask.node { later { ask.tree.ready(node) } }
       return
     }
     guard let i = choosers.firstIndex(where: { $0.id == id }) else { return }

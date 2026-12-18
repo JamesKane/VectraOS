@@ -81,7 +81,7 @@ func populate(_ state: State, _ tree: TreeView, client: String, grants: [String]
         out += "missed \(state.missedFrames) frames\n"
         out += "switch \(state.desk.switchFrames) frames switches \(state.desk.switches)\n"
         out += "shortcuts \(state.desk.holders.count) chords \(state.desk.chords.count) pressed \(state.desk.chordsPressed)\n"
-        out += "capture \(state.desk.captors.count) holders frames 0\n"
+        out += "capture \(state.desk.captors.count) holders frames \(state.captured)\n"
         out += "lock \(state.scene.locked ? "locked" : "unlocked") ready \(state.lockChannels.filter { $0.ready }.count)"
         out += " locks \(state.locks) unlocks \(state.unlocks) attentions \(state.attentions)\n"
         out += "theme switch \(state.themeSwitchFrames) frames switches \(state.themeSwitches)\n"
