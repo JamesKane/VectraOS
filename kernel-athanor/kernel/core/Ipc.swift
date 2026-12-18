@@ -204,6 +204,7 @@ enum Ipc {
         }
         let client = pop(ep, wFirstCall, wLastCall)
         if client == 0 {
+            if deadline == 1 { unlock(ep); return .result(status: .wouldBlock, r1: 0, r2: 0, r3: 0, r4: 0) }      // a poll: nothing queued, nobody left waiting
             if deadline != 0 { guard deadline > Crucible.nanoseconds() else { unlock(ep); return .result(status: .timedOut, r1: 0, r2: 0, r3: 0, r4: 0) }
                 guard Deadlines.add(core, me, deadline: deadline, kind: .receive, index: index, generation: generation) else { unlock(ep); return .result(status: .limit, r1: 0, r2: 0, r3: 0, r4: 0) } }
             push(ep, wFirstRecv, wLastRecv, me)

@@ -65,7 +65,7 @@ if [ "$ipc" = 1 ]; then
     objs+=("$tmp/echolib.o")
   fi
   if [ "$node" = 1 ]; then
-    "$tc/swiftc" "${flags[@]}" -I "$tmp" -load-plugin-executable "$plugin#AthIPCMacros" -module-name Node -emit-module -emit-module-path "$tmp/Node.swiftmodule" -c "$here"/user/node/*.swift -o "$tmp/node.o"
+    "$tc/swiftc" "${flags[@]}" -I "$tmp" -load-plugin-executable "$plugin#AthIPCMacros" -module-name Node -emit-module -emit-module-path "$tmp/Node.swiftmodule" -c ${ATH_NODE_FILES:-"$here"/user/node/*.swift} -o "$tmp/node.o"
     objs+=("$tmp/node.o")
     if [ "$prog" = radharc ]; then mod Ring lib/ring/Ring; mod Kbdfs services/kbdfs/lib; mod Radharc services/radharc/lib; fi
     if [ "$fdio" = 1 ]; then

@@ -107,7 +107,7 @@ enum ath_call : uint32_t {
     ATH_CALL_ADDR_WAIT = 14,       // (address, expected, deadline, owner): sleeps while the 32-bit word holds expected; WouldBlock if it does not
     ATH_CALL_ADDR_WAKE = 15,       // (address, count) -> woken
     ATH_CALL_IPC_CALL = 16,        // (endpoint or badge, buffer, words, tag, reply words) -> reply tag, reply words; SHORT FRAME
-    ATH_CALL_IPC_RECV = 17,        // (endpoint, buffer, capacity words) -> token, tag, words, badge; SHORT FRAME
+    ATH_CALL_IPC_RECV = 17,        // (endpoint, buffer, capacity words, deadline) -> token, tag, words, badge; SHORT FRAME. deadline: absolute ns, 0 none; 1 is a poll: `would_block` when nothing is queued (a notice is still delivered). A Wait_Set watching the endpoint says READABLE (bit 0) as a hint, coalesced and possibly stale: take calls with polls until `would_block`. Do not block in ipc_recv on an endpoint a Wait_Set watches: the receiver takes the call and the set hears nothing
     ATH_CALL_IPC_REPLY = 18,       // (token, buffer, words, tag)
     ATH_CALL_IPC_REPLY_RECV = 19,  // (endpoint, token, buffer, words, tag, receive buffer) -> as ipc_recv; SHORT FRAME
     ATH_CALL_ENDPOINT_CREATE = 20, // () -> endpoint handle
