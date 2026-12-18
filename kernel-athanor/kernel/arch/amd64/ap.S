@@ -48,7 +48,7 @@ ap_protected:
     mov     %ax, %es
     mov     %ax, %ss
     mov     %cr4, %eax
-    or      $0x20, %eax                      // PAE
+    or      $0x620, %eax                     // PAE, OSFXSR, OSXMMEXCPT
     mov     %eax, %cr4
     mov     0x20(%ebx), %eax
     mov     %eax, %cr3
@@ -57,7 +57,7 @@ ap_protected:
     or      $0x900, %eax                     // LME and NXE
     wrmsr
     mov     %cr0, %eax
-    or      $0x80010000, %eax                // PG and WP
+    or      $0x80010002, %eax                // PG, WP and MP (EM stays clear)
     mov     %eax, %cr0
     ljmpl   *0x18(%ebx)
 .code64

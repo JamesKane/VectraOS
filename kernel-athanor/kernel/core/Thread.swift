@@ -22,6 +22,7 @@ enum Thread {
         Crucible.writeWord(t + wLast * 8, UInt64(core))
         Crucible.writeWord(t + wTls * 8, tls)
         Crucible.initFrame(t + regs * 8, entry: entry, sp: sp, arg: arg)
+        Crucible.initFP(fpArea(t))
         return t
     }
     /// Part 2 of the arena's destroy (CoreWorld.scrub): the frame goes back. A thread still queued or running is never freed (slice 8
@@ -58,6 +59,8 @@ enum Thread {
     private static let wKilled: UInt64 = 120
     private static let wTls: UInt64 = 140
     private static let wStop: UInt64 = 142
+    /// Words 192 on hold the thread's FP/SIMD state (a page frame is 4 KiB, so the area is 16-aligned).
+    static func fpArea(_ t: UInt64) -> UInt64 { t + 192 * 8 }
     /// The debugger's stops on the thread (10 section 3): while it is above zero the thread is parked instead of run.
     static func stopCount(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wStop * 8) }
     /// Adds `by` (1 or -1, never below zero); the new count.

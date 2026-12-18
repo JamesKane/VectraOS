@@ -14,6 +14,33 @@ final class Probe {
     deinit { freed += 1 }
 }
 
+// The FP state is per thread: more workers than cores, each running the same dependent chain of Double and Float arithmetic twice, must all
+// get what a lone thread got, however they were preempted.
+nonisolated(unsafe) var fpExpected: (Double, Double, Double, Double, Double, Double, Double, Double) = (0, 0, 0, 0, 0, 0, 0, 0)
+nonisolated(unsafe) var fpBad: UInt32 = 0
+nonisolated(unsafe) var fpDone: UInt32 = 0
+let fpWorkers: UInt32 = 8
+
+@inline(never) func chain(_ seed: UInt64) -> Double {
+    var x = Double(seed), y: Float = Float(seed) * 0.5
+    var i: UInt64 = 0
+    while i < 1_000_000 {
+        x = x * 1.0000001 + 0.000001 * Double(i & 7)
+        y = y * 0.9999999 + Float(i & 3) * 0.001
+        i += 1
+    }
+    return x + Double(y)
+}
+
+func fpWorker(_ id: UInt64) {
+    let want: Double = withUnsafeBytes(of: &fpExpected) { $0.load(fromByteOffset: Int(id) * 8, as: Double.self) }
+    if chain(id + 1) != want { _ = ath_add32(address(of: &fpBad), 1) }
+    if chain(id + 1) != want { _ = ath_add32(address(of: &fpBad), 1) }
+    _ = ath_add32(address(of: &fpDone), 1)
+    _ = sys(Call.addrWake, address(of: &fpDone), 1)
+}
+let fpWorkerEntry: @convention(c) (UInt64) -> Void = { fpWorker($0) }
+
 let perThread: UInt64 = 2000
 let threadCount: UInt32 = 3
 
@@ -57,12 +84,22 @@ public func userMain(_ bootstrap: UInt64, _ unused: UInt64) {
         _ = sys(Call.addrWait, address(of: &done), UInt64(d), 0, 0)
     }
     if counter != perThread * UInt64(threadCount) { failed = 6 }
+    // FP state across preemption
+    withUnsafeMutableBytes(of: &fpExpected) { buf in var k: UInt64 = 0; while k < 8 { buf.storeBytes(of: chain(k + 1), toByteOffset: Int(k) * 8, as: Double.self); k += 1 } }
+    t = 0
+    while t < fpWorkers { if startThread(fpWorkerEntry, UInt64(t)) == 0 { failed = 8 }; t += 1 }
+    while true {
+        let d = ath_load32(address(of: &fpDone))
+        if d >= fpWorkers { break }
+        _ = sys(Call.addrWait, address(of: &fpDone), UInt64(d), 0, 0)
+    }
+    if ath_load32(address(of: &fpBad)) != 0 { failed = 9 }
     // time
     let hz = counterHz(), a = counterNow()
     var spin = 0
     while counterNow() == a && spin < 10_000_000 { spin += 1 }
     if hz == 0 || counterNow() == a { failed = 7 }
-    if failed == 0 { log("athanor: floor: heap, mutex across threads and the counter work\n") }
+    if failed == 0 { log("athanor: floor: heap, mutex across threads, the counter and FP state across preemption work\n") }
     exit(own, failed)
 }
 

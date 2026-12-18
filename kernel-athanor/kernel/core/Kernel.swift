@@ -57,6 +57,7 @@ enum Kernel {
         copy(from: Thread.registers(t), to: frame)
         Crucible.activate(Domain.root(Thread.domain(t)))
         Crucible.setThreadPointer(Thread.tls(t))
+        Crucible.restoreFP(Thread.fpArea(t))
         return .resume
     }
 

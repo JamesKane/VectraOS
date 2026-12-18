@@ -313,12 +313,17 @@ extension Crucible {
         if hasTscDeadline { arch_wrmsr(0x6e0, 0) } else { arch_mmio_write32(lapic(0x380), 0) }
     }
 
+    static var fpWords: Int { 64 }
+    static func saveFP(_ area: UInt64) { arch_fp_save(area) }
+    static func restoreFP(_ area: UInt64) { arch_fp_restore(area) }
+    static func initFP(_ area: UInt64) { Crucible.writeWord(area + 24, 0x1f80) }              // MXCSR: every exception masked
     static var frameWords: Int { 22 }
     private static let wRax = 0, wRdx = 3, wRsi = 4, wRdi = 5, wR8 = 7, wR9 = 8, wR10 = 9, wRip = 17, wCs = 18, wFlags = 19, wRsp = 20, wSs = 21
+    /// A thread starts as if its entry had been called: rsp + 8 is 16-aligned at the first instruction (the SysV ABI, which SSE spills rely on).
     static func initFrame(_ frame: UInt64, entry: UInt64, sp: UInt64, arg: UInt64) {
         var i: UInt64 = 0
         while i < 22 { writeWord(frame + i * 8, 0); i += 1 }
-        writeWord(frame + UInt64(wRdi) * 8, arg); writeWord(frame + UInt64(wRsp) * 8, sp); writeWord(frame + UInt64(wRip) * 8, entry)
+        writeWord(frame + UInt64(wRdi) * 8, arg); writeWord(frame + UInt64(wRsp) * 8, sp == 0 ? 0 : sp &- 8); writeWord(frame + UInt64(wRip) * 8, entry)
         writeWord(frame + UInt64(wCs) * 8, 0x2b); writeWord(frame + UInt64(wSs) * 8, 0x23); writeWord(frame + UInt64(wFlags) * 8, 0x202)
     }
     // (A table in a static array would allocate: the registers are named by a switch.)

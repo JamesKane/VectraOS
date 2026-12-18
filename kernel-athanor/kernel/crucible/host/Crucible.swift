@@ -121,6 +121,10 @@ extension Crucible {
     nonisolated(unsafe) static var threadPointer: UInt64 = 0
     static func setThreadPointer(_ value: UInt64) { unsafe threadPointer = value }
 
+    static var fpWords: Int { 66 }
+    static func saveFP(_ area: UInt64) {}
+    static func restoreFP(_ area: UInt64) {}
+    static func initFP(_ area: UInt64) {}
     static var frameWords: Int { 34 }
     static func initFrame(_ frame: UInt64, entry: UInt64, sp: UInt64, arg: UInt64) {
         var i: UInt64 = 0

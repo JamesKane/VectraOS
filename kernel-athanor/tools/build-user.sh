@@ -8,7 +8,7 @@ tc="${ATHANOR_TOOLCHAIN_BIN:-$HOME/Library/Developer/Toolchains/swift-6.4.0-RELE
 arch="$1"; prog="$2"; out="$3"; tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 case "$arch" in
   arm64) triple=aarch64-none-none-elf; extra=(); cextra=() ;;
-  amd64) triple=x86_64-unknown-none-elf; extra=(-Xcc -mno-sse -Xcc -mno-mmx -Xcc -mno-red-zone); cextra=(-mgeneral-regs-only -mno-red-zone) ;;
+  amd64) triple=x86_64-unknown-none-elf; extra=(-Xcc -mno-red-zone); cextra=(-mno-red-zone) ;;
   *) echo "unknown arch $arch" >&2; exit 2 ;;
 esac
 ipc=0; echo=0; node=0; fdio=0; rcmod=0; virtio=0

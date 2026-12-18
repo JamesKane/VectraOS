@@ -30,6 +30,8 @@ uint64_t arch_mc_hz_offset(void);
 void arch_mmio_write32(uint64_t address, uint32_t value);
 uint32_t arch_mmio_read32(uint64_t address);
 void arch_wrmsr(uint64_t msr, uint64_t value);
+void arch_fp_save(uint64_t area);     // a thread's FP/SIMD state out of, and back into, the registers
+void arch_fp_restore(uint64_t area);
 uint64_t arch_rdmsr(uint64_t msr);
 uint32_t arch_cpuid_ecx1(void);
 uint64_t arch_thr_blob_start(void);
@@ -75,6 +77,8 @@ void arch_enter_user(uint64_t entry, uint64_t user_sp) __attribute__((noreturn))
 void arch_resume(uint64_t *frame) __attribute__((noreturn));
 void arch_set_ttbr0(uint64_t value);
 void arch_set_tpidr_el0(uint64_t value);
+void arch_fp_save(uint64_t area);     // a thread's FP/SIMD state out of, and back into, the registers
+void arch_fp_restore(uint64_t area);
 uint64_t arch_client_blob_start(void);
 uint64_t arch_client_blob_end(void);
 uint64_t arch_s5_client_start(void);

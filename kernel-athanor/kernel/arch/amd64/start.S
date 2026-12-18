@@ -50,6 +50,13 @@ _start:
     mov     %cr0, %rax
     or      $(1 << 16), %rax
     mov     %rax, %cr0
+    mov     %cr4, %rax
+    or      $0x600, %rax                    // OSFXSR and OSXMMEXCPT: user SSE, with its state saved per thread
+    mov     %rax, %cr4
+    mov     %cr0, %rax
+    and     $~4, %rax                       // EM clear
+    or      $2, %rax                        // MP
+    mov     %rax, %cr0
     lea     gdt_descriptor(%rip), %rax
     lgdt    (%rax)
     mov     %rdi, %cr3

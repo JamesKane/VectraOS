@@ -60,7 +60,7 @@ if(ATHANOR_QEMU)
                    "^athanor: userboot: a fault became a call and its thread resumed at the recovery address$"
                    "^athanor: userboot: hello ran in a domain of its own and ended with 7$"
                    "^athanor: userboot: crash faulted and its domain was killed by its fault endpoint$"
-                   "^athanor: floor: heap, mutex across threads and the counter work$"
+                   "^athanor: floor: heap, mutex across threads, the counter and FP state across preemption work$"
                    "^athanor: userboot: floor ran and ended with 0$"
                    "^athanor: nodecat: attach, inline echo, a 1000-byte read through the session memory, and a refused range$"
                    "^athanor: echocall: calls, errors, a 40 KiB body both ways, a handle and a one-way request all came back right$"

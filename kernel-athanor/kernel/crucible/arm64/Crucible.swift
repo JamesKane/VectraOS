@@ -248,6 +248,10 @@ extension Crucible {
     static var counterKind: UInt64 { 1 }
     static func setThreadPointer(_ value: UInt64) { arch_set_tpidr_el0(value) }
 
+    static var fpWords: Int { 66 }
+    static func saveFP(_ area: UInt64) { arch_fp_save(area) }
+    static func restoreFP(_ area: UInt64) { arch_fp_restore(area) }
+    static func initFP(_ area: UInt64) {}                                                    // zero: FPCR and FPSR clear
     static var frameWords: Int { 34 }
     static func initFrame(_ frame: UInt64, entry: UInt64, sp: UInt64, arg: UInt64) {
         var i: UInt64 = 0

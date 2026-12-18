@@ -150,6 +150,7 @@ enum Scheduler {
         if t != 0, !requeue { Thread.setState(t, end) }           // under the lock, so a wake that follows sees it
         unlock(r)
         guard t != 0 else { return }
+        if end != .exited { Crucible.saveFP(Thread.fpArea(t)) }                           // the registers are still the thread's: the kernel uses none
         SchedContext.endRun(Thread.sched(t), slice: Thread.slice(t), used: ticks)
         if requeue { enqueue(t, on: core) }
     }

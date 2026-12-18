@@ -132,3 +132,14 @@ arch_thr_blob_start:
 arch_thr_blob_end:
     lea     thr_blob_end(%rip), %rax
     ret
+
+// void arch_fp_save(area), arch_fp_restore(area): a thread's x87/SSE state (fxsave, 512 bytes, 16-aligned). The kernel uses none (it is built
+// without SSE), so the registers hold the user's state from the entry to the exit; the scheduler saves them as a thread leaves a core.
+.globl arch_fp_save
+arch_fp_save:
+    fxsave64 (%rdi)
+    ret
+.globl arch_fp_restore
+arch_fp_restore:
+    fxrstor64 (%rdi)
+    ret
