@@ -7,12 +7,56 @@
 
 import Sys
 
-/// The session Memory as mapped in this domain: the request half, then the reply half.
+/// The session Memory as mapped in this domain: the request half, then the reply half, then the event ring (`IPCEventRing.bytes`, not counted in `size`).
+
 public struct IPCRegion {
   public var base: UInt64
   public var size: UInt64
   public init(base: UInt64, size: UInt64) { self.base = base; self.size = size }
   public var half: UInt64 { size / 2 }
+}
+
+func setLength(_ address: UInt64, _ n: UInt32) { unsafe UnsafeMutablePointer<UInt32>(bitPattern: UInt(address))!.pointee = n }
+
+/// The event ring at the end of a session Memory: the service is its one producer (under its lock) and the client its one consumer. Word 0 is
+/// the producer's byte count so far, word 1 the consumer's; records of a u32 length and the bytes, padded to 8, never wrapping (a record that would
+/// cross the end is preceded by a zero length that says "go to the start"). The producer raises bit 0 of the client's Signal after a push.
+enum IPCEventRing {
+  static let bytes: UInt64 = 16384
+  static let header: UInt64 = 64
+  static var capacity: UInt64 { bytes - header }
+
+  /// Appends `message` at the ring `base`; false if there is no room.
+  static func push(_ message: [UInt8], at base: UInt64) -> Bool {
+    let need = (UInt64(message.count) + 4 + 7) & ~7
+    guard need + 8 <= capacity else { return false }
+    let tail = load64(base), head = load64(base + 8)
+    var at = tail % capacity
+    let used = tail - head
+    var skip: UInt64 = 0
+    if at + need > capacity { skip = capacity - at; at = 0 }              // a record never wraps
+    guard used + skip + need <= capacity else { return false }
+    if skip != 0 { setLength(base + header + tail % capacity, 0) }
+    setLength(base + header + at, UInt32(message.count))
+    copyIn(message, to: base + header + at + 4)
+    ath_dma_barrier(); store64(base, tail + skip + need)
+    return true
+  }
+
+  /// Takes the oldest record, nil if there is none.
+  static func pop(at base: UInt64) -> [UInt8]? {
+    while true {
+      let tail = load64(base), head = load64(base + 8)
+      guard head != tail else { return nil }
+      let at = head % capacity
+      ath_dma_barrier()
+      let n = load32(base + header + at)
+      if n == 0 { store64(base + 8, head + (capacity - at)); continue }          // the skip marker
+      let bytes = copyOut(from: base + header + at + 4, count: Int(n))
+      store64(base + 8, head + ((n + 4 + 7) & ~7))
+      return bytes
+    }
+  }
 }
 
 enum IPCTag {
@@ -125,20 +169,24 @@ func ipcHeader<E: IPCErrorCode>(_ message: IPCMessage, _: E.Type) throws(IPCErro
 public struct IPCSession: ~Copyable {
   public let badge: Handle
   public let region: IPCRegion
+  /// The service's events: the ring at the end of the session Memory and the Signal the service raises (bit 0) after writing one.
+  let signal: Handle
+  let ring: UInt64
 
-  init(badge: consuming Handle, region: IPCRegion) { self.badge = badge; self.region = region }
+  init(badge: consuming Handle, region: IPCRegion, signal: consuming Handle, ring: UInt64) { self.badge = badge; self.region = region; self.signal = signal; self.ring = ring }
 
   /// Attaches to a service: makes the session Memory (`pages` pages, half for requests and half for replies), sends it with the call, and
   /// keeps the badge the service answers with.
   public static func attach(to service: borrowing Handle, pages: UInt64 = 32) throws(Status) -> IPCSession {
-    let memory = try Memory.create(pages: pages)
     let size = pages * 4096
-    let base = try Memory.map(memory, length: size, Prot.read | Prot.write)
+    let memory = try Memory.create(pages: pages + IPCEventRing.bytes / 4096)
+    let base = try Memory.map(memory, length: size + IPCEventRing.bytes, Prot.read | Prot.write)
+    let signal = try Signal.create()
     var m = Message()
-    m[0] = 1; m[1] = size; m[2] = memory.raw; m.count = 3; m.handleCount = 1
+    m[0] = 2; m[1] = size; m[2] = memory.raw; m[3] = signal.raw; m.count = 4; m.handleCount = 2
     let tag = try Endpoint.call(service, tag: 1, &m)
     guard tag == 0, m.count == 1, m.handleCount == 1 else { throw Status.invalid }
-    return IPCSession(badge: Handle(raw: m[0]), region: IPCRegion(base: base, size: size))
+    return IPCSession(badge: Handle(raw: m[0]), region: IPCRegion(base: base, size: size), signal: signal, ring: base + size)
   }
 }
 
@@ -247,6 +295,27 @@ public final class IPCDeferral {
 
 // MARK: the server
 
+/// A session's event ring as the service writes it: one producer at a time, and nothing after the session ends.
+public final class IPCEventSink: @unchecked Sendable {
+  enum Result { case ok, full, closed }
+  let lock = Lock()
+  let signal: Handle
+  let ring: UInt64
+  var closed = false
+  init(signal: consuming Handle, ring: UInt64) { self.signal = signal; self.ring = ring }
+
+  func push(_ bytes: [UInt8]) -> Result {
+    lock.lock(); defer { lock.unlock() }
+    guard !closed else { return .closed }
+    guard IPCEventRing.push(bytes, at: ring) else { return .full }
+    try? Signal.raise(signal, 1)
+    return .ok
+  }
+
+  /// Ends the sink: no event is written after this returns.
+  func close() { lock.lock(); closed = true; lock.unlock() }
+}
+
 /// A generated server: what a service drives.
 public protocol IPCServing: ~Copyable {
   var connection: IPCServerConnection { get set }
@@ -261,6 +330,8 @@ public struct IPCServerConnection: ~Copyable {
   let box = IPCReplyBox()
   var region = IPCRegion(base: 0, size: 0)
   public var deferral: IPCDeferral? = nil
+  /// Where this connection's events go (a session's; nil on the connection that serves requests).
+  var sink: IPCEventSink? = nil
 
   public init() {}
 
@@ -279,10 +350,15 @@ public struct IPCServerConnection: ~Copyable {
     try answer(message)
   }
 
-  /// Sends an event: none can go yet (the client's signal comes with the attach).
+  /// Sends an event to the session's client: written to the event ring and the client's signal raised. `.busy` if the ring is full.
   public func send(_ message: IPCMessage) throws(IPCError<Never>) {
     message.closeHandles()
-    throw .transport(.unsupported)
+    guard let sink, message.handles.isEmpty else { throw .transport(.unsupported) }
+    switch sink.push(message.bytes) {
+    case .ok: return
+    case .full: throw .transport(.busy)
+    case .closed: throw .transport(.revoked)
+    }
   }
 
   /// Answers the request being served with `message` (a reply, or the empty answer a one-way request gets).
@@ -344,8 +420,16 @@ public struct IPCServerConnection: ~Copyable {
 public let infiniteDeadline: Int64 = .max
 
 extension IPCClientConnection {
-  /// Events (a server's unasked messages) wait for the signal the attach will carry; none arrive yet.
+  /// The next event the service sent, waiting until `deadline` (monotonic ns) for one; `.timedOut` if none came.
   public mutating func nextEvent(deadline: Int64) throws(IPCError<Never>) -> (MessageHeader, IPCMessage) {
-    throw .transport(.unsupported)
+    while true {
+      if let bytes = IPCEventRing.pop(at: session.ring) {
+        let message = IPCMessage(bytes: bytes, handles: [])
+        let header = try ipcHeader(message, Never.self)
+        guard header.kind == .event else { throw .wire(.unexpectedMessage) }
+        return (header, message)
+      }
+      do throws(Status) { _ = try Signal.wait(session.signal, mask: 1, deadline: deadline == infiniteDeadline ? 0 : UInt64(max(deadline, 2))) } catch { throw .transport(error) }
+    }
   }
 }

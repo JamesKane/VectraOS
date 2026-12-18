@@ -25,6 +25,19 @@ func run(_ bootstrap: UInt64) throws(Status) -> UInt64 {
         guard case .remote(.tooLong) = error else { return why(2, error) }
     }
     do throws(IPCError<Never>) { if try client.shout("quiet") != "QUIET" { return 13 } } catch { return why(3, error) }
+    // events: three sent from a handler arrive in order; with none waiting, a short deadline times out
+    do throws(IPCError<Never>) { if try client.shout("events") != "3" { return 14 } } catch { return why(7, error) }
+    var n: UInt32 = 1
+    while n <= 3 {
+      do throws(IPCError<Never>) {
+        let event = try client.nextEvent(deadline: Clock.monotonic() + 1_000_000_000_000)
+        guard case .echo(let inner) = event, case .ticked(let k, let label) = inner, k == n, label == "t" + String(n) else { return 15 }
+      } catch { return why(8, error) }
+      n += 1
+    }
+    do throws(IPCError<Never>) { _ = try client.nextEvent(deadline: Clock.monotonic() + 20_000_000); return 16 } catch {
+      guard case .transport(.timedOut) = error else { return why(9, error) }
+    }
     // a structure with every kind of field
     let s = TestIPC.Shaped(shape: .triangle, at: TestIPC.Point(x: -3, y: 9), label: "x", tags: ["a", "bc"],
                            path: [TestIPC.Point(x: 1, y: 2), TestIPC.Point(x: 3, y: 4)], weight: 7, data: [1, 2, 3], flag: true)

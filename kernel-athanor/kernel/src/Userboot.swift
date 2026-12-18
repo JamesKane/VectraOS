@@ -113,7 +113,7 @@ func userbootSelfTest() {
         if Kernel.begin(core: 0, frame: frameMem) == .resume { armSlice(0); arch_run_frame(frameMem); continue }
         Deadlines.program(0)
 #if arch(arm64)
-        arch_wfi(); drainInterrupts()
+        arch_wfi(); Crucible.stopTimer(); drainInterrupts()                     // the timer first: its level stays up until it is stopped, and the drain would take it forever
 #else
         arch_idle()
 #endif

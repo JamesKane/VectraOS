@@ -29,6 +29,7 @@ public final class IPCService {
   var nodes: [UInt64] = []
   var bases: [UInt64] = []
   var sizes: [UInt64] = []
+  var sinks: [IPCEventSink?] = []
 
   public init(endpoint: consuming Handle, rootNode: UInt64 = 0) { self.endpoint = endpoint; self.rootNode = rootNode; IPCService.current = self }
 
@@ -42,7 +43,7 @@ public final class IPCService {
   func allocate() -> Int {
     var id = 0
     while id < kinds.count, kinds[id] != 0 { id += 1 }
-    if id == kinds.count { kinds.append(0); nodes.append(0); bases.append(0); sizes.append(0) }
+    if id == kinds.count { kinds.append(0); nodes.append(0); bases.append(0); sizes.append(0); sinks.append(nil) }
     return id
   }
 
@@ -81,6 +82,14 @@ public final class IPCService {
     }
   }
 
+  /// A connection that sends events to the client of `session` (the badge value a request came on, `ipcCurrent.session`); nil if it has ended.
+  public func connection(for session: UInt64) -> IPCServerConnection? {
+    guard let id = self.session(of: session), let sink = sinks[id] else { return nil }
+    var c = IPCServerConnection()
+    c.sink = sink
+    return c
+  }
+
   func session(of badge: UInt64) -> Int? {
     guard badge >= 1, Int(badge) <= kinds.count, kinds[Int(badge) - 1] == 1 else { return nil }
     return Int(badge) - 1
@@ -95,21 +104,22 @@ public final class IPCService {
   /// attach: words version, bytes, then the session Memory (a handle). Made on the endpoint or on a node capability; answers with the
   /// session's badge.
   func attach(_ m: inout Message, _ token: consuming ReplyToken, badge: UInt64) {
-    guard m.count == 3, m.handleCount == 1, m[0] == 1, m[1] >= 8192, m[1] <= 4 << 20, m[1] & 4095 == 0 else { refuse(token, IPCTag.malformed, &m); return }
+    guard m.count == 4, m.handleCount == 2, m[0] == 2, m[1] >= 8192, m[1] <= 4 << 20, m[1] & 4095 == 0 else { refuse(token, IPCTag.malformed, &m); return }
     var node = rootNode
     if badge != 0 {
       guard badge <= UInt64(kinds.count), kinds[Int(badge) - 1] == 2 else { refuse(token, IPCTag.noSession, &m); return }
       node = nodes[Int(badge) - 1]
     }
-    let memory = Handle(raw: m[2])
-    guard let base = try? Memory.map(memory, length: m[1], Prot.read | Prot.write) else { refuse(token, IPCTag.noSession, &m); return }
+    let memory = Handle(raw: m[2]), signal = Handle(raw: m[3])
+    guard let base = try? Memory.map(memory, length: m[1] + IPCEventRing.bytes, Prot.read | Prot.write) else { refuse(token, IPCTag.noSession, &m); return }
     let id = allocate()
     guard let session = try? Endpoint.badge(endpoint, value: UInt64(id + 1)) else {
-      try? Memory.unmap(base, length: m[1])
+      try? Memory.unmap(base, length: m[1] + IPCEventRing.bytes)
       refuse(token, IPCTag.noSession, &m)
       return
     }
     kinds[id] = 1; nodes[id] = node; bases[id] = base; sizes[id] = m[1]
+    sinks[id] = IPCEventSink(signal: signal, ring: base + m[1])
     ipcLiveSessions += 1
     m[0] = session.raw; m.count = 1; m.handleCount = 1
     try? Endpoint.reply(token, tag: 0, &m)                                   // the client holds the badge; ours closes with `session`
@@ -119,13 +129,14 @@ public final class IPCService {
     guard badge >= 1, Int(badge) <= kinds.count, kinds[Int(badge) - 1] != 0 else { return }
     let id = Int(badge) - 1
     if kinds[id] == 1 {
-      try? Memory.unmap(bases[id], length: sizes[id])
+      sinks[id]?.close()
+      try? Memory.unmap(bases[id], length: sizes[id] + IPCEventRing.bytes)
       ipcLiveSessions -= 1
       ipcOnGone?(badge, nodes[id])
     } else {
       ipcOnGone?(0, nodes[id])
     }
-    kinds[id] = 0; nodes[id] = 0; bases[id] = 0; sizes[id] = 0
+    kinds[id] = 0; nodes[id] = 0; bases[id] = 0; sizes[id] = 0; sinks[id] = nil
   }
 
   /// The wire message a call carries: inline, or read from the session Memory.

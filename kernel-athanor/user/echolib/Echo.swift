@@ -149,6 +149,12 @@ public struct LoudImpl: TestIPC.LoudHandler {
 
   /// ASCII only: tier 0 links no Unicode case tables.
   public mutating func shout(_ text: String) -> String {
+    if text == "events" {                                                       // three events to the caller, sent from here, then the answer
+      guard let service = IPCService.current, let c = service.connection(for: ipcCurrent.session) else { return "none" }
+      var sent = 0
+      for n in 1...3 { do throws(IPCError<Never>) { try TestIPC.EchoEventSender.sendTicked(UInt32(n), label: "t" + String(n), on: c); sent += 1 } catch {} }
+      return String(sent)
+    }
     if text == "sessions" { return ipcLiveSessions == 1 ? "1" : ipcLiveSessions == 2 ? "2" : "many" }
     return String(decoding: text.utf8.map { $0 >= 0x61 && $0 <= 0x7a ? $0 - 0x20 : $0 }, as: UTF8.self)
   }
