@@ -21,7 +21,7 @@ enum CapTable {
     static func format(at base: UInt64, bytes: UInt64) -> UInt64? {
         guard bytes >= headerBytes + slotBytes else { return nil }
         let capacity = min((bytes - headerBytes) / slotBytes, (1 << Handle.slotBits) - 1)
-        Crucible.writeWord(base, capacity); Crucible.writeWord(base + 8, 0); Crucible.writeWord(base + 16, 0); Crucible.writeWord(base + 24, 0)
+        Crucible.writeWord(base, capacity); Crucible.writeWord(base + 8, 0); Crucible.writeWord(base + 16, 0); Crucible.writeWord(base + 24, 0); Crucible.writeWord(base + 40, 0)
         return capacity
     }
 
@@ -62,9 +62,16 @@ enum CapTable {
         return .entry(Entry(kind: k, index: w1 >> 32, objectGeneration: Crucible.readWord(s + 16), rights: rights, extra: Crucible.readWord(s + 24)))
     }
 
+    /// Whether the table's handles to Memory and Signal objects are counted, so that the last one closed ends the object (header word 5). Set for
+    /// the first program's domain, and inherited by the domains it makes: a table of a test that makes arenas of its own is not counted.
+    static func counting(_ base: UInt64) -> Bool { Crucible.readWord(base + 40) != 0 }
+    static func setCounting(_ base: UInt64, _ on: Bool) { Crucible.writeWord(base + 40, on ? 1 : 0) }
+
     /// Puts a capability in the table. `nil` when the table is full.
     static func install(_ base: UInt64, kind: Kind, index: UInt64, objectGeneration: UInt64, rights: Rights, extra: UInt64 = 0) -> Handle? {
         if kind == .badge, !Ipc.badgeRef(index: index, generation: objectGeneration, value: extra, made: true) { return nil }
+        let counted = counting(base) && (kind == .memory || kind == .signal)
+        if counted, !Arena.retain(Kernel.arena(kind), index, generation: objectGeneration) { return nil }
         var i: UInt64
         let head = Crucible.readWord(base + wFreeHead * 8)
         if head != 0 {
@@ -72,7 +79,10 @@ enum CapTable {
             Crucible.writeWord(base + wFreeHead * 8, Crucible.readWord(slot(base, i) + 24))
         } else {
             i = Crucible.readWord(base + wBump * 8)
-            guard i < capacity(base) else { return nil }
+            guard i < capacity(base) else {
+                if counted { Arena.unretain(Kernel.arena(kind), index, generation: objectGeneration) }
+                return nil
+            }
             Crucible.writeWord(base + wBump * 8, i + 1)
             Crucible.writeWord(slot(base, i), 1)                                      // a fresh slot: generation 1, empty
         }
@@ -104,12 +114,17 @@ enum CapTable {
 
     /// cap_close: the slot is emptied and its generation moves on. No pin: the object may be dead already.
     static func close(_ base: UInt64, _ h: Handle) -> Status {
-        var badge: Entry? = nil
+        var badge: Entry? = nil, counted: Entry? = nil
         switch find(base, h, kind: nil, need: Rights(bits: 0)) {
         case .status(let s): return s
-        case .entry(let e): if e.kind == .badge { badge = e }
+        case .entry(let e):
+            if e.kind == .badge { badge = e }
+            if counting(base), e.kind == .memory || e.kind == .signal { counted = e }
         }
-        defer { if let b = badge { _ = Ipc.badgeRef(index: b.index, generation: b.objectGeneration, value: b.extra, made: false) } }
+        defer {
+            if let b = badge { _ = Ipc.badgeRef(index: b.index, generation: b.objectGeneration, value: b.extra, made: false) }
+            if let c = counted { Arena.release(Kernel.arena(c.kind), c.index, generation: c.objectGeneration) }       // the last handle ends the object
+        }
         let s = slot(base, h.slot)
         let next = h.generation + 1
         Crucible.writeWord(s, next)                                                   // kind 0: empty

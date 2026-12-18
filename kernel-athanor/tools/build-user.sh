@@ -49,8 +49,8 @@ fi
 plugin="$here/../.build/debug/AthIPCMacros"
 [ -x "$plugin" ] || plugin="$(cd "$here/.." && pwd)/.build/debug/AthIPCMacros"
 plugargs=(-load-plugin-executable "$plugin#AthIPCMacros")
-gfx=0; case "$prog" in gfxprobe|radharc|desktop-test) gfx=1 ;; esac
-case "$prog" in radharc|desktop-test|taisced) ipc=1; node=1 ;; esac
+gfx=0; case "$prog" in gfxprobe|radharc|desktop-test|console) gfx=1 ;; esac
+case "$prog" in radharc|desktop-test|taisced|console) ipc=1; node=1 ;; esac
 mod() { "$tc/swiftc" "${flags[@]}" "${plugargs[@]}" -I "$tmp" -module-name "$1" -emit-module -emit-module-path "$tmp/$1.swiftmodule" -c $(find "$here/../$2" -name "*.swift" | sort) -o "$tmp/$(echo $1 | tr A-Z a-z).o"; objs+=("$tmp/$(echo $1 | tr A-Z a-z).o"); }
 if [ "$gfx" = 1 ]; then
   # The text and UI stack, as the same sources the Croi build compiles (tier 0): pure code over arrays, no Sys; order is the dependency order.
@@ -72,7 +72,7 @@ if [ "$ipc" = 1 ]; then
   if [ "$node" = 1 ]; then
     "$tc/swiftc" "${flags[@]}" -I "$tmp" -load-plugin-executable "$plugin#AthIPCMacros" -module-name Node -emit-module -emit-module-path "$tmp/Node.swiftmodule" -c ${ATH_NODE_FILES:-"$here"/user/node/*.swift} -o "$tmp/node.o"
     objs+=("$tmp/node.o")
-    if [ "$prog" = radharc ] || [ "$prog" = desktop-test ]; then mod Ring lib/ring/Ring; mod Kbdfs services/kbdfs/lib; mod InputDevice drivers/input/lib; mod Console services/console/lib; mod Fs kernel-athanor/user/fs; mod Settings kernel-athanor/user/settings; mod Radharc kernel-athanor/user/radharc/lib; fi
+    if [ "$prog" = radharc ] || [ "$prog" = desktop-test ] || [ "$prog" = console ]; then mod Ring lib/ring/Ring; mod Kbdfs services/kbdfs/lib; mod InputDevice drivers/input/lib; mod Console services/console/lib; mod Fs kernel-athanor/user/fs; mod Settings kernel-athanor/user/settings; mod Radharc kernel-athanor/user/radharc/lib; fi
     if [ "$prog" = taisced ]; then mod Fs kernel-athanor/user/fs; fi
     if [ "$fdio" = 1 ]; then
       "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name FDIO -emit-module -emit-module-path "$tmp/FDIO.swiftmodule" -c "$here"/user/fdio/*.swift -o "$tmp/fdio.o"

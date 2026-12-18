@@ -385,6 +385,7 @@ extension Syscall {
         guard let made = Arena.allocate(arena(.domain), data: rec, owner: CapTable.owner(table)) else { Domain.destroy(rec); return SyscallResult(status: .noMemory) }
         Domain.setIdentity(rec, index: made.index, parent: CapTable.owner(table))
         Domain.setAuthority(rec, authority)
+        CapTable.setCounting(Domain.capTable(rec), CapTable.counting(table))
         let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.manage.bits | killRight.bits | Rights.debug.bits)
         guard let h = CapTable.install(table, kind: .domain, index: made.index, objectGeneration: made.generation, rights: rights) else {
             Arena.destroy(arena(.domain), made.index)

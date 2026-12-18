@@ -22,10 +22,10 @@ enum Ipc {
     static let defaultLimit: UInt64 = 64
     private static let wLock: UInt64 = 0, wFirstCall: UInt64 = 1, wLastCall: UInt64 = 2, wCalls: UInt64 = 3, wLimit: UInt64 = 4
     private static let wFirstRecv: UInt64 = 5, wLastRecv: UInt64 = 6, wState: UInt64 = 7
-    // Badge accounting (the BADGE_GONE notice): a frame (word 8 holds its address) holds 256 (value, live handles) pairs; words 96 to 111 a ring of up to 16 values whose
-    // last handle closed, with its count at 112 and its first at 113. A notice reaches the server as a kernel message: token 0, tag `badgeGoneTag`,
+    // Badge accounting (the BADGE_GONE notice): a frame (word 8 holds its address) holds 256 (value, live handles) pairs; a value whose last handle closed keeps its slot, marked pending (never lost; the slot is free again once
+    // the server has been told); word 112 counts the pending ones. A notice reaches the server as a kernel message: token 0, tag `badgeGoneTag`,
     // words with `kernelOrigin` set, and the value as the badge.
-    private static let wBadges: UInt64 = 32, badgeSlots: UInt64 = 256, wBadgeFrame: UInt64 = 8, wNotices: UInt64 = 96, noticeSlots: UInt64 = 16, wNoticeCount: UInt64 = 112, wNoticeFirst: UInt64 = 113
+    private static let wBadges: UInt64 = 32, badgeSlots: UInt64 = 256, wBadgeFrame: UInt64 = 8, wNoticeCount: UInt64 = 112, pending: UInt64 = 1 << 62
     static let badgeGoneTag: UInt64 = 1
 
     static func create() -> UInt64? {
@@ -226,10 +226,16 @@ enum Ipc {
     }
 
     private static func takeNotice(_ ep: UInt64) -> UInt64 {
-        let first = get(ep, wNoticeFirst)
-        let v = get(ep, wNotices + first)
-        put(ep, wNoticeFirst, (first + 1) % noticeSlots); put(ep, wNoticeCount, get(ep, wNoticeCount) - 1)
-        return v
+        var i: UInt64 = 0
+        while i < badgeSlots {
+            if badgeWord(ep, i * 2 + 1) == pending {
+                let v = badgeWord(ep, i * 2)
+                setBadgeWord(ep, i * 2 + 1, 0); put(ep, wNoticeCount, get(ep, wNoticeCount) - 1)
+                return v
+            }
+            i += 1
+        }
+        return 0
     }
 
     /// A badge handle for `value` on the endpoint was made (`delta` 1) or closed (0). The last close queues a BADGE_GONE notice for the server.
@@ -243,7 +249,7 @@ enum Ipc {
         var free: UInt64? = nil, found: UInt64? = nil, i: UInt64 = 0
         while i < badgeSlots {
             let c = badgeWord(ep, i * 2 + 1)
-            if c == 0 { if free == nil { free = i } } else if badgeWord(ep, i * 2) == value { found = i; break }
+            if c == 0 { if free == nil { free = i } } else if c != pending, badgeWord(ep, i * 2) == value { found = i; break }
             i += 1
         }
         var ok = true
@@ -254,8 +260,8 @@ enum Ipc {
         } else if let f = found {
             let c = badgeWord(ep, f * 2 + 1) - 1
             setBadgeWord(ep, f * 2 + 1, c)
-            if c == 0, get(ep, wState) == 0, get(ep, wNoticeCount) < noticeSlots {
-                put(ep, wNotices + (get(ep, wNoticeFirst) + get(ep, wNoticeCount)) % noticeSlots, value)
+            if c == 0, get(ep, wState) == 0 {
+                setBadgeWord(ep, f * 2 + 1, pending)                                             // kept until the server is told: never dropped
                 put(ep, wNoticeCount, get(ep, wNoticeCount) + 1)
                 server = pop(ep, wFirstRecv, wLastRecv)
                 if server != 0 {

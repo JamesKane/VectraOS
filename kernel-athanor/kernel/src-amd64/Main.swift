@@ -26,6 +26,7 @@ public func kernelMain(_ core: UInt64) {
     }
     reportHandoffMemory()
     bootFrameTable()
+    Log.start()
     coresOnline = startCores()
     console { putsRaw("athanor: "); putDecRaw(coresOnline); putsRaw(" cores online\n") }
     abiSelfTest()

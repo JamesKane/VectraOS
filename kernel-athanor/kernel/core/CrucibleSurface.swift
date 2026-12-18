@@ -105,6 +105,7 @@ protocol CrucibleContext {
     static func setFirstArgument(_ frame: UInt64, _ value: UInt64)
     /// The second argument register (x1, rsi): the first thread of the first program gets its bootfs handle there.
     static func setSecondArgument(_ frame: UInt64, _ value: UInt64)
+    static func setThirdArgument(_ frame: UInt64, _ value: UInt64)
     /// Makes `root` this core's user address space. Host: a note for the tests.
     static func activate(_ root: UInt64)
     /// This core stops using any domain's address space (it runs on the kernel's own), so that space can be freed.

@@ -140,6 +140,7 @@ extension Crucible {
     static func setStackPointer(_ frame: UInt64, _ value: UInt64) { writeWord(frame + 31 * 8, value) }
     static func setFirstArgument(_ frame: UInt64, _ value: UInt64) { writeWord(frame, value) }
     static func setSecondArgument(_ frame: UInt64, _ value: UInt64) { writeWord(frame + 8, value) }
+    static func setThirdArgument(_ frame: UInt64, _ value: UInt64) { writeWord(frame + 16, value) }
     static func restartCall(_ frame: UInt64) { writeWord(frame + 32 * 8, readWord(frame + 32 * 8) &- 4) }
     static func activateBoot() {}
     nonisolated(unsafe) static var consoleOutput: [UInt8] = []

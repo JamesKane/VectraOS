@@ -7,6 +7,7 @@ nonisolated(unsafe) var consoleLockWord: UInt64 = 0
 nonisolated(unsafe) var uartBase: UInt64 = 0x3f8             // COM1's port; the handoff's word 1
 
 func putc(_ c: UInt8) {
+    logPut(c)
     var spin = 0
     while arch_inb(UInt16(truncatingIfNeeded: uartBase + 5)) & 0x20 == 0 && spin < 2_000_000 { spin += 1 }     // line status: transmit holding register empty
     arch_outb(UInt16(truncatingIfNeeded: uartBase), c)
@@ -15,6 +16,7 @@ func putc(_ c: UInt8) {
 nonisolated(unsafe) var uartBase: UInt64 = 0x0900_0000       // QEMU virt's; the handoff's on a board
 
 func putc(_ c: UInt8) {
+    logPut(c)
     // The SBSA UART subset only (the baud rate is firmware's: nothing here reprograms it): wait while FR.TXFF, bounded.
     var spin = 0
     while arch_mmio_read32(uartBase + 0x18) & 0x20 != 0 && spin < 2_000_000 { spin += 1 }

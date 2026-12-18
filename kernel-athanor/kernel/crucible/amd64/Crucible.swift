@@ -342,6 +342,7 @@ extension Crucible {
     static func setStackPointer(_ frame: UInt64, _ value: UInt64) { writeWord(frame + UInt64(wRsp) * 8, value) }
     static func setFirstArgument(_ frame: UInt64, _ value: UInt64) { writeWord(frame + UInt64(wRdi) * 8, value) }
     static func setSecondArgument(_ frame: UInt64, _ value: UInt64) { writeWord(frame + UInt64(wRsi) * 8, value) }
+    static func setThirdArgument(_ frame: UInt64, _ value: UInt64) { writeWord(frame + UInt64(wRdx) * 8, value) }
     static func restartCall(_ frame: UInt64) { writeWord(frame + UInt64(wRip) * 8, readWord(frame + UInt64(wRip) * 8) &- 2) }     // `syscall` is two bytes
 }
 

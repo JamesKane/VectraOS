@@ -159,7 +159,7 @@ enum : uint64_t {
 // BADGE_GONE (owner, 2026-12-17): when the last handle to a badge value on an endpoint closes (a client ended or closed it), the endpoint's next
 // ipc_recv returns, before any queued call, a kernel message: status OK, token 0 (nothing to reply to), tag ATH_TAG_BADGE_GONE, words with bit 63
 // set and no payload, and the value as the badge. A server holds no handle to a badge it handed out, or the session never ends. At most 256 values
-// are live per endpoint (badge_mint and a handle's copy fail past that) and 16 notices wait.
+// are live per endpoint (badge_mint and a handle's copy fail past that); a notice is never dropped (its badge slot stays held until the server has been told, so a server that does not drain them stops new handles at 256 values).
 // ipc_call, ipc_recv and ipc_reply_recv take the SHORT FRAME (owner, 2026-12-17): they may clobber the callee-saved registers
 // (arm64 x19 to x29; amd64 rbx, rbp, r12 to r15), so a thread blocked in one has them undefined and debug_regs_get reports zero.
 // Every other call keeps every register but the status and result registers.
@@ -177,4 +177,16 @@ enum : uint64_t {
     ATH_COUNTER_ARM_CNTVCT = 1,
     ATH_COUNTER_X86_TSC = 2,
     ATH_ABI_VERSION = 1,
+};
+
+// The system log (owner, 2026-12-18): the kernel keeps every byte its console shows in one OVERWRITE ring (the one ring format, VRNG, flags
+// OVERWRITE, format word ATH_LOG_FORMAT) and gives the first program a read-only Memory holding it as that program's third start argument
+// (userboot's `log`). It has no call of its own: the program maps the Memory and reads. A record is one 64-byte slot: u64 sequence (the ring's),
+// u64 time in nanoseconds, u16 core, u16 length of the text (at most 40), u32 kind (0: text), then the text; a record ends at a newline or when
+// full. 512 slots; a reader that falls behind is told how many it missed (the ring's `dropped`). Nothing signals a reader: it polls.
+enum : uint64_t {
+    ATH_LOG_FORMAT = 0x4c4f4701ull,
+    ATH_LOG_SLOT_SIZE = 64,
+    ATH_LOG_SLOTS = 512,
+    ATH_LOG_TEXT_MAX = 40,
 };

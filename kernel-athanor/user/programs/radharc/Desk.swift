@@ -28,6 +28,7 @@ import Node
 import Radharc
 import Settings
 import Sys
+import Themes
 
 /// The work the worker does, in order.
 enum DeskJob {
@@ -77,28 +78,153 @@ final class OnGone: @unchecked Sendable {
   deinit { body() }
 }
 
-/// Under the state's lock, but for `bell`.
-/// The theme tree: the theme in force, and the themes installed. (Ported with the themes.)
+/// One reader of `events`: the lines not yet read.
+final class ThemeReader: @unchecked Sendable {
+  var bytes: [UInt8] = []
+}
+
+/// A client's tree the theme tree is in: its `events` node and its `resolved` memory.
+final class ThemeView: @unchecked Sendable {
+  let view: TreeView
+  let events: TreeNode
+  var resolved: TreeNode?
+  init(view: TreeView, events: TreeNode) {
+    self.view = view
+    self.events = events
+  }
+}
+
+/// The theme tree (theming.md §3), in every client's tree at `theme`: `active` (the theme in force), `themes/` (each installed theme's
+/// file), `ctl` (ThemeControl's commands, for a client granted `manage`; a read gives why the last one was refused), `events` (a line a
+/// change, each reader its own) and `resolved` (the theme in force as one wire message, Memory to map). A change redraws the decorations.
 final class ThemeTree: @unchecked Sendable {
   let lock = Lock()
+  let publishLock = Lock()
   var control: ThemeControl
   let state: State
+  var readers: [ThemeReader] = []
+  var views: [ThemeView] = []
+  /// The themes it can load: fixed when it starts.
+  let names: [String]
+
   init(state: State, control: ThemeControl) {
     self.state = state
     self.control = control
+    names = control.names
   }
-  func installed(_ name: String) -> Bool { control.names.contains { same($0, name) } }
+
+  /// Puts the tree in `tree`: all but `ctl` for a client that may not change the theme for the whole desk.
+  func attach(_ tree: TreeView, manage: Bool) {
+    for t in control.installed { _ = tree.file("theme/themes/" + t.name, String(decoding: t.text, as: UTF8.self)) }
+    _ = tree.text("theme/active", read: { self.lock.withLock { self.control.active } })
+    let events = tree.stream("theme/events", NodeStream(perChannel: {
+      let reader = ThemeReader()
+      self.lock.withLock { self.readers.append(reader) }
+      return NodeStreamChannel(take: { max in
+        self.lock.withLock { () -> [UInt8]? in
+          guard !reader.bytes.isEmpty else { return nil }
+          let n = min(max, reader.bytes.count)
+          defer { reader.bytes.removeFirst(n) }
+          return Array(reader.bytes[..<n])
+        }
+      }, closed: { self.lock.withLock { self.readers.removeAll { $0 === reader } } })
+    }))
+    if manage {
+      _ = tree.text("theme/ctl", read: { self.lock.withLock { self.control.refusal.map { $0 + "\n" } ?? "" } },
+                    write: { (text: String) throws(NodeError) in try self.command(text) })
+    }
+    let v = ThemeView(view: tree, events: events)
+    lock.withLock { views.append(v) }
+    publishResolved(only: v)
+  }
+
+  func installed(_ name: String) -> Bool { names.contains { same($0, name) } }
+
+  /// The theme Settings hold (D119): in force if it changed.
   func settle(theme: String, highContrast: Bool, knobs: [(name: String, value: String)]) {
     let changed = lock.withLock { () -> Bool in
-      do throws(ThemeCommandError) { return try control.settle(theme: theme, highContrast: highContrast, knobs: knobs) } catch { return false }
+      do throws(ThemeCommandError) { return try control.settle(theme: theme, highContrast: highContrast, knobs: knobs) } catch {
+        print("radharc: theme: \(error.reason)")
+        return false
+      }
     }
     if changed { publish() }
   }
-  /// The theme in force out to the decorations and the frame drawer.
+
+  /// A ctl write: the theme changes, or the write fails and its readers hear why.
+  func command(_ text: String) throws(NodeError) {
+    let refused = lock.withLock { () -> String? in
+      do throws(ThemeCommandError) {
+        _ = try control.command(text)
+        // What it set is kept as Settings' (D119): the theme, high contrast, the accent.
+        let w = text.utf8.split(whereSeparator: { $0 == 0x20 || $0 == 0x0A }).map { String(decoding: $0, as: UTF8.self) }
+        var keep: (String, SettingValue)?
+        if w.count == 2, same(w[0], "load") {
+          keep = (Settings.theme.name, .string(w[1]))
+        } else if w.count == 2, same(w[0], "contrast") {
+          keep = (Settings.highContrast.name, .bool(same(w[1], "on")))
+        } else if w.count == 3, same(w[0], "knob"), same(w[1], "accent") {
+          let v = w[2].utf8.starts(with: "accent.".utf8) ? String(decoding: w[2].utf8.dropFirst(7), as: UTF8.self) : "theme"
+          keep = (Settings.accent.name, .string(v))
+        }
+        if let keep { state.lock.withLock { state.desk.ask(.store(area: "Appearance", name: keep.0, value: keep.1)) } }
+        return nil
+      } catch {
+        tell("refused \(error.reason)\n")
+        return error.reason
+      }
+    }
+    guard refused == nil else {
+      print("radharc: theme: \(refused!)")
+      throw .invalid
+    }
+    // Off the write: this runs inside the tree's lock, and the publish puts `resolved` in the trees.
+    state.later { self.publish() }
+  }
+
+  /// To every reader of `events` (under the lock): off it, the readers' held calls are answered.
+  func tell(_ line: String) {
+    for r in readers { r.bytes += Array(line.utf8) }
+    for v in views { state.later { v.view.ready(v.events) } }
+  }
+
+  /// `resolved` in `v`, or in every tree.
+  func publishResolved(only: ThemeView?) {
+    let wire = lock.withLock { RadharcIPC.ResolvedTheme(control.theme, generation: control.generation).encoded() }
+    guard let wire else {
+      print("radharc: theme: the resolved theme is larger than a message")
+      return
+    }
+    let targets = only.map { [$0] } ?? lock.withLock { views }
+    for v in targets {
+      do throws(Status) {
+        let memory = try Memory.create(pages: UInt64((wire.count + 4095) / 4096))
+        let m = try Mapping(memory, length: UInt64(wire.count))
+        m.write(wire, at: 0)
+        let given = try memory.copy(Rights.mapRead | Rights.inspect | Rights.grant)
+        if let node = v.resolved { v.view.setMemory(node, given, size: UInt64(wire.count)) }
+        else { v.resolved = v.view.memory("theme/resolved", given, size: UInt64(wire.count)) }
+      } catch {
+        print("radharc: theme: can't keep the resolved theme: \(error.rawValue)")
+      }
+    }
+  }
+
+  /// The theme in force out: `resolved`, the decorations, and a line to `events`.
   func publish() {
-    let (theme, generation) = lock.withLock { (control.theme, control.generation) }
+    // One at a time, from the snapshot to `setTheme`: a ctl write and Settings' change both publish, from threads of their own.
+    publishLock.lock()
+    defer { publishLock.unlock() }
+    let (theme, generation, line) = lock.withLock { () -> (Theme, UInt64, String) in
+      let c = control
+      let line = "theme \(c.name) variant \(c.variant ?? "none") generation \(c.generation)"
+      tell(line + "\n")
+      return (c.theme, c.generation, line)
+    }
+    publishResolved(only: nil)
     state.lock.withLock { state.setTheme(theme, generation: generation) }
     state.wake()
+    print("radharc: \(line)")
   }
 }
 

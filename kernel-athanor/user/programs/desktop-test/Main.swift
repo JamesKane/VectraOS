@@ -67,6 +67,8 @@ func addImage(_ window: inout RadharcIPC.WindowClient, id: UInt32, width: Int, h
 func run(_ started: inout Started) throws(Status) {
   let ns: Namespace
   do throws(NamespaceError) { ns = try Namespace(&started) } catch { Process.fail("desktop-test: FAILED: no namespace") }
+  // The system log's window opens first (it serves only once open), so that this one is the one that has focus.
+  _ = until { holds(ns.readText("/mnt/console/status") ?? "", "grid ") }
   let status = ns.readText("/svc/windows/status") ?? ""
   Log.write("athanor: desktop-test: radharc: \(status)")
   check(holds(status, "display framebuffer "), "Radharc is on the boot framebuffer")
@@ -141,11 +143,16 @@ func run(_ started: inout Started) throws(Status) {
   keyboardRepeatChecks(ns, &ring, bell)
   pointerChecks(ns, &ring, bell)
   promptChecks(ns, screen: (Int(screen?.width ?? 0), Int(screen?.height ?? 0)), &ring, bell)
+  consoleChecks(ns)
+  clipboardChecks(ns, &ring, bell)
   frameChecks(ns, &compositor, &ring, bell, &window, screen: (Int(screen?.width ?? 0), Int(screen?.height ?? 0)))
   mailboxChecks(ns, &compositor)
   floodChecks(ns, &compositor)
   deafChecks(ns, &compositor)
   resizableImageChecks(&compositor)
+  let scr = (width: Int(screen?.width ?? 640), height: Int(screen?.height ?? 480))
+  let theme = themeChecks(ns, screen: scr)
+  scaleChecks(ns, &compositor, theme: theme, screen: scr)
   _ = consume window
   Log.write(failures == 0 ? "athanor: desktop-test: \(checks) of \(checks) checks passed\n" : "athanor: desktop-test: \(checks - failures) of \(checks) checks passed, \(failures) FAILED\n")
   Process.exit(failures == 0 ? 0 : 1)

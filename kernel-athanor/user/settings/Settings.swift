@@ -168,7 +168,9 @@ public enum Settings {
   /// Writes an attribute of area `area`'s file, made if need be.
   static func write(_ area: String, _ a: FsIPC.Attribute, _ ns: Namespace) -> Bool {
     guard let ch = try? ns.connect("/data") else { return false }
-    guard var data = try? FsIPC.DirectoryClient(connect: ch) else { return false }
+    var dataOpt: FsIPC.DirectoryClient?
+    do throws(Status) { dataOpt = try FsIPC.DirectoryClient(connect: ch) } catch { return false }  // not `try?`, which failed at random here
+    guard var data = dataOpt.take() else { return false }
     if (try? data.directory("Settings")) == nil { _ = try? data.makeDirectory("Settings") }
     guard var dir = try? data.directory("Settings") else { return false }
     if (try? dir.file(area)) == nil { _ = try? dir.makeFile(area) }

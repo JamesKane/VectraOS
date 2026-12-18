@@ -4,6 +4,7 @@ import Light
 import Node
 import Radharc
 import Settings
+import Themes
 import Sys
 
 func waitFor(_ ring: inout InputConsumer, _ doorbell: Bell, seconds: Int64,
@@ -671,4 +672,276 @@ func promptChecks(_ ns: Namespace, screen: (width: Int, height: Int), _ ring: in
   _ = queued(0)
   check(numbers("prompts").count == 3 && numbers("prompts")[1] == 4, "status counts the questions asked")
   _ = consume c
+}
+
+/// The clipboard: snarf's text and clip/new's entries committed when their channels close, read back by the focused window that has had a
+/// key; refused once focus leaves, and when it comes back until a key.
+func clipboardChecks(_ ns: Namespace, _ ring: inout InputConsumer, _ bell: Bell) {
+  /// A stream is a channel a session reads from the start once: each read opens the node afresh, as a client does.
+  func slurp(_ path: String) -> String? {
+    guard var f = try? ns.open(path) else { return nil }
+    let text = try? f.readText()
+    _ = consume f
+    return text
+  }
+  func numbers(_ word: String) -> [Int] { statusNumbers(ns, word) }
+  func commits(_ n: Int) -> Bool { until { numbers("clip").first == n } }
+  func put(_ path: String, _ text: String) -> Bool {
+    guard var f = try? ns.open(path) else { return false }
+    let wrote = (try? f.writeText(text)) != nil
+    _ = consume f
+    return wrote
+  }
+  func names() -> [String] { ((try? ns.list("/svc/windows/clip")) ?? []).map { $0.name } }
+  func named(_ list: [String], _ want: [String]) -> Bool {
+    list.count == want.count && zip(list, want).allSatisfy { $0.utf8.elementsEqual($1.utf8) }
+  }
+  let commitsBefore = numbers("clip").first ?? 0
+  check(put("/svc/windows/snarf", "copied text") && commits(commitsBefore + 1), "a write of snarf is committed on close")
+  check(slurp("/svc/windows/snarf").map { holds($0, "copied text") } == true, "the focused window, given a key, reads snarf")
+  let entry = "type=text/plain;charset=utf-8 length=4\nnew!type=image/x-test length=3\nabc"
+  check(put("/svc/windows/clip/new", entry) && commits(commitsBefore + 2), "an entry written on clip/new is committed")
+  check(named(names(), ["new", "text.plain", "image.x-test"]), "clip lists the entry's representations")
+  check(slurp("/svc/windows/clip/image.x-test").map { holds($0, "abc") } == true
+    && slurp("/svc/windows/snarf").map { holds($0, "new!") } == true, "they read back, snarf the text")
+  check(!put("/svc/windows/clip/new", "type=nothing length=1\n") && numbers("clip").first == commitsBefore + 2,
+        "an entry not well formed is refused")
+  // Focus to another window, then back.
+  func ids(_ keep: (String) -> Bool) -> [UInt32] {
+    Array((ns.readText("/svc/windows/list") ?? "").utf8).split(separator: 0x0A)
+      .filter { keep(String(decoding: $0, as: UTF8.self)) }
+      .compactMap { $0.split(separator: 0x20).first.map { UInt32($0.reduce(0) { $0 * 10 + Int($1) - 0x30 }) } }
+  }
+  let others = ids { !holds($0, " desktop-test") }
+  let mine = ids { holds($0, " desktop-test") }.first ?? 0
+  if let other = others.first, let cap = try? ns.connect("/svc/windows/windows"), let session = try? IPCSession.attach(to: cap) {
+    var windows = RadharcIPC.WindowsClient(session: session)
+    check((try? windows.top(id: other)) != nil && slurp("/svc/windows/snarf") == nil && named(names(), ["new"]),
+          "focus elsewhere, the clipboard is refused and clip lists only new")
+    check((try? windows.top(id: mine)) != nil && slurp("/svc/windows/snarf") == nil, "focused again, refused until it has had input")
+    print("qemu: sendkey c")
+    _ = waitFor(&ring, bell, seconds: 20) { $0.kind == .keyDown }
+    check(slurp("/svc/windows/snarf").map { holds($0, "new!") } == true, "given a key, it reads again")
+    check((numbers("clip").dropFirst().first ?? 0) >= 2, "status counts the reads refused")
+    _ = consume windows
+  } else {
+    check(false, "another window to focus")
+  }
+}
+
+/// The theme: Platinum Indigo in force, its resolved form mapped, the desk in its colour; another loaded through ctl, heard on events and
+/// drawn; one that isn't there refused. The resolved theme, for the scale's checks.
+func themeChecks(_ ns: Namespace, screen: (width: Int, height: Int)) -> Theme? {
+  let active = ns.readText("/svc/windows/theme/active") ?? ""
+  check(holds(active, "theme platinum-indigo\nvariant none\n"), "Platinum Indigo is the theme in force")
+  let listed = (try? ns.list("/svc/windows/theme/themes")) ?? []
+  check(listed.contains { $0.name.utf8.elementsEqual("platinum-indigo".utf8) }
+    && listed.contains { $0.name.utf8.elementsEqual("neon-tab".utf8) }, "the installed themes are listed")
+  func resolved() -> Theme? {
+    let memory: NodeIPC.Memory
+    do throws(NamespaceError) { memory = try ns.memory("/svc/windows/theme/resolved", executable: false) } catch {
+      print("desktop-test: theme/resolved: no memory: \(error)")
+      return nil
+    }
+    guard let m = try? Mapping(memory.vmo, length: memory.size, writable: false) else {
+      print("desktop-test: theme/resolved: can't map \(memory.size) bytes")
+      return nil
+    }
+    let bytes = (0..<Int(memory.size)).map { unsafe m.address.load(fromByteOffset: $0, as: UInt8.self) }
+    guard let wire = RadharcIPC.ResolvedTheme(decoding: bytes) else {
+      print("desktop-test: theme/resolved: \(bytes.count) bytes aren't a theme")
+      return nil
+    }
+    return Theme(wire)
+  }
+  let pi = resolved()
+  check(pi.map { $0.color("desk") & 0xFF_FFFF == 0x3F_5868 && $0.title.utf8.elementsEqual("Platinum Indigo".utf8) } == true,
+        "the resolved theme, mapped, is Platinum Indigo's")
+  let (dx, dy) = (screen.width - 4, screen.height - 4)
+  check(pixel(ns, dx, dy, is: "3f5868"), "the desk is Platinum Indigo's")
+  var events = try? ns.open("/svc/windows/theme/events")
+  check(events != nil, "theme/events opens")
+  var ctl = try? ns.open("/svc/windows/theme/ctl")
+  check((try? ctl?.writeText("load neon-tab\n")) != nil, "ctl loads Neon Tab")
+  let heard = (try? events?.readText()) ?? ""
+  check(holds(heard, "theme neon-tab variant none generation 2\n"), "events hears it")
+  var redrawn = false
+  for _ in 0..<500 where !redrawn {
+    redrawn = pixel(ns, dx, dy, is: "0a0a12")
+    if !redrawn { sleep(until: Clock.monotonic() + 20_000_000) }
+  }
+  check(redrawn, "the desk is redrawn in Neon Tab's")
+  check(resolved().map { $0.name.utf8.elementsEqual("neon-tab".utf8) } == true, "resolved is Neon Tab's")
+  check((try? ctl?.writeText("load nowhere\n")) == nil, "a theme that isn't there is refused")
+  check(holds(ns.readText("/svc/windows/theme/ctl") ?? "", "no theme nowhere"), "ctl says why")
+  check(holds((try? events?.readText()) ?? "", "refused nowhere: no theme nowhere\n"), "events hears the refusal")
+  check(holds(ns.readText("/svc/windows/theme/active") ?? "", "theme neon-tab\n"), "the theme before stays")
+  check((try? ctl?.writeText("load platinum-indigo\n")) != nil, "and Platinum Indigo again")
+  // Every pixel of the desk and the window: the desk is redrawn before the window's area.
+  redrawn = false
+  for _ in 0..<500 where !redrawn {
+    redrawn = pixel(ns, dx, dy, is: "3f5868") && pixel(ns, 20, 20, is: "3f5868")
+      && pixel(ns, 150, 180, is: "336699") && pixel(ns, 110, 110, is: "ff0000") && pixel(ns, 120, 125, is: "00ff00")
+    if !redrawn { sleep(until: Clock.monotonic() + 20_000_000) }
+  }
+  check(redrawn, "the desk and the window are Platinum Indigo's again")
+  _ = consume ctl
+  _ = consume events
+  return pi
+}
+
+/// The area of the window titled `title` in the list: x, y, width, height.
+func listedArea(_ ns: Namespace, _ title: String) -> [Int]? {
+  let text = Array((ns.readText("/svc/windows/list") ?? "").utf8), want = Array(title.utf8)
+  for slice in text.split(separator: 0x0A) {
+    let line = Array(slice)
+    guard line.count > want.count, Array(line.suffix(want.count)) == want, line[line.count - want.count - 1] == 0x20 else { continue }
+    var numbers: [Int] = []
+    var v = 0, digits = 0
+    for b in line {
+      if b >= 0x30 && b <= 0x39 { v = v * 10 + Int(b - 0x30); digits += 1 }
+      else { if digits > 0 { numbers.append(v) }; v = 0; digits = 0 }
+      if numbers.count == 5 { break }
+    }
+    if numbers.count >= 5 { return Array(numbers[1...4]) }
+  }
+  return nil
+}
+
+/// A UI scale other than 1: `ctl scale 150` and a window that asks to hear its scale. It is asked for in logical pixels (200 by 120), is
+/// 300 by 180 pixels, hears 200 by 120 at 180/120 before its configure, opens in the middle of the screen, and its frame is at the scale.
+func scaleChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClient, theme: Theme?, screen: (width: Int, height: Int)) {
+  guard var scaleCtl = try? ns.open("/svc/windows/ctl"), let theme else {
+    check(false, "the windows ctl and the theme")
+    return
+  }
+  check((try? scaleCtl.writeText("scale 150\n")) != nil, "ctl sets the UI scale to 150%")
+  check((try? scaleCtl.writeText("scale 99\n")) == nil && (try? scaleCtl.writeText("scale 7 150\n")) == nil,
+        "a scale under 100% and an output that isn't there are refused")
+  let said = ns.readText("/svc/windows/status") ?? ""
+  check(holds(said, "\nscale 150%\n") && holds(said, " 150% set\n"), "status says the scale, and that it was set")
+  guard let o = try? compositor.open(title: "scaled", width: 200, height: 120) else {
+    check(false, "a window opens at 150%")
+    return
+  }
+  var wcap: Handle?, input: Handle?, doorbell: Handle?
+  let sfirst = o.take(window: &wcap, input: &input, doorbell: &doorbell)
+  guard let wc = wcap, let wsession = try? IPCSession.attach(to: wc) else {
+    check(false, "a window opens at 150%")
+    return
+  }
+  var scaledWindow = RadharcIPC.WindowClient(session: wsession)
+  check(sfirst.width == 300 && sfirst.height == 180, "a window asked for 200 by 120 is 300 by 180 pixels at 150%")
+  try? scaledWindow.acceptScaling()
+  var told: RadharcIPC.Scaling?
+  check(waitFor(&scaledWindow, seconds: 10) { e in
+    if case .scaling(let s) = e { told = s; return true }
+    return false
+  }, "the window hears its scale")
+  check(told.map { $0.seq == sfirst.seq && $0.width == 200 && $0.height == 120 && $0.scale == 180 } == true,
+        "its size in logical pixels and its scale, for its first configure")
+  let at = listedArea(ns, "scaled") ?? []
+  check(at.count == 4 && at[2] == 300 && at[3] == 180, "the list has it 300 by 180")
+  // The frame-rate meter: asked for by the window's title, counted in `status`, refused for a window that isn't there, and taken away.
+  check((try? scaleCtl.writeText("meter on scaled\n")) != nil && holds(ns.readText("/svc/windows/status") ?? "", "\nmeters 1\n"),
+        "ctl meter shows a window's meter by its title, and status counts it")
+  check((try? scaleCtl.writeText("meter on nowhere\n")) == nil && (try? scaleCtl.writeText("meter maybe scaled\n")) == nil,
+        "a meter for a window that isn't there, or neither on nor off, is refused")
+  check((try? scaleCtl.writeText("meter off scaled\n")) != nil && holds(ns.readText("/svc/windows/status") ?? "", "\nmeters 0\n"),
+        "and ctl meter off takes it away")
+  if at.count == 4 {
+    let step = 24 * 3 / 2 + 8
+    check(abs(at[0] + at[2] / 2 - screen.width / 2) <= 5 * step && abs(at[1] + at[3] / 2 - screen.height / 2) <= 5 * step,
+          "it opened about the middle of the screen, not at a corner")
+  }
+  check((try? scaledWindow.place(x: 100, y: 100)) != nil, "it places itself")
+  let whole = RadharcIPC.Area(x: 0, y: 0, width: 300, height: 180)
+  check((try? scaledWindow.present(seq: sfirst.seq, width: 300, height: 180,
+                                   layers: [RadharcIPC.Layer(image: 0, color: 0x00AA_4422, area: whole)], damage: [],
+                                   acquire: 0, number: 1)) != nil, "it presents its 300 by 180")
+  check(waitFor(&scaledWindow, seconds: 10) { e in
+    if case .frame(let f) = e, f.presented == 1 { return true }
+    return false
+  }, "a frame for its present")
+  var drawn = false
+  for _ in 0..<1000 where !drawn {
+    drawn = pixel(ns, 100, 100, is: "aa4422") && pixel(ns, 399, 279, is: "aa4422")
+    if !drawn { sleep(until: Clock.monotonic() + 20_000_000) }
+  }
+  check(drawn, "its content is on the screen at 100, 100 to 399, 279")
+  // The frame, at the scale: the border is 5 logical pixels, 8 device pixels, and the outermost pixel at the right and the bottom is the
+  // theme's outline. Wait until everything judged holds in one read.
+  let outline = hex6(theme.color("outline") & 0xFF_FFFF)
+  // Judged on whole frames, one at a time: a frame is taken after the present's frame event, so it holds what the window's present made, and
+  // the three conditions are read from the same refresh. A frame that fails is replaced by the next one.
+  let want = Int(outline, radix: 16).map { UInt32($0) } ?? 0
+  let ink: UInt32 = 0xAA4422
+  var right = false, ownBorder = false, bottom = false, desk = false
+  var last: Snapshot?
+  var tries = 0
+  while tries < 200 {
+    if let f = snapshot(ns), f.serial != last?.serial {
+      right = f.at(407, 150) == want       // the outline is 1.5 device pixels at 150%: one or two pixels wide, always at the outer edge
+      ownBorder = f.at(400, 150) != ink && f.at(407, 150) != ink
+      bottom = f.at(200, 287) == want
+      desk = f.at(110, 20) == 0x3F_5868
+      last = f
+      if right && ownBorder && bottom && desk { break }
+    }
+    sleep(until: Clock.monotonic() + 50_000_000)
+    tries += 1
+  }
+  if !(right && ownBorder && bottom && desk), let f = last {
+    Log.write("athanor: desktop-test: the frame (serial \(f.serial)) has right \(String(f.at(407, 150), radix: 16)) \(String(f.at(406, 150), radix: 16)), border \(String(f.at(400, 150), radix: 16)), bottom \(String(f.at(200, 287), radix: 16)), desk \(String(f.at(110, 20), radix: 16)), wanted outline \(outline)\n")
+  }
+  check(right, "the right border's outline is at its outer edge, 8 pixels from the content")
+  check(ownBorder, "the border is the frame's")
+  check(bottom, "the bottom border's outer pixel is the outline, 8 pixels down")
+  check(!pixel(ns, 99, 150, is: "aa4422") && !pixel(ns, 100 - 8, 150, is: "aa4422"), "the left border is the frame's")
+  check(!pixel(ns, 110, 100 - 8 - 20, is: "3f5868"), "the tab is above the border")
+  check(desk, "and the desk well above the tab")
+  check((try? scaleCtl.writeText("scale auto\n")) != nil, "ctl gives the scale back to the output")
+  check(holds(ns.readText("/svc/windows/status") ?? "", "\nscale auto\n"), "status says it is automatic")
+  _ = consume scaleCtl
+  _ = consume scaledWindow
+  withExtendedLifetime(input) {}
+  withExtendedLifetime(doorbell) {}
+}
+
+/// The system log's window: the console program reads the kernel's ring, so its grid holds the boot's lines, and a line written now comes
+/// to it; the window is listed beside this one.
+func consoleChecks(_ ns: Namespace) {
+  let status = ns.readText("/mnt/console/status") ?? ""
+  check(holds(status, "grid ") && holds(status, "records "), "the system log's window serves its status")
+  let screen = ns.readText("/mnt/console/screen") ?? ""
+  check(holds(screen, "athanor") || holds(screen, "radharc") || holds(screen, "desktop-test"), "the system log shows the kernel's lines")
+  Log.write("athanor: desktop-test: system-log probe\n")
+  check(until { holds(ns.readText("/mnt/console/screen") ?? "", "system-log probe") }, "a line logged now comes to the system log")
+  check(holds(ns.readText("/svc/windows/list") ?? "", "System log"), "the system log is a window of Radharc's")
+}
+
+
+/// One complete frame as the output presented it, taken through the capture service (the grant is recorded by the prompt's checks): its
+/// pixels are those of a single refresh, so a judgement on it never mixes two frames.
+final class Snapshot {
+  let mapping: Mapping
+  let width: Int, height: Int, stride: Int
+  let serial: UInt64
+  init(mapping: consuming Mapping, width: Int, height: Int, stride: Int, serial: UInt64) {
+    self.mapping = mapping; self.width = width; self.height = height; self.stride = stride; self.serial = serial
+  }
+  /// The pixel at (x, y) as 0xRRGGBB.
+  func at(_ x: Int, _ y: Int) -> UInt32 {
+    guard x >= 0, y >= 0, x < width, y < height else { return 0xFFFF_FFFF }
+    return unsafe mapping.address.load(fromByteOffset: y * stride + x * 4, as: UInt32.self) & 0xFF_FFFF
+  }
+}
+
+func snapshot(_ ns: Namespace) -> Snapshot? {
+  guard let cap = try? ns.connect("/svc/windows/capture"), let session = try? IPCSession.attach(to: cap) else { return nil }
+  var c = RadharcIPC.CaptureClient(session: session)
+  guard let o = (try? c.outputs())?.first, let f = try? c.frame(output: o.index),
+    let m = try? Mapping(f.image, length: UInt64(Int(f.stride) * Int(f.height)), writable: false)
+  else { return nil }
+  return Snapshot(mapping: m, width: Int(f.width), height: Int(f.height), stride: Int(f.stride), serial: f.serial)
 }

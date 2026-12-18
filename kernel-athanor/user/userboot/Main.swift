@@ -88,13 +88,14 @@ func spawn(_ name: StaticString, me: UInt64, sched: UInt64, faults: UInt64, auth
 
 /// Gives the child its startup block (its own Domain, the SchedContext, `extra` as a user0 handle that is already in its table) and starts
 /// its thread, with the block's address as the argument. Returns the step that failed, or 0.
-func launch(_ child: Child, extra: UInt64 = 0, args: [String] = ["program"], names: [String] = [], mounts: [UInt64] = [], bootfsHandle: UInt64 = 0) -> UInt64 {
+func launch(_ child: Child, extra: UInt64 = 0, args: [String] = ["program"], names: [String] = [], mounts: [UInt64] = [], bootfsHandle: UInt64 = 0, logHandle: UInt64 = 0) -> UInt64 {
     var block = StartupBuilder()
     block.args = args
     block.names = names
     var m: UInt32 = 0
     for h in mounts { block.add(HandleType.nsDir, argument: m, raw: h); m += 1 }
     if bootfsHandle != 0 { block.add(HandleType.bootfs, raw: bootfsHandle) }
+    if logHandle != 0 { block.add(HandleType.log, raw: logHandle) }
     let own = sys(Call.capCopy, child.domain, rightKill | rightInspect | rightManage, child.domain)
     if own.status != 0 { return 62 }
     block.add(HandleType.domainSelf, raw: own.r1)
@@ -127,7 +128,7 @@ func exitCode(of domain: UInt64) -> UInt64 {
 // MARK: entry
 
 @_cdecl("user_main")
-public func userMain(_ domain: UInt64, _ bootfs: UInt64) {
+public func userMain(_ domain: UInt64, _ bootfs: UInt64, _ systemLog: UInt64) {
     log("athanor: userboot runs in its own domain, loaded from bootfs\n")
     if load64(supportPage) != 1 { die(20, domain) }                              // the ABI version
     if load64(supportPage + 16) == 0 { die(21, domain) }                         // the counter's rate
@@ -432,15 +433,28 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64) {
     let rdData = sys(Call.capCopy, dataEp.r1, rightCall | rightGrant, rdChild.domain)
     if rdData.status != 0 { die(0x9313, domain) }
     if launch(rdChild, extra: rdServe.r1, args: ["radharc"], names: ["/data"], mounts: [rdData.r1], bootfsHandle: rdBoot.r1) != 0 { die(0x9301, domain) }
+    let conEp = sys(Call.endpointCreate)
+    if conEp.status != 0 { die(0x9320, domain) }
+    let (conChild, whyCon) = spawn("athanor/console", me: domain, sched: sched.r1, faults: ep.r1)
+    if whyCon != 0 { die(whyCon + 330, domain) }
+    let conServe = sys(Call.capCopy, conEp.r1, rightReply | rightManage, conChild.domain)
+    let conWin = sys(Call.capCopy, rdEp.r1, rightCall | rightGrant, conChild.domain)
+    let conLog = sys(Call.capCopy, systemLog, 1 << 8, conChild.domain)
+    if conServe.status != 0 || conWin.status != 0 || conLog.status != 0 { die(0x9321, domain) }
+    if launch(conChild, extra: conServe.r1, args: ["console"], names: ["/svc/windows"], mounts: [conWin.r1], logHandle: conLog.r1) != 0 { die(0x9322, domain) }
     let (dskChild, whyDt) = spawn("athanor/desktop-test", me: domain, sched: sched.r1, faults: ep.r1)
     if whyDt != 0 { die(whyDt + 360, domain) }
     let rdCall = sys(Call.capCopy, rdEp.r1, rightCall | rightGrant, dskChild.domain)
     if rdCall.status != 0 { die(0x9303, domain) }
     let dtData = sys(Call.capCopy, dataEp.r1, rightCall | rightGrant, dskChild.domain)
     if dtData.status != 0 { die(0x9314, domain) }
-    if launch(dskChild, args: ["desktop-test"], names: ["/svc/windows", "/data"], mounts: [rdCall.r1, dtData.r1]) != 0 { die(0x9304, domain) }
+    let dtCon = sys(Call.capCopy, conEp.r1, rightCall | rightGrant, dskChild.domain)
+    if dtCon.status != 0 { die(0x9323, domain) }
+    if launch(dskChild, args: ["desktop-test"], names: ["/svc/windows", "/data", "/mnt/console"], mounts: [rdCall.r1, dtData.r1, dtCon.r1]) != 0 { die(0x9304, domain) }
     let dtExit2 = exitCode(of: dskChild.domain)
     if dtExit2 != 0 { die(0xb000 + dtExit2, domain) }
+    _ = sys(Call.domainKill, conChild.domain, 0x5a)
+    if exitCode(of: conChild.domain) != 0x5a { die(0x9324, domain) }
     _ = sys(Call.domainKill, rdChild.domain, 0x58)
     if exitCode(of: rdChild.domain) != 0x58 { die(0x9305, domain) }
     _ = sys(Call.domainKill, dataChild.domain, 0x59)

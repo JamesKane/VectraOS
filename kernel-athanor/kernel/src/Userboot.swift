@@ -40,6 +40,7 @@ func userbootSelfTest() {
     guard Scheduler.boot(cores: 1) else { fail("scheduler"); return }
     guard Kernel.boot() else { fail("arenas"); return }
     guard let dom = Domain.create(), let dobj = Arena.allocate(Kernel.arena(.domain), data: dom) else { fail("domain"); return }
+    CapTable.setCounting(Domain.capTable(dom), true)                                              // its handles end their objects at the last one
     Domain.setIdentity(dom, index: dobj.index, parent: 0)
     Domain.setAuthority(dom, Domain.authorityLog | Domain.authorityMintExec | Domain.authorityHardware)
     var segments: UInt64 = 0, p: UInt64 = 0
@@ -91,6 +92,19 @@ func userbootSelfTest() {
     guard let bootHandle = CapTable.install(Domain.capTable(dom), kind: .memory, index: bootMem.index, objectGeneration: bootMem.generation,
                                             rights: Rights(bits: Rights.grant.bits | Rights.inspect.bits | Rights.mapRead.bits)) else { fail("bootfs handle"); return }
     Crucible.setSecondArgument(Thread.registers(t), bootHandle.raw)
+    // The system log, as a Memory it may map read only (and give on), in its third argument: the ring moves into the Memory's frames.
+    if logOn, let logMem = MemoryObject.create(Kernel.arena(.memory), pages: Log.pages, eager: true, owner: 0) {
+        let lh = MemoryObject.header(Arena.data(Kernel.arena(.memory), logMem.index))
+        var frames = InlineArray<9, UInt64>(repeating: 0)
+        var p: UInt64 = 0
+        while p < Log.pages { frames[Int(p)] = UInt64(CorePages.lookup(lh, p)) << 12; p += 1 }
+        guard let logHandle = CapTable.install(Domain.capTable(dom), kind: .memory, index: logMem.index, objectGeneration: logMem.generation,
+                                               rights: Rights(bits: Rights.grant.bits | Rights.inspect.bits | Rights.mapRead.bits)) else { fail("log handle"); return }
+        _ = Arena.retain(Kernel.arena(.memory), logMem.index, generation: logMem.generation)         // the kernel's own reference: it writes here until `unshare`
+        Log.holding = (logMem.index, logMem.generation)
+        Log.share(frames)
+        Crucible.setThirdArgument(Thread.registers(t), logHandle.raw)
+    }
     Domain.threadAdded(dom)
     console {
         putsRaw("athanor: userboot: athanor/userboot is "); putDecRaw(file.length); putsRaw(" bytes, "); putDecRaw(segments)
@@ -123,6 +137,7 @@ func userbootSelfTest() {
     abiMode = 0
     Crucible.activateBoot()
     let state = Domain.state(dom), code = Domain.exitCode(dom), live = Domain.liveThreads(dom)
+    Log.unshare()
     FrameTable.free(frameMem)
     SchedContext.release(sched)
     Kernel.teardown()

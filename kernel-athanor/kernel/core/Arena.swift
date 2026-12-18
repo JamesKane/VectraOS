@@ -38,7 +38,30 @@ enum Arena {
     static func frames(_ base: UInt64) -> UInt64 { (headerBytes + capacity(base) * slotBytes + 4095) / 4096 }
     /// The word of a slot that names the domain that made the object (its arena index + 1; 0 none): a kill destroys what a domain made.
     static let ownerOffset: UInt64 = 56
-    static func owner(_ base: UInt64, _ index: UInt64) -> UInt64 { Crucible.readWord(slot(base, index) + ownerOffset) }
+    static func owner(_ base: UInt64, _ index: UInt64) -> UInt64 { Crucible.readWord(slot(base, index) + ownerOffset) & 0xffff_ffff }
+
+    // The handle count lives in the owner word's high half (the owner needs 32 bits at most): an object whose kind counts its handles dies at
+    // the last one (design 01 section 5). `retain` is a new handle; `release` the closing of one, which destroys the object at zero.
+    // Nothing else holds the count: the kernel's own references (Log) take one with `retain`.
+    private static let one: UInt64 = 1 << 32
+    static func retain(_ base: UInt64, _ index: UInt64, generation: UInt64) -> Bool {
+        guard case .pinned = pin(base, index, generation: generation) else { return false }
+        _ = unsafe NativeWorld.fetchAdd(ptr(base, index) + Int(ownerOffset), one, .acqRel)
+        unpin(base, index)
+        return true
+    }
+    /// Takes back a `retain` whose handle was not made.
+    static func unretain(_ base: UInt64, _ index: UInt64, generation: UInt64) {
+        guard case .pinned = pin(base, index, generation: generation) else { return }
+        _ = unsafe NativeWorld.fetchAdd(ptr(base, index) + Int(ownerOffset), 0 &- one, .acqRel)
+        unpin(base, index)
+    }
+    static func release(_ base: UInt64, _ index: UInt64, generation: UInt64) {
+        guard case .pinned = pin(base, index, generation: generation) else { return }
+        let old = unsafe NativeWorld.fetchAdd(ptr(base, index) + Int(ownerOffset), 0 &- one, .acqRel)
+        if old >> 32 == 1 { destroy(base, index) }
+        unpin(base, index)
+    }
     static func capacity(_ base: UInt64) -> UInt64 { Crucible.readWord(base + wCapacity * 8) }
     static func slot(_ base: UInt64, _ index: UInt64) -> UInt64 { base + headerBytes + index * slotBytes }
     private static func ptr(_ base: UInt64, _ index: UInt64) -> UnsafeMutableRawPointer { unsafe Crucible.pointer(slot(base, index)) }

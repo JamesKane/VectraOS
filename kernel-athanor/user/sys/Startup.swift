@@ -10,7 +10,7 @@
 
 public enum HandleType {
     public static let fd: UInt32 = 1, nsDir: UInt32 = 2, bootfs: UInt32 = 3, status: UInt32 = 4, user0: UInt32 = 5
-    public static let domainSelf: UInt32 = 6, schedContext: UInt32 = 7
+    public static let domainSelf: UInt32 = 6, schedContext: UInt32 = 7, log: UInt32 = 8
     public static func info(_ type: UInt32, _ argument: UInt32 = 0) -> UInt32 { type & 0xffff | argument << 16 }
 }
 

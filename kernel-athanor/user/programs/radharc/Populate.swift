@@ -101,6 +101,7 @@ func populate(_ state: State, _ tree: TreeView, client: String, grants: [String]
     let capturing = tree.changing("capturing", { state.lock.withLock { state.desk.capturingText() } })
     state.lock.withLock { state.watchers.append((tree, idle, pacing, capturing)) }
     if prompt { promptFile(state, tree, client: client, unlocks: granted("lock")) }
+    state.desk.themes?.attach(tree, manage: manage)
     // The lock screen (D118): its holder says it can unlock (`ready`),
     // reads `locked` or `unlocked` at each change, and `unlock`s.
     if granted("lock") {
@@ -144,10 +145,10 @@ func populate(_ state: State, _ tree: TreeView, client: String, grants: [String]
         return d.entry.representations.map { $0.name }
       }
       for n in dropShown.names where !has(names, n) {
-        if let node = v.node("drop/" + n) { v.remove(node) }
+        if let node = v.node(n) { v.remove(node) }
       }
       for n in names where !has(dropShown.names, n) {
-        v.stream("drop/" + n, NodeStream(perChannel: { dropChannel(state, client: client, name: n) }))
+        v.stream(n, NodeStream(perChannel: { dropChannel(state, client: client, name: n) }))
       }
       dropShown.names = names
     }
@@ -159,10 +160,10 @@ func populate(_ state: State, _ tree: TreeView, client: String, grants: [String]
         return state.scene.mayRead(client: client) ? state.clip.names : []
       }
       for n in shown.names where !has(names, n) {
-        if let node = v.node("clip/" + n) { v.remove(node) }
+        if let node = v.node(n) { v.remove(node) }
       }
       for n in names where !has(shown.names, n) {
-        v.stream("clip/" + n, NodeStream(perChannel: { clipChannel(state, client: client, reads: .named(n), writes: nil) }))
+        v.stream(n, NodeStream(perChannel: { clipChannel(state, client: client, reads: .named(n), writes: nil) }))
       }
       shown.names = names
     }
