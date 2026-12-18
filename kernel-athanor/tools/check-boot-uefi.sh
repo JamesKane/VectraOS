@@ -77,6 +77,7 @@ pump() {
         mouse_button) if [ "$1" = 1 ]; then arg=true; else arg=false; fi
           echo "{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[{\"type\":\"btn\",\"data\":{\"down\":$arg,\"button\":\"left\"}}]}}" >&7 ;;
       esac
+      sleep 0.03   # events reach the guest one at a time: the pointer's button and its moves come from different devices
     done
     sleep 0.05
   done

@@ -2,6 +2,7 @@
 import IPC
 import Node
 import Radharc
+import Settings
 import Sys
 
 func waitFor(_ ring: inout InputConsumer, _ doorbell: Bell, seconds: Int64,
@@ -435,4 +436,22 @@ func keyboardRepeatChecks(_ ns: Namespace, _ ring: inout InputConsumer, _ bell: 
   let sent = keyboard().last ?? 0
   check(sent >= held.repeats.count, "Radharc counts the repeats it sent")
   check(!waitFor(&ring, bell, seconds: 2) { $0.kind == .keyDown } && keyboard().last == sent, "after the release nothing repeats")
+}
+
+/// The data volume (`\/data`) under Settings: a setting stored comes back, from the volume's attributes, and a watch on the folder hears of it.
+func storeChecks(_ ns: Namespace) {
+  check(Settings.set(Settings.repeatDelay, .int(300), ns), "a setting is stored on /data")
+  var back = false
+  if case .int(300) = Settings.value(Settings.repeatDelay, ns) { back = true }
+  check(back, "and read back")
+  guard var w = Settings.watch(ns) else { check(false, "a watch on the settings folder is made"); return }
+  check(true, "a watch on the settings folder is made")
+  _ = Settings.set(Settings.repeatDelay, .int(500), ns)
+  var heard = false
+  let deadline = Clock.monotonic() + 10_000_000_000
+  while !heard, let e = try? w.nextEvent(deadline: deadline) {
+    if case .changed(let c) = e, Settings.touches(c, "Keyboard") { heard = true }
+  }
+  check(heard, "the watch hears of a setting changed")
+  _ = consume w
 }

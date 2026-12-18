@@ -102,15 +102,22 @@ public final class InputHub {
     final class Held { let number: UInt64; let line: Handle; init(_ n: UInt64, _ l: consuming Handle) { number = n; line = l } }
     var lines: [Held] = []
     let set: Handle
+    /// Some function's interrupt is held by another program (one Line to an interrupt, and PCI INTx lines are shared on amd64): the hub then looks at the devices every 2 ms as well.
+    public private(set) var polled = false
 
     public init(bus pci: PCIBus) throws(Status) {
         set = try WaitSet.create()
         for f in pci.functions where VirtioInput.isInput(f) {
             let d = try VirtioInput(bus: pci, function: f)
             if !lines.contains(where: { $0.number == d.interrupt }) {
-                let line = try pci.line(f)
-                try WaitSet.watch(set, line, mask: 1, cookie: UInt64(lines.count + 1))
-                lines.append(Held(d.interrupt, line))
+                do throws(Status) {
+                    let line = try pci.line(f)
+                    try WaitSet.watch(set, line, mask: 1, cookie: UInt64(lines.count + 1))
+                    lines.append(Held(d.interrupt, line))
+                } catch {
+                    guard error == .busy else { throw error }
+                    polled = true
+                }
             }
             devices.append(d)
         }
@@ -119,7 +126,11 @@ public final class InputHub {
     /// Waits for an interrupt, then takes every event every device has written: the device's index and the event.
     public func next() throws(Status) -> [(device: Int, event: InputEvent)] {
         var events = Events()
-        try WaitSet.wait(set, into: &events)
+        if polled {
+            do throws(Status) { try WaitSet.wait(set, into: &events, deadline: UInt64(Clock.monotonic() + 2_000_000)) } catch { guard error == .timedOut else { throw error } }
+        } else {
+            try WaitSet.wait(set, into: &events)
+        }
         for d in devices { d.acknowledge() }
         for i in 0..<events.count { try Line.ack(lines[Int(events.cookie(i)) - 1].line) }
         var out: [(device: Int, event: InputEvent)] = []

@@ -14,12 +14,20 @@ func decimal(_ bytes: [UInt8]) -> UInt64 {
 
 func text(_ v: UInt64) -> [UInt8] { Array(String(v).utf8) }
 
-func run() throws(Status) -> UInt64 {
+func run(_ started: inout Started) throws(Status) -> UInt64 {
     let pci = try PCIBus(lease: Lease.root())
     var chosen: PCIFunction? = nil
     for f in pci.functions where VirtioBlk.isBlock(f) { chosen = f }
     guard let f = chosen else { return 1 }
     let disk = try VirtioBlk(bus: pci, function: f)
+    if started.args.count > 1, started.args[1] == "serve" {
+        guard let endpoint = started.take(HandleType.user0) else { return 3 }
+        let fs: Disk
+        do throws(TaisceError) { fs = try Disk.mount(DiskDevice(disk)) } catch { Log.write("athanor: taisced: could not mount\n"); return 4 }
+        Log.write("athanor: taisced: serving /data\n")
+        try serveVolume(fs, endpoint: endpoint)
+        return 0
+    }
     let uuid: [UInt8] = [0xa7, 0x4a, 0x01, 0x00, 0xda, 0x7a, 0x4a, 0x7a, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01]
     var formatted = false
     var count: UInt64 = 0
@@ -58,6 +66,6 @@ func run() throws(Status) -> UInt64 {
 @_cdecl("user_main")
 public func userMain(_ startup: UInt64, _ unused: UInt64) {
     var code: UInt64 = 0
-    do { _ = try Startup.run(at: startup); code = try run() } catch { code = 0xe000 | UInt64(error.rawValue) }
+    do { var started = try Startup.run(at: startup); code = try run(&started) } catch { code = 0xe000 | UInt64(error.rawValue) }
     Process.exit(code)
 }

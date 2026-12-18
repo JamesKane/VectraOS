@@ -10,9 +10,12 @@ import VirtioInput
 
 /// Starts the input thread; what it found, for `status`.
 func startInput(_ state: State, _ kit: KeyboardKit) -> String {
-  guard let lease = try? Lease.root(), let bus = try? PCIBus(lease: lease), let hub = try? InputHub(bus: bus), !hub.devices.isEmpty else {
-    return "no keys, no pointer"
-  }
+  guard let lease = try? Lease.root() else { Log.write("athanor: radharc: input: no lease\n"); return "no keys, no pointer" }
+  let bus: PCIBus
+  do { bus = try PCIBus(lease: lease) } catch { Log.write("athanor: radharc: input: pci \(error.rawValue)\n"); return "no keys, no pointer" }
+  let hub: InputHub
+  do { hub = try InputHub(bus: bus) } catch { Log.write("athanor: radharc: input: hub \(error.rawValue)\n"); return "no keys, no pointer" }
+  if hub.devices.isEmpty { Log.write("athanor: radharc: input: no devices\n"); return "no keys, no pointer" }
   var haveKeys = false, havePointer = false
   var ranges: [(x: ClosedRange<Int32>?, y: ClosedRange<Int32>?)] = []
   for d in hub.devices {
