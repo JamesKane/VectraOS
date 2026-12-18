@@ -32,3 +32,20 @@ nonisolated(unsafe) var hashSeed: UInt64 = 0x9e37_79b9_7f4a_7c15
         while b < 8, i < length { unsafe buffer.storeBytes(of: UInt8(truncatingIfNeeded: z >> UInt64(b * 8)), toByteOffset: i, as: UInt8.self); i += 1; b += 1 }
     }
 }
+
+/// `floorf` by the bits, as `ceil` is: what the UI's layout and rasterising reach for.
+@c public func floorf(_ x: Float) -> Float {
+    let bits = x.bitPattern
+    let exponent = Int((bits >> 23) & 0xff) - 127
+    if exponent >= 23 { return x }                                               // an integer already (or infinite, or NaN)
+    if exponent < 0 {
+        if bits << 1 == 0 { return x }
+        return bits >> 31 == 0 ? 0.0 : -1.0                                      // [0, 1) -> 0; (-1, 0) -> -1
+    }
+    let fraction: UInt32 = (1 << 23) - 1
+    let mask = fraction >> UInt32(exponent)
+    if bits & mask == 0 { return x }
+    let truncated = bits & ~mask
+    if bits >> 31 != 0 { return Float(bitPattern: truncated) - 1.0 }            // negative: toward zero is up, so one down
+    return Float(bitPattern: truncated)
+}

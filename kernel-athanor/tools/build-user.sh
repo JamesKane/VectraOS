@@ -41,6 +41,14 @@ if [ "$virtio" = 1 ]; then
     objs+=("$tmp/td_aes_stub.o" "$tmp/tdunicode.o" "$tmp/tdcrypto.o" "$tmp/taisce.o" "$tmp/taiscedisk.o")
   fi
 fi
+gfx=0; case "$prog" in gfxprobe) gfx=1 ;; esac
+if [ "$gfx" = 1 ]; then
+  # The text and UI stack, as the same sources the Croi build compiles (tier 0): pure code over arrays, no Sys; order is the dependency order.
+  mod() { "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name "$1" -emit-module -emit-module-path "$tmp/$1.swiftmodule" -c $(find "$here/../$2" -name "*.swift" | sort) -o "$tmp/$(echo $1 | tr A-Z a-z).o"; objs+=("$tmp/$(echo $1 | tr A-Z a-z).o"); }
+  mod TDUnicode text/unicode/lib; mod OpenType text/opentype/lib; mod Shape text/shape/lib; mod Raster text/raster/lib; mod MSDF text/msdf/lib
+  mod GlyphAtlas text/atlas/lib; mod Light ui/light/lib; mod PixelKernels ui/kernels/lib; mod TextLayout text/layout/lib; mod NdbFile system/ndb/lib
+  mod Themes ui/theme/lib; mod AccessTree ui/access/lib; mod UICore ui/core/lib
+fi
 if [ "$ipc" = 1 ]; then
   plugin="$here/../.build/debug/AthIPCMacros"
   [ -x "$plugin" ] || plugin="$(cd "$here/.." && pwd)/.build/debug/AthIPCMacros"
@@ -67,5 +75,5 @@ if [ "$ipc" = 1 ]; then
 fi
 "$tc/swiftc" "${flags[@]}" -module-name "User_$prog" -I "$tmp" -I "$here/../crypto/accel/include" -c "$main" -o "$tmp/main.o"
 # One segment for the headers and code, one for data: loadable at 128 GiB + 64 KiB (Crucible.userBase and a little).
-"$tc/ld.lld" -nostdlib -static --gc-sections -z max-page-size=4096 -z common-page-size=4096 -z noseparate-code --no-rosegment \
+"$tc/ld.lld" --error-limit=0 -nostdlib -static --gc-sections -z max-page-size=4096 -z common-page-size=4096 -z noseparate-code --no-rosegment \
   --image-base=0x2000010000 -e _start -o "$out" "$tmp/call.o" "$tmp/rt.o" "$tmp/sys.o" ${objs[@]+"${objs[@]}"} "$tmp/main.o" $([ "$ipc" = 1 ] && echo "$tc/../lib/swift/embedded/$triple/libswiftUnicodeDataTables.a")

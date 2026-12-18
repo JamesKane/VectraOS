@@ -21,6 +21,7 @@ nonisolated(unsafe) var bootSize: UInt64 = 0
 let faultAddress: UInt64 = 0x28_0000_0000
 let threadWord: UInt64 = 0x7157
 let childStack: UInt64 = 0x21_0000_0000                  // 4 GiB above the code: the stack of a started program (Sys.Spawned.stackBase)
+let childStackPages: UInt64 = 64                           // lazily filled: 256 KiB, for the programs that draw
 let rightGrant: UInt64 = 1, rightInspect: UInt64 = 4, rightKill: UInt64 = 1 << 8, rightCall: UInt64 = 1 << 8, rightReply: UInt64 = 1 << 9, rightManage: UInt64 = 16
 
 func die(_ step: UInt64, _ domain: UInt64) -> Never { exit(domain, step) }
@@ -77,9 +78,9 @@ func spawn(_ name: StaticString, me: UInt64, sched: UInt64, faults: UInt64, auth
         if theirs.status != 0 { return (none, 36) }
         _ = sys(Call.capClose, mem.r1)
     }
-    let stack = sys(Call.memCreate, 4, 0)
+    let stack = sys(Call.memCreate, childStackPages, 0)
     if stack.status != 0 { return (none, 37) }
-    if sys(Call.vmMap, d.r1, stack.r1, 0, 4 * 4096, childStack, Prot.read | Prot.write).status != 0 { return (none, 38) }
+    if sys(Call.vmMap, d.r1, stack.r1, 0, childStackPages * 4096, childStack, Prot.read | Prot.write).status != 0 { return (none, 38) }
     _ = sys(Call.capClose, stack.r1)
     if sys(Call.faultBind, d.r1, faults).status != 0 { return (none, 43) }
     return (Child(domain: d.r1, entry: entry, me: me, sched: sched), 0)
@@ -102,7 +103,7 @@ func launch(_ child: Child, extra: UInt64 = 0, args: [String] = ["program"], nam
     block.add(HandleType.schedContext, raw: schedCopy.r1)
     if extra != 0 { block.add(HandleType.user0, raw: extra) }
     guard let at = try? block.install(into: child.domain, from: child.me) else { return 64 }
-    let t = sys(Call.threadCreate, child.domain, child.sched, child.entry, childStack + 4 * 4096, at, 0)
+    let t = sys(Call.threadCreate, child.domain, child.sched, child.entry, childStack + childStackPages * 4096, at, 0)
     if t.status != 0 { return 41 }
     if sys(Call.threadStart, t.r1).status != 0 { return 42 }
     _ = sys(Call.capClose, t.r1)
@@ -401,6 +402,11 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64) {
     log("athanor: userboot: debug stopped a thread, read and wrote its memory, and resumed it\n")
     _ = sys(Call.domainKill, spinner.domain, 0x55)
     if exitCode(of: spinner.domain) != 0x55 { die(0x910d, domain) }
+    let (gfx, whyG) = spawn("athanor/gfxprobe", me: domain, sched: sched.r1, faults: ep.r1, authority: 5)
+    if whyG != 0 { die(whyG + 340, domain) }
+    if launch(gfx) != 0 { die(0x9201, domain) }
+    let gfxExit = exitCode(of: gfx.domain)
+    if gfxExit != 0 { die(0x9200 + gfxExit, domain) }
     die(Step.ok, domain)
 }
 
