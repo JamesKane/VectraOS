@@ -121,6 +121,7 @@ func run(_ started: inout Started) throws(Status) {
   check(pixel(ns, 150, 180, is: "336699"), "the solid layer is on the screen")
   check(pixel(ns, 110, 110, is: "ff0000") && pixel(ns, 149, 110, is: "ff0000"), "the image's first row")
   check(pixel(ns, 120, 125, is: "00ff00"), "the image's second color")
+  colourChecks(ns, &window, seq: first.seq, size: (w, h))
   // Input: a key to the focused window.
   guard let inMem = inputMemory, let dbSig = doorbell, let ringMap = try? Mapping(inMem, length: UInt64(WindowInput.memoryBytes)) else {
     Process.fail("athanor: desktop-test: FAILED: its input ring")
@@ -138,6 +139,7 @@ func run(_ started: inout Started) throws(Status) {
   check(typed && key?.code == 0x04 && key?.character == 0x61, "a key typed comes to the focused window: a, usage 4")
   storeChecks(ns)
   keyboardRepeatChecks(ns, &ring, bell)
+  pointerChecks(ns, &ring, bell)
   frameChecks(ns, &compositor, &ring, bell, &window, screen: (Int(screen?.width ?? 0), Int(screen?.height ?? 0)))
   mailboxChecks(ns, &compositor)
   floodChecks(ns, &compositor)

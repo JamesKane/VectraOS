@@ -1,5 +1,6 @@
 // [BM] The desktop-test's sections after the first, ported as the pieces they need land (Croi's native desktop-test, section by section).
 import IPC
+import Light
 import Node
 import Radharc
 import Settings
@@ -28,10 +29,6 @@ func statusNumbers(_ ns: Namespace, _ word: String) -> [Int] {
     .map { $0.reduce(0) { $0 * 10 + Int($1) - 0x30 } }
 }
 
-/// An image of one colour for the mailbox window, with its counters.
-
-/// What the window's ring gets while a key is held until its first repeat has come (no time is guessed: the key is
-/// released when the repeat is seen): the press, the repeats and whether the release came.
 func heard(_ windows: inout RadharcIPC.WindowsClient, seconds: Int) -> Bool {
   let deadline = Clock.monotonic() + Int64(seconds) * 1_000_000_000
   guard let e = try? windows.nextEvent(deadline: deadline), case .changed = e else { return false }
@@ -479,4 +476,61 @@ func storeChecks(_ ns: Namespace) {
   }
   check(heard, "the watch hears of a setting changed")
   _ = consume w
+}
+
+/// Colour: a second image, half-transparent white, tagged straight, is blended over the solid layer in light; tags naming another
+/// transfer or primaries are refused.
+func colourChecks(_ ns: Namespace, _ window: inout RadharcIPC.WindowClient, seq: UInt64, size: (w: Int, h: Int)) {
+  guard let second = addImage(&window, id: 2, width: 10, height: 10, fill: { _ in 0x80FF_FFFF }) else {
+    check(false, "it adds a second image")
+    return
+  }
+  check(true, "it adds a second image")
+  func refused(_ id: UInt32 = 2, _ tag: RadharcIPC.PixelTag, _ want: RadharcIPC.WindowError) -> Bool {
+    do throws(IPCError<RadharcIPC.WindowError>) {
+      try window.tagImage(id: id, tag: tag)
+      return false
+    } catch {
+      if case .remote(let e) = error { return e == want }
+      return false
+    }
+  }
+  check(refused(2, RadharcIPC.PixelTag(transfer: .pq), .transfer), "a tag of PQ is refused as its transfer")
+  check(refused(2, RadharcIPC.PixelTag(primaries: .p3), .primaries), "a tag of P3 is refused as its primaries")
+  check(refused(9, RadharcIPC.PixelTag(alpha: .straight), .noImage), "a tag of no image is refused")
+  check((try? window.tagImage(id: 2, tag: RadharcIPC.PixelTag(alpha: .straight))) != nil, "it tags the image straight")
+  try? second.fence.add(1)
+  let all = RadharcIPC.Area(x: 0, y: 0, width: Int32(size.w), height: Int32(size.h))
+  let blended = (try? window.present(
+    seq: seq, width: UInt32(size.w), height: UInt32(size.h),
+    layers: [RadharcIPC.Layer(image: 0, color: 0x0033_6699, area: all),
+             RadharcIPC.Layer(image: 1, color: 0, area: RadharcIPC.Area(x: 10, y: 10, width: 40, height: 20)),
+             RadharcIPC.Layer(image: 2, color: 0, area: RadharcIPC.Area(x: 60, y: 10, width: 10, height: 10))],
+    damage: [], acquire: 1, number: 2)) != nil
+  check(blended && waitFor(&window, seconds: 10) { e in
+    if case .frame(let f) = e { return f.presented == 2 }
+    return false
+  }, "it presents the second image")
+  // Half white's light over 0x336699's: 0xbfc7d4, where the bytes' blend would give 0x99b3cc.
+  check(Light.over(straight: 0x80FF_FFFF, 0x33_6699) == 0xBF_C7D4 && pixel(ns, 165, 115, is: "bfc7d4"),
+        "the image with alpha is blended over the layer beneath in light")
+  _ = consume second
+}
+
+/// The pointer from where Radharc has it to (150, 160): over the window's content, at (50, 60) in it.
+func pointerChecks(_ ns: Namespace, _ ring: inout InputConsumer, _ bell: Bell) {
+  let pointer = statusNumbers(ns, "pointer")
+  check(pointer.count == 2, "Radharc's status says where the pointer is")
+  var over: InputEvent? = nil
+  if pointer.count == 2 {
+    print("qemu: mouse_move \(150 - pointer[0]) \(160 - pointer[1])")
+    _ = waitFor(&ring, bell, seconds: 20) { e in
+      guard e.kind == .pointerAbsolute else { return false }
+      over = e
+      return e.x == 50 && e.y == 60
+    }
+  }
+  check(over.map { $0.x == 50 && $0.y == 60 } == true, "the pointer over the window comes to it, in its content's coordinates")
+  let after = ns.readText("/svc/windows/status") ?? ""
+  check(holds(after, "\nkeys ") && !holds(after, "\nkeys 0 "), "Radharc counts the keys it routed")
 }

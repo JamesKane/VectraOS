@@ -170,8 +170,12 @@ mc_blob_start:
     mrs     x10, cntfrq_el0
     movz    x11, #0xca00
     movk    x11, #0x3b9a, lsl #16            // 10^9
-    mul     x12, x9, x11
-    udiv    x12, x12, x10                    // now, in nanoseconds
+    udiv    x12, x9, x10                     // now, in nanoseconds: whole seconds first, the remainder times 10^9 fits 64 bits (the counter times 10^9 wraps after 295 s)
+    msub    x14, x12, x10, x9
+    mul     x12, x12, x11
+    mul     x14, x14, x11
+    udiv    x14, x14, x10
+    add     x12, x12, x14
     movz    x13, #0xc6c0
     movk    x13, #0x2d, lsl #16              // 3 ms = 3000000 = 0x2dc6c0
     add     x12, x12, x13                    // the deadline
@@ -182,8 +186,12 @@ mc_blob_start:
     svc     #0
     mov     x25, x0
     mrs     x9, cntvct_el0
-    mul     x9, x9, x11
-    udiv    x9, x9, x10                      // after the wait, in nanoseconds
+    udiv    x15, x9, x10                     // after the wait, in nanoseconds, the same way
+    msub    x14, x15, x10, x9
+    mul     x15, x15, x11
+    mul     x14, x14, x11
+    udiv    x14, x14, x10
+    add     x9, x15, x14
     cmp     x25, #0x15
     cset    x13, eq
     cmp     x9, x12
