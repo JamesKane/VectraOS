@@ -80,8 +80,26 @@ final class OnGone: @unchecked Sendable {
 /// Under the state's lock, but for `bell`.
 /// The theme tree: the theme in force, and the themes installed. (Ported with the themes.)
 final class ThemeTree: @unchecked Sendable {
-  func installed(_ name: String) -> Bool { false }
-  func settle(theme: String, highContrast: Bool, knobs: [(String, String)]) {}
+  let lock = Lock()
+  var control: ThemeControl
+  let state: State
+  init(state: State, control: ThemeControl) {
+    self.state = state
+    self.control = control
+  }
+  func installed(_ name: String) -> Bool { control.names.contains { same($0, name) } }
+  func settle(theme: String, highContrast: Bool, knobs: [(name: String, value: String)]) {
+    let changed = lock.withLock { () -> Bool in
+      do throws(ThemeCommandError) { return try control.settle(theme: theme, highContrast: highContrast, knobs: knobs) } catch { return false }
+    }
+    if changed { publish() }
+  }
+  /// The theme in force out to the decorations and the frame drawer.
+  func publish() {
+    let (theme, generation) = lock.withLock { (control.theme, control.generation) }
+    state.lock.withLock { state.setTheme(theme, generation: generation) }
+    state.wake()
+  }
 }
 
 final class Desk: @unchecked Sendable {

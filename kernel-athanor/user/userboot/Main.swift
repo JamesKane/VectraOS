@@ -420,7 +420,9 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64) {
     if whyRad != 0 { die(whyRad + 350, domain) }
     let rdServe = sys(Call.capCopy, rdEp.r1, rightReply | rightManage, rdChild.domain)
     if rdServe.status != 0 { die(0x9302, domain) }
-    if launch(rdChild, extra: rdServe.r1, args: ["radharc"]) != 0 { die(0x9301, domain) }
+    let rdBoot = sys(Call.capCopy, bootfs, 1 << 8, rdChild.domain)
+    if rdBoot.status != 0 { die(0x9305, domain) }
+    if launch(rdChild, extra: rdServe.r1, args: ["radharc"], bootfsHandle: rdBoot.r1) != 0 { die(0x9301, domain) }
     let (dskChild, whyDt) = spawn("athanor/desktop-test", me: domain, sched: sched.r1, faults: ep.r1)
     if whyDt != 0 { die(whyDt + 360, domain) }
     let rdCall = sys(Call.capCopy, rdEp.r1, rightCall | rightGrant, dskChild.domain)

@@ -59,9 +59,21 @@ foreach(_p ${ATHANOR_USER_PROGRAMS})
 endforeach()
 set(ATHANOR_USERBOOT ${CMAKE_BINARY_DIR}/athanor-userboot.elf)
 # A bootfs image (vx mkbootfs) of one real file, the kernel's own ELF: big enough to span pages, and a file the test can read back.
+# The faces Radharc draws frames with: the base theme names IBM Plex Sans and Mono.
+set(ATHANOR_FONT_ARGS "")
+file(GLOB _faces ${CMAKE_CURRENT_LIST_DIR}/../data/fonts/*/*.ttf ${CMAKE_CURRENT_LIST_DIR}/../data/fonts/*/*.otf)
+foreach(path ${_faces})
+  get_filename_component(file ${path} NAME)
+  get_filename_component(dir ${path} DIRECTORY)
+  get_filename_component(family ${dir} NAME)
+  list(APPEND ATHANOR_FONT_ARGS lib/fonts/${family}/${file}=${path})
+endforeach()
+foreach(theme platinum-indigo neon-tab)
+  list(APPEND ATHANOR_FONT_ARGS lib/theme/${theme}=${CMAKE_CURRENT_LIST_DIR}/../ui/theme/themes/${theme})
+endforeach()
 set(ATHANOR_BOOTFS ${CMAKE_BINARY_DIR}/athanor-bootfs.img)
 add_custom_command(OUTPUT ${ATHANOR_BOOTFS}
-  COMMAND ${VX} mkbootfs ${ATHANOR_BOOTFS} athanor/kernel.elf=${ATHANOR_BOARD_ELF} athanor/userboot=${CMAKE_BINARY_DIR}/athanor-userboot.elf athanor/hello=${CMAKE_BINARY_DIR}/athanor-hello.elf athanor/crash=${CMAKE_BINARY_DIR}/athanor-crash.elf athanor/floor=${CMAKE_BINARY_DIR}/athanor-floor.elf athanor/status=${CMAKE_BINARY_DIR}/athanor-status.elf athanor/nodecat=${CMAKE_BINARY_DIR}/athanor-nodecat.elf athanor/echod=${CMAKE_BINARY_DIR}/athanor-echod.elf athanor/echocall=${CMAKE_BINARY_DIR}/athanor-echocall.elf athanor/echocount=${CMAKE_BINARY_DIR}/athanor-echocount.elf athanor/nodesrv=${CMAKE_BINARY_DIR}/athanor-nodesrv.elf athanor/nodeget=${CMAKE_BINARY_DIR}/athanor-nodeget.elf athanor/cat=${CMAKE_BINARY_DIR}/athanor-cat.elf athanor/rc=${CMAKE_BINARY_DIR}/athanor-rc.elf athanor/hwprobe=${CMAKE_BINARY_DIR}/athanor-hwprobe.elf athanor/blkprobe=${CMAKE_BINARY_DIR}/athanor-blkprobe.elf athanor/taisced=${CMAKE_BINARY_DIR}/athanor-taisced.elf athanor/fbprobe=${CMAKE_BINARY_DIR}/athanor-fbprobe.elf athanor/pageuser=${CMAKE_BINARY_DIR}/athanor-pageuser.elf athanor/gfxprobe=${CMAKE_BINARY_DIR}/athanor-gfxprobe.elf athanor/dispatchtest=${CMAKE_BINARY_DIR}/athanor-dispatchtest.elf athanor/inputprobe=${CMAKE_BINARY_DIR}/athanor-inputprobe.elf athanor/radharc=${CMAKE_BINARY_DIR}/athanor-radharc.elf athanor/desktop-test=${CMAKE_BINARY_DIR}/athanor-desktop-test.elf
+  COMMAND ${VX} mkbootfs ${ATHANOR_BOOTFS} athanor/kernel.elf=${ATHANOR_BOARD_ELF} athanor/userboot=${CMAKE_BINARY_DIR}/athanor-userboot.elf athanor/hello=${CMAKE_BINARY_DIR}/athanor-hello.elf athanor/crash=${CMAKE_BINARY_DIR}/athanor-crash.elf athanor/floor=${CMAKE_BINARY_DIR}/athanor-floor.elf athanor/status=${CMAKE_BINARY_DIR}/athanor-status.elf athanor/nodecat=${CMAKE_BINARY_DIR}/athanor-nodecat.elf athanor/echod=${CMAKE_BINARY_DIR}/athanor-echod.elf athanor/echocall=${CMAKE_BINARY_DIR}/athanor-echocall.elf athanor/echocount=${CMAKE_BINARY_DIR}/athanor-echocount.elf athanor/nodesrv=${CMAKE_BINARY_DIR}/athanor-nodesrv.elf athanor/nodeget=${CMAKE_BINARY_DIR}/athanor-nodeget.elf athanor/cat=${CMAKE_BINARY_DIR}/athanor-cat.elf athanor/rc=${CMAKE_BINARY_DIR}/athanor-rc.elf athanor/hwprobe=${CMAKE_BINARY_DIR}/athanor-hwprobe.elf athanor/blkprobe=${CMAKE_BINARY_DIR}/athanor-blkprobe.elf athanor/taisced=${CMAKE_BINARY_DIR}/athanor-taisced.elf athanor/fbprobe=${CMAKE_BINARY_DIR}/athanor-fbprobe.elf athanor/pageuser=${CMAKE_BINARY_DIR}/athanor-pageuser.elf athanor/gfxprobe=${CMAKE_BINARY_DIR}/athanor-gfxprobe.elf athanor/dispatchtest=${CMAKE_BINARY_DIR}/athanor-dispatchtest.elf athanor/inputprobe=${CMAKE_BINARY_DIR}/athanor-inputprobe.elf athanor/radharc=${CMAKE_BINARY_DIR}/athanor-radharc.elf athanor/desktop-test=${CMAKE_BINARY_DIR}/athanor-desktop-test.elf ${ATHANOR_FONT_ARGS}
   DEPENDS vx ${VX} ${ATHANOR_BOARD_ELF} ${ATHANOR_USER_ELFS}
   COMMENT "Making the Athanor test bootfs")
 # The kernel command line the handoff carries (\croi\cmdline; the file ends in a newline, as croi's does).

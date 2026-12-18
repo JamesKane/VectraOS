@@ -561,3 +561,13 @@ func hexColor(_ p: UInt32) -> String {
 
 /// The console: Athanor's log (Embedded Swift's `print` wants a libc `putchar`).
 func print(_ text: String) { Log.write(text + "\n") }
+
+/// The faces in the boot image's lib/fonts/FAMILY/FACE.ttf (or .otf).
+func bootFaces(_ boot: Bootfs) -> [OpenType.Font] {
+  var out: [OpenType.Font] = []
+  for f in boot.files(prefix: "lib/fonts/") where f.name.utf8.reversed().starts(with: ".ttf".utf8.reversed())
+    || f.name.utf8.reversed().starts(with: ".otf".utf8.reversed()) {
+    if let font = try? OpenType.Font(boot.bytes(offset: f.offset, length: f.length)) { out.append(font) }
+  }
+  return out
+}

@@ -779,6 +779,7 @@ final class WindowState: @unchecked Sendable {
       $0.focused == t.focused && $0.zoomable == t.zoomable && $0.scale == t.scale && $0.title.utf8.elementsEqual(t.title.utf8)
     }
     ws.templates = ws.templates.filter { $0.focused != t.focused || $0.zoomable != t.zoomable } + [t]
+    scene.damageAll()  // the frame is drawn at the next latch
     wake()
   }
 

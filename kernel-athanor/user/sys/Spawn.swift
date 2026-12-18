@@ -134,3 +134,34 @@ extension Spawned {
         }
     }
 }
+
+extension Bootfs {
+    /// The names of the files whose names start with `prefix`, with each one's offset and length in the image.
+    public func files(prefix: String) -> [(name: String, offset: UInt64, length: UInt64)] {
+        guard size >= 16, ld32(base) == 0xA56D_3FF9 else { return [] }
+        let end = 16 + UInt64(ld32(base + 4))
+        var at: UInt64 = 16
+        var out: [(name: String, offset: UInt64, length: UInt64)] = []
+        let want = Array(prefix.utf8)
+        while at + 12 <= end {
+            let nameLength = UInt64(ld32(base + at)), dataLength = UInt64(ld32(base + at + 4)), dataOffset = UInt64(ld32(base + at + 8))
+            guard nameLength >= 1 else { break }
+            var bytes: [UInt8] = []
+            var i: UInt64 = 0
+            while i + 1 < nameLength { bytes.append(UInt8(truncatingIfNeeded: load8(base + at + 12 + i))); i += 1 }
+            if bytes.count >= want.count && bytes[..<want.count].elementsEqual(want) {
+                out.append((String(decoding: bytes, as: UTF8.self), dataOffset, dataLength))
+            }
+            at += (12 + nameLength + 3) & ~3
+        }
+        return out
+    }
+
+    /// A file's bytes, copied.
+    public func bytes(offset: UInt64, length: UInt64) -> [UInt8] {
+        var out = [UInt8](repeating: 0, count: Int(length))
+        var i = 0
+        while i < out.count { out[i] = UInt8(truncatingIfNeeded: load8(base + offset + UInt64(i))); i += 1 }
+        return out
+    }
+}

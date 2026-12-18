@@ -53,6 +53,13 @@ func radharcMain(_ started: inout Started) throws(Status) {
   }
   let tree = Tree()
   state.tree = tree
+  if let image = started.take(HandleType.bootfs), let boot = try? Bootfs.map(image.release(), me: Process.own) {
+    let faces = bootFaces(boot)
+    Log.write("athanor: radharc: \(faces.count) faces\n")
+    let themes = ThemeTree(state: state, control: ThemeControl(preferred: "platinum-indigo", installed: boot.files(prefix: "lib/theme/").map { (String(decoding: Array($0.name.utf8.dropFirst(10)), as: UTF8.self), boot.bytes(offset: $0.offset, length: $0.length)) }))
+    state.lock.withLock { state.faces = faces; state.desk.themes = themes }
+    themes.publish()
+  }
   _ = try Thread.spawn { runLatch(state) }
   _ = try Thread.spawn { state.flusher.run() }
   state.lock.withLock { state.wake() }

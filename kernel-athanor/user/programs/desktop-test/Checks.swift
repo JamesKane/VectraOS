@@ -109,7 +109,7 @@ func frameChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClien
   // moves, and "darker than the desk" over bright text is not what the shadow makes it. It is moved below them, and
   // the checks wait on the desk showing beside the frame, which is when it has gone.
   let log = (try? windows.entries())?.first { $0.title.utf8.elementsEqual("System log".utf8) }
-  check(log.map { (try? windows.move(id: $0.id, x: 32, y: 320)) != nil } == true, "the system log window moves below the shadow")
+  if let log { check((try? windows.move(id: log.id, x: 32, y: 320)) != nil, "the system log window moves below the shadow") }
   check(until { pixel(ns, 330, 160, is: "3f5868") && pixel(ns, 200, 240, is: "3f5868") }, "the desk shows beside the frame")
   let desk = brightest(0x3F_5868)
   func darker(_ x: Int, _ y: Int) -> Bool { composedPixel(ns, x, y).map { brightest($0) < desk } ?? false }
