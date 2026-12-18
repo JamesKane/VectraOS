@@ -28,6 +28,8 @@ public struct CounterHandles: ~Copyable {
     public var memory: Handle
     public var signal: Handle
     public init(memory: consuming Handle, signal: consuming Handle) { self.memory = memory; self.signal = signal }
+    /// The two handles taken out (a field of another module's ~Copyable struct can't be consumed alone).
+    public consuming func take(memory m: inout Handle?, signal s: inout Handle?) { m = .some(memory); s = .some(signal) }
 }
 
 public struct Counter: ~Copyable {

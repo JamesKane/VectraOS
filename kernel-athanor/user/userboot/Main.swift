@@ -414,11 +414,22 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64) {
     log("athanor: userboot: debug stopped a thread, read and wrote its memory, and resumed it\n")
     _ = sys(Call.domainKill, spinner.domain, 0x55)
     if exitCode(of: spinner.domain) != 0x55 { die(0x910d, domain) }
+    let rdEp = sys(Call.endpointCreate)
+    if rdEp.status != 0 { die(0x9300, domain) }
     let (rdChild, whyRad) = spawn("athanor/radharc", me: domain, sched: sched.r1, faults: ep.r1, authority: 5)
     if whyRad != 0 { die(whyRad + 350, domain) }
-    if launch(rdChild, args: ["radharc", "once"]) != 0 { die(0x9301, domain) }
-    let rdExit = exitCode(of: rdChild.domain)
-    if rdExit != 0 { die(0xb000 + rdExit, domain) }
+    let rdServe = sys(Call.capCopy, rdEp.r1, rightReply | rightManage, rdChild.domain)
+    if rdServe.status != 0 { die(0x9302, domain) }
+    if launch(rdChild, extra: rdServe.r1, args: ["radharc"]) != 0 { die(0x9301, domain) }
+    let (dskChild, whyDt) = spawn("athanor/desktop-test", me: domain, sched: sched.r1, faults: ep.r1)
+    if whyDt != 0 { die(whyDt + 360, domain) }
+    let rdCall = sys(Call.capCopy, rdEp.r1, rightCall | rightGrant, dskChild.domain)
+    if rdCall.status != 0 { die(0x9303, domain) }
+    if launch(dskChild, args: ["desktop-test"], names: ["/svc/windows"], mounts: [rdCall.r1]) != 0 { die(0x9304, domain) }
+    let dtExit2 = exitCode(of: dskChild.domain)
+    if dtExit2 != 0 { die(0xb000 + dtExit2, domain) }
+    _ = sys(Call.domainKill, rdChild.domain, 0x58)
+    if exitCode(of: rdChild.domain) != 0x58 { die(0x9305, domain) }
     let (gfx, whyG) = spawn("athanor/gfxprobe", me: domain, sched: sched.r1, faults: ep.r1, authority: 5)
     if whyG != 0 { die(whyG + 340, domain) }
     if launch(gfx) != 0 { die(0x9201, domain) }

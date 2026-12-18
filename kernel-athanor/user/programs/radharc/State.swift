@@ -87,14 +87,27 @@ final class ImageState: @unchecked Sendable {
 final class InputOut: @unchecked Sendable {
   let mapping: Mapping
   var ring: InputProducer
-  let doorbell: Counter
-  init?(mapping: consuming Mapping, doorbell: consuming Counter) {
+  let doorbell: Handle
+  /// The doorbell's word: in the input Memory after the ring.
+  let word: UInt64
+  /// The marker word, for telling a token's Memory from others.
+  let marker: UInt64
+  var markers: UInt64 = 0
+  init?(mapping: consuming Mapping, doorbell: consuming Handle) {
     guard unsafe WindowInput.create(mapping.address), let ring = unsafe InputProducer(attaching: mapping.address) else {
       return nil
     }
+    word = mapping.base + UInt64(WindowInput.doorbellOffset)
+    marker = mapping.base + UInt64(WindowInput.markerOffset)
     self.ring = ring
     self.mapping = mapping
     self.doorbell = doorbell
+  }
+
+  /// Rings the client: adds to the doorbell's word and raises its Signal.
+  func bell() {
+    _ = ath_add64(word, 1)
+    try? Signal.raise(doorbell, 1)
   }
 }
 
@@ -137,6 +150,8 @@ final class WindowState: @unchecked Sendable {
   var images: [ImageState] = []
   let io: InputOut
   var server: UInt64 = 0
+  /// Its node (the protocol its session speaks).
+  var node: UInt64 = 0
   var pending: [RadharcIPC.Configure] = []
   /// Each configure's scale (D203), by its sequence, and whether the client asked to hear them (`acceptScaling`); the
   /// scaling of the configure in force is told once when it asks.
@@ -192,11 +207,11 @@ final class WindowState: @unchecked Sendable {
     self.io = io
   }
   func deliver(_ e: InputEvent) {
-    if io.ring.push(e) { try? io.doorbell.add(1) }
+    if io.ring.push(e) { io.bell() }
   }
   /// The prompt or the lock took the input: nothing this window had held is held.
   func takeAway() {
-    if io.ring.takeAway(time: Clock.monotonic()) { try? io.doorbell.add(1) }
+    if io.ring.takeAway(time: Clock.monotonic()) { io.bell() }
   }
 }
 
@@ -210,8 +225,16 @@ final class WindowState: @unchecked Sendable {
   var frames = 0
   var probe = (x: 0, y: 0)
   /// Tells the window server `id` it has events to send (set by the server; the dispatcher of Croi did this).
-  var notify: (UInt64) -> Void = { _ in }
-  func dropServer(_ id: UInt64) {}
+  func notify(_ id: UInt64) { flusher.notify(id) }
+  func dropServer(_ id: UInt64) { flusher.drop(id) }
+  /// The tree this program serves, its sessions' events' thread, and what each node of a session speaks (Server.swift).
+  var tree: Tree!
+  let flusher: Flusher = try! Flusher()
+  var routes: [RouteInfo] = []
+  let routesLock = Lock()
+  var markers: UInt64 = 0
+  /// A window that stands for none: what a request on an ended window finds.
+  lazy var dead: WindowState = WindowState(id: 0, io: InputOut(mapping: try! Mapping(try! Memory.create(pages: UInt64(WindowInput.memoryBytes / 4096)), length: UInt64(WindowInput.memoryBytes)), doorbell: try! Signal.create())!)
   /// Added to when there's something for the next vblank.
   let work: Counter
   /// The latch thread's vblanks, the display's where it says (D214).

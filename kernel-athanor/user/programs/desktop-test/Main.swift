@@ -1,0 +1,134 @@
+// [BM] desktop-test on Athanor (the native desktop-test of Croi's Radharc, ported in the order Radharc's steps land): Radharc on the boot
+// framebuffer as its first clients see it. It opens a window, places it, presents a solid layer and an image over it, and looks at the screen
+// through Radharc's `pixel`.
+import IPC
+import Node
+import Radharc
+import Sys
+
+nonisolated(unsafe) var checks = 0
+nonisolated(unsafe) var failures = 0
+
+func check(_ condition: Bool, _ name: StaticString) {
+  checks += 1
+  if !condition {
+    failures += 1
+    Log.write("athanor: desktop-test: FAILED: \(name)\n")
+  }
+}
+
+/// Whether `text` holds `part` (bytes).
+func holds(_ text: String, _ part: String) -> Bool {
+  let t = Array(text.utf8), p = Array(part.utf8)
+  guard p.count <= t.count else { return false }
+  for i in 0...(t.count - p.count) where Array(t[i..<i + p.count]) == p { return true }
+  return false
+}
+
+/// Whether the composed pixel at (x, y) is `rgb`, as Radharc's `pixel` reads it (compared as bytes: String's == needs Unicode tables).
+func pixel(_ ns: Namespace, _ x: Int, _ y: Int, is rgb: String) -> Bool {
+  guard var p = try? ns.open("/svc/windows/pixel"), (try? p.writeText("\(x) \(y)")) != nil, let text = try? p.readText() else { return false }
+  return text.utf8.filter { $0 != 0x0A }.elementsEqual(rgb.utf8)
+}
+
+/// Waits for `want` in the window's events, up to `seconds`.
+func waitFor(_ client: inout RadharcIPC.WindowClient, seconds: Int64, _ want: (RadharcIPC.WindowEvent) -> Bool) -> Bool {
+  let deadline = Clock.monotonic() + seconds * 1_000_000_000
+  while let e = try? client.nextEvent(deadline: deadline) {
+    if want(e) { return true }
+  }
+  return false
+}
+
+/// An image the client draws into: its Memory mapped, and the fence it raises.
+final class SharedImage {
+  let mapping: Mapping
+  let fence: Counter
+  init(mapping: consuming Mapping, fence: consuming Counter) { self.mapping = mapping; self.fence = fence }
+}
+
+/// Image `id` of `width` by `height`, its pixels filled by `fill`, added to `window`.
+func addImage(_ window: inout RadharcIPC.WindowClient, id: UInt32, width: Int, height: Int, fill: (Int) -> UInt32) -> SharedImage? {
+  let bytes = width * height * 4
+  guard let memory = try? Memory.create(pages: UInt64((bytes + 4095) / 4096)), let mapping = try? Mapping(memory, length: UInt64(bytes)),
+    let fence = try? Counter.create(), let theirs = try? fence.duplicate(), let shared = try? memory.copy(Rights.mapRead | Rights.grant)
+  else { return nil }
+  var fenceMemory: Handle?, fenceSignal: Handle?
+  theirs.take(memory: &fenceMemory, signal: &fenceSignal)
+  guard let fm = fenceMemory, let fs = fenceSignal else { return nil }
+  let p = unsafe mapping.address.assumingMemoryBound(to: UInt32.self)
+  for i in 0..<(width * height) { unsafe p[i] = fill(i) }
+  let added = (try? window.addImage(id: id, vmo: shared, width: UInt32(width), height: UInt32(height), stride: UInt32(width),
+                                    fence: fm, signal: fs)) != nil
+  return added ? SharedImage(mapping: mapping, fence: fence) : nil
+}
+
+func run(_ started: inout Started) throws(Status) {
+  let ns: Namespace
+  do throws(NamespaceError) { ns = try Namespace(&started) } catch { Process.fail("desktop-test: FAILED: no namespace") }
+  let status = ns.readText("/svc/windows/status") ?? ""
+  Log.write("athanor: desktop-test: radharc: \(status)")
+  check(holds(status, "display framebuffer "), "Radharc is on the boot framebuffer")
+
+  guard let cap = try? ns.connect("/svc/windows/compositor"), let session = try? IPCSession.attach(to: cap) else {
+    Process.fail("desktop-test: FAILED: /svc/windows/compositor")
+  }
+  var compositor = RadharcIPC.CompositorClient(session: session)
+  let screen = try? compositor.screen()
+  check(screen.map { $0.width >= 640 && $0.height >= 480 } == true, "the screen is the framebuffer's")
+  let (w, h) = (200, 120)
+  guard let opened = try? compositor.open(title: "desktop-test", width: UInt32(w), height: UInt32(h)) else {
+    Process.fail("desktop-test: FAILED: a window opens")
+  }
+  var windowCap: Handle?, inputMemory: Handle?, doorbell: Handle?
+  let first = opened.take(window: &windowCap, input: &inputMemory, doorbell: &doorbell)
+  guard let wcap = windowCap, let wsession = try? IPCSession.attach(to: wcap) else { Process.fail("desktop-test: FAILED: its window's session") }
+  var window = RadharcIPC.WindowClient(session: wsession)
+  check(first.width == UInt32(w) && first.height == UInt32(h) && first.focused, "its first configure: its size, focused")
+  check((try? window.place(x: 100, y: 100)) != nil, "it places itself")
+  // An image of 40 by 20, its first row red, the rest green.
+  let image = addImage(&window, id: 1, width: 40, height: 20) { $0 < 40 ? 0x00FF_0000 : 0x0000_FF00 }
+  check(image != nil, "it adds an image")
+  try? image?.fence.add(1)
+  let all = RadharcIPC.Area(x: 0, y: 0, width: Int32(w), height: Int32(h))
+  let presented = (try? window.present(
+    seq: first.seq, width: UInt32(w), height: UInt32(h),
+    layers: [RadharcIPC.Layer(image: 0, color: 0x0033_6699, area: all),
+             RadharcIPC.Layer(image: 1, color: 0, area: RadharcIPC.Area(x: 10, y: 10, width: 40, height: 20))],
+    damage: [], acquire: 1, number: 1)) != nil
+  check(presented, "it presents")
+  var credits: UInt32 = 0
+  check(waitFor(&window, seconds: 10) { e in
+    if case .frame(let f) = e, f.presented == 1 {
+      credits = f.credits
+      return true
+    }
+    return false
+  }, "a frame for its present")
+  check(credits == 1, "the frame gives its credit back")
+  // Where it is now, from the list: its content at 100, 100.
+  let list = ns.readText("/svc/windows/list") ?? ""
+  Log.write("athanor: desktop-test: the list: \(list)")
+  if list.utf8.isEmpty {
+    if var f = try? ns.open("/svc/windows/list") {
+      do { let t = try f.readText(); Log.write("athanor: desktop-test: reopened: \(t)\n") } catch { Log.write("athanor: desktop-test: list error\n") }
+    }
+  }
+  Log.write("athanor: desktop-test: status now: \(ns.readText("/svc/windows/status") ?? "none")")
+  check(holds(list, " 100 100 200 120 focused desktop-test\n"), "the list has it where it placed itself, focused")
+  check(pixel(ns, 150, 180, is: "336699"), "the solid layer is on the screen")
+  check(pixel(ns, 110, 110, is: "ff0000") && pixel(ns, 149, 110, is: "ff0000"), "the image's first row")
+  check(pixel(ns, 120, 125, is: "00ff00"), "the image's second color")
+  _ = consume window
+  Log.write("athanor: desktop-test: \(checks - failures) of \(checks) checks passed\n")
+  Process.exit(failures == 0 ? 0 : 1)
+}
+
+@_cdecl("user_main")
+public func userMain(_ startup: UInt64, _ unused: UInt64) {
+  do {
+    var started = try Startup.run(at: startup)
+    try run(&started)
+  } catch { Process.exit(0xe000 | UInt64(error.rawValue)) }
+  Process.exit(0)
+}

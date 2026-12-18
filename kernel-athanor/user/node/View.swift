@@ -240,3 +240,13 @@ final class ChannelMap: @unchecked Sendable {
     if let c = table[session] { table[session] = nil; c.closed() }
   }
 }
+
+extension Tree {
+  /// A service node that no directory holds, for a protocol of its own (a window's): capabilities for it are minted by `IPCService.mint`.
+  public func makeDetached() -> TreeNode {
+    enter(); defer { leave() }
+    let n = TreeNode(id: UInt64(nodes.count), name: "", kind: .service, parent: 0, content: nil)
+    nodes.append(n)
+    return n
+  }
+}

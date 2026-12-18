@@ -335,8 +335,8 @@ public enum RadharcIPC {
   public struct Opened: ~Copyable {
     /// The window's channel (Window).
     public var window: Handle
-    /// Its input ring's VMO (WindowInput), and the counter Radharc adds to
-    /// when the client sleeps on the ring: its doorbell.
+    /// Its input ring's Memory (WindowInput; the doorbell's word is in it, `WindowInput.doorbellOffset`), and the Signal Radharc
+    /// raises (bit 0) after adding to that word when the client sleeps on the ring: its doorbell.
     public var input: Handle
     public var doorbell: Handle
     public var first: Configure
@@ -348,27 +348,6 @@ public enum RadharcIPC {
     }
   }
 
-  /// A view: its channel (Window), input and first configure as a
-  /// window's, and its token.
-  public struct OpenedView: ~Copyable {
-    public var window: Handle
-    public var input: Handle
-    public var doorbell: Handle
-    public var first: Configure
-    /// What a window embeds it by (`Window.embed`): a channel end, whose
-    /// peer Radharc keeps. It can't be duplicated: give it whole.
-    public var token: Handle
-    public init(window: consuming Handle, input: consuming Handle, doorbell: consuming Handle, first: Configure,
-                token: consuming Handle)
-    {
-      self.window = window
-      self.input = input
-      self.doorbell = doorbell
-      self.first = first
-      self.token = token
-    }
-  }
-
   public protocol Compositor {
     func screen() -> ScreenInfo
     /// A window whose content is `width` by `height` logical pixels (that many device pixels at 100%, and
@@ -376,17 +355,19 @@ public enum RadharcIPC {
     /// a corner: the first in the middle of what the panels leave of that output, the next ones cascaded.
     func open(title: String, width: UInt32, height: UInt32) throws(WindowError) -> Opened
     /// A view, `width` by `height` device pixels until embedded: a window's
-    /// protocol and input, shown only where a window embeds its token.
-    func openView(title: String, width: UInt32, height: UInt32) throws(WindowError) -> OpenedView
+    /// protocol and input, shown only where a window embeds its token: a read-only copy of the `input` Memory.
+    func openView(title: String, width: UInt32, height: UInt32) throws(WindowError) -> Opened
   }
 
   public protocol Window {
     func setTitle(_ title: String)
-    /// Image `id`: `width` by `height` 32-bit 0x00RRGGBB pixels in `vmo`,
+    /// Image `id`: `width` by `height` 32-bit 0x00RRGGBB pixels in `vmo` (a Memory), its fence one page of Memory (word 0 the acquire
+    /// counter the client raises once it has drawn, word 1 the release counter the compositor raises) and the Signal (bits 0 and 1) that wakes
+    /// whoever waits on either,
     /// `stride` pixels a row, sRGB, opaque until tagged (`tagImage`). A `vmo` that is resizable, discardable or
     /// pager-backed is refused, as `invalid`: the compositor reads the pixels where they lie and must not fault.
-    func addImage(id: UInt32, vmo: consuming Handle, width: UInt32, height: UInt32, stride: UInt32, acquire: consuming Handle,
-                  release: consuming Handle) throws(WindowError)
+    func addImage(id: UInt32, vmo: consuming Handle, width: UInt32, height: UInt32, stride: UInt32, fence: consuming Handle,
+                  signal: consuming Handle) throws(WindowError)
     func removeImage(id: UInt32)
     /// What image `id`'s pixels mean, from its next present on: with alpha,
     /// their top byte is it. A transfer or primaries other than sRGB's is
@@ -878,21 +859,6 @@ extension RadharcIPC.Opened {
   public consuming func takeWindow() -> Handle { window }
 }
 
-extension RadharcIPC.OpenedView {
-  /// A window's opening as a view's, with its token.
-  public init(opened: consuming RadharcIPC.Opened, token: consuming Handle) {
-    self.init(window: opened.window, input: opened.input, doorbell: opened.doorbell, first: opened.first, token: token)
-  }
-
-  /// The view's channel taken out, and its token into `token` (duplicate
-  /// the input and doorbell first). Neither can be duplicated, and a
-  /// noncopyable tuple can't carry both.
-  public consuming func takeWindow(token: inout Handle?) -> Handle {
-    token = .some(self.token)
-    return window
-  }
-}
-
 extension RadharcIPC.WorkspaceInfo {
   public static func == (a: Self, b: Self) -> Bool {
     a.number == b.number && a.mode == b.mode && a.current == b.current && a.windows == b.windows
@@ -903,5 +869,16 @@ extension RadharcIPC.WorkspaceInfo {
 extension RadharcIPC.LayoutChange {
   public static func == (a: Self, b: Self) -> Bool {
     a.order == b.order && a.focused == b.focused && a.params.utf8.elementsEqual(b.params.utf8)
+  }
+}
+
+extension RadharcIPC.Opened {
+  /// The window's capability, input Memory and doorbell taken out (a field of another module's ~Copyable struct can't be consumed alone); the
+  /// first configure comes back.
+  public consuming func take(window w: inout Handle?, input i: inout Handle?, doorbell d: inout Handle?) -> RadharcIPC.Configure {
+    w = .some(window)
+    i = .some(input)
+    d = .some(doorbell)
+    return first
   }
 }
