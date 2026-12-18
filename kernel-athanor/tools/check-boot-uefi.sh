@@ -15,24 +15,40 @@ done
 esp="$1"; edk2="$2"; cores="$3"; shift 3
 limit="${ATHANOR_BOOT_SECONDS:-120}"
 work="$(mktemp -d)"; log="$work/console.log"; qpid=""
-trap '[ -n "$qpid" ] && kill "$qpid" 2>/dev/null; rm -rf "$work"' EXIT
+trap '[ -n "$qpid" ] && kill "$qpid" 2>/dev/null; [ -n "${ipid:-}" ] && kill "$ipid" 2>/dev/null; rm -rf "$work"' EXIT
 : >"$log"
 data="${ATHANOR_DISK:-$work/data.img}"
 [ -e "$data" ] || truncate -s 16M "$data"
 if [ "${ATHANOR_ARCH:-arm64}" = "amd64" ]; then
   cp "$edk2/ovmf/OVMF_VARS.fd" "$work/vars.raw"
   qemu-system-x86_64 -machine q35 -accel tcg -cpu max -smp "$cores" -m 6G \
-    -display none -monitor none -serial "file:$log" -no-reboot \
+    -display none -monitor none -qmp "unix:$work/qmp.sock,server=on,wait=off" -serial "file:$log" -no-reboot \
     -drive "if=pflash,format=raw,readonly=on,file=$edk2/ovmf/OVMF_CODE.fd" -drive "if=pflash,format=raw,file=$work/vars.raw" \
-    -drive "if=none,format=raw,file=fat:rw:$esp,id=esp" -device virtio-blk-pci,drive=esp -device edu -drive "if=none,format=raw,file=$data,id=d0" -device virtio-blk-pci,drive=d0 >/dev/null 2>&1 &
+    -drive "if=none,format=raw,file=fat:rw:$esp,id=esp" -device virtio-blk-pci,drive=esp -device edu -drive "if=none,format=raw,file=$data,id=d0" -device virtio-blk-pci,drive=d0 -device virtio-keyboard-pci,id=kbd0 -device virtio-tablet-pci,id=tab0 >/dev/null 2>"${ATHANOR_QEMU_ERR:-/dev/null}" &
 else
   cp "$edk2/aarch64/vars-template-pflash.raw" "$work/vars.raw"
   qemu-system-aarch64 -machine virt,acpi=on,gic-version=3,virtualization=on -accel tcg -cpu max -smp "$cores" -m 6G \
-    -display none -monitor none -serial "file:$log" -no-reboot \
+    -display none -monitor none -qmp "unix:$work/qmp.sock,server=on,wait=off" -serial "file:$log" -no-reboot \
     -drive "if=pflash,format=raw,readonly=on,file=$edk2/aarch64/QEMU_EFI-pflash.raw" -drive "if=pflash,format=raw,file=$work/vars.raw" \
-    -drive "if=none,format=raw,file=fat:rw:$esp,id=esp" -device virtio-blk-pci,drive=esp -device edu -device ramfb -drive "if=none,format=raw,file=$data,id=d0" -device virtio-blk-pci,drive=d0 >/dev/null 2>&1 &
+    -drive "if=none,format=raw,file=fat:rw:$esp,id=esp" -device virtio-blk-pci,drive=esp -device edu -device ramfb -drive "if=none,format=raw,file=$data,id=d0" -device virtio-blk-pci,drive=d0 -device virtio-keyboard-pci,id=kbd0 -device virtio-tablet-pci,id=tab0 >/dev/null 2>"${ATHANOR_QEMU_ERR:-/dev/null}" &
 fi
 qpid=$!
+# Input for inputprobe: once it says it is ready, the host presses and releases "a" on the keyboard and moves and clicks the tablet's pointer, through QMP
+# (events are queued by the device either way; nothing here is timed).
+inject() {
+  local n=0
+  while [ "$n" -lt $((limit * 10)) ] && ! { tr -d '\r' <"$log" | grep -q "^athanor: inputprobe: ready$"; }; do sleep 0.1; n=$((n + 1)); done
+  [ -S "$work/qmp.sock" ] || return
+  {
+    echo '{"execute":"qmp_capabilities"}'; sleep 1
+    echo '{"execute":"input-send-event","arguments":{"events":[{"type":"key","data":{"down":true,"key":{"type":"qcode","data":"a"}}}]}}'
+    echo '{"execute":"input-send-event","arguments":{"events":[{"type":"key","data":{"down":false,"key":{"type":"qcode","data":"a"}}}]}}'
+    echo '{"execute":"input-send-event","arguments":{"events":[{"type":"abs","data":{"axis":"x","value":12000}},{"type":"abs","data":{"axis":"y","value":20000}},{"type":"btn","data":{"down":true,"button":"left"}}]}}'
+    sleep 2
+  } | nc -U "$work/qmp.sock" >/dev/null 2>&1
+}
+inject &
+ipid=$!
 if [ -n "$bootfs" ]; then
   size=$(wc -c <"$bootfs" | tr -d ' ')
   head=$(od -An -tx4 -N4 "$bootfs" | tr -d ' ')
@@ -54,4 +70,4 @@ while [ "$i" -lt $((limit * 10)) ]; do
   kill -0 "$qpid" 2>/dev/null || break
   sleep 0.1; i=$((i + 1))
 done
-echo "FAIL: not every pattern appeared in ${limit}s ($*); console tail:"; tr -d '\r' <"$log" | tail -12; exit 1
+echo "FAIL: not every pattern appeared in ${limit}s ($*); console tail:"; tr -d '\r' <"$log" | tail -"${ATHANOR_TAIL:-12}"; exit 1

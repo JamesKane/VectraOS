@@ -342,6 +342,12 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64) {
     if dtStart != 0 { die(dtStart + 300, domain) }
     let dtExit = exitCode(of: dtChild.domain)
     if dtExit != 0 { die(0xa000 + dtExit, domain) }
+    let (ipChild, whyI) = spawn("athanor/inputprobe", me: domain, sched: sched.r1, faults: ep.r1, authority: 5)
+    if whyI != 0 { die(whyI + 310, domain) }
+    let ipStart = launch(ipChild)
+    if ipStart != 0 { die(ipStart + 320, domain) }
+    let ipExit = exitCode(of: ipChild.domain)
+    if ipExit != 0 { die(0xb000 + ipExit, domain) }
     // Paged and resizable memory: userboot is the pager of a Paged memory; its child reads two pages and the pager hears of each once.
     let mapRW: UInt64 = (1 << 8) | (1 << 9)
     let pg = sys(Call.endpointCreate)

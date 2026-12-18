@@ -12,7 +12,7 @@ case "$arch" in
   *) echo "unknown arch $arch" >&2; exit 2 ;;
 esac
 ipc=0; echo=0; node=0; fdio=0; rcmod=0; virtio=0
-case "$prog" in hwprobe|blkprobe|taisced) virtio=1 ;; esac
+case "$prog" in hwprobe|blkprobe|taisced|inputprobe) virtio=1 ;; esac
 case "$prog" in echod|echocall|echocount) ipc=1; echo=1 ;; dispatchtest) ipc=1 ;; nodeprobe|nodesrv|nodeget) ipc=1; node=1 ;; cat) ipc=1; node=1; fdio=1 ;; rc) ipc=1; node=1; fdio=1; rcmod=1 ;; esac
 case "$prog" in userboot) main="$here/user/userboot/Main.swift" ;; *) main="$here/user/programs/$prog/Main.swift" ;; esac
 lib="$here/user/lib"
@@ -31,6 +31,10 @@ if [ "$virtio" = 1 ]; then
   if [ "$prog" = blkprobe ] || [ "$prog" = taisced ]; then
     "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name VirtioBlk -emit-module -emit-module-path "$tmp/VirtioBlk.swiftmodule" -c "$here"/user/virtioblk/*.swift -o "$tmp/virtioblk.o"
     objs+=("$tmp/virtioblk.o")
+  fi
+  if [ "$prog" = inputprobe ]; then
+    "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name VirtioInput -emit-module -emit-module-path "$tmp/VirtioInput.swiftmodule" -c "$here"/user/virtioinput/*.swift -o "$tmp/virtioinput.o"
+    objs+=("$tmp/virtioinput.o")
   fi
   if [ "$prog" = taisced ]; then
     "$tc/clang" -target $triple ${cextra[@]+"${cextra[@]}"} -ffreestanding -O2 -I "$here/../crypto/accel/include" -c "$here/user/taisce/td_aes_stub.c" -o "$tmp/td_aes_stub.o"
