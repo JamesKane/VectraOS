@@ -7,11 +7,12 @@
 //   mount PATH SERVICE  the service's tree is mounted at PATH in its namespace (the service starts first)
 //   authority N         the domain authority bits (1 log, 2 mint-exec, 4 hardware); at most the launcher's own, 1 if missing
 //   stack PAGES         stack pages (lazily filled), 4 if missing        bootfs / log   the boot image or the system log, read only
+//   restart POLICY      never (the default), on-failure or always; 5 ends within 30 seconds leave it failed
 //   until               its end ends the launch
 import Sys
 import Directives
 
-let known: [StaticString] = ["service", "program", "arg", "export", "mount", "authority", "stack", "bootfs", "log", "until"]
+let known: [StaticString] = ["service", "program", "arg", "export", "mount", "authority", "stack", "restart", "bootfs", "log", "until"]
 
 struct Mount { var path: String; var service: String; var line: Int }
 
@@ -27,12 +28,15 @@ struct Manifest {
     var wantsBootfs = false
     var wantsLog = false
     var until = false
+    var restart = 0                    // 0 never, 1 on-failure, 2 always
 }
 
 struct Running {
     var manifest: Int
     var domain: UInt64 = 0
     var endpoint: UInt64 = 0          // the service's endpoint (the launcher's handle, REPLY|MANAGE|CALL|GRANT)
+    var state = 0                     // 0 running, 1 ended for good, 2 left failed
+    var times: [UInt64] = []          // when it ended, within the restart window
 }
 
 func number(_ text: String) -> UInt64? {
@@ -55,6 +59,7 @@ func parse(_ bytes: [UInt8], file: String) throws(DirectiveError) -> Manifest {
         else if d.is("mount") { try need(2); m.mounts.append(Mount(path: a[0], service: a[1], line: d.line)) }
         else if d.is("authority") { try need(1); guard let n = number(a[0]), n < 8 else { throw DirectiveError("\(file):\(d.line): authority is 0 to 7") }; m.authority = n }
         else if d.is("stack") { try need(1); guard let n = number(a[0]), n >= 4, n <= 1024 else { throw DirectiveError("\(file):\(d.line): stack is 4 to 1024 pages") }; m.stack = n }
+        else if d.is("restart") { try need(1); if same(a[0], "never") { m.restart = 0 } else if same(a[0], "on-failure") { m.restart = 1 } else if same(a[0], "always") { m.restart = 2 } else { throw DirectiveError("\(file):\(d.line): restart is never, on-failure or always") } }
         else if d.is("bootfs") { try need(0); m.wantsBootfs = true }
         else if d.is("log") { try need(0); m.wantsLog = true }
         else if d.is("until") { try need(0); m.until = true }
@@ -102,41 +107,38 @@ func same(_ a: String, _ b: String) -> Bool { a.utf8.elementsEqual(b.utf8) }
 
 func say(_ text: String) { Log.write("athanor: launcher: " + text + "\n") }
 
-func run(_ started: inout Started) throws -> UInt64 {
-    guard let image = started.take(HandleType.bootfs) else { return 0xe001 }
-    let imageRaw = image.release()
-    let bootfs = try Bootfs.map(imageRaw, me: Process.own)
-    let logRaw = started.take(HandleType.log)?.release() ?? 0
+final class Launch {
     var all: [Manifest] = []
-    for f in bootfs.files(prefix: "athanor/manifests/") {
-        do throws(DirectiveError) { all.append(try parse(bootfs.bytes(offset: f.offset, length: f.length), file: f.name)) }
-        catch { say("\(error)"); return 0xe010 }
-    }
-    let (list, problem) = order(all)
-    if let problem { say(problem); return 0xe011 }
-    say("starting \(list.count) services")
     var running: [Running] = []
-    var untilAt = -1
-    for i in list {
-        let m = all[i]
-        var r = Running(manifest: i)
+    var bootfs: Bootfs
+    var imageRaw: UInt64
+    var logRaw: UInt64
+    init(bootfs: Bootfs, imageRaw: UInt64, logRaw: UInt64) { self.bootfs = bootfs; self.imageRaw = imageRaw; self.logRaw = logRaw }
+
+    func slot(_ service: String) -> Int? {
+        var j = 0
+        while j < running.count { if same(all[running[j].manifest].service, service) { return j }; j += 1 }
+        return nil
+    }
+
+    /// Starts running[at]'s service (a new domain; its endpoint, if it exports one, is made the first time and kept, so what others hold
+    /// stays valid). Returns a nonzero launcher code if it can't.
+    func start(_ at: Int) -> UInt64 {
+        let m = all[running[at].manifest]
         let child: Spawned
         do throws(Status) { child = try Spawn.load(bootfs, m.program, me: Process.own, sched: Process.sched, authority: m.authority, stackPages: m.stack) }
         catch { say("\(m.service): can't load \(m.program) (status \(error.rawValue))"); return 0xe020 }
-        r.domain = child.domain
+        running[at].domain = child.domain
         var block = StartupBuilder()
         block.args = [m.service] + m.args
         do throws(Status) {
             var served: UInt64 = 0
             if m.exports {
-                let ep = sys(Call.endpointCreate); try ep.check()
-                r.endpoint = ep.r1
-                served = try child.give(ep.r1, rights: Rights.reply.bits | Rights.manage.bits)
+                if running[at].endpoint == 0 { let ep = sys(Call.endpointCreate); try ep.check(); running[at].endpoint = ep.r1 }
+                served = try child.give(running[at].endpoint, rights: Rights.reply.bits | Rights.manage.bits)
             }
             for k in m.mounts {
-                var j = 0
-                while j < running.count { if same(all[running[j].manifest].service, k.service) { break }; j += 1 }
-                guard j < running.count, running[j].endpoint != 0 else { say("\(m.file):\(k.line): '\(k.service)' exports no tree"); return 0xe012 }
+                guard let j = slot(k.service), running[j].endpoint != 0 else { say("\(m.file):\(k.line): '\(k.service)' exports no tree"); return 0xe012 }
                 block.mount(k.path, raw: try child.give(running[j].endpoint, rights: Rights.call.bits | Rights.grant.bits))
             }
             if m.wantsBootfs { block.add(HandleType.bootfs, raw: try child.give(imageRaw, rights: 1 << 8)) }
@@ -144,19 +146,72 @@ func run(_ started: inout Started) throws -> UInt64 {
             if served != 0 { block.add(HandleType.user0, raw: served) }
             try child.start(block)
         } catch { say("\(m.service): can't start (status \(error.rawValue))"); return 0xe021 }
-        say("started \(m.service)")
-        if m.until { untilAt = running.count }
-        running.append(r)
+        return 0
+    }
+}
+
+nonisolated(unsafe) var superviseEvents: (UInt64, UInt64, UInt64, UInt64) = (0, 0, 0, 0)
+
+func run(_ started: inout Started) throws -> UInt64 {
+    guard let image = started.take(HandleType.bootfs) else { return 0xe001 }
+    let imageRaw = image.release()
+    let bootfs = try Bootfs.map(imageRaw, me: Process.own)
+    let logRaw = started.take(HandleType.log)?.release() ?? 0
+    let l = Launch(bootfs: bootfs, imageRaw: imageRaw, logRaw: logRaw)
+    for f in bootfs.files(prefix: "athanor/manifests/") {
+        do throws(DirectiveError) { l.all.append(try parse(bootfs.bytes(offset: f.offset, length: f.length), file: f.name)) }
+        catch { say("\(error)"); return 0xe010 }
+    }
+    let (list, problem) = order(l.all)
+    if let problem { say(problem); return 0xe011 }
+    say("starting \(list.count) services")
+    var untilAt = -1
+    for i in list {
+        l.running.append(Running(manifest: i))
+        let at = l.running.count - 1
+        let code = l.start(at)
+        if code != 0 { return code }
+        say("started \(l.all[i].service)")
+        if l.all[i].until { untilAt = at }
     }
     if untilAt < 0 { say("no service is marked until"); return 0xe013 }
-    let code = exitCode(of: running[untilAt].domain)
-    var k = running.count - 1
+    // Supervision: wait on every domain; an end is restarted as the manifest says (5 within 30 seconds, then left failed).
+    let set = sys(Call.waitsetCreate)
+    if set.status != 0 { return 0xe030 }
+    var n = 0
+    while n < l.running.count { _ = sys(Call.waitsetWatch, set.r1, l.running[n].domain, 1, UInt64(n)); n += 1 }
+    var result: UInt64 = 0
+    supervise: while true {
+        var i = 0, acted = false
+        while i < l.running.count {
+            let info = sys(Call.domainInfo, l.running[i].domain)
+            if l.running[i].state == 0, info.status == 0, info.r1 == 2 {
+                acted = true
+                let m = l.all[l.running[i].manifest]
+                let code = info.r2
+                if i == untilAt { result = code; break supervise }
+                let wants = m.restart == 2 || (m.restart == 1 && code != 0)
+                let now = Clock.now(), window = 30 * Clock.hz
+                l.running[i].times.append(now)
+                while let first = l.running[i].times.first, now - first > window { l.running[i].times.removeFirst() }
+                if !wants { l.running[i].state = 1; say("\(m.service) exited \(code)"); continue }
+                if l.running[i].times.count > 5 { l.running[i].state = 2; say("\(m.service) left failed: exited \(code), 5 restarts within 30 seconds"); continue }
+                say("\(m.service) exited \(code), restarted")
+                _ = sys(Call.waitsetWatch, set.r1, l.running[i].domain, 0, 0)
+                if l.start(i) != 0 { l.running[i].state = 2; say("\(m.service) didn't restart"); continue }
+                _ = sys(Call.waitsetWatch, set.r1, l.running[i].domain, 1, UInt64(i))
+            }
+            i += 1
+        }
+        if !acted { _ = sys(Call.waitsetWait, set.r1, address(of: &superviseEvents), 1, 0) }
+    }
+    var k = l.running.count - 1
     while k >= 0 {
-        if k != untilAt { _ = sys(Call.domainKill, running[k].domain, 0x5a); _ = exitCode(of: running[k].domain) }
+        if k != untilAt && l.running[k].state == 0 { _ = sys(Call.domainKill, l.running[k].domain, 0x5a); _ = exitCode(of: l.running[k].domain) }
         k -= 1
     }
-    say("\(all[running[untilAt].manifest].service) ended with \(code)")
-    return code
+    say("\(l.all[l.running[untilAt].manifest].service) ended with \(result)")
+    return result
 }
 
 @_cdecl("user_main")
