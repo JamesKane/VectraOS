@@ -70,7 +70,11 @@ func radharcMain(_ started: inout Started) throws(Status) {
   // The client's tree: one, for the program the launcher starts beside it, with every grant the desktop-test uses.
   let view = tree.makeView()
   let grants = ["prompt", "chooser", "layout", "shortcuts", "capture", "clipboard", "lock", "shell", "manage"]
-  populate(state, view, client: "desktop-test", grants: grants, inputs: "no keys, no pointer",
+  guard let kit = try? KeyboardKit() else { throw Status.noMemory }
+  state.kit = kit
+  let inputs = startInput(state, kit)
+  _ = try Thread.spawn { runRepeat(state, kit) }
+  populate(state, view, client: "desktop-test", grants: grants, inputs: inputs,
            display: "framebuffer \(fb.width)x\(fb.height) stride \(fb.stride)", admitted: "none")
   let service = IPCService(endpoint: endpoint, rootNode: view.base.id)
   ipcOnAttach = { session, node in
@@ -82,7 +86,8 @@ func radharcMain(_ started: inout Started) throws(Status) {
   }
   ipcOnGone = { session, node in
     switch state.route(node)?.route ?? .tree {
-    case .window: if let id = state.route(node)?.window, session != 0 { closeWindow(state, id) }
+    case .window:
+      if let id = state.route(node)?.window, session != 0, windowDetached(state, node: node) { closeWindow(state, id) }
     case .windows: if session != 0 { state.lock.withLock { state.subscribers.removeAll { $0.key == session } }; state.flusher.drop(session) }
     default: if session != 0 { tree.sessionEnded(session, node: node) }
     }

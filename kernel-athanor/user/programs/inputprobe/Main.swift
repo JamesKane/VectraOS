@@ -6,8 +6,8 @@ import VirtioInput
 
 func run() throws(Status) -> UInt64 {
     let hub = try InputHub(bus: PCIBus(lease: Lease.root()))
-    var keyboard = -1, tablet = -1
-    for (i, d) in hub.devices.enumerated() { if d.eventTypes.contains(3) { tablet = i } else if d.eventTypes.contains(1) { keyboard = i } }
+    var keyboard = -1, tablet = -1, mouse = -1
+    for (i, d) in hub.devices.enumerated() { if d.eventTypes.contains(3) { tablet = i } else if d.eventTypes.contains(2) { mouse = i } else if d.eventTypes.contains(1) && !d.eventTypes.contains(2) { keyboard = i } }
     guard keyboard >= 0, tablet >= 0 else { return 1 }
     guard let xr = hub.devices[tablet].xRange, let yr = hub.devices[tablet].yRange else { return 2 }
     Log.write("athanor: inputprobe: " + hub.devices[keyboard].name + ", " + hub.devices[tablet].name + " (x " + String(xr.lowerBound) + ".." + String(xr.upperBound) + ", y " + String(yr.lowerBound) + ".." + String(yr.upperBound) + ")\n")
@@ -21,8 +21,8 @@ func run() throws(Status) -> UInt64 {
             if who == tablet {
                 if e.type == InputEvent.abs && e.code == 0 { x = e.value }
                 if e.type == InputEvent.abs && e.code == 1 { y = e.value }
-                if e.type == InputEvent.key && e.code == 0x110 && e.value == 1 { button = true }
             }
+            if who == tablet || who == mouse, e.type == InputEvent.key, e.code == 0x110, e.value == 1 { button = true }
         }
     }
     Log.write("athanor: inputprobe: key 30 down and up, pointer at " + String(x) + "," + String(y) + ", button down\n")

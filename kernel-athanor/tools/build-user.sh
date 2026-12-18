@@ -13,7 +13,7 @@ case "$arch" in
   *) echo "unknown arch $arch" >&2; exit 2 ;;
 esac
 ipc=0; echo=0; node=0; fdio=0; rcmod=0; virtio=0
-case "$prog" in hwprobe|blkprobe|taisced|inputprobe) virtio=1 ;; esac
+case "$prog" in hwprobe|blkprobe|taisced|inputprobe|radharc) virtio=1 ;; esac
 case "$prog" in echod|echocall|echocount) ipc=1; echo=1 ;; dispatchtest) ipc=1 ;; nodeprobe|nodesrv|nodeget) ipc=1; node=1 ;; cat) ipc=1; node=1; fdio=1 ;; rc) ipc=1; node=1; fdio=1; rcmod=1 ;; esac
 case "$prog" in userboot) mains=("$here/user/userboot/Main.swift") ;; radharc|desktop-test) mains=("$here/user/programs/$prog"/*.swift) ;; *) mains=("$here/user/programs/$prog/Main.swift") ;; esac
 lib="$here/user/lib"
@@ -33,7 +33,7 @@ if [ "$virtio" = 1 ]; then
     "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name VirtioBlk -emit-module -emit-module-path "$tmp/VirtioBlk.swiftmodule" -c "$here"/user/virtioblk/*.swift -o "$tmp/virtioblk.o"
     objs+=("$tmp/virtioblk.o")
   fi
-  if [ "$prog" = inputprobe ]; then
+  if [ "$prog" = inputprobe ] || [ "$prog" = radharc ]; then
     "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name VirtioInput -emit-module -emit-module-path "$tmp/VirtioInput.swiftmodule" -c "$here"/user/virtioinput/*.swift -o "$tmp/virtioinput.o"
     objs+=("$tmp/virtioinput.o")
   fi
@@ -72,7 +72,7 @@ if [ "$ipc" = 1 ]; then
   if [ "$node" = 1 ]; then
     "$tc/swiftc" "${flags[@]}" -I "$tmp" -load-plugin-executable "$plugin#AthIPCMacros" -module-name Node -emit-module -emit-module-path "$tmp/Node.swiftmodule" -c ${ATH_NODE_FILES:-"$here"/user/node/*.swift} -o "$tmp/node.o"
     objs+=("$tmp/node.o")
-    if [ "$prog" = radharc ] || [ "$prog" = desktop-test ]; then mod Ring lib/ring/Ring; mod Kbdfs services/kbdfs/lib; mod Console services/console/lib; mod Fs kernel-athanor/user/fs; mod Settings kernel-athanor/user/settings; mod Radharc kernel-athanor/user/radharc/lib; fi
+    if [ "$prog" = radharc ] || [ "$prog" = desktop-test ]; then mod Ring lib/ring/Ring; mod Kbdfs services/kbdfs/lib; mod InputDevice drivers/input/lib; mod Console services/console/lib; mod Fs kernel-athanor/user/fs; mod Settings kernel-athanor/user/settings; mod Radharc kernel-athanor/user/radharc/lib; fi
     if [ "$fdio" = 1 ]; then
       "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name FDIO -emit-module -emit-module-path "$tmp/FDIO.swiftmodule" -c "$here"/user/fdio/*.swift -o "$tmp/fdio.o"
       objs+=("$tmp/fdio.o")

@@ -152,6 +152,8 @@ final class WindowState: @unchecked Sendable {
   var server: UInt64 = 0
   /// Its node (the protocol its session speaks).
   var node: UInt64 = 0
+  /// How many sessions are attached to it (the window ends with the last).
+  var sessions = 0
   var pending: [RadharcIPC.Configure] = []
   /// Each configure's scale (D203), by its sequence, and whether the client asked to hear them (`acceptScaling`); the
   /// scaling of the configure in force is told once when it asks.

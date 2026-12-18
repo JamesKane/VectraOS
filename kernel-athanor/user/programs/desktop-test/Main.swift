@@ -69,6 +69,7 @@ func run(_ started: inout Started) throws(Status) {
   let status = ns.readText("/svc/windows/status") ?? ""
   Log.write("athanor: desktop-test: radharc: \(status)")
   check(holds(status, "display framebuffer "), "Radharc is on the boot framebuffer")
+  check(holds(status, "input keys /dev/kbd, pointer /dev/mouse"), "Radharc reads the keyboard and the pointer")
 
   guard let cap = try? ns.connect("/svc/windows/compositor"), let session = try? IPCSession.attach(to: cap) else {
     Process.fail("desktop-test: FAILED: /svc/windows/compositor")
@@ -119,8 +120,26 @@ func run(_ started: inout Started) throws(Status) {
   check(pixel(ns, 150, 180, is: "336699"), "the solid layer is on the screen")
   check(pixel(ns, 110, 110, is: "ff0000") && pixel(ns, 149, 110, is: "ff0000"), "the image's first row")
   check(pixel(ns, 120, 125, is: "00ff00"), "the image's second color")
+  // Input: a key to the focused window.
+  guard let inMem = inputMemory, let dbSig = doorbell, let ringMap = try? Mapping(inMem, length: UInt64(WindowInput.memoryBytes)) else {
+    Process.fail("athanor: desktop-test: FAILED: its input ring")
+  }
+  let bell = Bell(signal: dbSig, mapping: ringMap)
+  guard var ring = unsafe InputConsumer(attaching: bell.mapping.address, size: WindowInput.size) else {
+    Process.fail("athanor: desktop-test: FAILED: its input ring")
+  }
+  print("qemu: sendkey a")
+  var key: InputEvent? = nil
+  let typed = waitFor(&ring, bell, seconds: 20) { e in
+    if e.kind == .keyDown { key = e }
+    return e.kind == .keyDown
+  }
+  check(typed && key?.code == 0x04 && key?.character == 0x61, "a key typed comes to the focused window: a, usage 4")
+  mailboxChecks(ns, &compositor)
+  deafChecks(ns, &compositor)
+  resizableImageChecks(&compositor)
   _ = consume window
-  Log.write("athanor: desktop-test: \(checks - failures) of \(checks) checks passed\n")
+  Log.write(failures == 0 ? "athanor: desktop-test: \(checks) of \(checks) checks passed\n" : "athanor: desktop-test: \(checks - failures) of \(checks) checks passed, \(failures) FAILED\n")
   Process.exit(failures == 0 ? 0 : 1)
 }
 
@@ -132,3 +151,74 @@ public func userMain(_ startup: UInt64, _ unused: UInt64) {
   } catch { Process.exit(0xe000 | UInt64(error.rawValue)) }
   Process.exit(0)
 }
+
+/// The client end of a window the compositor opened: its session attached to the window's capability. `input` and `doorbell` get the
+/// ring's Memory and the doorbell Signal where the caller wants them.
+func windowClient(_ opened: consuming RadharcIPC.Opened, input: inout Handle?, doorbell: inout Handle?) -> RadharcIPC.WindowClient {
+  var window: Handle?
+  _ = opened.take(window: &window, input: &input, doorbell: &doorbell)
+  guard let cap = window, let session = try? IPCSession.attach(to: cap) else { Process.fail("athanor: desktop-test: FAILED: a window's session") }
+  return RadharcIPC.WindowClient(session: session)
+}
+
+func windowClient(_ opened: consuming RadharcIPC.Opened) -> RadharcIPC.WindowClient {
+  var input: Handle?, doorbell: Handle?
+  return windowClient(opened, input: &input, doorbell: &doorbell)
+}
+
+/// A window's input doorbell: the word in its input Memory (Radharc adds to it) and the Signal raised after.
+final class Bell {
+  let signal: Handle
+  let mapping: Mapping
+  init(signal: consuming Handle, mapping: consuming Mapping) { self.signal = signal; self.mapping = mapping }
+  var value: Int64 { Int64(bitPattern: ath_load64(mapping.base + UInt64(WindowInput.doorbellOffset))) }
+  /// Sleeps until the word passes `seen` or `deadline` (monotonic ns).
+  func wait(past seen: Int64, deadline: Int64) {
+    while value <= seen {
+      if (try? Signal.wait(signal, mask: 1, deadline: UInt64(max(deadline, 2)))) == nil { return }
+    }
+  }
+}
+
+/// The composed pixel at (x, y) as Radharc's `pixel` reads it, 0xRRGGBB.
+func composedPixel(_ ns: Namespace, _ x: Int, _ y: Int) -> UInt32? {
+  guard var p = try? ns.open("/svc/windows/pixel"), (try? p.writeText("\(x) \(y)")) != nil,
+    let text = try? p.readText()
+  else { return nil }
+  var v: UInt32 = 0
+  var digits = 0
+  for c in text.utf8 {
+    switch c {
+    case 0x30...0x39: v = v << 4 | UInt32(c - 0x30)
+    case 0x61...0x66: v = v << 4 | UInt32(c - 0x61 + 10)
+    default: continue
+    }
+    digits += 1
+  }
+  return digits == 6 ? v : nil
+}
+
+/// `v` as six hex digits, as `pixel` reads one.
+func hex6(_ v: UInt32) -> String {
+  var digits: [UInt8] = []
+  for shift in stride(from: 20, through: 0, by: -4) {
+    let d = UInt8((v >> UInt32(shift)) & 0xF)
+    digits.append(d < 10 ? 0x30 + d : 0x57 + d)
+  }
+  return String(decoding: digits, as: UTF8.self)
+}
+
+/// The place and size (x, y, width, height) of the window titled `title` in `/svc/windows/list`, whose lines are
+/// `id x y w h [focused] title` (bytes: Embedded String has no suffix test).
+/// The brightest channel of a pixel.
+func brightest(_ p: UInt32) -> UInt32 { max(p >> 16 & 0xFF, p >> 8 & 0xFF, p & 0xFF) }
+
+/// 120; the content's first row below the tab; a drag on an edge resizes, one in the client's own corner reaches the
+/// client; a window that says it is not resizable keeps its size; zoom leaves a panel's corner; and the window put back.
+/// Every check waits on state (the pixels drawn, the list's rectangle), never on a time.
+
+/// The console (the harness reads `qemu:` lines to press keys and move the pointer).
+func print(_ text: String) { Log.write(text + "\n") }
+
+/// A capability the flooding thread attaches its own session with.
+enum FloodShared { nonisolated(unsafe) static var cap: Handle? }

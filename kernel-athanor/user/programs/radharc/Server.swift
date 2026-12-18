@@ -306,6 +306,7 @@ struct WindowSession: RadharcIPC.WindowHandler {
   func heard(events: UInt32) {
     state.lock.withLock {
       ws.flow.heard(events)
+      ws.flow.counted(Int(ws.flow.unheard) - Int(events))
       if ws.server != 0 { state.notify(ws.server) }
     }
   }
@@ -575,6 +576,7 @@ func windowAttached(_ state: State, session: UInt64, node: UInt64) {
   state.lock.withLock {
     guard let ws = state.windows.first(where: { $0.node == node }) else { return }
     ws.server = session
+    ws.sessions += 1
     state.flusher.register(session) { flushWindow(state, ws) }
     if !ws.pending.isEmpty || !ws.frames.isEmpty { state.notify(session) }
   }
@@ -734,5 +736,14 @@ struct RadharcRouter: IPCServing, ~Copyable {
     case .windows: try windows.handle(message, token: token, region: region)
     default: try tree.handle(message, token: token, region: region)
     }
+  }
+}
+
+/// A session of the window at `node` ended: whether it was the last.
+func windowDetached(_ state: State, node: UInt64) -> Bool {
+  state.lock.withLock {
+    guard let ws = state.windows.first(where: { $0.node == node }) else { return false }
+    ws.sessions -= 1
+    return ws.sessions <= 0
   }
 }

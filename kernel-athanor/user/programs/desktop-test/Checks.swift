@@ -1,0 +1,383 @@
+// [BM] The desktop-test's sections after the first, ported as the pieces they need land (Croi's native desktop-test, section by section).
+import IPC
+import Node
+import Radharc
+import Sys
+
+func waitFor(_ ring: inout InputConsumer, _ doorbell: Bell, seconds: Int64,
+           _ want: (InputEvent) -> Bool) -> Bool
+{
+  let deadline = Clock.monotonic() + seconds * 1_000_000_000
+  while Clock.monotonic() < deadline {
+    while let e = ring.pop() {
+      if want(e) { return true }
+    }
+    let rung = doorbell.value
+    if ring.prepareSleep() { doorbell.wait(past: rung, deadline: deadline) }
+    ring.endSleep()
+  }
+  return false
+}
+
+/// The numbers on Radharc's status line `word ...`.
+func statusNumbers(_ ns: Namespace, _ word: String) -> [Int] {
+  let line = Array((ns.readText("/svc/windows/status") ?? "").utf8).split(separator: 0x0A)
+    .first { $0.starts(with: Array((word + " ").utf8)) } ?? []
+  return line.split(separator: 0x20).dropFirst().filter { $0.allSatisfy { $0 >= 0x30 && $0 <= 0x39 } }
+    .map { $0.reduce(0) { $0 * 10 + Int($1) - 0x30 } }
+}
+
+/// An image of one colour for the mailbox window, with its counters.
+
+/// What the window's ring gets while a key is held until its first repeat has come (no time is guessed: the key is
+/// released when the repeat is seen): the press, the repeats and whether the release came.
+func heard(_ windows: inout RadharcIPC.WindowsClient, seconds: Int) -> Bool {
+  let deadline = Clock.monotonic() + Int64(seconds) * 1_000_000_000
+  guard let e = try? windows.nextEvent(deadline: deadline), case .changed = e else { return false }
+  return true
+}
+
+/// Moves window `id`, then calls again: that call returns once Radharc has sent what the move made it send.
+func moved(_ windows: inout RadharcIPC.WindowsClient, _ id: UInt32, _ x: Int32) -> Bool {
+  (try? windows.move(id: id, x: x, y: 100)) != nil && (try? windows.hidden()) != nil
+}
+
+/// The frame (D199): Platinum Indigo's pixels at their documented offsets around the window placed at (100, 100), 200 by
+/// 120; the content's first row below the tab; a drag on an edge resizes, one in the client's own corner reaches the
+/// client; a window that says it is not resizable keeps its size; zoom leaves a panel's corner; and the window put back.
+/// Every check waits on state (the pixels drawn, the list's rectangle), never on a time.
+func frameChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClient, _ ring: inout InputConsumer,
+                 _ doorbell: Bell, _ window: inout RadharcIPC.WindowClient, screen: (Int, Int))
+{
+  func until(_ done: () -> Bool) -> Bool {
+    let deadline = Clock.monotonic() + 20_000_000_000
+    while !done() {
+      if Clock.monotonic() > deadline { return false }
+      sleep(until: Clock.monotonic() + 20_000_000)
+    }
+    return true
+  }
+  /// My window's id and its content (x, y, width, height), from the list.
+  func mine() -> (id: UInt32, rect: [Int])? {
+    for line in Array((ns.readText("/svc/windows/list") ?? "").utf8).split(separator: 0x0A) {
+      let s = String(decoding: line, as: UTF8.self)
+      guard holds(s, " desktop-test") else { continue }
+      let n = line.split(separator: 0x20).prefix(5).map { $0.reduce(0) { $0 * 10 + Int($1) - 0x30 } }
+      if n.count == 5 { return (UInt32(n[0]), Array(n.dropFirst())) }
+    }
+    return nil
+  }
+  func rect() -> [Int] { mine()?.rect ?? [] }
+  func move(_ x: Int, _ y: Int) -> Bool {
+    let p = statusNumbers(ns, "pointer")
+    guard p.count == 2 else { return false }
+    print("qemu: mouse_move \(x - p[0]) \(y - p[1])")
+    return until { statusNumbers(ns, "pointer") == [x, y] }
+  }
+  /// Press at (x, y), drag to (x2, y2), release.
+  func drag(_ x: Int, _ y: Int, to x2: Int, _ y2: Int) -> Bool {
+    guard move(x, y) else { return false }
+    print("qemu: mouse_button 1")
+    guard move(x2, y2) else { return false }
+    print("qemu: mouse_button 0")
+    return true
+  }
+  guard let me = mine(), let wch = try? ns.connect("/svc/windows/windows"), let wsession = try? IPCSession.attach(to: wch) else {
+    check(false, "the frame's checks find the window")
+    return
+  }
+  var windows = RadharcIPC.WindowsClient(session: wsession)
+  check(me.rect == [100, 100, 200, 120], "the window is where it placed itself")
+
+  // The frame's pixels: Platinum Indigo's 5 px border outside the content (95..99, 300..304; rows 95..99 and 220..224),
+  // lit from the top left, the outermost pixel darkest at the bottom and right.
+  check(until { pixel(ns, 96, 160, is: "f9f7f1") }, "the left border's second pixel is the light")
+  check(until { pixel(ns, 97, 160, is: "d8d4cb") }, "its third is the frame's own colour")
+  check(until { pixel(ns, 304, 160, is: "2b2618") && pixel(ns, 302, 160, is: "d8d4cb") }, "the right border's outermost pixel is the darkest")
+  check(until { pixel(ns, 200, 224, is: "2b2618") && pixel(ns, 200, 222, is: "d8d4cb") }, "the bottom border's, the same")
+  // The corner's marks, a grip's length (22) from the corner, across the border.
+  check(until { pixel(ns, 302, 203, is: "827d72") && pixel(ns, 283, 222, is: "827d72") }, "the corner is marked 22 pixels from it")
+  // The content starts below the tab and the border: its first row is the client's, the rows above are the frame's.
+  check(pixel(ns, 150, 100, is: "336699") && !pixel(ns, 150, 99, is: "336699") && !pixel(ns, 150, 95, is: "336699"),
+        "the content's first row is below the border and the tab")
+  check(!pixel(ns, 120, 90, is: "3f5868") && !pixel(ns, 120, 90, is: "336699"), "the tab is above the border, on the frame")
+
+  // The window's shadow (D200, Platinum Indigo's `window.shadow`: 2 right, 3 down, blurred over 7): a pixel just outside
+  // the frame's bottom right (the frame is 95..304 by 70..224) is darker than the desk, one beside the bottom edge and
+  // one beside the right edge too, a pixel far away is the desk, and the room it takes is 10 pixels, not more.
+  // Only the desk lies under those pixels: the system log window, which a pixel there would be over, shows text that
+  // moves, and "darker than the desk" over bright text is not what the shadow makes it. It is moved below them, and
+  // the checks wait on the desk showing beside the frame, which is when it has gone.
+  let log = (try? windows.entries())?.first { $0.title.utf8.elementsEqual("System log".utf8) }
+  check(log.map { (try? windows.move(id: $0.id, x: 32, y: 320)) != nil } == true, "the system log window moves below the shadow")
+  check(until { pixel(ns, 330, 160, is: "3f5868") && pixel(ns, 200, 240, is: "3f5868") }, "the desk shows beside the frame")
+  let desk = brightest(0x3F_5868)
+  func darker(_ x: Int, _ y: Int) -> Bool { composedPixel(ns, x, y).map { brightest($0) < desk } ?? false }
+  check(until { darker(306, 225) }, "a pixel just outside the frame's bottom right is darker than the desk")
+  check(darker(306, 160) && darker(200, 226), "and beside its right edge and below its bottom one")
+  check(pixel(ns, 20, 20, is: "3f5868") && pixel(ns, 790, 10, is: "3f5868") && pixel(ns, 5, 5, is: "3f5868"),
+        "far from the window the desk is the desk")
+  check(composedPixel(ns, 306, 160).flatMap { a in composedPixel(ns, 312, 160).map { brightest(a) <= brightest($0) } } ?? false,
+        "the shadow is darker next to the frame than farther from it")
+
+  // A press in the client's own corner reaches the client, and resizes nothing.
+  check(move(298, 218), "the pointer goes to the content's last pixel")
+  print("qemu: mouse_button 1")
+  let pressed = waitFor(&ring, doorbell, seconds: 20) { $0.kind == .buttonDown }
+  print("qemu: mouse_button 0")
+  _ = waitFor(&ring, doorbell, seconds: 20) { $0.kind == .buttonUp }
+  check(pressed && rect() == [100, 100, 200, 120], "a press in the client's corner is the client's")
+
+  // A drag on an edge resizes: the right edge wider, the left one wider and moving the content's corner.
+  check(drag(302, 160, to: 342, 160) && until { rect() == [100, 100, 240, 120] }, "a drag on the right edge resizes")
+  check(drag(97, 160, to: 87, 160) && until { rect() == [90, 100, 250, 120] }, "a drag on the left edge resizes and moves it")
+  check(drag(150, 97, to: 150, 87) && until { rect() == [90, 90, 250, 130] }, "a drag on the top edge resizes")
+  check(drag(200, 223, to: 200, 233) && until { rect() == [90, 90, 250, 140] }, "a drag on the bottom edge resizes")
+
+  // Not resizable: the same drag does nothing.
+  check((try? window.setLimits(flags: 1, minWidth: 0, minHeight: 0)) != nil, "it says it is not resizable")
+  check(move(100, 100), "the pointer moves aside")
+  check(drag(342, 160, to: 380, 160), "the edge is dragged")
+  check(rect() == [90, 90, 250, 140], "a window that is not resizable keeps its size")
+  check((try? window.setLimits(flags: 0, minWidth: 0, minHeight: 0)) != nil, "and resizable again")
+
+  // Zoom leaves a panel's corner: a panel at the screen's top right, 150 by 300; the window zoomed lies left of it.
+  if let opened = try? compositor.open(title: "panel", width: 150, height: 300) {
+    var bar = windowClient(opened)
+    check((try? bar.setPanel(true)) != nil && (try? bar.place(x: Int32(screen.0 - 158), y: 8)) != nil,
+          "a panel opens in the corner")
+    check((try? windows.zoom(id: me.id)) != nil && until { rect().count == 4 && rect()[2] > 300 }, "the window zooms")
+    let z = rect()
+    check(z.count == 4 && z[0] + z[2] + 5 <= screen.0 - 158 && z[1] > 25 && z[1] < 35 && z[1] + z[3] + 5 == screen.1,
+          "zoomed, its frame is left of the panel and fills the screen's height")
+    check((try? windows.zoom(id: me.id)) != nil && until { rect() == [90, 90, 250, 140] }, "zoomed again, it is back")
+    _ = consume bar
+  } else {
+    check(false, "a panel opens")
+  }
+
+  // Put back where the rest of the checks have it.
+  check((try? windows.resize(id: me.id, width: 200, height: 120)) != nil && (try? windows.move(id: me.id, x: 100, y: 100)) != nil
+          && until { rect() == [100, 100, 200, 120] }, "the window is put back")
+  check(until { pixel(ns, 150, 180, is: "336699") }, "and drawn again")
+
+  // The list's events go only to a connection that asks, one for each ask: a connection that only calls (as terminal's and
+  // Deskbar's do) is sent nothing, however much changes, so its channel never fills (the kernel kills the writer).
+  check(!heard(&windows, seconds: 0), "a connection that never asked has heard nothing")
+  check((try? windows.watch()) != nil && heard(&windows, seconds: 20), "asked, it hears of the changes made before")
+  check(moved(&windows, me.id, 104) && !heard(&windows, seconds: 0), "and nothing more until it asks again")
+  check((try? windows.watch()) != nil && heard(&windows, seconds: 20), "asked again, it hears of that change")
+  check(moved(&windows, me.id, 100) && (try? windows.watch()) != nil && heard(&windows, seconds: 20), "and of one after that")
+  _ = consume windows
+}
+
+
+/// Mailbox (D184): a window presenting faster than the vblank is never refused, and each present drawn replaces the one
+/// queued before it, whose image is free once the next is shown; a present not yet drawn leaves the drawn one before it to
+/// be shown, and is shown once drawn. The window is closed after.
+func mailboxChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClient) {
+  let size = 64
+  guard let opened = try? compositor.open(title: "mailbox", width: UInt32(size), height: UInt32(size)) else {
+    check(false, "a mailbox window opens")
+    return
+  }
+  let first = opened.first
+  var window = windowClient(opened)
+  check((try? window.place(x: 400, y: 300)) != nil && (try? window.setPresentMode(.mailbox)) != nil,
+        "it places itself and presents mailbox")
+  // Three images: red, green and blue.
+  var made: [SharedImage] = []
+  for (k, colour) in [0x00C0_1010, 0x0010_C010, 0x0010_10C0].enumerated() {
+    guard let image = addImage(&window, id: UInt32(k + 1), width: size, height: size, fill: { _ in UInt32(colour) }) else {
+      check(false, "the mailbox window takes its images")
+      return
+    }
+    made.append(image)
+  }
+  let images = made
+  let all = RadharcIPC.Area(x: 0, y: 0, width: Int32(size), height: Int32(size))
+  /// Present `number` of image `k` (0 to 2), drawn now or not.
+  func present(_ window: inout RadharcIPC.WindowClient, _ k: Int, _ number: Int64, drawn: Bool) -> Bool {
+    let now = images[k].fence.read(0)
+    if drawn, now < number { try? images[k].fence.add(number - now, index: 0) }
+    return (try? window.present(seq: first.seq, width: UInt32(size), height: UInt32(size),
+                                layers: [RadharcIPC.Layer(image: UInt32(k + 1), color: 0, area: all)], damage: [],
+                                acquire: number, number: number)) != nil
+  }
+  func released(_ k: Int) -> Int64 { images[k].fence.read(1) }
+  func until(_ done: () -> Bool) -> Bool {
+    let deadline = Clock.monotonic() + 15_000_000_000
+    while !done() {
+      if Clock.monotonic() > deadline { return false }
+      sleep(until: Clock.monotonic() + 20_000_000)
+    }
+    return true
+  }
+  func frame(_ window: inout RadharcIPC.WindowClient, _ number: Int64) -> Bool {
+    waitFor(&window, seconds: 60) { e in
+      if case .frame(let f) = e { return f.presented == number }
+      return false
+    }
+  }
+  check(present(&window, 0, 1, drawn: true) && frame(&window, 1), "red is shown")
+  // Green and blue in turn, as fast as the calls go: none refused.
+  var refused = 0
+  for n in Int64(2)...31 {
+    let k = 1 + Int(n % 2)
+    if !present(&window, k, n, drawn: true) { refused += 1 }
+  }
+  check(refused == 0, "no mailbox present is refused (noCredit)")
+  check(frame(&window, 31) && pixel(ns, 420, 320, is: "1010c0"), "the last is shown")
+  // How many were replaced and how many a vblank showed depends on the vblanks between the calls; what holds however
+  // they fell is that once the last is shown, every image but its own is free (green's last was present 30, the red's 1).
+  check(until { released(1) >= 30 && released(0) >= 1 }, "every other image is free once the last is shown")
+  check((statusNumbers(ns, "mailbox").first ?? 0) >= 1, "status counts the mailbox window")
+  // Green drawn and red not yet: green is shown, red waits; drawn, red is shown and green is free.
+  check(present(&window, 1, 32, drawn: true) && present(&window, 0, 33, drawn: false), "a drawn present and one not")
+  check(frame(&window, 32) && pixel(ns, 420, 320, is: "10c010"), "the drawn one is shown")
+  sleep(until: Clock.monotonic() + 100_000_000)
+  check(pixel(ns, 420, 320, is: "10c010") && released(0) < 33, "the one not drawn waits")
+  let now0 = images[0].fence.read(0)
+  if now0 < 33 { try? images[0].fence.add(33 - now0, index: 0) }
+  check(frame(&window, 33) && pixel(ns, 420, 320, is: "c01010") && released(1) >= 32, "drawn, it is shown")
+  _ = consume window
+  withExtendedLifetime(images) {}
+}
+
+/// A window presenting mailbox as fast as the calls go must not starve input or other clients (D197): while a thread of
+/// this program presents in a loop, the pointer follows moves injected through QEMU, each applied (its position in
+/// status), and another client's call is answered. Waits on state; only a hang ends a wait.
+nonisolated(unsafe) var floodStop: UInt64 = 0
+nonisolated(unsafe) var floodPresents: UInt64 = 0
+nonisolated(unsafe) var floodDone: UInt64 = 0
+
+func floodChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClient) {
+  let size = 64
+  guard let opened = try? compositor.open(title: "flood", width: UInt32(size), height: UInt32(size)) else {
+    check(false, "a flooding window opens")
+    return
+  }
+  var wcap: Handle?, inputMemory: Handle?, bellSignal: Handle?
+  let first = opened.take(window: &wcap, input: &inputMemory, doorbell: &bellSignal)
+  guard let wcap, let session = try? IPCSession.attach(to: wcap.copy(Rights.call | Rights.grant)) else {
+    check(false, "the flooding window's session")
+    return
+  }
+  var window = RadharcIPC.WindowClient(session: session)
+  guard (try? window.place(x: 500, y: 400)) != nil, (try? window.setPresentMode(.mailbox)) != nil,
+    let image = addImage(&window, id: 1, width: size, height: size, fill: { _ in 0x00A0_A0A0 })
+  else {
+    check(false, "the flooding window's image")
+    return
+  }
+  // The flooder is a thread of its own with a session of its own on the same window.
+  FloodShared.cap = try? wcap.copy(Rights.call | Rights.grant)
+  let seq = first.seq
+  floodPresents = 0
+  floodStop = 0
+  floodDone = 0
+  let flooder = try? Thread.spawn {
+    guard let cap = FloodShared.cap.take(), let session = try? IPCSession.attach(to: cap) else { floodDone = 1; return }
+    var client = RadharcIPC.WindowClient(session: session)
+    let all = RadharcIPC.Area(x: 0, y: 0, width: Int32(size), height: Int32(size))
+    var number: Int64 = 0
+    while ath_load64(address(of: &floodStop)) == 0 {
+      number += 1
+      try? image.fence.add(1, index: 0)
+      _ = try? client.present(seq: seq, width: UInt32(size), height: UInt32(size),
+                              layers: [RadharcIPC.Layer(image: 1, color: 0, area: all)], damage: [],
+                              acquire: number, number: number)
+      _ = ath_add64(address(of: &floodPresents), 1)
+    }
+    _ = consume client
+    _ = ath_add64(address(of: &floodDone), 1)
+  }
+  check(flooder != nil, "a thread floods presents")
+  func pointerNow() -> [Int] { statusNumbers(ns, "pointer") }
+  func until(_ done: () -> Bool) -> Bool {
+    let deadline = Clock.monotonic() + 20_000_000_000
+    while !done() {
+      if Clock.monotonic() > deadline { return false }
+      sleep(until: Clock.monotonic() + 5_000_000)
+    }
+    return true
+  }
+  _ = until { Int(ath_load64(address(of: &floodPresents))) > 100 }
+  // The pointer, moved a few times while the flood goes on, is where it was moved to each time.
+  var followed = 0
+  let targets = [(300, 300), (320, 310), (340, 320), (360, 330), (380, 340), (300, 300)]
+  for (x, y) in targets {
+    let at = pointerNow()
+    guard at.count == 2 else { break }
+    print("qemu: mouse_move \(x - at[0]) \(y - at[1])")
+    if until({ pointerNow() == [x, y] }) { followed += 1 }
+  }
+  check(followed == targets.count, "the pointer follows the moves made while a mailbox window floods presents")
+  // Another client's call is answered: the list holds the flooding window.
+  let list = ns.readText("/svc/windows/list") ?? ""
+  check(holds(list, " flood\n"), "another client's call is answered while a mailbox window floods presents")
+  let count = Int(ath_load64(address(of: &floodPresents)))
+  check(until { Int(ath_load64(address(of: &floodPresents))) > count + 100 }, "it keeps presenting")
+  _ = ath_add64(address(of: &floodStop), 1)
+  _ = until { ath_load64(address(of: &floodDone)) != 0 }
+  _ = consume window
+}
+
+/// A window that never reads its events, moved more times than a channel holds messages (D213): Radharc lives, queues
+/// no more than its limit for it, and told that it has read, sends where the window is now.
+func deafChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClient) {
+  guard let opened = try? compositor.open(title: "deaf", width: 64, height: 64), let ch = try? ns.connect("/svc/windows/windows"), let wsession = try? IPCSession.attach(to: ch)
+  else {
+    check(false, "a window that won't read opens")
+    return
+  }
+  var window = windowClient(opened)
+  var windows = RadharcIPC.WindowsClient(session: wsession)
+  guard (try? window.place(x: 100, y: 100)) != nil, let id = try? window.listID() else {
+    check(false, "it places itself")
+    return
+  }
+  var done = 0
+  while done < 4000 && moved(&windows, id, 100 + Int32(done % 300)) { done += 1 }
+  check(done == 4000, "Radharc outlives 4000 moves of a window that reads nothing")
+  var read = 0
+  var reader = EventReader()
+  var at: Int32 = -1
+  func take(_ deadline: Int64) -> Bool {
+    guard let e = try? window.nextEvent(deadline: deadline) else { return false }
+    read += 1
+    if case .moved(let x, _) = e { at = x }
+    return true
+  }
+  while take(0) {}
+  check(read >= Int(EventFlow.limit) && read < Int(EventFlow.limit) + 64, "no more than its limit was queued for it")
+  // What it read, reported: Radharc sends what it held, the last move (done 3999: 100 + 99).
+  _ = try? window.heard(events: UInt32(read))
+  let deadline = Clock.monotonic() + 20_000_000_000
+  while at != 199 && take(deadline) {
+    if let n = reader.read() { _ = try? window.heard(events: n) }
+  }
+  check(at == 199, "told it has read, Radharc sends where the window is now")
+}
+
+/// Review (wave 6): an image in a VMO its client can resize is refused, as Node refuses one (CROI_VM_REQUIRE_NON_RESIZABLE):
+/// the client could shrink it, or back it with a pager it never serves, under the compositor that reads it to compose.
+func resizableImageChecks(_ compositor: inout RadharcIPC.CompositorClient) {
+  guard let opened = try? compositor.open(title: "resizable", width: 64, height: 64) else {
+    check(false, "a window for a resizable image opens")
+    return
+  }
+  var window = windowClient(opened)
+  let made = sys(Call.memCreate, 8, 4, 16, 0)
+  guard made.status == 0, let fence = try? Counter.create(), let theirs = try? fence.duplicate() else {
+    check(false, "a resizable Memory is made")
+    return
+  }
+  var fenceMemory: Handle?, fenceSignal: Handle?
+  theirs.take(memory: &fenceMemory, signal: &fenceSignal)
+  guard let fm = fenceMemory, let fs = fenceSignal else { return }
+  let taken = (try? window.addImage(id: 1, vmo: Handle(raw: made.r1), width: 64, height: 64, stride: 64, fence: fm, signal: fs)) != nil
+  check(!taken, "an image in a VMO its client can resize is refused")
+  _ = consume window
+}
+

@@ -15,7 +15,7 @@ done
 esp="$1"; edk2="$2"; cores="$3"; shift 3
 limit="${ATHANOR_BOOT_SECONDS:-120}"
 work="$(mktemp -d)"; log="$work/console.log"; qpid=""
-trap '[ -n "$qpid" ] && kill "$qpid" 2>/dev/null; [ -n "${ipid:-}" ] && kill "$ipid" 2>/dev/null; rm -rf "$work"' EXIT
+trap '[ -n "$qpid" ] && kill "$qpid" 2>/dev/null; [ -n "${ipid:-}" ] && kill "$ipid" 2>/dev/null; kill $(jobs -p) 2>/dev/null; rm -rf "$work"' EXIT
 : >"$log"
 data="${ATHANOR_DISK:-$work/data.img}"
 [ -e "$data" ] || truncate -s 16M "$data"
@@ -24,13 +24,13 @@ if [ "${ATHANOR_ARCH:-arm64}" = "amd64" ]; then
   qemu-system-x86_64 -machine q35 -accel tcg -cpu max -smp "$cores" -m 6G \
     -display none -monitor none -qmp "unix:$work/qmp.sock,server=on,wait=off" -serial "file:$log" -no-reboot \
     -drive "if=pflash,format=raw,readonly=on,file=$edk2/ovmf/OVMF_CODE.fd" -drive "if=pflash,format=raw,file=$work/vars.raw" \
-    -drive "if=none,format=raw,file=fat:rw:$esp,id=esp" -device virtio-blk-pci,drive=esp -device edu -drive "if=none,format=raw,file=$data,id=d0" -device virtio-blk-pci,drive=d0 -device virtio-keyboard-pci,id=kbd0 -device virtio-tablet-pci,id=tab0 >/dev/null 2>"${ATHANOR_QEMU_ERR:-/dev/null}" &
+    -drive "if=none,format=raw,file=fat:rw:$esp,id=esp" -device virtio-blk-pci,drive=esp -device edu -drive "if=none,format=raw,file=$data,id=d0" -device virtio-blk-pci,drive=d0 -device virtio-keyboard-pci,id=kbd0 -device virtio-mouse-pci,id=mouse0 -device virtio-tablet-pci,id=tab0 >/dev/null 2>"${ATHANOR_QEMU_ERR:-/dev/null}" &
 else
   cp "$edk2/aarch64/vars-template-pflash.raw" "$work/vars.raw"
   qemu-system-aarch64 -machine virt,acpi=on,gic-version=3,virtualization=on -accel tcg -cpu max -smp "$cores" -m 6G \
     -display none -monitor none -qmp "unix:$work/qmp.sock,server=on,wait=off" -serial "file:$log" -no-reboot \
     -drive "if=pflash,format=raw,readonly=on,file=$edk2/aarch64/QEMU_EFI-pflash.raw" -drive "if=pflash,format=raw,file=$work/vars.raw" \
-    -drive "if=none,format=raw,file=fat:rw:$esp,id=esp" -device virtio-blk-pci,drive=esp -device edu -device ramfb -drive "if=none,format=raw,file=$data,id=d0" -device virtio-blk-pci,drive=d0 -device virtio-keyboard-pci,id=kbd0 -device virtio-tablet-pci,id=tab0 >/dev/null 2>"${ATHANOR_QEMU_ERR:-/dev/null}" &
+    -drive "if=none,format=raw,file=fat:rw:$esp,id=esp" -device virtio-blk-pci,drive=esp -device edu -device ramfb -drive "if=none,format=raw,file=$data,id=d0" -device virtio-blk-pci,drive=d0 -device virtio-keyboard-pci,id=kbd0 -device virtio-mouse-pci,id=mouse0 -device virtio-tablet-pci,id=tab0 >/dev/null 2>"${ATHANOR_QEMU_ERR:-/dev/null}" &
 fi
 qpid=$!
 # Input for inputprobe: once it says it is ready, the host presses and releases "a" on the keyboard and moves and clicks the tablet's pointer, through QMP
@@ -47,7 +47,41 @@ inject() {
     sleep 2
   } | nc -U "$work/qmp.sock" >/dev/null 2>&1
 }
-inject &
+# The `qemu:` lines a program prints on the console are commands for the host (the desktop-test presses keys and moves the pointer this way): each is
+# turned into QMP events as it appears. Nothing here is timed: a command is sent when its line has been read, in order.
+pump() {
+  local n=0 sock="$work/qmp.sock"
+  while [ "$n" -lt $((limit * 10)) ] && ! { tr -d '\r' <"$log" | grep -q "^athanor: radharc: serving$"; }; do sleep 0.1; n=$((n + 1)); done
+  [ -S "$sock" ] || return
+  mkfifo "$work/q"
+  nc -U "$sock" <"$work/q" >/dev/null 2>&1 &
+  exec 7>"$work/q"
+  echo '{"execute":"qmp_capabilities"}' >&7
+  local seen=0 total line cmd arg key x y
+  while true; do
+    total=$(tr -d '\r' <"$log" | grep -c "^qemu: ")
+    while [ "$seen" -lt "$total" ]; do
+      seen=$((seen + 1))
+      line=$(tr -d '\r' <"$log" | grep "^qemu: " | sed -n "${seen}p")
+      set -- ${line#qemu: }
+      cmd="$1"; shift
+      case "$cmd" in
+        sendkey) for key in "$@"; do
+            echo "{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[{\"type\":\"key\",\"data\":{\"down\":true,\"key\":{\"type\":\"qcode\",\"data\":\"$key\"}}}]}}" >&7
+            echo "{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[{\"type\":\"key\",\"data\":{\"down\":false,\"key\":{\"type\":\"qcode\",\"data\":\"$key\"}}}]}}" >&7
+          done ;;
+        keydown) echo "{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[{\"type\":\"key\",\"data\":{\"down\":true,\"key\":{\"type\":\"qcode\",\"data\":\"$1\"}}}]}}" >&7 ;;
+        keyup) echo "{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[{\"type\":\"key\",\"data\":{\"down\":false,\"key\":{\"type\":\"qcode\",\"data\":\"$1\"}}}]}}" >&7 ;;
+        mouse_move) x="$1"; y="$2"
+          echo "{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[{\"type\":\"rel\",\"data\":{\"axis\":\"x\",\"value\":$x}},{\"type\":\"rel\",\"data\":{\"axis\":\"y\",\"value\":$y}}]}}" >&7 ;;
+        mouse_button) if [ "$1" = 1 ]; then arg=true; else arg=false; fi
+          echo "{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[{\"type\":\"btn\",\"data\":{\"down\":$arg,\"button\":\"left\"}}]}}" >&7 ;;
+      esac
+    done
+    sleep 0.05
+  done
+}
+( inject; pump ) &
 ipid=$!
 if [ -n "$bootfs" ]; then
   size=$(wc -c <"$bootfs" | tr -d ' ')
@@ -65,6 +99,7 @@ while [ "$i" -lt $((limit * 10)) ]; do
       k=$(tr -d '\r' <"$log" | sed -n 's/^athanor: ACPI RSDP at 0x\([0-9a-f]*\)$/\1/p' | head -1)
       [ -n "$l" ] && [ -n "$k" ] && [ $((0x$l)) -ne 0 ] && [ $((0x$l)) -eq $((0x$k)) ] || { echo "FAIL: the RSDP the loader printed (${l:-none}) is not the kernel's (${k:-none})"; exit 1; }
     fi
+    tr -d '\r' <"$log" | grep -E "^athanor: desktop-test: " | tail -2
     echo "ok: $*"; exit 0
   fi
   kill -0 "$qpid" 2>/dev/null || break
