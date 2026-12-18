@@ -29,6 +29,12 @@ public struct StartupBuilder {
         infos.append(HandleType.info(type, argument)); raws.append(raw)
     }
 
+    /// Adds a namespace entry: a service handle (already in the new domain) that serves Node at `path` in the program's namespace.
+    public mutating func mount(_ path: String, raw: UInt64) {
+        add(HandleType.nsDir, argument: UInt32(names.count), raw: raw)
+        names.append(path)
+    }
+
     /// The block's bytes.
     public func bytes() -> [UInt8] {
         var out = [UInt8](repeating: 0, count: 48 + 16 * infos.count)

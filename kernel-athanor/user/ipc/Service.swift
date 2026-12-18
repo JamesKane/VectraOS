@@ -15,6 +15,8 @@ public struct IPCContext {
 nonisolated(unsafe) public var ipcCurrent = IPCContext(session: 0, node: 0)
 /// Sessions attached to the service in this program (one service per program), for tests and gauges.
 nonisolated(unsafe) public var ipcLiveSessions = 0
+/// Called with (session, node) when a session attaches.
+nonisolated(unsafe) public var ipcOnAttach: ((UInt64, UInt64) -> Void)? = nil
 /// Called with (session, node) when a session ends, and with (0, node) when a node capability's last copy closes.
 nonisolated(unsafe) public var ipcOnGone: ((UInt64, UInt64) -> Void)? = nil
 /// Called on the serve thread after each request is served (a held call has its token parked by then).
@@ -131,6 +133,7 @@ public final class IPCService {
     sinks[id] = IPCEventSink(signal: signal, ring: base + m[1])
     tableLock.unlock()
     ipcLiveSessions += 1
+    ipcOnAttach?(UInt64(id + 1), node)
     m[0] = session.raw; m.count = 1; m.handleCount = 1
     try? Endpoint.reply(token, tag: 0, &m)                                   // the client holds the badge; ours closes with `session`
   }

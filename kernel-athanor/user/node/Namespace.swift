@@ -165,3 +165,15 @@ func joined(_ names: [String]) -> String {
   for n in names { if !first { out += "/" }; out += n; first = false }
   return out
 }
+
+extension Namespace {
+  /// The namespace a program started with: each `nsDir` handle of its startup block (argument i) is a service that serves Node, mounted at its names[i]. The only place a program's roots are built.
+  public convenience init(_ started: inout Started) {
+    self.init()
+    var i: UInt32 = 0
+    while let h = started.take(HandleType.nsDir, argument: i) {
+      if Int(i) < started.names.count { try? mount(h, at: started.names[Int(i)]) }
+      i += 1
+    }
+  }
+}

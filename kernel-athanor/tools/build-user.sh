@@ -5,7 +5,8 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 tc="${ATHANOR_TOOLCHAIN_BIN:-$HOME/Library/Developer/Toolchains/swift-6.4.0-RELEASE.xctoolchain/usr/bin}"
-arch="$1"; prog="$2"; out="$3"; tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+arch="$1"; prog="$2"; out="$3"
+if [ -n "${ATHANOR_TMP:-}" ]; then tmp="$ATHANOR_TMP"; mkdir -p "$tmp"; else tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT; fi
 case "$arch" in
   arm64) triple=aarch64-none-none-elf; extra=(); cextra=() ;;
   amd64) triple=x86_64-unknown-none-elf; extra=(-Xcc -mno-red-zone); cextra=(-mno-red-zone) ;;
@@ -14,7 +15,7 @@ esac
 ipc=0; echo=0; node=0; fdio=0; rcmod=0; virtio=0
 case "$prog" in hwprobe|blkprobe|taisced|inputprobe) virtio=1 ;; esac
 case "$prog" in echod|echocall|echocount) ipc=1; echo=1 ;; dispatchtest) ipc=1 ;; nodeprobe|nodesrv|nodeget) ipc=1; node=1 ;; cat) ipc=1; node=1; fdio=1 ;; rc) ipc=1; node=1; fdio=1; rcmod=1 ;; esac
-case "$prog" in userboot) main="$here/user/userboot/Main.swift" ;; *) main="$here/user/programs/$prog/Main.swift" ;; esac
+case "$prog" in userboot) mains=("$here/user/userboot/Main.swift") ;; radharc|desktop-test) mains=("$here/user/programs/$prog"/*.swift) ;; *) mains=("$here/user/programs/$prog/Main.swift") ;; esac
 lib="$here/user/lib"
 sys="$here/user/sys"
 "$tc/clang" -target $triple ${cextra[@]+"${cextra[@]}"} -ffreestanding -c "$lib/call_$arch.S" -o "$tmp/call.o"
@@ -71,7 +72,7 @@ if [ "$ipc" = 1 ]; then
   if [ "$node" = 1 ]; then
     "$tc/swiftc" "${flags[@]}" -I "$tmp" -load-plugin-executable "$plugin#AthIPCMacros" -module-name Node -emit-module -emit-module-path "$tmp/Node.swiftmodule" -c ${ATH_NODE_FILES:-"$here"/user/node/*.swift} -o "$tmp/node.o"
     objs+=("$tmp/node.o")
-    if [ "$prog" = radharc ]; then mod Ring lib/ring/Ring; mod Kbdfs services/kbdfs/lib; mod Radharc services/radharc/lib; fi
+    if [ "$prog" = radharc ]; then mod Ring lib/ring/Ring; mod Kbdfs services/kbdfs/lib; mod Console services/console/lib; mod Fs kernel-athanor/user/fs; mod Settings kernel-athanor/user/settings; mod Radharc kernel-athanor/user/radharc/lib; fi
     if [ "$fdio" = 1 ]; then
       "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name FDIO -emit-module -emit-module-path "$tmp/FDIO.swiftmodule" -c "$here"/user/fdio/*.swift -o "$tmp/fdio.o"
       objs+=("$tmp/fdio.o")
@@ -82,7 +83,7 @@ if [ "$ipc" = 1 ]; then
     fi
   fi
 fi
-"$tc/swiftc" "${flags[@]}" -module-name "User_$prog" -I "$tmp" -I "$here/../crypto/accel/include" -c "$main" -o "$tmp/main.o"
+"$tc/swiftc" "${flags[@]}" -module-name "User_$prog" -I "$tmp" -I "$here/../crypto/accel/include" -c "${mains[@]}" -o "$tmp/main.o"
 # One segment for the headers and code, one for data: loadable at 128 GiB + 64 KiB (Crucible.userBase and a little).
 "$tc/ld.lld" --error-limit=0 -nostdlib -static --gc-sections -z max-page-size=4096 -z common-page-size=4096 -z noseparate-code --no-rosegment \
   --image-base=0x2000010000 -e _start -o "$out" "$tmp/call.o" "$tmp/rt.o" "$tmp/sys.o" ${objs[@]+"${objs[@]}"} "$tmp/main.o" $([ "$ipc" = 1 ] && echo "$tc/../lib/swift/embedded/$triple/libswiftUnicodeDataTables.a")

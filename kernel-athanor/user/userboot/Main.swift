@@ -414,6 +414,11 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64) {
     log("athanor: userboot: debug stopped a thread, read and wrote its memory, and resumed it\n")
     _ = sys(Call.domainKill, spinner.domain, 0x55)
     if exitCode(of: spinner.domain) != 0x55 { die(0x910d, domain) }
+    let (rdChild, whyRad) = spawn("athanor/radharc", me: domain, sched: sched.r1, faults: ep.r1, authority: 5)
+    if whyRad != 0 { die(whyRad + 350, domain) }
+    if launch(rdChild, args: ["radharc", "once"]) != 0 { die(0x9301, domain) }
+    let rdExit = exitCode(of: rdChild.domain)
+    if rdExit != 0 { die(0xb000 + rdExit, domain) }
     let (gfx, whyG) = spawn("athanor/gfxprobe", me: domain, sched: sched.r1, faults: ep.r1, authority: 5)
     if whyG != 0 { die(whyG + 340, domain) }
     if launch(gfx) != 0 { die(0x9201, domain) }

@@ -36,7 +36,7 @@ public func userMain(_ startup: UInt64, _ unused: UInt64) {
         }, write: { _, data in
             state.bytes += data
             if let n = state.pipe { tree.ready(n) }
-            return .success(UInt32(data.count))
+            return UInt32(data.count)
         }))
         let tmp = tree.directory("tmp", in: tree.root)
         tmp.creatable = true

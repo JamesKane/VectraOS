@@ -23,6 +23,8 @@ unsigned ath_cas32(unsigned long a, unsigned expected, unsigned desired) {
 unsigned ath_xchg32(unsigned long a, unsigned v) { return __atomic_exchange_n((volatile unsigned *)a, v, __ATOMIC_ACQ_REL); }
 unsigned ath_add32(unsigned long a, unsigned v) { return __atomic_fetch_add((volatile unsigned *)a, v, __ATOMIC_ACQ_REL); }
 unsigned ath_load32(unsigned long a) { return __atomic_load_n((volatile unsigned *)a, __ATOMIC_ACQUIRE); }
+unsigned long ath_add64(unsigned long a, unsigned long v) { return __atomic_fetch_add((volatile unsigned long *)a, v, __ATOMIC_ACQ_REL); }
+unsigned long ath_load64(unsigned long a) { return __atomic_load_n((volatile unsigned long *)a, __ATOMIC_ACQUIRE); }
 unsigned long ath_counter(void) {
 #if defined(__aarch64__)
     unsigned long v; __asm__ volatile("isb; mrs %0, cntvct_el0" : "=r"(v)); return v;
@@ -54,3 +56,16 @@ void ath_mmio_write(unsigned long a, unsigned width, unsigned long v) {
     }
 }
 void ath_dma_barrier(void) { __atomic_thread_fence(__ATOMIC_SEQ_CST); }
+
+/* The two libm calls Embedded Swift emits for Float rounding where the target has no rounding instruction (amd64's
+ * baseline); the floats the desktop rounds are far below 2^23, so truncating through int32 is exact. */
+float ceilf(float x) {
+    if (!(x > -8388608.0f && x < 8388608.0f)) return x;
+    float t = (float)(int)x;
+    return t < x ? t + 1.0f : t;
+}
+
+float roundf(float x) {
+    if (!(x > -8388608.0f && x < 8388608.0f)) return x;
+    return x < 0.0f ? -(float)(int)(-x + 0.5f) : (float)(int)(x + 0.5f);
+}

@@ -5,6 +5,8 @@
 @_extern(c, "ath_xchg32") public func ath_xchg32(_ a: UInt64, _ v: UInt32) -> UInt32
 @_extern(c, "ath_add32") public func ath_add32(_ a: UInt64, _ v: UInt32) -> UInt32
 @_extern(c, "ath_load32") public func ath_load32(_ a: UInt64) -> UInt32
+@_extern(c, "ath_add64") public func ath_add64(_ a: UInt64, _ v: UInt64) -> UInt64
+@_extern(c, "ath_load64") public func ath_load64(_ a: UInt64) -> UInt64
 @_extern(c, "ath_counter") public func ath_counter() -> UInt64
 
 nonisolated(unsafe) var floorDomain: UInt64 = 0
