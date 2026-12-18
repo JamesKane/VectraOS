@@ -136,6 +136,7 @@ func run(_ started: inout Started) throws(Status) {
   }
   check(typed && key?.code == 0x04 && key?.character == 0x61, "a key typed comes to the focused window: a, usage 4")
   mailboxChecks(ns, &compositor)
+  floodChecks(ns, &compositor)
   deafChecks(ns, &compositor)
   resizableImageChecks(&compositor)
   _ = consume window
