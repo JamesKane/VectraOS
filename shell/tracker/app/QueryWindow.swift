@@ -182,7 +182,7 @@ public final class QueryWindow: App {
       HStack(class: "query", width: .percent(1)) {
         Text("Query", class: "query.label")
         Spacer(c(0.6))
-        TextField("Query", text: Binding(self, \.text)) { [self] _ in run() }.id("query")
+        TextField("Query", text: Binding(get: { [self] in self.text }, set: { [self] in self.text = $0 })) { [self] _ in run() }.id("query")
       }
       QueryContent(window: self)
       HStack(class: "status", width: .percent(1)) {

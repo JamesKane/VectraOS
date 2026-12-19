@@ -3,6 +3,8 @@ service linkd
 program athanor/linkd
 authority 7
 stack 128
+arg 2
+until
 bootfs
 mount /data taisced
 mount /bootfs bootfsd

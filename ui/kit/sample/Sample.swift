@@ -44,11 +44,11 @@ import TextLayout
       HStack(class: "query", width: .percent(1)) {
         Text("Query", class: "query.label")
         Spacer(c(0.6))
-        TextField("Query", text: Binding(self, \.query)).id("query")
+        TextField("Query", text: Binding(get: { [self] in self.query }, set: { [self] in self.query = $0 })).id("query")
       }
       List("Results", count: rows.count, columns: ["Name", "Audio:Artist", "Audio:Year", "Length", "sys:origin-app"],
            widths: [c(26), c(12), c(7), c(6), c(10)], numeric: [false, false, true, true, false],
-           selection: Binding(self, \.selection), state: { rows[$0].4 == "browser" ? "new" : "" }) { r in
+           selection: Binding(get: { [self] in self.selection }, set: { [self] in self.selection = $0 }), state: { rows[$0].4 == "browser" ? "new" : "" }) { r in
         [rows[r].0, rows[r].1, rows[r].2, rows[r].3, rows[r].4]
       }
       HStack(class: "status", width: .percent(1)) {

@@ -68,6 +68,7 @@ public final class Session {
   /// What another thread rings to have the loop build a frame.
   public final class WakeBox: @unchecked Sendable {
     var pending = false
+    let work = Locked<[() -> Void]>([])
   }
 
   public init(theme: Theme? = nil) throws {
@@ -102,6 +103,12 @@ public final class Session {
   }
 
   public func stop() { stopped = true }
+
+  /// Runs `work` on the loop's thread before its next frame, from any thread (an app's model belongs to that thread), and wakes the loop.
+  public func deliver(_ work: @escaping () -> Void) {
+    wakeBox.work.withLock { $0.append(work) }
+    wakeBox.pending = true
+  }
 
   /// Opens `app` in a window `width` by `height`.
   public func open(_ ns: Namespace, _ app: any App, width: Int32, height: Int32) throws {
@@ -188,7 +195,11 @@ public final class Session {
         default: break
         }
       }
-      if wakeBox.pending { wakeBox.pending = false; due = true }
+      if wakeBox.pending {
+        wakeBox.pending = false
+        due = true
+        for w in wakeBox.work.withLock({ q in defer { q = [] }; return q }) { w() }
+      }
       if due || runner.wantsFrame {
         var input = FrameInput(pointerX: pointer.x, pointerY: pointer.y, down: down, pressed: pressedFlag, released: releasedFlag,
                                scroll: scroll, keys: keys, text: text, secondaryPressed: secondary)

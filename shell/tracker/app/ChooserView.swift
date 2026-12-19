@@ -189,7 +189,7 @@ public final class ChooserView: App {
         HStack(class: "query", width: .percent(1)) {
           Text("Name", class: "query.label")
           Spacer(c(0.5))
-          TextField("File name", text: Binding(self, \.fileName)).id("name")
+          TextField("File name", text: Binding(get: { [self] in self.fileName }, set: { [self] in self.fileName = $0 })).id("name")
         }
       }
     }

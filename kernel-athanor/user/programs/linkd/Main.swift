@@ -38,7 +38,11 @@ func run(_ started: inout Started) throws(Status) -> UInt64 {
         try? service.serve(&handler)
     }
     _ = serving.release()
-    while true {
+    // An argument says how many sessions it serves (the boot test's: the launch waits for them); none: for ever.
+    var left = -1
+    if started.args.count > 1, let n = Int(started.args[1]) { left = n }
+    while left != 0 {
+        if left > 0 { left -= 1 }
         guard let command = link.readCommand() else { say("a bad command record"); link.buffer = []; continue }
         say("command " + String(decoding: command, as: UTF8.self))
         do throws(NineError) { try link.start() } catch { say("no terminal tree"); link.buffer = []; continue }
@@ -72,6 +76,7 @@ func run(_ started: inout Started) throws(Status) -> UInt64 {
         link.lock.unlock()
         say("session ended")
     }
+    return 0
 }
 
 @_cdecl("user_main")

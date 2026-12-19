@@ -75,6 +75,7 @@ It exits with 1, logging `inspector: FAILED:` and why, without /proc or when it 
 
 # BUGS
 
+Its list is the launcher's services (launcher(4)'s `status`: name, state and how many times each started), not processes: no CPU time, memory or groups are shown for them, and it reads once a second whether or not someone is at the desktop.
 It shows no jobs, threads, handles or channels between processes, and doesn't trace: proc(4) serves none of them.
 The CPU share is user time alone, as proc(4) gives it.
 A process can't be ended from it; write `kill` to its `/proc/<pid>/ctl`.

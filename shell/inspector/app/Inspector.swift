@@ -191,7 +191,7 @@ public final class Inspector: App {
       HStack(class: "query", width: .percent(1)) {
         Text("Search", class: "query.label")
         Spacer(Theme.cqw(0.6))
-        TextField("Search processes", text: Binding(self, \.search)).id("search")
+        TextField("Search processes", text: Binding(get: { [self] in self.search }, set: { [self] in self.search = $0 })).id("search")
         Spacer(Theme.cqw(0.6))
         Button(grouped ? "Plain list" : "Groups") { [self] in grouped.toggle() }.id("grouping")
       }

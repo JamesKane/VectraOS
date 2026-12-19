@@ -1,0 +1,6 @@
+# Inspector in a window: the launcher's services as its process list.
+service inspector
+program athanor/inspector
+stack 128
+mount /svc/windows radharc
+mount /svc/launcher launcher

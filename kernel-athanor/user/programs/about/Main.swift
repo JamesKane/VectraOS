@@ -32,7 +32,7 @@ func run(_ startup: UInt64) throws -> UInt64 {
       var r = AboutReading()
       r.release = "VectraOS on Athanor"
       r.uptime = Clock.monotonic()
-      app.update(r)
+      session.deliver { app.update(r) }
       wake()
       sleep(until: Clock.monotonic() + 1_000_000_000)
     }

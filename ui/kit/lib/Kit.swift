@@ -60,11 +60,6 @@ public struct Binding<Value> {
     self.get = get
     self.set = set
   }
-  /// A model's property.
-  public init<Model: AnyObject>(_ model: Model, _ path: ReferenceWritableKeyPath<Model, Value>) {
-    get = { model[keyPath: path] }
-    set = { model[keyPath: path] = $0 }
-  }
   /// A value that never changes (previews, tests).
   public static func constant(_ v: Value) -> Binding<Value> { Binding(get: { v }, set: { _ in }) }
 }
@@ -302,12 +297,13 @@ public struct ForEach<Element, ID: Hashable>: View {
 extension View {
   /// Keyed by `id` rather than by its place among its siblings, so it
   /// keeps its state when views before it come and go.
-  public func id(_ id: String) -> some View { Keyed(base: self, key: id) }
+  public func id(_ id: String) -> any View { Keyed(base: self, key: id) }
 }
 
-struct Keyed<Base: View>: View {
-  let base: Base, key: String
-  func build(_ c: inout BuildContext, id: String) { base.build(&c, id: key) }
+public struct Keyed: View {
+  let base: any View, key: String
+  init(base: any View, key: String) { self.base = base; self.key = key }
+  public func build(_ c: inout BuildContext, id: String) { base.build(&c, id: key) }
 }
 
 // MARK: Apps
