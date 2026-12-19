@@ -86,6 +86,8 @@ tracker(4), icon(6), radharc(4), radharc-window(5), radharc-windows(5), proc(4),
 
 # BUGS
 
+It has no gauges, no Recent lists, no Find, no drawer and no capture lamp, and its settings are not read.
+Its clock is drawn at 24 hours.
 There is no audio gauge: there is no audio service to read one from. The GPU's gauge counts the time jobs are in flight, not how much of the GPU's shader cores they use, so a job that uses few of them reads as busy as one that uses all.
 Only the last gauge, Memory, is named to assistive clients: the gauges are drawn as one box.
 The tray has no replicants, and the VectraOS menu has no About row: about(4) is an app, listed with the others.

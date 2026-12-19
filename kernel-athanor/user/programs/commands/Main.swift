@@ -109,6 +109,8 @@ func run(_ startup: UInt64) throws(Status) -> UInt64 {
         do throws(FSError) { say(String(decoding: try contents("/svc/launcher/status"), as: UTF8.self)) } catch { fail("/svc/launcher/status", error) }
     case "kill":
         for a in args { do throws(FSError) { try FS.writeNode("/svc/launcher/ctl", Array(("kill " + a).utf8)) } catch { fail(a, error) } }
+    case "start":
+        for a in args { do throws(FSError) { try FS.writeNode("/svc/launcher/ctl", Array(("start " + a).utf8)) } catch { fail(a, error) } }
     case "reboot", "poweroff":
         do throws(FSError) { try FS.writeNode("/svc/launcher/ctl", Array((name == "reboot" ? "reboot" : "off").utf8)) } catch { fail("/svc/launcher/ctl", error) }
     case "log":

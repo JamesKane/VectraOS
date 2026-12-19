@@ -14,7 +14,7 @@ import Directives
 import IPC
 import Node
 
-let known: [StaticString] = ["service", "program", "arg", "export", "mount", "authority", "stack", "restart", "bootfs", "log", "until"]
+let known: [StaticString] = ["service", "program", "arg", "export", "mount", "authority", "stack", "restart", "bootfs", "log", "until", "app"]
 
 struct Mount { var path: String; var service: String; var line: Int }
 
@@ -30,6 +30,7 @@ struct Manifest {
     var wantsBootfs = false
     var wantsLog = false
     var until = false
+    var app = ""                       // not empty: started by `ctl start`, listed in `apps` under this label
     var restart = 0                    // 0 never, 1 on-failure, 2 always
 }
 
@@ -38,7 +39,7 @@ struct Running {
     var domain: UInt64 = 0
     var endpoint: UInt64 = 0          // the service's endpoint (the launcher's handle, REPLY|MANAGE|CALL|GRANT)
     var starts: UInt64 = 0            // how many times it has been started: the epoch of its badges
-    var state = 0                     // 0 running, 1 ended for good, 2 left failed
+    var state = 0                     // 0 running, 1 ended for good, 2 left failed, 3 an until service that ended, 4 an app not started
     var times: [UInt64] = []          // when it ended, within the restart window
 }
 
@@ -66,6 +67,7 @@ func parse(_ bytes: [UInt8], file: String) throws(DirectiveError) -> Manifest {
         else if d.is("bootfs") { try need(0); m.wantsBootfs = true }
         else if d.is("log") { try need(0); m.wantsLog = true }
         else if d.is("until") { try need(0); m.until = true }
+        else if d.is("app") { if a.isEmpty { throw DirectiveError("\(file):\(d.line): 'app' takes a label") }; m.app = Directives.join(a[...]) }
     }
     if m.service.isEmpty { throw DirectiveError("\(file):1: no service") }
     if m.program.isEmpty { throw DirectiveError("\(file):1: service \(m.service) has no program") }
@@ -217,7 +219,7 @@ extension Launch {
         lock.withLock {
             var out = ""
             for r in running {
-                let state = r.state == 0 ? "running" : (r.state == 1 ? "ended" : "failed")
+                let state = r.state == 0 ? "running" : (r.state == 1 ? "ended" : (r.state == 4 ? "idle" : "failed"))
                 out += all[r.manifest].service + " " + state + " \(r.starts)\n"
             }
             return out
@@ -279,6 +281,18 @@ extension Launch {
     func control(_ text: String) throws(NodeError) {
         let words = Directives.words(Array(text.utf8))
         if words.count == 1, same(words[0], "reboot") || same(words[0], "off") { power(off: same(words[0], "off")); return }
+        if words.count == 2, same(words[0], "start") {
+            let at: Int? = lock.withLock {
+                guard let j = slot(words[1]), running[j].state == 4 || running[j].state == 1, !all[running[j].manifest].app.isEmpty else { return nil }
+                running[j].state = 0
+                return j
+            }
+            guard let at else { throw NodeError.notFound }
+            if start(at) != 0 { lock.withLock { running[at].state = 1 }; throw NodeError.invalid }
+            _ = sys(Call.waitsetWatch, watchSet, running[at].domain, 1, UInt64(at))
+            say("started \(words[1])")
+            return
+        }
         guard words.count == 2, same(words[0], "kill") else { throw NodeError.invalid }
         let domain: UInt64? = lock.withLock {
             guard let j = slot(words[1]), running[j].state == 0 else { return nil }
@@ -292,6 +306,13 @@ extension Launch {
         let tree = Tree()
         let view = tree.makeView()
         _ = view.text("status", read: { self.statusText() })
+        _ = view.text("apps", read: {
+            self.lock.withLock {
+                var out = ""
+                for r in self.running where !self.all[r.manifest].app.isEmpty { out += self.all[r.manifest].service + "\t" + self.all[r.manifest].app + "\t" + (r.state == 0 ? "running" : "stopped") + "\tapp\n" }
+                return out
+            }
+        })
         _ = view.text("crash", read: { self.lock.withLock { self.crashes.joined(separator: "\n") } })
         _ = view.text("ctl", read: { "" }, write: { text throws(NodeError) in try self.control(text) })
         ipcOnGone = { session, node in if session != 0 { tree.sessionEnded(session, node: node) } }
@@ -304,6 +325,7 @@ extension Launch {
     }
 }
 
+nonisolated(unsafe) var watchSet: UInt64 = 0
 nonisolated(unsafe) var superviseEvents: (UInt64, UInt64, UInt64, UInt64) = (0, 0, 0, 0)
 
 func run(_ started: inout Started) throws -> UInt64 {
@@ -331,6 +353,7 @@ func run(_ started: inout Started) throws -> UInt64 {
     for i in list {
         l.running.append(Running(manifest: i))
         let at = l.running.count - 1
+        if !l.all[i].app.isEmpty { l.running[at].state = 4; say("\(l.all[i].service) is an app: \(l.all[i].app)"); continue }
         let code = l.start(at)
         if code != 0 { return code }
         if l.all[i].exports { say(l.ready(at) ? "\(l.all[i].service) answers" : "\(l.all[i].service) ended before it answered") }
@@ -342,7 +365,8 @@ func run(_ started: inout Started) throws -> UInt64 {
     let set = sys(Call.waitsetCreate)
     if set.status != 0 { return 0xe030 }
     var n = 0
-    while n < l.running.count { _ = sys(Call.waitsetWatch, set.r1, l.running[n].domain, 1, UInt64(n)); n += 1 }
+    watchSet = set.r1
+    while n < l.running.count { if l.running[n].state != 4 { _ = sys(Call.waitsetWatch, set.r1, l.running[n].domain, 1, UInt64(n)) }; n += 1 }
     var result: UInt64 = 0
     supervise: while true {
         var i = 0, acted = false

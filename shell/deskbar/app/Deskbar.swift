@@ -134,7 +134,7 @@ public enum RecentKind: String, Sendable {
 }
 
 public final class Deskbar: App {
-  public weak var host: DeskbarHost?
+  public var host: DeskbarHost?
   public var apps: [AppEntry] = []
   /// The icons read from the apps' icon files, by the path in `AppEntry.icon`, each with the number that names
   /// it in the atlas (a changed file has a new one).

@@ -2,7 +2,7 @@ page launcher 4
 summary starts the system's services from manifests, keeps them running, and stops the machine
 names launcher
 src kernel-athanor/user/programs/launcher/Main.swift kernel-athanor/manifests kernel-athanor/manifests-test
-keys service manifest restart supervise epoch status ctl reboot off power until launch
+keys service manifest restart supervise epoch status ctl reboot off power until launch app apps start
 
 # DESCRIPTION
 
@@ -28,13 +28,16 @@ A client's session carries the service's start number (its epoch), so a restarte
 
 The launcher's tree, mounted by a manifest as `launcher`:
 
-- `status` is a line for each service: its name, `running`, `ended` or `failed`, and how many times it has started.
+- `status` is a line for each service: its name, `running`, `ended`, `failed` or `idle` (an app not started), and how many times it has started.
+- `apps` is a line for each app, a service whose manifest says `app LABEL`: its name, the label, `running` or `stopped`, and `app`, apart by tabs.
+  The launcher does not start an app with the others.
 - `ctl` takes one command a write.
   `kill SERVICE` ends the service's domain, and its restart policy then applies.
+  `start APP` starts an app that is not running; it is refused for a service that is not an app.
   `reboot` and `off` end every service (none restarts) and ask firmware to reset or power the machine off, through a Trap minted for that one function; they do not return when firmware does it.
   An unknown service or command is refused.
 
-`ps` prints `status`, `kill` writes `kill SERVICE`, and `reboot` and `poweroff` write the others.
+`ps` prints `status`, `kill` writes `kill SERVICE`, `start` writes `start APP`, and `reboot` and `poweroff` write the others.
 
 The cpu link, `linkd`, is a service of the launcher like the rest (its manifest is `linkd`): it owns the virtio console, reads a session's command record from the host, and starts `rc` with its own mounts and the host's tree at `/mnt/term` (vx-cpu(1), `--socket`).
 

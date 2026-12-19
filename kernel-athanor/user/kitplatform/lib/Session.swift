@@ -66,6 +66,11 @@ public final class KitWindow {
     self.size = size
   }
 
+  /// Where Radharc draws the clock in this window (a panel's), in its content's pixels.
+  public func showClock(x: Int32, y: Int32, width: Int32, height: Int32, hours24: Bool) {
+    try? client?.showClock(area: RadharcIPC.Area(x: x, y: y, width: width, height: height), hours24: hours24)
+  }
+
   /// Asks for a frame at the next turn of the loop.
   public func redraw() { due = true }
 
