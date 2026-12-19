@@ -159,6 +159,32 @@ final class Launch {
 }
 
 extension Launch {
+    /// Whether the service at `at` answers on its tree: a helper thread attaches and stats the root, and this waits for that or for the service's
+    /// domain to end first (a service that dies silent never answers; its dying drops the call). No time limit, as design 06 wants.
+    func ready(_ at: Int) -> Bool {
+        let (endpoint, domain) = lock.withLock { (running[at].endpoint, running[at].domain) }
+        guard endpoint != 0 else { return true }
+        let copy = sys(Call.capCopy, endpoint, Rights.call.bits | Rights.grant.bits)
+        guard copy.status == 0 else { return false }
+        let answered = Locked(0)
+        _ = try? Thread.spawn {
+            let h = Handle(raw: copy.r1)
+            do throws(Status) {
+                let session = try IPCSession.attach(to: h)
+                var client = NodeIPC.NodeClient(session: session)
+                _ = try? client.stat("")
+                answered.withLock { $0 = 1 }
+            } catch { answered.withLock { $0 = 2 } }
+        }.release()
+        while true {
+            let v = answered.withLock { $0 }
+            if v != 0 { return v == 1 }
+            let info = sys(Call.domainInfo, domain)
+            if info.status == 0, info.r1 == 2 { return false }
+            sleep(until: Clock.monotonic() + 5_000_000)
+        }
+    }
+
     /// `status`: a line a service: its name, its state, how many times it has started.
     func statusText() -> String {
         lock.withLock {
@@ -225,6 +251,7 @@ func run(_ started: inout Started) throws -> UInt64 {
         let at = l.running.count - 1
         let code = l.start(at)
         if code != 0 { return code }
+        if l.all[i].exports { say(l.ready(at) ? "\(l.all[i].service) answers" : "\(l.all[i].service) ended before it answered") }
         say("started \(l.all[i].service)")
         if l.all[i].until { untilAt = at }
     }

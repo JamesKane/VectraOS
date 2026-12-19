@@ -105,6 +105,8 @@ if(ATHANOR_QEMU)
                    "^athanor: inputprobe: QEMU Virtio Keyboard, QEMU Virtio Tablet \\(x [0-9]+..[0-9]+, y [0-9]+..[0-9]+\\)\$"
                    "^athanor: inputprobe: key 30 down and up, pointer at [0-9]+,[0-9]+, button down\$"
                    "^athanor: radharc: painted [0-9a-f]+ on [0-9]+x[0-9]+$"
+                   "^athanor: launcher: taisced answers$"
+                   "^athanor: launcher: radharc answers$"
                    "^athanor: launcher: crasher exited [0-9]+, restarted$"
                    "^athanor: launcher: crasher left failed: exited [0-9]+, 5 restarts within 30 seconds$"
                    "^athanor: desktop-test: ([0-9]+) of ([0-9]+) checks passed$"
