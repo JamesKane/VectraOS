@@ -13,6 +13,7 @@ import Sys
 import Directives
 import IPC
 import Node
+import PCI
 
 let known: [StaticString] = ["service", "program", "arg", "export", "mount", "authority", "stack", "restart", "bootfs", "log", "until", "app"]
 
@@ -234,6 +235,13 @@ extension Launch {
         let trap = sys(Call.lease, 12, root.r1, off ? 4 : 2)
         guard trap.status == 0 else { say("no trap (status \(trap.status))"); return }
         say(off ? "powering off" : "rebooting")
+        endServices()
+        let r = sys(Call.lease, 13, trap.r1, off ? 2 : 1)
+        say("firmware refused (status \(r.status))")
+    }
+
+    /// Every service ended (none restarts), the last started first.
+    func endServices() {
         var k = lock.withLock { running.count } - 1
         while k >= 0 {
             let domain: UInt64? = lock.withLock {
@@ -244,8 +252,38 @@ extension Launch {
             if let domain { _ = sys(Call.domainKill, domain, 0x4b) }
             k -= 1
         }
-        let r = sys(Call.lease, 13, trap.r1, off ? 2 : 1)
-        say("firmware refused (status \(r.status))")
+    }
+
+    /// `warmboot [COMMAND LINE]`: this boot image's kernel and bootfs replace the running ones, with the command line given (none: none). The kernel
+    /// checks them before it stops anything, so a refusal leaves the system as it was; a start that works does not return.
+    func warmBoot(_ cmdline: [UInt8]) {
+        guard cmdline.count <= 3000 else { say("warmboot: command line too long"); return }
+        let root = sys(Call.lease, 0)
+        guard root.status == 0 else { say("no hardware lease (status \(root.status))"); return }
+        let trap = sys(Call.lease, 12, root.r1, 8)
+        guard trap.status == 0 else { say("no trap (status \(trap.status))"); return }
+        var kernel: (offset: UInt64, length: UInt64)? = nil
+        for f in bootfs.files(prefix: "athanor/kernel.elf") where same(f.name, "athanor/kernel.elf") { kernel = (f.offset, f.length) }
+        guard let kernel else { say("warmboot: no athanor/kernel.elf in the boot image"); return }
+        let kernelPages = (kernel.length + 4095) >> 12
+        guard let staging = try? Memory.create(pages: 2 + kernelPages),
+              let at = try? Memory.map(staging, length: (2 + kernelPages) << 12, Prot.read | Prot.write) else { say("warmboot: no memory"); return }
+        var i: UInt64 = 0
+        while i < kernel.length { store8(at + 4096 + i, load8(bootfs.base + kernel.offset + i)); i += 1 }
+        let cmdAt = at + (1 + kernelPages) * 4096
+        i = 0
+        for b in cmdline { store8(cmdAt + i, UInt64(b)); i += 1 }
+        store64(at, at + 4096); store64(at + 8, kernel.length)
+        store64(at + 16, bootfs.base); store64(at + 24, bootfs.size)
+        store64(at + 32, cmdAt); store64(at + 40, UInt64(cmdline.count))
+        say("warm boot")
+        endServices()
+        if let pci = try? PCIBus(lease: Lease.root()) {                                  // no device writes into memory the new kernel will use
+            for f in pci.functions { f.write(4, width: 2, f.read(4, width: 2) & ~4) }       // the command register: bus master off
+        }
+        let r = sys(Call.lease, 13, trap.r1, 3, at)
+        say("warm boot refused (status \(r.status))")
+        _ = consume staging
     }
 
     /// The faults no thread handled, as calls: each is written down (service, kind, address, pc, sp, syndromes, flags) and its domain ended with
@@ -281,6 +319,13 @@ extension Launch {
     func control(_ text: String) throws(NodeError) {
         let words = Directives.words(Array(text.utf8))
         if words.count == 1, same(words[0], "reboot") || same(words[0], "off") { power(off: same(words[0], "off")); return }
+        if words.count >= 1, same(words[0], "warmboot") {
+            var line: [UInt8] = []
+            var w = 1
+            while w < words.count { if w > 1 { line.append(0x20) }; line.append(contentsOf: Array(words[w].utf8)); w += 1 }
+            warmBoot(line)
+            return
+        }
         if words.count == 2, same(words[0], "start") {
             let at: Int? = lock.withLock {
                 guard let j = slot(words[1]), running[j].state == 4 || running[j].state == 1, !all[running[j].manifest].app.isEmpty else { return nil }

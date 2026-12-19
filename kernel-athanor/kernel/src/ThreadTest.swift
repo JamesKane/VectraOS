@@ -63,6 +63,7 @@ func threadSelfTest() {
 @_cdecl("kernel_irq_lower")
 public func kernelIrqLower(_ frame: UnsafeMutablePointer<UInt64>, _ esr: UInt64) {
     let id = arch_gic_ack()
+    warmCheck()                                                                    // a warm boot asked for: this core goes off, or (core 0) becomes the new kernel
     if id >= 32, id < 1020 { lineInterrupt(id); return }                          // a wired interrupt: a Line's event; the thread resumes
     guard abiMode == 3, id == 27 else { return }
     arch_timer_stop()

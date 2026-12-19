@@ -24,8 +24,8 @@ public func kernelMain(_ core: UInt64) {
             putsRaw("athanor: no loader handoff\n")
         }
     }
-    reportHandoffMemory()
     bootFrameTable()
+    reportHandoffMemory()
     Log.start()
     coresOnline = startCores()
     console { putsRaw("athanor: "); putDecRaw(coresOnline); putsRaw(" cores online\n") }

@@ -44,9 +44,10 @@ fi
 qpid=$!
 # Input for inputprobe: once it says it is ready, the host presses and releases "a" on the keyboard and moves and clicks the tablet's pointer, through QMP
 # (events are queued by the device either way; nothing here is timed).
+# (ATHANOR_INPUT_TWICE=1: the guest boots again in the same QEMU, a warm boot: its inputprobe is answered too.)
 inject() {
-  local n=0
-  while [ "$n" -lt $((limit * 10)) ] && ! { tr -d '\r' <"$log" | grep -q "^athanor: inputprobe: ready$"; }; do sleep 0.1; n=$((n + 1)); done
+  local n=0 want="${1:-1}"
+  while [ "$n" -lt $((limit * 10)) ] && [ "$(tr -d '\r' <"$log" | grep -c "^athanor: inputprobe: ready$")" -lt "$want" ]; do sleep 0.1; n=$((n + 1)); done
   [ -S "$work/qmp.sock" ] || return
   {
     echo '{"execute":"qmp_capabilities"}'; sleep 1
@@ -115,7 +116,7 @@ pump() {
     sleep 0.05
   done
 }
-( inject; pump ) &
+( inject; [ -z "${ATHANOR_INPUT_TWICE:-}" ] || inject 2; pump ) &
 ipid=$!
 if [ -n "$bootfs" ]; then
   size=$(wc -c <"$bootfs" | tr -d ' ')
@@ -124,7 +125,8 @@ if [ -n "$bootfs" ]; then
   sum=$(printf '%016x' "$sum")
   set -- "$@" "^athanor: bootfs $size bytes at 0x[0-9a-f]+ \(in the table\), head 0x0*$head, sum of its words 0x$sum\$"
 fi
-all_found() { local p; for p in "$@"; do tr -d '\r' <"$log" | grep -Eq -- "$p" || return 1; done; }
+# A pattern starting `2x:` must appear twice (a boot that came again in the same QEMU, as a warm boot's does).
+all_found() { local p n; for p in "$@"; do n=1; case "$p" in 2x:*) n=2; p="${p#2x:}" ;; esac; [ "$(tr -d '\r' <"$log" | grep -Ec -- "$p")" -ge "$n" ] || return 1; done; }
 i=0
 while [ "$i" -lt $((limit * 10)) ]; do
   if all_found "$@"; then

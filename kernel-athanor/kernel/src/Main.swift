@@ -50,8 +50,8 @@ public func kernelMain(_ core: UInt64) {
         }
     }
     coresOnline = started
-    reportHandoffMemory()
     bootFrameTable()
+    reportHandoffMemory()
     Log.start()
     abiSelfTest()
     vmSelfTest()

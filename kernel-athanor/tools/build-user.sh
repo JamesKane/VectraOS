@@ -13,7 +13,7 @@ case "$arch" in
   *) echo "unknown arch $arch" >&2; exit 2 ;;
 esac
 ipc=0; echo=0; node=0; fdio=0; rcmod=0; virtio=0
-case "$prog" in hwprobe|blkprobe|blkd|inputprobe|radharc|linkd) virtio=1 ;; esac
+case "$prog" in hwprobe|blkprobe|blkd|inputprobe|radharc|linkd|launcher) virtio=1 ;; esac
 case "$prog" in echod|echocall|echocount) ipc=1; echo=1 ;; dispatchtest) ipc=1 ;; nodeprobe|nodesrv|nodeget|flaky|launcher) ipc=1; node=1 ;; cat|commands|disk|disk-test|install|update|plumbprobe|logprobe|bootfsd|about|inspector|preferences|guide|tracker|deskbar|vt|notices) ipc=1; node=1; fdio=1 ;; rc) ipc=1; node=1; fdio=1; rcmod=1 ;; esac
 case "$prog" in userboot) mains=("$here/user/userboot/Main.swift") ;; radharc|desktop-test|taisced|linkd|fatfs|install|update) mains=("$here/user/programs/$prog"/*.swift) ;; *) mains=("$here/user/programs/$prog/Main.swift") ;; esac
 lib="$here/user/lib"

@@ -8,6 +8,7 @@ func secondaryLoop(_ core: UInt64) {
     while true {
         if Smp.load(Smp.go) == 1 { athanorCoreLoop(core); while Smp.load(Smp.go) == 1 { arch_idle() } }
         arch_idle()
+        warmCheck()
     }
 }
 

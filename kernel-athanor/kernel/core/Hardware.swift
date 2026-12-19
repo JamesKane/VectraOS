@@ -74,7 +74,7 @@ enum Hardware {
         case 2, 3, 4:
             return line(table, arena, op: op, a1, a2, a3)
         case 12, 13:
-            return trap(table, arena, op: op, a1, a2, a3, a4)
+            return trap(table, arena, domain: domain, op: op, a1, a2, a3, a4)
         case 9, 10, 11:
             return end(table, arena, op: op, a1, a2)
         case 8:
@@ -128,6 +128,16 @@ enum Lines {
     nonisolated(unsafe) private static var failure: Status = .busy
     static var lastFailure: Status { unsafe failure }
     static func shutdown() { if table != 0 { FrameTable.free(table); table = 0 } }
+    /// Masks every bound interrupt at the controller (a warm boot hands the controller on: nothing wired may fire into the next kernel).
+    static func maskAll() {
+        guard table != 0 else { return }
+        var i: UInt64 = 0
+        while i < slots {
+            let n = Crucible.readWord(table + (tFrom + i * 2) * 8)
+            if n != 0 { Crucible.lineMask(n - 1, slot: i, masked: true) }
+            i += 1
+        }
+    }
 
     /// Binds `number` to a new line; its record and slot.
     static func bind(number: UInt64, level: Bool, activeLow: Bool) -> (record: UInt64, slot: UInt64)? {
@@ -405,13 +415,14 @@ extension Hardware {
 // MARK: Trap (design 05 section 3)
 // A Trap is a scoped call to firmware: a closed set of functions, fixed at mint by a bit mask, never a raw firmware id.
 //     function 0 PROBE (arm64: the PSCI version; amd64: the ACPI RSDP)   1 SYSTEM_RESET   2 SYSTEM_OFF (a reset or off that works does not return)
+//     3 WARM_BOOT(request): replace the running kernel and bootfs with ones in the caller's memory (core/WarmBoot.swift); does not return when it works
 //     lease op 12 TRAP(lease, mask) -> trap handle (GRANT, DESTROY, INSPECT, INVOKE); the lease needs MANAGE and to be Held
 //     lease op 13 TRAP_CALL(trap, function) -> the function's value; a function outside the mask is `noRights`, a lease past Held `revoked`
 // The arena data word is the mask; the owner word's high half the lease's index + 1, as for windows, lines and streams.
 extension Hardware {
-    static let trapFunctions: UInt64 = 3
+    static let trapFunctions: UInt64 = 4
 
-    static func trap(_ table: UInt64, _ arena: (Kind) -> UInt64, op: UInt64, _ a1: UInt64, _ a2: UInt64, _ a3: UInt64, _ a4: UInt64) -> SyscallResult {
+    static func trap(_ table: UInt64, _ arena: (Kind) -> UInt64, domain: UInt64, op: UInt64, _ a1: UInt64, _ a2: UInt64, _ a3: UInt64, _ a4: UInt64) -> SyscallResult {
         if op == 12 {
             guard a2 != 0, a2 >> trapFunctions == 0 else { return SyscallResult(status: .invalid) }
             let (s, e) = CapTable.resolve(table, Handle(raw: a1), kind: .lease, need: .manage, arena: arena)
@@ -435,6 +446,12 @@ extension Hardware {
         guard Arena.data(arena(.trap), e.index) >> a2 & 1 != 0 else { return SyscallResult(status: .noRights) }
         let lease = Arena.tag(arena(.trap), e.index)
         guard lease != 0, Arena.tag(arena(.lease), lease - 1) == 0 else { return SyscallResult(status: .revoked) }
+        if a2 == 3 {                                                                 // WARM_BOOT(request): the caller's kernel, bootfs and command line
+            let staged = WarmBoot.stage(domain: domain, header: a3)
+            guard staged.status == .ok else { return SyscallResult(status: staged.status) }
+            let r = Crucible.firmware(3, staged.control, 0)                           // does not return when it works
+            return SyscallResult(status: r.status, r1: r.value)
+        }
         let r = Crucible.firmware(a2, a3, a4)
         return SyscallResult(status: r.status, r1: r.value)
     }

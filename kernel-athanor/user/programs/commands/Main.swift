@@ -113,6 +113,10 @@ func run(_ startup: UInt64) throws(Status) -> UInt64 {
         for a in args { do throws(FSError) { try FS.writeNode("/svc/launcher/ctl", Array(("start " + a).utf8)) } catch { fail(a, error) } }
     case "reboot", "poweroff":
         do throws(FSError) { try FS.writeNode("/svc/launcher/ctl", Array((name == "reboot" ? "reboot" : "off").utf8)) } catch { fail("/svc/launcher/ctl", error) }
+    case "warmboot":
+        var line = "warmboot"
+        for a in args { line += " " + a }
+        do throws(FSError) { try FS.writeNode("/svc/launcher/ctl", Array(line.utf8)) } catch { fail("/svc/launcher/ctl", error) }
     case "log":
         do throws(FSError) {
             let fd = try FS.open("/mnt/console/kprint")

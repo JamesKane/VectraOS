@@ -10,6 +10,8 @@ void arch_outw(uint16_t port, uint16_t value);
 uint8_t arch_inb(uint16_t port);
 void arch_zero_page(uint64_t physical);
 void arch_halt(void) __attribute__((noreturn));
+// Warm boot (arch/amd64/warm.S): replaces this kernel with the segments the control page lists; core 0 only, the others halted.
+void arch_warm_enter(uint64_t control) __attribute__((noreturn));
 uint64_t arch_boot_pdpt(void);                  // the boot PDPT (1 GiB pages), the direct map's
 uint64_t arch_boot_pml4(void);
 uint64_t arch_dmap_pool(void);                  // 16 zeroed pages for page directories
@@ -62,6 +64,8 @@ uint32_t arch_mmio_read32(uint64_t address);
 void arch_wfe(void);
 void arch_sev(void);
 void arch_halt(void) __attribute__((noreturn));
+// Warm boot (arch/arm64/warm.S): replaces this kernel with the segments the control page lists; core 0 only, the others off.
+void arch_warm_enter(uint64_t control) __attribute__((noreturn));
 // PSCI over hvc (QEMU virt, no EL2/EL3 of its own). Returns the PSCI status.
 int64_t arch_psci_cpu_on(uint64_t mpidr, uint64_t entry, uint64_t context);
 void arch_psci_system_off(void) __attribute__((noreturn));

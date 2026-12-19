@@ -46,4 +46,18 @@ enum UserMemory {
         }
         return true
     }
+
+    /// `bytes` bytes (a multiple of 8) from `domain`'s `va` (8-aligned) into the kernel's physical memory at `to`: a page at a time, one translation each.
+    static func copyOut(_ domain: UInt64, _ va: UInt64, bytes: UInt64, to: UInt64) -> Bool {
+        guard va & 7 == 0, bytes & 7 == 0, va >= Domain.firstMappable, va + bytes <= Crucible.userLimit, va + bytes >= va else { return false }
+        var at: UInt64 = 0
+        while at < bytes {
+            guard let pa = physical(domain, va + at, .read) else { return false }
+            let n = min(bytes - at, 4096 - ((va + at) & 4095))
+            var w: UInt64 = 0
+            while w < n { Crucible.writeWord(to + at + w, Crucible.readWord(pa + w)); w += 8 }
+            at += n
+        }
+        return true
+    }
 }

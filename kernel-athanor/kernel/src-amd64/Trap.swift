@@ -15,6 +15,7 @@ func unexpectedTrap(_ frame: UInt64) -> Never {
 @_cdecl("kernel_trap")
 public func kernelTrap(_ frame: UInt64) {
     let vector = Crucible.readWord(frame + 15 * 8)
+    warmCheck()                                                                       // a warm boot asked for: this core halts, or (core 0) becomes the new kernel
     if vector == Crucible.shootdownVector { Crucible.serviceFlush(); Crucible.endOfInterrupt(); return }
     if vector == Crucible.kickVector { Crucible.endOfInterrupt(); return }        // it woke the core; what it was for is in memory
     if vector >= Crucible.lineVectorBase, vector < Crucible.lineVectorBase + Lines.slots {      // a wired interrupt: its Line (masked there first), then the end of the interrupt
@@ -24,6 +25,7 @@ public func kernelTrap(_ frame: UInt64) {
     if vector == Crucible.timerVector, Crucible.readWord(frame + 18 * 8) & 3 == 0 {   // the timer, in an idle core's `hlt`
         Crucible.stopTimer(); Crucible.endOfInterrupt(); return
     }
+    if vector == Crucible.timerVector, abiMode != 3 { Crucible.stopTimer(); Crucible.endOfInterrupt(); return }       // a tick nobody asked for: one a warm boot left pending
     if abiMode == 3 { threadTrap(frame, vector: vector); return }
     if vector == 0x80 {                                   // `syscall`
         if abiMode != 0 { abiSyscall(frame); return }

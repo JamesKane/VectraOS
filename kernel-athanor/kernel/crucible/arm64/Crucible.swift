@@ -270,6 +270,7 @@ extension Crucible {
     static func setSecondArgument(_ frame: UInt64, _ value: UInt64) { writeWord(frame + 8, value) }
     static func firmware(_ fn: UInt64, _ a1: UInt64, _ a2: UInt64) -> (status: Status, value: UInt64) {
         let id: UInt64 = fn == 0 ? 0x8400_0000 : (fn == 1 ? 0x8400_0009 : 0x8400_0008)             // PSCI_VERSION, SYSTEM_RESET, SYSTEM_OFF
+        if fn == 3 { warmBootRequest(a1) }
         guard fn <= 2 else { return (.invalid, 0) }
         let r = arch_psci_call(id, 0, 0)
         return r < 0 ? (.unsupported, 0) : (.ok, UInt64(bitPattern: r))

@@ -346,6 +346,7 @@ extension Crucible {
         switch fn {
         case 0: return Handoff.isPresent ? (.ok, Handoff.word(14)) : (.unsupported, 0)               // the RSDP: the kernel parses no ACPI
         case 1: arch_outb(0xCF9, 0x06); return (.ok, 0)                                              // the reset control register: a hard reset
+        case 3: warmBootRequest(a1)
         case 2:
             guard Handoff.isPresent, Handoff.word(40) != 0, Handoff.word(40) < 0x10000 else { return (.unsupported, 0) }
             arch_outw(UInt16(truncatingIfNeeded: Handoff.word(40)), UInt16(truncatingIfNeeded: Handoff.word(41)))     // PM1a control: SLP_TYPa and SLP_EN

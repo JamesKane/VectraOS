@@ -19,6 +19,7 @@ func reportHandoffMemory() {
         }
         putsRaw("athanor: ACPI RSDP at "); putHexRaw(h.rsdp); putsRaw("\n")
         if Handoff.word(40) != 0 { putsRaw("athanor: power off: PM1a control port "); putHexRaw(Handoff.word(40)); putsRaw(", value "); putHexRaw(Handoff.word(41)); putsRaw("\n") }
+        if Handoff.word(44) != 0 { putsRaw("athanor: warm boot "); putDecRaw(Handoff.word(44)); putsRaw("\n") }
         if h.cmdline != 0 {
             putsRaw("athanor: cmdline "); putDecRaw(h.cmdlineLength); putsRaw(" bytes: \"")
             var i: UInt64 = 0
