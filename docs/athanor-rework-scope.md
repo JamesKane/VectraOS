@@ -405,7 +405,7 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
 - Unlock without Noise: factotum-based unlock in or out?
 - Warm boot needs a kernel op outside Trap's closed set; the interrupt mechanism (D77's notes in Croi) is undecided.
 
-### 12.5 Progress (2026-12-19, branch `athanor` at 8be6c1e6)
+### 12.5 Progress (2026-12-19, branch `athanor` at d7fd93fc)
 
 - Decision (owner, 2026-12-18): Croi is being replaced, so it need not keep working on this branch. Athanor is the kernel `vx` builds and tests
   (arm64 and amd64; rv64 left vx's arches); the `--kernel` switch is dropped.
@@ -434,7 +434,15 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   poll); About, Inspector (the launcher's services as its list), Preferences (the Keyboard area, over `/data/Settings`) and Guide (the pages the
   image carries) run in windows, checked by `athanor-uefi-boot-apps` on both arches (each says in the log that its window drew). Owed in 6a:
   checks of what is on screen (Radharc's `pixel`), input checks, popups and menus, resize. The launch waits for linkd's two host sessions.
-- Slice 5 onward not started (6b: notices, deskbar, vt, terminal, tracker, with the `grant` directive).
+- Slice 6b, under way (branch `athanor` at d7fd93fc): `Session` now opens any number of windows (`KitWindow`: close, move, focus, redraw,
+  a panel's clock). Tracker shows one folder window on `/data` (the feed polls its channel every 100 ms; no query window, plumber routing or
+  chooser yet). The launcher starts apps on demand: a manifest's `app LABEL` keeps it from starting with the others, the tree's `apps` lists
+  them and `ctl start NAME` (`start(1)`) starts one. Deskbar is a panel with the apps, Radharc's windows grouped by app and the clock; its
+  test starts About through the link. Fixed on the way: linkd cleared its buffer after a session and raced the next command (the intermittent
+  `athanor-uefi-boot` failure). `vt` is begun (rc in a window over a `dev/cons` node with a line discipline; not yet built into a boot).
+  Owed in 6b: deskbar's gauges, Recent lists, Find, drawer and capture lamp; notices; terminal's pty and keyboard path; the `grant` directive;
+  popups, menus and resize in `Session`; checks of what is on screen and of input.
+- Slice 5 and 7 not started; 8 is the exit run.
 
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
