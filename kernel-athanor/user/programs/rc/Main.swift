@@ -38,6 +38,17 @@ final class MemoryPipe: RcStream {
     func close() {}
 }
 
+/// A file opened to write or append: what is written is kept and goes to the file when the stream closes.
+final class WriteStream: RcStream {
+    let path: String
+    var append: Bool
+    var buffer: [UInt8] = []
+    init(_ path: String, append: Bool) { self.path = path; self.append = append }
+    func write(_ bytes: [UInt8]) { buffer += bytes }
+    func read() -> [UInt8]? { nil }
+    func close() { do { try FS.writeFile(path, buffer, append: append) } catch { Log.write("athanor: rc: write failed " + path + "\n") }; buffer = [] }
+}
+
 final class ProgramJob: RcJob {
     let program: Spawned
     var code: UInt64? = nil
@@ -73,8 +84,17 @@ final class AthanorSystem: RcSystem {
     }
 
     func open(_ path: String, _ mode: RcOpen) -> RcStream? {
-        guard case .read = mode, let fd = try? FS.open(absolute(path)) else { return nil }
-        return FileStream(fd)
+        switch mode {
+        case .read:
+            guard let fd = try? FS.open(absolute(path)) else { return nil }
+            return FileStream(fd)
+        case .write, .append:
+            let p = absolute(path)
+            if FS.isDirectory(p) { return nil }
+            do { try FS.writeFile(p, [], append: { if case .append = mode { return true } else { return false } }()) } catch { Log.write("athanor: rc: can't write " + p + ": " + { switch error { case .notFound: return "not found"; case .notDirectory: return "not a directory"; case .isDirectory: return "is a directory"; case .badDescriptor: return "bad descriptor"; case .io: return "i/o"; case .noMount: return "no mount" } }() + "\n"); return nil }
+            return WriteStream(p, append: true)                                              // what follows goes after what is there now
+        case .readWrite: return nil
+        }
     }
     func pipe() -> (RcStream, RcStream) { let p = MemoryPipe(); return (p, p) }
     func executable(_ path: String) -> Bool { program(absolute(path)) != nil }
@@ -94,6 +114,7 @@ final class AthanorSystem: RcSystem {
             try child.start(block)
             return ProgramJob(child)
         } catch {
+            Log.write("athanor: rc: can't start " + name + ": status " + String(error.rawValue) + "\n")
             return nil
         }
     }
@@ -129,6 +150,7 @@ func run(_ startup: UInt64) throws(Status) -> UInt64 {
     } else if args.count >= 2 {
         if shell.run(file: args[1], arguments: Array(args.dropFirst(2)), fds: console) { shell.end() }
     }
+    if !shell.succeeded { Log.write("athanor: rc: status '" + shell.status + "'\n") }
     return shell.succeeded ? 0 : 1
 }
 

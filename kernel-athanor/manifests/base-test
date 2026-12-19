@@ -1,0 +1,10 @@
+# The base services' done-test (an `until` beside the desktop's): rc writes, appends and reads a file on /data through redirections.
+service base-test
+program athanor/rc
+arg -c
+arg echo athanor-base-test-one > /data/base-test.txt; echo athanor-base-test-two >> /data/base-test.txt; cat /data/base-test.txt
+stack 64
+authority 3
+until
+bootfs
+mount /data taisced

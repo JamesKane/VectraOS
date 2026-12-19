@@ -510,3 +510,4 @@ Where it is not 9front's:
 - Input at the terminal has no line editing or history of `rc`'s own, and `$prompt` is not taken from the environment.
 - A program that is given `rc`'s own standard input when that is not a terminal reads nothing.
 - Few commands exist: `test`, `read`, `grep`, `sed`, `wc`, `sort`, `tail`, `tr`, `date`, `ns` and `mount` are not on the device.
+- A redirection to a file keeps what is written and puts it in the file when the stream closes (after the command), so a program that reads the file while the command runs sees only what was there before. `>` empties the file when it opens and `>>` adds to the end; a file is made if it is not there. A service without fids (the data volume) is read by walking to the file on each read.

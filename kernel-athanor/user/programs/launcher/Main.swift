@@ -265,7 +265,7 @@ func run(_ started: inout Started) throws -> UInt64 {
     if serving.status != 0 { return 0xe032 }
     _ = try Thread.spawn { l.serveTree(Handle(raw: serving.r1)) }.release()
     say("starting \(list.count) services")
-    var untilAt = -1
+    var untilAt = -1, pending = 0
     for i in list {
         l.running.append(Running(manifest: i))
         let at = l.running.count - 1
@@ -273,7 +273,7 @@ func run(_ started: inout Started) throws -> UInt64 {
         if code != 0 { return code }
         if l.all[i].exports { say(l.ready(at) ? "\(l.all[i].service) answers" : "\(l.all[i].service) ended before it answered") }
         say("started \(l.all[i].service)")
-        if l.all[i].until { untilAt = at }
+        if l.all[i].until { untilAt = at; pending += 1 }
     }
     if untilAt < 0 { say("no service is marked until"); return 0xe013 }
     // Supervision: wait on every domain; an end is restarted as the manifest says (5 within 30 seconds, then left failed).
@@ -291,7 +291,14 @@ func run(_ started: inout Started) throws -> UInt64 {
                 acted = true
                 let m = l.all[l.running[i].manifest]
                 let code = info.r2
-                if i == untilAt { result = code; l.lock.unlock(); break supervise }
+                if m.until {                                                           // the launch ends when every `until` service has ended
+                    l.running[i].state = 3
+                    if code != 0 && result == 0 { result = code }
+                    pending -= 1
+                    say("\(m.service) ended with \(code)")
+                    if pending == 0 { l.lock.unlock(); break supervise }
+                    i += 1; continue
+                }
                 let wants = m.restart == 2 || (m.restart == 1 && code != 0)
                 let now = Clock.now(), window = 30 * Clock.hz
                 l.running[i].times.append(now)
@@ -310,10 +317,10 @@ func run(_ started: inout Started) throws -> UInt64 {
     }
     var k = l.running.count - 1
     while k >= 0 {
-        if k != untilAt && l.running[k].state == 0 { _ = sys(Call.domainKill, l.running[k].domain, 0x5a); _ = exitCode(of: l.running[k].domain) }
+        if l.running[k].state == 0 { _ = sys(Call.domainKill, l.running[k].domain, 0x5a); _ = exitCode(of: l.running[k].domain) }
         k -= 1
     }
-    say("\(l.all[l.running[untilAt].manifest].service) ended with \(result)")
+    say("the launch ended with \(result)")
     return result
 }
 

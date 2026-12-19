@@ -32,6 +32,8 @@ final class OpenFile {
     let fid: UInt32
     var offset: UInt64 = 0
     let directory: Bool
+    /// A service with no fids (a volume): the file is named by its path below the mount, and each read walks to it.
+    var path: [String]? = nil
     init(mount: Mount, fid: UInt32, directory: Bool) { self.mount = mount; self.fid = fid; self.directory = directory }
 }
 
@@ -105,10 +107,24 @@ public enum FS {
         mount.nextFid += 1
         let ops: [NodeIPC.Op] = rest.isEmpty ? [.stat(fields: 0)] : [.walk(names: rest), .stat(fields: 0)]
         let a: NodeIPC.Ahead
-        do throws(IPCError<NodeIPC.NodeError>) { a = try mount.client.openFid(ops, fid: fid, ahead: 0, clunk: []) } catch { throw failure(error) }
+        do throws(IPCError<NodeIPC.NodeError>) { a = try mount.client.openFid(ops, fid: fid, ahead: 0, clunk: []) } catch {
+            if case .remote(let r) = error, r == .unsupported { return try openByPath(mount, rest) }
+            throw failure(error)
+        }
         if let f = a.failure { throw failure(f) }
         guard case .stat(let st) = a.results[a.results.count - 1] else { throw .io }
         return take(OpenFile(mount: mount, fid: fid, directory: st.qid.kind == .directory))
+    }
+
+    /// A file of a service that has no fids: opened by walking to it, and read the same way.
+    static func openByPath(_ mount: Mount, _ rest: [String]) throws(FSError) -> Int32 {
+        let r: NodeIPC.Reply
+        do throws(IPCError<Never>) { r = try mount.client.batch((rest.isEmpty ? [] : [.walk(names: rest)]) + [.stat(fields: 0)], open: false) } catch { throw .io }
+        if let f = r.failure { throw failure(f) }
+        guard case .stat(let st) = r.results[r.results.count - 1] else { throw .io }
+        let file = OpenFile(mount: mount, fid: 0, directory: st.qid.kind == .directory)
+        file.path = rest
+        return take(file)
     }
 
     static func take(_ file: OpenFile) -> Int32 {
@@ -124,11 +140,16 @@ public enum FS {
         guard fd >= 3, Int(fd) - 3 < files.count, let f = files[Int(fd) - 3] else { throw .badDescriptor }
         if f.directory { throw .isDirectory }
         let r: NodeIPC.Reply
-        do throws(IPCError<NodeIPC.NodeError>) {
-            r = try f.mount.client.fidBatch(f.fid, [.read(offset: f.offset, max: UInt32(Swift.min(max, NodeIPC.maxIO)))], open: false, clunk: [])
-        } catch { throw failure(error) }
+        let want = UInt32(Swift.min(max, NodeIPC.maxIO))
+        if let path = f.path {
+            do throws(IPCError<Never>) { r = try f.mount.client.batch((path.isEmpty ? [] : [.walk(names: path)]) + [.read(offset: f.offset, max: want)], open: false) } catch { throw .io }
+        } else {
+            do throws(IPCError<NodeIPC.NodeError>) {
+                r = try f.mount.client.fidBatch(f.fid, [.read(offset: f.offset, max: want)], open: false, clunk: [])
+            } catch { throw failure(error) }
+        }
         if let fail = r.failure { throw failure(fail) }
-        guard case .data(let d) = r.results[0] else { throw .io }
+        guard case .data(let d) = r.results[r.results.count - 1] else { throw .io }
         f.offset += UInt64(d.count)
         return d
     }
@@ -136,7 +157,7 @@ public enum FS {
     public static func close(_ fd: Int32) {
         guard fd >= 3, Int(fd) - 3 < files.count, let f = files[Int(fd) - 3] else { return }
         files[Int(fd) - 3] = nil
-        if f.fid != 0 { try? f.mount.client.clunk([f.fid]) }
+        if f.fid != 0, f.path == nil { try? f.mount.client.clunk([f.fid]) }
     }
 
     /// The names in the directory `path`.
@@ -179,6 +200,53 @@ public enum FS {
         if rest.isEmpty { return true }
         guard let r = try? mount.client.batch([.walk(names: rest)], open: false) else { return false }
         return r.failure == nil
+    }
+
+    /// The mount and the names below it for `path`'s parent, and its last name.
+    static func parent(_ path: String) throws(FSError) -> (mount: Mount, rest: [String], name: String) {
+        let names = NodeIPC.resolved(NodeIPC.names(path))
+        guard let (mount, rest) = resolve(names), let name = rest.last else { throw .noMount }
+        return (mount, Array(rest.dropLast()), name)
+    }
+
+    /// Writes all of `bytes` to the file at `path`: made if it is not there, emptied first unless `append`.
+    public static func writeFile(_ path: String, _ bytes: [UInt8], append: Bool = false) throws(FSError) {
+        let (mount, dir, name) = try parent(path)
+        let full = dir + [name]
+        var at: UInt64 = 0
+        if append {
+            if let r = try? mount.client.batch([.walk(names: full), .stat(fields: NodeIPC.Fields.all)], open: false), r.failure == nil, case .stat(let st) = r.results[1] { at = st.size }
+        } else if let r = try? mount.client.batch([.walk(names: full), .remove], open: false), r.failure != nil {}
+        let exists = at > 0 || ((try? mount.client.batch([.walk(names: full)], open: false))?.failure == nil)
+        if !exists {
+            let r: NodeIPC.Reply
+            do throws(IPCError<Never>) { r = try mount.client.batch((dir.isEmpty ? [] : [.walk(names: dir)]) + [.create(name: name, kind: .file)], open: false) } catch { throw .io }
+            if let f = r.failure { throw failure(f) }
+        }
+        var sent = 0
+        repeat {
+            let n = Swift.min(NodeIPC.maxIO, bytes.count - sent)
+            let r: NodeIPC.Reply
+            do throws(IPCError<Never>) { r = try mount.client.batch([.walk(names: full), .write(offset: at + UInt64(sent), data: Array(bytes[sent..<sent + n]))], open: false) } catch { throw .io }
+            if let f = r.failure { throw failure(f) }
+            sent += n
+        } while sent < bytes.count
+    }
+
+    /// Removes the file or empty directory at `path`.
+    public static func remove(_ path: String) throws(FSError) {
+        let (mount, dir, name) = try parent(path)
+        let r: NodeIPC.Reply
+        do throws(IPCError<Never>) { r = try mount.client.batch([.walk(names: dir + [name]), .remove], open: false) } catch { throw .io }
+        if let f = r.failure { throw failure(f) }
+    }
+
+    /// Makes the directory `path`.
+    public static func makeDirectory(_ path: String) throws(FSError) {
+        let (mount, dir, name) = try parent(path)
+        let r: NodeIPC.Reply
+        do throws(IPCError<Never>) { r = try mount.client.batch((dir.isEmpty ? [] : [.walk(names: dir)]) + [.create(name: name, kind: .directory)], open: false) } catch { throw .io }
+        if let f = r.failure { throw failure(f) }
     }
 
     /// Writes to the console (descriptors 1 and 2).
