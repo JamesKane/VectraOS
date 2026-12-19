@@ -111,6 +111,11 @@ func run(_ startup: UInt64) throws(Status) -> UInt64 {
         for a in args { do throws(FSError) { try FS.writeNode("/svc/launcher/ctl", Array(("kill " + a).utf8)) } catch { fail(a, error) } }
     case "reboot", "poweroff":
         do throws(FSError) { try FS.writeNode("/svc/launcher/ctl", Array((name == "reboot" ? "reboot" : "off").utf8)) } catch { fail("/svc/launcher/ctl", error) }
+    case "log":
+        do throws(FSError) {
+            let fd = try FS.open("/mnt/console/kprint")
+            while true { let chunk = try FS.read(fd, max: 4096); if chunk.isEmpty { break }; say(String(decoding: chunk, as: UTF8.self)) }
+        } catch { fail("/mnt/console/kprint", error) }
     case "plumb":
         var port = "", type = "text", attributes = "", directory = pwd
         var words = Array(started.args.dropFirst())

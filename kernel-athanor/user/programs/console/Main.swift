@@ -2,7 +2,7 @@
 // one ring format, 64-byte records: sequence, time, core and length, up to 40 bytes of text); this program maps it read only (its LOG handle),
 // reads it from the oldest record kept, and draws the text into the one image of a window titled "System log" (Croi's console, in a window
 // from the first). Its tree, served at its `user0` endpoint: `status` (the grid, records read and missed, frames presented) and `screen`
-// (the grid's text, a row a line).
+// (the grid's text, a row a line) and `kprint` (the log as text: the last 64 KiB of lines, then each line as it comes).
 import Console
 import IPC
 import Node
@@ -17,6 +17,47 @@ enum LogRing {
   static let format: UInt64 = 0x4c4f_4701
 }
 
+/// The log as text for `kprint`: its last `limit` bytes of lines, each record's as the screen shows it, and where they start in all the log has had,
+/// so each reader keeps its own place.
+final class Kept: @unchecked Sendable {
+  let lock = Lock()
+  var bytes: [UInt8] = []
+  /// The offset of `bytes[0]` in the whole log.
+  var start: UInt64 = 0
+  /// Told when lines come (the tree's `ready` for the stream).
+  var added: (@Sendable () -> Void)?
+  static let limit = 65536
+
+  func append(_ line: [UInt8]) {
+    let tell = lock.withLock { () -> (@Sendable () -> Void)? in
+      bytes += line
+      if bytes.count > Self.limit {
+        let cut = bytes.count - Self.limit
+        bytes.removeFirst(cut)
+        start += UInt64(cut)
+      }
+      return added
+    }
+    tell?()
+  }
+
+  /// A reader from the oldest line kept: up to `max` bytes from its place (moved up to what is kept, if the log has passed it), nil when it has
+  /// read everything so far (its read waits).
+  func reader() -> NodeStreamChannel {
+    var at = lock.withLock { start }
+    return NodeStreamChannel(take: { [self] max in
+      lock.withLock { () -> [UInt8]? in
+        if at < start { at = start }
+        let end = start + UInt64(bytes.count)
+        guard at < end else { return nil }
+        let from = Int(at - start), n = Swift.min(max, Int(end - at))
+        at += UInt64(n)
+        return Array(bytes[from..<(from + n)])
+      }
+    })
+  }
+}
+
 final class Shared: @unchecked Sendable {
   let lock = Lock()
   var grid: TextGrid
@@ -28,6 +69,7 @@ final class Shared: @unchecked Sendable {
   var windowSize = (width: 0, height: 0)
   /// Whether the next text starts a line (it gets its time).
   var atLineStart = true
+  let kept = Kept()
 
   init(grid: TextGrid, renderer: Renderer) {
     self.grid = grid
@@ -36,6 +78,8 @@ final class Shared: @unchecked Sendable {
 
   /// A record's text shown: a line's first gets `[sssss.mmm] ` before it. Under the lock.
   func show(time: UInt64, _ text: [UInt8]) {
+    var line: [UInt8] = []
+    defer { kept.append(line) }
     for b in text {
       if atLineStart {
         let ms = time / 1_000_000
@@ -47,8 +91,10 @@ final class Shared: @unchecked Sendable {
         for _ in m.utf8.count..<3 { head += "0" }
         head += m + "] "
         grid.write(Array(head.utf8))
+        line += Array(head.utf8)
         atLineStart = false
       }
+      line.append(b)
       grid.write([b])
       if b == 0x0A { atLineStart = true }
     }
@@ -198,6 +244,8 @@ func run(_ started: inout Started) throws {
     shared.lock.withLock { for r in 0..<shared.grid.rows { out += shared.grid.text(r) + "\n" } }
     return out
   })
+  let kprint = view.stream("kprint", NodeStream(perChannel: { shared.kept.reader() }))
+  shared.kept.lock.withLock { shared.kept.added = { tree.ready(kprint) } }
   shared.lock.withLock { shared.windowSize = (window.width, window.height) }
   _ = try Thread.spawn { readLog(shared, window, logBase, ringSize) }.release()
   ipcOnGone = { session, node in if session != 0 { tree.sessionEnded(session, node: node) } }
