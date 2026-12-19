@@ -441,3 +441,16 @@ Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launc
 No kernel work is required except the positive Trap reset and off path (hwprobe only proves refusal). Defaults taken, no owner decision blocking: the
 launcher's tree is the process list (programs rc starts are visible only to that rc); MINT_EXEC is held by the launcher and rc, never taisced; time and
 trace leave slice 3.
+
+### 12.7 Slice 4 in sub-slices (Fable's design, 2026-12-19)
+
+The node side bridges 9P to Node with a small `NineHandler` (a `NodeIPC.NodeHandler`, as taisced's server is), not a port of Gate's Import; rc's output
+reaches the terminal's `dev/cons` through FDIO's console write (so `ls` and `cat` inherit it); a virtio-console has no end of file, so the node writes
+rc's status to a terminal file `dev/exit` and the host stops serving on that write. Dropped for now: Noise, keys, `onLink`, TCP, concurrent sessions,
+threads and read-ahead, fs(4) emulation, wstat, mapped files (no exec from `/mnt/term`: copy first), msize negotiation, Tflush until 4d.
+
+- 4a host clear link: `Link.unix`, a clear `Terminal.run`, `dev/exit`, `vx cpu --socket PATH`; linkd parses the command record. 4b NineHandler and a
+  small 9P client (`kernel-athanor/user/ninep/`): linkd reads a fixture from the terminal tree. 4c `vx cpu -c`: rc with `/mnt/term` and `/dev/cons`.
+- 4d interactive rc, cons reads and notes (held reads by 9P tag; the console's interrupt). 4e crashd (`/data/crash/N`). 4f `vx trace`.
+- 4g warm boot: a Trap `boot(Memory)` behind a right only the launcher holds, `ctl boot PATH`; `vx remote boot` is `vx cpu -c 'echo boot ... > /svc/launcher/ctl'`
+  (a new kernel op: an owner call, taken as proposed unless the owner says otherwise). 4h the D103 ring option last, if time.
