@@ -119,6 +119,11 @@ func run() throws(Status) -> UInt64 {
     try Stream.detach(stream, memory, length: 8192)
     Log.write("athanor: hwprobe: edu moved 64 bytes through a Stream to its buffer and back\n")
 #endif
+    // The lease's ordered end: END says busy (quiescing) and everything still works; DONE severs, and what the lease made is revoked.
+    guard sys(Call.lease, 9, lease.raw, 0).status == 0x0a, sys(Call.lease, 11, lease.raw).r1 == 1, (try? Line.info(line)) != nil else { return 20 }
+    guard sys(Call.lease, 10, lease.raw).status == 0, sys(Call.lease, 11, lease.raw).r1 == 2 else { return 21 }
+    guard (try? Line.ack(line)) == nil, (try? Line.info(line)) == nil, (try? Stream.detach(stream, memory, length: 8192)) == nil else { return 22 }
+    Log.write("athanor: hwprobe: the lease ended in order: quiescing, then severed, its line and stream revoked\n")
     Log.write("athanor: hwprobe: the firmware tables, PCI configuration and a device's registers through leased windows\n")
     return 0
 }

@@ -114,5 +114,52 @@ extension Core {
             let ro = Self.call(.capCopy, m, UInt64(Rights.mapRead.bits)).r1
             #expect(Self.call(.lease, 6, stream.r1, ro, 0, 4096, out).status == .noRights)          // a device writes: it needs write
         }
+
+        @Test func theEndOfALeaseQuiescesThenSeversWhatItMade() throws {
+            let d = Self.setup(authority: Domain.authorityHardware)
+            let lease = Self.call(.lease, 0).r1
+            let device: UInt64 = 0x40_0000_0000
+            let window = Self.call(.lease, 1, lease, device, 2 * 4096).r1
+            let line = Self.call(.lease, 2, lease, 3, 0).r1
+            let stream = Self.call(.lease, 5, lease, 0x18).r1
+            let va = Self.call(.vmMap, d, window, 0, 4096, 0, 3)
+            #expect(va.status == .ok)
+            #expect(Domain.find(Self.rec, va.r1) != nil)
+            #expect(Self.call(.lease, 11, lease).r1 == 0)
+            #expect(Self.call(.lease, 9, lease, 0).status == .busy)                                    // quiescing: the holders are told by STATE
+            #expect(Self.call(.lease, 11, lease).r1 == 1)
+            #expect(Self.call(.lease, 1, lease, device + 0x10000, 4096).status == .revoked)           // nothing new derives
+            #expect(Self.call(.lease, 4, line).status == .ok && Domain.find(Self.rec, va.r1) != nil)   // all still works while quiescing
+            #expect(Self.call(.lease, 10, lease).status == .ok)                                         // DONE: severed
+            #expect(Self.call(.lease, 11, lease).r1 == 2)
+            #expect(Domain.find(Self.rec, va.r1) == nil)                                                // no mapping: a stray access is a page fault
+            #expect(!Domain.fault(Self.rec, va.r1, want: Access(bits: 1)))
+            #expect(Self.call(.vmMap, d, window, 0, 4096, 0, 3).status == .revoked)
+            #expect(Self.call(.lease, 4, line).status == .revoked)
+            #expect(Self.call(.lease, 6, stream, window, 0, 4096, 0).status == .revoked)
+        }
+
+        @Test func aSecondEndOrGoneSeversAtOnceAndDoneNeedsAnEnd() throws {
+            _ = Self.setup(authority: Domain.authorityHardware)
+            let a = Self.call(.lease, 0).r1
+            #expect(Self.call(.lease, 10, a).status == .invalid)                                        // DONE before END
+            #expect(Self.call(.lease, 9, a, 0).status == .busy)
+            #expect(Self.call(.lease, 9, a, 0).status == .ok && Self.call(.lease, 11, a).r1 == 2)       // the second END is the deadline
+            let b = Self.call(.lease, 0).r1
+            #expect(Self.call(.lease, 9, b, 1).status == .ok && Self.call(.lease, 11, b).r1 == 2)       // GONE skips quiescing
+            #expect(Self.call(.lease, 9, b, 2).status == .invalid)
+            let narrow = Self.call(.capCopy, b, UInt64(Rights.grant.bits)).r1
+            #expect(Self.call(.lease, 9, narrow, 0).status == .noRights)
+        }
+
+        @Test func endingOneLeaseLeavesAnothersMappings() throws {
+            let d = Self.setup(authority: Domain.authorityHardware)
+            let one = Self.call(.lease, 0).r1, two = Self.call(.lease, 0).r1
+            let w1 = Self.call(.lease, 1, one, 0x40_0000_0000, 4096).r1, w2 = Self.call(.lease, 1, two, 0x40_0001_0000, 4096).r1
+            let m1 = Self.call(.vmMap, d, w1, 0, 4096, 0, 3).r1, m2 = Self.call(.vmMap, d, w2, 0, 4096, 0, 3).r1
+            #expect(Self.call(.lease, 9, one, 1).status == .ok)
+            #expect(Domain.find(Self.rec, m1) == nil && Domain.find(Self.rec, m2) != nil)
+            #expect(Self.call(.vmMap, d, w2, 0, 4096, 0, 3).status == .ok)
+        }
     }
 }

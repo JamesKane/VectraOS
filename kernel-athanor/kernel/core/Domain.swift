@@ -154,6 +154,8 @@ enum Domain {
     // MARK: the list
 
     struct Mapping { var va: UInt64; var pages: UInt64; var access: Access; var ceiling: Access; var header: UInt32; var offset: UInt64
+        /// A device mapping's lease (its arena index + 1), 0 for any other.
+        var lease: UInt64 = 0
         var end: UInt64 { va + pages * Domain.pageBytes } }
 
     private static func entry(_ rec: UInt64, _ i: UInt64) -> UInt64 {
@@ -175,7 +177,7 @@ enum Domain {
         let e = entry(rec, i)
         let w1 = Crucible.readWord(e + 8), w2 = Crucible.readWord(e + 16)
         return Mapping(va: Crucible.readWord(e), pages: w1 & 0xffff_ffff_ffff, access: Access(bits: UInt8(truncatingIfNeeded: w1 >> 56)),
-                       ceiling: Access(bits: UInt8(truncatingIfNeeded: w1 >> 48)), header: UInt32(truncatingIfNeeded: w2), offset: w2 >> 32)
+                       ceiling: Access(bits: UInt8(truncatingIfNeeded: w1 >> 48)), header: UInt32(truncatingIfNeeded: w2), offset: w2 >> 32, lease: Crucible.readWord(e + 24))
     }
 
     private static func store(_ rec: UInt64, _ i: UInt64, _ m: Mapping) {
@@ -183,6 +185,7 @@ enum Domain {
         Crucible.writeWord(e, m.va)
         Crucible.writeWord(e + 8, m.pages | UInt64(m.ceiling.bits) << 48 | UInt64(m.access.bits) << 56)
         Crucible.writeWord(e + 16, UInt64(m.header) | m.offset << 32)
+        Crucible.writeWord(e + 24, m.lease)
     }
 
     private static func append(_ rec: UInt64, _ m: Mapping) {
@@ -284,7 +287,7 @@ enum Domain {
     /// Maps `pages` pages of a window (physical pages from `firstPage`, `objectPages` of them) from page `offset`, as Device memory: present when
     /// touched, no object held, no frame counted.
     static func mapDevice(_ rec: UInt64, firstPage: UInt64, objectPages: UInt64, offset: UInt64, pages: UInt64, hint: UInt64,
-                          access: Access, ceiling: Access) -> (Status, UInt64) {
+                          access: Access, ceiling: Access, lease: UInt64 = 0) -> (Status, UInt64) {
         lock(rec); defer { unlock(rec) }
         guard pages > 0, offset <= objectPages, pages <= objectPages - offset, access.bits & ~ceiling.bits == 0, access.bits != 0, !access.isWX else { return (.invalid, 0) }
         guard pages <= (Crucible.userLimit - firstMappable) / pageBytes, hint & (pageBytes - 1) == 0, room(rec) else { return (.invalid, 0) }
@@ -298,7 +301,7 @@ enum Domain {
             at = g
         }
         append(rec, Mapping(va: at, pages: pages, access: Access(bits: access.bits | Access.device.bits), ceiling: Access(bits: ceiling.bits | Access.device.bits),
-                            header: 0, offset: firstPage + offset))
+                            header: 0, offset: firstPage + offset, lease: lease))
         return (.ok, at)
     }
 
@@ -410,6 +413,25 @@ enum Domain {
                         unmapPages(rec, m, from: first, to: m.end)
                     }
                     k += 1
+                }
+                unlock(rec)
+            }
+            i += 1
+        }
+    }
+
+    /// A lease's severing: every device mapping it made, in every domain, is unmapped (the machine shoots the pages down on every core) and its
+    /// record removed, so a touch afterwards finds no mapping and is an ordinary page fault.
+    static func severLease(_ lease: UInt64, domains base: UInt64) {
+        var i: UInt64 = 0
+        while i < Arena.capacity(base) {
+            if !Arena.isFree(base, i) {
+                let rec = Arena.data(base, i)
+                lock(rec)
+                var k: UInt64 = 0
+                while k < mappingCount(rec) {
+                    let m = mapping(rec, k)
+                    if m.lease == lease { unmapPages(rec, m, from: m.va, to: m.end); remove(rec, k) } else { k += 1 }
                 }
                 unlock(rec)
             }

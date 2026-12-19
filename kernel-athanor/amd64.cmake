@@ -85,6 +85,7 @@ if(ATHANOR_QEMU)
                    "^athanor: userboot: rc ran cat on /svc/[*]/status$"
                    "^athanor: hwprobe: edu.s interrupt came as a Line event twice, with its time$"
                    "^athanor: hwprobe: edu moved 64 bytes through a Stream to its buffer and back$"
+                   "^athanor: hwprobe: the lease ended in order: quiescing, then severed, its line and stream revoked$"
                    "^athanor: hwprobe: the firmware tables, PCI configuration and a device's registers through leased windows$"
                    "^athanor: blkprobe: virtio-blk at 00:[0-9a-f]+\.0, 32768 sectors$"
                    "^athanor: blkprobe: wrote and read back 3 runs of 4 KiB through the virtqueue, [0-9]+ interrupts$"

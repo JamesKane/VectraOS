@@ -57,6 +57,7 @@ enum Hardware {
             let (s, e) = CapTable.resolve(table, Handle(raw: a1), kind: .lease, need: .manage, arena: arena)
             guard s == .ok, let e else { return SyscallResult(status: s) }
             defer { Arena.unpin(arena(.lease), e.index) }
+            guard Arena.tag(arena(.lease), e.index) == 0 else { return SyscallResult(status: .revoked) }       // quiescing or clear
             let data = Arena.data(arena(.lease), e.index)
             let first = a2 >> 12, count = a3 >> 12
             guard first >= page(data), first + count <= page(data) + pages(data) else { return SyscallResult(status: .invalid) }        // OutOfRange
@@ -67,9 +68,13 @@ enum Hardware {
                 Arena.destroy(arena(.window), made.index)
                 return SyscallResult(status: .noMemory)
             }
+            Arena.setTag(arena(.window), made.index, e.index + 1)
+            guard Arena.tag(arena(.lease), e.index) == 0 else { Arena.destroy(arena(.window), made.index); return SyscallResult(status: .revoked) }      // ended meanwhile
             return SyscallResult(status: .ok, r1: h.raw)
         case 2, 3, 4:
             return line(table, arena, op: op, a1, a2, a3)
+        case 9, 10, 11:
+            return end(table, arena, op: op, a1, a2)
         case 8:
             return platform(table, arena, lease: a1, what: a2)
         case 5, 6, 7:
@@ -90,7 +95,9 @@ enum Hardware {
         let data = Arena.data(arena(.window), w.index)
         guard !want.canExec else { return SyscallResult(status: .noRights) }
         let (st, va) = Domain.mapDevice(Arena.data(arena(.domain), d.index), firstPage: page(data), objectPages: pages(data), offset: offset / 4096,
-                                        pages: length / 4096, hint: hint, access: want, ceiling: Syscall.ceiling(w.rights))
+                                        pages: length / 4096, hint: hint, access: want, ceiling: Syscall.ceiling(w.rights), lease: Arena.tag(arena(.window), w.index))
+        let owner = Arena.tag(arena(.window), w.index)
+        if st == .ok, owner != 0, Arena.tag(arena(.lease), owner - 1) != 0 { Domain.severLease(owner, domains: arena(.domain)); return SyscallResult(status: .revoked) }       // severed meanwhile
         return SyscallResult(status: st, r1: va)
     }
 }
@@ -219,6 +226,7 @@ extension Hardware {
             let (s, e) = CapTable.resolve(table, Handle(raw: a1), kind: .lease, need: .manage, arena: arena)
             guard s == .ok, let e else { return SyscallResult(status: s) }
             defer { Arena.unpin(arena(.lease), e.index) }
+            guard Arena.tag(arena(.lease), e.index) == 0 else { return SyscallResult(status: .revoked) }
             guard let (rec, _) = Lines.bind(number: a2, level: a3 & 1 != 0, activeLow: a3 & 2 != 0) else { return SyscallResult(status: Lines.lastFailure) }
             guard let made = Arena.allocate(arena(.line), data: rec, owner: CapTable.owner(table)) else { Lines.close(rec); return SyscallResult(status: .noMemory) }
             let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.waitFor.bits)
@@ -226,6 +234,8 @@ extension Hardware {
                 Arena.destroy(arena(.line), made.index)
                 return SyscallResult(status: .noMemory)
             }
+            Arena.setTag(arena(.line), made.index, e.index + 1)
+            guard Arena.tag(arena(.lease), e.index) == 0 else { Arena.destroy(arena(.line), made.index); return SyscallResult(status: .revoked) }
             return SyscallResult(status: .ok, r1: h.raw)
         case 3, 4:
             let (s, e) = CapTable.resolve(table, Handle(raw: a1), kind: .line, need: op == 3 ? .waitFor : .inspect, arena: arena)
@@ -309,6 +319,7 @@ extension Hardware {
             let (s, e) = CapTable.resolve(table, Handle(raw: a1), kind: .lease, need: .manage, arena: arena)
             guard s == .ok, let e else { return SyscallResult(status: s) }
             defer { Arena.unpin(arena(.lease), e.index) }
+            guard Arena.tag(arena(.lease), e.index) == 0 else { return SyscallResult(status: .revoked) }
             guard let rec = Streams.create(requester: a2) else { return SyscallResult(status: .noMemory) }
             guard let made = Arena.allocate(arena(.stream), data: rec, owner: CapTable.owner(table)) else { Streams.close(rec); return SyscallResult(status: .noMemory) }
             let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.manage.bits)
@@ -316,6 +327,8 @@ extension Hardware {
                 Arena.destroy(arena(.stream), made.index)
                 return SyscallResult(status: .noMemory)
             }
+            Arena.setTag(arena(.stream), made.index, e.index + 1)
+            guard Arena.tag(arena(.lease), e.index) == 0 else { Arena.destroy(arena(.stream), made.index); return SyscallResult(status: .revoked) }
             return SyscallResult(status: .ok, r1: h.raw)
         }
         // 6 and 7: a stream and a memory object
@@ -343,5 +356,46 @@ extension Hardware {
         guard UserMemory.write(domain, a5, words: count, from: list) else { return SyscallResult(status: .invalid) }
         guard Streams.attach(rec, header: header, first: first, pages: count) else { return SyscallResult(status: .limit) }
         return SyscallResult(status: .ok, r1: count)
+    }
+}
+
+// MARK: the ordered end of a lease (design 05 section 4)
+// A lease is Held until its grantor ends it. `END` (needs DESTROY) from Held makes it Quiescing and answers `busy`: its holders watch `STATE`
+// and stop their devices; `DONE` (needs MANAGE) severs, and so does a second END or END with GONE (bit 0 of the flags: the device is gone, do not
+// wait). Severing destroys every window, line and stream the lease made (their handles are `revoked` in every domain, lines masked and out of the
+// table, stream pins released) and unmaps every device mapping of it in every domain, so a stray access afterwards is a page fault.
+//     lease op 9 END(lease, flags)    op 10 DONE(lease)    op 11 STATE(lease) -> 0 held, 1 quiescing, 2 clear
+extension Hardware {
+    static func end(_ table: UInt64, _ arena: (Kind) -> UInt64, op: UInt64, _ a1: UInt64, _ a2: UInt64) -> SyscallResult {
+        guard a2 & ~1 == 0 else { return SyscallResult(status: .invalid) }
+        let (s, e) = CapTable.resolve(table, Handle(raw: a1), kind: .lease, need: op == 9 ? .destroy : (op == 10 ? .manage : .inspect), arena: arena)
+        guard s == .ok, let e else { return SyscallResult(status: s) }
+        defer { Arena.unpin(arena(.lease), e.index) }
+        let state = Arena.tag(arena(.lease), e.index)
+        switch op {
+        case 11:
+            return SyscallResult(status: .ok, r1: state)
+        case 9:
+            if state == 0, a2 & 1 == 0 { Arena.setTag(arena(.lease), e.index, 1); return SyscallResult(status: .busy) }
+            sever(arena, lease: e.index)
+            return SyscallResult(status: .ok)
+        default:
+            guard state != 0 else { return SyscallResult(status: .invalid) }                                // END first
+            sever(arena, lease: e.index)
+            return SyscallResult(status: .ok)
+        }
+    }
+
+    static func sever(_ arena: (Kind) -> UInt64, lease: UInt64) {
+        Arena.setTag(arena(.lease), lease, 2)
+        for kind in [Kind.window, .line, .stream] {
+            let base = arena(kind)
+            var i: UInt64 = 0
+            while i < Arena.capacity(base) {
+                if !Arena.isFree(base, i), Arena.tag(base, i) == lease + 1 { Arena.destroy(base, i) }
+                i += 1
+            }
+        }
+        Domain.severLease(lease + 1, domains: arena(.domain))
     }
 }
