@@ -1,0 +1,34 @@
+page ath-cap 2
+summary Athanor handles: close, attenuate, copy, inspect
+names ath-cap cap_close cap_attenuate cap_copy cap_info
+src kernel-athanor/kernel/include/athanor/abi.h
+keys athanor handle capability rights close attenuate copy info
+lang c
+
+# SYNOPSIS
+
+```c
+cap_close(handle)
+cap_attenuate(handle, rights) -> handle
+cap_copy(handle, rights[, domain]) -> handle
+cap_info(handle) -> kind, rights
+```
+
+# DESCRIPTION
+
+`cap_close` drops a handle.
+When the last handle to a Memory or a Signal closes, the object ends.
+When the last handle to a badge value on an endpoint closes, the endpoint's next receive returns a notice that the badge is gone.
+
+`cap_attenuate` makes a handle with fewer rights than the one it is given, and closes nothing.
+Asking for a right the handle lacks is `ATH_NO_RIGHTS`.
+
+`cap_copy` makes another handle to the same object with the rights asked for, which must be a subset; the handle must have GRANT.
+Given a Domain handle that has MANAGE as the third argument, the copy goes into that domain's table instead.
+
+`cap_info` returns the handle's kind and rights.
+For a Memory it also returns the size in pages (bits 0 to 59) and flags (bits 60 to 63: 1 resizable, 2 paged).
+
+# SEE ALSO
+
+ath-intro(2), ath-mem(2)

@@ -1,0 +1,32 @@
+page ath-signal 2
+summary Athanor signals and wait sets
+names ath-signal signal_create signal_raise signal_wait waitset_create waitset_watch waitset_wait
+src kernel-athanor/kernel/include/athanor/abi.h
+keys athanor signal wait set raise bits event watch
+lang c
+
+# SYNOPSIS
+
+```c
+signal_create() -> handle
+signal_raise(signal, bits)
+signal_wait(signal, mask, deadline) -> bits
+waitset_create(0) -> handle
+waitset_watch(set, source, mask, cookie)
+waitset_wait(set, buffer, capacity, deadline) -> count
+```
+
+# DESCRIPTION
+
+A Signal is a word of 64 bits.
+`signal_raise` sets bits (it needs RAISE); `signal_wait` waits until any bit of the mask is set and returns the bits it took, clearing them (it needs WAIT).
+A deadline is absolute nanoseconds: 0 is none, and 1, always past, polls and answers `ATH_WOULD_BLOCK`.
+
+A Wait_Set waits on many sources at once.
+`waitset_watch` adds a source with a mask and a cookie, or removes it with mask 0.
+A Signal source needs WAIT, an Endpoint needs REPLY, a Domain needs INSPECT (bit 0: the domain has ended; it is reaped when this fires) and a Line needs WAIT.
+`waitset_wait` fills a buffer with events of four words (cookie, bits, kind and flags with 1 meaning dead, zero) and returns how many.
+
+# SEE ALSO
+
+ath-ipc(2), ath-addr(2), ath-lease(2)

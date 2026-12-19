@@ -1,0 +1,35 @@
+page ath-lease 2
+summary Athanor hardware: leases, windows, lines, streams, traps
+names ath-lease lease
+src kernel-athanor/kernel/include/athanor/abi.h
+keys athanor hardware lease window line stream trap interrupt dma firmware
+lang c
+
+# SYNOPSIS
+
+```c
+lease(op, a1, a2, a3) -> ...
+```
+
+# DESCRIPTION
+
+One call serves all the hardware.
+A Lease is authority over a range of the machine; the others are made from it.
+Operation 0 ROOT returns the root lease and the RSDP address (the caller's domain needs HARDWARE).
+Operation 1 WINDOW(lease, base, length) returns a Window over pages that are not memory; mapping it maps device memory.
+Operation 2 LINE(lease, number, flags) returns a Line, one interrupt of the controller (flag bit 0 level, bit 1 active low), or `ATH_BUSY` if another holds it; a Wait_Set watches it, and operation 3 ACK(line) clears the event and unmasks it.
+Operation 4 INFO(line) returns the time of the last interrupt, how many came and its number.
+Operation 5 STREAM(lease, requester id) returns a PCI function's DMA identity.
+Operation 6 ATTACH(stream, memory, offset, length, buffer) pins pages (at most 512) and writes each one's device address to the buffer; operation 7 DETACH undoes it.
+Operation 8 PLATFORM(lease, what) returns the boot framebuffer (what 0).
+Operation 12 TRAP(lease, mask) makes a Trap, a closed set of firmware functions fixed by the mask (bit 0 probe, bit 1 reset, bit 2 power off); operation 13 TRAP_CALL(trap, function) calls one.
+
+A lease ends in order.
+Operation 9 END (needs DESTROY) begins it: the derived objects are revoked and the call answers `ATH_BUSY` until the holders are done.
+Operation 10 DONE (needs MANAGE) says a holder has finished, and operation 11 STATE reports 0 held, 1 quiescing or 2 clear.
+A second END, or the GONE flag, severs the lease at once.
+Anything derived from a lease past held answers `ATH_REVOKED`.
+
+# SEE ALSO
+
+ath-vm(2), ath-signal(2)

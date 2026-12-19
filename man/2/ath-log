@@ -1,0 +1,27 @@
+page ath-log 2
+summary Athanor's console write and the system log
+names ath-log log_write
+src kernel-athanor/kernel/include/athanor/abi.h
+keys athanor log console write ring overwrite
+lang c
+
+# SYNOPSIS
+
+```c
+log_write(buffer, length)
+```
+
+# DESCRIPTION
+
+`log_write` writes up to 256 bytes to the console.
+The caller's domain must have the LOG authority.
+
+The kernel keeps every byte the console shows in one overwrite ring of 512 slots of 64 bytes.
+A record holds a sequence, the time in nanoseconds, the core, the length of its text (at most 40 bytes) and the text, ending at a newline or when full.
+The first program receives the ring as a read-only Memory in its third start argument; there is no call to read it.
+A reader that falls behind is told how many records it missed.
+Nothing signals a reader: it polls.
+
+# SEE ALSO
+
+ath-intro(2), ath-mem(2)

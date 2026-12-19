@@ -50,6 +50,7 @@ public enum Requirements {
     }
     for n in hostTools(root: root) { add(Requirement(.host, n)) }
     for n in syscalls(read(root, "user/include/croi/syscall.h")) { add(Requirement(.syscall, n)) }
+    for n in athanorCalls(read(root, "kernel-athanor/kernel/include/athanor/abi.h")) { add(Requirement(.syscall, n)) }
     for f in files where f.hasPrefix("system/sys/api/") && f.hasSuffix(".swift") {
       // A top-level function or variable is named as `Sys.close`: libc's
       // close shares section 2.
@@ -114,6 +115,17 @@ public enum Requirements {
       guard t.hasPrefix("CROI_SYS_"), t.contains("=") else { continue }
       let name = t.dropFirst(9).prefix { $0 != " " && $0 != "=" }
       out.append(name.lowercased())
+    }
+    return out
+  }
+
+  /// The calls abi.h numbers, `ATH_CALL_NAME = N,` (not the limit), as `name`.
+  static func athanorCalls(_ header: String) -> [String] {
+    var out: [String] = []
+    for line in header.split(separator: "\n") {
+      let t = line.drop { $0 == " " }
+      guard t.hasPrefix("ATH_CALL_"), t.contains("="), !t.hasPrefix("ATH_CALL_LIMIT") else { continue }
+      out.append(t.dropFirst(9).prefix { $0 != " " && $0 != "=" }.lowercased())
     }
     return out
   }

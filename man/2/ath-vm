@@ -1,0 +1,28 @@
+page ath-vm 2
+summary Athanor address spaces: map, unmap, protect
+names ath-vm vm_map vm_unmap vm_protect
+src kernel-athanor/kernel/include/athanor/abi.h
+keys athanor map unmap protect address space memory window
+lang c
+
+# SYNOPSIS
+
+```c
+vm_map(domain, memory, offset, len, hint, prot) -> address
+vm_unmap(domain, address, len)
+vm_protect(domain, address, len, prot)
+```
+
+# DESCRIPTION
+
+`vm_map` maps a range of a Memory into a domain's address space and returns where.
+The range must be allowed by the memory handle's mapping rights.
+A mapping is never writable and executable at once.
+Mapping a Window maps its pages as device memory: never cached and never executable; the offset and length are in bytes into the window.
+
+`vm_unmap` removes mappings in a range, and `vm_protect` changes their protection to one the memory's rights allow.
+Both name the domain whose space they change; the caller's own domain handle is the usual one.
+
+# SEE ALSO
+
+ath-mem(2), ath-domain(2), ath-lease(2)

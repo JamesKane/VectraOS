@@ -1,0 +1,24 @@
+page ath-addr 2
+summary Athanor address waits: sleep on a word until woken
+names ath-addr addr_wait addr_wake
+src kernel-athanor/kernel/include/athanor/abi.h
+keys athanor futex wait wake address lock
+lang c
+
+# SYNOPSIS
+
+```c
+addr_wait(address, expected, deadline, owner)
+addr_wake(address, count) -> woken
+```
+
+# DESCRIPTION
+
+`addr_wait` sleeps while the 32-bit word at `address` holds `expected`; if it holds another value the call answers `ATH_WOULD_BLOCK` at once.
+The deadline is absolute nanoseconds on the counter's clock.
+`owner` names the thread that will wake the waiter, for scheduling.
+`addr_wake` wakes up to `count` waiters on the address and returns how many woke.
+
+# SEE ALSO
+
+ath-signal(2), ath-thread(2)

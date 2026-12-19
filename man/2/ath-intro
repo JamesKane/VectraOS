@@ -1,0 +1,44 @@
+page ath-intro 2
+summary The Athanor call interface: registers, statuses, handles, rights, the support page
+names ath-intro
+src kernel-athanor/kernel/include/athanor/abi.h
+keys athanor abi call syscall register status handle rights support page
+lang c
+
+# SYNOPSIS
+
+```c
+#include <athanor/abi.h>
+
+typedef uint64_t ath_handle_t;
+```
+
+# DESCRIPTION
+
+The kernel offers at most 64 calls, numbered from 1.
+A number is never reused: a retired call is renamed and answers `ATH_UNSUPPORTED`.
+On arm64 a call is `svc #0` with the number in x8, arguments in x0 to x5, the status in x0 and results in x1 to x4.
+On amd64 it is `syscall` with the number in eax, arguments in rdi, rsi, rdx, r10, r8 and r9, the status in rax and results in rdi, rsi, rdx and r8.
+Every call keeps every register except the status and result registers, apart from ipc_call, ipc_recv and ipc_reply_recv, which take the short frame and may clobber the callee-saved registers.
+
+A handle is 64 bits: the slot in bits 0 to 23 and the slot's generation in bits 24 to 63.
+Zero is the null handle.
+A closed handle is stale: its generation no longer matches, and a call that names it answers `ATH_BAD_HANDLE`.
+A handle of the wrong kind is also `ATH_BAD_HANDLE`.
+
+A status of zero is `ATH_OK`; results travel in other registers.
+The others are `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_NO_MEMORY`, `ATH_WOULD_BLOCK`, `ATH_UNSUPPORTED`, `ATH_BUSY`, `ATH_TIMED_OUT`, `ATH_BUDGET_EXCEEDED`, `ATH_REVOKED`, `ATH_CANCELED`, `ATH_STALE`, `ATH_POISONED` and `ATH_LIMIT`.
+A call checks its handles first (`ATH_BAD_HANDLE`), then their rights (`ATH_NO_RIGHTS`), then its other arguments (`ATH_INVALID`).
+
+A handle's rights are a 32-bit set.
+Bits 0 to 4 are common: grant, destroy, inspect, debug and manage.
+Bits 8 and up belong to the handle's kind (map read, write and execute for a Memory; call and reply for an Endpoint; raise and wait for a Signal; and so on).
+Rights only shrink: a copy or an attenuation never gains one.
+
+One read-only page is mapped into every domain at `ATH_SUPPORT_ADDRESS`.
+Its 64-bit words are the ABI version, the cores online, the counter's frequency in hertz and the counter's kind (the CPU's own counter: cntvct_el0 or the TSC).
+Time is read there: nanoseconds are the counter times 10^9 over the frequency.
+
+# SEE ALSO
+
+ath-cap(2), ath-mem(2), ath-ipc(2), ath-signal(2), ath-domain(2)

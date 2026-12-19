@@ -1,0 +1,31 @@
+page ath-mem 2
+summary Athanor memory: create, resize and supply
+names ath-mem mem_create mem
+src kernel-athanor/kernel/include/athanor/abi.h
+keys athanor memory create resize paged pager supply exec eager
+lang c
+
+# SYNOPSIS
+
+```c
+mem_create(pages, flags, max, pager) -> handle
+mem(op, a1 ... a5)
+```
+
+# DESCRIPTION
+
+`mem_create` makes a Memory of `pages` pages.
+Flag bit 0 makes it eager (its pages are present at once), bit 1 lets it be mapped executable (needs the MINT_EXEC authority), bit 2 makes it resizable up to `max` pages (the handle gains RESIZE), and bit 3 makes it paged, its pages filled by the server `pager`, an Endpoint or a Badge handle with CALL (the handle gains MANAGE).
+Resizable and paged memories start empty and are not eager or executable.
+Pages past the size, or mapped beyond it, fault as a bus error.
+The handle has read and write mapping rights; execute is only minted with MINT_EXEC.
+
+`mem` takes an operation.
+Operation 0, RESIZE(memory, pages), changes the size and returns the old one; it needs RESIZE, and a shrink takes the pages away from every mapping first.
+Operation 1, SUPPLY(paged memory, first page, source memory, source page, count), copies up to 512 pages of the source into the holes of a paged memory and returns how many it filled; it needs MANAGE on the first and MAP_READ on the source.
+A hole in the source supplies zeros, and pages already present are left alone.
+Operations 2 and 3 are reserved.
+
+# SEE ALSO
+
+ath-vm(2), ath-cap(2)

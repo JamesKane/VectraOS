@@ -1,0 +1,29 @@
+page ath-thread 2
+summary Athanor threads: scheduling contexts, create, start, exit, info
+names ath-thread sched_create thread_create thread_start thread_exit thread_info
+src kernel-athanor/kernel/include/athanor/abi.h
+keys athanor thread scheduling context start exit priority
+lang c
+
+# SYNOPSIS
+
+```c
+sched_create(kind, priority, quantum, budget, period) -> handle
+thread_create(domain, sched, entry, sp, arg, tls) -> handle
+thread_start(thread)
+thread_exit(code)
+thread_info(thread) -> state, exit code
+```
+
+# DESCRIPTION
+
+`sched_create` makes a scheduling context, the record of how a thread is scheduled.
+`thread_create` makes a thread in a domain, bound to a scheduling context (the handle needs BIND), and does not start it.
+The kernel loads `tls` into the user thread pointer whenever the thread runs.
+`thread_start` starts it (the handle needs START).
+`thread_exit` ends the calling thread with a code and does not return.
+`thread_info` returns the thread's state and exit code.
+
+# SEE ALSO
+
+ath-domain(2), ath-addr(2)
