@@ -1,6 +1,6 @@
 page plumber 4
 summary the plumber, which routes messages to ports by rules
-src services/plumber/Main.swift services/plumber/lib/Plumber.swift services/plumber/lib/Rules.swift services/plumber/lib/Message.swift services/plumber/lib/Defaults.swift
+src kernel-athanor/user/programs/plumber/Main.swift services/plumber/Main.swift services/plumber/lib/Plumber.swift services/plumber/lib/Rules.swift services/plumber/lib/Message.swift services/plumber/lib/Defaults.swift
 keys plumb message rules port send route
 
 # DESCRIPTION
@@ -74,7 +74,7 @@ A read returns one message, or as much of it as the read asks for, the rest on t
 When a message is sent to a port nobody has open, `plumb client` starts the program and holds the message for the first channel to open the port; at most 32 are held, the oldest dropped.
 `plumb start` starts the program and drops the message.
 With neither, the write to `send` fails.
-A program is started from `/bin`, never through a shell, and is given the plumber's tree at `/mnt/plumb` and the plumber's `/bin`.
+This system has no way yet for the plumber to start a program, so a message for a port with no reader is refused whatever its rule says.
 The plumber logs each message it routes or refuses, and each program it starts.
 
 # EXAMPLES
@@ -116,6 +116,8 @@ manifest(6), launcher(8), intro(4)
 A rule that is wrong is refused, and the plumber's log says why with the line, such as `plumber: rules refused: rules:3: no verb foo`; a message refused is in the log as `plumber: refused:` and why.
 
 # BUGS
+
+The plumber starts no programs (see above); a program that wants messages keeps its port open.
 
 `isfile` and `isdir` never hold: the plumber is not told what files there are.
 A message is never taken by a ruleset that needs a file, which includes the first two of the rules it starts with.

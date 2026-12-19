@@ -56,6 +56,9 @@ public final class TreeView {
 
   init(tree: Tree, base: TreeNode, locking: Bool) { self.tree = tree; self.base = base; self.locking = locking }
 
+  /// This view for use inside a handler: the request being served holds the tree's lock already, so its calls do not take it again.
+  public var inHandler: TreeView { TreeView(tree: tree, base: base, locking: false) }
+
   func locked<R>(_ body: () -> R) -> R {
     if locking { tree.enter() }
     defer { if locking { tree.leave() } }

@@ -14,7 +14,7 @@ case "$arch" in
 esac
 ipc=0; echo=0; node=0; fdio=0; rcmod=0; virtio=0
 case "$prog" in hwprobe|blkprobe|taisced|inputprobe|radharc|linkd) virtio=1 ;; esac
-case "$prog" in echod|echocall|echocount) ipc=1; echo=1 ;; dispatchtest) ipc=1 ;; nodeprobe|nodesrv|nodeget|flaky|launcher) ipc=1; node=1 ;; cat|commands) ipc=1; node=1; fdio=1 ;; rc) ipc=1; node=1; fdio=1; rcmod=1 ;; esac
+case "$prog" in echod|echocall|echocount) ipc=1; echo=1 ;; dispatchtest) ipc=1 ;; nodeprobe|nodesrv|nodeget|flaky|launcher) ipc=1; node=1 ;; cat|commands|plumbprobe) ipc=1; node=1; fdio=1 ;; rc) ipc=1; node=1; fdio=1; rcmod=1 ;; esac
 case "$prog" in userboot) mains=("$here/user/userboot/Main.swift") ;; radharc|desktop-test|taisced) mains=("$here/user/programs/$prog"/*.swift) ;; *) mains=("$here/user/programs/$prog/Main.swift") ;; esac
 lib="$here/user/lib"
 sys="$here/user/sys"
@@ -54,7 +54,7 @@ plugin="$here/../.build/debug/AthIPCMacros"
 [ -x "$plugin" ] || plugin="$(cd "$here/.." && pwd)/.build/debug/AthIPCMacros"
 plugargs=(-load-plugin-executable "$plugin#AthIPCMacros")
 gfx=0; case "$prog" in gfxprobe|radharc|desktop-test|console) gfx=1 ;; esac
-case "$prog" in radharc|desktop-test|taisced|console) ipc=1; node=1 ;; esac
+case "$prog" in radharc|desktop-test|taisced|console|plumber) ipc=1; node=1 ;; esac
 mod() { "$tc/swiftc" "${flags[@]}" "${plugargs[@]}" -I "$tmp" -module-name "$1" -emit-module -emit-module-path "$tmp/$1.swiftmodule" -c $(find "$here/../$2" -name "*.swift" | sort) -o "$tmp/$(echo $1 | tr A-Z a-z).o"; objs+=("$tmp/$(echo $1 | tr A-Z a-z).o"); }
 if [ "$gfx" = 1 ]; then
   # The text and UI stack, as the same sources the Croi build compiles (tier 0): pure code over arrays, no Sys; order is the dependency order.
@@ -62,7 +62,8 @@ if [ "$gfx" = 1 ]; then
   mod GlyphAtlas text/atlas/lib; mod Light ui/light/lib; mod PixelKernels ui/kernels/lib; mod TextLayout text/layout/lib; mod NdbFile system/ndb/lib
   mod Themes ui/theme/lib; mod AccessTree ui/access/lib; mod UICore ui/core/lib
 fi
-if [ "$prog" = launcher ]; then mod Directives system/directives/lib; fi
+if [ "$prog" = launcher ] || [ "$prog" = plumber ]; then mod Directives system/directives/lib; fi
+if [ "$prog" = plumber ]; then mod Plumber services/plumber/lib; fi
 if [ "$ipc" = 1 ]; then
   plugin="$here/../.build/debug/AthIPCMacros"
   [ -x "$plugin" ] || plugin="$(cd "$here/.." && pwd)/.build/debug/AthIPCMacros"

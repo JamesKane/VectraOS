@@ -111,6 +111,27 @@ func run(_ startup: UInt64) throws(Status) -> UInt64 {
         for a in args { do throws(FSError) { try FS.writeNode("/svc/launcher/ctl", Array(("kill " + a).utf8)) } catch { fail(a, error) } }
     case "reboot", "poweroff":
         do throws(FSError) { try FS.writeNode("/svc/launcher/ctl", Array((name == "reboot" ? "reboot" : "off").utf8)) } catch { fail("/svc/launcher/ctl", error) }
+    case "plumb":
+        var port = "", type = "text", attributes = "", directory = pwd
+        var words = Array(started.args.dropFirst())
+        while let f = words.first, f.utf8.count == 2, f.utf8.first == UInt8(ascii: "-"), words.count >= 2 {
+            let v = words[1]
+            switch f {
+            case "-d": port = v
+            case "-t": type = v
+            case "-a": attributes = v
+            case "-w": directory = v
+            default: say("usage: plumb [-d port] [-t type] [-a attributes] [-w directory] data ...\n"); return 1
+            }
+            words.removeFirst(2)
+        }
+        if words.isEmpty { say("usage: plumb [-d port] [-t type] [-a attributes] [-w directory] data ...\n"); return 1 }
+        var data = words[0]
+        for w in words.dropFirst() { data += " " + w }
+        let message = "plumb\n\(port)\n\(directory)\n\(type)\n\(attributes)\n\(data.utf8.count)\n" + data
+        do throws(FSError) { try FS.writeNode("/mnt/plumb/send", Array(message.utf8)) } catch {
+            say("plumb: nothing takes " + data + "; no program is listening for it\n"); failed = true
+        }
     case "sleep":
         var seconds: Int64 = 0
         for b in (args.first ?? "0").utf8 { guard b >= 48, b <= 57 else { say("usage: sleep seconds\n"); return 1 }; seconds = seconds * 10 + Int64(b - 48) }
