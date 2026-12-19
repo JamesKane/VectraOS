@@ -481,6 +481,11 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
     about 150 s on either arch under TCG). The boot now makes the frame table before it reads bootfs (bootfs may be anywhere); a stray LAPIC tick from
     the old kernel is ignored by the new. Not done: `vx remote boot` is untried against it, and a cpu session does not survive a warm boot (nothing
     reconnects).
+- Slice 8 begun (branch at the commit after d7f3cd5f): `vx ci` on the Mac passes everything but `host-test`: arm64 and amd64 builds and suites,
+  `man`, `loc`, `risk`, `hardware` (the support list now names Athanor's tests; IOMMU, EL2, usb-storage, audio, soft video, KVM and rv64 rows are
+  `planned`), and `vx` no longer builds a release tree (nothing to check until the debug/release split exists). `host-test` (`swift test`) fails: Kit and
+  the apps lost `@MainActor` for Embedded, so the apps' host tests (tracker Feed, windows) no longer build; the owner's call is to put `@MainActor` back for
+  the host build only, to drop those host tests, or to run them in Athanor.
 - Slice 7 done (branch at 4041bb61; arm64 and amd64 pass `vx test`), as §12.10 designed it:
   - 7a: the Athanor loader profile runs `BootEntryRequest` and `Slots.choose`; harness `ATHANOR_BOOT_IMAGE`, `ATHANOR_VARS`, fixed PCI slots;
     `athanor-uefi-boot-entry`.
