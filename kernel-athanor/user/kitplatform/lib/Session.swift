@@ -160,6 +160,10 @@ public final class Session {
   public private(set) var windows: [KitWindow] = []
   /// Called after each frame is built (the app's status, a test's checks); true ends the session.
   public var afterFrame: (() -> Bool)? = nil
+  /// Run on the loop after work handed to `waker` is seen, before the frames it asks for.
+  public var onWake: (() -> Void)?
+  /// Run before each window's frame.
+  public var beforeFrame: ((KitWindow) -> Void)?
   /// The first window's size, for the programs that have only one.
   public var size: (width: Int, height: Int) { windows.first?.size ?? (0, 0) }
   /// The session ends when its last window closes, unless this is set.
@@ -286,9 +290,11 @@ public final class Session {
       if wakeBox.pending {
         wakeBox.pending = false
         for work in wakeBox.work.withLock({ q in defer { q = [] }; return q }) { work() }
+        onWake?()
         for w in windows { w.due = true }
       }
       for w in windows where w.due || w.runner.wantsFrame {
+        beforeFrame?(w)
         w.frame(theme: theme)
         any = true
         if let stop = afterFrame, stop() { stopped = true }

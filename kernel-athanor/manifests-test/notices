@@ -1,0 +1,8 @@
+# Notices: slips for what apps post and the drawer; here it posts one notice of its own and opens the drawer.
+service notices
+program athanor/notices
+arg test
+export
+stack 256
+mount /svc/windows radharc
+mount /data taisced

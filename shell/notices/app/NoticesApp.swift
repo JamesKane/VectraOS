@@ -34,7 +34,7 @@ public func lampRole(_ lamp: Lamp) -> String {
 }
 
 public final class Slips: App {
-  public weak var host: NoticesHost?
+  public var host: NoticesHost?
   /// The slips shown, newest first.
   public var notices: [Notice] = []
 
@@ -105,7 +105,7 @@ struct SlipsView: View {
 }
 
 public final class Drawer: App {
-  public weak var host: NoticesHost?
+  public var host: NoticesHost?
   /// The clips, newest first, and the notices posted, newest first.
   public var clips: [Clip] = []
   public var notices: [Notice] = []

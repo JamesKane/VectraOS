@@ -1,7 +1,7 @@
 page notices 4
 summary the desktop's notices: slips apps post, and the drawer with the clipboard's history
 names notices notices-test Notices NoticeBoard Lamp Slips Drawer ClipShelf ClipFeedParser
-src shell/notices/Main.swift shell/notices/lib/Notices.swift shell/notices/app/NoticesApp.swift
+src kernel-athanor/user/programs/notices/Main.swift shell/notices/Main.swift shell/notices/lib/Notices.swift shell/notices/app/NoticesApp.swift
 src shell/notices/notices.manifest
 keys notices notifications slips toast lamp drawer clipboard history clips copy paste
 
@@ -83,6 +83,8 @@ radharc(4), deskbar(4), settings(2), taisce(4), ndb(6), manifest(6), terminal(4)
 
 # BUGS
 
+It serves one tree to every client, not one each: a notice's `post` line is `APP<TAB>title=...`, and the app's name is the poster's word, not something the system vouches for.
+It reads Radharc's clipboard because every Radharc client holds every grant; the manifest cannot yet limit them.
 The history of notices is lost when `notices` stops, and there is no Do not disturb.
 The limits are read only when it starts.
 There is one drawer, not one a document: clips aren't yet linked to what they were copied for.

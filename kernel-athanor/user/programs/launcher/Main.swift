@@ -350,10 +350,15 @@ func run(_ started: inout Started) throws -> UInt64 {
     if faultEndpoint.status == 0 { l.faults = faultEndpoint.r1; _ = try Thread.spawn { l.watchFaults() }.release() }
     say("starting \(list.count) services")
     var untilAt = -1, pending = 0
-    for i in list {
+    // Apps are known before anything starts, so a service that starts one asks for something that is there.
+    for i in list where !l.all[i].app.isEmpty {
+        l.running.append(Running(manifest: i))
+        l.running[l.running.count - 1].state = 4
+        say("\(l.all[i].service) is an app: \(l.all[i].app)")
+    }
+    for i in list where l.all[i].app.isEmpty {
         l.running.append(Running(manifest: i))
         let at = l.running.count - 1
-        if !l.all[i].app.isEmpty { l.running[at].state = 4; say("\(l.all[i].service) is an app: \(l.all[i].app)"); continue }
         let code = l.start(at)
         if code != 0 { return code }
         if l.all[i].exports { say(l.ready(at) ? "\(l.all[i].service) answers" : "\(l.all[i].service) ended before it answered") }
