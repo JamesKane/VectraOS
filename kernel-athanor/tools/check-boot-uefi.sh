@@ -56,7 +56,13 @@ linkpump() {
   [ -S "$work/link.sock" ] || return
   [ -n "${ATHANOR_LINK_CMD:-}" ] || return
   "${ATHANOR_VX:?}" cpu --socket "$work/link.sock" -r "${ATHANOR_LINK_ROOT:-/}" -c "$ATHANOR_LINK_CMD" >"$work/link.out" 2>"$work/link.err" </dev/null
-  echo "$?" >"$work/link.done"
+  echo "$?" >"$work/link.first"
+  # A second session, interactive: rc prompts and reads its lines from this terminal's input (ATHANOR_LINK_INPUT).
+  if [ -n "${ATHANOR_LINK_INPUT:-}" ]; then
+    printf '%s\n' "$ATHANOR_LINK_INPUT" | "${ATHANOR_VX:?}" cpu --socket "$work/link.sock" -r "${ATHANOR_LINK_ROOT:-/}" >"$work/link2.out" 2>"$work/link2.err"
+    echo "$?" >"$work/link2.done"
+  fi
+  echo done >"$work/link.done"
 }
 linkpump &
 lpid=$!
@@ -120,7 +126,10 @@ while [ "$i" -lt $((limit * 10)) ]; do
     fi
     if [ -n "${ATHANOR_LINK_EXPECT:-}" ]; then
       n=0; while [ ! -f "$work/link.done" ] && [ "$n" -lt $((limit * 10)) ]; do sleep 0.1; n=$((n + 1)); done
-      [ "$(cat "$work/link.done" 2>/dev/null)" = 0 ] && grep -qF "$ATHANOR_LINK_EXPECT" "$work/link.out" 2>/dev/null || { echo "FAIL: the cpu session over the console link did not run: $(cat "$work/link.err" 2>/dev/null | head -2) out: $(head -c 200 "$work/link.out" 2>/dev/null)"; exit 1; }
+      [ "$(cat "$work/link.first" 2>/dev/null)" = 0 ] && grep -qF "$ATHANOR_LINK_EXPECT" "$work/link.out" 2>/dev/null || { echo "FAIL: the cpu session over the console link did not run: $(cat "$work/link.err" 2>/dev/null | head -2) out: $(head -c 200 "$work/link.out" 2>/dev/null)"; exit 1; }
+      if [ -n "${ATHANOR_LINK_INPUT:-}" ]; then
+        [ "$(cat "$work/link2.done" 2>/dev/null)" = 0 ] && grep -qF "${ATHANOR_LINK_EXPECT2:?}" "$work/link2.out" 2>/dev/null || { echo "FAIL: the interactive cpu session did not run: $(head -c 200 "$work/link2.err" 2>/dev/null) out: $(head -c 300 "$work/link2.out" 2>/dev/null)"; exit 1; }
+      fi
     fi
     tr -d '\r' <"$log" | grep -E "^athanor: desktop-test: " | tail -2
     echo "ok: $*"; exit 0

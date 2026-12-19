@@ -29,50 +29,49 @@ func run(_ started: inout Started) throws(Status) -> UInt64 {
     let link = NineLink(console)
     nineLink = link
     say("ready")
-    guard let command = link.readCommand() else { say("a bad command record"); return 2 }
-    say("command " + String(decoding: command, as: UTF8.self))
-    do throws(NineError) { try link.start() } catch { say("no terminal tree"); return 3 }
-    say("the terminal's tree is attached")
-
-    // The terminal's tree as Node, served on a thread of this program.
+    // The terminal's tree as Node, served on a thread of this program for every session.
     let endpoint = sys(Call.endpointCreate)
     if endpoint.status != 0 { return 4 }
-    let server = Handle(raw: endpoint.r1)
-    let service = IPCService(endpoint: server, rootNode: 0)
-    let term = try service.mint(node: 0)
+    let service = IPCService(endpoint: Handle(raw: endpoint.r1), rootNode: 0)
     let serving = try Thread.spawn {
         var handler = NodeIPC.NodeServer(impl: NineSession())
         try? service.serve(&handler)
     }
     _ = serving.release()
-
-    // rc, with the command, in a namespace of its own: this service's mounts and the terminal's tree.
-    let child = try Spawn.load(bootfs, "athanor/rc", me: Process.own, sched: Process.sched, authority: 3)
-    var block = StartupBuilder()
-    block.args = command.isEmpty ? ["rc"] : ["rc", "-c", String(decoding: command, as: UTF8.self)]
-    block.add(HandleType.bootfs, raw: try child.give(imageRaw, rights: 1 << 8))
-    var k: UInt32 = 0
-    for m in mounts {
-        block.names.append(m.name)
-        block.add(HandleType.nsDir, argument: k, raw: try child.give(m.handle, rights: Rights.call.bits | Rights.grant.bits))
-        k += 1
+    while true {
+        guard let command = link.readCommand() else { say("a bad command record"); link.buffer = []; continue }
+        say("command " + String(decoding: command, as: UTF8.self))
+        do throws(NineError) { try link.start() } catch { say("no terminal tree"); link.buffer = []; continue }
+        say("the terminal's tree is attached")
+        let term = try service.mint(node: 0)
+        // rc, with the command, in a namespace of its own: this service's mounts and the terminal's tree.
+        let child = try Spawn.load(bootfs, "athanor/rc", me: Process.own, sched: Process.sched, authority: 3)
+        var block = StartupBuilder()
+        block.args = command.isEmpty ? ["rc"] : ["rc", "-c", String(decoding: command, as: UTF8.self)]
+        block.add(HandleType.bootfs, raw: try child.give(imageRaw, rights: (1 << 8) | Rights.grant.bits))
+        var k: UInt32 = 0
+        for m in mounts {
+            block.names.append(m.name)
+            block.add(HandleType.nsDir, argument: k, raw: try child.give(m.handle, rights: Rights.call.bits | Rights.grant.bits))
+            k += 1
+        }
+        block.names.append("/mnt/term")
+        block.add(HandleType.nsDir, argument: k, raw: try child.give(term.raw, rights: Rights.call.bits | Rights.grant.bits))
+        try child.start(block)
+        let code = child.exitCode()
+        say("rc ended with \(code)")
+        // Tell the terminal how it ended, and that the session is over.
+        link.lock.lock()
+        do throws(NineError) {
+            let (f, _) = try link.walk(["dev", "exit"])
+            _ = try link.call(.topen(fid: f, mode: OpenMode.write))
+            let text = code == 0 ? "" : "rc exit \(code)"
+            _ = try link.call(.twrite(fid: f, offset: 0, data: Array(text.utf8)))
+        } catch { say("the terminal did not take the exit") }
+        link.buffer = []
+        link.lock.unlock()
+        say("session ended")
     }
-    block.names.append("/mnt/term")
-    block.add(HandleType.nsDir, argument: k, raw: try child.give(term.raw, rights: Rights.call.bits | Rights.grant.bits))
-    try child.start(block)
-    let code = child.exitCode()
-    say("rc ended with \(code)")
-    // Tell the terminal how it ended, and that the session is over.
-    link.lock.lock()
-    do throws(NineError) {
-        let (f, _) = try link.walk(["dev", "exit"])
-        _ = try link.call(.topen(fid: f, mode: OpenMode.write))
-        let text = code == 0 ? "" : "rc exit \(code)"
-        _ = try link.call(.twrite(fid: f, offset: 0, data: Array(text.utf8)))
-    } catch { say("the terminal did not take the exit") }
-    link.lock.unlock()
-    say("session ended")
-    return 0
 }
 
 @_cdecl("user_main")

@@ -8,7 +8,7 @@ import Rc
 
 final class Console: RcStream {
     func write(_ bytes: [UInt8]) { FS.writeConsole(bytes) }
-    func read() -> [UInt8]? { nil }
+    func read() -> [UInt8]? { FS.readConsole() }
     func close() {}
 }
 
@@ -174,6 +174,16 @@ func run(_ startup: UInt64) throws(Status) -> UInt64 {
         if shell.run(args[2], fds: console) { shell.end() }
     } else if args.count >= 2 {
         if shell.run(file: args[1], arguments: Array(args.dropFirst(2)), fds: console) { shell.end() }
+    } else {
+        // Interactive: a prompt, a line from the terminal's dev/cons, run; the end of input ends rc. (A line a time: a command that goes over lines is not read.)
+        shell.interactive = true
+        var running = true
+        while running {
+            FS.writeConsole(Array("% ".utf8))
+            guard let line = FS.readConsole(), !line.isEmpty else { break }
+            running = shell.run(String(decoding: line, as: UTF8.self), fds: console)
+        }
+        shell.end()
     }
     if !shell.succeeded { Log.write("athanor: rc: status '" + shell.status + "'\n") }
     return shell.succeeded ? 0 : 1

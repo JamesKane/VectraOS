@@ -161,6 +161,7 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
                    "^athanor: linkd: the terminal's tree is attached$"
                    "^athanor: linkd: rc ended with 0$"
                    "^athanor: linkd: session ended$"
+                   "^athanor: linkd: command $"
                    "^athanor: radharc: painted [0-9a-f]+ on [0-9]+x[0-9]+$"
                    "^athanor: launcher: taisced answers$"
                    "^athanor: launcher: radharc answers$"
@@ -220,7 +221,7 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh --bootfs ${ATHANOR_BOARD_ELF} ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4)
   set_tests_properties(athanor-uefi-boot-control athanor-uefi-boot-bootfs-control athanor-uefi-boot-cmdline-control athanor-uefi-boot-frames-control athanor-uefi-boot-abi-control athanor-uefi-boot-vm-control athanor-uefi-boot-threads-control athanor-uefi-boot-smp-control athanor-uefi-boot-userboot-control PROPERTIES WILL_FAIL TRUE)
   # A boot takes about 6 s on a quiet machine; the cap is generous. The control can only fail, so it waits less.
-  set_tests_properties(athanor-uefi-boot PROPERTIES ENVIRONMENT "ATHANOR_BOOT_SECONDS=60;ATHANOR_VX=${VX};ATHANOR_LINK_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/tests/link-fixture;ATHANOR_LINK_CMD=echo athanor-cpu-hi\\; cat /mnt/term/root/hello.txt;ATHANOR_LINK_EXPECT=from-the-terminal")
+  set_tests_properties(athanor-uefi-boot PROPERTIES ENVIRONMENT "ATHANOR_BOOT_SECONDS=60;ATHANOR_VX=${VX};ATHANOR_LINK_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/tests/link-fixture;ATHANOR_LINK_CMD=echo athanor-cpu-hi\\; cat /mnt/term/root/hello.txt;ATHANOR_LINK_EXPECT=from-the-terminal;ATHANOR_LINK_INPUT=echo athanor-interactive-ok;ATHANOR_LINK_EXPECT2=athanor-interactive-ok")
   set_tests_properties(athanor-uefi-boot-control athanor-uefi-boot-bootfs-control athanor-uefi-boot-cmdline-control athanor-uefi-boot-frames-control athanor-uefi-boot-abi-control athanor-uefi-boot-vm-control athanor-uefi-boot-threads-control athanor-uefi-boot-smp-control athanor-uefi-boot-userboot-control PROPERTIES ENVIRONMENT ATHANOR_BOOT_SECONDS=15)
   # The baseline (D51-D53): a CPU at it boots to the launcher, and the loader refuses one below it, naming what is missing.
   add_test(NAME athanor-uefi-boot-baseline

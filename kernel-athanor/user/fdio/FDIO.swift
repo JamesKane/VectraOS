@@ -258,6 +258,17 @@ public enum FS {
     }
 
     /// Writes to the console (descriptors 1 and 2).
+    /// The next bytes of the terminal's dev/cons (a line, or empty at the end of input); nil if no terminal's tree is mounted.
+    public static func readConsole() -> [UInt8]? {
+        var terminal = false
+        for m in mounts where m.path.count == 2 && m.path[0] == "mnt" && m.path[1] == "term" { terminal = true }
+        if !terminal { return nil }
+        guard let (mount, dir, name) = try? parent("/mnt/term/dev/cons") else { return nil }
+        guard let r = try? mount.client.batch([.walk(names: dir + [name]), .read(offset: 0, max: 4096)], open: false), r.failure == nil,
+              r.results.count == 2, case .data(let bytes) = r.results[1] else { return nil }
+        return bytes
+    }
+
     /// With a terminal's tree mounted at /mnt/term (a cpu session), they go to its dev/cons; otherwise to the system log.
     public static func writeConsole(_ bytes: [UInt8]) {
         var terminal = false
