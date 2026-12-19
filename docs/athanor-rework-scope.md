@@ -528,3 +528,24 @@ the boot, beside the per-client `grant`.
   `athanor-uefi-boot-power`). 5e time: a launcher-owned UTC Memory and `timed`, `date`; amd64's CMOS needs I/O ports the lease has no op for and
   arm64's PL031 sits in the DSDT, so the proposal is that the loader reads UEFI `GetTime` before ExitBootServices and hands it over as PLATFORM
   `what 1` (owner's call; setting the clock deferred). 5f the waiver list.
+
+### 12.10 Slice 7 (Fable's design, 2026-12-19)
+
+Keep Croi's D192/D204 design: the guest writes files only; the loader does every firmware-variable write before ExitBootServices. No kernel op,
+no ABI change. The "stick" and the target are virtio-blk disks (the stick a raw GPT image built by `tools/install-stick.sh`, the harness's boot
+drive in place of `fat:rw:`; the target a second disk with another system's ESP, a foreign partition and free space). Ports as is: `lib/bootslot`,
+`lib/bootentry`, `system/install/lib/Plan.swift`, `system/update/lib/UpdatePlan.swift`, `boot/Loader/BootEntryRequest.swift`, `Slots.swift`.
+Rewritten: `system/install/Installer.swift` (over blkd, disktool and Fat32 in process) and `system/update/Main.swift` (over FDIO), the launcher's
+auto-commit and `update.commit=manual`, `vx update` over `--socket`. The loader's Athanor profile hardcodes slot A and never runs
+`BootEntryRequest`: it gains `Slots.choose` and the request-then-reset block.
+
+- 7a loader and harness: `ATHANOR_BOOT_IMAGE`, `ATHANOR_VARS` (a vars file reused across runs), fixed `addr=` on the virtio-blk devices (the entry
+  stores the PCI slot); `athanor-uefi-boot-entry` (run 1 adds the entry, run 2 prints `reused`, control: a fresh vars file shows none).
+- 7b installer: `athanor-uefi-boot-install`, three runs on one vars file (install over the link with `--yes` and the host checks the other
+  system's bytes; boot again, the loader adds the entry and resets; boot the installed disk, a payload line shows taisced on the new partition).
+- 7c slots: `athanor-uefi-boot-install-slots` on a host-made installed disk: `vx update` puts build 2 in slot b on trial, reboot and commit,
+  `--rollback`, and one trial that never comes up with `--tries 1` falls back. 7d: man pages, risk rows.
+- Waived: install into an existing ESP (`--taisce keep`), update without a slot, the terminal commit, encrypted volumes and unlock, the console
+  prompt path (untested), MBR disks. `vx install` is Croi's app installer (D188), not this one: waived with the launcher's app install.
+  Update over a clear link lets anyone holding the socket replace the system: fine for QEMU, noted. ESP names (`\croi\...`, `\EFI\vectra`)
+  stay. Defaults taken without the owner, for review.
