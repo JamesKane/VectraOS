@@ -14,7 +14,7 @@
 // `main.swift:42:7:` opens the editor at the line (M6k; Edit since M6m).
 
 import Kit
-import Synchronization
+import Sys
 import TerminalCore
 
 /// Where the terminal's bytes go: the program's stdin, and its size.
@@ -40,10 +40,10 @@ public final class TerminalModel: App {
   public let cell: CellMetrics
   let style: Style
   /// Bytes from the pty, delivered on a reader's thread.
-  let incoming = Mutex<[UInt8]>([])
+  let incoming = Locked<[UInt8]>([])
   /// Keys from terminal's raw cons, as runes in UTF-8, delivered on a reader's
   /// thread.
-  let keysIn = Mutex<[UInt8]>([])
+  let keysIn = Locked<[UInt8]>([])
   /// Lines scrolled back into the scrollback (0: the live screen).
   public var scrolledBack = 0
   /// The program's gone: what it last showed stays.

@@ -44,6 +44,8 @@ terminal(1), terminal(4), terminal-surface(5), rc(1), kbdfs(4), theme(6), kit(2)
 
 # BUGS
 
+The line a user types is edited by `vt` itself (Backspace only; no history or cursor keys) and reaches `rc` when Enter ends it.
+It runs `rc` only, not other programs, and has no scrollback keys beyond the wheel.
 The program isn't told of a new size; with no pty there is no SIGWINCH.
 The modifiers held with an arrow or a function key are lost: terminal's runes don't carry them.
 The theme is the one in force when `vt` started.

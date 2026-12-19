@@ -213,6 +213,13 @@ public final class Session {
     wakeBox.pending = true
   }
 
+  /// The faces the theme names, read once (a window's opening does it if nothing has).
+  public func loadFonts(_ ns: Namespace) {
+    if fontsLoaded { return }
+    fontsLoaded = true
+    fonts = Fonts(theme: theme, from: Session.installedFonts(ns))
+  }
+
   /// Opens `app` in a window `width` by `height`: placed at `place` if given, as the desktop or a panel if asked.
   @discardableResult
   public func open(_ ns: Namespace, _ app: any App, width: Int32, height: Int32, at place: (x: Int32, y: Int32)? = nil,
@@ -224,10 +231,7 @@ public final class Session {
     let first = opened.take(window: &wcap, input: &input, doorbell: &bell)
     guard let wc = wcap, let wsession = try? IPCSession.attach(to: wc), let inputMemory = input else { throw SessionError.noWindow }
     var client = RadharcIPC.WindowClient(session: wsession)
-    if !fontsLoaded {
-      fontsLoaded = true
-      fonts = Fonts(theme: theme, from: Session.installedFonts(ns))
-    }
+    loadFonts(ns)
     guard let mapping = try? Mapping(inputMemory, length: UInt64(WindowInput.memoryBytes)),
       let c = unsafe InputConsumer(attaching: unsafe mapping.address, size: WindowInput.size)
     else { throw SessionError.noMemory }

@@ -1,0 +1,12 @@
+# vt: a terminal window running rc, here with one command so its output can be checked.
+service vt
+program athanor/vt
+arg -c
+arg echo athanor-vt-ok
+authority 3
+stack 256
+bootfs
+mount /svc/windows radharc
+mount /data taisced
+mount /bootfs bootfsd
+mount /svc/launcher launcher

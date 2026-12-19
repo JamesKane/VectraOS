@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
+// vt: a terminal in a window (vt(1)): rc runs in a namespace of its own with this program's tree at /mnt/term, so what it writes to dev/cons is
+// shown on a screen (TerminalCore's) and what is typed in the window comes back to it a line at a time, echoed here, with Backspace to edit.
+// With arguments (`-c COMMAND`) they are rc's. When rc has ended its screen stays.
+
+import IPC
+import Kit
+import KitPlatform
+import Node
+import Sys
+import TerminalApp
+import TerminalCore
+import TextLayout
+
+/// The terminal's line discipline: what is typed is echoed to the screen and kept as a line, which dev/cons gives rc when Enter ends it.
+final class Cons: TerminalLink, @unchecked Sendable {
+  let lock = Lock()
+  var line: [UInt8] = []
+  var ready: [UInt8] = []
+  var escape = 0
+  var model: TerminalModel?
+  var wake: @Sendable () -> Void = {}
+  var lineReady: () -> Void = {}
+
+  func resize(columns: Int, rows: Int) {}
+
+  /// Typed bytes (the model sends what xterm would): echoed, edited, and a finished line made ready for rc.
+  func write(_ bytes: [UInt8]) {
+    var echo: [UInt8] = []
+    var finished = false
+    lock.withLock {
+      for b in bytes {
+        if escape == 1 { escape = b == 0x5b || b == 0x4f ? 2 : 0; continue }
+        if escape == 2 { if b >= 0x40 && b <= 0x7e { escape = 0 }; continue }
+        switch b {
+        case 0x1b: escape = 1
+        case 0x0d, 0x0a:
+          echo += [0x0d, 0x0a]
+          ready += line
+          ready.append(0x0a)
+          line = []
+          finished = true
+        case 0x7f, 0x08:
+          while let last = line.popLast() {
+            if last & 0xc0 != 0x80 { echo += [0x08, 0x20, 0x08]; break }
+          }
+        default:
+          if b >= 0x20 { line.append(b); echo.append(b) }
+        }
+      }
+    }
+    if !echo.isEmpty { model?.deliver(echo); wake() }
+    if finished { lineReady() }
+  }
+
+  /// What rc reads: a finished line, or nothing yet.
+  func take(_ max: Int) -> [UInt8]? {
+    lock.withLock {
+      if ready.isEmpty { return nil }
+      let n = min(max, ready.count)
+      let out = Array(ready[0..<n])
+      ready.removeFirst(n)
+      return out
+    }
+  }
+}
+
+func run(_ started: inout Started) throws -> UInt64 {
+  guard let image = started.take(HandleType.bootfs) else { return 0xe001 }
+  let imageRaw = image.release()
+  let bootfs = try Bootfs.map(imageRaw, me: Process.own)
+  let ns = Namespace()
+  var mounts: [(name: String, handle: UInt64)] = []
+  var i: UInt32 = 0
+  while let h = started.take(HandleType.nsDir, argument: i) {
+    let name = Int(i) < started.names.count ? started.names[Int(i)] : ""
+    if name == "/svc/windows" {
+      try ns.mount(h, at: name)
+    } else if name == "/bootfs" {
+      mounts.append((name, try h.copy(Rights.call | Rights.grant).release()))
+      try ns.mount(h, at: name)
+    } else {
+      mounts.append((name, h.release()))
+    }
+    i += 1
+  }
+  var args = Array(started.args.dropFirst())
+  args.insert("rc", at: 0)
+
+  let session = try Session()
+  session.appName = "vt"
+  session.loadFonts(ns)
+  let painter = Painter(theme: session.theme, fonts: session.fonts)
+  let style = session.theme.style("terminal")
+  let cons = Cons()
+  let model = TerminalModel(link: cons, theme: session.theme, cell: CellMetrics(width: painter.measure("M", style), height: painter.lineHeight(style)))
+  cons.model = model
+  cons.wake = session.waker
+  try session.open(ns, model, width: 640, height: 400)
+
+  // The tree rc sees at /mnt/term: dev/cons.
+  let tree = Tree()
+  let view = tree.makeView()
+  _ = view.directory("dev")
+  let wake = session.waker
+  let node = view.stream("dev/cons", NodeStream(take: { cons.take($0) }, write: { bytes throws(NodeError) -> UInt32? in
+    model.deliver(bytes)
+    wake()
+    return UInt32(bytes.count)
+  }))
+  cons.lineReady = { tree.ready(node) }
+  ipcOnGone = { session, node in if session != 0 { tree.sessionEnded(session, node: node) } }
+  ipcOnAttach = { session, node in tree.sessionAttached(session, node: node) }
+  let endpoint = sys(Call.endpointCreate)
+  if endpoint.status != 0 { return 4 }
+  let service = IPCService(endpoint: Handle(raw: endpoint.r1), rootNode: view.base.id)
+  var server = NodeIPC.NodeServer(impl: TreeServer(tree: tree))
+  server.connection.deferral = tree.deferral
+  ipcAfterServe = { tree.commitWaits() }
+  _ = try Thread.spawn { try? service.serve(&server) }.release()
+  let term = try service.mint(node: view.base.id)
+
+  let ended = Locked<Bool>(false)
+  let programArgs = args
+  let mountsCopy = mounts
+  let termRaw = term.release()
+  _ = try Thread.spawn {
+    do throws(Status) {
+      let child = try Spawn.load(bootfs, "athanor/rc", me: Process.own, sched: Process.sched, authority: 3)
+      var block = StartupBuilder()
+      block.args = programArgs
+      block.add(HandleType.bootfs, raw: try child.give(imageRaw, rights: (1 << 8) | Rights.grant.bits))
+      var k: UInt32 = 0
+      for m in mountsCopy {
+        block.names.append(m.name)
+        block.add(HandleType.nsDir, argument: k, raw: try child.give(m.handle, rights: Rights.call.bits | Rights.grant.bits))
+        k += 1
+      }
+      block.names.append("/mnt/term")
+      block.add(HandleType.nsDir, argument: k, raw: try child.give(termRaw, rights: Rights.call.bits | Rights.grant.bits))
+      try child.start(block)
+      _ = child.exitCode()
+    } catch {
+      Log.write("athanor: vt: can't start rc\n")
+    }
+    ended.withLock { $0 = true }
+    wake()
+  }.release()
+
+  var checked = false
+  session.afterFrame = {
+    if !checked, ended.withLock({ $0 }) && args.count > 1 {
+      for r in 0..<model.screen.rows where has(model.screen.text(row: r), "athanor-vt-ok") {
+        checked = true
+        Log.write("athanor: vt: screen shows athanor-vt-ok\n")
+        break
+      }
+    }
+    return false
+  }
+  session.run()
+  return 0
+}
+
+func has(_ text: String, _ needle: StaticString) -> Bool {
+  let n = Array(needle.withUTF8Buffer { Array($0) })
+  let t = Array(text.utf8)
+  if n.isEmpty { return true }
+  if t.count < n.count { return false }
+  var i = 0
+  while i + n.count <= t.count {
+    var j = 0
+    while j < n.count && t[i + j] == n[j] { j += 1 }
+    if j == n.count { return true }
+    i += 1
+  }
+  return false
+}
+
+@_cdecl("user_main")
+public func userMain(_ startup: UInt64, _ unused: UInt64) {
+  do {
+    var started = try Startup.run(at: startup)
+    Process.exit(try run(&started))
+  } catch { Log.write("athanor: vt: FAILED\n"); Process.exit(1) }
+}
