@@ -489,3 +489,22 @@ client, about 1,400 lines) replaces `ui/kit/platform` and `sdk/native`. Order: m
 (6a); notices and deskbar (more than one Radharc client: the `grant` directive), vt, terminal, tracker (6b). Defaults taken: the gauges (`/proc/cpu`,
 `/proc/memory`, the GPU `load`) read empty until slice 5; the terminal's pty and keyboard path is in 6b; one `apps-test` program prints
 `athanor: <app>-test: N of N checks passed` for each app, with a control, on both arches. About 4,500 lines new or changed.
+
+### 12.9 Slice 5 (Fable's plan, 2026-12-19)
+
+Today there is no devmgr: each program with `authority 5` walks PCI itself through `Lease.root()`; taisced links virtio-blk in-process and takes
+the last block function; Radharc draws on the boot framebuffer through lease op PLATFORM; `Clock` is the counter only. The exit list names only
+disk, fat, persist and power from this slice. Needed: a block service, disk, fatfs, power-off, time. Deferred and waived (to §12.2's list):
+devmgr, NVMe, xhci and usb-storage, sdhci, virtio-gpu 2D, the rtc driver. Reason for devmgr: binding by PCI id with a lease per driver needs a
+lease-narrowing op (an abi-golden change, conformance checks, a driver-host protocol) that nothing in QEMU's fixed device set tests; owed after
+the boot, beside the per-client `grant`.
+
+- 5a `blkd`: owns every virtio-blk function, serves `/dev/sdN/{ctl,data,PARTITION}` (`user/block/` client library, `manifests/blkd`); taisced
+  drops `authority 5`, mounts `/dev`, and picks its disk by volume label, not position. Tests `athanor-uefi-boot` and `-persist` unchanged plus
+  base-test checks. Man `man/3/sd`, `man/4/blkd`, `man/4/taisce`. Check first: INTx sharing (arm64 maps INTx to `slot % 4`; a line is
+  exclusive) and bulk I/O through a shared Memory per request.
+- 5b `disk` and `disk-test` (`athanor-uefi-boot-disk`). 5c `fatfs` (`athanor-uefi-boot-fat`, between `vx fat`'s make and check fixtures).
+  5d power (`tools/check-power.sh`: write over the link, `reboot`, read back, `poweroff`, host checks the volume is clean;
+  `athanor-uefi-boot-power`). 5e time: a launcher-owned UTC Memory and `timed`, `date`; amd64's CMOS needs I/O ports the lease has no op for and
+  arm64's PL031 sits in the DSDT, so the proposal is that the loader reads UEFI `GetTime` before ExitBootServices and hands it over as PLATFORM
+  `what 1` (owner's call; setting the clock deferred). 5f the waiver list.
