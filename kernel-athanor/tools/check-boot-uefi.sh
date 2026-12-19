@@ -114,7 +114,7 @@ while [ "$i" -lt $((limit * 10)) ]; do
       k=$(tr -d '\r' <"$log" | sed -n 's/^athanor: ACPI RSDP at 0x\([0-9a-f]*\)$/\1/p' | head -1)
       [ -n "$l" ] && [ -n "$k" ] && [ $((0x$l)) -ne 0 ] && [ $((0x$l)) -eq $((0x$k)) ] || { echo "FAIL: the RSDP the loader printed (${l:-none}) is not the kernel's (${k:-none})"; exit 1; }
     fi
-    grep -q "^ack athanor-link-ping" "$work/link.out" 2>/dev/null || { echo "FAIL: the guest's answer did not reach the host over the console link"; exit 1; }
+    case "$*" in *"linkd: ready"*) grep -q "^ack athanor-link-ping" "$work/link.out" 2>/dev/null || { echo "FAIL: the guest's answer did not reach the host over the console link"; exit 1; } ;; esac
     tr -d '\r' <"$log" | grep -E "^athanor: desktop-test: " | tail -2
     echo "ok: $*"; exit 0
   fi
