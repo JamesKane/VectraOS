@@ -437,6 +437,7 @@ A path can be started if it is a file in `rc`'s namespace whose server gives its
 The system starts the interpreter with its name, the argument on the `#!` line if there is one (the first 256 bytes of the line are read), the script, and then the arguments.
 
 `/bin` is in the namespace of a program by what its manifest mounts there, not by anything in `rc`; `ls /bin` lists what is there.
+On this system `rc` starts a program named by a path `/bin/NAME` (or by NAME, found through `$path`) from the boot image's `athanor/NAME`, or else from the file `/data/bin/NAME` on the data volume, which it reads and loads into a domain of its own; a program there is a file like any other, copied in with `cp`.
 `rfork N` takes it away.
 
 A program is given each of `rc`'s descriptors for it (0 to 2, and others a redirection or `<{}` made), as rings, up to a fixed number.

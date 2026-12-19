@@ -97,12 +97,37 @@ final class AthanorSystem: RcSystem {
         }
     }
     func pipe() -> (RcStream, RcStream) { let p = MemoryPipe(); return (p, p) }
-    func executable(_ path: String) -> Bool { program(absolute(path)) != nil }
+    /// The volume file of the program at /bin/<name> that is not in the boot image: /data/bin/<name>.
+    func volumeProgram(_ path: String) -> String? {
+        let names = NodeIPC.names(path)
+        guard names.count == 2, NodeIPC.same(names[0], "bin") else { return nil }
+        let file = "/data/bin/" + names[1]
+        return FS.exists(file) && !FS.isDirectory(file) ? file : nil
+    }
+    func executable(_ path: String) -> Bool { program(absolute(path)) != nil || volumeProgram(absolute(path)) != nil }
+
+    /// The ELF at the volume file `file`, read into memory of this domain, loaded into a new domain.
+    func loadVolume(_ file: String) throws(Status) -> Spawned {
+        var bytes: [UInt8] = []
+        do throws(FSError) {
+            let fd = try FS.open(file)
+            while true { let chunk = try FS.read(fd, max: 16384); if chunk.isEmpty { break }; bytes += chunk }
+            FS.close(fd)
+        } catch { throw Status.invalid }
+        let pages = UInt64((bytes.count + 4095) / 4096)
+        let memory = try Memory.create(pages: max(pages, 1))
+        let at = try Memory.map(memory, length: max(pages, 1) * 4096, Prot.read | Prot.write)
+        var i = 0
+        while i < bytes.count { store8(at + UInt64(i), UInt64(bytes[i])); i += 1 }
+        defer { try? Memory.unmap(at, length: max(pages, 1) * 4096) }
+        return try Spawn.load(elfAt: at, me: Process.own, sched: Process.sched, authority: 1)
+    }
 
     func start(_ path: String, _ argv: [String], fds: [Int32: RcStream], environment: [String]) -> RcJob? {
-        guard let name = program(absolute(path)) else { return nil }
+        let name = program(absolute(path)) ?? volumeProgram(absolute(path))
+        guard let name else { return nil }
         do throws(Status) {
-            let child = try Spawn.load(bootfs, name, me: Process.own, sched: Process.sched, authority: 1)
+            let child = program(absolute(path)) != nil ? try Spawn.load(bootfs, name, me: Process.own, sched: Process.sched, authority: 1) : try loadVolume(name)
             var block = StartupBuilder()
             block.args = argv
             var i: UInt32 = 0

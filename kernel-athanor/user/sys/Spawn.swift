@@ -85,7 +85,11 @@ public enum Spawn {
     /// Loads the program `name` of `bootfs` into a new domain that holds `authority` (1 log, 2 mint-executable, as `domain_create`).
     public static func load(_ bootfs: Bootfs, _ name: String, me: UInt64, sched: UInt64, authority: UInt64, stackPages: UInt64 = 4) throws(Status) -> Spawned {
         guard let file = bootfs.find(name) else { throw Status.invalid }
-        let elf = bootfs.base + file.offset
+        return try load(elfAt: bootfs.base + file.offset, me: me, sched: sched, authority: authority, stackPages: stackPages)
+    }
+
+    /// Loads the ELF program that is in this domain's memory at `elf` (a bootfs file, or a file read from a volume) into a new domain.
+    public static func load(elfAt elf: UInt64, me: UInt64, sched: UInt64, authority: UInt64, stackPages: UInt64 = 4) throws(Status) -> Spawned {
         guard ld32(elf) == 0x464c_457f, load8(elf + 4) == 2 else { throw Status.invalid }
         let entry = load64(elf + 0x18), phoff = load64(elf + 0x20), phnum = load8(elf + 0x38) | load8(elf + 0x39) << 8
         let d = sys(Call.domainCreate, authority)
