@@ -63,7 +63,7 @@ set(CROI_LINK_FLAGS
 
 # The Athanor kernel stands alone until the loader hands off to it
 # (docs/athanor-rework-scope.md): its own tree, arm64 only, run through QEMU's -kernel.
-set(CROI_KERNEL "croi" CACHE STRING "Which kernel to build: croi, or athanor (the athanor branch)")
+set(CROI_KERNEL "athanor" CACHE STRING "Which kernel to build: athanor (this branch replaces Croi), or croi (kept only for reference until it is deleted)")
 if(CROI_KERNEL STREQUAL "athanor")
   # The loader (its Athanor profile, boot/Loader/AthanorProfile.swift) and what it links, then the kernel and its ESP.
   include(cmake/CroiImage.cmake)

@@ -64,7 +64,8 @@
 
 import HostSystem
 
-let allArches = ["amd64", "arm64", "rv64"]
+// rv64 waits (the owner deferred it); this branch builds and tests Athanor on the other two.
+let allArches = ["amd64", "arm64"]
 /// The arches whose QEMU suites `vx test` and `vx ci` run by default: all
 /// three since tier 1 runs on rv64 (2026-10-25). An arch left out would
 /// still build, and `vx test ARCH` would run it.
