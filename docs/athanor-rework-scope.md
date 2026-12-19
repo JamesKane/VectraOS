@@ -404,3 +404,15 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
 - Which QEMU-only drivers count for replacement (NVMe, USB, sdhci)?
 - Unlock without Noise: factotum-based unlock in or out?
 - Warm boot needs a kernel op outside Trap's closed set; the interrupt mechanism (D77's notes in Croi) is undecided.
+
+### 12.5 Progress (2026-12-19, branch `athanor` at 8be6c1e6)
+
+- Decision (owner, 2026-12-18): Croi is being replaced, so it need not keep working on this branch. Athanor is the kernel `vx` builds and tests
+  (arm64 and amd64; rv64 left vx's arches); the `--kernel` switch is dropped.
+- Slice 1 done (e1515da3): `vx test arm64 amd64` builds and passes; `docs/risk.tsv` maps to Athanor's ctests.
+- Slice 2, mostly done: `abi-golden.txt` and its test (any change fails until regenerated), twelve `man/2/ath-*` pages with `vx man --check`
+  requiring one per `ATH_CALL_*`, the baseline and below-baseline boots, and the `conformance` program (67 checks per arch), which found and fixed
+  an amd64 hang after `domain_kill`. Still owed from the slice: the per-call status table (`call-statuses.txt`), the lean, reboot, panic and
+  release boots (panic's cross-boot record, a stuck report and the debug/release split are kernel work or owner decisions: whether D209's split applies,
+  whether OOM is "limit refused, nothing leaked" instead of Croi's watermark).
+- Slice 3 onward not started.
