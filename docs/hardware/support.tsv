@@ -1,41 +1,41 @@
 id	kind	parent	arch	level	required	milestone	decision	tier1	gates	evidence	last_pass	devicetree	notes
 qemu-q35	platform	-	amd64	supported	-	V0	D2	yes	-	vx test amd64	-	-	QEMU q35, -cpu max, edk2 OVMF
-q35-console	component	qemu-q35	amd64	supported	yes	V0	D2	-	-	boot-smoke	-	-	serial console
-q35-smp	component	qemu-q35	amd64	supported	yes	V0	D2	-	-	boot-smoke	-	-	4 CPUs
-q35-apic	component	qemu-q35	amd64	supported	yes	V0	D2	-	-	boot-smoke	-	-	local APIC and IOAPIC
-q35-timer	component	qemu-q35	amd64	supported	yes	V0	D2	-	-	boot-smoke,boot-smoke-apic-oneshot	-	-	APIC timer, TSC deadline and one-shot
-q35-vtd	component	qemu-q35	amd64	supported	no	V0	D2	-	-	boot-smoke,boot-intremap-off	-	-	VT-d, with and without interrupt remapping
-q35-amdvi	component	qemu-q35	amd64	supported	no	V0	D2	-	-	boot-amd-iommu,boot-amd-iommu-xt	-	-	AMD-Vi, with and without x2APIC (XT)
-q35-gop	component	qemu-q35	amd64	supported	no	V0	D2	-	-	boot-smoke	-	-	GOP framebuffer
-q35-kvm	component	qemu-q35	amd64	supported	no	V0	D2	-	-	boot-terminal-kvm	-	-	KVM acceleration; the bench's machine
+q35-console	component	qemu-q35	amd64	supported	yes	V0	D2	-	-	athanor-uefi-boot	-	-	serial console
+q35-smp	component	qemu-q35	amd64	supported	yes	V0	D2	-	-	athanor-uefi-boot-smp-control	-	-	4 CPUs
+q35-apic	component	qemu-q35	amd64	supported	yes	V0	D2	-	-	athanor-uefi-boot	-	-	local APIC and IOAPIC
+q35-timer	component	qemu-q35	amd64	supported	yes	V0	D2	-	-	athanor-uefi-boot-time	-	-	APIC timer, TSC deadline and one-shot
+q35-vtd	component	qemu-q35	amd64	planned	no	V0	D2	-	-	-	-	-	VT-d, with and without interrupt remapping
+q35-amdvi	component	qemu-q35	amd64	planned	no	V0	D2	-	-	-	-	-	AMD-Vi, with and without x2APIC (XT)
+q35-gop	component	qemu-q35	amd64	supported	no	V0	D2	-	-	athanor-uefi-boot-apps	-	-	GOP framebuffer
+q35-kvm	component	qemu-q35	amd64	planned	no	V0	D2	-	-	-	-	-	KVM acceleration; the bench's machine
 qemu-q35-ivybridge	platform	-	amd64	planned	-	open	D52	yes	-	-	-	-	-cpu IvyBridge, the floor run beside -cpu max
 qemu-virt-arm64	platform	-	arm64	supported	-	V0	D2	yes	-	vx test arm64	-	-	QEMU virt, ACPI, GICv3, SMMUv3, -cpu max, edk2
-virt-arm64-console	component	qemu-virt-arm64	arm64	supported	yes	V0	D2	-	-	boot-smoke,boot-dbg2-console	-	-	serial console; the DBG2 table's in boot-dbg2-console
-virt-arm64-smp	component	qemu-virt-arm64	arm64	supported	yes	V0	D2	-	-	boot-smoke	-	-	4 CPUs
-virt-arm64-gic	component	qemu-virt-arm64	arm64	supported	yes	V0	D2	-	-	boot-smoke	-	-	GICv3
-virt-arm64-timer	component	qemu-virt-arm64	arm64	supported	yes	V0	D2	-	-	boot-smoke	-	-	generic timer
-virt-arm64-smmuv3	component	qemu-virt-arm64	arm64	supported	no	V0	D2	-	-	boot-smoke	-	-	SMMUv3, DMA from edu
-virt-arm64-el2	component	qemu-virt-arm64	arm64	supported	no	V0	D2	-	-	boot-smoke-el2	-	-	entry at EL2, dropped to EL1
-virt-arm64-ramfb	component	qemu-virt-arm64	arm64	supported	no	V0	D2	-	-	boot-smoke	-	-	ramfb as the GOP framebuffer
+virt-arm64-console	component	qemu-virt-arm64	arm64	supported	yes	V0	D2	-	-	athanor-uefi-boot	-	-	serial console; the DBG2 table's in boot-dbg2-console
+virt-arm64-smp	component	qemu-virt-arm64	arm64	supported	yes	V0	D2	-	-	athanor-uefi-boot-smp-control	-	-	4 CPUs
+virt-arm64-gic	component	qemu-virt-arm64	arm64	supported	yes	V0	D2	-	-	athanor-uefi-boot	-	-	GICv3
+virt-arm64-timer	component	qemu-virt-arm64	arm64	supported	yes	V0	D2	-	-	athanor-uefi-boot-time	-	-	generic timer
+virt-arm64-smmuv3	component	qemu-virt-arm64	arm64	planned	no	V0	D2	-	-	-	-	-	SMMUv3, DMA from edu
+virt-arm64-el2	component	qemu-virt-arm64	arm64	planned	no	V0	D2	-	-	-	-	-	entry at EL2, dropped to EL1
+virt-arm64-ramfb	component	qemu-virt-arm64	arm64	supported	no	V0	D2	-	-	athanor-uefi-boot-apps	-	-	ramfb as the GOP framebuffer
 qemu-virt-arm64-a76	platform	-	arm64	planned	-	open	D53	yes	-	-	-	-	-cpu cortex-a76, the floor run beside -cpu max
-qemu-virt-rv64	platform	-	rv64	experimental	-	V0	D2	yes	-	vx test rv64	7740a58 2026-10-25	-	QEMU virt, ACPI, -cpu max, edk2; tier 1 since 2026-10-25 (llvm 0005-0007, tools/toolchain/riscv64.md); its suite back in vx ci then
-virt-rv64-console	component	qemu-virt-rv64	rv64	experimental	yes	V0	D2	-	-	boot-smoke	d45240e 2026-10-17	-	serial console
-virt-rv64-smp	component	qemu-virt-rv64	rv64	experimental	yes	V0	D2	-	-	boot-smoke	d45240e 2026-10-17	-	4 harts
-virt-rv64-plic	component	qemu-virt-rv64	rv64	experimental	yes	V0	D2	-	-	boot-smoke	d45240e 2026-10-17	-	PLIC
-virt-rv64-aia	component	qemu-virt-rv64	rv64	experimental	no	V0	D2	-	-	boot-aia	d45240e 2026-10-17	-	APLIC and IMSICs
-virt-rv64-timer	component	qemu-virt-rv64	rv64	experimental	yes	V0	D2	-	-	boot-smoke	d45240e 2026-10-17	-	SBI timer, or Sstc where the hart has it
-virt-rv64-iommu	component	qemu-virt-rv64	rv64	experimental	no	V0	D2	-	-	boot-smoke,boot-riscv-iommu-base	d45240e 2026-10-17	-	RISC-V IOMMU, with and without interrupt remapping
-virt-rv64-ramfb	component	qemu-virt-rv64	rv64	experimental	no	V0	D2	-	-	boot-smoke	d45240e 2026-10-17	-	ramfb as the GOP framebuffer
+qemu-virt-rv64	platform	-	rv64	planned	-	V0	D2	yes	-	-	7740a58 2026-10-25	-	QEMU virt, ACPI, -cpu max, edk2; tier 1 since 2026-10-25 (llvm 0005-0007, tools/toolchain/riscv64.md); its suite back in vx ci then
+virt-rv64-console	component	qemu-virt-rv64	rv64	planned	no	V0	D2	-	-	-	d45240e 2026-10-17	-	serial console
+virt-rv64-smp	component	qemu-virt-rv64	rv64	planned	no	V0	D2	-	-	-	d45240e 2026-10-17	-	4 harts
+virt-rv64-plic	component	qemu-virt-rv64	rv64	planned	no	V0	D2	-	-	-	d45240e 2026-10-17	-	PLIC
+virt-rv64-aia	component	qemu-virt-rv64	rv64	planned	no	V0	D2	-	-	-	d45240e 2026-10-17	-	APLIC and IMSICs
+virt-rv64-timer	component	qemu-virt-rv64	rv64	planned	no	V0	D2	-	-	-	d45240e 2026-10-17	-	SBI timer, or Sstc where the hart has it
+virt-rv64-iommu	component	qemu-virt-rv64	rv64	planned	no	V0	D2	-	-	-	d45240e 2026-10-17	-	RISC-V IOMMU, with and without interrupt remapping
+virt-rv64-ramfb	component	qemu-virt-rv64	rv64	planned	no	V0	D2	-	-	-	d45240e 2026-10-17	-	ramfb as the GOP framebuffer
 qemu-virt-rv64-rva22	platform	-	rv64	planned	-	V6b	D51	deferred	-	-	-	-	-cpu rva22s64, the floor run beside -cpu max
 virtio-input	component	qemu-q35,qemu-virt-arm64,qemu-virt-rv64	all	planned	no	V2	D2	-	-	-	-	-	roadmap V2 item 7
 virtio-net	component	qemu-q35,qemu-virt-arm64,qemu-virt-rv64	all	planned	no	V3	D15	-	-	-	-	-	the V3 link's network in QEMU; required once V3 lands
 virtio-blk	component	qemu-q35,qemu-virt-arm64,qemu-virt-rv64	all	planned	no	V4	D106	-	-	-	-	-	Taisce's disk in QEMU (sd(3)); required once V4 lands
-q35-usb-storage	component	qemu-q35	amd64	supported	no	V6g	D189	-	-	boot-usb-storage	-	-	xhci(3)'s USB stick on a qemu-xhci (usb-storage), a disk at /dev/sdU0 (sd(3)): read and written through its GPT's partition, flushed, pulled out and put back, and a write protected one read only
-virt-arm64-usb-storage	component	qemu-virt-arm64	arm64	supported	no	V6g	D189	-	-	boot-usb-storage	-	-	xhci(3)'s USB stick on a qemu-xhci (usb-storage), a disk at /dev/sdU0 (sd(3)): read and written through its GPT's partition, flushed, pulled out and put back, and a write protected one read only
+q35-usb-storage	component	qemu-q35	amd64	planned	no	V6g	D189	-	-	-	-	-	xhci(3)'s USB stick on a qemu-xhci (usb-storage), a disk at /dev/sdU0 (sd(3)): read and written through its GPT's partition, flushed, pulled out and put back, and a write protected one read only
+virt-arm64-usb-storage	component	qemu-virt-arm64	arm64	planned	no	V6g	D189	-	-	-	-	-	xhci(3)'s USB stick on a qemu-xhci (usb-storage), a disk at /dev/sdU0 (sd(3)): read and written through its GPT's partition, flushed, pulled out and put back, and a write protected one read only
 virtio-gpu	component	qemu-q35,qemu-virt-arm64,qemu-virt-rv64	all	planned	no	V5	D55	-	-	-	-	-	Loinnir through Venus until a native driver
-virtio-snd	component	qemu-q35,qemu-virt-arm64,qemu-virt-rv64	all	experimental	no	V6f	D179	-	-	boot-audio	-	-	the audio class's device in QEMU (audio(3), virtio-snd(3))
-video-soft	component	qemu-q35,qemu-virt-arm64,qemu-virt-rv64	all	experimental	no	V6f	D207	-	-	boot-video	-	-	the video class served by a process over a software test codec (video-soft(4), video(3)): sessions, rings, pools and fences
-hda-qemu	component	qemu-q35,qemu-virt-arm64,qemu-virt-rv64	all	experimental	no	V6f	D179	-	-	boot-audio-hda	-	-	HD Audio in QEMU: ich9-intel-hda and an hda-duplex codec (hda(3))
+virtio-snd	component	qemu-q35,qemu-virt-arm64,qemu-virt-rv64	all	planned	no	V6f	D179	-	-	-	-	-	the audio class's device in QEMU (audio(3), virtio-snd(3))
+video-soft	component	qemu-q35,qemu-virt-arm64,qemu-virt-rv64	all	planned	no	V6f	D207	-	-	-	-	-	the video class served by a process over a software test codec (video-soft(4), video(3)): sessions, rings, pools and fences
+hda-qemu	component	qemu-q35,qemu-virt-arm64,qemu-virt-rv64	all	planned	no	V6f	D179	-	-	-	-	-	HD Audio in QEMU: ich9-intel-hda and an hda-duplex codec (hda(3))
 radxa-q8b	platform	-	arm64	planned	-	V8	D5,D69	yes	-	-	-	-	Radxa Dragon Q8B; moved to V8 by D69 (the CDSP and Adreno need it); docs/boards and AbyssBSD's notes
 q8b-geni-uart	component	radxa-q8b	arm64	planned	yes	V8	D15,D69	-	-	-	-	-	GENI UART, with a register-level model test (QEMU has no GENI), in V8 (D69)
 q8b-smp	component	radxa-q8b	arm64	planned	yes	V8	D5,D69	-	-	-	-	-	heterogeneous cores
