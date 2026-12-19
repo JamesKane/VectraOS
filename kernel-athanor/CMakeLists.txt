@@ -225,6 +225,9 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
   add_test(NAME athanor-uefi-boot-time
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-time.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 ${VX})
   set_tests_properties(athanor-uefi-boot-time PROPERTIES ENVIRONMENT ATHANOR_BOOT_SECONDS=60)
+  add_test(NAME athanor-uefi-boot-entry
+           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-entry.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4)
+  set_tests_properties(athanor-uefi-boot-entry PROPERTIES ENVIRONMENT ATHANOR_BOOT_SECONDS=60)
   add_test(NAME athanor-uefi-boot-control
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4
                    "^athanor: platform from QEMU virt defaults")

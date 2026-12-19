@@ -11,7 +11,7 @@
 //   4. cleans the image to the point of coherency, exits boot services, arms the watchdog, and enters the kernel with the
 //      MMU and caches off (croi_arch_enter_flat), at the level firmware used.
 // The steps follow ../Athanor-workspace's boot/stub.c, the board bring-up's loader, which this replaces. The kernel opens no
-// volume, no command line and no bootfs yet; the slot record, boot entries, KASLR and the croi handoff are not part of it.
+// volume, no command line and no bootfs yet; KASLR and the croi handoff are not part of it.
 import AcpiRoot
 import BootSlot
 import CEFI
@@ -175,13 +175,22 @@ private func rawPut(_ port: UInt64, _ text: StaticString) {
 
     // The kernel's ELF, each segment at its link address (virtual = physical).
     let volume = try unsafe BootVolume(image: image, boot: boot)
-    guard let file = try unsafe volume.readIntoPool(Slots.kernelPath(.a)) else {
+    // The boot entry, when the volume holds a request for one (D187, D192): another system's entry is made the next boot's, and the machine resets.
+    if unsafe BootEntryRequest.run(image: image, systemTable: systemTable, boot: boot, volume: volume, console: console) {
+        _ = consume volume
+        console.write("boot entry: resetting\n")
+        boot.stall(200_000)
+        unsafe Variables(systemTable.pointee.RuntimeServices).resetCold()
+    }
+    // The slot to start (D204): A unless the ESP has a record that says otherwise.
+    let slot = unsafe Slots.choose(boot: boot, volume: volume, console: console)
+    guard let file = try unsafe volume.readIntoPool(Slots.kernelPath(slot)) else {
         throw .kernel("\\croi\\kernel.elf not found")
     }
     // bootfs.img, if the ESP has one, at the start of the third GiB: the kernel's own two are its layout's, and it maps this one.
     let bootfsAt = athanorRam + 2 * athanorBlock
-    let bootfsSize = try unsafe volume.readInto(Slots.bootfsPath(.a), at: bootfsAt, type: CroiMemoryType.bootfs) ?? 0
-    let cmdline = try unsafe volume.readIntoPool(Slots.cmdlinePath(.a))
+    let bootfsSize = try unsafe volume.readInto(Slots.bootfsPath(slot), at: bootfsAt, type: CroiMemoryType.bootfs) ?? 0
+    let cmdline = try unsafe volume.readIntoPool(Slots.cmdlinePath(slot))
     _ = consume volume  // its deinit calls firmware: it closes before ExitBootServices
     // The command line, into the handoff's page after its words, NUL-terminated, white space trimmed from the end.
     let cmdlineAt = athanorRam + athanorCmdlineAt
