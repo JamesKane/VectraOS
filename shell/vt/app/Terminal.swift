@@ -14,7 +14,13 @@
 // `main.swift:42:7:` opens the editor at the line (M6k; Edit since M6m).
 
 import Kit
+#if hasFeature(Embedded)
 import Sys
+#else
+import Synchronization
+/// The host builds this too (its tests): there a lock is the standard library's.
+typealias Locked<Value: ~Copyable> = Mutex<Value>
+#endif
 import TerminalCore
 
 /// Where the terminal's bytes go: the program's stdin, and its size.

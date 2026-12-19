@@ -10,7 +10,7 @@ import GlyphAtlas
 import Kit
 import TextLayout
 
-@MainActor public final class SampleApp: App {
+public final class SampleApp: App {
   public var query = "Audio:Genre ~= \"trip-hop\" && Audio:Year in 1990..<2000"
   public var selection: Int? = 3
   public var saved = 0

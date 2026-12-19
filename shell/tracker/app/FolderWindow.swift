@@ -50,7 +50,7 @@ public protocol TrackerHost: AnyObject {
 /// every window of Tracker's shares it; a paste of a cut moves them, and
 /// empties it.
 public final class FileClipboard {
-  public static let shared = FileClipboard()
+  nonisolated(unsafe) public static let shared = FileClipboard()
   /// Paths from the volume's root.
   public var paths: [String] = []
   public var cut = false

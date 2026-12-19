@@ -76,8 +76,7 @@ func ci(_ args: [String]) -> Bool {
   ok = rcOracleCommand([]) && ok  // rc against 9front's (D70)
   // Every arch builds; an arch whose suite is off by default isn't tested.
   for arch in allArches { ok = build(arch) && (!testedArches.contains(arch) || test(arch)) && ok }
-  // And its release, which boots (D209).
-  for arch in allArches { ok = buildRelease(arch) && (!testedArches.contains(arch) || testRelease(arch)) && ok }
+  // (No release build: Athanor has no debug/release split of its kernel yet, so there is nothing for it to check.)
   for arch in allArches where !testedArches.contains(arch) { say("vx: \(arch)-test skipped: its suite is off") }
   ok = locCommand(["--check"]) && ok
   ok = themeCommand(["check"]) && ok  // every shipped theme, its variants and knobs (theme.check, D119)
