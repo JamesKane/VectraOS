@@ -126,6 +126,17 @@ public final class TreeView {
     }
   }
 
+  /// A file that is a device: `size` bytes, read and written at offsets by `read` (nil: it failed) and `write` (the error, or nil).
+  @discardableResult
+  public func device(_ path: String, size: @escaping () -> UInt64, read: @escaping (UInt64, Int) -> [UInt8]?,
+                     write: ((UInt64, [UInt8]) -> NodeError?)? = nil) -> TreeNode {
+    place(path, .file) { n in
+      n.ranged = read
+      n.deviceSize = size
+      n.writer = write
+    }
+  }
+
   /// A leaf with these bytes.
   @discardableResult
   public func file(_ path: String, _ text: String) -> TreeNode {

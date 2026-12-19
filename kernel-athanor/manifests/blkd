@@ -1,0 +1,6 @@
+# The block devices: every virtio disk as sdN/data and sdN/ctl, for the programs that need a disk.
+service blkd
+program athanor/blkd
+export
+authority 5
+stack 128

@@ -37,6 +37,9 @@ public final class TreeNode {
   public let kind: NodeIPC.NodeKind
   public var children: [TreeNode] = []
   public var content: (() -> [UInt8])?
+  /// A device's bytes: `ranged` gives up to `count` bytes at an offset (nil: an error), `deviceSize` its size. For a file too big to hold whole.
+  public var ranged: ((UInt64, Int) -> [UInt8]?)?
+  public var deviceSize: (() -> UInt64)?
   /// Takes a write at an offset; its error, or nil. Nil closure: read-only.
   public var writer: ((UInt64, [UInt8]) -> NodeIPC.NodeError?)?
   public var parent: UInt64
@@ -327,6 +330,7 @@ public final class Tree {
   func size(_ n: TreeNode) -> UInt64 {
     if n.memory != nil { return n.memorySize }
     guard n.kind == .file else { return 0 }
+    if let size = n.deviceSize { return size() }
     return UInt64(n.content?().count ?? 0)
   }
 
@@ -373,6 +377,12 @@ public final class Tree {
         guard here.kind != .directory else { return (results, fail(.isDirectory), current) }
         if let source = here.stream {
           do throws(NodeIPC.NodeError) { results.append(.data(try source.take(ipcCurrent.session, Swift.min(Int(max), NodeIPC.maxIO)) ?? [])) } catch { return (results, fail(error), current) }     // not the call that begins a batch: what is there, maybe nothing
+          index += 1
+          continue
+        }
+        if let ranged = here.ranged {
+          guard let bytes = ranged(offset, Swift.min(Int(max), NodeIPC.maxIO)) else { return (results, fail(.invalid), current) }
+          results.append(.data(bytes))
           index += 1
           continue
         }

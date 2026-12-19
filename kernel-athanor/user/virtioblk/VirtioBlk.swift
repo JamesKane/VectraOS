@@ -16,7 +16,8 @@ public final class VirtioBlk {
     let isr: BARWindow
     let notifyAt: Int
     let queue: SplitQueue
-    let set: Handle, line: Handle, stream: Handle, memory: Handle
+    var set: Handle? = nil, line: Handle? = nil
+    let stream: Handle, memory: Handle, pciBus: PCIBus, function: PCIFunction
     let base: UInt64                                           // the Memory mapped here
     var bus: [UInt64] = []                                     // each page's device address
 
@@ -54,9 +55,8 @@ public final class VirtioBlk {
         let layout = QueueLayout(size: size)
         guard layout.bytes <= 4096 else { throw .unsupported }
         queue = unsafe SplitQueue(layout: layout, unsafe: UnsafeMutableRawPointer(bitPattern: UInt(base))!, busAddress: bus[0])
-        set = try WaitSet.create()
-        line = try pci.line(f)
-        try WaitSet.watch(set, line, mask: 1, cookie: 1)
+        pciBus = pci
+        function = f
         let at: Int
         do throws(VirtioError) {
             at = try device.enable(queue: 0, size: size, descriptors: queue.descriptorsAddress, driver: queue.availableAddress, device: queue.usedAddress)
@@ -80,16 +80,23 @@ public final class VirtioBlk {
             left -= n; page += 1
         }
         buffers.append(Buffer(address: bus[1] + 16, length: 1, deviceWrites: true))
+        // The interrupt is taken at the first request, so a device that is never used holds no line.
+        if set == nil {
+            let w = try WaitSet.create()
+            let l = try pciBus.line(function)
+            try WaitSet.watch(w, l, mask: 1, cookie: 1)
+            set = consume w; line = consume l
+        }
         guard queue.submit(buffers) != nil else { throw .busy }
         queue.interrupts(true)
         if queue.needsNotify { notify.write(notifyAt, width: 2, 0) }
         var done = false
         while !done {
             var events = Events()
-            try WaitSet.wait(set, into: &events)
+            try WaitSet.wait(set!, into: &events)
             interrupts += 1
             _ = isr.read(0, width: 1)                                                       // the device's cause, read: the line goes down
-            try Line.ack(line)
+            try Line.ack(line!)
             done = !queue.completed().isEmpty
         }
         requests += 1

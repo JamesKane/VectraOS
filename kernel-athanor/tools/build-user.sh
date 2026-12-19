@@ -13,7 +13,7 @@ case "$arch" in
   *) echo "unknown arch $arch" >&2; exit 2 ;;
 esac
 ipc=0; echo=0; node=0; fdio=0; rcmod=0; virtio=0
-case "$prog" in hwprobe|blkprobe|taisced|inputprobe|radharc|linkd) virtio=1 ;; esac
+case "$prog" in hwprobe|blkprobe|blkd|inputprobe|radharc|linkd) virtio=1 ;; esac
 case "$prog" in echod|echocall|echocount) ipc=1; echo=1 ;; dispatchtest) ipc=1 ;; nodeprobe|nodesrv|nodeget|flaky|launcher) ipc=1; node=1 ;; cat|commands|plumbprobe|logprobe|bootfsd|about|inspector|preferences|guide|tracker|deskbar|vt|notices) ipc=1; node=1; fdio=1 ;; rc) ipc=1; node=1; fdio=1; rcmod=1 ;; esac
 case "$prog" in userboot) mains=("$here/user/userboot/Main.swift") ;; radharc|desktop-test|taisced|linkd) mains=("$here/user/programs/$prog"/*.swift) ;; *) mains=("$here/user/programs/$prog/Main.swift") ;; esac
 lib="$here/user/lib"
@@ -29,7 +29,7 @@ if [ "$virtio" = 1 ]; then
   "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name Virtio -emit-module -emit-module-path "$tmp/Virtio.swiftmodule" -c "$here"/../drivers/virtio/lib/{Transport,Queue,Devices}.swift -o "$tmp/virtio.o"
   "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name PCI -emit-module -emit-module-path "$tmp/PCI.swiftmodule" -c "$here"/user/pci/PCI.swift -o "$tmp/pci.o"
   objs=("$tmp/croimmio.o" "$tmp/virtio.o" "$tmp/pci.o")
-  if [ "$prog" = blkprobe ] || [ "$prog" = taisced ]; then
+  if [ "$prog" = blkprobe ] || [ "$prog" = blkd ]; then
     "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name VirtioBlk -emit-module -emit-module-path "$tmp/VirtioBlk.swiftmodule" -c "$here"/user/virtioblk/*.swift -o "$tmp/virtioblk.o"
     objs+=("$tmp/virtioblk.o")
   fi
@@ -41,20 +41,20 @@ if [ "$virtio" = 1 ]; then
     "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name VirtioConsole -emit-module -emit-module-path "$tmp/VirtioConsole.swiftmodule" -c "$here"/user/virtioconsole/*.swift -o "$tmp/virtioconsole.o"
     objs+=("$tmp/virtioconsole.o")
   fi
-  if [ "$prog" = taisced ]; then
-    "$tc/clang" -target $triple ${cextra[@]+"${cextra[@]}"} -ffreestanding -O2 -I "$here/../crypto/accel/include" -c "$here/user/taisce/td_aes_stub.c" -o "$tmp/td_aes_stub.o"
-    "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name TDUnicode -emit-module -emit-module-path "$tmp/TDUnicode.swiftmodule" -c $(find "$here/../text/unicode/lib" -name "*.swift") -o "$tmp/tdunicode.o"
-    "$tc/swiftc" "${flags[@]}" -I "$tmp" -I "$here/../crypto/accel/include" -module-name TDCrypto -emit-module -emit-module-path "$tmp/TDCrypto.swiftmodule" -c "$here"/../crypto/lib/*.swift -o "$tmp/tdcrypto.o"
-    "$tc/swiftc" "${flags[@]}" -I "$tmp" -I "$here/../crypto/accel/include" -module-name Taisce -emit-module -emit-module-path "$tmp/Taisce.swiftmodule" -c "$here"/../fs/taisce/lib/*.swift -o "$tmp/taisce.o"
-    "$tc/swiftc" "${flags[@]}" -I "$tmp" -I "$here/../crypto/accel/include" -module-name TaisceDisk -emit-module -emit-module-path "$tmp/TaisceDisk.swiftmodule" -c "$here"/user/taisce/DiskDevice.swift -o "$tmp/taiscedisk.o"
-    objs+=("$tmp/td_aes_stub.o" "$tmp/tdunicode.o" "$tmp/tdcrypto.o" "$tmp/taisce.o" "$tmp/taiscedisk.o")
-  fi
+fi
+if [ "$prog" = taisced ]; then
+  "$tc/clang" -target $triple ${cextra[@]+"${cextra[@]}"} -ffreestanding -O2 -I "$here/../crypto/accel/include" -c "$here/user/taisce/td_aes_stub.c" -o "$tmp/td_aes_stub.o"
+  "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name TDUnicode -emit-module -emit-module-path "$tmp/TDUnicode.swiftmodule" -c $(find "$here/../text/unicode/lib" -name "*.swift") -o "$tmp/tdunicode.o"
+  "$tc/swiftc" "${flags[@]}" -I "$tmp" -I "$here/../crypto/accel/include" -module-name TDCrypto -emit-module -emit-module-path "$tmp/TDCrypto.swiftmodule" -c "$here"/../crypto/lib/*.swift -o "$tmp/tdcrypto.o"
+  "$tc/swiftc" "${flags[@]}" -I "$tmp" -I "$here/../crypto/accel/include" -module-name Taisce -emit-module -emit-module-path "$tmp/Taisce.swiftmodule" -c "$here"/../fs/taisce/lib/*.swift -o "$tmp/taisce.o"
+  "$tc/swiftc" "${flags[@]}" -I "$tmp" -I "$here/../crypto/accel/include" -module-name TaisceDisk -emit-module -emit-module-path "$tmp/TaisceDisk.swiftmodule" -c "$here"/user/taisce/DiskDevice.swift -o "$tmp/taiscedisk.o"
+  objs+=("$tmp/td_aes_stub.o" "$tmp/tdunicode.o" "$tmp/tdcrypto.o" "$tmp/taisce.o" "$tmp/taiscedisk.o")
 fi
 plugin="$here/../.build/debug/AthIPCMacros"
 [ -x "$plugin" ] || plugin="$(cd "$here/.." && pwd)/.build/debug/AthIPCMacros"
 plugargs=(-load-plugin-executable "$plugin#AthIPCMacros")
 gfx=0; case "$prog" in gfxprobe|radharc|desktop-test|console|about|inspector|preferences|guide|tracker|deskbar|vt|notices) gfx=1 ;; esac
-case "$prog" in radharc|desktop-test|taisced|console|plumber|bootfsd|linkd|about|inspector|preferences|guide|tracker|deskbar|vt|notices) ipc=1; node=1 ;; esac
+case "$prog" in radharc|desktop-test|taisced|blkd|console|plumber|bootfsd|linkd|about|inspector|preferences|guide|tracker|deskbar|vt|notices) ipc=1; node=1 ;; esac
 mod() { "$tc/swiftc" "${flags[@]}" "${plugargs[@]}" -I "$tmp" -module-name "$1" -emit-module -emit-module-path "$tmp/$1.swiftmodule" -c $(find "$here/../$2" -name "*.swift" | sort) -o "$tmp/$(echo $1 | tr A-Z a-z).o"; objs+=("$tmp/$(echo $1 | tr A-Z a-z).o"); }
 if [ "$gfx" = 1 ]; then
   # The text and UI stack, as the same sources the Croi build compiles (tier 0): pure code over arrays, no Sys; order is the dependency order.

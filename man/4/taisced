@@ -1,0 +1,26 @@
+page taisced 4
+summary the data volume: a Taisce volume on a disk blkd serves
+names taisced
+src kernel-athanor/user/programs/taisced/Main.swift kernel-athanor/user/programs/taisced/Server.swift kernel-athanor/user/taisce/DiskDevice.swift
+keys taisce data volume disk mount format boot-count
+
+# SYNOPSIS
+
+```text
+taisced serve
+
+/data
+```
+
+# DESCRIPTION
+
+`taisced` asks the disks of blkd(4)'s tree (`/dev/sd0`, `sd1`, ...) from the last, and takes the first that holds a Taisce volume (taisce(4)) or has nothing on it (its first 4 KiB are zero; it is formatted); a disk that holds something else is left alone and not written.
+It serves the volume as the tree its manifest exports (mounted at `/data`).
+It reads the disk through `data` in pieces of 32 KiB and asks for `flush` to make a commit durable.
+
+Each start writes the number of boots into the file `boot-count` at the volume's root, makes it durable, reads it back through a second mount, and logs `taisced: mounted the volume, boot N` (`formatted a blank disk` on a first boot).
+
+# BUGS
+
+It takes a disk by its contents, not its label, so a second disk that holds a volume can be taken instead.
+The volume's tree has no partitions, encryption or snapshots here.
