@@ -986,7 +986,7 @@ func restartChecks(_ ns: Namespace) {
   }
   let first = epoch()
   check(first != nil && first! > 0, "the service answers, with its epoch")
-  check((try? ns.writeText("/mnt/flaky/die", "now")) != nil, "it is told to end")
+  check(ns.writeText("/mnt/flaky/die", "now"), "it is told to end")
   var second: Int? = nil
   let deadline = Clock.monotonic() + 60_000_000_000
   while Clock.monotonic() < deadline {
@@ -994,4 +994,16 @@ func restartChecks(_ ns: Namespace) {
     sleep(until: Clock.monotonic() + 50_000_000)
   }
   check(second != nil && second! == first! + 1, "the same mount reaches the restarted service: the next epoch")
+  // The launcher's own tree: its status names the service and how often it started, and `ctl kill` ends one, to be restarted again.
+  let status = ns.readText("/svc/launcher/status") ?? ""
+  check(holds(status, "flaky running \(second ?? 0)\n") && holds(status, "radharc running 1\n"), "the launcher's status lists each service, its state and its starts")
+  check(ns.writeText("/svc/launcher/ctl", "kill flaky"), "ctl kills a service")
+  var third: Int? = nil
+  let again = Clock.monotonic() + 60_000_000_000
+  while Clock.monotonic() < again {
+    if let e = epoch(), e != second { third = e; break }
+    sleep(until: Clock.monotonic() + 50_000_000)
+  }
+  check(third != nil && third! == (second ?? 0) + 1, "and it is restarted: the next epoch again")
+  check(!ns.writeText("/svc/launcher/ctl", "kill nothing"), "a service the launcher doesn't have is refused")
 }

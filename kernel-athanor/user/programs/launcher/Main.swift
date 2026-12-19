@@ -11,6 +11,8 @@
 //   until               its end ends the launch
 import Sys
 import Directives
+import IPC
+import Node
 
 let known: [StaticString] = ["service", "program", "arg", "export", "mount", "authority", "stack", "restart", "bootfs", "log", "until"]
 
@@ -75,7 +77,7 @@ func parse(_ bytes: [UInt8], file: String) throws(DirectiveError) -> Manifest {
 func order(_ all: [Manifest]) -> (list: [Int], problem: String?) {
     var done: [Int] = [], placed = [Bool](repeating: false, count: all.count)
     func index(_ name: String) -> Int? { var i = 0; while i < all.count { if same(all[i].service, name) { return i }; i += 1 }; return nil }
-    for m in all { for k in m.mounts where index(k.service) == nil { return ([], "\(m.file):\(k.line): no service '\(k.service)'") } }
+    for m in all { for k in m.mounts where index(k.service) == nil && !same(k.service, "launcher") { return ([], "\(m.file):\(k.line): no service '\(k.service)'") } }
     while done.count < all.count {
         var progressed = false, i = 0
         while i < all.count {
@@ -111,6 +113,8 @@ func say(_ text: String) { Log.write("athanor: launcher: " + text + "\n") }
 final class Launch {
     var all: [Manifest] = []
     var running: [Running] = []
+    let lock = Lock()
+    var tree: UInt64 = 0                // the launcher's own endpoint: /svc/launcher
     var bootfs: Bootfs
     var imageRaw: UInt64
     var logRaw: UInt64
@@ -141,6 +145,7 @@ final class Launch {
                 served = try child.give(running[at].endpoint, rights: Rights.reply.bits | Rights.manage.bits)
             }
             for k in m.mounts {
+                if same(k.service, "launcher") { block.mount(k.path, raw: try child.give(tree, rights: Rights.call.bits | Rights.grant.bits)); continue }
                 guard let j = slot(k.service), running[j].endpoint != 0 else { say("\(m.file):\(k.line): '\(k.service)' exports no tree"); return 0xe012 }
                 block.mount(k.path, raw: try child.give(running[j].endpoint, rights: Rights.call.bits | Rights.grant.bits))
             }
@@ -150,6 +155,46 @@ final class Launch {
             try child.start(block)
         } catch { say("\(m.service): can't start (status \(error.rawValue))"); return 0xe021 }
         return 0
+    }
+}
+
+extension Launch {
+    /// `status`: a line a service: its name, its state, how many times it has started.
+    func statusText() -> String {
+        lock.withLock {
+            var out = ""
+            for r in running {
+                let state = r.state == 0 ? "running" : (r.state == 1 ? "ended" : "failed")
+                out += all[r.manifest].service + " " + state + " \(r.starts)\n"
+            }
+            return out
+        }
+    }
+
+    /// `ctl`: `kill SERVICE` ends its domain; the manifest's restart policy then does what it says.
+    func control(_ text: String) throws(NodeError) {
+        let words = Directives.words(Array(text.utf8))
+        guard words.count == 2, same(words[0], "kill") else { throw NodeError.invalid }
+        let domain: UInt64? = lock.withLock {
+            guard let j = slot(words[1]), running[j].state == 0 else { return nil }
+            return running[j].domain
+        }
+        guard let domain else { throw NodeError.notFound }
+        _ = sys(Call.domainKill, domain, 0x4b)
+    }
+
+    func serveTree(_ endpoint: consuming Handle) {
+        let tree = Tree()
+        let view = tree.makeView()
+        _ = view.text("status", read: { self.statusText() })
+        _ = view.text("ctl", read: { "" }, write: { text throws(NodeError) in try self.control(text) })
+        ipcOnGone = { session, node in if session != 0 { tree.sessionEnded(session, node: node) } }
+        ipcOnAttach = { session, node in tree.sessionAttached(session, node: node) }
+        let service = IPCService(endpoint: endpoint, rootNode: view.base.id)
+        var server = NodeIPC.NodeServer(impl: TreeServer(tree: tree))
+        server.connection.deferral = tree.deferral
+        ipcAfterServe = { tree.commitWaits() }
+        try? service.serve(&server)
     }
 }
 
@@ -167,6 +212,12 @@ func run(_ started: inout Started) throws -> UInt64 {
     }
     let (list, problem) = order(l.all)
     if let problem { say(problem); return 0xe011 }
+    let own = sys(Call.endpointCreate)
+    if own.status != 0 { return 0xe031 }
+    l.tree = own.r1
+    let serving = sys(Call.capCopy, own.r1, Rights.reply.bits | Rights.manage.bits)
+    if serving.status != 0 { return 0xe032 }
+    _ = try Thread.spawn { l.serveTree(Handle(raw: serving.r1)) }.release()
     say("starting \(list.count) services")
     var untilAt = -1
     for i in list {
@@ -186,13 +237,14 @@ func run(_ started: inout Started) throws -> UInt64 {
     var result: UInt64 = 0
     supervise: while true {
         var i = 0, acted = false
+        l.lock.lock()
         while i < l.running.count {
             let info = sys(Call.domainInfo, l.running[i].domain)
             if l.running[i].state == 0, info.status == 0, info.r1 == 2 {
                 acted = true
                 let m = l.all[l.running[i].manifest]
                 let code = info.r2
-                if i == untilAt { result = code; break supervise }
+                if i == untilAt { result = code; l.lock.unlock(); break supervise }
                 let wants = m.restart == 2 || (m.restart == 1 && code != 0)
                 let now = Clock.now(), window = 30 * Clock.hz
                 l.running[i].times.append(now)
@@ -206,6 +258,7 @@ func run(_ started: inout Started) throws -> UInt64 {
             }
             i += 1
         }
+        l.lock.unlock()
         if !acted { _ = sys(Call.waitsetWait, set.r1, address(of: &superviseEvents), 1, 0) }
     }
     var k = l.running.count - 1
