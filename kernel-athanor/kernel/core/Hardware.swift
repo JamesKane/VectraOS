@@ -73,6 +73,8 @@ enum Hardware {
             return SyscallResult(status: .ok, r1: h.raw)
         case 2, 3, 4:
             return line(table, arena, op: op, a1, a2, a3)
+        case 12, 13:
+            return trap(table, arena, op: op, a1, a2, a3, a4)
         case 9, 10, 11:
             return end(table, arena, op: op, a1, a2)
         case 8:
@@ -388,7 +390,7 @@ extension Hardware {
 
     static func sever(_ arena: (Kind) -> UInt64, lease: UInt64) {
         Arena.setTag(arena(.lease), lease, 2)
-        for kind in [Kind.window, .line, .stream] {
+        for kind in [Kind.window, .line, .stream, .trap] {
             let base = arena(kind)
             var i: UInt64 = 0
             while i < Arena.capacity(base) {
@@ -397,5 +399,43 @@ extension Hardware {
             }
         }
         Domain.severLease(lease + 1, domains: arena(.domain))
+    }
+}
+
+// MARK: Trap (design 05 section 3)
+// A Trap is a scoped call to firmware: a closed set of functions, fixed at mint by a bit mask, never a raw firmware id.
+//     function 0 PROBE (arm64: the PSCI version; amd64: the ACPI RSDP)   1 SYSTEM_RESET   2 SYSTEM_OFF (a reset or off that works does not return)
+//     lease op 12 TRAP(lease, mask) -> trap handle (GRANT, DESTROY, INSPECT, INVOKE); the lease needs MANAGE and to be Held
+//     lease op 13 TRAP_CALL(trap, function) -> the function's value; a function outside the mask is `noRights`, a lease past Held `revoked`
+// The arena data word is the mask; the owner word's high half the lease's index + 1, as for windows, lines and streams.
+extension Hardware {
+    static let trapFunctions: UInt64 = 3
+
+    static func trap(_ table: UInt64, _ arena: (Kind) -> UInt64, op: UInt64, _ a1: UInt64, _ a2: UInt64, _ a3: UInt64, _ a4: UInt64) -> SyscallResult {
+        if op == 12 {
+            guard a2 != 0, a2 >> trapFunctions == 0 else { return SyscallResult(status: .invalid) }
+            let (s, e) = CapTable.resolve(table, Handle(raw: a1), kind: .lease, need: .manage, arena: arena)
+            guard s == .ok, let e else { return SyscallResult(status: s) }
+            defer { Arena.unpin(arena(.lease), e.index) }
+            guard Arena.tag(arena(.lease), e.index) == 0 else { return SyscallResult(status: .revoked) }
+            guard let made = Arena.allocate(arena(.trap), data: a2, owner: CapTable.owner(table)) else { return SyscallResult(status: .noMemory) }
+            let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.invoke.bits)
+            guard let h = CapTable.install(table, kind: .trap, index: made.index, objectGeneration: made.generation, rights: rights) else {
+                Arena.destroy(arena(.trap), made.index)
+                return SyscallResult(status: .noMemory)
+            }
+            Arena.setTag(arena(.trap), made.index, e.index + 1)
+            guard Arena.tag(arena(.lease), e.index) == 0 else { Arena.destroy(arena(.trap), made.index); return SyscallResult(status: .revoked) }
+            return SyscallResult(status: .ok, r1: h.raw)
+        }
+        let (s, e) = CapTable.resolve(table, Handle(raw: a1), kind: .trap, need: .invoke, arena: arena)
+        guard s == .ok, let e else { return SyscallResult(status: s) }
+        defer { Arena.unpin(arena(.trap), e.index) }
+        guard a2 < trapFunctions else { return SyscallResult(status: .invalid) }
+        guard Arena.data(arena(.trap), e.index) >> a2 & 1 != 0 else { return SyscallResult(status: .noRights) }
+        let lease = Arena.tag(arena(.trap), e.index)
+        guard lease != 0, Arena.tag(arena(.lease), lease - 1) == 0 else { return SyscallResult(status: .revoked) }
+        let r = Crucible.firmware(a2, a3, a4)
+        return SyscallResult(status: r.status, r1: r.value)
     }
 }

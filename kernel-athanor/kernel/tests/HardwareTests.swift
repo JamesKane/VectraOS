@@ -10,7 +10,7 @@ extension Core {
         static func arena(_ k: Kind) -> UInt64 { arenas[Int(k.rawValue)] }
         static func setup(authority: UInt64) -> UInt64 {
             FrameTableTests.handoff(FrameTableTests.machine(freeMiB: 32)); _ = FrameTable.boot()
-            for k in [Kind.domain, .memory, .lease, .window, .line, .stream] {
+            for k in [Kind.domain, .memory, .lease, .window, .line, .stream, .trap] {
                 arenas[Int(k.rawValue)] = FrameTable.alloc()!
                 _ = Arena.format(at: arenas[Int(k.rawValue)], bytes: 4096, kind: k)
             }
@@ -160,6 +160,30 @@ extension Core {
             #expect(Self.call(.lease, 9, one, 1).status == .ok)
             #expect(Domain.find(Self.rec, m1) == nil && Domain.find(Self.rec, m2) != nil)
             #expect(Self.call(.vmMap, d, w2, 0, 4096, 0, 3).status == .ok)
+        }
+
+        @Test func aTrapIsAClosedSetOfFirmwareCallsFixedAtMintAndRevokedWithItsLease() throws {
+            _ = Self.setup(authority: Domain.authorityHardware)
+            let lease = Self.call(.lease, 0).r1
+            #expect(Self.call(.lease, 12, lease, 0).status == .invalid)                                // no function
+            #expect(Self.call(.lease, 12, lease, 8).status == .invalid)                                // a function the set has not
+            let narrow = Self.call(.capCopy, lease, UInt64(Rights.grant.bits)).r1
+            #expect(Self.call(.lease, 12, narrow, 1).status == .noRights)                              // minting needs MANAGE
+            let probe = Self.call(.lease, 12, lease, 1)                                                // PROBE only
+            #expect(probe.status == .ok)
+            let seen = Crucible.firmwareCalls.count
+            let version = Self.call(.lease, 13, probe.r1, 0)
+            #expect(version.status == .ok && version.r1 == 0x1_0001 && Crucible.firmwareCalls.count == seen + 1)
+            #expect(Self.call(.lease, 13, probe.r1, 1).status == .noRights)                            // reset is not in its mask
+            #expect(Self.call(.lease, 13, probe.r1, 3).status == .invalid)
+            #expect(Crucible.firmwareCalls.count == seen + 1)                                          // and the machine never saw it
+            let noInvoke = Self.call(.capCopy, probe.r1, UInt64(Rights.grant.bits)).r1
+            #expect(Self.call(.lease, 13, noInvoke, 0).status == .noRights)
+            #expect(Self.call(.lease, 9, lease, 0).status == .busy)                                    // quiescing already stops it
+            #expect(Self.call(.lease, 13, probe.r1, 0).status == .revoked)
+            #expect(Self.call(.lease, 12, lease, 1).status == .revoked)
+            #expect(Self.call(.lease, 10, lease).status == .ok)
+            #expect(Self.call(.lease, 13, probe.r1, 0).status == .revoked)                             // the handle itself is gone after severing
         }
     }
 }

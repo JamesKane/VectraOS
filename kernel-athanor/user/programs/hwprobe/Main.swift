@@ -119,6 +119,17 @@ func run() throws(Status) -> UInt64 {
     try Stream.detach(stream, memory, length: 8192)
     Log.write("athanor: hwprobe: edu moved 64 bytes through a Stream to its buffer and back\n")
 #endif
+    // A Trap: the firmware call it was minted for answers, any other is refused and never reaches the machine (a reset would end this run).
+    let trap = sys(Call.lease, 12, lease.raw, 1)                                              // PROBE only
+    guard trap.status == 0 else { return 23 }
+    let probed = sys(Call.lease, 13, trap.r1, 0)
+#if arch(arm64)
+    guard probed.status == 0, probed.r1 >= 0x1_0000 else { return 24 }                       // the PSCI version: 1.0 or later
+#else
+    guard probed.status == 0, probed.r1 != 0 else { return 24 }                              // the ACPI RSDP
+#endif
+    guard sys(Call.lease, 13, trap.r1, 1).status == 0x02, sys(Call.lease, 13, trap.r1, 2).status == 0x02 else { return 25 }
+    Log.write("athanor: hwprobe: a Trap asked firmware for its version and was refused a reset and an off\n")
     // The lease's ordered end: END says busy (quiescing) and everything still works; DONE severs, and what the lease made is revoked.
     guard sys(Call.lease, 9, lease.raw, 0).status == 0x0a, sys(Call.lease, 11, lease.raw).r1 == 1, (try? Line.info(line)) != nil else { return 20 }
     guard sys(Call.lease, 10, lease.raw).status == 0, sys(Call.lease, 11, lease.raw).r1 == 2 else { return 21 }

@@ -77,6 +77,7 @@ enum ath_rights : uint32_t {
     ATH_RIGHT_MAP_EXEC = 1u << 10,
     ATH_RIGHT_RESIZE = 1u << 11,   // Memory: mem op RESIZE (a resizable memory's handle has it)
     // Scheduling context: a thread may be bound to it. Thread: it may be started.
+    ATH_RIGHT_INVOKE = 1u << 8,    // Trap: lease op TRAP_CALL
     ATH_RIGHT_BIND = 1u << 8,
     ATH_RIGHT_START = 1u << 8,
     // Endpoint: a client may call it, a server may receive on it and reply. (A Badge handle has CALL.)

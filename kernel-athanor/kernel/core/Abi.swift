@@ -17,6 +17,7 @@ struct Rights: Equatable {
     func contains(_ need: Rights) -> Bool { need.bits & ~bits == 0 }
     static let grant = Rights(bits: 1 << 0), destroy = Rights(bits: 1 << 1), inspect = Rights(bits: 1 << 2)
     static let debug = Rights(bits: 1 << 3), manage = Rights(bits: 1 << 4)
+    static let invoke = Rights(bits: 1 << 8)
     static let common: UInt32 = 0xff
     // Memory's own (bit 8 up): what a mapping of it may allow. Execute is never minted by `mem_create` (04 §3).
     static let raise = Rights(bits: 1 << 8), waitFor = Rights(bits: 1 << 9), bind = Rights(bits: 1 << 8), start = Rights(bits: 1 << 8), call = Rights(bits: 1 << 8), reply = Rights(bits: 1 << 9)

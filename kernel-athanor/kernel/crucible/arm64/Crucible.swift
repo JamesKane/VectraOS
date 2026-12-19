@@ -268,6 +268,12 @@ extension Crucible {
     static func setStackPointer(_ frame: UInt64, _ value: UInt64) { writeWord(frame + 31 * 8, value) }
     static func setFirstArgument(_ frame: UInt64, _ value: UInt64) { writeWord(frame, value) }
     static func setSecondArgument(_ frame: UInt64, _ value: UInt64) { writeWord(frame + 8, value) }
+    static func firmware(_ fn: UInt64, _ a1: UInt64, _ a2: UInt64) -> (status: Status, value: UInt64) {
+        let id: UInt64 = fn == 0 ? 0x8400_0000 : (fn == 1 ? 0x8400_0009 : 0x8400_0008)             // PSCI_VERSION, SYSTEM_RESET, SYSTEM_OFF
+        guard fn <= 2 else { return (.invalid, 0) }
+        let r = arch_psci_call(id, 0, 0)
+        return r < 0 ? (.unsupported, 0) : (.ok, UInt64(bitPattern: r))
+    }
     static func setThirdArgument(_ frame: UInt64, _ value: UInt64) { writeWord(frame + 16, value) }
     /// Makes a thread blocked in a call issue it again when it next runs (the instruction before the saved pc is the `svc`; arguments are intact).
     static func restartCall(_ frame: UInt64) { writeWord(frame + 32 * 8, readWord(frame + 32 * 8) &- 4) }

@@ -140,6 +140,12 @@ extension Crucible {
     static func setStackPointer(_ frame: UInt64, _ value: UInt64) { writeWord(frame + 31 * 8, value) }
     static func setFirstArgument(_ frame: UInt64, _ value: UInt64) { writeWord(frame, value) }
     static func setSecondArgument(_ frame: UInt64, _ value: UInt64) { writeWord(frame + 8, value) }
+    /// The firmware calls the host saw, the last first: tests read what a Trap asked for.
+    nonisolated(unsafe) static var firmwareCalls: [UInt64] = []
+    static func firmware(_ fn: UInt64, _ a1: UInt64, _ a2: UInt64) -> (status: Status, value: UInt64) {
+        unsafe firmwareCalls.append(fn)
+        return fn == 0 ? (.ok, 0x1_0001) : (fn <= 2 ? (.ok, 0) : (.invalid, 0))
+    }
     static func setThirdArgument(_ frame: UInt64, _ value: UInt64) { writeWord(frame + 16, value) }
     static func restartCall(_ frame: UInt64) { writeWord(frame + 32 * 8, readWord(frame + 32 * 8) &- 4) }
     static func activateBoot() {}

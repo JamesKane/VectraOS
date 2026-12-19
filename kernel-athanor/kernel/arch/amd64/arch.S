@@ -9,6 +9,13 @@ arch_outb:
     out     %al, %dx
     ret
 
+.globl arch_outw
+arch_outw:
+    mov     %edi, %edx
+    mov     %esi, %eax
+    out     %ax, %dx
+    ret
+
 .globl arch_inb
 arch_inb:
     mov     %edi, %edx

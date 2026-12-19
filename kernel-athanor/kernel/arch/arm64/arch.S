@@ -101,6 +101,11 @@ arch_psci_cpu_on:
     ldr     x0, =0xC4000003                  // CPU_ON (SMC64 calling convention)
     psci
     ret
+// int64_t arch_psci_call(fn, a1, a2): a PSCI function by its id (the registers are already where PSCI wants them); its result.
+.globl arch_psci_call
+arch_psci_call:
+    psci
+    ret
 // Where a run ends. QEMU: SYSTEM_OFF (the process exits). The board: SYSTEM_RESET, never OFF (off would need the owner's
 // finger); its watchdog is the backstop for a reset that does not come.
 .globl arch_psci_system_off

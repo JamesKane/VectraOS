@@ -6,6 +6,7 @@
 #if defined(__x86_64__)
 // amd64's machine helpers (kernel/arch/amd64/arch.S).
 void arch_outb(uint16_t port, uint8_t value);
+void arch_outw(uint16_t port, uint16_t value);
 uint8_t arch_inb(uint16_t port);
 void arch_zero_page(uint64_t physical);
 void arch_halt(void) __attribute__((noreturn));
@@ -64,6 +65,7 @@ void arch_halt(void) __attribute__((noreturn));
 // PSCI over hvc (QEMU virt, no EL2/EL3 of its own). Returns the PSCI status.
 int64_t arch_psci_cpu_on(uint64_t mpidr, uint64_t entry, uint64_t context);
 void arch_psci_system_off(void) __attribute__((noreturn));
+int64_t arch_psci_call(uint64_t fn, uint64_t a1, uint64_t a2);
 // The address of the secondary-core entry (`_start`): PSCI CPU_ON enters there.
 uint64_t arch_entry_address(void);
 

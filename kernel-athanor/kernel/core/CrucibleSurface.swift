@@ -105,6 +105,9 @@ protocol CrucibleContext {
     static func setFirstArgument(_ frame: UInt64, _ value: UInt64)
     /// The second argument register (x1, rsi): the first thread of the first program gets its bootfs handle there.
     static func setSecondArgument(_ frame: UInt64, _ value: UInt64)
+    /// A firmware function of the closed Trap set (Hardware.swift): 0 probe (arm64 the PSCI version, amd64 the RSDP), 1 system reset, 2 system off.
+    /// `.unsupported` when the machine has no way; a reset or an off that works does not return.
+    static func firmware(_ fn: UInt64, _ a1: UInt64, _ a2: UInt64) -> (status: Status, value: UInt64)
     static func setThirdArgument(_ frame: UInt64, _ value: UInt64)
     /// Makes `root` this core's user address space. Host: a note for the tests.
     static func activate(_ root: UInt64)

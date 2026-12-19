@@ -280,7 +280,7 @@ private func rawPut(_ port: UInt64, _ text: StaticString) {
 
     // The handoff: words at RAM_BASE + 0x10000 (handoff.h); the magic last.
     let handoff = unsafe UnsafeMutablePointer<UInt64>(bitPattern: UInt(athanorRam + 0x10000))!
-    for i in 0..<(16 + athanorMaxCores + 8) { unsafe handoff[i] = 0 }
+    for i in 0..<(16 + athanorMaxCores + 8 + 8) { unsafe handoff[i] = 0 }
     if framebuffer.format != CROI_PIXEL_NONE {                              // words 32 to 37: the boot framebuffer (handoff.h)
         unsafe handoff[32] = framebuffer.base
         unsafe handoff[33] = framebuffer.size
@@ -299,6 +299,7 @@ private func rawPut(_ port: UInt64, _ text: StaticString) {
     unsafe handoff[10] = bootfsSize > 0 ? bootfsAt : 0
     unsafe handoff[11] = UInt64(bootfsSize)
     unsafe handoff[14] = acpi.rsdp
+    if let off = acpi.powerOff() { unsafe handoff[40] = off.port; unsafe handoff[41] = off.value }      // amd64's PM1a control register and the S5 value
     unsafe handoff[15] = cmdlineLength > 0 ? cmdlineAt : 0
     for i in 0..<platform.cores { unsafe handoff[16 + i] = platform.mpidr[i] }
     unsafe handoff[0] = athanorMagic

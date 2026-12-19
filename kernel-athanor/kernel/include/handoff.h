@@ -10,6 +10,8 @@
 //   15 the kernel command line's physical address (0: none): a NUL-terminated string at RAM_BASE + 0x10200, at most 3839 bytes, its
 //   trailing white space dropped, in the kernel's mapped RAM.
 //   32 the boot framebuffer's physical address (0: none), 33 its size in bytes, 34 width | height << 32 (pixels), 35 stride (pixels a line) | format << 32 (1 RGBX, 2 BGRX, 3 bit masks: not supported here).
+//   40 the I/O port of the ACPI PM1a control register and 41 the value that powers the machine off (SLP_TYPa of _S5_, SLP_EN); 0: none (a hardware-reduced
+//   machine, as arm64's: PSCI).
 // RAM_BASE and USER_PA come from the build (tools/build-kernel.sh).
 #pragma once
 #define HANDOFF (RAM_BASE + 0x10000)

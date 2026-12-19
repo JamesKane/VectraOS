@@ -100,3 +100,36 @@ struct Acpi {
         return uart
     }
 }
+
+extension Acpi {
+    /// What writing to the PM1a control register does to turn the machine off: its I/O port and the value (SLP_TYPa of the DSDT's `_S5_` object
+    /// in bits 10 to 12, SLP_EN in bit 13), from the FADT. nil on a hardware-reduced machine (no PM1 port) or when `_S5_` is not found.
+    func powerOff() -> (port: UInt64, value: UInt64)? {
+        guard let fadt = table("FACP") else { return nil }
+        let words: (port: UInt64, dsdt: UInt64)? = unsafe withPhysical(fadt, size: 68) { (t: RawSpan) -> (port: UInt64, dsdt: UInt64)? in
+            guard t.load(fromByteOffset: 4, as: UInt32.self) >= 68 else { return nil }
+            return (UInt64(t.load(fromByteOffset: 64, as: UInt32.self)), UInt64(t.load(fromByteOffset: 40, as: UInt32.self)))
+        }
+        guard let words, words.port != 0, words.port < 0x10000, words.dsdt != 0 else { return nil }
+        let length = unsafe withPhysical(words.dsdt, size: 8) { (t: RawSpan) -> Int in Int(t.load(fromByteOffset: 4, as: UInt32.self)) }
+        guard length > 36, length <= 1 << 20 else { return nil }
+        let typ: UInt64? = unsafe withPhysical(words.dsdt, size: length) { (t: RawSpan) -> UInt64? in
+            var i = 36
+            while i + 12 < t.byteCount {
+                if t.load(fromByteOffset: i, as: UInt8.self) == 0x5F, t.load(fromByteOffset: i + 1, as: UInt8.self) == 0x53,
+                   t.load(fromByteOffset: i + 2, as: UInt8.self) == 0x35, t.load(fromByteOffset: i + 3, as: UInt8.self) == 0x5F,
+                   t.load(fromByteOffset: i + 4, as: UInt8.self) == 0x12 {                      // _S5_ then PackageOp
+                    var at = i + 5
+                    at += 1 + Int(t.load(fromByteOffset: at, as: UInt8.self) >> 6)               // PkgLength
+                    at += 1                                                                      // NumElements
+                    if t.load(fromByteOffset: at, as: UInt8.self) == 0x0A { at += 1 }            // BytePrefix
+                    return UInt64(t.load(fromByteOffset: at, as: UInt8.self)) & 7
+                }
+                i += 1
+            }
+            return nil
+        }
+        guard let typ else { return nil }
+        return (words.port, typ << 10 | 1 << 13)
+    }
+}

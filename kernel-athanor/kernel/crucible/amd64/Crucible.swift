@@ -342,6 +342,17 @@ extension Crucible {
     static func setStackPointer(_ frame: UInt64, _ value: UInt64) { writeWord(frame + UInt64(wRsp) * 8, value) }
     static func setFirstArgument(_ frame: UInt64, _ value: UInt64) { writeWord(frame + UInt64(wRdi) * 8, value) }
     static func setSecondArgument(_ frame: UInt64, _ value: UInt64) { writeWord(frame + UInt64(wRsi) * 8, value) }
+    static func firmware(_ fn: UInt64, _ a1: UInt64, _ a2: UInt64) -> (status: Status, value: UInt64) {
+        switch fn {
+        case 0: return Handoff.isPresent ? (.ok, Handoff.word(14)) : (.unsupported, 0)               // the RSDP: the kernel parses no ACPI
+        case 1: arch_outb(0xCF9, 0x06); return (.ok, 0)                                              // the reset control register: a hard reset
+        case 2:
+            guard Handoff.isPresent, Handoff.word(40) != 0, Handoff.word(40) < 0x10000 else { return (.unsupported, 0) }
+            arch_outw(UInt16(truncatingIfNeeded: Handoff.word(40)), UInt16(truncatingIfNeeded: Handoff.word(41)))     // PM1a control: SLP_TYPa and SLP_EN
+            return (.ok, 0)
+        default: return (.invalid, 0)
+        }
+    }
     static func setThirdArgument(_ frame: UInt64, _ value: UInt64) { writeWord(frame + UInt64(wRdx) * 8, value) }
     static func restartCall(_ frame: UInt64) { writeWord(frame + UInt64(wRip) * 8, readWord(frame + UInt64(wRip) * 8) &- 2) }     // `syscall` is two bytes
 }
