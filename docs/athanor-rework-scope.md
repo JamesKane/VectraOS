@@ -338,3 +338,69 @@ agent at a time.
 5. **A gap found late.** §5 was read from the design text and Croi's
    tree, not from every call site. The per-call map in phase 0 is what
    closes it.
+
+## 12. Replacement plan (the owner, 2026-12-18)
+
+The goal: finish the reimplementation so VectraOS runs on Athanor instead of Croi, and judge Athanor for replacing Croi on main. The branch
+`athanor` (worktree `../VectraOS-athanor`, `kernel-athanor/`) has the kernel's phases 1 to 3 core, the launcher with supervision, Radharc's
+desktop (`desktop-test`, 183 checks), taisced on virtio-blk, virtio-input, and V3's first slice (a byte link to the host over virtio-console, in
+the clear; Noise is deferred, so D77 is superseded for that transport only). arm64 passes 13 ctests, amd64 10, the host `AthanorCoreTests` 118.
+Deferred and waived from the exit: IOMMU (VT-d, SMMUv3), rv64, the board, Venus, audio, net beyond the link, TLS, 9gate, swarm, hot reload and
+the SDK, Noise IK.
+
+### 12.1 What is missing (survey, 2026-12-18)
+
+- **Build and vx.** `vx test` and `vx ci` build only Croi (`allArches` in `tools/vx/main.swift`). Athanor builds through the CMake presets
+  `arm64-athanor` and `amd64-athanor` and the script `kernel-athanor/tools/build-user.sh`; `vx test --changed` boots nothing for an Athanor
+  change, and `docs/risk.tsv` has four arm64-only rows. Six manifests against main's roughly 100. No release build (D209), no `vx boot`.
+- **Kernel suites.** No counterpart to the 32 suites in `user/test/swift`, to `syscall-statuses`, or to the boot-baseline, panic, stuck, oom,
+  lean, icount, devicetree, EL2, APIC, entry and reboot checks. `man/2` (104 pages) is Croi's.
+- **Drivers.** Only virtio blk, input, console and PCI. Missing: devmgr, NVMe, USB (xhci, ehci, storage), sdhci, virtio-gpu 2D scan-out,
+  RTC and clock, edu.
+- **Services.** Present: launcher, taisced, console, linkd, radharc. Missing: proc, plumber, kbdfs, mouse, time, power, crashd, fatfs, ramdisk,
+  bootfs, factotum, ndb, cpu; install, update, settings, trace.
+- **Desktop and apps.** Radharc and its test exist. Not ported: terminal, vt, deskbar, tracker, notices, guide, inspector, preferences, about,
+  chords, layouts, drive, the `ui/kit` apps, and the `man/1` commands (cp, dd, disk, ls, mkdir, mv, ps, kill, log, man, plumb, send, ...).
+- **Host tools.** `vx cpu`, `trace`, `install`, `update`, `remote`, `icount`, `bench`, `mutate` target Croi images or protocols.
+- **Docs.** `docs/roadmap.md` and `man/` sections 3 to 8 describe Croi's system; no Athanor call pages exist.
+
+Open items inside finished work: no Signal on a lease (STATE is polled), no owner-death sever of a lease, no frame quarantine after a forced
+stream end; the launcher has no apps from the volume (needs MINT_EXEC and the executable-attribute rule); factotum, the clipboard, the
+windows-list events and the real launcher's client grants are not ported into desktop-test; last-reference death covers Memory and Signal only.
+
+### 12.2 The exit test
+
+`vx ci` passes with Athanor as the kernel on arm64 and amd64, with nothing run outside `vx`. `vx test arm64 amd64` on the Athanor presets runs the
+ported suites: boot-smoke (against Athanor's ABI), lean, baseline and below-baseline, panic, stuck, oom, reboot, entry, release, log, trace and
+trace-collect, launch, node, ipc, sys, pci, irq, acpi, desktop, terminal, vt, deskbar, tracker, notices, guide, kit, workspaces, settings, lock,
+disk, fat, persist, power, cpu (over virtio-console), crash, warmboot, install. `vx man --check`, `vx loc --check`, the risk check and
+`vx rc-oracle` are green. Retired as Croi-specific: `syscall-statuses` (an `abi.h` golden check replaces it) and the Channel, Port, PortRing,
+PortRace, Counter, Vmo and Bind suites. The deferrals above are waived, listed in the exit run's note. rv64 is waived by the owner's deferral
+(decision pending: scope §8 and §12 earlier said it blocks the merge).
+
+### 12.3 Slices
+
+Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (once D86 gates, see decisions) its man pages.
+
+1. **vx and CMake wiring (M).** `vx test`, `ci` and `boot` take a kernel choice; the Athanor userland becomes CMake targets with real manifests
+   and bootfs; `tools/qemu.sh` drives Athanor ESPs; risk.tsv rows per ctest; Croi stays the default until the exit run.
+2. **Kernel conformance (L).** Athanor's boot-smoke suites from `user/test/swift`; panic, stuck, oom, baseline, lean, reboot, release; the
+   `abi.h` golden check; `man/2` rewritten.
+3. **System base services (L).** proc, time, kbdfs, mouse, plumber, power, ramdisk and bootfs, settings, log, trace; the `man/1` commands under rc;
+   the launcher's volume apps and the desktop-test ports (factotum, clipboard, windows-list, client grants).
+4. **Link services (M-L).** V3 slices 2 to 6 over virtio-console: 9P files and `vx cpu -c`, session with cons, interrupt and dial-out, rings
+   (D103), warm boot and `vx remote boot` (a new kernel op), crashd, `vx trace`.
+5. **devmgr and storage drivers (L).** devmgr, NVMe, xhci and usb-storage, sdhci, fatfs, disk, virtio-gpu 2D, rtc.
+6. **Shell apps (XL, two slices).** `ui/kit`, terminal, vt, deskbar, tracker, notices, guide, preferences, each with its test. Its size depends on
+   how much of `shell/` and `ui/kit` compiles over Athanor's `user/sys` and FDIO (to be measured first).
+7. **Install and update (M).** boot-install and its slots, `vx install`, `vx update`.
+8. **Exit run and docs (S-M).** roadmap, risk.tsv, man sections 3 to 8, the waiver list, a full `vx ci` on brimstone.
+
+### 12.4 Decisions open for the owner
+
+- Wiring: a `--kernel` flag on `vx`, or Athanor the branch's default kernel? (proposed: the flag, Croi default until the exit run)
+- rv64: waived (the deferral) or still a blocker of the merge?
+- Man pages: gate from slice 2, or owed until the exit run?
+- Which QEMU-only drivers count for replacement (NVMe, USB, sdhci)?
+- Unlock without Noise: factotum-based unlock in or out?
+- Warm boot needs a kernel op outside Trap's closed set; the interrupt mechanism (D77's notes in Croi) is undecided.
