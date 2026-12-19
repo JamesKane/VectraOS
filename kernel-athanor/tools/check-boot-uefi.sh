@@ -127,6 +127,7 @@ while [ "$i" -lt $((limit * 10)) ]; do
     if [ -n "${ATHANOR_LINK_EXPECT:-}" ]; then
       n=0; while [ ! -f "$work/link.done" ] && [ "$n" -lt $((limit * 10)) ]; do sleep 0.1; n=$((n + 1)); done
       [ "$(cat "$work/link.first" 2>/dev/null)" = 0 ] && grep -qF "$ATHANOR_LINK_EXPECT" "$work/link.out" 2>/dev/null || { echo "FAIL: the cpu session over the console link did not run: $(cat "$work/link.err" 2>/dev/null | head -2) out: $(head -c 200 "$work/link.out" 2>/dev/null)"; exit 1; }
+      [ -z "${ATHANOR_LINK_ALSO:-}" ] || grep -qF "$ATHANOR_LINK_ALSO" "$work/link.out" 2>/dev/null || { echo "FAIL: the cpu session's output lacks '$ATHANOR_LINK_ALSO': $(head -c 300 "$work/link.out" | tr '\n' '|')"; exit 1; }
       if [ -n "${ATHANOR_LINK_INPUT:-}" ]; then
         [ "$(cat "$work/link2.done" 2>/dev/null)" = 0 ] && grep -qF "${ATHANOR_LINK_EXPECT2:?}" "$work/link2.out" 2>/dev/null || { echo "FAIL: the interactive cpu session did not run: $(head -c 200 "$work/link2.err" 2>/dev/null) out: $(head -c 300 "$work/link2.out" 2>/dev/null)"; exit 1; }
       fi

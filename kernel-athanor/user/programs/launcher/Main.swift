@@ -115,6 +115,9 @@ final class Launch {
     var running: [Running] = []
     let lock = Lock()
     var tree: UInt64 = 0                // the launcher's own endpoint: /svc/launcher
+    var faults: UInt64 = 0              // the endpoint every service's faults are calls on (badge: its slot + 1)
+    var crashes: [String] = []          // the records of the faults, the last 32, oldest first
+    var crashCount = 0
     var bootfs: Bootfs
     var imageRaw: UInt64
     var logRaw: UInt64
@@ -134,6 +137,10 @@ final class Launch {
         do throws(Status) { child = try Spawn.load(bootfs, m.program, me: Process.own, sched: Process.sched, authority: m.authority, stackPages: m.stack) }
         catch { say("\(m.service): can't load \(m.program) (status \(error.rawValue))"); return 0xe020 }
         running[at].domain = child.domain
+        if faults != 0 {
+            let badge = sys(Call.badgeMint, faults, UInt64(at + 1))
+            if badge.status == 0 { _ = sys(Call.faultBind, child.domain, badge.r1) }
+        }
         var block = StartupBuilder()
         block.args = [m.service] + m.args
         running[at].starts += 1
@@ -239,6 +246,35 @@ extension Launch {
         say("firmware refused (status \(r.status))")
     }
 
+    /// The faults no thread handled, as calls: each is written down (service, kind, address, pc, sp, syndromes, flags) and its domain ended with
+    /// the code 0x46; the supervision then does what the manifest says. The record is `crash` in the tree.
+    func watchFaults() {
+        var m = Message()
+        let h = Handle(raw: faults)
+        while true {
+            do throws(Status) {
+                let got = try Endpoint.receive(h, into: &m)
+                if !got.fromKernel || m.count < 8 { continue }
+                let slotIndex = Int(got.badge) - 1
+                var name = "?"
+                var starts: UInt64 = 0
+                lock.withLock { if slotIndex >= 0, slotIndex < running.count { name = all[running[slotIndex].manifest].service; starts = running[slotIndex].starts } }
+                func hex(_ v: UInt64) -> String { String(v, radix: 16) }
+                let kinds = ["?", "unmapped", "protection", "bus", "illegal", "alignment", "other"]
+                let kind = Int(m[1]) < kinds.count ? kinds[Int(m[1])] : "kind " + String(m[1])
+                let record = "service \(name)\nstart \(starts)\nthread \(m[0])\nkind \(kind)\naddress 0x\(hex(m[2]))\npc 0x\(hex(m[3]))\nsp 0x\(hex(m[4]))\nsyndrome 0x\(hex(m[5])) 0x\(hex(m[6]))\nflags 0x\(hex(m[7]))\n"
+                lock.withLock {
+                    crashCount += 1
+                    crashes.append("crash \(crashCount)\n" + record)
+                    if crashes.count > 32 { crashes.removeFirst() }
+                }
+                say("\(name) faulted: \(kind) at 0x\(hex(m[2])), pc 0x\(hex(m[3]))")
+                m.count = 1; m.handleCount = 0; m[0] = 0x46
+                try Endpoint.reply(got.token, tag: 3, &m)                                  // end the domain with the code in word 0
+            } catch { if error == .revoked || error == .badHandle { return } }
+        }
+    }
+
     /// `ctl`: `kill SERVICE` ends its domain; the manifest's restart policy then does what it says.
     func control(_ text: String) throws(NodeError) {
         let words = Directives.words(Array(text.utf8))
@@ -256,6 +292,7 @@ extension Launch {
         let tree = Tree()
         let view = tree.makeView()
         _ = view.text("status", read: { self.statusText() })
+        _ = view.text("crash", read: { self.lock.withLock { self.crashes.joined(separator: "\n") } })
         _ = view.text("ctl", read: { "" }, write: { text throws(NodeError) in try self.control(text) })
         ipcOnGone = { session, node in if session != 0 { tree.sessionEnded(session, node: node) } }
         ipcOnAttach = { session, node in tree.sessionAttached(session, node: node) }
@@ -287,6 +324,8 @@ func run(_ started: inout Started) throws -> UInt64 {
     let serving = sys(Call.capCopy, own.r1, Rights.reply.bits | Rights.manage.bits)
     if serving.status != 0 { return 0xe032 }
     _ = try Thread.spawn { l.serveTree(Handle(raw: serving.r1)) }.release()
+    let faultEndpoint = sys(Call.endpointCreate)
+    if faultEndpoint.status == 0 { l.faults = faultEndpoint.r1; _ = try Thread.spawn { l.watchFaults() }.release() }
     say("starting \(list.count) services")
     var untilAt = -1, pending = 0
     for i in list {
