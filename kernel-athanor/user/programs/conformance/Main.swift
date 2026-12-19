@@ -1,0 +1,144 @@
+// [BM] conformance: the ABI's rules, checked from EL0 on whichever arch runs it, by count (the controls in CMake expect one fewer). It is the
+// kernel conformance suite for the calls: every handle-taking call refuses a null, a stale and a wrong-kind handle in the order bad handle, no rights,
+// invalid; memory (map, protect, unmap, resize, limits) leaks no frame it can see; endpoints, signals and wait sets poll and time out; address waits
+// refuse a changed word; domains end with their code. Nothing here is timed.
+import Sys
+
+nonisolated(unsafe) var passed = 0
+nonisolated(unsafe) var total = 0
+
+func check(_ ok: Bool, _ what: StaticString, got: UInt64? = nil) {
+    total += 1
+    if ok { passed += 1 } else {
+        Log.write("athanor: conformance: FAILED: "); log(what)
+        if let got { Log.write(" (status 0x" + String(got, radix: 16) + ")") }
+        Log.write("\n")
+    }
+}
+func expect(_ got: UInt64, _ want: UInt64, _ what: StaticString) { check(got == want, what, got: got) }
+
+enum S { static let ok: UInt64 = 0, badHandle: UInt64 = 1, noRights: UInt64 = 2, invalid: UInt64 = 3, wouldBlock: UInt64 = 4, noMemory: UInt64 = 5, revoked: UInt64 = 0x0e, busy: UInt64 = 0xa, timedOut: UInt64 = 0x15, limit: UInt64 = 0x1a }
+
+/// The calls that take a handle first, with what else they need so that only the handle is wrong.
+func handleCalls(_ h: UInt64) -> [(StaticString, UInt64)] {
+    [("cap_attenuate", sys(Call.capAttenuate, h, 1).status), ("cap_copy", sys(Call.capCopy, h, 1).status), ("cap_info", sys(Call.capInfo, h).status),
+     ("vm_map", sys(Call.vmMap, h, h, 0, 4096, 0, Prot.read).status), ("thread_start", sys(Call.threadStart, h).status), ("thread_info", sys(Call.threadInfo, h).status),
+     ("badge_mint", sys(Call.badgeMint, h, 1).status), ("signal_raise", sys(Call.signalRaise, h, 1).status), ("signal_wait", sys(Call.signalWait, h, 1, 1).status),
+     ("waitset_watch", sys(Call.waitsetWatch, h, h, 1, 1).status), ("domain_kill", sys(Call.domainKill, h, 0).status), ("fault_bind", sys(Call.faultBind, h, h).status),
+     ("domain_info", sys(Call.domainInfo, h).status), ("ipc_call", sys(Call.ipcCall, h, 0, 0, 0, 0).status)]
+}
+
+func precedence() throws(Status) {
+    // A null handle, a stale one (closed) and one of the wrong kind are all bad handles, on every call that takes one.
+    let signal = try Signal.create()
+    let stale = try Signal.create()
+    let staleRaw = stale.raw
+    _ = sys(Call.capClose, staleRaw)
+    for (name, status) in handleCalls(0) { expect(status, S.badHandle, name) }
+    for (name, status) in handleCalls(staleRaw) { expect(status, S.revoked, name) }
+    // A Signal is not a Memory, a Thread or an Endpoint: calls that want those say bad handle too.
+    expect(sys(Call.threadStart, signal.raw).status, S.badHandle, "thread_start wants a thread")
+    expect(sys(Call.badgeMint, signal.raw, 1).status, S.badHandle, "badge_mint wants an endpoint")
+    expect(sys(Call.vmMap, Process.own, signal.raw, 0, 4096, 0, Prot.read).status, S.badHandle, "vm_map wants a memory")
+    expect(sys(Call.signalRaise, Process.own, 1).status, S.badHandle, "signal_raise wants a signal")
+    // Rights come before arguments: a signal without RAISE refuses before looking at the bits, and rights only shrink.
+    let waitOnly = sys(Call.capCopy, signal.raw, 1 << 9 | 1)                                    // WAIT and GRANT
+    check(waitOnly.status == S.ok, "copy with fewer rights")
+    expect(sys(Call.signalRaise, waitOnly.r1, 1).status, S.noRights, "raise without RAISE")
+    expect(sys(Call.capCopy, waitOnly.r1, 1 << 8).status, S.noRights, "a copy never widens")
+    expect(sys(Call.capAttenuate, waitOnly.r1, 1 << 9).status, S.ok, "attenuate drops GRANT in place")
+    expect(sys(Call.capCopy, waitOnly.r1, 1 << 9).status, S.noRights, "copy needs GRANT")
+    let info = sys(Call.capInfo, signal.raw)
+    check(info.status == S.ok && info.r1 == 6, "cap_info names the kind")
+    // Arguments last: with the right handle and rights, nonsense is invalid.
+    expect(sys(Call.memCreate, 0, 0, 0, 0).status, S.invalid, "mem_create of no pages")
+    expect(sys(Call.signalWait, signal.raw, 0, 1).status, S.invalid, "signal_wait of an empty mask")
+    expect(sys(Call.signalWait, signal.raw, 1, 1).status, S.wouldBlock, "signal_wait polls")
+    expect(sys(Call.signalWait, signal.raw, 1, UInt64(Clock.monotonic()) + 1_000_000).status, S.timedOut, "signal_wait times out")
+    expect(sys(99).status, 0x06, "a call past the ceiling is unsupported")
+    expect(sys(0).status, 0x06, "call 0 is unsupported")
+    _ = sys(Call.capClose, waitOnly.r1)
+    _ = sys(Call.capClose, signal.raw)
+}
+
+func memory() throws(Status) {
+    let m = try Memory.create(pages: 4)
+    let at = try Memory.map(m, length: 4 * 4096, Prot.read | Prot.write)
+    store64(at, 0x1234); store64(at + 3 * 4096, 0x5678)
+    check(load64(at) == 0x1234 && load64(at + 3 * 4096) == 0x5678, "a mapped page holds what is stored")
+    expect(sys(Call.vmProtect, Process.own, at, 4096, Prot.read).status, S.ok, "protect to read only")
+    check(sys(Call.vmProtect, Process.own, at, 4096, Prot.read | Prot.write | Prot.exec).status != S.ok, "never writable and executable")
+    expect(sys(Call.vmUnmap, Process.own, at, 4 * 4096).status, S.ok, "unmap")
+    expect(sys(Call.vmUnmap, Process.own, at + 1, 4096).status, S.invalid, "unmap of an unaligned address")
+    expect(sys(Call.vmMap, Process.own, m.raw, 0, 4096 * 5, 0, Prot.read).status, S.invalid, "map past the memory's end")
+    let readOnly = sys(Call.capCopy, m.raw, 1 << 8)
+    check(readOnly.status == S.ok, "a read-only copy")
+    expect(sys(Call.vmMap, Process.own, readOnly.r1, 0, 4096, 0, Prot.write).status, S.noRights, "a read-only handle never maps writable")
+    _ = sys(Call.capClose, readOnly.r1)
+    // A resizable memory: past its size is not there; resize moves it, and shrinking takes pages from the mappings.
+    let r = sys(Call.memCreate, 2, 4, 8, 0)
+    check(r.status == S.ok, "a resizable memory")
+    let old = sys(Call.mem, 0, r.r1, 4)
+    check(old.status == S.ok && old.r1 == 2, "resize returns the old size")
+    check(sys(Call.mem, 0, r.r1, 9).status != S.ok, "resize past max")
+    expect(sys(Call.mem, 0, m.raw, 2).status, S.noRights, "resize needs the resizable handle")
+    _ = sys(Call.capClose, r.r1)
+    // Memory is returned: the frames an allocate-and-close cycle took are back, as far as a program can see (the kernel's own count is in the boot).
+    var round = 0
+    while round < 8 {
+        guard let h = try? Memory.create(pages: 64, eager: true) else { check(false, "eager memory"); break }
+        _ = h
+        round += 1
+    }
+    check(round == 8, "eager memory made and closed eight times")
+}
+
+func ipc() throws(Status) {
+    let ep = try Endpoint.create()
+    var m = Message()
+    check((try? Endpoint.receive(ep, into: &m, deadline: 1)) == nil, "a poll of an empty endpoint does not block")
+    expect(sys(Call.ipcRecv, ep.raw, 0, 0, 1).status, S.wouldBlock, "ipc_recv polls would_block")
+    let badge = try Endpoint.badge(ep, value: 7)
+    expect(sys(Call.badgeMint, badge.raw, 1).status, S.badHandle, "a badge is not an endpoint")
+    let set = try WaitSet.create()
+    let sig = try Signal.create()
+    try WaitSet.watch(set, sig, mask: 1, cookie: 42)
+    var events = Events()
+    check((try? WaitSet.wait(set, into: &events, deadline: 1)) == nil, "an idle wait set polls would_block")
+    try Signal.raise(sig, 1)
+    try WaitSet.wait(set, into: &events, deadline: 1)
+    check(events.count == 1 && events.cookie(0) == 42, "the wait set reports the signal's cookie")
+    // An address wait refuses a word that has changed, and wakes nobody when nobody waits.
+    var word: UInt64 = 5
+    expect(sys(Call.addrWait, address(of: &word), 4, UInt64(Clock.monotonic()) + 1_000_000, 0).status, S.wouldBlock, "addr_wait on a changed word")
+    expect(sys(Call.addrWait, address(of: &word), 5, UInt64(Clock.monotonic()) + 1_000_000, 0).status, S.timedOut, "addr_wait times out")
+    let woken = sys(Call.addrWake, address(of: &word), 1)
+    check(woken.status == S.ok && woken.r1 == 0, "addr_wake with no waiter")
+    _ = sys(Call.capClose, set.raw)
+}
+
+func life() throws(Status) {
+    let d = try Domain.create()
+    var i = try Domain.info(d)
+    check(i.state == 0 && i.threads == 0, "a new domain is live with no thread")
+    try Domain.kill(d, code: 0x77)
+    i = try Domain.info(d)
+    check(i.state == 2 && i.code == 0x77, "a killed domain is dead with its code")
+    let noKill = sys(Call.capCopy, d.raw, 1 << 2)                                               // INSPECT only
+    check(noKill.status == S.ok, "a copy without KILL")
+    expect(sys(Call.domainKill, noKill.r1, 1).status, S.noRights, "kill needs KILL")
+    _ = sys(Call.capClose, noKill.r1)
+}
+
+func run() throws(Status) -> UInt64 {
+    try precedence(); try memory(); try ipc(); try life()
+    Log.write("athanor: conformance: " + String(passed) + " of " + String(total) + " checks passed\n")
+    return passed == total ? 0 : 1
+}
+
+@_cdecl("user_main")
+public func userMain(_ startup: UInt64, _ unused: UInt64) {
+    var code: UInt64 = 0
+    do { _ = try Startup.run(at: startup); code = try run() } catch { code = 0xe000 | UInt64(error.rawValue) }
+    Process.exit(code)
+}

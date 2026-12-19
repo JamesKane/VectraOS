@@ -89,7 +89,12 @@ enum Domain {
             if !Arena.isFree(base, i), Thread.domain(Arena.data(base, i)) == rec { Threads.kill(Arena.data(base, i)) }
             i += 1
         }
-        if liveThreads(rec) == 0 { reap(rec, depth: depth) }
+        if liveThreads(rec) == 0 {
+            reap(rec, depth: depth)
+            // The reap ran on the boot address space; the killer, if it is another domain's thread, goes back to its own (it is returning to user mode).
+            let running = Scheduler.current(Crucible.currentCore)
+            if running != 0, Thread.domain(running) != rec { Crucible.activate(Domain.root(Thread.domain(running))) }
+        }
     }
 
     /// The domain has no thread left (or a test ends it): its address space goes, its capabilities close, what it made is destroyed. The record

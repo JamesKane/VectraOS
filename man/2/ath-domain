@@ -17,7 +17,8 @@ domain_info(domain) -> state, exit code, live threads
 # DESCRIPTION
 
 A Domain is an address space and a table of handles.
-`domain_create` makes one; its flags are authorities the caller must hold: bit 0 LOG, bit 1 MINT_EXEC, bit 2 HARDWARE.
+`domain_create` makes one; its flags are authorities: bit 0 LOG, bit 1 MINT_EXEC, bit 2 HARDWARE.
+Authorities the caller does not hold are dropped.
 The handle has GRANT, DESTROY, INSPECT, MANAGE and KILL.
 `domain_kill` ends a domain with an exit code; it needs KILL.
 

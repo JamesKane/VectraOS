@@ -319,6 +319,12 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64, _ systemLog: UInt64) {
     if probeStart != 0 { die(probeStart + 220, domain) }
     let probeExit = exitCode(of: hwChild.domain)
     if probeExit != 0 { die(0x5000 + probeExit, domain) }
+    let (confChild, whyC) = spawn("athanor/conformance", me: domain, sched: sched.r1, faults: ep.r1, authority: 1)
+    if whyC != 0 { die(whyC + 330, domain) }
+    let confStart = launch(confChild)
+    if confStart != 0 { die(confStart + 340, domain) }
+    let confExit = exitCode(of: confChild.domain)
+    if confExit != 0 { die(0x9000 + confExit, domain) }
     let (blkChild, whyB) = spawn("athanor/blkprobe", me: domain, sched: sched.r1, faults: ep.r1, authority: 5)
     if whyB != 0 { die(whyB + 230, domain) }
     let blkStart = launch(blkChild)

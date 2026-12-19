@@ -136,6 +136,7 @@ extension Syscall {
     static func memCreate(_ table: UInt64, _ arena: (Kind) -> UInt64, pages: UInt64, flags: UInt64, max: UInt64 = 0, pager: UInt64 = 0, authority: UInt64 = 0) -> SyscallResult {
         guard flags & ~15 == 0 else { return SyscallResult(status: .invalid) }
         if flags & 12 != 0 { return memCreateFlagged(table, arena, pages: pages, flags: flags, max: max, pager: pager) }
+        guard pages != 0 else { return SyscallResult(status: .invalid) }
         guard flags & 2 == 0 || authority & Domain.authorityMintExec != 0 else { return SyscallResult(status: .noRights) }      // Exec: only MINT_EXEC mints it
         guard let made = MemoryObject.create(arena(.memory), pages: pages, eager: flags & 1 != 0, owner: CapTable.owner(table)) else { return SyscallResult(status: .noMemory) }
         let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.mapRead.bits | Rights.mapWrite.bits | (flags & 2 != 0 ? Rights.mapExec.bits : 0))

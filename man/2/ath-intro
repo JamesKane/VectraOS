@@ -23,12 +23,12 @@ Every call keeps every register except the status and result registers, apart fr
 
 A handle is 64 bits: the slot in bits 0 to 23 and the slot's generation in bits 24 to 63.
 Zero is the null handle.
-A closed handle is stale: its generation no longer matches, and a call that names it answers `ATH_BAD_HANDLE`.
-A handle of the wrong kind is also `ATH_BAD_HANDLE`.
+A closed handle is stale: its generation is older than the slot's, and a call that names it answers `ATH_REVOKED`.
+The null handle, a slot that was never made and a handle of the wrong kind answer `ATH_BAD_HANDLE`.
 
 A status of zero is `ATH_OK`; results travel in other registers.
 The others are `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_NO_MEMORY`, `ATH_WOULD_BLOCK`, `ATH_UNSUPPORTED`, `ATH_BUSY`, `ATH_TIMED_OUT`, `ATH_BUDGET_EXCEEDED`, `ATH_REVOKED`, `ATH_CANCELED`, `ATH_STALE`, `ATH_POISONED` and `ATH_LIMIT`.
-A call checks its handles first (`ATH_BAD_HANDLE`), then their rights (`ATH_NO_RIGHTS`), then its other arguments (`ATH_INVALID`).
+A call checks its handles first (`ATH_BAD_HANDLE` or `ATH_REVOKED`), then their rights (`ATH_NO_RIGHTS`), then its other arguments (`ATH_INVALID`).
 
 A handle's rights are a 32-bit set.
 Bits 0 to 4 are common: grant, destroy, inspect, debug and manage.
