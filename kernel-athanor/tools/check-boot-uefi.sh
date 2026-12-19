@@ -63,8 +63,13 @@ linkpump() {
   local n=0
   while [ "$n" -lt $((limit * 10)) ] && ! { tr -d '\r' <"$log" | grep -q "^athanor: linkd: ready$"; }; do sleep 0.1; n=$((n + 1)); done
   [ -S "$work/link.sock" ] || return
-  [ -n "${ATHANOR_LINK_CMD:-}" ] || return
-  "${ATHANOR_VX:?}" cpu --socket "$work/link.sock" -r "${ATHANOR_LINK_ROOT:-/}" -c "$ATHANOR_LINK_CMD" >"$work/link.out" 2>"$work/link.err" </dev/null
+  [ -n "${ATHANOR_LINK_CMD:-}" ] || [ -n "${ATHANOR_LINK_VXUPDATE:-}" ] || return
+  if [ -n "${ATHANOR_LINK_VXUPDATE:-}" ]; then
+    # shellcheck disable=SC2086
+    "${ATHANOR_VX:?}" update --socket "$work/link.sock" $ATHANOR_LINK_VXUPDATE >"$work/link.out" 2>"$work/link.err" </dev/null
+  else
+    "${ATHANOR_VX:?}" cpu --socket "$work/link.sock" -r "${ATHANOR_LINK_ROOT:-/}" -c "$ATHANOR_LINK_CMD" >"$work/link.out" 2>"$work/link.err" </dev/null
+  fi
   echo "$?" >"$work/link.first"
   # A second session, interactive: rc prompts and reads its lines from this terminal's input (ATHANOR_LINK_INPUT).
   if [ -n "${ATHANOR_LINK_INPUT:-}" ]; then
@@ -135,7 +140,7 @@ while [ "$i" -lt $((limit * 10)) ]; do
     fi
     if [ -n "${ATHANOR_LINK_EXPECT:-}" ]; then
       n=0; while [ ! -f "$work/link.done" ] && [ "$n" -lt $((limit * 10)) ]; do sleep 0.1; n=$((n + 1)); done
-      { [ "$(cat "$work/link.first" 2>/dev/null)" = 0 ] || [ -n "${ATHANOR_LINK_ENDS:-}" ]; } && grep -qF "$ATHANOR_LINK_EXPECT" "$work/link.out" 2>/dev/null || { echo "FAIL: the cpu session over the console link did not run: $(cat "$work/link.err" 2>/dev/null | head -2) out: $(head -c 3000 "$work/link.out" 2>/dev/null)"; tr -d "\r" <"$log" | grep -E "^athanor: (blkd|taisced)" | tail -20; exit 1; }
+      { [ "$(cat "$work/link.first" 2>/dev/null)" = 0 ] || [ -n "${ATHANOR_LINK_ENDS:-}" ]; } && grep -qF "$ATHANOR_LINK_EXPECT" "$work/link.out" 2>/dev/null || { echo "FAIL: the cpu session over the console link did not run: $(cat "$work/link.err" 2>/dev/null | head -2) out: $(head -c 3000 "$work/link.out" 2>/dev/null)"; tr -d "\r" <"$log" | grep -E "^athanor: (blkd|taisced|fatfs|launcher|update|linkd)" | tail -20; exit 1; }
       [ -z "${ATHANOR_LINK_ALSO:-}" ] || grep -qF "$ATHANOR_LINK_ALSO" "$work/link.out" 2>/dev/null || { echo "FAIL: the cpu session's output lacks '$ATHANOR_LINK_ALSO': $(head -c 1500 "$work/link.out" | tr '\n' '|')"; exit 1; }
       if [ -n "${ATHANOR_LINK_INPUT:-}" ]; then
         [ "$(cat "$work/link2.done" 2>/dev/null)" = 0 ] && grep -qF "${ATHANOR_LINK_EXPECT2:?}" "$work/link2.out" 2>/dev/null || { echo "FAIL: the interactive cpu session did not run: $(head -c 3000 "$work/link2.err" 2>/dev/null) out: $(head -c 1500 "$work/link2.out" 2>/dev/null)"; exit 1; }

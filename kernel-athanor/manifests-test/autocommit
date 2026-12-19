@@ -1,0 +1,9 @@
+# A trial system that came up is committed: the record on the ESP says the running slot is good. Nothing happens for a system that isn't a trial.
+service autocommit
+program athanor/update
+arg --commit
+arg --if-trial
+stack 128
+authority 3
+bootfs
+mount /mnt/esp fatfs

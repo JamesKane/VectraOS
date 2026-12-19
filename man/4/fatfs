@@ -7,7 +7,7 @@ keys fat fat32 vfat esp efi system partition stick long name lfn volume mount fl
 # SYNOPSIS
 
 ```text
-fatfs [--read-only] PARTITION
+fatfs [--read-only] PARTITION | --boot
 
 /...
 ```
@@ -17,6 +17,8 @@ fatfs [--read-only] PARTITION
 The fatfs service serves a FAT32 volume kept on a disk's partition in its namespace (fat32(6)): the ESP that firmware boots from, or a stick other systems read.
 It is for interchange; the system's own data is Taisce's (fs(4), taisce(4)).
 It serves the partition named, a file of the disk's directory that blkd(4) serves (`/dev/sd2/esp`, sd(3)): it waits up to 5 s for the partition to be there, reads and writes its file in whole sectors and writes `flush` to its disk's `ctl` where an ordering needs one.
+`--boot` takes no partition: it serves the first partition, in the disks blkd(4) serves, whose volume holds `croi/bootfs.img`, which is the ESP of an installed system (update(8)); it waits up to 10 s for one.
+The root of the volume also has `status`, which is not a file of the volume (a file of that name there shadows it): `clusters <n> size <bytes>` and `free <bytes> of <bytes> bytes`.
 A partition that holds no FAT32 volume (FAT12, FAT16 or exFAT, or another file system, or nothing) is an error, `no FAT32 volume on <partition>`: fatfs never formats or repairs one.
 `vx fat format`, vx-disk(1)'s `:efi` partitions and the installer make a volume.
 
@@ -63,5 +65,5 @@ Case is folded for ASCII only, so `É` and `é` are two names; short names' byte
 A file name can't be moved to another directory, only renamed in its own.
 A volume mounted dirty keeps its lost clusters (it never repairs them), and counts its free space on the first `status`, which on a big volume takes a while.
 A volume is not unmounted: sessions end with the service.
-It has no `status` file, no `--system` (the installed system's ESP, the service `esp`) and takes one partition by its path.
+It takes one partition by its path or the first one `--boot` finds, and two installed systems on one machine are not told apart.
 There are no attributes (hidden, system, read-only) to set, and none are listed; an entry's are kept as other systems made them.

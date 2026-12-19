@@ -1,0 +1,7 @@
+# fatfs on the installed system's ESP, the partition whose volume holds croi/bootfs.img: served as /mnt/esp to the cpu link and to the commit.
+service fatfs
+program athanor/fatfs
+arg --boot
+export
+stack 64
+mount /dev blkd

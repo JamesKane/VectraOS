@@ -7,7 +7,25 @@ import IPC
 public enum NamespaceError: Error, Equatable, Sendable {
   case notFound, notMounted, badPath, denied, exists, notDirectory, isDirectory, unsupported, invalid, io, transport(Status), protocolError
 
-  init(_ e: NodeIPC.NodeClient.Failure) {
+  /// What went wrong, for a log line.
+  public var text: String {
+    switch self {
+    case .notFound: "not found"
+    case .notMounted: "not mounted"
+    case .badPath: "bad path"
+    case .denied: "denied"
+    case .exists: "exists"
+    case .notDirectory: "not a directory"
+    case .isDirectory: "is a directory"
+    case .unsupported: "unsupported"
+    case .invalid: "invalid"
+    case .io: "i/o error"
+    case .transport(let s): s == .timedOut ? "timed out" : "transport status " + String(s.rawValue)
+    case .protocolError: "protocol error"
+    }
+  }
+
+  public init(_ e: NodeIPC.NodeClient.Failure) {
     switch e {
     case .remote(let r):
       switch r {
@@ -151,6 +169,12 @@ public final class Namespace {
     let (mount, rest) = try locate(path)
     let parent = Array(rest.dropLast())
     try with(mount) { (c: inout NodeIPC.NodeClient) throws(NodeIPC.NodeClient.Failure) in try c.create(name, kind: kind, in: joined(parent)) }
+  }
+
+  /// Changes the node at `path` (Node's `wstat`): renames it in its directory, sets its time, or cuts or grows a file.
+  public func wstat(_ path: String, _ change: NodeIPC.Wstat) throws(NamespaceError) {
+    var client = try open(path)
+    do throws(NodeIPC.NodeClient.Failure) { try client.wstat(change) } catch { throw NamespaceError(error) }
   }
 
   public func remove(_ path: String) throws(NamespaceError) {

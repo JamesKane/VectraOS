@@ -13,6 +13,8 @@ final class FatNode {
     var entry: Entry
     let parent: FatNode?
     var gone = false
+    /// The root's `status` (not a file of the volume): the free space and the cluster size, as text.
+    var isStatus = false
 
     init(_ id: UInt64, _ entry: Entry, parent: FatNode?) {
         self.id = id
@@ -89,16 +91,34 @@ final class FatService: @unchecked Sendable {
         return node
     }
 
+    static let statusQid = NodeIPC.Qid(path: 3 << 56, version: 0, kind: .file)
+    lazy var statusNode: FatNode = {
+        let n = FatNode(1 << 40, volume.root, parent: root)
+        n.isStatus = true
+        return n
+    }()
+
+    /// `clusters N size S` and `free F of T bytes`, as the update reads them.
+    func statusText() throws(NodeIPC.NodeError) -> [UInt8] {
+        let free: UInt64
+        do throws(FatError) { free = try volume.freeBytes() } catch { throw nodeError(error) }
+        let size = UInt64(volume.clusterBytes), clusters = UInt64(volume.clusterCount)
+        return Array(("clusters " + String(clusters) + " size " + String(size) + "\nfree " + String(free) + " of " + String(clusters * size) + " bytes\n").utf8)
+    }
+
     func walk(_ names: [String], from start: FatNode) throws(NodeIPC.NodeError) -> ([NodeIPC.Qid], FatNode) {
         guard names.count <= NodeIPC.maxWalk else { throw .tooManyNames }
         var at = try live(start)
         var qids: [NodeIPC.Qid] = []
         for name in names {
             guard NodeIPC.isValidName(name) else { throw .badName }
-            guard at.entry.isDirectory else { throw .notDirectory }
+            guard at.entry.isDirectory, !at.isStatus else { throw .notDirectory }
             let found: Entry?
             do throws(FatError) { found = try volume.lookup(at.entry, Array(name.utf8)) } catch { throw nodeError(error) }
-            guard let found else { throw .notFound }
+            guard let found else {
+                if at === root, name == "status" { at = statusNode; qids.append(Self.statusQid); continue }
+                throw .notFound
+            }
             at = intern(found, in: at)
             qids.append(at.qid)
         }
@@ -131,12 +151,17 @@ final class FatService: @unchecked Sendable {
 
     func read(_ node: FatNode, offset: UInt64, max: UInt32) throws(NodeIPC.NodeError) -> [UInt8] {
         let n = try live(node)
+        if n.isStatus {
+            let text = try statusText()
+            return offset >= UInt64(text.count) ? [] : Array(text[Int(offset)..<Swift.min(text.count, Int(offset) + Int(max))])
+        }
         guard !n.entry.isDirectory else { throw .isDirectory }
         do throws(FatError) { return try volume.read(&n.entry, offset: offset, count: Swift.min(Int(max), NodeIPC.maxIO)) } catch { throw nodeError(error) }
     }
 
     func write(_ node: FatNode, offset: UInt64, _ data: [UInt8]) throws(NodeIPC.NodeError) -> UInt32 {
         let n = try live(node)
+        guard !n.isStatus else { throw .denied }
         guard writable else { throw .denied }
         guard !n.entry.isDirectory else { throw .isDirectory }
         guard data.count <= NodeIPC.maxIO else { throw .invalid }
@@ -146,6 +171,7 @@ final class FatService: @unchecked Sendable {
 
     func create(in node: FatNode, _ name: String, kind: NodeIPC.NodeKind) throws(NodeIPC.NodeError) -> FatNode {
         let dir = try live(node)
+        guard !dir.isStatus else { throw .denied }
         guard writable else { throw .denied }
         guard NodeIPC.isValidName(name) else { throw .badName }
         guard dir.entry.isDirectory else { throw .notDirectory }
@@ -158,6 +184,7 @@ final class FatService: @unchecked Sendable {
 
     func remove(_ node: FatNode) throws(NodeIPC.NodeError) {
         let n = try live(node)
+        guard !n.isStatus else { throw .denied }
         guard writable else { throw .denied }
         guard n.parent != nil else { throw .denied }
         do throws(FatError) { try volume.remove(n.entry) } catch { throw nodeError(error) }
@@ -166,6 +193,7 @@ final class FatService: @unchecked Sendable {
 
     func wstat(_ node: FatNode, _ change: NodeIPC.Wstat) throws(NodeIPC.NodeError) {
         let n = try live(node)
+        guard !n.isStatus else { throw .denied }
         guard writable else { throw .denied }
         if let name = change.name, !NodeIPC.isValidName(name) { throw .badName }
         if change.name != nil || change.modified != nil { guard n.parent != nil else { throw .denied } }
@@ -207,7 +235,11 @@ struct FatSession: NodeIPC.NodeHandler {
                     at = end
                 case .stat(let fields):
                     let n = try s.live(at)
-                    results.append(.stat(FatService.stat(n.entry, qid: n.qid, fields)))
+                    if n.isStatus {
+                        results.append(.stat(NodeIPC.Stat(qid: FatService.statusQid, name: "status", size: UInt64(try s.statusText().count), modified: 0, attributes: [])))
+                    } else {
+                        results.append(.stat(FatService.stat(n.entry, qid: n.qid, fields)))
+                    }
                 case .readdir(let cursor, let max, let fields):
                     results.append(.dir(try s.readdir(at, cursor: cursor, max: max, fields: fields)))
                 case .read(let offset, let max):

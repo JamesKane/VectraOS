@@ -1,23 +1,25 @@
 page vx-update 1
 summary replace the installed system on a node by a build made here, over the cpu link
-src tools/vx/UpdateCommand.swift system/update/Main.swift
+src tools/vx/UpdateCommand.swift kernel-athanor/user/programs/update/Update.swift
 keys update upgrade installed system esp loader kernel bootfs cmdline cpu node reboot slot trial commit rollback way back
 host
 
 # SYNOPSIS
 
 ```usage
-vx update [-k nodekey] [--key file] [--from espdir] [--loader file]
+vx update [-k nodekey] [--key file | --socket path] [--from espdir]
+          [--loader file]
           [--kernel file] [--bootfs file] [--cmdline file] [--in-place]
           [--no-slot] [--tries n] [--reboot] node
-vx update [-k nodekey] [--key file] (--commit | --rollback | --slots)
+vx update [-k nodekey] [--key file | --socket path]
+          (--commit | --rollback | --slots)
           [--reboot] node
 ```
 
 # DESCRIPTION
 
 `vx update` replaces the system installed on <node> (install(8)) by a build made on this machine, without another system's help: the node writes its own ESP.
-It uses cpu sessions (vx-cpu(1)) and no other way in; the node's cpu server, its Noise key and `-k` and `--key` are as vx-cpu(1) describes.
+It uses cpu sessions (vx-cpu(1)) and no other way in; `--socket` reaches a node over its virtio console, in the clear and with no <node> argument (a test node or a board's serial link; anyone who holds the socket can replace the system); the node's cpu server, its Noise key and `-k` and `--key` are as vx-cpu(1) describes.
 
 The files are the build's loader, kernel, bootfs and command line.
 `--from` takes a built ESP's directory (`build/arm64/esp-board-desktop`): `croi/kernel.elf`, `croi/bootfs.img`, `croi/cmdline` and the `.EFI` file of `EFI/BOOT`.
