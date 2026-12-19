@@ -159,6 +159,26 @@ final class Launch {
 }
 
 extension Launch {
+    /// A service left failed or ended for good: its endpoint is still held here, and a call on it would wait for ever. This thread answers each call
+    /// as a session that has ended (`stale` to the caller, which a mount's reattach tries once and then reports), until the endpoint goes.
+    func refuseCalls(on endpoint: UInt64) {
+        let copy = sys(Call.capCopy, endpoint, Rights.reply.bits | Rights.manage.bits)
+        guard copy.status == 0 else { return }
+        _ = try? Thread.spawn {
+            let handle = Handle(raw: copy.r1)
+            var m = Message()
+            while true {
+                do throws(Status) {
+                    let got = try Endpoint.receive(handle, into: &m)
+                    if got.fromKernel { continue }
+                    for h in tailHandles(m) { close(raw: h) }
+                    m.count = 0; m.handleCount = 0
+                    try Endpoint.reply(got.token, tag: 3, &m)                             // IPCTag.noSession
+                } catch { if error == .revoked || error == .badHandle { return } }
+            }
+        }.release()
+    }
+
     /// Whether the service at `at` answers on its tree: a helper thread attaches and stats the root, and this waits for that or for the service's
     /// domain to end first (a service that dies silent never answers; its dying drops the call). No time limit, as design 06 wants.
     func ready(_ at: Int) -> Bool {
@@ -276,8 +296,8 @@ func run(_ started: inout Started) throws -> UInt64 {
                 let now = Clock.now(), window = 30 * Clock.hz
                 l.running[i].times.append(now)
                 while let first = l.running[i].times.first, now - first > window { l.running[i].times.removeFirst() }
-                if !wants { l.running[i].state = 1; say("\(m.service) exited \(code)"); continue }
-                if l.running[i].times.count > 5 { l.running[i].state = 2; say("\(m.service) left failed: exited \(code), 5 restarts within 30 seconds"); continue }
+                if !wants { l.running[i].state = 1; say("\(m.service) exited \(code)"); if l.running[i].endpoint != 0 { l.refuseCalls(on: l.running[i].endpoint) }; continue }
+                if l.running[i].times.count > 5 { l.running[i].state = 2; say("\(m.service) left failed: exited \(code), 5 restarts within 30 seconds"); if l.running[i].endpoint != 0 { l.refuseCalls(on: l.running[i].endpoint) }; continue }
                 say("\(m.service) exited \(code), restarted")
                 _ = sys(Call.waitsetWatch, set.r1, l.running[i].domain, 0, 0)
                 if l.start(i) != 0 { l.running[i].state = 2; say("\(m.service) didn't restart"); continue }

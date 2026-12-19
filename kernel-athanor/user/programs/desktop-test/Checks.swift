@@ -1006,4 +1006,15 @@ func restartChecks(_ ns: Namespace) {
   }
   check(third != nil && third! == (second ?? 0) + 1, "and it is restarted: the next epoch again")
   check(!ns.writeText("/svc/launcher/ctl", "kill nothing"), "a service the launcher doesn't have is refused")
+  // A service ended too often is left failed, and its callers are refused rather than left waiting: kill it until it is.
+  var failed = false
+  for _ in 0..<8 where !failed {
+    let status = ns.readText("/svc/launcher/status") ?? ""
+    if holds(status, "flaky failed ") { failed = true; break }
+    _ = ns.writeText("/svc/launcher/ctl", "kill flaky")
+    let before = status
+    _ = until { (ns.readText("/svc/launcher/status") ?? "") != before }
+  }
+  check(failed || holds(ns.readText("/svc/launcher/status") ?? "", "flaky failed "), "a service ended five times within a window is left failed")
+  check(ns.readText("/mnt/flaky/epoch") == nil, "and a call to it is refused, not left waiting")
 }

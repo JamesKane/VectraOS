@@ -102,7 +102,7 @@ func copyOut(from address: UInt64, count: Int) -> [UInt8] {
 }
 
 /// The handles at the end of a received message.
-func tailHandles(_ m: Message) -> [UInt64] {
+public func tailHandles(_ m: Message) -> [UInt64] {
   var out: [UInt64] = []
   var i = m.count - m.handleCount
   while i < m.count { out.append(m[i]); i += 1 }
