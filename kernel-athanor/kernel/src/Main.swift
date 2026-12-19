@@ -71,7 +71,7 @@ public func kernelMain(_ core: UInt64) {
 
 @_cdecl("kernel_exception")
 public func kernelException(_ vector: UInt64, _ esr: UInt64, _ elr: UInt64, _ far: UInt64) {
-    putsRaw("\nEXCEPTION vector "); putDecRaw(vector)
+    putsRaw("\nathanor: PANIC: exception, vector "); putDecRaw(vector)
     putsRaw(" esr "); putHexRaw(esr); putsRaw(" elr "); putHexRaw(elr); putsRaw(" far "); putHexRaw(far)
     putsRaw("\n")
     arch_halt()

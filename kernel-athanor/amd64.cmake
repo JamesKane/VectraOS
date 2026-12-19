@@ -215,8 +215,11 @@ if(ATHANOR_QEMU)
   add_test(NAME athanor-uefi-boot-install
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-install.sh ${ATHANOR_INSTALL_ESP} ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 ${VX} ${CROI_EFI_BOOT_NAME})
   set_tests_properties(athanor-uefi-boot-install PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_BOOT_SECONDS=300")
+  add_test(NAME athanor-uefi-boot-panic
+           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-panic.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4)
   add_test(NAME athanor-uefi-boot-install-slots
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-slots.sh ${ATHANOR_SLOTS_ESP} ${CROI_EDK2_DIR} 4 ${VX} ${CROI_EFI_BOOT_NAME})
+  set_tests_properties(athanor-uefi-boot-panic PROPERTIES ENVIRONMENT ATHANOR_ARCH=amd64)
   set_tests_properties(athanor-uefi-boot-install-slots PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_BOOT_SECONDS=300")
   add_test(NAME athanor-uefi-boot-control
            COMMAND ${_boot} ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 "^athanor: no loader handoff$")

@@ -4,7 +4,7 @@ import KernelC
 
 func unexpectedTrap(_ frame: UInt64) -> Never {
     console {
-        putsRaw("athanor: UNEXPECTED trap, vector "); putDecRaw(Crucible.readWord(frame + 15 * 8)); putsRaw(", error "); putHexRaw(Crucible.readWord(frame + 16 * 8))
+        putsRaw("athanor: PANIC: unexpected trap, vector "); putDecRaw(Crucible.readWord(frame + 15 * 8)); putsRaw(", error "); putHexRaw(Crucible.readWord(frame + 16 * 8))
         putsRaw(", rip "); putHexRaw(Crucible.readWord(frame + 17 * 8)); putsRaw(", cs "); putHexRaw(Crucible.readWord(frame + 18 * 8))
         putsRaw(", rsp "); putHexRaw(Crucible.readWord(frame + 20 * 8)); putsRaw(", r14 "); putHexRaw(Crucible.readWord(frame + 13 * 8))
         putsRaw(", cr2 "); putHexRaw(arch_cr2()); putsRaw("\n")

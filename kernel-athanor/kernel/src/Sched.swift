@@ -87,7 +87,7 @@ func frameLoad(_ t: UInt64, _ i: UInt64) -> UInt64 { rd(tcb(t) + slot(i) * 8) }
 func frameStore(_ t: UInt64, _ i: UInt64, _ v: UInt64) { wr(tcb(t) + slot(i) * 8, v) }
 
 func fatal(_ why: StaticString) -> Never {
-    putsRaw("KERNEL: "); putsRaw(why); putsRaw("\n"); arch_psci_system_off()
+    putsRaw("athanor: PANIC: "); putsRaw(why); putsRaw("\n"); arch_psci_system_off()
 }
 
 // MARK: queues and switching

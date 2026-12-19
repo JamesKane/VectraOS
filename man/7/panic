@@ -1,0 +1,24 @@
+page panic 7
+summary what the kernel does when it can't go on
+src kernel-athanor/kernel/src/Sched.swift kernel-athanor/kernel/src/Main.swift kernel-athanor/kernel/src-amd64/Trap.swift kernel-athanor/kernel/src/HandoffReport.swift
+keys panic fatal exception trap halt crash kernel fault athanor.panic command line
+
+# DESCRIPTION
+
+The kernel stops when it meets what it has no way through: an exception of its own (a fault in kernel code, which a program can't cause), a trap it has no use for, or a state it can't repair (`out of frames`).
+It says `athanor: PANIC:` and why on the console, and then either turns the machine off (a state it chose to give up on) or halts every core where it is (an exception, so that what the registers held is still there to read).
+An exception's line is `athanor: PANIC: exception, vector <n>, esr <x>, elr <x>, far <x>` on arm64 and `athanor: PANIC: unexpected trap, vector <n>, error <x>, rip <x> ...` on amd64.
+
+A fault in a program is not a panic: the kernel ends its domain and the launcher (launcher(8)) records it.
+
+The kernel's command line (the loader's `croi/cmdline`) can ask for a panic, to show what it says: `athanor.panic=fatal` panics with a message and turns the machine off, `athanor.panic=fault` stores to an address nothing maps and so panics with an exception.
+Either happens at the end of the kernel's own start, before the first program.
+
+# SEE ALSO
+
+launcher(8), intro(7)
+
+# BUGS
+
+A panic is not kept: no record survives a reset, and no stuck core is found (a core that spins with interrupts off hangs the machine without a word).
+An exception halts and does not reset, so a machine left alone stays halted.

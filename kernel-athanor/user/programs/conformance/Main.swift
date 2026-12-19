@@ -93,6 +93,32 @@ func memory() throws(Status) {
     check(round == 8, "eager memory made and closed eight times")
 }
 
+/// Memory runs out: eager memories (zeroed frames) are made until the kernel refuses, with a status that says why; closed, the frames come back and
+/// as many are made again. (The kernel's own count of frames leaked is the boot's.)
+func outOfMemory() {
+    let pages: UInt64 = 16384                                                  // 64 MiB each
+    var made: [UInt64] = []
+    var refused: UInt64 = 0
+    while made.count < 4096 {
+        let r = sys(Call.memCreate, pages, 1)
+        if r.status != S.ok { refused = UInt64(r.status); break }
+        made.append(r.r1)
+    }
+    check(made.count > 0 && (refused == S.noMemory || refused == 0x07 || refused == 0x1a), "memory refused when it runs out, with a status that says so", got: refused)
+    let first = made.count
+    for h in made { _ = sys(Call.capClose, h) }
+    made.removeAll()
+    var again = 0
+    while again < first / 2 {
+        let r = sys(Call.memCreate, pages, 1)
+        if r.status != S.ok { break }
+        made.append(r.r1)
+        again += 1
+    }
+    check(again == first / 2, "the frames of closed memories are made again", got: UInt64(again))
+    for h in made { _ = sys(Call.capClose, h) }
+}
+
 func ipc() throws(Status) {
     let ep = try Endpoint.create()
     var m = Message()
@@ -131,8 +157,8 @@ func life() throws(Status) {
 }
 
 func run() throws(Status) -> UInt64 {
-    try precedence(); try memory(); try ipc(); try life()
-    Log.write("athanor: conformance: " + String(passed) + " of " + String(total) + " checks passed\n")
+    try precedence(); try memory(); outOfMemory(); try ipc(); try life()
+    Log.write("athanor: conformance: " + String(passed) + " of " + String(total) + (passed == total ? " checks passed\n" : " checks FAILED\n"))
     return passed == total ? 0 : 1
 }
 
