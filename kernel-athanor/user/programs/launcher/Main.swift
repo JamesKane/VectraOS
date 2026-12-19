@@ -119,6 +119,9 @@ final class Launch {
     let lock = Lock()
     var tree: UInt64 = 0                // the launcher's own endpoint: /svc/launcher
     var faults: UInt64 = 0              // the endpoint every service's faults are calls on (badge: its slot + 1)
+    /// The images a warm boot takes from the tree (`warm/kernel`, `warm/bootfs`): lazily filled Memory mapped here, and how much of each was written.
+    var warmKernel: (at: UInt64, size: UInt64) = (0, 0)
+    var warmBootfs: (at: UInt64, size: UInt64) = (0, 0)
     var crashes: [String] = []          // the records of the faults, the last 32, oldest first
     var crashCount = 0
     var bootfs: Bootfs
@@ -240,6 +243,23 @@ extension Launch {
         say("firmware refused (status \(r.status))")
     }
 
+    /// A write to `warm/kernel` or `warm/bootfs`: into a Memory made for it at the first (zero-filled as it is touched); a write at 0 starts the image over.
+    func receive(_ image: inout (at: UInt64, size: UInt64), limit: UInt64, _ offset: UInt64, _ data: [UInt8]) -> NodeError? {
+        guard offset + UInt64(data.count) <= limit else { return NodeError.invalid }
+        return lock.withLock {
+            if image.at == 0 {
+                guard let m = try? Memory.create(pages: limit >> 12), let at = try? Memory.map(m, length: limit, Prot.read | Prot.write) else { return NodeError.io }
+                _ = m.release()
+                image.at = at
+            }
+            if offset == 0 { image.size = 0 }
+            var i: UInt64 = 0
+            for b in data { store8(image.at + offset + i, UInt64(b)); i += 1 }
+            image.size = max(image.size, offset + UInt64(data.count))
+            return nil
+        }
+    }
+
     /// Every service ended (none restarts), the last started first.
     func endServices() {
         var k = lock.withLock { running.count } - 1
@@ -262,19 +282,26 @@ extension Launch {
         guard root.status == 0 else { say("no hardware lease (status \(root.status))"); return }
         let trap = sys(Call.lease, 12, root.r1, 8)
         guard trap.status == 0 else { say("no trap (status \(trap.status))"); return }
+        let (uploadedKernel, uploadedBootfs) = lock.withLock { (warmKernel, warmBootfs) }
+        lock.withLock { warmKernel = (warmKernel.at, 0); warmBootfs = (warmBootfs.at, 0) }               // consumed: the next one starts empty
         var kernel: (offset: UInt64, length: UInt64)? = nil
         for f in bootfs.files(prefix: "athanor/kernel.elf") where same(f.name, "athanor/kernel.elf") { kernel = (f.offset, f.length) }
-        guard let kernel else { say("warmboot: no athanor/kernel.elf in the boot image"); return }
-        let kernelPages = (kernel.length + 4095) >> 12
-        guard let staging = try? Memory.create(pages: 2 + kernelPages),
-              let at = try? Memory.map(staging, length: (2 + kernelPages) << 12, Prot.read | Prot.write) else { say("warmboot: no memory"); return }
+        let kernelLength = uploadedKernel.size > 0 ? uploadedKernel.size : (kernel?.length ?? 0)
+        guard kernelLength > 0 else { say("warmboot: no athanor/kernel.elf in the boot image"); return }
+        let kernelPages = (kernelLength + 4095) >> 12
+        guard let staging = try? Memory.create(pages: 2 + (uploadedKernel.size > 0 ? 0 : kernelPages)),
+              let at = try? Memory.map(staging, length: (2 + (uploadedKernel.size > 0 ? 0 : kernelPages)) << 12, Prot.read | Prot.write) else { say("warmboot: no memory"); return }
+        var kernelAt = uploadedKernel.at
+        if uploadedKernel.size == 0, let kernel {
+            kernelAt = at + 8192
+            var i: UInt64 = 0
+            while i < kernel.length { store8(kernelAt + i, load8(bootfs.base + kernel.offset + i)); i += 1 }
+        }
+        let cmdAt = at + 4096
         var i: UInt64 = 0
-        while i < kernel.length { store8(at + 4096 + i, load8(bootfs.base + kernel.offset + i)); i += 1 }
-        let cmdAt = at + (1 + kernelPages) * 4096
-        i = 0
         for b in cmdline { store8(cmdAt + i, UInt64(b)); i += 1 }
-        store64(at, at + 4096); store64(at + 8, kernel.length)
-        store64(at + 16, bootfs.base); store64(at + 24, bootfs.size)
+        store64(at, kernelAt); store64(at + 8, kernelLength)
+        store64(at + 16, uploadedBootfs.size > 0 ? uploadedBootfs.at : bootfs.base); store64(at + 24, uploadedBootfs.size > 0 ? uploadedBootfs.size : bootfs.size)
         store64(at + 32, cmdAt); store64(at + 40, UInt64(cmdline.count))
         say("warm boot")
         endServices()
@@ -360,6 +387,11 @@ extension Launch {
         })
         _ = view.text("crash", read: { self.lock.withLock { self.crashes.joined(separator: "\n") } })
         _ = view.text("ctl", read: { "" }, write: { text throws(NodeError) in try self.control(text) })
+        _ = view.directory("warm")
+        _ = view.device("warm/kernel", size: { self.lock.withLock { self.warmKernel.size } }, read: { _, _ in [] },
+                        write: { offset, data in self.receive(&self.warmKernel, limit: 64 << 20, offset, data) })
+        _ = view.device("warm/bootfs", size: { self.lock.withLock { self.warmBootfs.size } }, read: { _, _ in [] },
+                        write: { offset, data in self.receive(&self.warmBootfs, limit: 512 << 20, offset, data) })
         ipcOnGone = { session, node in if session != 0 { tree.sessionEnded(session, node: node) } }
         ipcOnAttach = { session, node in tree.sessionAttached(session, node: node) }
         let service = IPCService(endpoint: endpoint, rootNode: view.base.id)

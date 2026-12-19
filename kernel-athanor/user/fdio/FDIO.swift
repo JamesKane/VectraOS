@@ -241,6 +241,19 @@ public enum FS {
         if let f = r.failure { throw failure(f) }
     }
 
+    /// Writes all of `bytes` to the existing node at `path`, in order from offset 0, as many writes as the transfer limit asks; nothing is made or emptied.
+    public static func writeNodeAll(_ path: String, _ bytes: [UInt8]) throws(FSError) {
+        let (mount, dir, name) = try parent(path)
+        var sent = 0
+        repeat {
+            let n = Swift.min(NodeIPC.maxIO, bytes.count - sent)
+            let r: NodeIPC.Reply
+            do throws(IPCError<Never>) { r = try mount.client.batch([.walk(names: dir + [name]), .write(offset: UInt64(sent), data: Array(bytes[sent..<sent + n]))], open: false) } catch { throw .io }
+            if let f = r.failure { throw failure(f) }
+            sent += n
+        } while sent < bytes.count
+    }
+
     /// Removes the file or empty directory at `path`.
     public static func remove(_ path: String) throws(FSError) {
         let (mount, dir, name) = try parent(path)

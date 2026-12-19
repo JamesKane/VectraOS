@@ -113,9 +113,17 @@ func run(_ startup: UInt64) throws(Status) -> UInt64 {
         for a in args { do throws(FSError) { try FS.writeNode("/svc/launcher/ctl", Array(("start " + a).utf8)) } catch { fail(a, error) } }
     case "reboot", "poweroff":
         do throws(FSError) { try FS.writeNode("/svc/launcher/ctl", Array((name == "reboot" ? "reboot" : "off").utf8)) } catch { fail("/svc/launcher/ctl", error) }
-    case "warmboot":
+    case "warmboot":                                            // warmboot [KERNEL BOOTFS [OPTION ...]]: `-` for a file is this boot image's own
         var line = "warmboot"
-        for a in args { line += " " + a }
+        var at = 0
+        let kernelPath = args.count > 0 ? args[0] : "-", bootfsPath = args.count > 1 ? args[1] : "-"
+        do throws(FSError) {
+            if kernelPath != "-" { try FS.writeNodeAll("/svc/launcher/warm/kernel", try contents(absolute(kernelPath, pwd))) }
+            if bootfsPath != "-" { try FS.writeNodeAll("/svc/launcher/warm/bootfs", try contents(absolute(bootfsPath, pwd))) }
+        } catch { fail("/svc/launcher/warm", error) }
+        at = 2
+        while at < args.count { line += " " + args[at]; at += 1 }
+        say("warmboot: handing over")
         do throws(FSError) { try FS.writeNode("/svc/launcher/ctl", Array(line.utf8)) } catch { fail("/svc/launcher/ctl", error) }
     case "log":
         do throws(FSError) {

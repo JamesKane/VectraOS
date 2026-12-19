@@ -9,14 +9,15 @@ keys reboot poweroff shutdown power acpi s5 warmboot warm boot kexec kernel
 ```usage
 reboot
 poweroff
-warmboot [option ...]
+warmboot [kernel bootfs [option ...]]
 ```
 
 # DESCRIPTION
 
 `reboot` restarts the machine, and `poweroff` turns it off.
-`warmboot` replaces the running kernel and boot image with this boot image's own, without the firmware: the <option>s, if any, are the new boot's command line, and without them it has none.
-Each writes its command to the launcher's `ctl` (launcher(8)): `reboot`, `off` or `warmboot`.
+`warmboot` replaces the running kernel and boot image with others, without the firmware: <kernel> is a kernel ELF and <bootfs> a bootfs image, in a cpu(8) session typically the dev machine's under `/mnt/term`, and `-` for either keeps this boot image's own (no arguments: both); the <option>s, if any, are the new boot's command line, and without them it has none.
+`reboot` and `poweroff` write their command to the launcher's `ctl` (launcher(8)): `reboot` or `off`.
+`warmboot` copies a file it is given to the launcher's `warm/kernel` or `warm/bootfs`, prints `warmboot: handing over`, and writes `warmboot` and the options to `ctl`.
 
 The launcher ends every service, the last started first, and none restarts; nothing waits for a service to finish, so what the services hold in memory is lost, as in a power cut, and fs(4)'s volume keeps what it last committed.
 `reboot` and `poweroff` then ask firmware through a Trap made for the one function, and do not return when it works.
@@ -28,16 +29,26 @@ The new kernel boots as after a reset, with the firmware's tables, the memory ma
 
 # EXAMPLES
 
-Restart and see the command line:
+In a cpu session, a new build of the kernel and its boot image, with a command line:
 
 ```rc
-% warmboot 'athanor.answer=43'
+% warmboot /mnt/term/root/build/kernel.elf \
+    /mnt/term/root/build/bootfs.img 'athanor.answer=43'
+warmboot: handing over
+```
+
+This boot image again, with a command line:
+
+```rc
+% warmboot - - 'athanor.answer=43'
 ```
 
 # FILES
 
 : `/svc/launcher/ctl`
   The commands, a line each: `reboot`, `off`, `warmboot [option ...]`.
+: `/svc/launcher/warm/kernel`, `/svc/launcher/warm/bootfs`
+  The images the next warm boot takes instead of this boot image's, at most 64 MiB and 512 MiB; a write at offset 0 starts one over, and a warm boot (done or refused) empties both.
 
 # SEE ALSO
 
@@ -51,7 +62,7 @@ A write to `ctl` that the launcher does not take fails (`write error`).
 # BUGS
 
 The services are ended, not told: nothing commits a volume first, and an app's unsaved state is lost.
-A kernel and boot image other than this boot image's own can't be given: the command takes its images from the running boot image.
 Only PCI devices are stopped; a platform device that writes memory goes on doing so.
+Through a cpu(8) session the images cross the link at a rate that makes a 30 MiB bootfs take minutes under emulation.
 The command line is limited to 3000 bytes, and replaces the last one whole.
 The new kernel does not know the old one's state, and the old one's services' sessions end: a cpu(8) session through a warm boot ends.

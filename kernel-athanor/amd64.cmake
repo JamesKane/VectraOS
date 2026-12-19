@@ -216,7 +216,7 @@ if(ATHANOR_QEMU)
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-install.sh ${ATHANOR_INSTALL_ESP} ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 ${VX} ${CROI_EFI_BOOT_NAME})
   set_tests_properties(athanor-uefi-boot-install PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_BOOT_SECONDS=300")
   add_test(NAME athanor-uefi-boot-warm
-           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-warm.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 ${VX})
+           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-warm.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 ${VX} ${ATHANOR_ELF} ${ATHANOR_BOOTFS})
   add_test(NAME athanor-uefi-boot-panic
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-panic.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4)
   add_test(NAME athanor-uefi-boot-install-slots
