@@ -87,6 +87,7 @@ It exits with 1, logging `preferences: FAILED:` and why, for an unknown area, or
 
 # BUGS
 
+It is started with the area as its argument, not in its environment, and there is no test mode that starts from the defaults.
 Nothing yet reads Mouse's setting: Radharc moves the pointer at one speed.
 The layouts are `us`, `uk` and `de`, with no dead keys, and a layout is named by its code, not its country.
 Appearance has no Edit and no Save as theme: roles are set over the theme only through radharc(4)'s `theme/ctl`.

@@ -1,0 +1,7 @@
+# The Keyboard preferences in a window, over the volume's /data/Settings.
+service preferences
+program athanor/preferences
+arg Keyboard
+stack 128
+mount /svc/windows radharc
+mount /data taisced

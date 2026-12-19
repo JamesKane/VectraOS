@@ -4,7 +4,6 @@
 // says in the log when its window is drawn.
 
 import AboutApp
-import FDIO
 import IPC
 import Kit
 import KitPlatform
@@ -17,7 +16,7 @@ func run(_ startup: UInt64) throws -> UInt64 {
   var i = 0
   while i < started.names.count {
     if let h = started.take(HandleType.nsDir, argument: UInt32(i)) {
-      if started.names[i] == "/bootfs" { try FS.mount(started.names[i], h) } else { try ns.mount(h, at: started.names[i]) }
+      try ns.mount(h, at: started.names[i])
     }
     i += 1
   }

@@ -3,7 +3,6 @@
 // inspector: the Inspector in a window (inspector(4)), a Kit app over KitPlatform. Its processes are the launcher's services (its `status` file:
 // name, state, how many starts); a thread reads it once a second and wakes the loop.
 
-import FDIO
 import InspectorApp
 import IPC
 import Kit
@@ -12,14 +11,11 @@ import Node
 import Sys
 
 /// The launcher's status, a line a service, as the process list.
-func readServices() -> [ProcLine] {
-  guard let fd = try? FS.open("/svc/launcher/status") else { return [] }
-  var bytes: [UInt8] = []
-  while let chunk = try? FS.read(fd, max: 4096), !chunk.isEmpty { bytes += chunk }
-  FS.close(fd)
+func readServices(_ ns: Namespace) -> [ProcLine] {
+  guard let text = ns.readText("/svc/launcher/status") else { return [] }
   var out: [ProcLine] = []
   var n: UInt64 = 0
-  for line in String(decoding: bytes, as: UTF8.self).split(whereSeparator: { $0.isNewline }) {
+  for line in text.split(whereSeparator: { $0.isNewline }) {
     var words: [String] = []
     for w in line.split(separator: " ") { words.append(String(w)) }
     guard words.count >= 2 else { continue }
@@ -35,7 +31,7 @@ func run(_ startup: UInt64) throws -> UInt64 {
   var i = 0
   while i < started.names.count {
     if let h = started.take(HandleType.nsDir, argument: UInt32(i)) {
-      if started.names[i] == "/svc/windows" { try ns.mount(h, at: started.names[i]) } else { try FS.mount(started.names[i], h) }
+      try ns.mount(h, at: started.names[i])
     }
     i += 1
   }
@@ -47,7 +43,7 @@ func run(_ startup: UInt64) throws -> UInt64 {
   let wake = session.waker
   _ = try Thread.spawn {
     while true {
-      let lines = readServices()
+      let lines = readServices(ns)
       session.deliver { app.update(lines, at: Clock.monotonic()) }
       wake()
       sleep(until: Clock.monotonic() + 1_000_000_000)

@@ -10,7 +10,6 @@
 // `poll` at a time and looks at the input ring between waits, so an idle app
 // wakes about a hundred times a second (BUGS in kit(2)).
 
-import FDIO
 import IPC
 import Kit
 import Node
@@ -74,27 +73,25 @@ public final class Session {
   public init(theme: Theme? = nil) throws {
     let t = theme ?? .base
     self.theme = t
-    self.fonts = Session.fonts(for: t)
+    self.fonts = Fonts()
   }
 
   /// The faces in /bootfs/lib/fonts (a directory a family, a file a face).
-  static func installedFonts() -> [Font] {
+  static func installedFonts(_ ns: Namespace) -> [Font] {
     var out: [Font] = []
-    guard let families = try? FS.list("/bootfs/lib/fonts") else { return out }
+    guard let families = try? ns.list("/bootfs/lib/fonts") else { return out }
     for family in families {
-      let dir = "/bootfs/lib/fonts/" + family
-      for face in (try? FS.list(dir)) ?? [] {
-        guard let fd = try? FS.open(dir + "/" + face) else { continue }
+      let dir = "/bootfs/lib/fonts/" + family.name
+      for face in (try? ns.list(dir)) ?? [] {
+        guard var file = try? ns.open(dir + "/" + face.name) else { continue }
         var bytes: [UInt8] = []
-        while let chunk = try? FS.read(fd, max: 65536), !chunk.isEmpty { bytes += chunk }
-        FS.close(fd)
+        var offset: UInt64 = 0
+        while let chunk = try? file.read(offset: offset, max: 65536), !chunk.isEmpty { bytes += chunk; offset += UInt64(chunk.count) }
         if let font = try? Font(bytes) { out.append(font) }
       }
     }
     return out
   }
-
-  static func fonts(for theme: Theme) -> Fonts { Fonts(theme: theme, from: installedFonts()) }
 
   /// What wakes the loop from any thread.
   public var waker: @Sendable () -> Void {
@@ -120,6 +117,7 @@ public final class Session {
     let first = opened.take(window: &wcap, input: &input, doorbell: &bell)
     guard let wc = wcap, let wsession = try? IPCSession.attach(to: wc), let inputMemory = input else { throw SessionError.noWindow }
     var client = RadharcIPC.WindowClient(session: wsession)
+    fonts = Fonts(theme: theme, from: Session.installedFonts(ns))
     guard let mapping = try? Mapping(inputMemory, length: UInt64(WindowInput.memoryBytes)),
       let c = unsafe InputConsumer(attaching: unsafe mapping.address, size: WindowInput.size)
     else { throw SessionError.noMemory }
