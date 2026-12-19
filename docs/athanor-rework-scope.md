@@ -415,7 +415,13 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   an amd64 hang after `domain_kill`. Still owed from the slice: the per-call status table (`call-statuses.txt`), the lean, reboot, panic and
   release boots (panic's cross-boot record, a stuck report and the debug/release split are kernel work or owner decisions: whether D209's split applies,
   whether OOM is "limit refused, nothing leaked" instead of Croi's watermark).
-- Slice 3 onward not started.
+- Slice 3 done but 3g (branch `athanor` at f70858fa): 3a rc writes files (`>`, `>>`), FDIO writes, removes and reads services without fids, the launcher ends on
+  every `until` service; 3b `ls cat cp mv rm mkdir touch sleep` as one program (`man`, a script command, is not ported); 3c the launcher's tree is the
+  process list (`ps`, `kill`, `reboot`, `poweroff`; `ctl reboot|off` ends every service, then a Trap; ctest `athanor-uefi-boot-reboot` with the
+  harness's `ATHANOR_EXPECT_EXIT`); 3d the plumber (14 checks; it starts no programs yet); 3e the console's `kprint` and `log` (4 checks);
+  3f `bootfsd` serves the image as files and rc starts `/data/bin/NAME` from the volume. 3g is moved into slice 6: the `grant` directive is
+  designed there, with the apps that need more than one client of Radharc (the checks of clipboard, windows-list and factotum come with them).
+- Slice 4 onward not started.
 
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
