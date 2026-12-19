@@ -32,4 +32,3 @@ A program that needs a disk (taisced(4)) mounts the tree at `/dev` and holds no 
 There are no partitions: each disk is one file, and sd(3)'s `ctl` words (`geometry`, `part`, `reread`) are not served.
 A write that is not whole sectors is refused, not completed by reading the rest.
 One request is on the device at a time.
-Starting the boot medium's virtio disk (QEMU's `fat:` drive) beside the data disk made the launcher stall at random on amd64 before devices were started on demand; the cause is not known.

@@ -288,7 +288,7 @@ extension Launch {
                 return j
             }
             guard let at else { throw NodeError.notFound }
-            if start(at) != 0 { lock.withLock { running[at].state = 1 }; throw NodeError.invalid }
+            if lock.withLock({ start(at) }) != 0 { lock.withLock { running[at].state = 1 }; throw NodeError.invalid }
             _ = sys(Call.waitsetWatch, watchSet, running[at].domain, 1, UInt64(at))
             say("started \(words[1])")
             return
@@ -352,14 +352,15 @@ func run(_ started: inout Started) throws -> UInt64 {
     var untilAt = -1, pending = 0
     // Apps are known before anything starts, so a service that starts one asks for something that is there.
     for i in list where !l.all[i].app.isEmpty {
-        l.running.append(Running(manifest: i))
-        l.running[l.running.count - 1].state = 4
+        l.lock.lock(); l.running.append(Running(manifest: i)); l.running[l.running.count - 1].state = 4; l.lock.unlock()
         say("\(l.all[i].service) is an app: \(l.all[i].app)")
     }
     for i in list where l.all[i].app.isEmpty {
+        l.lock.lock()
         l.running.append(Running(manifest: i))
         let at = l.running.count - 1
-        let code = l.start(at)
+        let code = l.start(at)                                  // under the lock: the fault thread reads `running` meanwhile
+        l.lock.unlock()
         if code != 0 { return code }
         if l.all[i].exports { say(l.ready(at) ? "\(l.all[i].service) answers" : "\(l.all[i].service) ended before it answered") }
         say("started \(l.all[i].service)")
