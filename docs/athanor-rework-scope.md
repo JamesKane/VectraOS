@@ -406,7 +406,7 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
 - Unlock without Noise: factotum-based unlock in or out?
 - Warm boot needs a kernel op outside Trap's closed set; the interrupt mechanism (D77's notes in Croi) is undecided.
 
-### 12.5 Progress (2026-12-19, branch `athanor` at 4041bb61)
+### 12.5 Progress (2026-12-19, branch `athanor` at d7f3cd5f)
 
 - Decision (owner, 2026-12-18): Croi is being replaced, so it need not keep working on this branch. Athanor is the kernel `vx` builds and tests
   (arm64 and amd64; rv64 left vx's arches); the `--kernel` switch is dropped.
@@ -468,6 +468,19 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   - 5f, the waivers recorded: devmgr (drivers bind by PCI id in their own programs with `authority 5`; a lease-narrowing op is owed), NVMe, xhci and
     usb-storage, sdhci, virtio-gpu 2D, an rtc driver (and so a set clock), per-client `grant`, the launcher's data race fixed but its stalls not
     root-caused beyond it. `terminal` (Croi's pty/kbdfs multiplexer) is superseded by `vt` (rc in a window) and not ported.
+- Slice 2 and 4g, later (branch at d7f3cd5f; arm64 and amd64 pass `vx test`):
+  - Panic: every kernel stop says `athanor: PANIC: ...`; `athanor.panic=fatal|fault` on the command line makes the kernel stop on purpose
+    (`athanor-uefi-boot-panic`, man 7 panic). An out-of-memory conformance check (memory refused with a status, frames back after close). Still owed: a
+    record that survives a reset, a stuck-core report, and the debug/release split.
+  - 4g warm boot: Trap function 3 (`WARM_BOOT`, request = a header in the caller's memory) stages the kernel ELF and bootfs in frames of their own,
+    checks the ELF, rewrites the handoff (bootfs words, range table, command line, clock, a count of warm boots in word 44) and calls the machine's
+    step (`kernel/src/WarmStop.swift`, `src-amd64/WarmStop.swift`, `arch/*/warm.S`): other cores off (PSCI `CPU_OFF` / `hlt`), wired interrupts masked,
+    a trampoline in RAM's first 64 KiB copies the segments over the kernel (arm64 with the MMU off, amd64 on its own identity tables) and enters. The
+    kernel is ET_EXEC, so nothing is relocated. The launcher ends the services, clears PCI bus mastering and asks; `warmboot [KERNEL BOOTFS [option ...]]`
+    uploads the files through the launcher's `warm/kernel` and `warm/bootfs` nodes. `athanor-uefi-boot-warm` (own images, then images over the link,
+    about 150 s on either arch under TCG). The boot now makes the frame table before it reads bootfs (bootfs may be anywhere); a stray LAPIC tick from
+    the old kernel is ignored by the new. Not done: `vx remote boot` is untried against it, and a cpu session does not survive a warm boot (nothing
+    reconnects).
 - Slice 7 done (branch at 4041bb61; arm64 and amd64 pass `vx test`), as §12.10 designed it:
   - 7a: the Athanor loader profile runs `BootEntryRequest` and `Slots.choose`; harness `ATHANOR_BOOT_IMAGE`, `ATHANOR_VARS`, fixed PCI slots;
     `athanor-uefi-boot-entry`.
