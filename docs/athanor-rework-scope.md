@@ -406,7 +406,7 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
 - Unlock without Noise: factotum-based unlock in or out?
 - Warm boot needs a kernel op outside Trap's closed set; the interrupt mechanism (D77's notes in Croi) is undecided.
 
-### 12.5 Progress (2026-12-19, branch `athanor` at 89a497f8)
+### 12.5 Progress (2026-12-19, branch `athanor` at 4041bb61)
 
 - Decision (owner, 2026-12-18): Croi is being replaced, so it need not keep working on this branch. Athanor is the kernel `vx` builds and tests
   (arm64 and amd64; rv64 left vx's arches); the `--kernel` switch is dropped.
@@ -468,6 +468,22 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   - 5f, the waivers recorded: devmgr (drivers bind by PCI id in their own programs with `authority 5`; a lease-narrowing op is owed), NVMe, xhci and
     usb-storage, sdhci, virtio-gpu 2D, an rtc driver (and so a set clock), per-client `grant`, the launcher's data race fixed but its stalls not
     root-caused beyond it. `terminal` (Croi's pty/kbdfs multiplexer) is superseded by `vt` (rc in a window) and not ported.
+- Slice 7 done (branch at 4041bb61; arm64 and amd64 pass `vx test`), as §12.10 designed it:
+  - 7a: the Athanor loader profile runs `BootEntryRequest` and `Slots.choose`; harness `ATHANOR_BOOT_IMAGE`, `ATHANOR_VARS`, fixed PCI slots;
+    `athanor-uefi-boot-entry`.
+  - 7b: `install` over blkd, DiskTool and Fat32 in process (`user/programs/install`, shared `Fat32Disk` and `InstallPlan`); `athanor-uefi-boot-install`
+    runs three boots of one firmware store (install over the link beside another system, the stick's loader makes the entry, the target boots and
+    its taisced formats the new partition). Found on the way, and fixed: **FrameTable never cleared its lock word**, so a table that landed in low RAM
+    the firmware left dirty hung the boot (amd64 with a bootfs over 27 MiB: the install image's); blkd's disks now share a line and one request is
+    on them at a time. A line has one owner, so a device of another program on the same pin can't start (the install image has no desktop for that
+    reason); sharing a line in the kernel is not designed.
+  - 7c: `update` over Node (`/mnt/esp` by `fatfs --boot`, which finds the partition holding `croi/bootfs.img`; fatfs gains a `status` leaf);
+    `autocommit` is a manifest that runs `update --commit --if-trial` once the services before it are up (no kernel or launcher change; `update.commit=manual`
+    is "leave the manifest out"); `vx update --socket`. `athanor-uefi-boot-install-slots`: five boots of one installed disk (update into slot b on
+    trial and the record; slot b starts and commits; a trial staged and rolled back, then staged with one try and a bootfs that can't come up; that
+    trial fails; the good slot starts and the record says `failed`).
+  - Defaults taken without the owner: `vx install` (Croi's app installer) waived; ESP names stay `\croi\...` and `\EFI\vectra`; update over a clear link
+    is insecure (QEMU only); the ESP is found by its file, so two installed systems on one machine aren't told apart.
 
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
