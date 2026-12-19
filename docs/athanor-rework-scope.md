@@ -442,6 +442,11 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   `athanor-uefi-boot` failure). `vt` is begun (rc in a window over a `dev/cons` node with a line discipline; not yet built into a boot).
   Owed in 6b: deskbar's gauges, Recent lists, Find, drawer and capture lamp; notices; terminal's pty and keyboard path; the `grant` directive;
   popups, menus and resize in `Session`; checks of what is on screen and of input.
+- Notices and `grant` (branch at the notices commit): notices runs (slips, drawer, clipboard into `/data/Clips`), serving one tree whose `post` line
+  names its app. Fable (2026-12-19) advised that per-client grants are not needed for the exit: Athanor's Radharc gives every client all nine grants, a
+  known regression from Croi (least privilege), to land after the boot. The design: a `grant SERVICE a,b,c` directive; the launcher mints a badge with a
+  reserved high half for each client and passes Radharc a `client=` arg per manifest; `IPCService` resolves such a badge's root through a hook; Radharc
+  populates one view per client. A test: a client granted `shell` is refused `clipboard`. Notices' per-client attribution waits for it.
 - Slice 5 and 7 not started; 8 is the exit run.
 
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
