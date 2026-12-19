@@ -346,7 +346,8 @@ The goal: finish the reimplementation so VectraOS runs on Athanor instead of Cro
 desktop (`desktop-test`, 183 checks), taisced on virtio-blk, virtio-input, and V3's first slice (a byte link to the host over virtio-console, in
 the clear; Noise is deferred, so D77 is superseded for that transport only). arm64 passes 13 ctests, amd64 10, the host `AthanorCoreTests` 118.
 Deferred and waived from the exit: IOMMU (VT-d, SMMUv3), rv64, the board, Venus, audio, net beyond the link, TLS, 9gate, swarm, hot reload and
-the SDK, Noise IK.
+the SDK, Noise IK; and (slice 5, §12.9) devmgr, NVMe, xhci and usb-storage, sdhci, virtio-gpu 2D, an rtc driver, per-client `grant`, Croi's
+`terminal` (superseded by `vt`).
 
 ### 12.1 What is missing (survey, 2026-12-18)
 
@@ -405,7 +406,7 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
 - Unlock without Noise: factotum-based unlock in or out?
 - Warm boot needs a kernel op outside Trap's closed set; the interrupt mechanism (D77's notes in Croi) is undecided.
 
-### 12.5 Progress (2026-12-19, branch `athanor` at d7fd93fc)
+### 12.5 Progress (2026-12-19, branch `athanor` at 89a497f8)
 
 - Decision (owner, 2026-12-18): Croi is being replaced, so it need not keep working on this branch. Athanor is the kernel `vx` builds and tests
   (arm64 and amd64; rv64 left vx's arches); the `--kernel` switch is dropped.
@@ -452,7 +453,21 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   launcher: its start loop appended to `running` and wrote its fields while the fault thread read them. `start()` now runs under the launcher's lock
   (the supervise loop already held it); 8 of 8 amd64 boots with both disks started then passed. (A lock taken inside `start()` itself deadlocked a
   restart, since supervise holds it: the callers take it.)
-- Slice 5b onward: 5b disk, 5c fatfs, 5d power, 5e time not started; 7 not started; 8 is the exit run.
+- Slice 5 done (branch at 89a497f8; arm64 and amd64 pass `vx test`):
+  - 5b: blkd reads each disk's GUID table and serves sd(3)'s `ctl` words and a file for each partition; `disk` (the Croi DiskTool, moved to
+    `user/disktool`) edits it. `athanor-uefi-boot-disk`: a disk the host made (`vx disk`, three partitions of other systems' types) is the guest's
+    third (sd2, harness `ATHANOR_DISK2`); over the link `disk` lists it, makes `taisce` in the rest, names and deletes it.
+  - 5c: `fatfs` (FatService rewritten over Athanor's Node server, Fat32 unchanged) serves a partition at `/mnt/esp`; `athanor-uefi-boot-fat` on a
+    variant bootfs (`variant.cmake`): files read and copied over the link, then the host reads the ESP byte for byte and runs `fsck_msdos`.
+  - 5d: taisced keeps its volume in a partition of a disk that has a table; `athanor-uefi-boot-power`: files written, `reboot`, read back,
+    `poweroff`, `vx fsck` clean. Harness `ATHANOR_LINK_ENDS` for a command that ends the guest.
+  - 5e: no `timed`, no service: the loader reads UEFI `GetTime` before ExitBootServices into handoff words 42 and 43, the kernel puts them in
+    the support page (words 4 and 5), `Clock.realtime` adds the counter's time since; `date(1)`; `athanor-uefi-boot-time` (the guest's date is the
+    host's). Nothing sets the clock. The decision was the plan's proposal, taken without the owner (it adds two handoff words and two support-page
+    words; nothing else changes), for review.
+  - 5f, the waivers recorded: devmgr (drivers bind by PCI id in their own programs with `authority 5`; a lease-narrowing op is owed), NVMe, xhci and
+    usb-storage, sdhci, virtio-gpu 2D, an rtc driver (and so a set clock), per-client `grant`, the launcher's data race fixed but its stalls not
+    root-caused beyond it. `terminal` (Croi's pty/kbdfs multiplexer) is superseded by `vt` (rc in a window) and not ported.
 
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
