@@ -428,7 +428,13 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   thread handled (`/svc/launcher/crash`, in memory, the last 32, read over the link by the boot test). Owed, plainly: 4f `vx trace` (Athanor has
   no sampling trace to collect: the trace writer is kernel work still to come), 4g warm boot and `vx remote boot` (the new kernel op: Trap
   `boot(Memory)`), 4h D103's ring option, notes (^C) over the link, crash records on `/data` and with registers and mappings.
-- Slice 5 onward not started.
+- Slice 6a done (branch `athanor` at 70166fca): Kit lost `@MainActor`, async handlers, the key-path `Binding` and the generic `Keyed`, and
+  compiles for Embedded; `KitPlatform` (`kernel-athanor/user/kitplatform`) is one Kit session in one Radharc window (input ring to UICore
+  frame input, two images, presents on credits, `deliver` to hand work to the loop's thread; no resize, popups or menus yet, 10 ms input
+  poll); About, Inspector (the launcher's services as its list), Preferences (the Keyboard area, over `/data/Settings`) and Guide (the pages the
+  image carries) run in windows, checked by `athanor-uefi-boot-apps` on both arches (each says in the log that its window drew). Owed in 6a:
+  checks of what is on screen (Radharc's `pixel`), input checks, popups and menus, resize. The launch waits for linkd's two host sessions.
+- Slice 5 onward not started (6b: notices, deskbar, vt, terminal, tracker, with the `grant` directive).
 
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
