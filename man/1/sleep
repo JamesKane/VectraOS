@@ -30,3 +30,7 @@ trace(8), rc(1)
 # DIAGNOSTICS
 
 The exit string is always empty.
+
+# BUGS
+
+On this system `sleep` takes whole seconds only.

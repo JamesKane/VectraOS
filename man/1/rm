@@ -26,3 +26,7 @@ mkdir(1), mv(1)
 # DIAGNOSTICS
 
 The exit string is the last error, such as `directory not empty`, or empty if each <file> was removed; with `-f`, it is always empty.
+
+# BUGS
+
+On this system `rm` takes `-r` and nothing else; a directory needs `-r` unless it is empty.

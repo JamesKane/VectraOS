@@ -27,3 +27,7 @@ cp(1), rm(1)
 # DIAGNOSTICS
 
 The exit string is `bad usage` for too few names or several moved to what isn't a directory, `failure` if a move failed, and `mv` if a target couldn't be removed to make way, after which nothing more is moved.
+
+# BUGS
+
+On this system `mv` copies the file and then removes it, so a failure between the two leaves both; it takes no flags and does not move directories.

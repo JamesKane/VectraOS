@@ -34,3 +34,5 @@ The exit string is `errors` if a file couldn't be copied, each one reported, suc
 # BUGS
 
 Files have no owners or groups, so `-g` and `-u` do nothing.
+
+On this system `cp` copies whole files to a name or into a directory; it takes no flags, copies no directories and keeps no times.

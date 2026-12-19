@@ -1,0 +1,124 @@
+// [BM] commands: the shell's file commands (ls cat mkdir rm cp mv touch sleep) as one program, installed in the boot image under each name; the
+// command is argv[0] (rc passes the name as typed). They work through the program's namespace (FDIO) and print to the console. Messages follow
+// Plan 9's words; the exit status is 0 or 1. No flags but `ls -l` (names, one a line, with a `d` for a directory) and `rm -r`.
+import FDIO
+import IPC
+import Node
+
+func say(_ text: String) { Log.write(text) }
+
+func word(_ e: FSError) -> String {
+    switch e {
+    case .notFound: return "file does not exist"
+    case .notDirectory: return "not a directory"
+    case .isDirectory: return "is a directory"
+    case .badDescriptor: return "bad descriptor"
+    case .io: return "i/o error"
+    case .noMount: return "no file system there"
+    }
+}
+
+func absolute(_ path: String, _ pwd: String) -> String {
+    if path.utf8.first == UInt8(ascii: "/") { return path }
+    return pwd.utf8.last == UInt8(ascii: "/") ? pwd + path : pwd + "/" + path
+}
+
+func contents(_ path: String) throws(FSError) -> [UInt8] {
+    let fd = try FS.open(path)
+    var out: [UInt8] = []
+    while true {
+        let chunk: [UInt8]
+        do throws(FSError) { chunk = try FS.read(fd, max: 4096) } catch { FS.close(fd); throw error }
+        if chunk.isEmpty { break }
+        out += chunk
+    }
+    FS.close(fd)
+    return out
+}
+
+func baseName(_ path: String) -> String {
+    var last = path
+    var i = path.startIndex
+    var from = path.startIndex
+    while i < path.endIndex { if path[i] == "/" { from = path.index(after: i) }; i = path.index(after: i) }
+    last = String(path[from...])
+    return last
+}
+
+func removeAll(_ path: String) throws(FSError) {
+    if FS.isDirectory(path) {
+        for name in try FS.list(path) { try removeAll(path + "/" + name) }
+    }
+    try FS.remove(path)
+}
+
+func run(_ startup: UInt64) throws(Status) -> UInt64 {
+    var started = try Startup.run(at: startup)
+    var i = 0
+    while i < started.names.count {
+        if let h = started.take(HandleType.nsDir, argument: UInt32(i)) { try FS.mount(started.names[i], h) }
+        i += 1
+    }
+    guard let argv0 = started.args.first else { return 1 }
+    let name = baseName(argv0)
+    var args = Array(started.args.dropFirst())
+    let pwd = "/"
+    var flags: [String] = []
+    while let f = args.first, f.utf8.first == UInt8(ascii: "-"), f.utf8.count > 1 { flags.append(f); args.removeFirst() }
+    var failed = false
+    func fail(_ path: String, _ e: FSError) { say(name + ": " + path + ": " + word(e) + "\n"); failed = true }
+    switch name {
+    case "cat":
+        for a in args {
+            do throws(FSError) { say(String(decoding: try contents(absolute(a, pwd)), as: UTF8.self)) } catch { fail(a, error) }
+        }
+    case "ls":
+        let long = flags.contains("-l")
+        for a in args.isEmpty ? ["."] : args {
+            let p = a == "." ? pwd : absolute(a, pwd)
+            do throws(FSError) {
+                if FS.isDirectory(p) {
+                    for n in try FS.list(p).sorted() { say((long ? (FS.isDirectory(p + "/" + n) ? "d " : "- ") : "") + n + "\n") }
+                } else if FS.exists(p) { say(a + "\n") } else { throw .notFound }
+            } catch { fail(a, error) }
+        }
+    case "mkdir":
+        for a in args { do throws(FSError) { try FS.makeDirectory(absolute(a, pwd)) } catch { fail(a, error) } }
+    case "touch":
+        for a in args { let p = absolute(a, pwd); if !FS.exists(p) { do throws(FSError) { try FS.writeFile(p, []) } catch { fail(a, error) } } }
+    case "rm":
+        let all = flags.contains("-r")
+        for a in args {
+            let p = absolute(a, pwd)
+            do throws(FSError) { if all { try removeAll(p) } else { try FS.remove(p) } } catch { fail(a, error) }
+        }
+    case "cp", "mv":
+        guard args.count >= 2 else { say("usage: " + name + " from ... to\n"); return 1 }
+        let to = absolute(args[args.count - 1], pwd)
+        let toDirectory = FS.isDirectory(to)
+        guard args.count == 2 || toDirectory else { say(name + ": " + args[args.count - 1] + ": not a directory\n"); return 1 }
+        for a in args.dropLast() {
+            let from = absolute(a, pwd)
+            let target = toDirectory ? to + "/" + baseName(from) : to
+            do throws(FSError) {
+                try FS.writeFile(target, try contents(from))
+                if name == "mv" { try FS.remove(from) }
+            } catch { fail(a, error) }
+        }
+    case "sleep":
+        var seconds: Int64 = 0
+        for b in (args.first ?? "0").utf8 { guard b >= 48, b <= 57 else { say("usage: sleep seconds\n"); return 1 }; seconds = seconds * 10 + Int64(b - 48) }
+        sleep(until: Clock.monotonic() + seconds * 1_000_000_000)
+    default:
+        say(name + ": not a command\n")
+        return 1
+    }
+    return failed ? 1 : 0
+}
+
+@_cdecl("user_main")
+public func userMain(_ startup: UInt64, _ unused: UInt64) {
+    var code: UInt64 = 0
+    do { code = try run(startup) } catch { code = 0xe000 | UInt64(error.rawValue) }
+    Process.exit(code)
+}
