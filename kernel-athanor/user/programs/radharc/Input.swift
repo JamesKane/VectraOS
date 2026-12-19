@@ -26,7 +26,7 @@ func startInput(_ state: State, _ kit: KeyboardKit) -> String {
   let width = state.scene.width, height = state.scene.height
   let summary = (haveKeys ? "keys /dev/kbd" : "no keys") + ", " + (havePointer ? "pointer /dev/mouse" : "no pointer")
   _ = try? Thread.spawn {
-    let keyboard = Keyboard()
+    let keyboard = kit.keyboard
     keyboard.kbdOpen = 1
     var pointers = ranges.map { PointerReport(rangeX: $0.x, rangeY: $0.y) }
     let decoder = kit.decoder
@@ -37,7 +37,7 @@ func startInput(_ state: State, _ kit: KeyboardKit) -> String {
       for (who, e) in batch {
         if e.type == InputEvent.key, e.value == 0 || e.value == 1, !PointerReport.isButton(e.code) {
           let usage = KeyboardUsage.of(evdev: e.code)
-          if usage != 0 { keyboard.usage(usage, down: e.value == 1) }
+          if usage != 0 { kit.keyLock.withLock { _ in keyboard.usage(usage, down: e.value == 1) } }
         }
         let records = pointers[who].take(type: e.type, code: e.code, value: e.value)
         if !records.isEmpty {

@@ -6,6 +6,9 @@
 public enum Process {
     nonisolated(unsafe) static var ownRaw: UInt64 = 0
     nonisolated(unsafe) static var schedRaw: UInt64 = 0
+    nonisolated(unsafe) static var epochValue: UInt64 = 0
+    /// Which start of its service this is (the launcher counts them, from 1; 0 when no launcher started it).
+    public static var epoch: UInt64 { epochValue }
     /// The Domain handle of this program (its parent made it and sent it at startup), borrowed: do not close.
     public static var own: UInt64 { ownRaw }
     public static var sched: UInt64 { schedRaw }

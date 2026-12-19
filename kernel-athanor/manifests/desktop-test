@@ -6,3 +6,4 @@ until
 mount /svc/windows radharc
 mount /data taisced
 mount /mnt/console console
+mount /mnt/flaky flaky

@@ -35,6 +35,7 @@ struct Running {
     var manifest: Int
     var domain: UInt64 = 0
     var endpoint: UInt64 = 0          // the service's endpoint (the launcher's handle, REPLY|MANAGE|CALL|GRANT)
+    var starts: UInt64 = 0            // how many times it has been started: the epoch of its badges
     var state = 0                     // 0 running, 1 ended for good, 2 left failed
     var times: [UInt64] = []          // when it ended, within the restart window
 }
@@ -131,6 +132,8 @@ final class Launch {
         running[at].domain = child.domain
         var block = StartupBuilder()
         block.args = [m.service] + m.args
+        running[at].starts += 1
+        block.add(HandleType.epoch, raw: running[at].starts)
         do throws(Status) {
             var served: UInt64 = 0
             if m.exports {

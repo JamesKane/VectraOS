@@ -10,7 +10,7 @@
 
 public enum HandleType {
     public static let fd: UInt32 = 1, nsDir: UInt32 = 2, bootfs: UInt32 = 3, status: UInt32 = 4, user0: UInt32 = 5
-    public static let domainSelf: UInt32 = 6, schedContext: UInt32 = 7, log: UInt32 = 8
+    public static let domainSelf: UInt32 = 6, schedContext: UInt32 = 7, log: UInt32 = 8, epoch: UInt32 = 9
     public static func info(_ type: UInt32, _ argument: UInt32 = 0) -> UInt32 { type & 0xffff | argument << 16 }
 }
 
@@ -103,6 +103,11 @@ public enum Startup {
         var i: UInt64 = 0
         while i < count {
             s.infos.append(ld32(address + table + 16 * i)); s.raws.append(load64(address + table + 16 * i + 8)); i += 1
+        }
+        var kept = 0
+        while kept < s.infos.count {                                  // the epoch is a number, not a handle
+            if s.infos[kept] == HandleType.info(HandleType.epoch) { Process.epochValue = s.raws[kept]; s.raws[kept] = 0 }
+            kept += 1
         }
         func list(_ countAt: UInt64, _ offsetAt: UInt64) throws(Status) -> [String] {
             var out: [String] = []

@@ -36,6 +36,13 @@ public final class IPCService {
   var sinks: [IPCEventSink?] = []
   /// Guards the tables against `connection(for:)`, which other threads call (a render thread sending an event): the serve thread alone changes them, and holds it while it does.
   let tableLock = Lock()
+  /// This instance's epoch (Process.epoch: the launcher's count of the starts of this service): the high half of every badge value it mints, so a
+  /// badge a client holds from a former instance is refused here and never taken for a session of this one.
+  public let epoch: UInt64 = Process.epoch
+
+  func wire(_ id: Int) -> UInt64 { epoch << 32 | UInt64(id + 1) }
+  /// The table's value of a badge that came in: 0 for none, nil for another instance's.
+  func local(_ badge: UInt64) -> UInt64? { badge == 0 ? 0 : (badge >> 32 == epoch ? badge & 0xffff_ffff : nil) }
 
   public init(endpoint: consuming Handle, rootNode: UInt64 = 0) { self.endpoint = endpoint; self.rootNode = rootNode; IPCService.current = self }
 
@@ -57,7 +64,7 @@ public final class IPCService {
   public func mint(node: UInt64) throws(Status) -> Handle {
     tableLock.lock(); defer { tableLock.unlock() }
     let id = allocate()
-    let badge = try Endpoint.badge(endpoint, value: UInt64(id + 1))
+    let badge = try Endpoint.badge(endpoint, value: wire(id))
     kinds[id] = 2; nodes[id] = node
     return badge
   }
@@ -72,16 +79,17 @@ public final class IPCService {
         continue
       }
       if got.fromKernel {                                                     // BADGE_GONE: the badge's last handle closed
-        if got.tag == 1 { end(badge: got.badge) }
+        if got.tag == 1, let b = local(got.badge) { end(badge: b) }
         continue
       }
+      guard let badge = local(got.badge) else { refuse(got.token, IPCTag.noSession, &m); continue }   // a former instance's
       switch got.tag {
-      case 1: attach(&m, got.token, badge: got.badge)
+      case 1: attach(&m, got.token, badge: badge)
       case IPCTag.inline, IPCTag.memory:
-        guard let id = session(of: got.badge) else { refuse(got.token, IPCTag.noSession, &m); continue }
+        guard let id = session(of: badge) else { refuse(got.token, IPCTag.noSession, &m); continue }
         let region = IPCRegion(base: bases[id], size: sizes[id])
         guard let request = unpack(&m, tag: got.tag, region: region) else { refuse(got.token, IPCTag.malformed, &m); continue }
-        ipcCurrent = IPCContext(session: got.badge, node: nodes[id])
+        ipcCurrent = IPCContext(session: badge, node: nodes[id])
         do throws(IPCError<Never>) { try server.handle(request, token: got.token, region: region) } catch {}
         ipcAfterServe?()
       default:
@@ -123,7 +131,7 @@ public final class IPCService {
     guard let base = try? Memory.map(memory, length: m[1] + IPCEventRing.bytes, Prot.read | Prot.write) else { refuse(token, IPCTag.noSession, &m); return }
     tableLock.lock()
     let id = allocate()
-    guard let session = try? Endpoint.badge(endpoint, value: UInt64(id + 1)) else {
+    guard let session = try? Endpoint.badge(endpoint, value: wire(id)) else {
       tableLock.unlock()
       try? Memory.unmap(base, length: m[1] + IPCEventRing.bytes)
       refuse(token, IPCTag.noSession, &m)

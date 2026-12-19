@@ -842,6 +842,9 @@ final class KeyboardKit: @unchecked Sendable {
   let bell: Counter
   /// /dev/kbd's decoder, which a new layout's keymap moves.
   let decoder = Locked(KeyboardDecoder())
+  /// kbdfs's keyboard, in this process: the input thread feeds it keys, and a layout change swaps its map under `keyLock`.
+  let keyboard = Keyboard()
+  let keyLock = Locked(0)
 
   init() throws(Status) { bell = try Counter.create() }
 
@@ -874,13 +877,12 @@ final class KeyboardKit: @unchecked Sendable {
     state.lock.withLock { repeating.set(delayMs: Int(delay), rate: Int(rate)) }
     let name = Settings.value(Settings.layout, ns).string ?? "us"
     guard !same(name, layout) else { return }
-    guard ns.writeText("/dev/layout", name), let text = ns.readText("/dev/kbmap") else {
-      print("radharc: keyboard: kbdfs won't take the layout '\(name)'")
-      return
+    let map: Keymap = keyLock.withLock { _ in
+      guard keyboard.setLayout(name) else { return Keymap.us }
+      return keyboard.map
     }
-    var map = Keymap()
-    guard map.apply(text) else {
-      print("radharc: keyboard: can't read kbdfs's keymap")
+    guard same(keyboard.layout, name) else {
+      print("radharc: keyboard: kbdfs won't take the layout '\(name)'")
       return
     }
     decoder.withLock { $0.use(map) }

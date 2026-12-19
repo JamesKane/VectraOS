@@ -144,6 +144,7 @@ func run(_ started: inout Started) throws(Status) {
   pointerChecks(ns, &ring, bell)
   promptChecks(ns, screen: (Int(screen?.width ?? 0), Int(screen?.height ?? 0)), &ring, bell)
   consoleChecks(ns)
+  restartChecks(ns)
   clipboardChecks(ns, &ring, bell)
   frameChecks(ns, &compositor, &ring, bell, &window, screen: (Int(screen?.width ?? 0), Int(screen?.height ?? 0)))
   mailboxChecks(ns, &compositor)

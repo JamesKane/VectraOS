@@ -260,6 +260,8 @@ public struct IPCClientConnection: ~Copyable {
       let handles = tailHandles(m)
       guard UInt64(n) <= session.region.half else { for h in handles { close(raw: h) }; throw .wire(.truncated) }
       return IPCMessage(bytes: copyOut(from: session.region.base + session.region.half, count: n), handles: handles)
+    case IPCTag.noSession:
+      throw .transport(.stale)                                         // the service's session ended: a restarted service refuses the old one's
     default:
       throw .transport(.invalid)
     }

@@ -459,6 +459,35 @@ func keyboardRepeatChecks(_ ns: Namespace, _ ring: inout InputConsumer, _ bell: 
   _ = Settings.set(Settings.repeatDelay, .int(500), ns)
   _ = Settings.set(Settings.repeatRate, .int(30), ns)
   check(until { keyboard().prefix(2) == [500, 30] }, "the defaults again")
+
+  // The layout: the same key, another character. QEMU's `y` is the key at usage 0x1C; shift is held around the shifted ones.
+  func typed(_ lines: [String], want: @escaping (InputEvent) -> Bool) -> InputEvent? {
+    var got: InputEvent? = nil
+    for l in lines { print("qemu: \(l)") }
+    _ = waitFor(&ring, bell, seconds: 20) { e in
+      guard e.kind == .keyDown, e.flags & InputEvent.isRepeat == 0, want(e) else { return false }
+      got = e
+      return true
+    }
+    _ = waitFor(&ring, bell, seconds: 1) { _ in false }
+    return got
+  }
+  func layout(_ name: String) -> Bool {
+    let status = Array(("keyboard " + name + " ").utf8)
+    return Settings.set(Settings.layout, .string(name), ns)
+      && until { Array((ns.readText("/svc/windows/status") ?? "").utf8).split(separator: 0x0A).contains { $0.starts(with: status) } }
+  }
+  let us = typed(["sendkey y"]) { $0.code == 0x1C }
+  check(us?.character == 0x79 && us?.ax == 0x79, "US: the key at usage 0x1C gives y")
+  check(layout("de"), "German chosen: Radharc is on it")
+  let de = typed(["sendkey y"]) { $0.code == 0x1C }
+  check(de?.character == 0x7A && de?.ax == 0x7A, "German: the same key gives z")
+  check(layout("uk"), "British chosen")
+  let pound = typed(["keydown shift", "sendkey 3", "keyup shift"]) { $0.code == 0x20 }
+  check(pound?.ax == 0xA3, "British: shift-3 types the pound sign")
+  check(layout("us"), "US chosen again")
+  let back = typed(["keydown shift", "sendkey 3", "keyup shift"]) { $0.code == 0x20 }
+  check(back?.ax == 0x23, "US: shift-3 types #")
 }
 
 /// The data volume (`\/data`) under Settings: a setting stored comes back, from the volume's attributes, and a watch on the folder hears of it.
@@ -944,4 +973,25 @@ func snapshot(_ ns: Namespace) -> Snapshot? {
     let m = try? Mapping(f.image, length: UInt64(Int(f.stride) * Int(f.height)), writable: false)
   else { return nil }
   return Snapshot(mapping: m, width: Int(f.width), height: Int(f.height), stride: Int(f.stride), serial: f.serial)
+}
+
+/// A restarted service (the launcher's `flaky`, restart on-failure): the same mount reads the new instance, whose epoch is the next, and the
+/// old session's badge is refused by it rather than taken for one of its own.
+func restartChecks(_ ns: Namespace) {
+  func epoch() -> Int? {
+    guard let t = ns.readText("/mnt/flaky/epoch") else { return nil }
+    var n = 0
+    for b in t.utf8 { if b >= 0x30 && b <= 0x39 { n = n * 10 + Int(b - 0x30) } }
+    return n
+  }
+  let first = epoch()
+  check(first != nil && first! > 0, "the service answers, with its epoch")
+  check((try? ns.writeText("/mnt/flaky/die", "now")) != nil, "it is told to end")
+  var second: Int? = nil
+  let deadline = Clock.monotonic() + 60_000_000_000
+  while Clock.monotonic() < deadline {
+    if let e = epoch(), e != first { second = e; break }
+    sleep(until: Clock.monotonic() + 50_000_000)
+  }
+  check(second != nil && second! == first! + 1, "the same mount reaches the restarted service: the next epoch")
 }

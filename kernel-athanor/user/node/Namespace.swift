@@ -93,16 +93,23 @@ public final class Namespace {
     } catch { throw .transport(error) }
   }
 
-  /// Runs `body` on the mount's session.
+  /// Runs `body` on the mount's session. A service that was restarted refuses the old session (stale): the session is dropped and made again,
+  /// once, and `body` runs on the new one.
   func with<R: ~Copyable>(_ mount: Mount, _ body: (inout NodeIPC.NodeClient) throws(NodeIPC.NodeClient.Failure) -> R) throws(NamespaceError) -> R {
-    try session(mount)
-    var client = mount.client.take()!
-    var result: R? = nil
-    var failure: NodeIPC.NodeClient.Failure? = nil
-    do throws(NodeIPC.NodeClient.Failure) { result = try body(&client) } catch { failure = error }
-    mount.client = consume client
-    if let failure { throw NamespaceError(failure) }
-    return result.take()!
+    var again = true
+    while true {
+      try session(mount)
+      var client = mount.client.take()!
+      var result: R? = nil
+      var failure: NodeIPC.NodeClient.Failure? = nil
+      do throws(NodeIPC.NodeClient.Failure) { result = try body(&client) } catch { failure = error }
+      mount.client = consume client
+      if let failure {
+        if again, case .transport(.stale) = failure { mount.client = nil; again = false; continue }
+        throw NamespaceError(failure)
+      }
+      return result.take()!
+    }
   }
 
   /// A client of the node at `path`, on a session of its own.

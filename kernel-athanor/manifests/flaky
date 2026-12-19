@@ -1,0 +1,5 @@
+# A fixture: a tree service that ends itself when told, and is restarted; the desktop-test reads it through the same mount before and after.
+service flaky
+program athanor/flaky
+export
+restart on-failure
