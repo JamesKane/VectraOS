@@ -85,14 +85,18 @@ public final class Volume {
   /// A Node client of `path`.
   func node(_ path: String) throws(TrackerError) -> NodeIPC.NodeClient {
     do throws(IPCError<NodeIPC.NodeError>) {
-      return NodeIPC.NodeClient(channel: try root.walk(to: path))
+      return try NodeIPC.NodeClient(capability: try root.walk(to: path))
     } catch {
       throw TrackerError(error)
     }
   }
 
   func directory(_ path: String) throws(TrackerError) -> FsIPC.DirectoryClient {
-    FsIPC.DirectoryClient(channel: try node(path).takeChannel())
+    do throws(NodeIPC.NodeClient.Failure) {
+      return try root.directory(path)
+    } catch {
+      throw TrackerError(error)
+    }
   }
 
   // MARK: Listing and watching
@@ -158,7 +162,7 @@ public final class Volume {
     var client: NodeIPC.NodeClient
 
     /// Its channel, to wait on (readable: changes to take).
-    public func withChannel<R>(_ body: (borrowing Handle) -> R) -> R { body(client.connection.channel) }
+    public func withChannel<R>(_ body: (borrowing Handle) -> R) -> R { body(client.connection.session.signal) }
 
     /// The changes that have come (none if none), waiting until
     /// `deadline` for the first.
@@ -433,24 +437,5 @@ public final class Volume {
 extension Volume.Listing {
   /// What `next` reads first: the whole listing from wholeListing's VMO, or
   /// nil (an older service, or no memory for it).
-  mutating func whole() -> [Entry]? {
-    guard let vmo = try? directory.wholeListing(attributes: attributes), let size = try? VMO.size(vmo),
-      size > 0, let m = try? VMO.map(vmo, length: (size + 4095) & ~4095, writable: false),
-      let r = ListingVMO.Reader(m.read(at: 0, count: size))
-    else { return nil }
-    let names = r.names
-    var out: [Entry] = []
-    out.reserveCapacity(r.count)
-    for i in 0..<r.count {
-      let e = r.entry(i)
-      var attributes: [String: AttributeValue] = [:]
-      for a in e.attributes {
-        let (n, kind, value) = r.attribute(a)
-        if let v = AttributeValue(kind: kind, value: Array(r.bytes[value])) { attributes[names[n]] = v }
-      }
-      out.append(Entry(name: String(decoding: r.bytes[e.name], as: UTF8.self), node: e.node, isDirectory: e.kind == 2,
-                       size: e.size, modified: e.modified, attributes: attributes))
-    }
-    return out
-  }
+  mutating func whole() -> [Entry]? { nil }
 }

@@ -8,7 +8,6 @@
 
 import Kit
 import Node
-import Synchronization
 import Sys
 import Tracker
 import UICore
@@ -36,7 +35,7 @@ public final class ChooserView: App {
     init(_ l: consuming Volume.Listing) { listing = l }
   }
   var pending: Pending?
-  let inbox = Mutex<[NodeIPC.Change]>([])
+  let inbox = Locked<[NodeIPC.Change]>([])
   var untyped: [String] = []
   public var message: String?
   var reveal: Int?

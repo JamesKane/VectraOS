@@ -223,3 +223,10 @@ extension FsIPC.DirectoryClient {
     self.init(session: try IPCSession.attach(to: capability))
   }
 }
+
+extension FsIPC.LiveQueryClient {
+  /// A client of the live query a capability names.
+  public init(connect capability: consuming Handle) throws(Status) {
+    self.init(session: try IPCSession.attach(to: capability))
+  }
+}

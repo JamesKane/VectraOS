@@ -52,7 +52,7 @@ extension Volume {
     var read = 0
 
     /// Its channel, to wait on (readable: changes to take).
-    public func withChannel<R>(_ body: (borrowing Handle) -> R) -> R { body(client.connection.channel) }
+    public func withChannel<R>(_ body: (borrowing Handle) -> R) -> R { body(client.connection.session.signal) }
 
     /// The changes that have come (none if none), waiting until
     /// `deadline` for the first.
@@ -75,7 +75,12 @@ extension Volume {
   /// Runs `text` live over the volume (a scan where no index serves it).
   public func live(_ text: String) throws(TrackerError) -> LiveQuery {
     do throws(IPCError<FsIPC.FsError>) {
-      return LiveQuery(client: FsIPC.LiveQueryClient(channel: try root.live(text, scan: true)))
+      let cap = try root.live(text, scan: true)
+      do throws(Status) {
+        return LiveQuery(client: try FsIPC.LiveQueryClient(connect: cap))
+      } catch {
+        throw .transport(error)
+      }
     } catch {
       if case .remote(.badQuery) = error { throw .badQuery }
       throw TrackerError(error)

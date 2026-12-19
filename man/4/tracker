@@ -70,4 +70,6 @@ fs(4), taisce(4), query(6), codecs(2), settings(2), kit(2), sdk(2), radharc(4), 
 
 # BUGS
 
+It opens one window, on the data volume's root: folders, queries and the desktop open no more windows, there are no add-ons, and files are not routed to the plumber.
+The thread that feeds a window looks at its channel every 100 ms, and a folder's listing comes in batches, not as one shared memory.
 Dragging an icon moves it within its spatial canvas, not yet between two folder windows.

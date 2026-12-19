@@ -170,7 +170,7 @@ public struct IPCSession: ~Copyable {
   public let badge: Handle
   public let region: IPCRegion
   /// The service's events: the ring at the end of the session Memory and the Signal the service raises (bit 0) after writing one.
-  let signal: Handle
+  public let signal: Handle
   let ring: UInt64
 
   init(badge: consuming Handle, region: IPCRegion, signal: consuming Handle, ring: UInt64) { self.badge = badge; self.region = region; self.signal = signal; self.ring = ring }

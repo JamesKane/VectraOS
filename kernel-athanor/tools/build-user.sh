@@ -14,7 +14,7 @@ case "$arch" in
 esac
 ipc=0; echo=0; node=0; fdio=0; rcmod=0; virtio=0
 case "$prog" in hwprobe|blkprobe|taisced|inputprobe|radharc|linkd) virtio=1 ;; esac
-case "$prog" in echod|echocall|echocount) ipc=1; echo=1 ;; dispatchtest) ipc=1 ;; nodeprobe|nodesrv|nodeget|flaky|launcher) ipc=1; node=1 ;; cat|commands|plumbprobe|logprobe|bootfsd|about|inspector|preferences|guide) ipc=1; node=1; fdio=1 ;; rc) ipc=1; node=1; fdio=1; rcmod=1 ;; esac
+case "$prog" in echod|echocall|echocount) ipc=1; echo=1 ;; dispatchtest) ipc=1 ;; nodeprobe|nodesrv|nodeget|flaky|launcher) ipc=1; node=1 ;; cat|commands|plumbprobe|logprobe|bootfsd|about|inspector|preferences|guide|tracker) ipc=1; node=1; fdio=1 ;; rc) ipc=1; node=1; fdio=1; rcmod=1 ;; esac
 case "$prog" in userboot) mains=("$here/user/userboot/Main.swift") ;; radharc|desktop-test|taisced|linkd) mains=("$here/user/programs/$prog"/*.swift) ;; *) mains=("$here/user/programs/$prog/Main.swift") ;; esac
 lib="$here/user/lib"
 sys="$here/user/sys"
@@ -53,8 +53,8 @@ fi
 plugin="$here/../.build/debug/AthIPCMacros"
 [ -x "$plugin" ] || plugin="$(cd "$here/.." && pwd)/.build/debug/AthIPCMacros"
 plugargs=(-load-plugin-executable "$plugin#AthIPCMacros")
-gfx=0; case "$prog" in gfxprobe|radharc|desktop-test|console|about|inspector|preferences|guide) gfx=1 ;; esac
-case "$prog" in radharc|desktop-test|taisced|console|plumber|bootfsd|linkd|about|inspector|preferences|guide) ipc=1; node=1 ;; esac
+gfx=0; case "$prog" in gfxprobe|radharc|desktop-test|console|about|inspector|preferences|guide|tracker) gfx=1 ;; esac
+case "$prog" in radharc|desktop-test|taisced|console|plumber|bootfsd|linkd|about|inspector|preferences|guide|tracker) ipc=1; node=1 ;; esac
 mod() { "$tc/swiftc" "${flags[@]}" "${plugargs[@]}" -I "$tmp" -module-name "$1" -emit-module -emit-module-path "$tmp/$1.swiftmodule" -c $(find "$here/../$2" -name "*.swift" | sort) -o "$tmp/$(echo $1 | tr A-Z a-z).o"; objs+=("$tmp/$(echo $1 | tr A-Z a-z).o"); }
 if [ "$gfx" = 1 ]; then
   # The text and UI stack, as the same sources the Croi build compiles (tier 0): pure code over arrays, no Sys; order is the dependency order.
@@ -79,17 +79,18 @@ if [ "$ipc" = 1 ]; then
   if [ "$node" = 1 ]; then
     "$tc/swiftc" "${flags[@]}" -I "$tmp" -load-plugin-executable "$plugin#AthIPCMacros" -module-name Node -emit-module -emit-module-path "$tmp/Node.swiftmodule" -c ${ATH_NODE_FILES:-"$here"/user/node/*.swift} -o "$tmp/node.o"
     objs+=("$tmp/node.o")
-    if [ "$prog" = radharc ] || [ "$prog" = desktop-test ] || [ "$prog" = console ] || [ "$prog" = about ] || [ "$prog" = inspector ] || [ "$prog" = preferences ] || [ "$prog" = guide ]; then mod Ring lib/ring/Ring; mod Kbdfs services/kbdfs/lib; mod InputDevice drivers/input/lib; mod Console services/console/lib; mod Fs kernel-athanor/user/fs; mod Settings kernel-athanor/user/settings; mod Radharc kernel-athanor/user/radharc/lib; fi
+    if [ "$prog" = radharc ] || [ "$prog" = desktop-test ] || [ "$prog" = console ] || [ "$prog" = about ] || [ "$prog" = inspector ] || [ "$prog" = preferences ] || [ "$prog" = guide ] || [ "$prog" = tracker ]; then mod Ring lib/ring/Ring; mod Kbdfs services/kbdfs/lib; mod InputDevice drivers/input/lib; mod Console services/console/lib; mod Fs kernel-athanor/user/fs; mod Settings kernel-athanor/user/settings; mod Radharc kernel-athanor/user/radharc/lib; fi
     if [ "$prog" = about ]; then mod Kit ui/kit/lib; mod AboutApp shell/about/app; fi
     if [ "$prog" = inspector ]; then mod Kit ui/kit/lib; mod InspectorApp shell/inspector/app; fi
     if [ "$prog" = preferences ]; then mod Kit ui/kit/lib; mod PreferencesApp shell/preferences/app; fi
     if [ "$prog" = guide ]; then mod Kit ui/kit/lib; mod Directives system/directives/lib; mod Guide system/guide/lib; mod GuideViewer shell/guide/lib; mod GuideApp shell/guide/app; fi
+    if [ "$prog" = tracker ]; then mod Kit ui/kit/lib; mod Codecs codecs/lib; mod Tracker shell/tracker/lib; mod TrackerApp shell/tracker/app; fi
     if [ "$prog" = taisced ]; then mod Fs kernel-athanor/user/fs; fi
     if [ "$fdio" = 1 ]; then
       "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name FDIO -emit-module -emit-module-path "$tmp/FDIO.swiftmodule" -c "$here"/user/fdio/*.swift -o "$tmp/fdio.o"
       objs+=("$tmp/fdio.o")
     fi
-    if [ "$prog" = about ] || [ "$prog" = inspector ] || [ "$prog" = preferences ] || [ "$prog" = guide ]; then mod KitPlatform kernel-athanor/user/kitplatform/lib; fi
+    if [ "$prog" = about ] || [ "$prog" = inspector ] || [ "$prog" = preferences ] || [ "$prog" = guide ] || [ "$prog" = tracker ]; then mod KitPlatform kernel-athanor/user/kitplatform/lib; fi
     if [ "$rcmod" = 1 ]; then
       "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name Rc -emit-module -emit-module-path "$tmp/Rc.swiftmodule" -c "$here"/../shell/rc/lib/*.swift -o "$tmp/rc.o"
       objs+=("$tmp/rc.o")

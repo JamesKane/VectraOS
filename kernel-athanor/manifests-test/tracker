@@ -1,0 +1,6 @@
+# Tracker in a window: the data volume's root.
+service tracker
+program athanor/tracker
+stack 256
+mount /svc/windows radharc
+mount /data taisced

@@ -10,7 +10,6 @@
 
 import Fs
 import Node
-import Synchronization
 import Sys
 import Tracker
 
@@ -32,36 +31,25 @@ final class Handed<T>: @unchecked Sendable {
 }
 
 public final class Feed: Sendable {
-  let port: UInt32
-  let stopping = Atomic<Bool>(false)
+  let stopping = Locked<Bool>(false)
   /// A query's text to run and its generation (the latest asked).
-  let wanted = Mutex<(text: String, generation: UInt64)?>(nil)
-  static let changesKey: UInt64 = 1, wordKey: UInt64 = 2
+  let wanted = Locked<(text: String, generation: UInt64)?>(nil)
+  /// How long the thread waits on its channel before it looks at what the window asked, nanoseconds.
+  static let poll: UInt64 = 100_000_000
 
-  init() throws(Status) { port = try Port.create().release() }
+  init() throws(Status) {}
 
-  deinit { _ = Handle(raw: port) }
-
-  func word() { withPort { p in try? Port.queue(p, Packet(key: Self.wordKey)) } }
-
-  /// The port, borrowed (it stays the feed's).
-  func withPort<R>(_ body: (borrowing Handle) -> R) -> R {
-    let h = Handle(raw: port)
-    let r = body(h)
-    _ = h.release()
-    return r
+  /// Waits for the channel's changes, or the poll's end.
+  static func wait(_ h: borrowing Handle) {
+    _ = try? Signal.wait(h, mask: 1, deadline: UInt64(Clock.monotonic()) + poll)
   }
 
   /// Stops the thread (its channel closes with it).
-  public func stop() {
-    stopping.store(true, ordering: .sequentiallyConsistent)
-    word()
-  }
+  public func stop() { stopping.withLock { $0 = true } }
 
   /// A query's text to run (again), its changes tagged `generation`.
   public func run(_ text: String, generation: UInt64) {
     wanted.withLock { $0 = (text, generation) }
-    word()
   }
 
   /// A folder's feed: `volume`'s watch on `path`, into `window`.
@@ -71,18 +59,13 @@ public final class Feed: Sendable {
     let feed = try Feed()
     // Watching from now (before the thread runs: a change made meanwhile
     // would be missed), the watch handed to the thread with its volume.
-    guard let watch = try? volume.watch(path) else { throw .badState }
+    guard let watch = try? volume.watch(path) else { throw .invalid }
     let handed = Handed((volume, WatchBox(watch)))
     _ = try Thread.spawn {
       guard let (v, box) = handed.take(), var watch = box.take() else { return }
       _ = v
-      while !feed.stopping.load(ordering: .sequentiallyConsistent) {
-        feed.withPort { port in
-          watch.withChannel { h in
-            try? h.bind(port: port, key: Feed.changesKey, signals: Signals.readable | Signals.peerClosed, persistent: false)
-          }
-        }
-        guard let p = feed.withPort({ port in try? Port.wait(port) }), p.key == Feed.changesKey else { continue }
+      while !feed.stopping.withLock({ $0 }) {
+        watch.withChannel { h in Feed.wait(h) }
         let changes = watch.changes()
         if !changes.isEmpty {
           window.deliver(changes)
@@ -104,7 +87,7 @@ public final class Feed: Sendable {
       guard let v = handed.take() else { return }
       var generation: UInt64 = 0
       var live: Volume.LiveQuery? = nil
-      while !feed.stopping.load(ordering: .sequentiallyConsistent) {
+      while !feed.stopping.withLock({ $0 }) {
         // A new run asked: the old live query goes (its channel closes).
         if let w = feed.wanted.withLock({ $0 }), w.generation != generation {
           generation = w.generation
@@ -116,16 +99,11 @@ public final class Feed: Sendable {
             wake()
           }
         }
-        if let l = live.take() {
-          feed.withPort { port in
-            l.withChannel { h in
-              try? h.bind(port: port, key: Feed.changesKey, signals: Signals.readable | Signals.peerClosed, persistent: false)
-            }
-          }
-          live = consume l
+        guard var l = live.take() else {
+          sleep(until: Clock.monotonic() + Int64(Feed.poll))
+          continue
         }
-        guard let p = feed.withPort({ port in try? Port.wait(port) }), p.key == Feed.changesKey, var l = live.take()
-        else { continue }
+        l.withChannel { h in Feed.wait(h) }
         let changes = l.changes()
         live = consume l
         if !changes.isEmpty {
