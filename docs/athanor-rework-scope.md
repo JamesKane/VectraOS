@@ -447,7 +447,14 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   known regression from Croi (least privilege), to land after the boot. The design: a `grant SERVICE a,b,c` directive; the launcher mints a badge with a
   reserved high half for each client and passes Radharc a `client=` arg per manifest; `IPCService` resolves such a badge's root through a hook; Radharc
   populates one view per client. A test: a client granted `shell` is refused `clipboard`. Notices' per-client attribution waits for it.
-- Slice 5 and 7 not started; 8 is the exit run.
+- Slice 5a done (branch at d638915e): `blkd` serves each virtio disk as `sdN/data` (ranged file, 32 KiB a call) and `sdN/ctl`, starting a disk when
+  first asked; taisced holds no hardware and takes the last disk with a Taisce volume or a blank one; userboot's taisced step is gone. OPEN, owner
+  should know: the launcher stalls at random (about 40% of amd64 boots) when blkd also starts the boot medium's virtio disk (QEMU `fat:` drive), and
+  on arm64 deterministically when the launcher takes its own lock in `start()` (a Lock around `running[]` writes, to cure a real data race with the
+  fault thread). A second launcher thread that only sleeps cures the amd64 stall. Fable read the timer, wait and idle paths and found no bug;
+  userland runs on one core. Not root-caused: a suspect is a stack or lock fault in the launcher's threads. The data race (the launcher appends to
+  `running` while its fault thread reads it) is left in.
+- Slice 5b onward: 5b disk, 5c fatfs, 5d power, 5e time not started; 7 not started; 8 is the exit run.
 
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
