@@ -51,7 +51,7 @@ inject() {
 }
 # The cpu link (linkd): once the guest says it is ready, a cpu session runs from the host over the console's socket: `vx cpu --socket` with a command
 # (ATHANOR_LINK_CMD) and a directory for /mnt/term (ATHANOR_LINK_ROOT); its output is kept in link.out and must hold ATHANOR_LINK_EXPECT.
-# The session ends when the guest says how rc ended, so nothing here is timed.
+# ATHANOR_LINK_ENDS=1: the command ends the guest (reboot, poweroff), so the session's exit status is not judged. The session ends when the guest says how rc ended, so nothing here is timed.
 linkpump() {
   local n=0
   while [ "$n" -lt $((limit * 10)) ] && ! { tr -d '\r' <"$log" | grep -q "^athanor: linkd: ready$"; }; do sleep 0.1; n=$((n + 1)); done
@@ -128,7 +128,7 @@ while [ "$i" -lt $((limit * 10)) ]; do
     fi
     if [ -n "${ATHANOR_LINK_EXPECT:-}" ]; then
       n=0; while [ ! -f "$work/link.done" ] && [ "$n" -lt $((limit * 10)) ]; do sleep 0.1; n=$((n + 1)); done
-      [ "$(cat "$work/link.first" 2>/dev/null)" = 0 ] && grep -qF "$ATHANOR_LINK_EXPECT" "$work/link.out" 2>/dev/null || { echo "FAIL: the cpu session over the console link did not run: $(cat "$work/link.err" 2>/dev/null | head -2) out: $(head -c 200 "$work/link.out" 2>/dev/null)"; exit 1; }
+      { [ "$(cat "$work/link.first" 2>/dev/null)" = 0 ] || [ -n "${ATHANOR_LINK_ENDS:-}" ]; } && grep -qF "$ATHANOR_LINK_EXPECT" "$work/link.out" 2>/dev/null || { echo "FAIL: the cpu session over the console link did not run: $(cat "$work/link.err" 2>/dev/null | head -2) out: $(head -c 200 "$work/link.out" 2>/dev/null)"; exit 1; }
       [ -z "${ATHANOR_LINK_ALSO:-}" ] || grep -qF "$ATHANOR_LINK_ALSO" "$work/link.out" 2>/dev/null || { echo "FAIL: the cpu session's output lacks '$ATHANOR_LINK_ALSO': $(head -c 300 "$work/link.out" | tr '\n' '|')"; exit 1; }
       if [ -n "${ATHANOR_LINK_INPUT:-}" ]; then
         [ "$(cat "$work/link2.done" 2>/dev/null)" = 0 ] && grep -qF "${ATHANOR_LINK_EXPECT2:?}" "$work/link2.out" 2>/dev/null || { echo "FAIL: the interactive cpu session did not run: $(head -c 200 "$work/link2.err" 2>/dev/null) out: $(head -c 300 "$work/link2.out" 2>/dev/null)"; exit 1; }

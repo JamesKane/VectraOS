@@ -185,6 +185,9 @@ if(ATHANOR_QEMU)
   add_test(NAME athanor-uefi-boot-fat
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-fat.sh ${ATHANOR_FAT_ESP} ${CROI_EDK2_DIR} 4 ${VX})
   set_tests_properties(athanor-uefi-boot-fat PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_BOOT_SECONDS=60")
+  add_test(NAME athanor-uefi-boot-power
+           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-power.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 ${VX})
+  set_tests_properties(athanor-uefi-boot-power PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_BOOT_SECONDS=60")
   add_test(NAME athanor-uefi-boot-control
            COMMAND ${_boot} ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 "^athanor: no loader handoff$")
   add_test(NAME athanor-uefi-boot-frames-control

@@ -14,7 +14,9 @@ taisced serve
 
 # DESCRIPTION
 
-`taisced` asks the disks of blkd(4)'s tree (`/dev/sd0`, `sd1`, ...) from the last, and takes the first that holds a Taisce volume (taisce(4)) or has nothing on it (its first 4 KiB are zero; it is formatted); a disk that holds something else is left alone and not written.
+`taisced` asks the disks of blkd(4)'s tree (`/dev/sd0`, `sd1`, ...) from the last, and takes the first that holds a Taisce volume (taisce(4)) or has nothing on it (its first 4 KiB are zero; it is formatted).
+A disk with a partition table keeps the volume in one of its partitions: the first that holds a volume, or one named `taisce` with nothing on it; a partitioned disk with neither is passed over.
+A disk that holds something else is left alone and not written.
 It serves the volume as the tree its manifest exports (mounted at `/data`).
 It reads the disk through `data` in pieces of 32 KiB and asks for `flush` to make a commit durable.
 

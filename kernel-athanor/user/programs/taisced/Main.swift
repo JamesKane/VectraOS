@@ -22,19 +22,11 @@ final class Remote: @unchecked Sendable {
     init(data: consuming NodeIPC.NodeClient, ctl: consuming NodeIPC.NodeClient) { self.data = data; self.ctl = ctl }
 }
 
-func link(_ ns: Namespace, _ name: String) -> BlockLink? {
-    guard let data = try? ns.open("/dev/" + name + "/data"), let ctl = try? ns.open("/dev/" + name + "/ctl") else { return nil }
-    var probe = try? ns.open("/dev/" + name + "/ctl")
-    guard let text = try? probe?.readAll() else { return nil }
-    var sectors: UInt64 = 0
-    let lines = String(decoding: text, as: UTF8.self).split(separator: "\n")
-    for line in lines {
-        let words = line.split(separator: " ")
-        if words.count >= 2, words[0] == "geometry" { sectors = decimal(Array(words[1].utf8)) }
-    }
-    guard sectors > 0 else { return nil }
+/// A `data` file (a disk's or a partition's) of blkd's tree as blocks; `unit` is the disk's directory, whose `ctl` takes `flush`.
+func link(_ ns: Namespace, data path: String, unit: String) -> BlockLink? {
+    guard var data = try? ns.open(path), let ctl = try? ns.open(unit + "/ctl"), let size = try? data.stat(fields: NodeIPC.Fields.size).size, size > 0 else { return nil }
     let remote = Remote(data: data, ctl: ctl)
-    return BlockLink(bytes: sectors * 512,
+    return BlockLink(bytes: size,
         read: { offset, count in remote.lock.withLock { try? remote.data.read(offset: offset, max: UInt32(count)) } },
         write: { offset, bytes in remote.lock.withLock { ((try? remote.data.write(offset: offset, bytes)) ?? 0) == UInt32(bytes.count) } },
         flush: { remote.lock.withLock { (try? remote.ctl.write(offset: 0, Array("flush".utf8))) != nil } })
@@ -60,8 +52,19 @@ func run(_ started: inout Started) throws(Status) -> UInt64 {
     // The volume is on the last disk that holds one, and a disk that has nothing on it is formatted: one that holds something else is left alone.
     // (Disks are asked for in turn and only as far as needed, so a disk before the data disk is never started.)
     var chosen: BlockLink? = nil
+    // A disk with a partition table keeps the volume in a partition (one that mounts, or an empty one named `taisce`); one without, on the disk.
     for name in diskNames(ns) {
-        guard let d = link(ns, name) else { continue }
+        let unit = "/dev/" + name
+        var parts: [String] = []
+        for e in (try? ns.list(unit)) ?? [] where e.name != "data" && e.name != "ctl" { parts.append(e.name) }
+        for p in parts {
+            guard let d = link(ns, data: unit + "/" + p, unit: unit) else { continue }
+            if (try? FileSystem<DiskDevice>.mount(DiskDevice(d))) != nil { chosen = d; break }
+            if p == "taisce", isBlank(d) { chosen = d; break }
+        }
+        if chosen != nil { break }
+        if !parts.isEmpty { continue }
+        guard let d = link(ns, data: unit + "/data", unit: unit) else { continue }
         if (try? FileSystem<DiskDevice>.mount(DiskDevice(d))) != nil { chosen = d; break }
         if isBlank(d) { chosen = d; break }
     }
