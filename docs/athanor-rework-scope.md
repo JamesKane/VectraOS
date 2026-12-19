@@ -416,3 +416,22 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   release boots (panic's cross-boot record, a stuck report and the debug/release split are kernel work or owner decisions: whether D209's split applies,
   whether OOM is "limit refused, nothing leaked" instead of Croi's watermark).
 - Slice 3 onward not started.
+
+### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
+
+Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
+**time** moves to slice 5 with rtc (the launcher owns a Memory the time service writes); **kbdfs** and **mouse** retire (Radharc's input does both);
+**power** is the launcher's `ctl reboot|off` with an ordered stop, then Trap reset or off; **ramdisk** retires (a second virtio-blk is the fixture);
+**trace** moves to slice 4; **settings** is already a library on Athanor; **log** is a console text file; the man/1 commands are one multi-name binary over
+`shell/commands/lib`; **plumber**, **bootfs**, volume apps and the desktop-test ports are ported. All checks run in one program, `base-test`
+(`athanor: base-test: N of N checks passed`, in `athanor-uefi-boot`, with a control expecting N-1).
+
+- 3a bootfs service and a writable namespace (FDIO write/create/remove; `Spawn.load` from a Node file's memory; `/bin` through the mount).
+- 3b the commands (ls cat cp mv rm mkdir touch sleep man; `man/` in bootfs), checked by rc scripts.
+- 3c launcher tree: ps, kill, power (`ctl reboot|off`); ctest `athanor-uefi-boot-reboot` (two boot banners, `/data` boot count +1) with a control.
+- 3d plumber. 3e log. 3f volume apps (`Program:Executable` required, bytes copied into Exec memory, MINT_EXEC held by the launcher and rc).
+- 3g desktop-test ports: a `grant` directive in manifests replacing Radharc's hardcoded client; clipboard and windows-list checks; factotum without Noise.
+
+No kernel work is required except the positive Trap reset and off path (hwprobe only proves refusal). Defaults taken, no owner decision blocking: the
+launcher's tree is the process list (programs rc starts are visible only to that rc); MINT_EXEC is held by the launcher and rc, never taisced; time and
+trace leave slice 3.
