@@ -421,7 +421,14 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   harness's `ATHANOR_EXPECT_EXIT`); 3d the plumber (14 checks; it starts no programs yet); 3e the console's `kprint` and `log` (4 checks);
   3f `bootfsd` serves the image as files and rc starts `/data/bin/NAME` from the volume. 3g is moved into slice 6: the `grant` directive is
   designed there, with the apps that need more than one client of Radharc (the checks of clipboard, windows-list and factotum come with them).
-- Slice 4 onward not started.
+- Slice 4 done but 4f, 4g and 4h (branch `athanor` at 85dcd9ed): 4a-c `vx cpu --socket PATH -c CMD` runs rc on the node over the virtio console in
+  the clear: the host serves its tree in 9P2000 (`Link.unix`, `CpuTerminal.runClear`, `dev/exit` ends the session), `linkd` (now a launcher
+  service) is the node's 9P client, a `NodeHandler` over the terminal's tree, and starts rc with `/mnt/term`; rc's output reaches `dev/cons`
+  (`FS.writeConsole`); 4d an interactive rc (prompt, lines from `dev/cons`) and one session after another; 4e the launcher records faults no
+  thread handled (`/svc/launcher/crash`, in memory, the last 32, read over the link by the boot test). Owed, plainly: 4f `vx trace` (Athanor has
+  no sampling trace to collect: the trace writer is kernel work still to come), 4g warm boot and `vx remote boot` (the new kernel op: Trap
+  `boot(Memory)`), 4h D103's ring option, notes (^C) over the link, crash records on `/data` and with registers and mappings.
+- Slice 5 onward not started.
 
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
