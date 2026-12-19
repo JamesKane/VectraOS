@@ -72,7 +72,7 @@ func run(_ started: inout Started) throws(Status) -> UInt64 {
             let text = code == 0 ? "" : "rc exit \(code)"
             _ = try link.call(.twrite(fid: f, offset: 0, data: Array(text.utf8)))
         } catch { say("the terminal did not take the exit") }
-        link.buffer = []
+        // (What has come since belongs to the next session: its command may already be here.)
         link.lock.unlock()
         say("session ended")
     }
