@@ -142,4 +142,11 @@ if(ATHANOR_QEMU)
   set_tests_properties(athanor-uefi-boot-control athanor-uefi-boot-bootfs-control athanor-uefi-boot-frames-control athanor-uefi-boot-abi-control athanor-uefi-boot-vm-control athanor-uefi-boot-threads-control athanor-uefi-boot-userboot-control athanor-uefi-boot-smp-control PROPERTIES WILL_FAIL TRUE)
   set_tests_properties(athanor-uefi-boot PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_BOOT_SECONDS=60")
   set_tests_properties(athanor-uefi-boot-control athanor-uefi-boot-bootfs-control athanor-uefi-boot-frames-control athanor-uefi-boot-abi-control athanor-uefi-boot-vm-control athanor-uefi-boot-threads-control athanor-uefi-boot-userboot-control athanor-uefi-boot-smp-control PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_BOOT_SECONDS=15")
+  # The baseline (D51-D53): a CPU at it boots to the launcher, and the loader refuses one below it, naming what is missing.
+  add_test(NAME athanor-uefi-boot-baseline
+           COMMAND ${_boot} ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 "^athanor: launcher: taisced answers$")
+  add_test(NAME athanor-uefi-boot-below-baseline
+           COMMAND ${_boot} ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 "baseline: no ")
+  set_tests_properties(athanor-uefi-boot-baseline PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_CPU=IvyBridge;ATHANOR_BOOT_SECONDS=60")
+  set_tests_properties(athanor-uefi-boot-below-baseline PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_CPU=Westmere;ATHANOR_BOOT_SECONDS=60")
 endif()

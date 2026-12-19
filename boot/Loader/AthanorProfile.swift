@@ -162,6 +162,8 @@ private func rawPut(_ port: UInt64, _ text: StaticString) {
     let boot = unsafe BootServices(systemTable.pointee.BootServices)
     boot.disableWatchdog()
     guard croi_arch_unsupported() == 0 else { throw .unsupported("CPU state left by firmware", croi_arch_unsupported()) }
+    // A CPU below the baseline (D51-D53) is refused, naming what it lacks, before anything runs that assumes it.
+    if let missing = unsafe Baseline.missing(nil) { throw .baseline(missing) }
 
     // The RAM the kernel assumes, first: every allocation below could otherwise land in it.
     for block: UInt64 in 0..<2 {

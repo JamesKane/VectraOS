@@ -194,4 +194,11 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
   # A boot takes about 6 s on a quiet machine; the cap is generous. The control can only fail, so it waits less.
   set_tests_properties(athanor-uefi-boot PROPERTIES ENVIRONMENT ATHANOR_BOOT_SECONDS=60)
   set_tests_properties(athanor-uefi-boot-control athanor-uefi-boot-bootfs-control athanor-uefi-boot-cmdline-control athanor-uefi-boot-frames-control athanor-uefi-boot-abi-control athanor-uefi-boot-vm-control athanor-uefi-boot-threads-control athanor-uefi-boot-smp-control athanor-uefi-boot-userboot-control PROPERTIES ENVIRONMENT ATHANOR_BOOT_SECONDS=15)
+  # The baseline (D51-D53): a CPU at it boots to the launcher, and the loader refuses one below it, naming what is missing.
+  add_test(NAME athanor-uefi-boot-baseline
+           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 "^athanor: launcher: taisced answers$")
+  add_test(NAME athanor-uefi-boot-below-baseline
+           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 "baseline: no ")
+  set_tests_properties(athanor-uefi-boot-baseline PROPERTIES ENVIRONMENT "ATHANOR_CPU=cortex-a76;ATHANOR_BOOT_SECONDS=60")
+  set_tests_properties(athanor-uefi-boot-below-baseline PROPERTIES ENVIRONMENT "ATHANOR_CPU=cortex-a72;ATHANOR_BOOT_SECONDS=60")
 endif()
