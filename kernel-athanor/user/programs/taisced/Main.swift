@@ -27,8 +27,11 @@ func link(_ ns: Namespace, _ name: String) -> BlockLink? {
     var probe = try? ns.open("/dev/" + name + "/ctl")
     guard let text = try? probe?.readAll() else { return nil }
     var sectors: UInt64 = 0
-    let words = String(decoding: text, as: UTF8.self).split(whereSeparator: { $0 == " " || $0 == "\n" })
-    if words.count >= 2, words[0] == "sectors" { sectors = decimal(Array(words[1].utf8)) }
+    let lines = String(decoding: text, as: UTF8.self).split(separator: "\n")
+    for line in lines {
+        let words = line.split(separator: " ")
+        if words.count >= 2, words[0] == "geometry" { sectors = decimal(Array(words[1].utf8)) }
+    }
     guard sectors > 0 else { return nil }
     let remote = Remote(data: data, ctl: ctl)
     return BlockLink(bytes: sectors * 512,

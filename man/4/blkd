@@ -1,8 +1,8 @@
 page blkd 4
 summary the virtio disks, each as a file of bytes
 names blkd
-src kernel-athanor/user/programs/blkd/Main.swift kernel-athanor/user/virtioblk/VirtioBlk.swift
-keys disk block blkd virtio sd data ctl flush sectors
+src kernel-athanor/user/programs/blkd/Main.swift kernel-athanor/user/virtioblk/VirtioBlk.swift drivers/block/lib/GPT.swift
+keys disk block blkd virtio sd data ctl flush sectors geometry part reread partition gpt
 
 # SYNOPSIS
 
@@ -15,7 +15,7 @@ blkd
 
 # DESCRIPTION
 
-`blkd` holds the hardware authority, finds every virtio block device on the PCI bus and serves each as a directory of its tree, `sd0`, `sd1`, ... in the order the bus lists them.
+`blkd` holds the hardware authority, finds every virtio block device on the PCI bus and serves each as an sd(3) directory of its tree, `sd0`, `sd1`, ... in the order the bus lists them.
 A device is started when something first asks about it (reads its `ctl` or `data`), so a disk nobody names is never touched.
 A program that needs a disk (taisced(4)) mounts the tree at `/dev` and holds no hardware of its own.
 
@@ -24,11 +24,15 @@ A program that needs a disk (taisced(4)) mounts the tree at `/dev` and holds no 
   A read of up to 32 KiB at any offset gives those bytes (nothing past the end).
   A write takes a multiple of 512 bytes at an offset that is a multiple of 512; any other is refused as invalid, and a write to a read-only device as denied.
 : `ctl`
-  Reads `sectors` N and `readonly` 0 or 1.
-  It takes `flush`, which makes what was written and answered durable.
+  Reads as sd(3)'s does: `inquiry virtio-blk`, `geometry` with the sector count and 512, `alignment`, a `part` line for `data` and one for each partition of the disk's GUID partition table (name, first sector, the sector after the last), and `readonly` 0 or 1.
+  It takes `flush`, which makes what was written and answered durable, and `reread`, which reads the partition table again, so that a table `disk`(1) wrote is served.
+: <partition>
+  A file for each partition in use, ranged as `data` is, of the partition's size, so that a read or write past its end is refused.
+  It is named as its entry names it, with spaces and slashes as `_`; one with no name, or the name of another, `data` or `ctl` is `part` or the name followed by its place in the table, from 1.
 
 # BUGS
 
-There are no partitions: each disk is one file, and sd(3)'s `ctl` words (`geometry`, `part`, `reread`) are not served.
+The table is read when a disk's directory is first walked into or listed, and again after `reread`; a partition open across a `reread` keeps its old place.
+Only a GUID table with 512-byte sectors is read; any other disk is one file.
 A write that is not whole sectors is refused, not completed by reading the rest.
 One request is on the device at a time.

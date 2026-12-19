@@ -1,11 +1,13 @@
-// [BM] blkd: the block devices (blkd(4)). It owns every virtio block function and serves each as a directory of its tree, `sd0`, `sd1`, ...,
-// holding `data` (the whole device as a file, read and written at byte offsets) and `ctl` (`sectors N`, `readonly 0|1`; a write of `flush` makes
-// the device's writes durable). Programs that need a disk (taisced, disk, fatfs) mount this tree at /dev and have no hardware of their own.
+// [BM] blkd: the block devices (blkd(4)). It owns every virtio block function and serves each as sd(3)'s directory of its tree, `sd0`, `sd1`, ...:
+// `data` (the whole device as a file, read and written at byte offsets), `ctl` (geometry and partitions; `flush` makes writes durable, `reread`
+// reads the partition table again) and a file for each partition of the GUID table. Programs that need a disk (taisced, disk, fatfs) mount this
+// tree at /dev and have no hardware of their own.
 import IPC
 import Node
 import PCI
 import Sys
 import VirtioBlk
+import GPT
 
 /// One virtio block device, started when something first asks about it: an unasked-for disk is never touched.
 final class Disk: @unchecked Sendable {
@@ -28,6 +30,35 @@ final class Disk: @unchecked Sendable {
     }
 
     var size: UInt64 { (device?.sectors ?? 0) * 512 }
+
+    /// The partitions of the disk's table, as files: (name, first byte, bytes). Read when first asked for, and again by `reread`.
+    var parts: [(name: String, start: UInt64, bytes: UInt64)]?
+
+    func partitions() -> [(name: String, start: UInt64, bytes: UInt64)] {
+        if let p = lock.withLock({ parts }) { return p }
+        let found = readTable()
+        lock.withLock { parts = found }
+        return found
+    }
+
+    func rereadTable() { lock.withLock { parts = nil } }
+
+    func readTable() -> [(name: String, start: UInt64, bytes: UInt64)] {
+        guard let d = device else { return [] }
+        let table = GPT.Table.read(sectorSize: 512, sectors: d.sectors) { sector, count -> [UInt8]? in self.read(sector * 512, count * 512) }
+        guard let table else { return [] }
+        var out: [(name: String, start: UInt64, bytes: UInt64)] = []
+        for e in table.used where e.first <= e.last {
+            var name = ""
+            for u in e.name.unicodeScalars { name.unicodeScalars.append(u.value < 0x20 || u == " " || u == "/" ? "_" : u) }
+            let number = String(e.index + 1)
+            var taken = name == "data" || name == "ctl"
+            for o in out where NodeIPC.same(o.name, name) { taken = true }
+            if name.isEmpty || !NodeIPC.isValidName(name) { name = "part" + number } else if taken { name += number }
+            out.append((name, e.first * 512, (e.last - e.first + 1) * 512))
+        }
+        return out
+    }
 
     /// `count` bytes at `offset`, read as whole sectors.
     func read(_ offset: UInt64, _ count: Int) -> [UInt8]? {
@@ -90,12 +121,35 @@ func run(_ started: inout Started) throws -> UInt64 {
         _ = view.device(name + "/data", size: { disk.size }, read: { disk.read($0, $1) }, write: { disk.write($0, $1) })
         _ = view.text(name + "/ctl", read: {
             guard let d = disk.device else { return "" }
-            return "sectors \(d.sectors)\nreadonly \(d.readOnly ? 1 : 0)\n"
+            var out = "inquiry virtio-blk\ngeometry \(d.sectors) 512\nalignment 512 0\npart data 0 \(d.sectors)\n"
+            for p in disk.partitions() { out += "part \(p.name) \(p.start / 512) \((p.start + p.bytes) / 512)\n" }
+            return out
         }, write: { text throws(NodeError) in
-            guard text.hasPrefix("flush") else { throw .invalid }
             guard let d = disk.device else { throw .io }
-            do throws(Status) { try d.flush() } catch { throw .io }
+            if text.hasPrefix("flush") {
+                do throws(Status) { try d.flush() } catch { throw .io }
+            } else if text.hasPrefix("reread") {
+                disk.rereadTable()
+            } else { throw .invalid }
         })
+        // The partitions are files of the directory, put right whenever it is walked into or listed.
+        let shown = Locked("")
+        view.refresh(name) { dir in
+            let now = disk.partitions()
+            var key = ""
+            for p in now { key += "\(p.name) \(p.start) \(p.bytes);" }
+            if shown.withLock({ let same = $0 == key; $0 = key; return same }) { return }
+            var i = 0
+            var stale: [TreeNode] = []
+            for c in dir.base.children where c.name != "data" && c.name != "ctl" { stale.append(c) }
+            for c in stale { dir.remove(c) }
+            while i < now.count {
+                let p = now[i]
+                _ = dir.device(p.name, size: { p.bytes }, read: { disk.read(p.start + $0, Int(min(UInt64($1), $0 < p.bytes ? p.bytes - $0 : 0))) },
+                               write: { offset, bytes in offset + UInt64(bytes.count) <= p.bytes ? disk.write(p.start + offset, bytes) : .invalid })
+                i += 1
+            }
+        }
     }
     ipcOnGone = { session, node in if session != 0 { tree.sessionEnded(session, node: node) } }
     ipcOnAttach = { session, node in tree.sessionAttached(session, node: node) }
