@@ -12,7 +12,7 @@
 import Kit
 import TDUnicode
 
-@MainActor public final class TerminalWindow: App {
+public final class TerminalWindow: App {
   public var text = WindowText()
   public let files: WindowFiles
   /// The window's keys changed its text: it needs a frame (the session's).

@@ -12,11 +12,11 @@ import Kit
 import UICore
 
 /// What the window asks of its host: a page's bytes.
-@MainActor public protocol GuideHost: AnyObject {
+public protocol GuideHost: AnyObject {
   func read(_ entry: ManualEntry) -> [UInt8]?
 }
 
-@MainActor public final class GuideApp: App {
+public final class GuideApp: App {
   public weak var host: GuideHost?
   public let library: ManualLibrary
   public var viewer = ManualViewer()
@@ -65,7 +65,7 @@ import UICore
 struct GuideView: View {
   let app: GuideApp
 
-  @MainActor func build(_ c: inout BuildContext, id: String) {
+  func build(_ c: inout BuildContext, id: String) {
     let a = app
     let cq = Theme.cqw
     c.ui.open("guide", class: "pane", width: .percent(1), height: .children(), axis: .vertical, flags: [.background])

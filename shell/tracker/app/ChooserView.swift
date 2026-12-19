@@ -23,7 +23,7 @@ import UICore
   public consuming func takeHandle() -> Handle { handle }
 }
 
-@MainActor public final class ChooserView: App {
+public final class ChooserView: App {
   public private(set) var path: String
   public let volume: Volume
   public let save: Bool
@@ -199,7 +199,7 @@ import UICore
 struct ChooserContent: View {
   let view: ChooserView
 
-  @MainActor func build(_ c: inout BuildContext, id: String) {
+  func build(_ c: inout BuildContext, id: String) {
     let v = view
     let input = c.ui.frameInput
     let visible = v.visibleEntries()

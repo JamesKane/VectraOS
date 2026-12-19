@@ -17,7 +17,7 @@ import UICore
 
 /// Where settings are read and written (the volume's, natively; tests'
 /// own).
-@MainActor public protocol SettingsStore: AnyObject {
+public protocol SettingsStore: AnyObject {
   func value(_ s: Setting) -> SettingValue
   func set(_ s: Setting, _ v: SettingValue)
   /// The recorded grants, and one revoked.
@@ -25,7 +25,7 @@ import UICore
   func revoke(_ g: Grants.Entry)
 }
 
-@MainActor public final class PreferenceApp: App {
+public final class PreferenceApp: App {
   public let area: String
   public let settings: [Setting]
   let store: SettingsStore
@@ -135,7 +135,7 @@ struct SettingRow: View {
   let app: PreferenceApp
   let index: Int
 
-  @MainActor func build(_ c: inout BuildContext, id: String) {
+  func build(_ c: inout BuildContext, id: String) {
     let s = app.settings[index]
     let v = app.values[index]
     let i = index
@@ -176,7 +176,7 @@ struct GrantRow: View {
   let app: PreferenceApp
   let index: Int
 
-  @MainActor func build(_ c: inout BuildContext, id: String) {
+  func build(_ c: inout BuildContext, id: String) {
     // (A Revoke earlier in this frame shortens the list; the next frame's
     // rows are the new list's.)
     guard index < app.grants.count else { return }

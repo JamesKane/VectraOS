@@ -23,7 +23,7 @@ import UICore
 
 /// What a folder's window asks of Tracker (its program: the native host,
 /// or a test's).
-@MainActor public protocol TrackerHost: AnyObject {
+public protocol TrackerHost: AnyObject {
   /// Opens `path`'s window, or brings it forward if it's open.
   func open(folder path: String)
   /// Opens a query file's window (3d).
@@ -49,7 +49,7 @@ import UICore
 /// The files copied or cut (M6l, Be's Copy, Cut and Paste of files):
 /// every window of Tracker's shares it; a paste of a cut moves them, and
 /// empties it.
-@MainActor public final class FileClipboard {
+public final class FileClipboard {
   public static let shared = FileClipboard()
   /// Paths from the volume's root.
   public var paths: [String] = []
@@ -67,8 +67,8 @@ extension TrackerHost {
 
 /// Route, the context menu's first item, handled by Tracker itself: its
 /// subject is a path from the volume's root, sent with the entry's type.
-@MainActor func routeAction(_ volume: Volume, _ host: @escaping @MainActor () -> TrackerHost?,
-                            _ said: @escaping @MainActor (String?) -> Void) -> ActionHandler
+func routeAction(_ volume: Volume, _ host: @escaping () -> TrackerHost?,
+                            _ said: @escaping (String?) -> Void) -> ActionHandler
 {
   ActionHandler(Action("route.open", label: "Route", arguments: [ActionArgument("subject", .string)],
                        gesture: "a right-click's context menu")) { i in
@@ -77,7 +77,7 @@ extension TrackerHost {
   }
 }
 
-@MainActor public final class FolderWindow: App {
+public final class FolderWindow: App {
   public let path: String
   /// The desktop (3e): the folder's icons over the storyboard's grid,
   /// down the screen's left as Be's desktop had them; no menu bar or
@@ -634,7 +634,7 @@ extension TrackerHost {
 struct FolderContent: View {
   let window: FolderWindow
 
-  @MainActor func build(_ c: inout BuildContext, id: String) {
+  func build(_ c: inout BuildContext, id: String) {
     let w = window
     let input = c.ui.frameInput
     w.now = input.time
@@ -740,7 +740,7 @@ struct FolderContent: View {
 /// theme that has one, and the folder's icons over it.
 struct Desktop: View {
   let window: FolderWindow
-  @MainActor func build(_ c: inout BuildContext, id: String) {
+  func build(_ c: inout BuildContext, id: String) {
     let (width, height) = (c.ui.width, c.ui.height)
     c.ui.open("desktop", class: "desktop", width: .percent(1), height: .percent(1), axis: .vertical, flags: [.background])
     c.ui.custom("grid", width: .pixels(0), height: .pixels(0), at: (0, 0)) { p, _ in

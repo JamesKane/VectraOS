@@ -33,7 +33,7 @@ public struct CellMetrics: Sendable {
   }
 }
 
-@MainActor public final class TerminalModel: App {
+public final class TerminalModel: App {
   public var screen: Screen
   let link: TerminalLink
   let palette: TerminalPalette

@@ -27,7 +27,6 @@ public struct BuildContext {
 }
 
 /// A part of a window's content.
-@MainActor
 public protocol View {
   /// Builds its boxes, as the child `id` of the box open now.
   func build(_ c: inout BuildContext, id: String)
@@ -42,7 +41,7 @@ public struct Group: View {
   }
 }
 
-@resultBuilder @MainActor
+@resultBuilder
 public enum ViewBuilder {
   public static func buildExpression(_ v: any View) -> [any View] { [v] }
   public static func buildBlock(_ parts: [any View]...) -> [any View] { parts.flatMap { $0 } }
@@ -54,7 +53,6 @@ public enum ViewBuilder {
 }
 
 /// A value the app owns, read and written by a view.
-@MainActor
 public struct Binding<Value> {
   public let get: () -> Value
   public let set: (Value) -> Void
@@ -105,14 +103,14 @@ public struct Stack: View {
 }
 
 /// Views down.
-@MainActor public func VStack(class style: String = "default", width: Size = .children(), height: Size = .children(),
+public func VStack(class style: String = "default", width: Size = .children(), height: Size = .children(),
                    flags: BoxFlags = [], @ViewBuilder content: () -> Group) -> Stack
 {
   Stack(.vertical, class: style, width: width, height: height, flags: flags, content: content)
 }
 
 /// Views across.
-@MainActor public func HStack(class style: String = "default", width: Size = .children(), height: Size = .children(),
+public func HStack(class style: String = "default", width: Size = .children(), height: Size = .children(),
                    flags: BoxFlags = [], @ViewBuilder content: () -> Group) -> Stack
 {
   Stack(.horizontal, class: style, width: width, height: height, flags: flags, content: content)
@@ -149,7 +147,7 @@ public struct Spacer: View {
 /// a label and a closure run when it's clicked.
 public struct Button: View {
   let action: String?, label: String, style: String, arguments: [ActionValue]
-  let run: (@MainActor () -> Void)?
+  let run: (() -> Void)?
   public init(action: String, class style: String = "button", arguments: [ActionValue] = []) {
     self.action = action
     label = ""
@@ -157,7 +155,7 @@ public struct Button: View {
     self.arguments = arguments
     run = nil
   }
-  public init(_ label: String, class style: String = "button", run: @escaping @MainActor () -> Void) {
+  public init(_ label: String, class style: String = "button", run: @escaping () -> Void) {
     action = nil
     self.label = label
     self.style = style
@@ -177,9 +175,9 @@ public struct Button: View {
 /// A single-line text field editing a bound string.
 public struct TextField: View {
   let text: Binding<String>, label: String, style: String, width: Size, secure: Bool
-  let submit: (@MainActor (String) -> Void)?
+  let submit: ((String) -> Void)?
   public init(_ label: String, text: Binding<String>, class style: String = "field", width: Size = .grow(),
-              secure: Bool = false, onSubmit submit: (@MainActor (String) -> Void)? = nil)
+              secure: Bool = false, onSubmit submit: ((String) -> Void)? = nil)
   {
     self.label = label
     self.text = text
@@ -229,10 +227,10 @@ public struct List: View {
 public struct Drawing: View {
   let width: Size, height: Size, flags: BoxFlags, style: String
   let draw: @Sendable (inout Painter, Rect) -> Void
-  let signal: (@MainActor (Signal, UInt64, inout UI) -> Void)?
+  let signal: ((Signal, UInt64, inout UI) -> Void)?
   public init(width: Size, height: Size, class style: String = "default", flags: BoxFlags = [],
               draw: @escaping @Sendable (inout Painter, Rect) -> Void,
-              signal: (@MainActor (Signal, UInt64, inout UI) -> Void)? = nil)
+              signal: ((Signal, UInt64, inout UI) -> Void)? = nil)
   {
     self.width = width
     self.height = height
@@ -297,7 +295,7 @@ public struct ForEach<Element, ID: Hashable>: View {
     self.content = content
   }
   public func build(_ c: inout BuildContext, id: String) {
-    for item in items { content(item).build(&c, id: id + "#" + String(describing: key(item))) }
+    for item in items { content(item).build(&c, id: id + "#" + String(key(item).hashValue)) }
   }
 }
 
@@ -317,15 +315,14 @@ struct Keyed<Base: View>: View {
 /// An action, declared once, and what it does.
 public struct ActionHandler {
   public let action: Action
-  public let run: @MainActor (Invocation) async -> Void
-  public init(_ action: Action, run: @escaping @MainActor (Invocation) async -> Void) {
+  public let run: (Invocation) -> Void
+  public init(_ action: Action, run: @escaping (Invocation) -> Void) {
     self.action = action
     self.run = run
   }
 }
 
 /// An app's window: its title, its actions and its content.
-@MainActor
 public protocol App: AnyObject {
   var title: String { get }
   var actions: [ActionHandler] { get }
@@ -380,29 +377,26 @@ public struct Route: Equatable, Sendable {
 /// to its actions' handlers, and says when to draw again. A platform
 /// (the SDK's loop, Radharc natively) feeds it input and presents what
 /// it drew.
-@MainActor
 public final class Runner {
   public var ui: UI
   public let app: any App
   /// Actions whose handlers are running.
   public private(set) var running: [String] = []
-  /// Tasks running handlers, by action.
-  var tasks: [(action: String, task: Task<Void, Never>)] = []
   var waiting: [Invocation] = []
   /// Something happened outside a frame (a handler ended): draw again.
   public private(set) var wantsFrame = true
   /// Called when a handler ends, so a platform waiting for input wakes.
-  public var wake: (@MainActor () -> Void)?
+  public var wake: (() -> Void)?
   /// Hears each invocation as it's dispatched (the app's intent stream,
   /// M6k k5b: the platform's).
-  public var observe: (@MainActor (Invocation) -> Void)?
+  public var observe: ((Invocation) -> Void)?
   /// May take an invocation before its handler (a claim): true, and the
   /// handler doesn't run (the claimer handled it); false, it does.
-  public var intercept: (@MainActor (Invocation) async -> Bool)?
+  public var intercept: ((Invocation) -> Bool)?
   /// Sends a route to the router (the platform's; none: routes go
   /// nowhere). A context menu's Route comes here through the app's
   /// `route(subject:)`.
-  public var router: (@MainActor (Route) -> Void)?
+  public var router: ((Route) -> Void)?
 
   /// Whether the window scrolls, with bars, where its content doesn't fit
   /// (M6l). A panel, the desktop and an embedded view are sized to what
@@ -478,31 +472,19 @@ public final class Runner {
     waiting.removeAll { $0.action == i.action }
     running.append(i.action)
     observe?(i)
-    let intercept = intercept
-    let task = Task { @MainActor [weak self] in
-      if let intercept, await intercept(i) {
-        self?.finished(i.action)
-        return
-      }
-      await h.run(i)
-      self?.finished(i.action)
+    if let intercept, intercept(i) {
+      finished(i.action)
+      return
     }
-    tasks.append((i.action, task))
+    h.run(i)
+    finished(i.action)
   }
 
   func finished(_ action: String) {
     running.removeAll { $0 == action }
-    tasks.removeAll { $0.action == action }
     if let next = waiting.first(where: { $0.action == action }) { dispatch(next) }
     wantsFrame = true
     wake?()
-  }
-
-  /// Waits for every running handler (tests; quitting).
-  public func settle() async {
-    while let t = tasks.first {
-      await t.task.value
-    }
   }
 
   /// The frame's drawing.

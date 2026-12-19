@@ -17,7 +17,7 @@ import Synchronization
 import Tracker
 import UICore
 
-@MainActor public final class QueryWindow: App {
+public final class QueryWindow: App {
   public let path: String
   public let volume: Volume
   public weak var host: TrackerHost?
@@ -210,7 +210,7 @@ import UICore
 struct QueryContent: View {
   let window: QueryWindow
 
-  @MainActor func build(_ c: inout BuildContext, id: String) {
+  func build(_ c: inout BuildContext, id: String) {
     let w = window
     let input = c.ui.frameInput
     if c.ui.focus == 0 {

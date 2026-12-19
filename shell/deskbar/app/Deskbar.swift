@@ -102,7 +102,7 @@ public struct RunningApp: Equatable, Sendable {
 }
 
 /// What Deskbar asks of its host.
-@MainActor public protocol DeskbarHost: AnyObject {
+public protocol DeskbarHost: AnyObject {
   /// Starts an app (the launcher's `start SERVICE`).
   func start(_ service: String)
   /// Raises and focuses a window (a hidden one shows again).
@@ -133,7 +133,7 @@ public enum RecentKind: String, Sendable {
   case documents, folders, apps
 }
 
-@MainActor public final class Deskbar: App {
+public final class Deskbar: App {
   public weak var host: DeskbarHost?
   public var apps: [AppEntry] = []
   /// The icons read from the apps' icon files, by the path in `AppEntry.icon`, each with the number that names
@@ -456,7 +456,7 @@ public enum RecentKind: String, Sendable {
 struct DeskbarView: View {
   let bar: Deskbar
 
-  @MainActor func build(_ c: inout BuildContext, id: String) {
+  func build(_ c: inout BuildContext, id: String) {
     let b = bar
     let theme = c.ui.theme
     let cq = Theme.cqw
