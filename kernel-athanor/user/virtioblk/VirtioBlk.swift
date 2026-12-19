@@ -16,10 +16,24 @@ public final class VirtioBlk {
     let isr: BARWindow
     let notifyAt: Int
     let queue: SplitQueue
-    var set: Handle? = nil, line: Handle? = nil
+    var wake: LineWake? = nil
     let stream: Handle, memory: Handle, pciBus: PCIBus, function: PCIFunction
     let base: UInt64                                           // the Memory mapped here
     var bus: [UInt64] = []                                     // each page's device address
+
+    /// A line and its wait set, one for every device on an interrupt: devices that share a pin share the handle, so a caller must have one
+    /// request on the devices at a time (blkd's lock).
+    nonisolated(unsafe) static var wakes: [(number: Int, wake: LineWake)] = []
+    static func wake(_ bus: PCIBus, _ f: PCIFunction) throws(Status) -> LineWake {
+        let n = Int(bus.interrupt(f).number)
+        for w in wakes where w.number == n { return w.wake }
+        let set = try WaitSet.create()
+        let line = try bus.line(f)
+        try WaitSet.watch(set, line, mask: 1, cookie: 1)
+        let made = LineWake(set: set, line: line)
+        wakes.append((n, made))
+        return made
+    }
 
     public static func isBlock(_ f: PCIFunction) -> Bool { f.vendor == 0x1af4 && (f.device == 0x1042 || f.device == 0x1001) }
 
@@ -81,22 +95,17 @@ public final class VirtioBlk {
         }
         buffers.append(Buffer(address: bus[1] + 16, length: 1, deviceWrites: true))
         // The interrupt is taken at the first request, so a device that is never used holds no line.
-        if set == nil {
-            let w = try WaitSet.create()
-            let l = try pciBus.line(function)
-            try WaitSet.watch(w, l, mask: 1, cookie: 1)
-            set = consume w; line = consume l
-        }
+        if wake == nil { wake = try Self.wake(pciBus, function) }
         guard queue.submit(buffers) != nil else { throw .busy }
         queue.interrupts(true)
         if queue.needsNotify { notify.write(notifyAt, width: 2, 0) }
         var done = false
         while !done {
             var events = Events()
-            try WaitSet.wait(set!, into: &events)
+            try WaitSet.wait(wake!.set, into: &events)
             interrupts += 1
             _ = isr.read(0, width: 1)                                                       // the device's cause, read: the line goes down
-            try Line.ack(line!)
+            try Line.ack(wake!.line)
             done = !queue.completed().isEmpty
         }
         requests += 1
@@ -120,3 +129,8 @@ public final class VirtioBlk {
 }
 
 extension UInt64 { var asByte: UInt8 { UInt8(truncatingIfNeeded: self) } }
+
+final class LineWake {
+    let set: Handle, line: Handle
+    init(set: consuming Handle, line: consuming Handle) { self.set = set; self.line = line }
+}

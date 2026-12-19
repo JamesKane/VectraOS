@@ -57,11 +57,11 @@ public enum DiskTool {
   static func size(_ n: UInt64) -> String { GPT.sizeText(n) }
 
   /// A disk's files, and what its `ctl` says of its geometry.
-  struct Device: ~Copyable {
-    var data: NodeIPC.NodeClient
-    var ctl: NodeIPC.NodeClient
-    let sectors: UInt64
-    let sectorSize: Int
+  public struct Device: ~Copyable {
+    public var data: NodeIPC.NodeClient
+    public var ctl: NodeIPC.NodeClient
+    public let sectors: UInt64
+    public let sectorSize: Int
   }
 
   static func node(_ path: String, in ns: Namespace) throws(DiskFailure) -> NodeIPC.NodeClient {
@@ -70,7 +70,7 @@ public enum DiskTool {
     }
   }
 
-  static func open(_ dir: String, in ns: Namespace) throws(DiskFailure) -> Device {
+  public static func open(_ dir: String, in ns: Namespace) throws(DiskFailure) -> Device {
     var trimmed = Array(dir.utf8)
     while trimmed.count > 1, trimmed.last == 0x2F { trimmed.removeLast() }
     let path = String(decoding: trimmed, as: UTF8.self)
@@ -92,7 +92,7 @@ public enum DiskTool {
   }
 
   /// The disk's table, read through `data`.
-  static func table(_ d: inout Device, _ dir: String) throws(DiskFailure) -> GPT.Table {
+  public static func table(_ d: inout Device, _ dir: String) throws(DiskFailure) -> GPT.Table {
     let size = UInt64(d.sectorSize)
     let sectorSize = d.sectorSize
     let table = GPT.Table.read(sectorSize: sectorSize, sectors: d.sectors) { sector, count -> [UInt8]? in
@@ -118,21 +118,21 @@ public enum DiskTool {
   }
 
   /// The listing: the disk's geometry, each partition and each free run.
-  static func list(_ t: GPT.Table, _ dir: String, say: (String) -> Void) {
+  public static func list(_ t: GPT.Table, _ dir: String, say: (String) -> Void) {
     let size = UInt64(t.sectorSize)
     say("disk \(dir) \(t.sectors) sectors of \(t.sectorSize) bytes")
     for e in t.used { say(line(e, size)) }
     for x in t.free() { say("free \(x.first) \(x.last) \(DiskTool.size(GPT.byteCount(x.sectors, size)))") }
   }
 
-  static func line(_ e: GPT.Entry, _ size: UInt64) -> String {
+  public static func line(_ e: GPT.Entry, _ size: UInt64) -> String {
     "part \(e.index + 1) \(GPT.name(ofType: e.type)) \(e.first) \(e.last) \(DiskTool.size(GPT.byteCount(e.sectors, size))) \(e.name)"
   }
 
   /// Writes the table's changes through `data`, flushing after the backup
   /// copy and after the primary, reads the table
   /// back to see it is what was meant, and has sd read it again.
-  static func commit(_ d: inout Device, _ t: GPT.Table, _ dir: String) throws(DiskFailure) {
+  public static func commit(_ d: inout Device, _ t: GPT.Table, _ dir: String) throws(DiskFailure) {
     let step = NodeIPC.maxIO / d.sectorSize * d.sectorSize
     for copy in t.writes() {
       for w in copy {

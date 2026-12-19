@@ -1,0 +1,10 @@
+# The installer image's done-test, in place of base-test: it only says the image is up; the install itself is run over the cpu link.
+service base-test
+program athanor/rc
+arg -c
+arg echo athanor-install-image-up
+stack 64
+authority 3
+until
+bootfs
+mount /svc/launcher launcher

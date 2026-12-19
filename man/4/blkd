@@ -35,4 +35,4 @@ A program that needs a disk (taisced(4)) mounts the tree at `/dev` and holds no 
 The table is read when a disk's directory is first walked into or listed, and again after `reread`; a partition open across a `reread` keeps its old place.
 Only a GUID table with 512-byte sectors is read; any other disk is one file.
 A write that is not whole sectors is refused, not completed by reading the rest.
-One request is on the device at a time.
+One request is on the disks at a time, all of them together: disks on one interrupt pin share its line, which a line allows one owner of, so a device of another program on that pin can not start (its first request answers `busy`).

@@ -1,6 +1,6 @@
 page install 8
 summary install the system a stick carries into free space on a disk, beside the systems already there
-src system/install/Main.swift system/install/Installer.swift system/install/lib/Plan.swift system/install/install.manifest
+src kernel-athanor/user/programs/install/Main.swift kernel-athanor/user/programs/install/Installer.swift kernel-athanor/user/installplan/Plan.swift kernel-athanor/user/fat32disk/Device.swift kernel-athanor/manifests-test/install-base
 keys install installer stick usb esp efi system partition taisce free space boot entry bootentry first last bootnext partition gpt orange pi
 
 # SYNOPSIS
@@ -14,15 +14,15 @@ install [--disk SD] [--esp new|NAME|#N] [--esp-size SIZE]
 # DESCRIPTION
 
 The installer is the one service of an installer image, a stick the firmware boots by its removable path (`\EFI\BOOT\BOOTAA64.EFI`; the Orange Pi 6 Plus's firmware boots a stick chosen from its boot menu).
-The image holds devmgr(8) with its drivers, the console and the keyboard, and the system to install as files in bootfs's `lib/install`: the loader (`loader.efi`), the kernel, the system's bootfs and its command line, and `files`, a line for each, its name in `lib/install` and where it goes in the ESP.
+The image holds blkd(4), which serves its disks (sd(3)), the cpu link (cpu(8)) the install is run over, and the system to install as files in bootfs's `lib/install`: the loader (`loader.efi`), the kernel, the system's bootfs and its command line, and `files`, a line for each, its name in `lib/install` and where it goes in the ESP.
 The loader loads that bootfs through UEFI, so reading the system needs no USB storage.
 
-It waits up to 30 s for devmgr(8) to bind the devices and for the disks and the stick to appear, then lists each disk as disk(1) does: its partitions and its free space.
+It waits up to 30 s for the stick to appear, then lists each disk as disk(1) does: its partitions and its free space.
 It works in free space, never moves, resizes or reads another system's partition, and never gives a disk a table.
-The stick it booted from is the removable disk (`/dev/sdU`<n>, sd(3)) whose EFI system partition holds a `\croi\bootfs.img`, or the one `--stick` names; it is never a target.
+The stick it booted from is the disk (`/dev/sd`<n>, sd(3)) whose EFI system partition holds a `\croi\bootfs.img`, or the one `--stick` names; it is never a target.
 
 : `--disk` <sd>
-  The disk to install on, `/dev/sdN0`.
+  The disk to install on, `/dev/sd1`.
   Without it the installer asks, naming the disks with free space.
 : `--esp` `new`, <name> or `#`<n>
   Where the system's files go.
@@ -49,8 +49,9 @@ The stick's ESP may hold `\croi\install`, a file of the same words (spaces, tabs
 It is how a stick installs without a person at it, and how a stick that was made for one disk says which.
 A stick with no such file asks.
 
-What the line and the file leave open is asked on the console, the keyboard's `/dev/cons`, and the plan is shown before anything is written: `plan:` and a line for each partition it will make.
-Then it asks to be told `yes`.
+What the line and the file leave open is asked on `/dev/cons` where the namespace has one; an image without it, as a stick run over the cpu link is, refuses what it would have asked (`no disk chosen`), so the line says it all and ends in `--yes`.
+The plan is shown before anything is written: `plan:` and a line for each partition it will make.
+Without `--yes` it then asks to be told `yes`.
 
 ## What it does
 
@@ -76,35 +77,31 @@ On the Orange Pi 6 Plus, from the stick, asking:
 
 ```text
 install: the image carries 4 files, 116M
-install: disk /dev/sdN0 1953525168 sectors of 512 bytes
+install: disk /dev/sd1 1953525168 sectors of 512 bytes
 install: part 1 esp 2048 1050623 512M EFI System Partition
 install: part 2 6a898cc3-1dd2-11b2-99a6-080020736631 1050624 1200000000 572G ufs
 install: free 1200001024 1953523711 358G
-install: which disk? (/dev/sdN0)
+install: which disk? (/dev/sd1)
 ```
 
 Unattended, a new ESP, a Taisce volume of 64 GiB, FreeBSD staying first:
 
 ```text
-install --disk /dev/sdN0 --esp new --taisce 64G --place last --yes
+install --disk /dev/sd1 --esp new --taisce 64G --place last --yes
 ```
 
 # FILES
 
-: `/lib/install/files`, `/lib/install/loader.efi`, `kernel.elf`, `bootfs.img`, `cmdline`
+: `/bootfs/lib/install/files`, `/bootfs/lib/install/loader.efi`, `kernel.elf`, `bootfs.img`, `cmdline`
   The system to install, in the stick's bootfs.
 : `\croi\install` on the stick's ESP
   The answers, if any.
 : `\croi\bootentry` on the stick's ESP
   The request the installer leaves for the stick's loader.
-: `build/<arch>/esp-board-install`
-  The Orange Pi 6 Plus's stick, in files, as `esp-board` is its board image.
-: `build/arm64/esp-install-test`
-  boot-install's stick, whose `\croi\install` the test writes.
 
 # SEE ALSO
 
-intro(8), disk(1), sd(3), xhci(3), fs(4), fatfs(4), fat32(6), taisce(4), devmgr(8), launcher(8), install-check(8), update(8)
+intro(8), disk(1), sd(3), blkd(4), fs(4), fatfs(4), fat32(6), taisce(4), cpu(8), launcher(8), install-check(8), update(8)
 
 # DIAGNOSTICS
 
@@ -123,6 +120,7 @@ intro(8), disk(1), sd(3), xhci(3), fs(4), fatfs(4), fat32(6), taisce(4), devmgr(
 
 # BUGS
 
+The installer reads the stick and the target through the same sd(3) files as a program does, and a disk holds one request at a time; a 100 MiB system is written in minutes.
 The installer finds the stick by its ESP having a `\croi\bootfs.img`; two sticks like it are told apart only by `--stick`.
 It formats and writes the ESP with fatfs(4)'s engine one file at a time through sd(3) and flushes at each step, so a 100 MiB system is written in minutes, not seconds.
 Only a disk with a GUID partition table is installed on, in free space on 1 MiB boundaries that disk(1) lists; a disk of MBR partitions is refused, and free space inside an extended partition is not seen.

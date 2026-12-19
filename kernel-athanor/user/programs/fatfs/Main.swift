@@ -2,6 +2,7 @@
 // its namespace (`/dev/sd2/esp`); with `--read-only` nothing is written. Nothing is ever formatted or repaired here: a partition that holds no FAT32
 // volume is an error.
 import Fat32
+import Fat32Disk
 import IPC
 import Node
 import Sys

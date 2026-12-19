@@ -72,6 +72,7 @@ enum FrameTable {
         unsafe header = table
         put(wMagic, magic); put(wRanges, ranges); put(wTotal, frames); put(wRecordBytes, records)
         put(wFree, 0); put(wAllocated, 0); put(wReserved, 0); put(wFreeHead, 0)
+        put(wLock, 0)                                   // the table may sit in low RAM the firmware left dirty: nothing here is zero until it is written
 
         // Pass 2: the range index, then every record. Records are written in address order; the free stack is built in
         // reverse (highest first) so the lowest frame is handed out first.

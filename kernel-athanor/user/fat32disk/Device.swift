@@ -1,34 +1,34 @@
-// [BM] A disk's partition as a FAT32 device: Fat32's `FatDevice` over blkd's partition file, in whole sectors, flushed through its disk's `ctl`.
+// [BM] (module Fat32Disk, shared by fatfs and install) A disk's partition as a FAT32 device: Fat32's `FatDevice` over blkd's partition file, in whole sectors, flushed through its disk's `ctl`.
 import Fat32
 import IPC
 import Node
 import Sys
 
-struct NodeFatDevice: FatDevice {
+public struct NodeFatDevice: FatDevice {
     /// The most bytes one batch moves: a message holds 64 KiB, with the operations' headers.
-    static let batchBytes = 61440
+    public static let batchBytes = 61440
 
-    final class Channels: @unchecked Sendable {
+    public final class Channels: @unchecked Sendable {
         var data: NodeIPC.NodeClient
         var ctl: NodeIPC.NodeClient
-        init(data: consuming NodeIPC.NodeClient, ctl: consuming NodeIPC.NodeClient) {
+        public init(data: consuming NodeIPC.NodeClient, ctl: consuming NodeIPC.NodeClient) {
             self.data = data
             self.ctl = ctl
         }
     }
 
     let channels: Channels
-    let sectorSize: Int
-    let byteCount: UInt64
+    public let sectorSize: Int
+    public let byteCount: UInt64
 
-    init(data: consuming NodeIPC.NodeClient, ctl: consuming NodeIPC.NodeClient, sectorSize: Int) throws(FatError) {
+    public init(data: consuming NodeIPC.NodeClient, ctl: consuming NodeIPC.NodeClient, sectorSize: Int) throws(FatError) {
         var d = data
         do throws(NodeIPC.NodeClient.Failure) { byteCount = try d.stat(fields: NodeIPC.Fields.size).size } catch { throw .io }
         channels = Channels(data: d, ctl: ctl)
         self.sectorSize = sectorSize
     }
 
-    mutating func read(at offset: UInt64, count: Int) throws(FatError) -> [UInt8] {
+    public mutating func read(at offset: UInt64, count: Int) throws(FatError) -> [UInt8] {
         var out: [UInt8] = []
         out.reserveCapacity(count)
         var at = offset
@@ -59,7 +59,7 @@ struct NodeFatDevice: FatDevice {
         return out
     }
 
-    mutating func write(at offset: UInt64, _ bytes: [UInt8]) throws(FatError) {
+    public mutating func write(at offset: UInt64, _ bytes: [UInt8]) throws(FatError) {
         var done = 0
         while done < bytes.count {
             var ops: [NodeIPC.Op] = []
@@ -83,7 +83,7 @@ struct NodeFatDevice: FatDevice {
         }
     }
 
-    mutating func flush() throws(FatError) {
+    public mutating func flush() throws(FatError) {
         do throws(NodeIPC.NodeClient.Failure) { _ = try channels.ctl.write(offset: 0, Array("flush".utf8)) } catch { throw .io }
     }
 }

@@ -19,20 +19,27 @@ trap '[ -n "$qpid" ] && kill "$qpid" 2>/dev/null; [ -n "${ipid:-}" ] && kill "$i
 : >"$log"
 data="${ATHANOR_DISK:-$work/data.img}"
 [ -e "$data" ] || truncate -s 16M "$data"
+# ATHANOR_BOOT_IMAGE: a raw disk image the firmware boots from, in place of the ESP directory (the installer writes back to its stick);
+# ATHANOR_BOOT_ADDR and ATHANOR_DISK_ADDR fix the PCI slots of the boot and data disks (a boot entry holds its disk's slot); ATHANOR_NO_DATA drops
+# the data disk.
+espdrive="if=none,format=raw,file=fat:rw:$esp,id=esp"; [ -z "${ATHANOR_BOOT_IMAGE:-}" ] || espdrive="if=none,format=raw,file=$ATHANOR_BOOT_IMAGE,id=esp"
+espdev="virtio-blk-pci,drive=esp${ATHANOR_BOOT_ADDR:+,addr=$ATHANOR_BOOT_ADDR}"
+datadrive=(-drive "if=none,format=raw,file=$data,id=d0" -device "virtio-blk-pci,drive=d0${ATHANOR_DISK_ADDR:+,addr=$ATHANOR_DISK_ADDR}")
+[ -z "${ATHANOR_NO_DATA:-}" ] || datadrive=()
 # ATHANOR_DISK2: a second disk after the data disk (sd2), for the tests that edit its partition table.
-extra=(); [ -z "${ATHANOR_DISK2:-}" ] || extra=(-drive "if=none,format=raw,file=$ATHANOR_DISK2,id=d1" -device virtio-blk-pci,drive=d1)
+extra=(); [ -z "${ATHANOR_DISK2:-}" ] || extra=(-drive "if=none,format=raw,file=$ATHANOR_DISK2,id=d1" -device "virtio-blk-pci,drive=d1${ATHANOR_DISK2_ADDR:+,addr=$ATHANOR_DISK2_ADDR}")
 if [ "${ATHANOR_ARCH:-arm64}" = "amd64" ]; then
   vars="${ATHANOR_VARS:-$work/vars.raw}"; [ -e "$vars" ] || cp "$edk2/ovmf/OVMF_VARS.fd" "$vars"
   qemu-system-x86_64 -machine q35 -accel tcg -cpu "${ATHANOR_CPU:-max}" -smp "$cores" -m 6G \
     -display none -monitor none -qmp "unix:$work/qmp.sock,server=on,wait=off" -serial "file:$log" -no-reboot \
     -drive "if=pflash,format=raw,readonly=on,file=$edk2/ovmf/OVMF_CODE.fd" -drive "if=pflash,format=raw,file=$vars" \
-    -drive "if=none,format=raw,file=fat:rw:$esp,id=esp" -device virtio-blk-pci,drive=esp -device edu -drive "if=none,format=raw,file=$data,id=d0" -device virtio-blk-pci,drive=d0 "${extra[@]}" -device virtio-keyboard-pci,id=kbd0 -device virtio-mouse-pci,id=mouse0 -device virtio-tablet-pci,id=tab0 -chardev "socket,id=link,path=$work/link.sock,server=on,wait=off" -device virtio-serial-pci,id=vser0 -device virtconsole,chardev=link >/dev/null 2>"${ATHANOR_QEMU_ERR:-/dev/null}" &
+    -drive "$espdrive" -device "$espdev" -device edu ${datadrive[@]+"${datadrive[@]}"} "${extra[@]}" -device virtio-keyboard-pci,id=kbd0 -device virtio-mouse-pci,id=mouse0 -device virtio-tablet-pci,id=tab0 -chardev "socket,id=link,path=$work/link.sock,server=on,wait=off" -device virtio-serial-pci,id=vser0 -device virtconsole,chardev=link >/dev/null 2>"${ATHANOR_QEMU_ERR:-/dev/null}" &
 else
   vars="${ATHANOR_VARS:-$work/vars.raw}"; [ -e "$vars" ] || cp "$edk2/aarch64/vars-template-pflash.raw" "$vars"
   qemu-system-aarch64 -machine virt,acpi=on,gic-version=3,virtualization=on -accel tcg -cpu "${ATHANOR_CPU:-max}" -smp "$cores" -m 6G \
     -display none -monitor none -qmp "unix:$work/qmp.sock,server=on,wait=off" -serial "file:$log" -no-reboot \
     -drive "if=pflash,format=raw,readonly=on,file=$edk2/aarch64/QEMU_EFI-pflash.raw" -drive "if=pflash,format=raw,file=$vars" \
-    -drive "if=none,format=raw,file=fat:rw:$esp,id=esp" -device virtio-blk-pci,drive=esp -device edu -device ramfb -drive "if=none,format=raw,file=$data,id=d0" -device virtio-blk-pci,drive=d0 "${extra[@]}" -device virtio-keyboard-pci,id=kbd0 -device virtio-mouse-pci,id=mouse0 -device virtio-tablet-pci,id=tab0 -chardev "socket,id=link,path=$work/link.sock,server=on,wait=off" -device virtio-serial-pci,id=vser0 -device virtconsole,chardev=link >/dev/null 2>"${ATHANOR_QEMU_ERR:-/dev/null}" &
+    -drive "$espdrive" -device "$espdev" -device edu -device ramfb ${datadrive[@]+"${datadrive[@]}"} "${extra[@]}" -device virtio-keyboard-pci,id=kbd0 -device virtio-mouse-pci,id=mouse0 -device virtio-tablet-pci,id=tab0 -chardev "socket,id=link,path=$work/link.sock,server=on,wait=off" -device virtio-serial-pci,id=vser0 -device virtconsole,chardev=link >/dev/null 2>"${ATHANOR_QEMU_ERR:-/dev/null}" &
 fi
 qpid=$!
 # Input for inputprobe: once it says it is ready, the host presses and releases "a" on the keyboard and moves and clicks the tablet's pointer, through QMP
@@ -128,10 +135,10 @@ while [ "$i" -lt $((limit * 10)) ]; do
     fi
     if [ -n "${ATHANOR_LINK_EXPECT:-}" ]; then
       n=0; while [ ! -f "$work/link.done" ] && [ "$n" -lt $((limit * 10)) ]; do sleep 0.1; n=$((n + 1)); done
-      { [ "$(cat "$work/link.first" 2>/dev/null)" = 0 ] || [ -n "${ATHANOR_LINK_ENDS:-}" ]; } && grep -qF "$ATHANOR_LINK_EXPECT" "$work/link.out" 2>/dev/null || { echo "FAIL: the cpu session over the console link did not run: $(cat "$work/link.err" 2>/dev/null | head -2) out: $(head -c 200 "$work/link.out" 2>/dev/null)"; exit 1; }
-      [ -z "${ATHANOR_LINK_ALSO:-}" ] || grep -qF "$ATHANOR_LINK_ALSO" "$work/link.out" 2>/dev/null || { echo "FAIL: the cpu session's output lacks '$ATHANOR_LINK_ALSO': $(head -c 300 "$work/link.out" | tr '\n' '|')"; exit 1; }
+      { [ "$(cat "$work/link.first" 2>/dev/null)" = 0 ] || [ -n "${ATHANOR_LINK_ENDS:-}" ]; } && grep -qF "$ATHANOR_LINK_EXPECT" "$work/link.out" 2>/dev/null || { echo "FAIL: the cpu session over the console link did not run: $(cat "$work/link.err" 2>/dev/null | head -2) out: $(head -c 3000 "$work/link.out" 2>/dev/null)"; tr -d "\r" <"$log" | grep -E "^athanor: (blkd|taisced)" | tail -20; exit 1; }
+      [ -z "${ATHANOR_LINK_ALSO:-}" ] || grep -qF "$ATHANOR_LINK_ALSO" "$work/link.out" 2>/dev/null || { echo "FAIL: the cpu session's output lacks '$ATHANOR_LINK_ALSO': $(head -c 1500 "$work/link.out" | tr '\n' '|')"; exit 1; }
       if [ -n "${ATHANOR_LINK_INPUT:-}" ]; then
-        [ "$(cat "$work/link2.done" 2>/dev/null)" = 0 ] && grep -qF "${ATHANOR_LINK_EXPECT2:?}" "$work/link2.out" 2>/dev/null || { echo "FAIL: the interactive cpu session did not run: $(head -c 200 "$work/link2.err" 2>/dev/null) out: $(head -c 300 "$work/link2.out" 2>/dev/null)"; exit 1; }
+        [ "$(cat "$work/link2.done" 2>/dev/null)" = 0 ] && grep -qF "${ATHANOR_LINK_EXPECT2:?}" "$work/link2.out" 2>/dev/null || { echo "FAIL: the interactive cpu session did not run: $(head -c 3000 "$work/link2.err" 2>/dev/null) out: $(head -c 1500 "$work/link2.out" 2>/dev/null)"; exit 1; }
       fi
     fi
     tr -d '\r' <"$log" | grep -E "^athanor: desktop-test: " | tail -2
@@ -140,5 +147,5 @@ while [ "$i" -lt $((limit * 10)) ]; do
   kill -0 "$qpid" 2>/dev/null || break
   sleep 0.1; i=$((i + 1))
 done
-[ -f "$work/link.err" ] && { echo "link out: $(head -c 400 "$work/link.out" 2>/dev/null | tr "\n" "|")"; echo "link err: $(head -c 400 "$work/link.err" | tr "\n" "|")"; }
+[ -f "$work/link.err" ] && { echo "link out: $(head -c 30000 "$work/link.out" 2>/dev/null | tr "\n" "|")"; echo "link err: $(head -c 30000 "$work/link.err" | tr "\n" "|")"; }
 echo "FAIL: not every pattern appeared in ${limit}s ($*); console tail:"; tr -d '\r' <"$log" | tail -"${ATHANOR_TAIL:-12}"; exit 1

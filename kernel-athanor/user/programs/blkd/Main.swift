@@ -12,6 +12,8 @@ import GPT
 /// One virtio block device, started when something first asks about it: an unasked-for disk is never touched.
 final class Disk: @unchecked Sendable {
     let lock = Lock()
+    static let ioLock = Lock()                                 // one request on the disks at a time: disks on one pin share its line
+    var io: Lock { Disk.ioLock }
     let pci: PCIBus
     let function: PCIFunction
     var started: VirtioBlk?
@@ -21,7 +23,7 @@ final class Disk: @unchecked Sendable {
     var device: VirtioBlk? {
         lock.withLock {
             if started == nil, !failed {
-                started = try? VirtioBlk(bus: pci, function: function)
+                do throws(Status) { started = try VirtioBlk(bus: pci, function: function) } catch { Log.write("athanor: blkd: a disk would not start: status " + String(error.rawValue) + "\n") }
                 failed = started == nil
                 if let d = started { Log.write("athanor: blkd: \(d.sectors) sectors started\n") }
             }
@@ -74,7 +76,7 @@ final class Disk: @unchecked Sendable {
             var buffer = [UInt8](repeating: 0, count: step * 512)
             var failed = false
             buffer.withUnsafeMutableBytes { p in
-                do throws(Status) { try device.read(sector: first + UInt64(done), count: step, into: p.baseAddress!) } catch { failed = true }
+                do throws(Status) { io.lock(); defer { io.unlock() }; try device.read(sector: first + UInt64(done), count: step, into: p.baseAddress!) } catch { failed = true }
             }
             if failed { return nil }
             // the part of this step that the caller asked for
@@ -98,7 +100,7 @@ final class Disk: @unchecked Sendable {
             let step = min(data.count - done, 32 * 8 * 512)
             var failed = false
             data.withUnsafeBytes { p in
-                do throws(Status) { try device.write(sector: offset / 512 + UInt64(done / 512), count: step / 512, from: p.baseAddress! + done) } catch { failed = true }
+                do throws(Status) { io.lock(); defer { io.unlock() }; try device.write(sector: offset / 512 + UInt64(done / 512), count: step / 512, from: p.baseAddress! + done) } catch { failed = true }
             }
             if failed { return .io }
             done += step
@@ -127,7 +129,7 @@ func run(_ started: inout Started) throws -> UInt64 {
         }, write: { text throws(NodeError) in
             guard let d = disk.device else { throw .io }
             if text.hasPrefix("flush") {
-                do throws(Status) { try d.flush() } catch { throw .io }
+                do throws(Status) { disk.io.lock(); defer { disk.io.unlock() }; try d.flush() } catch { throw .io }
             } else if text.hasPrefix("reread") {
                 disk.rereadTable()
             } else { throw .invalid }

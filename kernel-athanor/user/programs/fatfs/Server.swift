@@ -3,6 +3,7 @@
 // (the directory's first cluster and the entry's index): one FatNode for each that is open or has been walked to, shared by every session on it, so
 // that one session's write shows in another's size. `ipcCurrent.node` is the FatNode's `id`.
 import Fat32
+import Fat32Disk
 import IPC
 import Node
 import Sys
