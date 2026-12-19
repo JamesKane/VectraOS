@@ -37,9 +37,10 @@ foreach(theme platinum-indigo neon-tab)
   list(APPEND ATHANOR_FONT_ARGS lib/theme/${theme}=${CMAKE_CURRENT_LIST_DIR}/../ui/theme/themes/${theme})
 endforeach()
 set(ATHANOR_BOOTFS ${CMAKE_BINARY_DIR}/athanor-bootfs.img)
+set(ATHANOR_BOOTFS_ENTRIES athanor/kernel.elf=${ATHANOR_ELF} athanor/userboot=${CMAKE_BINARY_DIR}/athanor-userboot.elf athanor/hello=${CMAKE_BINARY_DIR}/athanor-hello.elf athanor/crash=${CMAKE_BINARY_DIR}/athanor-crash.elf athanor/floor=${CMAKE_BINARY_DIR}/athanor-floor.elf athanor/status=${CMAKE_BINARY_DIR}/athanor-status.elf athanor/nodecat=${CMAKE_BINARY_DIR}/athanor-nodecat.elf athanor/echod=${CMAKE_BINARY_DIR}/athanor-echod.elf athanor/echocall=${CMAKE_BINARY_DIR}/athanor-echocall.elf athanor/echocount=${CMAKE_BINARY_DIR}/athanor-echocount.elf athanor/nodesrv=${CMAKE_BINARY_DIR}/athanor-nodesrv.elf athanor/nodeget=${CMAKE_BINARY_DIR}/athanor-nodeget.elf athanor/cat=${CMAKE_BINARY_DIR}/athanor-cat.elf athanor/rc=${CMAKE_BINARY_DIR}/athanor-rc.elf athanor/hwprobe=${CMAKE_BINARY_DIR}/athanor-hwprobe.elf athanor/ls=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/mkdir=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/rm=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/cp=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/mv=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/touch=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/sleep=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/ps=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/kill=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/reboot=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/poweroff=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/conformance=${CMAKE_BINARY_DIR}/athanor-conformance.elf athanor/blkprobe=${CMAKE_BINARY_DIR}/athanor-blkprobe.elf athanor/taisced=${CMAKE_BINARY_DIR}/athanor-taisced.elf athanor/fbprobe=${CMAKE_BINARY_DIR}/athanor-fbprobe.elf athanor/pageuser=${CMAKE_BINARY_DIR}/athanor-pageuser.elf athanor/gfxprobe=${CMAKE_BINARY_DIR}/athanor-gfxprobe.elf athanor/dispatchtest=${CMAKE_BINARY_DIR}/athanor-dispatchtest.elf athanor/inputprobe=${CMAKE_BINARY_DIR}/athanor-inputprobe.elf athanor/radharc=${CMAKE_BINARY_DIR}/athanor-radharc.elf athanor/console=${CMAKE_BINARY_DIR}/athanor-console.elf athanor/desktop-test=${CMAKE_BINARY_DIR}/athanor-desktop-test.elf athanor/launcher=${CMAKE_BINARY_DIR}/athanor-launcher.elf athanor/flaky=${CMAKE_BINARY_DIR}/athanor-flaky.elf athanor/linkd=${CMAKE_BINARY_DIR}/athanor-linkd.elf athanor/manifests/flaky=${CMAKE_CURRENT_SOURCE_DIR}/manifests/flaky athanor/manifests/crasher=${CMAKE_CURRENT_SOURCE_DIR}/manifests/crasher athanor/manifests/taisced=${CMAKE_CURRENT_SOURCE_DIR}/manifests/taisced athanor/manifests/radharc=${CMAKE_CURRENT_SOURCE_DIR}/manifests/radharc athanor/manifests/console=${CMAKE_CURRENT_SOURCE_DIR}/manifests/console athanor/manifests/desktop-test=${CMAKE_CURRENT_SOURCE_DIR}/manifests/desktop-test athanor/manifests/base-test=${CMAKE_CURRENT_SOURCE_DIR}/manifests/base-test ${ATHANOR_FONT_ARGS})
 file(GLOB _athanor_manifests CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/manifests/*)
 add_custom_command(OUTPUT ${ATHANOR_BOOTFS}
-  COMMAND ${VX} mkbootfs ${ATHANOR_BOOTFS} athanor/kernel.elf=${ATHANOR_ELF} athanor/userboot=${CMAKE_BINARY_DIR}/athanor-userboot.elf athanor/hello=${CMAKE_BINARY_DIR}/athanor-hello.elf athanor/crash=${CMAKE_BINARY_DIR}/athanor-crash.elf athanor/floor=${CMAKE_BINARY_DIR}/athanor-floor.elf athanor/status=${CMAKE_BINARY_DIR}/athanor-status.elf athanor/nodecat=${CMAKE_BINARY_DIR}/athanor-nodecat.elf athanor/echod=${CMAKE_BINARY_DIR}/athanor-echod.elf athanor/echocall=${CMAKE_BINARY_DIR}/athanor-echocall.elf athanor/echocount=${CMAKE_BINARY_DIR}/athanor-echocount.elf athanor/nodesrv=${CMAKE_BINARY_DIR}/athanor-nodesrv.elf athanor/nodeget=${CMAKE_BINARY_DIR}/athanor-nodeget.elf athanor/cat=${CMAKE_BINARY_DIR}/athanor-cat.elf athanor/rc=${CMAKE_BINARY_DIR}/athanor-rc.elf athanor/hwprobe=${CMAKE_BINARY_DIR}/athanor-hwprobe.elf athanor/ls=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/mkdir=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/rm=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/cp=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/mv=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/touch=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/sleep=${CMAKE_BINARY_DIR}/athanor-commands.elf athanor/conformance=${CMAKE_BINARY_DIR}/athanor-conformance.elf athanor/blkprobe=${CMAKE_BINARY_DIR}/athanor-blkprobe.elf athanor/taisced=${CMAKE_BINARY_DIR}/athanor-taisced.elf athanor/fbprobe=${CMAKE_BINARY_DIR}/athanor-fbprobe.elf athanor/pageuser=${CMAKE_BINARY_DIR}/athanor-pageuser.elf athanor/gfxprobe=${CMAKE_BINARY_DIR}/athanor-gfxprobe.elf athanor/dispatchtest=${CMAKE_BINARY_DIR}/athanor-dispatchtest.elf athanor/inputprobe=${CMAKE_BINARY_DIR}/athanor-inputprobe.elf athanor/radharc=${CMAKE_BINARY_DIR}/athanor-radharc.elf athanor/console=${CMAKE_BINARY_DIR}/athanor-console.elf athanor/desktop-test=${CMAKE_BINARY_DIR}/athanor-desktop-test.elf athanor/launcher=${CMAKE_BINARY_DIR}/athanor-launcher.elf athanor/flaky=${CMAKE_BINARY_DIR}/athanor-flaky.elf athanor/linkd=${CMAKE_BINARY_DIR}/athanor-linkd.elf athanor/manifests/flaky=${CMAKE_CURRENT_SOURCE_DIR}/manifests/flaky athanor/manifests/crasher=${CMAKE_CURRENT_SOURCE_DIR}/manifests/crasher athanor/manifests/taisced=${CMAKE_CURRENT_SOURCE_DIR}/manifests/taisced athanor/manifests/radharc=${CMAKE_CURRENT_SOURCE_DIR}/manifests/radharc athanor/manifests/console=${CMAKE_CURRENT_SOURCE_DIR}/manifests/console athanor/manifests/desktop-test=${CMAKE_CURRENT_SOURCE_DIR}/manifests/desktop-test athanor/manifests/base-test=${CMAKE_CURRENT_SOURCE_DIR}/manifests/base-test ${ATHANOR_FONT_ARGS}
+  COMMAND ${VX} mkbootfs ${ATHANOR_BOOTFS} ${ATHANOR_BOOTFS_ENTRIES}
   DEPENDS vx ${VX} ${ATHANOR_ELF} ${ATHANOR_USER_ELFS} ${_athanor_manifests}
   COMMENT "Making the Athanor test bootfs")
 set(ATHANOR_CMDLINE "athanor.test=handoff athanor.answer=42")
@@ -54,6 +55,21 @@ add_custom_target(athanor-esp ALL
   COMMAND ${CMAKE_COMMAND} -E copy_if_different ${ATHANOR_BOOTFS} ${ATHANOR_ESP}/croi/bootfs.img
   COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_BINARY_DIR}/athanor-cmdline ${ATHANOR_ESP}/croi/cmdline
   DEPENDS ${ATHANOR_ELF} ${ATHANOR_BOOTFS} loader-efi)
+# The reboot variant: the same image with a base-test that asks the launcher to reboot (the harness expects QEMU to end by itself).
+string(REPLACE "athanor/manifests/base-test=${CMAKE_CURRENT_SOURCE_DIR}/manifests/base-test" "athanor/manifests/base-test=${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/reboot" ATHANOR_REBOOT_ENTRIES "${ATHANOR_BOOTFS_ENTRIES}")
+set(ATHANOR_REBOOT_BOOTFS ${CMAKE_BINARY_DIR}/athanor-reboot-bootfs.img)
+add_custom_command(OUTPUT ${ATHANOR_REBOOT_BOOTFS}
+  COMMAND ${VX} mkbootfs ${ATHANOR_REBOOT_BOOTFS} ${ATHANOR_REBOOT_ENTRIES}
+  DEPENDS vx ${VX} ${ATHANOR_ELF} ${ATHANOR_USER_ELFS} ${_athanor_manifests} ${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/reboot
+  COMMENT "Making the Athanor reboot-test bootfs")
+set(ATHANOR_REBOOT_ESP ${CMAKE_BINARY_DIR}/esp-athanor-reboot)
+add_custom_target(athanor-reboot-esp ALL
+  COMMAND ${CMAKE_COMMAND} -E make_directory ${ATHANOR_REBOOT_ESP}/EFI/BOOT ${ATHANOR_REBOOT_ESP}/croi
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_PROPERTY:loader-efi,CROI_EFI_FILE> ${ATHANOR_REBOOT_ESP}/EFI/BOOT/${CROI_EFI_BOOT_NAME}
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different ${ATHANOR_ELF} ${ATHANOR_REBOOT_ESP}/croi/kernel.elf
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different ${ATHANOR_REBOOT_BOOTFS} ${ATHANOR_REBOOT_ESP}/croi/bootfs.img
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_BINARY_DIR}/athanor-cmdline ${ATHANOR_REBOOT_ESP}/croi/cmdline
+  DEPENDS loader-efi ${ATHANOR_ELF} ${ATHANOR_REBOOT_BOOTFS})
 
 find_program(ATHANOR_QEMU qemu-system-x86_64)
 if(ATHANOR_QEMU)
@@ -116,6 +132,7 @@ if(ATHANOR_QEMU)
                    "^athanor-base-test-two$"
                    "^btcopy.txt$"
                    "^btmoved.txt$"
+                   "^taisced running [0-9]+$"
                    "^athanor: launcher: crasher exited [0-9]+, restarted$"
                    "^athanor: launcher: crasher left failed: exited [0-9]+, 5 restarts within 30 seconds$"
                    "^athanor: desktop-test: ([0-9]+) of ([0-9]+) checks passed$"
@@ -155,4 +172,8 @@ if(ATHANOR_QEMU)
            COMMAND ${_boot} ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 "baseline: no ")
   set_tests_properties(athanor-uefi-boot-baseline PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_CPU=IvyBridge;ATHANOR_BOOT_SECONDS=60")
   set_tests_properties(athanor-uefi-boot-below-baseline PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_CPU=Westmere;ATHANOR_BOOT_SECONDS=60")
+  # Reboot: the launcher ends its services and asks firmware to reset through a Trap; QEMU (-no-reboot) must then end by itself.
+  add_test(NAME athanor-uefi-boot-reboot
+           COMMAND ${_boot} ${ATHANOR_REBOOT_ESP} ${CROI_EDK2_DIR} 4 "^athanor: launcher: rebooting$")
+  set_tests_properties(athanor-uefi-boot-reboot PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_EXPECT_EXIT=1;ATHANOR_BOOT_SECONDS=60")
 endif()

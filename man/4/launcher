@@ -1,0 +1,44 @@
+page launcher 4
+summary starts the system's services from manifests, keeps them running, and stops the machine
+names launcher
+src kernel-athanor/user/programs/launcher/Main.swift kernel-athanor/manifests kernel-athanor/manifests-test
+keys service manifest restart supervise epoch status ctl reboot off power until launch
+
+# DESCRIPTION
+
+The launcher is the first program the boot's userboot starts after its own checks.
+It reads every manifest under `athanor/manifests/` in the boot image, orders the services by the trees they mount, and starts each in a domain of its own with only what its manifest gives it.
+A service's manifest is a file of directives, one a line, a word and its arguments; `#` begins a comment.
+
+- `service NAME` names the service.
+- `program NAME` is the boot image's program to run.
+- `arg WORDS` adds one argument (the words joined by single spaces); the service's `argv[0]` is its name.
+- `export` makes an endpoint for the service, which it serves its tree on and which others mount.
+  The launcher makes it once and keeps it, so what others hold stays valid across the service's restarts.
+- `mount PATH SERVICE` gives the service the tree another service exports, at PATH; `launcher` names the launcher's own tree.
+- `authority N` (0 to 7) is the domain's authority: 1 log, 2 mint executable memory, 4 hardware.
+- `stack PAGES` is the stack's size (4 to 1024 pages, 4 by default).
+- `restart never|on-failure|always` says what happens when the service ends (never by default).
+- `bootfs` gives it the boot image, and `log` the system log's memory.
+- `until` marks a service whose end counts toward the end of the launch: the launch ends when every such service has ended, and its result is the first nonzero exit code.
+
+A service that exports waits to be answered on its tree before anything that mounts it starts.
+A service ended more than five times within 30 seconds is left failed; calls to the endpoint of a service that ended or failed are answered as a session that has ended, so a client's mount tries once more and then reports it, rather than waiting.
+A client's session carries the service's start number (its epoch), so a restarted service refuses a former instance's sessions and a client attaches again.
+
+The launcher's tree, mounted by a manifest as `launcher`:
+
+- `status` is a line for each service: its name, `running`, `ended` or `failed`, and how many times it has started.
+- `ctl` takes one command a write.
+  `kill SERVICE` ends the service's domain, and its restart policy then applies.
+  `reboot` and `off` end every service (none restarts) and ask firmware to reset or power the machine off, through a Trap minted for that one function; they do not return when firmware does it.
+  An unknown service or command is refused.
+
+`ps` prints `status`, `kill` writes `kill SERVICE`, and `reboot` and `poweroff` write the others.
+
+# BUGS
+
+A service's threads are not listed; only its state and start count are.
+Programs the shell starts are not in the tree.
+A service is ended with `kill`'s exit code (0x4b) and is not given time to finish; there is no ordered stop that waits.
+Manifests are read only from the boot image; an application on the data volume is not started.

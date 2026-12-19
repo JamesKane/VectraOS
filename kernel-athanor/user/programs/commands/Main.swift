@@ -105,6 +105,12 @@ func run(_ startup: UInt64) throws(Status) -> UInt64 {
                 if name == "mv" { try FS.remove(from) }
             } catch { fail(a, error) }
         }
+    case "ps":
+        do throws(FSError) { say(String(decoding: try contents("/svc/launcher/status"), as: UTF8.self)) } catch { fail("/svc/launcher/status", error) }
+    case "kill":
+        for a in args { do throws(FSError) { try FS.writeNode("/svc/launcher/ctl", Array(("kill " + a).utf8)) } catch { fail(a, error) } }
+    case "reboot", "poweroff":
+        do throws(FSError) { try FS.writeNode("/svc/launcher/ctl", Array((name == "reboot" ? "reboot" : "off").utf8)) } catch { fail("/svc/launcher/ctl", error) }
     case "sleep":
         var seconds: Int64 = 0
         for b in (args.first ?? "0").utf8 { guard b >= 48, b <= 57 else { say("usage: sleep seconds\n"); return 1 }; seconds = seconds * 10 + Int64(b - 48) }

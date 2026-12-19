@@ -2,9 +2,10 @@
 service base-test
 program athanor/rc
 arg -c
-arg echo athanor-base-test-one > /data/base-test.txt; echo athanor-base-test-two >> /data/base-test.txt; cat /data/base-test.txt; rm -r /data/bt; mkdir /data/bt; cp /data/base-test.txt /data/bt/btcopy.txt; ls /data/bt; mv /data/bt/btcopy.txt /data/bt/btmoved.txt; ls /data/bt; rm -r /data/bt
+arg echo athanor-base-test-one > /data/base-test.txt; echo athanor-base-test-two >> /data/base-test.txt; cat /data/base-test.txt; rm -r /data/bt; mkdir /data/bt; cp /data/base-test.txt /data/bt/btcopy.txt; ls /data/bt; mv /data/bt/btcopy.txt /data/bt/btmoved.txt; ls /data/bt; rm -r /data/bt; ps
 stack 64
 authority 3
 until
 bootfs
 mount /data taisced
+mount /svc/launcher launcher

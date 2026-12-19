@@ -1,31 +1,20 @@
 page kill 1
-summary print commands to kill processes
-src shell/commands/lib/Processes.swift
-keys process kill note
+summary end services
+names kill
+src kernel-athanor/user/programs/commands/Main.swift
+keys process service kill launcher
 
 # SYNOPSIS
 
 ```usage
-kill name ...
+kill service ...
 ```
 
 # DESCRIPTION
 
-`kill` prints, for each process whose name is one of the <name>s, the rc command that kills it: an `echo kill` to its `note` in `/proc` (proc(4)), followed by a comment naming it.
-It kills nothing itself; piping its output to rc does, as in Plan 9.
-
-# EXAMPLES
-
-```rc
-% kill a
-@{echo kill>/proc/5636/note} # a
-% kill a | rc
-```
-
-# SEE ALSO
-
-ps(1), proc(4), rc(1)
+`kill` asks the launcher (launcher(4)) to end each named service's domain; the service's restart policy then applies.
+It reports a name the launcher does not have.
 
 # BUGS
 
-Plan 9's `kill` is an rc script over `sed`; this system has no `sed` yet, so it is a program that prints what the script would.
+It takes service names only, not process ids or notes, and no flags.

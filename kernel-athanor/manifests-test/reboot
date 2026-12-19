@@ -1,0 +1,10 @@
+# The reboot test's done-test, in place of base-test: the launcher ends every service and asks firmware to reset (the harness expects QEMU to end).
+service base-test
+program athanor/rc
+arg -c
+arg reboot
+stack 64
+authority 3
+until
+bootfs
+mount /svc/launcher launcher

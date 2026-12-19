@@ -233,6 +233,14 @@ public enum FS {
         } while sent < bytes.count
     }
 
+    /// Writes `bytes` at offset 0 of the node at `path`, as it is (a control file takes a command that way); nothing is made or emptied.
+    public static func writeNode(_ path: String, _ bytes: [UInt8]) throws(FSError) {
+        let (mount, dir, name) = try parent(path)
+        let r: NodeIPC.Reply
+        do throws(IPCError<Never>) { r = try mount.client.batch([.walk(names: dir + [name]), .write(offset: 0, data: bytes)], open: false) } catch { throw .io }
+        if let f = r.failure { throw failure(f) }
+    }
+
     /// Removes the file or empty directory at `path`.
     public static func remove(_ path: String) throws(FSError) {
         let (mount, dir, name) = try parent(path)

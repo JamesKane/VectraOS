@@ -217,9 +217,32 @@ extension Launch {
         }
     }
 
+    /// `reboot` and `off`: every service is ended (none restarts), then firmware is asked through a Trap minted from the hardware lease for only
+    /// the one function. Does not return when it works.
+    func power(off: Bool) {
+        let root = sys(Call.lease, 0)
+        guard root.status == 0 else { say("no hardware lease (status \(root.status))"); return }
+        let trap = sys(Call.lease, 12, root.r1, off ? 4 : 2)
+        guard trap.status == 0 else { say("no trap (status \(trap.status))"); return }
+        say(off ? "powering off" : "rebooting")
+        var k = lock.withLock { running.count } - 1
+        while k >= 0 {
+            let domain: UInt64? = lock.withLock {
+                guard running[k].state == 0 else { return nil }
+                running[k].state = 1
+                return running[k].domain
+            }
+            if let domain { _ = sys(Call.domainKill, domain, 0x4b) }
+            k -= 1
+        }
+        let r = sys(Call.lease, 13, trap.r1, off ? 2 : 1)
+        say("firmware refused (status \(r.status))")
+    }
+
     /// `ctl`: `kill SERVICE` ends its domain; the manifest's restart policy then does what it says.
     func control(_ text: String) throws(NodeError) {
         let words = Directives.words(Array(text.utf8))
+        if words.count == 1, same(words[0], "reboot") || same(words[0], "off") { power(off: same(words[0], "off")); return }
         guard words.count == 2, same(words[0], "kill") else { throw NodeError.invalid }
         let domain: UInt64? = lock.withLock {
             guard let j = slot(words[1]), running[j].state == 0 else { return nil }
