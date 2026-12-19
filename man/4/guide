@@ -40,6 +40,7 @@ man(1), guide(6), plumber(4), deskbar(4)
 
 # BUGS
 
+It reads the manual from `/bootfs/lib/man` (the boot image's pages), not from the data volume, and does not listen on the plumber's `man` port or serve a `status` and `ctl`.
 The Index can't be searched; it is one long list.
 A page is shown as text in the theme's code style, its headings and lists as man(1) prints them, not in the theme's own styles.
 A link to a page the manual hasn't goes nowhere and says nothing.

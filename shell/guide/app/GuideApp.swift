@@ -17,7 +17,7 @@ public protocol GuideHost: AnyObject {
 }
 
 public final class GuideApp: App {
-  public weak var host: GuideHost?
+  public var host: GuideHost?
   public let library: ManualLibrary
   public var viewer = ManualViewer()
   /// The page shown, rendered: its lines, kept until the place changes.
