@@ -411,7 +411,7 @@ func answeringListener() throws -> UInt16 {
   #expect(String(decoding: shown.withLock { $0 }, as: UTF8.self) == """
     command: date
     from node a
-    cons cpunote exit
+    cons cpunote
     dev lib svc
     launcher
 
