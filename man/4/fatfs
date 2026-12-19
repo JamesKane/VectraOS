@@ -1,43 +1,27 @@
 page fatfs 4
 summary a FAT32 volume: an EFI system partition or a stick
 names fatfs esp
-src services/fatfs/Main.swift services/fatfs/server/Server.swift services/fatfs/fatfs.manifest services/fatfs/esp.manifest fs/fat32/lib/Volume.swift fs/fat32/lib/Files.swift fs/fat32/lib/Directory.swift fs/fat32/lib/Names.swift
-keys fat fat32 vfat esp efi system partition stick long name lfn volume mount flush dirty installed update capability guarded
+src kernel-athanor/user/programs/fatfs/Main.swift kernel-athanor/user/programs/fatfs/Server.swift kernel-athanor/user/programs/fatfs/Device.swift fs/fat32/lib/Volume.swift fs/fat32/lib/Files.swift fs/fat32/lib/Directory.swift fs/fat32/lib/Names.swift
+keys fat fat32 vfat esp efi system partition stick long name lfn volume mount flush dirty blkd
 
 # SYNOPSIS
 
 ```text
-fatfs [--read-only] [--system] [--bound STATUS] PARTITION ...
+fatfs [--read-only] PARTITION
 
-status
-volume/...
+/...
 ```
 
 # DESCRIPTION
 
 The fatfs service serves a FAT32 volume kept on a disk's partition in its namespace (fat32(6)): the ESP that firmware boots from, or a stick other systems read.
 It is for interchange; the system's own data is Taisce's (fs(4), taisce(4)).
-It serves the first of the partitions named that is there, waiting up to 10 s for devmgr to bind its disk (`/dev/sdF0/esp`, sd(3)), reading and writing its `data` file in whole sectors and writing `flush` to its unit's `ctl` where an ordering needs one.
+It serves the partition named, a file of the disk's directory that blkd(4) serves (`/dev/sd2/esp`, sd(3)): it waits up to 5 s for the partition to be there, reads and writes its file in whole sectors and writes `flush` to its disk's `ctl` where an ordering needs one.
 A partition that holds no FAT32 volume (FAT12, FAT16 or exFAT, or another file system, or nothing) is an error, `no FAT32 volume on <partition>`: fatfs never formats or repairs one.
 `vx fat format`, vx-disk(1)'s `:efi` partitions and the installer make a volume.
 
-## The installed system's ESP
-
-`--system` names no partition: it serves the ESP of an installed VectraOS (install(8)).
-Waiting for devmgr's `--bound` status to say every driver has answered (`unanswered 0`), as fs(4) does, it looks through the partitions of every fixed disk (not a stick's, `/dev/sdU`) for the first that holds a FAT32 volume with `EFI/vectra`, `croi/kernel.elf` and `croi/bootfs.img`, which the installer writes, opening each read only and a partition that isn't FAT32 only to find that out.
-So the partition the machine booted from is the one served without the installer recording its place, and another system's ESP, which has none of these, is never opened for writing.
-The service is `esp` in an image that has it, `esp.manifest`: a volume with no installed system on a fixed disk (an image started by `vx remote boot`, or the installer's stick) still answers, with a `status` that says `no ESP of an installed system on a fixed disk` and no `volume`, so that the images that use it start.
-Two installed systems on the machine are told apart by nothing: the first partition found is served.
-
-The tree of `esp` is a right of bootfs's manifests alone: the cpu server's has it, at `/mnt/esp` in its sessions (cpu(8)), for update(8), and the launcher refuses an app of the volume that `use`s or `mount`s it (launcher(8)).
-
-Its tree holds:
-
-: `volume`
-  The volume's root directory, in node(5): walks, stats, listings, reads, writes, creating files and directories, removing them, and wstat's rename within a directory, modification time and length.
-  A manifest mounts it, `mount /mnt/esp fatfs/volume create` (manifest(6)), so that `cp`, `mkdir` and `>` make files there.
-: `status`
-  The volume's label, its device, `read-write` or `read-only`, whether it was `mounted clean` or `mounted dirty` (the volume was not marked clean when it was mounted, so that its free space is counted, not believed), the channels open (`sessions`), `clusters` and their `size`, the `free` bytes of the `total`, the batches that changed the volume (`writes`) and the operations that failed (`failures`), and what the last failure was.
+The service exports the volume's root directory, in node(5): walks, stats, listings, reads, writes, creating files and directories, removing them, and wstat's rename within a directory, modification time and length.
+A manifest mounts it, `mount /mnt/esp fatfs`, so that `cp`, `mkdir` and `>` make files there.
 
 Names are as fat32(6) has them: up to 255 characters of UTF-8, matched with ASCII case ignored and kept as they were made; a file may be found by its 8.3 alias too.
 A listing gives each entry's name, size (a directory's is 0) and modification time, with no attributes.
@@ -45,6 +29,8 @@ A name that FAT can't hold (one with `"*/:<>?\|` or a control character, or endi
 A volume with no room fails a write or a create with `i/o error`, the bytes that fitted in the steps before kept; a file past 4 GiB less one byte, `invalid`; a file with the read-only attribute, or any change on a `--read-only` volume, `permission denied`.
 A write at an offset past the end of the file makes the gap zeros.
 A file's channel keeps no size of its own: another channel's write shows in it.
+
+A new file's time is the system's clock (time(4)), which counts from boot while nothing sets it; FAT's earliest is 1980.
 
 A batch that changed the volume ends with the volume synced: its writes durable, the volume marked clean, FSInfo's free count current.
 Each change is ordered so that a power cut loses nothing that was there (D186): data before the FAT that reaches it, the FAT before the directory entry; the entry before the FAT for what is let go.
@@ -54,15 +40,6 @@ Nothing of another system's files is read or written but what a request names, a
 # EXAMPLES
 
 ```rc
-% cat /svc/fatfs/status
-volume ESP
-device /dev/sdF0/esp
-read-write
-mounted clean
-sessions 3
-clusters 128435 size 512
-free 65751040 of 65758720 bytes
-writes 0 failures 0
 % ls /mnt/esp/croi
 croi.20261031
 BOOTAA64.EFI.20261031
@@ -72,14 +49,12 @@ BOOTAA64.EFI.20261031
 
 # FILES
 
-: `bin/fatfs`
-  In bootfs: the program. The image's manifest names the partition, as `arg /dev/sdF0/esp`.
-: `etc/manifests/esp.manifest`
-  The installed system's ESP: `fatfs --system`, as the service `esp`.
+: `athanor/fatfs`
+  In bootfs: the program. The image's manifest names the partition, as `arg /dev/sd2/esp`.
 
 # SEE ALSO
 
-fat32(6), sd(3), fs(4), node(5), manifest(6), vx-fat(1), vx-disk(1), install(8), update(8), cpu(8)
+fat32(6), sd(3), blkd(4), fs(4), node(5), manifest(6), vx-fat(1), vx-disk(1)
 
 # BUGS
 
@@ -87,5 +62,6 @@ There is no bulk ring (`attach` fails with `unsupported`, and clients move bytes
 Case is folded for ASCII only, so `É` and `é` are two names; short names' bytes above 0x7F read as Latin-1, whatever code page wrote them.
 A file name can't be moved to another directory, only renamed in its own.
 A volume mounted dirty keeps its lost clusters (it never repairs them), and counts its free space on the first `status`, which on a big volume takes a while.
-A volume is not unmounted: sessions end with the service, and a stick pulled while it is mounted fails every operation with `i/o error`.
+A volume is not unmounted: sessions end with the service.
+It has no `status` file, no `--system` (the installed system's ESP, the service `esp`) and takes one partition by its path.
 There are no attributes (hidden, system, read-only) to set, and none are listed; an entry's are kept as other systems made them.

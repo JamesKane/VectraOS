@@ -15,7 +15,7 @@ esac
 ipc=0; echo=0; node=0; fdio=0; rcmod=0; virtio=0
 case "$prog" in hwprobe|blkprobe|blkd|inputprobe|radharc|linkd) virtio=1 ;; esac
 case "$prog" in echod|echocall|echocount) ipc=1; echo=1 ;; dispatchtest) ipc=1 ;; nodeprobe|nodesrv|nodeget|flaky|launcher) ipc=1; node=1 ;; cat|commands|disk|disk-test|plumbprobe|logprobe|bootfsd|about|inspector|preferences|guide|tracker|deskbar|vt|notices) ipc=1; node=1; fdio=1 ;; rc) ipc=1; node=1; fdio=1; rcmod=1 ;; esac
-case "$prog" in userboot) mains=("$here/user/userboot/Main.swift") ;; radharc|desktop-test|taisced|linkd) mains=("$here/user/programs/$prog"/*.swift) ;; *) mains=("$here/user/programs/$prog/Main.swift") ;; esac
+case "$prog" in userboot) mains=("$here/user/userboot/Main.swift") ;; radharc|desktop-test|taisced|linkd|fatfs) mains=("$here/user/programs/$prog"/*.swift) ;; *) mains=("$here/user/programs/$prog/Main.swift") ;; esac
 lib="$here/user/lib"
 sys="$here/user/sys"
 "$tc/clang" -target $triple ${cextra[@]+"${cextra[@]}"} -ffreestanding -c "$lib/call_$arch.S" -o "$tmp/call.o"
@@ -54,7 +54,7 @@ plugin="$here/../.build/debug/AthIPCMacros"
 [ -x "$plugin" ] || plugin="$(cd "$here/.." && pwd)/.build/debug/AthIPCMacros"
 plugargs=(-load-plugin-executable "$plugin#AthIPCMacros")
 gfx=0; case "$prog" in gfxprobe|radharc|desktop-test|console|about|inspector|preferences|guide|tracker|deskbar|vt|notices) gfx=1 ;; esac
-case "$prog" in radharc|desktop-test|taisced|blkd|console|plumber|bootfsd|linkd|about|inspector|preferences|guide|tracker|deskbar|vt|notices) ipc=1; node=1 ;; esac
+case "$prog" in radharc|desktop-test|taisced|blkd|fatfs|console|plumber|bootfsd|linkd|about|inspector|preferences|guide|tracker|deskbar|vt|notices) ipc=1; node=1 ;; esac
 mod() { "$tc/swiftc" "${flags[@]}" "${plugargs[@]}" -I "$tmp" -module-name "$1" -emit-module -emit-module-path "$tmp/$1.swiftmodule" -c $(find "$here/../$2" -name "*.swift" | sort) -o "$tmp/$(echo $1 | tr A-Z a-z).o"; objs+=("$tmp/$(echo $1 | tr A-Z a-z).o"); }
 if [ "$gfx" = 1 ]; then
   # The text and UI stack, as the same sources the Croi build compiles (tier 0): pure code over arrays, no Sys; order is the dependency order.
@@ -89,6 +89,7 @@ if [ "$ipc" = 1 ]; then
     if [ "$prog" = vt ]; then mod Kit ui/kit/lib; mod TerminalCore shell/vt/core; mod TerminalApp shell/vt/app; fi
     if [ "$prog" = notices ]; then mod Kit ui/kit/lib; mod Notices shell/notices/lib; mod NoticesApp shell/notices/app; fi
     if [ "$prog" = taisced ]; then mod Fs kernel-athanor/user/fs; fi
+    if [ "$prog" = fatfs ]; then mod Fat32 fs/fat32/lib; fi
     if [ "$prog" = blkd ] || [ "$prog" = disk ] || [ "$prog" = disk-test ]; then mod GPT drivers/block/lib/GPT.swift; fi
     if [ "$prog" = disk ] || [ "$prog" = disk-test ]; then mod DiskTool kernel-athanor/user/disktool; fi
     if [ "$fdio" = 1 ]; then
