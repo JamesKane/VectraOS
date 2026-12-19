@@ -88,4 +88,6 @@ It exits with 1, logging `about: FAILED:` and why, when it can't reach Radharc.
 
 There is no version number: the build is its commit.
 It shows the first display's size, and one network address, not each display's or interface's.
+Where the files it reads are not served (the memory, the volume, the network, the devices) its rows are not there; with them missing it shows the release and the uptime.
+It reads once a second whether or not someone is at the desktop.
 It names the host from the image (the board's images are the Orange Pi 6 Plus's), not from the firmware, which names none.

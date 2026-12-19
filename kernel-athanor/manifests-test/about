@@ -1,0 +1,6 @@
+# About VectraOS in a window: a Kit app over KitPlatform.
+service about
+program athanor/about
+stack 128
+mount /svc/windows radharc
+mount /bootfs bootfsd

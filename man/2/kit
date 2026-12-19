@@ -116,6 +116,8 @@ uicore(2), uigpu(2), sdk(2), themes(2), theme(6), radharc(4), kbdfs(4), plumber(
 
 # BUGS
 
+A Kit app's action handlers run to their end where they are called: none can wait, and the next frame is built after it.
+A window is one session's only one, is not resized (it keeps the size it opened with), has no popups or menus apart from the window's own, and the loop looks at the input ring every 10 ms, so an idle app wakes about a hundred times a second.
 No Kit app is scriptable: actions are invoked by controls, keys and menus only.
 The accessibility tree is built each frame but not given to Radharc, which has no readers; there are no secure windows.
 Shifted characters come from kbdfs's built-in US map, not from a map loaded into kbdfs.
