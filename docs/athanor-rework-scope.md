@@ -486,6 +486,8 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   `planned`), and `vx` no longer builds a release tree (nothing to check until the debug/release split exists). `host-test` (`swift test`) fails: Kit and
   the apps lost `@MainActor` for Embedded, so the apps' host tests (tracker Feed, windows) no longer build; the owner's call (2026-12-19): tests not directly about getting Athanor
   running as the kernel under the current userland are not cared about, so `host-test` is not an exit condition.
+- Owner, 2026-12-19: D209's debug/release split applies to Athanor's kernel, and the panic's cross-boot record and a stuck-core report are wanted. Owed
+  in this order after 4f and 4h: the stuck-core report, the panic record that survives a reset, the release build (and `vx ci`'s release step back).
 - Slice 7 done (branch at 4041bb61; arm64 and amd64 pass `vx test`), as §12.10 designed it:
   - 7a: the Athanor loader profile runs `BootEntryRequest` and `Slots.choose`; harness `ATHANOR_BOOT_IMAGE`, `ATHANOR_VARS`, fixed PCI slots;
     `athanor-uefi-boot-entry`.
