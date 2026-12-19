@@ -139,6 +139,20 @@ func run(_ startup: UInt64) throws(Status) -> UInt64 {
         do throws(FSError) { try FS.writeNode("/mnt/plumb/send", Array(message.utf8)) } catch {
             say("plumb: nothing takes " + data + "; no program is listening for it\n"); failed = true
         }
+    case "date":
+        // `date` prints the time, UTC, as `2026-12-19 14:03:09 UTC`; `date -u` the same, `date -n` the seconds since 1970. The machine's clock is
+        // firmware's as the loader read it at boot; a machine with none counts from its boot.
+        let now = Clock.realtime() / 1_000_000_000
+        if args.first == "-n" { say(String(now) + "\n"); return 0 }
+        let days = now / 86400, rest = now % 86400
+        // Civil date from days since 1970 (Hinnant's algorithm).
+        let z = days + 719468, era = z / 146097, doe = z - era * 146097
+        let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100), mp = (5 * doy + 2) / 153
+        let day = doy - (153 * mp + 2) / 5 + 1, month = mp < 10 ? mp + 3 : mp - 9
+        let year = yoe + era * 400 + (month <= 2 ? 1 : 0)
+        func two(_ v: Int64) -> String { v < 10 ? "0" + String(v) : String(v) }
+        say(String(year) + "-" + two(month) + "-" + two(day) + " " + two(rest / 3600) + ":" + two(rest / 60 % 60) + ":" + two(rest % 60) + " UTC\n")
     case "sleep":
         var seconds: Int64 = 0
         for b in (args.first ?? "0").utf8 { guard b >= 48, b <= 57 else { say("usage: sleep seconds\n"); return 1 }; seconds = seconds * 10 + Int64(b - 48) }

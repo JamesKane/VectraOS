@@ -38,8 +38,16 @@ extension Clock {
         guard hz != 0 else { return 0 }
         return Int64(truncatingIfNeeded: (t / hz) &* 1_000_000_000 &+ (t % hz) &* 1_000_000_000 / hz)
     }
-    /// Nanoseconds as a wall clock: this machine has no real-time clock yet, so it counts from boot like `monotonic`.
-    public static func realtime() -> Int64 { monotonic() }
+    /// Nanoseconds since 1970-01-01 UTC: the firmware's clock as the loader read it (the support page), and the counter's time since. Without a
+    /// clock it counts from boot like `monotonic`.
+    public static func realtime() -> Int64 {
+        let seconds = load64(supportPage + 32), at = load64(supportPage + 40), hz = Clock.hz, t = Clock.now()
+        guard seconds != 0, hz != 0, t >= at else { return monotonic() }
+        let since = t - at
+        return Int64(truncatingIfNeeded: seconds &* 1_000_000_000 &+ (since / hz) &* 1_000_000_000 &+ (since % hz) &* 1_000_000_000 / hz)
+    }
+    /// Whether the machine's clock was read at boot.
+    public static var hasRealtime: Bool { load64(supportPage + 32) != 0 }
 }
 
 final class ThreadBody: @unchecked Sendable {

@@ -360,6 +360,33 @@ static inline EFI_STATUS croi_efi_locate_handles(EFI_BOOT_SERVICES *bs, const EF
   __builtin_unreachable();
 }
 
+// The firmware's clock (UEFI 2.10, 8.3), as seconds since 1970-01-01 UTC; 0 if it can't be read or isn't a date. A zone it knows is applied.
+static inline uint64_t croi_efi_unix_seconds(EFI_RUNTIME_SERVICES *rt) {
+  struct {
+    uint16_t year;
+    uint8_t month, day, hour, minute, second, pad1;
+    uint32_t nanosecond;
+    int16_t zone;
+    uint8_t daylight, pad2;
+  } t = {};
+  struct {
+    uint32_t resolution, accuracy;
+    uint8_t sets;
+  } caps = {};
+  if (rt->GetTime == nullptr) return 0;
+  if (((EFI_STATUS (EFIAPI *)(void *, void *))rt->GetTime)(&t, &caps) != EFI_SUCCESS) return 0;
+  if (t.year < 1970 || t.month < 1 || t.month > 12 || t.day < 1 || t.day > 31 || t.hour > 23 || t.minute > 59 || t.second > 59) return 0;
+  int64_t y = t.year, m = t.month;
+  y -= m <= 2;
+  int64_t era = y / 400, yoe = y - era * 400;
+  int64_t doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + t.day - 1;
+  int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  int64_t days = era * 146097 + doe - 719468;
+  int64_t seconds = days * 86400 + t.hour * 3600 + t.minute * 60 + t.second;
+  if (t.zone != 2047 && t.zone >= -1440 && t.zone <= 1440) seconds += (int64_t)t.zone * 60;
+  return seconds > 0 ? (uint64_t)seconds : 0;
+}
+
 // Variable services (UEFI 2.10, 8.2): the whole name is UCS-2 and NUL-terminated.
 static inline EFI_STATUS croi_efi_get_variable(EFI_RUNTIME_SERVICES *rt, CHAR16 *name, EFI_GUID *vendor,
                                                uint32_t *attributes, UINTN *size, void *data) {

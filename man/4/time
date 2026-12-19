@@ -1,9 +1,15 @@
 page time 4
 summary the time service, UTC from the real-time clock
 src services/time/Main.swift services/time/lib/RTC.swift services/time/time-devmgr.manifest
-keys clock utc rtc cmos date devicetree pmic set
+keys clock utc rtc cmos date devicetree pmic set support page firmware loader
 
 # DESCRIPTION
+
+Where the system has no `time` service (the Athanor kernel's), the clock is read once at boot: the loader asks firmware's clock for the UTC and the counter as it was then, and the kernel puts both in the support page that every process maps (words 4 and 5, abi.h).
+`Clock.realtime` is that UTC plus the counter's time since, with no call; date(1) prints it, and files that carry a time (fatfs(4)) take it.
+A machine whose firmware has no clock, or none that answers, counts from 1970 as its boot.
+Nothing sets the clock, and nothing reads a real-time clock after boot.
+
 
 The time service sets the system's UTC.
 On amd64 it reads the PC's real-time clock once, as it starts, and publishes that time in the UTC page the launcher gave it to write; every process maps the page, and `clock_gettime(CLOCK_REALTIME)` reads it.

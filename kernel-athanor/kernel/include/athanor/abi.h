@@ -168,13 +168,16 @@ enum : uint64_t {
 // The support page (owner, 2026-12-17; design 00 section 6): one read-only page the kernel maps into every domain at ATH_SUPPORT_ADDRESS
 // (the second-last page of the user window, 512 GiB - 8 KiB). Time is read here, not through a call: the clock is the CPU's own counter
 // (arm64 cntvct_el0, amd64 rdtsc), `counter_hz` ticks a second, so nanoseconds = counter * 10^9 / counter_hz (128-bit product).
-// Words (64-bit): 0 the ABI version, 1 the cores online, 2 counter_hz, 3 the counter kind, 4 to 511 zero (reserved).
+// Words (64-bit): 0 the ABI version, 1 the cores online, 2 counter_hz, 3 the counter kind, 4 the UTC seconds since 1970 that firmware's clock gave the
+// loader (0: no clock) and 5 the counter at that read (so the UTC now is word 4 + (counter - word 5) / counter_hz), 6 to 511 zero (reserved).
 enum : uint64_t {
     ATH_SUPPORT_ADDRESS = 0x7fffffe000ull,
     ATH_SUPPORT_VERSION = 0,
     ATH_SUPPORT_CORES = 1,
     ATH_SUPPORT_COUNTER_HZ = 2,
     ATH_SUPPORT_COUNTER_KIND = 3,
+    ATH_SUPPORT_UTC_SECONDS = 4,
+    ATH_SUPPORT_UTC_COUNTER = 5,
     ATH_COUNTER_ARM_CNTVCT = 1,
     ATH_COUNTER_X86_TSC = 2,
     ATH_ABI_VERSION = 1,

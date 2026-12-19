@@ -289,6 +289,8 @@ private func rawPut(_ port: UInt64, _ text: StaticString) {
         unsafe handoff[34] = UInt64(framebuffer.width) | UInt64(framebuffer.height) << 32
         unsafe handoff[35] = UInt64(framebuffer.stride) | UInt64(framebuffer.format) << 32
     }
+    unsafe handoff[42] = croi_efi_unix_seconds(systemTable.pointee.RuntimeServices)     // the firmware's clock, and the counter as it was read
+    unsafe handoff[43] = croi_arch_counter()
     unsafe handoff[1] = uart.base
     unsafe handoff[2] = platform.smc
     unsafe handoff[3] = UInt64(platform.cores)
