@@ -258,5 +258,16 @@ public enum FS {
     }
 
     /// Writes to the console (descriptors 1 and 2).
-    public static func writeConsole(_ bytes: [UInt8]) { Log.write(String(decoding: bytes, as: UTF8.self)) }
+    /// With a terminal's tree mounted at /mnt/term (a cpu session), they go to its dev/cons; otherwise to the system log.
+    public static func writeConsole(_ bytes: [UInt8]) {
+        var terminal = false
+        for m in mounts where m.path.count == 2 && m.path[0] == "mnt" && m.path[1] == "term" { terminal = true }
+        if !terminal { Log.write(String(decoding: bytes, as: UTF8.self)); return }
+        var at = 0
+        while at < bytes.count {
+            let n = min(bytes.count - at, NodeIPC.maxIO)
+            do throws(FSError) { try writeNode("/mnt/term/dev/cons", Array(bytes[at..<(at + n)])) } catch { Log.write(String(decoding: bytes, as: UTF8.self)); return }
+            at += n
+        }
+    }
 }

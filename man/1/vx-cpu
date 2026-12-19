@@ -9,6 +9,7 @@ host
 ```usage
 vx cpu [-k nodekey] [-r root] [-c command] [--key file] node
 vx cpu --show-key [--key file]
+vx cpu --socket path [-r root] [-c command]
 ```
 
 # DESCRIPTION
@@ -18,6 +19,11 @@ It calls the node's cpu server (cpu(8)) at <node>, a host, `host!port` or `tcp!h
 A node makes its own key on first boot and keeps it (factotum(4)), and prints it on its console, in the cpu server's line `cpu: listening on tcp!*!17019, key` <nodekey>.
 vx keeps a key given with `-k` for that host, as ssh's known_hosts does, so `-k` is needed only the first time a node is reached, or after its key changed; without one, and none kept, vx says so.
 The node answers only the terminal whose key its image carries, which `vx boot --cpu` (vx-build(1)) puts there.
+
+With `--socket` the node is reached over its virtio console, whose host end is the unix socket at <path> (a QEMU chardev), in the clear: no Noise, no key, nothing to learn.
+The node's link service (linkd) runs `rc -c` there with <command> (a session needs one; `-c` empty gives an rc that reads nothing), with this machine's files from <root> at `/mnt/term`, and the output of the commands is the terminal's `dev/cons`.
+The node ends the session by writing how rc ended to `dev/exit`, a write-only file of this tree: the console link has no end of file.
+`vx cpu` then ends, with an error if rc did.
 
 With `-c` rc runs <command> and ends; without it rc is interactive, prompting and reading lines until the end of input (^D).
 The session ends when rc does, and `vx cpu` with it.
@@ -30,6 +36,8 @@ The tree `vx cpu` serves at the node's `/mnt/term` is laid out as drawterm lays 
 : `dev/cons`
   The terminal: a read waits for a line typed, and is empty at the end of input; a write is shown.
   The node's `/dev/cons` for the session is this file.
+: `dev/exit`
+  A write ends the session, and says how rc ended: empty if it succeeded.
 : `dev/cpunote`
   A read waits for a note: `interrupt` at each ^C.
 : `net/`
@@ -75,6 +83,8 @@ It exits 0 when the node ends the session, 1 otherwise.
 
 # BUGS
 
+`--socket` reads no `dev/cons` input and sends no notes: an interactive rc over it has nothing to read, and ^C does not reach the node.
+Over `--socket` a session is one at a time and a program is not run from `/mnt/term` (copy it first).
 The exit status of rc on the node doesn't reach `vx cpu`'s.
 A node without a volume makes a new key each boot, which must then be given with `-k` again.
 A read of `dev/cons` that the node flushes has still taken the line typed, which is lost.

@@ -149,7 +149,7 @@ final class Launch {
                 guard let j = slot(k.service), running[j].endpoint != 0 else { say("\(m.file):\(k.line): '\(k.service)' exports no tree"); return 0xe012 }
                 block.mount(k.path, raw: try child.give(running[j].endpoint, rights: Rights.call.bits | Rights.grant.bits))
             }
-            if m.wantsBootfs { block.add(HandleType.bootfs, raw: try child.give(imageRaw, rights: 1 << 8)) }
+            if m.wantsBootfs { block.add(HandleType.bootfs, raw: try child.give(imageRaw, rights: (1 << 8) | Rights.grant.bits)) }
             if m.wantsLog && logRaw != 0 { block.add(HandleType.log, raw: try child.give(logRaw, rights: 1 << 8)) }
             if served != 0 { block.add(HandleType.user0, raw: served) }
             try child.start(block)

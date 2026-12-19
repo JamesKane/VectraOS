@@ -7,6 +7,7 @@
 //                   dev machine's terminal edits it, in cooked mode),
 //                   empty at ^D; a write shows its bytes
 //     dev/cpunote   a read waits for a note, `interrupt` at ^C
+//     dev/exit      a write ends the session: the node says how rc ended (a link with no end of file, the clear virtio-console)
 //     net/          the dev machine's network, as ip(3)'s files (Net.swift)
 //     root/         the dev machine's files from a directory, / by default
 //
@@ -66,7 +67,7 @@ struct Refusal: Error {
 
 /// Where a fid is.
 enum Place: Equatable {
-  case top, dev, cons, cpunote
+  case top, dev, cons, cpunote, exit
   /// net/, net/tcp, its clone, net/cs, a conversation's directory and
   /// one of its files.
   case net, tcp, clone, cs
@@ -103,6 +104,7 @@ public final class TerminalTree: @unchecked Sendable {
   static let tcpQid = Qid(type: QidType.dir, path: 6)
   static let cloneQid = Qid(path: 7)
   static let csQid = Qid(path: 8)
+  static let exitQid = Qid(path: 9)
   /// A conversation's directory, and its files after it.
   static func conversationQid(_ n: Int) -> Qid { Qid(type: QidType.dir, path: 0x1000 + UInt64(n) * 16) }
   static func netFileQid(_ n: Int, _ f: NetFile) -> Qid {
@@ -132,6 +134,7 @@ public final class TerminalTree: @unchecked Sendable {
     case .dev: Self.devQid
     case .cons: Self.consQid
     case .cpunote: Self.noteQid
+    case .exit: Self.exitQid
     case .net: Self.netQid
     case .tcp: Self.tcpQid
     case .clone: Self.cloneQid
@@ -156,6 +159,7 @@ public final class TerminalTree: @unchecked Sendable {
       if name == ".." { return .top }
       if name == "cons" { return .cons }
       if name == "cpunote" { return .cpunote }
+      if name == "exit" { return .exit }
     case .net:
       if name == ".." { return .top }
       if name == "tcp" { return .tcp }
@@ -168,7 +172,7 @@ public final class TerminalTree: @unchecked Sendable {
     case .conversation(let n):
       if name == ".." { return .tcp }
       if let f = NetFile(rawValue: name) { return .netFile(n, f) }
-    case .cons, .cpunote, .clone, .cs, .netFile:
+    case .cons, .cpunote, .exit, .clone, .cs, .netFile:
       throw .notDirectory
     case .host(let names):
       if name == ".." { return names.isEmpty ? .top : .host(Array(names.dropLast())) }
@@ -187,6 +191,7 @@ public final class TerminalTree: @unchecked Sendable {
     case .dev: return Dir(qid: Self.devQid, mode: DirMode.dir | 0o555, name: "dev", uid: user)
     case .cons: return Dir(qid: Self.consQid, mode: 0o660, name: "cons", uid: user)
     case .cpunote: return Dir(qid: Self.noteQid, mode: 0o444, name: "cpunote", uid: user)
+    case .exit: return Dir(qid: Self.exitQid, mode: 0o222, name: "exit", uid: user)
     case .net: return Dir(qid: Self.netQid, mode: DirMode.dir | 0o555, name: "net", uid: user)
     case .tcp: return Dir(qid: Self.tcpQid, mode: DirMode.dir | 0o555, name: "tcp", uid: user)
     case .clone: return Dir(qid: Self.cloneQid, mode: 0o666, name: "clone", uid: user)
@@ -222,11 +227,11 @@ public final class TerminalTree: @unchecked Sendable {
     let children: [Place]
     switch p {
     case .top: children = [.dev, .net, .host([])]
-    case .dev: children = [.cons, .cpunote]
+    case .dev: children = [.cons, .cpunote, .exit]
     case .net: children = [.cs, .tcp]
     case .tcp: children = [.clone] + net.inUse().map { .conversation($0) }
     case .conversation(let n): children = NetFile.allCases.map { .netFile(n, $0) }
-    case .cons, .cpunote, .clone, .cs, .netFile: throw .notDirectory
+    case .cons, .cpunote, .exit, .clone, .cs, .netFile: throw .notDirectory
     case .host(let names):
       guard let d = opendir(path(names)) else { throw Refusal.errno() }
       defer { closedir(d) }

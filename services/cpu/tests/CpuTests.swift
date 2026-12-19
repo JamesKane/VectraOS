@@ -205,7 +205,7 @@ func line(_ ns: Namespace) -> String? {
     you said: ls
     from the dev machine
     motd out
-    cons cpunote
+    cons cpunote exit
 
     """)
   #expect(try String(contentsOfFile: s.root + "/out", encoding: .utf8) == "made")
@@ -411,7 +411,7 @@ func answeringListener() throws -> UInt16 {
   #expect(String(decoding: shown.withLock { $0 }, as: UTF8.self) == """
     command: date
     from node a
-    cons cpunote
+    cons cpunote exit
     dev lib svc
     launcher
 

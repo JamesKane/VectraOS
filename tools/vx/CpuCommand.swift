@@ -14,7 +14,7 @@ import CpuTerminal
 import HostSystem
 import Noise
 
-private let usage = "usage: vx cpu [-k NODEKEY] [-r ROOT] [-c COMMAND] [--key FILE] NODE | vx cpu --show-key [--key FILE]"
+private let usage = "usage: vx cpu [-k NODEKEY] [-r ROOT] [-c COMMAND] [--key FILE] NODE | vx cpu --socket PATH [-r ROOT] [-c COMMAND] | vx cpu --show-key [--key FILE]"
 
 /// NODE's host and port.
 func cpuAddress(_ node: String) -> (host: String, port: Int)? {
@@ -45,6 +45,7 @@ func cpuCommand(_ args: [String]) -> Bool {
   var given: String?
   var root = "/", command = "", keyPath = TerminalKey.defaultPath
   var showKey = false
+  var socket: String?
   var node: String?
   var rest = args[...]
   while let a = rest.popFirst() {
@@ -61,11 +62,27 @@ func cpuCommand(_ args: [String]) -> Bool {
     case "--key":
       guard let p = rest.popFirst() else { fail(usage) }
       keyPath = p
+    case "--socket":
+      guard let p = rest.popFirst() else { fail(usage) }
+      socket = p
     case "--show-key":
       showKey = true
     default:
       guard node == nil, !a.hasPrefix("-") else { fail(usage) }
       node = a
+    }
+  }
+  if let socket {
+    // A node reached over its virtio console, in the clear (no Noise, no key): the session ends when the node says how rc ended.
+    guard let d = opendir(root) else { fail("cpu: \(root): not a directory") }
+    closedir(d)
+    do throws(TerminalError) {
+      let status = try CpuTerminal.runClear(try Link.unix(socket), command: command, tree: TerminalTree(root: root, console: .standard()))
+      if !status.isEmpty { complain("cpu: \(status)"); return false }
+      return true
+    } catch {
+      complain("cpu: \(error)")
+      return false
     }
   }
   let key: StaticKey

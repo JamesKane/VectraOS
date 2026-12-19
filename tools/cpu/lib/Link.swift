@@ -61,6 +61,26 @@ public struct Link: Sendable {
     throw TerminalError("\(host)!\(port): \(why)")
   }
 
+  /// Connects to the unix socket at `path`: a QEMU chardev's, the node's virtio console.
+  public static func unix(_ path: String) throws(TerminalError) -> Link {
+    let fd = openSocket(AF_UNIX, streamSocket, 0)
+    guard fd >= 0 else { throw TerminalError("\(path): \(String(cString: strerror(errno)))") }
+    var address = sockaddr_un()
+    address.sun_family = sa_family_t(AF_UNIX)
+    let bytes = Array(path.utf8)
+    guard bytes.count < MemoryLayout.size(ofValue: address.sun_path) else { HostSystem.close(fd); throw TerminalError("\(path): too long") }
+    withUnsafeMutableBytes(of: &address.sun_path) { for (i, b) in bytes.enumerated() { $0[i] = b } }
+    let status = withUnsafePointer(to: &address) {
+      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+    }
+    guard status == 0 else {
+      let why = String(cString: strerror(errno))
+      HostSystem.close(fd)
+      throw TerminalError("\(path): \(why)")
+    }
+    return descriptor(fd)
+  }
+
   /// A connected socket's link; closing shuts it down both ways, which
   /// ends a read waiting on it, then closes it once.
   static func descriptor(_ fd: Int32) -> Link {

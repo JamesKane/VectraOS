@@ -47,17 +47,16 @@ inject() {
     sleep 2
   } | nc -U "$work/qmp.sock" >/dev/null 2>&1
 }
-# The byte link (linkd): once the guest says it is ready, the host connects to the console's socket, sends a line and keeps what comes back in link.out.
-# The guest answers when it has read the line, so nothing here is timed: the reply is looked for once the guest says it has answered.
+# The cpu link (linkd): once the guest says it is ready, a cpu session runs from the host over the console's socket: `vx cpu --socket` with a command
+# (ATHANOR_LINK_CMD) and a directory for /mnt/term (ATHANOR_LINK_ROOT); its output is kept in link.out and must hold ATHANOR_LINK_EXPECT.
+# The session ends when the guest says how rc ended, so nothing here is timed.
 linkpump() {
   local n=0
   while [ "$n" -lt $((limit * 10)) ] && ! { tr -d '\r' <"$log" | grep -q "^athanor: linkd: ready$"; }; do sleep 0.1; n=$((n + 1)); done
   [ -S "$work/link.sock" ] || return
-  mkfifo "$work/l"
-  nc -U "$work/link.sock" <"$work/l" >"$work/link.out" 2>/dev/null &
-  exec 8>"$work/l"
-  echo "athanor-link-ping" >&8
-  sleep $((limit * 100))
+  [ -n "${ATHANOR_LINK_CMD:-}" ] || return
+  "${ATHANOR_VX:?}" cpu --socket "$work/link.sock" -r "${ATHANOR_LINK_ROOT:-/}" -c "$ATHANOR_LINK_CMD" >"$work/link.out" 2>"$work/link.err" </dev/null
+  echo "$?" >"$work/link.done"
 }
 linkpump &
 lpid=$!
@@ -119,11 +118,15 @@ while [ "$i" -lt $((limit * 10)) ]; do
       n=0; while kill -0 "$qpid" 2>/dev/null && [ "$n" -lt $((limit * 10)) ]; do sleep 0.1; n=$((n + 1)); done
       kill -0 "$qpid" 2>/dev/null && { echo "FAIL: the guest asked firmware to reset, and QEMU is still running"; exit 1; }
     fi
-    case "$*" in *"linkd: ready"*) grep -q "^ack athanor-link-ping" "$work/link.out" 2>/dev/null || { echo "FAIL: the guest's answer did not reach the host over the console link"; exit 1; } ;; esac
+    if [ -n "${ATHANOR_LINK_EXPECT:-}" ]; then
+      n=0; while [ ! -f "$work/link.done" ] && [ "$n" -lt $((limit * 10)) ]; do sleep 0.1; n=$((n + 1)); done
+      [ "$(cat "$work/link.done" 2>/dev/null)" = 0 ] && grep -qF "$ATHANOR_LINK_EXPECT" "$work/link.out" 2>/dev/null || { echo "FAIL: the cpu session over the console link did not run: $(cat "$work/link.err" 2>/dev/null | head -2) out: $(head -c 200 "$work/link.out" 2>/dev/null)"; exit 1; }
+    fi
     tr -d '\r' <"$log" | grep -E "^athanor: desktop-test: " | tail -2
     echo "ok: $*"; exit 0
   fi
   kill -0 "$qpid" 2>/dev/null || break
   sleep 0.1; i=$((i + 1))
 done
+[ -f "$work/link.err" ] && { echo "link out: $(head -c 400 "$work/link.out" 2>/dev/null | tr "\n" "|")"; echo "link err: $(head -c 400 "$work/link.err" | tr "\n" "|")"; }
 echo "FAIL: not every pattern appeared in ${limit}s ($*); console tail:"; tr -d '\r' <"$log" | tail -"${ATHANOR_TAIL:-12}"; exit 1

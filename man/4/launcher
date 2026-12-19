@@ -36,6 +36,8 @@ The launcher's tree, mounted by a manifest as `launcher`:
 
 `ps` prints `status`, `kill` writes `kill SERVICE`, and `reboot` and `poweroff` write the others.
 
+The cpu link, `linkd`, is a service of the launcher like the rest (its manifest is `linkd`): it owns the virtio console, reads a session's command record from the host, and starts `rc` with its own mounts and the host's tree at `/mnt/term` (vx-cpu(1), `--socket`).
+
 # BUGS
 
 A service's threads are not listed; only its state and start count are.

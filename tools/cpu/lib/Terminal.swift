@@ -25,6 +25,23 @@ public enum CpuTerminal {
   }
 }
 
+extension CpuTerminal {
+  /// A session in the clear over `raw` (a virtio console's socket, no Noise): the command record, then the terminal's tree until the node writes
+  /// dev/exit. Returns how rc ended (its exit string; empty if it succeeded).
+  public static func runClear(_ raw: Link, command: String, tree: TerminalTree) throws(TerminalError) -> String {
+    defer { raw.close() }
+    guard let record = CpuProtocol.record(Array(command.utf8)) else {
+      throw TerminalError("command longer than \(CpuProtocol.maxCommand) bytes")
+    }
+    try raw.write(record)
+    let server = TerminalServer(tree, read: { (n: Int) throws(TerminalError) in raw.read(n) },
+                                write: { (b: [UInt8]) throws(TerminalError) in try raw.write(b) })
+    server.serve()
+    guard let status = server.exitStatus else { throw TerminalError("the node hung up") }
+    return status
+  }
+}
+
 /// The terminal's static key: 32 random bytes in a file only its owner
 /// may read, made the first time.
 public enum TerminalKey {

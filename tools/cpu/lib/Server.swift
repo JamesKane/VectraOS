@@ -40,6 +40,9 @@ public final class TerminalServer: @unchecked Sendable {
   /// Requests not yet answered: a flush takes one away.
   var pending: Set<UInt16> = []
   var msize = TerminalServer.msize
+  /// Set when the node writes dev/exit: how rc ended; the serving stops.
+  public private(set) var exitStatus: String?
+  var finished = false
 
   public init(_ tree: TerminalTree, read: @escaping @Sendable (Int) throws(TerminalError) -> [UInt8],
               write: @escaping @Sendable ([UInt8]) throws(TerminalError) -> Void) {
@@ -65,6 +68,7 @@ public final class TerminalServer: @unchecked Sendable {
           buffer.removeFirst(size)
           guard let m = Message.decode(bytes), m.fcall.isRequest else { return }
           handle(m)
+          if lock.withLock({ finished }) { return }
           continue
         }
       }
@@ -201,6 +205,7 @@ public final class TerminalServer: @unchecked Sendable {
       guard f.open, f.mode & 3 != OpenMode.write else { throw Refusal("fid not open for reading") }
       let n = Int(min(count, lock.withLock { msize } - NineP.ioHeader))
       switch f.place {
+      case .exit: throw .denied
       case .cons: return .rread(data: tree.console.read(n))
       case .cpunote: return .rread(data: tree.console.note().map { Array($0.utf8.prefix(n)) } ?? [])
       case .top, .dev, .net, .tcp, .conversation: return .rread(data: try entries(f, offset: offset, max: n))
@@ -229,6 +234,9 @@ public final class TerminalServer: @unchecked Sendable {
         throw Refusal("fid not open for writing")
       }
       switch f.place {
+      case .exit:
+        lock.withLock { exitStatus = String(decoding: data, as: UTF8.self); finished = true }
+        return .rwrite(count: UInt32(data.count))
       case .cons:
         tree.console.write(data)
         return .rwrite(count: UInt32(data.count))
@@ -294,6 +302,8 @@ public final class TerminalServer: @unchecked Sendable {
       break
     case .cpunote:
       guard mode & 3 == OpenMode.read else { throw .denied }
+    case .exit:
+      guard mode & 3 == OpenMode.write else { throw .denied }
     case .net, .tcp, .conversation:
       guard mode & 3 == OpenMode.read || mode & 3 == OpenMode.exec else { throw .isDirectory }
     case .cs:

@@ -5,7 +5,7 @@ import FDIO
 import IPC
 import Node
 
-func say(_ text: String) { Log.write(text) }
+func say(_ text: String) { FS.writeConsole(Array(text.utf8)) }
 
 func word(_ e: FSError) -> String {
     switch e {
