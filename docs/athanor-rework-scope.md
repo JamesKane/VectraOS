@@ -461,3 +461,12 @@ threads and read-ahead, fs(4) emulation, wstat, mapped files (no exec from `/mnt
 - 4d interactive rc, cons reads and notes (held reads by 9P tag; the console's interrupt). 4e crashd (`/data/crash/N`). 4f `vx trace`.
 - 4g warm boot: a Trap `boot(Memory)` behind a right only the launcher holds, `ctl boot PATH`; `vx remote boot` is `vx cpu -c 'echo boot ... > /svc/launcher/ctl'`
   (a new kernel op: an owner call, taken as proposed unless the owner says otherwise). 4h the D103 ring option last, if time.
+
+### 12.8 Slice 6 (Fable's recommendation, 2026-12-19)
+
+Kit is edited in place (Croi need not keep building, §12.5): `@MainActor` dropped, `ActionHandler.run` and `intercept` synchronous (no handler in any app
+suspends; the async is annotation), `Mutex`/`Atomic` replaced by `Lock`/`Locked`; a new Athanor KitPlatform (Session and window over the Athanor Radharc
+client, about 1,400 lines) replaces `ui/kit/platform` and `sdk/native`. Order: measure (compile Kit and about/app), about, preferences, inspector, guide
+(6a); notices and deskbar (more than one Radharc client: the `grant` directive), vt, terminal, tracker (6b). Defaults taken: the gauges (`/proc/cpu`,
+`/proc/memory`, the GPU `load`) read empty until slice 5; the terminal's pty and keyboard path is in 6b; one `apps-test` program prints
+`athanor: <app>-test: N of N checks passed` for each app, with a control, on both arches. About 4,500 lines new or changed.
