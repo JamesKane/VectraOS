@@ -2,7 +2,9 @@
 // attaches queue pairs, reads and writes through them, and checks the bytes, how many entries were in flight (the client's peak, the server's
 // most ready in one pass: counts, not times), what a bad half or a bad entry is answered, and that a pair's thread ends with its session.
 // D103's checks: a file's first full read is a message and its second attaches; a server that refuses keeps it on messages; a write's error
-// comes back at the next write or at finish; a read after writes sees them; reads ahead stop at the file's end.
+// comes back at the next write or at finish; a read after writes sees them; reads ahead stop at the file's end. And FDIO's: a descriptor's
+// long read goes on a channel of its own with a ring, a short one or a stream's stays on its fid, and a long file written goes on a ring.
+import FDIO
 import IPC
 import Node
 
@@ -65,6 +67,7 @@ func stand(_ world: World) {
     tree.bytes("out", in: tree.root)
     tree.stream("feed", in: tree.root, StreamSource(take: { _, max in [UInt8](repeating: 7, count: max) }))
     tree.directory("dir", in: tree.root)
+    tree.root.creatable = true  // FDIO's whole-file write makes its file
     ipcOnGone = { session, _ in if session != 0 { tree.sessionEnded(session) } }
 }
 
@@ -118,6 +121,7 @@ func run() throws {
     let endpoint = try Endpoint.create()
     let cap = try endpoint.copy(Rights.call | Rights.grant)
     let mounted = try endpoint.copy(Rights.call | Rights.grant)
+    let fdio = try endpoint.copy(Rights.call | Rights.grant)
     let raw = endpoint.release()
     let thread = try Thread.spawn { serve(world, endpoint: raw) }
     _ = thread.release()
@@ -248,6 +252,42 @@ func run() throws {
     } catch { check("a stream's reads", false) }
     check("a stream stays on messages", !stream.onRing)
 
+    // FDIO's descriptors and whole-file writes.
+    try FS.mount("/r", fdio)
+    var step = "open"
+    do throws(FSError) {
+        let before = tree.ringStats.served
+        let fd = try FS.open("/r/image")
+        var got: [UInt8] = []
+        var rang = false
+        while true {
+            let b = try FS.read(fd, max: 4096)
+            if b.isEmpty { break }
+            got += b
+            if FS.onRing(fd) { rang = true }
+        }
+        FS.close(fd)
+        check("a descriptor's long read is all there", got == image)
+        check("and went on a ring of its own after two messages' worth", rang && tree.ringStats.served > before)
+        step = "short"
+        let short = try FS.open("/r/status")
+        check("a short file's descriptor reads it whole", try FS.read(short, max: 4096) == text("ring status: ok\n") && !FS.onRing(short))
+        FS.close(short)
+        step = "stream"
+        let feed = try FS.open("/r/feed")
+        var streamed = 0
+        while streamed < 4 * NodeIPC.maxIO { streamed += try FS.read(feed, max: 4096).count }
+        check("a stream's descriptor stays on its fid", !FS.onRing(feed))
+        FS.close(feed)
+        let bytes = pattern(600_000 | 5, seed: 11)
+        let served = tree.ringStats.served
+        step = "write"
+        try FS.writeFile("/r/written", bytes)
+        step = "read back"
+        check("a long file written goes on a ring", tree.ringStats.served > served)
+        check("and is all there", try FS.readFile("/r/written") == bytes)
+    } catch { check("FDIO's reads and writes (\(step): \(error))", false) }
+
     // A namespace's mount keeps one session, and several threads of a program (Radharc's desk and its grants) call through it at once.
     let ns = Namespace()
     try ns.mount(mounted, at: "/t")
@@ -275,11 +315,8 @@ func run() throws {
     _ = consume small; _ = consume disk; _ = consume plain; _ = consume stream
     _ = consume file; _ = consume directory; _ = consume feed; _ = consume target
     _ = consume root
-    var waited = 0
-    while (tree.ringCount > 0 || tree.ringThreads > 0) && waited < 30000 {
-        sleep(until: Clock.monotonic() + 2_000_000)
-        waited += 1
-    }
+    // Waited for as long as it takes (the server is told by BADGE_GONE, on its own time): a pair that never ends fails the boot's cap.
+    while tree.ringCount > 0 || tree.ringThreads > 0 { sleep(until: Clock.monotonic() + 2_000_000) }
     check("pairs end with their sessions, and their threads with them (\(tree.ringCount) pairs, \(tree.ringThreads) threads)", tree.ringCount == 0 && tree.ringThreads == 0)
 }
 

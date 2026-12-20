@@ -34,6 +34,12 @@ final class OpenFile {
     let directory: Bool
     /// A service with no fids (a volume): the file is named by its path below the mount, and each read walks to it.
     var path: [String]? = nil
+    /// Its names below the mount and its qid when opened: what a channel of its own is checked against.
+    var names: [String] = []
+    var qid: NodeIPC.Qid? = nil
+    /// A long sequential read's channel of its own, on a ring (D103); `triedRing` once one was tried, so it is tried once.
+    var bulk: NodeFile? = nil
+    var triedRing = false
     init(mount: Mount, fid: UInt32, directory: Bool) { self.mount = mount; self.fid = fid; self.directory = directory }
 }
 
@@ -113,7 +119,10 @@ public enum FS {
         }
         if let f = a.failure { throw failure(f) }
         guard case .stat(let st) = a.results[a.results.count - 1] else { throw .io }
-        return take(OpenFile(mount: mount, fid: fid, directory: st.qid.kind == .directory))
+        let file = OpenFile(mount: mount, fid: fid, directory: st.qid.kind == .directory)
+        file.names = rest
+        file.qid = st.qid
+        return take(file)
     }
 
     /// A file of a service that has no fids: opened by walking to it, and read the same way.
@@ -124,6 +133,8 @@ public enum FS {
         guard case .stat(let st) = r.results[r.results.count - 1] else { throw .io }
         let file = OpenFile(mount: mount, fid: 0, directory: st.qid.kind == .directory)
         file.path = rest
+        file.names = rest
+        file.qid = st.qid
         return take(file)
     }
 
@@ -139,6 +150,16 @@ public enum FS {
     public static func read(_ fd: Int32, max: Int) throws(FSError) -> [UInt8] {
         guard fd >= 3, Int(fd) - 3 < files.count, let f = files[Int(fd) - 3] else { throw .badDescriptor }
         if f.directory { throw .isDirectory }
+        if var file = f.bulk.take() {
+            let d: [UInt8]
+            do throws(IPCError<NodeIPC.NodeError>) { d = try file.read(offset: f.offset, max: Swift.min(max, NodeFile.preferredIO)) } catch {
+                f.bulk = consume file
+                throw failure(error)
+            }
+            f.bulk = consume file
+            f.offset += UInt64(d.count)
+            return d
+        }
         let r: NodeIPC.Reply
         let want = UInt32(Swift.min(max, NodeIPC.maxIO))
         if let path = f.path {
@@ -151,7 +172,31 @@ public enum FS {
         if let fail = r.failure { throw failure(fail) }
         guard case .data(let d) = r.results[r.results.count - 1] else { throw .io }
         f.offset += UInt64(d.count)
+        // Reads that each got all they asked for, two messages' worth from the start: the reader moves the file in bulk, so the rest goes on a
+        // channel of its own with a ring (a fid is on the mount's one session, and a ring attaches to a session's node), if there is more.
+        if !f.triedRing, d.count == Int(want), f.offset >= UInt64(2 * NodeIPC.maxIO) {
+            f.triedRing = true
+            f.bulk = ringChannel(f)
+        }
         return d
+    }
+
+    /// A channel of its own on `f`'s file, its ring attached, or nil (it stays on its fid): the node its names reach now must be the file
+    /// opened (its qid), and hold more than has been read, and its server must attach a ring. A stream, a file replaced since, or a server
+    /// without rings stays where it is, so the reads that follow see what they would have.
+    static func ringChannel(_ f: OpenFile) -> NodeFile? {
+        guard let qid = f.qid, qid.kind == .file, let cap = try? f.mount.client.capability(joinedNames(f.names)),
+              var client = try? NodeIPC.NodeClient(capability: cap) else { return nil }
+        guard let st = try? client.stat(fields: NodeIPC.Fields.size), st.qid == qid, st.size > f.offset else { return nil }
+        var file = NodeFile(client)
+        if !file.attachRing(moved: f.offset) { return nil }
+        return .some(file)
+    }
+
+    /// Whether descriptor `fd`'s reads go on a ring now.
+    public static func onRing(_ fd: Int32) -> Bool {
+        guard fd >= 3, Int(fd) - 3 < files.count, let f = files[Int(fd) - 3] else { return false }
+        return f.bulk != nil
     }
 
     /// The whole contents of the file at `path`. A file longer than one read goes on over a ring on its node when its server serves one (D103: the
@@ -255,6 +300,22 @@ public enum FS {
             let r: NodeIPC.Reply
             do throws(IPCError<Never>) { r = try mount.client.batch((dir.isEmpty ? [] : [.walk(names: dir)]) + [.create(name: name, kind: .file)], open: false) } catch { throw .io }
             if let f = r.failure { throw failure(f) }
+        }
+        // A file longer than two writes goes through a channel of its own (NodeFile, D103): its first writes are messages, then a ring on it if
+        // its server serves one, the writes behind waited for at the end. Else, or with no channel to be had, messages on the mount.
+        if bytes.count > 2 * NodeIPC.maxIO, let cap = try? mount.client.capability(joinedNames(full)),
+           let client = try? NodeIPC.NodeClient(capability: cap) {
+            var file = NodeFile(client)
+            var sent = 0
+            do throws(IPCError<NodeIPC.NodeError>) {
+                while sent < bytes.count {
+                    let n = Swift.min(NodeFile.preferredIO, bytes.count - sent)
+                    try file.write(offset: at + UInt64(sent), Array(bytes[sent..<sent + n]))
+                    sent += n
+                }
+                try file.finish()
+            } catch { throw failure(error) }
+            return
         }
         var sent = 0
         repeat {

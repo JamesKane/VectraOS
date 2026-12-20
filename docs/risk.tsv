@@ -347,7 +347,7 @@ crypto/lib/Field256.swift	all	CryptoTests,TLSTests	athanor-uefi-boot	-
 crypto/lib/RSA.swift	all	CryptoTests,TLSTests	athanor-uefi-boot	-
 kernel/Kernel/WarmBoot.swift	amd64,arm64	-	athanor-uefi-boot	man
 tools/host/	-	ACPITests,CommandsTests,CpuTests,FDIOTests,Fat32Tests,IPTests,LibCTests,ManualTests,MutateTests,NdbTests,NetClassTests,NodeTests,PThreadTests,ProcTests,SysTests,TLSTests,TaisceTests,TraceTests,UICoreTests,VulkanTests	-	risk
-kernel-athanor/	all	-	athanor-boot,athanor-boot-control,athanor-uefi-boot,athanor-uefi-boot-baseline,athanor-uefi-boot-apps,athanor-uefi-boot-below-baseline,athanor-uefi-boot-disk,athanor-uefi-boot-entry,athanor-uefi-boot-install,athanor-uefi-boot-install-slots,athanor-uefi-boot-panic,athanor-uefi-boot-panic-record,athanor-uefi-boot-stuck,athanor-uefi-boot-trace,athanor-uefi-boot-warm,athanor-uefi-boot-warm-link,athanor-uefi-boot-fat,athanor-uefi-boot-persist,athanor-uefi-boot-power,athanor-uefi-boot-reboot,athanor-uefi-boot-time,athanor-uefi-boot-ring,athanor-uefi-boot-import	-
+kernel-athanor/	all	-	athanor-boot,athanor-boot-control,athanor-uefi-boot,athanor-uefi-boot-baseline,athanor-uefi-boot-apps,athanor-uefi-boot-below-baseline,athanor-uefi-boot-disk,athanor-uefi-boot-entry,athanor-uefi-boot-install,athanor-uefi-boot-install-slots,athanor-uefi-boot-panic,athanor-uefi-boot-panic-record,athanor-uefi-boot-stuck,athanor-uefi-boot-trace,athanor-uefi-boot-warm,athanor-uefi-boot-warm-link,athanor-uefi-boot-fat,athanor-uefi-boot-persist,athanor-uefi-boot-power,athanor-uefi-boot-reboot,athanor-uefi-boot-time,athanor-uefi-boot-ring,athanor-uefi-boot-import,athanor-uefi-boot-router,athanor-uefi-boot-notes	-
 kernel-athanor/tools/check-warm.sh	all	-	athanor-uefi-boot-warm,athanor-uefi-boot-warm-link	-
 kernel-athanor/tools/check-slots.sh	all	-	athanor-uefi-boot-install-slots	-
 kernel-athanor/tools/check-entry.sh	all	-	athanor-uefi-boot-entry	-
@@ -372,3 +372,5 @@ boot/arch/arm64/enter_flat.S	all	-	-	-
 kernel-athanor/tools/check-router.sh	all	-	athanor-uefi-boot-router	-
 kernel-athanor/tools/check-notes.sh	all	-	athanor-uefi-boot-notes	-
 kernel-athanor/tools/check-import.sh	all	-	athanor-uefi-boot-import	-
+kernel-athanor/user/programs/linkd/	all	-	athanor-uefi-boot,athanor-uefi-boot-router,athanor-uefi-boot-notes,athanor-uefi-boot-import,athanor-uefi-boot-ring,athanor-uefi-boot-warm-link,athanor-uefi-boot-trace	man
+kernel-athanor/user/programs/ringtest/	all	-	athanor-uefi-boot-ring	man

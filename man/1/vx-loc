@@ -22,8 +22,8 @@ It runs from the repository's root.
 
 With `--check` it also fails, exit status 1, if:
 
-- the syscalls, the `CROI_SYS_` names in `user/include/croi/syscall.h`, exceed the ceiling, 91;
-- a library with a ceiling has more Swift lines than it: `system/guide/lib/`, the manual's parser and renderer, has 1500;
+- the syscalls, the `CROI_SYS_` names in `user/include/croi/syscall.h`, exceed the ceiling, 94;
+- a library with a ceiling has more Swift lines than it: `system/guide/lib/`, the manual's parser and renderer, has 1500, and `system/tls/lib/`, the TLS 1.3 client, 2000;
 - device code (under `user/`, `lib/`, `system/`, `services/`, `drivers/` or `shell/`) makes a call by number, as `syscall(3, ...)` or `Sys.call(` followed by a digit, instead of by the ABI's name, or mentions `td_syscall`;
 - a driver has more lines with `unsafe` than `docs/unsafe.tsv` records for it, or fewer, in which case the record is to be lowered; a driver with no row has none, so a new driver starts at zero;
 - `IMPORTS.tsv` names a file that isn't in the tree.

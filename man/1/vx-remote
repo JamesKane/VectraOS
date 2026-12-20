@@ -41,7 +41,7 @@ With `--kernel` and `--bootfs` it builds nothing and sends those instead: a buil
 It reads the board's console from the serial port <dev> at 115200 baud, opened before the warm boot, into `build/vx/remote-test-`<platform>`.log`, as qemu.sh reads QEMU's (vx-test(1)): the run passes at `userboot: bin/m2 exited with 0` after the new kernel's banner, and fails at a panic, another exit, or nothing on the console for <seconds> (900 by default).
 It then lists every budget line the run printed, marking those over their limits, which it reports and doesn't judge (vx-bench(1) judges budgets).
 The board reboots when the run ends, into what its firmware boots by default, or after a panic, which resets it.
-With `--record` it writes the run to `docs/hardware/runs.tsv` (D66): the date, this tree's commit, which must be committed, <platform> (an id in `docs/hardware/support.tsv`), `pass` or `fail`, and `native` when it passed; vx-hardware(1) takes a platform's `last_pass` from these.
+With `--record` it writes the run to `docs/hardware/runs.tsv`: the date, this tree's commit, which must be committed, <platform> (an id in `docs/hardware/support.tsv`), `pass` or `fail`, and `native` when it passed; vx-hardware(1) takes a platform's `last_pass` from these.
 
 # EXAMPLES
 
@@ -88,4 +88,4 @@ It exits 0 when the new boot answers, 1 otherwise.
 
 The images cross the link at about 120 MB/s under KVM, and much slower without: a 100 MB cpu image takes under a second, or many seconds under TCG.
 rc's output on the node reaches this terminal through a ring, so its last lines before the warm boot, `warmboot: handing over` among them, may be lost with the old kernel.
-The budgets are printed, not judged: `vx bench` doesn't run them yet.
+The budgets are printed, not judged: `vx bench` doesn't run them.

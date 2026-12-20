@@ -61,12 +61,10 @@ extension NodeBulkChannel {
   }
 
   /// Sends `bytes` to be written at `offset`, an entry a chunk, without waiting for them: it waits only for a chunk to put them in. A write
-  /// that failed or went short (the file's end, a full disk) is said as `io` or its error by this call or a later one, or by `drain`.
+  /// that failed or went short (the file's end, a full disk) is said as `io` or its error by this call or a later one, or by `drain`, once:
+  /// the writes sent before it is said are done (or failed) by then.
   public mutating func writeBehind(at offset: UInt64, _ bytes: [UInt8]) throws(Failure) {
-    if let f = behindFailure {
-      behindFailure = nil
-      throw .remote(f)
-    }
+    try sayBehindFailure()
     if !ahead.isEmpty { try dropAhead() }
     var done = 0
     while done < bytes.count {
@@ -76,10 +74,7 @@ extension NodeBulkChannel {
         try reapFile(wait: true)
         c = usedChunks().firstIndex(of: false)
       }
-      if let f = behindFailure {
-        behindFailure = nil
-        throw .remote(f)
-      }
+      try sayBehindFailure()
       let length = Swift.min(chunk, bytes.count - done)
       unsafe bytes.withUnsafeBytes { b in
         unsafe (writeArea + c! * chunk).copyMemory(from: b.baseAddress! + done, byteCount: length)
@@ -102,6 +97,15 @@ extension NodeBulkChannel {
       behindFailure = nil
       throw .remote(f)
     }
+  }
+
+  /// The first failure of a write behind, said once, if one failed: the writes still behind it are waited for first, and their failures go
+  /// with it, so the call after this one starts clean.
+  mutating func sayBehindFailure() throws(Failure) {
+    guard let f = behindFailure else { return }
+    while !behind.isEmpty { try reapFile(wait: true) }
+    behindFailure = nil
+    throw .remote(f)
   }
 
   /// The reads ahead, waited for and dropped.
@@ -157,8 +161,6 @@ public struct NodeFile: ~Copyable {
   /// The ring it attaches: entries, and the data area each way they share (D103: 16 entries, 128 KiB each).
   public nonisolated(unsafe) static var ringSlots = 16
   public nonisolated(unsafe) static var ringData = 2 << 20
-  /// How long a wait on a file's ring may take, in ns.
-  public nonisolated(unsafe) static var ringTimeout: Int64 = 10_000_000_000
   /// A read or write's best size: a ring entry's, four messages' worth.
   public static var preferredIO: Int { unsafe ringData / ringSlots }
 
@@ -190,6 +192,13 @@ public struct NodeFile: ~Copyable {
 
   /// Waits for its writes behind: the first failure, if one failed.
   public mutating func finish() throws(Failure) { try io.finish() }
+
+  /// Attaches a ring now, as a second full read would: its caller has read `moved` bytes of the file in order already, on another channel (a
+  /// descriptor's fid, FDIO). Whether it is on one: if not, it stays on messages for good.
+  public mutating func attachRing(moved: UInt64) -> Bool {
+    io.attach(&client, moved: moved)
+    return io.onRing
+  }
 }
 
 /// NodeFile's reads and writes over a client its caller holds (FDIO's descriptions, whose client speaks a protocol over Node): the same
@@ -265,7 +274,6 @@ public struct NodeFileIO: ~Copyable {
         return
       }
       ring = try NodeBulkChannel(attachingTo: &client, slots: unsafe NodeFile.ringSlots, dataSize: unsafe NodeFile.ringData)
-      ring?.timeout = unsafe NodeFile.ringTimeout
     } catch {
       refused = true
     }

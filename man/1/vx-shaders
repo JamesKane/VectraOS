@@ -19,6 +19,10 @@ A program's shaders also go into a Swift file of byte arrays, an enum with a mem
 | Shaders | Swift file | Enum |
 | `graphics/loinnir/tests/shaders` | `graphics/loinnir/tests/native/generated/LoinnirShaders.swift` | `LoinnirShaders` |
 | `services/radharc/shaders` | `services/radharc/gpu/generated/Shaders.swift` | `RadharcShaders` |
+| `ui/gpu/shaders` | `ui/gpu/generated/Shaders.swift` | `UIShaders` |
+| `drivers/gpu/tests/native/shaders` | `drivers/gpu/tests/native/generated/CeilingShaders.swift` | `CeilingShaders` |
+| `graphics/core/mali/shaders` | `graphics/core/mali/lib/MaliShaders.swift` | `MaliShaders` |
+| `graphics/gles/shaders` | `graphics/gles/lib/generated/GLESShaders.swift` | `GLESShaders` |
 
 A C program's shaders go into a C header of `static const uint32_t` arrays of SPIR-V words, named for the file (`compute_comp` for `compute.comp.spv`):
 

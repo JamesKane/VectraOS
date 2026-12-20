@@ -72,7 +72,7 @@ func run(_ started: inout Started) throws(Status) -> UInt64 {
         let peak = link.endSession(nineDeferral)
         if peak > 1 { say("peak \(peak) reads in flight") }
         let rings = link.takeRingStats()
-        if rings.served > 0 { say("rings answered \(rings.served) entries, at most \(rings.peakReady) ready at once") }
+        if rings.served > 0 { say("rings answered \(rings.served) entries, \(rings.writes) of them writes, at most \(rings.peakReady) ready at once") }
         do throws(NineError) {
             let (f, _) = try link.walk(["dev", "exit"])
             _ = try link.call(.topen(fid: f, mode: OpenMode.write))
