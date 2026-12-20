@@ -132,5 +132,29 @@ extension Core {
             #expect(!Arena.isFree(Self.arenaAt, 0))                                                    // retired: never freed ...
             #expect(Arena.allocate(Self.arenaAt, data: 4) == nil)                                      // ... so never reused or wrapped
         }
+
+        /// Two cores install and close capabilities in one table at once (IPC installs into a server's table from the client's core): every
+        /// handle names what was put in it, the count comes back to zero, and the free list holds every slot once.
+        @Test func twoCoresInstallAndCloseInOneTable() {
+            Self.world(slots: 4, caps: 8)
+            let a = Arena.allocate(Self.arenaAt, data: 1)!, b = Arena.allocate(Self.arenaAt, data: 2)!
+            let errors: UInt64 = 0x3f00_1000
+            Crucible.writeWord(errors, 0)
+            Cores.two { k in
+                let o = k == 0 ? a : b
+                var n = 0
+                while n < 20_000 {
+                    if let h = CapTable.install(Self.tableAt, kind: .endpoint, index: o.index, objectGeneration: o.generation, rights: .grant) {
+                        if case .entry(let e) = CapTable.find(Self.tableAt, h, kind: .endpoint, need: .grant), e.index == o.index {} else { Cores.count(errors) }
+                        if CapTable.close(Self.tableAt, h) != .ok { Cores.count(errors) }
+                    } else { Cores.count(errors) }
+                    n += 1
+                }
+            }
+            #expect(Crucible.readWord(errors) == 0 && CapTable.used(Self.tableAt) == 0)
+            var seen = Set<UInt64>(), at = Crucible.readWord(Self.tableAt + 8), steps = 0              // the free list: slot + 1, through word 3 of each slot
+            while at != 0, steps <= 8 { seen.insert(at - 1); steps += 1; at = Crucible.readWord(Self.tableAt + CapTable.headerBytes + (at - 1) * CapTable.slotBytes + 24) }
+            #expect(seen.count == Int(CapTable.bumped(Self.tableAt)) && steps == seen.count && at == 0)
+        }
     }
 }
