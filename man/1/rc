@@ -409,7 +409,10 @@ On a terminal, `rc` also tells the terminal its directory when that has changed,
 
 A note is a named event that comes for `rc`.
 The names are those of the functions that handle it: `sigint`, `sigquit` and `sighup`, and `sigexit`, which is not a note but comes when `rc` ends.
-On this system nothing posts a note to `rc`: what serves its `/dev/cons` (vt(1), the cpu link, cpu(8)) passes a typed Delete or ^C as a character, and kill(1) asks the launcher to end a service's domain (launcher(4)), not to post a note.
+In a cpu session (cpu(8)) the terminal posts notes: ^C at the terminal is `interrupt`, which `rc` reads from the terminal's `dev/cpunote`, and the end of that file is `hangup`.
+`interrupt` ends the foreground program (its domain, and the domains it started) and queues `sigint`; `hangup` does the same and queues `sighup`.
+The session and its prompt stay after a ^C.
+Elsewhere nothing posts a note to `rc`: what serves its `/dev/cons` (vt(1)) passes a typed Delete or ^C as a character, and kill(1) asks the launcher to end a service's domain (launcher(4)), not to post a note.
 A note ends the programs that do not take notes, and comes to `rc` as `sigint` for `interrupt`, `sighup` for `hangup` and `sigquit` for `quit`, which `rc` takes between two commands.
 The functions `sigint`, `sigquit` and `sighup` are kept for a system that posts the notes; there is no alarm.
 

@@ -43,5 +43,8 @@ cpu(1), vx-cpu(1), rc(1), launcher(4), manifest(6)
 
 Sessions run one at a time.
 The link is not authenticated or encrypted: whoever holds the other end of the console is the terminal.
-The terminal's `dev/cons` is read a line at a time, so a command that goes over several lines is not read, and no note reaches rc (^C does nothing).
+The terminal's `dev/cons` is read a line at a time, so a command that goes over several lines is not read.
+The terminal's `dev/cpunote` is read by a thread of rc's through a session of its own: ^C at the terminal (`interrupt`) ends the foreground program and abandons the command line, and the end of the file (`hangup`) ends the program and rc.
+A ^C with no program running is taken at the next prompt.
+Only a program rc is waiting for is ended; a background program (`&`) keeps running.
 A program can't be run straight from `/mnt/term`, since an imported file gives no memory to map; copy it first.

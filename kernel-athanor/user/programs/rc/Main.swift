@@ -49,13 +49,65 @@ final class WriteStream: RcStream {
     func close() { do { try FS.writeFile(path, buffer, append: append) } catch { Log.write("athanor: rc: write failed " + path + "\n") }; buffer = [] }
 }
 
+/// The notes from the terminal (dev/cpunote, read by a thread of its own) and the program rc is waiting for, which ^C ends.
+/// One lock guards both: a kill names a domain only while its job waits, so a handle number is never used after its domain is let go.
+final class Notes: @unchecked Sendable {
+    let lock = Lock()
+    var queued: [String] = []
+    var foreground: UInt64 = 0
+    /// A note came while no program was waited for: the next one waited for ends at once (rc may be between starting it and waiting).
+    var pending = false
+    static let shared = Notes()
+
+    func post(_ note: String, killing: Bool) {
+        lock.lock(); defer { lock.unlock() }
+        queued.append(note)
+        if killing { if foreground != 0 { end(note) } else { pending = true } }
+    }
+    /// With the lock held.
+    func end(_ note: String) {
+        _ = sys(Call.domainKill, foreground, 130)
+        Log.write("athanor: rc: " + note + " ended domain " + String(foreground) + "\n")
+        pending = false
+    }
+    func take() -> [String] { lock.lock(); defer { lock.unlock() }; let out = queued; queued = []; pending = false; return out }
+    func waiting(_ domain: UInt64) {
+        lock.lock(); defer { lock.unlock() }
+        foreground = domain
+        if domain != 0, pending { end("sigint") }
+    }
+
+    /// A thread that reads the terminal's dev/cpunote through a session of its own (a read there waits for a note): `interrupt` is rc's sigint and ends
+    /// the foreground program; an empty read is the terminal gone: sighup, and the program ends too.
+    static func listen(_ terminal: UInt64) {
+        let thread = try? Thread.spawn {
+            let service = Handle(raw: terminal)
+            guard let session = try? IPCSession.attach(to: service) else { _ = service.release(); return }
+            _ = service.release()
+            var client = NodeIPC.NodeClient(session: session)
+            while true {
+                guard let r = try? client.batch([.walk(names: ["dev", "cpunote"]), .read(offset: 0, max: 64)], open: false), r.failure == nil,
+                      r.results.count == 2, case .data(let bytes) = r.results[1] else { return }
+                if bytes.isEmpty { shared.post("sighup", killing: true); return }
+                let note = String(decoding: bytes, as: UTF8.self)
+                if note.utf8.starts(with: "interrupt".utf8) { shared.post("sigint", killing: true) }
+            }
+        }
+        if let thread { _ = thread.release() }
+    }
+}
+
 final class ProgramJob: RcJob {
     let program: Spawned
     var code: UInt64? = nil
     init(_ program: Spawned) { self.program = program }
     var id: UInt64 { program.domain }
     func wait() -> String {
-        if code == nil { code = program.exitCode() }
+        if code == nil {
+            Notes.shared.waiting(program.domain)
+            code = program.exitCode()
+            Notes.shared.waiting(0)
+        }
         return code == 0 ? "" : "exit \(code!)"
     }
 }
@@ -144,6 +196,8 @@ final class AthanorSystem: RcSystem {
         }
     }
 
+    func takeNotes() -> [String] { Notes.shared.take() }
+
     func changeDirectory(_ path: String) -> Bool {
         let p = absolute(path)
         guard FS.isDirectory(p) else { return false }
@@ -177,8 +231,12 @@ func run(_ startup: UInt64) throws(Status) -> UInt64 {
     } else {
         // Interactive: a prompt, a line from the terminal's dev/cons, run; the end of input ends rc. (A line a time: a command that goes over lines is not read.)
         shell.interactive = true
+        var terminal: UInt64 = 0
+        for m in FS.mounts where m.path.count == 2 && m.path[0] == "mnt" && m.path[1] == "term" { terminal = m.handle }
+        if terminal != 0 { Notes.listen(terminal) }
         var running = true
         while running {
+            if case .exit = shell.takeNotes(fds: console) { break }
             FS.writeConsole(Array("% ".utf8))
             guard let line = FS.readConsole(), !line.isEmpty else { break }
             running = shell.run(String(decoding: line, as: UTF8.self), fds: console)
