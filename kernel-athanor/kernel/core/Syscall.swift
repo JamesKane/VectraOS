@@ -5,7 +5,7 @@
 
 struct SyscallResult {
     var status: Status
-    var r1: UInt64 = 0, r2: UInt64 = 0, r3: UInt64 = 0
+    var r1: UInt64 = 0, r2: UInt64 = 0, r3: UInt64 = 0, r4: UInt64 = 0
     /// The caller ends here (thread_exit): the trap leaves its registers alone and takes another thread; this is the exit code.
     var endsCaller: UInt64? = nil
     /// addr_wait asks the kernel to sleep the caller on (address, expected) if it still holds: the dispatcher only checks the arguments.
@@ -83,6 +83,8 @@ enum Syscall {
             return domainKill(table, arena, h, code: a1)
         case .debug:
             return Debug.call(table, arena, op: a0, a1, a2, a3, a4, caller: caller, domain: domain)
+        case .sched:
+            return sched(table, arena, op: a0, a1, a2, a3)
         case .mem:
             return mem(table, arena, op: a0, a1, a2, a3, a4, a5)
         case .faultBind:
@@ -263,18 +265,57 @@ extension Syscall {
 
 // MARK: scheduling contexts and threads (06 §2, 01 §2)
 extension Syscall {
-    /// sched_create(kind, priority, quantum, budget, period). Not yet gated by a ceiling or a SCHED authority (06 §2's priority
-    /// ceiling lands with `sched_configure`); the handle is the right to bind threads to it.
+    /// sched_create(kind, priority, quantum, budget, period). Not gated by a ceiling or a SCHED authority (06 §2's priority ceiling is
+    /// not built); the handle binds threads to it (BIND), reads it (INSPECT) and changes it (MANAGE).
     static func schedCreate(_ table: UInt64, _ arena: (Kind) -> UInt64, kind: UInt64, priority: UInt64, quantum: UInt64, budget: UInt64, period: UInt64) -> SyscallResult {
         guard let k = SchedKind(rawValue: kind) else { return SyscallResult(status: .unsupported) }          // Deadline: not yet
         guard let rec = SchedContext.create(kind: k, priority: priority, quantum: quantum, budget: budget, period: period) else { return SyscallResult(status: .invalid) }
         guard let made = Arena.allocate(arena(.schedContext), data: rec, owner: CapTable.owner(table)) else { SchedContext.release(rec); return SyscallResult(status: .noMemory) }
-        let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.bind.bits)
+        let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.manage.bits | Rights.bind.bits)
         guard let h = CapTable.install(table, kind: .schedContext, index: made.index, objectGeneration: made.generation, rights: rights) else {
             Arena.destroy(arena(.schedContext), made.index)
             return SyscallResult(status: .noMemory)
         }
         return SyscallResult(status: .ok, r1: h.raw)
+    }
+
+    /// sched(op, ...), call 36. op 0 CONFIGURE(sched, w1, w2): w1 = kind | priority << 8 | quantum << 32, w2 = budget | period << 32, as INFO
+    /// gives them (needs MANAGE). op 1 INFO(sched) -> w1, w2, remaining (signed), throttles (needs INSPECT). op 2 BIND(thread, sched): the
+    /// thread needs MANAGE, the context BIND, as thread_create's. op 3 YIELD is the trap's (it switches): here it is `invalid`.
+    static func sched(_ table: UInt64, _ arena: (Kind) -> UInt64, op: UInt64, _ a1: UInt64, _ a2: UInt64, _ a3: UInt64) -> SyscallResult {
+        switch op {
+        case 0, 1:
+            let (s, e) = CapTable.resolve(table, Handle(raw: a1), kind: .schedContext, need: op == 0 ? .manage : .inspect, arena: arena)
+            guard s == .ok, let e else { return SyscallResult(status: s) }
+            defer { Arena.unpin(arena(.schedContext), e.index) }
+            let rec = Arena.data(arena(.schedContext), e.index)
+            if op == 1 {
+                return SyscallResult(status: .ok, r1: SchedContext.kind(rec) | SchedContext.priority(rec) << 8 | SchedContext.quantum(rec) << 32,
+                                     r2: SchedContext.budget(rec) | SchedContext.period(rec) << 32,
+                                     r3: UInt64(bitPattern: SchedContext.remaining(rec)), r4: SchedContext.throttles(rec))
+            }
+            guard a2 & 0xffff_0000 == 0 else { return SyscallResult(status: .invalid) }
+            guard let k = SchedKind(rawValue: a2 & 0xff) else { return SyscallResult(status: .unsupported) }          // Deadline: not yet
+            guard let old = SchedContext.configure(rec, kind: k, priority: a2 >> 8 & 0xff, quantum: a2 >> 32, budget: a3 & 0xffff_ffff, period: a3 >> 32) else {
+                return SyscallResult(status: .invalid)
+            }
+            Scheduler.relevel(rec, from: old)
+            SchedContext.unlockConfigure(rec)
+            return SyscallResult(status: .ok)
+        case 2:
+            let (ts, t) = CapTable.resolve(table, Handle(raw: a1), kind: .thread, need: .manage, arena: arena)
+            guard ts == .ok, let t else { return SyscallResult(status: ts) }
+            defer { Arena.unpin(arena(.thread), t.index) }
+            let (ss, s) = CapTable.resolve(table, Handle(raw: a2), kind: .schedContext, need: .bind, arena: arena)
+            guard ss == .ok, let s else { return SyscallResult(status: ss) }
+            defer { Arena.unpin(arena(.schedContext), s.index) }
+            let thread = Arena.data(arena(.thread), t.index)
+            guard Thread.state(thread) != .exited else { return SyscallResult(status: .invalid) }
+            Scheduler.bind(thread, to: Arena.data(arena(.schedContext), s.index))
+            return SyscallResult(status: .ok)
+        default:
+            return SyscallResult(status: .invalid)                                              // 3, YIELD, never comes here from a thread
+        }
     }
 
     static func withThread(_ table: UInt64, _ arena: (Kind) -> UInt64, _ h: Handle, need: Rights, _ body: (UInt64) -> Status) -> SyscallResult {
@@ -301,7 +342,7 @@ extension Syscall {
         guard let made = Arena.allocate(arena(.thread), data: t, owner: CapTable.owner(table)) else { Thread.release(t); return SyscallResult(status: .noMemory) }
         Domain.threadAdded(Arena.data(arena(.domain), d.index))
         Thread.setSelf(t, index: made.index, generation: made.generation)
-        let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.start.bits | Rights.debug.bits)
+        let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.manage.bits | Rights.start.bits | Rights.debug.bits)
         guard let h = CapTable.install(table, kind: .thread, index: made.index, objectGeneration: made.generation, rights: rights) else {
             Arena.destroy(arena(.thread), made.index)
             return SyscallResult(status: .noMemory)

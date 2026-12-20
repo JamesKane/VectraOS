@@ -204,7 +204,7 @@ enum WaitSets {
         guard deadline != 1 else { unlock(s); return .result(status: .wouldBlock, r1: 0, r2: 0, r3: 0, r4: 0) }
         if deadline != 0 {
             guard deadline > Crucible.nanoseconds() else { unlock(s); return .result(status: .timedOut, r1: 0, r2: 0, r3: 0, r4: 0) }
-            guard Deadlines.add(core, me, deadline: deadline, kind: .waitSet, index: get(s, wIndex), generation: get(s, wGen)) else { unlock(s); return .result(status: .limit, r1: 0, r2: 0, r3: 0, r4: 0) }
+            Deadlines.add(core, me, deadline: deadline, kind: .waitSet, index: get(s, wIndex), generation: get(s, wGen))
         }
         put(s, wWaiter, me)
         Thread.setWaitObject(me, kind: .waitSet, index: get(s, wIndex), generation: get(s, wGen))

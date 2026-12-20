@@ -147,7 +147,7 @@ enum Ipc {
         if server == 0 {
             guard bypass || get(ep, wCalls) < get(ep, wLimit) else { unlock(ep); return .result(status: .busy, r1: 0, r2: 0, r3: 0, r4: 0) }
             if deadline != 0 { guard deadline > Crucible.nanoseconds() else { unlock(ep); return .result(status: .timedOut, r1: 0, r2: 0, r3: 0, r4: 0) }
-                guard Deadlines.add(core, me, deadline: deadline, kind: .call, index: index, generation: generation) else { unlock(ep); return .result(status: .limit, r1: 0, r2: 0, r3: 0, r4: 0) } }
+                Deadlines.add(core, me, deadline: deadline, kind: .call, index: index, generation: generation) }
             push(ep, wFirstCall, wLastCall, me); put(ep, wCalls, get(ep, wCalls) + 1)
             var e: UInt64 = 0
             while e < WaitSets.maxWatchers { WaitSets.post(get(ep, WaitSets.watchersFrom + e * 2), get(ep, WaitSets.watchersFrom + e * 2 + 1), bits: 1); e += 1 }
@@ -210,7 +210,7 @@ enum Ipc {
         if client == 0 {
             if deadline == 1 { unlock(ep); return .result(status: .wouldBlock, r1: 0, r2: 0, r3: 0, r4: 0) }      // a poll: nothing queued, nobody left waiting
             if deadline != 0 { guard deadline > Crucible.nanoseconds() else { unlock(ep); return .result(status: .timedOut, r1: 0, r2: 0, r3: 0, r4: 0) }
-                guard Deadlines.add(core, me, deadline: deadline, kind: .receive, index: index, generation: generation) else { unlock(ep); return .result(status: .limit, r1: 0, r2: 0, r3: 0, r4: 0) } }
+                Deadlines.add(core, me, deadline: deadline, kind: .receive, index: index, generation: generation) }
             push(ep, wFirstRecv, wLastRecv, me)
             Thread.setWaitObject(me, kind: .receive, index: index, generation: generation)
             Scheduler.leave(core, requeue: false, as: .blocked, ticks: 0)

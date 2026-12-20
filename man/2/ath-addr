@@ -27,5 +27,5 @@ ath-signal(2), ath-thread(2)
 
 Each call returns one of these statuses (`ATH_OK` when it worked):
 
-- `addr_wait`: `ATH_OK`, `ATH_INVALID`, `ATH_WOULD_BLOCK`, `ATH_UNSUPPORTED`, `ATH_TIMED_OUT`, `ATH_LIMIT`
+- `addr_wait`: `ATH_OK`, `ATH_INVALID`, `ATH_WOULD_BLOCK`, `ATH_UNSUPPORTED`, `ATH_TIMED_OUT`
 - `addr_wake`: `ATH_OK`, `ATH_INVALID`
