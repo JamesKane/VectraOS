@@ -24,7 +24,7 @@ The areas are:
   radharc(4) puts them in force as they change.
 : Keyboard
   `Keyboard:RepeatDelay`, in milliseconds, `Keyboard:RepeatRate`, repeats a second, and `Keyboard:Layout`, a radio button each for US English, UK English and German (`us`, `uk`, `de`).
-  radharc(4) puts them in force as they change: a held key repeats at that delay and rate, and kbdfs(4) takes the layout.
+  radharc(4) puts them in force as they change: a held key repeats at that delay and rate, and Radharc takes the layout.
 : Mouse
   `Mouse:Speed`, from 1 to 10.
 : Deskbar
