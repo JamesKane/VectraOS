@@ -64,6 +64,8 @@ public final class KitWindow {
   var number: Int64 = 0
   var credits = 1
   var due = true
+  /// A frame built that changed and isn't drawn yet, for want of a credit.
+  var undrawn = false
   var closed = false
   /// A menu's popups: a window of Radharc's each, over the window's own.
   var popups: [Popup] = []
@@ -142,7 +144,10 @@ public final class KitWindow {
       switch e {
       case .scaling(let s): scaled(s)
       case .configure(let c): configured(c)
-      case .frame(let f): credits = Int(f.credits); presents += 1
+      case .frame(let f):
+        credits = Int(f.credits)
+        presents += 1
+        if undrawn && credits > 0 { due = true }
       case .moved(let x, let y): onMoved?(x, y)
       case .closeRequested: onCloseRequested?()
       default: break
@@ -273,7 +278,10 @@ public final class KitWindow {
     let changed = runner.frame(input)
     frames += 1
     due = false
-    if (changed || images[next].drawn == 0) && credits > 0 { draw(theme: theme) } else if changed { due = true }
+    // A frame that changed is drawn when a credit allows: built without one, it is owed, and drawn when the credit comes back (the
+    // frames built meanwhile compare with it, not with what was presented, so they may find nothing changed).
+    if changed { undrawn = true }
+    if (undrawn || images[next].drawn == 0) && credits > 0 { draw(theme: theme) }
   }
 
   func draw(theme: Theme) {
@@ -290,6 +298,7 @@ public final class KitWindow {
       try client?.present(seq: seq, width: UInt32(size.width), height: UInt32(size.height),
                           layers: [RadharcIPC.Layer(image: image.id, color: 0, area: all)], damage: [], acquire: image.drawn, number: number)
       next = 1 - next
+      undrawn = false
     } catch {
       credits = 0
     }
