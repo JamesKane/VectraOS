@@ -14,7 +14,7 @@ case "$arch" in
 esac
 ipc=0; echo=0; node=0; fdio=0; rcmod=0; virtio=0
 case "$prog" in hwprobe|blkprobe|blkd|inputprobe|radharc|linkd|launcher) virtio=1 ;; esac
-case "$prog" in echod|echocall|echocount) ipc=1; echo=1 ;; dispatchtest) ipc=1 ;; nodeprobe|nodesrv|nodeget|flaky|launcher) ipc=1; node=1 ;; cat|commands|disk|disk-test|install|update|plumbprobe|logprobe|bootfsd|about|inspector|preferences|guide|tracker|deskbar|vt|notices) ipc=1; node=1; fdio=1 ;; rc) ipc=1; node=1; fdio=1; rcmod=1 ;; esac
+case "$prog" in echod|echocall|echocount) ipc=1; echo=1 ;; dispatchtest) ipc=1 ;; nodeprobe|nodesrv|nodeget|flaky|launcher|ringtest) ipc=1; node=1 ;; cat|commands|disk|disk-test|install|update|plumbprobe|logprobe|bootfsd|about|inspector|preferences|guide|tracker|deskbar|vt|notices) ipc=1; node=1; fdio=1 ;; rc) ipc=1; node=1; fdio=1; rcmod=1 ;; esac
 case "$prog" in userboot) mains=("$here/user/userboot/Main.swift") ;; radharc|desktop-test|taisced|linkd|fatfs|install|update|launcher) mains=("$here/user/programs/$prog"/*.swift) ;; *) mains=("$here/user/programs/$prog/Main.swift") ;; esac
 lib="$here/user/lib"
 sys="$here/user/sys"
@@ -77,6 +77,9 @@ if [ "$ipc" = 1 ]; then
     objs+=("$tmp/echolib.o")
   fi
   if [ "$node" = 1 ]; then
+    # The ring (design 02) Node's bulk reads and writes are made of: lib/ring/src, whose `Memory` protocol is why Node says `Sys.Memory`.
+    "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name AthRing -emit-module -emit-module-path "$tmp/AthRing.swiftmodule" -c "$here"/lib/ring/src/*.swift -o "$tmp/athring.o"
+    objs+=("$tmp/athring.o")
     "$tc/swiftc" "${flags[@]}" -I "$tmp" -load-plugin-executable "$plugin#AthIPCMacros" -module-name Node -emit-module -emit-module-path "$tmp/Node.swiftmodule" -c ${ATH_NODE_FILES:-"$here"/user/node/*.swift} -o "$tmp/node.o"
     objs+=("$tmp/node.o")
     if [ "$prog" = radharc ] || [ "$prog" = desktop-test ] || [ "$prog" = console ] || [ "$prog" = about ] || [ "$prog" = inspector ] || [ "$prog" = preferences ] || [ "$prog" = guide ] || [ "$prog" = tracker ] || [ "$prog" = deskbar ] || [ "$prog" = vt ] || [ "$prog" = notices ]; then mod Ring lib/ring/Ring; mod Kbdfs services/kbdfs/lib; mod InputDevice drivers/input/lib; mod Console services/console/lib; mod Fs kernel-athanor/user/fs; mod Settings kernel-athanor/user/settings; mod Radharc kernel-athanor/user/radharc/lib; fi

@@ -101,6 +101,14 @@ public final class Tree {
   /// The node a closed client capability last named, for `lastClosed` (a server that waits for its client to let go).
   public private(set) var lastClosed: UInt64 = 0
 
+  /// The queue pairs attached (Bulk.swift), by the session whose channel they serve; those ended, until their thread is gone; and what
+  /// the ended ones did.
+  var rings: [(session: UInt64, server: NodeBulkServer)] = []
+  var retired: [NodeBulkServer] = []
+  var ringsServed = 0
+  var ringsPeakReady = 0
+  let ringLock = Lock()
+
   /// How many calls are held at streams.
   public var heldCount: Int { waitLock.lock(); defer { waitLock.unlock() }; return waits.count }
 
@@ -232,6 +240,7 @@ public final class Tree {
   }
 
   public func sessionEnded(_ session: UInt64) {
+    endRing(session: session)
     var i = 0
     while i < fidSessions.count {
       if fidSessions[i] == session { fidSessions.remove(at: i); fidNumbers.remove(at: i); fidNodes.remove(at: i) } else { i += 1 }
@@ -484,7 +493,12 @@ public struct TreeServer: NodeIPC.NodeHandler {
     return NodeIPC.Reply(results: r.results, failure: r.failure, node: nil)
   }
 
-  public mutating func attach(_ bulk: consuming NodeIPC.Bulk) throws(NodeIPC.NodeError) { throw .unsupported }
+
+
+  /// Serves a queue pair for the node this channel is on, for a file's bytes (D103): reads and writes at offsets, on a thread of the pair's own.
+  public mutating func attach(_ bulk: consuming NodeIPC.Bulk) throws(NodeIPC.NodeError) -> NodeIPC.Bulk {
+    try tree.attachRing(bulk, session: ipcCurrent.session, node: ipcCurrent.node)
+  }
 
   public mutating func memory(executable: Bool) throws(NodeIPC.NodeError) -> NodeIPC.Memory {
     tree.enter(); defer { tree.leave() }

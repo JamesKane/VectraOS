@@ -203,30 +203,26 @@ public enum NodeIPC {
     }
   }
 
-  /// A ring pair for bulk reads and writes of a node (D67), made by the
-  /// client: in `memory`, an SQ ring at 0 (`sqSlots` entries of
-  /// `NodeBulk.sqEntry` bytes), a CQ ring at `cqOffset` (`cqSlots` of
-  /// `NodeBulk.cqEntry`) and `dataSize` bytes of data at `dataOffset`. The
-  /// client rings `serverBell` (a counter) when the server sleeps, and the
-  /// server rings `clientBell`.
+  /// One side's half of a queue pair for bulk reads and writes of a node (design 02 §2): the Memory that side alone writes, and the
+  /// doorbell it sleeps on. The client's half has the SQ's slots (its `slots` entries of `NodeBulk.sqEntry` bytes) and its data area,
+  /// where the bytes of a write wait; the server's has the CQ's (`NodeBulk.cqEntry`) and its data area, where the bytes of a read are put.
+  /// `region` is a copy the peer may map for reading only; `bellMemory` and `bellSignal` are the two handles of the sender's `Counter`,
+  /// which the peer adds to after it moves a cursor past the sender's threshold. The ring's slots start at `Layout.slots` in the region
+  /// and its data area at `dataOffset`, `dataSize` bytes.
   public struct Bulk: ~Copyable {
-    public var memory: Handle
-    public var serverBell: Handle
-    public var clientBell: Handle
-    public var sqSlots: UInt32
-    public var cqSlots: UInt32
-    public var cqOffset: UInt64
+    public var region: Handle
+    public var bellMemory: Handle
+    public var bellSignal: Handle
+    public var slots: UInt32
     public var dataOffset: UInt64
     public var dataSize: UInt64
 
-    public init(memory: consuming Handle, serverBell: consuming Handle, clientBell: consuming Handle,
-                sqSlots: UInt32, cqSlots: UInt32, cqOffset: UInt64, dataOffset: UInt64, dataSize: UInt64) {
-      self.memory = memory
-      self.serverBell = serverBell
-      self.clientBell = clientBell
-      self.sqSlots = sqSlots
-      self.cqSlots = cqSlots
-      self.cqOffset = cqOffset
+    public init(region: consuming Handle, bellMemory: consuming Handle, bellSignal: consuming Handle,
+                slots: UInt32, dataOffset: UInt64, dataSize: UInt64) {
+      self.region = region
+      self.bellMemory = bellMemory
+      self.bellSignal = bellSignal
+      self.slots = slots
       self.dataOffset = dataOffset
       self.dataSize = dataSize
     }
@@ -274,12 +270,14 @@ public enum NodeIPC {
     /// batches that reach it, and replies on different channels may come
     /// out of order.
     func batch(_ ops: [Op], open: Bool) -> Reply
-    /// Attaches a ring pair for bulk reads and writes of this channel's
-    /// node: one a channel, gone when the channel closes. A read of a
-    /// stream waits until it has bytes, and a write until it has room, as
-    /// plain ones do, so completions may come out of order; each says
-    /// which entry it ends.
-    @since(2) func attach(_ bulk: consuming Bulk) throws(NodeError)
+    /// Attaches a queue pair for bulk reads and writes of this channel's
+    /// node, given the client's half (`NodeBulk`); answers with the
+    /// server's: one a channel, gone when the channel closes (`exists`
+    /// for a second). A read of a stream waits until it has bytes, and a
+    /// write until it has room, as plain ones do, so completions may come
+    /// out of order; each says which entry it ends. A server that doesn't
+    /// serve rings answers `unsupported`.
+    @since(2) func attach(_ bulk: consuming Bulk) throws(NodeError) -> Bulk
     /// This channel's node's contents as memory (a file's); `executable`, a
     /// VMO a process can be started from or a library loaded from, which
     /// only a service whose files may run gives (`denied` otherwise).
