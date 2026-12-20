@@ -389,8 +389,17 @@ func run(_ started: inout Started) throws -> UInt64 {
   _ = try Thread.spawn { try? service.serve(&server) }.release()
   session.beforeFrame = { _ in host.update() }
   session.onWake = { host.refresh() }
+  var slipShown = false, drawerShown = false
   session.afterFrame = {
     if let w = host.slipsWindow { host.fit(w) }
+    if !slipShown, session.shows("hello"), session.shows("Test") {
+      slipShown = true
+      Log.write("athanor: notices: shows slip hello from Test\n")
+    }
+    if !drawerShown, session.shows("Forget all"), session.shows("NOTICES") {
+      drawerShown = true
+      Log.write("athanor: notices: shows the drawer\n")
+    }
     return false
   }
   try host.run()

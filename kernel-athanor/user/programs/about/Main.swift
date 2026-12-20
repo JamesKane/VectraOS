@@ -36,8 +36,13 @@ func run(_ startup: UInt64) throws -> UInt64 {
       sleep(until: Clock.monotonic() + 1_000_000_000)
     }
   }.release()
+  var shown = false
   var reported = false
   session.afterFrame = {
+    if !shown, session.shows("System"), session.shows("Uptime") {
+      shown = true
+      Log.write("athanor: about: shows System and Uptime\n")
+    }
     if !reported {
       reported = true
       Log.write("athanor: about: window drawn, \(session.size.width)x\(session.size.height), \(app.sections.count) sections\n")

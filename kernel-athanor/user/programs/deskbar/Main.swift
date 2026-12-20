@@ -204,9 +204,18 @@ func run(_ startup: UInt64) throws -> UInt64 {
       }
     }.release()
   }
+  var shown = false, gauged = false
   var reported = false
   var menuRead = false
   session.afterFrame = {
+    if !shown, session.shows("VectraOS"), session.shows("Clock"), session.shows("About VectraOS") {
+      shown = true
+      Log.write("athanor: deskbar: shows its menu, clock and windows\n")
+    }
+    if !gauged, bar.gauges.count == 2, !bar.gauges[0].reading.isEmpty, !bar.gauges[1].reading.isEmpty {
+      gauged = true
+      Log.write("athanor: deskbar: gauges drawn \(bar.gauges[0].name) \(bar.gauges[0].reading) \(bar.gauges[1].name) \(bar.gauges[1].reading)\n")
+    }
     // The Recent lists and the apps again as the menu opens.
     if bar.open == .apps {
       if !menuRead { bar.recent = recentLists(ns); readApps() }

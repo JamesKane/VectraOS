@@ -49,8 +49,13 @@ func run(_ startup: UInt64) throws -> UInt64 {
       }
     }.release()
   }
+  var shown = false
   var reported = false
   session.afterFrame = {
+    if !shown, session.shows("Repeat after (ms)"), session.shows("Layout"), session.shows("US English") {
+      shown = true
+      Log.write("athanor: preferences: shows its settings\n")
+    }
     if !reported {
       reported = true
       Log.write("athanor: preferences: window drawn, area \(area), \(app.settings.count) settings\n")

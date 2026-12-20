@@ -67,6 +67,7 @@ func addImage(_ window: inout RadharcIPC.WindowClient, id: UInt32, width: Int, h
 func run(_ started: inout Started) throws(Status) {
   let ns: Namespace
   do throws(NamespaceError) { ns = try Namespace(&started) } catch { Process.fail("desktop-test: FAILED: no namespace") }
+  if started.args.count > 1, started.args[1] == "apps" { appsChecks(ns) }
   // The system log's window opens first (it serves only once open), so that this one is the one that has focus.
   _ = until { holds(ns.readText("/mnt/console/status") ?? "", "grid ") }
   let status = ns.readText("/svc/windows/status") ?? ""

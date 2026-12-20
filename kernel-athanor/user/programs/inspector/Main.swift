@@ -49,8 +49,13 @@ func run(_ startup: UInt64) throws -> UInt64 {
       sleep(until: Clock.monotonic() + 1_000_000_000)
     }
   }.release()
+  var shown = false
   var reported = false
   session.afterFrame = {
+    if !shown, session.shows("Updates every second"), session.shows("PID"), session.count(.row) > 0 {
+      shown = true
+      Log.write("athanor: inspector: shows its columns and rows\n")
+    }
     if !reported && !app.processes.isEmpty {
       reported = true
       Log.write("athanor: inspector: window drawn, \(app.processes.count) processes\n")
