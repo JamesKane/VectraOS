@@ -39,6 +39,12 @@ One read-only page is mapped into every domain at `ATH_SUPPORT_ADDRESS`.
 Its 64-bit words are the ABI version, the cores online, the counter's frequency in hertz and the counter's kind (the CPU's own counter: cntvct_el0 or the TSC).
 Time is read there: nanoseconds are the counter times 10^9 over the frequency.
 
+The kernel also keeps the load there, so reading it costs no call.
+Word 8 is the frames in all, word 9 the frames free (counted about every quarter second) and word 10 the time they were counted.
+From word 16, each of up to 16 cores has four words: a sequence number (odd while the kernel writes them), the nanoseconds the core has run threads up to the time in the third word, that time, and 1 if the core was running a thread then (0 if idle).
+A core's running time now is the second word plus, if it was running, the time since the third; read again if the sequence was odd or changed.
+The load over an interval is the difference of two such readings over the time between them.
+
 # SEE ALSO
 
 ath-cap(2), ath-mem(2), ath-ipc(2), ath-signal(2), ath-domain(2)

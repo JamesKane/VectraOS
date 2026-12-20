@@ -22,7 +22,40 @@ enum SupportPage {
             Crucible.writeWord(page + 32, Handoff.word(42))
             Crucible.writeWord(page + 40, Handoff.word(43))
         }
+        Crucible.writeWord(page + 64, FrameTable.total)               // the load words (below) start with the frames counted now
+        Crucible.writeWord(page + 72, FrameTable.freeFrames)
     }
+    // The load words, which the kernel keeps and any program may read (no call): word 8 (offset 64) the frames in all, 9 the frames free, 10 the time they
+    // were counted; then for each core, from offset 128, four words: a sequence (odd while it is written), the nanoseconds the core has spent running a
+    // thread up to `since`, `since`, and 1 if it was running a thread at `since` (0 idle). A reader gets the core's busy time now as busy + (state ? now - since : 0),
+    // and its load over an interval from two such readings; it re-reads if the sequence was odd or changed.
+    static let maxLoadCores: UInt64 = 16
+    static let memoryInterval: UInt64 = 250_000_000
+    nonisolated(unsafe) private static var lastMemory: UInt64 = 0
+
+    /// `core` begins or goes on running a thread (`busy`) or goes idle, at `now`. Only that core writes its words.
+    static func note(core: Int, busy: Bool, now: UInt64) {
+        guard page != 0, UInt64(core) < maxLoadCores else { return }
+        let w = page + 128 + UInt64(core) * 32
+        let seq = Crucible.readWord(w)
+        let state = Crucible.readWord(w + 24)
+        let since = Crucible.readWord(w + 16)
+        Crucible.writeWord(w, seq | 1)
+        if state == 1, now > since { Crucible.writeWord(w + 8, Crucible.readWord(w + 8) + (now - since)) }
+        Crucible.writeWord(w + 16, now)
+        Crucible.writeWord(w + 24, busy ? 1 : 0)
+        Crucible.writeWord(w, (seq | 1) + 1)
+    }
+
+    /// The memory words, counted again at most every 250 ms (a tick on the first core calls it).
+    static func updateMemory(now: UInt64) {
+        guard page != 0, now - lastMemory >= memoryInterval || lastMemory == 0 else { return }
+        unsafe lastMemory = now
+        Crucible.writeWord(page + 64, FrameTable.total)
+        Crucible.writeWord(page + 72, FrameTable.freeFrames)
+        Crucible.writeWord(page + 80, now)
+    }
+
     /// Maps the page read-only into a fresh address space.
     static func map(into root: UInt64) {
         guard page != 0 else { return }

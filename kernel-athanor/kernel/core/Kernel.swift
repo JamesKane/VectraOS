@@ -52,8 +52,13 @@ enum Kernel {
 
     /// The next thread to run on `core`, loaded over `frame`, its address space made current; `.idle` when nothing is ready.
     fileprivate static func switchTo(_ core: Int, frame: UInt64) -> Resume {
-        guard let t = Scheduler.pickNext(core) else { Crucible.activateBoot(); Deadlines.beginSlice(core, now: 0); return .idle }
-        Deadlines.beginSlice(core, now: Crucible.nanoseconds())
+        guard let t = Scheduler.pickNext(core) else {
+            SupportPage.note(core: core, busy: false, now: Crucible.nanoseconds())
+            Crucible.activateBoot(); Deadlines.beginSlice(core, now: 0); return .idle
+        }
+        let started = Crucible.nanoseconds()
+        SupportPage.note(core: core, busy: true, now: started)
+        Deadlines.beginSlice(core, now: started)
         copy(from: Thread.registers(t), to: frame)
         Crucible.activate(Domain.root(Thread.domain(t)))
         Crucible.setThreadPointer(Thread.tls(t))
@@ -68,6 +73,7 @@ enum Kernel {
         let cur = Scheduler.current(core)
         if case .tick = cause {
             Watchdog.tick(core)
+            if core == 0 { SupportPage.updateMemory(now: Crucible.nanoseconds()) }
             if cur != 0 { Sample.tick(core: core, domain: Thread.domain(cur), thread: cur, frame: frame) }
             expire(core)
         }

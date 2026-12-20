@@ -61,6 +61,20 @@ func precedence() throws(Status) {
     _ = sys(Call.capClose, signal.raw)
 }
 
+/// The load words of the support page: the frames are counted and some of them free, and the cores' running time adds up to something (this
+/// program is running) and does not run backwards.
+func loadWords() {
+    let (total, free) = Load.frames
+    check(total > 0 && free > 0 && free < total, "the support page counts the frames", got: free)
+    var all: UInt64 = 0, c = 0
+    while c < Load.cores { all += Load.busyNanoseconds(core: c); c += 1 }
+    check(Load.cores > 0 && all > 0, "the cores report time spent running", got: all)
+    var later: UInt64 = 0
+    c = 0
+    while c < Load.cores { later += Load.busyNanoseconds(core: c); c += 1 }
+    check(later >= all, "running time does not run backwards", got: later)
+}
+
 func memory() throws(Status) {
     let m = try Memory.create(pages: 4)
     let at = try Memory.map(m, length: 4 * 4096, Prot.read | Prot.write)
@@ -157,7 +171,7 @@ func life() throws(Status) {
 }
 
 func run() throws(Status) -> UInt64 {
-    try precedence(); try memory(); outOfMemory(); try ipc(); try life()
+    try precedence(); loadWords(); try memory(); outOfMemory(); try ipc(); try life()
     Log.write("athanor: conformance: " + String(passed) + " of " + String(total) + (passed == total ? " checks passed\n" : " checks FAILED\n"))
     return passed == total ? 0 : 1
 }

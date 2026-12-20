@@ -169,7 +169,12 @@ enum : uint64_t {
 // (the second-last page of the user window, 512 GiB - 8 KiB). Time is read here, not through a call: the clock is the CPU's own counter
 // (arm64 cntvct_el0, amd64 rdtsc), `counter_hz` ticks a second, so nanoseconds = counter * 10^9 / counter_hz (128-bit product).
 // Words (64-bit): 0 the ABI version, 1 the cores online, 2 counter_hz, 3 the counter kind, 4 the UTC seconds since 1970 that firmware's clock gave the
-// loader (0: no clock) and 5 the counter at that read (so the UTC now is word 4 + (counter - word 5) / counter_hz), 6 to 511 zero (reserved).
+// loader (0: no clock) and 5 the counter at that read (so the UTC now is word 4 + (counter - word 5) / counter_hz), 6 and 7 zero (reserved).
+// The load words, kept by the kernel (no call): 8 the frames in all, 9 the frames free and 10 the nanoseconds they were counted at (recounted about every
+// quarter second); then, from word 16, four words for each of up to 16 cores: a sequence (odd while the core writes), the nanoseconds the core has run
+// threads up to `since`, `since`, and 1 if it was running a thread at `since` (0 idle). A reader gets a core's running time now as busy + (state ? now -
+// since : 0), re-reading if the sequence was odd or changed; the load over an interval is two such readings' difference over the time between them.
+// The rest are zero.
 enum : uint64_t {
     ATH_SUPPORT_ADDRESS = 0x7fffffe000ull,
     ATH_SUPPORT_VERSION = 0,
@@ -178,6 +183,10 @@ enum : uint64_t {
     ATH_SUPPORT_COUNTER_KIND = 3,
     ATH_SUPPORT_UTC_SECONDS = 4,
     ATH_SUPPORT_UTC_COUNTER = 5,
+    ATH_SUPPORT_FRAMES_TOTAL = 8,
+    ATH_SUPPORT_FRAMES_FREE = 9,
+    ATH_SUPPORT_FRAMES_AT = 10,
+    ATH_SUPPORT_CORE_LOAD = 16,
     ATH_COUNTER_ARM_CNTVCT = 1,
     ATH_COUNTER_X86_TSC = 2,
     ATH_ABI_VERSION = 1,
