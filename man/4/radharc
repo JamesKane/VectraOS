@@ -1,6 +1,6 @@
 page radharc 4
 summary the compositor: windows on the framebuffer, /svc/windows
-src services/radharc/Main.swift services/radharc/lib/Scene.swift services/radharc/lib/Protocol.swift
+src kernel-athanor/user/programs/radharc/Main.swift services/radharc/Main.swift services/radharc/lib/Scene.swift services/radharc/lib/Protocol.swift
 src services/radharc/lib/Decorations.swift services/radharc/lib/WindowInput.swift services/radharc/lib/Devices.swift
 src services/radharc/lib/InputEvent.swift services/radharc/lib/ThemeControl.swift services/radharc/lib/ThemeWire.swift
 src services/radharc/lib/Prompt.swift services/radharc/lib/Clipboard.swift services/radharc/lib/Frames.swift
@@ -13,26 +13,20 @@ names radharc windows lock-test display-test loinnir-test compose-test compose-c
 # DESCRIPTION
 
 Radharc owns the screen and shows clients' windows on it.
-It runs only in the desktop's images (`vx boot --desktop`, vx-build(1)), as the service `windows`, which each client that uses it reaches at `/svc/windows`.
+It runs only in the desktop's images (`vx boot --desktop`, vx-build(1)), as the service `windows`, which each client that uses it reaches at `/svc/windows`; on Athanor its manifest is `kernel-athanor/manifests/radharc` and the desktop's apps mount it there.
 
 Radharc maps the framebuffer that the boot data names, as console(4) does, and composes on the CPU into a copy in memory, copying only what changed to the framebuffer. It draws only what shows: a window where no content above it hides it, the desk where no content does, and a window's ground except where the largest of its layers without alpha hides it. On the CPU, fills and windows' images are drawn a row at a time through pixelkernels(2); a title's glyphs from their bits, looked up once a glyph; the dimming, the seal and the cursor a pixel at a time.
-Where devmgr(8) has bound a display driver, such as virtio-gpu(3) or linlon(3), at `/dev/display<n>`, Radharc composes onto the outputs of the first one, in `n`'s order, with an enabled output instead: it waits for every driver to answer devmgr, up to five seconds, and gives each enabled output two images of its size.
-The screen is then the outputs side by side, left to right in the driver's order, tops aligned.
-Each output runs its monitor's preferred mode, the first of the driver's `modes`: Radharc sets it when it starts and for each new monitor, where the output's size differs, and again if the output's size is none the monitor has, as where firmware scales a larger picture down to it.
-A mode of the monitor's set since, as by linlon(3)'s `ctl`, stays.
-When the driver says its outputs changed (`outputsChanged`) and an output's size is new, as after a mode set (linlon(3)'s `setMode`), each output gets two new images of its size, presented at the next frame and the old ones detached after, and the screen takes the new size: the desktop and fullscreen windows take the whole screen and zoomed ones its new zoom area, each with a configure; tiled workspaces are arranged again; every other window keeps its distance from the nearer edge, left or right and top or bottom, and is then kept on the screen where it fits (its tab too), and a window that places itself hears where it went (`moved`). The pointer is kept on the screen. A client that asks `screen` gets the new size. What changed is copied into the image not shown of each output it touches, together with what the last frames put only in the other image, and that image is presented, so the driver can scan it out as it is and nothing drawn tears.
-The mouse's absolute positions, which are in the boot framebuffer's pixels, are scaled to that screen.
-Where a GPU serves the GPU class, with Venus (virtio-gpu(3)) or with the native Mali driver (mali(3)), Radharc composes on the GPU through loinnir(2), which picks the driver; a GPU that comes after Radharc does (devmgr is still binding) is tried every half second until devmgr is done, and the desk is composed again by it: the same quads as the CPU's, a window's image sampled where it lies, with its stride, when the driver imports it (the native Mali driver's, whose texture unit needs rows a multiple of 64 bytes apart, as a Mali window's are: a GPU's frame or a CPU's, whose caches Radharc cleans over it when the window presents) and uploaded when the window presents otherwise, one instanced draw a frame into an sRGB target, so that blends are in linear light as the CPU's are; on a display of one output the desk's size, where the GPU is the native Mali driver, the two targets it draws into are attached to the display driver as they are and each frame is shown with nothing copied (`renderer gpu ... scanout direct` in `status`), and `pixel` reads the frame through the GPU's copy of it; otherwise the frame is copied into the composed copy in memory, which the outputs and `pixel` read as before, and where the targets could have been shown but the display driver doesn't take them, Radharc says so in its log. A window's frame, the theme's drawing of its tab and edges, is uploaded to the GPU when it is made (for the window's title, focus and size, or a new theme), not at each frame. If a frame fails on the GPU, as when a fault or a reset ends Radharc's context there, the CPU composes it, the renderer is dropped and a new one is opened at the next frame, up to three times (a renderer that goes on to draw 600 frames starts the count over); after that the CPU composes from then on, `status` says `renderer cpu (the GPU failed)`, and the log says why each time. An image the device will not take, by import or by upload, is left out of the frame and said once in the log, and tried again at its window's next present; the rest of the desk is drawn.
-When it starts it takes the framebuffer from the console through the console's `handoff` (radharc-handoff(5)), and the console draws into a window from then on.
+Radharc composes onto the boot framebuffer only: Athanor has no display driver, so there is one output, its size the framebuffer's, with no mode set and no monitor to follow.
+The pointer's absolute positions, which are in the boot framebuffer's pixels, are scaled to that screen.
+It composes on the CPU: there is no GPU driver or loinnir(2), so no window is composed on a GPU and the GPU's limits on an image's size do not apply.
 
-A client opens a window from `compositor` (radharc-compositor(5)), and each window is a channel of its own (radharc-window(5)).
+A client opens a window from `compositor` (radharc-compositor(5)), and each window is a connection of its own (radharc-window(5)).
 A program usually does this through the SDK (sdk(2)).
-A window's pixels are images the client shares: 32-bit `0x00RRGGBB` words, sRGB, in a VMO, each with an acquire counter that the client raises once it has drawn, and a release counter that Radharc raises once it no longer reads the image.
+A window's pixels are images the client shares: 32-bit `0x00RRGGBB` words, sRGB, in memory the client shares (ath-mem(2)), each with an acquire counter that the client raises once it has drawn, and a release counter that Radharc raises once it no longer reads the image.
 The client presents layers, solid colours or images at places in the window, drawn for the size of a configure Radharc sent it.
 An image drawn for an older size is shown at its own size, cropped, never stretched.
 
 A window may share 64 images (adding one past that fails with `unavailable`; one of an id it has already replaces that image), none over 128 MiB from its stride, height and 4 bytes a pixel (`invalid`), and none wider or taller than 8192 pixels, or than the GPU that composes takes (4096 with the native Mali driver; `invalid`), which a program that goes on after a smaller GPU comes, or after one is lost, may see change. All the windows of one client together may share 256 images and 512 MiB, a VMO shared twice counting twice (`unavailable` past either). A client may own 128 windows, its views and popups too (a further `open` fails with `invalid`).
-When /dev/kbd, /dev/mouse or the display driver's events end, Radharc opens them again, after waits that grow from 100 ms to 5 s.
 An image is opaque sRGB unless the client tags it (`tagImage`): a tag names its pixels' transfer, primaries and alpha.
 Radharc composes only sRGB with BT.709's primaries, and refuses a tag naming another transfer or other primaries with the error that names it (`transfer`, `primaries`).
 An image tagged with alpha, premultiplied or straight, has it in each pixel's top byte, and is blended over the layers beneath it in linear light (light(2)); an opaque image, a solid layer and the decorations are copied.
@@ -50,7 +44,6 @@ A window that is hidden, or covered by one above it, has its presents taken abou
 With nothing changing, the thread sleeps.
 The same thread keeps two timers: the desktop goes idle 10 seconds after the last key or pointer event or the last animation (a window that latches 5 presents within a second), and a window showing the clock has it changed at each minute.
 It runs under a deadline profile of 4 ms in every 16.7 ms when the manifest gives Radharc the profile range of the system resource (`profile`).
-The GPU priority range of the system resource (`gpupriority`), which no other program's manifest names, is its right to the GPU's realtime priority: the renderer's contexts show it to mali(3), and the desk's one draw a frame runs ahead of the applications' work on the GPU, which gets what that small share leaves, so that a busy application doesn't slow the desktop.
 Without the range, or on a driver that doesn't have priorities, the desk is composed at medium, with the applications.
 Every 240 frames the GPU composed, it prints the median and the most of the last 120 frames' GPU time as `budget name=radharc.gpu_compose_median value=<us> unit=us priority=<name>` and `radharc.gpu_compose_most`, with no limit: a time is reported, not judged.
 
@@ -94,13 +87,13 @@ A change redraws the screen, raises the theme's generation, writes a line to eac
 `resolved` is memory, read only, holding one message in the wire format: radharc-themefile(5)'s `resolved` event, which an app maps and reads its theme from without parsing a theme file.
 A client that mapped it keeps the theme it mapped; the file is the new one's after a change, so an app maps it again when `events` tells it to.
 
-Radharc reads the keyboard from kbdfs(4)'s `/dev/kbd` and the pointer from mouse(4)'s `/dev/mouse`.
-Keys go to the focused window, with the HID usage of the key, its unshifted character and the modifiers held after it; the usage is the keymap's for the rune `/dev/kbd` names.
+Radharc reads the virtio keyboard and pointer itself, through PCI with the root lease: it turns the devices' key events into HID usages and its own key messages, and their pointer reports into the cursor, so there is no `/dev/kbd` or `/dev/mouse`.
+Keys go to the focused window, with the HID usage of the key, its unshifted character and the modifiers held after it; the usage is the keymap's for the key typed.
 A key held down repeats: the last key pressed, unless it is a modifier or a lock (Caps, Num or Scroll), goes to the focused window again, flagged as a repeat (radharc-window(5)'s `isRepeat`), after `Keyboard:RepeatDelay` milliseconds and then `Keyboard:RepeatRate` times a second (settings(2), preferences(4)), until it is released; pressing another key moves the repeat to it, and releasing the repeating key ends it.
 A repeat goes only to the window the key went down in, and ends if the focus moves from it, it goes, or the prompt or the lock takes the keys (the key held to answer a prompt does not go on in the window beneath); a repeat is never taken as the window's having had input, which the clipboard's read rule asks for.
 Among Radharc's threads, the repeat's sleeps until a key goes down and wakes only at each repeat due, so an idle desktop has no wakeup from it.
 Chords and the lock's Control-Alt-Delete hear a press once, never its repeats.
-A key event also carries what the key typed with the modifiers held, in the layout in force, which a toolkit types: `Keyboard:Layout` (`us`, `uk` or `de`) is written to kbdfs(4)'s `layout` as it changes, and Radharc reads the keymap back to turn the runes `/dev/kbd` names into usages.
+A key event also carries what the key typed with the modifiers held, in the layout in force, which a toolkit types: `Keyboard:Layout` (`us`, `uk` or `de`) is applied to Radharc's own decoding of the keys as it changes.
 AltGr is not Alt: a key with it held is typed, and the window hears no Alt.
 The pointer moves the cursor and works the windows, and the window under it hears where it is in its own content, its buttons (1 the left, 2 the right, 3 the middle) and the wheel's notches.
 A window's input comes on a ring of its own, 256 events of 40 bytes, with a counter as its doorbell; a window that does not read its ring loses what does not fit: an event is kept only with two slots free, and with one left Radharc puts a `lost` event in it, then drops and counts what follows until there is room again.
@@ -118,7 +111,7 @@ While it is up, no window gets a key, a click or the pointer; the pointer moves 
 A click lands on a button only if the button went down and came up on it, half a second at least after the question showed, so that a click aimed at what was there before doesn't answer it; a key that answers waits the same half second.
 Escape is deny.
 A key's question has fields to type, a secret's drawn as bullets; tab goes to the next field, and return answers once.
-Its text is what `/dev/kbd` says was typed, shifted as typed.
+Its text is what the keyboard was typed, shifted as typed.
 The prompt also frames the file chooser when a window calls `choose` (radharc-window(5)): a client whose manifest says `grant windows chooser` (tracker(4)) registers a `Chooser` channel at `chooser` (radharc-chooserprovider(5), radharc-chooser(5)), Radharc opens a view for it inside the prompt's panel and forwards keys, pointer and wheel to the view while the prompt's Cancel and Open or Save buttons stay under the half-second rule, and on confirm passes the confined file handle from `Chooser.confirm` back to the calling window (`chosen`).
 `pixel` reads the panel as black, so that what a client reads from the screen never holds it: where it was too, until the next frame is composed without it, and every pixel while the lock screen is up or was in the last frame composed; the desk beneath a prompt reads as it is, dimmed.
 
@@ -160,7 +153,7 @@ A recorded grant revoked, as Grants in preferences(4) or `attr -d` does, closes 
 chords(4) holds the desktop's chords.
 
 Radharc serves `capture` (radharc-capture(5)) to a client whose manifest says `grant windows capture`, once the user allows it, asked and recorded as `shortcuts` is (`Grants:<app>.capture`), and closed by a revoked grant.
-It gives the whole screen and nothing less: for each output, the image the output last presented, as a read only handle to its pages, with none copied.
+It gives the whole screen and nothing less: for each output, the image the output last presented, as a read only mapping of its pages, with none copied.
 The output goes on showing that image until its next present; Radharc makes another image for its own use, so the one handed over never changes, and the display driver's id for it is detached once the next present has replaced it on the glass.
 Asked again before the next present, an output gives the same image.
 A channel may take eight frames, since Radharc can't see when a holder lets one go.
@@ -194,22 +187,13 @@ A client that says `heard` without reading gains nothing and is written no more 
 The manifest:
 
 ```text
-service windows
-program radharc
-resource mmio
-profile
-gpupriority
-bootdata
-export per-client
-use console
-mount /dev kbdfs
-mount /dev mouse after
-mount /dev devmgr/dev after optional
-use devmgr optional
-mount /lib/theme bootfs/lib/theme
-mount /lib/fonts bootfs/lib/fonts
-mount /data fs/volume optional
-restart on-failure
+service radharc
+program athanor/radharc
+export
+authority 5
+stack 64
+bootfs
+mount /data taisced
 ```
 
 # FILES
@@ -254,7 +238,7 @@ The first frame on the screen that has shown the desktop's window and a panel (T
 
 : `idle`
   Read only: `idle` or `active`, whether 10 seconds have passed since the last key or pointer event, or since a window was animating: one that latched 5 presents within a second, as a program drawing motion does and a panel's gauge or a status line changing now and then does not. A screen that moves is active, so what follows `idle` keeps sampling.
-  Each channel opened at it reads the line at once, and then each read waits until it changes, so a reader wakes only when someone comes to the desktop or leaves it.
+  Each open file at it reads the line at once, and then each read waits until it changes, so a reader wakes only when someone comes to the desktop or leaves it.
 : `pacing`
   Read only: `p99 <n>`, the 99th percentile of how late the latch woke, in microseconds, over the last 120 frames.
   Read as `idle` is, when it has moved 100 microseconds; with nothing composing it doesn't change.
@@ -317,7 +301,7 @@ The first frame on the screen that has shown the desktop's window and a panel (T
 
 # SEE ALSO
 
-sdk(2), virtio-gpu(3), mali(3), linlon(3), radharc-compositor(5), radharc-window(5), radharc-windows(5), radharc-chooser(5), radharc-chooserprovider(5), radharc-handoff(5), radharc-themefile(5), radharc-layout(5), radharc-layoutprovider(5), radharc-shortcuts(5), radharc-capture(5), master-stack(4), chords(4), notices(4), settings(2), tracker(4), deskbar(4), console(4), kbdfs(4), mouse(4), theme(6), light(2), pixelkernels(2), vx-build(1)
+sdk(2), radharc-compositor(5), radharc-window(5), radharc-windows(5), radharc-chooser(5), radharc-chooserprovider(5), radharc-themefile(5), radharc-layout(5), radharc-layoutprovider(5), radharc-shortcuts(5), radharc-capture(5), master-stack(4), chords(4), notices(4), settings(2), tracker(4), deskbar(4), console(4), kbdfs(4), mouse(4), theme(6), light(2), pixelkernels(2), vx-build(1)
 
 # BUGS
 
@@ -334,9 +318,8 @@ A window that says it is not zoomable keeps the zoom box in the plain frame draw
 Apps can't have themes of their own, and there is no output's layer: one resolved theme is served to every client.
 The frame's edges are made from a small one's, so a body whose gradient or pattern changes along an edge has its middle repeated there.
 Every face in `/lib/fonts` is read whole when Radharc starts, those the theme doesn't name too.
-While Radharc reads `/dev/kbd`, the console's shell hears no keys, and nothing else shows its text.
-A repeat goes to the focused window only: the trusted prompt's text, typed from kbdfs's `c` messages, doesn't repeat.
-The keyboard has three layouts, with no dead keys, so accents are typed only where a layout has a key for them; a kbdfs that restarts goes back to US while Radharc believes the layout it chose, until the setting changes again.
+A repeat goes to the focused window only: the trusted prompt's text, typed from the keyboard's character messages, doesn't repeat.
+The keyboard has three layouts, with no dead keys, so accents are typed only where a layout has a key for them.
 Only an image's alpha, and a frame's, are blended: a solid layer is opaque, a window has no opacity of its own, and the cursor is drawn in a one-bit shape, so nothing at its edges is blended.
 Other transfers and primaries are refused, not converted: the display's colour isn't known, and is taken to be sRGB.
 A client's image is never scanned out as it is. On the GPU, every frame is composed whole and waited for, and, but on one output the desk's size with the native Mali driver, copied through memory the CPU reads. On a display driver's outputs, an output that comes or goes is said in the log but not acted on until Radharc restarts (only a size change is), an output's EDID gives only its width, for its scale, and its colour isn't used.
@@ -355,3 +338,4 @@ A client killed between two representations of an entry commits the ones it fini
 While the chooser confirms one window's file, another window's `choose` is refused as `unavailable`.
 The clock is UTC: there are no time zones yet.
 A clock's minute is a frame of Radharc's even on an idle desktop; `status` counts those frames apart.
+On Athanor it has one output, the boot framebuffer, composed on the CPU, and reads its own input; text above that speaks of display drivers, GPUs, channels or handles describes the interface a client sees, which Athanor's connections and shared memory carry, and has not been checked line by line against it.
