@@ -8,7 +8,7 @@ lang c
 # SYNOPSIS
 
 ```c
-lease(op, a1, a2, a3) -> ...
+lease(op, a1, a2, a3, a4, a5) -> ...
 ```
 
 # DESCRIPTION
@@ -17,8 +17,14 @@ One call serves all the hardware.
 A Lease is authority over a range of the machine; the others are made from it.
 Operation 0 ROOT returns the root lease and the RSDP address (the caller's domain needs HARDWARE).
 Operation 1 WINDOW(lease, base, length) returns a Window over pages that are not memory; mapping it maps device memory.
-Operation 2 LINE(lease, number, flags) returns a Line, one interrupt of the controller (flag bit 0 level, bit 1 active low), or `ATH_BUSY` if another holds it; a Wait_Set watches it, and operation 3 ACK(line) clears the event and unmasks it.
-Operation 4 INFO(line) returns the time of the last interrupt, how many came and its number.
+Operation 2 LINE(lease, number, flags) returns a Line, one wired interrupt of the controller (flag bit 0 level, bit 1 active low), or `ATH_BUSY` if another holds it; a Wait_Set watches it (bit 0), and the kernel masks it as it takes it.
+Operation 14 MESSAGE(lease, requester id, flags, count, buffer) returns a Line for the message interrupts of a PCI function: MSI (flags 0, one vector) or MSI-X (flag bit 0, 1 to 32 vectors), vector i raising bit i.
+It writes three words a vector to the buffer: the address and the data the device must write, and the core the vector reaches.
+The caller writes them into the device's MSI capability or MSI-X table and enables it; the kernel does not touch the device.
+A message is never masked, so a driver acknowledges before it reads the device's state: what comes after the acknowledgement raises the bit again.
+Every line is steered to one core, the cores taken in turn, and its interrupts are taken there; on arm64 message vectors go through the GIC ITS, on amd64 straight to the core's local APIC.
+Operation 3 ACK(line, bits) clears those bits of the event (0 clears all of the line's) and unmasks a wired line.
+Operation 4 INFO(line) returns the time of the last interrupt, how many came, and a word: the number or requester id in bits 0 to 31, the core that took the last interrupt in bits 32 to 39, bit 40 set for a message line and its vector count in bits 48 to 55.
 Operation 5 STREAM(lease, requester id) returns a PCI function's DMA identity.
 Operation 6 ATTACH(stream, memory, offset, length, buffer) pins pages (at most 512) and writes each one's device address to the buffer; operation 7 DETACH undoes it.
 On resizable memory the range must lie within the current size, and while any of its pages are attached the memory cannot shrink.
@@ -26,6 +32,10 @@ Operation 8 PLATFORM(lease, what) returns the boot framebuffer (what 0).
 Operation 12 TRAP(lease, mask) makes a Trap, a closed set of firmware functions fixed by the mask (bit 0 probe, bit 1 reset, bit 2 power off, bit 3 warm boot, bit 4 trace); operation 13 TRAP_CALL(trap, function) calls one.
 Function 4, TRACE(memory, hz), turns the kernel's sampler on into a Memory (every page present, with MAP_READ and MAP_WRITE) at `hz` samples a second on each CPU, and answers the number of CPUs; memory 0 turns it off and answers the same.
 A recording is laid out as trace(6) says, and the kernel holds the Memory until it is turned off.
+
+Operation 15 DESTROY(handle) ends one Window, Line or Stream before its lease ends (the handle needs DESTROY; any other kind is `ATH_INVALID`).
+Every handle to the object, in every domain, then answers `ATH_REVOKED`; a line's interrupt is released, so it can be bound again, and a stream's pins are dropped.
+A window's mappings stay until the lease ends.
 
 A lease ends in order.
 Operation 9 END (needs DESTROY) begins it: the derived objects are revoked and the call answers `ATH_BUSY` until the holders are done.
@@ -42,3 +52,11 @@ ath-vm(2), ath-signal(2)
 Each call returns one of these statuses (`ATH_OK` when it worked):
 
 - `lease`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_NO_MEMORY`, `ATH_UNSUPPORTED`, `ATH_BUSY`, `ATH_REVOKED`, `ATH_LIMIT`
+
+# BUGS
+
+There is no interrupt remapping: a device with MSI enabled can write any vector, to any core, so a message line confines nothing; on arm64 the kernel trusts the requester id it is given as the ITS device id, which holds where the firmware maps requester ids one to one (QEMU virt) and nowhere else.
+The machine has 252 vectors for lines, wired and message together, and `ATH_LIMIT` answers past them; on arm64 there are 256 ITS events and device ids below the ITS's flat table.
+MSI takes one vector; a function that needs several uses MSI-X.
+A line's core is chosen when it is made and never moves.
+On arm64 without a GIC ITS, MESSAGE answers `ATH_UNSUPPORTED`.

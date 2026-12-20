@@ -293,22 +293,37 @@ extension Crucible {
         let count = delta / 1_000_000_000 * lapicHz + delta % 1_000_000_000 * lapicHz / 1_000_000_000
         arch_mmio_write32(lapic(0x380), UInt32(truncatingIfNeeded: min(max(count, 1), 0xffff_ffff)))
     }
-    static let lineVectorBase: UInt64 = 50, ioapicBase: UInt64 = 0xfec0_0000
+    /// Lines take IDT vectors 64 to 239 on each core (trap.S has a stub for each); a key is core * 256 + the vector.
+    static let lineVectorBase: UInt64 = 64, lineVectorEnd: UInt64 = 240, ioapicBase: UInt64 = 0xfec0_0000
     private static func ioapicWrite(_ index: UInt32, _ value: UInt32) {
         arch_mmio_write32(ioapicBase, index); arch_mmio_write32(ioapicBase + 0x10, value)
     }
     private static func ioapicRead(_ index: UInt32) -> UInt32 { arch_mmio_write32(ioapicBase, index); return arch_mmio_read32(ioapicBase + 0x10) }
-    static func lineConfigure(_ number: UInt64, slot: UInt64, level: Bool, activeLow: Bool) -> Bool {
-        guard number < UInt64((ioapicRead(1) >> 16) & 0xff) + 1, slot < 8 else { return false }
+    private static func apicId(_ core: Int) -> UInt64 { Handoff.word(16 + UInt64(core)) & 0xff }
+    static var wiredKeyIsNumber: Bool { false }
+    static func vectorKeys(core: Int) -> (from: UInt64, to: UInt64) {
+        guard core >= 0, core < 16 else { return (0, 0) }
+        return (UInt64(core) * 256 + lineVectorBase, UInt64(core) * 256 + lineVectorEnd)
+    }
+    static func lineConfigure(_ number: UInt64, key: UInt64, core: Int, level: Bool, activeLow: Bool) -> Bool {
+        guard number < UInt64((ioapicRead(1) >> 16) & 0xff) + 1, key & 0xff >= lineVectorBase, key & 0xff < lineVectorEnd, key >> 8 == UInt64(core) else { return false }
         let n = UInt32(number)
-        ioapicWrite(0x11 + 2 * n, UInt32(truncatingIfNeeded: Handoff.word(16)) << 24)                    // the boot core's APIC id
-        ioapicWrite(0x10 + 2 * n, UInt32(lineVectorBase + slot) | (level ? 1 << 15 : 0) | (activeLow ? 1 << 13 : 0) | 1 << 16)   // fixed, physical, masked
+        ioapicWrite(0x11 + 2 * n, UInt32(truncatingIfNeeded: apicId(core)) << 24)                                     // the core's APIC id
+        ioapicWrite(0x10 + 2 * n, UInt32(key & 0xff) | (level ? 1 << 15 : 0) | (activeLow ? 1 << 13 : 0) | 1 << 16)   // fixed, physical, masked
         return true
     }
-    static func lineMask(_ number: UInt64, slot: UInt64, masked: Bool) {
+    static func lineMask(_ number: UInt64, key: UInt64, masked: Bool) {
         let n = UInt32(number), v = ioapicRead(0x10 + 2 * n)
         ioapicWrite(0x10 + 2 * n, masked ? v | 1 << 16 : v & ~(1 << 16))
     }
+    // MSI and MSI-X (no interrupt remapping): the device writes the vector to the target core's local APIC, address 0xfee00000 with the APIC id in
+    // bits 12-19 (physical destination), data the vector (fixed delivery, edge). Nothing to program in the kernel and nothing to undo.
+    static var messageReady: Bool { Handoff.isPresent }
+    static func messageProgram(requester: UInt64, key: UInt64, core: Int) -> (status: Status, address: UInt64, data: UInt64) {
+        guard key >> 8 == UInt64(core), key & 0xff >= lineVectorBase, key & 0xff < lineVectorEnd else { return (.invalid, 0, 0) }
+        return (.ok, 0xfee0_0000 | apicId(core) << 12, key & 0xff)
+    }
+    static func messageRelease(requester: UInt64, key: UInt64) {}
     static func stopTimer() {
         if hasTscDeadline { arch_wrmsr(0x6e0, 0) } else { arch_mmio_write32(lapic(0x380), 0) }
     }

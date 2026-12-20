@@ -62,6 +62,8 @@ uint64_t arch_cntvct(void);                     // CNTVCT_EL0, after an isb
 uint64_t arch_current_el(void);
 void arch_mmio_write32(uint64_t address, uint32_t value);
 uint32_t arch_mmio_read32(uint64_t address);
+void arch_mmio_write64(uint64_t address, uint64_t value);
+uint64_t arch_mmio_read64(uint64_t address);
 void arch_wfe(void);
 void arch_sev(void);
 void arch_halt(void) __attribute__((noreturn));

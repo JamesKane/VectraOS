@@ -35,6 +35,14 @@ arch_mmio_write32:
 arch_mmio_read32:
     ldr     w0, [x0]
     ret
+.globl arch_mmio_write64
+arch_mmio_write64:                           // one 64-bit access (the GIC ITS's and redistributor's 64-bit registers)
+    str     x1, [x0]
+    ret
+.globl arch_mmio_read64
+arch_mmio_read64:
+    ldr     x0, [x0]
+    ret
 .globl arch_dc_cvac
 arch_dc_cvac:                                // x0 = address, x1 = length: clean to the point of coherency
     add     x1, x0, x1
@@ -232,8 +240,9 @@ arch_gic_cpu_enable:
 arch_gic_ack:
     mrs     x0, S3_0_C12_C12_0               // ICC_IAR1_EL1
     and     x1, x0, #0xffffff
-    cmp     x1, #1020
-    b.hs    1f
+    sub     x2, x1, #1020
+    cmp     x2, #4
+    b.lo    1f                               // 1020 to 1023: special ids, nothing to end (LPIs, 8192 and up, are ended)
     msr     S3_0_C12_C12_1, x1               // ICC_EOIR1_EL1
     isb
 1:  mov     x0, x1

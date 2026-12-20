@@ -31,6 +31,7 @@ func warmCheck() {
         c += 1
     }
     Lines.maskAll()
+    itsOff()
     drainInterrupts()
     arch_warm_enter(control)
 }

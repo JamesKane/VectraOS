@@ -92,8 +92,17 @@ func gicEnableTimer(_ core: UInt64) {
     arch_mmio_write32(sgi + 0x100, 0xffff | (1 << 27))         // ISENABLER0
 }
 
-/// A wired interrupt (a GIC SPI) has been acknowledged: the Line bound to it, if any, takes it.
-func lineInterrupt(_ id: UInt64) { if let slot = Lines.slot(forNumber: id) { Lines.fire(slot: slot) } }
+/// An interrupt has been acknowledged: a wired one (an SPI) or a message (an LPI from the ITS) goes to the Line bound to it, if any.
+func lineInterrupt(_ id: UInt64) {
+    if id >= 32, id < 1020 { Lines.fire(key: id) } else if id >= itsFirstLpi, id < itsFirstLpi + itsEvents { Lines.fire(key: 1024 + id - itsFirstLpi) }
+}
+
+/// While the system runs (userboot), the cores that run no thread take interrupts too: Lines are steered to every core. They sleep in `wfi`
+/// (which a masked interrupt ends) and drain what came; the cores that run threads are kicked by SGI (`wakeAddress` 1).
+nonisolated(unsafe) var interruptsEverywhereWord: UInt64 = 0
+@inline(never) func interruptsEverywhere() -> UnsafeMutableRawPointer {
+    withUnsafeMutablePointer(to: &interruptsEverywhereWord) { UnsafeMutableRawPointer($0) }
+}
 
 /// Every interrupt pending on this core, acknowledged: wired ones go to their Lines. The core is idle and unmasked by `wfi` alone.
 func drainInterrupts() {

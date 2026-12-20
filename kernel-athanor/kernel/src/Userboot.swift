@@ -114,6 +114,9 @@ func userbootSelfTest() {
 #if arch(arm64)
     threadUnitTicks = arch_cntfrq() / 1000
     gicEnableTimer(0)
+    wr(wakeAddress, 1)                                                                          // a Line taken on another core wakes this one by SGI
+    unsafe NativeWorld.store(interruptsEverywhere(), 1, .release)                               // the other cores take the Lines steered to them
+    arch_sev()
 #else
     Crucible.startLapic()
 #endif
@@ -135,6 +138,11 @@ func userbootSelfTest() {
         Crucible.stopTimer(); Kernel.expire(0)
     }
     Crucible.stopTimer()
+#if arch(arm64)
+    unsafe NativeWorld.store(interruptsEverywhere(), 0, .release)
+    kickAll(0)
+    wr(wakeAddress, 0)
+#endif
     abiMode = 0
     Crucible.activateBoot()
     let state = Domain.state(dom), code = Domain.exitCode(dom), live = Domain.liveThreads(dom)

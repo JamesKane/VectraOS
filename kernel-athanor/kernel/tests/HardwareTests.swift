@@ -76,19 +76,85 @@ extension Core {
             #expect(l.status == .ok)
             #expect(Self.call(.lease, 2, lease, 40, 1).status == .busy)                          // one line to an interrupt
             #expect(Self.call(.lease, 2, lease, 5000, 0).status == .invalid)
-            let slot = try #require(Lines.slot(forNumber: 40))
+            let key = try #require(Lines.key(forNumber: 40))
             guard case .entry(let entry) = CapTable.find(Self.table, Handle(raw: l.r1), kind: .line, need: Rights(bits: 0)) else { Issue.record("no line"); return }
             let rec = Arena.data(Self.arena(.line), entry.index)
             #expect(Signals.bits(rec) == 0)
-            Lines.fire(slot: slot)
+            Crucible.hostCore = 2
+            Lines.fire(key: key)
+            Crucible.hostCore = 0
             #expect(Signals.bits(rec) == 1)
             let info = Self.call(.lease, 4, l.r1)
-            #expect(info.status == .ok && info.r2 == 1 && info.r3 == 40)
+            #expect(info.status == .ok && info.r2 == 1 && info.r3 == 40 | 2 << 32)                  // the number, and the core that took it
             #expect(Self.call(.lease, 3, l.r1).status == .ok && Signals.bits(rec) == 0)
             Arena.destroy(Self.arena(.line), entry.index)                                         // the object ends (its domain ended)
-            #expect(Lines.slot(forNumber: 40) == nil)                                           // the number is free again
-            Lines.fire(slot: slot)                                                              // a late interrupt reaches nothing
+            #expect(Lines.key(forNumber: 40) == nil)                                            // the number is free again
+            Lines.fire(key: key)                                                                // a late interrupt reaches nothing
             #expect(Self.call(.lease, 2, lease, 40, 0).status == .ok)
+        }
+
+        @Test func linesAreSteeredToTheCoresInTurnAndThereAreMoreThanEight() {
+            _ = Self.setup(authority: Domain.authorityHardware)
+            let lease = Self.call(.lease, 0).r1
+            var n: UInt64 = 32
+            while n < 32 + 20 {                                                                   // twenty wired lines: more than the old eight
+                #expect(Self.call(.lease, 2, lease, n, 1).status == .ok)
+                n += 1
+            }
+            let out = FrameTable.alloc()!
+            let m = try! #require(Lines.message(requester: 0x18, count: 4, into: out))
+            #expect((0..<4).map { Crucible.readWord(out + UInt64($0) * 24 + 16) } == [0, 1, 2, 3])        // each vector to the next core
+            var made = 24
+            while Lines.bind(number: n, level: true, activeLow: false) != nil { made += 1; n += 1 }   // (the test's arena holds fewer lines than the table)
+            #expect(made == Int(Lines.slots) && Lines.lastFailure == .limit)                      // the table fills at its bound
+            Lines.close(m)
+        }
+
+        @Test func aMessageLineHasAVectorForEachBitAndIsNeverMasked() throws {
+            _ = Self.setup(authority: Domain.authorityHardware)
+            let lease = Self.call(.lease, 0).r1
+            #expect(Self.call(.lease, 14, lease, 0x18, 0, 2, 0).status == .invalid)               // MSI is one vector
+            #expect(Self.call(.lease, 14, lease, 0x18, 1, 33, 0).status == .invalid)              // MSI-X at most 32
+            #expect(Self.call(.lease, 14, lease, 0x18, 1, 3, 0).status == .invalid)               // nowhere to write the vectors
+            let free = FrameTable.freeFrames
+            let made = try #require(Lines.message(requester: 0x18, count: 3, into: FrameTable.alloc()!))
+            let k0 = try #require(Lines.key(of: made, bit: 0)), k2 = try #require(Lines.key(of: made, bit: 2))
+            #expect(k0 != k2 && k0 >= 1024 && k2 >= 1024)
+            Lines.fire(key: k2)
+            #expect(Signals.bits(made) == 4)
+            Lines.fire(key: k0)
+            #expect(Signals.bits(made) == 5)
+            Lines.ack(made, bits: 4)
+            #expect(Signals.bits(made) == 1)
+            Lines.ack(made, bits: 0)
+            #expect(Signals.bits(made) == 0)
+            #expect(Lines.info(made).count == 2 && Lines.info(made).word >> 40 & 1 == 1 && Lines.info(made).word >> 48 == 3)
+            Crucible.released = []
+            Lines.close(made)
+            #expect(Crucible.released.count == 3)                                                 // each vector's translation undone
+            Lines.fire(key: k0)                                                                   // and reaches nothing
+            #expect(FrameTable.freeFrames + 1 == free)                                            // the record went back (the frame for the list is the test's)
+            Crucible.messages = false
+            #expect(Lines.message(requester: 0x18, count: 1, into: FrameTable.alloc()!) == nil && Lines.lastFailure == .unsupported)
+            Crucible.messages = true
+            #expect(Lines.message(requester: 1 << 14, count: 1, into: FrameTable.alloc()!) == nil && Lines.lastFailure == .unsupported)
+        }
+
+        @Test func destroyEndsOneLineWindowOrStreamAndTheNumberBindsAgain() {
+            _ = Self.setup(authority: Domain.authorityHardware)
+            let lease = Self.call(.lease, 0).r1
+            let l = Self.call(.lease, 2, lease, 40, 1).r1
+            #expect(Self.call(.lease, 2, lease, 40, 1).status == .busy)
+            #expect(Self.call(.lease, 15, l).status == .ok)
+            #expect(Self.call(.lease, 4, l).status == .revoked)
+            #expect(Self.call(.lease, 2, lease, 40, 1).status == .ok)                            // bound again
+            let w = Self.call(.lease, 1, lease, 0x40_0000_0000, 4096).r1
+            let s = Self.call(.lease, 5, lease, 0x18).r1
+            #expect(Self.call(.lease, 15, w).status == .ok && Self.call(.lease, 15, s).status == .ok)
+            #expect(Self.call(.vmMap, Self.dom, w, 0, 4096, 0, 3).status == .revoked)
+            #expect(Self.call(.lease, 15, lease).status == .invalid)                              // not a lease
+            let narrow = Self.call(.capCopy, Self.call(.lease, 5, lease, 0x20).r1, UInt64(Rights.inspect.bits)).r1
+            #expect(Self.call(.lease, 15, narrow).status == .noRights)                            // DESTROY needed
         }
 
         @Test func aStreamPinsPagesAndListsTheirDeviceAddresses() throws {
