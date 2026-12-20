@@ -1,6 +1,6 @@
 page cpu 8
 summary the node's end of a cpu session: linkd runs rc for a terminal over the virtio console
-src kernel-athanor/user/programs/linkd/Main.swift kernel-athanor/user/programs/linkd/Nine.swift kernel-athanor/manifests/linkd services/cpu/protocol/Protocol.swift
+src kernel-athanor/user/programs/linkd/Main.swift kernel-athanor/user/programs/linkd/Nine.swift kernel-athanor/user/programs/linkd/Ring.swift kernel-athanor/manifests/linkd services/cpu/protocol/Protocol.swift
 names cpu linkd
 keys cpu remote session shell terminal mnt term link console virtio bring-up
 
@@ -23,6 +23,8 @@ rc starts in a domain of its own with `linkd`'s mounts (below) and the terminal'
 When rc ends, `linkd` writes how it ended to the terminal's `dev/exit` (empty for success, else `rc exit` and the code), which ends the session, and waits for the next.
 With a number as its argument it serves that many sessions and then ends; without, it serves sessions for ever, one after another.
 The link carries many 9P requests at once, each answered by its tag: a read of the terminal's `dev/cons` or `dev/cpunote` waits for as long as the terminal has nothing to say, and the files of `/mnt/term` stay served meanwhile.
+A program that moves a long file of `/mnt/term` attaches a ring to it (node(5)), and `linkd` serves the ring as 9P: the entries found ready together are sent as Treads one after another, up to 32 at once, whatever their order of reply, and written back in the order they came for writes.
+`cat`, `cp` and the other commands that read a whole file do this for a file longer than one message; control stays on messages, and a terminal file whose reads wait (`dev/cons`, `dev/cpunote`) takes no ring.
 When rc ends, what still waits is flushed (Tflush) and the session ends.
 Each step is a line of the log, `athanor: linkd:` and the command, `the terminal's tree is attached`, `rc ended with` the code and `session ended`.
 
@@ -37,6 +39,7 @@ cpu(1), vx-cpu(1), rc(1), launcher(4), manifest(6)
 # DIAGNOSTICS
 
 `athanor: linkd: peak N reads in flight` at a session's end when more than one read of the terminal's tree was outstanding at once.
+`athanor: linkd: rings answered N entries, at most M ready at once` when a session's programs used rings.
 `athanor: linkd: a bad command record` when what the terminal sent is not a command record, `no terminal tree` when the terminal did not attach its files, and `the terminal did not take the exit` when the end could not be written.
 
 # BUGS

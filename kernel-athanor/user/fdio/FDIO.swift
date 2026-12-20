@@ -154,6 +154,39 @@ public enum FS {
         return d
     }
 
+    /// The whole contents of the file at `path`. A file longer than one read goes on over a ring on its node when its server serves one (D103: the
+    /// reads of a long file in flight together, which is what a file across the cpu link needs), else on messages as before.
+    public static func readFile(_ path: String) throws(FSError) -> [UInt8] {
+        let fd = try open(path)
+        defer { close(fd) }
+        var out: [UInt8] = []
+        while true {
+            let chunk = try read(fd, max: NodeIPC.maxIO)
+            if chunk.isEmpty { return out }
+            out += chunk
+            // A whole read came, so there may be much more: on a ring, if the file's node serves one.
+            guard chunk.count == NodeIPC.maxIO, let f = files[Int(fd) - 3], !f.directory else { continue }
+            let names = NodeIPC.resolved(NodeIPC.names(path))
+            guard let (mount, rest) = resolve(names), let cap = try? mount.client.capability(joinedNames(rest)),
+                  let client = try? NodeIPC.NodeClient(capability: cap)
+            else { continue }                                                       // no node to attach to: on by messages
+            var file = NodeFile(client, movedBulk: true)
+            while true {
+                let more: [UInt8]
+                do throws(IPCError<NodeIPC.NodeError>) { more = try file.read(offset: UInt64(out.count), max: NodeFile.preferredIO) } catch { throw failure(error) }
+                if more.isEmpty { return out }
+                out += more
+            }
+        }
+    }
+
+    static func joinedNames(_ names: [String]) -> String {
+        var out = ""
+        var first = true
+        for n in names { if !first { out += "/" }; out += n; first = false }
+        return out
+    }
+
     public static func close(_ fd: Int32) {
         guard fd >= 3, Int(fd) - 3 < files.count, let f = files[Int(fd) - 3] else { return }
         files[Int(fd) - 3] = nil

@@ -116,6 +116,9 @@ func counter(of bulk: consuming NodeIPC.Bulk) -> Counter? {
 /// completion says which entry it ends. `close` ends the thread.
 public final class NodeBulkServer: @unchecked Sendable {
   public typealias IO = (_ op: UInt32, _ offset: UInt64, _ buffer: UnsafeMutableRawBufferPointer) throws(NodeIPC.NodeError) -> UInt32
+  /// What a server whose node can have several in hand does with the entries found ready together (checked, in the order they came): one
+  /// result for each, a status (0, or a NodeError's code) and the bytes moved. The writes among them are done in order.
+  public typealias Batch = (_ entries: [(op: UInt32, offset: UInt64, buffer: UnsafeMutableRawBufferPointer)]) -> [(status: Int32, count: UInt32)]
 
   let region: BulkRegion
   let peer: Mapping
@@ -124,6 +127,7 @@ public final class NodeBulkServer: @unchecked Sendable {
   let bell: Counter
   let peerBell: Counter
   let io: IO
+  let batch: Batch?
   let slots: Int
   let readArea: UnsafeMutableRawPointer
   let writeArea: UnsafeRawPointer
@@ -136,8 +140,9 @@ public final class NodeBulkServer: @unchecked Sendable {
   public private(set) var peakReady = 0
   var reply: NodeIPC.Bulk?
 
-  /// Takes the client's half and makes the server's. Nil if the client's doesn't hold together (`invalid`).
-  public init?(_ client: consuming NodeIPC.Bulk, io: @escaping IO) {
+  /// Takes the client's half and makes the server's. Nil if the client's doesn't hold together (`invalid`). With `batch`, the entries found
+  /// ready at once go to it together (a node that serves reads in flight together); else each goes to `io`, one after another.
+  public init?(_ client: consuming NodeIPC.Bulk, io: @escaping IO, batch: Batch? = nil) {
     let slots = Int(client.slots)
     let dataSize = Int(truncatingIfNeeded: client.dataSize)
     guard let peer = NodeBulk.mapPeer(client, slotSize: NodeBulk.sqEntry),
@@ -162,6 +167,7 @@ public final class NodeBulkServer: @unchecked Sendable {
     self.slots = slots
     areaSize = dataSize
     unsafe self.io = io
+    unsafe self.batch = batch
     reply = consume half
   }
 
@@ -220,10 +226,8 @@ public final class NodeBulkServer: @unchecked Sendable {
         unsafe entries.withUnsafeMutableBytes { unsafe sq.get(UInt64(i), to: $0.baseAddress! + i * size) }
       }
       if sq.release(UInt64(n)) { try? peerBell.add(1) }
-      for i in 0..<n {
-        for j in 0..<size { entry[j] = entries[i * size + j] }
-        let (tag, status, count) = handle(entry)
-        guard reserve() else { return }
+      func emit(_ tag: UInt64, _ status: Int32, _ count: UInt32) -> Bool {
+        guard reserve() else { return false }
         unsafe out.withUnsafeMutableBytes { slot in
           unsafe slot.storeBytes(of: tag.littleEndian, as: UInt64.self)
           unsafe slot.storeBytes(of: status.littleEndian, toByteOffset: 8, as: Int32.self)
@@ -232,6 +236,29 @@ public final class NodeBulkServer: @unchecked Sendable {
         }
         if cq.publish(1) { try? peerBell.add(1) }
         served += 1
+        return true
+      }
+      if let batch {
+        var answers: [(UInt64, Int32, UInt32)] = []
+        var checked: [(op: UInt32, offset: UInt64, buffer: UnsafeMutableRawBufferPointer)] = []
+        var at: [Int] = []
+        for i in 0..<n {
+          for j in 0..<size { entry[j] = entries[i * size + j] }
+          let (tag, e, ok) = check(entry)
+          answers.append((tag, e, 0))
+          if let ok { checked.append(ok); at.append(i) }
+        }
+        let results = batch(checked)
+        for k in 0..<at.count {
+          if k < results.count { answers[at[k]].1 = results[k].status; answers[at[k]].2 = results[k].count } else { answers[at[k]].1 = NodeIPC.NodeError.io.rawValue }
+        }
+        for (tag, status, count) in answers { guard emit(tag, status, count) else { return } }
+      } else {
+        for i in 0..<n {
+          for j in 0..<size { entry[j] = entries[i * size + j] }
+          let (tag, status, count) = handle(entry)
+          guard emit(tag, status, count) else { return }
+        }
       }
     }
   }
@@ -251,8 +278,8 @@ public final class NodeBulkServer: @unchecked Sendable {
     return true
   }
 
-  /// One SQ entry, checked against the data area: its tag, status and bytes moved.
-  func handle(_ e: [UInt8]) -> (UInt64, Int32, UInt32) {
+  /// One SQ entry, checked against the data area: its tag, and the operation to do (nil: the status to answer with, `invalid`).
+  func check(_ e: [UInt8]) -> (UInt64, Int32, (op: UInt32, offset: UInt64, buffer: UnsafeMutableRawBufferPointer)?) {
     func u64(_ at: Int) -> UInt64 {
       var v: UInt64 = 0
       for i in 0..<8 { v |= UInt64(e[at + i]) << (8 * UInt64(i)) }
@@ -260,10 +287,16 @@ public final class NodeBulkServer: @unchecked Sendable {
     }
     let op = UInt32(truncatingIfNeeded: u64(0)), tag = u64(8), offset = u64(16), length = u64(24), at = u64(32)
     guard op == NodeBulk.read || op == NodeBulk.write, length <= UInt64(areaSize), at <= UInt64(areaSize) - length else {
-      return (tag, NodeIPC.NodeError.invalid.rawValue, 0)
+      return (tag, NodeIPC.NodeError.invalid.rawValue, nil)
     }
     let start = unsafe op == NodeBulk.read ? readArea + Int(at) : UnsafeMutableRawPointer(mutating: writeArea) + Int(at)
-    let buffer = unsafe UnsafeMutableRawBufferPointer(start: start, count: Int(length))
+    return (tag, 0, (op, offset, unsafe UnsafeMutableRawBufferPointer(start: start, count: Int(length))))
+  }
+
+  /// One SQ entry, done with `io`: its tag, status and bytes moved.
+  func handle(_ e: [UInt8]) -> (UInt64, Int32, UInt32) {
+    let (tag, status, checked) = check(e)
+    guard let (op, offset, buffer) = checked else { return (tag, status, 0) }
     do throws(NodeIPC.NodeError) {
       return (tag, 0, try unsafe io(op, offset, buffer))
     } catch {
