@@ -34,30 +34,79 @@ public final class KitWindow {
   /// Moved by the user or placed: its content's top left.
   public var onMoved: ((Int32, Int32) -> Void)?
   public private(set) var focused = false
+  func markFocused(_ on: Bool) { focused = on }
+
+  /// The size of the images it draws into: the last configure's.
+  public var bufferSize: (width: Int, height: Int) { size }
+  /// Its open menus' popups, one for each level (the first level first).
+  public var popupCount: Int { popups.count }
+  /// Where each is over the window, in its content: x, y, width, height.
+  public var popupAreas: [(x: Int, y: Int, width: Int, height: Int)] { popups.map { $0.area } }
+  /// Times its images were made again for a new size.
+  public private(set) var reallocations = 0
 
   var client: RadharcIPC.WindowClient?
   var consumer: InputConsumer?
   var inputMapping: Mapping?
   var images: [Image] = []
+  var nextImage: UInt32 = 3
   var next = 0
   var seq: UInt64 = 0
   var number: Int64 = 0
   var credits = 1
   var due = true
   var closed = false
+  /// A menu's popups: a window of Radharc's each, over the window's own.
+  var popups: [Popup] = []
+  var noPopups = false
   // What the input ring has said since the last frame.
   var pointer = (x: Float(-1), y: Float(-1))
   var down = false, shift = false, control = false
   var pressed = false, released = false, secondary = false
+  var deactivated = false
+  var moved = false
   var scroll: Float = 0
   var keys: [KeyPress] = []
   var text = ""
 
   final class Image {
+    let id: UInt32
     let mapping: Mapping
     let fence: Counter
     var drawn: Int64 = 0
-    init(mapping: consuming Mapping, fence: consuming Counter) { self.mapping = mapping; self.fence = fence }
+    init(id: UInt32, mapping: consuming Mapping, fence: consuming Counter) { self.id = id; self.mapping = mapping; self.fence = fence }
+  }
+
+  /// A popup of this window: its channel, its input ring and its own two images, drawn from the window's last frame.
+  final class Popup {
+    var client: RadharcIPC.WindowClient?
+    var consumer: InputConsumer?
+    var inputMapping: Mapping?
+    var images: [Image] = []
+    var nextImage: UInt32 = 3
+    var next = 0
+    var seq: UInt64 = 0
+    var number: Int64 = 0
+    var credits = 1
+    /// Where it is over the window, in the window's content, and the size its images have (the last configure's).
+    var area: (x: Int, y: Int, width: Int, height: Int)
+    var size: (width: Int, height: Int)
+    var stale = true
+    init(area: (x: Int, y: Int, width: Int, height: Int), size: (width: Int, height: Int)) { self.area = area; self.size = size }
+  }
+
+  /// Image `id` for `client`, `width` by `height`: its Memory shared, its fence made.
+  static func makeImage(_ client: inout RadharcIPC.WindowClient, id: UInt32, width: Int, height: Int) -> Image? {
+    let bytes = width * height * 4
+    guard bytes > 0, let memory = try? Memory.create(pages: UInt64((bytes + 4095) / 4096)), let map = try? Mapping(memory, length: UInt64(bytes)),
+      let fence = try? Counter.create(), let theirs = try? fence.duplicate(), let shared = try? memory.copy(Rights.mapRead | Rights.grant)
+    else { return nil }
+    var fenceMemory: Handle?, fenceSignal: Handle?
+    theirs.take(memory: &fenceMemory, signal: &fenceSignal)
+    guard let fm = fenceMemory, let fs = fenceSignal,
+      (try? client.addImage(id: id, vmo: shared, width: UInt32(width), height: UInt32(height), stride: UInt32(width), fence: fm, signal: fs)) != nil
+    else { return nil }
+    return Image(id: id, mapping: map, fence: fence)
   }
 
   init(app: any App, runner: Runner, size: (width: Int, height: Int)) {
@@ -82,7 +131,7 @@ public final class KitWindow {
   func pumpChannel(deadline: Int64) {
     while let e = nextEvent(deadline: deadline) {
       switch e {
-      case .configure(let c): seq = c.seq; focused = c.focused
+      case .configure(let c): configured(c)
       case .frame(let f): credits = Int(f.credits); presents += 1
       case .moved(let x, let y): onMoved?(x, y)
       case .closeRequested: onCloseRequested?()
@@ -91,31 +140,74 @@ public final class KitWindow {
     }
   }
 
+  /// A configure: the focus (a window that loses it closes its menus), and a new size, which gets images of that size.
+  func configured(_ c: RadharcIPC.Configure) {
+    if focused && !c.focused { deactivated = true; due = true }
+    seq = c.seq
+    focused = c.focused
+    let wanted = (width: Int(c.width), height: Int(c.height))
+    guard wanted.width > 0, wanted.height > 0, wanted != size, var channel = client.take() else { return }
+    var made: [Image] = []
+    for _ in 0..<2 {
+      guard let image = KitWindow.makeImage(&channel, id: nextImage, width: wanted.width, height: wanted.height) else { break }
+      nextImage += 1
+      made.append(image)
+    }
+    if made.count == 2 {
+      for old in images { try? channel.removeImage(id: old.id) }
+      images = made
+      next = 0
+      size = wanted
+      reallocations += 1
+      runner.ui.width = Float(wanted.width)
+      runner.ui.height = Float(wanted.height)
+      due = true
+    } else {
+      for image in made { try? channel.removeImage(id: image.id) }
+    }
+    client = consume channel
+  }
+
   /// The input ring, gathered into what the next frame is given.
-  func pumpInput() {
-    while let e = consumer?.pop() {
-      events += 1
-      shift = e.modifiers & InputEvent.Modifier.shift != 0
-      control = e.modifiers & InputEvent.Modifier.control != 0
-      let alt = e.modifiers & InputEvent.Modifier.alt != 0
-      switch e.kind {
-      case .pointerAbsolute, .pointerMotion: pointer = (Float(e.x), Float(e.y)); due = true
-      case .buttonDown:
-        if e.code == 2 { secondary = true } else { pressed = true; down = true }
-        due = true
-      case .buttonUp:
-        if e.code != 2 { released = true; down = false }
-        due = true
-      case .wheel: scroll += Float(e.y) * -40; due = true
-      case .keyDown:
-        if let k = Session.key(e) {
-          keys.append(KeyPress(k, shift: shift, control: control, alt: alt))
-          if case .character(let ch) = k, !control, let u = Unicode.Scalar(ch) { text.unicodeScalars.append(u) }
-          due = true
-        }
-      case .lost: down = false
-      default: break
+  func pumpInput(theme: Theme) {
+    while let e = consumer?.pop() { take(e, dx: 0, dy: 0, theme: theme) }
+    for p in popups {
+      while let e = p.consumer?.pop() { take(e, dx: Float(p.area.x), dy: Float(p.area.y), theme: theme) }
+    }
+  }
+
+  /// One input event, its pointer moved by (`dx`, `dy`): a popup's is in its own corner's coordinates.
+  func take(_ e: InputEvent, dx: Float, dy: Float, theme: Theme) {
+    events += 1
+    shift = e.modifiers & InputEvent.Modifier.shift != 0
+    control = e.modifiers & InputEvent.Modifier.control != 0
+    let alt = e.modifiers & InputEvent.Modifier.alt != 0
+    switch e.kind {
+    case .pointerAbsolute, .pointerMotion:
+      pointer = (Float(e.x) + dx, Float(e.y) + dy)
+      moved = true
+      due = true
+    case .buttonDown:
+      // A press is judged against what the last frame found under the pointer: a frame comes first if the pointer moved since.
+      if moved && e.code != 2 { frame(theme: theme) }
+      if e.code == 2 { secondary = true } else { pressed = true; down = true }
+      due = true
+    case .buttonUp:
+      if e.code != 2 {
+        if pressed { frame(theme: theme) }
+        released = true
+        down = false
       }
+      due = true
+    case .wheel: scroll += Float(e.y) * -40; due = true
+    case .keyDown:
+      if let k = Session.key(e) {
+        keys.append(KeyPress(k, shift: shift, control: control, alt: alt))
+        if case .character(let ch) = k, !control, let u = Unicode.Scalar(ch) { text.unicodeScalars.append(u) }
+        due = true
+      }
+    case .lost: down = false
+    default: break
     }
   }
 
@@ -125,8 +217,9 @@ public final class KitWindow {
                            scroll: scroll, keys: keys, text: text, secondaryPressed: secondary)
     input.shift = shift
     input.control = control
+    input.deactivated = deactivated
     input.time = Clock.monotonic()
-    pressed = false; released = false; secondary = false; scroll = 0; keys = []; text = ""
+    pressed = false; released = false; secondary = false; deactivated = false; moved = false; scroll = 0; keys = []; text = ""
     let changed = runner.frame(input)
     frames += 1
     due = false
@@ -145,7 +238,7 @@ public final class KitWindow {
     let all = RadharcIPC.Area(x: 0, y: 0, width: Int32(size.width), height: Int32(size.height))
     do {
       try client?.present(seq: seq, width: UInt32(size.width), height: UInt32(size.height),
-                          layers: [RadharcIPC.Layer(image: UInt32(next + 1), color: 0, area: all)], damage: [], acquire: image.drawn, number: number)
+                          layers: [RadharcIPC.Layer(image: image.id, color: 0, area: all)], damage: [], acquire: image.drawn, number: number)
       next = 1 - next
     } catch {
       credits = 0
@@ -240,19 +333,10 @@ public final class Session {
       let c = unsafe InputConsumer(attaching: unsafe mapping.address, size: WindowInput.size)
     else { throw SessionError.noMemory }
     let size = (width: Int(first.width), height: Int(first.height))
-    let bytes = size.width * size.height * 4
     var images: [KitWindow.Image] = []
     for id in 1...2 {
-      guard let memory = try? Memory.create(pages: UInt64((bytes + 4095) / 4096)), let map = try? Mapping(memory, length: UInt64(bytes)),
-        let fence = try? Counter.create(), let theirs = try? fence.duplicate(), let shared = try? memory.copy(Rights.mapRead | Rights.grant)
-      else { throw SessionError.noMemory }
-      var fenceMemory: Handle?, fenceSignal: Handle?
-      theirs.take(memory: &fenceMemory, signal: &fenceSignal)
-      guard let fm = fenceMemory, let fs = fenceSignal,
-        (try? client.addImage(id: UInt32(id), vmo: shared, width: UInt32(size.width), height: UInt32(size.height), stride: UInt32(size.width),
-                              fence: fm, signal: fs)) != nil
-      else { throw SessionError.noWindow }
-      images.append(KitWindow.Image(mapping: map, fence: fence))
+      guard let image = KitWindow.makeImage(&client, id: UInt32(id), width: size.width, height: size.height) else { throw SessionError.noMemory }
+      images.append(image)
     }
     if !appName.isEmpty { try? client.setApp(appName) }
     if panel { try? client.setPanel(true) }
@@ -267,6 +351,7 @@ public final class Session {
     w.inputMapping = consume mapping
     w.images = images
     w.seq = first.seq
+    w.markFocused(first.focused)
     windows.append(w)
     return w
   }
@@ -274,9 +359,137 @@ public final class Session {
   /// Closes a window (its image and channel go with it); the session ends with its last, unless `stayOpen`.
   public func close(_ w: KitWindow) {
     w.closed = true
+    w.popups.removeAll()
     windows.removeAll { $0 === w }
     w.client = nil
     if windows.isEmpty && !stayOpen { stopped = true }
+  }
+
+  // MARK: Popups
+
+  /// A popup's events: its configure (a new size gets images of it) and its credit back, then what it shows.
+  func pumpPopup(_ w: KitWindow, _ p: KitWindow.Popup) {
+    var changed = false
+    while let e = try? p.client?.nextEvent(deadline: 1) {
+      switch e {
+      case .configure(let c):
+        p.seq = c.seq
+        let wanted = (width: Int(c.width), height: Int(c.height))
+        if wanted.width > 0, wanted.height > 0, wanted != p.size { reallocate(p, wanted) }
+        p.stale = true
+        changed = true
+      case .frame(let f):
+        p.credits = Int(f.credits)
+        changed = true
+      default: break
+      }
+    }
+    if changed { present(p, of: w) }
+  }
+
+  /// Images of `size` for `p`, in place of its own.
+  func reallocate(_ p: KitWindow.Popup, _ size: (width: Int, height: Int)) {
+    guard var channel = p.client.take() else { return }
+    var made: [KitWindow.Image] = []
+    for _ in 0..<2 {
+      guard let image = KitWindow.makeImage(&channel, id: p.nextImage, width: size.width, height: size.height) else { break }
+      p.nextImage += 1
+      made.append(image)
+    }
+    if made.count == 2 {
+      for old in p.images { try? channel.removeImage(id: old.id) }
+      p.images = made
+      p.next = 0
+      p.size = size
+    } else {
+      for image in made { try? channel.removeImage(id: image.id) }
+    }
+    p.client = consume channel
+  }
+
+  /// After a frame of `w`: a popup over each of its open menus' levels, at their place, or none. The window draws its menus in its own
+  /// images too, so a menu that can't have a popup is still seen inside the window.
+  func syncPopups(_ w: KitWindow) {
+    guard !w.noPopups, !w.closed else { return }
+    let room = w.runner.ui.overlayRoom
+    let (width, height) = (w.runner.ui.width, w.runner.ui.height)
+    var areas: [(x: Int, y: Int, width: Int, height: Int)] = []
+    for r in w.runner.ui.overlayAreas {
+      let x0 = max(-Int(room.left), Int(r.x.rounded(.down))), y0 = max(-Int(room.top), Int(r.y.rounded(.down)))
+      let x1 = min(Int(width + room.right), Int(r.x + r.width) + 1)
+      let y1 = min(Int(height + room.bottom), Int(r.y + r.height) + 1)
+      guard x1 > x0, y1 > y0 else { continue }
+      areas.append((x: x0, y: y0, width: x1 - x0, height: y1 - y0))
+    }
+    // The levels no longer open go, last first.
+    while w.popups.count > areas.count { w.popups.removeLast() }
+    for (n, area) in areas.enumerated() {
+      if n < w.popups.count {
+        let p = w.popups[n]
+        if p.area != area {
+          try? p.client?.setPopupArea(x: Int32(area.x), y: Int32(area.y), width: UInt32(area.width), height: UInt32(area.height))
+          p.area = area
+        }
+        p.stale = true
+      } else if !openPopup(w, area) {
+        w.noPopups = true
+        w.popups.removeAll()
+        return
+      }
+    }
+    for p in w.popups { present(p, of: w) }
+  }
+
+  func openPopup(_ w: KitWindow, _ area: (x: Int, y: Int, width: Int, height: Int)) -> Bool {
+    guard let opened = try? w.client?.openPopup(title: w.app.title, x: Int32(area.x), y: Int32(area.y), width: UInt32(area.width),
+                                                height: UInt32(area.height))
+    else { return false }
+    var pcap: Handle?, input: Handle?, bell: Handle?
+    let first = opened.take(window: &pcap, input: &input, doorbell: &bell)
+    guard let pc = pcap, let psession = try? IPCSession.attach(to: pc), let inputMemory = input else { return false }
+    var client = RadharcIPC.WindowClient(session: psession)
+    guard let mapping = try? Mapping(inputMemory, length: UInt64(WindowInput.memoryBytes)),
+      let consumer = unsafe InputConsumer(attaching: unsafe mapping.address, size: WindowInput.size)
+    else { return false }
+    let size = (width: Int(first.width), height: Int(first.height))
+    let p = KitWindow.Popup(area: area, size: size)
+    for _ in 0..<2 {
+      guard let image = KitWindow.makeImage(&client, id: p.nextImage, width: size.width, height: size.height) else { return false }
+      p.nextImage += 1
+      p.images.append(image)
+    }
+    p.seq = first.seq
+    p.client = consume client
+    p.consumer = consume consumer
+    p.inputMapping = consume mapping
+    w.popups.append(p)
+    return true
+  }
+
+  /// A menu level's pixels in its popup: the window's last frame drawn again from the popup's corner, into the popup's own image. An
+  /// area of a new size waits for its configure: Radharc shows the popup where it was until it presents for where it is.
+  func present(_ p: KitWindow.Popup, of w: KitWindow) {
+    guard p.stale, p.credits > 0, p.size.width == p.area.width, p.size.height == p.area.height, p.images.count == 2 else { return }
+    let image = p.images[p.next]
+    let (sx, sy, cols, rows) = (p.area.x, p.area.y, p.size.width, p.size.height)
+    var view = unsafe PixelView(image.mapping.address.assumingMemoryBound(to: UInt32.self), stride: cols, x0: sx, y0: sy, width: sx + cols,
+                                height: sy + rows)
+    view.fill(x0: sx, y0: sy, x1: sx + cols, y1: sy + rows, theme.color("chrome") & 0xFF_FFFF)
+    w.runner.ui.painter.render(into: &view, region: (sx, sy, sx + cols, sy + rows))
+    image.drawn += 1
+    try? image.fence.add(1)
+    p.number += 1
+    let all = RadharcIPC.Area(x: 0, y: 0, width: Int32(cols), height: Int32(rows))
+    do {
+      try p.client?.present(seq: p.seq, width: UInt32(cols), height: UInt32(rows),
+                            layers: [RadharcIPC.Layer(image: image.id, color: 0, area: all)], damage: [], acquire: image.drawn,
+                            number: p.number)
+      p.credits -= 1
+      p.next = 1 - p.next
+      p.stale = false
+    } catch {
+      p.credits = 0
+    }
   }
 
   /// The loop: returns when stopped.
@@ -285,7 +498,8 @@ public final class Session {
       var any = false
       for w in windows {
         w.pumpChannel(deadline: Clock.monotonic() + poll)
-        w.pumpInput()
+        for p in w.popups { pumpPopup(w, p) }
+        w.pumpInput(theme: theme)
       }
       if wakeBox.pending {
         wakeBox.pending = false
@@ -296,6 +510,7 @@ public final class Session {
       for w in windows where w.due || w.runner.wantsFrame {
         beforeFrame?(w)
         w.frame(theme: theme)
+        syncPopups(w)
         any = true
         if let stop = afterFrame, stop() { stopped = true }
         if stopped { break }

@@ -8,3 +8,4 @@ mount /data taisced
 mount /mnt/console console
 mount /mnt/flaky flaky
 mount /svc/launcher launcher
+mount /bootfs bootfsd

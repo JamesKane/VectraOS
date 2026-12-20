@@ -102,6 +102,8 @@ if [ "$ipc" = 1 ]; then
       objs+=("$tmp/fdio.o")
     fi
     if [ "$prog" = about ] || [ "$prog" = inspector ] || [ "$prog" = preferences ] || [ "$prog" = guide ] || [ "$prog" = tracker ] || [ "$prog" = deskbar ] || [ "$prog" = vt ] || [ "$prog" = notices ]; then mod KitPlatform kernel-athanor/user/kitplatform/lib; fi
+    # desktop-test opens a Kit window through Session (the popup and resize checks).
+    if [ "$prog" = desktop-test ]; then mod Kit ui/kit/lib; mod KitPlatform kernel-athanor/user/kitplatform/lib; fi
     if [ "$rcmod" = 1 ]; then
       "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name Rc -emit-module -emit-module-path "$tmp/Rc.swiftmodule" -c "$here"/../shell/rc/lib/*.swift -o "$tmp/rc.o"
       objs+=("$tmp/rc.o")
