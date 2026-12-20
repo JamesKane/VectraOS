@@ -112,5 +112,64 @@ extension Core {
             #expect(Self.s(w, .capAttenuate, k.handle, UInt64(Rights.inspect.bits)) == 0)
             #expect(Self.s(w, .capCopy, w.badge, UInt64(Rights.call.bits), k.handle) == UInt64(Status.noRights.rawValue))
         }
+
+        /// thread_create on one core while domain_kill ends the domain on another: whatever the interleaving, every thread made ends with
+        /// the domain, and the domain is reaped (none is left counted, none runs in a dead domain).
+        @Test func aThreadMadeWhileItsDomainIsKilledEndsWithIt() throws {
+            let w = IpcTests.world()
+            #expect(Self.s(w, .schedCreate, 0, 5, 4, 0, 0) == 0); let hs = Self.r1(w)
+            let table = Domain.capTable(w.dom)
+            let made = FrameTable.alloc()!                                       // word 0 how many so far (bit 63: done), then the handles
+            let done: UInt64 = 1 << 63
+            Cores.touchFreeFrames()
+            var rounds = 0, bad = 0
+            while rounds < 100 {
+                #expect(Self.s(w, .domainCreate) == 0); let hc = Self.r1(w)
+                guard case .entry(let e) = CapTable.find(table, Handle(raw: hc), kind: .domain, need: Rights(bits: 0)) else { bad += 1; break }
+                let rec = Arena.data(Kernel.arena(.domain), e.index)
+                Crucible.writeWord(made, 0)
+                Cores.two { k in
+                    if k == 1 {                                                  // the killer lets the maker make a few first, a different number each round
+                        while Cores.read(made) & done == 0, Cores.read(made) < UInt64(rounds % 16) {}
+                        Domain.kill(rec, code: 5); return
+                    }
+                    var n: UInt64 = 0
+                    while n < 64 {
+                        let r = Syscall.threadCreate(table, { Kernel.arena($0) }, hc, hs, entry: 0x10000, sp: 0x20000, arg: 0, tls: 0)
+                        guard r.status == .ok else { break }
+                        Crucible.writeWord(made + (n + 1) * 8, r.r1); n += 1
+                        unsafe NativeWorld.store(Crucible.pointer(made), n, .seqCst)
+                    }
+                    unsafe NativeWorld.store(Crucible.pointer(made), n | done, .seqCst)
+                }
+                if Domain.state(rec) != 2 || Domain.liveThreads(rec) != 0 { bad += 1; break }
+                var i: UInt64 = 0
+                while i < Crucible.readWord(made) & ~done {
+                    let h = Handle(raw: Crucible.readWord(made + (i + 1) * 8))
+                    guard case .entry(let te) = CapTable.find(table, h, kind: .thread, need: Rights(bits: 0)) else { bad += 1; break }
+                    if Thread.state(Arena.data(Kernel.arena(.thread), te.index)) != .exited { bad += 1 }
+                    _ = CapTable.close(table, h); Arena.destroy(Kernel.arena(.thread), te.index)
+                    i += 1
+                }
+                _ = Self.s(w, .capClose, hc)
+                if bad != 0 { break }
+                rounds += 1
+            }
+            #expect(bad == 0 && rounds == 100)
+        }
+
+        /// The interleaving the race above may or may not reach, made by hand: domain_kill ends the domain after thread_create checked it
+        /// and before the new thread is counted in. The thread is not admitted: it ends, and the reaped domain stays reaped and empty.
+        @Test func aKillBetweenTheCheckAndTheCountEndsTheNewThread() throws {
+            let w = IpcTests.world()
+            #expect(Self.s(w, .domainCreate) == 0); let hc = Self.r1(w)
+            guard case .entry(let e) = CapTable.find(Domain.capTable(w.dom), Handle(raw: hc), kind: .domain, need: Rights(bits: 0)) else { Issue.record("handle"); return }
+            let rec = Arena.data(Kernel.arena(.domain), e.index)
+            let t = Thread.create(domain: rec, sched: Thread.sched(w.server), entry: 0x10000, sp: 0x20000, arg: 0, core: 0)!   // the check passed: made
+            Domain.kill(rec, code: 5)                                                                       // the kill: no thread counted, reaped at once
+            #expect(Domain.state(rec) == 2)
+            let r = Syscall.admit(Domain.capTable(w.dom), { Kernel.arena($0) }, t, into: rec)
+            #expect(r.status == .revoked && Thread.state(t) == .exited && Domain.liveThreads(rec) == 0 && Domain.state(rec) == 2)
+        }
     }
 }

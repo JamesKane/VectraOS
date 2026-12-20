@@ -5,8 +5,10 @@
 //
 // A slot is 32 bytes: w0 slot generation (low 40 bits) and kind (bits 40..47, 0 = empty); w1 rights (low 32) and object index
 // (high 32); w2 object generation; w3 the next free slot + 1 while the slot is empty. Handle generations start at 1 (0 is the
-// null handle); a slot whose generation reaches the last is retired, never reused. One domain's table has one lock (slice 4);
-// until then it is for one core at a time.
+// null handle); a slot whose generation reaches the last is retired, never reused. The table has one lock (header word 6), a leaf:
+// every read of a slot and every change to the slots and the free list is under it, since IPC installs into a server's table from the
+// client's core while the server's threads use it on theirs. What a slot's object counts (a Badge's reference, a counted handle's
+// retain and release) is done outside it.
 //
 // Decisions the design leaves open, taken here: `cap_attenuate` shrinks the slot's rights IN PLACE (a second handle would
 // duplicate a capability without GRANT); `cap_copy` makes a new handle in the same table (another domain's needs `Domain`, with
@@ -14,14 +16,16 @@
 
 enum CapTable {
     static let headerBytes: UInt64 = 64, slotBytes: UInt64 = 32
-    private static let wCapacity: UInt64 = 0, wFreeHead: UInt64 = 1, wUsed: UInt64 = 2, wBump: UInt64 = 3
+    private static let wCapacity: UInt64 = 0, wFreeHead: UInt64 = 1, wUsed: UInt64 = 2, wBump: UInt64 = 3, wLock: UInt64 = 6
+    private static func lock(_ base: UInt64) { unsafe CoreWorld.lock(Crucible.pointer(base + wLock * 8)) }
+    private static func unlock(_ base: UInt64) { unsafe CoreWorld.unlock(Crucible.pointer(base + wLock * 8)) }
     /// The kind-specific rights start at bit 8 and are numbered with their kinds: until then only the common bits are known.
     static let knownRights = Rights.common | 0xff00         // the kinds' own bits (8 to 15) so far; a copy or attenuation is a subset of the source in any case
 
     static func format(at base: UInt64, bytes: UInt64) -> UInt64? {
         guard bytes >= headerBytes + slotBytes else { return nil }
         let capacity = min((bytes - headerBytes) / slotBytes, (1 << Handle.slotBits) - 1)
-        Crucible.writeWord(base, capacity); Crucible.writeWord(base + 8, 0); Crucible.writeWord(base + 16, 0); Crucible.writeWord(base + 24, 0); Crucible.writeWord(base + 40, 0)
+        Crucible.writeWord(base, capacity); Crucible.writeWord(base + 8, 0); Crucible.writeWord(base + 16, 0); Crucible.writeWord(base + 24, 0); Crucible.writeWord(base + 40, 0); Crucible.writeWord(base + wLock * 8, 0)
         return capacity
     }
 
@@ -48,6 +52,10 @@ enum CapTable {
 
     /// 01 §1, without the pin: the handle names the slot's current occupant, of the kind asked for (`nil`: any), with the rights.
     static func find(_ base: UInt64, _ h: Handle, kind want: Kind?, need: Rights) -> Found {
+        lock(base); defer { unlock(base) }
+        return findLocked(base, h, kind: want, need: need)
+    }
+    private static func findLocked(_ base: UInt64, _ h: Handle, kind want: Kind?, need: Rights) -> Found {
         guard h.raw != 0, h.slot < capacity(base) else { return .status(.badHandle) }
         let s = slot(base, h.slot)
         let w0 = Crucible.readWord(s)
@@ -73,6 +81,7 @@ enum CapTable {
         let counted = counting(base) && (kind == .memory || kind == .signal)
         if counted, !Arena.retain(Kernel.arena(kind), index, generation: objectGeneration) { return nil }
         var i: UInt64
+        lock(base)
         let head = Crucible.readWord(base + wFreeHead * 8)
         if head != 0 {
             i = head - 1
@@ -80,6 +89,8 @@ enum CapTable {
         } else {
             i = Crucible.readWord(base + wBump * 8)
             guard i < capacity(base) else {
+                unlock(base)
+                if kind == .badge { _ = Ipc.badgeRef(index: index, generation: objectGeneration, value: extra, made: false) }
                 if counted { Arena.unretain(Kernel.arena(kind), index, generation: objectGeneration) }
                 return nil
             }
@@ -93,6 +104,7 @@ enum CapTable {
         Crucible.writeWord(s + 16, objectGeneration)
         Crucible.writeWord(s + 24, extra)                                               // word 3 is free while the slot is full
         Crucible.writeWord(base + wUsed * 8, used(base) + 1)
+        unlock(base)
         return Handle(slot: i, generation: gen)
     }
 
@@ -114,24 +126,23 @@ enum CapTable {
 
     /// cap_close: the slot is emptied and its generation moves on. No pin: the object may be dead already.
     static func close(_ base: UInt64, _ h: Handle) -> Status {
-        var badge: Entry? = nil, counted: Entry? = nil
-        switch find(base, h, kind: nil, need: Rights(bits: 0)) {
-        case .status(let s): return s
-        case .entry(let e):
-            if e.kind == .badge { badge = e }
-            if counting(base), e.kind == .memory || e.kind == .signal { counted = e }
-        }
-        defer {
-            if let b = badge { _ = Ipc.badgeRef(index: b.index, generation: b.objectGeneration, value: b.extra, made: false) }
-            if let c = counted { Arena.release(Kernel.arena(c.kind), c.index, generation: c.objectGeneration) }       // the last handle ends the object
+        lock(base)
+        let e: Entry
+        switch findLocked(base, h, kind: nil, need: Rights(bits: 0)) {
+        case .status(let s): unlock(base); return s
+        case .entry(let found): e = found
         }
         let s = slot(base, h.slot)
         let next = h.generation + 1
         Crucible.writeWord(s, next)                                                   // kind 0: empty
         Crucible.writeWord(base + wUsed * 8, used(base) - 1)
-        if next >= Handle.maxGeneration { return .ok }                                // retired: never on the free list
-        Crucible.writeWord(s + 24, Crucible.readWord(base + wFreeHead * 8))
-        Crucible.writeWord(base + wFreeHead * 8, h.slot + 1)
+        if next < Handle.maxGeneration {                                              // else retired: never on the free list
+            Crucible.writeWord(s + 24, Crucible.readWord(base + wFreeHead * 8))
+            Crucible.writeWord(base + wFreeHead * 8, h.slot + 1)
+        }
+        unlock(base)
+        if e.kind == .badge { _ = Ipc.badgeRef(index: e.index, generation: e.objectGeneration, value: e.extra, made: false) }
+        if counting(base), e.kind == .memory || e.kind == .signal { Arena.release(Kernel.arena(e.kind), e.index, generation: e.objectGeneration) }   // the last handle ends the object
         return .ok
     }
 
@@ -139,7 +150,8 @@ enum CapTable {
     /// right the kind lacks (`Invalid`).
     static func attenuate(_ base: UInt64, _ h: Handle, keep: Rights) -> Status {
         guard keep.bits & ~knownRights == 0 else { return .invalid }
-        switch find(base, h, kind: nil, need: Rights(bits: 0)) {
+        lock(base); defer { unlock(base) }
+        switch findLocked(base, h, kind: nil, need: Rights(bits: 0)) {
         case .status(let s): return s
         case .entry(let e):
             if !e.rights.contains(keep) { return .noRights }
