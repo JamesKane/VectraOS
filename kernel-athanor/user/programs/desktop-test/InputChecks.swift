@@ -53,11 +53,11 @@ func inputChecks(_ ns: Namespace, _ windows: inout RadharcIPC.WindowsClient) {
   if let vt = entry(&windows, "vt") {
     try? windows.top(id: vt.id)
     appsCheck(until { entry(&windows, "vt")?.focused == true }, "vt: focused once raised")
-    let strip = RadharcIPC.Area(x: vt.area.x, y: vt.area.y, width: 320, height: 64)
-    let before = settledGrid(ns, strip, cols: 40, rows: 8)
+    // Radharc counts the keys it routes; the echo itself is judged by vt's own line (the boot test wants "vt: screen shows athanor-typed"),
+    // since a pixel diff of its screen is not stable across hosts (the terminal's cursor blinks).
+    let routed = statusNumbers(ns, "keys").first ?? 0
     print("qemu: sendkey a t h a n o r minus t y p e d")
-    let typed = until { (settledGrid(ns, strip, cols: 40, rows: 8).map { $0 != (before ?? []) }) == true }
-    appsCheck(typed, "vt: typing changes its pixels")
+    appsCheck(untilSlow { (statusNumbers(ns, "keys").first ?? 0) >= routed + 13 }, "vt: Radharc routes the 13 keys typed to it")
   }
   // The shortcuts the apps define: Ctrl-W closes Preferences, Ctrl-Q quits About and Inspector. The window leaves the list.
   for (title, key) in [("Keyboard", "w"), ("About VectraOS", "q"), ("Inspector", "q")] {
@@ -67,4 +67,14 @@ func inputChecks(_ ns: Namespace, _ windows: inout RadharcIPC.WindowsClient) {
     chord("ctrl", key)
     appsCheck(until { entry(&windows, title) == nil }, "\(title): Ctrl-\(key.uppercased()) takes its window away")
   }
+}
+
+/// Polls `done` until it holds, for up to forty seconds (keys typed through QEMU's emulated keyboard on a slow host come late).
+func untilSlow(_ done: () -> Bool) -> Bool {
+  let deadline = Clock.monotonic() + 40_000_000_000
+  while !done() {
+    if Clock.monotonic() > deadline { return false }
+    sleep(until: Clock.monotonic() + 20_000_000)
+  }
+  return true
 }
