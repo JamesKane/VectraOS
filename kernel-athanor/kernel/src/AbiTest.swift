@@ -23,7 +23,7 @@ func abiSelfTest() {
         console { putsRaw("athanor: EL0 ABI test: setup failed\n") }
         return
     }
-    Arena.destroy(arenaPage, dead.index)                      // hd now names a dead object
+    Arena.destroy(arenaPage, dead.index, generation: dead.generation)                      // hd now names a dead object
     abiTable = tablePage; abiArena = arenaPage
     let start = arch_abi_blob_start(), bytes = arch_abi_blob_end() &- start
     var i: UInt64 = 0

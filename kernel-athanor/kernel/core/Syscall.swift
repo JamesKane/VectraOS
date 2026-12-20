@@ -150,7 +150,7 @@ extension Syscall {
         guard let made = MemoryObject.create(arena(.memory), pages: pages, eager: flags & 1 != 0, owner: CapTable.owner(table)) else { return SyscallResult(status: .noMemory) }
         let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.mapRead.bits | Rights.mapWrite.bits | (flags & 2 != 0 ? Rights.mapExec.bits : 0))
         guard let h = CapTable.install(table, kind: .memory, index: made.index, objectGeneration: made.generation, rights: rights) else {
-            MemoryObject.destroy(arena(.memory), made.index)
+            MemoryObject.destroy(arena(.memory), made.index, generation: made.generation)
             return SyscallResult(status: .noMemory)
         }
         return SyscallResult(status: .ok, r1: h.raw)
@@ -174,7 +174,7 @@ extension Syscall {
         guard let made = MemoryObject.createFlagged(arena(.memory), pages: pages, maxPages: most, flags: kind, pager: binding, owner: CapTable.owner(table)) else { return SyscallResult(status: .noMemory) }
         let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.mapRead.bits | Rights.mapWrite.bits | (resizable ? Rights.resize.bits : 0) | (paged ? Rights.manage.bits : 0))
         guard let h = CapTable.install(table, kind: .memory, index: made.index, objectGeneration: made.generation, rights: rights) else {
-            MemoryObject.destroy(arena(.memory), made.index)
+            MemoryObject.destroy(arena(.memory), made.index, generation: made.generation)
             return SyscallResult(status: .noMemory)
         }
         return SyscallResult(status: .ok, r1: h.raw)
@@ -273,7 +273,7 @@ extension Syscall {
         guard let made = Arena.allocate(arena(.schedContext), data: rec, owner: CapTable.owner(table)) else { SchedContext.release(rec); return SyscallResult(status: .noMemory) }
         let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.manage.bits | Rights.bind.bits)
         guard let h = CapTable.install(table, kind: .schedContext, index: made.index, objectGeneration: made.generation, rights: rights) else {
-            Arena.destroy(arena(.schedContext), made.index)
+            Arena.destroy(arena(.schedContext), made.index, generation: made.generation)
             return SyscallResult(status: .noMemory)
         }
         return SyscallResult(status: .ok, r1: h.raw)
@@ -359,7 +359,7 @@ extension Syscall {
         guard !dying, let h = CapTable.install(table, kind: .thread, index: made.index, objectGeneration: made.generation, rights: rights) else {
             Threads.kill(t)                                               // never started: ends now, counted out (the last of a dying domain reaps it)
             Domain.reactivateRunning()                                    // a reap ran on the boot address space
-            Arena.destroy(arena(.thread), made.index)
+            Arena.destroy(arena(.thread), made.index, generation: made.generation)
             return SyscallResult(status: dying ? .revoked : .noMemory)
         }
         return SyscallResult(status: .ok, r1: h.raw)
@@ -374,7 +374,7 @@ extension Syscall {
         guard let made = Arena.allocate(arena(.endpoint), data: rec, owner: CapTable.owner(table)) else { FrameTable.free(rec); return SyscallResult(status: .noMemory) }
         let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.manage.bits | Rights.call.bits | Rights.reply.bits)
         guard let h = CapTable.install(table, kind: .endpoint, index: made.index, objectGeneration: made.generation, rights: rights) else {
-            Arena.destroy(arena(.endpoint), made.index)
+            Arena.destroy(arena(.endpoint), made.index, generation: made.generation)
             return SyscallResult(status: .noMemory)
         }
         return SyscallResult(status: .ok, r1: h.raw)
@@ -398,7 +398,7 @@ extension Syscall {
         guard let made = Arena.allocate(arena(.signal), data: rec, owner: CapTable.owner(table)) else { FrameTable.free(rec); return SyscallResult(status: .noMemory) }
         let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.manage.bits | Rights.raise.bits | Rights.waitFor.bits)
         guard let h = CapTable.install(table, kind: .signal, index: made.index, objectGeneration: made.generation, rights: rights) else {
-            Arena.destroy(arena(.signal), made.index)
+            Arena.destroy(arena(.signal), made.index, generation: made.generation)
             return SyscallResult(status: .noMemory)
         }
         return SyscallResult(status: .ok, r1: h.raw)
@@ -421,7 +421,7 @@ extension Syscall {
         WaitSets.setIdentity(rec, index: made.index, generation: made.generation)
         let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.manage.bits | Rights.waitFor.bits)
         guard let h = CapTable.install(table, kind: .waitSet, index: made.index, objectGeneration: made.generation, rights: rights) else {
-            Arena.destroy(arena(.waitSet), made.index)
+            Arena.destroy(arena(.waitSet), made.index, generation: made.generation)
             return SyscallResult(status: .noMemory)
         }
         return SyscallResult(status: .ok, r1: h.raw)
@@ -456,7 +456,7 @@ extension Syscall {
         CapTable.setCounting(Domain.capTable(rec), CapTable.counting(table))
         let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.manage.bits | killRight.bits | Rights.debug.bits)
         guard let h = CapTable.install(table, kind: .domain, index: made.index, objectGeneration: made.generation, rights: rights) else {
-            Arena.destroy(arena(.domain), made.index)
+            Arena.destroy(arena(.domain), made.index, generation: made.generation)
             return SyscallResult(status: .noMemory)
         }
         return SyscallResult(status: .ok, r1: h.raw)

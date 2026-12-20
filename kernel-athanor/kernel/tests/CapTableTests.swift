@@ -64,7 +64,7 @@ extension Core {
             let (h, index, gen) = Self.newCap()
             let (st, copy) = CapTable.copy(Self.tableAt, h, rights: .grant, arena: Self.arena)
             #expect(st == .ok)
-            Arena.destroy(Self.arenaAt, index)
+            Arena.destroy(Self.arenaAt, index, generation: gen)
             #expect(Self.resolves(h) == .revoked && Self.resolves(copy!) == .revoked)                  // O(1) each, no scan
             #expect(CapTable.close(Self.tableAt, h) == .ok)                                            // closing needs no live object
             #expect(Arena.isFree(Self.arenaAt, index))                                                 // nothing pinned: part 2 ran at once
@@ -78,7 +78,7 @@ extension Core {
             Self.world()
             let (h, index, gen) = Self.newCap()
             #expect(Arena.pin(Self.arenaAt, index, generation: gen) == .pinned)
-            Arena.destroy(Self.arenaAt, index)
+            Arena.destroy(Self.arenaAt, index, generation: gen)
             #expect(!Arena.isFree(Self.arenaAt, index))                                                // pinned: not reused yet
             #expect(Arena.pin(Self.arenaAt, index, generation: gen) == .gone)                          // and no new pin takes
             Arena.unpin(Self.arenaAt, index)
@@ -128,7 +128,7 @@ extension Core {
             Crucible.writeWord(slot + UInt64(SlotWord.state), SoundPins.dead | ((SoundPins.generationMax - 1) << (SoundPins.pinBits + 1)))
             let o = Arena.allocate(Self.arenaAt, data: 3)!
             #expect(o.generation == SoundPins.generationMax - 1)
-            Arena.destroy(Self.arenaAt, o.index)
+            Arena.destroy(Self.arenaAt, o.index, generation: o.generation)
             #expect(!Arena.isFree(Self.arenaAt, 0))                                                    // retired: never freed ...
             #expect(Arena.allocate(Self.arenaAt, data: 4) == nil)                                      // ... so never reused or wrapped
         }

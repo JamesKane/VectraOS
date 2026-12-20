@@ -87,7 +87,7 @@ extension Core {
             let info = Self.call(.lease, 4, l.r1)
             #expect(info.status == .ok && info.r2 == 1 && info.r3 == 40 | 2 << 32)                  // the number, and the core that took it
             #expect(Self.call(.lease, 3, l.r1).status == .ok && Signals.bits(rec) == 0)
-            Arena.destroy(Self.arena(.line), entry.index)                                         // the object ends (its domain ended)
+            Arena.destroy(Self.arena(.line), entry.index, generation: entry.objectGeneration)                                         // the object ends (its domain ended)
             #expect(Lines.key(forNumber: 40) == nil)                                            // the number is free again
             Lines.fire(key: key)                                                                // a late interrupt reaches nothing
             #expect(Self.call(.lease, 2, lease, 40, 0).status == .ok)

@@ -38,7 +38,7 @@ func vmSelfTest() {
     let page3 = Crucible.translate(Domain.root(rec), d + 0x3000).map { Crucible.readWord($0.pa) } ?? ~0
     let untouched = Crucible.translate(Domain.root(rec), d) == nil   // page 0 is never touched: never there
     let roPage = Crucible.translate(Domain.root(rec), r).map { Crucible.readWord($0.pa) } ?? ~0
-    MemoryObject.destroy(arena, code.index); MemoryObject.destroy(arena, data.index); MemoryObject.destroy(arena, ro.index)
+    MemoryObject.destroy(arena, code.index, generation: code.generation); MemoryObject.destroy(arena, data.index, generation: data.generation); MemoryObject.destroy(arena, ro.index, generation: ro.generation)
     Domain.destroy(rec)
     FrameTable.free(arena)
     let leaked = free0 &+ 1 &- FrameTable.freeFrames           // the arena frame was taken before free0 was read

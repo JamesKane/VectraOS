@@ -86,7 +86,7 @@ extension Core {
             #expect(right.mapping.offset == 5 && right.mapping.pages == 3)                                     // the right piece still names object page 5
             #expect(Self.map(d, o, pages: 1, hint: va + 4096).0 == .invalid)                                   // overlaps a piece
             #expect(Self.map(d, o, pages: 1, hint: va + 3 * 4096).0 == .ok)                                    // the hole takes one
-            MemoryObject.destroy(arena, o.index)                                                               // the object goes; mappings keep its pages
+            MemoryObject.destroy(arena, o.index, generation: Arena.liveGeneration(arena, o.index)!)                                                               // the object goes; mappings keep its pages
             #expect(Crucible.translate(Domain.root(d), va) != nil)
             #expect(FrameTable.freeFrames < free0)
             Domain.destroy(d)
@@ -100,7 +100,7 @@ extension Core {
             let o = (header: MemoryObject.header(Arena.data(arena, made.index)), index: made.index)
             let g = made.generation
             #expect(Arena.pin(arena, o.index, generation: g) == .pinned)                               // a step on another core holds it
-            MemoryObject.destroy(arena, o.index)                                                         // part 1 only
+            MemoryObject.destroy(arena, o.index, generation: g)                                                       // part 1 only
             #expect(CorePages.lookup(o.header, 0) != 0 && FrameTable.freeFrames < free0)               // its pages are intact
             #expect(Arena.pin(arena, o.index, generation: g) == .gone)                                  // no new pin
             Arena.unpin(arena, o.index)                                                                  // the last pin: part 2
@@ -117,7 +117,7 @@ extension Core {
             #expect(Domain.protect(d, va: va + 100 * 4096, pages: 50, access: Self.ro) == .ok)                 // splits into three
             #expect(Domain.mappingCount(d) == 3)
             #expect(Domain.unmap(d, va: va, pages: 600) == .ok && Domain.mappingCount(d) == 0)
-            MemoryObject.destroy(arena, o.index)                                                               // the last reference: the pages go
+            MemoryObject.destroy(arena, o.index, generation: Arena.liveGeneration(arena, o.index)!)                                                               // the last reference: the pages go
             Domain.destroy(d)
             #expect(FrameTable.freeFrames == before && FrameTable.freeFrames == free0 && FrameTable.balanced)  // not one frame leaked
         }

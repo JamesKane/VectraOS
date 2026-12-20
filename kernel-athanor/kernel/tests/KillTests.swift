@@ -148,7 +148,7 @@ extension Core {
                     let h = Handle(raw: Crucible.readWord(made + (i + 1) * 8))
                     guard case .entry(let te) = CapTable.find(table, h, kind: .thread, need: Rights(bits: 0)) else { bad += 1; break }
                     if Thread.state(Arena.data(Kernel.arena(.thread), te.index)) != .exited { bad += 1 }
-                    _ = CapTable.close(table, h); Arena.destroy(Kernel.arena(.thread), te.index)
+                    _ = CapTable.close(table, h); Arena.destroy(Kernel.arena(.thread), te.index, generation: te.objectGeneration)
                     i += 1
                 }
                 _ = Self.s(w, .capClose, hc)

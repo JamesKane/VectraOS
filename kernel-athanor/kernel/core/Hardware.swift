@@ -48,7 +48,7 @@ enum Hardware {
             guard let made = Arena.allocate(arena(.lease), data: pack(page: 0, pages: rootPages), owner: CapTable.owner(table)) else { return SyscallResult(status: .noMemory) }
             let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.manage.bits)
             guard let h = CapTable.install(table, kind: .lease, index: made.index, objectGeneration: made.generation, rights: rights) else {
-                Arena.destroy(arena(.lease), made.index)
+                Arena.destroy(arena(.lease), made.index, generation: made.generation)
                 return SyscallResult(status: .noMemory)
             }
             return SyscallResult(status: .ok, r1: h.raw, r2: Handoff.isPresent ? Handoff.word(14) : 0)
@@ -65,11 +65,11 @@ enum Hardware {
             guard let made = Arena.allocate(arena(.window), data: pack(page: first, pages: count), owner: CapTable.owner(table)) else { return SyscallResult(status: .noMemory) }
             let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.mapRead.bits | Rights.mapWrite.bits)
             guard let h = CapTable.install(table, kind: .window, index: made.index, objectGeneration: made.generation, rights: rights) else {
-                Arena.destroy(arena(.window), made.index)
+                Arena.destroy(arena(.window), made.index, generation: made.generation)
                 return SyscallResult(status: .noMemory)
             }
             Arena.setTag(arena(.window), made.index, e.index + 1)
-            guard Arena.tag(arena(.lease), e.index) == 0 else { Arena.destroy(arena(.window), made.index); return SyscallResult(status: .revoked) }      // ended meanwhile
+            guard Arena.tag(arena(.lease), e.index) == 0 else { Arena.destroy(arena(.window), made.index, generation: made.generation); return SyscallResult(status: .revoked) }      // ended meanwhile
             return SyscallResult(status: .ok, r1: h.raw)
         case 2, 3, 4, 14:
             return line(table, arena, domain: domain, op: op, a1, a2, a3, a4, a5)
@@ -363,11 +363,11 @@ extension Hardware {
             guard let made = Arena.allocate(arena(.line), data: rec, owner: CapTable.owner(table)) else { Lines.close(rec); return SyscallResult(status: .noMemory) }
             let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.waitFor.bits)
             guard let h = CapTable.install(table, kind: .line, index: made.index, objectGeneration: made.generation, rights: rights) else {
-                Arena.destroy(arena(.line), made.index)
+                Arena.destroy(arena(.line), made.index, generation: made.generation)
                 return SyscallResult(status: .noMemory)
             }
             Arena.setTag(arena(.line), made.index, e.index + 1)
-            guard Arena.tag(arena(.lease), e.index) == 0 else { Arena.destroy(arena(.line), made.index); return SyscallResult(status: .revoked) }
+            guard Arena.tag(arena(.lease), e.index) == 0 else { Arena.destroy(arena(.line), made.index, generation: made.generation); return SyscallResult(status: .revoked) }
             return SyscallResult(status: .ok, r1: h.raw)
         case 3, 4:
             let (s, e) = CapTable.resolve(table, Handle(raw: a1), kind: .line, need: op == 3 ? .waitFor : .inspect, arena: arena)
@@ -390,7 +390,7 @@ extension Hardware {
         guard kind == .window || kind == .line || kind == .stream else { return SyscallResult(status: .invalid) }
         let (s, e) = CapTable.resolve(table, Handle(raw: a1), kind: kind, need: .destroy, arena: arena)
         guard s == .ok, let e else { return SyscallResult(status: s) }
-        Arena.destroy(arena(kind), e.index)
+        Arena.destroy(arena(kind), e.index, generation: e.objectGeneration)
         Arena.unpin(arena(kind), e.index)
         return SyscallResult(status: .ok)
     }
@@ -474,11 +474,11 @@ extension Hardware {
             guard let made = Arena.allocate(arena(.stream), data: rec, owner: CapTable.owner(table)) else { Streams.close(rec); return SyscallResult(status: .noMemory) }
             let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.manage.bits)
             guard let h = CapTable.install(table, kind: .stream, index: made.index, objectGeneration: made.generation, rights: rights) else {
-                Arena.destroy(arena(.stream), made.index)
+                Arena.destroy(arena(.stream), made.index, generation: made.generation)
                 return SyscallResult(status: .noMemory)
             }
             Arena.setTag(arena(.stream), made.index, e.index + 1)
-            guard Arena.tag(arena(.lease), e.index) == 0 else { Arena.destroy(arena(.stream), made.index); return SyscallResult(status: .revoked) }
+            guard Arena.tag(arena(.lease), e.index) == 0 else { Arena.destroy(arena(.stream), made.index, generation: made.generation); return SyscallResult(status: .revoked) }
             return SyscallResult(status: .ok, r1: h.raw)
         }
         // 6 and 7: a stream and a memory object
@@ -550,7 +550,7 @@ extension Hardware {
             let base = arena(kind)
             var i: UInt64 = 0
             while i < Arena.capacity(base) {
-                if !Arena.isFree(base, i), Arena.tag(base, i) == lease + 1 { Arena.destroy(base, i) }
+                if let g = Arena.liveGeneration(base, i), Arena.tag(base, i) == lease + 1 { Arena.destroy(base, i, generation: g) }      // by the generation seen: a handle's DESTROY may end it meanwhile
                 i += 1
             }
         }
@@ -580,11 +580,11 @@ extension Hardware {
             guard let made = Arena.allocate(arena(.trap), data: a2, owner: CapTable.owner(table)) else { return SyscallResult(status: .noMemory) }
             let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.invoke.bits)
             guard let h = CapTable.install(table, kind: .trap, index: made.index, objectGeneration: made.generation, rights: rights) else {
-                Arena.destroy(arena(.trap), made.index)
+                Arena.destroy(arena(.trap), made.index, generation: made.generation)
                 return SyscallResult(status: .noMemory)
             }
             Arena.setTag(arena(.trap), made.index, e.index + 1)
-            guard Arena.tag(arena(.lease), e.index) == 0 else { Arena.destroy(arena(.trap), made.index); return SyscallResult(status: .revoked) }
+            guard Arena.tag(arena(.lease), e.index) == 0 else { Arena.destroy(arena(.trap), made.index, generation: made.generation); return SyscallResult(status: .revoked) }
             return SyscallResult(status: .ok, r1: h.raw)
         }
         let (s, e) = CapTable.resolve(table, Handle(raw: a1), kind: .trap, need: .invoke, arena: arena)
