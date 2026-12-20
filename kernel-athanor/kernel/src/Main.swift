@@ -53,6 +53,8 @@ public func kernelMain(_ core: UInt64) {
     bootFrameTable()
     reportHandoffMemory()
     Log.start()
+    panicRecordBoot()                                           // the log runs: a record the last boot left is read, and `athanor.panic=` may now panic
+    panicTest()
     abiSelfTest()
     vmSelfTest()
     threadSelfTest()
@@ -74,5 +76,6 @@ public func kernelException(_ vector: UInt64, _ esr: UInt64, _ elr: UInt64, _ fa
     putsRaw("\nathanor: PANIC: exception, vector "); putDecRaw(vector)
     putsRaw(" esr "); putHexRaw(esr); putsRaw(" elr "); putHexRaw(elr); putsRaw(" far "); putHexRaw(far)
     putsRaw("\n")
+    PanicRecord.end()
     arch_halt()
 }

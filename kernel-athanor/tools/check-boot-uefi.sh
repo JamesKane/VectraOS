@@ -31,13 +31,13 @@ extra=(); [ -z "${ATHANOR_DISK2:-}" ] || extra=(-drive "if=none,format=raw,file=
 if [ "${ATHANOR_ARCH:-arm64}" = "amd64" ]; then
   vars="${ATHANOR_VARS:-$work/vars.raw}"; [ -e "$vars" ] || cp "$edk2/ovmf/OVMF_VARS.fd" "$vars"
   qemu-system-x86_64 -machine q35 -accel tcg -cpu "${ATHANOR_CPU:-max}" -smp "$cores" -m 6G \
-    -display none -monitor none -qmp "unix:$work/qmp.sock,server=on,wait=off" -serial "file:$log" -no-reboot \
+    -display none -monitor none -qmp "unix:$work/qmp.sock,server=on,wait=off" -serial "file:$log" ${ATHANOR_REBOOTS:--no-reboot} \
     -drive "if=pflash,format=raw,readonly=on,file=$edk2/ovmf/OVMF_CODE.fd" -drive "if=pflash,format=raw,file=$vars" \
     -drive "$espdrive" -device "$espdev" -device edu ${datadrive[@]+"${datadrive[@]}"} "${extra[@]}" -device virtio-keyboard-pci,id=kbd0 -device virtio-mouse-pci,id=mouse0 -device virtio-tablet-pci,id=tab0 -chardev "socket,id=link,path=$work/link.sock,server=on,wait=off" -device virtio-serial-pci,id=vser0 -device virtconsole,chardev=link >/dev/null 2>"${ATHANOR_QEMU_ERR:-/dev/null}" &
 else
   vars="${ATHANOR_VARS:-$work/vars.raw}"; [ -e "$vars" ] || cp "$edk2/aarch64/vars-template-pflash.raw" "$vars"
   qemu-system-aarch64 -machine virt,acpi=on,gic-version=3,virtualization=on -accel tcg -cpu "${ATHANOR_CPU:-max}" -smp "$cores" -m 6G \
-    -display none -monitor none -qmp "unix:$work/qmp.sock,server=on,wait=off" -serial "file:$log" -no-reboot \
+    -display none -monitor none -qmp "unix:$work/qmp.sock,server=on,wait=off" -serial "file:$log" ${ATHANOR_REBOOTS:--no-reboot} \
     -drive "if=pflash,format=raw,readonly=on,file=$edk2/aarch64/QEMU_EFI-pflash.raw" -drive "if=pflash,format=raw,file=$vars" \
     -drive "$espdrive" -device "$espdev" -device edu -device ramfb ${datadrive[@]+"${datadrive[@]}"} "${extra[@]}" -device virtio-keyboard-pci,id=kbd0 -device virtio-mouse-pci,id=mouse0 -device virtio-tablet-pci,id=tab0 -chardev "socket,id=link,path=$work/link.sock,server=on,wait=off" -device virtio-serial-pci,id=vser0 -device virtconsole,chardev=link >/dev/null 2>"${ATHANOR_QEMU_ERR:-/dev/null}" &
 fi

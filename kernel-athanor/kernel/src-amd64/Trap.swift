@@ -9,6 +9,7 @@ func unexpectedTrap(_ frame: UInt64) -> Never {
         putsRaw(", rsp "); putHexRaw(Crucible.readWord(frame + 20 * 8)); putsRaw(", r14 "); putHexRaw(Crucible.readWord(frame + 13 * 8))
         putsRaw(", cr2 "); putHexRaw(arch_cr2()); putsRaw("\n")
     }
+    PanicRecord.end()
     arch_halt()
 }
 

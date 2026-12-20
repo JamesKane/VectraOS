@@ -27,6 +27,8 @@ public func kernelMain(_ core: UInt64) {
     bootFrameTable()
     reportHandoffMemory()
     Log.start()
+    panicRecordBoot()                                           // the log runs: a record the last boot left is read, and `athanor.panic=` may now panic
+    panicTest()
     coresOnline = startCores()
     console { putsRaw("athanor: "); putDecRaw(coresOnline); putsRaw(" cores online\n") }
     abiSelfTest()

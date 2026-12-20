@@ -61,13 +61,12 @@ func bootFrameTable() {
         putHexRaw(t.tableAddress); putsRaw(ok ? ", 256 frames taken, dirtied, freed, taken zeroed and freed, balanced\n" : ", EXERCISE FAILED"); if !ok { putsRaw(" (zeroed "); putDecRaw(zeroed ? 1 : 0); putsRaw(", taken "); putDecRaw(taken); putsRaw(", balanced "); putDecRaw(FrameTable.balanced ? 1 : 0); putsRaw(", free "); putDecRaw(FrameTable.freeFrames); putsRaw(")\n") }
     }
     SupportPage.install()                       // after the exercise, before any test counts frames
-    panicTest()
 }
 
 /// `athanor.panic=fatal` or `athanor.panic=fault` on the command line: the kernel panics at the end of its own start, to show what a panic says and does
 /// (a message and a halt, or the machine off for `fatal`). A boot without the word does nothing here.
 func panicTest() {
-    guard let h = HandoffSummary.read(), h.cmdline != 0 else { return }
+    guard !previousPanicked, let h = HandoffSummary.read(), h.cmdline != 0 else { return }       // a panic's record means the test has been run
     let want: StaticString = "athanor.panic="
     let n = UInt64(want.utf8CodeUnitCount)
     var at: UInt64 = 0
@@ -77,6 +76,7 @@ func panicTest() {
         if k == n {
             if HandoffSummary.byte(h.cmdline + at + n + 1) == UInt8(ascii: "a"), HandoffSummary.byte(h.cmdline + at + n + 2) == UInt8(ascii: "t") {
                 console { putsRaw("athanor: PANIC: panic test: fatal\n") }
+                PanicRecord.end()
                 _ = Crucible.firmware(2, 0, 0)
                 arch_halt()
             }

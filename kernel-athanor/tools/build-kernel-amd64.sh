@@ -17,7 +17,7 @@ for s in start arch warm trap ap abi_test vm_test thread_test thread_mc; do "$tc
   -Xcc -mno-red-zone -Xcc -mno-sse -Xcc -mno-mmx -Xcc -fPIE -I "$here/kernel/include" \
   -c "$here"/lib/ring/src/Memory.swift "$here"/lib/object/src/*.swift "$here"/lib/memory/src/*.swift "$here"/lib/stream/src/*.swift \
   "$here"/kernel/core/*.swift "$here"/kernel/crucible/amd64/*.swift "$here"/kernel/src-amd64/*.swift \
-  "$here"/kernel/src/Console.swift "$here"/kernel/src/Log.swift "$here"/kernel/src/HandoffReport.swift "$here"/kernel/src/AbiTest.swift "$here"/kernel/src/VmTest.swift "$here"/kernel/src/Userboot.swift "$here"/kernel/src/WatchdogReport.swift ${extra[@]+"${extra[@]}"} \
+  "$here"/kernel/src/Console.swift "$here"/kernel/src/Log.swift "$here"/kernel/src/HandoffReport.swift "$here"/kernel/src/AbiTest.swift "$here"/kernel/src/VmTest.swift "$here"/kernel/src/Userboot.swift "$here"/kernel/src/WatchdogReport.swift "$here"/kernel/src/PanicRecord.swift ${extra[@]+"${extra[@]}"} \
   -o "$out/kernel.o"
 "$tc/ld.lld" -nostdlib --gc-sections --defsym=RAM_BASE=$ram -T "$here/kernel/arch/amd64/link.ld" -o "$out/athanor.elf" \
   "$out/start.o" "$out/arch.o" "$out/warm.o" "$out/trap.o" "$out/abi_test.o" "$out/vm_test.o" "$out/thread_test.o" "$out/ap.o" "$out/thread_mc.o" "$out/kernel.o"
