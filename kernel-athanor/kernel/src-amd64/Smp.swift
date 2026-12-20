@@ -9,7 +9,7 @@ import KernelC
 nonisolated(unsafe) var smpBase: UInt64 = 0
 enum Smp {
     static let go: UInt64 = 0, done: UInt64 = 1, exited: UInt64 = 2, timers: UInt64 = 3, reported: UInt64 = 4, online: UInt64 = 5
-    static let warmRequest: UInt64 = 6, warmStopped: UInt64 = 7
+    static let warmRequest: UInt64 = 6, warmHalted: UInt64 = 64            // warmHalted + core: 1 once that core is parked for a warm boot
     static let frames: UInt64 = 8, flushRequests: UInt64 = 24, flushDone: UInt64 = 40
     static func at(_ word: UInt64) -> UnsafeMutableRawPointer { unsafe UnsafeMutableRawPointer(bitPattern: UInt(smpBase + word * 8))! }
     static func load(_ word: UInt64) -> UInt64 { unsafe NativeWorld.load(at(word), .acquire) }

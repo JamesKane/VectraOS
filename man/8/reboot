@@ -1,7 +1,7 @@
 page reboot 8
 summary restart, turn off, or warm-boot the machine
 names reboot poweroff warmboot
-src kernel-athanor/user/programs/commands/Main.swift kernel-athanor/user/programs/launcher/Main.swift kernel-athanor/kernel/core/WarmBoot.swift kernel-athanor/kernel/core/Hardware.swift kernel-athanor/kernel/src/WarmStop.swift
+src kernel-athanor/user/programs/commands/Main.swift kernel-athanor/user/programs/launcher/Main.swift kernel-athanor/kernel/core/WarmBoot.swift kernel-athanor/kernel/core/Hardware.swift kernel-athanor/kernel/src/WarmStop.swift kernel-athanor/kernel/src-amd64/WarmStop.swift
 keys reboot poweroff shutdown power acpi s5 warmboot warm boot kexec kernel
 
 # SYNOPSIS
@@ -24,7 +24,7 @@ The launcher ends every service, the last started first, and none restarts; noth
 
 `warmboot` first copies the kernel and the boot image into memory of its own and asks the kernel, through a Trap made for the warm boot function, to check them.
 The kernel refuses, before anything stops, a kernel that is not a fixed-address ELF whose segments lie in the kernel's own gigabyte, and memory too short for the copies; the launcher says `warm boot refused` and the system goes on, its services ended.
-Otherwise the launcher turns bus mastering off on every PCI function, so no device writes into memory the new kernel will use, and the kernel stops the other cores (PSCI `CPU_OFF` on arm64; `hlt` with interrupts off on amd64; on arm64 it waits, with no time limit, until firmware reports each one off), masks the interrupts it had wired, copies each segment of the new kernel to the address it is linked at, over itself, and enters it as the loader does.
+Otherwise the launcher turns bus mastering off on every PCI function, so no device writes into memory the new kernel will use, and the kernel stops the other cores (PSCI `CPU_OFF` on arm64, and it waits until firmware reports each one off; on amd64 each core jumps to a few bytes the copy does not touch, says it is there and halts with interrupts off, and it waits until each has said so; neither wait has a time limit), masks the interrupts it had wired, copies each segment of the new kernel to the address it is linked at, over itself, and enters it as the loader does.
 The new kernel boots as after a reset, with the firmware's tables, the memory map and the framebuffer the loader left, a new boot image, the command line given, and the clock the old one kept; it says `warm boot` and the count of them.
 
 # EXAMPLES
@@ -70,5 +70,5 @@ Only PCI devices are stopped; a platform device that writes memory goes on doing
 Through a cpu(8) session the images cross the link at a rate that makes a 30 MiB bootfs take minutes under emulation.
 The command line is limited to 3000 bytes, and replaces the last one whole.
 The new kernel does not know the old one's state, and the old one's services' sessions end: a cpu(8) session through a warm boot ends.
-On arm64, a core that never looks at the request (one held in the kernel by a fault of its own) leaves the warm boot waiting for good, where a reset is the way out.
-On amd64 the kernel waits at most 3 seconds for the other cores to say they are stopping, and then 1 ms for the last to reach its `hlt`; a core slower than that may still be running the old kernel when the copy overwrites it.
+A core that never looks at the request (one held in the kernel by a fault of its own) leaves the warm boot waiting for good, where a reset is the way out.
+On amd64 a halted core keeps the old kernel's page tables until the new kernel starts it: a non-maskable or system-management interrupt that woke it during the copy would run on tables being overwritten.
