@@ -18,10 +18,10 @@ func clickAt(_ ns: Namespace, _ x: Int, _ y: Int) -> Bool {
     print("qemu: mouse_move \(x - p[0]) \(y - p[1])")
     guard until({ statusNumbers(ns, "pointer") == [x, y] }) else { return false }
   }
-  let pointer = statusNumbers(ns, "keys")
+  let buttons = buttonsRouted(ns)
   print("qemu: mouse_button 1")
   print("qemu: mouse_button 0")
-  return until { statusNumbers(ns, "keys") != pointer }
+  return until { buttonsRouted(ns) >= buttons + 2 }
 }
 
 /// A key chord: `modifier` held, `key` pressed and released.
