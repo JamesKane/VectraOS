@@ -331,6 +331,7 @@ extension Crucible {
         switch index { case 0: return 0; case 1: return 5; case 2: return 4; case 3: return 3; default: return 7 }
     }
     static func setResult(_ frame: UInt64, _ index: Int, _ value: UInt64) { writeWord(frame + resultWord(index) * 8, value) }
+    static func result(_ frame: UInt64, _ index: Int) -> UInt64 { readWord(frame + resultWord(index) * 8) }
     static func callNumber(_ frame: UInt64) -> UInt64 { readWord(frame + UInt64(wRax) * 8) }
     private static func argumentWord(_ index: Int) -> UInt64 {
         switch index { case 0: return 5; case 1: return 4; case 2: return 3; case 3: return 9; case 4: return 7; default: return 8 }
@@ -356,6 +357,9 @@ extension Crucible {
     }
     static func setThirdArgument(_ frame: UInt64, _ value: UInt64) { writeWord(frame + UInt64(wRdx) * 8, value) }
     static func restartCall(_ frame: UInt64) { writeWord(frame + UInt64(wRip) * 8, readWord(frame + UInt64(wRip) * 8) &- 2) }     // `syscall` is two bytes
+    /// The caches are coherent with every other agent, but a reset (INIT, a platform reset) drops them without writing back: `clflush` over the lines,
+    /// then `mfence`.
+    static func cleanToMemory(_ address: UInt64, _ length: UInt64) { arch_clflush_range(address, length) }
 }
 
 func fatalHalt() -> Never { arch_halt() }

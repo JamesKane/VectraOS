@@ -29,3 +29,10 @@ Operations 2 and 3 are reserved.
 # SEE ALSO
 
 ath-vm(2), ath-cap(2)
+
+# DIAGNOSTICS
+
+Each call returns one of these statuses (`ATH_OK` when it worked):
+
+- `mem_create`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_NO_MEMORY`, `ATH_REVOKED`, `ATH_LIMIT`
+- `mem`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_NO_MEMORY`, `ATH_UNSUPPORTED`, `ATH_REVOKED`, `ATH_LIMIT`

@@ -94,6 +94,8 @@ protocol CrucibleContext {
     static func initFP(_ area: UInt64)
     static func initFrame(_ frame: UInt64, entry: UInt64, sp: UInt64, arg: UInt64)
     static func setResult(_ frame: UInt64, _ index: Int, _ value: UInt64)
+    /// A result register of a saved frame (what `setResult` wrote there).
+    static func result(_ frame: UInt64, _ index: Int) -> UInt64
     /// The call a thread made: its number and its arguments 0 to 5, as the ABI header's registers hold them.
     static func callNumber(_ frame: UInt64) -> UInt64
     static func argument(_ frame: UInt64, _ index: Int) -> UInt64
@@ -117,4 +119,7 @@ protocol CrucibleContext {
     static func consoleWrite(_ kernelAddress: UInt64, _ count: UInt64)
     /// A thread blocked in a call will issue it again when it next runs (its saved pc moves back over the call instruction).
     static func restartCall(_ frame: UInt64)
+    /// Cleans `length` bytes at a kernel address to the point of coherency: what the CPU wrote there is in RAM, so it outlives a reset that drops the
+    /// caches (the panic record).
+    static func cleanToMemory(_ address: UInt64, _ length: UInt64)
 }

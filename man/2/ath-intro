@@ -45,6 +45,9 @@ From word 16, each of up to 16 cores has four words: a sequence number (odd whil
 A core's running time now is the second word plus, if it was running, the time since the third; read again if the sequence was odd or changed.
 The load over an interval is the difference of two such readings over the time between them.
 
+Each call page's DIAGNOSTICS lists every status the call can return. `ATH_LIMIT` after a handle is looked up means the object's pin count is at its ceiling, which is hard to reach.
+A debug kernel notes what each call returned and lists it at the end of the boot (release(7)).
+
 # SEE ALSO
 
 ath-cap(2), ath-mem(2), ath-ipc(2), ath-signal(2), ath-domain(2)

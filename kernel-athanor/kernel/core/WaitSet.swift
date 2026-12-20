@@ -75,7 +75,7 @@ enum WaitSets {
     /// Wakes the waiter (if any) to drain: its call is issued again. Under the set's lock; the wake itself waits until it drops.
     private static func takeWaiter(_ s: UInt64) -> UInt64 {
         let w = get(s, wWaiter)
-        if w != 0 { put(s, wWaiter, 0); Crucible.restartCall(Thread.registers(w)) }
+        if w != 0 { put(s, wWaiter, 0); Crucible.restartCall(Thread.registers(w)); Thread.setPendingCall(w, 0) }     // issued again: no status yet
         return w
     }
 

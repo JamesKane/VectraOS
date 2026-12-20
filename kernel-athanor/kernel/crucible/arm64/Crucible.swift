@@ -260,6 +260,7 @@ extension Crucible {
         writeWord(frame + 33 * 8, 0)                           // spsr: EL0t, interrupts on
     }
     static func setResult(_ frame: UInt64, _ index: Int, _ value: UInt64) { writeWord(frame + UInt64(index) * 8, value) }
+    static func result(_ frame: UInt64, _ index: Int) -> UInt64 { readWord(frame + UInt64(index) * 8) }
     static func callNumber(_ frame: UInt64) -> UInt64 { readWord(frame + 8 * 8) }
     static func argument(_ frame: UInt64, _ index: Int) -> UInt64 { readWord(frame + UInt64(index) * 8) }
     static func programCounter(_ frame: UInt64) -> UInt64 { readWord(frame + 32 * 8) }
@@ -278,4 +279,6 @@ extension Crucible {
     static func setThirdArgument(_ frame: UInt64, _ value: UInt64) { writeWord(frame + 16, value) }
     /// Makes a thread blocked in a call issue it again when it next runs (the instruction before the saved pc is the `svc`; arguments are intact).
     static func restartCall(_ frame: UInt64) { writeWord(frame + 32 * 8, readWord(frame + 32 * 8) &- 4) }
+    /// `dc cvac` over the lines, then `dsb sy`.
+    static func cleanToMemory(_ address: UInt64, _ length: UInt64) { arch_dc_cvac(address, length) }
 }

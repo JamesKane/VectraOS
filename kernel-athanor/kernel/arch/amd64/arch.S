@@ -58,6 +58,18 @@ arch_pause:
     pause
     ret
 
+// void arch_clflush_range(address, length): every 64-byte line the range touches is written back and dropped; mfence orders it before what follows.
+.globl arch_clflush_range
+arch_clflush_range:
+    lea     (%rdi,%rsi), %rsi
+    and     $-64, %rdi
+1:  clflush (%rdi)
+    add     $64, %rdi
+    cmp     %rsi, %rdi
+    jb      1b
+    mfence
+    ret
+
 .globl arch_invlpg
 arch_invlpg:
     invlpg  (%rdi)

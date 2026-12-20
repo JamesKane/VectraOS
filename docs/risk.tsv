@@ -362,9 +362,11 @@ kernel-athanor/tools/check-stuck.sh	all	-	athanor-uefi-boot-stuck	-
 kernel-athanor/tools/check-panic.sh	all	-	athanor-uefi-boot-panic	-
 kernel-athanor/tools/check-panic-record.sh	all	-	athanor-uefi-boot-panic-record	-
 kernel-athanor/tools/check-controls.sh	all	-	athanor-uefi-boot	-
+kernel-athanor/tools/check-call-statuses.sh	all	-	athanor-uefi-boot	-
 kernel-athanor/kernel/core/	all	AthanorCoreTests	-	-
 kernel-athanor/kernel/crucible/host/	all	AthanorCoreTests	-	-
 kernel-athanor/kernel/tests/	all	AthanorCoreTests	-	-
+kernel-athanor/kernel/tests/call-statuses.txt	all	AthanorCoreTests	athanor-uefi-boot	man
 boot/Loader/AthanorProfile.swift	all	-	-	-
 boot/arch/arm64/enter_flat.S	all	-	-	-
 kernel-athanor/tools/check-router.sh	all	-	athanor-uefi-boot-router	-

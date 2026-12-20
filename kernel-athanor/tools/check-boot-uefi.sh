@@ -7,6 +7,7 @@
 # through the handoff (the file is what the ESP's bootfs.img was made from, or any file the kernel should not match).
 # --rsdp also requires the RSDP address the loader printed to be the one the kernel reports from the handoff.
 # Exits 0 when they all do. A control with a pattern that cannot appear must exit non-zero.
+# QEMU is waited for as the script ends, so a boot that follows on the same disk (check-persist.sh) finds the disk's lock released.
 # ATHANOR_REPLAY=LOG: judge a console log a boot kept, with no boot (what a control needs: check-controls.sh). ATHANOR_KEEP_LOG=FILE keeps this boot's log
 # there. ATHANOR_CONTROLS=KERNEL-ELF: when the patterns all appeared, the controls are replayed against this boot's log (check-controls.sh).
 set -uo pipefail
@@ -18,7 +19,7 @@ esp="$1"; edk2="$2"; cores="$3"; shift 3
 limit="${ATHANOR_BOOT_SECONDS:-120}"
 here="$(cd "$(dirname "$0")" && pwd)"
 work="$(mktemp -d)"; log="$work/console.log"; qpid=""; replay="${ATHANOR_REPLAY:-}"
-trap '[ -z "${ATHANOR_KEEP_LOG:-}" ] || cp "$log" "$ATHANOR_KEEP_LOG" 2>/dev/null; [ -n "$qpid" ] && kill "$qpid" 2>/dev/null; [ -n "${ipid:-}" ] && kill "$ipid" 2>/dev/null; [ -n "${lpid:-}" ] && kill "$lpid" 2>/dev/null; kill $(jobs -p) 2>/dev/null; rm -rf "$work"' EXIT
+trap '[ -z "${ATHANOR_KEEP_LOG:-}" ] || cp "$log" "$ATHANOR_KEEP_LOG" 2>/dev/null; [ -n "$qpid" ] && { kill "$qpid" 2>/dev/null; wait "$qpid" 2>/dev/null; }; [ -n "${ipid:-}" ] && kill "$ipid" 2>/dev/null; [ -n "${lpid:-}" ] && kill "$lpid" 2>/dev/null; kill $(jobs -p) 2>/dev/null; rm -rf "$work"' EXIT
 if [ -n "$replay" ]; then cp "$replay" "$log"; else
 : >"$log"
 data="${ATHANOR_DISK:-$work/data.img}"
@@ -175,6 +176,10 @@ while [ "$i" -lt $((limit * 10)) ]; do
       fi
     fi
     tr -d '\r' <"$log" | grep -E "^athanor: desktop-test: " | tail -2
+    # ATHANOR_CALL_STATUSES=TABLE: what the boot's calls returned is held against the table (check-call-statuses.sh, with abi.h beside it).
+    if [ -n "${ATHANOR_CALL_STATUSES:-}" ]; then
+      "$here/check-call-statuses.sh" "$log" "$ATHANOR_CALL_STATUSES" "$here/../kernel/include/athanor/abi.h" || exit 1
+    fi
     if [ -n "${ATHANOR_CONTROLS:-}" ] && [ -z "$replay" ]; then
       cp "$log" "$work/kept.log"; "$here/check-controls.sh" "$work/kept.log" "$ATHANOR_CONTROLS" "$esp" "$edk2" "$cores" || exit 1
     fi

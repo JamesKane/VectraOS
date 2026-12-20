@@ -17,7 +17,7 @@ A service that ends is restarted as its manifest's `restart` says; one that ends
 The launcher says each start, end and refusal in the log, a line starting with the service's name.
 
 The launcher is the fault handler of every domain it starts: a fault no thread handled arrives as a call on the launcher's endpoint, with the service as the call's badge.
-It writes the fault down (the `crash` node, launcher(4)), logs it, and ends the domain with the code 0x46, so the restart policy applies as it does to any end.
+It writes the fault down with the thread's registers (the `crash` node, launcher(4), kept on the data volume once it answers, crash(6)), logs it, and ends the domain with the code 0x46, so the restart policy applies as it does to any end.
 
 A service whose manifest says `until` counts toward the end of the launch: when every such service has ended, the launcher ends, and its exit code is the first nonzero one of them.
 A boot test runs a client as an `until` service and takes its end as the test's.

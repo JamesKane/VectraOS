@@ -1,0 +1,39 @@
+# The statuses each call can return, read from the kernel's code (kernel/core): NUMBER NAME: STATUS ..., the names abi.h's without ATH_CALL_ and
+# ATH_, in lower case. Two checks keep it true: the host test CallStatusesTests (every ATH_CALL_ has its row, every status is abi.h's, and each
+# man/2 ath-* page's STATUSES section says the same), and athanor-uefi-boot, whose debug kernel lists what each call returned and fails on a status
+# not here. `limit` after a handle lookup is a pin count at its ceiling: a path that exists, hard to reach. thread_exit does not return.
+1 cap_close: ok bad_handle revoked
+2 cap_attenuate: ok bad_handle no_rights invalid revoked
+3 cap_copy: ok bad_handle no_rights invalid no_memory revoked limit
+4 cap_info: ok bad_handle revoked
+5 mem_create: ok bad_handle no_rights invalid no_memory revoked limit
+6 vm_map: ok bad_handle no_rights invalid no_memory revoked limit
+7 vm_unmap: ok bad_handle no_rights invalid no_memory revoked limit
+8 vm_protect: ok bad_handle no_rights invalid no_memory revoked limit
+9 sched_create: ok invalid no_memory unsupported
+10 thread_create: ok bad_handle no_rights invalid no_memory revoked limit
+11 thread_start: ok bad_handle no_rights invalid revoked limit
+12 thread_exit:
+13 thread_info: ok bad_handle no_rights revoked limit
+14 addr_wait: ok invalid would_block unsupported timed_out limit
+15 addr_wake: ok invalid
+16 ipc_call: ok bad_handle no_rights invalid no_memory busy timed_out revoked canceled limit
+17 ipc_recv: ok bad_handle no_rights invalid would_block no_memory timed_out revoked limit
+18 ipc_reply: ok bad_handle no_rights invalid no_memory revoked limit
+19 ipc_reply_recv: ok bad_handle no_rights invalid no_memory revoked limit
+20 endpoint_create: ok no_memory
+21 badge_mint: ok bad_handle no_rights no_memory revoked limit
+22 signal_create: ok no_memory
+23 signal_raise: ok bad_handle no_rights revoked limit
+24 signal_wait: ok bad_handle no_rights invalid would_block timed_out revoked limit
+25 waitset_create: ok no_memory
+26 waitset_watch: ok bad_handle no_rights invalid revoked limit
+27 waitset_wait: ok bad_handle no_rights invalid would_block busy timed_out revoked limit
+28 domain_create: ok no_memory
+29 domain_kill: ok bad_handle no_rights revoked limit
+30 fault_bind: ok bad_handle no_rights revoked limit
+31 domain_info: ok bad_handle no_rights revoked limit
+32 log_write: ok no_rights invalid
+33 lease: ok bad_handle no_rights invalid no_memory unsupported busy revoked limit
+34 mem: ok bad_handle no_rights invalid no_memory unsupported revoked limit
+35 debug: ok bad_handle no_rights invalid no_memory busy revoked limit

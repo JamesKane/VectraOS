@@ -142,6 +142,9 @@ func userbootSelfTest() {
     Log.unshare()
     FrameTable.free(frameMem)
     SchedContext.release(sched)
+#if !ATHANOR_RELEASE
+    callStatusReport()
+#endif
     Kernel.teardown()
     Scheduler.shutdown()
     let leaked = free0 &- FrameTable.freeFrames
@@ -150,3 +153,25 @@ func userbootSelfTest() {
         putDecRaw(code); putsRaw(", "); putDecRaw(live); putsRaw(" threads left, "); putDecRaw(leaked); putsRaw(" frames leaked\n")
     }
 }
+
+#if !ATHANOR_RELEASE
+/// The debug build's list of what each call returned this boot (CallStatuses): `athanor: call N returned S ...` for each call that ran, the statuses in
+/// decimal (31: a value past the last status), then how many calls ran. The boot check holds it against kernel/tests/call-statuses.txt.
+func callStatusReport() {
+    var number: UInt64 = 0, calls: UInt64 = 0
+    while number < CallStatuses.calls {
+        let bits = CallStatuses.seen(number)
+        if bits != 0 {
+            calls += 1
+            console {
+                putsRaw("athanor: call "); putDecRaw(number); putsRaw(" returned")
+                var s: UInt64 = 0
+                while s < CallStatuses.statuses { if bits & (1 << s) != 0 { putsRaw(" "); putDecRaw(s) }; s += 1 }
+                putsRaw("\n")
+            }
+        }
+        number += 1
+    }
+    console { putsRaw("athanor: call statuses: "); putDecRaw(calls); putsRaw(" calls returned\n") }
+}
+#endif

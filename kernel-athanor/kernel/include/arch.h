@@ -20,6 +20,7 @@ void arch_invlpg(uint64_t address);
 void arch_set_cr3(uint64_t root);
 uint64_t arch_rdtsc(void);
 void arch_pause(void);
+void arch_clflush_range(uint64_t address, uint64_t length);   // clflush every 64-byte line of the range, then mfence (a reset drops the caches unwritten)
 uint64_t arch_ap_blob_start(void);
 uint64_t arch_ap_blob_end(void);
 uint64_t arch_ap_protected_offset(void);

@@ -1,7 +1,9 @@
 // [BM] The panic record: when the kernel panics it keeps the console's last lines (the system log's tail, which holds the panic's own message) in one page
 // of RAM that nothing else uses and that no boot clears; the next boot finds it, says `athanor: THE PREVIOUS BOOT PANICKED:` and prints it, and clears it.
 // With `athanor.panic.reset=1` on the command line the panic then resets the machine (firmware's SYSTEM_RESET) instead of halting or turning it off, so
-// the machine comes back by itself. The record is checked by a 64-bit FNV-1a over its text and written with its magic last.
+// the machine comes back by itself. The record is checked by a 64-bit FNV-1a over its text and written with its magic last. Each write and
+// each clear is cleaned to the point of coherency (`Crucible.cleanToMemory`: arm64 `dc cvac` and `dsb sy`, amd64 `clflush` and `mfence`), since a
+// reset may drop dirty cache lines unwritten; QEMU keeps no caches, so only a board shows the difference.
 // Layout (bytes): 0 magic, 8 length of the text, 16 checksum, 24 the time (ns), 32 the core, 64 the text.
 
 enum PanicRecord {
@@ -53,6 +55,7 @@ enum PanicRecord {
         Crucible.writeWord(address + 24, Crucible.nanoseconds())
         Crucible.writeWord(address + 32, UInt64(Crucible.currentCore))
         Crucible.writeWord(address, magic)
+        Crucible.cleanToMemory(address, textOffset + out)                 // to RAM: a reset may drop the caches unwritten (a board's does)
     }
 
     /// At boot: a record a panic left is printed and cleared. `true` if there was one.
@@ -62,6 +65,7 @@ enum PanicRecord {
         guard length <= capacity, Crucible.readWord(address + 16) == checksum(address + textOffset, length) else {
             console { putsRaw("athanor: a panic record is there but damaged; cleared\n") }
             Crucible.writeWord(address, 0)
+            Crucible.cleanToMemory(address, 8)
             return false
         }
         console {
@@ -82,6 +86,7 @@ enum PanicRecord {
         }
         if !lineStart { console { putsRaw("\n") } }
         Crucible.writeWord(address, 0)
+        Crucible.cleanToMemory(address, 8)                               // cleared in RAM too, or a reset before the line is written back tells it again
         return true
     }
 

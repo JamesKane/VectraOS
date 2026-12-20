@@ -1,7 +1,7 @@
 page launcher 4
 summary starts the system's services from manifests, keeps them running, and stops the machine
 names launcher
-src kernel-athanor/user/programs/launcher/Main.swift kernel-athanor/manifests kernel-athanor/manifests-test
+src kernel-athanor/user/programs/launcher/Main.swift kernel-athanor/user/programs/launcher/Crash.swift kernel-athanor/manifests kernel-athanor/manifests-test
 keys service manifest restart supervise epoch status ctl reboot off power until launch app apps start
 
 # DESCRIPTION
@@ -33,7 +33,8 @@ The launcher's tree, mounted by a manifest as `launcher`:
   The launcher does not start an app with the others.
 - `trace/ctl`, `trace/kernel.trace` and `trace/procs` are the kernel's sampler (trace(8)): `ctl` takes `start [hz N] [pages N]` and `stop`; `kernel.trace` is the recording, in trace(6)'s format, and `procs` names the programs the launcher started and where their code is mapped in the boot image.
   A recording stays readable until the next `start`.
-- `crash` is the faults no thread handled, the last 32 in memory, one record each: `crash <n>`, then the lines `service`, `start`, `thread`, `kind` (`unmapped`, `protection`, `bus`, `illegal`, `alignment` or `other`), `address`, `pc`, `sp`, `syndrome` and the flags.
+- `crash` is the faults no thread handled, the last 32, one record each (crash(6)): `crash <n>`, `boot`, then the lines `service`, `start`, `thread`, `kind` (`unmapped`, `protection`, `bus`, `illegal`, `alignment` or `other`), `address`, `pc`, `sp`, `syndrome`, the flags and the thread's registers.
+  Once taisced answers, the records are kept on the volume as `/data/crash/BOOT-N`, and those of earlier boots are listed first.
   The launcher ends the faulting domain with the code 0x46, and the restart policy then applies; it logs `<service> faulted: <kind> at <address>, pc <pc>`.
 - `warm/kernel` and `warm/bootfs` take a kernel and a boot image written to them, for `warmboot` (below).
 - `ctl` takes one command a write.

@@ -126,8 +126,10 @@ final class Launch {
     var traceAt: UInt64 = 0
     var traceSize: UInt64 = 0
     var traceHz: UInt64 = 0
-    var crashes: [String] = []          // the records of the faults, the last 32, oldest first
+    var crashes: [CrashRecord] = []     // the records of the faults, the last 32, oldest first (earlier boots' from /data first)
     var crashCount = 0
+    var thisBoot: UInt64 = 0            // the volume's boot count (its `boot-count`), once the crash keeper has read it; 0 before
+    var crashSignal: UInt64 = 0         // raised for the crash keeper when a record is added (bit 0)
     var bootfs: Bootfs
     var imageRaw: UInt64
     var logRaw: UInt64
@@ -333,12 +335,15 @@ extension Launch {
                 func hex(_ v: UInt64) -> String { String(v, radix: 16) }
                 let kinds = ["?", "unmapped", "protection", "bus", "illegal", "alignment", "other"]
                 let kind = Int(m[1]) < kinds.count ? kinds[Int(m[1])] : "kind " + String(m[1])
-                let record = "service \(name)\nstart \(starts)\nthread \(m[0])\nkind \(kind)\naddress 0x\(hex(m[2]))\npc 0x\(hex(m[3]))\nsp 0x\(hex(m[4]))\nsyndrome 0x\(hex(m[5])) 0x\(hex(m[6]))\nflags 0x\(hex(m[7]))\n"
+                var record = "service \(name)\nstart \(starts)\nthread \(m[0])\nkind \(kind)\naddress 0x\(hex(m[2]))\npc 0x\(hex(m[3]))\nsp 0x\(hex(m[4]))\nsyndrome 0x\(hex(m[5])) 0x\(hex(m[6]))\nflags 0x\(hex(m[7]))\n"
+                let domain: UInt64 = lock.withLock { slotIndex >= 0 && slotIndex < running.count ? running[slotIndex].domain : 0 }
+                record += Launch.registers(domain: domain, thread: m[0])                    // the thread waits for the verdict: its registers are saved
                 lock.withLock {
                     crashCount += 1
-                    crashes.append("crash \(crashCount)\n" + record)
+                    crashes.append(CrashRecord(boot: 0, n: UInt64(crashCount), body: record))
                     if crashes.count > 32 { crashes.removeFirst() }
                 }
+                if crashSignal != 0 { _ = sys(Call.signalRaise, crashSignal, 1) }
                 say("\(name) faulted: \(kind) at 0x\(hex(m[2])), pc 0x\(hex(m[3]))")
                 m.count = 1; m.handleCount = 0; m[0] = 0x46
                 try Endpoint.reply(got.token, tag: 3, &m)                                  // end the domain with the code in word 0
@@ -389,7 +394,7 @@ extension Launch {
                 return out
             }
         })
-        _ = view.text("crash", read: { self.lock.withLock { self.crashes.joined(separator: "\n") } })
+        _ = view.text("crash", read: { self.lock.withLock { self.crashText() } })
         _ = view.text("ctl", read: { "" }, write: { text throws(NodeError) in try self.control(text) })
         _ = view.directory("trace")
         _ = view.text("trace/ctl", read: { "" }, write: { text throws(NodeError) in try self.traceControl(text) })
@@ -447,7 +452,11 @@ func run(_ started: inout Started) throws -> UInt64 {
         let code = l.start(at)                                  // under the lock: the fault thread reads `running` meanwhile
         l.lock.unlock()
         if code != 0 { return code }
-        if l.all[i].exports { say(l.ready(at) ? "\(l.all[i].service) answers" : "\(l.all[i].service) ended before it answered") }
+        if l.all[i].exports {
+            let answers = l.ready(at)
+            say(answers ? "\(l.all[i].service) answers" : "\(l.all[i].service) ended before it answered")
+            if answers, same(l.all[i].service, "taisced") { l.keepCrashes(on: l.running[at].endpoint) }      // before what mounts /data starts
+        }
         say("started \(l.all[i].service)")
         if l.all[i].until { untilAt = at; pending += 1 }
     }

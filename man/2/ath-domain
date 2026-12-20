@@ -26,9 +26,19 @@ The handle has GRANT, DESTROY, INSPECT, MANAGE and KILL.
 The call has tag 0 and eight words (thread, kind, address, pc, sp, two syndrome words, flags).
 The reply's tag is the verdict: 0 runs the instruction again, 1 resumes at a given pc, 2 ends the thread and 3 ends the domain with the code in the first reply word.
 A fault with no endpoint ends the domain.
+While the call waits for its verdict the faulting thread's registers can be read with `debug` REGS_GET (ath-debug(2)); the launcher keeps them in its crash records (crash(6)).
 
 `domain_info` returns the state (0 live, 1 dying, 2 dead), the exit code and the live threads.
 
 # SEE ALSO
 
 ath-thread(2), ath-ipc(2), ath-debug(2)
+
+# DIAGNOSTICS
+
+Each call returns one of these statuses (`ATH_OK` when it worked):
+
+- `domain_create`: `ATH_OK`, `ATH_NO_MEMORY`
+- `domain_kill`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_REVOKED`, `ATH_LIMIT`
+- `fault_bind`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_REVOKED`, `ATH_LIMIT`
+- `domain_info`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_REVOKED`, `ATH_LIMIT`

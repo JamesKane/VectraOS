@@ -10,17 +10,17 @@ enum Watchdog {
 
     static func arm(after seconds: UInt64, report: @escaping () -> Void) {
         guard seconds > 0 else { return }
-        self.report = report
-        deadline = Crucible.nanoseconds() + seconds * 1_000_000_000
+        unsafe self.report = report
+        unsafe deadline = Crucible.nanoseconds() + seconds * 1_000_000_000
     }
 
     /// When core `core`'s timer must fire for the watchdog, 0 for none.
-    static func next(_ core: Int) -> UInt64 { core == 0 ? deadline : 0 }
+    static func next(_ core: Int) -> UInt64 { unsafe core == 0 ? deadline : 0 }
 
     /// `core`'s timer fired: the report, if it is due.
     static func tick(_ core: Int) {
-        guard core == 0, deadline != 0, Crucible.nanoseconds() >= deadline else { return }
-        deadline = 0
-        report?()
+        guard core == 0, unsafe deadline != 0, unsafe Crucible.nanoseconds() >= deadline else { return }
+        unsafe deadline = 0
+        unsafe report?()
     }
 }
