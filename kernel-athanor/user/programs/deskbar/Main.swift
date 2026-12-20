@@ -2,7 +2,8 @@
 
 // deskbar: the panel at the screen's top right (deskbar(4)), a Kit app over KitPlatform: the apps the launcher can start (its `apps`, started
 // with `ctl start`), the windows Radharc has (the `windows` leaf, as it changes) grouped by app, and the clock Radharc draws where the panel
-// leaves room. No gauges, recent lists, drawer or capture lamp yet.
+// leaves room, the Recent lists (/data/Settings/Recent, read when the menu opens), Find (routed to the plumber), the drawer (notices' `ctl`),
+// the capture lamp (Radharc's `capturing`, as it changes) and its settings (the clock's hours). No gauges: the machine serves no /proc yet.
 
 import DeskbarApp
 import IPC
@@ -10,11 +11,13 @@ import Kit
 import KitPlatform
 import Node
 import Radharc
+import Settings
 import Sys
 
 final class Host: DeskbarHost {
   let ns: Namespace
   var windows: RadharcIPC.WindowsClient?
+  var session: Session?
   init(ns: Namespace) { self.ns = ns }
 
   func start(_ service: String) {
@@ -22,16 +25,47 @@ final class Host: DeskbarHost {
       Log.write("athanor: deskbar: start \(service): refused\n")
       return
     }
+    Recent.note(Recent.apps, service, ns)
     Log.write("athanor: deskbar: started \(service)\n")
   }
   func top(_ window: UInt32) { try? windows?.top(id: window) }
   func hide(_ window: UInt32) { try? windows?.hide(id: window) }
   func show(_ window: UInt32) { try? windows?.show(id: window) }
   func close(_ window: UInt32) { try? windows?.close(id: window) }
-  func find() {}
-  func open(recent item: String, kind: RecentKind) {}
+  /// A message to the plumber, which picks the port by its rules.
+  func route(wdir: String, type: String, data: String) -> Bool {
+    let text = "deskbar\n\n\(wdir)\n\(type)\n\n\(data.utf8.count)\n\(data)"
+    return ns.writeText("/svc/plumber/send", text)
+  }
+  /// Tracker's Find: a query window, through the plumber (its `tracker/find` rule).
+  func find() {
+    let routed = route(wdir: "/", type: "tracker/find", data: "find")
+    Log.write(routed ? "athanor: deskbar: find\n" : "athanor: deskbar: find: nothing listens\n")
+  }
+  /// A recent item opened: a document routed by its type, a folder by the plumber's folder rule, an app started.
+  func open(recent item: String, kind: RecentKind) {
+    switch kind {
+    case .apps:
+      start(item)
+    case .folders:
+      _ = route(wdir: item, type: "text", data: item)
+    case .documents:
+      let f = item.split(separator: "\t", maxSplits: 1).map(String.init)
+      guard f.count == 2 else { return }
+      let folder = f[1].split(separator: "/").dropLast().joined(separator: "/")
+      _ = route(wdir: "/" + folder, type: f[0], data: f[1])
+    }
+    Log.write("athanor: deskbar: recent \(kind.rawValue) \(item)\n")
+  }
   func workspace(_ n: Int) { try? windows?.workspace(UInt32(n)) }
-  func drawer() {}
+  /// The drawer, notices': its `ctl`, where the image has notices.
+  func drawer() {
+    guard var ctl = try? ns.open("/svc/notices/ctl"), (try? ctl.writeText("drawer")) != nil else {
+      Log.write("athanor: deskbar: drawer: no notices\n")
+      return
+    }
+    Log.write("athanor: deskbar: drawer\n")
+  }
   func lock() {
     guard var ctl = try? ns.open("/svc/windows/ctl") else { return }
     _ = try? ctl.writeText("lock")
@@ -64,6 +98,11 @@ func windowsClient(_ ns: Namespace) -> RadharcIPC.WindowsClient? {
   return RadharcIPC.WindowsClient(session: session)
 }
 
+/// The Recent lists, as Settings keeps them.
+func recentLists(_ ns: Namespace) -> [RecentKind: [String]] {
+  [.documents: Recent.list(Recent.documents, ns), .folders: Recent.list(Recent.folders, ns), .apps: Recent.list(Recent.apps, ns)]
+}
+
 func run(_ startup: UInt64) throws -> UInt64 {
   var started = try Startup.run(at: startup)
   let ns = Namespace()
@@ -75,6 +114,7 @@ func run(_ startup: UInt64) throws -> UInt64 {
   let session = try Session()
   session.appName = "Deskbar"
   let host = Host(ns: ns)
+  host.session = session
   let bar = Deskbar(host: host)
   host.windows = windowsClient(ns)
   var screen = (width: Int32(1280), height: Int32(800))
@@ -86,6 +126,10 @@ func run(_ startup: UInt64) throws -> UInt64 {
     bar.apps = AppEntry.parse(ns.readText("/svc/launcher/apps") ?? "")
   }
   readApps()
+  var clock24 = Settings.value(Settings.clock24, ns).bool ?? true
+  bar.recent = recentLists(ns)
+  Log.write("athanor: deskbar: recent \(bar.recent[.documents]?.count ?? 0) documents, \(bar.recent[.folders]?.count ?? 0) folders, \(bar.recent[.apps]?.count ?? 0) apps, clock \(clock24 ? 24 : 12)\n")
+  var clockAt: (x: Int32, y: Int32, width: Int32, height: Int32)?
   let width = Int32(Theme.cqw(15))
   let corner = Deskbar.corner(screenWidth: screen.width, width: width)
   bar.place = (Float(corner.x), Float(corner.y), Float(width), 80, Float(screen.width), Float(screen.height))
@@ -112,9 +156,38 @@ func run(_ startup: UInt64) throws -> UInt64 {
       }
     }.release()
   }
-  var clockAt: (x: Int32, y: Int32, width: Int32, height: Int32)?
+  // Who holds `capture`, as it changes: the lamp.
+  if var f = try? ns.open("/svc/windows/capturing") {
+    _ = try Thread.spawn {
+      while let bytes = try? f.read(offset: 0, max: 256), !bytes.isEmpty {
+        let holders = Deskbar.holders(String(decoding: bytes, as: UTF8.self))
+        session.deliver {
+          bar.capturing = holders
+          Log.write("athanor: deskbar: lamp \(holders.isEmpty ? "dark" : holders.joined(separator: " "))\n")
+        }
+      }
+    }.release()
+  }
+  // Its settings, as they change.
+  if var w = Settings.watch(ns) {
+    _ = try Thread.spawn {
+      while let e = try? w.nextEvent() {
+        guard case .changed(let c) = e, Settings.touches(c, "Deskbar") else { continue }
+        let hours = Settings.value(Settings.clock24, ns).bool ?? true
+        session.deliver { clock24 = hours; clockAt = nil }
+      }
+    }.release()
+  }
   var reported = false
+  var menuRead = false
   session.afterFrame = {
+    // The Recent lists and the apps again as the menu opens.
+    if bar.open == .apps {
+      if !menuRead { bar.recent = recentLists(ns); readApps() }
+      menuRead = true
+    } else if bar.open == nil {
+      menuRead = false
+    }
     // The panel sized to what it shows.
     let h = Int32(bar.height(panel.runner.ui.painter).rounded(.up))
     if Int32(panel.runner.ui.height) != h, let me = try? host.windows?.entries().first(where: { $0.app == "Deskbar" && $0.panel }) {
@@ -124,7 +197,7 @@ func run(_ startup: UInt64) throws -> UInt64 {
       let at = (x: Int32(n.x), y: Int32(n.y), width: Int32(n.width), height: Int32(n.height))
       if clockAt.map({ $0 != at }) ?? true {
         clockAt = at
-        panel.showClock(x: at.x, y: at.y, width: at.width, height: at.height, hours24: true)
+        panel.showClock(x: at.x, y: at.y, width: at.width, height: at.height, hours24: clock24)
       }
     }
     if !reported {
