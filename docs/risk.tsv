@@ -374,3 +374,4 @@ kernel-athanor/tools/check-notes.sh	all	-	athanor-uefi-boot-notes	-
 kernel-athanor/tools/check-import.sh	all	-	athanor-uefi-boot-import	-
 kernel-athanor/user/programs/linkd/	all	-	athanor-uefi-boot,athanor-uefi-boot-router,athanor-uefi-boot-notes,athanor-uefi-boot-import,athanor-uefi-boot-ring,athanor-uefi-boot-warm-link,athanor-uefi-boot-trace	man
 kernel-athanor/user/programs/ringtest/	all	-	athanor-uefi-boot-ring	man
+kernel-athanor/user/programs/smpstress/	all	-	athanor-uefi-boot	man
