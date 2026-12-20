@@ -37,11 +37,11 @@ enum Domain {
     /// The lock of the Domain's watcher entries (word 493; the entries are words 496 to 511): held while a watcher is added, dropped or told.
     static func lockWatchers(_ rec: UInt64) { unsafe CoreWorld.lock(Crucible.pointer(rec + 493 * 8)) }
     static func unlockWatchers(_ rec: UInt64) { unsafe CoreWorld.unlock(Crucible.pointer(rec + 493 * 8)) }
-    static func state(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wState * 8) }
+    static func state(_ rec: UInt64) -> UInt64 { unsafe NativeWorld.load(Crucible.pointer(rec + wState * 8), .seqCst) }
     static func setState(_ rec: UInt64, _ v: UInt64) { Crucible.writeWord(rec + wState * 8, v) }
     static func exitCode(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wExitCode * 8) }
     static func setExitCode(_ rec: UInt64, _ v: UInt64) { Crucible.writeWord(rec + wExitCode * 8, v) }
-    static func liveThreads(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wLive * 8) }
+    static func liveThreads(_ rec: UInt64) -> UInt64 { unsafe NativeWorld.load(Crucible.pointer(rec + wLive * 8), .seqCst) }
     static func selfIndex(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wSelf * 8) }
     static func parent(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wParent * 8) }
     /// Says which arena slot holds the record (what the domain makes is owned by it) and which domain made it.
@@ -49,10 +49,12 @@ enum Domain {
         Crucible.writeWord(rec + wSelf * 8, index + 1); Crucible.writeWord(rec + wParent * 8, parent)
         CapTable.setOwner(capTable(rec), index + 1)
     }
-    static func threadAdded(_ rec: UInt64) { _ = unsafe NativeWorld.fetchAdd(Crucible.pointer(rec + wLive * 8), 1, .acqRel) }
+    /// Counted sequentially consistent, against the state: thread_create counts the thread in and then reads the state, domain_kill marks
+    /// the state and then reads the count, so a thread made while the domain is being killed is seen by one of them (Syscall.threadCreate).
+    static func threadAdded(_ rec: UInt64) { _ = unsafe NativeWorld.fetchAdd(Crucible.pointer(rec + wLive * 8), 1, .seqCst) }
     /// A thread of the domain has ended: `true` if it was the last and the domain is dying (the caller reaps it).
     static func threadEnded(_ rec: UInt64) -> Bool {
-        let before = unsafe NativeWorld.fetchAdd(Crucible.pointer(rec + wLive * 8), UInt64.max, .acqRel)       // minus one
+        let before = unsafe NativeWorld.fetchAdd(Crucible.pointer(rec + wLive * 8), UInt64.max, .seqCst)       // minus one
         return before == 1 && state(rec) == 1
     }
     private static let wRoot: UInt64 = 0, wCount: UInt64 = 1, wLock: UInt64 = 2, wTable: UInt64 = 3, wFirst: UInt64 = 4
@@ -81,20 +83,37 @@ enum Domain {
     /// domain_kill: marks the domain dying, ends its threads (each ends at its next entry to the kernel, or is discarded when picked) and,
     /// when the last one has ended, reaps it. `depth` bounds the recursion into the domains it made.
     static func kill(_ rec: UInt64, code: UInt64, depth: UInt64 = 0) {
-        guard state(rec) == 0, unsafe NativeWorld.exchange(Crucible.pointer(rec + wState * 8), 1, .acqRel) == 0 else { return }          // one killer; a domain already dying or reaped stays so
+        guard state(rec) == 0, unsafe NativeWorld.exchange(Crucible.pointer(rec + wState * 8), 1, .seqCst) == 0 else { return }          // one killer; a domain already dying or reaped stays so
         setExitCode(rec, code)
         let base = Kernel.arena(.thread)
         var i: UInt64 = 0
-        while i < Arena.capacity(base) {
-            if !Arena.isFree(base, i), Thread.domain(Arena.data(base, i)) == rec { Threads.kill(Arena.data(base, i)) }
+        while i < Arena.capacity(base) {                                     // each thread pinned while it is looked at: another core may end it meanwhile
+            if pinLive(base, i) {
+                let t = Arena.data(base, i)
+                if Thread.domain(t) == rec { Threads.kill(t) }
+                Arena.unpin(base, i)
+            }
             i += 1
         }
         if liveThreads(rec) == 0 {
             reap(rec, depth: depth)
-            // The reap ran on the boot address space; the killer, if it is another domain's thread, goes back to its own (it is returning to user mode).
-            let running = Scheduler.current(Crucible.currentCore)
-            if running != 0, Thread.domain(running) != rec { Crucible.activate(Domain.root(Thread.domain(running))) }
+            reactivateRunning()
         }
+    }
+
+    /// A reap runs on the boot address space; the thread running on this core, which is returning to user mode, goes back to its own.
+    static func reactivateRunning() {
+        let running = Scheduler.current(Crucible.currentCore)
+        if running != 0, state(Thread.domain(running)) != 2 { Crucible.activate(Domain.root(Thread.domain(running))) }
+    }
+
+    /// Pins slot `i` of an arena at whatever generation it holds, if its object is alive: a walk over an arena reads an object's record
+    /// only under a pin, since another core may end the object and free its record meanwhile. The caller unpins.
+    static func pinLive(_ base: UInt64, _ i: UInt64) -> Bool {
+        guard !Arena.isFree(base, i) else { return false }
+        let st = unsafe NativeWorld.load(Crucible.pointer(Arena.slot(base, i) + UInt64(SlotWord.state)), .acquire)
+        guard case .pinned = Arena.pin(base, i, generation: SoundPins.generation(st)) else { return false }
+        return true
     }
 
     /// The domain has no thread left (or a test ends it): its address space goes, its capabilities close, what it made is destroyed. The record
@@ -407,7 +426,7 @@ enum Domain {
         let base = Kernel.arena(.domain)
         var i: UInt64 = 0
         while i < Arena.capacity(base) {
-            if !Arena.isFree(base, i) {
+            if pinLive(base, i) {                                             // pinned: another core may end the domain and free its record meanwhile
                 let rec = Arena.data(base, i)
                 lock(rec)
                 var k: UInt64 = 0
@@ -420,6 +439,7 @@ enum Domain {
                     k += 1
                 }
                 unlock(rec)
+                Arena.unpin(base, i)
             }
             i += 1
         }
@@ -430,7 +450,7 @@ enum Domain {
     static func severLease(_ lease: UInt64, domains base: UInt64) {
         var i: UInt64 = 0
         while i < Arena.capacity(base) {
-            if !Arena.isFree(base, i) {
+            if pinLive(base, i) {                                             // pinned, as in `sever`
                 let rec = Arena.data(base, i)
                 lock(rec)
                 var k: UInt64 = 0
@@ -439,6 +459,7 @@ enum Domain {
                     if m.lease == lease { unmapPages(rec, m, from: m.va, to: m.end); remove(rec, k) } else { k += 1 }
                 }
                 unlock(rec)
+                Arena.unpin(base, i)
             }
             i += 1
         }
