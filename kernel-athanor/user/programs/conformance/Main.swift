@@ -307,6 +307,8 @@ func manyTimedWaits() {
 // them spinning until the boot's limit. A core runs threads if the support page reports it and it has run one before this program checks: with
 // `athanor.cores=N` the others never do (cores(7)), and the boot's own line says whether every core ran threads. Nothing here is timed.
 nonisolated(unsafe) var spinnersDone: UInt32 = 0
+nonisolated(unsafe) var spinnersSatisfied: UInt32 = 0
+nonisolated(unsafe) var spinnersStarted: UInt32 = 0xffff_ffff       // set once every spinner has started
 nonisolated(unsafe) var runningCores: UInt64 = 0                 // a bit for each core judged
 func spinUntilEveryCoreRan(_ unused: UInt64) {
     let n = Load.cores, mask = runningCores
@@ -319,6 +321,9 @@ func spinUntilEveryCoreRan(_ unused: UInt64) {
         c = 0
         while c < n { if mask >> UInt64(c) & 1 != 0, Load.busyNanoseconds(core: c) <= began[c] { all = false }; c += 1 }
     }
+    // It spins on until every spinner has seen every core move: one that ended first could leave a core idle that a later one still waits for.
+    _ = ath_add32(address(of: &spinnersSatisfied), 1)
+    while ath_load32(address(of: &spinnersSatisfied)) < ath_load32(address(of: &spinnersStarted)) {}
     _ = ath_add32(address(of: &spinnersDone), 1)
     _ = sys(Call.addrWake, address(of: &spinnersDone), 64)
 }
@@ -333,6 +338,7 @@ func everyCore() {
         threads.append(t)
     }
     check(threads.count == cores, "a spinner for every core that runs threads", got: UInt64(threads.count))
+    _ = ath_xchg32(address(of: &spinnersStarted), UInt32(threads.count))
     while true {
         let done = ath_load32(address(of: &spinnersDone))
         if Int(done) >= threads.count { break }
