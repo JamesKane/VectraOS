@@ -54,6 +54,8 @@ final class Mount {
 
 public final class Namespace {
   var mounts: [Mount] = []
+  /// A mount keeps one session and a call takes it for its length, so calls on a mount (from any thread of the program) run one at a time.
+  let gate = Lock()
 
   public init() {}
 
@@ -115,6 +117,7 @@ public final class Namespace {
   /// once, and `body` runs on the new one.
   func with<R: ~Copyable>(_ mount: Mount, _ body: (inout NodeIPC.NodeClient) throws(NodeIPC.NodeClient.Failure) -> R) throws(NamespaceError) -> R {
     var again = true
+    gate.lock(); defer { gate.unlock() }
     while true {
       try session(mount)
       var client = mount.client.take()!

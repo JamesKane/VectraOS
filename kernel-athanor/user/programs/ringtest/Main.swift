@@ -117,6 +117,7 @@ func run() throws {
     let tree = world.tree
     let endpoint = try Endpoint.create()
     let cap = try endpoint.copy(Rights.call | Rights.grant)
+    let mounted = try endpoint.copy(Rights.call | Rights.grant)
     let raw = endpoint.release()
     let thread = try Thread.spawn { serve(world, endpoint: raw) }
     _ = thread.release()
@@ -246,6 +247,27 @@ func run() throws {
         for _ in 0..<4 { _ = try stream.read(offset: 0, max: NodeFile.preferredIO) }
     } catch { check("a stream's reads", false) }
     check("a stream stays on messages", !stream.onRing)
+
+    // A namespace's mount keeps one session, and several threads of a program (Radharc's desk and its grants) call through it at once.
+    let ns = Namespace()
+    try ns.mount(mounted, at: "/t")
+    let done = try Counter.create()
+    let bad = Locked<Int>(0)
+    var t = 0
+    while t < 3 {
+        let worker = try Thread.spawn {
+            var n = 0
+            while n < 100 {
+                if (try? ns.stat("/t/status")) == nil { bad.withLock { $0 += 1 } }
+                n += 1
+            }
+            try? done.add(1)
+        }
+        _ = worker.release()
+        t += 1
+    }
+    try done.wait(until: 3)
+    check("three threads' calls through one namespace mount all answer (\(bad.withLock { $0 }) failed)", bad.withLock { $0 } == 0)
 
     // Pairs go with their sessions.
     check("several pairs are attached now", tree.ringCount >= 2)
