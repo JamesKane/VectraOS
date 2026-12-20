@@ -169,6 +169,21 @@ func run(_ startup: UInt64) throws(Status) -> UInt64 {
         var seconds: Int64 = 0
         for b in (args.first ?? "0").utf8 { guard b >= 48, b <= 57 else { say("usage: sleep seconds\n"); return 1 }; seconds = seconds * 10 + Int64(b - 48) }
         sleep(until: Clock.monotonic() + seconds * 1_000_000_000)
+    case "trace":                                                  // trace SECONDS DIR [hz N] [pages N]: the kernel's samples of what runs
+        guard args.count >= 2, let seconds = Int64(args[0]), seconds >= 0 else { say("usage: trace seconds dir [hz n] [pages n]\n"); return 1 }
+        let dir = absolute(args[1], pwd)
+        var line = "start"
+        for a in args.dropFirst(2) { line += " " + a }
+        do throws(FSError) { try FS.writeNode("/svc/launcher/trace/ctl", Array(line.utf8)) } catch { fail("trace: start", error); return 1 }
+        say("trace: recording\n")
+        sleep(until: Clock.monotonic() + seconds * 1_000_000_000)
+        do throws(FSError) { try FS.writeNode("/svc/launcher/trace/ctl", Array("stop".utf8)) } catch { fail("trace: stop", error); return 1 }
+        for (from, to) in [("kernel.trace", "kernel.trace"), ("procs", "procs")] {
+            let data: [UInt8]
+            do throws(FSError) { data = try contents("/svc/launcher/trace/" + from) } catch { fail("/svc/launcher/trace/" + from, error); return 1 }
+            do throws(FSError) { try FS.writeFile(dir + "/" + to, data) } catch { fail(dir + "/" + to, error); return 1 }
+        }
+        say("trace: copied to " + dir + "\n")
     default:
         say(name + ": not a command\n")
         return 1

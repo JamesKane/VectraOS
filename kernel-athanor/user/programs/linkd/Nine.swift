@@ -46,7 +46,12 @@ final class NineLink: @unchecked Sendable {
         var tag = NineP.noTag
         if fcall.type != FcallType.tversion { tag = nextTag; nextTag = nextTag == 0xfffe ? 1 : nextTag + 1 }
         guard let bytes = Message(tag: tag, fcall).encode() else { throw .link }
-        do throws(Status) { try console.send(bytes) } catch { throw .link }
+        var sent = 0                                                                  // the console takes 4096 bytes at a time; the link is a byte stream
+        while sent < bytes.count {
+            let n = min(4096, bytes.count - sent)
+            do throws(Status) { try console.send(Array(bytes[sent..<(sent + n)])) } catch { throw .link }
+            sent += n
+        }
         while true {
             if buffer.count >= 4, let size = Message.size(Array(buffer.prefix(4))) {
                 if size > Int(msize) + 64 { throw .link }

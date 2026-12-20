@@ -137,6 +137,7 @@ func userbootSelfTest() {
     abiMode = 0
     Crucible.activateBoot()
     let state = Domain.state(dom), code = Domain.exitCode(dom), live = Domain.liveThreads(dom)
+    Sample.stop()
     Log.unshare()
     FrameTable.free(frameMem)
     SchedContext.release(sched)

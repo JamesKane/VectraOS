@@ -66,7 +66,10 @@ enum Kernel {
 
     static func enter(core: Int, cause: Cause, frame: UInt64) -> Resume {
         let cur = Scheduler.current(core)
-        if case .tick = cause { expire(core) }
+        if case .tick = cause {
+            if cur != 0 { Sample.tick(core: core, domain: Thread.domain(cur), thread: cur, frame: frame) }
+            expire(core)
+        }
         if cur != 0, Thread.killed(cur) { return end(core, cur, frame, code: killedExit) }
         if case .tick = cause, Thread.stopCount(cur) > 0 {                                              // stopped while it ran: back to the queue, where it is parked
             copy(from: frame, to: Thread.registers(cur))
@@ -126,6 +129,7 @@ enum Kernel {
             }
             Crucible.setResult(frame, 0, UInt64(r.status.rawValue)); Crucible.setResult(frame, 1, r.r1)
             Crucible.setResult(frame, 2, r.r2); Crucible.setResult(frame, 3, r.r3)
+            if sampleForced { sampleForced = false; Sample.tick(core: core, domain: Thread.domain(cur), thread: cur, frame: frame, force: true) }
             return .resume
         }
     }

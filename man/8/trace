@@ -1,21 +1,23 @@
 page trace 8
 summary profile the machine: the kernel's samples of what runs
-src shell/scripts/trace
+src kernel-athanor/user/programs/commands/Main.swift kernel-athanor/user/programs/launcher/Trace.swift kernel-athanor/kernel/core/Sample.swift
 keys trace profile sample samples cpu time where flame
 
 # SYNOPSIS
 
 ```usage
-trace seconds dir [hz n] [pages n] [category ...]
+trace seconds dir [hz n] [pages n]
 ```
 
 # DESCRIPTION
 
 `trace` records the kernel's samples of what each CPU runs for <seconds>, then copies the recording to <dir>: `kernel.trace`, the kernel's trace (trace(6)), and `procs`, the processes it saw and where their code is mapped.
-The words after <dir> are proc(4)'s `start` command's: `hz` the samples a second (1000 by default), `pages` how much each CPU keeps (512 pages, 65,536 records, by default), and each <category> the kernel's other records to keep as well (`sched`, `irq`, `vm`, `ipc`, `futex`, `syscall`).
+The words after <dir> are: `hz` the samples a second on each CPU (1000 by default, up to 20,000), and `pages` how many pages each CPU keeps (the most that fit in 512 pages in all, 127 on four CPUs, by default).
 It makes <dir> if it isn't there.
 
-It is an rc script over `/proc/trace/ctl`: it writes `start` and its words, prints `trace: recording`, sleeps (sleep(1)), writes `stop`, copies the two files and prints `trace: copied to <dir>`.
+It writes `start` and its words to the launcher's `/svc/launcher/trace/ctl`, prints `trace: recording`, sleeps, writes `stop`, copies the two files and prints `trace: copied to <dir>`.
+While recording, the kernel's timer tick on each CPU that is running a thread writes that thread's program counter, its time, and its thread id (the task number, a domain's number plus one, shifted left 12 bits, and the thread's number) as one record into that CPU's ring of a region in memory (trace(6)); that region is `kernel.trace`.
+`start` and `stop` each leave one sample, the caller's, so a recording of an idle machine still holds records.
 
 In a cpu(8) session <dir> is typically under `/mnt/term`, on the dev machine, where `vx trace profile` (vx-trace(1)) names the samples from the build and counts them by process and by function; `vx remote trace` (vx-remote(1)) does both in one step.
 
@@ -35,18 +37,23 @@ trace: copied to /mnt/term/root/prof
 
 # FILES
 
-: `/proc/trace/ctl`, `/proc/trace/kernel.trace`, `/proc/trace/procs`
-  proc(4)'s trace.
+: `/svc/launcher/trace/ctl`
+  Takes `start [hz n] [pages n]` and `stop`.
+: `/svc/launcher/trace/kernel.trace`, `/svc/launcher/trace/procs`
+  The recording as trace(6) writes it, and the processes running while it was made: `sampling hz`, then for each a line `process task task name` and a line `map task base size offset file` for each executable segment of its program in the boot image.
+  A recording stays readable until the next `start`.
 
 # SEE ALSO
 
-proc(4), vx-trace(1), vx-remote(1), sleep(1), trace(6)
+launcher(4), vx-trace(1), vx-remote(1), sleep(1), trace(6)
 
 # DIAGNOSTICS
 
-Given fewer than two arguments it prints its usage and exits `usage`; it exits `start` when proc refuses the start command (a word it doesn't know, or the kernel can't make rings), `stop`, `mkdir` or `copy` when that step fails.
+Given fewer than two arguments it prints its usage; it fails with `trace: start` when the launcher refuses the start command (a word it doesn't know, a rate or size out of range, or no memory), and with the name of the file it could not read or write.
 
 # BUGS
 
-A recording is held in memory on the node, each CPU's ring and then the whole file: its pages times 5 KiB per CPU, twice.
-The rings keep the first records and drop the rest once full: a long or busy recording needs more pages, which `vx trace profile` says when it is short.
+Only a thread running user code is sampled: an idle CPU has no timer running and the kernel runs with interrupts masked, so there are no kernel or idle samples and no categories besides the samples.
+A CPU's ring keeps its first records and drops the rest once full, so a long or busy recording needs more pages; `vx trace profile` says when it is short.
+A tick that finds other threads waiting ends the running thread's slice early, so rates above 1 kHz change how the machine schedules.
+A program the launcher didn't start (those rc and linkd start) is named only by its task number.

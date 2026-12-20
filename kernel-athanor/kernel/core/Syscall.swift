@@ -48,6 +48,13 @@ enum Syscall {
                     return SyscallResult(status: s, r1: UInt64(kind.rawValue), r2: UInt64(rights.bits), r3: pages | flags << 60)
                 }
             }
+            if s == .ok, kind == .domain {                         // a Domain also says which it is: its index + 1 (the task of a trace id)
+                let (rs, e) = CapTable.resolve(table, h, kind: .domain, need: Rights(bits: 0), arena: arena)
+                if rs == .ok, let e {
+                    defer { Arena.unpin(arena(.domain), e.index) }
+                    return SyscallResult(status: s, r1: UInt64(kind.rawValue), r2: UInt64(rights.bits), r3: Domain.selfIndex(Arena.data(arena(.domain), e.index)) + 1)
+                }
+            }
             return SyscallResult(status: s, r1: UInt64(kind.rawValue), r2: UInt64(rights.bits))
         case .memCreate:
             return memCreate(table, arena, pages: a0, flags: a1, max: a2, pager: a3, authority: Domain.authority(domain))

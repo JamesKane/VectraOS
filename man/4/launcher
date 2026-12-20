@@ -31,6 +31,8 @@ The launcher's tree, mounted by a manifest as `launcher`:
 - `status` is a line for each service: its name, `running`, `ended`, `failed` or `idle` (an app not started), and how many times it has started.
 - `apps` is a line for each app, a service whose manifest says `app LABEL`: its name, the label, `running` or `stopped`, and `app`, apart by tabs.
   The launcher does not start an app with the others.
+- `trace/ctl`, `trace/kernel.trace` and `trace/procs` are the kernel's sampler (trace(8)): `ctl` takes `start [hz N] [pages N]` and `stop`; `kernel.trace` is the recording, in trace(6)'s format, and `procs` names the programs the launcher started and where their code is mapped in the boot image.
+  A recording stays readable until the next `start`.
 - `ctl` takes one command a write.
   `kill SERVICE` ends the service's domain, and its restart policy then applies.
   `start APP` starts an app that is not running; it is refused for a service that is not an app.

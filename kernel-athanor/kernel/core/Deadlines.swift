@@ -126,6 +126,7 @@ extension Deadlines {
         var at = sliceEnd(core)
         let d = earliest(core)
         if d != 0, at == 0 || d < at { at = d }
+        if Scheduler.current(core) != 0 { let n = Sample.next(core); if n != 0, at == 0 || n < at { at = n } }          // the sampler's next tick, while a thread runs
         if at == 0 { Crucible.stopTimer() } else { Crucible.armTimer(atNanoseconds: at) }
     }
 }

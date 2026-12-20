@@ -122,6 +122,10 @@ final class Launch {
     /// The images a warm boot takes from the tree (`warm/kernel`, `warm/bootfs`): lazily filled Memory mapped here, and how much of each was written.
     var warmKernel: (at: UInt64, size: UInt64) = (0, 0)
     var warmBootfs: (at: UInt64, size: UInt64) = (0, 0)
+    var traceMemory: UInt64 = 0         // the sampler's region (Memory handle), mapped read only at traceAt
+    var traceAt: UInt64 = 0
+    var traceSize: UInt64 = 0
+    var traceHz: UInt64 = 0
     var crashes: [String] = []          // the records of the faults, the last 32, oldest first
     var crashCount = 0
     var bootfs: Bootfs
@@ -387,6 +391,10 @@ extension Launch {
         })
         _ = view.text("crash", read: { self.lock.withLock { self.crashes.joined(separator: "\n") } })
         _ = view.text("ctl", read: { "" }, write: { text throws(NodeError) in try self.control(text) })
+        _ = view.directory("trace")
+        _ = view.text("trace/ctl", read: { "" }, write: { text throws(NodeError) in try self.traceControl(text) })
+        _ = view.device("trace/kernel.trace", size: { self.lock.withLock { self.traceSize } }, read: { offset, count in self.traceRegion(offset, count) }, write: nil)
+        _ = view.text("trace/procs", read: { self.traceProcesses() })
         _ = view.directory("warm")
         _ = view.device("warm/kernel", size: { self.lock.withLock { self.warmKernel.size } }, read: { _, _ in [] },
                         write: { offset, data in self.receive(&self.warmKernel, limit: 64 << 20, offset, data) })

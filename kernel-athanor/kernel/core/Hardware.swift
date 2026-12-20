@@ -416,11 +416,13 @@ extension Hardware {
 // A Trap is a scoped call to firmware: a closed set of functions, fixed at mint by a bit mask, never a raw firmware id.
 //     function 0 PROBE (arm64: the PSCI version; amd64: the ACPI RSDP)   1 SYSTEM_RESET   2 SYSTEM_OFF (a reset or off that works does not return)
 //     3 WARM_BOOT(request): replace the running kernel and bootfs with ones in the caller's memory (core/WarmBoot.swift); does not return when it works
+//     4 TRACE(memory, hz) -> the cores: turn the kernel's sampler on, into the Memory (trace(6)'s region; it needs MAP_READ and MAP_WRITE, every page present),
+//       at `hz` samples a second on each core; memory 0 turns it off. Both answer with the number of cores, and leave one sample, the call's own.
 //     lease op 12 TRAP(lease, mask) -> trap handle (GRANT, DESTROY, INSPECT, INVOKE); the lease needs MANAGE and to be Held
 //     lease op 13 TRAP_CALL(trap, function) -> the function's value; a function outside the mask is `noRights`, a lease past Held `revoked`
 // The arena data word is the mask; the owner word's high half the lease's index + 1, as for windows, lines and streams.
 extension Hardware {
-    static let trapFunctions: UInt64 = 4
+    static let trapFunctions: UInt64 = 5
 
     static func trap(_ table: UInt64, _ arena: (Kind) -> UInt64, domain: UInt64, op: UInt64, _ a1: UInt64, _ a2: UInt64, _ a3: UInt64, _ a4: UInt64) -> SyscallResult {
         if op == 12 {
@@ -452,7 +454,35 @@ extension Hardware {
             let r = Crucible.firmware(3, staged.control, 0)                           // does not return when it works
             return SyscallResult(status: r.status, r1: r.value)
         }
+        if a2 == 4 { return sampler(table, arena, memory: a3, hz: a4) }
         let r = Crucible.firmware(a2, a3, a4)
         return SyscallResult(status: r.status, r1: r.value)
+    }
+
+    private static func sampler(_ table: UInt64, _ arena: (Kind) -> UInt64, memory: UInt64, hz: UInt64) -> SyscallResult {
+        let cores = UInt64(Scheduler.coreCount)
+        if memory == 0 { Sample.stop(); Sample.askForPoint(); return SyscallResult(status: .ok, r1: cores) }
+        let need = Rights(bits: Rights.mapRead.bits | Rights.mapWrite.bits)
+        let (ms, me) = CapTable.resolve(table, Handle(raw: memory), kind: .memory, need: need, arena: arena)
+        guard ms == .ok, let me else { return SyscallResult(status: ms) }
+        defer { Arena.unpin(arena(.memory), me.index) }
+        let data = Arena.data(arena(.memory), me.index)
+        let header = MemoryObject.header(data), pages = MemoryObject.pages(data)
+        guard pages <= Sample.maxPages, !Sample.on else { return SyscallResult(status: .invalid) }
+        var frames = InlineArray<512, UInt64>(repeating: 0)
+        var p: UInt64 = 0
+        while p < pages {
+            guard CorePages.writable(header, p) != 0 else { return SyscallResult(status: .noMemory) }
+            frames[Int(p)] = Streams.deviceAddress(header, p)
+            p += 1
+        }
+        let gen = me.objectGeneration
+        guard Arena.retain(arena(.memory), me.index, generation: gen) else { return SyscallResult(status: .revoked) }
+        guard Sample.start(frames: frames, pages: pages, hz: hz, cores: Int(cores), holding: (me.index, gen)) else {
+            Arena.release(arena(.memory), me.index, generation: gen)
+            return SyscallResult(status: .invalid)
+        }
+        Sample.askForPoint()
+        return SyscallResult(status: .ok, r1: cores)
     }
 }
