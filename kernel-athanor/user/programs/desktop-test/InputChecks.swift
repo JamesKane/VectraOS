@@ -10,6 +10,35 @@ func inside(_ a: RadharcIPC.Area, _ x: Int, _ y: Int) -> Bool {
   x >= Int(a.x) && y >= Int(a.y) && x < Int(a.x) + Int(a.width) && y < Int(a.y) + Int(a.height)
 }
 
+/// Whether a click at (x, y) may land on `e`: for a decorated window its frame (the border, and the tab above), taken twice the scene's
+/// size so a theme's larger frame is inside it too. A panel is undecorated, but sizes itself to what it shows and grows down from where
+/// it is (Deskbar by a row when a window opens, which it hears of after the list has it; the slips' panel by a slip): all of its columns
+/// below its top, so a point chosen from the list is still free at the click.
+func mayTake(_ e: RadharcIPC.WindowEntry, _ x: Int, _ y: Int) -> Bool {
+  let a = e.area
+  if e.desktop { return inside(a, x, y) }
+  if e.panel { return x >= Int(a.x) && x < Int(a.x) + Int(a.width) && y >= Int(a.y) }
+  let side = 2 * Scene.border, top = 2 * (Scene.tabHeight + Scene.border)
+  return x >= Int(a.x) - side && y >= Int(a.y) - top && x < Int(a.x) + Int(a.width) + side && y < Int(a.y) + Int(a.height) + side
+}
+
+/// A point in window `id`'s content that no window above it may take (the list is bottom to top: the slips' panel and the drawer are in
+/// it), scanned from its top left; nil if every one is covered.
+func uncoveredPoint(_ list: [RadharcIPC.WindowEntry], _ id: UInt32) -> (Int, Int)? {
+  guard let i = list.firstIndex(where: { $0.id == id }) else { return nil }
+  let a = list[i].area, above = list[(i + 1)...]
+  var y = Int(a.y) + 6
+  while y < Int(a.y) + Int(a.height) - 6 {
+    var x = Int(a.x) + 6
+    while x < Int(a.x) + Int(a.width) - 6 {
+      if !above.contains(where: { mayTake($0, x, y) }) { return (x, y) }
+      x += 8
+    }
+    y += 8
+  }
+  return nil
+}
+
 /// Moves the pointer to (x, y) and presses and releases the button there; false if the pointer didn't get there.
 func clickAt(_ ns: Namespace, _ x: Int, _ y: Int) -> Bool {
   let p = statusNumbers(ns, "pointer")
@@ -32,21 +61,29 @@ func chord(_ modifier: String, _ key: String) {
 }
 
 func inputChecks(_ ns: Namespace, _ windows: inout RadharcIPC.WindowsClient) {
-  // Focus by click: the window beneath is clicked where the one on top doesn't cover it.
+  // Focus by click: the window beneath is clicked where nothing above it may take the click: not About VectraOS on top of it, nor a
+  // panel (Deskbar and the slips' panel stay above every window, and grow as they will).
   if let under = entry(&windows, "Inspector"), let over = entry(&windows, "About VectraOS") {
     try? windows.top(id: under.id)
     try? windows.top(id: over.id)
     appsCheck(until { entry(&windows, "About VectraOS")?.focused == true }, "About VectraOS: focused once raised")
-    var at: (Int, Int)? = nil
-    for (dx, dy) in [(6, 6), (Int(under.area.width) - 6, 6), (6, Int(under.area.height) - 6)] {
-      if !inside(over.area, Int(under.area.x) + dx, Int(under.area.y) + dy) { at = (Int(under.area.x) + dx, Int(under.area.y) + dy); break }
-    }
+    let at = uncoveredPoint((try? windows.entries()) ?? [], under.id)
     if let (x, y) = at {
       appsCheck(clickAt(ns, x, y), "the pointer reaches Inspector's corner")
-      appsCheck(until { entry(&windows, "Inspector")?.focused == true }, "a click in Inspector focuses it")
+      let focused = until { entry(&windows, "Inspector")?.focused == true }
+      if !focused {
+        Log.write("athanor: apps-test: clicked Inspector at \(x) \(y)\n")
+        for e in ((try? windows.entries()) ?? []) {
+          Log.write("athanor: apps-test: listed \(e.id) '\(e.title)' at \(e.area.x) \(e.area.y) \(e.area.width) \(e.area.height)\n")
+        }
+      }
+      appsCheck(focused, "a click in Inspector focuses it")
       appsCheck(entry(&windows, "About VectraOS")?.focused == false, "and About VectraOS no longer has the focus")
     } else {
-      appsCheck(false, "Inspector has a corner About VectraOS doesn't cover")
+      for e in ((try? windows.entries()) ?? []) {
+        Log.write("athanor: apps-test: listed \(e.id) '\(e.title)' at \(e.area.x) \(e.area.y) \(e.area.width) \(e.area.height)\n")
+      }
+      appsCheck(false, "Inspector has a point no window above it covers")
     }
   }
   // Keys to the focused window: vt echoes what is typed, judged by its pixels. Its content, every other pixel, is read from a complete
