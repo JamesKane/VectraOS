@@ -29,7 +29,7 @@ ringtest checks:
   The client's peak of entries in flight at once equals the slots it asked for, and the server found several ready in one pass.
   These are counts of entries, not times.
 : a half that does not hold together
-  A data area not at a page, a region smaller than the half says, a slot count that is not a power of two, a region that can be resized, a header nobody formatted: each is `invalid`.
+  A data area not at a page, one over 4 MiB (the most a server makes for a client), a region smaller than the half says, a slot count that is not a power of two, a region that can be resized, a header nobody formatted: each is `invalid`.
   An entry that names more than the data area, or an operation not known, is answered `invalid` in its completion.
 : a file's reads and writes
   The first full read is a message and the second attaches; reads ahead run to the end of the file and stop there; writes go behind and are all there at `finish`; a read after writes sees them; a write that fails is said by a later call or by `finish`, and the file goes on; a file whose channel already has a pair stays on messages; a stream stays on messages.

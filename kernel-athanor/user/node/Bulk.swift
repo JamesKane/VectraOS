@@ -30,8 +30,8 @@ public enum NodeBulk {
   public static let read: UInt32 = 1
   public static let write: UInt32 = 2
   static let page = 4096
-  /// The most data area a side may ask for, and the most entries.
-  static let maxData = 1 << 30
+  /// The most data area a side may ask for (a server makes its own as large, eagerly), and the most entries.
+  static let maxData = 4 << 20
   static let maxSlots = 256
 
   /// Where a region's data area begins: after the ring's slots, at a page. Nil for a ring that can't be.

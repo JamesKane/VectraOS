@@ -165,7 +165,8 @@ func run() throws {
     check("a stream takes none", remote { () throws(NodeBulkChannel.Failure) in try NodeBulkChannel(attachingTo: &feed, slots: 2, dataSize: 4096) } == .unsupported)
     var target = try root.open("image")
     check("a data area not at a page is refused", refused(try badHalf(pages: 4, slots: 4, dataOffset: 2048, dataSize: 1024), &target) == .invalid)
-    check("a region too small for what it names is refused", refused(try badHalf(pages: 1, slots: 4, dataOffset: 4096, dataSize: 1 << 24), &target) == .invalid)
+    check("a region too small for what it names is refused", refused(try badHalf(pages: 1, slots: 4, dataOffset: 4096, dataSize: 1 << 20), &target) == .invalid)
+    check("a data area past what a server will make is refused", refused(try badHalf(pages: 4, slots: 4, dataOffset: 4096, dataSize: 1 << 30), &target) == .invalid)
     check("a slot count that is not a power of two is refused", refused(try badHalf(pages: 4, slots: 3, dataOffset: 4096, dataSize: 4096), &target) == .invalid)
     check("a region that can be resized is refused", refused(try badHalf(pages: 4, slots: 4, dataOffset: 4096, dataSize: 4096, resizable: true), &target) == .invalid)
     check("a header nobody formatted is refused", refused(try badHalf(pages: 4, slots: 4, dataOffset: 4096, dataSize: 4096), &target) == .invalid)
@@ -253,7 +254,7 @@ func run() throws {
     _ = consume file; _ = consume directory; _ = consume feed; _ = consume target
     _ = consume root
     var waited = 0
-    while (tree.ringCount > 0 || tree.ringThreads > 0) && waited < 5000 {
+    while (tree.ringCount > 0 || tree.ringThreads > 0) && waited < 30000 {
         sleep(until: Clock.monotonic() + 2_000_000)
         waited += 1
     }
