@@ -131,8 +131,8 @@ func run() throws(Status) -> UInt64 {
     try Stream.detach(stream, memory, length: 8192)
     Log.write("athanor: hwprobe: edu moved 64 bytes through a Stream to its buffer and back\n")
 #endif
-    // A resizable Memory (eager, 2 pages, up to 4) cannot shrink while a Stream holds any of its pages, nor be attached past its size.
-    let grows = sys(Call.memCreate, 2, 1 | 4, 4, 0)
+    // A resizable Memory (zero-filled: resizable is not eager; 2 pages, up to 4) cannot shrink while a Stream holds any of its pages, nor be attached past its size.
+    let grows = sys(Call.memCreate, 2, 4, 4, 0)
     guard grows.status == 0 else { return 23 }
     let growing = Handle(raw: grows.r1)
     guard (try? Stream.attach(stream, growing, length: 12288, addresses: list)) == nil else { return 24 }    // past its 2 pages

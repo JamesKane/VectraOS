@@ -1,7 +1,8 @@
 // [BM] conformance: the ABI's rules, checked from EL0 on whichever arch runs it, by count (the controls in CMake expect one fewer). It is the
 // kernel conformance suite for the calls: every handle-taking call refuses a null, a stale and a wrong-kind handle in the order bad handle, no rights,
 // invalid; memory (map, protect, unmap, resize, limits) leaks no frame it can see; endpoints, signals and wait sets poll and time out; address waits
-// refuse a changed word; domains end with their code. Nothing here is timed.
+// refuse a changed word; domains end with their code; scheduling contexts are configured, read and bound, and a thread yields. Nothing here
+// is timed.
 import Sys
 
 nonisolated(unsafe) var passed = 0
@@ -25,7 +26,8 @@ func handleCalls(_ h: UInt64) -> [(StaticString, UInt64)] {
      ("vm_map", sys(Call.vmMap, h, h, 0, 4096, 0, Prot.read).status), ("thread_start", sys(Call.threadStart, h).status), ("thread_info", sys(Call.threadInfo, h).status),
      ("badge_mint", sys(Call.badgeMint, h, 1).status), ("signal_raise", sys(Call.signalRaise, h, 1).status), ("signal_wait", sys(Call.signalWait, h, 1, 1).status),
      ("waitset_watch", sys(Call.waitsetWatch, h, h, 1, 1).status), ("domain_kill", sys(Call.domainKill, h, 0).status), ("fault_bind", sys(Call.faultBind, h, h).status),
-     ("domain_info", sys(Call.domainInfo, h).status), ("ipc_call", sys(Call.ipcCall, h, 0, 0, 0, 0).status)]
+     ("domain_info", sys(Call.domainInfo, h).status), ("ipc_call", sys(Call.ipcCall, h, 0, 0, 0, 0).status),
+     ("sched_info", sys(Call.sched, SchedOp.info, h).status), ("sched_bind", sys(Call.sched, SchedOp.bind, h, h).status)]
 }
 
 func precedence() throws(Status) {
@@ -188,8 +190,119 @@ func budgets() {
     check(true, "a budgeted thread ran past its first period's budget: the budget was refilled")
 }
 
+// sched (call 36): CONFIGURE, INFO, BIND and YIELD, the rights each needs, and what each does that a program can see.
+func w1(_ kind: UInt64, _ priority: UInt64, _ quantum: UInt64) -> UInt64 { kind | priority << 8 | quantum << 32 }
+func w2(_ budget: UInt64, _ period: UInt64) -> UInt64 { budget | period << 32 }
+
+nonisolated(unsafe) var boundGate: UInt32 = 0
+nonisolated(unsafe) var boundDone: UInt32 = 0
+func spinWhenLet(_ arg: UInt64) {
+    while ath_load32(address(of: &boundGate)) == 0 { _ = sys(Call.addrWait, address(of: &boundGate), 0, 0, 0) }
+    let end = Clock.monotonic() + 20_000_000
+    while Clock.monotonic() < end {}
+    _ = ath_xchg32(address(of: &boundDone), 1)
+    _ = sys(Call.addrWake, address(of: &boundDone), 1)
+}
+
+func scheduling() {
+    let made = sys(Call.schedCreate, 0, 5, 2, 0, 0)
+    expect(made.status, S.ok, "a SchedContext to configure")
+    guard made.status == S.ok else { return }
+    let s = made.r1
+    var i = sys(Call.sched, SchedOp.info, s)
+    check(i.status == S.ok && i.r1 == w1(0, 5, 2) && i.r2 == 0 && i.r4 == 0, "sched INFO says what sched_create made", got: i.r1)
+    expect(sys(Call.sched, SchedOp.configure, s, w1(1, 9, 3), w2(4, 8)).status, S.ok, "sched CONFIGURE")
+    i = sys(Call.sched, SchedOp.info, s)
+    check(i.status == S.ok && i.r1 == w1(1, 9, 3) && i.r2 == w2(4, 8), "sched INFO says what CONFIGURE set", got: i.r1)
+    check(Int64(bitPattern: i.r3) <= 4, "a context given a budget has at most that budget", got: i.r3)
+    expect(sys(Call.sched, SchedOp.configure, s, w1(0, 9, 3), w2(2, 8)).status, S.ok, "CONFIGURE to a smaller budget")
+    i = sys(Call.sched, SchedOp.info, s)
+    check(Int64(bitPattern: i.r3) <= 2, "a smaller budget cuts what remains", got: i.r3)
+    expect(sys(Call.sched, SchedOp.configure, s, w1(0, 9, 3), w2(8, 8)).status, S.ok, "CONFIGURE to a larger budget")
+    i = sys(Call.sched, SchedOp.info, s)
+    check(Int64(bitPattern: i.r3) <= 2, "a larger budget is no refill", got: i.r3)
+    expect(sys(Call.sched, SchedOp.configure, s, w1(0, 9, 0), 0).status, S.invalid, "CONFIGURE refuses a quantum of 0")
+    expect(sys(Call.sched, SchedOp.configure, s, w1(0, 9, 1), w2(3, 0)).status, S.invalid, "CONFIGURE refuses a budget without a period")
+    expect(sys(Call.sched, SchedOp.configure, s, w1(0, 9, 1) | 1 << 16, 0).status, S.invalid, "CONFIGURE refuses bits 16 to 31 of w1")
+    expect(sys(Call.sched, SchedOp.configure, s, w1(2, 9, 1), 0).status, 0x06, "CONFIGURE to the Deadline kind is unsupported")
+    expect(sys(Call.sched, 9, s).status, S.invalid, "an unknown sched op is invalid")
+    i = sys(Call.sched, SchedOp.info, s)
+    check(i.r1 == w1(0, 9, 3) && i.r2 == w2(8, 8), "a refused CONFIGURE changes nothing", got: i.r1)
+    // Rights: CONFIGURE needs MANAGE, INFO INSPECT, BIND the context's BIND and the thread's MANAGE. The context a program's parent gave it
+    // (BIND and GRANT) is not the program's to change.
+    let inspectOnly = sys(Call.capCopy, s, 1 << 2), bindOnly = sys(Call.capCopy, s, 1 << 8)
+    check(inspectOnly.status == S.ok && bindOnly.status == S.ok, "copies of a context with fewer rights")
+    expect(sys(Call.sched, SchedOp.configure, inspectOnly.r1, w1(0, 9, 1), 0).status, S.noRights, "CONFIGURE needs MANAGE")
+    expect(sys(Call.sched, SchedOp.info, inspectOnly.r1).status, S.ok, "INFO with INSPECT alone")
+    expect(sys(Call.sched, SchedOp.info, bindOnly.r1).status, S.noRights, "INFO needs INSPECT")
+    expect(sys(Call.sched, SchedOp.configure, Process.sched, w1(0, 200, 1), 0).status, S.noRights, "a program cannot change the context its parent gave it")
+    expect(sys(Call.sched, SchedOp.info, Process.own).status, S.badHandle, "INFO wants a SchedContext")
+    // BIND: a thread made under this program's context, bound to a budgeted one before it runs, is throttled by that one's budget.
+    let budgeted = sys(Call.schedCreate, 0, 5, 1, 1, 4)                                            // 1 tick in 4
+    expect(budgeted.status, S.ok, "a budgeted SchedContext to bind to")
+    let t = startThread(spinWhenLet, 0)
+    check(t != 0, "a thread to bind")
+    guard budgeted.status == S.ok, t != 0 else { return }
+    let noManage = sys(Call.capCopy, t, 1 << 2 | 1 << 8)                                          // INSPECT and START
+    expect(sys(Call.sched, SchedOp.bind, noManage.r1, budgeted.r1).status, S.noRights, "BIND needs MANAGE on the thread")
+    expect(sys(Call.sched, SchedOp.bind, t, inspectOnly.r1).status, S.noRights, "BIND needs BIND on the context")
+    expect(sys(Call.sched, SchedOp.bind, budgeted.r1, budgeted.r1).status, S.badHandle, "BIND wants a thread")
+    expect(sys(Call.sched, SchedOp.bind, t, t).status, S.badHandle, "BIND wants a SchedContext")
+    expect(sys(Call.sched, SchedOp.bind, t, bindOnly.r1).status, S.ok, "BIND with the context's BIND alone")
+    expect(sys(Call.sched, SchedOp.bind, t, budgeted.r1).status, S.ok, "BIND to the budgeted context")
+    _ = ath_xchg32(address(of: &boundGate), 1)
+    _ = sys(Call.addrWake, address(of: &boundGate), 1)
+    while ath_load32(address(of: &boundDone)) == 0 { _ = sys(Call.addrWait, address(of: &boundDone), 0, 0, 0) }
+    let after = sys(Call.sched, SchedOp.info, budgeted.r1)
+    check(after.status == S.ok && after.r4 > 0, "the bound thread ran under its new context's budget and was throttled", got: after.r4)
+    var state = sys(Call.threadInfo, t)
+    while state.status == S.ok, state.r1 != 4 { yieldSlice(); state = sys(Call.threadInfo, t) }
+    expect(sys(Call.sched, SchedOp.bind, t, budgeted.r1).status, S.invalid, "BIND of an ended thread is invalid")
+    // YIELD: the caller goes to the back of its level and runs on; it takes no handle.
+    expect(sys(Call.sched, SchedOp.yield).status, S.ok, "YIELD")
+    for h in [noManage.r1, t, budgeted.r1, inspectOnly.r1, bindOnly.r1, s] { _ = sys(Call.capClose, h) }
+}
+
+// The deadline queue has no capacity: more timed waits than the 80 a core once held all block, and each ends as its wait does (here a raise),
+// never `limit`. (Where the kernel places them is its own; the host test DeadlineTests holds many on one core.)
+let timedWaiters = 100
+nonisolated(unsafe) var waitersReady: UInt32 = 0
+nonisolated(unsafe) var waitersDone: UInt32 = 0
+nonisolated(unsafe) var waitersWrong: UInt32 = 0
+func timedWaiter(_ signal: UInt64) {
+    _ = ath_add32(address(of: &waitersReady), 1)
+    let r = sys(Call.signalWait, signal, 1, UInt64(Clock.monotonic()) + 60_000_000_000)
+    if r.status != S.ok { _ = ath_add32(address(of: &waitersWrong), 1) }
+    _ = ath_add32(address(of: &waitersDone), 1)
+    _ = sys(Call.addrWake, address(of: &waitersDone), 1)
+}
+func manyTimedWaits() {
+    var signals: [UInt64] = [], threads: [UInt64] = []
+    var k = 0
+    while k < timedWaiters {
+        let sig = sys(Call.signalCreate)
+        guard sig.status == S.ok else { break }
+        signals.append(sig.r1)
+        let t = startThread(timedWaiter, sig.r1, pages: 4)
+        guard t != 0 else { break }
+        threads.append(t)
+        k += 1
+    }
+    check(threads.count == timedWaiters, "100 threads that wait with a deadline", got: UInt64(threads.count))
+    while ath_load32(address(of: &waitersReady)) < UInt32(threads.count) { yieldSlice() }
+    for sig in signals { _ = sys(Call.signalRaise, sig, 1) }
+    while true {
+        let done = ath_load32(address(of: &waitersDone))
+        if done >= UInt32(threads.count) { break }
+        _ = sys(Call.addrWait, address(of: &waitersDone), UInt64(done), 0, 0)
+    }
+    expect(UInt64(ath_load32(address(of: &waitersWrong))), 0, "every timed wait of 100 blocked and ended with its raise, none refused")
+    for h in threads { _ = sys(Call.capClose, h) }
+    for h in signals { _ = sys(Call.capClose, h) }
+}
+
 func run() throws(Status) -> UInt64 {
-    try precedence(); loadWords(); try memory(); outOfMemory(); try ipc(); try life(); budgets()
+    try precedence(); loadWords(); try memory(); outOfMemory(); try ipc(); try life(); budgets(); scheduling(); manyTimedWaits()
     Log.write("athanor: conformance: " + String(passed) + " of " + String(total) + (passed == total ? " checks passed\n" : " checks FAILED\n"))
     return passed == total ? 0 : 1
 }

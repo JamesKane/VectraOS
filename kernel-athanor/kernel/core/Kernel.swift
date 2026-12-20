@@ -121,6 +121,13 @@ enum Kernel {
             return end(core, cur, frame, code: faultExit | address)
         case .call:
             if let ipc = ipcCall(core, cur, frame) { return ipc }
+            if Crucible.callNumber(frame) == UInt64(Call.sched.rawValue), arg(frame, 0) == 3 {      // sched YIELD: to the back of its level
+                Crucible.setResult(frame, 0, 0)
+                copy(from: frame, to: Thread.registers(cur))
+                CallStatuses.note(UInt64(Call.sched.rawValue), 0)
+                Scheduler.yield(core, now: Crucible.nanoseconds())
+                return switchTo(core, frame: frame)
+            }
             let r = Syscall.dispatch(table: Domain.capTable(Thread.domain(cur)), arena: arena, number: Crucible.callNumber(frame),
                                      arg(frame, 0), arg(frame, 1), arg(frame, 2), arg(frame, 3), arg(frame, 4), arg(frame, 5), caller: cur, domain: Thread.domain(cur))
             if let code = r.endsCaller { return end(core, cur, frame, code: code) }
@@ -137,14 +144,13 @@ enum Kernel {
                 case .changed: Crucible.setResult(frame, 0, UInt64(Status.wouldBlock.rawValue))
                 case .invalid: Crucible.setResult(frame, 0, UInt64(Status.invalid.rawValue))
                 case .timedOut: Crucible.setResult(frame, 0, UInt64(Status.timedOut.rawValue))
-                case .limit: Crucible.setResult(frame, 0, UInt64(Status.limit.rawValue))
                 }
                 CallStatuses.note(number, Crucible.result(frame, 0))
                 return .resume
             }
             CallStatuses.note(number, UInt64(r.status.rawValue))
             Crucible.setResult(frame, 0, UInt64(r.status.rawValue)); Crucible.setResult(frame, 1, r.r1)
-            Crucible.setResult(frame, 2, r.r2); Crucible.setResult(frame, 3, r.r3)
+            Crucible.setResult(frame, 2, r.r2); Crucible.setResult(frame, 3, r.r3); Crucible.setResult(frame, 4, r.r4)
             if unsafe sampleForced { unsafe sampleForced = false; Sample.tick(core: core, domain: Thread.domain(cur), thread: cur, frame: frame, force: true) }
             return .resume
         }
