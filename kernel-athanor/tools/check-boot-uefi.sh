@@ -59,6 +59,7 @@ inject() {
 }
 # The cpu link (linkd): once the guest says it is ready, a cpu session runs from the host over the console's socket: `vx cpu --socket` with a command
 # (ATHANOR_LINK_CMD) and a directory for /mnt/term (ATHANOR_LINK_ROOT); its output is kept in link.out and must hold ATHANOR_LINK_EXPECT.
+# ATHANOR_LINK_HOLDIN=1: the first session's input is a pipe that stays open and says nothing (a read of dev/cons waits).
 # ATHANOR_LINK_ENDS=1: the command ends the guest (reboot, poweroff), so the session's exit status is not judged. The session ends when the guest says how rc ended, so nothing here is timed.
 linkpump() {
   local n=0
@@ -68,6 +69,10 @@ linkpump() {
   if [ -n "${ATHANOR_LINK_VXUPDATE:-}" ]; then
     # shellcheck disable=SC2086
     "${ATHANOR_VX:?}" update --socket "$work/link.sock" $ATHANOR_LINK_VXUPDATE >"$work/link.out" 2>"$work/link.err" </dev/null
+  elif [ -n "${ATHANOR_LINK_HOLDIN:-}" ]; then
+    # The terminal's input stays open and silent, so a read of its dev/cons waits for as long as the session lasts.
+    mkfifo "$work/hold"; exec 8<>"$work/hold"
+    "${ATHANOR_VX:?}" cpu --socket "$work/link.sock" -r "${ATHANOR_LINK_ROOT:-/}" -c "$ATHANOR_LINK_CMD" >"$work/link.out" 2>"$work/link.err" <"$work/hold"
   else
     "${ATHANOR_VX:?}" cpu --socket "$work/link.sock" -r "${ATHANOR_LINK_ROOT:-/}" -c "$ATHANOR_LINK_CMD" >"$work/link.out" 2>"$work/link.err" </dev/null
   fi

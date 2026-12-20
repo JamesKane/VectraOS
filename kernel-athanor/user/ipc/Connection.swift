@@ -304,6 +304,20 @@ public final class IPCDeferral {
     return nil
   }
 
+  /// The call held for `session` that came with `txid`, taken out (nil if none, or it was dropped).
+  public func take(session: UInt64, txid: UInt32) -> IPCParked? {
+    lock.lock(); defer { lock.unlock() }
+    var i = 0
+    while i < parked.count { if parked[i].session == session, parked[i].header.txid == txid { return parked.remove(at: i) }; i += 1 }
+    return nil
+  }
+
+  /// Every call held goes (their tokens close).
+  public func dropAll() {
+    lock.lock(); defer { lock.unlock() }
+    parked.removeAll()
+  }
+
   /// Whether a call is held for `session`.
   public func holds(session: UInt64) -> Bool {
     lock.lock(); defer { lock.unlock() }

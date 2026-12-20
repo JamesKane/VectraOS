@@ -10,14 +10,37 @@ import VirtioConsole
 
 enum NineError: Error { case link, remote(String) }
 
-/// The terminal's side of the link: bytes in, whole messages out.
+/// A request sent and not yet answered: its tag, and the reply when it comes.
+final class NinePending: @unchecked Sendable {
+    let tag: UInt16
+    let isRead: Bool
+    var reply: Fcall?
+    var cancelled = false
+    init(tag: UInt16, isRead: Bool) { self.tag = tag; self.isRead = isRead }
+}
+
+/// The terminal's side of the link: bytes in, whole messages out. Any thread may call: each request is sent whole under the send lock, and its
+/// reply goes to the thread that waits for its tag. Whichever waiter finds nobody reading reads the link for all of them (there is no interrupt
+/// here, so the link is polled), and only while a request is outstanding: what comes between sessions is the next session's command.
 final class NineLink: @unchecked Sendable {
     let console: VirtioConsole
+    /// One batch of Node operations at a time, and the end of a session.
     let lock = Lock()
+    /// The tables below; held briefly, never across a wait or a send.
+    let tableLock = Lock()
+    let sendLock = Lock()
     var buffer: [UInt8] = []
+    var pending: [NinePending] = []
+    var readerBusy = false
     var nextTag: UInt16 = 1
     var nextFid: UInt32 = 1
     var msize: UInt32 = 16384
+    /// Requests that refuse to go while a session ends.
+    var cancelled = false
+    var readsInFlight = 0
+    var readsPeak = 0
+    /// Threads answering deferred calls.
+    var workers = 0
 
     init(_ console: VirtioConsole) { self.console = console }
 
@@ -41,34 +64,117 @@ final class NineLink: @unchecked Sendable {
         }
     }
 
-    /// One exchange: the T-message sent, the reply with its tag read (a link carries one at a time here). An Rerror throws its text.
-    func call(_ fcall: Fcall) throws(NineError) -> Fcall {
+    /// Takes in what the link has, and hands each whole reply to the request with its tag (one reader at a time; a reply no one waits for, such as
+    /// one after its request was flushed, goes). False if nothing came.
+    func pump() -> Bool {
+        let more = console.receive()
+        if more.isEmpty { return false }
+        buffer += more
+        while buffer.count >= 4, let size = Message.size(Array(buffer.prefix(4))) {
+            if size > Int(msize) + 64 {                                               // not 9P: nothing waiting can be answered
+                tableLock.lock()
+                for e in pending { e.cancelled = true }
+                tableLock.unlock()
+                buffer = []
+                return true
+            }
+            if buffer.count < size { break }
+            let whole = Array(buffer.prefix(size))
+            buffer.removeFirst(size)
+            guard let m = Message.decode(whole) else { continue }
+            tableLock.lock()
+            var i = 0
+            while i < pending.count { if pending[i].tag == m.tag { pending[i].reply = m.fcall; break }; i += 1 }
+            tableLock.unlock()
+        }
+        return true
+    }
+
+    /// One exchange: the T-message sent, and its reply (by its tag) waited for. An Rerror throws its text. `flushing`: a request made while a session
+    /// ends, which is let through.
+    func call(_ fcall: Fcall, flushing: Bool = false) throws(NineError) -> Fcall {
+        let isRead: Bool
+        if case .tread = fcall { isRead = true } else { isRead = false }
+        tableLock.lock()
+        if cancelled && !flushing { tableLock.unlock(); throw .link }
         var tag = NineP.noTag
-        if fcall.type != FcallType.tversion { tag = nextTag; nextTag = nextTag == 0xfffe ? 1 : nextTag + 1 }
-        guard let bytes = Message(tag: tag, fcall).encode() else { throw .link }
+        if fcall.type != FcallType.tversion {
+            while true {
+                tag = nextTag; nextTag = nextTag == 0xfffe ? 1 : nextTag + 1
+                var used = false
+                for e in pending where e.tag == tag { used = true }
+                if !used { break }
+            }
+        }
+        let entry = NinePending(tag: tag, isRead: isRead)
+        pending.append(entry)
+        if isRead { readsInFlight += 1; if readsInFlight > readsPeak { readsPeak = readsInFlight } }
+        tableLock.unlock()
+        func done() {
+            if isRead { readsInFlight -= 1 }
+            var i = 0
+            while i < pending.count { if pending[i] === entry { pending.remove(at: i); return }; i += 1 }
+        }
+        guard let bytes = Message(tag: tag, fcall).encode() else { tableLock.lock(); done(); tableLock.unlock(); throw .link }
         var sent = 0                                                                  // the console takes 4096 bytes at a time; the link is a byte stream
+        sendLock.lock()
         while sent < bytes.count {
             let n = min(4096, bytes.count - sent)
-            do throws(Status) { try console.send(Array(bytes[sent..<(sent + n)])) } catch { throw .link }
+            do throws(Status) { try console.send(Array(bytes[sent..<(sent + n)])) } catch {
+                sendLock.unlock()
+                tableLock.lock(); done(); tableLock.unlock()
+                throw .link
+            }
             sent += n
         }
+        sendLock.unlock()
         while true {
-            if buffer.count >= 4, let size = Message.size(Array(buffer.prefix(4))) {
-                if size > Int(msize) + 64 { throw .link }
-                if buffer.count >= size {
-                    let whole = Array(buffer.prefix(size))
-                    buffer.removeFirst(size)
-                    guard let m = Message.decode(whole) else { throw .link }
-                    if m.tag != tag { continue }
-                    if case .rerror(let text) = m.fcall { throw .remote(text) }
-                    return m.fcall
-                }
+            tableLock.lock()
+            if let f = entry.reply {
+                done()
+                tableLock.unlock()
+                if case .rerror(let text) = f { throw .remote(text) }
+                return f
             }
-            fill()
+            if entry.cancelled { done(); tableLock.unlock(); throw .link }
+            let reading = !readerBusy
+            if reading { readerBusy = true }
+            tableLock.unlock()
+            var came = false
+            if reading {
+                came = pump()
+                tableLock.lock(); readerBusy = false; tableLock.unlock()
+            }
+            if !came { sleep(until: Clock.monotonic() + 1_000_000) }
         }
     }
 
-    func fid() -> UInt32 { defer { nextFid += 1 }; return nextFid }
+    /// A session ends: what is outstanding is flushed (the waiting reads of dev/cons and dev/cpunote), the threads that waited for it end, and
+    /// the calls they held are dropped. Returns how many reads were in flight at most, since the last time.
+    func endSession(_ held: IPCDeferral) -> Int {
+        tableLock.lock()
+        cancelled = true
+        var tags: [UInt16] = []
+        for e in pending { tags.append(e.tag); e.cancelled = true }
+        tableLock.unlock()
+        for old in tags { _ = try? call(.tflush(oldtag: old), flushing: true) }
+        while true {
+            tableLock.lock()
+            let n = workers
+            tableLock.unlock()
+            if n == 0 { break }
+            sleep(until: Clock.monotonic() + 1_000_000)
+        }
+        held.dropAll()
+        tableLock.lock()
+        cancelled = false
+        let peak = readsPeak
+        readsPeak = 0
+        tableLock.unlock()
+        return peak
+    }
+
+    func fid() -> UInt32 { tableLock.lock(); defer { tableLock.unlock() }; defer { nextFid += 1 }; return nextFid }
 
     /// Version and attach: the root fid is 0.
     func start() throws(NineError) {
@@ -103,9 +209,17 @@ final class NineLink: @unchecked Sendable {
 
 /// The paths nodes stand for: id 0 is the root.
 nonisolated(unsafe) var ninePaths: [[String]] = [[]]
+/// Guards `ninePaths`: the serve thread and the threads answering deferred calls use it.
+let ninePathLock = Lock()
+
+func ninePath(_ id: UInt64) -> [String] {
+    ninePathLock.lock(); defer { ninePathLock.unlock() }
+    return Int(id) < ninePaths.count ? ninePaths[Int(id)] : []
+}
 nonisolated(unsafe) var nineLink: NineLink?
 
 func ninePathID(_ path: [String]) -> UInt64 {
+    ninePathLock.lock(); defer { ninePathLock.unlock() }
     var i = 0
     while i < ninePaths.count {
         let p = ninePaths[i]
@@ -149,7 +263,7 @@ func nodeStat(_ d: Dir) -> NodeIPC.Stat {
 /// The operations of one Node batch on the terminal's tree.
 func nineRun(_ link: NineLink, _ ops: [NodeIPC.Op], from start: UInt64) -> (results: [NodeIPC.Outcome], failure: NodeIPC.Failure?, current: UInt64) {
     var results: [NodeIPC.Outcome] = []
-    var path = Int(start) < ninePaths.count ? ninePaths[Int(start)] : []
+    var path = ninePath(start)
     var index: UInt32 = 0
     func fail(_ e: NodeIPC.NodeError) -> NodeIPC.Failure { NodeIPC.Failure(index: index, code: e.rawValue) }
     if ops.count > NodeIPC.maxOps { return ([], NodeIPC.Failure(index: 0, code: NodeIPC.NodeError.tooManyOps.rawValue), start) }
@@ -246,20 +360,84 @@ func nineRun(_ link: NineLink, _ ops: [NodeIPC.Op], from start: UInt64) -> (resu
     return (results, nil, ninePathID(path))
 }
 
+/// The calls held for the session's programs, which threads answer.
+let nineDeferral = IPCDeferral()
+
+/// A batch that waits for the terminal (a read of dev/cons or dev/cpunote), held until a thread has its reply.
+struct NineWait {
+    var ops: [NodeIPC.Op]
+    var open: Bool
+    var node: UInt64
+    var session: UInt64
+    var txid: UInt32
+}
+/// Held during the request being served; `nineLaunchWaits` starts them when its token is parked.
+nonisolated(unsafe) var nineWaits: [NineWait] = []
+
+/// Whether `path` is one of the terminal's files a read of which waits.
+func nineWaitsAt(_ path: [String]) -> Bool {
+    guard path.count == 2, path[0].utf8.elementsEqual("dev".utf8) else { return false }
+    return path[1].utf8.elementsEqual("cons".utf8) || path[1].utf8.elementsEqual("cpunote".utf8)
+}
+
+/// Whether a read in `ops` is of such a file.
+func nineBatchWaits(_ ops: [NodeIPC.Op], from node: UInt64) -> Bool {
+    var path = ninePath(node)
+    for op in ops {
+        switch op {
+        case .walk(let names): path += names
+        case .create(let name, _): path.append(name)
+        case .remove: if !path.isEmpty { path.removeLast() }
+        case .read: if nineWaitsAt(path) { return true }
+        default: break
+        }
+    }
+    return false
+}
+
+func nineReply(_ ops: [NodeIPC.Op], open: Bool, node: UInt64, link: NineLink) -> NodeIPC.Reply {
+    let r = nineRun(link, ops, from: node)
+    if open && r.failure == nil {
+        guard let cap = try? IPCService.current?.mint(node: r.current) else {
+            return NodeIPC.Reply(results: r.results, failure: NodeIPC.Failure(index: UInt32(ops.count), code: NodeIPC.NodeError.io.rawValue), node: nil)
+        }
+        return NodeIPC.Reply(results: r.results, failure: nil, node: cap)
+    }
+    return NodeIPC.Reply(results: r.results, failure: r.failure, node: nil)
+}
+
+/// The server's `ipcAfterServe`: each call held while serving gets a thread, now that its token is parked. The thread's exchanges wait for the
+/// terminal as long as it takes; the serve thread goes on.
+func nineLaunchWaits() {
+    guard !nineWaits.isEmpty, let link = nineLink else { nineWaits = []; return }
+    let held = nineWaits
+    nineWaits = []
+    for w in held {
+        link.tableLock.lock(); link.workers += 1; link.tableLock.unlock()
+        do throws(Status) {
+            let started = try Thread.spawn {
+                let reply = nineReply(w.ops, open: w.open, node: w.node, link: link)
+                if let parked = nineDeferral.take(session: w.session, txid: w.txid),
+                   let message = try? NodeIPC._reply_Node_batch(reply, to: parked.header) { try? parked.answer(message) }
+                link.tableLock.lock(); link.workers -= 1; link.tableLock.unlock()
+            }
+            _ = started.release()
+        } catch { link.tableLock.lock(); link.workers -= 1; link.tableLock.unlock() }
+    }
+}
+
 /// The terminal's tree as Node, for the session's programs.
 struct NineSession: NodeIPC.NodeHandler {
     mutating func batch(_ ops: [NodeIPC.Op], open: Bool) -> NodeIPC.Reply {
         guard let link = nineLink else { return NodeIPC.Reply(results: [], failure: NodeIPC.Failure(index: 0, code: NodeIPC.NodeError.io.rawValue), node: nil) }
+        let context = ipcCurrent
+        if nineBatchWaits(ops, from: context.node), let header = nineDeferral.hold() {
+            nineWaits.append(NineWait(ops: ops, open: open, node: context.node, session: context.session, txid: header.txid))
+            return NodeIPC.Reply(results: [], failure: nil, node: nil)
+        }
         link.lock.lock()
         defer { link.lock.unlock() }
-        let r = nineRun(link, ops, from: ipcCurrent.node)
-        if open && r.failure == nil {
-            guard let cap = try? IPCService.current?.mint(node: r.current) else {
-                return NodeIPC.Reply(results: r.results, failure: NodeIPC.Failure(index: UInt32(ops.count), code: NodeIPC.NodeError.io.rawValue), node: nil)
-            }
-            return NodeIPC.Reply(results: r.results, failure: nil, node: cap)
-        }
-        return NodeIPC.Reply(results: r.results, failure: r.failure, node: nil)
+        return nineReply(ops, open: open, node: context.node, link: link)
     }
 
     mutating func attach(_ bulk: consuming NodeIPC.Bulk) throws(NodeIPC.NodeError) { throw .unsupported }
