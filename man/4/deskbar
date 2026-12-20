@@ -86,10 +86,10 @@ tracker(4), icon(6), radharc(4), radharc-window(5), radharc-windows(5), proc(4),
 
 # BUGS
 
-It has no gauges, no Recent lists, no Find, no drawer and no capture lamp, and its settings are not read.
-Its clock is drawn at 24 hours.
 There is no audio gauge: there is no audio service to read one from. The GPU's gauge counts the time jobs are in flight, not how much of the GPU's shader cores they use, so a job that uses few of them reads as busy as one that uses all.
 Only the last gauge, Memory, is named to assistive clients: the gauges are drawn as one box.
+Where the machine serves no `/proc` (the Athanor kernel), it has no gauges.
+Find says `nothing listens` to the log until a plumber rule routes `tracker/find` to Tracker, which opens no query window yet.
 The tray has no replicants, and the VectraOS menu has no About row: about(4) is an app, listed with the others.
 Restart and Shut down ask nothing first: a click on either at once ends the apps with what they hold unsaved, as at a power cut; and where the launcher has no devmgr (an image with no devices) they do nothing but say `refused` to the log.
 `/proc/cpu` reopened after an idle spell reads the percentage last shown until proc's next sample, a second later; if proc restarts while it is open, the CPU gauge stops changing until the desktop next goes idle and active again.

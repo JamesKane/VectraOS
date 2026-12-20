@@ -4,3 +4,5 @@ program athanor/deskbar
 stack 256
 mount /svc/windows radharc
 mount /svc/launcher launcher
+mount /svc/notices notices
+mount /data taisced
