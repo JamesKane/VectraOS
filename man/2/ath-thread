@@ -27,3 +27,13 @@ The kernel loads `tls` into the user thread pointer whenever the thread runs.
 # SEE ALSO
 
 ath-domain(2), ath-addr(2)
+
+# DIAGNOSTICS
+
+Each call returns one of these statuses (`ATH_OK` when it worked):
+
+- `sched_create`: `ATH_OK`, `ATH_INVALID`, `ATH_NO_MEMORY`, `ATH_UNSUPPORTED`
+- `thread_create`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_NO_MEMORY`, `ATH_REVOKED`, `ATH_LIMIT`
+- `thread_start`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_REVOKED`, `ATH_LIMIT`
+- `thread_exit`: none; it does not return.
+- `thread_info`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_REVOKED`, `ATH_LIMIT`

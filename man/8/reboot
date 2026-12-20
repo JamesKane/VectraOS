@@ -56,8 +56,12 @@ launcher(8), cpu(8), panic(7)
 
 # DIAGNOSTICS
 
-A write to `ctl` that the launcher does not take fails (`write error`).
-`warm boot refused (status N)` in the log: the kernel said no, with the status the call returned (3 invalid, 5 no memory).
+A write the launcher does not take fails, and the command says so, as `warmboot: /svc/launcher/warm: i/o error`.
+The launcher's lines in the log (`athanor: launcher: ...`):
+`no hardware lease (status N)` or `no trap (status N)`: it could not reach firmware, and nothing was stopped;
+`firmware refused (status N)`: firmware said no after the services had ended;
+`warm boot refused (status N)`: the kernel said no, with the status the call returned (3 invalid, 5 no memory);
+`warmboot: command line too long`, `warmboot: no athanor/kernel.elf in the boot image` and `warmboot: no memory`: the warm boot did not start, and nothing was stopped.
 
 # BUGS
 

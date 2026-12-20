@@ -35,3 +35,9 @@ Anything derived from a lease past held answers `ATH_REVOKED`.
 # SEE ALSO
 
 ath-vm(2), ath-signal(2)
+
+# DIAGNOSTICS
+
+Each call returns one of these statuses (`ATH_OK` when it worked):
+
+- `lease`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_NO_MEMORY`, `ATH_UNSUPPORTED`, `ATH_BUSY`, `ATH_REVOKED`, `ATH_LIMIT`

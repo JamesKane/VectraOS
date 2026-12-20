@@ -32,3 +32,12 @@ For a Memory it also returns the size in pages (bits 0 to 59 of the third result
 # SEE ALSO
 
 ath-intro(2), ath-mem(2)
+
+# DIAGNOSTICS
+
+Each call returns one of these statuses (`ATH_OK` when it worked):
+
+- `cap_close`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_REVOKED`
+- `cap_attenuate`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_REVOKED`
+- `cap_copy`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_NO_MEMORY`, `ATH_REVOKED`, `ATH_LIMIT`
+- `cap_info`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_REVOKED`

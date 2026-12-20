@@ -30,3 +30,14 @@ A Signal source needs WAIT, an Endpoint needs REPLY, a Domain needs INSPECT (bit
 # SEE ALSO
 
 ath-ipc(2), ath-addr(2), ath-lease(2)
+
+# DIAGNOSTICS
+
+Each call returns one of these statuses (`ATH_OK` when it worked):
+
+- `signal_create`: `ATH_OK`, `ATH_NO_MEMORY`
+- `signal_raise`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_REVOKED`, `ATH_LIMIT`
+- `signal_wait`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_WOULD_BLOCK`, `ATH_TIMED_OUT`, `ATH_REVOKED`, `ATH_LIMIT`
+- `waitset_create`: `ATH_OK`, `ATH_NO_MEMORY`
+- `waitset_watch`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_REVOKED`, `ATH_LIMIT`
+- `waitset_wait`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_WOULD_BLOCK`, `ATH_BUSY`, `ATH_TIMED_OUT`, `ATH_REVOKED`, `ATH_LIMIT`

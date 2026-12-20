@@ -49,7 +49,7 @@ enum SupportPage {
 
     /// The memory words, counted again at most every 250 ms (a tick on the first core calls it).
     static func updateMemory(now: UInt64) {
-        guard page != 0, now - lastMemory >= memoryInterval || lastMemory == 0 else { return }
+        guard unsafe page != 0, unsafe now - lastMemory >= memoryInterval || lastMemory == 0 else { return }
         unsafe lastMemory = now
         Crucible.writeWord(page + 64, FrameTable.total)
         Crucible.writeWord(page + 72, FrameTable.freeFrames)

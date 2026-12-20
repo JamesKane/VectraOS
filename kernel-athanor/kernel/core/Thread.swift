@@ -59,6 +59,7 @@ enum Thread {
     private static let wKilled: UInt64 = 120
     private static let wTls: UInt64 = 140
     private static let wStop: UInt64 = 142
+    private static let wPendingCall: UInt64 = 143
     /// Words 192 on hold the thread's FP/SIMD state (a page frame is 4 KiB, so the area is 16-aligned).
     static func fpArea(_ t: UInt64) -> UInt64 { t + 192 * 8 }
     /// The debugger's stops on the thread (10 section 3): while it is above zero the thread is parked instead of run.
@@ -70,6 +71,9 @@ enum Thread {
         Crucible.writeWord(t + wStop * 8, v)
         return v
     }
+    /// The call (number + 1) the thread is blocked in, for CallStatuses: its status is noted as the thread runs again. 0: none.
+    static func pendingCall(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wPendingCall * 8) }
+    static func setPendingCall(_ t: UInt64, _ v: UInt64) { Crucible.writeWord(t + wPendingCall * 8, v) }
     /// The thread pointer the kernel loads whenever the thread is switched in (thread_create's last argument).
     static func tls(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wTls * 8) }
     /// Set by a kill: the thread ends at its next entry to the kernel, or is discarded when a core picks it (it never runs again).

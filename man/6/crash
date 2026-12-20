@@ -1,22 +1,27 @@
 page crash 6
 summary crash records: the launcher's `crash` node, a program's fault
-src kernel-athanor/user/programs/launcher/Main.swift services/crashd/lib/CrashFile.swift services/crashd/lib/CrashPolicy.swift
-keys crash record fault address pc sp syndrome kind launcher
+src kernel-athanor/user/programs/launcher/Main.swift kernel-athanor/user/programs/launcher/Crash.swift
+keys crash record fault address pc sp syndrome kind launcher registers data volume
 
 # SYNOPSIS
 
 ```text
 /svc/launcher/crash
+/data/crash/BOOT-N
 ```
 
 # DESCRIPTION
 
 A crash record is what the launcher (launcher(4)) writes down when a thread of a service faults and nothing handled it.
-The `crash` node holds the last 32 in memory, oldest first, apart by a blank line; they are lost at the next boot.
-Each is a text of lines:
+The `crash` node holds the last 32, oldest first, apart by a blank line.
+Once the data volume answers (taisced(4)), each record is also a file of the volume, `/data/crash/BOOT-N`: the volume's boot count (its `boot-count`) and the fault's number in that boot.
+The launcher keeps the newest 32 files and removes older ones; a record made before the volume answered is written when it does.
+At start the launcher reads the records earlier boots left there, before it starts anything that mounts `/data`, and lists them first in `crash`, and says `crash records go to /data/crash, N from earlier boots`; it says `the first crash record of this boot is on /data` once one of this boot's is written.
+Each record is a text of lines:
 
 ```text
 crash 1
+boot 3
 service crasher
 start 2
 thread 4
@@ -26,10 +31,16 @@ pc 0x4011a4
 sp 0x7ffffff0
 syndrome 0x96000045 0x0
 flags 0x0
+registers 34
+x0 0x0
+...
+pstate 0x0
 ```
 
 : `crash <n>`
-  How many faults the launcher has seen since it started.
+  The fault's number in its boot.
+: `boot`
+  The boot it is from, the volume's count; absent until the volume has answered.
 : `service`, `start`
   The service, and which start of it faulted (the number `status` counts).
 : `thread`
@@ -42,15 +53,19 @@ flags 0x0
   Two words of the processor's report of the fault, as the kernel gave them.
 : `flags`
   The kernel's flags for the fault.
+: `registers` <n>, then <n> lines <name> <value>
+  The faulting thread's registers as the kernel saved them, read with `debug` (ath-debug(2)) while the thread waited for the launcher's verdict: on arm64 x0 to x30, sp, pc and pstate; on amd64 rax to r15, the trap's vector and error code, rip, cs, rflags, rsp and ss.
+  The file on the volume holds the lines from `service` on.
 
 The launcher ends the faulting domain with the code 0x46 and logs `<service> faulted: <kind> at <address>, pc <pc>`; the service's restart policy then applies.
 A fault in the kernel is not a crash record but a panic (panic(7)), whose last log lines the next boot prints.
 
 # SEE ALSO
 
-launcher(4), panic(7)
+launcher(4), panic(7), ath-debug(2), taisced(4)
 
 # BUGS
 
-There are no registers, no backtrace and no list of mappings in a record, and none is kept across a reboot or written to the volume.
+There is no backtrace and no list of mappings in a record.
+A record whose file the volume refuses stays in memory only, and is not tried again.
 Nothing counts or merges repeated faults: a service that crashes at once and restarts fills the 32 with its own.

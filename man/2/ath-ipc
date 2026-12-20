@@ -43,3 +43,14 @@ A Wait_Set watching an endpoint says it is readable as a hint, coalesced and pos
 # SEE ALSO
 
 ath-signal(2), ath-cap(2), ath-domain(2)
+
+# DIAGNOSTICS
+
+Each call returns one of these statuses (`ATH_OK` when it worked):
+
+- `ipc_call`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_NO_MEMORY`, `ATH_BUSY`, `ATH_TIMED_OUT`, `ATH_REVOKED`, `ATH_CANCELED`, `ATH_LIMIT`
+- `ipc_recv`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_WOULD_BLOCK`, `ATH_NO_MEMORY`, `ATH_TIMED_OUT`, `ATH_REVOKED`, `ATH_LIMIT`
+- `ipc_reply`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_NO_MEMORY`, `ATH_REVOKED`, `ATH_LIMIT`
+- `ipc_reply_recv`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_NO_MEMORY`, `ATH_REVOKED`, `ATH_LIMIT`
+- `endpoint_create`: `ATH_OK`, `ATH_NO_MEMORY`
+- `badge_mint`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_NO_MEMORY`, `ATH_REVOKED`, `ATH_LIMIT`

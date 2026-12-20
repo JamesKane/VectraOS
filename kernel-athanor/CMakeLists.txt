@@ -232,7 +232,10 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
                    "^athanor: userboot: its domain ended \\(reaped\\), exit code 0, 0 threads left, 0 frames leaked$"
                    "^athanor: threads on 4 cores: 12 of 12 checks passed, 0 frames leaked$"
                    "^athanor:   exits 10, every core ran a thread: yes, timers armed at idle: 0$"
-                   "^athanor: cmdline ${ATHANOR_CMDLINE_BYTES} bytes: \"${ATHANOR_CMDLINE}\"$")
+                   "^athanor: cmdline ${ATHANOR_CMDLINE_BYTES} bytes: \"${ATHANOR_CMDLINE}\"$"
+                   "^athanor: call statuses: [0-9]+ calls returned$"
+                   "^athanor: launcher: crash records go to /data/crash, [0-9]+ from earlier boots$"
+                   "^athanor: launcher: the first crash record of this boot is on /data$")
   # EN-12: the checks can fail. Without a handoff the kernel says so; this expects that line and must not get it.
   add_test(NAME athanor-uefi-boot-persist
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-persist.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4)
@@ -286,6 +289,10 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
   # The controls (a check that cannot pass must fail: wrong counts, a file that is not the bootfs, a platform the boot did not take) are replayed against
   # this boot's console log, one boot for all of them (tools/check-controls.sh).
   set_property(TEST athanor-uefi-boot APPEND PROPERTY ENVIRONMENT "ATHANOR_CONTROLS=${ATHANOR_BOARD_ELF}")
+  # What each call returned this boot, held against the table of what it can return (tools/check-call-statuses.sh).
+  set_property(TEST athanor-uefi-boot APPEND PROPERTY ENVIRONMENT "ATHANOR_CALL_STATUSES=${CMAKE_CURRENT_SOURCE_DIR}/kernel/tests/call-statuses.txt")
+  # The second boot of the persist check reads the first boot's crash records over the cpu link.
+  set_property(TEST athanor-uefi-boot-persist APPEND PROPERTY ENVIRONMENT "ATHANOR_VX=${VX}")
   # Longest first when ctest has no timings of its own (a new tree): these set a run's length when they start last.
   set_tests_properties(athanor-uefi-boot-warm athanor-uefi-boot-warm-link athanor-uefi-boot-install-slots athanor-uefi-boot-entry athanor-uefi-boot-install athanor-uefi-boot-power PROPERTIES COST 100)
   set_tests_properties(athanor-uefi-boot PROPERTIES COST 90)

@@ -25,3 +25,9 @@ Nothing signals a reader: it polls.
 # SEE ALSO
 
 ath-intro(2), ath-mem(2)
+
+# DIAGNOSTICS
+
+Each call returns one of these statuses (`ATH_OK` when it worked):
+
+- `log_write`: `ATH_OK`, `ATH_NO_RIGHTS`, `ATH_INVALID`

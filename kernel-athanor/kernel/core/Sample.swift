@@ -21,11 +21,11 @@ enum Sample {
         guard ringPages << 12 > ringPreamble + slotSize else { return false }
         while slots * 2 * slotSize <= (ringPages << 12) - ringPreamble { slots *= 2 }
         unsafe sampleFrames = frames
-        sampleRingBytes = ringPages << 12
-        sampleSlots = slots
-        sampleCores = cores
-        samplePeriod = 1_000_000_000 / hz
-        sampleHolding = holding
+        unsafe sampleRingBytes = ringPages << 12
+        unsafe sampleSlots = slots
+        unsafe sampleCores = cores
+        unsafe samplePeriod = 1_000_000_000 / hz
+        unsafe sampleHolding = holding
         let now = Crucible.nanoseconds()
         var w: UInt64 = 0
         while w < pages << 9 { put(w * 8, 0); w += 1 }                          // a region of zeros (a recording before may have left records)
@@ -33,7 +33,7 @@ enum Sample {
         put(8, 1_000_000_000)                                                     // the counter is nanoseconds
         put(16, now)
         put(24, UInt64(cores) << 32)                                              // process id 0, ring count
-        put(32, sampleRingBytes)
+        unsafe put(32, sampleRingBytes)
         put(40, 4096)                                                             // the strings (none) and the first ring
         put(64, 4096)
         put(72, UInt64(cores))                                                    // rings claimed (low half), flags 0: one-shot
@@ -57,11 +57,11 @@ enum Sample {
 
     /// The page that holds the flags: word 0 `on`, and for each core a line of its own, which says the core is inside `tick`. Made once.
     static func flagWords() -> UInt64? {
-        if sampleFlags == 0 { sampleFlags = FrameTable.alloc() ?? 0 }
-        return sampleFlags == 0 ? nil : sampleFlags
+        if unsafe sampleFlags == 0 { unsafe sampleFlags = FrameTable.alloc() ?? 0 }
+        return unsafe sampleFlags == 0 ? nil : sampleFlags
     }
     static var on: Bool { unsafe sampleFlags != 0 && NativeWorld.load(Crucible.pointer(sampleFlags), .acquire) != 0 }
-    static func busyWord(_ core: Int) -> UInt64 { sampleFlags + 128 + UInt64(core) * 128 }
+    static func busyWord(_ core: Int) -> UInt64 { unsafe sampleFlags + 128 + UInt64(core) * 128 }
 
     /// Turns sampling off, waits for the cores inside `tick`, and gives up the Memory.
     static func stop() {
@@ -72,11 +72,11 @@ enum Sample {
             while unsafe NativeWorld.load(Crucible.pointer(busyWord(c)), .acquire) != 0 { Crucible.relax() }
             c += 1
         }
-        if let h = sampleHolding { Arena.release(Kernel.arena(.memory), h.index, generation: h.generation); sampleHolding = nil }
+        if let h = unsafe sampleHolding { Arena.release(Kernel.arena(.memory), h.index, generation: h.generation); unsafe sampleHolding = nil }
     }
 
     /// A call that starts or stops a recording asks for a sample at its own return, so a recording of a idle machine still holds one (and says who made it).
-    static func askForPoint() { sampleForced = true }
+    static func askForPoint() { unsafe sampleForced = true }
 
     /// When `core` next samples; 0 when sampling is off.
     static func next(_ core: Int) -> UInt64 { on && core < maxCores ? (unsafe sampleNext[core]) : 0 }
@@ -98,7 +98,7 @@ enum Sample {
     static func record(_ core: Int, time: UInt64, tid: UInt64, pc: UInt64) {
         let r = ringOffset(core)
         let cursor = unsafe sampleCursor[core]
-        if cursor >= sampleSlots {
+        if unsafe cursor >= sampleSlots {
             let dropped = get(r + 16)
             put(r + 16, dropped + 1)
             if dropped == 0 { put(r + 24, time) }
@@ -116,7 +116,7 @@ enum Sample {
         put(r + 128, cursor + 1)                                                  // the producer's line: the cursor
     }
 
-    static func ringOffset(_ core: Int) -> UInt64 { 4096 + UInt64(core) * sampleRingBytes }
+    static func ringOffset(_ core: Int) -> UInt64 { unsafe 4096 + UInt64(core) * sampleRingBytes }
     @inline(__always) static func address(_ offset: UInt64) -> UInt64 { unsafe sampleFrames[Int(offset >> 12)] + (offset & 4095) }
     @inline(__always) static func put(_ offset: UInt64, _ value: UInt64) { Crucible.writeWord(address(offset), value) }
     @inline(__always) static func get(_ offset: UInt64) -> UInt64 { Crucible.readWord(address(offset)) }

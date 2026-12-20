@@ -40,6 +40,26 @@ func bootFrameTable() {
         console { putsRaw("athanor: frame table: NONE (no mapped free range could hold it)\n") }
         return
     }
+#if !ATHANOR_RELEASE
+    let (ok, zeroed, taken) = frameTableExercise(free: t.free)
+#endif
+    console {
+        putsRaw("athanor: frame table: "); putDecRaw(t.frames); putsRaw(" frames, "); putDecRaw(t.free); putsRaw(" free, ")
+        putDecRaw(FrameTable.reservedFrames); putsRaw(" reserved, table "); putDecRaw(t.tableBytes); putsRaw(" bytes at ")
+        putHexRaw(t.tableAddress)
+#if ATHANOR_RELEASE
+        putsRaw("\n")
+#else
+        putsRaw(ok ? ", 256 frames taken, dirtied, freed, taken zeroed and freed, balanced\n" : ", EXERCISE FAILED"); if !ok { putsRaw(" (zeroed "); putDecRaw(zeroed ? 1 : 0); putsRaw(", taken "); putDecRaw(taken); putsRaw(", balanced "); putDecRaw(FrameTable.balanced ? 1 : 0); putsRaw(", free "); putDecRaw(FrameTable.freeFrames); putsRaw(")\n") }
+#endif
+    }
+    SupportPage.install()                       // after the exercise, before any test counts frames
+}
+
+#if !ATHANOR_RELEASE
+/// The debug build's start-up exercise of the table: 256 frames taken, dirtied and freed, then taken again (they must come back zeroed) and freed,
+/// and the counts balanced. Whether it held, whether the frames came back zeroed, and how many the last round took.
+func frameTableExercise(free: UInt64) -> (ok: Bool, zeroed: Bool, taken: UInt64) {
     var zeroed = true, taken: UInt64 = 0
     var round = 0
     while round < 2 {
@@ -54,14 +74,9 @@ func bootFrameTable() {
         while last != 0 { let before = Crucible.readWord(last); if !FrameTable.free(last) { zeroed = false }; last = before }
         round += 1
     }
-    let ok = zeroed && taken == 256 && FrameTable.balanced && FrameTable.freeFrames == t.free
-    console {
-        putsRaw("athanor: frame table: "); putDecRaw(t.frames); putsRaw(" frames, "); putDecRaw(t.free); putsRaw(" free, ")
-        putDecRaw(FrameTable.reservedFrames); putsRaw(" reserved, table "); putDecRaw(t.tableBytes); putsRaw(" bytes at ")
-        putHexRaw(t.tableAddress); putsRaw(ok ? ", 256 frames taken, dirtied, freed, taken zeroed and freed, balanced\n" : ", EXERCISE FAILED"); if !ok { putsRaw(" (zeroed "); putDecRaw(zeroed ? 1 : 0); putsRaw(", taken "); putDecRaw(taken); putsRaw(", balanced "); putDecRaw(FrameTable.balanced ? 1 : 0); putsRaw(", free "); putDecRaw(FrameTable.freeFrames); putsRaw(")\n") }
-    }
-    SupportPage.install()                       // after the exercise, before any test counts frames
+    return (zeroed && taken == 256 && FrameTable.balanced && FrameTable.freeFrames == free, zeroed, taken)
 }
+#endif
 
 /// `athanor.panic=fatal` or `athanor.panic=fault` on the command line: the kernel panics at the end of its own start, to show what a panic says and does
 /// (a message and a halt, or the machine off for `fatal`). A boot without the word does nothing here.

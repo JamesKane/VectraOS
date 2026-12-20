@@ -42,6 +42,7 @@ enum Kernel {
             Crucible.writeWord(t + UInt64(k.rawValue) * 8, f)
         }
         unsafe arenaTable = t
+        guard CallStatuses.boot() else { return false }
         return true
     }
 
@@ -57,6 +58,9 @@ enum Kernel {
             Crucible.activateBoot(); Deadlines.beginSlice(core, now: 0); return .idle
         }
         let started = Crucible.nanoseconds()
+        if Thread.pendingCall(t) != 0 {                                                          // back from a call it blocked in: its status is set now
+            CallStatuses.note(Thread.pendingCall(t) - 1, Crucible.result(Thread.registers(t), 0)); Thread.setPendingCall(t, 0)
+        }
         SupportPage.note(core: core, busy: true, now: started)
         Deadlines.beginSlice(core, now: started)
         copy(from: Thread.registers(t), to: frame)
@@ -121,22 +125,27 @@ enum Kernel {
                                      arg(frame, 0), arg(frame, 1), arg(frame, 2), arg(frame, 3), arg(frame, 4), arg(frame, 5), caller: cur, domain: Thread.domain(cur))
             if let code = r.endsCaller { return end(core, cur, frame, code: code) }
             if Thread.killed(cur) { return end(core, cur, frame, code: killedExit) }                 // a call that killed its own domain
+            let number = Crucible.callNumber(frame)
             if let w = r.waitsOn {
                 copy(from: frame, to: Thread.registers(cur))                                     // the thread's registers, with a result for its wake
                 Crucible.setResult(Thread.registers(cur), 0, 0)
                 switch Wait.wait(domain: Thread.domain(cur), address: w.address, expected: w.expected, deadline: w.deadline, thread: cur, core: core) {
                 case .blocked:
+                    Thread.setPendingCall(cur, number + 1)
                     if Thread.killed(cur) { Threads.unblock(cur) }
                     return switchTo(core, frame: frame)
-                case .changed: Crucible.setResult(frame, 0, UInt64(Status.wouldBlock.rawValue)); return .resume
-                case .invalid: Crucible.setResult(frame, 0, UInt64(Status.invalid.rawValue)); return .resume
-                case .timedOut: Crucible.setResult(frame, 0, UInt64(Status.timedOut.rawValue)); return .resume
-                case .limit: Crucible.setResult(frame, 0, UInt64(Status.limit.rawValue)); return .resume
+                case .changed: Crucible.setResult(frame, 0, UInt64(Status.wouldBlock.rawValue))
+                case .invalid: Crucible.setResult(frame, 0, UInt64(Status.invalid.rawValue))
+                case .timedOut: Crucible.setResult(frame, 0, UInt64(Status.timedOut.rawValue))
+                case .limit: Crucible.setResult(frame, 0, UInt64(Status.limit.rawValue))
                 }
+                CallStatuses.note(number, Crucible.result(frame, 0))
+                return .resume
             }
+            CallStatuses.note(number, UInt64(r.status.rawValue))
             Crucible.setResult(frame, 0, UInt64(r.status.rawValue)); Crucible.setResult(frame, 1, r.r1)
             Crucible.setResult(frame, 2, r.r2); Crucible.setResult(frame, 3, r.r3)
-            if sampleForced { sampleForced = false; Sample.tick(core: core, domain: Thread.domain(cur), thread: cur, frame: frame, force: true) }
+            if unsafe sampleForced { unsafe sampleForced = false; Sample.tick(core: core, domain: Thread.domain(cur), thread: cur, frame: frame, force: true) }
             return .resume
         }
     }
@@ -171,6 +180,7 @@ extension Kernel {
             var fr: UInt64 = 0
             while fr < Arena.frames(base) { FrameTable.free(base + fr * 4096); fr += 1 }
         }
+        CallStatuses.shutdown()
         FrameTable.free(unsafe arenaTable)
         Lines.shutdown()
         Wait.shutdown()
@@ -235,9 +245,11 @@ extension Kernel {
         }
         switch outcome {
         case .blocked:
+            Thread.setPendingCall(cur, UInt64(call.rawValue) + 1)
             if Thread.killed(cur) { Threads.unblock(cur) }                                         // a kill that came while it went to sleep
             return switchTo(core, frame: frame)
         case .result(let s, let r1, let r2, let r3, let r4):
+            CallStatuses.note(UInt64(call.rawValue), UInt64(s.rawValue))
             setIpcResult(frame, s, r1, r2, r3, r4)
             return .resume
         }
