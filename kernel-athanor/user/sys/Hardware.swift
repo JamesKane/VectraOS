@@ -62,14 +62,41 @@ public enum Line {
         try r.check()
         return Handle(raw: r.r1)
     }
-    /// Takes the event back and unmasks the interrupt (the device's own cause must have been cleared first).
-    public static func ack(_ line: borrowing Handle) throws(Status) { try sys(Call.lease, 3, line.raw).check() }
+    /// What a device writes to raise one vector of a message Line, and the core the kernel steered that vector to.
+    public struct Vector { public var address: UInt64, data: UInt64, core: UInt64 }
+    /// A message Line for PCI function `requester`: `count` vectors (MSI: 1; MSI-X: 1 to 32), vector i raising bit i. The caller writes each
+    /// vector's address and data into the device (its MSI capability or MSI-X table). Acknowledge before reading the device: a message is not held.
+    public static func message(_ lease: borrowing Handle, requester: UInt64, msix: Bool, count: Int) throws(Status) -> MessageLine {
+        var words = [UInt64](repeating: 0, count: 3 * max(count, 1))
+        let r = words.withUnsafeMutableBufferPointer { b in
+            sys(Call.lease, 14, lease.raw, requester, msix ? 1 : 0, UInt64(count), UInt64(UInt(bitPattern: b.baseAddress)))
+        }
+        try r.check()
+        var out: [Vector] = []
+        for i in 0..<count { out.append(Vector(address: words[3 * i], data: words[3 * i + 1], core: words[3 * i + 2])) }
+        return MessageLine(line: Handle(raw: r.r1), vectors: out)
+    }
+    /// Takes the event back (`bits`, 0 for all of the line's) and unmasks a wired interrupt (the device's own cause must have been cleared first).
+    public static func ack(_ line: borrowing Handle, bits: UInt64 = 0) throws(Status) { try sys(Call.lease, 3, line.raw, bits).check() }
     /// When the last interrupt came (ns, the kernel's clock), and how many have come.
     public static func info(_ line: borrowing Handle) throws(Status) -> (time: UInt64, count: UInt64) {
         let r = sys(Call.lease, 4, line.raw)
         try r.check()
         return (r.r1, r.r2)
     }
+    /// The core that took the last interrupt, whether the line is a message line, and its vectors.
+    public static func detail(_ line: borrowing Handle) throws(Status) -> (core: UInt64, message: Bool, vectors: UInt64) {
+        let r = sys(Call.lease, 4, line.raw)
+        try r.check()
+        return (r.r3 >> 32 & 0xff, r.r3 >> 40 & 1 != 0, r.r3 >> 48 & 0xff)
+    }
+}
+
+/// A message Line and what its vectors are.
+@frozen public struct MessageLine: ~Copyable {
+    public var line: Handle
+    public var vectors: [Line.Vector]
+    public init(line: consuming Handle, vectors: [Line.Vector]) { self.line = line; self.vectors = vectors }
 }
 
 public enum Stream {
@@ -112,6 +139,9 @@ public struct Framebuffer {
 }
 
 extension Lease {
+    /// Ends one Window, Line or Stream (its handle needs DESTROY): every handle to it is then `revoked`, so the interrupt or requester can be bound again.
+    public static func destroy(_ object: borrowing Handle) throws(Status) { try sys(Call.lease, 15, object.raw).check() }
+
     public static func framebuffer(_ lease: borrowing Handle) throws(Status) -> Framebuffer {
         let r = sys(Call.lease, 8, lease.raw, 0)
         try r.check()

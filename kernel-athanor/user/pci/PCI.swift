@@ -125,6 +125,51 @@ public final class PCIBus {
     }
 
     public func stream(_ f: PCIFunction) throws(Status) -> Handle { try Stream.make(lease, requester: f.requester) }
+
+    /// The offset of the function's capability `id` (5 MSI, 0x11 MSI-X), or nil.
+    public func capability(_ f: PCIFunction, _ id: UInt64) -> Int? {
+        for at in capabilities(f) where f.read(at, width: 1) == id { return at }
+        return nil
+    }
+
+    /// A message Line for the function: MSI-X with up to `vectors` vectors where it has MSI-X, else MSI with one. The kernel's vectors are
+    /// written into the device's MSI-X table or MSI capability and enabled, and INTx is turned off; the vectors made, each raising its bit
+    /// of the line. nil if the function has neither or the kernel makes no message lines here (the caller keeps INTx).
+    public func messageLine(_ f: PCIFunction, vectors: Int = 1) throws(Status) -> MessageLine? {
+        do throws(Status) {
+            if let at = capability(f, 0x11) {
+                let control = f.read(at + 2, width: 2)
+                let count = min(max(vectors, 1), Int(control & 0x7ff) + 1)
+                let where_ = f.read(at + 4, width: 4)
+                let made = try Line.message(lease, requester: f.requester, msix: true, count: count)
+                let table = try mapBAR(f, Int(where_ & 7)) + (where_ & ~7)
+                f.write(at + 2, width: 2, control | 0xc000)                                      // enabled, the function masked while the table is written
+                for (i, v) in made.vectors.enumerated() {
+                    let e = table + UInt64(i * 16)
+                    mmioWrite32(e, UInt32(truncatingIfNeeded: v.address)); mmioWrite32(e + 4, UInt32(truncatingIfNeeded: v.address >> 32))
+                    mmioWrite32(e + 8, UInt32(truncatingIfNeeded: v.data)); mmioWrite32(e + 12, 0)                 // the vector unmasked
+                }
+                f.write(at + 2, width: 2, (control | 0x8000) & ~0x4000)
+                f.write(4, width: 2, f.read(4, width: 2) | 0x400)                                // INTx off
+                return made
+            }
+            if let at = capability(f, 0x05) {
+                let made = try Line.message(lease, requester: f.requester, msix: false, count: 1)
+                let control = f.read(at + 2, width: 2), wide = control & 0x80 != 0
+                let v = made.vectors[0]
+                f.write(at + 2, width: 2, control & ~0x71)                                       // off, one message
+                f.write(at + 4, width: 4, v.address & 0xffff_ffff)
+                if wide { f.write(at + 8, width: 4, v.address >> 32); f.write(at + 0xc, width: 2, v.data) } else { f.write(at + 8, width: 2, v.data) }
+                if control & 0x100 != 0 { f.write(at + (wide ? 0x10 : 0xc), width: 4, 0) }      // per-vector masking: unmasked
+                f.write(at + 2, width: 2, (control & ~0x70) | 1)
+                f.write(4, width: 2, f.read(4, width: 2) | 0x400)
+                return made
+            }
+        } catch {
+            guard error == .unsupported || error == .limit else { throw error }
+        }
+        return nil
+    }
 }
 
 /// A BAR's registers as virtio's Window: a base and one access of the width asked.

@@ -152,10 +152,57 @@ func run() throws(Status) -> UInt64 {
 #endif
     guard sys(Call.lease, 13, trap.r1, 1).status == 0x02, sys(Call.lease, 13, trap.r1, 2).status == 0x02 else { return 25 }
     Log.write("athanor: hwprobe: a Trap asked firmware for its version and was refused a reset and an off\n")
+    // A message line: edu's MSI, one vector the kernel steered to a core, where the interrupt is then taken.
+    var msiAt: UInt64 = UInt64(mmioRead32(found + 0x34) & 0xfc)
+    while msiAt != 0, mmioRead32(found + msiAt) & 0xff != 5 { msiAt = UInt64(mmioRead32(found + msiAt) >> 8 & 0xfc) }
+    guard msiAt != 0 else { return 30 }
+    func programMSI(_ v: Line.Vector) {
+        let control = mmioRead32(found + msiAt) >> 16
+        mmioWrite32(found + msiAt, (mmioRead32(found + msiAt) & 0xffff) | (control & ~0x71) << 16)            // off, one message
+        mmioWrite32(found + msiAt + 4, UInt32(truncatingIfNeeded: v.address))
+        if control & 0x80 != 0 {                                                                 // 64-bit: address high, then data
+            mmioWrite32(found + msiAt + 8, UInt32(truncatingIfNeeded: v.address >> 32)); mmioWrite32(found + msiAt + 0xc, UInt32(truncatingIfNeeded: v.data))
+        } else { mmioWrite32(found + msiAt + 8, UInt32(truncatingIfNeeded: v.data)) }
+        mmioWrite32(found + msiAt, (mmioRead32(found + msiAt) & 0xffff) | ((control & ~0x70) | 1) << 16)       // on
+    }
+    var msi = try Line.message(lease, requester: device << 3, msix: false, count: 1)
+    guard msi.vectors.count == 1 else { return 31 }
+    programMSI(msi.vectors[0])
+    mmioWrite32(found + 4, mmioRead32(found + 4) | 0x400)                                   // INTx off
+    try WaitSet.watch(set, msi.line, mask: 1, cookie: 0x5151)
+    var k2: UInt64 = 0
+    while k2 < 2 {
+        mmioWrite32(regs + 0x60, 0x200)                                                     // edu: raise; with MSI on, a message
+        events = Events()
+        try WaitSet.wait(set, into: &events)
+        guard events.count == 1, events.cookie(0) == 0x5151, events.bits(0) == 1 else { return 32 }
+        try Line.ack(msi.line)                                                              // a message is not held: taken back before the cause is cleared
+        mmioWrite32(regs + 0x64, 0x200)
+        k2 += 1
+    }
+    let placed = try Line.detail(msi.line)
+    guard try Line.info(msi.line).count == 2, placed.message, placed.vectors == 1, placed.core == msi.vectors[0].core else { return 33 }
+    Log.write("athanor: hwprobe: edu's MSI came twice as a message Line's event, on core " + String(placed.core) + ", where the kernel steered it\n")
+    // DESTROY: one line, window or stream ends without the lease, and the interrupt or requester can be bound again.
+    try Lease.destroy(msi.line)
+    guard (try? Line.info(msi.line)) == nil else { return 34 }
+    msi = try Line.message(lease, requester: device << 3, msix: false, count: 1)              // the requester's vector again: not busy
+    try Lease.destroy(msi.line)
+    try Lease.destroy(line)
+    let again = try Line.make(lease, number: number, level: level, activeLow: low)            // the wired number again: not busy
+    let w = try Lease.window(lease, base: bar0, length: 4096)
+    try Lease.destroy(w)
+    guard (try? Windows.map(w, length: 4096)) == nil else { return 35 }
+    let s2 = try Stream.make(lease, requester: device << 3)
+    try Lease.destroy(s2)
+    guard (try? Stream.attach(s2, memory, length: 4096, addresses: list)) == nil else { return 36 }
+    guard sys(Call.lease, 15, lease.raw).status == 0x03, sys(Call.lease, 15, set.raw).status == 0x03 else { return 37 }     // a lease or a set is not destroyed here
+    Log.write("athanor: hwprobe: a line, a window and a stream were each destroyed alone, and the line's interrupt bound again\n")
+    mmioWrite32(found + 4, mmioRead32(found + 4) & ~0x400)                                  // INTx back on for the wired line
     // The lease's ordered end: END says busy (quiescing) and everything still works; DONE severs, and what the lease made is revoked.
-    guard sys(Call.lease, 9, lease.raw, 0).status == 0x0a, sys(Call.lease, 11, lease.raw).r1 == 1, (try? Line.info(line)) != nil else { return 20 }
+    guard sys(Call.lease, 9, lease.raw, 0).status == 0x0a, sys(Call.lease, 11, lease.raw).r1 == 1, (try? Line.info(again)) != nil else { return 20 }
     guard sys(Call.lease, 10, lease.raw).status == 0, sys(Call.lease, 11, lease.raw).r1 == 2 else { return 21 }
-    guard (try? Line.ack(line)) == nil, (try? Line.info(line)) == nil, (try? Stream.detach(stream, memory, length: 8192)) == nil else { return 22 }
+    guard (try? Line.ack(again)) == nil, (try? Line.info(again)) == nil, (try? Stream.detach(stream, memory, length: 8192)) == nil else { return 22 }
     Log.write("athanor: hwprobe: the lease ended in order: quiescing, then severed, its line and stream revoked\n")
     Log.write("athanor: hwprobe: the firmware tables, PCI configuration and a device's registers through leased windows\n")
     return 0
