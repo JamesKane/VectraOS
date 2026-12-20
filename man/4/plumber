@@ -65,6 +65,7 @@ The actions:
   Meant to start APP if no one reads the port, and drop the message; refused in the same way.
 
 The rules in force when the plumber starts send a compiler's `file:line` and a text file's name to `edit` (the first adds an `addr` attribute), a page of the manual, `name(N)`, to `man`, a URL to `web`, a `mailto:` address to `mail`, and an `image/` type to `image`.
+Programs add their own by writing `rules`: tracker(4) adds rules that send a folder (type `folder`, or text that is a path under `/data` without a dot) to `folder` and type `tracker/find` to `find`, and reads both ports.
 
 ## Ports
 
@@ -117,6 +118,6 @@ A rule that is wrong is refused, and the plumber's log says why with the line, s
 The plumber starts no programs, so `plumb client` and `plumb start` rules only refuse; a program that wants messages keeps its port open.
 
 `isfile` and `isdir` never hold: the plumber is not told what files there are.
-A message is never taken by a ruleset that needs a file, which includes the first two of the rules it starts with.
+A message is never taken by a ruleset that needs a file, which includes the first two of the rules it starts with: a document by name (a `.md` or `.swift` path) goes to no port, so a Tracker document open is refused until a program reads `edit`.
 
 A write to `rules` cannot remove a rule.

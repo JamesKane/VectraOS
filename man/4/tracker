@@ -17,8 +17,6 @@ tracker
 
 # DESCRIPTION
 
-On Athanor `tracker` is one window on Taisce's volume (below, BUGS); the rest of this page is the program's design, of which only the folder window is built.
-
 `tracker` is the desktop's spatial file manager over Taisce's volume at `/data` (fs(4)), after Be's Tracker.
 Started by launcher(8) in the desktop's images, it opens `/data` itself as the desktop window — undecorated, beneath every other window — and one window for each folder or query opened from it.
 
@@ -43,6 +41,7 @@ A query's window is named for the query's file, shows the matches' columns under
 A folder window's status is its entry count or selection and its path.
 
 Opening a file routes its path in `/data` and its media type to plumber(4) and notes it in `Recent.documents` (settings(2)); opening a folder opens its window and notes it in `Recent.folders`.
+On Athanor `tracker` reaches the plumber at `/svc/plumber` (its mount), not `/mnt/plumb`, and stays running when its last window closes, so Find and Recent still open windows.
 When `tracker` starts it adds rules to `/mnt/plumb/rules` for the `folder` and `find` ports if none are there, and listens on both: a message to `folder` opens that folder's window, and a message of type `tracker/find` to `find` makes a new query in `/data/Queries` and opens its `QueryWindow`.
 
 `tracker` also registers as Radharc's file chooser provider at `/svc/windows/chooser` (radharc(4), radharc-chooserprovider(5), radharc-chooser(5)).
@@ -72,7 +71,7 @@ fs(4), taisce(4), query(6), codecs(2), settings(2), kit(2), sdk(2), radharc(4), 
 
 # BUGS
 
-It opens one window, on the data volume's root: folders, queries and the desktop open no more windows, there are no add-ons, and files are not routed to the plumber.
 The thread that feeds a window looks at its channel every 100 ms, and a folder's listing comes in batches, not as one shared memory.
 Dragging an icon moves it within its spatial canvas, not yet between two folder windows.
-On Athanor it adds no rules to the plumber and listens on no `folder` or `find` port, registers no file chooser provider, serves no `/svc/tracker/status` and has no desktop window; its mounts are Radharc's tree at `/svc/windows` and Taisce's at `/data`. Opening a folder or a query in it does nothing, and a file's route is the text `no plumber yet`.
+On Athanor it has no desktop window, registers no file chooser provider, serves no `/svc/tracker/status` and has no add-ons; its mounts are Radharc's tree at `/svc/windows`, Taisce's at `/data` and the plumber's at `/svc/plumber`. A window opened again is not brought forward, and a plumbed folder outside `/data` is ignored. Athanor's volume service answers no queries, so a query window there walks the tree for the names that match a `name == "GLOB"` query (`*` and `?`) when it is run, and shows other queries as failed; its results are not live.
+With the argument `test` it makes `/data/home` with two files and sends the plumber the messages Deskbar's Find and a Recent folder send, logging the windows they open.

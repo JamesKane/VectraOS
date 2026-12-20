@@ -1,6 +1,8 @@
-# Tracker in a window: the data volume's root.
+# Tracker in windows: the data volume's root, and the folders and queries the plumber opens in more. It seeds a folder and sends the plumber what Deskbar's Find and a Recent folder send.
 service tracker
 program athanor/tracker
+arg test
 stack 256
 mount /svc/windows radharc
 mount /data taisced
+mount /svc/plumber plumber
