@@ -5,11 +5,12 @@ keys clock utc rtc cmos date devicetree pmic set support page firmware loader
 
 # DESCRIPTION
 
-Where the system has no `time` service (the Athanor kernel's), the clock is read once at boot: the loader asks firmware's clock for the UTC and the counter as it was then, and the kernel puts both in the support page that every process maps (words 4 and 5, abi.h).
+On Athanor there is no `time` service, no real-time clock driver and no `/svc/time`: the clock is read once at boot: the loader asks firmware's clock for the UTC and the counter as it was then, and the kernel puts both in the support page that every process maps (words 4 and 5, abi.h).
 `Clock.realtime` is that UTC plus the counter's time since, with no call; date(1) prints it, and files that carry a time (fatfs(4)) take it.
 A machine whose firmware has no clock, or none that answers, counts from 1970 as its boot.
 Nothing sets the clock, and nothing reads a real-time clock after boot.
 
+An image that has the time service has its own way to the clock, below.
 
 The time service sets the system's UTC.
 On amd64 it reads the PC's real-time clock once, as it starts, and publishes that time in the UTC page the launcher gave it to write; every process maps the page, and `clock_gettime(CLOCK_REALTIME)` reads it.
@@ -75,6 +76,8 @@ manifest(6), launcher(8), devmgr(8), rx8900(3), p1(3), cpu(8), cat(1)
 
 # BUGS
 
+On Athanor the clock is firmware's reading at boot, so `date` is wrong by as much as that was, and drifts with the counter; nothing sets it.
+The rest of this page describes the time service, which Athanor's images do not hold.
 It reads the clock once, and again only after a `set`.
 UTC drifts from the clock afterwards, and the service never writes the clock back on its own.
 Nothing sets the clock from the network: `ctl`'s `set` is the only way.
