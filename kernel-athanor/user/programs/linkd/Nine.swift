@@ -44,6 +44,10 @@ final class NineLink: @unchecked Sendable {
     /// The bulk rings of the session's programs (Ring.swift), and the threads serving them.
     var rings: [NineRing] = []
     var ringServers: [NodeBulkServer] = []
+    /// The writes the session's rings answered.
+    var ringWrites = 0
+    /// What `sayOnce` has said this session.
+    var said: [String] = []
 
     init(_ console: VirtioConsole) { self.console = console }
 
@@ -191,10 +195,21 @@ final class NineLink: @unchecked Sendable {
         held.dropAll()
         tableLock.lock()
         cancelled = false
+        said = []
         let peak = readsPeak
         readsPeak = 0
         tableLock.unlock()
         return peak
+    }
+
+    /// Says `text` if this session has not said it yet.
+    func sayOnce(_ text: String) {
+        tableLock.lock()
+        var seen = false
+        for t in said where t == text { seen = true }
+        if !seen { said.append(text) }
+        tableLock.unlock()
+        if !seen { say(text) }
     }
 
     func fid() -> UInt32 { tableLock.lock(); defer { tableLock.unlock() }; defer { nextFid += 1 }; return nextFid }
@@ -349,6 +364,8 @@ func nineRun(_ link: NineLink, _ ops: [NodeIPC.Op], from start: UInt64) -> (resu
                     asked.append(n)
                     at += n
                 }
+                // A read of dev/cons or dev/cpunote is at the terminal now, waiting there: said once a session (what a test waits for).
+                if nineWaitsAt(path), !begun.isEmpty { link.sayOnce("a read of dev/" + path[1] + " waits") }
                 var data: [UInt8] = []
                 var ended = false
                 for (k, h) in begun.enumerated() {

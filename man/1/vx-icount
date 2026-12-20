@@ -17,7 +17,7 @@ The counts come from QEMU's TCG, and the same code gives the same count wherever
 They are counts, not time: an instruction is not a cycle, and what the cache and the pipeline do to the time on hardware is not in them.
 Time is judged on the board, by vx-bench(1).
 
-It builds `esp-icount` in `build/arm64-release/`, the arm64 release tree's image whose only program is `bin/icount` (icount(8)), and the plugins `tools/icount/insn.c` and `tools/icount/profile.c` into `build/icount/` with the host's `cc`, which needs QEMU's `qemu-plugin.h` (Homebrew's QEMU has it).
+It builds `esp-icount` in `build/arm64-release/`, the arm64 release tree's image whose only program is `bin/icount` (icount(8)), and the plugin it needs, `tools/icount/insn.c` (or `tools/icount/profile.c` for `--attribute`), into `build/icount/` with the host's `cc`, which needs QEMU's `qemu-plugin.h` (Homebrew's QEMU has it).
 It boots the image once for each of <n> boots, at `-smp 1` with `-accel tcg`, and the plugin counts every instruction the CPU runs, by address: the top bit set is the kernel, the rest is user space.
 The bench program stops each timed loop between two marks, and the plugin reports the totals at each; a loop's cost is the difference over the loop's operations.
 The table has, for each workload, the kernel's and the user's instructions per operation, their sum, and the kernel's spread.

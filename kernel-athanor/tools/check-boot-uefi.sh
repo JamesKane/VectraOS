@@ -62,7 +62,8 @@ inject() {
   } | nc -U "$work/qmp.sock" >/dev/null 2>&1
 }
 # The cpu link (linkd): once the guest says it is ready, a cpu session runs from the host over the console's socket: `vx cpu --socket` with a command
-# (ATHANOR_LINK_CMD) and a directory for /mnt/term (ATHANOR_LINK_ROOT); its output is kept in link.out and must hold ATHANOR_LINK_EXPECT.
+# (ATHANOR_LINK_CMD) and a directory for /mnt/term (ATHANOR_LINK_ROOT); its output is kept in link.out and must hold ATHANOR_LINK_EXPECT (and
+# ATHANOR_LINK_ALSO and ATHANOR_LINK_ALSO2, if set).
 # ATHANOR_LINK_HOLDIN=1: the first session's input is a pipe that stays open and says nothing (a read of dev/cons waits).
 # ATHANOR_LINK_ENDS=1: the command ends the guest (reboot, poweroff), so the session's exit status is not judged. The session ends when the guest says how rc ended, so nothing here is timed.
 linkpump() {
@@ -74,9 +75,19 @@ linkpump() {
     # shellcheck disable=SC2086
     "${ATHANOR_VX:?}" update --socket "$work/link.sock" $ATHANOR_LINK_VXUPDATE >"$work/link.out" 2>"$work/link.err" </dev/null
   elif [ -n "${ATHANOR_LINK_HOLDIN:-}" ]; then
-    # The terminal's input stays open and silent, so a read of its dev/cons waits for as long as the session lasts.
+    # The terminal's input stays open and silent, so a read of its dev/cons waits for as long as the session lasts. ATHANOR_LINK_RELEASE_ON:
+    # once the console has a line matching it (grep -E), the input gets ATHANOR_LINK_RELEASE_LINE and ends (a state the guest reached, not a time).
     mkfifo "$work/hold"; exec 8<>"$work/hold"
-    "${ATHANOR_VX:?}" cpu --socket "$work/link.sock" -r "${ATHANOR_LINK_ROOT:-/}" -c "$ATHANOR_LINK_CMD" >"$work/link.out" 2>"$work/link.err" <"$work/hold"
+    if [ -n "${ATHANOR_LINK_RELEASE_ON:-}" ]; then
+      "${ATHANOR_VX:?}" cpu --socket "$work/link.sock" -r "${ATHANOR_LINK_ROOT:-/}" -c "$ATHANOR_LINK_CMD" >"$work/link.out" 2>"$work/link.err" <"$work/hold" 8>&- &
+      local fpid=$! k=0
+      while [ "$k" -lt $((limit * 10)) ] && ! { tr -d '\r' <"$log" | grep -Eq -- "$ATHANOR_LINK_RELEASE_ON"; }; do sleep 0.1; k=$((k + 1)); done
+      printf '%s\n' "${ATHANOR_LINK_RELEASE_LINE:-}" >&8
+      exec 8>&-
+      wait "$fpid"
+    else
+      "${ATHANOR_VX:?}" cpu --socket "$work/link.sock" -r "${ATHANOR_LINK_ROOT:-/}" -c "$ATHANOR_LINK_CMD" >"$work/link.out" 2>"$work/link.err" <"$work/hold"
+    fi
   else
     "${ATHANOR_VX:?}" cpu --socket "$work/link.sock" -r "${ATHANOR_LINK_ROOT:-/}" -c "$ATHANOR_LINK_CMD" >"$work/link.out" 2>"$work/link.err" </dev/null
   fi
@@ -169,6 +180,7 @@ while [ "$i" -lt $((limit * 10)) ]; do
       n=0; while [ ! -f "$work/link.done" ] && [ "$n" -lt $((limit * 10)) ]; do sleep 0.1; n=$((n + 1)); done
       { [ "$(cat "$work/link.first" 2>/dev/null)" = 0 ] || [ -n "${ATHANOR_LINK_ENDS:-}" ]; } && grep -qF "$ATHANOR_LINK_EXPECT" "$work/link.out" 2>/dev/null || { echo "FAIL: the cpu session over the console link did not run: $(cat "$work/link.err" 2>/dev/null | head -2) out: $(head -c 3000 "$work/link.out" 2>/dev/null)"; tr -d "\r" <"$log" | grep -E "^athanor: (blkd|taisced|fatfs|launcher|update|linkd)" | tail -20; exit 1; }
       [ -z "${ATHANOR_LINK_ALSO:-}" ] || grep -qF "$ATHANOR_LINK_ALSO" "$work/link.out" 2>/dev/null || { echo "FAIL: the cpu session's output lacks '$ATHANOR_LINK_ALSO': $(head -c 1500 "$work/link.out" | tr '\n' '|')"; exit 1; }
+      [ -z "${ATHANOR_LINK_ALSO2:-}" ] || grep -qF "$ATHANOR_LINK_ALSO2" "$work/link.out" 2>/dev/null || { echo "FAIL: the cpu session's output lacks '$ATHANOR_LINK_ALSO2': $(head -c 1500 "$work/link.out" | tr '\n' '|')"; exit 1; }
       if [ -n "${ATHANOR_LINK_INPUT:-}" ]; then
         [ "$(cat "$work/link2.done" 2>/dev/null)" = 0 ] && grep -qF "${ATHANOR_LINK_EXPECT2:?}" "$work/link2.out" 2>/dev/null || { echo "FAIL: the interactive cpu session did not run: $(head -c 3000 "$work/link2.err" 2>/dev/null) out: $(head -c 1500 "$work/link2.out" 2>/dev/null)"; exit 1; }
         [ -z "${ATHANOR_LINK_NOT:-}" ] || ! grep -qF "$ATHANOR_LINK_NOT" "$work/link2.out" 2>/dev/null || { echo "FAIL: the interactive cpu session printed '$ATHANOR_LINK_NOT': $(head -c 1500 "$work/link2.out")"; exit 1; }

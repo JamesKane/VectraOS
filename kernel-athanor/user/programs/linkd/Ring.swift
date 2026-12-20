@@ -57,6 +57,7 @@ extension NineLink {
                 i = j
             } else {
                 ringWrite(ring, entries[i], &out[i])
+                tableLock.lock(); ringWrites += 1; tableLock.unlock()
                 i += 1
             }
         }
@@ -212,12 +213,14 @@ extension NineLink {
         return false
     }
 
-    /// The entries the rings of the session answered, and the most found ready at once; the rings are forgotten.
-    func takeRingStats() -> (served: Int, peakReady: Int) {
+    /// The entries the rings of the session answered, how many of them were writes, and the most found ready at once; the rings are forgotten.
+    func takeRingStats() -> (served: Int, writes: Int, peakReady: Int) {
         tableLock.lock(); defer { tableLock.unlock() }
         var served = 0, peak = 0
         for s in ringServers { served += s.served; if s.peakReady > peak { peak = s.peakReady } }
         ringServers = []
-        return (served, peak)
+        let writes = ringWrites
+        ringWrites = 0
+        return (served, writes, peak)
     }
 }

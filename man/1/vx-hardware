@@ -19,6 +19,7 @@ The command runs from the repository's root.
 Without options it prints the list: a header line, then each platform with its components indented under it, and the components that belong to no single platform after a line `shared and standalone components`.
 A row shows its id, its level, its arch, the milestone that brings it up, and its notes.
 A level carries its health in parentheses when the evidence says it is not what it was: `(stale)` for a board whose last recorded pass is older than the last commit touching what it depends on, `(failing since <commit>)`, or `(no pass recorded)`.
+After the list it prints any problem `--check` would find, and exits 1 if there is one.
 
 With `--check` it also checks the list, prints each problem as `vx: support.tsv:<line>: <id>: <problem>`, and exits 1 if there is any.
 It refuses:

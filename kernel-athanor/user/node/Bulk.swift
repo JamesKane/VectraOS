@@ -325,8 +325,6 @@ public final class NodeBulkServer: @unchecked Sendable {
   let slots: Int
   public let chunk: Int
   var nextTag: UInt64 = 1
-  /// How long a wait for completions may take, in ns; Int64.max: no limit.
-  public var timeout: Int64 = 10_000_000_000
   /// Entries asked for and not yet taken back, by tag; completions taken from the CQ and not yet matched to their entry.
   var pending: [UInt64] = []
   var done: [(tag: UInt64, status: Int32, count: UInt32)] = []
@@ -469,10 +467,9 @@ public final class NodeBulkServer: @unchecked Sendable {
     return wave
   }
 
-  /// Takes the completions there are into `done`; with `wait`, waits for one first.
+  /// Takes the completions there are into `done`; with `wait`, waits for one first, for as long as the server takes, as a call waits for
+  /// its reply: a server that is slow is never taken for one that is gone.
   mutating func reap(wait: Bool) throws(Failure) {
-    let now = Clock.monotonic()
-    let deadline = timeout > Int64.max - now ? 0 : now + timeout
     while true {
       let ready = Int(cq.ready())
       if cq.broken { throw .wire(.invalidValue) }
@@ -482,7 +479,7 @@ public final class NodeBulkServer: @unchecked Sendable {
         switch cq.prepareWait(entries: 1) {
         case .go: continue
         case .sleep:
-          do throws(Status) { try bell.wait(until: seen + 1, deadline: deadline) } catch {
+          do throws(Status) { try bell.wait(until: seen + 1) } catch {
             cq.endWait()
             throw .transport(error)
           }

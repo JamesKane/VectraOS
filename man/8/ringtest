@@ -1,7 +1,7 @@
 page ringtest 8
 summary check Node's bulk ring: a served tree, queue pairs on its files, reads in flight, writes behind
-src kernel-athanor/user/programs/ringtest/Main.swift kernel-athanor/user/node/Bulk.swift kernel-athanor/user/node/File.swift
-keys node ring bulk queue pair attach NodeFile NodeBulkChannel doorbell counter sq cq data test
+src kernel-athanor/user/programs/ringtest/Main.swift kernel-athanor/user/node/Bulk.swift kernel-athanor/user/node/File.swift kernel-athanor/user/fdio/FDIO.swift
+keys node ring bulk queue pair attach NodeFile NodeBulkChannel FDIO descriptor doorbell counter sq cq data test
 
 # SYNOPSIS
 
@@ -32,9 +32,11 @@ ringtest checks:
   A data area not at a page, one over 4 MiB (the most a server makes for a client), a region smaller than the half says, a slot count that is not a power of two, a region that can be resized, a header nobody formatted: each is `invalid`.
   An entry that names more than the data area, or an operation not known, is answered `invalid` in its completion.
 : a file's reads and writes
-  The first full read is a message and the second attaches; reads ahead run to the end of the file and stop there; writes go behind and are all there at `finish`; a read after writes sees them; a write that fails is said by a later call or by `finish`, and the file goes on; a file whose channel already has a pair stays on messages; a stream stays on messages.
+  The first full read is a message and the second attaches; reads ahead run to the end of the file and stop there; writes go behind and are all there at `finish`; a read after writes sees them; a write that fails is said once, by a later call or by `finish`, after the writes sent before it are done, and the file goes on; a file whose channel already has a pair stays on messages; a stream stays on messages.
+: descriptors
+  The tree mounted in FDIO's namespace: a descriptor read 4 KiB at a time is all there and goes on a ring of a channel of its own after two messages' worth; a short file's descriptor and a stream's stay on their fid; a long file written whole (`FS.writeFile`) goes on a ring and reads back whole.
 : ending
-  The pairs and their threads are gone once their sessions are.
+  The pairs and their threads are gone once their sessions are, waited for as long as that takes (the boot's limit is the only bound).
 
 Every check that fails is a line, `ringtest: FAILED` and its name.
 The last line is `ringtest: all <n> checks passed`, or `ringtest: <k> of <n> checks FAILED`.
@@ -47,5 +49,4 @@ node(5), wire(6), cpu(8)
 # BUGS
 
 A region is not sealed (the kernel has no call for it): each side makes its memory eagerly and checks the other's (not resizable, not paged, as large as it says) before mapping it, but cannot stop its peer from destroying its own region while it is mapped.
-A client does not learn that its server has gone except by the timeout on its wait (ten seconds).
-FDIO's reads and writes are still messages: only NodeFile's callers use the ring.
+A client waits for its entries for as long as its server takes, as a call waits for its reply: a server that ends without its session ending leaves the client waiting.
