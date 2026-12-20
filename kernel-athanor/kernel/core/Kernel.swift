@@ -9,6 +9,7 @@
 enum Cause {
     case call                       // an `svc` or `syscall`: the number and arguments are in the frame
     case tick                       // the timer: the running thread's slice is over
+    case kick                       // another core's interrupt to this one while it ran a thread: look again at what it runs
     case fault(address: UInt64, write: Bool, translation: Bool = true, syndrome: UInt64 = 0)   // translation: the page was missing (else a permission fault: never fillable)
 }
 enum Resume { case resume, idle }
@@ -153,6 +154,8 @@ enum Kernel {
             Crucible.setResult(frame, 2, r.r2); Crucible.setResult(frame, 3, r.r3); Crucible.setResult(frame, 4, r.r4)
             if unsafe sampleForced { unsafe sampleForced = false; Sample.tick(core: core, domain: Thread.domain(cur), thread: cur, frame: frame, force: true) }
             return .resume
+        case .kick:
+            return .resume                                                                       // a kill was handled above; the rest is the core's (machine side only so far)
         }
     }
 
