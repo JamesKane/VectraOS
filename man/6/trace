@@ -43,7 +43,9 @@ A zone is written once, when it ends, so a crash loses only the zones still open
 A mark's label is UTF-8, NUL padded, at most 16 bytes.
 A flow joins records across threads and processes.
 
-The kernel's channel records, in its IPC category, are kind 80 (channel write; `a` the flow id, `b` the bytes in the low 32 bits and the handles above), 81 (channel read, the same) and 82 (donation: `a` the flow id, `b` the caller's trace id).
+Athanor's kernel writes one kind of record, 64, a sample: the program counter of the thread a core's timer tick found running, its time and its thread id (trace(8)).
+It has no channel records or flow ids; the rest of this paragraph and the section below describe Croi's kernel.
+Croi's kernel's channel records, in its IPC category, are kind 80 (channel write; `a` the flow id, `b` the bytes in the low 32 bits and the handles above), 81 (channel read, the same) and 82 (donation: `a` the flow id, `b` the caller's trace id).
 
 ## Flow ids for IPC
 
@@ -128,7 +130,8 @@ The user categories are bit 0 `app`, 1 `frame`, 2 `audio`, 3 `input`, 4 `ipc`, 5
 A recording on the host is a file, `<pid>.trace`, in the directory the environment variable `TODHCHAI_TRACE` names, mapped shared so that it survives the process.
 `TODHCHAI_TRACE_CATEGORIES` (a comma separated list of the names above) and `TODHCHAI_TRACE_CIRCULAR` (set for circular) choose what and how.
 
-On croi a trace session makes the region and gives the process a VMO of it.
+On Athanor the launcher makes the region as a Memory (`start` written to its `trace/ctl`, launcher(4)) and the kernel fills it; the Memory's bytes are `kernel.trace`, read at `trace/kernel.trace`, and nothing is exported through the log.
+Where a Croi trace session runs, it makes the region and gives the process a VMO of it.
 Its process id is `0xF0000` plus its number in the session.
 When it ends, the session writes each region compacted (the strings used, and each ring's records in order from sequence 0) and the kernel's rings as `kernel.trace` (process 0, a ring a CPU, no strings).
 The files leave through the debuglog, in lines:

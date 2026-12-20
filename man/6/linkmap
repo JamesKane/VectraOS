@@ -96,3 +96,4 @@ An object linked without the note is not checked.
 A program pushed to the launcher (vx-reload(1)) can't need libraries: it is in neither a bootfs image nor a namespace.
 An app installed on the volume (launcher(8)) finds bootfs's `lib/` only, and its builds' IDs must match, so a system update that changes the libraries leaves it refused: the launcher marks it `rebuild needed: libraries changed` and it is built again against the new system and installed again (vx-install(1)). It carries no libraries of its own, and nothing rebuilds it for the user.
 Every library is loaded and relocated again at each start, its writable pages copied: starting a Kit app takes milliseconds, a static program's tens of microseconds.
+Athanor has no ld and no shared libraries: its programs are static ELF files that the launcher or rc loads into a domain (`athanor/<name>` in the boot image), and no program is given a link map.

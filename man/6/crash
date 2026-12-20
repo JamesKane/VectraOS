@@ -48,7 +48,7 @@ A fault in the kernel is not a crash record but a panic (panic(7)), whose last l
 
 # SEE ALSO
 
-launcher(4), panic(7), linkmap(6)
+launcher(4), panic(7)
 
 # BUGS
 

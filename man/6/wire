@@ -123,3 +123,7 @@ idlc(1), trace(6)
 
 The Swift decoder reports the first check a message fails: `truncated`, `tooLarge`, `unsupportedVersion`, `unknownKind`, `reservedFlags`, `outOfBounds`, `badPresence`, `nonzeroPadding`, `tooManyHandles`, `missingHandle`, `unconsumed`, `invalidUTF8`, `invalidValue` or `unexpectedMessage`.
 A length that is not a multiple of 8 is `truncated`.
+
+# BUGS
+
+Athanor has no channels: its calls on an endpoint (ath-ipc(2)) carry up to 32 words and 3 handles, not the 65,536 bytes and 64 handles above, and the transaction ids written by `channel_call` do not exist there. How a service's messages are framed in those calls is not set out on this page.
