@@ -1,0 +1,38 @@
+page cores 7
+summary which CPUs run the system's threads, and how to limit them
+src kernel-athanor/kernel/src/Userboot.swift kernel-athanor/kernel/src/ThreadTest.swift kernel-athanor/kernel/src-amd64/MultiCore.swift
+keys cores cpus smp multicore athanor.cores command line scheduler kick
+
+# SYNOPSIS
+
+```text
+athanor.cores=N
+```
+
+# DESCRIPTION
+
+Every CPU the firmware starts runs the system's threads: each has its own run queue and runs its own highest-priority thread, and a thread is placed on the CPU it last ran on while that one is idle, otherwise on the one with the fewest threads queued and running.
+A CPU whose queue is empty takes a thread from the busiest other CPU's queue.
+Priorities are per CPU: a wake of a higher-priority thread interrupts the CPU it is queued on, which then runs it, but a CPU never runs another CPU's thread ahead of its own because of priority.
+A CPU interrupted while it runs a thread (another CPU kicking it, for a kill, a stop or a wake) enters the kernel, which looks again at what that CPU should run.
+
+With `athanor.cores=N` on the kernel's command line only the first `N` CPUs (counting the boot CPU) run threads; the others only take the interrupts steered to them.
+A value of 0, or one at least the number of CPUs started, changes nothing.
+`athanor.cores=1` runs everything on the boot CPU, which is how a fault is tested for whether it needs more than one CPU.
+
+When the system ends, the kernel says on how many CPUs threads ran:
+
+```text
+athanor: userboot: threads ran on 4 of 4 cores
+```
+
+The second number is the CPUs started, whatever `athanor.cores` says, so a limited boot says so (`1 of 4`).
+
+# SEE ALSO
+
+ath-thread(2), watchdog(7)
+
+# BUGS
+
+The first CPU alone updates the memory watchdog's words and takes the stuck report's timer.
+There are no CPU classes or affinity: a thread may run on any CPU that runs threads, big or little.
