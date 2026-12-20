@@ -23,7 +23,7 @@ athanor: stuck: thread 7 of domain 2: blocked in a call, pc 0x20000191f0
 
 A line for each CPU says whether it is idle or runs a thread, how many threads wait for it, and how many wait on it with a deadline.
 A line for each thread that has not exited says its number and its domain's, its state (`created`, `ready`, `running`, or `blocked` with what it waits on: `on an address`, `on a signal`, `in a call`, `receiving`, `on a wait set`, `until its budget is refilled`, or `stopped by a debugger`) and the counter it will go on from.
-The report changes nothing: the machine goes on as it was.
+The report is made whether the first CPU runs a thread or is idle, and it changes nothing: the machine goes on as it was.
 
 Without the word the kernel sets no timer for it.
 
