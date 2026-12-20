@@ -55,6 +55,16 @@ Protocol `todhchai.node.Node`, version 7, of library `NodeIPC`, its messages in 
   stream waits until it has bytes, and a write until it has room, as
   plain ones do, so completions may come out of order; each says
   which entry it ends.
+  Athanor's `attach` takes the client's half of the pair, a `Bulk`,
+  and answers with the server's: each is a Memory only its side
+  writes, which the other side maps read-only, and the Counter its
+  side sleeps on (three handles). The client's holds the submission
+  ring and the bytes of writes, the server's the completion ring and
+  the bytes of reads. A server that does not serve rings answers
+  `unsupported`; one that does answers `exists` for a second pair on
+  a channel, `isDirectory` or `unsupported` for a node with no bytes
+  at offsets (a directory, a stream, a Memory leaf), and `invalid`
+  for a half that does not hold together. See ringtest(8).
 : `memory`
   This channel's node's contents as memory (a file's); `executable`, a
   VMO a process can be started from or a library loaded from, which
@@ -317,6 +327,11 @@ client: in `memory`, an SQ ring at 0 (`sqSlots` entries of
 `NodeBulk.cqEntry`) and `dataSize` bytes of data at `dataOffset`. The
 client rings `serverBell` (a counter) when the server sleeps, and the
 server rings `clientBell`.
+
+In Athanor a `Bulk` is one side's half: `region` (a copy the other
+side maps read-only), `bellMemory` and `bellSignal` (the two handles
+of the Counter that side sleeps on), `slots` (the entries of the ring
+the region holds) and `dataOffset` and `dataSize` (its data area).
 
 Moves (carries handles); aligned to 8, 48 bytes inline:
 
