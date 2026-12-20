@@ -78,7 +78,7 @@ tracker(4), icon(6), radharc(4), radharc-window(5), radharc-windows(5), launcher
 There is no audio gauge: there is no audio service to read one from. The GPU's gauge counts the time jobs are in flight, not how much of the GPU's shader cores they use, so a job that uses few of them reads as busy as one that uses all.
 Only the last gauge, Memory, is named to assistive clients: the gauges are drawn as one box.
 On Athanor there is no GPU gauge, and the gauges are always on.
-Find says `nothing listens` to the log when Tracker is not running: it adds the rule that routes `tracker/find` to itself, and does not start it.
+Find says `nothing listens` to the log when Tracker is not running, as when it has not yet opened its ports: the desktop starts Tracker, and the launcher starts it again if it fails, but Find does not start it.
 The tray has no replicants, and the VectraOS menu has no About row: about(4) is an app, listed with the others.
 Restart and Shut down ask nothing first: a click on either at once ends the apps with what they hold unsaved, as at a power cut; and where the launcher refuses the write they do nothing.
 The clock is UTC: there are no time zones.

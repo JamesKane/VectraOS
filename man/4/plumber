@@ -44,6 +44,7 @@ The objects are `src`, `dst`, `wdir`, `type`, `data`, `attr` and `arg`.
   Its groups are `$1` to `$9`, and the whole match `$0`.
 : `isfile`, `isdir`
   The argument, taken against `wdir` if it is not an absolute path, names a file or a directory.
+  The plumber looks it up in its own namespace, the mounts its manifest gives it; a path outside them is neither.
   It is then `$file` or `$dir`.
 : `set`
   The field becomes the argument.
@@ -64,8 +65,8 @@ The actions:
 : `plumb start APP ARG ...`
   Meant to start APP if no one reads the port, and drop the message; refused in the same way.
 
-The rules in force when the plumber starts send a compiler's `file:line` and a text file's name to `edit` (the first adds an `addr` attribute), a page of the manual, `name(N)`, to `man`, a URL to `web`, a `mailto:` address to `mail`, and an `image/` type to `image`.
-Programs add their own by writing `rules`: tracker(4) adds rules that send a folder (type `folder`, or text that is a path under `/data` without a dot) to `folder` and type `tracker/find` to `find`, and reads both ports.
+The rules in force when the plumber starts send a compiler's `file:line`, a text file's name, and a `text/` type whose data is a file (a document tracker(4) opens, as `text/markdown`), to `edit` as the file's whole path (the first adds an `addr` attribute), a page of the manual, `name(N)`, to `man`, a URL to `web`, a `mailto:` address to `mail`, and an `image/` type to `image`.
+Programs add their own by writing `rules`: tracker(4) adds rules that send a folder (type `folder`, or text that is a path under `/data` without a dot) to `folder` and type `tracker/find` to `find`, and reads both ports; vt(1) reads `edit` and shows the file.
 
 ## Ports
 
@@ -107,7 +108,7 @@ plumb to greet
 
 # SEE ALSO
 
-manifest(6), launcher(8), intro(4)
+manifest(6), launcher(8), intro(4), tracker(4), vt(1)
 
 # DIAGNOSTICS
 
@@ -116,8 +117,7 @@ A rule that is wrong is refused, and the plumber's log says why with the line, s
 # BUGS
 
 The plumber starts no programs, so `plumb client` and `plumb start` rules only refuse; a program that wants messages keeps its port open.
-
-`isfile` and `isdir` never hold: the plumber is not told what files there are.
-A message is never taken by a ruleset that needs a file, which includes the first two of the rules it starts with: a document by name (a `.md` or `.swift` path) goes to no port, so a Tracker document open is refused until a program reads `edit`.
+A document reaches a program only if one is running with the port open: where no `vt` runs, a document opened in Tracker is refused.
+`isfile` and `isdir` see only what the plumber's manifest mounts: in the images whose plumber mounts no `/data`, they never hold.
 
 A write to `rules` cannot remove a rule.

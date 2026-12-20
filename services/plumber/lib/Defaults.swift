@@ -29,6 +29,12 @@ extension Rules {
     data set $file
     plumb to edit
 
+    # A text document opened by its media type (Tracker's): the editor.
+    type is text/*
+    arg isfile $data
+    data set $file
+    plumb to edit
+
     # The web and mail.
     type is text
     data matches '(https?|ftp)://[^ ]+'
