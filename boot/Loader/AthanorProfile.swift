@@ -6,7 +6,7 @@
 //      second), before anything else is allocated, and stops with a message if firmware holds any of it;
 //   2. reads \croi\kernel.elf and copies each segment to where it is linked;
 //   3. fills the handoff (kernel-athanor/kernel/include/handoff.h, 8-byte words at RAM_BASE + 0x10000) from ACPI: the console
-//      (DBG2, then SPCR), the PSCI conduit (FADT), the GIC (MADT), the cores' MPIDRs (MADT, this core first) and the SBSA
+//      (DBG2, then SPCR), the PSCI conduit (FADT), the GIC and its ITS (MADT), the cores' MPIDRs (MADT, this core first) and the SBSA
 //      watchdog (GTDT);
 //   4. cleans the image to the point of coherency, exits boot services, arms the watchdog, and enters the kernel with the
 //      MMU and caches off (croi_arch_enter_flat), at the level firmware used.
@@ -52,6 +52,7 @@ private struct Platform {
     var mpidr = InlineArray<16, UInt64>(repeating: 0)
     var gicd: UInt64 = 0
     var gicr: UInt64 = 0
+    var its: UInt64 = 0
     var watchdogControl: UInt64 = 0
     var watchdogRefresh: UInt64 = 0
 }
@@ -78,6 +79,7 @@ private struct Platform {
                 switch word(t, p, 1) {
                 case 0x0c: platform.gicd = word(t, p + 8, 8)                      // GIC distributor
                 case 0x0e: if platform.gicr == 0 { platform.gicr = word(t, p + 4, 8) }  // redistributor range (the first)
+                case 0x0f: if platform.its == 0 { platform.its = word(t, p + 8, 8) }    // GIC ITS (the first)
                 case 0x0b where word(t, p + 12, 4) & 1 != 0 && platform.cores < athanorMaxCores:   // GICC, enabled
                     platform.mpidr[platform.cores] = word(t, p + 68, 8) & 0xff00_ffffff
                     platform.cores += 1
@@ -273,6 +275,8 @@ private func rawPut(_ port: UInt64, _ text: StaticString) {
     console.write(hex: platform.gicd)
     console.write(" GICR ")
     console.write(hex: platform.gicr)
+    console.write(" ITS ")
+    console.write(hex: platform.its)
     console.write(", watchdog ")
     console.write(hex: platform.watchdogControl)
     console.write(", counter ")
@@ -309,6 +313,7 @@ private func rawPut(_ port: UInt64, _ text: StaticString) {
     unsafe handoff[7] = frequency
     unsafe handoff[8] = platform.gicd
     unsafe handoff[9] = platform.gicr
+    unsafe handoff[45] = platform.its
     unsafe handoff[10] = bootfsSize > 0 ? bootfsAt : 0
     unsafe handoff[11] = UInt64(bootfsSize)
     unsafe handoff[14] = acpi.rsdp

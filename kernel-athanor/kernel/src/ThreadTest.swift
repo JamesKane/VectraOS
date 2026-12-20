@@ -64,7 +64,7 @@ func threadSelfTest() {
 public func kernelIrqLower(_ frame: UnsafeMutablePointer<UInt64>, _ esr: UInt64) {
     let id = arch_gic_ack()
     warmCheck()                                                                    // a warm boot asked for: this core goes off, or (core 0) becomes the new kernel
-    if id >= 32, id < 1020 { lineInterrupt(id); return }                          // a wired interrupt: a Line's event; the thread resumes
+    if id >= 32, id < 1020 || id >= itsFirstLpi { lineInterrupt(id); return }    // a wired interrupt or a message: a Line's event; the thread resumes
     guard abiMode == 3, id == 27 else { return }
     arch_timer_stop()
     let core = Int(arch_core_index())
@@ -115,7 +115,7 @@ func athanorCoreLoop(_ core: UInt64, until end: UInt64 = mcDoneAddress) {
             Deadlines.program(Int(core))                    // the earliest deadline of a wait, if any, wakes it
             arch_wfi()                                     // a kick (SGI) or the end
             arch_timer_stop(); Kernel.expire(Int(core))
-            while arch_gic_ack() != 1023 {}
+            drainInterrupts()
         }
     }
     _ = unsafe NativeWorld.fetchAdd(ptr(mcTimersAddress), arch_timer_enabled(), .acqRel)

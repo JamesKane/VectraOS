@@ -71,8 +71,10 @@ enum Hardware {
             Arena.setTag(arena(.window), made.index, e.index + 1)
             guard Arena.tag(arena(.lease), e.index) == 0 else { Arena.destroy(arena(.window), made.index); return SyscallResult(status: .revoked) }      // ended meanwhile
             return SyscallResult(status: .ok, r1: h.raw)
-        case 2, 3, 4:
-            return line(table, arena, op: op, a1, a2, a3)
+        case 2, 3, 4, 14:
+            return line(table, arena, domain: domain, op: op, a1, a2, a3, a4, a5)
+        case 15:
+            return destroy(table, arena, a1)
         case 12, 13:
             return trap(table, arena, domain: domain, op: op, a1, a2, a3, a4)
         case 9, 10, 11:
@@ -105,114 +107,221 @@ enum Hardware {
 }
 
 // MARK: lines (design 05 §3)
-// A Line is an interrupt of the controller, held by its owner. It is a Signal underneath: its first bit is raised when the interrupt arrives, so a Wait_Set
-// watches it (bit 0, with the registration's cookie) as it watches a Signal. The kernel masks the interrupt as it takes it; `line_ack` unmasks it.
-//     lease op 2 LINE(lease, number, flags: bit 0 level, bit 1 active low) -> line handle (GRANT, DESTROY, INSPECT, WAIT)
-//     lease op 3 ACK(line): the bit is cleared and the interrupt unmasked
-//     lease op 4 INFO(line) -> the time of the last interrupt (ns), how many have come, the number
-// Signal record words 5 to 7 hold the number, the time and the count; the table below maps a slot (what the interrupt controller delivers on amd64) to the record.
+// A Line is a Signal underneath: the interrupts it holds raise its bits (a wired line bit 0, a message line bit i for its vector i), so a Wait_Set
+// watches it as it watches a Signal. Each interrupt reaches the kernel as a KEY below `Lines.keys` that the Crucible defines (arm64: a GIC SPI's
+// id, or 1024 + an ITS event; amd64: core * 256 + the IDT vector), and each is steered to one core, the cores online taken in turn.
+//     lease op 2 LINE(lease, number, flags: bit 0 level, bit 1 active low) -> line handle (GRANT, DESTROY, INSPECT, WAIT): a wired interrupt,
+//       masked by the kernel as it is taken
+//     lease op 3 ACK(line, bits): the bits are cleared (0: all of the line's) and a wired line unmasked
+//     lease op 4 INFO(line) -> the time of the last interrupt (ns), how many have come, and a word: the number (wired) or requester id (message)
+//       in bits 0-31, the core that took the last interrupt in bits 32-39, bit 40 for a message line, its vectors in bits 48-55
+//     lease op 14 MESSAGE(lease, requester, flags: bit 0 MSI-X, count, buffer) -> line handle: `count` message vectors of a PCI function (MSI: 1;
+//       MSI-X: 1 to 32), vector i raising bit i, never masked (an edge has nothing to hold down); three words a vector to the buffer: the address
+//       and data the device writes, and the core the vector reaches
+// The table (one frame): word 0 the lock, word 1 the next core in turn, entries of two words from word 8: (key + 1) | bit << 13 | message << 18 |
+// core << 24 | number << 32, and the record. A second frame maps each key to its entry + 1 (a byte), so an interrupt finds its line in one load.
+// Signal record words 5 to 9: the number or requester id, the time, the count, the core of the last interrupt, message | vectors << 8.
 enum Lines {
-    static let slots: UInt64 = 8
-    private static let tLock: UInt64 = 0, tFrom: UInt64 = 8
+    /// Vectors in the machine, wired and message together: one frame of two-word entries after the header, so every walk under the lock is
+    /// bounded by it. Keys fit a 4 KiB byte map.
+    static let slots: UInt64 = 252, keys: UInt64 = 4096, maxVectors: UInt64 = 32
+    private static let tLock: UInt64 = 0, tTurn: UInt64 = 1, tFrom: UInt64 = 8
+    private static let rNumber: UInt64 = 5, rTime: UInt64 = 6, rCount: UInt64 = 7, rCore: UInt64 = 8, rFlags: UInt64 = 9
     nonisolated(unsafe) private static var stored: UInt64 = 0
-    static var table: UInt64 { get { unsafe stored } set { unsafe stored = newValue } }
+    nonisolated(unsafe) private static var storedMap: UInt64 = 0
+    static var table: UInt64 { unsafe stored }
+    private static var map: UInt64 { unsafe storedMap }
     private static func lock() { unsafe CoreWorld.lock(Crucible.pointer(table)) }
     private static func unlock() { unsafe CoreWorld.unlock(Crucible.pointer(table)) }
 
     static func boot() -> Bool {
         guard let t = FrameTable.alloc() else { return false }
-        table = t
+        guard let m = FrameTable.alloc() else { FrameTable.free(t); return false }
+        unsafe stored = t; unsafe storedMap = m
         return true
     }
-    /// Why the last `bind` said no: busy (taken, or no slot left), invalid (the controller has no such input), noMemory.
+    /// Why the last `bind` or `message` said no: busy (the number is held), limit (no entry or vector left), invalid (the controller has no
+    /// such input), unsupported (no message interrupts here, or not for this requester), noMemory.
     nonisolated(unsafe) private static var failure: Status = .busy
     static var lastFailure: Status { unsafe failure }
-    static func shutdown() { if table != 0 { FrameTable.free(table); table = 0 } }
-    /// Masks every bound interrupt at the controller (a warm boot hands the controller on: nothing wired may fire into the next kernel).
+    static func shutdown() {
+        if table != 0 { FrameTable.free(table); FrameTable.free(map); unsafe stored = 0; unsafe storedMap = 0 }
+    }
+
+    private static func word(_ i: UInt64) -> UInt64 { Crucible.readWord(table + (tFrom + i * 2) * 8) }
+    private static func record(_ i: UInt64) -> UInt64 { Crucible.readWord(table + (tFrom + i * 2 + 1) * 8) }
+    private static func setEntry(_ i: UInt64, _ w: UInt64, _ rec: UInt64) {
+        Crucible.writeWord(table + (tFrom + i * 2) * 8, w); Crucible.writeWord(table + (tFrom + i * 2 + 1) * 8, rec)
+    }
+    private static func key(_ w: UInt64) -> UInt64 { (w & 0x1fff) - 1 }
+    private static func isMessage(_ w: UInt64) -> Bool { w >> 18 & 1 != 0 }
+    private static func pack(key: UInt64, bit: UInt64, message: Bool, core: Int, number: UInt64) -> UInt64 {
+        (key + 1) | bit << 13 | (message ? 1 << 18 : 0) | UInt64(core & 0xff) << 24 | number << 32
+    }
+    /// The entry + 1 a key names (0: none).
+    private static func mapped(_ key: UInt64) -> UInt64 { Crucible.readWord(map + (key & ~7)) >> ((key & 7) * 8) & 0xff }
+    private static func setMapped(_ key: UInt64, _ v: UInt64) {
+        let at = map + (key & ~7), shift = (key & 7) * 8
+        Crucible.writeWord(at, Crucible.readWord(at) & ~(0xff << shift) | (v & 0xff) << shift)
+    }
+    /// The core the next interrupt goes to: each in turn.
+    private static func nextCore() -> Int {
+        let n = UInt64(Crucible.coreCount > 0 ? Crucible.coreCount : 1), at = table + tTurn * 8
+        let c = Crucible.readWord(at) % n
+        Crucible.writeWord(at, c + 1)
+        return Int(c)
+    }
+    private static func freeEntry(after: UInt64 = 0) -> UInt64? {
+        var i = after
+        while i < slots { if word(i) == 0 { return i }; i += 1 }
+        return nil
+    }
+    private static func freeKey(core: Int) -> UInt64? {
+        let (from, to) = Crucible.vectorKeys(core: core)
+        var k = from
+        while k < to, k < keys { if mapped(k) == 0 { return k }; k += 1 }
+        return nil
+    }
+
+    /// Masks every wired interrupt at the controller (a warm boot hands the controller on: nothing wired may fire into the next kernel).
     static func maskAll() {
         guard table != 0 else { return }
         var i: UInt64 = 0
         while i < slots {
-            let n = Crucible.readWord(table + (tFrom + i * 2) * 8)
-            if n != 0 { Crucible.lineMask(n - 1, slot: i, masked: true) }
+            let w = word(i)
+            if w != 0, !isMessage(w) { Crucible.lineMask(w >> 32, key: key(w), masked: true) }
             i += 1
         }
     }
 
-    /// Binds `number` to a new line; its record and slot.
-    static func bind(number: UInt64, level: Bool, activeLow: Bool) -> (record: UInt64, slot: UInt64)? {
+    /// Binds wired interrupt `number` to a new line, steered to the next core; its record.
+    static func bind(number: UInt64, level: Bool, activeLow: Bool) -> UInt64? {
         guard table != 0, let rec = Signals.create() else { unsafe failure = .noMemory; return nil }
-        unsafe failure = .busy
-
-        var found: UInt64? = nil
         lock()
         var i: UInt64 = 0
         while i < slots {
-            let n = Crucible.readWord(table + (tFrom + i * 2) * 8)
-            if n == number + 1 { found = nil; i = slots + 1; break }                              // taken already
-            if n == 0, found == nil { found = i }
+            let w = word(i)
+            if w != 0, !isMessage(w), w >> 32 == number { unlock(); FrameTable.free(rec); unsafe failure = .busy; return nil }   // taken already
             i += 1
         }
-        if let slot = found, i == slots {
-            Crucible.writeWord(rec + 5 * 8, number); Crucible.writeWord(rec + 6 * 8, 0); Crucible.writeWord(rec + 7 * 8, 0)
-            Crucible.writeWord(table + (tFrom + slot * 2) * 8, number + 1); Crucible.writeWord(table + (tFrom + slot * 2 + 1) * 8, rec)
-            unlock()
-            unsafe failure = .invalid
-            if Crucible.lineConfigure(number, slot: slot, level: level, activeLow: activeLow) {
-                Crucible.lineMask(number, slot: slot, masked: false)
-                return (rec, slot)
-            }
-            lock(); Crucible.writeWord(table + (tFrom + slot * 2) * 8, 0); Crucible.writeWord(table + (tFrom + slot * 2 + 1) * 8, 0); unlock()
-            FrameTable.free(rec)
-            return nil
+        let core = nextCore()
+        let k: UInt64? = Crucible.wiredKeyIsNumber ? (number < keys ? number : nil) : freeKey(core: core)
+        guard let e = freeEntry(), let k, mapped(k) == 0 else {
+            unlock(); FrameTable.free(rec); unsafe failure = Crucible.wiredKeyIsNumber && number >= keys ? .invalid : .limit; return nil
         }
+        Crucible.writeWord(rec + rNumber * 8, number); Crucible.writeWord(rec + rFlags * 8, 0)
+        setEntry(e, pack(key: k, bit: 0, message: false, core: core, number: number), rec)
+        setMapped(k, e + 1)
         unlock()
+        if Crucible.lineConfigure(number, key: k, core: core, level: level, activeLow: activeLow) {
+            Crucible.lineMask(number, key: k, masked: false)
+            return rec
+        }
+        lock(); setMapped(k, 0); setEntry(e, 0, 0); unlock()
         FrameTable.free(rec)
+        unsafe failure = .invalid
         return nil
     }
 
-    static func slot(forNumber number: UInt64) -> UInt64? {
+    /// `count` message vectors for PCI function `requester`, each steered to the next core; its record. Writes three words a vector at `out`
+    /// (a kernel frame): the address and data the device writes, and the core.
+    static func message(requester: UInt64, count: UInt64, into out: UInt64) -> UInt64? {
+        guard table != 0, count >= 1, count <= maxVectors else { unsafe failure = .invalid; return nil }
+        guard Crucible.messageReady else { unsafe failure = .unsupported; return nil }
+        guard let rec = Signals.create() else { unsafe failure = .noMemory; return nil }
+        Crucible.writeWord(rec + rNumber * 8, requester); Crucible.writeWord(rec + rFlags * 8, 1 | count << 8)
+        lock()
+        var made: UInt64 = 0, after: UInt64 = 0
+        var why: Status = .ok
+        while made < count {
+            let core = nextCore()
+            guard let e = freeEntry(after: after), let k = freeKey(core: core) else { why = .limit; break }
+            let programmed = Crucible.messageProgram(requester: requester, key: k, core: core)
+            guard programmed.status == .ok else { why = programmed.status; break }
+            setEntry(e, pack(key: k, bit: made, message: true, core: core, number: requester), rec)
+            setMapped(k, e + 1)
+            Crucible.writeWord(out + made * 24, programmed.address); Crucible.writeWord(out + made * 24 + 8, programmed.data)
+            Crucible.writeWord(out + made * 24 + 16, UInt64(core))
+            after = e + 1; made += 1
+        }
+        if why != .ok { release(rec) }
+        unlock()
+        guard why == .ok else { FrameTable.free(rec); unsafe failure = why; return nil }
+        return rec
+    }
+
+    /// Takes every entry of `rec` out of the table (the lock held): a wired interrupt masked, a message vector's translation undone.
+    private static func release(_ rec: UInt64) {
+        var i: UInt64 = 0
+        while i < slots {
+            if record(i) == rec {
+                let w = word(i), k = key(w)
+                setMapped(k, 0); setEntry(i, 0, 0)
+                if isMessage(w) { Crucible.messageRelease(requester: w >> 32, key: k) } else { Crucible.lineMask(w >> 32, key: k, masked: true) }
+            }
+            i += 1
+        }
+    }
+
+    /// The key a wired line on `number` is reached by (tests).
+    static func key(forNumber number: UInt64) -> UInt64? {
         guard table != 0 else { return nil }
         var i: UInt64 = 0
-        while i < slots { if Crucible.readWord(table + (tFrom + i * 2) * 8) == number + 1 { return i }; i += 1 }
+        while i < slots { let w = word(i); if w != 0, !isMessage(w), w >> 32 == number { return key(w) }; i += 1 }
+        return nil
+    }
+    /// The key of vector `bit` of a line (tests).
+    static func key(of rec: UInt64, bit: UInt64) -> UInt64? {
+        guard table != 0 else { return nil }
+        var i: UInt64 = 0
+        while i < slots { if record(i) == rec, (word(i) >> 13) & 31 == bit { return key(word(i)) }; i += 1 }
         return nil
     }
 
-    /// The interrupt of `slot` has arrived (the handler: nothing here sleeps or waits long): masked, stamped, raised.
-    static func fire(slot: UInt64) {
-        guard table != 0, slot < slots else { return }
+    /// The interrupt of `key` has arrived (the handler: nothing here sleeps or waits long): a wired one masked; stamped, counted, raised.
+    static func fire(key k: UInt64) {
+        guard table != 0, k < keys else { return }
         lock()
-        let rec = Crucible.readWord(table + (tFrom + slot * 2 + 1) * 8)
-        if rec != 0 {
-            let number = Crucible.readWord(rec + 5 * 8)
-            Crucible.lineMask(number, slot: slot, masked: true)
-            Crucible.writeWord(rec + 6 * 8, Crucible.nanoseconds())
-            Crucible.writeWord(rec + 7 * 8, Crucible.readWord(rec + 7 * 8) &+ 1)
-            Signals.raise(rec, 1)
+        let e = mapped(k)
+        if e != 0, e <= slots {
+            let w = word(e - 1), rec = record(e - 1)
+            if rec != 0 {
+                if !isMessage(w) { Crucible.lineMask(w >> 32, key: k, masked: true) }
+                Crucible.writeWord(rec + rTime * 8, Crucible.nanoseconds())
+                Crucible.writeWord(rec + rCount * 8, Crucible.readWord(rec + rCount * 8) &+ 1)
+                Crucible.writeWord(rec + rCore * 8, UInt64(Crucible.currentCore))
+                Signals.raise(rec, 1 << ((w >> 13) & 31))
+            }
         }
         unlock()
     }
 
-    /// The line's end: it is taken out of the table, so no interrupt reaches the record, and masked.
+    /// The line's end: out of the table, so no interrupt reaches the record; wired ones masked, message ones untranslated.
     static func close(_ rec: UInt64) {
-        let number = Crucible.readWord(rec + 5 * 8)
-        lock()
-        var i: UInt64 = 0
-        while i < slots {
-            if Crucible.readWord(table + (tFrom + i * 2 + 1) * 8) == rec {
-                Crucible.writeWord(table + (tFrom + i * 2) * 8, 0); Crucible.writeWord(table + (tFrom + i * 2 + 1) * 8, 0)
-                Crucible.lineMask(number, slot: i, masked: true)
-            }
-            i += 1
-        }
-        unlock()
+        lock(); release(rec); unlock()
         Signals.close(rec)
     }
 
-    static func ack(_ rec: UInt64) {
-        Signals.clear(rec, 1)
-        let number = Crucible.readWord(rec + 5 * 8)
-        if let slot = slot(forNumber: number) { Crucible.lineMask(number, slot: slot, masked: false) }
+    /// The bits of a line (all of them: 0) taken back, and a wired line unmasked.
+    static func ack(_ rec: UInt64, bits: UInt64) {
+        let flags = Crucible.readWord(rec + rFlags * 8)
+        let all: UInt64 = flags & 1 != 0 ? (flags >> 8 >= 64 ? ~0 : (1 << (flags >> 8)) - 1) : 1
+        Signals.clear(rec, bits == 0 ? all : bits & all)
+        guard flags & 1 == 0 else { return }
+        lock()
+        var i: UInt64 = 0
+        while i < slots {
+            if record(i) == rec { Crucible.lineMask(word(i) >> 32, key: key(word(i)), masked: false) }
+            i += 1
+        }
+        unlock()
+    }
+
+    /// INFO's third word.
+    static func info(_ rec: UInt64) -> (time: UInt64, count: UInt64, word: UInt64) {
+        let flags = Crucible.readWord(rec + rFlags * 8)
+        let w = Crucible.readWord(rec + rNumber * 8) & 0xffff_ffff | (Crucible.readWord(rec + rCore * 8) & 0xff) << 32 | (flags & 1) << 40 | (flags >> 8 & 0xff) << 48
+        return (Crucible.readWord(rec + rTime * 8), Crucible.readWord(rec + rCount * 8), w)
     }
 }
 
@@ -231,15 +340,26 @@ extension Hardware {
 }
 
 extension Hardware {
-    static func line(_ table: UInt64, _ arena: (Kind) -> UInt64, op: UInt64, _ a1: UInt64, _ a2: UInt64, _ a3: UInt64) -> SyscallResult {
+    static func line(_ table: UInt64, _ arena: (Kind) -> UInt64, domain: UInt64, op: UInt64, _ a1: UInt64, _ a2: UInt64, _ a3: UInt64, _ a4: UInt64, _ a5: UInt64) -> SyscallResult {
         switch op {
-        case 2:
-            guard a3 & ~3 == 0, a2 >= 0, a2 < 1024 else { return SyscallResult(status: .invalid) }
+        case 2, 14:
+            if op == 2 { guard a3 & ~3 == 0, a2 < 1024 else { return SyscallResult(status: .invalid) } }
+            else { guard a2 < 1 << 16, a3 & ~1 == 0, a4 >= 1, a4 <= Lines.maxVectors, a3 & 1 != 0 || a4 == 1 else { return SyscallResult(status: .invalid) } }
             let (s, e) = CapTable.resolve(table, Handle(raw: a1), kind: .lease, need: .manage, arena: arena)
             guard s == .ok, let e else { return SyscallResult(status: s) }
             defer { Arena.unpin(arena(.lease), e.index) }
             guard Arena.tag(arena(.lease), e.index) == 0 else { return SyscallResult(status: .revoked) }
-            guard let (rec, _) = Lines.bind(number: a2, level: a3 & 1 != 0, activeLow: a3 & 2 != 0) else { return SyscallResult(status: Lines.lastFailure) }
+            let rec: UInt64
+            if op == 2 {
+                guard let r = Lines.bind(number: a2, level: a3 & 1 != 0, activeLow: a3 & 2 != 0) else { return SyscallResult(status: Lines.lastFailure) }
+                rec = r
+            } else {
+                guard let list = FrameTable.alloc() else { return SyscallResult(status: .noMemory) }
+                defer { FrameTable.free(list) }
+                guard let r = Lines.message(requester: a2, count: a4, into: list) else { return SyscallResult(status: Lines.lastFailure) }
+                guard UserMemory.write(domain, a5, words: a4 * 3, from: list) else { Lines.close(r); return SyscallResult(status: .invalid) }
+                rec = r
+            }
             guard let made = Arena.allocate(arena(.line), data: rec, owner: CapTable.owner(table)) else { Lines.close(rec); return SyscallResult(status: .noMemory) }
             let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.waitFor.bits)
             guard let h = CapTable.install(table, kind: .line, index: made.index, objectGeneration: made.generation, rights: rights) else {
@@ -254,11 +374,25 @@ extension Hardware {
             guard s == .ok, let e else { return SyscallResult(status: s) }
             defer { Arena.unpin(arena(.line), e.index) }
             let rec = Arena.data(arena(.line), e.index)
-            if op == 3 { Lines.ack(rec); return SyscallResult(status: .ok) }
-            return SyscallResult(status: .ok, r1: Crucible.readWord(rec + 6 * 8), r2: Crucible.readWord(rec + 7 * 8), r3: Crucible.readWord(rec + 5 * 8))
+            if op == 3 { Lines.ack(rec, bits: a2); return SyscallResult(status: .ok) }
+            let i = Lines.info(rec)
+            return SyscallResult(status: .ok, r1: i.time, r2: i.count, r3: i.word)
         default:
             return SyscallResult(status: .invalid)
         }
+    }
+
+    /// lease op 15 DESTROY(handle): ends one Window, Line or Stream (the handle needs DESTROY). Every handle to it, in every domain, is then
+    /// `revoked`; a line's interrupts are released (a wired one masked) and a stream's pins dropped. A window's mappings stay until the lease ends.
+    static func destroy(_ table: UInt64, _ arena: (Kind) -> UInt64, _ a1: UInt64) -> SyscallResult {
+        let (st, kind, _) = CapTable.info(table, Handle(raw: a1))
+        guard st == .ok else { return SyscallResult(status: st) }
+        guard kind == .window || kind == .line || kind == .stream else { return SyscallResult(status: .invalid) }
+        let (s, e) = CapTable.resolve(table, Handle(raw: a1), kind: kind, need: .destroy, arena: arena)
+        guard s == .ok, let e else { return SyscallResult(status: s) }
+        Arena.destroy(arena(kind), e.index)
+        Arena.unpin(arena(kind), e.index)
+        return SyscallResult(status: .ok)
     }
 }
 

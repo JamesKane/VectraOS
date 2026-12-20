@@ -68,11 +68,22 @@ protocol CrucibleCpu {
     static func nanoseconds() -> UInt64
     static func armTimer(atNanoseconds: UInt64)
     static func stopTimer()
-    /// A wired interrupt (08, Line): `number` is the controller's (arm64 a GIC interrupt id, amd64 an I/O APIC input), `slot` the kernel's index for it
-    /// (amd64 gives it vector 50 + slot). Configured and routed to the boot core, left masked. False if the controller has no such interrupt.
-    static func lineConfigure(_ number: UInt64, slot: UInt64, level: Bool, activeLow: Bool) -> Bool
+    /// Interrupts (05 §3, Line). Each one reaches `Lines.fire` as a KEY below `Lines.keys`: arm64 a GIC SPI's id, or 1024 + an ITS event;
+    /// amd64 core * 256 + the IDT vector. A wired interrupt's key is its number where `wiredKeyIsNumber` (arm64), else a key of `vectorKeys`.
+    static var wiredKeyIsNumber: Bool { get }
+    /// The keys a line may take on `core`: [from, to).
+    static func vectorKeys(core: Int) -> (from: UInt64, to: UInt64)
+    /// A wired interrupt: `number` is the controller's (arm64 a GIC interrupt id, amd64 an I/O APIC input). Configured to reach `core` as `key`,
+    /// left masked. False if the controller has no such interrupt.
+    static func lineConfigure(_ number: UInt64, key: UInt64, core: Int, level: Bool, activeLow: Bool) -> Bool
     /// Masks or unmasks it at the controller.
-    static func lineMask(_ number: UInt64, slot: UInt64, masked: Bool)
+    static func lineMask(_ number: UInt64, key: UInt64, masked: Bool)
+    /// Whether message interrupts (MSI, MSI-X) can be made (arm64: a GICv3 ITS; amd64: always, the local APIC's address).
+    static var messageReady: Bool { get }
+    /// Makes `key` the vector of a message from PCI function `requester`, delivered to `core`: what the device writes, and where.
+    static func messageProgram(requester: UInt64, key: UInt64, core: Int) -> (status: Status, address: UInt64, data: UInt64)
+    /// Undoes it: the device's message reaches nothing.
+    static func messageRelease(requester: UInt64, key: UInt64)
     static func relax()
     /// Makes the instructions written to the physical page visible to instruction fetch (a mapping with execute is made over memory a program wrote).
     static func syncCode(_ physical: UInt64)

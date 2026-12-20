@@ -30,7 +30,12 @@ func run() throws(Status) -> UInt64 {
     }
     try disk.flush()
     guard disk.interrupts >= 7 else { return 8 }
-    Log.write("athanor: blkprobe: wrote and read back 3 runs of 4 KiB through the virtqueue, " + String(disk.interrupts) + " interrupts\n")
+    var how = " by INTx"
+    if disk.message {                                                                        // MSI-X: taken on the core the kernel steered it to
+        guard disk.lastCore == disk.steeredCore else { return 9 }
+        how = " by MSI-X on core " + String(disk.steeredCore) + ", as steered"
+    }
+    Log.write("athanor: blkprobe: wrote and read back 3 runs of 4 KiB through the virtqueue, " + String(disk.interrupts) + " interrupts" + how + "\n")
     return 0
 }
 

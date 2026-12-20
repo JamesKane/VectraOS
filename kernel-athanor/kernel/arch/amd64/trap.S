@@ -30,8 +30,19 @@ isr_\n:
 .irp n, 8,10,11,12,13,14,17,21,29,30
     isr \n, 1
 .endr
-.irp n, 32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,255
+.irp n, 32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,255
     isr \n, 0
+.endr
+// Lines' vectors, 64 to 239 (crucible/amd64's lineVectorBase and lineVectorEnd): one 16-byte stub each, from line_stubs.
+.balign 16
+line_stubs:
+.set vec, 64
+.rept 176
+.balign 16
+    push    $0
+    push    $vec
+    jmp     trap_common
+.set vec, vec + 1
 .endr
 
 trap_common:
@@ -91,7 +102,7 @@ syscall_entry:
     push    $0x2b                            // cs
     push    %rcx                             // rip
     push    $0                               // error
-    push    $0x80                            // vector: a call
+    push    $0x100                           // vector: a call (256: no IDT vector is, so it never meets a line's)
     push    %r15
     push    %r14
     push    %r13
@@ -312,10 +323,16 @@ arch_core_index:
 .section .rodata
 .balign 8
 isr_table:
-.irp n, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57
+.irp n, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49
     .quad   isr_\n
 .endr
-    .skip   (255 - 57 - 1) * 8
+    .skip   (64 - 50) * 8
+.set vec, 0
+.rept 176
+    .quad   line_stubs + vec * 16
+.set vec, vec + 1
+.endr
+    .skip   (255 - 240) * 8
     .quad   isr_255
 
 .section .data

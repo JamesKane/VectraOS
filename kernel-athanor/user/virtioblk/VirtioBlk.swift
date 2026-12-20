@@ -17,6 +17,15 @@ public final class VirtioBlk {
     let notifyAt: Int
     let queue: SplitQueue
     var wake: LineWake? = nil
+    /// The device interrupts by MSI-X (its own line), not INTx.
+    public private(set) var message = false
+    /// The core the kernel steered its MSI-X vector to.
+    public private(set) var steeredCore: UInt64 = 0
+    /// The core that took the last interrupt (nil before the first, or with no line yet).
+    public var lastCore: UInt64? {
+        guard let w = wake, let d = try? Line.detail(w.line), (try? Line.info(w.line).count) ?? 0 > 0 else { return nil }
+        return d.core
+    }
     let stream: Handle, memory: Handle, pciBus: PCIBus, function: PCIFunction
     let base: UInt64                                           // the Memory mapped here
     var bus: [UInt64] = []                                     // each page's device address
@@ -71,9 +80,19 @@ public final class VirtioBlk {
         queue = unsafe SplitQueue(layout: layout, unsafe: UnsafeMutableRawPointer(bitPattern: UInt(base))!, busAddress: bus[0])
         pciBus = pci
         function = f
+        // MSI-X where the device has it: a line of its own, queue 0 on vector 0 and no configuration interrupt; else INTx, taken at the first request.
+        if let made = try pci.messageLine(f) {
+            let set = try WaitSet.create()
+            try WaitSet.watch(set, made.line, mask: 1, cookie: 1)
+            wake = LineWake(set: set, line: made.line)
+            steeredCore = made.vectors[0].core
+            message = true
+            device.setConfigVector(Device<BARWindow>.noVector)
+        }
         let at: Int
         do throws(VirtioError) {
-            at = try device.enable(queue: 0, size: size, descriptors: queue.descriptorsAddress, driver: queue.availableAddress, device: queue.usedAddress)
+            at = try device.enable(queue: 0, size: size, descriptors: queue.descriptorsAddress, driver: queue.availableAddress, device: queue.usedAddress,
+                                   vector: message ? 0 : Device<BARWindow>.noVector)
         } catch { throw .unsupported }
         notifyAt = at * Int(multiplier)
         device.set(status: device.status | DeviceStatus.driverOK)
@@ -104,8 +123,8 @@ public final class VirtioBlk {
             var events = Events()
             try WaitSet.wait(wake!.set, into: &events)
             interrupts += 1
-            _ = isr.read(0, width: 1)                                                       // the device's cause, read: the line goes down
-            try Line.ack(wake!.line)
+            if !message { _ = isr.read(0, width: 1) }                                       // the device's cause, read: the line goes down
+            try Line.ack(wake!.line)                                                        // (a message is not held: taken back before the queue is read)
             done = !queue.completed().isEmpty
         }
         requests += 1

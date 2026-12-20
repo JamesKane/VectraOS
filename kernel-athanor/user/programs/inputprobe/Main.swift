@@ -26,6 +26,9 @@ func run() throws(Status) -> UInt64 {
         }
     }
     Log.write("athanor: inputprobe: key 30 down and up, pointer at " + String(x) + "," + String(y) + ", button down\n")
+    let (taken, asSteered) = hub.steering()
+    guard asSteered else { return 3 }
+    Log.write("athanor: inputprobe: " + String(hub.messaged) + " devices on MSI-X lines, " + String(taken) + " took their interrupts on the cores they were steered to\n")
     return 0
 }
 

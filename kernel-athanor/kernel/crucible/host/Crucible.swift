@@ -112,8 +112,18 @@ extension Crucible {
     static func nanoseconds() -> UInt64 { unsafe clock }
     static func armTimer(atNanoseconds at: UInt64) { unsafe timerAt = at }
     static func stopTimer() { unsafe timerAt = 0 }
-    static func lineConfigure(_ number: UInt64, slot: UInt64, level: Bool, activeLow: Bool) -> Bool { number < 1024 }
-    static func lineMask(_ number: UInt64, slot: UInt64, masked: Bool) {}
+    // Interrupts as arm64's: a wired line's key is its number; message keys 1024 + an event, the same on every core.
+    static var wiredKeyIsNumber: Bool { true }
+    static func vectorKeys(core: Int) -> (from: UInt64, to: UInt64) { (1024, 1024 + 256) }
+    static func lineConfigure(_ number: UInt64, key: UInt64, core: Int, level: Bool, activeLow: Bool) -> Bool { number < 1024 }
+    static func lineMask(_ number: UInt64, key: UInt64, masked: Bool) {}
+    nonisolated(unsafe) static var messages = true
+    nonisolated(unsafe) static var released: [UInt64] = []
+    static var messageReady: Bool { unsafe messages }
+    static func messageProgram(requester: UInt64, key: UInt64, core: Int) -> (status: Status, address: UInt64, data: UInt64) {
+        requester < 1 << 13 ? (.ok, 0x0808_0000 + 0x1_0040, key - 1024) : (.unsupported, 0, 0)
+    }
+    static func messageRelease(requester: UInt64, key: UInt64) { unsafe released.append(key) }
     static func relax() {}
     static func syncCode(_ physical: UInt64) {}
     static var counterHz: UInt64 { 1_000_000_000 }
