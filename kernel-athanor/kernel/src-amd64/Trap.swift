@@ -18,7 +18,11 @@ public func kernelTrap(_ frame: UInt64) {
     let vector = Crucible.readWord(frame + 15 * 8)
     warmCheck()                                                                       // a warm boot asked for: this core halts, or (core 0) becomes the new kernel
     if vector == Crucible.shootdownVector { Crucible.serviceFlush(); Crucible.endOfInterrupt(); return }
-    if vector == Crucible.kickVector { Crucible.endOfInterrupt(); return }        // it woke the core; what it was for is in memory
+    if vector == Crucible.kickVector {                                               // in the kernel it woke the core, and what it was for is in memory;
+        Crucible.endOfInterrupt()                                                     // in a thread the kernel looks again at what runs here
+        if abiMode == 3, Crucible.readWord(frame + 18 * 8) & 3 != 0 { threadTrap(frame, vector: vector) }
+        return
+    }
     if vector >= Crucible.lineVectorBase, vector < Crucible.lineVectorEnd {          // a Line's interrupt, on the core it was steered to (a wired one masked there first), then the end of the interrupt
         Lines.fire(key: UInt64(Crucible.currentCore) * 256 + vector); Crucible.endOfInterrupt(); return
     }

@@ -29,6 +29,17 @@ private func bootfsFind(_ base: UInt64, _ size: UInt64, _ name: StaticString) ->
     return nil
 }
 
+/// The cores userboot's threads may run on: every core online, or the first N with `athanor.cores=N` on the command line (at least one).
+func userbootCores() -> UInt64 {
+    var n = coresOnline
+    if let want = commandLineNumber("athanor.cores="), want >= 1, want < n { n = want }
+    return n
+}
+
+/// Userboot's domain while it runs (0 otherwise): a core that goes idle after it ends kicks the boot core, which waits for that.
+nonisolated(unsafe) var userbootDomain: UInt64 = 0
+func userbootEnded() -> Bool { userbootDomain != 0 && (Domain.state(userbootDomain) == 2 || Domain.liveThreads(userbootDomain) == 0) }
+
 func userbootSelfTest() {
     guard hasLoader(), let h = HandoffSummary.read(), h.hasBootfs else { return }
     let free0 = FrameTable.freeFrames
@@ -37,7 +48,8 @@ func userbootSelfTest() {
     let elf = h.bootfs + file.offset
     guard rd32(elf) == 0x464c_457f, rd8(elf + 4) == 2, rd8(elf + 5) == 1, rd64(elf + 0x20) != 0 else { fail("not an ELF"); return }   // 64-bit, little-endian
     let entry = rd64(elf + 0x18), phoff = rd64(elf + 0x20), phnum = rd8(elf + 0x38) | rd8(elf + 0x39) << 8
-    guard Scheduler.boot(cores: 1) else { fail("scheduler"); return }
+    let cores = userbootCores()                                                                  // the cores the threads run on
+    guard Scheduler.boot(cores: Int(cores)) else { fail("scheduler"); return }
     guard Kernel.boot() else { fail("arenas"); return }
     guard let dom = Domain.create(), let dobj = Arena.allocate(Kernel.arena(.domain), data: dom) else { fail("domain"); return }
     CapTable.setCounting(Domain.capTable(dom), true)                                              // its handles end their objects at the last one
@@ -123,6 +135,8 @@ func userbootSelfTest() {
     guard let frameMem = FrameTable.alloc() else { fail("frame"); return }
     abiMode = 3
     guard Kernel.begin(core: 0, frame: frameMem) == .resume else { fail("begin"); return }
+    userbootDomain = dom
+    guard userCoresStart(cores) else { fail("frames"); return }                                 // a trap frame for each other core, which then runs threads too
     watchdogStart()
     armSlice(0)
     arch_run_frame(frameMem)                                                                    // returns when the core has nothing left to run
@@ -138,6 +152,8 @@ func userbootSelfTest() {
         Crucible.stopTimer(); Kernel.expire(0)
     }
     Crucible.stopTimer()
+    userCoresStop(cores)
+    userbootDomain = 0
 #if arch(arm64)
     unsafe NativeWorld.store(interruptsEverywhere(), 0, .release)
     kickAll(0)
@@ -146,6 +162,9 @@ func userbootSelfTest() {
     abiMode = 0
     Crucible.activateBoot()
     let state = Domain.state(dom), code = Domain.exitCode(dom), live = Domain.liveThreads(dom)
+    var ran: UInt64 = 0, c: UInt64 = 0                                                          // the cores that switched to a thread at least once
+    while c < cores { if Scheduler.switches(Int(c)) > 0 { ran += 1 }; c += 1 }
+    console { putsRaw("athanor: userboot: threads ran on "); putDecRaw(ran); putsRaw(" of "); putDecRaw(coresOnline); putsRaw(" cores\n") }
     Sample.stop()
     Log.unshare()
     FrameTable.free(frameMem)

@@ -143,7 +143,9 @@ extension Crucible {
         return true
     }
 
-    /// Every core that may hold the page's translation drops it (one core for now: the shootdown IPI comes with the other cores).
+    /// Every core that may hold the page's translation drops it: each other core is asked by IPI and waited for. The wait serves this core's own
+    /// requests (two cores may ask each other at once, each with its interrupts off) and looks for a warm boot: a core parked for one never
+    /// answers, so the waiter parks too (or, on core 0, goes on into the new kernel).
     private static func shootdown(_ va: UInt64) {
         arch_invlpg(va)
         guard smpBase != 0, coresOnline > 1 else { return }
@@ -155,7 +157,7 @@ extension Crucible {
         }
         c = 0
         while c < n {
-            if c != me { while !flushed(c) { serviceFlush(); arch_pause() } }
+            if c != me { while !flushed(c) { serviceFlush(); warmCheck(); arch_pause() } }
             c += 1
         }
     }
@@ -238,8 +240,9 @@ extension Crucible {
         let t0 = arch_rdtsc(), span = tscHz / 1_000_000 * us
         while arch_rdtsc() &- t0 < span { arch_pause() }
     }
-    /// A spin lock's wait: another core's shootdown may be waiting for this one, which it cannot get with interrupts masked, so the wait answers it.
-    static func relax() { arch_pause(); serviceFlush() }
+    /// A spin lock's wait: another core's shootdown may be waiting for this one, which it cannot get with interrupts masked, so the wait answers it;
+    /// and the lock's holder may be in that wait when a warm boot comes, parked or waiting for every core to park, so the wait looks for one too.
+    static func relax() { arch_pause(); serviceFlush(); warmCheck() }
     static func syncCode(_ physical: UInt64) {}
     static var counterHz: UInt64 { tscHz }
     static var counterKind: UInt64 { 2 }

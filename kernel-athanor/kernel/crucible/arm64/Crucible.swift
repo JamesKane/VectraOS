@@ -103,13 +103,13 @@ extension Crucible {
     private static let addressMask: UInt64 = 0x0000_ffff_ffff_f000
     private static func table(_ root: UInt64) -> UInt64 { root & addressMask }
 
+    /// Domains are made on every core: the ASID is taken with one atomic add, before the table's frame (one taken past 255 stays used up).
     static func newRoot(tableFrame: () -> UInt64?) -> UInt64? {
-        guard nextAsid < 256, let frame = tableFrame() else { return nil }
+        let asid = unsafe withUnsafeMutablePointer(to: &nextAsid) { unsafe NativeWorld.fetchAdd(UnsafeMutableRawPointer($0), 1, .relaxed) }
+        guard asid < 256, let frame = tableFrame() else { return nil }
         let boot = arch_l1_table()
         var i: UInt64 = 0
         while i < 128 { writeWord(frame + i * 8, readWord(boot + i * 8)); i += 1 }    // the kernel's own mappings
-        let asid = nextAsid
-        nextAsid += 1
         return frame | asid << 48
     }
 
