@@ -1,6 +1,6 @@
 page manifest 6
 summary the launcher's service manifests
-src system/launch/lib/Manifest.swift system/launch/lib/Launcher.swift
+src kernel-athanor/user/programs/launcher/Main.swift system/launch/lib/Manifest.swift system/launch/lib/Launcher.swift
 keys launcher service grant namespace app
 
 # SYNOPSIS
@@ -12,6 +12,30 @@ program NAME
 ```
 
 # DESCRIPTION
+
+On Athanor the launcher (launcher(4)) reads manifests from `athanor/manifests/` in the boot image and accepts only these directives; any other is refused with its file and line, and the launch stops:
+
+: `service NAME`, `program FILE`
+  The service's name, one word, and the boot image's program it runs (`athanor/<name>`).
+: `arg WORDS`
+  An argument after the name; the words are joined by single spaces.
+: `export`
+  The service serves a Node tree on an endpoint the launcher makes once and keeps across restarts.
+: `mount PATH SERVICE`
+  The tree the service SERVICE exports is mounted at PATH in this service's namespace; `launcher` names the launcher's own tree.
+  The service starts after SERVICE has answered.
+: `authority N`, `stack PAGES`
+  The domain's authority bits, 0 to 7 (1 log, 2 mint executable memory, 4 hardware), and its stack, 4 to 1024 pages.
+: `restart never|on-failure|always`
+  What happens when it ends; five ends within 30 seconds leave it failed.
+: `bootfs`, `log`
+  The boot image, and the system log's memory, read only.
+: `until`
+  Its end counts toward the end of the launch.
+: `app LABEL`
+  An app: started by the launcher's `ctl`, listed in `apps` under LABEL.
+
+The rest of this page, from the next paragraph, describes manifests with the other directives it lists; Athanor refuses them.
 
 A manifest tells launcher(8) how to run one service: what program runs, what the process is given, and what it serves.
 The launcher reads every manifest in bootfs's `etc/manifests/`, checks them against each other, and starts the services in an order in which each comes after what it uses.
@@ -169,3 +193,4 @@ launcher(8), icon(6) (the format of an icon file), vx-install(1) (which writes a
 # BUGS
 
 There is no `seal` to limit what a service passes on.
+On Athanor `mount` takes a service and not a path in one's tree, there is no `use`, `grant`, `env`, `srv`, `describe`, `group`, `early`, `shutdown`, `resource` or `machine`, no manifests on the volume, and a service's `/svc` is whatever its `mount` lines make.
