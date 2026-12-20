@@ -232,7 +232,7 @@ extension Core {
             _ = Self.setup(authority: Domain.authorityHardware)
             let lease = Self.call(.lease, 0).r1
             #expect(Self.call(.lease, 12, lease, 0).status == .invalid)                                // no function
-            #expect(Self.call(.lease, 12, lease, 8).status == .invalid)                                // a function the set has not
+            #expect(Self.call(.lease, 12, lease, 1 << Hardware.trapFunctions).status == .invalid)       // a function the set has not
             let narrow = Self.call(.capCopy, lease, UInt64(Rights.grant.bits)).r1
             #expect(Self.call(.lease, 12, narrow, 1).status == .noRights)                              // minting needs MANAGE
             let probe = Self.call(.lease, 12, lease, 1)                                                // PROBE only
@@ -241,7 +241,7 @@ extension Core {
             let version = Self.call(.lease, 13, probe.r1, 0)
             #expect(version.status == .ok && version.r1 == 0x1_0001 && Crucible.firmwareCalls.count == seen + 1)
             #expect(Self.call(.lease, 13, probe.r1, 1).status == .noRights)                            // reset is not in its mask
-            #expect(Self.call(.lease, 13, probe.r1, 3).status == .invalid)
+            #expect(Self.call(.lease, 13, probe.r1, Hardware.trapFunctions).status == .invalid)
             #expect(Crucible.firmwareCalls.count == seen + 1)                                          // and the machine never saw it
             let noInvoke = Self.call(.capCopy, probe.r1, UInt64(Rights.grant.bits)).r1
             #expect(Self.call(.lease, 13, noInvoke, 0).status == .noRights)
