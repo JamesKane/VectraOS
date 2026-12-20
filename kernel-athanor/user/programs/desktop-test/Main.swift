@@ -154,6 +154,7 @@ func run(_ started: inout Started) throws(Status) {
   let scr = (width: Int(screen?.width ?? 640), height: Int(screen?.height ?? 480))
   let theme = themeChecks(ns, screen: scr)
   scaleChecks(ns, &compositor, theme: theme, screen: scr)
+  popupChecks(ns)
   _ = consume window
   Log.write(failures == 0 ? "athanor: desktop-test: \(checks) of \(checks) checks passed\n" : "athanor: desktop-test: \(checks - failures) of \(checks) checks passed, \(failures) FAILED\n")
   Process.exit(failures == 0 ? 0 : 1)
