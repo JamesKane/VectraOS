@@ -5,8 +5,18 @@ under `vx ci` and every budget it introduces has a running check
 (principle 13). This file looks ahead: a finished milestone keeps a brief
 here, and its history, step by step, is in git and `docs/decisions/`.
 
-## Where things stand (2026-12-09)
+## Where things stand (2026-12-19)
 
+- **VectraOS is being moved onto the Athanor kernel** (the owner, 2026-12-18; branch `athanor`, worktree `../VectraOS-athanor`, `kernel-athanor/`;
+  the plan, progress and decisions are `docs/athanor-rework-scope.md` §12). Croi stays on main until the exit run and is not kept working on that
+  branch. Done on the branch, on arm64 and amd64 in QEMU (`vx test` passes on both): the kernel's phases 1 to 3 core and its conformance suite
+  (`abi-golden.txt`, twelve `man/2/ath-*` pages), the baseline, panic, panic-record, stuck-report, release, warm-boot and OOM checks, the launcher
+  with supervision and a process tree, rc and the `man/1` commands, the plumber, bootfsd, blkd with `disk`, fatfs, taisced on a partition, the clock
+  from firmware, the byte link to the host (`vx cpu --socket`, in the clear), `vx trace`, Radharc, Kit over `KitPlatform` with About, Inspector,
+  Preferences, Guide, Tracker, Deskbar, notices and `vt`, and the installer and slotted update (`install`, `update`). Not done: per-client `grant`
+  in Radharc, the ring option of the link, ^C over the link and crash records on `/data` (4h), terminal's pty, the screen checks and popups of
+  Kit apps, `man/3` to `man/8` for Athanor, and the full `vx ci` on brimstone (`host-test` is waived). Deferred and waived from the exit:
+  `docs/athanor-exit-note.md`. The man pages that still describe Croi: `docs/athanor-man-audit.md`.
 - **V6h goes on** (the owner, 2026-12-09): a rewrite of the kernel in
   modern C++ was spiked and found no real advantage, so the kernel stays
   Embedded Swift and performance is taken in Swift: profile, and fix the
