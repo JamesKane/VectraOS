@@ -54,11 +54,16 @@ public func kernelMain(_ core: UInt64) {
     reportHandoffMemory()
     Log.start()
     panicRecordBoot()                                           // the log runs: a record the last boot left is read, and `athanor.panic=` may now panic
+#if !ATHANOR_RELEASE
     panicTest()
     abiSelfTest()
     vmSelfTest()
     threadSelfTest()
-    userbootSelfTest()
+#endif
+    userbootSelfTest()                                          // the system itself: userboot runs until the machine is turned off or reset
+#if ATHANOR_RELEASE
+    arch_halt()
+#else
     multiCoreTest(started: started)
     console {
         putsRaw("gic: "); putDecRaw(rd(gicReadyAddress)); putsRaw(" of "); putDecRaw(started)
@@ -69,6 +74,7 @@ public func kernelMain(_ core: UInt64) {
     memorySelfTest(cores: started)
     runBenchmarks(started: started)
     startUser()
+#endif
 }
 
 @_cdecl("kernel_exception")

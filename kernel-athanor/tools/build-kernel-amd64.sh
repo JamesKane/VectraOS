@@ -13,7 +13,7 @@ cflags=(-target x86_64-unknown-none-elf -mno-red-zone -mgeneral-regs-only -fPIE 
 for s in start arch warm trap ap abi_test vm_test thread_test thread_mc; do "$tc/clang" "${cflags[@]}" -c "$here/kernel/arch/amd64/$s.S" -o "$out/$s.o"; done
 "$tc/swiftc" -target x86_64-unknown-none-elf -enable-experimental-feature Embedded -enable-experimental-feature Lifetimes \
   -parse-as-library -wmo -Osize -strict-memory-safety -Werror StrictMemorySafety -Werror EmbeddedRestrictions \
-  -Wwarning PerformanceHints -enforce-exclusivity=unchecked -Xfrontend -function-sections -Xfrontend -disable-stack-protector -module-name Kernel \
+  -Wwarning PerformanceHints -enforce-exclusivity=unchecked -Xfrontend -function-sections -Xfrontend -disable-stack-protector -module-name Kernel ${KERNEL_SDEFS:-} \
   -Xcc -mno-red-zone -Xcc -mno-sse -Xcc -mno-mmx -Xcc -fPIE -I "$here/kernel/include" \
   -c "$here"/lib/ring/src/Memory.swift "$here"/lib/object/src/*.swift "$here"/lib/memory/src/*.swift "$here"/lib/stream/src/*.swift \
   "$here"/kernel/core/*.swift "$here"/kernel/crucible/amd64/*.swift "$here"/kernel/src-amd64/*.swift \

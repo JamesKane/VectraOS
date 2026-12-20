@@ -175,7 +175,7 @@ private func readBuildFiles(_ files: [String], since ref: String, rows: [RiskRow
 
 private func runCheck(_ name: String, tested: [String]) -> Bool {
   switch name {
-  case "release": { say("vx: release: none (Athanor has no debug/release split of its kernel)"); return true }()
+  case "release": tested.reduce(true) { buildRelease($1) && testRelease($1) && $0 }
   case "man": manCommand(["--check"])
   case "loc": locCommand(["--check"])
   case "hardware": hardwareCommand(["--check"])

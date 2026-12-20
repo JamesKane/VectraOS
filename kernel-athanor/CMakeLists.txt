@@ -39,8 +39,12 @@ endif()
 # Through the loader (boot/Loader/AthanorProfile.swift): the board's layout (RAM at 0x1_0000_0000, `build-kernel.sh --board`),
 # started from an ESP by the UEFI loader under edk2, as on the Orange Pi 6 Plus. The ESP holds the loader and the kernel only.
 set(ATHANOR_BOARD_ELF ${CMAKE_BINARY_DIR}/athanor-board/athanor.elf)
+set(ATHANOR_KERNEL_ENV)
+if(NOT CROI_DEBUG)                                  # the release build (D209): the self-tests and the harness are not in the kernel
+  set(ATHANOR_KERNEL_ENV KERNEL_SDEFS=-DATHANOR_RELEASE)
+endif()
 add_custom_command(OUTPUT ${ATHANOR_BOARD_ELF}
-  COMMAND ${CMAKE_COMMAND} -E env
+  COMMAND ${CMAKE_COMMAND} -E env ${ATHANOR_KERNEL_ENV}
           ATHANOR_TOOLCHAIN_BIN=${CROI_TOOLCHAIN_DIR}/usr/bin ATHANOR_OUT=${CMAKE_BINARY_DIR}/athanor-board
           ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-kernel.sh --board
   DEPENDS ${_athanor_sources} ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-kernel.sh
@@ -315,4 +319,13 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
   add_test(NAME athanor-uefi-boot-apps
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh ${ATHANOR_APPS_ESP} ${CROI_EDK2_DIR} 4 "^athanor: about: window drawn, [0-9]+x[0-9]+, [0-9]+ sections$" "^athanor: inspector: window drawn, [0-9]+ processes$" "^athanor: preferences: window drawn, area [A-Za-z]+, [0-9]+ settings$" "^athanor: guide: window drawn, [0-9]+ pages, place contents$" "^athanor: tracker: window drawn, [0-9]+ entries$" "^athanor: deskbar: panel drawn, [0-9]+ apps$" "^athanor: vt: screen shows athanor-vt-ok$" "^athanor: notices: slip [0-9]+ Test [a-z]+ hello$" "^athanor: notices: drawer open$")
   set_tests_properties(athanor-uefi-boot-apps PROPERTIES ENVIRONMENT "ATHANOR_BOOT_SECONDS=60;ATHANOR_VX=${VX};ATHANOR_LINK_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/tests/link-fixture;ATHANOR_LINK_CMD=start about")
+endif()
+
+# The release build (D209, the -release presets): the kernel without the self-tests, and the one boot its tree judges.
+if(NOT CROI_DEBUG)
+  add_custom_target(esp-release ALL DEPENDS athanor-esp)
+  find_program(ATHANOR_NM llvm-nm HINTS ${CROI_TOOLCHAIN_DIR}/usr/bin NO_DEFAULT_PATH)
+  add_test(NAME boot-release
+           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-release.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 ${ATHANOR_BOARD_ELF} ${ATHANOR_NM})
+  set_tests_properties(boot-release PROPERTIES ENVIRONMENT "ATHANOR_BOOT_SECONDS=100" TIMEOUT 150)
 endif()

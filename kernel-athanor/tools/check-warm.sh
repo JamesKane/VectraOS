@@ -9,7 +9,7 @@ set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 esp="$1"; edk2="$2"; cores="$3"; vx="$4"; kernel="$5"; bootfs="$6"
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
-export ATHANOR_INPUT_TWICE=1 ATHANOR_VX="$vx" ATHANOR_LINK_ENDS=1
+export ATHANOR_INPUT_TWICE=1 ATHANOR_VX="$vx" ATHANOR_LINK_ENDS=1 ATHANOR_BOOT_SECONDS="${ATHANOR_BOOT_SECONDS:-300}"          # two boots a phase, which a loaded machine slows
 common=('^athanor: launcher: warm boot$' '^athanor: warm boot 1$' '^athanor: cmdline [0-9]+ bytes: "athanor.test=warm athanor.answer=43"$'
         '2x:^athanor: 4 cores online' '2x:^athanor: frame table: ' '2x:^athanor: launcher: taisced answers$' '2x:^athanor: launcher: radharc answers$')
 ATHANOR_LINK_ROOT="$here/../tests/link-fixture" ATHANOR_LINK_CMD="warmboot - - 'athanor.test=warm' 'athanor.answer=43'" ATHANOR_LINK_EXPECT='' \

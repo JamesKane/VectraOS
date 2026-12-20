@@ -28,14 +28,22 @@ public func kernelMain(_ core: UInt64) {
     reportHandoffMemory()
     Log.start()
     panicRecordBoot()                                           // the log runs: a record the last boot left is read, and `athanor.panic=` may now panic
+#if !ATHANOR_RELEASE
     panicTest()
+#endif
     coresOnline = startCores()
     console { putsRaw("athanor: "); putDecRaw(coresOnline); putsRaw(" cores online\n") }
+#if !ATHANOR_RELEASE
     abiSelfTest()
     vmSelfTest()
     threadSelfTest()
-    userbootSelfTest()
+#endif
+    userbootSelfTest()                                          // the system itself: userboot runs until the machine is turned off or reset
+#if ATHANOR_RELEASE
+    arch_halt()
+#else
     multiCoreTest(started: coresOnline)
     console { putsRaw("athanor: amd64 slice 1 done\n") }
     arch_halt()
+#endif
 }
