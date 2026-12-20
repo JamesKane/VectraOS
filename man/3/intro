@@ -12,3 +12,7 @@ A driver serves its device as files, Plan 9's way: control and small reads and w
 # SEE ALSO
 
 ether(3), driver(6), devmgr(8), intro(4)
+
+# BUGS
+
+Athanor has no devmgr and binds no driver by a match record. Only the programs for virtio-blk (blkd), the virtio input devices (read by Radharc), the virtio console (linkd) and PCI exist; the other pages of this section describe drivers it does not run.

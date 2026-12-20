@@ -19,3 +19,7 @@ A page documents a group of names a caller uses together, and every name in the 
 # SEE ALSO
 
 intro(1), intro(5)
+
+# BUGS
+
+Athanor has no ports, channels, VMOs, VMARs, jobs or handles: its calls are `ath-*`, on domains, leases, memory, signals and IPC endpoints (ath-intro(2)). The pages of this section that are not `ath-*`, `auxv` or the libc's describe interfaces Athanor does not have.
