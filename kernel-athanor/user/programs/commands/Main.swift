@@ -28,7 +28,7 @@ func contents(_ path: String) throws(FSError) -> [UInt8] {
     var out: [UInt8] = []
     while true {
         let chunk: [UInt8]
-        do throws(FSError) { chunk = try FS.read(fd, max: 4096) } catch { FS.close(fd); throw error }
+        do throws(FSError) { chunk = try FS.read(fd, max: NodeIPC.maxIO) } catch { FS.close(fd); throw error }
         if chunk.isEmpty { break }
         out += chunk
     }
