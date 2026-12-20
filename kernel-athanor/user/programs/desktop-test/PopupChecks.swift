@@ -1,6 +1,7 @@
-// Popups, menus and resize through Kit's Session (kit(2), radharc(4)): a Kit window with a menu bar opens in Radharc, a menu opens in a popup
-// of its own and goes with Escape, a press elsewhere, and its window's closing, and a resize gives the client a configure, a new size and
-// images of it. The Session runs on a thread of its own; the checks wait on Radharc's status, its list and its pixels, never on a time.
+// Popups, menus, resize and scale through Kit's Session (kit(2), radharc(4)): a Kit window with a menu bar opens in Radharc, a menu opens in
+// a popup of its own, hears the wheel and the secondary button there, and goes with Escape, a press elsewhere, and its window's closing; a
+// resize gives the client a configure, a new size and images of it; at 150% it lays out in logical pixels and draws, and places its
+// popups, in device ones. The Session runs on a thread of its own; the checks wait on Radharc's status, its list and its pixels, never on a time.
 import IPC
 import Kit
 import KitPlatform
@@ -19,6 +20,11 @@ enum PopupWorld {
   nonisolated(unsafe) static var reallocations = 0
   nonisolated(unsafe) static var popups = 0
   nonisolated(unsafe) static var area = (x: 0, y: 0, width: 0, height: 0)
+  nonisolated(unsafe) static var scale = 0
+  nonisolated(unsafe) static var logical = (width: 0, height: 0)
+  nonisolated(unsafe) static var wheels = 0
+  nonisolated(unsafe) static var events = 0
+  nonisolated(unsafe) static var secondaries = 0
   nonisolated(unsafe) static var finished = false
 }
 
@@ -48,6 +54,11 @@ nonisolated(unsafe) let popupSessionEntry: @convention(c) (UInt64) -> Void = { _
         PopupWorld.reallocations = w.reallocations
         PopupWorld.popups = w.popupCount
         if let a = w.popupAreas.first { PopupWorld.area = a }
+        PopupWorld.scale = w.scale
+        PopupWorld.logical = w.logicalSize
+        PopupWorld.wheels = w.popupWheels
+        PopupWorld.events = w.events
+        PopupWorld.secondaries = w.popupSecondaries
         PopupWorld.frames += 1
         return false
       }
@@ -99,6 +110,15 @@ func popupChecks(_ ns: Namespace) {
   check(popupLines(ns) == [[Int(id), area[0] + a.x, area[1] + a.y, a.width, a.height]] && a.width > 0 && a.height > 0,
         "the popup is the menu's area over its window's content")
 
+  // The wheel and the secondary button over the popup come to the window through the popup's own input ring.
+  let centre = (area[0] + a.x + a.width / 2, area[1] + a.y + a.height / 2)
+  check(pointTo(ns, centre.0, centre.1), "the pointer moves over the popup")
+  print("qemu: mouse_wheel down")
+  check(until { PopupWorld.wheels >= 1 }, "a wheel notch over the popup reaches its window")
+  print("qemu: mouse_right down")
+  print("qemu: mouse_right up")
+  check(until { PopupWorld.secondaries >= 1 }, "a secondary press over the popup reaches its window")
+
   // Escape closes the menu, and its popup goes.
   print("qemu: sendkey esc")
   check(until { popupLines(ns).isEmpty && PopupWorld.popups == 0 }, "Escape closes the menu and its popup")
@@ -122,6 +142,39 @@ func popupChecks(_ ns: Namespace) {
   check(until { PopupWorld.buffer == (300, 230) && PopupWorld.reallocations == reallocations + 1 }, "its images are made again at the new size")
   check(until { composedPixel(ns, area[0] + 296, area[1] + 226).map { $0 != before } ?? false }, "the screen shows the window drawn at the new size")
 
+  // At 150%: the window hears the scale, lays out at its logical size and draws at its device one, and its menu's popup is given to
+  // Radharc in device pixels, half as large again as at 100%.
+  let width100 = a.width, height100 = a.height
+  if var ctl = try? ns.open("/svc/windows/ctl") {
+    check((try? ctl.writeText("scale 150\n")) != nil, "ctl sets the UI scale to 150% for the Kit window")
+    check(until { PopupWorld.scale == 180 }, "the Kit window hears its scale, 180 of 120")
+    check(until { PopupWorld.logical == (300, 230) && PopupWorld.buffer == (450, 345) },
+          "it lays out at 300 by 230 logical pixels and draws at 450 by 345")
+    // (The other windows are half as large again too, and this one's title may lie under one: it is raised first.)
+    try? windows.top(id: id)
+    if let at = listedArea(ns, "popup-test"), until({ statusNumbers(ns, "focused").first == Int(id) }) {
+      let eventsBefore = PopupWorld.events, framesBefore = PopupWorld.frames
+      let opened = click(ns, at[0] + 21, at[1] + 15) && until { popupLines(ns).count == 1 && PopupWorld.popups == 1 }
+      if !opened {
+        Log.write("athanor: desktop-test: at 150%: window \(at[0]) \(at[1]) \(at[2]) \(at[3]), pointer \(statusNumbers(ns, "pointer").first ?? -1) \(statusNumbers(ns, "pointer").last ?? -1), popups \(popupLines(ns).count) held \(PopupWorld.popups), frames \(framesBefore) to \(PopupWorld.frames), events \(eventsBefore) to \(PopupWorld.events), focused \(statusNumbers(ns, "focused").first ?? -1) id \(id)\n")
+      }
+      check(opened, "at 150% the menu opens in its popup")
+      let s = PopupWorld.area
+      check(abs(s.width - width100 * 3 / 2) <= 4 && abs(s.height - height100 * 3 / 2) <= 4,
+            "the popup is the menu's area in device pixels at 150%")
+      check(popupLines(ns).first.map { $0.count == 5 && $0[1] == at[0] + s.x && $0[2] == at[1] + s.y && $0[3] == s.width && $0[4] == s.height } == true,
+            "Radharc places the popup where the client asked, in device pixels")
+      print("qemu: sendkey esc")
+      check(until { popupLines(ns).isEmpty && PopupWorld.popups == 0 }, "Escape closes the menu at 150%")
+    } else {
+      check(false, "the window is listed and raised at 150%")
+    }
+    check((try? ctl.writeText("scale auto\n")) != nil && until { PopupWorld.scale == 120 && PopupWorld.buffer == (300, 230) },
+          "the scale given back to the output, the window draws at 300 by 230 again")
+  } else {
+    check(false, "the windows ctl opens")
+  }
+
   // A menu open when its window goes: the popup goes with it.
   check(click(ns, area[0] + 14, area[1] + 10) && until { popupLines(ns).count == 1 }, "the menu opens once more")
   if let session = PopupWorld.session, let window = PopupWorld.window {
@@ -130,4 +183,13 @@ func popupChecks(_ ns: Namespace) {
   check(until { PopupWorld.finished }, "the session ends with its last window")
   check(until { listedArea(ns, "popup-test") == nil && popupLines(ns).isEmpty }, "closing a window removes it and its popups")
   _ = consume windows
+}
+
+/// Moves the pointer to (x, y): whether it got there.
+func pointTo(_ ns: Namespace, _ x: Int, _ y: Int) -> Bool {
+  let p = statusNumbers(ns, "pointer")
+  guard p.count == 2 else { return false }
+  if p == [x, y] { return true }
+  print("qemu: mouse_move \(x - p[0]) \(y - p[1])")
+  return until { statusNumbers(ns, "pointer") == [x, y] }
 }

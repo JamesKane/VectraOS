@@ -1,7 +1,7 @@
 page deskbar 4
 summary the desktop's panel: the system menu, the running apps, the gauges and the clock
 names deskbar deskbar-test Deskbar DeskbarApp Gauges Gauge AppEntry WindowItem RunningApp
-src kernel-athanor/user/programs/deskbar/Main.swift shell/deskbar/Main.swift shell/deskbar/deskbar.manifest
+src kernel-athanor/user/programs/deskbar/Main.swift kernel-athanor/user/programs/deskbar/Status.swift shell/deskbar/Main.swift shell/deskbar/deskbar.manifest
 src shell/deskbar/app/Deskbar.swift shell/deskbar/app/Gauges.swift
 src shell/deskbar/tests/native/Main.swift
 keys deskbar panel menu launcher apps running windows gauge cpu gpu clock idle recent preferences workspace
@@ -42,12 +42,14 @@ While any program holds `capture` (radharc-capture(5)), a row under the tray sho
 
 On Athanor it reads the launcher's `/svc/launcher/apps` and Radharc's window list and workspaces (its `windows` leaf, read again as it changes), and writes `start <service>`, `reboot` or `off` to the launcher's `ctl` and `lock` to Radharc's.
 The clock is Radharc's to change each minute, not Deskbar's.
+After each frame it reads where Radharc has put the panel (its window list), so its menus have the room between the panel and the screen's edges, and it lays the panel out in logical pixels at the scale Radharc tells it, giving Radharc the panel's size and the clock's place in device pixels.
 
 Its manifest:
 
 ```text
 service deskbar
 program athanor/deskbar
+export
 stack 256
 mount /svc/windows radharc
 mount /svc/launcher launcher
@@ -64,6 +66,8 @@ attr /data/Settings/Deskbar Deskbar:Clock24 false
 
 # FILES
 
+: `/svc/deskbar/status`
+  Read only, a line each, made after each frame: `ready`; `scale <n>`, the panel's UI scale in 120ths; `panel <x> <y> <w> <h>`, where the panel is on the screen; `lamp dark`, or `lamp` and the names of the programs holding `capture`; `button <x> <y> <w> <h> VectraOS`, where the menu's name is in the panel; and while a menu is open, `menu open <x> <y> <w> <h>` for each of its levels and `item <x> <y> <w> <h> <label>` for each of its rows. Places are in the screen's pixels; a menu's are beside the panel, to its left.
 : `/svc/launcher/apps`, `/svc/launcher/ctl`
   The apps it lists and starts, and the machine's `reboot` and `off`.
 : `/svc/windows/ctl`

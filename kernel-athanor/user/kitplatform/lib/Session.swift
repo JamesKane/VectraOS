@@ -36,12 +36,19 @@ public final class KitWindow {
   public private(set) var focused = false
   func markFocused(_ on: Bool) { focused = on }
 
-  /// The size of the images it draws into: the last configure's.
+  /// The size of the images it draws into: the last configure's, in device pixels.
   public var bufferSize: (width: Int, height: Int) { size }
+  /// The output's UI scale it draws at, in 120ths (`scaling`, radharc-window(5)): 120 until Radharc says otherwise.
+  public private(set) var scale = 120
+  /// Its size in logical pixels, what its app lays out in.
+  public var logicalSize: (width: Int, height: Int) { (Int(runner.ui.width), Int(runner.ui.height)) }
   /// Its open menus' popups, one for each level (the first level first).
   public var popupCount: Int { popups.count }
-  /// Where each is over the window, in its content: x, y, width, height.
+  /// Where each is over the window, in its content's device pixels: x, y, width, height.
   public var popupAreas: [(x: Int, y: Int, width: Int, height: Int)] { popups.map { $0.area } }
+  /// Wheel notches and secondary presses that came through its popups' input rings.
+  public private(set) var popupWheels = 0
+  public private(set) var popupSecondaries = 0
   /// Times its images were made again for a new size.
   public private(set) var reallocations = 0
 
@@ -52,6 +59,8 @@ public final class KitWindow {
   var nextImage: UInt32 = 3
   var next = 0
   var seq: UInt64 = 0
+  /// The scalings heard for configures still to come.
+  var scalings: [RadharcIPC.Scaling] = []
   var number: Int64 = 0
   var credits = 1
   var due = true
@@ -131,6 +140,7 @@ public final class KitWindow {
   func pumpChannel(deadline: Int64) {
     while let e = nextEvent(deadline: deadline) {
       switch e {
+      case .scaling(let s): scaled(s)
       case .configure(let c): configured(c)
       case .frame(let f): credits = Int(f.credits); presents += 1
       case .moved(let x, let y): onMoved?(x, y)
@@ -140,11 +150,49 @@ public final class KitWindow {
     }
   }
 
-  /// A configure: the focus (a window that loses it closes its menus), and a new size, which gets images of that size.
+  /// A scaling: the one for the configure in force is taken now (Radharc tells it once, when the window accepts scaling), one for a
+  /// configure to come when that comes.
+  func scaled(_ s: RadharcIPC.Scaling) {
+    if s.seq == seq {
+      setScale(Int(s.scale), logical: (Int(s.width), Int(s.height)))
+    } else {
+      scalings.append(s)
+    }
+  }
+
+  /// Lays the app out at `logical` and draws it at scale `s` (120ths).
+  func setScale(_ s: Int, logical: (width: Int, height: Int)) {
+    guard s > 0, logical.width > 0, logical.height > 0 else { return }
+    if s != scale || logical.width != Int(runner.ui.width) || logical.height != Int(runner.ui.height) {
+      scale = s
+      runner.ui.painter.scale = UIScale.factor(s)
+      runner.ui.width = Float(logical.width)
+      runner.ui.height = Float(logical.height)
+      due = true
+    }
+  }
+
+  /// Logical pixels per device pixel, to take the input ring's pointer (device pixels) to the app's.
+  var factor: Float { UIScale.factor(scale) }
+
+  /// A configure: the focus (a window that loses it closes its menus), its scale and logical size (the scaling before it, or the
+  /// configure's own pixels at 120 when Radharc sends none), and a new size, which gets images of that size.
   func configured(_ c: RadharcIPC.Configure) {
     if focused && !c.focused { deactivated = true; due = true }
     seq = c.seq
     focused = c.focused
+    var logical = (width: Int(c.width), height: Int(c.height))
+    var s = 120
+    if let k = scalings.last(where: { $0.seq == c.seq }) {
+      logical = (Int(k.width), Int(k.height))
+      s = Int(k.scale)
+    } else if scale != 120 {
+      // (A configure with no scaling of its own: the size in force at the scale in force.)
+      s = scale
+      logical = (UIScale.logical(Int(c.width), scale), UIScale.logical(Int(c.height), scale))
+    }
+    scalings.removeAll { $0.seq <= c.seq }
+    setScale(s, logical: logical)
     let wanted = (width: Int(c.width), height: Int(c.height))
     guard wanted.width > 0, wanted.height > 0, wanted != size, var channel = client.take() else { return }
     var made: [Image] = []
@@ -159,8 +207,6 @@ public final class KitWindow {
       next = 0
       size = wanted
       reallocations += 1
-      runner.ui.width = Float(wanted.width)
-      runner.ui.height = Float(wanted.height)
       due = true
     } else {
       for image in made { try? channel.removeImage(id: image.id) }
@@ -172,11 +218,15 @@ public final class KitWindow {
   func pumpInput(theme: Theme) {
     while let e = consumer?.pop() { take(e, dx: 0, dy: 0, theme: theme) }
     for p in popups {
-      while let e = p.consumer?.pop() { take(e, dx: Float(p.area.x), dy: Float(p.area.y), theme: theme) }
+      while let e = p.consumer?.pop() {
+        if e.kind == .wheel { popupWheels += 1 }
+        if e.kind == .buttonDown && e.code == 2 { popupSecondaries += 1 }
+        take(e, dx: Float(p.area.x), dy: Float(p.area.y), theme: theme)
+      }
     }
   }
 
-  /// One input event, its pointer moved by (`dx`, `dy`): a popup's is in its own corner's coordinates.
+  /// One input event, its pointer moved by (`dx`, `dy`) device pixels (a popup's is in its own corner's), then taken to logical ones.
   func take(_ e: InputEvent, dx: Float, dy: Float, theme: Theme) {
     events += 1
     shift = e.modifiers & InputEvent.Modifier.shift != 0
@@ -184,7 +234,7 @@ public final class KitWindow {
     let alt = e.modifiers & InputEvent.Modifier.alt != 0
     switch e.kind {
     case .pointerAbsolute, .pointerMotion:
-      pointer = (Float(e.x) + dx, Float(e.y) + dy)
+      pointer = ((Float(e.x) + dx) / factor, (Float(e.y) + dy) / factor)
       moved = true
       due = true
     case .buttonDown:
@@ -338,6 +388,8 @@ public final class Session {
       guard let image = KitWindow.makeImage(&client, id: UInt32(id), width: size.width, height: size.height) else { throw SessionError.noMemory }
       images.append(image)
     }
+    // Drawn at the output's UI scale: a `scaling` before each configure, and one now for the first.
+    try? client.acceptScaling()
     if !appName.isEmpty { try? client.setApp(appName) }
     if panel { try? client.setPanel(true) }
     if desktop { try? client.setRole(.desktop) }
@@ -407,19 +459,22 @@ public final class Session {
     p.client = consume channel
   }
 
-  /// After a frame of `w`: a popup over each of its open menus' levels, at their place, or none. The window draws its menus in its own
-  /// images too, so a menu that can't have a popup is still seen inside the window.
+  /// After a frame of `w`: a popup over each of its open menus' levels, at their place, or none. A level may reach past the window as
+  /// far as its app allows (`overlayRoom`: a menu beside a panel); the areas are laid out in logical pixels and given to Radharc in the
+  /// window's device pixels. The window draws its menus in its own images too, so a menu that can't have a popup is still seen inside it.
   func syncPopups(_ w: KitWindow) {
     guard !w.noPopups, !w.closed else { return }
     let room = w.runner.ui.overlayRoom
     let (width, height) = (w.runner.ui.width, w.runner.ui.height)
+    let s = w.scale
     var areas: [(x: Int, y: Int, width: Int, height: Int)] = []
     for r in w.runner.ui.overlayAreas {
       let x0 = max(-Int(room.left), Int(r.x.rounded(.down))), y0 = max(-Int(room.top), Int(r.y.rounded(.down)))
       let x1 = min(Int(width + room.right), Int(r.x + r.width) + 1)
       let y1 = min(Int(height + room.bottom), Int(r.y + r.height) + 1)
       guard x1 > x0, y1 > y0 else { continue }
-      areas.append((x: x0, y: y0, width: x1 - x0, height: y1 - y0))
+      let (dx0, dy0) = (UIScale.device(x0, s), UIScale.device(y0, s))
+      areas.append((x: dx0, y: dy0, width: UIScale.device(x1, s) - dx0, height: UIScale.device(y1, s) - dy0))
     }
     // The levels no longer open go, last first.
     while w.popups.count > areas.count { w.popups.removeLast() }

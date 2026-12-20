@@ -225,7 +225,8 @@ final class WindowState: @unchecked Sendable {
   var shadow: UnsafeMutablePointer<UInt32> { unsafe UnsafeMutablePointer(bitPattern: shadowAddress)! }
   let framebuffer: FramebufferOut
   var frames = 0
-  var probe = (x: 0, y: 0)
+  /// What `pixel` reads: one pixel (`cols` 0), or `cols` by `rows` samples spread over an area.
+  var probe = (x: 0, y: 0, width: 0, height: 0, cols: 0, rows: 0)
   /// Tells the window server `id` it has events to send (set by the server; the dispatcher of Croi did this).
   func notify(_ id: UInt64) { flusher.notify(id) }
   func dropServer(_ id: UInt64) { flusher.drop(id) }

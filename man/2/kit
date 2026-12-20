@@ -2,6 +2,7 @@ page kit 2
 summary Kit: an app's views written with result builders over UICore, bound to its model, in a window over the SDK
 names kit Kit KitPlatform KitSample View ViewBuilder Binding VStack HStack Stack Spacer Button TextField Drawing ScrollBar MenuBar ForEach ActionHandler App Runner KitWindow kit-test
 src ui/kit/lib/Kit.swift ui/kit/platform/Run.swift ui/kit/sample/Sample.swift ui/kit/tests/native/Main.swift
+src kernel-athanor/user/kitplatform/lib/Session.swift
 keys kit view result builder binding action async app window session theme fonts typeface sample
 lang swift
 
@@ -90,6 +91,7 @@ The SDK's events become the frame's input: the pointer and its buttons in points
 A frame is built when something happened, and drawn on the CPU (or, with `drawOnGPU`, on the GPU, below) straight into the buffer presented, which is presented only if the frame changed; only what changed is drawn, with what the buffer missed since it was last presented (a window has two).
 What changed is the rectangle around each quad of the display list in one frame and not the last under the same clip, as far as its clip lets it draw, so a menu opened or closed over a clipped area is the menu's pixels, not the window's; a change of a quarter of the window or more is presented again at once, so the other buffer catches up.
 A window may let its menus go past its edges (`overlayRoom`, in points): the popup is then placed where the menu is, outside the window, and the menu's pixels are drawn into it from the frame's display list; Deskbar's menu opens beside its panel this way (deskbar(4)).
+A popup's area is laid out in points and given to Radharc in the window's pixels at its scale; the pointer, the buttons, the secondary one too, and the wheel over a popup come through the popup's own input ring and are the window's, moved by the popup's place (`KitWindow.popupWheels` and `popupSecondaries` count those that came that way).
 Each level of an open menu is a popup of its own, the first level first and each above the one before it, so that what lies between two levels, beside a submenu above its top or below its bottom, is the owner's window or the desk and not the chrome; a level's popup goes when its level does.
 A window whose size Radharc changes (its border dragged, zoom, `resize` of the window list) is given a configure, builds its next frame for the new size and draws it into two new images of that size, which replace the old ones; a popup whose area changes size is the same.
 A menu closes on a choice, on Escape, on a press in its window outside it, and when its window loses the focus, which is how a press anywhere else reaches it: Kit tells the frame so (uicore(2)'s `FrameInput.deactivated`).

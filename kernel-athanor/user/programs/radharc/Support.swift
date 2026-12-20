@@ -552,6 +552,30 @@ func timing(_ state: State, _ admission: String) -> String {
     + "late \(stat(state.lateness))\nshown \(stat(state.shownAfter))\n"
 }
 
+/// The most samples one read of `pixel`'s area gives (seven bytes each, so a read fits one of Node's).
+let pixelSamples = 4096
+
+/// `pixel`'s area, under the lock: `frame N settled` or `frame N pending` (a change or a present not yet on the screen), then a line for
+/// each row of samples, six hex digits each. All from the frame shown now, the one `status` counts as `frames N`; black where the
+/// shadow's rules hide a pixel.
+func areaText(_ state: State, _ p: (x: Int, y: Int, width: Int, height: Int, cols: Int, rows: Int)) -> String {
+  let pending = !state.scene.damage.isEmpty || state.windows.contains { !$0.presents.queue.isEmpty }
+  let digits = Array("0123456789abcdef".utf8)
+  var out = Array("frame \(state.frames) \(pending ? "pending" : "settled")\n".utf8)
+  out.reserveCapacity(out.count + p.cols * p.rows * 6 + p.rows)
+  for r in 0..<p.rows {
+    let y = p.y + (p.height - 1) * r / max(p.rows - 1, 1)
+    for c in 0..<p.cols {
+      let x = p.x + (p.width - 1) * c / max(p.cols - 1, 1)
+      let hidden = state.shadowSecurity.hidesPixel(x, y, locked: state.scene.locked, panel: state.scene.promptLayout?.panel)
+      let v = hidden ? 0 : state.framebuffer.shown(x: x, y: y) ?? 0
+      for shift in stride(from: 20, through: 0, by: -4) { out.append(digits[Int((v >> UInt32(shift)) & 0xF)]) }
+    }
+    out.append(0x0A)
+  }
+  return String(decoding: out, as: UTF8.self)
+}
+
 func hexColor(_ p: UInt32) -> String {
   let digits = Array("0123456789abcdef".utf8)
   var out: [UInt8] = []

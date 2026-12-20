@@ -105,6 +105,8 @@ func recentLists(_ ns: Namespace) -> [RecentKind: [String]] {
 
 func run(_ startup: UInt64) throws -> UInt64 {
   var started = try Startup.run(at: startup)
+  let status = StatusText()
+  try serveStatus(&started, status)
   let ns = Namespace()
   var i = 0
   while i < started.names.count {
@@ -206,7 +208,8 @@ func run(_ startup: UInt64) throws -> UInt64 {
   }
   var shown = false, gauged = false
   var reported = false
-  var menuRead = false
+  var menuRead = false, menuSaid = false
+  var panelAt: (x: Int32, y: Int32, width: Int32, height: Int32)?
   session.afterFrame = {
     if !shown, session.shows("VectraOS"), session.shows("Clock"), session.shows("About VectraOS") {
       shown = true
@@ -223,17 +226,33 @@ func run(_ startup: UInt64) throws -> UInt64 {
     } else if bar.open == nil {
       menuRead = false
     }
-    // The panel sized to what it shows.
+    // The panel sized to what it shows, and where it is: the room its menus have beside it. The window list and the screen are in device
+    // pixels, the panel is laid out in logical ones at its scale.
+    let k = Float(panel.scale) / 120
     let h = Int32(bar.height(panel.runner.ui.painter).rounded(.up))
-    if Int32(panel.runner.ui.height) != h, let me = try? host.windows?.entries().first(where: { $0.app == "Deskbar" && $0.panel }) {
-      try? host.windows?.resize(id: me.id, width: UInt32(Theme.cqw(15)), height: UInt32(h))
+    let me = try? host.windows?.entries().first(where: { $0.app == "Deskbar" && $0.panel })
+    if Int32(panel.runner.ui.height) != h, let me {
+      try? host.windows?.resize(id: me.id, width: UInt32((Theme.cqw(15) * k).rounded()), height: UInt32((Float(h) * k).rounded()))
+    }
+    if let a = me?.area {
+      panelAt = (a.x, a.y, a.width, a.height)
+      bar.place = (Float(a.x) / k, Float(a.y) / k, Float(a.width) / k, Float(a.height) / k, Float(screen.width) / k, Float(screen.height) / k)
     }
     if let n = panel.runner.ui.access.first(where: { $0.label == "Clock" }) {
-      let at = (x: Int32(n.x), y: Int32(n.y), width: Int32(n.width), height: Int32(n.height))
+      let at = (x: Int32((n.x * k).rounded()), y: Int32((n.y * k).rounded()), width: Int32((n.width * k).rounded()),
+                height: Int32((n.height * k).rounded()))
       if clockAt.map({ $0 != at }) ?? true {
         clockAt = at
         panel.showClock(x: at.x, y: at.y, width: at.width, height: at.height, hours24: clock24)
       }
+    }
+    // Where the panel and an open menu's rows are, for `status`; the first menu opened is said in the log.
+    let text = StatusReport.make(panel: panelAt, scale: panel.scale, access: panel.runner.ui.access, menuOpen: bar.open != nil,
+                                 lamp: bar.capturing)
+    status.text.withLock { $0 = text }
+    if bar.open == .apps, !menuSaid, let p = panelAt, session.shows("Drawer"), session.shows("Restart") {
+      menuSaid = true
+      Log.write("athanor: deskbar: menu open beside the panel at \(p.x), \(panel.popupCount) popups\n")
     }
     if !reported {
       reported = true
