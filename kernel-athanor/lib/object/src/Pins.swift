@@ -189,7 +189,21 @@ public enum CountedSlot<W: World, F: Flaws> {
     }
 
     public static func unpin(_ s: UnsafeMutableRawPointer) { unsafe Core<W, F>.unpin(s, locked: false) }
+    /// Part 1, unguarded: the caller is the object's one destroyer. A second part 1 of one death adds `dead` to a word that has it, which
+    /// carries into the generation and CLEARS dead; on a slot part 2 already freed, it then runs part 2 again on the poisoned data word.
     public static func kill(_ s: UnsafeMutableRawPointer) { unsafe Core<W, F>.kill(s, locked: false) }
+    /// Part 1 of the object `gen` names, once: false (nothing done) if it is already dead or the slot holds another generation. Two
+    /// destroyers of one object on two cores (a last handle's close, and a reaper's sweep that saw the slot in use) find one winner. The
+    /// check and the kill hold the slot's lock word; pins, unpins and create never take it, so they stay one AMO each.
+    public static func kill(_ s: UnsafeMutableRawPointer, gen: UInt64) -> Bool {
+        unsafe W.lock(s + SlotWord.lock)
+        let seen = unsafe W.load(s + SlotWord.state, .relaxed)
+        guard seen & F.dead == 0, F.generation(seen) == gen else { unsafe W.unlock(s + SlotWord.lock); return false }
+        let old = unsafe W.fetchAdd(s + SlotWord.state, F.dead &+ F.genOne, .acqRel)
+        unsafe W.unlock(s + SlotWord.lock)
+        if old & F.pinMask == 0 { unsafe reclaim(W.self, F.self, s, tag: F.generation(old) &+ 1, locked: false) }
+        return true
+    }
     public static func create(_ s: UnsafeMutableRawPointer, data: UInt64) -> UInt64 {
         unsafe Core<W, F>.create(s, data: data, locked: false)
     }

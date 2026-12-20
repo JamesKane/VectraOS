@@ -192,7 +192,7 @@ extension Kernel {
                     let data = Arena.data(base, i)
                     if k == .thread { Thread.setState(data, .exited) }          // a thread that ran is not freed by a scrub otherwise
                     if k == .domain { Domain.reap(data) }
-                    Arena.destroy(base, i)
+                    if let g = Arena.liveGeneration(base, i) { Arena.destroy(base, i, generation: g) }
                 }
                 i += 1
             }

@@ -66,7 +66,7 @@ enum Arena {
     static func release(_ base: UInt64, _ index: UInt64, generation: UInt64) {
         guard case .pinned = pin(base, index, generation: generation) else { return }
         let old = unsafe NativeWorld.fetchAdd(ptr(base, index) + Int(ownerOffset), 0 &- one, .acqRel)
-        if old >> 32 == 1 { destroy(base, index) }
+        if old >> 32 == 1 { destroy(base, index, generation: generation) }
         unpin(base, index)
     }
     static func capacity(_ base: UInt64) -> UInt64 { Crucible.readWord(base + wCapacity * 8) }
@@ -83,8 +83,8 @@ enum Arena {
             let p = unsafe ptr(base, i)
             if unsafe NativeWorld.load(p + SlotWord.free, .relaxed) == 1,
                unsafe NativeWorld.exchange(p + SlotWord.free, 0, .acqRel) == 1 {          // one claimer wins
+                Crucible.writeWord(slot(base, i) + ownerOffset, owner)                     // before create publishes it: a sweep that sees the object alive sees its owner
                 let g = unsafe Pins.create(p, data: data)
-                Crucible.writeWord(slot(base, i) + ownerOffset, owner)
                 Crucible.writeWord(base + wHint * 8, (i + 1) % cap)
                 return (i, g)
             }
@@ -93,10 +93,22 @@ enum Arena {
         return nil
     }
 
-    /// Part 1 of destroy. The slot is freed by part 2 (here, or at the last unpin) unless its generation is the last: then it is retired.
-    static func destroy(_ base: UInt64, _ index: UInt64) {
-        guard index < capacity(base) else { return }
-        unsafe Pins.kill(ptr(base, index))
+    /// Part 1 of destroy of the object `generation` names. The slot is freed by part 2 (here, or at the last unpin) unless its generation is
+    /// the last: then it is retired. Once per object: a destroy of an object already dead, or of a slot since reused, does nothing (`false`),
+    /// so two cores that both mean to end it (a last handle's close and a reaper's sweep) end it once.
+    @discardableResult
+    static func destroy(_ base: UInt64, _ index: UInt64, generation: UInt64) -> Bool {
+        guard index < capacity(base) else { return false }
+        return unsafe Pins.kill(ptr(base, index), gen: generation)
+    }
+
+    /// The generation of the object in slot `index` if it is alive (a sweep over an arena, which holds no handle, reads it first and destroys
+    /// by it: the slot may die and be reused meanwhile, and then the destroy does nothing).
+    static func liveGeneration(_ base: UInt64, _ index: UInt64) -> UInt64? {
+        guard index < capacity(base) else { return nil }
+        let st = unsafe NativeWorld.load(ptr(base, index) + SlotWord.state, .acquire)
+        guard st & SoundPins.dead == 0 else { return nil }
+        return SoundPins.generation(st)
     }
 
     static func pin(_ base: UInt64, _ index: UInt64, generation: UInt64) -> PinResult {

@@ -79,9 +79,17 @@ public func kernelMain(_ core: UInt64) {
 }
 
 @_cdecl("kernel_exception")
-public func kernelException(_ vector: UInt64, _ esr: UInt64, _ elr: UInt64, _ far: UInt64) {
+public func kernelException(_ vector: UInt64, _ esr: UInt64, _ elr: UInt64, _ far: UInt64, _ lr: UInt64, _ fp: UInt64) {
     putsRaw("\nathanor: PANIC: exception, vector "); putDecRaw(vector)
     putsRaw(" esr "); putHexRaw(esr); putsRaw(" elr "); putHexRaw(elr); putsRaw(" far "); putHexRaw(far)
+    putsRaw(" lr "); putHexRaw(lr)
+    // the frame records' return addresses, while they lie in kernel memory and the chain stays short
+    var f = fp, n = 0
+    while n < 8, f >= 0x1_0000_0000, f & 15 == 0, f < 0x2_0000_0000 {
+        let ret = unsafe UnsafePointer<UInt64>(bitPattern: UInt(f + 8))!.pointee
+        putsRaw(n == 0 ? " frames " : " "); putHexRaw(ret)
+        f = unsafe UnsafePointer<UInt64>(bitPattern: UInt(f))!.pointee; n += 1
+    }
     putsRaw("\n")
     PanicRecord.end()
     arch_halt()

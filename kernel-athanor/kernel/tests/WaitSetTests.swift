@@ -67,7 +67,7 @@ extension Core {
                   case .entry(let se) = CapTable.find(Domain.capTable(w.dom), Handle(raw: set), kind: .waitSet, need: Rights(bits: 0)) else { Issue.record("handles"); return }
             let setRec = Arena.data(Kernel.arena(.waitSet), se.index)
             #expect(WaitSets.registrations(setRec) == 1)
-            Arena.destroy(Kernel.arena(.signal), e.index)
+            Arena.destroy(Kernel.arena(.signal), e.index, generation: e.objectGeneration)
             #expect(Self.wait(w, set, 1) == .resume && Crucible.readWord(w.fc + 8) == 1)
             let ev = Self.events(w, 1)[0]
             #expect(ev[0] == 3 && ev[2] == UInt64(Kind.signal.rawValue) | 1 << 32)
@@ -96,7 +96,7 @@ extension Core {
             #expect(Self.watch(w, set, s, 1, 1) == 0)
             #expect(Self.wait(w, set) == .idle)
             guard case .entry(let se) = CapTable.find(Domain.capTable(w.dom), Handle(raw: set), kind: .waitSet, need: Rights(bits: 0)) else { Issue.record("set"); return }
-            Arena.destroy(Kernel.arena(.waitSet), se.index)
+            Arena.destroy(Kernel.arena(.waitSet), se.index, generation: se.objectGeneration)
             Crucible.hostCore = 1
             #expect(Kernel.begin(core: 1, frame: w.fc) == .resume && Crucible.readWord(w.fc) == UInt64(Status.revoked.rawValue))
             let set2 = Self.create(w)

@@ -142,14 +142,20 @@ enum Domain {
         for k in [Kind.domain, .thread, .waitSet, .line, .stream, .trap, .window, .lease, .signal, .endpoint, .schedContext, .memory] {
             let base = Kernel.arena(k)
             var i: UInt64 = 0
-            while i < Arena.capacity(base) {
-                if !Arena.isFree(base, i), Arena.owner(base, i) == me {
-                    if k == .domain { kill(Arena.data(base, i), code: Kernel.killedExit, depth: depth + 1) }
-                    Arena.destroy(base, i)
-                }
-                i += 1
-            }
+            while i < Arena.capacity(base) { destroyIfOwned(k, base, i, by: me, depth: depth); i += 1 }
         }
+    }
+
+    /// One slot of a reap's sweep: the object ends if it is alive and domain `me` made it. By the generation seen alive: another core may end
+    /// the object meanwhile (its last handle closed in another domain), and a second part 1 of one death would run part 2 again on the freed
+    /// slot (`Arena.destroy`). A domain's record is read under a pin.
+    static func destroyIfOwned(_ k: Kind, _ base: UInt64, _ i: UInt64, by me: UInt64, depth: UInt64) {
+        guard let g = Arena.liveGeneration(base, i), Arena.owner(base, i) == me else { return }
+        guard k == .domain else { Arena.destroy(base, i, generation: g); return }
+        guard case .pinned = Arena.pin(base, i, generation: g) else { return }
+        kill(Arena.data(base, i), code: Kernel.killedExit, depth: depth + 1)
+        Arena.destroy(base, i, generation: g)
+        Arena.unpin(base, i)
     }
 
     /// Part 2 of the domain object's destroy: the record and the table go once the domain has been reaped (one that still runs is left, as a thread is).

@@ -33,7 +33,7 @@ extension Core {
             let s = Self.make(w)
             #expect(IpcTests.client(w, .signalWait, s, 1, 0) == .idle)
             guard case .entry(let e) = CapTable.find(Domain.capTable(w.dom), Handle(raw: s), kind: .signal, need: Rights(bits: 0)) else { Issue.record("no signal"); return }
-            Arena.destroy(Kernel.arena(.signal), e.index)
+            Arena.destroy(Kernel.arena(.signal), e.index, generation: e.objectGeneration)
             #expect(Thread.state(w.client) == .ready)
             Crucible.hostCore = 1
             #expect(Kernel.begin(core: 1, frame: w.fc) == .resume && Crucible.readWord(w.fc) == UInt64(Status.revoked.rawValue))

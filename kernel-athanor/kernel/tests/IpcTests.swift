@@ -161,7 +161,7 @@ extension Core {
             #expect(Self.client(w, .ipcCall, w.badge, w.base, 1, 1, 1) == .idle)
             #expect(Ipc.queued(Arena.data(Kernel.arena(.endpoint), Handle(raw: w.endpoint).slot)) == 1)
             let ep = Handle(raw: w.endpoint)
-            Arena.destroy(Kernel.arena(.endpoint), ep.slot)                                          // the object ends: part 2 runs at once
+            Arena.destroy(Kernel.arena(.endpoint), ep.slot, generation: Arena.liveGeneration(Kernel.arena(.endpoint), ep.slot)!)                                          // the object ends: part 2 runs at once
             #expect(Thread.state(w.client) == .ready)
             Crucible.hostCore = 1
             #expect(Kernel.begin(core: 1, frame: w.fc) == .resume && Crucible.readWord(w.fc) == UInt64(Status.revoked.rawValue))

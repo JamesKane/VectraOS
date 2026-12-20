@@ -38,7 +38,7 @@ enum MemoryObject {
 
     /// The object ends: no new handle resolves (part 1). Its own reference goes when the last pin does (part 2: `CoreWorld.scrub`),
     /// so a step on another core that still holds it reads intact pages. Mappings keep the pages.
-    static func destroy(_ arena: UInt64, _ index: UInt64) { Arena.destroy(arena, index) }
+    static func destroy(_ arena: UInt64, _ index: UInt64, generation: UInt64) { Arena.destroy(arena, index, generation: generation) }
 
     // Resizable and Paged objects (04 §6): header-frame words 3 size (pages now), 4 flags, 5 the stream attachments, 6 to 8 the pager
     // (endpoint index + 1, generation, badge).
