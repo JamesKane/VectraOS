@@ -22,12 +22,17 @@ func warmCheck() {
     let core = arch_core_index()
     if core != 0 {
         _ = unsafe NativeWorld.fetchAdd(ptr(warmStoppedAddress), 1, .acqRel)
+        arch_sev()                                                                     // core 0 may be in its `wfe` below
         while true { _ = arch_psci_call(0x8400_0002, 0, 0); arch_wfe() }               // CPU_OFF: does not return
     }
-    let start = arch_cntvct_fast(), limit = arch_cntfrq() * 3
+    // Every other core first says it is going (each counts, then sends an event, so this `wfe` cannot miss the last), then is waited for until the
+    // firmware has it off: until then it is still running this kernel's code, which the copy is about to overwrite. That second wait polls without
+    // `wfe`: a core going off sends no event. Neither wait has a time limit (a core left running would run whatever the copy put under it).
+    while unsafe NativeWorld.load(ptr(warmStoppedAddress), .acquire) < coresOnline - 1 { arch_wfe() }
     var c: UInt64 = 1
     while c < coresOnline {
-        while arch_psci_call(0xC400_0004, mpidrOf(c), 0) != 1, arch_cntvct_fast() &- start < limit { arch_wfe() }     // AFFINITY_INFO: 1 is off
+        var state = arch_psci_call(0xC400_0004, mpidrOf(c), 0)                        // AFFINITY_INFO: 0 on, 1 off, 2 on pending; below 0 unsupported
+        while state == 0 || state == 2 { state = arch_psci_call(0xC400_0004, mpidrOf(c), 0) }
         c += 1
     }
     Lines.maskAll()
