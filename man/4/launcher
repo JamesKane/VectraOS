@@ -2,7 +2,7 @@ page launcher 4
 summary starts the system's services from manifests, keeps them running, and stops the machine
 names launcher
 src kernel-athanor/user/programs/launcher/Main.swift kernel-athanor/user/programs/launcher/Crash.swift kernel-athanor/manifests kernel-athanor/manifests-test
-keys service manifest restart supervise epoch status ctl reboot off power until launch app apps start
+keys service manifest restart supervise epoch status ctl reboot off power until launch app apps start priority
 
 # DESCRIPTION
 
@@ -19,6 +19,9 @@ A service's manifest is a file of directives, one a line, a word and its argumen
 - `authority N` (0 to 7) is the domain's authority: 1 log, 2 mint executable memory, 4 hardware.
 - `stack PAGES` is the stack's size (4 to 1024 pages, 4 by default).
 - `restart never|on-failure|always` says what happens when the service ends (never by default).
+- `priority N` (0 to 255) runs the service's threads at priority N, on a scheduling context of its own that the launcher makes once and keeps across restarts (fixed, a 2 ms quantum, no budget); without it a service shares the launcher's context, at priority 5.
+  The service can bind its threads to it but cannot change it (ath-thread(2)).
+  Radharc runs at 8, above the background services, since it draws and reads the input devices.
 - `bootfs` gives it the boot image, and `log` the system log's memory.
 - `until` marks a service whose end counts toward the end of the launch: the launch ends when every such service has ended, and its result is the first nonzero exit code.
 

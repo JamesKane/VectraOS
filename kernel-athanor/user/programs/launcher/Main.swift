@@ -8,6 +8,7 @@
 //   authority N         the domain authority bits (1 log, 2 mint-exec, 4 hardware); at most the launcher's own, 1 if missing
 //   stack PAGES         stack pages (lazily filled), 4 if missing        bootfs / log   the boot image or the system log, read only
 //   restart POLICY      never (the default), on-failure or always; 5 ends within 30 seconds leave it failed
+//   priority N          the service's threads run at priority N (0 to 255) on a context of its own; without it, on the launcher's (5)
 //   until               its end ends the launch
 import Sys
 import Directives
@@ -15,7 +16,7 @@ import IPC
 import Node
 import PCI
 
-let known: [StaticString] = ["service", "program", "arg", "export", "mount", "authority", "stack", "restart", "bootfs", "log", "until", "app"]
+let known: [StaticString] = ["service", "program", "arg", "export", "mount", "authority", "stack", "restart", "bootfs", "log", "until", "app", "priority"]
 
 struct Mount { var path: String; var service: String; var line: Int }
 
@@ -33,6 +34,7 @@ struct Manifest {
     var until = false
     var app = ""                       // not empty: started by `ctl start`, listed in `apps` under this label
     var restart = 0                    // 0 never, 1 on-failure, 2 always
+    var priority: UInt64? = nil        // its own context's priority; nil: the launcher's context
 }
 
 struct Running {
@@ -42,6 +44,7 @@ struct Running {
     var starts: UInt64 = 0            // how many times it has been started: the epoch of its badges
     var state = 0                     // 0 running, 1 ended for good, 2 left failed, 3 an until service that ended, 4 an app not started
     var times: [UInt64] = []          // when it ended, within the restart window
+    var sched: UInt64 = 0             // the context of its `priority`, made the first time and kept across restarts (0: the launcher's)
 }
 
 func number(_ text: String) -> UInt64? {
@@ -68,6 +71,7 @@ func parse(_ bytes: [UInt8], file: String) throws(DirectiveError) -> Manifest {
         else if d.is("bootfs") { try need(0); m.wantsBootfs = true }
         else if d.is("log") { try need(0); m.wantsLog = true }
         else if d.is("until") { try need(0); m.until = true }
+        else if d.is("priority") { try need(1); guard let n = number(a[0]), n < 256 else { throw DirectiveError("\(file):\(d.line): priority is 0 to 255") }; m.priority = n }
         else if d.is("app") { if a.isEmpty { throw DirectiveError("\(file):\(d.line): 'app' takes a label") }; m.app = Directives.join(a[...]) }
     }
     if m.service.isEmpty { throw DirectiveError("\(file):1: no service") }
@@ -145,8 +149,13 @@ final class Launch {
     /// stays valid). Returns a nonzero launcher code if it can't.
     func start(_ at: Int) -> UInt64 {
         let m = all[running[at].manifest]
+        if let p = m.priority, running[at].sched == 0 {                                       // fixed, quantum 2 ticks, unlimited: as the launcher's own
+            let made = sys(Call.schedCreate, 0, p, 2, 0, 0)
+            if made.status != 0 { say("\(m.service): can't make its scheduling context (status \(made.status))"); return 0xe022 }
+            running[at].sched = made.r1
+        }
         let child: Spawned
-        do throws(Status) { child = try Spawn.load(bootfs, m.program, me: Process.own, sched: Process.sched, authority: m.authority, stackPages: m.stack) }
+        do throws(Status) { child = try Spawn.load(bootfs, m.program, me: Process.own, sched: running[at].sched != 0 ? running[at].sched : Process.sched, authority: m.authority, stackPages: m.stack) }
         catch { say("\(m.service): can't load \(m.program) (status \(error.rawValue))"); return 0xe020 }
         running[at].domain = child.domain
         if faults != 0 {

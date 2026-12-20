@@ -24,7 +24,7 @@ struct Rights: Equatable {
     static let mapRead = Rights(bits: 1 << 8), mapWrite = Rights(bits: 1 << 9), mapExec = Rights(bits: 1 << 10), resize = Rights(bits: 1 << 11)
 }
 
-enum Call: UInt32 { case capClose = 1, capAttenuate, capCopy, capInfo, memCreate, vmMap, vmUnmap, vmProtect, schedCreate, threadCreate, threadStart, threadExit, threadInfo, addrWait, addrWake, ipcCall, ipcRecv, ipcReply, ipcReplyRecv, endpointCreate, badgeMint, signalCreate, signalRaise, signalWait, waitsetCreate, waitsetWatch, waitsetWait, domainCreate, domainKill, faultBind, domainInfo, logWrite, lease, mem, debug }
+enum Call: UInt32 { case capClose = 1, capAttenuate, capCopy, capInfo, memCreate, vmMap, vmUnmap, vmProtect, schedCreate, threadCreate, threadStart, threadExit, threadInfo, addrWait, addrWake, ipcCall, ipcRecv, ipcReply, ipcReplyRecv, endpointCreate, badgeMint, signalCreate, signalRaise, signalWait, waitsetCreate, waitsetWatch, waitsetWait, domainCreate, domainKill, faultBind, domainInfo, logWrite, lease, mem, debug, sched }
 
 /// A handle: slot in bits 0 to 23, slot generation in 24 to 63. 0 is null; generations start at 1; all ones is retired.
 struct Handle: Equatable {

@@ -71,5 +71,41 @@ extension Core {
             #expect(IpcTests.client(w, .signalWait, s, 1, 10_000 + slice / 2) == .idle)
             Deadlines.program(1); #expect(Crucible.timerAt == 10_000 + slice / 2)                       // core 1 idles with only a deadline
         }
+    
+        /// The queue has no capacity: 200 waits on one core (more than the 80 it once held) are all entered, the earliest is first whatever
+        /// order they came in, any one comes off alone, and the expiry takes exactly those that are due.
+        @Test func oneCoreHoldsManyWaitsInDeadlineOrder() throws {
+            let d = SchedulerTests.world()
+            let s = SchedContext.create(kind: .fixed, priority: 5, quantum: 2, budget: 0, period: 0)!
+            var threads: [UInt64] = []
+            for i in 0..<200 {
+                let t = SchedulerTests.thread(d, sched: s)
+                let deadline = UInt64(1_000 + (i * 7919) % 200 * 10)                                  // 1000 to 2990, in a scrambled order
+                Deadlines.add(2, t, deadline: deadline, kind: .none, index: 0, generation: 0)
+                threads.append(t)
+            }
+            #expect(Deadlines.waiting(2) == 200 && Deadlines.earliest(2) == 1_000)
+            Deadlines.remove(threads[0])                                                              // its deadline was 1000: the first goes
+            #expect(Deadlines.waiting(2) == 199 && Deadlines.earliest(2) == 1_010)
+            Deadlines.remove(threads[0])                                                              // a second remove does nothing
+            #expect(Deadlines.waiting(2) == 199)
+            Deadlines.expire(2, now: 1_500)                                                           // 1010 to 1500: 50 due
+            #expect(Deadlines.waiting(2) == 149 && Deadlines.earliest(2) == 1_510)
+            #expect(Deadlines.take(threads[1]) && !Deadlines.take(threads[1]))                        // one taker only
+            Deadlines.expire(2, now: 10_000)
+            #expect(Deadlines.waiting(2) == 0 && Deadlines.earliest(2) == 0)
+        }
+
+        /// Equal deadlines end in the order they were entered.
+        @Test func equalDeadlinesKeepTheirOrder() throws {
+            let d = SchedulerTests.world()
+            let a = SchedulerTests.thread(d), b = SchedulerTests.thread(d), c = SchedulerTests.thread(d)
+            Deadlines.add(0, a, deadline: 500, kind: .none, index: 0, generation: 0)
+            Deadlines.add(0, b, deadline: 500, kind: .none, index: 0, generation: 0)
+            Deadlines.add(0, c, deadline: 400, kind: .none, index: 0, generation: 0)
+            Deadlines.remove(c)
+            #expect(Deadlines.take(a) && Deadlines.earliest(0) == 500 && Deadlines.waiting(0) == 1)
+            #expect(Deadlines.take(b) && Deadlines.waiting(0) == 0)
+        }
     }
 }

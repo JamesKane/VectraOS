@@ -47,9 +47,11 @@ enum Scheduler {
 
     private static func level(_ t: UInt64) -> UInt64 { SchedContext.priority(Thread.sched(t)) }
 
-    /// Appends `t` to its level's list (under the core's lock).
+    /// Appends `t` to its level's list (under the core's lock); the level is kept in the thread, so a context reconfigured meanwhile
+    /// cannot lose it.
     private static func link(_ r: UInt64, _ t: UInt64) {
         let l = level(t), h = head(r, l)
+        Thread.setQueuedLevel(t, l)
         if h == 0 { Thread.setNext(t, t); Thread.setPrev(t, t); setHead(r, l, t); setBit(r, l, true) }
         else {
             let last = Thread.prev(h)
@@ -59,14 +61,20 @@ enum Scheduler {
     }
     private static func unlinkFirst(_ r: UInt64, _ l: UInt64) -> UInt64 {
         let t = head(r, l)
+        unlink(r, t)
+        return t
+    }
+    /// Takes `t` off the level it was linked at (under the core's lock; `t` is queued there).
+    private static func unlink(_ r: UInt64, _ t: UInt64) {
+        let l = Thread.queuedLevel(t)
         if Thread.next(t) == t { setHead(r, l, 0); setBit(r, l, false) }
         else {
             let n = Thread.next(t), p = Thread.prev(t)
-            Thread.setNext(p, n); Thread.setPrev(n, p); setHead(r, l, n)
+            Thread.setNext(p, n); Thread.setPrev(n, p)
+            if head(r, l) == t { setHead(r, l, n) }
         }
         Crucible.writeWord(r + wQueued * 8, Crucible.readWord(r + wQueued * 8) - 1)
         Thread.setNext(t, 0); Thread.setPrev(t, 0)
-        return t
     }
     private static func highest(_ r: UInt64) -> UInt64? {
         var w: UInt64 = 3
@@ -123,15 +131,13 @@ enum Scheduler {
                 Thread.setState(t, .blocked); Thread.setBlockedOn(t, parked)
                 continue
             }
-            let now = Crucible.nanoseconds()
-            var granted = SchedContext.beginRun(Thread.sched(t), now: now)
-            if granted == nil {                                                           // throttled: it waits for the refill on a deadline
+            let now = Crucible.nanoseconds(), s = Thread.sched(t)
+            guard let slice = SchedContext.beginRun(s, now: now) else {                  // throttled: it waits for the refill on a deadline
                 Thread.setState(t, .blocked); Thread.setBlockedOn(t, throttled)
-                if Deadlines.add(core, t, deadline: SchedContext.refillTime(Thread.sched(t)), kind: .throttle, index: 0, generation: 0) { continue }
-                Thread.setBlockedOn(t, 0); SchedContext.overran(Thread.sched(t)); granted = 1   // no room to wait: one tick, counted as an overrun
+                Deadlines.add(core, t, deadline: SchedContext.refillTime(s), kind: .throttle, index: 0, generation: 0)
+                continue
             }
-            guard let slice = granted else { continue }
-            Thread.setState(t, .running); Thread.setSlice(t, slice)
+            Thread.setState(t, .running); Thread.setSlice(t, slice); Thread.setSliceSched(t, s)
             Crucible.writeWord(r + wCurrent * 8, t); Crucible.writeWord(r + wIdle * 8, 0)
             Crucible.writeWord(r + wSwitches * 8, Crucible.readWord(r + wSwitches * 8) + 1)
             unlock(r)
@@ -155,7 +161,8 @@ enum Scheduler {
         unlock(r)
         guard t != 0 else { return }
         if end != .exited { Crucible.saveFP(Thread.fpArea(t)) }                           // the registers are still the thread's: the kernel uses none
-        SchedContext.endRun(Thread.sched(t), slice: Thread.slice(t), used: ticks)
+        let from = Thread.sliceSched(t)                                                   // the context the slice came from (a BIND may have moved it)
+        SchedContext.endRun(from != 0 ? from : Thread.sched(t), slice: Thread.slice(t), used: ticks)
         if requeue { enqueue(t, on: core) }
     }
 
@@ -172,6 +179,66 @@ enum Scheduler {
     static func releaseThrottled(_ t: UInt64) -> Bool {
         guard Thread.state(t) == .blocked, Thread.blockedOn(t) == throttled else { return false }
         return wake(t)
+    }
+}
+
+// MARK: sched(op): a context's new level, a thread's new context, a yield (call 36)
+extension Scheduler {
+    /// sched CONFIGURE changed `ctx`'s priority from `old`: on each core, the threads of `ctx` queued at `old` move to the new level, under
+    /// that core's lock. A thread linked meanwhile read the new priority already. The walk is of one level's list, which holds at most every
+    /// thread (the thread arena caps it). A core running a thread of `ctx` is kicked, so it looks again if something now outranks it.
+    static func relevel(_ ctx: UInt64, from old: UInt64) {
+        let new = SchedContext.priority(ctx)
+        guard new != old else { return }
+        var c = 0
+        while c < coreCount {
+            let r = rec(c)
+            lock(r)
+            var steps = Crucible.readWord(r + wQueued * 8)                                // the walk never passes the queued count
+            var t = head(r, old)
+            let stop = t == 0 ? 0 : Thread.prev(t)                                       // the level's last thread as the walk starts
+            while t != 0, steps > 0 {
+                let next = Thread.next(t), wasLast = t == stop
+                if Thread.sched(t) == ctx { unlink(r, t); link(r, t) }                    // to the tail of the new level, another list
+                if wasLast { break }
+                t = next; steps -= 1
+            }
+            let cur = Crucible.readWord(r + wCurrent * 8)
+            let kick = cur != 0 && Thread.sched(cur) == ctx
+            unlock(r)
+            if kick && c != Crucible.currentCore { Crucible.kick(c) }
+            c += 1
+        }
+    }
+
+    /// sched BIND: `t` is scheduled by `ctx` from now on. A queued thread moves to `ctx`'s level under its core's lock; a running one keeps
+    /// the slice it has (given back to the context it came from) and takes its next from `ctx`; a thread throttled under its old context is
+    /// released, for `ctx`'s budget to decide.
+    static func bind(_ t: UInt64, to ctx: UInt64) {
+        Thread.setSched(t, ctx)
+        while true {
+            let c = Thread.lastCore(t)
+            guard c < coreCount else { return }
+            let r = rec(c)
+            lock(r)
+            let s = Thread.state(t)
+            if s == .ready, Thread.lastCore(t) != c { unlock(r); continue }                   // being queued on another core: look there
+            if s == .ready, Thread.queuedLevel(t) != level(t) { unlink(r, t); link(r, t) }
+            let release = s == .blocked && Thread.blockedOn(t) == throttled && Deadlines.take(t)   // the throttle's deadline is ours to end
+            unlock(r)
+            if release { Thread.setWait(t, kind: .none, index: 0, generation: 0, core: 0); _ = releaseThrottled(t) }
+            return
+        }
+    }
+
+    /// sched YIELD: the running thread on `core` gives up the rest of its slice and goes to the back of its level (what it used is
+    /// charged, the rest goes back to its budget). Nothing is timed: no deadline is entered.
+    static func yield(_ core: Int, now: UInt64) {
+        let t = current(core)
+        guard t != 0 else { return }
+        let end = Deadlines.sliceEnd(core), slice = Thread.slice(t)
+        let left = end > now ? (end - now) / Deadlines.sliceNanoseconds : 0
+        leave(core, requeue: true, ticks: left < slice ? slice - left : 0)
     }
 }
 

@@ -72,8 +72,9 @@ extension Core {
                     said[String(ticks[1])] = statuses
                 }
                 for n in names {
-                    covered.insert(n)
-                    #expect(said[n] == t[n]?.1, "man/2/\(file): DIAGNOSTICS for \(n) says \(said[n] ?? []), the table \(t[n]?.1 ?? [])")
+                    let call = n.hasPrefix("ath_") ? String(n.dropFirst(4)) : n                  // a name another page of section 2 has (sched) takes ath_
+                    covered.insert(call)
+                    #expect(said[n] == t[call]?.1, "man/2/\(file): DIAGNOSTICS for \(n) says \(said[n] ?? []), the table \(t[call]?.1 ?? [])")
                 }
             }
             #expect(covered == Set(t.keys), "calls without a page's DIAGNOSTICS: \(Set(t.keys).subtracting(covered).sorted())")

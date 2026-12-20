@@ -7,7 +7,7 @@
 // Frame: word 0 the lock, 1 the first waiter record (a record index + 1, 0 none), 2 the last, 3 the free list, 4 waiting; records of
 // 4 words from word 8: thread, domain, address, next.
 
-enum WaitResult { case blocked, changed, invalid, timedOut, limit }
+enum WaitResult { case blocked, changed, invalid, timedOut }
 
 enum Wait {
     static let capacity: UInt64 = 127
@@ -69,7 +69,7 @@ enum Wait {
         guard n != 0 else { unlock(); return .invalid }
         if deadline != 0 {
             guard deadline > Crucible.nanoseconds() else { unlock(); return .timedOut }
-            guard Deadlines.add(core, thread, deadline: deadline, kind: .address, index: 0, generation: 0) else { unlock(); return .limit }
+            Deadlines.add(core, thread, deadline: deadline, kind: .address, index: 0, generation: 0)
         }
         put(wFree, Crucible.readWord(rec(n) + 3 * 8))
         Crucible.writeWord(rec(n), thread); Crucible.writeWord(rec(n) + 8, domain); Crucible.writeWord(rec(n) + 16, address); Crucible.writeWord(rec(n) + 24, 0)

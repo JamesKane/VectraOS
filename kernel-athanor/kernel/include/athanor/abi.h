@@ -69,7 +69,7 @@ enum ath_rights : uint32_t {
     ATH_RIGHT_DESTROY = 1u << 1,
     ATH_RIGHT_INSPECT = 1u << 2,
     ATH_RIGHT_DEBUG = 1u << 3,
-    ATH_RIGHT_MANAGE = 1u << 4,
+    ATH_RIGHT_MANAGE = 1u << 4,    // change the object: a scheduling context's values (sched CONFIGURE), a thread's context (sched BIND), ...
     ATH_RIGHTS_COMMON = 0xff,
     // Memory: what a mapping of it may allow. `mem_create` gives read and write; execute is minted only by MINT_EXEC.
     ATH_RIGHT_MAP_READ = 1u << 8,
@@ -100,8 +100,8 @@ enum ath_call : uint32_t {
     ATH_CALL_VM_MAP = 6,           // (domain, memory, offset, len, hint, prot) -> address
     ATH_CALL_VM_UNMAP = 7,         // (domain, address, len)
     ATH_CALL_VM_PROTECT = 8,       // (domain, address, len, prot)
-    ATH_CALL_SCHED_CREATE = 9,     // (kind, priority, quantum, budget, period) -> scheduling-context handle
-    ATH_CALL_THREAD_CREATE = 10,   // (domain, sched, entry, sp, arg, tls) -> thread handle; made, not started; the kernel loads tls into the user thread pointer (tpidr_el0, FS base) whenever the thread runs
+    ATH_CALL_SCHED_CREATE = 9,     // (kind, priority, quantum, budget, period) -> scheduling-context handle (GRANT, DESTROY, INSPECT, MANAGE, BIND); quantum, budget and period below 2^32 ticks
+    ATH_CALL_THREAD_CREATE = 10,   // (domain, sched, entry, sp, arg, tls) -> thread handle (GRANT, DESTROY, INSPECT, DEBUG, MANAGE, START); made, not started; the kernel loads tls into the user thread pointer (tpidr_el0, FS base) whenever the thread runs
     ATH_CALL_THREAD_START = 11,    // (thread)
     ATH_CALL_THREAD_EXIT = 12,     // (code): does not return
     ATH_CALL_THREAD_INFO = 13,     // (thread) -> state, exit code
@@ -127,13 +127,14 @@ enum ath_call : uint32_t {
     ATH_CALL_LEASE = 33,           // (op, a1, a2, a3): hardware, one call for the family. op 0 ROOT -> lease handle (GRANT, DESTROY, INSPECT, MANAGE), rsdp address; needs the HARDWARE authority (domain_create flags bit 2). op 1 WINDOW(lease, base, length) -> window handle (GRANT, DESTROY, INSPECT, MAP_READ, MAP_WRITE): pages inside the lease, none of them memory (RAM, the kernel, the handoff, the boot filesystem; `noRights` otherwise). vm_map of a window maps its pages as Device memory (never cached, never executable; offset and length in bytes into the window). op 2 LINE(lease, number, flags: bit 0 level, bit 1 active low) -> line handle (GRANT, DESTROY, INSPECT, WAIT): an interrupt of the controller (a GIC interrupt id, an I/O APIC input); `busy` if another line holds it; a Wait_Set watches it (bit 0). The kernel masks it as it takes it. op 3 ACK(line): clears the event and unmasks. op 4 INFO(line) -> time of the last interrupt (ns), how many have come, the number. op 5 STREAM(lease, requester id) -> stream handle (GRANT, DESTROY, INSPECT, MANAGE): a PCI function's DMA identity. op 6 ATTACH(stream, memory, offset, length, buffer) -> pages: pins the pages (they are made present and private) and writes the device address of each to the caller's buffer, one word each (at most 512 pages; the memory handle needs MAP_READ and MAP_WRITE). op 7 DETACH(stream, memory, offset, length): the same range as an attach. op 8 PLATFORM(lease, what): what 0, the boot framebuffer -> base, size, and a word of width | height << 16 | stride << 32 | format << 48 (1 RGBX, 2 BGRX); `invalid` if the loader found none
     ATH_CALL_MEM = 34,             // (op, a1..a5): op 0 RESIZE(memory, pages) -> the old size (needs RESIZE; a shrink takes the pages away from every mapping first). op 1 SUPPLY(paged memory, first page, source memory, source page, count <= 512) -> pages filled: copies the source's pages into the holes of a Paged memory (needs MANAGE on it, MAP_READ on the source); a hole in the source supplies zeros; pages already there are left alone. Ops 2 and 3 are reserved
     ATH_CALL_DEBUG = 35,           // (op, a1..a4): inspecting and stopping another domain's threads; needs INSPECT, and DEBUG to change things (domain_create and thread_create give both). op 0 THREADS(domain, cursor, out, max) -> how many, next cursor: thread ids from arena slot `cursor`. op 1 OPEN(domain, id) -> a thread handle with INSPECT and DEBUG. op 2 STOP(thread) and op 3 RESUME(thread) -> the stop count: a thread with a count is parked (one running on another core at its next entry to the kernel); never the caller's own thread. op 4 REGS_GET(thread, out, words) -> words (`busy` while it runs). op 5 REGS_SET(thread, in, words): only a parked thread (`busy`). op 6 MEM_READ(domain, address, out, words) and op 7 MEM_WRITE(domain, address, in, words) -> words: at most 32 whole words through the target's mappings that allow the access
+    ATH_CALL_SCHED = 36,           // (op, a1..a3): scheduling contexts and threads. op 0 CONFIGURE(sched, w1, w2): w1 = kind | priority << 8 | quantum << 32, w2 = budget | period << 32 (ticks of 1 ms, each below 2^32; bits 16-31 of w1 zero); needs MANAGE. Threads queued or running under the context move to its new priority at once; the budget is never refilled by it (cut to a smaller new budget, kept otherwise; a context that was unlimited starts the new budget whole). op 1 INFO(sched) -> w1, w2 as CONFIGURE's, the remaining budget (signed), throttles; needs INSPECT. op 2 BIND(thread, sched): the thread is scheduled by the context from now on; the thread handle needs MANAGE, the context BIND; `invalid` for an ended thread. op 3 YIELD(): the caller gives up the rest of its slice and goes to the back of its priority's queue (it may run again at once if nothing else is ready at that priority or above); no deadline, no timer
 };
 
 // The owner's ceiling (2026-12-17): at most 64 calls, numbers 1 to 64, none reused. A call past it needs the owner.
 enum : uint32_t {
     ATH_CALL_LIMIT = 64,
 };
-static_assert(ATH_CALL_DEBUG <= ATH_CALL_LIMIT, "more calls than the ABI's ceiling");
+static_assert(ATH_CALL_SCHED <= ATH_CALL_LIMIT, "more calls than the ABI's ceiling");
 
 // A fault the kernel cannot fill is a call it makes on the faulting domain's fault endpoint (design 10 section 5): tag 0, 8 words (thread id,
 // kind, address, pc, sp, syndrome 0, syndrome 1, flags), and bit 63 of the words value the server's ipc_recv returns set (no ipc_call can set

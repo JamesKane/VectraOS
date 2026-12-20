@@ -15,7 +15,7 @@
 11 thread_start: ok bad_handle no_rights invalid revoked limit
 12 thread_exit:
 13 thread_info: ok bad_handle no_rights revoked limit
-14 addr_wait: ok invalid would_block unsupported timed_out limit
+14 addr_wait: ok invalid would_block unsupported timed_out
 15 addr_wake: ok invalid
 16 ipc_call: ok bad_handle no_rights invalid no_memory busy timed_out revoked canceled limit
 17 ipc_recv: ok bad_handle no_rights invalid would_block no_memory timed_out revoked limit
@@ -37,3 +37,4 @@
 33 lease: ok bad_handle no_rights invalid no_memory unsupported busy revoked limit
 34 mem: ok bad_handle no_rights invalid no_memory unsupported busy revoked limit
 35 debug: ok bad_handle no_rights invalid no_memory busy revoked limit
+36 sched: ok bad_handle no_rights invalid unsupported revoked limit
