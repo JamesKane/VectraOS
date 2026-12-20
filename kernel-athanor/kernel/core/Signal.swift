@@ -56,7 +56,7 @@ enum Signals {
         if take != 0 { put(s, wBits, get(s, wBits) & ~take); unlock(s); return .result(status: .ok, r1: take, r2: 0, r3: 0, r4: 0) }
         let now = Crucible.nanoseconds()
         guard deadline == 0 || deadline > now else { unlock(s); return .result(status: deadline == 1 ? .wouldBlock : .timedOut, r1: 0, r2: 0, r3: 0, r4: 0) }
-        if deadline != 0, !Deadlines.add(core, me, deadline: deadline, kind: .signal, index: index, generation: generation) { unlock(s); return .result(status: .limit, r1: 0, r2: 0, r3: 0, r4: 0) }
+        if deadline != 0 { Deadlines.add(core, me, deadline: deadline, kind: .signal, index: index, generation: generation) }
         Thread.setWaitMask(me, mask)
         Thread.setCallNext(me, 0)
         if get(s, wLast) == 0 { put(s, wFirst, me) } else { Thread.setCallNext(get(s, wLast), me) }

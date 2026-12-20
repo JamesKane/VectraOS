@@ -3,7 +3,8 @@
 //
 // Words: 0 state, 1 domain record, 2 scheduling-context record, 3 next and 4 prev (the run queue's circular links), 5 last core,
 // 6 blockedOn (what it waits on: kind | index | generation), 7 waitSerial, 8 saved (10 §6.1: whether the registers are the thread's
-// own to read), 9 slice (ticks left of the slice it was given), 10 the core it runs on, 11 exit code, 16.. registers.
+// own to read), 9 slice (ticks left of the slice it was given), 10 the core it runs on, 11 exit code, 16.. registers; 144..149 the deadline
+// queue's links, the run queue's level and the slice's context (below).
 
 enum ThreadState: UInt64 { case created = 0, ready, running, blocked, exited }
 
@@ -36,6 +37,8 @@ enum Thread {
     static func setState(_ t: UInt64, _ s: ThreadState) { Crucible.writeWord(t + wState * 8, s.rawValue) }
     static func domain(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wDomain * 8) }
     static func sched(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wSched * 8) }
+    /// sched BIND: the thread's context from now on (the scheduler moves a queued thread; Scheduler.bind).
+    static func setSched(_ t: UInt64, _ s: UInt64) { Crucible.writeWord(t + wSched * 8, s) }
     static func next(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wNext * 8) }
     static func setNext(_ t: UInt64, _ v: UInt64) { Crucible.writeWord(t + wNext * 8, v) }
     static func prev(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wPrev * 8) }
@@ -60,6 +63,22 @@ enum Thread {
     private static let wTls: UInt64 = 140
     private static let wStop: UInt64 = 142
     private static let wPendingCall: UInt64 = 143
+    // The deadline queue's links (core/Deadlines.swift), under that core's deadline lock: 144 the deadline, 145 next, 146 prev, 147 the core
+    // whose queue holds it (+ 1, 0 none). 148 the level the run queue linked it at, 149 the context its current slice came from.
+    private static let wDeadline: UInt64 = 144, wDNext: UInt64 = 145, wDPrev: UInt64 = 146, wDQueue: UInt64 = 147
+    private static let wLevel: UInt64 = 148, wSliceSched: UInt64 = 149
+    static func deadline(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wDeadline * 8) }
+    static func setDeadline(_ t: UInt64, _ v: UInt64) { Crucible.writeWord(t + wDeadline * 8, v) }
+    static func deadlineNext(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wDNext * 8) }
+    static func setDeadlineNext(_ t: UInt64, _ v: UInt64) { Crucible.writeWord(t + wDNext * 8, v) }
+    static func deadlinePrev(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wDPrev * 8) }
+    static func setDeadlinePrev(_ t: UInt64, _ v: UInt64) { Crucible.writeWord(t + wDPrev * 8, v) }
+    static func deadlineQueue(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wDQueue * 8) }
+    static func setDeadlineQueue(_ t: UInt64, _ v: UInt64) { Crucible.writeWord(t + wDQueue * 8, v) }
+    static func queuedLevel(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wLevel * 8) }
+    static func setQueuedLevel(_ t: UInt64, _ v: UInt64) { Crucible.writeWord(t + wLevel * 8, v) }
+    static func sliceSched(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wSliceSched * 8) }
+    static func setSliceSched(_ t: UInt64, _ v: UInt64) { Crucible.writeWord(t + wSliceSched * 8, v) }
     /// Words 192 on hold the thread's FP/SIMD state (a page frame is 4 KiB, so the area is 16-aligned).
     static func fpArea(_ t: UInt64) -> UInt64 { t + 192 * 8 }
     /// The debugger's stops on the thread (10 section 3): while it is above zero the thread is parked instead of run.
