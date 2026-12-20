@@ -41,9 +41,10 @@ enum Wait {
         return Crucible.readWord(t.pa & ~7) >> ((t.pa & 4) * 8) & 0xffff_ffff
     }
 
-    /// Takes `t` out of the wait table. `true` if it was there.
-    static func cancel(_ t: UInt64) -> Bool {
+    /// Takes `t` out of the wait table. `true` if it was there (and, given `serial`, still in that wait: Thread.waitSerial).
+    static func cancel(_ t: UInt64, serial: UInt64? = nil) -> Bool {
         lock()
+        if let serial, Thread.waitSerial(t) != serial { unlock(); return false }
         var prev: UInt64 = 0, n = get(wFirst)
         while n != 0 {
             let next = Crucible.readWord(rec(n) + 24)

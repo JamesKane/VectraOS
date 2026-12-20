@@ -327,10 +327,12 @@ enum Ipc {
         Arena.unpin(base, token.index)
     }
 
-    /// Takes `t` out of the call queue or the receivers. `true` if it was there (and, for a call, not yet taken by a server).
-    static func cancel(_ ep: UInt64, _ t: UInt64, receiving: Bool) -> Bool {
+    /// Takes `t` out of the call queue or the receivers. `true` if it was there (and, for a call, not yet taken by a server; given `serial`,
+    /// still in that wait: Thread.waitSerial).
+    static func cancel(_ ep: UInt64, _ t: UInt64, receiving: Bool, serial: UInt64? = nil) -> Bool {
         let first = receiving ? wFirstRecv : wFirstCall, last = receiving ? wLastRecv : wLastCall
         lock(ep)
+        if let serial, Thread.waitSerial(t) != serial { unlock(ep); return false }
         var prev: UInt64 = 0, w = get(ep, first)
         while w != 0 {
             let next = Thread.callNext(w)

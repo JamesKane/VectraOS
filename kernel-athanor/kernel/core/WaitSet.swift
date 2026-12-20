@@ -232,10 +232,10 @@ enum WaitSets {
         return ok ? .result(status: .ok, r1: n, r2: 0, r3: 0, r4: 0) : .result(status: .invalid, r1: 0, r2: 0, r3: 0, r4: 0)
     }
 
-    /// The waiter's deadline: it is taken off (`true`) unless an event woke it first.
-    static func cancel(_ s: UInt64, _ t: UInt64) -> Bool {
+    /// The waiter's deadline: it is taken off (`true`) unless an event woke it first (given `serial`, or it waits again: Thread.waitSerial).
+    static func cancel(_ s: UInt64, _ t: UInt64, serial: UInt64? = nil) -> Bool {
         lock(s)
-        let was = get(s, wWaiter) == t
+        let was = get(s, wWaiter) == t && (serial == nil || Thread.waitSerial(t) == serial)
         if was { put(s, wWaiter, 0) }
         unlock(s)
         return was

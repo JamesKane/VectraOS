@@ -35,6 +35,32 @@ extension Core {
             #expect(Kernel.begin(core: 1, frame: w.fc) == .resume && Crucible.readWord(w.fc) == 0 && Crucible.readWord(w.fc + 8) == 1)   // ok, not timed out
         }
 
+        /// A deadline comes due on core 1 and its entry comes off (`due`); before the expiry ends the wait (`end`), a raise on core 0 wakes the
+        /// thread, which runs and waits again on the same signal with a later deadline. The expiry must leave the new wait alone: no TimedOut
+        /// before its time, and its entry stays where the next wake finds it (once erased, the entry stayed on the queue for the thread's next
+        /// wait to link a second time, and the queue's walks looped with its lock held: a silent hang of every core).
+        @Test func anExpiryThatLostTheRaceLeavesTheNextWaitAlone() throws {
+            let w = IpcTests.world()
+            let s = SignalTests.make(w)
+            Crucible.clock = 10_000
+            #expect(IpcTests.client(w, .signalWait, s, 1, 12_000) == .idle)
+            Crucible.clock = 12_000
+            Crucible.hostCore = 1
+            let d = try #require(Deadlines.due(1, now: 12_000))                                     // core 1's expiry, as far as the entry
+            #expect(d.thread == w.client && Deadlines.waiting(1) == 0)
+            #expect(IpcTests.server(w, .signalRaise, s, 1) == .resume && Thread.state(w.client) == .ready)     // core 0 wins the race
+            Crucible.hostCore = 1
+            #expect(Kernel.begin(core: 1, frame: w.fc) == .resume && Crucible.readWord(w.fc) == 0)            // ok: the raise's bit
+            #expect(IpcTests.client(w, .signalWait, s, 1, 50_000) == .idle)                       // waits again, on the same signal
+            Deadlines.end(d)                                                                          // core 1's expiry goes on
+            #expect(Thread.state(w.client) == .blocked)                                               // not ended: it is another wait
+            #expect(Deadlines.waiting(1) == 1 && Deadlines.earliest(1) == 50_000 && Thread.waitCore(w.client) == 2)
+            #expect(IpcTests.server(w, .signalRaise, s, 1) == .resume && Thread.state(w.client) == .ready)
+            #expect(Deadlines.waiting(1) == 0)                                                        // the wake took the entry off
+            Crucible.hostCore = 1
+            #expect(Kernel.begin(core: 1, frame: w.fc) == .resume && Crucible.readWord(w.fc) == 0 && Crucible.readWord(w.fc + 8) == 1)
+        }
+
         @Test func aDeadlineAlreadyPastDoesNotSleep() throws {
             let w = IpcTests.world()
             let s = SignalTests.make(w)
