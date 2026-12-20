@@ -74,14 +74,17 @@ func run(_ started: inout Started) throws -> UInt64 {
   var mounts: [(name: String, handle: UInt64)] = []
   var i: UInt32 = 0
   while let h = started.take(HandleType.nsDir, argument: i) {
-    let name = Int(i) < started.names.count ? started.names[Int(i)] : ""
-    if name == "/svc/windows" {
-      try ns.mount(h, at: name)
-    } else if name == "/bootfs" {
-      mounts.append((name, try h.copy(Rights.call | Rights.grant).release()))
-      try ns.mount(h, at: name)
+    // The mount's name is read from `started` where it is used, and told apart by its bytes in a static function (a short String compared
+    // or made here came out corrupt on arm64: CLAUDE.md, toolchain pitfalls).
+    let at = Int(i)
+    let kind = at < started.names.count ? mountKind(started.names[at]) : 0
+    if kind == 1 {
+      try ns.mount(h, at: started.names[at])
+    } else if kind == 2 {
+      mounts.append((started.names[at], try h.copy(Rights.call | Rights.grant).release()))
+      try ns.mount(h, at: started.names[at])
     } else {
-      mounts.append((name, h.release()))
+      mounts.append((at < started.names.count ? started.names[at] : "", h.release()))
     }
     i += 1
   }
@@ -160,6 +163,22 @@ func run(_ started: inout Started) throws -> UInt64 {
     return false
   }
   session.run()
+  return 0
+}
+
+/// 1 for "/svc/windows", 2 for "/bootfs", 0 for any other name; compared by bytes.
+func mountKind(_ name: String) -> Int {
+  var bytes: [UInt8] = []
+  for b in name.utf8 { bytes.append(b) }
+  var k = 0
+  while k < 2 {
+    let want: StaticString = k == 0 ? "/svc/windows" : "/bootfs"
+    var same = want.utf8CodeUnitCount == bytes.count
+    var j = 0
+    while same && j < bytes.count { if want.utf8Start[j] != bytes[j] { same = false }; j += 1 }
+    if same { return k + 1 }
+    k += 1
+  }
   return 0
 }
 
