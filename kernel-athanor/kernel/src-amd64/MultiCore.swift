@@ -8,7 +8,7 @@ func secondaryLoop(_ core: UInt64) {
     while true {
         if Smp.load(Smp.go) == 1, core < Smp.load(Smp.cores) {            // a core past the count goes on taking interrupts below
             athanorCoreLoop(core)
-            while Smp.load(Smp.go) == 1 { arch_idle() }
+            while Smp.load(Smp.go) == 1, Smp.load(Smp.done) == 1 { arch_idle() }       // until the run ends, or the next begins (it clears `done` first)
         }
         arch_idle()
         warmCheck()
