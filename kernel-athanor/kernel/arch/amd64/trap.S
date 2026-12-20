@@ -102,7 +102,7 @@ syscall_entry:
     push    $0x2b                            // cs
     push    %rcx                             // rip
     push    $0                               // error
-    push    $0x80                            // vector: a call
+    push    $0x100                           // vector: a call (256: no IDT vector is, so it never meets a line's)
     push    %r15
     push    %r14
     push    %r13

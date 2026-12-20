@@ -28,7 +28,7 @@ public func kernelTrap(_ frame: UInt64) {
     }
     if vector == Crucible.timerVector, abiMode != 3 { Crucible.stopTimer(); Crucible.endOfInterrupt(); return }       // a tick nobody asked for: one a warm boot left pending
     if abiMode == 3 { threadTrap(frame, vector: vector); return }
-    if vector == 0x80 {                                   // `syscall`
+    if vector == 0x100 {                                  // `syscall`
         if abiMode != 0 { abiSyscall(frame); return }
     } else if vector == 14 {                              // page fault: error bit 0 = protection (else not present), bit 1 = write
         let error = Crucible.readWord(frame + 16 * 8)

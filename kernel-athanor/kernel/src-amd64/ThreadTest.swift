@@ -62,7 +62,7 @@ func threadTrap(_ frame: UInt64, vector: UInt64) {
         return
     }
     let cause: Cause
-    if vector == 0x80 {
+    if vector == 0x100 {
         if Crucible.callNumber(frame) == 0xff {               // the test's own report: not a kernel call
             threadPassed = Crucible.argument(frame, 0); threadTotal = Crucible.argument(frame, 1)
             if Smp.load(Smp.go) == 1 {                          // the several-core run: the boot core is waiting for this, in its own loop
