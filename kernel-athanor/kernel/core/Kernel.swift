@@ -67,6 +67,7 @@ enum Kernel {
     static func enter(core: Int, cause: Cause, frame: UInt64) -> Resume {
         let cur = Scheduler.current(core)
         if case .tick = cause {
+            Watchdog.tick(core)
             if cur != 0 { Sample.tick(core: core, domain: Thread.domain(cur), thread: cur, frame: frame) }
             expire(core)
         }

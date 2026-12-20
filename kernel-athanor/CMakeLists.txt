@@ -253,6 +253,8 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-warm.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 ${VX} ${ATHANOR_BOARD_ELF} ${ATHANOR_BOOTFS})
   add_test(NAME athanor-uefi-boot-trace
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-trace.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 ${VX} arm64 ${ATHANOR_BOOTFS})
+  add_test(NAME athanor-uefi-boot-stuck
+           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-stuck.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4)
   add_test(NAME athanor-uefi-boot-panic
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-panic.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4)
   add_test(NAME athanor-uefi-boot-install-slots

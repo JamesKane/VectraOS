@@ -120,6 +120,7 @@ func userbootSelfTest() {
     guard let frameMem = FrameTable.alloc() else { fail("frame"); return }
     abiMode = 3
     guard Kernel.begin(core: 0, frame: frameMem) == .resume else { fail("begin"); return }
+    watchdogStart()
     armSlice(0)
     arch_run_frame(frameMem)                                                                    // returns when the core has nothing left to run
     // Nothing to run is not the end while the program lives: its threads wait for an interrupt, a deadline or a call. The core sleeps until one comes.

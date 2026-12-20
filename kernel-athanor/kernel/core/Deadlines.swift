@@ -127,6 +127,8 @@ extension Deadlines {
         let d = earliest(core)
         if d != 0, at == 0 || d < at { at = d }
         if Scheduler.current(core) != 0 { let n = Sample.next(core); if n != 0, at == 0 || n < at { at = n } }          // the sampler's next tick, while a thread runs
+        let w = Watchdog.next(core)
+        if w != 0, at == 0 || w < at { at = w }                                                                              // the stuck report, if asked for
         if at == 0 { Crucible.stopTimer() } else { Crucible.armTimer(atNanoseconds: at) }
     }
 }

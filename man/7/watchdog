@@ -1,0 +1,37 @@
+page watchdog 7
+summary what the kernel says when asked why the system has not ended
+src kernel-athanor/kernel/core/Watchdog.swift kernel-athanor/kernel/src/WatchdogReport.swift
+keys watchdog stuck report hang blocked thread athanor.watchdog command line
+
+# SYNOPSIS
+
+```text
+athanor.watchdog=SECONDS
+```
+
+# DESCRIPTION
+
+With `athanor.watchdog=SECONDS` on the kernel's command line, the first CPU's timer is also set for that many seconds after the first program starts.
+When it fires, once, the kernel writes a report to the console:
+
+```text
+athanor: stuck: the system has not ended; what runs:
+athanor: stuck: core 0 runs thread 3, 0 queued, 1 waiting with a deadline
+athanor: stuck: thread 3 of domain 1: running, pc 0x200001a2c4
+athanor: stuck: thread 7 of domain 2: blocked in a call, pc 0x20000191f0
+```
+
+A line for each CPU says whether it is idle or runs a thread, how many threads wait for it, and how many wait on it with a deadline.
+A line for each thread that has not exited says its number and its domain's, its state (`created`, `ready`, `running`, or `blocked` with what it waits on: `on an address`, `on a signal`, `in a call`, `receiving`, `on a wait set`, or `stopped by a debugger`) and the counter it will go on from.
+The report changes nothing: the machine goes on as it was.
+
+Without the word the kernel sets no timer for it.
+
+# SEE ALSO
+
+panic(7), launcher(4)
+
+# BUGS
+
+The report is made once, and from the first CPU's timer; the lists are read without a lock, so a thread that moves while they are read can be missed or shown twice.
+It does not name the threads' programs: the launcher's `status` (launcher(4)) lists the services by name, and a thread's domain number matches the task number of trace(8).
