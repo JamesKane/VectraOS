@@ -46,7 +46,7 @@ It exits 0 if every check passed.
 
 # SEE ALSO
 
-ath-ipc(2), ath-signal(2), ath-addr(2), ath-domain(2), ath-vm(2), ath-mem(2)
+ath-ipc(2), ath-signal(2), ath-addr(2), ath-domain(2), ath-vm(2), ath-mem(2), cores(7)
 
 # BUGS
 

@@ -30,7 +30,7 @@ The second number is the CPUs started, whatever `athanor.cores` says, so a limit
 
 # SEE ALSO
 
-ath-thread(2), watchdog(7)
+ath-thread(2), watchdog(7), smpstress(8)
 
 # BUGS
 
