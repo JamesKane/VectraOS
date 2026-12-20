@@ -29,3 +29,7 @@ The cpu images carry it as an app, `MinimalHot`, started by the launcher's ctl (
 # SEE ALSO
 
 hotreload(2), vx-reload(1), launcher(8)
+
+# BUGS
+
+Athanor's images do not have minimal-hot.

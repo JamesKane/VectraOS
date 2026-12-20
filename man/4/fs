@@ -173,6 +173,7 @@ A call the service doesn't do yet fails with `unsupported`.
 
 # BUGS
 
+Athanor's volume is served by taisced(4), not by fs.
 There are no permissions, owners or symbolic links over Node.
 Only a damaged bitmap is mended: other damage leaves the volume unmounted.
 A program's mount and the channels cloned from it for its children share one limit.

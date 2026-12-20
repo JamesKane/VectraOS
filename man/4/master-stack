@@ -57,5 +57,6 @@ radharc(4), radharc-layout(5), radharc-layoutprovider(5), chords(4), drive(1)
 
 # BUGS
 
+Athanor's images have no layout service, so no master-stack.
 It places windows by count only: it knows no window's smallest size, and a window too small for its content shows it cropped.
 There are no gaps between windows and no room kept for panels.

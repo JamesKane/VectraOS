@@ -75,6 +75,7 @@ A write that mouse cannot make sense of fails as invalid: to `mouse` one that is
 
 # BUGS
 
+Athanor has no mouse service: Radharc reads the virtio pointer itself (radharc(4)), and there is no `/dev/mouse`.
 There is no `cursor` file, and mouse draws no pointer on the screen.
 The screen's size is fixed when mouse starts: there is no resize message, `r`.
 The screen does not blank: `blank`, `blanktime` and `twitch` are refused.

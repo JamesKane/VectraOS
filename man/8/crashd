@@ -69,6 +69,7 @@ Without `/data`, a crash is held and described on the console, and no file is wr
 
 # BUGS
 
+Athanor has no crashd: the launcher writes a program's fault down (crash(6)), and the kernel's panic leaves the record panic(7) describes.
 Backtraces follow frame pointers: code compiled without them, and a function that saved no frame record and called nothing, show their caller only by the link register on arm64 and rv64, and not at all on amd64.
 Return addresses are shown as an object and an offset (`bin/crash-victim+0x1a4`): programs carry no symbol tables, and the offset is symbolized on the dev machine against the build.
 The record lists a thread's general registers only, not its floating-point or vector state.

@@ -82,6 +82,7 @@ vx-cpu(1), cpu(8), mouse(4), kbdfs(4), radharc(4), radharc-capture(5), launcher(
 
 # BUGS
 
+Athanor has no `/svc/mouse` or `/svc/kbdfs` and no proc, which drive uses to give the desktop input; it does not run there.
 It watches Radharc's `status` every 10 ms while it settles, and reads every process's status in /proc at each `settle`; the first costs Radharc some CPU, which is counted in its `windows` time, and the second costs proc(4)'s, which isn't shown.
 Frames are Radharc's compositions, not each program's: a program that draws without presenting isn't seen until it presents.
 The pointer's place is in the screen's pixels as mouse(4) sees them, the boot framebuffer's.

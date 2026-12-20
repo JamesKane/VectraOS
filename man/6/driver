@@ -127,3 +127,7 @@ devmgr(8), manifest(6), firmware(6)
 # DIAGNOSTICS
 
 Errors name the file and the line, such as `'leave' takes a name`, `'class' belongs to a driver; a 'leave' record takes 'match' and 'reason'`, `only a 'leave' record matches by 'acpi-path' or 'iommu'`, `'dma-bits' takes 12 to 64` or `'coherence' takes 'coherent' or 'noncoherent' and where it was observed`; a driver with no `match` is refused as matching nothing.
+
+# BUGS
+
+Athanor has no devmgr to read a driver's match records.
