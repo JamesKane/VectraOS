@@ -35,5 +35,5 @@
 31 domain_info: ok bad_handle no_rights revoked limit
 32 log_write: ok no_rights invalid
 33 lease: ok bad_handle no_rights invalid no_memory unsupported busy revoked limit
-34 mem: ok bad_handle no_rights invalid no_memory unsupported revoked limit
+34 mem: ok bad_handle no_rights invalid no_memory unsupported busy revoked limit
 35 debug: ok bad_handle no_rights invalid no_memory busy revoked limit

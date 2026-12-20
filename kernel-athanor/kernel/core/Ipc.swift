@@ -219,6 +219,7 @@ enum Ipc {
         }
         put(ep, wCalls, get(ep, wCalls) - 1)
         Thread.setCallState(client, 2)
+        Deadlines.drop(client)                                                                         // taken: its deadline is over
         unlock(ep)
         let d = deliver(client, toServer: me)
         if d.status != .ok { fail(client, d.status); return .result(status: d.status, r1: 0, r2: 0, r3: 0, r4: 0) }

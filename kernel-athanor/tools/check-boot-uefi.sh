@@ -207,4 +207,8 @@ while [ "$i" -lt $((limit * 10)) ]; do
   sleep 0.1; i=$((i + 1))
 done
 [ -f "$work/link.err" ] && { echo "link out: $(head -c 30000 "$work/link.out" 2>/dev/null | tr "\n" "|")"; echo "link err: $(head -c 30000 "$work/link.err" | tr "\n" "|")"; }
-echo "FAIL: not every pattern appeared in ${limit}s ($*); console tail:"; tr -d '\r' <"$log" | tail -"${ATHANOR_TAIL:-12}"; exit 1
+echo "FAIL: not every pattern appeared in ${limit}s; missing:"
+for p in "$@"; do tr -d '\r' <"$log" | grep -Eq -- "$p" || echo "  $p"; done
+[ -z "$qpid" ] || kill -0 "$qpid" 2>/dev/null || echo "  (QEMU had exited)"
+[ -n "$replay" ] || { kept="$PWD/athanor-failed-$$.console.log"; cp "$log" "$kept" 2>/dev/null && echo "console log kept: $kept"; }
+echo "console tail:"; tr -d '\r' <"$log" | tail -"${ATHANOR_TAIL:-12}"; exit 1

@@ -40,11 +40,18 @@ enum MemoryObject {
     /// so a step on another core that still holds it reads intact pages. Mappings keep the pages.
     static func destroy(_ arena: UInt64, _ index: UInt64) { Arena.destroy(arena, index) }
 
-    // Resizable and Paged objects (04 §6): header-frame words 3 size (pages now), 4 flags, 6 to 8 the pager (endpoint index + 1, generation, badge).
+    // Resizable and Paged objects (04 §6): header-frame words 3 size (pages now), 4 flags, 5 the stream attachments, 6 to 8 the pager
+    // (endpoint index + 1, generation, badge).
     static let flagResizable: UInt64 = 1, flagPaged: UInt64 = 2
     static func flags(_ h: UInt32) -> UInt64 { CoreFrames.load(h, 4) }
     static func size(_ h: UInt32) -> UInt64 { CoreFrames.load(h, 3) }
-    static func setSize(_ h: UInt32, _ pages: UInt64) { CoreFrames.store(h, 3, pages) }
+    static func setSize(_ h: UInt32, _ pages: UInt64) { unsafe NativeWorld.store(word(h, 3), pages, .seqCst) }
+    // A shrink and a stream's attach each publish, then look (sequentially consistent): a shrink stores the size, then reads the
+    // attachments; an attach counts itself, then reads the size. One of them sees the other, so no attached page is freed (04 §2).
+    static func currentSize(_ h: UInt32) -> UInt64 { unsafe NativeWorld.load(word(h, 3), .seqCst) }
+    static func attachments(_ h: UInt32) -> UInt64 { unsafe NativeWorld.load(word(h, 5), .seqCst) }
+    static func countAttach(_ h: UInt32, _ delta: UInt64) { _ = unsafe NativeWorld.fetchAdd(word(h, 5), delta, .seqCst) }
+    private static func word(_ h: UInt32, _ i: UInt64) -> UnsafeMutableRawPointer { unsafe Crucible.pointer((UInt64(h) << 12) + i * 8) }
     static func pager(_ h: UInt32) -> (index: UInt64, generation: UInt64, badge: UInt64)? {
         let i = CoreFrames.load(h, 6)
         return i == 0 ? nil : (i - 1, CoreFrames.load(h, 7), CoreFrames.load(h, 8))

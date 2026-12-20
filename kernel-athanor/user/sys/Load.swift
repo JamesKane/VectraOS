@@ -1,6 +1,7 @@
 // The machine's load, read from the support page the kernel keeps (no call): how long each core has run a thread, and the frames in all and free.
 // A reading of one core gives the nanoseconds it has run threads up to now; the load over an interval is the difference of two readings over the
 // time between them. Memory is counted by the kernel about every quarter second.
+import Synchronization
 
 public enum Load {
     private static let page = supportPage
@@ -15,7 +16,9 @@ public enum Load {
         while true {
             let before = load64(w)
             if before & 1 != 0 { continue }                                // the kernel is writing it
+            atomicMemoryFence(ordering: .acquiring)                        // the words are read after the sequence
             let busy = load64(w + 8), since = load64(w + 16), running = load64(w + 24)
+            atomicMemoryFence(ordering: .acquiring)                        // and before it is read again
             if load64(w) != before { continue }
             let now = UInt64(max(0, Clock.monotonic()))
             return busy + (running == 1 && now > since ? now - since : 0)

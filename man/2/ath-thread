@@ -18,6 +18,11 @@ thread_info(thread) -> state, exit code
 # DESCRIPTION
 
 `sched_create` makes a scheduling context, the record of how a thread is scheduled.
+Its kind is 0 (fixed) or 1 (timeshare, scheduled as fixed today); priority is 0 to 255; quantum, budget and period are in 1 ms ticks.
+A budget of 0 (with a period of 0) is unlimited.
+Otherwise the context's threads together run at most `budget` ticks each `period`: a thread that finds the budget spent waits, off its core, until the period ends.
+The budget is made whole when a core next picks one of its threads at or after the period's end; the period starts at the first run.
+The waits use the core's deadline queue; when that is full, the thread runs one tick anyway and the context counts an overrun.
 `thread_create` makes a thread in a domain, bound to a scheduling context (the handle needs BIND), and does not start it.
 The kernel loads `tls` into the user thread pointer whenever the thread runs.
 `thread_start` starts it (the handle needs START).

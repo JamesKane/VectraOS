@@ -62,6 +62,7 @@ func watchdogReport() {
                         case .call: putsRaw(" in a call")
                         case .receive: putsRaw(" receiving")
                         case .waitSet: putsRaw(" on a wait set")
+                        case .throttle: putsRaw(" until its budget is refilled")
                         case .none: putsRaw(Thread.blockedOn(t) == Scheduler.parked ? ", stopped by a debugger" : " (other)")
                         }
                     }

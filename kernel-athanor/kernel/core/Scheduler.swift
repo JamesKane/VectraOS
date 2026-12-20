@@ -123,10 +123,14 @@ enum Scheduler {
                 Thread.setState(t, .blocked); Thread.setBlockedOn(t, parked)
                 continue
             }
-            guard let slice = SchedContext.beginRun(Thread.sched(t)) else {
-                Thread.setState(t, .blocked); Thread.setBlockedOn(t, throttled)       // released at the refill
-                continue
+            let now = Crucible.nanoseconds()
+            var granted = SchedContext.beginRun(Thread.sched(t), now: now)
+            if granted == nil {                                                           // throttled: it waits for the refill on a deadline
+                Thread.setState(t, .blocked); Thread.setBlockedOn(t, throttled)
+                if Deadlines.add(core, t, deadline: SchedContext.refillTime(Thread.sched(t)), kind: .throttle, index: 0, generation: 0) { continue }
+                Thread.setBlockedOn(t, 0); SchedContext.overran(Thread.sched(t)); granted = 1   // no room to wait: one tick, counted as an overrun
             }
+            guard let slice = granted else { continue }
             Thread.setState(t, .running); Thread.setSlice(t, slice)
             Crucible.writeWord(r + wCurrent * 8, t); Crucible.writeWord(r + wIdle * 8, 0)
             Crucible.writeWord(r + wSwitches * 8, Crucible.readWord(r + wSwitches * 8) + 1)

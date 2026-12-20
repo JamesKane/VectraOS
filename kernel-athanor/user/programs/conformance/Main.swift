@@ -170,8 +170,26 @@ func life() throws(Status) {
     _ = sys(Call.capClose, noKill.r1)
 }
 
+// A budget is made whole each period: a thread allowed 1 tick in 4 spins until 20 ms have passed, which takes several periods. Were the
+// budget never refilled, the thread would never run again and this would not return (the boot's line would not come).
+nonisolated(unsafe) var budgetDone: UInt32 = 0
+func spinPastBudget(_ arg: UInt64) {
+    let end = Clock.monotonic() + 20_000_000
+    while Clock.monotonic() < end {}
+    _ = ath_xchg32(address(of: &budgetDone), 1)
+    _ = sys(Call.addrWake, address(of: &budgetDone), 1)
+}
+func budgets() {
+    let s = sys(Call.schedCreate, 0, 5, 1, 1, 4)                                                   // fixed, priority 5, 1-tick quantum, 1 tick per 4
+    expect(s.status, S.ok, "a budgeted SchedContext")
+    guard s.status == S.ok else { return }
+    check(startThread(spinPastBudget, 0, sched: s.r1) != 0, "a thread under a budget starts")
+    while ath_load32(address(of: &budgetDone)) == 0 { _ = sys(Call.addrWait, address(of: &budgetDone), 0, 0, 0) }
+    check(true, "a budgeted thread ran past its first period's budget: the budget was refilled")
+}
+
 func run() throws(Status) -> UInt64 {
-    try precedence(); loadWords(); try memory(); outOfMemory(); try ipc(); try life()
+    try precedence(); loadWords(); try memory(); outOfMemory(); try ipc(); try life(); budgets()
     Log.write("athanor: conformance: " + String(passed) + " of " + String(total) + (passed == total ? " checks passed\n" : " checks FAILED\n"))
     return passed == total ? 0 : 1
 }

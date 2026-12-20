@@ -131,6 +131,16 @@ func run() throws(Status) -> UInt64 {
     try Stream.detach(stream, memory, length: 8192)
     Log.write("athanor: hwprobe: edu moved 64 bytes through a Stream to its buffer and back\n")
 #endif
+    // A resizable Memory (eager, 2 pages, up to 4) cannot shrink while a Stream holds any of its pages, nor be attached past its size.
+    let grows = sys(Call.memCreate, 2, 1 | 4, 4, 0)
+    guard grows.status == 0 else { return 23 }
+    let growing = Handle(raw: grows.r1)
+    guard (try? Stream.attach(stream, growing, length: 12288, addresses: list)) == nil else { return 24 }    // past its 2 pages
+    guard try Stream.attach(stream, growing, length: 8192, addresses: list) == 2 else { return 25 }
+    guard sys(Call.mem, 0, growing.raw, 1).status == 0x0a else { return 26 }                          // Busy: a page is attached
+    try Stream.detach(stream, growing, length: 8192)
+    guard sys(Call.mem, 0, growing.raw, 1).status == 0 else { return 27 }
+    Log.write("athanor: hwprobe: a resizable Memory was not shrunk while a Stream held its pages, and was after\n")
     // A Trap: the firmware call it was minted for answers, any other is refused and never reaches the machine (a reset would end this run).
     let trap = sys(Call.lease, 12, lease.raw, 1)                                              // PROBE only
     guard trap.status == 0 else { return 23 }

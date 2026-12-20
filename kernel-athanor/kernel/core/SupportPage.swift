@@ -1,5 +1,7 @@
 // The support page (abi.h): one frame, filled at boot, mapped read-only into every domain at `address`. Time and the core count are read
 // from it by user code, with no call.
+import Synchronization
+
 enum SupportPage {
     static let address: UInt64 = 0x7f_ffff_e000
     nonisolated(unsafe) private(set) static var frame: UInt64 = 0
@@ -41,9 +43,11 @@ enum SupportPage {
         let state = Crucible.readWord(w + 24)
         let since = Crucible.readWord(w + 16)
         Crucible.writeWord(w, seq | 1)
+        atomicMemoryFence(ordering: .releasing)                            // the odd sequence is seen before any word it covers changes
         if state == 1, now > since { Crucible.writeWord(w + 8, Crucible.readWord(w + 8) + (now - since)) }
         Crucible.writeWord(w + 16, now)
         Crucible.writeWord(w + 24, busy ? 1 : 0)
+        atomicMemoryFence(ordering: .releasing)                            // the words are seen before the even sequence that ends them
         Crucible.writeWord(w, (seq | 1) + 1)
     }
 

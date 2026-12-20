@@ -21,6 +21,7 @@ Operation 2 LINE(lease, number, flags) returns a Line, one interrupt of the cont
 Operation 4 INFO(line) returns the time of the last interrupt, how many came and its number.
 Operation 5 STREAM(lease, requester id) returns a PCI function's DMA identity.
 Operation 6 ATTACH(stream, memory, offset, length, buffer) pins pages (at most 512) and writes each one's device address to the buffer; operation 7 DETACH undoes it.
+On resizable memory the range must lie within the current size, and while any of its pages are attached the memory cannot shrink.
 Operation 8 PLATFORM(lease, what) returns the boot framebuffer (what 0).
 Operation 12 TRAP(lease, mask) makes a Trap, a closed set of firmware functions fixed by the mask (bit 0 probe, bit 1 reset, bit 2 power off, bit 3 warm boot, bit 4 trace); operation 13 TRAP_CALL(trap, function) calls one.
 Function 4, TRACE(memory, hz), turns the kernel's sampler on into a Memory (every page present, with MAP_READ and MAP_WRITE) at `hz` samples a second on each CPU, and answers the number of CPUs; memory 0 turns it off and answers the same.

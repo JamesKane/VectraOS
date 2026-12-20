@@ -189,7 +189,11 @@ extension Syscall {
             guard MemoryObject.flags(h) & MemoryObject.flagResizable != 0, a2 > 0, a2 <= MemoryObject.pages(data) else { return SyscallResult(status: .invalid) }
             let old = MemoryObject.size(h)
             MemoryObject.setSize(h, a2)
-            if a2 < old {                                                    // a shrink: every mapping gives up the pages, then the object does
+            if a2 <= old {                // a shrink, or a retry of one that ran out of memory: every mapping gives up the pages, then the object does
+                if a2 < old, MemoryObject.attachments(h) != 0 {              // a stream holds pages of it (04 §2): no shrink while it does
+                    MemoryObject.setSize(h, old)
+                    return SyscallResult(status: .busy, r1: old)
+                }
                 Domain.sever(header: h, from: a2)
                 guard CorePages.truncate(h, from: a2) else { return SyscallResult(status: .noMemory, r1: old) }
             }

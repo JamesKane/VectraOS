@@ -90,6 +90,7 @@ enum Thread {
     static func slotWord(_ t: UInt64, _ k: UInt64) -> UInt64 { t + (121 + k) * 8 }
     private static let wWaitCore: UInt64 = 116, wWaitKind: UInt64 = 117, wWaitIndex: UInt64 = 118, wWaitGen: UInt64 = 119
     static func waitCore(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wWaitCore * 8) }
+    static func clearWaitCore(_ t: UInt64) { Crucible.writeWord(t + wWaitCore * 8, 0) }
     static func waitKind(_ t: UInt64) -> WaitKind { WaitKind(rawValue: Crucible.readWord(t + wWaitKind * 8)) ?? .none }
     static func waitIndex(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wWaitIndex * 8) }
     static func waitGeneration(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wWaitGen * 8) }

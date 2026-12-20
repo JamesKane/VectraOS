@@ -11,7 +11,7 @@
 // (nanoseconds, 0 none), entries from 352: (deadline, thread) pairs. At most 80 waits with deadlines per core; beyond it the wait
 // fails `Limit` (a bound, not a hidden allocation).
 
-enum WaitKind: UInt64 { case none = 0, address = 1, signal = 2, call = 3, receive = 4, waitSet = 5 }
+enum WaitKind: UInt64 { case none = 0, address = 1, signal = 2, call = 3, receive = 4, waitSet = 5, throttle = 6 }
 
 enum Deadlines {
     static let capacity: UInt64 = 80
@@ -41,6 +41,13 @@ enum Deadlines {
 
     /// Takes `t`'s entry off (its wait ended some other way).
     static func remove(_ t: UInt64) {
+        guard Thread.waitCore(t) != 0 else { return }
+        drop(t)
+        Thread.setWait(t, kind: .none, index: 0, generation: 0, core: 0)
+    }
+    /// Takes `t`'s entry off but keeps what it waits on: a call a server has taken has no deadline left (the deadline bounds the
+    /// queue's wait only) yet is still a call.
+    static func drop(_ t: UInt64) {
         let c = Thread.waitCore(t)
         guard c != 0 else { return }
         let r = Scheduler.rec(Int(c - 1))
@@ -57,7 +64,7 @@ enum Deadlines {
             i += 1
         }
         unlock(r)
-        Thread.setWait(t, kind: .none, index: 0, generation: 0, core: 0)
+        Thread.clearWaitCore(t)
     }
 
     /// The earliest deadline on `core`, 0 when none.
@@ -82,6 +89,7 @@ enum Deadlines {
             if pick == 0 { return }
             let kind = Thread.waitKind(pick), index = Thread.waitIndex(pick), generation = Thread.waitGeneration(pick)
             remove(pick)                                                  // the entry goes first: a second pass cannot see it
+            if kind == .throttle { _ = Scheduler.releaseThrottled(pick); continue }    // the refill is due: no status, it was not in a call
             if cancel(pick, kind: kind, index: index, generation: generation) {
                 Crucible.setResult(Thread.registers(pick), 0, UInt64(Status.timedOut.rawValue))
                 _ = Scheduler.wake(pick)
@@ -107,6 +115,7 @@ enum Deadlines {
             guard case .pinned = Arena.pin(base, index, generation: generation) else { return false }
             defer { Arena.unpin(base, index) }
             return WaitSets.cancel(Arena.data(base, index), t)
+        case .throttle: return true                                        // waits on no object: only the deadline holds it
         case .none: return false
         }
     }

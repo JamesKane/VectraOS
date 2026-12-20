@@ -305,6 +305,7 @@ enum Streams {
             let at = s + (wFrom + i * 3) * 8
             if Crucible.readWord(at) == UInt64(header) + 1, Crucible.readWord(at + 8) == first, Crucible.readWord(at + 16) == pages {
                 Crucible.writeWord(at, 0)
+                uncount(header)
                 MemoryObject.release(header)
                 return true
             }
@@ -312,12 +313,15 @@ enum Streams {
         }
         return false
     }
+    private static func uncount(_ header: UInt32) {
+        if MemoryObject.flags(header) & MemoryObject.flagResizable != 0 { MemoryObject.countAttach(header, 0 &- 1) }
+    }
     static func close(_ s: UInt64) {
         var i: UInt64 = 0
         while i < maxAttachments {
             let at = s + (wFrom + i * 3) * 8
             let h = Crucible.readWord(at)
-            if h != 0 { Crucible.writeWord(at, 0); MemoryObject.release(UInt32(truncatingIfNeeded: h - 1)) }
+            if h != 0 { let header = UInt32(truncatingIfNeeded: h - 1); Crucible.writeWord(at, 0); uncount(header); MemoryObject.release(header) }
             i += 1
         }
         FrameTable.free(s)
@@ -355,10 +359,17 @@ extension Hardware {
         let data = Arena.data(arena(.memory), me.index)
         let header = MemoryObject.header(data), first = a3 >> 12, count = a4 >> 12
         guard first + count <= MemoryObject.pages(data) else { return SyscallResult(status: .invalid) }
+        let resizable = MemoryObject.flags(header) & MemoryObject.flagResizable != 0
         let rec = Arena.data(arena(.stream), se.index)
         if op == 7 { return SyscallResult(status: Streams.detach(rec, header: header, first: first, pages: count) ? .ok : .invalid) }
         guard op == 6, let list = FrameTable.alloc() else { return SyscallResult(status: op == 6 ? .noMemory : .invalid) }
         defer { FrameTable.free(list) }
+        if resizable {                                                   // counted before the size is read: a shrink that raced sees it
+            MemoryObject.countAttach(header, 1)
+            guard first + count <= MemoryObject.currentSize(header) else { MemoryObject.countAttach(header, 0 &- 1); return SyscallResult(status: .invalid) }
+        }
+        var attached = false
+        defer { if resizable, !attached { MemoryObject.countAttach(header, 0 &- 1) } }
         var i: UInt64 = 0
         while i < count {                                                                          // every page present and private to the object
             guard CorePages.writable(header, first + i) != 0 else { return SyscallResult(status: .noMemory) }
@@ -367,6 +378,7 @@ extension Hardware {
         }
         guard UserMemory.write(domain, a5, words: count, from: list) else { return SyscallResult(status: .invalid) }
         guard Streams.attach(rec, header: header, first: first, pages: count) else { return SyscallResult(status: .limit) }
+        attached = true
         return SyscallResult(status: .ok, r1: count)
     }
 }

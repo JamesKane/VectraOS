@@ -156,7 +156,7 @@ if(ATHANOR_QEMU)
                    "^athanor: hwprobe: edu.s interrupt came as a Line event twice, with its time$"
                    "^athanor: hwprobe: edu moved 64 bytes through a Stream to its buffer and back$"
                    "^athanor: power off: PM1a control port 0x0*604, value 0x0*2000$"
-                   "^athanor: hwprobe: a Trap asked firmware for its version and was refused a reset and an off$"
+                   "^athanor: hwprobe: a Trap asked firmware for its version and was refused a reset and an off$" "^athanor: hwprobe: a resizable Memory was not shrunk while a Stream held its pages, and was after$"
                    "^athanor: hwprobe: the lease ended in order: quiescing, then severed, its line and stream revoked$"
                    "^athanor: hwprobe: the firmware tables, PCI configuration and a device's registers through leased windows$"
                    "^athanor: blkprobe: virtio-blk at 00:[0-9a-f]+\.0, 32768 sectors$"

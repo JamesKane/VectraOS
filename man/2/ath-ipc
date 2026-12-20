@@ -10,7 +10,7 @@ lang c
 ```c
 endpoint_create() -> handle
 badge_mint(endpoint, value) -> handle
-ipc_call(endpoint, buffer, words, tag, reply_words)
+ipc_call(endpoint, buffer, words, tag, reply_words, deadline)
     -> reply tag, reply words
 ipc_recv(endpoint, buffer, capacity, deadline)
     -> token, tag, words, badge
@@ -27,6 +27,8 @@ An Endpoint is where calls arrive.
 At most 256 badge values are live per endpoint.
 
 `ipc_call` sends a message of up to 32 words and a tag, waits for the reply, and returns its tag and words.
+Its deadline (absolute nanoseconds, 0 for none) bounds only the wait in the endpoint's queue: the call ends with `ATH_TIMED_OUT` if no server has taken it by then.
+Once a server takes it, the call waits for the reply however long it takes, and a call a waiting server takes at once never times out, as with `ipc_recv`.
 A message may end with up to 3 handles, each needing GRANT; the sender gives their count in bits 8 and 9 of the words argument, the handles being the last words.
 The receiver finds the new handles, in its own table, in the last words of the buffer and the count in bits 32 and up of the words value.
 A full table fails the call with `ATH_NO_MEMORY` for both sides.
