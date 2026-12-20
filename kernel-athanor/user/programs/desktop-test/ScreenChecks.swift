@@ -30,6 +30,8 @@ func look(_ pixels: [UInt32]) -> Look {
 struct FrameSample {
   var frame = 0
   var pending = false
+  /// The frame from which the area read has been as it is (`since` in Radharc's answer): the samples are every frame's from it to `frame`.
+  var since = 0
   var pixels: [UInt32] = []
 }
 
@@ -43,12 +45,14 @@ func readSample(_ ns: Namespace, x: Int, y: Int, width: Int, height: Int, cols: 
   else { return nil }
   let lines = Array(text.utf8).split(separator: 0x0A)
   guard let head = lines.first, head.starts(with: Array("frame ".utf8)) else { return nil }
+  // `frame <n> settled|pending since <n>`
+  let words = head.split(separator: 0x20)
+  guard words.count == 5 else { return nil }
+  func number(_ w: ArraySlice<UInt8>) -> Int { w.reduce(0) { $0 * 10 + Int($1) - 0x30 } }
   var out = FrameSample()
-  for b in head.dropFirst(6) {
-    guard b >= 0x30 && b <= 0x39 else { break }
-    out.frame = out.frame * 10 + Int(b - 0x30)
-  }
-  out.pending = head.last == UInt8(ascii: "g")
+  out.frame = number(words[1])
+  out.pending = words[2].first == UInt8(ascii: "p")
+  out.since = number(words[4])
   for line in lines.dropFirst() {
     var v: UInt32 = 0, digits = 0
     for b in line {
@@ -87,7 +91,7 @@ func frameRead(_ ns: Namespace, _ area: RadharcIPC.Area, cols: Int, rows: Int, a
   var result: FrameSample? = nil
   _ = untilSlow {
     var pixels: [UInt32] = []
-    var frame = -1
+    var frame = -1, since = 0
     var r = 0
     while r < rows {
       let n = min(band, rows - r)
@@ -95,13 +99,16 @@ func frameRead(_ ns: Namespace, _ area: RadharcIPC.Area, cols: Int, rows: Int, a
       let top = y0 + (y1 - y0 - 1) * r / max(rows - 1, 1)
       let bottom = y0 + (y1 - y0 - 1) * (r + n - 1) / max(rows - 1, 1)
       guard let s = readSample(ns, x: x0, y: top, width: x1 - x0, height: n == 1 ? 1 : bottom - top + 1, cols: cols, rows: n) else { return false }
-      if frame >= 0 && s.frame != frame { return false }  // a new frame came between two reads: all again
       if r == 0 && !(s.frame > after || (!strictly && s.frame == after && !s.pending)) { return false }
-      frame = s.frame
+      if r == 0 { frame = s.frame }
+      since = max(since, s.since)
       pixels += s.pixels
       r += n
     }
-    result = FrameSample(frame: frame, pending: false, pixels: pixels)
+    // Each band is what every frame from its `since` to the one it was read at showed there, and the first band's frame is the
+    // earliest read: when no band changed after it, all of them are that frame's. A band that changed between the reads: all again.
+    guard since <= frame else { return false }
+    result = FrameSample(frame: frame, pending: false, since: since, pixels: pixels)
     return true
   }
   return result

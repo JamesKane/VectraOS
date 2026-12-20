@@ -556,6 +556,8 @@ func timing(_ state: State, _ admission: String) -> String {
 
 /// The most samples one read of `pixel`'s area gives (seven bytes each, so a read fits one of Node's).
 let pixelSamples = 4096
+/// The frames whose damage `pixel` keeps, to say since when an area is unchanged.
+let damageKept = 64
 
 /// `pixel`'s area, under the lock: `frame N settled` or `frame N pending` (a change or a present not yet on the screen), then a line for
 /// each row of samples, six hex digits each. All from the frame shown now, the one `status` counts as `frames N`; black where the
@@ -563,7 +565,11 @@ let pixelSamples = 4096
 func areaText(_ state: State, _ p: (x: Int, y: Int, width: Int, height: Int, cols: Int, rows: Int)) -> String {
   let pending = !state.scene.damage.isEmpty || state.windows.contains { !$0.presents.queue.isEmpty }
   let digits = Array("0123456789abcdef".utf8)
-  var out = Array("frame \(state.frames) \(pending ? "pending" : "settled")\n".utf8)
+  // The frame from which the area has been as it is now: the last whose damage touched it, or, past the damage kept, the oldest kept.
+  let area = Radharc.Rect(x: p.x, y: p.y, width: p.width, height: p.height)
+  var since = state.damaged.count == damageKept ? state.damaged[0].frame : 0
+  for d in state.damaged where !d.rect.intersection(area).isEmpty { since = d.frame }
+  var out = Array("frame \(state.frames) \(pending ? "pending" : "settled") since \(since)\n".utf8)
   out.reserveCapacity(out.count + p.cols * p.rows * 6 + p.rows)
   for r in 0..<p.rows {
     let y = p.y + (p.height - 1) * r / max(p.rows - 1, 1)

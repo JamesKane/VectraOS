@@ -225,6 +225,8 @@ final class WindowState: @unchecked Sendable {
   var shadow: UnsafeMutablePointer<UInt32> { unsafe UnsafeMutablePointer(bitPattern: shadowAddress)! }
   let framebuffer: FramebufferOut
   var frames = 0
+  /// The last frames' damage, oldest first (at most `damageKept`): `pixel` says from which frame on an area is unchanged.
+  var damaged: [(frame: Int, rect: Radharc.Rect)] = []
   /// What `pixel` reads: one pixel (`cols` 0), or `cols` by `rows` samples spread over an area.
   var probe = (x: 0, y: 0, width: 0, height: 0, cols: 0, rows: 0)
   /// Tells the window server `id` it has events to send (set by the server; the dispatcher of Croi did this).
@@ -685,6 +687,8 @@ final class WindowState: @unchecked Sendable {
     }
     unsafe framebuffer.copy(d, from: shadow, width: scene.width, secure: trusted)
     frames += 1
+    if damaged.count == damageKept { damaged.removeFirst() }
+    damaged.append((frames, d))
   }
 
   /// Acts on what the scene asked: configures and focus, as events.
