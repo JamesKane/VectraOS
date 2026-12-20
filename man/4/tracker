@@ -4,9 +4,9 @@ names tracker tracker-test Tracker TrackerApp Folder FolderWindow QueryWindow Ch
 src kernel-athanor/user/programs/tracker/Main.swift shell/tracker/Main.swift shell/tracker/tracker.manifest
 src shell/tracker/lib/Values.swift shell/tracker/lib/Types.swift shell/tracker/lib/Folder.swift
 src shell/tracker/lib/Volume.swift shell/tracker/lib/Query.swift
-src kernel-athanor/user/programs/tracker/Main.swift shell/tracker/app/FolderWindow.swift shell/tracker/app/QueryWindow.swift
-src kernel-athanor/user/programs/tracker/Main.swift shell/tracker/app/Feed.swift shell/tracker/app/ChooserView.swift
-src kernel-athanor/user/programs/tracker/Main.swift shell/tracker/tests/native/Main.swift
+src shell/tracker/app/FolderWindow.swift shell/tracker/app/QueryWindow.swift
+src shell/tracker/app/Feed.swift shell/tracker/app/ChooserView.swift
+src shell/tracker/tests/native/Main.swift
 keys tracker desktop folder file manager spatial query live taisce attribute pose frame chooser open save
 
 # SYNOPSIS
