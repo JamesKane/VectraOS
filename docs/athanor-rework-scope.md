@@ -489,13 +489,24 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   `vx trace print` and `vx trace profile` read it. Found on the way, and fixed: linkd sent a 9P message in one console write, which takes 4096 bytes, so
   any write of the terminal's files over about 4000 bytes failed (`cp` of a 4 KiB file to `/mnt/term`). Only user threads are sampled (idle and kernel
   time are not); the start's and stop's own sample keeps a recording of an idle machine from being empty.
+- The owner's three kernel items done (branch at 2f66979a; arm64 and amd64 pass `vx test`, and both `-release` trees pass `boot-release`):
+  - The stuck report: `athanor.watchdog=SECONDS` sets core 0's timer once; it lists every core and every live thread with its state, what it
+    waits on and its counter (`core/Watchdog.swift`, `src/WatchdogReport.swift`, man/7/watchdog; `athanor-uefi-boot-stuck`).
+  - The panic record: a panic keeps the system log's tail in the page at RAM_BASE + 112 MiB, which nothing clears; the next boot says `THE PREVIOUS
+    BOOT PANICKED` and prints it (checksummed, cleared once told). `athanor.panic.reset=1` makes a panic reset the machine (firmware SYSTEM_RESET)
+    so it comes back by itself; a record found also stops the `athanor.panic=` test, so that test is one reset, not a loop. QEMU and edk2 keep the
+    page across the reset on both arches (`athanor-uefi-boot-panic-record`, which drops `-no-reboot` through `ATHANOR_REBOOTS`). Not done: the
+    cache clean a board needs, registers beyond the message, a backtrace.
+  - The release build (D209): `CROI_DEBUG` off builds the kernel with `-DATHANOR_RELEASE`, which leaves the self-tests, the benchmarks and the
+    panic test out of `Main`; `boot-release` (the `-release` presets, `esp-release`) checks the image names none of them and boots the system to its
+    services' answers. `vx ci`'s release step is back. Not done: gating the frame table's start-up exercise, and the image is not smaller.
 - Slice 8 begun (branch at the commit after d7f3cd5f): `vx ci` on the Mac passes everything but `host-test`: arm64 and amd64 builds and suites,
   `man`, `loc`, `risk`, `hardware` (the support list now names Athanor's tests; IOMMU, EL2, usb-storage, audio, soft video, KVM and rv64 rows are
   `planned`), and `vx` no longer builds a release tree (nothing to check until the debug/release split exists). `host-test` (`swift test`) fails: Kit and
   the apps lost `@MainActor` for Embedded, so the apps' host tests (tracker Feed, windows) no longer build; the owner's call (2026-12-19): tests not directly about getting Athanor
   running as the kernel under the current userland are not cared about, so `host-test` is not an exit condition.
-- Owner, 2026-12-19: D209's debug/release split applies to Athanor's kernel, and the panic's cross-boot record and a stuck-core report are wanted. Owed
-  in this order after 4f and 4h: the stuck-core report, the panic record that survives a reset, the release build (and `vx ci`'s release step back).
+- Owner, 2026-12-19: D209's debug/release split applies to Athanor's kernel, and the panic's cross-boot record and a stuck-core report are wanted. Done
+  (see below), after 4f; 4h is left for last, if time.
 - Slice 7 done (branch at 4041bb61; arm64 and amd64 pass `vx test`), as §12.10 designed it:
   - 7a: the Athanor loader profile runs `BootEntryRequest` and `Slots.choose`; harness `ATHANOR_BOOT_IMAGE`, `ATHANOR_VARS`, fixed PCI slots;
     `athanor-uefi-boot-entry`.
