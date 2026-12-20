@@ -30,12 +30,13 @@ if [ -n "${ATHANOR_CALL_STATUSES:-}" ]; then
   rm -f "$empty"
 fi
 # athanor.cores=1: the same system booted with its threads kept to one core must say so (the line is there, with any numbers), and the check that
-# every core ran threads (`all:`, every number the cores QEMU was given) must say no to that boot's log. This control boots once more.
+# every core ran threads (`all:`, every number the cores QEMU was given) must say no to that boot's log. This control boots once more, with the boot
+# test's cpu link sessions (the system ends when linkd's does).
 one="$(mktemp -d)"; onelog="$one.console.log"
 cp -R "$esp/." "$one/"
 printf '%s athanor.cores=1\n' "$(tr -d '\n' <"$esp/croi/cmdline")" >"$one/croi/cmdline"
 ran='^athanor: userboot: threads ran on [0-9]+ of [0-9]+ cores$'
-if ! ATHANOR_KEEP_LOG="$onelog" ATHANOR_CONTROLS= ATHANOR_LINK_CMD= ATHANOR_LINK_EXPECT= ATHANOR_LINK_INPUT= ATHANOR_EXPECT_EXIT= ATHANOR_CALL_STATUSES= \
+if ! ATHANOR_KEEP_LOG="$onelog" ATHANOR_CONTROLS= ATHANOR_CALL_STATUSES= \
      "$here/check-boot-uefi.sh" "$one" "$edk2" "$cores" '^athanor: cmdline [0-9]+ bytes: ".* athanor.cores=1"$' "$ran" >"$one.out" 2>&1; then
   echo "FAIL: a boot with athanor.cores=1 did not say on how many cores its threads ran:"; cat "$one.out"; rm -rf "$one" "$one.out" "$onelog"; exit 1
 fi
