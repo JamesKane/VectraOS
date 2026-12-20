@@ -87,7 +87,10 @@ func secondaryLoop(_ core: UInt64) -> Never {
     var seen: UInt64 = 0
     while true {
         warmCheck()
-        if unsafe NativeWorld.load(ptr(mcGoAddress), .acquire) == 1 { athanorCoreLoop(core); while unsafe NativeWorld.load(ptr(mcGoAddress), .acquire) == 1 { arch_wfe() } }
+        if unsafe NativeWorld.load(ptr(mcGoAddress), .acquire) == 1, unsafe core < NativeWorld.load(ptr(mcCoresAddress), .acquire) {    // a core past the count goes on taking interrupts below
+            athanorCoreLoop(core)
+            while unsafe NativeWorld.load(ptr(mcGoAddress), .acquire) == 1 { arch_wfe(); warmCheck() }
+        }
         if unsafe NativeWorld.load(interruptsEverywhere(), .acquire) == 1 { arch_wfi(); warmCheck(); drainInterrupts(); continue }
         let word = unsafe NativeWorld.load(ptr(phaseAddress), .acquire)
         if word == seen { arch_wfe(); warmCheck(); continue }

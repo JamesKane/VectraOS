@@ -108,8 +108,10 @@ let mcExitedAddress: UInt64 = benchBase + 0x940      // cores that left the loop
 let mcTimersAddress: UInt64 = benchBase + 0x980      // cores whose timer was still armed when they went idle at the end
 let mcReportedAddress: UInt64 = benchBase + 0x9c0      // the boot thread has reported (from whichever core it was on)
 let mcFramesAddress: UInt64 = benchBase + 0xa00      // each core's frame, by index (8 bytes each)
+let mcCoresAddress: UInt64 = benchBase + 0xa80      // how many cores, from core 0, run threads while mcGo is 1
 
-/// A core other than the boot core, while the multi-core test runs: pick a thread, run it until it idles the core, wait to be kicked.
+/// A core other than the boot core, while the multi-core test or the system runs: pick a thread, run it until it idles the core, wait to be kicked.
+/// When it idles after userboot's domain has ended it kicks the boot core, which is waiting for that to end the run.
 func athanorCoreLoop(_ core: UInt64, until end: UInt64 = mcDoneAddress) {
     gicEnableTimer(core)
     let frame = unsafe NativeWorld.load(ptr(mcFramesAddress + core * 8), .acquire)
@@ -118,8 +120,10 @@ func athanorCoreLoop(_ core: UInt64, until end: UInt64 = mcDoneAddress) {
             armSlice(Int(core))
             arch_run_frame(frame)                          // returns when the core has nothing left to run
         } else {
+            if core != 0, userbootEnded() { kick(0) }
             Deadlines.program(Int(core))                    // the earliest deadline of a wait, if any, wakes it
             arch_wfi()                                     // a kick (SGI) or the end
+            warmCheck()
             arch_timer_stop(); Kernel.expire(Int(core))
             drainInterrupts()
         }
@@ -130,6 +134,37 @@ func athanorCoreLoop(_ core: UInt64, until end: UInt64 = mcDoneAddress) {
         _ = unsafe NativeWorld.fetchAdd(ptr(mcExitedAddress), 1, .acqRel)
         arch_sev()
     }
+}
+
+/// Userboot's other cores: a trap frame each, then cores 1 to `cores - 1` leave their idle loop for `athanorCoreLoop`. `false` when a frame is missing.
+func userCoresStart(_ cores: UInt64) -> Bool {
+    guard cores > 1 else { return true }
+    var c: UInt64 = 1
+    while c < cores {
+        guard let f = FrameTable.alloc() else { while c > 1 { c -= 1; FrameTable.free(unsafe NativeWorld.load(ptr(mcFramesAddress + c * 8), .relaxed)) }; return false }
+        unsafe NativeWorld.store(ptr(mcFramesAddress + c * 8), f, .relaxed)
+        c += 1
+    }
+    unsafe NativeWorld.store(ptr(mcDoneAddress), 0, .relaxed); unsafe NativeWorld.store(ptr(mcExitedAddress), 0, .relaxed)
+    unsafe NativeWorld.store(ptr(mcTimersAddress), 0, .relaxed)
+    unsafe NativeWorld.store(ptr(mcCoresAddress), cores, .relaxed)
+    unsafe NativeWorld.store(ptr(mcGoAddress), 1, .release)
+    kickAll(0)
+    return true
+}
+
+/// The end of userboot's run: the other cores leave `athanorCoreLoop` (each has its timer off when it does), and their frames go.
+func userCoresStop(_ cores: UInt64) {
+    guard cores > 1 else { return }
+    unsafe NativeWorld.store(ptr(mcDoneAddress), 1, .release)
+    var c: UInt64 = 1
+    while c < cores { arch_sgi(mpidrOf(c)); c += 1 }
+    arch_sev()
+    while unsafe NativeWorld.load(ptr(mcExitedAddress), .acquire) < cores - 1 { arch_wfe() }
+    unsafe NativeWorld.store(ptr(mcGoAddress), 0, .release)
+    arch_sev()
+    c = 1
+    while c < cores { FrameTable.free(unsafe NativeWorld.load(ptr(mcFramesAddress + c * 8), .relaxed)); c += 1 }
 }
 
 func multiCoreTest(started: UInt64) {
@@ -162,6 +197,7 @@ func multiCoreTest(started: UInt64) {
     unsafe NativeWorld.store(ptr(mcDoneAddress), 0, .relaxed); unsafe NativeWorld.store(ptr(mcExitedAddress), 0, .relaxed)
     unsafe NativeWorld.store(ptr(mcTimersAddress), 0, .relaxed)
     unsafe NativeWorld.store(ptr(mcReportedAddress), 0, .relaxed)
+    unsafe NativeWorld.store(ptr(mcCoresAddress), started, .relaxed)
     threadUnitTicks = arch_cntfrq() / 1000
     wr(wakeAddress, 1)                                       // idle cores are woken by SGI
     Scheduler.enqueue(boot, on: 0)

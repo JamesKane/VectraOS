@@ -6,13 +6,17 @@ import KernelC
 /// A core other than the boot core, between tests: asleep, woken by a kick, until the test starts or the kernel ends.
 func secondaryLoop(_ core: UInt64) {
     while true {
-        if Smp.load(Smp.go) == 1 { athanorCoreLoop(core); while Smp.load(Smp.go) == 1 { arch_idle() } }
+        if Smp.load(Smp.go) == 1, core < Smp.load(Smp.cores) {            // a core past the count goes on taking interrupts below
+            athanorCoreLoop(core)
+            while Smp.load(Smp.go) == 1 { arch_idle() }
+        }
         arch_idle()
         warmCheck()
     }
 }
 
-/// A core of the multi-core test: pick a thread, run it until it idles the core, sleep until kicked (or until the timer of a wait).
+/// A core of the multi-core test or of the system: pick a thread, run it until it idles the core, sleep until kicked (or until the timer of a wait).
+/// When a core other than the boot core idles after userboot's domain has ended it kicks the boot core, which is waiting for that to end the run.
 func athanorCoreLoop(_ core: UInt64, until end: UInt64 = Smp.done) {
     let frame = Smp.load(Smp.frames + core)
     while Smp.load(end) == 0 {
@@ -20,6 +24,7 @@ func athanorCoreLoop(_ core: UInt64, until end: UInt64 = Smp.done) {
             armSlice(Int(core))
             arch_run_frame(frame)                          // returns when the core has nothing left to run
         } else {
+            if core != 0, userbootEnded() { Crucible.kick(0) }
             Deadlines.program(Int(core))                    // the earliest deadline of a wait, if any, wakes it
             arch_idle()                                     // a kick, the timer, or the end
             Crucible.stopTimer(); Kernel.expire(Int(core))
@@ -28,6 +33,35 @@ func athanorCoreLoop(_ core: UInt64, until end: UInt64 = Smp.done) {
     if Crucible.timerArmed { _ = Smp.add(Smp.timers, 1) }
     Crucible.stopTimer()
     if end == Smp.done { _ = Smp.add(Smp.exited, 1) }
+}
+
+/// Userboot's other cores: a trap frame each, then cores 1 to `cores - 1` leave their idle loop for `athanorCoreLoop`. `false` when a frame is missing.
+func userCoresStart(_ cores: UInt64) -> Bool {
+    guard cores > 1 else { return true }
+    var c: UInt64 = 1
+    while c < cores {
+        guard let f = FrameTable.alloc() else { while c > 1 { c -= 1; FrameTable.free(Smp.load(Smp.frames + c)) }; return false }
+        Smp.store(Smp.frames + c, f)
+        c += 1
+    }
+    Smp.store(Smp.done, 0); Smp.store(Smp.exited, 0); Smp.store(Smp.timers, 0)
+    Smp.store(Smp.cores, cores)
+    Smp.store(Smp.go, 1)
+    c = 1
+    while c < cores { Crucible.kick(Int(c)); c += 1 }
+    return true
+}
+
+/// The end of userboot's run: the other cores leave `athanorCoreLoop` (each has its timer off when it does), and their frames go.
+func userCoresStop(_ cores: UInt64) {
+    guard cores > 1 else { return }
+    Smp.store(Smp.done, 1)
+    var c: UInt64 = 1
+    while c < cores { Crucible.kick(Int(c)); c += 1 }
+    while Smp.load(Smp.exited) < cores - 1 { Crucible.relax() }                // a core on its way out may be waiting for this one's flush
+    Smp.store(Smp.go, 0)
+    c = 1
+    while c < cores { FrameTable.free(Smp.load(Smp.frames + c)); c += 1 }
 }
 
 func multiCoreTest(started: UInt64) {
@@ -58,6 +92,7 @@ func multiCoreTest(started: UInt64) {
         c += 1
     }
     Smp.store(Smp.done, 0); Smp.store(Smp.exited, 0); Smp.store(Smp.timers, 0); Smp.store(Smp.reported, 0)
+    Smp.store(Smp.cores, started)
     Scheduler.enqueue(boot, on: 0)
     Crucible.startLapic()
     abiMode = 3
