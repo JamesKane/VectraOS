@@ -1,0 +1,9 @@
+# The apps' screen and input checks: the desktop-test program in its apps mode, beside the shell apps. Its end ends the launch.
+service desktop-test
+program athanor/desktop-test
+arg apps
+stack 64
+until
+mount /svc/windows radharc
+mount /data taisced
+mount /svc/launcher launcher

@@ -76,6 +76,7 @@ add_custom_target(athanor-reboot-esp ALL
   DEPENDS loader-efi ${ATHANOR_ELF} ${ATHANOR_REBOOT_BOOTFS})
 # The apps variant: the desktop-test replaced by the shell apps in windows, each saying in the log that it drew.
 string(REPLACE "athanor/manifests/desktop-test=${CMAKE_CURRENT_SOURCE_DIR}/manifests/desktop-test" "athanor/manifests/about=${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/about" ATHANOR_APPS_ENTRIES "${ATHANOR_BOOTFS_ENTRIES}")
+list(APPEND ATHANOR_APPS_ENTRIES athanor/manifests/desktop-test=${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/apps-test)
 list(APPEND ATHANOR_APPS_ENTRIES athanor/manifests/preferences=${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/preferences)
 list(APPEND ATHANOR_APPS_ENTRIES athanor/manifests/guide=${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/guide lib/man/1/cat=${CMAKE_CURRENT_SOURCE_DIR}/../man/1/cat lib/man/4/launcher=${CMAKE_CURRENT_SOURCE_DIR}/../man/4/launcher lib/man/4/about=${CMAKE_CURRENT_SOURCE_DIR}/../man/4/about)
 list(APPEND ATHANOR_APPS_ENTRIES athanor/manifests/tracker=${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/tracker)
@@ -86,7 +87,7 @@ list(APPEND ATHANOR_APPS_ENTRIES athanor/manifests/inspector=${CMAKE_CURRENT_SOU
 set(ATHANOR_APPS_BOOTFS ${CMAKE_BINARY_DIR}/athanor-apps-bootfs.img)
 add_custom_command(OUTPUT ${ATHANOR_APPS_BOOTFS}
   COMMAND ${VX} mkbootfs ${ATHANOR_APPS_BOOTFS} ${ATHANOR_APPS_ENTRIES}
-  DEPENDS vx ${VX} ${ATHANOR_ELF} ${ATHANOR_USER_ELFS} ${_athanor_manifests} ${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/about
+  DEPENDS vx ${VX} ${ATHANOR_ELF} ${ATHANOR_USER_ELFS} ${_athanor_manifests} ${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/about ${CMAKE_CURRENT_SOURCE_DIR}/manifests-test/apps-test
   COMMENT "Making the Athanor apps-test bootfs")
 set(ATHANOR_APPS_ESP ${CMAKE_BINARY_DIR}/esp-athanor-apps)
 add_custom_target(athanor-apps-esp ALL
@@ -265,7 +266,7 @@ if(ATHANOR_QEMU)
   set_tests_properties(athanor-uefi-boot-ring PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_BOOT_SECONDS=180;ATHANOR_VX=${VX};ATHANOR_LINK_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/tests/link-fixture;ATHANOR_LINK_CMD=ringtest")
   # Apps: the shell apps' windows are drawn.
   add_test(NAME athanor-uefi-boot-apps
-           COMMAND ${_boot} ${ATHANOR_APPS_ESP} ${CROI_EDK2_DIR} 4 "^athanor: about: window drawn, [0-9]+x[0-9]+, [0-9]+ sections$" "^athanor: inspector: window drawn, [0-9]+ processes$" "^athanor: preferences: window drawn, area [A-Za-z]+, [0-9]+ settings$" "^athanor: guide: window drawn, [0-9]+ pages, place contents$" "^athanor: tracker: window drawn, [0-9]+ entries$" "^athanor: deskbar: panel drawn, [0-9]+ apps$" "^athanor: deskbar: recent [0-9]+ documents, [0-9]+ folders, [0-9]+ apps, clock 24$" "^athanor: deskbar: lamp dark$" "^athanor: deskbar: gauges processor ([0-9]|[1-9][0-9]|100)% memory ([0-9]|[1-9][0-9]|100)%$" "^athanor: vt: screen shows athanor-vt-ok$" "^athanor: notices: slip [0-9]+ Test [a-z]+ hello$" "^athanor: notices: drawer open$")
+           COMMAND ${_boot} ${ATHANOR_APPS_ESP} ${CROI_EDK2_DIR} 4 "^athanor: about: window drawn, [0-9]+x[0-9]+, [0-9]+ sections$" "^athanor: inspector: window drawn, [0-9]+ processes$" "^athanor: preferences: window drawn, area [A-Za-z]+, [0-9]+ settings$" "^athanor: guide: window drawn, [0-9]+ pages, place contents$" "^athanor: tracker: window drawn, [0-9]+ entries$" "^athanor: deskbar: panel drawn, [0-9]+ apps$" "^athanor: deskbar: recent [0-9]+ documents, [0-9]+ folders, [0-9]+ apps, clock 24$" "^athanor: deskbar: lamp dark$" "^athanor: deskbar: gauges processor ([0-9]|[1-9][0-9]|100)% memory ([0-9]|[1-9][0-9]|100)%$" "^athanor: vt: screen shows athanor-vt-ok$" "^athanor: notices: slip [0-9]+ Test [a-z]+ hello$" "^athanor: notices: drawer open$" "^athanor: about: shows System and Uptime$" "^athanor: inspector: shows its columns and rows$" "^athanor: preferences: shows its settings$" "^athanor: deskbar: shows its menu, clock and windows$" "^athanor: deskbar: gauges drawn Processor [0-9]+% Memory [0-9]+%$" "^athanor: notices: shows slip hello from Test$" "^athanor: notices: shows the drawer$" "^athanor: vt: screen shows athanor-typed$" "^athanor: apps-test: [0-9]+ checks passed$")
   set_tests_properties(athanor-uefi-boot-apps PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_BOOT_SECONDS=60;ATHANOR_VX=${VX};ATHANOR_LINK_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/tests/link-fixture;ATHANOR_LINK_CMD=start about")
 endif()
 

@@ -151,8 +151,15 @@ func run(_ started: inout Started) throws -> UInt64 {
     wake()
   }.release()
 
-  var checked = false
+  var checked = false, typedSeen = false
   session.afterFrame = {
+    if !typedSeen {
+      for r in 0..<model.screen.rows where has(model.screen.text(row: r), "athanor-typed") {
+        typedSeen = true
+        Log.write("athanor: vt: screen shows athanor-typed\n")
+        break
+      }
+    }
     if !checked, ended.withLock({ $0 }) && args.count > 1 {
       for r in 0..<model.screen.rows where has(model.screen.text(row: r), "athanor-vt-ok") {
         checked = true
