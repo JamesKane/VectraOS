@@ -235,6 +235,8 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
                    "^athanor: desktop-test: ([0-9]+) of ([0-9]+) checks passed$"
                    "^athanor: userboot: a Node client attached to the status server and read through its session memory$"
                    "^athanor: userboot: its domain ended \\(reaped\\), exit code 0, 0 threads left, 0 frames leaked$"
+                   # Userland on every core: each core QEMU was given ran a thread of the system's (N of N; the cores control in check-controls.sh boots with one).
+                   "all:^athanor: userboot: threads ran on [0-9]+ of [0-9]+ cores$"
                    "^athanor: threads on 4 cores: 12 of 12 checks passed, 0 frames leaked$"
                    "^athanor:   exits 10, every core ran a thread: yes, timers armed at idle: 0$"
                    "^athanor: cmdline ${ATHANOR_CMDLINE_BYTES} bytes: \"${ATHANOR_CMDLINE}\"$"

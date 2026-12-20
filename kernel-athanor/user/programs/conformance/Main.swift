@@ -1,7 +1,8 @@
 // [BM] conformance: the ABI's rules, checked from EL0 on whichever arch runs it, by count (the controls in CMake expect one fewer). It is the
 // kernel conformance suite for the calls: every handle-taking call refuses a null, a stale and a wrong-kind handle in the order bad handle, no rights,
 // invalid; memory (map, protect, unmap, resize, limits) leaks no frame it can see; endpoints, signals and wait sets poll and time out; address waits
-// refuse a changed word; domains end with their code; scheduling contexts are configured, read and bound, and a thread yields. Nothing here
+// refuse a changed word; domains end with their code; scheduling contexts are configured, read and bound, and a thread yields; every core the
+// support page reports runs threads while as many spinners spin. Nothing here
 // is timed.
 import Sys
 
@@ -301,8 +302,48 @@ func manyTimedWaits() {
     for h in signals { _ = sys(Call.capClose, h) }
 }
 
+// Every core runs this program's threads: as many spinners as the support page reports cores, each ending only once every reported core's busy
+// time has moved since it began. Together they keep every core busy until each has run one, so they end; a core that never runs a thread leaves
+// them spinning until the boot's limit. Nothing here is timed.
+nonisolated(unsafe) var spinnersDone: UInt32 = 0
+func spinUntilEveryCoreRan(_ unused: UInt64) {
+    let n = Load.cores
+    var began = InlineArray<16, UInt64>(repeating: 0)
+    var c = 0
+    while c < n { began[c] = Load.busyNanoseconds(core: c); c += 1 }
+    var all = false
+    while !all {
+        all = true
+        c = 0
+        while c < n { if Load.busyNanoseconds(core: c) <= began[c] { all = false }; c += 1 }
+    }
+    _ = ath_add32(address(of: &spinnersDone), 1)
+    _ = sys(Call.addrWake, address(of: &spinnersDone), 64)
+}
+func everyCore() {
+    let n = Load.cores
+    var threads: [UInt64] = []
+    while threads.count < n {
+        let t = startThread(spinUntilEveryCoreRan, 0)
+        guard t != 0 else { break }
+        threads.append(t)
+    }
+    check(threads.count == n, "a spinner for every core the support page reports", got: UInt64(threads.count))
+    while true {
+        let done = ath_load32(address(of: &spinnersDone))
+        if Int(done) >= threads.count { break }
+        _ = sys(Call.addrWait, address(of: &spinnersDone), UInt64(done), 0, 0)
+    }
+    check(true, "every core the support page reports ran threads while the spinners spun")
+    for t in threads {
+        var state = sys(Call.threadInfo, t)
+        while state.status == S.ok, state.r1 != 4 { yieldSlice(); state = sys(Call.threadInfo, t) }
+        _ = sys(Call.capClose, t)
+    }
+}
+
 func run() throws(Status) -> UInt64 {
-    try precedence(); loadWords(); try memory(); outOfMemory(); try ipc(); try life(); budgets(); scheduling(); manyTimedWaits()
+    try precedence(); loadWords(); everyCore(); try memory(); outOfMemory(); try ipc(); try life(); budgets(); scheduling(); manyTimedWaits()
     Log.write("athanor: conformance: " + String(passed) + " of " + String(total) + (passed == total ? " checks passed\n" : " checks FAILED\n"))
     return passed == total ? 0 : 1
 }
