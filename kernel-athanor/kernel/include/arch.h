@@ -12,6 +12,8 @@ void arch_zero_page(uint64_t physical);
 void arch_halt(void) __attribute__((noreturn));
 // Warm boot (arch/amd64/warm.S): replaces this kernel with the segments the control page lists; core 0 only, the others halted.
 void arch_warm_enter(uint64_t control) __attribute__((noreturn));
+void arch_warm_park_install(void);
+void arch_warm_park(uint64_t halted_word) __attribute__((noreturn));
 uint64_t arch_boot_pdpt(void);                  // the boot PDPT (1 GiB pages), the direct map's
 uint64_t arch_boot_pml4(void);
 uint64_t arch_dmap_pool(void);                  // 16 zeroed pages for page directories

@@ -73,3 +73,35 @@ warm_blob_start:
     jmp     *%r11
 warm_blob_end:
 .size arch_warm_enter, . - arch_warm_enter
+
+// The other cores' end. `arch_warm_park_install()` (core 0, before it asks the others) copies the park blob to RAM_BASE + 0x3000, between the trampoline
+// and its tables, which neither the copy nor the new kernel writes before it starts the cores again with INIT and SIPI. `arch_warm_park(word)` (every
+// other core) serializes (a write to CR3: the blob's bytes were written by another core), turns interrupts off and jumps there; the blob's first
+// instruction sets `word` to 1 and the rest is `hlt` in a loop, so once core 0 reads 1 the core runs nothing the copy can overwrite.
+.globl arch_warm_park_install
+.type arch_warm_park_install, @function
+arch_warm_park_install:
+    cld
+    lea     park_blob_start(%rip), %rsi
+    lea     park_blob_end(%rip), %rcx
+    sub     %rsi, %rcx
+    movabs  $(RAM_BASE + 0x3000), %rdi
+    rep movsb
+    mfence
+    ret
+.size arch_warm_park_install, . - arch_warm_park_install
+
+.globl arch_warm_park
+.type arch_warm_park, @function
+arch_warm_park:
+    cli
+    mov     %cr3, %rax
+    mov     %rax, %cr3
+    movabs  $(RAM_BASE + 0x3000), %rax
+    jmp     *%rax
+park_blob_start:
+    movq    $1, (%rdi)
+1:  hlt
+    jmp     1b
+park_blob_end:
+.size arch_warm_park, . - arch_warm_park
