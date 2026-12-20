@@ -51,6 +51,31 @@ extension Core {
             #expect(Crucible.activeRoot == Domain.root(d))
         }
 
+        /// A kick (another core asked this one to look again): with nothing more important queued the thread goes on; a more important
+        /// thread queued here takes the core at once; a stopped thread parks; a killed one ends; an idle core picks what was queued for it.
+        @Test func aKickActsOnWhatChangedAtOnce() throws {
+            let (d, f) = Self.boot()
+            let a = Self.makeOn0(d, priority: 5, arg: 1)
+            #expect(Kernel.begin(core: 0, frame: f) == .resume && Scheduler.current(0) == a)
+            #expect(Kernel.enter(core: 0, cause: .kick, frame: f) == .resume && Scheduler.current(0) == a)       // nothing outranks it
+            let same = Self.makeOn0(d, priority: 5, arg: 2)
+            #expect(Kernel.enter(core: 0, cause: .kick, frame: f) == .resume && Scheduler.current(0) == a)       // an equal one waits for the slice
+            let high = Self.makeOn0(d, priority: 9, arg: 3)
+            Crucible.writeWord(f + 5 * 8, 777)
+            #expect(Kernel.enter(core: 0, cause: .kick, frame: f) == .resume && Scheduler.current(0) == high && Crucible.readWord(f) == 3)
+            #expect(Thread.state(a) == .ready && Crucible.readWord(Thread.registers(a) + 5 * 8) == 777)          // a's registers were kept
+            _ = Thread.addStop(high, 1)
+            #expect(Kernel.enter(core: 0, cause: .kick, frame: f) == .resume && Thread.blockedOn(high) == Scheduler.parked)   // stopped: parked
+            #expect(Scheduler.current(0) == a || Scheduler.current(0) == same)
+            Thread.setKilled(Scheduler.current(0))
+            let victim = Scheduler.current(0)
+            #expect(Kernel.enter(core: 0, cause: .kick, frame: f) == .resume && Thread.state(victim) == .exited)  // killed: ends, the other runs
+            Thread.setKilled(Scheduler.current(0))
+            #expect(Kernel.enter(core: 0, cause: .kick, frame: f) == .idle && Scheduler.current(0) == 0)          // the last one: the core idles
+            let late = Self.makeOn0(d, priority: 5, arg: 4)
+            #expect(Kernel.enter(core: 0, cause: .kick, frame: f) == .resume && Scheduler.current(0) == late && Crucible.readWord(f) == 4)
+        }
+
         @Test func aFaultThatCannotBeFilledEndsTheThread() throws {
             let (d, f) = Self.boot()
             let a = Self.make(d, arg: 1)

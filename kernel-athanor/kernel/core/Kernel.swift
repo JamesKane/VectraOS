@@ -10,6 +10,7 @@ enum Cause {
     case call                       // an `svc` or `syscall`: the number and arguments are in the frame
     case tick                       // the timer: the running thread's slice is over
     case fault(address: UInt64, write: Bool, translation: Bool = true, syndrome: UInt64 = 0)   // translation: the page was missing (else a permission fault: never fillable)
+    case kick                       // another core asked this one to look again: a kill, a stop, or a wake that outranks what runs here
 }
 enum Resume { case resume, idle }
 
@@ -82,13 +83,24 @@ enum Kernel {
             expire(core)
         }
         if cur != 0, Thread.killed(cur) { return end(core, cur, frame, code: killedExit) }
-        if case .tick = cause, Thread.stopCount(cur) > 0 {                                              // stopped while it ran: back to the queue, where it is parked
+        let looks: Bool                                                                                  // a tick or a kick: the core looks again
+        switch cause { case .tick, .kick: looks = true; default: looks = false }
+        if looks, cur != 0, Thread.stopCount(cur) > 0 {                                                 // stopped while it ran: back to the queue, where it is parked
             copy(from: frame, to: Thread.registers(cur))
             Scheduler.leave(core, requeue: true, ticks: Thread.slice(cur))
             return switchTo(core, frame: frame)
         }
+        if case .kick = cause {
+            guard cur != 0 else { return switchTo(core, frame: frame) }                                  // an idle core: whatever was queued for it
+            guard Scheduler.outranked(core) else { return .resume }                                      // nothing outranks it: the slice goes on
+            count(33)
+            copy(from: frame, to: Thread.registers(cur))
+            Scheduler.yield(core, now: Crucible.nanoseconds())                                          // charged what it used, to the back of its level
+            return switchTo(core, frame: frame)
+        }
         guard cur != 0 else { return .idle }
         switch cause {
+        case .kick: return .resume                                                                       // handled above
         case .tick:
             count(33)
             if Crucible.nanoseconds() < Deadlines.sliceEnd(core), Scheduler.queued(core) == 0 { return .resume }     // a deadline's tick, not the slice's end
@@ -136,15 +148,16 @@ enum Kernel {
             if let w = r.waitsOn {
                 copy(from: frame, to: Thread.registers(cur))                                     // the thread's registers, with a result for its wake
                 Crucible.setResult(Thread.registers(cur), 0, 0)
+                Thread.setPendingCall(cur, number + 1)                                           // before it can be woken: another core may pick it at once
                 switch Wait.wait(domain: Thread.domain(cur), address: w.address, expected: w.expected, deadline: w.deadline, thread: cur, core: core) {
                 case .blocked:
-                    Thread.setPendingCall(cur, number + 1)
                     if Thread.killed(cur) { Threads.unblock(cur) }
                     return switchTo(core, frame: frame)
                 case .changed: Crucible.setResult(frame, 0, UInt64(Status.wouldBlock.rawValue))
                 case .invalid: Crucible.setResult(frame, 0, UInt64(Status.invalid.rawValue))
                 case .timedOut: Crucible.setResult(frame, 0, UInt64(Status.timedOut.rawValue))
                 }
+                Thread.setPendingCall(cur, 0)
                 CallStatuses.note(number, Crucible.result(frame, 0))
                 return .resume
             }
@@ -233,6 +246,7 @@ extension Kernel {
         case .ipcCall, .ipcRecv, .ipcReplyRecv, .ipcReply, .signalWait, .waitsetWait: copy(from: frame, to: Thread.registers(cur))        // the registers it sleeps with
         default: return nil
         }
+        Thread.setPendingCall(cur, UInt64(call.rawValue) + 1)                                      // before it can be woken: another core may pick it at once
         switch call {
         case .ipcCall:
             outcome = Ipc.call(me: cur, core: core, handle: arg(frame, 0), buffer: arg(frame, 1), words: arg(frame, 2), tag: arg(frame, 3), replyWords: arg(frame, 4), deadline: arg(frame, 5))
@@ -251,10 +265,10 @@ extension Kernel {
         }
         switch outcome {
         case .blocked:
-            Thread.setPendingCall(cur, UInt64(call.rawValue) + 1)
             if Thread.killed(cur) { Threads.unblock(cur) }                                         // a kill that came while it went to sleep
             return switchTo(core, frame: frame)
         case .result(let s, let r1, let r2, let r3, let r4):
+            Thread.setPendingCall(cur, 0)
             CallStatuses.note(UInt64(call.rawValue), UInt64(s.rawValue))
             setIpcResult(frame, s, r1, r2, r3, r4)
             return .resume

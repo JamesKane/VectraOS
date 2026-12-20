@@ -339,13 +339,28 @@ extension Syscall {
         guard entry < Crucible.userLimit, sp < Crucible.userLimit else { return SyscallResult(status: .invalid) }
         guard let t = Thread.create(domain: Arena.data(arena(.domain), d.index), sched: Arena.data(arena(.schedContext), s.index),
                                     entry: entry, sp: sp, arg: arg, core: Crucible.currentCore, tls: tls) else { return SyscallResult(status: .noMemory) }
-        guard let made = Arena.allocate(arena(.thread), data: t, owner: CapTable.owner(table)) else { Thread.release(t); return SyscallResult(status: .noMemory) }
-        Domain.threadAdded(Arena.data(arena(.domain), d.index))
+        return admit(table, arena, t, into: Arena.data(arena(.domain), d.index))
+    }
+
+    /// thread_create's second half: the made thread `t` joins domain `target` (counted in, put in the arena, a handle in `table`), unless the
+    /// domain began dying meanwhile.
+    static func admit(_ table: UInt64, _ arena: (Kind) -> UInt64, _ t: UInt64, into target: UInt64) -> SyscallResult {
+        Domain.threadAdded(target)                                        // counted in before the arena shows it: a kill's scan that finds it finds it counted
+        guard let made = Arena.allocate(arena(.thread), data: t, owner: CapTable.owner(table)) else {
+            if Domain.threadEnded(target) { Domain.reap(target); Domain.reactivateRunning() }
+            Thread.release(t); return SyscallResult(status: .noMemory)
+        }
         Thread.setSelf(t, index: made.index, generation: made.generation)
         let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.manage.bits | Rights.start.bits | Rights.debug.bits)
-        guard let h = CapTable.install(table, kind: .thread, index: made.index, objectGeneration: made.generation, rights: rights) else {
+        // A domain_kill on another core may have passed between thread_create's check and the count: its scan may have missed this thread, so the
+        // state is read again after the count (both sequentially consistent, Domain.threadAdded). Either the kill sees the thread, or this
+        // sees the kill, or both (the thread's claim lets one of them end it).
+        let dying = Domain.state(target) != 0
+        guard !dying, let h = CapTable.install(table, kind: .thread, index: made.index, objectGeneration: made.generation, rights: rights) else {
+            Threads.kill(t)                                               // never started: ends now, counted out (the last of a dying domain reaps it)
+            Domain.reactivateRunning()                                    // a reap ran on the boot address space
             Arena.destroy(arena(.thread), made.index)
-            return SyscallResult(status: .noMemory)
+            return SyscallResult(status: dying ? .revoked : .noMemory)
         }
         return SyscallResult(status: .ok, r1: h.raw)
     }
