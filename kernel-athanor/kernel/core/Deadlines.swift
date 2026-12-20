@@ -8,73 +8,83 @@
 // words 117..119), so an object that ends meanwhile is never read after it is freed; its own end then wakes the thread.
 //
 // The queue lives in the core's scheduler record: word 340 the lock (alone in its line: 344 on), 345 the count, 346 the slice's end
-// (nanoseconds, 0 none), entries from 352: (deadline, thread) pairs. At most 80 waits with deadlines per core; beyond it the wait
-// fails `Limit` (a bound, not a hidden allocation).
+// (nanoseconds, 0 none), 347 the first (earliest) thread, 348 the last. The entries are the waiting threads themselves, a doubly linked
+// list through their records (Thread words 144..147), sorted by deadline, equal deadlines in the order they came. So the queue has no
+// capacity and a wait never fails for want of room. Taking an entry off is O(1), and the earliest is the first. Entering one walks back
+// from the last entry to its place: one step when its deadline is the latest (the usual case: waits made now with similar timeouts),
+// and at worst one step per waiting thread, which the thread arena caps (Kernel.arenaFrames frames, 511 threads), so the work under the
+// lock has a hard cap (docs/kernel/rules.md).
 
 enum WaitKind: UInt64 { case none = 0, address = 1, signal = 2, call = 3, receive = 4, waitSet = 5, throttle = 6 }
 
 enum Deadlines {
-    static let capacity: UInt64 = 80
-    private static let wLock: UInt64 = 340, wCount: UInt64 = 345, wSliceEnd: UInt64 = 346, wEntries: UInt64 = 352
+    private static let wLock: UInt64 = 340, wCount: UInt64 = 345, wSliceEnd: UInt64 = 346, wFirst: UInt64 = 347, wLast: UInt64 = 348
     /// A slice tick is a millisecond.
     static let sliceNanoseconds: UInt64 = 1_000_000
 
     private static func lock(_ r: UInt64) { unsafe CoreWorld.lock(Crucible.pointer(r + wLock * 8)) }
     private static func unlock(_ r: UInt64) { unsafe CoreWorld.unlock(Crucible.pointer(r + wLock * 8)) }
-    private static func count(_ r: UInt64) -> UInt64 { Crucible.readWord(r + wCount * 8) }
-    private static func entry(_ r: UInt64, _ i: UInt64) -> UInt64 { r + (wEntries + i * 2) * 8 }
+    private static func get(_ r: UInt64, _ w: UInt64) -> UInt64 { Crucible.readWord(r + w * 8) }
+    private static func put(_ r: UInt64, _ w: UInt64, _ v: UInt64) { Crucible.writeWord(r + w * 8, v) }
 
-    static func waiting(_ core: Int) -> UInt64 { count(Scheduler.rec(core)) }
+    static func waiting(_ core: Int) -> UInt64 { get(Scheduler.rec(core), wCount) }
 
-    /// Enters `t`, which is about to leave `core`, with its deadline. `false`: the queue is full.
-    static func add(_ core: Int, _ t: UInt64, deadline: UInt64, kind: WaitKind, index: UInt64, generation: UInt64) -> Bool {
+    /// Enters `t`, which is about to leave `core`, with its deadline. Never refused: the entry is the thread's own record.
+    static func add(_ core: Int, _ t: UInt64, deadline: UInt64, kind: WaitKind, index: UInt64, generation: UInt64) {
         let r = Scheduler.rec(core)
-        lock(r)
-        let n = count(r)
-        guard n < capacity else { unlock(r); return false }
-        Crucible.writeWord(entry(r, n), deadline); Crucible.writeWord(entry(r, n) + 8, t)
-        Crucible.writeWord(r + wCount * 8, n + 1)
-        unlock(r)
         Thread.setWait(t, kind: kind, index: index, generation: generation, core: core + 1)
-        return true
+        lock(r)
+        var after = get(r, wLast)
+        while after != 0, Thread.deadline(after) > deadline { after = Thread.deadlinePrev(after) }     // bounded by the thread arena
+        let before = after == 0 ? get(r, wFirst) : Thread.deadlineNext(after)
+        Thread.setDeadline(t, deadline); Thread.setDeadlinePrev(t, after); Thread.setDeadlineNext(t, before)
+        if after == 0 { put(r, wFirst, t) } else { Thread.setDeadlineNext(after, t) }
+        if before == 0 { put(r, wLast, t) } else { Thread.setDeadlinePrev(before, t) }
+        Thread.setDeadlineQueue(t, UInt64(core) + 1)
+        put(r, wCount, get(r, wCount) + 1)
+        unlock(r)
+    }
+
+    /// Unlinks `t` from `r`'s queue (under its lock; `t` is on it).
+    private static func unlink(_ r: UInt64, _ t: UInt64) {
+        let p = Thread.deadlinePrev(t), n = Thread.deadlineNext(t)
+        if p == 0 { put(r, wFirst, n) } else { Thread.setDeadlineNext(p, n) }
+        if n == 0 { put(r, wLast, p) } else { Thread.setDeadlinePrev(n, p) }
+        Thread.setDeadlinePrev(t, 0); Thread.setDeadlineNext(t, 0); Thread.setDeadlineQueue(t, 0)
+        put(r, wCount, get(r, wCount) - 1)
     }
 
     /// Takes `t`'s entry off (its wait ended some other way).
     static func remove(_ t: UInt64) {
         guard Thread.waitCore(t) != 0 else { return }
-        drop(t)
+        _ = take(t)
         Thread.setWait(t, kind: .none, index: 0, generation: 0, core: 0)
     }
     /// Takes `t`'s entry off but keeps what it waits on: a call a server has taken has no deadline left (the deadline bounds the
     /// queue's wait only) yet is still a call.
-    static func drop(_ t: UInt64) {
+    static func drop(_ t: UInt64) { _ = take(t) }
+
+    /// Takes `t`'s entry off; `true` if this did (exactly one caller does: the expiry, a wake, a kill or a BIND).
+    @discardableResult static func take(_ t: UInt64) -> Bool {
         let c = Thread.waitCore(t)
-        guard c != 0 else { return }
+        guard c != 0 else { return false }
         let r = Scheduler.rec(Int(c - 1))
         lock(r)
-        var i: UInt64 = 0
-        let n = count(r)
-        while i < n {
-            if Crucible.readWord(entry(r, i) + 8) == t {
-                let last = n - 1
-                Crucible.writeWord(entry(r, i), Crucible.readWord(entry(r, last))); Crucible.writeWord(entry(r, i) + 8, Crucible.readWord(entry(r, last) + 8))
-                Crucible.writeWord(r + wCount * 8, last)
-                break
-            }
-            i += 1
-        }
+        let took = Thread.deadlineQueue(t) == c
+        if took { unlink(r, t) }
         unlock(r)
         Thread.clearWaitCore(t)
+        return took
     }
 
     /// The earliest deadline on `core`, 0 when none.
     static func earliest(_ core: Int) -> UInt64 {
         let r = Scheduler.rec(core)
         lock(r)
-        var best: UInt64 = 0, i: UInt64 = 0
-        while i < count(r) { let d = Crucible.readWord(entry(r, i)); if best == 0 || d < best { best = d }; i += 1 }
+        let f = get(r, wFirst)
+        let d = f == 0 ? 0 : Thread.deadline(f)
         unlock(r)
-        return best
+        return d
     }
 
     /// Ends every wait on `core` whose deadline is at or before `now`: the thread is taken out of what it waits on and woken with
@@ -83,12 +93,12 @@ enum Deadlines {
         let r = Scheduler.rec(core)
         while true {
             lock(r)
-            var pick: UInt64 = 0, i: UInt64 = 0
-            while i < count(r) { if Crucible.readWord(entry(r, i)) <= now { pick = Crucible.readWord(entry(r, i) + 8); break }; i += 1 }
+            let pick = get(r, wFirst)
+            guard pick != 0, Thread.deadline(pick) <= now else { unlock(r); return }
+            unlink(r, pick)                                               // the entry goes first: a second pass cannot see it
             unlock(r)
-            if pick == 0 { return }
             let kind = Thread.waitKind(pick), index = Thread.waitIndex(pick), generation = Thread.waitGeneration(pick)
-            remove(pick)                                                  // the entry goes first: a second pass cannot see it
+            Thread.setWait(pick, kind: .none, index: 0, generation: 0, core: 0)
             if kind == .throttle { _ = Scheduler.releaseThrottled(pick); continue }    // the refill is due: no status, it was not in a call
             if cancel(pick, kind: kind, index: index, generation: generation) {
                 Crucible.setResult(Thread.registers(pick), 0, UInt64(Status.timedOut.rawValue))
@@ -96,6 +106,7 @@ enum Deadlines {
             }
         }
     }
+
 
     /// Takes `t` out of the object it waits on. `true` if it was still there.
     static func cancelWait(_ t: UInt64) -> Bool { cancel(t, kind: Thread.waitKind(t), index: Thread.waitIndex(t), generation: Thread.waitGeneration(t)) }

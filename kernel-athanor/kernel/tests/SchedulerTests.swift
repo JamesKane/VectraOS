@@ -96,11 +96,90 @@ extension Core {
             #expect(SchedContext.remaining(s) == 15)
         }
 
+        /// sched CONFIGURE: a queued thread moves to its context's new level, under its core's lock, ahead of what it was behind.
+        @Test func configureMovesAQueuedThreadToItsNewLevel() throws {
+            let d = Self.world()
+            let low = SchedContext.create(kind: .fixed, priority: 3, quantum: 5, budget: 0, period: 0)!
+            let a = Self.thread(d, sched: low), b = Self.thread(d, priority: 9), c = Self.thread(d, sched: low)
+            for t in [a, b, c] { Scheduler.enqueue(t, on: 0) }
+            let old = SchedContext.configure(low, kind: .timeshare, priority: 20, quantum: 5, budget: 0, period: 0)
+            #expect(old == 3)
+            Scheduler.relevel(low, from: 3); SchedContext.unlockConfigure(low)
+            #expect(Scheduler.queued(0) == 3)
+            #expect(Scheduler.pickNext(0) == a); Scheduler.leave(0, requeue: false, ticks: 1)       // both moved, in their order
+            #expect(Scheduler.pickNext(0) == c); Scheduler.leave(0, requeue: false, ticks: 1)
+            #expect(Scheduler.pickNext(0) == b)
+        }
+
+        /// CONFIGURE never refills: a larger budget keeps what remains, a smaller one cuts it; an unlimited context starts its new budget whole.
+        @Test func configureNeverRefillsABudget() throws {
+            let d = Self.world()
+            let s = SchedContext.create(kind: .fixed, priority: 5, quantum: 10, budget: 25, period: 100)!
+            let t = Self.thread(d, sched: s)
+            Scheduler.enqueue(t, on: 0)
+            #expect(Scheduler.pickNext(0) == t); Scheduler.leave(0, requeue: false, ticks: 10)      // 15 left
+            func set(_ budget: UInt64) { _ = SchedContext.configure(s, kind: .fixed, priority: 5, quantum: 10, budget: budget, period: budget == 0 ? 0 : 100); SchedContext.unlockConfigure(s) }
+            set(40); #expect(SchedContext.remaining(s) == 15)
+            set(6); #expect(SchedContext.remaining(s) == 6)
+            set(30); #expect(SchedContext.remaining(s) == 6)
+            set(0); set(12); #expect(SchedContext.remaining(s) == 12 && SchedContext.refillTime(s) == 0)
+            #expect(SchedContext.configure(s, kind: .fixed, priority: 5, quantum: 0, budget: 0, period: 0) == nil)    // refused, and nothing taken
+            #expect(SchedContext.budget(s) == 12)
+        }
+
+        /// sched BIND: a queued thread moves to its new context's level; a running one gives its slice back to the context it came from.
+        @Test func bindMovesAThreadAndItsSliceGoesHome() throws {
+            let d = Self.world()
+            let budgeted = SchedContext.create(kind: .fixed, priority: 5, quantum: 10, budget: 25, period: 100)!
+            let high = SchedContext.create(kind: .fixed, priority: 40, quantum: 4, budget: 0, period: 0)!
+            let t = Self.thread(d, sched: budgeted), other = Self.thread(d, priority: 20)
+            Scheduler.enqueue(t, on: 0); Scheduler.enqueue(other, on: 0)
+            Scheduler.bind(t, to: high)
+            #expect(Scheduler.pickNext(0) == t && Thread.slice(t) == 4)                               // now above `other`, with high's quantum
+            Scheduler.leave(0, requeue: true, ticks: 4)
+            Scheduler.bind(t, to: budgeted)
+            #expect(Scheduler.pickNext(0) == other); Scheduler.leave(0, requeue: false, ticks: 1)
+            #expect(Scheduler.pickNext(0) == t && SchedContext.remaining(budgeted) == 15)            // a slice of 10 from the budget
+            Scheduler.bind(t, to: high)                                                               // while it runs
+            Scheduler.leave(0, requeue: true, ticks: 3)
+            #expect(SchedContext.remaining(budgeted) == 22)                                           // 7 unused went back to where they came from
+        }
+
+        /// BIND releases a thread throttled under its old context, for the new one's budget to decide.
+        @Test func bindReleasesAThrottledThread() throws {
+            let d = Self.world()
+            let tight = SchedContext.create(kind: .fixed, priority: 5, quantum: 1, budget: 1, period: 100)!
+            let free = SchedContext.create(kind: .fixed, priority: 5, quantum: 1, budget: 0, period: 0)!
+            let t = Self.thread(d, sched: tight)
+            Scheduler.enqueue(t, on: 0)
+            #expect(Scheduler.pickNext(0) == t); Scheduler.leave(0, requeue: true, ticks: 1)
+            #expect(Scheduler.pickNext(0) == nil && Thread.blockedOn(t) == Scheduler.throttled && Deadlines.waiting(0) == 1)
+            Scheduler.bind(t, to: free)
+            #expect(Thread.state(t) == .ready && Deadlines.waiting(0) == 0)
+            #expect(Scheduler.pickNext(0) == t)
+        }
+
+        /// sched YIELD: the caller goes to the back of its level, and only what it used of its slice is charged.
+        @Test func yieldGoesToTheBackOfItsLevel() throws {
+            let d = Self.world()
+            let s = SchedContext.create(kind: .fixed, priority: 5, quantum: 10, budget: 50, period: 100)!
+            let a = Self.thread(d, sched: s), b = Self.thread(d, sched: s)
+            Scheduler.enqueue(a, on: 0); Scheduler.enqueue(b, on: 0)
+            #expect(Scheduler.pickNext(0) == a && SchedContext.remaining(s) == 40)
+            Deadlines.beginSlice(0, now: 1_000_000)
+            Scheduler.yield(0, now: 3_000_000)                                                         // 2 of 10 ticks used
+            #expect(SchedContext.remaining(s) == 48 && Thread.state(a) == .ready)
+            #expect(Scheduler.pickNext(0) == b)
+            Scheduler.yield(0, now: 1_000_000)
+            #expect(Scheduler.pickNext(0) == a)
+        }
+
         @Test func aBadContextIsRefused() {
             _ = Self.world()
             #expect(SchedContext.create(kind: .fixed, priority: 256, quantum: 1, budget: 0, period: 0) == nil)
             #expect(SchedContext.create(kind: .fixed, priority: 1, quantum: 0, budget: 0, period: 0) == nil)
             #expect(SchedContext.create(kind: .fixed, priority: 1, quantum: 1, budget: 5, period: 0) == nil)     // a budget needs a period
+            #expect(SchedContext.create(kind: .fixed, priority: 1, quantum: 1 << 32, budget: 0, period: 0) == nil)   // below 2^32 ticks
         }
     }
 }

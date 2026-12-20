@@ -4,19 +4,27 @@
 // word (a smaller record in a shared table is a later packing).
 //
 // Words: 0 kind, 1 priority, 2 quantum (ticks), 3 budget per period (0 = unlimited), 4 period, 5 remaining (a signed count the
-// cores take slices from), 6 refill time (nanoseconds; 0 until the first run starts the first period), 7 throttles, 8 overruns.
+// cores take slices from), 6 refill time (nanoseconds; 0 until the first run starts the first period), 7 throttles, 8 the lock of
+// `configure` (alone: it serializes reconfigurations of one context, and is taken before a core's lock, never under one).
 // The refill is lazy: the first core to begin a run at or after the refill time makes the budget whole and starts the next period.
-// A thread throttled meanwhile waits on a deadline at the refill time, which releases it (core/Deadlines.swift).
+// A thread throttled meanwhile waits on a deadline at the refill time, which releases it (core/Deadlines.swift). The deadline queue
+// has no capacity, so a throttled thread always waits for its refill and a context never overruns its budget by more than a slice.
+// Quantum, budget and period are below 2^32 ticks.
 
 enum SchedKind: UInt64 { case fixed = 0, timeshare = 1 }
 
 enum SchedContext {
     static let levels: UInt64 = 256
     private static let wKind: UInt64 = 0, wPriority: UInt64 = 1, wQuantum: UInt64 = 2, wBudget: UInt64 = 3, wPeriod: UInt64 = 4
-    private static let wRemaining: UInt64 = 5, wRefill: UInt64 = 6, wThrottles: UInt64 = 7, wOverruns: UInt64 = 8
+    private static let wRemaining: UInt64 = 5, wRefill: UInt64 = 6, wThrottles: UInt64 = 7, wLock: UInt64 = 8
+    static let maxTicks: UInt64 = 1 << 32
+
+    static func valid(priority: UInt64, quantum: UInt64, budget: UInt64, period: UInt64) -> Bool {
+        priority < levels && quantum > 0 && quantum < maxTicks && budget < maxTicks && period < maxTicks && (budget == 0) == (period == 0)
+    }
 
     static func create(kind: SchedKind, priority: UInt64, quantum: UInt64, budget: UInt64, period: UInt64) -> UInt64? {
-        guard priority < levels, quantum > 0, (budget == 0) == (period == 0) else { return nil }
+        guard valid(priority: priority, quantum: quantum, budget: budget, period: period) else { return nil }
         guard let rec = FrameTable.alloc() else { return nil }
         Crucible.writeWord(rec + wKind * 8, kind.rawValue); Crucible.writeWord(rec + wPriority * 8, priority)
         Crucible.writeWord(rec + wQuantum * 8, quantum); Crucible.writeWord(rec + wBudget * 8, budget)
@@ -30,7 +38,8 @@ enum SchedContext {
     static func budget(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wBudget * 8) }
     static func remaining(_ rec: UInt64) -> Int64 { Int64(bitPattern: Crucible.readWord(rec + wRemaining * 8)) }
     static func throttles(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wThrottles * 8) }
-    static func overruns(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wOverruns * 8) }
+    static func kind(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wKind * 8) }
+    static func period(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wPeriod * 8) }
 
     private static func word(_ rec: UInt64, _ w: UInt64) -> UnsafeMutableRawPointer { unsafe Crucible.pointer(rec + w * 8) }
 
@@ -61,8 +70,6 @@ enum SchedContext {
     }
     /// When the budget is next made whole (nanoseconds).
     static func refillTime(_ rec: UInt64) -> UInt64 { unsafe CoreWorld.load(word(rec, wRefill), .acquire) }
-    /// A run past the time throttled overran: the deadline queue had no room for its wait.
-    static func overran(_ rec: UInt64) { _ = unsafe CoreWorld.fetchAdd(word(rec, wOverruns), 1, .relaxed) }
     private static func periodNanoseconds(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wPeriod * 8) &* Deadlines.sliceNanoseconds }
 
     /// Makes the budget whole if its period has ended: one core wins the exchange of the refill time and stores the budget.
@@ -75,4 +82,31 @@ enum SchedContext {
         guard at <= now, unsafe CoreWorld.exchange(word(rec, wRefill), now &+ periodNanoseconds(rec), .acqRel) == at else { return }
         unsafe CoreWorld.store(word(rec, wRemaining), budget(rec), .release)
     }
+
+    /// sched CONFIGURE (06 §2): new values for every field; `false` if they are not valid. The budget is never refilled by it: the
+    /// remaining budget is cut to the new budget if that is smaller, and kept otherwise; the period in progress ends when it would have.
+    /// A context that was unlimited has no budget to refill, so it starts with the new budget whole and its first run starts the period.
+    /// A slice taken before and given back after may leave the remaining budget above a smaller new budget by what that slice did not use,
+    /// until the next refill. The caller moves queued threads to the new priority (Scheduler.relevel) and gets the old one back.
+    static func configure(_ rec: UInt64, kind: SchedKind, priority: UInt64, quantum: UInt64, budget: UInt64, period: UInt64) -> UInt64? {
+        guard valid(priority: priority, quantum: quantum, budget: budget, period: period) else { return nil }
+        unsafe CoreWorld.lock(word(rec, wLock))
+        let old = self.priority(rec), was = self.budget(rec)
+        Crucible.writeWord(rec + wKind * 8, kind.rawValue); Crucible.writeWord(rec + wQuantum * 8, quantum)
+        Crucible.writeWord(rec + wPeriod * 8, period)
+        if budget == 0 {
+            Crucible.writeWord(rec + wBudget * 8, 0)
+        } else if was == 0 {                                                                // unlimited until now: the new budget, whole
+            unsafe CoreWorld.store(word(rec, wRefill), 0, .release)
+            unsafe CoreWorld.store(word(rec, wRemaining), budget, .release)
+            Crucible.writeWord(rec + wBudget * 8, budget)
+        } else {
+            Crucible.writeWord(rec + wBudget * 8, budget)
+            let left = remaining(rec)
+            if left > Int64(budget) { _ = unsafe CoreWorld.fetchAdd(word(rec, wRemaining), UInt64(bitPattern: Int64(budget) - left), .acqRel) }   // relative: slices taken meanwhile still count
+        }
+        unsafe CoreWorld.store(word(rec, wPriority), priority, .release)
+        return old
+    }
+    static func unlockConfigure(_ rec: UInt64) { unsafe CoreWorld.unlock(word(rec, wLock)) }
 }
