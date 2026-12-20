@@ -168,6 +168,32 @@ func run(_ startup: UInt64) throws -> UInt64 {
       }
     }.release()
   }
+  // The gauges, once a second: the processor's load over the last second (the cores' busy times from the support page, no call) and the
+  // memory in use. The first reading is logged.
+  _ = try Thread.spawn {
+    var was = Load.busyTotal()
+    var wasAt = Clock.monotonic()
+    var logged = false
+    while true {
+      sleep(until: wasAt + 1_000_000_000)
+      let busy = Load.busyTotal(), at = Clock.monotonic()
+      let cpu = Load.share(busy: busy &- was, over: at - wasAt, cores: Load.cores)
+      was = busy
+      wasAt = at
+      let f = Load.frames
+      let mem = f.total == 0 ? 0 : Int((min(f.total &- min(f.free, f.total), f.total) &* 100 &+ f.total / 2) / f.total)
+      let gauges = [Gauge(name: "Processor", fraction: Float(cpu) / 100, reading: "\(cpu)%"),
+                    Gauge(name: "Memory", fraction: Float(mem) / 100, reading: "\(mem)%")]
+      session.deliver {
+        bar.gauges = gauges
+        if !logged {
+          logged = true
+          Log.write("athanor: deskbar: gauges processor \(cpu)% memory \(mem)%\n")
+        }
+      }
+      wake()
+    }
+  }.release()
   // Its settings, as they change.
   if var w = Settings.watch(ns) {
     _ = try Thread.spawn {
