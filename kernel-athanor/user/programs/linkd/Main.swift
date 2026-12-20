@@ -35,6 +35,8 @@ func run(_ started: inout Started) throws(Status) -> UInt64 {
     let service = IPCService(endpoint: Handle(raw: endpoint.r1), rootNode: 0)
     let serving = try Thread.spawn {
         var handler = NodeIPC.NodeServer(impl: NineSession())
+        handler.connection.deferral = nineDeferral
+        ipcAfterServe = { nineLaunchWaits() }
         try? service.serve(&handler)
     }
     _ = serving.release()
@@ -66,6 +68,8 @@ func run(_ started: inout Started) throws(Status) -> UInt64 {
         say("rc ended with \(code)")
         // Tell the terminal how it ended, and that the session is over.
         link.lock.lock()
+        let peak = link.endSession(nineDeferral)
+        if peak > 1 { say("peak \(peak) reads in flight") }
         do throws(NineError) {
             let (f, _) = try link.walk(["dev", "exit"])
             _ = try link.call(.topen(fid: f, mode: OpenMode.write))
