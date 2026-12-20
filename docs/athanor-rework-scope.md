@@ -617,3 +617,11 @@ auto-commit and `update.commit=manual`, `vx update` over `--socket`. The loader'
   are serialized (radharc's two threads trapped on the empty session); vt's short-String miscompile on arm64 avoided. Man pages audited against
   Athanor (`docs/athanor-man-audit.md`); waivers in `docs/athanor-exit-note.md`. Full `vx test arm64 amd64`: green, 112 s and 113 s.
   Open: Session popups/menus/resize, tracker extras, brimstone `vx ci` (branch not pushed), `call-statuses.txt`, the panic record's cache clean for boards.
+- 2026-12-20: slice 6b leftovers, three agents in parallel, merged on `athanor`: Kit `Session` popups and menus (a Radharc popup per open
+  level, Escape and focus loss close it) and resize (new images at the new size), 20 desktop-test checks; Tracker's plumber route (adds its
+  `folder` and `find` rules), Find as a name-glob query window (taisced answers `unsupported` to queries, so it walks the tree, not live),
+  folder windows and Recent folders; an apps-test mode of desktop-test: each app window's composed pixels read until two samples match and
+  judged for content, apps log what their finished frame shows, a click moves focus, keys typed reach vt, Ctrl-W and Ctrl-Q close windows.
+  Full `vx test arm64 amd64`: green (121 s, 123 s). Open: opening a document goes nowhere (the plumber's `edit` rules need `isfile`, never
+  true), deskbar does not start Tracker, popups at scale 1 and inside their window (`overlayRoom` unset), no checks on the deskbar menu,
+  notices drawer or capture lamp, vt's echo judged by its log not its pixels.
