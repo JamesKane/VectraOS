@@ -59,40 +59,37 @@ The actions:
   The message goes to the port.
   A ruleset needs one.
 : `plumb client APP ARG ...`
-  If no one reads the port, start APP with the arguments and hold the message until the port is opened.
+  Meant to start APP with the arguments if no one reads the port, and hold the message until the port is opened.
+  The plumber has nothing to start a program with, so a message for a port with no reader is refused (see BUGS).
 : `plumb start APP ARG ...`
-  If no one reads the port, start APP and drop the message.
+  Meant to start APP if no one reads the port, and drop the message; refused in the same way.
 
-The rules in force when the plumber starts send a compiler's `file:line` and a text file's name to `edit` (the first adds an `addr` attribute), a page of the manual, `name(N)`, to `man`, which guide(4) reads, a URL to `web`, a `mailto:` address to `mail`, and an `image/` type to `image`.
+The rules in force when the plumber starts send a compiler's `file:line` and a text file's name to `edit` (the first adds an `addr` attribute), a page of the manual, `name(N)`, to `man`, a URL to `web`, a `mailto:` address to `mail`, and an `image/` type to `image`.
 
 ## Ports
 
 A port is a file for each `plumb to` in the rules, made when the rules are read and never taken away.
-Each channel open on a port gets its own copy of every message sent to it after the open.
+Each open file on a port gets its own copy of every message sent to it after the open.
 A read returns one message, or as much of it as the read asks for, the rest on the next read, and waits if there is none.
 
-When a message is sent to a port nobody has open, `plumb client` starts the program and holds the message for the first channel to open the port; at most 32 are held, the oldest dropped.
-`plumb start` starts the program and drops the message.
-With neither, the write to `send` fails.
-This system has no way yet for the plumber to start a program, so a message for a port with no reader is refused whatever its rule says.
-The plumber logs each message it routes or refuses, and each program it starts.
+When a message is sent to a port nobody has open, the write to `send` fails, whatever the ruleset's `plumb client` or `plumb start` says: the plumber has no way to start a program.
+The plumber logs each message it routes or refuses.
 
 # EXAMPLES
 
-A ruleset to write to `rules`: text beginning `hello` goes to a port `greet`, and if no one reads it `cat` is started to read it.
+A ruleset to write to `rules`: text beginning `hello` goes to a port `greet`.
 
 ```text
 type is text
 data matches 'hello .*'
 plumb to greet
-plumb client cat /mnt/plumb/greet
 ```
 
 # FILES
 
 : `/mnt/plumb/send`
   Write a message here to have it routed.
-  The write is refused with `invalid` if the bytes are not a message, `notFound` if no ruleset takes it, and `io` if the port has no reader and the ruleset starts nothing, or the program could not be started.
+  The write is refused with `invalid` if the bytes are not a message, `notFound` if no ruleset takes it, and `io` if the port has no reader.
   Reads give nothing.
 : `/mnt/plumb/rules`
   Reads give the rules in force.
@@ -117,7 +114,7 @@ A rule that is wrong is refused, and the plumber's log says why with the line, s
 
 # BUGS
 
-The plumber starts no programs (see above); a program that wants messages keeps its port open.
+The plumber starts no programs, so `plumb client` and `plumb start` rules only refuse; a program that wants messages keeps its port open.
 
 `isfile` and `isdir` never hold: the plumber is not told what files there are.
 A message is never taken by a ruleset that needs a file, which includes the first two of the rules it starts with.

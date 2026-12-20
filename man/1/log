@@ -2,7 +2,7 @@ page log 1
 summary the system's log, as it comes
 names log
 src kernel-athanor/user/programs/commands/Main.swift kernel-athanor/user/programs/console/Main.swift
-keys log debuglog kprint follow kernel messages
+keys log kprint follow kernel messages
 
 # SYNOPSIS
 
