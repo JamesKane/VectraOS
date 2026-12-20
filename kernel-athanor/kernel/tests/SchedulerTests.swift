@@ -66,7 +66,20 @@ extension Core {
             #expect(Crucible.kicks == [1])                                             // core 1 runs something less important
             let other = Self.thread(d, priority: 1); Crucible.kicks = []
             Scheduler.enqueue(other, on: 1)
-            #expect(Crucible.kicks.isEmpty)                                            // a less important one does not interrupt it
+            #expect(!Crucible.kicks.contains(1))                                       // a less important one does not interrupt it
+        }
+
+        /// A thread queued behind a running one, while another core is idle: the idle core is told, and its pick steals the work (an idle
+        /// core arms no timer; without the kick it would sleep on while the queue waited).
+        @Test func workQueuedBehindARunningThreadKicksAnIdleCore() throws {
+            let d = Self.world()
+            let running = Self.thread(d), queued = Self.thread(d)
+            Scheduler.enqueue(running, on: 1); Crucible.hostCore = 1; #expect(Scheduler.pickNext(1) == running)
+            Crucible.hostCore = 0; Crucible.kicks = []
+            Scheduler.enqueue(queued, on: 1)
+            #expect(Crucible.kicks == [2])                                             // core 0 is the one enqueuing; 2 is the first idle core
+            Crucible.hostCore = 2
+            #expect(Scheduler.pickNext(2) == queued && Scheduler.stolen(1) == 1)
         }
 
         @Test func placementSpreadsNewThreads() throws {

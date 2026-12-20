@@ -107,7 +107,20 @@ enum Scheduler {
         let cur = Crucible.readWord(r + wCurrent * 8)
         let needsLook = Crucible.readWord(r + wIdle * 8) != 0 || (cur != 0 && level(cur) < level(t))
         unlock(r)
-        if needsLook && core != Crucible.currentCore { Crucible.kick(core) }
+        if needsLook { if core != Crucible.currentCore { Crucible.kick(core) } } else { kickAnIdleCore(but: core) }
+    }
+
+    /// `t` waits behind a running thread: an idle core, if there is one, is kicked to steal it. An idle core arms no timer, so without the
+    /// kick it would stay idle while work queues elsewhere (the steal it made on going idle can miss this thread: it marks itself idle
+    /// FIRST, then looks, and this side links first, then reads the marks; each step a full barrier, so one of the two sees the other).
+    private static func kickAnIdleCore(but busy: Int) {
+        guard coreCount > 1 else { return }
+        let me = Crucible.currentCore
+        var c = 0
+        while c < coreCount {
+            if c != busy, c != me, unsafe NativeWorld.fetchAdd(Crucible.pointer(rec(c) + wIdle * 8), 0, .seqCst) != 0 { Crucible.kick(c); return }
+            c += 1
+        }
     }
 
     /// thread_start: places and queues a created thread. A start and a kill of the same created thread (or two starts) on two cores race
@@ -129,6 +142,7 @@ enum Scheduler {
             guard let l = highest(r) else {
                 if stole || coreCount == 1 { break }
                 stole = true
+                _ = unsafe NativeWorld.exchange(Crucible.pointer(r + wIdle * 8), 1, .seqCst)    // idle before it looks: a thread queued elsewhere after the look kicks it
                 unlock(r)                                                                 // never two cores' locks at once
                 let t = steal(into: core)
                 lock(r)
