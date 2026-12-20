@@ -268,44 +268,14 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
   add_test(NAME athanor-uefi-boot-install-slots
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-slots.sh ${ATHANOR_SLOTS_ESP} ${CROI_EDK2_DIR} 4 ${VX} ${CROI_EFI_BOOT_NAME})
   set_tests_properties(athanor-uefi-boot-install-slots PROPERTIES ENVIRONMENT ATHANOR_BOOT_SECONDS=300)
-  add_test(NAME athanor-uefi-boot-control
-           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4
-                   "^athanor: platform from QEMU virt defaults")
-  # ... the command line is checked against another one ...
-  add_test(NAME athanor-uefi-boot-cmdline-control
-           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4
-                   "^athanor: cmdline [0-9]+ bytes: \"athanor.test=something-else\"$")
-  # ... the EL0 program's count is checked against a wrong one ...
-  add_test(NAME athanor-uefi-boot-abi-control
-           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4
-                   "^athanor: EL0 ABI test: 16 of 17 checks passed$")
-  # ... the address space test is checked against a wrong count ...
-  add_test(NAME athanor-uefi-boot-vm-control
-           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4
-                   "^athanor: EL0 address space: 6 of 7 checks passed$")
-  # ... the threads' count is checked against a wrong one ...
-  add_test(NAME athanor-uefi-boot-threads-control
-           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4
-                   "^athanor: threads: 7 of 8 checks passed")
-  # ... and so is the four-core run's
-  add_test(NAME athanor-uefi-boot-smp-control
-           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4
-                   "^athanor: threads on 4 cores: 11 of 12 checks passed")
-  # ... and the first user program's exit code against another
-  add_test(NAME athanor-uefi-boot-userboot-control
-           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4
-                   "^athanor: userboot: its domain ended \\(reaped\\), exit code 1,")
-  # ... the frame table's exercise is checked against one that failed ...
-  add_test(NAME athanor-uefi-boot-frames-control
-           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4
-                   "^athanor: frame table: .*EXERCISE FAILED$")
-  # ... and the bootfs lines are checked against a file that is not the ESP's bootfs.
-  add_test(NAME athanor-uefi-boot-bootfs-control
-           COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh --bootfs ${ATHANOR_BOARD_ELF} ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4)
-  set_tests_properties(athanor-uefi-boot-control athanor-uefi-boot-bootfs-control athanor-uefi-boot-cmdline-control athanor-uefi-boot-frames-control athanor-uefi-boot-abi-control athanor-uefi-boot-vm-control athanor-uefi-boot-threads-control athanor-uefi-boot-smp-control athanor-uefi-boot-userboot-control PROPERTIES WILL_FAIL TRUE)
   # A boot takes about 6 s on a quiet machine; the cap is generous. The control can only fail, so it waits less.
   set_tests_properties(athanor-uefi-boot PROPERTIES ENVIRONMENT "ATHANOR_BOOT_SECONDS=60;ATHANOR_VX=${VX};ATHANOR_LINK_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/tests/link-fixture;ATHANOR_LINK_CMD=echo athanor-cpu-hi\\; cat /mnt/term/root/hello.txt\\; cat /svc/launcher/crash;ATHANOR_LINK_EXPECT=from-the-terminal;ATHANOR_LINK_ALSO=service crasher;ATHANOR_LINK_INPUT=echo athanor-interactive-ok;ATHANOR_LINK_EXPECT2=athanor-interactive-ok")
-  set_tests_properties(athanor-uefi-boot-control athanor-uefi-boot-bootfs-control athanor-uefi-boot-cmdline-control athanor-uefi-boot-frames-control athanor-uefi-boot-abi-control athanor-uefi-boot-vm-control athanor-uefi-boot-threads-control athanor-uefi-boot-smp-control athanor-uefi-boot-userboot-control PROPERTIES ENVIRONMENT ATHANOR_BOOT_SECONDS=15)
+  # The controls (a check that cannot pass must fail: wrong counts, a file that is not the bootfs, a platform the boot did not take) are replayed against
+  # this boot's console log, one boot for all of them (tools/check-controls.sh).
+  set_property(TEST athanor-uefi-boot APPEND PROPERTY ENVIRONMENT "ATHANOR_CONTROLS=${ATHANOR_BOARD_ELF}")
+  # Longest first when ctest has no timings of its own (a new tree): these set a run's length when they start last.
+  set_tests_properties(athanor-uefi-boot-warm athanor-uefi-boot-warm-link athanor-uefi-boot-install-slots athanor-uefi-boot-entry athanor-uefi-boot-install athanor-uefi-boot-power PROPERTIES COST 100)
+  set_tests_properties(athanor-uefi-boot PROPERTIES COST 90)
   # The baseline (D51-D53): a CPU at it boots to the launcher, and the loader refuses one below it, naming what is missing.
   add_test(NAME athanor-uefi-boot-baseline
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-boot-uefi.sh ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 "^athanor: launcher: taisced answers$")
