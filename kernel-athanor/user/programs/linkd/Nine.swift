@@ -338,7 +338,7 @@ func nineRun(_ link: NineLink, _ ops: [NodeIPC.Op], from start: UInt64) -> (resu
                 defer { link.clunk(f) }
                 _ = try link.call(.topen(fid: f, mode: OpenMode.read))
                 // As much as asked for, in as many Treads as the link's message takes, begun together so they are in flight at once.
-                let want = Int(max), piece = link.maxData
+                let want = min(Int(max), NodeIPC.maxIO), piece = link.maxData
                 var begun: [NinePending] = []
                 var asked: [Int] = []
                 var at = 0
