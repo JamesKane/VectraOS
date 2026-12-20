@@ -604,3 +604,16 @@ auto-commit and `update.commit=manual`, `vx update` over `--socket`. The loader'
   prompt path (untested), MBR disks. `vx install` is Croi's app installer (D188), not this one: waived with the launcher's app install.
   Update over a clear link lets anyone holding the socket replace the system: fine for QEMU, noted. ESP names (`\croi\...`, `\EFI\vectra`)
   stay. Defaults taken without the owner, for review.
+
+- 2026-12-19, late: four agents in parallel (owner: tokens fine this week), integrated centrally on `athanor` (not pushed). Done: the owner's three
+  kernel items (release split, panic record, stuck report), trace (4f), slice 4h as the owner's Option A: a tag-routed `linkd` (waiting reads of
+  `dev/cons` and `dev/cpunote` are held calls; `peak N reads in flight`), `^C` over the link (rc's note thread kills the foreground job only; a `&`
+  job is not killed; a `^C` at an idle prompt abandons the next line), Node's bulk ring rebuilt on `lib/ring` (design 02: two regions split by
+  writer, `Counter` bells; `NodeBulkServer`, `NodeFile`, `ringtest`; 4 MiB data-area cap) and file data over the link on that ring (`linkd/Ring.swift`,
+  `FS.readFile`, `cksum`; FDIO descriptors stay on plain messages because a ring needs a channel per file; ring writes are untested).
+  Also: the support page carries the load (words 8-10 frames, from 16 four words per core; `user/sys/Load.swift`) and the deskbar shows
+  Processor and Memory gauges, lamp, Recent, Find, drawer, 24-hour clock; the warm test split in two (`-warm`, `-warm-link`) after the amd64
+  flake was traced to hwprobe's DMA wait (a level interrupt delivered once more); controls replayed from one log; a Namespace mount's calls
+  are serialized (radharc's two threads trapped on the empty session); vt's short-String miscompile on arm64 avoided. Man pages audited against
+  Athanor (`docs/athanor-man-audit.md`); waivers in `docs/athanor-exit-note.md`. Full `vx test arm64 amd64`: green, 112 s and 113 s.
+  Open: Session popups/menus/resize, tracker extras, brimstone `vx ci` (branch not pushed), `call-statuses.txt`, the panic record's cache clean for boards.
