@@ -48,7 +48,7 @@ func userbootSelfTest() {
     let elf = h.bootfs + file.offset
     guard rd32(elf) == 0x464c_457f, rd8(elf + 4) == 2, rd8(elf + 5) == 1, rd64(elf + 0x20) != 0 else { fail("not an ELF"); return }   // 64-bit, little-endian
     let entry = rd64(elf + 0x18), phoff = rd64(elf + 0x20), phnum = rd8(elf + 0x38) | rd8(elf + 0x39) << 8
-    let cores: UInt64 = 1                                                                        // the cores the threads run on
+    let cores = userbootCores()                                                                  // the cores the threads run on
     guard Scheduler.boot(cores: Int(cores)) else { fail("scheduler"); return }
     guard Kernel.boot() else { fail("arenas"); return }
     guard let dom = Domain.create(), let dobj = Arena.allocate(Kernel.arena(.domain), data: dom) else { fail("domain"); return }
