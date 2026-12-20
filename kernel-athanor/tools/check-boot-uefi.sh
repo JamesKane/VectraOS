@@ -79,8 +79,23 @@ linkpump() {
   echo "$?" >"$work/link.first"
   # A second session, interactive: rc prompts and reads its lines from this terminal's input (ATHANOR_LINK_INPUT).
   if [ -n "${ATHANOR_LINK_INPUT:-}" ]; then
-    printf '%s\n' "$ATHANOR_LINK_INPUT" | "${ATHANOR_VX:?}" cpu --socket "$work/link.sock" -r "${ATHANOR_LINK_ROOT:-/}" >"$work/link2.out" 2>"$work/link2.err"
-    echo "$?" >"$work/link2.done"
+    if [ -n "${ATHANOR_LINK_SIGINT_ON:-}" ]; then
+      # ^C: the first line is sent, and once the session's output holds the pattern (the command is under way) the host presses ^C (SIGINT to
+      # `vx cpu`, the note `interrupt`); then the second line (ATHANOR_LINK_INPUT2) is sent, and the input ends. Nothing here is timed.
+      mkfifo "$work/in2"; exec 9<>"$work/in2"
+      "${ATHANOR_VX:?}" cpu --socket "$work/link.sock" -r "${ATHANOR_LINK_ROOT:-/}" >"$work/link2.out" 2>"$work/link2.err" <"$work/in2" 9>&- &
+      local cpid=$! m=0
+      printf '%s\n' "$ATHANOR_LINK_INPUT" >&9
+      while [ "$m" -lt $((limit * 10)) ] && ! grep -qF "$ATHANOR_LINK_SIGINT_ON" "$work/link2.out" 2>/dev/null; do sleep 0.1; m=$((m + 1)); done
+      kill -INT "$cpid" 2>/dev/null
+      printf '%s\n' "${ATHANOR_LINK_INPUT2:-}" >&9
+      exec 9>&-
+      wait "$cpid"
+      echo "$?" >"$work/link2.done"
+    else
+      printf '%s\n' "$ATHANOR_LINK_INPUT" | "${ATHANOR_VX:?}" cpu --socket "$work/link.sock" -r "${ATHANOR_LINK_ROOT:-/}" >"$work/link2.out" 2>"$work/link2.err"
+      echo "$?" >"$work/link2.done"
+    fi
   fi
   echo done >"$work/link.done"
 }
@@ -151,6 +166,7 @@ while [ "$i" -lt $((limit * 10)) ]; do
       [ -z "${ATHANOR_LINK_ALSO:-}" ] || grep -qF "$ATHANOR_LINK_ALSO" "$work/link.out" 2>/dev/null || { echo "FAIL: the cpu session's output lacks '$ATHANOR_LINK_ALSO': $(head -c 1500 "$work/link.out" | tr '\n' '|')"; exit 1; }
       if [ -n "${ATHANOR_LINK_INPUT:-}" ]; then
         [ "$(cat "$work/link2.done" 2>/dev/null)" = 0 ] && grep -qF "${ATHANOR_LINK_EXPECT2:?}" "$work/link2.out" 2>/dev/null || { echo "FAIL: the interactive cpu session did not run: $(head -c 3000 "$work/link2.err" 2>/dev/null) out: $(head -c 1500 "$work/link2.out" 2>/dev/null)"; exit 1; }
+        [ -z "${ATHANOR_LINK_NOT:-}" ] || ! grep -qF "$ATHANOR_LINK_NOT" "$work/link2.out" 2>/dev/null || { echo "FAIL: the interactive cpu session printed '$ATHANOR_LINK_NOT': $(head -c 1500 "$work/link2.out")"; exit 1; }
       fi
     fi
     tr -d '\r' <"$log" | grep -E "^athanor: desktop-test: " | tail -2
