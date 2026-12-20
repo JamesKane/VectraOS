@@ -49,23 +49,59 @@ func inputChecks(_ ns: Namespace, _ windows: inout RadharcIPC.WindowsClient) {
       appsCheck(false, "Inspector has a corner About VectraOS doesn't cover")
     }
   }
-  // Keys to the focused window: vt echoes what is typed, and its pixels change.
+  // Keys to the focused window: vt echoes what is typed, judged by its pixels. Its content, every other pixel, is read from a complete
+  // frame before the keys and from each complete frame after that one, until one shows new ink as wide as the thirteen
+  // characters typed (the cursor, which moves along, is one cell).
   if let vt = entry(&windows, "vt") {
+    // The notices drawer, which another program's run may have opened, stays above the windows and may cover vt's lines: closed first.
+    if holds(ns.readText("/svc/notices/status") ?? "", "\ndrawer open\n") {
+      _ = ns.writeText("/svc/notices/ctl", "drawer")
+      appsCheck(until { entry(&windows, "Drawer") == nil }, "vt: the notices drawer is closed before the keys")
+    }
     try? windows.top(id: vt.id)
     appsCheck(until { entry(&windows, "vt")?.focused == true }, "vt: focused once raised")
-    // Radharc counts the keys it routes; the echo itself is judged by vt's own line (the boot test wants "vt: screen shows athanor-typed"),
-    // since a pixel diff of its screen is not stable across hosts (the terminal's cursor blinks).
+    // The whole of its content left of the panel (whose gauges change), as far as the screen goes.
+    let at = entry(&windows, "vt")?.area ?? vt.area
+    let screen = screenSize(ns)
+    let right = min(Int(at.x) + Int(at.width), entry(&windows, "Deskbar").map { Int($0.area.x) } ?? screen.width, screen.width)
+    let bottom = min(Int(at.y) + Int(at.height), screen.height)
+    let strip = RadharcIPC.Area(x: at.x, y: at.y, width: Int32(max(right - Int(at.x), 2)), height: Int32(max(bottom - Int(at.y), 2)))
+    let (cols, rows) = (Int(strip.width) / 2, Int(strip.height) / 2)
+    let before = frameRead(ns, strip, cols: cols, rows: rows, after: framesNow(ns), strictly: false)
+    appsCheck(before != nil, "vt: its content is read from one complete frame")
     let routed = statusNumbers(ns, "keys").first ?? 0
     print("qemu: sendkey a t h a n o r minus t y p e d")
     appsCheck(untilSlow { (statusNumbers(ns, "keys").first ?? 0) >= routed + 13 }, "vt: Radharc routes the 13 keys typed to it")
+    // From the frame after the one read before: the echo may already have been composed by the time the keys are counted.
+    var widest = 0
+    var echoed = false
+    if let b = before {
+      _ = frameUntil(ns, strip, cols: cols, rows: rows, after: b.frame, strictly: true) { now in
+        widest = max(widest, newInkColumns(b.pixels, now, cols: cols, rows: rows))
+        return widest >= 24
+      }
+      echoed = widest >= 24
+    }
+    if !echoed {
+      Log.write("athanor: apps-test: vt: the widest new ink was \(widest) of \(cols) columns, strip \(strip.x) \(strip.y) \(strip.width) \(strip.height)\n")
+      for e in ((try? windows.entries()) ?? []) {
+        Log.write("athanor: apps-test: vt: listed \(e.id) '\(e.title)' at \(e.area.x) \(e.area.y) \(e.area.width) \(e.area.height)\n")
+      }
+    }
+    appsCheck(echoed, "vt: the typed text is on the screen, new ink across \(widest) of its columns")
   }
   // The shortcuts the apps define: Ctrl-W closes Preferences, Ctrl-Q quits About and Inspector. The window leaves the list.
   for (title, key) in [("Keyboard", "w"), ("About VectraOS", "q"), ("Inspector", "q")] {
     guard let e = entry(&windows, title) else { continue }
     try? windows.top(id: e.id)
     appsCheck(until { entry(&windows, title)?.focused == true }, "\(title): focused once raised")
+    let keysBefore = statusNumbers(ns, "keys").first ?? 0
     chord("ctrl", key)
-    appsCheck(until { entry(&windows, title) == nil }, "\(title): Ctrl-\(key.uppercased()) takes its window away")
+    let gone = until { entry(&windows, title) == nil }
+    if !gone {
+      Log.write("athanor: apps-test: \(title): keys routed \(keysBefore) then \(statusNumbers(ns, "keys").first ?? 0), focused \(statusNumbers(ns, "focused").first ?? 0)\n")
+    }
+    appsCheck(gone, "\(title): Ctrl-\(key.uppercased()) takes its window away")
   }
 }
 
@@ -77,4 +113,19 @@ func untilSlow(_ done: () -> Bool) -> Bool {
     sleep(until: Clock.monotonic() + 20_000_000)
   }
   return true
+}
+
+/// The columns of a grid where `after` has ink (a colour other than `before`'s ground) on a sample that was ground in `before`, in any row.
+func newInkColumns(_ before: [UInt32], _ after: [UInt32], cols: Int, rows: Int) -> Int {
+  let ground = look(before).ground
+  var n = 0
+  for c in 0..<cols {
+    var r = 0
+    while r < rows {
+      let i = r * cols + c
+      if i < after.count && i < before.count && before[i] == ground && after[i] != ground { n += 1; break }
+      r += 1
+    }
+  }
+  return n
 }

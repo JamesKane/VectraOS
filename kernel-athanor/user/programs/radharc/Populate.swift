@@ -177,17 +177,19 @@ func populate(_ state: State, _ tree: TreeView, client: String, grants: [String]
         return out
       }
     })
-    // `pixel` is the screen's contents, a capture's: only where the manifest grants `capture`.
+    // `pixel` is the screen's contents, a capture's: only where the manifest grants `capture`. One pixel, or an area's samples read
+    // under one hold of the lock, so all of them come from one frame, the one numbered in the first line.
     if capture { tree.text("pixel", read: {
       state.lock.withLock {
-        let (x, y) = state.probe
-        guard x >= 0, y >= 0, x < state.scene.width, y < state.scene.height else { return "outside\n" }
-        if state.shadowSecurity.hidesPixel(x, y, locked: state.scene.locked, panel: state.scene.promptLayout?.panel) {
+        let p = state.probe
+        if p.cols > 0 { return areaText(state, p) }
+        guard p.x >= 0, p.y >= 0, p.x < state.scene.width, p.y < state.scene.height else { return "outside\n" }
+        if state.shadowSecurity.hidesPixel(p.x, p.y, locked: state.scene.locked, panel: state.scene.promptLayout?.panel) {
           return "000000\n"
         }
         // What the output shows, read back from where the frame was copied to (never the composed copy, which a
         // frame not yet copied or lost on the way would leave right); black before the first frame is shown.
-        return hexColor(state.framebuffer.shown(x: x, y: y) ?? 0) + "\n"
+        return hexColor(state.framebuffer.shown(x: p.x, y: p.y) ?? 0) + "\n"
       }
     }, write: { (text: String) throws(NodeError) in
       var words: [Int] = []
@@ -195,8 +197,17 @@ func populate(_ state: State, _ tree: TreeView, client: String, grants: [String]
         guard w.allSatisfy({ $0 >= 0x30 && $0 <= 0x39 }), w.count <= 6 else { throw .invalid }
         words.append(w.reduce(0) { $0 * 10 + Int($1 - 0x30) })
       }
-      guard words.count == 2 else { throw .invalid }
-      state.lock.withLock { state.probe = (words[0], words[1]) }
+      if words.count == 2 {
+        state.lock.withLock { state.probe = (words[0], words[1], 0, 0, 0, 0) }
+        return
+      }
+      // An area and how many samples across and down: at most `pixelSamples`, inside the screen.
+      guard words.count == 6, words[2] > 0, words[3] > 0, words[4] > 0, words[5] > 0, words[4] <= words[2], words[5] <= words[3],
+        words[4] * words[5] <= pixelSamples
+      else { throw .invalid }
+      let fits = state.lock.withLock { words[0] + words[2] <= state.scene.width && words[1] + words[3] <= state.scene.height }
+      guard fits else { throw .invalid }
+      state.lock.withLock { state.probe = (words[0], words[1], words[2], words[3], words[4], words[5]) }
     }) }
     // The compositor's and the window list's protocols, one node each: a session at it speaks that protocol.
     serviceNode("compositor", .compositor)

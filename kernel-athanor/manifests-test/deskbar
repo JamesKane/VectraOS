@@ -1,6 +1,7 @@
 # Deskbar: the panel at the screen's corner, its apps from the launcher and its windows from Radharc.
 service deskbar
 program athanor/deskbar
+export
 stack 256
 mount /svc/windows radharc
 mount /svc/launcher launcher

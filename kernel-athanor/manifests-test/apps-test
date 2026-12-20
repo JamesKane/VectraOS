@@ -7,3 +7,5 @@ until
 mount /svc/windows radharc
 mount /data taisced
 mount /svc/launcher launcher
+mount /svc/deskbar deskbar
+mount /svc/notices notices

@@ -134,6 +134,12 @@ pump() {
           echo "{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[{\"type\":\"rel\",\"data\":{\"axis\":\"x\",\"value\":$x}},{\"type\":\"rel\",\"data\":{\"axis\":\"y\",\"value\":$y}}]}}" >&7 ;;
         mouse_button) if [ "$1" = 1 ]; then arg=true; else arg=false; fi
           echo "{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[{\"type\":\"btn\",\"data\":{\"down\":$arg,\"button\":\"left\"}}]}}" >&7 ;;
+        # `mouse_right down` or `up`: the secondary button; `mouse_wheel up` or `down`: one notch of the wheel.
+        mouse_right) if [ "$1" = down ]; then arg=true; else arg=false; fi
+          echo "{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[{\"type\":\"btn\",\"data\":{\"down\":$arg,\"button\":\"right\"}}]}}" >&7 ;;
+        mouse_wheel) b="wheel-$1"
+          echo "{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[{\"type\":\"btn\",\"data\":{\"down\":true,\"button\":\"$b\"}}]}}" >&7
+          echo "{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[{\"type\":\"btn\",\"data\":{\"down\":false,\"button\":\"$b\"}}]}}" >&7 ;;
       esac
       sleep 0.03   # events reach the guest one at a time: the pointer's button and its moves come from different devices
     done
