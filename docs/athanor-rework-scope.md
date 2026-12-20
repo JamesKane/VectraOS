@@ -524,6 +524,23 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   - Defaults taken without the owner: `vx install` (Croi's app installer) waived; ESP names stay `\croi\...` and `\EFI\vectra`; update over a clear link
     is insecure (QEMU only); the ESP is found by its file, so two installed systems on one machine aren't told apart.
 
+- 2026-12-20, late: the known open items and Cortland's requests, agents in parallel, merged on `athanor` (not pushed; at 1aceec7e plus
+  the MSI merge 1c89584f). Link: ring writes (`FS.writeFile`), FDIO descriptors moved to a ring after two full in-order reads, the router
+  test waits on linkd's state line, ringtest's race fixed. Kernel: `call-statuses.txt` checked by host test and boot, release gates the
+  frame-table exercise, the panic record cleaned to memory, crash records with registers on `/data/crash`. Plumb: Tracker routes documents
+  to vt. Kit: popups at the UI scale and beside the panel, deskbar status, menu/drawer/lamp checks, frames judged whole (Radharc's `pixel`
+  area answers a frame number and, per area, since which frame it is unchanged). Bugs found by the design review (Athanor-workspace design
+  draft 4, 285613d) fixed: budgets refill (lazy, a throttled thread waits on a deadline), a shrink is refused while a Stream holds pages, the
+  load words' seqlock has its fences, a taken call drops its deadline. The owner's decisions D16-D18 (2026-12-20, design 09): call 36
+  `sched(op)` (CONFIGURE, INFO, BIND, YIELD; the launcher's `priority N`, radharc at 8), the deadline queue unbounded (a sorted list
+  through thread records), MSI/MSI-X lines (lease op 14, GICv3 ITS on arm64, per-core IDT vectors on amd64, a 252-entry line table, each
+  line steered to a core in turn), DESTROY of one Window/Line/Stream (op 15), answers to Cortland. Failures found and fixed at their cause:
+  the 150% popup check clicked before Radharc routed an earlier release; the vt echo check could not join an area's bands under load; the
+  arm64 warm stop slept in a `wfe` nothing woke (cores now count themselves and `sev`); amd64's warm stop guessed 3 s and 1 ms (cores now
+  park in a stub the copy never writes and mark themselves halted); 0b150b54's hwprobe asked for eager resizable memory, which broke every
+  boot until merged with its fix. Full `vx test arm64 amd64`: green, 120 s and 123 s. Open: userland on core 0 only, no IORT, design
+  draft 4 not yet updated for D16-D17 as built, no board run.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
@@ -610,7 +627,8 @@ auto-commit and `update.commit=manual`, `vx update` over `--socket`. The loader'
   `dev/cons` and `dev/cpunote` are held calls; `peak N reads in flight`), `^C` over the link (rc's note thread kills the foreground job only; a `&`
   job is not killed; a `^C` at an idle prompt abandons the next line), Node's bulk ring rebuilt on `lib/ring` (design 02: two regions split by
   writer, `Counter` bells; `NodeBulkServer`, `NodeFile`, `ringtest`; 4 MiB data-area cap) and file data over the link on that ring (`linkd/Ring.swift`,
-  `FS.readFile`, `cksum`; FDIO descriptors stay on plain messages because a ring needs a channel per file; ring writes are untested).
+  `FS.readFile`, `cksum`; FDIO descriptors stay on plain messages because a ring needs a channel per file; ring writes are untested: both done
+  later the same day, below).
   Also: the support page carries the load (words 8-10 frames, from 16 four words per core; `user/sys/Load.swift`) and the deskbar shows
   Processor and Memory gauges, lamp, Recent, Find, drawer, 24-hour clock; the warm test split in two (`-warm`, `-warm-link`) after the amd64
   flake was traced to hwprobe's DMA wait (a level interrupt delivered once more); controls replayed from one log; a Namespace mount's calls

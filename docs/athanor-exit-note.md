@@ -70,25 +70,26 @@ Each line says what it would take.
 
 Also not done inside work that is otherwise done:
 
-- Slice 4h: the ring option of the link (D103), notes (^C) over the link,
-  crash records on `/data` and with registers and mappings.
+- Crash records carry registers but not mappings.
 - `vx remote boot` is untried against warm boot; a cpu session does not
   survive a warm boot.
-- Radharc and Kit: popups, menus, resize, checks of what is on screen
-  (`pixel`) and of input; deskbar's gauges (`/proc/cpu`, `/proc/memory`, the
-  GPU `load` read empty), Recent, Find, drawer and capture lamp; notices'
-  per-client attribution; tracker's query window, plumber routing and chooser.
+- Radharc and Kit: Radharc's `layout`, `shortcuts` and `chooser` serve
+  nothing; the deskbar's GPU gauge has no source; notices' per-client
+  attribution; Tracker's chooser and live queries (taisced answers
+  `unsupported`); the deskbar does not start Tracker on demand. Several wheel
+  notches in one pointer report arrive as one event.
 - Leases: no Signal on a lease (STATE is polled), no owner-death sever, no
   frame quarantine after a forced stream end. Last-reference death covers
   Memory and Signal only.
 - The launcher has stalls not root-caused beyond the data race that was
-  fixed. Sharing an interrupt line between programs is not designed (a
-  device of another program on the same pin can't start).
-- The panic record has no cache clean (a board needs it), no registers
-  beyond the message and no backtrace. The release build does not gate the
-  frame table's start-up exercise, and the image is not smaller.
-- Kernel suites still owed: `call-statuses.txt` (the per-call status table)
-  and the lean and reboot boots.
+  fixed. A wired interrupt line still has one holder (message interrupts,
+  per-core steering and DESTROY of one line exist; sharing a pin does not).
+- The panic record has no backtrace, and the release image is not smaller.
+- Kernel suites still owed: the lean boot.
+- Kernel limits: userland runs on core 0 only (interrupts are steered to
+  every core, their wakeups go to core 0); a line never moves core; MSI takes
+  one vector; arm64's ITS DeviceID is the requester id (no IORT); no priority
+  ceiling; objects die with their maker (design 09 Q24); no IOMMU (D12).
 - Install: install into an existing ESP (`--taisce keep`), update without a
   slot, the terminal commit, encrypted volumes and unlock, the console
   prompt path, MBR disks. `vx install` (Croi's app installer, D188) is
