@@ -26,7 +26,7 @@ func warmCheck() {
     if core != 0 { arch_warm_park(smpBase + (Smp.warmHalted + core) * 8) }
     var c: UInt64 = 1
     while c < coresOnline {
-        while Smp.load(Smp.warmHalted + c) == 0 { Crucible.relax() }
+        while Smp.load(Smp.warmHalted + c) == 0 { arch_pause(); Crucible.serviceFlush() }     // not `relax`: it looks for the request, which is this
         c += 1
     }
     Lines.maskAll()
