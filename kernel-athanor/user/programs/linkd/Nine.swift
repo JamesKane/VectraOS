@@ -41,6 +41,9 @@ final class NineLink: @unchecked Sendable {
     var readsPeak = 0
     /// Threads answering deferred calls.
     var workers = 0
+    /// The bulk rings of the session's programs (Ring.swift), and the threads serving them.
+    var rings: [NineRing] = []
+    var ringServers: [NodeBulkServer] = []
 
     init(_ console: VirtioConsole) { self.console = console }
 
@@ -93,6 +96,11 @@ final class NineLink: @unchecked Sendable {
     /// One exchange: the T-message sent, and its reply (by its tag) waited for. An Rerror throws its text. `flushing`: a request made while a session
     /// ends, which is let through.
     func call(_ fcall: Fcall, flushing: Bool = false) throws(NineError) -> Fcall {
+        try reply(of: try begin(fcall, flushing: flushing))
+    }
+
+    /// A request sent, its reply not waited for: several may be begun and then answered in any order, which is how reads go in flight together.
+    func begin(_ fcall: Fcall, flushing: Bool = false) throws(NineError) -> NinePending {
         let isRead: Bool
         if case .tread = fcall { isRead = true } else { isRead = false }
         tableLock.lock()
@@ -110,33 +118,47 @@ final class NineLink: @unchecked Sendable {
         pending.append(entry)
         if isRead { readsInFlight += 1; if readsInFlight > readsPeak { readsPeak = readsInFlight } }
         tableLock.unlock()
-        func done() {
-            if isRead { readsInFlight -= 1 }
-            var i = 0
-            while i < pending.count { if pending[i] === entry { pending.remove(at: i); return }; i += 1 }
-        }
-        guard let bytes = Message(tag: tag, fcall).encode() else { tableLock.lock(); done(); tableLock.unlock(); throw .link }
+        guard let bytes = Message(tag: tag, fcall).encode() else { drop(entry); throw .link }
         var sent = 0                                                                  // the console takes 4096 bytes at a time; the link is a byte stream
         sendLock.lock()
         while sent < bytes.count {
             let n = min(4096, bytes.count - sent)
             do throws(Status) { try console.send(Array(bytes[sent..<(sent + n)])) } catch {
                 sendLock.unlock()
-                tableLock.lock(); done(); tableLock.unlock()
+                drop(entry)
                 throw .link
             }
             sent += n
         }
         sendLock.unlock()
+        return entry
+    }
+
+    /// A request given up on: its reply, if it comes, goes to no one.
+    func drop(_ entry: NinePending) {
+        tableLock.lock()
+        retire(entry)
+        tableLock.unlock()
+    }
+
+    /// Takes `entry` out of the table (the table lock held).
+    func retire(_ entry: NinePending) {
+        if entry.isRead { readsInFlight -= 1 }
+        var i = 0
+        while i < pending.count { if pending[i] === entry { pending.remove(at: i); return }; i += 1 }
+    }
+
+    /// The reply to a request begun, waited for. An Rerror throws its text.
+    func reply(of entry: NinePending) throws(NineError) -> Fcall {
         while true {
             tableLock.lock()
             if let f = entry.reply {
-                done()
+                retire(entry)
                 tableLock.unlock()
                 if case .rerror(let text) = f { throw .remote(text) }
                 return f
             }
-            if entry.cancelled { done(); tableLock.unlock(); throw .link }
+            if entry.cancelled { retire(entry); tableLock.unlock(); throw .link }
             let reading = !readerBusy
             if reading { readerBusy = true }
             tableLock.unlock()
@@ -152,6 +174,7 @@ final class NineLink: @unchecked Sendable {
     /// A session ends: what is outstanding is flushed (the waiting reads of dev/cons and dev/cpunote), the threads that waited for it end, and
     /// the calls they held are dropped. Returns how many reads were in flight at most, since the last time.
     func endSession(_ held: IPCDeferral) -> Int {
+        closeRings()
         tableLock.lock()
         cancelled = true
         var tags: [UInt16] = []
@@ -162,7 +185,7 @@ final class NineLink: @unchecked Sendable {
             tableLock.lock()
             let n = workers
             tableLock.unlock()
-            if n == 0 { break }
+            if n == 0 && !ringsRunning() { break }
             sleep(until: Clock.monotonic() + 1_000_000)
         }
         held.dropAll()
@@ -314,7 +337,28 @@ func nineRun(_ link: NineLink, _ ops: [NodeIPC.Op], from start: UInt64) -> (resu
                 let (f, _) = try link.walk(path)
                 defer { link.clunk(f) }
                 _ = try link.call(.topen(fid: f, mode: OpenMode.read))
-                guard case .rread(let data) = try link.call(.tread(fid: f, offset: offset, count: UInt32(min(Int(max), link.maxData)))) else { return (results, fail(.io), ninePathID(path)) }
+                // As much as asked for, in as many Treads as the link's message takes, begun together so they are in flight at once.
+                let want = Int(max), piece = link.maxData
+                var begun: [NinePending] = []
+                var asked: [Int] = []
+                var at = 0
+                var failure: NineError?
+                while at < want, begun.count < ringWindow {
+                    let n = min(piece, want - at)
+                    do throws(NineError) { begun.append(try link.begin(.tread(fid: f, offset: offset + UInt64(at), count: UInt32(n)))) } catch { failure = error; break }
+                    asked.append(n)
+                    at += n
+                }
+                var data: [UInt8] = []
+                var ended = false
+                for (k, h) in begun.enumerated() {
+                    do throws(NineError) {
+                        let r = try link.reply(of: h)
+                        guard case .rread(let d) = r else { throw NineError.link }
+                        if !ended { data += d; if d.count < asked[k] { ended = true } }
+                    } catch { if failure == nil { failure = error } }
+                }
+                if let failure { throw failure }
                 results.append(.data(data))
             case .write(let offset, let data):
                 if data.count > NodeIPC.maxIO { return (results, fail(.invalid), ninePathID(path)) }
@@ -440,7 +484,12 @@ struct NineSession: NodeIPC.NodeHandler {
         return nineReply(ops, open: open, node: context.node, link: link)
     }
 
-    mutating func attach(_ bulk: consuming NodeIPC.Bulk) throws(NodeIPC.NodeError) { throw .unsupported }
+    /// A ring on the node this channel is on, served as 9P reads and writes of the terminal's file (Ring.swift).
+    mutating func attach(_ bulk: consuming NodeIPC.Bulk) throws(NodeIPC.NodeError) -> NodeIPC.Bulk {
+        guard let link = nineLink else { throw .io }
+        let context = ipcCurrent
+        return try link.attachRing(bulk, session: context.session, node: context.node)
+    }
     mutating func memory(executable: Bool) throws(NodeIPC.NodeError) -> NodeIPC.Memory { throw .unsupported }
     mutating func wstat(_ change: NodeIPC.Wstat) throws(NodeIPC.NodeError) { throw .unsupported }
     mutating func openAhead(_ ops: [NodeIPC.Op], max: UInt32) -> NodeIPC.Ahead {

@@ -23,17 +23,21 @@ func absolute(_ path: String, _ pwd: String) -> String {
     return pwd.utf8.last == UInt8(ascii: "/") ? pwd + path : pwd + "/" + path
 }
 
-func contents(_ path: String) throws(FSError) -> [UInt8] {
-    let fd = try FS.open(path)
-    var out: [UInt8] = []
-    while true {
-        let chunk: [UInt8]
-        do throws(FSError) { chunk = try FS.read(fd, max: NodeIPC.maxIO) } catch { FS.close(fd); throw error }
-        if chunk.isEmpty { break }
-        out += chunk
+func contents(_ path: String) throws(FSError) -> [UInt8] { try FS.readFile(path) }
+
+/// POSIX cksum's CRC of `bytes`: the polynomial 0x04C11DB7, then the length's bytes, low first, and the complement.
+func crc(_ bytes: [UInt8]) -> UInt32 {
+    var table = [UInt32](repeating: 0, count: 256)
+    for i in 0..<256 {
+        var c = UInt32(i) << 24
+        for _ in 0..<8 { c = c & 0x8000_0000 != 0 ? (c << 1) ^ 0x04C1_1DB7 : c << 1 }
+        table[i] = c
     }
-    FS.close(fd)
-    return out
+    var c: UInt32 = 0
+    for b in bytes { c = (c << 8) ^ table[Int((c >> 24) ^ UInt32(b))] }
+    var n = bytes.count
+    while n != 0 { c = (c << 8) ^ table[Int((c >> 24) ^ UInt32(n & 0xff))]; n >>= 8 }
+    return ~c
 }
 
 func baseName(_ path: String) -> String {
@@ -71,6 +75,10 @@ func run(_ startup: UInt64) throws(Status) -> UInt64 {
     case "cat":
         for a in args {
             do throws(FSError) { say(String(decoding: try contents(absolute(a, pwd)), as: UTF8.self)) } catch { fail(a, error) }
+        }
+    case "cksum":                                               // cksum FILE ...: POSIX cksum's `CRC SIZE FILE` for each
+        for a in args {
+            do throws(FSError) { let data = try contents(absolute(a, pwd)); say(String(crc(data)) + " " + String(data.count) + " " + a + "\n") } catch { fail(a, error) }
         }
     case "ls":
         let long = flags.contains("-l")

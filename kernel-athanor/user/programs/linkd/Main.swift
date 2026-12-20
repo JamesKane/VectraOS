@@ -37,6 +37,7 @@ func run(_ started: inout Started) throws(Status) -> UInt64 {
         var handler = NodeIPC.NodeServer(impl: NineSession())
         handler.connection.deferral = nineDeferral
         ipcAfterServe = { nineLaunchWaits() }
+        ipcOnGone = { session, _ in if session != 0 { nineLink?.ringEnded(session: session) } }
         try? service.serve(&handler)
     }
     _ = serving.release()
@@ -70,6 +71,8 @@ func run(_ started: inout Started) throws(Status) -> UInt64 {
         link.lock.lock()
         let peak = link.endSession(nineDeferral)
         if peak > 1 { say("peak \(peak) reads in flight") }
+        let rings = link.takeRingStats()
+        if rings.served > 0 { say("rings answered \(rings.served) entries, at most \(rings.peakReady) ready at once") }
         do throws(NineError) {
             let (f, _) = try link.walk(["dev", "exit"])
             _ = try link.call(.topen(fid: f, mode: OpenMode.write))
