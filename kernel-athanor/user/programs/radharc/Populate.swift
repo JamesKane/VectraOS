@@ -66,7 +66,7 @@ func populate(_ state: State, _ tree: TreeView, client: String, grants: [String]
         out += timing(state, admitted)
         out += "windows \(state.windows.count)\n" + popupsText(state.scene)
         out += "focused \(state.scene.focused)\nframes \(state.frames)\n"
-        out += "pointer \(state.scene.pointer.x) \(state.scene.pointer.y)\nkeys \(state.keys) pointer events \(state.pointer)\n"
+        out += "pointer \(state.scene.pointer.x) \(state.scene.pointer.y)\nkeys \(state.keys) pointer events \(state.pointer) buttons \(state.buttons)\n"
         out += (state.kit?.summary ?? "")
         out += state.inputLosses
         out += "prompts \(state.scene.prompts.queue.count) asked \(state.asked) ignored \(state.scene.prompts.ignored)\n"

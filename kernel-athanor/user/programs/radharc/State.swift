@@ -302,6 +302,8 @@ final class WindowState: @unchecked Sendable {
   /// The keyboard's repeat and layout (Desk.swift), once it is made.
   var kit: KeyboardKit? = nil
   var pointer = 0
+  /// The button presses and releases routed (in `pointer` too): a test waits for a click's release by it.
+  var buttons = 0
   /// The `windows` service's subscribers (a server each), the list they
   /// were last told of, and its generation.
   var subscribers: [(key: UInt64, server: UInt64, sent: UInt64, asked: Bool)] = []

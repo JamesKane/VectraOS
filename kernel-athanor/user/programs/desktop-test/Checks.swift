@@ -76,10 +76,11 @@ func frameChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClien
   /// Press at (x, y), drag to (x2, y2), release.
   func drag(_ x: Int, _ y: Int, to x2: Int, _ y2: Int) -> Bool {
     guard move(x, y) else { return false }
+    let buttons = buttonsRouted(ns)
     print("qemu: mouse_button 1")
     guard move(x2, y2) else { return false }
     print("qemu: mouse_button 0")
-    return true
+    return until { buttonsRouted(ns) >= buttons + 2 }
   }
   guard let me = mine(), let wch = try? ns.connect("/svc/windows/windows"), let wsession = try? IPCSession.attach(to: wch) else {
     check(false, "the frame's checks find the window")
@@ -588,11 +589,16 @@ func click(_ ns: Namespace, _ x: Int, _ y: Int) -> Bool {
   guard p.count == 2 else { return false }
   print("qemu: mouse_move \(x - p[0]) \(y - p[1])")
   guard until({ statusNumbers(ns, "pointer") == [x, y] }) else { return false }
+  let buttons = buttonsRouted(ns)
   print("qemu: mouse_button 1")
   sleep(until: Clock.monotonic() + 100_000_000)
   print("qemu: mouse_button 0")
-  return true
+  // Done once Radharc has routed the release too: what the release does (it raises the window) comes before whatever is next.
+  return until { buttonsRouted(ns) >= buttons + 2 }
 }
+
+/// The button presses and releases Radharc has routed (the last number of its status's `keys` line).
+func buttonsRouted(_ ns: Namespace) -> Int { statusNumbers(ns, "keys").last ?? 0 }
 
 func center(_ r: Rect) -> (Int, Int) { (r.x + r.width / 2, r.y + r.height / 2) }
 

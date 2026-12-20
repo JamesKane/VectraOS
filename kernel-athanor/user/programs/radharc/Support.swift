@@ -441,6 +441,7 @@ func route(_ e: InputEvent, _ state: State) {
       }
     case .buttonDown, .buttonUp:
       state.pointer += 1
+      state.buttons += 1
       if let view, let c = chooser, c.contains(scene.pointer.x, scene.pointer.y) || e.kind == .buttonUp {
         var out = e
         out.x = Int32(scene.pointer.x - c.x)
@@ -489,6 +490,7 @@ func route(_ e: InputEvent, _ state: State) {
     pointerToWindow(e, state)
   case .buttonDown, .buttonUp:
     state.pointer += 1
+    state.buttons += 1
     if e.code == 1 {
       state.apply(scene.button(down: e.kind == .buttonDown, at: e.time != 0 ? e.time : Clock.monotonic()))
     } else if e.kind == .buttonDown {
