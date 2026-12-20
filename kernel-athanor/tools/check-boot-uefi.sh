@@ -2,7 +2,7 @@
 # Boots an ESP holding the loader (its Athanor profile) and the Athanor kernel under QEMU virt (AArch64, tcg) with edk2, the way
 # the board starts it (EL2, PSCI by smc, RAM above 4 GiB), and asserts the console has a line for every pattern. Written for this
 # tree. Correctness only; nothing here is timed. The limit is a cap, not a measurement.
-#   check-boot-uefi.sh [--bootfs FILE] [--rsdp] ESP-DIR EDK2-DIR CORES PATTERN...   (grep -E patterns; all must appear)
+#   check-boot-uefi.sh [--bootfs FILE] [--rsdp] ESP-DIR EDK2-DIR CORES PATTERN...   (grep -E patterns; all must appear; `2x:` and `all:` below)
 # --bootfs FILE adds the lines the kernel must print for that file: its size, first word and the sum of its 8-byte words as it read
 # through the handoff (the file is what the ESP's bootfs.img was made from, or any file the kernel should not match).
 # --rsdp also requires the RSDP address the loader printed to be the one the kernel reports from the handoff.
@@ -168,8 +168,20 @@ if [ -n "$bootfs" ]; then
   sum=$(printf '%016x' "$sum")
   set -- "$@" "^athanor: bootfs $size bytes at 0x[0-9a-f]+ \(in the table\), head 0x0*$head, sum of its words 0x$sum\$"
 fi
-# A pattern starting `2x:` must appear twice (a boot that came again in the same QEMU, as a warm boot's does).
-all_found() { local p n; for p in "$@"; do n=1; case "$p" in 2x:*) n=2; p="${p#2x:}" ;; esac; [ "$(tr -d '\r' <"$log" | grep -Ec -- "$p")" -ge "$n" ] || return 1; done; }
+# A pattern starting `2x:` must appear twice (a boot that came again in the same QEMU, as a warm boot's does). One starting `all:` must appear in a
+# line whose every number is CORES (`threads ran on 4 of 4 cores` with four cores: N of N, and N the cores QEMU was given).
+every_number_is_cores() { local l x ok; while IFS= read -r l; do ok=1; for x in $(printf '%s\n' "$l" | grep -Eo '[0-9]+'); do [ "$x" = "$cores" ] || ok=0; done; [ "$ok" = 1 ] && return 0; done; return 1; }
+all_found() {
+  local p n
+  for p in "$@"; do
+    n=1
+    case "$p" in
+      2x:*) n=2; p="${p#2x:}" ;;
+      all:*) tr -d '\r' <"$log" | grep -E -- "${p#all:}" | every_number_is_cores || return 1; continue ;;
+    esac
+    [ "$(tr -d '\r' <"$log" | grep -Ec -- "$p")" -ge "$n" ] || return 1
+  done
+}
 i=0
 while [ "$i" -lt $((limit * 10)) ]; do
   if all_found "$@"; then
@@ -208,7 +220,12 @@ while [ "$i" -lt $((limit * 10)) ]; do
 done
 [ -f "$work/link.err" ] && { echo "link out: $(head -c 30000 "$work/link.out" 2>/dev/null | tr "\n" "|")"; echo "link err: $(head -c 30000 "$work/link.err" | tr "\n" "|")"; }
 echo "FAIL: not every pattern appeared in ${limit}s; missing:"
-for p in "$@"; do tr -d '\r' <"$log" | grep -Eq -- "$p" || echo "  $p"; done
+for p in "$@"; do
+  case "$p" in
+    all:*) tr -d '\r' <"$log" | grep -E -- "${p#all:}" | every_number_is_cores || echo "  $p (every number $cores): $(tr -d '\r' <"$log" | grep -E -- "${p#all:}" | head -1)" ;;
+    *) tr -d '\r' <"$log" | grep -Eq -- "${p#2x:}" || echo "  $p" ;;
+  esac
+done
 [ -z "$qpid" ] || kill -0 "$qpid" 2>/dev/null || echo "  (QEMU had exited)"
 [ -n "$replay" ] || { kept="$PWD/athanor-failed-$$.console.log"; cp "$log" "$kept" 2>/dev/null && echo "console log kept: $kept"; }
 echo "console tail:"; tr -d '\r' <"$log" | tail -"${ATHANOR_TAIL:-12}"; exit 1

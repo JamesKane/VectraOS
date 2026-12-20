@@ -1,7 +1,8 @@
 // [BM] conformance: the ABI's rules, checked from EL0 on whichever arch runs it, by count (the controls in CMake expect one fewer). It is the
 // kernel conformance suite for the calls: every handle-taking call refuses a null, a stale and a wrong-kind handle in the order bad handle, no rights,
 // invalid; memory (map, protect, unmap, resize, limits) leaks no frame it can see; endpoints, signals and wait sets poll and time out; address waits
-// refuse a changed word; domains end with their code; scheduling contexts are configured, read and bound, and a thread yields. Nothing here
+// refuse a changed word; domains end with their code; scheduling contexts are configured, read and bound, and a thread yields; every core that
+// runs threads runs one while as many spinners spin. Nothing here
 // is timed.
 import Sys
 
@@ -301,8 +302,58 @@ func manyTimedWaits() {
     for h in signals { _ = sys(Call.capClose, h) }
 }
 
+// Every core runs this program's threads: as many spinners as there are cores that run threads, each ending only once every such core's busy time
+// has moved since it began. Together they keep every such core busy until each has run one, so they end; a core that stops running threads leaves
+// them spinning until the boot's limit. A core runs threads if the support page reports it and it has run one before this program checks: with
+// `athanor.cores=N` the others never do (cores(7)), and the boot's own line says whether every core ran threads. Nothing here is timed.
+nonisolated(unsafe) var spinnersDone: UInt32 = 0
+nonisolated(unsafe) var spinnersSatisfied: UInt32 = 0
+nonisolated(unsafe) var spinnersStarted: UInt32 = 0xffff_ffff       // set once every spinner has started
+nonisolated(unsafe) var runningCores: UInt64 = 0                 // a bit for each core judged
+func spinUntilEveryCoreRan(_ unused: UInt64) {
+    let n = Load.cores, mask = runningCores
+    var began = InlineArray<16, UInt64>(repeating: 0)
+    var c = 0
+    while c < n { began[c] = Load.busyNanoseconds(core: c); c += 1 }
+    var all = false
+    while !all {
+        all = true
+        c = 0
+        while c < n { if mask >> UInt64(c) & 1 != 0, Load.busyNanoseconds(core: c) <= began[c] { all = false }; c += 1 }
+    }
+    // It spins on until every spinner has seen every core move: one that ended first could leave a core idle that a later one still waits for.
+    _ = ath_add32(address(of: &spinnersSatisfied), 1)
+    while ath_load32(address(of: &spinnersSatisfied)) < ath_load32(address(of: &spinnersStarted)) {}
+    _ = ath_add32(address(of: &spinnersDone), 1)
+    _ = sys(Call.addrWake, address(of: &spinnersDone), 64)
+}
+func everyCore() {
+    var cores = 0, c = 0
+    while c < Load.cores { if Load.busyNanoseconds(core: c) != 0 { runningCores |= 1 << UInt64(c); cores += 1 }; c += 1 }
+    check(cores >= 1, "the support page reports a core that has run threads", got: UInt64(cores))
+    var threads: [UInt64] = []
+    while threads.count < cores {
+        let t = startThread(spinUntilEveryCoreRan, 0)
+        guard t != 0 else { break }
+        threads.append(t)
+    }
+    check(threads.count == cores, "a spinner for every core that runs threads", got: UInt64(threads.count))
+    _ = ath_xchg32(address(of: &spinnersStarted), UInt32(threads.count))
+    while true {
+        let done = ath_load32(address(of: &spinnersDone))
+        if Int(done) >= threads.count { break }
+        _ = sys(Call.addrWait, address(of: &spinnersDone), UInt64(done), 0, 0)
+    }
+    check(true, "every core that runs threads ran one while the spinners spun")
+    for t in threads {
+        var state = sys(Call.threadInfo, t)
+        while state.status == S.ok, state.r1 != 4 { yieldSlice(); state = sys(Call.threadInfo, t) }
+        _ = sys(Call.capClose, t)
+    }
+}
+
 func run() throws(Status) -> UInt64 {
-    try precedence(); loadWords(); try memory(); outOfMemory(); try ipc(); try life(); budgets(); scheduling(); manyTimedWaits()
+    try precedence(); loadWords(); everyCore(); try memory(); outOfMemory(); try ipc(); try life(); budgets(); scheduling(); manyTimedWaits()
     Log.write("athanor: conformance: " + String(passed) + " of " + String(total) + (passed == total ? " checks passed\n" : " checks FAILED\n"))
     return passed == total ? 0 : 1
 }

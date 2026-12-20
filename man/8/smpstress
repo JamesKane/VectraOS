@@ -1,0 +1,53 @@
+page smpstress 8
+summary check the calls that cross between threads, run by several threads at once
+src kernel-athanor/user/programs/smpstress/Main.swift
+keys smp cores threads ipc signal addr_wait futex lock domain_kill unmap protect resize shrink fault test
+
+# SYNOPSIS
+
+```text
+smpstress
+```
+
+# DESCRIPTION
+
+smpstress runs the calls that one thread makes and another answers or sees, from several threads at once, so that on a machine with more than one core they run on different cores at the same moment.
+userboot starts it in the main boot test, after the conformance suite, with the bootfs image and the LOG and MINT_EXEC authorities.
+Every result is a count held against what it must be, and every wait lasts as long as it takes: nothing is timed, and the boot's limit is the only bound.
+The checks hold on one core too, where they test the same rules without the parallelism.
+
+smpstress checks:
+
+: ipc
+  Two servers and four clients on one endpoint, 500 calls from each client: every reply is the one its call asked for, and every call is served once.
+: signal
+  Two threads hand a bit back and forth through two Signals, 500 rounds, every raise and wait answering ok.
+: addr
+  Two threads hand a turn back and forth through `addr_wait` and `addr_wake`, 500 rounds each; a plain count that only the turn's holder adds to is never lost.
+: lock
+  Four threads add to a plain count 2000 times each under the floor's futex lock; no add is lost.
+: kill
+  A child domain (smpstress again, as `smpstress spin`) runs three threads that count in a page it shares, while its first thread makes threads that end at once.
+  Once every counter has moved, `domain_kill` ends it: it ends with the code it was given, with no thread left, and none of its counters moves after.
+  This is done three times.
+: unmap, protect, shrink
+  Four threads write their mark into their word of each of eight pages, over and over.
+  Once each has written every page, smpstress unmaps the pages, makes them read only, or shrinks their resizable Memory to two pages.
+  Each thread then faults once, on smpstress's own fault endpoint (fault_bind, ath-domain(2)), with the fault's kind (missing page, permission, bus error) and an address in the pages.
+  An unmapped thread is resumed at a function that ends it; a thread whose pages became read only is resumed at one that reads its word of every page until told to stop, and each holds its mark; a thread whose pages were shrunk away is ended by the fault's verdict.
+  The shrunk Memory then has two pages.
+
+A fault anywhere else ends smpstress's domain with 0xfa00 and the fault's kind.
+Frames are counted by the kernel when userboot's domain ends (`0 frames leaked`).
+
+Every check that fails is a line, `athanor: smpstress: FAILED:` and its name.
+The last line is `athanor: smpstress: <n> of <n> checks passed`, or `<k> of <n> checks FAILED`.
+It exits 0 if every check passed.
+
+# SEE ALSO
+
+ath-ipc(2), ath-signal(2), ath-addr(2), ath-domain(2), ath-vm(2), ath-mem(2), cores(7)
+
+# BUGS
+
+A thread that never faults, because the kernel let it write pages it no longer maps, makes smpstress wait until the boot's limit.

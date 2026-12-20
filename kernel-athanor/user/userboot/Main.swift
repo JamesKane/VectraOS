@@ -325,6 +325,15 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64, _ systemLog: UInt64) {
     if confStart != 0 { die(confStart + 340, domain) }
     let confExit = exitCode(of: confChild.domain)
     if confExit != 0 { die(0x9000 + confExit, domain) }
+    // Threads at once (smpstress(8)): IPC, signals, address waits, a lock, a child domain killed while it runs, memory taken from under its threads.
+    // It loads its child from bootfs, so it holds MINT_EXEC and the image.
+    let (smpChild, whyM) = spawn("athanor/smpstress", me: domain, sched: sched.r1, faults: ep.r1, authority: 3)
+    if whyM != 0 { die(0x9410 + whyM, domain) }
+    let smpBoot = sys(Call.capCopy, bootfs, 1 << 8, smpChild.domain)
+    if smpBoot.status != 0 { die(0x9401, domain) }
+    if launch(smpChild, args: ["smpstress"], bootfsHandle: smpBoot.r1) != 0 { die(0x9402, domain) }
+    let smpExit = exitCode(of: smpChild.domain)
+    if smpExit != 0 { die(0xc0000 + smpExit, domain) }
     let (blkChild, whyB) = spawn("athanor/blkprobe", me: domain, sched: sched.r1, faults: ep.r1, authority: 5)
     if whyB != 0 { die(whyB + 230, domain) }
     let blkStart = launch(blkChild)

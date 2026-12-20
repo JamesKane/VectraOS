@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The controls of the boot check (a check must be able to fail): each judges a console log a boot kept, as check-boot-uefi.sh does a live one, against a
 # pattern that cannot appear (a count off by one, a command line nobody gave, a file that is not the bootfs, a platform the boot did not take) and must
-# say no. One boot serves all of them: its log is the one the boot test just passed. First a pattern that does appear must say yes, so that a replay
+# say no. One boot serves all of them but the last: its log is the one the boot test just passed (the cores control boots once more, below). First a pattern that does appear must say yes, so that a replay
 # that fails every time cannot make the controls pass. Written for this tree. Correctness only; nothing here is timed.
 #   check-controls.sh LOG KERNEL-ELF ESP-DIR EDK2-DIR CORES        (ATHANOR_ARCH as for check-boot-uefi.sh)
 set -uo pipefail
@@ -29,4 +29,19 @@ if [ -n "${ATHANOR_CALL_STATUSES:-}" ]; then
   if "$here/check-call-statuses.sh" "$log" "$empty" "$here/../kernel/include/athanor/abi.h" >/dev/null 2>&1; then rm -f "$empty"; echo "FAIL: control call-statuses passed"; exit 1; fi
   rm -f "$empty"
 fi
+# athanor.cores=1: the same system booted with its threads kept to one core must say so (the line is there, with any numbers), and the check that
+# every core ran threads (`all:`, every number the cores QEMU was given) must say no to that boot's log. This control boots once more, with the boot
+# test's cpu link sessions (the system ends when linkd's does).
+one="$(mktemp -d)"; onelog="$one.console.log"
+cp -R "$esp/." "$one/"
+printf '%s athanor.cores=1\n' "$(tr -d '\n' <"$esp/croi/cmdline")" >"$one/croi/cmdline"
+ran='^athanor: userboot: threads ran on [0-9]+ of [0-9]+ cores$'
+if ! ATHANOR_KEEP_LOG="$onelog" ATHANOR_CONTROLS= ATHANOR_CALL_STATUSES= \
+     "$here/check-boot-uefi.sh" "$one" "$edk2" "$cores" '^athanor: cmdline [0-9]+ bytes: ".* athanor.cores=1"$' "$ran" >"$one.out" 2>&1; then
+  echo "FAIL: a boot with athanor.cores=1 did not say on how many cores its threads ran:"; cat "$one.out"; rm -rf "$one" "$one.out" "$onelog"; exit 1
+fi
+if ATHANOR_REPLAY="$onelog" ATHANOR_CONTROLS= ATHANOR_KEEP_LOG= ATHANOR_CALL_STATUSES= "$here/check-boot-uefi.sh" "$esp" "$edk2" "$cores" "all:$ran" >/dev/null 2>&1; then
+  echo "FAIL: control cores passed: $(tr -d '\r' <"$onelog" | grep -E -- "$ran")"; rm -rf "$one" "$one.out" "$onelog"; exit 1
+fi
+rm -rf "$one" "$one.out" "$onelog"
 echo "ok: every control said no to a log it should not match"
