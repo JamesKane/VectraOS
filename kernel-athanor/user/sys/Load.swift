@@ -22,6 +22,21 @@ public enum Load {
         }
     }
 
+    /// The sum of every core's busy nanoseconds, as of now.
+    public static func busyTotal() -> UInt64 {
+        var sum: UInt64 = 0
+        var c = 0
+        while c < cores { sum &+= busyNanoseconds(core: c); c += 1 }
+        return sum
+    }
+
+    /// The load, in percent (0 to 100), of `busy` nanoseconds of running over `elapsed` nanoseconds on `cores` cores.
+    public static func share(busy: UInt64, over elapsed: Int64, cores: Int) -> Int {
+        guard elapsed > 0, cores > 0 else { return 0 }
+        let whole = UInt64(elapsed) &* UInt64(cores)
+        return Int(min(100, (busy &* 100 &+ whole / 2) / whole))
+    }
+
     /// The frames in all and the frames free, as of the kernel's last count.
     public static var frames: (total: UInt64, free: UInt64) { (load64(page + 64), load64(page + 72)) }
 }
