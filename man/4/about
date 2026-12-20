@@ -1,7 +1,7 @@
 page about 4
 summary About VectraOS: the machine and what it is doing now, in a window
 names about About AboutApp AboutParse AboutReading AboutSection
-src shell/about/Main.swift shell/about/app/About.swift shell/about/about.manifest
+src kernel-athanor/user/programs/about/Main.swift shell/about/Main.swift shell/about/app/About.swift shell/about/about.manifest
 keys about machine system processor cores memory storage graphics gpu renderer scanout display network theme uptime release fastfetch
 
 # SYNOPSIS
@@ -14,14 +14,15 @@ about
 
 `about` shows what this machine is and what it is doing now, in a window of the Kit's own look: sections of labelled rows in two columns.
 It takes the theme in force.
-It shows only what it has read; a row whose file isn't served isn't there.
+It shows only what it has read; a row whose reading isn't given isn't there.
+On Athanor it is given two readings, the release text `VectraOS on Athanor` and the uptime from the monotonic clock, once a second, so those are the rows it shows; the Processor, Memory, Storage, Graphics, Display and Network sections have no reading to fill them.
 
 : System
-  Host: the machine the image is for (`Orange Pi 6 Plus`); Build: the commit and its date; Kernel: its name and architecture (`croi (arm64)`); Uptime: how long the machine has run, in its two biggest units (`3 hours, 12 minutes`).
+  Host: the machine the image is for (`Orange Pi 6 Plus`); Build: the commit and its date; Kernel: its name and architecture (`VectraOS on Athanor`); Uptime: how long the machine has run, in its two biggest units (`3 hours, 12 minutes`).
 : Processor
-  Chip: the SoC the image is for; Cores: how many CPUs devmgr(8)'s `cpus` lists; Up to: the highest speed any of them reaches (`2.6 GHz`), where the file gives a range.
+  Chip: the SoC the image is for; Cores: how many CPUs a `cpus` file lists; Up to: the highest speed any of them reaches (`2.6 GHz`), where the file gives a range.
 : Memory
-  In use: what is in use of the RAM the kernel manages, as text and a gauge, from proc(4)'s `memory`.
+  In use: what is in use of the RAM the kernel manages, as text and a gauge, from a `memory` file.
 : Storage
   Data: what is in use of the data volume, as text and a gauge, from fs(4)'s status.
 : Graphics
@@ -33,52 +34,22 @@ It shows only what it has read; a row whose file isn't served isn't there.
 : Desktop
   Theme: the theme in force.
 
-All of it is read from the system; nothing is typed into it but the release record, which the build writes (`etc/release`, an ndb record: `commit`, `date`, `kernel`, `arch`, `machine` and `soc`).
+The sections above are what the app can show; the release record is an ndb record (`commit`, `date`, `kernel`, `arch`, `machine` and `soc`).
 It shows no frame rate: a program's is shown over its own window by radharc(4), and a capture of the desktop (drive(1)'s `shot`) holds both.
 
-A thread reads the files once a second (the release, the CPUs and the GPU once) while someone is at the desktop, radharc(4)'s `idle` reading `active`.
-While nobody is, it reads nothing and waits until someone is.
+A thread brings it a reading once a second.
 Control-Q quits it.
 Its manifest makes it an `app` (manifest(6)), listed in deskbar(4)'s menu as About VectraOS, and started from there.
 
-Its manifest:
-
-```text
-service about
-program about
-app About VectraOS
-export
-use windows
-mount /etc bootfs/etc
-mount /proc proc optional
-mount /mnt/devmgr devmgr optional
-mount /mnt/fs fs optional
-mount /net net/net optional
-mount /lib/fonts bootfs/lib/fonts
-```
+Its manifest (`kernel-athanor/manifests-test/about`) mounts Radharc's tree at `/svc/windows` and the boot image at `/bootfs`, and makes it an `app` (manifest(6)), listed in deskbar(4)'s menu as About VectraOS.
 
 # FILES
 
-: `/svc/about/status`
-  Read only, a line each: `ready` once drawn; `desktop idle` or `desktop active`; `reads <n>`, how many times it has read the files; then a `section <title>` line for each section, each followed by a `row <label>: <value>` line for each of its rows.
-: `/etc/release`
-  The image's release record (the bootfs's).
-: `/mnt/devmgr/cpus`, `/mnt/devmgr/dev/gpu0/status`
-  The processors and the GPU (devmgr(8)).
-: `/mnt/devmgr/dev/accel/0/caps`
-  The accelerator's capabilities (accel(3)).
-: `/proc/memory`
-  The memory statistics (proc(4)).
-: `/mnt/fs/status`
-  The data volume's status (fs(4)).
-: `/net/ipifc/0/status`
-  The first interface (ip(4)).
-: `/svc/windows/status`
-  The compositor's status (radharc(4)).
+None are read: the readings come from the program itself.
 
 # SEE ALSO
 
-radharc(4), deskbar(4), inspector(4), proc(4), accel(3), devmgr(8), manifest(6), launcher(8), drive(1)
+radharc(4), deskbar(4), inspector(4), manifest(6), launcher(4)
 
 # DIAGNOSTICS
 
@@ -86,8 +57,6 @@ It exits with 1, logging `about: FAILED:` and why, when it can't reach Radharc.
 
 # BUGS
 
+On Athanor it shows only the release text and the uptime: it reads no CPU, memory, volume, GPU, display or network status, and serves no `/svc/about/status`.
 There is no version number: the build is its commit.
 It shows the first display's size, and one network address, not each display's or interface's.
-Where the files it reads are not served (the memory, the volume, the network, the devices) its rows are not there; with them missing it shows the release and the uptime.
-It reads once a second whether or not someone is at the desktop.
-It names the host from the image (the board's images are the Orange Pi 6 Plus's), not from the firmware, which names none.

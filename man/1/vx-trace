@@ -33,12 +33,12 @@ It runs from any directory.
   For each file a table of zones by name: count, total, median (p50), 99th percentile (p99) and maximum of their durations.
   A second table follows when the file has flows: each flow's count, the step counts it was seen with, and its median, p99 and maximum span, from its first record to its last.
   If records were dropped it says how many.
-  When a named directory holds `kernel.trace`, the directory is also read as one timeline of a recording on croi: a table of each call's commonest path through client, kernel and server, with the median time to each step.
+  When a named directory holds `kernel.trace`, the directory is also read as one timeline of a recording of the Croi kernel: a table of each call's commonest path through client, kernel and server, with the median time to each step.
 : `diff` <a> <b>
   A table of every zone name in either file with the p50 and p99 of each, and the change of p99 from <a> to <b> as a percentage.
   A name absent from a file counts as having no zones there.
 : `profile` <dir> ...
-  Reads a recording trace(8) copied to <dir>, its `kernel.trace` and `procs` (proc(4)), and counts its samples.
+  Reads a recording trace(8) copied to <dir>, its `kernel.trace` and `procs` (the launcher's `trace/procs`, launcher(4)), and counts its samples.
   Each address is named from the `kernel.elf` and `bootfs.img` kept in <dir>, when `vx remote trace` (vx-remote(1)) made it and no <arch> is given, else from the build: a kernel address from <arch>'s (`amd64`'s by default) `build/<arch>/kernel/kernel.elf`, a program's from the ELF in `build/<arch>/bootfs-cpu.img` that its mapping is of, found by where the mapping starts in bootfs or by its file's name, or by `--kernel` and `--bootfs` instead; a pushed build's, `push:<name>`, from the file `--push <name>=<file>` gives.
   The ELFs' own symbol tables name the functions, Swift's demangled and shortened to their names and argument labels; a return address is named by the call before it.
   It prints a table of processes, with each one's samples, its share of them and its CPU time (samples over the rate), then the <n> functions (40 by default) with the most samples of their own: each one's image and process, its own samples (it was running) and its inclusive ones (it was on the stack), each with its share.
@@ -50,7 +50,7 @@ The tables are in Markdown.
 
 # SEE ALSO
 
-vx(1), trace(6), vx-bench(1), trace(8), proc(4), vx-remote(1)
+vx(1), trace(6), vx-bench(1), trace(8), launcher(4), vx-remote(1)
 
 # DIAGNOSTICS
 
@@ -62,3 +62,4 @@ vx(1), trace(6), vx-bench(1), trace(8), proc(4), vx-remote(1)
 `profile` names functions, not lines.
 It takes the bootfs given, or the build's, to be the one the node ran: another's addresses are named wrongly, and nothing checks.
 A program loaded from anything but bootfs or a push is named by its image and offset alone.
+Athanor's kernel writes no `td-trace` lines to the console, so `collect` finds nothing in an Athanor boot; a recording of one comes from trace(8) and `profile`.
