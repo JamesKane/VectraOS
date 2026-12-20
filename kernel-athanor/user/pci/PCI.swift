@@ -168,6 +168,10 @@ public final class PCIBus {
         } catch {
             guard error == .unsupported || error == .limit else { throw error }
         }
+        // INTx, then: whatever an earlier boot (a warm one) left enabled is turned off, or the device would still send messages no one takes.
+        if let at = capability(f, 0x11) { f.write(at + 2, width: 2, f.read(at + 2, width: 2) & ~0xc000) }
+        if let at = capability(f, 0x05) { f.write(at + 2, width: 2, f.read(at + 2, width: 2) & ~1) }
+        f.write(4, width: 2, f.read(4, width: 2) & ~0x400)
         return nil
     }
 }

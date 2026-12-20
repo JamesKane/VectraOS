@@ -35,10 +35,10 @@ private func itsSpin(_ done: () -> Bool) -> Bool {
     return false
 }
 
-/// The ITS at the loader's address (handoff word 44), its tables, the command queue, and every core's LPIs and collection. Says what it found.
+/// The ITS at the loader's address (handoff word 45), its tables, the command queue, and every core's LPIs and collection. Says what it found.
 func itsBoot() {
-    guard hasLoader(), loaderWord(44) != 0 else { console { putsRaw("athanor: its: none (message interrupts off)\n") }; return }
-    let base = loaderWord(44)
+    guard hasLoader(), loaderWord(45) != 0 else { console { putsRaw("athanor: its: none (message interrupts off)\n") }; return }
+    let base = loaderWord(45)
     func fail(_ why: StaticString) { console { putsRaw("athanor: its: "); putsRaw(why); putsRaw(" (message interrupts off)\n") } }
     arch_mmio_write32(base, 0)                                                             // GITS_CTLR: off, then quiescent
     guard itsSpin({ arch_mmio_read32(base) & 0x8000_0000 != 0 }) else { fail("not quiescent"); return }

@@ -313,7 +313,7 @@ private func rawPut(_ port: UInt64, _ text: StaticString) {
     unsafe handoff[7] = frequency
     unsafe handoff[8] = platform.gicd
     unsafe handoff[9] = platform.gicr
-    unsafe handoff[44] = platform.its
+    unsafe handoff[45] = platform.its
     unsafe handoff[10] = bootfsSize > 0 ? bootfsAt : 0
     unsafe handoff[11] = UInt64(bootfsSize)
     unsafe handoff[14] = acpi.rsdp

@@ -13,7 +13,7 @@
 //   40 the I/O port of the ACPI PM1a control register and 41 the value that powers the machine off (SLP_TYPa of _S5_, SLP_EN); 0: none (a hardware-reduced
 //   machine, as arm64's: PSCI).
 //   42 the firmware's clock when the loader read it, seconds since 1970-01-01 UTC (0: none) and 43 the counter at that read.
-//   44 the GIC ITS's base (arm64, the MADT's first; 0: none, and no message interrupts).
+//   44 the count of warm boots (0 from a loader; the kernel's warm boot adds one), 45 the GIC ITS's base (arm64, the MADT's first; 0: none, and no message interrupts).
 // RAM_BASE and USER_PA come from the build (tools/build-kernel.sh).
 #pragma once
 #define HANDOFF (RAM_BASE + 0x10000)

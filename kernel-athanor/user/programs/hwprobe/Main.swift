@@ -198,7 +198,8 @@ func run() throws(Status) -> UInt64 {
     guard (try? Stream.attach(s2, memory, length: 4096, addresses: list)) == nil else { return 36 }
     guard sys(Call.lease, 15, lease.raw).status == 0x03, sys(Call.lease, 15, set.raw).status == 0x03 else { return 37 }     // a lease or a set is not destroyed here
     Log.write("athanor: hwprobe: a line, a window and a stream were each destroyed alone, and the line's interrupt bound again\n")
-    mmioWrite32(found + 4, mmioRead32(found + 4) & ~0x400)                                  // INTx back on for the wired line
+    mmioWrite32(found + msiAt, mmioRead32(found + msiAt) & ~0x1_0000)                         // MSI off (it outlives a warm boot), INTx back on for the wired line
+    mmioWrite32(found + 4, mmioRead32(found + 4) & ~0x400)
     // The lease's ordered end: END says busy (quiescing) and everything still works; DONE severs, and what the lease made is revoked.
     guard sys(Call.lease, 9, lease.raw, 0).status == 0x0a, sys(Call.lease, 11, lease.raw).r1 == 1, (try? Line.info(again)) != nil else { return 20 }
     guard sys(Call.lease, 10, lease.raw).status == 0, sys(Call.lease, 11, lease.raw).r1 == 2 else { return 21 }
