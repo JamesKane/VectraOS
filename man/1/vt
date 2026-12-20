@@ -23,6 +23,9 @@ What is typed in the window is edited and echoed by `vt` itself, a line at a tim
 There is no pty, and no note: a typed ^C or Delete is a character like another.
 When `rc` has ended, the screen stays in the window.
 
+Where its namespace has the plumber at `/svc/plumber` (plumber(4)), `vt` reads its `edit` port: a file plumbed there, such as a text document opened in tracker(4), is shown on the screen as cat(1) would print it, after a line naming it, at most its first 64 KiB.
+It is shown, not edited: `rc` does not see it.
+
 The screen is the part of xterm that programs use, through the DEC parser's states (TerminalCore): the C0 controls BEL, BS, HT, LF, VT, FF and CR; ESC's 7, 8, D, E, H, M and c; CSI's cursor movements, erasing, inserting and deleting characters and lines, scrolling, the scroll region, tab stops and the modes IRM and LNM; DEC's modes 1 (cursor keys), 6 (origin), 7 (wrap), 25 (cursor), 47, 1047 and 1049 (the alternate screen) and 2004 (paste); SGR's attributes and colours, 16 from the theme's roles `term.0` to `term.15`, xterm's 256 and 24-bit; DSR 5 and 6 and DA, answered; and OSC 0 and 2 (the title) and 7 (the program's directory).
 Anything else is parsed and dropped, DCS strings among it.
 Of the attributes, underline, inverse and hidden change what is drawn; bold, dim, italic, blink and strike are kept but drawn plain.
@@ -30,7 +33,7 @@ Lines scrolled off the top are kept as scrollback, which the wheel and the bar s
 
 # SEE ALSO
 
-rc(1), plumb(1), theme(6), kit(2)
+rc(1), plumb(1), plumber(4), tracker(4), theme(6), kit(2)
 
 # BUGS
 
@@ -38,3 +41,4 @@ The line a user types is edited by `vt` itself (Backspace only; no history or cu
 The program isn't told of a new size; with no pty there is no SIGWINCH.
 The theme is the one in force when `vt` started.
 The mouse isn't reported to the program, and there is no reflow of wrapped lines on a resize.
+A document shown from the plumber is written among `rc`'s output, and the window is not brought forward; with no `vt` running, a document opened goes nowhere.

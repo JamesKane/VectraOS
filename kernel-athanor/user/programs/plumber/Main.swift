@@ -1,7 +1,8 @@
 // [BM] plumber: Plan 9's plumber(4) over a Node tree: `send` takes a message and the rules choose its port; `rules` shows the rules and a write adds
 // more; a file for each port the rules name, where a read waits for the next message and each session has its own copy. The routing is the
-// Plumber library's (services/plumber/lib, the same sources Croi's build compiles). There is nothing here to start a client program with yet: a rule
-// whose port has no reader and whose action starts a program is refused (the write to `send` fails).
+// Plumber library's (services/plumber/lib, the same sources Croi's build compiles). The rules' isfile and isdir stat the path through the
+// plumber's namespace, the mounts its manifest gives it. There is nothing here to start a client program with yet: a rule whose port has no
+// reader and whose action starts a program is refused (the write to `send` fails).
 import IPC
 import Node
 import Plumber
@@ -10,16 +11,33 @@ final class Ports { var list: [(name: String, node: TreeNode)] = [] }
 
 func say(_ text: String) { Log.write("athanor: plumber: " + text + "\n") }
 
+/// What a path names in the namespace: a file, a directory, or nil if nothing (or a service, or outside every mount).
+func kind(_ ns: Namespace, _ path: String) -> Rules.FileKind? {
+    guard let s = try? ns.stat(path, fields: 0) else { return nil }
+    switch s.qid.kind {
+    case .file: return .file
+    case .directory: return .directory
+    case .service: return nil
+    }
+}
+
 @_cdecl("user_main")
 public func userMain(_ startup: UInt64, _ unused: UInt64) {
     do throws(Status) {
         var started = try Startup.run(at: startup)
         guard let endpoint = started.take(HandleType.user0) else { throw Status.invalid }
+        let ns = Namespace()
+        var i = 0
+        while i < started.names.count {
+            if let h = started.take(HandleType.nsDir, argument: UInt32(i)) { try? ns.mount(h, at: started.names[i]) }
+            i += 1
+        }
         let tree = Tree()
         let view = tree.makeView()
         let plumber: Plumber
         do throws(RuleError) {
-            plumber = try Plumber(rules: Rules.defaults, host: PlumberHost(start: { _, _ in "no programs to start from here" }))
+            plumber = try Plumber(rules: Rules.defaults,
+                                  host: PlumberHost(files: { kind(ns, $0) }, start: { _, _ in "no programs to start from here" }))
         } catch { say("its own rules: \(error.description)"); Process.exit(0xe001) }
         let ports = Ports()
         func addPorts(_ view: TreeView) {

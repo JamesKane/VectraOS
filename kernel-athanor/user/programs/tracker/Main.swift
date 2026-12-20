@@ -166,7 +166,7 @@ final class Search: @unchecked Sendable {
 }
 
 /// What the test asks of the plumber, in order.
-enum Phase { case find, waitFind, folder, waitFolder, done }
+enum Phase { case find, waitFind, folder, waitFolder, document, done }
 
 final class Host: TrackerHost {
   let ns: Namespace
@@ -320,6 +320,7 @@ final class Host: TrackerHost {
     switch phase {
     case .find: if send(type: "tracker/find", data: "find") { phase = .waitFind }
     case .folder: if send(type: "text", data: "/data/home") { phase = .waitFolder }
+    case .document: openDocument()
     default: break
     }
   }
@@ -337,7 +338,22 @@ final class Host: TrackerHost {
       if once("opened folder \(f.path), \(n) entries") {
         let recent = Recent.list(Recent.folders, ns)
         _ = once("recent folders \(recent.count) first \(recent.first ?? "")")
-        phase = .done
+        phase = .document
+      }
+    }
+  }
+
+  /// A document opened in the `home` folder's window, as a double-click opens it: the plumber sends it to its type's port. Tried again until the
+  /// plumber takes it (the port's reader may not have opened it yet).
+  func openDocument() {
+    for f in folders where f.app.loaded && f.path.utf8.elementsEqual("home".utf8) {
+      for e in f.app.folder.entries where e.name.utf8.elementsEqual("a.md".utf8) {
+        f.app.open(e)
+        if f.app.message == nil {
+          say("routed document home/\(e.name), \(e.type ?? "no type")")
+          phase = .done
+        }
+        return
       }
     }
   }

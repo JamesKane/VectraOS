@@ -2,7 +2,8 @@
 
 // vt: a terminal in a window (vt(1)): rc runs in a namespace of its own with this program's tree at /mnt/term, so what it writes to dev/cons is
 // shown on a screen (TerminalCore's) and what is typed in the window comes back to it a line at a time, echoed here, with Backspace to edit.
-// With arguments (`-c COMMAND`) they are rc's. When rc has ended its screen stays.
+// With arguments (`-c COMMAND`) they are rc's. When rc has ended its screen stays. With the plumber in its namespace it reads the `edit` port: a
+// document plumbed there (a text file opened from Tracker) is shown on the screen, a line naming it and then its text.
 
 import IPC
 import Kit
@@ -151,8 +152,36 @@ func run(_ started: inout Started) throws -> UInt64 {
     wake()
   }.release()
 
+  // The plumber's `edit` port, where the namespace has the plumber: a document plumbed there is shown on the screen, a line naming it and
+  // then its text, as cat(1) would print it.
+  let shown = Locked<(path: [UInt8], first: [UInt8])?>(nil)
+  if let cap = try? ns.connect("/svc/plumber/edit") {
+    let raw = cap.release()
+    _ = try Thread.spawn {
+      guard var port = try? NodeIPC.NodeClient(capability: Handle(raw: raw)) else { return }
+      while let bytes = try? port.read(offset: 0, max: 1 << 16) {
+        guard let path = plumbedData(bytes), let text = document(ns, path) else { continue }
+        model.deliver(terminalLines([0x0d, 0x0a] + path + [0x3a, 0x0a] + text + [0x0a]))
+        shown.withLock { $0 = (path, firstLine(text)) }
+        wake()
+      }
+    }.release()
+  }
+
   var checked = false, typedSeen = false
   session.afterFrame = {
+    if let s = shown.withLock({ $0 }) {
+      var sawPath = false, sawText = s.first.isEmpty
+      for r in 0..<model.screen.rows {
+        let row = Array(model.screen.text(row: r).utf8)
+        if contains(row, s.path) { sawPath = true }
+        if contains(row, s.first) { sawText = true }
+      }
+      if sawPath && sawText {
+        shown.withLock { $0 = nil }
+        Log.write("athanor: vt: opened " + String(decoding: s.path, as: UTF8.self) + "\n")
+      }
+    }
     if !typedSeen {
       for r in 0..<model.screen.rows where has(model.screen.text(row: r), "athanor-typed") {
         typedSeen = true
@@ -173,20 +202,75 @@ func run(_ started: inout Started) throws -> UInt64 {
   return 0
 }
 
-/// 1 for "/svc/windows", 2 for "/bootfs", 0 for any other name; compared by bytes.
+/// 1 for "/svc/windows" (vt's own), 2 for "/bootfs", "/data" and "/svc/plumber" (vt's and rc's), 0 for any other name (rc's); compared by bytes.
 func mountKind(_ name: String) -> Int {
   var bytes: [UInt8] = []
   for b in name.utf8 { bytes.append(b) }
   var k = 0
-  while k < 2 {
-    let want: StaticString = k == 0 ? "/svc/windows" : "/bootfs"
+  while k < 4 {
+    let want: StaticString = k == 0 ? "/svc/windows" : k == 1 ? "/bootfs" : k == 2 ? "/data" : "/svc/plumber"
     var same = want.utf8CodeUnitCount == bytes.count
     var j = 0
     while same && j < bytes.count { if want.utf8Start[j] != bytes[j] { same = false }; j += 1 }
-    if same { return k + 1 }
+    if same { return k == 0 ? 1 : 2 }
     k += 1
   }
   return 0
+}
+
+/// A plumb(6) message's data (after six lines), or nil if the bytes aren't one.
+func plumbedData(_ bytes: [UInt8]) -> [UInt8]? {
+  var lines = 0
+  var i = 0
+  while i < bytes.count && lines < 6 {
+    if bytes[i] == 0x0A { lines += 1 }
+    i += 1
+  }
+  return lines == 6 && i < bytes.count ? Array(bytes[i...]) : nil
+}
+
+/// A document's first 64 KiB, or nil if it can't be read.
+func document(_ ns: Namespace, _ path: [UInt8]) -> [UInt8]? {
+  guard var file = try? ns.open(String(decoding: path, as: UTF8.self)) else { return nil }
+  var out: [UInt8] = []
+  while out.count < 65536, let chunk = try? file.read(offset: UInt64(out.count), max: UInt32(65536 - out.count)), !chunk.isEmpty {
+    out += chunk
+  }
+  return out
+}
+
+/// Text for the screen: each line feed after a carriage return.
+func terminalLines(_ text: [UInt8]) -> [UInt8] {
+  var out: [UInt8] = []
+  out.reserveCapacity(text.count + text.count / 16)
+  for b in text {
+    if b == 0x0A, out.last != 0x0D { out.append(0x0D) }
+    out.append(b)
+  }
+  return out
+}
+
+/// A text's first line that isn't empty, at most 32 bytes of it.
+func firstLine(_ text: [UInt8]) -> [UInt8] {
+  for line in text.split(separator: 0x0A) {
+    var l = Array(line.prefix(32))
+    while l.last == 0x0D || l.last == 0x20 { l.removeLast() }
+    if !l.isEmpty { return l }
+  }
+  return []
+}
+
+func contains(_ t: [UInt8], _ n: [UInt8]) -> Bool {
+  if n.isEmpty { return true }
+  if t.count < n.count { return false }
+  var i = 0
+  while i + n.count <= t.count {
+    var j = 0
+    while j < n.count && t[i + j] == n[j] { j += 1 }
+    if j == n.count { return true }
+    i += 1
+  }
+  return false
 }
 
 func has(_ text: String, _ needle: StaticString) -> Bool {

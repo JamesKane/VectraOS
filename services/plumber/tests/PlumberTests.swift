@@ -95,7 +95,7 @@ func packed(_ data: String, type: String = "text", wdir: String = "/src", attrs:
   _ = try p.send(packed("hi"))
   #expect(g.take(4096) != nil)
   // A bad rule: its line counted across the whole set, the defaults first.
-  #expect(throws: RuleError(line: 43, message: "no verb was")) { try p.append(rules: "\ndata was here\n") }
+  #expect(throws: RuleError(line: 49, message: "no verb was")) { try p.append(rules: "\ndata was here\n") }
   #expect(p.portNames.last == "greet")  // kept
   #expect(p.open(port: "nowhere") == nil)
 }
@@ -131,4 +131,21 @@ func packed(_ data: String, type: String = "text", wdir: String = "/src", attrs:
   let r = try #require(Regex("(.)é+(€|😀)"))
   #expect(r.matchWhole("aéé😀")! == ["aéé😀", "a", "😀"])
   #expect(r.matchWhole("aée") == nil)
+}
+
+/// A document opened by its media type (Tracker's `text/markdown`) goes to
+/// `edit` as its whole path when it is a file, relative to `wdir` if not
+/// absolute; a name that is no file, or a folder, goes nowhere.
+@Test func aTextDocumentByItsTypeGoesToEdit() throws {
+  let files: (String) -> Rules.FileKind? = {
+    $0 == "/data/home/a.md" ? .file : $0 == "/data/home" ? .directory : nil
+  }
+  let p = try Plumber(rules: Rules.defaults, host: PlumberHost(files: files))
+  let edit = try #require(p.open(port: "edit"))
+  #expect(try p.send(packed("/data/home/a.md", type: "text/markdown", wdir: "/data/home")) == "edit")
+  #expect(RouteMessage(packed: edit.take(4096) ?? [])?.data == "/data/home/a.md")
+  #expect(try p.send(packed("a.md", type: "text/markdown", wdir: "/data/home")) == "edit")
+  #expect(RouteMessage(packed: edit.take(4096) ?? [])?.data == "/data/home/a.md")
+  #expect(throws: PlumbError.noRule) { try p.send(packed("/data/home/b.md", type: "text/markdown", wdir: "/")) }
+  #expect(throws: PlumbError.noRule) { try p.send(packed("/data/home", type: "text/plain", wdir: "/")) }
 }
