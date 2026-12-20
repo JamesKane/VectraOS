@@ -481,6 +481,14 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
     about 150 s on either arch under TCG). The boot now makes the frame table before it reads bootfs (bootfs may be anywhere); a stray LAPIC tick from
     the old kernel is ignored by the new. Not done: `vx remote boot` is untried against it, and a cpu session does not survive a warm boot (nothing
     reconnects).
+- Slice 4f done (branch at d2283099; arm64 and amd64 pass `vx test`), from a Fable design: Trap function 4 `TRACE(memory, hz)` turns on `core/Sample.swift`, which
+  writes each core's tick sample (kind 64, the interrupted thread's counter, its tid = domain index + 1 shifted 12 | thread) into that core's one-shot
+  ring of a trace(6) region the launcher made, so `kernel.trace` is the Memory's bytes as they are; `cap_info` on a Domain answers its index + 1 in r3. The
+  launcher serves `trace/ctl`, `trace/kernel.trace` and `trace/procs` (the programs it started and their executable segments in the boot image), and the
+  `trace` command (a `commands` name, as rc runs no scripts) drives it. `athanor-uefi-boot-trace` runs `trace 1 DIR pages 1` over the link and has
+  `vx trace print` and `vx trace profile` read it. Found on the way, and fixed: linkd sent a 9P message in one console write, which takes 4096 bytes, so
+  any write of the terminal's files over about 4000 bytes failed (`cp` of a 4 KiB file to `/mnt/term`). Only user threads are sampled (idle and kernel
+  time are not); the start's and stop's own sample keeps a recording of an idle machine from being empty.
 - Slice 8 begun (branch at the commit after d7f3cd5f): `vx ci` on the Mac passes everything but `host-test`: arm64 and amd64 builds and suites,
   `man`, `loc`, `risk`, `hardware` (the support list now names Athanor's tests; IOMMU, EL2, usb-storage, audio, soft video, KVM and rv64 rows are
   `planned`), and `vx` no longer builds a release tree (nothing to check until the debug/release split exists). `host-test` (`swift test`) fails: Kit and
