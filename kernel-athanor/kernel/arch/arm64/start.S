@@ -339,5 +339,7 @@ exception_common:
     mrs     x1, esr_el1
     mrs     x2, elr_el1
     mrs     x3, far_el1
+    mov     x4, x30                          // the faulting code's link register and frame pointer: a fault in a
+    mov     x5, x29                          // shared outlined helper is named by its caller (lr) and the chain (fp)
     bl      kernel_exception                 // does not return
     b       park
