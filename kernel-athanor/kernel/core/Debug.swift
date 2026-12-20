@@ -34,10 +34,16 @@ enum Debug {
             let t = Arena.data(arena(.thread), e.index)
             guard t != caller else { return SyscallResult(status: .invalid) }                        // a thread never operates on itself
             switch op {
-            case 2: return SyscallResult(status: .ok, r1: Thread.addStop(t, 1))
+            case 2:
+                let now = Thread.addStop(t, 1)
+                if Thread.state(t) == .running, Thread.lastCore(t) != Crucible.currentCore { Crucible.kick(Thread.lastCore(t)) }   // it parks at once, not at its slice's end
+                return SyscallResult(status: .ok, r1: now)
             case 3:
-                let now = Thread.addStop(t, -1)
-                if now == 0, Thread.blockedOn(t) == Scheduler.parked { _ = Scheduler.wake(t) }
+                Thread.lockStop(t)                                                                   // a core parking it holds this lock too
+                let now = Thread.addStopLocked(t, -1)
+                let parked = now == 0 && Thread.state(t) == .blocked && Thread.blockedOn(t) == Scheduler.parked
+                Thread.unlockStop(t)
+                if parked { _ = Scheduler.wake(t) }                                                  // a kill may wake it too: the claim decides
                 return SyscallResult(status: .ok, r1: now)
             default: return registers(t, set: op == 5, buffer: a2, words: a3, caller: caller, domain: domain)
             }
