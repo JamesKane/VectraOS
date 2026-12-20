@@ -61,6 +61,7 @@ radharc(4), radharc-shortcuts(5), master-stack(4), settings(2), preferences(4)
 
 # BUGS
 
+Athanor's images do not have chords.
 Keys don't repeat, so a held chord acts once.
 There is no preference app for the map yet; it is edited with `attr`.
 A chord pressed while the trusted prompt is up goes to the prompt, not to `chords`.

@@ -62,6 +62,7 @@ crash(6), crashd(8), system_powerctl(2), reboot(8)
 
 # BUGS
 
+Athanor's kernel keeps no crash log region and has no `croi.panic=` option; its panic record is panic(7)'s.
 The region survives only what leaves RAM alone.
 The Orange Pi 6 Plus's reset isn't one: its firmware runs again and RAM reads zero afterward, so a panic there leaves the console's report and nothing in the region.
 QEMU's reset (`system_reset`) and a warm boot keep RAM.

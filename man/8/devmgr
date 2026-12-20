@@ -224,6 +224,7 @@ An error that stops it begins `devmgr:`.
 
 # BUGS
 
+Athanor has no devmgr: the programs that drive devices find them through PCI themselves, with the lease they are given.
 Only PCI segment 0 is read through ECAM; another segment is a host driver's.
 A host driver's bus is read once: a device it finds later isn't bound.
 A function's interrupt is routed only if it is on the root bus; one behind a bridge has none.

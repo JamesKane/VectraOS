@@ -58,4 +58,5 @@ guide(6), intro(1), vx-man(1) on the dev machine
 
 # BUGS
 
+Athanor's images do not have man; the pages are read in guide(4), from the boot image.
 The width is always 80 columns: the terminal's own isn't known.

@@ -7,11 +7,11 @@ keys administration booting section boot entry bootentry bootorder uefi slot slo
 
 Section 8 holds what an administrator runs or configures: booting, the services that start the others, and the machine's devices.
 
-The loader boots croi, the kernel, from UEFI, with the boot image, bootfs, beside it.
-The kernel starts userboot, which starts launcher(8); the launcher starts every service bootfs's manifests name, and devmgr(8), one of them, starts the drivers.
-The console's shell, shell(8), is rc(1) on the keyboard and the screen.
+The loader boots the kernel from UEFI, with the boot image, bootfs, beside it.
+The kernel starts its first program, which starts launcher(4) after its checks; the launcher starts every service bootfs's manifests name, and each program that drives a device finds it through PCI itself.
+The shells are rc(1) in a vt(1) window and rc in a cpu(8) session.
 
-The kernel learns the machine from ACPI tables.
+The kernel learns the machine from ACPI tables (the devicetree paragraphs below are the loader's, for boards Athanor does not support).
 On RISC-V firmware that gives only a devicetree, as the Orange Pi RV2's U-Boot does, the loader first chooses the tree the machine runs on.
 The ESP's `dtb/` holds our own boards' trees, `dtb/`<vendor>`/`<board>`.dtb`, built from upstream's sources (vx-dtc(1)); the loader takes the one whose root `compatible` holds the firmware tree's first, or, for firmware that names only its SoC, the one a known firmware identity (its first `compatible` and its `model`) names.
 Into that tree it copies what only firmware knows: Ethernet nodes' `local-mac-address` and `mac-address` (and, where firmware's tree gives them none, for each node the tree's `/aliases` names `ethernet<N>`, the board's base address plus N from an ONIE TlvInfo EEPROM firmware keeps them in: the Orange Pi RV2's U-Boot reads them from an `atmel,24c02` on the K1's I2C and puts them in no tree, so the loader reads it too, polled, and the console says `network addresses from the board's EEPROM`), `/chosen`'s `kaslr-seed` and `rng-seed`, the root's `serial-number`, a CPU firmware disabled, and, if the tree has none, firmware's `reserved-memory`, less any range UEFI's memory map gives the kernel.
@@ -20,7 +20,7 @@ It says which: `devicetree: ours, dtb/spacemit/k1-orangepi-rv2.dtb (the firmware
 Then it makes the tables from that tree before it starts the kernel: a MADT with each enabled hart and the PLIC, an RHCT with the timebase, the harts' ISA string and their cache-block and MMU types, an SPCR for the `/chosen` console if it is a 16550, a hardware-reduced FADT and an empty DSDT.
 Where the tree lists only an ISA's base letters, the loader asks SBI for the core's vendor and architecture IDs and takes the extensions of a core it knows (the SpacemiT X60); otherwise the kernel's baseline check names what the tree leaves out.
 The loader says on the console which way it went: `acpi: made from the devicetree`, the harts, and where the ISA came from.
-It passes the tree itself on: the kernel copies it into the boot data unread, and says its size on its `ACPI:` line, and devmgr(8) reads the devices from it.
+It passes the tree itself on: the kernel copies it into the boot data unread, and says its size on its `ACPI:` line, and a device manager would read the devices from it.
 When firmware gives ACPI tables, any devicetree it also gives is not passed on.
 
 ## The boot entry
@@ -78,7 +78,7 @@ The trial's other states are changed by the running system through the esp servi
 
 # SEE ALSO
 
-launcher(8), devmgr(8), power(8), shell(8), manifest(6), update(8)
+launcher(4), launcher(8), vt(1), cpu(8), manifest(6), update(8)
 
 # BUGS
 
@@ -93,5 +93,5 @@ The slot record is one 16-byte write that the volume's driver is trusted to make
 The loader counts a trial's starts and not the time it runs: a trial that hangs stays so until something resets the machine.
 Only the kernel, bootfs and command line are in a slot; the loader file is shared, and a loader that fails to start is not rolled back.
 
-Tables made from a devicetree describe no PCI (no MCFG) and no devices beyond the console (the DSDT is empty); devmgr(8) finds the devices in the tree the boot data carries.
+Tables made from a devicetree describe no PCI (no MCFG) and no devices beyond the console (the DSDT is empty); a device manager would find the devices in the tree the boot data carries.
 A tree whose ISA string is longer than 2 KiB is refused.

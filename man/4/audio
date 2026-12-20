@@ -82,6 +82,7 @@ audio(3), audio-lease-lease(5), virtio-snd(3), audio-service-test(8)
 
 # BUGS
 
+Athanor has no audio service or class.
 A stream's rate changes by a fixed ratio only: there is no adaptive resampler between two devices' clocks, and a stream's format can't change once it has said `data`.
 There is no channel layout for more than two channels (the first two are played).
 Only the first device is used, and only for playback; there is no capture, no volume, and no usage or link.

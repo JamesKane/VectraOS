@@ -122,6 +122,7 @@ dial(2), ether(3), node(5), manifest(6), ndb(6), devmgr(8), ndb(8)
 
 # BUGS
 
+Athanor has no network stack: its images have no `/net`.
 There is one interface, on one device, and no loopback: a program can't call its own machine's address.
 `ipifc/clone`, `bind`, `unbind` and the router advertisement settings are refused, and so are routes but the default.
 UDP's `listen` takes no calls: an announced conversation without `headers` reads datagrams from anyone and can't write.

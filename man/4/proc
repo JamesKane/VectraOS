@@ -129,6 +129,7 @@ A write to `trace/ctl` fails for anything else than its two commands, a number o
 
 # BUGS
 
+Athanor has no proc: there is no `/proc/<pid>/*`, `/proc/cpu` or `/proc/memory`. The launcher's tree lists the services (launcher(4)), and ps(1) and kill(1) use it.
 Plan 9's `ns`, `fd`, `wait` and `mem` aren't served, and `regs` is read only: a debugger reads memory with process_read_memory(2) and writes registers with thread_write_state(2) through handles of its own, and `ctl` takes neither `stop` nor `start`: a process's namespace and descriptors live in the process, and the kernel keeps neither its children nor its start time, so real time reads 0, as do system time and the priorities.
 `args` is the name alone, for the same reason.
 

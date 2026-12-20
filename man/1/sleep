@@ -20,7 +20,7 @@ As with Plan 9's, a <time> that isn't a number waits for as much of it as is one
 Record the kernel's trace for two seconds:
 
 ```rc
-echo start >/proc/trace/ctl; sleep 2; echo stop >/proc/trace/ctl
+echo start >/svc/launcher/trace/ctl; sleep 2; echo stop >/svc/launcher/trace/ctl
 ```
 
 # SEE ALSO

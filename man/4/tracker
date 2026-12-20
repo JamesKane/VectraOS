@@ -1,7 +1,7 @@
 page tracker 4
 summary the spatial file manager, desktop, live queries and file chooser over /data
 names tracker tracker-test Tracker TrackerApp Folder FolderWindow QueryWindow ChooserView Volume
-src shell/tracker/Main.swift shell/tracker/tracker.manifest
+src kernel-athanor/user/programs/tracker/Main.swift shell/tracker/Main.swift shell/tracker/tracker.manifest
 src shell/tracker/lib/Values.swift shell/tracker/lib/Types.swift shell/tracker/lib/Folder.swift
 src shell/tracker/lib/Volume.swift shell/tracker/lib/Query.swift
 src shell/tracker/app/FolderWindow.swift shell/tracker/app/QueryWindow.swift
@@ -16,6 +16,8 @@ tracker
 ```
 
 # DESCRIPTION
+
+On Athanor `tracker` is one window on Taisce's volume (below, BUGS); the rest of this page is the program's design, of which only the folder window is built.
 
 `tracker` is the desktop's spatial file manager over Taisce's volume at `/data` (fs(4)), after Be's Tracker.
 Started by launcher(8) in the desktop's images, it opens `/data` itself as the desktop window — undecorated, beneath every other window — and one window for each folder or query opened from it.
@@ -73,3 +75,4 @@ fs(4), taisce(4), query(6), codecs(2), settings(2), kit(2), sdk(2), radharc(4), 
 It opens one window, on the data volume's root: folders, queries and the desktop open no more windows, there are no add-ons, and files are not routed to the plumber.
 The thread that feeds a window looks at its channel every 100 ms, and a folder's listing comes in batches, not as one shared memory.
 Dragging an icon moves it within its spatial canvas, not yet between two folder windows.
+On Athanor it adds no rules to the plumber and listens on no `folder` or `find` port, registers no file chooser provider, serves no `/svc/tracker/status` and has no desktop window; its mounts are Radharc's tree at `/svc/windows` and Taisce's at `/data`. Opening a folder or a query in it does nothing, and a file's route is the text `no plumber yet`.

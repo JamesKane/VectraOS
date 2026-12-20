@@ -1,6 +1,6 @@
 page rc 1
 summary the command interpreter
-src shell/rc/lib/Syntax.swift shell/rc/lib/Interpreter.swift shell/rc/lib/Arguments.swift shell/rc/lib/Environment.swift shell/rc/lib/Printer.swift shell/rc/native/System.swift shell/rc/native/Terminal.swift shell/rc/Main.swift
+src kernel-athanor/user/programs/rc/Main.swift shell/rc/lib/Syntax.swift shell/rc/lib/Interpreter.swift shell/rc/lib/Arguments.swift shell/rc/lib/Environment.swift shell/rc/lib/Printer.swift shell/rc/native/System.swift shell/rc/native/Terminal.swift shell/rc/Main.swift
 keys shell command interpreter script plan9 9front builtin cd whatis rfork pipe redirect glob variable function
 
 # SYNOPSIS
@@ -74,9 +74,9 @@ The rest of this page is in parts.
 
 These are choices of the design.
 
-- A program is a file of `rc`'s namespace that the server of the file will give as memory to run, and `rc` starts it in a job of its own; there is no `exec` that replaces `rc`, so `exec` runs its command and then ends `rc` with its status.
+- A program is a file of `rc`'s namespace that the server of the file will give as memory to run, and `rc` starts it in a domain of its own; there is no `exec` that replaces `rc`, so `exec` runs its command and then ends `rc` with its status.
 - The environment is the files of `/env`, not strings, when the system has them (see {The environment|#environment}).
-- Notes come from the terminal and through proc(4); there is no alarm (see {Notes and interrupts|#notes}).
+- Notes come from the terminal and through the launcher; there is no alarm (see {Notes and interrupts|#notes}).
 - `pwd`, `attr` and `time` are builtins, which 9front's `rc` does not have (its `time` is a program), and it has no `limit`, `umask` or `newpgrp` (see {Builtins|#builtins}).
 - The prompt, `$home` and `$path` are set by `rc` itself, since there is no rcmain (see {On the device|#device}).
 - A program started with `rc`'s own standard input, when that is not a terminal, finds it empty: `rc` keeps reading it itself.
@@ -409,9 +409,9 @@ On a terminal, `rc` also tells the terminal its directory when that has changed,
 
 A note is a named event that comes for `rc`.
 The names are those of the functions that handle it: `sigint`, `sigquit` and `sighup`, and `sigexit`, which is not a note but comes when `rc` ends.
-Whatever serves `rc`'s `/dev/cons` posts its interrupts to its note group, which `rc` and the programs it runs are in: on the console, kbdfs(4) posts `interrupt` for Delete; in a cpu session, cpu(8) posts `interrupt` for the terminal's ^C and `hangup` when the terminal goes; in a terminal window, terminal(1) posts `interrupt` for Delete and `hangup` when the window closes.
+On this system nothing posts a note to `rc`: what serves its `/dev/cons` (vt(1), the cpu link, cpu(8)) passes a typed Delete or ^C as a character, and kill(1) asks the launcher to end a service's domain (launcher(4)), not to post a note.
 A note ends the programs that do not take notes, and comes to `rc` as `sigint` for `interrupt`, `sighup` for `hangup` and `sigquit` for `quit`, which `rc` takes between two commands.
-A note posted to `rc` through proc(4), as kill(1) posts one, comes the same way; there is no alarm.
+The functions `sigint`, `sigquit` and `sighup` are kept for a system that posts the notes; there is no alarm.
 
 When a note comes:
 
@@ -440,21 +440,18 @@ The system starts the interpreter with its name, the argument on the `#!` line i
 On this system `rc` starts a program named by a path `/bin/NAME` (or by NAME, found through `$path`) from the boot image's `athanor/NAME`, or else from the file `/data/bin/NAME` on the data volume, which it reads and loads into a domain of its own; a program there is a file like any other, copied in with `cp`.
 `rfork N` takes it away.
 
-A program is given each of `rc`'s descriptors for it (0 to 2, and others a redirection or `<{}` made), as rings, up to a fixed number.
-`rc` starts it in its job, with `rc`'s namespace, with its arguments (argument 0 as written), and with the environment.
-It is given a job of its own, under `rc`'s, to start programs in, as `rc` and vt(1) do.
+A program is started in a domain of its own, with `rc`'s namespace and its arguments (argument 0 as written); it is not given `rc`'s descriptors or environment (see BUGS).
 If it is not found, `rc` prints `name: not found` and sets `not found`.
 When it ends, its exit string is the status (see `$status`).
 
-The commands on the device besides the builtins are ls(1), cat(1), cp(1), mv(1), rm(1), mkdir(1), touch(1) and man(1).
+The commands on the device besides the builtins are ls(1), cat(1), cp(1), mv(1), rm(1), mkdir(1) and touch(1), with sleep(1), ps(1), kill(1), start(1), reboot(1), poweroff(1), log(1), date(1), plumb(1) and trace(8) beside them, as one program in the boot image under each name.
 
 @node device On the device
 
-On the device `rc` is started with a parent's descriptors 0 to 2 (or the debuglog alone), or with none, and a job to start programs in.
+On the device `rc` is started by the launcher, vt(1) or the cpu link, with the mounts it is given and its arguments: `-c` and a command, a script file, or none.
 Started with no descriptors and a `/dev/cons` in its namespace, `rc` opens `/dev/cons` as its terminal: it reads typed lines from it, a line a read and an empty read the end of input, and its output and its programs' go to it.
-The console's shell is one (the `shell` service, shell(8), on kbdfs's `/dev/cons`), a cpu session's `rc` another (cpu(8), on the remote terminal's), and a terminal window's a third (terminal(1), on the window's).
+A cpu session's `rc` is one (cpu(8), on the remote terminal's), and a vt(1) window's another (on the window's).
 There is no pty: the terminal edits its lines and echoes them.
-Without the job it prints a message and exits.
 
 Where Plan 9's rcmain would set them, `rc` sets `$home` to `/` if unset, `$path` to `. /bin`, `$prompt` to a percent sign and a space, with a tab for a continuation line, and `$ifs` to space, tab and newline.
 `rc` has no rcmain: `-m` takes an argument and does nothing.
@@ -489,7 +486,7 @@ hello
 
 # SEE ALSO
 
-ls(1), cat(1), cp(1), mkdir(1), mv(1), rm(1), touch(1), man(1), terminal(1), settings(2)
+ls(1), cat(1), cp(1), mkdir(1), mv(1), rm(1), touch(1), settings(2)
 
 # DIAGNOSTICS
 
@@ -510,5 +507,8 @@ Where it is not 9front's:
 - A foreground program that does not have the terminal is not killed by ^C, and a hangup races the end of `rc`'s input, so `sighup` may not run.
 - Input at the terminal has no line editing or history of `rc`'s own, and `$prompt` is not taken from the environment.
 - A program that is given `rc`'s own standard input when that is not a terminal reads nothing.
-- Few commands exist: `test`, `read`, `grep`, `sed`, `wc`, `sort`, `tail`, `tr`, `date`, `ns` and `mount` are not on the device.
+- Few commands exist: `test`, `read`, `grep`, `sed`, `wc`, `sort`, `tail`, `tr`, `ns` and `mount` are not on the device.
 - A redirection to a file keeps what is written and puts it in the file when the stream closes (after the command), so a program that reads the file while the command runs sees only what was there before. `>` empties the file when it opens and `>>` adds to the end; a file is made if it is not there. A service without fids (the data volume) is read by walking to the file on each read.
+- A pipe is kept in memory: a stage writes all its output before the next reads it. A file can't be opened to read and write at once, and no file attributes can be read or set.
+- A program is started with `rc`'s mounts and arguments only: it is not given `rc`'s environment, its descriptors or its current directory.
+- The terminal is read a line a time, so a command that goes over several lines is not read.

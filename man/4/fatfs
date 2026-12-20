@@ -30,7 +30,7 @@ A listing gives each entry's name, size (a directory's is 0) and modification ti
 A name that FAT can't hold (one with `"*/:<>?\|` or a control character, or ending in a space or a period) fails with `bad name`; one that is there already, with `file already exists`; a directory with entries, removing it, `directory not empty`.
 A volume with no room fails a write or a create with `i/o error`, the bytes that fitted in the steps before kept; a file past 4 GiB less one byte, `invalid`; a file with the read-only attribute, or any change on a `--read-only` volume, `permission denied`.
 A write at an offset past the end of the file makes the gap zeros.
-A file's channel keeps no size of its own: another channel's write shows in it.
+An open file keeps no size of its own: another open file's write shows in it.
 
 A new file's time is the system's clock (time(4)), which counts from boot while nothing sets it; FAT's earliest is 1980.
 

@@ -117,6 +117,7 @@ dial(2), ip(4), ndb(6), manifest(6)
 
 # BUGS
 
+Athanor has no cs, dns or network stack.
 dns only resolves: it serves no zones and answers no other machine's queries, it asks from no root servers when it has no name server, and it checks no signatures (DNSSEC).
 QEMU's restricted network gives no name server, so in the boot tests dns can only fail.
 A failure is a code, not Plan 9's error text, so dial(2) says why in the code's words.

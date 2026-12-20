@@ -66,6 +66,7 @@ devmgr(8), board-test(8), reboot(8), manifest(6), scmi(3), k1-tsensor(3), k1-sys
 
 # BUGS
 
+Athanor has no power service, no CPU performance control and no thermal zones.
 Every CPU is at its highest level unless a zone is hot: there is no governor that lowers an idle CPU's clock, and no frequency floor: a step for heat can leave less of a CPU than its admitted deadline work needs.
 The kernel is given one figure for every CPU, the slowest's, as power doesn't know which of the kernel's CPUs is which of devmgr's: where core types differ, the others' budgets are stretched more than they need.
 Every CPU moves together, whichever zone is hot; `_PSD`'s domains are read but not used, nor `_TC1`, `_TC2` or `_TSP`.
