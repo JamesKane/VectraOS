@@ -28,6 +28,10 @@ Otherwise the context's threads together run at most `budget` ticks each `period
 The budget is made whole when a core next picks one of its threads at or after the period's end; the period starts at the first run.
 The handle has BIND (threads may be bound to it), INSPECT (`sched` INFO), MANAGE (`sched` CONFIGURE), GRANT and DESTROY.
 
+Priorities are kept per core, not across the machine.
+Each core has its own queue and runs the highest-priority thread on it; a thread started or woken is queued on one core (the one it last ran on while that is idle, else the least loaded), and if it outranks what that core runs, that core switches to it at once.
+A thread queued on a busy core may wait there while another core runs something less important, until its turn comes or a core with an empty queue takes it: a core that runs out of work takes the last-queued thread of the highest priority from the busiest core.
+
 `sched` (`ATH_CALL_SCHED`, written `ath_sched` here to keep it apart from the C library's sched(2)) is one call for the family, its first argument the operation.
 CONFIGURE sets every value of a context at once: `w1` is kind | priority << 8 | quantum << 32 and `w2` is budget | period << 32, the same words INFO returns, so a program reads, changes and writes back; bits 16 to 31 of `w1` are zero.
 It needs MANAGE.

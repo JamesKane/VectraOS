@@ -4,7 +4,7 @@
 // Words: 0 state, 1 domain record, 2 scheduling-context record, 3 next and 4 prev (the run queue's circular links), 5 last core,
 // 6 blockedOn (what it waits on: kind | index | generation), 7 waitSerial, 8 saved (10 §6.1: whether the registers are the thread's
 // own to read), 9 slice (ticks left of the slice it was given), 10 the core it runs on, 11 exit code, 16.. registers; 144..149 the deadline
-// queue's links, the run queue's level and the slice's context (below).
+// queue's links, the run queue's level and the slice's context (below); 150 the wake claim, 151 the stop count's lock.
 
 enum ThreadState: UInt64 { case created = 0, ready, running, blocked, exited }
 
@@ -22,6 +22,7 @@ enum Thread {
         Crucible.writeWord(t + wDomain * 8, domain); Crucible.writeWord(t + wSched * 8, sched)
         Crucible.writeWord(t + wLast * 8, UInt64(core))
         Crucible.writeWord(t + wTls * 8, tls)
+        Crucible.writeWord(t + wClaim * 8, 0); Crucible.writeWord(t + wStopLock * 8, 0)
         Crucible.initFrame(t + regs * 8, entry: entry, sp: sp, arg: arg)
         Crucible.initFP(fpArea(t))
         return t
@@ -33,8 +34,17 @@ enum Thread {
         if s == .created || s == .exited || s == .blocked { FrameTable.free(t) }
     }
 
-    static func state(_ t: UInt64) -> ThreadState { ThreadState(rawValue: Crucible.readWord(t + wState * 8)) ?? .exited }
-    static func setState(_ t: UInt64, _ s: ThreadState) { Crucible.writeWord(t + wState * 8, s.rawValue) }
+    /// The state is read and written sequentially consistent: a kill stores its mark and then reads the state, a thread that blocks stores
+    /// the state and then reads the mark, so at least one of them sees the other (ThreadKill.swift).
+    static func state(_ t: UInt64) -> ThreadState { ThreadState(rawValue: unsafe NativeWorld.load(Crucible.pointer(t + wState * 8), .seqCst)) ?? .exited }
+    static func setState(_ t: UInt64, _ s: ThreadState) { unsafe NativeWorld.store(Crucible.pointer(t + wState * 8), s.rawValue, .seqCst) }
+    /// The wake claim (word 150): 0 while the thread waits for someone to make it runnable (created, blocked, parked), 1 from the moment one
+    /// does. A wake, a start, a kill of a created thread and a parking core that changes its mind each `claim`, and only the one that takes it
+    /// from 0 acts, so a thread is never queued twice however many cores try at once. Cleared (`unclaim`) before the state says blocked.
+    static func claim(_ t: UInt64) -> Bool { unsafe NativeWorld.exchange(Crucible.pointer(t + wClaim * 8), 1, .seqCst) == 0 }
+    static func unclaim(_ t: UInt64) { unsafe NativeWorld.store(Crucible.pointer(t + wClaim * 8), 0, .seqCst) }
+    static func claimed(_ t: UInt64) -> Bool { Crucible.readWord(t + wClaim * 8) != 0 }
+    private static let wClaim: UInt64 = 150, wStopLock: UInt64 = 151
     static func domain(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wDomain * 8) }
     static func sched(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wSched * 8) }
     /// sched BIND: the thread's context from now on (the scheduler moves a queued thread; Scheduler.bind).
@@ -43,8 +53,8 @@ enum Thread {
     static func setNext(_ t: UInt64, _ v: UInt64) { Crucible.writeWord(t + wNext * 8, v) }
     static func prev(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wPrev * 8) }
     static func setPrev(_ t: UInt64, _ v: UInt64) { Crucible.writeWord(t + wPrev * 8, v) }
-    static func lastCore(_ t: UInt64) -> Int { Int(Crucible.readWord(t + wLast * 8)) }
-    static func setLastCore(_ t: UInt64, _ c: Int) { Crucible.writeWord(t + wLast * 8, UInt64(c)) }
+    static func lastCore(_ t: UInt64) -> Int { Int(unsafe NativeWorld.load(Crucible.pointer(t + wLast * 8), .acquire)) }
+    static func setLastCore(_ t: UInt64, _ c: Int) { unsafe NativeWorld.store(Crucible.pointer(t + wLast * 8), UInt64(c), .release) }
     static func slice(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wSlice * 8) }
     static func setSlice(_ t: UInt64, _ v: UInt64) { Crucible.writeWord(t + wSlice * 8, v) }
     static func blockedOn(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wBlockedOn * 8) }
@@ -82,22 +92,37 @@ enum Thread {
     /// Words 192 on hold the thread's FP/SIMD state (a page frame is 4 KiB, so the area is 16-aligned).
     static func fpArea(_ t: UInt64) -> UInt64 { t + 192 * 8 }
     /// The debugger's stops on the thread (10 section 3): while it is above zero the thread is parked instead of run.
-    static func stopCount(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wStop * 8) }
-    /// Adds `by` (1 or -1, never below zero); the new count.
+    /// Read sequentially consistent: a core that parks the thread stores the state, then reads the count; a resume stores the count, then
+    /// reads the state (Scheduler.pickNext, Debug).
+    static func stopCount(_ t: UInt64) -> UInt64 { unsafe NativeWorld.load(Crucible.pointer(t + wStop * 8), .seqCst) }
+    /// Adds `by` (1 or -1, never below zero); the new count. Two debuggers on two cores: the count's own lock (word 151, a leaf) makes the
+    /// read and the write one step.
     static func addStop(_ t: UInt64, _ by: Int) -> UInt64 {
-        let n = stopCount(t)
-        let v = by < 0 ? (n > 0 ? n - 1 : 0) : n + 1
-        Crucible.writeWord(t + wStop * 8, v)
+        lockStop(t)
+        let v = addStopLocked(t, by)
+        unlockStop(t)
         return v
     }
+    /// The same, under `lockStop` (a resume decides under it whether the thread it ends the last stop of is parked).
+    static func addStopLocked(_ t: UInt64, _ by: Int) -> UInt64 {
+        let n = Crucible.readWord(t + wStop * 8)
+        let v = by < 0 ? (n > 0 ? n - 1 : 0) : n + 1
+        unsafe NativeWorld.store(Crucible.pointer(t + wStop * 8), v, .seqCst)
+        return v
+    }
+    /// The stop count's lock: a core parks a stopped thread under it, and a resume reads the parking under it, so the last resume and
+    /// the parking cannot pass each other (a leaf: after a core's lock, never before one).
+    static func lockStop(_ t: UInt64) { unsafe CoreWorld.lock(Crucible.pointer(t + wStopLock * 8)) }
+    static func unlockStop(_ t: UInt64) { unsafe CoreWorld.unlock(Crucible.pointer(t + wStopLock * 8)) }
     /// The call (number + 1) the thread is blocked in, for CallStatuses: its status is noted as the thread runs again. 0: none.
     static func pendingCall(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wPendingCall * 8) }
     static func setPendingCall(_ t: UInt64, _ v: UInt64) { Crucible.writeWord(t + wPendingCall * 8, v) }
     /// The thread pointer the kernel loads whenever the thread is switched in (thread_create's last argument).
     static func tls(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wTls * 8) }
     /// Set by a kill: the thread ends at its next entry to the kernel, or is discarded when a core picks it (it never runs again).
-    static func killed(_ t: UInt64) -> Bool { Crucible.readWord(t + wKilled * 8) != 0 }
-    static func setKilled(_ t: UInt64) { Crucible.writeWord(t + wKilled * 8, 1) }
+    /// Sequentially consistent, against the state (see `state`).
+    static func killed(_ t: UInt64) -> Bool { unsafe NativeWorld.load(Crucible.pointer(t + wKilled * 8), .seqCst) != 0 }
+    static func setKilled(_ t: UInt64) { unsafe NativeWorld.store(Crucible.pointer(t + wKilled * 8), 1, .seqCst) }
     /// Set while the thread's call is a fault the kernel made for it (slice 8c): a failed call ends its domain instead of giving it a status.
     static func faultCall(_ t: UInt64) -> Bool { Crucible.readWord(t + 62 * 8) != 0 }
     static func setFaultCall(_ t: UInt64, _ v: Bool) { Crucible.writeWord(t + 62 * 8, v ? 1 : 0) }

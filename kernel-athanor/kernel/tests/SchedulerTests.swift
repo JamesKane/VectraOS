@@ -181,5 +181,82 @@ extension Core {
             #expect(SchedContext.create(kind: .fixed, priority: 1, quantum: 1, budget: 5, period: 0) == nil)     // a budget needs a period
             #expect(SchedContext.create(kind: .fixed, priority: 1, quantum: 1 << 32, budget: 0, period: 0) == nil)   // below 2^32 ticks
         }
+
+        /// Two cores wake one blocked thread at once (its waker, and a kill or a resume that cannot know the waker came first): it is
+        /// queued once, every time.
+        @Test func twoWakesAtOnceQueueAThreadOnce() throws {
+            let d = Self.world(); let t = Self.thread(d)
+            Cores.touchFreeFrames()
+            let wins: UInt64 = 0x3f00_1000
+            Crucible.writeWord(wins, 0)
+            Scheduler.enqueue(t, on: 0)
+            var core = 0
+            Crucible.hostCore = 0
+            #expect(Scheduler.pickNext(0) == t)
+            var rounds = 0, bad = 0
+            while rounds < 2000 {
+                Scheduler.leave(core, requeue: false, ticks: 0)                                    // it blocks where it ran
+                Crucible.writeWord(wins, 0)
+                Cores.two { _ in if Scheduler.wake(t) { Cores.count(wins) } }
+                var queued: UInt64 = 0, c = 0
+                while c < Scheduler.coreCount { queued += Scheduler.queued(c); c += 1 }
+                if Crucible.readWord(wins) != 1 || queued != 1 { bad += 1; break }
+                core = Thread.lastCore(t)
+                if Scheduler.pickNext(core) != t { bad += 1; break }
+                rounds += 1
+            }
+            #expect(bad == 0 && rounds == 2000)
+        }
+
+        /// A core whose queue is empty takes the tail of the highest level of a busy core with a queue (the thread that would run there
+        /// last); an idle core's queue is left alone (it was kicked and runs its own).
+        @Test func anEmptyCoreStealsFromABusyOneOnly() throws {
+            let d = Self.world()
+            let a = Self.thread(d, priority: 10), b = Self.thread(d, priority: 10)
+            Scheduler.enqueue(a, on: 0); Scheduler.enqueue(b, on: 0)                               // core 0 is idle: kicked, it runs them itself
+            Crucible.hostCore = 1
+            #expect(Scheduler.pickNext(1) == nil && Scheduler.stolen(0) == 0 && Scheduler.queued(0) == 2)
+            Crucible.hostCore = 0
+            #expect(Scheduler.pickNext(0) == a)                                                    // now core 0 is busy, with b queued
+            let hi1 = Self.thread(d, priority: 12), hi2 = Self.thread(d, priority: 12), lo = Self.thread(d, priority: 3)
+            for t in [hi1, hi2, lo] { Scheduler.enqueue(t, on: 0) }
+            Crucible.hostCore = 1
+            #expect(Scheduler.pickNext(1) == hi2)                                                  // the tail of core 0's highest level
+            #expect(Thread.lastCore(hi2) == 1 && Thread.state(hi2) == .running && Scheduler.stolen(0) == 1 && Scheduler.queued(0) == 3)
+            Crucible.hostCore = 0
+            Scheduler.leave(0, requeue: true, ticks: 5)                                            // core 0 goes on with what it kept
+            #expect(Scheduler.pickNext(0) == hi1)
+        }
+
+        /// A stolen thread goes through the pick like any other: one a kill marked while it was queued is discarded, never run.
+        @Test func aStolenKilledThreadIsDiscarded() throws {
+            let d = Self.world()
+            let run = Self.thread(d), doomed = Self.thread(d)
+            Scheduler.enqueue(run, on: 0); #expect(Scheduler.pickNext(0) == run)
+            Scheduler.enqueue(doomed, on: 0)
+            Thread.setKilled(doomed)
+            Crucible.hostCore = 1
+            #expect(Scheduler.pickNext(1) == nil && Thread.state(doomed) == .exited && Scheduler.stolen(0) == 1)
+        }
+
+        /// A start and a kill of one created thread on two cores at once: exactly one of them acts (it runs once, or ends once).
+        @Test func aStartAndAKillOfACreatedThreadRaceOnce() throws {
+            let d = Self.world()
+            Cores.touchFreeFrames()
+            let started: UInt64 = 0x3f00_1000
+            var rounds = 0, bad = 0
+            while rounds < 500 {
+                let t = Self.thread(d)
+                Crucible.writeWord(started, 0)
+                Cores.two { k in if k == 0 { if Scheduler.start(t) { Cores.count(started) } } else { Threads.kill(t) } }
+                let s = Thread.state(t)
+                if Crucible.readWord(started) == 1 {
+                    let c = Thread.lastCore(t)                                                     // queued: the pick discards it
+                    if s != .ready || Scheduler.pickNext(c) != nil || Thread.state(t) != .exited { bad += 1; break }
+                } else if s != .exited { bad += 1; break }
+                rounds += 1
+            }
+            #expect(bad == 0 && rounds == 500)
+        }
     }
 }
