@@ -14,6 +14,22 @@ func map(_ lease: borrowing Handle, _ phys: UInt64, _ length: UInt64) throws(Sta
     return at + (phys & 4095)
 }
 
+/// Waits until edu says its DMA is done (the run bit clear and its interrupt cause, 0x100, raised), then clears the cause and acks the Line. A Line can
+/// deliver an event with nothing behind it (a level interrupt the controller delivered once more as the previous one ended, while the device's cause is
+/// already clear): the device is what says the work is done, so such an event is acked and waited past, as any driver's handler does.
+func dmaDone(_ set: borrowing Handle, _ line: borrowing Handle, _ regs: UInt64) throws(Status) -> Bool {
+    while true {
+        var events = Events()
+        try WaitSet.wait(set, into: &events)
+        guard events.count == 1 else { return false }
+        if mmioRead32(regs + 0x98) & 1 == 0, mmioRead32(regs + 0x24) & 0x100 != 0 {
+            mmioWrite32(regs + 0x64, 0x100); try Line.ack(line)
+            return true
+        }
+        try Line.ack(line)                                                                  // not yet: unmask it, and the real one comes
+    }
+}
+
 func run() throws(Status) -> UInt64 {
     let rsdp = try Lease.rsdp()
     let lease = try Lease.root()
@@ -106,14 +122,10 @@ func run() throws(Status) -> UInt64 {
     while k < 64 { store8(at + k, k * 3 + 1); store8(at + 4096 + k, 0); k += 1 }
     mmioWrite64(regs + 0x80, pages.0); mmioWrite64(regs + 0x88, 0x40000); mmioWrite64(regs + 0x90, 64)
     mmioWrite64(regs + 0x98, 1 | 4)                                                          // RAM to the device, with an interrupt
-    events = Events(); try WaitSet.wait(set, into: &events)
-    guard events.count == 1 else { return 14 }
-    mmioWrite32(regs + 0x64, 0x100); try Line.ack(line)
+    guard try dmaDone(set, line, regs) else { return 14 }
     mmioWrite64(regs + 0x80, 0x40000); mmioWrite64(regs + 0x88, pages.1); mmioWrite64(regs + 0x90, 64)
     mmioWrite64(regs + 0x98, 1 | 2 | 4)                                                      // the device to RAM, with an interrupt
-    events = Events(); try WaitSet.wait(set, into: &events)
-    guard events.count == 1 else { return 15 }
-    mmioWrite32(regs + 0x64, 0x100); try Line.ack(line)
+    guard try dmaDone(set, line, regs) else { return 15 }
     k = 0
     while k < 64 { if load8(at + 4096 + k) != (k * 3 + 1) & 0xff { return 16 }; k += 1 }
     try Stream.detach(stream, memory, length: 8192)
