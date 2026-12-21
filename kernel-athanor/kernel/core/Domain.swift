@@ -9,8 +9,6 @@
 
 enum Domain {
     static let pageBytes: UInt64 = 4096
-    /// Frames of a domain's capability table: 8 hold 1022 handles.
-    static let capFrames: UInt64 = 8
     static var firstMappable: UInt64 { Crucible.userBase }       // the lowest granules stay unmapped (04 §3); the machine says where user space starts
     static let firstFrameEntries: UInt64 = 120
     /// A second frame (word 494 of the record) holds 128 more entries once a domain maps more than the first frame's 120.
@@ -64,8 +62,9 @@ enum Domain {
     /// A new domain: a record frame and an empty address space. Returns the record's address.
     static func create() -> UInt64? {
         guard let rec = FrameTable.alloc() else { return nil }
-        guard let table = FrameTable.allocRun(capFrames), CapTable.format(at: table, bytes: capFrames * 4096) != nil else { FrameTable.free(rec); return nil }
-        guard let root = Crucible.newRoot(tableFrame: { FrameTable.alloc() }) else { var k: UInt64 = 0; while k < capFrames { FrameTable.free(table + k * pageBytes); k += 1 }; FrameTable.free(rec); return nil }
+        guard let table = FrameTable.alloc() else { FrameTable.free(rec); return nil }        // the table's root; its other chunks come as it fills
+        CapTable.format(root: table)
+        guard let root = Crucible.newRoot(tableFrame: { FrameTable.alloc() }) else { FrameTable.free(table); FrameTable.free(rec); return nil }
         Crucible.writeWord(rec + wTable * 8, table)
         Crucible.writeWord(rec + wOverflow * 8, 0)
         var z: UInt64 = 493
@@ -76,7 +75,7 @@ enum Domain {
     }
 
     static func root(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wRoot * 8) }
-    /// The domain's capability table (a frame).
+    /// The domain's capability table (its root frame; CapTable adds the rest).
     static func capTable(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wTable * 8) }
     static func mappingCount(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wCount * 8) }
 
@@ -167,8 +166,8 @@ enum Domain {
 
     private static func freeRecord(_ rec: UInt64) {
         let table = capTable(rec)
-        var i: UInt64 = 0
-        while i < capFrames { FrameTable.free(table + i * pageBytes); i += 1 }
+        CapTable.releaseChunks(table)
+        FrameTable.free(table)
         let o = Crucible.readWord(rec + wOverflow * 8)
         if o != 0 { FrameTable.free(o) }
         FrameTable.free(rec)
