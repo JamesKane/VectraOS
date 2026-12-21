@@ -442,17 +442,19 @@ extension Crucible {
     /// The console's UART (the handoff's, COM1 on a PC), which only the kernel drives.
     static var consolePort: UInt64 { Handoff.isPresent ? Handoff.word(1) : 0x3f8 }
     private static let ioOpen: UInt64 = 104, ioClosed: UInt64 = 0xffff, ioWords: UInt64 = 1024
-    // A core's state (arch_ioport_state): word 0 the frame of the domain it runs (0: none), 1 the version its bitmap holds, 2 and 3 the bitmap's
+    // A core's state (arch_ioport_state): word 0 the slot of the domain it runs (0: none), 1 the version its bitmap holds, 2 and 3 the bitmap's
     // words [first, end) left open by it.
     private static func setMapBase(_ tss: UInt64, _ v: UInt64) { writeWord(tss + 96, readWord(tss + 96) & 0x0000_ffff_ffff_ffff | v << 48) }
 
-    /// The thread about to run belongs to a domain whose ranges frame is `frame` (0: none). The bitmap is rewritten only when it holds another
+    /// The thread about to run belongs to a domain whose record word `slot` names its ranges frame (`IoPorts.slot`; 0: no domain, kernel
+    /// work or idle). The core keeps the slot, so a refresh finds a frame the domain was given after the switch. The bitmap is rewritten only when it holds another
     /// version: the words the last one opened are closed, the new ranges opened. A frame being written (odd sequence) is waited for; its
     /// writer holds it for a bounded copy.
-    static func loadPorts(_ frame: UInt64) {
+    static func loadPorts(_ slot: UInt64) {
         let core = UInt64(currentCore)
         let st = arch_ioport_state(core), tss = arch_tss(core)
-        writeWord(st, frame)
+        writeWord(st, slot)
+        let frame = slot == 0 ? 0 : unsafe NativeWorld.load(pointer(slot), .acquire)
         guard frame != 0 else { setMapBase(tss, ioClosed); return }
         var ranges = InlineArray<16, UInt64>(repeating: 0)
         var n: UInt64 = 0, version: UInt64 = 0

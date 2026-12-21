@@ -103,7 +103,7 @@ enum Domain {
     /// A reap runs on the boot address space; the thread running on this core, which is returning to user mode, goes back to its own.
     static func reactivateRunning() {
         let running = Scheduler.current(Crucible.currentCore)
-        if running != 0, state(Thread.domain(running)) != 2 { Crucible.activate(Domain.root(Thread.domain(running))); Crucible.loadPorts(IoPorts.frame(Thread.domain(running))) }
+        if running != 0, state(Thread.domain(running)) != 2 { Crucible.activate(Domain.root(Thread.domain(running))); Crucible.loadPorts(IoPorts.slot(Thread.domain(running))) }
     }
 
     /// Pins slot `i` of an arena at whatever generation it holds, if its object is alive: a walk over an arena reads an object's record

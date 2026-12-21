@@ -56,7 +56,7 @@ extension Core {
             _ = KernelTests.makeOn0(rec, arg: 1)
             let f = FrameTable.alloc()!
             Crucible.hostCore = 0; Crucible.portsLoaded = 0
-            #expect(Kernel.begin(core: 0, frame: f) == .resume && Crucible.portsLoaded == IoPorts.frame(rec) && Crucible.portsLoaded != 0)
+            #expect(Kernel.begin(core: 0, frame: f) == .resume && Crucible.portsLoaded == IoPorts.slot(rec) && IoPorts.frame(rec) != 0)
         }
     }
 }

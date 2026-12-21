@@ -5,7 +5,7 @@
 //       `maxRanges` ranges (`limit` past them; a range it holds already is no new one). Ports the kernel drives itself (the console's
 //       UART, the reset register 0xCF9, the ACPI PM1a control register) are refused (`noRights`), as a window over memory is.
 //       `unsupported` on a machine without port I/O (arm64).
-// The kernel enforces it with the I/O permission bitmap of each core's TSS (Crucible amd64: `loadPorts`): a thread of a domain with ports runs
+// The kernel enforces it with the I/O permission bitmap of each core's TSS (Crucible amd64: `loadPorts`, given the record's `slot`): a thread of a domain with ports runs
 // with the bitmap open on its ranges, any other with the bitmap off (no I/O at all at CPL 3). A core keeps the ranges it last opened, so a
 // switch between threads of one domain, or to a domain with no ports, writes one 16-bit field; only a switch to another domain with ports
 // rewrites the bitmap (the words its old and new ranges touch: at most 8 KiB). A change to a domain's ranges asks every core to load it again
@@ -23,6 +23,9 @@ enum IoPorts {
     static let domainWord: UInt64 = 495
     nonisolated(unsafe) static var versions: UInt64 = 0
 
+    /// The address of the record's word that names its frame: what a core keeps for the domain it runs (`Crucible.loadPorts`), so a frame
+    /// made after the core loaded the domain is found when the change asks it to load again.
+    static func slot(_ rec: UInt64) -> UInt64 { rec + domainWord * 8 }
     static func frame(_ rec: UInt64) -> UInt64 { unsafe NativeWorld.load(Crucible.pointer(rec + domainWord * 8), .acquire) }
     static func count(_ f: UInt64) -> UInt64 { Crucible.readWord(f + wCount * 8) }
     static func range(_ f: UInt64, _ i: UInt64) -> (base: UInt64, count: UInt64, lease: UInt64) {

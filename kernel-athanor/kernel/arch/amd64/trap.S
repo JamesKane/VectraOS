@@ -392,7 +392,7 @@ percpu:
 tss:
     .skip   TSS_SIZE * MAX_CORES
 .balign 64
-ioport_state:                                // (core/IoPorts.swift) per core: the frame open, the version loaded, the bitmap words dirtied [first, end)
+ioport_state:                                // (core/IoPorts.swift) per core: the domain record's ports word it runs, the version loaded, the bitmap words dirtied [first, end)
     .skip   64 * MAX_CORES
 user_frame:
     .skip   22 * 8

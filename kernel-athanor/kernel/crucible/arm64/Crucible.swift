@@ -327,6 +327,6 @@ extension Crucible {
 extension Crucible {
     static var hasPorts: Bool { false }
     static var consolePort: UInt64 { 0 }
-    static func loadPorts(_ frame: UInt64) {}
+    static func loadPorts(_ slot: UInt64) {}
     static func portsChanged() {}
 }

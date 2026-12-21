@@ -205,6 +205,6 @@ extension Crucible {
     static var consolePort: UInt64 { 0x3f8 }
     nonisolated(unsafe) static var portsLoaded: UInt64 = 0
     nonisolated(unsafe) static var portsChanges = 0
-    static func loadPorts(_ frame: UInt64) { unsafe portsLoaded = frame }
+    static func loadPorts(_ slot: UInt64) { unsafe portsLoaded = slot }
     static func portsChanged() { unsafe portsChanges += 1 }
 }
