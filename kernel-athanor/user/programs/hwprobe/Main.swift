@@ -298,6 +298,14 @@ func run() throws(Status) -> UInt64 {
     guard (try? Stream.attach(s2, memory, length: 4096, addresses: list)) == nil else { return 36 }
     guard sys(Call.lease, 15, lease.raw).status == 0x03, sys(Call.lease, 15, set.raw).status == 0x03 else { return 37 }     // a lease or a set is not destroyed here
     Log.write("athanor: hwprobe: a line, a window and a stream were each destroyed alone, and the line's interrupt bound again\n")
+    // A lease derived with one vector of the root's budget: its first line takes it, a second is refused, and severing the child gives it back.
+    let rootHas = try Lease.state(lease).vectors
+    let one = try Lease.derive(lease, vectors: 1)
+    let bound = try Line.message(one, requester: device << 3, msix: false, count: 1)
+    guard (try? Line.message(one, requester: device << 3, msix: false, count: 1)) == nil, try Lease.state(one).vectors == 0 else { return 48 }
+    guard sys(Call.lease, 14, one.raw, device << 3, 0, 1, 0).status == 0x1a else { return 49 }                   // limit
+    guard sys(Call.lease, 9, one.raw, 1).status == 0, (try? Line.info(bound.line)) == nil, try Lease.state(lease).vectors == rootHas else { return 50 }
+    Log.write("athanor: hwprobe: a lease derived with one vector bound one line, was refused a second, and gave the vector back when it ended\n")
     guard try destroyedWindowFaults(lease, bar0: bar0, id: id) else { return 43 }
     Log.write("athanor: hwprobe: a mapped window was destroyed, and a touch of its page then faulted to the fault endpoint\n")
     mmioWrite32(found + msiAt, mmioRead32(found + msiAt) & ~0x1_0000)                         // MSI off (it outlives a warm boot), INTx back on for the wired line

@@ -45,6 +45,14 @@ Operation 12 TRAP(lease, mask) makes a Trap, a closed set of firmware functions 
 Function 4, TRACE(memory, hz), turns the kernel's sampler on into a Memory (every page present, with MAP_READ and MAP_WRITE) at `hz` samples a second on each CPU, and answers the number of CPUs; memory 0 turns it off and answers the same.
 A recording is laid out as trace(6) says, and the kernel holds the Memory until it is turned off.
 
+Each lease has a budget of line vectors: the root lease has all of the machine's 252.
+Operation 17 DERIVE(lease, vectors) returns a child lease over the same pages, with `vectors` of them carved out of the parent's budget; the parent needs MANAGE and to be held.
+A count of 0, or one left out, gives the child none, so a child that is to bind lines is given them by name and nothing drains its parent by omission.
+More than the parent's whole budget is `ATH_INVALID`, and more than it can spend now (its budget less what it carved out for its children and what its lines hold) `ATH_LIMIT`.
+A wired line spends one vector of the lease it is made from and a message line one a vector; past the budget LINE and MESSAGE answer `ATH_LIMIT`.
+A line's vectors come back when it is destroyed or its lease ends, and a child's whole budget comes back to its parent when the child is severed.
+The budget also bounds what a lease takes of arm64's ITS events and devices, each of which needs a vector.
+
 Operation 15 DESTROY(handle) ends one Window, Line or Stream before its lease ends (the handle needs DESTROY; any other kind is `ATH_INVALID`).
 Every handle to the object, in every domain, then answers `ATH_REVOKED`; a line's interrupt is released, so it can be bound again, and a stream's pins are dropped.
 A window is unmapped from every domain that mapped it, on every core, before the call returns, so a later touch of those pages is a page fault; a map of the window that races the call answers `ATH_REVOKED` and leaves nothing mapped.
@@ -52,8 +60,9 @@ A window, and a lease, also end when the domain that made them ends: a lease end
 
 A lease ends in order.
 Operation 9 END (needs DESTROY) begins it: the derived objects are revoked and the call answers `ATH_BUSY` until the holders are done.
-Operation 10 DONE (needs MANAGE) says a holder has finished, and operation 11 STATE reports 0 held, 1 quiescing or 2 clear.
+Operation 10 DONE (needs MANAGE) says a holder has finished, and operation 11 STATE reports 0 held, 1 quiescing or 2 clear, then the vectors the lease can still spend and its whole budget.
 A second END, or the GONE flag, severs the lease at once: what it made is destroyed, and its windows are unmapped from every domain.
+Severing a lease severs every lease derived from it, at any depth.
 Anything derived from a lease past held answers `ATH_REVOKED`.
 
 # SEE ALSO
@@ -74,10 +83,11 @@ An operation number the call does not have answers `ATH_INVALID`; there is none 
 There is no interrupt remapping: a device with MSI enabled can write any vector, to any core, so a message line confines nothing; nor does the kernel check that the requester id it is given is the function's.
 On arm64 the kernel drives one ITS, the MADT's first; functions whose IORT mappings reach another have no message interrupts.
 The loader keeps at most 128 root complex mappings, an SMMU between a root complex and its ITS group is followed one level deep, and an IORT that is malformed is read only as far as it is sound.
-The machine has 252 vectors for lines, wired and message together, and `ATH_LIMIT` answers past them; on arm64 there are 256 ITS events and device ids below the ITS's flat table.
+The machine has 252 vectors for lines, wired and message together, and `ATH_LIMIT` answers past them; every root lease has all of them, so holders of the root share one pool, and only derived leases are bounded; on arm64 there are 256 ITS events and device ids below the ITS's flat table.
 MSI takes one vector; a function that needs several uses MSI-X.
 A function whose MSI has no per-vector mask bits is masked by turning MSI off, and a message it raises meanwhile is lost, not held pending: its driver reads the device after unmasking.
 A line moves only when its holder steers it: the kernel neither follows the thread that waits on it nor balances lines across the cores.
 On amd64 a moved vector holds a vector of its old core as well, until it moves again or the line ends.
 Ending a window walks every domain's mappings, so its cost grows with the domains in the machine.
 A lease ends with its maker's domain, not with the domain of a holder it was granted to.
+A derived lease covers its parent's pages: only the vectors are divided.
