@@ -17,6 +17,8 @@ Priorities are per CPU: a wake of a higher-priority thread interrupts the CPU it
 A CPU interrupted while it runs a thread (another CPU kicking it, for a kill, a stop or a wake, or a device interrupt that may have woken a thread queued there) enters the kernel, which looks again at what that CPU should run, and runs a woken thread at once if it outranks the one that was running.
 A call that wakes a thread onto the caller's own CPU does the same as it returns.
 
+A line's interrupts are taken on the core it is steered to: the cores in turn when it is made, or the one its holder names with STEER (ath-lease(2)); the kernel does not move a line by itself.
+
 With `athanor.cores=N` on the kernel's command line only the first `N` CPUs (counting the boot CPU) run threads; the others only take the interrupts steered to them.
 A value of 0, or one at least the number of CPUs started, changes nothing.
 `athanor.cores=1` runs everything on the boot CPU, which is how a fault is tested for whether it needs more than one CPU.

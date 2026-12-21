@@ -218,12 +218,13 @@ enum Lines {
         Crucible.writeWord(rec + rNumber * 8, number); Crucible.writeWord(rec + rFlags * 8, 0)
         setEntry(e, pack(key: k, bit: 0, message: false, core: core, number: number), rec)
         setMapped(k, e + 1)
-        unlock()
+        // the controller is written under the lock, as fire, ack and steer write it: an IOAPIC's index and data registers are one pair
         if Crucible.lineConfigure(number, key: k, core: core, level: level, activeLow: activeLow) {
             Crucible.lineMask(number, key: k, masked: false)
+            unlock()
             return rec
         }
-        lock(); setMapped(k, 0); setEntry(e, 0, 0); unlock()
+        setMapped(k, 0); setEntry(e, 0, 0); unlock()
         FrameTable.free(rec)
         unsafe failure = .invalid
         return nil
