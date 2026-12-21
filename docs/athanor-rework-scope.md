@@ -569,6 +569,12 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   yet called by a boot). A wired line's controller is now configured under the Lines lock. Full `vx test arm64 amd64`: green, 125 s and
   134 s. Open: the kernel does not move lines by itself (following the consumer, balance, reserved cores deferred).
 
+- 2026-12-20, later: design questions Q38 and Q43 fixed (owner). Q38: ending a Window (DESTROY, lease end, its maker's domain ending)
+  unmaps it from every domain that mapped it before the call returns, through the one sever path (`Domain.severDevice`); a map racing
+  DESTROY is severed and answers `revoked`; a lease now ends with the domain that made it. Q43: a capability table is a root frame and up
+  to 8 chunk frames taken one at a time (1022 handles still); `domain_create` takes one frame, no contiguous run; `find` costs one load
+  more, under the lock it already took. Full `vx test arm64 amd64` at 18f64f93: green, 126 s and 121 s.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
