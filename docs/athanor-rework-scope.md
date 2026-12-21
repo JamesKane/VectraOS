@@ -575,6 +575,14 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   to 8 chunk frames taken one at a time (1022 handles still); `domain_create` takes one frame, no contiguous run; `find` costs one load
   more, under the lock it already took. Full `vx test arm64 amd64` at 18f64f93: green, 126 s and 121 s.
 
+- 2026-12-20, later still: design questions Q39 and Q40 fixed. Q39 (owner): a driver masks its own message vectors in the device
+  (`PCIBus.maskVector`: the MSI-X entry or MSI's per-vector mask, else MSI enable as a whole, losing messages meanwhile); the kernel has
+  no mask operation for message lines. hwprobe masks edu's vector, raises it, unmasks and checks the line counted exactly one. Q40: lease
+  op 17 DERIVE(lease, vectors) makes a child lease over the parent's pages with a vector count carved from the parent's (default none);
+  a wired line costs one vector, a message line one per vector, `limit` past the budget; vectors come back on DESTROY or the lease's end,
+  and a severed child returns its budget and severs what was derived from it. Open: every root lease holds all 252 vectors. Full
+  `vx test arm64 amd64` at 5a14ce7f: green, 126 s and 120 s.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
