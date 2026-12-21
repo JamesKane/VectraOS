@@ -602,6 +602,18 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   amd64` at 6d17b980: arm64 green 128 s; amd64 failed once on apps-test's "Inspector: raised to the top" (98 of 99), which passed alone on
   rerun and has no earlier failure on record. Open: no network stack, first namespace only, rge polled.
 
+- 2026-12-21, later still: Q44 (owner, from Fable's options) and the bus manager. Board probe: empty slots inside decoded buses read
+  all-ones, none stall, so the ECAM guard suffices. The loader hands the MCFG allocations over (handoff words 48-49); WINDOW answers
+  `noRights` for an ECAM bus no allocation decodes, guarded up to the last decoded bus at each base (all 256 at the Sky1's). DERIVE takes
+  a reserved range (0, 0 = the parent's). arm64: an SError from EL0 is a fault of the running thread (esb and DISR at entry where RAS is
+  present), and a core that stops taking ticks is reported by another, with its thread, domain and device windows, into the panic record
+  before the SBSA watchdog resets (seen on the board with a deliberate stall). Drivers no longer call ROOT: userboot for its probes, then
+  the launcher, hand each driver its functions' config and BAR Windows, Stream and Line from a lease derived for it, severed when it ends
+  (`user/pci/BusManager.swift`, man/3/pci); a manifest names devices with `device`/`framebuffer`, and no manifest grants HARDWARE. Only
+  the launcher, userboot and hwprobe hold the root. Board runs passed (reboot image). Full `vx test arm64 amd64` at 2567232f: green, 129 s
+  and 119 s. Open: nothing refreshes the board's SBSA watchdog outside the bench path, so a board boot resets about 30 s after the loader
+  arms it; a driver can still move its own BARs (Q32).
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
