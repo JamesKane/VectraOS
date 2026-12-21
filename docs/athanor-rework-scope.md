@@ -593,6 +593,15 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   118/118, smpstress 67/67, GOP framebuffer 1920x1080, launcher reboots to FreeBSD). Full `vx test arm64 amd64` at 4274c83b: green, 126 s
   and 121 s. Open: no board drivers (NVMe, RTL8126); a root lease can window an undecoded hole whose access stalls the machine.
 
+- 2026-12-21, later: board drivers (6d17b980). The PCIe SMMUv3 reads off (CR0 0, GBPA 0: bypass) at kernel entry under Athanor's boot,
+  so DMA needs no change and D12 holds. NVMe (`user/nvme/`): one admin and one I/O queue pair, MSI-X through lease op 14, read only on any
+  controller but QEMU's scratch disk (writes and changing admin commands refused in the library and by blkd); blkd serves NVMe as `sdN`
+  with the device's sector size. The ITS device table now covers every requester id below 65536 (the board's are above 8192). RTL8126
+  (`user/rge/`, Croi's chip code compiled in place): MAC, link state, a frame through the MAC's loopback; no network stack. Board run at
+  73032f0e: passed; both disks identified, GPT read over MSI-X; both NICs looped a frame, one link up at 1000 Mb/s. Full `vx test arm64
+  amd64` at 6d17b980: arm64 green 128 s; amd64 failed once on apps-test's "Inspector: raised to the top" (98 of 99), which passed alone on
+  rerun and has no earlier failure on record. Open: no network stack, first namespace only, rge polled.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
