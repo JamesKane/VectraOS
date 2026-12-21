@@ -650,6 +650,21 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   Open: one amd64 kernel panic (#UD, reported in `Domain.unmapPages`) in `athanor-uefi-boot-router`, seen once on the slice 1 branch with
   Q24 merged and not since; being chased on `athanor-unmap`. Slices 2a to 2c wait for it.
 
+- 2026-12-21, evening: **the copies are gone and slice 2a is merged (athanor 4aad98b7).** 1b6ec7df: the Athanor programs compile the
+  original Radharc library, fs, install, update, boot slot and disk sources (6,145 lines of copies deleted), the shared trees are build
+  dependencies (`kernel-athanor/user-sources.cmake`; an edit in `ui/` or `services/` did not rebuild them before), and install and disk
+  draw GUIDs from `CPRNG.draw`. 4aad98b7: one IPC in `system/ipc`, one wire and one macro generator; Croi's channel transport stays in
+  `system/ipc/host` for the host build. Settings and the fs client are the originals.
+  Not green: at 1b6ec7df arm64 passed 26 of 26 and amd64 failed 2 of 24 (a console line cut by another core's, fixed on `athanor-unmap`;
+  a power-off past its 60 s on a loaded Mac); no full suite has run at 4aad98b7.
+  Kernel faults, on `athanor-unmap`: the `unmapPages` panic is a domain's record freed during its reap (fixed there, f8034c70, with a host
+  test); a core spinning in `Domain.lockWatchers` from `WaitSets.close`, seen with and without that fix; a silent stop after a domain
+  kill, seen once with it. That branch is not merged until these are explained; slice 2b waits for it.
+  The owner's decisions for slice 3 (Fable's advice): `Client(channel:)` stays as it is and attaches on first use, a failure coming from the
+  first call; `takeChannel()` hands an attached session on inside its process, and in another process its first call fails; a native
+  `Channel.create` is an endpoint and a badge on it, one endpoint a pair; a one-way send may wait until its receiver takes it, so code
+  that relied on queueing is found and fixed. Slices 2c and 3 are in progress.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
