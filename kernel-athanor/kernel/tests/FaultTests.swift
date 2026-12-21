@@ -103,6 +103,22 @@ extension Core {
             #expect(KillTests.info(w, k2).state == 2)
         }
 
+        /// An SError from EL0 (the arm64 entry gives it as a fault with no address, not a translation, ESR's EC 0x2F): it reaches the fault
+        /// endpoint as any unfillable fault does, its syndrome intact, and with nothing bound it ends the domain, not the kernel.
+        @Test func anSErrorIsAFaultOfTheThreadThatRan() throws {
+            let w = IpcTests.world()
+            let k = KillTests.child(w)
+            #expect(KillTests.s(w, .faultBind, k.handle, w.badge) == 0)
+            Crucible.hostCore = k.core
+            #expect(Kernel.enter(core: k.core, cause: .fault(address: 0, write: false, translation: false, syndrome: 0xbe00_0000), frame: k.frame) == .idle)
+            let t = Self.take(w)
+            #expect(t.words[1] == 2 && t.words[2] == 0 && t.words[5] >> 26 == 0x2f && t.words[7] == 0)
+            #expect(Self.reply(w, t.token, tag: 2) == 0)                                                // the verdict: end the thread
+            let k2 = KillTests.child(w)                                                             // nothing bound
+            Crucible.hostCore = k2.core
+            #expect(Kernel.enter(core: k2.core, cause: .fault(address: 0, write: false, translation: false, syndrome: 0xbe00_0000), frame: k2.frame) == .idle)
+            #expect(KillTests.info(w, k2) == (2, Kernel.faultExit, 0))
+        }
         @Test func aFaultBypassesTheQueueLimit() throws {
             let w = IpcTests.world()
             guard case .entry(let e) = CapTable.find(Domain.capTable(w.dom), Handle(raw: w.endpoint), kind: nil, need: Rights(bits: 0)) else { Issue.record("endpoint"); return }

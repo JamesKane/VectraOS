@@ -63,7 +63,7 @@ public final class BusManager {
     public func grant(_ matches: [DeviceMatch], framebuffer: Bool, to domain: UInt64, into block: inout StartupBuilder) throws(Status) -> DeviceGrant {
         var g = DeviceGrant()
         if let pci { for f in pci.functions where f.header == 0 { for m in matches where m.matches(f) { g.functions.append(f); break } } }
-        let child = sys(Call.lease, 17, root, UInt64(g.functions.count))
+        let child = sys(Call.lease, 17, root, UInt64(g.functions.count), 0, 0)              // over the root's whole range: its windows are named below
         try child.check()
         g.lease = child.r1
         do throws(Status) {

@@ -20,16 +20,18 @@ With `athanor.panic.reset=1` on the command line a panic then asks firmware to r
 A boot that finds a record doesn't run the `athanor.panic=` test again, which is how that test ends in one reset and not a loop.
 
 A fault in a program is not a panic: the kernel ends its domain and the launcher (launcher(8)) records it.
+So is an SError a program's device access raised on arm64: it is a fault of the thread that ran (ath-domain(2)).
+A CPU that has stopped (watchdog(7)) is not a panic either, but its report is kept in the record as a panic's is, so the boot after the board's watchdog reset tells it.
 
 The kernel's command line (the loader's `croi/cmdline`) can ask for a panic, to show what it says: `athanor.panic=fatal` panics with a message and turns the machine off, `athanor.panic=fault` stores to an address nothing maps and so panics with an exception.
 Either happens at the end of the kernel's own start, before the first program.
 
 # SEE ALSO
 
-launcher(8), intro(7)
+launcher(8), intro(7), watchdog(7)
 
 # BUGS
 
-A core that spins with interrupts off hangs the machine without a word; the watchdog (watchdog(7)) reports from a timer, which such a core does not take.
+A core that spins with interrupts off is reported by another (watchdog(7)) only while it has a thread to run, and only on a machine with more than one CPU; otherwise it hangs the machine without a word.
 Without `athanor.panic.reset=1` an exception halts and does not reset, so a machine left alone stays halted.
 Only the system log's tail is kept: no registers beyond what the message prints, and no backtrace.

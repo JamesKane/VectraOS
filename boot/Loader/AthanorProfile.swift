@@ -25,13 +25,15 @@ private let athanorRam: UInt64 = 0x1_0000_0000
 private let athanorBlock: UInt64 = 0x4000_0000
 private let athanorMagic: UInt64 = 0x3152_4f4e_4854_4100  // "\0ATHNOR1"
 private let athanorMaxCores = 16
-/// The range table (handoff.h, words 12 and 13) sits in the handoff's 64 KiB, after its words: [0x11000, 0x7f000); the IORT's mappings
-/// (words 46 and 47) take the page after it.
+/// The range table (handoff.h, words 12 and 13) sits in the handoff's 64 KiB, after its words: [0x11000, 0x7e000); the MCFG's allocations
+/// (words 48 and 49) take the page after it, and the IORT's mappings (words 46 and 47) the last page.
 /// The command line (word 15) sits between the handoff's words and the range table.
 private let athanorCmdlineAt: UInt64 = 0x10200
 private let athanorCmdlineMax: UInt64 = 0x11000 - 0x10200 - 1
 private let athanorRangeTableAt: UInt64 = 0x11000
-private let athanorRangeTableBytes: UInt64 = 0x7f000 - 0x11000
+private let athanorRangeTableBytes: UInt64 = 0x7e000 - 0x11000
+private let athanorMcfgAt: UInt64 = 0x7e000
+private let athanorMcfgMax = 64
 private let athanorIortAt: UInt64 = 0x7f000
 private let athanorIortMax = 128
 
@@ -136,6 +138,34 @@ private struct Platform {
     return (count, summary)
 }
 
+#endif
+
+/// The MCFG's allocations (PCI Firmware 3.0 §4.1.2: 16 bytes each from offset 44), as the kernel's ECAM guard reads them (handoff.h, words
+/// 48 and 49): two words each from `at`, the base and segment | start bus << 16 | end bus << 24. At most `athanorMcfgMax`; how many there
+/// were, and how many were copied. Nil: no MCFG.
+@unsafe private func readMcfg(_ acpi: Acpi, into at: UInt64) -> (copied: Int, found: Int)? {
+    guard let mcfg = acpi.table("MCFG") else { return nil }
+    let out = unsafe UnsafeMutablePointer<UInt64>(bitPattern: UInt(at))!
+    return unsafe withTable(mcfg) { (t: RawSpan) -> (copied: Int, found: Int) in
+        var copied = 0, found = 0, p = 44
+        let length = min(Int(word(t, 4, 4)), t.byteCount)
+        while p + 16 <= length {
+            let base = word(t, p, 8), segment = word(t, p + 8, 2), start = word(t, p + 10, 1), end = word(t, p + 11, 1)
+            if base != 0, start <= end {
+                found += 1
+                if copied < athanorMcfgMax {
+                    unsafe out[copied * 2] = base
+                    unsafe out[copied * 2 + 1] = segment | start << 16 | end << 24
+                    copied += 1
+                }
+            }
+            p += 16
+        }
+        return (copied, found)
+    }
+}
+
+#if arch(arm64)
 /// Straight to a PL011-compatible UART, for after boot services (the firmware's console is gone).
 private func rawPut(_ uart: UInt64, _ text: StaticString) {
     for i in 0..<text.utf8CodeUnitCount {
@@ -319,7 +349,7 @@ private func rawPut(_ port: UInt64, _ text: StaticString) {
 
     // The handoff: words at RAM_BASE + 0x10000 (handoff.h); the magic last.
     let handoff = unsafe UnsafeMutablePointer<UInt64>(bitPattern: UInt(athanorRam + 0x10000))!
-    for i in 0..<(16 + athanorMaxCores + 8 + 8) { unsafe handoff[i] = 0 }
+    for i in 0..<Int((athanorCmdlineAt - 0x10000) / 8) { unsafe handoff[i] = 0 }        // every word, up to the command line
     if framebuffer.format != CROI_PIXEL_NONE {                              // words 32 to 37: the boot framebuffer (handoff.h)
         unsafe handoff[32] = framebuffer.base
         unsafe handoff[33] = framebuffer.size
@@ -351,6 +381,15 @@ private func rawPut(_ port: UInt64, _ text: StaticString) {
         if iort.count > 0 { unsafe handoff[46] = athanorRam + athanorIortAt; unsafe handoff[47] = UInt64(iort.count) }
     }
 #endif
+    // The MCFG's allocations (words 48 and 49): the kernel refuses a window on a bus no allocation decodes.
+    if let mcfg = unsafe readMcfg(acpi, into: athanorRam + athanorMcfgAt) {
+        console.write("mcfg: ")
+        console.write(decimal: UInt64(mcfg.copied))
+        console.write(" of ")
+        console.write(decimal: UInt64(mcfg.found))
+        console.write(" allocations\n")
+        if mcfg.copied > 0 { unsafe handoff[48] = athanorRam + athanorMcfgAt; unsafe handoff[49] = UInt64(mcfg.copied) }
+    }
     unsafe handoff[10] = bootfsSize > 0 ? bootfsAt : 0
     unsafe handoff[11] = UInt64(bootfsSize)
     unsafe handoff[14] = acpi.rsdp

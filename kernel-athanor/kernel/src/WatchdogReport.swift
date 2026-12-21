@@ -2,6 +2,7 @@
 // exited is listed on the console with its state, what it waits on and its counter, and each core with what it runs.
 
 func watchdogStart() {
+    Watchdog.watchLockups { core, thread, late in lockupReport(core: core, thread: thread, late: late) }
     guard let seconds = commandLineNumber("athanor.watchdog=") else { return }
     Watchdog.arm(after: seconds) { watchdogReport() }
 }
@@ -72,4 +73,36 @@ func watchdogReport() {
         }
         i += 1
     }
+}
+
+/// A core has stopped (core/Watchdog.swift): what it runs, the domain, and the device memory that domain maps, the likeliest cause (a device read
+/// that never completes), on the console and in the panic record, before the SBSA watchdog resets the machine. Read without the domain's lock:
+/// the stopped core may hold it. The thread's own registers are on the stopped core, so its pc is not known.
+func lockupReport(core: Int, thread t: UInt64, late: UInt64) {
+    let d = Thread.domain(t)
+    console {
+        putsRaw("athanor: lockup: core "); putDecRaw(UInt64(core)); putsRaw(" has taken no tick for "); putDecRaw(late / 1_000_000)
+        putsRaw(" ms past its slice; it runs thread "); putDecRaw(Thread.selfIndex(t)); putsRaw(" of domain "); putDecRaw(Domain.selfIndex(d)); putsRaw("\n")
+    }
+    let n = min(Domain.mappingCount(d), Domain.capacity)
+    var k = n, shown: UInt64 = 0, device: UInt64 = 0
+    while k > 0 {                                                                                // the list's end first: mostly the newest, likeliest the one read
+        k -= 1
+        let m = Domain.mapping(d, k)
+        if m.access.isDevice {
+            device += 1
+            if shown < 16 {
+                shown += 1
+                console {
+                    putsRaw("athanor: lockup: domain "); putDecRaw(Domain.selfIndex(d)); putsRaw(" maps device memory at physical "); putHexRaw(m.offset << 12)
+                    putsRaw(", "); putDecRaw(m.pages); putsRaw(" pages at "); putHexRaw(m.va); putsRaw(", window "); putDecRaw(m.lease >> 32); putsRaw("\n")
+                }
+            }
+        }
+    }
+    console {
+        putsRaw("athanor: lockup: domain "); putDecRaw(Domain.selfIndex(d)); putsRaw(" maps "); putDecRaw(device); putsRaw(" device ranges")
+        putsRaw(device > shown ? " (the last 16 of its list shown)" : ""); putsRaw("; kept in the panic record\n")
+    }
+    PanicRecord.write()
 }
