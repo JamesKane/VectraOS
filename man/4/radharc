@@ -3,13 +3,13 @@ summary the compositor: windows on the framebuffer, /svc/windows
 src kernel-athanor/user/programs/radharc/Main.swift kernel-athanor/user/programs/radharc/State.swift kernel-athanor/user/programs/radharc/Server.swift
 src kernel-athanor/user/programs/radharc/Populate.swift kernel-athanor/user/programs/radharc/Support.swift kernel-athanor/user/programs/radharc/Desk.swift
 src kernel-athanor/user/programs/radharc/Capture.swift kernel-athanor/user/programs/radharc/Input.swift
-src kernel-athanor/user/radharc/lib/Scene.swift kernel-athanor/user/radharc/lib/Protocol.swift kernel-athanor/user/radharc/lib/Decorations.swift
-src kernel-athanor/user/radharc/lib/WindowInput.swift kernel-athanor/user/radharc/lib/Devices.swift kernel-athanor/user/radharc/lib/InputEvent.swift
-src kernel-athanor/user/radharc/lib/KeyRepeat.swift kernel-athanor/user/radharc/lib/ThemeControl.swift kernel-athanor/user/radharc/lib/ThemeWire.swift
-src kernel-athanor/user/radharc/lib/Prompt.swift kernel-athanor/user/radharc/lib/Clipboard.swift kernel-athanor/user/radharc/lib/Frames.swift
-src kernel-athanor/user/radharc/lib/ClockFace.swift kernel-athanor/user/radharc/lib/Workspaces.swift kernel-athanor/user/radharc/lib/Presents.swift
-src kernel-athanor/user/radharc/lib/EventFlow.swift kernel-athanor/user/radharc/lib/UIScale.swift kernel-athanor/user/radharc/lib/VblankClock.swift
-src kernel-athanor/user/radharc/lib/ShadowSecurity.swift kernel-athanor/user/radharc/lib/Limits.swift kernel-athanor/user/radharc/lib/Meter.swift
+src services/radharc/lib/Scene.swift kernel-athanor/user/radharc/lib/Protocol.swift services/radharc/lib/Decorations.swift
+src services/radharc/lib/WindowInput.swift services/radharc/lib/Devices.swift services/radharc/lib/InputEvent.swift
+src services/radharc/lib/KeyRepeat.swift services/radharc/lib/ThemeControl.swift services/radharc/lib/ThemeWire.swift
+src services/radharc/lib/Prompt.swift services/radharc/lib/Clipboard.swift services/radharc/lib/Frames.swift
+src services/radharc/lib/ClockFace.swift services/radharc/lib/Workspaces.swift services/radharc/lib/Presents.swift
+src services/radharc/lib/EventFlow.swift services/radharc/lib/UIScale.swift services/radharc/lib/VblankClock.swift
+src services/radharc/lib/ShadowSecurity.swift services/radharc/lib/Limits.swift services/radharc/lib/Meter.swift
 src kernel-athanor/manifests/radharc
 keys compositor windows desktop framebuffer screen window decorations focus pointer cursor theme appearance alpha blend colour prompt trusted approval confirm grant clipboard snarf copy paste clock time idle pacing fifo mailbox present workspace tile space layout shortcuts chords lock unlock attention
 names radharc windows lock-test display-test loinnir-test compose-test compose-cpu

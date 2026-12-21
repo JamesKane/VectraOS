@@ -202,6 +202,20 @@ public func random() throws(Status) -> [UInt8] {
     return out
 }
 
+/// The kernel's random bytes, as many as are asked for: keys, nonces, GUIDs.
+public enum CPRNG {
+    public static func draw(count: Int) throws(Status) -> [UInt8] {
+        var out: [UInt8] = []
+        out.reserveCapacity(count)
+        while out.count < count {
+            let more = try random()
+            var i = 0
+            while i < 32, out.count < count { out.append(more[i]); i += 1 }
+        }
+        return out
+    }
+}
+
 // MARK: Doorbell
 
 /// One peer's bits on a Signal, and the notice that the peer has gone: ringing raises the ring bits, and the doorbell's death (its last
