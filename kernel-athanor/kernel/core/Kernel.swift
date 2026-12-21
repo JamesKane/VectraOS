@@ -71,13 +71,13 @@ enum Kernel {
         return .resume
     }
 
-    /// Ends the waits whose deadline has come (the core's timer fired, in a thread or in idle).
-    static func expire(_ core: Int) { Deadlines.expire(core, now: Crucible.nanoseconds()) }
+    /// The core's timer fired, in a thread or in idle: the stuck report if it is due (an idle core 0 must make it too: it arms the timer
+    /// for it, so without this its idle loop would only wake again and again), then the waits whose deadline has come.
+    static func expire(_ core: Int) { Watchdog.tick(core); Deadlines.expire(core, now: Crucible.nanoseconds()) }
 
     static func enter(core: Int, cause: Cause, frame: UInt64) -> Resume {
         let cur = Scheduler.current(core)
         if case .tick = cause {
-            Watchdog.tick(core)
             if core == 0 { SupportPage.updateMemory(now: Crucible.nanoseconds()) }
             if cur != 0 { Sample.tick(core: core, domain: Thread.domain(cur), thread: cur, frame: frame) }
             expire(core)

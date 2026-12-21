@@ -90,42 +90,57 @@ enum Deadlines {
     /// Ends every wait on `core` whose deadline is at or before `now`: the thread is taken out of what it waits on and woken with
     /// `TimedOut`, unless something else woke it first.
     static func expire(_ core: Int, now: UInt64) {
+        while let d = due(core, now: now) { end(d) }
+    }
+
+    /// A wait whose deadline came, as it was when its entry came off the queue: the thread, what it waited on, and which of its waits it was.
+    struct Due { let thread: UInt64, kind: WaitKind, index: UInt64, generation: UInt64, serial: UInt64 }
+
+    /// Takes the earliest entry of `core` off if it is due, and with it what the thread waits on, all under the queue's lock. While the entry
+    /// is on the queue the wait it stands for is the thread's current one (a wake takes the entry off before the thread can run); once it
+    /// is off, a waker may wake the thread and the thread may wait again, with a new entry, before `end` runs. So nothing about the wait
+    /// is read, or cleared, after the lock drops: the clear would erase the new wait's core, and leave its entry on a queue for the
+    /// thread's next wait to link twice.
+    static func due(_ core: Int, now: UInt64) -> Due? {
         let r = Scheduler.rec(core)
-        while true {
-            lock(r)
-            let pick = get(r, wFirst)
-            guard pick != 0, Thread.deadline(pick) <= now else { unlock(r); return }
-            unlink(r, pick)                                               // the entry goes first: a second pass cannot see it
-            unlock(r)
-            let kind = Thread.waitKind(pick), index = Thread.waitIndex(pick), generation = Thread.waitGeneration(pick)
-            Thread.setWait(pick, kind: .none, index: 0, generation: 0, core: 0)
-            if kind == .throttle { _ = Scheduler.releaseThrottled(pick); continue }    // the refill is due: no status, it was not in a call
-            if cancel(pick, kind: kind, index: index, generation: generation) {
-                Crucible.setResult(Thread.registers(pick), 0, UInt64(Status.timedOut.rawValue))
-                _ = Scheduler.wake(pick)
-            }
+        lock(r)
+        let pick = get(r, wFirst)
+        guard pick != 0, Thread.deadline(pick) <= now else { unlock(r); return nil }
+        unlink(r, pick)                                                   // the entry goes first: a second pass cannot see it
+        let d = Due(thread: pick, kind: Thread.waitKind(pick), index: Thread.waitIndex(pick), generation: Thread.waitGeneration(pick),
+                    serial: Thread.waitSerial(pick))
+        Thread.setWait(pick, kind: .none, index: 0, generation: 0, core: 0)
+        unlock(r)
+        return d
+    }
+
+    /// Ends the wait `d` took off: out of its object, if it is still in it and still that wait (its serial), and woken with TimedOut.
+    static func end(_ d: Due) {
+        if d.kind == .throttle { _ = Scheduler.releaseThrottled(d.thread); return }   // the refill is due: no status, it was not in a call
+        if cancel(d.thread, kind: d.kind, index: d.index, generation: d.generation, serial: d.serial) {
+            Crucible.setResult(Thread.registers(d.thread), 0, UInt64(Status.timedOut.rawValue))
+            _ = Scheduler.wake(d.thread)
         }
     }
 
-
     /// Takes `t` out of the object it waits on. `true` if it was still there.
     static func cancelWait(_ t: UInt64) -> Bool { cancel(t, kind: Thread.waitKind(t), index: Thread.waitIndex(t), generation: Thread.waitGeneration(t)) }
-    private static func cancel(_ t: UInt64, kind: WaitKind, index: UInt64, generation: UInt64) -> Bool {
+    private static func cancel(_ t: UInt64, kind: WaitKind, index: UInt64, generation: UInt64, serial: UInt64? = nil) -> Bool {
         switch kind {
-        case .address: return Wait.cancel(t)
+        case .address: return Wait.cancel(t, serial: serial)
         case .signal, .call, .receive:
             let k: Kind = kind == .signal ? .signal : .endpoint
             let base = Kernel.arena(k)
             guard case .pinned = Arena.pin(base, index, generation: generation) else { return false }   // gone: its end wakes the thread
             defer { Arena.unpin(base, index) }
             let rec = Arena.data(base, index)
-            if kind == .signal { return Signals.cancel(rec, t) }
-            return Ipc.cancel(rec, t, receiving: kind == .receive)
+            if kind == .signal { return Signals.cancel(rec, t, serial: serial) }
+            return Ipc.cancel(rec, t, receiving: kind == .receive, serial: serial)
         case .waitSet:
             let base = Kernel.arena(.waitSet)
             guard case .pinned = Arena.pin(base, index, generation: generation) else { return false }
             defer { Arena.unpin(base, index) }
-            return WaitSets.cancel(Arena.data(base, index), t)
+            return WaitSets.cancel(Arena.data(base, index), t, serial: serial)
         case .throttle: return true                                        // waits on no object: only the deadline holds it
         case .none: return false
         }

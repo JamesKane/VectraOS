@@ -227,7 +227,7 @@ enum Scheduler {
         Crucible.writeWord(r + wCurrent * 8, 0)
         Crucible.writeWord(r + wTicks * 8, Crucible.readWord(r + wTicks * 8) + ticks)
         if t != 0, !requeue {                                     // under the lock, so a wake that follows sees it
-            if end == .blocked { Thread.unclaim(t) }              // the claim is free before the state says blocked: one waker takes it
+            if end == .blocked { Thread.nextWait(t); Thread.unclaim(t) }              // the claim is free before the state says blocked: one waker takes it
             Thread.setState(t, end)
         }
         unlock(r)

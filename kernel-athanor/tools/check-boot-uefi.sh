@@ -36,13 +36,13 @@ extra=(); [ -z "${ATHANOR_DISK2:-}" ] || extra=(-drive "if=none,format=raw,file=
 if [ "${ATHANOR_ARCH:-arm64}" = "amd64" ]; then
   vars="${ATHANOR_VARS:-$work/vars.raw}"; [ -e "$vars" ] || cp "$edk2/ovmf/OVMF_VARS.fd" "$vars"
   qemu-system-x86_64 -machine q35 -accel tcg -cpu "${ATHANOR_CPU:-max}" -smp "$cores" -m 6G \
-    -display none -monitor none -qmp "unix:$work/qmp.sock,server=on,wait=off" -serial "file:$log" ${ATHANOR_REBOOTS:--no-reboot} \
+    -display none -monitor none -qmp "unix:$work/qmp.sock,server=on,wait=off" -qmp "unix:$work/diag.sock,server=on,wait=off" -serial "file:$log" ${ATHANOR_REBOOTS:--no-reboot} \
     -drive "if=pflash,format=raw,readonly=on,file=$edk2/ovmf/OVMF_CODE.fd" -drive "if=pflash,format=raw,file=$vars" \
     -drive "$espdrive" -device "$espdev" -device edu ${datadrive[@]+"${datadrive[@]}"} "${extra[@]}" -device virtio-keyboard-pci,id=kbd0 -device virtio-mouse-pci,id=mouse0 -device virtio-tablet-pci,id=tab0 -chardev "socket,id=link,path=$work/link.sock,server=on,wait=off" -device virtio-serial-pci,id=vser0 -device virtconsole,chardev=link >/dev/null 2>"${ATHANOR_QEMU_ERR:-/dev/null}" &
 else
   vars="${ATHANOR_VARS:-$work/vars.raw}"; [ -e "$vars" ] || cp "$edk2/aarch64/vars-template-pflash.raw" "$vars"
   qemu-system-aarch64 -machine virt,acpi=on,gic-version=3,virtualization=on -accel tcg -cpu "${ATHANOR_CPU:-max}" -smp "$cores" -m 6G \
-    -display none -monitor none -qmp "unix:$work/qmp.sock,server=on,wait=off" -serial "file:$log" ${ATHANOR_REBOOTS:--no-reboot} \
+    -display none -monitor none -qmp "unix:$work/qmp.sock,server=on,wait=off" -qmp "unix:$work/diag.sock,server=on,wait=off" -serial "file:$log" ${ATHANOR_REBOOTS:--no-reboot} \
     -drive "if=pflash,format=raw,readonly=on,file=$edk2/aarch64/QEMU_EFI-pflash.raw" -drive "if=pflash,format=raw,file=$vars" \
     -drive "$espdrive" -device "$espdev" -device edu -device ramfb ${datadrive[@]+"${datadrive[@]}"} "${extra[@]}" -device virtio-keyboard-pci,id=kbd0 -device virtio-mouse-pci,id=mouse0 -device virtio-tablet-pci,id=tab0 -chardev "socket,id=link,path=$work/link.sock,server=on,wait=off" -device virtio-serial-pci,id=vser0 -device virtconsole,chardev=link >/dev/null 2>"${ATHANOR_QEMU_ERR:-/dev/null}" &
 fi
@@ -227,5 +227,44 @@ for p in "$@"; do
   esac
 done
 [ -z "$qpid" ] || kill -0 "$qpid" 2>/dev/null || echo "  (QEMU had exited)"
-[ -n "$replay" ] || { kept="$PWD/athanor-failed-$$.console.log"; cp "$log" "$kept" 2>/dev/null && echo "console log kept: $kept"; }
+# Where every CPU is, for a boot that went silent: QEMU is asked over its own QMP socket (diag.sock, which the input pump never holds) for every
+# CPU's registers, and each CPU's PC, LR, SP and level are added to the kept log, the kernel's addresses symbolized (`kernel.elf` beside the ESP's
+# bootfs, llvm-symbolizer on PATH or ATHANOR_SYMBOLIZER). Every step has an end: macOS `nc -U` does not exit when its input does, so it is killed
+# after 5 s, whether QEMU answered or not.
+cpudump() {
+  local sock="$work/diag.sock" raw="$work/cpus.raw" np kp
+  [ -n "$qpid" ] && kill -0 "$qpid" 2>/dev/null && [ -S "$sock" ] || { echo "cpus: QEMU is not running"; return; }
+  { echo '{"execute":"qmp_capabilities"}'; sleep 0.5
+    echo '{"execute":"human-monitor-command","arguments":{"command-line":"info registers -a"}}'; sleep 3; } | nc -U "$sock" >"$raw" 2>/dev/null &
+  np=$!
+  ( sleep 5; kill "$np" 2>/dev/null ) &
+  kp=$!
+  wait "$np" 2>/dev/null; kill "$kp" 2>/dev/null; wait "$kp" 2>/dev/null
+  grep -q '"return": *"[^"]*CPU#' "$raw" 2>/dev/null || { echo "cpus: QEMU did not answer"; return; }
+  local sym="${ATHANOR_SYMBOLIZER:-$(command -v llvm-symbolizer 2>/dev/null)}" elf="$esp/croi/kernel.elf"
+  # The answer is one JSON string: its \r\n become lines. arm64: PC, X30, SP (the level's own) and PSTATE (DAIF in bits 6-9) with its level;
+  # amd64: RIP, RSP, RFLAGS (IF is bit 9) and the CPL.
+  sed -n 's/.*"return": *"\(.*CPU#.*\)".*/\1/p' "$raw" | sed 's/\\r\\n/\n/g; s/\\n/\n/g' | tr -d '\r' | awk '
+    function out() { if (cpu != "") print cpu, "pc=" pc, "lr=" lr, "sp=" sp, "pstate=" ps, el }
+    /^CPU#/ { out(); cpu = $1; pc = lr = sp = ps = el = "?"; next }
+    { for (i = 1; i <= NF; i++) {
+        if ($i ~ /^PC=/) pc = substr($i, 4); else if ($i ~ /^X30=/) lr = substr($i, 5); else if ($i ~ /^SP=/) sp = substr($i, 4)
+        else if ($i ~ /^PSTATE=/) ps = substr($i, 8); else if ($i ~ /^EL[0-3][th]$/) el = $i
+        else if ($i ~ /^RIP=/) pc = substr($i, 5); else if ($i ~ /^RSP=/) sp = substr($i, 5); else if ($i ~ /^RFL=/) ps = substr($i, 5)
+        else if ($i ~ /^CPL=/) el = $i
+      } }
+    END { out() }' >"$work/cpus.txt"
+  echo "cpus (QEMU, as the boot timed out):"
+  local c pc lr rest where
+  while read -r c pc lr rest; do
+    where=""
+    case "$rest" in *EL0*|*CPL=3*) where=" | a program (EL0)";; esac
+    if [ -z "$where" ] && [ -n "$sym" ] && [ -f "$elf" ] && [ "${pc#pc=}" != "?" ]; then
+      where=" | $("$sym" --obj="$elf" --functions=linkage --no-inlines "0x${pc#pc=}" "0x${lr#lr=}" 2>/dev/null | awk 'NF { n++; if (n % 2) f = $0; else { sub(/.*\//, "", $0); printf "%s%s (%s)", s, f, $0; s = " <- " } }' | cut -c1-400)"
+    fi
+    echo "  $c $pc $lr $rest$where"
+  done <"$work/cpus.txt"
+}
+[ -n "$replay" ] || cpudump | tee "$work/cpus.out"
+[ -n "$replay" ] || { kept="$PWD/athanor-failed-$$.console.log"; cp "$log" "$kept" 2>/dev/null && cat "$work/cpus.out" >>"$kept" 2>/dev/null; echo "console log kept: $kept"; }
 echo "console tail:"; tr -d '\r' <"$log" | tail -"${ATHANOR_TAIL:-12}"; exit 1

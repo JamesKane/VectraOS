@@ -10,16 +10,18 @@ public enum Load {
     public static var cores: Int { Int(min(load64(page + 8), 16)) }
 
     /// Nanoseconds core `core` has spent running threads, as of now (counter time). Zero for a core the kernel does not report.
+    /// Every word is read with an atomic load (`ath_load64`): another core's kernel writes them while this reads, and a plain load in the
+    /// retry loop let the compiler test the odd sequence it read once forever (a reader that met a write in progress spun at EL0 for good).
     public static func busyNanoseconds(core: Int) -> UInt64 {
         guard core >= 0, core < cores else { return 0 }
         let w = page + 128 + UInt64(core) * 32
         while true {
-            let before = load64(w)
+            let before = ath_load64(w)
             if before & 1 != 0 { continue }                                // the kernel is writing it
             atomicMemoryFence(ordering: .acquiring)                        // the words are read after the sequence
-            let busy = load64(w + 8), since = load64(w + 16), running = load64(w + 24)
+            let busy = ath_load64(w + 8), since = ath_load64(w + 16), running = ath_load64(w + 24)
             atomicMemoryFence(ordering: .acquiring)                        // and before it is read again
-            if load64(w) != before { continue }
+            if ath_load64(w) != before { continue }
             let now = UInt64(max(0, Clock.monotonic()))
             return busy + (running == 1 && now > since ? now - since : 0)
         }

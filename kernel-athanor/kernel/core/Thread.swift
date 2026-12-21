@@ -59,6 +59,11 @@ enum Thread {
     static func setSlice(_ t: UInt64, _ v: UInt64) { Crucible.writeWord(t + wSlice * 8, v) }
     static func blockedOn(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wBlockedOn * 8) }
     static func setBlockedOn(_ t: UInt64, _ v: UInt64) { Crucible.writeWord(t + wBlockedOn * 8, v) }
+    /// Counts the thread's waits on objects: `Scheduler.leave` adds one as the thread blocks, under the object's lock. A deadline that
+    /// comes due reads it with the entry, and the object ends the wait only if it is still that one (`Deadlines.end`): the thread may have
+    /// been woken meanwhile and be waiting again, on the same object or another.
+    static func waitSerial(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wSerial * 8) }
+    static func nextWait(_ t: UInt64) { Crucible.writeWord(t + wSerial * 8, Crucible.readWord(t + wSerial * 8) &+ 1) }
     static func exitCode(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wExit * 8) }
     static func setExit(_ t: UInt64, _ v: UInt64) { Crucible.writeWord(t + wExit * 8, v) }
     static func registers(_ t: UInt64) -> UInt64 { t + regs * 8 }

@@ -67,9 +67,10 @@ enum Signals {
         return .blocked
     }
 
-    /// Takes `t` out of the waiters. `true` if it was there.
-    static func cancel(_ s: UInt64, _ t: UInt64) -> Bool {
+    /// Takes `t` out of the waiters. `true` if it was there (and, given `serial`, still in that wait: Thread.waitSerial).
+    static func cancel(_ s: UInt64, _ t: UInt64, serial: UInt64? = nil) -> Bool {
         lock(s)
+        if let serial, Thread.waitSerial(t) != serial { unlock(s); return false }
         var prev: UInt64 = 0, w = get(s, wFirst)
         while w != 0 {
             let next = Thread.callNext(w)
