@@ -20,7 +20,9 @@
 //   48 the MCFG's allocations' physical address (0: no MCFG), always RAM_BASE + 0x7e000, between the range table's room (which ends there)
 //   and the IORT's page, and 49 their count, at most 64: two words each, the ECAM base and segment | start bus << 16 | end bus << 24
 //   (kernel/core/Ecam.swift: a window on a bus no allocation decodes is refused).
-//   Words 50 to 63 are free; the loader writes 0 to every word below the command line.
+//   50 to 53 32 random bytes for the kernel's generator (core/Random.swift), 54 their count (0: none, 32), 55 who drew them (1 the loader, from the
+//   firmware's EFI_RNG_PROTOCOL; 2 the previous kernel, for a warm boot); the kernel clears them once read.
+//   Words 56 to 63 are free; the loader writes 0 to every word below the command line.
 // RAM_BASE and USER_PA come from the build (tools/build-kernel.sh).
 #pragma once
 #define HANDOFF (RAM_BASE + 0x10000)

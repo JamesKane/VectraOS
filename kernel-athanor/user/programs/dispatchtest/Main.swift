@@ -71,7 +71,7 @@ func run() throws(Status) -> UInt64 {
     return try limits()
 }
 
-/// The room a desktop needs: 200 Memories held and mapped at once (a handle table of 1022 slots, a domain list of 248 mappings), 200 badge values live on
+/// The room a desktop needs: 200 Memories held and mapped at once (a handle table of 1022 slots, a domain list of 248 mappings), 600 badge values live on
 /// one endpoint, and a Memory told its size and flags.
 func limits() throws(Status) -> UInt64 {
     final class Held { let h: Handle; init(_ h: consuming Handle) { self.h = h } }
@@ -90,14 +90,14 @@ func limits() throws(Status) -> UInt64 {
     let ep = try Endpoint.create()
     var badges: [Held] = []
     k = 0
-    while k < 200 { badges.append(Held(try Endpoint.badge(ep, value: UInt64(1000 + k)))); k += 1 }
+    while k < 600 { badges.append(Held(try Endpoint.badge(ep, value: UInt64(1000 + k)))); k += 1 }
     let r = sys(Call.memCreate, 2, 4, 8)
     guard r.status == 0 else { return 0x201 }
     let resizable = Handle(raw: r.r1)
     let info = try Memory.info(resizable)
     let plain = try Memory.info(mems[0].h)
     guard info.pages == 2, info.resizable, !info.paged, plain.pages == 1, !plain.resizable else { return 0x202 }
-    Log.write("athanor: dispatchtest: 200 memories mapped, 200 badge values live, a Memory told its size and flags\n")
+    Log.write("athanor: dispatchtest: 200 memories mapped, 600 badge values live, a Memory told its size and flags\n")
     return 0
 }
 

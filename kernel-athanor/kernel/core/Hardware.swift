@@ -50,6 +50,7 @@ enum Hardware {
             guard Domain.authority(domain) & Domain.authorityHardware != 0 else { return SyscallResult(status: .noRights) }
             guard let made = Arena.allocate(arena(.lease), data: pack(page: 0, pages: rootPages), owner: CapTable.owner(table)) else { return SyscallResult(status: .noMemory) }
             Lines.openBudget(lease: made.index)
+            LeaseNotices.reset(lease: made.index)
             let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.manage.bits)
             guard let h = CapTable.install(table, kind: .lease, index: made.index, objectGeneration: made.generation, rights: rights) else {
                 Lines.endBudget(lease: made.index)
@@ -87,6 +88,10 @@ enum Hardware {
             return trap(table, arena, domain: domain, op: op, a1, a2, a3, a4)
         case 9, 10, 11:
             return end(table, arena, op: op, a1, a2)
+        case IoPorts.opPorts:
+            return IoPorts.grant(table, arena, lease: a1, domain: a2, base: a3, count: a4)
+        case LeaseNotices.opNotify:
+            return LeaseNotices.notify(table, arena, a1, signal: a2, quiescing: a3, clear: a4)
         case 8:
             return platform(table, arena, lease: a1, what: a2)
         case 5, 6, 7:
@@ -159,7 +164,7 @@ enum Lines {
         guard let c = FrameTable.alloc() else { FrameTable.free(t); FrameTable.free(m); return false }
         guard let b = FrameTable.alloc() else { FrameTable.free(t); FrameTable.free(m); FrameTable.free(c); return false }
         unsafe stored = t; unsafe storedMap = m; unsafe storedCharges = c; unsafe storedBudgets = b
-        return true
+        return LeaseNotices.boot()                                       // the lease notices' table (LeaseNotices.swift) goes with the budgets
     }
     /// Why the last `bind` or `message` said no: busy (the number is held), limit (no entry or vector left), invalid (the controller has no
     /// such input), unsupported (no message interrupts here, or not for this requester), noMemory.
@@ -170,6 +175,7 @@ enum Lines {
             FrameTable.free(table); FrameTable.free(map); FrameTable.free(charges); FrameTable.free(budgets)
             unsafe stored = 0; unsafe storedMap = 0; unsafe storedCharges = 0; unsafe storedBudgets = 0
         }
+        LeaseNotices.shutdown()
     }
 
     // MARK: vector budgets (design 07 §4: charged to the lease that binds them)
@@ -712,7 +718,7 @@ extension Hardware {
             let b = Lines.budgetOf((e.index, e.objectGeneration))
             return SyscallResult(status: .ok, r1: state, r2: b.spendable, r3: b.total)
         case 9:
-            if state == 0, a2 & 1 == 0 { Arena.setTag(arena(.lease), e.index, 1); return SyscallResult(status: .busy) }
+            if state == 0, a2 & 1 == 0 { Arena.setTag(arena(.lease), e.index, 1); LeaseNotices.moved(lease: e.index, to: 1); return SyscallResult(status: .busy) }
             sever(arena, lease: e.index)
             return SyscallResult(status: .ok)
         default:
@@ -741,6 +747,8 @@ extension Hardware {
             }
         }
         Domain.severDevice(lease: lease + 1, domains: arena(.domain))
+        IoPorts.drop(lease: lease + 1, domains: arena(.domain))          // its port ranges closed on every core
+        LeaseNotices.moved(lease: lease, to: 2)                         // clear: its holder is told after everything derived is gone
     }
 
     /// lease op 17 DERIVE(lease, vectors, base, length) -> a child lease (GRANT, DESTROY, INSPECT, MANAGE) over the parent's pages, with `vectors` of the
@@ -754,6 +762,7 @@ extension Hardware {
         defer { Arena.unpin(arena(.lease), e.index) }
         guard Arena.tag(arena(.lease), e.index) == 0 else { return SyscallResult(status: .revoked) }
         guard let made = Arena.allocate(arena(.lease), data: Arena.data(arena(.lease), e.index), owner: CapTable.owner(table)) else { return SyscallResult(status: .noMemory) }
+        LeaseNotices.reset(lease: made.index)
         let carved = Lines.carve(parent: (e.index, e.objectGeneration), child: made.index, count: vectors)
         guard carved == .ok else { Arena.destroy(arena(.lease), made.index, generation: made.generation); return SyscallResult(status: carved) }
         let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.manage.bits)

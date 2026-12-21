@@ -22,11 +22,14 @@ enum Ipc {
     static let defaultLimit: UInt64 = 64
     private static let wLock: UInt64 = 0, wFirstCall: UInt64 = 1, wLastCall: UInt64 = 2, wCalls: UInt64 = 3, wLimit: UInt64 = 4
     private static let wFirstRecv: UInt64 = 5, wLastRecv: UInt64 = 6, wState: UInt64 = 7
-    // Badge accounting (the BADGE_GONE notice): a frame (word 8 holds its address) holds 256 (value, live handles) pairs; a value whose last handle closed keeps its slot, marked pending (never lost; the slot is free again once
-    // the server has been told); word 112 counts the pending ones. A notice reaches the server as a kernel message: token 0, tag `badgeGoneTag`,
-    // words with `kernelOrigin` set, and the value as the badge.
-    private static let wBadges: UInt64 = 32, badgeSlots: UInt64 = 256, wBadgeFrame: UInt64 = 8, wNoticeCount: UInt64 = 112, pending: UInt64 = 1 << 62
+    // Badge accounting (the BADGE_GONE notice): the values live on the endpoint, each with its count of live handles, in an extendible hash
+    // (Badges, below) whose directory is a frame (word 8 holds its address). A value whose last handle closed keeps its entry, marked pending
+    // (never lost; the entry is free again once the server has been told); word 112 counts the pending ones. A notice reaches the server as a
+    // kernel message: token 0, tag `badgeGoneTag`, words with `kernelOrigin` set, and the value as the badge.
+    private static let wBadgeFrame: UInt64 = 8, wNoticeCount: UInt64 = 112
     static let badgeGoneTag: UInt64 = 1
+    /// Live badge values an endpoint holds at most (live or pending): `Badges.limit`.
+    static var badgeLimit: UInt64 { Badges.limit }
 
     static func create() -> UInt64? {
         guard let ep = FrameTable.alloc() else { return nil }
@@ -37,8 +40,7 @@ enum Ipc {
     }
     private static func lock(_ ep: UInt64) { unsafe CoreWorld.lock(Crucible.pointer(ep + wLock * 8)) }
     private static func unlock(_ ep: UInt64) { unsafe CoreWorld.unlock(Crucible.pointer(ep + wLock * 8)) }
-    private static func badgeWord(_ ep: UInt64, _ w: UInt64) -> UInt64 { Crucible.readWord(Crucible.readWord(ep + wBadgeFrame * 8) + w * 8) }
-    private static func setBadgeWord(_ ep: UInt64, _ w: UInt64, _ v: UInt64) { Crucible.writeWord(Crucible.readWord(ep + wBadgeFrame * 8) + w * 8, v) }
+    private static func badges(_ ep: UInt64) -> UInt64 { Crucible.readWord(ep + wBadgeFrame * 8) }
     private static func get(_ ep: UInt64, _ w: UInt64) -> UInt64 { Crucible.readWord(ep + w * 8) }
     private static func put(_ ep: UInt64, _ w: UInt64, _ v: UInt64) { Crucible.writeWord(ep + w * 8, v) }
     static func queued(_ ep: UInt64) -> UInt64 { get(ep, wCalls) + get(ep, wNoticeCount) }
@@ -227,54 +229,47 @@ enum Ipc {
     }
 
     private static func takeNotice(_ ep: UInt64) -> UInt64 {
-        var i: UInt64 = 0
-        while i < badgeSlots {
-            if badgeWord(ep, i * 2 + 1) == pending {
-                let v = badgeWord(ep, i * 2)
-                setBadgeWord(ep, i * 2 + 1, 0); put(ep, wNoticeCount, get(ep, wNoticeCount) - 1)
-                return v
-            }
-            i += 1
-        }
-        return 0
+        guard let v = Badges.takePending(badges(ep)) else { return 0 }
+        put(ep, wNoticeCount, get(ep, wNoticeCount) - 1)
+        return v
     }
 
-    /// A badge handle for `value` on the endpoint was made (`delta` 1) or closed (0). The last close queues a BADGE_GONE notice for the server.
-    /// `false` when the accounting table is full (the handle is not made). Called by the capability table, with no lock held.
+    /// A badge handle for `value` on the endpoint was made (`made`) or closed. The last close queues a BADGE_GONE notice for the server.
+    /// `false` when the endpoint holds `badgeLimit` values already, or no frame is free for its table (the handle is not made). Called by the
+    /// capability table, with no lock held: a frame the table needs is taken with the endpoint's lock dropped, and the step looked at again.
     static func badgeRef(index: UInt64, generation: UInt64, value: UInt64, made: Bool) -> Bool {
         let base = Kernel.arena(.endpoint)
         guard case .pinned = Arena.pin(base, index, generation: generation) else { return true }
         let ep = Arena.data(base, index)
-        var server: UInt64 = 0
+        var server: UInt64 = 0, spare: UInt64 = 0, ok = true
         lock(ep)
-        var free: UInt64? = nil, found: UInt64? = nil, i: UInt64 = 0
-        while i < badgeSlots {
-            let c = badgeWord(ep, i * 2 + 1)
-            if c == 0 { if free == nil { free = i } } else if c != pending, badgeWord(ep, i * 2) == value { found = i; break }
-            i += 1
-        }
-        var ok = true
         if made {
-            if let f = found { setBadgeWord(ep, f * 2 + 1, badgeWord(ep, f * 2 + 1) + 1) }
-            else if let f = free { setBadgeWord(ep, f * 2, value); setBadgeWord(ep, f * 2 + 1, 1) }
-            else { ok = false }
-        } else if let f = found {
-            let c = badgeWord(ep, f * 2 + 1) - 1
-            setBadgeWord(ep, f * 2 + 1, c)
-            if c == 0, get(ep, wState) == 0 {
-                setBadgeWord(ep, f * 2 + 1, pending)                                             // kept until the server is told: never dropped
-                put(ep, wNoticeCount, get(ep, wNoticeCount) + 1)
-                server = pop(ep, wFirstRecv, wLastRecv)
-                if server != 0 {
-                    let v = takeNotice(ep), r = Thread.registers(server)
-                    Crucible.setResult(r, 0, 0); Crucible.setResult(r, 1, 0); Crucible.setResult(r, 2, badgeGoneTag); Crucible.setResult(r, 3, kernelOrigin); Crucible.setResult(r, 4, v)
-                } else {
-                    var e: UInt64 = 0
-                    while e < WaitSets.maxWatchers { WaitSets.post(get(ep, WaitSets.watchersFrom + e * 2), get(ep, WaitSets.watchersFrom + e * 2 + 1), bits: 1); e += 1 }
+            while true {
+                switch Badges.add(badges(ep), value, spare: &spare) {
+                case .done: break
+                case .full: ok = false
+                case .needFrame:
+                    unlock(ep)                                                                         // no frame is taken under the endpoint's lock
+                    spare = FrameTable.alloc() ?? 0
+                    lock(ep)
+                    if spare != 0 { continue }
+                    ok = false
                 }
+                break
+            }
+        } else if let left = Badges.drop(badges(ep), value, keep: get(ep, wState) == 0), left == 0, get(ep, wState) == 0 {
+            put(ep, wNoticeCount, get(ep, wNoticeCount) + 1)                                         // kept until the server is told: never dropped
+            server = pop(ep, wFirstRecv, wLastRecv)
+            if server != 0 {
+                let v = takeNotice(ep), r = Thread.registers(server)
+                Crucible.setResult(r, 0, 0); Crucible.setResult(r, 1, 0); Crucible.setResult(r, 2, badgeGoneTag); Crucible.setResult(r, 3, kernelOrigin); Crucible.setResult(r, 4, v)
+            } else {
+                var e: UInt64 = 0
+                while e < WaitSets.maxWatchers { WaitSets.post(get(ep, WaitSets.watchersFrom + e * 2), get(ep, WaitSets.watchersFrom + e * 2 + 1), bits: 1); e += 1 }
             }
         }
         unlock(ep)
+        if spare != 0 { FrameTable.free(spare) }
         if server != 0 { _ = Scheduler.wake(server) }
         Arena.unpin(base, index)
         return ok
@@ -366,7 +361,7 @@ enum Ipc {
             Crucible.setResult(Thread.registers(receivers), 0, UInt64(Status.revoked.rawValue)); _ = Scheduler.wake(receivers)
             receivers = n
         }
-        FrameTable.free(get(ep, wBadgeFrame))
+        Badges.free(get(ep, wBadgeFrame))
         FrameTable.free(ep)
     }
 }
@@ -430,6 +425,7 @@ extension Ipc {
             Crucible.setProgramCounter(r, Crucible.readWord(m))
             if words >= 2 { Crucible.setStackPointer(r, Crucible.readWord(m + 8)) }
             if words >= 3 { Crucible.setFirstArgument(r, Crucible.readWord(m + 16)) }
+            Crucible.confineToUser(r)                                                  // a pc the machine cannot return to user mode at faults there, not here
             _ = Scheduler.wake(client)
         case .killThread:
             Thread.setExit(client, Kernel.faultExit | Crucible.readWord(Thread.messageAddress(client) + 16))             // the fault's code: a handler that ends the thread says why

@@ -84,6 +84,7 @@ enum Debug {
             guard UserMemory.read(domain, buffer, words: n, to: Thread.messageAddress(caller)) else { return SyscallResult(status: .invalid) }
             var i: UInt64 = 0
             while i < n { Crucible.writeWord(Thread.registers(t) + i * 8, Crucible.readWord(Thread.messageAddress(caller) + i * 8)); i += 1 }
+            Crucible.confineToUser(Thread.registers(t))                                // never a privilege, port access or kernel pc from the debugger
             return SyscallResult(status: .ok, r1: n)
         }
         guard Thread.state(t) != .running else { return SyscallResult(status: .busy) }

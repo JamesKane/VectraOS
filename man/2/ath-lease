@@ -67,6 +67,16 @@ Operation 10 DONE (needs MANAGE) says a holder has finished, and operation 11 ST
 A second END, or the GONE flag, severs the lease at once: what it made is destroyed, and its windows are unmapped from every domain.
 Severing a lease severs every lease derived from it, at any depth.
 Anything derived from a lease past held answers `ATH_REVOKED`.
+Operation 19 NOTIFY(lease, signal, quiescing, clear) binds a Signal to the lease's end, so a holder waits for it as it waits for anything else (a Wait_Set watching the signal): the kernel raises the `quiescing` bits when END makes the lease quiescing and the `clear` bits when it is severed, by DONE, a second END, GONE, a severed parent or the end of its maker's domain.
+The lease needs INSPECT and the signal RAISE; each set of bits fits in 32 bits, and a lease already past held has its bits raised at once (both sets when it is clear).
+A lease has one binding, which a second NOTIFY replaces; signal 0 removes it.
+The kernel holds no reference to the signal: one closed before the lease ends is not raised.
+
+Operation 18 PORTS(lease, domain, base, count) gives a domain the I/O ports `base` to `base + count - 1`, for `in` and `out` in user mode (amd64; the lease needs MANAGE and to be held, the domain handle MANAGE).
+Any other port is closed to the domain: an `in` or `out` on it is a general-protection fault, reported to its fault endpoint as a permission fault at the instruction, with vector 13 in bits 32 and up of the syndrome.
+The ports the kernel drives itself, the console's UART, the ACPI PM1a control block and the reset register 0xCF9, answer `ATH_NO_RIGHTS`; a count of 0, or a range past port 65535, `ATH_INVALID`.
+A domain holds at most 16 ranges (`ATH_LIMIT` past them); a range it holds already is granted again without a second.
+When the lease is severed its ranges are taken from every domain, on every core, before the call that severs it returns; they also end with the domain.
 
 # SEE ALSO
 
@@ -79,6 +89,7 @@ Each call returns one of these statuses (`ATH_OK` when it worked):
 - `lease`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_NO_MEMORY`, `ATH_UNSUPPORTED`, `ATH_BUSY`, `ATH_REVOKED`, `ATH_LIMIT`
 
 WINDOW answers `ATH_NO_RIGHTS` for a range that touches memory or an ECAM bus no MCFG allocation decodes; DERIVE answers `ATH_INVALID` for any range but 0, 0.
+NOTIFY answers `ATH_INVALID` for a set of bits past 32, `ATH_NO_MEMORY` when the kernel has no page for its bindings, and `ATH_LIMIT` when a lease slot has been reused 2^48 times; PORTS answers `ATH_UNSUPPORTED` on arm64, which has no I/O ports, and `ATH_REVOKED` for a lease past held or a domain that has ended.
 MESSAGE answers `ATH_UNSUPPORTED` where the machine has no message interrupts, and on arm64 for a requester id the IORT maps to no ITS the kernel drives.
 An operation number the call does not have answers `ATH_INVALID`; there is none that masks a line, wired or message.
 
@@ -95,4 +106,5 @@ On amd64 a moved vector holds a vector of its old core as well, until it moves a
 Ending a window walks every domain's mappings, so its cost grows with the domains in the machine.
 A lease ends with its maker's domain, not with the domain of a holder it was granted to.
 A derived lease covers its parent's pages: only the vectors are divided, and DERIVE refuses a narrower range.
+A lease grants any port but the kernel's own: ports are not part of its range, and a derived lease grants the same ports as its parent.
 The loader keeps at most 64 MCFG allocations; a bus that only a later one decodes is refused a window. Past the highest bus at a base nothing is guarded, so a window there is granted whatever answers.

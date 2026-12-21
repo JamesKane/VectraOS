@@ -54,6 +54,13 @@ uint64_t arch_core_index(void);
 void arch_run_frame(uint64_t frame);            // leaves for user mode on a frame; returns when arch_leave_user runs
 void arch_run_user(uint64_t entry, uint64_t user_sp);
 void arch_leave_user(void) __attribute__((noreturn));
+// The random source (core/Random.swift): 1 with a value stored in *out, 0 if the instruction gave none.
+uint64_t arch_rdrand(uint64_t *out);
+uint64_t arch_rdseed(uint64_t *out);
+uint32_t arch_cpuid_ebx7(void);                  // CPUID.(7,0):EBX (0 without leaf 7)
+uint64_t arch_tss(uint64_t core);              // that core's TSS, with its I/O permission bitmap at +104 (core/IoPorts.swift)
+uint64_t arch_ioport_state(uint64_t core);     // that core's 64 bytes of I/O port state
+uint64_t arch_random_state(void);               // 64 zeroed bytes kept across Kernel.boot
 #else
 
 uint64_t arch_core_index(void);                 // MPIDR_EL1.Aff0 (QEMU virt: the cpu number)
@@ -144,4 +151,8 @@ uint64_t arch_thr_blob_end(void);
 uint64_t arch_timer_enabled(void);
 uint64_t arch_mc_blob_start(void);
 uint64_t arch_mc_blob_end(void);
+// The random source (core/Random.swift): 1 with RNDR's value stored in *out, 0 if it gave none; ID_AA64ISAR0_EL1.
+uint64_t arch_rndr(uint64_t *out);
+uint64_t arch_isar0(void);
+uint64_t arch_random_state(void);               // 64 zeroed bytes kept across Kernel.boot
 #endif

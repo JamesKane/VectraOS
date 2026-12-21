@@ -50,3 +50,18 @@ _start:
     and     $-16, %rsp                  // entered as if called (rsp + 8 aligned): align, so the call below makes user_main's entry right
     call    user_main                    // rdi: the domain's handle; the stack is the kernel's
 1:  jmp     1b
+
+// uint64_t ath_inb(uint64_t port), void ath_outb(uint64_t port, uint64_t value): port I/O, which a domain may do on the ports a lease gave it
+// (lease op 18 PORTS); any other port is a general-protection fault, reported to the domain's fault endpoint.
+    .globl ath_inb
+ath_inb:
+    mov     %edi, %edx
+    xor     %eax, %eax
+    in      %dx, %al
+    ret
+    .globl ath_outb
+ath_outb:
+    mov     %edi, %edx
+    mov     %esi, %eax
+    out     %al, %dx
+    ret
