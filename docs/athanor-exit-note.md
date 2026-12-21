@@ -86,8 +86,8 @@ Also not done inside work that is otherwise done:
   per-core steering and DESTROY of one line exist; sharing a pin does not).
 - The panic record has no backtrace, and the release image is not smaller.
 - Kernel suites still owed: the lean boot.
-- Kernel limits: a line never moves core; an interrupt's wake waits for
-  the slice to end on its own core; priorities are per core; MSI takes
+- Kernel limits: a line moves only when its holder steers it; priorities
+  are per core; MSI takes
   one vector; no priority
   ceiling; objects die with their maker (design 09 Q24); no IOMMU (D12).
 - Install: install into an existing ESP (`--taisce keep`), update without a

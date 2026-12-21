@@ -553,13 +553,21 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   loads (a reader spun at EL0 on a hoisted odd sequence), the watchdog never ticked on an idle core 0, a timed wait's expiry could end the
   thread's next wait. A timed-out boot now keeps every CPU's registers, symbolized. Full `vx test arm64 amd64`: green, 130 s and 133 s.
   Open: a hang in the kernel bench before userboot (recursive EL1 aborts printing the S3 line; twice, not since), no IORT, a line never
-  moves core, an interrupt's wake does not preempt on its own core until the slice ends, no board run.
+  moves core (built since: STEER), no board run.
 
 - 2026-12-20, night: arm64 ITS DeviceIDs from the IORT (`lib/acpi/AcpiRoot/Iort.swift`, heap-free, bounded; the loader passes a
   table in handoff words 46-47; root complex to ITS directly or through an SMMU, which is not programmed; no IORT keeps the requester id).
   MESSAGE's requester argument carries the PCI segment in bits 16-31. A second IORT parser beside `drivers/bus/acpi/lib/Remapping.swift`
   (devmgr's, for SMMU stream ids): to be folded into one when devmgr moves to Athanor. Full `vx test arm64 amd64` at df3088f3: green,
   127 s and 134 s. Design 06 updated for what is built (Athanor-workspace aa018b1).
+
+- 2026-12-20, late night: interrupt wake preemption and line migration (owner: explicit STEER needing DESTROY, the driver reprograms
+  amd64 MSI, the call path fixed too). An interrupt or a call that wakes a higher-priority thread onto its own core switches at once (the
+  kick path; `outranked` on every call return); a thread binding itself to a lower context yields at once to an outranking queued one.
+  Lease op 16 STEER(line, bit, core): ITS MOVI and SYNC, IROUTER, IOAPIC with the Remote IRR check (`busy`), amd64 MSI address and data
+  returned for the driver with the old vector kept as an alias until the next steer or close; `PCIBus.steer` rewrites MSI-X or MSI (not
+  yet called by a boot). A wired line's controller is now configured under the Lines lock. Full `vx test arm64 amd64`: green, 125 s and
+  134 s. Open: the kernel does not move lines by itself (following the consumer, balance, reserved cores deferred).
 
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
