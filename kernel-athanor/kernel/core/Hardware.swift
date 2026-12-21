@@ -3,7 +3,8 @@
 // memory, by `vm_map` of the window handle. `lease(op, ...)` is the one call for the family (the ceiling of 64 calls decided the merge):
 //     op 0 ROOT (lease handle, rsdp address): the root lease; the caller's domain needs the HARDWARE authority.
 //     op 1 WINDOW(lease, base, length): a window on [base, base + length) of the lease. Pages, inside the lease, none of them memory.
-//     op 17 DERIVE(lease, vectors): a child lease over the same pages with `vectors` of the parent's vector budget (below, Lines).
+//     op 17 DERIVE(lease, vectors, base, length): a child lease over the same pages with `vectors` of the parent's vector budget (below, Lines);
+//       base and length 0, 0 (the parent's whole range) are all that is built: any other range answers `invalid`.
 //     op 11 STATE(lease) also answers the vectors the lease can still spend and its whole budget.
 // A lease and a window name a run of physical pages: first page in the data word's low 32 bits, the page count in the high 32.
 
@@ -65,7 +66,7 @@ enum Hardware {
             let data = Arena.data(arena(.lease), e.index)
             let first = a2 >> 12, count = a3 >> 12
             guard first >= page(data), first + count <= page(data) + pages(data) else { return SyscallResult(status: .invalid) }        // OutOfRange
-            guard !touchesMemory(a2, a3) else { return SyscallResult(status: .noRights) }
+            guard !touchesMemory(a2, a3), !Ecam.refuses(a2, a3) else { return SyscallResult(status: .noRights) }
             guard let made = Arena.allocate(arena(.window), data: pack(page: first, pages: count), owner: CapTable.owner(table)) else { return SyscallResult(status: .noMemory) }
             let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.mapRead.bits | Rights.mapWrite.bits)
             guard let h = CapTable.install(table, kind: .window, index: made.index, objectGeneration: made.generation, rights: rights) else {
@@ -76,6 +77,7 @@ enum Hardware {
             guard Arena.tag(arena(.lease), e.index) == 0 else { Arena.destroy(arena(.window), made.index, generation: made.generation); return SyscallResult(status: .revoked) }      // ended meanwhile
             return SyscallResult(status: .ok, r1: h.raw)
         case 17:
+            guard a3 == 0, a4 == 0 else { return SyscallResult(status: .invalid) }          // a narrower range: reserved, not built
             return derive(table, arena, a1, vectors: a2)
         case 2, 3, 4, 14, 16:
             return line(table, arena, domain: domain, op: op, a1, a2, a3, a4, a5)
@@ -741,7 +743,7 @@ extension Hardware {
         Domain.severDevice(lease: lease + 1, domains: arena(.domain))
     }
 
-    /// lease op 17 DERIVE(lease, vectors) -> a child lease (GRANT, DESTROY, INSPECT, MANAGE) over the parent's pages, with `vectors` of the
+    /// lease op 17 DERIVE(lease, vectors, base, length) -> a child lease (GRANT, DESTROY, INSPECT, MANAGE) over the parent's pages, with `vectors` of the
     /// parent's vector budget carved out for it (0, or the argument left out: none, so a child that is to bind lines is given them by name).
     /// The parent needs MANAGE and to be held; `limit` past what it can spend. The child ends in order as any lease does, and with its parent:
     /// severing a lease severs everything derived from it. Severed, its budget goes back to its parent whole.

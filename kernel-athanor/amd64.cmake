@@ -162,6 +162,7 @@ if(ATHANOR_QEMU)
                    "^athanor: userboot: rc ran cat on /svc/[*]/status$"
                    "^athanor: conformance: [0-9]+ of [0-9]+ checks passed$"
                    "^athanor: smpstress: [0-9]+ of [0-9]+ checks passed$"
+                   "^athanor: hwprobe: every ECAM bus up to the last is decoded: no window to refuse$"
                    "^athanor: hwprobe: edu.s interrupt came as a Line event twice, with its time$"
                    "^athanor: hwprobe: edu moved 64 bytes through a Stream to its buffer and back$"
                    "^athanor: power off: PM1a control port 0x0*604, value 0x0*2000$"

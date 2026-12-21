@@ -25,9 +25,10 @@ public enum Lease {
 
     /// A child lease of `lease` (which needs MANAGE): its pages, and `vectors` line vectors carved out of `lease`'s budget (0: none).
     /// `invalid` past `lease`'s whole budget, `limit` past what it can spend now. Severing `lease` severs the child, and a severed child's
-    /// budget goes back to `lease`.
-    public static func derive(_ lease: borrowing Handle, vectors: UInt64 = 0) throws(Status) -> Handle {
-        let r = sys(Call.lease, 17, lease.raw, vectors)
+    /// budget goes back to `lease`. `base` and `length` name the child's range: 0, 0 (the default) is `lease`'s whole range, and the only
+    /// one built; any other answers `invalid`.
+    public static func derive(_ lease: borrowing Handle, vectors: UInt64 = 0, base: UInt64 = 0, length: UInt64 = 0) throws(Status) -> Handle {
+        let r = sys(Call.lease, 17, lease.raw, vectors, base, length)
         try r.check()
         return Handle(raw: r.r1)
     }

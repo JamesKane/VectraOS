@@ -151,6 +151,7 @@ func userbootSelfTest() {
 #endif
         Crucible.stopTimer(); Kernel.expire(0)
     }
+    Watchdog.watchLockups(nil)                                                                  // no looks at cores that are stopping
     Crucible.stopTimer()
     userCoresStop(cores)
     userbootDomain = 0

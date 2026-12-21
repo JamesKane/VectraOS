@@ -17,6 +17,8 @@ One call serves all the hardware.
 A Lease is authority over a range of the machine; the others are made from it.
 Operation 0 ROOT returns the root lease and the RSDP address (the caller's domain needs HARDWARE).
 Operation 1 WINDOW(lease, base, length) returns a Window over pages that are not memory; mapping it maps device memory.
+A window never reaches a PCI bus the firmware's ECAM does not decode: for each base in the MCFG, which the loader reads, its configuration space runs from the base to the end of the highest bus any allocation at that base decodes, and a window that touches it must touch only buses an allocation at that base decodes (a configuration read of another may never complete, and stall the CPU that makes it).
+A window on memory, or on such a bus, is `ATH_NO_RIGHTS`.
 Operation 2 LINE(lease, number, flags) returns a Line, one wired interrupt of the controller (flag bit 0 level, bit 1 active low), or `ATH_BUSY` if another holds it; a Wait_Set watches it (bit 0), and the kernel masks it as it takes it.
 Operation 14 MESSAGE(lease, requester id, flags, count, buffer) returns a Line for the message interrupts of a PCI function: MSI (flags 0, one vector) or MSI-X (flag bit 0, 1 to 32 vectors), vector i raising bit i.
 The requester id is `bus << 8 | device << 3 | function`, with the function's PCI segment in bits 16 to 31.
@@ -46,7 +48,8 @@ Function 4, TRACE(memory, hz), turns the kernel's sampler on into a Memory (ever
 A recording is laid out as trace(6) says, and the kernel holds the Memory until it is turned off.
 
 Each lease has a budget of line vectors: the root lease has all of the machine's 252.
-Operation 17 DERIVE(lease, vectors) returns a child lease over the same pages, with `vectors` of them carved out of the parent's budget; the parent needs MANAGE and to be held.
+Operation 17 DERIVE(lease, vectors, base, length) returns a child lease over the same pages, with `vectors` of them carved out of the parent's budget; the parent needs MANAGE and to be held.
+`base` and `length` name the child's range: 0 and 0, or both left out, give it the parent's whole range, and any other range answers `ATH_INVALID`.
 A count of 0, or one left out, gives the child none, so a child that is to bind lines is given them by name and nothing drains its parent by omission.
 More than the parent's whole budget is `ATH_INVALID`, and more than it can spend now (its budget less what it carved out for its children and what its lines hold) `ATH_LIMIT`.
 A wired line spends one vector of the lease it is made from and a message line one a vector; past the budget LINE and MESSAGE answer `ATH_LIMIT`.
@@ -75,6 +78,7 @@ Each call returns one of these statuses (`ATH_OK` when it worked):
 
 - `lease`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_NO_MEMORY`, `ATH_UNSUPPORTED`, `ATH_BUSY`, `ATH_REVOKED`, `ATH_LIMIT`
 
+WINDOW answers `ATH_NO_RIGHTS` for a range that touches memory or an ECAM bus no MCFG allocation decodes; DERIVE answers `ATH_INVALID` for any range but 0, 0.
 MESSAGE answers `ATH_UNSUPPORTED` where the machine has no message interrupts, and on arm64 for a requester id the IORT maps to no ITS the kernel drives.
 An operation number the call does not have answers `ATH_INVALID`; there is none that masks a line, wired or message.
 
@@ -90,4 +94,5 @@ A line moves only when its holder steers it: the kernel neither follows the thre
 On amd64 a moved vector holds a vector of its old core as well, until it moves again or the line ends.
 Ending a window walks every domain's mappings, so its cost grows with the domains in the machine.
 A lease ends with its maker's domain, not with the domain of a holder it was granted to.
-A derived lease covers its parent's pages: only the vectors are divided.
+A derived lease covers its parent's pages: only the vectors are divided, and DERIVE refuses a narrower range.
+The loader keeps at most 64 MCFG allocations; a bus that only a later one decodes is refused a window. Past the highest bus at a base nothing is guarded, so a window there is granted whatever answers.

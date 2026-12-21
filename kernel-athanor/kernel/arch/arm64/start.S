@@ -154,6 +154,10 @@ _start:
     adrp    x4, vectors
     add     x4, x4, :lo12:vectors
     msr     vbar_el1, x4
+    mrs     x4, id_aa64pfr0_el1              // RAS (bits 28-31): the entries synchronise SErrors with ESB and read DISR_EL1
+    ubfx    x4, x4, #28, #4
+    adrp    x5, ras_present
+    str     x4, [x5, :lo12:ras_present]
 
     // MAIR: attr0 = Device-nGnRnE, attr1 = Normal write-back read/write-allocate
     ldr     x4, =0xff00
@@ -241,7 +245,8 @@ vectors:
 .balign 0x80
     b       irq_lower                        // vector 9: interrupt from EL0 (the timer, and the other cores' kicks)
     vector 10
-    vector 11
+.balign 0x80
+    b       serror_lower                     // vector 11: SError from EL0: a fault of the thread that ran
     vector 12
     vector 13
     vector 14
@@ -274,6 +279,16 @@ vectors:
     stp     x1, x2, [sp, #256]
     mov     x0, sp
     mrs     x1, esr_el1
+    // An SError the thread's accesses raised and that is still pending is synchronised here (ESB, with RAS: deferred into DISR_EL1, the A
+    // flag masked since entry), so it is charged to this thread and not taken at the next return to EL0, in whatever thread that is.
+    mov     x2, #0
+    adrp    x3, ras_present
+    ldr     x3, [x3, :lo12:ras_present]
+    cbz     x3, 1f
+    hint    #16                              // esb
+    mrs     x2, S3_0_C12_C1_1                // DISR_EL1
+    msr     S3_0_C12_C1_1, xzr
+1:
     bl      \handler
     ldp     x30, x0, [sp, #240]
     ldp     x1, x2, [sp, #256]
@@ -300,6 +315,7 @@ vectors:
 .endm
 LOWER_ENTRY sync_lower, kernel_sync_lower
 LOWER_ENTRY irq_lower, kernel_irq_lower
+LOWER_ENTRY serror_lower, kernel_serror_lower
 // void arch_resume(frame): continue the thread whose saved frame this is, on a fresh kernel stack
 // (the kernel keeps no per-thread stack: a frame is the whole saved state). Does not return.
 .globl arch_resume
@@ -343,3 +359,10 @@ exception_common:
     mov     x5, x29                          // shared outlined helper is named by its caller (lr) and the chain (fp)
     bl      kernel_exception                 // does not return
     b       park
+
+// Nonzero when the CPU has RAS (ID_AA64PFR0_EL1.RAS): the EL0 entries run ESB and read DISR_EL1 (vectors, LOWER_ENTRY).
+.section .data.ras_present, "aw", %progbits
+.balign 8
+.globl ras_present
+ras_present:
+    .quad   0

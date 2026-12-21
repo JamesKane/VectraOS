@@ -1,7 +1,7 @@
 page watchdog 7
-summary what the kernel says when asked why the system has not ended
+summary what the kernel says when asked why the system has not ended, and when a CPU stops
 src kernel-athanor/kernel/core/Watchdog.swift kernel-athanor/kernel/src/WatchdogReport.swift
-keys watchdog stuck report hang blocked thread athanor.watchdog command line
+keys watchdog stuck report hang blocked thread athanor.watchdog command line lockup stall cpu
 
 # SYNOPSIS
 
@@ -27,6 +27,24 @@ The report is made whether the first CPU runs a thread or is idle, and it change
 
 Without the word the kernel sets no timer for it.
 
+## A CPU that has stopped
+
+Whatever the command line says, while the system runs on more than one CPU the kernel looks for a CPU that has stopped: one that runs a thread and has not taken its time slice's tick five seconds after the slice ended.
+A device read that no device completes stops a CPU this way, with no fault, until the board's watchdog resets it.
+CPU 0 looks at every other CPU and CPU 1 at CPU 0, once a second, so each of them takes a timer interrupt every second even when idle.
+A stopped CPU is reported once for that slice, on the console and in the panic record (panic(7)), which the next boot prints (two lines are wrapped here):
+
+```text
+athanor: lockup: core 3 has taken no tick for 5208 ms past its slice;
+  it runs thread 14 of domain 9
+athanor: lockup: domain 9 maps device memory at physical 0x20000000,
+  1 pages at 0x7000000000, window 12
+athanor: lockup: domain 9 maps 1 device ranges; kept in the panic record
+```
+
+The device memory the domain maps is the likeliest cause; at most 16 ranges are listed, from the end of the domain's list of mappings, where the newest are.
+The machine is not stopped: the board's watchdog resets it, or the CPU goes on if the read completes.
+
 # SEE ALSO
 
 panic(7), launcher(4)
@@ -35,3 +53,5 @@ panic(7), launcher(4)
 
 The report is made once, and from the first CPU's timer; the lists are read without a lock, so a thread that moves while they are read can be missed or shown twice.
 It does not name the threads' programs: the launcher's `status` (launcher(4)) lists the services by name, and a thread's domain number matches the task number of trace(8).
+The ranges are not strictly newest first: an unmap moves the last mapping into its place in the list.
+The stopped thread's pc is not reported: its registers are on the CPU that stopped. The domain's mappings are read without its lock, which the stopped CPU may hold. A CPU with interrupts masked for five seconds in the kernel is reported the same way. With one CPU nothing looks.

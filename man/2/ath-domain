@@ -24,6 +24,7 @@ The handle has GRANT, DESTROY, INSPECT, MANAGE and KILL.
 
 `fault_bind` names an Endpoint or a Badge with CALL to which the domain's unfillable faults become calls (a missing page, a permission fault, a bus error); 0 unbinds.
 The call has tag 0 and eight words (thread, kind, address, pc, sp, two syndrome words, flags).
+On arm64 an SError from user mode is such a fault of the thread that ran: kind 2, address 0, the syndrome's exception class 0x2F. With RAS each entry to the kernel synchronises a pending SError first, so it is charged to the thread whose accesses raised it, and a call it interrupted is made again if the thread is resumed.
 The reply's tag is the verdict: 0 runs the instruction again, 1 resumes at a given pc, 2 ends the thread and 3 ends the domain with the code in the first reply word.
 A fault with no endpoint ends the domain.
 While the call waits for its verdict the faulting thread's registers can be read with `debug` REGS_GET (ath-debug(2)); the launcher keeps them in its crash records (crash(6)).
