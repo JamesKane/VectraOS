@@ -10,23 +10,62 @@
 // client's core while the server's threads use it on theirs. What a slot's object counts (a Badge's reference, a counted handle's
 // retain and release) is done outside it.
 //
+// The slots are in chunks of 128, each a whole frame taken singly (01 §2 A.2, K.1). The table's first frame is its root: the 128-byte
+// header (words 0 to 6 as above, words 7 to 15 the chunks' addresses) and then the first 124 slots, so it is chunk 0 counted from the
+// root's start: slot `i` is at `chunk((i + 4) / 128) + (i + 4) % 128 * 32`. A domain's table starts as its root alone; `install` adds a
+// chunk when the bump reaches one not yet there, taking the frame with the lock dropped. Every slot below the bump is in a chunk that
+// exists, so `find` checks the bump and then loads the chunk's address: one load more than a flat table. A table formatted over memory
+// already there (`format(at:bytes:)`) has every chunk at once, `root + c * 4096`, which is the flat layout.
+//
 // Decisions the design leaves open, taken here: `cap_attenuate` shrinks the slot's rights IN PLACE (a second handle would
 // duplicate a capability without GRANT); `cap_copy` makes a new handle in the same table (another domain's needs `Domain`, with
 // slice 4) and needs GRANT; `cap_close` works on a slot whose object is already dead (it takes no pin).
 
 enum CapTable {
-    static let headerBytes: UInt64 = 64, slotBytes: UInt64 = 32
-    private static let wCapacity: UInt64 = 0, wFreeHead: UInt64 = 1, wUsed: UInt64 = 2, wBump: UInt64 = 3, wLock: UInt64 = 6
+    static let headerBytes: UInt64 = 128, slotBytes: UInt64 = 32
+    /// A domain's table holds 1022 handles (01 §2), in at most 9 chunks (the root's 124 slots, then 128 a chunk).
+    static let limit: UInt64 = 1022
+    static let chunkSlots: UInt64 = 128, maxChunks: UInt64 = 9
+    private static let headerSlots: UInt64 = headerBytes / slotBytes
+    private static let wCapacity: UInt64 = 0, wFreeHead: UInt64 = 1, wUsed: UInt64 = 2, wBump: UInt64 = 3, wLock: UInt64 = 6, wChunks: UInt64 = 7
     private static func lock(_ base: UInt64) { unsafe CoreWorld.lock(Crucible.pointer(base + wLock * 8)) }
     private static func unlock(_ base: UInt64) { unsafe CoreWorld.unlock(Crucible.pointer(base + wLock * 8)) }
     /// The kind-specific rights start at bit 8 and are numbered with their kinds: until then only the common bits are known.
     static let knownRights = Rights.common | 0xff00         // the kinds' own bits (8 to 15) so far; a copy or attenuation is a subset of the source in any case
 
+    /// A table over `bytes` of memory already there: every chunk it covers is named at once, and it never grows.
     static func format(at base: UInt64, bytes: UInt64) -> UInt64? {
         guard bytes >= headerBytes + slotBytes else { return nil }
-        let capacity = min((bytes - headerBytes) / slotBytes, (1 << Handle.slotBits) - 1)
-        Crucible.writeWord(base, capacity); Crucible.writeWord(base + 8, 0); Crucible.writeWord(base + 16, 0); Crucible.writeWord(base + 24, 0); Crucible.writeWord(base + 40, 0); Crucible.writeWord(base + wLock * 8, 0)
+        let capacity = min((bytes - headerBytes) / slotBytes, limit)
+        header(base, capacity: capacity)
+        var c: UInt64 = 0
+        while c <= (capacity - 1 + headerSlots) / chunkSlots { Crucible.writeWord(base + (wChunks + c) * 8, base + c * 4096); c += 1 }
         return capacity
+    }
+
+    /// A domain's table: `root` is a frame, the table's first chunk; the rest come one frame at a time as it fills (`install`).
+    static func format(root: UInt64) {
+        header(root, capacity: limit)
+        Crucible.writeWord(root + wChunks * 8, root)
+    }
+
+    private static func header(_ base: UInt64, capacity: UInt64) {
+        var w: UInt64 = 0
+        while w < headerSlots * slotBytes / 8 { Crucible.writeWord(base + w * 8, 0); w += 1 }
+        Crucible.writeWord(base + wCapacity * 8, capacity)
+    }
+
+    /// The table's chunk `c` (0 is the root), 0 if it has not been added. `release` frees chunks 1 and up, which a domain's table took.
+    static func chunk(_ base: UInt64, _ c: UInt64) -> UInt64 { Crucible.readWord(base + (wChunks + c) * 8) }
+
+    /// Gives back the frames a domain's table took as it grew (not the root, which the caller frees).
+    static func releaseChunks(_ base: UInt64) {
+        var c: UInt64 = 1
+        while c < maxChunks {
+            let f = chunk(base, c)
+            if f != 0 { FrameTable.free(f); Crucible.writeWord(base + (wChunks + c) * 8, 0) }
+            c += 1
+        }
     }
 
     /// The domain this table belongs to (its arena index + 1), word 4 of the header: what the domain makes is owned by it.
@@ -35,14 +74,20 @@ enum CapTable {
     /// Slots that have ever been used (the table's high-water mark), and the capability in slot `i` if it holds one.
     static func bumped(_ base: UInt64) -> UInt64 { Crucible.readWord(base + wBump * 8) }
     static func entryAt(_ base: UInt64, _ i: UInt64) -> (Handle, Entry)? {
+        lock(base); defer { unlock(base) }
+        guard i < bumped(base) else { return nil }
         let w0 = Crucible.readWord(slot(base, i))
         let h = Handle(slot: i, generation: generation(w0))
-        guard kind(w0) != 0, case .entry(let e) = find(base, h, kind: nil, need: Rights(bits: 0)) else { return nil }
+        guard kind(w0) != 0, case .entry(let e) = findLocked(base, h, kind: nil, need: Rights(bits: 0)) else { return nil }
         return (h, e)
     }
     static func capacity(_ base: UInt64) -> UInt64 { Crucible.readWord(base + wCapacity * 8) }
     static func used(_ base: UInt64) -> UInt64 { Crucible.readWord(base + wUsed * 8) }
-    private static func slot(_ base: UInt64, _ i: UInt64) -> UInt64 { base + headerBytes + i * slotBytes }
+    /// Slot `i`'s address: its chunk's address (one load), then the place in the chunk. Only for a slot below the bump (its chunk exists).
+    @inline(__always) private static func slot(_ base: UInt64, _ i: UInt64) -> UInt64 {
+        let p = i + headerSlots
+        return chunk(base, p / chunkSlots) + (p % chunkSlots) * slotBytes
+    }
     private static func generation(_ w0: UInt64) -> UInt64 { w0 & Handle.maxGeneration }
     private static func kind(_ w0: UInt64) -> UInt32 { UInt32(truncatingIfNeeded: (w0 >> 40) & 0xff) }
 
@@ -56,7 +101,7 @@ enum CapTable {
         return findLocked(base, h, kind: want, need: need)
     }
     private static func findLocked(_ base: UInt64, _ h: Handle, kind want: Kind?, need: Rights) -> Found {
-        guard h.raw != 0, h.slot < capacity(base) else { return .status(.badHandle) }
+        guard h.raw != 0, h.slot < bumped(base) else { return .status(.badHandle) }          // never used: no handle names it yet
         let s = slot(base, h.slot)
         let w0 = Crucible.readWord(s)
         let gen = generation(w0)
@@ -75,27 +120,44 @@ enum CapTable {
     static func counting(_ base: UInt64) -> Bool { Crucible.readWord(base + 40) != 0 }
     static func setCounting(_ base: UInt64, _ on: Bool) { Crucible.writeWord(base + 40, on ? 1 : 0) }
 
-    /// Puts a capability in the table. `nil` when the table is full.
+    /// Puts a capability in the table. `nil` when the table is full, or when it needs a chunk and no frame is free.
     static func install(_ base: UInt64, kind: Kind, index: UInt64, objectGeneration: UInt64, rights: Rights, extra: UInt64 = 0) -> Handle? {
         if kind == .badge, !Ipc.badgeRef(index: index, generation: objectGeneration, value: extra, made: true) { return nil }
         let counted = counting(base) && (kind == .memory || kind == .signal)
         if counted, !Arena.retain(Kernel.arena(kind), index, generation: objectGeneration) { return nil }
         var i: UInt64
+        var spare: UInt64 = 0                                                         // a frame taken for a chunk, with the lock dropped
         lock(base)
-        let head = Crucible.readWord(base + wFreeHead * 8)
-        if head != 0 {
-            i = head - 1
-            Crucible.writeWord(base + wFreeHead * 8, Crucible.readWord(slot(base, i) + 24))
-        } else {
+        while true {
+            let head = Crucible.readWord(base + wFreeHead * 8)
+            if head != 0 {
+                i = head - 1
+                Crucible.writeWord(base + wFreeHead * 8, Crucible.readWord(slot(base, i) + 24))
+                break
+            }
             i = Crucible.readWord(base + wBump * 8)
+            let c = (i + headerSlots) / chunkSlots
+            if i < capacity(base), chunk(base, c) == 0 {                                // the bump is at a chunk not yet there
+                if spare != 0 { Crucible.writeWord(base + (wChunks + c) * 8, spare); spare = 0 }
+                else {
+                    unlock(base)                                                          // no frame is taken under the table's lock
+                    spare = FrameTable.alloc() ?? 0
+                    lock(base)
+                    if spare != 0 { continue }                                            // look again: another core may have added it
+                    i = capacity(base)                                                    // no frame: answered as a full table
+
+                }
+            }
             guard i < capacity(base) else {
                 unlock(base)
+                if spare != 0 { FrameTable.free(spare) }
                 if kind == .badge { _ = Ipc.badgeRef(index: index, generation: objectGeneration, value: extra, made: false) }
                 if counted { Arena.unretain(Kernel.arena(kind), index, generation: objectGeneration) }
                 return nil
             }
             Crucible.writeWord(base + wBump * 8, i + 1)
             Crucible.writeWord(slot(base, i), 1)                                      // a fresh slot: generation 1, empty
+            break
         }
         let s = slot(base, i)
         let gen = generation(Crucible.readWord(s))
@@ -105,6 +167,7 @@ enum CapTable {
         Crucible.writeWord(s + 24, extra)                                               // word 3 is free while the slot is full
         Crucible.writeWord(base + wUsed * 8, used(base) + 1)
         unlock(base)
+        if spare != 0 { FrameTable.free(spare) }                                       // another core added the chunk, or freed a slot, meanwhile
         return Handle(slot: i, generation: gen)
     }
 
@@ -182,7 +245,8 @@ enum CapTable {
 
     /// The kind a handle's slot holds, for a call that does not know it (the caller still checks the handle in `find`).
     private static func kindOf(_ base: UInt64, _ h: Handle) -> Kind {
-        guard h.slot < capacity(base) else { return .none }
+        lock(base); defer { unlock(base) }                                           // the bump and the chunk's address are read together
+        guard h.slot < bumped(base) else { return .none }
         return Kind(rawValue: kind(Crucible.readWord(slot(base, h.slot)))) ?? .none
     }
 }

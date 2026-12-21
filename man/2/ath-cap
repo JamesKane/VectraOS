@@ -26,6 +26,9 @@ Asking for a right the handle lacks is `ATH_NO_RIGHTS`.
 `cap_copy` makes another handle to the same object with the rights asked for, which must be a subset; the handle must have GRANT.
 Given a Domain handle that has MANAGE as the third argument, the copy goes into that domain's table instead.
 
+A domain's table holds 1022 handles.
+It takes memory a frame at a time as it fills, so when no frame is free a call that makes a handle can fail before the table holds 1022, as it fails on a full table (`ATH_NO_MEMORY` for `cap_copy`).
+
 `cap_info` returns the handle's kind and rights; for a Memory also its size in pages (flags above), and for a Domain which it is: its number plus one, the task of a trace thread id (trace(8)).
 For a Memory it also returns the size in pages (bits 0 to 59 of the third result) and flags (bits 60 to 63: 1 resizable, 2 paged).
 
