@@ -25,8 +25,7 @@ enum Signals {
         var woken: UInt64 = 0
         lock(s)
         put(s, wBits, get(s, wBits) | raised)
-        var e: UInt64 = 0
-        while e < WaitSets.maxWatchers { WaitSets.post(get(s, WaitSets.watchersFrom + e * 2), get(s, WaitSets.watchersFrom + e * 2 + 1), bits: raised); e += 1 }
+        let told = WaitSets.post(s, bits: raised)
         var prev: UInt64 = 0, t = get(s, wFirst)
         while t != 0 {
             let next = Thread.callNext(t)
@@ -42,6 +41,7 @@ enum Signals {
             t = next
         }
         unlock(s)
+        WaitSets.told(told)
         while woken != 0 { let n = Thread.callNext(woken); Thread.setCallNext(woken, 0); _ = Scheduler.wake(woken); woken = n }
     }
 
@@ -90,8 +90,9 @@ enum Signals {
         lock(s)
         var t = get(s, wFirst)
         put(s, wFirst, 0); put(s, wLast, 0); put(s, wWaiters, 0)
-        WaitSets.sourceEnds(s)
+        let told = WaitSets.sourceEnds(s)
         unlock(s)
+        WaitSets.told(told)
         while t != 0 {
             let n = Thread.callNext(t); Thread.setCallNext(t, 0)
             Crucible.setResult(Thread.registers(t), 0, UInt64(Status.revoked.rawValue)); _ = Scheduler.wake(t)

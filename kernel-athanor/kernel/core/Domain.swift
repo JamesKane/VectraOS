@@ -138,7 +138,7 @@ enum Domain {
     }
 
     private static func takeDown(_ rec: UInt64, _ me: UInt64, depth: UInt64) {
-        defer { lockWatchers(rec); var e: UInt64 = 0; while e < WaitSets.maxWatchers { WaitSets.post(Crucible.readWord(rec + (496 + e * 2) * 8), Crucible.readWord(rec + (497 + e * 2) * 8), bits: 1); e += 1 }; unlockWatchers(rec) }
+        defer { lockWatchers(rec); let told = WaitSets.post(rec, from: 496, bits: 1); unlockWatchers(rec); WaitSets.told(told) }
         Crucible.activateBoot()
         lock(rec)                                                            // under its lock: a window's end on another core severs its mappings
         while mappingCount(rec) > 0 { _ = unmapLocked(rec, va: mapping(rec, 0).va, pages: mapping(rec, 0).pages) }
@@ -186,7 +186,7 @@ enum Domain {
     /// Part 2 of the domain object's destroy: the record and the table go. It comes after the reap, whose end drops the life's pin; a domain
     /// that has no such pin (a test's, never given its identity) and was not reaped is left.
     static func release(_ rec: UInt64) {
-        lockWatchers(rec); WaitSets.sourceEnds(rec, from: 496); unlockWatchers(rec)
+        lockWatchers(rec); let told = WaitSets.sourceEnds(rec, from: 496); unlockWatchers(rec); WaitSets.told(told)
         guard state(rec) == 2 else { return }
         freeRecord(rec)
     }

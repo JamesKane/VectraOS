@@ -119,6 +119,9 @@ enum Arena {
         guard index < capacity(base) else { return .gone }
         return unsafe Pins.tryPinResult(ptr(base, index), gen: generation)
     }
+    /// `pin`, but refused or not the count stays, for the caller to give back with `unpin` once it holds no lock the object's end may take
+    /// (`CountedSlot.countPin`). The index is in range.
+    static func countPin(_ base: UInt64, _ index: UInt64, generation: UInt64) -> PinResult { unsafe Pins.countPin(ptr(base, index), gen: generation) }
     static func unpin(_ base: UInt64, _ index: UInt64) { unsafe Pins.unpin(ptr(base, index)) }
 
     /// The object's one data word (stands for its memory until the kinds have records of their own).
