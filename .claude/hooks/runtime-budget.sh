@@ -31,7 +31,7 @@ deny() {
 suite='(vx (test|ci|bench|boot)|ctest|swift test|hosttest\.sh|brimstone-run\.sh|board-run\.sh|mutat)'
 
 if [[ $cmd =~ (until|while)[^\;]*pgrep\ +-f ]]; then
-  deny "a wait on 'pgrep -f PATTERN' never ends, because this shell's own command line contains PATTERN. Wait on a pid (while kill -0 \$pid), on a log's last line, or run the command with run_in_background."
+  deny "a wait on 'pgrep -f PATTERN' never ends, because this shell's own command line contains PATTERN. Run the command with run_in_background and wait for its completion notification."
 fi
 if [[ $cmd =~ ctest[^\;\|]*--repeat || $cmd =~ --repeat-until-fail ]]; then
   deny "a check that flakes is removed, not retried (CLAUDE.md). Find the cause, or remove the check."
