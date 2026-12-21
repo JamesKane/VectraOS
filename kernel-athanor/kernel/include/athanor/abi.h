@@ -88,6 +88,8 @@ enum ath_rights : uint32_t {
     ATH_RIGHT_WAIT = 1u << 9,
     // Domain: end it.
     ATH_RIGHT_KILL = 1u << 8,
+    // Doorbell: raise its bits on its Signal (doorbell op RING).
+    ATH_RIGHT_RING = 1u << 8,
 };
 
 // Calls, numbered from 1 in the order they are implemented (00 §6). 0 is never a call.
@@ -129,13 +131,14 @@ enum ath_call : uint32_t {
     ATH_CALL_DEBUG = 35,           // (op, a1..a4): inspecting and stopping another domain's threads; needs INSPECT, and DEBUG to change things (domain_create and thread_create give both). op 0 THREADS(domain, cursor, out, max) -> how many, next cursor: thread ids from arena slot `cursor`. op 1 OPEN(domain, id) -> a thread handle with INSPECT and DEBUG. op 2 STOP(thread) and op 3 RESUME(thread) -> the stop count: a thread with a count is parked (one running on another core at its next entry to the kernel); never the caller's own thread. op 4 REGS_GET(thread, out, words) -> words (`busy` while it runs). op 5 REGS_SET(thread, in, words): only a parked thread (`busy`). op 6 MEM_READ(domain, address, out, words) and op 7 MEM_WRITE(domain, address, in, words) -> words: at most 32 whole words through the target's mappings that allow the access
     ATH_CALL_SCHED = 36,           // (op, a1..a3): scheduling contexts and threads. op 0 CONFIGURE(sched, w1, w2): w1 = kind | priority << 8 | quantum << 32, w2 = budget | period << 32 (ticks of 1 ms, each below 2^32; bits 16-31 of w1 zero); needs MANAGE. Threads queued or running under the context move to its new priority at once; the budget is never refilled by it (cut to a smaller new budget, kept otherwise; a context that was unlimited starts the new budget whole). op 1 INFO(sched) -> w1, w2 as CONFIGURE's, the remaining budget (signed), throttles; needs INSPECT. op 2 BIND(thread, sched): the thread is scheduled by the context from now on; the thread handle needs MANAGE, the context BIND; `invalid` for an ended thread. op 3 YIELD(): the caller gives up the rest of its slice and goes to the back of its priority's queue (it may run again at once if nothing else is ready at that priority or above); no deadline, no timer
     ATH_CALL_RANDOM = 37,          // () -> 32 random bytes in r1..r4: a ChaCha20 generator the kernel keyed at boot from the CPU's instruction (arm64 RNDR, amd64 RDSEED or RDRAND), the firmware's EFI_RNG_PROTOCOL (through the loader) and the counter, each draw at a counter of its own with a fresh hardware word as its nonce; needs nothing, always OK. With neither source the boot says the seed is weak
+    ATH_CALL_DOORBELL = 38,        // (op, a1..a3): a Signal's bits for one peer, and the notice that the peer has gone (02 section 5). op 0 CREATE(signal, ring bits, gone bits) -> doorbell handle (GRANT, INSPECT, RING): needs MANAGE on the signal; ring bits nonzero, the two sets disjoint (`invalid` otherwise). op 1 RING(doorbell): raises its ring bits on its signal; needs RING; `revoked` once the signal is gone. A doorbell dies at its last handle, closed or left by a domain that ended, and its death raises its gone bits on the signal (if it is still alive), so a waiter on the signal wakes and sees the peer has gone; the maker gives the handle away and closes its own.
 };
 
 // The owner's ceiling (2026-12-17): at most 64 calls, numbers 1 to 64, none reused. A call past it needs the owner.
 enum : uint32_t {
     ATH_CALL_LIMIT = 64,
 };
-static_assert(ATH_CALL_RANDOM <= ATH_CALL_LIMIT, "more calls than the ABI's ceiling");
+static_assert(ATH_CALL_DOORBELL <= ATH_CALL_LIMIT, "more calls than the ABI's ceiling");
 
 // A fault the kernel cannot fill is a call it makes on the faulting domain's fault endpoint (design 10 section 5): tag 0, 8 words (thread id,
 // kind, address, pc, sp, syndrome 0, syndrome 1, flags), and bit 63 of the words value the server's ipc_recv returns set (no ipc_call can set

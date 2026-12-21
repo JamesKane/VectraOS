@@ -69,6 +69,10 @@ enum Arena {
         if old >> 32 == 1 { destroy(base, index, generation: generation) }
         unpin(base, index)
     }
+    /// The handles counted on the object (0 for a kind that does not count, or an object no counted table holds).
+    static func handles(_ base: UInt64, _ index: UInt64) -> UInt64 {
+        unsafe NativeWorld.load(ptr(base, index) + Int(ownerOffset), .acquire) >> 32
+    }
     static func capacity(_ base: UInt64) -> UInt64 { Crucible.readWord(base + wCapacity * 8) }
     static func slot(_ base: UInt64, _ index: UInt64) -> UInt64 { base + headerBytes + index * slotBytes }
     private static func ptr(_ base: UInt64, _ index: UInt64) -> UnsafeMutableRawPointer { unsafe Crucible.pointer(slot(base, index)) }

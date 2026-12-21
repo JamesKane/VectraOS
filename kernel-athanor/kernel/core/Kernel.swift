@@ -38,7 +38,7 @@ enum Kernel {
         guard let t = FrameTable.alloc() else { return false }
         guard Wait.boot() else { return false }
         guard Lines.boot() else { return false }
-        for k in [Kind.domain, .memory, .thread, .schedContext, .endpoint, .signal, .waitSet, .lease, .window, .line, .stream, .trap] {
+        for k in [Kind.domain, .memory, .thread, .schedContext, .endpoint, .signal, .waitSet, .doorbell, .lease, .window, .line, .stream, .trap] {
             guard let f = FrameTable.allocRun(arenaFrames), Arena.format(at: f, bytes: arenaFrames * 4096, kind: k) != nil else { return false }
             Crucible.writeWord(t + UInt64(k.rawValue) * 8, f)
         }
@@ -191,7 +191,7 @@ enum Kernel {
 extension Kernel {
     /// Ends every object the arenas hold and gives the arenas back (test teardown; a running kernel never does this).
     static func teardown() {
-        for k in [Kind.thread, .waitSet, .signal, .endpoint, .schedContext, .memory, .lease, .window, .line, .stream, .trap, .domain] {
+        for k in [Kind.thread, .waitSet, .doorbell, .signal, .endpoint, .schedContext, .memory, .lease, .window, .line, .stream, .trap, .domain] {
             let base = arena(k)
             var i: UInt64 = 0
             while i < Arena.capacity(base) {

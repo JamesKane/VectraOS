@@ -10,7 +10,7 @@ extension Core {
         static func world(freeMiB: UInt64 = 8) -> (arena: UInt64, index: UInt64, generation: UInt64) {
             FrameTableTests.handoff(FrameTableTests.machine(freeMiB: freeMiB)); _ = FrameTable.boot()
             let arena = FrameTable.alloc()!
-            _ = Arena.format(at: arena, bytes: 4096, kind: .doorbell)
+            _ = Arena.format(at: arena, bytes: 4096, kind: .supply)
             let o = Arena.allocate(arena, data: 7)!
             return (arena, o.index, o.generation)
         }
