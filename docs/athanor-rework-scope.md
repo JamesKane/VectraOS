@@ -541,6 +541,20 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   boot until merged with its fix. Full `vx test arm64 amd64`: green, 120 s and 123 s. Open: userland on core 0 only, no IORT, design
   draft 4 not yet updated for D16-D17 as built, no board run.
 
+- 2026-12-20, evening: userland on all cores (owner: steal now, `athanor.cores=N` kept as a switch, priorities per core), merged on
+  `athanor` at f95939dd (not pushed). Fable surveyed the pin (the harness booted the scheduler with one core); three agents built it:
+  cross-core safety in the core (a CapTable lock, a per-thread wake claim, seqCst kill and state, thread_create against domain_kill,
+  pinned sweeps, the pending call set before the wait, the `kick` cause, work stealing), the machine side (atomic arm64 ASIDs, amd64
+  shootdown and spin waits honour warm stop, kicks into user mode, a frame per core, cores(7)), and the checks (smpstress(8), the boot
+  line `threads ran on N of N cores` with an `athanor.cores=1` control, conformance spinners on every core). Failures found under load
+  and fixed at their cause: an object destroyed twice when a domain's sweep raced its last close (part 2 on the poisoned slot, `far
+  0xdead`; host test), work queued behind a running thread now kicks an idle core, Kit lost a changed frame built without a credit (any
+  app's last change could stay off screen; vt's echo showed it), the focus check clicked under the deskbar, the load words read with plain
+  loads (a reader spun at EL0 on a hoisted odd sequence), the watchdog never ticked on an idle core 0, a timed wait's expiry could end the
+  thread's next wait. A timed-out boot now keeps every CPU's registers, symbolized. Full `vx test arm64 amd64`: green, 130 s and 133 s.
+  Open: a hang in the kernel bench before userboot (recursive EL1 aborts printing the S3 line; twice, not since), no IORT, a line never
+  moves core, an interrupt's wake does not preempt on its own core until the slice ends, no board run.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
