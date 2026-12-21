@@ -620,6 +620,13 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   arches but for amd64 `athanor-uefi-boot-warm`, which timed out once more (the second since the bus manager merge; passes alone). The
   first such failure stopped with CPU 0 in user code at 0x20000000c6 with sp 0 after the warm kernel's EL0 checks.
 
+- 2026-12-21, night: the amd64 warm-boot hang fixed (4954201e). Core 0 took another core's warm-boot kick inside a trap and entered the
+  new kernel before the EOI; the new kernel's LAPIC kept vector 48 in service, which held back the timer (32), so the warm kernel's thread
+  test waited forever for a preemption (QEMU: ISR 48, IRR 32, PPR 0x30). `startLapic` now ends every interrupt it finds in service, on
+  every core; a debug self-test holds a kick in service, restarts the LAPIC and requires it cleared, judged in uefi-boot and in both
+  kernels of the warm check. The boot checks' waits are wall-clock deadlines now (a 300 s limit had run far longer than ctest's timeout,
+  so a hung boot lost its console). 15 warm boots in a row clean. Full `vx test arm64 amd64` at 4954201e: green, 125 s and 113 s.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
