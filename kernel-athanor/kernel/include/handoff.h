@@ -17,6 +17,10 @@
 //   46 the IORT's root complex mappings' physical address (arm64; 0: no IORT, or none in it, and the ITS DeviceID is the requester id), always
 //   RAM_BASE + 0x7f000, after the range table's room, and 47 their count, at most 128: four words each, segment | single << 32 | reaches << 33
 //   (the run's ITS group lists word 45's ITS), input base | last << 32, output base | the group's first ITS id << 32, 0 (kernel/core/MessageIds.swift).
+//   48 the MCFG's allocations' physical address (0: no MCFG), always RAM_BASE + 0x7e000, between the range table's room (which ends there)
+//   and the IORT's page, and 49 their count, at most 64: two words each, the ECAM base and segment | start bus << 16 | end bus << 24
+//   (kernel/core/Ecam.swift: a window on a bus no allocation decodes is refused).
+//   Words 50 to 63 are free; the loader writes 0 to every word below the command line.
 // RAM_BASE and USER_PA come from the build (tools/build-kernel.sh).
 #pragma once
 #define HANDOFF (RAM_BASE + 0x10000)

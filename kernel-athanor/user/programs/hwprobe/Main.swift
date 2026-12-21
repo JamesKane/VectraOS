@@ -85,6 +85,24 @@ func run() throws(Status) -> UInt64 {
     guard let first = bus.ranges.first else { return 4 }
     Log.write("athanor: hwprobe: ECAM at 0x" + hex(first.base) + "\n")
     for e in bus.ranges { Log.write("athanor: hwprobe: ECAM segment " + String(e.segment) + ", buses " + String(e.start) + "-" + String(e.end) + " at 0x" + hex(e.base) + "\n") }
+    // The ECAM guard: a window on a bus below the highest one at its base that no allocation decodes is refused. It is asked for, never touched.
+    var hole: (base: UInt64, bus: UInt64)? = nil
+    for e in bus.ranges where hole == nil {
+        var top: UInt64 = 0
+        for o in bus.ranges where o.base == e.base { top = max(top, o.end) }
+        var b: UInt64 = 0
+        while b <= top, hole == nil {
+            if !bus.ranges.contains(where: { $0.base == e.base && $0.covers(b) }) { hole = (e.base, b) }
+            b += 1
+        }
+    }
+    if let hole {
+        let r = sys(Call.lease, 1, lease.raw, hole.base + (hole.bus << 20), 4096)
+        guard r.status == 0x02 else { return 51 }                                               // noRights
+        Log.write("athanor: hwprobe: a window on ECAM bus " + String(hole.bus) + ", which no allocation decodes, was refused\n")
+    } else {
+        Log.write("athanor: hwprobe: every ECAM bus up to the last is decoded: no window to refuse\n")
+    }
     guard let edu = bus.functions.first(where: { $0.vendor == 0x1234 && $0.device == 0x11e8 }) else {
         Log.write("athanor: hwprobe: skipped, no edu\n")                                     // not QEMU: the device every check below drives is not there
         return 0

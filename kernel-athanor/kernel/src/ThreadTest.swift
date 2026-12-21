@@ -61,7 +61,7 @@ func threadSelfTest() {
 
 /// The interrupt taken at EL0: the timer ends the slice; anything else is acknowledged and ignored.
 @_cdecl("kernel_irq_lower")
-public func kernelIrqLower(_ frame: UnsafeMutablePointer<UInt64>, _ esr: UInt64) {
+public func kernelIrqLower(_ frame: UnsafeMutablePointer<UInt64>, _ esr: UInt64, _ disr: UInt64) {
     let id = arch_gic_ack()
     warmCheck()                                                                    // a warm boot asked for: this core goes off, or (core 0) becomes the new kernel
     let line = id >= 32 && (id < 1020 || id >= itsFirstLpi)
@@ -69,6 +69,7 @@ public func kernelIrqLower(_ frame: UnsafeMutablePointer<UInt64>, _ esr: UInt64)
         lineInterrupt(id)
         guard abiMode == 3 else { return }                                         // in a thread: a waiter it woke here may outrank it, as a kick
     }
+    if abiMode == 3, disr >> 31 & 1 != 0 { unsafe serrorTrap(frame, syndrome: deferredSError(disr)) }   // an SError deferred at entry: the interrupted thread's fault first
     let core = Int(arch_core_index())
     if line || id < 16, abiMode == 3 {                                             // another core's kick (an SGI), or a Line's wake here: the kernel looks again at what runs here
         let before = Scheduler.current(core)
@@ -250,4 +251,29 @@ func multiCoreTest(started: UInt64) {
         putsRaw("athanor:   exits "); putDecRaw(exits); putsRaw(", every core ran a thread: "); putsRaw(everyCoreRan ? "yes" : "NO")
         putsRaw(", timers armed at idle: "); putDecRaw(timersArmed); putsRaw("\n")
     }
+}
+
+// MARK: SErrors (design 07 §7)
+// An SError taken from EL0 (vector 11), or one the entry's ESB deferred into DISR_EL1 (with RAS), is a fault of the thread that ran at EL0, delivered
+// as an abort that cannot be filled is: to its domain's fault endpoint (kind 2, address 0, the syndrome's EC 0x2F), else its domain ends. The kernel
+// does not stop. It stays imprecise: an error a device raises after the entry's ESB, while the kernel runs, is charged to the next thread to run at
+// EL0 on this core; an error firmware takes first (SCR_EL3.EA) never reaches the kernel; and without RAS nothing is synchronised at entry.
+
+/// ESR's form of a deferred SError: EC 0x2F, IL, and DISR_EL1's syndrome bits.
+func deferredSError(_ disr: UInt64) -> UInt64 { 0x2f << 26 | 1 << 25 | disr & 0x1ff_ffff }
+
+/// The running thread's SError, as a fault; the core then runs what the kernel picks (or goes idle).
+func serrorTrap(_ frame: UnsafeMutablePointer<UInt64>, syndrome: UInt64) {
+    let core = Int(arch_core_index())
+    let before = Scheduler.current(core)
+    guard Kernel.enter(core: core, cause: .fault(address: 0, write: false, translation: false, syndrome: syndrome), frame: UInt64(UInt(bitPattern: frame))) == .resume else {
+        arch_timer_stop(); arch_leave_user()
+    }
+    if Scheduler.current(core) != before { armSlice(core) }
+}
+
+@_cdecl("kernel_serror_lower")
+public func kernelSErrorLower(_ frame: UnsafeMutablePointer<UInt64>, _ esr: UInt64, _ disr: UInt64) {
+    if abiMode == 3 { unsafe serrorTrap(frame, syndrome: esr); return }
+    kernelException(11, esr, unsafe frame[32], 0, unsafe frame[30], unsafe frame[29])          // no thread to charge it to (a self-test's EL0 code): stop, as before
 }

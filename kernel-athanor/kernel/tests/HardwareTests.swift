@@ -445,5 +445,57 @@ extension Core {
             #expect(Self.call(.lease, 10, lease).status == .ok)
             #expect(Self.call(.lease, 13, probe.r1, 0).status == .revoked)                             // the handle itself is gone after severing
         }
+
+        /// The Sky1's MCFG: four allocations at one base, buses 48-79, 96-127, 144-175 and 192-255.
+        static let sky1: [(base: UInt64, start: UInt64, end: UInt64)] = [(0x2000_0000, 192, 255), (0x2000_0000, 144, 175), (0x2000_0000, 96, 127), (0x2000_0000, 48, 79)]
+        static func refuses(_ table: [(base: UInt64, start: UInt64, end: UInt64)], _ base: UInt64, _ length: UInt64) -> Bool {
+            Ecam.refuses(base, length, count: UInt64(table.count)) { table[Int($0)] }
+        }
+
+        @Test func aWindowOnABusTheEcamDoesNotDecodeIsRefused() {
+            let e: UInt64 = 0x2000_0000
+            #expect(Self.refuses(Self.sky1, e, 4096))                                                   // bus 0: the read that stalled the board
+            #expect(Self.refuses(Self.sky1, e + (47 << 20), 1 << 20))                                   // just below the first allocation
+            #expect(!Self.refuses(Self.sky1, e + (48 << 20), 32 << 20))                                 // buses 48-79, whole
+            #expect(Self.refuses(Self.sky1, e + (48 << 20), 33 << 20))                                  // and one past
+            #expect(!Self.refuses(Self.sky1, e + (193 << 20) + (1 << 15), 4096))                        // inside a decoded bus, an empty slot
+            #expect(!Self.refuses(Self.sky1, e + (255 << 20), 1 << 20))                                 // the last bus
+            #expect(!Self.refuses(Self.sky1, e + (256 << 20), 4096))                                    // past the configuration space
+            #expect(Self.refuses(Self.sky1, e - 4096, 8192))                                            // a window that runs into bus 0
+            #expect(!Self.refuses(Self.sky1, e - 4096, 4096))                                           // one that stops short of it
+            #expect(Self.refuses(Self.sky1, 0, 1 << 40))                                                // the whole machine
+            // A PC's 64-bus ECAM: what follows it (the I/O APIC, the flash) is not configuration space.
+            let pc: [(base: UInt64, start: UInt64, end: UInt64)] = [(0xf800_0000, 0, 63)]
+            #expect(!Self.refuses(pc, 0xfec0_0000, 4096) && !Self.refuses(pc, 0xf800_0000, 64 << 20))
+            // Two bases: each guards its own space; an allocation that decodes nothing (start past end) guards nothing.
+            let two: [(base: UInt64, start: UInt64, end: UInt64)] = [(0x1_0000_0000, 0, 0), (0x2_0000_0000, 4, 7), (0x3_0000_0000, 9, 2)]
+            #expect(Self.refuses(two, 0x2_0000_0000, 4096) && !Self.refuses(two, 0x2_0000_0000 + (4 << 20), 4 << 20))
+            #expect(!Self.refuses(two, 0x1_0000_0000, 1 << 20) && !Self.refuses(two, 0x3_0000_0000, 4096))
+            #expect(!Self.refuses([], 0, 1 << 40))
+        }
+
+        @Test func theLeaseRefusesAWindowOnAnUndecodedBusWithNoRights() {
+            _ = Self.setup(authority: Domain.authorityHardware)
+            let table = FrameTableTests.ram + 0x7e000
+            for (i, a) in Self.sky1.enumerated() {
+                Crucible.write(table + UInt64(i) * 16, a.base); Crucible.write(table + UInt64(i) * 16 + 8, a.start << 16 | a.end << 24)
+            }
+            Crucible.write(Handoff.base + 48 * 8, table); Crucible.write(Handoff.base + 49 * 8, UInt64(Self.sky1.count))
+            let lease = Self.call(.lease, 0).r1
+            #expect(Self.call(.lease, 1, lease, 0x2000_0000, 4096).status == .noRights)
+            #expect(Self.call(.lease, 1, lease, 0x2000_0000 + (193 << 20), 1 << 20).status == .ok)
+            Crucible.write(Handoff.base + 49 * 8, 0)                                                     // no MCFG: nothing guarded
+            #expect(Self.call(.lease, 1, lease, 0x2000_0000, 4096).status == .ok)
+        }
+
+        @Test func deriveReservesARangeAndBuildsOnlyTheWholeOne() {
+            _ = Self.setup(authority: Domain.authorityHardware)
+            let root = Self.call(.lease, 0).r1
+            #expect(Self.call(.lease, 17, root, 0, 0, 0).status == .ok)
+            #expect(Self.call(.lease, 17, root, 0, 0x40_0000_0000, 4096).status == .invalid)
+            #expect(Self.call(.lease, 17, root, 0, 0, 4096).status == .invalid)
+            #expect(Self.call(.lease, 17, root, 0, 4096, 0).status == .invalid)
+            #expect(Self.call(.lease, 11, root).r2 == Lines.slots)                                       // a refused derive carved nothing
+        }
     }
 }

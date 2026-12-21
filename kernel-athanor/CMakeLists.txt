@@ -199,6 +199,7 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
                    "^athanor: userboot: rc ran cat on /svc/[*]/status$"
                    "^athanor: conformance: [0-9]+ of [0-9]+ checks passed$"
                    "^athanor: smpstress: [0-9]+ of [0-9]+ checks passed$"
+                   "^athanor: hwprobe: every ECAM bus up to the last is decoded: no window to refuse$"
                    "^athanor: hwprobe: edu.s interrupt came as a Line event twice, with its time$"
                    "^athanor: hwprobe: a Stream attached and detached two pages and listed their device addresses$"
                    "^athanor: hwprobe: STEER moved edu.s wired line from core [0-9]+ to core [0-9]+, where it was then taken$"
