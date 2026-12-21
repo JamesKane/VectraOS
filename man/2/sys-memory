@@ -34,7 +34,7 @@ struct Mapping: ~Copyable {
 
 # DESCRIPTION
 
-A Memory is pages the kernel keeps for whoever holds a handle to it (ath-mem(2)).
+A Memory is pages the kernel keeps while a handle or a mapping holds it (ath-mem(2)): one sent to a server outlives the client that made it, until the server closes it.
 `Memory.create` makes one of `pages` pages, zero-filled as they are first touched, or all at once with `eager`; the handle has MAP_READ, MAP_WRITE and GRANT, so it may be mapped, granted and sent.
 `Memory.map` maps `length` bytes of it from `offset` anywhere in the program's domain with protection `prot` (`Prot.read`, `Prot.write`, `Prot.exec`) and returns the address (`vm_map`); `Memory.unmap` takes a mapping away (`vm_unmap`).
 `Memory.info` is its size in pages now, and whether it is resizable or paged (`cap_info`).

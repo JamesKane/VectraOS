@@ -189,6 +189,21 @@ public enum WaitSet {
     }
 }
 
+// MARK: Doorbell
+
+/// One peer's bits on a Signal, and the notice that the peer has gone: ringing raises the ring bits, and the doorbell's death (its last
+/// handle closed, or left by a domain that ended) raises the gone bits. The maker gives the handle away and closes its own.
+public enum Doorbell {
+    /// A doorbell on `signal` (it needs MANAGE); `ring` nonzero, `gone` disjoint from it. The handle has GRANT, INSPECT and RING.
+    public static func create(signal: borrowing Handle, ring: UInt64, gone: UInt64) throws(Status) -> Handle {
+        let r = sys(Call.doorbell, DoorbellOp.create, signal.raw, ring, gone)
+        try r.check()
+        return Handle(raw: r.r1)
+    }
+    /// Raises the doorbell's ring bits on its Signal (it needs RING); `revoked` once the Signal is gone.
+    public static func ring(_ doorbell: borrowing Handle) throws(Status) { try sys(Call.doorbell, DoorbellOp.ring, doorbell.raw).check() }
+}
+
 // MARK: Domain
 
 public enum Domain {

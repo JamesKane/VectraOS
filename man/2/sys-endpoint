@@ -54,6 +54,7 @@ A `Message` is up to 32 words.
 `Endpoint.receive` waits for the next call, which it puts in `m`, and returns its token, tag and badge; `deadline` is absolute nanoseconds, 0 for none, and 1 polls (`wouldBlock` when none is queued).
 `fromKernel` marks a message the kernel sent, a fault or a badge's end (`ATH_TAG_BADGE_GONE`, tag 1), which has no token to answer.
 `Endpoint.reply` answers the call a token names, consuming it; a token dropped unanswered closes, and its caller is told `canceled`.
+An Endpoint dies with its last handle that has REPLY: its waiting and later callers are told `revoked`.
 
 # SEE ALSO
 

@@ -51,6 +51,8 @@ public struct Rights: Equatable, Sendable {
   public static var wait: Rights { of(ATH_RIGHT_WAIT) }
   /// Domain: KILL.
   public static var kill: Rights { of(ATH_RIGHT_KILL) }
+  /// Doorbell: RING.
+  public static var ring: Rights { of(ATH_RIGHT_RING) }
 
   public static func | (a: Rights, b: Rights) -> Rights { Rights(a.bits | b.bits) }
 }
@@ -94,7 +96,30 @@ public enum Call {
   public static var mem: UInt64 { of(ATH_CALL_MEM) }
   public static var debug: UInt64 { of(ATH_CALL_DEBUG) }
   public static var sched: UInt64 { of(ATH_CALL_SCHED) }
+  public static var doorbell: UInt64 { of(ATH_CALL_DOORBELL) }
 }
+
+/// The object kinds (abi.h `ath_kind`), as `cap_info` reports them.
+public enum Kind {
+  static func of(_ k: ath_kind) -> UInt64 { UInt64(k.rawValue) }
+  public static var domain: UInt64 { of(ATH_KIND_DOMAIN) }
+  public static var thread: UInt64 { of(ATH_KIND_THREAD) }
+  public static var schedContext: UInt64 { of(ATH_KIND_SCHED_CONTEXT) }
+  public static var memory: UInt64 { of(ATH_KIND_MEMORY) }
+  public static var endpoint: UInt64 { of(ATH_KIND_ENDPOINT) }
+  public static var signal: UInt64 { of(ATH_KIND_SIGNAL) }
+  public static var waitSet: UInt64 { of(ATH_KIND_WAIT_SET) }
+  public static var doorbell: UInt64 { of(ATH_KIND_DOORBELL) }
+  public static var window: UInt64 { of(ATH_KIND_WINDOW) }
+  public static var line: UInt64 { of(ATH_KIND_LINE) }
+  public static var stream: UInt64 { of(ATH_KIND_STREAM) }
+  public static var lease: UInt64 { of(ATH_KIND_LEASE) }
+  public static var replyToken: UInt64 { of(ATH_KIND_REPLY_TOKEN) }
+  public static var badge: UInt64 { of(ATH_KIND_BADGE) }
+}
+
+/// doorbell's operations (call 38): CREATE(signal, ring bits, gone bits), RING(doorbell).
+public enum DoorbellOp { public static let create: UInt64 = 0, ring: UInt64 = 1 }
 
 /// sched's operations (call 36): CONFIGURE(sched, w1, w2), INFO(sched) ->
 /// w1, w2, remaining, throttles, BIND(thread, sched), YIELD(). w1 = kind |

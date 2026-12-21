@@ -8,8 +8,6 @@
 import Sys
 nonisolated(unsafe) var buffer: (UInt64, UInt64, UInt64, UInt64) = (0xfeed, 0, 0, 0)
 
-/// The doorbell call (38) and its RING operation; Sys does not name them yet.
-let doorbellCall: UInt64 = 38, doorbellRing: UInt64 = 1
 let mark: UInt64 = 0x1a57_4ef0_0000_0007
 
 /// Makes the Memory and the Signal, sends them to `endpoint`, rings the doorbell the reply carries and waits for userboot's word. False on any failure.
@@ -26,7 +24,7 @@ func handOver(_ endpoint: UInt64) -> Bool {
     let r = sys(Call.ipcCall, endpoint, address(of: &buffer), 2 | 2 << 8, 0x24, 4)          // two words, both handles; a reply of up to four
     guard r.status == 0, r.r2 == 1 | 1 << 32 else { return false }                           // one word, a handle: the doorbell
     let doorbell = buffer.0
-    guard sys(doorbellCall, doorbellRing, doorbell).status == 0 else { return false }
+    guard sys(Call.doorbell, DoorbellOp.ring, doorbell).status == 0 else { return false }
     let said = sys(Call.signalWait, s.r1, 1, UInt64(Clock.monotonic()) + 30_000_000_000)    // userboot has closed its copy
     return said.status == 0 && said.r1 == 1                                                  // its handles here close as the domain ends
 }
