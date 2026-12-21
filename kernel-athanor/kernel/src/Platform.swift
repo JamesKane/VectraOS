@@ -22,8 +22,11 @@ func zeroKernelMemory() {
     zero(benchBase, 0x10000)
 }
 
+/// Whether the loader armed an SBSA watchdog (handoff word 5, its WOR).
+func watchdogArmed() -> Bool { hasLoader() && loaderWord(5) != 0 }
+
 /// Refreshes the SBSA watchdog the loader armed (handoff words 4 and 5), by rewriting WOR: the Sky1's refresh frame does
-/// not refresh. Called once per run by the boot core; a hang anywhere else lets it reset the board into its firmware.
+/// not refresh. Called by core 0 once a second while every other core takes its ticks (core/Watchdog.swift), and once per run by the bench.
 func kickWatchdog() {
     guard hasLoader() else { return }
     let wor = loaderWord(5)

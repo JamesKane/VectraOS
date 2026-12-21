@@ -2,6 +2,9 @@
 // exited is listed on the console with its state, what it waits on and its counter, and each core with what it runs.
 
 func watchdogStart() {
+#if arch(arm64)
+    if watchdogArmed() { Watchdog.refreshing { kickWatchdog() } }                              // a machine with no SBSA watchdog wakes for nothing
+#endif
     Watchdog.watchLockups { core, thread, late in lockupReport(core: core, thread: thread, late: late) }
     guard let seconds = commandLineNumber("athanor.watchdog=") else { return }
     Watchdog.arm(after: seconds) { watchdogReport() }

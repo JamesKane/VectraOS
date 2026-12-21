@@ -8,6 +8,10 @@
 // runs on more than one core, core 0 looks at every other core and core 1 at core 0, each once every `lockupPeriod`, its timer set for it. A core
 // found stopped is reported once for that slice (word 360 of its scheduler record holds the slice end reported), by a function the kernel's own
 // code hands in, which prints and keeps the report in the panic record before the watchdog resets the machine.
+//
+// The SBSA watchdog the loader armed is refreshed by core 0 once every `refreshPeriod`, its timer set for it, and only while no other core has
+// stopped (`allTicking`): a stopped core is reported, and then the watchdog resets the machine. A stopped core 0 refreshes nothing. The refresh
+// is the kernel's own function, handed in (`refreshing`); before it is handed in, and after the system's end, nothing refreshes it.
 
 enum Watchdog {
     /// When the report is due (nanoseconds); 0 when it is off or has been made.
@@ -21,6 +25,28 @@ enum Watchdog {
     nonisolated(unsafe) private static var look1: UInt64 = 0
     /// Reports a stopped core: the core, the thread it runs, and how long past its slice's end it is (ns).
     nonisolated(unsafe) static var lockupReport: ((Int, UInt64, UInt64) -> Void)? = nil
+    static let refreshPeriod: UInt64 = 1_000_000_000
+    /// When core 0 refreshes the SBSA watchdog next (0: it doesn't), and how.
+    nonisolated(unsafe) private static var refreshAt: UInt64 = 0
+    nonisolated(unsafe) private static var refresh: (() -> Void)? = nil
+
+    /// The SBSA watchdog's refresh on (core 0, every `refreshPeriod`, while every other core takes its ticks) or off (nil).
+    static func refreshing(_ refresh: (() -> Void)?) {
+        unsafe self.refresh = refresh
+        unsafe refreshAt = refresh == nil ? 0 : Crucible.nanoseconds() + refreshPeriod
+    }
+
+    /// Whether every core but 0 takes its ticks: none runs a thread `lockupGrace` or more past its slice's end. `current` and `sliceEnd` read a
+    /// core's running thread and slice end.
+    static func allTicking(now: UInt64, cores: Int, current: (Int) -> UInt64, sliceEnd: (Int) -> UInt64) -> Bool {
+        var c = 1
+        while c < cores {
+            let end = sliceEnd(c)
+            if current(c) != 0, end != 0, now > end, now - end >= lockupGrace { return false }
+            c += 1
+        }
+        return true
+    }
 
     static func arm(after seconds: UInt64, report: @escaping () -> Void) {
         guard seconds > 0 else { return }
@@ -41,6 +67,8 @@ enum Watchdog {
     /// When core `core`'s timer must fire for the watchdog, 0 for none.
     static func next(_ core: Int) -> UInt64 {
         var at: UInt64 = unsafe core == 0 ? deadline : 0
+        let refreshDue = unsafe core == 0 ? refreshAt : 0
+        if refreshDue != 0, at == 0 || refreshDue < at { at = refreshDue }
         let look = unsafe core == 0 ? look0 : core == 1 ? look1 : 0
         if look != 0, at == 0 || look < at { at = look }
         return at
@@ -53,6 +81,11 @@ enum Watchdog {
         if core == 0, due != 0, now >= due {
             unsafe deadline = 0
             unsafe report?()
+        }
+        let refreshDue = unsafe core == 0 ? refreshAt : 0
+        if refreshDue != 0, now >= refreshDue {
+            unsafe refreshAt = now + refreshPeriod
+            if allTicking(now: now, cores: Scheduler.coreCount, current: { Scheduler.current($0) }, sliceEnd: { Deadlines.sliceEnd($0) }) { unsafe refresh?() }
         }
         guard core <= 1 else { return }
         let look = unsafe core == 0 ? look0 : look1
