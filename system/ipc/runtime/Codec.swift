@@ -3,9 +3,9 @@
 /// A message as it travels: its bytes, and the raw handles it carries.
 public struct IPCMessage {
   public var bytes: [UInt8]
-  public var handles: [UInt32]
+  public var handles: [RawHandle]
 
-  public init(bytes: [UInt8], handles: [UInt32]) {
+  public init(bytes: [UInt8], handles: [RawHandle]) {
     self.bytes = bytes
     self.handles = handles
   }
@@ -36,7 +36,7 @@ public enum IPCCodec {
     // inline part and objects), and the rest is never sent. Zeroing 64 KiB
     // for every message was most of a small reply's encoding.
     var bytes = unsafe [UInt8](unsafeUninitializedCapacity: maxMessageBytes) { _, count in count = maxMessageBytes }
-    var handles = [UInt32](repeating: 0, count: maxMessageHandles)
+    var handles = [RawHandle](repeating: 0, count: maxMessageHandles)
     let sizes: (byteCount: Int, handleCount: Int)
     do throws(WireError) {
       var span = bytes.mutableSpan
@@ -152,7 +152,7 @@ extension Decoder {
 
   /// A handle that must be present.
   @_lifetime(self: copy self)
-  public mutating func loadRequiredHandle(at offset: Int) throws(WireError) -> UInt32 {
+  public mutating func loadRequiredHandle(at offset: Int) throws(WireError) -> RawHandle {
     guard let handle = try loadHandle(at: offset) else { throw .invalidValue }
     return handle
   }

@@ -168,7 +168,9 @@ public enum Settings {
   /// Writes an attribute of area `area`'s file, made if need be.
   static func write(_ area: String, _ a: FsIPC.Attribute, _ ns: Namespace) -> Bool {
     guard let ch = try? ns.connect("/data") else { return false }
-    var data = FsIPC.DirectoryClient(channel: ch)
+    var dataOpt: FsIPC.DirectoryClient?
+    do throws(Status) { dataOpt = try FsIPC.DirectoryClient(connect: ch) } catch { return false }  // not `try?`, which failed at random here
+    guard var data = dataOpt.take() else { return false }
     if (try? data.directory("Settings")) == nil { _ = try? data.makeDirectory("Settings") }
     guard var dir = try? data.directory("Settings") else { return false }
     if (try? dir.file(area)) == nil { _ = try? dir.makeFile(area) }
@@ -188,8 +190,7 @@ public enum Settings {
   /// events name the area's file or the attribute changed (`touches`).
   /// nil if there's no volume.
   public static func watch(_ ns: Namespace) -> NodeIPC.NodeClient? {
-    if let ch = try? ns.connect("/data") {
-      var data = FsIPC.DirectoryClient(channel: ch)
+    if let ch = try? ns.connect("/data"), var data = try? FsIPC.DirectoryClient(connect: ch) {
       if (try? data.directory("Settings")) == nil { _ = try? data.makeDirectory("Settings") }
     }
     guard var n = try? ns.open(folder), (try? n.watch(since: 0)) != nil else { return nil }
@@ -260,8 +261,7 @@ public enum Grants {
   /// attribute. Whether it was there and removed.
   @discardableResult
   public static func revoke(_ app: String, _ service: String, _ ns: Namespace) -> Bool {
-    guard let ch = try? ns.connect("/data") else { return false }
-    var data = FsIPC.DirectoryClient(channel: ch)
+    guard let ch = try? ns.connect("/data"), var data = try? FsIPC.DirectoryClient(connect: ch) else { return false }
     guard var dir = try? data.directory("Settings"), var f = try? dir.file(area) else { return false }
     return (try? f.removeAttribute(name(app, service))) != nil
   }

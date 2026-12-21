@@ -9,7 +9,8 @@ with the differences listed at the end.
 ## Messages
 
 A message is a byte array of at most 65,536 bytes plus a side array of at
-most 64 handles. Its length is a multiple of 8. All integers are
+most 64 handles, of which Athanor's endpoint calls carry 3
+(`maxMessageHandles`). Its length is a multiple of 8. All integers are
 little-endian.
 
 ### Header (16 bytes)

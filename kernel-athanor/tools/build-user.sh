@@ -61,9 +61,9 @@ if [ "$prog" = taisced ]; then
   "$tc/swiftc" "${flags[@]}" -I "$tmp" -I "$here/../crypto/accel/include" -module-name TaisceDisk -emit-module -emit-module-path "$tmp/TaisceDisk.swiftmodule" -c "$here"/user/taisce/DiskDevice.swift -o "$tmp/taiscedisk.o"
   objs+=("$tmp/td_aes_stub.o" "$tmp/tdunicode.o" "$tmp/tdcrypto.o" "$tmp/taisce.o" "$tmp/taiscedisk.o")
 fi
-plugin="$here/../.build/debug/AthIPCMacros"
-[ -x "$plugin" ] || plugin="$(cd "$here/.." && pwd)/.build/debug/AthIPCMacros"
-plugargs=(-load-plugin-executable "$plugin#AthIPCMacros")
+# @IPCLibrary's plugin (system/ipc/macros), which CMake's vx target builds first.
+plugin="$here/../.build/debug/IPCMacros"
+plugargs=(-load-plugin-executable "$plugin#IPCMacros")
 gfx=0; case "$prog" in gfxprobe|radharc|desktop-test|console|about|inspector|preferences|guide|tracker|deskbar|vt|notices) gfx=1 ;; esac
 case "$prog" in radharc|desktop-test|taisced|blkd|fatfs|install|update|console|plumber|bootfsd|linkd|about|inspector|preferences|guide|tracker|deskbar|vt|notices) ipc=1; node=1 ;; esac
 # mod NAME PATH...: a module of the Swift files under each path. A file in a later path replaces one of the same name in an earlier path:
@@ -92,23 +92,21 @@ if [ "$prog" = launcher ] || [ "$prog" = plumber ]; then mod Directives system/d
 if [ "$prog" = plumber ]; then mod Plumber services/plumber/lib; fi
 if [ "$prog" = linkd ]; then mod NineP services/9gate/p9; mod CpuProtocol services/cpu/protocol; fi
 if [ "$ipc" = 1 ]; then
-  plugin="$here/../.build/debug/AthIPCMacros"
-  [ -x "$plugin" ] || plugin="$(cd "$here/.." && pwd)/.build/debug/AthIPCMacros"
   "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name Trace -emit-module -emit-module-path "$tmp/Trace.swiftmodule" -c "$here"/user/trace/*.swift -o "$tmp/trace.o"
-  "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name IPCWire -emit-module -emit-module-path "$tmp/IPCWire.swiftmodule" -c "$here"/user/ipcwire/*.swift -o "$tmp/ipcwire.o"
-  "$tc/swiftc" "${flags[@]}" -I "$tmp" -load-plugin-executable "$plugin#AthIPCMacros" -module-name IPC -emit-module -emit-module-path "$tmp/IPC.swiftmodule" -c "$here"/user/ipc/*.swift -o "$tmp/ipc.o"
+  "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name IPCWire -emit-module -emit-module-path "$tmp/IPCWire.swiftmodule" -c "$here"/../system/ipc/wire/*.swift -o "$tmp/ipcwire.o"
+  "$tc/swiftc" "${flags[@]}" -I "$tmp" -load-plugin-executable "$plugin#IPCMacros" -module-name IPC -emit-module -emit-module-path "$tmp/IPC.swiftmodule" -c "$here"/../system/ipc/runtime/*.swift -o "$tmp/ipc.o"
   objs+=("$tmp/trace.o" "$tmp/ipcwire.o" "$tmp/ipc.o")
   if [ "$echo" = 1 ]; then
-    "$tc/swiftc" "${flags[@]}" -I "$tmp" -load-plugin-executable "$plugin#AthIPCMacros" -module-name EchoLib -emit-module -emit-module-path "$tmp/EchoLib.swiftmodule" -c "$here"/user/echolib/*.swift -o "$tmp/echolib.o"
+    "$tc/swiftc" "${flags[@]}" -I "$tmp" -load-plugin-executable "$plugin#IPCMacros" -module-name EchoLib -emit-module -emit-module-path "$tmp/EchoLib.swiftmodule" -c "$here"/../system/ipc/tests/echo/*.swift -o "$tmp/echolib.o"
     objs+=("$tmp/echolib.o")
   fi
   if [ "$node" = 1 ]; then
     # The ring (design 02) Node's bulk reads and writes are made of: lib/ring/src, whose `Memory` protocol is why Node says `Sys.Memory`.
     "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name AthRing -emit-module -emit-module-path "$tmp/AthRing.swiftmodule" -c "$here"/lib/ring/src/*.swift -o "$tmp/athring.o"
     objs+=("$tmp/athring.o")
-    "$tc/swiftc" "${flags[@]}" -I "$tmp" -load-plugin-executable "$plugin#AthIPCMacros" -module-name Node -emit-module -emit-module-path "$tmp/Node.swiftmodule" -c ${ATH_NODE_FILES:-"$here"/user/node/*.swift} -o "$tmp/node.o"
+    "$tc/swiftc" "${flags[@]}" -I "$tmp" -load-plugin-executable "$plugin#IPCMacros" -module-name Node -emit-module -emit-module-path "$tmp/Node.swiftmodule" -c ${ATH_NODE_FILES:-"$here"/user/node/*.swift} -o "$tmp/node.o"
     objs+=("$tmp/node.o")
-    if [ "$prog" = radharc ] || [ "$prog" = desktop-test ] || [ "$prog" = console ] || [ "$prog" = about ] || [ "$prog" = inspector ] || [ "$prog" = preferences ] || [ "$prog" = guide ] || [ "$prog" = tracker ] || [ "$prog" = deskbar ] || [ "$prog" = vt ] || [ "$prog" = notices ]; then mod Ring lib/ring/Ring; mod Kbdfs services/kbdfs/lib; mod InputDevice drivers/input/lib; mod Console services/console/lib; mod Fs services/fs/lib/Fs.swift kernel-athanor/user/fs; mod Settings kernel-athanor/user/settings; mod Radharc services/radharc/lib kernel-athanor/user/radharc/lib; fi
+    if [ "$prog" = radharc ] || [ "$prog" = desktop-test ] || [ "$prog" = console ] || [ "$prog" = about ] || [ "$prog" = inspector ] || [ "$prog" = preferences ] || [ "$prog" = guide ] || [ "$prog" = tracker ] || [ "$prog" = deskbar ] || [ "$prog" = vt ] || [ "$prog" = notices ]; then mod Ring lib/ring/Ring; mod Kbdfs services/kbdfs/lib; mod InputDevice drivers/input/lib; mod Console services/console/lib; mod Fs services/fs/lib/Fs.swift services/fs/lib/Client.swift; mod Settings system/settings/lib; mod Radharc services/radharc/lib kernel-athanor/user/radharc/lib; fi
     if [ "$prog" = about ]; then mod Kit ui/kit/lib; mod AboutApp shell/about/app; fi
     if [ "$prog" = inspector ]; then mod Kit ui/kit/lib; mod InspectorApp shell/inspector/app; fi
     if [ "$prog" = preferences ]; then mod Kit ui/kit/lib; mod PreferencesApp shell/preferences/app; fi
@@ -117,7 +115,7 @@ if [ "$ipc" = 1 ]; then
     if [ "$prog" = deskbar ]; then mod Kit ui/kit/lib; mod DeskbarApp shell/deskbar/app; fi
     if [ "$prog" = vt ]; then mod Kit ui/kit/lib; mod TerminalCore shell/vt/core; mod TerminalApp shell/vt/app; fi
     if [ "$prog" = notices ]; then mod Kit ui/kit/lib; mod Notices shell/notices/lib; mod NoticesApp shell/notices/app; fi
-    if [ "$prog" = taisced ]; then mod Fs services/fs/lib/Fs.swift kernel-athanor/user/fs; fi
+    if [ "$prog" = taisced ]; then mod Fs services/fs/lib/Fs.swift services/fs/lib/Client.swift; fi
     if [ "$prog" = blkd ] || [ "$prog" = disk ] || [ "$prog" = disk-test ] || [ "$prog" = install ]; then mod Sd drivers/block/lib/GPT.swift; fi
     if [ "$prog" = disk ] || [ "$prog" = disk-test ] || [ "$prog" = install ]; then mod DiskTool drivers/block/disk/lib; fi
     if [ "$prog" = fatfs ] || [ "$prog" = install ]; then mod Fat32 fs/fat32/lib; mod Fat32Disk kernel-athanor/user/fat32disk; fi
