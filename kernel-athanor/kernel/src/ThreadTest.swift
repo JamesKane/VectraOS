@@ -64,9 +64,13 @@ func threadSelfTest() {
 public func kernelIrqLower(_ frame: UnsafeMutablePointer<UInt64>, _ esr: UInt64) {
     let id = arch_gic_ack()
     warmCheck()                                                                    // a warm boot asked for: this core goes off, or (core 0) becomes the new kernel
-    if id >= 32, id < 1020 || id >= itsFirstLpi { lineInterrupt(id); return }    // a wired interrupt or a message: a Line's event; the thread resumes
+    let line = id >= 32 && (id < 1020 || id >= itsFirstLpi)
+    if line {                                                                      // a wired interrupt or a message: a Line's event
+        lineInterrupt(id)
+        guard abiMode == 3 else { return }                                         // in a thread: a waiter it woke here may outrank it, as a kick
+    }
     let core = Int(arch_core_index())
-    if id < 16, abiMode == 3 {                                                     // another core's kick (an SGI): the kernel looks again at what runs here
+    if line || id < 16, abiMode == 3 {                                             // another core's kick (an SGI), or a Line's wake here: the kernel looks again at what runs here
         let before = Scheduler.current(core)
         guard Kernel.enter(core: core, cause: .kick, frame: UInt64(UInt(bitPattern: frame))) == .resume else { arch_timer_stop(); arch_leave_user() }
         if Scheduler.current(core) != before { armSlice(core) }

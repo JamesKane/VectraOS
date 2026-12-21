@@ -76,6 +76,52 @@ extension Core {
             #expect(Kernel.enter(core: 0, cause: .kick, frame: f) == .resume && Scheduler.current(0) == late && Crucible.readWord(f) == 4)
         }
 
+        /// One core with a Line bound and `waiter` asleep on it, `low` (priority 5) running: the interrupt's wake on this same core queues
+        /// the waiter without a kick (enqueue kicks only other cores), so the machine's interrupt path enters the kernel as a kick.
+        static func lineWaiter(waiterPriority: UInt64) throws -> (frame: UInt64, key: UInt64, low: UInt64, waiter: UInt64) {
+            FrameTableTests.handoff(FrameTableTests.machine(freeMiB: 16)); _ = FrameTable.boot()
+            Crucible.hostCore = 0
+            #expect(Scheduler.boot(cores: 1)); #expect(Kernel.boot())
+            let d = Domain.create()!, f = FrameTable.alloc()!
+            Domain.setAuthority(d, Domain.authorityHardware)
+            let table = Domain.capTable(d)
+            func call(_ a: UInt64...) -> SyscallResult {
+                let p = a + [UInt64](repeating: 0, count: 6 - a.count)
+                return Syscall.dispatch(table: table, arena: { Kernel.arena($0) }, number: UInt64(Call.lease.rawValue), p[0], p[1], p[2], p[3], p[4], p[5], domain: d)
+            }
+            let lease = call(0).r1
+            let l = call(2, lease, 40, 1)
+            #expect(l.status == .ok)
+            let key = try #require(Lines.key(forNumber: 40))
+            guard case .entry(let e) = CapTable.find(table, Handle(raw: l.r1), kind: .line, need: Rights(bits: 0)) else { throw LineMissing() }
+            let rec = Arena.data(Kernel.arena(.line), e.index)
+            let waiter = Self.makeOn0(d, priority: waiterPriority, arg: 1)
+            #expect(Kernel.begin(core: 0, frame: f) == .resume && Scheduler.current(0) == waiter)
+            let low = Self.makeOn0(d, priority: 5, arg: 2)
+            if case .blocked = Signals.wait(rec, index: e.index, generation: e.objectGeneration, mask: 1, deadline: 0, me: waiter, core: 0) {} else { Issue.record("not asleep") }
+            #expect(Kernel.enter(core: 0, cause: .kick, frame: f) == .resume && Scheduler.current(0) == low && Crucible.readWord(f) == 2)
+            return (f, key, low, waiter)
+        }
+        struct LineMissing: Error {}
+
+        @Test func anInterruptThatWakesAHigherThreadOnItsCoreSwitchesToIt() throws {
+            let (f, key, low, waiter) = try Self.lineWaiter(waiterPriority: 9)
+            let before = Kernel.preemptions, kicks = Crucible.kicks.count
+            Lines.fire(key: key)
+            #expect(Thread.state(waiter) == .ready && Scheduler.outranked(0) && Scheduler.current(0) == low && Crucible.kicks.count == kicks)      // queued here, nobody kicked
+            #expect(Kernel.enter(core: 0, cause: .kick, frame: f) == .resume && Scheduler.current(0) == waiter && Crucible.readWord(f) == 0)
+            #expect(Crucible.readWord(f + 1 * 8) == 1 && Kernel.preemptions == before + 1 && Thread.state(low) == .ready)   // the wait's bits
+        }
+
+        @Test func anInterruptThatWakesAnEqualThreadLeavesTheSliceRunning() throws {
+            let (f, key, low, waiter) = try Self.lineWaiter(waiterPriority: 5)
+            let before = Kernel.preemptions
+            Lines.fire(key: key)
+            #expect(Thread.state(waiter) == .ready && !Scheduler.outranked(0))
+            #expect(Kernel.enter(core: 0, cause: .kick, frame: f) == .resume && Scheduler.current(0) == low && Crucible.readWord(f) == 2)
+            #expect(Kernel.preemptions == before)
+        }
+
         @Test func aFaultThatCannotBeFilledEndsTheThread() throws {
             let (d, f) = Self.boot()
             let a = Self.make(d, arg: 1)

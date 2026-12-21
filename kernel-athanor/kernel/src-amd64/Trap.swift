@@ -24,7 +24,11 @@ public func kernelTrap(_ frame: UInt64) {
         return
     }
     if vector >= Crucible.lineVectorBase, vector < Crucible.lineVectorEnd {          // a Line's interrupt, on the core it was steered to (a wired one masked there first), then the end of the interrupt
-        Lines.fire(key: UInt64(Crucible.currentCore) * 256 + vector); Crucible.endOfInterrupt(); return
+        Lines.fire(key: UInt64(Crucible.currentCore) * 256 + vector); Crucible.endOfInterrupt()
+        if abiMode == 3, Crucible.readWord(frame + 18 * 8) & 3 != 0 {                 // in a thread: a waiter it woke here may outrank it, as a kick
+            threadTrap(frame, vector: Crucible.kickVector)
+        }
+        return
     }
     if vector == 255 { return }                                                      // spurious: no end of interrupt
     if vector == Crucible.timerVector, Crucible.readWord(frame + 18 * 8) & 3 == 0 {   // the timer, in an idle core's `hlt`
