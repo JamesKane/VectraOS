@@ -140,6 +140,65 @@ extension Core {
             #expect(Lines.message(requester: 1 << 14, count: 1, into: FrameTable.alloc()!) == nil && Lines.lastFailure == .unsupported)
         }
 
+        @Test func steerMovesALineToAnotherCoreAndNeedsDestroy() throws {
+            _ = Self.setup(authority: Domain.authorityHardware)
+            let lease = Self.call(.lease, 0).r1
+            let l = Self.call(.lease, 2, lease, 40, 1).r1
+            guard case .entry(let entry) = CapTable.find(Self.table, Handle(raw: l), kind: .line, need: Rights(bits: 0)) else { Issue.record("no line"); return }
+            let rec = Arena.data(Self.arena(.line), entry.index)
+            Crucible.moves = []
+            #expect(Self.call(.lease, 16, l, 0, 3).status == .ok)
+            #expect(Crucible.moves.count == 1 && Crucible.moves[0].number == 40 && Crucible.moves[0].to == 40 && Crucible.moves[0].core == 3)
+            #expect(Lines.key(forNumber: 40) == 40)                                                     // keys the same on every core: kept
+            Crucible.hostCore = 3
+            Lines.fire(key: 40)
+            Crucible.hostCore = 0
+            #expect(Signals.bits(rec) == 1 && Self.call(.lease, 4, l).r3 >> 32 & 0xff == 3)
+            #expect(Self.call(.lease, 16, l, 0, UInt64(Crucible.coreCount)).status == .invalid)        // a core not started
+            #expect(Self.call(.lease, 16, l, 0, 256).status == .invalid)
+            #expect(Self.call(.lease, 16, l, 1, 2).status == .invalid)                                 // a wired line has bit 0 only
+            let held = Self.call(.capCopy, l, UInt64(Rights.inspect.bits | Rights.waitFor.bits)).r1
+            #expect(Self.call(.lease, 16, held, 0, 2).status == .noRights)                             // a watcher cannot move it
+            #expect(Self.call(.lease, 16, lease, 0, 2).status == .badHandle)                           // a lease is not a line
+            Crucible.moveBusy = true
+            defer { Crucible.moveBusy = false }
+            #expect(Self.call(.lease, 16, l, 0, 1).status == .busy && Crucible.moves.count == 1)       // in service: not moved
+            let m = try #require(Lines.message(requester: 0x18, count: 2, into: FrameTable.alloc()!))
+            let k1 = try #require(Lines.key(of: m, bit: 1))
+            let moved = Lines.steer(m, bit: 1, core: 2)
+            #expect(moved.status == .ok && moved.address == 0x0809_0040 && moved.data == k1 - 1024)   // the ITS moves it: what the device writes stays
+            #expect(Lines.key(of: m, bit: 1) == k1 && Lines.steer(m, bit: 2, core: 2).status == .invalid)
+            Lines.close(m)
+        }
+
+        @Test func whereKeysDifferByCoreAMovedVectorKeepsItsOldKeyUntilItMovesAgainOrEnds() throws {
+            _ = Self.setup(authority: Domain.authorityHardware)
+            Crucible.perCoreKeys = true
+            defer { Crucible.perCoreKeys = false }
+            let m = try #require(Lines.message(requester: 0x18, count: 1, into: FrameTable.alloc()!))
+            let k0 = try #require(Lines.key(of: m, bit: 0))
+            let first = Int(k0 >> 8), second = (first + 1) % Crucible.coreCount, third = (first + 2) % Crucible.coreCount
+            let a = Lines.steer(m, bit: 0, core: second)
+            let k1 = try #require(Lines.key(of: m, bit: 0))
+            #expect(a.status == .ok && k1 >> 8 == UInt64(second) && a.address == 0xfee0_0000 | UInt64(second) << 12 && a.data == k1 & 0xff)
+            Lines.fire(key: k1)
+            Lines.fire(key: k0)                                                                         // one sent before the device was told
+            #expect(Lines.info(m).count == 2)
+            #expect(Lines.steer(m, bit: 0, core: third).status == .ok)
+            let k2 = try #require(Lines.key(of: m, bit: 0))
+            Lines.fire(key: k0)                                                                         // the first key is free again
+            #expect(Lines.info(m).count == 2)
+            Lines.fire(key: k1); Lines.fire(key: k2)
+            #expect(Lines.info(m).count == 4)
+            Lines.close(m)
+            #expect(!Lines.isMapped(k0) && !Lines.isMapped(k1) && !Lines.isMapped(k2))                // nothing of the ended line is left
+            let w = try #require(Lines.bind(number: 9, level: true, activeLow: false))                  // a wired line moves the same way
+            let kw = try #require(Lines.key(forNumber: 9))
+            #expect(Lines.steer(w, bit: 0, core: (Int(kw >> 8) + 1) % Crucible.coreCount).status == .ok)
+            #expect(try #require(Lines.key(forNumber: 9)) >> 8 == ((kw >> 8) + 1) % UInt64(Crucible.coreCount))
+            Lines.close(w)
+        }
+
         @Test func destroyEndsOneLineWindowOrStreamAndTheNumberBindsAgain() {
             _ = Self.setup(authority: Domain.authorityHardware)
             let lease = Self.call(.lease, 0).r1

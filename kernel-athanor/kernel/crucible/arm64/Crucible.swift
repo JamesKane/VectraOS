@@ -251,6 +251,26 @@ extension Crucible {
         return itsMap(deviceId: id, key: key, core: core)
     }
     static func messageRelease(requester: UInt64, key: UInt64) { if let id = MessageIds.deviceId(requester) { itsUnmap(deviceId: id, key: key) } }
+    /// An LPI: the ITS moves the event to the core's collection (the device writes what it wrote). An SPI: off while IROUTER changes (and the
+    /// distributor has taken that in, RWP), then back on only if it was on: a line the kernel took stays masked until it is acknowledged.
+    static func lineMove(_ number: UInt64, message: Bool, key: UInt64, to newKey: UInt64, from: Int, core: Int) -> (status: Status, address: UInt64, data: UInt64) {
+        guard core >= 0, UInt64(core) < coresOnline, newKey == key else { return (.invalid, 0, 0) }
+        if message {
+            guard let id = MessageIds.deviceId(number) else { return (.unsupported, 0, 0) }
+            return itsMove(deviceId: id, key: key, from: from, core: core)
+        }
+        guard number >= 32, number < 1020 else { return (.invalid, 0, 0) }
+        let d = gicd(), reg = (number / 32) * 4, bit: UInt32 = 1 << UInt32(number % 32)
+        let enabled = arch_mmio_read32(d + 0x100 + reg) & bit != 0                                          // ISENABLER
+        arch_mmio_write32(d + 0x180 + reg, bit)                                                              // ICENABLER
+        var spin = 0
+        while arch_mmio_read32(d) & 0x8000_0000 != 0 && spin < 1_000_000 { spin += 1 }                       // GICD_CTLR.RWP
+        let route = mpidrOf(UInt64(core))
+        arch_mmio_write32(d + 0x6000 + number * 8, UInt32(truncatingIfNeeded: route & 0xff_ffff))            // IROUTER: the core
+        arch_mmio_write32(d + 0x6000 + number * 8 + 4, UInt32(truncatingIfNeeded: (route >> 32) & 0xff))
+        if enabled { arch_mmio_write32(d + 0x100 + reg, bit) }
+        return (.ok, 0, 0)
+    }
     static func relax() {}
     static func syncCode(_ physical: UInt64) { arch_sync_icache(physical, 4096) }
     static var counterHz: UInt64 { arch_cntfrq() }

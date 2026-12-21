@@ -78,6 +78,14 @@ public enum Line {
     }
     /// Takes the event back (`bits`, 0 for all of the line's) and unmasks a wired interrupt (the device's own cause must have been cleared first).
     public static func ack(_ line: borrowing Handle, bits: UInt64 = 0) throws(Status) { try sys(Call.lease, 3, line.raw, bits).check() }
+    /// Moves vector `bit` of the line (a wired line: 0) to `core`; the line needs DESTROY. For a message vector, what the device must write
+    /// from now on (the caller writes it into the MSI capability or MSI-X entry; on arm64 it is what the device writes already); `busy` if a
+    /// wired interrupt is in service (try again after acknowledging it).
+    public static func steer(_ line: borrowing Handle, bit: UInt64 = 0, core: UInt64) throws(Status) -> Vector {
+        let r = sys(Call.lease, 16, line.raw, bit, core)
+        try r.check()
+        return Vector(address: r.r1, data: r.r2, core: core)
+    }
     /// When the last interrupt came (ns, the kernel's clock), and how many have come.
     public static func info(_ line: borrowing Handle) throws(Status) -> (time: UInt64, count: UInt64) {
         let r = sys(Call.lease, 4, line.raw)

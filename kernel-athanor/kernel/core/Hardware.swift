@@ -71,7 +71,7 @@ enum Hardware {
             Arena.setTag(arena(.window), made.index, e.index + 1)
             guard Arena.tag(arena(.lease), e.index) == 0 else { Arena.destroy(arena(.window), made.index, generation: made.generation); return SyscallResult(status: .revoked) }      // ended meanwhile
             return SyscallResult(status: .ok, r1: h.raw)
-        case 2, 3, 4, 14:
+        case 2, 3, 4, 14, 16:
             return line(table, arena, domain: domain, op: op, a1, a2, a3, a4, a5)
         case 15:
             return destroy(table, arena, a1)
@@ -119,6 +119,11 @@ enum Hardware {
 //       requester id, bus << 8 | device << 3 | function, its PCI segment in bits 16-31; on arm64 the IORT gives its ITS DeviceID; MSI: 1;
 //       MSI-X: 1 to 32), vector i raising bit i, never masked (an edge has nothing to hold down); three words a vector to the buffer: the address
 //       and data the device writes, and the core the vector reaches
+//     lease op 16 STEER(line, bit, core) -> for a message vector, the address and data the device writes from now on: vector `bit` of the line
+//       (a wired line: 0) moved to `core` (the line needs DESTROY, as its holder). `busy` if a wired interrupt cannot move now (amd64: in
+//       service), `invalid` for a core not started or past the controller's reach. Where keys differ by core (amd64) the vector takes a key of
+//       the new core and the old key stays an alias of the entry, so an interrupt already sent still lands, until the vector moves again or the
+//       line ends; the driver writes the new address and data into the device. On arm64 the device writes what it did.
 // The table (one frame): word 0 the lock, word 1 the next core in turn, entries of two words from word 8: (key + 1) | bit << 13 | message << 18 |
 // core << 24 | number << 32, and the record. A second frame maps each key to its entry + 1 (a byte), so an interrupt finds its line in one load.
 // Signal record words 5 to 9: the number or requester id, the time, the count, the core of the last interrupt, message | vectors << 8.
@@ -262,6 +267,47 @@ enum Lines {
             }
             i += 1
         }
+        dropAliases()
+    }
+
+    /// Clears every key that names an entry no longer in use (a moved vector's old key): one pass over the map, a constant.
+    private static func dropAliases() {
+        var k: UInt64 = 0
+        while k < keys {
+            let e = mapped(k)
+            if e != 0, e > slots || word(e - 1) == 0 { setMapped(k, 0) }
+            k += 1
+        }
+    }
+
+    /// Moves vector `bit` of a line (a wired line: 0) to `core` (lease op 16). Where keys differ by core it takes a free key of the new core,
+    /// and the old key stays an alias of the entry, so an interrupt already on its way still lands; an alias from an earlier move goes. A message
+    /// vector: what the device writes from now on.
+    static func steer(_ rec: UInt64, bit: UInt64, core: Int) -> (status: Status, address: UInt64, data: UInt64) {
+        guard table != 0, bit < maxVectors, core >= 0, core < Crucible.coreCount else { return (.invalid, 0, 0) }
+        lock(); defer { unlock() }
+        var e: UInt64 = 0
+        while e < slots, !(record(e) == rec && word(e) != 0 && (word(e) >> 13) & 31 == bit) { e += 1 }
+        guard e < slots else { return (.invalid, 0, 0) }
+        let w = word(e), old = key(w), message = isMessage(w)
+        var to = old
+        if message || !Crucible.wiredKeyIsNumber {
+            let (from, end) = Crucible.vectorKeys(core: core)
+            guard from < end else { return (.invalid, 0, 0) }                                // past the cores the controller reaches
+            if old < from || old >= end {
+                guard let k = freeKey(core: core) else { return (.limit, 0, 0) }
+                to = k
+            }
+        }
+        let moved = Crucible.lineMove(w >> 32, message: message, key: old, to: to, from: Int(w >> 24 & 0xff), core: core)
+        guard moved.status == .ok else { return moved }
+        if to != old {
+            var k: UInt64 = 0
+            while k < keys { if k != old, mapped(k) == e + 1 { setMapped(k, 0) }; k += 1 }
+            setMapped(to, e + 1)
+        }
+        setEntry(e, pack(key: to, bit: bit, message: message, core: core, number: w >> 32), rec)
+        return moved
     }
 
     /// The key a wired line on `number` is reached by (tests).
@@ -271,6 +317,8 @@ enum Lines {
         while i < slots { let w = word(i); if w != 0, !isMessage(w), w >> 32 == number { return key(w) }; i += 1 }
         return nil
     }
+    /// Whether an interrupt on `key` reaches a line (tests).
+    static func isMapped(_ key: UInt64) -> Bool { table != 0 && key < keys && mapped(key) != 0 }
     /// The key of vector `bit` of a line (tests).
     static func key(of rec: UInt64, bit: UInt64) -> UInt64? {
         guard table != 0 else { return nil }
@@ -378,6 +426,13 @@ extension Hardware {
             if op == 3 { Lines.ack(rec, bits: a2); return SyscallResult(status: .ok) }
             let i = Lines.info(rec)
             return SyscallResult(status: .ok, r1: i.time, r2: i.count, r3: i.word)
+        case 16:                                                                    // STEER(line, bit, core): the holder's, so DESTROY
+            let (s, e) = CapTable.resolve(table, Handle(raw: a1), kind: .line, need: .destroy, arena: arena)
+            guard s == .ok, let e else { return SyscallResult(status: s) }
+            defer { Arena.unpin(arena(.line), e.index) }
+            guard a2 < Lines.maxVectors, a3 < 256 else { return SyscallResult(status: .invalid) }
+            let moved = Lines.steer(Arena.data(arena(.line), e.index), bit: a2, core: Int(a3))
+            return SyscallResult(status: moved.status, r1: moved.address, r2: moved.data)
         default:
             return SyscallResult(status: .invalid)
         }

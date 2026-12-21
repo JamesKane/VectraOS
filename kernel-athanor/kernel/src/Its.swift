@@ -166,6 +166,19 @@ func itsMap(deviceId device: UInt64, key: UInt64, core: Int) -> (status: Status,
     return (.ok, unsafe itsBase + 0x1_0040, event)                                          // GITS_TRANSLATER
 }
 
+/// Moves event `key - 1024` of ITS DeviceID `device` from core `from`'s collection to `core`'s (MOVI), then a SYNC to each redistributor, the
+/// old one first: the move is done and nothing of the event is left behind there. The LPI and what the device writes stay. The Lines lock is held.
+func itsMove(deviceId device: UInt64, key: UInt64, from: Int, core: Int) -> (status: Status, address: UInt64, data: UInt64) {
+    guard itsReady else { return (.unsupported, 0, 0) }
+    let cores = min(coresOnline, 16)
+    guard key >= 1024, key < 1024 + itsEvents, core >= 0, UInt64(core) < cores, from >= 0, UInt64(from) < cores else { return (.invalid, 0, 0) }
+    guard itsDevice(device) != nil else { return (.invalid, 0, 0) }
+    let event = key - 1024
+    guard itsCommand(0x01 | device << 32, event, UInt64(core)),                                   // MOVI
+          itsSync(UInt64(from)), itsSync(UInt64(core)) else { return (.unsupported, 0, 0) }
+    return (.ok, unsafe itsBase + 0x1_0040, event)
+}
+
 /// Undoes `itsMap`: the LPI off, the event discarded; the device's last event gone, the device unmapped and its ITT given back. The Lines lock is held.
 func itsUnmap(deviceId device: UInt64, key: UInt64) {
     guard unsafe itsBase != 0, key >= 1024, key < 1024 + itsEvents, let dev = itsDevice(device) else { return }

@@ -84,6 +84,11 @@ protocol CrucibleCpu {
     static func messageProgram(requester: UInt64, key: UInt64, core: Int) -> (status: Status, address: UInt64, data: UInt64)
     /// Undoes it: the device's message reaches nothing.
     static func messageRelease(requester: UInt64, key: UInt64)
+    /// Moves an interrupt to `core` (STEER), the Lines lock held. Reached as `key` until now and as `to` from now (the same key where keys are
+    /// the same on every core); `from` is its core until now. Wired (`number` the controller's): its mask stays as it was; `busy` if it cannot
+    /// move now (amd64: a level interrupt the I/O APIC holds in service). A message vector (`number` the requester id): what the device writes
+    /// from now on (arm64: unchanged, the ITS moves the event; amd64: the new core's address and vector). `invalid` for a core it cannot reach.
+    static func lineMove(_ number: UInt64, message: Bool, key: UInt64, to newKey: UInt64, from: Int, core: Int) -> (status: Status, address: UInt64, data: UInt64)
     static func relax()
     /// Makes the instructions written to the physical page visible to instruction fetch (a mapping with execute is made over memory a program wrote).
     static func syncCode(_ physical: UInt64)

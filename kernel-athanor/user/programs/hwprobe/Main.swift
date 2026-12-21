@@ -131,6 +131,31 @@ func run() throws(Status) -> UInt64 {
     try Stream.detach(stream, memory, length: 8192)
     Log.write("athanor: hwprobe: edu moved 64 bytes through a Stream to its buffer and back\n")
 #endif
+    // STEER: the wired line moved to the next core, where its interrupt is then taken. An event taken before the move (a level interrupt
+    // delivered once more) is acknowledged and waited past: edu's cause stays raised, so the next delivery follows the new route.
+    let cores = UInt64(max(Load.cores, 1))
+    let wiredFrom = try Line.detail(line).core, wiredTo = (wiredFrom + 1) % cores
+    var busyTries = 0
+    while true {
+        do throws(Status) { _ = try Line.steer(line, core: wiredTo); break } catch {
+            guard error == .busy, busyTries < 1000 else { throw error }                     // in service at the I/O APIC: it ends with its EOI
+            busyTries += 1
+        }
+    }
+    try Line.ack(line)
+    mmioWrite32(regs + 0x60, 0x100)
+    var tookOnTarget = false, waits = 0
+    while !tookOnTarget, waits < 4 {
+        events = Events()
+        try WaitSet.wait(set, into: &events)
+        guard events.count == 1, events.cookie(0) == 0x11e8 else { return 38 }
+        if mmioRead32(regs + 0x24) & 0x100 != 0, try Line.detail(line).core == wiredTo { tookOnTarget = true } else { try Line.ack(line) }
+        waits += 1
+    }
+    guard tookOnTarget else { return 39 }
+    mmioWrite32(regs + 0x64, 0x100)
+    try Line.ack(line)
+    Log.write("athanor: hwprobe: STEER moved edu's wired line from core " + String(wiredFrom) + " to core " + String(wiredTo) + ", where it was then taken\n")
     // A resizable Memory (zero-filled: resizable is not eager; 2 pages, up to 4) cannot shrink while a Stream holds any of its pages, nor be attached past its size.
     let grows = sys(Call.memCreate, 2, 4, 4, 0)
     guard grows.status == 0 else { return 23 }
@@ -183,6 +208,19 @@ func run() throws(Status) -> UInt64 {
     let placed = try Line.detail(msi.line)
     guard try Line.info(msi.line).count == 2, placed.message, placed.vectors == 1, placed.core == msi.vectors[0].core else { return 33 }
     Log.write("athanor: hwprobe: edu's MSI came twice as a message Line's event, on core " + String(placed.core) + ", where the kernel steered it\n")
+    // STEER: the MSI moved to the next core; the device is given what the kernel answers (amd64: the new core's address and vector; arm64:
+    // what it wrote already, the ITS moves the event), and the next message is taken there.
+    let msiTo = (placed.core + 1) % cores
+    programMSI(try Line.steer(msi.line, core: msiTo))
+    mmioWrite32(regs + 0x60, 0x200)
+    events = Events()
+    try WaitSet.wait(set, into: &events)
+    guard events.count == 1, events.cookie(0) == 0x5151, events.bits(0) == 1 else { return 40 }
+    try Line.ack(msi.line)
+    mmioWrite32(regs + 0x64, 0x200)
+    guard try Line.info(msi.line).count == 3, try Line.detail(msi.line).core == msiTo else { return 41 }
+    guard (try? Line.steer(msi.line, core: 255)) == nil, (try? Line.steer(msi.line, bit: 1, core: 0)) == nil else { return 42 }     // no such core, no such vector
+    Log.write("athanor: hwprobe: STEER moved edu's MSI from core " + String(placed.core) + " to core " + String(msiTo) + ", where it was then taken\n")
     // DESTROY: one line, window or stream ends without the lease, and the interrupt or requester can be bound again.
     try Lease.destroy(msi.line)
     guard (try? Line.info(msi.line)) == nil else { return 34 }
