@@ -1,4 +1,4 @@
-// [BM] Radharc's input on Athanor: the virtio keyboard and pointers read directly (the PCI function by the root lease), what kbdfs and the
+// [BM] Radharc's input on Athanor: the virtio keyboard and pointers read directly (the PCI functions the launcher handed it), what kbdfs and the
 // mouse service did in Croi done here: evdev keys to HID usages, to the keyboard's kbd messages, to `KeyboardDecoder`; pointer reports to
 // the cursor, to `MouseDecoder`; each event routed.
 import InputDevice
@@ -9,10 +9,8 @@ import Sys
 import VirtioInput
 
 /// Starts the input thread; what it found, for `status`.
-func startInput(_ state: State, _ kit: KeyboardKit) -> String {
-  guard let lease = try? Lease.root() else { Log.write("athanor: radharc: input: no lease\n"); return "no keys, no pointer" }
-  let bus: PCIBus
-  do { bus = try PCIBus(lease: lease) } catch { Log.write("athanor: radharc: input: pci \(error.rawValue)\n"); return "no keys, no pointer" }
+func startInput(_ state: State, _ kit: KeyboardKit, _ granted: PCIBus?) -> String {
+  guard let bus = granted else { Log.write("athanor: radharc: input: no devices handed over\n"); return "no keys, no pointer" }
   let hub: InputHub
   do { hub = try InputHub(bus: bus) } catch { Log.write("athanor: radharc: input: hub \(error.rawValue)\n"); return "no keys, no pointer" }
   if hub.devices.isEmpty { Log.write("athanor: radharc: input: no devices\n"); return "no keys, no pointer" }

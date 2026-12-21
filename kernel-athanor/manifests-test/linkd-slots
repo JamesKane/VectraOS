@@ -1,7 +1,9 @@
 # The cpu link: a session from the host over the virtio console (vx cpu --socket), rc in the namespace below plus the host's tree at /mnt/term.
 service linkd
 program athanor/linkd
-authority 7
+authority 3
+# The virtio console the link runs over, handed over by the launcher (pci(3)).
+device 1af4:1043 1af4:1003
 stack 128
 arg 2
 until

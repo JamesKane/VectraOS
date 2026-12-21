@@ -22,7 +22,7 @@ func run(_ started: inout Started) throws(Status) -> UInt64 {
         if Int(i) < started.names.count { mounts.append((started.names[Int(i)], h.release())) }
         i += 1
     }
-    let pci = try PCIBus(lease: Lease.root())
+    let pci = try PCIBus(granted: &started)                                                 // the console the launcher handed it (pci(3))
     var console: VirtioConsole? = nil
     for f in pci.functions where VirtioConsole.isConsole(f) { console = try VirtioConsole(bus: pci, function: f); break }
     guard let console else { say("no virtio console, no link"); return 0 }

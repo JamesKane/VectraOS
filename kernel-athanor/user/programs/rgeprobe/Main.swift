@@ -26,8 +26,8 @@ func probe(_ pci: PCIBus, _ f: PCIFunction) -> String? {
     return how == nil ? "loopback" : nil
 }
 
-func run() throws(Status) -> UInt64 {
-    let pci = try PCIBus(lease: Lease.root())
+func run(_ started: inout Started) throws(Status) -> UInt64 {
+    let pci = try PCIBus(granted: &started)
     var found: [PCIFunction] = []
     for f in pci.functions where RgeNic.isRtl8126(f) { found.append(f) }
     guard !found.isEmpty else { Log.write("athanor: rgeprobe: skipped, no rtl8126\n"); return 0 }
@@ -43,6 +43,6 @@ func run() throws(Status) -> UInt64 {
 @_cdecl("user_main")
 public func userMain(_ startup: UInt64, _ unused: UInt64) {
     var code: UInt64 = 0
-    do { _ = try Startup.run(at: startup); code = try run() } catch { code = 0xe000 | UInt64(error.rawValue) }
+    do { var started = try Startup.run(at: startup); code = try run(&started) } catch { code = 0xe000 | UInt64(error.rawValue) }
     Process.exit(code)
 }
