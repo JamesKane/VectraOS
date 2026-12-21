@@ -42,7 +42,7 @@ athanor: lockup: domain 9 maps device memory at physical 0x20000000,
 athanor: lockup: domain 9 maps 1 device ranges; kept in the panic record
 ```
 
-The device memory the domain maps is the likeliest cause; at most 16 ranges are listed.
+The device memory the domain maps is the likeliest cause; at most 16 ranges are listed, from the end of the domain's list of mappings, where the newest are.
 The machine is not stopped: the board's watchdog resets it, or the CPU goes on if the read completes.
 
 # SEE ALSO
@@ -53,4 +53,5 @@ panic(7), launcher(4)
 
 The report is made once, and from the first CPU's timer; the lists are read without a lock, so a thread that moves while they are read can be missed or shown twice.
 It does not name the threads' programs: the launcher's `status` (launcher(4)) lists the services by name, and a thread's domain number matches the task number of trace(8).
+The ranges are not strictly newest first: an unmap moves the last mapping into its place in the list.
 The stopped thread's pc is not reported: its registers are on the CPU that stopped. The domain's mappings are read without its lock, which the stopped CPU may hold. A CPU with interrupts masked for five seconds in the kernel is reported the same way. With one CPU nothing looks.
