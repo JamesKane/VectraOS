@@ -640,6 +640,16 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   the athanor ctests keep their names, conformance, smpstress and hwprobe become kernel suites, and a probe's check moves to the real
   component with its control; SysHost on AthanorCore later.
 
+- 2026-12-21, later: **the kernel fixes the seam needs, and slice 1, are merged; full `vx test` green at 094680cb** (arm64 128 s, amd64
+  113 s, 24 tests; the two arches in separate runs of the same commit). Q24 and Q22 (96af17c6): Memory, Signal, Wait_Set and Doorbell
+  die at their last handle; Domain, Thread, Sched_Context and Lease with their maker; an Endpoint at its last REPLY handle, its callers
+  getting `Revoked` (the owner's decision); the Doorbell (call 38) with its gone notice. A server must close a Memory a client gave it when
+  the client's badge goes. Kernel gaps (32650c86): 4096 live badges an endpoint, lease ops PORTS (amd64) and NOTIFY, `random` (call 37).
+  Slice 1 (094680cb): one Sys in `system/sys` over Athanor's objects; `kernel-athanor/user/sys` and `user/lib` are deleted, and Croi's
+  API is kept in `system/sys/host` for the host build until SysHost runs on AthanorCore. No board run since these merges.
+  Open: one amd64 kernel panic (#UD, reported in `Domain.unmapPages`) in `athanor-uefi-boot-router`, seen once on the slice 1 branch with
+  Q24 merged and not since; being chased on `athanor-unmap`. Slices 2a to 2c wait for it.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
