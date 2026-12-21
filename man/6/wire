@@ -1,5 +1,5 @@
 page wire 6
-summary the IPC wire format: messages on channels
+summary the IPC wire format: messages between a client and a service
 src system/ipc/wire docs/wire-format.md
 keys ipc message protocol header ordinal fnv encoding fidl
 
@@ -12,11 +12,12 @@ body    = inline part, then out-of-line data
 
 # DESCRIPTION
 
-Clients and servers of the protocols that idlc(1) reads speak this format over channels, in any language.
+Clients and servers of the protocols that idlc(1) reads speak this format, in any language.
 `system/ipc/wire` implements it in Swift and the C encoders that `idlc` writes implement it in C.
 This is version 1.
 
-A message is a byte array of at most 65,536 bytes, and a side array of at most 64 handles.
+A message is a byte array of at most 65,536 bytes, and a side array of at most 3 handles.
+The session it travels on may hold less (see The carriage).
 The length of the bytes is a multiple of 8.
 All integers are little-endian.
 A receiver treats a message as untrusted and checks all of what follows; a message that fails any check is rejected whole.
@@ -48,9 +49,8 @@ Every other bit is zero.
 
 ## Transaction ids
 
-A call goes through `channel_call`, which writes an id of the kernel's own into the first four bytes, with bit 31 set, and delivers the reply that echoes it to the caller alone.
-A client that writes and reads the channel itself, as a C client may, assigns ids with bit 31 clear, so the two never collide.
-A reply that arrives after its call gave up is dropped.
+A session has one call in flight, so the id only tells a call from a one-way request.
+A service may answer a call later, and answers others meanwhile.
 
 ## Ordinals
 
@@ -109,11 +109,38 @@ A receiver rejects a message that leaves bytes or handles unconsumed.
 
 An error reply has the `error` flag and an 8-byte body: a signed 4-byte code, then 4 bytes of zero.
 Positive codes are the method's own error type, which a Swift method declared `throws(E)` takes from an `Int32`-backed enum with positive cases.
-Negative codes are the framework's, the transport's status values: a server answers a call to a method it doesn't know with `-2`.
+Negative codes are the framework's, the transport's status values: a server answers a call to a method it doesn't know with `-6` (`ATH_UNSUPPORTED`).
 Code 0 is no code, and a receiver rejects an error reply that has it.
 
-There is no cancel and no epitaph: a call ends with its reply or its channel's closing, and kinds 4 and 5, and flag bit 0, are reserved.
-A client must read what it is sent: a service closes a channel with more than about a thousand replies and events unread, or one it may not ask about (a channel end without the INSPECT right).
+There is no cancel and no epitaph: a call ends with its reply or its token's closing, and kinds 4 and 5, and flag bit 0, are reserved.
+A client must read what it is sent: an event for a client whose event ring is full is refused to the service (`busy`), and is not kept.
+
+@node carriage The carriage
+
+A client speaks to a service on a session.
+It makes a Memory and a Signal and sends both in an attach call (tag 1: the version, 2; the bytes of the two message halves; the two handles) on the service's endpoint, or on a badge that names one of its nodes, and the answer is the session's badge.
+The Memory is the request half, then the reply half, then a 16 KiB event ring; the halves are 64 KiB each unless the client asks otherwise, and at most 2 MiB.
+
+A message goes in the words of an endpoint call (ath-ipc(2)):
+
+| Tag | Words | Means |
+| call 2 | byte count, the bytes, the handles | a request that fits the call |
+| call 3 | offset and byte count, reply offset and room, the handles | a request in the request half |
+| reply 0 | byte count, the bytes, the handles | a reply that fits |
+| reply 1 | byte count, the handles | a reply in the reply half |
+| reply 2, 3, 4 | none | refused: malformed, no such session, the reply is too big |
+
+In the words of call 3 the first of each pair is the low 32 bits.
+A one-way request is a call too, answered with an empty reply before its method runs.
+The service copies a request out of the Memory before it checks it.
+Handles travel as copies, and the sender closes its own once the call is answered.
+
+An event is a record in the event ring: a 4-byte length, then the message, padded to 8 bytes.
+The ring begins with 64 bytes, the first 8 the count of bytes the service has written and the next 8 the count the client has read; a length of 0 means the next record is at the ring's start.
+The service raises bit 0 of the Signal after it writes one.
+
+The session ends when its badge's last handle closes.
+A badge of a service that has started again since is refused as no such session.
 
 # SEE ALSO
 
@@ -126,4 +153,5 @@ A length that is not a multiple of 8 is `truncated`.
 
 # BUGS
 
-Athanor has no channels: its calls on an endpoint (ath-ipc(2)) carry up to 32 words and 3 handles, not the 65,536 bytes and 64 handles above, and the transaction ids written by `channel_call` do not exist there. How a service's messages are framed in those calls is not set out on this page.
+The C clients that `idlc` writes send their messages with `channel_call`, which Athanor doesn't have, so they do not run there.
+The host tools and tests carry the same messages on channels of a hosted kernel, with up to 64 handles, and answer an unknown method with `-2`.

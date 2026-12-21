@@ -18,14 +18,14 @@
 ///     let (byteCount, handleCount) = e.finish()
 public struct Encoder: ~Copyable, ~Escapable {
   var bytes: MutableRawSpan
-  var handles: MutableSpan<UInt32>
+  var handles: MutableSpan<RawHandle>
   var handleCount = 0
   var bodyStart = MessageHeader.size
   var inlineSize = 0
   var end = 0
 
   @_lifetime(copy bytes, copy handles)
-  public init(bytes: consuming MutableRawSpan, handles: consuming MutableSpan<UInt32>) {
+  public init(bytes: consuming MutableRawSpan, handles: consuming MutableSpan<RawHandle>) {
     self.bytes = bytes
     self.handles = handles
   }
@@ -97,7 +97,7 @@ public struct Encoder: ~Copyable, ~Escapable {
   /// Moves a handle into the message: a 4-byte presence marker inline at
   /// `offset`, and the handle in the side array. `nil` stores "absent".
   @_lifetime(self: copy self)
-  public mutating func storeHandle(_ handle: UInt32?, at offset: Int) throws(WireError) {
+  public mutating func storeHandle(_ handle: RawHandle?, at offset: Int) throws(WireError) {
     guard let handle else { return try store(UInt32(0), at: offset) }
     guard handleCount < handles.count, handleCount < maxMessageHandles else { throw .tooManyHandles }
     try store(UInt32.max, at: offset)
