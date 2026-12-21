@@ -67,7 +67,7 @@ extension Core {
             #expect(h["ATH_RIGHT_CALL"] == UInt64(Rights.call.bits)); #expect(h["ATH_RIGHT_REPLY"] == UInt64(Rights.reply.bits))
             #expect(h["ATH_CALL_LIMIT"] == 64)
             #expect(h["ATH_SUPPORT_ADDRESS"] == SupportPage.address)
-            #expect(h.keys.filter { $0.hasPrefix("ATH_CALL_") }.count == 38)
+            #expect(h.keys.filter { $0.hasPrefix("ATH_CALL_") }.count == 39)
             #expect(h["ATH_HANDLE_SLOT_BITS"] == Handle.slotBits); #expect(h["ATH_HANDLE_GENERATION_BITS"] == Handle.generationBits)
         }
 

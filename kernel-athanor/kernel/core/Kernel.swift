@@ -66,6 +66,7 @@ enum Kernel {
         Deadlines.beginSlice(core, now: started)
         copy(from: Thread.registers(t), to: frame)
         Crucible.activate(Domain.root(Thread.domain(t)))
+        Crucible.loadPorts(IoPorts.slot(Thread.domain(t)))                                      // its domain's I/O ports, or none (amd64)
         Crucible.setThreadPointer(Thread.tls(t))
         Crucible.restoreFP(Thread.fpArea(t))
         return .resume

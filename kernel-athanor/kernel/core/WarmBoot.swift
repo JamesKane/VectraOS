@@ -8,7 +8,8 @@
 //   0 magic, 1 segment count, 2 entry, 3 the page's own address, 4 + 4 i (destination, source, file bytes, memory bytes) of segment i,
 //   64 the command line's bytes (NUL-terminated, at most `cmdlineMax`).
 // The handoff is then rewritten in place: the bootfs words (10, 11), the range table (12, 13; the old bootfs freed, the new one carved out of free
-// RAM), the command line (15), the clock (42, 43; as the running kernel's support page has it) and the count of warm boots (44).
+// RAM), the command line (15), the clock (42, 43; as the running kernel's support page has it), the count of warm boots (44) and a random seed for the next
+// kernel (50 to 55, drawn from this one's generator).
 
 enum WarmBoot {
     static let magic: UInt64 = 0x544f_4f42_4d52_4157          // "WARMBOOT"
@@ -100,6 +101,7 @@ enum WarmBoot {
             Crucible.writeWord(base + 42 * 8, Crucible.readWord(unsafe SupportPage.frame + 32)); Crucible.writeWord(base + 43 * 8, Crucible.readWord(unsafe SupportPage.frame + 40))
         }
         Crucible.writeWord(base + 44 * 8, Crucible.readWord(base + 44 * 8) &+ 1)
+        Random.handOn()                                                    // words 50 to 55: the next kernel's seed, drawn here
         staged = true
         return (.ok, control)
     }

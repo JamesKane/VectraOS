@@ -11,6 +11,11 @@
 #define PERCPU_SIZE 128
 #define KSTACK_SIZE 0x4000
 #define MAX_CORES 16
+// A TSS with its I/O permission bitmap (core/IoPorts.swift): 104 bytes, 8192 bytes of bitmap (a bit a port, set: refused), the byte of ones the
+// processor reads past it, and padding to 64 bytes. The segment's limit is the last byte of ones (104 + 8192); the map base is 104 when a
+// domain's ports are open, 0xffff (past the limit: no I/O at CPL 3) otherwise.
+#define TSS_SIZE 8320
+#define TSS_LIMIT 8296
 
 .section .text, "ax", @progbits
 
@@ -192,18 +197,22 @@ arch_cpu_init:
     mov     %r8, 16(%r9)
     // The TSS: rsp0 is the stack a trap from user mode lands on.
     mov     %r8, %rax
-    imul    $128, %rax
+    imul    $TSS_SIZE, %rax
     lea     tss(%rip), %r10
     add     %rax, %r10
     mov     0(%r9), %rax
     mov     %rax, 4(%r10)                    // rsp0
-    movw    $104, 102(%r10)                  // I/O map base: past the segment: none
+    movw    $0xffff, 102(%r10)               // I/O map base: past the limit: no ports until a domain's are loaded
+    lea     104(%r10), %rdi                  // the bitmap: every port refused, and the byte of ones after it
+    mov     $0xff, %eax
+    mov     $(TSS_SIZE - 104), %ecx
+    rep stosb
     // Its descriptor in the GDT, slot 6 + core (16 bytes each).
     mov     %r8, %rax
     shl     $4, %rax
     lea     gdt_tss(%rip), %rdx
     add     %rdx, %rax
-    movw    $103, 0(%rax)
+    movw    $TSS_LIMIT, 0(%rax)
     mov     %r10, %rdx
     movw    %dx, 2(%rax)
     shr     $16, %rdx
@@ -320,6 +329,21 @@ arch_core_index:
     mov     %gs:16, %rax
     ret
 
+.globl arch_tss                              // (core): that core's TSS
+arch_tss:
+    imul    $TSS_SIZE, %rdi, %rax
+    lea     tss(%rip), %rdx
+    add     %rdx, %rax
+    ret
+
+.globl arch_ioport_state                     // (core): that core's 64 bytes of I/O port state
+arch_ioport_state:
+    mov     %rdi, %rax
+    shl     $6, %rax
+    lea     ioport_state(%rip), %rdx
+    add     %rdx, %rax
+    ret
+
 .section .rodata
 .balign 8
 isr_table:
@@ -364,8 +388,12 @@ idt:
 .globl percpu
 percpu:
     .skip   PERCPU_SIZE * MAX_CORES
+.balign 64
 tss:
-    .skip   128 * MAX_CORES
+    .skip   TSS_SIZE * MAX_CORES
+.balign 64
+ioport_state:                                // (core/IoPorts.swift) per core: the domain record's ports word it runs, the version loaded, the bitmap words dirtied [first, end)
+    .skip   64 * MAX_CORES
 user_frame:
     .skip   22 * 8
 .balign 4096

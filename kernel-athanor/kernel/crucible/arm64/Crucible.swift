@@ -275,6 +275,15 @@ extension Crucible {
     static func syncCode(_ physical: UInt64) { arch_sync_icache(physical, 4096) }
     static var counterHz: UInt64 { arch_cntfrq() }
     static var counterKind: UInt64 { 1 }
+    // The random source (core/Random.swift): RNDR where ID_AA64ISAR0_EL1 says FEAT_RNG.
+    static var randomState: UInt64 { arch_random_state() }
+    static var hardwareRandomKind: UInt64 { arch_isar0() >> 60 & 0xf != 0 ? 3 : 0 }
+    static func hardwareRandom() -> UInt64? {
+        guard hardwareRandomKind != 0 else { return nil }
+        var v: UInt64 = 0
+        let got = withUnsafeMutablePointer(to: &v) { p in unsafe arch_rndr(p) }
+        return got != 0 ? v : nil
+    }
     static func setThreadPointer(_ value: UInt64) { arch_set_tpidr_el0(value) }
 
     static var fpWords: Int { 66 }
@@ -288,6 +297,8 @@ extension Crucible {
         writeWord(frame, arg); writeWord(frame + 31 * 8, sp); writeWord(frame + 32 * 8, entry)
         writeWord(frame + 33 * 8, 0)                           // spsr: EL0t, interrupts on
     }
+    /// spsr keeps the flags (NZCV) alone: EL0t, interrupts on. Any elr is safe: one EL0 cannot run faults at EL0.
+    static func confineToUser(_ frame: UInt64) { writeWord(frame + 33 * 8, readWord(frame + 33 * 8) & 0xf000_0000) }
     static func setResult(_ frame: UInt64, _ index: Int, _ value: UInt64) { writeWord(frame + UInt64(index) * 8, value) }
     static func result(_ frame: UInt64, _ index: Int) -> UInt64 { readWord(frame + UInt64(index) * 8) }
     static func callNumber(_ frame: UInt64) -> UInt64 { readWord(frame + 8 * 8) }
@@ -310,4 +321,12 @@ extension Crucible {
     static func restartCall(_ frame: UInt64) { writeWord(frame + 32 * 8, readWord(frame + 32 * 8) &- 4) }
     /// `dc cvac` over the lines, then `dsb sy`.
     static func cleanToMemory(_ address: UInt64, _ length: UInt64) { arch_dc_cvac(address, length) }
+}
+
+// MARK: I/O ports (core/IoPorts.swift): none on arm64 (lease op 18 answers `unsupported`).
+extension Crucible {
+    static var hasPorts: Bool { false }
+    static var consolePort: UInt64 { 0 }
+    static func loadPorts(_ slot: UInt64) {}
+    static func portsChanged() {}
 }

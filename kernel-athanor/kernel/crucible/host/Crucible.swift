@@ -144,6 +144,16 @@ extension Crucible {
     static func syncCode(_ physical: UInt64) {}
     static var counterHz: UInt64 { 1_000_000_000 }
     static var counterKind: UInt64 { 1 }
+    // The random source: the generator's 64 bytes at a page no test uses, and a hardware source a test turns on (`hostRandomKind`), xorshift.
+    static var randomState: UInt64 { 0x3000 }
+    nonisolated(unsafe) static var hostRandomKind: UInt64 = 0
+    nonisolated(unsafe) static var hostRandomWord: UInt64 = 0x9e37_79b9
+    static var hardwareRandomKind: UInt64 { unsafe hostRandomKind }
+    static func hardwareRandom() -> UInt64? {
+        guard unsafe hostRandomKind != 0 else { return nil }
+        var x = unsafe hostRandomWord; x ^= x << 13; x ^= x >> 7; x ^= x << 17; unsafe hostRandomWord = x
+        return x
+    }
     nonisolated(unsafe) static var threadPointer: UInt64 = 0
     static func setThreadPointer(_ value: UInt64) { unsafe threadPointer = value }
 
@@ -157,6 +167,7 @@ extension Crucible {
         while i < 34 { writeWord(frame + i * 8, 0); i += 1 }
         writeWord(frame, arg); writeWord(frame + 31 * 8, sp); writeWord(frame + 32 * 8, entry)
     }
+    static func confineToUser(_ frame: UInt64) {}
     static func setResult(_ frame: UInt64, _ index: Int, _ value: UInt64) { writeWord(frame + UInt64(index) * 8, value) }
     static func result(_ frame: UInt64, _ index: Int) -> UInt64 { readWord(frame + UInt64(index) * 8) }
     static func callNumber(_ frame: UInt64) -> UInt64 { readWord(frame + 8 * 8) }
@@ -186,4 +197,14 @@ extension Crucible {
 extension Crucible {
     nonisolated(unsafe) static var activeRoot: UInt64 = 0
     static func activate(_ root: UInt64) { unsafe activeRoot = root }
+}
+
+// MARK: I/O ports (core/IoPorts.swift): the host keeps what the core asked of a machine with ports, for the tests.
+extension Crucible {
+    static var hasPorts: Bool { true }
+    static var consolePort: UInt64 { 0x3f8 }
+    nonisolated(unsafe) static var portsLoaded: UInt64 = 0
+    nonisolated(unsafe) static var portsChanges = 0
+    static func loadPorts(_ slot: UInt64) { unsafe portsLoaded = slot }
+    static func portsChanged() { unsafe portsChanges += 1 }
 }

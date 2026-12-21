@@ -78,6 +78,10 @@ func threadTrap(_ frame: UInt64, vector: UInt64) {
     } else if vector == 14 {
         let error = Crucible.readWord(frame + 16 * 8)
         cause = .fault(address: arch_cr2(), write: error & 2 != 0, translation: error & 1 == 0, syndrome: error)
+    } else if vector < 32, Crucible.readWord(frame + 18 * 8) & 3 == 3 {
+        // Any other exception in user mode (a general-protection fault: an `in` or `out` on a port the domain was not given; an invalid opcode, a
+        // divide error) is the thread's fault, never the kernel's: a permission fault at its pc, the vector in syndrome bits 32 and up, the error code below.
+        cause = .fault(address: Crucible.readWord(frame + 17 * 8), write: false, translation: false, syndrome: vector << 32 | Crucible.readWord(frame + 16 * 8) & 0xffff_ffff)
     } else { unexpectedTrap(frame) }
     let before = Scheduler.current(core)                 // a call or a filled fault leaves the slice running: the timer is not re-armed
     guard Kernel.enter(core: core, cause: cause, frame: frame) == .resume else { Crucible.stopTimer(); arch_leave_user() }

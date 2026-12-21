@@ -25,7 +25,12 @@ An Endpoint is where calls arrive.
 `endpoint_create` makes one.
 An endpoint lives while some handle to it can receive (REPLY), in whatever domain; when the last is gone, by close, by `cap_attenuate` or by the end of the domain holding it, the endpoint ends: queued callers and waiting receivers get `ATH_REVOKED`, and so does every later use of a handle or badge that could only call it.
 `badge_mint` makes a Badge handle to an endpoint, with CALL and GRANT, carrying a value the server reads on each call; it needs MANAGE on the endpoint.
-At most 256 badge values are live per endpoint.
+Handles with the same value are one session; when the last of them closes, the server's next `ipc_recv` returns the notice described below.
+At most 4096 badge values are live per endpoint, counting those whose notice the server has not yet taken; `badge_mint`, or a copy that would add a value, answers `ATH_NO_MEMORY` past that.
+The endpoint's table grows a page at a time: a few sessions cost one page, 4096 at most 32.
+
+A badge is a session, not a file: a server keeps its per-file state in fids inside the session (as 9P does), so a client with many open files holds one badge.
+A service that minted one badge for each file, or for each forwarded request, would reach the limit; one badge for each client and fids within it never does.
 
 `ipc_call` sends a message of up to 32 words and a tag, waits for the reply, and returns its tag and words.
 Its deadline (absolute nanoseconds, 0 for none) bounds only the wait in the endpoint's queue: the call ends with `ATH_TIMED_OUT` if no server has taken it by then.
@@ -57,3 +62,8 @@ Each call returns one of these statuses (`ATH_OK` when it worked):
 - `ipc_reply_recv`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_NO_MEMORY`, `ATH_REVOKED`, `ATH_LIMIT`
 - `endpoint_create`: `ATH_OK`, `ATH_NO_MEMORY`
 - `badge_mint`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_NO_MEMORY`, `ATH_REVOKED`, `ATH_LIMIT`
+
+# BUGS
+
+The values a server chooses are hashed into 32 pages of 255 entries; values that all hash into one page stop at 255, before the limit.
+A full badge table answers `ATH_NO_MEMORY`, as a full handle table does, not `ATH_LIMIT`.

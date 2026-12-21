@@ -100,3 +100,9 @@ func panicTest() {
         at += 1
     }
 }
+
+/// Keys the random generator (core/Random.swift, call 37) from what the machine has, once, and says which sources it used.
+func seedRandom() {
+    Random.seed()
+    console { putsRaw("athanor: random: seeded from "); Random.describe { putsRaw($0) }; putsRaw("\n") }
+}

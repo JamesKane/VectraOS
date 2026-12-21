@@ -26,6 +26,7 @@ public func kernelMain(_ core: UInt64) {
     }
     bootFrameTable()
     reportHandoffMemory()
+    seedRandom()
     Log.start()
     panicRecordBoot()                                           // the log runs: a record the last boot left is read, and `athanor.panic=` may now panic
 #if !ATHANOR_RELEASE

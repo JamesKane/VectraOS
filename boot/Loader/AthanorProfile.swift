@@ -315,6 +315,16 @@ private func rawPut(_ port: UInt64, _ text: StaticString) {
 #endif
     let platform = unsafe readPlatform(acpi, bootMpidr: bootMpidr)
     let framebuffer = unsafe findFramebuffer(boot)
+    // A seed for the kernel's random generator from the firmware's RNG, if it has one (handoff.h, words 50 to 55): optional.
+    var entropy: (UInt64, UInt64, UInt64, UInt64) = (0, 0, 0, 0)
+    var entropySize: UInt64 = 0
+    if let rng = try? unsafe boot.locateProtocol(.rng, as: EFI_RNG_PROTOCOL.self) {
+        let status = withUnsafeMutableBytes(of: &entropy) { bytes in
+            unsafe croi_efi_get_rng(rng, 32, bytes.baseAddress!.assumingMemoryBound(to: UInt8.self))
+        }
+        if status == EFI_SUCCESS { entropySize = 32 }
+    }
+    console.write(entropySize == 32 ? "entropy: 32 bytes from EFI_RNG_PROTOCOL\n" : "entropy: no EFI_RNG_PROTOCOL\n")
     guard platform.cores > 0, platform.mpidr[0] == bootMpidr else { throw .unsupported("this core is not in the MADT", bootMpidr) }
     console.write("acpi: RSDP ")
     console.write(hex: acpi.rsdp)
@@ -358,6 +368,10 @@ private func rawPut(_ port: UInt64, _ text: StaticString) {
     }
     unsafe handoff[42] = croi_efi_unix_seconds(systemTable.pointee.RuntimeServices)     // the firmware's clock, and the counter as it was read
     unsafe handoff[43] = croi_arch_counter()
+    if entropySize == 32 {                                                  // words 50 to 55: the firmware's random bytes, their count, and 1: the loader drew them
+        unsafe handoff[50] = entropy.0; unsafe handoff[51] = entropy.1; unsafe handoff[52] = entropy.2; unsafe handoff[53] = entropy.3
+        unsafe handoff[54] = 32; unsafe handoff[55] = 1
+    }
     unsafe handoff[1] = uart.base
     unsafe handoff[2] = platform.smc
     unsafe handoff[3] = UInt64(platform.cores)

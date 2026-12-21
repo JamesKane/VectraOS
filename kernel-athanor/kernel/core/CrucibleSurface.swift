@@ -108,6 +108,8 @@ protocol CrucibleContext {
     static func saveFP(_ area: UInt64)
     static func restoreFP(_ area: UInt64)
     static func initFP(_ area: UInt64)
+    /// Makes a frame a debugger or a fault handler wrote safe to resume: user mode, no privilege it did not have, and a pc the return can take.
+    static func confineToUser(_ frame: UInt64)
     static func initFrame(_ frame: UInt64, entry: UInt64, sp: UInt64, arg: UInt64)
     static func setResult(_ frame: UInt64, _ index: Int, _ value: UInt64)
     /// A result register of a saved frame (what `setResult` wrote there).
