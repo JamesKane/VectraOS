@@ -20,6 +20,8 @@ public final class PCIBus {
     let lease: Handle
     var ecam: UInt64 = 0
     public private(set) var functions: [PCIFunction] = []
+    /// Each function's MSI-X table, mapped by `messageLine`: where `steer` rewrites an entry.
+    var msixTables: [(requester: UInt64, table: UInt64)] = []
 
     public init(lease: consuming Handle) throws(Status) {
         self.lease = lease
@@ -143,6 +145,9 @@ public final class PCIBus {
                 let where_ = f.read(at + 4, width: 4)
                 let made = try Line.message(lease, requester: f.requester, msix: true, count: count)
                 let table = try mapBAR(f, Int(where_ & 7)) + (where_ & ~7)
+                let requester = f.requester
+                msixTables.removeAll { $0.requester == requester }
+                msixTables.append((requester, table))
                 f.write(at + 2, width: 2, control | 0xc000)                                      // enabled, the function masked while the table is written
                 for (i, v) in made.vectors.enumerated() {
                     let e = table + UInt64(i * 16)
@@ -173,6 +178,32 @@ public final class PCIBus {
         if let at = capability(f, 0x05) { f.write(at + 2, width: 2, f.read(at + 2, width: 2) & ~1) }
         f.write(4, width: 2, f.read(4, width: 2) & ~0x400)
         return nil
+    }
+
+    /// Moves vector `bit` of the function's message Line (from `messageLine`) to `core`, and writes what the kernel answers into the device:
+    /// the MSI-X entry, masked while it is written (a message meanwhile is held pending), or the MSI capability, the vector masked where the
+    /// function can mask it and MSI off for the moment otherwise (a message in that moment is lost: check the device after a move).
+    public func steer(_ f: PCIFunction, _ line: borrowing Handle, bit: Int = 0, core: UInt64) throws(Status) {
+        let v = try Line.steer(line, bit: UInt64(bit), core: core)
+        if let at = capability(f, 0x11), f.read(at + 2, width: 2) & 0x8000 != 0 {
+            var table: UInt64 = 0
+            for t in msixTables where t.requester == f.requester { table = t.table }
+            guard table != 0 else { throw .invalid }
+            let e = table + UInt64(bit * 16), vectorControl = mmioRead32(e + 12)
+            mmioWrite32(e + 12, vectorControl | 1)
+            mmioWrite32(e, UInt32(truncatingIfNeeded: v.address)); mmioWrite32(e + 4, UInt32(truncatingIfNeeded: v.address >> 32))
+            mmioWrite32(e + 8, UInt32(truncatingIfNeeded: v.data))
+            mmioWrite32(e + 12, vectorControl)
+            return
+        }
+        guard let at = capability(f, 0x05), f.read(at + 2, width: 2) & 1 != 0 else { return }               // a wired line: nothing in the device
+        let control = f.read(at + 2, width: 2), wide = control & 0x80 != 0, maskable = control & 0x100 != 0
+        let maskAt = at + (wide ? 0x10 : 0xc)
+        let mask = maskable ? f.read(maskAt, width: 4) : 0
+        if maskable { f.write(maskAt, width: 4, mask | 1) } else { f.write(at + 2, width: 2, control & ~1) }
+        f.write(at + 4, width: 4, v.address & 0xffff_ffff)
+        if wide { f.write(at + 8, width: 4, v.address >> 32); f.write(at + 0xc, width: 2, v.data) } else { f.write(at + 8, width: 2, v.data) }
+        if maskable { f.write(maskAt, width: 4, mask) } else { f.write(at + 2, width: 2, control) }
     }
 }
 

@@ -112,18 +112,34 @@ extension Crucible {
     static func nanoseconds() -> UInt64 { unsafe clock }
     static func armTimer(atNanoseconds at: UInt64) { unsafe timerAt = at }
     static func stopTimer() { unsafe timerAt = 0 }
-    // Interrupts as arm64's: a wired line's key is its number; message keys 1024 + an event, the same on every core.
-    static var wiredKeyIsNumber: Bool { true }
-    static func vectorKeys(core: Int) -> (from: UInt64, to: UInt64) { (1024, 1024 + 256) }
+    // Interrupts as arm64's: a wired line's key is its number; message keys 1024 + an event, the same on every core. With `perCoreKeys`, as
+    // amd64's: every line a key of its core's, core * 256 + a vector from 64 to 239.
+    nonisolated(unsafe) static var perCoreKeys = false
+    static var wiredKeyIsNumber: Bool { !(unsafe perCoreKeys) }
+    static func vectorKeys(core: Int) -> (from: UInt64, to: UInt64) {
+        guard unsafe perCoreKeys else { return (1024, 1024 + 256) }
+        return (UInt64(core) * 256 + 64, UInt64(core) * 256 + 240)
+    }
     static func lineConfigure(_ number: UInt64, key: UInt64, core: Int, level: Bool, activeLow: Bool) -> Bool { number < 1024 }
     static func lineMask(_ number: UInt64, key: UInt64, masked: Bool) {}
     nonisolated(unsafe) static var messages = true
     nonisolated(unsafe) static var released: [UInt64] = []
     static var messageReady: Bool { unsafe messages }
     static func messageProgram(requester: UInt64, key: UInt64, core: Int) -> (status: Status, address: UInt64, data: UInt64) {
-        requester < 1 << 13 ? (.ok, 0x0808_0000 + 0x1_0040, key - 1024) : (.unsupported, 0, 0)
+        guard requester < 1 << 13 else { return (.unsupported, 0, 0) }
+        return unsafe perCoreKeys ? (.ok, 0xfee0_0000 | UInt64(core) << 12, key & 0xff) : (.ok, 0x0808_0000 + 0x1_0040, key - 1024)
     }
     static func messageRelease(requester: UInt64, key: UInt64) { unsafe released.append(key) }
+    /// Each move asked of the controller: the number, the old key, the new key, the core. `moveBusy` answers `busy`, as a level interrupt in service.
+    nonisolated(unsafe) static var moves: [(number: UInt64, key: UInt64, to: UInt64, core: Int)] = []
+    nonisolated(unsafe) static var moveBusy = false
+    static func lineMove(_ number: UInt64, message: Bool, key: UInt64, to newKey: UInt64, from: Int, core: Int) -> (status: Status, address: UInt64, data: UInt64) {
+        guard core >= 0, core < coreCount else { return (.invalid, 0, 0) }
+        guard !(unsafe moveBusy) || message else { return (.busy, 0, 0) }
+        unsafe moves.append((number, key, newKey, core))
+        guard message else { return (.ok, 0, 0) }
+        return unsafe perCoreKeys ? (.ok, 0xfee0_0000 | UInt64(core) << 12, newKey & 0xff) : (.ok, 0x0808_0000 + 0x1_0040, newKey - 1024)
+    }
     static func relax() {}
     static func syncCode(_ physical: UInt64) {}
     static var counterHz: UInt64 { 1_000_000_000 }

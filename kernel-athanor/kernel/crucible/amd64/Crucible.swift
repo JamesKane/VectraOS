@@ -327,6 +327,20 @@ extension Crucible {
         return (.ok, 0xfee0_0000 | apicId(core) << 12, key & 0xff)
     }
     static func messageRelease(requester: UInt64, key: UInt64) {}
+    /// A message vector: the new core's address and vector, which the driver writes into the device. A wired input: masked while its
+    /// destination and vector change; a level interrupt the I/O APIC still holds in service (Remote IRR) cannot move then (`busy`). Its mask
+    /// stays as it was.
+    static func lineMove(_ number: UInt64, message: Bool, key: UInt64, to newKey: UInt64, from: Int, core: Int) -> (status: Status, address: UInt64, data: UInt64) {
+        guard core >= 0, core < 16, UInt64(core) < coresOnline, newKey >> 8 == UInt64(core), newKey & 0xff >= lineVectorBase, newKey & 0xff < lineVectorEnd else { return (.invalid, 0, 0) }
+        if message { return (.ok, 0xfee0_0000 | apicId(core) << 12, newKey & 0xff) }
+        guard number < UInt64((ioapicRead(1) >> 16) & 0xff) + 1 else { return (.invalid, 0, 0) }
+        let n = UInt32(number), low = ioapicRead(0x10 + 2 * n)
+        ioapicWrite(0x10 + 2 * n, low | 1 << 16)                                                            // masked while it moves
+        guard ioapicRead(0x10 + 2 * n) & 1 << 14 == 0 else { ioapicWrite(0x10 + 2 * n, low); return (.busy, 0, 0) }   // Remote IRR: in service
+        ioapicWrite(0x11 + 2 * n, UInt32(truncatingIfNeeded: apicId(core)) << 24)
+        ioapicWrite(0x10 + 2 * n, low & ~0xff | UInt32(newKey & 0xff))                                     // the new vector, the mask as it was
+        return (.ok, 0, 0)
+    }
     static func stopTimer() {
         if hasTscDeadline { arch_wrmsr(0x6e0, 0) } else { arch_mmio_write32(lapic(0x380), 0) }
     }

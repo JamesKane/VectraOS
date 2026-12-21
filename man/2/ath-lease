@@ -23,11 +23,16 @@ The requester id is `bus << 8 | device << 3 | function`, with the function's PCI
 It writes three words a vector to the buffer: the address and the data the device must write, and the core the vector reaches.
 The caller writes them into the device's MSI capability or MSI-X table and enables it; the kernel does not touch the device.
 A message is never masked, so a driver acknowledges before it reads the device's state: what comes after the acknowledgement raises the bit again.
-Every line is steered to one core, the cores taken in turn, and its interrupts are taken there; on arm64 message vectors go through the GIC ITS, on amd64 straight to the core's local APIC.
+Every line is steered to one core when it is made, the cores taken in turn, and its interrupts are taken there; on arm64 message vectors go through the GIC ITS, on amd64 straight to the core's local APIC.
 On arm64 the kernel finds the ITS DeviceID the function's messages carry in the firmware's IORT, which the loader reads: the root complex's ID mappings for that segment, to an ITS group, directly or through an SMMU whose own mappings carry the ids on (the SMMU is not programmed).
 A range that covers the requester id gives its DeviceID; failing one, the segment's single mapping does.
 A requester id the IORT maps to no ITS, or to an ITS other than the one the kernel drives, answers `ATH_UNSUPPORTED`.
 With no IORT, or no root complex in it, the DeviceID is the requester id as given.
+Operation 16 STEER(line, bit, core) moves vector `bit` of a line (a wired line: 0) to another core, where its interrupts are taken from then on; the line needs DESTROY, so only its holder moves it.
+For a message vector it returns the address and data the device must write from now on, which the driver writes into the MSI capability or MSI-X entry: on amd64 the new core's address and a vector of that core, on arm64 what the device writes already (the ITS moves the event).
+On amd64 the old vector still reaches the line until the vector moves again or the line ends, so a message sent before the device was told is not lost.
+A wired line keeps its mask: one the kernel took stays masked until it is acknowledged.
+A core not started, or one the controller cannot reach, is `ATH_INVALID`; a bit the line has not, `ATH_INVALID`; on amd64 a level interrupt the I/O APIC still holds in service is `ATH_BUSY`, and no vector left on the core `ATH_LIMIT`.
 Operation 3 ACK(line, bits) clears those bits of the event (0 clears all of the line's) and unmasks a wired line.
 Operation 4 INFO(line) returns the time of the last interrupt, how many came, and a word: the number or requester id in bits 0 to 31, the core that took the last interrupt in bits 32 to 39, bit 40 set for a message line and its vector count in bits 48 to 55.
 Operation 5 STREAM(lease, requester id) returns a PCI function's DMA identity.
@@ -67,4 +72,5 @@ On arm64 the kernel drives one ITS, the MADT's first; functions whose IORT mappi
 The loader keeps at most 128 root complex mappings, an SMMU between a root complex and its ITS group is followed one level deep, and an IORT that is malformed is read only as far as it is sound.
 The machine has 252 vectors for lines, wired and message together, and `ATH_LIMIT` answers past them; on arm64 there are 256 ITS events and device ids below the ITS's flat table.
 MSI takes one vector; a function that needs several uses MSI-X.
-A line's core is chosen when it is made and never moves.
+A line moves only when its holder steers it: the kernel neither follows the thread that waits on it nor balances lines across the cores.
+On amd64 a moved vector holds a vector of its old core as well, until it moves again or the line ends.
