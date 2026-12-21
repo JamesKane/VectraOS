@@ -559,7 +559,7 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   table in handoff words 46-47; root complex to ITS directly or through an SMMU, which is not programmed; no IORT keeps the requester id).
   MESSAGE's requester argument carries the PCI segment in bits 16-31. A second IORT parser beside `drivers/bus/acpi/lib/Remapping.swift`
   (devmgr's, for SMMU stream ids): to be folded into one when devmgr moves to Athanor. Full `vx test arm64 amd64` at df3088f3: green,
-  127 s and 134 s. Design 06 updated for what is built (uncommitted in Athanor-workspace, awaiting the owner).
+  127 s and 134 s. Design 06 updated for what is built (Athanor-workspace aa018b1).
 
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
