@@ -52,14 +52,11 @@ let ipc: [Target] = [
     "IPCModel", .product(name: "SwiftParser", package: "swift-syntax"),
   ], path: "system/ipc/idl"),
   .executableTarget(name: "idlc", dependencies: ["IDL"], path: "tools/idlc"),
-  // Athanor's copy of the generator: its clients call sessions on endpoints, its servers answer tokens (kernel-athanor/user/ipcmacros).
-  .macro(name: "AthIPCMacros", dependencies: [
-    "IPCModel", "IPCWire",
-    .product(name: "SwiftSyntaxMacros", package: "swift-syntax"),
-    .product(name: "SwiftCompilerPlugin", package: "swift-syntax"),
-  ], path: "kernel-athanor/user/ipcmacros"),
-  .target(name: "AthIPCBuild", dependencies: ["AthIPCMacros"], path: "kernel-athanor/user/ipcbuild"),
-  .target(name: "IPC", dependencies: ["IPCWire", "Sys", "Trace", "IPCMacros"], path: "system/ipc/runtime",
+  // Hosted, its transport is channels (system/ipc/host: Croi's, over system/sys/host); the native one, sessions on endpoints, is
+  // built by kernel-athanor/tools/build-user.sh.
+  .target(name: "IPC", dependencies: ["IPCWire", "Sys", "Trace", "IPCMacros"], path: "system/ipc",
+          exclude: ["README.md", "c", "idl", "macros", "model", "tests", "wire"],
+          sources: ["host", "runtime/Codec.swift", "runtime/Errors.swift", "runtime/Generated.swift", "runtime/Macros.swift"],
           swiftSettings: tier0),
   // td_wire.h: the wire format in C, over V1's calls (croi/syscall.h, whose
   // quoted includes find the kernel's ABI headers; -iquote keeps its

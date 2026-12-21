@@ -1,4 +1,6 @@
-// [BM] A service: one endpoint and a table of the badges it has minted. A badge is one of two things: a SESSION (a client's Memory mapped
+// SPDX-License-Identifier: BSD-3-Clause
+
+// A service: one endpoint and a table of the badges it has minted. A badge is one of two things: a SESSION (a client's Memory mapped
 // here, and the node it is bound to) or a NODE CAPABILITY (names a node, travels freely, and is turned into a session by an `attach` call made
 // on it). The unbadged endpoint attaches to the service's root node. The kernel's BADGE_GONE notice ends a session or releases a node
 // capability. The server code asks `ipcCurrent` which session and node a request came on.

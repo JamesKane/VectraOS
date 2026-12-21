@@ -19,6 +19,7 @@ public enum TestIPC {
   public struct Point: Equatable, Sendable {
     public var x: Int32
     public var y: Int32
+    public init(x: Int32, y: Int32) { self.x = x; self.y = y }
   }
 
   /// One of everything copyable.
@@ -31,6 +32,10 @@ public enum TestIPC {
     public var weight: UInt16?
     public var data: [UInt8]
     public var flag: Bool
+    public init(shape: Shape, at: Point, label: String?, tags: [String], path: [Point], weight: UInt16?, data: [UInt8], flag: Bool) {
+      self.shape = shape; self.at = at; self.label = label; self.tags = tags; self.path = path; self.weight = weight; self.data = data
+      self.flag = flag
+    }
   }
 
   /// A struct that carries handles, so it moves.
