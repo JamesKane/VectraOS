@@ -28,8 +28,8 @@ enum Thread {
         Crucible.initFP(fpArea(t))
         return t
     }
-    /// Part 2 of the arena's destroy (CoreWorld.scrub): the frame goes back. A thread still queued or running is never freed (slice 8
-    /// makes domain_kill take it off first); this refuses by leaking, and says so with a counter in the debug build.
+    /// Part 2 of the arena's destroy (CoreWorld.scrub): the frame goes back. A thread in the arena holds its slot until it has ended
+    /// (`setSelf`), so it comes here created or exited; one queued or running (a test's, never registered) is left.
     static func release(_ t: UInt64) {
         let s = state(t)
         guard s == .created || s == .exited || s == .blocked else { return }
@@ -173,9 +173,18 @@ enum Thread {
     static func callNext(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wCallNext * 8) }
     static func setCallNext(_ t: UInt64, _ v: UInt64) { Crucible.writeWord(t + wCallNext * 8, v) }
     /// The thread's own arena slot (set when it is registered), which a reply token names.
-    static func selfIndex(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wSelf * 8) }
+    static func selfIndex(_ t: UInt64) -> UInt64 { unsafe NativeWorld.load(Crucible.pointer(t + wSelf * 8), .seqCst) }
     static func selfGeneration(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wSelfGen * 8) }
-    static func setSelf(_ t: UInt64, index: UInt64, generation: UInt64) { Crucible.writeWord(t + wSelf * 8, index); Crucible.writeWord(t + wSelfGen * 8, generation) }
+    /// Says which slot holds the record. From here the thread's life holds that slot, until `Threads.ended`: the domain that made the thread
+    /// can end first, and its sweep destroys the slot of a thread that still runs, waits in an object's queue or has not been discarded yet. A
+    /// kill on another core may have found the thread in the arena and ended it before the hold was there: then it is given up here (one of
+    /// the two sees the other, both sequentially consistent).
+    static func setSelf(_ t: UInt64, index: UInt64, generation: UInt64) {
+        Crucible.writeWord(t + wSelfGen * 8, generation)
+        unsafe NativeWorld.store(Crucible.pointer(t + wSelf * 8), index, .seqCst)
+        let base = Kernel.arena(.thread)
+        if Arena.hold(base, index, generation: generation), state(t) == .exited { Arena.endHold(base, index, data: t) }
+    }
     static func callSerial(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wCallSerial * 8) }
     static func nextCallSerial(_ t: UInt64) -> UInt64 { let s = callSerial(t) + 1; Crucible.writeWord(t + wCallSerial * 8, s); return s }
     static func callTag(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wCallTag * 8) }

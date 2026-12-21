@@ -43,11 +43,11 @@ enum Domain {
     static func selfIndex(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wSelf * 8) }
     static func parent(_ rec: UInt64) -> UInt64 { Crucible.readWord(rec + wParent * 8) }
     /// Says which arena slot holds the record (what the domain makes is owned by it) and which domain made it. From here the domain's life
-    /// holds a pin on that slot, which its reap drops as its last step: the slot can end earlier (its maker's sweep destroys it while a thread
+    /// holds that slot (`Arena.hold`), which its reap gives up as its last step: the slot can end earlier (its maker's sweep destroys it while a thread
     /// of it still runs, or while another core is in the middle of its reap), but its record is freed, and its index used again, only after.
     static func setIdentity(_ rec: UInt64, index: UInt64, parent: UInt64) {
         let base = Kernel.arena(.domain)
-        guard let g = Arena.liveGeneration(base, index), case .pinned = Arena.pin(base, index, generation: g) else { return }     // just allocated: it is alive
+        guard let g = Arena.liveGeneration(base, index), Arena.hold(base, index, generation: g) else { return }     // just allocated: it is alive
         Crucible.writeWord(rec + wSelf * 8, index + 1); Crucible.writeWord(rec + wParent * 8, parent)
         CapTable.setOwner(capTable(rec), index + 1)
     }
@@ -102,7 +102,7 @@ enum Domain {
         let base = Kernel.arena(.thread)
         var i: UInt64 = 0
         while i < Arena.capacity(base) {                                     // each thread pinned while it is looked at: another core may end it meanwhile
-            if pinLive(base, i) {
+            if Arena.pinPresent(base, i) {
                 let t = Arena.data(base, i)
                 if Thread.domain(t) == rec { Threads.kill(t) }
                 Arena.unpin(base, i)
@@ -117,24 +117,15 @@ enum Domain {
         if running != 0, state(Thread.domain(running)) != 2 { Crucible.activate(Domain.root(Thread.domain(running))); Crucible.loadPorts(IoPorts.slot(Thread.domain(running))) }
     }
 
-    /// Pins slot `i` of an arena at whatever generation it holds, if its object is alive: a walk over an arena reads an object's record
-    /// only under a pin, since another core may end the object and free its record meanwhile. The caller unpins.
-    static func pinLive(_ base: UInt64, _ i: UInt64) -> Bool {
-        guard !Arena.isFree(base, i) else { return false }
-        let st = unsafe NativeWorld.load(Crucible.pointer(Arena.slot(base, i) + UInt64(SlotWord.state)), .acquire)
-        guard case .pinned = Arena.pin(base, i, generation: SoundPins.generation(st)) else { return false }
-        return true
-    }
-
     /// The domain has no thread left (or a test ends it): its address space goes, its capabilities close, what it made is destroyed. The record
     /// and the table stay until the arena object ends (`release`), for the handles that still name them, and until this is done: the state says
-    /// dead from the first step (nothing maps into it any more), so the life's pin, not the state, is what keeps the record. The caller does
+    /// dead from the first step (nothing maps into it any more), so the life's hold, not the state, is what keeps the record. The caller does
     /// not touch `rec` afterwards unless it holds a pin of its own.
     static func reap(_ rec: UInt64, depth: UInt64 = 0) {
         guard unsafe NativeWorld.exchange(Crucible.pointer(rec + wState * 8), 2, .acqRel) != 2 else { return }
         let me = selfIndex(rec)
         takeDown(rec, me, depth: depth)
-        if me != 0 { Arena.unpin(Kernel.arena(.domain), me - 1) }                             // the life's pin (`setIdentity`): the record may go here
+        if me != 0 { Arena.endHold(Kernel.arena(.domain), me - 1, data: rec) }                // the life's (`setIdentity`): the record may go here
     }
 
     private static func takeDown(_ rec: UInt64, _ me: UInt64, depth: UInt64) {
@@ -183,8 +174,8 @@ enum Domain {
         Arena.unpin(base, i)
     }
 
-    /// Part 2 of the domain object's destroy: the record and the table go. It comes after the reap, whose end drops the life's pin; a domain
-    /// that has no such pin (a test's, never given its identity) and was not reaped is left.
+    /// Part 2 of the domain object's destroy: the record and the table go. It comes after the reap, whose end drops the life's hold; a domain
+    /// that has no such hold (a test's, never given its identity) and was not reaped is left.
     static func release(_ rec: UInt64) {
         lockWatchers(rec); let told = WaitSets.sourceEnds(rec, from: 496); unlockWatchers(rec); WaitSets.told(told)
         guard state(rec) == 2 else { return }
@@ -462,12 +453,13 @@ enum Domain {
     }
 
     /// A shrink: every mapping of the object (in every domain) gives up its pages from object page `from` on. The mapping records stay, so a
-    /// touch there finds a mapping and the object's size and faults as a bus error.
+    /// touch there finds a mapping and the object's size and faults as a bus error. A domain whose slot is destroyed is walked too while a thread
+    /// of it still runs (`Arena.pinPresent`).
     static func sever(header: UInt32, from: UInt64) {
         let base = Kernel.arena(.domain)
         var i: UInt64 = 0
         while i < Arena.capacity(base) {
-            if pinLive(base, i) {                                             // pinned: another core may end the domain and free its record meanwhile
+            if Arena.pinPresent(base, i) {                                             // pinned: another core may end the domain and free its record meanwhile
                 let rec = Arena.data(base, i)
                 lock(rec)
                 var k: UInt64 = 0
@@ -493,7 +485,7 @@ enum Domain {
     static func severDevice(lease: UInt64 = 0, window: UInt64 = 0, domains base: UInt64) {
         var i: UInt64 = 0
         while i < Arena.capacity(base) {
-            if pinLive(base, i) {                                             // pinned, as in `sever`
+            if Arena.pinPresent(base, i) {                                             // pinned, as in `sever`
                 let rec = Arena.data(base, i)
                 lock(rec)
                 var k: UInt64 = 0

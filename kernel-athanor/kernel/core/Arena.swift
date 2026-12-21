@@ -124,6 +124,45 @@ enum Arena {
     static func countPin(_ base: UInt64, _ index: UInt64, generation: UInt64) -> PinResult { unsafe Pins.countPin(ptr(base, index), gen: generation) }
     static func unpin(_ base: UInt64, _ index: UInt64) { unsafe Pins.unpin(ptr(base, index)) }
 
+    // A hold: the pin a Domain keeps on its own slot until its reap is done, and a Thread until it has ended, since both go on after their slot
+    // is destroyed (the domain that made them ends first). It is marked in the slot (bit 32 of its kind word, under the slot's lock), so a
+    // walk that must find every living domain or thread finds the destroyed ones too: a pin by generation refuses them, and a count seen on
+    // a dead slot could be a refused pin's.
+    private static let heldBit: UInt64 = 1 << 32
+    private static func kindAddress(_ base: UInt64, _ index: UInt64) -> UInt64 { slot(base, index) + UInt64(CoreWorld.kindWord) }
+    /// Takes the hold of an object just allocated. `false`: it is not alive.
+    static func hold(_ base: UInt64, _ index: UInt64, generation: UInt64) -> Bool {
+        guard case .pinned = pin(base, index, generation: generation) else { return false }
+        let l = unsafe ptr(base, index) + SlotWord.lock, k = kindAddress(base, index)
+        unsafe CoreWorld.lock(l)
+        Crucible.writeWord(k, Crucible.readWord(k) | heldBit)
+        unsafe CoreWorld.unlock(l)
+        return true
+    }
+    /// Gives the hold of the object `data` back, if it has one: it may end here.
+    static func endHold(_ base: UInt64, _ index: UInt64, data d: UInt64) {
+        guard index < capacity(base) else { return }
+        let l = unsafe ptr(base, index) + SlotWord.lock, k = kindAddress(base, index)
+        unsafe CoreWorld.lock(l)
+        let was = Crucible.readWord(k) & heldBit != 0 && data(base, index) == d
+        if was { Crucible.writeWord(k, Crucible.readWord(k) & ~heldBit) }
+        unsafe CoreWorld.unlock(l)
+        if was { unpin(base, index) }
+    }
+    /// Pins slot `index` at whatever generation it holds, if its object is alive or held: a walk over an arena reads an object's record only
+    /// under a pin, since another core may end the object and free its record meanwhile. The caller unpins.
+    static func pinPresent(_ base: UInt64, _ index: UInt64) -> Bool {
+        guard !isFree(base, index) else { return false }
+        if let g = liveGeneration(base, index), case .pinned = pin(base, index, generation: g) { return true }
+        let l = unsafe ptr(base, index) + SlotWord.lock
+        unsafe CoreWorld.lock(l)
+        let held = Crucible.readWord(kindAddress(base, index)) & heldBit != 0
+        let r = held ? countPin(base, index, generation: 0) : .gone                       // the hold's own pin is counted until its mark is off
+        unsafe CoreWorld.unlock(l)
+        if held, r == .limit { unpin(base, index); return false }
+        return held
+    }
+
     /// The object's one data word (stands for its memory until the kinds have records of their own).
     static func data(_ base: UInt64, _ index: UInt64) -> UInt64 { Crucible.readWord(slot(base, index) + UInt64(SlotWord.data)) }
     static func isFree(_ base: UInt64, _ index: UInt64) -> Bool { Crucible.readWord(slot(base, index) + UInt64(SlotWord.free)) == 1 }

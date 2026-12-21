@@ -154,9 +154,8 @@ enum Scheduler {
             let t = unlinkFirst(r, l)
             Thread.setState(t, .running)                                                  // stored before the mark is read: a kill after this kicks the core
             if Thread.killed(t) {                                                         // ended by a kill while it waited its turn: never runs
-                let d = Thread.domain(t)                                                  // before it is marked: an exited thread's record may go
                 Thread.setState(t, .exited); unlock(r)
-                Crucible.activateBoot(); Threads.ended(in: d)
+                Threads.ended(t)
                 lock(r); continue
             }
             if Thread.stopCount(t) > 0 {                                                  // a debugger holds it: parked until the last resume
