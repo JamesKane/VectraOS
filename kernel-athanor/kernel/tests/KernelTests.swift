@@ -6,6 +6,8 @@ extension Core {
     @Suite struct KernelTests {
         static func boot() -> (domain: UInt64, frame: UInt64) {
             FrameTableTests.handoff(FrameTableTests.machine(freeMiB: 16)); _ = FrameTable.boot()
+            for c in 0..<Crucible.coreCount { Crucible.hostCore = c; Crucible.activateBoot() }
+            Crucible.rootsFreedInUse = 0
             Crucible.hostCore = 0
             #expect(Scheduler.boot(cores: Crucible.coreCount)); #expect(Kernel.boot())
             return (Domain.create()!, FrameTable.alloc()!)

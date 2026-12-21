@@ -221,10 +221,17 @@ enum Scheduler {
     static let parked: UInt64 = 1 << 62                          // blockedOn: held by a debugger's stop (core/Debug.swift)
 
     /// The running thread leaves the core: `ticks` of its slice were used. It goes back on the queue (`requeue`), blocks, or exits.
+    /// Once its state or the queue shows that, it is anyone's: another core may run it, or kill it, discard it as its domain's last and reap the
+    /// domain, before this core takes its next step. So the core is done with everything of the thread's first: its FP registers are saved, and
+    /// the core is on the boot address space, since the reap frees the domain's root and the kernel itself is mapped through the active one.
     static func leave(_ core: Int, requeue: Bool, as end: ThreadState = .blocked, ticks: UInt64) {
         let r = rec(core)
+        let t = Crucible.readWord(r + wCurrent * 8)                                       // only this core changes it
+        if t != 0 {
+            Crucible.activateBoot()
+            if end != .exited { Crucible.saveFP(Thread.fpArea(t)) }                       // the registers are still the thread's: the kernel uses none
+        }
         lock(r)
-        let t = Crucible.readWord(r + wCurrent * 8)
         Crucible.writeWord(r + wCurrent * 8, 0)
         Crucible.writeWord(r + wTicks * 8, Crucible.readWord(r + wTicks * 8) + ticks)
         // The context the slice came from (a BIND may have moved the thread), read before the state is stored: an exited thread's record may go.
@@ -235,7 +242,6 @@ enum Scheduler {
         }
         unlock(r)
         guard t != 0 else { return }
-        if end != .exited { Crucible.saveFP(Thread.fpArea(t)) }                           // the registers are still the thread's: the kernel uses none
         SchedContext.endRun(sched, slice: slice, used: ticks)
         if requeue { enqueue(t, on: core) }
     }
