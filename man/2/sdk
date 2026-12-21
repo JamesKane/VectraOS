@@ -1,6 +1,6 @@
 page sdk 2
 summary the SDK's core, VX: one loop for a program's timers, windows and plumbed messages
-names sdk VX Snarf Drag Loop LoopRemote LoopError Loop.ImageAlpha Event Events WindowID WindowError TimerID Configure CPUSurface Key KeyUsage Modifiers Pointer PointerButton Wheel Deadline ListenID RouteError processNamespace processArguments minimal
+names sdk VX Snarf Drag Loop LoopRemote LoopError Loop.ImageAlpha Event WindowID WindowError TimerID Configure CPUSurface Key KeyUsage Modifiers Pointer PointerButton Wheel Deadline ListenID RouteError processNamespace processArguments minimal
 src sdk/native/Snarf.swift sdk/native/Loop.swift sdk/native/Window.swift sdk/native/Route.swift sdk/native/Theme.swift sdk/native/Process.swift
 src sdk/native/Clock.swift
 src sdk/core/Event.swift sdk/core/Input.swift sdk/core/KeyUsage.swift sdk/core/Surface.swift sdk/core/Time.swift sdk/core/Routes.swift

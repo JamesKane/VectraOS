@@ -259,7 +259,7 @@ func floodChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClien
   }
   var wcap: Handle?, inputMemory: Handle?, bellSignal: Handle?
   let first = opened.take(window: &wcap, input: &inputMemory, doorbell: &bellSignal)
-  guard let wcap, let session = try? IPCSession.attach(to: wcap.copy(Rights.call | Rights.grant)) else {
+  guard let wcap, let session = try? IPCSession.attach(to: wcap.duplicate(Rights.call | Rights.grant)) else {
     check(false, "the flooding window's session")
     return
   }
@@ -271,7 +271,7 @@ func floodChecks(_ ns: Namespace, _ compositor: inout RadharcIPC.CompositorClien
     return
   }
   // The flooder is a thread of its own with a session of its own on the same window.
-  FloodShared.cap = try? wcap.copy(Rights.call | Rights.grant)
+  FloodShared.cap = try? wcap.duplicate(Rights.call | Rights.grant)
   let seq = first.seq
   floodPresents = 0
   floodStop = 0

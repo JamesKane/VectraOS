@@ -11,7 +11,7 @@ import VirtioConsole
 
 func say(_ text: String) { Log.write("athanor: linkd: " + text + "\n") }
 
-func run(_ started: inout Started) throws(Status) -> UInt64 {
+func run(_ started: Startup) throws(Status) -> UInt64 {
     guard let image = started.take(HandleType.bootfs) else { return 0xe001 }
     let imageRaw = image.release()
     let bootfs = try Bootfs.map(imageRaw, me: Process.own)
@@ -22,7 +22,7 @@ func run(_ started: inout Started) throws(Status) -> UInt64 {
         if Int(i) < started.names.count { mounts.append((started.names[Int(i)], h.release())) }
         i += 1
     }
-    let pci = try PCIBus(granted: &started)                                                 // the console the launcher handed it (pci(3))
+    let pci = try PCIBus(granted: started)                                                 // the console the launcher handed it (pci(3))
     var console: VirtioConsole? = nil
     for f in pci.functions where VirtioConsole.isConsole(f) { console = try VirtioConsole(bus: pci, function: f); break }
     guard let console else { say("no virtio console, no link"); return 0 }
@@ -89,6 +89,6 @@ func run(_ started: inout Started) throws(Status) -> UInt64 {
 @_cdecl("user_main")
 public func userMain(_ startup: UInt64, _ unused: UInt64) {
     var code: UInt64 = 0
-    do { var started = try Startup.run(at: startup); code = try run(&started) } catch { code = 0xe000 | UInt64(error.rawValue) }
-    Process.exit(code)
+    do { let started = try Startup.run(at: startup); code = try run(started) } catch { code = 0xe000 | UInt64(error.rawValue) }
+    Process.exit(code: code)
 }

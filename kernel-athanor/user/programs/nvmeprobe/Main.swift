@@ -72,8 +72,8 @@ func probe(_ pci: PCIBus, _ f: PCIFunction) -> String? {
     return nil
 }
 
-func run(_ started: inout Started) throws(Status) -> UInt64 {
-    let pci = try PCIBus(granted: &started)
+func run(_ started: Startup) throws(Status) -> UInt64 {
+    let pci = try PCIBus(granted: started)
     var found: [PCIFunction] = []
     for f in pci.functions where Nvme.isNvme(f) { found.append(f) }
     guard !found.isEmpty else { Log.write("athanor: nvmeprobe: skipped, no nvme\n"); return 0 }
@@ -91,6 +91,6 @@ func run(_ started: inout Started) throws(Status) -> UInt64 {
 @_cdecl("user_main")
 public func userMain(_ startup: UInt64, _ unused: UInt64) {
     var code: UInt64 = 0
-    do { var started = try Startup.run(at: startup); code = try run(&started) } catch { code = 0xe000 | UInt64(error.rawValue) }
-    Process.exit(code)
+    do { let started = try Startup.run(at: startup); code = try run(started) } catch { code = 0xe000 | UInt64(error.rawValue) }
+    Process.exit(code: code)
 }

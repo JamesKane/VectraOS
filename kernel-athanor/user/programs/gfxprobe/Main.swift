@@ -8,7 +8,7 @@ import TextLayout
 import UICore
 import GlyphAtlas
 
-func run(_ started: inout Started) throws(Status) -> UInt64 {
+func run(_ started: Startup) throws(Status) -> UInt64 {
     Log.write("athanor: gfxprobe: start\n")
     var canvas = Canvas(width: 64, height: 48, color: 0)
     var list = DisplayList()
@@ -19,7 +19,7 @@ func run(_ started: inout Started) throws(Status) -> UInt64 {
     guard inside != outside else { Log.write("athanor: gfxprobe: the quad did not show\n"); return 1 }
     Log.write("athanor: gfxprobe: UICore drew a quad into a canvas\n")
     // and onto the screen: the boot framebuffer through the window handed over
-    guard let granted = Framebuffer.granted(&started) else {                               // the firmware gave none
+    guard let granted = Framebuffer.granted(started) else {                               // the firmware gave none
         Log.write("athanor: gfxprobe: skipped, no framebuffer\n")
         return 0
     }
@@ -39,6 +39,6 @@ func run(_ started: inout Started) throws(Status) -> UInt64 {
 @_cdecl("user_main")
 public func userMain(_ startup: UInt64, _ unused: UInt64) {
     var code: UInt64 = 0
-    do { var started = try Startup.run(at: startup); code = try run(&started) } catch { code = 0xe000 | UInt64(error.rawValue) }
-    Process.exit(code)
+    do { let started = try Startup.run(at: startup); code = try run(started) } catch { code = 0xe000 | UInt64(error.rawValue) }
+    Process.exit(code: code)
 }

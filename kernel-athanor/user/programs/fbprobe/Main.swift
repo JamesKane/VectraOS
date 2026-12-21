@@ -2,8 +2,8 @@
 // boot without a framebuffer skips it, saying so.
 import Sys
 
-func run(_ started: inout Started) throws(Status) -> UInt64 {
-    guard let granted = Framebuffer.granted(&started) else {                               // the firmware gave none
+func run(_ started: Startup) throws(Status) -> UInt64 {
+    guard let granted = Framebuffer.granted(started) else {                               // the firmware gave none
         Log.write("athanor: fbprobe: skipped, no framebuffer\n")
         return 0
     }
@@ -29,6 +29,6 @@ func run(_ started: inout Started) throws(Status) -> UInt64 {
 @_cdecl("user_main")
 public func userMain(_ startup: UInt64, _ unused: UInt64) {
     var code: UInt64 = 0
-    do { var started = try Startup.run(at: startup); code = try run(&started) } catch { code = 0xe000 | UInt64(error.rawValue) }
-    Process.exit(code)
+    do { let started = try Startup.run(at: startup); code = try run(started) } catch { code = 0xe000 | UInt64(error.rawValue) }
+    Process.exit(code: code)
 }

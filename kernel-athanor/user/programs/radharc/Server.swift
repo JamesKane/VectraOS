@@ -530,9 +530,9 @@ func startWindow(state: State, client: String, title: String, width: UInt32, hei
   do throws(Status) {
     let memory = try Memory.create(pages: UInt64(WindowInput.memoryBytes / 4096))
     let mapping = try Mapping(memory, length: UInt64(WindowInput.memoryBytes))
-    let shared = try memory.copy(Rights.mapRead | Rights.mapWrite | Rights.grant)
+    let shared = try memory.duplicate(Rights.mapRead | Rights.mapWrite | Rights.grant)
     let signal = try Signal.create()
-    let theirs = try signal.copy(Rights.wait | Rights.grant)
+    let theirs = try signal.duplicate(Rights.wait | Rights.grant)
     guard let io = InputOut(mapping: mapping, doorbell: signal) else { throw Status.invalid }
     let node = state.tree.makeDetached()
     let opened = state.lock.withLock { () -> (WindowState, RadharcIPC.Configure)? in

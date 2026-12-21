@@ -480,7 +480,7 @@ public struct TreeServer: NodeIPC.NodeHandler {
     if open && r.failure == nil {
       let n = tree.nodes[Int(r.current)]
       if n.kind == .service, let e = n.endpoint {
-        guard let cap = try? e.handle.copy(Rights.call | Rights.grant) else {
+        guard let cap = try? e.handle.duplicate(Rights.call | Rights.grant) else {
           return NodeIPC.Reply(results: r.results, failure: NodeIPC.Failure(index: UInt32(ops), code: NodeIPC.NodeError.io.rawValue), node: nil)
         }
         return NodeIPC.Reply(results: r.results, failure: nil, node: cap)
@@ -505,7 +505,7 @@ public struct TreeServer: NodeIPC.NodeHandler {
     let n = tree.nodes[Int(ipcCurrent.node)]
     guard let held = n.memory, !n.gone else { throw .unsupported }
     if executable { throw .denied }
-    guard let copy = try? held.handle.copy(Rights.mapRead | Rights.inspect | Rights.grant) else { throw .io }
+    guard let copy = try? held.handle.duplicate(Rights.mapRead | Rights.inspect | Rights.grant) else { throw .io }
     return NodeIPC.Memory(vmo: copy, size: n.memorySize)
   }
 

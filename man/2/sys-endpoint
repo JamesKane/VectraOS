@@ -1,0 +1,61 @@
+page sys-endpoint 2
+summary Sys calls between domains: endpoints, badges, messages and reply tokens
+names sys-endpoint Endpoint Endpoint.create Endpoint.badge Endpoint.call Endpoint.receive Endpoint.reply
+names ReplyToken Received Received.token Received.tag Received.badge Received.fromKernel
+names Message Message.capacity Message.count Message.handleCount Message.init
+src system/sys/api/Objects.swift
+keys endpoint badge call receive reply message token ipc
+lang swift
+
+# SYNOPSIS
+
+```swift
+import Sys
+
+enum Endpoint {
+  static func create() throws(Status) -> Handle
+  static func badge(_ endpoint: borrowing Handle, value: UInt64)
+                    throws(Status) -> Handle
+  static func call(_ target: borrowing Handle, tag: UInt64,
+                   _ m: inout Message) throws(Status) -> UInt64
+  static func receive(_ endpoint: borrowing Handle, into m: inout Message,
+                      deadline: UInt64 = 0) throws(Status) -> Received
+  static func reply(_ token: consuming ReplyToken, tag: UInt64,
+                    _ m: inout Message) throws(Status)
+}
+
+struct ReplyToken: ~Copyable {}
+
+struct Received: ~Copyable {
+  var token: ReplyToken
+  var tag: UInt64
+  var badge: UInt64
+  var fromKernel: Bool
+}
+
+struct Message {
+  static let capacity: Int        // 32 words
+  var count: Int
+  var handleCount: Int
+  init()
+  subscript(_ i: Int) -> UInt64 { get set }
+}
+```
+
+# DESCRIPTION
+
+An Endpoint is where a server takes calls (ath-ipc(2)).
+`Endpoint.create` makes one; its handle can mint badges, receive and reply.
+`Endpoint.badge` mints a handle that calls the endpoint with `value` as the caller's identity, which the server sees beside each call; it needs MANAGE, and the badge has CALL and GRANT.
+
+A `Message` is up to 32 words.
+`count` is how many are in use, and the last `handleCount` of them, 0 to 3, are handles that travel with it: the sender's need GRANT and the receiver finds new handles of its own in those words.
+`Endpoint.call` sends `m` with `tag` to an Endpoint or a Badge and waits; the reply replaces `m` and its tag is returned.
+`Endpoint.receive` waits for the next call, which it puts in `m`, and returns its token, tag and badge; `deadline` is absolute nanoseconds, 0 for none, and 1 polls (`wouldBlock` when none is queued).
+`fromKernel` marks a message the kernel sent, a fault or a badge's end (`ATH_TAG_BADGE_GONE`, tag 1), which has no token to answer.
+`Endpoint.reply` answers the call a token names, consuming it; a token dropped unanswered closes, and its caller is told `canceled`.
+An Endpoint dies with its last handle that has REPLY: its waiting and later callers are told `revoked`.
+
+# SEE ALSO
+
+ath-ipc(2), sys-handle(2), sys-signal(2)

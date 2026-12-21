@@ -201,7 +201,7 @@ final class ThemeTree: @unchecked Sendable {
         let memory = try Memory.create(pages: UInt64((wire.count + 4095) / 4096))
         let m = try Mapping(memory, length: UInt64(wire.count))
         m.write(wire, at: 0)
-        let given = try memory.copy(Rights.mapRead | Rights.inspect | Rights.grant)
+        let given = try memory.duplicate(Rights.mapRead | Rights.inspect | Rights.grant)
         if let node = v.resolved { v.view.setMemory(node, given, size: UInt64(wire.count)) }
         else { v.resolved = v.view.memory("theme/resolved", given, size: UInt64(wire.count)) }
       } catch {

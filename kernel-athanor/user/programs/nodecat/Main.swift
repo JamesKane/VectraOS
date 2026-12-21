@@ -3,6 +3,9 @@
 // out-of-range request that must be refused. It exits 0 when all of that holds.
 import Sys
 
+/// The Node transport's first call tags (design 03): attach a session, an inline request, a request through the session's Memory.
+enum Node { static let attach: UInt64 = 1, inline: UInt64 = 2, call: UInt64 = 3 }
+
 func run(_ bootstrap: UInt64) throws(Status) -> UInt64 {
     let service = try Startup.service(at: bootstrap)
     let memory = try Memory.create(pages: 16)
@@ -35,5 +38,5 @@ func run(_ bootstrap: UInt64) throws(Status) -> UInt64 {
 public func userMain(_ bootstrap: UInt64, _ unused: UInt64) {
     var code: UInt64 = 0
     do { code = try run(bootstrap) } catch { code = 0xe000 | UInt64(error.rawValue) }
-    Process.exit(code)
+    Process.exit(code: code)
 }

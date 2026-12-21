@@ -5,8 +5,8 @@ import PCI
 import Sys
 import VirtioInput
 
-func run(_ started: inout Started) throws(Status) -> UInt64 {
-    let hub = try InputHub(bus: PCIBus(granted: &started))
+func run(_ started: Startup) throws(Status) -> UInt64 {
+    let hub = try InputHub(bus: PCIBus(granted: started))
     guard !hub.devices.isEmpty else { Log.write("athanor: inputprobe: skipped, no virtio-input\n"); return 0 }
     var keyboard = -1, tablet = -1, mouse = -1
     for (i, d) in hub.devices.enumerated() { if d.eventTypes.contains(3) { tablet = i } else if d.eventTypes.contains(2) { mouse = i } else if d.eventTypes.contains(1) && !d.eventTypes.contains(2) { keyboard = i } }
@@ -37,6 +37,6 @@ func run(_ started: inout Started) throws(Status) -> UInt64 {
 @_cdecl("user_main")
 public func userMain(_ startup: UInt64, _ unused: UInt64) {
     var code: UInt64 = 0
-    do { var started = try Startup.run(at: startup); code = try run(&started) } catch { code = 0xe000 | UInt64(error.rawValue) }
-    Process.exit(code)
+    do { let started = try Startup.run(at: startup); code = try run(started) } catch { code = 0xe000 | UInt64(error.rawValue) }
+    Process.exit(code: code)
 }

@@ -1,4 +1,6 @@
-// [BM] Starting a program: its ELF from a bootfs image, loaded into a new domain, then a startup block (Startup.swift) and a thread.
+// SPDX-License-Identifier: BSD-3-Clause
+
+// Starting a program: its ELF from a bootfs image, loaded into a new domain, then a startup block (Startup.swift) and a thread.
 // `Spawn.load` makes the domain and maps the image; the caller copies the handles it wants the program to have (`Spawned.give`), builds
 // a block and calls `start`. The program's stack is at `stackBase`, 4 pages unless asked for more (lazily filled); its first fault, with no fault endpoint bound, ends its domain.
 

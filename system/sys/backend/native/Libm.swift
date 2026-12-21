@@ -1,5 +1,8 @@
-// [BM] The two C symbols Embedded Swift's hashed collections reach for: `ceil` (a table's scale) and `arc4random_buf` (the hash seed).
-// The seed is the counter, mixed: it only keeps tables from being predictable by position, it is not a source of secrets.
+// SPDX-License-Identifier: BSD-3-Clause
+
+// The two C symbols Embedded Swift's hashed collections reach for: `ceil` (a table's scale) and `arc4random_buf` (the hash seed).
+// The seed is the counter, mixed: it only keeps tables from being predictable by position, it is not a source of secrets. The libc
+// takes these over when it is built over Athanor.
 
 @c public func ceil(_ x: Double) -> Double {
     let bits = x.bitPattern

@@ -67,7 +67,7 @@ final class Cons: TerminalLink, @unchecked Sendable {
   }
 }
 
-func run(_ started: inout Started) throws -> UInt64 {
+func run(_ started: Startup) throws -> UInt64 {
   guard let image = started.take(HandleType.bootfs) else { return 0xe001 }
   let imageRaw = image.release()
   let bootfs = try Bootfs.map(imageRaw, me: Process.own)
@@ -82,7 +82,7 @@ func run(_ started: inout Started) throws -> UInt64 {
     if kind == 1 {
       try ns.mount(h, at: started.names[at])
     } else if kind == 2 {
-      mounts.append((started.names[at], try h.copy(Rights.call | Rights.grant).release()))
+      mounts.append((started.names[at], try h.duplicate(Rights.call | Rights.grant).release()))
       try ns.mount(h, at: started.names[at])
     } else {
       mounts.append((at < started.names.count ? started.names[at] : "", h.release()))
@@ -291,7 +291,7 @@ func has(_ text: String, _ needle: StaticString) -> Bool {
 @_cdecl("user_main")
 public func userMain(_ startup: UInt64, _ unused: UInt64) {
   do {
-    var started = try Startup.run(at: startup)
-    Process.exit(try run(&started))
-  } catch { Log.write("athanor: vt: FAILED\n"); Process.exit(1) }
+    let started = try Startup.run(at: startup)
+    Process.exit(code: try run(started))
+  } catch { Log.write("athanor: vt: FAILED\n"); Process.exit(code: 1) }
 }

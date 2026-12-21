@@ -65,3 +65,28 @@ ath_outb:
     mov     %esi, %eax
     out     %al, %dx
     ret
+
+// The 16- and 32-bit forms, for the same ports.
+    .globl ath_inw
+ath_inw:
+    mov     %edi, %edx
+    xor     %eax, %eax
+    in      %dx, %ax
+    ret
+    .globl ath_outw
+ath_outw:
+    mov     %edi, %edx
+    mov     %esi, %eax
+    out     %ax, %dx
+    ret
+    .globl ath_inl
+ath_inl:
+    mov     %edi, %edx
+    in      %dx, %eax
+    ret
+    .globl ath_outl
+ath_outl:
+    mov     %edi, %edx
+    mov     %esi, %eax
+    out     %eax, %dx
+    ret

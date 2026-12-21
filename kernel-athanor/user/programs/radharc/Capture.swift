@@ -54,7 +54,7 @@ extension State {
     let width = scene.width, height = scene.height
     let bytes = UInt64(width * height * 4)
     guard let memory = try? Memory.create(pages: (bytes + 4095) / 4096), let map = try? Mapping(memory, length: bytes),
-      let given = try? memory.copy(Rights.mapRead | Rights.grant)
+      let given = try? memory.duplicate(Rights.mapRead | Rights.grant)
     else { return .failure(.invalid) }
     unsafe map.address.copyMemory(from: shadow, byteCount: Int(bytes))
     return .success((given.release(), width, height, UInt64(frames)))

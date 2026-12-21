@@ -39,12 +39,12 @@ func runLatch(_ state: State) {
   }
 }
 
-func radharcMain(_ started: inout Started) throws(Status) {
+func radharcMain(_ started: Startup) throws(Status) {
   // The launcher hands it the boot framebuffer and the virtio input functions (pci(3)); it holds no lease.
-  guard let granted = Framebuffer.granted(&started) else { throw Status.invalid }
+  guard let granted = Framebuffer.granted(started) else { throw Status.invalid }
   let fb = granted.framebuffer
   let at = try Framebuffer.map(fb, granted.window)
-  let inputBus = try? PCIBus(granted: &started)
+  let inputBus = try? PCIBus(granted: started)
   let out = unsafe FramebufferOut(UnsafeMutableRawPointer(bitPattern: UInt(at))!, stride: Int(fb.stride), swap: fb.bgr)
   let state = State(width: Int(fb.width), height: Int(fb.height), framebuffer: out, work: try Counter.create())
   state.lock.withLock {
@@ -73,9 +73,9 @@ func radharcMain(_ started: inout Started) throws(Status) {
   }
   let pixel = state.lock.withLock { state.framebuffer.shown(x: 4, y: 4) } ?? 0
   Log.write("athanor: radharc: painted \(String(pixel, radix: 16)) on \(fb.width)x\(fb.height)\n")
-  if started.args.count > 1, started.args[1] == "once" { Process.exit(pixel == 0 ? 3 : 0) }
+  if started.args.count > 1, started.args[1] == "once" { Process.exit(code: pixel == 0 ? 3 : 0) }
   guard let endpoint = started.take(HandleType.user0) else { throw Status.invalid }
-  let ns = Namespace(&started)
+  let ns = Namespace(started)
   // The client's tree: one, for the program the launcher starts beside it, with every grant the desktop-test uses.
   let view = tree.makeView()
   let grants = ["prompt", "chooser", "layout", "shortcuts", "capture", "clipboard", "lock", "shell", "manage"]
@@ -126,8 +126,8 @@ func radharcMain(_ started: inout Started) throws(Status) {
 @_cdecl("user_main")
 public func userMain(_ startup: UInt64, _ unused: UInt64) {
   do {
-    var started = try Startup.run(at: startup)
-    try radharcMain(&started)
-  } catch { Process.exit(0xe000 | UInt64(error.rawValue)) }
-  Process.exit(0)
+    let started = try Startup.run(at: startup)
+    try radharcMain(started)
+  } catch { Process.exit(code: 0xe000 | UInt64(error.rawValue)) }
+  Process.exit(code: 0)
 }

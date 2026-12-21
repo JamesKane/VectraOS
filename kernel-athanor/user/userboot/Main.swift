@@ -150,8 +150,6 @@ func waitExit(_ domain: UInt64) -> UInt64 {
 
 // MARK: objects outlive their maker (design 01 section 5) and a doorbell's end is heard (02 section 5)
 
-/// The doorbell call (38) and its CREATE operation; Sys does not name them yet.
-let doorbellCall: UInt64 = 38, doorbellCreate: UInt64 = 0
 nonisolated(unsafe) var handoverBuffer: (UInt64, UInt64, UInt64, UInt64) = (0, 0, 0, 0)
 nonisolated(unsafe) var heldMemory: UInt64 = 0, heldSignal: UInt64 = 0
 
@@ -164,7 +162,7 @@ func lastReference(_ endpoint: UInt64, _ child: UInt64) -> Bool {
     heldMemory = handoverBuffer.0; heldSignal = handoverBuffer.1
     let bell = sys(Call.signalCreate)
     guard bell.status == 0 else { return false }
-    let door = sys(doorbellCall, doorbellCreate, bell.r1, 1, 2)
+    let door = sys(Call.doorbell, DoorbellOp.create, bell.r1, 1, 2)
     guard door.status == 0 else { return false }
     handoverBuffer.0 = door.r1
     guard sys(Call.ipcReply, got.r1, address(of: &handoverBuffer), 1 | 1 << 8, 0).status == 0 else { return false }

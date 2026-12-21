@@ -57,7 +57,7 @@ func removeAll(_ path: String) throws(FSError) {
 }
 
 func run(_ startup: UInt64) throws(Status) -> UInt64 {
-    var started = try Startup.run(at: startup)
+    let started = try Startup.run(at: startup)
     var i = 0
     while i < started.names.count {
         if let h = started.take(HandleType.nsDir, argument: UInt32(i)) { try FS.mount(started.names[i], h) }
@@ -203,5 +203,5 @@ func run(_ startup: UInt64) throws(Status) -> UInt64 {
 public func userMain(_ startup: UInt64, _ unused: UInt64) {
     var code: UInt64 = 0
     do { code = try run(startup) } catch { code = 0xe000 | UInt64(error.rawValue) }
-    Process.exit(code)
+    Process.exit(code: code)
 }

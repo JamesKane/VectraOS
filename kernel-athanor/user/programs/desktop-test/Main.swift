@@ -52,7 +52,7 @@ final class SharedImage {
 func addImage(_ window: inout RadharcIPC.WindowClient, id: UInt32, width: Int, height: Int, fill: (Int) -> UInt32) -> SharedImage? {
   let bytes = width * height * 4
   guard let memory = try? Memory.create(pages: UInt64((bytes + 4095) / 4096)), let mapping = try? Mapping(memory, length: UInt64(bytes)),
-    let fence = try? Counter.create(), let theirs = try? fence.duplicate(), let shared = try? memory.copy(Rights.mapRead | Rights.grant)
+    let fence = try? Counter.create(), let theirs = try? fence.duplicate(), let shared = try? memory.duplicate(Rights.mapRead | Rights.grant)
   else { return nil }
   var fenceMemory: Handle?, fenceSignal: Handle?
   theirs.take(memory: &fenceMemory, signal: &fenceSignal)
@@ -64,9 +64,9 @@ func addImage(_ window: inout RadharcIPC.WindowClient, id: UInt32, width: Int, h
   return added ? SharedImage(mapping: mapping, fence: fence) : nil
 }
 
-func run(_ started: inout Started) throws(Status) {
+func run(_ started: Startup) throws(Status) {
   let ns: Namespace
-  do throws(NamespaceError) { ns = try Namespace(&started) } catch { Process.fail("desktop-test: FAILED: no namespace") }
+  do throws(NamespaceError) { ns = try Namespace(started) } catch { Process.fail("desktop-test: FAILED: no namespace") }
   if started.args.count > 1, started.args[1] == "apps" { appsChecks(ns) }
   // The system log's window opens first (it serves only once open), so that this one is the one that has focus.
   _ = until { holds(ns.readText("/mnt/console/status") ?? "", "grid ") }
@@ -158,16 +158,16 @@ func run(_ started: inout Started) throws(Status) {
   popupChecks(ns)
   _ = consume window
   Log.write(failures == 0 ? "athanor: desktop-test: \(checks) of \(checks) checks passed\n" : "athanor: desktop-test: \(checks - failures) of \(checks) checks passed, \(failures) FAILED\n")
-  Process.exit(failures == 0 ? 0 : 1)
+  Process.exit(code: failures == 0 ? 0 : 1)
 }
 
 @_cdecl("user_main")
 public func userMain(_ startup: UInt64, _ unused: UInt64) {
   do {
-    var started = try Startup.run(at: startup)
-    try run(&started)
-  } catch { Process.exit(0xe000 | UInt64(error.rawValue)) }
-  Process.exit(0)
+    let started = try Startup.run(at: startup)
+    try run(started)
+  } catch { Process.exit(code: 0xe000 | UInt64(error.rawValue)) }
+  Process.exit(code: 0)
 }
 
 /// The client end of a window the compositor opened: its session attached to the window's capability. `input` and `doorbell` get the

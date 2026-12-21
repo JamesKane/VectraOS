@@ -16,7 +16,7 @@ final class StatusText: @unchecked Sendable {
 }
 
 /// Serves `status` on the endpoint the launcher gave (`export`), if it gave one.
-func serveStatus(_ started: inout Started, _ status: StatusText) throws {
+func serveStatus(_ started: Startup, _ status: StatusText) throws {
   guard let endpoint = started.take(HandleType.user0) else { return }
   let tree = Tree()
   let view = tree.makeView()

@@ -35,7 +35,7 @@ func appsChecks(_ ns: Namespace) -> Never {
   } else {
     Log.write("athanor: apps-test: \(appsChecksRun - appsFailures) of \(appsChecksRun) checks passed, \(appsFailures) FAILED\n")
   }
-  Process.exit(appsFailures == 0 ? 0 : 1)
+  Process.exit(code: appsFailures == 0 ? 0 : 1)
 }
 
 nonisolated(unsafe) var appsChecksRun = 0
