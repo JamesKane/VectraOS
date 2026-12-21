@@ -180,6 +180,36 @@ public final class PCIBus {
         return nil
     }
 
+    /// Masks (or unmasks) vector `bit` of the function's message interrupts in the device. The kernel never masks a message vector: a driver
+    /// that polls the device, or takes it down, masks its own. MSI-X masks the table entry (Vector Control bit 0), and MSI the vector's
+    /// per-vector mask bit where the capability has them; a message the device raises meanwhile is held pending and sent at the unmask. True
+    /// then. False when the function's MSI cannot mask one vector: MSI is turned off as a whole instead (and on again at the unmask), and a
+    /// message raised meanwhile is lost, so the driver checks the device's own state after unmasking. `invalid` for a function with no
+    /// message interrupts enabled (by `messageLine`), or a vector it has not.
+    @discardableResult
+    public func maskVector(_ f: PCIFunction, bit: Int = 0, masked: Bool) throws(Status) -> Bool {
+        if let at = capability(f, 0x11), f.read(at + 2, width: 2) & 0x8000 != 0 {
+            var table: UInt64 = 0
+            for t in msixTables where t.requester == f.requester { table = t.table }
+            guard table != 0, bit >= 0, bit <= Int(f.read(at + 2, width: 2) & 0x7ff) else { throw .invalid }
+            let e = table + UInt64(bit * 16), vectorControl = mmioRead32(e + 12)
+            mmioWrite32(e + 12, masked ? vectorControl | 1 : vectorControl & ~1)
+            return true
+        }
+        guard let at = capability(f, 0x05) else { throw .invalid }
+        let control = f.read(at + 2, width: 2), wide = control & 0x80 != 0
+        guard bit >= 0, bit < 1 << Int(control >> 4 & 7) else { throw .invalid }                // the vectors enabled (Multiple Message Enable)
+        if control & 0x100 != 0 {                                                                 // per-vector masking
+            guard control & 1 != 0 else { throw .invalid }
+            let maskAt = at + (wide ? 0x10 : 0xc), mask = f.read(maskAt, width: 4)
+            f.write(maskAt, width: 4, masked ? mask | 1 << UInt64(bit) : mask & ~(1 << UInt64(bit)))
+            return true
+        }
+        guard f.read(at + 4, width: 4) != 0 else { throw .invalid }                              // never programmed: nothing to turn on
+        f.write(at + 2, width: 2, masked ? control & ~1 : control | 1)
+        return false
+    }
+
     /// Moves vector `bit` of the function's message Line (from `messageLine`) to `core`, and writes what the kernel answers into the device:
     /// the MSI-X entry, masked while it is written (a message meanwhile is held pending), or the MSI capability, the vector masked where the
     /// function can mask it and MSI off for the moment otherwise (a message in that moment is lost: check the device after a move).

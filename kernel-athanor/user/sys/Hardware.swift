@@ -22,6 +22,22 @@ public enum Lease {
         try r.check()
         return Handle(raw: r.r1)
     }
+
+    /// A child lease of `lease` (which needs MANAGE): its pages, and `vectors` line vectors carved out of `lease`'s budget (0: none).
+    /// `invalid` past `lease`'s whole budget, `limit` past what it can spend now. Severing `lease` severs the child, and a severed child's
+    /// budget goes back to `lease`.
+    public static func derive(_ lease: borrowing Handle, vectors: UInt64 = 0) throws(Status) -> Handle {
+        let r = sys(Call.lease, 17, lease.raw, vectors)
+        try r.check()
+        return Handle(raw: r.r1)
+    }
+
+    /// The lease's state (0 held, 1 quiescing, 2 clear), the line vectors it can still spend, and its whole vector budget.
+    public static func state(_ lease: borrowing Handle) throws(Status) -> (state: UInt64, vectors: UInt64, budget: UInt64) {
+        let r = sys(Call.lease, 11, lease.raw)
+        try r.check()
+        return (r.r1, r.r2, r.r3)
+    }
 }
 
 public enum Windows {

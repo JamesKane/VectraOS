@@ -338,6 +338,90 @@ extension Core {
             #expect(Self.call(.vmMap, d, w2, 0, 4096, 0, 3).status == .ok)
         }
 
+        /// A buffer in the test domain for MESSAGE's vector list.
+        static func vectorBuffer(_ d: UInt64) -> UInt64 {
+            let m = call(.memCreate, 1, 1).r1
+            return call(.vmMap, d, m, 0, 4096, 0, 3).r1
+        }
+
+        @Test func aDerivedLeaseSpendsOnlyTheVectorsCarvedOutOfItsParent() throws {
+            let d = Self.setup(authority: Domain.authorityHardware)
+            let buf = Self.vectorBuffer(d)
+            let root = Self.call(.lease, 0).r1
+            let s0 = Self.call(.lease, 11, root)
+            #expect(s0.status == .ok && s0.r1 == 0 && s0.r2 == Lines.slots && s0.r3 == Lines.slots)           // the root lease: every vector
+            #expect(Self.call(.lease, 17, root, Lines.slots + 1).status == .invalid)                         // more than the machine has
+            let child = Self.call(.lease, 17, root, 3)
+            #expect(child.status == .ok)
+            #expect(Self.call(.lease, 11, root).r2 == Lines.slots - 3)
+            let c = Self.call(.lease, 11, child.r1)
+            #expect(c.r1 == 0 && c.r2 == 3 && c.r3 == 3)
+            #expect(Self.call(.lease, 14, child.r1, 0x18, 1, 2, buf).status == .ok)                         // two vectors
+            #expect(Self.call(.lease, 2, child.r1, 40, 1).status == .ok)                                    // and a wired line: three
+            #expect(Self.call(.lease, 11, child.r1).r2 == 0)
+            #expect(Self.call(.lease, 2, child.r1, 41, 1).status == .limit)                                 // spent
+            #expect(Self.call(.lease, 14, child.r1, 0x20, 0, 1, buf).status == .limit)
+            #expect(Self.call(.lease, 17, child.r1, 1).status == .limit)                                    // nothing left to carve
+            #expect(Lines.key(forNumber: 41) == nil)                                                         // a refused bind binds nothing
+            let none = Self.call(.lease, 17, child.r1)                                                       // the count left out: none
+            #expect(none.status == .ok && Self.call(.lease, 11, none.r1).r3 == 0)
+            #expect(Self.call(.lease, 2, none.r1, 42, 1).status == .limit)
+            #expect(Self.call(.lease, 1, child.r1, 0x40_0000_0000, 4096).status == .ok)                     // its parent's pages
+            let narrow = Self.call(.capCopy, root, UInt64(Rights.grant.bits | Rights.inspect.bits)).r1
+            #expect(Self.call(.lease, 17, narrow, 1).status == .noRights)                                    // carving needs MANAGE
+            #expect(Self.call(.lease, 2, root, 41, 1).status == .ok)                                         // the root spends its own
+        }
+
+        @Test func aChildCannotTakeMoreThanItsParentCanSpend() throws {
+            _ = Self.setup(authority: Domain.authorityHardware)
+            let root = Self.call(.lease, 0).r1
+            let big = Self.call(.lease, 17, root, Lines.slots - 2).r1
+            #expect(Self.call(.lease, 17, root, 3).status == .limit)                                         // two left
+            #expect(Self.call(.lease, 17, root, 2).status == .ok && Self.call(.lease, 11, root).r2 == 0)
+            #expect(Self.call(.lease, 2, root, 40, 1).status == .limit)
+            #expect(Self.call(.lease, 17, big, Lines.slots - 1).status == .invalid)                         // more than the child was given
+            #expect(Self.call(.lease, 2, big, 40, 1).status == .ok && Self.call(.lease, 17, big, Lines.slots - 2).status == .limit)    // more than it has left
+            let grand = Self.call(.lease, 17, big, 5).r1
+            #expect(Self.call(.lease, 11, big).r2 == Lines.slots - 8 && Self.call(.lease, 11, grand).r2 == 5)
+        }
+
+        @Test func vectorsComeBackWhenALineIsDestroyedAndAChildsWholeBudgetWhenItEnds() throws {
+            let d = Self.setup(authority: Domain.authorityHardware)
+            let buf = Self.vectorBuffer(d)
+            let root = Self.call(.lease, 0).r1
+            let child = Self.call(.lease, 17, root, 4).r1
+            let msg = Self.call(.lease, 14, child, 0x18, 1, 3, buf).r1
+            #expect(Self.call(.lease, 11, child).r2 == 1)
+            #expect(Self.call(.lease, 15, msg).status == .ok)                                               // DESTROY: its vectors back
+            #expect(Self.call(.lease, 11, child).r2 == 4)
+            let grand = Self.call(.lease, 17, child, 2).r1
+            #expect(Self.call(.lease, 2, grand, 40, 1).status == .ok && Self.call(.lease, 2, child, 41, 1).status == .ok)
+            #expect(Self.call(.lease, 11, child).r2 == 1)
+            #expect(Self.call(.lease, 9, grand, 1).status == .ok)                                            // the grandchild ends: its 2 back
+            #expect(Self.call(.lease, 11, child).r2 == 3 && Lines.key(forNumber: 40) == nil)
+            #expect(Self.call(.lease, 11, root).r2 == Lines.slots - 4)
+            let grand2 = Self.call(.lease, 17, child, 1).r1
+            let wired = Self.call(.lease, 2, grand2, 42, 1).r1
+            #expect(Self.call(.lease, 9, child, 0).status == .busy)                                          // quiescing: its children go on
+            #expect(Self.call(.lease, 11, grand2).r1 == 0 && Self.call(.lease, 4, wired).status == .ok)
+            #expect(Self.call(.lease, 10, child).status == .ok)                                              // severed, and with it its child
+            #expect(Self.call(.lease, 11, grand2).r1 == 2 && Self.call(.lease, 4, wired).status == .revoked)
+            #expect(Lines.key(forNumber: 41) == nil && Lines.key(forNumber: 42) == nil)
+            let back = Self.call(.lease, 11, root)
+            #expect(back.r2 == Lines.slots && back.r3 == Lines.slots)                                        // the root unchanged at the end
+            #expect(Self.call(.lease, 17, grand2, 0).status == .revoked)
+        }
+
+        @Test func aDerivedLeaseEndsWithTheDomainThatMadeIt() throws {
+            _ = Self.setup(authority: Domain.authorityHardware)
+            let root = Self.call(.lease, 0).r1
+            let child = Self.call(.lease, 17, root, 6).r1
+            guard case .entry(let e) = CapTable.find(Self.table, Handle(raw: child), kind: .lease, need: Rights(bits: 0)) else { Issue.record("no lease"); return }
+            #expect(Self.call(.lease, 11, root).r2 == Lines.slots - 6)
+            Hardware.endHeld(.lease, Self.arena, e.index, generation: e.objectGeneration)                    // its maker's reap
+            #expect(Self.call(.lease, 11, root).r2 == Lines.slots)
+        }
+
         @Test func aTrapIsAClosedSetOfFirmwareCallsFixedAtMintAndRevokedWithItsLease() throws {
             _ = Self.setup(authority: Domain.authorityHardware)
             let lease = Self.call(.lease, 0).r1

@@ -3,6 +3,8 @@
 // memory, by `vm_map` of the window handle. `lease(op, ...)` is the one call for the family (the ceiling of 64 calls decided the merge):
 //     op 0 ROOT (lease handle, rsdp address): the root lease; the caller's domain needs the HARDWARE authority.
 //     op 1 WINDOW(lease, base, length): a window on [base, base + length) of the lease. Pages, inside the lease, none of them memory.
+//     op 17 DERIVE(lease, vectors): a child lease over the same pages with `vectors` of the parent's vector budget (below, Lines).
+//     op 11 STATE(lease) also answers the vectors the lease can still spend and its whole budget.
 // A lease and a window name a run of physical pages: first page in the data word's low 32 bits, the page count in the high 32.
 
 enum Hardware {
@@ -46,8 +48,10 @@ enum Hardware {
         case opRoot:
             guard Domain.authority(domain) & Domain.authorityHardware != 0 else { return SyscallResult(status: .noRights) }
             guard let made = Arena.allocate(arena(.lease), data: pack(page: 0, pages: rootPages), owner: CapTable.owner(table)) else { return SyscallResult(status: .noMemory) }
+            Lines.openBudget(lease: made.index)
             let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.manage.bits)
             guard let h = CapTable.install(table, kind: .lease, index: made.index, objectGeneration: made.generation, rights: rights) else {
+                Lines.endBudget(lease: made.index)
                 Arena.destroy(arena(.lease), made.index, generation: made.generation)
                 return SyscallResult(status: .noMemory)
             }
@@ -71,6 +75,8 @@ enum Hardware {
             Arena.setTag(arena(.window), made.index, e.index + 1)
             guard Arena.tag(arena(.lease), e.index) == 0 else { Arena.destroy(arena(.window), made.index, generation: made.generation); return SyscallResult(status: .revoked) }      // ended meanwhile
             return SyscallResult(status: .ok, r1: h.raw)
+        case 17:
+            return derive(table, arena, a1, vectors: a2)
         case 2, 3, 4, 14, 16:
             return line(table, arena, domain: domain, op: op, a1, a2, a3, a4, a5)
         case 15:
@@ -122,7 +128,7 @@ enum Hardware {
 //       in bits 0-31, the core that took the last interrupt in bits 32-39, bit 40 for a message line, its vectors in bits 48-55
 //     lease op 14 MESSAGE(lease, requester, flags: bit 0 MSI-X, count, buffer) -> line handle: `count` message vectors of a PCI function (the
 //       requester id, bus << 8 | device << 3 | function, its PCI segment in bits 16-31; on arm64 the IORT gives its ITS DeviceID; MSI: 1;
-//       MSI-X: 1 to 32), vector i raising bit i, never masked (an edge has nothing to hold down); three words a vector to the buffer: the address
+//       MSI-X: 1 to 32), vector i raising bit i, never masked by the kernel (an edge has nothing to hold down: a driver masks its vectors in the device); three words a vector to the buffer: the address
 //       and data the device writes, and the core the vector reaches
 //     lease op 16 STEER(line, bit, core) -> for a message vector, the address and data the device writes from now on: vector `bit` of the line
 //       (a wired line: 0) moved to `core` (the line needs DESTROY, as its holder). `busy` if a wired interrupt cannot move now (amd64: in
@@ -148,7 +154,9 @@ enum Lines {
     static func boot() -> Bool {
         guard let t = FrameTable.alloc() else { return false }
         guard let m = FrameTable.alloc() else { FrameTable.free(t); return false }
-        unsafe stored = t; unsafe storedMap = m
+        guard let c = FrameTable.alloc() else { FrameTable.free(t); FrameTable.free(m); return false }
+        guard let b = FrameTable.alloc() else { FrameTable.free(t); FrameTable.free(m); FrameTable.free(c); return false }
+        unsafe stored = t; unsafe storedMap = m; unsafe storedCharges = c; unsafe storedBudgets = b
         return true
     }
     /// Why the last `bind` or `message` said no: busy (the number is held), limit (no entry or vector left), invalid (the controller has no
@@ -156,7 +164,95 @@ enum Lines {
     nonisolated(unsafe) private static var failure: Status = .busy
     static var lastFailure: Status { unsafe failure }
     static func shutdown() {
-        if table != 0 { FrameTable.free(table); FrameTable.free(map); unsafe stored = 0; unsafe storedMap = 0 }
+        if table != 0 {
+            FrameTable.free(table); FrameTable.free(map); FrameTable.free(charges); FrameTable.free(budgets)
+            unsafe stored = 0; unsafe storedMap = 0; unsafe storedCharges = 0; unsafe storedBudgets = 0
+        }
+    }
+
+    // MARK: vector budgets (design 07 §4: charged to the lease that binds them)
+    // Each lease has a budget of vectors: the root lease all of the table's, a lease derived from another the count carved out of its parent's.
+    // A wired line spends one, a message line one a vector; a lease can spend what it has less what it has carved out for its children
+    // (`given`) and what its lines hold. A line's vectors come back when the line ends (each table entry names the lease and generation it was
+    // charged to, so a line that outlives its lease charges nothing), and a child's whole budget comes back to its parent when the child is
+    // severed. Budget word of lease i (a frame of 512): total | given << 16 | (parent index + 1) << 32 | live << 48. Under the table's lock.
+    static let maxLeases: UInt64 = 512
+    private static let live: UInt64 = 1 << 48
+    nonisolated(unsafe) private static var storedCharges: UInt64 = 0
+    nonisolated(unsafe) private static var storedBudgets: UInt64 = 0
+    private static var charges: UInt64 { unsafe storedCharges }
+    private static var budgets: UInt64 { unsafe storedBudgets }
+    private static func budget(_ lease: UInt64) -> UInt64 { Crucible.readWord(budgets + lease * 8) }
+    private static func setBudget(_ lease: UInt64, _ w: UInt64) { Crucible.writeWord(budgets + lease * 8, w) }
+    private static func charge(_ i: UInt64) -> UInt64 { Crucible.readWord(charges + i * 8) }
+    private static func setCharge(_ i: UInt64, _ v: UInt64) { Crucible.writeWord(charges + i * 8, v) }
+    private static func chargeWord(_ lease: (index: UInt64, generation: UInt64)) -> UInt64 { (lease.index + 1) | lease.generation << 16 }
+
+    /// What `lease` may still spend (the lines lock held): its total, less what it gave its children and what its lines hold. nil: no budget.
+    private static func spendable(_ lease: (index: UInt64, generation: UInt64)) -> UInt64? {
+        guard lease.index < maxLeases else { return nil }
+        let w = budget(lease.index)
+        guard w & live != 0 else { return nil }
+        let held = chargeWord(lease)
+        var spent: UInt64 = 0, i: UInt64 = 0
+        while i < slots { if word(i) != 0, charge(i) == held { spent += 1 }; i += 1 }
+        let total = w & 0xffff, given = w >> 16 & 0xffff
+        return total >= given + spent ? total - given - spent : 0
+    }
+
+    /// Why `lease` cannot spend `need` vectors now (the lock held): `limit` past its budget, `revoked` with none (severed); nil if it can.
+    private static func refused(_ lease: (index: UInt64, generation: UInt64), need: UInt64) -> Status? {
+        guard let can = spendable(lease) else { return .revoked }
+        return need <= can ? nil : .limit
+    }
+    /// A new root lease's budget: every vector of the table.
+    static func openBudget(lease: UInt64) {
+        guard table != 0, lease < maxLeases else { return }
+        lock(); setBudget(lease, live | slots); unlock()
+    }
+    /// `count` vectors carved out of `parent`'s budget for its new child `child`: `invalid` past the parent's whole budget,
+    /// `limit` past what it can spend now, `revoked` if it has no budget now (severed meanwhile).
+    static func carve(parent: (index: UInt64, generation: UInt64), child: UInt64, count: UInt64) -> Status {
+        guard table != 0, child < maxLeases else { return .noMemory }
+        lock(); defer { unlock() }
+        guard let can = spendable(parent) else { return .revoked }
+        guard count <= budget(parent.index) & 0xffff else { return .invalid }          // OutOfRange: more than the parent was ever given
+        guard count <= can else { return .limit }
+        setBudget(parent.index, budget(parent.index) &+ count << 16)
+        setBudget(child, live | count | (parent.index + 1) << 32)
+        return .ok
+    }
+    /// The lease's budget ends (it is severed): what it held goes back to its parent, whole. Its children are orphans now (`orphan`).
+    static func endBudget(lease: UInt64) {
+        guard table != 0, lease < maxLeases else { return }
+        lock(); defer { unlock() }
+        let w = budget(lease)
+        guard w & live != 0 else { return }
+        let parent = w >> 32 & 0xffff
+        if parent != 0, parent <= maxLeases, budget(parent - 1) & live != 0 {
+            let pw = budget(parent - 1), given = pw >> 16 & 0xffff, total = w & 0xffff
+            setBudget(parent - 1, pw & ~(0xffff << 16) | (given >= total ? given - total : 0) << 16)
+        }
+        setBudget(lease, 0)
+    }
+    /// A lease whose budget is live and whose parent's is not (its parent was severed): it is severed in turn.
+    static func orphan() -> UInt64? {
+        guard table != 0 else { return nil }
+        lock(); defer { unlock() }
+        var i: UInt64 = 0
+        while i < maxLeases {
+            let w = budget(i), parent = w >> 32 & 0xffff
+            if w & live != 0, parent != 0, parent > maxLeases || budget(parent - 1) & live == 0 { return i }
+            i += 1
+        }
+        return nil
+    }
+    /// STATE's figures: what the lease can still spend, and its total (0, 0 with no budget).
+    static func budgetOf(_ lease: (index: UInt64, generation: UInt64)) -> (spendable: UInt64, total: UInt64) {
+        guard table != 0 else { return (0, 0) }
+        lock(); defer { unlock() }
+        guard let can = spendable(lease) else { return (0, 0) }
+        return (can, budget(lease.index) & 0xffff)
     }
 
     private static func word(_ i: UInt64) -> UInt64 { Crucible.readWord(table + (tFrom + i * 2) * 8) }
@@ -206,7 +302,7 @@ enum Lines {
     }
 
     /// Binds wired interrupt `number` to a new line, steered to the next core; its record.
-    static func bind(number: UInt64, level: Bool, activeLow: Bool) -> UInt64? {
+    static func bind(number: UInt64, level: Bool, activeLow: Bool, charge lease: (index: UInt64, generation: UInt64)? = nil) -> UInt64? {
         guard table != 0, let rec = Signals.create() else { unsafe failure = .noMemory; return nil }
         lock()
         var i: UInt64 = 0
@@ -215,6 +311,7 @@ enum Lines {
             if w != 0, !isMessage(w), w >> 32 == number { unlock(); FrameTable.free(rec); unsafe failure = .busy; return nil }   // taken already
             i += 1
         }
+        if let lease, let why = refused(lease, need: 1) { unlock(); FrameTable.free(rec); unsafe failure = why; return nil }
         let core = nextCore()
         let k: UInt64? = Crucible.wiredKeyIsNumber ? (number < keys ? number : nil) : freeKey(core: core)
         guard let e = freeEntry(), let k, mapped(k) == 0 else {
@@ -223,13 +320,14 @@ enum Lines {
         Crucible.writeWord(rec + rNumber * 8, number); Crucible.writeWord(rec + rFlags * 8, 0)
         setEntry(e, pack(key: k, bit: 0, message: false, core: core, number: number), rec)
         setMapped(k, e + 1)
+        if let lease { setCharge(e, chargeWord(lease)) }
         // the controller is written under the lock, as fire, ack and steer write it: an IOAPIC's index and data registers are one pair
         if Crucible.lineConfigure(number, key: k, core: core, level: level, activeLow: activeLow) {
             Crucible.lineMask(number, key: k, masked: false)
             unlock()
             return rec
         }
-        setMapped(k, 0); setEntry(e, 0, 0); unlock()
+        setMapped(k, 0); setEntry(e, 0, 0); setCharge(e, 0); unlock()
         FrameTable.free(rec)
         unsafe failure = .invalid
         return nil
@@ -237,7 +335,7 @@ enum Lines {
 
     /// `count` message vectors for PCI function `requester`, each steered to the next core; its record. Writes three words a vector at `out`
     /// (a kernel frame): the address and data the device writes, and the core.
-    static func message(requester: UInt64, count: UInt64, into out: UInt64) -> UInt64? {
+    static func message(requester: UInt64, count: UInt64, into out: UInt64, charge lease: (index: UInt64, generation: UInt64)? = nil) -> UInt64? {
         guard table != 0, count >= 1, count <= maxVectors else { unsafe failure = .invalid; return nil }
         guard Crucible.messageReady else { unsafe failure = .unsupported; return nil }
         guard let rec = Signals.create() else { unsafe failure = .noMemory; return nil }
@@ -245,6 +343,7 @@ enum Lines {
         lock()
         var made: UInt64 = 0, after: UInt64 = 0
         var why: Status = .ok
+        if let lease, let no = refused(lease, need: count) { why = no; made = count }
         while made < count {
             let core = nextCore()
             guard let e = freeEntry(after: after), let k = freeKey(core: core) else { why = .limit; break }
@@ -252,6 +351,7 @@ enum Lines {
             guard programmed.status == .ok else { why = programmed.status; break }
             setEntry(e, pack(key: k, bit: made, message: true, core: core, number: requester), rec)
             setMapped(k, e + 1)
+            if let lease { setCharge(e, chargeWord(lease)) }
             Crucible.writeWord(out + made * 24, programmed.address); Crucible.writeWord(out + made * 24 + 8, programmed.data)
             Crucible.writeWord(out + made * 24 + 16, UInt64(core))
             after = e + 1; made += 1
@@ -268,7 +368,7 @@ enum Lines {
         while i < slots {
             if record(i) == rec {
                 let w = word(i), k = key(w)
-                setMapped(k, 0); setEntry(i, 0, 0)
+                setMapped(k, 0); setEntry(i, 0, 0); setCharge(i, 0)
                 if isMessage(w) { Crucible.messageRelease(requester: w >> 32, key: k) } else { Crucible.lineMask(w >> 32, key: k, masked: true) }
             }
             i += 1
@@ -406,12 +506,12 @@ extension Hardware {
             guard Arena.tag(arena(.lease), e.index) == 0 else { return SyscallResult(status: .revoked) }
             let rec: UInt64
             if op == 2 {
-                guard let r = Lines.bind(number: a2, level: a3 & 1 != 0, activeLow: a3 & 2 != 0) else { return SyscallResult(status: Lines.lastFailure) }
+                guard let r = Lines.bind(number: a2, level: a3 & 1 != 0, activeLow: a3 & 2 != 0, charge: (e.index, e.objectGeneration)) else { return SyscallResult(status: Lines.lastFailure) }
                 rec = r
             } else {
                 guard let list = FrameTable.alloc() else { return SyscallResult(status: .noMemory) }
                 defer { FrameTable.free(list) }
-                guard let r = Lines.message(requester: a2, count: a4, into: list) else { return SyscallResult(status: Lines.lastFailure) }
+                guard let r = Lines.message(requester: a2, count: a4, into: list, charge: (e.index, e.objectGeneration)) else { return SyscallResult(status: Lines.lastFailure) }
                 guard UserMemory.write(domain, a5, words: a4 * 3, from: list) else { Lines.close(r); return SyscallResult(status: .invalid) }
                 rec = r
             }
@@ -607,7 +707,8 @@ extension Hardware {
         let state = Arena.tag(arena(.lease), e.index)
         switch op {
         case 11:
-            return SyscallResult(status: .ok, r1: state)
+            let b = Lines.budgetOf((e.index, e.objectGeneration))
+            return SyscallResult(status: .ok, r1: state, r2: b.spendable, r3: b.total)
         case 9:
             if state == 0, a2 & 1 == 0 { Arena.setTag(arena(.lease), e.index, 1); return SyscallResult(status: .busy) }
             sever(arena, lease: e.index)
@@ -619,8 +720,16 @@ extension Hardware {
         }
     }
 
+    /// Severs a lease, then every lease derived from it, at any depth: a child whose parent's budget has ended is an orphan, severed in turn
+    /// (one at a time, from a scan of the bounded budget table, so the depth costs no stack).
     static func sever(_ arena: (Kind) -> UInt64, lease: UInt64) {
+        severOne(arena, lease: lease)
+        while let o = Lines.orphan() { severOne(arena, lease: o) }
+    }
+
+    private static func severOne(_ arena: (Kind) -> UInt64, lease: UInt64) {
         Arena.setTag(arena(.lease), lease, 2)
+        Lines.endBudget(lease: lease)                                   // its whole budget back to its parent; its children are orphans now
         for kind in [Kind.window, .line, .stream, .trap] {
             let base = arena(kind)
             var i: UInt64 = 0
@@ -630,6 +739,30 @@ extension Hardware {
             }
         }
         Domain.severDevice(lease: lease + 1, domains: arena(.domain))
+    }
+
+    /// lease op 17 DERIVE(lease, vectors) -> a child lease (GRANT, DESTROY, INSPECT, MANAGE) over the parent's pages, with `vectors` of the
+    /// parent's vector budget carved out for it (0, or the argument left out: none, so a child that is to bind lines is given them by name).
+    /// The parent needs MANAGE and to be held; `limit` past what it can spend. The child ends in order as any lease does, and with its parent:
+    /// severing a lease severs everything derived from it. Severed, its budget goes back to its parent whole.
+    static func derive(_ table: UInt64, _ arena: (Kind) -> UInt64, _ a1: UInt64, vectors: UInt64) -> SyscallResult {
+        guard vectors <= Lines.slots else { return SyscallResult(status: .invalid) }
+        let (s, e) = CapTable.resolve(table, Handle(raw: a1), kind: .lease, need: .manage, arena: arena)
+        guard s == .ok, let e else { return SyscallResult(status: s) }
+        defer { Arena.unpin(arena(.lease), e.index) }
+        guard Arena.tag(arena(.lease), e.index) == 0 else { return SyscallResult(status: .revoked) }
+        guard let made = Arena.allocate(arena(.lease), data: Arena.data(arena(.lease), e.index), owner: CapTable.owner(table)) else { return SyscallResult(status: .noMemory) }
+        let carved = Lines.carve(parent: (e.index, e.objectGeneration), child: made.index, count: vectors)
+        guard carved == .ok else { Arena.destroy(arena(.lease), made.index, generation: made.generation); return SyscallResult(status: carved) }
+        let rights = Rights(bits: Rights.grant.bits | Rights.destroy.bits | Rights.inspect.bits | Rights.manage.bits)
+        guard let h = CapTable.install(table, kind: .lease, index: made.index, objectGeneration: made.generation, rights: rights) else {
+            Lines.endBudget(lease: made.index)
+            Arena.destroy(arena(.lease), made.index, generation: made.generation)
+            return SyscallResult(status: .noMemory)
+        }
+        // The parent severed meanwhile: its severing may have scanned before the child's budget was written, so the deriver severs the child.
+        guard Arena.tag(arena(.lease), e.index) == 0 else { sever(arena, lease: made.index); return SyscallResult(status: .revoked) }
+        return SyscallResult(status: .ok, r1: h.raw)
     }
 }
 
