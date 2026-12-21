@@ -88,7 +88,7 @@ Also not done inside work that is otherwise done:
 - Kernel suites still owed: the lean boot.
 - Kernel limits: a line never moves core; an interrupt's wake waits for
   the slice to end on its own core; priorities are per core; MSI takes
-  one vector; arm64's ITS DeviceID is the requester id (no IORT); no priority
+  one vector; no priority
   ceiling; objects die with their maker (design 09 Q24); no IOMMU (D12).
 - Install: install into an existing ESP (`--taisce keep`), update without a
   slot, the terminal commit, encrypted volumes and unlock, the console

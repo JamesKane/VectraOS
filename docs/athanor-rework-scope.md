@@ -555,6 +555,12 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   Open: a hang in the kernel bench before userboot (recursive EL1 aborts printing the S3 line; twice, not since), no IORT, a line never
   moves core, an interrupt's wake does not preempt on its own core until the slice ends, no board run.
 
+- 2026-12-20, night: arm64 ITS DeviceIDs from the IORT (`lib/acpi/AcpiRoot/Iort.swift`, heap-free, bounded; the loader passes a
+  table in handoff words 46-47; root complex to ITS directly or through an SMMU, which is not programmed; no IORT keeps the requester id).
+  MESSAGE's requester argument carries the PCI segment in bits 16-31. A second IORT parser beside `drivers/bus/acpi/lib/Remapping.swift`
+  (devmgr's, for SMMU stream ids): to be folded into one when devmgr moves to Athanor. Full `vx test arm64 amd64` at df3088f3: green,
+  127 s and 134 s. Design 06 updated for what is built (uncommitted in Athanor-workspace, awaiting the owner).
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
