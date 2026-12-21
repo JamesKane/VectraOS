@@ -280,6 +280,11 @@ if(ATHANOR_QEMU)
   add_test(NAME athanor-uefi-boot-reboot
            COMMAND ${_boot} ${ATHANOR_REBOOT_ESP} ${CROI_EDK2_DIR} 4 "^athanor: launcher: rebooting$")
   set_tests_properties(athanor-uefi-boot-reboot PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_EXPECT_EXIT=1;ATHANOR_BOOT_SECONDS=60")
+  # A machine without QEMU's devices, as the boards are (booted from NVMe; no edu, no virtio disk, input or console): each probe of a device says
+  # it skipped, and the reboot image still reaches the launcher's reboot.
+  add_test(NAME athanor-uefi-boot-novirtio
+           COMMAND ${_boot} ${ATHANOR_REBOOT_ESP} ${CROI_EDK2_DIR} 4 "^athanor: hwprobe: skipped, no edu$" "^athanor: blkprobe: skipped, no virtio-blk$" "^athanor: inputprobe: skipped, no virtio-input$" "^athanor: launcher: rebooting$")
+  set_tests_properties(athanor-uefi-boot-novirtio PROPERTIES ENVIRONMENT "ATHANOR_ARCH=amd64;ATHANOR_NO_VIRTIO=1;ATHANOR_EXPECT_EXIT=1;ATHANOR_BOOT_SECONDS=60")
   # Node's bulk ring (D103, design 02): ringtest, run through the cpu link, serves a tree on a thread and moves bytes through queue pairs.
   add_test(NAME athanor-uefi-boot-ring
            COMMAND ${_boot} ${ATHANOR_ESP} ${CROI_EDK2_DIR} 4 "^athanor: ringtest: all [0-9]+ checks passed$")

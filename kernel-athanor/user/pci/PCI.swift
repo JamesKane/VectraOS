@@ -1,24 +1,31 @@
-// [BM] PCI on Athanor: the functions of bus 0 found through the firmware's ECAM (the MCFG table), reached by Windows of the root lease; a function's
-// BARs (sized, then mapped as Device memory), its capability list, and the interrupt it raises. The firmware has placed the BARs; nothing here
-// moves one. QEMU's machines have the one root bus (a bridge's secondary buses are not walked).
+// [BM] PCI on Athanor: the functions the firmware's ECAM reaches (every allocation of the MCFG table, and the buses behind bridges: Ecam.swift),
+// read through Windows of the root lease; a function's BARs (sized, then mapped as Device memory), its capability list, and the interrupt it
+// raises. The firmware has placed the BARs and numbered the buses; nothing here moves one.
 import Sys
 import Virtio
 
 public struct PCIFunction {
+    public var segment: UInt64, bus: UInt64
     public var slot: UInt64, function: UInt64
     public var config: UInt64                                  // the function's 4 KiB of configuration space, mapped
     public var vendor: UInt16, device: UInt16
     public var classCode: UInt32                               // class, subclass, program interface
+    public var header: UInt64                                  // the header type without the multi-function bit: 0 a device, 1 a bridge
 
     public func read(_ offset: Int, width: Int) -> UInt64 { mmioRead(config + UInt64(offset), width: width) }
     public func write(_ offset: Int, width: Int, _ value: UInt64) { mmioWrite(config + UInt64(offset), width: width, value) }
-    /// The requester id of the function (bus 0).
-    public var requester: UInt64 { slot << 3 | function }
+    /// The requester id of the function: bus << 8 | device << 3 | function (a Stream's identity).
+    public var requester: UInt64 { bus << 8 | slot << 3 | function }
+    /// The requester id with the function's segment in bits 16 to 31: what a message Line is made for (ath-lease(2)).
+    public var messageRequester: UInt64 { segment << 16 | requester }
+    /// `bb:d.f`, in hex: the bus in two digits.
+    public var place: String { (bus < 16 ? "0" : "") + String(bus, radix: 16) + ":" + String(slot, radix: 16) + "." + String(function, radix: 16) }
 }
 
 public final class PCIBus {
     let lease: Handle
-    var ecam: UInt64 = 0
+    /// The firmware's ECAM allocations (MCFG), in table order.
+    public private(set) var ranges: [EcamRange] = []
     public private(set) var functions: [PCIFunction] = []
     /// Each function's MSI-X table, mapped by `messageLine`: where `steer` rewrites an entry.
     var msixTables: [(requester: UInt64, table: UInt64)] = []
@@ -26,36 +33,50 @@ public final class PCIBus {
     public init(lease: consuming Handle) throws(Status) {
         self.lease = lease
         let rsdp = try Lease.rsdp()
-        ecam = try Self.findEcam(self.lease, rsdp: rsdp)
-        let config = try Self.map(self.lease, ecam, 1 << 20)
-        var slot: UInt64 = 0
-        while slot < 32 {
-            var fn: UInt64 = 0
-            while fn < 8 {
-                let at = config + (slot << 15 | fn << 12)
-                let id = mmioRead(at, width: 4)
-                if id & 0xffff != 0xffff {
-                    functions.append(PCIFunction(slot: slot, function: fn, config: at, vendor: UInt16(id & 0xffff), device: UInt16(id >> 16),
-                                                 classCode: UInt32(mmioRead(at + 8, width: 4) >> 8)))
-                    if fn == 0, mmioRead(at + 0xc, width: 4) >> 16 & 0x80 == 0 { break }          // a single-function device
-                } else if fn == 0 { break }
-                fn += 1
-            }
-            slot += 1
+        ranges = EcamRange.parse(try Self.mcfg(self.lease, rsdp: rsdp))
+        guard !ranges.isEmpty else { throw .invalid }
+        // Each bus's 1 MiB is mapped the first time the walk reads it; the walk reads only buses an allocation decodes.
+        var mapped: [(range: Int, bus: UInt64, at: UInt64)] = []
+        var failure: Status? = nil
+        let l = self.lease.raw, all = ranges
+        func busAt(_ r: Int, _ bus: UInt64) -> UInt64? {
+            for m in mapped where m.range == r && m.bus == bus { return m.at }
+            guard failure == nil, let phys = all[r].busAddress(bus) else { return nil }
+            do throws(Status) {
+                let at = try Self.map(raw: l, phys, 1 << 20)
+                mapped.append((r, bus, at))
+                return at
+            } catch { failure = error; return nil }
+        }
+        let found = EcamWalk.walk(all) { r, bus, slot, fn, offset in
+            guard let at = busAt(r, bus) else { return 0xffff_ffff }
+            return UInt32(truncatingIfNeeded: mmioRead(at + (slot << 15 | fn << 12) + UInt64(offset), width: 4))
+        }
+        if let failure { throw failure }
+        for e in found {
+            guard let base = busAt(e.range, e.bus) else { continue }
+            let at = base + (e.slot << 15 | e.function << 12)
+            let id = mmioRead(at, width: 4)
+            functions.append(PCIFunction(segment: e.segment, bus: e.bus, slot: e.slot, function: e.function, config: at, vendor: UInt16(id & 0xffff),
+                                         device: UInt16(id >> 16), classCode: UInt32(mmioRead(at + 8, width: 4) >> 8), header: e.header))
         }
     }
 
     /// A window on `[phys, phys + length)` mapped here: the address of `phys`.
-    static func map(_ lease: borrowing Handle, _ phys: UInt64, _ length: UInt64) throws(Status) -> UInt64 {
+    static func map(_ lease: borrowing Handle, _ phys: UInt64, _ length: UInt64) throws(Status) -> UInt64 { try map(raw: lease.raw, phys, length) }
+
+    static func map(raw lease: UInt64, _ phys: UInt64, _ length: UInt64) throws(Status) -> UInt64 {
         let base = phys & ~4095
         let size = (phys + length + 4095) & ~4095 - base
-        let w = try Lease.window(lease, base: base, length: size)
+        let r = sys(Call.lease, 1, lease, base, size)
+        try r.check()
+        let w = Handle(raw: r.r1)
         let at = try Windows.map(w, length: size)
         return at + (phys & 4095)
     }
 
-    /// RSDP -> XSDT -> MCFG: the first ECAM segment's base.
-    static func findEcam(_ lease: borrowing Handle, rsdp: UInt64) throws(Status) -> UInt64 {
+    /// RSDP -> XSDT -> MCFG: the MCFG table's bytes.
+    static func mcfg(_ lease: borrowing Handle, rsdp: UInt64) throws(Status) -> [UInt8] {
         guard rsdp != 0 else { throw .invalid }
         let r = try map(lease, rsdp, 36)
         let xsdt = deviceRead64(r + 24)
@@ -65,7 +86,14 @@ public final class PCIBus {
         while i + 8 <= deviceRead32(table + 4) {
             let entry = deviceRead64(table + i)
             let h = try map(lease, entry, 64)
-            if deviceRead32(h) == 0x4746_434d { return deviceRead64(h + 44) }                 // "MCFG"
+            if deviceRead32(h) == 0x4746_434d {                                                  // "MCFG"
+                let length = min(deviceRead32(h + 4), 4096)
+                let m = try map(lease, entry, length)
+                var bytes: [UInt8] = []
+                var k: UInt64 = 0
+                while k < length { bytes.append(UInt8(truncatingIfNeeded: deviceRead8(m + k))); k += 1 }
+                return bytes
+            }
             i += 8
         }
         throw .invalid
@@ -143,9 +171,9 @@ public final class PCIBus {
                 let control = f.read(at + 2, width: 2)
                 let count = min(max(vectors, 1), Int(control & 0x7ff) + 1)
                 let where_ = f.read(at + 4, width: 4)
-                let made = try Line.message(lease, requester: f.requester, msix: true, count: count)
+                let made = try Line.message(lease, requester: f.messageRequester, msix: true, count: count)
                 let table = try mapBAR(f, Int(where_ & 7)) + (where_ & ~7)
-                let requester = f.requester
+                let requester = f.messageRequester
                 msixTables.removeAll { $0.requester == requester }
                 msixTables.append((requester, table))
                 f.write(at + 2, width: 2, control | 0xc000)                                      // enabled, the function masked while the table is written
@@ -159,7 +187,7 @@ public final class PCIBus {
                 return made
             }
             if let at = capability(f, 0x05) {
-                let made = try Line.message(lease, requester: f.requester, msix: false, count: 1)
+                let made = try Line.message(lease, requester: f.messageRequester, msix: false, count: 1)
                 let control = f.read(at + 2, width: 2), wide = control & 0x80 != 0
                 let v = made.vectors[0]
                 f.write(at + 2, width: 2, control & ~0x71)                                       // off, one message
@@ -190,7 +218,7 @@ public final class PCIBus {
     public func maskVector(_ f: PCIFunction, bit: Int = 0, masked: Bool) throws(Status) -> Bool {
         if let at = capability(f, 0x11), f.read(at + 2, width: 2) & 0x8000 != 0 {
             var table: UInt64 = 0
-            for t in msixTables where t.requester == f.requester { table = t.table }
+            for t in msixTables where t.requester == f.messageRequester { table = t.table }
             guard table != 0, bit >= 0, bit <= Int(f.read(at + 2, width: 2) & 0x7ff) else { throw .invalid }
             let e = table + UInt64(bit * 16), vectorControl = mmioRead32(e + 12)
             mmioWrite32(e + 12, masked ? vectorControl | 1 : vectorControl & ~1)
@@ -217,7 +245,7 @@ public final class PCIBus {
         let v = try Line.steer(line, bit: UInt64(bit), core: core)
         if let at = capability(f, 0x11), f.read(at + 2, width: 2) & 0x8000 != 0 {
             var table: UInt64 = 0
-            for t in msixTables where t.requester == f.requester { table = t.table }
+            for t in msixTables where t.requester == f.messageRequester { table = t.table }
             guard table != 0 else { throw .invalid }
             let e = table + UInt64(bit * 16), vectorControl = mmioRead32(e + 12)
             mmioWrite32(e + 12, vectorControl | 1)

@@ -15,6 +15,7 @@ linkd [sessions]
 `linkd` is the node's end of a cpu session, as the cpu server is Plan 9's: it runs rc(1) for a terminal on the dev machine, with the terminal's files at `/mnt/term`.
 The terminal is `vx cpu --socket` (vx-cpu(1)); the link is the node's virtio console, whose host end is a unix socket (a QEMU chardev), and it is in the clear: no key, no handshake.
 The launcher starts `linkd` as the service of its manifest `linkd` (launcher(4)); it finds the virtio console on PCI, and prints `athanor: linkd: ready`.
+On a machine without a virtio console it prints `athanor: linkd: no virtio console, no link` and ends with 0.
 
 A session begins with the command record the terminal sends, `size[4] command[size]` (little-endian): the command for `rc -c`, or empty for an interactive rc.
 The connection then carries 9P2000 the other way: the terminal serves its tree and `linkd` is its client, and serves that tree to rc as the node `/mnt/term`, as Plan 9's cpu does with exportfs.

@@ -1,9 +1,15 @@
-// [BM] fbprobe: maps the boot framebuffer through a window of the root lease, draws a pattern, and reads it back.
+// [BM] fbprobe: maps the boot framebuffer through a window of the root lease, draws a pattern, and reads it back. A boot without a
+// framebuffer skips it, saying so.
 import Sys
 
 func run() throws(Status) -> UInt64 {
     let lease = try Lease.root()
-    let fb = try Lease.framebuffer(lease)
+    let fb: Framebuffer
+    do throws(Status) { fb = try Lease.framebuffer(lease) } catch {
+        guard error == .invalid else { throw error }                                       // PLATFORM's answer when the firmware gave none
+        Log.write("athanor: fbprobe: skipped, no framebuffer\n")
+        return 0
+    }
     Log.write("athanor: fbprobe: " + String(fb.width) + "x" + String(fb.height) + ", stride " + String(fb.stride) + ", " + (fb.bgr ? "BGRX" : "RGBX") + "\n")
     guard fb.width >= 640, fb.height >= 480, fb.stride >= fb.width else { return 1 }
     let base = fb.base & ~4095

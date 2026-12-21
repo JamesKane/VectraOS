@@ -25,7 +25,7 @@ func run(_ started: inout Started) throws(Status) -> UInt64 {
     let pci = try PCIBus(lease: Lease.root())
     var console: VirtioConsole? = nil
     for f in pci.functions where VirtioConsole.isConsole(f) { console = try VirtioConsole(bus: pci, function: f); break }
-    guard let console else { return 1 }
+    guard let console else { say("no virtio console, no link"); return 0 }
     let link = NineLink(console)
     nineLink = link
     say("ready")

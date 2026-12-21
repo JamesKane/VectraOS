@@ -33,18 +33,25 @@ datadrive=(-drive "if=none,format=raw,file=$data,id=d0" -device "virtio-blk-pci,
 [ -z "${ATHANOR_NO_DATA:-}" ] || datadrive=()
 # ATHANOR_DISK2: a second disk after the data disk (sd2), for the tests that edit its partition table.
 extra=(); [ -z "${ATHANOR_DISK2:-}" ] || extra=(-drive "if=none,format=raw,file=$ATHANOR_DISK2,id=d1" -device "virtio-blk-pci,drive=d1${ATHANOR_DISK2_ADDR:+,addr=$ATHANOR_DISK2_ADDR}")
+# The QEMU devices the probes and services drive (edu, virtio input and the console link); ATHANOR_NO_VIRTIO=1 leaves them out with the data
+# disk, and boots from an NVMe disk (which nothing here drives), as the board does: every probe and service of a device must then say it skips.
+first=(-device edu); [ "${ATHANOR_ARCH:-arm64}" = "amd64" ] || first+=(-device ramfb)
+devices=(-device virtio-keyboard-pci,id=kbd0 -device virtio-mouse-pci,id=mouse0 -device virtio-tablet-pci,id=tab0 -chardev "socket,id=link,path=$work/link.sock,server=on,wait=off" -device virtio-serial-pci,id=vser0 -device virtconsole,chardev=link)
+if [ -n "${ATHANOR_NO_VIRTIO:-}" ]; then
+  espdev="nvme,drive=esp,serial=athanor-esp"; datadrive=(); extra=(); devices=(); first=(); [ "${ATHANOR_ARCH:-arm64}" = "amd64" ] || first=(-device ramfb)
+fi
 if [ "${ATHANOR_ARCH:-arm64}" = "amd64" ]; then
   vars="${ATHANOR_VARS:-$work/vars.raw}"; [ -e "$vars" ] || cp "$edk2/ovmf/OVMF_VARS.fd" "$vars"
   qemu-system-x86_64 -machine q35 -accel tcg -cpu "${ATHANOR_CPU:-max}" -smp "$cores" -m 6G \
     -display none -monitor none -qmp "unix:$work/qmp.sock,server=on,wait=off" -qmp "unix:$work/diag.sock,server=on,wait=off" -serial "file:$log" ${ATHANOR_REBOOTS:--no-reboot} \
     -drive "if=pflash,format=raw,readonly=on,file=$edk2/ovmf/OVMF_CODE.fd" -drive "if=pflash,format=raw,file=$vars" \
-    -drive "$espdrive" -device "$espdev" -device edu ${datadrive[@]+"${datadrive[@]}"} "${extra[@]}" -device virtio-keyboard-pci,id=kbd0 -device virtio-mouse-pci,id=mouse0 -device virtio-tablet-pci,id=tab0 -chardev "socket,id=link,path=$work/link.sock,server=on,wait=off" -device virtio-serial-pci,id=vser0 -device virtconsole,chardev=link >/dev/null 2>"${ATHANOR_QEMU_ERR:-/dev/null}" &
+    -drive "$espdrive" -device "$espdev" ${first[@]+"${first[@]}"} ${datadrive[@]+"${datadrive[@]}"} ${extra[@]+"${extra[@]}"} ${devices[@]+"${devices[@]}"} >/dev/null 2>"${ATHANOR_QEMU_ERR:-/dev/null}" &
 else
   vars="${ATHANOR_VARS:-$work/vars.raw}"; [ -e "$vars" ] || cp "$edk2/aarch64/vars-template-pflash.raw" "$vars"
   qemu-system-aarch64 -machine virt,acpi=on,gic-version=3,virtualization=on -accel tcg -cpu "${ATHANOR_CPU:-max}" -smp "$cores" -m 6G \
     -display none -monitor none -qmp "unix:$work/qmp.sock,server=on,wait=off" -qmp "unix:$work/diag.sock,server=on,wait=off" -serial "file:$log" ${ATHANOR_REBOOTS:--no-reboot} \
     -drive "if=pflash,format=raw,readonly=on,file=$edk2/aarch64/QEMU_EFI-pflash.raw" -drive "if=pflash,format=raw,file=$vars" \
-    -drive "$espdrive" -device "$espdev" -device edu -device ramfb ${datadrive[@]+"${datadrive[@]}"} "${extra[@]}" -device virtio-keyboard-pci,id=kbd0 -device virtio-mouse-pci,id=mouse0 -device virtio-tablet-pci,id=tab0 -chardev "socket,id=link,path=$work/link.sock,server=on,wait=off" -device virtio-serial-pci,id=vser0 -device virtconsole,chardev=link >/dev/null 2>"${ATHANOR_QEMU_ERR:-/dev/null}" &
+    -drive "$espdrive" -device "$espdev" ${first[@]+"${first[@]}"} ${datadrive[@]+"${datadrive[@]}"} ${extra[@]+"${extra[@]}"} ${devices[@]+"${devices[@]}"} >/dev/null 2>"${ATHANOR_QEMU_ERR:-/dev/null}" &
 fi
 qpid=$!
 # Input for inputprobe: once it says it is ready, the host presses and releases "a" on the keyboard and moves and clicks the tablet's pointer, through QMP
@@ -204,6 +211,11 @@ while [ "$i" -lt $((limit * 10)) ]; do
         [ "$(cat "$work/link2.done" 2>/dev/null)" = 0 ] && grep -qF "${ATHANOR_LINK_EXPECT2:?}" "$work/link2.out" 2>/dev/null || { echo "FAIL: the interactive cpu session did not run: $(head -c 3000 "$work/link2.err" 2>/dev/null) out: $(head -c 1500 "$work/link2.out" 2>/dev/null)"; exit 1; }
         [ -z "${ATHANOR_LINK_NOT:-}" ] || ! grep -qF "$ATHANOR_LINK_NOT" "$work/link2.out" 2>/dev/null || { echo "FAIL: the interactive cpu session printed '$ATHANOR_LINK_NOT': $(head -c 1500 "$work/link2.out")"; exit 1; }
       fi
+    fi
+    # A probe or service whose device is absent says `<name>: skipped, no <device>` and ends cleanly; on QEMU every device is there, so such a
+    # line fails the boot unless ATHANOR_NO_VIRTIO left the devices out.
+    if [ -z "${ATHANOR_NO_VIRTIO:-}" ] && tr -d '\r' <"$log" | grep -Eq "^athanor: [a-z0-9-]+: skipped, no "; then
+      echo "FAIL: a device QEMU has was not found: $(tr -d '\r' <"$log" | grep -E "^athanor: [a-z0-9-]+: skipped, no " | head -3 | tr '\n' '|')"; exit 1
     fi
     tr -d '\r' <"$log" | grep -E "^athanor: desktop-test: " | tail -2
     # ATHANOR_CALL_STATUSES=TABLE: what the boot's calls returned is held against the table (check-call-statuses.sh, with abi.h beside it).

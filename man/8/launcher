@@ -13,6 +13,7 @@ It reads every manifest under `athanor/manifests/` in the boot image and checks 
 It then starts each service in a domain of its own, a service after the services it mounts have answered on their trees.
 An app (a manifest's `app`) is not started with the others: `ctl`'s `start` starts it.
 
+A service that ends before it answers (as one whose device the machine lacks does) is said so in the log; if its manifest does not restart it, it is `ended` at once and a call on its tree answers `stale`, so a service that mounts it starts without waiting for it.
 A service that ends is restarted as its manifest's `restart` says; one that ends more than five times within 30 seconds is left `failed`.
 The launcher says each start, end and refusal in the log, a line starting with the service's name.
 

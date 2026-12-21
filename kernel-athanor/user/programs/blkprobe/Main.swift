@@ -1,5 +1,5 @@
 // [BM] blkprobe: finds the data disk (the last virtio block function), writes a pattern across sectors and reads it back through a virtqueue,
-// device addresses from a Stream and completions from the device's interrupt as a Line event.
+// device addresses from a Stream and completions from the device's interrupt as a Line event. A machine with no virtio disk skips it, saying so.
 import PCI
 import Sys
 import VirtioBlk
@@ -8,9 +8,9 @@ func run() throws(Status) -> UInt64 {
     let pci = try PCIBus(lease: Lease.root())
     var chosen: PCIFunction? = nil
     for f in pci.functions where VirtioBlk.isBlock(f) { chosen = f }
-    guard let f = chosen else { return 1 }
+    guard let f = chosen else { Log.write("athanor: blkprobe: skipped, no virtio-blk\n"); return 0 }
     let disk = try VirtioBlk(bus: pci, function: f)
-    Log.write("athanor: blkprobe: virtio-blk at 00:" + String(f.slot, radix: 16) + ".0, " + String(disk.sectors) + " sectors\n")
+    Log.write("athanor: blkprobe: virtio-blk at " + f.place + ", " + String(disk.sectors) + " sectors\n")
     guard !disk.readOnly, disk.sectors >= 64 else { return 2 }
     let page = try Memory.create(pages: 1, eager: true)
     let at = try Memory.map(page, length: 4096, Prot.read | Prot.write)

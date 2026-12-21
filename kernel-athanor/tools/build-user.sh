@@ -27,7 +27,7 @@ objs=()
 if [ "$virtio" = 1 ]; then
   "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name CroiMMIO -emit-module -emit-module-path "$tmp/CroiMMIO.swiftmodule" -c "$here"/user/pci/CroiMMIO.swift -o "$tmp/croimmio.o"
   "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name Virtio -emit-module -emit-module-path "$tmp/Virtio.swiftmodule" -c "$here"/../drivers/virtio/lib/{Transport,Queue,Devices}.swift -o "$tmp/virtio.o"
-  "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name PCI -emit-module -emit-module-path "$tmp/PCI.swiftmodule" -c "$here"/user/pci/PCI.swift -o "$tmp/pci.o"
+  "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name PCI -emit-module -emit-module-path "$tmp/PCI.swiftmodule" -c "$here"/user/pci/PCI.swift "$here"/user/pci/Ecam.swift -o "$tmp/pci.o"
   objs=("$tmp/croimmio.o" "$tmp/virtio.o" "$tmp/pci.o")
   if [ "$prog" = blkprobe ] || [ "$prog" = blkd ]; then
     "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name VirtioBlk -emit-module -emit-module-path "$tmp/VirtioBlk.swiftmodule" -c "$here"/user/virtioblk/*.swift -o "$tmp/virtioblk.o"
