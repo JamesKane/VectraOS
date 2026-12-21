@@ -29,6 +29,8 @@ public final class PCIBus {
     public private(set) var functions: [PCIFunction] = []
     /// Each function's MSI-X table, mapped by `messageLine`: where `steer` rewrites an entry.
     var msixTables: [(requester: UInt64, table: UInt64)] = []
+    /// Why the kernel made no message line at the last `messageLine` that fell back to INTx for that (nil: it was not asked, or it made one).
+    public private(set) var messageRefusal: Status? = nil
 
     public init(lease: consuming Handle) throws(Status) {
         self.lease = lease
@@ -175,6 +177,7 @@ public final class PCIBus {
     /// written into the device's MSI-X table or MSI capability and enabled, and INTx is turned off; the vectors made, each raising its bit
     /// of the line. nil if the function has neither or the kernel makes no message lines here (the caller keeps INTx).
     public func messageLine(_ f: PCIFunction, vectors: Int = 1) throws(Status) -> MessageLine? {
+        messageRefusal = nil
         do throws(Status) {
             if let at = capability(f, 0x11) {
                 let control = f.read(at + 2, width: 2)
@@ -209,6 +212,7 @@ public final class PCIBus {
             }
         } catch {
             guard error == .unsupported || error == .limit else { throw error }
+            messageRefusal = error
         }
         // INTx, then: whatever an earlier boot (a warm one) left enabled is turned off, or the device would still send messages no one takes.
         if let at = capability(f, 0x11) { f.write(at + 2, width: 2, f.read(at + 2, width: 2) & ~0xc000) }

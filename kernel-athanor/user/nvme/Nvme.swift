@@ -145,7 +145,7 @@ public final class Nvme {
                 steeredCore = m.vectors[0].core
                 wait = NvmeWake(set: set, line: m.line)
                 message = true
-            }
+            } else { messageRefused = pci.messageRefusal }
         } catch { messageRefused = error }
             // One I/O queue pair: completions (queue 1, physically contiguous, interrupts on vector 0 when there is a line), then submissions.
         if !readOnly { try adminCommand(Opcode.setFeatures, nsid: 0, prp: 0, cdw10: 0x07, cdw11: 0) }   // Number of Queues: one each

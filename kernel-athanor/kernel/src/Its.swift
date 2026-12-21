@@ -66,18 +66,21 @@ func itsBoot() {
         setStateWord(16 + c, rd)
         c += 1
     }
-    // The device and collection tables: flat, one 64 KiB page each.
+    // The device and collection tables: flat, in 64 KiB pages. The collection table takes one; the device table enough for every device id
+    // the ITS has below 65536 (the PCI requester ids a segment has: the Sky1's IORT maps its buses 48 to 255 one to one), at most 16.
     var n: UInt64 = 0
     while n < 8 {
         let at = base + 0x100 + n * 8, v = arch_mmio_read64(at), type = v >> 56 & 7
         n += 1
         guard type == 1 || type == 4 else { continue }
         let entry = (v >> 48 & 0x1f) + 1
-        guard let table = FrameTable.allocRun(16, align: 16) else { fail("no memory"); return }
-        Crucible.cleanToMemory(table, 16 * 4096)
-        arch_mmio_write64(at, 1 << 63 | 7 << 59 | type << 56 | (entry - 1) << 48 | table | 1 << 10 | 2 << 8)
+        let ids: UInt64 = 1 << min(deviceBits, 16)
+        let pages = type == 1 ? min(max((ids * entry + 0xffff) >> 16, 1), 16) : 1
+        guard let table = FrameTable.allocRun(16 * pages, align: 16) else { fail("no memory"); return }
+        Crucible.cleanToMemory(table, 16 * 4096 * pages)
+        arch_mmio_write64(at, 1 << 63 | 7 << 59 | type << 56 | (entry - 1) << 48 | table | 1 << 10 | 2 << 8 | (pages - 1))
         guard arch_mmio_read64(at) >> 8 & 3 == 2 else { fail("a table refused 64 KiB pages"); return }
-        if type == 1 { unsafe itsDeviceIds = min(0x1_0000 / entry, 1 << min(deviceBits, 16)) }
+        if type == 1 { unsafe itsDeviceIds = min((pages << 16) / entry, ids) }
     }
     guard unsafe itsDeviceIds != 0 else { fail("no device table"); return }
     arch_mmio_write64(base + 0x80, 1 << 63 | 7 << 59 | queue | 1 << 10)                    // GITS_CBASER: one 4 KiB page
