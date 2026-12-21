@@ -15,7 +15,7 @@
 import DiskTool
 import Fat32
 import Fat32Disk
-import GPT
+import Sd
 import InstallPlan
 import IPC
 import Node
@@ -42,10 +42,8 @@ struct PayloadFile {
 enum Installer {
   static let payloadDirectory = "/bootfs/lib/install"
 
-  static func random(_ count: Int) -> [UInt8] {
-    var out = [UInt8](repeating: 0, count: count)
-    out.withUnsafeMutableBytes { arc4random_buf($0.baseAddress, count) }
-    return out
+  static func random(_ count: Int) throws(InstallFailure) -> [UInt8] {
+    do throws(Status) { return try CPRNG.draw(count: count) } catch { throw InstallFailure("no random numbers for a GUID") }
   }
 
   static func say(_ text: String) { sayLine("install: " + text) }
@@ -183,7 +181,7 @@ enum Installer {
     _ partition: String, _ disk: String, sectorSize: Int, first: UInt64, _ ns: Namespace
   ) throws(InstallFailure) -> Volume<NodeFatDevice> {
     var d = try device(partition, disk, sectorSize: sectorSize, ns)
-    let id = random(4)
+    let id = try random(4)
     let serial = UInt32(id[0]) | UInt32(id[1]) << 8 | UInt32(id[2]) << 16 | UInt32(id[3]) << 24
     try fat("can't format \(partition)") { () throws(FatError) in
       try Volume<NodeFatDevice>.format(
@@ -418,7 +416,7 @@ enum Installer {
     }
 
     // The table: the partitions, in free space.
-    let drawnBytes = random(64)
+    let drawnBytes = try random(64)
     var drawn = 0
     let (espEntry, taisce) = try plan.apply(&table) {
       let at = 16 * (drawn % 4)

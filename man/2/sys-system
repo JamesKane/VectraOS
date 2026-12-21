@@ -1,7 +1,7 @@
 page sys-system 2
 summary Sys system information: the cores' load, the frames free and random bytes
-names sys-system Load Load.cores Load.busyNanoseconds Load.busyTotal Load.share Load.frames Sys.random
-src system/sys/api/Load.swift
+names sys-system Load Load.cores Load.busyNanoseconds Load.busyTotal Load.share Load.frames Sys.random CPRNG CPRNG.draw
+src system/sys/api/Load.swift system/sys/api/Objects.swift
 keys load cpu core busy idle memory frames free support page random entropy
 lang swift
 
@@ -19,6 +19,10 @@ enum Load {
 }
 
 func random() throws(Status) -> [UInt8]
+
+enum CPRNG {
+  static func draw(count: Int) throws(Status) -> [UInt8]
+}
 ```
 
 # DESCRIPTION
@@ -32,6 +36,7 @@ The load over an interval is the difference of two readings over the time betwee
 `frames` is the frames of memory in all and free, as the kernel last counted them, about every quarter second.
 
 `random` is 32 bytes from the kernel's generator (ath-random(2)), for keys and seeds.
+`CPRNG.draw` is `count` bytes of them, drawn 32 a call: keys, nonces, the GUIDs disk(1) and install(8) make.
 
 # SEE ALSO
 

@@ -1,6 +1,6 @@
 page install 8
 summary install the system a stick carries into free space on a disk, beside the systems already there
-src kernel-athanor/user/programs/install/Main.swift kernel-athanor/user/programs/install/Installer.swift kernel-athanor/user/installplan/Plan.swift kernel-athanor/user/fat32disk/Device.swift kernel-athanor/user/disktool/DiskTool.swift kernel-athanor/manifests-test/install-base kernel-athanor/manifests-test/linkd-install boot/Loader/BootEntryRequest.swift
+src kernel-athanor/user/programs/install/Main.swift kernel-athanor/user/programs/install/Installer.swift system/install/lib/Plan.swift kernel-athanor/user/fat32disk/Device.swift drivers/block/disk/lib/DiskTool.swift kernel-athanor/manifests-test/install-base kernel-athanor/manifests-test/linkd-install boot/Loader/BootEntryRequest.swift
 keys install installer stick usb esp efi system partition taisce free space boot entry bootentry first last bootnext partition gpt virtio
 
 # SYNOPSIS
@@ -128,6 +128,7 @@ intro(8), disk(1), sd(3), blkd(4), taisced(4), fatfs(4), fat32(6), taisce(4), cp
 `not confirmed: nothing was changed`;
 `writing <sd>/data: ...; the table may be half written`, `<sd>'s table reads back other than it was written`;
 `zeroing <partition> failed`;
+`no random numbers for a GUID`: the kernel's generator gave none;
 `<file> reads back other than it was written, near byte <n>`, `<file> is <n> bytes after it was written, not <n>`;
 `installed, but the boot entry's request has nowhere to go (--stick SD names the stick, --stick none says there is none)`.
 

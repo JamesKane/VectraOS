@@ -49,7 +49,7 @@ add_custom_command(OUTPUT ${ATHANOR_BOARD_ELF}
           ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-kernel.sh --board
   DEPENDS ${_athanor_sources} ${CMAKE_CURRENT_SOURCE_DIR}/tools/build-kernel.sh
   COMMENT "Building the Athanor kernel for the board's layout")
-file(GLOB_RECURSE _user_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/user/*.swift ${CMAKE_CURRENT_SOURCE_DIR}/../system/sys/abi/* ${CMAKE_CURRENT_SOURCE_DIR}/../system/sys/api/* ${CMAKE_CURRENT_SOURCE_DIR}/../system/sys/backend/native/* ${CMAKE_CURRENT_SOURCE_DIR}/kernel/include/athanor/abi.h ${CMAKE_CURRENT_SOURCE_DIR}/lib/ring/src/*.swift ${CMAKE_CURRENT_SOURCE_DIR}/../drivers/net/rge/lib/*.swift)
+include(${CMAKE_CURRENT_LIST_DIR}/user-sources.cmake)
 set(ATHANOR_USER_PROGRAMS userboot hello crash floor status nodecat echod echocall echocount nodesrv nodeget cat rc commands hwprobe conformance smpstress blkprobe nvmeprobe rgeprobe taisced fbprobe pageuser gfxprobe dispatchtest inputprobe radharc console desktop-test launcher flaky linkd plumber plumbprobe logprobe bootfsd about inspector preferences guide tracker deskbar vt notices blkd disk fatfs install update ringtest)
 set(ATHANOR_USER_ELFS)
 foreach(_p ${ATHANOR_USER_PROGRAMS})
