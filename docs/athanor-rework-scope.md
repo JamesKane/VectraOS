@@ -614,6 +614,12 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   and 119 s. Open: nothing refreshes the board's SBSA watchdog outside the bench path, so a board boot resets about 30 s after the loader
   arms it; a driver can still move its own BARs (Q32).
 
+- 2026-12-21, evening: the board's SBSA watchdog is refreshed (a44abe07). Core 0 rewrites WOR once a second from the first program's
+  start, only while every other core takes its ticks, so a stopped core is reported and then resets the machine; a machine with no SBSA
+  watchdog sets no timer for it. Board: a scratch image sleeping 70 s stayed up and rebooted on cue. QEMU boot checks pass on both
+  arches but for amd64 `athanor-uefi-boot-warm`, which timed out once more (the second since the bus manager merge; passes alone). The
+  first such failure stopped with CPU 0 in user code at 0x20000000c6 with sp 0 after the warm kernel's EL0 checks.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
