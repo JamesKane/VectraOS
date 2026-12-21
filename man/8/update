@@ -1,6 +1,6 @@
 page update 8
 summary replace the installed system's loader, kernel, bootfs and command line on its ESP
-src kernel-athanor/user/programs/update/Main.swift kernel-athanor/user/programs/update/Update.swift kernel-athanor/user/updateplan/UpdatePlan.swift kernel-athanor/user/bootslot/BootSlot.swift kernel-athanor/manifests-test/fatfs-boot kernel-athanor/manifests-test/linkd-slots kernel-athanor/manifests-test/autocommit boot/Loader/Slots.swift
+src kernel-athanor/user/programs/update/Main.swift kernel-athanor/user/programs/update/Update.swift system/update/lib/UpdatePlan.swift lib/bootslot/BootSlot/BootSlot.swift kernel-athanor/manifests-test/fatfs-boot kernel-athanor/manifests-test/linkd-slots kernel-athanor/manifests-test/autocommit boot/Loader/Slots.swift
 keys update upgrade esp efi system partition installed loader kernel bootfs cmdline beside rename in place read back cpu vx update slot slots trial commit rollback a b boot good fallback tries
 
 # SYNOPSIS

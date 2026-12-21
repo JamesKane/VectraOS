@@ -1,6 +1,6 @@
 page disk 1
 summary list a disk's partitions and free space, and make, delete and name partitions
-src kernel-athanor/user/programs/disk/Main.swift kernel-athanor/user/disktool/DiskTool.swift drivers/block/lib/GPT.swift
+src kernel-athanor/user/programs/disk/Main.swift drivers/block/disk/lib/DiskTool.swift drivers/block/lib/GPT.swift
 names disk
 keys disk partition gpt free space create delete name rename esp taisce guid sd block table install
 

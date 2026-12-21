@@ -66,7 +66,22 @@ plugin="$here/../.build/debug/AthIPCMacros"
 plugargs=(-load-plugin-executable "$plugin#AthIPCMacros")
 gfx=0; case "$prog" in gfxprobe|radharc|desktop-test|console|about|inspector|preferences|guide|tracker|deskbar|vt|notices) gfx=1 ;; esac
 case "$prog" in radharc|desktop-test|taisced|blkd|fatfs|install|update|console|plumber|bootfsd|linkd|about|inspector|preferences|guide|tracker|deskbar|vt|notices) ipc=1; node=1 ;; esac
-mod() { "$tc/swiftc" "${flags[@]}" "${plugargs[@]}" -I "$tmp" -module-name "$1" -emit-module -emit-module-path "$tmp/$1.swiftmodule" -c $(find "$here/../$2" -name "*.swift" | sort) -o "$tmp/$(echo $1 | tr A-Z a-z).o"; objs+=("$tmp/$(echo $1 | tr A-Z a-z).o"); }
+# mod NAME PATH...: a module of the Swift files under each path. A file in a later path replaces one of the same name in an earlier path:
+# the original's directory comes first, then Athanor's own version of the files that reach the kernel.
+mod() {
+  local name="$1" low files=() f p kept
+  shift
+  low="$(echo "$name" | tr A-Z a-z)"
+  for p in "$@"; do
+    while IFS= read -r f; do
+      kept=()
+      for q in ${files[@]+"${files[@]}"}; do [ "$(basename "$q")" = "$(basename "$f")" ] || kept+=("$q"); done
+      files=(${kept[@]+"${kept[@]}"} "$f")
+    done < <(find "$here/../$p" -name "*.swift" | sort)
+  done
+  "$tc/swiftc" "${flags[@]}" "${plugargs[@]}" -I "$tmp" -module-name "$name" -emit-module -emit-module-path "$tmp/$name.swiftmodule" -c "${files[@]}" -o "$tmp/$low.o"
+  objs+=("$tmp/$low.o")
+}
 if [ "$gfx" = 1 ]; then
   # The text and UI stack, as the same sources the Croi build compiles (tier 0): pure code over arrays, no Sys; order is the dependency order.
   mod TDUnicode text/unicode/lib; mod OpenType text/opentype/lib; mod Shape text/shape/lib; mod Raster text/raster/lib; mod MSDF text/msdf/lib
@@ -93,7 +108,7 @@ if [ "$ipc" = 1 ]; then
     objs+=("$tmp/athring.o")
     "$tc/swiftc" "${flags[@]}" -I "$tmp" -load-plugin-executable "$plugin#AthIPCMacros" -module-name Node -emit-module -emit-module-path "$tmp/Node.swiftmodule" -c ${ATH_NODE_FILES:-"$here"/user/node/*.swift} -o "$tmp/node.o"
     objs+=("$tmp/node.o")
-    if [ "$prog" = radharc ] || [ "$prog" = desktop-test ] || [ "$prog" = console ] || [ "$prog" = about ] || [ "$prog" = inspector ] || [ "$prog" = preferences ] || [ "$prog" = guide ] || [ "$prog" = tracker ] || [ "$prog" = deskbar ] || [ "$prog" = vt ] || [ "$prog" = notices ]; then mod Ring lib/ring/Ring; mod Kbdfs services/kbdfs/lib; mod InputDevice drivers/input/lib; mod Console services/console/lib; mod Fs kernel-athanor/user/fs; mod Settings kernel-athanor/user/settings; mod Radharc kernel-athanor/user/radharc/lib; fi
+    if [ "$prog" = radharc ] || [ "$prog" = desktop-test ] || [ "$prog" = console ] || [ "$prog" = about ] || [ "$prog" = inspector ] || [ "$prog" = preferences ] || [ "$prog" = guide ] || [ "$prog" = tracker ] || [ "$prog" = deskbar ] || [ "$prog" = vt ] || [ "$prog" = notices ]; then mod Ring lib/ring/Ring; mod Kbdfs services/kbdfs/lib; mod InputDevice drivers/input/lib; mod Console services/console/lib; mod Fs services/fs/lib/Fs.swift kernel-athanor/user/fs; mod Settings kernel-athanor/user/settings; mod Radharc services/radharc/lib kernel-athanor/user/radharc/lib; fi
     if [ "$prog" = about ]; then mod Kit ui/kit/lib; mod AboutApp shell/about/app; fi
     if [ "$prog" = inspector ]; then mod Kit ui/kit/lib; mod InspectorApp shell/inspector/app; fi
     if [ "$prog" = preferences ]; then mod Kit ui/kit/lib; mod PreferencesApp shell/preferences/app; fi
@@ -102,12 +117,12 @@ if [ "$ipc" = 1 ]; then
     if [ "$prog" = deskbar ]; then mod Kit ui/kit/lib; mod DeskbarApp shell/deskbar/app; fi
     if [ "$prog" = vt ]; then mod Kit ui/kit/lib; mod TerminalCore shell/vt/core; mod TerminalApp shell/vt/app; fi
     if [ "$prog" = notices ]; then mod Kit ui/kit/lib; mod Notices shell/notices/lib; mod NoticesApp shell/notices/app; fi
-    if [ "$prog" = taisced ]; then mod Fs kernel-athanor/user/fs; fi
-    if [ "$prog" = blkd ] || [ "$prog" = disk ] || [ "$prog" = disk-test ] || [ "$prog" = install ]; then mod GPT drivers/block/lib/GPT.swift; fi
-    if [ "$prog" = disk ] || [ "$prog" = disk-test ] || [ "$prog" = install ]; then mod DiskTool kernel-athanor/user/disktool; fi
+    if [ "$prog" = taisced ]; then mod Fs services/fs/lib/Fs.swift kernel-athanor/user/fs; fi
+    if [ "$prog" = blkd ] || [ "$prog" = disk ] || [ "$prog" = disk-test ] || [ "$prog" = install ]; then mod Sd drivers/block/lib/GPT.swift; fi
+    if [ "$prog" = disk ] || [ "$prog" = disk-test ] || [ "$prog" = install ]; then mod DiskTool drivers/block/disk/lib; fi
     if [ "$prog" = fatfs ] || [ "$prog" = install ]; then mod Fat32 fs/fat32/lib; mod Fat32Disk kernel-athanor/user/fat32disk; fi
-    if [ "$prog" = install ]; then mod InstallPlan kernel-athanor/user/installplan; fi
-    if [ "$prog" = update ]; then mod BootSlot kernel-athanor/user/bootslot; mod UpdatePlan kernel-athanor/user/updateplan; fi
+    if [ "$prog" = install ]; then mod InstallPlan system/install/lib; fi
+    if [ "$prog" = update ]; then mod BootSlot lib/bootslot/BootSlot; mod UpdatePlan system/update/lib; fi
     if [ "$fdio" = 1 ]; then
       "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name FDIO -emit-module -emit-module-path "$tmp/FDIO.swiftmodule" -c "$here"/user/fdio/*.swift -o "$tmp/fdio.o"
       objs+=("$tmp/fdio.o")

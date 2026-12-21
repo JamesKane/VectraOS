@@ -1,7 +1,7 @@
 // [BM] install (install(8)): the system this image carries, in free space on a disk, beside the systems already there. The plan is InstallPlan's,
 // the work Installer.swift's (Croi's installer over blkd, DiskTool and Fat32 in process).
 import FDIO
-import GPT
+import Sd
 import InstallPlan
 import Node
 import Sys

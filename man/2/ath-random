@@ -16,6 +16,7 @@ random() -> r1, r2, r3, r4
 `random` returns 32 random bytes in its four result registers.
 It needs no handle and no authority, and it always works.
 A program seeds its own generator from it, or calls it for each key it makes; the call costs one ChaCha20 block.
+A Swift program draws any number of bytes with Sys's `CPRNG.draw(count:)`, which makes a call for every 32.
 
 The kernel keys a ChaCha20 generator once, at boot, from every source the machine has: the CPU's own instruction (RNDR on arm64 where the core implements FEAT_RNG; RDSEED on amd64 where CPUID says so, else RDRAND), 32 bytes the loader took from the firmware's EFI_RNG_PROTOCOL, and the counter.
 The boot names what it used, once: `athanor: random: seeded from RNDR and EFI_RNG_PROTOCOL`, for example.
