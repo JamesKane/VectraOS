@@ -50,4 +50,4 @@ A debug kernel notes what each call returned and lists it at the end of the boot
 
 # SEE ALSO
 
-ath-cap(2), ath-mem(2), ath-ipc(2), ath-signal(2), ath-domain(2)
+ath-cap(2), ath-mem(2), ath-ipc(2), ath-signal(2), ath-domain(2), ath-random(2)

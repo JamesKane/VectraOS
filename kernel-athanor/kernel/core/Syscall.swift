@@ -85,6 +85,9 @@ enum Syscall {
             return Debug.call(table, arena, op: a0, a1, a2, a3, a4, caller: caller, domain: domain)
         case .sched:
             return sched(table, arena, op: a0, a1, a2, a3)
+        case .random:
+            let r = Random.draw()
+            return SyscallResult(status: .ok, r1: r.0, r2: r.1, r3: r.2, r4: r.3)
         case .mem:
             return mem(table, arena, op: a0, a1, a2, a3, a4, a5)
         case .faultBind:

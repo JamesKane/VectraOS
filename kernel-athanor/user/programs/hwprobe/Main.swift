@@ -104,6 +104,75 @@ func destroyedWindowFaults(_ lease: borrowing Handle, bar0: UInt64, id: UInt32) 
     return faulted && (try? Windows.map(w, length: 4096)) == nil
 }
 
+/// Call 37, twice: 32 bytes each time, not all zero, and not the same.
+func randomDiffers() -> Bool {
+    let a = sys(37), b = sys(37)
+    return a.status == 0 && b.status == 0 && a.r1 | a.r2 | a.r3 | a.r4 != 0 && (a.r1 != b.r1 || a.r2 != b.r2 || a.r3 != b.r3 || a.r4 != b.r4)
+}
+
+/// Lease op 19 NOTIFY: a lease derived from the root, its end told to a Signal a Wait_Set watches: bit 0 when END makes it quiescing, bit 1 when
+/// DONE severs it. Each is there at once (a poll), as the raise is part of the call that ends the lease.
+func leaseNotices(_ lease: borrowing Handle) -> Bool {
+    let child = sys(Call.lease, 17, lease.raw, 0), sig = sys(Call.signalCreate), set = sys(Call.waitsetCreate, 0)
+    guard child.status == 0, sig.status == 0, set.status == 0, sys(Call.waitsetWatch, set.r1, sig.r1, 3, 0x5157).status == 0 else { return false }
+    let buf = UInt64(UInt(bitPattern: malloc(64)!))
+    defer { free(UnsafeMutableRawPointer(bitPattern: UInt(buf))); _ = sys(Call.capClose, set.r1); _ = sys(Call.capClose, sig.r1); _ = sys(Call.capClose, child.r1) }
+    guard sys(Call.lease, 19, child.r1, sig.r1, 1, 2).status == 0 else { return false }
+    guard sys(Call.waitsetWait, set.r1, buf, 1, 1).status == 4 else { return false }                      // held: nothing yet
+    guard sys(Call.lease, 9, child.r1, 0).status == 0x0a else { return false }                            // END: busy, quiescing
+    let q = sys(Call.waitsetWait, set.r1, buf, 1, 1)
+    guard q.status == 0, q.r1 == 1, load64(buf) == 0x5157, load64(buf + 8) == 1 else { return false }
+    guard sys(Call.lease, 10, child.r1).status == 0 else { return false }                                // DONE: severed
+    let c = sys(Call.waitsetWait, set.r1, buf, 1, 1)
+    return c.status == 0 && c.r1 == 1 && load64(buf + 8) == 2 && sys(Call.lease, 11, child.r1).r1 == 2
+}
+
+#if arch(x86_64)
+@_extern(c, "ath_inb") func ath_inb(_ port: UInt64) -> UInt64
+@_extern(c, "ath_outb") func ath_outb(_ port: UInt64, _ value: UInt64)
+nonisolated(unsafe) var strayPort: UInt64 = 0
+
+/// Reads a port this domain was not given: the `in` faults (a general-protection fault, reported to the fault endpoint, whose verdict ends the
+/// thread). An `in` that returns calls the endpoint instead.
+func strayPortRead(_ unused: UInt64) {
+    _ = ath_inb(strayPort)
+    let buf = UInt64(UInt(bitPattern: malloc(64)!))
+    _ = sys(Call.ipcCall, strayEndpoint, buf, 0, 1, 8)
+    _ = sys(Call.threadExit, 0)
+    while true {}
+}
+#endif
+
+/// Lease op 18 PORTS. amd64: the CMOS clock's two ports (0x70, 0x71) granted to this domain, its seconds register read through them, the console's
+/// UART refused, and a read of a port outside them (0x61) a fault at the `in`. arm64 has no ports: `unsupported`. nil if a check failed.
+func portsChecked(_ lease: borrowing Handle) -> String? {
+#if arch(x86_64)
+    guard sys(Call.lease, 18, lease.raw, Process.own, 0x70, 2).status == 0 else { return nil }
+    guard sys(Call.lease, 18, lease.raw, Process.own, 0x3f8, 8).status == 2 else { return nil }                // the console: no rights
+    ath_outb(0x70, 0x00)                                                                                     // register 0: the seconds
+    let seconds = ath_inb(0x71)
+    let ep = sys(Call.endpointCreate)
+    guard ep.status == 0, sys(Call.faultBind, Process.own, ep.r1).status == 0 else { return nil }
+    strayPort = 0x61; strayEndpoint = ep.r1
+    let t = startThread(strayPortRead, 0)
+    guard t != 0 else { return nil }
+    let buf = UInt64(UInt(bitPattern: malloc(64)!))
+    let r = sys(Call.ipcRecv, ep.r1, buf, 8, 0)
+    let fault = r.status == 0 && r.r3 >> 63 != 0
+    let gp = fault && load64(buf + 8) == 2 && load64(buf + 40) >> 32 == 13                                  // a permission fault, vector 13
+    if r.status == 0 { _ = sys(Call.ipcReply, r.r1, buf, 0, fault ? 2 : 0) }
+    var s = sys(Call.threadInfo, t)
+    while s.status == 0, s.r1 != 4 { yieldSlice(); s = sys(Call.threadInfo, t) }
+    _ = sys(Call.capClose, t)
+    _ = sys(Call.faultBind, Process.own, 0); _ = sys(Call.capClose, ep.r1)
+    free(UnsafeMutableRawPointer(bitPattern: UInt(buf)))
+    guard gp else { return nil }
+    return "athanor: hwprobe: the CMOS clock's seconds (" + hex0x(seconds) + ") read through the ports 0x70-0x71 a lease gave, the console's refused, and an in on 0x61 faulted to the fault endpoint\n"
+#else
+    return sys(Call.lease, 18, lease.raw, Process.own, 0x70, 2).status == 6 ? "athanor: hwprobe: PORTS is unsupported: no I/O ports here\n" : nil
+#endif
+}
+
 /// Waits until edu says its DMA is done (the run bit clear and its interrupt cause, 0x100, raised), then clears the cause and acks the Line. A Line can
 /// deliver an event with nothing behind it (a level interrupt the controller delivered once more as the previous one ended, while the device's cause is
 /// already clear): the device is what says the work is done, so such an event is acked and waited past, as any driver's handler does.
@@ -124,6 +193,12 @@ func run() throws(Status) -> UInt64 {
     let rsdp = try Lease.rsdp()
     let lease = try Lease.root()
     guard rsdp != 0 else { return 1 }
+    guard randomDiffers() else { return 0x30 }
+    Log.write("athanor: hwprobe: random answered 32 bytes twice, and they differ\n")
+    guard leaseNotices(lease) else { return 0x31 }
+    Log.write("athanor: hwprobe: a derived lease's end raised its holder's signal, seen by a Wait_Set: quiescing, then clear\n")
+    guard let ports = portsChecked(lease) else { return 0x32 }
+    Log.write(ports)
     // The RSDP, read through a window; the MCFG's allocations and the functions they reach, through the PCI library (its one MCFG reader).
     let r = try map(lease, rsdp, 36)
     guard deviceRead8(r) == 0x52, deviceRead8(r + 1) == 0x53, deviceRead8(r + 2) == 0x44, deviceRead8(r + 3) == 0x20 else { return 2 }       // "RSD "

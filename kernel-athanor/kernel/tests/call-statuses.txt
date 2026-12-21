@@ -38,3 +38,4 @@
 34 mem: ok bad_handle no_rights invalid no_memory unsupported busy revoked limit
 35 debug: ok bad_handle no_rights invalid no_memory busy revoked limit
 36 sched: ok bad_handle no_rights invalid unsupported revoked limit
+37 random: ok

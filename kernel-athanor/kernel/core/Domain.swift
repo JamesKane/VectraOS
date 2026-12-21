@@ -103,7 +103,7 @@ enum Domain {
     /// A reap runs on the boot address space; the thread running on this core, which is returning to user mode, goes back to its own.
     static func reactivateRunning() {
         let running = Scheduler.current(Crucible.currentCore)
-        if running != 0, state(Thread.domain(running)) != 2 { Crucible.activate(Domain.root(Thread.domain(running))) }
+        if running != 0, state(Thread.domain(running)) != 2 { Crucible.activate(Domain.root(Thread.domain(running))); Crucible.loadPorts(IoPorts.frame(Thread.domain(running))) }
     }
 
     /// Pins slot `i` of an arena at whatever generation it holds, if its object is alive: a walk over an arena reads an object's record
@@ -124,6 +124,7 @@ enum Domain {
         lock(rec)                                                            // under its lock: a window's end on another core severs its mappings
         while mappingCount(rec) > 0 { _ = unmapLocked(rec, va: mapping(rec, 0).va, pages: mapping(rec, 0).pages) }
         unlock(rec)
+        IoPorts.endDomain(rec)
         Crucible.destroyRoot(root(rec), release: { FrameTable.free($0) })
         Crucible.writeWord(rec + wRoot * 8, 0)
         let table = capTable(rec)
@@ -173,6 +174,7 @@ enum Domain {
         FrameTable.free(table)
         let o = Crucible.readWord(rec + wOverflow * 8)
         if o != 0 { FrameTable.free(o) }
+        IoPorts.freeDomain(rec)
         FrameTable.free(rec)
     }
 

@@ -148,6 +148,10 @@ extension Crucible {
     /// answers, so the waiter parks too (or, on core 0, goes on into the new kernel).
     private static func shootdown(_ va: UInt64) {
         arch_invlpg(va)
+        askEveryOtherCore()
+    }
+    /// Every other core flushes its TLB and loads its I/O ports again (`refreshPorts`), and is waited for.
+    private static func askEveryOtherCore() {
         guard smpBase != 0, coresOnline > 1 else { return }
         let me = currentCore, n = Int(coresOnline)
         var c = 0
@@ -173,7 +177,7 @@ extension Crucible {
         guard smpBase != 0 else { return }
         let me = UInt64(currentCore)
         let asked = Smp.load(Smp.flushRequests + me)
-        if Smp.load(Smp.flushDone + me) < asked { arch_tlb_flush_all(); Smp.store(Smp.flushDone + me, asked) }
+        if Smp.load(Smp.flushDone + me) < asked { arch_tlb_flush_all(); refreshPorts(); Smp.store(Smp.flushDone + me, asked) }
     }
 
     static func translate(_ root: UInt64, _ va: UInt64) -> (pa: UInt64, access: Access)? {
@@ -211,7 +215,7 @@ extension Crucible {
     /// Makes `root` the user address space of this core.
     static func activate(_ root: UInt64) { arch_set_cr3(root & addressMask) }
     /// Back to the boot tables.
-    static func activateBoot() { arch_set_cr3(arch_boot_pml4()) }
+    static func activateBoot() { arch_set_cr3(arch_boot_pml4()); loadPorts(0) }
     static func consoleWrite(_ a: UInt64, _ count: UInt64) {
         console {
             var i: UInt64 = 0
@@ -246,6 +250,16 @@ extension Crucible {
     static func syncCode(_ physical: UInt64) {}
     static var counterHz: UInt64 { tscHz }
     static var counterKind: UInt64 { 2 }
+    // The random source (core/Random.swift): RDSEED where CPUID says so, else RDRAND (Ivy Bridge, the baseline, has RDRAND only).
+    static var randomState: UInt64 { arch_random_state() }
+    static var hardwareRandomKind: UInt64 { arch_cpuid_ebx7() & (1 << 18) != 0 ? 1 : (arch_cpuid_ecx1() & (1 << 30) != 0 ? 2 : 0) }
+    static func hardwareRandom() -> UInt64? {
+        var v: UInt64 = 0
+        let kind = hardwareRandomKind
+        let got = withUnsafeMutablePointer(to: &v) { p in kind == 1 ? unsafe arch_rdseed(p) : (kind == 2 ? unsafe arch_rdrand(p) : 0) }
+        if got == 0, kind == 1 { let again = withUnsafeMutablePointer(to: &v) { p in unsafe arch_rdrand(p) }; return again != 0 ? v : nil }   // RDSEED drained: RDRAND
+        return got != 0 ? v : nil
+    }
     static func setThreadPointer(_ value: UInt64) { arch_wrmsr(0xc0000100, value) }
     static var timerArmed: Bool { hasTscDeadline ? arch_rdmsr(0x6e0) != 0 : arch_mmio_read32(lapic(0x390)) != 0 }
 
@@ -377,6 +391,13 @@ extension Crucible {
         writeWord(frame + UInt64(wRdi) * 8, arg); writeWord(frame + UInt64(wRsp) * 8, sp == 0 ? 0 : sp &- 8); writeWord(frame + UInt64(wRip) * 8, entry)
         writeWord(frame + UInt64(wCs) * 8, 0x2b); writeWord(frame + UInt64(wSs) * 8, 0x23); writeWord(frame + UInt64(wFlags) * 8, 0x202)
     }
+    /// cs and ss are the user's, rflags keeps only the arithmetic flags, DF, AC and ID (never IOPL, which would open every port, nor TF or IF
+    /// off), and a non-canonical rip, which iretq would fault on in the kernel, becomes 0 (a fault in user mode).
+    static func confineToUser(_ frame: UInt64) {
+        writeWord(frame + UInt64(wCs) * 8, 0x2b); writeWord(frame + UInt64(wSs) * 8, 0x23)
+        writeWord(frame + UInt64(wFlags) * 8, readWord(frame + UInt64(wFlags) * 8) & 0x24_0cd5 | 0x202)
+        if readWord(frame + UInt64(wRip) * 8) >= 1 << 47 { writeWord(frame + UInt64(wRip) * 8, 0) }
+    }
     // (A table in a static array would allocate: the registers are named by a switch.)
     private static func resultWord(_ index: Int) -> UInt64 {
         switch index { case 0: return 0; case 1: return 5; case 2: return 4; case 3: return 3; default: return 7 }
@@ -414,3 +435,62 @@ extension Crucible {
 }
 
 func fatalHalt() -> Never { arch_halt() }
+
+// MARK: I/O ports (core/IoPorts.swift): each core's TSS bitmap opened on the ranges of the domain whose thread it runs
+extension Crucible {
+    static var hasPorts: Bool { true }
+    /// The console's UART (the handoff's, COM1 on a PC), which only the kernel drives.
+    static var consolePort: UInt64 { Handoff.isPresent ? Handoff.word(1) : 0x3f8 }
+    private static let ioOpen: UInt64 = 104, ioClosed: UInt64 = 0xffff, ioWords: UInt64 = 1024
+    // A core's state (arch_ioport_state): word 0 the frame of the domain it runs (0: none), 1 the version its bitmap holds, 2 and 3 the bitmap's
+    // words [first, end) left open by it.
+    private static func setMapBase(_ tss: UInt64, _ v: UInt64) { writeWord(tss + 96, readWord(tss + 96) & 0x0000_ffff_ffff_ffff | v << 48) }
+
+    /// The thread about to run belongs to a domain whose ranges frame is `frame` (0: none). The bitmap is rewritten only when it holds another
+    /// version: the words the last one opened are closed, the new ranges opened. A frame being written (odd sequence) is waited for; its
+    /// writer holds it for a bounded copy.
+    static func loadPorts(_ frame: UInt64) {
+        let core = UInt64(currentCore)
+        let st = arch_ioport_state(core), tss = arch_tss(core)
+        writeWord(st, frame)
+        guard frame != 0 else { setMapBase(tss, ioClosed); return }
+        var ranges = InlineArray<16, UInt64>(repeating: 0)
+        var n: UInt64 = 0, version: UInt64 = 0
+        while true {
+            let s1 = unsafe NativeWorld.load(pointer(frame), .acquire)
+            if s1 & 1 != 0 { arch_pause(); continue }
+            version = readWord(frame + 24)
+            n = Swift.min(readWord(frame + 8), 16)
+            var i: UInt64 = 0
+            while i < n { ranges[Int(i)] = readWord(frame + (4 + i * 2) * 8); i += 1 }
+            if unsafe NativeWorld.load(pointer(frame), .acquire) == s1 { break }
+        }
+        guard n != 0 else { setMapBase(tss, ioClosed); return }
+        if version == readWord(st + 8) { setMapBase(tss, ioOpen); return }
+        let map = tss + ioOpen
+        var w = readWord(st + 16)
+        while w < readWord(st + 24), w < ioWords { writeWord(map + w * 8, ~0); w += 1 }
+        var lo = ioWords, hi: UInt64 = 0, i: UInt64 = 0
+        while i < n {
+            let base = ranges[Int(i)] & 0xffff_ffff, end = Swift.min(base + (ranges[Int(i)] >> 32), 65536)
+            var p = base
+            while p < end {
+                let bit = p & 63, take = Swift.min(64 - bit, end - p)
+                let mask: UInt64 = take == 64 ? ~0 : ((1 << take) - 1) << bit
+                writeWord(map + (p >> 6) * 8, readWord(map + (p >> 6) * 8) & ~mask)
+                p += take
+            }
+            if base < end { lo = Swift.min(lo, base >> 6); hi = Swift.max(hi, (end + 63) >> 6) }
+            i += 1
+        }
+        writeWord(st + 16, lo); writeWord(st + 24, hi); writeWord(st + 8, version)
+        setMapBase(tss, ioOpen)
+    }
+    /// This core loads its domain's ports again (a change to them; the shootdown IPI's work).
+    static func refreshPorts() {
+        let cur = readWord(arch_ioport_state(UInt64(currentCore)))
+        if cur != 0 { loadPorts(cur) }
+    }
+    /// A domain's ranges changed: this core and every other load their ports again before this returns.
+    static func portsChanged() { refreshPorts(); askEveryOtherCore() }
+}

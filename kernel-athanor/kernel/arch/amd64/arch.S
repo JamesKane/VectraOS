@@ -162,3 +162,57 @@ arch_fp_save:
 arch_fp_restore:
     fxrstor64 (%rdi)
     ret
+
+// The random source (core/Random.swift). uint64_t arch_rdrand(uint64_t *out), arch_rdseed: 1 with a value stored, 0 when the instruction
+// answered nothing ten times (it may, under load: CF clear). uint32_t arch_cpuid_ebx7(): CPUID.(7,0):EBX, where RDSEED is bit 18.
+.section .text, "ax", @progbits
+.globl arch_rdrand
+arch_rdrand:
+    mov     $10, %ecx
+1:  rdrand  %rax
+    jc      2f
+    dec     %ecx
+    jnz     1b
+    xor     %eax, %eax
+    ret
+2:  mov     %rax, (%rdi)
+    mov     $1, %eax
+    ret
+.globl arch_rdseed
+arch_rdseed:
+    mov     $10, %ecx
+1:  rdseed  %rax
+    jc      2f
+    pause
+    dec     %ecx
+    jnz     1b
+    xor     %eax, %eax
+    ret
+2:  mov     %rax, (%rdi)
+    mov     $1, %eax
+    ret
+.globl arch_cpuid_ebx7
+arch_cpuid_ebx7:
+    push    %rbx
+    xor     %eax, %eax
+    cpuid
+    cmp     $7, %eax
+    jb      1f
+    mov     $7, %eax
+    xor     %ecx, %ecx
+    cpuid
+    mov     %ebx, %eax
+    pop     %rbx
+    ret
+1:  xor     %eax, %eax
+    pop     %rbx
+    ret
+// uint64_t arch_random_state(void): 64 zeroed bytes the generator keeps across Kernel.boot (its key and counter).
+.globl arch_random_state
+arch_random_state:
+    lea     random_state(%rip), %rax
+    ret
+.section .bss.random_state, "aw", @nobits
+.balign 64
+random_state:
+    .skip   64

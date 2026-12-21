@@ -52,6 +52,7 @@ public func kernelMain(_ core: UInt64) {
     coresOnline = started
     bootFrameTable()
     reportHandoffMemory()
+    seedRandom()
     itsBoot()                                                   // message interrupts: its tables are the kernel's from here on
     Log.start()
     panicRecordBoot()                                           // the log runs: a record the last boot left is read, and `athanor.panic=` may now panic

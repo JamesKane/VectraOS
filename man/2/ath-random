@@ -1,0 +1,39 @@
+page ath-random 2
+summary Athanor's random bytes: a generator the kernel keys at boot
+names ath-random random
+src kernel-athanor/kernel/include/athanor/abi.h
+keys athanor random entropy rdrand rdseed rndr efi rng chacha20 seed
+lang c
+
+# SYNOPSIS
+
+```c
+random() -> r1, r2, r3, r4
+```
+
+# DESCRIPTION
+
+`random` returns 32 random bytes in its four result registers.
+It needs no handle and no authority, and it always works.
+A program seeds its own generator from it, or calls it for each key it makes; the call costs one ChaCha20 block.
+
+The kernel keys a ChaCha20 generator once, at boot, from every source the machine has: the CPU's own instruction (RNDR on arm64 where the core implements FEAT_RNG; RDSEED on amd64 where CPUID says so, else RDRAND), 32 bytes the loader took from the firmware's EFI_RNG_PROTOCOL, and the counter.
+The boot names what it used, once: `athanor: random: seeded from RNDR and EFI_RNG_PROTOCOL`, for example.
+A warm boot's kernel is given 32 bytes the previous kernel drew, in place of the firmware's.
+
+Each call takes the next value of a 64-bit counter, so no two calls return the same bytes, and gives the block a fresh word from the CPU's instruction as its nonce where the CPU has one.
+
+# SEE ALSO
+
+ath-intro(2), boot(7)
+
+# DIAGNOSTICS
+
+Each call returns one of these statuses (`ATH_OK` when it worked):
+
+- `random`: `ATH_OK`
+
+# BUGS
+
+A machine with neither the instruction nor EFI_RNG_PROTOCOL keys the generator from the counter alone, which an observer of the boot's timing can guess; the boot says `seeded from the counter alone (weak ...)`.
+The key is kept for the whole boot: there is no reseeding past the per-call nonce, and a reader of kernel memory could compute earlier draws.

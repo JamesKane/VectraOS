@@ -502,3 +502,33 @@ arch_fp_restore:
     msr     fpsr, x1
     msr     fpcr, x2
     ret
+
+// The random source (core/Random.swift). uint64_t arch_rndr(uint64_t *out): 1 with RNDR's value stored, 0 if it answered nothing (Z set)
+// ten times. uint64_t arch_isar0(): ID_AA64ISAR0_EL1, whose bits 60-63 say whether RNDR exists.
+.section .text
+.globl arch_rndr
+arch_rndr:
+    mov     x2, #10
+1:  mrs     x1, s3_3_c2_c4_0                  // RNDR
+    b.ne    2f
+    subs    x2, x2, #1
+    b.ne    1b
+    mov     x0, #0
+    ret
+2:  str     x1, [x0]
+    mov     x0, #1
+    ret
+.globl arch_isar0
+arch_isar0:
+    mrs     x0, id_aa64isar0_el1
+    ret
+// uint64_t arch_random_state(void): 64 zeroed bytes the generator keeps across Kernel.boot (its key and counter).
+.globl arch_random_state
+arch_random_state:
+    adrp    x0, random_state
+    add     x0, x0, :lo12:random_state
+    ret
+.section .bss.random_state, "aw", %nobits
+.balign 64
+random_state:
+    .skip   64
