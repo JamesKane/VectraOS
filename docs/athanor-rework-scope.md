@@ -627,6 +627,19 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   kernels of the warm check. The boot checks' waits are wall-clock deadlines now (a 300 s limit had run far longer than ctest's timeout,
   so a hung boot lost its console). 15 warm boots in a row clean. Full `vx test arm64 amd64` at 4954201e: green, 125 s and 113 s.
 
+- 2026-12-21, owner: **adapt the seam, don't rebuild userland.** The branch had drifted into a parallel userland under
+  `kernel-athanor/user` (~30k lines: its own sys, ipc, node, radharc copy, pci, nvme, rge, blkd...), against principle 1 and §4.2. The plan
+  (Fable's inventory): fold `kernel-athanor/user/sys` into `system/sys` (Athanor's objects replace Channel, Port, VMO, Resource,
+  Interrupt, DMA, Job, Debuglog; names whose meaning survives keep their spelling; handles 64 bits); then in parallel IPC (one wire, one
+  generator, the session runtime), the floor and libc over Athanor keeping `td_*` with Croi's program model (PIE, floor, libc, D124
+  loader), and DriverHost reading the bus manager's grants; then Node and FDIO; then the launcher on Domains, the block drivers, the
+  network (virtio-net and rge, then `services/net`), and devmgr holding the root lease; then the program swaps and the deletion. Each
+  slice's exit is the existing ctests; each retires its duplicates under `kernel-athanor/user`. Owner's decisions: Croi's program model;
+  kernel fixes for the badge limit, Q24 (before the launcher and driver slices), an I/O port lease op and a random source, a Signal on a
+  lease's end and Q22; devmgr holds the root lease; main stays frozen on Croi and `kernel/` stays as reference until the deletion slice;
+  the athanor ctests keep their names, conformance, smpstress and hwprobe become kernel suites, and a probe's check moves to the real
+  component with its control; SysHost on AthanorCore later.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
