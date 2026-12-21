@@ -115,7 +115,8 @@ enum Hardware {
 //     lease op 3 ACK(line, bits): the bits are cleared (0: all of the line's) and a wired line unmasked
 //     lease op 4 INFO(line) -> the time of the last interrupt (ns), how many have come, and a word: the number (wired) or requester id (message)
 //       in bits 0-31, the core that took the last interrupt in bits 32-39, bit 40 for a message line, its vectors in bits 48-55
-//     lease op 14 MESSAGE(lease, requester, flags: bit 0 MSI-X, count, buffer) -> line handle: `count` message vectors of a PCI function (MSI: 1;
+//     lease op 14 MESSAGE(lease, requester, flags: bit 0 MSI-X, count, buffer) -> line handle: `count` message vectors of a PCI function (the
+//       requester id, bus << 8 | device << 3 | function, its PCI segment in bits 16-31; on arm64 the IORT gives its ITS DeviceID; MSI: 1;
 //       MSI-X: 1 to 32), vector i raising bit i, never masked (an edge has nothing to hold down); three words a vector to the buffer: the address
 //       and data the device writes, and the core the vector reaches
 // The table (one frame): word 0 the lock, word 1 the next core in turn, entries of two words from word 8: (key + 1) | bit << 13 | message << 18 |
@@ -344,7 +345,7 @@ extension Hardware {
         switch op {
         case 2, 14:
             if op == 2 { guard a3 & ~3 == 0, a2 < 1024 else { return SyscallResult(status: .invalid) } }
-            else { guard a2 < 1 << 16, a3 & ~1 == 0, a4 >= 1, a4 <= Lines.maxVectors, a3 & 1 != 0 || a4 == 1 else { return SyscallResult(status: .invalid) } }
+            else { guard a2 < 1 << 32, a3 & ~1 == 0, a4 >= 1, a4 <= Lines.maxVectors, a3 & 1 != 0 || a4 == 1 else { return SyscallResult(status: .invalid) } }
             let (s, e) = CapTable.resolve(table, Handle(raw: a1), kind: .lease, need: .manage, arena: arena)
             guard s == .ok, let e else { return SyscallResult(status: s) }
             defer { Arena.unpin(arena(.lease), e.index) }

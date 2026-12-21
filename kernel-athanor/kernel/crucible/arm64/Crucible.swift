@@ -247,9 +247,10 @@ extension Crucible {
     }
     static var messageReady: Bool { itsReady }
     static func messageProgram(requester: UInt64, key: UInt64, core: Int) -> (status: Status, address: UInt64, data: UInt64) {
-        itsMap(requester: requester, key: key, core: core)
+        guard let id = MessageIds.deviceId(requester) else { return (.unsupported, 0, 0) }      // the IORT maps it to no ITS of ours
+        return itsMap(deviceId: id, key: key, core: core)
     }
-    static func messageRelease(requester: UInt64, key: UInt64) { itsUnmap(requester: requester, key: key) }
+    static func messageRelease(requester: UInt64, key: UInt64) { if let id = MessageIds.deviceId(requester) { itsUnmap(deviceId: id, key: key) } }
     static func relax() {}
     static func syncCode(_ physical: UInt64) { arch_sync_icache(physical, 4096) }
     static var counterHz: UInt64 { arch_cntfrq() }

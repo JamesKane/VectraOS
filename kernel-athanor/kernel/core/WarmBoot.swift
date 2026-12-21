@@ -18,8 +18,9 @@ enum WarmBoot {
     static let cmdlineMax: UInt64 = 3071
     static let kernelLimit: UInt64 = 64 << 20
     static let bootfsLimit: UInt64 = 1 << 30
-    /// The range table's room: it is in the handoff's 64 KiB, from 0x1000 above the words to 0x80000 from RAM's start.
-    static let tableBytes: UInt64 = 0x80000 - 0x11000
+    /// The range table's room: from 0x1000 above the handoff's words to 0x7f000 from RAM's start (the IORT's mappings, words 46 and 47, take
+    /// the page after it and are kept across a warm boot).
+    static let tableBytes: UInt64 = 0x7f000 - 0x11000
     static let entryBytes: UInt64 = 24
 
     static func rd16(_ a: UInt64) -> UInt64 { (Crucible.readWord(a & ~7) >> ((a & 7) * 8)) & 0xffff }

@@ -25,12 +25,15 @@ private let athanorRam: UInt64 = 0x1_0000_0000
 private let athanorBlock: UInt64 = 0x4000_0000
 private let athanorMagic: UInt64 = 0x3152_4f4e_4854_4100  // "\0ATHNOR1"
 private let athanorMaxCores = 16
-/// The range table (handoff.h, words 12 and 13) sits in the handoff's 64 KiB, after its words: [0x11000, 0x80000).
+/// The range table (handoff.h, words 12 and 13) sits in the handoff's 64 KiB, after its words: [0x11000, 0x7f000); the IORT's mappings
+/// (words 46 and 47) take the page after it.
 /// The command line (word 15) sits between the handoff's words and the range table.
 private let athanorCmdlineAt: UInt64 = 0x10200
 private let athanorCmdlineMax: UInt64 = 0x11000 - 0x10200 - 1
 private let athanorRangeTableAt: UInt64 = 0x11000
-private let athanorRangeTableBytes: UInt64 = 0x80000 - 0x11000
+private let athanorRangeTableBytes: UInt64 = 0x7f000 - 0x11000
+private let athanorIortAt: UInt64 = 0x7f000
+private let athanorIortMax = 128
 
 /// Reads `bytes` at `offset` as a little-endian integer; 0 beyond the table, so a short table reads as absent.
 private func word(_ table: RawSpan, _ offset: Int, _ width: Int) -> UInt64 {
@@ -53,6 +56,7 @@ private struct Platform {
     var gicd: UInt64 = 0
     var gicr: UInt64 = 0
     var its: UInt64 = 0
+    var itsId: UInt32 = 0
     var watchdogControl: UInt64 = 0
     var watchdogRefresh: UInt64 = 0
 }
@@ -79,7 +83,7 @@ private struct Platform {
                 switch word(t, p, 1) {
                 case 0x0c: platform.gicd = word(t, p + 8, 8)                      // GIC distributor
                 case 0x0e: if platform.gicr == 0 { platform.gicr = word(t, p + 4, 8) }  // redistributor range (the first)
-                case 0x0f: if platform.its == 0 { platform.its = word(t, p + 8, 8) }    // GIC ITS (the first)
+                case 0x0f: if platform.its == 0 { platform.its = word(t, p + 8, 8); platform.itsId = UInt32(word(t, p + 4, 4)) }    // GIC ITS (the first)
                 case 0x0b where word(t, p + 12, 4) & 1 != 0 && platform.cores < athanorMaxCores:   // GICC, enabled
                     platform.mpidr[platform.cores] = word(t, p + 68, 8) & 0xff00_ffffff
                     platform.cores += 1
@@ -110,6 +114,26 @@ private struct Platform {
         }
     }
     return platform
+}
+
+/// The IORT's root complex mappings that reach an ITS group (lib/acpi's `Iort`), as the kernel's `MessageIds` reads them (handoff.h, words
+/// 46 and 47), four words each from `at`; `its` is the MADT's first ITS's id, the one the kernel drives. Nil: no IORT.
+@unsafe private func readIort(_ acpi: Acpi, its: UInt32, into at: UInt64) -> (count: Int, summary: IortSummary)? {
+    guard let iort = acpi.table("IORT") else { return nil }
+    let out = unsafe UnsafeMutablePointer<UInt64>(bitPattern: UInt(at))!
+    var count = 0
+    let summary = unsafe withTable(iort) { (t: RawSpan) -> IortSummary in
+        Iort.rootComplexMappings(t, its: its) { (m: IortMapping) -> Bool in
+            guard count < athanorIortMax else { return false }
+            unsafe out[count * 4] = UInt64(m.segment) | (m.single ? 1 << 32 : 0) | (m.reaches ? 1 << 33 : 0)
+            unsafe out[count * 4 + 1] = UInt64(m.inputBase) | UInt64(m.last) << 32
+            unsafe out[count * 4 + 2] = UInt64(m.outputBase) | UInt64(m.its) << 32
+            unsafe out[count * 4 + 3] = 0
+            count += 1
+            return true
+        }
+    }
+    return (count, summary)
 }
 
 /// Straight to a PL011-compatible UART, for after boot services (the firmware's console is gone).
@@ -314,6 +338,19 @@ private func rawPut(_ port: UInt64, _ text: StaticString) {
     unsafe handoff[8] = platform.gicd
     unsafe handoff[9] = platform.gicr
     unsafe handoff[45] = platform.its
+#if arch(arm64)
+    // The IORT's mappings from PCI requester ids to ITS DeviceIDs (words 46 and 47; none: the kernel takes the requester id as it is).
+    if let iort = unsafe readIort(acpi, its: platform.itsId, into: athanorRam + athanorIortAt) {
+        console.write("iort: ")
+        console.write(decimal: UInt64(iort.count))
+        console.write(" mappings from ")
+        console.write(decimal: UInt64(iort.summary.rootComplexes))
+        console.write(" root complexes, ")
+        console.write(decimal: UInt64(iort.summary.dropped))
+        console.write(iort.summary.valid ? (iort.summary.full ? " dropped, more than the handoff holds\n" : " dropped\n") : " dropped, the table is malformed\n")
+        if iort.count > 0 { unsafe handoff[46] = athanorRam + athanorIortAt; unsafe handoff[47] = UInt64(iort.count) }
+    }
+#endif
     unsafe handoff[10] = bootfsSize > 0 ? bootfsAt : 0
     unsafe handoff[11] = UInt64(bootfsSize)
     unsafe handoff[14] = acpi.rsdp
