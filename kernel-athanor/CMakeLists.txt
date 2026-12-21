@@ -197,6 +197,7 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
                    "^athanor: hwprobe: a Trap asked firmware for its version and was refused a reset and an off$" "^athanor: hwprobe: a resizable Memory was not shrunk while a Stream held its pages, and was after$"
                    "^athanor: hwprobe: edu.s MSI came twice as a message Line.s event, on core [0-9]+, where the kernel steered it$"
                    "^athanor: hwprobe: STEER moved edu.s MSI from core [0-9]+ to core [0-9]+, where it was then taken$"
+                   "^athanor: hwprobe: edu.s MSI, masked in the device, raised nothing, and unmasked was taken once$"
                    "^athanor: hwprobe: a line, a window and a stream were each destroyed alone, and the line.s interrupt bound again$"
                    "^athanor: hwprobe: a mapped window was destroyed, and a touch of its page then faulted to the fault endpoint$"
                    "^athanor: hwprobe: the lease ended in order: quiescing, then severed, its line and stream revoked$"

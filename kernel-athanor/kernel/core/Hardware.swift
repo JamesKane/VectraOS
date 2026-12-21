@@ -122,7 +122,7 @@ enum Hardware {
 //       in bits 0-31, the core that took the last interrupt in bits 32-39, bit 40 for a message line, its vectors in bits 48-55
 //     lease op 14 MESSAGE(lease, requester, flags: bit 0 MSI-X, count, buffer) -> line handle: `count` message vectors of a PCI function (the
 //       requester id, bus << 8 | device << 3 | function, its PCI segment in bits 16-31; on arm64 the IORT gives its ITS DeviceID; MSI: 1;
-//       MSI-X: 1 to 32), vector i raising bit i, never masked (an edge has nothing to hold down); three words a vector to the buffer: the address
+//       MSI-X: 1 to 32), vector i raising bit i, never masked by the kernel (an edge has nothing to hold down: a driver masks its vectors in the device); three words a vector to the buffer: the address
 //       and data the device writes, and the core the vector reaches
 //     lease op 16 STEER(line, bit, core) -> for a message vector, the address and data the device writes from now on: vector `bit` of the line
 //       (a wired line: 0) moved to `core` (the line needs DESTROY, as its holder). `busy` if a wired interrupt cannot move now (amd64: in

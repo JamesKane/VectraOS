@@ -22,7 +22,9 @@ Operation 14 MESSAGE(lease, requester id, flags, count, buffer) returns a Line f
 The requester id is `bus << 8 | device << 3 | function`, with the function's PCI segment in bits 16 to 31.
 It writes three words a vector to the buffer: the address and the data the device must write, and the core the vector reaches.
 The caller writes them into the device's MSI capability or MSI-X table and enables it; the kernel does not touch the device.
-A message is never masked, so a driver acknowledges before it reads the device's state: what comes after the acknowledgement raises the bit again.
+The kernel never masks a message vector: a driver acknowledges before it reads the device's state, so what comes after the acknowledgement raises the bit again, and a driver that polls the device, or takes it down, masks its own vectors in the device (the MSI-X entry's Vector Control bit, MSI's per-vector mask bit, or MSI enable as a whole where the function has no per-vector masks; the PCI library's `maskVector` does it).
+A wired line is masked by the kernel alone: from its interrupt until ACK, so a driver that polls leaves it unacknowledged.
+There is no operation that masks a line.
 Every line is steered to one core when it is made, the cores taken in turn, and its interrupts are taken there; on arm64 message vectors go through the GIC ITS, on amd64 straight to the core's local APIC.
 On arm64 the kernel finds the ITS DeviceID the function's messages carry in the firmware's IORT, which the loader reads: the root complex's ID mappings for that segment, to an ITS group, directly or through an SMMU whose own mappings carry the ids on (the SMMU is not programmed).
 A range that covers the requester id gives its DeviceID; failing one, the segment's single mapping does.
@@ -65,6 +67,7 @@ Each call returns one of these statuses (`ATH_OK` when it worked):
 - `lease`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_NO_MEMORY`, `ATH_UNSUPPORTED`, `ATH_BUSY`, `ATH_REVOKED`, `ATH_LIMIT`
 
 MESSAGE answers `ATH_UNSUPPORTED` where the machine has no message interrupts, and on arm64 for a requester id the IORT maps to no ITS the kernel drives.
+An operation number the call does not have answers `ATH_INVALID`; there is none that masks a line, wired or message.
 
 # BUGS
 
@@ -73,6 +76,7 @@ On arm64 the kernel drives one ITS, the MADT's first; functions whose IORT mappi
 The loader keeps at most 128 root complex mappings, an SMMU between a root complex and its ITS group is followed one level deep, and an IORT that is malformed is read only as far as it is sound.
 The machine has 252 vectors for lines, wired and message together, and `ATH_LIMIT` answers past them; on arm64 there are 256 ITS events and device ids below the ITS's flat table.
 MSI takes one vector; a function that needs several uses MSI-X.
+A function whose MSI has no per-vector mask bits is masked by turning MSI off, and a message it raises meanwhile is lost, not held pending: its driver reads the device after unmasking.
 A line moves only when its holder steers it: the kernel neither follows the thread that waits on it nor balances lines across the cores.
 On amd64 a moved vector holds a vector of its old core as well, until it moves again or the line ends.
 Ending a window walks every domain's mappings, so its cost grows with the domains in the machine.

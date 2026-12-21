@@ -1,5 +1,6 @@
 // [BM] hwprobe: finds the QEMU `edu` device through leased windows alone: the RSDP, the XSDT and the MCFG table (firmware memory),
 // the PCI configuration space of bus 0 (ECAM), the device's BAR0, and its registers (the identification and the liveness check).
+import PCI
 import Sys
 
 func hex(_ v: UInt64) -> String { String(v, radix: 16) }
@@ -31,7 +32,11 @@ func strayRead(_ unused: UInt64) {
 /// fault at that address, reported to this domain's fault endpoint, whose verdict ends the thread), and the window cannot be mapped again.
 func destroyedWindowFaults(_ lease: borrowing Handle, bar0: UInt64, id: UInt32) throws(Status) -> Bool {
     let w = try Lease.window(lease, base: bar0, length: 4096)
-    let at = try Windows.map(w, length: 4096)
+    // Mapped high, at a hint: at the lowest free address, the page freed by the destroy is where the stray thread's own memory (its stack)
+    // would be mapped next, and the stray read would land there instead of faulting.
+    let placed = sys(Call.vmMap, Process.own, w.raw, 0, 4096, 0x70_0000_0000, Prot.read | Prot.write)
+    try placed.check()
+    let at = placed.r1
     guard mmioRead32(at) == id else { return false }
     let ep = sys(Call.endpointCreate)
     guard ep.status == 0, sys(Call.faultBind, Process.own, ep.r1).status == 0 else { return false }
@@ -259,6 +264,25 @@ func run() throws(Status) -> UInt64 {
     guard try Line.info(msi.line).count == 3, try Line.detail(msi.line).core == msiTo else { return 41 }
     guard (try? Line.steer(msi.line, core: 255)) == nil, (try? Line.steer(msi.line, bit: 1, core: 0)) == nil else { return 42 }     // no such core, no such vector
     Log.write("athanor: hwprobe: STEER moved edu's MSI from core " + String(placed.core) + " to core " + String(msiTo) + ", where it was then taken\n")
+    // A message vector is masked by its driver, in the device; the kernel never masks one. Masked, a raise reaches nothing; unmasked, the next
+    // is taken: the line's count says how many arrived. edu's MSI has no per-vector masks, so the library turns MSI off as a whole and the raise
+    // meanwhile is lost (a per-vector mask would hold it pending, sent at the unmask).
+    let bus = try PCIBus(lease: Lease.root())
+    guard let edu = bus.functions.first(where: { $0.vendor == 0x1234 && $0.device == 0x11e8 }) else { return 44 }
+    let before = try Line.info(msi.line).count
+    let held = try bus.maskVector(edu, masked: true)
+    mmioWrite32(regs + 0x60, 0x200)                                                         // raised while masked
+    guard mmioRead32(regs + 0x24) & 0x200 != 0 else { return 45 }                          // edu holds the cause
+    if !held { mmioWrite32(regs + 0x64, 0x200) }                                            // lost: cleared, and raised again once unmasked
+    try bus.maskVector(edu, masked: false)
+    if !held { mmioWrite32(regs + 0x60, 0x200) }
+    events = Events()
+    try WaitSet.wait(set, into: &events)
+    guard events.count == 1, events.cookie(0) == 0x5151, events.bits(0) == 1 else { return 46 }
+    try Line.ack(msi.line)
+    mmioWrite32(regs + 0x64, 0x200)
+    guard try Line.info(msi.line).count == before + 1 else { return 47 }                    // the masked raise reached nothing
+    Log.write("athanor: hwprobe: edu's MSI, masked in the device, raised nothing, and unmasked was taken once\n")
     // DESTROY: one line, window or stream ends without the lease, and the interrupt or requester can be bound again.
     try Lease.destroy(msi.line)
     guard (try? Line.info(msi.line)) == nil else { return 34 }
