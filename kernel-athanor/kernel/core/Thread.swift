@@ -20,6 +20,7 @@ enum Thread {
         guard Crucible.frameWords <= maxFrameWords, let t = FrameTable.alloc() else { return nil }
         Crucible.writeWord(t + wState * 8, ThreadState.created.rawValue)
         Crucible.writeWord(t + wDomain * 8, domain); Crucible.writeWord(t + wSched * 8, sched)
+        SchedContext.retain(sched)
         Crucible.writeWord(t + wLast * 8, UInt64(core))
         Crucible.writeWord(t + wTls * 8, tls)
         Crucible.writeWord(t + wClaim * 8, 0); Crucible.writeWord(t + wStopLock * 8, 0)
@@ -31,7 +32,10 @@ enum Thread {
     /// makes domain_kill take it off first); this refuses by leaking, and says so with a counter in the debug build.
     static func release(_ t: UInt64) {
         let s = state(t)
-        if s == .created || s == .exited || s == .blocked { FrameTable.free(t) }
+        guard s == .created || s == .exited || s == .blocked else { return }
+        let c = sched(t), from = sliceSched(t)                       // a slice is still out only if the kernel was stopped with the thread running
+        FrameTable.free(t); SchedContext.release(c)
+        if from != 0 { SchedContext.release(from) }
     }
 
     /// The state is read and written sequentially consistent: a kill stores its mark and then reads the state, a thread that blocks stores
@@ -47,8 +51,8 @@ enum Thread {
     private static let wClaim: UInt64 = 150, wStopLock: UInt64 = 151
     static func domain(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wDomain * 8) }
     static func sched(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wSched * 8) }
-    /// sched BIND: the thread's context from now on (the scheduler moves a queued thread; Scheduler.bind).
-    static func setSched(_ t: UInt64, _ s: UInt64) { Crucible.writeWord(t + wSched * 8, s) }
+    /// sched BIND: the thread's context from now on; returns the one before (Scheduler.bind counts both and moves a queued thread).
+    static func exchangeSched(_ t: UInt64, _ s: UInt64) -> UInt64 { unsafe NativeWorld.exchange(Crucible.pointer(t + wSched * 8), s, .seqCst) }
     static func next(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wNext * 8) }
     static func setNext(_ t: UInt64, _ v: UInt64) { Crucible.writeWord(t + wNext * 8, v) }
     static func prev(_ t: UInt64) -> UInt64 { Crucible.readWord(t + wPrev * 8) }
