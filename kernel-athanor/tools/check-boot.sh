@@ -11,10 +11,10 @@ qemu-system-aarch64 -M virt,gic-version=3 -accel tcg -cpu max -smp "$cores" -m 4
   -display none -monitor none -serial "file:$log" -no-reboot -kernel "$elf" >/dev/null 2>&1 &
 qpid=$!
 # Wait for the line the kernel prints once every core is up, or for the QEMU process to end.
-i=0
-while [ "$i" -lt $((limit * 10)) ]; do
+deadline=$((SECONDS + limit))                     # wall-clock seconds, not a count of sleeps
+while [ "$SECONDS" -lt "$deadline" ]; do
   grep -q "^athanor: $want cores online" "$log" && { echo "ok: athanor: $want cores online"; exit 0; }
   kill -0 "$qpid" 2>/dev/null || break
-  sleep 0.1; i=$((i + 1))
+  sleep 0.1
 done
 echo "FAIL: no 'athanor: $want cores online' in ${limit}s; console tail:"; tail -5 "$log"; exit 1

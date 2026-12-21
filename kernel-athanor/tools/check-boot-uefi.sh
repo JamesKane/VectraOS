@@ -17,6 +17,11 @@ while [ "${1:-}" = "--bootfs" ] || [ "${1:-}" = "--rsdp" ]; do
 done
 esp="$1"; edk2="$2"; cores="$3"; shift 3
 limit="${ATHANOR_BOOT_SECONDS:-120}"
+# The limit is wall-clock seconds from here, for every wait below (the subshells' too: they inherit SECONDS), so a boot that hangs ends by the
+# script's own deadline, its console kept and its CPUs dumped, before a harness's timeout of the same length would kill it. A count of 0.1 s
+# sleeps is not that: each pass also runs the pattern greps over a growing log, and a long boot's passes took several times their sleep.
+deadline=$((SECONDS + limit))
+in_time() { [ "$SECONDS" -lt "$deadline" ]; }
 here="$(cd "$(dirname "$0")" && pwd)"
 work="$(mktemp -d)"; log="$work/console.log"; qpid=""; replay="${ATHANOR_REPLAY:-}"
 trap '[ -z "${ATHANOR_KEEP_LOG:-}" ] || cp "$log" "$ATHANOR_KEEP_LOG" 2>/dev/null; [ -n "$qpid" ] && { kill "$qpid" 2>/dev/null; wait "$qpid" 2>/dev/null; }; [ -n "${ipid:-}" ] && kill "$ipid" 2>/dev/null; [ -n "${lpid:-}" ] && kill "$lpid" 2>/dev/null; kill $(jobs -p) 2>/dev/null; rm -rf "$work"' EXIT
@@ -63,8 +68,8 @@ qpid=$!
 # (events are queued by the device either way; nothing here is timed).
 # (ATHANOR_INPUT_TWICE=1: the guest boots again in the same QEMU, a warm boot: its inputprobe is answered too.)
 inject() {
-  local n=0 want="${1:-1}"
-  while [ "$n" -lt $((limit * 10)) ] && [ "$(tr -d '\r' <"$log" | grep -c "^athanor: inputprobe: ready$")" -lt "$want" ]; do sleep 0.1; n=$((n + 1)); done
+  local want="${1:-1}"
+  while in_time && [ "$(tr -d '\r' <"$log" | grep -c "^athanor: inputprobe: ready$")" -lt "$want" ]; do sleep 0.1; done
   [ -S "$work/qmp.sock" ] || return
   {
     echo '{"execute":"qmp_capabilities"}'; sleep 1
@@ -80,8 +85,7 @@ inject() {
 # ATHANOR_LINK_HOLDIN=1: the first session's input is a pipe that stays open and says nothing (a read of dev/cons waits).
 # ATHANOR_LINK_ENDS=1: the command ends the guest (reboot, poweroff), so the session's exit status is not judged. The session ends when the guest says how rc ended, so nothing here is timed.
 linkpump() {
-  local n=0
-  while [ "$n" -lt $((limit * 10)) ] && ! { tr -d '\r' <"$log" | grep -q "^athanor: linkd: ready$"; }; do sleep 0.1; n=$((n + 1)); done
+  while in_time && ! { tr -d '\r' <"$log" | grep -q "^athanor: linkd: ready$"; }; do sleep 0.1; done
   [ -S "$work/link.sock" ] || return
   [ -n "${ATHANOR_LINK_CMD:-}" ] || [ -n "${ATHANOR_LINK_VXUPDATE:-}" ] || return
   if [ -n "${ATHANOR_LINK_VXUPDATE:-}" ]; then
@@ -93,8 +97,8 @@ linkpump() {
     mkfifo "$work/hold"; exec 8<>"$work/hold"
     if [ -n "${ATHANOR_LINK_RELEASE_ON:-}" ]; then
       "${ATHANOR_VX:?}" cpu --socket "$work/link.sock" -r "${ATHANOR_LINK_ROOT:-/}" -c "$ATHANOR_LINK_CMD" >"$work/link.out" 2>"$work/link.err" <"$work/hold" 8>&- &
-      local fpid=$! k=0
-      while [ "$k" -lt $((limit * 10)) ] && ! { tr -d '\r' <"$log" | grep -Eq -- "$ATHANOR_LINK_RELEASE_ON"; }; do sleep 0.1; k=$((k + 1)); done
+      local fpid=$!
+      while in_time && ! { tr -d '\r' <"$log" | grep -Eq -- "$ATHANOR_LINK_RELEASE_ON"; }; do sleep 0.1; done
       printf '%s\n' "${ATHANOR_LINK_RELEASE_LINE:-}" >&8
       exec 8>&-
       wait "$fpid"
@@ -112,9 +116,9 @@ linkpump() {
       # `vx cpu`, the note `interrupt`); then the second line (ATHANOR_LINK_INPUT2) is sent, and the input ends. Nothing here is timed.
       mkfifo "$work/in2"; exec 9<>"$work/in2"
       "${ATHANOR_VX:?}" cpu --socket "$work/link.sock" -r "${ATHANOR_LINK_ROOT:-/}" >"$work/link2.out" 2>"$work/link2.err" <"$work/in2" 9>&- &
-      local cpid=$! m=0
+      local cpid=$!
       printf '%s\n' "$ATHANOR_LINK_INPUT" >&9
-      while [ "$m" -lt $((limit * 10)) ] && ! grep -qF "$ATHANOR_LINK_SIGINT_ON" "$work/link2.out" 2>/dev/null; do sleep 0.1; m=$((m + 1)); done
+      while in_time && ! grep -qF "$ATHANOR_LINK_SIGINT_ON" "$work/link2.out" 2>/dev/null; do sleep 0.1; done
       kill -INT "$cpid" 2>/dev/null
       printf '%s\n' "${ATHANOR_LINK_INPUT2:-}" >&9
       exec 9>&-
@@ -132,8 +136,8 @@ lpid=$!
 # The `qemu:` lines a program prints on the console are commands for the host (the desktop-test presses keys and moves the pointer this way): each is
 # turned into QMP events as it appears. Nothing here is timed: a command is sent when its line has been read, in order.
 pump() {
-  local n=0 sock="$work/qmp.sock"
-  while [ "$n" -lt $((limit * 10)) ] && ! { tr -d '\r' <"$log" | grep -q "^athanor: radharc: serving$"; }; do sleep 0.1; n=$((n + 1)); done
+  local sock="$work/qmp.sock"
+  while in_time && ! { tr -d '\r' <"$log" | grep -q "^athanor: radharc: serving$"; }; do sleep 0.1; done
   [ -S "$sock" ] || return
   mkfifo "$work/q"
   nc -U "$sock" <"$work/q" >/dev/null 2>&1 &
@@ -194,8 +198,7 @@ all_found() {
     [ "$(tr -d '\r' <"$log" | grep -Ec -- "$p")" -ge "$n" ] || return 1
   done
 }
-i=0
-while [ "$i" -lt $((limit * 10)) ]; do
+while in_time; do
   if all_found "$@"; then
     if [ -n "$rsdp" ]; then
       l=$(tr -d '\r' <"$log" | sed -n 's/^acpi: RSDP 0x\([0-9a-f]*\),.*/\1/p' | head -1)
@@ -204,11 +207,11 @@ while [ "$i" -lt $((limit * 10)) ]; do
     fi
     # ATHANOR_EXPECT_EXIT=1: the guest asked firmware to reset or power off, and QEMU (-no-reboot) must have ended by itself.
     if [ -n "${ATHANOR_EXPECT_EXIT:-}" ]; then
-      n=0; while kill -0 "$qpid" 2>/dev/null && [ "$n" -lt $((limit * 10)) ]; do sleep 0.1; n=$((n + 1)); done
+      while kill -0 "$qpid" 2>/dev/null && in_time; do sleep 0.1; done
       kill -0 "$qpid" 2>/dev/null && { echo "FAIL: the guest asked firmware to reset, and QEMU is still running"; exit 1; }
     fi
     if [ -n "${ATHANOR_LINK_EXPECT:-}" ]; then
-      n=0; while [ ! -f "$work/link.done" ] && [ "$n" -lt $((limit * 10)) ]; do sleep 0.1; n=$((n + 1)); done
+      while [ ! -f "$work/link.done" ] && in_time; do sleep 0.1; done
       { [ "$(cat "$work/link.first" 2>/dev/null)" = 0 ] || [ -n "${ATHANOR_LINK_ENDS:-}" ]; } && grep -qF "$ATHANOR_LINK_EXPECT" "$work/link.out" 2>/dev/null || { echo "FAIL: the cpu session over the console link did not run: $(cat "$work/link.err" 2>/dev/null | head -2) out: $(head -c 3000 "$work/link.out" 2>/dev/null)"; tr -d "\r" <"$log" | grep -E "^athanor: (blkd|taisced|fatfs|launcher|update|linkd)" | tail -20; exit 1; }
       [ -z "${ATHANOR_LINK_ALSO:-}" ] || grep -qF "$ATHANOR_LINK_ALSO" "$work/link.out" 2>/dev/null || { echo "FAIL: the cpu session's output lacks '$ATHANOR_LINK_ALSO': $(head -c 1500 "$work/link.out" | tr '\n' '|')"; exit 1; }
       [ -z "${ATHANOR_LINK_ALSO2:-}" ] || grep -qF "$ATHANOR_LINK_ALSO2" "$work/link.out" 2>/dev/null || { echo "FAIL: the cpu session's output lacks '$ATHANOR_LINK_ALSO2': $(head -c 1500 "$work/link.out" | tr '\n' '|')"; exit 1; }
@@ -235,14 +238,15 @@ while [ "$i" -lt $((limit * 10)) ]; do
     echo "ok: $*"; exit 0
   fi
   kill -0 "$qpid" 2>/dev/null || break
-  sleep 0.1; i=$((i + 1))
+  sleep 0.1
 done
 [ -f "$work/link.err" ] && { echo "link out: $(head -c 30000 "$work/link.out" 2>/dev/null | tr "\n" "|")"; echo "link err: $(head -c 30000 "$work/link.err" | tr "\n" "|")"; }
 echo "FAIL: not every pattern appeared in ${limit}s; missing:"
 for p in "$@"; do
   case "$p" in
     all:*) tr -d '\r' <"$log" | grep -E -- "${p#all:}" | every_number_is_cores || echo "  $p (every number $cores): $(tr -d '\r' <"$log" | grep -E -- "${p#all:}" | head -1)" ;;
-    *) tr -d '\r' <"$log" | grep -Eq -- "${p#2x:}" || echo "  $p" ;;
+    2x:*) c=$(tr -d '\r' <"$log" | grep -Ec -- "${p#2x:}"); [ "$c" -ge 2 ] || echo "  $p (seen $c times)" ;;
+    *) tr -d '\r' <"$log" | grep -Eq -- "$p" || echo "  $p" ;;
   esac
 done
 [ -z "$qpid" ] || kill -0 "$qpid" 2>/dev/null || echo "  (QEMU had exited)"

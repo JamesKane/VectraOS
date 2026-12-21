@@ -19,7 +19,8 @@ public func kernelTrap(_ frame: UInt64) {
     warmCheck()                                                                       // a warm boot asked for: this core halts, or (core 0) becomes the new kernel
     if vector == Crucible.shootdownVector { Crucible.serviceFlush(); Crucible.endOfInterrupt(); return }
     if vector == Crucible.kickVector {                                               // in the kernel it woke the core, and what it was for is in memory;
-        Crucible.endOfInterrupt()                                                     // in a thread the kernel looks again at what runs here
+        if lapicHold == 1 { lapicHold = 2; return }                                   // lapicSelfTest's: left in service, with no end of interrupt
+        Crucible.endOfInterrupt()                                                    // in a thread the kernel looks again at what runs here
         if abiMode == 3, Crucible.readWord(frame + 18 * 8) & 3 != 0 { threadTrap(frame, vector: vector) }
         return
     }
