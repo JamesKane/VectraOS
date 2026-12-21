@@ -25,7 +25,7 @@ Each call takes the next value of a 64-bit counter, so no two calls return the s
 
 # SEE ALSO
 
-ath-intro(2), boot(7)
+ath-intro(2), ath-lease(2)
 
 # DIAGNOSTICS
 
