@@ -1,8 +1,8 @@
 page ath-signal 2
-summary Athanor signals and wait sets
-names ath-signal signal_create signal_raise signal_wait waitset_create waitset_watch waitset_wait
+summary Athanor signals, doorbells and wait sets
+names ath-signal signal_create signal_raise signal_wait doorbell waitset_create waitset_watch waitset_wait
 src kernel-athanor/kernel/include/athanor/abi.h
-keys athanor signal wait set raise bits event watch
+keys athanor signal doorbell ring peer gone wait set raise bits event watch
 lang c
 
 # SYNOPSIS
@@ -11,6 +11,8 @@ lang c
 signal_create() -> handle
 signal_raise(signal, bits)
 signal_wait(signal, mask, deadline) -> bits
+doorbell(0 CREATE, signal, ring bits, gone bits) -> handle
+doorbell(1 RING, doorbell)
 waitset_create(0) -> handle
 waitset_watch(set, source, mask, cookie)
 waitset_wait(set, buffer, capacity, deadline) -> count
@@ -21,6 +23,13 @@ waitset_wait(set, buffer, capacity, deadline) -> count
 A Signal is a word of 64 bits.
 `signal_raise` sets bits (it needs RAISE); `signal_wait` waits until any bit of the mask is set and returns the bits it took, clearing them (it needs WAIT).
 A deadline is absolute nanoseconds: 0 is none, and 1, always past, polls and answers `ATH_WOULD_BLOCK`.
+
+A Doorbell raises fixed bits on one Signal, and tells the Signal when its last holder has gone.
+`doorbell` operation 0 CREATE makes one on a signal the caller has MANAGE on, with the bits it rings (not 0) and the bits that say it has gone (apart from those; 0 for none); the handle has GRANT, INSPECT and RING.
+Operation 1 RING raises its ring bits on the signal (it needs RING) and nothing else, so one signal can serve up to 64 peers, each ringing its own bit, and the waiter learns who rang from the bits it takes.
+A doorbell ends when its last handle closes, by `cap_close` or by the end of the domain that held it, and its gone bits are then raised on the signal: a side asleep on the signal wakes and sees that its peer has gone.
+The maker hands the doorbell to its peer (a message copies the handle) and closes its own; while the maker holds one, the peer's end raises nothing.
+Once the signal has ended, RING answers `ATH_REVOKED` and the doorbell's end raises nothing.
 
 A Wait_Set waits on many sources at once.
 `waitset_watch` adds a source with a mask and a cookie, or removes it with mask 0.
@@ -38,6 +47,7 @@ Each call returns one of these statuses (`ATH_OK` when it worked):
 - `signal_create`: `ATH_OK`, `ATH_NO_MEMORY`
 - `signal_raise`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_REVOKED`, `ATH_LIMIT`
 - `signal_wait`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_WOULD_BLOCK`, `ATH_TIMED_OUT`, `ATH_REVOKED`, `ATH_LIMIT`
+- `doorbell`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_NO_MEMORY`, `ATH_REVOKED`, `ATH_LIMIT`
 - `waitset_create`: `ATH_OK`, `ATH_NO_MEMORY`
 - `waitset_watch`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_REVOKED`, `ATH_LIMIT`
 - `waitset_wait`: `ATH_OK`, `ATH_BAD_HANDLE`, `ATH_NO_RIGHTS`, `ATH_INVALID`, `ATH_WOULD_BLOCK`, `ATH_BUSY`, `ATH_TIMED_OUT`, `ATH_REVOKED`, `ATH_LIMIT`
