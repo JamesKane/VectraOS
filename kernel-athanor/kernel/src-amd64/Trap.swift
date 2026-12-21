@@ -3,6 +3,7 @@
 import KernelC
 
 func unexpectedTrap(_ frame: UInt64) -> Never {
+    arch_set_cr3(arch_boot_pml4())                                                    // the report does not depend on the address space that may be what broke
     console {
         putsRaw("athanor: PANIC: unexpected trap, vector "); putDecRaw(Crucible.readWord(frame + 15 * 8)); putsRaw(", error "); putHexRaw(Crucible.readWord(frame + 16 * 8))
         putsRaw(", rip "); putHexRaw(Crucible.readWord(frame + 17 * 8)); putsRaw(", cs "); putHexRaw(Crucible.readWord(frame + 18 * 8))

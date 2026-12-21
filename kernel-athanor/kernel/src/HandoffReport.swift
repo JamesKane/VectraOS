@@ -79,7 +79,8 @@ func frameTableExercise(free: UInt64) -> (ok: Bool, zeroed: Bool, taken: UInt64)
 #endif
 
 /// `athanor.panic=fatal` or `athanor.panic=fault` on the command line: the kernel panics at the end of its own start, to show what a panic says and does
-/// (a message and a halt, or the machine off for `fatal`). A boot without the word does nothing here.
+/// (a message and a halt, or the machine off for `fatal`); on arm64 `athanor.panic=stack` faults with no stack to report on. A boot without the
+/// word does nothing here.
 func panicTest() {
     guard !previousPanicked, let h = HandoffSummary.read(), h.cmdline != 0 else { return }       // a panic's record means the test has been run
     let want: StaticString = "athanor.panic="
@@ -95,6 +96,9 @@ func panicTest() {
                 _ = Crucible.firmware(2, 0, 0)
                 arch_halt()
             }
+#if arch(arm64)
+            if HandoffSummary.byte(h.cmdline + at + n) == UInt8(ascii: "s") { arch_panic_without_stack() }
+#endif
             Crucible.writeWord(0x7000_0000_0000, 1)    // a store far outside everything the kernel maps
         }
         at += 1
