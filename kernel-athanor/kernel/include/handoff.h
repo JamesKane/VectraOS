@@ -14,6 +14,9 @@
 //   machine, as arm64's: PSCI).
 //   42 the firmware's clock when the loader read it, seconds since 1970-01-01 UTC (0: none) and 43 the counter at that read.
 //   44 the count of warm boots (0 from a loader; the kernel's warm boot adds one), 45 the GIC ITS's base (arm64, the MADT's first; 0: none, and no message interrupts).
+//   46 the IORT's root complex mappings' physical address (arm64; 0: no IORT, or none in it, and the ITS DeviceID is the requester id), always
+//   RAM_BASE + 0x7f000, after the range table's room, and 47 their count, at most 128: four words each, segment | single << 32 | reaches << 33
+//   (the run's ITS group lists word 45's ITS), input base | last << 32, output base | the group's first ITS id << 32, 0 (kernel/core/MessageIds.swift).
 // RAM_BASE and USER_PA come from the build (tools/build-kernel.sh).
 #pragma once
 #define HANDOFF (RAM_BASE + 0x10000)

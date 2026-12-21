@@ -1,8 +1,8 @@
 // The GICv3 ITS (the GICv3/v4 architecture specification, IHI 0069, chapters 5 and 6): message interrupts on arm64. A device writes an
 // EventID to GITS_TRANSLATER; the ITS turns (DeviceID, EventID) into an LPI through the device's interrupt translation table (ITT) and
-// delivers it to a collection, one per core. The DeviceID is the PCI requester id (QEMU virt's IORT maps it one to one; the kernel reads no
-// IORT). EventIDs are the Lines' message keys less 1024, global, so an LPI (8192 + event) names one line whatever device sent it, and each
-// device's ITT covers all 256 events.
+// delivers it to a collection, one per core. The DeviceID is the one the IORT gives the PCI requester id (`MessageIds`, from the loader's
+// reading of it), or the requester id itself on a machine with no IORT. EventIDs are the Lines' message keys less 1024, global, so an
+// LPI (8192 + event) names one line whatever device sent it, and each device's ITT covers all 256 events.
 //
 // The boot core sets it up once for every core (`itsBoot`), before anything counts frames: the tables are the kernel's for its life (a
 // redistributor's EnableLPIs need not clear once set, so its tables cannot safely be given back). Commands run under the Lines lock with
@@ -95,6 +95,10 @@ func itsBoot() {
         putsRaw("athanor: its at "); putHexRaw(base); putsRaw(": a collection for each of "); putDecRaw(min(coresOnline, 16))
         putsRaw(" cores, device ids below "); putDecRaw(unsafe itsDeviceIds); putsRaw(", events "); putDecRaw(itsEvents); putsRaw("\n")
     }
+    console {
+        if MessageIds.fromIort { putsRaw("athanor: its: deviceid via IORT, "); putDecRaw(MessageIds.entries); putsRaw(" root complex mappings\n") }
+        else { putsRaw("athanor: its: deviceid is the requester id (no IORT root complex)\n") }
+    }
 }
 
 /// One command into the queue (the queue drains after each batch, so it is never full).
@@ -137,43 +141,43 @@ private func itsSetConfig(_ event: UInt64, enabled: Bool) {
     Crucible.cleanToMemory(at, 8)
 }
 
-/// Event `key - 1024` of device `requester` to core `core`'s collection, its LPI enabled (MAPD the first time, MAPTI, INV, SYNC). The Lines lock is held.
-func itsMap(requester: UInt64, key: UInt64, core: Int) -> (status: Status, address: UInt64, data: UInt64) {
+/// Event `key - 1024` of ITS DeviceID `device` (`MessageIds`) to core `core`'s collection, its LPI enabled (MAPD the first time, MAPTI, INV, SYNC). The Lines lock is held.
+func itsMap(deviceId device: UInt64, key: UInt64, core: Int) -> (status: Status, address: UInt64, data: UInt64) {
     guard itsReady else { return (.unsupported, 0, 0) }
-    guard key >= 1024, key < 1024 + itsEvents, core >= 0, UInt64(core) < min(coresOnline, 16), unsafe requester < itsDeviceIds else { return (.unsupported, 0, 0) }
+    guard key >= 1024, key < 1024 + itsEvents, core >= 0, UInt64(core) < min(coresOnline, 16), unsafe device < itsDeviceIds else { return (.unsupported, 0, 0) }
     let event = key - 1024
-    var d = itsDevice(requester)
+    var d = itsDevice(device)
     if d == nil {
         var i: UInt64 = 0
         while i < itsMaxDevices, stateWord(itsDeviceFrom + i * 3) != 0 { i += 1 }
         guard i < itsMaxDevices else { return (.limit, 0, 0) }
         guard let itt = FrameTable.alloc() else { return (.noMemory, 0, 0) }
         Crucible.cleanToMemory(itt, 4096)
-        guard itsCommand(0x08 | requester << 32, 7, 1 << 63 | itt), itsSync(UInt64(core)) else { FrameTable.free(itt); return (.unsupported, 0, 0) }   // MAPD: 8 event bits
-        setStateWord(itsDeviceFrom + i * 3, requester + 1); setStateWord(itsDeviceFrom + i * 3 + 1, itt); setStateWord(itsDeviceFrom + i * 3 + 2, 0)
+        guard itsCommand(0x08 | device << 32, 7, 1 << 63 | itt), itsSync(UInt64(core)) else { FrameTable.free(itt); return (.unsupported, 0, 0) }   // MAPD: 8 event bits
+        setStateWord(itsDeviceFrom + i * 3, device + 1); setStateWord(itsDeviceFrom + i * 3 + 1, itt); setStateWord(itsDeviceFrom + i * 3 + 2, 0)
         d = i
     }
     guard let dev = d else { return (.unsupported, 0, 0) }
     itsSetConfig(event, enabled: true)
-    guard itsCommand(0x0a | requester << 32, event | (itsFirstLpi + event) << 32, UInt64(core)),       // MAPTI
-          itsCommand(0x0c | requester << 32, event, 0),                                              // INV
+    guard itsCommand(0x0a | device << 32, event | (itsFirstLpi + event) << 32, UInt64(core)),       // MAPTI
+          itsCommand(0x0c | device << 32, event, 0),                                              // INV
           itsSync(UInt64(core)) else { itsSetConfig(event, enabled: false); return (.unsupported, 0, 0) }
     setStateWord(itsDeviceFrom + dev * 3 + 2, stateWord(itsDeviceFrom + dev * 3 + 2) + 1)
     return (.ok, unsafe itsBase + 0x1_0040, event)                                          // GITS_TRANSLATER
 }
 
 /// Undoes `itsMap`: the LPI off, the event discarded; the device's last event gone, the device unmapped and its ITT given back. The Lines lock is held.
-func itsUnmap(requester: UInt64, key: UInt64) {
-    guard unsafe itsBase != 0, key >= 1024, key < 1024 + itsEvents, let dev = itsDevice(requester) else { return }
+func itsUnmap(deviceId device: UInt64, key: UInt64) {
+    guard unsafe itsBase != 0, key >= 1024, key < 1024 + itsEvents, let dev = itsDevice(device) else { return }
     let event = key - 1024
     itsSetConfig(event, enabled: false)
-    _ = itsCommand(0x0f | requester << 32, event, 0)                                       // DISCARD
+    _ = itsCommand(0x0f | device << 32, event, 0)                                       // DISCARD
     _ = itsSync(0)
     let left = stateWord(itsDeviceFrom + dev * 3 + 2) &- 1
     setStateWord(itsDeviceFrom + dev * 3 + 2, left)
     guard left == 0 else { return }
     let itt = stateWord(itsDeviceFrom + dev * 3 + 1)
-    let unmapped = itsCommand(0x08 | requester << 32, 0, 0) && itsSync(0)                    // MAPD, not valid
+    let unmapped = itsCommand(0x08 | device << 32, 0, 0) && itsSync(0)                    // MAPD, not valid
     setStateWord(itsDeviceFrom + dev * 3, 0); setStateWord(itsDeviceFrom + dev * 3 + 1, 0)
     if unmapped { FrameTable.free(itt) }                                                    // an ITS that refused may still read it: kept
 }

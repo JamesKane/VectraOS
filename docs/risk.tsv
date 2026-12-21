@@ -28,6 +28,7 @@ tools/qemu.sh	all	-	athanor-uefi-boot	-
 tools/peer-bench/	all	-	-	-
 lib/handoff/	all	-	athanor-uefi-boot	-
 lib/pagetables/	all	-	athanor-uefi-boot	-
+lib/acpi/	all	AcpiRootTests	athanor-uefi-boot	-
 lib/rt/	all	-	athanor-uefi-boot	-
 user/include/	all	AbiTests	athanor-uefi-boot	-
 user/userboot/	all	-	athanor-uefi-boot	-

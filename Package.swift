@@ -847,6 +847,10 @@ let package = Package(
     // The flattened devicetree, read in place (lib/fdt, D154): the
     // loader's, and DtAcpi's.
     .target(name: "Fdt", path: "lib/fdt/Fdt", swiftSettings: tier0),
+    // The ACPI root and the IORT walk (lib/acpi): the loader's, which
+    // passes the kernel the ITS DeviceIDs of PCI requester ids.
+    .target(name: "AcpiRoot", path: "lib/acpi/AcpiRoot", swiftSettings: tier0),
+    .testTarget(name: "AcpiRootTests", dependencies: ["AcpiRoot"], path: "lib/acpi/tests"),
     // ACPI tables from a devicetree (lib/dtacpi, D51): the loader's, for
     // RISC-V firmware that gives only a DT. Its tests walk the tables
     // with the ACPI bus driver's parser.

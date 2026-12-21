@@ -172,6 +172,7 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
                    "^athanor: EL0 address space: kernel sees 0x0*abc and 0x0*777, untouched pages absent, read-only page 0x0*, 2 faults refused, 0 frames leaked$"
                    "^athanor: threads: 8 of 8 checks passed, preempted yes, 1 exits, 1 fault kill, 0 frames leaked$"
                    "^athanor: its at 0x0*8080000: a collection for each of [0-9]+ cores, device ids below [0-9]+, events 256$"
+                   "^athanor: its: deviceid via IORT, [0-9]+ root complex mappings$"
                    "^athanor: userboot: athanor/userboot is [0-9]+ bytes, [0-9]+ segments, entry 0x0*2000010[0-9a-f]+$"
                    "^athanor: userboot runs in its own domain, loaded from bootfs$"
                    "^athanor: userboot: a fault became a call and its thread resumed at the recovery address$"
