@@ -583,6 +583,16 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   and a severed child returns its budget and severs what was derived from it. Open: every root lease holds all 252 vectors. Full
   `vx test arm64 amd64` at 5a14ce7f: green, 126 s and 120 s.
 
+- 2026-12-21: first board runs of Athanor on the Orange Pi 6 Plus (reboot image). At 5a14ce7f the loader, kernel, 12 cores, the ITS
+  with IORT DeviceIDs, every kernel self-check and all of userboot passed, then hwprobe stalled the board reading ECAM bus 0: the Sky1's
+  MCFG has four allocations at 0x20000000 (buses 48-79, 96-127, 144-175, 192-255) and a config read outside them never completes. Fixed
+  (4274c83b): one MCFG reader (`user/pci/Ecam.swift`) walks every allocation within its bus range and follows bridges (device 0 only below
+  a root or downstream port); a requester id carries its bus; QEMU-only probes print `skipped, no <device>` when the walk finds none, and
+  a QEMU boot printing one fails; taisced and linkd end cleanly without their devices, and the launcher answers `stale` on a service that
+  ended before answering. New test `athanor-uefi-boot-novirtio` (NVMe ESP, no virtio, no edu). Board run at 71b68243: passed (conformance
+  118/118, smpstress 67/67, GOP framebuffer 1920x1080, launcher reboots to FreeBSD). Full `vx test arm64 amd64` at 4274c83b: green, 126 s
+  and 121 s. Open: no board drivers (NVMe, RTL8126); a root lease can window an undecoded hole whose access stalls the machine.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
