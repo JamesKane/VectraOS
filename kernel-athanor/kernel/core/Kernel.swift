@@ -178,9 +178,10 @@ enum Kernel {
 
     private static func end(_ core: Int, _ t: UInt64, _ frame: UInt64, code: UInt64) -> Resume {
         count(32)
+        let d = Thread.domain(t)                                                                  // before it is marked exited: its record may go then
         Thread.setExit(t, code)
         Scheduler.leave(core, requeue: false, as: .exited, ticks: Thread.slice(t))
-        Crucible.activateBoot(); Threads.ended(t)
+        Crucible.activateBoot(); Threads.ended(in: d)
         return switchTo(core, frame: frame)
     }
 

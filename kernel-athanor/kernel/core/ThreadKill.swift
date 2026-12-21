@@ -13,7 +13,7 @@ enum Threads {
         Thread.setKilled(t)                                                          // then the state: sequentially consistent (Thread.state)
         switch Thread.state(t) {
         case .created:
-            if Thread.claim(t) { Thread.setState(t, .exited); ended(t) }             // else a start took it first: it is queued, discarded when picked
+            if Thread.claim(t) { let d = Thread.domain(t); Thread.setState(t, .exited); ended(in: d) }             // else a start took it first: it is queued, discarded when picked
         case .exited, .ready:
             break                                                                    // ready: discarded when picked
         case .running:
@@ -31,9 +31,9 @@ enum Threads {
         _ = Scheduler.wake(t)                                                        // false if it was woken already: it is on a queue then
     }
 
-    /// `t` has ended (exited, or discarded): its domain loses a thread, and the last one of a dying domain reaps it.
-    static func ended(_ t: UInt64) {
-        let d = Thread.domain(t)
+    /// A thread of domain `d` has ended (exited, or discarded): the domain loses a thread, and the last one of a dying domain reaps it. The caller
+    /// read `d` before it marked the thread exited: from then on the sweep of the domain that made the thread may free its record.
+    static func ended(in d: UInt64) {
         if Domain.threadEnded(d) { Domain.reap(d) }
     }
 }

@@ -77,7 +77,10 @@ extension Crucible {
         return true
     }
 
+    /// What a test makes happen while a page is being unmapped (on the machine: what another core does while this one waits for its shootdown). Runs once.
+    nonisolated(unsafe) static var duringUnmap: (() -> Void)? = nil
     static func unmap(_ root: UInt64, _ va: UInt64) -> UInt64? {
+        if let f = unsafe duringUnmap { unsafe duringUnmap = nil; f() }
         guard let e = unsafe spaces[root]?[va] else { return nil }
         unsafe spaces[root]![va] = nil
         return e.0

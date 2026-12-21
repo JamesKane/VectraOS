@@ -152,8 +152,9 @@ enum Scheduler {
             let t = unlinkFirst(r, l)
             Thread.setState(t, .running)                                                  // stored before the mark is read: a kill after this kicks the core
             if Thread.killed(t) {                                                         // ended by a kill while it waited its turn: never runs
+                let d = Thread.domain(t)                                                  // before it is marked: an exited thread's record may go
                 Thread.setState(t, .exited); unlock(r)
-                Crucible.activateBoot(); Threads.ended(t)
+                Crucible.activateBoot(); Threads.ended(in: d)
                 lock(r); continue
             }
             if Thread.stopCount(t) > 0 {                                                  // a debugger holds it: parked until the last resume
@@ -226,6 +227,8 @@ enum Scheduler {
         let t = Crucible.readWord(r + wCurrent * 8)
         Crucible.writeWord(r + wCurrent * 8, 0)
         Crucible.writeWord(r + wTicks * 8, Crucible.readWord(r + wTicks * 8) + ticks)
+        // The context the slice came from (a BIND may have moved the thread), read before the state is stored: an exited thread's record may go.
+        let from = t == 0 ? 0 : Thread.sliceSched(t), sched = t == 0 ? 0 : from != 0 ? from : Thread.sched(t), slice = t == 0 ? 0 : Thread.slice(t)
         if t != 0, !requeue {                                     // under the lock, so a wake that follows sees it
             if end == .blocked { Thread.nextWait(t); Thread.unclaim(t) }              // the claim is free before the state says blocked: one waker takes it
             Thread.setState(t, end)
@@ -233,8 +236,7 @@ enum Scheduler {
         unlock(r)
         guard t != 0 else { return }
         if end != .exited { Crucible.saveFP(Thread.fpArea(t)) }                           // the registers are still the thread's: the kernel uses none
-        let from = Thread.sliceSched(t)                                                   // the context the slice came from (a BIND may have moved it)
-        SchedContext.endRun(from != 0 ? from : Thread.sched(t), slice: Thread.slice(t), used: ticks)
+        SchedContext.endRun(sched, slice: slice, used: ticks)
         if requeue { enqueue(t, on: core) }
     }
 
