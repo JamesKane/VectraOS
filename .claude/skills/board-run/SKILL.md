@@ -27,7 +27,8 @@ in input attachments).
    symlink before configuring: a tree configured without it builds an
    image with no firmware, and the GPU and VPU checks fail for that.
 
-2. Run it with `run_in_background`, then wait on the log's last line:
+2. Run it with `run_in_background`, and wait for its completion
+   notification:
 
        BOARD_TAG=<branch> .claude/skills/board-run/board-run.sh build/arm64/esp-board LOG [BACKUP_NAME]
 
@@ -59,10 +60,13 @@ in input attachments).
 
 - **Address.** The board is `root@opi6plus`, with
   `-o HostKeyAlias=192.168.0.19`. FreeBSD takes its address by DHCP, and
-  the lease changes across boots (.19, .32, .16); the router's DNS
-  follows it by name. A board that doesn't answer at an old address may
+  the lease changes across boots; the router's DNS usually follows it
+  by name. A board that doesn't answer at an old address may
   be up at a new one: look it up (`dscacheutil -q host -a name opi6plus`)
-  before calling it hung. On 2026-12-04 the name stopped resolving at all (`dscacheutil` gave nothing) while the board was up at .16 for hours, so three runs said `no-board` for a board that was fine: if the name gives nothing, try the last addresses with the alias (`BOARD=root@192.168.0.16`), or ask the owner, before calling it hung. The host key is the install's from .19, kept
+  before calling it hung. The name can stop
+  resolving while the board is up, and the run then says `no-board`: try
+  its last known addresses with the alias (`BOARD=root@<address>`), or ask
+  the owner. The host key is the install's from .19, kept
   through the alias; a different FreeBSD once answered at .32 with other
   keys, so never connect without the alias. `BOARD` and `BOARD_ALIAS`
   override both.

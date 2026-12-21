@@ -96,10 +96,9 @@ CMake/Ninja builds the images, with one tree per arch under `build/<arch>/`.
   for every four host CPUs), one arch after another. No arch's run may
   take over 5 minutes on a local, quiet machine (a shared build server's
   times aren't judged); a check that flakes is removed, not retried.
-- rv64's suite is back in `vx test` and `vx ci` (2026-10-25), with tier
-  1 there (llvm 0005 to 0007). During a milestone, leave it out:
-  `vx test --changed amd64 arm64`; rv64 runs at the milestone's exit
-  (owner, 2026-10-30), unless a change is rv64's own. Its QEMU rows in docs/hardware stay
+- During a milestone, leave rv64 out: `vx test --changed amd64 arm64`.
+  It runs at the milestone's exit (owner, 2026-10-30), unless a change is
+  rv64's own. Its QEMU rows in docs/hardware stay
   experimental until its board (V6b).
 - `vx bench` boots the release's board image on the Orange Pi 6 Plus
   (the only test hardware) and judges against `bench/history/sky1.tsv`,
@@ -111,76 +110,38 @@ CMake/Ninja builds the images, with one tree per arch under `build/<arch>/`.
 
 ## Status
 
-V0 is done (2026-10-15). V1's work is done: 91 syscalls, the audit's
-target (`docs/syscall-audit.md`, D20-D38), the hot calls batched
-(D39-D42), the one ring in Swift and `ring.h` with RingCheck (D43), ports
-and the debuglog as rings (D38, D44). V2 is under way. Done: the one ABI,
-the floor, Sys, the libc, ld, the trace, the control plane (IPC, Node
-with bulk rings, the launcher), time (but for two RTCs) and the
-environment as /env (D81). Begun: tier 1 (amd64, arm64 and rv64), and byte
-streams (the ring's byte-stream mode, stdio, FDIO, rc and its
-commands, which an audit against 9front found
-far from complete), and drivers (D74:
-ACPI, PCI, devmgr with edu's DMA through each IOMMU, virtio, virtio-input and
-kbdfs's /dev/kbd and /dev/cons, D83:
-item 7's exit met). Done: the console and the plumber (item 8, D85), and the manual (item 9, D86). V2's exit test `cat /svc/*/status` passes, run by
-rc. V3, the bring-up link, is done on amd64 and arm64 (2026-10-18): cpu
-and `vx cpu` with the terminal's files and /net, warm boot and `vx
-remote boot`, the link on rings (D103), `trace` (D102); rv64's waits
-for tier 1 there. V4, Taisce on disk, is done (2026-10-18): the block
-class and virtio-blk (D106), /data a Taisce volume on a virtio disk
-across reboots, its queries, live queries and mapped files, and the
-file budgets judged (D105). V5, the desktop, is done on amd64 and arm64
-(2026-10-22, D107-D123): Radharc, the SDK and Kit, rio and vt, the shell,
-the themes, the GPU through Venus, the guide and hot reload, its exit
-budgets judged under KVM (boot-rio-kvm), `reload.module_10k` missed and
-accepted. Tier 1 programs are linked against shared libraries in
-bootfs's `lib/` (D124, 2026-10-23), bound by the process that starts
-them (linkmap(6)); FDIO stays in each program, with the libc.
-V6, the Orange Pi 6 Plus, is done (2026-10-29): the native suite and
-V3's link pass on the board, Taisce on its NVMe, and the desktop on
-its display (linlon(3) and dptx(3): scan-out through the display SMMU,
-EDID, hotplug, modes and link rates, D146; the desk follows a mode,
-D147); four items were moved out by the owner (the roadmap's V6).
-V7, the edge, is done (2026-10-30): 9gate toward Linux and 9front,
-`cpu -h`, 9P2000.vx, the swarm (D152) and Taisce's S2 (D153: snapshots,
-send and receive, encrypted volumes unlocked by passphrase or a swarm
-member); the LAN bulk read was accepted below its budget.
-V6f, the Orange Pi 6 Plus feature complete (the owner, 2026-11-20; the
-roadmap's V6f), is done (2026-12-08), closed by the owner with one
-budget open (`gl.glmark2.shadow`, 1% over its limit). What its items left
-moved to V6h, usability from daily driving. Its
-drivers are written from chinese-wall's functional specs
-(`../chinese-wall/specs`) and permissive sources (Mesa's MIT files,
-FreeBSD, AbyssBSD, public documents), each file's licence checked; never
-from GPL source (Linux, and any GPL or LGPL file), which only the wall
-reads (the owner, 2026-12-01; `../chinese-wall/README.md`).
-Where it stands, and what is open on the board, is the notebook's
-"Handoff, 2026-12-04" (`docs/boards/orangepi-6-plus/README.md`); the
-logging work of D209 is in beside it (all 9 slices, 2026-12-05).
-Beside it, V6g (the owner, 2026-11-28): VectraOS installed on the
-board from a USB stick, beside what is on the NVMe, with its own boot
-entry, applications from the desktop on the GPU, and TLS 1.3 brought
-ahead of V10, ready for the native applications (the roadmap's V6g).
-V6b, the Orange Pi RV2, is paused: where it stands and what is open
-are in its notebook's "Handoff, 2026-11-02"
-(`docs/boards/orangepi-rv2/README.md`).
-`docs/roadmap.md` opens with where things stand; keep
-it current.
+`docs/roadmap.md` opens with where things stand; read it before planning
+work, and keep it current. This section holds only what constrains work
+here.
 
-Milestones run in order, and each puts the next one's dependencies in
-place. Board bring-up (V6) waits for V3, the bring-up link (cpu and
-warm boot), and for Taisce on disk (V4) and the desktop (V5), both
-finished in QEMU (D76). The first board is the Orange Pi 6 Plus (CIX Sky1, D69,
-`docs/boards/orangepi-6-plus/`); the Q8B moved to V8, whose CDSP and
-Adreno need it. The rv64 board, the Orange Pi RV2 (Ky X1 = SpacemiT K1,
-RVA22 as rv64's baseline), follows as V6b (D51,
-`docs/boards/orangepi-rv2/`), and the AMD tower as amd64's first board,
-V6c (`docs/boards/pc-7900x/`). amd64's baseline is the 2013 Mac Pro's
-Ivy Bridge (`-march=ivybridge`: AVX, no AVX2 or FMA; D52); arm64's is
-the Q8B's, `armv8.2-a+fp16+dotprod+rcpc`, which the CIX Sky1 also
-meets (D53). See `docs/roadmap.md`. What runs where, and at what level
-(research to supported), is `docs/hardware/` (D66).
+- **The kernel is being replaced by Athanor** on branch `athanor`
+  (`docs/athanor-rework-scope.md` §12). Main stays on Croi until that
+  branch's exit run.
+- **V0 to V7 and V6f are done.** What V6f left is in V6h, usability from
+  daily driving. V6b, the Orange Pi RV2, is paused: its notebook's
+  "Handoff, 2026-11-02" (`docs/boards/orangepi-rv2/README.md`) says where.
+- **Driver sources.** The Orange Pi 6 Plus's drivers are written from
+  chinese-wall's functional specs (`../chinese-wall/specs`) and permissive
+  sources (Mesa's MIT files, FreeBSD, AbyssBSD, public documents), each
+  file's licence checked; never from GPL source (Linux, and any GPL or
+  LGPL file), which only the wall reads (the owner, 2026-12-01;
+  `../chinese-wall/README.md`).
+- **Tier 1 programs** are linked against shared libraries in bootfs's
+  `lib/` (D124), bound by the process that starts them (linkmap(6)); FDIO
+  stays in each program, with the libc.
+- **Milestones run in order**, and each puts the next one's dependencies
+  in place.
+- **Boards.** The Orange Pi 6 Plus (CIX Sky1, D69,
+  `docs/boards/orangepi-6-plus/`) is the first and the only test hardware.
+  The Orange Pi RV2 (Ky X1 = SpacemiT K1, D51) is rv64's, V6b; the AMD
+  tower (`docs/boards/pc-7900x/`) is amd64's, V6c; the Q8B is in V8, whose
+  CDSP and Adreno need it.
+- **Baselines.** amd64: the 2013 Mac Pro's Ivy Bridge (`-march=ivybridge`:
+  AVX, no AVX2 or FMA; D52). arm64: the Q8B's,
+  `armv8.2-a+fp16+dotprod+rcpc`, which the CIX Sky1 also meets (D53).
+  rv64: RVA22.
+- What runs where, and at what level (research to supported), is
+  `docs/hardware/` (D66).
 
 ## Kernel rules
 

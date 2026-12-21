@@ -21,8 +21,8 @@ branch on brimstone without the lock and corrupted another agent's run.
 - COMMAND runs inside single quotes on brimstone, so it must not contain
   one. For anything longer, write a script, `scp` it over and run that.
 - Run it with `run_in_background`, redirecting to a log in your
-  scratchpad. Then wait on the log's last line, which is always
-  `BRIM EXIT <status>`:
+  scratchpad. When its completion notification comes, read the log's
+  last line, which is always `BRIM EXIT <status>`:
   - a number is the command's exit code;
   - `push-failed`, `no-slot`, `no-workspace` and `low-disk` mean it
     never ran.
@@ -32,8 +32,7 @@ branch on brimstone without the lock and corrupted another agent's run.
   you started. If you commit again, the run no longer counts.
 
 Never wait with `until ! pgrep -f ...`: the waiting shell's own command
-line matches, so the wait never ends. Wait on the log's `BRIM EXIT`
-line, or on the background command's pid.
+line matches, so the wait never ends.
 
 ## brimstone's GPUs
 
