@@ -29,6 +29,8 @@ public final class PCIBus {
     public private(set) var functions: [PCIFunction] = []
     /// Each function's MSI-X table, mapped by `messageLine`: where `steer` rewrites an entry.
     var msixTables: [(requester: UInt64, table: UInt64)] = []
+    /// Why the kernel made no message line at the last `messageLine` that fell back to INTx for that (nil: it was not asked, or it made one).
+    public private(set) var messageRefusal: Status? = nil
 
     public init(lease: consuming Handle) throws(Status) {
         self.lease = lease
@@ -76,7 +78,16 @@ public final class PCIBus {
     }
 
     /// RSDP -> XSDT -> MCFG: the MCFG table's bytes.
-    static func mcfg(_ lease: borrowing Handle, rsdp: UInt64) throws(Status) -> [UInt8] {
+    static func mcfg(_ lease: borrowing Handle, rsdp: UInt64) throws(Status) -> [UInt8] { try table(lease, rsdp: rsdp, 0x4746_434d) }
+
+    /// The bytes (at most 4 KiB) of the firmware's ACPI table whose signature, read as a little-endian word, is `signature` ("IORT" is
+    /// 0x5452_4f49); `invalid` if the XSDT lists none.
+    public func acpiTable(_ signature: UInt64) throws(Status) -> [UInt8] { try Self.table(lease, rsdp: try Lease.rsdp(), signature) }
+
+    /// `[physical, physical + length)` mapped here through a window of the root lease (Device memory): the address of `physical`.
+    public func window(_ physical: UInt64, _ length: UInt64) throws(Status) -> UInt64 { try Self.map(lease, physical, length) }
+
+    static func table(_ lease: borrowing Handle, rsdp: UInt64, _ signature: UInt64) throws(Status) -> [UInt8] {
         guard rsdp != 0 else { throw .invalid }
         let r = try map(lease, rsdp, 36)
         let xsdt = deviceRead64(r + 24)
@@ -86,7 +97,7 @@ public final class PCIBus {
         while i + 8 <= deviceRead32(table + 4) {
             let entry = deviceRead64(table + i)
             let h = try map(lease, entry, 64)
-            if deviceRead32(h) == 0x4746_434d {                                                  // "MCFG"
+            if deviceRead32(h) == signature {
                 let length = min(deviceRead32(h + 4), 4096)
                 let m = try map(lease, entry, length)
                 var bytes: [UInt8] = []
@@ -166,6 +177,7 @@ public final class PCIBus {
     /// written into the device's MSI-X table or MSI capability and enabled, and INTx is turned off; the vectors made, each raising its bit
     /// of the line. nil if the function has neither or the kernel makes no message lines here (the caller keeps INTx).
     public func messageLine(_ f: PCIFunction, vectors: Int = 1) throws(Status) -> MessageLine? {
+        messageRefusal = nil
         do throws(Status) {
             if let at = capability(f, 0x11) {
                 let control = f.read(at + 2, width: 2)
@@ -200,6 +212,7 @@ public final class PCIBus {
             }
         } catch {
             guard error == .unsupported || error == .limit else { throw error }
+            messageRefusal = error
         }
         // INTx, then: whatever an earlier boot (a warm one) left enabled is turned off, or the device would still send messages no one takes.
         if let at = capability(f, 0x11) { f.write(at + 2, width: 2, f.read(at + 2, width: 2) & ~0xc000) }

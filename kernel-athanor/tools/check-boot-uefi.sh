@@ -34,11 +34,16 @@ datadrive=(-drive "if=none,format=raw,file=$data,id=d0" -device "virtio-blk-pci,
 # ATHANOR_DISK2: a second disk after the data disk (sd2), for the tests that edit its partition table.
 extra=(); [ -z "${ATHANOR_DISK2:-}" ] || extra=(-drive "if=none,format=raw,file=$ATHANOR_DISK2,id=d1" -device "virtio-blk-pci,drive=d1${ATHANOR_DISK2_ADDR:+,addr=$ATHANOR_DISK2_ADDR}")
 # The QEMU devices the probes and services drive (edu, virtio input and the console link); ATHANOR_NO_VIRTIO=1 leaves them out with the data
-# disk, and boots from an NVMe disk (which nothing here drives), as the board does: every probe and service of a device must then say it skips.
+# disk, and boots from an NVMe disk, as the board does: every probe and service of a virtio or edu device must then say it skips.
 first=(-device edu); [ "${ATHANOR_ARCH:-arm64}" = "amd64" ] || first+=(-device ramfb)
 devices=(-device virtio-keyboard-pci,id=kbd0 -device virtio-mouse-pci,id=mouse0 -device virtio-tablet-pci,id=tab0 -chardev "socket,id=link,path=$work/link.sock,server=on,wait=off" -device virtio-serial-pci,id=vser0 -device virtconsole,chardev=link)
+# There a second NVMe disk is the scratch one nvmeprobe may write (serial athanor-scratch): a copy, for this boot, of the GPT image the build
+# made beside the ESP (athanor-nvme-scratch.img; ATHANOR_NVME_SCRATCH names another).
 if [ -n "${ATHANOR_NO_VIRTIO:-}" ]; then
   espdev="nvme,drive=esp,serial=athanor-esp"; datadrive=(); extra=(); devices=(); first=(); [ "${ATHANOR_ARCH:-arm64}" = "amd64" ] || first=(-device ramfb)
+  scratch="${ATHANOR_NVME_SCRATCH:-$(dirname "$esp")/athanor-nvme-scratch.img}"
+  if [ -f "$scratch" ]; then cp "$scratch" "$work/scratch.img"; else truncate -s 8M "$work/scratch.img"; fi
+  extra=(-drive "if=none,format=raw,file=$work/scratch.img,id=scratch" -device "nvme,drive=scratch,serial=athanor-scratch")
 fi
 if [ "${ATHANOR_ARCH:-arm64}" = "amd64" ]; then
   vars="${ATHANOR_VARS:-$work/vars.raw}"; [ -e "$vars" ] || cp "$edk2/ovmf/OVMF_VARS.fd" "$vars"
@@ -213,9 +218,11 @@ while [ "$i" -lt $((limit * 10)) ]; do
       fi
     fi
     # A probe or service whose device is absent says `<name>: skipped, no <device>` and ends cleanly; on QEMU every device is there, so such a
-    # line fails the boot unless ATHANOR_NO_VIRTIO left the devices out.
-    if [ -z "${ATHANOR_NO_VIRTIO:-}" ] && tr -d '\r' <"$log" | grep -Eq "^athanor: [a-z0-9-]+: skipped, no "; then
-      echo "FAIL: a device QEMU has was not found: $(tr -d '\r' <"$log" | grep -E "^athanor: [a-z0-9-]+: skipped, no " | head -3 | tr '\n' '|')"; exit 1
+    # line fails the boot unless ATHANOR_NO_VIRTIO left the devices out. Two never fail it: an NVMe disk is attached only by the novirtio boot,
+    # and QEMU has no RTL8126.
+    skips() { tr -d '\r' <"$log" | grep -E "^athanor: [a-z0-9-]+: skipped, no " | grep -Ev ": skipped, no (nvme|rtl8126)$"; }
+    if [ -z "${ATHANOR_NO_VIRTIO:-}" ] && skips >/dev/null; then
+      echo "FAIL: a device QEMU has was not found: $(skips | head -3 | tr '\n' '|')"; exit 1
     fi
     tr -d '\r' <"$log" | grep -E "^athanor: desktop-test: " | tail -2
     # ATHANOR_CALL_STATUSES=TABLE: what the boot's calls returned is held against the table (check-call-statuses.sh, with abi.h beside it).

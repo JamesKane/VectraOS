@@ -83,7 +83,7 @@ An operation number the call does not have answers `ATH_INVALID`; there is none 
 There is no interrupt remapping: a device with MSI enabled can write any vector, to any core, so a message line confines nothing; nor does the kernel check that the requester id it is given is the function's.
 On arm64 the kernel drives one ITS, the MADT's first; functions whose IORT mappings reach another have no message interrupts.
 The loader keeps at most 128 root complex mappings, an SMMU between a root complex and its ITS group is followed one level deep, and an IORT that is malformed is read only as far as it is sound.
-The machine has 252 vectors for lines, wired and message together, and `ATH_LIMIT` answers past them; every root lease has all of them, so holders of the root share one pool, and only derived leases are bounded; on arm64 there are 256 ITS events and device ids below the ITS's flat table.
+The machine has 252 vectors for lines, wired and message together, and `ATH_LIMIT` answers past them; every root lease has all of them, so holders of the root share one pool, and only derived leases are bounded; on arm64 there are 256 ITS events, and device ids below 65536 or the ITS's own limit if lower (its flat device table).
 MSI takes one vector; a function that needs several uses MSI-X.
 A function whose MSI has no per-vector mask bits is masked by turning MSI off, and a message it raises meanwhile is lost, not held pending: its driver reads the device after unmasking.
 A line moves only when its holder steers it: the kernel neither follows the thread that waits on it nor balances lines across the cores.
