@@ -13,7 +13,7 @@ case "$arch" in
   *) echo "unknown arch $arch" >&2; exit 2 ;;
 esac
 ipc=0; echo=0; node=0; fdio=0; rcmod=0; virtio=0
-case "$prog" in hwprobe|blkprobe|blkd|inputprobe|radharc|linkd|launcher) virtio=1 ;; esac
+case "$prog" in hwprobe|blkprobe|nvmeprobe|rgeprobe|blkd|inputprobe|radharc|linkd|launcher) virtio=1 ;; esac
 case "$prog" in echod|echocall|echocount) ipc=1; echo=1 ;; dispatchtest) ipc=1 ;; nodeprobe|nodesrv|nodeget|flaky|launcher) ipc=1; node=1 ;; cat|commands|ringtest|disk|disk-test|install|update|plumbprobe|logprobe|bootfsd|about|inspector|preferences|guide|tracker|deskbar|vt|notices) ipc=1; node=1; fdio=1 ;; rc) ipc=1; node=1; fdio=1; rcmod=1 ;; esac
 case "$prog" in userboot) mains=("$here/user/userboot/Main.swift") ;; radharc|desktop-test|taisced|linkd|fatfs|install|update|launcher|deskbar) mains=("$here/user/programs/$prog"/*.swift) ;; *) mains=("$here/user/programs/$prog/Main.swift") ;; esac
 lib="$here/user/lib"
@@ -32,6 +32,16 @@ if [ "$virtio" = 1 ]; then
   if [ "$prog" = blkprobe ] || [ "$prog" = blkd ]; then
     "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name VirtioBlk -emit-module -emit-module-path "$tmp/VirtioBlk.swiftmodule" -c "$here"/user/virtioblk/*.swift -o "$tmp/virtioblk.o"
     objs+=("$tmp/virtioblk.o")
+  fi
+  if [ "$prog" = nvmeprobe ] || [ "$prog" = blkd ]; then
+    "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name Nvme -emit-module -emit-module-path "$tmp/Nvme.swiftmodule" -c "$here"/user/nvme/*.swift -o "$tmp/nvme.o"
+    objs+=("$tmp/nvme.o")
+  fi
+  # The RTL8126: Croi's rge(3) chip code compiled as it is, over a DriverHost of Athanor's own (user/rge/driverhost), and the probe's rings.
+  if [ "$prog" = rgeprobe ]; then
+    "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name DriverHost -emit-module -emit-module-path "$tmp/DriverHost.swiftmodule" -c "$here"/user/rge/driverhost/*.swift -o "$tmp/driverhost.o"
+    "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name Rge -emit-module -emit-module-path "$tmp/Rge.swiftmodule" -c "$here"/../drivers/net/rge/lib/Chip.swift "$here"/../drivers/net/rge/lib/RTL8126Code.swift "$here"/user/rge/*.swift -o "$tmp/rge.o"
+    objs+=("$tmp/driverhost.o" "$tmp/rge.o")
   fi
   if [ "$prog" = inputprobe ] || [ "$prog" = radharc ]; then
     "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name VirtioInput -emit-module -emit-module-path "$tmp/VirtioInput.swiftmodule" -c "$here"/user/virtioinput/*.swift -o "$tmp/virtioinput.o"

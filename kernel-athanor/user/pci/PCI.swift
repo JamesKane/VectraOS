@@ -76,7 +76,16 @@ public final class PCIBus {
     }
 
     /// RSDP -> XSDT -> MCFG: the MCFG table's bytes.
-    static func mcfg(_ lease: borrowing Handle, rsdp: UInt64) throws(Status) -> [UInt8] {
+    static func mcfg(_ lease: borrowing Handle, rsdp: UInt64) throws(Status) -> [UInt8] { try table(lease, rsdp: rsdp, 0x4746_434d) }
+
+    /// The bytes (at most 4 KiB) of the firmware's ACPI table whose signature, read as a little-endian word, is `signature` ("IORT" is
+    /// 0x5452_4f49); `invalid` if the XSDT lists none.
+    public func acpiTable(_ signature: UInt64) throws(Status) -> [UInt8] { try Self.table(lease, rsdp: try Lease.rsdp(), signature) }
+
+    /// `[physical, physical + length)` mapped here through a window of the root lease (Device memory): the address of `physical`.
+    public func window(_ physical: UInt64, _ length: UInt64) throws(Status) -> UInt64 { try Self.map(lease, physical, length) }
+
+    static func table(_ lease: borrowing Handle, rsdp: UInt64, _ signature: UInt64) throws(Status) -> [UInt8] {
         guard rsdp != 0 else { throw .invalid }
         let r = try map(lease, rsdp, 36)
         let xsdt = deviceRead64(r + 24)
@@ -86,7 +95,7 @@ public final class PCIBus {
         while i + 8 <= deviceRead32(table + 4) {
             let entry = deviceRead64(table + i)
             let h = try map(lease, entry, 64)
-            if deviceRead32(h) == 0x4746_434d {                                                  // "MCFG"
+            if deviceRead32(h) == signature {
                 let length = min(deviceRead32(h + 4), 4096)
                 let m = try map(lease, entry, length)
                 var bytes: [UInt8] = []

@@ -1,8 +1,8 @@
 page blkd 4
-summary the virtio disks, each as a file of bytes
+summary the virtio and NVMe disks, each as a file of bytes
 names blkd
-src kernel-athanor/user/programs/blkd/Main.swift kernel-athanor/user/virtioblk/VirtioBlk.swift drivers/block/lib/GPT.swift
-keys disk block blkd virtio sd data ctl flush sectors geometry part reread partition gpt
+src kernel-athanor/user/programs/blkd/Main.swift kernel-athanor/user/virtioblk/VirtioBlk.swift kernel-athanor/user/nvme/Nvme.swift drivers/block/lib/GPT.swift
+keys disk block blkd virtio nvme sd data ctl flush sectors geometry part reread partition gpt readonly
 
 # SYNOPSIS
 
@@ -15,16 +15,18 @@ blkd
 
 # DESCRIPTION
 
-`blkd` holds the hardware authority, finds every virtio block device on the PCI bus and serves each as an sd(3) directory of its tree, `sd0`, `sd1`, ... in the order the bus lists them.
+`blkd` holds the hardware authority, finds every virtio block device and every NVMe controller on the PCI bus and serves each as an sd(3) directory of its tree, `sd0`, `sd1`, ...: the virtio disks first, then the NVMe disks, each in the order the bus lists them.
+An NVMe disk is its controller's first active namespace, driven as nvmeprobe(8) describes: one I/O queue pair, its completions on an MSI-X vector where the kernel gives one, else polled.
+An NVMe disk is read only unless its controller is QEMU's (vendor 1b36) and its serial is `athanor-scratch`: the disks of a board hold other systems, so nothing is ever written to them, and no admin command but those that identify the controller and make its queues is sent.
 A device is started when something first asks about it (reads its `ctl` or `data`), so a disk nobody names is never touched.
 A program that needs a disk (taisced(4)) mounts the tree at `/dev` and holds no hardware of its own.
 
 : `data`
   The whole device as a file, its size the device's.
   A read of up to 32 KiB at any offset gives those bytes (nothing past the end).
-  A write takes a multiple of 512 bytes at an offset that is a multiple of 512; any other is refused as invalid, and a write to a read-only device as denied.
+  A write takes a multiple of the sector size (512 bytes, or the NVMe namespace's) at an offset that is a multiple of it; any other is refused as invalid, and a write to a read-only device as denied.
 : `ctl`
-  Reads as sd(3)'s does: `inquiry virtio-blk`, `geometry` with the sector count and 512, `alignment`, a `part` line for `data` and one for each partition of the disk's GUID partition table (name, first sector, the sector after the last), and `readonly` 0 or 1.
+  Reads as sd(3)'s does: `inquiry virtio-blk` or `inquiry nvme` and the model, `geometry` with the sector count and size, `alignment`, a `part` line for `data` and one for each partition of the disk's GUID partition table (name, first sector, the sector after the last), and `readonly` 0 or 1.
   It takes `flush`, which makes what was written and answered durable, and `reread`, which reads the partition table again, so that a table `disk`(1) wrote is served.
 : <partition>
   A file for each partition in use, ranged as `data` is, of the partition's size, so that a read or write past its end is refused.
@@ -33,6 +35,7 @@ A program that needs a disk (taisced(4)) mounts the tree at `/dev` and holds no 
 # BUGS
 
 The table is read when a disk's directory is first walked into or listed, and again after `reread`; a partition open across a `reread` keeps its old place.
-Only a GUID table with 512-byte sectors is read; any other disk is one file.
+Only a GUID table is read; any other disk is one file.
+Only an NVMe controller's first active namespace is served.
 A write that is not whole sectors is refused, not completed by reading the rest.
 One request is on the disks at a time, all of them together: disks on one interrupt pin share its line, which a line allows one owner of, so a device of another program on that pin can not start (its first request answers `busy`).

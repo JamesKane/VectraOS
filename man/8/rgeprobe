@@ -1,0 +1,39 @@
+page rgeprobe 8
+summary bring up each Realtek RTL8126 and send a frame to itself through its loopback
+src kernel-athanor/user/programs/rgeprobe/Main.swift kernel-athanor/user/rge/Nic.swift kernel-athanor/user/rge/driverhost/Registers.swift drivers/net/rge/lib/Chip.swift drivers/net/rge/lib/RTL8126Code.swift
+keys rge rtl8126 realtek ethernet nic loopback link mac probe test athanor
+
+# SYNOPSIS
+
+```text
+rgeprobe
+```
+
+# DESCRIPTION
+
+userboot starts rgeprobe after nvmeprobe(8), with the HARDWARE authority, on every Athanor boot.
+It finds each Realtek RTL8126 on the PCI bus (10ec:8126) and brings it up with rge(3)'s chip code: out of out-of-band mode, the PHY powered, Realtek's code for the RTL8126_2 loaded where the chip does not hold it, the MAC configured over receive and transmit rings of 16 descriptors in memory the chip reaches through a Stream, and autonegotiation started.
+The chip's interrupts stay masked: rgeprobe polls its rings.
+For each chip it says:
+
+: identity
+  The chip's revision (`RTL8126_1` or `RTL8126_2`), its address as the chip holds it, and whether Realtek's MAC and PHY code was `loaded`, `held` (the chip had that version) or `none`.
+: loopback
+  A 60-byte frame to the chip's own address, of ethertype 0x88B5, is sent with the MAC's loopback on (the transmit configuration's loopback-test bits); if it does not come back within half a second, with the PHY's (the MII control register's loopback bit, at 1000 Mb/s), within a second.
+  The line says which loopback it came back through, or that none did and how many other frames arrived meanwhile.
+  The chip is then put back to normal and autonegotiating.
+: link
+  The link as the PHY reports it, `up, <speed> Mb/s` or `down`, waited for up to 6 seconds.
+
+Each chip is then stopped: receive and transmit off, a reset, and bus mastering off.
+The last line is `athanor: rgeprobe: <n> chips, <k> failed`; a chip whose loopback never answered, or that would not start, says `<place>: FAILED:` and why.
+rgeprobe always ends with 0, so a board boot goes on; the FAILED line is the verdict.
+A machine with no RTL8126 (QEMU has none) prints `athanor: rgeprobe: skipped, no rtl8126`.
+
+# SEE ALSO
+
+rge(3), nvmeprobe(8), ath-lease(2)
+
+# BUGS
+
+No frame is exchanged with the LAN, and there is no network stack over the chip yet.

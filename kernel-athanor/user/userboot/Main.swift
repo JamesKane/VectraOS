@@ -340,6 +340,19 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64, _ systemLog: UInt64) {
     if blkStart != 0 { die(blkStart + 240, domain) }
     let blkExit = exitCode(of: blkChild.domain)
     if blkExit != 0 { die(0x6000 + blkExit, domain) }
+    // The board's disks and network chips (nvmeprobe(8), rgeprobe(8)): each says it skips where there are none.
+    let (nvmeChild, whyN) = spawn("athanor/nvmeprobe", me: domain, sched: sched.r1, faults: ep.r1, authority: 5)
+    if whyN != 0 { die(whyN + 0x9510, domain) }
+    let nvmeStart = launch(nvmeChild)
+    if nvmeStart != 0 { die(nvmeStart + 0x9520, domain) }
+    let nvmeExit = exitCode(of: nvmeChild.domain)
+    if nvmeExit != 0 { die(0xd0000 + nvmeExit, domain) }
+    let (rgeChild, whyRge) = spawn("athanor/rgeprobe", me: domain, sched: sched.r1, faults: ep.r1, authority: 5)
+    if whyRge != 0 { die(whyRge + 0x9530, domain) }
+    let rgeStart = launch(rgeChild)
+    if rgeStart != 0 { die(rgeStart + 0x9540, domain) }
+    let rgeExit = exitCode(of: rgeChild.domain)
+    if rgeExit != 0 { die(0xe0000 + rgeExit, domain) }
     let (fbChild, whyF) = spawn("athanor/fbprobe", me: domain, sched: sched.r1, faults: ep.r1, authority: 5)
     if whyF != 0 { die(whyF + 270, domain) }
     let fbStart = launch(fbChild)
