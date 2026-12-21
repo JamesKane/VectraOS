@@ -162,6 +162,7 @@ if(ATHANOR_QEMU)
                    "^athanor: hwprobe: edu.s MSI came twice as a message Line.s event, on core [0-9]+, where the kernel steered it$"
                    "^athanor: hwprobe: STEER moved edu.s MSI from core [0-9]+ to core [0-9]+, where it was then taken$"
                    "^athanor: hwprobe: a line, a window and a stream were each destroyed alone, and the line.s interrupt bound again$"
+                   "^athanor: hwprobe: a mapped window was destroyed, and a touch of its page then faulted to the fault endpoint$"
                    "^athanor: hwprobe: the lease ended in order: quiescing, then severed, its line and stream revoked$"
                    "^athanor: hwprobe: the firmware tables, PCI configuration and a device's registers through leased windows$"
                    "^athanor: blkprobe: virtio-blk at 00:[0-9a-f]+\.0, 32768 sectors$"

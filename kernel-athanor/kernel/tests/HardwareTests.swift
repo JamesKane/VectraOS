@@ -216,6 +216,57 @@ extension Core {
             #expect(Self.call(.lease, 15, narrow).status == .noRights)                            // DESTROY needed
         }
 
+        /// A second domain of the test's table (its handle, its record).
+        static func secondDomain() throws -> (handle: UInt64, rec: UInt64) {
+            let r = try #require(Domain.create())
+            let o = try #require(Arena.allocate(arena(.domain), data: r))
+            let h = try #require(CapTable.install(table, kind: .domain, index: o.index, objectGeneration: o.generation, rights: Rights(bits: Rights.manage.bits)))
+            return (h.raw, r)
+        }
+
+        @Test func destroyUnmapsAWindowFromEveryDomainThatMappedIt() throws {
+            let d = Self.setup(authority: Domain.authorityHardware)
+            let other = try Self.secondDomain()
+            let lease = Self.call(.lease, 0).r1
+            let device: UInt64 = 0x40_0000_0000
+            let w = Self.call(.lease, 1, lease, device, 2 * 4096).r1
+            let kept = Self.call(.lease, 1, lease, device + 0x10000, 4096).r1
+            let a = Self.call(.vmMap, d, w, 0, 2 * 4096, 0, 3).r1, b = Self.call(.vmMap, other.handle, w, 4096, 4096, 0, 1).r1
+            let c = Self.call(.vmMap, d, kept, 0, 4096, 0, 3).r1
+            #expect(Self.call(.vmProtect, d, a, 4096, 1).status == .ok)                                // split in two: both pieces name the window
+            #expect(Domain.fault(Self.rec, a + 4096, want: .write) && Domain.fault(other.rec, b, want: Access(bits: 1)))
+            #expect(Self.call(.lease, 15, w).status == .ok)
+            #expect(Domain.find(Self.rec, a) == nil && Domain.find(Self.rec, a + 4096) == nil && Domain.find(other.rec, b) == nil)
+            #expect(Crucible.translate(Domain.root(Self.rec), a + 4096) == nil && Crucible.translate(Domain.root(other.rec), b) == nil)
+            #expect(!Domain.fault(Self.rec, a, want: Access(bits: 1)) && !Domain.fault(other.rec, b, want: Access(bits: 1)))   // a stray touch: a page fault
+            #expect(Domain.find(Self.rec, c) != nil && Domain.mappingCount(Self.rec) == 1)             // the lease's other window stays
+            #expect(Self.call(.vmMap, d, w, 0, 4096, 0, 3).status == .revoked)                        // and a later map fails
+        }
+
+        /// A map of a window on one core while its holder destroys it on the other: however they interleave, the map is `revoked` (or found
+        /// the handle dead) or its mapping is severed: no domain keeps one once both return.
+        @Test func aMapRacingDestroyLeavesNoMapping() throws {
+            let d = Self.setup(authority: Domain.authorityHardware)
+            Cores.touchFreeFrames()
+            let lease = Self.call(.lease, 0).r1
+            var rounds = 0, kept = 0, mapped = 0
+            while rounds < 300 {
+                let w = Self.call(.lease, 1, lease, 0x40_0000_0000, 4096).r1
+                let won = Cores.meet + 64
+                Crucible.writeWord(won, 0)
+                Cores.two { k in
+                    if k == 0 { if Self.call(.vmMap, d, w, 0, 4096, 0, 3).status == .ok { Cores.count(won) } }
+                    else { _ = Self.call(.lease, 15, w) }
+                }
+                mapped += Int(Cores.read(won))
+                if Domain.mappingCount(Self.rec) != 0 { kept += 1; break }
+                #expect(Self.call(.capClose, w).status == .ok)
+                rounds += 1
+            }
+            #expect(kept == 0 && rounds == 300)
+            _ = mapped                                                                                // a map that ran first and returned ok was severed by DESTROY
+        }
+
         @Test func aStreamPinsPagesAndListsTheirDeviceAddresses() throws {
             let d = Self.setup(authority: Domain.authorityHardware)
             let lease = Self.call(.lease, 0).r1
