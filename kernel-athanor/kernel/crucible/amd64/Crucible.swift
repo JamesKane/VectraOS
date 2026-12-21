@@ -266,6 +266,7 @@ extension Crucible {
         arch_wrmsr(0x1b, (arch_rdmsr(0x1b) | 0x800) & ~0x400)                  // IA32_APIC_BASE: enabled, xAPIC mode
         arch_mmio_write32(lapic(0x80), 0)                                       // TPR: everything
         arch_mmio_write32(lapic(0xf0), 0x1ff)                                   // SVR: enabled, spurious vector 255
+        endedInService &+= endInService()                                       // what the kernel before this one left in service
         if hasTscDeadline {
             arch_mmio_write32(lapic(0x320), UInt32(timerVector) | 2 << 17)     // the timer: TSC-deadline, unmasked
         } else {                                                                  // (QEMU's TCG has none: a one-shot count, measured against the TSC)
@@ -283,6 +284,24 @@ extension Crucible {
         }
     }
     nonisolated(unsafe) private static var lapicHz: UInt64 = 0
+    /// How many interrupts `startLapic` found in service and ended, on every core and every start, since this kernel began.
+    nonisolated(unsafe) static var endedInService: UInt64 = 0
+    /// How many interrupts this core's LAPIC holds in service (the ISR, eight 32-bit registers from 0x100).
+    static func inService() -> UInt64 {
+        var n: UInt64 = 0, r: UInt64 = 0
+        while r < 8 { n &+= UInt64(arch_mmio_read32(lapic(0x100 + r * 0x10)).nonzeroBitCount); r += 1 }
+        return n
+    }
+    /// Ends every interrupt this core's LAPIC holds in service, one end of interrupt each (an EOI ends the highest), and says how many there
+    /// were. A kernel entered from inside an interrupt's handler, as a warm boot is when core 0 sees the request at the top of a trap
+    /// (src-amd64/WarmStop.swift), starts with that vector still in service, and the LAPIC delivers nothing in its priority class or below:
+    /// the timer's vector is below every other the kernel uses, so no tick would ever come. INIT clears an AP's; the boot core's only an EOI does.
+    static func endInService() -> UInt64 {
+        let n = inService()
+        var k: UInt64 = 0
+        while k < n { endOfInterrupt(); k += 1 }
+        return n
+    }
     static var hasTscDeadline: Bool { arch_cpuid_ecx1() & (1 << 24) != 0 }
     static func endOfInterrupt() { arch_mmio_write32(lapic(0xb0), 0) }
     private static func ticks(ofNanoseconds n: UInt64) -> UInt64 {
