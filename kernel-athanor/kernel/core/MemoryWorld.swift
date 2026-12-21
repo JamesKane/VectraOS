@@ -57,6 +57,7 @@ enum CoreWorld: World {
         if kind == UInt64(Kind.thread.rawValue) { Thread.release(data) }
         if kind == UInt64(Kind.endpoint.rawValue) { Ipc.close(data) }
         if kind == UInt64(Kind.signal.rawValue) { Signals.close(data) }
+        if kind == UInt64(Kind.doorbell.rawValue) { Doorbells.close(data) }
         if kind == UInt64(Kind.line.rawValue) { Lines.close(data) }
         if kind == UInt64(Kind.stream.rawValue) { Streams.close(data) }
         if kind == UInt64(Kind.waitSet.rawValue) { WaitSets.close(data) }

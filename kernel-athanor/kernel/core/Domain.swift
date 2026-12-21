@@ -140,18 +140,22 @@ enum Domain {
     }
 
     private static func destroyOwned(_ me: UInt64, depth: UInt64) {
-        for k in [Kind.domain, .thread, .waitSet, .line, .stream, .trap, .window, .lease, .signal, .endpoint, .schedContext, .memory] {
+        for k in [Kind.domain, .thread, .waitSet, .line, .stream, .trap, .window, .lease, .doorbell, .signal, .endpoint, .schedContext, .memory] {
             let base = Kernel.arena(k)
             var i: UInt64 = 0
             while i < Arena.capacity(base) { destroyIfOwned(k, base, i, by: me, depth: depth); i += 1 }
         }
     }
 
-    /// One slot of a reap's sweep: the object ends if it is alive and domain `me` made it. By the generation seen alive: another core may end
-    /// the object meanwhile (its last handle closed in another domain), and a second part 1 of one death would run part 2 again on the freed
-    /// slot (`Arena.destroy`). A domain's record is read under a pin.
+    /// One slot of a reap's sweep: the object ends if it is alive and domain `me` made it, unless its kind dies at its last reference
+    /// (`CapTable.counts`) and another domain, or the kernel, still holds one: the reap closed this domain's own handles first, so a count left
+    /// is someone else's, and that object ends at their last close instead (design 01 section 5). One nobody counts (made by the kernel for the
+    /// domain, or in a table that does not count) ends here. By the generation seen alive: another core may end the object meanwhile (its last
+    /// handle closed in another domain), and a second part 1 of one death would run part 2 again on the freed slot (`Arena.destroy`). A
+    /// domain's record is read under a pin.
     static func destroyIfOwned(_ k: Kind, _ base: UInt64, _ i: UInt64, by me: UInt64, depth: UInt64) {
         guard let g = Arena.liveGeneration(base, i), Arena.owner(base, i) == me else { return }
+        if CapTable.countedKind(k), Arena.handles(base, i) != 0 { return }
         if k == .window || k == .lease { Hardware.endHeld(k, Kernel.arena, i, generation: g); return }        // their device mappings go too
         guard k == .domain else { Arena.destroy(base, i, generation: g); return }
         guard case .pinned = Arena.pin(base, i, generation: g) else { return }
