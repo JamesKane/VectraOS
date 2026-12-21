@@ -105,7 +105,7 @@ func limits() throws(Status) -> UInt64 {
 public func userMain(_ startup: UInt64, _ unused: UInt64) {
     var code: UInt64 = 0
     do { _ = try Startup.run(at: startup); code = try run() } catch { code = 0xe000 | UInt64(error.rawValue) }
-    Process.exit(code)
+    Process.exit(code: code)
 }
 
 nonisolated(unsafe) var pauseWord: UInt64 = 0

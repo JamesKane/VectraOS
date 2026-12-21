@@ -1,6 +1,6 @@
 page pci 3
 summary Athanor's PCI library, and the bus manager that hands each driver only its own devices
-src kernel-athanor/user/pci/BusManager.swift kernel-athanor/user/pci/PCI.swift kernel-athanor/user/pci/Ecam.swift kernel-athanor/user/sys/Hardware.swift kernel-athanor/user/sys/Startup.swift
+src kernel-athanor/user/pci/BusManager.swift kernel-athanor/user/pci/PCI.swift kernel-athanor/user/pci/Ecam.swift system/sys/api/Hardware.swift system/sys/api/Startup.swift
 keys pci ecam mcfg bar msi msi-x line stream window lease root grant device framebuffer bus manager driver athanor
 
 # DESCRIPTION

@@ -24,7 +24,7 @@ func kind(_ ns: Namespace, _ path: String) -> Rules.FileKind? {
 @_cdecl("user_main")
 public func userMain(_ startup: UInt64, _ unused: UInt64) {
     do throws(Status) {
-        var started = try Startup.run(at: startup)
+        let started = try Startup.run(at: startup)
         guard let endpoint = started.take(HandleType.user0) else { throw Status.invalid }
         let ns = Namespace()
         var i = 0
@@ -38,7 +38,7 @@ public func userMain(_ startup: UInt64, _ unused: UInt64) {
         do throws(RuleError) {
             plumber = try Plumber(rules: Rules.defaults,
                                   host: PlumberHost(files: { kind(ns, $0) }, start: { _, _ in "no programs to start from here" }))
-        } catch { say("its own rules: \(error.description)"); Process.exit(0xe001) }
+        } catch { say("its own rules: \(error.description)"); Process.exit(code: 0xe001) }
         let ports = Ports()
         func addPorts(_ view: TreeView) {
             for name in plumber.portNames where !ports.list.contains(where: { $0.name.utf8.elementsEqual(name.utf8) }) {
@@ -77,5 +77,5 @@ public func userMain(_ startup: UInt64, _ unused: UInt64) {
         ipcAfterServe = { tree.commitWaits() }
         say("serving")
         try service.serve(&server)
-    } catch { Process.exit(0xe000 | UInt64(error.rawValue)) }
+    } catch { Process.exit(code: 0xe000 | UInt64(error.rawValue)) }
 }

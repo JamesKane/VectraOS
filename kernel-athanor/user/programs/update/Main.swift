@@ -7,13 +7,13 @@ import Sys
 public func userMain(_ startup: UInt64, _ unused: UInt64) {
     var code: UInt64 = 0
     do {
-        var started = try Startup.run(at: startup)
-        let ns = Namespace(&started)
+        let started = try Startup.run(at: startup)
+        let ns = Namespace(started)
         sayThrough = ns
         do throws(Failure) { try Update.run(Array(started.args.dropFirst()), ns) } catch {
             say("FAILED: " + error.text)
             code = 1
         }
     } catch { code = 0xe000 | UInt64(error.rawValue) }
-    Process.exit(code)
+    Process.exit(code: code)
 }

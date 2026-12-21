@@ -12,18 +12,18 @@ func sayLine(_ text: String) { FS.writeConsole(Array((text + "\n").utf8)) }
 public func userMain(_ startup: UInt64, _ unused: UInt64) {
     var code: UInt64 = 0
     do {
-        var started = try Startup.run(at: startup)
+        let started = try Startup.run(at: startup)
         var i: UInt32 = 0
         while Int(i) < started.names.count {
             if started.names[Int(i)] == "/mnt/term", let h = started.take(HandleType.nsDir, argument: i) { try FS.mount("/mnt/term", h); break }
             i += 1
         }
-        let ns = Namespace(&started)
+        let ns = Namespace(started)
         do throws(InstallFailure) { try Installer.run(Array(started.args.dropFirst()), in: ns) } catch {
             sayLine("install: FAILED: " + error.text)
             code = 1
         }
         if code == 0 { sayLine("install: passed") }
     } catch { code = 0xe000 | UInt64(error.rawValue) }
-    Process.exit(code)
+    Process.exit(code: code)
 }

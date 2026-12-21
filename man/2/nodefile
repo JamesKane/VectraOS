@@ -80,7 +80,7 @@ try to.finish()
 
 # SEE ALSO
 
-node(5), sys-channel(2), cp(1), fcntl(2)
+node(5), sys-endpoint(2), cp(1), fcntl(2)
 
 # DIAGNOSTICS
 

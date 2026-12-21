@@ -1,0 +1,51 @@
+page sys-signal 2
+summary Sys events: signals, and wait sets over signals, endpoints, domains and lines
+names sys-signal Signal Signal.create Signal.raise Signal.wait WaitSet WaitSet.create WaitSet.watch WaitSet.wait
+names Events Events.count Events.init Events.cookie Events.bits Events.died
+src system/sys/api/Objects.swift
+keys signal wait set event raise watch cookie dead
+lang swift
+
+# SYNOPSIS
+
+```swift
+import Sys
+
+enum Signal {
+  static func create() throws(Status) -> Handle
+  static func raise(_ signal: borrowing Handle, _ bits: UInt64) throws(Status)
+  static func wait(_ signal: borrowing Handle, mask: UInt64,
+                   deadline: UInt64 = 0) throws(Status) -> UInt64
+}
+
+enum WaitSet {
+  static func create() throws(Status) -> Handle
+  static func watch(_ set: borrowing Handle, _ source: borrowing Handle,
+                    mask: UInt64,
+                    cookie: UInt64) throws(Status)
+  static func wait(_ set: borrowing Handle, into events: inout Events,
+                   deadline: UInt64 = 0) throws(Status)
+}
+
+struct Events {
+  var count: Int
+  init()
+  func cookie(_ i: Int) -> UInt64
+  func bits(_ i: Int) -> UInt64
+  func died(_ i: Int) -> Bool
+}
+```
+
+# DESCRIPTION
+
+A Signal is 64 bits that one side raises and another waits for (ath-signal(2)).
+`Signal.raise` sets bits; `Signal.wait` waits until a bit of `mask` is set, takes the bits it finds and returns them.
+Its `deadline` is absolute nanoseconds, 0 for none; 1 polls (`wouldBlock`).
+
+A WaitSet waits on several sources at once.
+`WaitSet.watch` watches a Signal (it needs WAIT), an Endpoint (REPLY: bit 0, calls are queued), a Domain (INSPECT: bit 0, the domain has ended) or a Line (bit 0, an interrupt) for the bits of `mask`, and reports them with `cookie`; a mask of 0 stops.
+`WaitSet.wait` waits for events, up to eight, into `events`: each has its cookie, its bits, and whether its source died.
+
+# SEE ALSO
+
+ath-signal(2), sys-endpoint(2), sys-counter(2), sys-hardware(2)

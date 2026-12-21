@@ -94,7 +94,7 @@ struct BulkRegion: ~Copyable {
 
   /// This region as the half to send: a copy the peer may map for reading, and the Counter it adds to.
   func half(slots: Int, bell: borrowing Counter) -> NodeIPC.Bulk? {
-    guard let copy = try? memory.copy(Rights.mapRead | Rights.inspect | Rights.grant), let pair = try? bell.duplicate() else { return nil }
+    guard let copy = try? memory.duplicate(Rights.mapRead | Rights.inspect | Rights.grant), let pair = try? bell.duplicate() else { return nil }
     var m: Handle?, s: Handle?
     pair.take(memory: &m, signal: &s)
     guard let m, let s else { return nil }

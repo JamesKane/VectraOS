@@ -1,5 +1,11 @@
-// [BM] The floor of a user program (phase 2): a heap over vm_map, a futex mutex on addr_wait, threads and the counter. A program
-// calls `floorInit` with the handles its parent sent (its own Domain and a SchedContext); the heap works before that from a static area.
+// SPDX-License-Identifier: BSD-3-Clause
+
+// What Sys stands on until the floor (system/sys/floor) is rebuilt over
+// Athanor and the libc with it: a heap over vm_map, a futex mutex on
+// addr_wait, threads and the counter. `Startup.run` calls `floorInit` with
+// the handles the parent sent (the program's own Domain and a
+// SchedContext); the heap works before that from a static area. The floor
+// takes these over; Sys keeps only its calls.
 
 @_extern(c, "ath_cas32") public func ath_cas32(_ a: UInt64, _ expected: UInt32, _ desired: UInt32) -> UInt32
 @_extern(c, "ath_xchg32") public func ath_xchg32(_ a: UInt64, _ v: UInt32) -> UInt32

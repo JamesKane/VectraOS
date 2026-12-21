@@ -61,7 +61,7 @@ func bootESP(_ ns: Namespace) -> String {
     return ""
 }
 
-func run(_ started: inout Started) throws(Status) -> UInt64 {
+func run(_ started: Startup) throws(Status) -> UInt64 {
     var readOnly = false
     var path = ""
     for arg in started.args.dropFirst() {
@@ -69,7 +69,7 @@ func run(_ started: inout Started) throws(Status) -> UInt64 {
     }
     guard !path.isEmpty else { Log.write("athanor: fatfs: usage: fatfs [--read-only] PARTITION\n"); return 1 }
     guard let endpoint = started.take(HandleType.user0) else { return 3 }
-    let ns = Namespace(&started)
+    let ns = Namespace(started)
     if path == "--boot" {
         // The installed system's ESP: the FAT32 partition that holds croi/bootfs.img, found in the disks blkd serves (the first one if two do).
         var found = ""
@@ -97,6 +97,6 @@ func run(_ started: inout Started) throws(Status) -> UInt64 {
 @_cdecl("user_main")
 public func userMain(_ startup: UInt64, _ unused: UInt64) {
     var code: UInt64 = 0
-    do { var started = try Startup.run(at: startup); code = try run(&started) } catch { code = 0xe000 | UInt64(error.rawValue) }
-    Process.exit(code)
+    do { let started = try Startup.run(at: startup); code = try run(started) } catch { code = 0xe000 | UInt64(error.rawValue) }
+    Process.exit(code: code)
 }

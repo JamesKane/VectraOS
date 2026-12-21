@@ -50,7 +50,7 @@ func run(_ startup: UInt64) throws(Status) -> UInt64 {
     } catch { return 35 }
     // a namespace over the service: whole-path calls, a writer, create and remove, a watch's event, Memory, a service node
     let ns = Namespace()
-    do { try ns.mount(try service.copy(Rights.call | Rights.grant), at: "/") } catch { return 50 }
+    do { try ns.mount(try service.duplicate(Rights.call | Rights.grant), at: "/") } catch { return 50 }
     guard ns.readText("/svc/status") == "status: ok\n" else { return 51 }
     guard ns.writeText("/svc/ctl", "busy"), ns.readText("/svc/ctl") == "busy\n" else { return 52 }
     guard !ns.writeText("/svc/status", "no") else { return 53 }
@@ -120,5 +120,5 @@ func run(_ startup: UInt64) throws(Status) -> UInt64 {
 public func userMain(_ startup: UInt64, _ unused: UInt64) {
     var code: UInt64 = 0
     do { code = try run(startup) } catch { code = 0xe000 | UInt64(error.rawValue) }
-    Process.exit(code)
+    Process.exit(code: code)
 }

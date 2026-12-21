@@ -7,7 +7,7 @@ func text(_ s: String) -> [UInt8] { Array(s.utf8) }
 @_cdecl("user_main")
 public func userMain(_ startup: UInt64, _ unused: UInt64) {
     do throws(Status) {
-        var started = try Startup.run(at: startup)
+        let started = try Startup.run(at: startup)
         guard let endpoint = started.take(HandleType.user0) else { throw Status.invalid }
         let tree = Tree()
         if started.args.count > 1 {
@@ -54,5 +54,5 @@ public func userMain(_ startup: UInt64, _ unused: UInt64) {
         ipcAfterServe = { tree.commitWaits() }
         Log.write("athanor: nodesrv: serving\n")
         try service.serve(&server)
-    } catch { Process.exit(0xe000 | UInt64(error.rawValue)) }
+    } catch { Process.exit(code: 0xe000 | UInt64(error.rawValue)) }
 }

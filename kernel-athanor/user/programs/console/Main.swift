@@ -142,7 +142,7 @@ final class LogWindow {
     var client = RadharcIPC.WindowClient(session: wsession)
     let bytes = width * height * 4
     guard let memory = try? Memory.create(pages: UInt64((bytes + 4095) / 4096)), let mapping = try? Mapping(memory, length: UInt64(bytes)),
-      let fence = try? Counter.create(), let theirs = try? fence.duplicate(), let shared = try? memory.copy(Rights.mapRead | Rights.grant)
+      let fence = try? Counter.create(), let theirs = try? fence.duplicate(), let shared = try? memory.duplicate(Rights.mapRead | Rights.grant)
     else { return nil }
     var fenceMemory: Handle?, fenceSignal: Handle?
     theirs.take(memory: &fenceMemory, signal: &fenceSignal)
@@ -216,8 +216,8 @@ func readLog(_ shared: Shared, _ window: LogWindow, _ base: UInt, _ ringSize: In
   }
 }
 
-func run(_ started: inout Started) throws {
-  let ns = try Namespace(&started)
+func run(_ started: Startup) throws {
+  let ns = try Namespace(started)
   guard let endpoint = started.take(HandleType.user0), let logMemory = started.take(HandleType.log) else { throw Status.invalid }
   let ringSize = RingLayout.size(slotSize: LogRing.slotSize, count: LogRing.slotCount)!
   let logMapping = try Mapping(logMemory, length: UInt64(ringSize), writable: false)
@@ -261,8 +261,8 @@ func run(_ started: inout Started) throws {
 @_cdecl("user_main")
 public func userMain(_ startup: UInt64, _ unused: UInt64) {
   do {
-    var started = try Startup.run(at: startup)
-    try run(&started)
-  } catch { Process.exit(0xe001) }
-  Process.exit(0)
+    let started = try Startup.run(at: startup)
+    try run(started)
+  } catch { Process.exit(code: 0xe001) }
+  Process.exit(code: 0)
 }

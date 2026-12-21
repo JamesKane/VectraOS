@@ -13,7 +13,7 @@ func say(_ text: String) { FS.writeConsole(Array((text + "\n").utf8)) }
 public func userMain(_ startup: UInt64, _ unused: UInt64) {
     var code: UInt64 = 0
     do {
-        var started = try Startup.run(at: startup)
+        let started = try Startup.run(at: startup)
         // Output goes to the terminal's console if one is mounted (FDIO), and every mount is the namespace's.
         var i: UInt32 = 0
         while Int(i) < started.names.count {
@@ -23,11 +23,11 @@ public func userMain(_ startup: UInt64, _ unused: UInt64) {
             }
             i += 1
         }
-        let ns = Namespace(&started)
+        let ns = Namespace(started)
         do throws(DiskFailure) { try DiskTool.run(Array(started.args.dropFirst()), in: ns, say: say) } catch {
             say("disk: " + error.text)
             code = 1
         }
     } catch { code = 0xe000 | UInt64(error.rawValue) }
-    Process.exit(code)
+    Process.exit(code: code)
 }

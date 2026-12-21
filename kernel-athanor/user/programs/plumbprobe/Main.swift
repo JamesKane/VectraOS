@@ -25,7 +25,7 @@ func message(_ port: String, _ data: String) -> [UInt8] {
 @_cdecl("user_main")
 public func userMain(_ startup: UInt64, _ unused: UInt64) {
     do throws(Status) {
-        var started = try Startup.run(at: startup)
+        let started = try Startup.run(at: startup)
         var i = 0
         while i < started.names.count {
             if let h = started.take(HandleType.nsDir, argument: UInt32(i)) { try FS.mount(started.names[i], h) }
@@ -72,6 +72,6 @@ public func userMain(_ startup: UInt64, _ unused: UInt64) {
         check("a bad rule is refused", bad)
 
         Log.write("athanor: plumbprobe: \(passed) of \(passed + failedChecks) checks passed\n")
-        Process.exit(failedChecks == 0 ? 0 : 1)
-    } catch { Process.exit(0xe000 | UInt64(error.rawValue)) }
+        Process.exit(code: failedChecks == 0 ? 0 : 1)
+    } catch { Process.exit(code: 0xe000 | UInt64(error.rawValue)) }
 }

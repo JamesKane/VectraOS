@@ -38,7 +38,7 @@ final class NativeHost: GuideHost {
 }
 
 func run(_ startup: UInt64) throws -> UInt64 {
-  var started = try Startup.run(at: startup)
+  let started = try Startup.run(at: startup)
   let ns = Namespace()
   var i = 0
   while i < started.names.count {
@@ -66,5 +66,5 @@ func run(_ startup: UInt64) throws -> UInt64 {
 
 @_cdecl("user_main")
 public func userMain(_ startup: UInt64, _ unused: UInt64) {
-  do { Process.exit(try run(startup)) } catch { Log.write("athanor: guide: FAILED\n"); Process.exit(1) }
+  do { Process.exit(code: try run(startup)) } catch { Log.write("athanor: guide: FAILED\n"); Process.exit(code: 1) }
 }

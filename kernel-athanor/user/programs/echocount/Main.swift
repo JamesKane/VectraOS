@@ -16,5 +16,5 @@ func run(_ bootstrap: UInt64) throws(Status) -> UInt64 {
 public func userMain(_ bootstrap: UInt64, _ unused: UInt64) {
     var code: UInt64 = 0
     do { code = try run(bootstrap) } catch { code = 0xe000 | UInt64(error.rawValue) }
-    Process.exit(code)
+    Process.exit(code: code)
 }

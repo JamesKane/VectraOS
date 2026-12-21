@@ -30,7 +30,7 @@ import UICore
 
 func fail(_ what: String) -> Never {
   Log.write("athanor: notices: FAILED: \(what)\n")
-  Process.exit(1)
+  Process.exit(code: 1)
 }
 
 /// What the notices and clips are, shared by the tree's thread, the
@@ -346,8 +346,8 @@ final class NativeHost: NoticesHost {
   func ns() -> Namespace { model.ns }
 }
 
-func run(_ started: inout Started) throws -> UInt64 {
-  let ns = Namespace(&started)
+func run(_ started: Startup) throws -> UInt64 {
+  let ns = Namespace(started)
   let session = try Session()
   session.appName = "Notices"
   session.stayOpen = true
@@ -416,7 +416,7 @@ func run(_ started: inout Started) throws -> UInt64 {
 @_cdecl("user_main")
 public func userMain(_ startup: UInt64, _ unused: UInt64) {
   do {
-    var started = try Startup.run(at: startup)
-    Process.exit(try run(&started))
-  } catch { Log.write("athanor: notices: FAILED\n"); Process.exit(1) }
+    let started = try Startup.run(at: startup)
+    Process.exit(code: try run(started))
+  } catch { Log.write("athanor: notices: FAILED\n"); Process.exit(code: 1) }
 }

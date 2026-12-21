@@ -3,6 +3,9 @@
 // session Memory (a status text written into the client's reply region). The session ends with the kernel's BADGE_GONE notice.
 import Sys
 
+/// The Node transport's first call tags (design 03): attach a session, an inline request, a request through the session's Memory.
+enum Node { static let attach: UInt64 = 1, inline: UInt64 = 2, call: UInt64 = 3 }
+
 nonisolated(unsafe) var sessionTable: (UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64, UInt64) = (0, 0, 0, 0, 0, 0, 0, 0)
 nonisolated(unsafe) var ended: UInt64 = 0
 
@@ -80,5 +83,5 @@ public func userMain(_ bootstrap: UInt64, _ unused: UInt64) {
         let service = try Startup.service(at: bootstrap)
         Log.write("athanor: status: serving\n")
         try serve(service)
-    } catch { Process.exit(0xe000 | UInt64(error.rawValue)) }
+    } catch { Process.exit(code: 0xe000 | UInt64(error.rawValue)) }
 }

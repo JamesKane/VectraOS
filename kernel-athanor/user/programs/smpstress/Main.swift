@@ -281,14 +281,14 @@ func childSpinner(_ slot: UInt64) {
 func childBrief(_ unused: UInt64) {}
 
 /// `smpstress spin`: spinners, and a first thread that makes threads that end at once, until its domain is killed.
-func childSpin(_ s: inout Started) -> Never {
-    guard let h = s.take(HandleType.user0) else { Process.exit(0xb001) }
+func childSpin(_ s: Startup) -> Never {
+    guard let h = s.take(HandleType.user0) else { Process.exit(code: 0xb001) }
     let at = sys(Call.vmMap, Process.own, h.raw, 0, pageBytes, 0, rw)
-    if at.status != 0 { Process.exit(0xb002) }
+    if at.status != 0 { Process.exit(code: 0xb002) }
     _ = h.release()
     shared = at.r1
     var k: UInt64 = 1
-    while k <= childSpinners { if startThread(childSpinner, k) == 0 { Process.exit(0xb003) }; k += 1 }
+    while k <= childSpinners { if startThread(childSpinner, k) == 0 { Process.exit(code: 0xb003) }; k += 1 }
     var made: UInt64 = 0
     while made < 4096 {
         let t = startThread(childBrief, 0, pages: 2)
@@ -430,7 +430,7 @@ func takenFromUnder(_ which: UInt64) {
 
 // MARK: entry
 
-func run(_ s: inout Started) -> UInt64 {
+func run(_ s: Startup) -> UInt64 {
     let ep = sys(Call.endpointCreate)
     check(ep.status == 0, "a fault endpoint")
     guard ep.status == 0 else { return 1 }
@@ -456,7 +456,7 @@ func run(_ s: inout Started) -> UInt64 {
 
 @_cdecl("user_main")
 public func userMain(_ startup: UInt64, _ unused: UInt64) {
-    guard var started = try? Startup.run(at: startup) else { log("athanor: smpstress: bad start\n"); Process.exit(0xb000) }
-    if started.args.count == 2, Array(started.args[1].utf8) == Array("spin".utf8) { childSpin(&started) }
-    Process.exit(run(&started))
+    guard let started = try? Startup.run(at: startup) else { log("athanor: smpstress: bad start\n"); Process.exit(code: 0xb000) }
+    if started.args.count == 2, Array(started.args[1].utf8) == Array("spin".utf8) { childSpin(started) }
+    Process.exit(code: run(started))
 }

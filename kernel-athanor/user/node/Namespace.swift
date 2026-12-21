@@ -202,7 +202,7 @@ func joined(_ names: [String]) -> String {
 
 extension Namespace {
   /// The namespace a program started with: each `nsDir` handle of its startup block (argument i) is a service that serves Node, mounted at its names[i]. The only place a program's roots are built.
-  public convenience init(_ started: inout Started) {
+  public convenience init(_ started: Startup) {
     self.init()
     var i: UInt32 = 0
     while let h = started.take(HandleType.nsDir, argument: i) {

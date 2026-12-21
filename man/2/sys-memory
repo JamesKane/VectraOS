@@ -1,0 +1,47 @@
+page sys-memory 2
+summary Sys memory: making, mapping and measuring Memory
+names sys-memory Memory Memory.create Memory.map Memory.unmap Memory.info
+names Mapping Mapping.base Mapping.length Mapping.address Mapping.init Mapping.write
+src system/sys/api/Objects.swift
+keys memory map unmap page mapping shared vm
+lang swift
+
+# SYNOPSIS
+
+```swift
+import Sys
+
+enum Memory {
+  static func create(pages: UInt64, eager: Bool = false) throws(Status)
+                     -> Handle
+  static func map(_ memory: borrowing Handle, offset: UInt64 = 0,
+                  length: UInt64,
+                  _ prot: UInt64) throws(Status) -> UInt64
+  static func unmap(_ address: UInt64, length: UInt64) throws(Status)
+  static func info(_ memory: borrowing Handle) throws(Status)
+    -> (pages: UInt64, resizable: Bool, paged: Bool)
+}
+
+struct Mapping: ~Copyable {
+  let base: UInt64
+  let length: UInt64
+  var address: UnsafeMutableRawPointer { get }
+  init(_ memory: borrowing Handle, length: UInt64,
+       writable: Bool = true) throws(Status)
+  func write(_ bytes: [UInt8], at offset: Int)
+}
+```
+
+# DESCRIPTION
+
+A Memory is pages the kernel keeps for whoever holds a handle to it (ath-mem(2)).
+`Memory.create` makes one of `pages` pages, zero-filled as they are first touched, or all at once with `eager`; the handle has MAP_READ, MAP_WRITE and GRANT, so it may be mapped, granted and sent.
+`Memory.map` maps `length` bytes of it from `offset` anywhere in the program's domain with protection `prot` (`Prot.read`, `Prot.write`, `Prot.exec`) and returns the address (`vm_map`); `Memory.unmap` takes a mapping away (`vm_unmap`).
+`Memory.info` is its size in pages now, and whether it is resizable or paged (`cap_info`).
+
+A `Mapping` is a mapping that ends with its owner: `init` maps `length` bytes, rounded up to pages, readable and writable unless `writable` is false, and dropping it unmaps them.
+`write` stores bytes at an offset into it.
+
+# SEE ALSO
+
+ath-mem(2), ath-vm(2), sys-counter(2)

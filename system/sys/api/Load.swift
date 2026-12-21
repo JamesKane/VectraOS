@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: BSD-3-Clause
+
 // The machine's load, read from the support page the kernel keeps (no call): how long each core has run a thread, and the frames in all and free.
 // A reading of one core gives the nanoseconds it has run threads up to now; the load over an interval is the difference of two readings over the
 // time between them. Memory is counted by the kernel about every quarter second.

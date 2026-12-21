@@ -171,14 +171,14 @@ extension PCIBus {
 
     /// A driver's bus: the functions the bus manager handed this program at its start (`BusManager.grant`), each read through its own
     /// configuration window; no root lease, and nothing to name another device with. Empty if it was handed none.
-    public convenience init(granted started: inout Started) throws(Status) {
-        try self.init(grantedFrom: &started)
+    public convenience init(granted started: Startup) throws(Status) {
+        try self.init(grantedFrom: started)
     }
 }
 
 extension PCIBus {
     /// The handles and descriptions of a grant, taken from the startup block.
-    convenience init(grantedFrom started: inout Started) throws(Status) {
+    convenience init(grantedFrom started: Startup) throws(Status) {
         self.init(empty: ())
         var i = 0
         while i < started.names.count {

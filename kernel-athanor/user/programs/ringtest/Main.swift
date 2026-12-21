@@ -94,7 +94,7 @@ func badHalf(pages: UInt64, slots: UInt32, dataOffset: UInt64, dataSize: UInt64,
     var m: Handle?, s: Handle?
     try c.duplicate().take(memory: &m, signal: &s)
     guard let bm = m, let bs = s else { throw Status.invalid }
-    let copy = try region.copy(Rights.mapRead | Rights.inspect | Rights.grant)
+    let copy = try region.duplicate(Rights.mapRead | Rights.inspect | Rights.grant)
     return NodeIPC.Bulk(region: copy, bellMemory: bm, bellSignal: bs, slots: slots, dataOffset: dataOffset, dataSize: dataSize)
 }
 
@@ -119,9 +119,9 @@ func run() throws {
     stand(world)
     let tree = world.tree
     let endpoint = try Endpoint.create()
-    let cap = try endpoint.copy(Rights.call | Rights.grant)
-    let mounted = try endpoint.copy(Rights.call | Rights.grant)
-    let fdio = try endpoint.copy(Rights.call | Rights.grant)
+    let cap = try endpoint.duplicate(Rights.call | Rights.grant)
+    let mounted = try endpoint.duplicate(Rights.call | Rights.grant)
+    let fdio = try endpoint.duplicate(Rights.call | Rights.grant)
     let raw = endpoint.release()
     let thread = try Thread.spawn { serve(world, endpoint: raw) }
     _ = thread.release()
@@ -350,5 +350,5 @@ public func userMain(_ startup: UInt64, _ unused: UInt64) {
     } else {
         Log.write("athanor: ringtest: \(failedChecks) of \(passed + failedChecks) checks FAILED\n")
     }
-    Process.exit(failedChecks == 0 ? 0 : 1)
+    Process.exit(code: failedChecks == 0 ? 0 : 1)
 }

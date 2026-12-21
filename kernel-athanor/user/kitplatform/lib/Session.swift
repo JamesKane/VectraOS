@@ -110,7 +110,7 @@ public final class KitWindow {
   static func makeImage(_ client: inout RadharcIPC.WindowClient, id: UInt32, width: Int, height: Int) -> Image? {
     let bytes = width * height * 4
     guard bytes > 0, let memory = try? Memory.create(pages: UInt64((bytes + 4095) / 4096)), let map = try? Mapping(memory, length: UInt64(bytes)),
-      let fence = try? Counter.create(), let theirs = try? fence.duplicate(), let shared = try? memory.copy(Rights.mapRead | Rights.grant)
+      let fence = try? Counter.create(), let theirs = try? fence.duplicate(), let shared = try? memory.duplicate(Rights.mapRead | Rights.grant)
     else { return nil }
     var fenceMemory: Handle?, fenceSignal: Handle?
     theirs.take(memory: &fenceMemory, signal: &fenceSignal)

@@ -1,4 +1,6 @@
-// [BM] Hardware as the kernel leases it (design 05): the root lease, and windows on physical ranges that vm_map maps as Device memory.
+// SPDX-License-Identifier: BSD-3-Clause
+
+// Hardware as the kernel leases it (design 05): the root lease, and windows on physical ranges that vm_map maps as Device memory.
 
 public enum Lease {
     /// The root lease (this domain needs the HARDWARE authority) and the firmware's RSDP address (0 if it gave none).
@@ -185,7 +187,7 @@ extension Framebuffer {
 
     /// The boot framebuffer the bus manager handed this program at its start (its `framebuffer` grant): what it is and a Window over its
     /// pages; nil if it was given none.
-    public static func granted(_ started: inout Started) -> GrantedFramebuffer? {
+    public static func granted(_ started: Startup) -> GrantedFramebuffer? {
         var i = 0
         while i < started.names.count {
             let w = words(started.names[i])

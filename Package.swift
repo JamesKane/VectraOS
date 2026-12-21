@@ -809,17 +809,18 @@ let package = Package(
             swiftSettings: c23),
     .testTarget(name: "AbiTests", dependencies: ["KernelAbi", "CroiAbi", "TraceFormat"], path: "kernel/tests/Abi/Tests",
                 swiftSettings: c23),
-    // Sys (system/sys, V2): what services use to reach the kernel. SysABI
-    // is the ABI's values as Sys's types (from CroiAbi, D45); SysHost the
-    // hosted kernel (one Linux process, a handle table per hosted process),
-    // on V1's model; Sys the typed API over it, natively over the kernel
-    // (CMake). SysHost has no dynamic exclusivity checks: a thread's end is
+    // Sys hosted (system/sys/host): Croi's API (V1's object model) over a
+    // hosted kernel, for vx and the host tests; the native Sys (system/sys:
+    // api, abi, backend/native) speaks Athanor's ABI and is built by
+    // kernel-athanor/tools/build-user.sh. SysABI is the ABI's values as
+    // Sys's types (from CroiAbi, D45); SysHost the hosted kernel (one Linux
+    // process, a handle table per hosted process). SysHost has no dynamic exclusivity checks: a thread's end is
     // accounted in a pthread key destructor, which may run after the Swift
     // runtime's thread-local access set is gone; its lock serializes it.
-    .target(name: "SysABI", dependencies: ["CroiAbi"], path: "system/sys/abi", swiftSettings: tier0 + c23),
-    .target(name: "SysHost", dependencies: ["SysABI"], path: "system/sys/host", swiftSettings: unchecked + c23),
-    .target(name: "Sys", dependencies: ["SysABI", "SysHost"], path: "system/sys",
-            exclude: ["abi", "host", "tests", "floor", "native", "backend/native"], sources: ["api", "backend/host"],
+    .target(name: "SysABI", dependencies: ["CroiAbi"], path: "system/sys/host/abi", swiftSettings: tier0 + c23),
+    .target(name: "SysHost", dependencies: ["SysABI"], path: "system/sys/host", exclude: ["abi", "api", "backend"], swiftSettings: unchecked + c23),
+    .target(name: "Sys", dependencies: ["SysABI", "SysHost"], path: "system/sys/host",
+            exclude: ["abi", "Kernel.swift"], sources: ["api", "backend"],
             swiftSettings: tier0 + c23 + [.define("CROI_DEBUG")]),
     .testTarget(name: "SysTests", dependencies: ["Sys", "SysHost", "HostSystem"], path: "system/sys/tests", exclude: ["native", "warmboot"],
                 swiftSettings: c23),

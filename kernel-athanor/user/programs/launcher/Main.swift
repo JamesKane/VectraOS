@@ -459,7 +459,7 @@ extension Launch {
 nonisolated(unsafe) var watchSet: UInt64 = 0
 nonisolated(unsafe) var superviseEvents: (UInt64, UInt64, UInt64, UInt64) = (0, 0, 0, 0)
 
-func run(_ started: inout Started) throws -> UInt64 {
+func run(_ started: Startup) throws -> UInt64 {
     guard let image = started.take(HandleType.bootfs) else { return 0xe001 }
     let imageRaw = image.release()
     let bootfs = try Bootfs.map(imageRaw, me: Process.own)
@@ -562,8 +562,8 @@ func run(_ started: inout Started) throws -> UInt64 {
 public func userMain(_ startup: UInt64, _ unused: UInt64) {
     var code: UInt64 = 0
     do {
-        var started = try Startup.run(at: startup)
-        code = try run(&started)
+        let started = try Startup.run(at: startup)
+        code = try run(started)
     } catch { code = 0xe000 }
-    Process.exit(code)
+    Process.exit(code: code)
 }

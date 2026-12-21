@@ -137,9 +137,9 @@ final class Disk: @unchecked Sendable {
     }
 }
 
-func run(_ started: inout Started) throws -> UInt64 {
+func run(_ started: Startup) throws -> UInt64 {
     guard let endpoint = started.take(HandleType.user0) else { return 3 }
-    let pci = try PCIBus(granted: &started)                                                 // what the launcher handed it (pci(3))
+    let pci = try PCIBus(granted: started)                                                 // what the launcher handed it (pci(3))
     let tree = Tree()
     let view = tree.makeView()
     var disks: [Disk] = []
@@ -200,7 +200,7 @@ func run(_ started: inout Started) throws -> UInt64 {
 @_cdecl("user_main")
 public func userMain(_ startup: UInt64, _ unused: UInt64) {
     do {
-        var started = try Startup.run(at: startup)
-        Process.exit(try run(&started))
-    } catch { Log.write("athanor: blkd: FAILED\n"); Process.exit(1) }
+        let started = try Startup.run(at: startup)
+        Process.exit(code: try run(started))
+    } catch { Log.write("athanor: blkd: FAILED\n"); Process.exit(code: 1) }
 }

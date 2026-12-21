@@ -10,5 +10,5 @@ public func userMain(_ bootstrap: UInt64, _ unused: UInt64) {
         var server = TestIPC.LoudServer(impl: LoudImpl())
         Log.write("athanor: echod: serving\n")
         try service.serve(&server)
-    } catch { Process.exit(0xe000 | UInt64(error.rawValue)) }
+    } catch { Process.exit(code: 0xe000 | UInt64(error.rawValue)) }
 }

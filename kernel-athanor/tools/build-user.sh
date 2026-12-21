@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds one user program in Embedded Swift for one arch: its Main.swift plus user/lib (Sys.swift, the call stub, rt.c), one ELF at the
-# start of user space.
+# Builds one user program in Embedded Swift for one arch: its Main.swift plus Sys (system/sys: abi, api and backend/native, with the
+# call stub and rt.c), one ELF at the start of user space.
 #   tools/build-user.sh arm64|amd64 userboot|hello|crash OUT.elf
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
@@ -16,13 +16,14 @@ ipc=0; echo=0; node=0; fdio=0; rcmod=0; virtio=0
 case "$prog" in userboot|hwprobe|blkprobe|nvmeprobe|rgeprobe|blkd|inputprobe|radharc|linkd|launcher) virtio=1 ;; esac
 case "$prog" in echod|echocall|echocount) ipc=1; echo=1 ;; dispatchtest) ipc=1 ;; nodeprobe|nodesrv|nodeget|flaky|launcher) ipc=1; node=1 ;; cat|commands|ringtest|disk|disk-test|install|update|plumbprobe|logprobe|bootfsd|about|inspector|preferences|guide|tracker|deskbar|vt|notices) ipc=1; node=1; fdio=1 ;; rc) ipc=1; node=1; fdio=1; rcmod=1 ;; esac
 case "$prog" in userboot) mains=("$here/user/userboot/Main.swift") ;; radharc|desktop-test|taisced|linkd|fatfs|install|update|launcher|deskbar) mains=("$here/user/programs/$prog"/*.swift) ;; *) mains=("$here/user/programs/$prog/Main.swift") ;; esac
-lib="$here/user/lib"
-sys="$here/user/sys"
+sys="$here/../system/sys"
+lib="$sys/backend/native"
 "$tc/clang" -target $triple ${cextra[@]+"${cextra[@]}"} -ffreestanding -c "$lib/call_$arch.S" -o "$tmp/call.o"
 "$tc/clang" -target $triple ${cextra[@]+"${cextra[@]}"} -ffreestanding -fno-builtin -fPIE -O2 -c "$lib/rt.c" -o "$tmp/rt.o"
-flags=(-target $triple -enable-experimental-feature Lifetimes -enable-experimental-feature Embedded -enable-experimental-feature Extern -parse-as-library -wmo -Osize -Xfrontend -function-sections -Xfrontend -disable-stack-protector ${extra[@]+"${extra[@]}"})
-# Sys is a module of its own (user/sys): every program imports it.
-"$tc/swiftc" "${flags[@]}" -module-name Sys -emit-module -emit-module-path "$tmp/Sys.swiftmodule" -c "$sys"/*.swift -o "$tmp/sys.o"
+flags=(-target $triple -I "$sys/abi/include" -Xcc -std=c23 -enable-experimental-feature Lifetimes -enable-experimental-feature Embedded -enable-experimental-feature Extern -parse-as-library -wmo -Osize -Xfrontend -function-sections -Xfrontend -disable-stack-protector ${extra[@]+"${extra[@]}"})
+# Sys is a module of its own (system/sys): every program imports it. SysABI is the ABI's values (abi.h, through abi/include's module).
+"$tc/swiftc" "${flags[@]}" -module-name SysABI -emit-module -emit-module-path "$tmp/SysABI.swiftmodule" -c "$sys"/abi/*.swift -o "$tmp/sysabi.o"
+"$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name Sys -emit-module -emit-module-path "$tmp/Sys.swiftmodule" -c "$sys"/api/*.swift "$lib"/*.swift -o "$tmp/sys.o"
 objs=()
 if [ "$virtio" = 1 ]; then
   "$tc/swiftc" "${flags[@]}" -I "$tmp" -module-name CroiMMIO -emit-module -emit-module-path "$tmp/CroiMMIO.swiftmodule" -c "$here"/user/pci/CroiMMIO.swift -o "$tmp/croimmio.o"
@@ -123,4 +124,4 @@ fi
 "$tc/swiftc" "${flags[@]}" -module-name "User_${prog//-/_}" -I "$tmp" -I "$here/../crypto/accel/include" -c "${mains[@]}" -o "$tmp/main.o"
 # One segment for the headers and code, one for data: loadable at 128 GiB + 64 KiB (Crucible.userBase and a little).
 "$tc/ld.lld" --error-limit=0 -nostdlib -static --gc-sections -z max-page-size=4096 -z common-page-size=4096 -z noseparate-code --no-rosegment \
-  --image-base=0x2000010000 -e _start -o "$out" "$tmp/call.o" "$tmp/rt.o" "$tmp/sys.o" ${objs[@]+"${objs[@]}"} "$tmp/main.o" $([ "$ipc" = 1 ] && echo "$tc/../lib/swift/embedded/$triple/libswiftUnicodeDataTables.a")
+  --image-base=0x2000010000 -e _start -o "$out" "$tmp/call.o" "$tmp/rt.o" "$tmp/sysabi.o" "$tmp/sys.o" ${objs[@]+"${objs[@]}"} "$tmp/main.o" $([ "$ipc" = 1 ] && echo "$tc/../lib/swift/embedded/$triple/libswiftUnicodeDataTables.a")
