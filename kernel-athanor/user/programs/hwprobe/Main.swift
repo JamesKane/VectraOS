@@ -1,10 +1,56 @@
 // [BM] hwprobe: finds the QEMU `edu` device through leased windows alone: the RSDP and the MCFG table (firmware memory), the PCI
 // configuration space its allocations decode (ECAM, through the PCI library), the device's BAR0, and its registers (the identification and
-// the liveness check). A machine without edu (not QEMU) skips the checks, saying so.
+// the liveness check). A machine without edu (not QEMU) skips the checks, saying so. Before them it says how each SMMUv3 the IORT names was
+// left by firmware (CR0, GBPA and, for each NVMe controller, its stream table entry), read only. It holds the root lease: it tests the
+// lease's own operations (ath-lease(2)), as no driver may.
 import PCI
 import Sys
 
 func hex(_ v: UInt64) -> String { String(v, radix: 16) }
+
+func hex0x(_ v: UInt64) -> String { "0x" + String(v, radix: 16) }
+
+func word(_ b: [UInt8], _ at: Int, _ n: Int) -> UInt64 {
+    var v: UInt64 = 0, i = n - 1
+    while i >= 0 { if at + i < b.count { v = v << 8 | UInt64(b[at + i]) }; i -= 1 }
+    return v
+}
+
+/// Each SMMUv3 node of the IORT: its registers' base.
+func smmus(_ pci: PCIBus) -> [UInt64] {
+    guard let iort = try? pci.acpiTable(0x5452_4f49) else { return [] }
+    var out: [UInt64] = []
+    let count = Int(word(iort, 36, 4))
+    var at = Int(word(iort, 40, 4)), n = 0
+    while n < count, at + 24 <= iort.count {
+        let type = iort[at], length = Int(word(iort, at + 1, 2))
+        if type == 4 { out.append(word(iort, at + 16, 8)) }
+        guard length > 0 else { break }
+        at += length; n += 1
+    }
+    return out
+}
+
+/// How firmware left an SMMUv3 (registers read, nothing written), and the stream table entry of each requester id given (the IORT routes the
+/// Sky1's requester ids one to one into its PCIe unit).
+func reportSmmu(_ pci: PCIBus, _ base: UInt64, _ requesters: [UInt64]) {
+    guard let r = try? pci.window(base, 0x1000) else { Log.write("athanor: hwprobe: smmu at " + hex0x(base) + ": registers not mapped\n"); return }
+    let cr0 = mmioRead(r + 0x20, width: 4), gbpa = mmioRead(r + 0x44, width: 4)
+    let strtab = mmioRead(r + 0x80, width: 4) | mmioRead(r + 0x84, width: 4) << 32, cfg = mmioRead(r + 0x88, width: 4)
+    Log.write("athanor: hwprobe: smmu at " + hex0x(base) + ": SMMUEN " + String(cr0 & 1) + ", CR0 " + hex0x(cr0) + ", GBPA " + hex0x(gbpa)
+              + ", stream table " + hex0x(strtab & 0x000f_ffff_ffff_ffc0) + " format " + String(cfg >> 16 & 3) + " log2size " + String(cfg & 0x3f) + "\n")
+    guard cr0 & 1 != 0, cfg >> 16 & 3 == 0 else { return }
+    let table = strtab & 0x000f_ffff_ffff_ffc0
+    for sid in requesters where sid < 1 << (cfg & 0x3f) {
+        guard let e = try? pci.window(table + sid * 64, 64) else {
+            Log.write("athanor: hwprobe: smmu stream " + hex0x(sid) + ": its entry is not readable\n"); continue
+        }
+        let w0 = mmioRead(e, width: 4), w1 = mmioRead(e + 4, width: 4)
+        let config = w0 >> 1 & 7
+        let kind = w0 & 1 == 0 ? "invalid (aborts)" : config == 4 ? "bypass" : config == 0 ? "abort" : config & 1 != 0 ? "stage 1 translates" : "stage 2 translates"
+        Log.write("athanor: hwprobe: smmu stream " + hex0x(sid) + ": " + kind + ", words " + hex0x(w0) + " " + hex0x(w1) + "\n")
+    }
+}
 
 /// A window on `[phys, phys + length)` mapped here: the address of `phys`.
 func map(_ lease: borrowing Handle, _ phys: UInt64, _ length: UInt64) throws(Status) -> UInt64 {
@@ -85,6 +131,9 @@ func run() throws(Status) -> UInt64 {
     guard let first = bus.ranges.first else { return 4 }
     Log.write("athanor: hwprobe: ECAM at 0x" + hex(first.base) + "\n")
     for e in bus.ranges { Log.write("athanor: hwprobe: ECAM segment " + String(e.segment) + ", buses " + String(e.start) + "-" + String(e.end) + " at 0x" + hex(e.base) + "\n") }
+    var nvme: [UInt64] = []
+    for f in bus.functions where f.classCode == 0x01_08_02 { nvme.append(f.requester) }
+    if !nvme.isEmpty { for base in smmus(bus) { reportSmmu(bus, base, nvme) } }
     // The ECAM guard: a window on a bus below the highest one at its base that no allocation decodes is refused. It is asked for, never touched.
     var hole: (base: UInt64, bus: UInt64)? = nil
     for e in bus.ranges where hole == nil {

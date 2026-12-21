@@ -1,14 +1,17 @@
 // [BM] blkprobe: finds the data disk (the last virtio block function), writes a pattern across sectors and reads it back through a virtqueue,
 // device addresses from a Stream and completions from the device's interrupt as a Line event. A machine with no virtio disk skips it, saying so.
+// It holds only what userboot, its bus manager, handed it (pci(3)), and checks that it can reach nothing else.
 import PCI
 import Sys
 import VirtioBlk
 
-func run() throws(Status) -> UInt64 {
-    let pci = try PCIBus(lease: Lease.root())
+func run(_ started: inout Started) throws(Status) -> UInt64 {
+    let pci = try PCIBus(granted: &started)
     var chosen: PCIFunction? = nil
     for f in pci.functions where VirtioBlk.isBlock(f) { chosen = f }
     guard let f = chosen else { Log.write("athanor: blkprobe: skipped, no virtio-blk\n"); return 0 }
+    guard pci.confined(f) else { return 10 }
+    Log.write("athanor: blkprobe: handed " + String(pci.functions.count) + " functions: the root lease refused, its windows mint nothing, map nothing past its own pages\n")
     let disk = try VirtioBlk(bus: pci, function: f)
     Log.write("athanor: blkprobe: virtio-blk at " + f.place + ", " + String(disk.sectors) + " sectors\n")
     guard !disk.readOnly, disk.sectors >= 64 else { return 2 }
@@ -42,6 +45,6 @@ func run() throws(Status) -> UInt64 {
 @_cdecl("user_main")
 public func userMain(_ startup: UInt64, _ unused: UInt64) {
     var code: UInt64 = 0
-    do { _ = try Startup.run(at: startup); code = try run() } catch { code = 0xe000 | UInt64(error.rawValue) }
+    do { var started = try Startup.run(at: startup); code = try run(&started) } catch { code = 0xe000 | UInt64(error.rawValue) }
     Process.exit(code)
 }

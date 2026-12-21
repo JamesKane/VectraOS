@@ -5,7 +5,10 @@
 //     own call follows (also: the support page, the thread pointer, mem_create and vm_map for the thread's stack);
 //  2. it starts two programs from bootfs in domains of their own: `hello` is given a startup block and exits with 7 through
 //     a handle to its own domain; `crash` reads unmapped memory and the parent, which is its fault endpoint, kills its domain with 0x42.
+// Before the launcher, it is the probes' bus manager (pci(3)): each driver probe is handed its devices alone, and its grant is ended when it
+// ends; only hwprobe, the test of the lease operations themselves, is given the hardware authority.
 
+import PCI
 import Sys
 
 enum Step { static let ok: UInt64 = 0 }
@@ -52,6 +55,7 @@ struct Child { var domain: UInt64; var entry: UInt64; var me: UInt64; var sched:
 /// value is the step that failed (30 + the part).
 func spawn(_ name: StaticString, me: UInt64, sched: UInt64, faults: UInt64, authority: UInt64 = 1) -> (Child, UInt64) {
     let none = Child(domain: 0, entry: 0, me: 0, sched: sched)
+    if authority & 4 != 0 { rootHolders += 1 }
     guard let file = bootfsFind(name) else { return (none, 31) }
     let elf = bootBase + file.offset
     guard load32(elf) == 0x464c_457f, load8(elf + 4) == 2 else { return (none, 32) }
@@ -88,7 +92,8 @@ func spawn(_ name: StaticString, me: UInt64, sched: UInt64, faults: UInt64, auth
 
 /// Gives the child its startup block (its own Domain, the SchedContext, `extra` as a user0 handle that is already in its table) and starts
 /// its thread, with the block's address as the argument. Returns the step that failed, or 0.
-func launch(_ child: Child, extra: UInt64 = 0, args: [String] = ["program"], names: [String] = [], mounts: [UInt64] = [], bootfsHandle: UInt64 = 0, logHandle: UInt64 = 0) -> UInt64 {
+func launch(_ child: Child, extra: UInt64 = 0, args: [String] = ["program"], names: [String] = [], mounts: [UInt64] = [], bootfsHandle: UInt64 = 0, logHandle: UInt64 = 0,
+            devices: [String] = [], framebuffer: Bool = false) -> UInt64 {
     var block = StartupBuilder()
     block.args = args
     block.names = names
@@ -103,6 +108,13 @@ func launch(_ child: Child, extra: UInt64 = 0, args: [String] = ["program"], nam
     if schedCopy.status != 0 { return 44 }
     block.add(HandleType.schedContext, raw: schedCopy.r1)
     if extra != 0 { block.add(HandleType.user0, raw: extra) }
+    if !devices.isEmpty || framebuffer {                                            // after the mounts: their arguments count `names` from 0
+        var matches: [DeviceMatch] = []
+        for d in devices { guard let m = DeviceMatch.parse(d) else { return 66 }; matches.append(m) }
+        guard let bus = busManager, let g = try? bus.grant(matches, framebuffer: framebuffer, to: child.domain, into: &block) else { return 65 }
+        handed = g
+        grantsMade += 1
+    }
     guard let at = try? block.install(into: child.domain, from: child.me) else { return 64 }
     let t = sys(Call.threadCreate, child.domain, child.sched, child.entry, childStack + childStackPages * 4096, at, 0)
     if t.status != 0 { return 41 }
@@ -113,9 +125,20 @@ func launch(_ child: Child, extra: UInt64 = 0, args: [String] = ["program"], nam
 
 nonisolated(unsafe) var exitSet: UInt64 = 0
 nonisolated(unsafe) var exitEvents: (UInt64, UInt64, UInt64, UInt64) = (0, 0, 0, 0)
+/// The probes' bus manager (the root lease), what the last probe was handed, and the counts the boot line reports.
+nonisolated(unsafe) var busManager: BusManager? = nil
+nonisolated(unsafe) var handed: DeviceGrant? = nil
+nonisolated(unsafe) var grantsMade = 0, grantsCleared = 0, rootHolders = 0
 
-/// Waits until the domain has ended (a Wait_Set watching it) and returns its exit code.
+/// Waits until the domain has ended (a Wait_Set watching it), ends what it was handed of the hardware (its lease severed), and returns its
+/// exit code.
 func exitCode(of domain: UInt64) -> UInt64 {
+    let code = waitExit(domain)
+    if let g = handed, let bus = busManager { handed = nil; if bus.end(g) { grantsCleared += 1 } }
+    return code
+}
+
+func waitExit(_ domain: UInt64) -> UInt64 {
     if exitSet == 0 { let s = sys(Call.waitsetCreate); if s.status != 0 { return 0xdead }; exitSet = s.r1 }
     if sys(Call.waitsetWatch, exitSet, domain, 1, domain).status != 0 { return 0xdead }
     while true {
@@ -312,7 +335,10 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64, _ systemLog: UInt64) {
         if exitCode(of: s.domain) != 0x58 { die(174, domain) }
     }
     log("athanor: userboot: rc ran cat on /svc/*/status\n")
-    // Hardware: a program holding the HARDWARE authority finds a PCI device through leased windows.
+    // Hardware: a program holding the HARDWARE authority finds a PCI device through leased windows. The probes after it are drivers, handed
+    // their devices by this program, the bus manager until the launcher.
+    Process.use(own: domain, sched: sched.r1)                                     // the PCI library maps through this domain
+    if let root = try? Lease.root() { busManager = BusManager(root: root) } else { die(0x9600, domain) }
     let (hwChild, whyH) = spawn("athanor/hwprobe", me: domain, sched: sched.r1, faults: ep.r1, authority: 5)
     if whyH != 0 { die(whyH + 210, domain) }
     let probeStart = launch(hwChild)
@@ -334,43 +360,48 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64, _ systemLog: UInt64) {
     if launch(smpChild, args: ["smpstress"], bootfsHandle: smpBoot.r1) != 0 { die(0x9402, domain) }
     let smpExit = exitCode(of: smpChild.domain)
     if smpExit != 0 { die(0xc0000 + smpExit, domain) }
-    let (blkChild, whyB) = spawn("athanor/blkprobe", me: domain, sched: sched.r1, faults: ep.r1, authority: 5)
+    let (blkChild, whyB) = spawn("athanor/blkprobe", me: domain, sched: sched.r1, faults: ep.r1)
     if whyB != 0 { die(whyB + 230, domain) }
-    let blkStart = launch(blkChild)
+    let blkStart = launch(blkChild, devices: ["1af4:1042", "1af4:1001"])
     if blkStart != 0 { die(blkStart + 240, domain) }
     let blkExit = exitCode(of: blkChild.domain)
     if blkExit != 0 { die(0x6000 + blkExit, domain) }
     // The board's disks and network chips (nvmeprobe(8), rgeprobe(8)): each says it skips where there are none.
-    let (nvmeChild, whyN) = spawn("athanor/nvmeprobe", me: domain, sched: sched.r1, faults: ep.r1, authority: 5)
+    let (nvmeChild, whyN) = spawn("athanor/nvmeprobe", me: domain, sched: sched.r1, faults: ep.r1)
     if whyN != 0 { die(whyN + 0x9510, domain) }
-    let nvmeStart = launch(nvmeChild)
+    let nvmeStart = launch(nvmeChild, devices: ["class=010802"])
     if nvmeStart != 0 { die(nvmeStart + 0x9520, domain) }
     let nvmeExit = exitCode(of: nvmeChild.domain)
     if nvmeExit != 0 { die(0xd0000 + nvmeExit, domain) }
-    let (rgeChild, whyRge) = spawn("athanor/rgeprobe", me: domain, sched: sched.r1, faults: ep.r1, authority: 5)
+    let (rgeChild, whyRge) = spawn("athanor/rgeprobe", me: domain, sched: sched.r1, faults: ep.r1)
     if whyRge != 0 { die(whyRge + 0x9530, domain) }
-    let rgeStart = launch(rgeChild)
+    let rgeStart = launch(rgeChild, devices: ["10ec:8126"])
     if rgeStart != 0 { die(rgeStart + 0x9540, domain) }
     let rgeExit = exitCode(of: rgeChild.domain)
     if rgeExit != 0 { die(0xe0000 + rgeExit, domain) }
-    let (fbChild, whyF) = spawn("athanor/fbprobe", me: domain, sched: sched.r1, faults: ep.r1, authority: 5)
+    let (fbChild, whyF) = spawn("athanor/fbprobe", me: domain, sched: sched.r1, faults: ep.r1)
     if whyF != 0 { die(whyF + 270, domain) }
-    let fbStart = launch(fbChild)
+    let fbStart = launch(fbChild, framebuffer: true)
     if fbStart != 0 { die(fbStart + 280, domain) }
     let fbExit = exitCode(of: fbChild.domain)
     if fbExit != 0 { die(0x8000 + fbExit, domain) }
-    let (dtChild, whyD) = spawn("athanor/dispatchtest", me: domain, sched: sched.r1, faults: ep.r1, authority: 5)
+    let (dtChild, whyD) = spawn("athanor/dispatchtest", me: domain, sched: sched.r1, faults: ep.r1)
     if whyD != 0 { die(whyD + 290, domain) }
     let dtStart = launch(dtChild)
     if dtStart != 0 { die(dtStart + 300, domain) }
     let dtExit = exitCode(of: dtChild.domain)
     if dtExit != 0 { die(0xa000 + dtExit, domain) }
-    let (ipChild, whyI) = spawn("athanor/inputprobe", me: domain, sched: sched.r1, faults: ep.r1, authority: 5)
+    let (ipChild, whyI) = spawn("athanor/inputprobe", me: domain, sched: sched.r1, faults: ep.r1)
     if whyI != 0 { die(whyI + 310, domain) }
-    let ipStart = launch(ipChild)
+    let ipStart = launch(ipChild, devices: ["1af4:1052", "1af4:1012"])
     if ipStart != 0 { die(ipStart + 320, domain) }
     let ipExit = exitCode(of: ipChild.domain)
     if ipExit != 0 { die(0xb000 + ipExit, domain) }
+    if grantsCleared != grantsMade { die(0x9601, domain) }
+    var said = "athanor: userboot: hardware: " + String(grantsMade)
+    said += " probes handed their devices alone, each grant severed at its end; "
+    said += String(rootHolders) + " probe held the root lease (hwprobe)\n"
+    Log.write(said)
     // Paged and resizable memory: userboot is the pager of a Paged memory; its child reads two pages and the pager hears of each once.
     let mapRW: UInt64 = (1 << 8) | (1 << 9)
     let pg = sys(Call.endpointCreate)
@@ -446,9 +477,9 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64, _ systemLog: UInt64) {
     if launch(lnChild, args: ["launcher"], bootfsHandle: lnBoot.r1, logHandle: lnLog.r1) != 0 { die(0x9331, domain) }
     let lnExit = exitCode(of: lnChild.domain)
     if lnExit != 0 { die(0xb000 + lnExit, domain) }
-    let (gfx, whyG) = spawn("athanor/gfxprobe", me: domain, sched: sched.r1, faults: ep.r1, authority: 5)
+    let (gfx, whyG) = spawn("athanor/gfxprobe", me: domain, sched: sched.r1, faults: ep.r1)
     if whyG != 0 { die(whyG + 340, domain) }
-    if launch(gfx) != 0 { die(0x9201, domain) }
+    if launch(gfx, framebuffer: true) != 0 { die(0x9201, domain) }
     let gfxExit = exitCode(of: gfx.domain)
     if gfxExit != 0 { die(0x9200 + gfxExit, domain) }
     die(Step.ok, domain)

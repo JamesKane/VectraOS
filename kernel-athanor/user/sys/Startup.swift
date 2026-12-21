@@ -11,6 +11,9 @@
 public enum HandleType {
     public static let fd: UInt32 = 1, nsDir: UInt32 = 2, bootfs: UInt32 = 3, status: UInt32 = 4, user0: UInt32 = 5
     public static let domainSelf: UInt32 = 6, schedContext: UInt32 = 7, log: UInt32 = 8, epoch: UInt32 = 9
+    /// A device the bus manager handed over (pci(3)): each with its argument the index in `names` of the device's description; a BAR's
+    /// window with that index << 3 | the BAR's number.
+    public static let pciConfig: UInt32 = 10, pciBar: UInt32 = 11, pciLine: UInt32 = 12, pciStream: UInt32 = 13, framebuffer: UInt32 = 14
     public static func info(_ type: UInt32, _ argument: UInt32 = 0) -> UInt32 { type & 0xffff | argument << 16 }
 }
 

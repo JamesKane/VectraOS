@@ -1,5 +1,5 @@
-// [BM] blkd: the block devices (blkd(4)). It owns every virtio block function and NVMe controller (the virtio disks first, each in the bus's
-// order) and serves each as sd(3)'s directory of its tree, `sd0`, `sd1`, ...:
+// [BM] blkd: the block devices (blkd(4)). It owns every virtio block function and NVMe controller the launcher hands it (pci(3); the virtio
+// disks first, each in the bus's order) and serves each as sd(3)'s directory of its tree, `sd0`, `sd1`, ...:
 // `data` (the whole device as a file, read and written at byte offsets), `ctl` (geometry and partitions; `flush` makes writes durable, `reread`
 // reads the partition table again) and a file for each partition of the GUID table. Programs that need a disk (taisced, disk, fatfs) mount this
 // tree at /dev and have no hardware of their own.
@@ -139,7 +139,7 @@ final class Disk: @unchecked Sendable {
 
 func run(_ started: inout Started) throws -> UInt64 {
     guard let endpoint = started.take(HandleType.user0) else { return 3 }
-    let pci = try PCIBus(lease: Lease.root())
+    let pci = try PCIBus(granted: &started)                                                 // what the launcher handed it (pci(3))
     let tree = Tree()
     let view = tree.makeView()
     var disks: [Disk] = []

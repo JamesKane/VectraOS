@@ -19,7 +19,7 @@ names radharc windows lock-test display-test loinnir-test compose-test compose-c
 Radharc owns the screen and shows clients' windows on it.
 It runs as the service `radharc` (its manifest is below); a program that uses it mounts it at `/svc/windows` (`mount /svc/windows radharc`), as the console and the desktop's test program do.
 
-Radharc maps the boot framebuffer through the root lease (ath-lease(2)) and composes on the CPU into a copy in memory, copying only what changed to the framebuffer, a word at a time. It draws only what shows: a window where no content above it hides it, the desk where no content does, and a window's ground except where the largest of its layers without alpha hides it. Fills and windows' images are drawn a row at a time through pixelkernels(2); a title's glyphs from their bits, looked up once a glyph; the dimming, the seal and the cursor a pixel at a time.
+Radharc maps the boot framebuffer through the window the launcher hands it (its manifest's `framebuffer`, pci(3)) and composes on the CPU into a copy in memory, copying only what changed to the framebuffer, a word at a time. It draws only what shows: a window where no content above it hides it, the desk where no content does, and a window's ground except where the largest of its layers without alpha hides it. Fills and windows' images are drawn a row at a time through pixelkernels(2); a title's glyphs from their bits, looked up once a glyph; the dimming, the seal and the cursor a pixel at a time.
 There is one output, the boot framebuffer, its size the framebuffer's, with no mode set and no monitor to follow.
 Started with the argument `once`, Radharc composes its first frame, logs the pixel it reads back from the framebuffer's corner (`athanor: radharc: painted <rrggbb> on <w>x<h>`), and exits: 0 if that pixel isn't black, else 3.
 
@@ -87,7 +87,7 @@ A change redraws the screen, raises the theme's generation, writes a line to eac
 `resolved` is memory, read only, holding one message in the wire format: radharc-themefile(5)'s `resolved` event, which an app maps and reads its theme from without parsing a theme file.
 A client that mapped it keeps the theme it mapped; the file is the new one's after a change, so an app maps it again when `events` tells it to.
 
-Radharc reads the virtio keyboard and pointers itself, through PCI with the root lease: it turns the devices' key events into HID usages and its own key messages, and their pointer reports into the cursor.
+Radharc reads the virtio keyboard and pointers itself, the PCI functions the launcher hands it (pci(3)): it turns the devices' key events into HID usages and its own key messages, and their pointer reports into the cursor.
 An absolute pointer's range is spread over the screen; a relative one moves the cursor by its motion; either stops at the screen's edges.
 Keys go to the focused window, with the HID usage of the key, its unshifted character and the modifiers held after it; the usage is the keymap's for the key typed.
 A key held down repeats: the last key pressed, unless it is a modifier or a lock (Caps, Num or Scroll), goes to the focused window again, flagged as a repeat (radharc-window(5)'s `isRepeat`), after `Keyboard:RepeatDelay` milliseconds (500 if unset) and then `Keyboard:RepeatRate` times a second (30 if unset; settings(2), preferences(4)), until it is released; pressing another key moves the repeat to it, and releasing the repeating key ends it.
@@ -171,7 +171,9 @@ The manifest:
 service radharc
 program athanor/radharc
 export
-authority 5
+authority 1
+framebuffer
+device 1af4:1052 1af4:1012
 stack 64
 bootfs
 mount /data taisced

@@ -2,6 +2,7 @@
 import IPC
 import Node
 import Radharc
+import PCI
 import Sys
 
 /// The latch thread: at the vblank after each change.
@@ -39,12 +40,11 @@ func runLatch(_ state: State) {
 }
 
 func radharcMain(_ started: inout Started) throws(Status) {
-  let lease = try Lease.root()
-  let fb = try Lease.framebuffer(lease)
-  let base = fb.base & ~4095
-  let length = ((fb.base + fb.stride * fb.height * 4 + 4095) & ~4095) - base
-  let window = try Lease.window(lease, base: base, length: length)
-  let at = try Windows.map(window, length: length) + (fb.base - base)
+  // The launcher hands it the boot framebuffer and the virtio input functions (pci(3)); it holds no lease.
+  guard let granted = Framebuffer.granted(&started) else { throw Status.invalid }
+  let fb = granted.framebuffer
+  let at = try Framebuffer.map(fb, granted.window)
+  let inputBus = try? PCIBus(granted: &started)
   let out = unsafe FramebufferOut(UnsafeMutableRawPointer(bitPattern: UInt(at))!, stride: Int(fb.stride), swap: fb.bgr)
   let state = State(width: Int(fb.width), height: Int(fb.height), framebuffer: out, work: try Counter.create())
   state.lock.withLock {
@@ -81,7 +81,7 @@ func radharcMain(_ started: inout Started) throws(Status) {
   let grants = ["prompt", "chooser", "layout", "shortcuts", "capture", "clipboard", "lock", "shell", "manage"]
   guard let kit = try? KeyboardKit() else { throw Status.noMemory }
   state.kit = kit
-  let inputs = startInput(state, kit)
+  let inputs = startInput(state, kit, inputBus)
   _ = try Thread.spawn { runRepeat(state, kit) }
   // Settings: workspaces, the lock and the scale as kept, the theme Settings hold, the desk worker, the keyboard's repeat and layout, the grants followed.
   state.desk.ns = ns

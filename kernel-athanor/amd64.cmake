@@ -178,6 +178,10 @@ if(ATHANOR_QEMU)
                    "^athanor: hwprobe: the firmware tables, PCI configuration and a device's registers through leased windows$"
                    "^athanor: blkprobe: virtio-blk at 00:[0-9a-f]+\.0, 32768 sectors$"
                    "^athanor: blkprobe: wrote and read back 3 runs of 4 KiB through the virtqueue, [0-9]+ interrupts by MSI-X on core [0-9]+, as steered$"
+                   # pci(3): a driver is handed its device alone, every probe's grant is severed at its end, and no service holds the root lease.
+                   "^athanor: blkprobe: handed [1-9] functions: the root lease refused, its windows mint nothing, map nothing past its own pages$"
+                   "^athanor: userboot: hardware: [0-9]+ probes handed their devices alone, each grant severed at its end; 1 probe held the root lease \\(hwprobe\\)$"
+                   "^athanor: launcher: hardware: 3 services handed [1-9][0-9]* functions and 1 framebuffers; 0 services hold the root lease$"
                    "^athanor: taisced: (formatted a blank disk|mounted the volume), boot [0-9]+$"
                    "^athanor: fbprobe: [0-9]+x[0-9]+, stride [0-9]+, (RGBX|BGRX)$"
                    "^athanor: fbprobe: the framebuffer took and kept four bands$"

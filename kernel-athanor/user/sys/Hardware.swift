@@ -80,13 +80,20 @@ public enum Line {
         return Handle(raw: r.r1)
     }
     /// What a device writes to raise one vector of a message Line, and the core the kernel steered that vector to.
-    public struct Vector { public var address: UInt64, data: UInt64, core: UInt64 }
+    public struct Vector {
+        public var address: UInt64, data: UInt64, core: UInt64
+        public init(address: UInt64, data: UInt64, core: UInt64) { self.address = address; self.data = data; self.core = core }
+    }
     /// A message Line for PCI function `requester`: `count` vectors (MSI: 1; MSI-X: 1 to 32), vector i raising bit i. The caller writes each
     /// vector's address and data into the device (its MSI capability or MSI-X table). Acknowledge before reading the device: a message is not held.
     public static func message(_ lease: borrowing Handle, requester: UInt64, msix: Bool, count: Int) throws(Status) -> MessageLine {
+        try message(raw: lease.raw, requester: requester, msix: msix, count: count)
+    }
+    /// `message` from a lease the caller holds by its raw handle (the bus manager's).
+    public static func message(raw lease: UInt64, requester: UInt64, msix: Bool, count: Int) throws(Status) -> MessageLine {
         var words = [UInt64](repeating: 0, count: 3 * max(count, 1))
         let r = words.withUnsafeMutableBufferPointer { b in
-            sys(Call.lease, 14, lease.raw, requester, msix ? 1 : 0, UInt64(count), UInt64(UInt(bitPattern: b.baseAddress)))
+            sys(Call.lease, 14, lease, requester, msix ? 1 : 0, UInt64(count), UInt64(UInt(bitPattern: b.baseAddress)))
         }
         try r.check()
         var out: [Vector] = []
@@ -163,12 +170,71 @@ public struct Framebuffer {
     public var bgr: Bool                                       // byte 0 is blue (format 2); else red (format 1)
 }
 
+/// A framebuffer handed over: what it is, and the Window over its pages.
+@frozen public struct GrantedFramebuffer: ~Copyable {
+    public var framebuffer: Framebuffer
+    public var window: Handle
+    public init(framebuffer: Framebuffer, window: consuming Handle) { self.framebuffer = framebuffer; self.window = window }
+}
+
+extension Framebuffer {
+    /// The words of a granted framebuffer's description in the startup block's `names` (the bus manager writes it beside the window).
+    public var described: String {
+        "framebuffer " + String(base, radix: 16) + " " + String(size, radix: 16) + " " + String(width) + " " + String(height) + " " + String(stride) + (bgr ? " bgr" : " rgb")
+    }
+
+    /// The boot framebuffer the bus manager handed this program at its start (its `framebuffer` grant): what it is and a Window over its
+    /// pages; nil if it was given none.
+    public static func granted(_ started: inout Started) -> GrantedFramebuffer? {
+        var i = 0
+        while i < started.names.count {
+            let w = words(started.names[i])
+            if w.count == 7, Framebuffer.same(w[0], "framebuffer"), let window = started.take(HandleType.framebuffer, argument: UInt32(i)),
+               let base = UInt64(w[1], radix: 16), let size = UInt64(w[2], radix: 16), let width = UInt64(w[3]), let height = UInt64(w[4]),
+               let stride = UInt64(w[5]) {
+                return GrantedFramebuffer(framebuffer: Framebuffer(base: base, size: size, width: width, height: height, stride: stride, bgr: Framebuffer.same(w[6], "bgr")),
+                                          window: window)
+            }
+            i += 1
+        }
+        return nil
+    }
+
+    /// The framebuffer's pixels mapped here through its granted window: the address of its first pixel.
+    public static func map(_ fb: Framebuffer, _ window: borrowing Handle) throws(Status) -> UInt64 {
+        let base = fb.base & ~4095
+        let length = ((fb.base + fb.stride * fb.height * 4 + 4095) & ~4095) - base
+        return try Windows.map(window, length: length) + (fb.base - base)
+    }
+
+    /// Whether `word` is `literal`, byte for byte (String's == would compare by Unicode's rules, and pull in their tables).
+    public static func same(_ word: String, _ literal: StaticString) -> Bool {
+        guard word.utf8.count == literal.utf8CodeUnitCount else { return false }
+        var i = 0
+        for b in word.utf8 { let c = unsafe literal.utf8Start[i]; if b != c { return false }; i += 1 }
+        return true
+    }
+
+    /// A description's words, split at spaces (built in a loop: the arm64 short-String rule).
+    public static func words(_ text: String) -> [String] {
+        var out: [String] = [], word: [UInt8] = []
+        for b in text.utf8 {
+            if b == 0x20 { if !word.isEmpty { out.append(String(decoding: word, as: UTF8.self)); word = [] } } else { word.append(b) }
+        }
+        if !word.isEmpty { out.append(String(decoding: word, as: UTF8.self)) }
+        return out
+    }
+}
+
 extension Lease {
     /// Ends one Window, Line or Stream (its handle needs DESTROY): every handle to it is then `revoked`, so the interrupt or requester can be bound again.
     public static func destroy(_ object: borrowing Handle) throws(Status) { try sys(Call.lease, 15, object.raw).check() }
 
-    public static func framebuffer(_ lease: borrowing Handle) throws(Status) -> Framebuffer {
-        let r = sys(Call.lease, 8, lease.raw, 0)
+    public static func framebuffer(_ lease: borrowing Handle) throws(Status) -> Framebuffer { try framebuffer(raw: lease.raw) }
+
+    /// `framebuffer` of a lease the caller holds by its raw handle (the bus manager's root).
+    public static func framebuffer(raw lease: UInt64) throws(Status) -> Framebuffer {
+        let r = sys(Call.lease, 8, lease, 0)
         try r.check()
         return Framebuffer(base: r.r1, size: r.r2, width: r.r3 & 0xffff, height: r.r3 >> 16 & 0xffff, stride: r.r3 >> 32 & 0xffff, bgr: r.r3 >> 48 == 2)
     }

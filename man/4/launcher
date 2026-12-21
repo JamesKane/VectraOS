@@ -16,7 +16,10 @@ A service's manifest is a file of directives, one a line, a word and its argumen
 - `export` makes an endpoint for the service, which it serves its tree on and which others mount.
   The launcher makes it once and keeps it, so what others hold stays valid across the service's restarts.
 - `mount PATH SERVICE` gives the service the tree another service exports, at PATH; `launcher` names the launcher's own tree.
-- `authority N` (0 to 7) is the domain's authority: 1 log, 2 mint executable memory, 4 hardware.
+- `authority N` (0 to 3) is the domain's authority: 1 log, 2 mint executable memory.
+  No service is given the hardware authority: the launcher holds the root lease and hands each service only its own devices.
+- `device MATCH...` hands the service every PCI function a MATCH names, `VVVV:DDDD` (vendor and device, in hex) or `class=CCSSPP` (class, subclass and interface, in hex), as pci(3) describes: a window over its configuration space and each of its memory BARs, its stream, and its interrupt line.
+- `framebuffer` hands the service a window over the boot framebuffer and its size and format.
 - `stack PAGES` is the stack's size (4 to 1024 pages, 4 by default).
 - `restart never|on-failure|always` says what happens when the service ends (never by default).
 - `priority N` (0 to 255) runs the service's threads at priority N, on a scheduling context of its own that the launcher makes once and keeps across restarts (fixed, a 2 ms quantum, no budget); without it a service shares the launcher's context, at priority 5.
@@ -24,6 +27,9 @@ A service's manifest is a file of directives, one a line, a word and its argumen
   Radharc runs at 8, above the background services, since it draws and reads the input devices.
 - `bootfs` gives it the boot image, and `log` the system log's memory.
 - `until` marks a service whose end counts toward the end of the launch: the launch ends when every such service has ended, and its result is the first nonzero exit code.
+
+What a service was handed of the hardware comes back when its domain ends, before it is restarted: each function's bus mastering and message interrupts are turned off, and the lease its handles were made from is severed, which destroys them and unmaps them (ath-lease(2)).
+Once the services have started the launcher says `athanor: launcher: hardware: <n> services handed <m> functions and <k> framebuffers; 0 services hold the root lease`.
 
 A service that exports waits to be answered on its tree before anything that mounts it starts.
 A service ended more than five times within 30 seconds is left failed; calls to the endpoint of a service that ended or failed are answered as a session that has ended, so a client's mount tries once more and then reports it, rather than waiting.

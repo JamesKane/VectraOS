@@ -1,7 +1,7 @@
 page nvmeprobe 8
 summary read every NVMe disk's identity, first sector and GPT header, and write only QEMU's scratch disk
 src kernel-athanor/user/programs/nvmeprobe/Main.swift kernel-athanor/user/nvme/Nvme.swift kernel-athanor/user/pci/PCI.swift
-keys nvme disk ssd block identify namespace gpt smmu iommu dma msi-x probe test athanor
+keys nvme disk ssd block identify namespace gpt dma msi-x probe test athanor
 
 # SYNOPSIS
 
@@ -11,13 +11,11 @@ nvmeprobe
 
 # DESCRIPTION
 
-userboot starts nvmeprobe after blkprobe, with the HARDWARE authority, on every Athanor boot.
-It finds each NVM Express controller on the PCI bus (class 01.08.02) and drives it through Athanor's NVMe library, the one blkd(4) serves NVMe disks with.
+userboot starts nvmeprobe after blkprobe on every Athanor boot, and hands it each NVM Express controller on the PCI bus (class 01.08.02) and nothing else (pci(3)).
+It drives each through Athanor's NVMe library, the one blkd(4) serves NVMe disks with.
+How firmware left the SMMUs that translate the controllers' streams, hwprobe says, which holds the root lease.
 
-First, for each SMMUv3 the firmware's IORT names, it reads (and never writes) the unit's CR0, GBPA and stream table registers, and for each controller the stream table entry its requester id selects, and says how firmware left them: `athanor: nvmeprobe: smmu at <base>: SMMUEN <0|1>, ...` and `smmu stream <id>: bypass`, `abort`, `stage 1 translates`, `stage 2 translates` or `invalid (aborts)`.
-The kernel builds no IOMMU support, so a device reaches memory only where firmware left its stream bypassing.
-
-Then, for each controller:
+For each controller:
 
 : identity
   The library takes the controller from firmware: off (CC.EN, waited for), an admin queue pair, on with 4 KiB pages and the NVM command set.
@@ -44,9 +42,8 @@ The novirtio boot test boots from an NVMe disk (serial `athanor-esp`, read only 
 
 # SEE ALSO
 
-blkd(4), nvme(3), sd(3), ath-lease(2)
+blkd(4), nvme(3), sd(3), pci(3), ath-lease(2)
 
 # BUGS
 
 Only the first active namespace of a controller is read.
-The SMMU's stream table is read where its entry lies; an entry in memory the root lease will not map says it is not readable.

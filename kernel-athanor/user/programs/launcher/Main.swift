@@ -5,7 +5,9 @@
 //   service NAME        first: the service's name        program FILE   the bootfs file it runs        arg WORD     an argument after the name
 //   export              it serves a Node tree: its endpoint is made here, the program gets the serving end, others the calling end
 //   mount PATH SERVICE  the service's tree is mounted at PATH in its namespace (the service starts first)
-//   authority N         the domain authority bits (1 log, 2 mint-exec, 4 hardware); at most the launcher's own, 1 if missing
+//   authority N         the domain authority bits (1 log, 2 mint-exec), 1 if missing; never hardware: the launcher is the bus manager
+//   device MATCH...     the PCI functions it is handed (pci(3)): `VVVV:DDDD` or `class=CCSSPP`, each matching function's windows, line and stream
+//   framebuffer         it is handed the boot framebuffer's window
 //   stack PAGES         stack pages (lazily filled), 4 if missing        bootfs / log   the boot image or the system log, read only
 //   restart POLICY      never (the default), on-failure or always; 5 ends within 30 seconds leave it failed
 //   priority N          the service's threads run at priority N (0 to 255) on a context of its own; without it, on the launcher's (5)
@@ -16,7 +18,7 @@ import IPC
 import Node
 import PCI
 
-let known: [StaticString] = ["service", "program", "arg", "export", "mount", "authority", "stack", "restart", "bootfs", "log", "until", "app", "priority"]
+let known: [StaticString] = ["service", "program", "arg", "export", "mount", "authority", "stack", "restart", "bootfs", "log", "until", "app", "priority", "device", "framebuffer"]
 
 struct Mount { var path: String; var service: String; var line: Int }
 
@@ -35,6 +37,8 @@ struct Manifest {
     var app = ""                       // not empty: started by `ctl start`, listed in `apps` under this label
     var restart = 0                    // 0 never, 1 on-failure, 2 always
     var priority: UInt64? = nil        // its own context's priority; nil: the launcher's context
+    var devices: [DeviceMatch] = []    // the PCI functions it is handed
+    var framebuffer = false            // it is handed the boot framebuffer
 }
 
 struct Running {
@@ -45,6 +49,7 @@ struct Running {
     var state = 0                     // 0 running, 1 ended for good, 2 left failed, 3 an until service that ended, 4 an app not started
     var times: [UInt64] = []          // when it ended, within the restart window
     var sched: UInt64 = 0             // the context of its `priority`, made the first time and kept across restarts (0: the launcher's)
+    var grant: DeviceGrant? = nil     // what it was handed of the hardware, ended when its domain ends
 }
 
 func number(_ text: String) -> UInt64? {
@@ -65,7 +70,12 @@ func parse(_ bytes: [UInt8], file: String) throws(DirectiveError) -> Manifest {
         else if d.is("arg") { m.args.append(Directives.join(a[...])) }
         else if d.is("export") { try need(0); m.exports = true }
         else if d.is("mount") { try need(2); m.mounts.append(Mount(path: a[0], service: a[1], line: d.line)) }
-        else if d.is("authority") { try need(1); guard let n = number(a[0]), n < 8 else { throw DirectiveError("\(file):\(d.line): authority is 0 to 7") }; m.authority = n }
+        else if d.is("authority") { try need(1); guard let n = number(a[0]), n < 4 else { throw DirectiveError("\(file):\(d.line): authority is 0 to 3 (devices are handed over by 'device' and 'framebuffer')") }; m.authority = n }
+        else if d.is("device") {
+            if a.isEmpty { throw DirectiveError("\(file):\(d.line): 'device' takes VVVV:DDDD or class=CCSSPP") }
+            for w in a { guard let match = DeviceMatch.parse(w) else { throw DirectiveError("\(file):\(d.line): '\(w)' is not VVVV:DDDD or class=CCSSPP") }; m.devices.append(match) }
+        }
+        else if d.is("framebuffer") { try need(0); m.framebuffer = true }
         else if d.is("stack") { try need(1); guard let n = number(a[0]), n >= 4, n <= 1024 else { throw DirectiveError("\(file):\(d.line): stack is 4 to 1024 pages") }; m.stack = n }
         else if d.is("restart") { try need(1); if same(a[0], "never") { m.restart = 0 } else if same(a[0], "on-failure") { m.restart = 1 } else if same(a[0], "always") { m.restart = 2 } else { throw DirectiveError("\(file):\(d.line): restart is never, on-failure or always") } }
         else if d.is("bootfs") { try need(0); m.wantsBootfs = true }
@@ -137,6 +147,7 @@ final class Launch {
     var bootfs: Bootfs
     var imageRaw: UInt64
     var logRaw: UInt64
+    var bus: BusManager? = nil          // the launcher is the bus manager: the root lease's one holder in the launch
     init(bootfs: Bootfs, imageRaw: UInt64, logRaw: UInt64) { self.bootfs = bootfs; self.imageRaw = imageRaw; self.logRaw = logRaw }
 
     func slot(_ service: String) -> Int? {
@@ -180,9 +191,20 @@ final class Launch {
             if m.wantsBootfs { block.add(HandleType.bootfs, raw: try child.give(imageRaw, rights: (1 << 8) | Rights.grant.bits)) }
             if m.wantsLog && logRaw != 0 { block.add(HandleType.log, raw: try child.give(logRaw, rights: 1 << 8)) }
             if served != 0 { block.add(HandleType.user0, raw: served) }
+            if !m.devices.isEmpty || m.framebuffer {                                            // after the mounts: their arguments count `names` from 0
+                guard let bus else { say("\(m.service): no hardware lease to hand devices from"); return 0xe023 }
+                running[at].grant = try bus.grant(m.devices, framebuffer: m.framebuffer, to: child.domain, into: &block)
+            }
             try child.start(block)
-        } catch { say("\(m.service): can't start (status \(error.rawValue))"); return 0xe021 }
+        } catch { endGrant(at); say("\(m.service): can't start (status \(error.rawValue))"); return 0xe021 }
         return 0
+    }
+
+    /// What running[at] was handed of the hardware comes back: its functions quiet, its lease severed (every window, line and stream of it).
+    func endGrant(_ at: Int) {
+        guard let g = running[at].grant else { return }
+        running[at].grant = nil
+        if let bus, !bus.end(g) { say("\(all[running[at].manifest].service): its devices' lease did not clear") }
     }
 }
 
@@ -233,6 +255,18 @@ extension Launch {
         }
     }
 
+    /// What the launch was handed of the hardware: the services given devices, the functions and framebuffers handed over, and how many
+    /// services could take the root lease (none: a manifest cannot give the hardware authority).
+    func hardwareText() -> String {
+        var services = 0, functions = 0, framebuffers = 0, rooted = 0
+        for r in running {
+            if all[r.manifest].authority & 4 != 0 { rooted += 1 }
+            guard let g = r.grant else { continue }
+            services += 1; functions += g.functions.count; framebuffers += g.framebuffer ? 1 : 0
+        }
+        return "hardware: \(services) services handed \(functions) functions and \(framebuffers) framebuffers; \(rooted) services hold the root lease"
+    }
+
     /// `status`: a line a service: its name, its state, how many times it has started.
     func statusText() -> String {
         lock.withLock {
@@ -248,9 +282,8 @@ extension Launch {
     /// `reboot` and `off`: every service is ended (none restarts), then firmware is asked through a Trap minted from the hardware lease for only
     /// the one function. Does not return when it works.
     func power(off: Bool) {
-        let root = sys(Call.lease, 0)
-        guard root.status == 0 else { say("no hardware lease (status \(root.status))"); return }
-        let trap = sys(Call.lease, 12, root.r1, off ? 4 : 2)
+        guard let bus else { say("no hardware lease"); return }
+        let trap = sys(Call.lease, 12, bus.root, off ? 4 : 2)
         guard trap.status == 0 else { say("no trap (status \(trap.status))"); return }
         say(off ? "powering off" : "rebooting")
         endServices()
@@ -284,7 +317,7 @@ extension Launch {
                 running[k].state = 1
                 return running[k].domain
             }
-            if let domain { _ = sys(Call.domainKill, domain, 0x4b) }
+            if let domain { _ = sys(Call.domainKill, domain, 0x4b); lock.withLock { endGrant(k) } }
             k -= 1
         }
     }
@@ -293,9 +326,8 @@ extension Launch {
     /// checks them before it stops anything, so a refusal leaves the system as it was; a start that works does not return.
     func warmBoot(_ cmdline: [UInt8]) {
         guard cmdline.count <= 3000 else { say("warmboot: command line too long"); return }
-        let root = sys(Call.lease, 0)
-        guard root.status == 0 else { say("no hardware lease (status \(root.status))"); return }
-        let trap = sys(Call.lease, 12, root.r1, 8)
+        guard let bus else { say("no hardware lease"); return }
+        let trap = sys(Call.lease, 12, bus.root, 8)
         guard trap.status == 0 else { say("no trap (status \(trap.status))"); return }
         let (uploadedKernel, uploadedBootfs) = lock.withLock { (warmKernel, warmBootfs) }
         lock.withLock { warmKernel = (warmKernel.at, 0); warmBootfs = (warmBootfs.at, 0) }               // consumed: the next one starts empty
@@ -320,7 +352,7 @@ extension Launch {
         store64(at + 32, cmdAt); store64(at + 40, UInt64(cmdline.count))
         say("warm boot")
         endServices()
-        if let pci = try? PCIBus(lease: Lease.root()) {                                  // no device writes into memory the new kernel will use
+        if let pci = bus.pci {                                                           // no device writes into memory the new kernel will use
             for f in pci.functions where f.header == 0 { f.write(4, width: 2, f.read(4, width: 2) & ~4) }  // bus master off; a bridge's stays, for what the next boot starts
         }
         let r = sys(Call.lease, 13, trap.r1, 3, at)
@@ -433,6 +465,7 @@ func run(_ started: inout Started) throws -> UInt64 {
     let bootfs = try Bootfs.map(imageRaw, me: Process.own)
     let logRaw = started.take(HandleType.log)?.release() ?? 0
     let l = Launch(bootfs: bootfs, imageRaw: imageRaw, logRaw: logRaw)
+    if let root = try? Lease.root() { l.bus = BusManager(root: root) }
     for f in bootfs.files(prefix: "athanor/manifests/") {
         do throws(DirectiveError) { l.all.append(try parse(bootfs.bytes(offset: f.offset, length: f.length), file: f.name)) }
         catch { say("\(error)"); return 0xe010 }
@@ -473,6 +506,7 @@ func run(_ started: inout Started) throws -> UInt64 {
         if l.all[i].until { untilAt = at; pending += 1 }
     }
     if untilAt < 0 { say("no service is marked until"); return 0xe013 }
+    l.lock.withLock { say(l.hardwareText()) }
     // Supervision: wait on every domain; an end is restarted as the manifest says (5 within 30 seconds, then left failed).
     let set = sys(Call.waitsetCreate)
     if set.status != 0 { return 0xe030 }
@@ -487,6 +521,7 @@ func run(_ started: inout Started) throws -> UInt64 {
             let info = sys(Call.domainInfo, l.running[i].domain)
             if l.running[i].state == 0, info.status == 0, info.r1 == 2 {
                 acted = true
+                l.endGrant(i)
                 let m = l.all[l.running[i].manifest]
                 let code = info.r2
                 if m.until {                                                           // the launch ends when every `until` service has ended
@@ -516,6 +551,7 @@ func run(_ started: inout Started) throws -> UInt64 {
     var k = l.running.count - 1
     while k >= 0 {
         if l.running[k].state == 0 { _ = sys(Call.domainKill, l.running[k].domain, 0x5a); _ = exitCode(of: l.running[k].domain) }
+        l.endGrant(k)
         k -= 1
     }
     say("the launch ended with \(result)")

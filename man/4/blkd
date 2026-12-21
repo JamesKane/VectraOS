@@ -15,7 +15,7 @@ blkd
 
 # DESCRIPTION
 
-`blkd` holds the hardware authority, finds every virtio block device and every NVMe controller on the PCI bus and serves each as an sd(3) directory of its tree, `sd0`, `sd1`, ...: the virtio disks first, then the NVMe disks, each in the order the bus lists them.
+`blkd` is handed every virtio block device and every NVMe controller on the PCI bus by the launcher (its manifest's `device 1af4:1042 1af4:1001 class=010802`, pci(3)), and holds no other hardware; it serves each as an sd(3) directory of its tree, `sd0`, `sd1`, ...: the virtio disks first, then the NVMe disks, each in the order the bus lists them.
 An NVMe disk is its controller's first active namespace, driven as nvmeprobe(8) describes: one I/O queue pair, its completions on an MSI-X vector where the kernel gives one, else polled.
 An NVMe disk is read only unless its controller is QEMU's (vendor 1b36) and its serial is `athanor-scratch`: the disks of a board hold other systems, so nothing is ever written to them, and no admin command but those that identify the controller and make its queues is sent.
 A device is started when something first asks about it (reads its `ctl` or `data`), so a disk nobody names is never touched.

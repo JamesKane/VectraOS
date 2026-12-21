@@ -25,7 +25,10 @@ On Athanor the launcher (launcher(4)) reads manifests from `athanor/manifests/` 
   The tree the service SERVICE exports is mounted at PATH in this service's namespace; `launcher` names the launcher's own tree.
   The service starts after SERVICE has answered.
 : `authority N`, `stack PAGES`
-  The domain's authority bits, 0 to 7 (1 log, 2 mint executable memory, 4 hardware), and its stack, 4 to 1024 pages.
+  The domain's authority bits, 0 to 3 (1 log, 2 mint executable memory), and its stack, 4 to 1024 pages.
+  No service holds the hardware authority; the launcher hands it its devices instead.
+: `device MATCH...`, `framebuffer`
+  The PCI functions the service is handed, each `VVVV:DDDD` or `class=CCSSPP` in hex, and the boot framebuffer (pci(3)).
 : `restart never|on-failure|always`
   What happens when it ends; five ends within 30 seconds leave it failed.
 : `bootfs`, `log`
