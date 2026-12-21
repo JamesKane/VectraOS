@@ -63,10 +63,11 @@ extension Core {
             #expect(h["ATH_VERDICT_RESUME"] == Ipc.Verdict.resume.rawValue && h["ATH_VERDICT_RESUME_AT"] == Ipc.Verdict.resumeAt.rawValue && h["ATH_VERDICT_KILL_THREAD"] == Ipc.Verdict.killThread.rawValue && h["ATH_VERDICT_KILL_DOMAIN"] == Ipc.Verdict.killDomain.rawValue)
             #expect(h["ATH_RIGHT_RAISE"] == UInt64(Rights.raise.bits)); #expect(h["ATH_RIGHT_WAIT"] == UInt64(Rights.waitFor.bits))
             #expect(h["ATH_RIGHT_KILL"] == UInt64(Syscall.killRight.bits))
+            #expect(h["ATH_RIGHT_RING"] == UInt64(Doorbells.ringRight.bits)); #expect(h["ATH_CALL_DOORBELL"] == UInt64(Call.doorbell.rawValue))
             #expect(h["ATH_RIGHT_CALL"] == UInt64(Rights.call.bits)); #expect(h["ATH_RIGHT_REPLY"] == UInt64(Rights.reply.bits))
             #expect(h["ATH_CALL_LIMIT"] == 64)
             #expect(h["ATH_SUPPORT_ADDRESS"] == SupportPage.address)
-            #expect(h.keys.filter { $0.hasPrefix("ATH_CALL_") }.count == 37)
+            #expect(h.keys.filter { $0.hasPrefix("ATH_CALL_") }.count == 38)
             #expect(h["ATH_HANDLE_SLOT_BITS"] == Handle.slotBits); #expect(h["ATH_HANDLE_GENERATION_BITS"] == Handle.generationBits)
         }
 

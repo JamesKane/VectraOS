@@ -185,6 +185,7 @@ if(ATHANOR_QEMU AND EXISTS ${CROI_EDK2_DIR}/aarch64/QEMU_EFI-pflash.raw)
                    "^athanor: userboot runs in its own domain, loaded from bootfs$"
                    "^athanor: userboot: a fault became a call and its thread resumed at the recovery address$"
                    "^athanor: userboot: hello ran in a domain of its own and ended with 7$"
+                   "^athanor: userboot: a Memory and a Signal hello made outlived it, and its doorbell.s last handle woke the bell with its gone bit$"
                    "^athanor: userboot: crash faulted and its domain was killed by its fault endpoint$"
                    "^athanor: floor: heap, mutex across threads, the counter and FP state across preemption work$"
                    "^athanor: userboot: floor ran and ended with 0$"

@@ -17,7 +17,11 @@ cap_info(handle) -> kind, rights
 # DESCRIPTION
 
 `cap_close` drops a handle.
-When the last handle to a Memory or a Signal closes, the object ends.
+A Memory, a Signal, a Wait_Set and a Doorbell end when their last handle closes, in whatever domain holds it; one that another domain holds outlives the domain that made it.
+An Endpoint ends when its last handle with REPLY closes: nobody is left to serve it, and every handle and badge that could only call it is revoked.
+`cap_attenuate` that takes REPLY away counts as such a close.
+A domain that ends closes every handle in its table; what it made that no other domain holds ends with it, and so does every Domain, Thread, Sched_Context and Lease it made (a Window, Line, Stream or Trap ends with its lease).
+A mapping keeps a Memory's pages after the Memory ends, until it is unmapped.
 When the last handle to a badge value on an endpoint closes, the endpoint's next receive returns a notice that the badge is gone.
 
 `cap_attenuate` takes rights away from a handle, in place: the handle keeps its number and loses what is not in the set given.

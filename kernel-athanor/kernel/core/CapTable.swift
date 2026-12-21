@@ -115,15 +115,32 @@ enum CapTable {
         return .entry(Entry(kind: k, index: w1 >> 32, objectGeneration: Crucible.readWord(s + 16), rights: rights, extra: Crucible.readWord(s + 24)))
     }
 
-    /// Whether the table's handles to Memory and Signal objects are counted, so that the last one closed ends the object (header word 5). Set for
-    /// the first program's domain, and inherited by the domains it makes: a table of a test that makes arenas of its own is not counted.
+    /// Whether the table's handles are counted, so that an object of a counted kind ends at its last one closed (header word 5). Set for the
+    /// first program's domain, and inherited by the domains it makes: a table of a test that makes arenas of its own is not counted.
     static func counting(_ base: UInt64) -> Bool { Crucible.readWord(base + 40) != 0 }
     static func setCounting(_ base: UInt64, _ on: Bool) { Crucible.writeWord(base + 40, on ? 1 : 0) }
+
+    /// Whether a handle of `kind` with `rights` is one of its object's references (design 01 section 5): the object ends when the last is closed,
+    /// in whatever domain, and outlives the domain that made it while another holds one. Memory, Signal, Wait_Set and Doorbell count every handle.
+    /// An Endpoint counts the handles that can receive (REPLY): when the last is gone nobody can serve it, so it ends and its callers, and every
+    /// handle and badge that can only call it, are told `Revoked`. The other kinds end with something else: a Domain with its last thread, its
+    /// killer or its parent; a Thread and a Sched_Context with the domain that made them; a Lease with its maker's domain and a Window, Line,
+    /// Stream or Trap with its lease (design 05).
+    static func counts(_ kind: Kind, _ rights: Rights) -> Bool {
+        switch kind {
+        case .memory, .signal, .waitSet, .doorbell: return true
+        case .endpoint: return rights.contains(Rights.reply)
+        default: return false
+        }
+    }
+
+    /// Whether some handle of the kind counts (the reap leaves an object of such a kind to its count).
+    static func countedKind(_ kind: Kind) -> Bool { kind == .memory || kind == .signal || kind == .waitSet || kind == .doorbell || kind == .endpoint }
 
     /// Puts a capability in the table. `nil` when the table is full, or when it needs a chunk and no frame is free.
     static func install(_ base: UInt64, kind: Kind, index: UInt64, objectGeneration: UInt64, rights: Rights, extra: UInt64 = 0) -> Handle? {
         if kind == .badge, !Ipc.badgeRef(index: index, generation: objectGeneration, value: extra, made: true) { return nil }
-        let counted = counting(base) && (kind == .memory || kind == .signal)
+        let counted = counting(base) && counts(kind, rights)
         if counted, !Arena.retain(Kernel.arena(kind), index, generation: objectGeneration) { return nil }
         var i: UInt64
         var spare: UInt64 = 0                                                         // a frame taken for a chunk, with the lock dropped
@@ -205,21 +222,23 @@ enum CapTable {
         }
         unlock(base)
         if e.kind == .badge { _ = Ipc.badgeRef(index: e.index, generation: e.objectGeneration, value: e.extra, made: false) }
-        if counting(base), e.kind == .memory || e.kind == .signal { Arena.release(Kernel.arena(e.kind), e.index, generation: e.objectGeneration) }   // the last handle ends the object
+        if counting(base), counts(e.kind, e.rights) { Arena.release(Kernel.arena(e.kind), e.index, generation: e.objectGeneration) }   // the last handle ends the object
         return .ok
     }
 
     /// cap_attenuate: the slot keeps only the rights in `keep`, which must be a subset of its rights (`NoRights`) and name no
-    /// right the kind lacks (`Invalid`).
+    /// right the kind lacks (`Invalid`). A handle that stops counting (an Endpoint's that drops REPLY) gives its reference back.
     static func attenuate(_ base: UInt64, _ h: Handle, keep: Rights) -> Status {
         guard keep.bits & ~knownRights == 0 else { return .invalid }
-        lock(base); defer { unlock(base) }
+        lock(base)
         switch findLocked(base, h, kind: nil, need: Rights(bits: 0)) {
-        case .status(let s): return s
+        case .status(let s): unlock(base); return s
         case .entry(let e):
-            if !e.rights.contains(keep) { return .noRights }
+            if !e.rights.contains(keep) { unlock(base); return .noRights }
             let s = slot(base, h.slot)
             Crucible.writeWord(s + 8, UInt64(keep.bits) | e.index << 32)
+            unlock(base)
+            if counting(base), counts(e.kind, e.rights), !counts(e.kind, keep) { Arena.release(Kernel.arena(e.kind), e.index, generation: e.objectGeneration) }
             return .ok
         }
     }

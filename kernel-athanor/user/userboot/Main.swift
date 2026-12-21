@@ -148,6 +148,44 @@ func waitExit(_ domain: UInt64) -> UInt64 {
     }
 }
 
+// MARK: objects outlive their maker (design 01 section 5) and a doorbell's end is heard (02 section 5)
+
+/// The doorbell call (38) and its CREATE operation; Sys does not name them yet.
+let doorbellCall: UInt64 = 38, doorbellCreate: UInt64 = 0
+nonisolated(unsafe) var handoverBuffer: (UInt64, UInt64, UInt64, UInt64) = (0, 0, 0, 0)
+nonisolated(unsafe) var heldMemory: UInt64 = 0, heldSignal: UInt64 = 0
+
+/// hello's side of the check (hello/Main.swift): its call brings a Memory and a Signal it made; the reply gives it a doorbell on `bell` (ring bit 0,
+/// gone bit 1) whose only other handle is then closed here. The ring is taken; hello is told to end; its end must raise the gone bit.
+func lastReference(_ endpoint: UInt64, _ child: UInt64) -> Bool {
+    let deadline = UInt64(Clock.monotonic()) + 30_000_000_000
+    let got = sys(Call.ipcRecv, endpoint, address(of: &handoverBuffer), 4, deadline)
+    guard got.status == 0, got.r3 == 2 | 2 << 32 else { return false }                   // two words, both handles
+    heldMemory = handoverBuffer.0; heldSignal = handoverBuffer.1
+    let bell = sys(Call.signalCreate)
+    guard bell.status == 0 else { return false }
+    let door = sys(doorbellCall, doorbellCreate, bell.r1, 1, 2)
+    guard door.status == 0 else { return false }
+    handoverBuffer.0 = door.r1
+    guard sys(Call.ipcReply, got.r1, address(of: &handoverBuffer), 1 | 1 << 8, 0).status == 0 else { return false }
+    _ = sys(Call.capClose, door.r1)                                                     // hello holds the only one now
+    let rang = sys(Call.signalWait, bell.r1, 1, deadline)
+    guard rang.status == 0, rang.r1 == 1 else { return false }
+    guard sys(Call.signalRaise, heldSignal, 1).status == 0 else { return false }       // hello may end
+    let gone = sys(Call.signalWait, bell.r1, 2, deadline)                               // woken by the end of hello's domain
+    _ = sys(Call.capClose, bell.r1)
+    return gone.status == 0 && gone.r1 == 2
+}
+
+/// After hello's domain was reaped: the Memory still holds hello's mark and the Signal still takes raises; closing them ends them.
+func outlived(_ me: UInt64) -> Bool {
+    let at = sys(Call.vmMap, me, heldMemory, 0, 4096, 0, Prot.read)
+    guard at.status == 0, load64(at.r1) == 0x1a57_4ef0_0000_0007 else { return false }
+    _ = sys(Call.vmUnmap, me, at.r1, 4096)
+    guard sys(Call.signalRaise, heldSignal, 4).status == 0, sys(Call.signalWait, heldSignal, 4, 1).r1 == 4 else { return false }
+    return sys(Call.capClose, heldMemory).status == 0 && sys(Call.capClose, heldSignal).status == 0
+}
+
 // MARK: entry
 
 @_cdecl("user_main")
@@ -207,10 +245,18 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64, _ systemLog: UInt64) {
     bootBase = whole.r1; bootSize = end
     let (hello, why) = spawn("athanor/hello", me: domain, sched: sched.r1, faults: ep.r1)
     if why != 0 { die(why, domain) }
-    let served = launch(hello)
+    let handover = sys(Call.endpointCreate)                                       // hello sends what it made here
+    if handover.status != 0 { die(65, domain) }
+    let helloCalls = sys(Call.capCopy, handover.r1, rightCall | rightGrant, hello.domain)
+    if helloCalls.status != 0 { die(66, domain) }
+    let served = launch(hello, extra: helloCalls.r1)
     if served != 0 { die(served, domain) }
+    let heard = lastReference(handover.r1, hello.domain)
     if exitCode(of: hello.domain) != 7 { die(64, domain) }
     log("athanor: userboot: hello ran in a domain of its own and ended with 7\n")
+    if !heard || !outlived(domain) { die(67, domain) }
+    _ = sys(Call.capClose, handover.r1)
+    log("athanor: userboot: a Memory and a Signal hello made outlived it, and its doorbell's last handle woke the bell with its gone bit\n")
     let (crash, why2) = spawn("athanor/crash", me: domain, sched: sched.r1, faults: ep.r1)
     if why2 != 0 { die(why2 + 20, domain) }
     let served1 = launch(crash)
