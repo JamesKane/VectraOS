@@ -151,6 +151,8 @@ public final class Nvme {
         if !readOnly { try adminCommand(Opcode.setFeatures, nsid: 0, prp: 0, cdw10: 0x07, cdw11: 0) }   // Number of Queues: one each
         try adminCommand(Opcode.createCQ, nsid: 0, prp: bus[3], cdw10: (ioEntries - 1) << 16 | 1, cdw11: (message ? 2 : 0) | 1)
         try adminCommand(Opcode.createSQ, nsid: 0, prp: bus[2], cdw10: (ioEntries - 1) << 16 | 1, cdw11: 1 << 16 | 1)
+        // The admin queue's completions raise vector 0 too (it always interrupts): what they raised is taken back before the first I/O.
+        if let w = wait { try Line.ack(w.line) }
     }
 
     /// Text of an Identify field: its bytes, trailing spaces and NULs dropped.

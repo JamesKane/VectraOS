@@ -11,7 +11,7 @@ import VirtioBlk
 import Nvme
 import GPT
 
-/// A disk's driver: a virtio block device's, or an NVMe controller's first namespace (read only but on QEMU's scratch disk, nvme(4)).
+/// A disk's driver: a virtio block device's, or an NVMe controller's first namespace (read only but on QEMU's scratch disk: user/nvme).
 enum Backend {
     case virtio(VirtioBlk)
     case nvme(Nvme)
