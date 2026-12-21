@@ -189,6 +189,19 @@ public enum WaitSet {
     }
 }
 
+// MARK: randomness
+
+/// 32 bytes from the kernel's generator (a ChaCha20 stream it keyed at boot from the CPU, the firmware and the counter): for keys and seeds.
+public func random() throws(Status) -> [UInt8] {
+    let r = sys(Call.random)
+    try r.check()
+    var out = [UInt8](repeating: 0, count: 32)
+    let words = [r.r1, r.r2, r.r3, r.r4]
+    var i = 0
+    while i < 32 { out[i] = UInt8(truncatingIfNeeded: words[i / 8] >> UInt64((i % 8) * 8)); i += 1 }
+    return out
+}
+
 // MARK: Doorbell
 
 /// One peer's bits on a Signal, and the notice that the peer has gone: ringing raises the ring bits, and the doorbell's death (its last

@@ -1,8 +1,8 @@
 page sys-system 2
-summary Sys system information: the cores' load and the frames free
-names sys-system Load Load.cores Load.busyNanoseconds Load.busyTotal Load.share Load.frames
+summary Sys system information: the cores' load, the frames free and random bytes
+names sys-system Load Load.cores Load.busyNanoseconds Load.busyTotal Load.share Load.frames Sys.random
 src system/sys/api/Load.swift
-keys load cpu core busy idle memory frames free support page
+keys load cpu core busy idle memory frames free support page random entropy
 lang swift
 
 # SYNOPSIS
@@ -17,6 +17,8 @@ enum Load {
   static func share(busy: UInt64, over elapsed: Int64, cores: Int) -> Int
   static var frames: (total: UInt64, free: UInt64) { get }
 }
+
+func random() throws(Status) -> [UInt8]
 ```
 
 # DESCRIPTION
@@ -29,6 +31,8 @@ A core's words are read atomically and read again while the kernel is writing th
 The load over an interval is the difference of two readings over the time between them; `share` turns that into percent, 0 to 100, of `cores` cores.
 `frames` is the frames of memory in all and free, as the kernel last counted them, about every quarter second.
 
+`random` is 32 bytes from the kernel's generator (ath-random(2)), for keys and seeds.
+
 # SEE ALSO
 
-ath-intro(2), sys-clock(2)
+ath-intro(2), ath-random(2), sys-clock(2)

@@ -241,3 +241,34 @@ extension Lease {
         return Framebuffer(base: r.r1, size: r.r2, width: r.r3 & 0xffff, height: r.r3 >> 16 & 0xffff, stride: r.r3 >> 32 & 0xffff, bgr: r.r3 >> 48 == 2)
     }
 }
+
+extension Lease {
+    /// Lets `domain` (a Domain handle with MANAGE; `Process.own` for this one) use the I/O ports `[base, base + count)` of `lease`: amd64's port
+    /// space, through `ioRead8` and its kin. `unsupported` where the machine has none (arm64), `noRights` for a port the lease does not hold.
+    public static func ports(_ lease: borrowing Handle, domain: UInt64, base: UInt64, count: UInt64) throws(Status) {
+        try sys(Call.lease, LeaseOp.ports, lease.raw, domain, base, count).check()
+    }
+
+    /// Raises `quiescing` on `signal` when `lease` starts quiescing (its holder is asked to let go), and `clear` once it is clear; the Signal
+    /// needs RAISE. A Wait_Set on the Signal hears the lease's end without polling `state`.
+    public static func notify(_ lease: borrowing Handle, signal: borrowing Handle, quiescing: UInt64, clear: UInt64) throws(Status) {
+        try sys(Call.lease, LeaseOp.notify, lease.raw, signal.raw, quiescing, clear).check()
+    }
+}
+
+#if arch(x86_64)
+@_extern(c, "ath_inb") func ath_inb(_ port: UInt64) -> UInt64
+@_extern(c, "ath_outb") func ath_outb(_ port: UInt64, _ value: UInt64)
+@_extern(c, "ath_inw") func ath_inw(_ port: UInt64) -> UInt64
+@_extern(c, "ath_outw") func ath_outw(_ port: UInt64, _ value: UInt64)
+@_extern(c, "ath_inl") func ath_inl(_ port: UInt64) -> UInt64
+@_extern(c, "ath_outl") func ath_outl(_ port: UInt64, _ value: UInt64)
+
+/// Port I/O on amd64, on ports a lease gave this domain (`Lease.ports`); any other port is a fault, sent to the domain's fault endpoint.
+public func ioRead8(_ port: UInt64) -> UInt8 { UInt8(truncatingIfNeeded: ath_inb(port)) }
+public func ioWrite8(_ port: UInt64, _ value: UInt8) { ath_outb(port, UInt64(value)) }
+public func ioRead16(_ port: UInt64) -> UInt16 { UInt16(truncatingIfNeeded: ath_inw(port)) }
+public func ioWrite16(_ port: UInt64, _ value: UInt16) { ath_outw(port, UInt64(value)) }
+public func ioRead32(_ port: UInt64) -> UInt32 { UInt32(truncatingIfNeeded: ath_inl(port)) }
+public func ioWrite32(_ port: UInt64, _ value: UInt32) { ath_outl(port, UInt64(value)) }
+#endif

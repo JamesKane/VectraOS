@@ -96,6 +96,7 @@ public enum Call {
   public static var mem: UInt64 { of(ATH_CALL_MEM) }
   public static var debug: UInt64 { of(ATH_CALL_DEBUG) }
   public static var sched: UInt64 { of(ATH_CALL_SCHED) }
+  public static var random: UInt64 { of(ATH_CALL_RANDOM) }
   public static var doorbell: UInt64 { of(ATH_CALL_DOORBELL) }
 }
 
@@ -116,6 +117,13 @@ public enum Kind {
   public static var lease: UInt64 { of(ATH_KIND_LEASE) }
   public static var replyToken: UInt64 { of(ATH_KIND_REPLY_TOKEN) }
   public static var badge: UInt64 { of(ATH_KIND_BADGE) }
+}
+
+/// lease's operations (call 33), as the header numbers them.
+public enum LeaseOp {
+  public static let root: UInt64 = 0, window: UInt64 = 1, line: UInt64 = 2, ack: UInt64 = 3, info: UInt64 = 4, stream: UInt64 = 5
+  public static let attach: UInt64 = 6, detach: UInt64 = 7, platform: UInt64 = 8, state: UInt64 = 11, message: UInt64 = 14
+  public static let destroy: UInt64 = 15, steer: UInt64 = 16, derive: UInt64 = 17, ports: UInt64 = 18, notify: UInt64 = 19
 }
 
 /// doorbell's operations (call 38): CREATE(signal, ring bits, gone bits), RING(doorbell).
