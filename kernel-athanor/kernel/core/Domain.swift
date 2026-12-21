@@ -121,7 +121,9 @@ enum Domain {
         guard unsafe NativeWorld.exchange(Crucible.pointer(rec + wState * 8), 2, .acqRel) != 2 else { return }
         defer { lockWatchers(rec); var e: UInt64 = 0; while e < WaitSets.maxWatchers { WaitSets.post(Crucible.readWord(rec + (496 + e * 2) * 8), Crucible.readWord(rec + (497 + e * 2) * 8), bits: 1); e += 1 }; unlockWatchers(rec) }
         Crucible.activateBoot()
+        lock(rec)                                                            // under its lock: a window's end on another core severs its mappings
         while mappingCount(rec) > 0 { _ = unmapLocked(rec, va: mapping(rec, 0).va, pages: mapping(rec, 0).pages) }
+        unlock(rec)
         Crucible.destroyRoot(root(rec), release: { FrameTable.free($0) })
         Crucible.writeWord(rec + wRoot * 8, 0)
         let table = capTable(rec)
@@ -150,6 +152,7 @@ enum Domain {
     /// slot (`Arena.destroy`). A domain's record is read under a pin.
     static func destroyIfOwned(_ k: Kind, _ base: UInt64, _ i: UInt64, by me: UInt64, depth: UInt64) {
         guard let g = Arena.liveGeneration(base, i), Arena.owner(base, i) == me else { return }
+        if k == .window || k == .lease { Hardware.endHeld(k, Kernel.arena, i, generation: g); return }        // their device mappings go too
         guard k == .domain else { Arena.destroy(base, i, generation: g); return }
         guard case .pinned = Arena.pin(base, i, generation: g) else { return }
         kill(Arena.data(base, i), code: Kernel.killedExit, depth: depth + 1)
@@ -183,7 +186,7 @@ enum Domain {
     // MARK: the list
 
     struct Mapping { var va: UInt64; var pages: UInt64; var access: Access; var ceiling: Access; var header: UInt32; var offset: UInt64
-        /// A device mapping's lease (its arena index + 1), 0 for any other.
+        /// A device mapping's lease (its arena index + 1) in the low half and its window (index + 1) in the high half; 0 for any other.
         var lease: UInt64 = 0
         var end: UInt64 { va + pages * Domain.pageBytes } }
 
@@ -316,7 +319,7 @@ enum Domain {
     /// Maps `pages` pages of a window (physical pages from `firstPage`, `objectPages` of them) from page `offset`, as Device memory: present when
     /// touched, no object held, no frame counted.
     static func mapDevice(_ rec: UInt64, firstPage: UInt64, objectPages: UInt64, offset: UInt64, pages: UInt64, hint: UInt64,
-                          access: Access, ceiling: Access, lease: UInt64 = 0) -> (Status, UInt64) {
+                          access: Access, ceiling: Access, lease: UInt64 = 0, window: UInt64 = 0) -> (Status, UInt64) {
         lock(rec); defer { unlock(rec) }
         guard pages > 0, offset <= objectPages, pages <= objectPages - offset, access.bits & ~ceiling.bits == 0, access.bits != 0, !access.isWX else { return (.invalid, 0) }
         guard pages <= (Crucible.userLimit - firstMappable) / pageBytes, hint & (pageBytes - 1) == 0, room(rec) else { return (.invalid, 0) }
@@ -330,7 +333,7 @@ enum Domain {
             at = g
         }
         append(rec, Mapping(va: at, pages: pages, access: Access(bits: access.bits | Access.device.bits), ceiling: Access(bits: ceiling.bits | Access.device.bits),
-                            header: 0, offset: firstPage + offset, lease: lease))
+                            header: 0, offset: firstPage + offset, lease: lease & 0xffff_ffff | window << 32))
         return (.ok, at)
     }
 
@@ -450,9 +453,11 @@ enum Domain {
         }
     }
 
-    /// A lease's severing: every device mapping it made, in every domain, is unmapped (the machine shoots the pages down on every core) and its
-    /// record removed, so a touch afterwards finds no mapping and is an ordinary page fault.
-    static func severLease(_ lease: UInt64, domains base: UInt64) {
+    /// The end of device access: every mapping of a lease's windows (`lease`, its index + 1) or of one window (`window`, its index + 1), in every
+    /// domain, is unmapped (the machine shoots the pages down on every core) and its record removed, so a touch afterwards finds no mapping and is
+    /// an ordinary page fault. The walk is over the mappings that exist, each domain's under its lock. A window is severed while its ender holds
+    /// a pin on it, so its slot, and the index its mappings name, is not reused meanwhile.
+    static func severDevice(lease: UInt64 = 0, window: UInt64 = 0, domains base: UInt64) {
         var i: UInt64 = 0
         while i < Arena.capacity(base) {
             if pinLive(base, i) {                                             // pinned, as in `sever`
@@ -461,7 +466,8 @@ enum Domain {
                 var k: UInt64 = 0
                 while k < mappingCount(rec) {
                     let m = mapping(rec, k)
-                    if m.lease == lease { unmapPages(rec, m, from: m.va, to: m.end); remove(rec, k) } else { k += 1 }
+                    let named = m.access.isDevice && ((lease != 0 && m.lease & 0xffff_ffff == lease) || (window != 0 && m.lease >> 32 == window))
+                    if named { unmapPages(rec, m, from: m.va, to: m.end); remove(rec, k) } else { k += 1 }
                 }
                 unlock(rec)
                 Arena.unpin(base, i)

@@ -98,10 +98,15 @@ enum Hardware {
         defer { Arena.unpin(arena(.window), w.index) }
         let data = Arena.data(arena(.window), w.index)
         guard !want.canExec else { return SyscallResult(status: .noRights) }
-        let (st, va) = Domain.mapDevice(Arena.data(arena(.domain), d.index), firstPage: page(data), objectPages: pages(data), offset: offset / 4096,
-                                        pages: length / 4096, hint: hint, access: want, ceiling: Syscall.ceiling(w.rights), lease: Arena.tag(arena(.window), w.index))
         let owner = Arena.tag(arena(.window), w.index)
-        if st == .ok, owner != 0, Arena.tag(arena(.lease), owner - 1) != 0 { Domain.severLease(owner, domains: arena(.domain)); return SyscallResult(status: .revoked) }       // severed meanwhile
+        let (st, va) = Domain.mapDevice(Arena.data(arena(.domain), d.index), firstPage: page(data), objectPages: pages(data), offset: offset / 4096,
+                                        pages: length / 4096, hint: hint, access: want, ceiling: Syscall.ceiling(w.rights), lease: owner, window: w.index + 1)
+        // Ended meanwhile, on another core: its ender's walk may have passed this domain before the mapping was added, so the mapper severs it.
+        // Read after the domain's lock dropped: an ender that took that lock after the mapping was added had already ended the object.
+        if st == .ok, owner != 0, Arena.tag(arena(.lease), owner - 1) != 0 { Domain.severDevice(lease: owner, domains: arena(.domain)); return SyscallResult(status: .revoked) }
+        if st == .ok, Arena.liveGeneration(arena(.window), w.index) != w.objectGeneration {
+            Domain.severDevice(window: w.index + 1, domains: arena(.domain)); return SyscallResult(status: .revoked)
+        }
         return SyscallResult(status: st, r1: va)
     }
 }
@@ -440,7 +445,8 @@ extension Hardware {
     }
 
     /// lease op 15 DESTROY(handle): ends one Window, Line or Stream (the handle needs DESTROY). Every handle to it, in every domain, is then
-    /// `revoked`; a line's interrupts are released (a wired one masked) and a stream's pins dropped. A window's mappings stay until the lease ends.
+    /// `revoked`; a line's interrupts are released (a wired one masked) and a stream's pins dropped. A window is unmapped from every domain
+    /// that mapped it before the call returns.
     static func destroy(_ table: UInt64, _ arena: (Kind) -> UInt64, _ a1: UInt64) -> SyscallResult {
         let (st, kind, _) = CapTable.info(table, Handle(raw: a1))
         guard st == .ok else { return SyscallResult(status: st) }
@@ -448,8 +454,20 @@ extension Hardware {
         let (s, e) = CapTable.resolve(table, Handle(raw: a1), kind: kind, need: .destroy, arena: arena)
         guard s == .ok, let e else { return SyscallResult(status: s) }
         Arena.destroy(arena(kind), e.index, generation: e.objectGeneration)
+        if kind == .window { Domain.severDevice(window: e.index + 1, domains: arena(.domain)) }       // under the pin: the index is not reused meanwhile
         Arena.unpin(arena(kind), e.index)
         return SyscallResult(status: .ok)
+    }
+
+    /// A window or lease ended by its maker's domain ending (the reap's sweep), at the generation the sweep saw: a window is unmapped from every
+    /// domain as DESTROY does, and a lease is severed as END with GONE does, before the object goes.
+    static func endHeld(_ kind: Kind, _ arena: (Kind) -> UInt64, _ i: UInt64, generation g: UInt64) {
+        let base = arena(kind)
+        guard case .pinned = Arena.pin(base, i, generation: g) else { return }                   // ended meanwhile: its ender severs
+        if kind == .lease { sever(arena, lease: i) }
+        Arena.destroy(base, i, generation: g)
+        if kind == .window { Domain.severDevice(window: i + 1, domains: arena(.domain)) }
+        Arena.unpin(base, i)
     }
 }
 
@@ -611,7 +629,7 @@ extension Hardware {
                 i += 1
             }
         }
-        Domain.severLease(lease + 1, domains: arena(.domain))
+        Domain.severDevice(lease: lease + 1, domains: arena(.domain))
     }
 }
 

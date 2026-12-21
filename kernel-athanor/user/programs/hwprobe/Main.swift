@@ -14,6 +14,44 @@ func map(_ lease: borrowing Handle, _ phys: UInt64, _ length: UInt64) throws(Sta
     return at + (phys & 4095)
 }
 
+/// What a stray reader touches (a destroyed window's page), and the endpoint it calls if the read came back instead of faulting.
+nonisolated(unsafe) var strayAt: UInt64 = 0
+nonisolated(unsafe) var strayEndpoint: UInt64 = 0
+
+/// Reads a destroyed window's page: the read faults, and the fault's verdict ends the thread. A read that returns calls the endpoint instead.
+func strayRead(_ unused: UInt64) {
+    _ = mmioRead32(strayAt)
+    let buf = UInt64(UInt(bitPattern: malloc(64)!))
+    _ = sys(Call.ipcCall, strayEndpoint, buf, 0, 1, 8)
+    _ = sys(Call.threadExit, 0)
+    while true {}
+}
+
+/// A window of edu's registers is mapped and read, then destroyed: a thread that touches the page afterwards faults on it (a translation
+/// fault at that address, reported to this domain's fault endpoint, whose verdict ends the thread), and the window cannot be mapped again.
+func destroyedWindowFaults(_ lease: borrowing Handle, bar0: UInt64, id: UInt32) throws(Status) -> Bool {
+    let w = try Lease.window(lease, base: bar0, length: 4096)
+    let at = try Windows.map(w, length: 4096)
+    guard mmioRead32(at) == id else { return false }
+    let ep = sys(Call.endpointCreate)
+    guard ep.status == 0, sys(Call.faultBind, Process.own, ep.r1).status == 0 else { return false }
+    try Lease.destroy(w)
+    strayAt = at; strayEndpoint = ep.r1
+    let t = startThread(strayRead, 0)
+    guard t != 0 else { return false }
+    let buf = UInt64(UInt(bitPattern: malloc(64)!))
+    let r = sys(Call.ipcRecv, ep.r1, buf, 8, 0)
+    let fault = r.status == 0 && r.r3 >> 63 != 0
+    let faulted = fault && load64(buf + 8) == 1 && load64(buf + 16) == at
+    if r.status == 0 { _ = sys(Call.ipcReply, r.r1, buf, 0, fault ? 2 : 0) }            // a fault's verdict: end the thread
+    var s = sys(Call.threadInfo, t)
+    while s.status == 0, s.r1 != 4 { yieldSlice(); s = sys(Call.threadInfo, t) }
+    _ = sys(Call.capClose, t)
+    _ = sys(Call.faultBind, Process.own, 0); _ = sys(Call.capClose, ep.r1)
+    free(UnsafeMutableRawPointer(bitPattern: UInt(buf)))
+    return faulted && (try? Windows.map(w, length: 4096)) == nil
+}
+
 /// Waits until edu says its DMA is done (the run bit clear and its interrupt cause, 0x100, raised), then clears the cause and acks the Line. A Line can
 /// deliver an event with nothing behind it (a level interrupt the controller delivered once more as the previous one ended, while the device's cause is
 /// already clear): the device is what says the work is done, so such an event is acked and waited past, as any driver's handler does.
@@ -236,6 +274,8 @@ func run() throws(Status) -> UInt64 {
     guard (try? Stream.attach(s2, memory, length: 4096, addresses: list)) == nil else { return 36 }
     guard sys(Call.lease, 15, lease.raw).status == 0x03, sys(Call.lease, 15, set.raw).status == 0x03 else { return 37 }     // a lease or a set is not destroyed here
     Log.write("athanor: hwprobe: a line, a window and a stream were each destroyed alone, and the line's interrupt bound again\n")
+    guard try destroyedWindowFaults(lease, bar0: bar0, id: id) else { return 43 }
+    Log.write("athanor: hwprobe: a mapped window was destroyed, and a touch of its page then faulted to the fault endpoint\n")
     mmioWrite32(found + msiAt, mmioRead32(found + msiAt) & ~0x1_0000)                         // MSI off (it outlives a warm boot), INTx back on for the wired line
     mmioWrite32(found + 4, mmioRead32(found + 4) & ~0x400)
     // The lease's ordered end: END says busy (quiescing) and everything still works; DONE severs, and what the lease made is revoked.

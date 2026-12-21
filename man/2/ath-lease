@@ -45,12 +45,13 @@ A recording is laid out as trace(6) says, and the kernel holds the Memory until 
 
 Operation 15 DESTROY(handle) ends one Window, Line or Stream before its lease ends (the handle needs DESTROY; any other kind is `ATH_INVALID`).
 Every handle to the object, in every domain, then answers `ATH_REVOKED`; a line's interrupt is released, so it can be bound again, and a stream's pins are dropped.
-A window's mappings stay until the lease ends.
+A window is unmapped from every domain that mapped it, on every core, before the call returns, so a later touch of those pages is a page fault; a map of the window that races the call answers `ATH_REVOKED` and leaves nothing mapped.
+A window, and a lease, also end when the domain that made them ends: a lease ending so is severed as END with GONE severs it.
 
 A lease ends in order.
 Operation 9 END (needs DESTROY) begins it: the derived objects are revoked and the call answers `ATH_BUSY` until the holders are done.
 Operation 10 DONE (needs MANAGE) says a holder has finished, and operation 11 STATE reports 0 held, 1 quiescing or 2 clear.
-A second END, or the GONE flag, severs the lease at once.
+A second END, or the GONE flag, severs the lease at once: what it made is destroyed, and its windows are unmapped from every domain.
 Anything derived from a lease past held answers `ATH_REVOKED`.
 
 # SEE ALSO
@@ -74,3 +75,5 @@ The machine has 252 vectors for lines, wired and message together, and `ATH_LIMI
 MSI takes one vector; a function that needs several uses MSI-X.
 A line moves only when its holder steers it: the kernel neither follows the thread that waits on it nor balances lines across the cores.
 On amd64 a moved vector holds a vector of its old core as well, until it moves again or the line ends.
+Ending a window walks every domain's mappings, so its cost grows with the domains in the machine.
+A lease ends with its maker's domain, not with the domain of a holder it was granted to.
