@@ -92,11 +92,7 @@ enum Kernel {
         }
         if case .kick = cause {
             guard cur != 0 else { return switchTo(core, frame: frame) }                                  // an idle core: whatever was queued for it
-            guard Scheduler.outranked(core) else { return .resume }                                      // nothing outranks it: the slice goes on
-            count(33)
-            copy(from: frame, to: Thread.registers(cur))
-            Scheduler.yield(core, now: Crucible.nanoseconds())                                          // charged what it used, to the back of its level
-            return switchTo(core, frame: frame)
+            return outranked(core, cur, frame)
         }
         guard cur != 0 else { return .idle }
         switch cause {
@@ -165,8 +161,18 @@ enum Kernel {
             Crucible.setResult(frame, 0, UInt64(r.status.rawValue)); Crucible.setResult(frame, 1, r.r1)
             Crucible.setResult(frame, 2, r.r2); Crucible.setResult(frame, 3, r.r3); Crucible.setResult(frame, 4, r.r4)
             if unsafe sampleForced { unsafe sampleForced = false; Sample.tick(core: core, domain: Thread.domain(cur), thread: cur, frame: frame, force: true) }
-            return .resume
+            return outranked(core, cur, frame)
         }
+    }
+
+    /// The running thread goes on unless a thread queued on this core outranks it: a kick, or a call that woke one here (a wake queued on
+    /// this core kicks nobody, so the call's own return is where the core looks again). Nothing outranks it: the slice goes on.
+    private static func outranked(_ core: Int, _ cur: UInt64, _ frame: UInt64) -> Resume {
+        guard Scheduler.outranked(core) else { return .resume }
+        count(33)
+        copy(from: frame, to: Thread.registers(cur))                                             // with the call's results, if it was a call
+        Scheduler.yield(core, now: Crucible.nanoseconds())                                      // charged what it used, to the back of its level
+        return switchTo(core, frame: frame)
     }
 
     private static func end(_ core: Int, _ t: UInt64, _ frame: UInt64, code: UInt64) -> Resume {
@@ -271,7 +277,7 @@ extension Kernel {
             Thread.setPendingCall(cur, 0)
             CallStatuses.note(UInt64(call.rawValue), UInt64(s.rawValue))
             setIpcResult(frame, s, r1, r2, r3, r4)
-            return .resume
+            return outranked(core, cur, frame)
         }
     }
 }

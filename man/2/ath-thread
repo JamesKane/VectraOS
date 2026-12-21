@@ -29,7 +29,7 @@ The budget is made whole when a core next picks one of its threads at or after t
 The handle has BIND (threads may be bound to it), INSPECT (`sched` INFO), MANAGE (`sched` CONFIGURE), GRANT and DESTROY.
 
 Priorities are kept per core, not across the machine.
-Each core has its own queue and runs the highest-priority thread on it; a thread started or woken is queued on one core (the one it last ran on while that is idle, else the least loaded), and if it outranks what that core runs, that core switches to it at once, also when the wake came from an interrupt taken on that core.
+Each core has its own queue and runs the highest-priority thread on it; a thread started or woken is queued on one core (the one it last ran on while that is idle, else the least loaded), and if it outranks what that core runs, that core switches to it at once, also when the wake came from an interrupt taken on that core or from a call made there (the caller is switched out as the call returns, its results kept).
 A thread queued on a busy core may wait there while another core runs something less important, until its turn comes or a core with an empty queue takes it: a core that runs out of work takes the last-queued thread of the highest priority from the busiest core.
 
 `sched` (`ATH_CALL_SCHED`, written `ath_sched` here to keep it apart from the C library's sched(2)) is one call for the family, its first argument the operation.
@@ -39,7 +39,7 @@ A thread queued under the context moves to the new priority at once, and a core 
 CONFIGURE never refills a budget: a smaller budget cuts what remains, a larger one keeps it, and the period in progress ends when it would have; a context that was unlimited starts its new budget whole, its period starting at its next run.
 INFO returns `w1` and `w2`, the budget remaining this period (signed; 0 for an unlimited context) and how many times a thread of the context has been throttled; it needs INSPECT.
 BIND moves a thread to another context: the thread handle needs MANAGE and the context BIND, as `thread_create`'s do.
-A queued thread moves to the new context's priority at once; a running one finishes its slice, charged to the context it came from, and takes the next from the new one; a thread waiting for its old context's refill is released, for the new budget to decide.
+A queued thread moves to the new context's priority at once; a running one finishes its slice, charged to the context it came from (a thread that binds itself gives up its core at once if a thread queued there now outranks it), and takes the next from the new one; a thread waiting for its old context's refill is released, for the new budget to decide.
 YIELD gives up the rest of the caller's slice: the caller goes to the back of its priority's queue and runs again when its turn comes, at once if nothing else is ready at that priority or above.
 What it used of the slice is charged to its budget, the rest given back.
 It sets no timer and takes no handle.

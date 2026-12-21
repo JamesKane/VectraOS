@@ -15,6 +15,7 @@ Every CPU the firmware starts runs the system's threads: each has its own run qu
 A CPU whose queue is empty takes a thread from the busiest other CPU's queue.
 Priorities are per CPU: a wake of a higher-priority thread interrupts the CPU it is queued on, which then runs it, but a CPU never runs another CPU's thread ahead of its own because of priority.
 A CPU interrupted while it runs a thread (another CPU kicking it, for a kill, a stop or a wake, or a device interrupt that may have woken a thread queued there) enters the kernel, which looks again at what that CPU should run, and runs a woken thread at once if it outranks the one that was running.
+A call that wakes a thread onto the caller's own CPU does the same as it returns.
 
 With `athanor.cores=N` on the kernel's command line only the first `N` CPUs (counting the boot CPU) run threads; the others only take the interrupts steered to them.
 A value of 0, or one at least the number of CPUs started, changes nothing.

@@ -122,6 +122,40 @@ extension Core {
             #expect(Kernel.preemptions == before)
         }
 
+        /// One core: `waiter` makes a Signal and sleeps on it, then `low` (priority 5) raises it through the trap. The wake queues the
+        /// waiter on this same core, so the call's return is where the core looks again.
+        static func raiseWakesHere(waiterPriority: UInt64) -> (frame: UInt64, low: UInt64, waiter: UInt64) {
+            FrameTableTests.handoff(FrameTableTests.machine(freeMiB: 16)); _ = FrameTable.boot()
+            Crucible.hostCore = 0
+            #expect(Scheduler.boot(cores: 1)); #expect(Kernel.boot())
+            let d = Domain.create()!, f = FrameTable.alloc()!
+            let waiter = Self.makeOn0(d, priority: waiterPriority, arg: 1)                          // queued first: it runs first
+            #expect(Kernel.begin(core: 0, frame: f) == .resume && Scheduler.current(0) == waiter)
+            let low = Self.makeOn0(d, priority: 5, arg: 2)
+            Self.call(f, .signalCreate)
+            #expect(Kernel.enter(core: 0, cause: .call, frame: f) == .resume && Crucible.readWord(f) == 0)
+            let s = Crucible.readWord(f + 8)
+            Self.call(f, .signalWait, s, 1, 0)
+            #expect(Kernel.enter(core: 0, cause: .call, frame: f) == .resume && Scheduler.current(0) == low && Crucible.readWord(f) == 2)
+            Self.call(f, .signalRaise, s, 1)
+            return (f, low, waiter)
+        }
+
+        @Test func aCallThatWakesAHigherThreadOnItsCoreSwitchesToIt() throws {
+            let (f, low, waiter) = Self.raiseWakesHere(waiterPriority: 9)
+            let before = Kernel.preemptions
+            #expect(Kernel.enter(core: 0, cause: .call, frame: f) == .resume && Scheduler.current(0) == waiter)
+            #expect(Crucible.readWord(f) == 0 && Crucible.readWord(f + 8) == 1 && Kernel.preemptions == before + 1)      // the wait's status and bits
+            #expect(Thread.state(low) == .ready && Crucible.readWord(Thread.registers(low)) == 0)                         // the raise's status, kept
+        }
+
+        @Test func aCallThatWakesAnEqualThreadOnItsCoreReturns() throws {
+            let (f, low, waiter) = Self.raiseWakesHere(waiterPriority: 5)
+            let before = Kernel.preemptions
+            #expect(Kernel.enter(core: 0, cause: .call, frame: f) == .resume && Scheduler.current(0) == low && Crucible.readWord(f) == 0)
+            #expect(Thread.state(waiter) == .ready && Kernel.preemptions == before)
+        }
+
         @Test func aFaultThatCannotBeFilledEndsTheThread() throws {
             let (d, f) = Self.boot()
             let a = Self.make(d, arg: 1)
