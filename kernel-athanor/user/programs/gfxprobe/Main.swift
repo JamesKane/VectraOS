@@ -1,5 +1,6 @@
 // [BM] gfxprobe: the text and UI stack on Athanor. UICore's CPU renderer draws a display list into a canvas (Float and SIMD included),
-// the result is checked pixel by pixel, and the canvas is copied to the boot framebuffer through a window of the root lease.
+// the result is checked pixel by pixel, and the canvas is copied to the boot framebuffer through a window of the root lease (skipped, saying
+// so, on a boot without one).
 import Light
 import PixelKernels
 import Sys
@@ -19,7 +20,12 @@ func run() throws(Status) -> UInt64 {
     Log.write("athanor: gfxprobe: UICore drew a quad into a canvas\n")
     // and onto the screen: the boot framebuffer through a window of the root lease
     let lease = try Lease.root()
-    let fb = try Lease.framebuffer(lease)
+    let fb: Framebuffer
+    do throws(Status) { fb = try Lease.framebuffer(lease) } catch {
+        guard error == .invalid else { throw error }                                       // PLATFORM's answer when the firmware gave none
+        Log.write("athanor: gfxprobe: skipped, no framebuffer\n")
+        return 0
+    }
     let base = fb.base & ~4095
     let length = ((fb.base + fb.stride * fb.height * 4 + 4095) & ~4095) - base
     let window = try Lease.window(lease, base: base, length: length)

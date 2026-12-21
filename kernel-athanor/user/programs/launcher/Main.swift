@@ -321,7 +321,7 @@ extension Launch {
         say("warm boot")
         endServices()
         if let pci = try? PCIBus(lease: Lease.root()) {                                  // no device writes into memory the new kernel will use
-            for f in pci.functions { f.write(4, width: 2, f.read(4, width: 2) & ~4) }       // the command register: bus master off
+            for f in pci.functions where f.header == 0 { f.write(4, width: 2, f.read(4, width: 2) & ~4) }  // bus master off; a bridge's stays, for what the next boot starts
         }
         let r = sys(Call.lease, 13, trap.r1, 3, at)
         say("warm boot refused (status \(r.status))")
@@ -464,6 +464,9 @@ func run(_ started: inout Started) throws -> UInt64 {
         if l.all[i].exports {
             let answers = l.ready(at)
             say(answers ? "\(l.all[i].service) answers" : "\(l.all[i].service) ended before it answered")
+            // Ended for good before it answered (a service whose device is absent ends so): what mounts it, started next, is answered `stale`
+            // at once rather than waiting on an endpoint nobody serves.
+            if !answers, l.all[i].restart == 0, sys(Call.domainInfo, l.running[at].domain).r1 == 2 { l.lock.withLock { l.running[at].state = 1 }; l.refuseCalls(on: l.running[at].endpoint) }
             if answers, same(l.all[i].service, "taisced") { l.keepCrashes(on: l.running[at].endpoint) }      // before what mounts /data starts
         }
         say("started \(l.all[i].service)")
@@ -475,7 +478,7 @@ func run(_ started: inout Started) throws -> UInt64 {
     if set.status != 0 { return 0xe030 }
     var n = 0
     watchSet = set.r1
-    while n < l.running.count { if l.running[n].state != 4 { _ = sys(Call.waitsetWatch, set.r1, l.running[n].domain, 1, UInt64(n)) }; n += 1 }
+    while n < l.running.count { if l.running[n].state == 0 { _ = sys(Call.waitsetWatch, set.r1, l.running[n].domain, 1, UInt64(n)) }; n += 1 }
     var result: UInt64 = 0
     supervise: while true {
         var i = 0, acted = false

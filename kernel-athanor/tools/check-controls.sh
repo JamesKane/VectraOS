@@ -23,6 +23,11 @@ control smp "$esp" "$edk2" "$cores" '^athanor: threads on 4 cores: 11 of 12 chec
 control userboot "$esp" "$edk2" "$cores" '^athanor: userboot: its domain ended \(reaped\), exit code 1,'
 control frames "$esp" "$edk2" "$cores" '^athanor: frame table: .*EXERCISE FAILED$'
 control bootfs --bootfs "$elf" "$esp" "$edk2" "$cores"
+# A probe that said it skipped for want of its device: on QEMU every device is there, so the boot check must say no to the log with that line.
+skipped="$(mktemp)"; tr -d '\r' <"$log" >"$skipped"; echo "athanor: hwprobe: skipped, no edu" >>"$skipped"
+if ATHANOR_REPLAY="$skipped" ATHANOR_CONTROLS= ATHANOR_KEEP_LOG= ATHANOR_LINK_EXPECT= ATHANOR_LINK_INPUT= ATHANOR_EXPECT_EXIT= ATHANOR_CALL_STATUSES= ATHANOR_NO_VIRTIO= \
+   "$here/check-boot-uefi.sh" "$esp" "$edk2" "$cores" '^athanor: [0-9]+ cores online$' >/dev/null 2>&1; then rm -f "$skipped"; echo "FAIL: control skipped passed"; exit 1; fi
+rm -f "$skipped"
 # The call-status table with every status taken out: the boot's calls returned some, so the check must say no.
 if [ -n "${ATHANOR_CALL_STATUSES:-}" ]; then
   empty="$(mktemp)"; sed 's/: .*/:/' "$ATHANOR_CALL_STATUSES" >"$empty"

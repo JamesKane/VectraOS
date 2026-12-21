@@ -20,6 +20,8 @@ A disk that holds something else is left alone and not written.
 It serves the volume as the tree its manifest exports (mounted at `/data`).
 It reads the disk through `data` in pieces of 32 KiB and asks for `flush` to make a commit durable.
 
+With no disk it can take (a machine without a virtio disk), it logs `taisced: no disk, /data is not served` and ends with 0; the launcher then answers a mount of `/data` with `stale` (launcher(8)).
+
 Each start writes the number of boots into the file `boot-count` at the volume's root, makes it durable, reads it back through a second mount, and logs `taisced: mounted the volume, boot N` (`formatted a blank disk` on a first boot).
 
 # BUGS

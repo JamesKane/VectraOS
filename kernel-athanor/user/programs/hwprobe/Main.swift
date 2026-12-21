@@ -1,5 +1,6 @@
-// [BM] hwprobe: finds the QEMU `edu` device through leased windows alone: the RSDP, the XSDT and the MCFG table (firmware memory),
-// the PCI configuration space of bus 0 (ECAM), the device's BAR0, and its registers (the identification and the liveness check).
+// [BM] hwprobe: finds the QEMU `edu` device through leased windows alone: the RSDP and the MCFG table (firmware memory), the PCI
+// configuration space its allocations decode (ECAM, through the PCI library), the device's BAR0, and its registers (the identification and
+// the liveness check). A machine without edu (not QEMU) skips the checks, saying so.
 import PCI
 import Sys
 
@@ -77,37 +78,18 @@ func run() throws(Status) -> UInt64 {
     let rsdp = try Lease.rsdp()
     let lease = try Lease.root()
     guard rsdp != 0 else { return 1 }
-    // RSDP -> XSDT -> MCFG
+    // The RSDP, read through a window; the MCFG's allocations and the functions they reach, through the PCI library (its one MCFG reader).
     let r = try map(lease, rsdp, 36)
     guard deviceRead8(r) == 0x52, deviceRead8(r + 1) == 0x53, deviceRead8(r + 2) == 0x44, deviceRead8(r + 3) == 0x20 else { return 2 }       // "RSD "
-    let xsdt = deviceRead64(r + 24)
-    guard xsdt != 0 else { return 3 }
-    let head = try map(lease, xsdt, 36)
-    let xsdtLength = deviceRead32(head + 4)
-    let table = try map(lease, xsdt, xsdtLength)
-    var mcfg: UInt64 = 0
-    var i: UInt64 = 36
-    while i + 8 <= xsdtLength {
-        let entry = deviceRead64(table + i)
-        let h = try map(lease, entry, 36)
-        if deviceRead8(h) == 0x4d, deviceRead8(h + 1) == 0x43, deviceRead8(h + 2) == 0x46, deviceRead8(h + 3) == 0x47 { mcfg = entry; break }       // "MCFG"
-        i += 8
+    let bus = try PCIBus(lease: Lease.root())
+    guard let first = bus.ranges.first else { return 4 }
+    Log.write("athanor: hwprobe: ECAM at 0x" + hex(first.base) + "\n")
+    for e in bus.ranges { Log.write("athanor: hwprobe: ECAM segment " + String(e.segment) + ", buses " + String(e.start) + "-" + String(e.end) + " at 0x" + hex(e.base) + "\n") }
+    guard let edu = bus.functions.first(where: { $0.vendor == 0x1234 && $0.device == 0x11e8 }) else {
+        Log.write("athanor: hwprobe: skipped, no edu\n")                                     // not QEMU: the device every check below drives is not there
+        return 0
     }
-    guard mcfg != 0 else { return 4 }
-    let m = try map(lease, mcfg, 64)
-    let ecam = deviceRead64(m + 44)
-    Log.write("athanor: hwprobe: ECAM at 0x" + hex(ecam) + "\n")
-    // bus 0, every device and function: the config space is 4 KiB each
-    let config = try map(lease, ecam, 1 << 20)
-    var found: UInt64 = 0
-    var device: UInt64 = 0
-    while device < 32 {
-        let at = config + (device << 15)
-        let id = mmioRead32(at)
-        if id == 0x11e8_1234 { found = at; break }                                          // edu: vendor 0x1234, device 0x11e8
-        device += 1
-    }
-    guard found != 0 else { return 5 }
+    let found = edu.config, device = edu.slot
     var bar = mmioRead32(found + 0x10)
     guard bar & 1 == 0 else { return 6 }                                                   // a memory BAR
     var bar0 = UInt64(bar & 0xffff_fff0)
@@ -116,7 +98,7 @@ func run() throws(Status) -> UInt64 {
     mmioWrite32(found + 4, mmioRead32(found + 4) & 0xffff | 6)                              // memory space and bus master
     let regs = try map(lease, bar0, 4096)
     let id = mmioRead32(regs)
-    Log.write("athanor: hwprobe: edu at 00:" + hex(device) + ".0, BAR0 0x" + hex(bar0) + ", id 0x" + hex(UInt64(id)) + "\n")
+    Log.write("athanor: hwprobe: edu at " + edu.place + ", BAR0 0x" + hex(bar0) + ", id 0x" + hex(UInt64(id)) + "\n")
     guard id & 0xff == 0xed else { return 8 }
     mmioWrite32(regs + 4, 0x1234_5678)
     guard mmioRead32(regs + 4) == ~0x1234_5678 else { return 9 }                           // the liveness register answers the complement
@@ -147,7 +129,7 @@ func run() throws(Status) -> UInt64 {
     try Line.ack(line)
     Log.write("athanor: hwprobe: edu's interrupt came as a Line event twice, with its time\n")
     // DMA: edu copies 64 bytes from a page of ours into its buffer and back into another page, through a Stream's device addresses, and says so with its interrupt.
-    let stream = try Stream.make(lease, requester: device << 3)
+    let stream = try Stream.make(lease, requester: edu.requester)
     let memory = try Memory.create(pages: 3, eager: true)
     let at = try Memory.map(memory, length: 12288, Prot.read | Prot.write)
     guard let list = unsafe UnsafeMutablePointer<UInt64>(bitPattern: UInt(at + 8192)) else { return 13 }                // the third page holds the list
@@ -233,7 +215,7 @@ func run() throws(Status) -> UInt64 {
         } else { mmioWrite32(found + msiAt + 8, UInt32(truncatingIfNeeded: v.data)) }
         mmioWrite32(found + msiAt, (mmioRead32(found + msiAt) & 0xffff) | ((control & ~0x70) | 1) << 16)       // on
     }
-    var msi = try Line.message(lease, requester: device << 3, msix: false, count: 1)
+    var msi = try Line.message(lease, requester: edu.messageRequester, msix: false, count: 1)
     guard msi.vectors.count == 1 else { return 31 }
     programMSI(msi.vectors[0])
     mmioWrite32(found + 4, mmioRead32(found + 4) | 0x400)                                   // INTx off
@@ -267,8 +249,6 @@ func run() throws(Status) -> UInt64 {
     // A message vector is masked by its driver, in the device; the kernel never masks one. Masked, a raise reaches nothing; unmasked, the next
     // is taken: the line's count says how many arrived. edu's MSI has no per-vector masks, so the library turns MSI off as a whole and the raise
     // meanwhile is lost (a per-vector mask would hold it pending, sent at the unmask).
-    let bus = try PCIBus(lease: Lease.root())
-    guard let edu = bus.functions.first(where: { $0.vendor == 0x1234 && $0.device == 0x11e8 }) else { return 44 }
     let before = try Line.info(msi.line).count
     let held = try bus.maskVector(edu, masked: true)
     mmioWrite32(regs + 0x60, 0x200)                                                         // raised while masked
@@ -286,14 +266,14 @@ func run() throws(Status) -> UInt64 {
     // DESTROY: one line, window or stream ends without the lease, and the interrupt or requester can be bound again.
     try Lease.destroy(msi.line)
     guard (try? Line.info(msi.line)) == nil else { return 34 }
-    msi = try Line.message(lease, requester: device << 3, msix: false, count: 1)              // the requester's vector again: not busy
+    msi = try Line.message(lease, requester: edu.messageRequester, msix: false, count: 1)              // the requester's vector again: not busy
     try Lease.destroy(msi.line)
     try Lease.destroy(line)
     let again = try Line.make(lease, number: number, level: level, activeLow: low)            // the wired number again: not busy
     let w = try Lease.window(lease, base: bar0, length: 4096)
     try Lease.destroy(w)
     guard (try? Windows.map(w, length: 4096)) == nil else { return 35 }
-    let s2 = try Stream.make(lease, requester: device << 3)
+    let s2 = try Stream.make(lease, requester: edu.requester)
     try Lease.destroy(s2)
     guard (try? Stream.attach(s2, memory, length: 4096, addresses: list)) == nil else { return 36 }
     guard sys(Call.lease, 15, lease.raw).status == 0x03, sys(Call.lease, 15, set.raw).status == 0x03 else { return 37 }     // a lease or a set is not destroyed here
@@ -301,9 +281,9 @@ func run() throws(Status) -> UInt64 {
     // A lease derived with one vector of the root's budget: its first line takes it, a second is refused, and severing the child gives it back.
     let rootHas = try Lease.state(lease).vectors
     let one = try Lease.derive(lease, vectors: 1)
-    let bound = try Line.message(one, requester: device << 3, msix: false, count: 1)
-    guard (try? Line.message(one, requester: device << 3, msix: false, count: 1)) == nil, try Lease.state(one).vectors == 0 else { return 48 }
-    guard sys(Call.lease, 14, one.raw, device << 3, 0, 1, 0).status == 0x1a else { return 49 }                   // limit
+    let bound = try Line.message(one, requester: edu.messageRequester, msix: false, count: 1)
+    guard (try? Line.message(one, requester: edu.messageRequester, msix: false, count: 1)) == nil, try Lease.state(one).vectors == 0 else { return 48 }
+    guard sys(Call.lease, 14, one.raw, edu.messageRequester, 0, 1, 0).status == 0x1a else { return 49 }                   // limit
     guard sys(Call.lease, 9, one.raw, 1).status == 0, (try? Line.info(bound.line)) == nil, try Lease.state(lease).vectors == rootHas else { return 50 }
     Log.write("athanor: hwprobe: a lease derived with one vector bound one line, was refused a second, and gave the vector back when it ended\n")
     guard try destroyedWindowFaults(lease, bar0: bar0, id: id) else { return 43 }

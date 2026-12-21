@@ -321,6 +321,8 @@ let ipc: [Target] = [
   // compiles the same core files with the arm64 Crucible; a core file that reaches for C or an architecture fails here.
   .target(name: "AthanorCore", path: "kernel-athanor", sources: ["kernel/core", "kernel/crucible/host", "lib/memory/src", "lib/object/src", "lib/ring/src/Memory.swift"], swiftSettings: tier0),
   .testTarget(name: "AthanorCoreTests", dependencies: ["AthanorCore"], path: "kernel-athanor/kernel/tests"),
+  // Athanor's MCFG reader and PCI walk (kernel-athanor/user/pci/Ecam.swift, pure code the PCI library builds with), compiled into its tests.
+  .testTarget(name: "AthanorPCITests", path: "kernel-athanor/user/pci", sources: ["Ecam.swift", "tests"]),
   // The `csf` capset's server (D173 section 7), over a backend; the driver host compiles Service.swift with its
   // Main.swift, and ServiceIPC.swift (the protocol's side, which needs the IPC macro's module) only there.
   .target(name: "MaliService", dependencies: ["Mali", "PageTables"], path: "drivers/gpu/mali", sources: ["Service.swift", "Blocks.swift"],

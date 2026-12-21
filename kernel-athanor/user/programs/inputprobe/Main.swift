@@ -1,11 +1,13 @@
 // [BM] inputprobe: finds the virtio keyboard and tablet, says it is ready, and waits for the events the test host injects through QEMU's QMP
-// socket: the key "a" going down and up, and the tablet's pointer moved to a place and a button pressed.
+// socket: the key "a" going down and up, and the tablet's pointer moved to a place and a button pressed. A machine with no virtio input
+// device skips it, saying so.
 import PCI
 import Sys
 import VirtioInput
 
 func run() throws(Status) -> UInt64 {
     let hub = try InputHub(bus: PCIBus(lease: Lease.root()))
+    guard !hub.devices.isEmpty else { Log.write("athanor: inputprobe: skipped, no virtio-input\n"); return 0 }
     var keyboard = -1, tablet = -1, mouse = -1
     for (i, d) in hub.devices.enumerated() { if d.eventTypes.contains(3) { tablet = i } else if d.eventTypes.contains(2) { mouse = i } else if d.eventTypes.contains(1) && !d.eventTypes.contains(2) { keyboard = i } }
     guard keyboard >= 0, tablet >= 0 else { return 1 }

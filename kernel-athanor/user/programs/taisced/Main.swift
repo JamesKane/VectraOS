@@ -68,7 +68,7 @@ func run(_ started: inout Started) throws(Status) -> UInt64 {
         if (try? FileSystem<DiskDevice>.mount(DiskDevice(d))) != nil { chosen = d; break }
         if isBlank(d) { chosen = d; break }
     }
-    guard let disk = chosen else { Log.write("athanor: taisced: no disk\n"); return 1 }
+    guard let disk = chosen else { Log.write("athanor: taisced: no disk, /data is not served\n"); return 0 }
     let uuid: [UInt8] = [0xa7, 0x4a, 0x01, 0x00, 0xda, 0x7a, 0x4a, 0x7a, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01]
     var formatted = false
     var count: UInt64 = 0
