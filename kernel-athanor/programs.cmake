@@ -2,10 +2,6 @@
 # loader (user/lib/loader) loads and links with the libraries in bootfs's lib/. A program is added here with croi_user_program(OUT PIE ...),
 # a library with croi_user_library, and both to ATHANOR_PROGRAM_ENTRIES, not to tools/build-user.sh. Included by both arches' files after
 # the base bootfs; sets the floor variant, a boot whose base test they are.
-if(CROI_ARCH STREQUAL "amd64")
-  # The kernel saves threads' x87 and SSE state (fxsave) and leaves AVX off, so an AVX instruction faults: the baseline without it.
-  list(APPEND CROI_USER_CFLAGS -mno-avx -mno-f16c)
-endif()
 include(${PROJECT_SOURCE_DIR}/cmake/CroiUser.cmake)
 croi_user_floor()
 

@@ -46,10 +46,11 @@ It sets no timer and takes no handle.
 A program's own context, the one its parent gave it, comes with BIND and GRANT only: the program can bind threads to it but cannot change it; to run threads at other priorities it makes contexts of its own.
 
 `thread_create` makes a thread in a domain, bound to a scheduling context (the handle needs BIND), and does not start it.
-Its general registers are zero but for its stack pointer and the one that carries `arg`, and its floating-point registers are zero with no exception trapped; on amd64 the x87 control word is 0x37F (64 bits of precision), the x87 stack is empty and MXCSR is 0x1F80.
+Its general registers are zero but for its stack pointer and the one that carries `arg`, and its floating-point and vector registers are zero with no exception trapped; on amd64 the x87 control word is 0x37F (64 bits of precision), the x87 stack is empty and MXCSR is 0x1F80.
 `sp` is a multiple of 16; on amd64 the thread starts with its stack pointer 8 below it, as code that was called expects.
 The thread handle has START, INSPECT, DEBUG, MANAGE (`sched` BIND), GRANT and DESTROY.
 The kernel loads `tls` into the user thread pointer whenever the thread runs.
+The kernel keeps each thread's floating-point and vector registers over every switch: on amd64 x87, SSE and AVX (ymm0 to ymm15), on arm64 the 32 registers of 128 bits.
 `thread_start` starts it (the handle needs START).
 `thread_exit` ends the calling thread with a code and does not return.
 A thread ends by itself, or with the domain it runs in.

@@ -327,12 +327,19 @@ extension Crucible {
         if hasTscDeadline { arch_wrmsr(0x6e0, 0) } else { arch_mmio_write32(lapic(0x380), 0) }
     }
 
-    static var fpWords: Int { 64 }
+    static var fpWords: Int { 104 }                                                       // XSAVE's 832 bytes (arch.S)
     static func saveFP(_ area: UInt64) { arch_fp_save(area) }
     static func restoreFP(_ area: UInt64) { arch_fp_restore(area) }
-    /// The state the System V ABI starts a thread with, in an area of zeros: x87's control word 0x37f (every exception masked, 64 bits of precision;
-    /// the tag byte's 0 is an empty stack) and MXCSR 0x1f80 (every exception masked).
-    static func initFP(_ area: UInt64) { writeWord(area, 0x37f); writeWord(area + 24, 0x1f80) }
+    /// A thread's first state, in an area of zeros (the header's reserved bytes must be): no component is there, so xrstor gives each its initial
+    /// state, x87's control word 0x37f and empty stack among them; MXCSR alone it takes from here: every exception masked.
+    static func initFP(_ area: UInt64) { writeWord(area + 24, 0x1f80) }
+    /// What this CPU lacks of what the kernel saves threads' registers with, or nil. The loader refuses such a CPU too, by the whole baseline.
+    static var lacks: StaticString? {
+        let ecx = arch_cpuid_ecx1()
+        if ecx & 1 << 26 == 0 { return "XSAVE" }
+        if ecx & 1 << 28 == 0 { return "AVX" }
+        return arch_xsave_bytes() > UInt64(fpWords) * 8 ? "an XSAVE area of 832 bytes" : nil
+    }
     static var frameWords: Int { 22 }
     private static let wRax = 0, wRdx = 3, wRsi = 4, wRdi = 5, wR8 = 7, wR9 = 8, wR10 = 9, wRip = 17, wCs = 18, wFlags = 19, wRsp = 20, wSs = 21
     /// A thread starts as if its entry had been called: rsp + 8 is 16-aligned at the first instruction (the SysV ABI, which SSE spills rely on).

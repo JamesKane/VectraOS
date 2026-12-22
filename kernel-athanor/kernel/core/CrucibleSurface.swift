@@ -104,7 +104,7 @@ protocol CrucibleCpu {
 /// and argument `arg`, and for the argument and result registers of a call. A frame is `frameWords` words at an address the core gives.
 protocol CrucibleContext {
     static var frameWords: Int { get }
-    /// The user FP/SIMD state (`fpWords` words, 16-aligned): saved as a thread leaves a core, restored as one is picked, zeroed at creation.
+    /// The user FP/SIMD state (`fpWords` words, 64-aligned): saved as a thread leaves a core, restored as one is picked, zeroed at creation.
     static var fpWords: Int { get }
     static func saveFP(_ area: UInt64)
     static func restoreFP(_ area: UInt64)

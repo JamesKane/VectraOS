@@ -40,6 +40,7 @@ void arch_fp_save(uint64_t area);     // a thread's FP/SIMD state out of, and ba
 void arch_fp_restore(uint64_t area);
 uint64_t arch_rdmsr(uint64_t msr);
 uint32_t arch_cpuid_ecx1(void);
+uint64_t arch_xsave_bytes(void);                 // what xsave writes with this core's XCR0
 uint64_t arch_thr_blob_start(void);
 uint64_t arch_thr_blob_end(void);
 void arch_sync_icache(uint64_t address, uint64_t length);
