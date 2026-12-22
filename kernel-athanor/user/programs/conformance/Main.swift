@@ -1,7 +1,7 @@
 // [BM] conformance: the ABI's rules, checked from EL0 on whichever arch runs it, by count (the controls in CMake expect one fewer). It is the
 // kernel conformance suite for the calls: every handle-taking call refuses a null, a stale and a wrong-kind handle in the order bad handle, no rights,
 // invalid; memory (map, protect, unmap, resize, limits) leaks no frame it can see; endpoints, signals and wait sets poll and time out; address waits
-// refuse a changed word; domains end with their code; scheduling contexts are configured, read and bound, and a thread yields; every core that
+// refuse a changed word; domains end with their code; a trap is its thread's fault; scheduling contexts are configured, read and bound, and a thread yields; every core that
 // runs threads runs one while as many spinners spin. Nothing here
 // is timed.
 import Sys
@@ -268,6 +268,45 @@ func scheduling() {
     for h in [noManage.r1, t, budgeted.r1, inspectOnly.r1, bindOnly.r1, s] { _ = sys(Call.capClose, h) }
 }
 
+// An exception that is neither a call nor an abort is the thread's fault (ath-domain(2)): kind 2, the address its pc, and the machine's word for what
+// it was in the syndrome. The endpoint's verdict ends that thread alone.
+nonisolated(unsafe) var trapWitness: UInt8 = 0
+/// Adds one to a byte that holds 255: Swift's own trap (brk on arm64, ud2 on amd64).
+func swiftTrap(_ byte: UInt64) { trapWitness = UInt8(truncatingIfNeeded: byte) + 1 }
+
+/// The next fault on `ep` (this domain's), which ends thread `t`: whether it is kind 2 at its own pc with `code` as what it was, and the thread
+/// then ended.
+func trapFaults(_ ep: borrowing Handle, _ t: UInt64, code: UInt64, _ what: StaticString) {
+    var m = Message()
+    guard t != 0, let got = try? Endpoint.receive(ep, into: &m, deadline: UInt64(Clock.monotonic()) + 20_000_000_000) else { check(false, what); return }
+    check(got.fromKernel && m.count == 8 && m[1] == 2 && m[2] == m[3] && m[3] != 0 && m[5] >> trapShift == code && m[7] == 0, what, got: m[5])
+    m.count = 0; m.handleCount = 0
+    try? Endpoint.reply(got.token, tag: 2, &m)
+    var state = sys(Call.threadInfo, t)
+    while state.status == S.ok, state.r1 != 4 { yieldSlice(); state = sys(Call.threadInfo, t) }
+    check(state.status == S.ok, "the trapped thread ended, and this one goes on", got: state.status)
+    _ = sys(Call.capClose, t)
+}
+func traps() throws(Status) {
+    let ep = try Endpoint.create()
+    expect(sys(Call.faultBind, Process.own, ep.raw).status, S.ok, "faults bound to this program's endpoint")
+    trapFaults(ep, startThread(swiftTrap, 255), code: swiftTrapCode, "a Swift trap is the thread's fault at its pc")
+#if arch(arm64)
+    // A pc EL0 may set but not use. (A misaligned sp faults the same way on hardware; QEMU does not check it.)
+    let stack = try Memory.map(try Memory.create(pages: 1), length: 4096, Prot.read | Prot.write)
+    let t = sys(Call.threadCreate, Process.own, Process.sched, UInt64(unsafe unsafeBitCast(swiftTrap as @convention(c) (UInt64) -> Void, to: UInt.self)) + 2, stack + 4096, 0, 0)
+    check(t.status == S.ok && sys(Call.threadStart, t.r1).status == S.ok, "a thread with a misaligned pc starts")
+    trapFaults(ep, t.r1, code: 0x22, "a misaligned pc is the thread's fault at that pc")
+    try Memory.unmap(stack, length: 4096)
+#endif
+    _ = sys(Call.faultBind, Process.own, 0)
+}
+#if arch(arm64)
+let swiftTrapCode: UInt64 = 0x3c, trapShift: UInt64 = 26          // ESR_EL1's exception class: brk
+#else
+let swiftTrapCode: UInt64 = 6, trapShift: UInt64 = 32             // the vector: an invalid opcode
+#endif
+
 // The deadline queue has no capacity: more timed waits than the 80 a core once held all block, and each ends as its wait does (here a raise),
 // never `limit`. (Where the kernel places them is its own; the host test DeadlineTests holds many on one core.)
 let timedWaiters = 100
@@ -357,7 +396,7 @@ func everyCore() {
 }
 
 func run() throws(Status) -> UInt64 {
-    try precedence(); loadWords(); everyCore(); try memory(); outOfMemory(); try ipc(); try life(); budgets(); scheduling(); manyTimedWaits()
+    try precedence(); loadWords(); everyCore(); try memory(); outOfMemory(); try ipc(); try life(); budgets(); scheduling(); try traps(); manyTimedWaits()
     Log.write("athanor: conformance: " + String(passed) + " of " + String(total) + (passed == total ? " checks passed\n" : " checks FAILED\n"))
     return passed == total ? 0 : 1
 }

@@ -49,6 +49,7 @@ pstate 0x0
   `unmapped`, `protection`, `bus`, `illegal`, `alignment` or `other`.
 : `address`, `pc`, `sp`
   The faulting address, the program counter and the stack pointer, in hex.
+  A `protection` fault whose address is its pc is an instruction the thread could not run: a trap (a failed check in Swift), an undefined instruction, a misaligned pc or sp; `syndrome` says which (ath-domain(2)).
 : `syndrome`
   Two words of the processor's report of the fault, as the kernel gave them.
 : `flags`
