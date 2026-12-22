@@ -714,8 +714,8 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   The board found two faults QEMU can't show, both fixed: the start-up tests' window at 128 GiB was a global mapping, so a core ran the last
   test's code in a program's domain (it is nG now); and the loader's fixed place for bootfs is sometimes the firmware's (any free pages now).
   Tests at efe6e340: seven boots an arch, and the board (conformance 131, smpstress 67, both NICs, both disks read only).
-  Open: 2 GiB of the board's RAM is at 512 GiB, past the direct map's reach; arm64 has 255 address space ids and doesn't reuse them, so a boot
-  can start at most 255 programs; audio DMA from the low pool isn't tried (the notebook has HDA failing at 0x95xxxxxx).
+  Open: 2 GiB of the board's RAM is at 512 GiB, past the direct map's reach; arm64's address space ids weren't used again (fixed 2026-12-22,
+  below); audio DMA from the low pool isn't tried (the notebook has HDA failing at 0x95xxxxxx).
 
 - 2026-12-21, 22:00: **slice 3 is merged (722f3c6a), and the full suite is green on it: arm64 27 of 27, amd64 25 of 25; the board passes.**
   `system/node` and `system/fdio` run on Athanor's IPC in place, and `kernel-athanor/user/{node,fdio}` are gone (118 files, +2692 -4650).
@@ -745,6 +745,15 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   only, both RTL8126 chips, and a reboot by `system/launch`'s launcher. Slices 4b (disk drivers) and 4d (devmgr) started from it.
   - Open: on the board `taisced` picks a volume or an empty `taisce` partition on a real disk and tries to write its boot count. The read-only
     rule in blkd and the NVMe driver refuses it, and it exits with 0xf000. It must pass over a read-only disk; 4b has it.
+
+- 2026-12-22, 01:20: **slice 4c, the network, is merged and accepted (8d32eca0).** virtio-net, rge and services/net run on Athanor as PIEs on
+  the floor, with Sys, IPC and Node there too (`croi_user_program(... PIE SYS IPC ...)`). Both suites pass: 28 of 28 on arm64, 26 of 26 on amd64,
+  with a new boot, `athanor-uefi-boot-net`: DHCP, and TCP both ways, 20,000 lines each way compared byte for byte.
+  - **On the Orange Pi** rge brought up the RTL8126 at 61:0.0 (1000 Mb/s, MSI-X) and `net` got its address, router and name servers by DHCP.
+    TCP over the real card and its speed are not tested yet.
+  - Manifests have one spelling, `etc/manifests/NAME.manifest`.
+  - Open: a connection from `accept` can't be half-closed through its `ctl`, which is the listener's (the owner's to decide). rge takes its
+    chip's bus place as an argument until 4d starts one driver a device.
 
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
