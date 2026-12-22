@@ -833,7 +833,7 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   - The arm64 timer is set by absolute count: by CNTV_TVAL (32 bits signed) any time more than 2.1 s away was already past on the board's 1 GHz
     counter, and the core took the interrupt over and over.
 - 2026-12-22, 06:15: Homebrew's QEMU 11.2 ships no `edk2-i386-vars.fd`, so no amd64 boot started; configuring makes an empty store (4bf001c1 on
-  `athanor`). Main has the same fault.
+  `athanor`, d287ac1c on main).
 
 - 2026-12-22, 06:45: **stdio is merged** (04026059: 32 of 32, 30 of 30, the Orange Pi). A program has inherited descriptors, D46's rings on Signals
   and Doorbells, with no kernel change. The system's own rc runs scripts with redirections, pipelines, here documents and backquotes
@@ -841,8 +841,8 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   - A write to a pipe whose reader has gone raises `sys: write on closed pipe` in the program that writes, C or Swift: it ends with that status
     unless its handler takes the note, and then the write fails.
   - Against the design: a write asks the kernel once whether the reader has gone; rc's own pipes are a queue inside rc.
-  - Open: `>[2=1]` into a pipe doesn't always keep the order of the two (Plan 9 does; with Fable); a builtin stage of a pipeline runs to its end
-    before its reader starts, its output unbounded; `vx rc-oracle` is owed on Linux, since the interpreter changed.
+  - Accepted by the owner, on `athanor-stdio`: a child whose 1 and 2 are one stream gets no 2, so `>[2=1]` keeps the order as Plan 9 does; and a
+    pipeline's builtin stages run beside their reader, their output bounded. `vx rc-oracle` is owed on Linux, since the interpreter changed.
   - For slice 5: linkd and the images still use the stand-in rc; the real rc's terminal path is untested; rc starts programs from the boot image
     only; `posix_spawn` and `waitpid` still call Croi; notes between processes (`rfork s`, an interrupt) don't exist.
 
