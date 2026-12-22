@@ -835,6 +835,17 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
 - 2026-12-22, 06:15: Homebrew's QEMU 11.2 ships no `edk2-i386-vars.fd`, so no amd64 boot started; configuring makes an empty store (4bf001c1 on
   `athanor`). Main has the same fault.
 
+- 2026-12-22, 06:45: **stdio is merged** (04026059: 32 of 32, 30 of 30, the Orange Pi). A program has inherited descriptors, D46's rings on Signals
+  and Doorbells, with no kernel change. The system's own rc runs scripts with redirections, pipelines, here documents and backquotes
+  (`athanor-uefi-boot-stdio`), and FDIO's C names work over them.
+  - A write to a pipe whose reader has gone raises `sys: write on closed pipe` in the program that writes, C or Swift: it ends with that status
+    unless its handler takes the note, and then the write fails.
+  - Against the design: a write asks the kernel once whether the reader has gone; rc's own pipes are a queue inside rc.
+  - Open: `>[2=1]` into a pipe doesn't always keep the order of the two (Plan 9 does; with Fable); a builtin stage of a pipeline runs to its end
+    before its reader starts, its output unbounded; `vx rc-oracle` is owed on Linux, since the interpreter changed.
+  - For slice 5: linkd and the images still use the stand-in rc; the real rc's terminal path is untested; rc starts programs from the boot image
+    only; `posix_spawn` and `waitpid` still call Croi; notes between processes (`rfork s`, an interrupt) don't exist.
+
 ### 12.6 Slice 3 in sub-slices (Fable's design, 2026-12-19)
 
 Verdicts: **proc** retires (the launcher's tree is the process list: `/svc/launcher/<service>/{status,args,ctl}`, threads from `debug` THREADS);
