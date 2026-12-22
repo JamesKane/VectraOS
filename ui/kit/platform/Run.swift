@@ -344,7 +344,7 @@ public final class Session {
     loop.showClock(w.id, x: x, y: y, width: width, height: height, hours24: hours24)
   }
 
-  /// View `w`'s token, for the window that shows it (once).
+  /// View `w`'s token, for the window that shows it.
   public func viewToken(_ w: KitWindow) -> Handle? { loop.viewToken(w.id) }
 
   /// Shows a view in window `host`'s content at `x`, `y`, `width` by

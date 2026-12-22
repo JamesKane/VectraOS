@@ -127,7 +127,7 @@ The close box is `.close`, and the program decides; so is a popup's owner closin
 A window that placed itself hears `.moved`.
 `listID` is the window's id in Radharc's window list (radharc-windows(5)), whose verbs take it; nil while Radharc is gone, and new once it is back.
 `openView` opens a view: a window shown only where another window embeds it, its input the pointer over it there (keys stay with the focused window).
-`viewToken` gives its token, once, to pass to the program whose window will show it; that one's `embed` shows it at an area of its content, as its embedding `id`, configuring the view for the area's size, and takes the token whole; `placeEmbedding` moves or sizes it after, and `unembed` stops showing it.
+`viewToken` gives its token (nil for a window that isn't a view), to pass to the program whose window will show it, which learns nothing of the view's input from it; that one's `embed` shows it at an area of its content, as its embedding `id`, configuring the view for the area's size, and takes the token whole; `placeEmbedding` moves or sizes it after, and `unembed` stops showing it.
 The host hears `.viewGone` with the embedding's id when the view closes.
 A view is not opened again when Radharc restarts: it closes, as a popup does.
 

@@ -83,21 +83,32 @@ final class ImageState: @unchecked Sendable {
   }
 }
 
+/// A view's token: a page that holds only the mark `WindowSession.embed` knows the view by. Radharc alone can write it, and nothing of the
+/// view's input is in it.
+final class ViewToken: @unchecked Sendable {
+  static let bytes: UInt64 = 4096
+  let memory: Handle
+  let mapping: Mapping
+  init() throws(Status) {
+    let memory = try Memory.create(pages: 1)
+    mapping = try Mapping(memory, length: Self.bytes)
+    self.memory = memory
+  }
+}
+
 /// A window's input ring, mapped, and the doorbell to its client.
 final class InputOut: @unchecked Sendable {
   let mapping: Mapping
   var ring: InputProducer
   let doorbell: Handle
-  /// The doorbell's word, and the marker's, which tells a view's token from others (`WindowSession.embed`): in the input
-  /// Memory after the ring.
+  /// The doorbell's word, in the input Memory after the ring.
   let word: UInt64
-  let marker: UInt64
   init?(mapping: consuming Mapping, doorbell: consuming Handle) {
     guard unsafe WindowInput.create(mapping.address), let ring = unsafe InputProducer(attaching: mapping.address) else {
       return nil
     }
     word = mapping.base + UInt64(WindowInput.doorbellOffset)
-    marker = mapping.base + UInt64(WindowInput.markerOffset)
+
     self.ring = ring
     self.mapping = mapping
     self.doorbell = doorbell
@@ -156,6 +167,8 @@ final class WindowState: @unchecked Sendable {
   let id: UInt32
   var images: [ImageState] = []
   let io: InputOut
+  /// A view's token, which goes with it.
+  let token: ViewToken?
   var server: UInt64 = 0
   var pending: [RadharcIPC.Configure] = []
   /// Each configure's scale (D203), by its sequence, and whether the client asked to hear them (`acceptScaling`); the
@@ -206,9 +219,10 @@ final class WindowState: @unchecked Sendable {
   /// texts asked of the drawer and not yet drawn (D114).
   var clockFaces: [ClockFace] = []
   var clockAsked: [(text: String, scale: Int)] = []
-  init(id: UInt32, io: InputOut) {
+  init(id: UInt32, io: InputOut, token: ViewToken? = nil) {
     self.id = id
     self.io = io
+    self.token = token
   }
   func deliver(_ e: InputEvent) {
     if io.ring.push(e) { io.bell() }
@@ -231,8 +245,7 @@ final class WindowState: @unchecked Sendable {
   var probe = (x: 0, y: 0, width: 0, height: 0, cols: 0, rows: 0)
   /// The last frames' damage, oldest first (at most `damageKept`): `pixel` says from which frame on an area is unchanged.
   var damaged: [(frame: Int, rect: Radharc.Rect)] = []
-  /// The values written to views' marker words (`WindowSession.embed`).
-  var markers: UInt64 = 0
+
   let dispatcher: IPCDispatcher
   /// Added to when there's something for the next vblank.
   let work: Counter
@@ -1751,20 +1764,25 @@ struct WindowSession: RadharcIPC.WindowHandler {
     }
   }
 
-  /// Shows the view whose token this is (a read-only copy of its input
-  /// Memory) at `area` of this window's content.
+  /// A view's token: its page, to read. Copies of it name the same view.
+  func viewToken() throws(RadharcIPC.WindowError) -> Handle {
+    guard let token = ws.token, let page = try? token.memory.duplicate(Rights.mapRead | Rights.grant) else { throw .invalid }
+    return page
+  }
+
+  /// Shows the view whose token this is at `area` of this window's content.
   func embed(_ token: consuming Handle, id: UInt32, area: RadharcIPC.Area) throws(RadharcIPC.WindowError) {
     guard area.width > 0, area.height > 0, area.width <= 8192, area.height <= 8192,
-      let mapping = try? Mapping(shared: token, length: UInt64(WindowInput.memoryBytes), writable: false)
+      let mapping = try? Mapping(shared: token, length: ViewToken.bytes, writable: false)
     else { throw .invalid }
-    // A fresh value written to each view's marker word shows through the token only on the view it is of.
-    let probe = mapping.base + UInt64(WindowInput.markerOffset)
+    // A random value written to each view's page shows through the token only on the view it is of: no page but that one has it, and
+    // whoever gave another can't guess it.
     let found = state.lock.withLock { () -> UInt32? in
-      for v in state.windows where state.scene.window(v.id)?.isView == true {
-        state.markers &+= 1
-        let mark = UInt64(bitPattern: Clock.monotonic()) ^ (state.markers << 48) ^ 0x9e37_79b9_7f4a_7c15
-        store64(v.io.marker, mark)
-        if ath_load64(probe) == mark { return v.id }
+      for v in state.windows {
+        guard let page = v.token, let random = try? CPRNG.draw(count: 8) else { continue }
+        let mark = random.reduce(0) { $0 << 8 | UInt64($1) }
+        store64(page.mapping.base, mark)
+        if ath_load64(mapping.base) == mark { return v.id }
       }
       return nil
     }
@@ -1895,8 +1913,7 @@ struct CompositorSession: RadharcIPC.CompositorHandler {
     return try startWindow(state: state, client: client, title: title, width: width, height: height, kind: .normal, shell: shell)
   }
 
-  /// A view (M6j): a window shown only where another embeds its token, a
-  /// read-only copy of its input Memory.
+  /// A view (M6j): a window shown only where another embeds its token.
   func openView(title: String, width: UInt32, height: UInt32) throws(RadharcIPC.WindowError) -> RadharcIPC.Opened {
     guard width >= 1, height >= 1, width <= 8192, height <= 8192 else { throw .invalid }
     return try startWindow(state: state, client: client, title: title, width: width, height: height, kind: .view, shell: shell)
@@ -1921,7 +1938,10 @@ func startWindow(state: State, client: String, title: String, width: UInt32, hei
   do throws(Status) {
     let memory = try Memory.create(pages: UInt64(WindowInput.memoryBytes / 4096))
     let mapping = try Mapping(memory, length: UInt64(WindowInput.memoryBytes))
+    // (GRANT, which a handle needs to be sent, is the client's too: a message can't take it away.)
     let shared = try memory.duplicate(Rights.mapRead | Rights.mapWrite | Rights.grant)
+    var token: ViewToken?
+    if case .view = kind { token = try ViewToken() }
     let doorbell = try Signal.create()
     let theirs = try doorbell.duplicate(Rights.wait | Rights.grant)
     guard let io = InputOut(mapping: mapping, doorbell: doorbell) else { throw Status.invalid }
@@ -1938,7 +1958,7 @@ func startWindow(state: State, client: String, title: String, width: UInt32, hei
       }
       guard let (w, effects) = made else { return nil }
       w.owner = client
-      let ws = WindowState(id: w.id, io: io)
+      let ws = WindowState(id: w.id, io: io, token: token)
       state.windows.append(ws)
       state.apply(effects)
       let first = ws.pending.removeFirst()  // the first configure goes back in the reply

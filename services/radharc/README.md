@@ -36,7 +36,8 @@ services/radharc/
   adding the difference.
 - **A window's input is on the one ring** (D43), its doorbell a counter,
   in place of todhchai's own `TDIR` ring and an eventpair's kick.
-- **View tokens are channel ends** (D107), whose peer Radharc keeps.
+- **A view's token is a page of its own** (D107): it holds only the mark
+  Radharc knows the view by, so who embeds a view reads none of its input.
 - **Input is kbdfs's `/dev/kbd` and the mouse's `/dev/mouse`** (D83), in
   place of the input service's focus ring: a key's usage comes back from
   the keymap, and the pointer is absolute in the screen's pixels.

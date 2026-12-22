@@ -28,8 +28,9 @@
 //
 // View tokens (M6j; desktop.md §1): a client opens a view, a surface that
 // presents and takes input as a window does but is shown only inside
-// another's window, and holds its token: a channel end, whose peer
-// Radharc keeps and knows the view by (D107: event pairs are cut, D23). A
+// another's window, and asks for its token (`viewToken`): a page of its
+// own, read-only, that holds only the mark Radharc knows the view by, so
+// whoever embeds the view reads none of its input (D107). A
 // window embeds a view by its token at an area of its content; the view is
 // configured for that area's size, and the pointer over it is the view's.
 // Deskbar's replicants are views, each its own process: a crash takes down
@@ -75,7 +76,7 @@
 import IPC
 import Node
 
-@IPCLibrary(id: "todhchai.radharc", version: 17)
+@IPCLibrary(id: "todhchai.radharc", version: 18)
 public enum RadharcIPC {
   public enum WindowError: Int32, IPCErrorCode, Sendable {
     case invalid = 1
@@ -355,7 +356,7 @@ public enum RadharcIPC {
     /// a corner: the first in the middle of what the panels leave of that output, the next ones cascaded.
     func open(title: String, width: UInt32, height: UInt32) throws(WindowError) -> Opened
     /// A view, `width` by `height` device pixels until embedded: a window's
-    /// protocol and input, shown only where a window embeds its token: a read-only copy of the `input` Memory.
+    /// protocol and input, shown only where a window embeds its token (`viewToken`).
     func openView(title: String, width: UInt32, height: UInt32) throws(WindowError) -> Opened
   }
 
@@ -411,8 +412,8 @@ public enum RadharcIPC {
     /// Shows the view whose token this is in this window's content at
     /// `area` (its coordinates), as embedding `id` (the caller's; another
     /// view embedded as `id` stops showing); the view is configured for
-    /// the area. A token can't be duplicated: `placeEmbedding` moves or
-    /// sizes it after.
+    /// the area. `invalid` if it is no view's token, its view has gone, or
+    /// a window shows the view already: `placeEmbedding` moves or sizes it.
     func embed(_ token: consuming Handle, id: UInt32, area: Area) throws(WindowError)
     /// Stops showing embedding `id`.
     func unembed(id: UInt32)
@@ -505,6 +506,10 @@ public enum RadharcIPC {
     /// The client has read `events` more of this window's events. It says so every 64 (`EventFlow.report`): once 256
     /// are unreported Radharc sends no more, keeping the latest configure, frame and move and where a drag is, until told.
     @since(17) @oneway func heard(events: UInt32)
+    /// This view's token, for the window that is to show it (`embed`): a page of memory, read-only and the view's own, that holds only
+    /// the mark Radharc knows the view by. Its holder reads nothing of the view's input. Every call gives the same page, and it names
+    /// the view until the view closes. `invalid` for a window that isn't a view.
+    @since(18) func viewToken() throws(WindowError) -> Handle
   }
 
   /// Tracker's registration of the file chooser with Radharc

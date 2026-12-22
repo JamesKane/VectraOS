@@ -152,6 +152,7 @@ func run(_ started: Startup) throws(Status) {
   floodChecks(ns, &compositor)
   deafChecks(ns, &compositor)
   resizableImageChecks(&compositor)
+  viewChecks(ns, &compositor)
   let scr = (width: Int(screen?.width ?? 640), height: Int(screen?.height ?? 480))
   let theme = themeChecks(ns, screen: scr)
   scaleChecks(ns, &compositor, theme: theme, screen: scr)

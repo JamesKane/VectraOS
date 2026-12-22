@@ -6,7 +6,7 @@ src services/radharc/lib/Protocol.swift
 # SYNOPSIS
 
 ```text
-protocol todhchai.radharc.Window version 17
+protocol todhchai.radharc.Window version 18
 call setTitle(title: String)
 call addImage(
     id: UInt32,
@@ -63,11 +63,12 @@ call setLimits(flags: UInt32, minWidth: UInt32, minHeight: UInt32)
 call acceptScaling()
 event scaling(s: Scaling)
 one-way heard(events: UInt32)
+call viewToken() throws(WindowError) -> Handle
 ```
 
 # DESCRIPTION
 
-Protocol `todhchai.radharc.Window`, version 17, of library `RadharcIPC`, its messages in the one wire format (wire(6)).
+Protocol `todhchai.radharc.Window`, version 18, of library `RadharcIPC`, its messages in the one wire format (wire(6)).
 
 | Method | Kind | Since | Ordinal |
 | `setTitle` | call | 1 | `0x12b80717e2059442` |
@@ -107,6 +108,7 @@ Protocol `todhchai.radharc.Window`, version 17, of library `RadharcIPC`, its mes
 | `acceptScaling` | call | 14 | `0x287afdeac2d9f579` |
 | `scaling` | event | 14 | `0x45ddfe9905a56501` |
 | `heard` | one-way | 17 | `0x4a4f9053ce1b6010` |
+| `viewToken` | call | 18 | `0x4b53433e9891bc12` |
 
 : `addImage`
   Image `id`: `width` by `height` 32-bit 0x00RRGGBB pixels in `vmo` (a Memory), its fence one page of Memory (word 0 the acquire
@@ -155,8 +157,8 @@ Protocol `todhchai.radharc.Window`, version 17, of library `RadharcIPC`, its mes
   Shows the view whose token this is in this window's content at
   `area` (its coordinates), as embedding `id` (the caller's; another
   view embedded as `id` stops showing); the view is configured for
-  the area. A token can't be duplicated: `placeEmbedding` moves or
-  sizes it after.
+  the area. `invalid` if it is no view's token, its view has gone, or
+  a window shows the view already: `placeEmbedding` moves or sizes it.
 : `unembed`
   Stops showing embedding `id`.
 : `viewGone`
@@ -248,6 +250,10 @@ Protocol `todhchai.radharc.Window`, version 17, of library `RadharcIPC`, its mes
 : `heard`
   The client has read `events` more of this window's events. It says so every 64 (`EventFlow.report`): once 256
   are unreported Radharc sends no more, keeping the latest configure, frame and move and where a drag is, until told.
+: `viewToken`
+  This view's token, for the window that is to show it (`embed`): a page of memory, read-only and the view's own, that holds only
+  the mark Radharc knows the view by. Its holder reads nothing of the view's input. Every call gives the same page, and it names
+  the view until the view closes. `invalid` for a window that isn't a view.
 
 @node layouts Message layouts
 
@@ -587,6 +593,15 @@ Request body, 8 bytes inline:
 
 | Offset | Size | Field | Type |
 | 0 | 4 | `events` | UInt32 |
+
+## viewToken
+
+Request body: empty.
+
+Reply body, 8 bytes inline:
+
+| Offset | Size | Field | Type |
+| 0 | 4 | `result` | Handle (in the handle array) |
 
 @node types Types
 

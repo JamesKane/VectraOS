@@ -114,12 +114,11 @@ func code(_ s: Status) -> Int32 { Int32(bitPattern: s.rawValue) }
   func markFree() { if number != 0 { raise(1, to: number) } }
 }
 
-/// A window's input ring, mapped, its doorbell, and (a view's) the Memory itself, which its token is a copy of.
+/// A window's input ring, mapped (its Memory's handle closes with that), and its doorbell.
 final class NativeInput {
   let mapping: Mapping
   var ring: InputConsumer
   let doorbell: Handle
-  let memory: Handle
   init?(memory: consuming Handle, doorbell: consuming Handle) {
     guard let mapping = try? Mapping(shared: memory, length: UInt64(WindowInput.memoryBytes)),
       let ring = unsafe InputConsumer(attaching: mapping.address, size: WindowInput.size)
@@ -127,7 +126,6 @@ final class NativeInput {
     self.mapping = mapping
     self.ring = ring
     self.doorbell = doorbell
-    self.memory = memory
   }
 }
 
@@ -176,8 +174,7 @@ final class NativeWindow {
   /// A popup of another window: not reopened with a restarted compositor
   /// (its owner's is new); its program opens another.
   var isPopup = false
-  /// A view whose token the program hasn't taken.
-  var viewToken = false
+
   /// The target of the last frame event, and of the present drawn for it
   /// (its number): the frame error is when that present reached the glass
   /// against it.
@@ -668,16 +665,15 @@ extension Loop {
       if case .remote(let e) = error { throw .unavailable("the compositor refused the view (\(e.rawValue))") }
       throw .unavailable("the compositor failed")
     }
-    let id = try system.adopt(v, title: title, popup: true, loop: &self)
-    system.window(id)?.viewToken = true
-    return id
+    return try system.adopt(v, title: title, popup: true, loop: &self)
   }
 
-  /// View `id`'s token, for the window that will show it (once).
+  /// View `id`'s token, for the window that will show it; nil for a window
+  /// that isn't a view. It tells its holder nothing of the view's input.
   public mutating func viewToken(_ id: WindowID) -> Handle? {
-    guard let system = windows, let w = system.window(id), w.viewToken else { return nil }
-    w.viewToken = false
-    return try? w.input.memory.duplicate(Rights.mapRead | Rights.grant)
+    guard let system = windows, let w = system.window(id), w.connected else { return nil }
+    defer { system.drainEvents(w, loop: &self) }
+    return try? w.client.viewToken()
   }
 
   /// Shows the view whose token this is in window `host`'s content at

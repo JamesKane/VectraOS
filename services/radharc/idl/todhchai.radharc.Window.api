@@ -1,5 +1,5 @@
 # API baseline for todhchai.radharc.Window, written by idlc. Commit it; idlc checks changes against it.
-protocol todhchai.radharc.Window version 17
+protocol todhchai.radharc.Window version 18
 struct Area (Int32,Int32,Int32,Int32)
 enum ChooseMode UInt8 (0,1)
 struct Configure (UInt64,UInt32,UInt32,Bool)
@@ -51,3 +51,4 @@ method tagImage call since 2 params (UInt32,PixelTag) result - throws WindowErro
 method takeChosen call since 7 params () result Handle throws WindowError
 method unembed call since 1 params (UInt32) result - throws -
 method viewGone event since 1 params (UInt32) result - throws -
+method viewToken call since 18 params () result Handle throws WindowError

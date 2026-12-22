@@ -181,7 +181,9 @@ Control-Alt-Delete is Radharc's alone, whatever the screen shows: unlocked, it l
 A window can draw a copy of the lock screen, but never sees this chord, so pressing it before typing a password always reaches the real one.
 Radharc keeps `Lock:Locked` in Settings as it locks and unlocks, and starts locked if it is set.
 
-A client may also open a view, a window shown only inside another window, by a token: a read-only copy of the view's input memory, which the window that shows it passes to `embed`.
+A client may also open a view, a window shown only inside another window, by a token, which the view gives (`viewToken`) and the window that shows it passes to `embed`.
+The token is a page of memory, read-only and the view's own, that holds only the mark Radharc knows the view by: whoever has it can show the view, and reads none of its keys or pointer events.
+A token may be copied; while one window shows the view, another `embed` of it is refused, as is a token whose view has gone.
 A window may be fullscreen, place itself, be the desktop (beneath every other window, undecorated), a panel (above every other window) or a popup of another window; the window list, `windows` (radharc-windows(5)), lists them and moves, sizes, raises, hides and closes them.
 These roles exclude one another: a view or a popup is neither fullscreen nor the desktop, a panel is neither, and the desktop is not fullscreen.
 A client's request (a popup opened, fullscreen, the desktop role left) moves focus or raises its window only while the focused window is the same client's; a press focuses the window under it as always, so a menu opened by a click or a key loses nothing.
@@ -324,7 +326,7 @@ sdk(2), virtio-gpu(3), mali(3), linlon(3), radharc-compositor(5), radharc-window
 The frame-rate meter's text is the 8 by 16 face's bitmap, so at 150% it is as at 100%, small beside a window that large; it sits in the window's corner and covers what the program draws there.
 It is asked for through `ctl` and is not kept: a window that closes and opens again has none.
 
-The view token is a copy of the view's input memory, so the window that embeds a view can read the view's keys and pointer events.
+
 On Athanor there is no deadline profile, so the latch thread runs as Radharc's other threads do (`latch no deadline`), and nothing says when the boot framebuffer shows a frame, so one may tear.
 A present whose fence is a point on a GPU's timeline is refused by the SDK as unsupported where Radharc has no GPU.
 
