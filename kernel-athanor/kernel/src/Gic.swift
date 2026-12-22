@@ -33,8 +33,18 @@ func redistributor(_ mpidr: UInt64, index: UInt64) -> UInt64? {
 /// The distributor, once, by the boot core: affinity routing and group-1 enabled.
 func gicDistributorInit() {
     arch_mmio_write32(gicd(), (1 << 4) | (1 << 1))             // ARE_NS, EnableGrp1NS
+    _ = gicdSettled()
+}
+
+/// Waits until the distributor has taken in the writes before (GICD_CTLR.RWP): only then is an interrupt just turned off sure not to be taken.
+/// Bounded: false if it never does, which is said once.
+nonisolated(unsafe) private var gicdStuckSaid = false
+func gicdSettled() -> Bool {
     var spin = 0
-    while arch_mmio_read32(gicd()) & 0x8000_0000 != 0 && spin < 1_000_000 { spin += 1 }   // RWP
+    while arch_mmio_read32(gicd()) & 0x8000_0000 != 0 { spin += 1; if spin >= 1_000_000 { break } }
+    if spin < 1_000_000 { return true }
+    if unsafe !gicdStuckSaid { unsafe gicdStuckSaid = true; console { putsRaw("athanor: gic: the distributor does not take in a write (RWP stays set)\n") } }
+    return false
 }
 
 /// This core's redistributor and CPU interface. Returns 0 if an SGI to itself arrived (the self-test), 1 if no redistributor has this core's affinity, else 100 + what it read.
