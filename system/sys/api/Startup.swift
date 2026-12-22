@@ -16,6 +16,8 @@ public enum HandleType {
     /// A device the bus manager handed over (pci(3)): each with its argument the index in `names` of the device's description; a BAR's
     /// window with that index << 3 | the BAR's number.
     public static let pciConfig: UInt32 = 10, pciBar: UInt32 = 11, pciLine: UInt32 = 12, pciStream: UInt32 = 13, framebuffer: UInt32 = 14
+    /// Not a handle: where the record of the libraries a program was linked with is (linkmap(6)).
+    public static let linkMap: UInt32 = 15
     public static func info(_ type: UInt32, _ argument: UInt32 = 0) -> UInt32 { type & 0xffff | argument << 16 }
 }
 
@@ -135,8 +137,9 @@ public final class Startup: @unchecked Sendable {
             s.entries.append(ld32(address + table + 16 * i)); s.raws.append(load64(address + table + 16 * i + 8)); i += 1
         }
         var kept = 0
-        while kept < s.entries.count {                                // the epoch is a number, not a handle
+        while kept < s.entries.count {                                // the epoch and the link map are numbers, not handles
             if s.entries[kept] == HandleType.info(HandleType.epoch) { Process.epochValue = s.raws[kept]; s.raws[kept] = 0 }
+            if s.entries[kept] == HandleType.info(HandleType.linkMap) { s.raws[kept] = 0 }
             kept += 1
         }
         s.args = try strings(address, total, 20, 24); s.environment = try strings(address, total, 28, 32); s.names = try strings(address, total, 36, 40)
