@@ -20,16 +20,19 @@ callbench: budget name=<name> value=<n> unit=ns
 The value is the median of 1001 samples, after 200 that are left out, for one of the thing named.
 No line has a limit, and nothing is judged.
 Before them, a line for each figure gives what a tenth of its samples were under, what a tenth were over, and how many times each sample did the thing.
-The last line is `callbench: done, <n> figures`; the machine is then reset.
+The last line is `callbench: done, <n> figures`, with `, <k> left out` if there are any; the machine is then reset.
 A call that fails is a line, `callbench: FAILED:`, and the machine is reset with no figures.
 
 It is the first program of a boot image of its own, `build/<arch>/esp-athanor-bench`, in place of userboot: no driver, service or disk is in the image, and nothing else runs.
-The image is for a board: figures taken in an emulator say nothing about the kernel.
+The image is for a board: figures taken in an emulator say nothing about the kernel, and many are left out there, its cores being now faster and now slower.
 
 A program cannot choose its core, so callbench holds them all: as many threads as cores spin, one on each.
-Each times the same arithmetic, and the one on the fastest core measures while the others spin; a line gives the ticks for the two fastest.
+Each times the same arithmetic, and the one on the fastest core measures while the others spin; a line gives every core's ticks.
+The threads have slices of 2 seconds, and each takes a new one before a core goes idle for a figure, so none is queued then for the idle core to take.
+After each figure the arithmetic is timed again on the core the figure was taken on, and for another core's figure on the other side's too; the figure's line gives those ticks.
+If they are more than a sixteenth over the chosen core's, a line says so (`not used`, with the median) and the figure is taken again; after three such tries it is left out.
 
-The figures:
+The figures, those between two cores being taken last:
 
 : call.addr_wake
   `addr_wake` of a word nobody waits on: the way into the kernel and back.
@@ -57,6 +60,8 @@ The figures:
 ath-ipc(2), ath-signal(2), ath-vm(2), cores(7), smpstress(8)
 
 # BUGS
+
+The arithmetic tells a slower core, not another one: a figure may come from any core as fast as the chosen one.
 
 With one core the figures for another core are left out.
 On more than 16 cores callbench cannot see whether the others are held, and a figure for the same core may be another's.
