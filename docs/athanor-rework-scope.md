@@ -804,8 +804,8 @@ Each slice lands with its ctests on both arches, its `docs/risk.tsv` rows, and (
   - Next: the stale-instruction check and call timings on the board (images held until they can't hang it), then stdio, which waits for the
     owner on writes to a pipe with no reader.
 
-- 2026-12-22, 04:20: **the stale-instruction fix is proven on the Orange Pi, and the first call timings are in** (branch `athanor-contig`, not
-  merged yet).
+- 2026-12-22, 04:20: **the stale-instruction fix is proven on the Orange Pi, and the first call timings are in** (merged and
+  accepted as 6bfbd5dc: 31 of 31, 29 of 29, and the Orange Pi with smpstress 88 of 88).
   - smpstress writes code again 600 times while 12 cores run it. The kernel passes 88 of 88. A control kernel without the sync fails all three
     checks, with more than 100,000 old answers in each. The Sky1's CTR_EL0 has no DIC: its cores need the invalidation.
   - callbench times the kernel's calls, 51a38625 against 722f3c6a (before the lock and wake rounds), two runs each. On an A720: an empty call
