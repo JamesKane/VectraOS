@@ -11,7 +11,7 @@ ls /data/bt
 rm -r /data/bt
 rm -r /data/bin
 mkdir /data/bin
-cp /bootfs/athanor/cat /data/bin/volcat
+cp /bootfs/bin/cat /data/bin/cat
 echo volume-app-ran > /data/vol.txt
-volcat /data/vol.txt
-ps
+/data/bin/cat /data/vol.txt
+cat /svc/*/status

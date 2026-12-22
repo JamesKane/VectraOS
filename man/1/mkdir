@@ -30,5 +30,3 @@ The exit string is `error` if a <dir> couldn't be made, each one reported, such 
 # BUGS
 
 Directories have no modes: `-m`'s <mode> is checked and not kept.
-
-On this system `mkdir` takes names only: no `-m` or `-p`.

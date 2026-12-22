@@ -350,40 +350,6 @@ public func userMain(_ domain: UInt64, _ bootfs: UInt64, _ systemLog: UInt64) {
     _ = sys(Call.domainKill, nodesrv.domain, 0x57)
     if exitCode(of: nodesrv.domain) != 0x57 { die(133, domain) }
     log("athanor: userboot: a Node client walked and read a served tree, and used a node capability\n")
-    // rc, started with two mounts under /svc, runs a command that starts cat on a glob of them.
-    var servers: [Child] = []
-    var mountsAt: [UInt64] = []
-    for name in ["alpha", "beta"] {
-        let ep = sys(Call.endpointCreate)
-        if ep.status != 0 { die(170, domain) }
-        let (srv, whyS) = spawn("athanor/nodesrv", me: domain, sched: sched.r1, faults: ep.r1)
-        if whyS != 0 { die(whyS + 170, domain) }
-        let given = sys(Call.capCopy, ep.r1, rightReply | rightManage, srv.domain)
-        if given.status != 0 { die(171, domain) }
-        let st = launch(srv, extra: given.r1, args: ["nodesrv", name])
-        if st != 0 { die(st + 180, domain) }
-        servers.append(srv)
-        mountsAt.append(ep.r1)
-    }
-    let (rc, whyR) = spawn("athanor/rc", me: domain, sched: sched.r1, faults: ep.r1, authority: 3)
-    if whyR != 0 { die(whyR + 190, domain) }
-    var rcMounts: [UInt64] = []
-    for e in mountsAt {
-        let h = sys(Call.capCopy, e, rightCall | rightGrant, rc.domain)
-        if h.status != 0 { die(172, domain) }
-        rcMounts.append(h.r1)
-    }
-    let rcBoot = sys(Call.capCopy, bootfs, 1 << 8, rc.domain)
-    if rcBoot.status != 0 { die(173, domain) }
-    let rcStart = launch(rc, args: ["rc", "-c", "cat /svc/*/status"], names: ["/svc/alpha", "/svc/beta"], mounts: rcMounts, bootfsHandle: rcBoot.r1)
-    if rcStart != 0 { die(rcStart + 200, domain) }
-    let rcExit = exitCode(of: rc.domain)
-    if rcExit != 0 { die(0x4000 + rcExit, domain) }
-    for s in servers {
-        _ = sys(Call.domainKill, s.domain, 0x58)
-        if exitCode(of: s.domain) != 0x58 { die(174, domain) }
-    }
-    log("athanor: userboot: rc ran cat on /svc/*/status\n")
     // Hardware: a program holding the HARDWARE authority finds a PCI device through leased windows. The probes after it are drivers, handed
     // their devices by this program, the bus manager until the launcher.
     Process.use(own: domain, sched: sched.r1)                                     // the PCI library maps through this domain

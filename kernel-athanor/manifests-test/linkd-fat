@@ -6,11 +6,13 @@ stack 128
 arg 2
 until
 programs
+use env
 mount /data taisced create
 mount /mnt/esp fatfs create
 mount /dev devmgr/dev
 mount /devmgr devmgr
 mount /bootfs bootfsd
-mount /mnt/console console
+mount /bin bootfsd/bin
+mount /dev/kprint console/kprint
 launcher
 machine

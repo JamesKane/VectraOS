@@ -1,6 +1,6 @@
 page rc 1
 summary the command interpreter
-src kernel-athanor/user/programs/rc/Main.swift shell/rc/lib/Syntax.swift shell/rc/lib/Interpreter.swift shell/rc/lib/Arguments.swift shell/rc/lib/Environment.swift shell/rc/lib/Printer.swift shell/rc/native/System.swift shell/rc/native/Terminal.swift shell/rc/Main.swift
+src shell/rc/lib/Syntax.swift shell/rc/lib/Interpreter.swift shell/rc/lib/Arguments.swift shell/rc/lib/Environment.swift shell/rc/lib/Printer.swift shell/rc/native/System.swift shell/rc/native/Terminal.swift shell/rc/Main.swift
 keys shell command interpreter script plan9 9front builtin cd whatis rfork pipe redirect glob variable function
 
 # SYNOPSIS
@@ -183,12 +183,12 @@ These are set by `rc`:
   A pipeline's status is its stages' joined by `|`, left to right, with one `|` after each part that is not empty, so `false | true` is `false|` and `true | false` is `false`.
   A status is true if it holds nothing but `|` and `0`.
   `rc` itself sets `false` (for `!`), `no match` (for `~`), `not found`, `error` (a runtime error), `syntax error`, `can't cd`, `rfork usage` and `rfork failed`, `flag not set`, and `write error`.
-  A program's status is the wait message: `name pid: why`, where why is its exit string, or its return code, or `killed`.
+  A program's status is the wait message: `name pid: why`, where why is its exit string, or the note that ended it, or its return code.
 : `$pid`
-  The process id of `rc`.
+  The process id of `rc`: its domain's number.
 : `$apid`
   The id of the last background command started.
-  It is the process's id for a program, and the thread's for a compound command.
+  It is a number of `rc`'s own, not the program's `$pid`.
 : `$ifs`
   The characters that separate the output of a backquote substitution into words, by default space, tab and newline.
 : `$path`
@@ -368,7 +368,8 @@ Every builtin sets `$status`, true unless it says. A function of the same name h
   `n` makes `rc`'s namespace a copy of itself; `N` an empty one, so `/bin` and every mount is gone; `m` seals the namespace, so that nothing can be mounted from elsewhere, for `rc`'s programs too.
   `e` makes its environment group a copy of itself and `E` a new empty one, into which only what is set from then on is written.
   `F` takes every descriptor away from the commands being run, and from the ones to come, but leaves the streams open until their holders close them.
-  `f` and `s` ask for nothing: descriptors are already copied for each program, and there are no note groups.
+  `s` takes `rc`, and what it starts from then on, out of its note group (see Notes and interrupts).
+  `f` asks for nothing: descriptors are already copied for each program.
   Any other letter, or more than one argument, prints `Usage: rfork [fnesFNEm]` and sets `rfork usage`.
   If the namespace or group cannot be forked, `rc: rfork failed` is printed.
 : `shift [n]`
@@ -411,11 +412,13 @@ On a terminal, `rc` also tells the terminal its directory when that has changed,
 
 A note is a named event that comes for `rc`.
 The names are those of the functions that handle it: `sigint`, `sigquit` and `sighup`, and `sigexit`, which is not a note but comes when `rc` ends.
-In a cpu session (cpu(8)) the terminal posts notes: ^C at the terminal is `interrupt`, which `rc` reads from the terminal's `dev/cpunote`, and the end of that file is `hangup`.
-`interrupt` ends the foreground program (its domain, and the domains it started) and queues `sigint`; `hangup` does the same and queues `sighup`.
+In a cpu session (cpu(8)) the terminal posts notes: ^C at the terminal is `interrupt`, which the `rc` that has the terminal reads from its `dev/cpunote`, and the end of that file is `hangup`.
+A note is for a note group: that `rc`, its copies, and the programs they started and have not finished with.
+It ends each of the programs (its domain, and the domains it started), whose status is then the note, and each copy of `rc` at its next command; and it comes to `rc` as `sigint` for `interrupt`, `sighup` for `hangup` and `sigquit` for `quit`, which `rc` takes between two commands.
+A program that `rc` starts after a note came and before it has taken it is ended too, so a ^C is never too early for the command it was meant for.
 The session and its prompt stay after a ^C.
+What `&` starts is in no such group, nor is what `rc` starts after `rfork s`, nor then `rc` itself: ^C does not reach them.
 Elsewhere nothing posts a note to `rc`: what serves its `/dev/cons` (vt(1)) passes a typed Delete or ^C as a character, and kill(1) asks the launcher to end a service's domain (launcher(4)), not to post a note.
-A note ends the programs that do not take notes, and comes to `rc` as `sigint` for `interrupt`, `sighup` for `hangup` and `sigquit` for `quit`, which `rc` takes between two commands.
 The functions `sigint`, `sigquit` and `sighup` are kept for a system that posts the notes; there is no alarm.
 
 When a note comes:
@@ -424,12 +427,14 @@ When a note comes:
 - otherwise, for `sigint` and `sigquit` in an interactive `rc`, the command being run (or the line being typed) is abandoned and `rc` prompts again;
 - otherwise `rc` ends.
 
-Notes wait while `rc` is in a copy of itself (a subshell, a backquote, a stage of a pipeline other than the last), and `sigwinch` is ignored.
+While `rc` is in a copy of itself (a subshell, a backquote, a stage of a pipeline other than the last) the note ends the copy, and `rc` takes it after; and `sigwinch` is ignored.
 
 `fn sigexit` runs when `rc` ends, once: at `exit`, at the end of input, with `-e` when a command fails; but not in a copy, after `exec` or after a note ended `rc`, and not if inherited, since it is removed when `rc` starts.
 The status after it is `rc`'s own; `exit n` still ends with `n`.
 
 A program has the terminal when `rc` gave it its own standard input on a terminal, and then typed lines go to it, and ^D ends its input; with none, they go to `rc`.
+What was typed before it started, and nobody has read, is its too.
+What it was given and had not read when it ends is `rc`'s next input.
 
 @node programs How programs are found
 
@@ -442,14 +447,15 @@ A path can be started if it is a file in `rc`'s namespace whose server gives its
 The system starts the interpreter with its name, the argument on the `#!` line if there is one (the first 256 bytes of the line are read), the script, and then the arguments.
 
 `/bin` is in the namespace of a program by what its manifest mounts there, not by anything in `rc`; `ls /bin` lists what is there.
-On this system `rc` starts a program named by a path `/bin/NAME` (or by NAME, found through `$path`) from the boot image's `athanor/NAME`, or else from the file `/data/bin/NAME` on the data volume, which it reads and loads into a domain of its own; a program there is a file like any other, copied in with `cp`.
-`rfork N` takes it away.
+A program is an ELF file: the one at `/bin/NAME` is the boot image's `bin/NAME` if it has one, whatever is mounted there, and any other is the file at its path, on a volume say, which `rc` reads whole and loads into a domain of its own.
+A program copied to `/data/bin` with `cp` is run by its path, or by its name once `$path` or a `bind` has that directory.
+Its libraries are the boot image's.
 
-A program is started in a domain of its own, with `rc`'s namespace and its arguments (argument 0 as written); it is not given `rc`'s descriptors or environment (see BUGS).
+A program is started in a domain of its own, with `rc`'s namespace, its current directory, its descriptors, and its arguments (argument 0 as written).
 If it is not found, `rc` prints `name: not found` and sets `not found`.
 When it ends, its exit string is the status (see `$status`).
 
-The commands on the device besides the builtins are ls(1), cat(1), cp(1), mv(1), rm(1), mkdir(1) and touch(1), with sleep(1), ps(1), kill(1), start(1), reboot(1), poweroff(1), log(1), date(1), plumb(1) and trace(8) beside them, as one program in the boot image under each name.
+The commands on the device besides the builtins are ls(1), cat(1), cp(1), mv(1), rm(1), mkdir(1), touch(1), dd(1), cksum(1), date(1), sleep(1) and plumb(1), one program in the boot image under each name, and the scripts ps(1), kill(1), start(1), restart(8), reboot(1), poweroff(1), log(1) and trace(8).
 
 @node device On the device
 
@@ -509,15 +515,16 @@ Where it is not 9front's:
 - `|[n=m]` is read as `|[n]`: the right-hand side always reads descriptor 0.
 - `$` names are letters, digits and `_` (and `*`), not every character 9front allows.
 - `rfork F` leaves the streams open until their owners close them, and a sealed namespace with nothing mounted in it reaches a program unsealed.
-- A foreground program that does not have the terminal is not killed by ^C, and a hangup races the end of `rc`'s input, so `sighup` may not run.
+- A program is ended by a note whether or not it would take one, an `rc` run by `rc` with a `fn sigint` too; and `wait` goes on until the command it waits for ends, whatever note comes. A hangup races the end of `rc`'s input, so `sighup` may not run.
 - Input at the terminal has no line editing or history of `rc`'s own, and `$prompt` is not taken from the environment.
 - A program's descriptors above 2 that are copies of another (`>[3=1]`) keep no order with it, and a program whose descriptor 2 is a copy of 1 loses both when it closes 1.
 - `>[2=]` does not close a program's descriptor 2: what it writes there goes to its descriptor 1.
+- Of a long line that a program read in part, up to 128 bytes that it did read may come to `rc` again when it ends.
 - A program that is given `rc`'s own standard input when that is not a terminal reads nothing.
-- Few commands exist: `test`, `read`, `grep`, `sed`, `wc`, `sort`, `tail`, `tr`, `ns` and `mount` are not on the device.
+- Few commands exist: `test`, `read`, `man`, `grep`, `sed`, `wc`, `sort`, `tail`, `tr`, `ns` and `mount` are not on the device.
 - A redirection to a file keeps what is written and puts it in the file when the stream closes (after the command), so a program that reads the file while the command runs sees only what was there before. `>` empties the file when it opens and `>>` adds to the end; a file is made if it is not there. A service without fids (the data volume) is read by walking to the file on each read.
 - A pipe is kept in memory, where a writer waits once 32 KiB are unread. Where `rc` can start no thread, a builtin stage writes all its output before the next reads it. A file can't be opened to read and write at once, and no file attributes can be read or set.
-- A program is started with `rc`'s mounts and arguments only: it is not given `rc`'s environment, its descriptors or its current directory.
+- Where `rc` has no `/env` (its manifest has no `use env`), a program is not given its variables.
 - A builtin stage or a compound command in the background is a thread of `rc`'s: it ends when `rc` does, done or not.
 - Copies of `rc` running at once share `/env`: a program one of them starts may see a variable another has just changed. `rfork e` gives a copy a group of its own.
 - The terminal is read a line a time, so a command that goes over several lines is not read.

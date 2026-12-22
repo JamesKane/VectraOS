@@ -278,29 +278,12 @@ func run() throws {
     _ = try root.stat()
 }
 
-/// Ends the test thread's run: main waits on it.
-final class Finished: @unchecked Sendable {
-    let bell: Counter
-    init() throws(Status) { bell = try Counter.create() }
-}
-
-@_cdecl("user_main")
-public func userMain(_ startup: UInt64, _ unused: UInt64) {
-    // The test runs on a thread: a program rc starts has a stack of 4 pages, and this one's frames are larger.
+@main struct RingTest {
+  static func main() {
     do {
-        _ = try Startup.run(at: startup)
-        let finished = try Finished()
-        let thread = try Thread.spawn {
-            do { try run() } catch {
-                Log.write("athanor: ringtest: FAILED setup\n")
-                failedChecks += 1
-            }
-            try? finished.bell.add(1)
-        }
-        try finished.bell.wait(until: 1)
-        _ = thread.release()
+        try run()
     } catch {
-        Log.write("athanor: ringtest: FAILED start\n")
+        Log.write("athanor: ringtest: FAILED setup\n")
         failedChecks += 1
     }
     if failedChecks == 0 {
@@ -309,4 +292,5 @@ public func userMain(_ startup: UInt64, _ unused: UInt64) {
         Log.write("athanor: ringtest: \(failedChecks) of \(passed + failedChecks) checks FAILED\n")
     }
     Process.exit(code: failedChecks == 0 ? 0 : 1)
+  }
 }

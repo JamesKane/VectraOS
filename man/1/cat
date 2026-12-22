@@ -28,7 +28,3 @@ ls(1), rc(1)
 # DIAGNOSTICS
 
 `cat` stops at the first <file> it can't open or read, and that error is its exit string, such as `can't open x: file does not exist: 'x'`.
-
-# BUGS
-
-On this system `cat` takes only file names and reads whole files; it has no flags and does not read its standard input.
